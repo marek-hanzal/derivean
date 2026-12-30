@@ -1,4 +1,4 @@
-// Cohesive RAII GPU service (326 lines): owns portable 32-bit Visibility Buffer targets, shared Reversed-Z Hi-Z
+// Cohesive RAII GPU service (325 lines): owns portable 32-bit Visibility Buffer targets, shared Reversed-Z Hi-Z
 // occlusion pyramid, draw-metadata upload, analytical compute resolve dispatch, and deferred fullscreen shading.
 #include "visibility-buffer/service/VisibilityBufferRenderer.hpp"
 
@@ -198,8 +198,7 @@ bool VisibilityBufferRenderer::recordSyncVisibilityDepthPass(
 
 bool VisibilityBufferRenderer::recordBuildHiZPyramidPass(SDL_GPUCommandBuffer* commandBuffer) noexcept {
     return detail::recordHiZPyramidBuildPasses(commandBuffer, resources_.visibilityDepthBuffer,
-                                               pipelines_.buildHiZBasePipeline, pipelines_.buildHiZMip1Pipeline,
-                                               pipelines_.downsampleHiZMipPipeline, hiZResources_);
+                                               pipelines_.buildHiZMultiMipPipeline, hiZResources_);
 }
 
 void VisibilityBufferRenderer::stageHiZFrameCommit(const glm::mat4& viewProjectionMatrix,

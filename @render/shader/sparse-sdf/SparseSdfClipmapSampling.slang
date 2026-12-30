@@ -50,7 +50,8 @@ SparseSdfToroidalCornerQuery resolveToroidalClipmapCornersAtMinimumRing(SparseSd
                                                                         uint minimumRingIndex) {
     const uint ringSide = max(grid.clipmapDimensionsAndCounts.x, 2u);
     const uint ringCount = clamp(grid.clipmapDimensionsAndCounts.y, 1u, sparseSdfClipmapRingCount);
-    const uint startRing = min(minimumRingIndex, ringCount - 1u);
+    const uint activeMinimumValidRing = (grid.clipmapDimensionsAndCounts.w >> 8u) & 0xFu;
+    const uint startRing = min(max(minimumRingIndex, activeMinimumValidRing), ringCount - 1u);
 
     [unroll]
     for (uint ringIndex = 0u; ringIndex < sparseSdfClipmapRingCount; ++ringIndex) {

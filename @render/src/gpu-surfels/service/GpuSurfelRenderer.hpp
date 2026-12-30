@@ -95,6 +95,7 @@ class GpuSurfelRenderer final {
     SDL_GPUSampler* linearClampSampler_ = nullptr;
     SDL_GPUSampler* nearestClampSampler_ = nullptr;
     bool supported_ = false;
+    bool resourcesAllocated_ = false;
     bool activeForCurrentFrame_ = false;
     bool needsFullActiveRescatter_ = true;
     bool hasPendingGpuSubmission_ = false;

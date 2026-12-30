@@ -1,18 +1,22 @@
-// Cohesive 2D ColumnContextClipmap cell sampler (372 lines): evaluates authoritative planetary relief, 5-pass
-// GeologicalStackRecipe + 16-horizon stratigraphy, Band B macro optics, ocean/terrestrial/molten FluidChannel state,
-// and SurfaceLightingClipmap elevation & thermal skin temperature in a single shared CPU pass per dirty clipmap cell.
+// Cohesive 2D ColumnContextClipmap cell sampler & fast in-place local-flow fluid updater (695 lines): evaluates
+// authoritative planetary relief, Band A GeologicalStackRecipe + cached Voronoi 16-horizon stratigraphy, Band B macro
+// optics, ocean/terrestrial/molten FluidChannel state, and zero-walk in-place local-flow SWE fluid updates.
 #include "sparse-sdf/fn/SampleColumnContextClipmapCell.hpp"
 
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
+#include "surface-relief/fn/EvaluateLocalSurfaceFlowSnapshot.hpp"
+#include "surface-relief/fn/InternalLocalFlowBilinearStencil.hpp"
+#include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/ApplyLiveSurficialArchetypeModifiers.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeFluidFast.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalDetail.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
+#include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalGeologicalColumnMacroCoupling.hpp"
 #include "terrain-archetypes/fn/InternalLocalFeatureChannels.hpp"
 #include "terrain-archetypes/fn/PrepareGeologicalColumnStack.hpp"
@@ -66,7 +70,10 @@ EvaluatedColumnContextSample sampleColumnContextClipmapCell(
     const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceRelief& relief,
     double planetRadiusMeters, bool hasValidPlanetary,
     const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState, std::uint32_t& triangleHintInOut,
-    engine::terrainArchetypes::DirectColumnTriangleCache& triangleCache) noexcept {
+    engine::terrainArchetypes::DirectColumnTriangleCache& triangleCache,
+    std::span<const CachedVoronoiColumnStratigraphy> cachedStratigraphyByColumn, bool skipBandARecipeAndStratigraphy,
+    BaselineColumnFluidState* baselineFluidOut,
+    const engine::surfaceExplorer::LocalSurfaceFlowSnapshot* activeLocalFlowOverlay) noexcept {
     using namespace engine::terrainArchetypes;
     constexpr ArchetypeDebugSettings solidSettings{};
     const LiveArchetypeEvents liveEvents{};
@@ -91,16 +98,31 @@ EvaluatedColumnContextSample sampleColumnContextClipmapCell(
         if (elevationSample.valid) {
             solidBedMeters = elevationSample.solidBedElevationMeters;
         }
-        resolvedRecipe = resolveArchetypeGeologicalStackRecipe(weights.primaryIdentifier, context, weights);
+        if (!skipBandARecipeAndStratigraphy) {
+            resolvedRecipe = resolveArchetypeGeologicalStackRecipe(weights.primaryIdentifier, context, weights);
+        }
     }
 
     EvaluatedColumnContextSample output{};
-    output.horizons = prepareColumnHorizonProfile(context, stratigraphyState);
-    PreparedGeologicalColumnStack stack = prepareGeologicalColumnStackWithHorizons(context, &output.horizons);
+    output.skipRecipeAndStratigraphy = skipBandARecipeAndStratigraphy;
+    const SharedColumnHorizonProfile* activeHorizonsPointer = nullptr;
+    if (hasValidPlanetary && context.columnIndex < cachedStratigraphyByColumn.size() &&
+        cachedStratigraphyByColumn[context.columnIndex].valid) {
+        activeHorizonsPointer = &cachedStratigraphyByColumn[context.columnIndex].horizons;
+        if (!skipBandARecipeAndStratigraphy) {
+            output.cachedStratigraphyColumnIndex = static_cast<std::int32_t>(context.columnIndex);
+        }
+    } else if (!skipBandARecipeAndStratigraphy) {
+        output.horizons = prepareColumnHorizonProfile(context, stratigraphyState);
+        activeHorizonsPointer = &output.horizons;
+    }
+
+    PreparedGeologicalColumnStack stack = prepareGeologicalColumnStackWithHorizons(context, activeHorizonsPointer);
     if (cachedPoint.hasGeologicalFieldSample) {
         detail::applyGeologicalColumnMacroCoupling(cachedPoint.geologicalColumnMacroCoupling, stack);
     }
-    output.recipe = resolvedRecipe.active ? resolvedRecipe.recipe : GeologicalStackRecipe{};
+    output.recipe =
+        (!skipBandARecipeAndStratigraphy && resolvedRecipe.active) ? resolvedRecipe.recipe : GeologicalStackRecipe{};
 
     const glm::dvec3 strikeWorld{stack.strikeAxisUnit.coordinateX, stack.strikeAxisUnit.coordinateY,
                                  stack.strikeAxisUnit.coordinateZ};
@@ -115,10 +137,10 @@ EvaluatedColumnContextSample sampleColumnContextClipmapCell(
     float fallbackRoughness = fallbackSurfaceRoughness;
     std::uint8_t fallbackMatterClass = hasValidPlanetary ? engine::surfaceExplorer::surfaceMatterClassIgneousGranite
                                                          : engine::surfaceExplorer::surfaceMatterClassSandAeolian;
-    if (hasValidPlanetary && output.horizons.horizonCount > 0U) {
-        fallbackAlbedo = output.horizons.horizons[0U].linearAlbedoRgb;
-        fallbackRoughness = output.horizons.horizons[0U].roughness;
-        fallbackMatterClass = output.horizons.horizons[0U].matterClass;
+    if (hasValidPlanetary && activeHorizonsPointer != nullptr && activeHorizonsPointer->horizonCount > 0U) {
+        fallbackAlbedo = activeHorizonsPointer->horizons[0U].linearAlbedoRgb;
+        fallbackRoughness = activeHorizonsPointer->horizons[0U].roughness;
+        fallbackMatterClass = activeHorizonsPointer->horizons[0U].matterClass;
     }
 
     const float moltenWeight = weights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::MoltenSilicateOcean)];
@@ -313,7 +335,12 @@ EvaluatedColumnContextSample sampleColumnContextClipmapCell(
             ? std::clamp(std::max(fluidSample.surfaceIceCoverFraction, static_cast<float>(context.surfaceIceFraction)),
                          0.0f, 1.0f)
             : 0.0f;
-    const float stackWeight = resolvedRecipe.active ? std::clamp(resolvedRecipe.activeWeight, 0.0f, 1.0f) : 0.0f;
+    const float stackWeight = (!skipBandARecipeAndStratigraphy && resolvedRecipe.active)
+                                  ? std::clamp(resolvedRecipe.activeWeight, 0.0f, 1.0f)
+                                  : 0.0f;
+    const std::uint32_t packedFluidChannels =
+        packUnorm8x4FluidChannels(emitActiveFluidSurface ? fluidSample.fluidMeltFraction : 0.0f, fluidIceCover,
+                                  fluidCoolingOrAeration, emitActiveFluidSurface ? 1.0f : 0.0f);
     output.cell = GpuColumnContextCell{
         .elevationAndWater = {static_cast<float>(solidBedMeters), static_cast<float>(stack.baseMacroElevationMeters),
                               static_cast<float>(storedFluidSurfaceElevationMeters), stack.localSlopeGradient},
@@ -335,16 +362,49 @@ EvaluatedColumnContextSample sampleColumnContextClipmapCell(
         .waterDepthMeters = emitActiveFluidSurface ? static_cast<float>(resolvedFluidDepthMeters) : 0.0f,
         .strataPhasePrimary = static_cast<float>(stack.strataPhasePrimary),
         .fluidTemperatureKelvin = fluidTemperatureKelvin,
-        .packedFluidChannels =
-            packUnorm8x4FluidChannels(emitActiveFluidSurface ? fluidSample.fluidMeltFraction : 0.0f, fluidIceCover,
-                                      fluidCoolingOrAeration, emitActiveFluidSurface ? 1.0f : 0.0f),
+        .packedFluidChannels = packedFluidChannels,
         .packedMetadata = (static_cast<std::uint32_t>(fallbackMatterClass & 0x0FU) << 20U) | (columnFlags << 24U),
         .clipmapSurfaceElevationMeters = clipmapSurfaceElevationMeters,
         .clipmapSkinTemperatureKelvin = clipmapSkinTemperatureKelvin,
     };
 
+    if (baselineFluidOut != nullptr) {
+        *baselineFluidOut = BaselineColumnFluidState{
+            .solidBedElevationMeters = static_cast<float>(solidBedMeters),
+            .baseMacroElevationMeters = static_cast<float>(stack.baseMacroElevationMeters),
+            .fluidSurfaceElevationMeters = static_cast<float>(storedFluidSurfaceElevationMeters),
+            .waterDepthMeters = emitActiveFluidSurface ? static_cast<float>(resolvedFluidDepthMeters) : 0.0f,
+            .surfaceTemperatureKelvin = stack.surfaceTemperatureKelvin,
+            .fluidTemperatureKelvin = fluidTemperatureKelvin,
+            .oceanSignificantWaveHeightMeters = std::max(0.0f, context.oceanSignificantWaveHeightMeters),
+            .oceanPeakWavePeriodSeconds = oceanWavePeriodSeconds,
+            .fluidDirectionEast = fluidDirectionEast,
+            .fluidDirectionSouth = fluidDirectionSouth,
+            .fluidFlowVelocityMetersPerSecond = fluidFlowSpeed,
+            .surfaceIceFraction = static_cast<float>(std::clamp(context.surfaceIceFraction, 0.0, 1.0)),
+            .seaIceFreeboardDeltaMeters = static_cast<float>(std::max(0.0, context.seaIceFreeboardDeltaMeters)),
+            .surfaceLiquidFraction = static_cast<float>(std::clamp(context.surfaceLiquidFraction, 0.0, 1.0)),
+            .crustalTotalThicknessMeters = static_cast<float>(std::max(0.0, context.crustalTotalThicknessMeters)),
+            .liveWaveExposureFraction = std::clamp(context.liveWaveExposureFraction, 0.0f, 1.0f),
+            .liveBreakingFoamFraction = std::clamp(context.liveBreakingFoamFraction, 0.0f, 1.0f),
+            .fluidWetness = stack.localSurfaceFluidWetness,
+            .packedFluidChannels = packedFluidChannels,
+            .baseColumnFlags = columnFlags,
+            .clipmapSurfaceElevationMeters = clipmapSurfaceElevationMeters,
+            .clipmapSkinTemperatureKelvin = clipmapSkinTemperatureKelvin,
+            .hasWater = context.hasWater,
+            .hasNearbyWaterSurface = context.hasNearbyWaterSurface,
+            .isMolten = isMolten,
+            .valid = true,
+        };
+        if (activeLocalFlowOverlay != nullptr) {
+            static_cast<void>(updateColumnContextCellFluidOnly(output.cell, *baselineFluidOut, eastMeters, southMeters,
+                                                               explorer, planetRadiusMeters, activeLocalFlowOverlay));
+        }
+    }
+
     const float slopeGate = std::clamp((stack.localSlopeGradient - 0.20f) / 0.55f, 0.0f, 1.0f);
-    if (resolvedRecipe.active && stackWeight > 1.0e-3f) {
+    if (!skipBandARecipeAndStratigraphy && resolvedRecipe.active && stackWeight > 1.0e-3f) {
         const float mantleDeposit = static_cast<float>(std::max(
             {0.0, output.recipe.talusDepositThicknessMeters, output.recipe.soilMantleCapThicknessMeters,
              output.recipe.snowAccumulationThicknessMeters,
@@ -366,6 +426,270 @@ EvaluatedColumnContextSample sampleColumnContextClipmapCell(
         output.downwardMarginMeters = 1.75f;
     }
     return output;
+}
+
+bool updateColumnContextCellFluidOnly(GpuColumnContextCell& cellInOut, const BaselineColumnFluidState& baseline,
+                                      double eastMeters, double southMeters,
+                                      const engine::surfaceExplorer::SurfaceExplorer& explorer,
+                                      double planetRadiusMeters,
+                                      const engine::surfaceExplorer::LocalSurfaceFlowSnapshot* localFlow) noexcept {
+    using namespace engine::surfaceExplorer;
+    using namespace engine::terrainArchetypes;
+    if (!baseline.valid) {
+        return false;
+    }
+
+    const float previousSolidBed = cellInOut.elevationAndWater.x;
+    const float previousClipmapSurface = cellInOut.clipmapSurfaceElevationMeters;
+    const float previousClipmapSkin = cellInOut.clipmapSkinTemperatureKelvin;
+    const std::uint32_t preservedLowMetadata = cellInOut.packedMetadata & 0x00FFFFFFU;
+
+    const auto restoreBaseline = [&]() noexcept {
+        cellInOut.elevationAndWater.x = baseline.solidBedElevationMeters;
+        cellInOut.elevationAndWater.y = baseline.baseMacroElevationMeters;
+        cellInOut.elevationAndWater.z = baseline.fluidSurfaceElevationMeters;
+        cellInOut.tectonicAndClimate.z = baseline.surfaceTemperatureKelvin;
+        cellInOut.fluidOpticsAndVelocity.w = baseline.fluidFlowVelocityMetersPerSecond;
+        cellInOut.fluidWaveAndFlow.x =
+            baseline.oceanSignificantWaveHeightMeters * std::clamp(baseline.liveWaveExposureFraction, 0.0f, 1.0f);
+        cellInOut.fluidWaveAndFlow.y = baseline.oceanPeakWavePeriodSeconds;
+        cellInOut.fluidWaveAndFlow.z = baseline.fluidDirectionEast;
+        cellInOut.fluidWaveAndFlow.w = baseline.fluidDirectionSouth;
+        cellInOut.fluidWetness = baseline.fluidWetness;
+        cellInOut.waterDepthMeters = baseline.waterDepthMeters;
+        cellInOut.fluidTemperatureKelvin = baseline.fluidTemperatureKelvin;
+        cellInOut.packedFluidChannels = baseline.packedFluidChannels;
+        cellInOut.packedMetadata = preservedLowMetadata | (baseline.baseColumnFlags << 24U);
+        cellInOut.clipmapSurfaceElevationMeters = baseline.clipmapSurfaceElevationMeters;
+        cellInOut.clipmapSkinTemperatureKelvin = baseline.clipmapSkinTemperatureKelvin;
+    };
+
+    restoreBaseline();
+    if (localFlow == nullptr || !hasValidLocalSurfaceFlowSnapshot(*localFlow)) {
+        return std::abs(cellInOut.elevationAndWater.x - previousSolidBed) > 1.0e-3f ||
+               std::abs(cellInOut.clipmapSurfaceElevationMeters - previousClipmapSurface) > 1.0e-3f ||
+               std::abs(cellInOut.clipmapSkinTemperatureKelvin - previousClipmapSkin) > 1.0f;
+    }
+
+    float surfaceTemperatureKelvin = baseline.surfaceTemperatureKelvin;
+    if (localFlow->useUniformAmbientShaderCooling) {
+        surfaceTemperatureKelvin = evaluateAmbientQuiescentSkinTemperatureKelvin(*localFlow, surfaceTemperatureKelvin);
+        cellInOut.tectonicAndClimate.z = surfaceTemperatureKelvin;
+        cellInOut.fluidTemperatureKelvin =
+            baseline.isMolten ? surfaceTemperatureKelvin : baseline.fluidTemperatureKelvin;
+        cellInOut.clipmapSkinTemperatureKelvin = std::max(surfaceTemperatureKelvin, cellInOut.fluidTemperatureKelvin);
+    }
+    if (localFlow->ambientOnly) {
+        return std::abs(cellInOut.elevationAndWater.x - previousSolidBed) > 1.0e-3f ||
+               std::abs(cellInOut.clipmapSurfaceElevationMeters - previousClipmapSurface) > 1.0e-3f ||
+               std::abs(cellInOut.clipmapSkinTemperatureKelvin - previousClipmapSkin) > 1.0f;
+    }
+
+    const core::Vector3Double unitDirection =
+        chartToUnitDirection(explorer, planetRadiusMeters, eastMeters, southMeters);
+    const glm::dvec3 surfaceDirectionUnit{unitDirection.coordinateX, unitDirection.coordinateY,
+                                          unitDirection.coordinateZ};
+    engine::surfaceExplorer::detail::LocalFlowBilinearCellStencil stencil{};
+    if (!engine::surfaceExplorer::detail::resolveLocalFlowBilinearCellStencil(*localFlow, surfaceDirectionUnit,
+                                                                              stencil)) {
+        return std::abs(cellInOut.elevationAndWater.x - previousSolidBed) > 1.0e-3f ||
+               std::abs(cellInOut.clipmapSurfaceElevationMeters - previousClipmapSurface) > 1.0e-3f ||
+               std::abs(cellInOut.clipmapSkinTemperatureKelvin - previousClipmapSkin) > 1.0f;
+    }
+
+    const std::size_t stride = stencil.stride;
+    double patchElevationMeters = 0.0;
+    const BlendedShorelineOverlayAttributes blended =
+        sampleLocalFlowGridAttributes(*localFlow, stencil.firstRowIndex * stride + stencil.firstColumnIndex,
+                                      stencil.firstRowIndex * stride + stencil.secondColumnIndex,
+                                      stencil.secondRowIndex * stride + stencil.firstColumnIndex,
+                                      stencil.secondRowIndex * stride + stencil.secondColumnIndex, stencil.weightEast,
+                                      stencil.weightSouth, patchElevationMeters);
+
+    const double radialClearance = localFlow->halfExtentMeters - stencil.radialDistanceMeters;
+    double radialBlendWeight = 1.0;
+    if (localFlow->edgeBlendMarginMeters > 0.0 && radialClearance < localFlow->edgeBlendMarginMeters) {
+        const double normalized = std::clamp(radialClearance / localFlow->edgeBlendMarginMeters, 0.0, 1.0);
+        radialBlendWeight =
+            normalized * normalized * normalized * (10.0 - 15.0 * normalized + 6.0 * normalized * normalized);
+    }
+    const double blendWeight = resolveLocalFlowOverlayBlendWeight(*localFlow, blended, radialBlendWeight);
+    if (!(blendWeight > 0.0)) {
+        return std::abs(cellInOut.elevationAndWater.x - previousSolidBed) > 1.0e-3f ||
+               std::abs(cellInOut.clipmapSurfaceElevationMeters - previousClipmapSurface) > 1.0e-3f ||
+               std::abs(cellInOut.clipmapSkinTemperatureKelvin - previousClipmapSkin) > 1.0f;
+    }
+
+    float waveExposure = baseline.liveWaveExposureFraction;
+    if (localFlow->waveExposureFraction.size() >= stride * stride && std::isfinite(blended.waveExposureFraction)) {
+        const float targetExposure = std::clamp(blended.waveExposureFraction, 0.0f, 1.0f);
+        waveExposure =
+            std::clamp(waveExposure + static_cast<float>(blendWeight) * (targetExposure - waveExposure), 0.0f, 1.0f);
+    }
+    float breakingFoam = baseline.liveBreakingFoamFraction;
+    if (localFlow->breakingFoamFraction.size() >= stride * stride &&
+        std::isfinite(blended.shallowWaterBreakingFoamFraction)) {
+        const float targetFoam = std::clamp(blended.shallowWaterBreakingFoamFraction, 0.0f, 1.0f);
+        breakingFoam =
+            std::clamp(breakingFoam + static_cast<float>(blendWeight) * (targetFoam - breakingFoam), 0.0f, 1.0f);
+    }
+    const double velocityEast = static_cast<double>(resolveBlendedSurfaceFlowVelocityComponentMetersPerSecond(
+        blendWeight, blended.surfaceVelocityEastMetersPerSecond));
+    const double velocitySouth = static_cast<double>(resolveBlendedSurfaceFlowVelocityComponentMetersPerSecond(
+        blendWeight, blended.surfaceVelocitySouthMetersPerSecond));
+    const float flowSpeed = std::max(baseline.fluidFlowVelocityMetersPerSecond,
+                                     static_cast<float>(std::hypot(velocityEast, velocitySouth)));
+
+    std::uint32_t columnFlags =
+        baseline.baseColumnFlags & ~(sparseSdfColumnFlagHasWater | sparseSdfColumnFlagConsolidatedSeaIce |
+                                     sparseSdfColumnFlagHasActiveFluidSurface | sparseSdfColumnFlagIsOpaqueFluid |
+                                     sparseSdfColumnFlagHasHighEmission);
+
+    if (localFlow->fluidKind == SurfaceFlowFluidKind::Water) {
+        const bool isDrainedWaterPatch =
+            localFlow->mobileDepthMeters.size() >= stride * stride && !(blended.mobileDepthMeters > 0.0f);
+        const double solidBed = static_cast<double>(baseline.solidBedElevationMeters);
+        const double baseSurface =
+            baseline.hasWater ? static_cast<double>(baseline.fluidSurfaceElevationMeters) : solidBed;
+        const double effectivePatchElevation =
+            isDrainedWaterPatch ? std::min(patchElevationMeters, baseSurface) : patchElevationMeters;
+        const double blendedWaterElevation = baseSurface + blendWeight * (effectivePatchElevation - baseSurface);
+        const double rawDynamicDepth = std::max(0.0, blendedWaterElevation - solidBed);
+        const double effectiveDepth =
+            baseline.hasWater
+                ? rawDynamicDepth
+                : std::min(static_cast<double>(std::max(0.0f, blended.mobileDepthMeters)), rawDynamicDepth);
+
+        bool hasWater = baseline.hasWater;
+        bool hasNearbyWater = baseline.hasNearbyWaterSurface;
+        double waterDepth = baseline.waterDepthMeters;
+        double fluidSurface = baseline.fluidSurfaceElevationMeters;
+        float iceFraction = baseline.surfaceIceFraction;
+        float freeboardDelta = baseline.seaIceFreeboardDeltaMeters;
+        if (effectiveDepth > 1.0e-4) {
+            hasWater = true;
+            hasNearbyWater = true;
+            waterDepth = effectiveDepth;
+            fluidSurface = solidBed + effectiveDepth;
+            if (blended.temperatureKelvin > 0.0f) {
+                surfaceTemperatureKelvin =
+                    surfaceTemperatureKelvin +
+                    static_cast<float>(blendWeight) * (blended.temperatureKelvin - surfaceTemperatureKelvin);
+            }
+        } else if (hasWater && isDrainedWaterPatch) {
+            hasWater = false;
+            waterDepth = 0.0;
+            iceFraction = 0.0f;
+            freeboardDelta = 0.0f;
+        }
+
+        const bool emitFluid = hasWater && waterDepth >= liquidWaterMinimumDepthMeters;
+        const bool hasConsolidatedIce = emitFluid && iceFraction >= surfaceConsolidatedSeaIceThreshold;
+        const double storedFluidElevation = emitFluid
+                                                ? (hasConsolidatedIce ? (fluidSurface + freeboardDelta) : fluidSurface)
+                                                : (hasNearbyWater ? fluidSurface : solidBed);
+        if (hasWater || hasNearbyWater || emitFluid) {
+            columnFlags |= sparseSdfColumnFlagHasWater;
+        }
+        if (hasConsolidatedIce) {
+            columnFlags |= sparseSdfColumnFlagConsolidatedSeaIce;
+        }
+        if (emitFluid) {
+            columnFlags |= sparseSdfColumnFlagHasActiveFluidSurface;
+            if (hasConsolidatedIce) {
+                columnFlags |= sparseSdfColumnFlagIsOpaqueFluid;
+            }
+        }
+        const float clipmapSurface = hasConsolidatedIce ? static_cast<float>(std::max(solidBed, storedFluidElevation))
+                                                        : baseline.solidBedElevationMeters;
+        const float clipmapSkin = std::max(surfaceTemperatureKelvin, emitFluid ? surfaceTemperatureKelvin : 0.0f);
+        if (clipmapSkin >= clipmapThermalEmissionThresholdKelvin) {
+            columnFlags |= sparseSdfColumnFlagHasHighEmission;
+        }
+
+        cellInOut.elevationAndWater.z = static_cast<float>(storedFluidElevation);
+        cellInOut.tectonicAndClimate.z = surfaceTemperatureKelvin;
+        cellInOut.fluidOpticsAndVelocity = {pureLiquidWaterOpticalAbsorptionRgb.x,
+                                            pureLiquidWaterOpticalAbsorptionRgb.y,
+                                            pureLiquidWaterOpticalAbsorptionRgb.z, flowSpeed};
+        cellInOut.fluidWaveAndFlow.x = emitFluid ? (baseline.oceanSignificantWaveHeightMeters * waveExposure) : 0.0f;
+        cellInOut.waterDepthMeters = emitFluid ? static_cast<float>(waterDepth) : 0.0f;
+        cellInOut.fluidTemperatureKelvin = surfaceTemperatureKelvin;
+        cellInOut.packedFluidChannels = packUnorm8x4FluidChannels(
+            0.0f, emitFluid ? iceFraction : 0.0f, emitFluid ? breakingFoam : 0.0f, emitFluid ? 1.0f : 0.0f);
+        cellInOut.packedMetadata = preservedLowMetadata | (columnFlags << 24U);
+        cellInOut.clipmapSurfaceElevationMeters = clipmapSurface;
+        cellInOut.clipmapSkinTemperatureKelvin = clipmapSkin;
+        return std::abs(cellInOut.clipmapSurfaceElevationMeters - previousClipmapSurface) > 1.0e-3f;
+    }
+
+    // Active silicate melt / lava SWE patch update: shift macro & bed elevations by exact patch delta and refresh
+    // bulk temperature, melt fraction, fluid depth, flow velocity, and opaque fluid emission channels in-place.
+    const double baseMacro = static_cast<double>(baseline.baseMacroElevationMeters);
+    const double updatedMacroElevation = baseMacro + blendWeight * (patchElevationMeters - baseMacro);
+    const double elevationShift = updatedMacroElevation - baseMacro;
+    const double updatedSolidBed = static_cast<double>(baseline.solidBedElevationMeters) + elevationShift;
+
+    const float targetTemperatureKelvin =
+        blended.bulkTemperatureKelvin > 0.0f ? blended.bulkTemperatureKelvin : blended.temperatureKelvin;
+    if (targetTemperatureKelvin > 0.0f) {
+        surfaceTemperatureKelvin = surfaceTemperatureKelvin + static_cast<float>(blendWeight) *
+                                                                  (targetTemperatureKelvin - surfaceTemperatureKelvin);
+    }
+    double liquidFraction = static_cast<double>(baseline.surfaceLiquidFraction);
+    if (localFlow->liquidMassFraction.size() >= stride * stride && std::isfinite(blended.liquidMassFraction)) {
+        const double targetLiquid = std::clamp(static_cast<double>(blended.liquidMassFraction), 0.0, 1.0);
+        liquidFraction = std::clamp(liquidFraction + blendWeight * (targetLiquid - liquidFraction), 0.0, 1.0);
+    }
+
+    const bool hasActiveMelt =
+        baseline.isMolten && (liquidFraction > moltenSilicateMinimumLiquidFraction ||
+                              static_cast<double>(surfaceTemperatureKelvin) >= silicateSolidusTemperatureKelvin);
+    const double referenceCrustDepth =
+        std::clamp(static_cast<double>(baseline.crustalTotalThicknessMeters), moltenMinimumCrustReferenceMeters,
+                   moltenMaximumFluidDepthReferenceMeters);
+    const double effectiveMeltFraction =
+        hasActiveMelt ? std::clamp(std::max(liquidFraction,
+                                            engine::terrainArchetypes::detail::evaluateHermiteSmoothStep(
+                                                silicateSolidusTemperatureKelvin, silicateLiquidusTemperatureKelvin,
+                                                static_cast<double>(surfaceTemperatureKelvin))),
+                                   0.0, 1.0)
+                      : 0.0;
+    const bool isOpaqueMelt = effectiveMeltFraction > static_cast<double>(opaqueMeltFractionThreshold);
+    const bool emitMeltFluid = hasActiveMelt && (!isOpaqueMelt || updatedMacroElevation > updatedSolidBed + 0.05);
+    const double meltDepth =
+        emitMeltFluid ? std::max(moltenMinimumFluidDepthMeters, effectiveMeltFraction * referenceCrustDepth) : 0.0;
+    const float coolingCrustSkin = static_cast<float>((baseline.packedFluidChannels >> 16U) & 0xFFU) * (1.0f / 255.0f);
+
+    if (emitMeltFluid) {
+        columnFlags |= sparseSdfColumnFlagHasActiveFluidSurface;
+        if (isOpaqueMelt) {
+            columnFlags |= sparseSdfColumnFlagIsOpaqueFluid;
+        }
+    }
+    const float clipmapSurface = (emitMeltFluid && isOpaqueMelt)
+                                     ? static_cast<float>(std::max(updatedSolidBed, updatedMacroElevation))
+                                     : static_cast<float>(updatedSolidBed);
+    if (surfaceTemperatureKelvin >= clipmapThermalEmissionThresholdKelvin) {
+        columnFlags |= sparseSdfColumnFlagHasHighEmission;
+    }
+
+    cellInOut.elevationAndWater.x = static_cast<float>(updatedSolidBed);
+    cellInOut.elevationAndWater.y = static_cast<float>(updatedMacroElevation);
+    cellInOut.elevationAndWater.z = static_cast<float>(emitMeltFluid ? updatedMacroElevation : updatedSolidBed);
+    cellInOut.tectonicAndClimate.z = surfaceTemperatureKelvin;
+    cellInOut.fluidOpticsAndVelocity = {moltenSilicateOpticalAbsorptionRgb.x, moltenSilicateOpticalAbsorptionRgb.y,
+                                        moltenSilicateOpticalAbsorptionRgb.z, flowSpeed};
+    cellInOut.waterDepthMeters = static_cast<float>(meltDepth);
+    cellInOut.fluidTemperatureKelvin = surfaceTemperatureKelvin;
+    cellInOut.packedFluidChannels =
+        packUnorm8x4FluidChannels(emitMeltFluid ? static_cast<float>(effectiveMeltFraction) : 0.0f, 0.0f,
+                                  emitMeltFluid ? coolingCrustSkin : 0.0f, emitMeltFluid ? 1.0f : 0.0f);
+    cellInOut.packedMetadata = preservedLowMetadata | (columnFlags << 24U);
+    cellInOut.clipmapSurfaceElevationMeters = clipmapSurface;
+    cellInOut.clipmapSkinTemperatureKelvin = surfaceTemperatureKelvin;
+    return std::abs(cellInOut.elevationAndWater.x - previousSolidBed) > 1.0e-3f ||
+           std::abs(cellInOut.clipmapSurfaceElevationMeters - previousClipmapSurface) > 1.0e-3f;
 }
 
 } // namespace derivean::render::sparseSdf

@@ -37,7 +37,7 @@ BakedMilkyWaySample sampleComputedMilkyWay(float3 unitDirection) {
         0.5 + longitudeRadians / (2.0 * skyPi),
         0.5 - latitudeRadians / skyPi);
     const float4 bakedSample = computedMilkyWayTexture.SampleLevel(textureCoordinate, 0.0);
-    sample.radiance = bakedSample.rgb;
+    sample.radiance = (bakedSample.rgb * bakedSample.rgb) * 2.0;
     sample.dustTransmittance = saturate(bakedSample.a);
     const float latitudeRatio = max(abs(unitDirection.z), 1.0e-5) * 4.545455;
     sample.galacticStarDensityWeight = saturate(

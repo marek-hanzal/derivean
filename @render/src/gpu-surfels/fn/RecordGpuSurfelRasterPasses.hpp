@@ -72,13 +72,14 @@ namespace derivean::render::gpuSurfels {
     SDL_EndGPUComputePass(brickCullPass);
 
     // Pass 2: Indirect per-surfel culling, prefix-hash distance thinning, and small vs 16x16 tile binning.
-    const std::array<SDL_GPUStorageBufferReadWriteBinding, 4U> binWriteBindings{{
+    const std::array<SDL_GPUStorageBufferReadWriteBinding, 5U> binWriteBindings{{
         {.buffer = resources.smallVisibleSurfelIndicesBuffer, .cycle = false},
         {.buffer = resources.tileSurfelCountsBuffer, .cycle = false},
         {.buffer = resources.tileSurfelListsBuffer, .cycle = false},
         {.buffer = resources.indirectAndCountersBuffer, .cycle = false},
+        {.buffer = resources.nonEmptyTileIndicesBuffer, .cycle = false},
     }};
-    SDL_GPUComputePass* binPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, binWriteBindings.data(), 4U);
+    SDL_GPUComputePass* binPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, binWriteBindings.data(), 5U);
     if (binPass == nullptr) {
         return false;
     }
@@ -103,6 +104,7 @@ namespace derivean::render::gpuSurfels {
     const GpuSurfelFrameUniforms& frameUniforms, const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrame,
     const world::PlanetSurfaceUniforms& surfaceUniforms) noexcept {
     constexpr std::uint32_t smallSurfelIndirectByteOffset = 16U;
+    constexpr std::uint32_t nonEmptyTileIndirectByteOffset = 48U;
 
     // Path A Subpass 1: 32-bit atomic InterlockedMax depth rasterization for <= 4x4 px surfels.
     const SDL_GPUStorageBufferReadWriteBinding depthWriteBinding{.buffer = visibilityResources.visibilityDepthBuffer,
@@ -111,10 +113,11 @@ namespace derivean::render::gpuSurfels {
     if (smallDepthPass == nullptr) {
         return false;
     }
-    const std::array<SDL_GPUBuffer*, 3U> smallDepthReadBuffers{
-        resources.smallVisibleSurfelIndicesBuffer, resources.surfelPoolBuffer, resources.indirectAndCountersBuffer};
+    const std::array<SDL_GPUBuffer*, 4U> smallDepthReadBuffers{
+        resources.smallVisibleSurfelIndicesBuffer, resources.surfelPoolBuffer, resources.indirectAndCountersBuffer,
+        resources.brickSlotOriginBuffer};
     SDL_BindGPUComputePipeline(smallDepthPass, pipelines.rasterizeSmallDepthPipeline);
-    SDL_BindGPUComputeStorageBuffers(smallDepthPass, 0U, smallDepthReadBuffers.data(), 3U);
+    SDL_BindGPUComputeStorageBuffers(smallDepthPass, 0U, smallDepthReadBuffers.data(), 4U);
     SDL_PushGPUComputeUniformData(commandBuffer, 0U, &frameUniforms, sizeof(frameUniforms));
     SDL_PushGPUComputeUniformData(commandBuffer, 1U, &cameraFrame, sizeof(cameraFrame));
     SDL_PushGPUComputeUniformData(commandBuffer, 2U, &surfaceUniforms, sizeof(surfaceUniforms));
@@ -128,18 +131,18 @@ namespace derivean::render::gpuSurfels {
     if (smallWinnerPass == nullptr) {
         return false;
     }
-    const std::array<SDL_GPUBuffer*, 4U> smallWinnerReadBuffers{
+    const std::array<SDL_GPUBuffer*, 5U> smallWinnerReadBuffers{
         resources.smallVisibleSurfelIndicesBuffer, resources.surfelPoolBuffer, resources.indirectAndCountersBuffer,
-        visibilityResources.visibilityDepthBuffer};
+        visibilityResources.visibilityDepthBuffer, resources.brickSlotOriginBuffer};
     SDL_BindGPUComputePipeline(smallWinnerPass, pipelines.rasterizeSmallWinnerPipeline);
-    SDL_BindGPUComputeStorageBuffers(smallWinnerPass, 0U, smallWinnerReadBuffers.data(), 4U);
+    SDL_BindGPUComputeStorageBuffers(smallWinnerPass, 0U, smallWinnerReadBuffers.data(), 5U);
     SDL_PushGPUComputeUniformData(commandBuffer, 0U, &frameUniforms, sizeof(frameUniforms));
     SDL_PushGPUComputeUniformData(commandBuffer, 1U, &cameraFrame, sizeof(cameraFrame));
     SDL_PushGPUComputeUniformData(commandBuffer, 2U, &surfaceUniforms, sizeof(surfaceUniforms));
     SDL_DispatchGPUComputeIndirect(smallWinnerPass, resources.indirectAndCountersBuffer, smallSurfelIndirectByteOffset);
     SDL_EndGPUComputePass(smallWinnerPass);
 
-    // Path B: 16x16 screen-tile groupshared rasterizer for > 4x4 px foreground surfels (zero global atomics).
+    // Path B: Indirect-dispatched 16x16 screen-tile groupshared rasterizer for ONLY non-empty large-surfel tiles.
     const std::array<SDL_GPUStorageBufferReadWriteBinding, 2U> largeTileWriteBindings{{
         {.buffer = visibilityResources.visibilityDepthBuffer, .cycle = false},
         {.buffer = visibilityResources.visibilitySurfelWinnerBuffer, .cycle = false},
@@ -149,15 +152,15 @@ namespace derivean::render::gpuSurfels {
     if (largeTilePass == nullptr) {
         return false;
     }
-    const std::array<SDL_GPUBuffer*, 3U> largeTileReadBuffers{
-        resources.tileSurfelCountsBuffer, resources.tileSurfelListsBuffer, resources.surfelPoolBuffer};
+    const std::array<SDL_GPUBuffer*, 5U> largeTileReadBuffers{
+        resources.tileSurfelCountsBuffer, resources.tileSurfelListsBuffer, resources.surfelPoolBuffer,
+        resources.brickSlotOriginBuffer, resources.nonEmptyTileIndicesBuffer};
     SDL_BindGPUComputePipeline(largeTilePass, pipelines.rasterizeLargeTilesPipeline);
-    SDL_BindGPUComputeStorageBuffers(largeTilePass, 0U, largeTileReadBuffers.data(), 3U);
+    SDL_BindGPUComputeStorageBuffers(largeTilePass, 0U, largeTileReadBuffers.data(), 5U);
     SDL_PushGPUComputeUniformData(commandBuffer, 0U, &frameUniforms, sizeof(frameUniforms));
     SDL_PushGPUComputeUniformData(commandBuffer, 1U, &cameraFrame, sizeof(cameraFrame));
     SDL_PushGPUComputeUniformData(commandBuffer, 2U, &surfaceUniforms, sizeof(surfaceUniforms));
-    SDL_DispatchGPUCompute(largeTilePass, frameUniforms.viewportDimensionsAndTileGrid.z,
-                           frameUniforms.viewportDimensionsAndTileGrid.w, 1U);
+    SDL_DispatchGPUComputeIndirect(largeTilePass, resources.indirectAndCountersBuffer, nonEmptyTileIndirectByteOffset);
     SDL_EndGPUComputePass(largeTilePass);
 
     // Path C: Channel 7 Unified Visibility Resolve with smooth sub-pixel Band A SDF fade & Toksvig specular AA.
@@ -174,11 +177,11 @@ namespace derivean::render::gpuSurfels {
     if (resolvePass == nullptr) {
         return false;
     }
-    const std::array<SDL_GPUBuffer*, 3U> resolveReadBuffers{visibilityResources.visibilitySurfelWinnerBuffer,
-                                                            visibilityResources.visibilityDepthBuffer,
-                                                            resources.surfelPoolBuffer};
+    const std::array<SDL_GPUBuffer*, 4U> resolveReadBuffers{
+        visibilityResources.visibilitySurfelWinnerBuffer, visibilityResources.visibilityDepthBuffer,
+        resources.surfelPoolBuffer, resources.brickSlotOriginBuffer};
     SDL_BindGPUComputePipeline(resolvePass, pipelines.resolveVisibilityPipeline);
-    SDL_BindGPUComputeStorageBuffers(resolvePass, 0U, resolveReadBuffers.data(), 3U);
+    SDL_BindGPUComputeStorageBuffers(resolvePass, 0U, resolveReadBuffers.data(), 4U);
     SDL_PushGPUComputeUniformData(commandBuffer, 0U, &frameUniforms, sizeof(frameUniforms));
     SDL_PushGPUComputeUniformData(commandBuffer, 1U, &cameraFrame, sizeof(cameraFrame));
     SDL_PushGPUComputeUniformData(commandBuffer, 2U, &surfaceUniforms, sizeof(surfaceUniforms));

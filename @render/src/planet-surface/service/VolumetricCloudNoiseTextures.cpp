@@ -34,7 +34,7 @@ bool VolumetricCloudNoiseTextures::initialize(SDL_GPUDevice* gpuDevice, core::Wo
         return SDL_SetError("VolumetricCloudNoiseTextures requires a valid GPU device");
     }
 
-    const VolumetricCloudNoiseData& noiseData = acquireSharedVolumetricCloudNoiseData(workQueue);
+    const VolumetricCloudNoiseData noiseData = buildVolumetricCloudNoiseData(workQueue);
     const auto shapeMipSpans = buildMipSpanList(noiseData.shapeMipLevels);
     const auto detailMipSpans = buildMipSpanList(noiseData.detailMipLevels);
 

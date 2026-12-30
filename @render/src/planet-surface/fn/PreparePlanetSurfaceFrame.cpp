@@ -104,7 +104,7 @@ bool updatePlanetSurfaceClipmapAndWeathering(
     SDL_GPUCommandBuffer* commandBuffer, const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
     const engine::surfaceExplorer::SurfaceRelief* relief, const PlanetSurfaceDrawOptions& options,
     const sparseSdf::SparseSignedDistanceRenderer& sparseSignedDistanceRenderer, SurfaceLightingClipmap& surfaceClipmap,
-    PlanetSurfacePreparedFrame& preparedFrameInOut) {
+    PlanetSurfaceClockAndExposureState& clockAndExposure, PlanetSurfacePreparedFrame& preparedFrameInOut) {
     PlanetSurfaceUniforms& surfaceUniforms = preparedFrameInOut.surfaceUniforms;
     const glm::vec4 clipmapSun{glm::vec3(surfaceUniforms.localSunAndCellsPerSide),
                                surfaceUniforms.solarIrradianceAndLightingOptions.x};
@@ -120,7 +120,7 @@ bool updatePlanetSurfaceClipmapAndWeathering(
     if (!surfaceClipmap.update(commandBuffer, explorer, radiusMeters, relief, clipmapSun, clipmapMoon,
                                hasValidClipmap ? sparseSignedDistanceRenderer.columnContextClipmapBuffer() : nullptr,
                                hasValidClipmap ? &sparseSignedDistanceRenderer.activeGridUniforms() : nullptr,
-                               sparseSignedDistanceRenderer.lastDirtyClipmapRingMask(),
+                               sparseSignedDistanceRenderer.lastMutatedSolidClipmapRingMask(),
                                sparseSignedDistanceRenderer.columnContextClipmapState().hasAnyHighEmissionCells,
                                clipmapAtmosphericShellParameters, surfaceUniforms.atmosphericOptics,
                                options.allowProgressiveChunkStreaming && options.allowStaggeredClipmapReset)) {
@@ -130,7 +130,8 @@ bool updatePlanetSurfaceClipmapAndWeathering(
     surfaceUniforms.surfaceClipmap = surfaceClipmap.uniforms();
     surfaceUniforms.surfaceWeatheringAndValleyHazeParameters = evaluateSurfaceWeatheringAndValleyHazeParameters(
         explorer, radiusMeters, relief, options.surfaceAtmosphericPressureScale,
-        hasValidClipmap ? &sparseSignedDistanceRenderer.columnContextClipmapState() : nullptr);
+        hasValidClipmap ? &sparseSignedDistanceRenderer.columnContextClipmapState() : nullptr,
+        &clockAndExposure.cachedWeatheringReliefBounds, sparseSignedDistanceRenderer.lastMutatedSolidClipmapRingMask());
     const float valleyHazeScaleHeightMeters = surfaceUniforms.surfaceWeatheringAndValleyHazeParameters.w;
     if (valleyHazeScaleHeightMeters > 1.0f) {
         const float planetRadiusSingle = std::max(surfaceUniforms.eyeMetersAndRadius.w, 1.0f);

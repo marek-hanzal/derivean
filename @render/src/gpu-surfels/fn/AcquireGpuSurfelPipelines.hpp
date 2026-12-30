@@ -31,7 +31,7 @@ struct GpuSurfelPipelineSet {
     pipelines.scatterSurfelsPipeline = graphicsDevice.acquireCachedComputePipeline({
         .resourcePath = "shader/gpu-surfels/ScatterSparseSdfSurfels.comp",
         .readOnlyStorageBufferCount = 4U,
-        .readWriteStorageBufferCount = 2U,
+        .readWriteStorageBufferCount = 3U,
         .readOnlyStorageTextureCount = 1U,
         .uniformBufferCount = 2U,
         .threadCountX = gpuSurfelSlotsPerBrick,
@@ -60,7 +60,7 @@ struct GpuSurfelPipelineSet {
     pipelines.cullAndBinSurfelsPipeline = graphicsDevice.acquireCachedComputePipeline({
         .resourcePath = "shader/gpu-surfels/CullAndBinSurfels.comp",
         .readOnlyStorageBufferCount = 3U,
-        .readWriteStorageBufferCount = 4U,
+        .readWriteStorageBufferCount = 5U,
         .readOnlyStorageTextureCount = 1U,
         .uniformBufferCount = 4U,
         .threadCountX = gpuSurfelSlotsPerBrick,
@@ -70,7 +70,7 @@ struct GpuSurfelPipelineSet {
     });
     pipelines.rasterizeSmallDepthPipeline = graphicsDevice.acquireCachedComputePipeline({
         .resourcePath = "shader/gpu-surfels/RasterizeSmallSurfelsDepth.comp",
-        .readOnlyStorageBufferCount = 3U,
+        .readOnlyStorageBufferCount = 4U,
         .readWriteStorageBufferCount = 1U,
         .uniformBufferCount = 3U,
         .threadCountX = 64U,
@@ -79,7 +79,7 @@ struct GpuSurfelPipelineSet {
     });
     pipelines.rasterizeSmallWinnerPipeline = graphicsDevice.acquireCachedComputePipeline({
         .resourcePath = "shader/gpu-surfels/RasterizeSmallSurfelsWinner.comp",
-        .readOnlyStorageBufferCount = 4U,
+        .readOnlyStorageBufferCount = 5U,
         .readWriteStorageBufferCount = 1U,
         .uniformBufferCount = 3U,
         .threadCountX = 64U,
@@ -88,7 +88,7 @@ struct GpuSurfelPipelineSet {
     });
     pipelines.rasterizeLargeTilesPipeline = graphicsDevice.acquireCachedComputePipeline({
         .resourcePath = "shader/gpu-surfels/RasterizeLargeSurfelTiles.comp",
-        .readOnlyStorageBufferCount = 3U,
+        .readOnlyStorageBufferCount = 5U,
         .readWriteStorageBufferCount = 2U,
         .uniformBufferCount = 3U,
         .threadCountX = gpuSurfelTileSizePixels,
@@ -97,7 +97,7 @@ struct GpuSurfelPipelineSet {
     });
     pipelines.resolveVisibilityPipeline = graphicsDevice.acquireCachedComputePipeline({
         .resourcePath = "shader/gpu-surfels/ResolveSurfelVisibility.comp",
-        .readOnlyStorageBufferCount = 3U,
+        .readOnlyStorageBufferCount = 4U,
         .readWriteStorageBufferCount = 1U,
         .readWriteStorageTextureCount = 1U,
         .uniformBufferCount = 3U,

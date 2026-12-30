@@ -63,8 +63,11 @@ inline void queryColumnContextElevationEnvelopeMeters(const ColumnContextClipmap
         downwardMarginMetersOut = maximumDownward;
         return std::isfinite(minimumElevation) && std::isfinite(maximumElevation);
     };
-    for (std::uint32_t ringIndex = 0U; ringIndex < sparseSdfClipmapRingCount; ++ringIndex) {
-        const bool isLastRing = (ringIndex + 1U == sparseSdfClipmapRingCount);
+    const std::uint32_t startRingIndex = std::min(clipmapState.minimumValidRingIndex, sparseSdfClipmapRingCount - 1U);
+    const std::uint32_t endRingCount =
+        std::clamp(clipmapState.maximumValidRingCount, startRingIndex + 1U, sparseSdfClipmapRingCount);
+    for (std::uint32_t ringIndex = startRingIndex; ringIndex < endRingCount; ++ringIndex) {
+        const bool isLastRing = (ringIndex + 1U == endRingCount);
         if (queryRing(clipmapState.rings[ringIndex], isLastRing)) {
             return;
         }

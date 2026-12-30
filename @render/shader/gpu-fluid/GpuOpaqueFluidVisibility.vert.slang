@@ -31,7 +31,7 @@ uint loadOpaqueVisibleFluidIndex(uint slotIndex) {
 
 GpuFluidMeshletVertex loadOpaqueFluidVertex(uint linearVertexIndex) {
 #ifdef DERIVEAN_DXIL
-    return fluidMeshletVertices.Load<GpuFluidMeshletVertex>(linearVertexIndex * 80u);
+    return fluidMeshletVertices.Load<GpuFluidMeshletVertex>(linearVertexIndex * gpuFluidMeshletVertexByteStride);
 #else
     return fluidMeshletVertices[linearVertexIndex];
 #endif
@@ -50,6 +50,6 @@ GpuOpaqueFluidVisibilityVertexOutput vertexMain(uint vertexIdentifier : SV_Verte
     GpuOpaqueFluidVisibilityVertexOutput output;
     output.clipPosition = mul(uniforms.viewProjection, float4(projection.eyeRelativePointMeters, 1.0));
     output.meshletIndex = meshletIndex;
-    output.fluidPresence = saturate(vertex.meltIcePresenceAndVelocity.z);
+    output.fluidPresence = unpackGpuFluidMeshletPresence(vertex);
     return output;
 }

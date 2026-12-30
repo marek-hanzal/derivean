@@ -2,6 +2,7 @@
 #pragma once
 
 #include "gpu-meshlets/GpuTerrainMeshletShared.slang"
+#include "visibility-buffer/VisibilityBufferCommon.slang"
 
 static const uint gpuFluidMeshletRingGridSide = 16u;
 static const uint gpuFluidMeshletInnerHoleSide = 8u;
@@ -9,19 +10,67 @@ static const uint gpuFluidMeshletRingZeroCount = 256u;
 static const uint gpuFluidMeshletOuterRingCount = 192u;
 static const uint gpuFluidMeshletRingCount = 15u;
 static const uint gpuFluidMeshletTotalCount = 2944u;
+static const uint gpuFluidMeshletVertexByteStride = 48u;
 
 static const uint gpuFluidKindEmpty = 0u;
 static const uint gpuFluidKindTranslucent = 1u;
 static const uint gpuFluidKindOpaque = 2u;
 
-// Matches C++ GpuFluidMeshletVertex (80 bytes = 5 x float4, layout-compatible with GpuFluidCommon.slang).
+// Matches C++ GpuFluidMeshletVertex (48 bytes = 3 x 16B std140, -40% VRAM & vertex bandwidth vs 80B).
 struct GpuFluidMeshletVertex {
     float4 chartPositionAndDepthMeters;
-    float4 chartNormalAndTemperatureKelvin;
-    float4 meltIcePresenceAndVelocity;
-    float4 opticalAbsorptionAndCrustSkin;
-    float4 oceanWaveStateAndDirectionChart;
+    // x: snorm16x2 octahedral chart normal, y: f16x2(temperatureKelvin, flowVelocityMetersPerSecond),
+    // z: unorm8x4(meltFraction, iceCoverFraction, fluidPresence, coolingCrustOrAeration),
+    // w: f16x2(oceanSignificantWaveHeightMeters, oceanPeakWavePeriodSeconds).
+    uint4 packedNormalThermalAndState;
+    // x: f16x2(opticalAbsorption.rg), y: f16x2(opticalAbsorption.b, 0.0), z: f16x2(dominantWaveDirectionChart.xy), w: 0.
+    uint4 packedOpticsAndWaveDirection;
 };
+
+GpuFluidMeshletVertex packGpuFluidMeshletVertex(
+    float4 chartPositionAndDepthMeters, float3 chartNormalUnit, float temperatureKelvin, float meltFraction,
+    float iceCoverFraction, float fluidPresence, float flowVelocityMetersPerSecond, float3 opticalAbsorptionRgb,
+    float coolingCrustOrAeration, float4 oceanWaveStateAndDirectionChart
+) {
+    GpuFluidMeshletVertex vertex;
+    vertex.chartPositionAndDepthMeters = chartPositionAndDepthMeters;
+    vertex.packedNormalThermalAndState = uint4(
+        packOctahedralUnitNormalSnorm16(chartNormalUnit),
+        packHalf2Words(float2(temperatureKelvin, flowVelocityMetersPerSecond)),
+        packUnorm8x4Words(float4(meltFraction, iceCoverFraction, fluidPresence, coolingCrustOrAeration)),
+        packHalf2Words(oceanWaveStateAndDirectionChart.xy));
+    vertex.packedOpticsAndWaveDirection = uint4(
+        packHalf2Words(opticalAbsorptionRgb.xy),
+        packHalf2Words(float2(opticalAbsorptionRgb.z, 0.0)),
+        packHalf2Words(oceanWaveStateAndDirectionChart.zw),
+        0u);
+    return vertex;
+}
+
+void unpackGpuFluidMeshletVertexAttributes(
+    GpuFluidMeshletVertex vertex, out float4 chartNormalAndTemperatureKelvinOut,
+    out float4 meltIcePresenceAndVelocityOut, out float4 opticalAbsorptionAndCrustSkinOut,
+    out float4 oceanWaveStateAndDirectionChartOut
+) {
+    const float3 chartNormalUnit = unpackOctahedralUnitNormalSnorm16(vertex.packedNormalThermalAndState.x);
+    const float2 temperatureAndVelocity = unpackHalf2Words(vertex.packedNormalThermalAndState.y);
+    const float4 stateChannels = unpackUnorm8x4Words(vertex.packedNormalThermalAndState.z);
+    const float2 waveHeightAndPeriod = unpackHalf2Words(vertex.packedNormalThermalAndState.w);
+    const float2 absorptionRedGreen = unpackHalf2Words(vertex.packedOpticsAndWaveDirection.x);
+    const float2 absorptionBlueAndUnused = unpackHalf2Words(vertex.packedOpticsAndWaveDirection.y);
+    const float2 waveDirection = unpackHalf2Words(vertex.packedOpticsAndWaveDirection.z);
+
+    chartNormalAndTemperatureKelvinOut = float4(chartNormalUnit, temperatureAndVelocity.x);
+    meltIcePresenceAndVelocityOut = float4(stateChannels.x, stateChannels.y, stateChannels.z, temperatureAndVelocity.y);
+    opticalAbsorptionAndCrustSkinOut =
+        float4(absorptionRedGreen.x, absorptionRedGreen.y, absorptionBlueAndUnused.x, stateChannels.w);
+    oceanWaveStateAndDirectionChartOut =
+        float4(waveHeightAndPeriod.x, waveHeightAndPeriod.y, waveDirection.x, waveDirection.y);
+}
+
+float unpackGpuFluidMeshletPresence(GpuFluidMeshletVertex vertex) {
+    return float((vertex.packedNormalThermalAndState.z >> 16u) & 0xFFu) * (1.0 / 255.0);
+}
 
 // Matches C++ GpuFluidMeshletDescriptor (48 bytes = 3 x float4).
 struct GpuFluidMeshletDescriptor {

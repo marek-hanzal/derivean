@@ -1,6 +1,6 @@
-// Cohesive Band A GPU surfel scatter kernel (276 lines): scans each newly-baked 9x9x9 Band A SDF brick for
+// Cohesive Band A GPU surfel scatter kernel (270 lines): scans each newly-baked 9x9x9 Band A SDF brick for
 // |sdf| < voxelSize crossings, runs 2 Newton-Raphson isosurface projections, orients frames by gradSdf(p), and writes
-// compact 24 B data-driven surfels into the persistent brick-coupled GPU pool (ALWAYS cycle = false).
+// compact 16 B brick-local data-driven surfels into the persistent brick-coupled GPU pool (ALWAYS cycle = false).
 #include "gpu-surfels/GpuSurfelSubstrateProfile.slang"
 #include "sparse-sdf/SparseSdfClipmapSampling.slang"
 #include "sparse-sdf/SparseSdfRaymarchCommon.slang"
@@ -14,6 +14,7 @@ ByteAddressBuffer stackRecipes : register(t4, space0);
 ByteAddressBuffer stratigraphyRecords : register(t5, space0);
 RWStructuredBuffer<GpuSurfelRecord> surfelPoolBuffer : register(u0, space1);
 RWStructuredBuffer<GpuSurfelBrickSummary> brickScatterSummaryBuffer : register(u1, space1);
+RWStructuredBuffer<float4> brickSlotOriginBuffer : register(u2, space1);
 ConstantBuffer<SparseSdfGridUniforms> gridUniforms : register(b0, space2);
 ConstantBuffer<uint4> scatterDispatchHeader : register(b1, space2);
 #else
@@ -25,6 +26,7 @@ StructuredBuffer<GpuGeologicalStackRecipe> stackRecipes;
 StructuredBuffer<GpuColumnStratigraphyRecord> stratigraphyRecords;
 RWStructuredBuffer<GpuSurfelRecord> surfelPoolBuffer;
 RWStructuredBuffer<GpuSurfelBrickSummary> brickScatterSummaryBuffer;
+RWStructuredBuffer<float4> brickSlotOriginBuffer;
 Sampler3D sparseSdfBrickAtlas;
 Texture3D<uint> sparseSdfIndirectionClipmap;
 #endif
@@ -54,14 +56,6 @@ GpuGeologicalStackRecipe loadScatterStackRecipe(uint index) {
     return stackRecipes.Load<GpuGeologicalStackRecipe>(index * 208u);
 #else
     return stackRecipes[index];
-#endif
-}
-
-GpuColumnStratigraphyRecord loadScatterStratigraphyRecord(uint index) {
-#ifdef DERIVEAN_DXIL
-    return stratigraphyRecords.Load<GpuColumnStratigraphyRecord>(index * 528u);
-#else
-    return stratigraphyRecords[index];
 #endif
 }
 
@@ -236,14 +230,13 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
             const GpuColumnContextCell columnContext = sampleScatterColumnContext(gridUniforms, projectedPointMeters.xz);
             const uint packedMetadata = columnContext.packedMetadata;
             const GpuGeologicalStackRecipe stackRecipe = loadScatterStackRecipe(packedMetadata & 0x3FFu);
-            const GpuColumnStratigraphyRecord stratigraphyRecord =
-                loadScatterStratigraphyRecord((packedMetadata >> 10u) & 0x3FFu);
+            const uint stratigraphyIndex = (packedMetadata >> 10u) & 0x3FFu;
 
             UnpackedGpuSurfel synthesizedSurfel;
             if (synthesizeDataDrivenSurfelAtSurface(gridUniforms, projectedPointMeters, surfaceChartNormalUnit, ringIndex,
-                                                    columnSeed, columnContext, stackRecipe, stratigraphyRecord,
-                                                    synthesizedSurfel)) {
-                outputRecord = packGpuSurfelRecord(synthesizedSurfel);
+                                                    columnSeed, columnContext, stackRecipe, stratigraphyRecords,
+                                                    stratigraphyIndex, synthesizedSurfel)) {
+                outputRecord = packGpuSurfelRecordLocal(synthesizedSurfel, brickOriginChartMeters, brickEdgeMeters);
                 uint previousActiveCount = 0u;
                 InterlockedAdd(sharedActiveSurfelCount, 1u, previousActiveCount);
                 const uint orderedElevation = encodeOrderedSortableFloat(synthesizedSurfel.chartPositionMeters.y);
@@ -272,5 +265,6 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         GpuSurfelBrickSummary summary;
         summary.surfelCountAndElevationBounds = uint4(activeCount, asuint(minimumElevation), asuint(maximumElevation), 1u);
         brickScatterSummaryBuffer[slotIndex] = summary;
+        brickSlotOriginBuffer[slotIndex] = float4(brickOriginChartMeters, brickEdgeMeters);
     }
 }

@@ -15,11 +15,13 @@ struct GpuTerrainMeshletPipelineSet {
     SDL_GPUComputePipeline* resetIndirectPipeline = nullptr;
     SDL_GPUComputePipeline* cullMeshletsPipeline = nullptr;
     SDL_GPUGraphicsPipeline* visibilityPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* visibilityNoCutoutPipeline = nullptr;
     SDL_GPUGraphicsPipeline* shadowDepthPipeline = nullptr;
 
     [[nodiscard]] bool isComplete() const noexcept {
         return buildMeshletsPipeline != nullptr && resetIndirectPipeline != nullptr &&
-               cullMeshletsPipeline != nullptr && visibilityPipeline != nullptr && shadowDepthPipeline != nullptr;
+               cullMeshletsPipeline != nullptr && visibilityPipeline != nullptr &&
+               visibilityNoCutoutPipeline != nullptr && shadowDepthPipeline != nullptr;
     }
 };
 
@@ -67,6 +69,14 @@ struct GpuTerrainMeshletPipelineSet {
     pipelines.visibilityPipeline = world::acquireSurfaceDepthGraphicsPipeline(
         graphicsDevice, "gpu-terrain-meshlet-visibility", visibilityBuffer::visibilityPayloadTextureFormat,
         visibilityVertexSpecification, visibilityFragmentSpecification, true, SDL_GPU_COMPAREOP_GREATER,
+        SDL_GPU_CULLMODE_BACK);
+    constexpr device::ShaderLoadSpecification visibilityNoCutoutFragmentSpecification{
+        .resourcePath = "shader/gpu-meshlets/GpuTerrainMeshletVisibilityNoCutout.frag",
+        .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
+    };
+    pipelines.visibilityNoCutoutPipeline = world::acquireSurfaceDepthGraphicsPipeline(
+        graphicsDevice, "gpu-terrain-meshlet-visibility-no-cutout", visibilityBuffer::visibilityPayloadTextureFormat,
+        visibilityVertexSpecification, visibilityNoCutoutFragmentSpecification, true, SDL_GPU_COMPAREOP_GREATER,
         SDL_GPU_CULLMODE_BACK);
 
     constexpr device::ShaderLoadSpecification shadowVertexSpecification{

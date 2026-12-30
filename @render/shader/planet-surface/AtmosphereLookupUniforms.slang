@@ -92,6 +92,51 @@ void sampleAerialPerspectiveFroxelVolume(
     airTransmittanceOut = exp(-spectralOpticalDepth);
 }
 
+// Extends the aerial froxel volume smoothly beyond maximumAerialDistanceMeters using C^1-matched Beer-Lambert
+// radiative-transfer extrapolation across slices 30..31 so distant horizon terrain matches without per-pixel cloud/air raymarching.
+void sampleAerialPerspectiveFroxelVolumeWithHorizonTail(
+    Sampler3D inscatterVolume, Sampler3D opticalDepthVolume, AtmosphereLookupSamplingUniforms lookupUniforms,
+    float2 clipPositionPixels, float viewDistanceMeters, out float3 airTransmittanceOut, out float3 airInscatterOut
+) {
+    const float maximumFroxelDistanceMeters = max(lookupUniforms.aerialRangeAndLookupFlags.x, 1.0);
+    if (viewDistanceMeters <= maximumFroxelDistanceMeters) {
+        sampleAerialPerspectiveFroxelVolume(
+            inscatterVolume, opticalDepthVolume, lookupUniforms, clipPositionPixels, viewDistanceMeters,
+            airTransmittanceOut, airInscatterOut);
+        return;
+    }
+    const float2 screenCoordinate = saturate(
+        (clipPositionPixels - lookupUniforms.viewportOriginAndInverseSize.xy) *
+        lookupUniforms.viewportOriginAndInverseSize.zw
+    );
+    const float2 froxelHorizontalCoordinate = float2(
+        (screenCoordinate.x * aerialFroxelMaximumXIndex + 0.5) * (1.0 / aerialFroxelWidthTexels),
+        (screenCoordinate.y * aerialFroxelMaximumYIndex + 0.5) * (1.0 / aerialFroxelHeightTexels)
+    );
+    const float3 coordinateSlice30 = float3(froxelHorizontalCoordinate, 30.5 * aerialFroxelInverseDepth);
+    const float3 coordinateSlice31 = float3(froxelHorizontalCoordinate, 31.5 * aerialFroxelInverseDepth);
+    const float3 inscatterSlice30 = max(inscatterVolume.SampleLevel(coordinateSlice30, 0.0).rgb, float3(0.0));
+    const float3 inscatterSlice31 = max(inscatterVolume.SampleLevel(coordinateSlice31, 0.0).rgb, float3(0.0));
+    const float3 opticalDepthSlice30 = max(opticalDepthVolume.SampleLevel(coordinateSlice30, 0.0).rgb, float3(0.0));
+    const float3 opticalDepthSlice31 = max(opticalDepthVolume.SampleLevel(coordinateSlice31, 0.0).rgb, float3(0.0));
+
+    const float distanceSlice30 = (30.0 * 30.0) * aerialFroxelInverseMaximumSliceSquared * maximumFroxelDistanceMeters;
+    const float segmentLengthMeters = max(maximumFroxelDistanceMeters - distanceSlice30, 1.0);
+    const float extraDistanceMeters = clamp(viewDistanceMeters - maximumFroxelDistanceMeters, 0.0, 2.0 * maximumFroxelDistanceMeters);
+    const float extraSegmentRatio = extraDistanceMeters / segmentLengthMeters;
+
+    const float3 deltaOpticalDepth = max(opticalDepthSlice31 - opticalDepthSlice30, float3(0.0));
+    const float3 extraOpticalDepth = deltaOpticalDepth * extraSegmentRatio;
+    airTransmittanceOut = exp(-(opticalDepthSlice31 + extraOpticalDepth));
+    const float3 analyticTailRatio =
+        (float3(1.0) - exp(-extraOpticalDepth)) / max(exp(deltaOpticalDepth) - float3(1.0), float3(1.0e-5));
+    const float3 tailScale = float3(
+        deltaOpticalDepth.x > 1.0e-3 ? min(analyticTailRatio.x, extraSegmentRatio) : extraSegmentRatio,
+        deltaOpticalDepth.y > 1.0e-3 ? min(analyticTailRatio.y, extraSegmentRatio) : extraSegmentRatio,
+        deltaOpticalDepth.z > 1.0e-3 ? min(analyticTailRatio.z, extraSegmentRatio) : extraSegmentRatio);
+    airInscatterOut = inscatterSlice31 + max(inscatterSlice31 - inscatterSlice30, float3(0.0)) * tailScale;
+}
+
 // Samples the cached 256x64 2D direct Beer-Lambert transmittance lookup texture parameterized by
 // (sqrt(horizon-clamped zenith cosine fraction), sqrt(altitude fraction)).
 float3 sampleAtmosphereDirectTransmittanceLookup(

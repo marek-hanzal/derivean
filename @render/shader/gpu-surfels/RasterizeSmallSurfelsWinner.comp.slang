@@ -8,6 +8,7 @@ ByteAddressBuffer smallVisibleSurfelIndicesBuffer : register(t0, space0);
 ByteAddressBuffer surfelPoolBuffer : register(t1, space0);
 ByteAddressBuffer indirectAndCountersBuffer : register(t2, space0);
 ByteAddressBuffer visibilityDepthBuffer : register(t3, space0);
+ByteAddressBuffer brickSlotOriginBuffer : register(t4, space0);
 RWStructuredBuffer<uint> visibilitySurfelWinnerBuffer : register(u0, space1);
 ConstantBuffer<GpuSurfelFrameUniforms> frameUniforms : register(b0, space2);
 ConstantBuffer<VisibilityCameraFrameUniforms> cameraFrame : register(b1, space2);
@@ -20,6 +21,7 @@ StructuredBuffer<uint> smallVisibleSurfelIndicesBuffer;
 StructuredBuffer<GpuSurfelRecord> surfelPoolBuffer;
 StructuredBuffer<uint> indirectAndCountersBuffer;
 StructuredBuffer<uint> visibilityDepthBuffer;
+StructuredBuffer<float4> brickSlotOriginBuffer;
 RWStructuredBuffer<uint> visibilitySurfelWinnerBuffer;
 #endif
 
@@ -47,6 +49,14 @@ uint loadWinnerSmallSurfelCount() {
 #endif
 }
 
+float4 loadWinnerSmallSurfelBrickOrigin(uint slotIndex) {
+#ifdef DERIVEAN_DXIL
+    return brickSlotOriginBuffer.Load<float4>(slotIndex * gpuSurfelBrickSlotOriginByteStride);
+#else
+    return brickSlotOriginBuffer[slotIndex];
+#endif
+}
+
 uint loadCommittedVisibilityDepthBits(uint pixelLinearIndex) {
 #ifdef DERIVEAN_DXIL
     return visibilityDepthBuffer.Load(pixelLinearIndex * 4u);
@@ -65,7 +75,8 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     }
 
     const uint surfelPoolIndex = loadWinnerSmallSurfelIndex(visibleIndex);
-    const UnpackedGpuSurfel surfel = unpackGpuSurfelRecord(loadWinnerSmallSurfelRecord(surfelPoolIndex));
+    const UnpackedGpuSurfel surfel = unpackGpuSurfelRecordWithOrigin(
+        loadWinnerSmallSurfelRecord(surfelPoolIndex), loadWinnerSmallSurfelBrickOrigin(surfelPoolIndex >> 6u));
     const EvaluatedSurfelProjection projection = evaluateSurfelScreenProjection(
         surfel, surfaceUniforms, cameraFrame, frameUniforms.observerChartAndElapsedSeconds.w, true);
     const SmallSurfelRasterBounds bounds = computeSmallSurfelRasterBounds(projection, cameraFrame);

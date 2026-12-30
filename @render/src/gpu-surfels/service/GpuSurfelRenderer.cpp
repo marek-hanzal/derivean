@@ -33,8 +33,8 @@ bool GpuSurfelRenderer::initialize(const device::GraphicsDevice& graphicsDevice)
     }
 
     pipelines_ = acquireGpuSurfelPipelineSet(graphicsDevice);
-    if (!pipelines_.isComplete() || !createGpuSurfelBufferResources(device_, resources_)) {
-        std::fprintf(stderr, "[gpu-surfels] failed initializing compute pipelines or persistent pool buffers.\n");
+    if (!pipelines_.isComplete()) {
+        std::fprintf(stderr, "[gpu-surfels] failed initializing compute pipelines.\n");
         release();
         return false;
     }
@@ -48,7 +48,7 @@ void GpuSurfelRenderer::release() noexcept {
     device_ = nullptr;
     linearClampSampler_ = nearestClampSampler_ = nullptr;
     pipelines_ = {};
-    supported_ = activeForCurrentFrame_ = hasPendingGpuSubmission_ = false;
+    supported_ = resourcesAllocated_ = activeForCurrentFrame_ = hasPendingGpuSubmission_ = false;
     needsFullActiveRescatter_ = true;
     synchronizedBrickPoolGeneration_ = 0U;
     activeBrickCount_ = lastScatteredBrickCount_ = 0U;
@@ -63,13 +63,22 @@ bool GpuSurfelRenderer::prepareAndScatterFrame(SDL_GPUCommandBuffer* commandBuff
     lastScatteredBrickCount_ = 0U;
     lastScatterEncodeMilliseconds_ = 0.0;
     lastRasterEncodeMilliseconds_ = 0.0;
-    if (!supported_ || commandBuffer == nullptr || !sparseSdfRenderer.isActiveForCurrentFrame()) {
+    if (!supported_ || commandBuffer == nullptr || !sparseSdfRenderer.isActiveForCurrentFrame() ||
+        sparseSdfRenderer.activeBrickCount() == 0U) {
         if (sparseSdfRenderer.frameIdentityChangedThisFrame()) {
             needsFullActiveRescatter_ = true;
             synchronizedBrickPoolGeneration_ = 0U;
             activeBrickCount_ = 0U;
         }
         return true;
+    }
+
+    if (!resourcesAllocated_) {
+        if (!createGpuSurfelBufferResources(device_, resources_)) {
+            return false;
+        }
+        resourcesAllocated_ = true;
+        needsFullActiveRescatter_ = true;
     }
 
     const auto started = std::chrono::steady_clock::now();
@@ -127,7 +136,7 @@ bool GpuSurfelRenderer::recordSurfelVisibilityPasses(
     std::uint32_t hiZWidthPixels, std::uint32_t hiZHeightPixels, std::uint32_t hiZMipCount, float nearPlaneMeters,
     float farPlaneMeters, const std::optional<SDL_Rect>& viewport) noexcept {
     lastRasterEncodeMilliseconds_ = 0.0;
-    if (!activeForCurrentFrame_ || activeBrickCount_ == 0U || commandBuffer == nullptr ||
+    if (!activeForCurrentFrame_ || !resourcesAllocated_ || activeBrickCount_ == 0U || commandBuffer == nullptr ||
         visibilityResources.visibilityPayloadTexture == nullptr ||
         visibilityResources.visibilityDepthBuffer == nullptr || visibilityResources.resolvedSurfaceBuffer == nullptr ||
         visibilityResources.visibilitySurfelWinnerBuffer == nullptr ||

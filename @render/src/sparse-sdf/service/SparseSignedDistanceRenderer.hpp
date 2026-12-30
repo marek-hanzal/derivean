@@ -125,6 +125,14 @@ class SparseSignedDistanceRenderer final {
         return clipmapState_.lastDirtyRingMask;
     }
 
+    [[nodiscard]] std::uint32_t lastMutatedSolidClipmapRingMask() const noexcept {
+        return clipmapState_.lastMutatedSolidRingMask;
+    }
+
+    [[nodiscard]] std::uint32_t lastDirtyFluidClipmapRingMask() const noexcept {
+        return clipmapState_.lastDirtyFluidRingMask;
+    }
+
     [[nodiscard]] std::shared_ptr<const engine::surfaceExplorer::LocalSignedDistanceCollisionField>
     latestCollisionField() const noexcept {
         return collisionBubbleController_.latestCollisionField();
@@ -187,6 +195,7 @@ class SparseSignedDistanceRenderer final {
 
     SDL_GPUTransferBuffer* clipmapTransferBuffer_ = nullptr;
     SDL_GPUTransferBuffer* tablesTransferBuffer_ = nullptr;
+    SDL_GPUTransferBuffer* gridUniformTransferBuffer_ = nullptr;
     SDL_GPUTransferBuffer* indirectionTransferBuffer_ = nullptr;
     SDL_GPUTransferBuffer* bakeJobsTransferBuffer_ = nullptr;
 

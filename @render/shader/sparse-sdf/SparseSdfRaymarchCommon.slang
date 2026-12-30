@@ -1,5 +1,6 @@
-// Shared cascaded 4-ring toroidal 3D indirection clipmap lookup, C^0 hardware trilinear 9x9x9 R16_FLOAT brick pool
-// sampling, and 3D SDF Cone-Traced Soft Contact Shadows (Aaltonen 2018) & Deep Crevice AO (Evans 2015; docs/credits.md).
+// Cohesive Band A Sparse SDF lookup & cone-tracing header (284 lines): cascaded 4-ring power-of-two indirection
+// clipmap lookup, C^0 hardware trilinear 9x9x9 R16_FLOAT brick pool sampling, and 3D SDF Cone-Traced Soft Contact
+// Shadows (Aaltonen 2018) & Deep Crevice AO (Evans 2015; docs/credits.md).
 #pragma once
 
 #include "sparse-sdf/SparseSdfSharedTypes.slang"
@@ -14,13 +15,21 @@ struct SparseSdfRingQuery {
     int3 brickCoordinate;
 };
 
-int wrapSparseSdfIndirectionCoordinate(int coordinate, uint dimension) {
-    const int signedDimension = int(dimension);
-    int wrapped = coordinate % signedDimension;
-    if (wrapped < 0) {
-        wrapped += signedDimension;
+int3 wrapSparseSdfIndirectionCoordinatePowerOfTwo(int3 brickCoordinate, uint ringIndex) {
+    const int horizontalMask = (ringIndex == 3u) ? 63 : 31;
+    return int3(brickCoordinate.x & horizontalMask, brickCoordinate.y & 31, brickCoordinate.z & horizontalMask);
+}
+
+uint resolveFirstCandidateSparseSdfRing(SparseSdfGridUniforms grid, float3 chartPointMeters) {
+    const float horizontalOffset = max(abs(chartPointMeters.x - grid.observerChartAndElapsedSeconds.x),
+                                       abs(chartPointMeters.z - grid.observerChartAndElapsedSeconds.z));
+    if (horizontalOffset > 70.0) {
+        return 3u;
     }
-    return wrapped;
+    if (horizontalOffset > 35.0) {
+        return 2u;
+    }
+    return horizontalOffset > 17.5 ? 1u : 0u;
 }
 
 void fetchSparseSdfRingDescriptor(SparseSdfGridUniforms grid, uint ringIndex, out int3 brickOriginOut,
@@ -70,11 +79,9 @@ SparseSdfRingQuery sampleSparseSdfBrickPool(SparseSdfGridUniforms grid, Sampler3
             localBrick.z >= int(ringDimensions.z)) {
             continue;
         }
-        const int wrappedX = wrapSparseSdfIndirectionCoordinate(brickCoordinate.x, ringDimensions.x);
-        const int wrappedY = wrapSparseSdfIndirectionCoordinate(brickCoordinate.y, ringDimensions.y);
-        const int wrappedZ = wrapSparseSdfIndirectionCoordinate(brickCoordinate.z, ringDimensions.z) +
-                             int(ringIndex * grid.atlasGridDimensionsAndReserved.w);
-        const uint slotValue = indirectionClipmap.Load(int4(wrappedX, wrappedY, wrappedZ, 0));
+        const int3 wrapped = wrapSparseSdfIndirectionCoordinatePowerOfTwo(brickCoordinate, ringIndex);
+        const int wrappedZ = wrapped.z + int(ringIndex * grid.atlasGridDimensionsAndReserved.w);
+        const uint slotValue = indirectionClipmap.Load(int4(wrapped.x, wrapped.y, wrappedZ, 0));
         if (slotValue == sparseSdfBrickFallbackCoarserSentinel) {
             continue;
         }
@@ -102,27 +109,48 @@ SparseSdfRingQuery sampleSparseSdfBrickPool(SparseSdfGridUniforms grid, Sampler3
     return result;
 }
 
-float computeBrickSlabExitDistanceMeters(float3 chartPointMeters, float3 rayDirectionChartUnit, int3 brickCoordinate,
-                                         float brickEdgeMeters) {
+float3 computeSafeInverseRayDirection(float3 rayDirectionUnit) {
+    const float3 signDir = float3(
+        rayDirectionUnit.x >= 0.0 ? 1.0 : -1.0,
+        rayDirectionUnit.y >= 0.0 ? 1.0 : -1.0,
+        rayDirectionUnit.z >= 0.0 ? 1.0 : -1.0);
+    return float3(
+        abs(rayDirectionUnit.x) > 1.0e-5 ? (1.0 / rayDirectionUnit.x) : (signDir.x * 1.0e6),
+        abs(rayDirectionUnit.y) > 1.0e-5 ? (1.0 / rayDirectionUnit.y) : (signDir.y * 1.0e6),
+        abs(rayDirectionUnit.z) > 1.0e-5 ? (1.0 / rayDirectionUnit.z) : (signDir.z * 1.0e6));
+}
+
+float computeBrickSlabExitDistanceMetersFast(float3 chartPointMeters, float3 rayDirectionChartUnit,
+                                             float3 inverseRayDirection, int3 brickCoordinate,
+                                             float brickEdgeMeters) {
     const float3 brickMinimum = float3(brickCoordinate) * brickEdgeMeters;
     const float3 brickMaximum = brickMinimum + float3(brickEdgeMeters, brickEdgeMeters, brickEdgeMeters);
+    const float3 exitPlanes = float3(
+        rayDirectionChartUnit.x > 0.0 ? brickMaximum.x : brickMinimum.x,
+        rayDirectionChartUnit.y > 0.0 ? brickMaximum.y : brickMinimum.y,
+        rayDirectionChartUnit.z > 0.0 ? brickMaximum.z : brickMinimum.z);
+    const float3 slabT = max((exitPlanes - chartPointMeters) * inverseRayDirection, float3(0.0, 0.0, 0.0));
     float exitDistance = 1.0e6;
     if (abs(rayDirectionChartUnit.x) > 1.0e-5) {
-        const float planeX = rayDirectionChartUnit.x > 0.0 ? brickMaximum.x : brickMinimum.x;
-        exitDistance = min(exitDistance, max((planeX - chartPointMeters.x) / rayDirectionChartUnit.x, 0.0));
+        exitDistance = min(exitDistance, slabT.x);
     }
     if (abs(rayDirectionChartUnit.y) > 1.0e-5) {
-        const float planeY = rayDirectionChartUnit.y > 0.0 ? brickMaximum.y : brickMinimum.y;
-        exitDistance = min(exitDistance, max((planeY - chartPointMeters.y) / rayDirectionChartUnit.y, 0.0));
+        exitDistance = min(exitDistance, slabT.y);
     }
     if (abs(rayDirectionChartUnit.z) > 1.0e-5) {
-        const float planeZ = rayDirectionChartUnit.z > 0.0 ? brickMaximum.z : brickMinimum.z;
-        exitDistance = min(exitDistance, max((planeZ - chartPointMeters.z) / rayDirectionChartUnit.z, 0.0));
+        exitDistance = min(exitDistance, slabT.z);
     }
     if (exitDistance > 1.0e5) {
         exitDistance = brickEdgeMeters;
     }
     return max(exitDistance, 0.002) + 0.004;
+}
+
+float computeBrickSlabExitDistanceMeters(float3 chartPointMeters, float3 rayDirectionChartUnit, int3 brickCoordinate,
+                                         float brickEdgeMeters) {
+    return computeBrickSlabExitDistanceMetersFast(
+        chartPointMeters, rayDirectionChartUnit, computeSafeInverseRayDirection(rayDirectionChartUnit),
+        brickCoordinate, brickEdgeMeters);
 }
 
 // Hybrid 3D SDF Cone-Traced Soft Contact Shadows for Band A (0..120 m) capturing true 3D overhangs, arches, and ledges.
@@ -141,11 +169,15 @@ float evaluateSparseSdfConeSoftShadow(SparseSdfGridUniforms grid, Sampler3D bric
     }
 
     const float3 origin = hitChartPointMeters + hitChartNormalUnit * clamp(0.32 + 0.006 * eyeDistanceMeters, 0.32, 1.05);
+    const float3 inverseSunDirection = computeSafeInverseRayDirection(sunDirectionChartUnit);
     const float penumbraSharpness = 10.0;
     float visibility = 1.0;
     float previousDistance = 1.0e4;
     float rayDistance = 0.45;
     const float maximumShadowDistance = 64.0;
+
+    const bool hasBrickVerticalBounds = grid.activeBrickVerticalBoundsAndReserved.z > 0.5;
+    const float maximumActiveBrickY = grid.activeBrickVerticalBoundsAndReserved.y;
 
     [loop]
     for (uint stepIndex = 0u; stepIndex < 22u; ++stepIndex) {
@@ -153,14 +185,20 @@ float evaluateSparseSdfConeSoftShadow(SparseSdfGridUniforms grid, Sampler3D bric
             break;
         }
         const float3 samplePoint = origin + sunDirectionChartUnit * rayDistance;
-        const SparseSdfRingQuery query = sampleSparseSdfBrickPool(grid, brickAtlas, indirectionClipmap, samplePoint, 0u);
+        if (hasBrickVerticalBounds && samplePoint.y > maximumActiveBrickY) {
+            break;
+        }
+        const uint coneScaleRing = rayDistance > 16.0 ? 3u : (rayDistance > 6.0 ? 2u : (rayDistance > 2.0 ? 1u : 0u));
+        const uint minimumRing = max(resolveFirstCandidateSparseSdfRing(grid, samplePoint), coneScaleRing);
+        const SparseSdfRingQuery query =
+            sampleSparseSdfBrickPool(grid, brickAtlas, indirectionClipmap, samplePoint, minimumRing);
         if (!query.valid) {
             break;
         }
         if (query.slotIndex == sparseSdfBrickEmptyAirSentinel) {
             const float slabExit =
-                computeBrickSlabExitDistanceMeters(samplePoint, sunDirectionChartUnit, query.brickCoordinate,
-                                                   query.brickEdgeMeters);
+                computeBrickSlabExitDistanceMetersFast(samplePoint, sunDirectionChartUnit, inverseSunDirection,
+                                                       query.brickCoordinate, query.brickEdgeMeters);
             previousDistance = 1.0e4;
             rayDistance += max(slabExit, 0.35);
             continue;
@@ -218,13 +256,22 @@ float evaluateSparseSdfConeAmbientOcclusion(SparseSdfGridUniforms grid, Sampler3
     const float sampleRadii[5] = {0.45, 1.15, 2.40, 5.00, 9.50};
     const float sampleWeights[5] = {0.34, 0.28, 0.20, 0.12, 0.06};
 
+    const bool hasBrickVerticalBounds = grid.activeBrickVerticalBoundsAndReserved.z > 0.5;
+    const float maximumActiveBrickY = grid.activeBrickVerticalBoundsAndReserved.y;
+
     float occlusionAccumulation = 0.0;
     [unroll]
     for (uint tapIndex = 0u; tapIndex < 5u; ++tapIndex) {
         const float radius = sampleRadii[tapIndex];
         const float3 probeDirection = (tapIndex & 1u) == 0u ? coneDirectionA : coneDirectionB;
         const float3 probePoint = probeOrigin + probeDirection * radius;
-        const SparseSdfRingQuery query = sampleSparseSdfBrickPool(grid, brickAtlas, indirectionClipmap, probePoint, 0u);
+        if (hasBrickVerticalBounds && probePoint.y > maximumActiveBrickY) {
+            continue;
+        }
+        const uint tapMinimumRing = tapIndex == 0u ? 0u : (tapIndex == 1u ? 1u : (tapIndex <= 3u ? 2u : 3u));
+        const uint minimumRing = max(resolveFirstCandidateSparseSdfRing(grid, probePoint), tapMinimumRing);
+        const SparseSdfRingQuery query =
+            sampleSparseSdfBrickPool(grid, brickAtlas, indirectionClipmap, probePoint, minimumRing);
         if (!query.valid || query.slotIndex == sparseSdfBrickEmptyAirSentinel) {
             continue;
         }

@@ -1,8 +1,9 @@
-// Per-channel surface optics helpers unpacked from the compact 48-byte ResolvedSurfaceSample for the Single
+// Cohesive per-channel deferred surface optics header (253 lines): unpacks the compact 32-byte ResolvedSurfaceSample
 // Fullscreen Deferred Shading Pass: terrain matter unpacking, 3D surfel PBR + foliage velvet/backscatter + Toksvig AA,
 // dynamic boulder dielectric shading, and opaque fluid consolidated-ice / molten-crust evaluation (ZERO ddx/ddy).
 #pragma once
 
+#include "planet-surface/PlanetChartProjectionCommon.slang"
 #include "planet-surface/SurfaceDielectricShading.slang"
 #include "planet-surface/SurfaceFlashlight.slang"
 #include "planet-surface/SurfaceVolumetricMatterShading.slang"
@@ -14,40 +15,49 @@
 #endif
 
 ResolvedTerrainMatterInputs unpackResolvedTerrainMatterInputs(ResolvedSurfaceSample sample,
-                                                              float3 materialCoordinatesMeters) {
-    const float2 albedoRedGreen = unpackHalf2Words(sample.word0.y);
-    const float2 albedoBlueAndOcclusion = unpackHalf2Words(sample.word0.z);
-    const float4 opticalParameters = unpackUnorm8x4Words(sample.word0.w);
-    const float2 horizontalAndVerticalFootprint = unpackHalf2Words(sample.word1.x);
-    const float2 isotropicFootprintAndCurvature = unpackHalf2Words(sample.word1.y);
-    const float surfaceTemperatureKelvin = f16tof32(sample.word1.z & 0xFFFFu);
-    const float moltenPlateWeight = float((sample.word1.z >> 16u) & 0xFFu) * (1.0 / 255.0);
-    const float fractureProximity = float((sample.word1.z >> 24u) & 0xFFu) * (1.0 / 255.0);
-    const float2 stratigraphicOffsetAndFootprint = unpackHalf2Words(sample.word1.w);
+                                                              float3 materialCoordinatesMeters,
+                                                              float3 surfaceNormalUnit, float3 radialUpUnit) {
+    float3 linearAlbedoRgb = float3(0.0, 0.0, 0.0);
+    float bakedOcclusion = 1.0;
+    unpackGamma2AlbedoAndOcclusionUnorm8x4(sample.word0.y, linearAlbedoRgb, bakedOcclusion);
+    const float4 opticalParameters = unpackUnorm8x4Words(sample.word0.z);
+    const float surfaceTemperatureKelvin = f16tof32(sample.word0.w & 0xFFFFu);
+    const float fractureProximity = float((sample.word0.w >> 16u) & 0xFFu) * (1.0 / 255.0);
+    const float moltenPlateWeight = ((sample.word0.w >> 24u) & 1u) != 0u ? 1.0 : 0.0;
 
-    const float4 bedrockLithologyWeights = unpackUnorm8x4Words(sample.word2.x);
-    const float4 midSurfaceWeights = unpackUnorm8x4Words(sample.word2.y);
-    const float4 tailWeights = unpackUnorm8x4Words(sample.word2.z);
-    const float evaporiteWeight = midSurfaceWeights.x;
-    const float talusWeight = midSurfaceWeights.y;
-    const float soilClayWeight = midSurfaceWeights.z;
-    const float sandAeolianWeight = midSurfaceWeights.w;
-    const float vegetationTurfWeight = tailWeights.x;
-    const float snowFirnWeight = tailWeights.y;
-    const float glacialBlueIceWeight = tailWeights.z;
-    const float bedrockWeight = saturate(bedrockLithologyWeights.x + bedrockLithologyWeights.y +
-                                         bedrockLithologyWeights.z + bedrockLithologyWeights.w + evaporiteWeight);
+    const float2 horizontalAndVerticalFootprint = unpackHalf2Words(sample.word1.x);
+    const float2 stratigraphicOffsetAndCurvature = unpackHalf2Words(sample.word1.y);
+    const float normalUpAbs = max(abs(dot(surfaceNormalUnit, radialUpUnit)), 0.18);
+    const float normalHorizontalAbs = max(sqrt(max(1.0 - normalUpAbs * normalUpAbs, 0.0)), 0.18);
+    const float isotropicFootprintMeters = clamp(
+        horizontalAndVerticalFootprint.x < 63.5
+            ? (horizontalAndVerticalFootprint.x * normalUpAbs)
+            : (horizontalAndVerticalFootprint.y * normalHorizontalAbs),
+        1.0e-3, 64.0);
+    const float stratigraphicFootprintMeters = max(horizontalAndVerticalFootprint.y, 1.0e-3);
+
+    const uint packedMatterClasses = sample.word1.z;
+    const uint primaryMatterClass = packedMatterClasses & 0xFu;
+    const uint secondaryMatterClass = (packedMatterClasses >> 4u) & 0xFu;
+    const float secondaryMatterBlend = float((packedMatterClasses >> 8u) & 0xFFu) * (1.0 / 255.0);
+    float4 primarySurfaceWeights = float4(0.0, 0.0, 0.0, 0.0);
+    float4 cryosphereAndSandWeights = float4(0.0, 0.0, 0.0, 0.0);
+    float4 bedrockLithologyWeights = float4(0.0, 0.0, 0.0, 0.0);
+    accumulateSurfaceMatterClassWeights(primaryMatterClass, 1.0 - secondaryMatterBlend, primarySurfaceWeights,
+                                        cryosphereAndSandWeights, bedrockLithologyWeights);
+    accumulateSurfaceMatterClassWeights(secondaryMatterClass, secondaryMatterBlend, primarySurfaceWeights,
+                                        cryosphereAndSandWeights, bedrockLithologyWeights);
 
     float3 stratigraphicGradientDirectionChart = float3(0.0, 1.0, 0.0);
     float stratigraphicDipExposure = 0.0;
-    unpackSignedVectorAndUnorm8(sample.word2.w, 1.25, stratigraphicGradientDirectionChart, stratigraphicDipExposure);
+    unpackSignedVectorAndUnorm8(sample.word1.w, 1.25, stratigraphicGradientDirectionChart, stratigraphicDipExposure);
 
     ResolvedTerrainMatterInputs inputs;
     inputs.materialCoordinatesMeters = materialCoordinatesMeters;
-    inputs.linearAlbedoRgb = float3(albedoRedGreen.x, albedoRedGreen.y, albedoBlueAndOcclusion.x);
-    inputs.bakedVolumetricOcclusion = albedoBlueAndOcclusion.y;
-    inputs.primarySurfaceWeights = float4(bedrockWeight, talusWeight, soilClayWeight, vegetationTurfWeight);
-    inputs.cryosphereAndSandWeights = float4(snowFirnWeight, glacialBlueIceWeight, sandAeolianWeight, evaporiteWeight);
+    inputs.linearAlbedoRgb = linearAlbedoRgb;
+    inputs.bakedVolumetricOcclusion = bakedOcclusion;
+    inputs.primarySurfaceWeights = primarySurfaceWeights;
+    inputs.cryosphereAndSandWeights = cryosphereAndSandWeights;
     inputs.bedrockLithologyWeights = bedrockLithologyWeights;
     inputs.roughness = opticalParameters.x;
     inputs.wetness = opticalParameters.y;
@@ -55,15 +65,15 @@ ResolvedTerrainMatterInputs unpackResolvedTerrainMatterInputs(ResolvedSurfaceSam
     inputs.surfaceTemperatureKelvin = surfaceTemperatureKelvin;
     inputs.moltenPlateWeight = moltenPlateWeight;
     inputs.waterContactProximity = opticalParameters.w;
-    inputs.stratigraphicHeightMeters = materialCoordinatesMeters.y + stratigraphicOffsetAndFootprint.x;
+    inputs.stratigraphicHeightMeters = materialCoordinatesMeters.y + stratigraphicOffsetAndCurvature.x;
     inputs.fractureProximity = fractureProximity;
     inputs.horizontalFootprintMeters = horizontalAndVerticalFootprint.x;
     inputs.verticalFootprintMeters = horizontalAndVerticalFootprint.y;
-    inputs.isotropicFootprintMeters = isotropicFootprintAndCurvature.x;
-    inputs.stratigraphicFootprintMeters = stratigraphicOffsetAndFootprint.y;
+    inputs.isotropicFootprintMeters = isotropicFootprintMeters;
+    inputs.stratigraphicFootprintMeters = stratigraphicFootprintMeters;
     inputs.stratigraphicGradientDirectionChart = stratigraphicGradientDirectionChart;
     inputs.stratigraphicDipExposure = stratigraphicDipExposure;
-    inputs.analyticalScaledCurvature = isotropicFootprintAndCurvature.y;
+    inputs.analyticalScaledCurvature = stratigraphicOffsetAndCurvature.y;
     return inputs;
 }
 
@@ -73,14 +83,13 @@ float3 evaluateDeferredThreeDimensionalSurfelRadiance(
     float3 diffuseSkyAndBounceIrradiance, SurfaceFlashlightLightSample flashlightSample, float screenSpaceOcclusion,
     out float emissionTemperatureKelvinOut
 ) {
-    const float2 albedoRedGreen = unpackHalf2Words(sample.word0.y);
-    const float2 albedoBlueAndOcclusion = unpackHalf2Words(sample.word0.z);
-    const float4 surfelParameters = unpackUnorm8x4Words(sample.word0.w);
+    float3 resolvedAlbedoRgb = float3(0.0, 0.0, 0.0);
+    float localOcclusion = 1.0;
+    unpackGamma2AlbedoAndOcclusionUnorm8x4(sample.word0.y, resolvedAlbedoRgb, localOcclusion);
+    const float4 surfelParameters = unpackUnorm8x4Words(sample.word0.z);
     const float2 wetnessAndNormalVariance = unpackHalf2Words(sample.word1.x);
 
-    const float3 resolvedAlbedoRgb =
-        max(float3(albedoRedGreen.x, albedoRedGreen.y, albedoBlueAndOcclusion.x), float3(0.0, 0.0, 0.0));
-    const float localOcclusion = saturate(albedoBlueAndOcclusion.y);
+    localOcclusion = saturate(localOcclusion);
     const float resolvedRoughness = clamp(surfelParameters.x, 0.10, 0.98);
     const float surfelHeightFraction = saturate(surfelParameters.y);
     const float cavityAmbientOcclusion = saturate(surfelParameters.z);
@@ -108,7 +117,7 @@ float3 evaluateDeferredThreeDimensionalSurfelRadiance(
             directSolarIrradianceOverPi * resolvedAlbedoRgb * (0.24 * backlightLobe * (0.35 + 0.65 * surfelHeightFraction));
     }
 
-    emissionTemperatureKelvinOut = f16tof32(sample.word1.z & 0xFFFFu);
+    emissionTemperatureKelvinOut = f16tof32(sample.word0.w & 0xFFFFu);
     return reflectedRadiance;
 }
 
@@ -136,11 +145,10 @@ float3 evaluateDeferredDynamicVoxelRadiance(
     float lunarIrradianceScale, float3 skyDomeIrradiance, SurfaceFlashlightLightSample flashlightSample,
     float screenSpaceOcclusion, out float3 directEmissionRadianceOut
 ) {
-    const float2 albedoRedGreen = unpackHalf2Words(sample.word0.y);
-    const float2 albedoBlueAndUnused = unpackHalf2Words(sample.word0.z);
-    const float4 voxelParameters = unpackUnorm8x4Words(sample.word0.w);
-    const float3 rockAlbedo =
-        max(float3(albedoRedGreen.x, albedoRedGreen.y, albedoBlueAndUnused.x), float3(0.0, 0.0, 0.0));
+    float3 rockAlbedo = float3(0.0, 0.0, 0.0);
+    float unusedOcclusion = 1.0;
+    unpackGamma2AlbedoAndOcclusionUnorm8x4(sample.word0.y, rockAlbedo, unusedOcclusion);
+    const float4 voxelParameters = unpackUnorm8x4Words(sample.word0.z);
     const float rockPerceptualRoughness = clamp(voxelParameters.x, 0.58, 0.90);
     const float rockMicrofacetAlpha = rockPerceptualRoughness * rockPerceptualRoughness;
     const float rockNormalReflectance = 0.032;
@@ -168,7 +176,7 @@ float3 evaluateDeferredDynamicVoxelRadiance(
         evaluateDielectricRoughFresnel(normalDotView, rockPerceptualRoughness, rockNormalReflectance);
     const float skySheenWeight = roughFresnelView * (1.0 - rockPerceptualRoughness) * 0.25 * screenSpaceOcclusion;
     const float3 occludedSkyDomeIrradiance = skyDomeIrradiance * screenSpaceOcclusion;
-    const float temperatureKelvin = f16tof32(sample.word1.z & 0xFFFFu);
+    const float temperatureKelvin = f16tof32(sample.word0.w & 0xFFFFu);
     directEmissionRadianceOut = computePhysicalBlackbodyLinearColor(temperatureKelvin) * referenceSilicateThermalEmissivity;
     return (1.0 - skySheenWeight) * rockAlbedo * (occludedSkyDomeIrradiance + directDiffuseIrradiance) +
            directSpecularRadiance + skySheenWeight * occludedSkyDomeIrradiance;
@@ -183,11 +191,11 @@ float3 evaluateDeferredOpaqueFluidRadiance(
     SurfaceFlashlightLightSample flashlightSample, float eyeDistanceMeters, float screenSpaceOcclusion,
     out float emissionTemperatureKelvinOut
 ) {
-    const float4 fluidParameters = unpackUnorm8x4Words(sample.word0.w);
+    const float4 fluidParameters = unpackUnorm8x4Words(sample.word0.z);
     const float meltFraction = fluidParameters.y;
     const float iceCoverFraction = fluidParameters.z;
     const float coolingCrustSkinFraction = fluidParameters.w;
-    const float bulkTemperatureKelvin = max(f16tof32(sample.word1.z & 0xFFFFu), 1.0);
+    const float bulkTemperatureKelvin = max(f16tof32(sample.word0.w & 0xFFFFu), 1.0);
     const float meltWeight = smoothstep(0.01, 0.16, meltFraction);
     const float iceWeight = iceCoverFraction * (1.0 - meltWeight);
 
@@ -195,6 +203,24 @@ float3 evaluateDeferredOpaqueFluidRadiance(
         materialCoordinatesMeters, uniforms.surfaceGrid.xy, uniforms.surfaceGrid.z, eyeDistanceMeters);
 
     const float3 chilledSilicateAlbedo = float3(0.068, 0.064, 0.060);
+    const float2 derivativeXHorizontal = unpackHalf2Words(sample.word1.y);
+    const float2 derivativeYHorizontal = unpackHalf2Words(sample.word1.z);
+    const float3 materialDerivativeX = float3(derivativeXHorizontal.x, 0.0, derivativeXHorizontal.y);
+    const float3 materialDerivativeY = float3(derivativeYHorizontal.x, 0.0, derivativeYHorizontal.y);
+
+    // Evaluate molten crust first so fully molten ocean pixels skip redundant chilled-silicate/ice dielectric PBR.
+    const OpaqueFluidMoltenCrustResult moltenCrust = evaluateOpaqueFluidMoltenCrustShading(
+        magmaCrustUniforms, meltWeight, bulkTemperatureKelvin, chilledSilicateAlbedo, materialCoordinatesMeters,
+        materialDerivativeX, materialDerivativeY, macroNormalUnit, radialUpUnit, viewDirectionUnit, sunDirectionUnit,
+        directSolarIrradianceOverPi, moonDirectionUnit, directMoonIrradianceOverPi, diffuseSkyAndBounceIrradiance,
+        flashlightSample, uniforms.chartEastWorldAndReserved.xyz, uniforms.chartUpWorldAndReserved.xyz,
+        uniforms.chartSouthWorldAndReserved.xyz, eyeDistanceMeters, screenSpaceOcclusion, microRelief);
+
+    if (moltenCrust.activeBlendWeight >= 0.9999) {
+        emissionTemperatureKelvinOut = moltenCrust.resolvedTemperatureKelvin;
+        return moltenCrust.reflectedRadianceRgb;
+    }
+
     const float3 consolidatedIceAlbedo = float3(0.76, 0.82, 0.88);
     const float3 baseSurfaceAlbedo = lerp(chilledSilicateAlbedo, consolidatedIceAlbedo, iceWeight) *
                                      (1.0 + 0.32 * (microRelief.albedoModulation - 0.5));
@@ -215,17 +241,6 @@ float3 evaluateDeferredOpaqueFluidRadiance(
         saturate(microRelief.cavityOcclusion * screenSpaceOcclusion), 1.0, true, 0.0);
     float resolvedEmissionTemperatureKelvin = bulkTemperatureKelvin * meltWeight;
 
-    const float2 derivativeXHorizontal = unpackHalf2Words(sample.word1.w);
-    const float2 derivativeYHorizontal = unpackHalf2Words(sample.word2.w);
-    const float3 materialDerivativeX = float3(derivativeXHorizontal.x, 0.0, derivativeXHorizontal.y);
-    const float3 materialDerivativeY = float3(derivativeYHorizontal.x, 0.0, derivativeYHorizontal.y);
-
-    const OpaqueFluidMoltenCrustResult moltenCrust = evaluateOpaqueFluidMoltenCrustShading(
-        magmaCrustUniforms, meltWeight, bulkTemperatureKelvin, chilledSilicateAlbedo, materialCoordinatesMeters,
-        materialDerivativeX, materialDerivativeY, macroNormalUnit, radialUpUnit, viewDirectionUnit, sunDirectionUnit,
-        directSolarIrradianceOverPi, moonDirectionUnit, directMoonIrradianceOverPi, diffuseSkyAndBounceIrradiance,
-        flashlightSample, uniforms.chartEastWorldAndReserved.xyz, uniforms.chartUpWorldAndReserved.xyz,
-        uniforms.chartSouthWorldAndReserved.xyz, eyeDistanceMeters, screenSpaceOcclusion, microRelief);
     if (moltenCrust.activeBlendWeight > 1.0e-3) {
         reflectedRadiance = lerp(reflectedRadiance, moltenCrust.reflectedRadianceRgb, moltenCrust.activeBlendWeight);
         resolvedEmissionTemperatureKelvin =

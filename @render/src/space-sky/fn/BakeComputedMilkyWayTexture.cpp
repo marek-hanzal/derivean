@@ -29,9 +29,11 @@ SDL_GPUTexture* bakeComputedMilkyWayTexture(const device::GraphicsDevice& graphi
         return nullptr;
     }
 
+    // 2048x1024 RGBA8_UNORM with gamma-2 radiance encoding (range [0, 2.0]) + exact linear dust transmittance in alpha:
+    // halves Milky Way VRAM from 16.00 MiB to 8.00 MiB while preserving 14-bit-equivalent scotopic dark precision.
     const SDL_GPUTextureCreateInfo textureInformation{
         .type = SDL_GPU_TEXTURETYPE_2D,
-        .format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
+        .format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
         .usage = SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_TEXTUREUSAGE_SAMPLER,
         .width = milkyWayTextureWidthTexels,
         .height = milkyWayTextureHeightTexels,

@@ -23,7 +23,7 @@ inline constexpr std::uint32_t visibilityDrawIdentifierMask = 0x1FFFFFFFU;
 inline constexpr std::uint32_t dynamicVoxelPrimitiveBitCount = 12U;
 
 inline constexpr std::uint32_t visibilityComputeThreadGroupSize = 8U;
-inline constexpr std::uint32_t resolvedSurfaceSampleByteSize = 48U;
+inline constexpr std::uint32_t resolvedSurfaceSampleByteSize = 32U;
 inline constexpr std::uint32_t initialVisibilityDrawRecordCapacity = 4096U;
 inline constexpr std::uint32_t maximumVisibilityDrawRecordCapacity = 65536U;
 

@@ -104,7 +104,7 @@ BandBReliefParallaxResult evaluateBandBSteepWallReliefParallax(
     float convergedFieldHeight = previousFieldHeight;
 
     // 5-step linear search + 1-step secant intersection (Policarpo et al. 2005; Tatarchuk 2006).
-    [unroll]
+    [loop]
     for (uint stepIndex = 1u; stepIndex <= 5u; ++stepIndex) {
         const float currentRayHeight = 1.0 - float(stepIndex) * 0.20;
         const float3 probeChartPoint = chartPointMeters + stepDirectionChart * (float(stepIndex) * stepScaleMeters);

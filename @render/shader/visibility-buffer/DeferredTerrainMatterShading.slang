@@ -21,7 +21,8 @@ float3 evaluateDeferredTerrainMatterRadiance(
     float eyeDistanceMeters, float screenSpaceOcclusion, bool applyBandBSteepWallRelief,
     out float emissionTemperatureKelvinOut
 ) {
-    ResolvedTerrainMatterInputs terrainInputs = unpackResolvedTerrainMatterInputs(sample, materialCoordinatesMeters);
+    ResolvedTerrainMatterInputs terrainInputs =
+        unpackResolvedTerrainMatterInputs(sample, materialCoordinatesMeters, surfaceNormalUnit, radialUpUnit);
     float3 effectiveSurfaceNormalUnit = surfaceNormalUnit;
     float reliefCavityOcclusion = 1.0;
     float reliefDirectSelfShadow = 1.0;

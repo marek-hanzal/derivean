@@ -1,6 +1,7 @@
 #pragma once
 
 #include "math/fn/Smoothstep.hpp"
+#include "planet-surface/schema/PlanetSurfaceClockAndExposureState.hpp"
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
 #include "sparse-sdf/schema/ColumnContextClipmapState.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
@@ -25,8 +26,11 @@ namespace derivean::render::world {
 // Evaluates C-infinity circularly windowed soft-minimum basin floor and soft-maximum ridge elevation directly from
 // the unified 7-ring ColumnContextClipmapState (zero popping as the observer translates across valleys and plateaus).
 inline bool evaluateSmoothLocalClipmapReliefBounds(const sparseSdf::ColumnContextClipmapState& columnContextClipmap,
-                                                   double& floorElevationMetersOut,
-                                                   double& reliefSpanMetersOut) noexcept {
+                                                   double& floorElevationMetersOut, double& reliefSpanMetersOut,
+                                                   CachedSurfaceWeatheringReliefBounds* cachedBounds = nullptr,
+                                                   std::uint64_t sourceRunIdentity = 0U,
+                                                   std::uint64_t reliefBaseRevision = 0U,
+                                                   std::uint32_t mutatedSolidRingMask = 0xFFFFFFFFU) noexcept {
     // Prefer Ring 3 (96 m cells, +-6.1 km) for valley-scale relief, falling back to Ring 2 (16 m, +-1 km) or Ring 4.
     constexpr std::array<std::uint32_t, 3U> preferredRingOrder{3U, 2U, 4U};
     std::uint32_t selectedRingIndex = sparseSdf::sparseSdfClipmapRingCount;
@@ -42,6 +46,18 @@ inline bool evaluateSmoothLocalClipmapReliefBounds(const sparseSdf::ColumnContex
         return false;
     }
 
+    const auto& selectedRing = columnContextClipmap.rings[selectedRingIndex];
+    const bool ringMutated = (mutatedSolidRingMask & (1U << selectedRingIndex)) != 0U;
+    if (cachedBounds != nullptr && cachedBounds->valid && !ringMutated &&
+        cachedBounds->sourceRunIdentity == sourceRunIdentity &&
+        cachedBounds->reliefBaseRevision == reliefBaseRevision &&
+        cachedBounds->selectedRingIndex == selectedRingIndex && cachedBounds->originCellX == selectedRing.originCellX &&
+        cachedBounds->originCellZ == selectedRing.originCellZ) {
+        floorElevationMetersOut = cachedBounds->floorElevationMeters;
+        reliefSpanMetersOut = cachedBounds->reliefSpanMeters;
+        return true;
+    }
+
     constexpr std::uint32_t sideCells = sparseSdf::sparseSdfClipmapRingSide;
     constexpr std::uint32_t sideMask = sideCells - 1U;
     constexpr std::uint32_t sampleStrideCells = 4U;
@@ -49,7 +65,6 @@ inline bool evaluateSmoothLocalClipmapReliefBounds(const sparseSdf::ColumnContex
     constexpr std::size_t maximumSampleCount = static_cast<std::size_t>(samplesPerAxis) * samplesPerAxis;
     constexpr double halfSide = 0.5 * static_cast<double>(sideCells);
 
-    const auto& selectedRing = columnContextClipmap.rings[selectedRingIndex];
     const std::size_t ringCellOffset =
         static_cast<std::size_t>(selectedRingIndex) * sparseSdf::sparseSdfClipmapCellsPerRing;
 
@@ -113,6 +128,16 @@ inline bool evaluateSmoothLocalClipmapReliefBounds(const sparseSdf::ColumnContex
         softExtremumTemperatureMeters * std::log(std::max(softMaximumSum / weightSum, 1.0e-12));
     floorElevationMetersOut = std::min(softFloorElevationMeters, softRidgeElevationMeters);
     reliefSpanMetersOut = std::max(softRidgeElevationMeters - floorElevationMetersOut, 0.0);
+    if (cachedBounds != nullptr) {
+        cachedBounds->sourceRunIdentity = sourceRunIdentity;
+        cachedBounds->reliefBaseRevision = reliefBaseRevision;
+        cachedBounds->selectedRingIndex = selectedRingIndex;
+        cachedBounds->originCellX = selectedRing.originCellX;
+        cachedBounds->originCellZ = selectedRing.originCellZ;
+        cachedBounds->floorElevationMeters = floorElevationMetersOut;
+        cachedBounds->reliefSpanMeters = reliefSpanMetersOut;
+        cachedBounds->valid = true;
+    }
     return true;
 }
 
@@ -125,7 +150,9 @@ inline bool evaluateSmoothLocalClipmapReliefBounds(const sparseSdf::ColumnContex
 [[nodiscard]] inline glm::vec4 evaluateSurfaceWeatheringAndValleyHazeParameters(
     const engine::surfaceExplorer::SurfaceExplorer& explorer, double planetRadiusMeters,
     const engine::surfaceExplorer::SurfaceRelief* relief, float atmospherePressureScale,
-    const sparseSdf::ColumnContextClipmapState* columnContextClipmap) noexcept {
+    const sparseSdf::ColumnContextClipmapState* columnContextClipmap,
+    CachedSurfaceWeatheringReliefBounds* cachedReliefBounds = nullptr,
+    std::uint32_t mutatedSolidRingMask = 0xFFFFFFFFU) noexcept {
     if (relief == nullptr || !relief->planetaryCells ||
         !engine::surfaceExplorer::hasValidPlanetarySurfaceRelief(*relief->planetaryCells)) {
         return glm::vec4{0.0f, 0.0f, 0.0f, 0.0f};
@@ -154,7 +181,9 @@ inline bool evaluateSmoothLocalClipmapReliefBounds(const sparseSdf::ColumnContex
     double floorElevationMeters = archetypeContext.elevationMeters;
     double reliefSpanMeters = 0.0;
     if (!(atmosphericGate > 1.0e-4f) || columnContextClipmap == nullptr ||
-        !evaluateSmoothLocalClipmapReliefBounds(*columnContextClipmap, floorElevationMeters, reliefSpanMeters)) {
+        !evaluateSmoothLocalClipmapReliefBounds(*columnContextClipmap, floorElevationMeters, reliefSpanMeters,
+                                                cachedReliefBounds, relief->sourceRunIdentity, relief->baseRevision,
+                                                mutatedSolidRingMask)) {
         return glm::vec4{climaticMoisture, climaticAridity, static_cast<float>(floorElevationMeters), 0.0f};
     }
 

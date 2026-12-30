@@ -22,7 +22,9 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         uint initialValue = 0u;
         // Indirect dispatch command 0 (offset 0B): visibleBrickDispatch = {0, 1, 1}.
         // Indirect dispatch command 1 (offset 16B): smallSurfelDispatch = {0, 1, 1}.
-        if (elementIndex == 1u || elementIndex == 2u || elementIndex == 5u || elementIndex == 6u) {
+        // Indirect dispatch command 2 (offset 48B): nonEmptyLargeTileDispatch = {0, 1, 1}.
+        if (elementIndex == 1u || elementIndex == 2u || elementIndex == 5u || elementIndex == 6u ||
+            elementIndex == 13u || elementIndex == 14u) {
             initialValue = 1u;
         }
         indirectAndCountersBuffer[elementIndex] = initialValue;

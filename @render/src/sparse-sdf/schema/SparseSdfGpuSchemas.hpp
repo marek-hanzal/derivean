@@ -3,12 +3,13 @@
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <glm/vec4.hpp>
 
 namespace derivean::render::sparseSdf {
 
-// Matches Slang SparseSdfGridUniforms (336 bytes, 21 x 16B std140 aligned, zero bare float3).
+// Matches Slang SparseSdfGridUniforms (352 bytes, 22 x 16B std140 aligned, zero bare float3).
 struct alignas(16) SparseSdfGridUniforms {
     glm::ivec4 anchorWorldWholeMetersAndSeedLow{0, 0, 0, 0};
     glm::vec4 anchorWorldFractionAndSeedHigh{0.0f, 0.0f, 0.0f, 0.0f};
@@ -18,16 +19,18 @@ struct alignas(16) SparseSdfGridUniforms {
     glm::vec4 observerChartAndElapsedSeconds{0.0f, 0.0f, 0.0f, 0.0f};
     // xy = originChartMeters (originCell * cellSpacing), z = cellSpacingMeters, w = bit_cast<float>(wrapX | wrapZ<<16).
     std::array<glm::vec4, sparseSdfClipmapRingCount> clipmapRingOriginsAndSpacing{};
-    // x = ringGridSide (128), y = ringCount (7), z = liveModificationDeltaCount, w = gridFlags.
+    // x = ringGridSide (128), y = ringCount (<=7), z = liveModificationDeltaCount, w = gridFlags | (minValidRing<<8).
     glm::uvec4 clipmapDimensionsAndCounts{sparseSdfClipmapRingSide, sparseSdfClipmapRingCount, 0U, 0U};
     glm::ivec4 ringBrickOrigin0AndEdge{0, 0, 0, 0};
     glm::ivec4 ringBrickOrigin1AndEdge{0, 0, 0, 0};
     glm::ivec4 ringBrickOrigin2AndEdge{0, 0, 0, 0};
     glm::ivec4 ringBrickOrigin3AndEdge{0, 0, 0, 0};
     glm::uvec4 ringGridDimensions01{32U, 24U, 32U, 24U};
-    glm::uvec4 ringGridDimensions23{32U, 24U, 40U, 36U};
+    glm::uvec4 ringGridDimensions23{32U, 24U, 40U, 32U};
     glm::uvec4 atlasGridDimensionsAndReserved{sparseSdfAtlasBricksX, sparseSdfAtlasBricksY, sparseSdfAtlasBricksZ,
                                               sparseSdfIndirectionZSliceStride};
+    // x = activeBricksMinimumElevationMeters - 24 m, y = activeBricksMaximumElevationMeters + 24 m, z = validFlag.
+    glm::vec4 activeBrickVerticalBoundsAndReserved{-1.0e6f, 1.0e6f, 0.0f, 0.0f};
 };
 
 // Matches Slang GpuColumnContextCell (176 bytes, 11 x 16B std140; unified terrain + fluid + lighting clipmap source).
@@ -114,8 +117,18 @@ struct alignas(16) CollisionBubbleUniforms {
     glm::uvec4 gridDimensionsAndReserved{48U, 32U, 48U, 0U};
 };
 
-static_assert(sizeof(SparseSdfGridUniforms) == 336U && alignof(SparseSdfGridUniforms) == 16U);
+static_assert(sizeof(SparseSdfGridUniforms) == 352U && alignof(SparseSdfGridUniforms) == 16U);
 static_assert(sizeof(GpuColumnContextCell) == 176U && alignof(GpuColumnContextCell) == 16U);
+static_assert(offsetof(GpuColumnContextCell, elevationAndWater) == 0U);
+static_assert(offsetof(GpuColumnContextCell, fallbackOptics) == 96U);
+static_assert(offsetof(GpuColumnContextCell, fluidOpticsAndVelocity) == 112U);
+static_assert(offsetof(GpuColumnContextCell, fluidWaveAndFlow) == 128U);
+static_assert(offsetof(GpuColumnContextCell, waterDepthMeters) == 148U);
+static_assert(offsetof(GpuColumnContextCell, fluidTemperatureKelvin) == 156U);
+static_assert(offsetof(GpuColumnContextCell, packedFluidChannels) == 160U);
+static_assert(offsetof(GpuColumnContextCell, packedMetadata) == 164U);
+static_assert(offsetof(GpuColumnContextCell, clipmapSurfaceElevationMeters) == 168U);
+static_assert(offsetof(GpuColumnContextCell, clipmapSkinTemperatureKelvin) == 172U);
 static_assert(sizeof(GpuGeologicalStackRecipe) == 208U && alignof(GpuGeologicalStackRecipe) == 16U);
 static_assert(sizeof(GpuGeologicalHorizon) == 32U && alignof(GpuGeologicalHorizon) == 16U);
 static_assert(sizeof(GpuColumnStratigraphyRecord) == 528U && alignof(GpuColumnStratigraphyRecord) == 16U);

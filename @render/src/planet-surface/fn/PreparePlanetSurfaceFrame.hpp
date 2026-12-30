@@ -35,6 +35,6 @@ namespace derivean::render::world {
     SDL_GPUCommandBuffer* commandBuffer, const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
     const engine::surfaceExplorer::SurfaceRelief* relief, const PlanetSurfaceDrawOptions& options,
     const sparseSdf::SparseSignedDistanceRenderer& sparseSignedDistanceRenderer, SurfaceLightingClipmap& surfaceClipmap,
-    PlanetSurfacePreparedFrame& preparedFrameInOut);
+    PlanetSurfaceClockAndExposureState& clockAndExposure, PlanetSurfacePreparedFrame& preparedFrameInOut);
 
 } // namespace derivean::render::world

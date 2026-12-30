@@ -43,15 +43,15 @@ StratigraphicWarpSample evaluateStratigraphicWarp3D(SparseSdfGridUniforms grid, 
     // Nested 3-octave anisotropic 3D domain warp breaking geometric regularity along strike and bedding planes.
     float3 warpOffsetMeters = float3(0.0, 0.0, 0.0);
     const float verticalCoupling = saturate(recipe.pass1Anisotropy.y);
+    const bool evaluateVerticalWarp = verticalCoupling > 1.0e-4;
     const float macroAmplitude = recipe.pass1UpliftAndMacroWarp.w *
                                  evaluateNyquistGate(recipe.pass1WarpMesoMicro.x, filterWidthMeters);
     if (macroAmplitude > 1.0e-4) {
         const float macroWavelength = max(recipe.pass1WarpMesoMicro.x, 1.0);
         const float3 macroSamplePoint = chartPointMeters * (1.0 - 0.35 * fabricStrength * abs(strikeUnit));
-        const float warpOffsetX = evaluateWorldLockedNoiseSigned(grid, macroSamplePoint, macroWavelength, 0x11A3B1u);
-        const float warpOffsetY = evaluateWorldLockedNoiseSigned(grid, macroSamplePoint, macroWavelength, 0x22C5D3u);
-        const float warpOffsetZ = evaluateWorldLockedNoiseSigned(grid, macroSamplePoint, macroWavelength, 0x33E7F5u);
-        warpOffsetMeters += float3(warpOffsetX, warpOffsetY * verticalCoupling, warpOffsetZ) * macroAmplitude;
+        const float3 macroWarp = evaluateWorldLockedNoiseSignedTriple(
+            grid, macroSamplePoint, macroWavelength, 0x11A3B1u, 0x22C5D3u, 0x33E7F5u, evaluateVerticalWarp);
+        warpOffsetMeters += float3(macroWarp.x, macroWarp.y * verticalCoupling, macroWarp.z) * macroAmplitude;
     }
 
     const float mesoAmplitude = recipe.pass1WarpMesoMicro.y *
@@ -59,10 +59,9 @@ StratigraphicWarpSample evaluateStratigraphicWarp3D(SparseSdfGridUniforms grid, 
     if (mesoAmplitude > 1.0e-4) {
         const float mesoWavelength = max(recipe.pass1WarpMesoMicro.z, 0.5);
         const float3 mesoPoint = chartPointMeters + warpOffsetMeters * 0.65;
-        const float warpOffsetX = evaluateWorldLockedNoiseSigned(grid, mesoPoint, mesoWavelength, 0x44A119u);
-        const float warpOffsetY = evaluateWorldLockedNoiseSigned(grid, mesoPoint, mesoWavelength, 0x55B22Bu);
-        const float warpOffsetZ = evaluateWorldLockedNoiseSigned(grid, mesoPoint, mesoWavelength, 0x66C33Du);
-        warpOffsetMeters += float3(warpOffsetX, warpOffsetY * verticalCoupling, warpOffsetZ) * mesoAmplitude;
+        const float3 mesoWarp = evaluateWorldLockedNoiseSignedTriple(
+            grid, mesoPoint, mesoWavelength, 0x44A119u, 0x55B22Bu, 0x66C33Du, evaluateVerticalWarp);
+        warpOffsetMeters += float3(mesoWarp.x, mesoWarp.y * verticalCoupling, mesoWarp.z) * mesoAmplitude;
     }
 
     const float microAmplitude = recipe.pass1WarpMesoMicro.w *
@@ -70,10 +69,9 @@ StratigraphicWarpSample evaluateStratigraphicWarp3D(SparseSdfGridUniforms grid, 
     if (microAmplitude > 1.0e-4) {
         const float microWavelength = max(recipe.pass1Anisotropy.x, 0.25);
         const float3 microPoint = chartPointMeters + warpOffsetMeters;
-        const float warpOffsetX = evaluateWorldLockedNoiseSigned(grid, microPoint, microWavelength, 0x77D44Fu);
-        const float warpOffsetY = evaluateWorldLockedNoiseSigned(grid, microPoint, microWavelength, 0x88E561u);
-        const float warpOffsetZ = evaluateWorldLockedNoiseSigned(grid, microPoint, microWavelength, 0x99F673u);
-        warpOffsetMeters += float3(warpOffsetX, warpOffsetY * verticalCoupling, warpOffsetZ) * microAmplitude;
+        const float3 microWarp = evaluateWorldLockedNoiseSignedTriple(
+            grid, microPoint, microWavelength, 0x77D44Fu, 0x88E561u, 0x99F673u, evaluateVerticalWarp);
+        warpOffsetMeters += float3(microWarp.x, microWarp.y * verticalCoupling, microWarp.z) * microAmplitude;
     }
 
     const float3 warpedPoint = chartPointMeters + warpOffsetMeters;

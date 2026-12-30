@@ -25,7 +25,11 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
     if (inputs.sparseSignedDistanceRenderer != nullptr &&
         inputs.sparseSignedDistanceRenderer->hasValidColumnContextClipmap()) {
         const auto& sdfRenderer = *inputs.sparseSignedDistanceRenderer;
-        const std::uint32_t dirtyClipmapRingMask = sdfRenderer.lastDirtyClipmapRingMask();
+        const std::uint32_t mutatedSolidRingMask = sdfRenderer.lastMutatedSolidClipmapRingMask();
+        const std::uint32_t terrainMeshletDirtyRingMask =
+            mutatedSolidRingMask | sdfRenderer.columnContextClipmapState().lastScrolledRingMask;
+        const std::uint32_t dirtyFluidRingMask =
+            terrainMeshletDirtyRingMask | sdfRenderer.lastDirtyFluidClipmapRingMask();
         const SurfaceFrameIdentity& frameIdentity = sdfRenderer.activeFrameIdentity();
         SDL_GPUBuffer* columnContextBuffer = sdfRenderer.columnContextClipmapBuffer();
         const sparseSdf::SparseSdfGridUniforms& gridUniforms = sdfRenderer.activeGridUniforms();
@@ -34,17 +38,16 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
         if (inputs.gpuTerrainMeshletRenderer != nullptr) {
             if (!inputs.gpuTerrainMeshletRenderer->synthesizeDirtyRings(
                     inputs.commandBuffer, inputs.explorer->chartMeters, inputs.radiusMeters, gridUniforms,
-                    columnContextBuffer, frameIdentity, dirtyClipmapRingMask)) {
+                    columnContextBuffer, frameIdentity, terrainMeshletDirtyRingMask)) {
                 return false;
             }
             accumulatedGpuUploadMilliseconds += inputs.gpuTerrainMeshletRenderer->lastSynthesisEncodeMilliseconds();
         }
 
         if (inputs.gpuFluidRenderer != nullptr) {
-            if (!inputs.gpuFluidRenderer->synthesizeDirtyRings(inputs.commandBuffer, inputs.explorer->chartMeters,
-                                                               inputs.radiusMeters, gridUniforms, columnContextBuffer,
-                                                               sdfRenderer.columnContextClipmapState(), frameIdentity,
-                                                               dirtyClipmapRingMask)) {
+            if (!inputs.gpuFluidRenderer->synthesizeDirtyRings(
+                    inputs.commandBuffer, inputs.explorer->chartMeters, inputs.radiusMeters, gridUniforms,
+                    columnContextBuffer, sdfRenderer.columnContextClipmapState(), frameIdentity, dirtyFluidRingMask)) {
                 return false;
             }
             accumulatedGpuUploadMilliseconds += inputs.gpuFluidRenderer->lastSynthesisEncodeMilliseconds();

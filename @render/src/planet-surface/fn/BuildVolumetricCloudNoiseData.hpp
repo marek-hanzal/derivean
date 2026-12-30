@@ -8,9 +8,9 @@ class WorkQueue;
 
 namespace derivean::render::world {
 
-// Returns the immutable, deterministic, process-cached tileable 3D Perlin-Worley cloud noise volumes
+// Builds deterministic tileable 3D Perlin-Worley cloud noise volumes on demand so callers can upload to GPU and
+// immediately release the 2.29 MiB CPU staging buffers instead of retaining a permanent static process singleton.
 // (Perlin 2002; Worley 1996; Jarzynski & Olano 2020; Schneider & Vos 2015 — see docs/credits.md).
-[[nodiscard]] const VolumetricCloudNoiseData& acquireSharedVolumetricCloudNoiseData(
-    core::WorkQueue* workQueue = nullptr);
+[[nodiscard]] VolumetricCloudNoiseData buildVolumetricCloudNoiseData(core::WorkQueue* workQueue = nullptr);
 
 } // namespace derivean::render::world

@@ -78,6 +78,13 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
             if (distanceMeters > 260000.0) {
                 break;
             }
+            // Exact early-out when a steep near wall blocks all physically possible distant planetary relief (<= 32 km).
+            const float maximumPossibleHeightAtDistance =
+                32002.0 - 0.5 * distanceMeters * distanceMeters * inversePlanetRadius;
+            if (maximumPossibleHeightAtDistance <
+                distanceMeters * min(maximumHorizonTangent, runningBlockerTangent - 0.025)) {
+                break;
+            }
             const int stepMinimumRing =
                 distanceMeters < 100.0 ? 0 : (distanceMeters < 1600.0 ? 1 : (distanceMeters < 26000.0 ? 2 : 3));
             bool sampleValid = false;

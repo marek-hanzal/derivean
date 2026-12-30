@@ -73,7 +73,7 @@ uint loadDeferredVisibilityDepthBits(uint pixelLinearIndex) {
 
 ResolvedSurfaceSample loadDeferredResolvedSurfaceSample(uint pixelLinearIndex) {
 #ifdef DERIVEAN_DXIL
-    return resolvedSurfaceBuffer.Load<ResolvedSurfaceSample>(pixelLinearIndex * 48u);
+    return resolvedSurfaceBuffer.Load<ResolvedSurfaceSample>(pixelLinearIndex * 32u);
 #else
     return resolvedSurfaceBuffer[pixelLinearIndex];
 #endif
@@ -99,7 +99,7 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
         discard;
     }
     const ResolvedSurfaceSample sample = loadDeferredResolvedSurfaceSample(pixelLinearIndex);
-    const uint channelIdentifier = (sample.word2.z >> 24u) & 0xFFu;
+    const uint channelIdentifier = unpackResolvedSampleChannelIdentifier(sample.word0.w);
     if (channelIdentifier == visibilityChannelEmptySky) {
         discard;
     }
@@ -123,7 +123,7 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
 
     const bool isThreeDimensionalSurfel = channelIdentifier == visibilityChannelThreeDimensionalSurfel;
     const bool isDynamicVoxel = channelIdentifier == visibilityChannelDynamicSurfaceVoxel;
-    const bool isVegetationTuft = isThreeDimensionalSurfel && (((sample.word0.w >> 24u) & 0xFFu) > 127u);
+    const bool isVegetationTuft = isThreeDimensionalSurfel && (((sample.word0.z >> 24u) & 0xFFu) > 127u);
     const float clipmapOuterFadeWeight =
         isDynamicVoxel ? 0.0 : computeClipmapOuterFadeWeight(uniforms.surfaceClipmap, chartPositionMeters);
     const int baseClipmapRingIndex =
@@ -171,7 +171,7 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
             sunDirectionUnit, input.clipPosition.xy, planetRadiusMeters, uniforms.localObserverAndSolarRadiusRadians.w,
             clipmapOuterFadeWeight, baseClipmapRingIndex, horizonShadowStartDistanceMeters, 1.0,
             atmospherePressureScale);
-        if (sparseSdfConeActive) {
+        if (sparseSdfConeActive && directionalShadowVisibility > 1.0e-3) {
             const float sdfSoftShadowVisibility = evaluateSparseSdfConeSoftShadow(
                 sparseSdfGrid, sparseSdfBrickAtlas, sparseSdfIndirectionClipmap, materialCoordinatesMeters,
                 surfaceNormalChartUnit, sunDirectionChartUnit, eyeDistanceMeters);
@@ -325,7 +325,7 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
     if (atmospherePressureScale > 0.0 && eyeDistanceMeters > 1.0e-3) {
         float3 airTransmittance = float3(1.0, 1.0, 1.0);
         float3 airInscatter = float3(0.0, 0.0, 0.0);
-        sampleAerialPerspectiveFroxelVolume(
+        sampleAerialPerspectiveFroxelVolumeWithHorizonTail(
             aerialPerspectiveInscatterTexture, aerialPerspectiveOpticalDepthTexture, atmosphereLookupUniforms,
             input.clipPosition.xy, eyeDistanceMeters, airTransmittance, airInscatter);
         composeLocalValleyHeightHaze(

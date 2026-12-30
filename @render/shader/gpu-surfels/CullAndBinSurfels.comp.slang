@@ -1,4 +1,4 @@
-// Cohesive per-surfel culling & screen-tile binning kernel (261 lines) dispatched indirectly over visible Band A
+// Cohesive per-surfel culling & screen-tile binning kernel (271 lines) dispatched indirectly over visible Band A
 // bricks (64 threads/brick): enforces multi-ring partition-of-unity cross-fade, prefix-ordered deterministic distance &
 // grazing thinning, wind sway, frustum + current-frame Hi-Z cull, and Path A small vs Path B 16x16 tile binning.
 #include "gpu-surfels/GpuSurfelProjection.slang"
@@ -15,6 +15,7 @@ RWStructuredBuffer<uint> smallVisibleSurfelIndicesBuffer : register(u0, space1);
 RWStructuredBuffer<uint> tileSurfelCountsBuffer : register(u1, space1);
 RWStructuredBuffer<uint> tileSurfelListsBuffer : register(u2, space1);
 RWStructuredBuffer<uint> indirectAndCountersBuffer : register(u3, space1);
+RWStructuredBuffer<uint> nonEmptyTileIndicesBuffer : register(u4, space1);
 ConstantBuffer<GpuSurfelFrameUniforms> frameUniforms : register(b0, space2);
 ConstantBuffer<VisibilityCameraFrameUniforms> cameraFrame : register(b1, space2);
 ConstantBuffer<PlanetSurfaceUniforms> surfaceUniforms : register(b2, space2);
@@ -31,6 +32,7 @@ RWStructuredBuffer<uint> smallVisibleSurfelIndicesBuffer;
 RWStructuredBuffer<uint> tileSurfelCountsBuffer;
 RWStructuredBuffer<uint> tileSurfelListsBuffer;
 RWStructuredBuffer<uint> indirectAndCountersBuffer;
+RWStructuredBuffer<uint> nonEmptyTileIndicesBuffer;
 Sampler2D hiZPyramidTexture;
 Texture3D<uint> sparseSdfIndirectionClipmap;
 #endif
@@ -59,8 +61,8 @@ GpuSurfelRecord loadCullSurfelRecord(uint surfelPoolIndex) {
 #endif
 }
 
-float computeRingBoxEdgeMarginMeters(SparseSdfGridUniforms grid, uint ringIndex, float3 chartPointMeters,
-                                     out float brickEdgeMetersOut, out bool residentSlotAvailableOut) {
+float computeRingBoxEdgeMarginMetersOnly(SparseSdfGridUniforms grid, uint ringIndex, float3 chartPointMeters,
+                                         out float brickEdgeMetersOut) {
     int3 ringOrigin;
     uint3 ringDimensions;
     fetchSparseSdfRingDescriptor(grid, ringIndex, ringOrigin, ringDimensions, brickEdgeMetersOut);
@@ -68,18 +70,21 @@ float computeRingBoxEdgeMarginMeters(SparseSdfGridUniforms grid, uint ringIndex,
     const float3 maximumCorner = float3(ringOrigin + int3(ringDimensions)) * brickEdgeMetersOut;
     const float3 distanceToMinimum = chartPointMeters - minimumCorner;
     const float3 distanceToMaximum = maximumCorner - chartPointMeters;
-    const float edgeMarginMeters = min(min(min(distanceToMinimum.x, distanceToMaximum.x),
-                                           min(distanceToMinimum.y, distanceToMaximum.y)),
-                                       min(distanceToMinimum.z, distanceToMaximum.z));
+    return min(min(min(distanceToMinimum.x, distanceToMaximum.x), min(distanceToMinimum.y, distanceToMaximum.y)),
+               min(distanceToMinimum.z, distanceToMaximum.z));
+}
+
+float computeRingBoxEdgeMarginMeters(SparseSdfGridUniforms grid, uint ringIndex, float3 chartPointMeters,
+                                     out float brickEdgeMetersOut, out bool residentSlotAvailableOut) {
+    const float edgeMarginMeters =
+        computeRingBoxEdgeMarginMetersOnly(grid, ringIndex, chartPointMeters, brickEdgeMetersOut);
     residentSlotAvailableOut = false;
-    if (edgeMarginMeters > 0.0) {
+    if (edgeMarginMeters > 0.25 * brickEdgeMetersOut) {
         const float inverseEdge = 1.0 / max(brickEdgeMetersOut, 0.25);
         const int3 brickCoordinate = int3(floor(chartPointMeters * inverseEdge));
-        const int wrappedX = wrapSparseSdfIndirectionCoordinate(brickCoordinate.x, ringDimensions.x);
-        const int wrappedY = wrapSparseSdfIndirectionCoordinate(brickCoordinate.y, ringDimensions.y);
-        const int wrappedZ = wrapSparseSdfIndirectionCoordinate(brickCoordinate.z, ringDimensions.z) +
-                             int(ringIndex * grid.atlasGridDimensionsAndReserved.w);
-        const uint slotValue = sparseSdfIndirectionClipmap.Load(int4(wrappedX, wrappedY, wrappedZ, 0));
+        const int3 wrapped = wrapSparseSdfIndirectionCoordinatePowerOfTwo(brickCoordinate, ringIndex);
+        const int wrappedZ = wrapped.z + int(ringIndex * grid.atlasGridDimensionsAndReserved.w);
+        const uint slotValue = sparseSdfIndirectionClipmap.Load(int4(wrapped.x, wrapped.y, wrappedZ, 0));
         residentSlotAvailableOut = (slotValue != sparseSdfBrickFallbackCoarserSentinel);
     }
     return edgeMarginMeters;
@@ -98,7 +103,8 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
     const GpuSurfelBrickMetadata metadata = loadCullBrickMetadata(brickIndex);
     const uint slotIndex = metadata.slotAndRingMetadata.x;
     const uint surfelPoolIndex = slotIndex * gpuSurfelSlotsPerBrick + groupThreadIdentifier.x;
-    const UnpackedGpuSurfel surfel = unpackGpuSurfelRecord(loadCullSurfelRecord(surfelPoolIndex));
+    const UnpackedGpuSurfel surfel =
+        unpackGpuSurfelRecordWithOrigin(loadCullSurfelRecord(surfelPoolIndex), metadata.brickOriginChartAndEdgeMeters);
     if (!surfel.active) {
         return;
     }
@@ -118,9 +124,8 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
     float ringCoverageWeight = 1.0;
     if (ringIndex + 1u < sparseSdfRingCount) {
         float currentEdgeMeters = 1.0;
-        bool unusedCurrentResident = false;
-        const float currentMargin = computeRingBoxEdgeMarginMeters(
-            gridUniforms, ringIndex, surfel.chartPositionMeters, currentEdgeMeters, unusedCurrentResident);
+        const float currentMargin = computeRingBoxEdgeMarginMetersOnly(
+            gridUniforms, ringIndex, surfel.chartPositionMeters, currentEdgeMeters);
         ringCoverageWeight *= smoothstep(0.25 * currentEdgeMeters, 2.25 * currentEdgeMeters, currentMargin);
     }
     if (ringIndex > 0u) {
@@ -247,6 +252,11 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
             const uint tileLinearIndex = tileY * tileCountX + tileX;
             uint tileEntrySlot = 0u;
             InterlockedAdd(tileSurfelCountsBuffer[tileLinearIndex], 1u, tileEntrySlot);
+            if (tileEntrySlot == 0u) {
+                uint activeTileIndex = 0u;
+                InterlockedAdd(indirectAndCountersBuffer[12u], 1u, activeTileIndex);
+                nonEmptyTileIndicesBuffer[activeTileIndex] = tileLinearIndex;
+            }
             if (tileEntrySlot < gpuSurfelMaximumEntriesPerTile) {
                 tileSurfelListsBuffer[tileLinearIndex * gpuSurfelMaximumEntriesPerTile + tileEntrySlot] = surfelPoolIndex;
             } else {

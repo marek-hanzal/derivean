@@ -31,7 +31,7 @@ uint loadVisibleFluidMeshletIndex(uint slotIndex) {
 
 GpuFluidMeshletVertex loadTranslucentFluidMeshletVertex(uint linearVertexIndex) {
 #ifdef DERIVEAN_DXIL
-    return fluidMeshletVertices.Load<GpuFluidMeshletVertex>(linearVertexIndex * 80u);
+    return fluidMeshletVertices.Load<GpuFluidMeshletVertex>(linearVertexIndex * gpuFluidMeshletVertexByteStride);
 #else
     return fluidMeshletVertices[linearVertexIndex];
 #endif
@@ -55,14 +55,20 @@ ArchetypeFluidVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID,
         skirtDropMeters = max(topElevation - skirtBottomElevation, 0.0);
     }
     const GpuFluidMeshletVertex vertex = loadTranslucentFluidMeshletVertex(baseVertexOffset + resolvedLocalVertex);
+    float4 chartNormalAndTemperatureKelvin;
+    float4 meltIcePresenceAndVelocity;
+    float4 opticalAbsorptionAndCrustSkin;
+    float4 oceanWaveStateAndDirectionChart;
+    unpackGpuFluidMeshletVertexAttributes(vertex, chartNormalAndTemperatureKelvin, meltIcePresenceAndVelocity,
+                                          opticalAbsorptionAndCrustSkin, oceanWaveStateAndDirectionChart);
     return buildDisplacedTranslucentFluidVertexOutput(
         oceanWaveSwellFieldTexture,
         oceanWaveChopFieldTexture,
         vertex.chartPositionAndDepthMeters,
-        vertex.chartNormalAndTemperatureKelvin,
-        vertex.meltIcePresenceAndVelocity,
-        vertex.opticalAbsorptionAndCrustSkin,
-        vertex.oceanWaveStateAndDirectionChart,
+        chartNormalAndTemperatureKelvin,
+        meltIcePresenceAndVelocity,
+        opticalAbsorptionAndCrustSkin,
+        oceanWaveStateAndDirectionChart,
         uniforms,
         skirtDropMeters);
 }

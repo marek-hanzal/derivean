@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <glm/vec2.hpp>
@@ -21,6 +22,8 @@ namespace derivean::render::gpuFluid {
     GpuFluidMeshletBuildUniforms uniforms{};
     uniforms.planetRadiusAndReserved = {static_cast<float>(std::max(planetRadiusMeters, 1.0)), 0.0f, 0.0f, 0.0f};
     std::uint32_t dirtyMask = 0U;
+    std::uint32_t firstDirtyMeshletIndex = gpuFluidMeshletTotalCount;
+    std::uint32_t lastDirtyMeshletEnd = 0U;
 
     std::array<double, gpuFluidMeshletRingCount> originWestMeters{};
     std::array<double, gpuFluidMeshletRingCount> originNorthMeters{};
@@ -94,7 +97,11 @@ namespace derivean::render::gpuFluid {
                                       previous.originNorthMeters != originNorthMeters[ringIndex] ||
                                       previous.holeMinimumX != holeMinimumX || previous.holeMinimumZ != holeMinimumZ;
         if (forceRebuildAll || placementChanged || (dirtyClipmapRingMask & overlappingClipmapRings) != 0U) {
+            const std::uint32_t ringMeshletCount =
+                ringIndex == 0U ? gpuFluidMeshletRingZeroCount : gpuFluidMeshletOuterRingCount;
             dirtyMask |= (1U << ringIndex);
+            firstDirtyMeshletIndex = std::min(firstDirtyMeshletIndex, firstMeshletIndex);
+            lastDirtyMeshletEnd = std::max(lastDirtyMeshletEnd, firstMeshletIndex + ringMeshletCount);
             cachedRingsInOut[ringIndex] = {
                 .originWestMeters = originWestMeters[ringIndex],
                 .originNorthMeters = originNorthMeters[ringIndex],
@@ -107,7 +114,13 @@ namespace derivean::render::gpuFluid {
         }
     }
 
-    uniforms.dirtyRingMaskAndCounts = {dirtyMask, gpuFluidMeshletTotalCount, gpuFluidMeshletRingCount, 0U};
+    const std::uint32_t dispatchFirstMeshlet = (dirtyMask != 0U) ? firstDirtyMeshletIndex : 0U;
+    const std::uint32_t dispatchMeshletCount = (dirtyMask != 0U && lastDirtyMeshletEnd > firstDirtyMeshletIndex)
+                                                   ? (lastDirtyMeshletEnd - firstDirtyMeshletIndex)
+                                                   : 0U;
+    uniforms.dirtyRingMaskAndCounts = {dirtyMask, gpuFluidMeshletTotalCount, gpuFluidMeshletRingCount,
+                                       dispatchFirstMeshlet};
+    uniforms.planetRadiusAndReserved.y = std::bit_cast<float>(dispatchMeshletCount);
     return uniforms;
 }
 

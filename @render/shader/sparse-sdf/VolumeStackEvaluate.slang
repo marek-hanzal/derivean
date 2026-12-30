@@ -59,8 +59,8 @@ float computeBandACarvingEnvelope(SparseSdfGridUniforms grid, float3 chartPointM
 // world-locked and observer-independent; RaymarchSparseSdfVisibility applies dynamic [125..148 m] convergence.
 float evaluateVolumeStackSignedDistanceMeters(SparseSdfGridUniforms grid, float3 chartPointMeters,
                                               GpuColumnContextCell columnContext, GpuGeologicalStackRecipe recipe,
-                                              GpuColumnStratigraphyRecord stratigraphyRecord, float filterWidthMeters,
-                                              float bandACarvingEnvelope) {
+                                              VolumeStackStratigraphyBuffer stratigraphyRecords, uint stratigraphyIndex,
+                                              float filterWidthMeters, float bandACarvingEnvelope) {
     const float solidBedElevationMeters = columnContext.elevationAndWater.x;
     const float slopeGradient = max(columnContext.elevationAndWater.w, 0.0);
     const float inverseSlopeNorm = rsqrt(1.0 + slopeGradient * slopeGradient);
@@ -81,7 +81,8 @@ float evaluateVolumeStackSignedDistanceMeters(SparseSdfGridUniforms grid, float3
     const StratigraphicWarpSample warpSample =
         evaluateStratigraphicWarp3D(grid, chartPointMeters, columnContext, recipe, filterWidthMeters);
     const StratigraphicHorizonSample horizonSample = evaluateStratigraphicHorizons3D(
-        stratigraphyRecord, columnContext, recipe, warpSample.stratigraphicDepthBelowReferenceMeters, filterWidthMeters);
+        stratigraphyRecords, stratigraphyIndex, columnContext, recipe,
+        warpSample.stratigraphicDepthBelowReferenceMeters, filterWidthMeters);
     const DifferentialErosionResult erosionResult = evaluateDifferentialErosion3D(
         grid, chartPointMeters, baseSignedDistanceMeters, columnContext, recipe, warpSample, horizonSample,
         bandACarvingEnvelope);
@@ -95,12 +96,13 @@ float evaluateVolumeStackSignedDistanceMeters(SparseSdfGridUniforms grid, float3
     return lerp(baseSignedDistanceMeters, mantleResult.signedDistanceMeters, stackWeight);
 }
 
-// Single-hit full 5-pass optical surface evaluation packing a complete 48-byte Unified Visibility ResolvedSurfaceSample.
+// Single-hit full 5-pass optical surface evaluation packing a complete 32-byte Unified Visibility ResolvedSurfaceSample.
 ResolvedSurfaceSample evaluateVolumeStackSurfaceSample(
     PlanetSurfaceUniforms surfaceUniforms, SparseSdfGridUniforms grid, float3 hitChartPointMeters,
     float3 hitChartNormalUnit, float3 hitOutwardUnit, float eyeDistanceMeters, float pixelConeRadiusMeters,
     float analyticalScaledCurvature, GpuColumnContextCell columnContext, GpuGeologicalStackRecipe recipe,
-    GpuColumnStratigraphyRecord stratigraphyRecord, float filterWidthMeters, float bandACarvingEnvelope,
+    VolumeStackStratigraphyBuffer stratigraphyRecords, uint stratigraphyIndex, float filterWidthMeters,
+    float bandACarvingEnvelope, out float centerSignedDistanceMetersOut,
     uint outputChannelIdentifier = visibilityChannelSparseSignedDistanceField) {
     const float solidBedElevationMeters = columnContext.elevationAndWater.x;
     const float slopeGradient = max(columnContext.elevationAndWater.w, 0.0);
@@ -113,7 +115,8 @@ ResolvedSurfaceSample evaluateVolumeStackSurfaceSample(
     const StratigraphicWarpSample warpSample =
         evaluateStratigraphicWarp3D(grid, hitChartPointMeters, columnContext, recipe, filterWidthMeters);
     const StratigraphicHorizonSample horizonSample = evaluateStratigraphicHorizons3D(
-        stratigraphyRecord, columnContext, recipe, warpSample.stratigraphicDepthBelowReferenceMeters, filterWidthMeters);
+        stratigraphyRecords, stratigraphyIndex, columnContext, recipe,
+        warpSample.stratigraphicDepthBelowReferenceMeters, filterWidthMeters);
     const DifferentialErosionResult erosionResult = evaluateDifferentialErosion3D(
         grid, hitChartPointMeters, baseSignedDistanceMeters, columnContext, recipe, warpSample, horizonSample,
         bandACarvingEnvelope);
@@ -123,6 +126,8 @@ ResolvedSurfaceSample evaluateVolumeStackSurfaceSample(
     const SurficialMantleResult mantleResult = evaluateSurficialMantle3D(
         grid, hitChartPointMeters, fractureResult.signedDistanceMeters, baseSignedDistanceMeters, columnContext, recipe,
         horizonSample, erosionResult, fractureResult, bandACarvingEnvelope, true);
+    centerSignedDistanceMetersOut =
+        lerp(baseSignedDistanceMeters, mantleResult.signedDistanceMeters, saturate(columnContext.gatesAndExposure.z));
 
     const uint columnFlags = (columnContext.packedMetadata >> 24u) & 0xFFu;
     const float moltenPlateFlag = (columnFlags & sparseSdfColumnFlagMoltenPlate) != 0u ? 1.0 : 0.0;
@@ -143,54 +148,32 @@ ResolvedSurfaceSample evaluateVolumeStackSurfaceSample(
         hitChartNormalUnit.y * hitOutwardUnit +
         hitChartNormalUnit.z * southTangentUnit);
 
-    float4 primarySurfaceWeights = float4(0.0, 0.0, 0.0, 0.0);
-    float4 cryosphereAndSandWeights = float4(0.0, 0.0, 0.0, 0.0);
-    float4 bedrockLithologyWeights = float4(0.0, 0.0, 0.0, 0.0);
-    accumulateSurfaceMatterClassWeights(mantleResult.primaryMatterClass, 1.0 - mantleResult.secondaryMatterBlend,
-                                        primarySurfaceWeights, cryosphereAndSandWeights, bedrockLithologyWeights);
-    accumulateSurfaceMatterClassWeights(mantleResult.secondaryMatterClass, mantleResult.secondaryMatterBlend,
-                                        primarySurfaceWeights, cryosphereAndSandWeights, bedrockLithologyWeights);
-
     // Analytical ray-cone footprint (zero screen-space ddx/ddy derivatives).
     const float safeConeRadius = max(pixelConeRadiusMeters, 1.0e-3);
     const float normalUpAbs = max(abs(hitChartNormalUnit.y), 0.18);
     const float horizontalFootprintMeters = clamp(safeConeRadius / normalUpAbs, 1.0e-3, 64.0);
     const float verticalFootprintMeters = clamp(safeConeRadius / max(length(hitChartNormalUnit.xz), 0.18), 1.0e-3, 64.0);
-    const float isotropicFootprintMeters = clamp(safeConeRadius, 1.0e-3, 64.0);
-    const float stratigraphicFootprintMeters = max(verticalFootprintMeters, 1.0e-3);
 
     const float bakedCreviceOcclusion = saturate(1.0 - 0.32 * fractureResult.fractureProximity -
                                                  0.22 * erosionResult.undercutRecessWeight -
                                                  0.18 * erosionResult.archWallWeight);
 
-    const uint packedTemperature =
-        (f32tof16(clamp(temperatureKelvin, 0.0, 65000.0)) & 0xFFFFu) |
-        ((uint(round(saturate(moltenPlateFlag) * 255.0)) & 0xFFu) << 16u) |
-        ((uint(round(saturate(fractureResult.fractureProximity) * 255.0)) & 0xFFu) << 24u);
-
-    const uint packedWeightsTailAndChannel =
-        (uint(round(saturate(primarySurfaceWeights.w) * 255.0)) & 0xFFu) |
-        ((uint(round(saturate(cryosphereAndSandWeights.x) * 255.0)) & 0xFFu) << 8u) |
-        ((uint(round(saturate(cryosphereAndSandWeights.y) * 255.0)) & 0xFFu) << 16u) |
-        ((outputChannelIdentifier & 0xFFu) << 24u);
+    const uint packedMatterClasses =
+        (mantleResult.primaryMatterClass & 0xFu) | ((mantleResult.secondaryMatterClass & 0xFu) << 4u) |
+        ((uint(round(saturate(mantleResult.secondaryMatterBlend) * 255.0)) & 0xFFu) << 8u);
 
     ResolvedSurfaceSample sample;
     sample.word0 = uint4(
         packOctahedralUnitNormalSnorm16(worldCurvedNormalUnit),
-        packHalf2Words(max(mantleResult.linearAlbedoRgb.xy, float2(0.0, 0.0))),
-        packHalf2Words(float2(max(mantleResult.linearAlbedoRgb.z, 0.0), bakedCreviceOcclusion)),
+        packGamma2AlbedoAndOcclusionUnorm8x4(mantleResult.linearAlbedoRgb, bakedCreviceOcclusion),
         packUnorm8x4Words(float4(mantleResult.roughness, mantleResult.wetness, horizonSample.stratigraphicBandPhase,
-                                 waterContactProximity)));
+                                 waterContactProximity)),
+        packResolvedSampleTemperatureAndChannel(temperatureKelvin, fractureResult.fractureProximity,
+                                                moltenPlateFlag > 0.5, outputChannelIdentifier));
     sample.word1 = uint4(
         packHalf2Words(float2(horizontalFootprintMeters, verticalFootprintMeters)),
-        packHalf2Words(float2(isotropicFootprintMeters, analyticalScaledCurvature)),
-        packedTemperature,
-        packHalf2Words(float2(warpSample.stratigraphicHeightOffsetMeters, stratigraphicFootprintMeters)));
-    sample.word2 = uint4(
-        packUnorm8x4Words(bedrockLithologyWeights),
-        packUnorm8x4Words(float4(cryosphereAndSandWeights.w, primarySurfaceWeights.y, primarySurfaceWeights.z,
-                                 cryosphereAndSandWeights.z)),
-        packedWeightsTailAndChannel,
+        packHalf2Words(float2(warpSample.stratigraphicHeightOffsetMeters, analyticalScaledCurvature)),
+        packedMatterClasses,
         packSignedVectorAndUnorm8(warpSample.stratigraphicGradientChart, 1.25, warpSample.dipExposure));
     return sample;
 }

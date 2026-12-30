@@ -17,6 +17,7 @@ namespace derivean::render::gpuSurfels {
 
 struct GpuSurfelBufferResources {
     SDL_GPUBuffer* surfelPoolBuffer = nullptr;
+    SDL_GPUBuffer* brickSlotOriginBuffer = nullptr;
     SDL_GPUBuffer* brickMetadataBuffer = nullptr;
     SDL_GPUBuffer* brickScatterSummaryBuffer = nullptr;
     SDL_GPUBuffer* scatterJobsBuffer = nullptr;
@@ -24,6 +25,7 @@ struct GpuSurfelBufferResources {
     SDL_GPUBuffer* smallVisibleSurfelIndicesBuffer = nullptr;
     SDL_GPUBuffer* tileSurfelCountsBuffer = nullptr;
     SDL_GPUBuffer* tileSurfelListsBuffer = nullptr;
+    SDL_GPUBuffer* nonEmptyTileIndicesBuffer = nullptr;
     SDL_GPUBuffer* indirectAndCountersBuffer = nullptr;
     SDL_GPUTransferBuffer* brickMetadataTransferBuffer = nullptr;
     SDL_GPUTransferBuffer* scatterJobsTransferBuffer = nullptr;
@@ -57,6 +59,7 @@ inline void releaseGpuSurfelTransferIfValid(SDL_GPUDevice* device, SDL_GPUTransf
 inline void releaseGpuSurfelTileBuffers(SDL_GPUDevice* device, GpuSurfelBufferResources& resources) noexcept {
     releaseGpuSurfelBufferIfValid(device, resources.tileSurfelCountsBuffer);
     releaseGpuSurfelBufferIfValid(device, resources.tileSurfelListsBuffer);
+    releaseGpuSurfelBufferIfValid(device, resources.nonEmptyTileIndicesBuffer);
     resources.allocatedTileCapacity = 0U;
     resources.tileBuffersGpuBytes = 0U;
 }
@@ -65,6 +68,7 @@ inline void releaseGpuSurfelBufferResources(SDL_GPUDevice* device, GpuSurfelBuff
     if (device != nullptr) {
         releaseGpuSurfelTileBuffers(device, resources);
         releaseGpuSurfelBufferIfValid(device, resources.surfelPoolBuffer);
+        releaseGpuSurfelBufferIfValid(device, resources.brickSlotOriginBuffer);
         releaseGpuSurfelBufferIfValid(device, resources.brickMetadataBuffer);
         releaseGpuSurfelBufferIfValid(device, resources.brickScatterSummaryBuffer);
         releaseGpuSurfelBufferIfValid(device, resources.scatterJobsBuffer);
@@ -94,6 +98,8 @@ inline void releaseGpuSurfelBufferResources(SDL_GPUDevice* device, GpuSurfelBuff
 
     constexpr std::uint32_t surfelPoolBytes =
         gpuSurfelPoolCapacity * static_cast<std::uint32_t>(sizeof(GpuSurfelRecord));
+    constexpr std::uint32_t brickSlotOriginBytes =
+        sparseSdf::sparseSdfTotalBrickSlotCapacity * static_cast<std::uint32_t>(gpuSurfelBrickSlotOriginByteSize);
     constexpr std::uint32_t brickMetadataBytes =
         sparseSdf::sparseSdfTotalBrickSlotCapacity * static_cast<std::uint32_t>(sizeof(GpuSurfelBrickMetadata));
     constexpr std::uint32_t brickSummaryBytes =
@@ -109,6 +115,8 @@ inline void releaseGpuSurfelBufferResources(SDL_GPUDevice* device, GpuSurfelBuff
 
     resourcesOut.surfelPoolBuffer = createBuffer(
         SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, surfelPoolBytes);
+    resourcesOut.brickSlotOriginBuffer = createBuffer(
+        SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, brickSlotOriginBytes);
     resourcesOut.brickMetadataBuffer = createBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, brickMetadataBytes);
     resourcesOut.brickScatterSummaryBuffer = createBuffer(
         SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, brickSummaryBytes);
@@ -129,19 +137,21 @@ inline void releaseGpuSurfelBufferResources(SDL_GPUDevice* device, GpuSurfelBuff
                                 SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER, 1U);
 
     const bool allAllocated =
-        resourcesOut.surfelPoolBuffer != nullptr && resourcesOut.brickMetadataBuffer != nullptr &&
-        resourcesOut.brickScatterSummaryBuffer != nullptr && resourcesOut.scatterJobsBuffer != nullptr &&
-        resourcesOut.visibleBrickIndicesBuffer != nullptr && resourcesOut.smallVisibleSurfelIndicesBuffer != nullptr &&
-        resourcesOut.indirectAndCountersBuffer != nullptr && resourcesOut.brickMetadataTransferBuffer != nullptr &&
-        resourcesOut.scatterJobsTransferBuffer != nullptr && resourcesOut.fallbackHiZTexture != nullptr;
+        resourcesOut.surfelPoolBuffer != nullptr && resourcesOut.brickSlotOriginBuffer != nullptr &&
+        resourcesOut.brickMetadataBuffer != nullptr && resourcesOut.brickScatterSummaryBuffer != nullptr &&
+        resourcesOut.scatterJobsBuffer != nullptr && resourcesOut.visibleBrickIndicesBuffer != nullptr &&
+        resourcesOut.smallVisibleSurfelIndicesBuffer != nullptr && resourcesOut.indirectAndCountersBuffer != nullptr &&
+        resourcesOut.brickMetadataTransferBuffer != nullptr && resourcesOut.scatterJobsTransferBuffer != nullptr &&
+        resourcesOut.fallbackHiZTexture != nullptr;
     if (!allAllocated) {
         releaseGpuSurfelBufferResources(device, resourcesOut);
         return false;
     }
 
-    constexpr std::size_t computedFixedPoolGpuBytes =
-        static_cast<std::size_t>(surfelPoolBytes) + brickMetadataBytes + brickSummaryBytes + scatterJobsBytes +
-        visibleBricksBytes + smallVisibleIndicesBytes + indirectAndCountersBytes + gpuSurfelFallbackHiZTextureBytes;
+    constexpr std::size_t computedFixedPoolGpuBytes = static_cast<std::size_t>(surfelPoolBytes) + brickSlotOriginBytes +
+                                                      brickMetadataBytes + brickSummaryBytes + scatterJobsBytes +
+                                                      visibleBricksBytes + smallVisibleIndicesBytes +
+                                                      indirectAndCountersBytes + gpuSurfelFallbackHiZTextureBytes;
     static_assert(computedFixedPoolGpuBytes == gpuSurfelFixedPoolGpuBytes);
     resourcesOut.fixedPoolGpuBytes = computedFixedPoolGpuBytes;
     return true;
@@ -154,7 +164,7 @@ inline void releaseGpuSurfelBufferResources(SDL_GPUDevice* device, GpuSurfelBuff
         return false;
     }
     if (resources.allocatedTileCapacity >= requiredTileCount && resources.tileSurfelCountsBuffer != nullptr &&
-        resources.tileSurfelListsBuffer != nullptr) {
+        resources.tileSurfelListsBuffer != nullptr && resources.nonEmptyTileIndicesBuffer != nullptr) {
         return true;
     }
     releaseGpuSurfelTileBuffers(device, resources);
@@ -162,21 +172,28 @@ inline void releaseGpuSurfelBufferResources(SDL_GPUDevice* device, GpuSurfelBuff
     const std::uint32_t countsBytes = requiredTileCount * static_cast<std::uint32_t>(sizeof(std::uint32_t));
     const std::uint32_t listsBytes =
         requiredTileCount * gpuSurfelMaximumEntriesPerTile * static_cast<std::uint32_t>(sizeof(std::uint32_t));
-    if (resources.fixedPoolGpuBytes + countsBytes + listsBytes > gpuSurfelMaximumAllowedGpuBytes) {
+    const std::uint32_t nonEmptyIndicesBytes = countsBytes;
+    if (resources.fixedPoolGpuBytes + countsBytes + listsBytes + nonEmptyIndicesBytes >
+        gpuSurfelMaximumAllowedGpuBytes) {
         return false;
     }
     const SDL_GPUBufferCreateInfo countsInformation{
         SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, countsBytes, 0U};
     const SDL_GPUBufferCreateInfo listsInformation{
         SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, listsBytes, 0U};
+    const SDL_GPUBufferCreateInfo nonEmptyInformation{
+        SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, nonEmptyIndicesBytes, 0U};
     resources.tileSurfelCountsBuffer = SDL_CreateGPUBuffer(device, &countsInformation);
     resources.tileSurfelListsBuffer = SDL_CreateGPUBuffer(device, &listsInformation);
-    if (resources.tileSurfelCountsBuffer == nullptr || resources.tileSurfelListsBuffer == nullptr) {
+    resources.nonEmptyTileIndicesBuffer = SDL_CreateGPUBuffer(device, &nonEmptyInformation);
+    if (resources.tileSurfelCountsBuffer == nullptr || resources.tileSurfelListsBuffer == nullptr ||
+        resources.nonEmptyTileIndicesBuffer == nullptr) {
         releaseGpuSurfelTileBuffers(device, resources);
         return false;
     }
     resources.allocatedTileCapacity = requiredTileCount;
-    resources.tileBuffersGpuBytes = static_cast<std::size_t>(countsBytes) + listsBytes;
+    resources.tileBuffersGpuBytes =
+        static_cast<std::size_t>(countsBytes) + listsBytes + static_cast<std::size_t>(nonEmptyIndicesBytes);
     return true;
 }
 

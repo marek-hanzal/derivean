@@ -98,6 +98,7 @@ class GpuFluidRenderer final {
     }
 
   private:
+    [[nodiscard]] bool ensureResourcesAllocated() noexcept;
     [[nodiscard]] bool ensureFallbacksInitialized(SDL_GPUCommandBuffer* commandBuffer) noexcept;
 
     const device::GraphicsDevice* graphicsDevice_ = nullptr;
@@ -112,6 +113,7 @@ class GpuFluidRenderer final {
     std::array<gpuMeshlets::CachedMeshletRingPlacement, gpuFluidMeshletRingCount> cachedRingPlacements_{};
     world::SurfaceFrameIdentity activeFrameIdentity_{};
 
+    bool resourcesAllocated_ = false;
     bool fallbacksInitialized_ = false;
     bool pendingFallbacksInitialization_ = false;
     bool readyForCurrentFrame_ = false;

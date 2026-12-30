@@ -1,4 +1,4 @@
-// Cohesive GPU Compute Band B/C Terrain Meshlet Synthesizer (268 lines, 1 workgroup of 64 threads per meshlet):
+// Cohesive GPU Compute Band B/C Terrain Meshlet Synthesizer (275 lines, 1 workgroup of 64 threads per meshlet):
 // Synthesizes world-locked curved vertices, exact 2:1 outer-ring edge stitching, cross-meshlet smooth normals,
 // downward watertight perimeter skirts, conservative planet-anchor bounding spheres, and backface normal cones
 // directly from the unified 7-ring ColumnContextClipmap (zero CPU terrain meshing!).
@@ -26,33 +26,40 @@ groupshared uint sharedMoltenFlags[81];
 groupshared float3 sharedProjectedPositions[81];
 groupshared float3 sharedWorldNormals[81];
 
-GpuColumnContextCell loadTerrainClipmapCell(uint cellIndex) {
+// Field-only clipmap loader: reads ONLY elevationAndWater (16B @ offset 0) + packedMetadata (4B @ offset 164)
+// instead of copying the full 176B GpuColumnContextCell (8.8x bandwidth reduction during meshlet synthesis).
+void loadTerrainClipmapElevationSlopeAndFlags(uint cellIndex, out float solidBedElevationOut, out float slopeOut,
+                                              out uint packedMetadataOut) {
 #ifdef DERIVEAN_DXIL
-    return columnContextClipmap.Load<GpuColumnContextCell>(cellIndex * sparseSdfColumnContextCellByteStride);
+    const uint baseByteOffset = cellIndex * sparseSdfColumnContextCellByteStride;
+    const float4 elevationAndWater = columnContextClipmap.Load<float4>(baseByteOffset);
+    solidBedElevationOut = elevationAndWater.x;
+    slopeOut = elevationAndWater.w;
+    packedMetadataOut = columnContextClipmap.Load(baseByteOffset + 164u);
 #else
-    return columnContextClipmap[cellIndex];
+    const float4 elevationAndWater = columnContextClipmap[cellIndex].elevationAndWater;
+    solidBedElevationOut = elevationAndWater.x;
+    slopeOut = elevationAndWater.w;
+    packedMetadataOut = columnContextClipmap[cellIndex].packedMetadata;
 #endif
 }
 
 float sampleClipmapSolidElevationForCorners(SparseSdfToroidalCornerQuery corners, out float slopeOut,
                                             out uint moltenFlagOut) {
-    const GpuColumnContextCell cell00 = loadTerrainClipmapCell(corners.index00);
-    const GpuColumnContextCell cell10 = loadTerrainClipmapCell(corners.index10);
-    const GpuColumnContextCell cell01 = loadTerrainClipmapCell(corners.index01);
-    const GpuColumnContextCell cell11 = loadTerrainClipmapCell(corners.index11);
+    float elevation00, slope00, elevation10, slope10, elevation01, slope01, elevation11, slope11;
+    uint metadata00, metadata10, metadata01, metadata11;
+    loadTerrainClipmapElevationSlopeAndFlags(corners.index00, elevation00, slope00, metadata00);
+    loadTerrainClipmapElevationSlopeAndFlags(corners.index10, elevation10, slope10, metadata10);
+    loadTerrainClipmapElevationSlopeAndFlags(corners.index01, elevation01, slope01, metadata01);
+    loadTerrainClipmapElevationSlopeAndFlags(corners.index11, elevation11, slope11, metadata11);
     const float weight00 = (1.0 - corners.bilinearFraction.x) * (1.0 - corners.bilinearFraction.y);
     const float weight10 = corners.bilinearFraction.x * (1.0 - corners.bilinearFraction.y);
     const float weight01 = (1.0 - corners.bilinearFraction.x) * corners.bilinearFraction.y;
     const float weight11 = corners.bilinearFraction.x * corners.bilinearFraction.y;
-    slopeOut = cell00.elevationAndWater.w * weight00 + cell10.elevationAndWater.w * weight10 +
-               cell01.elevationAndWater.w * weight01 + cell11.elevationAndWater.w * weight11;
-    const uint combinedFlags = ((cell00.packedMetadata | cell10.packedMetadata | cell01.packedMetadata |
-                                 cell11.packedMetadata) >>
-                                24u) &
-                               0xFFu;
+    slopeOut = slope00 * weight00 + slope10 * weight10 + slope01 * weight01 + slope11 * weight11;
+    const uint combinedFlags = ((metadata00 | metadata10 | metadata01 | metadata11) >> 24u) & 0xFFu;
     moltenFlagOut = (combinedFlags & sparseSdfColumnFlagMoltenPlate) != 0u ? 1u : 0u;
-    return cell00.elevationAndWater.x * weight00 + cell10.elevationAndWater.x * weight10 +
-           cell01.elevationAndWater.x * weight01 + cell11.elevationAndWater.x * weight11;
+    return elevation00 * weight00 + elevation10 * weight10 + elevation01 * weight01 + elevation11 * weight11;
 }
 
 float sampleClipmapSolidElevationMeters(float2 chartPositionMeters, out float slopeOut, out uint moltenFlagOut) {
@@ -78,7 +85,7 @@ float sampleClipmapSolidElevationMeters(float2 chartPositionMeters, out float sl
 [numthreads(8, 8, 1)]
 [shader("compute")]
 void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier : SV_GroupThreadID) {
-    const uint meshletIndex = groupIdentifier.x;
+    const uint meshletIndex = buildUniforms.dirtyRingMaskAndCounts.w + groupIdentifier.x;
     if (meshletIndex >= buildUniforms.dirtyRingMaskAndCounts.y) {
         return;
     }

@@ -50,21 +50,56 @@ struct VisibilityCameraFrameUniforms {
     uint4 viewportExtentAndReserved;
 };
 
-// Compact 48-byte (3 x uint4) unified resolved surface shading sample shared across all opaque channels
+// Compact 32-byte (2 x uint4) unified resolved surface shading sample shared across all opaque channels
 // (Band B/C GPU Meshlets, OpaqueFluid, DynamicSurfaceVoxel, Band A Sparse SDF, and Band A 3D Surfels).
 struct ResolvedSurfaceSample {
-    // x: snorm16x2 octahedral world normal, y: f16x2 albedo RG, z: f16x2 (albedo B, bakedOcclusion),
-    // w: unorm8x4 channel-specific optical parameters.
+    // x: snorm16x2 octahedral world normal,
+    // y: gamma-2 unorm8x3 linear albedo RGB (range [0, 1.5]) | (unorm8 bakedOcclusion << 24),
+    // z: unorm8x4 channel-specific optical parameters,
+    // w: f16 temperatureKelvin | (unorm8 fractureProximity << 16) | (1b moltenFlag << 24) | (3b channelId << 25).
     uint4 word0;
-    // x: f16x2 (horizontalFootprint, verticalFootprint), y: f16x2 (isotropicFootprint, analyticalScaledCurvature),
-    // z: f16 temperatureKelvin | (unorm8 moltenFlag << 16) | (unorm8 fractureProximity << 24),
-    // w: f16x2 (stratigraphicHeightOffset, stratigraphicFootprint) [or OpaqueFluid materialDerivativeX.xz].
+    // Terrain (Ch 1 & 6): x = f16x2(horizontalFootprint, verticalFootprint),
+    //   y = f16x2(stratigraphicHeightOffset, analyticalScaledCurvature),
+    //   z = primaryMatterClass(4b) | (secondaryMatterClass(4b) << 4) | (unorm8 secondaryMatterBlend << 8),
+    //   w = snorm8x3 stratigraphicGradientChart + unorm8 dipExposure.
+    // OpaqueFluid (Ch 4): x = f16x2(horizontalFootprint, minorFootprint),
+    //   y = f16x2(materialDerivativeX.xz), z = f16x2(materialDerivativeY.xz), w = 0.
+    // Surfel (Ch 7): x = f16x2(surfaceWetness, unresolvedNormalVariance), yzw = 0.
+    // DynamicVoxel (Ch 5): xyzw = 0.
     uint4 word1;
-    // x: unorm8x4 material weights 0..3, y: unorm8x4 material weights 4..7,
-    // z: unorm8x3 material weights 8..10 | (channelIdentifier << 24),
-    // w: snorm8x3 stratigraphicGradient + unorm8 dipExposure [or OpaqueFluid materialDerivativeY.xz].
-    uint4 word2;
 };
+
+static const float resolvedSampleMaximumAlbedoScale = 1.5;
+
+uint packGamma2AlbedoAndOcclusionUnorm8x4(float3 linearAlbedoRgb, float bakedOcclusion) {
+    const float3 encodedAlbedo = sqrt(saturate(max(linearAlbedoRgb, float3(0.0, 0.0, 0.0)) *
+                                               (1.0 / resolvedSampleMaximumAlbedoScale)));
+    const uint4 quantized = uint4(round(float4(encodedAlbedo, saturate(bakedOcclusion)) * 255.0));
+    return (quantized.x & 0xFFu) | ((quantized.y & 0xFFu) << 8u) | ((quantized.z & 0xFFu) << 16u) |
+           ((quantized.w & 0xFFu) << 24u);
+}
+
+void unpackGamma2AlbedoAndOcclusionUnorm8x4(uint packedWord, out float3 linearAlbedoRgbOut,
+                                            out float bakedOcclusionOut) {
+    const float3 encodedAlbedo = float3(
+        float(packedWord & 0xFFu), float((packedWord >> 8u) & 0xFFu), float((packedWord >> 16u) & 0xFFu)) *
+        (1.0 / 255.0);
+    linearAlbedoRgbOut = (encodedAlbedo * encodedAlbedo) * resolvedSampleMaximumAlbedoScale;
+    bakedOcclusionOut = float((packedWord >> 24u) & 0xFFu) * (1.0 / 255.0);
+}
+
+uint packResolvedSampleTemperatureAndChannel(float temperatureKelvin, float fractureProximity, bool moltenPlateFlag,
+                                             uint channelIdentifier) {
+    const uint halfTemperature = f32tof16(clamp(temperatureKelvin, 0.0, 65000.0)) & 0xFFFFu;
+    const uint quantizedFracture = uint(round(saturate(fractureProximity) * 255.0)) & 0xFFu;
+    const uint moltenBit = moltenPlateFlag ? (1u << 24u) : 0u;
+    const uint channelBits = (channelIdentifier & 0x7u) << 25u;
+    return halfTemperature | (quantizedFracture << 16u) | moltenBit | channelBits;
+}
+
+uint unpackResolvedSampleChannelIdentifier(uint packedTemperatureAndChannelWord) {
+    return (packedTemperatureAndChannelWord >> 25u) & 0x7u;
+}
 
 uint packHalf2Words(float2 values) {
     const float2 clampedValues = clamp(values, float2(-65000.0, -65000.0), float2(65000.0, 65000.0));

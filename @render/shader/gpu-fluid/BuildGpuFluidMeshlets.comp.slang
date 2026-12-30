@@ -1,4 +1,4 @@
-// Cohesive GPU Compute Fluid Patch Synthesizer (336 lines): synthesizes 8x8-quad fluid meshlets (81 surface + 32
+// Cohesive GPU Compute Fluid Patch Synthesizer (438 lines): synthesizes 8x8-quad fluid meshlets (81 surface + 32
 // downward perimeter skirt vertices) across 0.5 m .. 524 km directly from ColumnContextClipmap (zero CPU fluid
 // meshing!), applying upwind clipmap topographic wave sheltering before vertex displacement, classifying empty /
 // translucent / opaque fluid meshlets, clamping dry shoreline bank vertices, snapping 2:1 outer LOD borders, and
@@ -34,27 +34,133 @@ groupshared float4 sharedWaveAndDirection[81];
 groupshared uint sharedNodeFlags[81];
 groupshared uint sharedThreadFluidFlags[64];
 
-GpuColumnContextCell loadFluidClipmapCell(uint cellIndex) {
+// Compact field-only fluid clipmap sample (reads ONLY fluid/elevation fields instead of copying full 176B cell).
+struct FluidClipmapCellSample {
+    float solidBedElevationMeters;
+    float fluidSurfaceElevationMeters;
+    float waterDepthMeters;
+    float fluidTemperatureKelvin;
+    float4 fluidChannels;
+    float4 fluidOpticsAndVelocity;
+    float4 fluidWaveAndFlow;
+    uint columnFlags;
+};
+
+FluidClipmapCellSample loadFluidClipmapFields(uint cellIndex) {
+    FluidClipmapCellSample sample;
 #ifdef DERIVEAN_DXIL
-    return columnContextClipmap.Load<GpuColumnContextCell>(cellIndex * sparseSdfColumnContextCellByteStride);
+    const uint baseByteOffset = cellIndex * sparseSdfColumnContextCellByteStride;
+    const float4 elevationAndWater = columnContextClipmap.Load<float4>(baseByteOffset);
+    sample.solidBedElevationMeters = elevationAndWater.x;
+    sample.fluidSurfaceElevationMeters = elevationAndWater.z;
+    sample.fluidOpticsAndVelocity = columnContextClipmap.Load<float4>(baseByteOffset + 112u);
+    sample.fluidWaveAndFlow = columnContextClipmap.Load<float4>(baseByteOffset + 128u);
+    sample.waterDepthMeters = asfloat(columnContextClipmap.Load(baseByteOffset + 148u));
+    sample.fluidTemperatureKelvin = asfloat(columnContextClipmap.Load(baseByteOffset + 156u));
+    sample.fluidChannels = unpackFluidChannelsUnorm8x4(columnContextClipmap.Load(baseByteOffset + 160u));
+    sample.columnFlags = (columnContextClipmap.Load(baseByteOffset + 164u) >> 24u) & 0xFFu;
 #else
-    return columnContextClipmap[cellIndex];
+    const float4 elevationAndWater = columnContextClipmap[cellIndex].elevationAndWater;
+    sample.solidBedElevationMeters = elevationAndWater.x;
+    sample.fluidSurfaceElevationMeters = elevationAndWater.z;
+    sample.fluidOpticsAndVelocity = columnContextClipmap[cellIndex].fluidOpticsAndVelocity;
+    sample.fluidWaveAndFlow = columnContextClipmap[cellIndex].fluidWaveAndFlow;
+    sample.waterDepthMeters = columnContextClipmap[cellIndex].waterDepthMeters;
+    sample.fluidTemperatureKelvin = columnContextClipmap[cellIndex].fluidTemperatureKelvin;
+    sample.fluidChannels = unpackFluidChannelsUnorm8x4(columnContextClipmap[cellIndex].packedFluidChannels);
+    sample.columnFlags = (columnContextClipmap[cellIndex].packedMetadata >> 24u) & 0xFFu;
+#endif
+    return sample;
+}
+
+float loadFluidClipmapSurfaceElevationOnly(uint cellIndex) {
+#ifdef DERIVEAN_DXIL
+    return asfloat(columnContextClipmap.Load(cellIndex * sparseSdfColumnContextCellByteStride + 168u));
+#else
+    return columnContextClipmap[cellIndex].clipmapSurfaceElevationMeters;
 #endif
 }
 
-GpuColumnContextCell sampleFluidClipmapCell(float2 chartPositionMeters) {
+float sampleClipmapSurfaceElevationOnly(float2 chartPositionMeters) {
     const SparseSdfToroidalCornerQuery corners = resolveToroidalClipmapCorners(gridUniforms, chartPositionMeters);
-    GpuColumnContextCell fineCell = blendColumnContextCells(
-        loadFluidClipmapCell(corners.index00), loadFluidClipmapCell(corners.index10),
-        loadFluidClipmapCell(corners.index01), loadFluidClipmapCell(corners.index11), corners.bilinearFraction);
+    const float weight00 = (1.0 - corners.bilinearFraction.x) * (1.0 - corners.bilinearFraction.y);
+    const float weight10 = corners.bilinearFraction.x * (1.0 - corners.bilinearFraction.y);
+    const float weight01 = (1.0 - corners.bilinearFraction.x) * corners.bilinearFraction.y;
+    const float weight11 = corners.bilinearFraction.x * corners.bilinearFraction.y;
+    float fineElevation = loadFluidClipmapSurfaceElevationOnly(corners.index00) * weight00 +
+                          loadFluidClipmapSurfaceElevationOnly(corners.index10) * weight10 +
+                          loadFluidClipmapSurfaceElevationOnly(corners.index01) * weight01 +
+                          loadFluidClipmapSurfaceElevationOnly(corners.index11) * weight11;
     if (corners.coarseRingBlendWeight > 1.0e-4) {
         const SparseSdfToroidalCornerQuery coarseCorners = resolveToroidalClipmapCornersForExactRing(
             gridUniforms, chartPositionMeters, corners.ringIndex + 1u);
-        const GpuColumnContextCell coarseCell = blendColumnContextCells(
-            loadFluidClipmapCell(coarseCorners.index00), loadFluidClipmapCell(coarseCorners.index10),
-            loadFluidClipmapCell(coarseCorners.index01), loadFluidClipmapCell(coarseCorners.index11),
-            coarseCorners.bilinearFraction);
-        fineCell = lerpColumnContextCells(fineCell, coarseCell, corners.coarseRingBlendWeight);
+        const float coarseWeight00 = (1.0 - coarseCorners.bilinearFraction.x) * (1.0 - coarseCorners.bilinearFraction.y);
+        const float coarseWeight10 = coarseCorners.bilinearFraction.x * (1.0 - coarseCorners.bilinearFraction.y);
+        const float coarseWeight01 = (1.0 - coarseCorners.bilinearFraction.x) * coarseCorners.bilinearFraction.y;
+        const float coarseWeight11 = coarseCorners.bilinearFraction.x * coarseCorners.bilinearFraction.y;
+        const float coarseElevation = loadFluidClipmapSurfaceElevationOnly(coarseCorners.index00) * coarseWeight00 +
+                                      loadFluidClipmapSurfaceElevationOnly(coarseCorners.index10) * coarseWeight10 +
+                                      loadFluidClipmapSurfaceElevationOnly(coarseCorners.index01) * coarseWeight01 +
+                                      loadFluidClipmapSurfaceElevationOnly(coarseCorners.index11) * coarseWeight11;
+        fineElevation = lerp(fineElevation, coarseElevation, corners.coarseRingBlendWeight);
+    }
+    return fineElevation;
+}
+
+FluidClipmapCellSample blendFluidClipmapFields(SparseSdfToroidalCornerQuery corners) {
+    const FluidClipmapCellSample cell00 = loadFluidClipmapFields(corners.index00);
+    const FluidClipmapCellSample cell10 = loadFluidClipmapFields(corners.index10);
+    const FluidClipmapCellSample cell01 = loadFluidClipmapFields(corners.index01);
+    const FluidClipmapCellSample cell11 = loadFluidClipmapFields(corners.index11);
+    const float weight00 = (1.0 - corners.bilinearFraction.x) * (1.0 - corners.bilinearFraction.y);
+    const float weight10 = corners.bilinearFraction.x * (1.0 - corners.bilinearFraction.y);
+    const float weight01 = (1.0 - corners.bilinearFraction.x) * corners.bilinearFraction.y;
+    const float weight11 = corners.bilinearFraction.x * corners.bilinearFraction.y;
+    FluidClipmapCellSample result;
+    result.solidBedElevationMeters = cell00.solidBedElevationMeters * weight00 + cell10.solidBedElevationMeters * weight10 +
+                                     cell01.solidBedElevationMeters * weight01 + cell11.solidBedElevationMeters * weight11;
+    result.fluidSurfaceElevationMeters =
+        cell00.fluidSurfaceElevationMeters * weight00 + cell10.fluidSurfaceElevationMeters * weight10 +
+        cell01.fluidSurfaceElevationMeters * weight01 + cell11.fluidSurfaceElevationMeters * weight11;
+    result.waterDepthMeters = cell00.waterDepthMeters * weight00 + cell10.waterDepthMeters * weight10 +
+                              cell01.waterDepthMeters * weight01 + cell11.waterDepthMeters * weight11;
+    result.fluidTemperatureKelvin =
+        cell00.fluidTemperatureKelvin * weight00 + cell10.fluidTemperatureKelvin * weight10 +
+        cell01.fluidTemperatureKelvin * weight01 + cell11.fluidTemperatureKelvin * weight11;
+    result.fluidChannels = cell00.fluidChannels * weight00 + cell10.fluidChannels * weight10 +
+                           cell01.fluidChannels * weight01 + cell11.fluidChannels * weight11;
+    result.fluidOpticsAndVelocity =
+        cell00.fluidOpticsAndVelocity * weight00 + cell10.fluidOpticsAndVelocity * weight10 +
+        cell01.fluidOpticsAndVelocity * weight01 + cell11.fluidOpticsAndVelocity * weight11;
+    result.fluidWaveAndFlow = cell00.fluidWaveAndFlow * weight00 + cell10.fluidWaveAndFlow * weight10 +
+                              cell01.fluidWaveAndFlow * weight01 + cell11.fluidWaveAndFlow * weight11;
+    const bool eastHalf = corners.bilinearFraction.x >= 0.5;
+    const bool southHalf = corners.bilinearFraction.y >= 0.5;
+    result.columnFlags = southHalf ? (eastHalf ? cell11.columnFlags : cell01.columnFlags)
+                                   : (eastHalf ? cell10.columnFlags : cell00.columnFlags);
+    return result;
+}
+
+FluidClipmapCellSample sampleFluidClipmapCell(float2 chartPositionMeters) {
+    const SparseSdfToroidalCornerQuery corners = resolveToroidalClipmapCorners(gridUniforms, chartPositionMeters);
+    FluidClipmapCellSample fineCell = blendFluidClipmapFields(corners);
+    if (corners.coarseRingBlendWeight > 1.0e-4) {
+        const SparseSdfToroidalCornerQuery coarseCorners = resolveToroidalClipmapCornersForExactRing(
+            gridUniforms, chartPositionMeters, corners.ringIndex + 1u);
+        const FluidClipmapCellSample coarseCell = blendFluidClipmapFields(coarseCorners);
+        const float weight = saturate(corners.coarseRingBlendWeight);
+        fineCell.solidBedElevationMeters =
+            lerp(fineCell.solidBedElevationMeters, coarseCell.solidBedElevationMeters, weight);
+        fineCell.fluidSurfaceElevationMeters =
+            lerp(fineCell.fluidSurfaceElevationMeters, coarseCell.fluidSurfaceElevationMeters, weight);
+        fineCell.waterDepthMeters = lerp(fineCell.waterDepthMeters, coarseCell.waterDepthMeters, weight);
+        fineCell.fluidTemperatureKelvin =
+            lerp(fineCell.fluidTemperatureKelvin, coarseCell.fluidTemperatureKelvin, weight);
+        fineCell.fluidChannels = lerp(fineCell.fluidChannels, coarseCell.fluidChannels, weight);
+        fineCell.fluidOpticsAndVelocity =
+            lerp(fineCell.fluidOpticsAndVelocity, coarseCell.fluidOpticsAndVelocity, weight);
+        fineCell.fluidWaveAndFlow = lerp(fineCell.fluidWaveAndFlow, coarseCell.fluidWaveAndFlow, weight);
+        fineCell.columnFlags = weight < 0.5 ? fineCell.columnFlags : coarseCell.columnFlags;
     }
     return fineCell;
 }
@@ -67,8 +173,8 @@ float evaluateSingleClipmapWaveShelterRayFromColumnContext(float2 chartPositionM
     [unroll]
     for (int stepIndex = 0; stepIndex < 6; ++stepIndex) {
         const float2 sampleChart = chartPositionMeters + rayDirectionUnit * stepDistancesMeters[stepIndex];
-        const GpuColumnContextCell sampledCell = sampleFluidClipmapCell(sampleChart);
-        const float obstacleHeightMeters = sampledCell.clipmapSurfaceElevationMeters - obstacleThresholdElevationMeters;
+        const float obstacleHeightMeters =
+            sampleClipmapSurfaceElevationOnly(sampleChart) - obstacleThresholdElevationMeters;
         if (obstacleHeightMeters > 0.0) {
             rayExposure = min(rayExposure, 1.0 - smoothstep(0.0, 0.65, obstacleHeightMeters));
             if (rayExposure <= 1.0e-3) {
@@ -104,7 +210,7 @@ float evaluateClipmapWaveShelterFromColumnContext(float2 chartPositionMeters, fl
 [numthreads(8, 8, 1)]
 [shader("compute")]
 void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier : SV_GroupThreadID) {
-    const uint meshletIndex = groupIdentifier.x;
+    const uint meshletIndex = buildUniforms.dirtyRingMaskAndCounts.w + groupIdentifier.x;
     if (meshletIndex >= buildUniforms.dirtyRingMaskAndCounts.y) {
         return;
     }
@@ -135,9 +241,9 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         const uint southIndex = slot / gpuTerrainMeshletGridPointsPerSide;
         const float2 chartPositionMeters = float2(meshletWestMeters + float(eastIndex) * vertexSpacingMeters,
                                                   meshletNorthMeters + float(southIndex) * vertexSpacingMeters);
-        const GpuColumnContextCell cell = sampleFluidClipmapCell(chartPositionMeters);
-        const float4 fluidChannels = unpackFluidChannelsUnorm8x4(cell.packedFluidChannels);
-        const uint columnFlags = (cell.packedMetadata >> 24u) & 0xFFu;
+        const FluidClipmapCellSample cell = sampleFluidClipmapCell(chartPositionMeters);
+        const float4 fluidChannels = cell.fluidChannels;
+        const uint columnFlags = cell.columnFlags;
         const float presence = fluidChannels.w;
         const bool nodeHasFluid = presence > 0.015 || ((columnFlags & sparseSdfColumnFlagHasActiveFluidSurface) != 0u);
         const float intrinsicMelt = presence > 1.0e-3 ? saturate(fluidChannels.x / presence) : 0.0;
@@ -145,8 +251,8 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         const bool nodeIsMolten =
             nodeHasFluid && (intrinsicMelt > 0.05 || ((columnFlags & sparseSdfColumnFlagMoltenPlate) != 0u));
         const bool nodeIsNonConsolidatedWater = nodeHasFluid && !nodeIsMolten && intrinsicIce < 0.65;
-        sharedFluidElevations[slot] = cell.elevationAndWater.z;
-        sharedBedElevations[slot] = cell.elevationAndWater.x;
+        sharedFluidElevations[slot] = cell.fluidSurfaceElevationMeters;
+        sharedBedElevations[slot] = cell.solidBedElevationMeters;
         sharedFluidPresence[slot] = nodeHasFluid ? max(presence, 0.02) : 0.0;
         sharedFluidDepths[slot] = nodeHasFluid ? max(cell.waterDepthMeters, 0.0) : 0.0;
         sharedMeltFractions[slot] = intrinsicMelt;
@@ -156,7 +262,8 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         float4 resolvedWaveAndDirection = cell.fluidWaveAndFlow;
         if (nodeHasFluid && !nodeIsMolten && resolvedWaveAndDirection.x > 1.0e-4) {
             const float shelterFactor = evaluateClipmapWaveShelterFromColumnContext(
-                chartPositionMeters, cell.elevationAndWater.z, resolvedWaveAndDirection.x, resolvedWaveAndDirection.zw);
+                chartPositionMeters, cell.fluidSurfaceElevationMeters, resolvedWaveAndDirection.x,
+                resolvedWaveAndDirection.zw);
             resolvedWaveAndDirection.x *= shelterFactor;
         }
         sharedOpticsAndVelocity[slot] = cell.fluidOpticsAndVelocity;
@@ -280,16 +387,11 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
             spanSouth;
         const float3 chartNormalUnit = normalize(float3(-slopeEast, 1.0, -slopeSouth));
 
-        GpuFluidMeshletVertex vertex;
-        vertex.chartPositionAndDepthMeters =
-            float4(eastMeters, sharedFluidElevations[slot], southMeters, sharedFluidDepths[slot]);
-        vertex.chartNormalAndTemperatureKelvin = float4(chartNormalUnit, sharedTemperatures[slot]);
-        vertex.meltIcePresenceAndVelocity = float4(sharedMeltFractions[slot], sharedIceFractions[slot],
-                                                   sharedFluidPresence[slot], sharedOpticsAndVelocity[slot].w);
-        vertex.opticalAbsorptionAndCrustSkin =
-            float4(sharedOpticsAndVelocity[slot].xyz, sharedCrustOrAeration[slot]);
-        vertex.oceanWaveStateAndDirectionChart = sharedWaveAndDirection[slot];
-        fluidMeshletVertices[baseVertex + slot] = vertex;
+        fluidMeshletVertices[baseVertex + slot] = packGpuFluidMeshletVertex(
+            float4(eastMeters, sharedFluidElevations[slot], southMeters, sharedFluidDepths[slot]), chartNormalUnit,
+            sharedTemperatures[slot], sharedMeltFractions[slot], sharedIceFractions[slot], sharedFluidPresence[slot],
+            sharedOpticsAndVelocity[slot].w, sharedOpticsAndVelocity[slot].xyz, sharedCrustOrAeration[slot],
+            sharedWaveAndDirection[slot]);
     }
     GroupMemoryBarrierWithGroupSync();
 

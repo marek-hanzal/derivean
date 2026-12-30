@@ -122,7 +122,8 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
 
     // 2. Bake dirty SurfaceLightingClipmap rings directly on GPU from ColumnContextClipmap + compute weathering/haze.
     if (!updatePlanetSurfaceClipmapAndWeathering(commands, explorer, radiusMeters, relief, options,
-                                                 sparseSignedDistanceRenderer_, surfaceClipmap_, preparedFrame)) {
+                                                 sparseSignedDistanceRenderer_, surfaceClipmap_, clockAndExposure_,
+                                                 preparedFrame)) {
         finishSubmission(false);
         return false;
     }

@@ -1,7 +1,7 @@
 // Cohesive Band A (0..150 m) GPU Sparse 3D SDF Compute Raymarcher into #614 Unified Visibility Buffer Channel 6
-// (313 lines): DDA empty-brick skipping + HW trilinear sphere tracing (Hart 1996) + dynamic [125..148 m] Band A<->B
-// heightfield convergence on world-locked bricks + secant/bisection refinement + 4-tap tetrahedron analytical
-// VolumeStack normal & curvature + single-hit surface optics (zero ddx/ddy).
+// (378 lines): sky-slab early-out + first-candidate-ring DDA empty-brick skipping + HW trilinear sphere tracing
+// (Hart 1996) + field-only [125..148 m] Band A<->B convergence + secant refinement + 4-tap tetrahedron analytical
+// VolumeStack normal & curvature + single-hit surface optics (zero ddx/ddy, zero 528 B stratigraphy register spill).
 #include "sparse-sdf/SparseSdfClipmapSampling.slang"
 #include "sparse-sdf/SparseSdfRaymarchCommon.slang"
 #include "sparse-sdf/VolumeStackEvaluate.slang"
@@ -49,12 +49,42 @@ GpuGeologicalStackRecipe loadRaymarchStackRecipe(uint index) {
 #endif
 }
 
-GpuColumnStratigraphyRecord loadRaymarchStratigraphyRecord(uint index) {
+float2 loadRaymarchElevationAndSlopeOnly(uint cellIndex) {
 #ifdef DERIVEAN_DXIL
-    return stratigraphyRecords.Load<GpuColumnStratigraphyRecord>(index * 528u);
+    const float4 elevationAndWater = asfloat(columnContextClipmap.Load4(cellIndex * sparseSdfColumnContextCellByteStride));
 #else
-    return stratigraphyRecords[index];
+    const float4 elevationAndWater = columnContextClipmap[cellIndex].elevationAndWater;
 #endif
+    return float2(elevationAndWater.x, elevationAndWater.w);
+}
+
+float2 blendElevationAndSlopeCorners(SparseSdfToroidalCornerQuery corners) {
+    const float weight00 = (1.0 - corners.bilinearFraction.x) * (1.0 - corners.bilinearFraction.y);
+    const float weight10 = corners.bilinearFraction.x * (1.0 - corners.bilinearFraction.y);
+    const float weight01 = (1.0 - corners.bilinearFraction.x) * corners.bilinearFraction.y;
+    const float weight11 = corners.bilinearFraction.x * corners.bilinearFraction.y;
+    return loadRaymarchElevationAndSlopeOnly(corners.index00) * weight00 +
+           loadRaymarchElevationAndSlopeOnly(corners.index10) * weight10 +
+           loadRaymarchElevationAndSlopeOnly(corners.index01) * weight01 +
+           loadRaymarchElevationAndSlopeOnly(corners.index11) * weight11;
+}
+
+float2 sampleRaymarchElevationAndSlopeOnly(SparseSdfGridUniforms grid, float2 chartXZ) {
+    const SparseSdfToroidalCornerQuery corners = resolveToroidalClipmapCorners(grid, chartXZ);
+    float2 fineSample = blendElevationAndSlopeCorners(corners);
+    if (corners.coarseRingBlendWeight > 1.0e-4) {
+        const SparseSdfToroidalCornerQuery coarseCorners =
+            resolveToroidalClipmapCornersForExactRing(grid, chartXZ, corners.ringIndex + 1u);
+        fineSample = lerp(fineSample, blendElevationAndSlopeCorners(coarseCorners), corners.coarseRingBlendWeight);
+    }
+    return fineSample;
+}
+
+GpuColumnContextCell withLocalColumnElevationAndSlope(GpuColumnContextCell baseContext, float2 elevationAndSlope) {
+    GpuColumnContextCell localizedContext = baseContext;
+    localizedContext.elevationAndWater.x = elevationAndSlope.x;
+    localizedContext.elevationAndWater.w = elevationAndSlope.y;
+    return localizedContext;
 }
 
 GpuColumnContextCell sampleRaymarchColumnContext(SparseSdfGridUniforms grid, float2 chartXZ) {
@@ -86,21 +116,22 @@ float blendBrickSdfWithBandAConvergence(float3 chartPointMeters, float brickSign
     if (carvingEnvelope >= 0.9999) {
         return brickSignedDistanceMeters;
     }
-    const GpuColumnContextCell sampleColumnContext = sampleRaymarchColumnContext(gridUniforms, chartPointMeters.xz);
+    const float2 elevationAndSlope = sampleRaymarchElevationAndSlopeOnly(gridUniforms, chartPointMeters.xz);
+    const float slopeGradient = max(elevationAndSlope.y, 0.0);
     const float baseHeightfieldDistanceMeters =
-        evaluateRaymarchBaseHeightfieldDistanceMeters(chartPointMeters, sampleColumnContext);
+        (chartPointMeters.y - elevationAndSlope.x) * rsqrt(1.0 + slopeGradient * slopeGradient);
     return lerp(baseHeightfieldDistanceMeters, brickSignedDistanceMeters, carvingEnvelope);
 }
 
 float evaluatePoolDistanceScalar(float3 chartPointMeters) {
-    const SparseSdfRingQuery query =
-        sampleSparseSdfBrickPool(gridUniforms, sparseSdfBrickAtlas, sparseSdfIndirectionClipmap, chartPointMeters, 0u);
+    const uint firstRing = resolveFirstCandidateSparseSdfRing(gridUniforms, chartPointMeters);
+    const SparseSdfRingQuery query = sampleSparseSdfBrickPool(
+        gridUniforms, sparseSdfBrickAtlas, sparseSdfIndirectionClipmap, chartPointMeters, firstRing);
     return blendBrickSdfWithBandAConvergence(chartPointMeters, query.signedDistanceMeters);
 }
 
 float evaluateConvergedVolumeStackDistanceMeters(float3 samplePointMeters, GpuColumnContextCell sampleColumnContext,
-                                                 GpuGeologicalStackRecipe recipe,
-                                                 GpuColumnStratigraphyRecord stratigraphyRecord,
+                                                 GpuGeologicalStackRecipe recipe, uint stratigraphyIndex,
                                                  float filterWidthMeters, float bandACarvingEnvelope) {
     const float baseHeightfieldDistanceMeters =
         evaluateRaymarchBaseHeightfieldDistanceMeters(samplePointMeters, sampleColumnContext);
@@ -108,7 +139,8 @@ float evaluateConvergedVolumeStackDistanceMeters(float3 samplePointMeters, GpuCo
         return baseHeightfieldDistanceMeters;
     }
     const float worldLockedSignedDistanceMeters = evaluateVolumeStackSignedDistanceMeters(
-        gridUniforms, samplePointMeters, sampleColumnContext, recipe, stratigraphyRecord, filterWidthMeters, 1.0);
+        gridUniforms, samplePointMeters, sampleColumnContext, recipe, stratigraphyRecords, stratigraphyIndex,
+        filterWidthMeters, 1.0);
     return lerp(baseHeightfieldDistanceMeters, worldLockedSignedDistanceMeters, bandACarvingEnvelope);
 }
 
@@ -144,21 +176,45 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
 
     const uint pixelLinearIndex = pixelCoordinate.y * targetWidth + pixelCoordinate.x;
     // Clear pre-resolved channel tag so Channel 7 3D Surfels never blend with stale memory on non-SDF pixels.
-    resolvedSurfaceBuffer[pixelLinearIndex].word2.z = 0u;
+    resolvedSurfaceBuffer[pixelLinearIndex].word0.w = 0u;
     const uint existingDepthBits = visibilityDepthBuffer[pixelLinearIndex];
     float maximumRayDistanceMeters = bandAOuterRadiusMeters;
     if (existingDepthBits != 0u) {
         const float existingLinearDepthMeters =
             convertVisibilityDepthToLinearMeters(asfloat(existingDepthBits), nearPlaneMeters, farPlaneMeters);
         const float existingRayDistanceMeters = existingLinearDepthMeters * length(rayFrame.centerRay);
-        maximumRayDistanceMeters = min(maximumRayDistanceMeters, existingRayDistanceMeters + 0.5);
+        maximumRayDistanceMeters = min(maximumRayDistanceMeters, existingRayDistanceMeters + 0.02);
     }
     if (maximumRayDistanceMeters <= nearPlaneMeters) {
         return;
     }
 
-    // Hierarchical DDA brick skip + sphere tracing across cascaded 4-ring Sparse SDF Brick Pool.
+    const float3 inverseRayDirection = computeSafeInverseRayDirection(rayDirectionChartUnit);
     float rayDistanceMeters = nearPlaneMeters;
+    if (gridUniforms.activeBrickVerticalBoundsAndReserved.z > 0.5) {
+        const float slabMinimumY = gridUniforms.activeBrickVerticalBoundsAndReserved.x;
+        const float slabMaximumY = gridUniforms.activeBrickVerticalBoundsAndReserved.y;
+        if (abs(rayDirectionChartUnit.y) < 1.0e-5) {
+            if (rayOriginChartMeters.y < slabMinimumY || rayOriginChartMeters.y > slabMaximumY) {
+                return;
+            }
+        } else {
+            const float slabDistanceA = (slabMinimumY - rayOriginChartMeters.y) * inverseRayDirection.y;
+            const float slabDistanceB = (slabMaximumY - rayOriginChartMeters.y) * inverseRayDirection.y;
+            const float slabEntryDistance = min(slabDistanceA, slabDistanceB);
+            const float slabExitDistance = max(slabDistanceA, slabDistanceB);
+            if (slabExitDistance < rayDistanceMeters || slabEntryDistance > maximumRayDistanceMeters) {
+                return;
+            }
+            rayDistanceMeters = max(rayDistanceMeters, slabEntryDistance);
+            maximumRayDistanceMeters = min(maximumRayDistanceMeters, slabExitDistance);
+            if (rayDistanceMeters >= maximumRayDistanceMeters) {
+                return;
+            }
+        }
+    }
+
+    // Hierarchical DDA brick skip + sphere tracing across cascaded 4-ring Sparse SDF Brick Pool.
     float previousRayDistanceMeters = rayDistanceMeters;
     float previousSdfMeters = 1.0;
     bool foundHit = false;
@@ -170,14 +226,15 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
             break;
         }
         const float3 samplePoint = rayOriginChartMeters + rayDirectionChartUnit * rayDistanceMeters;
-        const SparseSdfRingQuery query =
-            sampleSparseSdfBrickPool(gridUniforms, sparseSdfBrickAtlas, sparseSdfIndirectionClipmap, samplePoint, 0u);
+        const uint firstRing = resolveFirstCandidateSparseSdfRing(gridUniforms, samplePoint);
+        const SparseSdfRingQuery query = sampleSparseSdfBrickPool(
+            gridUniforms, sparseSdfBrickAtlas, sparseSdfIndirectionClipmap, samplePoint, firstRing);
         if (!query.valid) {
             break;
         }
         if (query.slotIndex == sparseSdfBrickEmptyAirSentinel) {
-            const float exitStep = computeBrickSlabExitDistanceMeters(
-                samplePoint, rayDirectionChartUnit, query.brickCoordinate, query.brickEdgeMeters);
+            const float exitStep = computeBrickSlabExitDistanceMetersFast(
+                samplePoint, rayDirectionChartUnit, inverseRayDirection, query.brickCoordinate, query.brickEdgeMeters);
             previousRayDistanceMeters = rayDistanceMeters;
             previousSdfMeters = max(query.brickEdgeMeters * 0.5, 0.25);
             rayDistanceMeters += exitStep;
@@ -261,8 +318,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const GpuColumnContextCell columnContext = sampleRaymarchColumnContext(gridUniforms, hitChartPointMeters.xz);
     const uint packedMetadata = columnContext.packedMetadata;
     const GpuGeologicalStackRecipe recipe = loadRaymarchStackRecipe(packedMetadata & 0x3FFu);
-    const GpuColumnStratigraphyRecord stratigraphyRecord =
-        loadRaymarchStratigraphyRecord((packedMetadata >> 10u) & 0x3FFu);
+    const uint stratigraphyIndex = (packedMetadata >> 10u) & 0x3FFu;
 
     const float hitBandACarvingEnvelope = computeBandACarvingEnvelope(gridUniforms, hitChartPointMeters);
     const float gradientStepMeters = clamp(max(pixelConeRadiusMeters * 1.15, 0.04), 0.04, 0.45);
@@ -275,34 +331,43 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float3 samplePointTwo = hitChartPointMeters + tetraOffsetTwo * gradientStepMeters;
     const float3 samplePointThree = hitChartPointMeters + tetraOffsetThree * gradientStepMeters;
     const float sampleDistanceZero = evaluateConvergedVolumeStackDistanceMeters(
-        samplePointZero, sampleRaymarchColumnContext(gridUniforms, samplePointZero.xz), recipe, stratigraphyRecord,
-        pixelConeRadiusMeters, hitBandACarvingEnvelope);
+        samplePointZero,
+        withLocalColumnElevationAndSlope(columnContext,
+                                         sampleRaymarchElevationAndSlopeOnly(gridUniforms, samplePointZero.xz)),
+        recipe, stratigraphyIndex, pixelConeRadiusMeters, hitBandACarvingEnvelope);
     const float sampleDistanceOne = evaluateConvergedVolumeStackDistanceMeters(
-        samplePointOne, sampleRaymarchColumnContext(gridUniforms, samplePointOne.xz), recipe, stratigraphyRecord,
-        pixelConeRadiusMeters, hitBandACarvingEnvelope);
+        samplePointOne,
+        withLocalColumnElevationAndSlope(columnContext,
+                                         sampleRaymarchElevationAndSlopeOnly(gridUniforms, samplePointOne.xz)),
+        recipe, stratigraphyIndex, pixelConeRadiusMeters, hitBandACarvingEnvelope);
     const float sampleDistanceTwo = evaluateConvergedVolumeStackDistanceMeters(
-        samplePointTwo, sampleRaymarchColumnContext(gridUniforms, samplePointTwo.xz), recipe, stratigraphyRecord,
-        pixelConeRadiusMeters, hitBandACarvingEnvelope);
+        samplePointTwo,
+        withLocalColumnElevationAndSlope(columnContext,
+                                         sampleRaymarchElevationAndSlopeOnly(gridUniforms, samplePointTwo.xz)),
+        recipe, stratigraphyIndex, pixelConeRadiusMeters, hitBandACarvingEnvelope);
     const float sampleDistanceThree = evaluateConvergedVolumeStackDistanceMeters(
-        samplePointThree, sampleRaymarchColumnContext(gridUniforms, samplePointThree.xz), recipe, stratigraphyRecord,
-        pixelConeRadiusMeters, hitBandACarvingEnvelope);
+        samplePointThree,
+        withLocalColumnElevationAndSlope(columnContext,
+                                         sampleRaymarchElevationAndSlopeOnly(gridUniforms, samplePointThree.xz)),
+        recipe, stratigraphyIndex, pixelConeRadiusMeters, hitBandACarvingEnvelope);
     const float3 rawNormalChart = tetraOffsetZero * sampleDistanceZero + tetraOffsetOne * sampleDistanceOne +
                                   tetraOffsetTwo * sampleDistanceTwo + tetraOffsetThree * sampleDistanceThree;
     const float normalLength = length(rawNormalChart);
     const float3 hitChartNormalUnit = normalLength > 1.0e-5 ? (rawNormalChart / normalLength) : float3(0.0, 1.0, 0.0);
 
-    const float centerDistance = evaluateConvergedVolumeStackDistanceMeters(
-        hitChartPointMeters, columnContext, recipe, stratigraphyRecord, pixelConeRadiusMeters, hitBandACarvingEnvelope);
+    // Evaluate VolumeStack surface optics ONCE at exact hit point and reuse its signed distance for curvature
+    // (eliminates a redundant 5th full 5-pass VolumeStack evaluation on every Band A hit pixel!).
+    float centerDistance = 0.0;
+    ResolvedSurfaceSample resolvedSample = evaluateVolumeStackSurfaceSample(
+        surfaceUniforms, gridUniforms, hitChartPointMeters, hitChartNormalUnit, hitOutwardUnit, eyeDistanceMeters,
+        pixelConeRadiusMeters, 0.0, columnContext, recipe, stratigraphyRecords, stratigraphyIndex,
+        pixelConeRadiusMeters, hitBandACarvingEnvelope, centerDistance, visibilityChannelSparseSignedDistanceField);
     const float sdfLaplacian =
         (0.25 * (sampleDistanceZero + sampleDistanceOne + sampleDistanceTwo + sampleDistanceThree) - centerDistance) /
         max(gradientStepMeters * gradientStepMeters, 1.0e-4);
     const float analyticalScaledCurvature = clamp(-sdfLaplacian * 0.45, -1.5, 1.5);
-
-    // Evaluate VolumeStack surface optics ONCE at exact hit point with identical dynamic Band A<->B convergence!
-    const ResolvedSurfaceSample resolvedSample = evaluateVolumeStackSurfaceSample(
-        surfaceUniforms, gridUniforms, hitChartPointMeters, hitChartNormalUnit, hitOutwardUnit, eyeDistanceMeters,
-        pixelConeRadiusMeters, analyticalScaledCurvature, columnContext, recipe, stratigraphyRecord,
-        pixelConeRadiusMeters, hitBandACarvingEnvelope, visibilityChannelSparseSignedDistanceField);
+    const float2 stratigraphicOffsetAndUnused = unpackHalf2Words(resolvedSample.word1.y);
+    resolvedSample.word1.y = packHalf2Words(float2(stratigraphicOffsetAndUnused.x, analyticalScaledCurvature));
 
     visibilityDepthBuffer[pixelLinearIndex] = hitDepthBits;
     visibilityPayloadTexture.Store(

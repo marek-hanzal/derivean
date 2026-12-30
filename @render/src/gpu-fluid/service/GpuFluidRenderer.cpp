@@ -28,7 +28,7 @@ bool GpuFluidRenderer::initialize(const device::GraphicsDevice& graphicsDevice) 
         return false;
     }
     pipelines_ = acquireGpuFluidPipelineSet(graphicsDevice);
-    if (!pipelines_.isComplete() || !createGpuFluidBufferResources(device_, resources_)) {
+    if (!pipelines_.isComplete()) {
         release();
         return false;
     }
@@ -45,8 +45,8 @@ void GpuFluidRenderer::release() noexcept {
     pipelines_ = {};
     cachedRingPlacements_ = {};
     activeFrameIdentity_ = {};
-    fallbacksInitialized_ = pendingFallbacksInitialization_ = readyForCurrentFrame_ = hasOpaqueFluid_ =
-        hasTranslucentFluid_ = false;
+    resourcesAllocated_ = fallbacksInitialized_ = pendingFallbacksInitialization_ = readyForCurrentFrame_ =
+        hasOpaqueFluid_ = hasTranslucentFluid_ = false;
     lastSynthesisEncodeMilliseconds_ = lastCullEncodeMilliseconds_ = lastDrawEncodeMilliseconds_ = 0.0;
 }
 
@@ -63,6 +63,17 @@ void GpuFluidRenderer::finishSubmission(bool wasSubmitted) noexcept {
         readyForCurrentFrame_ = false;
     }
     pendingFallbacksInitialization_ = false;
+}
+
+bool GpuFluidRenderer::ensureResourcesAllocated() noexcept {
+    if (resourcesAllocated_) {
+        return true;
+    }
+    if (device_ == nullptr || !createGpuFluidBufferResources(device_, resources_)) {
+        return false;
+    }
+    resourcesAllocated_ = true;
+    return true;
 }
 
 bool GpuFluidRenderer::ensureFallbacksInitialized(SDL_GPUCommandBuffer* commandBuffer) noexcept {
@@ -93,7 +104,7 @@ bool GpuFluidRenderer::synthesizeDirtyRings(SDL_GPUCommandBuffer* commandBuffer,
         (!hasOpaqueFluid_ && !hasTranslucentFluid_)) {
         return true;
     }
-    if (!ensureFallbacksInitialized(commandBuffer)) {
+    if (!ensureResourcesAllocated() || !ensureFallbacksInitialized(commandBuffer)) {
         return false;
     }
 

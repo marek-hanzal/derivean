@@ -207,18 +207,13 @@ float resolveArchetypeFluidShelteredWaveExposure(
     PlanetSurfaceUniforms uniforms, float2 chartPositionMeters, float fluidElevationMeters,
     float baseLocalWaveExposure, float2 vertexWaveDirectionChart, out float2 dominantWindChartUnitOut
 ) {
+    (void)chartPositionMeters;
+    (void)fluidElevationMeters;
     const float2 fieldWindChartUnit = resolveDominantWindChartUnit(
         uniforms.oceanWaveField, uniforms.chartEastWorldAndReserved.xyz, uniforms.chartSouthWorldAndReserved.xyz);
     const float vertexDirectionLength = length(vertexWaveDirectionChart);
     dominantWindChartUnitOut =
         vertexDirectionLength > 1.0e-4 ? (vertexWaveDirectionChart / vertexDirectionLength) : fieldWindChartUnit;
-    const float clampedExposure = saturate(baseLocalWaveExposure);
-    if (clampedExposure <= 1.0e-4 || uniforms.oceanWaveField.elapsedSecondsWaveHeightIceDampingAndActive.w <= 0.5) {
-        return clampedExposure;
-    }
-    const float significantWaveHeightMeters = uniforms.oceanWaveField.elapsedSecondsWaveHeightIceDampingAndActive.y;
-    const float clipmapShelterFactor = evaluateClipmapWaveShelterFactor(
-        uniforms.surfaceClipmap, chartPositionMeters, fluidElevationMeters, significantWaveHeightMeters,
-        -dominantWindChartUnitOut);
-    return clampedExposure * clipmapShelterFactor;
+    // Topographic upwind clipmap wave sheltering is already baked per 0.5 m vertex in BuildGpuFluidMeshlets.comp.slang.
+    return saturate(baseLocalWaveExposure);
 }

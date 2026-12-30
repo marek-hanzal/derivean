@@ -111,7 +111,7 @@ GpuMagmaCrustFieldSample evaluateGpuMagmaCrustField(
     float combinedEmberProximity = 0.0, totalFissureSolidAngle = 0.0;
     float3 rimPerturbationWorld = float3(0.0, 0.0, 0.0), fissureFluxWorld = float3(0.0, 0.0, 0.0);
 
-    [unroll]
+    [loop]
     for (int scaleIndex = 0; scaleIndex < 4; ++scaleIndex) {
         const MagmaCrustScaleOriginUniforms scale = magmaUniforms.scales[scaleIndex];
         const float cellSizeMeters = scale.baseFractionAndCellSizeMeters.w;

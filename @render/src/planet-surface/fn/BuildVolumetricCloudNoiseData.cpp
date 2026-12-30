@@ -7,7 +7,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -202,13 +201,8 @@ namespace {
 
 } // namespace
 
-const VolumetricCloudNoiseData& acquireSharedVolumetricCloudNoiseData(core::WorkQueue* workQueue) {
-    static std::once_flag initializationFlag;
-    static VolumetricCloudNoiseData sharedNoiseData{};
-    std::call_once(initializationFlag, [&]() {
-        sharedNoiseData = generateVolumetricCloudNoiseData(workQueue);
-    });
-    return sharedNoiseData;
+VolumetricCloudNoiseData buildVolumetricCloudNoiseData(core::WorkQueue* workQueue) {
+    return generateVolumetricCloudNoiseData(workQueue);
 }
 
 } // namespace derivean::render::world

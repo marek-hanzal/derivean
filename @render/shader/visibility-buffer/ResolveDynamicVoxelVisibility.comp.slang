@@ -145,13 +145,10 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     ResolvedSurfaceSample sample;
     sample.word0 = uint4(
         packOctahedralUnitNormalSnorm16(surfaceNormalUnit),
-        packHalf2Words(rockAlbedo.xy),
-        packHalf2Words(float2(rockAlbedo.z, 1.0)),
-        packUnorm8x4Words(float4(rockPerceptualRoughness, 0.0, 1.0, 0.0)));
-    sample.word1 = uint4(
-        0u, 0u,
-        f32tof16(clamp(vertexZero.temperatureKelvin, 0.0, 65000.0)) & 0xFFFFu,
-        0u);
-    sample.word2 = uint4(0u, 0u, (visibilityChannelDynamicSurfaceVoxel & 0xFFu) << 24u, 0u);
+        packGamma2AlbedoAndOcclusionUnorm8x4(rockAlbedo, 1.0),
+        packUnorm8x4Words(float4(rockPerceptualRoughness, 0.0, 1.0, 0.0)),
+        packResolvedSampleTemperatureAndChannel(vertexZero.temperatureKelvin, 0.0, false,
+                                                visibilityChannelDynamicSurfaceVoxel));
+    sample.word1 = uint4(0u, 0u, 0u, 0u);
     resolvedSurfaceBuffer[pixelLinearIndex] = sample;
 }

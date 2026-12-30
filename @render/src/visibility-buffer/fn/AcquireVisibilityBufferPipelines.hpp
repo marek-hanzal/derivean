@@ -14,9 +14,7 @@ struct VisibilityBufferPipelineSet {
     SDL_GPUGraphicsPipeline* dynamicVoxelVisibilityPipeline = nullptr;
 
     SDL_GPUComputePipeline* syncVisibilityDepthPipeline = nullptr;
-    SDL_GPUComputePipeline* buildHiZBasePipeline = nullptr;
-    SDL_GPUComputePipeline* buildHiZMip1Pipeline = nullptr;
-    SDL_GPUComputePipeline* downsampleHiZMipPipeline = nullptr;
+    SDL_GPUComputePipeline* buildHiZMultiMipPipeline = nullptr;
     SDL_GPUComputePipeline* resolveGpuTerrainMeshletPipeline = nullptr;
     SDL_GPUComputePipeline* resolveOpaqueFluidPipeline = nullptr;
     SDL_GPUComputePipeline* resolveDynamicVoxelPipeline = nullptr;
@@ -28,8 +26,7 @@ struct VisibilityBufferPipelineSet {
 
     [[nodiscard]] bool isComplete() const noexcept {
         return dynamicVoxelVisibilityPipeline != nullptr && syncVisibilityDepthPipeline != nullptr &&
-               buildHiZBasePipeline != nullptr && buildHiZMip1Pipeline != nullptr &&
-               downsampleHiZMipPipeline != nullptr && resolveGpuTerrainMeshletPipeline != nullptr &&
+               buildHiZMultiMipPipeline != nullptr && resolveGpuTerrainMeshletPipeline != nullptr &&
                resolveOpaqueFluidPipeline != nullptr && resolveDynamicVoxelPipeline != nullptr &&
                deferredShadingFastFroxelHdrPipeline != nullptr && deferredShadingFastFroxelSdrPipeline != nullptr &&
                deferredShadingFullHdrPipeline != nullptr && deferredShadingFullSdrPipeline != nullptr;
@@ -96,31 +93,14 @@ struct VisibilityBufferPipelineSet {
         .threadCountZ = 1U,
         .samplerCount = 1U,
     });
-    pipelines.buildHiZBasePipeline = graphicsDevice.acquireCachedComputePipeline({
-        .resourcePath = "shader/visibility-buffer/BuildHiZBaseFromVisibilityDepth.comp",
+    pipelines.buildHiZMultiMipPipeline = graphicsDevice.acquireCachedComputePipeline({
+        .resourcePath = "shader/visibility-buffer/BuildHiZMultiMip.comp",
         .readOnlyStorageBufferCount = 1U,
-        .readWriteStorageTextureCount = 1U,
+        .readWriteStorageBufferCount = 1U,
+        .readWriteStorageTextureCount = 5U,
         .uniformBufferCount = 1U,
-        .threadCountX = visibilityComputeThreadGroupSize,
-        .threadCountY = visibilityComputeThreadGroupSize,
-        .threadCountZ = 1U,
-    });
-    pipelines.buildHiZMip1Pipeline = graphicsDevice.acquireCachedComputePipeline({
-        .resourcePath = "shader/visibility-buffer/BuildHiZDownsampleFromDepth.comp",
-        .readOnlyStorageBufferCount = 1U,
-        .readWriteStorageTextureCount = 2U,
-        .uniformBufferCount = 1U,
-        .threadCountX = visibilityComputeThreadGroupSize,
-        .threadCountY = visibilityComputeThreadGroupSize,
-        .threadCountZ = 1U,
-    });
-    pipelines.downsampleHiZMipPipeline = graphicsDevice.acquireCachedComputePipeline({
-        .resourcePath = "shader/visibility-buffer/DownsampleHiZMip.comp",
-        .readOnlyStorageTextureCount = 1U,
-        .readWriteStorageTextureCount = 2U,
-        .uniformBufferCount = 1U,
-        .threadCountX = visibilityComputeThreadGroupSize,
-        .threadCountY = visibilityComputeThreadGroupSize,
+        .threadCountX = 16U,
+        .threadCountY = 16U,
         .threadCountZ = 1U,
     });
     pipelines.resolveGpuTerrainMeshletPipeline = graphicsDevice.acquireCachedComputePipeline({

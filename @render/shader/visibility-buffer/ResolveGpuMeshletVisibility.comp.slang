@@ -76,14 +76,6 @@ GpuGeologicalStackRecipe loadMeshletResolveRecipe(uint index) {
 #endif
 }
 
-GpuColumnStratigraphyRecord loadMeshletResolveStratigraphy(uint index) {
-#ifdef DERIVEAN_DXIL
-    return stratigraphyRecords.Load<GpuColumnStratigraphyRecord>(index * 528u);
-#else
-    return stratigraphyRecords[index];
-#endif
-}
-
 [numthreads(8, 8, 1)]
 [shader("compute")]
 void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
@@ -185,13 +177,13 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     }
     const uint packedMetadata = columnContext.packedMetadata;
     const GpuGeologicalStackRecipe recipe = loadMeshletResolveRecipe(packedMetadata & 0x3FFu);
-    const GpuColumnStratigraphyRecord stratigraphyRecord =
-        loadMeshletResolveStratigraphy((packedMetadata >> 10u) & 0x3FFu);
+    const uint stratigraphyIndex = (packedMetadata >> 10u) & 0x3FFu;
 
+    float unusedCenterDistance = 0.0;
     const ResolvedSurfaceSample resolvedSample = evaluateVolumeStackSurfaceSample(
         surfaceUniforms, gridUniforms, hitChartPointMeters, hitChartNormalUnit, hitOutwardUnit, eyeDistanceMeters,
-        pixelConeRadiusMeters, analyticalScaledCurvature, columnContext, recipe, stratigraphyRecord,
-        pixelConeRadiusMeters, 0.0, visibilityChannelCdlodTerrain);
+        pixelConeRadiusMeters, analyticalScaledCurvature, columnContext, recipe, stratigraphyRecords, stratigraphyIndex,
+        pixelConeRadiusMeters, 0.0, unusedCenterDistance, visibilityChannelCdlodTerrain);
 
     resolvedSurfaceBuffer[pixelLinearIndex] = resolvedSample;
 }

@@ -7,6 +7,7 @@
 ByteAddressBuffer smallVisibleSurfelIndicesBuffer : register(t0, space0);
 ByteAddressBuffer surfelPoolBuffer : register(t1, space0);
 ByteAddressBuffer indirectAndCountersBuffer : register(t2, space0);
+ByteAddressBuffer brickSlotOriginBuffer : register(t3, space0);
 RWStructuredBuffer<uint> visibilityDepthBuffer : register(u0, space1);
 ConstantBuffer<GpuSurfelFrameUniforms> frameUniforms : register(b0, space2);
 ConstantBuffer<VisibilityCameraFrameUniforms> cameraFrame : register(b1, space2);
@@ -18,6 +19,7 @@ ConstantBuffer<PlanetSurfaceUniforms> surfaceUniforms;
 StructuredBuffer<uint> smallVisibleSurfelIndicesBuffer;
 StructuredBuffer<GpuSurfelRecord> surfelPoolBuffer;
 StructuredBuffer<uint> indirectAndCountersBuffer;
+StructuredBuffer<float4> brickSlotOriginBuffer;
 RWStructuredBuffer<uint> visibilityDepthBuffer;
 #endif
 
@@ -34,6 +36,14 @@ GpuSurfelRecord loadSmallSurfelRecord(uint surfelPoolIndex) {
     return surfelPoolBuffer.Load<GpuSurfelRecord>(surfelPoolIndex * gpuSurfelRecordByteStride);
 #else
     return surfelPoolBuffer[surfelPoolIndex];
+#endif
+}
+
+float4 loadSmallSurfelBrickOrigin(uint slotIndex) {
+#ifdef DERIVEAN_DXIL
+    return brickSlotOriginBuffer.Load<float4>(slotIndex * gpuSurfelBrickSlotOriginByteStride);
+#else
+    return brickSlotOriginBuffer[slotIndex];
 #endif
 }
 
@@ -55,7 +65,8 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     }
 
     const uint surfelPoolIndex = loadSmallSurfelIndex(visibleIndex);
-    const UnpackedGpuSurfel surfel = unpackGpuSurfelRecord(loadSmallSurfelRecord(surfelPoolIndex));
+    const UnpackedGpuSurfel surfel = unpackGpuSurfelRecordWithOrigin(
+        loadSmallSurfelRecord(surfelPoolIndex), loadSmallSurfelBrickOrigin(surfelPoolIndex >> 6u));
     const EvaluatedSurfelProjection projection = evaluateSurfelScreenProjection(
         surfel, surfaceUniforms, cameraFrame, frameUniforms.observerChartAndElapsedSeconds.w, true);
     const SmallSurfelRasterBounds bounds = computeSmallSurfelRasterBounds(projection, cameraFrame);
@@ -70,7 +81,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
             uint pixelLinearIndex = 0u;
             const uint candidateDepthBits = evaluateSmallSurfelPixelDepthAndLinearIndex(
                 projection, bounds, cameraFrame, pixelX, pixelY, pixelLinearIndex);
-            if (candidateDepthBits == 0u) {
+            if (candidateDepthBits == 0u || candidateDepthBits <= visibilityDepthBuffer[pixelLinearIndex]) {
                 continue;
             }
             uint previousDepthBits = 0u;

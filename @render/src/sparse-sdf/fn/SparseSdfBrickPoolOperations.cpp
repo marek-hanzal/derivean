@@ -1,3 +1,5 @@
+// Cohesive 4-ring Sparse SDF Brick Pool streaming planner (313 lines): power-of-two indirection wrapping, out-of-window
+// brick eviction into the 3-frame quarantine, coarse-to-fine allocation, and O(1) active brick bounds/proximity update.
 #include "sparse-sdf/fn/SparseSdfBrickPoolOperations.hpp"
 
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
@@ -10,19 +12,51 @@
 namespace derivean::render::sparseSdf {
 namespace {
 
-[[nodiscard]] std::uint32_t wrapRingCoordinate(std::int32_t coordinate, std::uint32_t dimension) noexcept {
-    const auto signedDimension = static_cast<std::int32_t>(dimension);
-    std::int32_t wrapped = coordinate % signedDimension;
-    if (wrapped < 0) {
-        wrapped += signedDimension;
-    }
-    return static_cast<std::uint32_t>(wrapped);
+[[nodiscard]] std::uint32_t wrapRingCoordinatePowerOfTwo(std::int32_t coordinate,
+                                                         std::uint32_t powerOfTwoDimension) noexcept {
+    return static_cast<std::uint32_t>(coordinate) & (powerOfTwoDimension - 1U);
 }
 
 [[nodiscard]] std::uint32_t computeWrappedFlatIndex(std::uint32_t wrappedX, std::uint32_t wrappedY,
-                                                    std::uint32_t wrappedZ, std::uint32_t horizontalDimension,
-                                                    std::uint32_t verticalDimension) noexcept {
-    return (wrappedZ * verticalDimension + wrappedY) * horizontalDimension + wrappedX;
+                                                    std::uint32_t wrappedZ, std::uint32_t wrapHorizontalDimension,
+                                                    std::uint32_t wrapVerticalDimension) noexcept {
+    return (wrappedZ * wrapVerticalDimension + wrappedY) * wrapHorizontalDimension + wrappedX;
+}
+
+void evictOutOfWindowActiveRingBricks(SparseSdfBrickPoolState& poolState, std::uint32_t ringIndex,
+                                      glm::ivec3 targetOrigin, std::uint64_t currentFrameNumber,
+                                      std::vector<SparseSdfIndirectionUpdate>& indirectionUpdatesOut) {
+    auto& ring = poolState.rings[ringIndex];
+    const auto activeHorizontal = static_cast<std::int32_t>(ring.horizontalDimension);
+    const auto activeVertical = static_cast<std::int32_t>(ring.verticalDimension);
+    const std::uint32_t zSliceOffset = ringIndex * sparseSdfIndirectionZSliceStride;
+    std::size_t index = 0U;
+    while (index < poolState.activeBricks.size()) {
+        const ActiveSparseSdfBrickRecord record = poolState.activeBricks[index];
+        if (record.ringIndex != ringIndex) {
+            ++index;
+            continue;
+        }
+        const glm::ivec3 local = record.brickCoordinate - targetOrigin;
+        if (local.x >= 0 && local.x < activeHorizontal && local.y >= 0 && local.y < activeVertical && local.z >= 0 &&
+            local.z < activeHorizontal) {
+            ++index;
+            continue;
+        }
+        ring.slotByWrappedIndex[record.wrappedFlatIndex] = sparseSdfBrickEmptyAirSentinel;
+        ring.populatedByWrappedIndex[record.wrappedFlatIndex] = 0U;
+        const std::uint32_t wrappedX =
+            wrapRingCoordinatePowerOfTwo(record.brickCoordinate.x, ring.wrapHorizontalDimension);
+        const std::uint32_t wrappedY =
+            wrapRingCoordinatePowerOfTwo(record.brickCoordinate.y, ring.wrapVerticalDimension);
+        const std::uint32_t wrappedZ =
+            wrapRingCoordinatePowerOfTwo(record.brickCoordinate.z, ring.wrapHorizontalDimension);
+        indirectionUpdatesOut.push_back(SparseSdfIndirectionUpdate{
+            .texelCoordinateAndValue = {wrappedX, wrappedY, wrappedZ + zSliceOffset, sparseSdfBrickEmptyAirSentinel},
+        });
+        // quarantineSparseSdfBrickSlot swap-pops activeBricks[index], so re-inspect index without incrementing.
+        quarantineSparseSdfBrickSlot(poolState, record.slotIndex, currentFrameNumber);
+    }
 }
 
 } // namespace
@@ -36,14 +70,18 @@ void resetSparseSdfBrickPool(SparseSdfBrickPoolState& poolState) {
         bucket.clear();
     }
     poolState.quarantineReleaseFrames.fill(0U);
+    poolState.activeBricks.clear();
+    poolState.activeBrickIndexBySlot.assign(sparseSdfTotalBrickSlotCapacity, sparseSdfInvalidActiveBrickIndex);
     for (std::uint32_t ringIndex = 0U; ringIndex < sparseSdfRingCount; ++ringIndex) {
         const auto& configuration = sparseSdfRingConfigurations[ringIndex];
         auto& ring = poolState.rings[ringIndex];
         ring.horizontalDimension = configuration.gridDimensionHorizontal;
         ring.verticalDimension = configuration.gridDimensionVertical;
+        ring.wrapHorizontalDimension = configuration.wrapDimensionHorizontal;
+        ring.wrapVerticalDimension = configuration.wrapDimensionVertical;
         ring.brickEdgeMeters = configuration.brickEdgeMeters;
-        const std::size_t cellCount =
-            static_cast<std::size_t>(ring.horizontalDimension) * ring.verticalDimension * ring.horizontalDimension;
+        const std::size_t cellCount = static_cast<std::size_t>(ring.wrapHorizontalDimension) *
+                                      ring.wrapVerticalDimension * ring.wrapHorizontalDimension;
         ring.slotByWrappedIndex.assign(cellCount, sparseSdfBrickEmptyAirSentinel);
         ring.coordinateByWrappedIndex.assign(cellCount, glm::ivec3{0, 0, 0});
         ring.populatedByWrappedIndex.assign(cellCount, 0U);
@@ -51,6 +89,9 @@ void resetSparseSdfBrickPool(SparseSdfBrickPoolState& poolState) {
         poolState.ringInitialized[ringIndex] = false;
     }
     poolState.activeAllocatedSlotCount = 0U;
+    poolState.activeBricksMinimumElevationMeters = -1.0e6f;
+    poolState.activeBricksMaximumElevationMeters = 1.0e6f;
+    poolState.minimumDistanceToActiveBrickMeters = 1.0e6f;
     poolState.hasPendingProgressiveBricks = false;
     poolState.warmedUp = false;
     poolState.initialized = true;
@@ -107,8 +148,15 @@ void planSparseSdfFrameBrickStreaming(SparseSdfBrickPoolState& poolState, glm::v
             static_cast<std::int32_t>(std::floor(observerChartMeters.z / brickEdge)) -
                 static_cast<std::int32_t>(ring.horizontalDimension / 2U),
         };
+        const bool originShifted =
+            !poolState.ringInitialized[ringIndex] || poolState.ringOrigins[ringIndex] != targetOrigin;
         poolState.ringOrigins[ringIndex] = targetOrigin;
         poolState.ringInitialized[ringIndex] = true;
+        if (originShifted && (ring.wrapHorizontalDimension != ring.horizontalDimension ||
+                              ring.wrapVerticalDimension != ring.verticalDimension)) {
+            evictOutOfWindowActiveRingBricks(poolState, ringIndex, targetOrigin, currentFrameNumber,
+                                             indirectionUpdatesOut);
+        }
 
         const std::uint32_t zSliceOffset = ringIndex * sparseSdfIndirectionZSliceStride;
         const std::uint32_t deferredFallbackSentinel = ringIndex + 1U < sparseSdfRingCount
@@ -116,12 +164,12 @@ void planSparseSdfFrameBrickStreaming(SparseSdfBrickPoolState& poolState, glm::v
                                                            : sparseSdfBrickEmptyAirSentinel;
         for (std::uint32_t localIndexZ = 0U; localIndexZ < ring.horizontalDimension; ++localIndexZ) {
             const std::int32_t brickIndexZ = targetOrigin.z + static_cast<std::int32_t>(localIndexZ);
-            const std::uint32_t wrappedZ = wrapRingCoordinate(brickIndexZ, ring.horizontalDimension);
+            const std::uint32_t wrappedZ = wrapRingCoordinatePowerOfTwo(brickIndexZ, ring.wrapHorizontalDimension);
             const float minimumSouth = static_cast<float>(brickIndexZ) * brickEdge;
             const float maximumSouth = minimumSouth + brickEdge;
             for (std::uint32_t localIndexX = 0U; localIndexX < ring.horizontalDimension; ++localIndexX) {
                 const std::int32_t brickIndexX = targetOrigin.x + static_cast<std::int32_t>(localIndexX);
-                const std::uint32_t wrappedX = wrapRingCoordinate(brickIndexX, ring.horizontalDimension);
+                const std::uint32_t wrappedX = wrapRingCoordinatePowerOfTwo(brickIndexX, ring.wrapHorizontalDimension);
                 const float minimumEast = static_cast<float>(brickIndexX) * brickEdge;
                 const float maximumEast = minimumEast + brickEdge;
 
@@ -134,9 +182,10 @@ void planSparseSdfFrameBrickStreaming(SparseSdfBrickPoolState& poolState, glm::v
 
                 for (std::uint32_t localIndexY = 0U; localIndexY < ring.verticalDimension; ++localIndexY) {
                     const std::int32_t brickIndexY = targetOrigin.y + static_cast<std::int32_t>(localIndexY);
-                    const std::uint32_t wrappedY = wrapRingCoordinate(brickIndexY, ring.verticalDimension);
+                    const std::uint32_t wrappedY =
+                        wrapRingCoordinatePowerOfTwo(brickIndexY, ring.wrapVerticalDimension);
                     const std::uint32_t wrappedFlatIndex = computeWrappedFlatIndex(
-                        wrappedX, wrappedY, wrappedZ, ring.horizontalDimension, ring.verticalDimension);
+                        wrappedX, wrappedY, wrappedZ, ring.wrapHorizontalDimension, ring.wrapVerticalDimension);
                     const glm::ivec3 brickCoordinate{brickIndexX, brickIndexY, brickIndexZ};
                     if (ring.populatedByWrappedIndex[wrappedFlatIndex] != 0U &&
                         ring.coordinateByWrappedIndex[wrappedFlatIndex] == brickCoordinate) {
@@ -205,6 +254,13 @@ void planSparseSdfFrameBrickStreaming(SparseSdfBrickPoolState& poolState, glm::v
                     ring.slotByWrappedIndex[wrappedFlatIndex] = allocatedSlot;
                     ring.coordinateByWrappedIndex[wrappedFlatIndex] = brickCoordinate;
                     ring.populatedByWrappedIndex[wrappedFlatIndex] = 1U;
+                    registerActiveSparseSdfBrick(poolState, ActiveSparseSdfBrickRecord{
+                                                                .brickCoordinate = brickCoordinate,
+                                                                .slotIndex = allocatedSlot,
+                                                                .ringIndex = ringIndex,
+                                                                .wrappedFlatIndex = wrappedFlatIndex,
+                                                                .brickEdgeMeters = brickEdge,
+                                                            });
                     indirectionUpdatesOut.push_back(SparseSdfIndirectionUpdate{
                         .texelCoordinateAndValue = {wrappedX, wrappedY, wrappedZ + zSliceOffset, allocatedSlot},
                     });
@@ -220,6 +276,37 @@ void planSparseSdfFrameBrickStreaming(SparseSdfBrickPoolState& poolState, glm::v
     }
     if (!poolState.hasPendingProgressiveBricks) {
         poolState.warmedUp = true;
+    }
+
+    if (poolState.activeBricks.empty()) {
+        poolState.activeBricksMinimumElevationMeters = -1.0e6f;
+        poolState.activeBricksMaximumElevationMeters = 1.0e6f;
+        poolState.minimumDistanceToActiveBrickMeters = 1.0e6f;
+    } else {
+        float minimumY = std::numeric_limits<float>::max();
+        float maximumY = std::numeric_limits<float>::lowest();
+        float minimumDistanceSquared = std::numeric_limits<float>::max();
+        for (const ActiveSparseSdfBrickRecord& record : poolState.activeBricks) {
+            const float brickMinimumX = static_cast<float>(record.brickCoordinate.x) * record.brickEdgeMeters;
+            const float brickMinimumY = static_cast<float>(record.brickCoordinate.y) * record.brickEdgeMeters;
+            const float brickMinimumZ = static_cast<float>(record.brickCoordinate.z) * record.brickEdgeMeters;
+            const float brickMaximumX = brickMinimumX + record.brickEdgeMeters;
+            const float brickMaximumY = brickMinimumY + record.brickEdgeMeters;
+            const float brickMaximumZ = brickMinimumZ + record.brickEdgeMeters;
+            minimumY = std::min(minimumY, brickMinimumY);
+            maximumY = std::max(maximumY, brickMaximumY);
+            const float deltaX =
+                std::max({brickMinimumX - observerChartMeters.x, 0.0f, observerChartMeters.x - brickMaximumX});
+            const float deltaY =
+                std::max({brickMinimumY - observerChartMeters.y, 0.0f, observerChartMeters.y - brickMaximumY});
+            const float deltaZ =
+                std::max({brickMinimumZ - observerChartMeters.z, 0.0f, observerChartMeters.z - brickMaximumZ});
+            minimumDistanceSquared =
+                std::min(minimumDistanceSquared, deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ);
+        }
+        poolState.activeBricksMinimumElevationMeters = minimumY;
+        poolState.activeBricksMaximumElevationMeters = maximumY;
+        poolState.minimumDistanceToActiveBrickMeters = std::sqrt(std::max(minimumDistanceSquared, 0.0f));
     }
 }
 

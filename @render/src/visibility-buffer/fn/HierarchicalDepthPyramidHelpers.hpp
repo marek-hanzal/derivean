@@ -22,8 +22,17 @@ namespace derivean::render::visibilityBuffer::detail {
 
 inline void releaseHiZPyramidResources(SDL_GPUDevice* device, HierarchicalDepthPyramidResources& resources) noexcept {
     device::releaseTextureIfValid(device, resources.pyramidTexture);
-    device::releaseTextureIfValid(device, resources.pingScratchTexture);
-    device::releaseTextureIfValid(device, resources.pongScratchTexture);
+    for (SDL_GPUTexture*& dummyTexture : resources.dummyOutputTextures) {
+        device::releaseTextureIfValid(device, dummyTexture);
+    }
+    if (device != nullptr) {
+        if (resources.scratchDepthBufferA != nullptr) {
+            SDL_ReleaseGPUBuffer(device, resources.scratchDepthBufferA);
+        }
+        if (resources.scratchDepthBufferB != nullptr) {
+            SDL_ReleaseGPUBuffer(device, resources.scratchDepthBufferB);
+        }
+    }
     resources = {};
 }
 
@@ -39,27 +48,43 @@ inline void releaseHiZPyramidResources(SDL_GPUDevice* device, HierarchicalDepthP
     releaseHiZPyramidResources(device, resources);
 
     const std::uint32_t mipCount = computeHiZPyramidMipCount(widthPixels, heightPixels);
-    const std::uint32_t pingWidth = std::max(1U, widthPixels / 2U);
-    const std::uint32_t pingHeight = std::max(1U, heightPixels / 2U);
-    const std::uint32_t pongWidth = std::max(1U, pingWidth / 2U);
-    const std::uint32_t pongHeight = std::max(1U, pingHeight / 2U);
+    const auto reduceDimensionFour = [](std::uint32_t extent) noexcept {
+        for (int step = 0; step < 4; ++step) {
+            extent = extent > 1U ? (extent / 2U) : 1U;
+        }
+        return extent;
+    };
+    const std::uint32_t mip4Width = reduceDimensionFour(widthPixels);
+    const std::uint32_t mip4Height = reduceDimensionFour(heightPixels);
+    const std::uint32_t mip8Width = reduceDimensionFour(mip4Width);
+    const std::uint32_t mip8Height = reduceDimensionFour(mip4Height);
+    const std::uint32_t scratchABytes = std::max(16U, mip4Width * mip4Height * 4U);
+    const std::uint32_t scratchBBytes = std::max(16U, mip8Width * mip8Height * 4U);
 
     constexpr SDL_GPUTextureUsageFlags pyramidUsage =
         SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
-    constexpr SDL_GPUTextureUsageFlags scratchUsage =
-        SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
+    constexpr SDL_GPUTextureUsageFlags dummyUsage = SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
+    constexpr SDL_GPUBufferUsageFlags scratchBufferUsage =
+        SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
 
     resources.pyramidTexture = device::createTexture2d(device, widthPixels, heightPixels,
                                                        SDL_GPU_TEXTUREFORMAT_R32_FLOAT, pyramidUsage, mipCount);
-    resources.pingScratchTexture =
-        device::createTexture2d(device, pingWidth, pingHeight, SDL_GPU_TEXTUREFORMAT_R32_FLOAT, scratchUsage, 1U);
-    resources.pongScratchTexture =
-        device::createTexture2d(device, pongWidth, pongHeight, SDL_GPU_TEXTUREFORMAT_R32_FLOAT, scratchUsage, 1U);
-    if (resources.pyramidTexture == nullptr || resources.pingScratchTexture == nullptr ||
-        resources.pongScratchTexture == nullptr) {
+    bool dummiesCreated = true;
+    for (SDL_GPUTexture*& dummyTexture : resources.dummyOutputTextures) {
+        dummyTexture = device::createTexture2d(device, 1U, 1U, SDL_GPU_TEXTUREFORMAT_R32_FLOAT, dummyUsage, 1U);
+        dummiesCreated &= (dummyTexture != nullptr);
+    }
+    const SDL_GPUBufferCreateInfo scratchACreateInfo{scratchBufferUsage, scratchABytes, 0U};
+    const SDL_GPUBufferCreateInfo scratchBCreateInfo{scratchBufferUsage, scratchBBytes, 0U};
+    resources.scratchDepthBufferA = SDL_CreateGPUBuffer(device, &scratchACreateInfo);
+    resources.scratchDepthBufferB = SDL_CreateGPUBuffer(device, &scratchBCreateInfo);
+    if (resources.pyramidTexture == nullptr || !dummiesCreated || resources.scratchDepthBufferA == nullptr ||
+        resources.scratchDepthBufferB == nullptr) {
         releaseHiZPyramidResources(device, resources);
         return false;
     }
+    resources.scratchBufferABytes = scratchABytes;
+    resources.scratchBufferBBytes = scratchBBytes;
     resources.widthPixels = widthPixels;
     resources.heightPixels = heightPixels;
     resources.mipCount = mipCount;
@@ -68,91 +93,104 @@ inline void releaseHiZPyramidResources(SDL_GPUDevice* device, HierarchicalDepthP
 
 [[nodiscard]] inline bool recordHiZPyramidBuildPasses(SDL_GPUCommandBuffer* commandBuffer,
                                                       SDL_GPUBuffer* visibilityDepthBuffer,
-                                                      SDL_GPUComputePipeline* basePipeline,
-                                                      SDL_GPUComputePipeline* mip1FromDepthPipeline,
-                                                      SDL_GPUComputePipeline* downsampleMipPipeline,
+                                                      SDL_GPUComputePipeline* multiMipPipeline,
                                                       HierarchicalDepthPyramidResources& resources) noexcept {
-    if (commandBuffer == nullptr || visibilityDepthBuffer == nullptr || basePipeline == nullptr ||
-        mip1FromDepthPipeline == nullptr || downsampleMipPipeline == nullptr || resources.pyramidTexture == nullptr ||
-        resources.pingScratchTexture == nullptr || resources.pongScratchTexture == nullptr) {
+    if (commandBuffer == nullptr || visibilityDepthBuffer == nullptr || multiMipPipeline == nullptr ||
+        resources.pyramidTexture == nullptr || resources.scratchDepthBufferA == nullptr ||
+        resources.scratchDepthBufferB == nullptr) {
         return false;
     }
     const auto started = std::chrono::steady_clock::now();
-    const auto groupsFor = [](std::uint32_t extent) noexcept {
-        return (extent + visibilityComputeThreadGroupSize - 1U) / visibilityComputeThreadGroupSize;
-    };
 
-    // Mip 0: visibilityDepthBuffer -> pyramid mip 0 (always cycle = false to preserve mip chain cleanly).
-    {
-        const SDL_GPUStorageTextureReadWriteBinding mip0Binding{
-            .texture = resources.pyramidTexture, .mip_level = 0U, .layer = 0U, .cycle = false};
-        SDL_GPUComputePass* pass = SDL_BeginGPUComputePass(commandBuffer, &mip0Binding, 1U, nullptr, 0U);
-        if (pass == nullptr) {
-            return false;
-        }
-        const HierarchicalDepthBuildUniforms uniforms{
-            .sourceAndDestinationDimensions = {resources.widthPixels, resources.heightPixels, resources.widthPixels,
-                                               resources.heightPixels},
-            .buildOptionsAndReserved = {0U, 0U, 0U, 0U},
-        };
-        SDL_BindGPUComputePipeline(pass, basePipeline);
-        SDL_BindGPUComputeStorageBuffers(pass, 0U, &visibilityDepthBuffer, 1U);
-        SDL_PushGPUComputeUniformData(commandBuffer, 0U, &uniforms, sizeof(uniforms));
-        SDL_DispatchGPUCompute(pass, groupsFor(resources.widthPixels), groupsFor(resources.heightPixels), 1U);
-        SDL_EndGPUComputePass(pass);
-    }
+    std::uint32_t currentBaseMip = 0U;
+    std::uint32_t currentSourceWidth = resources.widthPixels;
+    std::uint32_t currentSourceHeight = resources.heightPixels;
+    SDL_GPUBuffer* currentSourceBuffer = visibilityDepthBuffer;
+    std::uint32_t passIndex = 0U;
 
-    if (resources.mipCount > 1U) {
-        const std::uint32_t mip1Width = std::max(1U, resources.widthPixels / 2U);
-        const std::uint32_t mip1Height = std::max(1U, resources.heightPixels / 2U);
-        const std::array<SDL_GPUStorageTextureReadWriteBinding, 2U> mip1Bindings{{
-            {.texture = resources.pyramidTexture, .mip_level = 1U, .layer = 0U, .cycle = false},
-            {.texture = resources.pingScratchTexture, .mip_level = 0U, .layer = 0U, .cycle = false},
-        }};
-        SDL_GPUComputePass* pass = SDL_BeginGPUComputePass(commandBuffer, mip1Bindings.data(), 2U, nullptr, 0U);
-        if (pass == nullptr) {
-            return false;
-        }
-        const HierarchicalDepthBuildUniforms uniforms{
-            .sourceAndDestinationDimensions = {resources.widthPixels, resources.heightPixels, mip1Width, mip1Height},
-            .buildOptionsAndReserved = {resources.mipCount > 2U ? 1U : 0U, 0U, 0U, 0U},
-        };
-        SDL_BindGPUComputePipeline(pass, mip1FromDepthPipeline);
-        SDL_BindGPUComputeStorageBuffers(pass, 0U, &visibilityDepthBuffer, 1U);
-        SDL_PushGPUComputeUniformData(commandBuffer, 0U, &uniforms, sizeof(uniforms));
-        SDL_DispatchGPUCompute(pass, groupsFor(mip1Width), groupsFor(mip1Height), 1U);
-        SDL_EndGPUComputePass(pass);
+    while (passIndex == 0U || currentBaseMip + 1U < resources.mipCount) {
+        const bool writeBaseMip = (passIndex == 0U);
+        const std::uint32_t remainingMips =
+            (resources.mipCount > currentBaseMip + 1U) ? (resources.mipCount - (currentBaseMip + 1U)) : 0U;
+        const std::uint32_t mipLevelsToEmit = std::min(remainingMips, 4U);
 
-        std::uint32_t sourceWidth = mip1Width;
-        std::uint32_t sourceHeight = mip1Height;
-        for (std::uint32_t mipLevel = 2U; mipLevel < resources.mipCount; ++mipLevel) {
-            const std::uint32_t destinationWidth = std::max(1U, sourceWidth / 2U);
-            const std::uint32_t destinationHeight = std::max(1U, sourceHeight / 2U);
-            const bool readFromPing = (mipLevel & 1U) == 0U;
-            SDL_GPUTexture* sourceScratch = readFromPing ? resources.pingScratchTexture : resources.pongScratchTexture;
-            SDL_GPUTexture* destinationScratch =
-                readFromPing ? resources.pongScratchTexture : resources.pingScratchTexture;
-            const std::array<SDL_GPUStorageTextureReadWriteBinding, 2U> mipBindings{{
-                {.texture = resources.pyramidTexture, .mip_level = mipLevel, .layer = 0U, .cycle = false},
-                {.texture = destinationScratch, .mip_level = 0U, .layer = 0U, .cycle = false},
-            }};
-            SDL_GPUComputePass* mipPass = SDL_BeginGPUComputePass(commandBuffer, mipBindings.data(), 2U, nullptr, 0U);
-            if (mipPass == nullptr) {
-                return false;
-            }
-            const HierarchicalDepthBuildUniforms mipUniforms{
-                .sourceAndDestinationDimensions = {sourceWidth, sourceHeight, destinationWidth, destinationHeight},
-                .buildOptionsAndReserved = {(mipLevel + 1U < resources.mipCount) ? 1U : 0U, 0U, 0U, 0U},
+        const std::uint32_t width1 = std::max(1U, currentSourceWidth / 2U);
+        const std::uint32_t height1 = std::max(1U, currentSourceHeight / 2U);
+        const std::uint32_t width2 = std::max(1U, width1 / 2U);
+        const std::uint32_t height2 = std::max(1U, height1 / 2U);
+        const std::uint32_t width3 = std::max(1U, width2 / 2U);
+        const std::uint32_t height3 = std::max(1U, height2 / 2U);
+        const std::uint32_t width4 = std::max(1U, width3 / 2U);
+        const std::uint32_t height4 = std::max(1U, height3 / 2U);
+
+        const bool hasNextPass = (currentBaseMip + mipLevelsToEmit + 1U) < resources.mipCount;
+        SDL_GPUBuffer* nextScratchBuffer =
+            (passIndex & 1U) == 0U ? resources.scratchDepthBufferA : resources.scratchDepthBufferB;
+
+        const auto makeMipOrDummyBinding = [&](bool usePyramid, std::uint32_t mipLevel,
+                                               std::uint32_t dummyIndex) noexcept {
+            return SDL_GPUStorageTextureReadWriteBinding{
+                .texture = usePyramid ? resources.pyramidTexture : resources.dummyOutputTextures[dummyIndex],
+                .mip_level = usePyramid ? mipLevel : 0U,
+                .layer = 0U,
+                .cycle = false,
             };
-            SDL_BindGPUComputePipeline(mipPass, downsampleMipPipeline);
-            SDL_BindGPUComputeStorageTextures(mipPass, 0U, &sourceScratch, 1U);
-            SDL_PushGPUComputeUniformData(commandBuffer, 0U, &mipUniforms, sizeof(mipUniforms));
-            SDL_DispatchGPUCompute(mipPass, groupsFor(destinationWidth), groupsFor(destinationHeight), 1U);
-            SDL_EndGPUComputePass(mipPass);
-
-            sourceWidth = destinationWidth;
-            sourceHeight = destinationHeight;
+        };
+        const std::array<SDL_GPUStorageTextureReadWriteBinding, 5U> textureBindings{{
+            makeMipOrDummyBinding(writeBaseMip, 0U, 0U),
+            makeMipOrDummyBinding(mipLevelsToEmit >= 1U, currentBaseMip + 1U, 1U),
+            makeMipOrDummyBinding(mipLevelsToEmit >= 2U, currentBaseMip + 2U, 2U),
+            makeMipOrDummyBinding(mipLevelsToEmit >= 3U, currentBaseMip + 3U, 3U),
+            // Slot 4 only uses dummy[0] when writeBaseMip is false (passIndex > 0 -> slot 0 uses dummy[0] ONLY when
+            // writeBaseMip is false, so guard against slot0/slot4 dummy collision by using mip0/dummy cleanly!).
+            makeMipOrDummyBinding(mipLevelsToEmit >= 4U, currentBaseMip + 4U, writeBaseMip ? 0U : 3U),
+        }};
+        // Note: when !writeBaseMip && mipLevelsToEmit < 4, slot 0 uses dummy[0], slots 1..3 use pyramid or dummy[1..3].
+        // To ensure 100% distinct textures even if mipLevelsToEmit == 0 on pass > 0 (impossible since loop terminates),
+        // slot 4 only needs a dummy when mipLevelsToEmit <= 3: when mipLevelsToEmit == 3, slot 3 uses pyramid (not
+        // dummy[3]), so dummy[3] is free! When mipLevelsToEmit == 2, slot 2 uses pyramid and dummy[2] is free!
+        std::array<SDL_GPUStorageTextureReadWriteBinding, 5U> safeTextureBindings = textureBindings;
+        if (!writeBaseMip && mipLevelsToEmit < 4U) {
+            std::uint32_t nextDummy = 0U;
+            safeTextureBindings[0U] = makeMipOrDummyBinding(false, 0U, nextDummy++);
+            for (std::uint32_t slot = 1U; slot <= 4U; ++slot) {
+                if (mipLevelsToEmit >= slot) {
+                    safeTextureBindings[slot] = makeMipOrDummyBinding(true, currentBaseMip + slot, 0U);
+                } else {
+                    safeTextureBindings[slot] = makeMipOrDummyBinding(false, 0U, nextDummy++);
+                }
+            }
         }
+        const SDL_GPUStorageBufferReadWriteBinding scratchWriteBinding{
+            .buffer = nextScratchBuffer,
+            .cycle = false,
+        };
+        SDL_GPUComputePass* computePass =
+            SDL_BeginGPUComputePass(commandBuffer, safeTextureBindings.data(), 5U, &scratchWriteBinding, 1U);
+        if (computePass == nullptr) {
+            return false;
+        }
+        const HierarchicalDepthMultiMipUniforms uniforms{
+            .sourceDimensionsAndOptions = {currentSourceWidth, currentSourceHeight, writeBaseMip ? 1U : 0U,
+                                           mipLevelsToEmit},
+            .destinationDimensions12 = {width1, height1, width2, height2},
+            .destinationDimensions34 = {width3, height3, width4, height4},
+            .scratchOptionsAndReserved = {hasNextPass ? 1U : 0U, 0U, 0U, 0U},
+        };
+        SDL_BindGPUComputePipeline(computePass, multiMipPipeline);
+        SDL_BindGPUComputeStorageBuffers(computePass, 0U, &currentSourceBuffer, 1U);
+        SDL_PushGPUComputeUniformData(commandBuffer, 0U, &uniforms, sizeof(uniforms));
+        SDL_DispatchGPUCompute(computePass, width4, height4, 1U);
+        SDL_EndGPUComputePass(computePass);
+
+        if (!hasNextPass) {
+            break;
+        }
+        currentBaseMip += mipLevelsToEmit;
+        currentSourceWidth = width4;
+        currentSourceHeight = height4;
+        currentSourceBuffer = nextScratchBuffer;
+        ++passIndex;
     }
 
     resources.lastBuildEncodeMilliseconds =

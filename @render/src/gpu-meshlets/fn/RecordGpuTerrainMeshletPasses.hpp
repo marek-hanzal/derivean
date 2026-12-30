@@ -16,6 +16,7 @@
 #include <SDL3/SDL_rect.h>
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <glm/mat4x4.hpp>
 #include <glm/vec3.hpp>
@@ -52,10 +53,14 @@ namespace derivean::render::gpuMeshlets {
                                                                const sparseSdf::SparseSdfGridUniforms& gridUniforms,
                                                                const GpuTerrainMeshletBuildUniforms& buildUniforms,
                                                                SDL_GPUBuffer* columnContextClipmapBuffer) noexcept {
-    return recordGpuMeshletSynthesisComputePass(
-        commandBuffer, pipelines.buildMeshletsPipeline, resources.meshletVerticesBuffer,
-        resources.meshletDescriptorsBuffer, columnContextClipmapBuffer, gridUniforms, &buildUniforms,
-        static_cast<std::uint32_t>(sizeof(buildUniforms)), gpuTerrainMeshletTotalCount);
+    const std::uint32_t dispatchCount = std::bit_cast<std::uint32_t>(buildUniforms.planetRadiusAndReserved.y);
+    if (dispatchCount == 0U) {
+        return true;
+    }
+    return recordGpuMeshletSynthesisComputePass(commandBuffer, pipelines.buildMeshletsPipeline,
+                                                resources.meshletVerticesBuffer, resources.meshletDescriptorsBuffer,
+                                                columnContextClipmapBuffer, gridUniforms, &buildUniforms,
+                                                static_cast<std::uint32_t>(sizeof(buildUniforms)), dispatchCount);
 }
 
 [[nodiscard]] inline bool recordGpuIndirectCommandsResetPass(SDL_GPUCommandBuffer* commandBuffer,

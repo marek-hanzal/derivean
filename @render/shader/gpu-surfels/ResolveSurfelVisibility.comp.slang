@@ -9,6 +9,7 @@
 ByteAddressBuffer visibilitySurfelWinnerBuffer : register(t0, space0);
 ByteAddressBuffer visibilityDepthBuffer : register(t1, space0);
 ByteAddressBuffer surfelPoolBuffer : register(t2, space0);
+ByteAddressBuffer brickSlotOriginBuffer : register(t3, space0);
 WTexture2D<uint2> visibilityPayloadTexture : register(u0, space1);
 RWStructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer : register(u1, space1);
 ConstantBuffer<GpuSurfelFrameUniforms> frameUniforms : register(b0, space2);
@@ -21,6 +22,7 @@ ConstantBuffer<PlanetSurfaceUniforms> surfaceUniforms;
 StructuredBuffer<uint> visibilitySurfelWinnerBuffer;
 StructuredBuffer<uint> visibilityDepthBuffer;
 StructuredBuffer<GpuSurfelRecord> surfelPoolBuffer;
+StructuredBuffer<float4> brickSlotOriginBuffer;
 WTexture2D<uint2> visibilityPayloadTexture;
 RWStructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer;
 #endif
@@ -46,6 +48,14 @@ GpuSurfelRecord loadResolvedSurfelRecord(uint surfelPoolIndex) {
     return surfelPoolBuffer.Load<GpuSurfelRecord>(surfelPoolIndex * gpuSurfelRecordByteStride);
 #else
     return surfelPoolBuffer[surfelPoolIndex];
+#endif
+}
+
+float4 loadResolvedSurfelBrickOrigin(uint slotIndex) {
+#ifdef DERIVEAN_DXIL
+    return brickSlotOriginBuffer.Load<float4>(slotIndex * gpuSurfelBrickSlotOriginByteStride);
+#else
+    return brickSlotOriginBuffer[slotIndex];
 #endif
 }
 
@@ -80,7 +90,8 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     }
 
     const uint surfelPoolIndex = winnerIdentifier - 1u;
-    const UnpackedGpuSurfel surfel = unpackGpuSurfelRecord(loadResolvedSurfelRecord(surfelPoolIndex));
+    const UnpackedGpuSurfel surfel = unpackGpuSurfelRecordWithOrigin(
+        loadResolvedSurfelRecord(surfelPoolIndex), loadResolvedSurfelBrickOrigin(surfelPoolIndex >> 6u));
     const float elapsedSeconds = frameUniforms.observerChartAndElapsedSeconds.w;
     const EvaluatedSurfelProjection projection =
         evaluateSurfelScreenProjection(surfel, surfaceUniforms, cameraFrame, elapsedSeconds, true);
@@ -169,14 +180,13 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
 
     if (coverageFade < 0.999) {
         const ResolvedSurfaceSample previousSample = resolvedSurfaceBuffer[pixelLinearIndex];
-        const uint previousChannel = (previousSample.word2.z >> 24u) & 0xFFu;
+        const uint previousChannel = unpackResolvedSampleChannelIdentifier(previousSample.word0.w);
         if (previousChannel == visibilityChannelSparseSignedDistanceField) {
             const float3 previousNormalUnit = unpackOctahedralUnitNormalSnorm16(previousSample.word0.x);
-            const float2 previousAlbedoRedGreen = unpackHalf2Words(previousSample.word0.y);
-            const float2 previousAlbedoBlueAndOcclusion = unpackHalf2Words(previousSample.word0.z);
-            const float3 previousAlbedoRgb =
-                float3(previousAlbedoRedGreen.x, previousAlbedoRedGreen.y, previousAlbedoBlueAndOcclusion.x);
-            const float4 previousOptics = unpackUnorm8x4Words(previousSample.word0.w);
+            float3 previousAlbedoRgb = float3(0.0, 0.0, 0.0);
+            float previousOcclusion = 1.0;
+            unpackGamma2AlbedoAndOcclusionUnorm8x4(previousSample.word0.y, previousAlbedoRgb, previousOcclusion);
+            const float4 previousOptics = unpackUnorm8x4Words(previousSample.word0.z);
 
             const float normalDivergence = 1.0 - saturate(dot(resolvedNormalUnit, previousNormalUnit));
             // Bimodal normal mixture variance 1 - |w*n1 + (1-w)*n2|^2 = 2*w*(1-w)*(1 - dot(n1, n2)) vanishes at w -> 0, 1.
@@ -184,7 +194,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
             resolvedAlbedoRgb = lerp(previousAlbedoRgb, resolvedAlbedoRgb, coverageFade);
             resolvedNormalUnit = normalize(lerp(previousNormalUnit, resolvedNormalUnit, coverageFade));
             resolvedRoughness = lerp(previousOptics.x, resolvedRoughness, coverageFade);
-            localOcclusion = lerp(saturate(previousAlbedoBlueAndOcclusion.y), localOcclusion, coverageFade);
+            localOcclusion = lerp(saturate(previousOcclusion), localOcclusion, coverageFade);
             cavityAmbientOcclusion = lerp(1.0, cavityAmbientOcclusion, coverageFade);
             surfaceWetness = lerp(previousOptics.y, surfaceWetness, coverageFade);
             resolvedOrganicFoliage = resolvedOrganicFoliage && (coverageFade > 0.35);
@@ -197,16 +207,15 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     ResolvedSurfaceSample sample;
     sample.word0 = uint4(
         packOctahedralUnitNormalSnorm16(resolvedNormalUnit),
-        packHalf2Words(resolvedAlbedoRgb.xy),
-        packHalf2Words(float2(resolvedAlbedoRgb.z, localOcclusion)),
+        packGamma2AlbedoAndOcclusionUnorm8x4(resolvedAlbedoRgb, localOcclusion),
         packUnorm8x4Words(float4(resolvedRoughness, heightFraction, cavityAmbientOcclusion,
-                                 resolvedOrganicFoliage ? 1.0 : 0.0)));
+                                 resolvedOrganicFoliage ? 1.0 : 0.0)),
+        packResolvedSampleTemperatureAndChannel(0.0, 0.0, false, visibilityChannelThreeDimensionalSurfel));
     sample.word1 = uint4(
         packHalf2Words(float2(surfaceWetness, unresolvedNormalVariance)),
         0u,
         0u,
         0u);
-    sample.word2 = uint4(0u, 0u, (visibilityChannelThreeDimensionalSurfel & 0xFFu) << 24u, 0u);
 
     visibilityPayloadTexture.Store(
         pixelCoordinate,

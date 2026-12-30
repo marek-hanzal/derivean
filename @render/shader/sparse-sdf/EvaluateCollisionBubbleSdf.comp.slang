@@ -37,14 +37,6 @@ GpuGeologicalStackRecipe loadBubbleStackRecipe(uint index) {
 #endif
 }
 
-GpuColumnStratigraphyRecord loadBubbleStratigraphyRecord(uint index) {
-#ifdef DERIVEAN_DXIL
-    return stratigraphyRecords.Load<GpuColumnStratigraphyRecord>(index * 528u);
-#else
-    return stratigraphyRecords[index];
-#endif
-}
-
 GpuLiveModificationDelta loadBubbleLiveDelta(uint index) {
 #ifdef DERIVEAN_DXIL
     return liveModificationDeltas.Load<GpuLiveModificationDelta>(index * 64u);
@@ -86,33 +78,47 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float southMeters = bubbleUniforms.originChartAndSpacingMeters.z + float(zIndex) * spacingMeters;
     const float east0 = bubbleUniforms.originChartAndSpacingMeters.x + float(pairX * 2u) * spacingMeters;
     const float east1 = bubbleUniforms.originChartAndSpacingMeters.x + float(pairX * 2u + 1u) * spacingMeters;
-    const GpuColumnContextCell context0 = sampleBubbleColumnContext(gridUniforms, float2(east0, southMeters));
-    const GpuColumnContextCell context1 = sampleBubbleColumnContext(gridUniforms, float2(east1, southMeters));
-    const uint packedMetadata0 = context0.packedMetadata;
-    const uint packedMetadata1 = context1.packedMetadata;
-    const GpuGeologicalStackRecipe recipe0 = loadBubbleStackRecipe(packedMetadata0 & 0x3FFu);
-    const GpuGeologicalStackRecipe recipe1 = loadBubbleStackRecipe(packedMetadata1 & 0x3FFu);
-    const GpuColumnStratigraphyRecord stratigraphy0 =
-        loadBubbleStratigraphyRecord((packedMetadata0 >> 10u) & 0x3FFu);
-    const GpuColumnStratigraphyRecord stratigraphy1 =
-        loadBubbleStratigraphyRecord((packedMetadata1 >> 10u) & 0x3FFu);
     const uint liveDeltaCount = min(gridUniforms.clipmapDimensionsAndCounts.z, 64u);
 
-    [loop]
-    for (uint yIndex = 0u; yIndex < dimensionY; ++yIndex) {
-        const float elevationMeters = bubbleUniforms.originChartAndSpacingMeters.y + float(yIndex) * spacingMeters;
-        const float3 point0 = float3(east0, elevationMeters, southMeters);
-        const float3 point1 = float3(east1, elevationMeters, southMeters);
-        float signedDistance0 = evaluateVolumeStackSignedDistanceMeters(
-            gridUniforms, point0, context0, recipe0, stratigraphy0, spacingMeters, 1.0);
-        float signedDistance1 = evaluateVolumeStackSignedDistanceMeters(
-            gridUniforms, point1, context1, recipe1, stratigraphy1, spacingMeters, 1.0);
-        for (uint deltaIndex = 0u; deltaIndex < liveDeltaCount; ++deltaIndex) {
-            const GpuLiveModificationDelta delta = loadBubbleLiveDelta(deltaIndex);
-            signedDistance0 = evaluateLiveModificationDeltaSdf(signedDistance0, point0, delta);
-            signedDistance1 = evaluateLiveModificationDeltaSdf(signedDistance1, point1, delta);
+    // Evaluate each column in sequence so only ONE context + recipe (384 B) is live at a time instead of 1,824 B!
+    {
+        const GpuColumnContextCell context0 = sampleBubbleColumnContext(gridUniforms, float2(east0, southMeters));
+        const uint packedMetadata0 = context0.packedMetadata;
+        const GpuGeologicalStackRecipe recipe0 = loadBubbleStackRecipe(packedMetadata0 & 0x3FFu);
+        const uint stratigraphyIndex0 = (packedMetadata0 >> 10u) & 0x3FFu;
+        [loop]
+        for (uint yIndex = 0u; yIndex < dimensionY; ++yIndex) {
+            const float elevationMeters = bubbleUniforms.originChartAndSpacingMeters.y + float(yIndex) * spacingMeters;
+            const float3 point0 = float3(east0, elevationMeters, southMeters);
+            float signedDistance0 = evaluateVolumeStackSignedDistanceMeters(
+                gridUniforms, point0, context0, recipe0, stratigraphyRecords, stratigraphyIndex0, spacingMeters, 1.0);
+            for (uint deltaIndex = 0u; deltaIndex < liveDeltaCount; ++deltaIndex) {
+                signedDistance0 =
+                    evaluateLiveModificationDeltaSdf(signedDistance0, point0, loadBubbleLiveDelta(deltaIndex));
+            }
+            const uint wordIndex = ((zIndex * dimensionY + yIndex) * dimensionX + pairX * 2u) >> 1u;
+            collisionBubblePackedHalfBuffer[wordIndex] = f32tof16(clamp(signedDistance0, -65000.0, 65000.0)) & 0xFFFFu;
         }
-        const uint wordIndex = ((zIndex * dimensionY + yIndex) * dimensionX + pairX * 2u) >> 1u;
-        collisionBubblePackedHalfBuffer[wordIndex] = packHalf2Words(float2(signedDistance0, signedDistance1));
+    }
+
+    {
+        const GpuColumnContextCell context1 = sampleBubbleColumnContext(gridUniforms, float2(east1, southMeters));
+        const uint packedMetadata1 = context1.packedMetadata;
+        const GpuGeologicalStackRecipe recipe1 = loadBubbleStackRecipe(packedMetadata1 & 0x3FFu);
+        const uint stratigraphyIndex1 = (packedMetadata1 >> 10u) & 0x3FFu;
+        [loop]
+        for (uint yIndex = 0u; yIndex < dimensionY; ++yIndex) {
+            const float elevationMeters = bubbleUniforms.originChartAndSpacingMeters.y + float(yIndex) * spacingMeters;
+            const float3 point1 = float3(east1, elevationMeters, southMeters);
+            float signedDistance1 = evaluateVolumeStackSignedDistanceMeters(
+                gridUniforms, point1, context1, recipe1, stratigraphyRecords, stratigraphyIndex1, spacingMeters, 1.0);
+            for (uint deltaIndex = 0u; deltaIndex < liveDeltaCount; ++deltaIndex) {
+                signedDistance1 =
+                    evaluateLiveModificationDeltaSdf(signedDistance1, point1, loadBubbleLiveDelta(deltaIndex));
+            }
+            const uint wordIndex = ((zIndex * dimensionY + yIndex) * dimensionX + pairX * 2u) >> 1u;
+            collisionBubblePackedHalfBuffer[wordIndex] |=
+                (f32tof16(clamp(signedDistance1, -65000.0, 65000.0)) & 0xFFFFu) << 16u;
+        }
     }
 }

@@ -39,8 +39,12 @@ namespace derivean::render::gpuMeshlets {
     const std::int32_t quarterGrid = static_cast<std::int32_t>(gpuTerrainMeshletInnerHoleSide / 2U);
     std::uint32_t dirtyRingMask = 0U;
     std::uint32_t meshletOffset = 0U;
+    std::uint32_t firstDirtyMeshletIndex = gpuTerrainMeshletTotalCount;
+    std::uint32_t lastDirtyMeshletEnd = 0U;
 
     for (std::uint32_t ringIndex = 0U; ringIndex < gpuTerrainMeshletRingCount; ++ringIndex) {
+        const std::uint32_t ringMeshletCount =
+            (ringIndex == 0U) ? gpuTerrainMeshletRingZeroCount : gpuTerrainMeshletOuterRingCount;
         const double meshletEdge = edgeMetersPerRing[ringIndex];
         const double originWest = snappedCenterEast[ringIndex] - static_cast<double>(halfGrid) * meshletEdge;
         const double originNorth = snappedCenterSouth[ringIndex] - static_cast<double>(halfGrid) * meshletEdge;
@@ -89,6 +93,8 @@ namespace derivean::render::gpuMeshlets {
                                       cached.holeMaximumZ != holeMaximumZ || clipmapOverlapDirty;
         if (placementChanged) {
             dirtyRingMask |= (1U << ringIndex);
+            firstDirtyMeshletIndex = std::min(firstDirtyMeshletIndex, meshletOffset);
+            lastDirtyMeshletEnd = std::max(lastDirtyMeshletEnd, meshletOffset + ringMeshletCount);
             cached = CachedMeshletRingPlacement{
                 .originWestMeters = originWest,
                 .originNorthMeters = originNorth,
@@ -110,15 +116,20 @@ namespace derivean::render::gpuMeshlets {
                 },
             .holeBoundsMeshlets = {holeMinimumX, holeMinimumZ, holeMaximumX, holeMaximumZ},
         };
-        meshletOffset += (ringIndex == 0U) ? gpuTerrainMeshletRingZeroCount : gpuTerrainMeshletOuterRingCount;
+        meshletOffset += ringMeshletCount;
     }
 
+    const std::uint32_t dispatchFirstMeshlet = (dirtyRingMask != 0U) ? firstDirtyMeshletIndex : 0U;
+    const std::uint32_t dispatchMeshletCount = (dirtyRingMask != 0U && lastDirtyMeshletEnd > firstDirtyMeshletIndex)
+                                                   ? (lastDirtyMeshletEnd - firstDirtyMeshletIndex)
+                                                   : 0U;
     buildUniforms.dirtyRingMaskAndCounts = {
         dirtyRingMask,
         gpuTerrainMeshletTotalCount,
         gpuTerrainMeshletRingCount,
-        0U,
+        dispatchFirstMeshlet,
     };
+    buildUniforms.planetRadiusAndReserved.y = std::bit_cast<float>(dispatchMeshletCount);
     return buildUniforms;
 }
 

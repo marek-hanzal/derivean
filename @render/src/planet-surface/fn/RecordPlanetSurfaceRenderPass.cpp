@@ -58,11 +58,24 @@ namespace {
     if (airlessWorld) {
         return true;
     }
-    // Band B/C GPU meshlets span out to the 524+ km planetary horizon; use Full deferred shading on atmospheric worlds
-    // so pixels inside the froxel volume use the fast froxel lookup while distant horizon mountains smoothly evaluate
-    // exact analytical atmospheric and cloud aerial perspective without froxel range clipping.
-    static_cast<void>(resolvedLookup);
-    return false;
+    // Use the specialized FastFroxel PSO (zero Magma Voronoi, OpaqueFluid crust, Eclipse, or 3D foreground cloud
+    // raymarch code linked) whenever froxel + transmittance lookups are active and the observer is below the cloud deck
+    // and stratospheric altitudes (distant horizon beyond froxel range uses exact C^1 Beer-Lambert tail extrapolation).
+    const bool lookupsReady =
+        resolvedLookup.aerialRangeAndLookupFlags.z > 0.5f && resolvedLookup.aerialRangeAndLookupFlags.w > 0.5f;
+    if (!lookupsReady) {
+        return false;
+    }
+    const float planetRadiusMeters = std::max(surfaceUniforms.eyeMetersAndRadius.w, 1.0f);
+    const float observerAltitudeMeters =
+        std::max(0.0f, glm::length(glm::vec3(surfaceUniforms.localObserverAndSolarRadiusRadians)) - planetRadiusMeters);
+    if (observerAltitudeMeters >= 12000.0f) {
+        return false;
+    }
+    const float cloudBaseMeters = surfaceUniforms.atmosphericOptics.cloudDeckAltitudeCoverageAndExtinction.x;
+    const float cloudCoverage = surfaceUniforms.atmosphericOptics.cloudDeckAltitudeCoverageAndExtinction.z;
+    const bool observerAboveCloudBase = cloudCoverage > 1.0e-4f && observerAltitudeMeters > (cloudBaseMeters - 200.0f);
+    return !observerAboveCloudBase;
 }
 
 } // namespace

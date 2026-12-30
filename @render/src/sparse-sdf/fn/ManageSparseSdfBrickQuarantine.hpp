@@ -29,11 +29,46 @@ inline void releaseMaturedSparseSdfQuarantineSlots(SparseSdfBrickPoolState& pool
     }
 }
 
+inline void registerActiveSparseSdfBrick(SparseSdfBrickPoolState& poolState, const ActiveSparseSdfBrickRecord& record) {
+    if (record.slotIndex >= sparseSdfTotalBrickSlotCapacity) {
+        return;
+    }
+    if (poolState.activeBrickIndexBySlot.size() < sparseSdfTotalBrickSlotCapacity) {
+        poolState.activeBrickIndexBySlot.assign(sparseSdfTotalBrickSlotCapacity, sparseSdfInvalidActiveBrickIndex);
+    }
+    const std::uint32_t existingIndex = poolState.activeBrickIndexBySlot[record.slotIndex];
+    if (existingIndex < poolState.activeBricks.size()) {
+        poolState.activeBricks[existingIndex] = record;
+        return;
+    }
+    poolState.activeBrickIndexBySlot[record.slotIndex] = static_cast<std::uint32_t>(poolState.activeBricks.size());
+    poolState.activeBricks.push_back(record);
+}
+
+inline void unregisterActiveSparseSdfBrick(SparseSdfBrickPoolState& poolState, std::uint32_t slotIndex) noexcept {
+    if (slotIndex >= poolState.activeBrickIndexBySlot.size()) {
+        return;
+    }
+    const std::uint32_t activeIndex = poolState.activeBrickIndexBySlot[slotIndex];
+    if (activeIndex == sparseSdfInvalidActiveBrickIndex || activeIndex >= poolState.activeBricks.size()) {
+        return;
+    }
+    const std::uint32_t lastIndex = static_cast<std::uint32_t>(poolState.activeBricks.size() - 1U);
+    if (activeIndex != lastIndex) {
+        const ActiveSparseSdfBrickRecord movedRecord = poolState.activeBricks[lastIndex];
+        poolState.activeBricks[activeIndex] = movedRecord;
+        poolState.activeBrickIndexBySlot[movedRecord.slotIndex] = activeIndex;
+    }
+    poolState.activeBricks.pop_back();
+    poolState.activeBrickIndexBySlot[slotIndex] = sparseSdfInvalidActiveBrickIndex;
+}
+
 inline void quarantineSparseSdfBrickSlot(SparseSdfBrickPoolState& poolState, std::uint32_t slotIndex,
                                          std::uint64_t currentFrameNumber) {
     if (slotIndex >= sparseSdfTotalBrickSlotCapacity) {
         return;
     }
+    unregisterActiveSparseSdfBrick(poolState, slotIndex);
     if (poolState.activeAllocatedSlotCount > 0U) {
         --poolState.activeAllocatedSlotCount;
     }
@@ -44,17 +79,27 @@ inline void quarantineSparseSdfBrickSlot(SparseSdfBrickPoolState& poolState, std
 }
 
 inline void evictAllSparseSdfRingSlots(SparseSdfBrickPoolState& poolState, std::uint64_t currentFrameNumber) {
+    for (const ActiveSparseSdfBrickRecord& record : poolState.activeBricks) {
+        const std::size_t bucketIndex =
+            static_cast<std::size_t>(currentFrameNumber % poolState.quarantineBuckets.size());
+        poolState.quarantineBuckets[bucketIndex].push_back(record.slotIndex);
+        poolState.quarantineReleaseFrames[bucketIndex] = std::max(
+            poolState.quarantineReleaseFrames[bucketIndex], currentFrameNumber + sparseSdfSlotEvictionQuarantineFrames);
+        if (record.slotIndex < poolState.activeBrickIndexBySlot.size()) {
+            poolState.activeBrickIndexBySlot[record.slotIndex] = sparseSdfInvalidActiveBrickIndex;
+        }
+    }
+    poolState.activeBricks.clear();
+    poolState.activeAllocatedSlotCount = 0U;
     for (std::uint32_t ringIndex = 0U; ringIndex < sparseSdfRingCount; ++ringIndex) {
         auto& ring = poolState.rings[ringIndex];
-        for (std::size_t cellIndex = 0U; cellIndex < ring.slotByWrappedIndex.size(); ++cellIndex) {
-            if (ring.slotByWrappedIndex[cellIndex] < sparseSdfTotalBrickSlotCapacity) {
-                quarantineSparseSdfBrickSlot(poolState, ring.slotByWrappedIndex[cellIndex], currentFrameNumber);
-            }
-            ring.slotByWrappedIndex[cellIndex] = sparseSdfBrickEmptyAirSentinel;
-            ring.populatedByWrappedIndex[cellIndex] = 0U;
-        }
+        std::fill(ring.slotByWrappedIndex.begin(), ring.slotByWrappedIndex.end(), sparseSdfBrickEmptyAirSentinel);
+        std::fill(ring.populatedByWrappedIndex.begin(), ring.populatedByWrappedIndex.end(), 0U);
         poolState.ringInitialized[ringIndex] = false;
     }
+    poolState.activeBricksMinimumElevationMeters = -1.0e6f;
+    poolState.activeBricksMaximumElevationMeters = 1.0e6f;
+    poolState.minimumDistanceToActiveBrickMeters = 1.0e6f;
     poolState.warmedUp = false;
 }
 

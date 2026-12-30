@@ -1,12 +1,14 @@
-// Path B: 16x16 screen-tile groupshared compute rasterizer for large foreground surfels (> 4x4 px).
-// Loads binned tile surfels into groupshared memory in 64-entry batches, performs analytical ray-ellipsoid intersection
-// with screen-AABB rejection and deterministic max(surfelPoolIndex + 1u) tie-breaking, with ZERO global atomics!
+// Path B: Indirect-dispatched 16x16 screen-tile groupshared compute rasterizer for non-empty large-surfel tiles.
+// Precomputes ellipsoid localOriginScaled, quadraticC, scaled orthonormal axes, and upper-bound reversed-Z depth ONCE
+// cooperatively per surfel in groupshared memory, then evaluates exact ray-ellipsoid hits with ZERO global atomics!
 #include "gpu-surfels/GpuSurfelProjection.slang"
 
 #ifdef DERIVEAN_DXIL
 ByteAddressBuffer tileSurfelCountsBuffer : register(t0, space0);
 ByteAddressBuffer tileSurfelListsBuffer : register(t1, space0);
 ByteAddressBuffer surfelPoolBuffer : register(t2, space0);
+ByteAddressBuffer brickSlotOriginBuffer : register(t3, space0);
+ByteAddressBuffer nonEmptyTileIndicesBuffer : register(t4, space0);
 RWStructuredBuffer<uint> visibilityDepthBuffer : register(u0, space1);
 RWStructuredBuffer<uint> visibilitySurfelWinnerBuffer : register(u1, space1);
 ConstantBuffer<GpuSurfelFrameUniforms> frameUniforms : register(b0, space2);
@@ -19,6 +21,8 @@ ConstantBuffer<PlanetSurfaceUniforms> surfaceUniforms;
 StructuredBuffer<uint> tileSurfelCountsBuffer;
 StructuredBuffer<uint> tileSurfelListsBuffer;
 StructuredBuffer<GpuSurfelRecord> surfelPoolBuffer;
+StructuredBuffer<float4> brickSlotOriginBuffer;
+StructuredBuffer<uint> nonEmptyTileIndicesBuffer;
 RWStructuredBuffer<uint> visibilityDepthBuffer;
 RWStructuredBuffer<uint> visibilitySurfelWinnerBuffer;
 #endif
@@ -26,10 +30,14 @@ RWStructuredBuffer<uint> visibilitySurfelWinnerBuffer;
 static const uint tileSharedBatchSize = 64u;
 
 struct SharedTileSurfelEntry {
-    float4 centerAndWinnerIdentifierBits;
-    float4 tangentAndInverseAxisX;
-    float4 normalAndInverseAxisY;
-    float4 bitangentAndInverseAxisZ;
+    // xyz = localOriginScaled, w = quadraticC = dot(localOriginScaled, localOriginScaled) - 1.0.
+    float4 localOriginScaledAndQuadraticC;
+    // xyz = tangentUnit * inverseAxes.x, w = asfloat(surfelPoolIndex + 1u).
+    float4 tangentScaledAndWinnerBits;
+    // xyz = normalUnit * inverseAxes.y, w = asfloat(maximumPossibleDeviceDepthBits).
+    float4 normalScaledAndMaximumDepthBits;
+    // xyz = bitangentUnit * inverseAxes.z, w = reserved.
+    float4 bitangentScaledAndReserved;
     float4 screenBoundsPixels;
 };
 
@@ -59,24 +67,45 @@ GpuSurfelRecord loadTileSurfelRecord(uint surfelPoolIndex) {
 #endif
 }
 
+float4 loadTileSurfelBrickOrigin(uint slotIndex) {
+#ifdef DERIVEAN_DXIL
+    return brickSlotOriginBuffer.Load<float4>(slotIndex * gpuSurfelBrickSlotOriginByteStride);
+#else
+    return brickSlotOriginBuffer[slotIndex];
+#endif
+}
+
+uint loadNonEmptyTileLinearIndex(uint activeTileIndex) {
+#ifdef DERIVEAN_DXIL
+    return nonEmptyTileIndicesBuffer.Load(activeTileIndex * 4u);
+#else
+    return nonEmptyTileIndicesBuffer[activeTileIndex];
+#endif
+}
+
 [numthreads(16, 16, 1)]
 [shader("compute")]
 void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier : SV_GroupThreadID,
                  uint groupIndex : SV_GroupIndex) {
     const uint tileCountX = frameUniforms.viewportDimensionsAndTileGrid.z;
     const uint tileCountY = frameUniforms.viewportDimensionsAndTileGrid.w;
-    if (groupIdentifier.x >= tileCountX || groupIdentifier.y >= tileCountY) {
+    if (tileCountX == 0u || tileCountY == 0u) {
         return;
     }
 
-    const uint tileLinearIndex = groupIdentifier.y * tileCountX + groupIdentifier.x;
+    const uint tileLinearIndex = loadNonEmptyTileLinearIndex(groupIdentifier.x);
+    const uint tileX = tileLinearIndex % tileCountX;
+    const uint tileY = tileLinearIndex / tileCountX;
+    if (tileY >= tileCountY) {
+        return;
+    }
     const uint tileSurfelCount = min(loadTileSurfelCount(tileLinearIndex), gpuSurfelMaximumEntriesPerTile);
     if (tileSurfelCount == 0u) {
         return;
     }
 
     const uint2 localViewportPixel =
-        groupIdentifier.xy * gpuSurfelTileSizePixels + groupThreadIdentifier.xy;
+        uint2(tileX, tileY) * gpuSurfelTileSizePixels + groupThreadIdentifier.xy;
     const uint2 viewportExtent = cameraFrame.viewportExtentAndReserved.xy;
     const uint2 pixelCoordinate = localViewportPixel + cameraFrame.targetAndViewportDimensions.zw;
     const uint targetWidth = cameraFrame.targetAndViewportDimensions.x;
@@ -102,27 +131,44 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         const uint batchCount = min(tileSharedBatchSize, tileSurfelCount - batchStart);
         if (groupIndex < batchCount) {
             const uint surfelPoolIndex = loadTileSurfelPoolIndex(tileListBaseOffset + batchStart + groupIndex);
-            const UnpackedGpuSurfel surfel = unpackGpuSurfelRecord(loadTileSurfelRecord(surfelPoolIndex));
+            const UnpackedGpuSurfel surfel = unpackGpuSurfelRecordWithOrigin(
+                loadTileSurfelRecord(surfelPoolIndex), loadTileSurfelBrickOrigin(surfelPoolIndex >> 6u));
             const EvaluatedSurfelProjection projection =
                 evaluateSurfelScreenProjection(surfel, surfaceUniforms, cameraFrame, elapsedSeconds, false);
             SharedTileSurfelEntry entry;
             if (projection.visible) {
                 const float3 inverseAxes =
                     1.0 / max(projection.effectiveSemiAxesMeters, float3(1.0e-4, 1.0e-4, 1.0e-4));
+                const float3 tangentScaled = projection.tangentUnit * inverseAxes.x;
+                const float3 normalScaled = projection.normalUnit * inverseAxes.y;
+                const float3 bitangentScaled = projection.bitangentUnit * inverseAxes.z;
+                const float3 localOriginScaled = float3(
+                    dot(-projection.centerEyeRelativeMeters, tangentScaled),
+                    dot(-projection.centerEyeRelativeMeters, normalScaled),
+                    dot(-projection.centerEyeRelativeMeters, bitangentScaled));
+                const float quadraticC = dot(localOriginScaled, localOriginScaled) - 1.0;
+                const float maximumAxisMeters = max(
+                    projection.effectiveSemiAxesMeters.x,
+                    max(projection.effectiveSemiAxesMeters.y, projection.effectiveSemiAxesMeters.z));
+                const float closestLinearDepthMeters =
+                    max(projection.linearCenterDepthMeters - maximumAxisMeters * 1.05, nearPlaneMeters);
+                const float maximumPossibleDepth =
+                    convertLinearViewDepthToReversedZ(closestLinearDepthMeters, nearPlaneMeters, farPlaneMeters);
+                const uint maximumPossibleDepthBits = asuint(clamp(maximumPossibleDepth, 0.0, 1.0));
                 const float2 paddedHalfExtent = projection.screenHalfExtentPixels + float2(1.0, 1.0);
-                entry.centerAndWinnerIdentifierBits =
-                    float4(projection.centerEyeRelativeMeters, asfloat(surfelPoolIndex + 1u));
-                entry.tangentAndInverseAxisX = float4(projection.tangentUnit, inverseAxes.x);
-                entry.normalAndInverseAxisY = float4(projection.normalUnit, inverseAxes.y);
-                entry.bitangentAndInverseAxisZ = float4(projection.bitangentUnit, inverseAxes.z);
+
+                entry.localOriginScaledAndQuadraticC = float4(localOriginScaled, quadraticC);
+                entry.tangentScaledAndWinnerBits = float4(tangentScaled, asfloat(surfelPoolIndex + 1u));
+                entry.normalScaledAndMaximumDepthBits = float4(normalScaled, asfloat(maximumPossibleDepthBits));
+                entry.bitangentScaledAndReserved = float4(bitangentScaled, 0.0);
                 entry.screenBoundsPixels = float4(
                     projection.screenCenterPixel.x - paddedHalfExtent.x, projection.screenCenterPixel.y - paddedHalfExtent.y,
                     projection.screenCenterPixel.x + paddedHalfExtent.x, projection.screenCenterPixel.y + paddedHalfExtent.y);
             } else {
-                entry.centerAndWinnerIdentifierBits = float4(0.0, 0.0, 0.0, asfloat(0u));
-                entry.tangentAndInverseAxisX = float4(1.0, 0.0, 0.0, 1.0);
-                entry.normalAndInverseAxisY = float4(0.0, 1.0, 0.0, 1.0);
-                entry.bitangentAndInverseAxisZ = float4(0.0, 0.0, 1.0, 1.0);
+                entry.localOriginScaledAndQuadraticC = float4(0.0, 0.0, 0.0, 1.0);
+                entry.tangentScaledAndWinnerBits = float4(1.0, 0.0, 0.0, asfloat(0u));
+                entry.normalScaledAndMaximumDepthBits = float4(0.0, 1.0, 0.0, asfloat(0u));
+                entry.bitangentScaledAndReserved = float4(0.0, 0.0, 1.0, 0.0);
                 entry.screenBoundsPixels = float4(1.0e9, 1.0e9, -1.0e9, -1.0e9);
             }
             sharedTileSurfels[groupIndex] = entry;
@@ -132,26 +178,34 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         if (pixelInsideViewport) {
             [loop]
             for (uint entryIndex = 0u; entryIndex < batchCount; ++entryIndex) {
-                const SharedTileSurfelEntry entry = sharedTileSurfels[entryIndex];
-                if (pixelCenterCoordinates.x < entry.screenBoundsPixels.x ||
-                    pixelCenterCoordinates.x > entry.screenBoundsPixels.z ||
-                    pixelCenterCoordinates.y < entry.screenBoundsPixels.y ||
-                    pixelCenterCoordinates.y > entry.screenBoundsPixels.w) {
+                const float4 screenBounds = sharedTileSurfels[entryIndex].screenBoundsPixels;
+                if (pixelCenterCoordinates.x < screenBounds.x || pixelCenterCoordinates.x > screenBounds.z ||
+                    pixelCenterCoordinates.y < screenBounds.y || pixelCenterCoordinates.y > screenBounds.w) {
                     continue;
                 }
-                const uint candidateWinnerIdentifier = asuint(entry.centerAndWinnerIdentifierBits.w);
+                const float4 normalScaledAndMaxDepth = sharedTileSurfels[entryIndex].normalScaledAndMaximumDepthBits;
+                if (asuint(normalScaledAndMaxDepth.w) < bestDepthBits) {
+                    continue;
+                }
+                const float4 tangentScaledAndWinner = sharedTileSurfels[entryIndex].tangentScaledAndWinnerBits;
+                const uint candidateWinnerIdentifier = asuint(tangentScaledAndWinner.w);
                 if (candidateWinnerIdentifier == 0u) {
                     continue;
                 }
-                float hitLinearDepthMeters = 0.0;
-                float3 unusedLocalHitUnit;
-                const float3 inverseSemiAxesPerMeter = float3(
-                    entry.tangentAndInverseAxisX.w, entry.normalAndInverseAxisY.w, entry.bitangentAndInverseAxisZ.w);
-                if (!intersectOrientedSurfelEllipsoid(entry.centerAndWinnerIdentifierBits.xyz,
-                                                      entry.tangentAndInverseAxisX.xyz, entry.normalAndInverseAxisY.xyz,
-                                                      entry.bitangentAndInverseAxisZ.xyz, inverseSemiAxesPerMeter,
-                                                      rayFrame.centerRay, nearPlaneMeters, hitLinearDepthMeters,
-                                                      unusedLocalHitUnit)) {
+                const float4 localOriginAndC = sharedTileSurfels[entryIndex].localOriginScaledAndQuadraticC;
+                const float3 bitangentScaled = sharedTileSurfels[entryIndex].bitangentScaledAndReserved.xyz;
+                const float3 localDirectionScaled = float3(
+                    dot(rayFrame.centerRay, tangentScaledAndWinner.xyz),
+                    dot(rayFrame.centerRay, normalScaledAndMaxDepth.xyz),
+                    dot(rayFrame.centerRay, bitangentScaled));
+                const float quadraticA = dot(localDirectionScaled, localDirectionScaled);
+                const float quadraticB = dot(localOriginAndC.xyz, localDirectionScaled);
+                const float discriminant = quadraticB * quadraticB - quadraticA * localOriginAndC.w;
+                if (discriminant < 0.0 || quadraticA <= 1.0e-8) {
+                    continue;
+                }
+                const float hitLinearDepthMeters = (-quadraticB - sqrt(discriminant)) / quadraticA;
+                if (hitLinearDepthMeters <= nearPlaneMeters) {
                     continue;
                 }
                 const float deviceDepth =

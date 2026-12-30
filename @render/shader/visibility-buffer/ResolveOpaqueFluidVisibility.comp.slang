@@ -32,7 +32,7 @@ uint loadOpaqueFluidDepthBits(uint pixelLinearIndex) {
 
 GpuFluidMeshletVertex loadOpaqueFluidResolveVertex(uint linearVertexIndex) {
 #ifdef DERIVEAN_DXIL
-    return fluidMeshletVertices.Load<GpuFluidMeshletVertex>(linearVertexIndex * 80u);
+    return fluidMeshletVertices.Load<GpuFluidMeshletVertex>(linearVertexIndex * gpuFluidMeshletVertexByteStride);
 #else
     return fluidMeshletVertices[linearVertexIndex];
 #endif
@@ -50,12 +50,18 @@ uint loadOpaqueFluidLocalIndex(uint indexOffset) {
 
 ArchetypeFluidVertexOutput decodeOpaqueFluidResolveVertex(uint baseVertexOffset, uint localVertexIdentifier) {
     const GpuFluidMeshletVertex vertex = loadOpaqueFluidResolveVertex(baseVertexOffset + localVertexIdentifier);
+    float4 chartNormalAndTemperatureKelvin;
+    float4 meltIcePresenceAndVelocity;
+    float4 opticalAbsorptionAndCrustSkin;
+    float4 oceanWaveStateAndDirectionChart;
+    unpackGpuFluidMeshletVertexAttributes(vertex, chartNormalAndTemperatureKelvin, meltIcePresenceAndVelocity,
+                                          opticalAbsorptionAndCrustSkin, oceanWaveStateAndDirectionChart);
     return buildArchetypeFluidVertexOutput(
         vertex.chartPositionAndDepthMeters,
-        vertex.chartNormalAndTemperatureKelvin,
-        vertex.meltIcePresenceAndVelocity,
-        vertex.opticalAbsorptionAndCrustSkin,
-        vertex.oceanWaveStateAndDirectionChart,
+        chartNormalAndTemperatureKelvin,
+        meltIcePresenceAndVelocity,
+        opticalAbsorptionAndCrustSkin,
+        oceanWaveStateAndDirectionChart,
         uniforms, 0.0);
 }
 
@@ -118,15 +124,13 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     ResolvedSurfaceSample sample;
     sample.word0 = uint4(
         packOctahedralUnitNormalSnorm16(macroNormalUnit),
-        0u, 0u,
-        packUnorm8x4Words(float4(0.0, saturate(fluidState.z), saturate(fluidState.w), coolingCrustSkinFraction)));
+        0u,
+        packUnorm8x4Words(float4(0.0, saturate(fluidState.z), saturate(fluidState.w), coolingCrustSkinFraction)),
+        packResolvedSampleTemperatureAndChannel(max(fluidState.y, 1.0), 0.0, false, visibilityChannelOpaqueFluid));
     sample.word1 = uint4(
         packHalf2Words(float2(horizontalFootprintMeters, minorFootprintMeters)),
-        0u,
-        f32tof16(clamp(max(fluidState.y, 1.0), 1.0, 65000.0)) & 0xFFFFu,
-        packHalf2Words(materialDerivativeX.xz));
-    sample.word2 = uint4(
-        0u, 0u, (visibilityChannelOpaqueFluid & 0xFFu) << 24u,
-        packHalf2Words(materialDerivativeY.xz));
+        packHalf2Words(materialDerivativeX.xz),
+        packHalf2Words(materialDerivativeY.xz),
+        0u);
     resolvedSurfaceBuffer[pixelLinearIndex] = sample;
 }

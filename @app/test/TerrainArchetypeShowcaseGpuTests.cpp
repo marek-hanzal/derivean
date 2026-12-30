@@ -10,6 +10,7 @@
 #include "world/fn/ComputeAtmosphericOpticalUniforms.hpp"
 
 #include <SDL3/SDL_surface.h>
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -17,6 +18,7 @@
 #include <filesystem>
 #include <glm/geometric.hpp>
 #include <string>
+#include <vector>
 
 namespace derivean::application::test {
 
@@ -46,8 +48,17 @@ bool runTerrainArchetypeShowcaseGpu(render::device::GraphicsDevice& graphicsDevi
     const ShowcaseArchetypeFixture fixture = buildShowcaseReliefForArchetype(archetypeName, explorer);
     SpaceSkyTextures skyTextures{};
     PlanetSurfaceRenderer surfaceRenderer{};
-    constexpr std::uint32_t widthPixels = 1280U;
-    constexpr std::uint32_t heightPixels = 720U;
+    const auto readOptionalPositiveUint = [](const char* environmentName, std::uint32_t defaultValue) noexcept {
+        const char* rawValue = std::getenv(environmentName);
+        if (rawValue == nullptr || rawValue[0] == '\0') {
+            return defaultValue;
+        }
+        const long parsed = std::strtol(rawValue, nullptr, 10);
+        return parsed > 0L ? static_cast<std::uint32_t>(parsed) : defaultValue;
+    };
+    const std::uint32_t widthPixels = readOptionalPositiveUint("DERIVEAN_SHOWCASE_WIDTH", 1280U);
+    const std::uint32_t heightPixels = readOptionalPositiveUint("DERIVEAN_SHOWCASE_HEIGHT", 720U);
+    const std::uint32_t benchmarkFrames = readOptionalPositiveUint("DERIVEAN_SHOWCASE_BENCH_FRAMES", 0U);
     if (!skyTextures.initialize(graphicsDevice) || !surfaceRenderer.initialize(graphicsDevice)) {
         std::fprintf(stderr, "[archetype-showcase] failed initializing renderer or sky textures\n");
         return false;
@@ -106,9 +117,65 @@ bool runTerrainArchetypeShowcaseGpu(render::device::GraphicsDevice& graphicsDevi
         const std::filesystem::path outputPath = outputDirectory / (archetypeName + "_" + pose.suffix + ".png");
         const bool saved = image && SDL_SavePNG(image.get(), outputPath.string().c_str());
         const PatchColorStatistics groundStatistics =
-            image ? measureSurfacePatchColor(*image, 128, 380, 1024, 280) : PatchColorStatistics{};
+            image ? measureSurfacePatchColor(
+                        *image, static_cast<int>(widthPixels / 10U), static_cast<int>(heightPixels * 53U / 100U),
+                        static_cast<int>(widthPixels * 8U / 10U), static_cast<int>(heightPixels * 39U / 100U))
+                  : PatchColorStatistics{};
         const PatchColorStatistics skyStatistics =
-            image ? measureSurfacePatchColor(*image, 128, 24, 1024, 140) : PatchColorStatistics{};
+            image ? measureSurfacePatchColor(
+                        *image, static_cast<int>(widthPixels / 10U), static_cast<int>(heightPixels * 3U / 100U),
+                        static_cast<int>(widthPixels * 8U / 10U), static_cast<int>(heightPixels * 19U / 100U))
+                  : PatchColorStatistics{};
+        double benchmarkMedianMilliseconds = 0.0;
+        if (benchmarkFrames > 0U) {
+            const SDL_GPUTextureCreateInfo targetInfo{
+                .type = SDL_GPU_TEXTURETYPE_2D,
+                .format = graphicsDevice.swapchainFormat(),
+                .usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
+                .width = widthPixels,
+                .height = heightPixels,
+                .layer_count_or_depth = 1U,
+                .num_levels = 1U,
+                .sample_count = SDL_GPU_SAMPLECOUNT_1,
+            };
+            SDL_GPUTexture* benchmarkTarget = SDL_CreateGPUTexture(graphicsDevice.deviceHandle(), &targetInfo);
+            if (benchmarkTarget != nullptr) {
+                std::vector<double> samplesMilliseconds;
+                samplesMilliseconds.reserve(benchmarkFrames);
+                for (std::uint32_t frameIndex = 0U; frameIndex < benchmarkFrames + 4U; ++frameIndex) {
+                    const auto frameStarted = std::chrono::steady_clock::now();
+                    SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                    if (commandBuffer == nullptr) {
+                        break;
+                    }
+                    const bool drawn = surfaceRenderer.draw(commandBuffer, benchmarkTarget, depthTarget, skyTextures,
+                                                            explorer, fixture.planetRadiusMeters, aspectRatio,
+                                                            skyLayout, &fixture.relief, drawOptions);
+                    SDL_GPUFence* fence = drawn ? SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer) : nullptr;
+                    if (fence != nullptr) {
+                        SDL_WaitForGPUFences(graphicsDevice.deviceHandle(), true, &fence, 1U);
+                        SDL_ReleaseGPUFence(graphicsDevice.deviceHandle(), fence);
+                        surfaceRenderer.finishSubmission(true);
+                    } else {
+                        if (!drawn) {
+                            SDL_CancelGPUCommandBuffer(commandBuffer);
+                        }
+                        surfaceRenderer.finishSubmission(false);
+                        break;
+                    }
+                    if (frameIndex >= 4U) {
+                        samplesMilliseconds.push_back(
+                            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - frameStarted)
+                                .count());
+                    }
+                }
+                SDL_ReleaseGPUTexture(graphicsDevice.deviceHandle(), benchmarkTarget);
+                if (!samplesMilliseconds.empty()) {
+                    std::sort(samplesMilliseconds.begin(), samplesMilliseconds.end());
+                    benchmarkMedianMilliseconds = samplesMilliseconds[samplesMilliseconds.size() / 2U];
+                }
+            }
+        }
         const auto& meshletRenderer = surfaceRenderer.gpuTerrainMeshletRenderer();
         const auto& fluidRenderer = surfaceRenderer.gpuFluidRenderer();
         const auto& visibilityRenderer = surfaceRenderer.visibilityBufferRenderer();
@@ -136,7 +203,7 @@ bool runTerrainArchetypeShowcaseGpu(render::device::GraphicsDevice& graphicsDevi
             "fluid=(opq=%d,trn=%d,vram=%.2fMB,synth=%.2fms,cull=%.2fms,draw=%.2fms) "
             "sdf=(active=%d,bricks=%u,vram=%.2fMB,bake=%.2fms,ray=%.2fms,bubble=%d) "
             "surfels=(active=%d,bricks=%u,cap=%u,vram=%.2fMB,scatter=%.2fms,raster=%.2fms) "
-            "clipmap=%.2fms draws=%zu encode=%.2fms lum=(sky=%.1f,ground=%.1f) pass=%d\n",
+            "clipmap=%.2fms draws=%zu encode=%.2fms lum=(sky=%.1f,ground=%.1f) pass=%d",
             archetypeName.c_str(), pose.suffix, outputPath.string().c_str(), meshletRenderer.totalMeshletCount(),
             meshletRenderer.usedTwoPassHiZThisFrame() ? 1 : 0,
             static_cast<double>(meshletRenderer.allocatedGpuBytes()) / bytesPerMegabyte,
@@ -158,6 +225,11 @@ bool runTerrainArchetypeShowcaseGpu(render::device::GraphicsDevice& graphicsDevi
             surfaceRenderer.lastClipmapUpdateMilliseconds(), surfaceRenderer.activeTerrainDrawCallCount(),
             surfaceRenderer.lastGpuEncodeMilliseconds(), skyStatistics.meanLuminance, groundStatistics.meanLuminance,
             posePassed ? 1 : 0);
+        if (benchmarkMedianMilliseconds > 0.0) {
+            std::printf(" bench%ux%u=(median=%.2fms,fps=%.1f)", widthPixels, heightPixels, benchmarkMedianMilliseconds,
+                        1000.0 / benchmarkMedianMilliseconds);
+        }
+        std::printf("\n");
         passed &= posePassed;
     }
 

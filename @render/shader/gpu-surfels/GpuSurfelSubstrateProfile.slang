@@ -1,4 +1,4 @@
-// Cohesive data-driven SurficialSubstrate -> 3D Surfel synthesis header (265 lines): evaluates continuous foliage tuft,
+// Cohesive data-driven SurficialSubstrate -> 3D Surfel synthesis header (266 lines): evaluates continuous foliage tuft,
 // cushion organic, granular clast, and surface mat propensities solely from conserved VolumeStack mantle properties and
 // ColumnContextClipmap physical fields (zero hardcoded biome/material branches).
 // References: Kokaly et al. (2017); Lekner & Dorf (1988); Bonan (2008); Selby (1993) (docs/credits.md).
@@ -14,7 +14,7 @@ float evaluateSurfelHashUnitFloat(uint seedWord) {
 bool synthesizeDataDrivenSurfelAtSurface(
     SparseSdfGridUniforms gridUniforms, float3 surfaceChartMeters, float3 surfaceChartNormalUnit, uint ringIndex,
     uint deterministicCellSeed, GpuColumnContextCell columnContext, GpuGeologicalStackRecipe stackRecipe,
-    GpuColumnStratigraphyRecord stratigraphyRecord, out UnpackedGpuSurfel surfelOut
+    VolumeStackStratigraphyBuffer stratigraphyRecords, uint stratigraphyIndex, out UnpackedGpuSurfel surfelOut
 ) {
     surfelOut.chartPositionMeters = surfaceChartMeters;
     surfelOut.chartNormalUnit = surfaceChartNormalUnit;
@@ -64,7 +64,8 @@ bool synthesizeDataDrivenSurfelAtSurface(
     const StratigraphicWarpSample warpSample =
         evaluateStratigraphicWarp3D(gridUniforms, surfaceChartMeters, columnContext, stackRecipe, 0.12);
     const StratigraphicHorizonSample horizonSample = evaluateStratigraphicHorizons3D(
-        stratigraphyRecord, columnContext, stackRecipe, warpSample.stratigraphicDepthBelowReferenceMeters, 0.12);
+        stratigraphyRecords, stratigraphyIndex, columnContext, stackRecipe,
+        warpSample.stratigraphicDepthBelowReferenceMeters, 0.12);
     const DifferentialErosionResult erosionResult = evaluateDifferentialErosion3D(
         gridUniforms, surfaceChartMeters, baseSignedDistanceMeters, columnContext, stackRecipe, warpSample,
         horizonSample, 1.0);

@@ -5,6 +5,7 @@
 #include "sparse-sdf/schema/SparseSdfGpuSchemas.hpp"
 
 #include <SDL3/SDL_gpu.h>
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <span>
@@ -40,48 +41,78 @@ namespace derivean::render::sparseSdf::detail {
 
 [[nodiscard]] inline bool uploadDirtyColumnContextSpans(SDL_GPUDevice* device, SDL_GPUCommandBuffer* commandBuffer,
                                                         SDL_GPUTransferBuffer* clipmapTransferBuffer,
+                                                        std::uint32_t transferCapacityBytes,
                                                         SDL_GPUBuffer* clipmapStorageBuffer,
                                                         std::span<const GpuColumnContextCell> cpuCells,
                                                         std::span<const DirtyClipmapBufferSpan> dirtySpans,
                                                         std::size_t& uploadedBytesOut) noexcept {
-    if (dirtySpans.empty()) {
+    if (dirtySpans.empty() || transferCapacityBytes < static_cast<std::uint32_t>(sizeof(GpuColumnContextCell))) {
         return true;
     }
-    std::uint32_t totalBytes = 0U;
-    for (const DirtyClipmapBufferSpan& span : dirtySpans) {
-        totalBytes += span.cellCount * static_cast<std::uint32_t>(sizeof(GpuColumnContextCell));
-    }
-    if (totalBytes == 0U) {
-        return true;
-    }
-    auto* mappedBytes = static_cast<std::byte*>(SDL_MapGPUTransferBuffer(device, clipmapTransferBuffer, true));
-    if (mappedBytes == nullptr) {
-        return false;
-    }
-    std::uint32_t transferOffset = 0U;
-    for (const DirtyClipmapBufferSpan& span : dirtySpans) {
-        const std::uint32_t spanBytes = span.cellCount * static_cast<std::uint32_t>(sizeof(GpuColumnContextCell));
-        std::memcpy(mappedBytes + transferOffset, cpuCells.data() + span.firstCellIndex, spanBytes);
-        transferOffset += spanBytes;
-    }
-    SDL_UnmapGPUTransferBuffer(device, clipmapTransferBuffer);
+    constexpr std::uint32_t cellByteStride = static_cast<std::uint32_t>(sizeof(GpuColumnContextCell));
+    const std::uint32_t maximumCellsPerChunk = transferCapacityBytes / cellByteStride;
 
-    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
-    if (copyPass == nullptr) {
-        return false;
+    std::size_t spanCursor = 0U;
+    std::uint32_t cellOffsetInSpan = 0U;
+    while (spanCursor < dirtySpans.size()) {
+        auto* mappedBytes = static_cast<std::byte*>(SDL_MapGPUTransferBuffer(device, clipmapTransferBuffer, true));
+        if (mappedBytes == nullptr) {
+            return false;
+        }
+        const std::size_t chunkStartSpan = spanCursor;
+        const std::uint32_t chunkStartCellOffset = cellOffsetInSpan;
+        std::uint32_t chunkCellsUsed = 0U;
+
+        while (spanCursor < dirtySpans.size() && chunkCellsUsed < maximumCellsPerChunk) {
+            const DirtyClipmapBufferSpan& span = dirtySpans[spanCursor];
+            const std::uint32_t remainingInSpan = span.cellCount - cellOffsetInSpan;
+            const std::uint32_t copyCells = std::min(remainingInSpan, maximumCellsPerChunk - chunkCellsUsed);
+            if (copyCells > 0U) {
+                const std::uint32_t copyBytes = copyCells * cellByteStride;
+                std::memcpy(mappedBytes + static_cast<std::size_t>(chunkCellsUsed) * cellByteStride,
+                            cpuCells.data() + span.firstCellIndex + cellOffsetInSpan, copyBytes);
+                chunkCellsUsed += copyCells;
+                cellOffsetInSpan += copyCells;
+            }
+            if (cellOffsetInSpan >= span.cellCount) {
+                ++spanCursor;
+                cellOffsetInSpan = 0U;
+            }
+        }
+        SDL_UnmapGPUTransferBuffer(device, clipmapTransferBuffer);
+
+        if (chunkCellsUsed == 0U) {
+            break;
+        }
+        SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
+        if (copyPass == nullptr) {
+            return false;
+        }
+        std::size_t replaySpan = chunkStartSpan;
+        std::uint32_t replayCellOffset = chunkStartCellOffset;
+        std::uint32_t replayCellsDispatched = 0U;
+        while (replayCellsDispatched < chunkCellsUsed && replaySpan < dirtySpans.size()) {
+            const DirtyClipmapBufferSpan& span = dirtySpans[replaySpan];
+            const std::uint32_t remainingInSpan = span.cellCount - replayCellOffset;
+            const std::uint32_t copyCells = std::min(remainingInSpan, chunkCellsUsed - replayCellsDispatched);
+            if (copyCells > 0U) {
+                const std::uint32_t copyBytes = copyCells * cellByteStride;
+                const SDL_GPUTransferBufferLocation sourceLocation{clipmapTransferBuffer,
+                                                                   replayCellsDispatched * cellByteStride};
+                const SDL_GPUBufferRegion destinationRegion{
+                    clipmapStorageBuffer, (span.firstCellIndex + replayCellOffset) * cellByteStride, copyBytes};
+                SDL_UploadToGPUBuffer(copyPass, &sourceLocation, &destinationRegion, false);
+                replayCellsDispatched += copyCells;
+                replayCellOffset += copyCells;
+            }
+            if (replayCellOffset >= span.cellCount) {
+                ++replaySpan;
+                replayCellOffset = 0U;
+            }
+        }
+        SDL_EndGPUCopyPass(copyPass);
+        uploadedBytesOut += static_cast<std::size_t>(chunkCellsUsed) * cellByteStride;
     }
-    transferOffset = 0U;
-    for (const DirtyClipmapBufferSpan& span : dirtySpans) {
-        const std::uint32_t spanBytes = span.cellCount * static_cast<std::uint32_t>(sizeof(GpuColumnContextCell));
-        const SDL_GPUTransferBufferLocation sourceLocation{clipmapTransferBuffer, transferOffset};
-        const SDL_GPUBufferRegion destinationRegion{
-            clipmapStorageBuffer, span.firstCellIndex * static_cast<std::uint32_t>(sizeof(GpuColumnContextCell)),
-            spanBytes};
-        SDL_UploadToGPUBuffer(copyPass, &sourceLocation, &destinationRegion, false);
-        transferOffset += spanBytes;
-    }
-    SDL_EndGPUCopyPass(copyPass);
-    uploadedBytesOut += totalBytes;
     return true;
 }
 

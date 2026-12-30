@@ -1,4 +1,4 @@
-// Shared 24-byte compact 3D Surfel GPU schema, bit-exact world-locked prefix-rank hashing, and packing/unpacking
+// Shared 16-byte compact 3D Surfel GPU schema, bit-exact world-locked prefix-rank hashing, and brick-local packing
 // helpers shared across scatter, culling, 2-subpass rasterizer, 16x16 tile rasterizer, and Channel 7 resolve.
 // References: Zwicker et al. (2001); Evans (2015); Cigolle et al. (2014) (docs/credits.md).
 #pragma once
@@ -9,12 +9,13 @@
 
 static const uint gpuSurfelSlotsPerBrick = 64u;
 static const uint gpuSurfelPoolCapacity = sparseSdfTotalBrickSlotCapacity * gpuSurfelSlotsPerBrick;
-static const uint gpuSurfelMaximumSmallVisibleCount = 1048576u;
+static const uint gpuSurfelMaximumSmallVisibleCount = 262144u;
 static const uint gpuSurfelTileSizePixels = 16u;
 static const uint gpuSurfelMaximumEntriesPerTile = 128u;
-static const uint gpuSurfelRecordByteStride = 24u;
+static const uint gpuSurfelRecordByteStride = 16u;
 static const uint gpuSurfelBrickMetadataByteStride = 32u;
 static const uint gpuSurfelBrickSummaryByteStride = 16u;
+static const uint gpuSurfelBrickSlotOriginByteStride = 16u;
 
 static const uint gpuSurfelShapeProfileCushion = 0u;
 static const uint gpuSurfelShapeProfileFoliageTuft = 1u;
@@ -29,11 +30,10 @@ static const float gpuSurfelMinimumRoughness = 0.15;
 static const float gpuSurfelMaximumRoughness = 0.98;
 static const float gpuSurfelMinimumSmallRasterRadiusPixels = 0.85;
 
-// Matches C++ GpuSurfelRecord (24 bytes, 6 x uint32, zero float3, identical stride across Metal/DXIL/SPIR-V).
+// Matches C++ GpuSurfelRecord (16 bytes, 4 x uint32, zero float3, identical stride across Metal/DXIL/SPIR-V).
+// packedBrickLocalPosition encodes 11b X | 10b Y | 11b Z over [-0.50*edge, +1.50*edge] (sub-1 mm on Ring 0).
 struct GpuSurfelRecord {
-    uint positionEastBits;
-    uint positionElevationBits;
-    uint positionSouthBits;
+    uint packedBrickLocalPosition;
     uint packedChartNormalSnorm16x2;
     uint packedGeometryAndFlags;
     uint packedOpticsAndCompliance;
@@ -85,20 +85,22 @@ struct UnpackedGpuSurfel {
 
 GpuSurfelRecord makeInactiveGpuSurfelRecord() {
     GpuSurfelRecord record;
-    record.positionEastBits = 0u;
-    record.positionElevationBits = 0u;
-    record.positionSouthBits = 0u;
+    record.packedBrickLocalPosition = 0u;
     record.packedChartNormalSnorm16x2 = 0u;
     record.packedGeometryAndFlags = 0u;
     record.packedOpticsAndCompliance = 0u;
     return record;
 }
 
-GpuSurfelRecord packGpuSurfelRecord(UnpackedGpuSurfel surfel) {
+GpuSurfelRecord packGpuSurfelRecordLocal(UnpackedGpuSurfel surfel, float3 brickOriginChartMeters, float brickEdgeMeters) {
     GpuSurfelRecord record;
-    record.positionEastBits = asuint(surfel.chartPositionMeters.x);
-    record.positionElevationBits = asuint(surfel.chartPositionMeters.y);
-    record.positionSouthBits = asuint(surfel.chartPositionMeters.z);
+    const float inverseSpan = 1.0 / max(brickEdgeMeters * 2.0, 0.25);
+    const float3 normalizedLocal =
+        saturate((surfel.chartPositionMeters - (brickOriginChartMeters - float3(0.5 * brickEdgeMeters))) * inverseSpan);
+    const uint quantizedX = uint(round(normalizedLocal.x * 2047.0)) & 0x7FFu;
+    const uint quantizedY = uint(round(normalizedLocal.y * 1023.0)) & 0x3FFu;
+    const uint quantizedZ = uint(round(normalizedLocal.z * 2047.0)) & 0x7FFu;
+    record.packedBrickLocalPosition = quantizedX | (quantizedY << 11u) | (quantizedZ << 21u);
     record.packedChartNormalSnorm16x2 = packOctahedralUnitNormalSnorm16(normalize(surfel.chartNormalUnit));
 
     const float radiusFraction = saturate((surfel.radiusMeters - gpuSurfelMinimumRadiusMeters) /
@@ -128,10 +130,16 @@ GpuSurfelRecord packGpuSurfelRecord(UnpackedGpuSurfel surfel) {
     return record;
 }
 
-UnpackedGpuSurfel unpackGpuSurfelRecord(GpuSurfelRecord record) {
+UnpackedGpuSurfel unpackGpuSurfelRecordWithOrigin(GpuSurfelRecord record, float4 brickOriginAndEdgeMeters) {
     UnpackedGpuSurfel surfel;
-    surfel.chartPositionMeters = float3(
-        asfloat(record.positionEastBits), asfloat(record.positionElevationBits), asfloat(record.positionSouthBits));
+    const uint packedPosition = record.packedBrickLocalPosition;
+    const float3 normalizedLocal = float3(
+        float(packedPosition & 0x7FFu) * (1.0 / 2047.0),
+        float((packedPosition >> 11u) & 0x3FFu) * (1.0 / 1023.0),
+        float((packedPosition >> 21u) & 0x7FFu) * (1.0 / 2047.0));
+    const float brickEdgeMeters = brickOriginAndEdgeMeters.w;
+    surfel.chartPositionMeters =
+        brickOriginAndEdgeMeters.xyz + (normalizedLocal * 2.0 - float3(0.5, 0.5, 0.5)) * brickEdgeMeters;
     surfel.chartNormalUnit = unpackOctahedralUnitNormalSnorm16(record.packedChartNormalSnorm16x2);
 
     const uint geometryWord = record.packedGeometryAndFlags;

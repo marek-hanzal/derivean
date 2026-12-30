@@ -58,13 +58,15 @@ namespace derivean::render::gpuSurfels {
             return false;
         }
 
-        // CRITICAL SDL_GPU CONTRACT: ALWAYS bind persistent surfelPoolBuffer and brickScatterSummaryBuffer cycle=false!
-        const std::array<SDL_GPUStorageBufferReadWriteBinding, 2U> readWriteBindings{{
+        // CRITICAL SDL_GPU CONTRACT: ALWAYS bind persistent surfelPoolBuffer, brickScatterSummaryBuffer, and
+        // brickSlotOriginBuffer cycle=false!
+        const std::array<SDL_GPUStorageBufferReadWriteBinding, 3U> readWriteBindings{{
             {.buffer = resources.surfelPoolBuffer, .cycle = false},
             {.buffer = resources.brickScatterSummaryBuffer, .cycle = false},
+            {.buffer = resources.brickSlotOriginBuffer, .cycle = false},
         }};
         SDL_GPUComputePass* computePass =
-            SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, readWriteBindings.data(), 2U);
+            SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, readWriteBindings.data(), 3U);
         if (computePass == nullptr) {
             return false;
         }

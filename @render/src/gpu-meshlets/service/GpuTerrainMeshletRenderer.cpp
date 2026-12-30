@@ -172,9 +172,11 @@ void GpuTerrainMeshletRenderer::drawVisibilityPassOne(SDL_GPURenderPass* renderP
         return;
     }
     const auto started = std::chrono::steady_clock::now();
-    recordGpuTerrainMeshletIndexedIndirectDraw(renderPass, commandBuffer, pipelines_.visibilityPipeline, resources_,
-                                               surfaceUniforms, gpuTerrainIndirectSlotCameraPassOne,
-                                               observerChartMeters, bandACutoutRadiusMeters);
+    SDL_GPUGraphicsPipeline* const activePipeline =
+        bandACutoutRadiusMeters > 1.0f ? pipelines_.visibilityPipeline : pipelines_.visibilityNoCutoutPipeline;
+    recordGpuTerrainMeshletIndexedIndirectDraw(renderPass, commandBuffer, activePipeline, resources_, surfaceUniforms,
+                                               gpuTerrainIndirectSlotCameraPassOne, observerChartMeters,
+                                               bandACutoutRadiusMeters);
     lastDrawEncodeMilliseconds_ +=
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
 }
@@ -188,9 +190,11 @@ void GpuTerrainMeshletRenderer::drawVisibilityPassTwo(SDL_GPURenderPass* renderP
         return;
     }
     const auto started = std::chrono::steady_clock::now();
-    recordGpuTerrainMeshletIndexedIndirectDraw(renderPass, commandBuffer, pipelines_.visibilityPipeline, resources_,
-                                               surfaceUniforms, gpuTerrainIndirectSlotCameraPassTwo,
-                                               observerChartMeters, bandACutoutRadiusMeters);
+    SDL_GPUGraphicsPipeline* const activePipeline =
+        bandACutoutRadiusMeters > 1.0f ? pipelines_.visibilityPipeline : pipelines_.visibilityNoCutoutPipeline;
+    recordGpuTerrainMeshletIndexedIndirectDraw(renderPass, commandBuffer, activePipeline, resources_, surfaceUniforms,
+                                               gpuTerrainIndirectSlotCameraPassTwo, observerChartMeters,
+                                               bandACutoutRadiusMeters);
     lastDrawEncodeMilliseconds_ +=
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
 }

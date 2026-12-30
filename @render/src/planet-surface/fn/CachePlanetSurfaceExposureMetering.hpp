@@ -17,10 +17,12 @@
 
 namespace derivean::render::world::detail {
 
-inline constexpr double steadyExposureMaximumDistanceMeters = 0.5;
-inline constexpr double steadyExposureMaximumDurationSeconds = 0.1;
+// Interactive-frame (frameDeltaSeconds > 0) exposure metering reuse thresholds (~12 Hz, <= 12 m, <= 10 deg);
+// cold teleports, tests, and showcases pass frameDeltaSeconds == 0 and always meter immediately.
+inline constexpr double steadyExposureMaximumDistanceMeters = 12.0;
+inline constexpr double steadyExposureMaximumDurationSeconds = 0.08;
 inline constexpr double steadyExposureAmbientTemperatureToleranceKelvin = 2.0;
-inline constexpr double steadyExposureDirectionDotThreshold = 0.9999619230641713; // cos(0.5 deg)
+inline constexpr double steadyExposureDirectionDotThreshold = 0.984807753012208; // cos(10 deg)
 
 struct CachedSurfaceExposureMetering {
     const CameraExposureAdaptationState* stateAddress = nullptr;

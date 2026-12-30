@@ -9,6 +9,18 @@
 
 namespace derivean::render::world {
 
+// Cached circularly windowed soft-extrema local relief bounds keyed on the selected clipmap ring origin & revision.
+struct CachedSurfaceWeatheringReliefBounds {
+    std::uint64_t sourceRunIdentity = 0U;
+    std::uint64_t reliefBaseRevision = 0U;
+    std::uint32_t selectedRingIndex = 0U;
+    std::int64_t originCellX = 0;
+    std::int64_t originCellZ = 0;
+    double floorElevationMeters = 0.0;
+    double reliefSpanMeters = 0.0;
+    bool valid = false;
+};
+
 // Per-renderer frame timing, landing generation commitment, and physical exposure adaptation clock state.
 struct PlanetSurfaceClockAndExposureState {
     std::uint64_t currentLandingGeneration = 0U;
@@ -21,6 +33,7 @@ struct PlanetSurfaceClockAndExposureState {
     double lastGpuEncodeMilliseconds = 0.0;
     CameraExposureAdaptationState exposureAdaptation{};
     detail::CachedSurfaceExposureMetering cachedExposureMetering{};
+    CachedSurfaceWeatheringReliefBounds cachedWeatheringReliefBounds{};
     std::chrono::steady_clock::time_point displayClockOrigin{};
     bool hasDisplayClockOrigin = false;
     std::chrono::steady_clock::time_point lastExposureFrameTimestamp{};

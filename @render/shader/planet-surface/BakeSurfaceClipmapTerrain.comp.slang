@@ -23,12 +23,45 @@ RWTexture2DArray<float4> albedoOutput;
 static const float clipmapEmissionMinimumTemperatureKelvin = 650.0;
 static const float clipmapMaximumHalfFloatValue = 60000.0;
 
-GpuColumnContextCell loadTerrainClipmapCell(uint cellIndex) {
+struct TerrainClipmapBakeSample {
+    float3 fallbackAlbedoRgb;
+    float surfaceElevationMeters;
+    float skinTemperatureKelvin;
+};
+
+TerrainClipmapBakeSample loadTerrainClipmapBakeSample(uint cellIndex) {
+    TerrainClipmapBakeSample sample;
 #ifdef DERIVEAN_DXIL
-    return columnContextClipmap.Load<GpuColumnContextCell>(cellIndex * sparseSdfColumnContextCellByteStride);
+    const uint baseByteOffset = cellIndex * sparseSdfColumnContextCellByteStride;
+    sample.fallbackAlbedoRgb = asfloat(columnContextClipmap.Load3(baseByteOffset + 96u));
+    const float2 elevationAndTemperature = asfloat(columnContextClipmap.Load2(baseByteOffset + 168u));
+    sample.surfaceElevationMeters = elevationAndTemperature.x;
+    sample.skinTemperatureKelvin = elevationAndTemperature.y;
 #else
-    return columnContextClipmap[cellIndex];
+    sample.fallbackAlbedoRgb = columnContextClipmap[cellIndex].fallbackOptics.rgb;
+    sample.surfaceElevationMeters = columnContextClipmap[cellIndex].clipmapSurfaceElevationMeters;
+    sample.skinTemperatureKelvin = columnContextClipmap[cellIndex].clipmapSkinTemperatureKelvin;
 #endif
+    return sample;
+}
+
+TerrainClipmapBakeSample blendTerrainClipmapBakeCorners(SparseSdfToroidalCornerQuery corners) {
+    const float weight00 = (1.0 - corners.bilinearFraction.x) * (1.0 - corners.bilinearFraction.y);
+    const float weight10 = corners.bilinearFraction.x * (1.0 - corners.bilinearFraction.y);
+    const float weight01 = (1.0 - corners.bilinearFraction.x) * corners.bilinearFraction.y;
+    const float weight11 = corners.bilinearFraction.x * corners.bilinearFraction.y;
+    const TerrainClipmapBakeSample s00 = loadTerrainClipmapBakeSample(corners.index00);
+    const TerrainClipmapBakeSample s10 = loadTerrainClipmapBakeSample(corners.index10);
+    const TerrainClipmapBakeSample s01 = loadTerrainClipmapBakeSample(corners.index01);
+    const TerrainClipmapBakeSample s11 = loadTerrainClipmapBakeSample(corners.index11);
+    TerrainClipmapBakeSample result;
+    result.fallbackAlbedoRgb = s00.fallbackAlbedoRgb * weight00 + s10.fallbackAlbedoRgb * weight10 +
+                               s01.fallbackAlbedoRgb * weight01 + s11.fallbackAlbedoRgb * weight11;
+    result.surfaceElevationMeters = s00.surfaceElevationMeters * weight00 + s10.surfaceElevationMeters * weight10 +
+                                    s01.surfaceElevationMeters * weight01 + s11.surfaceElevationMeters * weight11;
+    result.skinTemperatureKelvin = s00.skinTemperatureKelvin * weight00 + s10.skinTemperatureKelvin * weight10 +
+                                   s01.skinTemperatureKelvin * weight01 + s11.skinTemperatureKelvin * weight11;
+    return result;
 }
 
 [numthreads(8, 8, 1)]
@@ -40,22 +73,22 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
 
     const SurfaceClipmapBakeTexel texel = resolveSurfaceClipmapBakeTexel(bakeUniforms, threadIdentifier.xy);
     const SparseSdfToroidalCornerQuery corners = resolveToroidalClipmapCorners(gridUniforms, texel.chartMeters);
-    GpuColumnContextCell cell = blendColumnContextCells(
-        loadTerrainClipmapCell(corners.index00), loadTerrainClipmapCell(corners.index10),
-        loadTerrainClipmapCell(corners.index01), loadTerrainClipmapCell(corners.index11), corners.bilinearFraction);
+    TerrainClipmapBakeSample sample = blendTerrainClipmapBakeCorners(corners);
     if (corners.coarseRingBlendWeight > 1.0e-4) {
         const SparseSdfToroidalCornerQuery coarseCorners = resolveToroidalClipmapCornersForExactRing(
             gridUniforms, texel.chartMeters, corners.ringIndex + 1u);
-        const GpuColumnContextCell coarseCell = blendColumnContextCells(
-            loadTerrainClipmapCell(coarseCorners.index00), loadTerrainClipmapCell(coarseCorners.index10),
-            loadTerrainClipmapCell(coarseCorners.index01), loadTerrainClipmapCell(coarseCorners.index11),
-            coarseCorners.bilinearFraction);
-        cell = lerpColumnContextCells(cell, coarseCell, corners.coarseRingBlendWeight);
+        const TerrainClipmapBakeSample coarseSample = blendTerrainClipmapBakeCorners(coarseCorners);
+        sample.fallbackAlbedoRgb =
+            lerp(sample.fallbackAlbedoRgb, coarseSample.fallbackAlbedoRgb, corners.coarseRingBlendWeight);
+        sample.surfaceElevationMeters =
+            lerp(sample.surfaceElevationMeters, coarseSample.surfaceElevationMeters, corners.coarseRingBlendWeight);
+        sample.skinTemperatureKelvin =
+            lerp(sample.skinTemperatureKelvin, coarseSample.skinTemperatureKelvin, corners.coarseRingBlendWeight);
     }
 
-    const float surfaceElevationMeters = cell.clipmapSurfaceElevationMeters;
-    const float skinTemperatureKelvin = cell.clipmapSkinTemperatureKelvin;
-    const float3 matteAlbedoRgb = saturate(cell.fallbackOptics.rgb);
+    const float surfaceElevationMeters = sample.surfaceElevationMeters;
+    const float skinTemperatureKelvin = sample.skinTemperatureKelvin;
+    const float3 matteAlbedoRgb = saturate(sample.fallbackAlbedoRgb);
     const float relativeHeightMeters =
         clamp(surfaceElevationMeters - texel.baseElevationMeters, -clipmapMaximumHalfFloatValue,
               clipmapMaximumHalfFloatValue);

@@ -4,6 +4,7 @@
 
 #include <SDL3/SDL_gpu.h>
 #include <SDL3/SDL_rect.h>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <glm/mat4x4.hpp>
@@ -13,20 +14,28 @@
 
 namespace derivean::render::visibilityBuffer {
 
-// Matches Slang HierarchicalDepthBuildUniforms (32 bytes, 2 x 16B std140).
-struct alignas(16) HierarchicalDepthBuildUniforms {
-    glm::uvec4 sourceAndDestinationDimensions{0U, 0U, 0U, 0U};
-    glm::uvec4 buildOptionsAndReserved{0U, 0U, 0U, 0U};
+// Matches Slang HierarchicalDepthMultiMipUniforms (64 bytes, 4 x uint4 std140).
+struct alignas(16) HierarchicalDepthMultiMipUniforms {
+    glm::uvec4 sourceDimensionsAndOptions{0U, 0U, 0U, 0U};
+    glm::uvec4 destinationDimensions12{0U, 0U, 0U, 0U};
+    glm::uvec4 destinationDimensions34{0U, 0U, 0U, 0U};
+    glm::uvec4 scratchOptionsAndReserved{0U, 0U, 0U, 0U};
 };
 
-static_assert(sizeof(HierarchicalDepthBuildUniforms) == 32U && alignof(HierarchicalDepthBuildUniforms) == 16U);
+static_assert(sizeof(HierarchicalDepthMultiMipUniforms) == 64U && alignof(HierarchicalDepthMultiMipUniforms) == 16U);
 
 // Full-resolution reversed-Z R32_FLOAT Hi-Z occlusion pyramid shared cleanly between #617 Band B/C GPU Meshlets and
-// #616 3D Surfels. Ping/pong half- and quarter-res scratch textures guarantee zero same-texture read/write aliasing.
+// #616 3D Surfels. Multi-mip groupshared downsampler uses a tiny 1/16-res intermediate uint buffer (~56 KB @ 1440p)
+// instead of 4.40 MiB half/quarter scratch textures and guarantees zero same-texture read/write aliasing.
 struct HierarchicalDepthPyramidResources {
     SDL_GPUTexture* pyramidTexture = nullptr;
-    SDL_GPUTexture* pingScratchTexture = nullptr;
-    SDL_GPUTexture* pongScratchTexture = nullptr;
+    // Four tiny 1x1 R32_FLOAT dummy textures (16 bytes total) bound to unused mip output slots so no two bindings
+    // alias.
+    std::array<SDL_GPUTexture*, 4U> dummyOutputTextures{};
+    SDL_GPUBuffer* scratchDepthBufferA = nullptr;
+    SDL_GPUBuffer* scratchDepthBufferB = nullptr;
+    std::uint32_t scratchBufferABytes = 0U;
+    std::uint32_t scratchBufferBBytes = 0U;
     std::uint32_t widthPixels = 0U;
     std::uint32_t heightPixels = 0U;
     std::uint32_t mipCount = 0U;
@@ -48,8 +57,9 @@ struct HierarchicalDepthPyramidResources {
 
     [[nodiscard]] bool isAllocatedFor(std::uint32_t requestedWidthPixels,
                                       std::uint32_t requestedHeightPixels) const noexcept {
-        return pyramidTexture != nullptr && pingScratchTexture != nullptr && pongScratchTexture != nullptr &&
-               widthPixels == requestedWidthPixels && heightPixels == requestedHeightPixels && mipCount > 0U;
+        return pyramidTexture != nullptr && scratchDepthBufferA != nullptr && scratchDepthBufferB != nullptr &&
+               dummyOutputTextures[0U] != nullptr && widthPixels == requestedWidthPixels &&
+               heightPixels == requestedHeightPixels && mipCount > 0U;
     }
 
     [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
@@ -64,11 +74,8 @@ struct HierarchicalDepthPyramidResources {
             mipWidth = mipWidth > 1U ? (mipWidth / 2U) : 1U;
             mipHeight = mipHeight > 1U ? (mipHeight / 2U) : 1U;
         }
-        const std::size_t pingBytes = static_cast<std::size_t>(widthPixels > 1U ? (widthPixels / 2U) : 1U) *
-                                      static_cast<std::size_t>(heightPixels > 1U ? (heightPixels / 2U) : 1U) * 4ULL;
-        const std::size_t pongBytes = static_cast<std::size_t>(widthPixels > 3U ? (widthPixels / 4U) : 1U) *
-                                      static_cast<std::size_t>(heightPixels > 3U ? (heightPixels / 4U) : 1U) * 4ULL;
-        return pyramidBytes + pingBytes + pongBytes;
+        return pyramidBytes + static_cast<std::size_t>(scratchBufferABytes) +
+               static_cast<std::size_t>(scratchBufferBBytes) + 16ULL;
     }
 };
 

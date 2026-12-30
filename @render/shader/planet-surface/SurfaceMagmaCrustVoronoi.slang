@@ -100,6 +100,7 @@ GpuMagmaVoronoiPlateHit evaluateGpuMagmaVoronoiPlate3d(float3 deltaWorldMeters, 
     float bestDistanceSquared = 1.0e18, secondDistanceSquared = 1.0e18;
     float3 bestOffset = float3(0.0, 0.0, 0.0), secondOffset = float3(1.0, 0.0, 0.0);
     int3 bestCellIndices = int3(1, 1, 1);
+    int3 secondCellIndices = int3(1, 1, 1);
     uint2 bestCellHash = uint2(0u, 0u);
 
     const int nearIndexX = localPosition.x < 0.5 ? 0 : 2;
@@ -114,10 +115,10 @@ GpuMagmaVoronoiPlateHit evaluateGpuMagmaVoronoiPlate3d(float3 deltaWorldMeters, 
         const float3 offset = float3(index - 1) + (0.5 + 0.40 * magmaHashToSignedTriple(cellHash)) - localPosition;
         const float distanceSquared = dot(offset, offset);
         if (distanceSquared < bestDistanceSquared) {
-            secondDistanceSquared = bestDistanceSquared; secondOffset = bestOffset;
+            secondDistanceSquared = bestDistanceSquared; secondOffset = bestOffset; secondCellIndices = bestCellIndices;
             bestDistanceSquared = distanceSquared; bestOffset = offset; bestCellHash = cellHash; bestCellIndices = index;
         } else if (distanceSquared < secondDistanceSquared) {
-            secondDistanceSquared = distanceSquared; secondOffset = offset;
+            secondDistanceSquared = distanceSquared; secondOffset = offset; secondCellIndices = index;
         }
     }
 
@@ -145,10 +146,12 @@ GpuMagmaVoronoiPlateHit evaluateGpuMagmaVoronoiPlate3d(float3 deltaWorldMeters, 
                 const float distanceSquared = dot(offset, offset);
                 if (distanceSquared < bestDistanceSquared) {
                     secondDistanceSquared = bestDistanceSquared; secondOffset = bestOffset;
+                    secondCellIndices = bestCellIndices;
                     bestDistanceSquared = distanceSquared; bestOffset = offset; bestCellHash = cellHash;
                     bestCellIndices = int3(indexX, indexY, indexZ);
                 } else if (distanceSquared < secondDistanceSquared) {
                     secondDistanceSquared = distanceSquared; secondOffset = offset;
+                    secondCellIndices = int3(indexX, indexY, indexZ);
                 }
             }
         }
@@ -174,33 +177,43 @@ GpuMagmaVoronoiPlateHit evaluateGpuMagmaVoronoiPlate3d(float3 deltaWorldMeters, 
         const float maximumNeighborDistance =
             sqrt(bestDistanceSquared) + 2.0 * (maximumSupportedEdgeMeters / max(cellSizeMeters, 0.25));
         const float maximumNeighborDistanceSquared = maximumNeighborDistance * maximumNeighborDistance;
-        for (int indexZ = 0; indexZ < 3; ++indexZ) {
-            const float minimumZSquared = axisMinimumSquaredZ[indexZ];
-            if (minimumZSquared >= maximumNeighborDistanceSquared) continue;
-            const uint2 seedZ = scaleSeed ^ termsZ[indexZ];
-            for (int indexY = 0; indexY < 3; ++indexY) {
-                const float minimumYZSquared = minimumZSquared + axisMinimumSquaredY[indexY];
-                if (minimumYZSquared >= maximumNeighborDistanceSquared) continue;
-                const uint2 seedYZ = seedZ ^ termsY[indexY];
-                for (int indexX = 0; indexX < 3; ++indexX) {
-                    if (indexX == bestCellIndices.x && indexY == bestCellIndices.y && indexZ == bestCellIndices.z) {
-                        continue;
-                    }
-                    if (minimumYZSquared + axisMinimumSquaredX[indexX] >= maximumNeighborDistanceSquared) continue;
-                    const uint2 cellHash = advanceMagmaSplitMix64(seedYZ ^ termsX[indexX]);
-                    const float3 offset =
-                        float3(float(indexX - 1), float(indexY - 1), float(indexZ - 1)) +
-                        (0.5 + 0.40 * magmaHashToSignedTriple(cellHash)) - localPosition;
-                    if (dot(offset, offset) >= maximumNeighborDistanceSquared) continue;
-                    const float3 neighborSeparation = offset - bestOffset;
-                    const float neighborSeparationLength = length(neighborSeparation);
-                    if (neighborSeparationLength > 1.0e-6) {
-                        const float3 neighborWallDirection = neighborSeparation / neighborSeparationLength;
-                        const float neighborEdgeMeters =
-                            max(0.0, dot(0.5 * (bestOffset + offset), neighborWallDirection)) * cellSizeMeters;
-                        accumulateVoronoiFissureWallInfluence(
-                            neighborEdgeMeters, riftHalfWidthMeters, neighborWallDirection, rimPerturbationWorld,
-                            fissureFluxWorld, fissureTotalSolidAngle, nearRiftEmberProximity);
+        // Exact mathematical early-out: if the closest non-best site exceeds maximumNeighborDistance, NO site can!
+        if (secondDistanceSquared < maximumNeighborDistanceSquared) {
+            if (separationLength > 1.0e-6) {
+                accumulateVoronoiFissureWallInfluence(
+                    max(0.0, normalizedEdge) * cellSizeMeters, riftHalfWidthMeters, wallDirectionWorldUnit,
+                    rimPerturbationWorld, fissureFluxWorld, fissureTotalSolidAngle, nearRiftEmberProximity);
+            }
+            for (int indexZ = 0; indexZ < 3; ++indexZ) {
+                const float minimumZSquared = axisMinimumSquaredZ[indexZ];
+                if (minimumZSquared >= maximumNeighborDistanceSquared) continue;
+                const uint2 seedZ = scaleSeed ^ termsZ[indexZ];
+                for (int indexY = 0; indexY < 3; ++indexY) {
+                    const float minimumYZSquared = minimumZSquared + axisMinimumSquaredY[indexY];
+                    if (minimumYZSquared >= maximumNeighborDistanceSquared) continue;
+                    const uint2 seedYZ = seedZ ^ termsY[indexY];
+                    for (int indexX = 0; indexX < 3; ++indexX) {
+                        if ((indexX == bestCellIndices.x && indexY == bestCellIndices.y && indexZ == bestCellIndices.z) ||
+                            (indexX == secondCellIndices.x && indexY == secondCellIndices.y &&
+                             indexZ == secondCellIndices.z)) {
+                            continue;
+                        }
+                        if (minimumYZSquared + axisMinimumSquaredX[indexX] >= maximumNeighborDistanceSquared) continue;
+                        const uint2 cellHash = advanceMagmaSplitMix64(seedYZ ^ termsX[indexX]);
+                        const float3 offset =
+                            float3(float(indexX - 1), float(indexY - 1), float(indexZ - 1)) +
+                            (0.5 + 0.40 * magmaHashToSignedTriple(cellHash)) - localPosition;
+                        if (dot(offset, offset) >= maximumNeighborDistanceSquared) continue;
+                        const float3 neighborSeparation = offset - bestOffset;
+                        const float neighborSeparationLength = length(neighborSeparation);
+                        if (neighborSeparationLength > 1.0e-6) {
+                            const float3 neighborWallDirection = neighborSeparation / neighborSeparationLength;
+                            const float neighborEdgeMeters =
+                                max(0.0, dot(0.5 * (bestOffset + offset), neighborWallDirection)) * cellSizeMeters;
+                            accumulateVoronoiFissureWallInfluence(
+                                neighborEdgeMeters, riftHalfWidthMeters, neighborWallDirection, rimPerturbationWorld,
+                                fissureFluxWorld, fissureTotalSolidAngle, nearRiftEmberProximity);
+                        }
                     }
                 }
             }

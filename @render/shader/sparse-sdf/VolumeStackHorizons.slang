@@ -47,8 +47,40 @@ void evaluateUnevenSubBedProfile(float stratigraphicDepthMeters, float subStrata
     partingSeamOut = partingProximity;
 }
 
-StratigraphicHorizonSample evaluateStratigraphicHorizons3D(GpuColumnStratigraphyRecord stratigraphyRecord,
-                                                           GpuColumnContextCell columnContext,
+#ifdef DERIVEAN_DXIL
+typedef ByteAddressBuffer VolumeStackStratigraphyBuffer;
+#else
+typedef StructuredBuffer<GpuColumnStratigraphyRecord> VolumeStackStratigraphyBuffer;
+#endif
+
+uint loadStratigraphyHorizonCount(VolumeStackStratigraphyBuffer stratigraphyRecords, uint stratigraphyIndex) {
+#ifdef DERIVEAN_DXIL
+    return stratigraphyRecords.Load(stratigraphyIndex * 528u);
+#else
+    return stratigraphyRecords[stratigraphyIndex].header.x;
+#endif
+}
+
+float2 loadStratigraphyHorizonDepthAndThickness(VolumeStackStratigraphyBuffer stratigraphyRecords,
+                                                uint stratigraphyIndex, uint horizonIndex) {
+#ifdef DERIVEAN_DXIL
+    return asfloat(stratigraphyRecords.Load2(stratigraphyIndex * 528u + 16u + horizonIndex * 32u));
+#else
+    return stratigraphyRecords[stratigraphyIndex].horizons[horizonIndex].depthThicknessHardnessBrittleness.xy;
+#endif
+}
+
+GpuGeologicalHorizon loadStratigraphyHorizon(VolumeStackStratigraphyBuffer stratigraphyRecords, uint stratigraphyIndex,
+                                             uint horizonIndex) {
+#ifdef DERIVEAN_DXIL
+    return stratigraphyRecords.Load<GpuGeologicalHorizon>(stratigraphyIndex * 528u + 16u + horizonIndex * 32u);
+#else
+    return stratigraphyRecords[stratigraphyIndex].horizons[horizonIndex];
+#endif
+}
+
+StratigraphicHorizonSample evaluateStratigraphicHorizons3D(VolumeStackStratigraphyBuffer stratigraphyRecords,
+                                                           uint stratigraphyIndex, GpuColumnContextCell columnContext,
                                                            GpuGeologicalStackRecipe recipe,
                                                            float stratigraphicDepthMeters,
                                                            float filterWidthMeters = 0.05) {
@@ -63,23 +95,28 @@ StratigraphicHorizonSample evaluateStratigraphicHorizons3D(GpuColumnStratigraphy
     result.stratigraphicBandPhase = 0.5;
     result.partingSeamIntensity = 0.0;
 
-    const uint horizonCount = min(stratigraphyRecord.header.x, sparseSdfMaximumHorizons);
+    const uint horizonCount =
+        min(loadStratigraphyHorizonCount(stratigraphyRecords, stratigraphyIndex), sparseSdfMaximumHorizons);
     if (horizonCount == 0u) {
         return result;
     }
 
     const float clampedDepthMeters = max(stratigraphicDepthMeters, 0.0);
     uint activeIndex = horizonCount - 1u;
+    [loop]
     for (uint index = 0u; index < horizonCount; ++index) {
-        const float topDepth = stratigraphyRecord.horizons[index].depthThicknessHardnessBrittleness.x;
-        const float thickness = max(stratigraphyRecord.horizons[index].depthThicknessHardnessBrittleness.y, 0.05);
+        const float2 depthAndThickness =
+            loadStratigraphyHorizonDepthAndThickness(stratigraphyRecords, stratigraphyIndex, index);
+        const float topDepth = depthAndThickness.x;
+        const float thickness = max(depthAndThickness.y, 0.05);
         if (clampedDepthMeters < topDepth + thickness) {
             activeIndex = index;
             break;
         }
     }
 
-    const GpuGeologicalHorizon activeHorizon = stratigraphyRecord.horizons[activeIndex];
+    const GpuGeologicalHorizon activeHorizon =
+        loadStratigraphyHorizon(stratigraphyRecords, stratigraphyIndex, activeIndex);
     float activeRoughness = 0.80;
     float activeUnconformity = 0.35;
     uint activeMatterClass = 0u;
@@ -99,7 +136,8 @@ StratigraphicHorizonSample evaluateStratigraphicHorizons3D(GpuColumnStratigraphy
     const float contactWidth =
         min(max(lerp(0.55, 0.14, activeUnconformity), filterWidthMeters * 0.65), activeThickness * 0.49);
     if (activeIndex > 0u && clampedDepthMeters - activeTop < contactWidth) {
-        const GpuGeologicalHorizon upperHorizon = stratigraphyRecord.horizons[activeIndex - 1u];
+        const GpuGeologicalHorizon upperHorizon =
+            loadStratigraphyHorizon(stratigraphyRecords, stratigraphyIndex, activeIndex - 1u);
         float upperRoughness = 0.80;
         float unusedUpperUnconformity = 0.35;
         uint upperMatterClass = activeMatterClass;
@@ -114,7 +152,8 @@ StratigraphicHorizonSample evaluateStratigraphicHorizons3D(GpuColumnStratigraphy
         secondaryMatterClass = upperMatterClass;
         secondaryBlend = blendWeight;
     } else if (activeIndex + 1u < horizonCount && (activeTop + activeThickness) - clampedDepthMeters < contactWidth) {
-        const GpuGeologicalHorizon lowerHorizon = stratigraphyRecord.horizons[activeIndex + 1u];
+        const GpuGeologicalHorizon lowerHorizon =
+            loadStratigraphyHorizon(stratigraphyRecords, stratigraphyIndex, activeIndex + 1u);
         float lowerRoughness = 0.80;
         float unusedLowerUnconformity = 0.35;
         uint lowerMatterClass = activeMatterClass;

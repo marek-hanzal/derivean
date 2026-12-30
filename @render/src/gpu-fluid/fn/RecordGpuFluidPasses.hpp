@@ -17,6 +17,7 @@
 #include <SDL3/SDL_rect.h>
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <optional>
 
@@ -28,10 +29,14 @@ namespace derivean::render::gpuFluid {
                                                       const sparseSdf::SparseSdfGridUniforms& gridUniforms,
                                                       const GpuFluidMeshletBuildUniforms& buildUniforms,
                                                       SDL_GPUBuffer* columnContextClipmapBuffer) noexcept {
+    const std::uint32_t dispatchCount = std::bit_cast<std::uint32_t>(buildUniforms.planetRadiusAndReserved.y);
+    if (dispatchCount == 0U) {
+        return true;
+    }
     return gpuMeshlets::recordGpuMeshletSynthesisComputePass(
         commandBuffer, pipelines.buildMeshletsPipeline, resources.fluidMeshletVerticesBuffer,
         resources.fluidMeshletDescriptorsBuffer, columnContextClipmapBuffer, gridUniforms, &buildUniforms,
-        static_cast<std::uint32_t>(sizeof(buildUniforms)), gpuFluidMeshletTotalCount);
+        static_cast<std::uint32_t>(sizeof(buildUniforms)), dispatchCount);
 }
 
 [[nodiscard]] inline bool recordGpuFluidOpaqueAndShadowCulls(

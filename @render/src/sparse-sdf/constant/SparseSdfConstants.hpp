@@ -18,25 +18,45 @@ inline constexpr std::uint32_t sparseSdfAtlasDepthTexels = sparseSdfAtlasBricksZ
 inline constexpr std::uint32_t sparseSdfTotalBrickSlotCapacity =
     sparseSdfAtlasBricksX * sparseSdfAtlasBricksY * sparseSdfAtlasBricksZ;
 
-// Cascaded 4-ring toroidal 3D R32_UINT indirection clipmap packed along Z (40 x 36 x 160 = 0.88 MB VRAM).
+// Cascaded 4-ring power-of-two toroidal 3D R32_UINT indirection clipmap packed along Z (64 x 32 x 256 = 2.00 MiB VRAM).
+// Power-of-two wrap dimensions enable single-cycle bitwise '&' wrapping on GPU while active window extents stay
+// compact.
 inline constexpr std::uint32_t sparseSdfRingCount = 4U;
-inline constexpr std::uint32_t sparseSdfIndirectionTextureWidth = 40U;
-inline constexpr std::uint32_t sparseSdfIndirectionTextureHeight = 36U;
-inline constexpr std::uint32_t sparseSdfIndirectionZSliceStride = 40U;
+inline constexpr std::uint32_t sparseSdfIndirectionTextureWidth = 64U;
+inline constexpr std::uint32_t sparseSdfIndirectionTextureHeight = 32U;
+inline constexpr std::uint32_t sparseSdfIndirectionZSliceStride = 64U;
 inline constexpr std::uint32_t sparseSdfIndirectionTextureDepth = sparseSdfRingCount * sparseSdfIndirectionZSliceStride;
 
 struct SparseSdfRingConfiguration {
     std::uint32_t gridDimensionHorizontal = 32U;
     std::uint32_t gridDimensionVertical = 24U;
+    std::uint32_t wrapDimensionHorizontal = 32U;
+    std::uint32_t wrapDimensionVertical = 32U;
     float brickEdgeMeters = 1.0f;
 };
 
 // Ring 0..3 cover Band A (0..150 m) at 0.125 m / 0.25 m / 0.50 m / 1.00 m voxel resolution.
 inline constexpr std::array<SparseSdfRingConfiguration, sparseSdfRingCount> sparseSdfRingConfigurations{{
-    {.gridDimensionHorizontal = 32U, .gridDimensionVertical = 24U, .brickEdgeMeters = 1.0f},
-    {.gridDimensionHorizontal = 32U, .gridDimensionVertical = 24U, .brickEdgeMeters = 2.0f},
-    {.gridDimensionHorizontal = 32U, .gridDimensionVertical = 24U, .brickEdgeMeters = 4.0f},
-    {.gridDimensionHorizontal = 40U, .gridDimensionVertical = 36U, .brickEdgeMeters = 8.0f},
+    {.gridDimensionHorizontal = 32U,
+     .gridDimensionVertical = 24U,
+     .wrapDimensionHorizontal = 32U,
+     .wrapDimensionVertical = 32U,
+     .brickEdgeMeters = 1.0f},
+    {.gridDimensionHorizontal = 32U,
+     .gridDimensionVertical = 24U,
+     .wrapDimensionHorizontal = 32U,
+     .wrapDimensionVertical = 32U,
+     .brickEdgeMeters = 2.0f},
+    {.gridDimensionHorizontal = 32U,
+     .gridDimensionVertical = 24U,
+     .wrapDimensionHorizontal = 32U,
+     .wrapDimensionVertical = 32U,
+     .brickEdgeMeters = 4.0f},
+    {.gridDimensionHorizontal = 40U,
+     .gridDimensionVertical = 32U,
+     .wrapDimensionHorizontal = 64U,
+     .wrapDimensionVertical = 32U,
+     .brickEdgeMeters = 8.0f},
 }};
 
 inline constexpr std::uint32_t sparseSdfBrickEmptyAirSentinel = 0xFFFFFFFFU;
@@ -51,6 +71,10 @@ inline constexpr std::uint32_t sparseSdfClipmapRingSide = 128U;
 inline constexpr std::uint32_t sparseSdfClipmapCellsPerRing = sparseSdfClipmapRingSide * sparseSdfClipmapRingSide;
 inline constexpr std::uint32_t sparseSdfClipmapTotalCellCount =
     sparseSdfClipmapRingCount * sparseSdfClipmapCellsPerRing;
+// Bounded 3.0 MiB chunked staging buffer for ColumnContextClipmap uploads (saves 16.25 MiB UMA vs 19.25 MiB full-size
+// transfer buffer and eliminates 60-frame Metal staging-pool stall during continuous scrolling).
+inline constexpr std::uint32_t sparseSdfClipmapTransferBufferBytes = 3U * 1024U * 1024U;
+inline constexpr std::uint32_t sparseSdfGridUniformTransferBufferBytes = 512U;
 inline constexpr std::array<float, sparseSdfClipmapRingCount> sparseSdfClipmapRingCellSpacingsMeters{
     0.5f, 3.0f, 16.0f, 96.0f, 512.0f, 4096.0f, 16384.0f,
 };

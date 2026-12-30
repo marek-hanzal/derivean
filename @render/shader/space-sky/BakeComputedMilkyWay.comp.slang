@@ -2,11 +2,11 @@
 #include "space-sky/DeepSkyNebulaeAndClusters.slang"
 
 // One-time startup GPU compute bake of the physically computed 3D Milky Way radiative-transfer model
-// into a 2048x1024 RGBA16F equirectangular texture (rgb = linear radiance, a = dust transmittance).
+// into a 2048x1024 RGBA8_UNORM equirectangular texture (rgb = sqrt(radiance * 0.5), a = dust transmittance; 8.00 MiB).
 #ifdef DERIVEAN_DXIL
-RWTexture2D<float4> computedMilkyWayOutput : register(u0, space1);
+WTexture2D<float4> computedMilkyWayOutput : register(u0, space1);
 #else
-RWTexture2D<float4> computedMilkyWayOutput;
+WTexture2D<float4> computedMilkyWayOutput;
 #endif
 
 static const uint computedMilkyWayWidthTexels = 2048u;
@@ -32,6 +32,6 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
 
     const MilkyWaySample sample = evaluateComputedMilkyWay(galacticDirection);
     const float3 deepSkyRadiance = evaluateBakedDiffuseDeepSkyObjects(galacticDirection);
-    computedMilkyWayOutput[threadIdentifier.xy] =
-        float4(sample.radiance + deepSkyRadiance, sample.dustTransmittance);
+    const float3 encodedRadiance = sqrt(saturate((sample.radiance + deepSkyRadiance) * 0.5));
+    computedMilkyWayOutput.Store(threadIdentifier.xy, float4(encodedRadiance, saturate(sample.dustTransmittance)));
 }

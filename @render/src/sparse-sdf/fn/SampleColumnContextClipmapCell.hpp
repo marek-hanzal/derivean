@@ -1,6 +1,7 @@
 #pragma once
 
 #include "column-stratigraphy/schema/ColumnStratigraphyState.hpp"
+#include "sparse-sdf/schema/ColumnContextClipmapState.hpp"
 #include "sparse-sdf/schema/SparseSdfGpuSchemas.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
@@ -9,6 +10,7 @@
 #include "terrain-archetypes/schema/SharedColumnHorizonProfile.hpp"
 
 #include <cstdint>
+#include <span>
 
 namespace derivean::render::sparseSdf {
 
@@ -18,6 +20,8 @@ struct EvaluatedColumnContextSample {
     engine::terrainArchetypes::SharedColumnHorizonProfile horizons{};
     float upwardMarginMeters = 2.0f;
     float downwardMarginMeters = 2.0f;
+    std::int32_t cachedStratigraphyColumnIndex = -1;
+    bool skipRecipeAndStratigraphy = false;
 };
 
 [[nodiscard]] EvaluatedColumnContextSample sampleColumnContextClipmapCell(
@@ -25,6 +29,17 @@ struct EvaluatedColumnContextSample {
     const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceRelief& relief,
     double planetRadiusMeters, bool hasValidPlanetary,
     const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState, std::uint32_t& triangleHintInOut,
-    engine::terrainArchetypes::DirectColumnTriangleCache& triangleCache) noexcept;
+    engine::terrainArchetypes::DirectColumnTriangleCache& triangleCache,
+    std::span<const CachedVoronoiColumnStratigraphy> cachedStratigraphyByColumn = {},
+    bool skipBandARecipeAndStratigraphy = false, BaselineColumnFluidState* baselineFluidOut = nullptr,
+    const engine::surfaceExplorer::LocalSurfaceFlowSnapshot* activeLocalFlowOverlay = nullptr) noexcept;
+
+// Applies the active LocalSurfaceFlowSnapshot (or restores exact pre-localFlow baseline on detach) in-place onto a
+// resident GpuColumnContextCell with zero Delaunay walks, zero archetype evaluations, and zero recipe hashing.
+// Returns true if the cell's solid bedrock elevation or clipmap surface elevation changed measurably.
+[[nodiscard]] bool updateColumnContextCellFluidOnly(
+    GpuColumnContextCell& cellInOut, const BaselineColumnFluidState& baseline, double eastMeters, double southMeters,
+    const engine::surfaceExplorer::SurfaceExplorer& explorer, double planetRadiusMeters,
+    const engine::surfaceExplorer::LocalSurfaceFlowSnapshot* localFlow) noexcept;
 
 } // namespace derivean::render::sparseSdf
