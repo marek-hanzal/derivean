@@ -137,18 +137,19 @@ float3 computeSparseSdfAtlasTextureCoordinates(uint slotIndex, float3 localCellC
                   1.0 / float(sparseSdfAtlasBricksZ * sparseSdfBrickAtlasStride));
 }
 
-// Smoothly attenuates non-monotonic 3D overhangs/undercuts to 0.0 across [100..130 m] (strictly BEFORE the 135 m
-// Band B cutout!) so Band A and Band B evaluate the exact same heightfield across [130..142 m] with zero seam or morph.
+// Smoothly attenuates non-monotonic 3D overhangs/undercuts to 0.0 across horizontal [100..130 m] (strictly BEFORE the
+// 135 m cylindrical Band B cutout!) so tall spires evaluate the exact same heightfield across all elevations at the
+// Band A <-> Band B handoff with zero vertical slicing or seam.
 float computeBandACarvingEnvelope(SparseSdfGridUniforms grid, float3 chartPointMeters) {
     const float cutoutRadius = grid.chartUpWorldAndBandACutout.w;
     if (cutoutRadius <= 1.0) {
         return 0.0;
     }
-    const float3 deltaObserver = chartPointMeters - grid.observerChartAndElapsedSeconds.xyz;
-    const float observerDistanceMeters = length(deltaObserver);
+    const float2 horizontalDeltaObserver = chartPointMeters.xz - grid.observerChartAndElapsedSeconds.xz;
+    const float observerHorizontalDistanceMeters = length(horizontalDeltaObserver);
     const float fadeStart = max(cutoutRadius - 35.0, 40.0);
     const float fadeEnd = max(cutoutRadius - 5.0, fadeStart + 8.0);
-    return 1.0 - smoothstep(fadeStart, fadeEnd, observerDistanceMeters);
+    return 1.0 - smoothstep(fadeStart, fadeEnd, observerHorizontalDistanceMeters);
 }
 
 // Polynomial smooth minimum / maximum (Quilez 2013; docs/credits.md).
@@ -164,3 +165,60 @@ float polynomialSmoothMax(float valueA, float valueB, float blendRadius) {
 
 #include "sparse-sdf/SparseSdfClipmapBlending.slang"
 #include "sparse-sdf/WorldLockedLatticeNoise3D.slang"
+
+// Exact 32-bit integer-modular world-locked lattice reduction (0.1 m wavelength resolution) immune to Metal/DXIL
+// fast-math algebraic reassociation of float32 Veltkamp splits across 1.0 m world integer boundaries.
+void computeExactWorldLockedLatticeCoordinates(SparseSdfGridUniforms grid, float3 chartPointMeters,
+                                               float wavelengthMeters, out int3 latticeCellOut,
+                                               out float3 latticeFractionOut) {
+    const int scaleTenths = max(int(round(max(wavelengthMeters, 0.1) * 10.0)), 1);
+    const float exactScaleMeters = float(scaleTenths) * 0.1;
+    const float3 chartDeltaWorld =
+        chartPointMeters.x * grid.chartEastWorldAndRadius.xyz +
+        chartPointMeters.y * grid.chartUpWorldAndBandACutout.xyz +
+        chartPointMeters.z * grid.chartSouthWorldAndBandAOuter.xyz;
+    const float3 chartWholeFloat = floor(chartDeltaWorld);
+    const int3 wholeMeters = grid.anchorWorldWholeMetersAndSeedLow.xyz + int3(chartWholeFloat);
+    const float3 fractionMeters = grid.anchorWorldFractionAndSeedHigh.xyz + (chartDeltaWorld - chartWholeFloat);
+
+    const int3 wholeTenths = wholeMeters * 10;
+    int3 baseQuotient = wholeTenths / scaleTenths;
+    int3 remainderTenths = wholeTenths - baseQuotient * scaleTenths;
+    const int3 negativeMask = int3(remainderTenths.x < 0 ? 1 : 0, remainderTenths.y < 0 ? 1 : 0,
+                                   remainderTenths.z < 0 ? 1 : 0);
+    baseQuotient -= negativeMask;
+    remainderTenths += negativeMask * scaleTenths;
+
+    const float3 remainderMeters = float3(remainderTenths) * 0.1 + fractionMeters;
+    const float3 normalizedPosition = remainderMeters / exactScaleMeters;
+    const float3 cellAdjustment = floor(normalizedPosition);
+    latticeCellOut = baseQuotient + int3(cellAdjustment);
+    latticeFractionOut = saturate(normalizedPosition - cellAdjustment);
+}
+
+float evaluateExactWorldLockedNoiseSigned(SparseSdfGridUniforms grid, float3 chartPointMeters, float wavelengthMeters,
+                                          uint seedSalt) {
+    int3 baseCell;
+    float3 fraction;
+    computeExactWorldLockedLatticeCoordinates(grid, chartPointMeters, wavelengthMeters, baseCell, fraction);
+    const uint combinedSeed = seedSalt ^ uint(grid.anchorWorldWholeMetersAndSeedLow.w) ^
+                              asuint(grid.anchorWorldFractionAndSeedHigh.w);
+    const float3 quinticWeights = fraction * fraction * fraction * (fraction * (fraction * 6.0 - 15.0) + 10.0);
+    return evaluateFactoredLatticeNoiseSigned(baseCell, quinticWeights, combinedSeed);
+}
+
+float4 evaluateExactWorldLockedNoiseValueAndGradientChart(SparseSdfGridUniforms grid, float3 chartPointMeters,
+                                                          float wavelengthMeters, uint seedSalt) {
+    const float exactScaleMeters = float(max(int(round(max(wavelengthMeters, 0.1) * 10.0)), 1)) * 0.1;
+    int3 baseCell;
+    float3 fraction;
+    computeExactWorldLockedLatticeCoordinates(grid, chartPointMeters, exactScaleMeters, baseCell, fraction);
+    const uint combinedSeed = seedSalt ^ uint(grid.anchorWorldWholeMetersAndSeedLow.w) ^
+                              asuint(grid.anchorWorldFractionAndSeedHigh.w);
+    const float3 quinticWeights = fraction * fraction * fraction * (fraction * (fraction * 6.0 - 15.0) + 10.0);
+    const float3 oneMinusFraction = float3(1.0, 1.0, 1.0) - fraction;
+    const float3 quinticDerivative = 30.0 * fraction * fraction * oneMinusFraction * oneMinusFraction;
+    const float4 worldResult = evaluateFactoredLatticeNoiseValueAndGradientWorld(
+        baseCell, quinticWeights, quinticDerivative, 1.0 / exactScaleMeters, combinedSeed);
+    return float4(worldResult.x, projectWorldGradientToChartSpace(grid, worldResult.yzw));
+}

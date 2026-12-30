@@ -19,12 +19,25 @@ float evaluateSparseSdfConeSoftShadow(SparseSdfGridUniforms grid, Sampler3D bric
         return 1.0;
     }
 
-    const float3 origin = hitChartPointMeters + hitChartNormalUnit * clamp(0.45 + 0.008 * eyeDistanceMeters, 0.45, 1.20);
+    const uint originRingIndex = resolveFirstCandidateSparseSdfRing(grid, hitChartPointMeters);
+    int3 unusedOriginBrick;
+    uint3 unusedOriginDimensions;
+    float originBrickEdgeMeters = 1.0;
+    fetchSparseSdfRingDescriptor(grid, originRingIndex, unusedOriginBrick, unusedOriginDimensions,
+                                 originBrickEdgeMeters);
+    const float firstVoxelSizeMeters = originBrickEdgeMeters * 0.125;
+    const float sunAlignment = saturate(dot(hitChartNormalUnit, sunDirectionChartUnit));
+    // Scale normal bias by local brick voxel size + grazing-sun lift so convex hilltops never self-occlude against
+    // coarse Ring 2/3 trilinear shells.
+    const float grazingLiftMeters = lerp(0.45 * firstVoxelSizeMeters, 0.0, smoothstep(0.05, 0.35, sunAlignment));
+    const float originNormalBiasMeters =
+        max(0.35 + 0.006 * eyeDistanceMeters, 1.35 * firstVoxelSizeMeters) + grazingLiftMeters;
+    const float3 origin = hitChartPointMeters + hitChartNormalUnit * clamp(originNormalBiasMeters, 0.35, 2.20);
     const float3 inverseSunDirection = computeSafeInverseRayDirection(sunDirectionChartUnit);
     const float penumbraSharpness = 7.5;
     float visibility = 1.0;
     float previousDistance = 1.0e4;
-    float rayDistance = 0.65;
+    float rayDistance = max(0.65, 1.25 * firstVoxelSizeMeters);
     const float maximumShadowDistance = 64.0;
 
     const bool hasBrickVerticalBounds = grid.activeBrickVerticalBoundsAndLapseRate.z > 0.5;
@@ -58,8 +71,8 @@ float evaluateSparseSdfConeSoftShadow(SparseSdfGridUniforms grid, Sampler3D bric
         }
         const float sdfMeters = query.signedDistanceMeters;
         if (sdfMeters < 0.01) {
-            if (stepIndex <= 1u) {
-                // Skip coarse voxel-shell grazing self-intersection near analytical sharp polygon surfaces.
+            if (stepIndex <= 1u || rayDistance < 2.0 * query.voxelSizeMeters) {
+                // Skip coarse voxel-shell grazing self-intersection near convex hilltops and sharp polygon surfaces.
                 previousDistance = 1.0e4;
                 rayDistance += max(query.voxelSizeMeters * 1.6, 0.40);
                 continue;
@@ -79,7 +92,12 @@ float evaluateSparseSdfConeSoftShadow(SparseSdfGridUniforms grid, Sampler3D bric
                 closestOffset = penumbraProjectionOffsetMeters;
             }
         }
-        visibility = min(visibility, penumbraSharpness * closestDistance / max(rayDistance - closestOffset, 0.05));
+        const float selfOcclusionGuardWeight =
+            smoothstep(query.voxelSizeMeters * 1.15, query.voxelSizeMeters * 2.25, rayDistance);
+        const float candidateVisibility =
+            lerp(1.0, saturate(penumbraSharpness * closestDistance / max(rayDistance - closestOffset, 0.05)),
+                 selfOcclusionGuardWeight);
+        visibility = min(visibility, candidateVisibility);
         if (visibility < 0.02) {
             visibility = 0.0;
             break;

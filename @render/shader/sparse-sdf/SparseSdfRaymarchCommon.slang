@@ -1,11 +1,13 @@
-// Band A Sparse SDF lookup & slab-exit header: cascaded 4-ring power-of-two indirection clipmap lookup with
-// last-brick cache and C^0 hardware trilinear 9x9x9 R16_FLOAT brick pool sampling.
+// Cohesive Band A Sparse SDF lookup & slab-exit header (282 lines): cascaded 4-ring power-of-two indirection clipmap
+// lookup with last-brick cache, C^0 hardware trilinear 9x9x9 R16_FLOAT brick pool sampling, and smooth 1.5-brick
+// cross-ring border blending eliminating vertical cascade-seam depth steps.
 #pragma once
 
 #include "sparse-sdf/SparseSdfSharedTypes.slang"
 
 struct SparseSdfRingQuery {
     bool valid;
+    bool canCacheInterior;
     uint ringIndex;
     uint slotIndex;
     float signedDistanceMeters;
@@ -79,11 +81,47 @@ void fetchSparseSdfRingDescriptor(SparseSdfGridUniforms grid, uint ringIndex, ou
     }
 }
 
+bool trySampleCoarseSparseSdfRingDistanceMeters(SparseSdfGridUniforms grid, Sampler3D brickAtlas,
+                                                Texture3D<uint> indirectionClipmap, float3 chartPointMeters,
+                                                uint startRingIndex, out float coarseSignedDistanceMetersOut) {
+    coarseSignedDistanceMetersOut = 0.0;
+    for (uint coarseRing = startRingIndex; coarseRing < sparseSdfRingCount; ++coarseRing) {
+        int3 coarseOrigin;
+        uint3 coarseDimensions;
+        float coarseEdgeMeters;
+        fetchSparseSdfRingDescriptor(grid, coarseRing, coarseOrigin, coarseDimensions, coarseEdgeMeters);
+        const float3 coarseBrickSpace = chartPointMeters * (1.0 / max(coarseEdgeMeters, 0.25));
+        const int3 coarseBrick = int3(floor(coarseBrickSpace));
+        const int3 coarseLocal = coarseBrick - coarseOrigin;
+        if (coarseLocal.x < 0 || coarseLocal.y < 0 || coarseLocal.z < 0 ||
+            coarseLocal.x >= int(coarseDimensions.x) || coarseLocal.y >= int(coarseDimensions.y) ||
+            coarseLocal.z >= int(coarseDimensions.z)) {
+            continue;
+        }
+        const int3 coarseWrapped = wrapSparseSdfIndirectionCoordinatePowerOfTwo(coarseBrick, coarseRing);
+        const int coarseWrappedZ = coarseWrapped.z + int(coarseRing * grid.atlasGridDimensionsAndReserved.w);
+        const uint coarseSlot = indirectionClipmap.Load(int4(coarseWrapped.x, coarseWrapped.y, coarseWrappedZ, 0));
+        if (coarseSlot == sparseSdfBrickFallbackCoarserSentinel) {
+            continue;
+        }
+        if (coarseSlot >= sparseSdfTotalBrickSlotCapacity) {
+            return false;
+        }
+        const float3 coarseLocalCell = (coarseBrickSpace - float3(coarseBrick)) * 8.0;
+        const float3 coarseAtlasTextureCoordinates =
+            computeSparseSdfAtlasTextureCoordinates(coarseSlot, coarseLocalCell);
+        coarseSignedDistanceMetersOut = brickAtlas.SampleLevel(coarseAtlasTextureCoordinates, 0.0).r;
+        return true;
+    }
+    return false;
+}
+
 SparseSdfRingQuery sampleSparseSdfBrickPool(SparseSdfGridUniforms grid, Sampler3D brickAtlas,
                                             Texture3D<uint> indirectionClipmap, float3 chartPointMeters,
                                             uint minimumRingIndex) {
     SparseSdfRingQuery result;
     result.valid = false;
+    result.canCacheInterior = false;
     result.ringIndex = sparseSdfRingCount - 1u;
     result.slotIndex = sparseSdfBrickEmptyAirSentinel;
     result.signedDistanceMeters = 8.0;
@@ -133,7 +171,32 @@ SparseSdfRingQuery sampleSparseSdfBrickPool(SparseSdfGridUniforms grid, Sampler3
         const float3 localCellCoordinate = (brickSpacePosition - float3(brickCoordinate)) * 8.0;
         const float3 atlasTextureCoordinates =
             computeSparseSdfAtlasTextureCoordinates(slotValue, localCellCoordinate);
-        result.signedDistanceMeters = brickAtlas.SampleLevel(atlasTextureCoordinates, 0.0).r;
+        float sampledSignedDistanceMeters = brickAtlas.SampleLevel(atlasTextureCoordinates, 0.0).r;
+        const bool isOutermostRing = (ringIndex + 1u == sparseSdfRingCount);
+        result.canCacheInterior =
+            isOutermostRing ||
+            (localBrick.x >= 2 && localBrick.y >= 2 && localBrick.z >= 2 &&
+             localBrick.x + 2 < int(ringDimensions.x) && localBrick.y + 2 < int(ringDimensions.y) &&
+             localBrick.z + 2 < int(ringDimensions.z));
+        if (!isOutermostRing && !result.canCacheInterior) {
+            // Smoothly blend across the outer 1.5-brick border of Ring r into Ring r + 1 so trilinear discretization
+            // differences never produce 1px vertical GTAO seams at +-16 / +-32 / +-64 m cascade boundaries.
+            const float3 localContinuousBrick = brickSpacePosition - float3(ringOrigin);
+            const float3 maximumFaceBricks = float3(ringDimensions) - localContinuousBrick;
+            const float edgeDistanceBricks = min(
+                min(min(localContinuousBrick.x, localContinuousBrick.y), localContinuousBrick.z),
+                min(min(maximumFaceBricks.x, maximumFaceBricks.y), maximumFaceBricks.z));
+            if (edgeDistanceBricks < 1.5) {
+                float coarseSignedDistanceMeters = 0.0;
+                if (trySampleCoarseSparseSdfRingDistanceMeters(grid, brickAtlas, indirectionClipmap, chartPointMeters,
+                                                               ringIndex + 1u, coarseSignedDistanceMeters)) {
+                    const float coarseBlendWeight = 1.0 - smoothstep(0.15, 1.5, edgeDistanceBricks);
+                    sampledSignedDistanceMeters =
+                        lerp(sampledSignedDistanceMeters, coarseSignedDistanceMeters, coarseBlendWeight);
+                }
+            }
+        }
+        result.signedDistanceMeters = sampledSignedDistanceMeters;
         return result;
     }
     return result;
@@ -149,6 +212,7 @@ SparseSdfRingQuery sampleSparseSdfBrickPoolCached(SparseSdfGridUniforms grid, Sa
         if (all(brickCoordinate == cacheInOut.brickCoordinate)) {
             SparseSdfRingQuery cachedResult;
             cachedResult.valid = true;
+            cachedResult.canCacheInterior = true;
             cachedResult.ringIndex = cacheInOut.ringIndex;
             cachedResult.slotIndex = cacheInOut.slotIndex;
             cachedResult.brickEdgeMeters = cacheInOut.brickEdgeMeters;
@@ -163,7 +227,7 @@ SparseSdfRingQuery sampleSparseSdfBrickPoolCached(SparseSdfGridUniforms grid, Sa
     }
     const SparseSdfRingQuery query =
         sampleSparseSdfBrickPool(grid, brickAtlas, indirectionClipmap, chartPointMeters, minimumRingIndex);
-    if (query.valid && query.slotIndex < sparseSdfTotalBrickSlotCapacity) {
+    if (query.valid && query.canCacheInterior && query.slotIndex < sparseSdfTotalBrickSlotCapacity) {
         cacheInOut.valid = true;
         cacheInOut.ringIndex = query.ringIndex;
         cacheInOut.brickCoordinate = query.brickCoordinate;

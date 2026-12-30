@@ -1,4 +1,4 @@
-// Cohesive ColumnContextClipmap cell sampler (322 lines): evaluates planetary/synthetic elevation, archetypes,
+// Cohesive ColumnContextClipmap cell sampler (327 lines): evaluates planetary/synthetic elevation, archetypes,
 // geological stack recipe, stratigraphy horizons, surficial cover, and fluid state into one 64-byte GPU cell.
 #include "sparse-sdf/fn/SampleColumnContextClipmapCell.hpp"
 
@@ -275,6 +275,12 @@ EvaluatedColumnContextSample sampleColumnContextClipmapCell(
 
     const float slopeGate = std::clamp((stack.localSlopeGradient - 0.20f) / 0.55f, 0.0f, 1.0f);
     if (!skipBandARecipeAndStratigraphy && resolvedRecipe.active && stackWeight > 1.0e-3f) {
+        // Match GPU normal-space vertical displacement DeltaY = DeltaD * sqrt(1 + slope^2) capped identically to
+        // VolumeStackErosion (1.55x) and VolumeStackFracture (2.0x) so steep cliff bricks are never prematurely culled.
+        const float slopeMagnitudeScale = std::sqrt(1.0f + stack.localSlopeGradient * stack.localSlopeGradient);
+        const float boundedErosionSlopeScale = std::min(slopeMagnitudeScale, 1.55f);
+        const float boundedFractureSlopeScale = std::min(slopeMagnitudeScale, 2.0f);
+        const float boundedBlockSlopeScale = std::min(slopeMagnitudeScale, 2.5f);
         const float mantleDeposit = static_cast<float>(std::max(0.0, output.recipe.talusDepositThicknessMeters) +
                                                        std::max(0.0, output.recipe.soilMantleCapThicknessMeters) +
                                                        std::max(0.0, output.recipe.snowAccumulationThicknessMeters) +
@@ -287,7 +293,7 @@ EvaluatedColumnContextSample sampleColumnContextClipmapCell(
         const float facetedBlockReach =
             static_cast<float>(std::clamp(output.recipe.facetedPolyhedralBlockWeight, 0.0, 1.0) *
                                std::clamp(output.recipe.facetedPolyhedralBlockScaleMeters * 0.24, 0.85, 1.48)) *
-            facetedCliffSlopeGate * (1.0f - 0.85f * columnarWeight);
+            facetedCliffSlopeGate * (1.0f - 0.85f * columnarWeight) * boundedBlockSlopeScale;
         const float megablockVerticalProtrusion =
             static_cast<float>(std::clamp(output.recipe.embeddedMegablockWeight, 0.0, 1.0) *
                                std::clamp(output.recipe.embeddedMegablockMaximumRadiusMeters * 0.78, 1.2, 3.8)) *
@@ -297,19 +303,20 @@ EvaluatedColumnContextSample sampleColumnContextClipmapCell(
         const float cliffProtrusion =
             static_cast<float>(std::max(0.0, output.recipe.hardLedgeProtrusionMeters) +
                                std::max(0.0, output.recipe.precipitateTerraceLipOverhangMeters)) *
-                slopeGate +
+                slopeGate * boundedErosionSlopeScale +
             columnarWeight * (columnarStepMeters * 1.15f + 0.60f) + facetedBlockReach;
         const float protrusion = std::max(cliffProtrusion + effectiveTalusMantle, megablockVerticalProtrusion + 0.8f);
-        const float recess = static_cast<float>(std::max(0.0, output.recipe.softLayerRecessDepthMeters) +
-                                                std::max(0.0, output.recipe.fractureApertureMeters)) *
-                                 slopeGate +
+        const float recess = static_cast<float>(std::max(0.0, output.recipe.softLayerRecessDepthMeters)) * 1.35f *
+                                 slopeGate * boundedErosionSlopeScale +
+                             static_cast<float>(std::max(0.0, output.recipe.fractureApertureMeters)) * slopeGate *
+                                 boundedFractureSlopeScale +
                              columnarWeight * (columnarStepMeters * 0.65f + 0.85f) + facetedBlockReach * 0.55f;
         const float archAllowance =
             (output.recipe.basalArchApertureHeightMeters > 0.5 && slopeGate > 0.15f)
-                ? static_cast<float>(std::min(output.recipe.basalArchApertureHeightMeters, 12.0)) * slopeGate
+                ? static_cast<float>(std::min(output.recipe.basalArchApertureHeightMeters, 10.0)) * slopeGate
                 : 0.0f;
-        output.upwardMarginMeters = std::clamp(protrusion + 1.8f, 2.0f, 14.0f);
-        output.downwardMarginMeters = std::clamp(recess + archAllowance + 1.8f, 2.0f, 18.0f);
+        output.upwardMarginMeters = std::clamp(protrusion + 2.0f, 2.0f, 18.0f);
+        output.downwardMarginMeters = std::clamp(recess + archAllowance + 2.0f, 2.0f, 24.0f);
     } else {
         output.upwardMarginMeters = 0.50f;
         output.downwardMarginMeters = 0.50f;

@@ -111,12 +111,12 @@ FractureCenterCache prepareFractureCenterCacheWithContext3D(
     }
     const float segmentBreakWavelength = max(recipe.pass4FracturePrimary.x * 1.4, 3.0);
     if (computeGradient) {
-        const float4 segmentBreakRaw = evaluateWorldLockedNoiseValueAndGradientChart(
+        const float4 segmentBreakRaw = evaluateExactWorldLockedNoiseValueAndGradientChart(
             grid, chartPointMeters, segmentBreakWavelength, 0xD4C5A6u);
         cache.segmentBreakValueAndGradient = float4(0.55 + 0.45 * segmentBreakRaw.x, 0.45 * segmentBreakRaw.yzw);
     } else {
         cache.segmentBreakValueAndGradient = float4(
-            0.55 + 0.45 * evaluateWorldLockedNoiseSigned(grid, chartPointMeters, segmentBreakWavelength, 0xD4C5A6u),
+            0.55 + 0.45 * evaluateExactWorldLockedNoiseSigned(grid, chartPointMeters, segmentBreakWavelength, 0xD4C5A6u),
             0.0, 0.0, 0.0);
     }
     return cache;
@@ -152,7 +152,12 @@ FractureBreakupResult evaluateFractureBreakupFromCache3D(
             saturate(horizonSample.brittleness * (0.45 + 0.55 * damage) + 0.20 * warpSample.faultProximity);
         const float breakupThreshold = saturate(recipe.pass4And5Talus.x);
         const float slopeGradient = max(columnContext.elevationAndWater.w, 0.0);
-        const float exposedRockSlopeGate = lerp(0.18, 1.0, smoothstep(0.28, 0.78, slopeGradient));
+        // Suppress vertical joint slits completely on gentle soil-capped hilltops (slope < 0.35) while retaining crisp
+        // fractures on steep cliff walls and subtle joints on barren rocky flats.
+        const float soilMantleMask =
+            smoothstep(0.02, 0.15, max(recipe.pass5Soil.y, 0.0)) * saturate(columnContext.gatesAndExposure.x);
+        const float gentleFlatRockFloor = lerp(0.14, 0.0, soilMantleMask);
+        const float exposedRockSlopeGate = lerp(gentleFlatRockFloor, 1.0, smoothstep(0.35, 0.80, slopeGradient));
         const float fractureGate =
             smoothstep(breakupThreshold * 0.45, breakupThreshold + 0.30, effectiveBrittleness) *
             lerp(0.35, 1.0, saturate(columnContext.gatesAndExposure.y)) * exposedRockSlopeGate * activeWeight *
@@ -190,7 +195,9 @@ FractureBreakupResult evaluateFractureBreakupFromCache3D(
             const float segmentBreak =
                 saturate(cache.segmentBreakValueAndGradient.x +
                          dot(cache.segmentBreakValueAndGradient.yzw, offsetFromCenterMeters));
-            const float appliedCreviceMeters = maximumCreviceDepth * fractureGate * segmentBreak;
+            const float steepFractureAttenuation = min(1.0, 2.0 * rsqrt(1.0 + slopeGradient * slopeGradient));
+            const float appliedCreviceMeters =
+                maximumCreviceDepth * fractureGate * segmentBreak * steepFractureAttenuation;
             result.signedDistanceMeters = currentSignedDistanceMeters + appliedCreviceMeters;
             result.fractureProximity = saturate(max(result.fractureProximity, maximumProximity * fractureGate));
         }

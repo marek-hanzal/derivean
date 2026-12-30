@@ -12,9 +12,11 @@ struct GpuTerrainMeshletVisibilityFragmentInput {
 uint2 fragmentMain(GpuTerrainMeshletVisibilityFragmentInput input, uint primitiveIdentifier : SV_PrimitiveID) : SV_Target {
     const float bandACutoutRadiusMeters = input.observerChartAndBandACutout.w;
     if (bandACutoutRadiusMeters > 1.0) {
-        const float distanceToObserver =
-            length(input.chartPositionMeters - input.observerChartAndBandACutout.xyz);
-        if (distanceToObserver < bandACutoutRadiusMeters) {
+        // Horizontal XZ cylindrical cutout prevents tall spires straddling 135 m from losing their midsection while
+        // leaving single-sided elevated summits and 1px grazing silhouette threads floating in Band B.
+        const float horizontalDistanceToObserverMeters =
+            length(input.chartPositionMeters.xz - input.observerChartAndBandACutout.xz);
+        if (horizontalDistanceToObserverMeters < bandACutoutRadiusMeters) {
             discard;
         }
     }

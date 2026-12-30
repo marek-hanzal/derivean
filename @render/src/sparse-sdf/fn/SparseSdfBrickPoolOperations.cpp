@@ -1,5 +1,6 @@
-// Cohesive 4-ring Sparse SDF Brick Pool streaming planner (329 lines): power-of-two indirection wrapping, out-of-window
-// brick eviction into the 3-frame quarantine, coarse-to-fine allocation, and O(1) active brick bounds/proximity update.
+// Cohesive 4-ring Sparse SDF Brick Pool streaming planner (384 lines): power-of-two indirection wrapping, out-of-window
+// brick eviction into the 3-frame quarantine, coarse-to-fine allocation with Ring 3 slot reservation, and O(1) active
+// brick bounds/proximity update.
 #include "sparse-sdf/fn/SparseSdfBrickPoolOperations.hpp"
 
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
@@ -46,6 +47,42 @@ void evictOutOfWindowActiveRingBricks(SparseSdfBrickPoolState& poolState, std::u
         markSparseSdfWrappedIndexDirty(ring, record.wrappedFlatIndex);
         // quarantineSparseSdfBrickSlot swap-pops activeBricks[index], so re-inspect index without incrementing.
         quarantineSparseSdfBrickSlot(poolState, record.slotIndex, currentFrameNumber);
+    }
+}
+
+inline constexpr std::uint32_t sparseSdfRingThreeProtectedCapacitySlots = 12288U;
+inline constexpr std::uint32_t sparseSdfRingThreeStreamingHeadroomSlots = 2048U;
+
+[[nodiscard]] std::uint32_t countActiveBricksInRing(const SparseSdfBrickPoolState& poolState,
+                                                    std::uint32_t targetRingIndex) noexcept {
+    std::uint32_t activeCount = 0U;
+    for (const ActiveSparseSdfBrickRecord& record : poolState.activeBricks) {
+        if (record.ringIndex == targetRingIndex) {
+            ++activeCount;
+        }
+    }
+    return activeCount;
+}
+
+void reclaimInnerRingSlotsForRingThree(SparseSdfBrickPoolState& poolState, std::uint64_t currentFrameNumber,
+                                       std::uint32_t maximumSlotsToReclaim) {
+    std::uint32_t reclaimedCount = 0U;
+    for (std::uint32_t victimRingIndex = 0U;
+         victimRingIndex + 1U < sparseSdfRingCount && reclaimedCount < maximumSlotsToReclaim; ++victimRingIndex) {
+        auto& victimRing = poolState.rings[victimRingIndex];
+        std::size_t index = 0U;
+        while (index < poolState.activeBricks.size() && reclaimedCount < maximumSlotsToReclaim) {
+            const ActiveSparseSdfBrickRecord record = poolState.activeBricks[index];
+            if (record.ringIndex != victimRingIndex) {
+                ++index;
+                continue;
+            }
+            victimRing.slotByWrappedIndex[record.wrappedFlatIndex] = sparseSdfBrickFallbackCoarserSentinel;
+            victimRing.populatedByWrappedIndex[record.wrappedFlatIndex] = 0U;
+            markSparseSdfWrappedIndexDirty(victimRing, record.wrappedFlatIndex);
+            quarantineSparseSdfBrickSlot(poolState, record.slotIndex, currentFrameNumber);
+            ++reclaimedCount;
+        }
     }
 }
 
@@ -131,12 +168,15 @@ void planSparseSdfFrameBrickStreaming(SparseSdfBrickPoolState& poolState, glm::v
     const std::uint32_t bakeBudget = allowProgressiveStreaming ? sparseSdfProgressiveBrickBakeBudgetPerFrame
                                                                : std::numeric_limits<std::uint32_t>::max();
     std::uint32_t scheduledBakes = 0U;
+    std::uint32_t reservedFreeSlotsForRingThree = 0U;
 
     // Allocate COARSE-TO-FINE (Ring 3 -> 2 -> 1 -> 0) so the entire 0..150 m Band A envelope always has 100% resident
     // SDF coverage even under tight progressive streaming budgets, and inner rings seamlessly fall through via
     // sparseSdfBrickFallbackCoarserSentinel when deferred or saturated (NEVER leaving an unwritten 0 = slot 0 texel!).
     for (std::int32_t ringSigned = static_cast<std::int32_t>(sparseSdfRingCount) - 1; ringSigned >= 0; --ringSigned) {
         const auto ringIndex = static_cast<std::uint32_t>(ringSigned);
+        const bool isOutermostRing = (ringIndex + 1U == sparseSdfRingCount);
+        const std::uint32_t minimumFreeSlotsAfterAllocation = isOutermostRing ? 0U : reservedFreeSlotsForRingThree;
         auto& ring = poolState.rings[ringIndex];
         const float brickEdge = ring.brickEdgeMeters;
         const float voxelSize = brickEdge * 0.125f;
@@ -239,12 +279,13 @@ void planSparseSdfFrameBrickStreaming(SparseSdfBrickPoolState& poolState, glm::v
                         continue;
                     }
 
-                    // Surface-straddling brick: defer if progressive bake budget reached or pool temporarily saturated.
-                    // ALWAYS write fallback sentinel to indirectionClipmapTexture so unwritten GPU texels NEVER read
-                    // as Slot 0!
-                    if (scheduledBakes >= bakeBudget || poolState.freeSlotIndices.empty()) {
+                    // Surface-straddling brick: defer if progressive bake budget reached or pool temporarily saturated
+                    // (Rings 0..2 also preserve Ring 3's reserved capacity + 3-frame quarantine streaming headroom so
+                    // tall-pillar Ring 3 bricks are NEVER starved!).
+                    const bool slotPoolRestricted = poolState.freeSlotIndices.size() <= minimumFreeSlotsAfterAllocation;
+                    if (scheduledBakes >= bakeBudget || slotPoolRestricted) {
                         poolState.hasPendingProgressiveBricks = true;
-                        if (ringIndex + 1U == sparseSdfRingCount) {
+                        if (isOutermostRing) {
                             poolState.hasPendingRingThreeBricks = true;
                         }
                         if (previousSlot < sparseSdfTotalBrickSlotCapacity) {
@@ -286,6 +327,20 @@ void planSparseSdfFrameBrickStreaming(SparseSdfBrickPoolState& poolState, glm::v
         }
         // Emit strictly ONE indirection update per changed wrapped texel so eviction and allocation NEVER race on GPU!
         flushDeduplicatedRingIndirectionUpdates(ring, ringIndex, indirectionUpdatesOut);
+        if (isOutermostRing) {
+            const std::uint32_t ringThreeActiveSlots = countActiveBricksInRing(poolState, ringIndex);
+            reservedFreeSlotsForRingThree =
+                ringThreeActiveSlots < sparseSdfRingThreeProtectedCapacitySlots
+                    ? std::max(sparseSdfRingThreeProtectedCapacitySlots - ringThreeActiveSlots,
+                               sparseSdfRingThreeStreamingHeadroomSlots)
+                    : sparseSdfRingThreeStreamingHeadroomSlots;
+            if (poolState.hasPendingRingThreeBricks && poolState.freeSlotIndices.empty()) {
+                // Reclaim a bounded slice of fine inner-ring slots into 3-frame quarantine if Ring 3 ever exceeds its
+                // protected floor, guaranteeing rapid self-healing on extreme vertical pillar fields.
+                reclaimInnerRingSlotsForRingThree(poolState, currentFrameNumber,
+                                                  sparseSdfProgressiveBrickBakeBudgetPerFrame);
+            }
+        }
     }
     if (!poolState.hasPendingRingThreeBricks) {
         poolState.ringThreeWarmedUp = true;

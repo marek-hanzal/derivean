@@ -66,7 +66,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         descriptor.projectedBoundingSphere.xyz - cullUniforms.eyeProjectedMetersAndRadius.xyz;
     const float boundingRadiusMeters = descriptor.projectedBoundingSphere.w;
 
-    // 1. Band A inner cutout cull (camera pass ONLY — shadow cascades keep Ring 0 active over [0..150 m]!).
+    // 1. Band A horizontal cylindrical inner cutout cull (camera pass ONLY — shadow cascades keep Ring 0 active!).
     const float bandACutoutRadiusMeters = cullUniforms.hiZEyeDeltaAndBandACutout.w;
     if (cullPassMode != gpuTerrainCullModeShadowCascade && bandACutoutRadiusMeters > 1.0) {
         const float2 meshletCenterChart =
@@ -74,11 +74,8 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         const float2 halfExtent = float2(descriptor.chartOriginEdgeAndRing.z * 0.5);
         const float2 observerChartXZ = cullUniforms.observerChartAndShadowFlag.xz;
         const float2 farthestDelta = abs(observerChartXZ - meshletCenterChart) + halfExtent;
-        const float elevationDelta =
-            max(abs(cullUniforms.observerChartAndShadowFlag.y - descriptor.elevationBoundsAndFlags.x),
-                abs(cullUniforms.observerChartAndShadowFlag.y - descriptor.elevationBoundsAndFlags.y));
-        const float maximumChartDistance = length(float3(farthestDelta.x, elevationDelta, farthestDelta.y));
-        if (maximumChartDistance < bandACutoutRadiusMeters - 2.0) {
+        const float maximumHorizontalChartDistanceMeters = length(farthestDelta);
+        if (maximumHorizontalChartDistanceMeters < bandACutoutRadiusMeters - 2.0) {
             return;
         }
     }

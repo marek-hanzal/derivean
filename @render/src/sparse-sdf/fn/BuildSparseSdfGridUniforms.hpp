@@ -2,6 +2,7 @@
 
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
+#include "sparse-sdf/fn/QueryColumnContextClipmapEnvelope.hpp"
 #include "sparse-sdf/schema/ColumnContextClipmapState.hpp"
 #include "sparse-sdf/schema/SparseSdfBrickPoolState.hpp"
 #include "sparse-sdf/schema/SparseSdfGridUniforms.hpp"
@@ -91,6 +92,26 @@ namespace derivean::render::sparseSdf::detail {
 
     const std::uint32_t gridFlags = sparseSdfGridFlagClipmapValid | (bandAActive ? sparseSdfGridFlagBandAActive : 0U) |
                                     ((clipmapState.minimumValidRingIndex & 0xFU) << 8U);
+    float slabMinimumElevationMeters = brickPoolState.activeBricksMinimumElevationMeters - 24.0f;
+    float slabMaximumElevationMeters = brickPoolState.activeBricksMaximumElevationMeters + 24.0f;
+    if (bandAActive && clipmapState.initialized && !clipmapState.cpuCells.empty()) {
+        // Derive Band A vertical sky-slab bounds from the full ColumnContextClipmap Band A footprint as well as
+        // resident bricks so deferred upper pillar summits are NEVER clipped by slabMaximumY during progressive baking.
+        float clipmapMinimumElevationMeters = 0.0f;
+        float clipmapMaximumElevationMeters = 0.0f;
+        float clipmapUpwardMarginMeters = 0.0f;
+        float clipmapDownwardMarginMeters = 0.0f;
+        const float queryHalfExtentMeters = sparseSdfBandAOuterRadiusMeters + 16.0f;
+        queryColumnContextElevationEnvelopeMeters(
+            clipmapState, observerChartMeters.x - queryHalfExtentMeters, observerChartMeters.x + queryHalfExtentMeters,
+            observerChartMeters.z - queryHalfExtentMeters, observerChartMeters.z + queryHalfExtentMeters,
+            clipmapMinimumElevationMeters, clipmapMaximumElevationMeters, clipmapUpwardMarginMeters,
+            clipmapDownwardMarginMeters);
+        slabMinimumElevationMeters =
+            std::min(slabMinimumElevationMeters, clipmapMinimumElevationMeters - clipmapDownwardMarginMeters - 36.0f);
+        slabMaximumElevationMeters =
+            std::max(slabMaximumElevationMeters, clipmapMaximumElevationMeters + clipmapUpwardMarginMeters + 36.0f);
+    }
     const auto& ringOrigins = brickPoolState.ringOrigins;
     return SparseSdfGridUniforms{
         .anchorWorldWholeMetersAndSeedLow = {anchorWhole.x, anchorWhole.y, anchorWhole.z,
@@ -126,8 +147,7 @@ namespace derivean::render::sparseSdf::detail {
                                  sparseSdfRingConfigurations[3U].gridDimensionVertical},
         .atlasGridDimensionsAndReserved = {sparseSdfAtlasBricksX, sparseSdfAtlasBricksY, sparseSdfAtlasBricksZ,
                                            sparseSdfIndirectionZSliceStride},
-        .activeBrickVerticalBoundsAndLapseRate = {brickPoolState.activeBricksMinimumElevationMeters - 24.0f,
-                                                  brickPoolState.activeBricksMaximumElevationMeters + 24.0f,
+        .activeBrickVerticalBoundsAndLapseRate = {slabMinimumElevationMeters, slabMaximumElevationMeters,
                                                   bandAActive ? 1.0f : 0.0f, environmentalLapseRateKelvinPerMeter},
     };
 }

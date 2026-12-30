@@ -1,8 +1,8 @@
-// Cohesive Band A (0..142 m) GPU Sparse 3D SDF Compute Raymarcher Pass 1 (316 lines) into Unified Visibility Channel 6:
-// decoupled 224-step brick-atlas sphere-tracer (zero VolumeStack code inside the outer loop) with upward sky-slab
-// early-out, last-brick indirection cache, first-candidate-ring DDA empty-brick skipping, analytical heightfield SDF
-// fallback on unbaked/vertical-exit/solid-interior bricks, single post-hit full 5-pass analytical refinement (< 48 m)
-// with smooth [40..48 m] crossfade into 5-step coarse brick-secant refinement and bracket-preserving graze retry.
+// Cohesive Band A (0..142 m cylindrical) GPU Sparse 3D SDF Compute Raymarcher Pass 1 (604 lines) into Unified
+// Visibility Channel 6: decoupled 224-step brick-atlas sphere-tracer (zero VolumeStack code inside the outer loop) with
+// horizontal cylinder outer reach, upward sky-slab early-out, last-brick indirection cache, first-candidate-ring DDA
+// empty-brick skipping, grazing-angle zero-crossing hit bracketing in both coarse and near-field analytical passes,
+// analytical heightfield SDF fallback + 32-step bracketed rescue, and smooth [40..48 m] crossfade.
 #include "planet-surface/PlanetChartProjectionCommon.slang"
 #include "sparse-sdf/SparseSdfAnalyticalRefine.slang"
 #include "sparse-sdf/SparseSdfClipmapSampling.slang"
@@ -111,11 +111,65 @@ void traceCoarseSparseSdfRay(float3 rayOriginChartMeters, float3 rayDirectionCha
                 hitStateInOut.rayDistanceMeters += max(useAnalyticalFallback ? 0.25 : query.voxelSizeMeters, 0.25);
                 continue;
             }
+            const float hitVoxelSizeMeters = useAnalyticalFallback ? 0.5 : query.voxelSizeMeters;
+            if (signedDistanceMeters > 0.0) {
+                // Grazing-angle hit bracketing: never halt on a positive SDF without crossing zero (prevents 0.05-0.18 m
+                // discrete depth stair-steps and GTAO comb striping on rounded hilltops and gentle slopes). Take up to 6
+                // short forward steps to bracket sdf <= 0 for exact secant refinement, or detect a rising grazing
+                // minimum (clean silhouette miss) and continue marching past the foreground ridge/spire.
+                float bestRayDistanceMeters = hitStateInOut.rayDistanceMeters;
+                float bestSignedDistanceMeters = signedDistanceMeters;
+                float grazingDistanceMeters = hitStateInOut.rayDistanceMeters;
+                const float grazingStepMeters =
+                    clamp(max(hitToleranceMeters * 2.5, hitVoxelSizeMeters * 0.16), 0.015, 0.32);
+                bool crossedZero = false;
+                bool divergedPastSilhouette = false;
+                [loop]
+                for (uint grazeStepIndex = 0u;
+                     grazeStepIndex < 6u && grazingDistanceMeters < maximumRayDistanceMeters; ++grazeStepIndex) {
+                    const float nextGrazingDistanceMeters = min(
+                        grazingDistanceMeters + grazingStepMeters * float(grazeStepIndex + 1u),
+                        maximumRayDistanceMeters);
+                    const float nextSignedDistanceMeters = evaluateRaymarchDistanceScalar(
+                        rayOriginChartMeters + rayDirectionChartUnit * nextGrazingDistanceMeters,
+                        nextGrazingDistanceMeters, useAnalyticalFallback, indirectionCacheInOut);
+                    if (nextSignedDistanceMeters <= 0.0) {
+                        hitStateInOut.previousRayDistanceMeters = bestRayDistanceMeters;
+                        hitStateInOut.previousSignedDistanceMeters = bestSignedDistanceMeters;
+                        hitStateInOut.rayDistanceMeters = nextGrazingDistanceMeters;
+                        crossedZero = true;
+                        break;
+                    }
+                    if (nextSignedDistanceMeters > bestSignedDistanceMeters + 1.0e-4) {
+                        hitStateInOut.previousRayDistanceMeters = bestRayDistanceMeters;
+                        hitStateInOut.previousSignedDistanceMeters = bestSignedDistanceMeters;
+                        hitStateInOut.rayDistanceMeters = nextGrazingDistanceMeters;
+                        divergedPastSilhouette = true;
+                        break;
+                    }
+                    bestRayDistanceMeters = nextGrazingDistanceMeters;
+                    bestSignedDistanceMeters = nextSignedDistanceMeters;
+                    grazingDistanceMeters = nextGrazingDistanceMeters;
+                }
+                if (divergedPastSilhouette) {
+                    continue;
+                }
+                if (!crossedZero) {
+                    if (bestSignedDistanceMeters > hitToleranceMeters * 0.35 &&
+                        grazingDistanceMeters < maximumRayDistanceMeters) {
+                        hitStateInOut.previousRayDistanceMeters = bestRayDistanceMeters;
+                        hitStateInOut.previousSignedDistanceMeters = bestSignedDistanceMeters;
+                        hitStateInOut.rayDistanceMeters = grazingDistanceMeters;
+                        continue;
+                    }
+                    hitStateInOut.rayDistanceMeters = bestRayDistanceMeters;
+                }
+            }
             hitStateInOut.foundHit = true;
             hitStateInOut.hitUsedHeightfieldFallback = useAnalyticalFallback;
             hitStateInOut.hitRingIndex = query.valid ? query.ringIndex : (sparseSdfRingCount - 1u);
             hitStateInOut.hitToleranceAtBreakMeters = hitToleranceMeters;
-            hitStateInOut.hitVoxelSizeMeters = useAnalyticalFallback ? 0.5 : query.voxelSizeMeters;
+            hitStateInOut.hitVoxelSizeMeters = hitVoxelSizeMeters;
             break;
         }
         hitStateInOut.previousRayDistanceMeters = hitStateInOut.rayDistanceMeters;
@@ -136,16 +190,24 @@ float refineCoarseBrickHitSecantMeters(float3 rayOriginChartMeters, float3 rayDi
         rayOriginChartMeters + rayDirectionChartUnit * highDistanceMeters, highDistanceMeters,
         hitState.hitUsedHeightfieldFallback, indirectionCacheInOut);
     if (highSignedDistanceMeters >= 0.0) {
-        const float probeDistanceMeters =
-            min(highDistanceMeters + max(hitState.hitToleranceAtBreakMeters * 1.5, 0.01), maximumRayDistanceMeters);
-        const float probeSignedDistanceMeters = evaluateRaymarchDistanceScalar(
-            rayOriginChartMeters + rayDirectionChartUnit * probeDistanceMeters, probeDistanceMeters,
-            hitState.hitUsedHeightfieldFallback, indirectionCacheInOut);
-        if (probeSignedDistanceMeters < highSignedDistanceMeters) {
-            lowDistanceMeters = highDistanceMeters;
-            lowSignedDistanceMeters = highSignedDistanceMeters;
-            highDistanceMeters = probeDistanceMeters;
-            highSignedDistanceMeters = probeSignedDistanceMeters;
+        const float probeStepMeters = max(hitState.hitToleranceAtBreakMeters * 2.0, 0.016);
+        [loop]
+        for (uint probeIndex = 0u;
+             probeIndex < 4u && highSignedDistanceMeters >= 0.0 && highDistanceMeters < maximumRayDistanceMeters;
+             ++probeIndex) {
+            const float probeDistanceMeters =
+                min(highDistanceMeters + probeStepMeters * float(probeIndex + 1u), maximumRayDistanceMeters);
+            const float probeSignedDistanceMeters = evaluateRaymarchDistanceScalar(
+                rayOriginChartMeters + rayDirectionChartUnit * probeDistanceMeters, probeDistanceMeters,
+                hitState.hitUsedHeightfieldFallback, indirectionCacheInOut);
+            if (probeSignedDistanceMeters < highSignedDistanceMeters) {
+                lowDistanceMeters = highDistanceMeters;
+                lowSignedDistanceMeters = highSignedDistanceMeters;
+                highDistanceMeters = probeDistanceMeters;
+                highSignedDistanceMeters = probeSignedDistanceMeters;
+            } else {
+                break;
+            }
         }
     }
     if (highSignedDistanceMeters < 0.0 && lowSignedDistanceMeters > 0.0) {
@@ -162,6 +224,180 @@ float refineCoarseBrickHitSecantMeters(float3 rayOriginChartMeters, float3 rayDi
         return 0.5 * (lowDistanceMeters + highDistanceMeters);
     }
     return hitState.rayDistanceMeters;
+}
+
+bool tryRefineAnalyticalSharpHitBracketed(float3 rayOriginChartMeters, float3 rayDirectionChartUnit,
+                                          float nearPlaneMeters, float maximumRayDistanceMeters,
+                                          float coarseRayDistanceMeters, float hitVoxelSizeMeters,
+                                          out float refinedRayDistanceOut, out float resumeRayDistanceOut,
+                                          out bool recipeHadSharpBlocksOut) {
+    refinedRayDistanceOut = coarseRayDistanceMeters;
+    resumeRayDistanceOut = coarseRayDistanceMeters;
+    recipeHadSharpBlocksOut = false;
+    if (coarseRayDistanceMeters >= 48.0) {
+        return true;
+    }
+
+    const float3 coarseHitPoint = rayOriginChartMeters + rayDirectionChartUnit * coarseRayDistanceMeters;
+    const GpuColumnContextCell baseContext = sampleColumnContextCell(gridUniforms, columnContextClipmap, coarseHitPoint.xz);
+    const uint packedMetadata = baseContext.packedMetadata;
+    const GpuGeologicalStackRecipe recipe =
+        loadGeologicalStackRecipeFromBuffer(stackRecipes, packedMetadata & 0x3FFu);
+    if (!hasSharpBlockVolumeStackRecipe(recipe)) {
+        return true;
+    }
+
+    const float carvingEnvelope = computeBandACarvingEnvelope(gridUniforms, coarseHitPoint);
+    if (carvingEnvelope <= 1.0e-3) {
+        return true;
+    }
+    recipeHadSharpBlocksOut = true;
+
+    const uint stratigraphyIndex = (packedMetadata >> 10u) & 0x3FFu;
+    const float canonicalFilterWidthMeters = 0.25;
+    const float2 terrainGradientXZ = sampleColumnElevationGradientXZ(
+        gridUniforms, columnContextClipmap, coarseHitPoint.xz, baseContext.elevationAndWater.x);
+    StratigraphicHorizonSample unusedHorizonSample;
+    const VolumeStackTetrahedronCache centerCache = prepareVolumeStackTetrahedronCache(
+        gridUniforms, coarseHitPoint, baseContext, recipe, stratigraphyRecords, stratigraphyIndex,
+        canonicalFilterWidthMeters, carvingEnvelope, unusedHorizonSample);
+
+    const float backstepMeters = clamp(hitVoxelSizeMeters * 1.5, 0.20, 0.60);
+    const float forwardReachMeters = clamp(hitVoxelSizeMeters * 4.5, 1.80, 3.00);
+    const float minimumStepMeters = clamp(backstepMeters * 0.08, 0.018, 0.055);
+    float currentDistanceMeters = max(nearPlaneMeters, coarseRayDistanceMeters - backstepMeters);
+    const float maximumRefineDistanceMeters = min(maximumRayDistanceMeters, coarseRayDistanceMeters + forwardReachMeters);
+
+    float currentSignedDistanceMeters = evaluateCachedFivePassDistanceMeters(
+        gridUniforms, columnContextClipmap, stratigraphyRecords, stratigraphyIndex, baseContext, recipe, centerCache,
+        coarseHitPoint, rayOriginChartMeters + rayDirectionChartUnit * currentDistanceMeters,
+        canonicalFilterWidthMeters, carvingEnvelope, terrainGradientXZ);
+    [loop]
+    for (uint escapeIndex = 0u;
+         escapeIndex < 3u && currentSignedDistanceMeters < -0.005 && currentDistanceMeters > nearPlaneMeters;
+         ++escapeIndex) {
+        currentDistanceMeters = max(nearPlaneMeters, currentDistanceMeters - 0.45);
+        currentSignedDistanceMeters = evaluateCachedFivePassDistanceMeters(
+            gridUniforms, columnContextClipmap, stratigraphyRecords, stratigraphyIndex, baseContext, recipe,
+            centerCache, coarseHitPoint, rayOriginChartMeters + rayDirectionChartUnit * currentDistanceMeters,
+            canonicalFilterWidthMeters, carvingEnvelope, terrainGradientXZ);
+    }
+
+    float previousDistanceMeters = currentDistanceMeters;
+    float previousSignedDistanceMeters = max(currentSignedDistanceMeters, 1.0e-4);
+    float minimumSeenSignedDistanceMeters = currentSignedDistanceMeters;
+    float lastSignedDistanceMeters = currentSignedDistanceMeters;
+    float hitSignedDistanceMeters = currentSignedDistanceMeters;
+    bool hitAnalytical = false;
+
+    [loop]
+    for (uint stepIndex = 0u; stepIndex < 32u && currentDistanceMeters < maximumRefineDistanceMeters; ++stepIndex) {
+        const float analyticalSignedDistanceMeters =
+            (stepIndex == 0u)
+                ? currentSignedDistanceMeters
+                : evaluateCachedFivePassDistanceMeters(
+                      gridUniforms, columnContextClipmap, stratigraphyRecords, stratigraphyIndex, baseContext, recipe,
+                      centerCache, coarseHitPoint, rayOriginChartMeters + rayDirectionChartUnit * currentDistanceMeters,
+                      canonicalFilterWidthMeters, carvingEnvelope, terrainGradientXZ);
+        minimumSeenSignedDistanceMeters = min(minimumSeenSignedDistanceMeters, analyticalSignedDistanceMeters);
+        lastSignedDistanceMeters = analyticalSignedDistanceMeters;
+        const float hitToleranceMeters = 0.0015 + 0.00025 * currentDistanceMeters;
+        if (analyticalSignedDistanceMeters <= 0.0) {
+            if (stepIndex == 0u && analyticalSignedDistanceMeters < -0.02) {
+                // Still inside solid after escape backsteps on a grazing ground slope: keep smooth coarse secant hit
+                // rather than snapping backward into mid-air.
+                refinedRayDistanceOut = coarseRayDistanceMeters;
+                return true;
+            }
+            hitSignedDistanceMeters = analyticalSignedDistanceMeters;
+            hitAnalytical = true;
+            break;
+        }
+        if (analyticalSignedDistanceMeters <= hitToleranceMeters) {
+            float bestDistanceMeters = currentDistanceMeters;
+            float bestSignedDistanceMeters = analyticalSignedDistanceMeters;
+            float grazeDistanceMeters = currentDistanceMeters;
+            const float grazeStepMeters = clamp(hitToleranceMeters * 3.0, 0.012, 0.08);
+            bool crossedZero = false;
+            bool divergedPastSilhouette = false;
+            [loop]
+            for (uint grazeIndex = 0u;
+                 grazeIndex < 6u && grazeDistanceMeters < maximumRefineDistanceMeters; ++grazeIndex) {
+                const float probeDistanceMeters =
+                    min(grazeDistanceMeters + grazeStepMeters * float(grazeIndex + 1u), maximumRefineDistanceMeters);
+                const float probeSignedDistanceMeters = evaluateCachedFivePassDistanceMeters(
+                    gridUniforms, columnContextClipmap, stratigraphyRecords, stratigraphyIndex, baseContext, recipe,
+                    centerCache, coarseHitPoint, rayOriginChartMeters + rayDirectionChartUnit * probeDistanceMeters,
+                    canonicalFilterWidthMeters, carvingEnvelope, terrainGradientXZ);
+                if (probeSignedDistanceMeters <= 0.0) {
+                    previousDistanceMeters = bestDistanceMeters;
+                    previousSignedDistanceMeters = bestSignedDistanceMeters;
+                    currentDistanceMeters = probeDistanceMeters;
+                    hitSignedDistanceMeters = probeSignedDistanceMeters;
+                    crossedZero = true;
+                    break;
+                }
+                if (probeSignedDistanceMeters > bestSignedDistanceMeters + 1.0e-4) {
+                    previousDistanceMeters = bestDistanceMeters;
+                    previousSignedDistanceMeters = bestSignedDistanceMeters;
+                    currentDistanceMeters = probeDistanceMeters;
+                    divergedPastSilhouette = true;
+                    break;
+                }
+                bestDistanceMeters = probeDistanceMeters;
+                bestSignedDistanceMeters = probeSignedDistanceMeters;
+                grazeDistanceMeters = probeDistanceMeters;
+            }
+            if (divergedPastSilhouette) {
+                continue;
+            }
+            if (crossedZero) {
+                hitAnalytical = true;
+                break;
+            }
+            previousDistanceMeters = bestDistanceMeters;
+            previousSignedDistanceMeters = bestSignedDistanceMeters;
+            currentDistanceMeters = max(grazeDistanceMeters, currentDistanceMeters + minimumStepMeters);
+            continue;
+        }
+        previousDistanceMeters = currentDistanceMeters;
+        previousSignedDistanceMeters = analyticalSignedDistanceMeters;
+        currentDistanceMeters += max(analyticalSignedDistanceMeters * 0.78, minimumStepMeters);
+    }
+
+    if (!hitAnalytical) {
+        if (minimumSeenSignedDistanceMeters <= 0.035 ||
+            lastSignedDistanceMeters <= minimumSeenSignedDistanceMeters + 0.015) {
+            refinedRayDistanceOut = coarseRayDistanceMeters;
+            return true;
+        }
+        resumeRayDistanceOut =
+            max(currentDistanceMeters, coarseRayDistanceMeters + max(hitVoxelSizeMeters * 0.5, 0.12));
+        return false;
+    }
+
+    float lowDistanceMeters = previousDistanceMeters;
+    float highDistanceMeters = currentDistanceMeters;
+    float lowSignedDistanceMeters = max(previousSignedDistanceMeters, 0.0);
+    float highSignedDistanceMeters = hitSignedDistanceMeters;
+    if (highSignedDistanceMeters <= 0.0 && lowSignedDistanceMeters > 0.0 &&
+        highDistanceMeters > lowDistanceMeters + 1.0e-5) {
+        [loop]
+        for (uint refineIndex = 0u; refineIndex < 5u; ++refineIndex) {
+            const float midpointDistanceMeters = computeClampedSecantMidpointMeters(
+                lowDistanceMeters, highDistanceMeters, lowSignedDistanceMeters, highSignedDistanceMeters);
+            const float midpointSignedDistanceMeters = evaluateCachedFivePassDistanceMeters(
+                gridUniforms, columnContextClipmap, stratigraphyRecords, stratigraphyIndex, baseContext, recipe,
+                centerCache, coarseHitPoint, rayOriginChartMeters + rayDirectionChartUnit * midpointDistanceMeters,
+                canonicalFilterWidthMeters, carvingEnvelope, terrainGradientXZ);
+            updateRootBracketInterval(midpointDistanceMeters, midpointSignedDistanceMeters, lowDistanceMeters,
+                                      lowSignedDistanceMeters, highDistanceMeters, highSignedDistanceMeters);
+        }
+        refinedRayDistanceOut = 0.5 * (lowDistanceMeters + highDistanceMeters);
+    } else {
+        refinedRayDistanceOut = highDistanceMeters;
+    }
+    return true;
 }
 
 [numthreads(8, 8, 1)]
@@ -193,7 +429,26 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
 
     const uint pixelLinearIndex = pixelCoordinate.y * targetWidth + pixelCoordinate.x;
     const uint existingDepthBits = visibilityDepthBuffer[pixelLinearIndex];
-    float maximumRayDistanceMeters = bandAOuterRadiusMeters;
+    // Horizontal XZ cylindrical Band A outer reach matching the cylindrical Band B cutout so tall spires and steep
+    // downward looks inside horizontal radius 135 m are covered across their entire height with zero sky gap.
+    const float2 horizontalOriginOffsetMeters = rayOriginChartMeters.xz - gridUniforms.observerChartAndElapsedSeconds.xz;
+    const float horizontalDirectionSquared = dot(rayDirectionChartUnit.xz, rayDirectionChartUnit.xz);
+    const float maximumVerticalSpanMeters = min(bandAOuterRadiusMeters * 2.5, farPlaneMeters);
+    float cylinderExitDistanceMeters = maximumVerticalSpanMeters;
+    if (horizontalDirectionSquared > 1.0e-5) {
+        const float radialProjection = dot(horizontalOriginOffsetMeters, rayDirectionChartUnit.xz);
+        const float radialConstant = dot(horizontalOriginOffsetMeters, horizontalOriginOffsetMeters) -
+                                     bandAOuterRadiusMeters * bandAOuterRadiusMeters;
+        const float discriminant = radialProjection * radialProjection - horizontalDirectionSquared * radialConstant;
+        if (discriminant <= 0.0) {
+            return;
+        }
+        cylinderExitDistanceMeters = (-radialProjection + sqrt(discriminant)) / horizontalDirectionSquared;
+    } else if (dot(horizontalOriginOffsetMeters, horizontalOriginOffsetMeters) >=
+               bandAOuterRadiusMeters * bandAOuterRadiusMeters) {
+        return;
+    }
+    float maximumRayDistanceMeters = min(cylinderExitDistanceMeters, maximumVerticalSpanMeters);
     if (existingDepthBits != 0u) {
         const float existingLinearDepthMeters =
             convertVisibilityDepthToLinearMeters(asfloat(existingDepthBits), nearPlaneMeters, farPlaneMeters);
@@ -217,6 +472,9 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
                 return;
             }
             startDistanceMeters = max(startDistanceMeters, entryDistance);
+        } else if (rayDirectionChartUnit.y > 1.0e-5) {
+            const float skyExitDistance = (slabMaximumY - rayOriginChartMeters.y) * inverseRayDirection.y;
+            maximumRayDistanceMeters = min(maximumRayDistanceMeters, max(skyExitDistance, nearPlaneMeters));
         }
     }
 
@@ -235,18 +493,24 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
                             224u, true, hitState, indirectionCache);
 
     float refinedRayDistanceMeters = hitState.rayDistanceMeters;
+    float precomputedCoarseSecantDistanceMeters = hitState.rayDistanceMeters;
+    bool hasPrecomputedCoarseSecant = false;
     float refineCrossfadeWeight = 1.0;
     bool hasAnalyticallyRefinedHit = false;
     if (hitState.foundHit && !hitState.hitUsedHeightfieldFallback && hitState.rayDistanceMeters < 48.0) {
-        const float coarseRayDistanceMeters = hitState.rayDistanceMeters;
+        // Secant-refine the coarse hit first so near-field analytical refinement starts from a smooth sub-millimeter
+        // surface estimate rather than inheriting discrete coarse step jumps on grazing slopes.
+        precomputedCoarseSecantDistanceMeters = refineCoarseBrickHitSecantMeters(
+            rayOriginChartMeters, rayDirectionChartUnit, maximumRayDistanceMeters, hitState, indirectionCache);
+        hasPrecomputedCoarseSecant = true;
+        const float coarseRayDistanceMeters = precomputedCoarseSecantDistanceMeters;
         float candidateRefinedDistance = coarseRayDistanceMeters;
         float resumeDistance = coarseRayDistanceMeters;
         bool hadSharpBlocks = false;
-        if (tryRefineSharpVolumeStackRayHit(gridUniforms, columnContextClipmap, stackRecipes, stratigraphyRecords,
-                                            rayOriginChartMeters, rayDirectionChartUnit, nearPlaneMeters,
-                                            maximumRayDistanceMeters, coarseRayDistanceMeters,
-                                            hitState.hitVoxelSizeMeters, candidateRefinedDistance, resumeDistance,
-                                            hadSharpBlocks)) {
+        if (tryRefineAnalyticalSharpHitBracketed(rayOriginChartMeters, rayDirectionChartUnit, nearPlaneMeters,
+                                                 maximumRayDistanceMeters, coarseRayDistanceMeters,
+                                                 hitState.hitVoxelSizeMeters, candidateRefinedDistance, resumeDistance,
+                                                 hadSharpBlocks)) {
             if (hadSharpBlocks) {
                 refinedRayDistanceMeters = candidateRefinedDistance;
                 refineCrossfadeWeight = smoothstep(40.0, 48.0, coarseRayDistanceMeters);
@@ -256,6 +520,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
             // Keep previousRayDistanceMeters strictly prior to coarseRayDistanceMeters so secant bracketing never
             // collapses inside a negative solid brick if the graze continuation hits immediately.
             hitState.foundHit = false;
+            hasPrecomputedCoarseSecant = false;
             hitState.rayDistanceMeters = resumeDistance;
             traceCoarseSparseSdfRay(rayOriginChartMeters, rayDirectionChartUnit, inverseRayDirection,
                                     maximumRayDistanceMeters, 128u, false, hitState, indirectionCache);
@@ -263,23 +528,43 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     }
 
     if (!hitState.foundHit && hitState.rayDistanceMeters < maximumRayDistanceMeters) {
-        const float rescueStep = max((maximumRayDistanceMeters - hitState.rayDistanceMeters) * (1.0 / 16.0), 0.25);
+        // Bounded-step analytical rescue with explicit sign-change bracketing so rays exhausting 224 steps while
+        // skimming a foreground spire never leap over mid-distance pillars.
+        const float rescueStep =
+            clamp((maximumRayDistanceMeters - hitState.rayDistanceMeters) * (1.0 / 32.0), 0.25, 3.0);
         [loop]
-        for (uint rescueIndex = 0u; rescueIndex < 16u && hitState.rayDistanceMeters < maximumRayDistanceMeters;
+        for (uint rescueIndex = 0u; rescueIndex < 32u && hitState.rayDistanceMeters < maximumRayDistanceMeters;
              ++rescueIndex) {
             const float rescueSignedDistance = evaluateAnalyticalHeightfieldSdfMeters(
                 rayOriginChartMeters + rayDirectionChartUnit * hitState.rayDistanceMeters);
             const float rescueTolerance = 0.02 + 0.001 * hitState.rayDistanceMeters;
-            if (rescueSignedDistance <= rescueTolerance) {
+            if (rescueSignedDistance <= 0.0) {
                 hitState.foundHit = true;
                 hitState.hitUsedHeightfieldFallback = true;
                 hitState.hitRingIndex = sparseSdfRingCount - 1u;
                 hitState.hitToleranceAtBreakMeters = rescueTolerance;
+                hitState.hitVoxelSizeMeters = 0.5;
                 break;
+            }
+            if (rescueSignedDistance <= rescueTolerance) {
+                const float probeDistanceMeters = min(hitState.rayDistanceMeters + 0.35, maximumRayDistanceMeters);
+                const float probeSignedDistance = evaluateAnalyticalHeightfieldSdfMeters(
+                    rayOriginChartMeters + rayDirectionChartUnit * probeDistanceMeters);
+                if (probeSignedDistance <= 0.0) {
+                    hitState.previousRayDistanceMeters = hitState.rayDistanceMeters;
+                    hitState.previousSignedDistanceMeters = rescueSignedDistance;
+                    hitState.rayDistanceMeters = probeDistanceMeters;
+                    hitState.foundHit = true;
+                    hitState.hitUsedHeightfieldFallback = true;
+                    hitState.hitRingIndex = sparseSdfRingCount - 1u;
+                    hitState.hitToleranceAtBreakMeters = rescueTolerance;
+                    hitState.hitVoxelSizeMeters = 0.5;
+                    break;
+                }
             }
             hitState.previousRayDistanceMeters = hitState.rayDistanceMeters;
             hitState.previousSignedDistanceMeters = rescueSignedDistance;
-            hitState.rayDistanceMeters += max(rescueSignedDistance * 0.62, rescueStep);
+            hitState.rayDistanceMeters += min(max(rescueSignedDistance * 0.62, rescueStep), 3.0);
         }
     }
     if (!hitState.foundHit) {
@@ -288,8 +573,11 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
 
     float finalRayDistanceMeters = refinedRayDistanceMeters;
     if (!hasAnalyticallyRefinedHit || refineCrossfadeWeight > 1.0e-4) {
-        const float coarseSecantDistanceMeters = refineCoarseBrickHitSecantMeters(
-            rayOriginChartMeters, rayDirectionChartUnit, maximumRayDistanceMeters, hitState, indirectionCache);
+        const float coarseSecantDistanceMeters =
+            hasPrecomputedCoarseSecant
+                ? precomputedCoarseSecantDistanceMeters
+                : refineCoarseBrickHitSecantMeters(rayOriginChartMeters, rayDirectionChartUnit,
+                                                   maximumRayDistanceMeters, hitState, indirectionCache);
         finalRayDistanceMeters =
             hasAnalyticallyRefinedHit
                 ? lerp(refinedRayDistanceMeters, coarseSecantDistanceMeters, refineCrossfadeWeight)
