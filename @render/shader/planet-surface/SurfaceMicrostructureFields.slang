@@ -1,18 +1,11 @@
 // Analytical procedural microstructure field primitives with exact spatial derivatives for triplanar geological
-// relief: Nyquist wavelength band-limiting, rebase-invariant biplanar Voronoi (Worley 1996) angular rock cleavage
-// facets and irregular fracture borders (zero periodic grids or contour loops), 3-tier stratigraphic bedding ledges,
+// relief: Nyquist wavelength band-limiting, rebase-invariant continuous multi-octave 3D rock ribs and smooth
+// chiseled crag relief (zero polygonal Voronoi mosaic tiles or contour loops), 3-tier stratigraphic bedding ledges,
 // anisotropic wind-sculpted sastrugi/sand grain, and Nyquist-gated sunlit ice-crystal micro-glints.
-// References: Worley (1996); Perlin (2002); Quilez (2020); Jarzynski & Olano (2020) (docs/credits.md).
+// References: Perlin (2002); Quilez (2020); Jarzynski & Olano (2020) (docs/credits.md).
 #pragma once
 
 #include "planet-surface/SurfaceNoisePrimitives.slang"
-
-struct VoronoiRockFacetSample {
-    float edgeDistance;
-    float2 bevelGradientPlane;
-    float2 cellTiltPlane;
-    float cellToneSigned;
-};
 
 float evaluateNyquistAttenuationWeight(float wavelengthMeters, float pixelFootprintMeters) {
     return 1.0 - smoothstep(0.20 * wavelengthMeters, 0.52 * wavelengthMeters, pixelFootprintMeters);
@@ -27,106 +20,83 @@ float4 sampleMetricOctaveThreeDimensional(uint3 biasedVoxelCell, float3 voxelFra
     return float4(latticeSample.x, latticeSample.yzw * frequencyPerMeter);
 }
 
-// Evaluates exact Euclidean Voronoi border distance, bevel gradient, per-cell random cleavage facet tilt, and
-// per-cell mineral tone on a 2D rebase-invariant plane (3x3 neighborhood = 9 cached integer hashes, single pass).
-VoronoiRockFacetSample evaluateVoronoiPlaneFacets(int2 baseCell, float2 localFraction, uint planeSalt) {
-    float2 neighborDeltas[9];
-    float closestDistanceSquared = 1.0e6;
-    int closestFlatIndex = 0;
-    float2 closestDelta = float2(0.0, 0.0);
-    uint3 closestCellIdentifier = uint3(0u, 0u, 0u);
+// Evaluates rebase-invariant 3D quintic gradient noise with optional power-of-two vertical elongation
+// (verticalStretchShift = 0: isotropic, 1: 2x taller vertical rock ribs) and continuous 3D domain warp.
+float4 sampleAnisotropicRockOctaveThreeDimensional(
+    uint3 biasedVoxelCell, float3 voxelFraction, float cellsPerMeter, uint numerator, uint shiftBits,
+    uint verticalStretchShift, float3 warpOffsetLattice, uint3 seedSalt
+) {
+    const uint verticalMask = (1u << verticalStretchShift) - 1u;
+    const float verticalScale = 1.0 / float(1u << verticalStretchShift);
+    const uint3 scaledVoxelCell =
+        uint3(biasedVoxelCell.x, biasedVoxelCell.y >> verticalStretchShift, biasedVoxelCell.z);
+    const float3 scaledVoxelFraction = float3(
+        voxelFraction.x, (float(biasedVoxelCell.y & verticalMask) + voxelFraction.y) * verticalScale, voxelFraction.z);
 
-    int flatIndex = 0;
-    [unroll]
-    for (int offsetY = -1; offsetY <= 1; ++offsetY) {
-        [unroll]
-        for (int offsetX = -1; offsetX <= 1; ++offsetX) {
-            const int2 neighborCell = baseCell + int2(offsetX, offsetY);
-            const uint3 hashKey = uint3(asuint(neighborCell.x), asuint(neighborCell.y), planeSalt);
-            const uint bits = surfaceGrainHashBits(hashKey);
-            const float2 jitter = float2(float(bits & 0xFFFu), float((bits >> 12u) & 0xFFFu)) * (0.82 / 4095.0) + 0.09;
-            const float2 candidateDelta = float2(float(offsetX), float(offsetY)) + jitter - localFraction;
-            neighborDeltas[flatIndex] = candidateDelta;
-            const float distanceSquared = dot(candidateDelta, candidateDelta);
-            if (distanceSquared < closestDistanceSquared) {
-                closestDistanceSquared = distanceSquared;
-                closestFlatIndex = flatIndex;
-                closestDelta = candidateDelta;
-                closestCellIdentifier = hashKey;
-            }
-            ++flatIndex;
-        }
-    }
-
-    float minimumEdgeDistance = 1.0e6;
-    float2 edgeBevelDirection = float2(0.0, 0.0);
-    [unroll]
-    for (int neighborIndex = 0; neighborIndex < 9; ++neighborIndex) {
-        if (neighborIndex == closestFlatIndex) {
-            continue;
-        }
-        const float2 neighborDelta = neighborDeltas[neighborIndex];
-        const float2 separation = neighborDelta - closestDelta;
-        const float separationSquared = dot(separation, separation);
-        if (separationSquared > 1.0e-10) {
-            const float2 separationUnit = separation * rsqrt(separationSquared);
-            const float borderDistance = dot(0.5 * (closestDelta + neighborDelta), separationUnit);
-            if (borderDistance < minimumEdgeDistance) {
-                minimumEdgeDistance = borderDistance;
-                edgeBevelDirection = separationUnit;
-            }
-        }
-    }
-
-    const uint cellBits = surfaceGrainHashBits(closestCellIdentifier + uint3(719u, 1543u, 37u));
-    const float2 cellTilt =
-        float2(float(cellBits & 0x3FFu), float((cellBits >> 10u) & 0x3FFu)) * (2.0 / 1023.0) - 1.0;
-    const float cellTone = float((cellBits >> 20u) & 0x3FFu) * (2.0 / 1023.0) - 1.0;
-
-    VoronoiRockFacetSample sample;
-    sample.edgeDistance = saturate(minimumEdgeDistance);
-    sample.bevelGradientPlane = edgeBevelDirection;
-    sample.cellTiltPlane = cellTilt;
-    sample.cellToneSigned = cellTone;
-    return sample;
+    uint3 baseCell;
+    float3 offset;
+    resolveDyadicRationalCell(scaledVoxelCell, scaledVoxelFraction, numerator, shiftBits, seedSalt, baseCell, offset);
+    const float4 latticeSample = evaluateQuinticGradientNoiseThreeDimensional(baseCell, offset + warpOffsetLattice);
+    const float frequencyPerMeter = (float(numerator) / float(1u << shiftBits)) * cellsPerMeter;
+    return float4(
+        latticeSample.x,
+        latticeSample.y * frequencyPerMeter,
+        latticeSample.z * (frequencyPerMeter * verticalScale),
+        latticeSample.w * frequencyPerMeter);
 }
 
-void accumulateVoronoiAxisProjection(
-    int axisIndex, float axisWeight, uint3 biasedVoxelCell, float3 voxelFraction, float cellsPerMeter,
-    float cellSizeMeters, float2 warpOffsetCells, uint scaleSalt, float bevelWidthFraction, float facetTiltStrength,
-    float bevelSlopeStrength, float toneWeight,
-    inout float heightAccumulated, inout float3 gradientAccumulated, inout float facetToneAccumulated
+// Accumulates one smooth continuous 3D folded rock crag octave (C-infinity smooth abs fold, zero Voronoi polygons).
+void accumulateFoldedRockOctave(
+    float4 rockField, float bandWeight, float foldSoftness, float waveShare, float heightScale,
+    float metricReliefMeters, float toneScale, inout float heightAccumulated, inout float3 gradientAccumulated,
+    inout float rockToneAccumulated
 ) {
-    if (axisWeight <= 1.0e-3) {
+    const float smoothFold = sqrt(rockField.x * rockField.x + foldSoftness);
+    const float foldedValue = 0.52 - smoothFold;
+    const float3 foldedGradient = (-rockField.x / smoothFold) * rockField.yzw;
+    const float foldShare = 1.0 - waveShare;
+    const float combinedHeight = rockField.x * waveShare + foldedValue * foldShare;
+    const float3 combinedGradient = rockField.yzw * waveShare + foldedGradient * foldShare;
+
+    heightAccumulated += combinedHeight * (heightScale * bandWeight);
+    gradientAccumulated += combinedGradient * (metricReliefMeters * bandWeight);
+    rockToneAccumulated += combinedHeight * (toneScale * bandWeight);
+}
+
+// Evaluates continuous multi-octave 3D vertical rock ribs and fine chiseled crag micro-relief across steep faces.
+void accumulateContinuousRockRelief(
+    float cleavageGate, uint3 biasedVoxelCell, float3 voxelFraction, float cellsPerMeter,
+    float isotropicFootprintMeters, float4 macroField, float macroBandWeight, float4 mediumFieldPrimary,
+    float mediumBandWeight, inout float heightAccumulated, inout float3 gradientAccumulated,
+    inout float rockToneAccumulated
+) {
+    const float macroRockWeight = evaluateNyquistAttenuationWeight(2.67, isotropicFootprintMeters) * cleavageGate;
+    const float fineRockWeight = evaluateNyquistAttenuationWeight(0.89, isotropicFootprintMeters) * cleavageGate;
+    if (macroRockWeight <= 1.0e-3 && fineRockWeight <= 1.0e-3) {
         return;
     }
-    const uint2 planeCellsUnsigned =
-        axisIndex == 1 ? biasedVoxelCell.xz : (axisIndex == 0 ? biasedVoxelCell.zy : biasedVoxelCell.xy);
-    const float2 planeLocalMeters =
-        (axisIndex == 1 ? voxelFraction.xz : (axisIndex == 0 ? voxelFraction.zy : voxelFraction.xy)) / cellsPerMeter;
-    const float cellsPerUnit = 1.0 / (cellSizeMeters * cellsPerMeter);
-    const uint2 wrappedOrigin = planeCellsUnsigned & 0x00FFFFFFu;
-    const float2 rawCoordinate = float2(wrappedOrigin) * cellsPerUnit + planeLocalMeters / cellSizeMeters + warpOffsetCells;
-    const float2 floorCoordinate = floor(rawCoordinate);
-    const VoronoiRockFacetSample facet = evaluateVoronoiPlaneFacets(
-        int2(floorCoordinate), rawCoordinate - floorCoordinate, scaleSalt + uint(axisIndex) * 97u);
-
-    // Ink-free angular rock cleavage facet normal tilt (zero dark crack outlines or Voronoi cell-border ink).
-    const float facetInteriorWeight = smoothstep(0.0, 0.14, facet.edgeDistance);
-    const float softFacetBevel =
-        (1.0 - smoothstep(0.02, bevelWidthFraction * 2.2, facet.edgeDistance)) * smoothstep(0.0, 0.03, facet.edgeDistance);
-    const float2 planeGradient =
-        facet.cellTiltPlane * (facetTiltStrength * facetInteriorWeight) -
-        facet.bevelGradientPlane * (bevelSlopeStrength * softFacetBevel);
-
-    const float3 chartGradient = axisIndex == 1
-        ? float3(planeGradient.x, 0.0, planeGradient.y)
-        : (axisIndex == 0 ? float3(0.0, planeGradient.y, planeGradient.x)
-                          : float3(planeGradient.x, planeGradient.y, 0.0));
-
-    heightAccumulated += (0.16 * facet.cellToneSigned * facetInteriorWeight) * axisWeight;
-    gradientAccumulated += chartGradient * axisWeight;
-    facetToneAccumulated += (facet.cellToneSigned * 0.42 * facetInteriorWeight) * toneWeight * axisWeight;
+    if (macroRockWeight > 1.0e-3) {
+        const float3 macroWarp = float3(
+            macroField.x,
+            mediumFieldPrimary.x * 0.45,
+            macroField.w * 14.0) * (0.28 * macroBandWeight);
+        const float4 ribField = sampleAnisotropicRockOctaveThreeDimensional(
+            biasedVoxelCell, voxelFraction, cellsPerMeter, 3u, 5u, 1u, macroWarp, uint3(701u, 1217u, 1879u));
+        accumulateFoldedRockOctave(
+            ribField, macroRockWeight, 0.05, 0.50, 0.14, 3.60, 0.14,
+            heightAccumulated, gradientAccumulated, rockToneAccumulated);
+    }
+    if (fineRockWeight > 1.0e-3) {
+        const float3 fineWarp = float3(
+            mediumFieldPrimary.x,
+            macroField.x * 0.35,
+            mediumFieldPrimary.w * 2.5) * (0.22 * mediumBandWeight);
+        const float4 cragField = sampleAnisotropicRockOctaveThreeDimensional(
+            biasedVoxelCell, voxelFraction, cellsPerMeter, 9u, 5u, 0u, fineWarp, uint3(1307u, 2243u, 3169u));
+        accumulateFoldedRockOctave(
+            cragField, fineRockWeight, 0.07, 0.55, 0.09, 0.74, 0.08,
+            heightAccumulated, gradientAccumulated, rockToneAccumulated);
+    }
 }
 
 void accumulateStratigraphicBeddingField(

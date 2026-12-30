@@ -59,6 +59,9 @@ void GpuSurfelRenderer::release() noexcept {
 
 void GpuSurfelRenderer::setInactiveForCurrentFrame() noexcept {
     activeForCurrentFrame_ = false;
+    needsFullActiveRescatter_ = true;
+    synchronizedBrickPoolGeneration_ = 0U;
+    activeBrickCount_ = 0U;
     lastScatteredBrickCount_ = 0U;
     lastScatterEncodeMilliseconds_ = 0.0;
     lastRasterEncodeMilliseconds_ = 0.0;

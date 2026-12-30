@@ -9,48 +9,62 @@
 struct ColumnContextMetadataCorners {
     uint4 finePackedMetadata;
     float4 fineBilinearWeights;
-    uint coarsePackedMetadata;
+    uint4 coarsePackedMetadata;
+    float4 coarseBilinearWeights;
     float coarseRingBlendWeight;
     bool hasStratigraphyMismatch;
 };
+
+GpuColumnContextCell sampleClipmapRingCellAndPackedMetadata(
+    ColumnContextClipmapBuffer clipmapBuffer, SparseSdfToroidalCornerQuery ringCorners,
+    out uint4 packedMetadataCornersOut, out float4 bilinearWeightsOut) {
+    const GpuColumnContextCell cornerCell00 = loadColumnContextCellFromBuffer(clipmapBuffer, ringCorners.index00);
+    const GpuColumnContextCell cornerCell10 = loadColumnContextCellFromBuffer(clipmapBuffer, ringCorners.index10);
+    const GpuColumnContextCell cornerCell01 = loadColumnContextCellFromBuffer(clipmapBuffer, ringCorners.index01);
+    const GpuColumnContextCell cornerCell11 = loadColumnContextCellFromBuffer(clipmapBuffer, ringCorners.index11);
+    packedMetadataCornersOut = uint4(cornerCell00.packedMetadata, cornerCell10.packedMetadata,
+                                     cornerCell01.packedMetadata, cornerCell11.packedMetadata);
+    const float inverseFractionX = 1.0 - ringCorners.bilinearFraction.x;
+    const float inverseFractionY = 1.0 - ringCorners.bilinearFraction.y;
+    bilinearWeightsOut = float4(inverseFractionX * inverseFractionY, ringCorners.bilinearFraction.x * inverseFractionY,
+                                inverseFractionX * ringCorners.bilinearFraction.y,
+                                ringCorners.bilinearFraction.x * ringCorners.bilinearFraction.y);
+    return blendColumnContextCells(cornerCell00, cornerCell10, cornerCell01, cornerCell11,
+                                   ringCorners.bilinearFraction);
+}
+
+bool hasStratigraphyIndexMismatch(uint referenceStratigraphyIndex, uint4 packedMetadataCorners) {
+    return ((packedMetadataCorners.x >> 10u) & 0x3FFu) != referenceStratigraphyIndex ||
+           ((packedMetadataCorners.y >> 10u) & 0x3FFu) != referenceStratigraphyIndex ||
+           ((packedMetadataCorners.z >> 10u) & 0x3FFu) != referenceStratigraphyIndex ||
+           ((packedMetadataCorners.w >> 10u) & 0x3FFu) != referenceStratigraphyIndex;
+}
 
 GpuColumnContextCell sampleColumnContextCellWithMetadataCorners(SparseSdfGridUniforms grid,
                                                                 ColumnContextClipmapBuffer clipmapBuffer,
                                                                 float2 chartXZ,
                                                                 out ColumnContextMetadataCorners metadataCornersOut) {
     const SparseSdfToroidalCornerQuery corners = resolveToroidalClipmapCorners(grid, chartXZ);
-    const GpuColumnContextCell cell00 = loadColumnContextCellFromBuffer(clipmapBuffer, corners.index00);
-    const GpuColumnContextCell cell10 = loadColumnContextCellFromBuffer(clipmapBuffer, corners.index10);
-    const GpuColumnContextCell cell01 = loadColumnContextCellFromBuffer(clipmapBuffer, corners.index01);
-    const GpuColumnContextCell cell11 = loadColumnContextCellFromBuffer(clipmapBuffer, corners.index11);
-    GpuColumnContextCell fineCell = blendColumnContextCells(cell00, cell10, cell01, cell11, corners.bilinearFraction);
-
-    const float weight00 = (1.0 - corners.bilinearFraction.x) * (1.0 - corners.bilinearFraction.y);
-    const float weight10 = corners.bilinearFraction.x * (1.0 - corners.bilinearFraction.y);
-    const float weight01 = (1.0 - corners.bilinearFraction.x) * corners.bilinearFraction.y;
-    const float weight11 = corners.bilinearFraction.x * corners.bilinearFraction.y;
-
-    metadataCornersOut.finePackedMetadata =
-        uint4(cell00.packedMetadata, cell10.packedMetadata, cell01.packedMetadata, cell11.packedMetadata);
-    metadataCornersOut.fineBilinearWeights = float4(weight00, weight10, weight01, weight11);
-    metadataCornersOut.coarsePackedMetadata = fineCell.packedMetadata;
+    GpuColumnContextCell fineCell = sampleClipmapRingCellAndPackedMetadata(
+        clipmapBuffer, corners, metadataCornersOut.finePackedMetadata, metadataCornersOut.fineBilinearWeights);
+    metadataCornersOut.coarsePackedMetadata = uint4(fineCell.packedMetadata, fineCell.packedMetadata,
+                                                    fineCell.packedMetadata, fineCell.packedMetadata);
+    metadataCornersOut.coarseBilinearWeights = float4(1.0, 0.0, 0.0, 0.0);
     metadataCornersOut.coarseRingBlendWeight = 0.0;
 
-    const uint stratigraphy00 = (cell00.packedMetadata >> 10u) & 0x3FFu;
-    const uint stratigraphy10 = (cell10.packedMetadata >> 10u) & 0x3FFu;
-    const uint stratigraphy01 = (cell01.packedMetadata >> 10u) & 0x3FFu;
-    const uint stratigraphy11 = (cell11.packedMetadata >> 10u) & 0x3FFu;
-    bool mismatch = (stratigraphy00 != stratigraphy10) || (stratigraphy00 != stratigraphy01) ||
-                    (stratigraphy00 != stratigraphy11);
+    const uint referenceStratigraphyIndex = (metadataCornersOut.finePackedMetadata.x >> 10u) & 0x3FFu;
+    bool mismatch = hasStratigraphyIndexMismatch(referenceStratigraphyIndex, metadataCornersOut.finePackedMetadata);
 
     if (corners.coarseRingBlendWeight > 1.0e-4) {
-        const GpuColumnContextCell coarseCell =
-            sampleExactRingColumnContextCell(grid, clipmapBuffer, chartXZ, corners.ringIndex + 1u);
+        const SparseSdfToroidalCornerQuery coarseCorners =
+            resolveToroidalClipmapCornersForExactRing(grid, chartXZ, corners.ringIndex + 1u);
+        const GpuColumnContextCell coarseCell = sampleClipmapRingCellAndPackedMetadata(
+            clipmapBuffer, coarseCorners, metadataCornersOut.coarsePackedMetadata,
+            metadataCornersOut.coarseBilinearWeights);
         const float coarseWeight = saturate(corners.coarseRingBlendWeight);
-        metadataCornersOut.coarsePackedMetadata = coarseCell.packedMetadata;
         metadataCornersOut.coarseRingBlendWeight = coarseWeight;
-        const uint coarseStratigraphy = (coarseCell.packedMetadata >> 10u) & 0x3FFu;
-        mismatch = mismatch || (stratigraphy00 != coarseStratigraphy);
+        mismatch = mismatch ||
+                   hasStratigraphyIndexMismatch(referenceStratigraphyIndex, metadataCornersOut.coarsePackedMetadata);
         fineCell = lerpColumnContextCells(fineCell, coarseCell, coarseWeight);
     }
     metadataCornersOut.hasStratigraphyMismatch = mismatch;
@@ -73,33 +87,29 @@ GpuColumnContextCell resolveVisibilityColumnContextAndConeRadius(
     return columnContext;
 }
 
-StratigraphicHorizonSample blendStratigraphicHorizonSampleAcrossMetadataCorners(
+StratigraphicHorizonSample blendFourMetadataCornersStratigraphicHorizon(
     VolumeStackStratigraphyBuffer stratigraphyRecords, GpuColumnContextCell columnContext,
     GpuGeologicalStackRecipe recipe, float stratigraphicDepthMeters, float filterWidthMeters,
-    ColumnContextMetadataCorners metadataCorners, StratigraphicHorizonSample centerSample) {
-    if (!metadataCorners.hasStratigraphyMismatch) {
-        return centerSample;
-    }
-
-    const uint centerStratigraphyIndex = (columnContext.packedMetadata >> 10u) & 0x3FFu;
+    uint4 packedMetadataCorners, float4 bilinearWeights, uint centerStratigraphyIndex,
+    StratigraphicHorizonSample centerSample) {
     const uint cornerStratigraphyIndices[4] = {
-        (metadataCorners.finePackedMetadata.x >> 10u) & 0x3FFu,
-        (metadataCorners.finePackedMetadata.y >> 10u) & 0x3FFu,
-        (metadataCorners.finePackedMetadata.z >> 10u) & 0x3FFu,
-        (metadataCorners.finePackedMetadata.w >> 10u) & 0x3FFu,
+        (packedMetadataCorners.x >> 10u) & 0x3FFu,
+        (packedMetadataCorners.y >> 10u) & 0x3FFu,
+        (packedMetadataCorners.z >> 10u) & 0x3FFu,
+        (packedMetadataCorners.w >> 10u) & 0x3FFu,
     };
     const float cornerWeights[4] = {
-        metadataCorners.fineBilinearWeights.x,
-        metadataCorners.fineBilinearWeights.y,
-        metadataCorners.fineBilinearWeights.z,
-        metadataCorners.fineBilinearWeights.w,
+        bilinearWeights.x,
+        bilinearWeights.y,
+        bilinearWeights.z,
+        bilinearWeights.w,
     };
 
-    float3 fineAlbedoRgb = float3(0.0, 0.0, 0.0);
-    float fineRoughness = 0.0;
-    float fineHardness = 0.0;
-    float fineBrittleness = 0.0;
-    float fineBandPhase = 0.0;
+    float3 blendedAlbedoRgb = float3(0.0, 0.0, 0.0);
+    float blendedRoughness = 0.0;
+    float blendedHardness = 0.0;
+    float blendedBrittleness = 0.0;
+    float blendedBandPhase = 0.0;
     [unroll]
     for (uint cornerIndex = 0u; cornerIndex < 4u; ++cornerIndex) {
         const float cornerWeight = cornerWeights[cornerIndex];
@@ -112,27 +122,40 @@ StratigraphicHorizonSample blendStratigraphicHorizonSampleAcrossMetadataCorners(
                 ? centerSample
                 : evaluateStratigraphicHorizons3D(stratigraphyRecords, cornerStratigraphyIndex, columnContext, recipe,
                                                   stratigraphicDepthMeters, filterWidthMeters, true);
-        fineAlbedoRgb += cornerSample.linearAlbedoRgb * cornerWeight;
-        fineRoughness += cornerSample.roughness * cornerWeight;
-        fineHardness += cornerSample.hardness * cornerWeight;
-        fineBrittleness += cornerSample.brittleness * cornerWeight;
-        fineBandPhase += cornerSample.stratigraphicBandPhase * cornerWeight;
+        blendedAlbedoRgb += cornerSample.linearAlbedoRgb * cornerWeight;
+        blendedRoughness += cornerSample.roughness * cornerWeight;
+        blendedHardness += cornerSample.hardness * cornerWeight;
+        blendedBrittleness += cornerSample.brittleness * cornerWeight;
+        blendedBandPhase += cornerSample.stratigraphicBandPhase * cornerWeight;
     }
 
     StratigraphicHorizonSample blended = centerSample;
-    blended.linearAlbedoRgb = fineAlbedoRgb;
-    blended.roughness = fineRoughness;
-    blended.hardness = fineHardness;
-    blended.brittleness = fineBrittleness;
-    blended.stratigraphicBandPhase = fineBandPhase;
+    blended.linearAlbedoRgb = blendedAlbedoRgb;
+    blended.roughness = blendedRoughness;
+    blended.hardness = blendedHardness;
+    blended.brittleness = blendedBrittleness;
+    blended.stratigraphicBandPhase = blendedBandPhase;
+    return blended;
+}
+
+StratigraphicHorizonSample blendStratigraphicHorizonSampleAcrossMetadataCorners(
+    VolumeStackStratigraphyBuffer stratigraphyRecords, GpuColumnContextCell columnContext,
+    GpuGeologicalStackRecipe recipe, float stratigraphicDepthMeters, float filterWidthMeters,
+    ColumnContextMetadataCorners metadataCorners, StratigraphicHorizonSample centerSample) {
+    if (!metadataCorners.hasStratigraphyMismatch) {
+        return centerSample;
+    }
+
+    const uint centerStratigraphyIndex = (columnContext.packedMetadata >> 10u) & 0x3FFu;
+    StratigraphicHorizonSample blended = blendFourMetadataCornersStratigraphicHorizon(
+        stratigraphyRecords, columnContext, recipe, stratigraphicDepthMeters, filterWidthMeters,
+        metadataCorners.finePackedMetadata, metadataCorners.fineBilinearWeights, centerStratigraphyIndex, centerSample);
 
     if (metadataCorners.coarseRingBlendWeight > 1.0e-4) {
-        const uint coarseStratigraphyIndex = (metadataCorners.coarsePackedMetadata >> 10u) & 0x3FFu;
-        const StratigraphicHorizonSample coarseSample =
-            coarseStratigraphyIndex == centerStratigraphyIndex
-                ? centerSample
-                : evaluateStratigraphicHorizons3D(stratigraphyRecords, coarseStratigraphyIndex, columnContext, recipe,
-                                                  stratigraphicDepthMeters, filterWidthMeters, true);
+        const StratigraphicHorizonSample coarseSample = blendFourMetadataCornersStratigraphicHorizon(
+            stratigraphyRecords, columnContext, recipe, stratigraphicDepthMeters, filterWidthMeters,
+            metadataCorners.coarsePackedMetadata, metadataCorners.coarseBilinearWeights, centerStratigraphyIndex,
+            centerSample);
         const float coarseWeight = saturate(metadataCorners.coarseRingBlendWeight);
         blended.linearAlbedoRgb = lerp(blended.linearAlbedoRgb, coarseSample.linearAlbedoRgb, coarseWeight);
         blended.roughness = lerp(blended.roughness, coarseSample.roughness, coarseWeight);

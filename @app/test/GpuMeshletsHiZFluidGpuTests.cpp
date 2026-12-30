@@ -1,6 +1,7 @@
 #include "GpuContractTests.hpp"
 
 #include "GpuMeshletsHiZFluidTestHelpers.hpp"
+#include "sparse-sdf/constant/SparseSdfConstants.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
 
 #include <SDL3/SDL_gpu.h>
@@ -114,6 +115,58 @@ namespace {
     std::printf("  [gpu-617] band-a-world-locked active=%d bricks=%u meanDiff=%.3f divPixels=%zu(%.4f%%)\n",
                 bandAActiveOnAllFrames ? 1 : 0, activeBrickCountFinal, comparison.meanAbsoluteChannelDifference,
                 comparison.largeDivergencePixelCount, divergencePercent);
+    return passed;
+}
+
+[[nodiscard]] bool verifyProgressiveBandACutoutConsistency(render::device::GraphicsDevice& graphicsDevice,
+                                                           const render::world::SpaceSkyTextures& skyTextures,
+                                                           const engine::surfaceExplorer::SurfaceRelief& ruggedRelief,
+                                                           const render::world::SpaceSkyLayout& skyLayout,
+                                                           const render::world::PlanetSurfaceDrawOptions& options) {
+    render::world::PlanetSurfaceRenderer progressiveRenderer;
+    if (!progressiveRenderer.initialize(graphicsDevice)) {
+        return false;
+    }
+
+    render::world::PlanetSurfaceDrawOptions progressiveOptions = options;
+    progressiveOptions.allowProgressiveChunkStreaming = true;
+    constexpr std::uint32_t widthPixels = 320U;
+    constexpr std::uint32_t heightPixels = 200U;
+    bool allFramesRendered = true;
+    bool cutoutMatchedActiveStateOnAllFrames = true;
+    bool observedBandAActive = false;
+    bool observedProgressiveActiveBeforeFullWarmup = false;
+
+    for (int frameIndex = 0; frameIndex < 24; ++frameIndex) {
+        const double eastOffsetMeters = frameIndex >= 16 ? static_cast<double>(frameIndex - 15) * 8.0 : 0.0;
+        const auto explorer =
+            makeTestSurfaceExplorer(true, 46.0, 0.5 * std::numbers::pi, -0.24, {eastOffsetMeters, 0.0});
+        const auto frame =
+            renderSurfaceAtResolution(graphicsDevice, progressiveRenderer, skyTextures, explorer, ruggedRelief,
+                                      skyLayout, progressiveOptions, widthPixels, heightPixels);
+        if (frame == nullptr) {
+            allFramesRendered = false;
+            break;
+        }
+        const auto& sparseSdfRenderer = progressiveRenderer.sparseSignedDistanceRenderer();
+        const bool bandAActive = sparseSdfRenderer.isActiveForCurrentFrame();
+        const float cutoutRadiusMeters = sparseSdfRenderer.activeBandACutoutRadiusMeters();
+        const float expectedCutoutRadiusMeters =
+            bandAActive ? render::sparseSdf::sparseSdfBandACutoutRadiusMeters : 0.0f;
+        cutoutMatchedActiveStateOnAllFrames &= (cutoutRadiusMeters == expectedCutoutRadiusMeters);
+        if (bandAActive) {
+            observedBandAActive = true;
+            if (!sparseSdfRenderer.brickPoolState().warmedUp) {
+                observedProgressiveActiveBeforeFullWarmup = true;
+            }
+        }
+    }
+
+    progressiveRenderer.release();
+    const bool passed = allFramesRendered && cutoutMatchedActiveStateOnAllFrames && observedBandAActive;
+    std::printf("  [gpu-617] progressive-band-a-cutout rendered=%d consistent=%d activeSeen=%d preWarmupActive=%d\n",
+                allFramesRendered ? 1 : 0, cutoutMatchedActiveStateOnAllFrames ? 1 : 0, observedBandAActive ? 1 : 0,
+                observedProgressiveActiveBeforeFullWarmup ? 1 : 0);
     return passed;
 }
 
@@ -250,6 +303,7 @@ bool verifyGpuMeshletsHiZFluidGpu(render::device::GraphicsDevice& graphicsDevice
     passed &= verifyNpotHiZConservatismAtResolution(graphicsDevice, skyTextures, ruggedRelief, sunlitSky, options,
                                                     1920U, 1080U);
     passed &= verifyWorldLockedBandASeamContinuity(graphicsDevice, skyTextures, ruggedRelief, sunlitSky, options);
+    passed &= verifyProgressiveBandACutoutConsistency(graphicsDevice, skyTextures, ruggedRelief, sunlitSky, options);
     passed &= verifyGpuFluidSeaIceClassification(graphicsDevice, skyTextures, sunlitSky, options);
     passed &= verifyClipmapNullGuardAndNonPlanetaryFixture(graphicsDevice, skyTextures, options);
 

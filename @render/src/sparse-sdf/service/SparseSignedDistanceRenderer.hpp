@@ -74,7 +74,7 @@ class SparseSignedDistanceRenderer final {
     }
 
     [[nodiscard]] float activeBandACutoutRadiusMeters() const noexcept {
-        return (activeForCurrentFrame_ && brickPoolState_.warmedUp) ? sparseSdfBandACutoutRadiusMeters : 0.0f;
+        return activeForCurrentFrame_ ? sparseSdfBandACutoutRadiusMeters : 0.0f;
     }
 
     [[nodiscard]] bool hasPendingProgressiveBricks() const noexcept {

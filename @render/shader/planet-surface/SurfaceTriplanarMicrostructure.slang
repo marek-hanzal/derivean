@@ -1,8 +1,8 @@
 // Rebase-invariant, analytically filter-width anti-aliased multi-scale triplanar procedural microstructure evaluator
-// spanning 0.08 m to 40 m wavelengths combining self-similar 3D gradient fBm, biplanar Voronoi (Worley 1996)
-// angular rock cleavage facets and irregular fracture borders, sedimentary bedding ledges, anisotropic wind drifts,
-// Toksvig (2005) sub-pixel variance folding, micro-cavity AO, grazing micro-shadowing, and ice-crystal glints.
-// References: Worley (1996); Perlin (2002); Toksvig (2005); Mikkelsen (2010, 2020); Quilez (2020) (docs/credits.md).
+// spanning 0.08 m to 40 m wavelengths combining self-similar 3D gradient fBm, continuous 3D rock ribs and smooth
+// chiseled crag micro-relief (zero polygonal Voronoi mosaic tiles), sedimentary bedding ledges, anisotropic wind
+// drifts, Toksvig (2005) sub-pixel variance folding, micro-cavity AO, grazing micro-shadowing, and ice-crystal glints.
+// References: Perlin (2002); Toksvig (2005); Mikkelsen (2010, 2020); Quilez (2020) (docs/credits.md).
 #pragma once
 
 #include "planet-surface/SurfaceMicrostructureFields.slang"
@@ -38,24 +38,6 @@ void accumulateFractalClastOctave(
     gradientAccumulated += lerp(combinedGradient, clastGradient, granularClastWeight) * (metricHeightMeters * reliefScale);
     clastCavitySignal += (1.0 - smoothstep(-0.62, 0.15, combinedValue)) * (0.45 + 0.55 * granularClastWeight) *
                          bandWeight * cavityScale;
-}
-
-void resolveDominantBiplanarAxes(float3 absoluteNormal, out int majorAxisOut, out int minorAxisOut,
-                                 out float majorWeightOut, out float minorWeightOut) {
-    majorAxisOut = (absoluteNormal.y >= absoluteNormal.x && absoluteNormal.y >= absoluteNormal.z)
-        ? 1
-        : (absoluteNormal.x >= absoluteNormal.z ? 0 : 2);
-    minorAxisOut = majorAxisOut == 1
-        ? (absoluteNormal.x >= absoluteNormal.z ? 0 : 2)
-        : (majorAxisOut == 0 ? (absoluteNormal.y >= absoluteNormal.z ? 1 : 2)
-                             : (absoluteNormal.y >= absoluteNormal.x ? 1 : 0));
-    const float majorProjection =
-        majorAxisOut == 1 ? absoluteNormal.y : (majorAxisOut == 0 ? absoluteNormal.x : absoluteNormal.z);
-    const float minorProjection =
-        minorAxisOut == 1 ? absoluteNormal.y : (minorAxisOut == 0 ? absoluteNormal.x : absoluteNormal.z);
-    const float rawMinor = smoothstep(0.24, 0.72, minorProjection / max(majorProjection, 1.0e-5)) * 0.50;
-    minorWeightOut = rawMinor;
-    majorWeightOut = 1.0 - rawMinor;
 }
 
 SurfaceTriplanarMicrostructureSample evaluateSurfaceTriplanarMicrostructure(
@@ -138,38 +120,15 @@ SurfaceTriplanarMicrostructureSample evaluateSurfaceTriplanarMicrostructure(
         clastCavitySignal += saturate(-microField.x) * microBandWeight * 0.14;
     }
 
-    // 2. Ink-free biplanar angular rock cleavage facets (pure sunlit facet normal tilts, zero black crack borders).
-    float facetToneAccumulated = 0.0;
+    // 2. Continuous 3D vertical rock ribs and smooth chiseled crag micro-relief (zero Voronoi cobblestone polygons).
+    float rockToneAccumulated = 0.0;
     float fractureCavitySignal = vertexFractureProximity * 0.25;
     if (parameters.fractureJointSharpness > 0.04) {
-        int majorAxis = 1;
-        int minorAxis = 0;
-        float majorWeight = 1.0;
-        float minorWeight = 0.0;
-        resolveDominantBiplanarAxes(absoluteNormal, majorAxis, minorAxis, majorWeight, minorWeight);
         const float cleavageGate = parameters.fractureJointSharpness * (0.04 + 0.96 * steepWallShare);
-        const float macroFacetWeight = evaluateNyquistAttenuationWeight(2.4, isotropicFootprintMeters) * cleavageGate;
-        const float subFacetWeight = evaluateNyquistAttenuationWeight(0.68, isotropicFootprintMeters) * cleavageGate;
-        const float2 macroWarp =
-            float2(macroField.x * macroBandWeight, mediumFieldPrimary.x * mediumBandWeight) * 0.24;
-        if (macroFacetWeight > 1.0e-3) {
-            accumulateVoronoiAxisProjection(
-                majorAxis, majorWeight * macroFacetWeight, biasedVoxelCell, voxelFraction, cellsPerMeter, 2.6,
-                macroWarp, 701u, 0.08, 1.55, 0.30, 0.20, heightAccumulated, gradientAccumulated, facetToneAccumulated);
-            accumulateVoronoiAxisProjection(
-                minorAxis, minorWeight * macroFacetWeight, biasedVoxelCell, voxelFraction, cellsPerMeter, 2.6,
-                macroWarp, 701u, 0.08, 1.55, 0.30, 0.20, heightAccumulated, gradientAccumulated, facetToneAccumulated);
-        }
-        if (subFacetWeight > 1.0e-3) {
-            const float2 subWarp =
-                float2(mediumFieldPrimary.x * mediumBandWeight, fineFieldPrimary.x * fineBandWeight) * 0.18;
-            accumulateVoronoiAxisProjection(
-                majorAxis, majorWeight * subFacetWeight, biasedVoxelCell, voxelFraction, cellsPerMeter, 0.85,
-                subWarp, 1307u, 0.07, 0.55, 0.12, 0.10, heightAccumulated, gradientAccumulated, facetToneAccumulated);
-            accumulateVoronoiAxisProjection(
-                minorAxis, minorWeight * subFacetWeight, biasedVoxelCell, voxelFraction, cellsPerMeter, 0.85,
-                subWarp, 1307u, 0.07, 0.55, 0.12, 0.10, heightAccumulated, gradientAccumulated, facetToneAccumulated);
-        }
+        accumulateContinuousRockRelief(
+            cleavageGate, biasedVoxelCell, voxelFraction, cellsPerMeter, isotropicFootprintMeters, macroField,
+            macroBandWeight, mediumFieldPrimary, mediumBandWeight, heightAccumulated, gradientAccumulated,
+            rockToneAccumulated);
     }
 
     // 3. Soft warped 3D sedimentary bedding (seamless Band A <-> Band B) & anisotropic wind drifts.
@@ -217,7 +176,7 @@ SurfaceTriplanarMicrostructureSample evaluateSurfaceTriplanarMicrostructure(
         macroField.x * macroBandWeight * 0.32 + mediumFieldPrimary.x * mediumBandWeight * 0.32 +
         fineFieldPrimary.x * fineBandWeight * 0.22 + microField.x * microBandWeight * 0.14;
     const float albedoGrainSignal =
-        clamp(mineralSpeckle + beddingAlbedoSignal * 0.55 + facetToneAccumulated * 0.25, -1.0, 1.0);
+        clamp(mineralSpeckle + beddingAlbedoSignal * 0.55 + rockToneAccumulated * 0.25, -1.0, 1.0);
     const float roughnessDelta =
         clamp((beddingCavitySignal * 0.20 - mineralSpeckle * 0.35) * parameters.roughnessVariationAmplitude,
               -0.16, 0.16);
