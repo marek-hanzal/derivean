@@ -1,5 +1,5 @@
-// Cohesive GPU compute PBR tile synthesizer (265 lines): synthesizes seamless 512x512 Mip 0 plus groupshared Toksvig
-// Mip 1 (256x256) and Mip 2 (128x128) and exports Mip 2 to scratch for Passes 2..4 down to 1x1.
+// Cohesive GPU compute PBR tile synthesizer (288 lines): synthesizes seamless 512x512 Mip 0 plus groupshared Toksvig
+// Mip 1 (256x256) and Mip 2 (128x128) and exports Mip 2 to scratch for Passes 2..3 down to 1x1.
 // Zero material-class conditionals: every mineral grain, stratified bed, cleavage fracture, wind drift, micro-pore,
 // organic litter cushion, and moisture response emerges smoothly from MaterialSurfaceRecipe physical parameters.
 // References: Perlin (2002); Worley (1996); Toksvig (2005); Lekner & Dorf (1988); Quilez (2013) (docs/credits.md).
@@ -99,19 +99,35 @@ ProceduralPbrScratchTexel synthesizeProceduralPbrSurfaceTexel(float2 unitTexture
         (octaveCoarse.x * 0.35 + octaveMedium.x * 0.35 + octaveFine.x * 0.20 + octaveMicro.x * 0.10) +
         (primaryGrain.cellRandomTone - 0.5) * lerp(0.42, 0.72, grainLogNormalized);
 
-    // 3. Domain-warped periodic cleavage & micro-fracture network (single-pass cellular F1+F2).
+    // 3. Domain-warped periodic cleavage & micro-fracture network (continuous 4u -> 8u lattice blend).
     if (fractureDensity > 0.04) {
-        const uint majorCrackPeriod = fractureDensity > 0.55 ? 8u : 4u;
-        const PeriodicCellularSample majorCrack = evaluatePeriodicCellularTwoDimensional(
-            unitTextureCoordinates + float2(octaveCoarse.x, octaveMedium.x) * 0.048,
-            uint2(majorCrackPeriod, majorCrackPeriod), 0.90, seed + 733u);
+        const float2 crackCoordinates = unitTextureCoordinates + float2(octaveCoarse.x, octaveMedium.x) * 0.048;
         const float crackWidth = lerp(0.055, 0.145, weatheringAge) * lerp(0.75, 1.35, fractureDensity);
-        const float majorCreaseMask = 1.0 - smoothstep(0.008, crackWidth, majorCrack.edgeBisectorDistance);
-        const float majorCreaseSlope = (1.0 - majorCreaseMask) * smoothstep(0.0, crackWidth, majorCrack.edgeBisectorDistance);
+        const float fineCrackWeight = smoothstep(0.35, 0.75, fractureDensity);
+        float majorCreaseMask = 0.0;
+        float2 majorCreaseGradient = float2(0.0, 0.0);
+        if (fineCrackWeight < 0.999) {
+            const PeriodicCellularSample coarseCrack = evaluatePeriodicCellularTwoDimensional(
+                crackCoordinates, uint2(4u, 4u), 0.90, seed + 733u);
+            const float coarseMask = 1.0 - smoothstep(0.008, crackWidth, coarseCrack.edgeBisectorDistance);
+            const float coarseSlope =
+                (1.0 - coarseMask) * smoothstep(0.0, crackWidth, coarseCrack.edgeBisectorDistance);
+            const float coarseWeight = 1.0 - fineCrackWeight;
+            majorCreaseMask += coarseMask * coarseWeight;
+            majorCreaseGradient += coarseCrack.edgeTextureGradient * (coarseSlope * coarseWeight);
+        }
+        if (fineCrackWeight > 0.001) {
+            const PeriodicCellularSample fineCrack = evaluatePeriodicCellularTwoDimensional(
+                crackCoordinates, uint2(8u, 8u), 0.90, seed + 863u);
+            const float fineMask = 1.0 - smoothstep(0.008, crackWidth, fineCrack.edgeBisectorDistance);
+            const float fineSlope = (1.0 - fineMask) * smoothstep(0.0, crackWidth, fineCrack.edgeBisectorDistance);
+            majorCreaseMask += fineMask * fineCrackWeight;
+            majorCreaseGradient += fineCrack.edgeTextureGradient * (fineSlope * fineCrackWeight);
+        }
 
         const float crackDepth = fractureDensity * lerp(0.28, 0.16, weatheringAge);
         heightScalar -= majorCreaseMask * crackDepth;
-        heightTextureGradient += majorCrack.edgeTextureGradient * (majorCreaseSlope * crackDepth * 1.35);
+        heightTextureGradient += majorCreaseGradient * (crackDepth * 1.35);
         cavityOcclusion *= 1.0 - majorCreaseMask * (0.38 * fractureDensity);
         mineralToneSignal -= majorCreaseMask * (0.28 * fractureDensity);
     }
@@ -162,10 +178,13 @@ ProceduralPbrScratchTexel synthesizeProceduralPbrSurfaceTexel(float2 unitTexture
 
     // 7. Fibrous organic litter / bryophyte cushion overlay settling in weathered low crevices.
     float organicMask = 0.0;
+    float organicTuftZeroMean = 0.0;
     if (organicLitterFraction > 0.04) {
-        const float tuftHeight = 0.5 + 0.32 * octaveFine.x + 0.18 * octaveMicro.x;
+        const float tuftDeviation = 0.32 * octaveFine.x + 0.18 * octaveMicro.x;
+        const float tuftHeight = 0.5 + tuftDeviation;
         const float creviceBias = saturate(1.15 - heightScalar);
         organicMask = saturate(organicLitterFraction * (0.65 + 0.35 * creviceBias) * (0.72 + 0.45 * tuftHeight));
+        organicTuftZeroMean = tuftDeviation * organicMask;
         heightScalar = lerp(heightScalar, saturate(heightScalar * 0.65 + tuftHeight * 0.45), organicMask * 0.70);
         heightTextureGradient =
             lerp(heightTextureGradient, (octaveFine.yz * 0.18 + octaveMicro.yz * 0.10), organicMask * 0.55);
@@ -181,11 +200,15 @@ ProceduralPbrScratchTexel synthesizeProceduralPbrSurfaceTexel(float2 unitTexture
         1.0 + (mineralToneSignal * 0.90 + beddingColorShift * 0.30) * albedoContrastAmplitude,
         1.0 + (mineralToneSignal * 0.95 - beddingColorShift * 0.25) * albedoContrastAmplitude);
     // Cavity darkening lives strictly in Normal+Roughness+AO.a (applied via Jimenez multi-bounce AO in deferred shading)
-    // so baked albedo preserves exact mean mineralogyTint without double-darkening flat strata surfaces.
-    const float3 organicDetritusTint = float3(0.062, 0.108, 0.038) * (0.82 + 0.36 * saturate(0.5 + mineralToneSignal));
-    float3 linearAlbedo = clamp(mineralogyTint * clamp(mineralChromaticVariation, float3(0.55), float3(1.45)),
-                                float3(0.008), float3(0.96));
-    linearAlbedo = lerp(linearAlbedo, organicDetritusTint, organicMask * 0.45);
+    // and fibrous organic litter uses zero-mean tuft chromatic modulation so dry baked albedo preserves exact mean-1.0
+    // relative to mineralogyReferenceTint without crushing dark humus under cone AO.
+    const float3 organicChromaticModulation = float3(
+        1.0 + organicTuftZeroMean * 0.34,
+        1.0 + organicTuftZeroMean * 0.46,
+        1.0 + organicTuftZeroMean * 0.22);
+    const float3 combinedChromaticScale =
+        clamp(mineralChromaticVariation * organicChromaticModulation, float3(0.68), float3(1.36));
+    float3 linearAlbedo = clamp(mineralogyTint * combinedChromaticScale, float3(0.008), float3(0.96));
 
     float perceptualRoughness = clamp(
         surfaceRoughnessBase + (0.5 - clampedHeight) * 0.14 - mineralToneSignal * 0.07 + organicMask * 0.10 +

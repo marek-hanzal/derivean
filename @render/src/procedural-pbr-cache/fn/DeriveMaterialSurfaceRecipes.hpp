@@ -19,7 +19,6 @@ namespace derivean::render::proceduralPbrCache {
 struct RegionalSurfaceModulationContext {
     float climaticMoisture = 0.0f;
     float climaticAridity = 0.0f;
-    float regionalWetness = 0.0f;
     float brittleDamage = 0.25f;
     float lithificationFraction = 0.85f;
     float organicBiomassFactor = 0.0f;
@@ -40,10 +39,6 @@ struct RegionalSurfaceModulationContext {
     }
     const engine::terrainArchetypes::WorldArchetypeContext& archetypeContext = *archetypeContextOptional;
 
-    const float rainWetness =
-        std::clamp(static_cast<float>(archetypeContext.livePrecipitationRateMetersPerSecond * 1.5e5), 0.0f, 1.0f);
-    context.regionalWetness = std::clamp(
-        std::max(static_cast<float>(archetypeContext.poreMoistureFraction) * 0.55f, rainWetness), 0.0f, 1.0f);
     context.brittleDamage = std::clamp(static_cast<float>(archetypeContext.brittleDamage), 0.0f, 1.0f);
     context.lithificationFraction =
         std::clamp(static_cast<float>(archetypeContext.sedimentLithificationFraction), 0.0f, 1.0f);
@@ -72,8 +67,9 @@ deriveRegionalMaterialSurfaceRecipes(const RegionalSurfaceModulationContext& reg
             std::clamp(recipe.organicLitterFraction + 0.12f * region.organicBiomassFactor * recipe.porosity *
                                                           (1.0f - recipe.crystalSparkleStrength),
                        0.0f, 0.98f);
-        recipe.moistureFraction =
-            std::clamp(region.regionalWetness * (1.0f - recipe.crystalSparkleStrength), 0.0f, 1.0f);
+        // Keep shared global terrain PBR tiles strictly dry so camera-local moisture never darkens distant terrain;
+        // runtime wetness is evaluated strictly per pixel from authoritative surface wetness and water proximity.
+        recipe.moistureFraction = 0.0f;
         recipe.patternSeed = (recipe.patternSeed ^ (region.regionalPatternSalt * 2654435761U)) | 1U;
         recipe = sanitizeMaterialSurfaceRecipe(recipe);
     }

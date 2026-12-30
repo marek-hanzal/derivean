@@ -27,6 +27,7 @@ TriplanarProceduralPbrSample sampleCachedProceduralPbrTriplanar(
     const float3 sharpWeights = pow(max(absoluteNormal, float3(1.0e-4)), float3(4.0, 4.0, 4.0));
     const float weightSum = max(sharpWeights.x + sharpWeights.y + sharpWeights.z, 1.0e-5);
     const float3 blendWeights = sharpWeights / weightSum;
+    const float3 prunedWeights = max(blendWeights - float3(0.02, 0.02, 0.02), float3(0.0, 0.0, 0.0));
 
     const float horizontalTextureFootprint = max(horizontalFootprintMeters * inverseTileSpanPerMeter, 1.0e-4);
     const float verticalTextureFootprint = max(verticalFootprintMeters * inverseTileSpanPerMeter, 1.0e-4);
@@ -46,7 +47,7 @@ TriplanarProceduralPbrSample sampleCachedProceduralPbrTriplanar(
     float accumulatedWeight = 0.0;
 
     // X-facing cliff walls (YZ plane: u = z, v = y so horizontal bedding runs vertically along chart Y).
-    if (blendWeights.x > 0.02) {
+    if (prunedWeights.x > 0.0) {
         const float2 textureCoordinatesX = scaledPosition.zy;
         const float4 albedoHeightX =
             albedoHeightArray.SampleGrad(float3(textureCoordinatesX, cacheLayerIndex), cliffGradientX, cliffGradientY);
@@ -54,16 +55,16 @@ TriplanarProceduralPbrSample sampleCachedProceduralPbrTriplanar(
             float3(textureCoordinatesX, cacheLayerIndex), cliffGradientX, cliffGradientY);
         const float3 tangentNormalX = decodeProceduralPbrTangentNormal(normalRoughnessOcclusionX.rg);
         const float2 slopeTextureX = -(tangentNormalX.xy / max(tangentNormalX.z, 0.25));
-        accumulatedLinearAlbedo += (albedoHeightX.rgb * albedoHeightX.rgb) * blendWeights.x;
-        accumulatedHeight += albedoHeightX.a * blendWeights.x;
-        accumulatedRoughness += normalRoughnessOcclusionX.b * blendWeights.x;
-        accumulatedOcclusion += normalRoughnessOcclusionX.a * blendWeights.x;
-        accumulatedChartGradient += float3(0.0, slopeTextureX.y, slopeTextureX.x) * blendWeights.x;
-        accumulatedWeight += blendWeights.x;
+        accumulatedLinearAlbedo += (albedoHeightX.rgb * albedoHeightX.rgb) * prunedWeights.x;
+        accumulatedHeight += albedoHeightX.a * prunedWeights.x;
+        accumulatedRoughness += normalRoughnessOcclusionX.b * prunedWeights.x;
+        accumulatedOcclusion += normalRoughnessOcclusionX.a * prunedWeights.x;
+        accumulatedChartGradient += float3(0.0, slopeTextureX.y, slopeTextureX.x) * prunedWeights.x;
+        accumulatedWeight += prunedWeights.x;
     }
 
     // Y-facing ground/plateau surfaces (XZ plane: u = x, v = z).
-    if (blendWeights.y > 0.02) {
+    if (prunedWeights.y > 0.0) {
         const float2 textureCoordinatesY = scaledPosition.xz;
         const float4 albedoHeightY = albedoHeightArray.SampleGrad(
             float3(textureCoordinatesY, cacheLayerIndex), groundGradientX, groundGradientY);
@@ -71,18 +72,18 @@ TriplanarProceduralPbrSample sampleCachedProceduralPbrTriplanar(
             float3(textureCoordinatesY, cacheLayerIndex), groundGradientX, groundGradientY);
         const float3 tangentNormalY = decodeProceduralPbrTangentNormal(normalRoughnessOcclusionY.rg);
         const float2 slopeTextureY = -(tangentNormalY.xy / max(tangentNormalY.z, 0.25));
-        accumulatedLinearAlbedo += (albedoHeightY.rgb * albedoHeightY.rgb) * blendWeights.y;
-        accumulatedHeight += albedoHeightY.a * blendWeights.y;
-        accumulatedRoughness += normalRoughnessOcclusionY.b * blendWeights.y;
+        accumulatedLinearAlbedo += (albedoHeightY.rgb * albedoHeightY.rgb) * prunedWeights.y;
+        accumulatedHeight += albedoHeightY.a * prunedWeights.y;
+        accumulatedRoughness += normalRoughnessOcclusionY.b * prunedWeights.y;
         // Horizontal sedimentary bedding ledges and fracture undercuts express full depth on steep walls (X/Z);
         // flat horizontal caps expose weathered bedding planes with gentler crevice darkening and slope.
-        accumulatedOcclusion += lerp(1.0, normalRoughnessOcclusionY.a, 0.45) * blendWeights.y;
-        accumulatedChartGradient += float3(slopeTextureY.x, 0.0, slopeTextureY.y) * (0.72 * blendWeights.y);
-        accumulatedWeight += blendWeights.y;
+        accumulatedOcclusion += lerp(1.0, normalRoughnessOcclusionY.a, 0.45) * prunedWeights.y;
+        accumulatedChartGradient += float3(slopeTextureY.x, 0.0, slopeTextureY.y) * (0.72 * prunedWeights.y);
+        accumulatedWeight += prunedWeights.y;
     }
 
     // Z-facing cliff walls (XY plane: u = x, v = y so horizontal bedding runs vertically along chart Y).
-    if (blendWeights.z > 0.02) {
+    if (prunedWeights.z > 0.0) {
         const float2 textureCoordinatesZ = scaledPosition.xy;
         const float4 albedoHeightZ =
             albedoHeightArray.SampleGrad(float3(textureCoordinatesZ, cacheLayerIndex), cliffGradientX, cliffGradientY);
@@ -90,18 +91,18 @@ TriplanarProceduralPbrSample sampleCachedProceduralPbrTriplanar(
             float3(textureCoordinatesZ, cacheLayerIndex), cliffGradientX, cliffGradientY);
         const float3 tangentNormalZ = decodeProceduralPbrTangentNormal(normalRoughnessOcclusionZ.rg);
         const float2 slopeTextureZ = -(tangentNormalZ.xy / max(tangentNormalZ.z, 0.25));
-        accumulatedLinearAlbedo += (albedoHeightZ.rgb * albedoHeightZ.rgb) * blendWeights.z;
-        accumulatedHeight += albedoHeightZ.a * blendWeights.z;
-        accumulatedRoughness += normalRoughnessOcclusionZ.b * blendWeights.z;
-        accumulatedOcclusion += normalRoughnessOcclusionZ.a * blendWeights.z;
-        accumulatedChartGradient += float3(slopeTextureZ.x, slopeTextureZ.y, 0.0) * blendWeights.z;
-        accumulatedWeight += blendWeights.z;
+        accumulatedLinearAlbedo += (albedoHeightZ.rgb * albedoHeightZ.rgb) * prunedWeights.z;
+        accumulatedHeight += albedoHeightZ.a * prunedWeights.z;
+        accumulatedRoughness += normalRoughnessOcclusionZ.b * prunedWeights.z;
+        accumulatedOcclusion += normalRoughnessOcclusionZ.a * prunedWeights.z;
+        accumulatedChartGradient += float3(slopeTextureZ.x, slopeTextureZ.y, 0.0) * prunedWeights.z;
+        accumulatedWeight += prunedWeights.z;
     }
 
     const float inverseWeight = 1.0 / max(accumulatedWeight, 1.0e-4);
     const float3 bakedLinearAlbedo = accumulatedLinearAlbedo * inverseWeight;
     const float3 safeReferenceTint = max(mineralogyReferenceTint, float3(0.025, 0.025, 0.025));
-    const float3 rawRelativeScale = clamp(bakedLinearAlbedo / safeReferenceTint, float3(0.58), float3(1.48));
+    const float3 rawRelativeScale = clamp(bakedLinearAlbedo / safeReferenceTint, float3(0.78), float3(1.24));
     const float contrastBlend = saturate(albedoContrastAmplitude * 4.2);
 
     TriplanarProceduralPbrSample result;

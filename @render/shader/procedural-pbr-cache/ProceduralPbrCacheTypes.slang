@@ -22,9 +22,9 @@ struct ProceduralPbrBakeUniforms {
 
 // Matches C++ ProceduralPbrDownsampleUniforms (32 bytes, std140).
 struct ProceduralPbrDownsampleUniforms {
-    // x = sourceExtent, y = mipLevelsToEmit (1..3), z = writeNextScratchFlag, w = reserved.
+    // x = sourceExtent, y = mipLevelsToEmit (1..4), z = writeNextScratchFlag, w = reserved.
     uint4 sourceExtentAndOptions;
-    // x = firstDestinationExtent, y = secondDestinationExtent, z = thirdDestinationExtent, w = reserved.
+    // x = firstDestinationExtent, y = secondDestinationExtent, z = thirdDestinationExtent, w = fourthDestinationExtent.
     uint4 destinationExtents;
 };
 

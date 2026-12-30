@@ -21,10 +21,13 @@ struct ProceduralPbrSlotEntry {
 
 struct ProceduralPbrCacheState {
     std::array<ProceduralPbrSlotEntry, proceduralPbrSlotCapacity> slots{};
-    std::array<std::uint32_t, proceduralPbrMatterClassCount> activeMatterClassSlots{};
-    std::array<MaterialSurfaceRecipe, proceduralPbrMatterClassCount> activeMatterClassRecipes{};
+    std::array<std::uint32_t, proceduralPbrMatterClassCount> committedMatterClassSlots{};
+    std::array<MaterialSurfaceRecipe, proceduralPbrMatterClassCount> committedMatterClassRecipes{};
+    std::array<std::uint32_t, proceduralPbrMatterClassCount> pendingPromotionSlots{};
+    std::array<MaterialSurfaceRecipe, proceduralPbrMatterClassCount> pendingPromotionRecipes{};
     std::array<std::uint32_t, proceduralPbrSlotCapacity> dirtySlotQueue{};
     std::uint32_t dirtySlotCount = 0U;
+    std::uint32_t pendingProgressiveRowCount = 0U;
     std::uint64_t accessSequence = 0U;
     std::uint64_t cacheHitCount = 0U;
     std::uint64_t cacheMissCount = 0U;

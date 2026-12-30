@@ -19,7 +19,56 @@ struct ProceduralPbrSlotAllocationResult {
 
 inline void resetProceduralPbrCacheState(ProceduralPbrCacheState& state) noexcept {
     state = {};
-    state.activeMatterClassSlots.fill(proceduralPbrInvalidSlotIndex);
+    state.committedMatterClassSlots.fill(proceduralPbrInvalidSlotIndex);
+    state.pendingPromotionSlots.fill(proceduralPbrInvalidSlotIndex);
+}
+
+[[nodiscard]] inline bool hasAllCommittedProceduralPbrMatterClasses(const ProceduralPbrCacheState& state) noexcept {
+    for (std::uint32_t rowIndex = 0U; rowIndex < proceduralPbrMatterClassCount; ++rowIndex) {
+        const std::uint32_t slotIndex = state.committedMatterClassSlots[rowIndex];
+        if (slotIndex >= proceduralPbrSlotCapacity || !state.slots[slotIndex].occupied ||
+            !state.slots[slotIndex].bakedOnGpu) {
+            return false;
+        }
+    }
+    return true;
+}
+
+[[nodiscard]] inline std::uint32_t findOccupiedProceduralPbrSlot(const ProceduralPbrCacheState& state,
+                                                                 const MaterialSurfaceRecipeKey& key) noexcept {
+    for (std::uint32_t slotIndex = 0U; slotIndex < proceduralPbrSlotCapacity; ++slotIndex) {
+        const ProceduralPbrSlotEntry& entry = state.slots[slotIndex];
+        if (entry.occupied && entry.key == key) {
+            return slotIndex;
+        }
+    }
+    return proceduralPbrInvalidSlotIndex;
+}
+
+// Protection tiers prevent LRU eviction from overwriting any in-flight bake or actively retained matter-class slot:
+//   2 = hard protected (in-flight pendingSubmission, pendingPromotionSlots, or retained committed slot with no pending
+//       replacement);
+//   1 = soft protected (previously committed slot that already has a pending replacement in the current frame);
+//   0 = freely evictable LRU candidate.
+[[nodiscard]] inline std::uint32_t evaluateProceduralPbrSlotEvictionProtectionTier(const ProceduralPbrCacheState& state,
+                                                                                   std::uint32_t slotIndex) noexcept {
+    if (slotIndex >= proceduralPbrSlotCapacity) {
+        return 2U;
+    }
+    if (state.slots[slotIndex].pendingSubmission) {
+        return 2U;
+    }
+    std::uint32_t protectionTier = 0U;
+    for (std::uint32_t rowIndex = 0U; rowIndex < proceduralPbrMatterClassCount; ++rowIndex) {
+        if (state.pendingPromotionSlots[rowIndex] == slotIndex) {
+            return 2U;
+        }
+        if (state.committedMatterClassSlots[rowIndex] == slotIndex) {
+            const bool hasPendingReplacement = state.pendingPromotionSlots[rowIndex] < proceduralPbrSlotCapacity;
+            protectionTier = std::max(protectionTier, hasPendingReplacement ? 1U : 2U);
+        }
+    }
+    return protectionTier;
 }
 
 inline void enqueueProceduralPbrDirtySlot(ProceduralPbrCacheState& state, std::uint32_t slotIndex) noexcept {
@@ -42,21 +91,20 @@ inline void enqueueProceduralPbrDirtySlot(ProceduralPbrCacheState& state, std::u
     const MaterialSurfaceRecipeKey key = quantizeMaterialSurfaceRecipeKey(recipe);
     ++state.accessSequence;
 
-    for (std::uint32_t slotIndex = 0U; slotIndex < proceduralPbrSlotCapacity; ++slotIndex) {
-        ProceduralPbrSlotEntry& entry = state.slots[slotIndex];
-        if (entry.occupied && entry.key == key) {
-            entry.lastUsedSequence = state.accessSequence;
-            ++state.cacheHitCount;
-            if (!entry.bakedOnGpu) {
-                enqueueProceduralPbrDirtySlot(state, slotIndex);
-            }
-            return ProceduralPbrSlotAllocationResult{
-                .slotIndex = slotIndex,
-                .cacheHit = true,
-                .needsBake = !entry.bakedOnGpu,
-                .evictedExisting = false,
-            };
+    const std::uint32_t existingSlot = findOccupiedProceduralPbrSlot(state, key);
+    if (existingSlot < proceduralPbrSlotCapacity) {
+        ProceduralPbrSlotEntry& entry = state.slots[existingSlot];
+        entry.lastUsedSequence = state.accessSequence;
+        ++state.cacheHitCount;
+        if (!entry.bakedOnGpu && !entry.pendingSubmission) {
+            enqueueProceduralPbrDirtySlot(state, existingSlot);
         }
+        return ProceduralPbrSlotAllocationResult{
+            .slotIndex = existingSlot,
+            .cacheHit = true,
+            .needsBake = !entry.bakedOnGpu && !entry.pendingSubmission,
+            .evictedExisting = false,
+        };
     }
 
     ++state.cacheMissCount;
@@ -71,12 +119,21 @@ inline void enqueueProceduralPbrDirtySlot(ProceduralPbrCacheState& state, std::u
     bool evictedExisting = false;
     if (chosenSlot == proceduralPbrInvalidSlotIndex) {
         evictedExisting = true;
-        chosenSlot = 0U;
-        std::uint64_t oldestSequence = state.slots[0U].lastUsedSequence;
-        for (std::uint32_t slotIndex = 1U; slotIndex < proceduralPbrSlotCapacity; ++slotIndex) {
-            if (state.slots[slotIndex].lastUsedSequence < oldestSequence) {
-                oldestSequence = state.slots[slotIndex].lastUsedSequence;
+        std::uint32_t lowestProtectionTier = 3U;
+        std::uint64_t oldestSequence = ~0ULL;
+        for (std::uint32_t slotIndex = 0U; slotIndex < proceduralPbrSlotCapacity; ++slotIndex) {
+            const std::uint32_t protectionTier = evaluateProceduralPbrSlotEvictionProtectionTier(state, slotIndex);
+            const std::uint64_t candidateSequence = state.slots[slotIndex].lastUsedSequence;
+            if (protectionTier < lowestProtectionTier ||
+                (protectionTier == lowestProtectionTier && candidateSequence < oldestSequence)) {
+                lowestProtectionTier = protectionTier;
+                oldestSequence = candidateSequence;
                 chosenSlot = slotIndex;
+            }
+        }
+        for (std::uint32_t rowIndex = 0U; rowIndex < proceduralPbrMatterClassCount; ++rowIndex) {
+            if (state.committedMatterClassSlots[rowIndex] == chosenSlot) {
+                state.committedMatterClassSlots[rowIndex] = proceduralPbrInvalidSlotIndex;
             }
         }
         ++state.evictionCount;
@@ -108,11 +165,22 @@ inline void finalizeProceduralPbrPendingSubmissions(ProceduralPbrCacheState& sta
         if (wasSubmitted) {
             entry.bakedOnGpu = true;
             ++state.totalBakeCount;
-        } else {
-            enqueueProceduralPbrDirtySlot(state, slotIndex);
         }
         entry.pendingSubmission = false;
     }
+    if (wasSubmitted) {
+        for (std::uint32_t rowIndex = 0U; rowIndex < proceduralPbrMatterClassCount; ++rowIndex) {
+            const std::uint32_t pendingSlot = state.pendingPromotionSlots[rowIndex];
+            if (pendingSlot < proceduralPbrSlotCapacity && state.slots[pendingSlot].occupied &&
+                state.slots[pendingSlot].bakedOnGpu) {
+                state.committedMatterClassSlots[rowIndex] = pendingSlot;
+                state.committedMatterClassRecipes[rowIndex] = state.pendingPromotionRecipes[rowIndex];
+            }
+        }
+    } else {
+        state.dirtySlotCount = 0U;
+    }
+    state.pendingPromotionSlots.fill(proceduralPbrInvalidSlotIndex);
 }
 
 [[nodiscard]] inline ProceduralPbrCacheUniforms buildProceduralPbrCacheUniforms(
@@ -120,6 +188,12 @@ inline void finalizeProceduralPbrPendingSubmissions(ProceduralPbrCacheState& sta
     ProceduralPbrCacheUniforms uniforms{};
     uniforms.cacheStatusAndCounts = {0U, proceduralPbrSlotCapacity, proceduralPbrTileResolution,
                                      proceduralPbrMipLevelCount};
+    uniforms.regionalMoistureAndReserved = {0.0f, 0.0f, 0.0f, 0.0f};
+
+    const auto isSlotReadyForShading = [&](std::uint32_t slotIndex) noexcept {
+        return slotIndex < proceduralPbrSlotCapacity && state.slots[slotIndex].occupied &&
+               (state.slots[slotIndex].bakedOnGpu || state.slots[slotIndex].pendingSubmission);
+    };
 
     std::uint32_t bakedMatterClassCount = 0U;
     for (std::uint32_t rowIndex = 0U; rowIndex < proceduralPbrUniformRowCapacity; ++rowIndex) {
@@ -129,17 +203,21 @@ inline void finalizeProceduralPbrPendingSubmissions(ProceduralPbrCacheState& sta
             uniforms.matterClassMineralogyReferenceTint[rowIndex] = {0.25f, 0.25f, 0.25f, 0.0f};
             continue;
         }
-        const std::uint32_t slotIndex = state.activeMatterClassSlots[rowIndex];
-        const bool slotReady = slotIndex < proceduralPbrSlotCapacity && state.slots[slotIndex].occupied &&
-                               (state.slots[slotIndex].bakedOnGpu || state.slots[slotIndex].pendingSubmission);
+        const std::uint32_t pendingSlot = state.pendingPromotionSlots[rowIndex];
+        const std::uint32_t committedSlot = state.committedMatterClassSlots[rowIndex];
+        const bool pendingReady = isSlotReadyForShading(pendingSlot);
+        const bool committedReady = isSlotReadyForShading(committedSlot);
+        const std::uint32_t boundSlot =
+            pendingReady ? pendingSlot : (committedReady ? committedSlot : proceduralPbrInvalidSlotIndex);
+        const bool slotReady = boundSlot < proceduralPbrSlotCapacity;
         const MaterialSurfaceRecipe& recipe =
-            slotReady ? state.slots[slotIndex].recipe : state.activeMatterClassRecipes[rowIndex];
+            slotReady ? state.slots[boundSlot].recipe : state.committedMatterClassRecipes[rowIndex];
         if (slotReady) {
             ++bakedMatterClassCount;
         }
         const float inverseTileSpan = 1.0f / std::max(recipe.tileWorldSpanMeters, 0.5f);
         uniforms.matterClassSlotAndScale[rowIndex] = {
-            slotReady ? static_cast<float>(slotIndex) : -1.0f,
+            slotReady ? static_cast<float>(boundSlot) : -1.0f,
             inverseTileSpan,
             recipe.porosity,
             recipe.reliefAmplitude,
@@ -156,9 +234,6 @@ inline void finalizeProceduralPbrPendingSubmissions(ProceduralPbrCacheState& sta
             recipe.mineralogyTint.b,
             recipe.surfaceRoughnessBase,
         };
-        if (rowIndex == 0U) {
-            uniforms.regionalMoistureAndReserved = {recipe.moistureFraction, 0.0f, 0.0f, 0.0f};
-        }
     }
 
     uniforms.cacheStatusAndCounts.x = bakedMatterClassCount > 0U ? 1U : 0U;

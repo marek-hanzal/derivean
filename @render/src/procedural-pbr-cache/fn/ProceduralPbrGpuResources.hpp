@@ -15,7 +15,7 @@ namespace derivean::render::proceduralPbrCache::detail {
 struct ProceduralPbrGpuResourceBundle {
     SDL_GPUTexture* albedoHeightArrayTexture = nullptr;
     SDL_GPUTexture* normalRoughnessOcclusionArrayTexture = nullptr;
-    std::array<SDL_GPUTexture*, 4U> dummyMipArrayTextures{};
+    std::array<SDL_GPUTexture*, 6U> dummyMipArrayTextures{};
     SDL_GPUBuffer* mipScratchBufferA = nullptr;
     SDL_GPUBuffer* mipScratchBufferB = nullptr;
     SDL_GPUSampler* trilinearAnisotropicRepeatSampler = nullptr;
@@ -127,10 +127,10 @@ inline void releaseProceduralPbrGpuResources(SDL_GPUDevice* device,
         .resourcePath = "shader/procedural-pbr-cache/DownsampleProceduralPbrMips.comp",
         .readOnlyStorageBufferCount = 1U,
         .readWriteStorageBufferCount = 1U,
-        .readWriteStorageTextureCount = 6U,
+        .readWriteStorageTextureCount = 8U,
         .uniformBufferCount = 1U,
-        .threadCountX = proceduralPbrBakeThreadGroupSize,
-        .threadCountY = proceduralPbrBakeThreadGroupSize,
+        .threadCountX = proceduralPbrDownsampleThreadGroupSize,
+        .threadCountY = proceduralPbrDownsampleThreadGroupSize,
         .threadCountZ = 1U,
     });
 
@@ -147,7 +147,7 @@ inline void releaseProceduralPbrGpuResources(SDL_GPUDevice* device,
 
     constexpr std::size_t textureArraysBytes =
         static_cast<std::size_t>(proceduralPbrFullMipChainTexelsPerSlice) * 4ULL * 2ULL * proceduralPbrSlotCapacity;
-    constexpr std::size_t dummyBytes = 4ULL * 4ULL;
+    constexpr std::size_t dummyBytes = 6ULL * 4ULL;
     resourcesOut.allocatedGpuBytes =
         textureArraysBytes + dummyBytes + proceduralPbrScratchBufferABytes + proceduralPbrScratchBufferBBytes;
     return true;
@@ -183,7 +183,7 @@ inline void releaseProceduralPbrGpuResources(SDL_GPUDevice* device,
     SDL_DispatchGPUCompute(passOne, passOneGroups, passOneGroups, 1U);
     SDL_EndGPUComputePass(passOne);
 
-    // Helper for Passes 2, 3, and 4: emit 1..3 Toksvig-filtered mip levels from scratch buffer with zero aliasing.
+    // Helper for Passes 2 and 3: emit 1..4 Toksvig-filtered mip levels from scratch buffer with zero aliasing.
     const auto dispatchDownsampleStage = [&](SDL_GPUBuffer* sourceScratch, SDL_GPUBuffer* destinationScratch,
                                              std::uint32_t sourceExtent, std::uint32_t baseMipLevel,
                                              std::uint32_t mipLevelsToEmit, bool writeNextScratch) noexcept {
@@ -201,43 +201,44 @@ inline void releaseProceduralPbrGpuResources(SDL_GPUDevice* device,
                                                          0U,
                                                          0U};
         };
-        const std::array<SDL_GPUStorageTextureReadWriteBinding, 6U> stageOutputs{{
+        const std::array<SDL_GPUStorageTextureReadWriteBinding, 8U> stageOutputs{{
             bindMipOrDummy(0U, false, 0U),
             bindMipOrDummy(0U, true, 1U),
             bindMipOrDummy(1U, false, 0U),
             bindMipOrDummy(1U, true, 1U),
             bindMipOrDummy(2U, false, 2U),
             bindMipOrDummy(2U, true, 3U),
+            bindMipOrDummy(3U, false, 4U),
+            bindMipOrDummy(3U, true, 5U),
         }};
         const SDL_GPUStorageBufferReadWriteBinding stageScratchWrite{destinationScratch, false, 0U, 0U, 0U};
         SDL_GPUComputePass* stagePass =
-            SDL_BeginGPUComputePass(commandBuffer, stageOutputs.data(), 6U, &stageScratchWrite, 1U);
+            SDL_BeginGPUComputePass(commandBuffer, stageOutputs.data(), 8U, &stageScratchWrite, 1U);
         if (stagePass == nullptr) {
             return false;
         }
         const std::uint32_t firstExtent = std::max(1U, sourceExtent >> 1U);
         const std::uint32_t secondExtent = std::max(1U, firstExtent >> 1U);
         const std::uint32_t thirdExtent = std::max(1U, secondExtent >> 1U);
+        const std::uint32_t fourthExtent = std::max(1U, thirdExtent >> 1U);
         const ProceduralPbrDownsampleUniforms uniforms{
             .sourceExtentAndOptions = {sourceExtent, mipLevelsToEmit, writeNextScratch ? 1U : 0U, 0U},
-            .destinationExtents = {firstExtent, secondExtent, thirdExtent, 0U},
+            .destinationExtents = {firstExtent, secondExtent, thirdExtent, fourthExtent},
         };
         SDL_BindGPUComputePipeline(stagePass, resources.downsampleMipsPipeline);
         SDL_BindGPUComputeStorageBuffers(stagePass, 0U, &sourceScratch, 1U);
         SDL_PushGPUComputeUniformData(commandBuffer, 0U, &uniforms, sizeof(uniforms));
-        const std::uint32_t groupCount =
-            std::max(1U, (sourceExtent + proceduralPbrBakeThreadGroupSize - 1U) / proceduralPbrBakeThreadGroupSize);
+        const std::uint32_t groupCount = std::max(1U, (sourceExtent + proceduralPbrDownsampleThreadGroupSize - 1U) /
+                                                          proceduralPbrDownsampleThreadGroupSize);
         SDL_DispatchGPUCompute(stagePass, groupCount, groupCount, 1U);
         SDL_EndGPUComputePass(stagePass);
         return true;
     };
 
-    // Pass 2: 128 -> Mip 3 (64), Mip 4 (32), Mip 5 (16) -> scratchB.
-    // Pass 3: 16 -> Mip 6 (8), Mip 7 (4), Mip 8 (2) -> scratchA.
-    // Pass 4: 2 -> Mip 9 (1) (dummy slots bound for unused outputs 1..2).
-    return dispatchDownsampleStage(resources.mipScratchBufferA, resources.mipScratchBufferB, 128U, 3U, 3U, true) &&
-           dispatchDownsampleStage(resources.mipScratchBufferB, resources.mipScratchBufferA, 16U, 6U, 3U, true) &&
-           dispatchDownsampleStage(resources.mipScratchBufferA, resources.mipScratchBufferB, 2U, 9U, 1U, false);
+    // Pass 2: 128 -> Mip 3 (64), Mip 4 (32), Mip 5 (16), Mip 6 (8) -> scratchB (8x8 = 2 KiB).
+    // Pass 3: 8 -> Mip 7 (4), Mip 8 (2), Mip 9 (1) in a single 16x16 workgroup (dummy slots bound for unused level 3).
+    return dispatchDownsampleStage(resources.mipScratchBufferA, resources.mipScratchBufferB, 128U, 3U, 4U, true) &&
+           dispatchDownsampleStage(resources.mipScratchBufferB, resources.mipScratchBufferA, 8U, 7U, 3U, false);
 }
 
 } // namespace derivean::render::proceduralPbrCache::detail

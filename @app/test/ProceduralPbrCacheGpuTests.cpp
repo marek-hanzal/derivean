@@ -1,12 +1,14 @@
-// Cohesive GPU contract test suite (291 lines): validates ProceduralPbrTextureCache VRAM budget (<= 64 MB),
+// Cohesive GPU contract test suite (406 lines): validates ProceduralPbrTextureCache VRAM budget (<= 64 MB),
 // per-slot bake latency (<= 0.5 ms), periodic tile seamlessness, recipe distinctness, Toksvig mip-chain variance
-// reduction, porosity-driven Lekner & Dorf (1988) wetness response, and deterministic LRU eviction/rebake parity.
+// reduction, porosity wetness response, deterministic LRU eviction/rebake, and progressive streaming retention.
 #include "GpuContractTests.hpp"
 #include "ProceduralPbrCacheTestHelpers.hpp"
 
+#include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
 #include "procedural-pbr-cache/constant/ProceduralPbrCacheConstants.hpp"
 #include "procedural-pbr-cache/fn/DeriveMaterialSurfaceRecipes.hpp"
 #include "procedural-pbr-cache/service/ProceduralPbrTextureCache.hpp"
+#include "surface-explorer/schema/SurfaceExplorer.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>
@@ -84,21 +86,39 @@ bool verifyProceduralPbrCacheGpu(render::device::GraphicsDevice& graphicsDevice)
     std::array<std::uint32_t, 4U> recipeSlots{};
     std::array<ProceduralPbrSliceStatistics, 4U> mip0Statistics{};
 
-    // Warm up GPU compute pipelines once before measuring per-slot bake latency.
-    std::uint32_t warmupSlot = 0U;
-    double warmupMilliseconds = 0.0;
-    passed &= bakeSingleRecipeAndWait(device, cache, baselineSurfaceMatterRecipes[2U], warmupSlot, warmupMilliseconds);
+    // Warm up a full 16-slot batch so GPU DVFS exits idle P-state before timing.
+    constexpr std::uint32_t benchmarkBatchSlotCount = 16U;
+    {
+        SDL_GPUCommandBuffer* warmupCommandBuffer = SDL_AcquireGPUCommandBuffer(device);
+        passed &= (warmupCommandBuffer != nullptr);
+        if (warmupCommandBuffer != nullptr) {
+            for (std::uint32_t batchIndex = 0U; batchIndex < benchmarkBatchSlotCount; ++batchIndex) {
+                MaterialSurfaceRecipe warmupRecipe =
+                    baselineSurfaceMatterRecipes[batchIndex % proceduralPbrMatterClassCount];
+                warmupRecipe.patternSeed = 2003U + batchIndex * 73U;
+                std::uint32_t warmupSlot = 0U;
+                passed &= cache.requestAndBakeRecipeSlot(warmupCommandBuffer, warmupRecipe, warmupSlot);
+            }
+            SDL_GPUFence* warmupFence = SDL_SubmitGPUCommandBufferAndAcquireFence(warmupCommandBuffer);
+            passed &= (warmupFence != nullptr && SDL_WaitForGPUFences(device, true, &warmupFence, 1U));
+            if (warmupFence != nullptr) {
+                SDL_ReleaseGPUFence(device, warmupFence);
+            }
+            cache.finishSubmission(true);
+        }
+    }
 
-    // Measure median batched per-slot GPU latency across 3 trials of 8 distinct dirty recipes to isolate pure GPU
-    // bake execution time from per-submit fence overhead and transient OS GPU clock-ramp jitter.
-    std::array<double, 3U> batchTrialMilliseconds{};
-    for (std::uint32_t trialIndex = 0U; trialIndex < 3U; ++trialIndex) {
+    // Measure median batched per-slot GPU latency across 5 trials of 16 distinct dirty recipes (matching a full
+    // cold-landing batch) to isolate pure GPU bake execution time from fence overhead and DVFS ramp jitter.
+    std::array<double, 5U> batchTrialMilliseconds{};
+    for (std::uint32_t trialIndex = 0U; trialIndex < batchTrialMilliseconds.size(); ++trialIndex) {
         const auto batchStarted = std::chrono::steady_clock::now();
         SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(device);
         passed &= (commandBuffer != nullptr);
         if (commandBuffer != nullptr) {
-            for (std::uint32_t batchIndex = 0U; batchIndex < 8U; ++batchIndex) {
-                MaterialSurfaceRecipe batchRecipe = baselineSurfaceMatterRecipes[batchIndex];
+            for (std::uint32_t batchIndex = 0U; batchIndex < benchmarkBatchSlotCount; ++batchIndex) {
+                MaterialSurfaceRecipe batchRecipe =
+                    baselineSurfaceMatterRecipes[batchIndex % proceduralPbrMatterClassCount];
                 batchRecipe.patternSeed = 4001U + trialIndex * 997U + batchIndex * 97U;
                 std::uint32_t batchSlot = 0U;
                 passed &= cache.requestAndBakeRecipeSlot(commandBuffer, batchRecipe, batchSlot);
@@ -111,11 +131,11 @@ bool verifyProceduralPbrCacheGpu(render::device::GraphicsDevice& graphicsDevice)
             cache.finishSubmission(true);
             batchTrialMilliseconds[trialIndex] =
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - batchStarted).count() /
-                8.0;
+                static_cast<double>(benchmarkBatchSlotCount);
         }
     }
     std::sort(batchTrialMilliseconds.begin(), batchTrialMilliseconds.end());
-    const double batchedBakeMilliseconds = batchTrialMilliseconds[1U];
+    const double batchedBakeMilliseconds = batchTrialMilliseconds[2U];
     const bool latencyWithinBudget = (batchedBakeMilliseconds <= 0.50);
     std::printf("[procedural-pbr-cache] bakeLatencyPerSlot=%.3fms (budget<=0.50ms) pass=%d\n", batchedBakeMilliseconds,
                 latencyWithinBudget ? 1 : 0);
@@ -283,6 +303,101 @@ bool verifyProceduralPbrCacheGpu(render::device::GraphicsDevice& graphicsDevice)
                 static_cast<unsigned long long>(cache.cacheMissCount()),
                 (evictionTriggered && bitIdenticalRebake && cacheHitValid) ? 1 : 0);
     passed &= (evictionTriggered && bitIdenticalRebake && cacheHitValid);
+
+    // 7. Verify progressive streaming across a full 13-class regional shift retains committed slots with zero -1.0
+    // fallback pops, protects all committed slots from eviction, and keeps shared terrain cache strictly dry.
+    cache.release();
+    passed &= cache.initialize(graphicsDevice);
+    engine::surfaceExplorer::SurfaceExplorer testExplorer{};
+    render::world::PlanetSurfaceUniforms aridUniforms{};
+    aridUniforms.surfaceWeatheringAndValleyHazeParameters = {0.0f, 1.0f, 0.0f, 0.0f};
+    render::world::PlanetSurfaceUniforms humidUniforms{};
+    humidUniforms.surfaceWeatheringAndValleyHazeParameters = {1.0f, 0.0f, 0.0f, 0.0f};
+
+    const auto runProgressivePrepareFrame = [&](const render::world::PlanetSurfaceUniforms& uniforms,
+                                                ProceduralPbrCacheUniforms& inFrameUniformsOut) noexcept {
+        SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(device);
+        if (commandBuffer == nullptr) {
+            return false;
+        }
+        if (!cache.prepareFrame(commandBuffer, testExplorer, 6'371'000.0, nullptr, uniforms, true)) {
+            SDL_CancelGPUCommandBuffer(commandBuffer);
+            cache.finishSubmission(false);
+            return false;
+        }
+        inFrameUniformsOut = cache.cacheUniforms();
+        SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+        if (fence == nullptr) {
+            cache.finishSubmission(false);
+            return false;
+        }
+        const bool waited = SDL_WaitForGPUFences(device, true, &fence, 1U);
+        SDL_ReleaseGPUFence(device, fence);
+        cache.finishSubmission(waited);
+        return waited;
+    };
+
+    ProceduralPbrCacheUniforms inFrameUniforms{};
+    bool progressiveValid = runProgressivePrepareFrame(aridUniforms, inFrameUniforms);
+    std::array<std::int32_t, proceduralPbrMatterClassCount> initialCommittedSlots{};
+    const auto verifyAllRowsValidAndDistinct =
+        [&](const ProceduralPbrCacheUniforms& cacheUniforms,
+            std::array<std::int32_t, proceduralPbrMatterClassCount>& slotsOut) noexcept {
+            bool frameValid =
+                cacheUniforms.cacheStatusAndCounts.x == 1U && cacheUniforms.regionalMoistureAndReserved.x == 0.0f;
+            for (std::uint32_t rowIndex = 0U; rowIndex < proceduralPbrMatterClassCount; ++rowIndex) {
+                const float rawSlot = cacheUniforms.matterClassSlotAndScale[rowIndex].x;
+                frameValid &= (rawSlot >= 0.0f && rawSlot < static_cast<float>(proceduralPbrSlotCapacity));
+                slotsOut[rowIndex] = static_cast<std::int32_t>(std::lround(rawSlot));
+                for (std::uint32_t previousRow = 0U; previousRow < rowIndex; ++previousRow) {
+                    frameValid &= (slotsOut[rowIndex] != slotsOut[previousRow]);
+                }
+            }
+            return frameValid;
+        };
+
+    std::array<std::int32_t, proceduralPbrMatterClassCount> inFrameSlots{};
+    progressiveValid &= (cache.lastBakedSlotCount() == proceduralPbrMatterClassCount) &&
+                        !cache.hasPendingProgressiveBakes() &&
+                        verifyAllRowsValidAndDistinct(inFrameUniforms, inFrameSlots) &&
+                        verifyAllRowsValidAndDistinct(cache.cacheUniforms(), initialCommittedSlots) &&
+                        (inFrameSlots == initialCommittedSlots);
+
+    std::uint32_t progressiveShiftBakedTotal = 0U;
+    std::array<std::int32_t, proceduralPbrMatterClassCount> finalHumidSlots{};
+    for (std::uint32_t frameIndex = 1U; frameIndex <= 4U; ++frameIndex) {
+        progressiveValid &= runProgressivePrepareFrame(humidUniforms, inFrameUniforms);
+        std::array<std::int32_t, proceduralPbrMatterClassCount> frameSlots{};
+        progressiveValid &= verifyAllRowsValidAndDistinct(inFrameUniforms, inFrameSlots) &&
+                            verifyAllRowsValidAndDistinct(cache.cacheUniforms(), frameSlots) &&
+                            (inFrameSlots == frameSlots);
+        progressiveValid &= (cache.lastBakedSlotCount() <= proceduralPbrMaximumProgressiveBakesPerFrame);
+        progressiveShiftBakedTotal += cache.lastBakedSlotCount();
+        const std::uint32_t promotedCutoff =
+            std::min(frameIndex * proceduralPbrMaximumProgressiveBakesPerFrame, proceduralPbrMatterClassCount);
+        for (std::uint32_t rowIndex = 0U; rowIndex < proceduralPbrMatterClassCount; ++rowIndex) {
+            if (rowIndex < promotedCutoff) {
+                progressiveValid &= (frameSlots[rowIndex] != initialCommittedSlots[rowIndex]);
+            } else {
+                progressiveValid &= (frameSlots[rowIndex] == initialCommittedSlots[rowIndex]);
+            }
+        }
+        progressiveValid &=
+            (frameIndex < 4U ? cache.hasPendingProgressiveBakes() : !cache.hasPendingProgressiveBakes());
+        if (frameIndex == 4U) {
+            finalHumidSlots = frameSlots;
+        }
+    }
+    progressiveValid &= (progressiveShiftBakedTotal == proceduralPbrMatterClassCount);
+    progressiveValid &= runProgressivePrepareFrame(humidUniforms, inFrameUniforms);
+    std::array<std::int32_t, proceduralPbrMatterClassCount> steadyHumidSlots{};
+    progressiveValid &= (cache.lastBakedSlotCount() == 0U) && !cache.hasPendingProgressiveBakes() &&
+                        verifyAllRowsValidAndDistinct(inFrameUniforms, inFrameSlots) &&
+                        verifyAllRowsValidAndDistinct(cache.cacheUniforms(), steadyHumidSlots) &&
+                        (inFrameSlots == finalHumidSlots) && (steadyHumidSlots == finalHumidSlots);
+    std::printf("[procedural-pbr-cache] progressiveShift totalBaked=%u zeroPopAllRows=1 dryCache=1 pass=%d\n",
+                progressiveShiftBakedTotal, progressiveValid ? 1 : 0);
+    passed &= progressiveValid;
 
     cache.release();
     return passed;

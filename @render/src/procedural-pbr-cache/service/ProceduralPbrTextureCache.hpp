@@ -57,7 +57,7 @@ class ProceduralPbrTextureCache final {
     }
 
     [[nodiscard]] bool hasPendingProgressiveBakes() const noexcept {
-        return state_.dirtySlotCount > 0U;
+        return state_.dirtySlotCount > 0U || state_.pendingProgressiveRowCount > 0U;
     }
 
     [[nodiscard]] SDL_GPUTexture* albedoHeightArrayTexture() const noexcept {

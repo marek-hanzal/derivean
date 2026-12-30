@@ -95,19 +95,53 @@ bool ProceduralPbrTextureCache::prepareFrame(SDL_GPUCommandBuffer* commandBuffer
     const std::array<MaterialSurfaceRecipe, proceduralPbrMatterClassCount> recipes =
         deriveRegionalMaterialSurfaceRecipes(region);
 
-    for (std::uint32_t rowIndex = 0U; rowIndex < proceduralPbrMatterClassCount; ++rowIndex) {
-        const ProceduralPbrSlotAllocationResult allocation =
-            touchOrAllocateProceduralPbrSlot(state_, recipes[rowIndex]);
-        state_.activeMatterClassSlots[rowIndex] = allocation.slotIndex;
-        state_.activeMatterClassRecipes[rowIndex] = recipes[rowIndex];
-    }
+    state_.pendingPromotionSlots.fill(proceduralPbrInvalidSlotIndex);
+    state_.pendingProgressiveRowCount = 0U;
 
-    // Warm all 13 canonical matter classes on the very first cold frame (~3 ms once) so frame 1 is 100% converged;
-    // cap subsequent regional/weather shifts during progressive streaming to keep frame times completely stutter-free.
-    const bool coldCacheInitialization = state_.totalBakeCount == 0U;
+    // Warm all 13 canonical matter classes on the first cold frame (~3 ms once) so frame 1 is 100% converged;
+    // cap subsequent regional shifts during progressive streaming while retaining already-baked committed slots.
+    const bool coldCacheInitialization = !hasAllCommittedProceduralPbrMatterClasses(state_);
     const std::uint32_t bakeBudget = (!allowProgressiveStreaming || coldCacheInitialization)
                                          ? proceduralPbrSlotCapacity
                                          : proceduralPbrMaximumProgressiveBakesPerFrame;
+
+    std::array<bool, proceduralPbrMatterClassCount> rowResolved{};
+    for (std::uint32_t rowIndex = 0U; rowIndex < proceduralPbrMatterClassCount; ++rowIndex) {
+        const MaterialSurfaceRecipeKey desiredKey = quantizeMaterialSurfaceRecipeKey(recipes[rowIndex]);
+        const std::uint32_t existingSlot = findOccupiedProceduralPbrSlot(state_, desiredKey);
+        if (existingSlot < proceduralPbrSlotCapacity && state_.slots[existingSlot].bakedOnGpu) {
+            state_.slots[existingSlot].lastUsedSequence = ++state_.accessSequence;
+            ++state_.cacheHitCount;
+            state_.committedMatterClassSlots[rowIndex] = existingSlot;
+            state_.committedMatterClassRecipes[rowIndex] = recipes[rowIndex];
+            rowResolved[rowIndex] = true;
+        }
+    }
+
+    std::uint32_t scheduledBakeCount = 0U;
+    for (std::uint32_t rowIndex = 0U; rowIndex < proceduralPbrMatterClassCount; ++rowIndex) {
+        if (rowResolved[rowIndex]) {
+            continue;
+        }
+        const std::uint32_t committedSlot = state_.committedMatterClassSlots[rowIndex];
+        const bool hasRetainedSlot = committedSlot < proceduralPbrSlotCapacity &&
+                                     state_.slots[committedSlot].occupied && state_.slots[committedSlot].bakedOnGpu;
+        if (scheduledBakeCount < bakeBudget) {
+            const ProceduralPbrSlotAllocationResult allocation =
+                touchOrAllocateProceduralPbrSlot(state_, recipes[rowIndex]);
+            state_.pendingPromotionSlots[rowIndex] = allocation.slotIndex;
+            state_.pendingPromotionRecipes[rowIndex] = recipes[rowIndex];
+            if (allocation.needsBake) {
+                ++scheduledBakeCount;
+            }
+        } else {
+            if (hasRetainedSlot) {
+                state_.slots[committedSlot].lastUsedSequence = ++state_.accessSequence;
+            }
+            ++state_.pendingProgressiveRowCount;
+        }
+    }
+
     if (!drainDirtySlotQueue(commandBuffer, bakeBudget)) {
         return false;
     }
