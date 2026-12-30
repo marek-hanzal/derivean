@@ -20,7 +20,6 @@
 #include "surface-relief/WaveFlowAndCollisionPerformanceContracts.hpp"
 #include "surface-session/SurfaceSessionLifecycleTests.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
-#include "three-band-terrain/ThreeBandTerrainTests.hpp"
 #include "work-queue/WorkQueueTests.hpp"
 
 #include <cstdio>
@@ -79,8 +78,6 @@ int main(int argumentCount, char** argumentValues) try {
         !shouldRunSuite("mesoscaleIncision") || derivean::engine::test::checkMesoscaleIncision();
     const bool stratigraphicSubgrid =
         !shouldRunSuite("stratigraphicSubgrid") || derivean::engine::test::checkStratigraphicSubgrid();
-    const bool threeBandTerrain =
-        !shouldRunSuite("threeBandTerrain") || derivean::engine::test::checkThreeBandTerrain();
     const bool runTerrainArchetypes =
         shouldRunSuite("terrain-archetypes") || selectedSuites.contains("terrainArchetypes");
     const bool terrainArchetypes = !runTerrainArchetypes || derivean::engine::test::checkTerrainArchetypes();
@@ -91,7 +88,7 @@ int main(int argumentCount, char** argumentValues) try {
     std::printf("Engine tests | camera=%s jolt=%s queue=%s planet=%s unifiedRelief=%s shorelineSwash=%s poi=%s "
                 "movement=%s surfaceAimTeleport=%s causalAttribution=%s "
                 "regionalLandscape=%s stratifiedContinuum=%s stratifiedDaytimeCoupling=%s surfaceSession=%s "
-                "brittleDiscontinuity=%s mesoscaleIncision=%s stratigraphicSubgrid=%s threeBandTerrain=%s "
+                "brittleDiscontinuity=%s mesoscaleIncision=%s stratigraphicSubgrid=%s "
                 "terrainArchetypes=%s sandboxPlanet=%s planetaryAutopsy=%s\n",
                 camera ? "PASS" : "FAIL", registration ? "PASS" : "FAIL", queue ? "PASS" : "FAIL",
                 planetEngine ? "PASS" : "FAIL", unifiedRelief ? "PASS" : "FAIL", shorelineSwash ? "PASS" : "FAIL",
@@ -100,12 +97,12 @@ int main(int argumentCount, char** argumentValues) try {
                 stratifiedContinuum ? "PASS" : "FAIL", stratifiedDaytimeCoupling ? "PASS" : "FAIL",
                 surfaceSession ? "PASS" : "FAIL", brittleDiscontinuity ? "PASS" : "FAIL",
                 mesoscaleIncision ? "PASS" : "FAIL", stratigraphicSubgrid ? "PASS" : "FAIL",
-                threeBandTerrain ? "PASS" : "FAIL", terrainArchetypes ? "PASS" : "FAIL",
-                sandboxPlanet ? "PASS" : "FAIL", planetaryAutopsy ? "PASS" : "FAIL");
+                terrainArchetypes ? "PASS" : "FAIL", sandboxPlanet ? "PASS" : "FAIL",
+                planetaryAutopsy ? "PASS" : "FAIL");
     return (camera && registration && queue && planetEngine && unifiedRelief && shorelineSwash && pointsOfInterest &&
             movement && surfaceAimTeleport && causalAttribution && regionalLandscape && stratifiedContinuum &&
             stratifiedDaytimeCoupling && surfaceSession && brittleDiscontinuity && mesoscaleIncision &&
-            stratigraphicSubgrid && threeBandTerrain && terrainArchetypes && sandboxPlanet && planetaryAutopsy)
+            stratigraphicSubgrid && terrainArchetypes && sandboxPlanet && planetaryAutopsy)
                ? 0
                : 1;
 } catch (...) {

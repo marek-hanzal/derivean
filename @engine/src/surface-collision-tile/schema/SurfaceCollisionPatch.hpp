@@ -1,6 +1,6 @@
 #pragma once
 
-#include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
+#include "surface-chart/constant/SurfaceChartResolution.hpp"
 #include "surface-player-collision/constant/SurfacePlayerCollisionSettings.hpp"
 
 #include <Jolt/Jolt.h>

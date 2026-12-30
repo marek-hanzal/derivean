@@ -1,6 +1,6 @@
 #pragma once
 
-#include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
+#include "surface-chart/constant/SurfaceChartResolution.hpp"
 
 namespace derivean::engine::surfaceExplorer {
 

@@ -3,6 +3,7 @@
 #include "archetype-instances/constant/ArchetypeInstanceConstants.hpp"
 #include "archetype-instances/fn/InternalArchetypeInstancePacking.hpp"
 #include "archetype-instances/fn/InternalArchetypeInstanceSupport.hpp"
+#include "sparse-sdf/fn/QueryColumnContextClipmapEnvelope.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/EvaluateMicroClutterArchetype.hpp"
 #include "terrain-archetypes/schema/ArchetypeDebugSettings.hpp"
@@ -92,20 +93,16 @@ void seatAndPackScatteredTileRecords(
 
 } // namespace
 
-void compileCdlodTileArchetypeInstances(
-    std::int32_t tileWestMeters, std::int32_t tileNorthMeters, std::int32_t tileEdgeMeters, std::uint32_t tileLodLevel,
-    std::uint32_t tileCellsPerSide, const engine::surfaceExplorer::SurfaceExplorer& explorer,
-    const engine::surfaceExplorer::SurfaceRelief& relief, double planetRadiusMeters,
-    std::span<const engine::terrainArchetypes::WorldArchetypeContext> interiorContexts,
-    std::span<const double> haloFineElevations, std::uint32_t haloGridSide, double vertexSpacingMeters,
-    CompiledTileArchetypeInstances& compiledOut) {
+void compileClipmapTileArchetypeInstances(std::int32_t tileWestMeters, std::int32_t tileNorthMeters,
+                                          std::int32_t tileEdgeMeters, std::uint32_t tileLodLevel,
+                                          const engine::surfaceExplorer::SurfaceExplorer& explorer,
+                                          const engine::surfaceExplorer::SurfaceRelief& relief,
+                                          double planetRadiusMeters,
+                                          const sparseSdf::ColumnContextClipmapState& columnContextClipmap,
+                                          CompiledTileArchetypeInstances& compiledOut) {
     compiledOut.clear();
     if (tileLodLevel > engine::terrainArchetypes::microClutterMaximumLodLevel || tileEdgeMeters <= 0 ||
-        tileCellsPerSide == 0U || !(planetRadiusMeters > 0.0) || !(vertexSpacingMeters > 0.0)) {
-        return;
-    }
-    const std::uint32_t gridPointsPerSide = tileCellsPerSide + 1U;
-    if (interiorContexts.size() < static_cast<std::size_t>(gridPointsPerSide) * gridPointsPerSide) {
+        !(planetRadiusMeters > 0.0) || !relief.planetaryCells || !relief.planetaryCells->grid) {
         return;
     }
 
@@ -114,20 +111,21 @@ void compileCdlodTileArchetypeInstances(
     const auto lodContext = buildTileClutterLodContext(tileEdgeMeters, tileLodLevel);
     constexpr engine::terrainArchetypes::ArchetypeDebugSettings clutterSettings{.enableFluidChannel = false};
     const std::vector<engine::terrainArchetypes::ArchetypeInstanceRecord> scatteredRecords =
-        (relief.planetaryCells && relief.planetaryCells->grid)
-            ? engine::terrainArchetypes::evaluateMicroClutterTileInstances(tileBounds, relief, lodContext, {},
-                                                                           clutterSettings)
-            : engine::terrainArchetypes::evaluateMicroClutterTileInstances(
-                  tileBounds, interiorContexts[interiorContexts.size() / 2U], lodContext, {}, clutterSettings);
+        engine::terrainArchetypes::evaluateMicroClutterTileInstances(tileBounds, relief, lodContext, {},
+                                                                     clutterSettings);
 
-    const double originEastMeters = static_cast<double>(tileWestMeters);
-    const double originSouthMeters = static_cast<double>(tileNorthMeters);
     seatAndPackScatteredTileRecords(
         scatteredRecords, explorer, planetRadiusMeters,
         [&](double chartEastMeters, double chartSouthMeters) noexcept {
-            return detail::sampleCdlodHeightfieldSupport(chartEastMeters, chartSouthMeters, originEastMeters,
-                                                         originSouthMeters, tileCellsPerSide, vertexSpacingMeters,
-                                                         haloFineElevations, haloGridSide);
+            double elevationMeters = 0.0;
+            glm::vec3 chartNormalUnit{0.0f, 1.0f, 0.0f};
+            const bool valid = sparseSdf::sampleColumnContextBilinearSurfaceSupport(
+                columnContextClipmap, chartEastMeters, chartSouthMeters, elevationMeters, chartNormalUnit);
+            return detail::ChartSurfaceSupportSample{
+                .elevationMeters = elevationMeters,
+                .chartNormalUnit = chartNormalUnit,
+                .valid = valid,
+            };
         },
         compiledOut);
 }

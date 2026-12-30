@@ -5,7 +5,6 @@
 #include "runner/fn/ReadGpuImage.hpp"
 #include "space-sky/schema/SpaceSkyLayout.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
-#include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 
@@ -179,8 +178,6 @@ inline void savePhaseProofImage(const PresentedFrame::Surface& surface, const st
     const engine::surfaceExplorer::SurfaceRelief& relief, double planetRadiusMeters,
     const render::world::SpaceSkyLayout& skyLayout, std::uint32_t widthPixels = 320U,
     std::uint32_t heightPixels = 200U) {
-    engine::surfaceExplorer::SurfaceChunkStream stream{};
-    engine::surfaceExplorer::updateSurfaceChunkStream(stream, explorer.chartMeters, explorer.altitudeMeters);
     render::world::PlanetSurfaceDrawOptions options{};
     options.exposureAdaptationDeltaSeconds = 0.0f;
 
@@ -189,12 +186,11 @@ inline void savePhaseProofImage(const PresentedFrame::Surface& surface, const st
         return PresentedFrame::Surface{nullptr, SDL_DestroySurface};
     }
     const float aspectRatio = static_cast<float>(widthPixels) / static_cast<float>(heightPixels);
-    auto image =
-        readGpuImage(graphicsDevice, widthPixels, heightPixels, {0.0f, 0.0f, 0.0f, 1.0f},
-                     [&](SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget) {
-                         return renderer.draw(commands, colorTarget, depthTarget, skyTextures, explorer, stream,
-                                              planetRadiusMeters, aspectRatio, skyLayout, &relief, options);
-                     });
+    auto image = readGpuImage(graphicsDevice, widthPixels, heightPixels, {0.0f, 0.0f, 0.0f, 1.0f},
+                              [&](SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget) {
+                                  return renderer.draw(commands, colorTarget, depthTarget, skyTextures, explorer,
+                                                       planetRadiusMeters, aspectRatio, skyLayout, &relief, options);
+                              });
     renderer.finishSubmission(static_cast<bool>(image));
     return image;
 }

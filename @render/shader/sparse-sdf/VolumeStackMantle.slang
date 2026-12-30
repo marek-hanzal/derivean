@@ -1,6 +1,6 @@
-// Cohesive VolumeStack Pass 5 surficial mantle & optical projection (254 lines): repose-bounded talus scree,
+// Cohesive VolumeStack Pass 5 surficial mantle & optical projection (246 lines): repose-bounded talus scree,
 // root-bound soil cap with overhanging turf lip, glacial blue-ice & tensile crevasses, wind-drifted snow, and
-// data-driven physical optical projection (Lekner & Dorf 1988 wet darkening; Kokaly et al. 2017 albedos).
+// 100% continuous Band A <-> Band B optical projection (Lekner & Dorf 1988 wet darkening; Kokaly et al. 2017 albedos).
 #pragma once
 
 #include "sparse-sdf/VolumeStackErosion.slang"
@@ -60,6 +60,8 @@ SurficialMantleResult evaluateSurficialMantle3D(SparseSdfGridUniforms grid, floa
     float glacialIceWeight = 0.0;
 
     // 1. Repose-bounded 3D talus / scree accumulation wedge at cliff foot slopes.
+    // Geometric SDF protrusion attenuates cleanly over bandACarvingEnvelope [125..148 m], while optical talus coverage
+    // remains continuous across Band A and Band B so distant slopes match near-field scree seamlessly.
     const float talusThickness = max(recipe.pass4And5Talus.w, 0.0);
     const float talusReposeTangent = max(recipe.pass4And5Talus.z, 0.35);
     if (talusThickness > 0.05 && stackWeight > 1.0e-3) {
@@ -69,12 +71,13 @@ SurficialMantleResult evaluateSurficialMantle3D(SparseSdfGridUniforms grid, floa
         if (talusActivity > 0.02) {
             const float screeRough =
                 0.70 + 0.30 * evaluateWorldLockedNoiseSigned(grid, chartPointMeters, 2.6, 0xE5D6B7u);
-            const float depositMeters = talusThickness * talusActivity * screeRough * bandACarvingEnvelope;
-            const float talusSdf = baseHeightfieldDistanceMeters - depositMeters;
+            const float nominalDepositMeters = talusThickness * talusActivity * screeRough;
+            const float geometricDepositMeters = nominalDepositMeters * bandACarvingEnvelope;
+            const float talusSdf = baseHeightfieldDistanceMeters - geometricDepositMeters;
             const float merged = polynomialSmoothMin(finalSdf, talusSdf, 0.55);
-            if (merged < finalSdf - 0.01) {
-                talusWeight = saturate(talusActivity * (1.0 - smoothstep(0.0, 0.45, talusSdf - merged)));
-            }
+            const float opticalProximity =
+                1.0 - smoothstep(0.0, 0.65, max(baseHeightfieldDistanceMeters - nominalDepositMeters, 0.0));
+            talusWeight = saturate(talusActivity * opticalProximity * smoothstep(0.04, 0.25, nominalDepositMeters));
             finalSdf = merged;
         }
     }
@@ -82,7 +85,8 @@ SurficialMantleResult evaluateSurficialMantle3D(SparseSdfGridUniforms grid, floa
     // 2. Root-bound organic soil/humus mantle cap + overhanging turf lip + stratified cut-bank soil exposure.
     const float soilCapThickness =
         min(max(recipe.pass5Soil.y, 0.0), max(columnContext.surficialThicknesses.x, 0.0) + 0.25);
-    const float thermalSoilGate = smoothstep(255.0, 272.0, temperatureKelvin) * (1.0 - smoothstep(340.0, 360.0, temperatureKelvin));
+    const float thermalSoilGate = smoothstep(255.0, 272.0, temperatureKelvin) *
+                                  (1.0 - smoothstep(340.0, 360.0, temperatureKelvin));
     if (soilCapThickness > 0.02 && soilRetention > 0.02 && thermalSoilGate > 0.02 && stackWeight > 1.0e-3) {
         const float gentleSlopeGate = 1.0 - smoothstep(0.42, 0.95, slopeGradient);
         const float maximumTurfLip = max(recipe.pass5Soil.z, 0.0) * saturate(columnContext.surficialThicknesses.z);
@@ -90,14 +94,17 @@ SurficialMantleResult evaluateSurficialMantle3D(SparseSdfGridUniforms grid, floa
         const float lipExtension = maximumTurfLip * exp(-heightOffset * heightOffset * 6.0) *
                                    smoothstep(0.35, 0.85, slopeGradient) * bandACarvingEnvelope;
         const float effectiveSoilMeters =
-            (soilCapThickness * gentleSlopeGate + lipExtension) * soilRetention * thermalSoilGate * (1.0 - fluidMask);
+            (soilCapThickness * gentleSlopeGate * bandACarvingEnvelope + lipExtension) * soilRetention *
+            thermalSoilGate * (1.0 - fluidMask);
         if (effectiveSoilMeters > 0.01) {
             const float soilSdf = baseHeightfieldDistanceMeters - effectiveSoilMeters;
-            const float merged = polynomialSmoothMin(finalSdf, soilSdf, 0.24);
-            if (merged < finalSdf - 0.005 || gentleSlopeGate > 0.5) {
-                soilWeight = saturate(soilRetention * thermalSoilGate * max(gentleSlopeGate, lipExtension * 4.0));
-            }
-            finalSdf = merged;
+            finalSdf = polynomialSmoothMin(finalSdf, soilSdf, 0.24);
+        }
+        const float nominalSoilMeters =
+            soilCapThickness * gentleSlopeGate * soilRetention * thermalSoilGate * (1.0 - fluidMask);
+        if (nominalSoilMeters > 0.01 || lipExtension > 0.01) {
+            soilWeight = saturate(soilRetention * thermalSoilGate * (1.0 - fluidMask) *
+                                  max(gentleSlopeGate, lipExtension * 4.0));
         }
     }
 
@@ -133,19 +140,21 @@ SurficialMantleResult evaluateSurficialMantle3D(SparseSdfGridUniforms grid, floa
         finalSdf = merged;
     }
 
-    // 4. Wind-drifted leeward & ledge snow accumulation.
+    // 4. Wind-drifted leeward & ledge snow accumulation (optical snow cover preserved continuously into Band B/C!).
     const float snowThickness = min(max(recipe.pass5Cryosphere.x, 0.0), max(columnContext.surficialThicknesses.y, 0.0) + 0.35);
     const float snowColdGate = 1.0 - smoothstep(268.0, 276.0, temperatureKelvin);
     if (snowThickness > 0.02 && snowColdGate > 0.02) {
         const float snowSlopeRetention = 1.0 - smoothstep(0.65, 1.22, slopeGradient);
         const float driftNoise =
             0.70 + 0.30 * evaluateWorldLockedNoiseSigned(grid, chartPointMeters, 6.5, 0xF6E7C8u);
-        const float effectiveSnowMeters =
-            snowThickness * snowColdGate * snowSlopeRetention * driftNoise * (1.0 - fluidMask) * bandACarvingEnvelope;
-        if (effectiveSnowMeters > 0.01) {
-            const float snowSdf = finalSdf - effectiveSnowMeters * 0.45;
+        const float nominalSnowMeters = snowThickness * snowColdGate * snowSlopeRetention * driftNoise * (1.0 - fluidMask);
+        const float geometricSnowMeters = nominalSnowMeters * bandACarvingEnvelope;
+        if (geometricSnowMeters > 0.01) {
+            const float snowSdf = finalSdf - geometricSnowMeters * 0.45;
             finalSdf = polynomialSmoothMin(finalSdf, snowSdf, 0.18);
-            snowWeight = saturate(snowColdGate * snowSlopeRetention * smoothstep(0.02, 0.25, effectiveSnowMeters));
+        }
+        if (nominalSnowMeters > 0.01) {
+            snowWeight = saturate(snowColdGate * snowSlopeRetention * smoothstep(0.02, 0.25, nominalSnowMeters));
         }
     }
 
@@ -154,7 +163,7 @@ SurficialMantleResult evaluateSurficialMantle3D(SparseSdfGridUniforms grid, floa
         return result;
     }
 
-    // Data-driven optical material projection (evaluated once per ray hit!).
+    // Unified data-driven optical material projection (100% identical across Band A SDF and Band B/C GPU Meshlets!).
     float3 albedo = lerp(columnContext.fallbackOptics.xyz, horizonSample.linearAlbedoRgb, stackWeight);
     float roughness = lerp(columnContext.fallbackOptics.w, horizonSample.roughness, stackWeight);
     uint primaryClass = stackWeight > 0.35 ? horizonSample.primaryMatterClass
@@ -223,26 +232,6 @@ SurficialMantleResult evaluateSurficialMantle3D(SparseSdfGridUniforms grid, floa
     const float totalWetness = saturate(max(result.wetness, capillaryWetness));
     albedo = evaluateWetSurfaceAlbedoRgb(albedo, totalWetness * (1.0 - result.snowIceCover * 0.85));
     roughness = lerp(roughness, 0.22, totalWetness * 0.65 * (1.0 - result.snowIceCover));
-
-    // Smoothly blend Band A VolumeStack surface optics AND matter classes into Band B macro fallbackOptics across
-    // the outer 99..137 m transition band so the 135 m Band A <-> Band B seam is visually seamless!
-    const float observerDistanceMeters = length(chartPointMeters - grid.observerChartAndElapsedSeconds.xyz);
-    const float bandACutoutMeters = max(grid.chartUpWorldAndBandACutout.w, 60.0);
-    const float bandAOpticsWeight =
-        1.0 - smoothstep(max(bandACutoutMeters - 36.0, 32.0), bandACutoutMeters + 2.0, observerDistanceMeters);
-    const uint fallbackMatterClass = (columnContext.packedMetadata >> 20u) & 0xFu;
-    albedo = lerp(columnContext.fallbackOptics.xyz, albedo, bandAOpticsWeight);
-    roughness = lerp(columnContext.fallbackOptics.w, roughness, bandAOpticsWeight);
-    if (bandAOpticsWeight < 0.999) {
-        if (bandAOpticsWeight < 0.5) {
-            secondaryClass = primaryClass;
-            primaryClass = fallbackMatterClass;
-            secondaryBlend = bandAOpticsWeight;
-        } else {
-            secondaryClass = fallbackMatterClass;
-            secondaryBlend = 1.0 - bandAOpticsWeight;
-        }
-    }
 
     result.linearAlbedoRgb = clamp(albedo, float3(0.008), float3(0.95));
     result.roughness = saturate(roughness);

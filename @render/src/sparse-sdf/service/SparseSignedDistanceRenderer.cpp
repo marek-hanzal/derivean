@@ -1,6 +1,7 @@
-// Cohesive RAII GPU service (469 lines): owns persistent 9x9x9 R16_FLOAT Sparse SDF Brick Pool (cycle=false),
-// 4-ring R32_UINT indirection clipmaps (cycle=false), toroidal 2D ColumnContextClipmap, compute raymarching into
-// Unified Visibility Buffer Channel 6, and async 144 KB Jolt collision bubble readback.
+// Cohesive RAII GPU service (484 lines): owns persistent 9x9x9 R16_FLOAT Sparse SDF Brick Pool (cycle=false),
+// 4-ring R32_UINT indirection clipmaps (cycle=false), unified 7-ring toroidal 2D ColumnContextClipmap (0.5 m .. 1,048
+// km shared across Band A SDF, Band B/C GPU Meshlets, GPU Fluid, and GPU SurfaceLightingClipmap bake), compute
+// raymarching into Unified Visibility Buffer Channel 6, and async 144 KB Jolt collision bubble readback.
 #include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
@@ -218,7 +219,7 @@ void SparseSignedDistanceRenderer::release() noexcept {
     linearClampSampler_ = nullptr;
     updateIndirectionPipeline_ = bakeBricksPipeline_ = evaluateCollisionBubblePipeline_ = raymarchVisibilityPipeline_ =
         nullptr;
-    supported_ = activeForCurrentFrame_ = false;
+    supported_ = activeForCurrentFrame_ = hasValidClipmapForCurrentFrame_ = frameIdentityChangedThisFrame_ = false;
     activeFrameIdentity_ = {};
     clipmapState_ = {};
     brickPoolState_ = {};
@@ -234,6 +235,8 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(SDL_GPUCommandBuffer* com
                                                        core::WorkQueue* workQueue, bool allowProgressiveStreaming,
                                                        std::uint64_t landingGeneration) {
     activeForCurrentFrame_ = false;
+    hasValidClipmapForCurrentFrame_ = false;
+    frameIdentityChangedThisFrame_ = false;
     lastUploadedBytes_ = 0U;
     lastBakedBrickCount_ = 0U;
     lastBakeEncodeMilliseconds_ = 0.0;
@@ -242,23 +245,22 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(SDL_GPUCommandBuffer* com
         return true;
     }
 
-    // Above 270 m altitude over local relief, observer is well clear of Band A -> let Band B/C CDLOD render 100%.
-    if (explorer.altitudeMeters > sparseSdfBandAOuterRadiusMeters + 120.0) {
-        return true;
-    }
-
     const auto started = std::chrono::steady_clock::now();
     ++frameCounter_;
     collisionBubbleController_.pollCompletedReadbacks();
 
-    const terrainTileManager::TerrainTileFrameIdentity nextIdentity =
-        terrainTileManager::makeTerrainTileFrameIdentity(explorer, *relief, planetRadiusMeters, landingGeneration);
+    const world::SurfaceFrameIdentity nextIdentity =
+        world::makeSurfaceFrameIdentity(explorer, *relief, planetRadiusMeters, landingGeneration);
     const bool identityChanged = !activeFrameIdentity_.initialized || nextIdentity != activeFrameIdentity_;
     if (identityChanged) {
         activeFrameIdentity_ = nextIdentity;
         collisionBubbleController_.invalidate();
     }
+    frameIdentityChangedThisFrame_ = identityChanged;
 
+    // ALWAYS update the unified 7-ring toroidal ColumnContextClipmap (0.5 m .. 1,048 km) at EVERY altitude so Band
+    // B/C GPU Meshlets, GPU Fluid, and GPU SurfaceLightingClipmap have authoritative planetary data even during orbital
+    // descent; Band A Sparse SDF brick baking activates only within 270 m of the terrain!
     bool tablesChanged = false;
     bool liveDeltasChanged = false;
     updateColumnContextClipmapForObserver(clipmapState_, explorer, *relief, planetRadiusMeters, workQueue,
@@ -266,8 +268,6 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(SDL_GPUCommandBuffer* com
 
     const float groundElevation = sampleColumnContextCenterSurfaceElevationMeters(
         clipmapState_, static_cast<float>(explorer.chartMeters.x), static_cast<float>(explorer.chartMeters.y));
-    // Reconstruct exact chart coordinates of the camera eye matching reconstructChartCoordinatesFromEyeRelative
-    // bit-for-bit.
     const double safeRadius = std::max(static_cast<double>(surfaceUniforms.eyeMetersAndRadius.w), 1.0);
     const double projectedX = static_cast<double>(surfaceUniforms.eyeMetersAndRadius.x);
     const double projectedY = static_cast<double>(surfaceUniforms.eyeMetersAndRadius.y);
@@ -286,9 +286,16 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(SDL_GPUCommandBuffer* com
         static_cast<float>(scaledZ * safeRadius),
     };
 
-    planSparseSdfFrameBrickStreaming(brickPoolState_, observerChartMeters, groundElevation, clipmapState_,
-                                     frameCounter_, identityChanged || liveDeltasChanged, allowProgressiveStreaming,
-                                     scratchIndirectionUpdates_, scratchBakeJobs_);
+    const bool bandAEligible = explorer.altitudeMeters <= sparseSdfBandAOuterRadiusMeters + 120.0;
+    scratchIndirectionUpdates_.clear();
+    scratchBakeJobs_.clear();
+    if (bandAEligible) {
+        planSparseSdfFrameBrickStreaming(brickPoolState_, observerChartMeters, groundElevation, clipmapState_,
+                                         frameCounter_, identityChanged || liveDeltasChanged, allowProgressiveStreaming,
+                                         scratchIndirectionUpdates_, scratchBakeJobs_);
+    } else if (identityChanged) {
+        resetSparseSdfBrickPool(brickPoolState_);
+    }
 
     // Build exact world-locked planet anchor (int3 whole meters + float3 fractional meters) for zero noise swimming.
     const glm::dvec3 anchorWorldMeters = explorer.up * planetRadiusMeters;
@@ -301,15 +308,21 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(SDL_GPUCommandBuffer* com
                                    static_cast<float>(anchorWorldMeters.z - anchorWholeDouble.z)};
     const std::uint64_t seed = relief->planetaryCells ? relief->planetaryCells->planetSeed : 0U;
 
-    const auto& innerRing = clipmapState_.ring0;
-    const auto& outerRing = clipmapState_.ring1;
-    const std::uint32_t innerWrapX = static_cast<std::uint32_t>(innerRing.originCellX) & (innerRing.gridSide - 1U);
-    const std::uint32_t innerWrapZ = static_cast<std::uint32_t>(innerRing.originCellZ) & (innerRing.gridSide - 1U);
-    const std::uint32_t outerWrapX = static_cast<std::uint32_t>(outerRing.originCellX) & (outerRing.gridSide - 1U);
-    const std::uint32_t outerWrapZ = static_cast<std::uint32_t>(outerRing.originCellZ) & (outerRing.gridSide - 1U);
-    const std::uint32_t packedRingSides = (innerRing.gridSide & 0xFFFFU) | ((outerRing.gridSide & 0xFFFFU) << 16U);
-    const std::uint32_t packedRingWraps = (innerWrapX & 0xFFU) | ((innerWrapZ & 0xFFU) << 8U) |
-                                          ((outerWrapX & 0xFFU) << 16U) | ((outerWrapZ & 0xFFU) << 24U);
+    std::array<glm::vec4, sparseSdfClipmapRingCount> ringOriginsAndSpacing{};
+    for (std::uint32_t ringIndex = 0U; ringIndex < sparseSdfClipmapRingCount; ++ringIndex) {
+        const ToroidalClipmapRingState& ring = clipmapState_.rings[ringIndex];
+        const std::uint32_t wrapX = static_cast<std::uint32_t>(ring.originCellX) & (ring.gridSide - 1U);
+        const std::uint32_t wrapZ = static_cast<std::uint32_t>(ring.originCellZ) & (ring.gridSide - 1U);
+        const std::uint32_t packedWrap = (wrapX & 0xFFFFU) | ((wrapZ & 0xFFFFU) << 16U);
+        ringOriginsAndSpacing[ringIndex] = glm::vec4{
+            static_cast<float>(ring.originCellX) * ring.cellSpacingMeters,
+            static_cast<float>(ring.originCellZ) * ring.cellSpacingMeters,
+            ring.cellSpacingMeters,
+            std::bit_cast<float>(packedWrap),
+        };
+    }
+
+    const std::uint32_t gridFlags = sparseSdfGridFlagClipmapValid | (bandAEligible ? sparseSdfGridFlagBandAActive : 0U);
     const auto& ringOrigins = brickPoolState_.ringOrigins;
     activeGridUniforms_ = SparseSdfGridUniforms{
         .anchorWorldWholeMetersAndSeedLow = {anchorWhole.x, anchorWhole.y, anchorWhole.z,
@@ -319,19 +332,16 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(SDL_GPUCommandBuffer* com
         .chartEastWorldAndRadius = {static_cast<float>(explorer.east.x), static_cast<float>(explorer.east.y),
                                     static_cast<float>(explorer.east.z), static_cast<float>(planetRadiusMeters)},
         .chartUpWorldAndBandACutout = {static_cast<float>(explorer.up.x), static_cast<float>(explorer.up.y),
-                                       static_cast<float>(explorer.up.z), sparseSdfBandACutoutRadiusMeters},
+                                       static_cast<float>(explorer.up.z),
+                                       bandAEligible ? sparseSdfBandACutoutRadiusMeters : 0.0f},
         .chartSouthWorldAndBandAOuter = {static_cast<float>(explorer.south.x), static_cast<float>(explorer.south.y),
                                          static_cast<float>(explorer.south.z), sparseSdfBandAOuterRadiusMeters},
         .observerChartAndElapsedSeconds = {observerChartMeters.x, observerChartMeters.y, observerChartMeters.z,
                                            surfaceUniforms.solarIrradianceAndLightingOptions.y},
-        .clipmapRing0OriginAndCellSpacing = {static_cast<float>(innerRing.originCellX) * innerRing.cellSpacingMeters,
-                                             static_cast<float>(innerRing.originCellZ) * innerRing.cellSpacingMeters,
-                                             innerRing.cellSpacingMeters, 0.0f},
-        .clipmapRing1OriginAndCellSpacing = {static_cast<float>(outerRing.originCellX) * outerRing.cellSpacingMeters,
-                                             static_cast<float>(outerRing.originCellZ) * outerRing.cellSpacingMeters,
-                                             outerRing.cellSpacingMeters, 0.0f},
-        .clipmapDimensionsAndCounts = {packedRingSides, packedRingWraps,
-                                       static_cast<std::uint32_t>(clipmapState_.liveModificationDeltas.size()), 1U},
+        .clipmapRingOriginsAndSpacing = ringOriginsAndSpacing,
+        .clipmapDimensionsAndCounts = {sparseSdfClipmapRingSide, sparseSdfClipmapRingCount,
+                                       static_cast<std::uint32_t>(clipmapState_.liveModificationDeltas.size()),
+                                       gridFlags},
         .ringBrickOrigin0AndEdge = {ringOrigins[0U].x, ringOrigins[0U].y, ringOrigins[0U].z,
                                     std::bit_cast<std::int32_t>(sparseSdfRingConfigurations[0U].brickEdgeMeters)},
         .ringBrickOrigin1AndEdge = {ringOrigins[1U].x, ringOrigins[1U].y, ringOrigins[1U].z,
@@ -386,22 +396,26 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(SDL_GPUCommandBuffer* com
                                                    static_cast<std::uint32_t>(sizeof(activeGridUniforms_)), true)) {
         return false;
     }
-    if (!detail::recordIndirectionUpdateDispatches(device_, commandBuffer, updateIndirectionPipeline_,
-                                                   indirectionClipmapTexture_, indirectionUpdatesBuffer_,
-                                                   indirectionTransferBuffer_, scratchIndirectionUpdates_) ||
-        !detail::recordBrickBakeDispatches(device_, commandBuffer, bakeBricksPipeline_, brickAtlasTexture_,
-                                           bakeJobsBuffer_, bakeJobsTransferBuffer_, columnContextClipmapBuffer_,
-                                           stackRecipesBuffer_, stratigraphyRecordsBuffer_,
-                                           liveModificationDeltasBuffer_, activeGridUniforms_, scratchBakeJobs_)) {
-        return false;
+
+    hasValidClipmapForCurrentFrame_ = true;
+    if (bandAEligible) {
+        if (!detail::recordIndirectionUpdateDispatches(device_, commandBuffer, updateIndirectionPipeline_,
+                                                       indirectionClipmapTexture_, indirectionUpdatesBuffer_,
+                                                       indirectionTransferBuffer_, scratchIndirectionUpdates_) ||
+            !detail::recordBrickBakeDispatches(device_, commandBuffer, bakeBricksPipeline_, brickAtlasTexture_,
+                                               bakeJobsBuffer_, bakeJobsTransferBuffer_, columnContextClipmapBuffer_,
+                                               stackRecipesBuffer_, stratigraphyRecordsBuffer_,
+                                               liveModificationDeltasBuffer_, activeGridUniforms_, scratchBakeJobs_)) {
+            return false;
+        }
+        lastBakedBrickCount_ = static_cast<std::uint32_t>(scratchBakeJobs_.size());
+        activeForCurrentFrame_ = true;
+        const bool requireImmediateCollisionSync = !explorer.flying && (!allowProgressiveStreaming || identityChanged);
+        collisionBubbleController_.requestRefreshIfNeeded(observerChartMeters, explorer.up, explorer.east,
+                                                          planetRadiusMeters, nextIdentity.liveOverlayRevision,
+                                                          requireImmediateCollisionSync);
     }
 
-    lastBakedBrickCount_ = static_cast<std::uint32_t>(scratchBakeJobs_.size());
-    activeForCurrentFrame_ = true;
-    const bool requireImmediateCollisionSync = !explorer.flying && (!allowProgressiveStreaming || identityChanged);
-    collisionBubbleController_.requestRefreshIfNeeded(observerChartMeters, explorer.up, explorer.east,
-                                                      planetRadiusMeters, nextIdentity.liveOverlayRevision,
-                                                      requireImmediateCollisionSync);
     lastBakeEncodeMilliseconds_ =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     return true;
@@ -463,6 +477,7 @@ void SparseSignedDistanceRenderer::finishSubmission(bool wasSubmitted) noexcept 
                                                                      liveModificationDeltasBuffer_);
     } else if (!wasSubmitted) {
         activeForCurrentFrame_ = false;
+        hasValidClipmapForCurrentFrame_ = false;
     }
 }
 

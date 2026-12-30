@@ -1,9 +1,7 @@
 #pragma once
 
 #include "planet-surface/schema/DynamicFlowAnchorIdentity.hpp"
-#include "planet-surface/schema/SurfaceChunkBoundsKey.hpp"
 #include "planet-surface/schema/SurfaceChunkCacheIdentity.hpp"
-#include "planet-surface/schema/SurfaceChunkCacheKey.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
@@ -12,12 +10,10 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <glm/geometric.hpp>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
-#include <glm/vec4.hpp>
 
 namespace derivean::render::world {
 
@@ -28,34 +24,6 @@ inline constexpr double maximumChartReanchorShiftMeters = 2.5 * engine::surfaceE
     value = (value ^ (value >> 30U)) * 0xbf58476d1ce4e5b9ULL;
     value = (value ^ (value >> 27U)) * 0x94d049bb133111ebULL;
     return value ^ (value >> 31U);
-}
-
-struct SurfaceChunkCacheKeyHash {
-    [[nodiscard]] std::size_t operator()(const SurfaceChunkCacheKey& key) const noexcept {
-        std::uint64_t combined = mixSurfaceChunkHash(static_cast<std::uint32_t>(key.westMeters));
-        combined ^= mixSurfaceChunkHash(static_cast<std::uint32_t>(key.northMeters) + combined);
-        combined ^= mixSurfaceChunkHash((static_cast<std::uint64_t>(static_cast<std::uint32_t>(key.edgeMeters)) << 8U) |
-                                        static_cast<std::uint64_t>(key.encodedEdgeFlags));
-        return static_cast<std::size_t>(mixSurfaceChunkHash(combined));
-    }
-};
-
-struct SurfaceChunkBoundsKeyHash {
-    [[nodiscard]] std::size_t operator()(const SurfaceChunkBoundsKey& key) const noexcept {
-        std::uint64_t combined = mixSurfaceChunkHash(static_cast<std::uint32_t>(key.westMeters));
-        combined ^= mixSurfaceChunkHash(static_cast<std::uint32_t>(key.northMeters) + combined);
-        combined ^= mixSurfaceChunkHash(static_cast<std::uint32_t>(key.edgeMeters) + combined);
-        return static_cast<std::size_t>(mixSurfaceChunkHash(combined));
-    }
-};
-
-[[nodiscard]] inline SurfaceChunkCacheKey makeSurfaceChunkCacheKey(glm::vec4 chunk) noexcept {
-    return SurfaceChunkCacheKey{
-        .westMeters = static_cast<std::int32_t>(std::lround(chunk.x)),
-        .northMeters = static_cast<std::int32_t>(std::lround(chunk.y)),
-        .edgeMeters = static_cast<std::int32_t>(std::lround(chunk.z)),
-        .encodedEdgeFlags = 0U,
-    };
 }
 
 [[nodiscard]] inline glm::dvec3 computeSurfaceChartDirection(const engine::surfaceExplorer::SurfaceExplorer& explorer,

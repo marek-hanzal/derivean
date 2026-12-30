@@ -3,7 +3,7 @@
 #include "camera/fn/CameraOperations.hpp"
 #include "planet-surface/fn/EvaluateLunarIllumination.hpp"
 #include "planet-surface/fn/SurfaceFlashlightSettings.hpp"
-#include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
+#include "surface-chart/constant/SurfaceChartResolution.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
@@ -95,6 +95,44 @@ PlanetSurfaceUniforms buildPlanetSurfaceUniforms(const engine::surfaceExplorer::
     return surface;
 }
 
+PlanetaryReliefElevationBounds evaluatePlanetaryReliefElevationBounds(
+    const engine::surfaceExplorer::SurfaceRelief* relief) noexcept {
+    PlanetaryReliefElevationBounds bounds{};
+    if (relief == nullptr) {
+        return bounds;
+    }
+    const double referenceElevationMeters =
+        engine::surfaceExplorer::surfaceVoxelColumnElevationMeters(relief->reference);
+    bounds.lowestElevationMeters = referenceElevationMeters;
+    bounds.highestElevationMeters = referenceElevationMeters;
+    if (engine::surfaceExplorer::hasSurfaceGap(relief->reference)) {
+        bounds.lowestElevationMeters =
+            std::min(bounds.lowestElevationMeters,
+                     relief->reference.floorLayer * engine::surfaceExplorer::surfaceVoxelHeightMeters);
+    }
+    if (relief->planetaryCells && engine::surfaceExplorer::hasValidPlanetarySurfaceRelief(*relief->planetaryCells)) {
+        const auto& planetary = *relief->planetaryCells;
+        const bool hasRegionalMargins = planetary.hasImpactCraters;
+        const bool hasActiveLandforms =
+            planetary.processFields.valid && planetary.processFields.hasActiveMultiscaleLandforms;
+        const double lowerMarginMeters =
+            (hasRegionalMargins ? 4'000.0 : 0.0) + (hasActiveLandforms ? 1'250.0 : 0.0) +
+            ((!hasRegionalMargins && !hasActiveLandforms && planetary.hasSolidifiedBasaltCrust) ? 12.0 : 0.0);
+        const double upperMarginMeters = (hasRegionalMargins ? 2'500.0 : 0.0) + (hasActiveLandforms ? 1'800.0 : 0.0);
+        bounds.lowestElevationMeters =
+            std::min(bounds.lowestElevationMeters,
+                     planetary.minimumTopLayer * engine::surfaceExplorer::surfaceVoxelHeightMeters - lowerMarginMeters);
+        bounds.highestElevationMeters =
+            std::max(bounds.highestElevationMeters,
+                     planetary.maximumTopLayer * engine::surfaceExplorer::surfaceVoxelHeightMeters + upperMarginMeters);
+    }
+    if (relief->localFlow && engine::surfaceExplorer::hasValidLocalSurfaceFlowSnapshot(*relief->localFlow)) {
+        bounds.lowestElevationMeters =
+            std::min(bounds.lowestElevationMeters, relief->localFlow->minimumElevationMeters - 1.0);
+    }
+    return bounds;
+}
+
 PlanetSurfaceSkyUniforms buildPlanetSurfaceSkyUniforms(
     const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceExplorerView& view,
     const glm::dvec3& viewUp, double radiusMeters, float tangentHalfAngle, float aspectRatio,
@@ -103,34 +141,8 @@ PlanetSurfaceSkyUniforms buildPlanetSurfaceSkyUniforms(
     const glm::dvec3 localObserverFromCenter = view.eyeMeters + glm::dvec3{0.0, radiusMeters, 0.0};
     // Track the lowest authoritative terrain elevation so sub-datum ocean basins and craters on the horizon never
     // trigger premature mean-radius sky clipping above the actual terrain silhouette.
-    double minimumTerrainElevationMeters = 0.0;
-    if (relief != nullptr) {
-        minimumTerrainElevationMeters =
-            std::min(minimumTerrainElevationMeters,
-                     engine::surfaceExplorer::surfaceVoxelColumnElevationMeters(relief->reference));
-        if (engine::surfaceExplorer::hasSurfaceGap(relief->reference)) {
-            minimumTerrainElevationMeters =
-                std::min(minimumTerrainElevationMeters,
-                         relief->reference.floorLayer * engine::surfaceExplorer::surfaceVoxelHeightMeters);
-        }
-        if (relief->planetaryCells &&
-            engine::surfaceExplorer::hasValidPlanetarySurfaceRelief(*relief->planetaryCells)) {
-            const auto& planetary = *relief->planetaryCells;
-            const bool hasRegionalMargins = planetary.hasImpactCraters;
-            const bool hasActiveLandforms =
-                planetary.processFields.valid && planetary.processFields.hasActiveMultiscaleLandforms;
-            const double lowerMarginMeters =
-                (hasRegionalMargins ? 4'000.0 : 0.0) + (hasActiveLandforms ? 1'250.0 : 0.0) +
-                ((!hasRegionalMargins && !hasActiveLandforms && planetary.hasSolidifiedBasaltCrust) ? 12.0 : 0.0);
-            minimumTerrainElevationMeters = std::min(
-                minimumTerrainElevationMeters,
-                planetary.minimumTopLayer * engine::surfaceExplorer::surfaceVoxelHeightMeters - lowerMarginMeters);
-        }
-        if (relief->localFlow && engine::surfaceExplorer::hasValidLocalSurfaceFlowSnapshot(*relief->localFlow)) {
-            minimumTerrainElevationMeters =
-                std::min(minimumTerrainElevationMeters, relief->localFlow->minimumElevationMeters - 1.0);
-        }
-    }
+    const PlanetaryReliefElevationBounds reliefBounds = evaluatePlanetaryReliefElevationBounds(relief);
+    const double minimumTerrainElevationMeters = std::min(0.0, reliefBounds.lowestElevationMeters);
     const double safeRadiusMeters = std::max(radiusMeters, 1.0);
     const double minimumSurfaceOccluderRadiusMeters = std::clamp(
         safeRadiusMeters + minimumTerrainElevationMeters - (relief != nullptr ? 250.0 : 0.0), 1.0, safeRadiusMeters);

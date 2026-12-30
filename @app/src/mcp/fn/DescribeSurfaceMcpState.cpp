@@ -1,21 +1,16 @@
-#include "camera/fn/CameraOperations.hpp"
 #include "geography/fn/GeographicCoordinates.hpp"
+#include "gpu-meshlets/constant/GpuTerrainMeshletConstants.hpp"
 #include "lunar-observation/fn/ObserveMoon.hpp"
 #include "mcp/fn/SurfaceMcpTools.hpp"
 #include "planet-surface/fn/SurfaceFlashlightSettings.hpp"
-#include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
-#include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
+#include "surface-chart/constant/SurfaceChartResolution.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-session/fn/EvaluatePlanetSkyObservation.hpp"
-#include "terrain-tile-manager/fn/PlanCdlodTerrainQuadtree.hpp"
 
 #include <cstdint>
-#include <glm/gtc/matrix_transform.hpp>
-#include <glm/trigonometric.hpp>
 #include <string>
 #include <utility>
-#include <vector>
 
 namespace derivean::application {
 
@@ -50,24 +45,7 @@ nlohmann::json describeSurfaceStateMcp(const PlanetControl& planet,
         const auto view =
             engine::surfaceExplorer::readSurfaceExplorerView(surface.explorer, radiusMeters, surface.relief.get());
         if (activeTileCount == 0U && surface.relief != nullptr) {
-            const float farPlaneMeters =
-                4.0f * static_cast<float>(engine::surfaceExplorer::outerSurfaceChartExtentMeters);
-            const glm::mat4 projection =
-                engine::camera::computeReversedZProjectionMatrix(glm::radians(60.0f), 1.6f, 0.06f, farPlaneMeters);
-            const render::world::PlanetSurfaceUniforms queryUniforms{
-                .viewProjection =
-                    projection * glm::lookAt(glm::vec3{0.0f}, glm::vec3(view.look), glm::vec3(view.radialUp)),
-                .eyeMetersAndRadius = {glm::vec3(view.eyeMeters), static_cast<float>(radiusMeters)},
-                .localSunAndCellsPerSide = {glm::vec3{0.0f, 1.0f, 0.0f}, 64.0f},
-            };
-            const render::terrainTileManager::TerrainTileCpuCacheMap emptyTileCache{};
-            render::terrainTileManager::CdlodQuadtreeHysteresisState queryHysteresis{};
-            std::vector<render::terrainTileManager::DesiredTerrainTile> desiredCameraTiles;
-            std::vector<render::terrainTileManager::DesiredTerrainTile> desiredShadowOnlyTiles;
-            render::terrainTileManager::planCdlodTerrainQuadtree(surface.explorer, *surface.relief, radiusMeters,
-                                                                 queryUniforms, emptyTileCache, queryHysteresis,
-                                                                 desiredCameraTiles, desiredShadowOnlyTiles);
-            activeTileCount = desiredCameraTiles.size();
+            activeTileCount = render::gpuMeshlets::gpuTerrainMeshletTotalCount;
             data["activeTileCount"] = activeTileCount;
             data["streamedChunkCount"] = activeTileCount;
         }

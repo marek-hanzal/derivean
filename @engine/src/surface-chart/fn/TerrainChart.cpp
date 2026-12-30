@@ -1,7 +1,7 @@
 #include "surface-chart/fn/TerrainChart.hpp"
 
+#include "surface-chart/constant/SurfaceChartResolution.hpp"
 #include "surface-chart/fn/EquiangularChartAnchor.hpp"
-#include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 

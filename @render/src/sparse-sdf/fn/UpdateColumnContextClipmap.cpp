@@ -1,3 +1,6 @@
+// Cohesive unified 7-ring toroidal ColumnContextClipmap updater (265 lines): computes dirty toroidal edge strips
+// across Rings 0..6 (0.5 m .. 1,048 km), evaluates cells in parallel via WorkQueue, refines finite-difference slopes,
+// and emits compact dirty byte spans for GPU upload.
 #include "sparse-sdf/fn/UpdateColumnContextClipmap.hpp"
 
 #include "planet-columns/schema/PlanetColumns.hpp"
@@ -18,12 +21,13 @@
 namespace derivean::render::sparseSdf {
 namespace {
 
-void evaluateRingDirtyCells(ColumnContextClipmapState& clipmapState, ToroidalClipmapRingState& ring,
+void evaluateRingDirtyCells(ColumnContextClipmapState& clipmapState, std::uint32_t ringIndex,
                             std::int32_t targetOriginX, std::int32_t targetOriginZ, bool fullRebuild,
                             const engine::surfaceExplorer::SurfaceExplorer& explorer,
                             const engine::surfaceExplorer::SurfaceRelief& relief, double planetRadiusMeters,
                             core::WorkQueue* workQueue, std::vector<DirtyClipmapBufferSpan>& dirtySpansOut,
-                            bool& tablesChangedOut) {
+                            bool& tablesChangedOut, std::uint32_t& dirtyRingMaskInOut) {
+    ToroidalClipmapRingState& ring = clipmapState.rings[ringIndex];
     const std::uint32_t side = ring.gridSide;
     const std::uint32_t mask = side - 1U;
     const std::int32_t deltaX = targetOriginX - ring.originCellX;
@@ -138,6 +142,28 @@ void evaluateRingDirtyCells(ColumnContextClipmapState& clipmapState, ToroidalCli
 
     refineColumnContextRingSlopes(clipmapState, ring, targetOriginX, targetOriginZ, dirtyRows);
 
+    // Refresh per-ring fluid & high-emission counters from this updated ring.
+    std::uint32_t translucentCount = 0U;
+    std::uint32_t opaqueCount = 0U;
+    std::uint32_t emissionCount = 0U;
+    const std::uint32_t ringEnd = ring.bufferBaseCellOffset + side * side;
+    for (std::uint32_t slot = ring.bufferBaseCellOffset; slot < ringEnd; ++slot) {
+        const std::uint32_t flags = (clipmapState.cpuCells[slot].packedMetadata >> 24U) & 0xFFU;
+        if ((flags & sparseSdfColumnFlagHasActiveFluidSurface) != 0U) {
+            if ((flags & sparseSdfColumnFlagIsOpaqueFluid) != 0U) {
+                ++opaqueCount;
+            } else {
+                ++translucentCount;
+            }
+        }
+        if ((flags & sparseSdfColumnFlagHasHighEmission) != 0U) {
+            ++emissionCount;
+        }
+    }
+    clipmapState.ringTranslucentFluidCellCounts[ringIndex] = translucentCount;
+    clipmapState.ringOpaqueFluidCellCounts[ringIndex] = opaqueCount;
+    clipmapState.ringHighEmissionCellCounts[ringIndex] = emissionCount;
+
     // Coalesce dirty toroidal rows into compact contiguous upload spans.
     std::uint32_t spanStartRow = side;
     for (std::uint32_t row = 0U; row <= side; ++row) {
@@ -153,17 +179,25 @@ void evaluateRingDirtyCells(ColumnContextClipmapState& clipmapState, ToroidalCli
         }
     }
     clipmapState.lastDirtyCellCount += static_cast<std::uint32_t>(dirtyCoordinates.size());
+    dirtyRingMaskInOut |= (1U << ringIndex);
 }
 
 } // namespace
 
 void resetColumnContextClipmap(ColumnContextClipmapState& clipmapState) {
-    clipmapState.ring0 = {.gridSide = sparseSdfClipmapRing0Side,
-                          .bufferBaseCellOffset = 0U,
-                          .cellSpacingMeters = sparseSdfClipmapRing0CellSpacingMeters};
-    clipmapState.ring1 = {.gridSide = sparseSdfClipmapRing1Side,
-                          .bufferBaseCellOffset = sparseSdfClipmapRing0Side * sparseSdfClipmapRing0Side,
-                          .cellSpacingMeters = sparseSdfClipmapRing1CellSpacingMeters};
+    for (std::uint32_t ringIndex = 0U; ringIndex < sparseSdfClipmapRingCount; ++ringIndex) {
+        clipmapState.rings[ringIndex] = ToroidalClipmapRingState{
+            .gridSide = sparseSdfClipmapRingSide,
+            .bufferBaseCellOffset = ringIndex * sparseSdfClipmapCellsPerRing,
+            .cellSpacingMeters = sparseSdfClipmapRingCellSpacingsMeters[ringIndex],
+            .originCellX = 0,
+            .originCellZ = 0,
+            .initialized = false,
+        };
+    }
+    clipmapState.ringTranslucentFluidCellCounts.fill(0U);
+    clipmapState.ringOpaqueFluidCellCounts.fill(0U);
+    clipmapState.ringHighEmissionCellCounts.fill(0U);
     clipmapState.cpuCells.resize(sparseSdfClipmapTotalCellCount);
     clipmapState.cpuUpwardMarginsMeters.assign(sparseSdfClipmapTotalCellCount, 2.0f);
     clipmapState.cpuDownwardMarginsMeters.assign(sparseSdfClipmapTotalCellCount, 2.0f);
@@ -178,6 +212,10 @@ void resetColumnContextClipmap(ColumnContextClipmapState& clipmapState) {
     clipmapState.gpuStratigraphyRecords.push_back(
         packGpuColumnStratigraphyRecord(clipmapState.cpuStratigraphyProfiles.front()));
     clipmapState.lastDirtyCellCount = 0U;
+    clipmapState.lastDirtyRingMask = 0U;
+    clipmapState.hasAnyTranslucentFluidCells = false;
+    clipmapState.hasAnyOpaqueFluidCells = false;
+    clipmapState.hasAnyHighEmissionCells = false;
     clipmapState.initialized = true;
 }
 
@@ -190,6 +228,7 @@ void updateColumnContextClipmapForObserver(ColumnContextClipmapState& clipmapSta
     dirtySpansOut.clear();
     tablesChangedOut = liveDeltasChangedOut = false;
     clipmapState.lastDirtyCellCount = 0U;
+    clipmapState.lastDirtyRingMask = 0U;
     if (forceFullRefresh || !clipmapState.initialized) {
         resetColumnContextClipmap(clipmapState);
         tablesChangedOut = true;
@@ -200,17 +239,26 @@ void updateColumnContextClipmapForObserver(ColumnContextClipmapState& clipmapSta
         const auto centerCellZ = static_cast<std::int32_t>(std::floor(explorer.chartMeters.y / ring.cellSpacingMeters));
         return std::pair<std::int32_t, std::int32_t>{centerCellX - halfSide, centerCellZ - halfSide};
     };
-    const auto [innerTargetOriginX, innerTargetOriginZ] = computeRingOrigin(clipmapState.ring0);
-    const auto [outerTargetOriginX, outerTargetOriginZ] = computeRingOrigin(clipmapState.ring1);
-    evaluateRingDirtyCells(clipmapState, clipmapState.ring0, innerTargetOriginX, innerTargetOriginZ,
-                           forceFullRefresh || !clipmapState.ring0.initialized, explorer, relief, planetRadiusMeters,
-                           workQueue, dirtySpansOut, tablesChangedOut);
-    evaluateRingDirtyCells(clipmapState, clipmapState.ring1, outerTargetOriginX, outerTargetOriginZ,
-                           forceFullRefresh || !clipmapState.ring1.initialized, explorer, relief, planetRadiusMeters,
-                           workQueue, dirtySpansOut, tablesChangedOut);
-    // 2.5D live bolide craters, seismic edits, and deposited voxels are already baked authoritatively into
-    // solidBedElevationMeters and fallbackOptics by sampleWorldArchetypeContextFromPlanetaryReliefDirect;
-    // liveModificationDeltas remains reserved for additive 3D-only subterranean/overhang live modifications.
+
+    for (std::uint32_t ringIndex = 0U; ringIndex < sparseSdfClipmapRingCount; ++ringIndex) {
+        const auto [targetOriginX, targetOriginZ] = computeRingOrigin(clipmapState.rings[ringIndex]);
+        evaluateRingDirtyCells(clipmapState, ringIndex, targetOriginX, targetOriginZ,
+                               forceFullRefresh || !clipmapState.rings[ringIndex].initialized, explorer, relief,
+                               planetRadiusMeters, workQueue, dirtySpansOut, tablesChangedOut,
+                               clipmapState.lastDirtyRingMask);
+    }
+
+    std::uint32_t totalTranslucent = 0U;
+    std::uint32_t totalOpaque = 0U;
+    std::uint32_t totalEmission = 0U;
+    for (std::uint32_t ringIndex = 0U; ringIndex < sparseSdfClipmapRingCount; ++ringIndex) {
+        totalTranslucent += clipmapState.ringTranslucentFluidCellCounts[ringIndex];
+        totalOpaque += clipmapState.ringOpaqueFluidCellCounts[ringIndex];
+        totalEmission += clipmapState.ringHighEmissionCellCounts[ringIndex];
+    }
+    clipmapState.hasAnyTranslucentFluidCells = totalTranslucent > 0U;
+    clipmapState.hasAnyOpaqueFluidCells = totalOpaque > 0U;
+    clipmapState.hasAnyHighEmissionCells = totalEmission > 0U;
     liveDeltasChangedOut = false;
 }
 

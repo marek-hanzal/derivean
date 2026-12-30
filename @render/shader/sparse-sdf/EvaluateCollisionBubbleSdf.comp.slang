@@ -23,7 +23,7 @@ RWStructuredBuffer<uint> collisionBubblePackedHalfBuffer;
 
 GpuColumnContextCell loadBubbleClipmapCell(uint cellIndex) {
 #ifdef DERIVEAN_DXIL
-    return columnContextClipmap.Load<GpuColumnContextCell>(cellIndex * 128u);
+    return columnContextClipmap.Load<GpuColumnContextCell>(cellIndex * sparseSdfColumnContextCellByteStride);
 #else
     return columnContextClipmap[cellIndex];
 #endif
@@ -53,11 +53,21 @@ GpuLiveModificationDelta loadBubbleLiveDelta(uint index) {
 #endif
 }
 
-GpuColumnContextCell sampleBubbleColumnContext(SparseSdfGridUniforms grid, float2 chartXZ) {
-    const SparseSdfToroidalCornerQuery corners = resolveToroidalClipmapCorners(grid, chartXZ);
-    return blendColumnContextCells(
+GpuColumnContextCell sampleBubbleColumnContext(SparseSdfGridUniforms grid, float2 chartPositionMeters) {
+    const SparseSdfToroidalCornerQuery corners = resolveToroidalClipmapCorners(grid, chartPositionMeters);
+    GpuColumnContextCell fineContext = blendColumnContextCells(
         loadBubbleClipmapCell(corners.index00), loadBubbleClipmapCell(corners.index10),
         loadBubbleClipmapCell(corners.index01), loadBubbleClipmapCell(corners.index11), corners.bilinearFraction);
+    if (corners.coarseRingBlendWeight > 1.0e-4) {
+        const SparseSdfToroidalCornerQuery coarseCorners =
+            resolveToroidalClipmapCornersForExactRing(grid, chartPositionMeters, corners.ringIndex + 1u);
+        const GpuColumnContextCell coarseContext = blendColumnContextCells(
+            loadBubbleClipmapCell(coarseCorners.index00), loadBubbleClipmapCell(coarseCorners.index10),
+            loadBubbleClipmapCell(coarseCorners.index01), loadBubbleClipmapCell(coarseCorners.index11),
+            coarseCorners.bilinearFraction);
+        fineContext = lerpColumnContextCells(fineContext, coarseContext, corners.coarseRingBlendWeight);
+    }
+    return fineContext;
 }
 
 [numthreads(8, 8, 1)]

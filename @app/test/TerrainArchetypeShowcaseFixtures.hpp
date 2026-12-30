@@ -1,3 +1,5 @@
+// Cohesive GPU showcase fixture builder (253 lines): constructs planetary relief presets for all 7 geological
+// archetypes plus the default coast/ocean smoke site for visual and performance regression verification.
 #pragma once
 
 #include "TerrainArchetypeShowcaseCascadePreset.hpp"
@@ -7,7 +9,6 @@
 #include "TerrainArchetypeShowcasePillarPreset.hpp"
 #include "TerrainArchetypeShowcasePresets.hpp"
 #include "TerrainArchetypeShowcaseStratifiedPreset.hpp"
-#include "ThreeBandTerrainTestFixtures.hpp"
 
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
@@ -39,10 +40,12 @@ struct ShowcaseCameraPose {
     glm::dvec3 sunDirectionLocal{0.58, 0.56, -0.59};
 };
 
+inline constexpr double showcasePlanetRadiusMeters = 6'371'000.0;
+
 struct ShowcaseArchetypeFixture {
     engine::surfaceExplorer::SurfaceRelief relief{};
     std::vector<ShowcaseCameraPose> poses{};
-    double planetRadiusMeters = threeBandTestPlanetRadiusMeters;
+    double planetRadiusMeters = showcasePlanetRadiusMeters;
 };
 
 [[nodiscard]] inline ShowcaseArchetypeFixture buildShowcaseReliefForArchetype(
@@ -50,7 +53,7 @@ struct ShowcaseArchetypeFixture {
     using namespace engine::surfaceExplorer;
     using namespace simulation::planetColumns;
 
-    constexpr double planetRadiusMeters = threeBandTestPlanetRadiusMeters;
+    constexpr double planetRadiusMeters = showcasePlanetRadiusMeters;
     auto grid = std::make_shared<const world::voronoiSphere::VoronoiSphereGrid>(
         world::voronoiSphere::buildVoronoiSphereGridForSubdivisionLevel(5U, planetRadiusMeters, 0U));
     const std::size_t cellCount = grid->totalCellCount;

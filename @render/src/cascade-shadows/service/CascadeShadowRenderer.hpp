@@ -15,6 +15,7 @@
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 #include <optional>
+#include <type_traits>
 
 namespace derivean::render {
 namespace device {
@@ -72,7 +73,13 @@ class CascadeShadowRenderer {
             PlanetSurfaceUniforms cascadeUniforms = baseSurfaceUniforms;
             cascadeUniforms.viewProjection = plan.shaderUniforms.lightViewProjectionMatrices[cascadeIndex];
             cascadeUniforms.isShadowDepthPass = 1.0f;
-            recordGeometry(shadowRenderPass, commandBuffer, cascadeUniforms, SurfaceDepthPassMode::ShadowCascade);
+            if constexpr (std::is_invocable_v<RecordGeometryCallback, SDL_GPURenderPass*, SDL_GPUCommandBuffer*,
+                                              const PlanetSurfaceUniforms&, SurfaceDepthPassMode, std::uint32_t>) {
+                recordGeometry(shadowRenderPass, commandBuffer, cascadeUniforms, SurfaceDepthPassMode::ShadowCascade,
+                               cascadeIndex);
+            } else {
+                recordGeometry(shadowRenderPass, commandBuffer, cascadeUniforms, SurfaceDepthPassMode::ShadowCascade);
+            }
             SDL_EndGPURenderPass(shadowRenderPass);
 
             cached = CachedCascadeLayerState{

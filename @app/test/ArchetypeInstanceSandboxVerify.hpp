@@ -10,7 +10,6 @@
 #include "runner/fn/ReadGpuImage.hpp"
 #include "sandbox-planet/constant/SandboxPlanetLayout.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
-#include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
 #include "surface-relief/fn/SphericalTangentFrame.hpp"
@@ -200,8 +199,6 @@ struct SandboxInstanceCaptureSite {
         explorer.altitudeMeters = site.altitudeMeters;
         explorer.yawRadians = resolvedYaw;
         explorer.pitchRadians = site.pitchRadians;
-        SurfaceChunkStream stream{};
-        updateSurfaceChunkStream(stream, explorer.chartMeters, explorer.altitudeMeters);
 
         const glm::dvec3 forwardLocal = {std::sin(resolvedYaw), 0.0, -std::cos(resolvedYaw)};
         const glm::dvec3 sunLocal = site.findShallowShoreline
@@ -216,8 +213,8 @@ struct SandboxInstanceCaptureSite {
             image = readGpuImage(graphicsDevice, widthPixels, heightPixels, {0.0f, 0.0f, 0.0f, 1.0f},
                                  [&](SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget) {
                                      return surfaceRenderer.draw(commands, colorTarget, depthTarget, skyTextures,
-                                                                 explorer, stream, planetRadiusMeters, aspectRatio,
-                                                                 skyLayout, relief.get(), drawOptions);
+                                                                 explorer, planetRadiusMeters, aspectRatio, skyLayout,
+                                                                 relief.get(), drawOptions);
                                  });
             surfaceRenderer.finishSubmission(static_cast<bool>(image));
         }

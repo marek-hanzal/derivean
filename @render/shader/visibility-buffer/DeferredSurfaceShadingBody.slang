@@ -302,6 +302,7 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
             screenSpaceOcclusion, resolvedEmissionTemperatureKelvin);
 #endif
     } else {
+        const bool isBandBGpuMeshlet = channelIdentifier == visibilityChannelCdlodTerrain;
         reflectedRadiance = evaluateDeferredTerrainMatterRadiance(
             sample, uniforms,
 #ifndef DERIVEAN_DEFERRED_FAST_FROXEL_ONLY
@@ -309,7 +310,8 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
 #endif
             materialCoordinatesMeters, surfaceNormalUnit, radialUpUnit, viewDirectionUnit, sunDirectionUnit,
             directSolarIrradianceOverPi, moonDirectionUnit, directMoonIrradianceOverPi, diffuseSkyAndBounceIrradiance,
-            flashlightSample, eyeDistanceMeters, screenSpaceOcclusion, resolvedEmissionTemperatureKelvin);
+            flashlightSample, eyeDistanceMeters, screenSpaceOcclusion, isBandBGpuMeshlet,
+            resolvedEmissionTemperatureKelvin);
     }
 
     DeferredSurfaceShadingOutput output;

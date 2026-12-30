@@ -34,7 +34,7 @@ WTexture2D<uint2> visibilityPayloadTexture;
 
 GpuColumnContextCell loadRaymarchClipmapCell(uint cellIndex) {
 #ifdef DERIVEAN_DXIL
-    return columnContextClipmap.Load<GpuColumnContextCell>(cellIndex * 128u);
+    return columnContextClipmap.Load<GpuColumnContextCell>(cellIndex * sparseSdfColumnContextCellByteStride);
 #else
     return columnContextClipmap[cellIndex];
 #endif
@@ -58,9 +58,19 @@ GpuColumnStratigraphyRecord loadRaymarchStratigraphyRecord(uint index) {
 
 GpuColumnContextCell sampleRaymarchColumnContext(SparseSdfGridUniforms grid, float2 chartXZ) {
     const SparseSdfToroidalCornerQuery corners = resolveToroidalClipmapCorners(grid, chartXZ);
-    return blendColumnContextCells(
+    GpuColumnContextCell fineCell = blendColumnContextCells(
         loadRaymarchClipmapCell(corners.index00), loadRaymarchClipmapCell(corners.index10),
         loadRaymarchClipmapCell(corners.index01), loadRaymarchClipmapCell(corners.index11), corners.bilinearFraction);
+    if (corners.coarseRingBlendWeight > 1.0e-4) {
+        const SparseSdfToroidalCornerQuery coarseCorners =
+            resolveToroidalClipmapCornersForExactRing(grid, chartXZ, corners.ringIndex + 1u);
+        const GpuColumnContextCell coarseCell = blendColumnContextCells(
+            loadRaymarchClipmapCell(coarseCorners.index00), loadRaymarchClipmapCell(coarseCorners.index10),
+            loadRaymarchClipmapCell(coarseCorners.index01), loadRaymarchClipmapCell(coarseCorners.index11),
+            coarseCorners.bilinearFraction);
+        fineCell = lerpColumnContextCells(fineCell, coarseCell, corners.coarseRingBlendWeight);
+    }
+    return fineCell;
 }
 
 float evaluatePoolDistanceScalar(float3 chartPointMeters) {

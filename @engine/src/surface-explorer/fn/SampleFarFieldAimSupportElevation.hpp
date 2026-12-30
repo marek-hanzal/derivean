@@ -1,6 +1,6 @@
 #pragma once
 
-#include "breakline-meshlets/constant/ThreeBandTerrainBoundaryConstants.hpp"
+#include "surface-chart/constant/SurfaceChartResolution.hpp"
 #include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
@@ -29,13 +29,13 @@ inline constexpr double farFieldAimSeaIceFreeboardThreshold = 0.05;
 [[nodiscard]] inline double computeFarFieldAimHorizontalFilterWidthMeters(double rayDistanceMeters) noexcept {
     const double safeDistanceMeters =
         (std::isfinite(rayDistanceMeters) && rayDistanceMeters > 0.0) ? rayDistanceMeters : 0.0;
-    if (safeDistanceMeters <= threeBandTerrain::canonicalBandAMaximumDistanceMeters) {
+    if (safeDistanceMeters <= canonicalBandAMaximumDistanceMeters) {
         return std::clamp(farFieldAimNearFieldFilterRatio * safeDistanceMeters, farFieldAimMinimumFilterWidthMeters,
                           farFieldAimBandBBaseFilterWidthMeters);
     }
     return std::clamp(farFieldAimBandBBaseFilterWidthMeters +
                           farFieldAimBandBFilterSlopePerMeter *
-                              (safeDistanceMeters - threeBandTerrain::canonicalBandAMaximumDistanceMeters),
+                              (safeDistanceMeters - canonicalBandAMaximumDistanceMeters),
                       farFieldAimBandBBaseFilterWidthMeters, farFieldAimBandBMaximumFilterWidthMeters);
 }
 

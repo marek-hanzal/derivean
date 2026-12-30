@@ -7,16 +7,24 @@ struct SurfaceRelief;
 } // namespace derivean::engine::surfaceExplorer
 
 namespace derivean::render {
+namespace archetypeInstances {
+class ArchetypeInstanceRenderer;
+}
+
 namespace device {
 class GraphicsDevice;
 }
 
-namespace sparseSdf {
-class SparseSignedDistanceRenderer;
+namespace gpuFluid {
+class GpuFluidRenderer;
 }
 
-namespace terrainTileManager {
-class TerrainTileManager;
+namespace gpuMeshlets {
+class GpuTerrainMeshletRenderer;
+}
+
+namespace sparseSdf {
+class SparseSignedDistanceRenderer;
 }
 
 namespace visibilityBuffer {
@@ -39,8 +47,8 @@ class SurfaceLightingClipmap;
 class VolumetricCloudNoiseTextures;
 class VolumetricPlumeRenderer;
 
-// Non-owning frame inputs required to record the unified CDLOD terrain, companion fluid, sky, voxel, plume, and HDR
-// bloom passes.
+// Non-owning frame inputs required to record GPU-driven terrain meshlets, Band A Sparse SDF, GPU fluid, near-field
+// clutter instances, sky, dynamic voxels, volumetric plumes, Hi-Z occlusion, deferred shading, and HDR bloom passes.
 struct PlanetSurfacePassInputs {
     const device::GraphicsDevice* graphicsDevice = nullptr;
     SDL_GPUCommandBuffer* commandBuffer = nullptr;
@@ -54,7 +62,9 @@ struct PlanetSurfacePassInputs {
     const OceanWaveFieldTextures* oceanWaveFieldTextures = nullptr;
     AtmosphereLookupTextures* atmosphereLookupTextures = nullptr;
     const DynamicSurfaceVoxelRenderer* dynamicVoxelRenderer = nullptr;
-    terrainTileManager::TerrainTileManager* terrainTileManager = nullptr;
+    gpuMeshlets::GpuTerrainMeshletRenderer* gpuTerrainMeshletRenderer = nullptr;
+    gpuFluid::GpuFluidRenderer* gpuFluidRenderer = nullptr;
+    const archetypeInstances::ArchetypeInstanceRenderer* archetypeInstanceRenderer = nullptr;
     sparseSdf::SparseSignedDistanceRenderer* sparseSignedDistanceRenderer = nullptr;
     const VolumetricPlumeRenderer* volumetricPlumeRenderer = nullptr;
     CascadeShadowRenderer* cascadeShadowRenderer = nullptr;

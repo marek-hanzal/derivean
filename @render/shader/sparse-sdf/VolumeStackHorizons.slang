@@ -50,7 +50,8 @@ void evaluateUnevenSubBedProfile(float stratigraphicDepthMeters, float subStrata
 StratigraphicHorizonSample evaluateStratigraphicHorizons3D(GpuColumnStratigraphyRecord stratigraphyRecord,
                                                            GpuColumnContextCell columnContext,
                                                            GpuGeologicalStackRecipe recipe,
-                                                           float stratigraphicDepthMeters) {
+                                                           float stratigraphicDepthMeters,
+                                                           float filterWidthMeters = 0.05) {
     StratigraphicHorizonSample result;
     result.hardness = 0.55;
     result.brittleness = 0.50;
@@ -92,10 +93,11 @@ StratigraphicHorizonSample evaluateStratigraphicHorizons3D(GpuColumnStratigraphy
     uint secondaryMatterClass = activeMatterClass;
     float secondaryBlend = 0.0;
 
-    // C^1 contact smoothing against the adjacent horizon across unconformity-scaled thickness.
+    // C^1 contact smoothing against the adjacent horizon across unconformity- and Nyquist-filter-scaled thickness.
     const float activeTop = activeHorizon.depthThicknessHardnessBrittleness.x;
     const float activeThickness = max(activeHorizon.depthThicknessHardnessBrittleness.y, 0.10);
-    const float contactWidth = min(lerp(0.55, 0.14, activeUnconformity), activeThickness * 0.35);
+    const float contactWidth =
+        min(max(lerp(0.55, 0.14, activeUnconformity), filterWidthMeters * 0.65), activeThickness * 0.49);
     if (activeIndex > 0u && clampedDepthMeters - activeTop < contactWidth) {
         const GpuGeologicalHorizon upperHorizon = stratigraphyRecord.horizons[activeIndex - 1u];
         float upperRoughness = 0.80;
@@ -136,11 +138,13 @@ StratigraphicHorizonSample evaluateStratigraphicHorizons3D(GpuColumnStratigraphy
         clampedDepthMeters, recipe.pass2Horizons.w, saturate(recipe.pass2And3Carving.x),
         columnContext.strataPhasePrimary, subResistance, bandPhase, partingSeam);
 
-    const float hardnessContrast = max(recipe.pass2Horizons.z, 0.0);
-    const float brittlenessContrast = max(recipe.pass2And3Carving.y, 0.0);
+    const float subStrataNyquist =
+        1.0 - smoothstep(0.24, 0.58, filterWidthMeters / max(recipe.pass2Horizons.w, 0.35));
+    const float hardnessContrast = max(recipe.pass2Horizons.z, 0.0) * subStrataNyquist;
+    const float brittlenessContrast = max(recipe.pass2And3Carving.y, 0.0) * subStrataNyquist;
     const float adjustedHardness = saturate(hardness + subResistance * 0.24 * hardnessContrast);
     const float adjustedBrittleness = saturate(brittleness + subResistance * 0.20 * brittlenessContrast);
-    const float bedLuminanceModulation = lerp(0.84, 1.12, bandPhase);
+    const float bedLuminanceModulation = lerp(1.0, lerp(0.84, 1.12, bandPhase), subStrataNyquist);
     const float partingDarkening = lerp(1.0, 0.66, partingSeam * saturate(hardnessContrast * 0.85));
 
     result.hardness = adjustedHardness;

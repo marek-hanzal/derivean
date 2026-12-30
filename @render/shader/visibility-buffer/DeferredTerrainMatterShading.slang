@@ -1,12 +1,13 @@
-// Terrain solid-matter PBR + #604 weathering + optional molten-crust plate evaluation for the Single Fullscreen
-// Deferred Shading Pass (shared by FastFroxel and Full deferred shading specializations).
+// Terrain solid-matter PBR + #604 weathering + Band B 5-step POM relief + optional molten-crust plate evaluation
+// for the Single Fullscreen Deferred Shading Pass (shared by FastFroxel and Full deferred shading specializations).
 #pragma once
 
 #include "planet-surface/SurfaceDielectricShading.slang"
 #include "planet-surface/SurfaceVolumetricMatterShading.slang"
+#include "visibility-buffer/DeferredBandBReliefPom.slang"
 #include "visibility-buffer/VisibilityBufferCommon.slang"
 #ifndef DERIVEAN_DEFERRED_FAST_FROXEL_ONLY
-#include "three-band-terrain/UnifiedArchetypeMagmaShading.slang"
+#include "planet-surface/UnifiedArchetypeMagmaShading.slang"
 #endif
 
 float3 evaluateDeferredTerrainMatterRadiance(
@@ -17,12 +18,35 @@ float3 evaluateDeferredTerrainMatterRadiance(
     float3 materialCoordinatesMeters, float3 surfaceNormalUnit, float3 radialUpUnit, float3 viewDirectionUnit,
     float3 sunDirectionUnit, float3 directSolarIrradianceOverPi, float3 moonDirectionUnit,
     float3 directMoonIrradianceOverPi, float3 diffuseSkyAndBounceIrradiance, SurfaceFlashlightLightSample flashlightSample,
-    float eyeDistanceMeters, float screenSpaceOcclusion, out float emissionTemperatureKelvinOut
+    float eyeDistanceMeters, float screenSpaceOcclusion, bool applyBandBSteepWallRelief,
+    out float emissionTemperatureKelvinOut
 ) {
-    const ResolvedTerrainMatterInputs terrainInputs =
-        unpackResolvedTerrainMatterInputs(sample, materialCoordinatesMeters);
+    ResolvedTerrainMatterInputs terrainInputs = unpackResolvedTerrainMatterInputs(sample, materialCoordinatesMeters);
+    float3 effectiveSurfaceNormalUnit = surfaceNormalUnit;
+    float reliefCavityOcclusion = 1.0;
+    float reliefDirectSelfShadow = 1.0;
+    if (applyBandBSteepWallRelief) {
+        const float stratigraphicHeightOffsetMeters =
+            terrainInputs.stratigraphicHeightMeters - materialCoordinatesMeters.y;
+        const float bedrockAndTalusWeight =
+            saturate(terrainInputs.primarySurfaceWeights.x + terrainInputs.primarySurfaceWeights.y);
+        const BandBReliefParallaxResult relief = evaluateBandBSteepWallReliefParallax(
+            materialCoordinatesMeters, surfaceNormalUnit, radialUpUnit, uniforms.chartEastWorldAndReserved.xyz,
+            uniforms.chartUpWorldAndReserved.xyz, uniforms.chartSouthWorldAndReserved.xyz, viewDirectionUnit,
+            sunDirectionUnit, eyeDistanceMeters, max(terrainInputs.isotropicFootprintMeters, 0.05),
+            stratigraphicHeightOffsetMeters, terrainInputs.stratigraphicGradientDirectionChart, bedrockAndTalusWeight);
+        if (relief.activeWeight > 1.0e-3) {
+            terrainInputs.materialCoordinatesMeters = relief.displacedChartPointMeters;
+            terrainInputs.stratigraphicHeightMeters =
+                relief.displacedChartPointMeters.y + stratigraphicHeightOffsetMeters;
+            effectiveSurfaceNormalUnit = relief.perturbedWorldNormalUnit;
+            reliefCavityOcclusion = relief.cavityAmbientOcclusion;
+            reliefDirectSelfShadow = relief.directSelfShadowVisibility;
+        }
+    }
+
     float3 resolvedAlbedoRgb = float3(0.088, 0.076, 0.070);
-    float3 resolvedShadingNormalUnit = surfaceNormalUnit;
+    float3 resolvedShadingNormalUnit = effectiveSurfaceNormalUnit;
     float4 resolvedOpticalChannels = float4(0.76, 0.0, 1.0, 0.0);
     float resolvedUnresolvedNormalVariance = 0.0;
     float resolvedCavityAmbientOcclusion = 1.0;
@@ -38,24 +62,25 @@ float3 evaluateDeferredTerrainMatterRadiance(
     if (!pureMoltenCrustPixel) {
 #endif
         const VolumetricMatterShadingResult matterShading = evaluateVolumetricMatterShading(
-            terrainInputs, surfaceNormalUnit, radialUpUnit, viewDirectionUnit, sunDirectionUnit, eyeDistanceMeters,
-            screenSpaceOcclusion, uniforms.surfaceGrid, uniforms.surfaceWeatheringAndValleyHazeParameters);
+            terrainInputs, effectiveSurfaceNormalUnit, radialUpUnit, viewDirectionUnit, sunDirectionUnit,
+            eyeDistanceMeters, screenSpaceOcclusion, uniforms.surfaceGrid,
+            uniforms.surfaceWeatheringAndValleyHazeParameters);
         resolvedAlbedoRgb = matterShading.albedoRgb;
         resolvedShadingNormalUnit = matterShading.perturbedNormalUnit;
         resolvedOpticalChannels = matterShading.resolvedOpticalChannels;
         resolvedUnresolvedNormalVariance = matterShading.unresolvedNormalVariance;
-        resolvedCavityAmbientOcclusion = matterShading.cavityAmbientOcclusion;
-        resolvedDirectHeightMicroShadow = matterShading.directHeightMicroShadow;
+        resolvedCavityAmbientOcclusion = matterShading.cavityAmbientOcclusion * reliefCavityOcclusion;
+        resolvedDirectHeightMicroShadow = matterShading.directHeightMicroShadow * reliefDirectSelfShadow;
         resolvedSnowCrystalSparkle = matterShading.snowCrystalSparkle;
         resolvedVegetationVelvetWeight = matterShading.vegetationVelvetWeight;
 #ifndef DERIVEAN_DEFERRED_FAST_FROXEL_ONLY
     }
     if (magmaCrustUniforms.stateParameters.x > 0.5 && moltenPlateWeight > 1.0e-3) {
         const UnifiedArchetypeMagmaSurfaceResult magmaSurface = evaluateUnifiedArchetypeMagmaShading(
-            magmaCrustUniforms, moltenPlateWeight, terrainInputs.surfaceTemperatureKelvin, materialCoordinatesMeters.xz,
-            uniforms.chartEastWorldAndReserved.xyz, uniforms.chartUpWorldAndReserved.xyz,
-            uniforms.chartSouthWorldAndReserved.xyz, surfaceNormalUnit, radialUpUnit, viewDirectionUnit,
-            max(terrainInputs.horizontalFootprintMeters, 1.0e-3));
+            magmaCrustUniforms, moltenPlateWeight, terrainInputs.surfaceTemperatureKelvin,
+            terrainInputs.materialCoordinatesMeters.xz, uniforms.chartEastWorldAndReserved.xyz,
+            uniforms.chartUpWorldAndReserved.xyz, uniforms.chartSouthWorldAndReserved.xyz, effectiveSurfaceNormalUnit,
+            radialUpUnit, viewDirectionUnit, max(terrainInputs.horizontalFootprintMeters, 1.0e-3));
         if (pureMoltenCrustPixel) {
             resolvedAlbedoRgb = magmaSurface.linearAlbedoRgb;
             resolvedOpticalChannels = float4(magmaSurface.roughness, 0.0, 1.0, 0.0);

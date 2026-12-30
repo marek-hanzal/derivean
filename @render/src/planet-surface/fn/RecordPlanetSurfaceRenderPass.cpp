@@ -1,8 +1,11 @@
 #include "planet-surface/fn/RecordPlanetSurfaceRenderPass.hpp"
 
+#include "archetype-instances/service/ArchetypeInstanceRenderer.hpp"
 #include "cascade-shadows/constant/CascadeShadowSettings.hpp"
 #include "cascade-shadows/service/CascadeShadowRenderer.hpp"
 #include "device/service/GraphicsDevice.hpp"
+#include "gpu-fluid/service/GpuFluidRenderer.hpp"
+#include "gpu-meshlets/service/GpuTerrainMeshletRenderer.hpp"
 #include "hdr-bloom/service/HdrBloomPostProcess.hpp"
 #include "planet-surface/fn/BuildPlanetSurfaceUniforms.hpp"
 #include "planet-surface/fn/RecordSurfaceDepthAndOcclusionPasses.hpp"
@@ -15,9 +18,8 @@
 #include "planet-surface/service/VolumetricPlumeRenderer.hpp"
 #include "screen-space-occlusion/service/ScreenSpaceAmbientOcclusion.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
-#include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
+#include "surface-chart/constant/SurfaceChartResolution.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
-#include "terrain-tile-manager/service/TerrainTileManager.hpp"
 #include "visibility-buffer/fn/BuildVisibilityCameraFrameUniforms.hpp"
 #include "visibility-buffer/service/VisibilityBufferRenderer.hpp"
 
@@ -50,25 +52,18 @@ namespace {
     if (magmaCrustUniforms.stateParameters.x > 0.5f || surfaceUniforms.regionalGeometry.y != 0U) {
         return false;
     }
-    if (inputs.terrainTileManager != nullptr && inputs.terrainTileManager->hasDrawableOpaqueFluidTiles()) {
+    if (inputs.gpuFluidRenderer != nullptr && inputs.gpuFluidRenderer->hasDrawableOpaqueFluid()) {
         return false;
     }
     const bool airlessWorld = surfaceUniforms.solarIrradianceAndLightingOptions.z <= 0.0f;
     if (airlessWorld) {
         return true;
     }
-    const bool froxelLookupActive =
-        resolvedLookup.aerialRangeAndLookupFlags.z > 0.5f && resolvedLookup.aerialRangeAndLookupFlags.w > 0.5f;
-    if (!froxelLookupActive) {
-        return false;
-    }
-    if (inputs.terrainTileManager == nullptr) {
-        return true;
-    }
-    const float maximumFroxelDistanceMeters = resolvedLookup.aerialRangeAndLookupFlags.x;
-    const float maximumFroxelDistanceSquared = maximumFroxelDistanceMeters * maximumFroxelDistanceMeters;
-    return inputs.terrainTileManager->allCameraTerrainFitsInsideDistanceSquared(
-        glm::vec3(surfaceUniforms.eyeMetersAndRadius), maximumFroxelDistanceSquared);
+    // Band B/C GPU meshlets span out to the 524+ km planetary horizon; use Full deferred shading on atmospheric worlds
+    // so pixels inside the froxel volume use the fast froxel lookup while distant horizon mountains smoothly evaluate
+    // exact analytical atmospheric and cloud aerial perspective without froxel range clipping.
+    static_cast<void>(resolvedLookup);
+    return false;
 }
 
 } // namespace
@@ -99,13 +94,17 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
                                                       ? static_cast<std::uint32_t>(options.viewport->h)
                                                       : (hasResolvedDepthExtent ? resolvedDepthHeightPixels : 0U);
     const bool hasOpaqueTerrain =
-        inputs.terrainTileManager != nullptr && inputs.terrainTileManager->hasDrawableOpaqueTiles();
-    const bool hasTranslucentFluid = inputs.terrainTileManager != nullptr &&
-                                     inputs.atmosphereLookupTextures != nullptr &&
-                                     inputs.terrainTileManager->hasDrawableTranslucentFluidTiles();
+        inputs.gpuTerrainMeshletRenderer != nullptr && inputs.gpuTerrainMeshletRenderer->isReadyForCurrentFrame();
+    const bool hasOpaqueFluid = inputs.gpuFluidRenderer != nullptr && inputs.gpuFluidRenderer->hasDrawableOpaqueFluid();
+    const bool hasArchetypeInstances =
+        inputs.archetypeInstanceRenderer != nullptr && inputs.archetypeInstanceRenderer->hasCameraAnyInstances();
+    const bool hasTranslucentFluid =
+        inputs.gpuFluidRenderer != nullptr && inputs.gpuTerrainMeshletRenderer != nullptr &&
+        inputs.atmosphereLookupTextures != nullptr && inputs.gpuFluidRenderer->hasDrawableTranslucentFluid();
     const bool hasDynamicVoxels =
         inputs.dynamicVoxelRenderer != nullptr && inputs.dynamicVoxelRenderer->uploadedInstanceCount() != 0U;
-    const bool hasAnyTerrainGeometry = hasOpaqueTerrain || hasTranslucentFluid || hasDynamicVoxels;
+    const bool hasAnyTerrainGeometry =
+        hasOpaqueTerrain || hasOpaqueFluid || hasArchetypeInstances || hasTranslucentFluid || hasDynamicVoxels;
     if (inputs.skyRenderer != nullptr && skyUniforms.atmosphericShellParameters.x > 0.0f &&
         !inputs.skyRenderer->prepareAtmosphereLayer(inputs.commandBuffer, skyUniforms, *inputs.volumetricCloudNoise,
                                                     skyViewportWidthPixels, skyViewportHeightPixels,
@@ -128,9 +127,10 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
 
     CascadeShadowShaderUniforms cascadeShadowUniforms{};
     bool visibilityResolved = false;
-    if (!recordSurfaceShadowVisibilityAndOcclusion(
-            inputs, surfaceUniforms, cameraFrameUniforms, resolvedDepthWidthPixels, resolvedDepthHeightPixels,
-            hasOpaqueTerrain, hasDynamicVoxels, cascadeShadowUniforms, visibilityResolved)) {
+    if (!recordSurfaceShadowVisibilityAndOcclusion(inputs, surfaceUniforms, cameraFrameUniforms,
+                                                   resolvedDepthWidthPixels, resolvedDepthHeightPixels,
+                                                   hasOpaqueTerrain, hasOpaqueFluid, hasArchetypeInstances,
+                                                   hasDynamicVoxels, cascadeShadowUniforms, visibilityResolved)) {
         return false;
     }
 
@@ -142,8 +142,6 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         .load_op = SDL_GPU_LOADOP_CLEAR,
         .store_op = SDL_GPU_STOREOP_STORE,
     };
-    // Clear reversed-Z depthTarget to 0.0; the Single Fullscreen Deferred Shading Pass writes unified SV_Depth for
-    // every opaque pixel while discarding empty sky pixels so PlanetSurfaceSkyRenderer composites immediately after.
     SDL_GPUDepthStencilTargetInfo depthTargetInformation{
         .texture = inputs.depthTarget,
         .clear_depth = 0.0f,
@@ -176,10 +174,19 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         const bool useFastFroxelPipeline = selectFastFroxelDeferredShadingPipeline(
             inputs, surfaceUniforms, sharedAtmosphereLookupUniforms, preparedFrame.magmaCrustUniforms);
         inputs.visibilityBufferRenderer->recordDeferredSurfaceShadingDraw(
-            renderPass, inputs.commandBuffer, cameraFrameUniforms, surfaceUniforms, sharedAtmosphereLookupPointer,
-            preparedFrame.magmaCrustUniforms, cascadeShadowUniforms, inputs.surfaceClipmap, inputs.volumetricCloudNoise,
-            inputs.atmosphereLookupTextures, inputs.cascadeShadowRenderer, inputs.screenSpaceOcclusion,
-            inputs.sparseSignedDistanceRenderer, useLinearHdrPipeline, useFastFroxelPipeline);
+            renderPass, inputs.commandBuffer, cameraFrameUniforms, surfaceUniforms,
+            visibilityBuffer::DeferredSurfaceShadingBindings{
+                .atmosphereLookupUniforms = sharedAtmosphereLookupPointer,
+                .magmaCrustUniforms = &preparedFrame.magmaCrustUniforms,
+                .cascadeShadowUniforms = &cascadeShadowUniforms,
+                .surfaceClipmap = inputs.surfaceClipmap,
+                .volumetricCloudNoise = inputs.volumetricCloudNoise,
+                .atmosphereLookupTextures = inputs.atmosphereLookupTextures,
+                .cascadeShadowRenderer = inputs.cascadeShadowRenderer,
+                .screenSpaceOcclusion = inputs.screenSpaceOcclusion,
+                .sparseSignedDistanceRenderer = inputs.sparseSignedDistanceRenderer,
+            },
+            useLinearHdrPipeline, useFastFroxelPipeline);
     }
     if (inputs.skyRenderer != nullptr) {
         inputs.skyRenderer->drawComposite(renderPass, inputs.commandBuffer, skyUniforms, *inputs.skyTextures,
@@ -189,7 +196,7 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
 
     surfaceUniforms.regionalGeometry.z = hasVolumetricPlumes ? 1U : 0U;
     if (hasTranslucentFluid &&
-        !inputs.terrainTileManager->drawTranslucentFluidPass(terrainTileManager::TerrainTileTranslucentPassInputs{
+        !inputs.gpuFluidRenderer->drawTranslucentFluidPass(gpuFluid::GpuFluidTranslucentPassInputs{
             .commandBuffer = inputs.commandBuffer,
             .colorTarget = useLinearHdrPipeline ? hdrSceneTarget : inputs.colorTarget,
             .colorTargetFormat = useLinearHdrPipeline ? hdrSceneTextureFormat : inputs.swapchainFormat,
@@ -202,6 +209,7 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
             .atmosphereLookupTextures = inputs.atmosphereLookupTextures,
             .surfaceUniforms = &surfaceUniforms,
             .explorerView = &preparedFrame.explorerView,
+            .staticMeshletIndexBuffer = inputs.gpuTerrainMeshletRenderer->staticMeshletIndexBuffer(),
             .nearPlaneMeters = cascadeShadowNearPlaneMeters,
             .farPlaneMeters = farPlaneMeters,
             .useLinearHdrPipeline = useLinearHdrPipeline,

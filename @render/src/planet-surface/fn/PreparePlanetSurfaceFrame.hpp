@@ -5,6 +5,7 @@
 #include "planet-surface/service/OceanWaveFieldTextures.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 #include "space-sky/schema/SpaceSkyLayout.hpp"
+#include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
@@ -17,20 +18,23 @@
 
 namespace derivean::render::world {
 
-// Creates the performance-core worker queue sized for unified CDLOD terrain tile baking and lighting clipmap updates.
+// Creates the performance-core worker queue sized for ColumnContextClipmap updates and near-field clutter streaming.
 [[nodiscard]] std::unique_ptr<core::WorkQueue> createPlanetSurfaceWorkQueue();
 
-// Evaluates frame timings, explorer view, adapted physical exposure, surface/sky uniforms, ocean wave field, and
-// updates the 4-ring GPU lighting clipmap.
+// Evaluates frame timings, explorer view, adapted physical exposure, base surface/sky/magma uniforms, and ocean wave
+// field textures before updating the unified ColumnContextClipmap.
 [[nodiscard]] bool preparePlanetSurfaceFrame(
     SDL_GPUCommandBuffer* commandBuffer, const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
     float aspectRatio, const SpaceSkyLayout& skyLayout, const engine::surfaceExplorer::SurfaceRelief* relief,
-    const PlanetSurfaceDrawOptions& options, core::WorkQueue* workQueue, SurfaceLightingClipmap& surfaceClipmap,
-    OceanWaveFieldTextures& oceanWaveFieldTextures, CameraExposureAdaptationState& exposureAdaptationState,
-    detail::CachedSurfaceExposureMetering& cachedExposureMetering,
-    std::chrono::steady_clock::time_point& displayClockOrigin, bool& hasDisplayClockOrigin,
-    std::chrono::steady_clock::time_point& lastExposureFrameTimestamp, bool& hasExposureFrameTimestamp,
-    float& lastTargetCameraExposureScaleOut, float& lastCameraExposureScaleOut,
-    PlanetSurfacePreparedFrame& preparedFrameOut);
+    const PlanetSurfaceDrawOptions& options, core::WorkQueue* workQueue, OceanWaveFieldTextures& oceanWaveFieldTextures,
+    PlanetSurfaceClockAndExposureState& clockAndExposure, PlanetSurfacePreparedFrame& preparedFrameOut);
+
+// Updates the 4-ring GPU SurfaceLightingClipmap directly from the shared ColumnContextClipmap and populates regional
+// weathering and valley haze uniforms on preparedFrameInOut.
+[[nodiscard]] bool updatePlanetSurfaceClipmapAndWeathering(
+    SDL_GPUCommandBuffer* commandBuffer, const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
+    const engine::surfaceExplorer::SurfaceRelief* relief, const PlanetSurfaceDrawOptions& options,
+    const sparseSdf::SparseSignedDistanceRenderer& sparseSignedDistanceRenderer, SurfaceLightingClipmap& surfaceClipmap,
+    PlanetSurfacePreparedFrame& preparedFrameInOut);
 
 } // namespace derivean::render::world

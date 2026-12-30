@@ -2,7 +2,7 @@
 
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
-#include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
+#include "surface-chart/constant/SurfaceChartResolution.hpp"
 #include "surface-collision-tile/fn/BuildSurfaceCollisionTile.hpp"
 #include "surface-collision-tile/schema/SurfaceCollisionPatch.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"

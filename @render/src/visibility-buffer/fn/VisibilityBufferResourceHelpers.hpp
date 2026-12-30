@@ -1,8 +1,8 @@
 #pragma once
 
-#include "archetype-fluid/constant/ArchetypeFluidRenderConstants.hpp"
-#include "archetype-fluid/fn/ArchetypeFluidResourceHelpers.hpp"
+#include "device/fn/GpuFallbackTextureHelpers.hpp"
 #include "device/fn/GpuStorageBufferHelpers.hpp"
+#include "hdr-bloom/constant/HdrBloomSettings.hpp"
 #include "sparse-sdf/schema/SparseSdfGpuSchemas.hpp"
 #include "visibility-buffer/constant/VisibilityBufferConstants.hpp"
 #include "visibility-buffer/schema/VisibilityBufferResources.hpp"
@@ -31,12 +31,9 @@ struct VisibilityFallbackTextures {
             return false;
         }
         constexpr SDL_GPUTextureUsageFlags usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-        fallbackColorTexture2d =
-            archetypeFluid::createFluidTexture2d(device, 1U, 1U, archetypeFluid::archetypeFluidHdrColorFormat, usage);
-        fallbackTexture2dArray =
-            archetypeFluid::createFallbackFluidTexture2dArray(device, archetypeFluid::archetypeFluidHdrColorFormat);
-        fallbackTexture3d =
-            archetypeFluid::createFallbackFluidTexture3d(device, archetypeFluid::archetypeFluidHdrColorFormat);
+        fallbackColorTexture2d = device::createTexture2d(device, 1U, 1U, world::hdrSceneTextureFormat, usage);
+        fallbackTexture2dArray = device::createFallbackTexture2dArray(device, world::hdrSceneTextureFormat);
+        fallbackTexture3d = device::createFallbackTexture3d(device, world::hdrSceneTextureFormat);
         const SDL_GPUTextureCreateInfo indirectionInfo{
             .type = SDL_GPU_TEXTURETYPE_3D,
             .format = SDL_GPU_TEXTUREFORMAT_R32_UINT,
@@ -71,9 +68,9 @@ struct VisibilityFallbackTextures {
         if (initialized || pendingInitialization) {
             return true;
         }
-        if (!archetypeFluid::clearSinglePixelFluidFallbackTexture(commandBuffer, fallbackColorTexture2d, 0.0f) ||
-            !archetypeFluid::clearSinglePixelFluidFallbackTexture(commandBuffer, fallbackTexture2dArray, 1.0f) ||
-            !archetypeFluid::clearSinglePixelFluidFallbackTexture(commandBuffer, fallbackTexture3d, 0.0f)) {
+        if (!device::clearSinglePixelFallbackTexture(commandBuffer, fallbackColorTexture2d, 0.0f) ||
+            !device::clearSinglePixelFallbackTexture(commandBuffer, fallbackTexture2dArray, 1.0f) ||
+            !device::clearSinglePixelFallbackTexture(commandBuffer, fallbackTexture3d, 0.0f)) {
             return false;
         }
         if (void* mapped = SDL_MapGPUTransferBuffer(device, fallbackUploadTransferBuffer, true); mapped != nullptr) {
@@ -97,10 +94,10 @@ struct VisibilityFallbackTextures {
     }
 
     void release(SDL_GPUDevice* device) noexcept {
-        archetypeFluid::releaseFluidTextureIfValid(device, fallbackColorTexture2d);
-        archetypeFluid::releaseFluidTextureIfValid(device, fallbackTexture2dArray);
-        archetypeFluid::releaseFluidTextureIfValid(device, fallbackTexture3d);
-        archetypeFluid::releaseFluidTextureIfValid(device, fallbackIndirectionTexture3d);
+        device::releaseTextureIfValid(device, fallbackColorTexture2d);
+        device::releaseTextureIfValid(device, fallbackTexture2dArray);
+        device::releaseTextureIfValid(device, fallbackTexture3d);
+        device::releaseTextureIfValid(device, fallbackIndirectionTexture3d);
         if (device != nullptr) {
             if (fallbackSparseSdfGridStateBuffer != nullptr) {
                 SDL_ReleaseGPUBuffer(device, fallbackSparseSdfGridStateBuffer);

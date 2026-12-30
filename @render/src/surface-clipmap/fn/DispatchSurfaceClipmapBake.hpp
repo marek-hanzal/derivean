@@ -1,5 +1,6 @@
 #pragma once
 
+#include "sparse-sdf/schema/SparseSdfGpuSchemas.hpp"
 #include "surface-clipmap/constant/SurfaceClipmapSettings.hpp"
 #include "surface-clipmap/schema/SurfaceClipmapBakeUniforms.hpp"
 #include "surface-clipmap/schema/SurfaceClipmapRingState.hpp"
@@ -16,6 +17,7 @@ namespace derivean::render::world {
 constexpr std::uint32_t surfaceClipmapBakeThreadGroupSize = 8U;
 
 struct SurfaceClipmapBakeResources {
+    SDL_GPUComputePipeline* terrainBakePipeline = nullptr;
     SDL_GPUComputePipeline* outgoingRadiancePipeline = nullptr;
     SDL_GPUComputePipeline* indirectLightingPipeline = nullptr;
     SDL_GPUTexture* heightEmissionTexture = nullptr;
@@ -25,6 +27,47 @@ struct SurfaceClipmapBakeResources {
     SDL_GPUTexture* lightingDirectionTexture = nullptr;
     SDL_GPUSampler* sampler = nullptr;
 };
+
+[[nodiscard]] inline bool dispatchSurfaceClipmapTerrainBake(
+    SDL_GPUCommandBuffer* commands, const SurfaceClipmapBakeResources& resources,
+    const std::array<SurfaceClipmapRingState, surfaceClipmapRingCount>& rings, const SurfaceClipmapUniforms& uniforms,
+    std::uint32_t dirtyRingMask, double radiusMeters, SDL_GPUBuffer* columnContextClipmapBuffer,
+    const sparseSdf::SparseSdfGridUniforms& gridUniforms) noexcept {
+    if (commands == nullptr || resources.terrainBakePipeline == nullptr || resources.heightEmissionTexture == nullptr ||
+        resources.albedoTexture == nullptr || columnContextClipmapBuffer == nullptr || dirtyRingMask == 0U) {
+        return true;
+    }
+    const std::uint32_t groupCount = surfaceClipmapResolution / surfaceClipmapBakeThreadGroupSize;
+    for (std::uint32_t ringIndex = 0U; ringIndex < surfaceClipmapRingCount; ++ringIndex) {
+        if (!rings[ringIndex].initialized || ((dirtyRingMask >> ringIndex) & 1U) == 0U) {
+            continue;
+        }
+        const auto& ring = rings[ringIndex];
+        const std::array<SDL_GPUStorageTextureReadWriteBinding, 2U> outputBindings{{
+            {.texture = resources.heightEmissionTexture, .mip_level = 0U, .layer = ringIndex, .cycle = false},
+            {.texture = resources.albedoTexture, .mip_level = 0U, .layer = ringIndex, .cycle = false},
+        }};
+        SDL_GPUComputePass* pass = SDL_BeginGPUComputePass(commands, outputBindings.data(), 2U, nullptr, 0U);
+        if (pass == nullptr) {
+            return false;
+        }
+        SurfaceClipmapBakeUniforms bakeUniforms{};
+        bakeUniforms.surfaceClipmap = uniforms;
+        bakeUniforms.ringOriginAndIndex =
+            glm::ivec4{static_cast<std::int32_t>(ring.originGridX), static_cast<std::int32_t>(ring.originGridY),
+                       static_cast<std::int32_t>(ringIndex), 0};
+        bakeUniforms.planetAndSpacingMeters = glm::vec4{
+            static_cast<float>(radiusMeters), static_cast<float>(surfaceClipmapTexelSpacingsMeters[ringIndex]),
+            static_cast<float>(ring.baseElevationMeters), 1.0f / static_cast<float>(surfaceClipmapResolution)};
+        SDL_BindGPUComputePipeline(pass, resources.terrainBakePipeline);
+        SDL_BindGPUComputeStorageBuffers(pass, 0U, &columnContextClipmapBuffer, 1U);
+        SDL_PushGPUComputeUniformData(commands, 0U, &bakeUniforms, sizeof(bakeUniforms));
+        SDL_PushGPUComputeUniformData(commands, 1U, &gridUniforms, sizeof(gridUniforms));
+        SDL_DispatchGPUCompute(pass, groupCount, groupCount, 1U);
+        SDL_EndGPUComputePass(pass);
+    }
+    return true;
+}
 
 [[nodiscard]] inline bool dispatchSurfaceClipmapUnifiedBake(
     SDL_GPUCommandBuffer* commands, const SurfaceClipmapBakeResources& resources,

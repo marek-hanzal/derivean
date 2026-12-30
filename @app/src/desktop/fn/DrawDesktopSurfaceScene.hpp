@@ -1,7 +1,6 @@
 #pragma once
 
 #include "desktop/schema/DesktopScene.hpp"
-#include "surface-chunk-stream/schema/SurfaceChunkStream.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <span>
@@ -44,21 +43,25 @@ namespace derivean::application {
     };
     const double surfaceRadiusMeters = frame.status.snapshot ? frame.status.snapshot->reference.meanSurfaceRadiusMeters
                                                              : frame.surfaceMap->meanSurfaceRadiusMeters;
-    static const engine::surfaceExplorer::SurfaceChunkStream emptyChunkStream{};
     const bool drawn = scene.surfaceRenderer.draw(
-        commands, screen, depthTarget, scene.skyTextures, frame.surface.explorer, emptyChunkStream, surfaceRadiusMeters,
+        commands, screen, depthTarget, scene.skyTextures, frame.surface.explorer, surfaceRadiusMeters,
         static_cast<float>(frame.aspectRatio), frame.spaceSky, frame.surface.relief.get(), options);
     if (drawn) {
         scene.planet.updateLocalSignedDistanceCollisionField(scene.surfaceRenderer.latestCollisionField());
-        const auto& tileManager = scene.surfaceRenderer.terrainTileManager();
+        const auto& meshletRenderer = scene.surfaceRenderer.gpuTerrainMeshletRenderer();
+        const auto& fluidRenderer = scene.surfaceRenderer.gpuFluidRenderer();
+        const auto& sdfRenderer = scene.surfaceRenderer.sparseSignedDistanceRenderer();
         scene.planet.recordSurfaceRenderStats(SurfaceRenderStatistics{
-            .visibleChunkCount = tileManager.activeTileCount(),
-            .heightfieldChunkCount = static_cast<std::uint32_t>(tileManager.activeCdlodTileCount()),
-            .activeVolumetricTileCount = tileManager.activeVolumetricTileCount(),
-            .activeFluidTileCount = tileManager.activeFluidTileCount(),
-            .activeTerrainTriangleCount = tileManager.activeTriangleCount(),
-            .activeTerrainDrawCallCount = tileManager.activeDrawCallCount(),
-            .lastTileBakeMilliseconds = tileManager.lastTileBakeMilliseconds(),
+            .visibleChunkCount = meshletRenderer.totalMeshletCount(),
+            .heightfieldChunkCount = meshletRenderer.totalMeshletCount(),
+            .activeVolumetricTileCount = sdfRenderer.activeBrickCount(),
+            .activeFluidTileCount =
+                (fluidRenderer.hasDrawableOpaqueFluid() || fluidRenderer.hasDrawableTranslucentFluid())
+                    ? render::gpuFluid::gpuFluidMeshletTotalCount
+                    : 0U,
+            .activeTerrainTriangleCount = scene.surfaceRenderer.activeTerrainTriangleCount(),
+            .activeTerrainDrawCallCount = scene.surfaceRenderer.activeTerrainDrawCallCount(),
+            .lastTileBakeMilliseconds = scene.surfaceRenderer.lastTileBakeMilliseconds(),
             .lastGpuEncodeMilliseconds = scene.surfaceRenderer.lastGpuEncodeMilliseconds(),
         });
     }

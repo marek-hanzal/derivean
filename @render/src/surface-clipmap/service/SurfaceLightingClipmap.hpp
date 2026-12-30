@@ -1,13 +1,13 @@
 #pragma once
 
 #include "device/service/GraphicsDevice.hpp"
+#include "sparse-sdf/schema/SparseSdfGpuSchemas.hpp"
 #include "surface-clipmap/constant/SurfaceClipmapSettings.hpp"
 #include "surface-clipmap/fn/UpdateSurfaceClipmapRings.hpp"
 #include "surface-clipmap/schema/SurfaceClipmapRingState.hpp"
 #include "surface-clipmap/schema/SurfaceClipmapUniforms.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 #include "world/schema/AtmosphericOpticalUniforms.hpp"
 
 #include <SDL3/SDL_gpu.h>
@@ -18,8 +18,8 @@
 
 namespace derivean::render::world {
 
-// Owns the four-layer GPU clipmap texture arrays, two-pass compute global-illumination baker, and sampler
-// used for long-range horizon shadows, world-space ambient occlusion, and unified 1-bounce diffuse GI.
+// Owns the four-layer GPU clipmap texture arrays, GPU terrain baker (sampling ColumnContextClipmap directly),
+// two-pass compute global-illumination baker, and sampler for horizon shadows, world-space AO, and 1-bounce GI.
 class SurfaceLightingClipmap {
   public:
     SurfaceLightingClipmap() = default;
@@ -33,7 +33,10 @@ class SurfaceLightingClipmap {
     [[nodiscard]] bool update(SDL_GPUCommandBuffer* commands, const engine::surfaceExplorer::SurfaceExplorer& explorer,
                               double radiusMeters, const engine::surfaceExplorer::SurfaceRelief* relief,
                               const glm::vec4& localSunDirectionAndIrradiance,
-                              const glm::vec4& localMoonDirectionAndIrradiance, core::WorkQueue* workQueue,
+                              const glm::vec4& localMoonDirectionAndIrradiance,
+                              SDL_GPUBuffer* columnContextClipmapBuffer,
+                              const sparseSdf::SparseSdfGridUniforms* gridUniforms,
+                              std::uint32_t dirtyColumnContextRingMask = 0U, bool hasAnyHighEmissionCells = false,
                               const glm::vec4& atmosphericShellParameters = {0.0f, 8400.0f, 0.00465f, 0.0f},
                               const AtmosphericOpticalUniforms& atmosphericOptics = {},
                               bool allowStaggeredReanchorReset = false);
@@ -62,9 +65,8 @@ class SurfaceLightingClipmap {
     }
 
   private:
-    [[nodiscard]] bool ensureTransferBufferCapacity(std::uint32_t requiredBytes);
-
     SDL_GPUDevice* device_ = nullptr;
+    SDL_GPUComputePipeline* terrainBakePipeline_ = nullptr;
     SDL_GPUComputePipeline* outgoingRadiancePipeline_ = nullptr;
     SDL_GPUComputePipeline* indirectLightingPipeline_ = nullptr;
     SDL_GPUTexture* heightEmissionTexture_ = nullptr;
@@ -73,8 +75,6 @@ class SurfaceLightingClipmap {
     SDL_GPUTexture* indirectIrradianceTexture_ = nullptr;
     SDL_GPUTexture* lightingDirectionTexture_ = nullptr;
     SDL_GPUSampler* sampler_ = nullptr;
-    SDL_GPUTransferBuffer* transferBuffer_ = nullptr;
-    std::uint32_t transferBufferCapacityBytes_ = 0U;
     std::array<SurfaceClipmapRingState, surfaceClipmapRingCount> rings_{};
     SurfaceClipmapTrackingState tracking_{};
     SurfaceClipmapUniforms uniforms_{};

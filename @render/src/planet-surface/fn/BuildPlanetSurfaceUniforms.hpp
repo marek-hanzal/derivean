@@ -11,6 +11,14 @@
 
 namespace derivean::render::world {
 
+struct PlanetaryReliefElevationBounds {
+    double lowestElevationMeters = 0.0;
+    double highestElevationMeters = 0.0;
+};
+
+[[nodiscard]] PlanetaryReliefElevationBounds evaluatePlanetaryReliefElevationBounds(
+    const engine::surfaceExplorer::SurfaceRelief* relief) noexcept;
+
 [[nodiscard]] PlanetSurfaceUniforms buildPlanetSurfaceUniforms(const engine::surfaceExplorer::SurfaceExplorer& explorer,
                                                                const engine::surfaceExplorer::SurfaceExplorerView& view,
                                                                const glm::dvec3& viewUp, double radiusMeters,

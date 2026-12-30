@@ -6,7 +6,7 @@
 #include "surface-bolides/fn/ClassifyBolideMeteorite.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-bolides/fn/InternalDynamicBolideVoxels.hpp"
-#include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
+#include "surface-chart/constant/SurfaceChartResolution.hpp"
 
 #include <algorithm>
 #include <cmath>

@@ -193,8 +193,14 @@ using namespace render::archetypeInstances;
                     return false;
                 }
                 visibilityRenderer.recordDeferredSurfaceShadingDraw(
-                    pass, commands, cameraFrameUniforms, uniforms, nullptr, emptyMagmaUniforms, shadowUniforms, nullptr,
-                    nullptr, nullptr, &shadowRenderer, &occlusion, nullptr, false, false);
+                    pass, commands, cameraFrameUniforms, uniforms,
+                    render::visibilityBuffer::DeferredSurfaceShadingBindings{
+                        .magmaCrustUniforms = &emptyMagmaUniforms,
+                        .cascadeShadowUniforms = &shadowUniforms,
+                        .cascadeShadowRenderer = &shadowRenderer,
+                        .screenSpaceOcclusion = &occlusion,
+                    },
+                    false, false);
                 SDL_EndGPURenderPass(pass);
                 return true;
             });

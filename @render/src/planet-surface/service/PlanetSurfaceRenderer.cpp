@@ -23,8 +23,11 @@ void PlanetSurfaceRenderer::releaseSurfaceResources() noexcept {
     volumetricCloudNoise_.release();
     volumetricPlumeRenderer_.release();
     dynamicVoxelRenderer_.release();
+    archetypeInstanceRenderer_.release();
+    nearFieldInstanceCache_.clear();
+    gpuFluidRenderer_.release();
+    gpuTerrainMeshletRenderer_.release();
     sparseSignedDistanceRenderer_.release();
-    terrainTileManager_.release();
     visibilityBufferRenderer_.release();
     screenSpaceOcclusion_.release();
     cascadeShadowRenderer_.release();
@@ -76,9 +79,11 @@ bool PlanetSurfaceRenderer::ensureSurfaceResourcesInitialized() {
     const device::GraphicsDevice& graphicsDevice = *graphicsDevice_;
     if (!skyRenderer_.initialize(graphicsDevice) || !surfaceClipmap_.initialize(graphicsDevice) ||
         !cascadeShadowRenderer_.initialize(graphicsDevice) || !screenSpaceOcclusion_.initialize(graphicsDevice) ||
-        !visibilityBufferRenderer_.initialize(graphicsDevice) || !terrainTileManager_.initialize(graphicsDevice) ||
+        !visibilityBufferRenderer_.initialize(graphicsDevice) ||
         !sparseSignedDistanceRenderer_.initialize(graphicsDevice) ||
-        !dynamicVoxelRenderer_.initialize(graphicsDevice) || !volumetricPlumeRenderer_.initialize(graphicsDevice) ||
+        !gpuTerrainMeshletRenderer_.initialize(graphicsDevice) || !gpuFluidRenderer_.initialize(graphicsDevice) ||
+        !archetypeInstanceRenderer_.initialize(graphicsDevice) || !dynamicVoxelRenderer_.initialize(graphicsDevice) ||
+        !volumetricPlumeRenderer_.initialize(graphicsDevice) ||
         !volumetricCloudNoise_.initialize(device_, activeWorkQueue) || !oceanWaveFieldTextures_.initialize(device_) ||
         !atmosphereLookupTextures_.initialize(graphicsDevice)) {
         releaseSurfaceResources();
@@ -90,10 +95,9 @@ bool PlanetSurfaceRenderer::ensureSurfaceResourcesInitialized() {
 
 bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget,
                                  SDL_GPUTexture* depthTarget, const SpaceSkyTextures& skyTextures,
-                                 const SurfaceExplorer& explorer, const SurfaceChunkStream& stream, double radiusMeters,
-                                 float aspectRatio, const SpaceSkyLayout& skyLayout, const SurfaceRelief* relief,
+                                 const SurfaceExplorer& explorer, double radiusMeters, float aspectRatio,
+                                 const SpaceSkyLayout& skyLayout, const SurfaceRelief* relief,
                                  const PlanetSurfaceDrawOptions& options) {
-    static_cast<void>(stream);
     if (device_ == nullptr || colorTarget == nullptr || depthTarget == nullptr) {
         return false;
     }
@@ -102,32 +106,46 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     }
     core::WorkQueue* const activeWorkQueue = sharedWorkQueue_ ? sharedWorkQueue_.get() : workQueue_.get();
     PlanetSurfacePreparedFrame preparedFrame{};
-    if (!preparePlanetSurfaceFrame(
-            commands, explorer, radiusMeters, aspectRatio, skyLayout, relief, options, activeWorkQueue, surfaceClipmap_,
-            oceanWaveFieldTextures_, clockAndExposure_.exposureAdaptation, clockAndExposure_.cachedExposureMetering,
-            clockAndExposure_.displayClockOrigin, clockAndExposure_.hasDisplayClockOrigin,
-            clockAndExposure_.lastExposureFrameTimestamp, clockAndExposure_.hasExposureFrameTimestamp,
-            clockAndExposure_.lastTargetCameraExposureScale, clockAndExposure_.lastCameraExposureScale,
-            preparedFrame)) {
+    if (!preparePlanetSurfaceFrame(commands, explorer, radiusMeters, aspectRatio, skyLayout, relief, options,
+                                   activeWorkQueue, oceanWaveFieldTextures_, clockAndExposure_, preparedFrame)) {
         return false;
     }
 
     const auto gpuEncodeStarted = std::chrono::steady_clock::now();
+    // 1. Update the unified 7-ring toroidal ColumnContextClipmap (0.5 m .. 1,048 km) & Band A Sparse SDF bricks FIRST
+    // so GPU SurfaceLightingClipmap bake, Band B/C GPU Meshlets, GPU Fluid, and near-field instances share ONE truth!
+    if (!sparseSignedDistanceRenderer_.prepareAndBakeFrame(
+            commands, explorer, relief, radiusMeters, preparedFrame.surfaceUniforms, activeWorkQueue,
+            options.allowProgressiveChunkStreaming, clockAndExposure_.currentLandingGeneration)) {
+        finishSubmission(false);
+        return false;
+    }
+
+    // 2. Bake dirty SurfaceLightingClipmap rings directly on GPU from ColumnContextClipmap + compute weathering/haze.
+    if (!updatePlanetSurfaceClipmapAndWeathering(commands, explorer, radiusMeters, relief, options,
+                                                 sparseSignedDistanceRenderer_, surfaceClipmap_, preparedFrame)) {
+        finishSubmission(false);
+        return false;
+    }
+
+    // 3. Synthesize dirty Band B/C GPU Terrain Meshlets, GPU Fluid Meshlets, near-field instances, voxels & plumes.
     clockAndExposure_.lastUploadedGeometryBytes = 0U;
     const PlanetSurfaceUploadInputs uploadInputs{
         .device = device_,
         .commandBuffer = commands,
         .landingGeneration = clockAndExposure_.currentLandingGeneration,
         .allowProgressiveChunkStreaming = options.allowProgressiveChunkStreaming,
-        .terrainTileManager = &terrainTileManager_,
         .sparseSignedDistanceRenderer = &sparseSignedDistanceRenderer_,
+        .gpuTerrainMeshletRenderer = &gpuTerrainMeshletRenderer_,
+        .gpuFluidRenderer = &gpuFluidRenderer_,
+        .archetypeInstanceRenderer = &archetypeInstanceRenderer_,
+        .nearFieldInstanceCache = &nearFieldInstanceCache_,
         .dynamicVoxelRenderer = &dynamicVoxelRenderer_,
         .volumetricPlumeRenderer = &volumetricPlumeRenderer_,
         .explorer = &explorer,
         .explorerView = &preparedFrame.explorerView,
         .relief = relief,
         .surfaceUniforms = &preparedFrame.surfaceUniforms,
-        .oceanWaveFieldSnapshot = &preparedFrame.oceanWaveFieldSnapshot,
         .workQueue = activeWorkQueue,
         .radiusMeters = radiusMeters,
         .drawOptions = &options,
@@ -138,6 +156,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         return false;
     }
 
+    // 4. Record shadows, 2-pass Hi-Z visibility, Band A SDF raymarch, Final Hi-Z, GTAO, resolve, deferred & water!
     const PlanetSurfacePassInputs passInputs{
         .graphicsDevice = graphicsDevice_,
         .commandBuffer = commands,
@@ -151,7 +170,9 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .oceanWaveFieldTextures = &oceanWaveFieldTextures_,
         .atmosphereLookupTextures = &atmosphereLookupTextures_,
         .dynamicVoxelRenderer = &dynamicVoxelRenderer_,
-        .terrainTileManager = &terrainTileManager_,
+        .gpuTerrainMeshletRenderer = &gpuTerrainMeshletRenderer_,
+        .gpuFluidRenderer = &gpuFluidRenderer_,
+        .archetypeInstanceRenderer = &archetypeInstanceRenderer_,
         .sparseSignedDistanceRenderer = &sparseSignedDistanceRenderer_,
         .volumetricPlumeRenderer = &volumetricPlumeRenderer_,
         .cascadeShadowRenderer = &cascadeShadowRenderer_,
@@ -183,7 +204,9 @@ void PlanetSurfaceRenderer::finishSubmission(bool wasSubmitted) noexcept {
     if (!surfaceResourcesInitialized_) {
         return;
     }
-    terrainTileManager_.finishSubmission(wasSubmitted);
+    gpuTerrainMeshletRenderer_.finishSubmission(wasSubmitted);
+    gpuFluidRenderer_.finishSubmission(wasSubmitted);
+    archetypeInstanceRenderer_.finishSubmission(wasSubmitted);
     sparseSignedDistanceRenderer_.finishSubmission(wasSubmitted);
     surfaceClipmap_.finishSubmission(wasSubmitted);
     oceanWaveFieldTextures_.finishSubmission(wasSubmitted);

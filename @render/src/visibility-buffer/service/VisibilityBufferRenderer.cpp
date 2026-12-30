@@ -1,8 +1,9 @@
-// Cohesive RAII GPU service (264 lines): owns portable 32-bit Visibility Buffer targets, draw-metadata upload,
-// analytical compute resolve dispatch, and deferred fullscreen shading pipelines for unified opaque rendering.
+// Cohesive RAII GPU service (326 lines): owns portable 32-bit Visibility Buffer targets, shared Reversed-Z Hi-Z
+// occlusion pyramid, draw-metadata upload, analytical compute resolve dispatch, and deferred fullscreen shading.
 #include "visibility-buffer/service/VisibilityBufferRenderer.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
+#include "visibility-buffer/fn/HierarchicalDepthPyramidHelpers.hpp"
 #include "visibility-buffer/fn/RecordVisibilityBufferPasses.hpp"
 
 #include <array>
@@ -37,6 +38,7 @@ bool VisibilityBufferRenderer::initialize(const device::GraphicsDevice& graphics
 
 void VisibilityBufferRenderer::release() noexcept {
     detail::releaseVisibilityBufferResources(device_, resources_);
+    detail::releaseHiZPyramidResources(device_, hiZResources_);
     fallbackTextures_.release(device_);
     if (device_ != nullptr) {
         if (drawRecordTransferBuffer_ != nullptr) {
@@ -62,10 +64,23 @@ void VisibilityBufferRenderer::finishSubmission(bool wasSubmitted) noexcept {
         fallbackTextures_.initialized = true;
     }
     fallbackTextures_.pendingInitialization = false;
+    if (wasSubmitted && hiZResources_.hasPendingCommit) {
+        hiZResources_.previousViewProjectionMatrix = hiZResources_.pendingViewProjectionMatrix;
+        hiZResources_.previousEyeProjectedMeters = hiZResources_.pendingEyeProjectedMeters;
+        hiZResources_.previousCameraLookUnit = hiZResources_.pendingCameraLookUnit;
+        hiZResources_.previousFrameIdentity = hiZResources_.pendingFrameIdentity;
+        hiZResources_.previousViewport = hiZResources_.pendingViewport;
+        hiZResources_.hasValidPreviousFrame = true;
+    }
+    hiZResources_.hasPendingCommit = false;
 }
 
 bool VisibilityBufferRenderer::ensureResources(std::uint32_t widthPixels, std::uint32_t heightPixels) noexcept {
-    return detail::ensureVisibilityBufferResourcesAllocated(device_, widthPixels, heightPixels, resources_);
+    const bool visibilityReady =
+        detail::ensureVisibilityBufferResourcesAllocated(device_, widthPixels, heightPixels, resources_);
+    const bool hiZReady = visibilityReady &&
+                          detail::ensureHiZPyramidResourcesAllocated(device_, widthPixels, heightPixels, hiZResources_);
+    return visibilityReady && hiZReady;
 }
 
 bool VisibilityBufferRenderer::ensureSurfelWinnerBuffer() noexcept {
@@ -111,8 +126,9 @@ bool VisibilityBufferRenderer::uploadDrawRecords(SDL_GPUCommandBuffer* commandBu
     return true;
 }
 
-SDL_GPURenderPass* VisibilityBufferRenderer::beginVisibilityRenderPass(
-    SDL_GPUCommandBuffer* commandBuffer, const std::optional<SDL_Rect>& viewport) noexcept {
+SDL_GPURenderPass* VisibilityBufferRenderer::beginVisibilityPassWithLoadOp(SDL_GPUCommandBuffer* commandBuffer,
+                                                                           const std::optional<SDL_Rect>& viewport,
+                                                                           SDL_GPULoadOp loadOperation) noexcept {
     if (device_ == nullptr || commandBuffer == nullptr || resources_.visibilityPayloadTexture == nullptr ||
         resources_.visibilityHardwareDepthTexture == nullptr) {
         return nullptr;
@@ -120,13 +136,13 @@ SDL_GPURenderPass* VisibilityBufferRenderer::beginVisibilityRenderPass(
     const SDL_GPUColorTargetInfo payloadTargetInformation{
         .texture = resources_.visibilityPayloadTexture,
         .clear_color = SDL_FColor{0.0f, 0.0f, 0.0f, 0.0f},
-        .load_op = SDL_GPU_LOADOP_CLEAR,
+        .load_op = loadOperation,
         .store_op = SDL_GPU_STOREOP_STORE,
     };
     const SDL_GPUDepthStencilTargetInfo depthTargetInformation{
         .texture = resources_.visibilityHardwareDepthTexture,
         .clear_depth = 0.0f,
-        .load_op = SDL_GPU_LOADOP_CLEAR,
+        .load_op = loadOperation,
         .store_op = SDL_GPU_STOREOP_STORE,
     };
     SDL_GPURenderPass* renderPass =
@@ -148,13 +164,23 @@ SDL_GPURenderPass* VisibilityBufferRenderer::beginVisibilityRenderPass(
     return renderPass;
 }
 
+SDL_GPURenderPass* VisibilityBufferRenderer::beginVisibilityRenderPass(
+    SDL_GPUCommandBuffer* commandBuffer, const std::optional<SDL_Rect>& viewport) noexcept {
+    return beginVisibilityPassWithLoadOp(commandBuffer, viewport, SDL_GPU_LOADOP_CLEAR);
+}
+
+SDL_GPURenderPass* VisibilityBufferRenderer::beginVisibilityOverlayRenderPass(
+    SDL_GPUCommandBuffer* commandBuffer, const std::optional<SDL_Rect>& viewport) noexcept {
+    return beginVisibilityPassWithLoadOp(commandBuffer, viewport, SDL_GPU_LOADOP_LOAD);
+}
+
 bool VisibilityBufferRenderer::recordSyncVisibilityDepthPass(
     SDL_GPUCommandBuffer* commandBuffer, const VisibilityCameraFrameUniforms& cameraFrameUniforms) noexcept {
     if (device_ == nullptr || commandBuffer == nullptr || pipelines_.syncVisibilityDepthPipeline == nullptr ||
         resources_.visibilityHardwareDepthTexture == nullptr || resources_.visibilityDepthBuffer == nullptr) {
         return false;
     }
-    const SDL_GPUStorageBufferReadWriteBinding depthWriteBinding{resources_.visibilityDepthBuffer, true, 0U, 0U, 0U};
+    const SDL_GPUStorageBufferReadWriteBinding depthWriteBinding{resources_.visibilityDepthBuffer, false, 0U, 0U, 0U};
     SDL_GPUComputePass* computePass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &depthWriteBinding, 1U);
     if (computePass == nullptr) {
         return false;
@@ -170,23 +196,58 @@ bool VisibilityBufferRenderer::recordSyncVisibilityDepthPass(
     return true;
 }
 
+bool VisibilityBufferRenderer::recordBuildHiZPyramidPass(SDL_GPUCommandBuffer* commandBuffer) noexcept {
+    return detail::recordHiZPyramidBuildPasses(commandBuffer, resources_.visibilityDepthBuffer,
+                                               pipelines_.buildHiZBasePipeline, pipelines_.buildHiZMip1Pipeline,
+                                               pipelines_.downsampleHiZMipPipeline, hiZResources_);
+}
+
+void VisibilityBufferRenderer::stageHiZFrameCommit(const glm::mat4& viewProjectionMatrix,
+                                                   const glm::vec3& eyeProjectedMeters, const glm::vec3& cameraLookUnit,
+                                                   const world::SurfaceFrameIdentity& frameIdentity,
+                                                   const std::optional<SDL_Rect>& viewport) noexcept {
+    hiZResources_.pendingViewProjectionMatrix = viewProjectionMatrix;
+    hiZResources_.pendingEyeProjectedMeters = eyeProjectedMeters;
+    hiZResources_.pendingCameraLookUnit = cameraLookUnit;
+    hiZResources_.pendingFrameIdentity = frameIdentity;
+    hiZResources_.pendingViewport = viewport;
+    hiZResources_.hasPendingCommit = true;
+}
+
+void VisibilityBufferRenderer::invalidateHiZHistory() noexcept {
+    hiZResources_.hasValidPreviousFrame = false;
+    hiZResources_.hasPendingCommit = false;
+}
+
+bool VisibilityBufferRenderer::hasValidPreviousHiZ(const world::SurfaceFrameIdentity& currentFrameIdentity,
+                                                   const glm::vec3& currentEyeProjectedMeters,
+                                                   const glm::vec3& currentCameraLookUnit,
+                                                   const std::optional<SDL_Rect>& currentViewport,
+                                                   std::uint32_t targetWidthPixels,
+                                                   std::uint32_t targetHeightPixels) const noexcept {
+    return detail::isPreviousHiZReusableForCamera(hiZResources_, currentFrameIdentity, currentEyeProjectedMeters,
+                                                  currentCameraLookUnit, currentViewport, targetWidthPixels,
+                                                  targetHeightPixels);
+}
+
 bool VisibilityBufferRenderer::recordResolveVisibilitySurfacePass(
     SDL_GPUCommandBuffer* commandBuffer, const VisibilityCameraFrameUniforms& cameraFrameUniforms,
     const world::PlanetSurfaceUniforms& surfaceUniforms, const VisibilityChannelBindings& channelBindings,
     bool preservePreResolvedSamples) noexcept {
+    (void)preservePreResolvedSamples;
     lastResolvePassEncodeMilliseconds_ = 0.0;
     if (device_ == nullptr || commandBuffer == nullptr || resources_.visibilityPayloadTexture == nullptr ||
         resources_.visibilityDepthBuffer == nullptr || resources_.resolvedSurfaceBuffer == nullptr) {
         return false;
     }
-    if (channelBindings.activeChannelMask == 0U || uploadedDrawRecordCount_ == 0U ||
-        drawRecordStorageBuffer_ == nullptr) {
+    if (channelBindings.activeChannelMask == 0U) {
         return true;
     }
     const auto started = std::chrono::steady_clock::now();
-    // Preserve Channel 6 (Sparse SDF) pre-resolved samples by binding cycle=false when Sparse SDF ran earlier.
-    const SDL_GPUStorageBufferReadWriteBinding resolvedWriteBinding{resources_.resolvedSurfaceBuffer,
-                                                                    !preservePreResolvedSamples, 0U, 0U, 0U};
+    // Always bind persistent resolvedSurfaceBuffer with cycle = false so Channel 6 (Sparse SDF) pre-resolved samples
+    // and persistent GPU memory invariants remain strictly preserved.
+    const SDL_GPUStorageBufferReadWriteBinding resolvedWriteBinding{resources_.resolvedSurfaceBuffer, false, 0U, 0U,
+                                                                    0U};
     SDL_GPUComputePass* computePass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &resolvedWriteBinding, 1U);
     if (computePass == nullptr) {
         return false;
@@ -197,8 +258,9 @@ bool VisibilityBufferRenderer::recordResolveVisibilitySurfacePass(
         detail::computeVisibilityGroupCount(cameraFrameUniforms.viewportExtentAndReserved.x);
     const std::uint32_t groupCountY =
         detail::computeVisibilityGroupCount(cameraFrameUniforms.viewportExtentAndReserved.y);
-    detail::dispatchActiveVisibilityChannelResolves(computePass, pipelines_, resources_, drawRecordStorageBuffer_,
-                                                    channelBindings, groupCountX, groupCountY);
+    detail::dispatchActiveVisibilityChannelResolves(commandBuffer, computePass, pipelines_, resources_,
+                                                    drawRecordStorageBuffer_, uploadedDrawRecordCount_, channelBindings,
+                                                    groupCountX, groupCountY);
     SDL_EndGPUComputePass(computePass);
     lastResolvePassEncodeMilliseconds_ =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
@@ -208,15 +270,7 @@ bool VisibilityBufferRenderer::recordResolveVisibilitySurfacePass(
 void VisibilityBufferRenderer::recordDeferredSurfaceShadingDraw(
     SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
     const VisibilityCameraFrameUniforms& cameraFrameUniforms, const world::PlanetSurfaceUniforms& surfaceUniforms,
-    const world::AtmosphereLookupSamplingUniforms* atmosphereLookupUniforms,
-    const world::MagmaCrustShaderUniforms& magmaCrustUniforms,
-    const world::CascadeShadowShaderUniforms& cascadeShadowUniforms,
-    const world::SurfaceLightingClipmap* surfaceClipmap,
-    const world::VolumetricCloudNoiseTextures* volumetricCloudNoise,
-    const world::AtmosphereLookupTextures* atmosphereLookupTextures,
-    const world::CascadeShadowRenderer* cascadeShadowRenderer,
-    const world::ScreenSpaceAmbientOcclusion* screenSpaceOcclusion,
-    const sparseSdf::SparseSignedDistanceRenderer* sparseSignedDistanceRenderer, bool useLinearHdrPipeline,
+    const DeferredSurfaceShadingBindings& bindings, bool useLinearHdrPipeline,
     bool useFastFroxelPipeline) const noexcept {
     lastDeferredShadingEncodeMilliseconds_ = 0.0;
     if (renderPass == nullptr || commandBuffer == nullptr || resources_.visibilityDepthBuffer == nullptr ||
@@ -233,28 +287,36 @@ void VisibilityBufferRenderer::recordDeferredSurfaceShadingDraw(
     }
     const auto started = std::chrono::steady_clock::now();
     SDL_BindGPUGraphicsPipeline(renderPass, pipeline);
-    detail::bindDeferredShadingSamplers(renderPass, surfaceClipmap, volumetricCloudNoise, atmosphereLookupTextures,
-                                        cascadeShadowRenderer, screenSpaceOcclusion, sparseSignedDistanceRenderer,
+    detail::bindDeferredShadingSamplers(renderPass, bindings.surfaceClipmap, bindings.volumetricCloudNoise,
+                                        bindings.atmosphereLookupTextures, bindings.cascadeShadowRenderer,
+                                        bindings.screenSpaceOcclusion, bindings.sparseSignedDistanceRenderer,
                                         fallbackTextures_, linearClampSampler_, nearestClampSampler_);
     SDL_GPUBuffer* sparseSdfGridStateBuffer =
-        (sparseSignedDistanceRenderer != nullptr && sparseSignedDistanceRenderer->isActiveForCurrentFrame() &&
-         sparseSignedDistanceRenderer->gridStateStorageBuffer() != nullptr)
-            ? sparseSignedDistanceRenderer->gridStateStorageBuffer()
+        (bindings.sparseSignedDistanceRenderer != nullptr &&
+         bindings.sparseSignedDistanceRenderer->isActiveForCurrentFrame() &&
+         bindings.sparseSignedDistanceRenderer->gridStateStorageBuffer() != nullptr)
+            ? bindings.sparseSignedDistanceRenderer->gridStateStorageBuffer()
             : fallbackTextures_.fallbackSparseSdfGridStateBuffer;
     const std::array<SDL_GPUBuffer*, 3U> fragmentStorageBuffers{
         resources_.visibilityDepthBuffer, resources_.resolvedSurfaceBuffer, sparseSdfGridStateBuffer};
     SDL_BindGPUFragmentStorageBuffers(renderPass, 0U, fragmentStorageBuffers.data(), 3U);
 
-    const world::AtmosphereLookupSamplingUniforms resolvedLookup =
-        atmosphereLookupUniforms != nullptr ? *atmosphereLookupUniforms : world::AtmosphereLookupSamplingUniforms{};
+    const world::AtmosphereLookupSamplingUniforms resolvedLookup = bindings.atmosphereLookupUniforms != nullptr
+                                                                       ? *bindings.atmosphereLookupUniforms
+                                                                       : world::AtmosphereLookupSamplingUniforms{};
+    const world::MagmaCrustShaderUniforms resolvedMagma =
+        bindings.magmaCrustUniforms != nullptr ? *bindings.magmaCrustUniforms : world::MagmaCrustShaderUniforms{};
+    const world::CascadeShadowShaderUniforms resolvedShadow = bindings.cascadeShadowUniforms != nullptr
+                                                                  ? *bindings.cascadeShadowUniforms
+                                                                  : world::CascadeShadowShaderUniforms{};
     SDL_PushGPUVertexUniformData(commandBuffer, 0U, &cameraFrameUniforms, sizeof(cameraFrameUniforms));
     SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &surfaceUniforms, sizeof(surfaceUniforms));
     SDL_PushGPUFragmentUniformData(commandBuffer, 1U, &resolvedLookup, sizeof(resolvedLookup));
     if (useFastFroxelPipeline) {
-        SDL_PushGPUFragmentUniformData(commandBuffer, 2U, &cascadeShadowUniforms, sizeof(cascadeShadowUniforms));
+        SDL_PushGPUFragmentUniformData(commandBuffer, 2U, &resolvedShadow, sizeof(resolvedShadow));
     } else {
-        SDL_PushGPUFragmentUniformData(commandBuffer, 2U, &magmaCrustUniforms, sizeof(magmaCrustUniforms));
-        SDL_PushGPUFragmentUniformData(commandBuffer, 3U, &cascadeShadowUniforms, sizeof(cascadeShadowUniforms));
+        SDL_PushGPUFragmentUniformData(commandBuffer, 2U, &resolvedMagma, sizeof(resolvedMagma));
+        SDL_PushGPUFragmentUniformData(commandBuffer, 3U, &resolvedShadow, sizeof(resolvedShadow));
     }
     SDL_DrawGPUPrimitives(renderPass, 3U, 1U, 0U, 0U);
     lastDeferredShadingEncodeMilliseconds_ =

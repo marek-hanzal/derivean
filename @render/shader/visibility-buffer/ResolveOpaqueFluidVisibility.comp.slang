@@ -1,12 +1,14 @@
-#include "archetype-fluid/ArchetypeFluidCommon.slang"
+// Analytical Visibility Buffer Channel 4 compute resolve for GPU Opaque Fluid Meshlets (3 readonly storage buffers,
+// ZERO ddx/ddy): reads meshletIndex directly from payload.x and resolves molten-crust / consolidated sea-ice samples.
+#include "gpu-fluid/GpuFluidCommon.slang"
+#include "gpu-fluid/GpuFluidMeshletShared.slang"
 #include "visibility-buffer/VisibilityBarycentricCommon.slang"
 
 #ifdef DERIVEAN_DXIL
 Texture2D<uint2> visibilityPayloadTexture : register(t0, space0);
 ByteAddressBuffer visibilityDepthBuffer : register(t1, space0);
-ByteAddressBuffer visibilityDrawRecords : register(t2, space0);
-ByteAddressBuffer fluidVertices : register(t3, space0);
-ByteAddressBuffer fluidIndices : register(t4, space0);
+ByteAddressBuffer fluidMeshletVertices : register(t2, space0);
+ByteAddressBuffer meshletLocalIndices : register(t3, space0);
 RWStructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer : register(u0, space1);
 ConstantBuffer<VisibilityCameraFrameUniforms> cameraFrame : register(b0, space2);
 ConstantBuffer<PlanetSurfaceUniforms> uniforms : register(b1, space2);
@@ -14,9 +16,8 @@ ConstantBuffer<PlanetSurfaceUniforms> uniforms : register(b1, space2);
 ConstantBuffer<VisibilityCameraFrameUniforms> cameraFrame;
 ConstantBuffer<PlanetSurfaceUniforms> uniforms;
 StructuredBuffer<uint> visibilityDepthBuffer;
-StructuredBuffer<VisibilityDrawRecord> visibilityDrawRecords;
-StructuredBuffer<float4> fluidVertices;
-StructuredBuffer<uint> fluidIndices;
+StructuredBuffer<GpuFluidMeshletVertex> fluidMeshletVertices;
+StructuredBuffer<uint> meshletLocalIndices;
 RWStructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer;
 Texture2D<uint2> visibilityPayloadTexture;
 #endif
@@ -29,54 +30,33 @@ uint loadOpaqueFluidDepthBits(uint pixelLinearIndex) {
 #endif
 }
 
-VisibilityDrawRecord loadOpaqueFluidDrawRecord(uint drawIdentifier) {
+GpuFluidMeshletVertex loadOpaqueFluidResolveVertex(uint linearVertexIndex) {
 #ifdef DERIVEAN_DXIL
-    return visibilityDrawRecords.Load<VisibilityDrawRecord>(drawIdentifier * 32u);
+    return fluidMeshletVertices.Load<GpuFluidMeshletVertex>(linearVertexIndex * 80u);
 #else
-    return visibilityDrawRecords[drawIdentifier];
+    return fluidMeshletVertices[linearVertexIndex];
 #endif
 }
 
-float4 loadOpaqueFluidVertexWord(uint wordIndex) {
-#ifdef DERIVEAN_DXIL
-    return fluidVertices.Load<float4>(wordIndex * 16u);
-#else
-    return fluidVertices[wordIndex];
-#endif
-}
-
-uint loadOpaqueFluidIndex(uint indexOffset) {
+uint loadOpaqueFluidLocalIndex(uint indexOffset) {
     const uint wordIndex = indexOffset >> 1u;
 #ifdef DERIVEAN_DXIL
-    const uint packedWord = fluidIndices.Load(wordIndex * 4u);
+    const uint packedWord = meshletLocalIndices.Load(wordIndex * 4u);
 #else
-    const uint packedWord = fluidIndices[wordIndex];
+    const uint packedWord = meshletLocalIndices[wordIndex];
 #endif
     return unpackUint16FromPackedWord(packedWord, indexOffset);
 }
 
 ArchetypeFluidVertexOutput decodeOpaqueFluidResolveVertex(uint baseVertexOffset, uint localVertexIdentifier) {
-    uint resolvedVertexIdentifier = localVertexIdentifier;
-    float skirtDropMeters = 0.0;
-    float4 chartPositionAndDepthMeters;
-    if (localVertexIdentifier >= archetypeFluidSurfaceVertexCountPerTile) {
-        const float skirtBottomElevationMeters =
-            loadOpaqueFluidVertexWord(5u * (baseVertexOffset + localVertexIdentifier)).y;
-        resolvedVertexIdentifier =
-            resolveFluidSkirtTopVertexIdentifier(localVertexIdentifier - archetypeFluidSurfaceVertexCountPerTile);
-        chartPositionAndDepthMeters = loadOpaqueFluidVertexWord(5u * (baseVertexOffset + resolvedVertexIdentifier));
-        skirtDropMeters = max(chartPositionAndDepthMeters.y - skirtBottomElevationMeters, 0.0);
-    } else {
-        chartPositionAndDepthMeters = loadOpaqueFluidVertexWord(5u * (baseVertexOffset + resolvedVertexIdentifier));
-    }
-    const uint wordBase = 5u * (baseVertexOffset + resolvedVertexIdentifier);
+    const GpuFluidMeshletVertex vertex = loadOpaqueFluidResolveVertex(baseVertexOffset + localVertexIdentifier);
     return buildArchetypeFluidVertexOutput(
-        chartPositionAndDepthMeters,
-        loadOpaqueFluidVertexWord(wordBase + 1u),
-        loadOpaqueFluidVertexWord(wordBase + 2u),
-        loadOpaqueFluidVertexWord(wordBase + 3u),
-        loadOpaqueFluidVertexWord(wordBase + 4u),
-        uniforms, skirtDropMeters);
+        vertex.chartPositionAndDepthMeters,
+        vertex.chartNormalAndTemperatureKelvin,
+        vertex.meltIcePresenceAndVelocity,
+        vertex.opticalAbsorptionAndCrustSkin,
+        vertex.oceanWaveStateAndDirectionChart,
+        uniforms, 0.0);
 }
 
 [numthreads(8, 8, 1)]
@@ -95,18 +75,17 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float linearViewDepthMeters = convertVisibilityDepthToLinearMeters(
         asfloat(depthBits), cameraFrame.viewLookAndNearPlaneMeters.w, cameraFrame.viewRightScaledAndFarPlaneMeters.w);
 
-    const VisibilityDrawRecord drawRecord = loadOpaqueFluidDrawRecord(dispatch.payload.x & visibilityDrawIdentifierMask);
-    const uint baseIndex = drawRecord.firstIndexOffset + 3u * dispatch.payload.y;
-    const uint indexZero = loadOpaqueFluidIndex(baseIndex);
-    const uint indexOne = loadOpaqueFluidIndex(baseIndex + 1u);
-    const uint indexTwo = loadOpaqueFluidIndex(baseIndex + 2u);
+    const uint meshletIndex = dispatch.payload.x & visibilityDrawIdentifierMask;
+    const uint localTriangleIndex = min(dispatch.payload.y, gpuTerrainMeshletTotalTriangleCount - 1u);
+    const uint baseIndex = localTriangleIndex * 3u;
+    const uint indexZero = loadOpaqueFluidLocalIndex(baseIndex);
+    const uint indexOne = loadOpaqueFluidLocalIndex(baseIndex + 1u);
+    const uint indexTwo = loadOpaqueFluidLocalIndex(baseIndex + 2u);
 
-    const ArchetypeFluidVertexOutput vertexZero =
-        decodeOpaqueFluidResolveVertex(drawRecord.firstVertexOrInstanceOffset, indexZero);
-    const ArchetypeFluidVertexOutput vertexOne =
-        decodeOpaqueFluidResolveVertex(drawRecord.firstVertexOrInstanceOffset, indexOne);
-    const ArchetypeFluidVertexOutput vertexTwo =
-        decodeOpaqueFluidResolveVertex(drawRecord.firstVertexOrInstanceOffset, indexTwo);
+    const uint baseVertex = meshletIndex * gpuTerrainMeshletTotalVertexCount;
+    const ArchetypeFluidVertexOutput vertexZero = decodeOpaqueFluidResolveVertex(baseVertex, indexZero);
+    const ArchetypeFluidVertexOutput vertexOne = decodeOpaqueFluidResolveVertex(baseVertex, indexOne);
+    const ArchetypeFluidVertexOutput vertexTwo = decodeOpaqueFluidResolveVertex(baseVertex, indexTwo);
 
     const VisibilityPixelRayFrame rayFrame = computeVisibilityPixelRayFrame(dispatch.pixelCoordinate, cameraFrame);
     const AnalyticalTriangleDifferentials differentials = evaluateAnalyticalTriangleBarycentrics(

@@ -97,23 +97,33 @@ inline void dispatchResolveChannel(SDL_GPUComputePass* computePass, SDL_GPUCompu
     SDL_DispatchGPUCompute(computePass, groupCountX, groupCountY, 1U);
 }
 
-inline void dispatchActiveVisibilityChannelResolves(SDL_GPUComputePass* computePass,
-                                                    const VisibilityBufferPipelineSet& pipelines,
-                                                    const VisibilityBufferResources& resources,
-                                                    SDL_GPUBuffer* drawRecordStorageBuffer,
-                                                    const VisibilityChannelBindings& channelBindings,
-                                                    std::uint32_t groupCountX, std::uint32_t groupCountY) noexcept {
+inline void dispatchActiveVisibilityChannelResolves(
+    SDL_GPUCommandBuffer* commandBuffer, SDL_GPUComputePass* computePass, const VisibilityBufferPipelineSet& pipelines,
+    const VisibilityBufferResources& resources, SDL_GPUBuffer* drawRecordStorageBuffer,
+    std::uint32_t uploadedDrawRecordCount, const VisibilityChannelBindings& channelBindings, std::uint32_t groupCountX,
+    std::uint32_t groupCountY) noexcept {
     if ((channelBindings.activeChannelMask & visibilityChannelBitMask(VisibilityChannelIdentifier::CdlodTerrain)) !=
             0U &&
-        channelBindings.cdlodVertexBuffer != nullptr && channelBindings.cdlodIndexBuffer != nullptr) {
-        const std::array<SDL_GPUBuffer*, 4U> buffers{resources.visibilityDepthBuffer, drawRecordStorageBuffer,
-                                                     channelBindings.cdlodVertexBuffer,
-                                                     channelBindings.cdlodIndexBuffer};
-        dispatchResolveChannel(computePass, pipelines.resolveCdlodPipeline, resources.visibilityPayloadTexture, buffers,
-                               groupCountX, groupCountY);
+        channelBindings.gpuTerrainMeshletVertexBuffer != nullptr &&
+        channelBindings.gpuTerrainMeshletIndexBuffer != nullptr &&
+        channelBindings.columnContextClipmapBuffer != nullptr && channelBindings.stackRecipesBuffer != nullptr &&
+        channelBindings.stratigraphyRecordsBuffer != nullptr && channelBindings.sparseSdfGridUniforms != nullptr) {
+        SDL_PushGPUComputeUniformData(commandBuffer, 2U, channelBindings.sparseSdfGridUniforms,
+                                      sizeof(sparseSdf::SparseSdfGridUniforms));
+        const std::array<SDL_GPUBuffer*, 6U> buffers{
+            resources.visibilityDepthBuffer,
+            channelBindings.gpuTerrainMeshletVertexBuffer,
+            channelBindings.gpuTerrainMeshletIndexBuffer,
+            channelBindings.columnContextClipmapBuffer,
+            channelBindings.stackRecipesBuffer,
+            channelBindings.stratigraphyRecordsBuffer,
+        };
+        dispatchResolveChannel(computePass, pipelines.resolveGpuTerrainMeshletPipeline,
+                               resources.visibilityPayloadTexture, buffers, groupCountX, groupCountY);
     }
     if ((channelBindings.activeChannelMask &
          visibilityChannelBitMask(VisibilityChannelIdentifier::ArchetypeInstance)) != 0U &&
+        drawRecordStorageBuffer != nullptr && uploadedDrawRecordCount > 0U &&
         channelBindings.archetypeInstanceRecordBuffer != nullptr &&
         channelBindings.archetypeInstanceVertexBuffer != nullptr &&
         channelBindings.archetypeInstanceIndexBuffer != nullptr) {
@@ -126,7 +136,7 @@ inline void dispatchActiveVisibilityChannelResolves(SDL_GPUComputePass* computeP
     if ((channelBindings.activeChannelMask & visibilityChannelBitMask(VisibilityChannelIdentifier::OpaqueFluid)) !=
             0U &&
         channelBindings.opaqueFluidVertexBuffer != nullptr && channelBindings.opaqueFluidIndexBuffer != nullptr) {
-        const std::array<SDL_GPUBuffer*, 4U> buffers{resources.visibilityDepthBuffer, drawRecordStorageBuffer,
+        const std::array<SDL_GPUBuffer*, 3U> buffers{resources.visibilityDepthBuffer,
                                                      channelBindings.opaqueFluidVertexBuffer,
                                                      channelBindings.opaqueFluidIndexBuffer};
         dispatchResolveChannel(computePass, pipelines.resolveOpaqueFluidPipeline, resources.visibilityPayloadTexture,
@@ -134,6 +144,7 @@ inline void dispatchActiveVisibilityChannelResolves(SDL_GPUComputePass* computeP
     }
     if ((channelBindings.activeChannelMask &
          visibilityChannelBitMask(VisibilityChannelIdentifier::DynamicSurfaceVoxel)) != 0U &&
+        drawRecordStorageBuffer != nullptr && uploadedDrawRecordCount > 0U &&
         channelBindings.dynamicVoxelRecordBuffer != nullptr && channelBindings.dynamicVoxelVertexBuffer != nullptr &&
         channelBindings.dynamicVoxelIndexBuffer != nullptr) {
         const std::array<SDL_GPUBuffer*, 5U> buffers{

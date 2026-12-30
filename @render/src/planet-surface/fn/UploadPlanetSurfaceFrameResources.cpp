@@ -1,10 +1,12 @@
 #include "planet-surface/fn/RecordPlanetSurfaceRenderPass.hpp"
 
-#include "planet-surface/constant/SurfaceUploadBudgetConstants.hpp"
+#include "archetype-instances/fn/StreamNearFieldArchetypeInstances.hpp"
+#include "archetype-instances/service/ArchetypeInstanceRenderer.hpp"
+#include "gpu-fluid/service/GpuFluidRenderer.hpp"
+#include "gpu-meshlets/service/GpuTerrainMeshletRenderer.hpp"
 #include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"
 #include "planet-surface/service/VolumetricPlumeRenderer.hpp"
 #include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
-#include "terrain-tile-manager/service/TerrainTileManager.hpp"
 
 #include <chrono>
 
@@ -17,31 +19,47 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
         *uploadedGpuMillisecondsOut = 0.0;
     }
 
-    terrainTileManager::TerrainTileManager& terrainTileManager = *inputs.terrainTileManager;
     DynamicSurfaceVoxelRenderer& dynamicVoxelRenderer = *inputs.dynamicVoxelRenderer;
     VolumetricPlumeRenderer& volumetricPlumeRenderer = *inputs.volumetricPlumeRenderer;
-
     double accumulatedGpuUploadMilliseconds = 0.0;
-    const double uploadBudgetMilliseconds =
-        inputs.allowProgressiveChunkStreaming ? maximumProgressiveSurfaceGpuUploadMilliseconds : -1.0;
 
-    if (!terrainTileManager.prepareAndUploadFrame(
-            inputs.commandBuffer, *inputs.explorer, inputs.relief, inputs.radiusMeters, *inputs.surfaceUniforms,
-            inputs.oceanWaveFieldSnapshot, inputs.workQueue, inputs.allowProgressiveChunkStreaming,
-            inputs.landingGeneration, uploadBudgetMilliseconds, &accumulatedGpuUploadMilliseconds)) {
-        terrainTileManager.finishSubmission(false);
-        return false;
-    }
+    if (inputs.sparseSignedDistanceRenderer != nullptr &&
+        inputs.sparseSignedDistanceRenderer->hasValidColumnContextClipmap()) {
+        const auto& sdfRenderer = *inputs.sparseSignedDistanceRenderer;
+        const std::uint32_t dirtyClipmapRingMask = sdfRenderer.lastDirtyClipmapRingMask();
+        const SurfaceFrameIdentity& frameIdentity = sdfRenderer.activeFrameIdentity();
+        SDL_GPUBuffer* columnContextBuffer = sdfRenderer.columnContextClipmapBuffer();
+        const sparseSdf::SparseSdfGridUniforms& gridUniforms = sdfRenderer.activeGridUniforms();
+        accumulatedGpuUploadMilliseconds += sdfRenderer.lastBakeEncodeMilliseconds();
 
-    if (inputs.sparseSignedDistanceRenderer != nullptr) {
-        if (!inputs.sparseSignedDistanceRenderer->prepareAndBakeFrame(
-                inputs.commandBuffer, *inputs.explorer, inputs.relief, inputs.radiusMeters, *inputs.surfaceUniforms,
-                inputs.workQueue, inputs.allowProgressiveChunkStreaming, inputs.landingGeneration)) {
-            terrainTileManager.finishSubmission(false);
-            inputs.sparseSignedDistanceRenderer->finishSubmission(false);
-            return false;
+        if (inputs.gpuTerrainMeshletRenderer != nullptr) {
+            if (!inputs.gpuTerrainMeshletRenderer->synthesizeDirtyRings(
+                    inputs.commandBuffer, inputs.explorer->chartMeters, inputs.radiusMeters, gridUniforms,
+                    columnContextBuffer, frameIdentity, dirtyClipmapRingMask)) {
+                return false;
+            }
+            accumulatedGpuUploadMilliseconds += inputs.gpuTerrainMeshletRenderer->lastSynthesisEncodeMilliseconds();
         }
-        accumulatedGpuUploadMilliseconds += inputs.sparseSignedDistanceRenderer->lastBakeEncodeMilliseconds();
+
+        if (inputs.gpuFluidRenderer != nullptr) {
+            if (!inputs.gpuFluidRenderer->synthesizeDirtyRings(inputs.commandBuffer, inputs.explorer->chartMeters,
+                                                               inputs.radiusMeters, gridUniforms, columnContextBuffer,
+                                                               sdfRenderer.columnContextClipmapState(), frameIdentity,
+                                                               dirtyClipmapRingMask)) {
+                return false;
+            }
+            accumulatedGpuUploadMilliseconds += inputs.gpuFluidRenderer->lastSynthesisEncodeMilliseconds();
+        }
+
+        if (inputs.archetypeInstanceRenderer != nullptr && inputs.nearFieldInstanceCache != nullptr) {
+            if (!archetypeInstances::streamAndUploadNearFieldArchetypeInstances(
+                    inputs.commandBuffer, *inputs.explorer, inputs.relief, inputs.radiusMeters,
+                    sdfRenderer.columnContextClipmapState(), frameIdentity, inputs.workQueue,
+                    *inputs.nearFieldInstanceCache, *inputs.archetypeInstanceRenderer)) {
+                return false;
+            }
+            accumulatedGpuUploadMilliseconds += inputs.archetypeInstanceRenderer->lastUploadMilliseconds();
+        }
     }
 
     const auto dynamicUploadStarted = std::chrono::steady_clock::now();
@@ -49,8 +67,6 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
                                               inputs.radiusMeters, inputs.drawOptions->dynamicVoxels) ||
         !volumetricPlumeRenderer.uploadInstances(inputs.commandBuffer, *inputs.explorer, *inputs.explorerView,
                                                  inputs.radiusMeters, inputs.drawOptions->volumetricPlumes)) {
-        terrainTileManager.finishSubmission(false);
-        dynamicVoxelRenderer.finishSubmission(false);
         return false;
     }
     if (!inputs.drawOptions->dynamicVoxels.empty() || !inputs.drawOptions->volumetricPlumes.empty()) {
@@ -61,9 +77,9 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
         *uploadedGpuMillisecondsOut = accumulatedGpuUploadMilliseconds;
     }
     uploadedGeometryBytesOut =
-        terrainTileManager.lastUploadedGeometryBytes() + (inputs.sparseSignedDistanceRenderer != nullptr
-                                                              ? inputs.sparseSignedDistanceRenderer->lastUploadedBytes()
-                                                              : 0U);
+        (inputs.sparseSignedDistanceRenderer != nullptr ? inputs.sparseSignedDistanceRenderer->lastUploadedBytes()
+                                                        : 0U) +
+        (inputs.archetypeInstanceRenderer != nullptr ? inputs.archetypeInstanceRenderer->lastUploadedBytes() : 0U);
     return true;
 }
 

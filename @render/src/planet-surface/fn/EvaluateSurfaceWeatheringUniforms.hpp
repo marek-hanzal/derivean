@@ -1,8 +1,8 @@
 #pragma once
 
 #include "math/fn/Smoothstep.hpp"
-#include "surface-clipmap/constant/SurfaceClipmapSettings.hpp"
-#include "surface-clipmap/schema/SurfaceClipmapRingState.hpp"
+#include "sparse-sdf/constant/SparseSdfConstants.hpp"
+#include "sparse-sdf/schema/ColumnContextClipmapState.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
@@ -22,45 +22,36 @@
 
 namespace derivean::render::world {
 
-// Decodes an IEEE-754 binary16 half-precision scalar stored in SurfaceClipmapRingState::texelsHalfFloat.
-[[nodiscard]] inline float decodeHalfPrecisionBitsToFloat(std::uint16_t halfBits) noexcept {
-    const std::uint32_t signBit = (static_cast<std::uint32_t>(halfBits) >> 15U) & 0x1U;
-    const std::uint32_t exponentBits = (static_cast<std::uint32_t>(halfBits) >> 10U) & 0x1FU;
-    const std::uint32_t mantissaBits = static_cast<std::uint32_t>(halfBits) & 0x3FFU;
-    float magnitude = 0.0f;
-    if (exponentBits == 0U) {
-        magnitude = std::ldexp(static_cast<float>(mantissaBits), -24);
-    } else if (exponentBits == 31U) {
-        return 0.0f;
-    } else {
-        magnitude = std::ldexp(static_cast<float>(1024U + mantissaBits), static_cast<int>(exponentBits) - 25);
-    }
-    return signBit != 0U ? -magnitude : magnitude;
-}
-
-// Evaluates C-infinity circularly windowed soft-minimum basin floor and soft-maximum ridge elevation from an
-// initialized toroidal clipmap ring (zero popping as the observer translates across valleys and plateaus).
-inline bool evaluateSmoothLocalClipmapReliefBounds(
-    const std::array<SurfaceClipmapRingState, surfaceClipmapRingCount>& clipmapRings, double& floorElevationMetersOut,
-    double& reliefSpanMetersOut) noexcept {
-    constexpr std::array<std::size_t, 3U> preferredRingOrder{1U, 2U, 0U};
-    const SurfaceClipmapRingState* selectedRing = nullptr;
-    for (const std::size_t ringIndex : preferredRingOrder) {
-        const SurfaceClipmapRingState& candidateRing = clipmapRings[ringIndex];
-        if (candidateRing.initialized && !candidateRing.texelsHalfFloat.empty()) {
-            selectedRing = &candidateRing;
+// Evaluates C-infinity circularly windowed soft-minimum basin floor and soft-maximum ridge elevation directly from
+// the unified 7-ring ColumnContextClipmapState (zero popping as the observer translates across valleys and plateaus).
+inline bool evaluateSmoothLocalClipmapReliefBounds(const sparseSdf::ColumnContextClipmapState& columnContextClipmap,
+                                                   double& floorElevationMetersOut,
+                                                   double& reliefSpanMetersOut) noexcept {
+    // Prefer Ring 3 (96 m cells, +-6.1 km) for valley-scale relief, falling back to Ring 2 (16 m, +-1 km) or Ring 4.
+    constexpr std::array<std::uint32_t, 3U> preferredRingOrder{3U, 2U, 4U};
+    std::uint32_t selectedRingIndex = sparseSdf::sparseSdfClipmapRingCount;
+    for (const std::uint32_t candidateRingIndex : preferredRingOrder) {
+        if (candidateRingIndex < sparseSdf::sparseSdfClipmapRingCount &&
+            columnContextClipmap.rings[candidateRingIndex].initialized) {
+            selectedRingIndex = candidateRingIndex;
             break;
         }
     }
-    if (selectedRing == nullptr) {
+    if (selectedRingIndex >= sparseSdf::sparseSdfClipmapRingCount ||
+        columnContextClipmap.cpuCells.size() < sparseSdf::sparseSdfClipmapTotalCellCount) {
         return false;
     }
 
-    constexpr std::uint32_t sampleStrideTexels = 4U;
-    constexpr std::uint32_t samplesPerAxis = surfaceClipmapResolution / sampleStrideTexels;
+    constexpr std::uint32_t sideCells = sparseSdf::sparseSdfClipmapRingSide;
+    constexpr std::uint32_t sideMask = sideCells - 1U;
+    constexpr std::uint32_t sampleStrideCells = 4U;
+    constexpr std::uint32_t samplesPerAxis = sideCells / sampleStrideCells;
     constexpr std::size_t maximumSampleCount = static_cast<std::size_t>(samplesPerAxis) * samplesPerAxis;
-    constexpr std::size_t channelsPerTexel = 4U;
-    constexpr double halfResolution = 0.5 * static_cast<double>(surfaceClipmapResolution);
+    constexpr double halfSide = 0.5 * static_cast<double>(sideCells);
+
+    const auto& selectedRing = columnContextClipmap.rings[selectedRingIndex];
+    const std::size_t ringCellOffset =
+        static_cast<std::size_t>(selectedRingIndex) * sparseSdf::sparseSdfClipmapCellsPerRing;
 
     std::array<double, maximumSampleCount> sampledElevationsMeters{};
     std::array<double, maximumSampleCount> sampledWeights{};
@@ -68,25 +59,23 @@ inline bool evaluateSmoothLocalClipmapReliefBounds(
     double minimumElevationMeters = std::numeric_limits<double>::infinity();
     double maximumElevationMeters = -std::numeric_limits<double>::infinity();
 
-    for (std::uint32_t localY = 2U; localY < surfaceClipmapResolution; localY += sampleStrideTexels) {
-        const double normalizedY = (static_cast<double>(localY) + 0.5 - halfResolution) / halfResolution;
-        const std::int64_t gridY = selectedRing->originGridY + static_cast<std::int64_t>(localY);
-        const std::uint32_t texelY = static_cast<std::uint32_t>(gridY) & surfaceClipmapResolutionMask;
-        const std::size_t rowOffset = static_cast<std::size_t>(texelY) * surfaceClipmapResolution * channelsPerTexel;
-        for (std::uint32_t localX = 2U; localX < surfaceClipmapResolution; localX += sampleStrideTexels) {
-            const double normalizedX = (static_cast<double>(localX) + 0.5 - halfResolution) / halfResolution;
-            const double radiusSquared = normalizedX * normalizedX + normalizedY * normalizedY;
+    for (std::uint32_t localZ = 2U; localZ < sideCells; localZ += sampleStrideCells) {
+        const double normalizedZ = (static_cast<double>(localZ) + 0.5 - halfSide) / halfSide;
+        const std::int64_t cellZ = selectedRing.originCellZ + static_cast<std::int64_t>(localZ);
+        const std::uint32_t wrappedZ = static_cast<std::uint32_t>(cellZ) & sideMask;
+        const std::size_t rowOffset = ringCellOffset + static_cast<std::size_t>(wrappedZ) * sideCells;
+        for (std::uint32_t localX = 2U; localX < sideCells; localX += sampleStrideCells) {
+            const double normalizedX = (static_cast<double>(localX) + 0.5 - halfSide) / halfSide;
+            const double radiusSquared = normalizedX * normalizedX + normalizedZ * normalizedZ;
             if (radiusSquared >= 1.0) {
                 continue;
             }
             const double windowFactor = 1.0 - radiusSquared;
             const double radialWeight = windowFactor * windowFactor;
-            const std::int64_t gridX = selectedRing->originGridX + static_cast<std::int64_t>(localX);
-            const std::uint32_t texelX = static_cast<std::uint32_t>(gridX) & surfaceClipmapResolutionMask;
-            const std::uint16_t relativeHeightHalf =
-                selectedRing->texelsHalfFloat[rowOffset + static_cast<std::size_t>(texelX) * channelsPerTexel];
-            const double elevationMeters = selectedRing->baseElevationMeters +
-                                           static_cast<double>(decodeHalfPrecisionBitsToFloat(relativeHeightHalf));
+            const std::int64_t cellX = selectedRing.originCellX + static_cast<std::int64_t>(localX);
+            const std::uint32_t wrappedX = static_cast<std::uint32_t>(cellX) & sideMask;
+            const double elevationMeters =
+                static_cast<double>(columnContextClipmap.cpuCells[rowOffset + wrappedX].clipmapSurfaceElevationMeters);
             if (!std::isfinite(elevationMeters)) {
                 continue;
             }
@@ -128,7 +117,7 @@ inline bool evaluateSmoothLocalClipmapReliefBounds(
 }
 
 // Evaluates per-frame regional weathering moisture/aridity and height-stratified valley haze parameters from
-// authoritative SurfaceRelief climate fields and the local toroidal elevation clipmap:
+// authoritative SurfaceRelief climate fields and the unified ColumnContextClipmap:
 //   x: climaticMoisture [0..1] (0 in arid desert or vacuum, ~1 in humid temperate basins),
 //   y: climaticAridity [0..1] (0 in humid/oceanic climates, ~1 in arid canyon/desert plateaus),
 //   z: valleyFloorElevationMeters (C-infinity smooth local basin floor elevation [m]),
@@ -136,7 +125,7 @@ inline bool evaluateSmoothLocalClipmapReliefBounds(
 [[nodiscard]] inline glm::vec4 evaluateSurfaceWeatheringAndValleyHazeParameters(
     const engine::surfaceExplorer::SurfaceExplorer& explorer, double planetRadiusMeters,
     const engine::surfaceExplorer::SurfaceRelief* relief, float atmospherePressureScale,
-    const std::array<SurfaceClipmapRingState, surfaceClipmapRingCount>& clipmapRings) noexcept {
+    const sparseSdf::ColumnContextClipmapState* columnContextClipmap) noexcept {
     if (relief == nullptr || !relief->planetaryCells ||
         !engine::surfaceExplorer::hasValidPlanetarySurfaceRelief(*relief->planetaryCells)) {
         return glm::vec4{0.0f, 0.0f, 0.0f, 0.0f};
@@ -164,13 +153,11 @@ inline bool evaluateSmoothLocalClipmapReliefBounds(
 
     double floorElevationMeters = archetypeContext.elevationMeters;
     double reliefSpanMeters = 0.0;
-    if (!(atmosphericGate > 1.0e-4f) ||
-        !evaluateSmoothLocalClipmapReliefBounds(clipmapRings, floorElevationMeters, reliefSpanMeters)) {
+    if (!(atmosphericGate > 1.0e-4f) || columnContextClipmap == nullptr ||
+        !evaluateSmoothLocalClipmapReliefBounds(*columnContextClipmap, floorElevationMeters, reliefSpanMeters)) {
         return glm::vec4{climaticMoisture, climaticAridity, static_cast<float>(floorElevationMeters), 0.0f};
     }
 
-    // Require genuine incised valley/canyon/mountain topographic relief so flat open oceans never accumulate valley
-    // mist.
     const double reliefActivation = simulation::math::evaluateSmoothStep(45.0, 240.0, reliefSpanMeters);
     const double rawScaleHeightMeters = std::clamp(0.40 * reliefSpanMeters, 95.0, 320.0);
     const float valleyHazeScaleHeightMeters =

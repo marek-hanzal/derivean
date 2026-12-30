@@ -1,6 +1,6 @@
-// Cohesive shared GPU schema & world-locked lattice primitives (264 lines): 16-byte std140 GPU schemas, toroidal 2D
-// ColumnContextClipmap bilinear blending, 9x9x9 R16_FLOAT atlas UV mapping, and Veltkamp-split world-locked 3D quintic
-// lattice noise (zero double, zero fma, zero noise swimming across 6,371 km planetary charts) for Metal, DXIL, SPIR-V.
+// Cohesive shared GPU schema & world-locked lattice primitives (342 lines): 16-byte std140 GPU schemas for the
+// unified 7-ring ColumnContextClipmap (0.5 m .. 1,048 km), bilinear blending, 9x9x9 R16_FLOAT atlas UV mapping,
+// and Veltkamp-split world-locked 3D quintic lattice noise (zero double, zero fma, zero noise swimming).
 #pragma once
 
 static const uint sparseSdfBrickCoreCells = 8u;
@@ -11,6 +11,7 @@ static const uint sparseSdfAtlasBricksZ = 32u;
 static const uint sparseSdfTotalBrickSlotCapacity = 51200u;
 static const uint sparseSdfIndirectionZSliceStride = 40u;
 static const uint sparseSdfRingCount = 4u;
+static const uint sparseSdfClipmapRingCount = 7u;
 static const uint sparseSdfMaximumHorizons = 16u;
 static const uint sparseSdfBrickEmptyAirSentinel = 0xFFFFFFFFu;
 static const uint sparseSdfBrickSolidInteriorSentinel = 0xFFFFFFFEu;
@@ -20,8 +21,14 @@ static const uint sparseSdfColumnFlagHasWater = 1u;
 static const uint sparseSdfColumnFlagMoltenPlate = 2u;
 static const uint sparseSdfColumnFlagConsolidatedSeaIce = 4u;
 static const uint sparseSdfColumnFlagLiveDepositedOverride = 8u;
+static const uint sparseSdfColumnFlagHasActiveFluidSurface = 16u;
+static const uint sparseSdfColumnFlagIsOpaqueFluid = 32u;
+static const uint sparseSdfColumnFlagIsTerrestrialFluid = 64u;
+static const uint sparseSdfColumnFlagHasHighEmission = 128u;
 
-// Matches C++ SparseSdfGridUniforms (256 bytes, 16 x 16B std140).
+static const uint sparseSdfColumnContextCellByteStride = 176u;
+
+// Matches C++ SparseSdfGridUniforms (336 bytes, 21 x 16B std140).
 struct SparseSdfGridUniforms {
     int4 anchorWorldWholeMetersAndSeedLow;
     float4 anchorWorldFractionAndSeedHigh;
@@ -29,8 +36,7 @@ struct SparseSdfGridUniforms {
     float4 chartUpWorldAndBandACutout;
     float4 chartSouthWorldAndBandAOuter;
     float4 observerChartAndElapsedSeconds;
-    float4 clipmapRing0OriginAndCellSpacing;
-    float4 clipmapRing1OriginAndCellSpacing;
+    float4 clipmapRingOriginsAndSpacing[7];
     uint4 clipmapDimensionsAndCounts;
     int4 ringBrickOrigin0AndEdge;
     int4 ringBrickOrigin1AndEdge;
@@ -41,7 +47,7 @@ struct SparseSdfGridUniforms {
     uint4 atlasGridDimensionsAndReserved;
 };
 
-// Matches C++ GpuColumnContextCell (128 bytes, 8 x 16B std140; pure uint metadata avoids subnormal float flushing).
+// Matches C++ GpuColumnContextCell (176 bytes, 11 x 16B std140; unified terrain + fluid + lighting clipmap cell).
 struct GpuColumnContextCell {
     float4 elevationAndWater;
     float4 axesChartVectors;
@@ -50,10 +56,16 @@ struct GpuColumnContextCell {
     float4 macroCoupling;
     float4 gatesAndExposure;
     float4 fallbackOptics;
+    float4 fluidOpticsAndVelocity;
+    float4 fluidWaveAndFlow;
     float fluidWetness;
     float waterDepthMeters;
     float strataPhasePrimary;
+    float fluidTemperatureKelvin;
+    uint packedFluidChannels;
     uint packedMetadata;
+    float clipmapSurfaceElevationMeters;
+    float clipmapSkinTemperatureKelvin;
 };
 
 // Matches C++ GpuGeologicalStackRecipe (208 bytes, 13 x 16B std140).
@@ -219,6 +231,18 @@ float polynomialSmoothMax(float valueA, float valueB, float blendRadius) {
     return -polynomialSmoothMin(-valueA, -valueB, blendRadius);
 }
 
+float4 unpackFluidChannelsUnorm8x4(uint packedWord) {
+    return float4(float(packedWord & 0xFFu), float((packedWord >> 8u) & 0xFFu),
+                  float((packedWord >> 16u) & 0xFFu), float((packedWord >> 24u) & 0xFFu)) *
+           (1.0 / 255.0);
+}
+
+uint packFluidChannelsUnorm8x4(float4 channels) {
+    const uint4 quantized = uint4(round(saturate(channels) * 255.0));
+    return (quantized.x & 0xFFu) | ((quantized.y & 0xFFu) << 8u) |
+           ((quantized.z & 0xFFu) << 16u) | ((quantized.w & 0xFFu) << 24u);
+}
+
 GpuColumnContextCell blendColumnContextCells(GpuColumnContextCell cell00, GpuColumnContextCell cell10,
                                              GpuColumnContextCell cell01, GpuColumnContextCell cell11,
                                              float2 fraction) {
@@ -248,17 +272,71 @@ GpuColumnContextCell blendColumnContextCells(GpuColumnContextCell cell00, GpuCol
     result.fallbackOptics =
         cell00.fallbackOptics * weight00 + cell10.fallbackOptics * weight10 +
         cell01.fallbackOptics * weight01 + cell11.fallbackOptics * weight11;
+    result.fluidOpticsAndVelocity =
+        cell00.fluidOpticsAndVelocity * weight00 + cell10.fluidOpticsAndVelocity * weight10 +
+        cell01.fluidOpticsAndVelocity * weight01 + cell11.fluidOpticsAndVelocity * weight11;
+    result.fluidWaveAndFlow =
+        cell00.fluidWaveAndFlow * weight00 + cell10.fluidWaveAndFlow * weight10 +
+        cell01.fluidWaveAndFlow * weight01 + cell11.fluidWaveAndFlow * weight11;
     result.fluidWetness = cell00.fluidWetness * weight00 + cell10.fluidWetness * weight10 +
                           cell01.fluidWetness * weight01 + cell11.fluidWetness * weight11;
     result.waterDepthMeters = cell00.waterDepthMeters * weight00 + cell10.waterDepthMeters * weight10 +
                               cell01.waterDepthMeters * weight01 + cell11.waterDepthMeters * weight11;
     result.strataPhasePrimary = cell00.strataPhasePrimary * weight00 + cell10.strataPhasePrimary * weight10 +
                                 cell01.strataPhasePrimary * weight01 + cell11.strataPhasePrimary * weight11;
-    // Keep discrete packed indices/flags as exact uint from the nearest corner without floating-point conversion.
+    result.fluidTemperatureKelvin =
+        cell00.fluidTemperatureKelvin * weight00 + cell10.fluidTemperatureKelvin * weight10 +
+        cell01.fluidTemperatureKelvin * weight01 + cell11.fluidTemperatureKelvin * weight11;
+    const float4 blendedFluidChannels =
+        unpackFluidChannelsUnorm8x4(cell00.packedFluidChannels) * weight00 +
+        unpackFluidChannelsUnorm8x4(cell10.packedFluidChannels) * weight10 +
+        unpackFluidChannelsUnorm8x4(cell01.packedFluidChannels) * weight01 +
+        unpackFluidChannelsUnorm8x4(cell11.packedFluidChannels) * weight11;
+    result.packedFluidChannels = packFluidChannelsUnorm8x4(blendedFluidChannels);
     const bool eastHalf = fraction.x >= 0.5;
     const bool southHalf = fraction.y >= 0.5;
     result.packedMetadata =
         southHalf ? (eastHalf ? cell11.packedMetadata : cell01.packedMetadata)
                   : (eastHalf ? cell10.packedMetadata : cell00.packedMetadata);
+    result.clipmapSurfaceElevationMeters =
+        cell00.clipmapSurfaceElevationMeters * weight00 + cell10.clipmapSurfaceElevationMeters * weight10 +
+        cell01.clipmapSurfaceElevationMeters * weight01 + cell11.clipmapSurfaceElevationMeters * weight11;
+    result.clipmapSkinTemperatureKelvin =
+        cell00.clipmapSkinTemperatureKelvin * weight00 + cell10.clipmapSkinTemperatureKelvin * weight10 +
+        cell01.clipmapSkinTemperatureKelvin * weight01 + cell11.clipmapSkinTemperatureKelvin * weight11;
+    return result;
+}
+
+GpuColumnContextCell lerpColumnContextCells(GpuColumnContextCell fineCell, GpuColumnContextCell coarseCell,
+                                            float coarseWeight) {
+    const float clampedWeight = saturate(coarseWeight);
+    if (clampedWeight <= 1.0e-4) {
+        return fineCell;
+    }
+    GpuColumnContextCell result;
+    result.elevationAndWater = lerp(fineCell.elevationAndWater, coarseCell.elevationAndWater, clampedWeight);
+    result.axesChartVectors = lerp(fineCell.axesChartVectors, coarseCell.axesChartVectors, clampedWeight);
+    result.tectonicAndClimate = lerp(fineCell.tectonicAndClimate, coarseCell.tectonicAndClimate, clampedWeight);
+    result.surficialThicknesses = lerp(fineCell.surficialThicknesses, coarseCell.surficialThicknesses, clampedWeight);
+    result.macroCoupling = lerp(fineCell.macroCoupling, coarseCell.macroCoupling, clampedWeight);
+    result.gatesAndExposure = lerp(fineCell.gatesAndExposure, coarseCell.gatesAndExposure, clampedWeight);
+    result.fallbackOptics = lerp(fineCell.fallbackOptics, coarseCell.fallbackOptics, clampedWeight);
+    result.fluidOpticsAndVelocity =
+        lerp(fineCell.fluidOpticsAndVelocity, coarseCell.fluidOpticsAndVelocity, clampedWeight);
+    result.fluidWaveAndFlow = lerp(fineCell.fluidWaveAndFlow, coarseCell.fluidWaveAndFlow, clampedWeight);
+    result.fluidWetness = lerp(fineCell.fluidWetness, coarseCell.fluidWetness, clampedWeight);
+    result.waterDepthMeters = lerp(fineCell.waterDepthMeters, coarseCell.waterDepthMeters, clampedWeight);
+    result.strataPhasePrimary = lerp(fineCell.strataPhasePrimary, coarseCell.strataPhasePrimary, clampedWeight);
+    result.fluidTemperatureKelvin =
+        lerp(fineCell.fluidTemperatureKelvin, coarseCell.fluidTemperatureKelvin, clampedWeight);
+    const float4 blendedFluidChannels = lerp(unpackFluidChannelsUnorm8x4(fineCell.packedFluidChannels),
+                                             unpackFluidChannelsUnorm8x4(coarseCell.packedFluidChannels),
+                                             clampedWeight);
+    result.packedFluidChannels = packFluidChannelsUnorm8x4(blendedFluidChannels);
+    result.packedMetadata = clampedWeight < 0.5 ? fineCell.packedMetadata : coarseCell.packedMetadata;
+    result.clipmapSurfaceElevationMeters =
+        lerp(fineCell.clipmapSurfaceElevationMeters, coarseCell.clipmapSurfaceElevationMeters, clampedWeight);
+    result.clipmapSkinTemperatureKelvin =
+        lerp(fineCell.clipmapSkinTemperatureKelvin, coarseCell.clipmapSkinTemperatureKelvin, clampedWeight);
     return result;
 }

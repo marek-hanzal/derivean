@@ -34,7 +34,7 @@ SparseSdfBrickBakeJob loadBrickBakeJob(uint index) {
 
 GpuColumnContextCell loadClipmapCell(uint cellIndex) {
 #ifdef DERIVEAN_DXIL
-    return columnContextClipmap.Load<GpuColumnContextCell>(cellIndex * 128u);
+    return columnContextClipmap.Load<GpuColumnContextCell>(cellIndex * sparseSdfColumnContextCellByteStride);
 #else
     return columnContextClipmap[cellIndex];
 #endif
@@ -66,9 +66,19 @@ GpuLiveModificationDelta loadLiveDelta(uint index) {
 
 GpuColumnContextCell sampleToroidalColumnContext(SparseSdfGridUniforms grid, float2 chartXZ) {
     const SparseSdfToroidalCornerQuery corners = resolveToroidalClipmapCorners(grid, chartXZ);
-    return blendColumnContextCells(
+    GpuColumnContextCell fineCell = blendColumnContextCells(
         loadClipmapCell(corners.index00), loadClipmapCell(corners.index10),
         loadClipmapCell(corners.index01), loadClipmapCell(corners.index11), corners.bilinearFraction);
+    if (corners.coarseRingBlendWeight > 1.0e-4) {
+        const SparseSdfToroidalCornerQuery coarseCorners =
+            resolveToroidalClipmapCornersForExactRing(grid, chartXZ, corners.ringIndex + 1u);
+        const GpuColumnContextCell coarseCell = blendColumnContextCells(
+            loadClipmapCell(coarseCorners.index00), loadClipmapCell(coarseCorners.index10),
+            loadClipmapCell(coarseCorners.index01), loadClipmapCell(coarseCorners.index11),
+            coarseCorners.bilinearFraction);
+        fineCell = lerpColumnContextCells(fineCell, coarseCell, corners.coarseRingBlendWeight);
+    }
+    return fineCell;
 }
 
 [numthreads(9, 9, 1)]

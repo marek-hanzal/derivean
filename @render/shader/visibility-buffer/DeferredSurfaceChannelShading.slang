@@ -10,7 +10,7 @@
 #include "world/PhysicalBlackbodyCommon.slang"
 
 #ifndef DERIVEAN_DEFERRED_FAST_FROXEL_ONLY
-#include "archetype-fluid/ArchetypeOpaqueFluidCrustShading.slang"
+#include "gpu-fluid/GpuOpaqueFluidCrustShading.slang"
 #endif
 
 ResolvedTerrainMatterInputs unpackResolvedTerrainMatterInputs(ResolvedSurfaceSample sample,

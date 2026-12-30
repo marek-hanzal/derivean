@@ -1,9 +1,10 @@
 // Unified GPU VolumeStack evaluator: fast scalar SDF (shared identically by Brick Baking, 144 KB Jolt Collision
-// Bubble, and Raymarch secant refinement) plus single-hit full optical surface evaluation into ResolvedSurfaceSample.
+// Bubble, and Raymarch secant refinement) plus single-hit full optical surface evaluation into ResolvedSurfaceSample
+// shared identically by Band A Sparse SDF (Channel 6) and Band B/C GPU Meshlets (Channel 1).
 #pragma once
 
+#include "planet-surface/PlanetChartProjectionCommon.slang"
 #include "sparse-sdf/VolumeStackMantle.slang"
-#include "terrain-tile/CdlodTerrainCommon.slang"
 #include "visibility-buffer/VisibilityBufferCommon.slang"
 
 float evaluateLiveModificationDeltaSdf(float currentSdfMeters, float3 chartPointMeters,
@@ -15,21 +16,18 @@ float evaluateLiveModificationDeltaSdf(float currentSdfMeters, float3 chartPoint
     const float blendMeters = max(delta.shapeAndAmplitude.z, 0.15);
 
     if (deltaKind == 1u) {
-        // Smooth spherical/ellipsoidal cavity subtraction.
         const float verticalScale = max(abs(delta.shapeAndAmplitude.x), 0.25);
         const float3 normalizedOffset = float3(offset.x / radiusMeters, offset.y / verticalScale, offset.z / radiusMeters);
         const float cavitySdf = (length(normalizedOffset) - 1.0) * min(radiusMeters, verticalScale);
         return polynomialSmoothMax(currentSdfMeters, -cavitySdf, blendMeters);
     }
     if (deltaKind == 2u) {
-        // Smooth deposited material mound union.
         const float verticalScale = max(abs(delta.shapeAndAmplitude.x), 0.25);
         const float3 normalizedOffset = float3(offset.x / radiusMeters, offset.y / verticalScale, offset.z / radiusMeters);
         const float moundSdf = (length(normalizedOffset) - 1.0) * min(radiusMeters, verticalScale);
         return polynomialSmoothMin(currentSdfMeters, moundSdf, blendMeters);
     }
     if (deltaKind == 3u) {
-        // Live crater bowl excavation + raised ejecta rim collar.
         const float normalizedRadius = horizontalDistance / radiusMeters;
         if (normalizedRadius > 1.75) {
             return currentSdfMeters;
@@ -42,12 +40,17 @@ float evaluateLiveModificationDeltaSdf(float currentSdfMeters, float3 chartPoint
     return currentSdfMeters;
 }
 
+// Smoothly attenuates non-monotonic 3D overhangs/undercuts to 0.0 across [125..148 m] so Band A SDF rays exiting the
+// 150 m sphere converge seamlessly onto Band B's exact height/slope surface with zero sky holes or silhouette snaps.
 float computeBandACarvingEnvelope(SparseSdfGridUniforms grid, float3 chartPointMeters) {
+    const float cutoutRadius = grid.chartUpWorldAndBandACutout.w;
+    if (cutoutRadius <= 1.0) {
+        return 0.0;
+    }
     const float3 deltaObserver = chartPointMeters - grid.observerChartAndElapsedSeconds.xyz;
     const float observerDistanceMeters = length(deltaObserver);
-    const float cutoutRadius = max(grid.chartUpWorldAndBandACutout.w, 60.0);
-    const float fadeStart = max(cutoutRadius - 14.0, 40.0);
-    const float fadeEnd = cutoutRadius + 4.0;
+    const float fadeStart = max(cutoutRadius - 10.0, 40.0);
+    const float fadeEnd = min(max(grid.chartSouthWorldAndBandAOuter.w - 2.0, fadeStart + 8.0), cutoutRadius + 13.0);
     return 1.0 - smoothstep(fadeStart, fadeEnd, observerDistanceMeters);
 }
 
@@ -57,7 +60,6 @@ float evaluateVolumeStackSignedDistanceMeters(SparseSdfGridUniforms grid, float3
                                               GpuColumnStratigraphyRecord stratigraphyRecord, float filterWidthMeters) {
     const float solidBedElevationMeters = columnContext.elevationAndWater.x;
     const float slopeGradient = max(columnContext.elevationAndWater.w, 0.0);
-    // Lipschitz-normalized base heightfield distance so sphere tracing stays conservative on vertical cliffs.
     const float inverseSlopeNorm = rsqrt(1.0 + slopeGradient * slopeGradient);
     const float baseSignedDistanceMeters = (chartPointMeters.y - solidBedElevationMeters) * inverseSlopeNorm;
 
@@ -77,7 +79,7 @@ float evaluateVolumeStackSignedDistanceMeters(SparseSdfGridUniforms grid, float3
     const StratigraphicWarpSample warpSample =
         evaluateStratigraphicWarp3D(grid, chartPointMeters, columnContext, recipe, filterWidthMeters);
     const StratigraphicHorizonSample horizonSample = evaluateStratigraphicHorizons3D(
-        stratigraphyRecord, columnContext, recipe, warpSample.stratigraphicDepthBelowReferenceMeters);
+        stratigraphyRecord, columnContext, recipe, warpSample.stratigraphicDepthBelowReferenceMeters, filterWidthMeters);
     const DifferentialErosionResult erosionResult = evaluateDifferentialErosion3D(
         grid, chartPointMeters, baseSignedDistanceMeters, columnContext, recipe, warpSample, horizonSample,
         bandACarvingEnvelope);
@@ -96,17 +98,24 @@ ResolvedSurfaceSample evaluateVolumeStackSurfaceSample(
     PlanetSurfaceUniforms surfaceUniforms, SparseSdfGridUniforms grid, float3 hitChartPointMeters,
     float3 hitChartNormalUnit, float3 hitOutwardUnit, float eyeDistanceMeters, float pixelConeRadiusMeters,
     float analyticalScaledCurvature, GpuColumnContextCell columnContext, GpuGeologicalStackRecipe recipe,
-    GpuColumnStratigraphyRecord stratigraphyRecord, float filterWidthMeters) {
+    GpuColumnStratigraphyRecord stratigraphyRecord, float filterWidthMeters,
+    uint outputChannelIdentifier = visibilityChannelSparseSignedDistanceField) {
     const float solidBedElevationMeters = columnContext.elevationAndWater.x;
     const float slopeGradient = max(columnContext.elevationAndWater.w, 0.0);
     const float inverseSlopeNorm = rsqrt(1.0 + slopeGradient * slopeGradient);
-    const float baseSignedDistanceMeters = (hitChartPointMeters.y - solidBedElevationMeters) * inverseSlopeNorm;
-    const float bandACarvingEnvelope = computeBandACarvingEnvelope(grid, hitChartPointMeters);
+    const float baseSignedDistanceMeters =
+        outputChannelIdentifier == visibilityChannelSparseSignedDistanceField
+            ? ((hitChartPointMeters.y - solidBedElevationMeters) * inverseSlopeNorm)
+            : 0.0;
+    const float bandACarvingEnvelope =
+        outputChannelIdentifier == visibilityChannelSparseSignedDistanceField
+            ? computeBandACarvingEnvelope(grid, hitChartPointMeters)
+            : 0.0;
 
     const StratigraphicWarpSample warpSample =
         evaluateStratigraphicWarp3D(grid, hitChartPointMeters, columnContext, recipe, filterWidthMeters);
     const StratigraphicHorizonSample horizonSample = evaluateStratigraphicHorizons3D(
-        stratigraphyRecord, columnContext, recipe, warpSample.stratigraphicDepthBelowReferenceMeters);
+        stratigraphyRecord, columnContext, recipe, warpSample.stratigraphicDepthBelowReferenceMeters, filterWidthMeters);
     const DifferentialErosionResult erosionResult = evaluateDifferentialErosion3D(
         grid, hitChartPointMeters, baseSignedDistanceMeters, columnContext, recipe, warpSample, horizonSample,
         bandACarvingEnvelope);
@@ -129,7 +138,6 @@ ResolvedSurfaceSample evaluateVolumeStackSurfaceSample(
         waterContactProximity = saturate(1.0 - heightAboveWater / 6.0);
     }
 
-    // Transform chart-space SDF normal into curved planetary world normal matching CdlodTerrainCommon bit-for-bit.
     const float3 eastTangentUnit = normalize(float3(1.0, 0.0, 0.0) - hitOutwardUnit * hitOutwardUnit.x);
     const float3 southTangentUnit = normalize(cross(eastTangentUnit, hitOutwardUnit));
     const float3 worldCurvedNormalUnit = normalize(
@@ -166,7 +174,7 @@ ResolvedSurfaceSample evaluateVolumeStackSurfaceSample(
         (uint(round(saturate(primarySurfaceWeights.w) * 255.0)) & 0xFFu) |
         ((uint(round(saturate(cryosphereAndSandWeights.x) * 255.0)) & 0xFFu) << 8u) |
         ((uint(round(saturate(cryosphereAndSandWeights.y) * 255.0)) & 0xFFu) << 16u) |
-        ((visibilityChannelSparseSignedDistanceField & 0xFFu) << 24u);
+        ((outputChannelIdentifier & 0xFFu) << 24u);
 
     ResolvedSurfaceSample sample;
     sample.word0 = uint4(

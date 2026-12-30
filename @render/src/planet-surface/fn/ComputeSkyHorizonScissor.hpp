@@ -1,7 +1,7 @@
 #pragma once
 
 #include "planet-surface/schema/PlanetSurfaceSkyUniforms.hpp"
-#include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
+#include "surface-chart/constant/SurfaceChartResolution.hpp"
 
 #include <algorithm>
 #include <cmath>

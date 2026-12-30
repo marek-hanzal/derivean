@@ -43,20 +43,24 @@ inline constexpr std::uint32_t sparseSdfBrickEmptyAirSentinel = 0xFFFFFFFFU;
 inline constexpr std::uint32_t sparseSdfBrickSolidInteriorSentinel = 0xFFFFFFFEU;
 inline constexpr std::uint32_t sparseSdfBrickFallbackCoarserSentinel = 0xFFFFFFFDU;
 
-// 2-ring toroidal 2D ColumnContextClipmap (power-of-two sides for single-cycle bitmask wrap; 4.00 MB VRAM).
-inline constexpr std::uint32_t sparseSdfClipmapRing0Side = 128U;
-inline constexpr float sparseSdfClipmapRing0CellSpacingMeters = 0.5f;
-inline constexpr std::uint32_t sparseSdfClipmapRing1Side = 128U;
-inline constexpr float sparseSdfClipmapRing1CellSpacingMeters = 3.0f;
+// Unified 7-ring toroidal 2D ColumnContextClipmap (power-of-two 128x128 rings for single-cycle bitmask wrap;
+// covers 0.5 m .. 1,048 km radius, shared across Band A Sparse SDF, Band B/C GPU Meshlets, GPU Fluid, and GPU
+// SurfaceLightingClipmap bake; 19.25 MiB VRAM).
+inline constexpr std::uint32_t sparseSdfClipmapRingCount = 7U;
+inline constexpr std::uint32_t sparseSdfClipmapRingSide = 128U;
+inline constexpr std::uint32_t sparseSdfClipmapCellsPerRing = sparseSdfClipmapRingSide * sparseSdfClipmapRingSide;
 inline constexpr std::uint32_t sparseSdfClipmapTotalCellCount =
-    sparseSdfClipmapRing0Side * sparseSdfClipmapRing0Side + sparseSdfClipmapRing1Side * sparseSdfClipmapRing1Side;
+    sparseSdfClipmapRingCount * sparseSdfClipmapCellsPerRing;
+inline constexpr std::array<float, sparseSdfClipmapRingCount> sparseSdfClipmapRingCellSpacingsMeters{
+    0.5f, 3.0f, 16.0f, 96.0f, 512.0f, 4096.0f, 16384.0f,
+};
 
 inline constexpr std::uint32_t sparseSdfMaximumStackRecipes = 512U;
 inline constexpr std::uint32_t sparseSdfMaximumStratigraphyRecords = 512U;
 inline constexpr std::uint32_t sparseSdfMaximumLiveModificationDeltas = 64U;
 inline constexpr std::uint32_t sparseSdfMaximumHorizons = 16U;
 
-// Band A raymarching outer sphere and Band A<->B CDLOD inner cutout overlap (135..150 m smooth seam).
+// Band A raymarching outer sphere and Band A<->B GPU meshlet inner cutout overlap (135..150 m smooth seam).
 inline constexpr float sparseSdfBandACutoutRadiusMeters = 135.0f;
 inline constexpr float sparseSdfBandAOuterRadiusMeters = 150.0f;
 
@@ -76,6 +80,14 @@ inline constexpr std::uint32_t sparseSdfColumnFlagHasWater = 1U;
 inline constexpr std::uint32_t sparseSdfColumnFlagMoltenPlate = 2U;
 inline constexpr std::uint32_t sparseSdfColumnFlagConsolidatedSeaIce = 4U;
 inline constexpr std::uint32_t sparseSdfColumnFlagLiveDepositedOverride = 8U;
+inline constexpr std::uint32_t sparseSdfColumnFlagHasActiveFluidSurface = 16U;
+inline constexpr std::uint32_t sparseSdfColumnFlagIsOpaqueFluid = 32U;
+inline constexpr std::uint32_t sparseSdfColumnFlagIsTerrestrialFluid = 64U;
+inline constexpr std::uint32_t sparseSdfColumnFlagHasHighEmission = 128U;
+
+inline constexpr float sparseSdfGridFlagBandAActiveBit = 1.0f;
+inline constexpr std::uint32_t sparseSdfGridFlagBandAActive = 1U;
+inline constexpr std::uint32_t sparseSdfGridFlagClipmapValid = 2U;
 
 inline constexpr std::size_t sparseSdfMaximumAllowedGpuBytes = 250ULL * 1024ULL * 1024ULL;
 
@@ -83,6 +95,6 @@ static_assert(sparseSdfAtlasWidthTexels == 360U);
 static_assert(sparseSdfAtlasHeightTexels == 360U);
 static_assert(sparseSdfAtlasDepthTexels == 288U);
 static_assert(sparseSdfTotalBrickSlotCapacity == 51200U);
-static_assert(sparseSdfClipmapTotalCellCount == 32768U);
+static_assert(sparseSdfClipmapTotalCellCount == 114688U);
 
 } // namespace derivean::render::sparseSdf

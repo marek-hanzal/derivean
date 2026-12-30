@@ -6,7 +6,6 @@
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 #include "runner/fn/ReadGpuImage.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
-#include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
 #include "surface-relief/fn/SphericalTangentFrame.hpp"
 #include "world/fn/ComputeAtmosphericOpticalUniforms.hpp"
 
@@ -89,8 +88,6 @@ bool runTerrainArchetypeShowcaseGpu(render::device::GraphicsDevice& graphicsDevi
         explorer.altitudeMeters = pose.altitudeMeters;
         explorer.yawRadians = pose.yawRadians;
         explorer.pitchRadians = pose.pitchRadians;
-        SurfaceChunkStream stream{};
-        updateSurfaceChunkStream(stream, explorer.chartMeters, explorer.altitudeMeters);
 
         const glm::dvec3 sunDirectionWorld =
             glm::normalize(explorer.east * pose.sunDirectionLocal.x + explorer.up * pose.sunDirectionLocal.y +
@@ -101,8 +98,8 @@ bool runTerrainArchetypeShowcaseGpu(render::device::GraphicsDevice& graphicsDevi
             image = readGpuImage(graphicsDevice, widthPixels, heightPixels, {0.0f, 0.0f, 0.0f, 1.0f},
                                  [&](SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget) {
                                      return surfaceRenderer.draw(commands, colorTarget, depthTarget, skyTextures,
-                                                                 explorer, stream, fixture.planetRadiusMeters,
-                                                                 aspectRatio, skyLayout, &fixture.relief, drawOptions);
+                                                                 explorer, fixture.planetRadiusMeters, aspectRatio,
+                                                                 skyLayout, &fixture.relief, drawOptions);
                                  });
             surfaceRenderer.finishSubmission(static_cast<bool>(image));
         }
@@ -112,30 +109,47 @@ bool runTerrainArchetypeShowcaseGpu(render::device::GraphicsDevice& graphicsDevi
             image ? measureSurfacePatchColor(*image, 128, 380, 1024, 280) : PatchColorStatistics{};
         const PatchColorStatistics skyStatistics =
             image ? measureSurfacePatchColor(*image, 128, 24, 1024, 140) : PatchColorStatistics{};
-        const auto& tileManager = surfaceRenderer.terrainTileManager();
+        const auto& meshletRenderer = surfaceRenderer.gpuTerrainMeshletRenderer();
+        const auto& fluidRenderer = surfaceRenderer.gpuFluidRenderer();
+        const auto& visibilityRenderer = surfaceRenderer.visibilityBufferRenderer();
         const auto& sparseSdfRenderer = surfaceRenderer.sparseSignedDistanceRenderer();
+        const std::size_t bandBCAndFluidGpuBytes = meshletRenderer.allocatedGpuBytes() +
+                                                   visibilityRenderer.hiZAllocatedGpuBytes() +
+                                                   fluidRenderer.allocatedGpuBytes();
         const bool sdfVramWithinBudget =
             sparseSdfRenderer.allocatedGpuBytes() <= render::sparseSdf::sparseSdfMaximumAllowedGpuBytes;
+        const bool bandBCVramWithinBudget = bandBCAndFluidGpuBytes <= (128ULL * 1024ULL * 1024ULL);
         const bool collisionReadbackOk =
             !sparseSdfRenderer.isActiveForCurrentFrame() ||
             (sparseSdfRenderer.latestCollisionField() != nullptr && sparseSdfRenderer.latestCollisionField()->valid);
-        const bool posePassed = saved && tileManager.activeTileCount() > 0U && tileManager.activeTriangleCount() > 0U &&
-                                tileManager.activeVolumetricTileCount() == 0U && sdfVramWithinBudget &&
-                                collisionReadbackOk && groundStatistics.meanLuminance > 4.0 &&
+        const bool posePassed = saved && meshletRenderer.isReadyForCurrentFrame() &&
+                                meshletRenderer.totalMeshletCount() > 0U && sdfVramWithinBudget &&
+                                bandBCVramWithinBudget && collisionReadbackOk && groundStatistics.meanLuminance > 4.0 &&
                                 skyStatistics.meanLuminance > 4.0;
-        std::printf("[archetype-showcase] archetype=%s pose=%s saved=%s tiles=%zu (cdlod=%zu,vol=%zu,fluid=%zu) "
-                    "sdf=(active=%d,bricks=%u,vram=%.2fMB,bake=%.2fms,ray=%.2fms,bubble=%d) "
-                    "tris=%zu draws=%zu bake=%.2fms encode=%.2fms vram=%.2fMB lum=(sky=%.1f,ground=%.1f) pass=%d\n",
-                    archetypeName.c_str(), pose.suffix, outputPath.string().c_str(), tileManager.activeTileCount(),
-                    tileManager.activeCdlodTileCount(), tileManager.activeVolumetricTileCount(),
-                    tileManager.activeFluidTileCount(), sparseSdfRenderer.isActiveForCurrentFrame() ? 1 : 0,
-                    sparseSdfRenderer.activeBrickCount(),
-                    static_cast<double>(sparseSdfRenderer.allocatedGpuBytes()) / (1024.0 * 1024.0),
-                    sparseSdfRenderer.lastBakeEncodeMilliseconds(), sparseSdfRenderer.lastRaymarchEncodeMilliseconds(),
-                    collisionReadbackOk ? 1 : 0, tileManager.activeTriangleCount(), tileManager.activeDrawCallCount(),
-                    tileManager.lastTileBakeMilliseconds(), surfaceRenderer.lastGpuEncodeMilliseconds(),
-                    static_cast<double>(tileManager.allocatedGpuBytes()) / (1024.0 * 1024.0),
-                    skyStatistics.meanLuminance, groundStatistics.meanLuminance, posePassed ? 1 : 0);
+        constexpr double bytesPerMegabyte = 1024.0 * 1024.0;
+        std::printf(
+            "[archetype-showcase] archetype=%s pose=%s saved=%s meshlets=%u(2passHiZ=%d,vram=%.2fMB,synth=%.2fms,"
+            "cull=%.2fms,draw=%.2fms) hiz=(vram=%.2fMB,ms=%.2fms) "
+            "fluid=(opq=%d,trn=%d,vram=%.2fMB,synth=%.2fms,cull=%.2fms,draw=%.2fms) "
+            "sdf=(active=%d,bricks=%u,vram=%.2fMB,bake=%.2fms,ray=%.2fms,bubble=%d) "
+            "clipmap=%.2fms draws=%zu encode=%.2fms lum=(sky=%.1f,ground=%.1f) pass=%d\n",
+            archetypeName.c_str(), pose.suffix, outputPath.string().c_str(), meshletRenderer.totalMeshletCount(),
+            meshletRenderer.usedTwoPassHiZThisFrame() ? 1 : 0,
+            static_cast<double>(meshletRenderer.allocatedGpuBytes()) / bytesPerMegabyte,
+            meshletRenderer.lastSynthesisEncodeMilliseconds(), meshletRenderer.lastCullEncodeMilliseconds(),
+            meshletRenderer.lastDrawEncodeMilliseconds(),
+            static_cast<double>(visibilityRenderer.hiZAllocatedGpuBytes()) / bytesPerMegabyte,
+            visibilityRenderer.lastHiZBuildEncodeMilliseconds(), fluidRenderer.hasDrawableOpaqueFluid() ? 1 : 0,
+            fluidRenderer.hasDrawableTranslucentFluid() ? 1 : 0,
+            static_cast<double>(fluidRenderer.allocatedGpuBytes()) / bytesPerMegabyte,
+            fluidRenderer.lastSynthesisEncodeMilliseconds(), fluidRenderer.lastCullEncodeMilliseconds(),
+            fluidRenderer.lastDrawEncodeMilliseconds(), sparseSdfRenderer.isActiveForCurrentFrame() ? 1 : 0,
+            sparseSdfRenderer.activeBrickCount(),
+            static_cast<double>(sparseSdfRenderer.allocatedGpuBytes()) / bytesPerMegabyte,
+            sparseSdfRenderer.lastBakeEncodeMilliseconds(), sparseSdfRenderer.lastRaymarchEncodeMilliseconds(),
+            collisionReadbackOk ? 1 : 0, surfaceRenderer.lastClipmapUpdateMilliseconds(),
+            surfaceRenderer.activeTerrainDrawCallCount(), surfaceRenderer.lastGpuEncodeMilliseconds(),
+            skyStatistics.meanLuminance, groundStatistics.meanLuminance, posePassed ? 1 : 0);
         passed &= posePassed;
     }
 

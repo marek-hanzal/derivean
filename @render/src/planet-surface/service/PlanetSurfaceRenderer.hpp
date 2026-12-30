@@ -1,6 +1,10 @@
 #pragma once
 
+#include "archetype-instances/fn/StreamNearFieldArchetypeInstances.hpp"
+#include "archetype-instances/service/ArchetypeInstanceRenderer.hpp"
 #include "cascade-shadows/service/CascadeShadowRenderer.hpp"
+#include "gpu-fluid/service/GpuFluidRenderer.hpp"
+#include "gpu-meshlets/service/GpuTerrainMeshletRenderer.hpp"
 #include "hdr-bloom/service/HdrBloomPostProcess.hpp"
 #include "planet-surface/schema/PlanetSurfaceClockAndExposureState.hpp"
 #include "planet-surface/schema/PlanetSurfaceDrawOptions.hpp"
@@ -13,11 +17,9 @@
 #include "screen-space-occlusion/service/ScreenSpaceAmbientOcclusion.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
-#include "surface-chunk-stream/schema/SurfaceChunkStream.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
-#include "terrain-tile-manager/service/TerrainTileManager.hpp"
 #include "visibility-buffer/service/VisibilityBufferRenderer.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -52,15 +54,22 @@ class PlanetSurfaceRenderer {
 
     [[nodiscard]] bool draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget, SDL_GPUTexture* depthTarget,
                             const SpaceSkyTextures& skyTextures,
-                            const engine::surfaceExplorer::SurfaceExplorer& explorer,
-                            const engine::surfaceExplorer::SurfaceChunkStream& stream, double radiusMeters,
+                            const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
                             float aspectRatio, const SpaceSkyLayout& skyLayout,
                             const engine::surfaceExplorer::SurfaceRelief* relief = nullptr,
                             const PlanetSurfaceDrawOptions& options = {});
     void finishSubmission(bool wasSubmitted) noexcept;
 
-    [[nodiscard]] const terrainTileManager::TerrainTileManager& terrainTileManager() const noexcept {
-        return terrainTileManager_;
+    [[nodiscard]] const gpuMeshlets::GpuTerrainMeshletRenderer& gpuTerrainMeshletRenderer() const noexcept {
+        return gpuTerrainMeshletRenderer_;
+    }
+
+    [[nodiscard]] const gpuFluid::GpuFluidRenderer& gpuFluidRenderer() const noexcept {
+        return gpuFluidRenderer_;
+    }
+
+    [[nodiscard]] const visibilityBuffer::VisibilityBufferRenderer& visibilityBufferRenderer() const noexcept {
+        return visibilityBufferRenderer_;
     }
 
     [[nodiscard]] const sparseSdf::SparseSignedDistanceRenderer& sparseSignedDistanceRenderer() const noexcept {
@@ -73,35 +82,40 @@ class PlanetSurfaceRenderer {
     }
 
     [[nodiscard]] std::size_t visibleChunkCount() const noexcept {
-        return terrainTileManager_.activeTileCount();
+        return gpuTerrainMeshletRenderer_.totalMeshletCount();
     }
 
     [[nodiscard]] std::size_t culledVisibleLeafCount() const noexcept {
-        return terrainTileManager_.activeTileCount();
+        return gpuTerrainMeshletRenderer_.totalMeshletCount();
     }
 
     [[nodiscard]] std::uint32_t heightfieldChunkCount() const noexcept {
-        return static_cast<std::uint32_t>(terrainTileManager_.activeCdlodTileCount());
+        return gpuTerrainMeshletRenderer_.totalMeshletCount();
     }
 
     [[nodiscard]] std::size_t activeTerrainTriangleCount() const noexcept {
-        return terrainTileManager_.activeTriangleCount();
+        return gpuTerrainMeshletRenderer_.maximumActiveTriangleCount() +
+               archetypeInstanceRenderer_.activeTriangleCount();
     }
 
     [[nodiscard]] std::size_t activeTerrainDrawCallCount() const noexcept {
-        return terrainTileManager_.activeDrawCallCount();
+        return gpuTerrainMeshletRenderer_.activeDrawCallCount() +
+               (gpuFluidRenderer_.hasDrawableOpaqueFluid() ? 1U : 0U) +
+               (gpuFluidRenderer_.hasDrawableTranslucentFluid() ? 1U : 0U) +
+               archetypeInstanceRenderer_.activeDrawCallCount();
     }
 
     [[nodiscard]] std::size_t activeArchetypeInstanceCount() const noexcept {
-        return terrainTileManager_.activeArchetypeInstanceCount();
+        return archetypeInstanceRenderer_.cameraVisibleInstanceCount();
     }
 
     [[nodiscard]] const archetypeInstances::ArchetypeInstanceRenderer& archetypeInstanceRenderer() const noexcept {
-        return terrainTileManager_.archetypeInstanceRenderer();
+        return archetypeInstanceRenderer_;
     }
 
     [[nodiscard]] double lastTileBakeMilliseconds() const noexcept {
-        return terrainTileManager_.lastTileBakeMilliseconds();
+        return gpuTerrainMeshletRenderer_.lastSynthesisEncodeMilliseconds() +
+               gpuFluidRenderer_.lastSynthesisEncodeMilliseconds() + nearFieldInstanceCache_.lastCompileMilliseconds;
     }
 
     [[nodiscard]] std::size_t lastUploadedGeometryBytes() const noexcept {
@@ -182,9 +196,8 @@ class PlanetSurfaceRenderer {
     }
 
     [[nodiscard]] bool hasPendingProgressiveChunks() const noexcept {
-        return surfaceResourcesInitialized_ &&
-               (surfaceClipmap_.hasPendingStaggeredReset() || terrainTileManager_.hasPendingProgressiveTiles() ||
-                sparseSignedDistanceRenderer_.hasPendingProgressiveBricks());
+        return surfaceResourcesInitialized_ && (surfaceClipmap_.hasPendingStaggeredReset() ||
+                                                sparseSignedDistanceRenderer_.hasPendingProgressiveBricks());
     }
 
   private:
@@ -200,8 +213,11 @@ class PlanetSurfaceRenderer {
     CascadeShadowRenderer cascadeShadowRenderer_{};
     ScreenSpaceAmbientOcclusion screenSpaceOcclusion_{};
     visibilityBuffer::VisibilityBufferRenderer visibilityBufferRenderer_{};
-    terrainTileManager::TerrainTileManager terrainTileManager_{};
     sparseSdf::SparseSignedDistanceRenderer sparseSignedDistanceRenderer_{};
+    gpuMeshlets::GpuTerrainMeshletRenderer gpuTerrainMeshletRenderer_{};
+    gpuFluid::GpuFluidRenderer gpuFluidRenderer_{};
+    archetypeInstances::ArchetypeInstanceRenderer archetypeInstanceRenderer_{};
+    archetypeInstances::NearFieldArchetypeInstanceCache nearFieldInstanceCache_{};
     DynamicSurfaceVoxelRenderer dynamicVoxelRenderer_{};
     VolumetricPlumeRenderer volumetricPlumeRenderer_{};
     VolumetricCloudNoiseTextures volumetricCloudNoise_{};

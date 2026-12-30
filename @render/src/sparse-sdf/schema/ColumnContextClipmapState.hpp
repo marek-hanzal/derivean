@@ -1,9 +1,11 @@
 #pragma once
 
+#include "sparse-sdf/constant/SparseSdfConstants.hpp"
 #include "sparse-sdf/schema/SparseSdfGpuSchemas.hpp"
 #include "terrain-archetypes/schema/GeologicalStackRecipe.hpp"
 #include "terrain-archetypes/schema/SharedColumnHorizonProfile.hpp"
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -23,12 +25,14 @@ struct ToroidalClipmapRingState {
     bool initialized = false;
 };
 
-// Pure data state for the CPU->GPU Band A 2-ring toroidal 2D ColumnContextClipmap (Ring 0: 128x128 @ 0.5 m, Ring 1:
-// 128x128 @ 3.0 m, 4.00 MB VRAM), deduplicated stack recipe & 16-horizon stratigraphy tables, live Day-Time
-// modification deltas, and per-cell upward/downward overhang margin envelopes for coarse pre-pass brick culling.
+// Pure data state for the unified 7-ring toroidal 2D ColumnContextClipmap (0.5 m .. 1,048 km, 19.25 MiB VRAM),
+// deduplicated stack recipe & 16-horizon stratigraphy tables, live Day-Time modification deltas, per-ring active fluid
+// & emission counters, and Band A upward/downward overhang margins for coarse pre-pass brick culling.
 struct ColumnContextClipmapState {
-    ToroidalClipmapRingState ring0{};
-    ToroidalClipmapRingState ring1{};
+    std::array<ToroidalClipmapRingState, sparseSdfClipmapRingCount> rings{};
+    std::array<std::uint32_t, sparseSdfClipmapRingCount> ringTranslucentFluidCellCounts{};
+    std::array<std::uint32_t, sparseSdfClipmapRingCount> ringOpaqueFluidCellCounts{};
+    std::array<std::uint32_t, sparseSdfClipmapRingCount> ringHighEmissionCellCounts{};
     std::vector<GpuColumnContextCell> cpuCells;
     std::vector<float> cpuUpwardMarginsMeters;
     std::vector<float> cpuDownwardMarginsMeters;
@@ -38,6 +42,10 @@ struct ColumnContextClipmapState {
     std::vector<GpuColumnStratigraphyRecord> gpuStratigraphyRecords;
     std::vector<GpuLiveModificationDelta> liveModificationDeltas;
     std::uint32_t lastDirtyCellCount = 0U;
+    std::uint32_t lastDirtyRingMask = 0U;
+    bool hasAnyTranslucentFluidCells = false;
+    bool hasAnyOpaqueFluidCells = false;
+    bool hasAnyHighEmissionCells = false;
     bool initialized = false;
 };
 

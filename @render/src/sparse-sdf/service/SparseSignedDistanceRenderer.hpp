@@ -1,6 +1,7 @@
 #pragma once
 
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
+#include "planet-surface/schema/SurfaceFrameIdentity.hpp"
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
 #include "sparse-sdf/schema/ColumnContextClipmapState.hpp"
 #include "sparse-sdf/schema/SparseSdfBrickPoolState.hpp"
@@ -9,7 +10,6 @@
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-player-collision/schema/LocalSignedDistanceCollisionField.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
-#include "terrain-tile-manager/schema/TerrainTileFrameIdentity.hpp"
 #include "visibility-buffer/schema/VisibilityBufferResources.hpp"
 #include "visibility-buffer/schema/VisibilityFrameUniforms.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -27,10 +27,10 @@ class GraphicsDevice;
 
 namespace sparseSdf {
 
-// RAII owner for Band A (0..150 m) GPU-Driven VolumeStack, 9x9x9 R16_FLOAT Sparse 3D SDF Brick Pool (71.19 MB),
-// 4-ring toroidal R32_UINT indirection clipmaps (0.88 MB), 2-ring toroidal 2D ColumnContextClipmap (4.00 MB),
-// compute raymarching into Unified Visibility Buffer Channel 6, hybrid 3D SDF AO/Soft Shadows bindings, and async
-// 144 KB Jolt collision bubble readback via SDL_DownloadFromGPUBuffer (total VRAM ~78 MB <= 250 MB).
+// RAII owner for the unified 7-ring toroidal 2D ColumnContextClipmap (0.5 m .. 1,048 km, 19.25 MiB VRAM) shared across
+// Band A Sparse SDF, Band B/C GPU Meshlets, GPU Fluid, and GPU SurfaceLightingClipmap bake, plus Band A (0..150 m)
+// 9x9x9 R16_FLOAT Sparse 3D SDF Brick Pool (71.19 MiB), 4-ring indirection clipmaps (0.88 MiB), compute raymarching
+// into Unified Visibility Buffer Channel 6, hybrid 3D SDF AO/Soft Shadows, and async 144 KB Jolt collision readback.
 class SparseSignedDistanceRenderer final {
   public:
     SparseSignedDistanceRenderer() = default;
@@ -64,6 +64,10 @@ class SparseSignedDistanceRenderer final {
         return activeForCurrentFrame_;
     }
 
+    [[nodiscard]] bool hasValidColumnContextClipmap() const noexcept {
+        return hasValidClipmapForCurrentFrame_ && columnContextClipmapBuffer_ != nullptr;
+    }
+
     [[nodiscard]] float activeBandACutoutRadiusMeters() const noexcept {
         return (activeForCurrentFrame_ && brickPoolState_.warmedUp) ? sparseSdfBandACutoutRadiusMeters : 0.0f;
     }
@@ -80,8 +84,44 @@ class SparseSignedDistanceRenderer final {
         return indirectionClipmapTexture_;
     }
 
+    [[nodiscard]] SDL_GPUBuffer* columnContextClipmapBuffer() const noexcept {
+        return columnContextClipmapBuffer_;
+    }
+
+    [[nodiscard]] SDL_GPUBuffer* stackRecipesBuffer() const noexcept {
+        return stackRecipesBuffer_;
+    }
+
+    [[nodiscard]] SDL_GPUBuffer* stratigraphyRecordsBuffer() const noexcept {
+        return stratigraphyRecordsBuffer_;
+    }
+
+    [[nodiscard]] SDL_GPUBuffer* liveModificationDeltasBuffer() const noexcept {
+        return liveModificationDeltasBuffer_;
+    }
+
     [[nodiscard]] SDL_GPUBuffer* gridStateStorageBuffer() const noexcept {
         return gridStateStorageBuffer_;
+    }
+
+    [[nodiscard]] const SparseSdfGridUniforms& activeGridUniforms() const noexcept {
+        return activeGridUniforms_;
+    }
+
+    [[nodiscard]] const ColumnContextClipmapState& columnContextClipmapState() const noexcept {
+        return clipmapState_;
+    }
+
+    [[nodiscard]] const world::SurfaceFrameIdentity& activeFrameIdentity() const noexcept {
+        return activeFrameIdentity_;
+    }
+
+    [[nodiscard]] bool frameIdentityChangedThisFrame() const noexcept {
+        return frameIdentityChangedThisFrame_;
+    }
+
+    [[nodiscard]] std::uint32_t lastDirtyClipmapRingMask() const noexcept {
+        return clipmapState_.lastDirtyRingMask;
     }
 
     [[nodiscard]] std::shared_ptr<const engine::surfaceExplorer::LocalSignedDistanceCollisionField>
@@ -118,6 +158,8 @@ class SparseSignedDistanceRenderer final {
     SDL_GPUSampler* linearClampSampler_ = nullptr;
     bool supported_ = false;
     bool activeForCurrentFrame_ = false;
+    bool hasValidClipmapForCurrentFrame_ = false;
+    bool frameIdentityChangedThisFrame_ = false;
 
     SDL_GPUTexture* brickAtlasTexture_ = nullptr;
     SDL_GPUTexture* indirectionClipmapTexture_ = nullptr;
@@ -142,7 +184,7 @@ class SparseSignedDistanceRenderer final {
     ColumnContextClipmapState clipmapState_{};
     SparseSdfBrickPoolState brickPoolState_{};
     CollisionBubbleReadbackController collisionBubbleController_{};
-    terrainTileManager::TerrainTileFrameIdentity activeFrameIdentity_{};
+    world::SurfaceFrameIdentity activeFrameIdentity_{};
     SparseSdfGridUniforms activeGridUniforms_{};
 
     std::vector<DirtyClipmapBufferSpan> scratchDirtySpans_;

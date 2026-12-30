@@ -83,6 +83,15 @@ bool createSurfaceClipmapBakeResources(const device::GraphicsDevice& graphicsDev
         return false;
     }
 
+    resourcesOut.terrainBakePipeline = graphicsDevice.acquireCachedComputePipeline({
+        .resourcePath = "shader/planet-surface/BakeSurfaceClipmapTerrain.comp",
+        .readOnlyStorageBufferCount = 1U,
+        .readWriteStorageTextureCount = 2U,
+        .uniformBufferCount = 2U,
+        .threadCountX = surfaceClipmapBakeThreadGroupSize,
+        .threadCountY = surfaceClipmapBakeThreadGroupSize,
+        .threadCountZ = 1U,
+    });
     resourcesOut.outgoingRadiancePipeline = graphicsDevice.acquireCachedComputePipeline({
         .resourcePath = "shader/planet-surface/BakeClipmapOutgoingRadiance.comp",
         .readWriteStorageTextureCount = 1U,
@@ -105,9 +114,8 @@ bool createSurfaceClipmapBakeResources(const device::GraphicsDevice& graphicsDev
     const SDL_GPUTextureUsageFlags bakedUsage =
         SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
     resourcesOut.heightEmissionTexture =
-        createClipmapTextureArray(gpuDevice, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTUREUSAGE_SAMPLER);
-    resourcesOut.albedoTexture =
-        createClipmapTextureArray(gpuDevice, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER);
+        createClipmapTextureArray(gpuDevice, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, bakedUsage);
+    resourcesOut.albedoTexture = createClipmapTextureArray(gpuDevice, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, bakedUsage);
     resourcesOut.heightRadianceTexture =
         createClipmapTextureArray(gpuDevice, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, bakedUsage);
     resourcesOut.indirectIrradianceTexture =
@@ -124,10 +132,11 @@ bool createSurfaceClipmapBakeResources(const device::GraphicsDevice& graphicsDev
     samplerInformation.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     resourcesOut.sampler = SDL_CreateGPUSampler(gpuDevice, &samplerInformation);
 
-    if (resourcesOut.outgoingRadiancePipeline == nullptr || resourcesOut.indirectLightingPipeline == nullptr ||
-        resourcesOut.heightEmissionTexture == nullptr || resourcesOut.albedoTexture == nullptr ||
-        resourcesOut.heightRadianceTexture == nullptr || resourcesOut.indirectIrradianceTexture == nullptr ||
-        resourcesOut.lightingDirectionTexture == nullptr || resourcesOut.sampler == nullptr) {
+    if (resourcesOut.terrainBakePipeline == nullptr || resourcesOut.outgoingRadiancePipeline == nullptr ||
+        resourcesOut.indirectLightingPipeline == nullptr || resourcesOut.heightEmissionTexture == nullptr ||
+        resourcesOut.albedoTexture == nullptr || resourcesOut.heightRadianceTexture == nullptr ||
+        resourcesOut.indirectIrradianceTexture == nullptr || resourcesOut.lightingDirectionTexture == nullptr ||
+        resourcesOut.sampler == nullptr) {
         releaseSurfaceClipmapBakeResources(gpuDevice, resourcesOut);
         return false;
     }

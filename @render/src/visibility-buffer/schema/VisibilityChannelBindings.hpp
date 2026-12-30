@@ -1,16 +1,22 @@
 #pragma once
 
+#include "sparse-sdf/schema/SparseSdfGpuSchemas.hpp"
+
 #include <SDL3/SDL_gpu.h>
 #include <cstdint>
 
 namespace derivean::render::visibilityBuffer {
 
-// Non-owning GPU arena buffer bindings for every hardware-rasterized opaque channel active in the current frame.
+// Non-owning GPU buffer bindings for every hardware-rasterized opaque channel active in the current frame.
 // Compute visibility resolve dispatches only channels whose bit is set in activeChannelMask.
 struct VisibilityChannelBindings {
     std::uint32_t activeChannelMask = 0U;
-    SDL_GPUBuffer* cdlodVertexBuffer = nullptr;
-    SDL_GPUBuffer* cdlodIndexBuffer = nullptr;
+    SDL_GPUBuffer* gpuTerrainMeshletVertexBuffer = nullptr;
+    SDL_GPUBuffer* gpuTerrainMeshletIndexBuffer = nullptr;
+    SDL_GPUBuffer* columnContextClipmapBuffer = nullptr;
+    SDL_GPUBuffer* stackRecipesBuffer = nullptr;
+    SDL_GPUBuffer* stratigraphyRecordsBuffer = nullptr;
+    const sparseSdf::SparseSdfGridUniforms* sparseSdfGridUniforms = nullptr;
     SDL_GPUBuffer* archetypeInstanceRecordBuffer = nullptr;
     SDL_GPUBuffer* archetypeInstanceVertexBuffer = nullptr;
     SDL_GPUBuffer* archetypeInstanceIndexBuffer = nullptr;

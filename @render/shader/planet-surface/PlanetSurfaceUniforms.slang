@@ -41,7 +41,7 @@ struct PlanetSurfaceUniforms {
     float4 cascadeAnchorSurfacePointAndReserved;
     AtmosphericOpticalUniforms atmosphericOptics;
     // Orthonormal chart-to-world basis vectors (explorer east, up, south) for planetary-coherent cloud shadows.
-    // w lanes pack observer (chartMeters.x, altitudeMeters, chartMeters.y) matching UpdateSurfaceChunkStream's 3D metric.
+    // w lanes pack observer (chartMeters.x, altitudeMeters, chartMeters.y) in chart-local 3D coordinates.
     float4 chartEastWorldAndReserved;
     float4 chartUpWorldAndReserved;
     float4 chartSouthWorldAndReserved;

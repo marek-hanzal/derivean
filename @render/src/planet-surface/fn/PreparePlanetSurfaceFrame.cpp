@@ -33,53 +33,27 @@ namespace {
     if (relief == nullptr) {
         return 32000.0f;
     }
-    double lowestElevationMeters = engine::surfaceExplorer::surfaceVoxelColumnElevationMeters(relief->reference);
-    double highestElevationMeters = lowestElevationMeters;
-    if (engine::surfaceExplorer::hasSurfaceGap(relief->reference)) {
-        lowestElevationMeters = std::min(lowestElevationMeters, relief->reference.floorLayer *
-                                                                    engine::surfaceExplorer::surfaceVoxelHeightMeters);
-    }
-    if (relief->planetaryCells && engine::surfaceExplorer::hasValidPlanetarySurfaceRelief(*relief->planetaryCells)) {
-        const auto& planetary = *relief->planetaryCells;
-        const bool hasRegionalMargins = planetary.hasImpactCraters;
-        const bool hasActiveLandforms =
-            planetary.processFields.valid && planetary.processFields.hasActiveMultiscaleLandforms;
-        const double lowerMarginMeters =
-            (hasRegionalMargins ? 4'000.0 : 0.0) + (hasActiveLandforms ? 1'250.0 : 0.0) +
-            ((!hasRegionalMargins && !hasActiveLandforms && planetary.hasSolidifiedBasaltCrust) ? 12.0 : 0.0);
-        const double upperMarginMeters = (hasRegionalMargins ? 2'500.0 : 0.0) + (hasActiveLandforms ? 1'800.0 : 0.0);
-        lowestElevationMeters =
-            std::min(lowestElevationMeters,
-                     planetary.minimumTopLayer * engine::surfaceExplorer::surfaceVoxelHeightMeters - lowerMarginMeters);
-        highestElevationMeters =
-            std::max(highestElevationMeters,
-                     planetary.maximumTopLayer * engine::surfaceExplorer::surfaceVoxelHeightMeters + upperMarginMeters);
-    }
-    return std::clamp(static_cast<float>(highestElevationMeters - lowestElevationMeters + 250.0), 1500.0f, 32000.0f);
+    const PlanetaryReliefElevationBounds bounds = evaluatePlanetaryReliefElevationBounds(relief);
+    return std::clamp(static_cast<float>(bounds.highestElevationMeters - bounds.lowestElevationMeters + 250.0), 1500.0f,
+                      32000.0f);
 }
 
 } // namespace
 
-bool preparePlanetSurfaceFrame(SDL_GPUCommandBuffer* commandBuffer,
-                               const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
-                               float aspectRatio, const SpaceSkyLayout& skyLayout,
-                               const engine::surfaceExplorer::SurfaceRelief* relief,
-                               const PlanetSurfaceDrawOptions& options, core::WorkQueue* workQueue,
-                               SurfaceLightingClipmap& surfaceClipmap, OceanWaveFieldTextures& oceanWaveFieldTextures,
-                               CameraExposureAdaptationState& exposureAdaptationState,
-                               detail::CachedSurfaceExposureMetering& cachedExposureMetering,
-                               std::chrono::steady_clock::time_point& displayClockOrigin, bool& hasDisplayClockOrigin,
-                               std::chrono::steady_clock::time_point& lastExposureFrameTimestamp,
-                               bool& hasExposureFrameTimestamp, float& lastTargetCameraExposureScaleOut,
-                               float& lastCameraExposureScaleOut, PlanetSurfacePreparedFrame& preparedFrameOut) {
+bool preparePlanetSurfaceFrame(
+    SDL_GPUCommandBuffer* commandBuffer, const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
+    float aspectRatio, const SpaceSkyLayout& skyLayout, const engine::surfaceExplorer::SurfaceRelief* relief,
+    const PlanetSurfaceDrawOptions& options, core::WorkQueue* workQueue, OceanWaveFieldTextures& oceanWaveFieldTextures,
+    PlanetSurfaceClockAndExposureState& clockAndExposure, PlanetSurfacePreparedFrame& preparedFrameOut) {
     constexpr float verticalFieldOfView = 62.0f * std::numbers::pi_v<float> / 180.0f;
     const float tangentHalfAngle = std::tan(0.5f * verticalFieldOfView);
     const auto frameTimestamp = std::chrono::steady_clock::now();
-    if (!hasDisplayClockOrigin) {
-        displayClockOrigin = frameTimestamp;
-        hasDisplayClockOrigin = true;
+    if (!clockAndExposure.hasDisplayClockOrigin) {
+        clockAndExposure.displayClockOrigin = frameTimestamp;
+        clockAndExposure.hasDisplayClockOrigin = true;
     }
-    const double displayTimeSeconds = std::chrono::duration<double>(frameTimestamp - displayClockOrigin).count();
+    const double displayTimeSeconds =
+        std::chrono::duration<double>(frameTimestamp - clockAndExposure.displayClockOrigin).count();
 
     auto explorerView = engine::surfaceExplorer::readSurfaceExplorerView(explorer, radiusMeters, relief);
     explorerView.eyeMeters += options.seismicCameraDisplacementChartMeters;
@@ -88,19 +62,50 @@ bool preparePlanetSurfaceFrame(SDL_GPUCommandBuffer* commandBuffer,
     const double exposureDeltaSeconds =
         options.exposureAdaptationDeltaSeconds >= 0.0f
             ? static_cast<double>(options.exposureAdaptationDeltaSeconds)
-            : (hasExposureFrameTimestamp
-                   ? std::chrono::duration<double>(frameTimestamp - lastExposureFrameTimestamp).count()
+            : (clockAndExposure.hasExposureFrameTimestamp
+                   ? std::chrono::duration<double>(frameTimestamp - clockAndExposure.lastExposureFrameTimestamp).count()
                    : 0.0);
-    lastExposureFrameTimestamp = frameTimestamp;
-    hasExposureFrameTimestamp = true;
-    lastCameraExposureScaleOut = resolveAdaptedPlanetSurfaceCameraExposure(
-        exposureAdaptationState, cachedExposureMetering, explorer, explorerView, viewUp, radiusMeters, tangentHalfAngle,
-        aspectRatio, skyLayout, relief, options, exposureDeltaSeconds, lastTargetCameraExposureScaleOut, workQueue);
+    clockAndExposure.lastExposureFrameTimestamp = frameTimestamp;
+    clockAndExposure.hasExposureFrameTimestamp = true;
+    clockAndExposure.lastCameraExposureScale = resolveAdaptedPlanetSurfaceCameraExposure(
+        clockAndExposure.exposureAdaptation, clockAndExposure.cachedExposureMetering, explorer, explorerView, viewUp,
+        radiusMeters, tangentHalfAngle, aspectRatio, skyLayout, relief, options, exposureDeltaSeconds,
+        clockAndExposure.lastTargetCameraExposureScale, workQueue);
 
     PlanetSurfaceUniforms surfaceUniforms =
         buildPlanetSurfaceUniforms(explorer, explorerView, viewUp, radiusMeters, aspectRatio, verticalFieldOfView,
-                                   skyLayout, options, lastCameraExposureScaleOut);
+                                   skyLayout, options, clockAndExposure.lastCameraExposureScale);
     surfaceUniforms.maximumPlanetaryReliefMeters = resolveAuthoritativeMaximumPlanetaryReliefMeters(relief);
+
+    OceanWaveFieldFrameData oceanWaveFieldData =
+        buildOceanWaveFieldFrameData(explorer, explorerView, radiusMeters, relief);
+    if (!oceanWaveFieldTextures.update(commandBuffer, oceanWaveFieldData.snapshot)) {
+        oceanWaveFieldTextures.finishSubmission(false);
+        return false;
+    }
+    surfaceUniforms.oceanWaveField = oceanWaveFieldData.uniforms;
+
+    preparedFrameOut.displayTimeSeconds = displayTimeSeconds;
+    preparedFrameOut.explorerView = explorerView;
+    preparedFrameOut.cameraViewUp = viewUp;
+    preparedFrameOut.verticalFieldOfViewRadians = verticalFieldOfView;
+    preparedFrameOut.aspectRatio = aspectRatio;
+    preparedFrameOut.surfaceUniforms = surfaceUniforms;
+    preparedFrameOut.skyUniforms =
+        buildPlanetSurfaceSkyUniforms(explorer, explorerView, viewUp, radiusMeters, tangentHalfAngle, aspectRatio,
+                                      skyLayout, options, clockAndExposure.lastCameraExposureScale, relief);
+    preparedFrameOut.magmaCrustUniforms =
+        buildMagmaCrustShaderUniforms(explorer, radiusMeters, relief, options.liveSurfaceElapsedSeconds);
+    preparedFrameOut.oceanWaveFieldSnapshot = oceanWaveFieldData.snapshot;
+    return true;
+}
+
+bool updatePlanetSurfaceClipmapAndWeathering(
+    SDL_GPUCommandBuffer* commandBuffer, const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
+    const engine::surfaceExplorer::SurfaceRelief* relief, const PlanetSurfaceDrawOptions& options,
+    const sparseSdf::SparseSignedDistanceRenderer& sparseSignedDistanceRenderer, SurfaceLightingClipmap& surfaceClipmap,
+    PlanetSurfacePreparedFrame& preparedFrameInOut) {
+    PlanetSurfaceUniforms& surfaceUniforms = preparedFrameInOut.surfaceUniforms;
     const glm::vec4 clipmapSun{glm::vec3(surfaceUniforms.localSunAndCellsPerSide),
                                surfaceUniforms.solarIrradianceAndLightingOptions.x};
     const glm::vec4 clipmapMoon{glm::vec3(surfaceUniforms.localMoonDirectionAndIrradianceScale),
@@ -111,14 +116,21 @@ bool preparePlanetSurfaceFrame(SDL_GPUCommandBuffer* commandBuffer,
         surfaceUniforms.localObserverAndSolarRadiusRadians.w,
         surfaceUniforms.cascadeAnchorSurfacePointAndReserved.w,
     };
-    if (!surfaceClipmap.update(commandBuffer, explorer, radiusMeters, relief, clipmapSun, clipmapMoon, workQueue,
+    const bool hasValidClipmap = sparseSignedDistanceRenderer.hasValidColumnContextClipmap();
+    if (!surfaceClipmap.update(commandBuffer, explorer, radiusMeters, relief, clipmapSun, clipmapMoon,
+                               hasValidClipmap ? sparseSignedDistanceRenderer.columnContextClipmapBuffer() : nullptr,
+                               hasValidClipmap ? &sparseSignedDistanceRenderer.activeGridUniforms() : nullptr,
+                               sparseSignedDistanceRenderer.lastDirtyClipmapRingMask(),
+                               sparseSignedDistanceRenderer.columnContextClipmapState().hasAnyHighEmissionCells,
                                clipmapAtmosphericShellParameters, surfaceUniforms.atmosphericOptics,
                                options.allowProgressiveChunkStreaming && options.allowStaggeredClipmapReset)) {
         return false;
     }
+
     surfaceUniforms.surfaceClipmap = surfaceClipmap.uniforms();
     surfaceUniforms.surfaceWeatheringAndValleyHazeParameters = evaluateSurfaceWeatheringAndValleyHazeParameters(
-        explorer, radiusMeters, relief, options.surfaceAtmosphericPressureScale, surfaceClipmap.rings());
+        explorer, radiusMeters, relief, options.surfaceAtmosphericPressureScale,
+        hasValidClipmap ? &sparseSignedDistanceRenderer.columnContextClipmapState() : nullptr);
     const float valleyHazeScaleHeightMeters = surfaceUniforms.surfaceWeatheringAndValleyHazeParameters.w;
     if (valleyHazeScaleHeightMeters > 1.0f) {
         const float planetRadiusSingle = std::max(surfaceUniforms.eyeMetersAndRadius.w, 1.0f);
@@ -132,28 +144,6 @@ bool preparePlanetSurfaceFrame(SDL_GPUCommandBuffer* commandBuffer,
     } else {
         surfaceUniforms.flashlightConeAndReferenceDistance.w = 0.0f;
     }
-
-    OceanWaveFieldFrameData oceanWaveFieldData =
-        buildOceanWaveFieldFrameData(explorer, explorerView, radiusMeters, relief);
-    if (!oceanWaveFieldTextures.update(commandBuffer, oceanWaveFieldData.snapshot)) {
-        oceanWaveFieldTextures.finishSubmission(false);
-        surfaceClipmap.finishSubmission(false);
-        return false;
-    }
-    surfaceUniforms.oceanWaveField = oceanWaveFieldData.uniforms;
-
-    preparedFrameOut.displayTimeSeconds = displayTimeSeconds;
-    preparedFrameOut.explorerView = explorerView;
-    preparedFrameOut.cameraViewUp = viewUp;
-    preparedFrameOut.verticalFieldOfViewRadians = verticalFieldOfView;
-    preparedFrameOut.aspectRatio = aspectRatio;
-    preparedFrameOut.surfaceUniforms = surfaceUniforms;
-    preparedFrameOut.skyUniforms =
-        buildPlanetSurfaceSkyUniforms(explorer, explorerView, viewUp, radiusMeters, tangentHalfAngle, aspectRatio,
-                                      skyLayout, options, lastCameraExposureScaleOut, relief);
-    preparedFrameOut.magmaCrustUniforms =
-        buildMagmaCrustShaderUniforms(explorer, radiusMeters, relief, options.liveSurfaceElapsedSeconds);
-    preparedFrameOut.oceanWaveFieldSnapshot = std::move(oceanWaveFieldData.snapshot);
     return true;
 }
 

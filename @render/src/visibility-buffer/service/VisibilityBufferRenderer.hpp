@@ -4,8 +4,10 @@
 #include "planet-surface/schema/AtmosphereLookupUniforms.hpp"
 #include "planet-surface/schema/MagmaCrustShaderUniforms.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
+#include "planet-surface/schema/SurfaceFrameIdentity.hpp"
 #include "visibility-buffer/fn/AcquireVisibilityBufferPipelines.hpp"
 #include "visibility-buffer/fn/VisibilityBufferResourceHelpers.hpp"
+#include "visibility-buffer/schema/HierarchicalDepthPyramidResources.hpp"
 #include "visibility-buffer/schema/VisibilityBufferResources.hpp"
 #include "visibility-buffer/schema/VisibilityChannelBindings.hpp"
 #include "visibility-buffer/schema/VisibilityDrawRecord.hpp"
@@ -15,6 +17,8 @@
 #include <SDL3/SDL_rect.h>
 #include <cstddef>
 #include <cstdint>
+#include <glm/mat4x4.hpp>
+#include <glm/vec3.hpp>
 #include <optional>
 #include <span>
 #include <vector>
@@ -38,9 +42,22 @@ class VolumetricCloudNoiseTextures;
 
 namespace visibilityBuffer {
 
+// Non-owning read-only shading inputs for the fullscreen deferred surface lighting pass.
+struct DeferredSurfaceShadingBindings {
+    const world::AtmosphereLookupSamplingUniforms* atmosphereLookupUniforms = nullptr;
+    const world::MagmaCrustShaderUniforms* magmaCrustUniforms = nullptr;
+    const world::CascadeShadowShaderUniforms* cascadeShadowUniforms = nullptr;
+    const world::SurfaceLightingClipmap* surfaceClipmap = nullptr;
+    const world::VolumetricCloudNoiseTextures* volumetricCloudNoise = nullptr;
+    const world::AtmosphereLookupTextures* atmosphereLookupTextures = nullptr;
+    const world::CascadeShadowRenderer* cascadeShadowRenderer = nullptr;
+    const world::ScreenSpaceAmbientOcclusion* screenSpaceOcclusion = nullptr;
+    const sparseSdf::SparseSignedDistanceRenderer* sparseSignedDistanceRenderer = nullptr;
+};
+
 // RAII owner for the portable Unified Visibility Buffer (R32G32_UINT payload + D32_FLOAT hardware depth +
-// RWStructuredBuffer<uint> merged depth + compact 48 B/px ResolvedSurfaceSample) and the Single Fullscreen Deferred
-// Shading Pass with direct hardware SV_Depth export.
+// RWStructuredBuffer<uint> merged depth + compact 48 B/px ResolvedSurfaceSample), shared Reversed-Z Hi-Z occlusion
+// pyramid (reused by #617 GPU Meshlets and #616 3D Surfels), and the Single Fullscreen Deferred Shading Pass.
 class VisibilityBufferRenderer final {
   public:
     VisibilityBufferRenderer() = default;
@@ -65,8 +82,26 @@ class VisibilityBufferRenderer final {
     [[nodiscard]] SDL_GPURenderPass* beginVisibilityRenderPass(SDL_GPUCommandBuffer* commandBuffer,
                                                                const std::optional<SDL_Rect>& viewport) noexcept;
 
+    [[nodiscard]] SDL_GPURenderPass* beginVisibilityOverlayRenderPass(SDL_GPUCommandBuffer* commandBuffer,
+                                                                      const std::optional<SDL_Rect>& viewport) noexcept;
+
     [[nodiscard]] bool recordSyncVisibilityDepthPass(SDL_GPUCommandBuffer* commandBuffer,
                                                      const VisibilityCameraFrameUniforms& cameraFrameUniforms) noexcept;
+
+    [[nodiscard]] bool recordBuildHiZPyramidPass(SDL_GPUCommandBuffer* commandBuffer) noexcept;
+
+    void stageHiZFrameCommit(const glm::mat4& viewProjectionMatrix, const glm::vec3& eyeProjectedMeters,
+                             const glm::vec3& cameraLookUnit, const world::SurfaceFrameIdentity& frameIdentity,
+                             const std::optional<SDL_Rect>& viewport) noexcept;
+
+    void invalidateHiZHistory() noexcept;
+
+    [[nodiscard]] bool hasValidPreviousHiZ(const world::SurfaceFrameIdentity& currentFrameIdentity,
+                                           const glm::vec3& currentEyeProjectedMeters,
+                                           const glm::vec3& currentCameraLookUnit,
+                                           const std::optional<SDL_Rect>& currentViewport,
+                                           std::uint32_t targetWidthPixels,
+                                           std::uint32_t targetHeightPixels) const noexcept;
 
     [[nodiscard]] bool recordResolveVisibilitySurfacePass(SDL_GPUCommandBuffer* commandBuffer,
                                                           const VisibilityCameraFrameUniforms& cameraFrameUniforms,
@@ -77,16 +112,8 @@ class VisibilityBufferRenderer final {
     void recordDeferredSurfaceShadingDraw(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
                                           const VisibilityCameraFrameUniforms& cameraFrameUniforms,
                                           const world::PlanetSurfaceUniforms& surfaceUniforms,
-                                          const world::AtmosphereLookupSamplingUniforms* atmosphereLookupUniforms,
-                                          const world::MagmaCrustShaderUniforms& magmaCrustUniforms,
-                                          const world::CascadeShadowShaderUniforms& cascadeShadowUniforms,
-                                          const world::SurfaceLightingClipmap* surfaceClipmap,
-                                          const world::VolumetricCloudNoiseTextures* volumetricCloudNoise,
-                                          const world::AtmosphereLookupTextures* atmosphereLookupTextures,
-                                          const world::CascadeShadowRenderer* cascadeShadowRenderer,
-                                          const world::ScreenSpaceAmbientOcclusion* screenSpaceOcclusion,
-                                          const sparseSdf::SparseSignedDistanceRenderer* sparseSignedDistanceRenderer,
-                                          bool useLinearHdrPipeline, bool useFastFroxelPipeline) const noexcept;
+                                          const DeferredSurfaceShadingBindings& bindings, bool useLinearHdrPipeline,
+                                          bool useFastFroxelPipeline) const noexcept;
 
     [[nodiscard]] const VisibilityBufferPipelineSet& pipelines() const noexcept {
         return pipelines_;
@@ -108,8 +135,40 @@ class VisibilityBufferRenderer final {
         return resources_.visibilityHardwareDepthTexture;
     }
 
+    [[nodiscard]] SDL_GPUTexture* hiZPyramidTexture() const noexcept {
+        return hiZResources_.pyramidTexture;
+    }
+
+    [[nodiscard]] std::uint32_t hiZPyramidMipCount() const noexcept {
+        return hiZResources_.mipCount;
+    }
+
+    [[nodiscard]] std::uint32_t hiZWidthPixels() const noexcept {
+        return hiZResources_.widthPixels;
+    }
+
+    [[nodiscard]] std::uint32_t hiZHeightPixels() const noexcept {
+        return hiZResources_.heightPixels;
+    }
+
+    [[nodiscard]] const glm::mat4& hiZPreviousViewProjectionMatrix() const noexcept {
+        return hiZResources_.previousViewProjectionMatrix;
+    }
+
+    [[nodiscard]] const glm::vec3& hiZPreviousEyeProjectedMeters() const noexcept {
+        return hiZResources_.previousEyeProjectedMeters;
+    }
+
+    [[nodiscard]] std::size_t hiZAllocatedGpuBytes() const noexcept {
+        return hiZResources_.allocatedGpuBytes();
+    }
+
+    [[nodiscard]] double lastHiZBuildEncodeMilliseconds() const noexcept {
+        return hiZResources_.lastBuildEncodeMilliseconds;
+    }
+
     [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
-        return resources_.allocatedGpuBytes() +
+        return resources_.allocatedGpuBytes() + hiZResources_.allocatedGpuBytes() +
                static_cast<std::size_t>(drawRecordCapacityCount_) * sizeof(VisibilityDrawRecord);
     }
 
@@ -130,11 +189,16 @@ class VisibilityBufferRenderer final {
     }
 
   private:
+    [[nodiscard]] SDL_GPURenderPass* beginVisibilityPassWithLoadOp(SDL_GPUCommandBuffer* commandBuffer,
+                                                                   const std::optional<SDL_Rect>& viewport,
+                                                                   SDL_GPULoadOp loadOperation) noexcept;
+
     SDL_GPUDevice* device_ = nullptr;
     SDL_GPUSampler* linearClampSampler_ = nullptr;
     SDL_GPUSampler* nearestClampSampler_ = nullptr;
     VisibilityBufferPipelineSet pipelines_{};
     VisibilityBufferResources resources_{};
+    HierarchicalDepthPyramidResources hiZResources_{};
     detail::VisibilityFallbackTextures fallbackTextures_{};
 
     SDL_GPUBuffer* drawRecordStorageBuffer_ = nullptr;

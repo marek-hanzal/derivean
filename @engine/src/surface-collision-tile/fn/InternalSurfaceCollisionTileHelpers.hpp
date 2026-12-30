@@ -1,6 +1,6 @@
 #pragma once
 
-#include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
+#include "surface-chart/constant/SurfaceChartResolution.hpp"
 #include "surface-collision-tile/schema/SurfaceCollisionPatch.hpp"
 
 #include <Jolt/Physics/Collision/Shape/Shape.h>

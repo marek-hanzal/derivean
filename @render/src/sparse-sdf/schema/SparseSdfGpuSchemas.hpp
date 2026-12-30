@@ -8,7 +8,7 @@
 
 namespace derivean::render::sparseSdf {
 
-// Matches Slang SparseSdfGridUniforms (256 bytes, 16-byte std140 aligned, zero bare float3).
+// Matches Slang SparseSdfGridUniforms (336 bytes, 21 x 16B std140 aligned, zero bare float3).
 struct alignas(16) SparseSdfGridUniforms {
     glm::ivec4 anchorWorldWholeMetersAndSeedLow{0, 0, 0, 0};
     glm::vec4 anchorWorldFractionAndSeedHigh{0.0f, 0.0f, 0.0f, 0.0f};
@@ -16,9 +16,10 @@ struct alignas(16) SparseSdfGridUniforms {
     glm::vec4 chartUpWorldAndBandACutout{0.0f, 1.0f, 0.0f, 0.0f};
     glm::vec4 chartSouthWorldAndBandAOuter{0.0f, 0.0f, 1.0f, sparseSdfBandAOuterRadiusMeters};
     glm::vec4 observerChartAndElapsedSeconds{0.0f, 0.0f, 0.0f, 0.0f};
-    glm::vec4 clipmapRing0OriginAndCellSpacing{0.0f, 0.0f, sparseSdfClipmapRing0CellSpacingMeters, 0.0f};
-    glm::vec4 clipmapRing1OriginAndCellSpacing{0.0f, 0.0f, sparseSdfClipmapRing1CellSpacingMeters, 0.0f};
-    glm::uvec4 clipmapDimensionsAndCounts{sparseSdfClipmapRing0Side, sparseSdfClipmapRing1Side, 0U, 0U};
+    // xy = originChartMeters (originCell * cellSpacing), z = cellSpacingMeters, w = bit_cast<float>(wrapX | wrapZ<<16).
+    std::array<glm::vec4, sparseSdfClipmapRingCount> clipmapRingOriginsAndSpacing{};
+    // x = ringGridSide (128), y = ringCount (7), z = liveModificationDeltaCount, w = gridFlags.
+    glm::uvec4 clipmapDimensionsAndCounts{sparseSdfClipmapRingSide, sparseSdfClipmapRingCount, 0U, 0U};
     glm::ivec4 ringBrickOrigin0AndEdge{0, 0, 0, 0};
     glm::ivec4 ringBrickOrigin1AndEdge{0, 0, 0, 0};
     glm::ivec4 ringBrickOrigin2AndEdge{0, 0, 0, 0};
@@ -29,8 +30,10 @@ struct alignas(16) SparseSdfGridUniforms {
                                               sparseSdfIndirectionZSliceStride};
 };
 
-// Matches Slang GpuColumnContextCell (128 bytes, 8 x 16B std140; pure uint32 metadata avoids subnormal float flushing).
+// Matches Slang GpuColumnContextCell (176 bytes, 11 x 16B std140; unified terrain + fluid + lighting clipmap source).
 struct alignas(16) GpuColumnContextCell {
+    // x = solidBedElevationMeters, y = baseMacroElevationMeters, z = fluidSurfaceElevationMeters, w =
+    // localSlopeGradient.
     glm::vec4 elevationAndWater{0.0f, 0.0f, 0.0f, 0.0f};
     glm::vec4 axesChartVectors{1.0f, 0.0f, 0.0f, 0.0f};
     glm::vec4 tectonicAndClimate{0.0f, 0.0f, 288.15f, 0.0f};
@@ -38,10 +41,20 @@ struct alignas(16) GpuColumnContextCell {
     glm::vec4 macroCoupling{0.0f, 0.0f, 0.0f, 0.0f};
     glm::vec4 gatesAndExposure{1.0f, 1.0f, 0.0f, 0.0f};
     glm::vec4 fallbackOptics{0.35f, 0.35f, 0.35f, 0.80f};
+    // xyz = fluid optical absorption [1/m], w = flowVelocityMetersPerSecond.
+    glm::vec4 fluidOpticsAndVelocity{0.0f, 0.0f, 0.0f, 0.0f};
+    // x = oceanSignificantWaveHeightMeters, y = oceanPeakWavePeriodSeconds, zw = dominantWaveOrFlowDirectionChart.
+    glm::vec4 fluidWaveAndFlow{0.0f, 0.0f, 1.0f, 0.0f};
     float fluidWetness = 0.0f;
     float waterDepthMeters = 0.0f;
     float strataPhasePrimary = 0.0f;
+    float fluidTemperatureKelvin = 288.15f;
+    // unorm8x4(fluidMeltFraction, fluidIceCoverFraction, coolingCrustOrAeration, fluidPresence).
+    std::uint32_t packedFluidChannels = 0U;
+    // bits 0..9: recipeIndex, 10..19: stratigraphyIndex, 20..23: fallbackMatterClass, 24..31: columnFlags.
     std::uint32_t packedMetadata = 0U;
+    float clipmapSurfaceElevationMeters = 0.0f;
+    float clipmapSkinTemperatureKelvin = 288.15f;
 };
 
 // Matches Slang GpuGeologicalStackRecipe (208 bytes, 13 x float4).
@@ -101,8 +114,8 @@ struct alignas(16) CollisionBubbleUniforms {
     glm::uvec4 gridDimensionsAndReserved{48U, 32U, 48U, 0U};
 };
 
-static_assert(sizeof(SparseSdfGridUniforms) == 256U && alignof(SparseSdfGridUniforms) == 16U);
-static_assert(sizeof(GpuColumnContextCell) == 128U && alignof(GpuColumnContextCell) == 16U);
+static_assert(sizeof(SparseSdfGridUniforms) == 336U && alignof(SparseSdfGridUniforms) == 16U);
+static_assert(sizeof(GpuColumnContextCell) == 176U && alignof(GpuColumnContextCell) == 16U);
 static_assert(sizeof(GpuGeologicalStackRecipe) == 208U && alignof(GpuGeologicalStackRecipe) == 16U);
 static_assert(sizeof(GpuGeologicalHorizon) == 32U && alignof(GpuGeologicalHorizon) == 16U);
 static_assert(sizeof(GpuColumnStratigraphyRecord) == 528U && alignof(GpuColumnStratigraphyRecord) == 16U);

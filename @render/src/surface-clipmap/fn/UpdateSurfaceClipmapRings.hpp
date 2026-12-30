@@ -7,7 +7,6 @@
 #include "surface-clipmap/schema/SurfaceClipmapUniforms.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <array>
 #include <cstddef>
@@ -41,15 +40,17 @@ struct SurfaceClipmapTrackingState {
 struct SurfaceClipmapUpdateResult {
     SurfaceClipmapUniforms uniforms{};
     std::vector<SurfaceClipmapDirtyRectangle> dirtyRectangles;
+    std::uint32_t dirtyRingMask = 0U;
+    std::uint32_t highestDirtyRing = 0U;
     std::size_t updatedTexelCount = 0U;
 };
 
-// Incrementally updates the concentric four-ring authoritative heightfield and thermal emission clipmap
-// using toroidal strip updates (Losasso & Hoppe 2004) and WorkQueue tile parallelism.
+// Plans incremental toroidal ring updates for the 4-ring SurfaceLightingClipmap (Losasso & Hoppe 2004).
+// Returns dirtyRingMask for GPU compute terrain baking directly from the shared ColumnContextClipmap.
 [[nodiscard]] SurfaceClipmapUpdateResult updateSurfaceClipmapRings(
     std::array<SurfaceClipmapRingState, surfaceClipmapRingCount>& rings, SurfaceClipmapTrackingState& tracking,
     const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
-    const engine::surfaceExplorer::SurfaceRelief* relief, core::WorkQueue* workQueue,
-    bool allowStaggeredReanchorReset = false);
+    const engine::surfaceExplorer::SurfaceRelief* relief, std::uint32_t dirtyColumnContextRingMask = 0U,
+    bool hasAnyHighEmissionCells = false, bool allowStaggeredReanchorReset = false);
 
 } // namespace derivean::render::world
