@@ -1,5 +1,6 @@
 #include "ui/planet/fn/MapOverlays.hpp"
 
+#include "planet-run/fn/EvaluateSurfaceLandingAvailability.hpp"
 #include "planet/constant/PlanetLayers.hpp"
 #include "ui/planet/fn/Elements.hpp"
 
@@ -99,7 +100,8 @@ void renderPointOfInterestLayer(Rml::ElementDocument& document, std::span<const 
 
 void renderPointOfInterestPopover(Rml::ElementDocument& document, const PlanetPointOfInterestCatalog* catalog,
                                   const PointOfInterestCluster* cluster, double stageWidthLogical,
-                                  double stageHeightLogical, bool surfaceActive) {
+                                  double stageHeightLogical, bool surfaceActive,
+                                  const engine::planetRun::SurfaceLandingAvailability& surfaceLanding) {
     if (catalog == nullptr || cluster == nullptr || cluster->memberIndices.empty()) {
         show(document, "poiPopover", false);
         markup(document, "poiPopoverList", "");
@@ -112,7 +114,9 @@ void renderPointOfInterestPopover(Rml::ElementDocument& document, const PlanetPo
                                   : uppercaseLabel(pointOfInterestCategorySingularLabel(cluster->primaryCategory));
     label(document, "poiPopoverTitle", title);
 
-    const char* travelLabel = surfaceActive ? "Go" : "Land";
+    const bool landingLocked = !surfaceActive && !surfaceLanding.unlocked;
+    const char* travelLabel = surfaceActive ? "Go" : (landingLocked ? "Locked" : "Land");
+    const char* travelClass = landingLocked ? "poiTravelButton inactive" : "poiTravelButton";
     std::string rows;
     rows.reserve(memberCount * 220U);
     for (const std::size_t catalogIndex : cluster->memberIndices) {
@@ -127,11 +131,15 @@ void renderPointOfInterestPopover(Rml::ElementDocument& document, const PlanetPo
                         "<div class='poiItemTop'><div class='poiDot {}'></div><div>{}</div></div>"
                         "<div class='poiItemMeta'>{} · {}</div>"
                         "</button>"
-                        "<button id='poiTravel_{}' class='poiTravelButton'>{}</button>"
+                        "<button id='poiTravel_{}' class='{}'>{}</button>"
                         "</div>",
                         catalogIndex, categoryStyleClass(point.category), Rml::StringUtilities::EncodeRml(point.title),
                         Rml::StringUtilities::EncodeRml(point.detailSummary),
-                        Rml::StringUtilities::EncodeRml(coordinatesText), catalogIndex, travelLabel);
+                        Rml::StringUtilities::EncodeRml(coordinatesText), catalogIndex, travelClass, travelLabel);
+    }
+    if (landingLocked) {
+        rows += std::format("<div class='popoverLockHint'>3D landing unlocks at 4.568 Gyr ({})</div>",
+                            engine::planetRun::formatSurfaceLandingProgressLabel(surfaceLanding));
     }
     markup(document, "poiPopoverList", rows);
 

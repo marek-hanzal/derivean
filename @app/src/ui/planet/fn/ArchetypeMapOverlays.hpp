@@ -1,5 +1,6 @@
 #pragma once
 
+#include "planet-run/schema/SurfaceLandingAvailability.hpp"
 #include "terrain-archetypes/schema/ArchetypeIdentifier.hpp"
 #include "terrain-archetypes/schema/PlanetArchetypeCatalog.hpp"
 #include "ui/schema/ProjectedArchetypePin.hpp"
@@ -19,6 +20,7 @@ void renderArchetypePinLayer(Rml::ElementDocument& document,
 void renderArchetypePopover(Rml::ElementDocument& document,
                             const engine::terrainArchetypes::PlanetArchetypeCatalog* catalog,
                             const ProjectedArchetypePin* activePin, double stageWidthLogical, double stageHeightLogical,
+                            bool surfaceActive, const engine::planetRun::SurfaceLandingAvailability& surfaceLanding,
                             bool visible);
 
 void renderArchetypesPanel(

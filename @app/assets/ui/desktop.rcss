@@ -162,6 +162,24 @@ button.inspectionPin:hover .inspectionPinDrop { background-color: #ffd9b3; borde
 }
 #navigation button:hover { background-color: #243340; border-color: #4a6375; color: #ffffff; }
 #navigation button.chosen { background-color: #193734e8; border-color: #4a9388; color: #9ff0dd; }
+#surfaceLandingControls {
+    position: absolute; top: 12dp; right: 12dp; z-index: 2;
+    display: flex; flex-direction: column; align-items: flex-end; gap: 3dp;
+    pointer-events: none;
+}
+#surfaceLandingControls.stackedBelowNavigation { top: 38dp; right: 8dp; }
+#surfaceLandingControls button {
+    pointer-events: auto; height: 24dp; line-height: 22dp; padding: 0 10dp; font-size: 12dp;
+}
+#surfaceLandingHint {
+    font-family: "JetBrains Mono"; font-size: 10dp; line-height: 14dp;
+    color: #9eb1c0; background-color: #0b1118c8; border: 1dp #22303c88; border-radius: 4dp;
+    padding: 2dp 7dp; white-space: nowrap; pointer-events: none;
+}
+.popoverLockHint {
+    margin-top: 4dp; font-family: "JetBrains Mono"; font-size: 10dp; line-height: 14dp;
+    color: #9eb1c0; text-align: center;
+}
 .floatingPanel {
     position: absolute; background-color: #0e161ff2; border: 1dp #2b3d4c;
     border-radius: 6dp; padding: 10dp 12dp; font-size: 13dp; color: #e6edf2;
@@ -288,6 +306,9 @@ button.poiTravelButton {
     background-color: #193734; border: 1dp #4a9388; color: #9ff0dd;
 }
 button.poiTravelButton:hover { background-color: #26524d; color: #ffffff; }
+button.poiTravelButton.inactive {
+    width: 58dp; background-color: #141d25; border-color: #22303a; color: #788995; cursor: default;
+}
 #bolidePopover { width: 292dp; display: block; z-index: 4; border-color: #6b4024; }
 .bolideTelemetryRow { display: flex; align-items: center; justify-content: space-between; gap: 8dp; margin-bottom: 5dp; font-size: 12dp; }
 button.bolideWatchButton {
@@ -296,6 +317,9 @@ button.bolideWatchButton {
     background-color: #ff9c54; border-color: #ffb87a; color: #1b0c04;
 }
 button.bolideWatchButton:hover { background-color: #ffb87a; color: #120802; }
+button.bolideWatchButton.inactive {
+    background-color: #141d25; border-color: #22303a; color: #788995; cursor: default;
+}
 #planetaryClockBar {
     position: absolute; left: 0; right: 0; top: 10dp;
     display: flex; justify-content: center;
@@ -508,6 +532,10 @@ button.stageChip { height: 30dp; line-height: 28dp; padding: 0 10dp; font-size: 
 .narrow #start { padding: 0 13dp; }
 .narrow #navigation { left: 8dp; top: 8dp; gap: 3dp; }
 .narrow #navigation button { padding: 0 5dp; font-size: 11dp; }
+.narrow #surfaceLandingControls { top: 8dp; right: 8dp; }
+.narrow #surfaceLandingControls.stackedBelowNavigation { top: 36dp; right: 8dp; }
+.narrow #surfaceLandingControls button { padding: 0 7dp; font-size: 11dp; }
+.narrow #surfaceLandingHint { font-size: 9dp; padding: 1dp 5dp; }
 .narrow #legendPanel { left: 8dp; top: 38dp; width: 214dp; padding: 8dp; }
 .narrow #mapLayersPanel { left: 8dp; top: 38dp; width: 210dp; padding: 8dp; }
 .narrow #archetypesPanel { left: 8dp; top: 38dp; width: 224dp; padding: 8dp; }

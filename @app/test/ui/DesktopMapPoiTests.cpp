@@ -1,4 +1,4 @@
-// Cohesive map POI, atlas labels, contours, layers panel, Tab In-Game Map, and Incoming Bolide UI test (456 lines).
+// Cohesive map POI, atlas labels, contours, layers panel, Tab In-Game Map, and Incoming Bolide UI test (482 lines).
 #include "planet-poi/fn/ProjectPointsOfInterest.hpp"
 #include "ui/DesktopUiTestHelpers.hpp"
 
@@ -230,6 +230,13 @@ bool runMapPointOfInterestVerification(render::device::GraphicsDevice& graphics)
         !desktop.document()->GetElementById("poiPopover")->IsVisible(true)) {
         return fail("Single-click on POI pin did not open #poiPopover.");
     }
+    const std::string lockedPopoverMarkup = desktop.document()->GetElementById("poiPopoverList")->GetInnerRML();
+    if (lockedPopoverMarkup.find("Locked") == std::string::npos ||
+        lockedPopoverMarkup.find("4.568 Gyr") == std::string::npos ||
+        scene.planet.enterLocalSurface(core::Vector3Double{0.96, -0.24, 0.14}).has_value() ||
+        scene.planet.watchNextUpcomingBolide().has_value()) {
+        return fail("Expected locked POI Land button and refused 3D entry/bolide watch during incomplete Deep Time.");
+    }
     if (!captureProofFrame(graphics, desktop, scene, "01_flat_map_poi_clusters_and_legend.png")) {
         return fail("Failed to capture Proof PNG #1.");
     }
@@ -277,12 +284,22 @@ bool runMapPointOfInterestVerification(render::device::GraphicsDevice& graphics)
         return fail("Second M did not close #mapLayersPanel.");
     }
 
-    // 7. Land on the sunlit hemisphere in 3D, press Tab for In-Game Map, press P inside Tab Map -> 3D Globe Proof #3,
-    //    then double-click globe to teleport straight back to 3D surface!
+    // 7. Switch to Sandbox (#597) where 3D landing is unlocked immediately, land on the sunlit hemisphere in 3D,
+    //    press Tab for In-Game Map, press P inside Tab Map -> 3D Globe Proof #3, then double-click globe to teleport
+    //    straight back to 3D surface!
+    if (!scene.planet.start(makeFastSandboxTestConfiguration(4U, 597U, 4568U)) || !waitPlanetReady(scene.planet) ||
+        !drawTestFrame(graphics, desktop, scene)) {
+        return fail("Failed to initialize Sandbox planet for unlocked 3D surface, Tab Map, and Bolide Watch checks.");
+    }
+    sendKeyDown(desktop, SDLK_L, SDL_KMOD_NONE, SDL_SCANCODE_L);
+    if (!clickElementByIdentifier(desktop, "poiFilterAll")) {
+        return fail("Failed enabling POI and bolide markers on Sandbox planet.");
+    }
+    sendKeyDown(desktop, SDLK_L, SDL_KMOD_NONE, SDL_SCANCODE_L);
     const core::Vector3Double sunlitLandingDirection{0.96, -0.24, 0.14};
-    if (!scene.planet.setLayer(engine::planetView::Layer::natural) ||
+    if (!scene.planet.setLayer(engine::planetView::Layer::natural) || !scene.planet.setFlatMap(true) ||
         !scene.planet.enterLocalSurface(sunlitLandingDirection) || !drawTestFrame(graphics, desktop, scene)) {
-        return fail("Failed to enter 3D surface mode.");
+        return fail("Failed to enter 3D surface mode on Sandbox planet.");
     }
     sendKeyDown(desktop, SDLK_TAB, SDL_KMOD_NONE, SDL_SCANCODE_TAB);
     if (!scene.planet.surfaceMapOverlayOpen() || !scene.planet.view().flatMap ||

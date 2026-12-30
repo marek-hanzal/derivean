@@ -1,5 +1,6 @@
 #include "camera/fn/CameraOperations.hpp"
 #include "geography/fn/GeographicCoordinates.hpp"
+#include "planet-run/fn/EvaluateSurfaceLandingAvailability.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
@@ -24,6 +25,14 @@ using namespace engine::surfaceExplorer;
 } // namespace
 
 PlanetControl::~PlanetControl() = default;
+
+engine::planetRun::SurfaceLandingAvailability PlanetControl::surfaceLandingAvailability() const {
+    return engine::planetRun::evaluateSurfaceLandingAvailability(read());
+}
+
+bool PlanetControl::isSurfaceLandingUnlocked() const {
+    return surfaceLandingAvailability().unlocked;
+}
 
 void PlanetControl::resetSurfaceState() {
     cancelPendingSurfaceTimeTransition();
@@ -53,8 +62,9 @@ PlanetControl::Result PlanetControl::enterLocalSurface(std::optional<core::Vecto
                                                        std::optional<double> pitchRadians,
                                                        std::optional<double> requestedLocalElapsedSeconds) {
     const auto status = read();
-    if (!status.snapshot || status.snapshot->columns() == nullptr) {
-        return std::unexpected("No planet available to land on.");
+    const auto landingAvailability = engine::planetRun::evaluateSurfaceLandingAvailability(status);
+    if (!landingAvailability.unlocked) {
+        return std::unexpected(engine::planetRun::formatSurfaceLandingLockedMessage(landingAvailability));
     }
     if (!std::isfinite(startAltitudeMeters) || startAltitudeMeters < 0.0) {
         return std::unexpected("Surface altitude must be finite and nonnegative.");

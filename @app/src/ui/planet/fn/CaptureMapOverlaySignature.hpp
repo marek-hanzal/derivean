@@ -1,5 +1,6 @@
 #pragma once
 
+#include "planet-run/fn/EvaluateSurfaceLandingAvailability.hpp"
 #include "ui/schema/HudMapOverlaySignature.hpp"
 #include "ui/schema/HudMapOverlayState.hpp"
 #include "ui/schema/HudPanelVisibilityState.hpp"
@@ -19,9 +20,17 @@ namespace derivean::application::ui {
     }
     const bool hasBolide = overlay.lastUpcomingBolide.has_value();
     const bool trackBolideTimestamp = hasBolide && overlay.bolideMarkersVisible;
+    const bool hasOpenLandingPopover = !overlay.openPopoverPointIdentifier.empty() ||
+                                       !overlay.openArchetypePopoverPinIdentifier.empty() || overlay.bolidePopoverOpen;
+    const std::uint32_t lockedPopoverProgressTenths =
+        (!overlay.lastSurfaceLanding.unlocked && hasOpenLandingPopover)
+            ? engine::planetRun::surfaceLandingProgressTenthsPercent(overlay.lastSurfaceLanding)
+            : 0U;
     return HudMapOverlaySignature{
         .inMapOrOrbital = true,
         .surfaceModeActive = visibility.surfaceModeActive,
+        .surfaceLandingUnlocked = overlay.lastSurfaceLanding.unlocked,
+        .lockedPopoverProgressTenths = lockedPopoverProgressTenths,
         .legendPanelVisible = visibility.legendPanelVisible,
         .mapLayersPanelVisible = visibility.mapLayersPanelVisible,
         .archetypesPanelVisible = visibility.archetypesPanelVisible,

@@ -1,6 +1,7 @@
 #include "planet-run/PlanetEngineTests.hpp"
 
 #include "planet-diagnostics/fn/ReadPlanetInventory.hpp"
+#include "planet-run/SurfaceLandingAvailabilityTests.hpp"
 #include "planet-run/schema/Configuration.hpp"
 #include "planet-run/service/PlanetRun.hpp"
 #include "planet-view/fn/PlanetView.hpp"
@@ -235,7 +236,7 @@ bool checkPlanetEngine() {
         std::fprintf(stderr, "[FAIL] PlanetEngineTests: did not return to deepTime\n");
         return false;
     }
-    return true;
+    return checkSurfaceLandingAvailabilityRules(returnedStatus);
 }
 
 } // namespace derivean::engine::test

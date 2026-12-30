@@ -145,7 +145,8 @@ json definitions() {
     const json unitAxis{{"type", "number"}, {"minimum", -1}, {"maximum", 1}};
     const json flashlightMode{{"type", "string"}, {"enum", {"off", "pocket", "searchlight", "flood"}}};
     add("game_enter_surface",
-        "Land in 3D surface mode at the selected Voronoi site, specified direction/coordinates, or camera center.",
+        "Land in 3D surface mode at the selected Voronoi site, specified direction/coordinates, or camera center. "
+        "Available immediately on Sandbox planets and on Deep Time planets once generation completes at 4.568 Gyr.",
         {{"direction", position},
          {"latitudeDegrees", {{"type", "number"}, {"minimum", -90}, {"maximum", 90}}},
          {"longitudeDegrees", number},

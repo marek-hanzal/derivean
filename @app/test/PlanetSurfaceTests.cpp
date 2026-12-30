@@ -52,15 +52,7 @@ bool verifyPlanetSurface(render::device::GraphicsDevice&) {
 
         DesktopScene scene;
         desktop.bindPlanet(scene.planet);
-        engine::planetRun::Configuration configuration{};
-        configuration.seed = 42U;
-        configuration.surfaceRefinements = 2U;
-        configuration.stepCount = 4568U;
-        // Evaluate matte sunlit vs dark-side vs flashlight illumination on cooled post-condensation solid crust
-        // (10 Myr); Year-0 starts as a globally molten magma ocean and 1 Myr still sits beneath 171 bar supercritical
-        // steam immediately after the ~634 kyr magma-ocean lock-up (Lebrun et al. 2013).
-        configuration.targetStep = 10U;
-        configuration.mixingAmplitude = 0.05;
+        engine::planetRun::Configuration configuration = makeFastSandboxTestConfiguration(2U);
         if (!scene.planet.start(configuration) || !waitPlanetReady(scene.planet)) {
             scene.releaseRenderResources();
             return false;

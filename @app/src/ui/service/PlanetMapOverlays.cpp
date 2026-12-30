@@ -104,6 +104,7 @@ void DiagnosticHud::updateMapOverlays(const PlanetFrame& frame) {
     mapOverlay_.lastOverlayView = frame.view;
     mapOverlay_.lastUpcomingBolide = frame.upcomingBolide;
     mapOverlay_.lastEffectiveBolideTimestamp = frame.effectivePhysicalTimestamp;
+    mapOverlay_.lastSurfaceLanding = frame.surfaceLanding;
     bool suppressInspectionPinAtPlayer = false;
     if (frame.surface.active && frame.surface.playerMarker.has_value() && frame.view.selection.has_value()) {
         const auto& selectionDirection = frame.view.selection->surfaceDirectionUnit;
@@ -141,9 +142,9 @@ void DiagnosticHud::refreshMapOverlays(bool updateContext) {
         overlay.inspectionPinVisible = false;
         renderAtlasLabelLayer(*document_, {}, false);
         renderPointOfInterestLayer(*document_, {}, {}, false);
-        renderPointOfInterestPopover(*document_, nullptr, nullptr, 0.0, 0.0, false);
+        renderPointOfInterestPopover(*document_, nullptr, nullptr, 0.0, 0.0, false, {});
         renderIncomingBolideMarkerLayer(*document_, nullptr, nullptr, {}, 0.0, 0.0, false, false);
-        renderIncomingBolidePopover(*document_, nullptr, nullptr, {}, 0.0, 0.0, false);
+        renderIncomingBolidePopover(*document_, nullptr, nullptr, {}, 0.0, 0.0, false, {}, false);
         static_cast<void>(renderInspectionPinLayer(*document_, overlay.lastOverlayView, 0.0, 0.0, false));
         renderLegendPanel(*document_, nullptr, overlay.pointOfInterestFilter, visibility.atlasLabelsVisible,
                           overlay.bolideMarkersVisible, false, false);
@@ -161,6 +162,7 @@ void DiagnosticHud::refreshMapOverlays(bool updateContext) {
 
     if (planet_ != nullptr) {
         overlay.lastOverlayView = planet_->view();
+        overlay.lastSurfaceLanding = planet_->surfaceLandingAvailability();
     }
 
     if (overlay.lastPointOfInterestCatalog != nullptr &&
@@ -202,7 +204,7 @@ void DiagnosticHud::refreshMapOverlays(bool updateContext) {
     renderPointOfInterestLayer(*document_, overlay.visibleClusters,
                                activeCluster != nullptr ? activeCluster->stableIdentifier : std::string_view{}, true);
     renderPointOfInterestPopover(*document_, overlay.lastPointOfInterestCatalog.get(), activeCluster, stageWidthLogical,
-                                 stageHeightLogical, visibility.surfaceModeActive);
+                                 stageHeightLogical, visibility.surfaceModeActive, overlay.lastSurfaceLanding);
 
     std::optional<engine::surfaceBolides::ProjectedBolideMapMarker> projectedBolide{};
     if (overlay.lastUpcomingBolide.has_value()) {
@@ -222,7 +224,8 @@ void DiagnosticHud::refreshMapOverlays(bool updateContext) {
                                     overlay.incomingBolideMarkerVisible);
     renderIncomingBolidePopover(*document_, overlay.lastUpcomingBolide ? &*overlay.lastUpcomingBolide : nullptr,
                                 projectedBolide ? &*projectedBolide : nullptr, overlay.lastEffectiveBolideTimestamp,
-                                stageWidthLogical, stageHeightLogical,
+                                stageWidthLogical, stageHeightLogical, visibility.surfaceModeActive,
+                                overlay.lastSurfaceLanding,
                                 overlay.bolidePopoverOpen && overlay.incomingBolideMarkerVisible);
     overlay.inspectionPinVisible = renderInspectionPinLayer(*document_, overlay.lastOverlayView, stageWidthLogical,
                                                             stageHeightLogical, !overlay.suppressInspectionPinAtPlayer);

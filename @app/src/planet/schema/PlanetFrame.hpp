@@ -1,6 +1,7 @@
 #pragma once
 
 #include "planet-poi/schema/PlanetPointOfInterestCatalog.hpp"
+#include "planet-run/schema/SurfaceLandingAvailability.hpp"
 #include "planet-run/service/PlanetRun.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "planet-view/fn/PlanetView.hpp"
@@ -27,6 +28,7 @@ struct PlanetFrame {
     double aspectRatio = 1.6;
     bool inspectorVisible = false;
     bool fastGenerationMode = true;
+    engine::planetRun::SurfaceLandingAvailability surfaceLanding{};
     std::shared_ptr<const render::world::PlanetSurfaceMap> surfaceMap;
     std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog> pointOfInterestCatalog;
     std::shared_ptr<const engine::terrainArchetypes::PlanetArchetypeCatalog> archetypeCatalog;

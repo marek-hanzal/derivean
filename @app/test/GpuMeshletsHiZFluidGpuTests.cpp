@@ -687,8 +687,10 @@ namespace {
     engine::planetRun::Configuration configuration{};
     configuration.seed = 636U;
     configuration.surfaceRefinements = 2U;
-    configuration.stepCount = 100U;
-    configuration.targetStep = 0U;
+    configuration.stepCount = 10U;
+    configuration.targetStep = 10U;
+    configuration.potentialTemperatureKelvin = 1620.0;
+    configuration.initializationMode = engine::planetRun::PlanetInitializationMode::SandboxShowcase;
     if (!control.start(configuration)) {
         return false;
     }

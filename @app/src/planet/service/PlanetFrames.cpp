@@ -1,3 +1,4 @@
+#include "planet-run/fn/EvaluateSurfaceLandingAvailability.hpp"
 #include "planet/fn/PlanetMapCacheOperations.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "space-sky/fn/BuildPlanetSpaceSkyLayout.hpp"
@@ -72,6 +73,7 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
     }
 
     const bool hasCommittedSnapshot = status.snapshot && status.snapshot->columns() != nullptr;
+    const auto surfaceLanding = engine::planetRun::evaluateSurfaceLandingAvailability(status);
     if (hasCommittedSnapshot) {
         synchronizePlanetMapCache(mapCache_, status, viewport_.view, allowAsynchronousPreparation,
                                   viewport_.fastGenerationMode);
@@ -111,7 +113,8 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
                presentation_.prepared->viewport.w == viewport.w && presentation_.prepared->viewport.h == viewport.h &&
                presentation_.prepared->pixelDensity == viewport_.pixelDensity &&
                presentation_.prepared->inspectorVisible == viewport_.inspectorVisible &&
-               presentation_.prepared->fastGenerationMode == viewport_.fastGenerationMode;
+               presentation_.prepared->fastGenerationMode == viewport_.fastGenerationMode &&
+               presentation_.prepared->surfaceLanding == surfaceLanding;
     };
     if (samePrepared()) {
         return presentation_.prepared;
@@ -125,6 +128,7 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
     frame->aspectRatio = aspect;
     frame->inspectorVisible = viewport_.inspectorVisible;
     frame->fastGenerationMode = viewport_.fastGenerationMode;
+    frame->surfaceLanding = surfaceLanding;
 
     if (hasCommittedSnapshot) {
         if (surfaceSession_.surface.active) {

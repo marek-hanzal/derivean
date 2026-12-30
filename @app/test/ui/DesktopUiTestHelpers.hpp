@@ -144,6 +144,18 @@ inline void replaceFieldText(ui::DiagnosticHud& desktop, const std::string& iden
     return !scene.planet.hasMapPreparationInFlight() && !scene.planet.hasCompletedMapPreparation();
 }
 
+[[nodiscard]] inline engine::planetRun::Configuration makeFastSandboxTestConfiguration(
+    unsigned surfaceRefinements = 2U, std::uint64_t seed = 597U, std::uint64_t stepCount = 10U) noexcept {
+    engine::planetRun::Configuration configuration{};
+    configuration.seed = seed;
+    configuration.surfaceRefinements = surfaceRefinements;
+    configuration.stepCount = stepCount;
+    configuration.targetStep = stepCount;
+    configuration.potentialTemperatureKelvin = 1620.0;
+    configuration.initializationMode = engine::planetRun::PlanetInitializationMode::SandboxShowcase;
+    return configuration;
+}
+
 [[nodiscard]] bool verifyDisabledStatesAndNotices(render::device::GraphicsDevice& graphicsDevice);
 [[nodiscard]] bool verifySurfaceControlsAndMapInteractions(render::device::GraphicsDevice& graphicsDevice);
 [[nodiscard]] bool verifyTimelineLayoutInvariance(render::device::GraphicsDevice& graphicsDevice);

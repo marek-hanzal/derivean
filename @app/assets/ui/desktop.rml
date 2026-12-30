@@ -21,6 +21,10 @@
             <button id="toggleMapLayersPanel" class="quiet">Layers [M]</button>
             <button id="toggleArchetypesPanel" class="quiet">Archetypes [A]</button>
         </div>
+        <div id="surfaceLandingControls">
+            <button id="landSurface" class="single inactive">3D Locked · 0.0%</button>
+            <div id="surfaceLandingHint" class="note">Planet forming · unlocks at 4.568 Gyr</div>
+        </div>
         <div id="legendPanel" class="floatingPanel">
             <div class="split panelHeader">
                 <div class="eyebrow">MAP LEGEND</div>
@@ -253,7 +257,7 @@
         <div class="group">
             <div class="eyebrow">ORBITAL VIEW &amp; MAP</div>
             <div class="split"><div>Inspect column or POI pin / cluster</div><span>Click</span></div>
-            <div class="split"><div>Land / teleport to site</div><span>Double-click</span></div>
+            <div class="split"><div>Land / teleport to site (4.568 Gyr / Sandbox)</div><span>Double-click</span></div>
             <div class="split"><div>Free 360° orbit / pan map</div><span>Drag / Arrows</span></div>
             <div class="split"><div>Zoom (spreads POI clusters)</div><span>Wheel / + −</span></div>
             <div class="split"><div>Globe ↔ 2:1 flat map</div><span>P</span></div>

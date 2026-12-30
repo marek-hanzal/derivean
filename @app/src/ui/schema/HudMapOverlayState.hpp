@@ -4,6 +4,7 @@
 #include "planet-poi/schema/PlanetPointOfInterestCatalog.hpp"
 #include "planet-poi/schema/PointOfInterestCluster.hpp"
 #include "planet-poi/schema/PointOfInterestFilter.hpp"
+#include "planet-run/schema/SurfaceLandingAvailability.hpp"
 #include "planet-view/schema/View.hpp"
 #include "surface-bolides/schema/ExactBolideTimestamp.hpp"
 #include "surface-bolides/schema/UpcomingBolideForecast.hpp"
@@ -45,6 +46,7 @@ struct HudMapOverlayState {
     std::uint64_t lastActivatedArchetypePinNanoseconds = 0U;
     std::optional<engine::surfaceBolides::UpcomingBolideForecast> lastUpcomingBolide;
     engine::surfaceBolides::ExactBolideTimestamp lastEffectiveBolideTimestamp{};
+    engine::planetRun::SurfaceLandingAvailability lastSurfaceLanding{};
     bool archetypePinsVisible = false;
     bool archetypePinsMutedInPanel = false;
     bool incomingBolideMarkerVisible = false;

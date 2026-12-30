@@ -1,6 +1,7 @@
 #include "ui/planet/fn/BolideMapOverlay.hpp"
 
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
+#include "planet-run/fn/EvaluateSurfaceLandingAvailability.hpp"
 #include "surface-bolides/constant/SurfaceBolideConstants.hpp"
 #include "surface-bolides/fn/ClassifyBolideMeteorite.hpp"
 #include "ui/planet/fn/Elements.hpp"
@@ -129,7 +130,8 @@ void renderIncomingBolideMarkerLayer(Rml::ElementDocument& document, const Upcom
 void renderIncomingBolidePopover(Rml::ElementDocument& document, const UpcomingBolideForecast* forecast,
                                  const ProjectedBolideMapMarker* projectedMarker,
                                  const ExactBolideTimestamp& currentTimestamp, double stageWidthLogical,
-                                 double stageHeightLogical, bool visible) {
+                                 double stageHeightLogical, bool surfaceActive,
+                                 const engine::planetRun::SurfaceLandingAvailability& surfaceLanding, bool visible) {
     const bool showPopover = visible && forecast != nullptr && projectedMarker != nullptr;
     if (!showPopover) {
         show(document, "bolidePopover", false);
@@ -147,9 +149,14 @@ void renderIncomingBolidePopover(Rml::ElementDocument& document, const UpcomingB
     const char* craterGeometryTag = grazing ? " · Elliptical" : "";
     const std::string coordinatesText = formatCompactCoordinates(forecast->latitudeDegrees, forecast->longitudeDegrees);
     const std::string countdownText = formatBolideCountdownLabel(leadTimeSeconds, leadTimeSeconds < 60.0);
-    const std::string watchButtonLabel = leadTimeSeconds > localBolideWatchLeadTimeSeconds
-                                             ? "Watch Impact (T-30s)"
-                                             : std::format("Watch Impact ({})", countdownText);
+    const bool landingLocked = !surfaceActive && !surfaceLanding.unlocked;
+    const std::string watchButtonLabel =
+        landingLocked
+            ? std::format("3D lookout unlocks at 4.568 Gyr ({})",
+                          engine::planetRun::formatSurfaceLandingProgressLabel(surfaceLanding))
+            : (leadTimeSeconds > localBolideWatchLeadTimeSeconds ? "Watch Impact (T-30s)"
+                                                                 : std::format("Watch Impact ({})", countdownText));
+    const char* watchButtonClass = landingLocked ? "bolideWatchButton inactive" : "primary bolideWatchButton";
     const bool brakedFall = !forecast->airburstOccurred &&
                             ((forecast->atmosphericEntryEvaluated &&
                               forecast->surfaceImpactSpeedMetersPerSecond <
@@ -169,26 +176,26 @@ void renderIncomingBolidePopover(Rml::ElementDocument& document, const UpcomingB
                                  : std::format("R {:.1f} m · D {:.1f} m{}", forecast->predictedCrater.rimRadiusMeters,
                                                forecast->predictedCrater.excavationDepthMeters, craterGeometryTag)));
 
-    const std::string bodyMarkup =
-        std::format("<div class='bolideTelemetryRow'><div class='caption'>Target</div>"
-                    "<div class='number'>{}</div></div>"
-                    "<div class='bolideTelemetryRow'><div class='caption'>Impact in</div>"
-                    "<div class='number warm'>{}</div></div>"
-                    "<div class='bolideTelemetryRow'><div class='caption'>Body</div>"
-                    "<div class='number'>{} · {}</div></div>"
-                    "<div class='bolideTelemetryRow'><div class='caption'>Composition</div>"
-                    "<div class='number'>{}</div></div>"
-                    "<div class='bolideTelemetryRow'><div class='caption'>Trajectory</div>"
-                    "<div class='number'>{:.1f} km/s @ {:.0f}°{}</div></div>"
-                    "<div class='bolideTelemetryRow'><div class='caption'>{}</div>"
-                    "<div class='number'>{}</div></div>"
-                    "<button id='watchBolideImpact' class='primary bolideWatchButton'>{}</button>",
-                    Rml::StringUtilities::EncodeRml(coordinatesText), Rml::StringUtilities::EncodeRml(countdownText),
-                    Rml::StringUtilities::EncodeRml(formatDiameterMeters(forecast->projectileDiameterMeters)),
-                    Rml::StringUtilities::EncodeRml(formatImpactorMass(forecast->projectileMassKilograms)),
-                    Rml::StringUtilities::EncodeRml(compositionName), forecast->impactSpeedMetersPerSecond * 1.0e-3,
-                    angleDegrees, grazing ? " (Grazing)" : "", outcomeCaption,
-                    Rml::StringUtilities::EncodeRml(outcomeValue), Rml::StringUtilities::EncodeRml(watchButtonLabel));
+    const std::string bodyMarkup = std::format(
+        "<div class='bolideTelemetryRow'><div class='caption'>Target</div>"
+        "<div class='number'>{}</div></div>"
+        "<div class='bolideTelemetryRow'><div class='caption'>Impact in</div>"
+        "<div class='number warm'>{}</div></div>"
+        "<div class='bolideTelemetryRow'><div class='caption'>Body</div>"
+        "<div class='number'>{} · {}</div></div>"
+        "<div class='bolideTelemetryRow'><div class='caption'>Composition</div>"
+        "<div class='number'>{}</div></div>"
+        "<div class='bolideTelemetryRow'><div class='caption'>Trajectory</div>"
+        "<div class='number'>{:.1f} km/s @ {:.0f}°{}</div></div>"
+        "<div class='bolideTelemetryRow'><div class='caption'>{}</div>"
+        "<div class='number'>{}</div></div>"
+        "<button id='watchBolideImpact' class='{}'>{}</button>",
+        Rml::StringUtilities::EncodeRml(coordinatesText), Rml::StringUtilities::EncodeRml(countdownText),
+        Rml::StringUtilities::EncodeRml(formatDiameterMeters(forecast->projectileDiameterMeters)),
+        Rml::StringUtilities::EncodeRml(formatImpactorMass(forecast->projectileMassKilograms)),
+        Rml::StringUtilities::EncodeRml(compositionName), forecast->impactSpeedMetersPerSecond * 1.0e-3, angleDegrees,
+        grazing ? " (Grazing)" : "", outcomeCaption, Rml::StringUtilities::EncodeRml(outcomeValue), watchButtonClass,
+        Rml::StringUtilities::EncodeRml(watchButtonLabel));
     markup(document, "bolidePopoverBody", bodyMarkup);
 
     const double popoverWidth = stageWidthLogical < 768.0 ? 240.0 : 292.0;

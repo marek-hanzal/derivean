@@ -96,69 +96,27 @@ namespace {
                                   markup.find("Calendar") == std::string::npos;
     }
 
-    // Enter 3D Surface Mode at pre-epoch (0 yr) to verify centered 3D clock pill (planetary time only, no calendar).
-    bool surfacePreEpochPassed = scene.planet.enterLocalSurface(core::Vector3Double{1.0, 0.0, 0.0}).has_value() &&
-                                 drawTestFrame(graphicsDevice, desktop, scene);
-    std::string preEpochText{};
-    if (surfacePreEpochPassed) {
-        const auto stageBounds = readElementBoundsLogical(desktop, "stage");
-        const auto clockBounds = readElementBoundsLogical(desktop, "planetaryClockPill");
-        const float stageCenterX = stageBounds.left + stageBounds.width * 0.5f;
-        const float clockCenterX = clockBounds.left + clockBounds.width * 0.5f;
-        preEpochText = clockPill != nullptr ? clockPill->GetInnerRML() : std::string{};
-        surfacePreEpochPassed = clockPill != nullptr && clockPill->IsVisible(true) && clockBounds.width > 40.0f &&
-                                std::abs(clockCenterX - stageCenterX) < 3.0f &&
-                                clockBounds.top + clockBounds.height < 45.0f && preEpochText.find("0 yr · ") == 0U &&
-                                preEpochText.find("UTC") != std::string::npos &&
-                                preEpochText.find("Dec") == std::string::npos;
-        // Verify pointer pass-through on the top-center 3D clock pill (pointer-events: none).
-        if (surfacePreEpochPassed && openInspector) {
-            sendMouseMotion(desktop, clockCenterX, clockBounds.top + clockBounds.height * 0.5f);
-            Rml::Element* hoveredElement = desktop.document()->GetContext()->GetHoverElement();
-            const std::string hoveredIdentifier = hoveredElement != nullptr ? hoveredElement->GetId() : std::string{};
-            surfacePreEpochPassed =
-                hoveredIdentifier != "planetaryClockPill" && hoveredIdentifier != "planetaryClockBar";
-        }
-        // Verify opening Pause Menu -> New Planet -> Esc on a paused planet hides and restores the 3D clock label.
-        if (surfacePreEpochPassed) {
-            sendKeyDown(desktop, SDLK_ESCAPE);
-            auto* pauseMenu = desktop.document()->GetElementById("pauseMenu");
-            const bool pauseMenuOpened = pauseMenu != nullptr && pauseMenu->IsVisible(true);
-            const auto newPlanetBounds = readElementBoundsLogical(desktop, "menuNewPlanet");
-            const float newPlanetX = newPlanetBounds.left + newPlanetBounds.width * 0.5f;
-            const float newPlanetY = newPlanetBounds.top + newPlanetBounds.height * 0.5f;
-            sendMouseMotion(desktop, newPlanetX, newPlanetY);
-            sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, newPlanetX, newPlanetY);
-            sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, newPlanetX, newPlanetY);
-            auto* setupPanel = desktop.document()->GetElementById("setup");
-            const bool setupOpened = setupPanel != nullptr && setupPanel->IsVisible(true);
-            const bool hiddenDuringSetup = !clockPill->IsVisible(true);
-            sendKeyDown(desktop, SDLK_ESCAPE);
-            const bool restoredAfterCancel = drawTestFrame(graphicsDevice, desktop, scene) &&
-                                             clockPill->IsVisible(true) && clockPill->GetInnerRML() == preEpochText;
-            surfacePreEpochPassed = pauseMenuOpened && setupOpened && hiddenDuringSetup && restoredAfterCancel;
-        }
-        // Opening map overlay in 3D hides the 3D top-center clock pill cleanly.
-        if (surfacePreEpochPassed) {
-            surfacePreEpochPassed = scene.planet.setSurfaceMapOverlay(true).has_value() &&
-                                    drawTestFrame(graphicsDevice, desktop, scene) && !clockPill->IsVisible(true) &&
-                                    scene.planet.leaveLocalSurface().has_value() &&
-                                    drawTestFrame(graphicsDevice, desktop, scene) && !clockPill->IsVisible(true);
-        }
-    }
+    // Pre-epoch Deep Time (step 0 / 4) must keep 3D surface landing locked cleanly.
+    const bool preEpochLandingLocked =
+        !scene.planet.isSurfaceLandingUnlocked() &&
+        !scene.planet.enterLocalSurface(core::Vector3Double{1.0, 0.0, 0.0}).has_value() &&
+        !scene.planet.surfaceActive();
 
-    bool postEpochPassed = true;
-    if (widthPixels >= 1200U && openInspector) {
-        postEpochPassed =
-            scene.planet.advance(4U).has_value() && waitPlanetReady(scene.planet) &&
-            scene.planet.applyView(engine::planetView::resetViewCamera(scene.planet.view())).has_value() &&
-            drawTestFrame(graphicsDevice, desktop, scene);
-        if (postEpochPassed) {
-            const std::string markup = desktop.document()->GetElementById("runDetails")->GetInnerRML();
-            postEpochPassed = !clockPill->IsVisible(true) && markup.find("Calendar") != std::string::npos &&
-                              markup.find("21 Dec 0000") != std::string::npos &&
-                              markup.find("00:00:00 UTC") != std::string::npos;
-        }
+    // Advance through full Deep Time generation (4 / 4 = 4.568 Gyr) on desktop+inspector; use instant Sandbox (4.568
+    // Gyr epoch) on secondary resolutions so layout/pill checks stay fast while verifying both unlocked paths.
+    const bool evolveFullDeepTime = widthPixels >= 1200U && openInspector;
+    bool postEpochPassed =
+        (evolveFullDeepTime ? scene.planet.advance(4U).has_value()
+                            : scene.planet.start(makeFastSandboxTestConfiguration(2U)).has_value()) &&
+        waitPlanetReady(scene.planet) && scene.planet.isSurfaceLandingUnlocked() &&
+        scene.planet.applyView(engine::planetView::resetViewCamera(scene.planet.view())).has_value() &&
+        drawTestFrame(graphicsDevice, desktop, scene);
+    std::string postEpochClockText{};
+    if (postEpochPassed && openInspector) {
+        const std::string markup = desktop.document()->GetElementById("runDetails")->GetInnerRML();
+        postEpochPassed = !clockPill->IsVisible(true) && markup.find("Calendar") != std::string::npos &&
+                          markup.find("21 Dec 0000") != std::string::npos &&
+                          markup.find("00:00:00 UTC") != std::string::npos;
         if (postEpochPassed) {
             auto flatWestView = engine::planetView::resetViewCamera(scene.planet.view());
             flatWestView.flatMap = true;
@@ -169,36 +127,75 @@ namespace {
             postEpochPassed = postEpochPassed && westMarkup.find("20 Dec 0000") != std::string::npos &&
                               westMarkup.find("19:00:00 UTC-5") != std::string::npos;
         }
+    }
+    if (postEpochPassed) {
+        // Verify 3D Surface Mode shows centered #planetaryClockPill, passes pointer events through, hides on Pause
+        // Menu -> New Planet -> Esc and Tab map overlay, and tracks live time progression (+15 min).
+        postEpochPassed = scene.planet.enterLocalSurface(core::Vector3Double{1.0, 0.0, 0.0}).has_value() &&
+                          drawTestFrame(graphicsDevice, desktop, scene);
         if (postEpochPassed) {
-            // Verify 3D Surface Mode shows #planetaryClockPill at top-center above #bolideCountdownPill
-            // and tracks live surface time progression cleanly (+15 min -> 00:15 UTC).
-            postEpochPassed = scene.planet.enterLocalSurface(core::Vector3Double{1.0, 0.0, 0.0}).has_value() &&
-                              drawTestFrame(graphicsDevice, desktop, scene);
+            const auto stageBounds = readElementBoundsLogical(desktop, "stage");
+            const auto clockBounds = readElementBoundsLogical(desktop, "planetaryClockPill");
+            const float stageCenterX = stageBounds.left + stageBounds.width * 0.5f;
+            const float clockCenterX = clockBounds.left + clockBounds.width * 0.5f;
+            postEpochClockText = clockPill != nullptr ? clockPill->GetInnerRML() : std::string{};
+            const bool expectedClockTextValid = evolveFullDeepTime
+                                                    ? (postEpochClockText == "21 Dec 0000 · 00:00 UTC")
+                                                    : (postEpochClockText.find("UTC") != std::string::npos &&
+                                                       postEpochClockText.find("0001") != std::string::npos);
+            postEpochPassed = clockPill != nullptr && clockPill->IsVisible(true) && clockBounds.width > 40.0f &&
+                              std::abs(clockCenterX - stageCenterX) < 3.0f &&
+                              clockBounds.top + clockBounds.height < 45.0f && expectedClockTextValid;
+            if (postEpochPassed && openInspector) {
+                sendMouseMotion(desktop, clockCenterX, clockBounds.top + clockBounds.height * 0.5f);
+                Rml::Element* hoveredElement = desktop.document()->GetContext()->GetHoverElement();
+                const std::string hoveredIdentifier =
+                    hoveredElement != nullptr ? hoveredElement->GetId() : std::string{};
+                postEpochPassed = hoveredIdentifier != "planetaryClockPill" && hoveredIdentifier != "planetaryClockBar";
+            }
             if (postEpochPassed) {
-                const auto surfaceClockBounds = readElementBoundsLogical(desktop, "planetaryClockPill");
-                const auto surfaceStageBounds = readElementBoundsLogical(desktop, "stage");
-                const float surfaceStageCenterX = surfaceStageBounds.left + surfaceStageBounds.width * 0.5f;
-                const float surfaceClockCenterX = surfaceClockBounds.left + surfaceClockBounds.width * 0.5f;
-                postEpochPassed = clockPill->IsVisible(true) && clockPill->GetInnerRML() == "21 Dec 0000 · 00:00 UTC" &&
-                                  std::abs(surfaceClockCenterX - surfaceStageCenterX) < 3.0f &&
-                                  surfaceClockBounds.top + surfaceClockBounds.height < 45.0f &&
-                                  scene.planet.stepSurfaceLiveTime(900.0) &&
+                sendKeyDown(desktop, SDLK_ESCAPE);
+                auto* pauseMenu = desktop.document()->GetElementById("pauseMenu");
+                const bool pauseMenuOpened = pauseMenu != nullptr && pauseMenu->IsVisible(true);
+                const auto newPlanetBounds = readElementBoundsLogical(desktop, "menuNewPlanet");
+                const float newPlanetX = newPlanetBounds.left + newPlanetBounds.width * 0.5f;
+                const float newPlanetY = newPlanetBounds.top + newPlanetBounds.height * 0.5f;
+                sendMouseMotion(desktop, newPlanetX, newPlanetY);
+                sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, newPlanetX, newPlanetY);
+                sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, newPlanetX, newPlanetY);
+                auto* setupPanel = desktop.document()->GetElementById("setup");
+                const bool setupOpened = setupPanel != nullptr && setupPanel->IsVisible(true);
+                const bool hiddenDuringSetup = !clockPill->IsVisible(true);
+                sendKeyDown(desktop, SDLK_ESCAPE);
+                const bool restoredAfterCancel = drawTestFrame(graphicsDevice, desktop, scene) &&
+                                                 clockPill->IsVisible(true) &&
+                                                 clockPill->GetInnerRML() == postEpochClockText;
+                postEpochPassed = pauseMenuOpened && setupOpened && hiddenDuringSetup && restoredAfterCancel;
+            }
+            if (postEpochPassed && evolveFullDeepTime) {
+                postEpochPassed = scene.planet.stepSurfaceLiveTime(900.0) &&
                                   drawTestFrame(graphicsDevice, desktop, scene) &&
                                   clockPill->GetInnerRML() == "21 Dec 0000 · 00:15 UTC";
+            }
+            if (postEpochPassed) {
+                postEpochPassed = scene.planet.setSurfaceMapOverlay(true).has_value() &&
+                                  drawTestFrame(graphicsDevice, desktop, scene) && !clockPill->IsVisible(true) &&
+                                  scene.planet.leaveLocalSurface().has_value() &&
+                                  drawTestFrame(graphicsDevice, desktop, scene) && !clockPill->IsVisible(true);
             }
         }
     }
 
-    if (!hiddenOnGlobe || !surfacePreEpochPassed || !inspectorPreEpochPassed || !postEpochPassed) {
+    if (!hiddenOnGlobe || !preEpochLandingLocked || !inspectorPreEpochPassed || !postEpochPassed) {
         std::fprintf(stderr,
-                     "[clock-hud-test] Layout check failed at %ux%u inspector=%d hiddenOnGlobe=%d surfacePreEpoch=%d "
+                     "[clock-hud-test] Layout check failed at %ux%u inspector=%d hiddenOnGlobe=%d preEpochLocked=%d "
                      "inspectorPassed=%d postEpoch=%d text='%s'\n",
                      widthPixels, heightPixels, openInspector ? 1 : 0, hiddenOnGlobe ? 1 : 0,
-                     surfacePreEpochPassed ? 1 : 0, inspectorPreEpochPassed ? 1 : 0, postEpochPassed ? 1 : 0,
-                     preEpochText.c_str());
+                     preEpochLandingLocked ? 1 : 0, inspectorPreEpochPassed ? 1 : 0, postEpochPassed ? 1 : 0,
+                     postEpochClockText.c_str());
     }
     scene.releaseRenderResources();
-    return hiddenOnGlobe && surfacePreEpochPassed && inspectorPreEpochPassed && postEpochPassed;
+    return hiddenOnGlobe && preEpochLandingLocked && inspectorPreEpochPassed && postEpochPassed;
 }
 
 } // namespace

@@ -244,7 +244,36 @@ def verify_active_run(client, previous_run):
     final = paused(client, run)
     assert final["targetStep"] == MAXIMUM and int(final["step"]) >= int(stopped["step"]), final
 
-    # Verify 3D surface landing, walking/flying movement, 2:1 flat map toggle, and orbital return via MCP.
+    # Regular planet before Deep Time completion (step < stepCount) must lock 3D surface landing cleanly.
+    assert final["surfaceLandingUnlocked"] is False, final
+    assert final["surfaceLandingLockReason"] == "deepTimeGenerationIncomplete", final
+    assert "4.568 Gyr" in final["surfaceLandingLockedMessage"], final
+    assert final["surface"]["landingUnlocked"] is False, final["surface"]
+    assert final["surface"]["landingLockReason"] == "deepTimeGenerationIncomplete", final["surface"]
+    locked_response = client.request(
+        "tools/call",
+        {"name": "game_enter_surface", "arguments": {"flying": False, "yawRadians": 0.5, "pitchRadians": -0.1}},
+    )["result"]
+    assert locked_response.get("isError") is True and "structuredContent" not in locked_response, locked_response
+    assert "4.568 Gyr" in locked_response["content"][0]["text"], locked_response
+    assert client.call("game_get_state")["surface"]["active"] is False
+    return run
+
+
+def verify_surface_landing_unlock_contract(client, previous_run):
+    # 1. Sandbox planet (#597) unlocks 3D surface landing immediately upon initialization.
+    sandbox_start = start_planet(
+        client,
+        {"seed": "597", "surfaceRefinements": 2, "stepCount": "10", "targetStep": "10", "sandbox": True},
+    )
+    sandbox_run = sandbox_start["runIdentity"]
+    assert sandbox_run != previous_run
+    sandbox_ready = settled_any_mode(client, sandbox_run)
+    assert sandbox_ready["surfaceLandingUnlocked"] is True, sandbox_ready
+    assert sandbox_ready["surfaceLandingLockReason"] == "none", sandbox_ready
+    assert "surfaceLandingLockedMessage" not in sandbox_ready, sandbox_ready
+    assert sandbox_ready["surface"]["landingUnlocked"] is True, sandbox_ready["surface"]
+
     entered = client.call("game_enter_surface", {"flying": False, "yawRadians": 0.5, "pitchRadians": -0.1})
     assert entered["surface"]["active"] is True and entered["surface"]["flying"] is False, entered["surface"]
     assert entered["surface"]["streamedChunkCount"] > 50, entered["surface"]
@@ -256,6 +285,37 @@ def verify_active_run(client, previous_run):
     assert flat["surface"]["flatMap"] is True, flat["surface"]
     left = client.call("game_leave_surface")
     assert left["surface"]["active"] is False and left["surface"]["flatMap"] is False, left["surface"]
+
+    # 2. Regular Deep Time planet stays locked at step 0 and mid-run (even paused at step == targetStep < stepCount),
+    #    then immediately unlocks 3D landing once step == stepCount (4.568 Gyr).
+    final_start = start_planet(
+        client,
+        {"seed": "42", "surfaceRefinements": 1, "stepCount": "2", "targetStep": "0"},
+    )
+    final_run = final_start["runIdentity"]
+    assert final_run != sandbox_run
+    step_zero = paused(client, final_run, 0)
+    assert step_zero["surfaceLandingUnlocked"] is False, step_zero
+    client.call("game_enter_surface", {"flying": False}, expect_error=True)
+
+    client.call("game_advance", {**boundary(step_zero), "steps": 1})
+    mid_step = paused(client, final_run, 1)
+    assert mid_step["step"] == "1" and mid_step["targetStep"] == "1", mid_step
+    assert mid_step["surfaceLandingUnlocked"] is False, mid_step
+    client.call("game_enter_surface", {"flying": False}, expect_error=True)
+
+    client.call("game_advance", {**boundary(mid_step), "steps": 1})
+    completed = paused(client, final_run, 2)
+    assert completed["step"] == "2" and completed["stepCount"] == "2", completed
+    assert completed["surfaceLandingUnlocked"] is True, completed
+    assert completed["surfaceLandingLockReason"] == "none", completed
+    assert "surfaceLandingLockedMessage" not in completed, completed
+    assert completed["surface"]["landingUnlocked"] is True, completed["surface"]
+
+    final_entered = client.call("game_enter_surface", {"flying": True, "altitudeMeters": 10.0})
+    assert final_entered["surface"]["active"] is True and final_entered["surface"]["flying"] is True, final_entered["surface"]
+    final_left = client.call("game_leave_surface")
+    assert final_left["surface"]["active"] is False, final_left["surface"]
 
 
 def verify_bidirectional_day_time(client, previous_run):
@@ -341,5 +401,6 @@ def verify_precision(binary):
         client.call("game_advance", {"steps": 1}, expect_error=True)
         verify_day_time_refusals(client, selected)
         day_time_run = verify_bidirectional_day_time(client, run)
-        verify_active_run(client, day_time_run)
+        active_run = verify_active_run(client, day_time_run)
+        verify_surface_landing_unlock_contract(client, active_run)
     print("Exact identifiers, Voronoi queries, step advancement, pause and resume passed")

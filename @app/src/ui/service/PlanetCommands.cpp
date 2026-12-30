@@ -149,6 +149,18 @@ void DiagnosticHud::activate(const std::string& action) {
         outcome = dayTime ? planet_->returnToDeepTime() : planet_->enterDayTime();
     } else if (action == "fastGeneration") {
         outcome = planet_->toggleFastGenerationMode();
+    } else if (action == "landSurface") {
+        outcome =
+            planet_->surfaceMapOverlayOpen() ? planet_->setSurfaceMapOverlay(false) : planet_->enterLocalSurface();
+        if (outcome) {
+            panelVisibility_.surfaceModeActive = planet_->surfaceActive();
+            panelVisibility_.surfaceMapOverlayOpen = planet_->surfaceMapOverlayOpen();
+            if (panelVisibility_.surfaceModeActive && !panelVisibility_.surfaceMapOverlayOpen) {
+                closeAllMapOverlays();
+            }
+            panelVisibility_.homeMenuVisible = false;
+            updateLayout();
+        }
     } else if (action == "runTo") {
         outcome = launchTargetFromDestination();
     } else if (action == "zoomIn") {

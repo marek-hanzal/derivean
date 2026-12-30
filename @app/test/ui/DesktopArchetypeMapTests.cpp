@@ -1,3 +1,4 @@
+// Cohesive archetype map panel, smart pins, and Deep Time lock / Sandbox unlock verification test (274 lines).
 #include "terrain-archetypes/schema/ArchetypeIdentifier.hpp"
 #include "ui/DesktopUiTestHelpers.hpp"
 
@@ -158,16 +159,23 @@ bool runArchetypeMapPanelVerification(render::device::GraphicsDevice& graphics) 
         return fail("Pins Off chip did not toggle archetype pins back ON persistently.");
     }
 
-    // 5. Click an unobstructed on-map archetype pin -> opens #archetypePopover with telemetry and Land here button.
+    // 5. Click an unobstructed on-map archetype pin -> opens #archetypePopover with telemetry and locked button
+    //    during incomplete Deep Time (step 120 / 4568).
     const std::string chosenPinIdentifier = locateUnobstructedArchetypePin(graphics, desktop, scene, catalog.pins[0]);
     if (chosenPinIdentifier.empty() || !clickVisibleElement(desktop, chosenPinIdentifier)) {
         return fail("Failed clicking visible unobstructed archetype pin on 2:1 flat map.");
     }
     auto* popoverBody = desktop.document()->GetElementById("archetypePopoverBody");
+    auto* lockedTravelButton =
+        popoverBody != nullptr ? popoverBody->QuerySelector("button.archetypeTravelButton") : nullptr;
     if (!desktop.archetypePopoverVisible() ||
         !desktop.document()->GetElementById("archetypePopover")->IsVisible(true) || !popoverBody ||
-        popoverBody->GetInnerRML().find("Land here") == std::string::npos) {
-        return fail("Clicking archetype pin did not open #archetypePopover with Land here button.");
+        !lockedTravelButton || !lockedTravelButton->IsClassSet("inactive") ||
+        popoverBody->GetInnerRML().find("4.568 Gyr") == std::string::npos) {
+        return fail("Clicking archetype pin during incomplete Deep Time did not show locked #archetypePopover button.");
+    }
+    if (!clickVisibleElement(desktop, lockedTravelButton->GetId()) || scene.planet.surfaceActive()) {
+        return fail("Clicking inactive locked archetype travel button unexpectedly entered 3D surface.");
     }
 
     // 6. Esc closes #archetypePopover first, then #archetypesPanel, without opening Home Menu.
@@ -183,29 +191,42 @@ bool runArchetypeMapPanelVerification(render::device::GraphicsDevice& graphics) 
         return fail("Pinned archetype smart pins should stay visible after closing #archetypesPanel.");
     }
 
-    // 7. Switch to 3D Globe, reopen Archetypes [A], toggle an active archetype filter OFF/ON, click an on-map pin
-    //    on the 3D globe -> opens #archetypePopover -> click Land here -> lands in 3D surface!
-    sendKeyDown(desktop, SDLK_P, SDL_KMOD_NONE, SDL_SCANCODE_P);
+    // 7. Switch to Sandbox (#597) where 3D landing is unlocked immediately, open Archetypes [A], toggle an active
+    //    archetype filter OFF/ON, click an on-map pin on the 3D globe -> opens #archetypePopover -> click Land here ->
+    //    lands in 3D surface!
+    if (!scene.planet.start(makeFastSandboxTestConfiguration(3U, 597U, 4568U)) || !waitPlanetReady(scene.planet) ||
+        !drawTestFrame(graphics, desktop, scene)) {
+        return fail("Failed initializing Sandbox planet for unlocked archetype landing verification.");
+    }
+    const auto* sandboxFrame = scene.planet.presented();
+    if (!sandboxFrame || !sandboxFrame->archetypeCatalog || sandboxFrame->archetypeCatalog->pins.empty()) {
+        return fail("Missing PlanetArchetypeCatalog pins on Sandbox planet.");
+    }
+    const auto& sandboxCatalog = *sandboxFrame->archetypeCatalog;
     sendKeyDown(desktop, SDLK_A, SDL_KMOD_NONE, SDL_SCANCODE_A);
     if (scene.planet.view().flatMap || !drawTestFrame(graphics, desktop, scene)) {
-        return fail("Failed switching to 3D globe with #archetypesPanel open.");
+        return fail("Failed opening #archetypesPanel on Sandbox 3D globe.");
     }
     const std::string primaryPinFilterIdentifier =
-        "archetypeFilter_" + std::string{archetypeIdentifierStableKey(catalog.pins[0].identifier)};
+        "archetypeFilter_" + std::string{archetypeIdentifierStableKey(sandboxCatalog.pins[0].identifier)};
     if (!clickVisibleElement(desktop, primaryPinFilterIdentifier) ||
         desktop.document()->GetElementById(primaryPinFilterIdentifier)->IsClassSet("chosen") ||
         !clickVisibleElement(desktop, primaryPinFilterIdentifier) ||
         !desktop.document()->GetElementById(primaryPinFilterIdentifier)->IsClassSet("chosen")) {
         return fail("Individual archetype filter toggle failed to turn OFF and back ON.");
     }
-    const std::string globePinIdentifier = locateUnobstructedArchetypePin(graphics, desktop, scene, catalog.pins[0]);
+    const std::string globePinIdentifier =
+        locateUnobstructedArchetypePin(graphics, desktop, scene, sandboxCatalog.pins[0]);
     if (globePinIdentifier.empty() || !clickVisibleElement(desktop, globePinIdentifier) ||
         !desktop.archetypePopoverVisible()) {
         return fail("Clicking on-map archetype pin on 3D globe failed to open #archetypePopover.");
     }
     auto* travelButton =
         desktop.document()->GetElementById("archetypePopoverBody")->QuerySelector("button.archetypeTravelButton");
-    if (!travelButton || !clickVisibleElement(desktop, travelButton->GetId()) || !scene.planet.surfaceActive() ||
+    if (!travelButton || travelButton->IsClassSet("inactive") ||
+        desktop.document()->GetElementById("archetypePopoverBody")->GetInnerRML().find("Land here") ==
+            std::string::npos ||
+        !clickVisibleElement(desktop, travelButton->GetId()) || !scene.planet.surfaceActive() ||
         scene.planet.surfaceMapOverlayOpen()) {
         return fail("Clicking Land here in #archetypePopover failed to land in 3D surface mode.");
     }
@@ -217,15 +238,16 @@ bool runArchetypeMapPanelVerification(render::device::GraphicsDevice& graphics) 
         !drawTestFrame(graphics, desktop, scene)) {
         return fail("Failed reopening Archetypes panel inside Tab In-Game Map.");
     }
-    const std::string tabMapPinIdentifier = locateUnobstructedArchetypePin(graphics, desktop, scene, catalog.pins[0]);
+    const std::string tabMapPinIdentifier =
+        locateUnobstructedArchetypePin(graphics, desktop, scene, sandboxCatalog.pins[0]);
     if (tabMapPinIdentifier.empty() || !clickVisibleElement(desktop, tabMapPinIdentifier) ||
         !clickVisibleElement(desktop, tabMapPinIdentifier) || !scene.planet.surfaceActive() ||
         scene.planet.surfaceMapOverlayOpen()) {
         return fail("Double-clicking on-map archetype pin did not land/teleport directly to 3D surface.");
     }
 
-    std::printf("[archetype-map-ui-test] PASS pins=%zu fallbackColumns=%u/%u\n", catalog.pins.size(),
-                catalog.fallbackColumnCount, catalog.totalColumnCount);
+    std::printf("[archetype-map-ui-test] PASS pins=%zu fallbackColumns=%u/%u\n", sandboxCatalog.pins.size(),
+                sandboxCatalog.fallbackColumnCount, sandboxCatalog.totalColumnCount);
     scene.releaseRenderResources();
     return true;
 }

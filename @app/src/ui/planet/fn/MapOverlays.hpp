@@ -5,6 +5,7 @@
 #include "planet-poi/schema/PlanetPointOfInterestCatalog.hpp"
 #include "planet-poi/schema/PointOfInterestCluster.hpp"
 #include "planet-poi/schema/PointOfInterestFilter.hpp"
+#include "planet-run/schema/SurfaceLandingAvailability.hpp"
 #include "planet-view/schema/Layer.hpp"
 
 #include <RmlUi/Core/ElementDocument.h>
@@ -23,7 +24,8 @@ void renderPointOfInterestLayer(Rml::ElementDocument& document,
 void renderPointOfInterestPopover(Rml::ElementDocument& document,
                                   const engine::planetPointOfInterest::PlanetPointOfInterestCatalog* catalog,
                                   const engine::planetPointOfInterest::PointOfInterestCluster* cluster,
-                                  double stageWidthLogical, double stageHeightLogical, bool surfaceActive);
+                                  double stageWidthLogical, double stageHeightLogical, bool surfaceActive,
+                                  const engine::planetRun::SurfaceLandingAvailability& surfaceLanding);
 
 void renderLegendPanel(Rml::ElementDocument& document,
                        const engine::planetPointOfInterest::PlanetPointOfInterestCatalog* catalog,

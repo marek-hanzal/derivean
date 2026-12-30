@@ -5,6 +5,7 @@
 #include "mcp/fn/SurfaceMcpTools.hpp"
 #include "mcp/schema/McpTools.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
+#include "planet-run/fn/EvaluateSurfaceLandingAvailability.hpp"
 #include "planet/constant/PlanetLayers.hpp"
 #include "planet/service/PlanetControl.hpp"
 
@@ -88,6 +89,13 @@ nlohmann::json describePlanet(const engine::planetRun::Status& status, const eng
     json data{{"worldAvailable", false}};
     if (status.phase == Phase::empty) {
         return data;
+    }
+    const auto surfaceLanding = engine::planetRun::evaluateSurfaceLandingAvailability(status);
+    data["surfaceLandingUnlocked"] = surfaceLanding.unlocked;
+    data["surfaceLandingLockReason"] =
+        std::string{engine::planetRun::surfaceLandingLockReasonKey(surfaceLanding.lockReason)};
+    if (!surfaceLanding.unlocked) {
+        data["surfaceLandingLockedMessage"] = engine::planetRun::formatSurfaceLandingLockedMessage(surfaceLanding);
     }
     const auto& configuration = status.configuration;
     data["runIdentity"] = std::to_string(status.runIdentity);

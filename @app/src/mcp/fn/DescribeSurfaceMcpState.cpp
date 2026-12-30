@@ -2,6 +2,7 @@
 #include "gpu-meshlets/constant/GpuTerrainMeshletConstants.hpp"
 #include "lunar-observation/fn/ObserveMoon.hpp"
 #include "mcp/fn/SurfaceMcpTools.hpp"
+#include "planet-run/fn/EvaluateSurfaceLandingAvailability.hpp"
 #include "planet-surface/fn/SurfaceFlashlightSettings.hpp"
 #include "surface-chart/constant/SurfaceChartResolution.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
@@ -17,9 +18,13 @@ namespace derivean::application {
 nlohmann::json describeSurfaceStateMcp(const PlanetControl& planet,
                                        const std::shared_ptr<const engine::planetRun::Snapshot>& snapshot) {
     const auto& surface = planet.surfaceState();
+    const auto landingAvailability = planet.surfaceLandingAvailability();
     std::size_t activeTileCount = planet.surfaceVisibleChunkCount();
     nlohmann::json data{
         {"active", surface.active},
+        {"landingUnlocked", landingAvailability.unlocked},
+        {"landingLockReason",
+         std::string{engine::planetRun::surfaceLandingLockReasonKey(landingAvailability.lockReason)}},
         {"flatMap", surface.flatMap},
         {"flying", surface.explorer.flying},
         {"flashlightMode", std::string{render::world::surfaceFlashlightModeIdentifier(surface.flashlightMode)}},
@@ -37,6 +42,9 @@ nlohmann::json describeSurfaceStateMcp(const PlanetControl& planet,
         {"lastTileBakeMilliseconds", planet.surfaceRenderStatistics().lastTileBakeMilliseconds},
         {"lastGpuEncodeMilliseconds", planet.surfaceRenderStatistics().lastGpuEncodeMilliseconds},
     };
+    if (!landingAvailability.unlocked) {
+        data["landingLockedMessage"] = engine::planetRun::formatSurfaceLandingLockedMessage(landingAvailability);
+    }
     if (surface.active && snapshot) {
         const double radiusMeters = snapshot->reference.meanSurfaceRadiusMeters;
         const auto direction = engine::surfaceExplorer::surfaceExplorerDirection(surface.explorer, radiusMeters);

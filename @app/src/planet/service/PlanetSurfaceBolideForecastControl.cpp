@@ -1,3 +1,4 @@
+#include "planet-run/fn/EvaluateSurfaceLandingAvailability.hpp"
 #include "planet/fn/SurfaceFlowSessionOperations.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "surface-bolides/constant/SurfaceBolideConstants.hpp"
@@ -135,6 +136,12 @@ PlanetControl::Result PlanetControl::finalizePendingWatchBolide(const UpcomingBo
 }
 
 PlanetControl::Result PlanetControl::requestWatchUpcomingBolideImpact(const UpcomingBolideForecast& forecast) {
+    if (!surfaceSession_.surface.active) {
+        const auto landingAvailability = engine::planetRun::evaluateSurfaceLandingAvailability(read());
+        if (!landingAvailability.unlocked) {
+            return std::unexpected(engine::planetRun::formatSurfaceLandingLockedMessage(landingAvailability));
+        }
+    }
     surfaceSession_.pendingTimeTransitionError.reset();
     auto started =
         beginWatchBolideTransition(surfaceSession_.pendingTimeTransition, run_, forecast,
@@ -163,6 +170,12 @@ PlanetControl::Result PlanetControl::watchUpcomingBolideImpact(const UpcomingBol
 
 PlanetControl::Result PlanetControl::watchNextUpcomingBolide() {
     const auto status = read();
+    if (!surfaceSession_.surface.active) {
+        const auto landingAvailability = engine::planetRun::evaluateSurfaceLandingAvailability(status);
+        if (!landingAvailability.unlocked) {
+            return std::unexpected(engine::planetRun::formatSurfaceLandingLockedMessage(landingAvailability));
+        }
+    }
     if (!status.snapshot || status.snapshot->columns() == nullptr) {
         return std::unexpected("No planet available.");
     }

@@ -10,6 +10,7 @@
 #include "ui/planet/fn/Inspector.hpp"
 #include "ui/planet/fn/PlanetForm.hpp"
 #include "ui/planet/fn/PlanetaryClockHud.hpp"
+#include "ui/planet/fn/SurfaceLandingControls.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
 #include <algorithm>
@@ -215,6 +216,7 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
         visibility.displayedTarget = status.targetStep;
     }
     displayTimeline(document, frame, visibility.interactive);
+    displaySurfaceLandingControls(document, frame);
     if (!available) {
         updatePlanetaryClockPill(document, frame, false);
         label(document, "status", phaseLabel(status));

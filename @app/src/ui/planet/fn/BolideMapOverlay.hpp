@@ -1,5 +1,6 @@
 #pragma once
 
+#include "planet-run/schema/SurfaceLandingAvailability.hpp"
 #include "surface-bolides/fn/AdvanceLiveSurfaceBolides.hpp"
 #include "surface-bolides/fn/ProjectBolideMapMarker.hpp"
 #include "surface-bolides/schema/ExactBolideTimestamp.hpp"
@@ -26,6 +27,7 @@ void renderIncomingBolidePopover(Rml::ElementDocument& document,
                                  const engine::surfaceBolides::UpcomingBolideForecast* forecast,
                                  const engine::surfaceBolides::ProjectedBolideMapMarker* projectedMarker,
                                  const engine::surfaceBolides::ExactBolideTimestamp& currentTimestamp,
-                                 double stageWidthLogical, double stageHeightLogical, bool visible);
+                                 double stageWidthLogical, double stageHeightLogical, bool surfaceActive,
+                                 const engine::planetRun::SurfaceLandingAvailability& surfaceLanding, bool visible);
 
 } // namespace derivean::application::ui

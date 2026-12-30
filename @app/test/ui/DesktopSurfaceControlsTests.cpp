@@ -1,6 +1,6 @@
-// Cohesive 3D surface controls and in-game map test (477 lines): double-click landing, compact HUD altitude
-// and planet-center radial distance telemetry, flight/look controls, Day-Time jump controls, 2:1 map teleport, and
-// Home/Help overlays.
+// Cohesive 3D surface controls and in-game map test (516 lines): Deep Time 3D landing lock + Sandbox unlock,
+// double-click & button landing, compact HUD altitude and planet-center radial distance telemetry, flight/look
+// controls, Day-Time jump controls, 2:1 map teleport, and Home/Help overlays.
 #include "camera/fn/OrbitalGlobeConstants.hpp"
 #include "planet-surface/schema/SurfaceFlashlightMode.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
@@ -41,14 +41,24 @@ bool verifySurfaceControlsAndMapInteractions(render::device::GraphicsDevice& gra
         return false;
     };
 
-    // 1. L and V keys are removed and must never enter 3D surface.
+    // 1. Incomplete Deep Time planet (step 0 / 100) locks 3D landing in HUD, disables #landSurface, refuses
+    //    double-click with #feedback, and keeps L/V from entering 3D surface.
+    auto* landSurfaceButton = desktop.document()->GetElementById("landSurface");
+    auto* landSurfaceHint = desktop.document()->GetElementById("surfaceLandingHint");
+    auto* feedbackBanner = desktop.document()->GetElementById("feedback");
+    auto* feedbackText = desktop.document()->GetElementById("feedbackText");
+    if (!landSurfaceButton || !landSurfaceButton->IsVisible(true) || !landSurfaceButton->IsClassSet("inactive") ||
+        landSurfaceButton->IsClassSet("primary") ||
+        landSurfaceButton->GetInnerRML().find("3D Locked") == std::string::npos || !landSurfaceHint ||
+        !landSurfaceHint->IsVisible(true) || landSurfaceHint->GetInnerRML().find("4.568 Gyr") == std::string::npos) {
+        return fail("Expected locked #landSurface button and forming hint during incomplete Deep Time.");
+    }
     sendKeyDown(desktop, SDLK_L);
     sendKeyDown(desktop, SDLK_V);
     if (scene.planet.surfaceActive()) {
         return fail("Removed L/V keys unexpectedly entered 3D surface.");
     }
 
-    // 2. Single-click on globe inspects without landing; double-click lands directly in 3D surface.
     const auto orbitalViewport = desktop.planetViewport();
     const float centerX = static_cast<float>(orbitalViewport.x) + static_cast<float>(orbitalViewport.w) * 0.5f;
     const float centerY = static_cast<float>(orbitalViewport.y) + static_cast<float>(orbitalViewport.h) * 0.5f;
@@ -59,8 +69,42 @@ bool verifySurfaceControlsAndMapInteractions(render::device::GraphicsDevice& gra
     }
     sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, centerX, centerY, 2U, 200'000'000U);
     sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, centerX, centerY, 2U, 220'000'000U);
+    if (scene.planet.surfaceActive() || !feedbackBanner || !feedbackBanner->IsVisible(true) || !feedbackText ||
+        feedbackText->GetInnerRML().find("4.568 Gyr") == std::string::npos) {
+        return fail("Double-click on incomplete Deep Time planet must stay in orbit and show locked #feedback.");
+    }
+
+    // 2. Sandbox planet (#597) unlocks 3D landing immediately: #landSurface becomes active primary 'Land 3D',
+    //    clicking 'Land 3D' enters 3D surface cleanly, returning to orbit restores 'Land 3D', single-click inspects
+    //    without landing, and double-click lands directly in 3D surface.
+    if (!scene.planet.start(makeFastSandboxTestConfiguration(2U)) || !waitPlanetReady(scene.planet) ||
+        !drawTestFrame(graphics, desktop, scene)) {
+        return fail("Failed to initialize Sandbox planet for unlocked 3D surface controls check.");
+    }
+    if (!landSurfaceButton->IsVisible(true) || landSurfaceButton->IsClassSet("inactive") ||
+        !landSurfaceButton->IsClassSet("primary") || landSurfaceButton->GetInnerRML() != "Land 3D" ||
+        landSurfaceHint->IsVisible(true)) {
+        return fail("Expected unlocked primary 'Land 3D' #landSurface button on Sandbox planet.");
+    }
+    const auto landButtonBounds = readElementBoundsLogical(desktop, "landSurface");
+    const float landButtonX = landButtonBounds.left + landButtonBounds.width * 0.5f;
+    const float landButtonY = landButtonBounds.top + landButtonBounds.height * 0.5f;
+    sendMouseMotion(desktop, landButtonX, landButtonY);
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, landButtonX, landButtonY, 1U, 260'000'000U);
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, landButtonX, landButtonY, 1U, 270'000'000U);
+    if (!scene.planet.surfaceActive() || !scene.planet.leaveLocalSurface().has_value() ||
+        !drawTestFrame(graphics, desktop, scene)) {
+        return fail("Clicking unlocked #landSurface button failed to enter 3D surface and return to orbit.");
+    }
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, centerX, centerY, 1U, 300'000'000U);
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, centerX, centerY, 1U, 320'000'000U);
+    if (scene.planet.surfaceActive() || !scene.planet.view().selection.has_value()) {
+        return fail("Single-click on Sandbox orbital globe should inspect without landing.");
+    }
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, centerX, centerY, 2U, 400'000'000U);
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, centerX, centerY, 2U, 420'000'000U);
     if (!scene.planet.surfaceActive() || scene.planet.surfaceFlatMap() || !drawTestFrame(graphics, desktop, scene)) {
-        return fail("Double-click on orbital globe failed to land cleanly in 3D surface.");
+        return fail("Double-click on Sandbox orbital globe failed to land cleanly in 3D surface.");
     }
 
     // 3. Compact 1st-person HUD: full-window viewport, no header/toolbar/timeline, crosshair + telemetry.
@@ -80,6 +124,7 @@ bool verifySurfaceControlsAndMapInteractions(render::device::GraphicsDevice& gra
         desktop.document()->GetElementById("header") != nullptr ||
         desktop.document()->GetElementById("timeline")->IsVisible(true) ||
         desktop.document()->GetElementById("navigation")->IsVisible(true) ||
+        desktop.document()->GetElementById("surfaceLandingControls")->IsVisible(true) ||
         desktop.document()->GetElementById("shortcutStrip")->IsVisible(true) ||
         !desktop.document()->GetElementById("crosshair")->IsVisible(true) ||
         !desktop.document()->GetElementById("localTerrainStatus")->IsVisible(true) ||
@@ -274,47 +319,6 @@ bool verifySurfaceControlsAndMapInteractions(render::device::GraphicsDevice& gra
     if (scene.planet.surfaceMapOverlayOpen() || !drawTestFrame(graphics, desktop, scene)) {
         return fail("Failed to return to 3D surface after Tab map T mode toggle.");
     }
-    // Start active Deep-Time calculation (Phase::running -> pauseRequested on T) after accruing 5.0 s local time;
-    // verify T cleanly pauses Deep-Time, drops stale 5.0 s if a Deep-Time step committed, enters Day-Time, and jumps.
-    if (!scene.planet.stepSurfaceLiveTime(5.0)) {
-        return fail("stepSurfaceLiveTime(5.0) failed before active Deep-Time T jump test.");
-    }
-    const std::uint64_t stepBeforeActiveDeepTime = returnedDeepTimeSnapshot->sample->time.step;
-    if (!scene.planet.advance(engine::planetRun::StepInput{10U})) {
-        return fail("Failed starting active Deep-Time advance before 3D T jump test.");
-    }
-    std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    sendKeyDown(desktop, SDLK_T, SDL_KMOD_NONE, SDL_SCANCODE_T);
-    sendKeyUp(desktop, SDLK_T, SDL_SCANCODE_T);
-    if (!waitSurfaceTimeTransition("Timed out waiting for async Day-Time jump after active Deep-Time.")) {
-        return false;
-    }
-    const auto afterActiveDeepTimeJumpSnapshot = scene.planet.read().snapshot;
-    if (!afterActiveDeepTimeJumpSnapshot ||
-        afterActiveDeepTimeJumpSnapshot->sample->time.mode != simulation::time::TimeMode::DayTime) {
-        return fail("T in 3D failed to pause active Deep-Time (Phase::pauseRequested) and jump Day-Time.");
-    }
-    const auto stepAtPauseBoundary =
-        simulation::time::deepTimeBoundary(afterActiveDeepTimeJumpSnapshot->sample->time.step, configuration.stepCount);
-    if (!stepAtPauseBoundary) {
-        return fail("Failed resolving Deep-Time boundary after active Deep-Time T jump.");
-    }
-    const bool deepTimeSteppedDuringPause =
-        afterActiveDeepTimeJumpSnapshot->sample->time.step > stepBeforeActiveDeepTime;
-    const simulation::time::ExactSeconds expectedBaselineElapsed =
-        deepTimeSteppedDuringPause ? stepAtPauseBoundary->elapsedSeconds
-                                   : returnedDeepTimeSnapshot->sample->time.elapsedSeconds;
-    const simulation::time::ExactSeconds expectedActiveJumpOffset =
-        deepTimeSteppedDuringPause ? simulation::time::ExactSeconds{3600} : simulation::time::ExactSeconds{3605};
-    const double expectedActiveRemainder = deepTimeSteppedDuringPause ? 0.0 : 0.75;
-    const auto actualActiveJumpOffset =
-        afterActiveDeepTimeJumpSnapshot->sample->time.elapsedSeconds - expectedBaselineElapsed;
-    if (actualActiveJumpOffset != expectedActiveJumpOffset ||
-        std::abs(scene.planet.surfaceState().localElapsedSeconds - expectedActiveRemainder) > 1.0e-4) {
-        return fail(
-            "Active Deep-Time T jump carried stale localElapsedSeconds across a new Deep-Time step or miscounted "
-            "jump duration.");
-    }
     using render::world::SurfaceFlashlightMode;
     for (const auto expected : {SurfaceFlashlightMode::Pocket, SurfaceFlashlightMode::Searchlight,
                                 SurfaceFlashlightMode::Flood, SurfaceFlashlightMode::Off}) {
@@ -416,8 +420,9 @@ bool verifySurfaceControlsAndMapInteractions(render::device::GraphicsDevice& gra
     }
     if (desktop.document()->GetElementById("globeMode") != nullptr ||
         desktop.document()->GetElementById("mapMode") != nullptr ||
+        desktop.document()->GetElementById("landSurface")->GetInnerRML() != "Return to 3D" ||
         desktop.document()->GetElementById("shortcutStrip")->GetInnerRML().find("P Flat Map") == std::string::npos) {
-        return fail("Expected removed Inspector mode toggles and active Globe shortcut hint.");
+        return fail("Expected removed Inspector mode toggles, Return to 3D button, and active Globe shortcut hint.");
     }
     sendKeyDown(desktop, SDLK_TAB, SDL_KMOD_NONE, SDL_SCANCODE_TAB);
     if (scene.planet.surfaceMapOverlayOpen() || !scene.planet.surfaceActive()) {

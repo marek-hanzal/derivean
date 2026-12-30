@@ -61,7 +61,7 @@ void DiagnosticHud::refreshArchetypeMapOverlays(double stageWidthLogical, double
     if (!inMapOrOrbital) {
         overlay.visibleArchetypePins.clear();
         renderArchetypePinLayer(*document_, nullptr, {}, {}, false);
-        renderArchetypePopover(*document_, nullptr, nullptr, 0.0, 0.0, false);
+        renderArchetypePopover(*document_, nullptr, nullptr, 0.0, 0.0, false, {}, false);
         renderArchetypesPanel(*document_, nullptr, overlay.enabledArchetypes, false, false);
         return;
     }
@@ -86,7 +86,8 @@ void DiagnosticHud::refreshArchetypeMapOverlays(double stageWidthLogical, double
                             activePin != nullptr ? overlay.openArchetypePopoverPinIdentifier : std::string_view{},
                             pinsVisibleNow);
     renderArchetypePopover(*document_, overlay.lastArchetypeCatalog.get(), activePin, stageWidthLogical,
-                           stageHeightLogical, pinsVisibleNow && activePin != nullptr);
+                           stageHeightLogical, visibility.surfaceModeActive, overlay.lastSurfaceLanding,
+                           pinsVisibleNow && activePin != nullptr);
     renderArchetypesPanel(*document_, overlay.lastArchetypeCatalog.get(), overlay.enabledArchetypes, pinsVisibleNow,
                           visibility.archetypesPanelVisible);
 }

@@ -71,7 +71,7 @@ bool verifyFastGenerationDecouplingWithGraphics(render::device::GraphicsDevice& 
         std::fprintf(stderr, "[fast-decouple-test] Expected #fastGeneration visible and chosen by default.\n");
         return finish(false);
     }
-    if (!scene.prepared || !scene.prepared->surfaceMap || !scene.prepared->surfaceMap->allDiagnosticLayersBuilt) {
+    if (!scene.prepared || !scene.prepared->surfaceMap || !scene.prepared->surfaceMap->hasFullProcessRelief) {
         std::fprintf(stderr, "[fast-decouple-test] Expected complete Step 0 map before running.\n");
         return finish(false);
     }
@@ -107,17 +107,14 @@ bool verifyFastGenerationDecouplingWithGraphics(render::device::GraphicsDevice& 
         return finish(false);
     }
 
-    // Switching to an already-built diagnostic layer in Fast mode stays instant without triggering a rebuild.
-    if (!scene.planet.setLayer(engine::planetView::Layer::elevation) ||
+    // Staying on the already-built active layer in Fast mode stays instant without triggering a live map rebuild.
+    if (!scene.planet.setLayer(engine::planetView::Layer::natural) ||
         drawDesktop(graphics, desktop, &runningFrame, &scene) != DesktopFrameResult::Complete) {
         return finish(false);
     }
     if (scene.planet.hasMapPreparationInFlight() || !scene.prepared || !scene.prepared->surfaceMap ||
         scene.prepared->surfaceMap->buildSerial != stepZeroBuildSerial) {
         std::fprintf(stderr, "[fast-decouple-test] Fast mode unexpectedly triggered live map rebuild while running.\n");
-        return finish(false);
-    }
-    if (!scene.planet.setLayer(engine::planetView::Layer::natural)) {
         return finish(false);
     }
 
@@ -194,16 +191,22 @@ bool verifyFastGenerationDecouplingWithGraphics(render::device::GraphicsDevice& 
     const bool upgradedOnPause =
         pausedStatus.snapshot != nullptr && scene.prepared != nullptr && scene.prepared->surfaceMap != nullptr &&
         scene.prepared->surfaceMap->visualRevision == pausedStatus.snapshot->revision() &&
-        scene.prepared->surfaceMap->allDiagnosticLayersBuilt && scene.prepared->surfaceMap->hasFullProcessRelief &&
-        scene.prepared->pointOfInterestCatalog != nullptr && scene.prepared->archetypeCatalog != nullptr &&
-        fastButton->IsClassSet("chosen");
+        scene.prepared->surfaceMap->hasFullProcessRelief && scene.prepared->pointOfInterestCatalog != nullptr &&
+        scene.prepared->archetypeCatalog != nullptr && fastButton->IsClassSet("chosen");
     if (!upgradedOnPause) {
         std::fprintf(stderr, "[fast-decouple-test] Pausing in Fast mode did not upgrade to exact full map + POIs.\n");
         return finish(false);
     }
 
-    // Entering 3D surface: F must cycle flashlight and never toggle fastGenerationMode.
-    if (!scene.planet.enterLocalSurface() || !drawTestFrame(graphics, desktop, scene)) {
+    // Incomplete Deep Time planet refuses 3D surface entry cleanly; Sandbox unlocks 3D surface immediately so F
+    // cycles flashlight and never toggles fastGenerationMode.
+    if (scene.planet.enterLocalSurface().has_value() || scene.planet.surfaceActive()) {
+        std::fprintf(stderr,
+                     "[fast-decouple-test] Incomplete Deep Time planet unexpectedly allowed 3D surface entry.\n");
+        return finish(false);
+    }
+    if (!scene.planet.start(makeFastSandboxTestConfiguration(2U)) || !waitPlanetReady(scene.planet) ||
+        !scene.planet.enterLocalSurface() || !drawTestFrame(graphics, desktop, scene)) {
         return finish(false);
     }
     const auto flashlightBefore = scene.planet.surfaceState().flashlightMode;

@@ -16,6 +16,8 @@ namespace derivean::application::ui {
 struct HudMapOverlaySignature {
     bool inMapOrOrbital = false;
     bool surfaceModeActive = false;
+    bool surfaceLandingUnlocked = false;
+    std::uint32_t lockedPopoverProgressTenths = 0U;
     bool legendPanelVisible = false;
     bool mapLayersPanelVisible = false;
     bool archetypesPanelVisible = false;

@@ -1,5 +1,6 @@
 #include "ui/planet/fn/ArchetypeMapOverlays.hpp"
 
+#include "planet-run/fn/EvaluateSurfaceLandingAvailability.hpp"
 #include "ui/planet/fn/Elements.hpp"
 #include "ui/planet/fn/MapOverlayFormatting.hpp"
 #include "ui/planet/fn/ProjectArchetypePins.hpp"
@@ -45,6 +46,7 @@ void renderArchetypePinLayer(Rml::ElementDocument& document, const PlanetArchety
 
 void renderArchetypePopover(Rml::ElementDocument& document, const PlanetArchetypeCatalog* catalog,
                             const ProjectedArchetypePin* activePin, double stageWidthLogical, double stageHeightLogical,
+                            bool surfaceActive, const engine::planetRun::SurfaceLandingAvailability& surfaceLanding,
                             bool visible) {
     if (!visible || catalog == nullptr || activePin == nullptr || activePin->catalogIndex >= catalog->pins.size()) {
         show(document, "archetypePopover", false);
@@ -76,9 +78,17 @@ void renderArchetypePopover(Rml::ElementDocument& document, const PlanetArchetyp
         bodyMarkup += "<div class='archetypeTelemetryRow'><div class='caption'>Coverage</div>"
                       "<div class='number warm'>Fallback (uncovered)</div></div>";
     }
-    bodyMarkup += std::format("<button id='archetypeTravel_{}' class='primary archetypeTravelButton'>"
-                              "Land here</button>",
-                              activePin->catalogIndex);
+    const bool landingLocked = !surfaceActive && !surfaceLanding.unlocked;
+    if (landingLocked) {
+        bodyMarkup +=
+            std::format("<button id='archetypeTravel_{}' class='archetypeTravelButton inactive'>"
+                        "3D unlocks at 4.568 Gyr ({})</button>",
+                        activePin->catalogIndex, engine::planetRun::formatSurfaceLandingProgressLabel(surfaceLanding));
+    } else {
+        bodyMarkup += std::format("<button id='archetypeTravel_{}' class='primary archetypeTravelButton'>"
+                                  "{}</button>",
+                                  activePin->catalogIndex, surfaceActive ? "Teleport here" : "Land here");
+    }
     markup(document, "archetypePopoverBody", bodyMarkup);
 
     const double popoverWidth = stageWidthLogical < 768.0 ? 236.0 : 284.0;

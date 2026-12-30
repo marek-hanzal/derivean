@@ -1,7 +1,8 @@
-// Cohesive application-layer PlanetControl facade (262 lines): owns PlanetRun plus viewport, map-cache, surface,
+// Cohesive application-layer PlanetControl facade (265 lines): owns PlanetRun plus viewport, map-cache, surface,
 // flow, hazard, and presentation states behind one synchronized command boundary.
 #pragma once
 
+#include "planet-run/schema/SurfaceLandingAvailability.hpp"
 #include "planet-run/service/PlanetRun.hpp"
 #include "planet-view/fn/PlanetView.hpp"
 #include "planet/schema/PlanetLiveHazardSession.hpp"
@@ -101,6 +102,8 @@ class PlanetControl final {
     [[nodiscard]] Result applyView(engine::planetView::View nextView);
 
     // 3D surface landing, walking/flying navigation, and chunk streaming controls.
+    [[nodiscard]] engine::planetRun::SurfaceLandingAvailability surfaceLandingAvailability() const;
+    [[nodiscard]] bool isSurfaceLandingUnlocked() const;
     [[nodiscard]] Result enterLocalSurface(std::optional<core::Vector3Double> targetDirection = {},
                                            bool startFlying = false, double startAltitudeMeters = 0.0,
                                            std::optional<double> yawRadians = {},
