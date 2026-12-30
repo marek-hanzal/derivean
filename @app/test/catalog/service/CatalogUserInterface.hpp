@@ -53,6 +53,21 @@ class CatalogUserInterface final : public Rml::EventListener {
     void updateTelemetry(double framesPerSecond, double frameMilliseconds, double startupMilliseconds);
     void updateToast(const CatalogToastState& toastState);
 
+    [[nodiscard]] std::uint32_t viewportWidthPixels() const noexcept {
+        return viewportWidthPixels_;
+    }
+
+    [[nodiscard]] std::uint32_t viewportHeightPixels() const noexcept {
+        return viewportHeightPixels_;
+    }
+
+    [[nodiscard]] float displayDensityScale() const noexcept {
+        return displayDensityScale_;
+    }
+
+    [[nodiscard]] SDL_Rect computeTurntableViewportPixelsForTarget(std::uint32_t targetWidthPixels,
+                                                                   std::uint32_t targetHeightPixels,
+                                                                   bool hideUserInterface) const noexcept;
     [[nodiscard]] SDL_Rect computeTurntableViewportPixels(bool hideUserInterface) const noexcept;
     [[nodiscard]] bool isPointInsideSidebar(float logicalX) const noexcept;
 

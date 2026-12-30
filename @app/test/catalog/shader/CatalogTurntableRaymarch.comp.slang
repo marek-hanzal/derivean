@@ -116,7 +116,7 @@ float evaluateFastAmbientOcclusion(float3 hitPointMeters, float3 surfaceNormalUn
         occlusionAccumulator += tapWeight * max(probeDistance - nearestObstacle, 0.0) / max(probeDistance, 1.0e-3);
         tapWeight *= 0.62;
     }
-    return clamp(1.0 - occlusionAccumulator * 0.72, 0.26, 1.0);
+    return clamp(1.0 - occlusionAccumulator * 0.65, 0.38, 1.0);
 }
 
 [numthreads(8, 8, 1)]
@@ -128,15 +128,10 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         return;
     }
     const uint pixelLinearIndex = threadIdentifier.y * viewportWidth + threadIdentifier.x;
-    const float2 normalizedPosition = float2(
-        ((float(threadIdentifier.x) + 0.5) / float(viewportWidth)) * 2.0 - 1.0,
-        1.0 - ((float(threadIdentifier.y) + 0.5) / float(viewportHeight)) * 2.0);
     const float3 rayOrigin = frameUniforms.cameraOriginAndVerticalHalfTangent.xyz;
     const float verticalHalfTangent = frameUniforms.cameraOriginAndVerticalHalfTangent.w;
-    const float3 rayDirectionUnit = normalize(
-        frameUniforms.cameraForwardAndExposureScale.xyz +
-        frameUniforms.cameraRightScaledAndAspectRatio.xyz * normalizedPosition.x +
-        frameUniforms.cameraUpScaledAndViewportHeightPixels.xyz * normalizedPosition.y);
+    const float3 rayDirectionUnit =
+        computeCatalogCameraRayDirectionUnit(frameUniforms, threadIdentifier.xy, viewportWidth, viewportHeight);
 
     const float3 halfExtents = frameUniforms.specimenHalfExtentsAndDetailScale.xyz;
     const float plinthRadius = frameUniforms.skyZenithIrradianceAndPlinthRadius.w;
@@ -160,7 +155,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         const float voxelSizeMeters =
             (max(halfExtents.x, max(halfExtents.y, halfExtents.z)) * 2.0 + 2.0 * catalogVolumePaddingMeters) /
             float(catalogSpecimenVolumeDimension - 1u);
-        const float maximumLandformStep = voxelSizeMeters * 0.85;
+        const float maximumLandformStep = voxelSizeMeters * 0.60;
         const float coneAnglePerPixel = (2.0 * verticalHalfTangent) / float(viewportHeight);
         float rayDistance = entryDistance;
         float previousDistance = entryDistance;
@@ -168,7 +163,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         bool hitPlinth = false;
 
         [loop]
-        for (uint stepIndex = 0u; stepIndex < 160u; ++stepIndex) {
+        for (uint stepIndex = 0u; stepIndex < 192u; ++stepIndex) {
             if (rayDistance > exitDistance) {
                 break;
             }
@@ -199,7 +194,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
                 break;
             }
             previousDistance = rayDistance;
-            const float rawStep = nearestDistance * (isLandform ? 0.62 : 0.90);
+            const float rawStep = nearestDistance * (isLandform ? 0.52 : 0.90);
             const float boundedStep =
                 (isLandform && nearestDistance < voxelSizeMeters * 3.5) ? min(rawStep, maximumLandformStep) : rawStep;
             rayDistance += max(boundedStep, hitThreshold);
@@ -221,7 +216,11 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
             } else {
                 const float normalEpsilon = isLandform ? max(voxelSizeMeters * 0.65, 0.02)
                                                        : clamp(rayDistance * 0.0012, 0.002, 0.025);
-                const float3 normalUnit = computeFastNormalUnit(hitPoint, false, normalEpsilon);
+                float3 normalUnit = computeFastNormalUnit(hitPoint, false, normalEpsilon);
+                const float normalDotView = dot(normalUnit, -rayDirectionUnit);
+                if (normalDotView < 0.06) {
+                    normalUnit = normalize(normalUnit - rayDirectionUnit * (0.06 - normalDotView));
+                }
                 const float shadowVisibility = evaluateFastSoftShadowVisibility(hitPoint, normalUnit, voxelSizeMeters);
                 const float ambientOcclusion = evaluateFastAmbientOcclusion(hitPoint, normalUnit);
                 if (!isLandform) {

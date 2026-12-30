@@ -54,24 +54,75 @@ namespace derivean::application::catalog::detail {
         return std::string{environmentPath};
     }
     std::error_code error;
+    const auto probeMiseSlangDirectory = [&](const std::filesystem::path& miseInstalls,
+                                             const std::filesystem::path& binaryRelativePath) -> std::string {
+        if (!std::filesystem::is_directory(miseInstalls, error)) {
+            return {};
+        }
+        std::vector<std::filesystem::path> versions;
+        for (const auto& entry : std::filesystem::directory_iterator(miseInstalls, error)) {
+            const std::filesystem::path candidate = entry.path() / binaryRelativePath;
+            if (std::filesystem::is_regular_file(candidate, error)) {
+                versions.push_back(candidate);
+            }
+        }
+        if (versions.empty()) {
+            return {};
+        }
+        std::sort(versions.begin(), versions.end());
+        return versions.back().string();
+    };
+#if defined(_WIN32)
+    if (const char* localApplicationData = std::getenv("LOCALAPPDATA");
+        localApplicationData != nullptr && *localApplicationData != '\0') {
+        const std::string resolved = probeMiseSlangDirectory(
+            std::filesystem::path(localApplicationData) / "mise/installs/github-shader-slang-slang", "bin/slangc.exe");
+        if (!resolved.empty()) {
+            return resolved;
+        }
+    }
+    return "slangc.exe";
+#else
     if (const char* homeDirectory = std::getenv("HOME"); homeDirectory != nullptr && *homeDirectory != '\0') {
-        const std::filesystem::path miseInstalls =
-            std::filesystem::path(homeDirectory) / ".local/share/mise/installs/github-shader-slang-slang";
-        if (std::filesystem::is_directory(miseInstalls, error)) {
-            std::vector<std::filesystem::path> versions;
-            for (const auto& entry : std::filesystem::directory_iterator(miseInstalls, error)) {
-                const std::filesystem::path candidate = entry.path() / "bin/slangc";
-                if (std::filesystem::is_regular_file(candidate, error)) {
-                    versions.push_back(candidate);
-                }
-            }
-            if (!versions.empty()) {
-                std::sort(versions.begin(), versions.end());
-                return versions.back().string();
-            }
+        const std::string resolved = probeMiseSlangDirectory(std::filesystem::path(homeDirectory) /
+                                                                 ".local/share/mise/installs/github-shader-slang-slang",
+                                                             "bin/slangc");
+        if (!resolved.empty()) {
+            return resolved;
         }
     }
     return "slangc";
+#endif
+}
+
+[[nodiscard]] inline std::vector<std::string> buildSlangStageCompileArguments(
+    const std::string& slangCompilerExecutable, const std::filesystem::path& sourcePath,
+    const std::filesystem::path& renderShaderDirectory, const std::filesystem::path& catalogShaderDirectory,
+    const char* targetFormat, const std::string& entryPointName, const std::string& stageName,
+    const std::filesystem::path& outputPath) {
+    std::vector<std::string> arguments{
+        slangCompilerExecutable,
+        sourcePath.string(),
+        "-I",
+        renderShaderDirectory.string(),
+        "-I",
+        catalogShaderDirectory.string(),
+        "-matrix-layout-column-major",
+        "-target",
+        targetFormat,
+        "-entry",
+        entryPointName,
+        "-stage",
+        stageName,
+        "-o",
+        outputPath.string(),
+    };
+#if !defined(__APPLE__)
+    arguments.emplace_back("-profile");
+    arguments.emplace_back("sm_6_2");
+    arguments.emplace_back("-DDERIVEAN_DXIL");
+#endif
+    return arguments;
 }
 
 [[nodiscard]] inline bool readBinaryFileBytes(const std::filesystem::path& filePath,

@@ -55,6 +55,26 @@ void computeCatalogVolumeBoundsMeters(CatalogTurntableFrameUniforms frameUniform
                                     halfExtents.z + catalogVolumePaddingMeters);
 }
 
+float computeCatalogVolumeFilterWidthMeters(CatalogTurntableFrameUniforms frameUniforms) {
+    float3 volumeMinimumMeters;
+    float3 volumeMaximumMeters;
+    computeCatalogVolumeBoundsMeters(frameUniforms, volumeMinimumMeters, volumeMaximumMeters);
+    const float3 volumeSpanMeters = volumeMaximumMeters - volumeMinimumMeters;
+    const float inverseMaximumIndex = 1.0 / float(catalogSpecimenVolumeDimension - 1u);
+    return max(volumeSpanMeters.x, max(volumeSpanMeters.y, volumeSpanMeters.z)) * inverseMaximumIndex * 0.5;
+}
+
+float3 computeCatalogCameraRayDirectionUnit(CatalogTurntableFrameUniforms frameUniforms, uint2 pixelCoordinate,
+                                            uint viewportWidth, uint viewportHeight) {
+    const float2 normalizedPosition = float2(
+        ((float(pixelCoordinate.x) + 0.5) / float(viewportWidth)) * 2.0 - 1.0,
+        1.0 - ((float(pixelCoordinate.y) + 0.5) / float(viewportHeight)) * 2.0);
+    return normalize(
+        frameUniforms.cameraForwardAndExposureScale.xyz +
+        frameUniforms.cameraRightScaledAndAspectRatio.xyz * normalizedPosition.x +
+        frameUniforms.cameraUpScaledAndViewportHeightPixels.xyz * normalizedPosition.y);
+}
+
 float evaluateRoundedBoxSignedDistanceMeters(float3 localPointMeters, float3 halfExtentsMeters, float bevelRadiusMeters) {
     const float clampedBevel =
         min(bevelRadiusMeters, min(halfExtentsMeters.x, min(halfExtentsMeters.y, halfExtentsMeters.z)));

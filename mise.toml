@@ -16,7 +16,7 @@ dir = "{{ config_root }}"
 tools."github:shader-slang/slang" = "2026.23"
 run = """
 {% if os() == 'windows' %}
-cd @app && xmake f -m release -y && xmake build derivean-archetype-catalog && cd .. && .out\\app\\derivean-archetype-catalog.exe
+cd @app && (if not exist .xmake\\windows\\x64\\xmake.conf xmake f -m release -y) && xmake build derivean-archetype-catalog && cd .. && .out\\app\\derivean-archetype-catalog.exe
 {% else %}
 cd @app && ([ -f .xmake/macosx/arm64/xmake.conf ] || xmake f -m release -y) && xmake build derivean-archetype-catalog && cd .. && .out/app/derivean-archetype-catalog
 {% endif %}

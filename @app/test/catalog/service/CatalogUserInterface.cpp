@@ -44,13 +44,11 @@ bool CatalogUserInterface::initialize(const render::device::GraphicsDevice& grap
         return false;
     }
     libraryInitialized_ = true;
-
     if (!Rml::LoadFontFace("fonts/Inter.ttf", true) || !Rml::LoadFontFace("fonts/JetBrainsMono-Medium.ttf", false)) {
         std::fprintf(stderr, "[catalog-ui] Failed to load embedded Inter / JetBrainsMono fonts.\n");
         shutdown();
         return false;
     }
-
     context_ = Rml::CreateContext("derivean-archetype-catalog", Rml::Vector2i(static_cast<int>(viewportWidthPixels_),
                                                                               static_cast<int>(viewportHeightPixels_)));
     if (context_ == nullptr) {
@@ -59,7 +57,6 @@ bool CatalogUserInterface::initialize(const render::device::GraphicsDevice& grap
     }
     context_->SetDensityIndependentPixelRatio(displayDensityScale_);
     context_->SetDefaultScrollBehavior(Rml::ScrollBehavior::Instant, 1);
-
     document_ = context_->LoadDocument("catalog.rml");
     if (document_ == nullptr) {
         std::fprintf(stderr, "[catalog-ui] Failed to load catalog.rml from %s.\n", interfaceDirectory.string().c_str());
@@ -174,18 +171,27 @@ void CatalogUserInterface::updateToast(const CatalogToastState& toastState) {
     }
 }
 
-SDL_Rect CatalogUserInterface::computeTurntableViewportPixels(bool hideUserInterface) const noexcept {
+SDL_Rect CatalogUserInterface::computeTurntableViewportPixelsForTarget(std::uint32_t targetWidthPixels,
+                                                                       std::uint32_t targetHeightPixels,
+                                                                       bool hideUserInterface) const noexcept {
+    const int safeWidth = static_cast<int>(std::max(targetWidthPixels, 1U));
+    const int safeHeight = static_cast<int>(std::max(targetHeightPixels, 1U));
     if (hideUserInterface) {
-        return SDL_Rect{0, 0, static_cast<int>(viewportWidthPixels_), static_cast<int>(viewportHeightPixels_)};
+        return SDL_Rect{0, 0, safeWidth, safeHeight};
     }
-    const int sidebarPixels = static_cast<int>(std::lround(sidebarWidthDensityPixels * displayDensityScale_));
-    const int clampedSidebar = std::clamp(sidebarPixels, 0, std::max(0, static_cast<int>(viewportWidthPixels_) - 64));
-    return SDL_Rect{clampedSidebar, 0, std::max(1, static_cast<int>(viewportWidthPixels_) - clampedSidebar),
-                    static_cast<int>(viewportHeightPixels_)};
+    const int clampedSidebar = detail::computeClampedSidebarPixels(static_cast<std::uint32_t>(safeWidth),
+                                                                   displayDensityScale_, sidebarWidthDensityPixels);
+    return SDL_Rect{clampedSidebar, 0, std::max(1, safeWidth - clampedSidebar), safeHeight};
+}
+
+SDL_Rect CatalogUserInterface::computeTurntableViewportPixels(bool hideUserInterface) const noexcept {
+    return computeTurntableViewportPixelsForTarget(viewportWidthPixels_, viewportHeightPixels_, hideUserInterface);
 }
 
 bool CatalogUserInterface::isPointInsideSidebar(float logicalX) const noexcept {
-    return logicalX >= 0.0f && logicalX < sidebarWidthDensityPixels;
+    const int clampedSidebar =
+        detail::computeClampedSidebarPixels(viewportWidthPixels_, displayDensityScale_, sidebarWidthDensityPixels);
+    return logicalX >= 0.0f && logicalX < static_cast<float>(clampedSidebar) / std::max(displayDensityScale_, 1.0e-3f);
 }
 
 void CatalogUserInterface::processPointerMotion(float logicalX, float logicalY) {

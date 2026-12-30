@@ -1,15 +1,18 @@
 #pragma once
 
+#include "ui/service/InterfaceFileBackend.hpp"
+
 #include <RmlUi/Core/FileInterface.h>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
+#include <memory>
 #include <unordered_map>
-#include <vector>
 
 namespace derivean::application::catalog {
 
-// Serves catalog RML/RCSS documents from @app/test/catalog/ui/ while delegating embedded fonts to derivean-app-core.
+// Serves catalog RML/RCSS files from @app/test/catalog/ui/ and delegates embedded fonts to ui::InterfaceFileBackend.
 class CatalogFileBackend final : public Rml::FileInterface {
   public:
     explicit CatalogFileBackend(std::filesystem::path interfaceDirectory)
@@ -24,16 +27,21 @@ class CatalogFileBackend final : public Rml::FileInterface {
     std::size_t Length(Rml::FileHandle fileHandle) override;
 
   private:
-    struct OpenStream {
-        std::vector<std::uint8_t> ownedBytes{};
-        const std::uint8_t* dataPointer = nullptr;
-        std::size_t byteCount = 0U;
-        std::size_t readOffset = 0U;
+    struct DiskFileHandleRecord {
+        std::unique_ptr<std::ifstream> inputStream{};
+        std::size_t totalByteCount = 0U;
     };
 
+    static constexpr Rml::FileHandle diskHandleBit = Rml::FileHandle{1U} << 63U;
+
+    [[nodiscard]] static bool isDiskHandle(Rml::FileHandle fileHandle) noexcept {
+        return (fileHandle & diskHandleBit) != 0U;
+    }
+
     std::filesystem::path interfaceDirectory_{};
-    Rml::FileHandle nextHandleValue_ = 1U;
-    std::unordered_map<Rml::FileHandle, OpenStream> openStreams_{};
+    ui::InterfaceFileBackend embeddedBackend_{};
+    Rml::FileHandle nextDiskHandleSequence_ = 1U;
+    std::unordered_map<Rml::FileHandle, DiskFileHandleRecord> diskHandles_{};
 };
 
 } // namespace derivean::application::catalog

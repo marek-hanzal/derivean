@@ -20,7 +20,7 @@ struct CatalogShaderStageSpecification {
     const char* entryPointName;
 };
 
-constexpr std::array<CatalogShaderStageSpecification, 5U> catalogShaderStageSpecifications{{
+constexpr std::array<CatalogShaderStageSpecification, catalogShaderStageCount> catalogShaderStageSpecifications{{
     {"CatalogTurntable.vert.slang", "vertex", "vertexMain"},
     {"CatalogBakeSpecimenVolume.comp.slang", "compute", "computeMain"},
     {"CatalogTurntableRaymarch.comp.slang", "compute", "computeMain"},
@@ -61,29 +61,11 @@ struct SingleStageCompileResult {
     constexpr const char* targetExtension = ".dxil";
 #endif
     launched.outputBytecodePath = outputDirectory / (relativeShaderFilename + targetExtension);
+    std::filesystem::remove(launched.outputBytecodePath, filesystemError);
 
-    std::vector<std::string> commandArguments{
-        slangCompilerExecutable,
-        sourcePath.string(),
-        "-I",
-        renderShaderDirectory.string(),
-        "-I",
-        catalogShaderDirectory.string(),
-        "-matrix-layout-column-major",
-        "-target",
-        targetFormat,
-        "-entry",
-        entryPointName,
-        "-stage",
-        stageName,
-        "-o",
-        launched.outputBytecodePath.string(),
-    };
-#if !defined(__APPLE__)
-    commandArguments.emplace_back("-profile");
-    commandArguments.emplace_back("sm_6_2");
-    commandArguments.emplace_back("-DDERIVEAN_DXIL");
-#endif
+    std::vector<std::string> commandArguments = detail::buildSlangStageCompileArguments(
+        slangCompilerExecutable, sourcePath, renderShaderDirectory, catalogShaderDirectory, targetFormat,
+        entryPointName, stageName, launched.outputBytecodePath);
 
     std::vector<char*> argumentPointers;
     argumentPointers.reserve(commandArguments.size() + 1U);
@@ -130,13 +112,17 @@ struct SingleStageCompileResult {
         SDL_free(capturedOutput);
     }
 
+    std::error_code cleanupError;
     if (exitCode != 0) {
+        std::filesystem::remove(launched.outputBytecodePath, cleanupError);
         if (result.errorOutput.empty()) {
             result.errorOutput = std::format("slangc failed for {} (exit code {}).", relativeShaderFilename, exitCode);
         }
         return result;
     }
-    if (!detail::readBinaryFileBytes(launched.outputBytecodePath, result.bytecode)) {
+    const bool bytesRead = detail::readBinaryFileBytes(launched.outputBytecodePath, result.bytecode);
+    std::filesystem::remove(launched.outputBytecodePath, cleanupError);
+    if (!bytesRead) {
         result.errorOutput = std::format("Could not read compiled shader {}", launched.outputBytecodePath.string());
         return result;
     }
@@ -170,28 +156,39 @@ void CatalogShaderCompiler::captureInitialTimestamps() {
     }
 }
 
+void CatalogShaderCompiler::commitCompiledTimestamps(const CatalogShaderCompileOutcome& compileOutcome) {
+    if (!compileOutcome.succeeded) {
+        return;
+    }
+    for (std::size_t index = 0U; index < catalogShaderStageSpecifications.size(); ++index) {
+        if (compileOutcome.compiledStageMask[index]) {
+            lastCompiledTimestamps_[catalogShaderStageSpecifications[index].filename] =
+                compileOutcome.candidateStageTimestamps[index];
+        }
+    }
+}
+
 CatalogShaderCompileOutcome CatalogShaderCompiler::compileFromDisk(bool forceAllStages) {
     CatalogShaderCompileOutcome outcome{};
     const auto startClock = std::chrono::steady_clock::now();
     const std::filesystem::path shaderRoot = repositoryRoot_ / "@app/test/catalog/shader";
 
-    std::array<std::filesystem::file_time_type, 5U> currentTimes{};
-    std::array<bool, 5U> compileFlags{};
+    std::array<bool, catalogShaderStageCount> compileFlags{};
     bool anyDirty = false;
     for (std::size_t index = 0U; index < catalogShaderStageSpecifications.size(); ++index) {
-        currentTimes[index] =
+        outcome.candidateStageTimestamps[index] =
             computeTransitiveModificationTime(shaderRoot / catalogShaderStageSpecifications[index].filename);
         compileFlags[index] =
-            forceAllStages ||
-            currentTimes[index] > lastCompiledTimestamps_[catalogShaderStageSpecifications[index].filename];
+            forceAllStages || outcome.candidateStageTimestamps[index] >
+                                  lastCompiledTimestamps_[catalogShaderStageSpecifications[index].filename];
         anyDirty = anyDirty || compileFlags[index];
     }
     if (!anyDirty) {
-        // Explicit user hot-reload with no dirty files recompiles the deferred shade stage live (< 400 ms).
+        // Explicit user hot-reload with no dirty files recompiles the deferred shade stage live (< 450 ms).
         compileFlags[4U] = true;
     }
 
-    std::array<LaunchedShaderCompileProcess, 5U> launchedProcesses{};
+    std::array<LaunchedShaderCompileProcess, catalogShaderStageCount> launchedProcesses{};
     for (std::size_t index = 0U; index < catalogShaderStageSpecifications.size(); ++index) {
         if (compileFlags[index]) {
             launchedProcesses[index] = launchSingleShaderStageCompile(
@@ -201,11 +198,12 @@ CatalogShaderCompileOutcome CatalogShaderCompiler::compileFromDisk(bool forceAll
         }
     }
 
-    bool* outcomeFlags[5] = {&outcome.recompiledVertex, &outcome.recompiledBakeVolume, &outcome.recompiledRaymarch,
-                             &outcome.recompiledResolveLandform, &outcome.recompiledShadeFragment};
-    std::vector<std::uint8_t>* outcomeBytes[5] = {&outcome.vertexBytecode, &outcome.bakeVolumeBytecode,
-                                                  &outcome.raymarchBytecode, &outcome.resolveLandformBytecode,
-                                                  &outcome.shadeFragmentBytecode};
+    bool* outcomeFlags[catalogShaderStageCount] = {&outcome.recompiledVertex, &outcome.recompiledBakeVolume,
+                                                   &outcome.recompiledRaymarch, &outcome.recompiledResolveLandform,
+                                                   &outcome.recompiledShadeFragment};
+    std::vector<std::uint8_t>* outcomeBytes[catalogShaderStageCount] = {
+        &outcome.vertexBytecode, &outcome.bakeVolumeBytecode, &outcome.raymarchBytecode,
+        &outcome.resolveLandformBytecode, &outcome.shadeFragmentBytecode};
 
     bool allSucceeded = true;
     std::string combinedErrors;
@@ -218,7 +216,7 @@ CatalogShaderCompileOutcome CatalogShaderCompiler::compileFromDisk(bool forceAll
         if (stageResult.succeeded) {
             *outcomeFlags[index] = true;
             *outcomeBytes[index] = std::move(stageResult.bytecode);
-            lastCompiledTimestamps_[catalogShaderStageSpecifications[index].filename] = currentTimes[index];
+            outcome.compiledStageMask[index] = true;
         } else {
             allSucceeded = false;
             combinedErrors += stageResult.errorOutput;

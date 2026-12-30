@@ -9,6 +9,7 @@
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/StringUtilities.h>
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <string>
 #include <string_view>
@@ -87,6 +88,12 @@ inline void dispatchCatalogInterfaceEvent(Rml::Event& event, const CatalogUserIn
             callbacks.onChangeSurfaceWetness(std::clamp(parsedValue * 0.01f, 0.0f, 1.0f));
         }
     }
+}
+
+[[nodiscard]] inline int computeClampedSidebarPixels(std::uint32_t targetWidthPixels, float displayDensityScale,
+                                                     float sidebarWidthDensityPixels) noexcept {
+    const int sidebarPixels = static_cast<int>(std::lround(sidebarWidthDensityPixels * displayDensityScale));
+    return std::clamp(sidebarPixels, 0, std::max(0, static_cast<int>(targetWidthPixels) - 64));
 }
 
 } // namespace derivean::application::catalog::detail

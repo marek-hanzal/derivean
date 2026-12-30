@@ -1,105 +1,105 @@
 #include "service/CatalogFileBackend.hpp"
 
-#include "resource/fn/ApplicationResources.hpp"
-
-#include <algorithm>
-#include <cstring>
-#include <fstream>
+#include <cstdio>
 #include <string_view>
 
 namespace derivean::application::catalog {
 
 Rml::FileHandle CatalogFileBackend::Open(const Rml::String& resourcePath) {
-    std::string_view lookupPath(resourcePath);
-    while (!lookupPath.empty() && lookupPath.front() == '/') {
-        lookupPath.remove_prefix(1U);
+    std::string_view relativeLookupPath(resourcePath);
+    while (!relativeLookupPath.empty() && relativeLookupPath.front() == '/') {
+        relativeLookupPath.remove_prefix(1U);
     }
 
-    const std::filesystem::path diskPath = interfaceDirectory_ / std::filesystem::path(lookupPath);
+    const std::filesystem::path diskPath = interfaceDirectory_ / std::filesystem::path(relativeLookupPath);
     std::error_code filesystemError;
     if (std::filesystem::is_regular_file(diskPath, filesystemError)) {
-        std::ifstream inputStream(diskPath, std::ios::binary | std::ios::ate);
-        if (inputStream) {
-            const std::streamsize byteCount = inputStream.tellg();
-            if (byteCount > 0) {
-                OpenStream stream{};
-                stream.ownedBytes.resize(static_cast<std::size_t>(byteCount));
-                inputStream.seekg(0, std::ios::beg);
-                if (inputStream.read(reinterpret_cast<char*>(stream.ownedBytes.data()), byteCount)) {
-                    stream.dataPointer = stream.ownedBytes.data();
-                    stream.byteCount = stream.ownedBytes.size();
-                    const Rml::FileHandle handle = nextHandleValue_++;
-                    openStreams_.emplace(handle, std::move(stream));
-                    return handle;
-                }
+        auto stream = std::make_unique<std::ifstream>(diskPath, std::ios::binary | std::ios::ate);
+        if (stream && *stream) {
+            const std::streamsize byteCount = stream->tellg();
+            if (byteCount >= 0) {
+                stream->seekg(0, std::ios::beg);
+                const Rml::FileHandle handle = diskHandleBit | nextDiskHandleSequence_++;
+                diskHandles_.emplace(handle,
+                                     DiskFileHandleRecord{std::move(stream), static_cast<std::size_t>(byteCount)});
+                return handle;
             }
         }
     }
-
-    const ApplicationResourceView embeddedView = findApplicationResource(lookupPath);
-    if (embeddedView.isEmpty()) {
-        return 0U;
-    }
-    const Rml::FileHandle handle = nextHandleValue_++;
-    openStreams_.emplace(handle, OpenStream{
-                                     .ownedBytes = {},
-                                     .dataPointer = embeddedView.dataPointer,
-                                     .byteCount = embeddedView.byteCount,
-                                     .readOffset = 0U,
-                                 });
-    return handle;
+    return embeddedBackend_.Open(resourcePath);
 }
 
 void CatalogFileBackend::Close(Rml::FileHandle fileHandle) {
-    openStreams_.erase(fileHandle);
+    if (isDiskHandle(fileHandle)) {
+        diskHandles_.erase(fileHandle);
+        return;
+    }
+    embeddedBackend_.Close(fileHandle);
 }
 
 std::size_t CatalogFileBackend::Read(void* destinationBuffer, std::size_t requestedBytes, Rml::FileHandle fileHandle) {
-    const auto iterator = openStreams_.find(fileHandle);
-    if (iterator == openStreams_.end() || destinationBuffer == nullptr) {
+    if (!isDiskHandle(fileHandle)) {
+        return embeddedBackend_.Read(destinationBuffer, requestedBytes, fileHandle);
+    }
+    const auto iterator = diskHandles_.find(fileHandle);
+    if (iterator == diskHandles_.end() || destinationBuffer == nullptr) {
         return 0U;
     }
-    OpenStream& stream = iterator->second;
-    const std::size_t remainingBytes = stream.byteCount - stream.readOffset;
-    const std::size_t bytesToCopy = std::min(requestedBytes, remainingBytes);
-    if (bytesToCopy > 0U) {
-        std::memcpy(destinationBuffer, stream.dataPointer + stream.readOffset, bytesToCopy);
-        stream.readOffset += bytesToCopy;
+    std::ifstream& stream = *iterator->second.inputStream;
+    stream.read(static_cast<char*>(destinationBuffer), static_cast<std::streamsize>(requestedBytes));
+    const std::streamsize bytesRead = stream.gcount();
+    if (stream.eof()) {
+        stream.clear();
     }
-    return bytesToCopy;
+    return bytesRead > 0 ? static_cast<std::size_t>(bytesRead) : 0U;
 }
 
 bool CatalogFileBackend::Seek(Rml::FileHandle fileHandle, long offsetBytes, int originMode) {
-    const auto iterator = openStreams_.find(fileHandle);
-    if (iterator == openStreams_.end()) {
+    if (!isDiskHandle(fileHandle)) {
+        return embeddedBackend_.Seek(fileHandle, offsetBytes, originMode);
+    }
+    const auto iterator = diskHandles_.find(fileHandle);
+    if (iterator == diskHandles_.end()) {
         return false;
     }
-    OpenStream& stream = iterator->second;
-    long targetOffset = 0;
-    if (originMode == SEEK_SET) {
-        targetOffset = offsetBytes;
-    } else if (originMode == SEEK_CUR) {
-        targetOffset = static_cast<long>(stream.readOffset) + offsetBytes;
-    } else if (originMode == SEEK_END) {
-        targetOffset = static_cast<long>(stream.byteCount) + offsetBytes;
-    } else {
+    std::ios_base::seekdir seekDirection = std::ios_base::beg;
+    switch (originMode) {
+    case SEEK_SET:
+        seekDirection = std::ios_base::beg;
+        break;
+    case SEEK_CUR:
+        seekDirection = std::ios_base::cur;
+        break;
+    case SEEK_END:
+        seekDirection = std::ios_base::end;
+        break;
+    default:
         return false;
     }
-    if (targetOffset < 0 || static_cast<std::size_t>(targetOffset) > stream.byteCount) {
-        return false;
-    }
-    stream.readOffset = static_cast<std::size_t>(targetOffset);
-    return true;
+    std::ifstream& stream = *iterator->second.inputStream;
+    stream.clear();
+    stream.seekg(static_cast<std::streamoff>(offsetBytes), seekDirection);
+    return !stream.fail();
 }
 
 std::size_t CatalogFileBackend::Tell(Rml::FileHandle fileHandle) {
-    const auto iterator = openStreams_.find(fileHandle);
-    return (iterator != openStreams_.end()) ? iterator->second.readOffset : 0U;
+    if (!isDiskHandle(fileHandle)) {
+        return embeddedBackend_.Tell(fileHandle);
+    }
+    const auto iterator = diskHandles_.find(fileHandle);
+    if (iterator == diskHandles_.end()) {
+        return 0U;
+    }
+    const std::streampos position = iterator->second.inputStream->tellg();
+    return position >= 0 ? static_cast<std::size_t>(position) : 0U;
 }
 
 std::size_t CatalogFileBackend::Length(Rml::FileHandle fileHandle) {
-    const auto iterator = openStreams_.find(fileHandle);
-    return (iterator != openStreams_.end()) ? iterator->second.byteCount : 0U;
+    if (!isDiskHandle(fileHandle)) {
+        return embeddedBackend_.Length(fileHandle);
+    }
+    const auto iterator = diskHandles_.find(fileHandle);
+    return iterator != diskHandles_.end() ? iterator->second.totalByteCount : 0U;
 }
 
 } // namespace derivean::application::catalog

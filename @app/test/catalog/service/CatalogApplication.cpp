@@ -71,9 +71,7 @@ bool CatalogApplication::initializeGraphicsAndSubsystems(SDL_Window* window, std
                 },
             .onRequestScreenshot =
                 [this]() {
-                    const SDL_Rect viewportRectangle = userInterface_.computeTurntableViewportPixels(true);
-                    triggerInteractiveScreenshot(static_cast<std::uint32_t>(viewportRectangle.w),
-                                                 static_cast<std::uint32_t>(viewportRectangle.h), false);
+                    captureCurrentWindowScreenshot();
                 },
             .onRequestFrameCamera =
                 [this]() {
@@ -145,6 +143,7 @@ void CatalogApplication::triggerHotReload(bool forceAllStages) {
         showToast(std::format("Pipeline error: {}", pipelineError), true, 8.0);
         return;
     }
+    shaderCompiler_.commitCompiledTimestamps(outcome);
     std::fprintf(stdout, "[catalog-reload] Reloaded shaders in %.1f ms.\n", outcome.elapsedMilliseconds);
     showToast(std::format("Shaders reloaded in {:.0f} ms", outcome.elapsedMilliseconds), false, 3.0);
 }
@@ -162,23 +161,26 @@ void CatalogApplication::triggerInteractiveScreenshot(std::uint32_t viewportWidt
         return;
     }
     const CatalogSpecimenDescriptor& specimen = lookupCatalogSpecimen(activeSpecimen_);
-    const std::string fileName = std::format("{}_{}.png", specimen.identifier, formatCatalogTimestampForFilename());
-    const std::filesystem::path outputPath = shaderCompiler_.repositoryRoot() / ".out/catalog" / fileName;
+    const std::filesystem::path outputDirectory = shaderCompiler_.repositoryRoot() / ".out/catalog";
+    const std::filesystem::path outputPath = allocateUniqueCatalogScreenshotPath(outputDirectory, specimen.identifier);
     std::string writeError;
     if (!writeCatalogSurfaceToPngFile(surface.get(), outputPath, writeError)) {
         showToast(std::format("Save failed: {}", writeError), true, 5.0);
         return;
     }
     std::fprintf(stdout, "[catalog] Saved screenshot: %s\n", outputPath.string().c_str());
-    showToast(std::format("Saved .out/catalog/{}", fileName), false, 3.5);
+    showToast(std::format("Saved .out/catalog/{}", outputPath.filename().string()), false, 3.5);
 }
 
 bool CatalogApplication::recordTurntableAndOverlay(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTarget,
                                                    std::uint32_t targetWidthPixels, std::uint32_t targetHeightPixels,
                                                    bool hideUserInterface) {
-    const SDL_Rect turntableRectangle =
-        hideUserInterface ? SDL_Rect{0, 0, static_cast<int>(targetWidthPixels), static_cast<int>(targetHeightPixels)}
-                          : userInterface_.computeTurntableViewportPixels(false);
+    if (!hideUserInterface && (targetWidthPixels != userInterface_.viewportWidthPixels() ||
+                               targetHeightPixels != userInterface_.viewportHeightPixels())) {
+        userInterface_.resizeViewport(targetWidthPixels, targetHeightPixels, userInterface_.displayDensityScale());
+    }
+    const SDL_Rect turntableRectangle = userInterface_.computeTurntableViewportPixelsForTarget(
+        targetWidthPixels, targetHeightPixels, hideUserInterface);
     const CatalogSpecimenGeologicalPayload geologicalPayload =
         buildCatalogSpecimenGeologicalPayload(activeSpecimen_, lightingState_);
     const CatalogTurntableFrameUniforms frameUniforms = packCatalogTurntableFrameUniforms(
@@ -229,6 +231,11 @@ bool CatalogApplication::renderToSwapchain(SDL_Window* window, bool hideUserInte
         swapchainTexture == nullptr || swapchainWidth == 0U || swapchainHeight == 0U) {
         SDL_CancelGPUCommandBuffer(commandBuffer);
         return true;
+    }
+    if (!hideUserInterface && (swapchainWidth != userInterface_.viewportWidthPixels() ||
+                               swapchainHeight != userInterface_.viewportHeightPixels())) {
+        const float pixelDensity = std::max(SDL_GetWindowPixelDensity(window), 1.0f);
+        userInterface_.resizeViewport(swapchainWidth, swapchainHeight, pixelDensity);
     }
     return recordTurntableAndOverlay(commandBuffer, swapchainTexture, swapchainWidth, swapchainHeight,
                                      hideUserInterface);

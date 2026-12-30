@@ -42,6 +42,7 @@ class CatalogApplication {
     void showToast(std::string_view message, bool isError, double durationSeconds = 3.5);
     void updateToastExpiry();
     void triggerHotReload(bool forceAllStages);
+    void captureCurrentWindowScreenshot();
     void triggerInteractiveScreenshot(std::uint32_t viewportWidthPixels, std::uint32_t viewportHeightPixels,
                                       bool hideUserInterface);
     [[nodiscard]] bool recordTurntableAndOverlay(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTarget,
@@ -50,8 +51,8 @@ class CatalogApplication {
     [[nodiscard]] bool renderToOffscreenFrame(PresentedFrame& frameTarget, std::uint32_t widthPixels,
                                               std::uint32_t heightPixels, bool hideUserInterface);
     [[nodiscard]] bool renderToSwapchain(SDL_Window* window, bool hideUserInterface);
-    void handleInteractiveEvent(const SDL_Event& event, SDL_Window* window, bool hideUserInterface, bool& runningInOut,
-                                bool& redrawInOut);
+    void releasePointerCaptureState() noexcept;
+    void handleInteractiveEvent(const SDL_Event& event, SDL_Window* window, bool hideUserInterface, bool& runningInOut);
 
     std::chrono::steady_clock::time_point processStartClock_{};
     double startupMilliseconds_ = 0.0;
@@ -68,8 +69,11 @@ class CatalogApplication {
     CatalogLightingState lightingState_{};
     CatalogToastState toastState_{};
 
+    SDL_Window* activeWindow_ = nullptr;
+    bool activeHideUserInterface_ = false;
     DragMode activeDragMode_ = DragMode::None;
-    bool pointerCapturedBySidebar_ = false;
+    std::uint8_t activeDragButton_ = 0U;
+    std::uint8_t sidebarCapturedButton_ = 0U;
     float lastPointerLogicalX_ = 0.0f;
     float lastPointerLogicalY_ = 0.0f;
 };

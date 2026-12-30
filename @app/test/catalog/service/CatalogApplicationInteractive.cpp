@@ -10,10 +10,34 @@
 
 namespace derivean::application::catalog {
 
+void CatalogApplication::captureCurrentWindowScreenshot() {
+    if (activeWindow_ != nullptr) {
+        if (const auto viewport = input::readDesktopViewport(activeWindow_); viewport) {
+            triggerInteractiveScreenshot(viewport->pixelWidth, viewport->pixelHeight, activeHideUserInterface_);
+            return;
+        }
+    }
+    triggerInteractiveScreenshot(userInterface_.viewportWidthPixels(), userInterface_.viewportHeightPixels(),
+                                 activeHideUserInterface_);
+}
+
+void CatalogApplication::releasePointerCaptureState() noexcept {
+    if (sidebarCapturedButton_ == SDL_BUTTON_LEFT) {
+        userInterface_.processMouseButton(0, false);
+    }
+    sidebarCapturedButton_ = 0U;
+    activeDragMode_ = DragMode::None;
+    activeDragButton_ = 0U;
+}
+
 void CatalogApplication::handleInteractiveEvent(const SDL_Event& event, SDL_Window* window, bool hideUserInterface,
-                                                bool& runningInOut, bool& redrawInOut) {
+                                                bool& runningInOut) {
     if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
         runningInOut = false;
+        return;
+    }
+    if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST || event.type == SDL_EVENT_WINDOW_MOUSE_LEAVE) {
+        releasePointerCaptureState();
         return;
     }
     if (event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || event.type == SDL_EVENT_WINDOW_RESIZED ||
@@ -22,7 +46,6 @@ void CatalogApplication::handleInteractiveEvent(const SDL_Event& event, SDL_Wind
             userInterface_.resizeViewport(viewport->pixelWidth, viewport->pixelHeight,
                                           input::computeWindowPixelDensity(*viewport));
         }
-        redrawInOut = true;
         return;
     }
     if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
@@ -30,83 +53,88 @@ void CatalogApplication::handleInteractiveEvent(const SDL_Event& event, SDL_Wind
             runningInOut = false;
         } else if (event.key.key == SDLK_F) {
             cameraState_ = frameCameraForSpecimen(lookupCatalogSpecimen(activeSpecimen_));
-            redrawInOut = true;
         } else if (event.key.key == SDLK_R) {
             triggerHotReload((event.key.mod & SDL_KMOD_SHIFT) != 0U);
-            redrawInOut = true;
         } else if (event.key.key == SDLK_S) {
-            if (const auto viewport = input::readDesktopViewport(window); viewport) {
-                triggerInteractiveScreenshot(viewport->pixelWidth, viewport->pixelHeight, hideUserInterface);
-                redrawInOut = true;
-            }
+            captureCurrentWindowScreenshot();
         } else if (event.key.key == SDLK_LEFTBRACKET || event.key.key == SDLK_RIGHTBRACKET) {
             const auto currentIndex = static_cast<std::uint32_t>(activeSpecimen_);
             const std::uint32_t nextIndex = event.key.key == SDLK_RIGHTBRACKET
                                                 ? ((currentIndex + 1U) % catalogSpecimenCount)
                                                 : ((currentIndex + catalogSpecimenCount - 1U) % catalogSpecimenCount);
             selectSpecimen(static_cast<CatalogSpecimenKind>(nextIndex));
-            redrawInOut = true;
         }
         return;
     }
     if (event.type == SDL_EVENT_MOUSE_MOTION) {
         const float logicalX = event.motion.x;
         const float logicalY = event.motion.y;
-        const float deltaX = logicalX - lastPointerLogicalX_;
-        const float deltaY = logicalY - lastPointerLogicalY_;
+        const float deltaLogicalX = logicalX - lastPointerLogicalX_;
+        const float deltaLogicalY = logicalY - lastPointerLogicalY_;
         lastPointerLogicalX_ = logicalX;
         lastPointerLogicalY_ = logicalY;
         if (activeDragMode_ != DragMode::None) {
+            const float pixelDensity = std::max(SDL_GetWindowPixelDensity(window), 1.0f);
+            const float deltaHorizontalPixels = deltaLogicalX * pixelDensity;
+            const float deltaVerticalPixels = deltaLogicalY * pixelDensity;
             const SDL_Rect stageRectangle = userInterface_.computeTurntableViewportPixels(hideUserInterface);
             if (activeDragMode_ == DragMode::Orbit) {
-                orbitCatalogCamera(cameraState_, deltaX, deltaY, static_cast<float>(stageRectangle.h));
+                orbitCatalogCamera(cameraState_, deltaHorizontalPixels, deltaVerticalPixels,
+                                   static_cast<float>(stageRectangle.h));
             } else {
-                panCatalogCamera(cameraState_, deltaX, deltaY, static_cast<float>(stageRectangle.h));
+                panCatalogCamera(cameraState_, deltaHorizontalPixels, deltaVerticalPixels,
+                                 static_cast<float>(stageRectangle.h));
             }
-            redrawInOut = true;
         } else if (!hideUserInterface) {
             userInterface_.processPointerMotion(logicalX, logicalY);
-            redrawInOut = true;
         }
         return;
     }
     if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
         lastPointerLogicalX_ = event.button.x;
         lastPointerLogicalY_ = event.button.y;
+        if (activeDragMode_ != DragMode::None) {
+            return;
+        }
         if (!hideUserInterface && userInterface_.isPointInsideSidebar(event.button.x)) {
-            pointerCapturedBySidebar_ = true;
             userInterface_.processPointerMotion(event.button.x, event.button.y);
-            if (event.button.button == SDL_BUTTON_LEFT) {
+            if (sidebarCapturedButton_ == 0U && event.button.button == SDL_BUTTON_LEFT) {
+                sidebarCapturedButton_ = event.button.button;
                 userInterface_.processMouseButton(0, true);
             }
-        } else if (event.button.button == SDL_BUTTON_LEFT) {
-            activeDragMode_ = DragMode::Orbit;
-        } else if (event.button.button == SDL_BUTTON_RIGHT || event.button.button == SDL_BUTTON_MIDDLE) {
-            activeDragMode_ = DragMode::Pan;
+        } else if (sidebarCapturedButton_ == 0U) {
+            if (event.button.button == SDL_BUTTON_LEFT) {
+                activeDragMode_ = DragMode::Orbit;
+                activeDragButton_ = event.button.button;
+            } else if (event.button.button == SDL_BUTTON_RIGHT || event.button.button == SDL_BUTTON_MIDDLE) {
+                activeDragMode_ = DragMode::Pan;
+                activeDragButton_ = event.button.button;
+            }
         }
-        redrawInOut = true;
         return;
     }
     if (event.type == SDL_EVENT_MOUSE_BUTTON_UP) {
-        if (pointerCapturedBySidebar_) {
+        if (sidebarCapturedButton_ != 0U && event.button.button == sidebarCapturedButton_) {
             userInterface_.processPointerMotion(event.button.x, event.button.y);
             if (event.button.button == SDL_BUTTON_LEFT) {
                 userInterface_.processMouseButton(0, false);
             }
-            pointerCapturedBySidebar_ = false;
+            sidebarCapturedButton_ = 0U;
         }
-        activeDragMode_ = DragMode::None;
-        redrawInOut = true;
+        if (activeDragMode_ != DragMode::None && event.button.button == activeDragButton_) {
+            activeDragMode_ = DragMode::None;
+            activeDragButton_ = 0U;
+        }
         return;
     }
     if (event.type == SDL_EVENT_MOUSE_WHEEL) {
         const float amount = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -event.wheel.y : event.wheel.y;
-        if (!hideUserInterface && userInterface_.isPointInsideSidebar(event.wheel.mouse_x)) {
+        if (!hideUserInterface && activeDragMode_ == DragMode::None &&
+            userInterface_.isPointInsideSidebar(event.wheel.mouse_x)) {
             userInterface_.processMouseWheel(amount);
         } else {
             zoomCatalogCamera(cameraState_, amount);
         }
-        redrawInOut = true;
     }
 }
 
@@ -133,23 +161,25 @@ int CatalogApplication::runInteractive(const CatalogRuntimeOptions& options) {
         }
     }
 
+    activeWindow_ = window.get();
+    activeHideUserInterface_ = options.hideUserInterface;
     const auto viewport = input::readDesktopViewport(window.get());
     if (!viewport ||
         !initializeGraphicsAndSubsystems(window.get(), viewport->pixelWidth, viewport->pixelHeight,
                                          input::computeWindowPixelDensity(*viewport), options.hideUserInterface)) {
+        activeWindow_ = nullptr;
         return 1;
     }
     SDL_RaiseWindow(window.get());
     std::fprintf(stdout, "[catalog] Ready in %.1f ms (zero-planet turntable).\n", startupMilliseconds_);
 
     bool running = true;
-    bool redraw = true;
     auto lastTelemetryUpdate = std::chrono::steady_clock::now();
 
     while (running) {
         SDL_Event event{};
         while (SDL_PollEvent(&event)) {
-            handleInteractiveEvent(event, window.get(), options.hideUserInterface, running, redraw);
+            handleInteractiveEvent(event, window.get(), options.hideUserInterface, running);
         }
         updateToastExpiry();
         if (!running) {
@@ -158,6 +188,7 @@ int CatalogApplication::runInteractive(const CatalogRuntimeOptions& options) {
         const auto frameStart = std::chrono::steady_clock::now();
         if (!renderToSwapchain(window.get(), options.hideUserInterface)) {
             std::fprintf(stderr, "[catalog] Swapchain render failed: %s\n", SDL_GetError());
+            activeWindow_ = nullptr;
             shutdownSubsystems();
             return 1;
         }
@@ -174,6 +205,7 @@ int CatalogApplication::runInteractive(const CatalogRuntimeOptions& options) {
         }
     }
 
+    activeWindow_ = nullptr;
     shutdownSubsystems();
     return 0;
 }

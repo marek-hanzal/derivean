@@ -48,20 +48,20 @@ inline void appendStratigraphyHorizon(engine::terrainArchetypes::SharedColumnHor
 buildStratifiedSedimentaryProfile() noexcept {
     using namespace engine::surfaceExplorer;
     engine::terrainArchetypes::SharedColumnHorizonProfile profile{};
-    appendStratigraphyHorizon(profile, 0.0, 2.8, 0.86f, 0.76f, {0.58f, 0.49f, 0.36f}, 0.82f,
-                              surfaceMatterClassCarbonateLimestone, 0.48f);
-    appendStratigraphyHorizon(profile, 2.8, 2.4, 0.30f, 0.38f, {0.31f, 0.19f, 0.15f}, 0.86f,
-                              surfaceMatterClassShaleFine, 0.45f);
-    appendStratigraphyHorizon(profile, 5.2, 3.6, 0.82f, 0.74f, {0.46f, 0.26f, 0.15f}, 0.85f,
-                              surfaceMatterClassSandstoneSedimentary, 0.48f);
-    appendStratigraphyHorizon(profile, 8.8, 2.2, 0.28f, 0.34f, {0.26f, 0.17f, 0.14f}, 0.86f,
-                              surfaceMatterClassShaleFine, 0.45f);
-    appendStratigraphyHorizon(profile, 11.0, 3.8, 0.84f, 0.76f, {0.54f, 0.41f, 0.27f}, 0.84f,
-                              surfaceMatterClassSandstoneSedimentary, 0.48f);
-    appendStratigraphyHorizon(profile, 14.8, 2.6, 0.32f, 0.38f, {0.34f, 0.21f, 0.16f}, 0.85f,
-                              surfaceMatterClassShaleFine, 0.45f);
-    appendStratigraphyHorizon(profile, 17.4, 6.0, 0.80f, 0.72f, {0.43f, 0.25f, 0.15f}, 0.84f,
-                              surfaceMatterClassSandstoneSedimentary, 0.48f);
+    appendStratigraphyHorizon(profile, 0.0, 3.2, 0.84f, 0.74f, {0.58f, 0.49f, 0.36f}, 0.82f,
+                              surfaceMatterClassCarbonateLimestone, 0.24f);
+    appendStratigraphyHorizon(profile, 3.2, 2.6, 0.32f, 0.40f, {0.31f, 0.19f, 0.15f}, 0.86f,
+                              surfaceMatterClassShaleFine, 0.22f);
+    appendStratigraphyHorizon(profile, 5.8, 3.6, 0.82f, 0.74f, {0.46f, 0.26f, 0.15f}, 0.85f,
+                              surfaceMatterClassSandstoneSedimentary, 0.24f);
+    appendStratigraphyHorizon(profile, 9.4, 2.4, 0.30f, 0.38f, {0.26f, 0.17f, 0.14f}, 0.86f,
+                              surfaceMatterClassShaleFine, 0.22f);
+    appendStratigraphyHorizon(profile, 11.8, 3.8, 0.82f, 0.74f, {0.54f, 0.41f, 0.27f}, 0.84f,
+                              surfaceMatterClassSandstoneSedimentary, 0.24f);
+    appendStratigraphyHorizon(profile, 15.6, 2.6, 0.34f, 0.40f, {0.34f, 0.21f, 0.16f}, 0.85f,
+                              surfaceMatterClassShaleFine, 0.22f);
+    appendStratigraphyHorizon(profile, 18.2, 6.0, 0.80f, 0.72f, {0.43f, 0.25f, 0.15f}, 0.84f,
+                              surfaceMatterClassSandstoneSedimentary, 0.24f);
     return profile;
 }
 
@@ -121,11 +121,11 @@ inline void clearSurficialCover(engine::terrainArchetypes::GeologicalStackRecipe
         recipe = jointedBlockyBedrockRecipe;
         recipe.stratigraphicReferenceTopOffsetMeters = 20.5;
         recipe.subStrataScaleMeters = 2.8;
-        recipe.softLayerRecessDepthMeters = 0.95;
-        recipe.hardLedgeProtrusionMeters = 0.48;
+        recipe.softLayerRecessDepthMeters = 0.62;
+        recipe.hardLedgeProtrusionMeters = 0.32;
         recipe.primaryJointSpacingMeters = 4.8;
         recipe.secondaryJointSpacingMeters = 6.4;
-        recipe.fractureApertureMeters = 0.30;
+        recipe.fractureApertureMeters = 0.26;
         recipe.facetedPolyhedralBlockWeight = 0.46;
         recipe.facetedPolyhedralBlockScaleMeters = 3.8;
         recipe.talusDepositThicknessMeters = 1.1;
@@ -150,11 +150,11 @@ inline void clearSurficialCover(engine::terrainArchetypes::GeologicalStackRecipe
         break;
     case CatalogSpecimenKind::StratifiedCanyonWall:
         recipe = stratifiedEscarpmentRecipe;
-        recipe.stratigraphicReferenceTopOffsetMeters = 18.5;
+        recipe.stratigraphicReferenceTopOffsetMeters = 19.2;
         recipe.beddingTiltDegrees = 3.5;
         recipe.subStrataScaleMeters = 2.6;
-        recipe.softLayerRecessDepthMeters = 1.45;
-        recipe.hardLedgeProtrusionMeters = 0.62;
+        recipe.softLayerRecessDepthMeters = 0.78;
+        recipe.hardLedgeProtrusionMeters = 0.36;
         recipe.primaryJointSpacingMeters = 9.5;
         recipe.secondaryJointSpacingMeters = 13.0;
         recipe.fractureApertureMeters = 0.22;
@@ -169,17 +169,17 @@ inline void clearSurficialCover(engine::terrainArchetypes::GeologicalStackRecipe
         break;
     case CatalogSpecimenKind::RockyRidgeArch:
         recipe = jointedBlockyBedrockRecipe;
-        recipe.stratigraphicReferenceTopOffsetMeters = 19.5;
+        recipe.stratigraphicReferenceTopOffsetMeters = 20.8;
         recipe.beddingTiltDegrees = 4.0;
         recipe.subStrataScaleMeters = 2.8;
-        recipe.softLayerRecessDepthMeters = 0.85;
-        recipe.hardLedgeProtrusionMeters = 0.45;
+        recipe.softLayerRecessDepthMeters = 0.56;
+        recipe.hardLedgeProtrusionMeters = 0.28;
         recipe.basalArchApertureHeightMeters = 0.0;
         recipe.basalArchSpanWidthMeters = 0.0;
         recipe.primaryJointSpacingMeters = 5.4;
         recipe.secondaryJointSpacingMeters = 7.8;
-        recipe.fractureApertureMeters = 0.30;
-        recipe.facetedPolyhedralBlockWeight = 0.56;
+        recipe.fractureApertureMeters = 0.26;
+        recipe.facetedPolyhedralBlockWeight = 0.48;
         recipe.facetedPolyhedralBlockScaleMeters = 4.0;
         recipe.talusDepositThicknessMeters = 0.85;
         detail::clearSurficialCover(recipe);

@@ -22,6 +22,7 @@ class CatalogShaderCompiler {
     }
 
     [[nodiscard]] CatalogShaderCompileOutcome compileFromDisk(bool forceAllStages);
+    void commitCompiledTimestamps(const CatalogShaderCompileOutcome& compileOutcome);
     void captureInitialTimestamps();
 
   private:

@@ -121,6 +121,9 @@ int CatalogApplication::runHeadlessRenderAll(const CatalogRuntimeOptions& option
         const CatalogShaderCompileOutcome reloadOutcome = shaderCompiler_.compileFromDisk(false);
         std::string pipelineError;
         const bool swapped = reloadOutcome.succeeded && turntableRenderer_.applyHotReload(reloadOutcome, pipelineError);
+        if (swapped) {
+            shaderCompiler_.commitCompiledTimestamps(reloadOutcome);
+        }
         std::fprintf(stdout, "[catalog-headless] Hot-reload benchmark (Shade stage): %.1f ms | %s\n",
                      reloadOutcome.elapsedMilliseconds, swapped ? "PASS" : "FAIL");
         if (!swapped) {

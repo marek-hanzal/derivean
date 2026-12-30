@@ -25,18 +25,17 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     float3 volumeMaximumMeters;
     computeCatalogVolumeBoundsMeters(frameUniforms, volumeMinimumMeters, volumeMaximumMeters);
     const float3 volumeSpanMeters = volumeMaximumMeters - volumeMinimumMeters;
-    const float inverseMaxIndex = 1.0 / float(catalogSpecimenVolumeDimension - 1u);
-    const float pointX = volumeMinimumMeters.x + (float(threadIdentifier.x) * inverseMaxIndex) * volumeSpanMeters.x;
-    const float pointZ = volumeMinimumMeters.z + (float(threadIdentifier.y) * inverseMaxIndex) * volumeSpanMeters.z;
+    const float inverseMaximumIndex = 1.0 / float(catalogSpecimenVolumeDimension - 1u);
+    const float pointX = volumeMinimumMeters.x + (float(threadIdentifier.x) * inverseMaximumIndex) * volumeSpanMeters.x;
+    const float pointZ = volumeMinimumMeters.z + (float(threadIdentifier.y) * inverseMaximumIndex) * volumeSpanMeters.z;
 
     const CatalogLandformMacroSample macroSample =
         evaluateCatalogLandformMacroHeight(frameUniforms.specimenConfiguration.x, float2(pointX, pointZ));
-    const float voxelFilterWidthMeters =
-        max(volumeSpanMeters.x, max(volumeSpanMeters.y, volumeSpanMeters.z)) * inverseMaxIndex * 0.5;
+    const float voxelFilterWidthMeters = computeCatalogVolumeFilterWidthMeters(frameUniforms);
 
     [loop]
     for (uint voxelY = 0u; voxelY < catalogSpecimenVolumeDimension; ++voxelY) {
-        const float pointY = volumeMinimumMeters.y + (float(voxelY) * inverseMaxIndex) * volumeSpanMeters.y;
+        const float pointY = volumeMinimumMeters.y + (float(voxelY) * inverseMaximumIndex) * volumeSpanMeters.y;
         const float signedDistanceMeters = evaluateCatalogLandformSignedDistanceMeters(
             frameUniforms, geologicalUniforms, stratigraphyRecords, macroSample, float3(pointX, pointY, pointZ),
             voxelFilterWidthMeters);

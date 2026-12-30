@@ -1,10 +1,14 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <vector>
 
 namespace derivean::application::catalog {
+
+inline constexpr std::size_t catalogShaderStageCount = 5U;
 
 struct CatalogShaderCompileOutcome {
     bool succeeded = false;
@@ -20,6 +24,8 @@ struct CatalogShaderCompileOutcome {
     std::vector<std::uint8_t> raymarchBytecode{};
     std::vector<std::uint8_t> resolveLandformBytecode{};
     std::vector<std::uint8_t> shadeFragmentBytecode{};
+    std::array<bool, catalogShaderStageCount> compiledStageMask{};
+    std::array<std::filesystem::file_time_type, catalogShaderStageCount> candidateStageTimestamps{};
 };
 
 } // namespace derivean::application::catalog
