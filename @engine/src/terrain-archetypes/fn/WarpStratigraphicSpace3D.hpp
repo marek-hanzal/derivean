@@ -1,5 +1,3 @@
-// Cohesive owner (282 lines): Pass 1 3D stratigraphic deformation (tilt, asymmetric folds, thrust faults, and radial
-// uplift).
 #pragma once
 
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
@@ -7,6 +5,7 @@
 #include "terrain-archetypes/fn/InternalGeologicalDomainWarp3D.hpp"
 #include "terrain-archetypes/fn/InternalGeologicalPlanetaryFrame.hpp"
 #include "terrain-archetypes/fn/InternalGeologicalRecipeConstants.hpp"
+#include "terrain-archetypes/fn/InternalStratigraphicAxisDeformation.hpp"
 #include "terrain-archetypes/fn/InternalStratigraphicWarpTrigBatch.hpp"
 #include "terrain-archetypes/schema/ArchetypeLodContext.hpp"
 #include "terrain-archetypes/schema/GeologicalStackRecipe.hpp"
@@ -25,8 +24,7 @@ namespace derivean::engine::terrainArchetypes {
 
 // Pass 1: Transforms 3D planet-fixed world position into warped 3D stratigraphic space (bedding tilt, asymmetric
 // overturned folds with strike plunge, and discontinuous dipping 3D thrust/normal fault planes: === -> ///\\) using
-// constant planet-fixed axis bindings (Ramsay & Huber 1987; docs/credits.md). Batches trig across active planetary
-// axes via packed Highway SIMD Sin/SinCos and skips 18 cos + 12 vec ops when ComputeGradient == false.
+// constant planet-fixed axis bindings (Ramsay & Huber 1987; docs/credits.md).
 template <bool ComputeGradient = true, bool ComputeDipCoordinate = true>
 [[nodiscard]] inline StratigraphicWarpSample warpStratigraphicSpace3DPrepared(
     const core::Vector3Double& worldPositionMeters, double radialLengthMeters, const core::Vector3Double& sphereMeters,
@@ -81,34 +79,16 @@ template <bool ComputeGradient = true, bool ComputeDipCoordinate = true>
                                                                     preparedColumn.effectiveStrainIntensity))) *
                                                         static_cast<double>(preparedColumn.signedConvergenceDirection));
 
-    double radialUpliftShiftMeters = 0.0;
-    double radialUpliftHorizontalDipSlope = 0.0;
-    if (columnInvariants != nullptr && !ComputeGradient) {
-        radialUpliftShiftMeters = columnInvariants->radialUpliftShiftMeters;
-    } else if (constants.radialUpliftGain > 1.0e-6) {
-        const double localUpliftMeters =
-            std::max(0.0, detail::sanitizeFiniteDouble(preparedColumn.localMacroReliefMeters, 0.0) -
-                              constants.radialUpliftReferenceOffsetMeters);
-        if (localUpliftMeters > 1.0e-4) {
-            radialUpliftShiftMeters =
-                constants.radialUpliftGain * (localUpliftMeters + 0.0022 * localUpliftMeters * localUpliftMeters);
-            if constexpr (ComputeGradient) {
-                const double upliftDerivative = constants.radialUpliftGain * (1.0 + 0.0044 * localUpliftMeters);
-                const double effectiveSlope =
-                    std::clamp(std::max(static_cast<double>(preparedColumn.localSlopeGradient), 0.35), 0.0, 2.0);
-                radialUpliftHorizontalDipSlope =
-                    upliftDerivative * effectiveSlope * detail::evaluateHermiteSmoothStep(0.0, 20.0, localUpliftMeters);
-            }
-        }
-    }
+    const detail::RadialUpliftStrataShiftSample radialUplift =
+        detail::evaluateRadialUpliftStrataShift<ComputeGradient>(preparedColumn, constants, columnInvariants);
 
-    double warpedOffsetMeters = relativeElevationMeters * constants.cosineTilt - radialUpliftShiftMeters;
+    double warpedOffsetMeters = relativeElevationMeters * constants.cosineTilt - radialUplift.verticalShiftMeters;
     core::Vector3Double stratigraphicGradientWorld{0.0, 0.0, 0.0};
     if constexpr (ComputeGradient) {
         stratigraphicGradientWorld =
-            radialUpliftHorizontalDipSlope > 1.0e-6
+            radialUplift.horizontalDipSlope > 1.0e-6
                 ? core::subtractVectors(core::scaleVector(preparedColumn.radialUpUnit, constants.cosineTilt),
-                                        core::scaleVector(preparedColumn.dipAxisUnit, radialUpliftHorizontalDipSlope))
+                                        core::scaleVector(preparedColumn.dipAxisUnit, radialUplift.horizontalDipSlope))
                 : core::scaleVector(preparedColumn.radialUpUnit, constants.cosineTilt);
     }
 
@@ -170,80 +150,13 @@ template <bool ComputeGradient = true, bool ComputeDipCoordinate = true>
             hasHoistedAxes ? preparedColumn.constantDipAxes[bindingIndex] : preparedColumn.dipAxisUnit;
         const core::Vector3Double& strikeAxis =
             hasHoistedAxes ? preparedColumn.constantStrikeAxes[bindingIndex] : preparedColumn.strikeAxisUnit;
-        weightedStrikeCoordinateMeters +=
-            axisWeight * (constants.inverseMacroLimbWaveNumber * trigOutputs.sineStrikeLimbs[bindingIndex]);
-        if (needLimbSines) {
-            const double sineLimb = trigOutputs.sineLimbs[bindingIndex];
-            const double sineLimbSquared = sineLimb * sineLimb;
-            const double boundedDipMeters =
-                constants.inverseMacroLimbWaveNumber * sineLimb * (1.0 + 0.24 * sineLimbSquared);
-            weightedDipCoordinateMeters += axisWeight * boundedDipMeters;
-            if (hasTilt) {
-                warpedOffsetMeters += axisWeight * boundedDipMeters * constants.sineTilt;
-                if constexpr (ComputeGradient) {
-                    const double boundedDipDerivative =
-                        std::cos(limbAngles[bindingIndex]) * (1.0 + 0.72 * sineLimbSquared);
-                    stratigraphicGradientWorld = core::addVectors(
-                        stratigraphicGradientWorld,
-                        core::scaleVector(dipAxis, axisWeight * constants.sineTilt * boundedDipDerivative));
-                }
-            }
-        }
-        if (hasFolds) {
-            const double sineDoubleSkewed =
-                2.0 * trigOutputs.sineSkewedFolds[bindingIndex] * trigOutputs.cosineSkewedFolds[bindingIndex];
-            const double foldWaveValue =
-                trigOutputs.sineSkewedFolds[bindingIndex] + 0.18 * constants.asymmetryFactor * sineDoubleSkewed;
-            warpedOffsetMeters += axisWeight * foldAmplitudeMeters * foldWaveValue;
-            if constexpr (ComputeGradient) {
-                const double strikePlungeDerivative =
-                    0.22 * constants.foldWavelengthMeters * plungeFrequency * std::cos(plungeAngles[bindingIndex]);
-                const double foldWaveDerivative =
-                    (trigOutputs.cosineSkewedFolds[bindingIndex] +
-                     0.36 * constants.asymmetryFactor * std::cos(2.0 * trigOutputs.skewedFoldAngles[bindingIndex])) *
-                    (1.0 + constants.asymmetryFactor * std::cos(trigOutputs.rawFoldAngles[bindingIndex]));
-                const double gradientScale =
-                    axisWeight * foldAmplitudeMeters * foldWaveDerivative * constants.foldWaveNumber;
-                stratigraphicGradientWorld = core::addVectors(
-                    stratigraphicGradientWorld,
-                    core::addVectors(
-                        core::addVectors(core::scaleVector(dipAxis, gradientScale),
-                                         core::scaleVector(strikeAxis, gradientScale * strikePlungeDerivative)),
-                        core::scaleVector(preparedColumn.radialUpUnit,
-                                          gradientScale * constants.axialShearCoefficient)));
-            }
-        }
-        if (hasFaults) {
-            const double strikeFaultBendMeters =
-                0.08 * constants.faultSpacingMeters * trigOutputs.sineFaultBends[bindingIndex];
-            const double faultNormalCoordinateMeters = rawDipMeters[bindingIndex] * constants.sineFaultDip +
-                                                       relativeElevationMeters * constants.cosineFaultDip +
-                                                       strikeFaultBendMeters;
-            const double faultCycles = faultNormalCoordinateMeters * inverseFaultSpacing;
-            const double faultCellFraction = faultCycles - std::floor(faultCycles);
-            const double axisFaultDisplacement = (0.5 - faultCellFraction) * effectiveFaultThrowMeters;
-            faultDisplacementMeters += axisWeight * axisFaultDisplacement;
-            warpedOffsetMeters += axisWeight * axisFaultDisplacement;
-            const double distanceToFaultPlaneMeters =
-                std::min(faultCellFraction, 1.0 - faultCellFraction) * constants.faultSpacingMeters;
-            const double axisProximity =
-                1.0 - detail::evaluateHermiteSmoothStep(0.0, constants.faultDamageZoneWidthMeters,
-                                                        distanceToFaultPlaneMeters);
-            faultPlaneProximity = std::max(faultPlaneProximity, axisWeight * axisProximity);
-            if constexpr (ComputeGradient) {
-                const double strikeFaultBendDerivative = 0.08 * constants.faultSpacingMeters *
-                                                         constants.faultBendWaveNumber *
-                                                         std::cos(faultBendAngles[bindingIndex]);
-                const double blockTiltSlope = -axisWeight * effectiveFaultThrowMeters * inverseFaultSpacing;
-                stratigraphicGradientWorld = core::addVectors(
-                    stratigraphicGradientWorld,
-                    core::addVectors(
-                        core::addVectors(
-                            core::scaleVector(dipAxis, blockTiltSlope * constants.sineFaultDip),
-                            core::scaleVector(preparedColumn.radialUpUnit, blockTiltSlope * constants.cosineFaultDip)),
-                        core::scaleVector(strikeAxis, blockTiltSlope * strikeFaultBendDerivative)));
-            }
-        }
+        detail::accumulateStratigraphicAxisDeformation<ComputeGradient>(
+            bindingIndex, axisWeight, dipAxis, strikeAxis, preparedColumn.radialUpUnit, needLimbSines, hasTilt,
+            hasFolds, hasFaults, foldAmplitudeMeters, plungeFrequency, effectiveFaultThrowMeters, inverseFaultSpacing,
+            relativeElevationMeters, rawDipMeters[bindingIndex], limbAngles[bindingIndex], plungeAngles[bindingIndex],
+            faultBendAngles[bindingIndex], trigOutputs, constants, weightedStrikeCoordinateMeters,
+            weightedDipCoordinateMeters, warpedOffsetMeters, faultDisplacementMeters, faultPlaneProximity,
+            stratigraphicGradientWorld);
     }
 
     return StratigraphicWarpSample{

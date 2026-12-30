@@ -4,9 +4,8 @@
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalGlacialCryosphereProfile.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicPlanetaryBasis.hpp"
+#include "terrain-archetypes/fn/InternalPlanetaryLandformOperators.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
-#include "vector/fn/SphericalGeometry.hpp"
-#include "vector/fn/Vector3DoubleOperations.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
 #include <algorithm>
@@ -46,27 +45,9 @@ struct GlacialCryosphereMacroSample {
     const core::Vector3Double& unitDirection, const WorldArchetypeContext& worldContext,
     double horizontalFilterWidthMeters, const std::array<core::Vector3Double, 3U>& basis,
     const std::array<OrogenicPlanetaryAxisFrame, 6U>& frames) noexcept {
-    const double planetRadiusMeters =
-        (std::isfinite(worldContext.planetRadiusMeters) && worldContext.planetRadiusMeters > 0.0)
-            ? worldContext.planetRadiusMeters
-            : defaultPlanetRadiusMeters;
     const std::uint64_t seed = worldContext.planetSeed;
-    const core::Vector3Double sphereSurfaceMeters = core::scaleVector(unitDirection, planetRadiusMeters);
-
-    const double coordinateZero = core::computeDotProduct(sphereSurfaceMeters, basis[0U]);
-    const double coordinateOne = core::computeDotProduct(sphereSurfaceMeters, basis[1U]);
-    const double coordinateTwo = core::computeDotProduct(sphereSurfaceMeters, basis[2U]);
-    const double absoluteZero = std::abs(core::computeDotProduct(unitDirection, basis[0U]));
-    const double absoluteOne = std::abs(core::computeDotProduct(unitDirection, basis[1U]));
-    const double absoluteTwo = std::abs(core::computeDotProduct(unitDirection, basis[2U]));
-    const double dominantProjection = std::max({absoluteZero, absoluteOne, absoluteTwo});
-    const std::array<double, 3U> faceGates{{
-        evaluateHermiteSmoothStep(dominantProjection - 0.14, dominantProjection - 0.02, absoluteZero),
-        evaluateHermiteSmoothStep(dominantProjection - 0.14, dominantProjection - 0.02, absoluteOne),
-        evaluateHermiteSmoothStep(dominantProjection - 0.14, dominantProjection - 0.02, absoluteTwo),
-    }};
-    const std::array<std::array<double, 2U>, 3U> faceCoordinates{
-        {{coordinateOne, coordinateTwo}, {coordinateTwo, coordinateZero}, {coordinateZero, coordinateOne}}};
+    const PlanetaryTriplanarFrame triplanarFrame = buildPlanetaryTriplanarFrame(unitDirection, worldContext, basis);
+    const core::Vector3Double& sphereSurfaceMeters = triplanarFrame.sphereSurfaceMeters;
 
     double combinedWall = 2.0;
     double bestFaceWeightSum = 0.0;
@@ -74,13 +55,14 @@ struct GlacialCryosphereMacroSample {
     double blendedCrevasseDepth = 0.0, blendedCrevasseRim = 0.0, blendedOgiveBlue = 0.0, blendedOgiveWave = 0.0;
     double blendedConfluence = 0.0;
     for (std::size_t faceIndex = 0U; faceIndex < 3U; ++faceIndex) {
-        const double gate = faceGates[faceIndex];
+        const double gate = triplanarFrame.faceGates[faceIndex];
         if (!(gate > 1.0e-4)) {
             continue;
         }
         const GlacialTroughFaceSample faceSample = evaluateGlacialTroughFace(
-            faceCoordinates[faceIndex][0U], faceCoordinates[faceIndex][1U], sphereSurfaceMeters,
-            horizontalFilterWidthMeters, seed ^ (static_cast<std::uint64_t>(faceIndex + 1U) * 0x517CC1B727220A95ULL));
+            triplanarFrame.faceCoordinates[faceIndex][0U], triplanarFrame.faceCoordinates[faceIndex][1U],
+            sphereSurfaceMeters, horizontalFilterWidthMeters,
+            seed ^ (static_cast<std::uint64_t>(faceIndex + 1U) * 0x517CC1B727220A95ULL));
         combinedWall =
             evaluatePolynomialSmoothMinimum(combinedWall, faceSample.combinedWallCoordinate + 2.2 * (1.0 - gate), 0.14);
         const double faceBlendWeight =
@@ -197,41 +179,25 @@ struct GlacialCryosphereMacroSample {
 [[nodiscard]] inline GlacialCryosphereMacroSample evaluateGlacialCryosphereMacroSample(
     const core::Vector3Double& queryPositionMeters, const WorldArchetypeContext& worldContext,
     double horizontalFilterWidthMeters) noexcept {
-    const core::Vector3Double unitDirection = sanitizeUnitDirectionVector(
-        core::finitePosition(queryPositionMeters) && core::computeVectorLength(queryPositionMeters) > 1.0
-            ? queryPositionMeters
-            : worldContext.unitDirection);
-    const double planetRadiusMeters =
-        (std::isfinite(worldContext.planetRadiusMeters) && worldContext.planetRadiusMeters > 0.0)
-            ? worldContext.planetRadiusMeters
-            : defaultPlanetRadiusMeters;
+    const core::Vector3Double unitDirection = resolveQuerySurfaceUnitDirection(queryPositionMeters, worldContext);
+    const double planetRadiusMeters = resolveSafePlanetRadiusMeters(worldContext);
     const auto basis = buildGlobalSeededRotationBasis(worldContext.planetSeed ^ 0x474C414349414C31ULL);
     const auto frames = buildGlobalIcosahedralAxisFrames(worldContext.planetSeed ^ 0x474C414349414C32ULL);
     const GlacialCryospherePointSample center =
         evaluateGlacialCryospherePoint(unitDirection, worldContext, horizontalFilterWidthMeters, basis, frames);
-
-    core::Vector3Double eastTangent{};
-    core::Vector3Double northTangent{};
-    core::computeLocalEastNorthTangents(unitDirection, eastTangent, northTangent);
     const double probeStepMeters = std::clamp(0.45 * horizontalFilterWidthMeters, 1.5, 24.0);
-    const double angularStepRadians = probeStepMeters / planetRadiusMeters;
-    const core::Vector3Double eastDirection = sanitizeUnitDirectionVector(
-        core::addVectors(unitDirection, core::scaleVector(eastTangent, angularStepRadians)));
-    const core::Vector3Double northDirection = sanitizeUnitDirectionVector(
-        core::addVectors(unitDirection, core::scaleVector(northTangent, angularStepRadians)));
-    const double eastReliefMeters =
-        evaluateGlacialCryospherePoint(eastDirection, worldContext, horizontalFilterWidthMeters, basis, frames)
-            .reliefMeters;
-    const double northReliefMeters =
-        evaluateGlacialCryospherePoint(northDirection, worldContext, horizontalFilterWidthMeters, basis, frames)
-            .reliefMeters;
-    const double slopeGradient = std::hypot((eastReliefMeters - center.reliefMeters) / probeStepMeters,
-                                            (northReliefMeters - center.reliefMeters) / probeStepMeters);
+    const MacroLandformSlopeSample slopeSample = evaluatePlanetaryMacroSlopeFromRelief(
+        unitDirection, planetRadiusMeters, center.reliefMeters, probeStepMeters,
+        [&](const core::Vector3Double& probeDirection) noexcept {
+            return evaluateGlacialCryospherePoint(probeDirection, worldContext, horizontalFilterWidthMeters, basis,
+                                                  frames)
+                .reliefMeters;
+        });
 
     return GlacialCryosphereMacroSample{
         .reliefMeters = center.reliefMeters,
-        .macroSlopeGradient = slopeGradient,
-        .macroUpwardNormalCosine = 1.0 / std::sqrt(1.0 + slopeGradient * slopeGradient),
+        .macroSlopeGradient = slopeSample.macroSlopeGradient,
+        .macroUpwardNormalCosine = slopeSample.macroUpwardNormalCosine,
         .combinedWallCoordinate = center.combinedWallCoordinate,
         .medialMoraineWeight = center.medialMoraineWeight,
         .lateralMoraineWeight = center.lateralMoraineWeight,

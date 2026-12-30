@@ -1,6 +1,7 @@
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
 
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
+#include "terrain-archetypes/constant/RegionalArchetypeCompositionTable.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalBolideImpactField.hpp"
 #include "terrain-archetypes/fn/InternalBolideTileCraterCache.hpp"
@@ -10,6 +11,7 @@
 #include "terrain-archetypes/fn/InternalJointedAreniteField.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicFoldBeltField.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicPlanetaryBasis.hpp"
+#include "terrain-archetypes/fn/InternalPlanetaryLandformOperators.hpp"
 #include "terrain-archetypes/fn/InternalStratifiedIncisionField.hpp"
 #include "terrain-archetypes/fn/InternalStratifiedIncisionOverhangs.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
@@ -42,15 +44,32 @@ ArchetypeThreeDimensionalColumnCache prepareArchetypeThreeDimensionalColumnCache
     if (!(cache.primaryWeight > 1.0e-5)) {
         return cache;
     }
+    const RegionalArchetypeComposition& composition = lookupRegionalArchetypeComposition(cache.primaryIdentifier);
+    if (!composition.isLandVolumeStackArchetype) {
+        return cache;
+    }
+    cache.primaryNyquistWeight =
+        composition.threeDimensionalNyquistWavelengthMeters > 0.0
+            ? detail::evaluateWavelengthNyquistWeight(composition.threeDimensionalNyquistWavelengthMeters,
+                                                      cache.horizontalFilterWidthMeters)
+            : (1.0 - detail::evaluateHermiteSmoothStep(1.2, 5.5, cache.horizontalFilterWidthMeters));
+    if (composition.threeDimensionalSecondaryNyquistWavelengthMeters > 0.0) {
+        cache.secondaryNyquistWeight = detail::evaluateWavelengthNyquistWeight(
+            composition.threeDimensionalSecondaryNyquistWavelengthMeters, cache.horizontalFilterWidthMeters);
+    }
+    cache.surfaceWindowInnerMeters = composition.threeDimensionalSurfaceWindowInnerMeters;
+    cache.surfaceWindowOuterMeters = composition.threeDimensionalSurfaceWindowOuterMeters;
+    if (!(cache.primaryNyquistWeight > 1.0e-4) && cache.primaryIdentifier != ArchetypeIdentifier::OrogenicFoldBelt &&
+        cache.primaryIdentifier != ArchetypeIdentifier::StratifiedFluvialIncision) {
+        return cache;
+    }
+
     switch (cache.primaryIdentifier) {
     case ArchetypeIdentifier::OrogenicFoldBelt: {
-        cache.primaryNyquistWeight =
-            1.0 - detail::evaluateHermiteSmoothStep(1.2, 5.5, cache.horizontalFilterWidthMeters);
         cache.gateOne = detail::evaluateHermiteSmoothStep(
             cache.baseElevationMeters - 40.0, cache.baseElevationMeters + 220.0, macroSurfaceElevationMeters);
-        cache.maximumDeltaBoundMeters = 3.6 * cache.primaryWeight * cache.primaryNyquistWeight * cache.gateOne;
-        cache.surfaceWindowInnerMeters = 1.5;
-        cache.surfaceWindowOuterMeters = 6.0;
+        cache.maximumDeltaBoundMeters = composition.threeDimensionalCachedClampMeters * cache.primaryWeight *
+                                        cache.primaryNyquistWeight * cache.gateOne;
         cache.hasActiveThreeDimensionalDetail = cache.primaryNyquistWeight > 1.0e-4 && cache.gateOne > 1.0e-4;
         if (populateMatterParameters) {
             const auto& frames = detail::buildGlobalIcosahedralAxisFrames(cache.planetSeed);
@@ -69,15 +88,10 @@ ArchetypeThreeDimensionalColumnCache prepareArchetypeThreeDimensionalColumnCache
         return cache;
     }
     case ArchetypeIdentifier::StratifiedFluvialIncision: {
-        cache.primaryNyquistWeight = detail::evaluateWavelengthNyquistWeight(14.0, cache.horizontalFilterWidthMeters);
-        cache.secondaryNyquistWeight = detail::evaluateWavelengthNyquistWeight(9.5, cache.horizontalFilterWidthMeters);
         const double totalDepthMeters = 585.0 * detail::computeStratifiedIncisionVigor(worldContext);
         cache.referenceElevationOneMeters = cache.baseElevationMeters + totalDepthMeters;
         cache.scaleOne = 585.0 / std::max(totalDepthMeters, 1.0);
-        const double planetRadius =
-            (std::isfinite(worldContext.planetRadiusMeters) && worldContext.planetRadiusMeters > 0.0)
-                ? worldContext.planetRadiusMeters
-                : defaultPlanetRadiusMeters;
+        const double planetRadius = detail::resolveSafePlanetRadiusMeters(worldContext);
         const core::Vector3Double worldMeters =
             core::scaleVector(cache.unitDirection, planetRadius + macroSurfaceElevationMeters);
         cache.referenceElevationTwoMeters =
@@ -92,34 +106,24 @@ ArchetypeThreeDimensionalColumnCache prepareArchetypeThreeDimensionalColumnCache
                                                (1.0 - detail::evaluateHermiteSmoothStep(420.0, 444.0, macroDepth));
             cache.gateOne = rimGate * floorGate * shaleSoft;
         }
-        cache.maximumDeltaBoundMeters = 2.0 * cache.primaryWeight * cache.primaryNyquistWeight * cache.gateOne;
-        cache.surfaceWindowInnerMeters = 3.5;
-        cache.surfaceWindowOuterMeters = 11.5;
+        cache.maximumDeltaBoundMeters = composition.threeDimensionalCachedClampMeters * cache.primaryWeight *
+                                        cache.primaryNyquistWeight * cache.gateOne;
         cache.hasActiveThreeDimensionalDetail = cache.primaryNyquistWeight > 1.0e-4 && cache.gateOne > 1.0e-4;
         return cache;
     }
     case ArchetypeIdentifier::GlacialCryosphereTrough: {
-        cache.primaryNyquistWeight = detail::evaluateWavelengthNyquistWeight(12.0, cache.horizontalFilterWidthMeters);
-        if (!(cache.primaryNyquistWeight > 1.0e-4)) {
-            return cache;
-        }
         const auto& basis = detail::buildGlobalSeededRotationBasis(cache.planetSeed ^ 0x474C414349414C31ULL);
         const auto& frames = detail::buildGlobalIcosahedralAxisFrames(cache.planetSeed ^ 0x474C414349414C32ULL);
         const auto point = detail::evaluateGlacialCryospherePoint(cache.unitDirection, worldContext,
                                                                   cache.horizontalFilterWidthMeters, basis, frames);
         cache.gateOne = detail::evaluateHermiteSmoothStep(0.10, 0.42, point.crevasseDepthFraction);
         cache.gateTwo = detail::evaluateHermiteSmoothStep(0.28, 0.68, point.nunatakExposure);
-        cache.maximumDeltaBoundMeters = 1.7 * cache.primaryWeight * cache.primaryNyquistWeight;
-        cache.surfaceWindowInnerMeters = 2.5;
-        cache.surfaceWindowOuterMeters = 9.5;
+        cache.maximumDeltaBoundMeters =
+            composition.threeDimensionalCachedClampMeters * cache.primaryWeight * cache.primaryNyquistWeight;
         cache.hasActiveThreeDimensionalDetail = cache.gateOne > 1.0e-4 || cache.gateTwo > 1.0e-4;
         return cache;
     }
     case ArchetypeIdentifier::JointedArenitePillarField: {
-        cache.primaryNyquistWeight = detail::evaluateWavelengthNyquistWeight(26.0, cache.horizontalFilterWidthMeters);
-        if (!(cache.primaryNyquistWeight > 1.0e-4)) {
-            return cache;
-        }
         const auto& basis = detail::buildGlobalSeededRotationBasis(cache.planetSeed ^ 0x4152454E49544531ULL);
         const auto& frames = detail::buildGlobalIcosahedralAxisFrames(cache.planetSeed ^ 0x4152454E49544532ULL);
         const auto point = detail::evaluateJointedArenitePoint(cache.unitDirection, worldContext,
@@ -128,36 +132,27 @@ ArchetypeThreeDimensionalColumnCache prepareArchetypeThreeDimensionalColumnCache
         const double floorGate = detail::evaluateHermiteSmoothStep(
             9.0, 18.0, macroSurfaceElevationMeters - cache.referenceElevationOneMeters);
         cache.gateOne = floorGate * (1.0 - 0.90 * point.pillarSummitMask);
-        cache.maximumDeltaBoundMeters = 2.1 * cache.primaryWeight * cache.primaryNyquistWeight * cache.gateOne;
-        cache.surfaceWindowInnerMeters = 5.5;
-        cache.surfaceWindowOuterMeters = 15.0;
+        cache.maximumDeltaBoundMeters = composition.threeDimensionalCachedClampMeters * cache.primaryWeight *
+                                        cache.primaryNyquistWeight * cache.gateOne;
         cache.hasActiveThreeDimensionalDetail = cache.gateOne > 1.0e-4;
         return cache;
     }
     case ArchetypeIdentifier::CarbonateCascadeTerrace: {
-        cache.primaryNyquistWeight = detail::evaluateWavelengthNyquistWeight(12.5, cache.horizontalFilterWidthMeters);
-        if (!(cache.primaryNyquistWeight > 1.0e-4)) {
-            return cache;
-        }
         const auto& basis = detail::buildGlobalSeededRotationBasis(cache.planetSeed ^ 0x4341534341444531ULL);
         const auto& frames = detail::buildGlobalIcosahedralAxisFrames(cache.planetSeed ^ 0x4341534341444532ULL);
         const auto point = detail::evaluateCarbonateCascadePoint(cache.unitDirection, worldContext,
                                                                  cache.horizontalFilterWidthMeters, basis, frames);
         const double poolProtection = 1.0 - detail::evaluateHermiteSmoothStep(0.05, 0.30, point.poolWaterMask);
+        const double spillwaySmoothingScale = 1.0 - 0.72 * std::clamp(point.spillwayWaterfallMask, 0.0, 1.0);
         cache.gateOne = detail::evaluateHermiteSmoothStep(0.18, 0.72, point.damCurtainWallMask) *
-                        point.corridorInteriorMask * poolProtection;
+                        point.corridorInteriorMask * poolProtection * spillwaySmoothingScale;
         cache.referenceElevationOneMeters = cache.baseElevationMeters + point.rimstoneLipElevationOffsetMeters;
-        cache.maximumDeltaBoundMeters = 1.35 * cache.primaryWeight * cache.primaryNyquistWeight * cache.gateOne;
-        cache.surfaceWindowInnerMeters = 3.0;
-        cache.surfaceWindowOuterMeters = 9.5;
+        cache.maximumDeltaBoundMeters = composition.threeDimensionalCachedClampMeters * cache.primaryWeight *
+                                        cache.primaryNyquistWeight * cache.gateOne;
         cache.hasActiveThreeDimensionalDetail = cache.gateOne > 1.0e-4;
         return cache;
     }
     case ArchetypeIdentifier::HumusCanopyFloor: {
-        cache.primaryNyquistWeight = detail::evaluateWavelengthNyquistWeight(12.5, cache.horizontalFilterWidthMeters);
-        if (!(cache.primaryNyquistWeight > 1.0e-4)) {
-            return cache;
-        }
         const auto& basis =
             detail::buildGlobalSeededRotationBasis(cache.planetSeed ^ detail::humusCanopyFloorBasisSeedSalt);
         const auto& frames =
@@ -168,18 +163,13 @@ ArchetypeThreeDimensionalColumnCache prepareArchetypeThreeDimensionalColumnCache
         cache.gateOne = detail::evaluateHermiteSmoothStep(0.14, 0.56, point.cutBankWallMask);
         cache.gateTwo = detail::evaluateHermiteSmoothStep(0.12, 0.56, point.moundSlumpMask);
         cache.referenceElevationOneMeters = cache.baseElevationMeters + point.gullyRimElevationOffsetMeters;
-        cache.maximumDeltaBoundMeters = 1.25 * cache.primaryWeight * cache.primaryNyquistWeight * cache.gateThree;
-        cache.surfaceWindowInnerMeters = 2.5;
-        cache.surfaceWindowOuterMeters = 8.5;
+        cache.maximumDeltaBoundMeters = composition.threeDimensionalCachedClampMeters * cache.primaryWeight *
+                                        cache.primaryNyquistWeight * cache.gateThree;
         cache.hasActiveThreeDimensionalDetail =
             cache.gateThree > 1.0e-4 && (cache.gateOne > 1.0e-4 || cache.gateTwo > 1.0e-4);
         return cache;
     }
     case ArchetypeIdentifier::BolideImpactField: {
-        cache.primaryNyquistWeight = detail::evaluateWavelengthNyquistWeight(14.5, cache.horizontalFilterWidthMeters);
-        if (!(cache.primaryNyquistWeight > 1.0e-4)) {
-            return cache;
-        }
         const auto& frames =
             detail::buildGlobalIcosahedralAxisFrames(cache.planetSeed ^ detail::bolideImpactFrameSeedSalt);
         const auto point = (preparedBolideCraters != nullptr && preparedBolideCraters->valid)
@@ -193,9 +183,8 @@ ArchetypeThreeDimensionalColumnCache prepareArchetypeThreeDimensionalColumnCache
                                   0.65 * detail::evaluateHermiteSmoothStep(0.45, 0.85, point.radialRidgeCrestMask)}) *
                         (1.0 - 0.85 * point.craterFloorMask);
         cache.referenceElevationOneMeters = cache.baseElevationMeters + point.rimReferenceElevationOffsetMeters;
-        cache.maximumDeltaBoundMeters = 1.85 * cache.primaryWeight * cache.primaryNyquistWeight * cache.gateOne;
-        cache.surfaceWindowInnerMeters = 2.5;
-        cache.surfaceWindowOuterMeters = 8.5;
+        cache.maximumDeltaBoundMeters = composition.threeDimensionalCachedClampMeters * cache.primaryWeight *
+                                        cache.primaryNyquistWeight * cache.gateOne;
         cache.hasActiveThreeDimensionalDetail = cache.gateOne > 1.0e-4;
         return cache;
     }

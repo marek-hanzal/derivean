@@ -2,6 +2,7 @@
 
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/schema/ArchetypeLodContext.hpp"
+#include "terrain-archetypes/schema/ScaledLatticeCellCoordinates.hpp"
 #include "vector/fn/SphericalGeometry.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "vector/schema/Vector3Double.hpp"
@@ -134,42 +135,47 @@ namespace derivean::engine::terrainArchetypes::detail {
     return mixSplitMix64Bits(planetSeed ^ mixedX ^ (mixedY << 1U) ^ (mixedZ << 2U));
 }
 
-// Deterministic 3D Worley cell-boundary distance (secondNearest - nearest) in [0, 1] for fractured crust plates.
-[[nodiscard]] inline double evaluateCellularFractureEdgeDistance(const core::Vector3Double& positionMeters,
-                                                                 double cellScaleMeters,
-                                                                 std::uint64_t planetSeed) noexcept {
-    if (!(cellScaleMeters > 0.0) || !std::isfinite(positionMeters.coordinateX) ||
-        !std::isfinite(positionMeters.coordinateY) || !std::isfinite(positionMeters.coordinateZ)) {
-        return 0.5;
-    }
+[[nodiscard]] inline ScaledLatticeCellCoordinates computeScaledLatticeCellCoordinates(
+    const core::Vector3Double& positionMeters, double cellScaleMeters) noexcept {
     const double scaledX = positionMeters.coordinateX / cellScaleMeters;
     const double scaledY = positionMeters.coordinateY / cellScaleMeters;
     const double scaledZ = positionMeters.coordinateZ / cellScaleMeters;
     const double floorX = std::floor(scaledX);
     const double floorY = std::floor(scaledY);
     const double floorZ = std::floor(scaledZ);
-    const std::int64_t baseCellX = static_cast<std::int64_t>(floorX);
-    const std::int64_t baseCellY = static_cast<std::int64_t>(floorY);
-    const std::int64_t baseCellZ = static_cast<std::int64_t>(floorZ);
-    const double fractionX = scaledX - floorX;
-    const double fractionY = scaledY - floorY;
-    const double fractionZ = scaledZ - floorZ;
+    return ScaledLatticeCellCoordinates{
+        .baseCellX = static_cast<std::int64_t>(floorX),
+        .baseCellY = static_cast<std::int64_t>(floorY),
+        .baseCellZ = static_cast<std::int64_t>(floorZ),
+        .fractionX = scaledX - floorX,
+        .fractionY = scaledY - floorY,
+        .fractionZ = scaledZ - floorZ,
+    };
+}
 
+// Deterministic 3D Worley cell-boundary distance (secondNearest - nearest) in [0, 1] for fractured crust plates.
+[[nodiscard]] inline double evaluateCellularFractureEdgeDistance(const core::Vector3Double& positionMeters,
+                                                                 double cellScaleMeters,
+                                                                 std::uint64_t planetSeed) noexcept {
+    if (!(cellScaleMeters > 0.0) || !core::finitePosition(positionMeters)) {
+        return 0.5;
+    }
+    const ScaledLatticeCellCoordinates cell = computeScaledLatticeCellCoordinates(positionMeters, cellScaleMeters);
     double nearestSquaredDistance = std::numeric_limits<double>::infinity();
     double secondNearestSquaredDistance = std::numeric_limits<double>::infinity();
     for (std::int64_t offsetZ = -1; offsetZ <= 1; ++offsetZ) {
         for (std::int64_t offsetY = -1; offsetY <= 1; ++offsetY) {
             for (std::int64_t offsetX = -1; offsetX <= 1; ++offsetX) {
-                const std::uint64_t cellHash =
-                    hashLatticeCoordinates(baseCellX + offsetX, baseCellY + offsetY, baseCellZ + offsetZ, planetSeed);
+                const std::uint64_t cellHash = hashLatticeCoordinates(
+                    cell.baseCellX + offsetX, cell.baseCellY + offsetY, cell.baseCellZ + offsetZ, planetSeed);
                 const std::uint64_t hashY = mixSplitMix64Bits(cellHash ^ 0x517CC1B727220A95ULL);
                 const std::uint64_t hashZ = mixSplitMix64Bits(hashY ^ 0x2545F4914F6CDD1DULL);
-                const double jitterX = 0.15 + 0.70 * convertBitsToUnitDouble(cellHash);
-                const double jitterY = 0.15 + 0.70 * convertBitsToUnitDouble(hashY);
-                const double jitterZ = 0.15 + 0.70 * convertBitsToUnitDouble(hashZ);
-                const double deltaX = static_cast<double>(offsetX) + jitterX - fractionX;
-                const double deltaY = static_cast<double>(offsetY) + jitterY - fractionY;
-                const double deltaZ = static_cast<double>(offsetZ) + jitterZ - fractionZ;
+                const double deltaX =
+                    static_cast<double>(offsetX) + 0.15 + 0.70 * convertBitsToUnitDouble(cellHash) - cell.fractionX;
+                const double deltaY =
+                    static_cast<double>(offsetY) + 0.15 + 0.70 * convertBitsToUnitDouble(hashY) - cell.fractionY;
+                const double deltaZ =
+                    static_cast<double>(offsetZ) + 0.15 + 0.70 * convertBitsToUnitDouble(hashZ) - cell.fractionZ;
                 const double squaredDistance = deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ;
                 if (squaredDistance < nearestSquaredDistance) {
                     secondNearestSquaredDistance = nearestSquaredDistance;
@@ -180,36 +186,26 @@ namespace derivean::engine::terrainArchetypes::detail {
             }
         }
     }
-    const double edgeDelta = std::sqrt(secondNearestSquaredDistance) - std::sqrt(nearestSquaredDistance);
-    return std::clamp(edgeDelta, 0.0, 1.0);
+    return std::clamp(std::sqrt(secondNearestSquaredDistance) - std::sqrt(nearestSquaredDistance), 0.0, 1.0);
 }
 
 // Smooth deterministic 3D trilinear value noise in [-1, 1] for subtle bathymetric bed micro-relief.
 [[nodiscard]] inline double evaluateSmoothLatticeNoiseSigned(const core::Vector3Double& positionMeters,
                                                              double cellScaleMeters,
                                                              std::uint64_t planetSeed) noexcept {
-    if (!(cellScaleMeters > 0.0) || !std::isfinite(positionMeters.coordinateX) ||
-        !std::isfinite(positionMeters.coordinateY) || !std::isfinite(positionMeters.coordinateZ)) {
+    if (!(cellScaleMeters > 0.0) || !core::finitePosition(positionMeters)) {
         return 0.0;
     }
-    const double scaledX = positionMeters.coordinateX / cellScaleMeters;
-    const double scaledY = positionMeters.coordinateY / cellScaleMeters;
-    const double scaledZ = positionMeters.coordinateZ / cellScaleMeters;
-    const double floorX = std::floor(scaledX);
-    const double floorY = std::floor(scaledY);
-    const double floorZ = std::floor(scaledZ);
-    const std::int64_t baseX = static_cast<std::int64_t>(floorX);
-    const std::int64_t baseY = static_cast<std::int64_t>(floorY);
-    const std::int64_t baseZ = static_cast<std::int64_t>(floorZ);
-    const double fractionX = std::clamp(scaledX - floorX, 0.0, 1.0);
-    const double fractionY = std::clamp(scaledY - floorY, 0.0, 1.0);
-    const double fractionZ = std::clamp(scaledZ - floorZ, 0.0, 1.0);
+    const ScaledLatticeCellCoordinates cell = computeScaledLatticeCellCoordinates(positionMeters, cellScaleMeters);
+    const double fractionX = std::clamp(cell.fractionX, 0.0, 1.0);
+    const double fractionY = std::clamp(cell.fractionY, 0.0, 1.0);
+    const double fractionZ = std::clamp(cell.fractionZ, 0.0, 1.0);
     const double smoothX = fractionX * fractionX * (3.0 - 2.0 * fractionX);
     const double smoothY = fractionY * fractionY * (3.0 - 2.0 * fractionY);
     const double smoothZ = fractionZ * fractionZ * (3.0 - 2.0 * fractionZ);
     const auto cornerValue = [&](std::int64_t offsetX, std::int64_t offsetY, std::int64_t offsetZ) noexcept -> double {
-        return 2.0 * convertBitsToUnitDouble(
-                         hashLatticeCoordinates(baseX + offsetX, baseY + offsetY, baseZ + offsetZ, planetSeed)) -
+        return 2.0 * convertBitsToUnitDouble(hashLatticeCoordinates(cell.baseCellX + offsetX, cell.baseCellY + offsetY,
+                                                                    cell.baseCellZ + offsetZ, planetSeed)) -
                1.0;
     };
     const auto mixScalar = [](double first, double second, double weight) noexcept {

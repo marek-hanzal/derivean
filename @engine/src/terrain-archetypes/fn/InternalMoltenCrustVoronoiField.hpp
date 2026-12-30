@@ -59,22 +59,14 @@ struct MoltenCrustVoronoiCellHit {
     if (!(periodMeters > 0.0) || !core::finitePosition(positionMeters)) {
         return core::Vector3Double{0.0, 0.0, 0.0};
     }
-    const double scaledX = positionMeters.coordinateX / periodMeters;
-    const double scaledY = positionMeters.coordinateY / periodMeters;
-    const double scaledZ = positionMeters.coordinateZ / periodMeters;
-    const double floorX = std::floor(scaledX);
-    const double floorY = std::floor(scaledY);
-    const double floorZ = std::floor(scaledZ);
-    const std::int64_t baseX = static_cast<std::int64_t>(floorX);
-    const std::int64_t baseY = static_cast<std::int64_t>(floorY);
-    const std::int64_t baseZ = static_cast<std::int64_t>(floorZ);
-    const double smoothX = evaluateHermiteSmoothStep(0.0, 1.0, scaledX - floorX);
-    const double smoothY = evaluateHermiteSmoothStep(0.0, 1.0, scaledY - floorY);
-    const double smoothZ = evaluateHermiteSmoothStep(0.0, 1.0, scaledZ - floorZ);
+    const ScaledLatticeCellCoordinates cell = computeScaledLatticeCellCoordinates(positionMeters, periodMeters);
+    const double smoothX = evaluateHermiteSmoothStep(0.0, 1.0, cell.fractionX);
+    const double smoothY = evaluateHermiteSmoothStep(0.0, 1.0, cell.fractionY);
+    const double smoothZ = evaluateHermiteSmoothStep(0.0, 1.0, cell.fractionZ);
 
     const auto corner = [&](std::int64_t offsetX, std::int64_t offsetY, std::int64_t offsetZ) noexcept {
         return convertMoltenHashToSignedTriple(
-            hashMoltenCrustLattice(baseX + offsetX, baseY + offsetY, baseZ + offsetZ, seed));
+            hashMoltenCrustLattice(cell.baseCellX + offsetX, cell.baseCellY + offsetY, cell.baseCellZ + offsetZ, seed));
     };
     const auto blendVectors = [](const core::Vector3Double& first, const core::Vector3Double& second,
                                  double weight) noexcept {
@@ -98,18 +90,7 @@ struct MoltenCrustVoronoiCellHit {
     if (!(cellScaleMeters > 0.0) || !core::finitePosition(positionMeters)) {
         return MoltenCrustVoronoiCellHit{.edgeDistanceMeters = 0.5 * cellScaleMeters, .cellHash = seed};
     }
-    const double scaledX = positionMeters.coordinateX / cellScaleMeters;
-    const double scaledY = positionMeters.coordinateY / cellScaleMeters;
-    const double scaledZ = positionMeters.coordinateZ / cellScaleMeters;
-    const double floorX = std::floor(scaledX);
-    const double floorY = std::floor(scaledY);
-    const double floorZ = std::floor(scaledZ);
-    const std::int64_t baseCellX = static_cast<std::int64_t>(floorX);
-    const std::int64_t baseCellY = static_cast<std::int64_t>(floorY);
-    const std::int64_t baseCellZ = static_cast<std::int64_t>(floorZ);
-    const double localX = scaledX - floorX;
-    const double localY = scaledY - floorY;
-    const double localZ = scaledZ - floorZ;
+    const ScaledLatticeCellCoordinates cell = computeScaledLatticeCellCoordinates(positionMeters, cellScaleMeters);
 
     double bestSquaredDistance = std::numeric_limits<double>::infinity();
     double secondSquaredDistance = std::numeric_limits<double>::infinity();
@@ -120,12 +101,12 @@ struct MoltenCrustVoronoiCellHit {
     for (std::int64_t offsetZ = -1; offsetZ <= 1; ++offsetZ) {
         for (std::int64_t offsetY = -1; offsetY <= 1; ++offsetY) {
             for (std::int64_t offsetX = -1; offsetX <= 1; ++offsetX) {
-                const std::uint64_t cellHash =
-                    hashMoltenCrustLattice(baseCellX + offsetX, baseCellY + offsetY, baseCellZ + offsetZ, seed);
+                const std::uint64_t cellHash = hashMoltenCrustLattice(
+                    cell.baseCellX + offsetX, cell.baseCellY + offsetY, cell.baseCellZ + offsetZ, seed);
                 const core::Vector3Double jitter = convertMoltenHashToSignedTriple(cellHash);
-                const double deltaX = static_cast<double>(offsetX) + 0.50 + 0.36 * jitter.coordinateX - localX;
-                const double deltaY = static_cast<double>(offsetY) + 0.50 + 0.36 * jitter.coordinateY - localY;
-                const double deltaZ = static_cast<double>(offsetZ) + 0.50 + 0.36 * jitter.coordinateZ - localZ;
+                const double deltaX = static_cast<double>(offsetX) + 0.50 + 0.36 * jitter.coordinateX - cell.fractionX;
+                const double deltaY = static_cast<double>(offsetY) + 0.50 + 0.36 * jitter.coordinateY - cell.fractionY;
+                const double deltaZ = static_cast<double>(offsetZ) + 0.50 + 0.36 * jitter.coordinateZ - cell.fractionZ;
                 const double squaredDistance = deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ;
                 if (squaredDistance < bestSquaredDistance) {
                     secondSquaredDistance = bestSquaredDistance;

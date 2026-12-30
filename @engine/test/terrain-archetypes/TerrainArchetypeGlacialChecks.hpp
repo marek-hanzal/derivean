@@ -8,7 +8,7 @@
 #include "terrain-archetypes/fn/EvaluateLocalFeatureArchetype.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
 #include "terrain-archetypes/fn/InternalGlacialCryosphereField.hpp"
-#include "terrain-archetypes/fn/InternalGlacialCryosphereMatter.hpp"
+#include "terrain-archetypes/fn/InternalOrogenicAndGlacialProjections.hpp"
 #include "vector/fn/SphericalGeometry.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -151,13 +151,13 @@ namespace derivean::engine::test::detail {
                                                                                .medialMoraineWeight = 0.92};
     const terrainArchetypes::detail::GlacialCryospherePointSample nunatakPoint{.combinedWallCoordinate = 1.20,
                                                                                .nunatakExposure = 0.95};
-    const auto snowMatter = terrainArchetypes::detail::evaluateGlacialCryosphereSurfaceMatter(
+    const auto snowMatter = terrainArchetypes::detail::projectGlacialCryosphereSurfaceMatter(
         probePosition, glacialContext.elevationMeters + 70.0, 0.98, snowPoint, glacialContext);
-    const auto crevasseMatter = terrainArchetypes::detail::evaluateGlacialCryosphereSurfaceMatter(
+    const auto crevasseMatter = terrainArchetypes::detail::projectGlacialCryosphereSurfaceMatter(
         probePosition, glacialContext.elevationMeters + 60.0, 0.55, crevassePoint, glacialContext);
-    const auto moraineMatter = terrainArchetypes::detail::evaluateGlacialCryosphereSurfaceMatter(
+    const auto moraineMatter = terrainArchetypes::detail::projectGlacialCryosphereSurfaceMatter(
         probePosition, glacialContext.elevationMeters + 78.0, 0.90, morainePoint, glacialContext);
-    const auto nunatakMatter = terrainArchetypes::detail::evaluateGlacialCryosphereSurfaceMatter(
+    const auto nunatakMatter = terrainArchetypes::detail::projectGlacialCryosphereSurfaceMatter(
         probePosition, glacialContext.elevationMeters + 680.0, 0.48, nunatakPoint, glacialContext);
     const bool opticalThreeToneValid =
         snowMatter.linearAlbedoRgb.r > 0.75f &&

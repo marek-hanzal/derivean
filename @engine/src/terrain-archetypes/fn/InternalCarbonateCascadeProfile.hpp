@@ -3,6 +3,8 @@
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalCarbonateCascadeFaceFluid.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicPlanetaryBasis.hpp"
+#include "terrain-archetypes/fn/InternalPlanetaryLandformOperators.hpp"
+#include "terrain-archetypes/schema/CarbonateCascadePointSample.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
@@ -13,8 +15,6 @@
 
 namespace derivean::engine::terrainArchetypes::detail {
 
-inline constexpr double carbonateCascadeBaseFloorMeters = 10.5;
-inline constexpr double carbonateCascadeMinimumReliefMeters = 8.5;
 inline constexpr double carbonateCascadeTierSpacingMeters = 38.0;
 inline constexpr double carbonateCascadeTierStepHeightMeters = 5.8;
 inline constexpr double carbonateCascadeBayWidthMeters = 74.0;
@@ -23,27 +23,9 @@ inline constexpr double carbonateCascadeWatershedPeriodMeters = 2'800.0;
 inline constexpr double carbonateCascadeActiveFlightMeters = 988.0;
 
 struct CarbonateCascadeFaceSample {
-    double reliefMeters = carbonateCascadeBaseFloorMeters;
-    double cascadeFloorElevationOffsetMeters = carbonateCascadeBaseFloorMeters;
-    double corridorInteriorMask = 0.0;
-    double poolWaterMask = 0.0;
-    double poolShallowRimFactor = 0.0;
-    double travertineRimMask = 0.0;
-    double damCurtainWallMask = 0.0;
-    double spillwayWaterfallMask = 0.0;
-    double waterfallSplashMask = 0.0;
-    double rimstoneLipElevationOffsetMeters = carbonateCascadeBaseFloorMeters;
-    double flutePhase = 0.5;
-    double poolToneSeed = 0.5;
-    double effectiveUpslopeMeters = 0.0;
-    double lateralNormalizedDistance = 0.0;
-    double fluidSurfaceElevationOffsetMeters = carbonateCascadeBaseFloorMeters;
-    double fluidDepthMeters = 0.0;
-    double flowVelocityMetersPerSecond = 0.0;
-    double aerationFraction = 0.0;
+    CarbonateCascadePointSample point{};
     double downhillFaceAcross = 0.0;
     double downhillFaceAlong = -1.0;
-    bool hasChannelWater = false;
 };
 
 [[nodiscard]] inline double computeCarbonateCascadeVigor(const WorldArchetypeContext& worldContext) noexcept {
@@ -91,12 +73,9 @@ struct CarbonateCascadeFaceSample {
     const double corridorInteriorMask = 1.0 - evaluateHermiteSmoothStep(0.68, 0.96, normalizedLateral);
 
     // Monotonic smooth watershed descent: flat lower turquoise lagoon -> 26-tier cascade flight -> upper spring basin.
-    const double watershedPhase =
-        wrapUnitIntervalPhase((faceAlongMeters + 340.0) / carbonateCascadeWatershedPeriodMeters);
-    const double rawTriangle = 1.0 - 2.0 * std::abs(watershedPhase - 0.5);
-    const double smoothedTriangle =
-        evaluatePolynomialSmoothMinimum(evaluatePolynomialSmoothMaximum(rawTriangle, 0.08, 0.08), 0.92, 0.08);
-    const double normalizedUpslope = std::clamp((smoothedTriangle - 0.08) / 0.84, 0.0, 1.0);
+    double watershedPhase = 0.0;
+    const double normalizedUpslope =
+        evaluateSmoothedWatershedRamp(faceAlongMeters, 340.0, carbonateCascadeWatershedPeriodMeters, watershedPhase);
     const double clampedLateralRatio = std::min(normalizedLateral, 1.0);
     const double bowlCupMeters = 84.0 * clampedLateralRatio * clampedLateralRatio;
     const double effectiveUpslopeMeters = normalizedUpslope * carbonateCascadeActiveFlightMeters + bowlCupMeters;
@@ -204,32 +183,37 @@ struct CarbonateCascadeFaceSample {
         watershedPhase, meanderSlopeAlong, lateralMeters, corridorHalfWidthMeters);
 
     return CarbonateCascadeFaceSample{
-        .reliefMeters = totalReliefMeters,
-        .cascadeFloorElevationOffsetMeters = std::max(carbonateCascadeMinimumReliefMeters, cascadeElevationMeters),
-        .corridorInteriorMask = corridorInteriorMask,
-        .poolWaterMask =
-            std::clamp(std::lerp(macroPoolBand, detailedPoolMask, nyquistScallops) * corridorInteriorMask, 0.0, 1.0),
-        .poolShallowRimFactor = std::clamp(std::lerp(0.26, detailedShallowFactor, nyquistScallops), 0.0, 1.0),
-        .travertineRimMask =
-            std::clamp(std::lerp(macroRimBand, rimBell, nyquistScallops) * corridorInteriorMask, 0.0, 1.0),
-        .damCurtainWallMask =
-            std::clamp(std::lerp(macroWallBand, detailedWallMask, nyquistScallops) * corridorInteriorMask, 0.0, 1.0),
-        .spillwayWaterfallMask = std::clamp(
-            std::lerp(macroSpillwayBand, detailedSpillwayMask, nyquistScallops) * corridorInteriorMask, 0.0, 1.0),
-        .waterfallSplashMask = std::clamp(detailedSplashMask * detailedStepWeight, 0.0, 1.0),
-        .rimstoneLipElevationOffsetMeters =
-            std::lerp(continuousMacroElevationMeters, rimCrestElevationOffsetMeters, detailedStepWeight),
-        .flutePhase = std::clamp(flutePhase, 0.0, 1.0),
-        .poolToneSeed = std::clamp(poolToneSeed, 0.0, 1.0),
-        .effectiveUpslopeMeters = effectiveUpslopeMeters,
-        .lateralNormalizedDistance = normalizedLateral,
-        .fluidSurfaceElevationOffsetMeters = fluidState.waterElevationOffsetMeters,
-        .fluidDepthMeters = fluidState.fluidDepthMeters,
-        .flowVelocityMetersPerSecond = fluidState.flowVelocityMetersPerSecond,
-        .aerationFraction = fluidState.aerationFraction,
+        .point =
+            CarbonateCascadePointSample{
+                .reliefMeters = totalReliefMeters,
+                .cascadeFloorElevationOffsetMeters =
+                    std::max(carbonateCascadeMinimumReliefMeters, cascadeElevationMeters),
+                .corridorInteriorMask = corridorInteriorMask,
+                .poolWaterMask = std::clamp(
+                    std::lerp(macroPoolBand, detailedPoolMask, nyquistScallops) * corridorInteriorMask, 0.0, 1.0),
+                .poolShallowRimFactor = std::clamp(std::lerp(0.26, detailedShallowFactor, nyquistScallops), 0.0, 1.0),
+                .travertineRimMask =
+                    std::clamp(std::lerp(macroRimBand, rimBell, nyquistScallops) * corridorInteriorMask, 0.0, 1.0),
+                .damCurtainWallMask = std::clamp(
+                    std::lerp(macroWallBand, detailedWallMask, nyquistScallops) * corridorInteriorMask, 0.0, 1.0),
+                .spillwayWaterfallMask = std::clamp(
+                    std::lerp(macroSpillwayBand, detailedSpillwayMask, nyquistScallops) * corridorInteriorMask, 0.0,
+                    1.0),
+                .waterfallSplashMask = std::clamp(detailedSplashMask * detailedStepWeight, 0.0, 1.0),
+                .rimstoneLipElevationOffsetMeters =
+                    std::lerp(continuousMacroElevationMeters, rimCrestElevationOffsetMeters, detailedStepWeight),
+                .flutePhase = std::clamp(flutePhase, 0.0, 1.0),
+                .poolToneSeed = std::clamp(poolToneSeed, 0.0, 1.0),
+                .effectiveUpslopeMeters = effectiveUpslopeMeters,
+                .lateralNormalizedDistance = normalizedLateral,
+                .fluidSurfaceElevationOffsetMeters = fluidState.waterElevationOffsetMeters,
+                .fluidDepthMeters = fluidState.fluidDepthMeters,
+                .flowVelocityMetersPerSecond = fluidState.flowVelocityMetersPerSecond,
+                .aerationFraction = fluidState.aerationFraction,
+                .hasChannelWater = fluidState.hasChannelWater,
+            },
         .downhillFaceAcross = fluidState.downhillFaceAcross,
         .downhillFaceAlong = fluidState.downhillFaceAlong,
-        .hasChannelWater = fluidState.hasChannelWater,
     };
 }
 

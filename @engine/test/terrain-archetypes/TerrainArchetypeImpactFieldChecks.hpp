@@ -8,8 +8,8 @@
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalDetail.hpp"
 #include "terrain-archetypes/fn/EvaluateLocalFeatureArchetype.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
+#include "terrain-archetypes/fn/InternalBolideAndAreniteProjections.hpp"
 #include "terrain-archetypes/fn/InternalBolideImpactField.hpp"
-#include "terrain-archetypes/fn/InternalBolideImpactMatter.hpp"
 #include "vector/fn/SphericalGeometry.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -189,17 +189,17 @@ namespace derivean::engine::test::detail {
         copy.carbonateFraction = carbonate;
         return copy;
     };
-    const auto rimBedrock = terrainArchetypes::detail::evaluateBolideImpactSurfaceMatter(
+    const auto rimBedrock = terrainArchetypes::detail::projectBolideImpactSurfaceMatter(
         rimWorldPosition, rimElevationMeters, 0.55, {.rimScarpMask = 0.95}, impactContext);
-    const auto floorRegolith = terrainArchetypes::detail::evaluateBolideImpactSurfaceMatter(
+    const auto floorRegolith = terrainArchetypes::detail::projectBolideImpactSurfaceMatter(
         rimWorldPosition, rimElevationMeters - 120.0, 0.98, {.craterFloorMask = 0.95}, impactContext);
-    const auto chuteTalus = terrainArchetypes::detail::evaluateBolideImpactSurfaceMatter(
+    const auto chuteTalus = terrainArchetypes::detail::projectBolideImpactSurfaceMatter(
         rimWorldPosition, rimElevationMeters - 40.0, 0.80, {.slumpChuteTalusMask = 0.95}, impactContext);
-    const auto maficBedrock = terrainArchetypes::detail::evaluateBolideImpactSurfaceMatter(
+    const auto maficBedrock = terrainArchetypes::detail::projectBolideImpactSurfaceMatter(
         rimWorldPosition, rimElevationMeters, 0.55, {.rimScarpMask = 0.95}, makeCompositionContext(0.94, 0.06, 0.0));
-    const auto felsicBedrock = terrainArchetypes::detail::evaluateBolideImpactSurfaceMatter(
+    const auto felsicBedrock = terrainArchetypes::detail::projectBolideImpactSurfaceMatter(
         rimWorldPosition, rimElevationMeters, 0.55, {.rimScarpMask = 0.95}, makeCompositionContext(0.06, 0.94, 0.0));
-    const auto carbonateBedrock = terrainArchetypes::detail::evaluateBolideImpactSurfaceMatter(
+    const auto carbonateBedrock = terrainArchetypes::detail::projectBolideImpactSurfaceMatter(
         rimWorldPosition, rimElevationMeters, 0.55, {.rimScarpMask = 0.95}, makeCompositionContext(0.04, 0.06, 0.90));
 
     if (!(rimBedrock.linearAlbedoRgb.r > floorRegolith.linearAlbedoRgb.r &&

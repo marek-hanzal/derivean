@@ -2,8 +2,8 @@
 
 #include "terrain-archetypes/TerrainArchetypeTestHelpers.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
+#include "terrain-archetypes/fn/InternalOrogenicAndGlacialProjections.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicFoldBeltField.hpp"
-#include "terrain-archetypes/fn/InternalOrogenicSurfaceMatter.hpp"
 #include "terrain-archetypes/fn/InternalRegionalArchetypeScoring.hpp"
 #include "terrain-archetypes/fn/InternalStratifiedIncisionFlutes.hpp"
 #include "vector/fn/SphericalGeometry.hpp"
@@ -61,13 +61,13 @@ namespace derivean::engine::test::detail {
     const double flankElevationMeters = alpineContext.elevationMeters + 380.0;
     const core::Vector3Double flankPosition =
         core::scaleVector(alpineContext.unitDirection, alpineContext.planetRadiusMeters + flankElevationMeters);
-    const auto couloirMatter = terrainArchetypes::detail::evaluateOrogenicSurfaceMatter(
+    const auto couloirMatter = terrainArchetypes::detail::projectOrogenicFoldBeltSurfaceMatter(
         flankPosition, flankElevationMeters, 0.61,
-        terrainArchetypes::detail::OrogenicGeomorphologyFactors{.couloirConcavity = 0.85, .buttressExposure = 0.0},
+        terrainArchetypes::detail::OrogenicReliefPointSample{.couloirConcavity = 0.85, .buttressExposure = 0.0},
         alpineContext);
-    const auto buttressMatter = terrainArchetypes::detail::evaluateOrogenicSurfaceMatter(
+    const auto buttressMatter = terrainArchetypes::detail::projectOrogenicFoldBeltSurfaceMatter(
         flankPosition, flankElevationMeters, 0.61,
-        terrainArchetypes::detail::OrogenicGeomorphologyFactors{.couloirConcavity = 0.0, .buttressExposure = 0.85},
+        terrainArchetypes::detail::OrogenicReliefPointSample{.couloirConcavity = 0.0, .buttressExposure = 0.85},
         alpineContext);
 
     if (!(peakCouloirConcavity > 0.35 && peakButtressExposure > 0.35 && horizonCouloirLeak < 1.0e-6 &&

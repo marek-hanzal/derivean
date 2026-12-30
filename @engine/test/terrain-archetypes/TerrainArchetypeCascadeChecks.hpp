@@ -10,7 +10,7 @@
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
 #include "terrain-archetypes/fn/InternalCarbonateCascadeDetail.hpp"
 #include "terrain-archetypes/fn/InternalCarbonateCascadeField.hpp"
-#include "terrain-archetypes/fn/InternalCarbonateCascadeMatter.hpp"
+#include "terrain-archetypes/fn/InternalCarbonateCascadeProjection.hpp"
 #include "vector/fn/SphericalGeometry.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -178,20 +178,20 @@ namespace derivean::engine::test::detail {
     }
 
     // 4. Optics: mirror-gloss turquoise pool, chalky ivory travertine lip, mossy vegetated vs bare barren karst wall.
-    const auto poolMatter = terrainArchetypes::detail::evaluateCarbonateCascadeSurfaceMatter(
+    const auto poolMatter = terrainArchetypes::detail::projectCarbonateCascadeSurfaceMatter(
         makeRadialQueryPosition(cascadeContext, 45.0), cascadeContext.elevationMeters + 45.0, 0.99,
         {.corridorInteriorMask = 1.0, .poolWaterMask = 1.0, .poolShallowRimFactor = 0.20}, cascadeContext);
-    const auto rimMatter = terrainArchetypes::detail::evaluateCarbonateCascadeSurfaceMatter(
+    const auto rimMatter = terrainArchetypes::detail::projectCarbonateCascadeSurfaceMatter(
         makeRadialQueryPosition(cascadeContext, 46.5), cascadeContext.elevationMeters + 46.5, 0.92,
         {.corridorInteriorMask = 1.0, .travertineRimMask = 1.0}, cascadeContext);
     const terrainArchetypes::detail::CarbonateCascadePointSample valleyWall{.corridorInteriorMask = 0.0,
                                                                             .lateralNormalizedDistance = 1.4};
-    const auto vegetatedWallMatter = terrainArchetypes::detail::evaluateCarbonateCascadeSurfaceMatter(
+    const auto vegetatedWallMatter = terrainArchetypes::detail::projectCarbonateCascadeSurfaceMatter(
         makeRadialQueryPosition(cascadeContext, 120.0), cascadeContext.elevationMeters + 120.0, 0.88, valleyWall,
         cascadeContext);
     WorldArchetypeContext barrenContext = cascadeContext;
     barrenContext.vegetationCarbonKilogramsPerSquareMeter = 0.0;
-    const auto barrenWallMatter = terrainArchetypes::detail::evaluateCarbonateCascadeSurfaceMatter(
+    const auto barrenWallMatter = terrainArchetypes::detail::projectCarbonateCascadeSurfaceMatter(
         makeRadialQueryPosition(barrenContext, 120.0), barrenContext.elevationMeters + 120.0, 0.88, valleyWall,
         barrenContext);
     if (!(poolMatter.linearAlbedoRgb.b > poolMatter.linearAlbedoRgb.r * 2.2f &&

@@ -1,34 +1,17 @@
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalDetail.hpp"
 
-#include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
+#include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeSurfaceMatterDispatch.hpp"
-#include "terrain-archetypes/fn/InternalBolideImpactDetail.hpp"
 #include "terrain-archetypes/fn/InternalBolideImpactField.hpp"
-#include "terrain-archetypes/fn/InternalCarbonateCascadeDetail.hpp"
 #include "terrain-archetypes/fn/InternalCarbonateCascadeField.hpp"
-#include "terrain-archetypes/fn/InternalGlacialCryosphereDetail.hpp"
 #include "terrain-archetypes/fn/InternalGlacialCryosphereField.hpp"
-#include "terrain-archetypes/fn/InternalHumusCanopyFloorDetail.hpp"
 #include "terrain-archetypes/fn/InternalHumusCanopyFloorField.hpp"
-#include "terrain-archetypes/fn/InternalJointedAreniteDetail.hpp"
 #include "terrain-archetypes/fn/InternalJointedAreniteField.hpp"
-#include "terrain-archetypes/fn/InternalOrogenicDetail.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicFoldBeltField.hpp"
+#include "terrain-archetypes/fn/InternalPlanetaryLandformOperators.hpp"
 #include "terrain-archetypes/fn/InternalStratifiedIncisionField.hpp"
-#include "vector/fn/Vector3DoubleOperations.hpp"
 
 namespace derivean::engine::terrainArchetypes {
-namespace {
-
-[[nodiscard]] core::Vector3Double resolveQueryUnitDirection(const core::Vector3Double& queryWorldPositionMeters,
-                                                            const WorldArchetypeContext& worldContext) noexcept {
-    return detail::sanitizeUnitDirectionVector(core::finitePosition(queryWorldPositionMeters) &&
-                                                       core::computeVectorLength(queryWorldPositionMeters) > 1.0
-                                                   ? queryWorldPositionMeters
-                                                   : worldContext.unitDirection);
-}
-
-} // namespace
 
 double evaluateArchetypeThreeDimensionalSignedDistanceDelta(const core::Vector3Double& queryWorldPositionMeters,
                                                             double queryElevationMeters,
@@ -36,51 +19,13 @@ double evaluateArchetypeThreeDimensionalSignedDistanceDelta(const core::Vector3D
                                                             const WorldArchetypeContext& worldContext,
                                                             const RegionalArchetypeWeights& regionalWeights,
                                                             double horizontalFilterWidthMeters) noexcept {
-    if (regionalWeights.isFallback) {
-        return 0.0;
-    }
-    const double nearFieldGate = detail::evaluateThreeDimensionalFilterGate(horizontalFilterWidthMeters);
-    if (!(nearFieldGate > 1.0e-5)) {
-        return 0.0;
-    }
-    const double primaryWeight =
-        nearFieldGate *
-        static_cast<double>(regionalWeights.weights[archetypeIdentifierIndex(regionalWeights.primaryIdentifier)]);
-    switch (regionalWeights.primaryIdentifier) {
-    case ArchetypeIdentifier::Fallback:
-    case ArchetypeIdentifier::MoltenSilicateOcean:
-    case ArchetypeIdentifier::LiquidWaterOcean:
-        return 0.0;
-    case ArchetypeIdentifier::OrogenicFoldBelt:
-        return primaryWeight * detail::evaluateOrogenicThreeDimensionalSignedDistanceDelta(
-                                   queryWorldPositionMeters, queryElevationMeters, macroSurfaceElevationMeters,
-                                   worldContext, horizontalFilterWidthMeters);
-    case ArchetypeIdentifier::StratifiedFluvialIncision:
-        return primaryWeight * detail::evaluateStratifiedIncisionThreeDimensionalSignedDistanceDelta(
-                                   queryWorldPositionMeters, queryElevationMeters, macroSurfaceElevationMeters,
-                                   worldContext, horizontalFilterWidthMeters);
-    case ArchetypeIdentifier::GlacialCryosphereTrough:
-        return primaryWeight * detail::evaluateGlacialCryosphereThreeDimensionalSignedDistanceDelta(
-                                   queryWorldPositionMeters, queryElevationMeters, macroSurfaceElevationMeters,
-                                   worldContext, horizontalFilterWidthMeters);
-    case ArchetypeIdentifier::JointedArenitePillarField:
-        return primaryWeight * detail::evaluateJointedAreniteThreeDimensionalSignedDistanceDelta(
-                                   queryWorldPositionMeters, queryElevationMeters, macroSurfaceElevationMeters,
-                                   worldContext, horizontalFilterWidthMeters);
-    case ArchetypeIdentifier::CarbonateCascadeTerrace:
-        return primaryWeight * detail::evaluateCarbonateCascadeThreeDimensionalSignedDistanceDelta(
-                                   queryWorldPositionMeters, queryElevationMeters, macroSurfaceElevationMeters,
-                                   worldContext, horizontalFilterWidthMeters);
-    case ArchetypeIdentifier::HumusCanopyFloor:
-        return primaryWeight * detail::evaluateHumusCanopyFloorThreeDimensionalSignedDistanceDelta(
-                                   queryWorldPositionMeters, queryElevationMeters, macroSurfaceElevationMeters,
-                                   worldContext, horizontalFilterWidthMeters);
-    case ArchetypeIdentifier::BolideImpactField:
-        return primaryWeight * detail::evaluateBolideImpactThreeDimensionalSignedDistanceDelta(
-                                   queryWorldPositionMeters, queryElevationMeters, macroSurfaceElevationMeters,
-                                   worldContext, horizontalFilterWidthMeters);
-    }
-    return 0.0;
+    const core::Vector3Double unitDirection =
+        detail::resolveQuerySurfaceUnitDirection(queryWorldPositionMeters, worldContext);
+    const ArchetypeThreeDimensionalColumnCache columnCache =
+        prepareArchetypeThreeDimensionalColumnCache(unitDirection, macroSurfaceElevationMeters, worldContext,
+                                                    regionalWeights, horizontalFilterWidthMeters, false, nullptr);
+    return evaluateArchetypeThreeDimensionalSignedDistanceDeltaCached(queryWorldPositionMeters, queryElevationMeters,
+                                                                      macroSurfaceElevationMeters, columnCache);
 }
 
 ArchetypeThreeDimensionalDetailSample evaluateArchetypeThreeDimensionalSurfaceMatter(
@@ -94,7 +39,8 @@ ArchetypeThreeDimensionalDetailSample evaluateArchetypeThreeDimensionalSurfaceMa
     if (regionalWeights.isFallback) {
         return ArchetypeThreeDimensionalDetailSample{};
     }
-    const core::Vector3Double unitDirection = resolveQueryUnitDirection(queryWorldPositionMeters, worldContext);
+    const core::Vector3Double unitDirection =
+        detail::resolveQuerySurfaceUnitDirection(queryWorldPositionMeters, worldContext);
     switch (regionalWeights.primaryIdentifier) {
     case ArchetypeIdentifier::Fallback:
     case ArchetypeIdentifier::MoltenSilicateOcean:

@@ -3,6 +3,7 @@
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalGlacialCrevasseField.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicPlanetaryBasis.hpp"
+#include "terrain-archetypes/fn/InternalPlanetaryLandformOperators.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
@@ -42,10 +43,7 @@ struct GlacialTroughFaceSample {
     return std::clamp(0.86 + 0.26 * combinedVigor, 0.86, 1.12);
 }
 
-[[nodiscard]] inline double computeGlacialPeriodicOffsetMeters(double coordinateMeters, double spacingMeters) noexcept {
-    const double cycle = coordinateMeters / spacingMeters;
-    return (cycle - std::floor(cycle + 0.5)) * spacingMeters;
-}
+// Local landform exception: coupled U-trough + converging oblique tributaries + non-crossing medial/lateral moraines.
 
 // Evaluates one planet-fixed projection face: sweeping U-shaped main glacial outlet trough, two oblique converging
 // tributary feeder glaciers (+48 deg / -44 deg), seamless non-crossing dark medial & lateral moraines, and crevasses.
@@ -85,7 +83,7 @@ struct GlacialTroughFaceSample {
                                  450.0 * std::sin(twoPi * (axisTwoMeters / 5'100.0) + phaseOne) + 340.0 * warpCoarse +
                                  115.0 * warpMediumOne;
     const double signedTrunkMeters =
-        computeGlacialPeriodicOffsetMeters(axisOneMeters + meanderMeters, trunkSpacingMeters);
+        computePeriodicWrappedOffsetMeters(axisOneMeters + meanderMeters, trunkSpacingMeters);
     const double trunkHalfWidthMeters = 1'120.0 + 160.0 * warpMediumOne;
     const double trunkSignedCoordinate = signedTrunkMeters / trunkHalfWidthMeters;
     const double trunkWallCoordinate = std::abs(trunkSignedCoordinate);
@@ -100,9 +98,9 @@ struct GlacialTroughFaceSample {
     const double tributaryTwoAlongMeters = 0.6947 * curvedCrossMeters + 0.7193 * axisTwoMeters;
 
     const double tributaryOneSignedMeters =
-        computeGlacialPeriodicOffsetMeters(tributaryOneCrossMeters, tributarySpacingOneMeters);
+        computePeriodicWrappedOffsetMeters(tributaryOneCrossMeters, tributarySpacingOneMeters);
     const double tributaryTwoSignedMeters =
-        computeGlacialPeriodicOffsetMeters(tributaryTwoCrossMeters, tributarySpacingTwoMeters);
+        computePeriodicWrappedOffsetMeters(tributaryTwoCrossMeters, tributarySpacingTwoMeters);
     const double tributaryOneHalfWidthMeters = 580.0 + 85.0 * warpFineOne;
     const double tributaryTwoHalfWidthMeters = 520.0 + 75.0 * warpFineTwo;
     const double tributaryOneSigned = tributaryOneSignedMeters / tributaryOneHalfWidthMeters;

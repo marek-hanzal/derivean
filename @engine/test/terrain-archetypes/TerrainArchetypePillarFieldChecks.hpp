@@ -7,9 +7,9 @@
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalDetail.hpp"
 #include "terrain-archetypes/fn/EvaluateLocalFeatureArchetype.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
+#include "terrain-archetypes/fn/InternalBolideAndAreniteProjections.hpp"
 #include "terrain-archetypes/fn/InternalJointedAreniteDetail.hpp"
 #include "terrain-archetypes/fn/InternalJointedAreniteField.hpp"
-#include "terrain-archetypes/fn/InternalJointedAreniteMatter.hpp"
 #include "vector/fn/SphericalGeometry.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -167,20 +167,20 @@ namespace derivean::engine::test::detail {
             bestSandstoneHeight = static_cast<double>(heightMeters);
         }
     }
-    const auto sandstoneMatter = terrainArchetypes::detail::evaluateJointedAreniteSurfaceMatter(
+    const auto sandstoneMatter = terrainArchetypes::detail::projectJointedAreniteSurfaceMatter(
         makeRadialQueryPosition(pillarContext, 10.0 + bestSandstoneHeight),
         pillarContext.elevationMeters + 10.0 + bestSandstoneHeight, 0.28, shaftPoint, pillarContext);
-    const auto ironstoneMatter = terrainArchetypes::detail::evaluateJointedAreniteSurfaceMatter(
+    const auto ironstoneMatter = terrainArchetypes::detail::projectJointedAreniteSurfaceMatter(
         makeRadialQueryPosition(pillarContext, 10.0 + bestIronstoneHeight),
         pillarContext.elevationMeters + 10.0 + bestIronstoneHeight, 0.28, shaftPoint, pillarContext);
     const terrainArchetypes::detail::JointedArenitePointSample floorPoint{.chasmFloorElevationOffsetMeters = 10.0,
                                                                           .heightAboveChasmFloorMeters = 0.0};
-    const auto mossyFloorMatter = terrainArchetypes::detail::evaluateJointedAreniteSurfaceMatter(
+    const auto mossyFloorMatter = terrainArchetypes::detail::projectJointedAreniteSurfaceMatter(
         makeRadialQueryPosition(pillarContext, 10.0), pillarContext.elevationMeters + 10.0, 0.98, floorPoint,
         pillarContext);
     WorldArchetypeContext barrenContext = pillarContext;
     barrenContext.vegetationCarbonKilogramsPerSquareMeter = 0.0;
-    const auto barrenFloorMatter = terrainArchetypes::detail::evaluateJointedAreniteSurfaceMatter(
+    const auto barrenFloorMatter = terrainArchetypes::detail::projectJointedAreniteSurfaceMatter(
         makeRadialQueryPosition(barrenContext, 10.0), barrenContext.elevationMeters + 10.0, 0.98, floorPoint,
         barrenContext);
     if (!(sandstoneMatter.primaryMatterClass == surfaceVolumetricTerrain::volumetricMatterSandstoneSedimentary &&

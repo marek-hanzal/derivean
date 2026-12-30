@@ -10,6 +10,7 @@
 #include "terrain-archetypes/GeologicalVolumeStackTestHelpers.hpp"
 #include "terrain-archetypes/GeologicalVolumeStackWiringChecks.hpp"
 #include "terrain-archetypes/RemainingVolumeStackArchetypeChecks.hpp"
+#include "terrain-archetypes/TerrainArchetypeLayeredCompositionChecks.hpp"
 #include "terrain-archetypes/constant/GeologicalStackPresets.hpp"
 #include "terrain-archetypes/fn/EvaluateGeologicalVolumeStack.hpp"
 #include "terrain-archetypes/fn/PrepareGeologicalColumnStack.hpp"
@@ -222,7 +223,8 @@ namespace derivean::engine::test::detail {
            verifyVolumeStackBandABSeamParity(fourThreadQueue) &&
            verifyFlagshipArchetypeVolumeStackMigration(fourThreadQueue) &&
            verifyRemainingArchetypesVolumeStackMigration(fourThreadQueue) &&
-           verifyGeologicalVolumeStackP0Regressions() && verifyClusteredPowerLawClutterAndShelteredGrass();
+           verifyGeologicalVolumeStackP0Regressions() && verifyClusteredPowerLawClutterAndShelteredGrass() &&
+           verifyTerrainArchetypeLayeredCompositionAndBandBTiming(planetColumns, fourThreadQueue);
 }
 
 } // namespace derivean::engine::test::detail

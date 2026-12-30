@@ -4,8 +4,8 @@
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalJointedAreniteProfile.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicPlanetaryBasis.hpp"
+#include "terrain-archetypes/fn/InternalPlanetaryLandformOperators.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
-#include "vector/fn/SphericalGeometry.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
@@ -51,12 +51,9 @@ struct JointedAreniteMacroSample {
     const core::Vector3Double& unitDirection, const WorldArchetypeContext& worldContext,
     double horizontalFilterWidthMeters, const std::array<core::Vector3Double, 3U>& basis,
     const std::array<OrogenicPlanetaryAxisFrame, 6U>& frames) noexcept {
-    const double planetRadiusMeters =
-        (std::isfinite(worldContext.planetRadiusMeters) && worldContext.planetRadiusMeters > 0.0)
-            ? worldContext.planetRadiusMeters
-            : defaultPlanetRadiusMeters;
     const std::uint64_t seed = worldContext.planetSeed;
-    const core::Vector3Double sphereSurfaceMeters = core::scaleVector(unitDirection, planetRadiusMeters);
+    const PlanetaryTriplanarFrame triplanarFrame = buildPlanetaryTriplanarFrame(unitDirection, worldContext, basis);
+    const core::Vector3Double& sphereSurfaceMeters = triplanarFrame.sphereSurfaceMeters;
     const double safeFilterWidthMeters = sanitizeNonNegativeDouble(horizontalFilterWidthMeters);
     const double vigor = computeJointedAreniteVigor(worldContext);
 
@@ -73,20 +70,6 @@ struct JointedAreniteMacroSample {
 
     // 2. Mesoscale organic coalesced rock-city clusters (~280 m) parted by domain-warped meandering glade corridors.
     const double nyquistBastion = evaluateWavelengthNyquistWeight(220.0, safeFilterWidthMeters);
-    const double coordinateZero = core::computeDotProduct(sphereSurfaceMeters, basis[0U]);
-    const double coordinateOne = core::computeDotProduct(sphereSurfaceMeters, basis[1U]);
-    const double coordinateTwo = core::computeDotProduct(sphereSurfaceMeters, basis[2U]);
-    const double absoluteZero = std::abs(core::computeDotProduct(unitDirection, basis[0U]));
-    const double absoluteOne = std::abs(core::computeDotProduct(unitDirection, basis[1U]));
-    const double absoluteTwo = std::abs(core::computeDotProduct(unitDirection, basis[2U]));
-    const double dominantProjection = std::max({absoluteZero, absoluteOne, absoluteTwo});
-    const std::array<double, 3U> rawFaceGates{{
-        evaluateHermiteSmoothStep(dominantProjection - 0.14, dominantProjection - 0.02, absoluteZero),
-        evaluateHermiteSmoothStep(dominantProjection - 0.14, dominantProjection - 0.02, absoluteOne),
-        evaluateHermiteSmoothStep(dominantProjection - 0.14, dominantProjection - 0.02, absoluteTwo),
-    }};
-    const std::array<std::array<double, 2U>, 3U> faceCoordinates{
-        {{coordinateOne, coordinateTwo}, {coordinateTwo, coordinateZero}, {coordinateZero, coordinateOne}}};
 
     double bastionMask = macroTablelandMask;
     double bastionVariation = 0.0;
@@ -137,13 +120,13 @@ struct JointedAreniteMacroSample {
             std::clamp(bastionMask * (0.92 + 0.16 * nyquistBastion * bastionVariation), 0.0, 1.12);
         const double effectiveClearingMask = std::clamp(clearingLandmarkMask, 0.0, 1.0);
         for (std::size_t faceIndex = 0U; faceIndex < 3U; ++faceIndex) {
-            const double gate = rawFaceGates[faceIndex];
+            const double gate = triplanarFrame.faceGates[faceIndex];
             if (!(gate > 1.0e-4)) {
                 continue;
             }
             const JointedAreniteFaceSample faceSample = evaluateJointedAreniteFace(
-                faceCoordinates[faceIndex][0U], faceCoordinates[faceIndex][1U], sphereSurfaceMeters,
-                effectiveMassifMask, effectiveClearingMask, safeFilterWidthMeters,
+                triplanarFrame.faceCoordinates[faceIndex][0U], triplanarFrame.faceCoordinates[faceIndex][1U],
+                sphereSurfaceMeters, effectiveMassifMask, effectiveClearingMask, safeFilterWidthMeters,
                 seed ^ (static_cast<std::uint64_t>(faceIndex + 1U) * 0x517CC1B727220A95ULL));
             gateSum += gate;
             blendedPillarHeight += gate * faceSample.pillarHeightMeters;
@@ -192,43 +175,26 @@ struct JointedAreniteMacroSample {
 [[nodiscard]] inline JointedAreniteMacroSample evaluateJointedAreniteMacroSample(
     const core::Vector3Double& queryPositionMeters, const WorldArchetypeContext& worldContext,
     double horizontalFilterWidthMeters) noexcept {
-    const core::Vector3Double unitDirection = sanitizeUnitDirectionVector(
-        core::finitePosition(queryPositionMeters) && core::computeVectorLength(queryPositionMeters) > 1.0
-            ? queryPositionMeters
-            : worldContext.unitDirection);
-    const double planetRadiusMeters =
-        (std::isfinite(worldContext.planetRadiusMeters) && worldContext.planetRadiusMeters > 0.0)
-            ? worldContext.planetRadiusMeters
-            : defaultPlanetRadiusMeters;
+    const core::Vector3Double unitDirection = resolveQuerySurfaceUnitDirection(queryPositionMeters, worldContext);
+    const double planetRadiusMeters = resolveSafePlanetRadiusMeters(worldContext);
     const auto basis = buildGlobalSeededRotationBasis(worldContext.planetSeed ^ 0x4152454E49544531ULL);
     const auto frames = buildGlobalIcosahedralAxisFrames(worldContext.planetSeed ^ 0x4152454E49544532ULL);
     const JointedArenitePointSample center =
         evaluateJointedArenitePoint(unitDirection, worldContext, horizontalFilterWidthMeters, basis, frames);
-
-    core::Vector3Double eastTangent{};
-    core::Vector3Double northTangent{};
-    core::computeLocalEastNorthTangents(unitDirection, eastTangent, northTangent);
     const double probeStepMeters = std::clamp(0.40 * horizontalFilterWidthMeters, 0.85, 18.0);
-    const double angularStepRadians = probeStepMeters / planetRadiusMeters;
-    const core::Vector3Double eastDirection = sanitizeUnitDirectionVector(
-        core::addVectors(unitDirection, core::scaleVector(eastTangent, angularStepRadians)));
-    const core::Vector3Double northDirection = sanitizeUnitDirectionVector(
-        core::addVectors(unitDirection, core::scaleVector(northTangent, angularStepRadians)));
-    const double eastReliefMeters =
-        evaluateJointedArenitePoint(eastDirection, worldContext, horizontalFilterWidthMeters, basis, frames)
-            .reliefMeters;
-    const double northReliefMeters =
-        evaluateJointedArenitePoint(northDirection, worldContext, horizontalFilterWidthMeters, basis, frames)
-            .reliefMeters;
-    const double slopeGradient = std::hypot((eastReliefMeters - center.reliefMeters) / probeStepMeters,
-                                            (northReliefMeters - center.reliefMeters) / probeStepMeters);
+    const MacroLandformSlopeSample slopeSample = evaluatePlanetaryMacroSlopeFromRelief(
+        unitDirection, planetRadiusMeters, center.reliefMeters, probeStepMeters,
+        [&](const core::Vector3Double& probeDirection) noexcept {
+            return evaluateJointedArenitePoint(probeDirection, worldContext, horizontalFilterWidthMeters, basis, frames)
+                .reliefMeters;
+        });
 
     return JointedAreniteMacroSample{
         .reliefMeters = center.reliefMeters,
         .chasmFloorElevationOffsetMeters = center.chasmFloorElevationOffsetMeters,
         .heightAboveChasmFloorMeters = center.heightAboveChasmFloorMeters,
-        .macroSlopeGradient = slopeGradient,
-        .macroUpwardNormalCosine = 1.0 / std::sqrt(1.0 + slopeGradient * slopeGradient),
+        .macroSlopeGradient = slopeSample.macroSlopeGradient,
+        .macroUpwardNormalCosine = slopeSample.macroUpwardNormalCosine,
         .massifClusterMask = center.massifClusterMask,
         .pillarWallMask = center.pillarWallMask,
         .pillarSummitMask = center.pillarSummitMask,

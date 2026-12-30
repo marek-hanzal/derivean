@@ -9,7 +9,7 @@
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
 #include "terrain-archetypes/fn/InternalHumusCanopyFloorDetail.hpp"
 #include "terrain-archetypes/fn/InternalHumusCanopyFloorField.hpp"
-#include "terrain-archetypes/fn/InternalHumusCanopyFloorMatter.hpp"
+#include "terrain-archetypes/fn/InternalHumusCanopyFloorProjection.hpp"
 #include "vector/fn/SphericalGeometry.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -183,7 +183,7 @@ namespace derivean::engine::test::detail {
     // 4. Optics: matte moss mounds, russet-humus pits, O -> B soil cut-bank contrast, damp gravel bar, mirror brook.
     const auto sampleMatter = [&](double offsetMeters, double upwardCosine,
                                   terrainArchetypes::detail::HumusCanopyFloorPointSample pointSample) {
-        return terrainArchetypes::detail::evaluateHumusCanopyFloorSurfaceMatter(
+        return terrainArchetypes::detail::projectHumusCanopyFloorSurfaceMatter(
             makeRadialQueryPosition(forestContext, offsetMeters), forestContext.elevationMeters + offsetMeters,
             upwardCosine, pointSample, forestContext);
     };

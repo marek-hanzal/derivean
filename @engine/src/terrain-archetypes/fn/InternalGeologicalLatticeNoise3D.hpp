@@ -68,13 +68,17 @@ struct GeologicalDomainWarpLatticeCache {
            weightZ * (highway::ExtractLane(blendedAlongY, 1U) - highway::GetLane(blendedAlongY));
 }
 
-// Cached C2 quintic scalar 3D lattice noise in [-1, 1], 100% bitwise identical to evaluateSmoothLatticeNoiseSigned.
-[[nodiscard]] inline double evaluateSmoothLatticeNoiseSignedCached(
-    const core::Vector3Double& positionMeters, double cellScaleMeters, std::uint64_t seedState,
-    GeologicalScalarLatticeCellCache* scalarCache = nullptr) noexcept {
-    if (!(cellScaleMeters > 1.0e-6) || !core::finitePosition(positionMeters)) {
-        return 0.0;
-    }
+struct QuinticLatticeCellCoordinates {
+    std::int64_t originX = 0;
+    std::int64_t originY = 0;
+    std::int64_t originZ = 0;
+    double weightX = 0.0;
+    double weightY = 0.0;
+    double weightZ = 0.0;
+};
+
+[[nodiscard]] inline QuinticLatticeCellCoordinates computeQuinticLatticeCellCoordinates(
+    const core::Vector3Double& positionMeters, double cellScaleMeters) noexcept {
     const double inverseScale = 1.0 / cellScaleMeters;
     const double scaledX = positionMeters.coordinateX * inverseScale;
     const double scaledY = positionMeters.coordinateY * inverseScale;
@@ -82,15 +86,30 @@ struct GeologicalDomainWarpLatticeCache {
     const double floorX = std::floor(scaledX);
     const double floorY = std::floor(scaledY);
     const double floorZ = std::floor(scaledZ);
-    const auto originX = static_cast<std::int64_t>(floorX);
-    const auto originY = static_cast<std::int64_t>(floorY);
-    const auto originZ = static_cast<std::int64_t>(floorZ);
     const double fractionX = std::clamp(scaledX - floorX, 0.0, 1.0);
     const double fractionY = std::clamp(scaledY - floorY, 0.0, 1.0);
     const double fractionZ = std::clamp(scaledZ - floorZ, 0.0, 1.0);
-    const double weightX = fractionX * fractionX * fractionX * (fractionX * (fractionX * 6.0 - 15.0) + 10.0);
-    const double weightY = fractionY * fractionY * fractionY * (fractionY * (fractionY * 6.0 - 15.0) + 10.0);
-    const double weightZ = fractionZ * fractionZ * fractionZ * (fractionZ * (fractionZ * 6.0 - 15.0) + 10.0);
+    return QuinticLatticeCellCoordinates{
+        .originX = static_cast<std::int64_t>(floorX),
+        .originY = static_cast<std::int64_t>(floorY),
+        .originZ = static_cast<std::int64_t>(floorZ),
+        .weightX = fractionX * fractionX * fractionX * (fractionX * (fractionX * 6.0 - 15.0) + 10.0),
+        .weightY = fractionY * fractionY * fractionY * (fractionY * (fractionY * 6.0 - 15.0) + 10.0),
+        .weightZ = fractionZ * fractionZ * fractionZ * (fractionZ * (fractionZ * 6.0 - 15.0) + 10.0),
+    };
+}
+
+// Cached C2 quintic scalar 3D lattice noise in [-1, 1], 100% bitwise identical to evaluateSmoothLatticeNoiseSigned.
+[[nodiscard]] inline double evaluateSmoothLatticeNoiseSignedCached(
+    const core::Vector3Double& positionMeters, double cellScaleMeters, std::uint64_t seedState,
+    GeologicalScalarLatticeCellCache* scalarCache = nullptr) noexcept {
+    if (!(cellScaleMeters > 1.0e-6) || !core::finitePosition(positionMeters)) {
+        return 0.0;
+    }
+    const QuinticLatticeCellCoordinates cell = computeQuinticLatticeCellCoordinates(positionMeters, cellScaleMeters);
+    const std::int64_t originX = cell.originX;
+    const std::int64_t originY = cell.originY;
+    const std::int64_t originZ = cell.originZ;
 
     alignas(32) std::array<double, 8U> localCorners{};
     const double* corners = localCorners.data();
@@ -122,7 +141,7 @@ struct GeologicalDomainWarpLatticeCache {
             corners = scalarCache->cornerValues.data();
         }
     }
-    return blendTrilinearReorderedHighway(corners, weightX, weightY, weightZ);
+    return blendTrilinearReorderedHighway(corners, cell.weightX, cell.weightY, cell.weightZ);
 }
 
 // Single-pass 3-channel C2 quintic trilinear lattice noise returning three decorrelated signed [-1, 1] offsets.
@@ -133,22 +152,10 @@ struct GeologicalDomainWarpLatticeCache {
         return core::Vector3Double{0.0, 0.0, 0.0};
     }
 
-    const double inverseScale = 1.0 / cellScaleMeters;
-    const double scaledX = positionMeters.coordinateX * inverseScale;
-    const double scaledY = positionMeters.coordinateY * inverseScale;
-    const double scaledZ = positionMeters.coordinateZ * inverseScale;
-    const double floorX = std::floor(scaledX);
-    const double floorY = std::floor(scaledY);
-    const double floorZ = std::floor(scaledZ);
-    const auto originX = static_cast<std::int64_t>(floorX);
-    const auto originY = static_cast<std::int64_t>(floorY);
-    const auto originZ = static_cast<std::int64_t>(floorZ);
-    const double fractionX = std::clamp(scaledX - floorX, 0.0, 1.0);
-    const double fractionY = std::clamp(scaledY - floorY, 0.0, 1.0);
-    const double fractionZ = std::clamp(scaledZ - floorZ, 0.0, 1.0);
-    const double weightX = fractionX * fractionX * fractionX * (fractionX * (fractionX * 6.0 - 15.0) + 10.0);
-    const double weightY = fractionY * fractionY * fractionY * (fractionY * (fractionY * 6.0 - 15.0) + 10.0);
-    const double weightZ = fractionZ * fractionZ * fractionZ * (fractionZ * (fractionZ * 6.0 - 15.0) + 10.0);
+    const QuinticLatticeCellCoordinates cell = computeQuinticLatticeCellCoordinates(positionMeters, cellScaleMeters);
+    const std::int64_t originX = cell.originX;
+    const std::int64_t originY = cell.originY;
+    const std::int64_t originZ = cell.originZ;
 
     alignas(32) std::array<double, 8U> localX{};
     alignas(32) std::array<double, 8U> localY{};
@@ -205,9 +212,9 @@ struct GeologicalDomainWarpLatticeCache {
     }
 
     return core::Vector3Double{
-        blendTrilinearReorderedHighway(cornerValuesX, weightX, weightY, weightZ),
-        blendTrilinearReorderedHighway(cornerValuesY, weightX, weightY, weightZ),
-        blendTrilinearReorderedHighway(cornerValuesZ, weightX, weightY, weightZ),
+        blendTrilinearReorderedHighway(cornerValuesX, cell.weightX, cell.weightY, cell.weightZ),
+        blendTrilinearReorderedHighway(cornerValuesY, cell.weightX, cell.weightY, cell.weightZ),
+        blendTrilinearReorderedHighway(cornerValuesZ, cell.weightX, cell.weightY, cell.weightZ),
     };
 }
 

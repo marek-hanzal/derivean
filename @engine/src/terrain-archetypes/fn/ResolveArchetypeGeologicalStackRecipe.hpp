@@ -1,6 +1,6 @@
 #pragma once
 
-#include "terrain-archetypes/constant/GeologicalStackPresets.hpp"
+#include "terrain-archetypes/constant/RegionalArchetypeCompositionTable.hpp"
 #include "terrain-archetypes/fn/InternalBolideImpactSlumps.hpp"
 #include "terrain-archetypes/fn/InternalCarbonateCascadeProfile.hpp"
 #include "terrain-archetypes/fn/InternalGeologicalStackRecipeBlend.hpp"
@@ -14,52 +14,51 @@
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstdint>
 
 namespace derivean::engine::terrainArchetypes {
 namespace detail {
 
+[[nodiscard]] inline double resolveRegionalArchetypeVigor(ArchetypeIdentifier identifier,
+                                                          const WorldArchetypeContext& worldContext) noexcept {
+    switch (identifier) {
+    case ArchetypeIdentifier::StratifiedFluvialIncision:
+        return computeStratifiedIncisionVigor(worldContext);
+    case ArchetypeIdentifier::JointedArenitePillarField:
+        return computeJointedAreniteVigor(worldContext);
+    case ArchetypeIdentifier::GlacialCryosphereTrough:
+        return computeGlacialCryosphereVigor(worldContext);
+    case ArchetypeIdentifier::CarbonateCascadeTerrace:
+        return computeCarbonateCascadeVigor(worldContext);
+    case ArchetypeIdentifier::HumusCanopyFloor:
+        return computeHumusCanopyFloorVigor(worldContext);
+    case ArchetypeIdentifier::BolideImpactField:
+        return computeBolideImpactVigor(worldContext);
+    default:
+        return 1.0;
+    }
+}
+
 [[nodiscard]] inline bool buildSingleArchetypeGeologicalStackRecipe(ArchetypeIdentifier identifier,
                                                                     const WorldArchetypeContext& worldContext,
                                                                     GeologicalStackRecipe& recipeOut) noexcept {
-    switch (identifier) {
-    case ArchetypeIdentifier::OrogenicFoldBelt:
-        recipeOut = foldedThrustBedrockRecipe;
-        recipeOut.stratigraphicReferenceTopOffsetMeters = 720.0;
-        return true;
-    case ArchetypeIdentifier::StratifiedFluvialIncision:
-        recipeOut = stratifiedEscarpmentRecipe;
-        recipeOut.stratigraphicReferenceTopOffsetMeters = 535.0 * computeStratifiedIncisionVigor(worldContext);
-        return true;
-    case ArchetypeIdentifier::JointedArenitePillarField:
-        recipeOut = jointedBlockyBedrockRecipe;
-        recipeOut.stratigraphicReferenceTopOffsetMeters = 80.0 * computeJointedAreniteVigor(worldContext);
-        recipeOut.basalArchApertureHeightMeters = 24.0;
-        recipeOut.basalArchSpanWidthMeters = 18.0;
-        recipeOut.basalArchCellSpacingMeters = 58.0;
-        recipeOut.basalArchFloorClearanceMeters = 12.0;
-        return true;
-    case ArchetypeIdentifier::GlacialCryosphereTrough:
-        recipeOut = cryosphereScouredBedrockRecipe;
-        recipeOut.stratigraphicReferenceTopOffsetMeters = 680.0 * computeGlacialCryosphereVigor(worldContext);
-        return true;
-    case ArchetypeIdentifier::CarbonateCascadeTerrace:
-        recipeOut = precipitatedCarbonateTerraceRecipe;
-        recipeOut.stratigraphicReferenceTopOffsetMeters = 180.0 * computeCarbonateCascadeVigor(worldContext);
-        return true;
-    case ArchetypeIdentifier::HumusCanopyFloor:
-        recipeOut = mantledHillslopeRecipe;
-        recipeOut.stratigraphicReferenceTopOffsetMeters = 90.0 * computeHumusCanopyFloorVigor(worldContext);
-        return true;
-    case ArchetypeIdentifier::BolideImpactField:
-        recipeOut = impactFracturedBedrockRecipe;
-        recipeOut.stratigraphicReferenceTopOffsetMeters = 280.0 * computeBolideImpactVigor(worldContext);
-        return true;
-    default:
+    const RegionalArchetypeComposition& composition = lookupRegionalArchetypeComposition(identifier);
+    if (!composition.isLandVolumeStackArchetype || composition.baseGeologicalStackRecipe == nullptr) {
         return false;
     }
+    recipeOut = *composition.baseGeologicalStackRecipe;
+    const double vigorScale =
+        composition.scaleReferenceTopOffsetByVigor ? resolveRegionalArchetypeVigor(identifier, worldContext) : 1.0;
+    recipeOut.stratigraphicReferenceTopOffsetMeters =
+        composition.stratigraphicReferenceTopOffsetBaseMeters * vigorScale;
+    if (composition.basalArchApertureHeightMeters > 0.0) {
+        recipeOut.basalArchApertureHeightMeters = composition.basalArchApertureHeightMeters;
+        recipeOut.basalArchSpanWidthMeters = composition.basalArchSpanWidthMeters;
+        recipeOut.basalArchCellSpacingMeters = composition.basalArchCellSpacingMeters;
+        recipeOut.basalArchFloorClearanceMeters = composition.basalArchFloorClearanceMeters;
+    }
+    return true;
 }
 
 } // namespace detail
@@ -81,20 +80,9 @@ namespace detail {
             .active = true,
         };
     }
-
     if (regionalWeights.isFallback) {
         return ResolvedGeologicalStackRecipe{};
     }
-
-    constexpr std::array<ArchetypeIdentifier, 7U> landVolumeStackArchetypes{{
-        ArchetypeIdentifier::OrogenicFoldBelt,
-        ArchetypeIdentifier::StratifiedFluvialIncision,
-        ArchetypeIdentifier::JointedArenitePillarField,
-        ArchetypeIdentifier::GlacialCryosphereTrough,
-        ArchetypeIdentifier::CarbonateCascadeTerrace,
-        ArchetypeIdentifier::HumusCanopyFloor,
-        ArchetypeIdentifier::BolideImpactField,
-    }};
 
     const float primaryWeight =
         std::clamp(regionalWeights.weights[archetypeIdentifierIndex(primaryIdentifier)], 0.0f, 1.0f);
@@ -113,11 +101,14 @@ namespace detail {
     double totalLandWeight = 0.0;
     std::uint32_t activeLandCount = 0U;
     ArchetypeIdentifier soleActiveLand = ArchetypeIdentifier::Fallback;
-    for (const ArchetypeIdentifier identifier : landVolumeStackArchetypes) {
-        const float candidateWeight = regionalWeights.weights[archetypeIdentifierIndex(identifier)];
+    for (const RegionalArchetypeComposition& composition : regionalArchetypeCompositionTable) {
+        if (!composition.isLandVolumeStackArchetype) {
+            continue;
+        }
+        const float candidateWeight = regionalWeights.weights[archetypeIdentifierIndex(composition.identifier)];
         if (std::isfinite(candidateWeight) && candidateWeight > 1.0e-5f) {
             totalLandWeight += static_cast<double>(candidateWeight);
-            soleActiveLand = identifier;
+            soleActiveLand = composition.identifier;
             ++activeLandCount;
         }
     }
@@ -140,13 +131,16 @@ namespace detail {
     GeologicalStackRecipe blendedRecipe = detail::makeZeroGeologicalStackRecipe();
     const double inverseTotalLandWeight = 1.0 / totalLandWeight;
     double weightedJointSetCount = 0.0;
-    for (const ArchetypeIdentifier identifier : landVolumeStackArchetypes) {
-        const float candidateWeight = regionalWeights.weights[archetypeIdentifierIndex(identifier)];
+    for (const RegionalArchetypeComposition& composition : regionalArchetypeCompositionTable) {
+        if (!composition.isLandVolumeStackArchetype) {
+            continue;
+        }
+        const float candidateWeight = regionalWeights.weights[archetypeIdentifierIndex(composition.identifier)];
         if (!std::isfinite(candidateWeight) || !(candidateWeight > 1.0e-5f)) {
             continue;
         }
         GeologicalStackRecipe componentRecipe{};
-        if (detail::buildSingleArchetypeGeologicalStackRecipe(identifier, worldContext, componentRecipe)) {
+        if (detail::buildSingleArchetypeGeologicalStackRecipe(composition.identifier, worldContext, componentRecipe)) {
             const double normalizedWeight = static_cast<double>(candidateWeight) * inverseTotalLandWeight;
             detail::accumulateWeightedGeologicalStackRecipe(componentRecipe, normalizedWeight, blendedRecipe);
             weightedJointSetCount += normalizedWeight * static_cast<double>(componentRecipe.conjugateJointSetCount);

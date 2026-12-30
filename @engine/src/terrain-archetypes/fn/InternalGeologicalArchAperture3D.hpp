@@ -4,6 +4,7 @@
 #include "terrain-archetypes/fn/InternalGeologicalPlanetaryFrame.hpp"
 #include "terrain-archetypes/fn/InternalGeologicalRecipeConstants.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicPlanetaryBasis.hpp"
+#include "terrain-archetypes/fn/InternalPlanetaryLandformOperators.hpp"
 #include "terrain-archetypes/schema/ArchetypeLodContext.hpp"
 #include "terrain-archetypes/schema/GeologicalStackRecipe.hpp"
 #include "terrain-archetypes/schema/PreparedGeologicalColumnStack.hpp"
@@ -54,21 +55,8 @@ namespace derivean::engine::terrainArchetypes::detail {
                                                   : preparedColumn.radialUpUnit;
     const auto& basis = buildGlobalSeededRotationBasis(preparedColumn.planetSeed ^ 0x4152434842415331ULL);
 
-    const double coordinateZero = core::computeDotProduct(sphereMeters, basis[0U]);
-    const double coordinateOne = core::computeDotProduct(sphereMeters, basis[1U]);
-    const double coordinateTwo = core::computeDotProduct(sphereMeters, basis[2U]);
-    const double absoluteZero = std::abs(core::computeDotProduct(unitDirection, basis[0U]));
-    const double absoluteOne = std::abs(core::computeDotProduct(unitDirection, basis[1U]));
-    const double absoluteTwo = std::abs(core::computeDotProduct(unitDirection, basis[2U]));
-    const double dominantProjection = std::max({absoluteZero, absoluteOne, absoluteTwo});
-
-    const std::array<double, 3U> faceGates{{
-        evaluateHermiteSmoothStep(dominantProjection - 0.12, dominantProjection - 0.02, absoluteZero),
-        evaluateHermiteSmoothStep(dominantProjection - 0.12, dominantProjection - 0.02, absoluteOne),
-        evaluateHermiteSmoothStep(dominantProjection - 0.12, dominantProjection - 0.02, absoluteTwo),
-    }};
-    const std::array<std::array<double, 2U>, 3U> faceCoordinates{
-        {{coordinateOne, coordinateTwo}, {coordinateTwo, coordinateZero}, {coordinateZero, coordinateOne}}};
+    const PlanetaryTriplanarFrame triplanarFrame =
+        buildPlanetaryTriplanarFrame(unitDirection, sphereMeters, preparedColumn.planetRadiusMeters, basis, 0.12, 0.02);
 
     const double organicWarpMeters =
         0.35 * core::computeDotProduct(warpSample.domainWarpWorldOffsetMeters, preparedColumn.strikeAxisUnit);
@@ -83,12 +71,12 @@ namespace derivean::engine::terrainArchetypes::detail {
     const double archHeightMeters = constants.archHeightMeters;
 
     for (std::size_t faceIndex = 0U; faceIndex < 3U; ++faceIndex) {
-        const double faceGate = faceGates[faceIndex];
+        const double faceGate = triplanarFrame.faceGates[faceIndex];
         if (!(faceGate > 1.0e-4)) {
             continue;
         }
-        const double primaryCoordinate = faceCoordinates[faceIndex][0U] + organicWarpMeters;
-        const double secondaryCoordinate = faceCoordinates[faceIndex][1U] - organicWarpMeters;
+        const double primaryCoordinate = triplanarFrame.faceCoordinates[faceIndex][0U] + organicWarpMeters;
+        const double secondaryCoordinate = triplanarFrame.faceCoordinates[faceIndex][1U] - organicWarpMeters;
         const auto cellPrimary = static_cast<std::int64_t>(std::floor(primaryCoordinate * inverseCellSpacing));
         const auto cellSecondary = static_cast<std::int64_t>(std::floor(secondaryCoordinate * inverseCellSpacing));
 

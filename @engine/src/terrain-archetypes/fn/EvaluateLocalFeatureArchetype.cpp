@@ -1,9 +1,11 @@
 #include "terrain-archetypes/fn/EvaluateLocalFeatureArchetype.hpp"
 
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
+#include "terrain-archetypes/constant/RegionalArchetypeCompositionTable.hpp"
 #include "terrain-archetypes/fn/ApplyLiveSurficialArchetypeModifiers.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalLocalFeatureChannels.hpp"
+#include "terrain-archetypes/fn/InternalPlanetaryLandformOperators.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <array>
@@ -12,15 +14,6 @@
 
 namespace derivean::engine::terrainArchetypes {
 namespace {
-
-[[nodiscard]] bool archetypeEmitsExplicitMatterClasses(ArchetypeIdentifier identifier) noexcept {
-    return identifier == ArchetypeIdentifier::OrogenicFoldBelt ||
-           identifier == ArchetypeIdentifier::StratifiedFluvialIncision ||
-           identifier == ArchetypeIdentifier::GlacialCryosphereTrough ||
-           identifier == ArchetypeIdentifier::JointedArenitePillarField ||
-           identifier == ArchetypeIdentifier::CarbonateCascadeTerrace ||
-           identifier == ArchetypeIdentifier::HumusCanopyFloor || identifier == ArchetypeIdentifier::BolideImpactField;
-}
 
 [[nodiscard]] LocalFeatureArchetypeResult evaluateArchetypeChannelResult(
     ArchetypeIdentifier identifier, const core::Vector3Double& queryPositionMeters, double queryElevationMeters,
@@ -37,29 +30,10 @@ namespace {
     case ArchetypeIdentifier::LiquidWaterOcean:
         return detail::evaluateLiquidWaterOceanArchetype(queryPositionMeters, queryElevationMeters, worldContext,
                                                          horizontalFilterWidthMeters);
-    case ArchetypeIdentifier::OrogenicFoldBelt:
-        return detail::evaluateOrogenicFoldBeltArchetype(queryPositionMeters, queryElevationMeters, worldContext,
-                                                         threeDimensionalGate, horizontalFilterWidthMeters);
-    case ArchetypeIdentifier::StratifiedFluvialIncision:
-        return detail::evaluateStratifiedFluvialIncisionArchetype(
-            queryPositionMeters, queryElevationMeters, worldContext, threeDimensionalGate, horizontalFilterWidthMeters);
-    case ArchetypeIdentifier::GlacialCryosphereTrough:
-        return detail::evaluateGlacialCryosphereTroughArchetype(queryPositionMeters, queryElevationMeters, worldContext,
-                                                                threeDimensionalGate, horizontalFilterWidthMeters);
-    case ArchetypeIdentifier::JointedArenitePillarField:
-        return detail::evaluateJointedArenitePillarFieldArchetype(
-            queryPositionMeters, queryElevationMeters, worldContext, threeDimensionalGate, horizontalFilterWidthMeters);
-    case ArchetypeIdentifier::CarbonateCascadeTerrace:
-        return detail::evaluateCarbonateCascadeTerraceArchetype(queryPositionMeters, queryElevationMeters, worldContext,
-                                                                threeDimensionalGate, horizontalFilterWidthMeters);
-    case ArchetypeIdentifier::HumusCanopyFloor:
-        return detail::evaluateHumusCanopyFloorArchetype(queryPositionMeters, queryElevationMeters, worldContext,
-                                                         threeDimensionalGate, horizontalFilterWidthMeters);
-    case ArchetypeIdentifier::BolideImpactField:
-        return detail::evaluateBolideImpactFieldArchetype(queryPositionMeters, queryElevationMeters, worldContext,
-                                                          threeDimensionalGate, horizontalFilterWidthMeters);
+    default:
+        return detail::evaluateLandArchetypeChannel(identifier, queryPositionMeters, queryElevationMeters, worldContext,
+                                                    threeDimensionalGate, horizontalFilterWidthMeters);
     }
-    return LocalFeatureArchetypeResult{};
 }
 
 } // namespace
@@ -69,10 +43,7 @@ LocalFeatureArchetypeResult evaluateLocalFeatureArchetype(const core::Vector3Dou
                                                           const RegionalArchetypeWeights& regionalWeights,
                                                           const ArchetypeLodContext& lodContext,
                                                           const ArchetypeDebugSettings& debugSettings) noexcept {
-    const double planetRadiusMeters =
-        (std::isfinite(worldContext.planetRadiusMeters) && worldContext.planetRadiusMeters > 0.0)
-            ? worldContext.planetRadiusMeters
-            : defaultPlanetRadiusMeters;
+    const double planetRadiusMeters = detail::resolveSafePlanetRadiusMeters(worldContext);
     const double queryRadialMeters =
         core::finitePosition(queryPositionMeters) ? core::computeVectorLength(queryPositionMeters) : planetRadiusMeters;
     const double queryElevationMeters = queryRadialMeters - planetRadiusMeters;
@@ -159,7 +130,7 @@ LocalFeatureArchetypeResult evaluateLocalFeatureArchetype(const core::Vector3Dou
         output.volume.bareBedrockExposure = bareBedrockSum;
         output.volume.stratigraphicBandPhase = stratigraphicPhaseSum;
         output.volume.threeDimensionalDetailAmplitudeMeters = threeDimensionalAmplitudeSum;
-        if (archetypeEmitsExplicitMatterClasses(regionalWeights.primaryIdentifier)) {
+        if (lookupRegionalArchetypeComposition(regionalWeights.primaryIdentifier).hasSelfManagedSurficialOptics) {
             const ArchetypeVolumeSample& primaryVolume =
                 channelResults[archetypeIdentifierIndex(regionalWeights.primaryIdentifier)].volume;
             output.volume.primaryMatterClass = primaryVolume.primaryMatterClass;

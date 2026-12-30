@@ -1,23 +1,19 @@
-// Cohesive owner (271 lines): Pass 2 horizon lookup, smooth dual-contact thin-bed transitions, and 1 KB LUT sub-bed
-// evaluation.
 #pragma once
 
 #include "terrain-archetypes/constant/GeologicalVolumeStackConstants.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalGeologicalColumnInvariants.hpp"
 #include "terrain-archetypes/fn/InternalGeologicalRecipeConstants.hpp"
-#include "terrain-archetypes/fn/InternalSubBedLookupTable.hpp"
+#include "terrain-archetypes/fn/InternalStratigraphicSubBedEvaluation.hpp"
 #include "terrain-archetypes/schema/GeologicalStackRecipe.hpp"
 #include "terrain-archetypes/schema/PreparedGeologicalColumnStack.hpp"
 #include "terrain-archetypes/schema/StratigraphicHorizonSample.hpp"
 #include "terrain-archetypes/schema/StratigraphicWarpSample.hpp"
 
 #include <algorithm>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <glm/common.hpp>
-#include <numbers>
+#include <glm/vec3.hpp>
 
 namespace derivean::engine::terrainArchetypes {
 namespace detail {
@@ -34,11 +30,6 @@ namespace detail {
     const StratigraphicWarpSample& warpSample, const PreparedGeologicalColumnStack& preparedColumn,
     const detail::PreparedGeologicalRecipeConstants& constants, bool computeOptics = true,
     const detail::PreparedColumnVolumeStackInvariants* columnInvariants = nullptr) noexcept {
-    constexpr double twoPi = 2.0 * std::numbers::pi;
-    constexpr double inverseGoldenRatio = 0.6180339887498949;
-    constexpr double squareRootOfTwo = 1.4142135623730951;
-    constexpr double beddingBoundaryHalfBand = 0.08;
-
     const SharedColumnHorizonProfile* profile = preparedColumn.horizonProfile;
     const std::size_t horizonCount = profile != nullptr ? std::min(static_cast<std::size_t>(profile->horizonCount),
                                                                    maximumPreparedGeologicalHorizons)
@@ -144,117 +135,20 @@ namespace detail {
         }
     }
 
-    // Strictly monotonic irregular sub-strata coordinate warp (incommensurate harmonics -> 4:1 variable bed thickness).
-    double phaseOffsetPrimary = 0.0;
-    double phaseOffsetSecondary = 0.0;
-    const detail::SubBedLookupEntry* subBedLookupTable = nullptr;
-    if (columnInvariants != nullptr && columnInvariants->subBedTable != nullptr) {
-        phaseOffsetPrimary = columnInvariants->strataPhasePrimary;
-        phaseOffsetSecondary = columnInvariants->strataPhaseSecondary;
-        subBedLookupTable = columnInvariants->subBedTable;
-    } else {
-        const std::uint64_t strataSeed =
-            preparedColumn.strataSeed != 0U
-                ? preparedColumn.strataSeed
-                : detail::mixSplitMix64Bits(preparedColumn.planetSeed ^ 0x53545241544132ULL);
-        phaseOffsetPrimary = preparedColumn.strataSeed != 0U ? preparedColumn.strataPhasePrimary
-                                                             : twoPi * detail::convertBitsToUnitDouble(strataSeed);
-        phaseOffsetSecondary = preparedColumn.strataSeed != 0U
-                                   ? preparedColumn.strataPhaseSecondary
-                                   : twoPi * detail::convertBitsToUnitDouble(detail::mixSplitMix64Bits(strataSeed));
-        subBedLookupTable = detail::acquireSubBedLookupTable(strataSeed).data();
-    }
-
-    const double normalizedHeight = warpSample.stratigraphicHeightMeters * constants.inverseSubStrataScaleMeters;
-    double primaryHarmonicSine = 0.0;
-    double secondaryHarmonicSine = 0.0;
-    detail::evaluatePairSineHighway(inverseGoldenRatio * normalizedHeight + phaseOffsetPrimary,
-                                    squareRootOfTwo * normalizedHeight + phaseOffsetSecondary, primaryHarmonicSine,
-                                    secondaryHarmonicSine);
-    const double irregularBedCoordinate =
-        normalizedHeight + constants.thicknessVariance * (0.58 * primaryHarmonicSine + 0.36 * secondaryHarmonicSine);
-    const double bedFloor = std::floor(irregularBedCoordinate);
-    const std::int64_t bedIndex = static_cast<std::int64_t>(bedFloor);
-    const double bedPhase = std::clamp(irregularBedCoordinate - bedFloor, 0.0, 1.0);
-
-    const detail::SubBedLookupEntry currentBed =
-        subBedLookupTable[static_cast<std::size_t>(bedIndex) & detail::subBedLookupIndexMask];
-    double smoothedHardnessDelta = static_cast<double>(currentBed.hardnessDelta);
-    double smoothedTintDelta = static_cast<double>(currentBed.tintDelta);
-    if (bedPhase < beddingBoundaryHalfBand) {
-        const detail::SubBedLookupEntry lowerBed =
-            subBedLookupTable[static_cast<std::size_t>(bedIndex - 1) & detail::subBedLookupIndexMask];
-        const double boundaryWeight = detail::evaluateHermiteSmoothStep(0.0, beddingBoundaryHalfBand, bedPhase);
-        smoothedHardnessDelta = std::lerp(0.5 * (static_cast<double>(lowerBed.hardnessDelta) + smoothedHardnessDelta),
-                                          smoothedHardnessDelta, boundaryWeight);
-        if (computeOptics) {
-            smoothedTintDelta = std::lerp(0.5 * (static_cast<double>(lowerBed.tintDelta) + smoothedTintDelta),
-                                          smoothedTintDelta, boundaryWeight);
-        }
-    } else if (bedPhase > 1.0 - beddingBoundaryHalfBand) {
-        const detail::SubBedLookupEntry upperBed =
-            subBedLookupTable[static_cast<std::size_t>(bedIndex + 1) & detail::subBedLookupIndexMask];
-        const double boundaryWeight = detail::evaluateHermiteSmoothStep(1.0 - beddingBoundaryHalfBand, 1.0, bedPhase);
-        smoothedHardnessDelta =
-            std::lerp(smoothedHardnessDelta,
-                      0.5 * (smoothedHardnessDelta + static_cast<double>(upperBed.hardnessDelta)), boundaryWeight);
-        if (computeOptics) {
-            smoothedTintDelta = std::lerp(
-                smoothedTintDelta, 0.5 * (smoothedTintDelta + static_cast<double>(upperBed.tintDelta)), boundaryWeight);
-        }
-    }
-
-    const double centerAffinity = 1.0 - std::min(1.0, 2.0 * std::abs(baseHardness - 0.5));
-    const double subBedHardnessAmplitude = (0.12 + 0.22 * centerAffinity) * constants.hardnessContrast;
-    const double finalHardness = std::clamp(0.5 + (baseHardness - 0.5) * constants.hardnessContrast +
-                                                subBedHardnessAmplitude * smoothedHardnessDelta,
-                                            0.02, 0.98);
-
-    const double brittlenessCenterAffinity = 1.0 - std::min(1.0, 2.0 * std::abs(baseBrittleness - 0.5));
-    const double subBedBrittlenessAmplitude = (0.08 + 0.18 * brittlenessCenterAffinity) * constants.brittlenessContrast;
-    const double finalBrittleness = std::clamp(0.5 + (baseBrittleness - 0.5) * constants.brittlenessContrast +
-                                                   subBedBrittlenessAmplitude * smoothedHardnessDelta,
-                                               0.0, 1.0);
-    if (!computeOptics) {
-        return StratigraphicHorizonSample{
-            .layerHardness = static_cast<float>(finalHardness),
-            .layerBrittleness = static_cast<float>(finalBrittleness),
-            .dominantHorizonIndex = activeHorizon.sourceHorizonIndex,
-            .primaryMatterClass = activeHorizon.matterClass,
-            .secondaryMatterClass = secondaryMatterClass,
-            .secondaryMatterBlend = secondaryMatterBlend,
-            .linearAlbedoRgb = baseAlbedoRgb,
-            .roughness = baseRoughness,
-            .stratigraphicBandPhase = static_cast<float>(bedPhase),
-        };
-    }
-
-    const double distanceToParting = std::min(bedPhase, 1.0 - bedPhase);
-    const float partingDarkening =
-        static_cast<float>(1.0 - 0.18 * (1.0 - detail::evaluateHermiteSmoothStep(0.0, 0.06, distanceToParting)));
-    const float hardnessLightnessFactor = static_cast<float>(0.90 + 0.22 * finalHardness + 0.08 * smoothedTintDelta);
-    const glm::vec3 warmCoolMultiplier{
-        1.0f + static_cast<float>(0.08 * smoothedTintDelta),
-        1.0f + static_cast<float>(0.02 * smoothedTintDelta),
-        1.0f - static_cast<float>(0.06 * smoothedTintDelta),
-    };
-    const glm::vec3 finalAlbedoRgb =
-        glm::clamp(detail::sanitizeLinearAlbedoRgb(baseAlbedoRgb * warmCoolMultiplier *
-                                                   (hardnessLightnessFactor * partingDarkening)),
-                   glm::vec3{0.02f}, glm::vec3{0.94f});
-    const float finalRoughness =
-        std::clamp(baseRoughness + static_cast<float>(0.06 * (1.0 - finalHardness)), 0.12f, 0.98f);
+    const detail::IrregularSubBedModulationSample subBed = detail::evaluateIrregularSubBedModulation(
+        warpSample.stratigraphicHeightMeters, baseHardness, baseBrittleness, baseAlbedoRgb, baseRoughness,
+        preparedColumn, constants, computeOptics, columnInvariants);
 
     return StratigraphicHorizonSample{
-        .layerHardness = static_cast<float>(finalHardness),
-        .layerBrittleness = static_cast<float>(finalBrittleness),
+        .layerHardness = subBed.finalHardness,
+        .layerBrittleness = subBed.finalBrittleness,
         .dominantHorizonIndex = activeHorizon.sourceHorizonIndex,
         .primaryMatterClass = activeHorizon.matterClass,
         .secondaryMatterClass = secondaryMatterClass,
         .secondaryMatterBlend = secondaryMatterBlend,
-        .linearAlbedoRgb = finalAlbedoRgb,
-        .roughness = finalRoughness,
-        .stratigraphicBandPhase = static_cast<float>(bedPhase),
+        .linearAlbedoRgb = subBed.finalAlbedoRgb,
+        .roughness = subBed.finalRoughness,
+        .stratigraphicBandPhase = subBed.stratigraphicBandPhase,
     };
 }
 

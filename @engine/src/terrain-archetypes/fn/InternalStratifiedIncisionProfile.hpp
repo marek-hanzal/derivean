@@ -2,6 +2,7 @@
 
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicPlanetaryBasis.hpp"
+#include "terrain-archetypes/fn/InternalPlanetaryLandformOperators.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
@@ -34,10 +35,8 @@ struct StratifiedFaceIncisionSample {
                       1.12);
 }
 
-[[nodiscard]] inline double computeWrappedPeriodicOffsetMeters(double coordinateMeters, double spacingMeters) noexcept {
-    const double cycle = coordinateMeters / spacingMeters;
-    return (cycle - std::floor(cycle + 0.5)) * spacingMeters;
-}
+// Local landform exception: multi-formation staircase wall-to-depth profile coupling differential bed competence
+// directly to incised gorge wall coordinates without introducing closed sinkholes across dendritic tributaries.
 
 // Piecewise-smooth differential-erosion cliff-and-bench staircase mapping normalized wall coordinate u in [0..1]
 // (0 = incised basal channel floor, 1 = flat caprock plateau rim) to vertical depth below caprock rim [m].
@@ -118,7 +117,7 @@ struct StratifiedFaceIncisionSample {
                                                  240.0 * (twoPi / 2'100.0) * std::cos(meanderPhaseTwo);
 
     const double signedTrunkOffsetMeters =
-        computeWrappedPeriodicOffsetMeters(axisOneMeters + meanderDisplacementMeters, trunkSpacingMeters);
+        computePeriodicWrappedOffsetMeters(axisOneMeters + meanderDisplacementMeters, trunkSpacingMeters);
     const double rawTrunkDistanceMeters = std::abs(signedTrunkOffsetMeters);
     const double trunkHalfWidthMeters = 1'240.0 + 360.0 * warpMediumTwo;
     const double trunkWallCoordinate = rawTrunkDistanceMeters / trunkHalfWidthMeters;
@@ -147,9 +146,9 @@ struct StratifiedFaceIncisionSample {
         0.18 + 0.92 * evaluateHermiteSmoothStep(560.0, tributaryReachTwoMeters, rawTrunkDistanceMeters);
 
     const double distanceOneMeters =
-        std::abs(computeWrappedPeriodicOffsetMeters(obliqueAxisOneMeters, tributarySpacingOneMeters));
+        std::abs(computePeriodicWrappedOffsetMeters(obliqueAxisOneMeters, tributarySpacingOneMeters));
     const double distanceTwoMeters =
-        std::abs(computeWrappedPeriodicOffsetMeters(obliqueAxisTwoMeters, tributarySpacingTwoMeters));
+        std::abs(computePeriodicWrappedOffsetMeters(obliqueAxisTwoMeters, tributarySpacingTwoMeters));
     const double tributaryOneWall = std::hypot(distanceOneMeters / tributaryHalfWidthOneMeters, headwardLiftOne);
     const double tributaryTwoWall = std::hypot(distanceTwoMeters / tributaryHalfWidthTwoMeters, headwardLiftTwo);
 
@@ -163,7 +162,7 @@ struct StratifiedFaceIncisionSample {
         const double primarySideGorgeCoordinateMeters =
             0.78 * axisOneMeters - 0.625 * axisTwoMeters + 185.0 * warpMediumTwo + 88.0 * warpFineTwo;
         const double primarySideGorgeDistanceMeters = std::abs(
-            computeWrappedPeriodicOffsetMeters(primarySideGorgeCoordinateMeters, secondaryAlcoveSpacingMeters));
+            computePeriodicWrappedOffsetMeters(primarySideGorgeCoordinateMeters, secondaryAlcoveSpacingMeters));
         const double primarySideGorgeLift =
             0.18 + 0.84 * evaluateHermiteSmoothStep(460.0, 2'750.0, rawTrunkDistanceMeters);
         const double primarySideGorgeWall = std::hypot(primarySideGorgeDistanceMeters / 255.0, primarySideGorgeLift);
@@ -172,7 +171,7 @@ struct StratifiedFaceIncisionSample {
         const double crossSideGorgeCoordinateMeters =
             -0.36 * axisOneMeters + 0.933 * axisTwoMeters + 140.0 * warpMediumOne + 72.0 * warpFineOne;
         const double crossSideGorgeDistanceMeters = std::abs(
-            computeWrappedPeriodicOffsetMeters(crossSideGorgeCoordinateMeters, tertiarySideGorgeSpacingMeters));
+            computePeriodicWrappedOffsetMeters(crossSideGorgeCoordinateMeters, tertiarySideGorgeSpacingMeters));
         const double crossSideGorgeLift =
             0.28 + 0.75 * evaluateHermiteSmoothStep(480.0, 2'400.0, rawTrunkDistanceMeters);
         const double crossSideGorgeWall = std::hypot(crossSideGorgeDistanceMeters / 185.0, crossSideGorgeLift);
@@ -191,7 +190,7 @@ struct StratifiedFaceIncisionSample {
         const double rimWashCoordinateMeters =
             0.71 * axisOneMeters + 0.704 * axisTwoMeters + 165.0 * warpMediumOne + 72.0 * warpFineOne;
         const double rimWashDistanceMeters =
-            std::abs(computeWrappedPeriodicOffsetMeters(rimWashCoordinateMeters, rimWashSpacingMeters));
+            std::abs(computePeriodicWrappedOffsetMeters(rimWashCoordinateMeters, rimWashSpacingMeters));
         const double rimWashLift = 0.892 + 0.056 * evaluateHermiteSmoothStep(0.86, 1.24, combinedWall);
         const double rimWashWall = std::hypot(rimWashDistanceMeters / 68.0, rimWashLift);
         const double washedWall = evaluatePolynomialSmoothMinimum(combinedWall, rimWashWall, 0.024);

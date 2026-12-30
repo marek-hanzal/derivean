@@ -5,8 +5,8 @@
 #include "terrain-archetypes/fn/InternalOrogenicErosionGullies.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicPlanetaryBasis.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicRidgePrimitives.hpp"
+#include "terrain-archetypes/fn/InternalPlanetaryLandformOperators.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
-#include "vector/fn/SphericalGeometry.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
@@ -50,10 +50,7 @@ struct OrogenicMacroEvaluationSample {
     double horizontalFilterWidthMeters, const std::array<OrogenicPlanetaryAxisFrame, 6U>& frames,
     const std::array<double, 6U>& axisWeights) noexcept {
     constexpr double primaryWavelengthMeters = 3'600.0;
-    const double planetRadiusMeters =
-        (std::isfinite(worldContext.planetRadiusMeters) && worldContext.planetRadiusMeters > 0.0)
-            ? worldContext.planetRadiusMeters
-            : defaultPlanetRadiusMeters;
+    const double planetRadiusMeters = resolveSafePlanetRadiusMeters(worldContext);
     const double vigor = computeOrogenicReliefVigor(worldContext);
     const std::uint64_t seed = worldContext.planetSeed;
     const core::Vector3Double sphereSurfaceMeters = core::scaleVector(unitDirection, planetRadiusMeters);
@@ -191,40 +188,24 @@ struct OrogenicMacroEvaluationSample {
 [[nodiscard]] inline OrogenicMacroEvaluationSample evaluateOrogenicFoldBeltMacroSample(
     const core::Vector3Double& queryPositionMeters, const WorldArchetypeContext& worldContext,
     double horizontalFilterWidthMeters) noexcept {
-    const core::Vector3Double unitDirection = sanitizeUnitDirectionVector(
-        core::finitePosition(queryPositionMeters) && core::computeVectorLength(queryPositionMeters) > 1.0
-            ? queryPositionMeters
-            : worldContext.unitDirection);
-    const double planetRadiusMeters =
-        (std::isfinite(worldContext.planetRadiusMeters) && worldContext.planetRadiusMeters > 0.0)
-            ? worldContext.planetRadiusMeters
-            : defaultPlanetRadiusMeters;
+    const core::Vector3Double unitDirection = resolveQuerySurfaceUnitDirection(queryPositionMeters, worldContext);
+    const double planetRadiusMeters = resolveSafePlanetRadiusMeters(worldContext);
     const auto& frames = buildGlobalIcosahedralAxisFrames(worldContext.planetSeed);
     const auto axisWeights = computeOrogenicAxisWeights(unitDirection, worldContext.tectonicStrikeWorldUnit, frames);
     const OrogenicReliefPointSample center =
         evaluateOrogenicReliefPoint(unitDirection, worldContext, horizontalFilterWidthMeters, frames, axisWeights);
-
-    core::Vector3Double eastTangent{};
-    core::Vector3Double northTangent{};
-    core::computeLocalEastNorthTangents(unitDirection, eastTangent, northTangent);
     const double probeStepMeters = std::clamp(0.5 * horizontalFilterWidthMeters, 2.0, 28.0);
-    const double angularStepRadians = probeStepMeters / planetRadiusMeters;
-    const core::Vector3Double eastDirection = sanitizeUnitDirectionVector(
-        core::addVectors(unitDirection, core::scaleVector(eastTangent, angularStepRadians)));
-    const core::Vector3Double northDirection = sanitizeUnitDirectionVector(
-        core::addVectors(unitDirection, core::scaleVector(northTangent, angularStepRadians)));
-    const double eastReliefMeters =
-        evaluateOrogenicReliefPoint(eastDirection, worldContext, horizontalFilterWidthMeters, frames, axisWeights)
-            .reliefMeters;
-    const double northReliefMeters =
-        evaluateOrogenicReliefPoint(northDirection, worldContext, horizontalFilterWidthMeters, frames, axisWeights)
-            .reliefMeters;
-    const double slopeGradient = std::hypot((eastReliefMeters - center.reliefMeters) / probeStepMeters,
-                                            (northReliefMeters - center.reliefMeters) / probeStepMeters);
+    const MacroLandformSlopeSample slopeSample = evaluatePlanetaryMacroSlopeFromRelief(
+        unitDirection, planetRadiusMeters, center.reliefMeters, probeStepMeters,
+        [&](const core::Vector3Double& probeDirection) noexcept {
+            return evaluateOrogenicReliefPoint(probeDirection, worldContext, horizontalFilterWidthMeters, frames,
+                                               axisWeights)
+                .reliefMeters;
+        });
     return OrogenicMacroEvaluationSample{
         .reliefMeters = center.reliefMeters,
-        .macroSlopeGradient = slopeGradient,
-        .macroUpwardNormalCosine = 1.0 / std::sqrt(1.0 + slopeGradient * slopeGradient),
+        .macroSlopeGradient = slopeSample.macroSlopeGradient,
+        .macroUpwardNormalCosine = slopeSample.macroUpwardNormalCosine,
         .talusApronWeight = center.talusApronWeight,
         .cirqueBowlWeight = center.cirqueBowlWeight,
         .primaryRidgeFraction = center.primaryRidgeFraction,

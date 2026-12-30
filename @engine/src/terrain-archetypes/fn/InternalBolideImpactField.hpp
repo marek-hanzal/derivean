@@ -5,8 +5,8 @@
 #include "terrain-archetypes/fn/InternalBolideCraterCellHelpers.hpp"
 #include "terrain-archetypes/fn/InternalBolideImpactCatalog.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicPlanetaryBasis.hpp"
+#include "terrain-archetypes/fn/InternalPlanetaryLandformOperators.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
-#include "vector/fn/SphericalGeometry.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
@@ -111,10 +111,7 @@ inline void evaluateBolideCraterTier(std::size_t tierIndex, const core::Vector3D
 [[nodiscard]] inline BolideImpactPointSample evaluateBolideImpactPoint(
     const core::Vector3Double& unitDirection, const WorldArchetypeContext& worldContext,
     double horizontalFilterWidthMeters, const std::array<OrogenicPlanetaryAxisFrame, 6U>& frames) noexcept {
-    const double planetRadiusMeters =
-        (std::isfinite(worldContext.planetRadiusMeters) && worldContext.planetRadiusMeters > 0.0)
-            ? worldContext.planetRadiusMeters
-            : defaultPlanetRadiusMeters;
+    const double planetRadiusMeters = resolveSafePlanetRadiusMeters(worldContext);
     const core::Vector3Double sphereSurfaceMeters = core::scaleVector(unitDirection, planetRadiusMeters);
     const double safeFilterWidthMeters = sanitizeNonNegativeDouble(horizontalFilterWidthMeters);
     const double vigor = computeBolideImpactVigor(worldContext);
@@ -139,35 +136,19 @@ inline void evaluateBolideCraterTier(std::size_t tierIndex, const core::Vector3D
 [[nodiscard]] inline BolideImpactMacroSample evaluateBolideImpactMacroSample(
     const core::Vector3Double& queryPositionMeters, const WorldArchetypeContext& worldContext,
     double horizontalFilterWidthMeters) noexcept {
-    const core::Vector3Double unitDirection = sanitizeUnitDirectionVector(
-        core::finitePosition(queryPositionMeters) && core::computeVectorLength(queryPositionMeters) > 1.0
-            ? queryPositionMeters
-            : worldContext.unitDirection);
-    const double planetRadiusMeters =
-        (std::isfinite(worldContext.planetRadiusMeters) && worldContext.planetRadiusMeters > 0.0)
-            ? worldContext.planetRadiusMeters
-            : defaultPlanetRadiusMeters;
+    const core::Vector3Double unitDirection = resolveQuerySurfaceUnitDirection(queryPositionMeters, worldContext);
+    const double planetRadiusMeters = resolveSafePlanetRadiusMeters(worldContext);
     const auto& frames = buildGlobalIcosahedralAxisFrames(worldContext.planetSeed ^ bolideImpactFrameSeedSalt);
     const BolideImpactPointSample center =
         evaluateBolideImpactPoint(unitDirection, worldContext, horizontalFilterWidthMeters, frames);
-
-    core::Vector3Double eastTangent{};
-    core::Vector3Double northTangent{};
-    core::computeLocalEastNorthTangents(unitDirection, eastTangent, northTangent);
     const double probeStepMeters = std::clamp(0.45 * horizontalFilterWidthMeters, 1.5, 24.0);
-    const double angularStepRadians = probeStepMeters / planetRadiusMeters;
-    const core::Vector3Double eastDirection = sanitizeUnitDirectionVector(
-        core::addVectors(unitDirection, core::scaleVector(eastTangent, angularStepRadians)));
-    const core::Vector3Double northDirection = sanitizeUnitDirectionVector(
-        core::addVectors(unitDirection, core::scaleVector(northTangent, angularStepRadians)));
-    const double slopeGradient = std::hypot(
-        (evaluateBolideImpactPoint(eastDirection, worldContext, horizontalFilterWidthMeters, frames).reliefMeters -
-         center.reliefMeters) /
-            probeStepMeters,
-        (evaluateBolideImpactPoint(northDirection, worldContext, horizontalFilterWidthMeters, frames).reliefMeters -
-         center.reliefMeters) /
-            probeStepMeters);
-    return {center, slopeGradient, 1.0 / std::sqrt(1.0 + slopeGradient * slopeGradient)};
+    const MacroLandformSlopeSample slopeSample = evaluatePlanetaryMacroSlopeFromRelief(
+        unitDirection, planetRadiusMeters, center.reliefMeters, probeStepMeters,
+        [&](const core::Vector3Double& probeDirection) noexcept {
+            return evaluateBolideImpactPoint(probeDirection, worldContext, horizontalFilterWidthMeters, frames)
+                .reliefMeters;
+        });
+    return {center, slopeSample.macroSlopeGradient, slopeSample.macroUpwardNormalCosine};
 }
 
 } // namespace derivean::engine::terrainArchetypes::detail

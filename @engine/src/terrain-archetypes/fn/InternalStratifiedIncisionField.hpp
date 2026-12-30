@@ -4,11 +4,10 @@
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalFlagshipHeroLandmarks.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicPlanetaryBasis.hpp"
+#include "terrain-archetypes/fn/InternalPlanetaryLandformOperators.hpp"
 #include "terrain-archetypes/fn/InternalStratifiedIncisionFlutes.hpp"
 #include "terrain-archetypes/fn/InternalStratifiedIncisionProfile.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
-#include "vector/fn/SphericalGeometry.hpp"
-#include "vector/fn/Vector3DoubleOperations.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
 #include <algorithm>
@@ -55,37 +54,9 @@ struct StratifiedIncisionMacroSample {
     const core::Vector3Double& unitDirection, const WorldArchetypeContext& worldContext,
     double horizontalFilterWidthMeters, const std::array<core::Vector3Double, 3U>& basis,
     const std::array<OrogenicPlanetaryAxisFrame, 6U>& frames) noexcept {
-    const double planetRadiusMeters =
-        (std::isfinite(worldContext.planetRadiusMeters) && worldContext.planetRadiusMeters > 0.0)
-            ? worldContext.planetRadiusMeters
-            : defaultPlanetRadiusMeters;
     const std::uint64_t seed = worldContext.planetSeed;
-    const core::Vector3Double sphereSurfaceMeters = core::scaleVector(unitDirection, planetRadiusMeters);
-
-    const double coordinateZero = core::computeDotProduct(sphereSurfaceMeters, basis[0U]);
-    const double coordinateOne = core::computeDotProduct(sphereSurfaceMeters, basis[1U]);
-    const double coordinateTwo = core::computeDotProduct(sphereSurfaceMeters, basis[2U]);
-    const double absoluteDirectionZero = std::abs(core::computeDotProduct(unitDirection, basis[0U]));
-    const double absoluteDirectionOne = std::abs(core::computeDotProduct(unitDirection, basis[1U]));
-    const double absoluteDirectionTwo = std::abs(core::computeDotProduct(unitDirection, basis[2U]));
-    const double dominantAbsoluteProjection =
-        std::max({absoluteDirectionZero, absoluteDirectionOne, absoluteDirectionTwo});
-
-    const std::array<double, 3U> faceGates{{
-        evaluateHermiteSmoothStep(dominantAbsoluteProjection - 0.14, dominantAbsoluteProjection - 0.02,
-                                  absoluteDirectionZero),
-        evaluateHermiteSmoothStep(dominantAbsoluteProjection - 0.14, dominantAbsoluteProjection - 0.02,
-                                  absoluteDirectionOne),
-        evaluateHermiteSmoothStep(dominantAbsoluteProjection - 0.14, dominantAbsoluteProjection - 0.02,
-                                  absoluteDirectionTwo),
-    }};
-    const std::array<std::array<double, 2U>, 3U> faceCoordinates{{
-        {coordinateOne, coordinateTwo},
-        {coordinateTwo, coordinateZero},
-        {coordinateZero, coordinateOne},
-    }};
-
-    const std::array<std::array<std::size_t, 2U>, 3U> faceAxisIndices{{{1U, 2U}, {2U, 0U}, {0U, 1U}}};
+    const PlanetaryTriplanarFrame triplanarFrame = buildPlanetaryTriplanarFrame(unitDirection, worldContext, basis);
+    const core::Vector3Double& sphereSurfaceMeters = triplanarFrame.sphereSurfaceMeters;
 
     double combinedWall = 2.0;
     double trunkWall = 2.0;
@@ -94,21 +65,22 @@ struct StratifiedIncisionMacroSample {
     double rapidRiffleSurge = 0.0;
     core::Vector3Double downstreamWorld{0.0, 0.0, 0.0};
     for (std::size_t faceIndex = 0U; faceIndex < 3U; ++faceIndex) {
-        if (!(faceGates[faceIndex] > 1.0e-4)) {
+        const double gate = triplanarFrame.faceGates[faceIndex];
+        if (!(gate > 1.0e-4)) {
             continue;
         }
         const StratifiedFaceIncisionSample faceSample = evaluateStratifiedIncisionFace(
-            faceCoordinates[faceIndex][0U], faceCoordinates[faceIndex][1U], sphereSurfaceMeters,
-            horizontalFilterWidthMeters, seed ^ (static_cast<std::uint64_t>(faceIndex + 1U) * 0x517CC1B727220A95ULL));
-        const double fadeLift = 2.2 * (1.0 - faceGates[faceIndex]);
+            triplanarFrame.faceCoordinates[faceIndex][0U], triplanarFrame.faceCoordinates[faceIndex][1U],
+            sphereSurfaceMeters, horizontalFilterWidthMeters,
+            seed ^ (static_cast<std::uint64_t>(faceIndex + 1U) * 0x517CC1B727220A95ULL));
+        const double fadeLift = 2.2 * (1.0 - gate);
         const double liftedTrunk = faceSample.trunkWallCoordinate + fadeLift;
         if (liftedTrunk < dominantTrunkWall) {
             dominantTrunkWall = liftedTrunk;
             trunkNarrowingFactor = faceSample.trunkNarrowingFactor;
             rapidRiffleSurge = faceSample.rapidRiffleSurge;
-            downstreamWorld = core::addVectors(
-                core::scaleVector(basis[faceAxisIndices[faceIndex][0U]], faceSample.downstreamAxisOne),
-                core::scaleVector(basis[faceAxisIndices[faceIndex][1U]], faceSample.downstreamAxisTwo));
+            downstreamWorld = liftFaceVectorToWorldSpace(basis, triplanarFrame, faceIndex, faceSample.downstreamAxisOne,
+                                                         faceSample.downstreamAxisTwo);
         }
         combinedWall =
             evaluatePolynomialSmoothMinimum(combinedWall, faceSample.combinedWallCoordinate + fadeLift, 0.12);
@@ -164,15 +136,7 @@ struct StratifiedIncisionMacroSample {
         (1.45 + 0.95 * trunkNarrowingFactor + 0.80 * rapidRiffleSurge) * (0.58 + 0.42 * centerVelocityProfile);
     const double aerationFraction = std::clamp(
         rapidRiffleSurge * (0.28 + 0.42 * trunkNarrowingFactor) * (0.25 + 0.75 * centerVelocityProfile), 0.0, 0.65);
-    const core::Vector3Double radialComponent =
-        core::scaleVector(unitDirection, core::computeDotProduct(downstreamWorld, unitDirection));
-    const core::Vector3Double tangentDownstream = core::subtractVectors(downstreamWorld, radialComponent);
-    const double tangentLength = core::computeVectorLength(tangentDownstream);
-    const glm::vec3 downstreamDirectionUnit =
-        tangentLength > 1.0e-9 ? glm::vec3{static_cast<float>(tangentDownstream.coordinateX / tangentLength),
-                                           static_cast<float>(tangentDownstream.coordinateY / tangentLength),
-                                           static_cast<float>(tangentDownstream.coordinateZ / tangentLength)}
-                               : glm::vec3{0.0f, 0.0f, 0.0f};
+    const glm::vec3 downstreamDirectionUnit = projectWorldVectorToSurfaceTangentUnit(unitDirection, downstreamWorld);
 
     return StratifiedIncisionPointSample{
         .reliefMeters = reliefMeters,
@@ -195,42 +159,26 @@ struct StratifiedIncisionMacroSample {
 [[nodiscard]] inline StratifiedIncisionMacroSample evaluateStratifiedIncisionMacroSample(
     const core::Vector3Double& queryPositionMeters, const WorldArchetypeContext& worldContext,
     double horizontalFilterWidthMeters) noexcept {
-    const core::Vector3Double unitDirection = sanitizeUnitDirectionVector(
-        core::finitePosition(queryPositionMeters) && core::computeVectorLength(queryPositionMeters) > 1.0
-            ? queryPositionMeters
-            : worldContext.unitDirection);
-    const double planetRadiusMeters =
-        (std::isfinite(worldContext.planetRadiusMeters) && worldContext.planetRadiusMeters > 0.0)
-            ? worldContext.planetRadiusMeters
-            : defaultPlanetRadiusMeters;
+    const core::Vector3Double unitDirection = resolveQuerySurfaceUnitDirection(queryPositionMeters, worldContext);
+    const double planetRadiusMeters = resolveSafePlanetRadiusMeters(worldContext);
     const auto basis = buildGlobalSeededRotationBasis(worldContext.planetSeed ^ 0x5354524154494631ULL);
     const auto frames = buildGlobalIcosahedralAxisFrames(worldContext.planetSeed ^ 0x5354524154494632ULL);
     const StratifiedIncisionPointSample center =
         evaluateStratifiedIncisionPoint(unitDirection, worldContext, horizontalFilterWidthMeters, basis, frames);
-
-    core::Vector3Double eastTangent{};
-    core::Vector3Double northTangent{};
-    core::computeLocalEastNorthTangents(unitDirection, eastTangent, northTangent);
     const double probeStepMeters = std::clamp(0.5 * horizontalFilterWidthMeters, 2.0, 26.0);
-    const double angularStepRadians = probeStepMeters / planetRadiusMeters;
-    const core::Vector3Double eastDirection = sanitizeUnitDirectionVector(
-        core::addVectors(unitDirection, core::scaleVector(eastTangent, angularStepRadians)));
-    const core::Vector3Double northDirection = sanitizeUnitDirectionVector(
-        core::addVectors(unitDirection, core::scaleVector(northTangent, angularStepRadians)));
-    const double eastReliefMeters =
-        evaluateStratifiedIncisionPoint(eastDirection, worldContext, horizontalFilterWidthMeters, basis, frames)
-            .reliefMeters;
-    const double northReliefMeters =
-        evaluateStratifiedIncisionPoint(northDirection, worldContext, horizontalFilterWidthMeters, basis, frames)
-            .reliefMeters;
-    const double slopeGradient = std::hypot((eastReliefMeters - center.reliefMeters) / probeStepMeters,
-                                            (northReliefMeters - center.reliefMeters) / probeStepMeters);
+    const MacroLandformSlopeSample slopeSample = evaluatePlanetaryMacroSlopeFromRelief(
+        unitDirection, planetRadiusMeters, center.reliefMeters, probeStepMeters,
+        [&](const core::Vector3Double& probeDirection) noexcept {
+            return evaluateStratifiedIncisionPoint(probeDirection, worldContext, horizontalFilterWidthMeters, basis,
+                                                   frames)
+                .reliefMeters;
+        });
 
     return StratifiedIncisionMacroSample{
         .point = center,
         .reliefMeters = center.reliefMeters,
-        .macroSlopeGradient = slopeGradient,
-        .macroUpwardNormalCosine = 1.0 / std::sqrt(1.0 + slopeGradient * slopeGradient),
+        .macroSlopeGradient = slopeSample.macroSlopeGradient,
+        .macroUpwardNormalCosine = slopeSample.macroUpwardNormalCosine,
         .normalizedWallCoordinate = center.normalizedWallCoordinate,
         .depthBelowCaprockMeters = center.depthBelowCaprockMeters,
         .caprockElevationOffsetMeters = center.caprockElevationOffsetMeters,

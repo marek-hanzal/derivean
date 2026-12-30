@@ -7,10 +7,10 @@
 #include "terrain-archetypes/fn/InternalBolideImpactDetail.hpp"
 #include "terrain-archetypes/fn/InternalBolideTileCraterCache.hpp"
 #include "terrain-archetypes/fn/InternalCarbonateCascadeDetail.hpp"
-#include "terrain-archetypes/fn/InternalGlacialCryosphereDetail.hpp"
 #include "terrain-archetypes/fn/InternalHumusCanopyFloorDetail.hpp"
 #include "terrain-archetypes/fn/InternalJointedAreniteDetail.hpp"
-#include "terrain-archetypes/fn/InternalOrogenicSurfaceMatter.hpp"
+#include "terrain-archetypes/fn/InternalOrogenicPlanetaryBasis.hpp"
+#include "terrain-archetypes/fn/InternalPlanetaryLandformOperators.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
@@ -25,17 +25,19 @@ double evaluateArchetypeThreeDimensionalSignedDistanceDeltaCached(
     if (!columnCache.hasActiveThreeDimensionalDetail) {
         return 0.0;
     }
-    constexpr double twoPi = 2.0 * std::numbers::pi;
-    switch (columnCache.primaryIdentifier) {
-    case ArchetypeIdentifier::OrogenicFoldBelt:
+    if (columnCache.primaryIdentifier == ArchetypeIdentifier::OrogenicFoldBelt) {
         return detail::evaluateOrogenicThreeDimensionalDeltaCached(queryWorldPositionMeters, queryElevationMeters,
                                                                    macroSurfaceElevationMeters, columnCache);
+    }
+    const double surfaceWindow = 1.0 - detail::evaluateHermiteSmoothStep(
+                                           columnCache.surfaceWindowInnerMeters, columnCache.surfaceWindowOuterMeters,
+                                           std::abs(queryElevationMeters - macroSurfaceElevationMeters));
+    if (!(surfaceWindow > 1.0e-4)) {
+        return 0.0;
+    }
+    constexpr double twoPi = 2.0 * std::numbers::pi;
+    switch (columnCache.primaryIdentifier) {
     case ArchetypeIdentifier::StratifiedFluvialIncision: {
-        const double surfaceWindow = 1.0 - detail::evaluateHermiteSmoothStep(
-                                               3.5, 11.5, std::abs(queryElevationMeters - macroSurfaceElevationMeters));
-        if (!(surfaceWindow > 1.0e-4)) {
-            return 0.0;
-        }
         const double canonicalDepthMeters =
             (columnCache.referenceElevationOneMeters + columnCache.referenceElevationTwoMeters - queryElevationMeters) *
             columnCache.scaleOne;
@@ -56,11 +58,6 @@ double evaluateArchetypeThreeDimensionalSignedDistanceDeltaCached(
                surfaceWindow * columnCache.gateOne;
     }
     case ArchetypeIdentifier::GlacialCryosphereTrough: {
-        const double surfaceWindow = 1.0 - detail::evaluateHermiteSmoothStep(
-                                               2.5, 9.5, std::abs(queryElevationMeters - macroSurfaceElevationMeters));
-        if (!(surfaceWindow > 1.0e-4)) {
-            return 0.0;
-        }
         const auto& basis = detail::buildGlobalSeededRotationBasis(columnCache.planetSeed ^ 0x474C414349414C31ULL);
         const double localHeightMeters = queryElevationMeters - columnCache.baseElevationMeters;
         const double iceFractureWave =
@@ -84,11 +81,6 @@ double evaluateArchetypeThreeDimensionalSignedDistanceDeltaCached(
                surfaceWindow;
     }
     case ArchetypeIdentifier::JointedArenitePillarField: {
-        const double surfaceWindow = 1.0 - detail::evaluateHermiteSmoothStep(
-                                               5.5, 15.0, std::abs(queryElevationMeters - macroSurfaceElevationMeters));
-        if (!(surfaceWindow > 1.0e-4)) {
-            return 0.0;
-        }
         const double heightAboveFloor = queryElevationMeters - columnCache.referenceElevationOneMeters;
         const double strataWave = detail::evaluateJointedAreniteIronstoneStrataWave(
             heightAboveFloor, queryWorldPositionMeters, columnCache.planetSeed);
@@ -102,11 +94,6 @@ double evaluateArchetypeThreeDimensionalSignedDistanceDeltaCached(
                columnCache.primaryNyquistWeight * surfaceWindow * columnCache.gateOne;
     }
     case ArchetypeIdentifier::CarbonateCascadeTerrace: {
-        const double surfaceWindow = 1.0 - detail::evaluateHermiteSmoothStep(
-                                               3.0, 9.5, std::abs(queryElevationMeters - macroSurfaceElevationMeters));
-        if (!(surfaceWindow > 1.0e-4)) {
-            return 0.0;
-        }
         const double depthBelowRim =
             std::clamp(columnCache.referenceElevationOneMeters - queryElevationMeters, 0.0, 10.0);
         const double overhangLip = -0.32 * std::cos(twoPi * (depthBelowRim / 11.5));
@@ -116,11 +103,6 @@ double evaluateArchetypeThreeDimensionalSignedDistanceDeltaCached(
                columnCache.primaryNyquistWeight * surfaceWindow * columnCache.gateOne;
     }
     case ArchetypeIdentifier::HumusCanopyFloor: {
-        const double surfaceWindow = 1.0 - detail::evaluateHermiteSmoothStep(
-                                               2.5, 8.5, std::abs(queryElevationMeters - macroSurfaceElevationMeters));
-        if (!(surfaceWindow > 1.0e-4)) {
-            return 0.0;
-        }
         const double horizonUndulation =
             detail::evaluateHumusCanopyFloorHorizonUndulationMeters(queryWorldPositionMeters, columnCache.planetSeed);
         double cutBankDelta = 0.0;
@@ -148,11 +130,6 @@ double evaluateArchetypeThreeDimensionalSignedDistanceDeltaCached(
                columnCache.primaryNyquistWeight * surfaceWindow * columnCache.gateThree;
     }
     case ArchetypeIdentifier::BolideImpactField: {
-        const double surfaceWindow = 1.0 - detail::evaluateHermiteSmoothStep(
-                                               2.5, 8.5, std::abs(queryElevationMeters - macroSurfaceElevationMeters));
-        if (!(surfaceWindow > 1.0e-4)) {
-            return 0.0;
-        }
         const double waveMeters =
             detail::evaluateBolideImpactShockScarpWave(queryElevationMeters - columnCache.referenceElevationOneMeters,
                                                        queryWorldPositionMeters, columnCache.planetSeed);
@@ -223,10 +200,8 @@ ArchetypeThreeDimensionalDetailSample evaluateArchetypeThreeDimensionalSurfaceMa
     if (columnCache != nullptr && columnCache->preparedBolideCraters != nullptr &&
         columnCache->preparedBolideCraters->valid &&
         regionalWeights.primaryIdentifier == ArchetypeIdentifier::BolideImpactField) {
-        const core::Vector3Double unitDirection = detail::sanitizeUnitDirectionVector(
-            core::finitePosition(queryWorldPositionMeters) && core::computeVectorLength(queryWorldPositionMeters) > 1.0
-                ? queryWorldPositionMeters
-                : worldContext.unitDirection);
+        const core::Vector3Double unitDirection =
+            detail::resolveQuerySurfaceUnitDirection(queryWorldPositionMeters, worldContext);
         const auto& frames =
             detail::buildGlobalIcosahedralAxisFrames(worldContext.planetSeed ^ detail::bolideImpactFrameSeedSalt);
         const auto pointSample = detail::evaluateBolideImpactPointPrepared(

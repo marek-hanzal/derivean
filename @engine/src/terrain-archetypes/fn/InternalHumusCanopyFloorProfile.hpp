@@ -3,6 +3,8 @@
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalHumusCanopyFloorTributaries.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicPlanetaryBasis.hpp"
+#include "terrain-archetypes/fn/InternalPlanetaryLandformOperators.hpp"
+#include "terrain-archetypes/schema/HumusCanopyFloorPointSample.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
@@ -13,37 +15,14 @@
 
 namespace derivean::engine::terrainArchetypes::detail {
 
-inline constexpr double humusCanopyFloorMinimumReliefMeters = 6.8;
-inline constexpr double humusCanopyFloorChannelFloorBaseMeters = 8.8;
 inline constexpr double humusCanopyFloorCatchmentSpacingMeters = 1'680.0;
 inline constexpr double humusCanopyFloorWatershedPeriodMeters = 2'600.0;
 inline constexpr double humusCanopyFloorTributarySpacingMeters = 380.0;
 
 struct HumusCanopyFloorFaceSample {
-    double reliefMeters = humusCanopyFloorChannelFloorBaseMeters;
-    double channelFloorElevationOffsetMeters = humusCanopyFloorChannelFloorBaseMeters;
-    double gullyRimElevationOffsetMeters = humusCanopyFloorChannelFloorBaseMeters + 11.5;
-    double streamWaterMask = 0.0;
-    double streamShallowFactor = 0.0;
-    double gravelBarMask = 0.0;
-    double tributaryBedMask = 0.0;
-    double cutBankWallMask = 0.0;
-    double gullyBankZoneMask = 0.0;
-    double outerBendMask = 0.0;
-    double moundKnollMask = 0.0;
-    double cradlePitMask = 0.0;
-    double moundSlumpMask = 0.0;
-    double ridgeHeightFactor = 0.0;
-    double swaleMoistureMask = 0.0;
-    double aspectCoolnessMask = 0.5;
-    double lateralDistanceFromChannelMeters = 0.0;
-    double fluidSurfaceElevationOffsetMeters = humusCanopyFloorChannelFloorBaseMeters;
-    double fluidDepthMeters = 0.0;
-    double flowVelocityMetersPerSecond = 0.0;
-    double aerationFraction = 0.0;
+    HumusCanopyFloorPointSample point{};
     double downhillFaceAcross = 0.0;
     double downhillFaceAlong = -1.0;
-    bool hasChannelWater = false;
 };
 
 [[nodiscard]] inline double computeHumusCanopyFloorVigor(const WorldArchetypeContext& worldContext) noexcept {
@@ -74,13 +53,9 @@ struct HumusCanopyFloorFaceSample {
          0.5) *
         humusCanopyFloorCatchmentSpacingMeters;
 
-    const double watershedPhase =
-        wrapUnitIntervalPhase((faceAlongMeters + 220.0) / humusCanopyFloorWatershedPeriodMeters);
-    const double rawTriangle = 1.0 - 2.0 * std::abs(watershedPhase - 0.5);
-    const double normalizedUpslope = std::clamp(
-        (evaluatePolynomialSmoothMinimum(evaluatePolynomialSmoothMaximum(rawTriangle, 0.08, 0.08), 0.92, 0.08) - 0.08) /
-            0.84,
-        0.0, 1.0);
+    double watershedPhase = 0.0;
+    const double normalizedUpslope =
+        evaluateSmoothedWatershedRamp(faceAlongMeters, 220.0, humusCanopyFloorWatershedPeriodMeters, watershedPhase);
     const double channelFloorElevationMeters = humusCanopyFloorChannelFloorBaseMeters + 22.0 * normalizedUpslope;
 
     // 1. Sculptural rolling woodland hills & broad valley spurs (+92..+188 m, smooth foothills — never sharp alpine).
@@ -180,34 +155,37 @@ struct HumusCanopyFloorFaceSample {
         rotatedDetailPosition, vigor, safeFilterWidthMeters, faceSeed, humusCanopyFloorMinimumReliefMeters,
         humusCanopyFloorTributarySpacingMeters);
     return HumusCanopyFloorFaceSample{
-        .reliefMeters = microState.totalReliefMeters,
-        .channelFloorElevationOffsetMeters = channelFloorElevationMeters,
-        .gullyRimElevationOffsetMeters = std::max(channelFloorElevationMeters + 2.0, unincisedLandformMeters),
-        .streamWaterMask = std::clamp(mainStreamWaterMask, 0.0, 1.0),
-        .streamShallowFactor = std::clamp(mainStreamShallowFactor, 0.0, 1.0),
-        .gravelBarMask = std::clamp(mainGravelBarMask, 0.0, 1.0),
-        .tributaryBedMask = microState.tributaryBedMask,
-        .cutBankWallMask = microState.combinedCutBankMask,
-        .gullyBankZoneMask = microState.gullyBankZoneMask,
-        .outerBendMask = outerBendMask,
-        .moundKnollMask = microState.moundKnollMask,
-        .cradlePitMask = microState.cradlePitMask,
-        .moundSlumpMask = microState.moundSlumpMask,
-        .ridgeHeightFactor =
-            evaluateHermiteSmoothStep(28.0, 145.0, microState.totalReliefMeters - channelFloorElevationMeters),
-        .swaleMoistureMask =
-            std::clamp(std::max(microState.tributaryBedMask,
-                                1.0 - evaluateHermiteSmoothStep(18.0, 95.0, absoluteChannelLateralMeters)),
-                       0.0, 1.0),
-        .aspectCoolnessMask = aspectCoolnessMask,
-        .lateralDistanceFromChannelMeters = absoluteChannelLateralMeters,
-        .fluidSurfaceElevationOffsetMeters = microState.fluidSurfaceElevationOffsetMeters,
-        .fluidDepthMeters = microState.fluidDepthMeters,
-        .flowVelocityMetersPerSecond = microState.flowVelocityMetersPerSecond,
-        .aerationFraction = microState.aerationFraction,
+        .point =
+            HumusCanopyFloorPointSample{
+                .reliefMeters = microState.totalReliefMeters,
+                .channelFloorElevationOffsetMeters = channelFloorElevationMeters,
+                .gullyRimElevationOffsetMeters = std::max(channelFloorElevationMeters + 2.0, unincisedLandformMeters),
+                .streamWaterMask = std::clamp(mainStreamWaterMask, 0.0, 1.0),
+                .streamShallowFactor = std::clamp(mainStreamShallowFactor, 0.0, 1.0),
+                .gravelBarMask = std::clamp(mainGravelBarMask, 0.0, 1.0),
+                .tributaryBedMask = microState.tributaryBedMask,
+                .cutBankWallMask = microState.combinedCutBankMask,
+                .gullyBankZoneMask = microState.gullyBankZoneMask,
+                .outerBendMask = outerBendMask,
+                .moundKnollMask = microState.moundKnollMask,
+                .cradlePitMask = microState.cradlePitMask,
+                .moundSlumpMask = microState.moundSlumpMask,
+                .ridgeHeightFactor =
+                    evaluateHermiteSmoothStep(28.0, 145.0, microState.totalReliefMeters - channelFloorElevationMeters),
+                .swaleMoistureMask =
+                    std::clamp(std::max(microState.tributaryBedMask,
+                                        1.0 - evaluateHermiteSmoothStep(18.0, 95.0, absoluteChannelLateralMeters)),
+                               0.0, 1.0),
+                .aspectCoolnessMask = aspectCoolnessMask,
+                .lateralDistanceFromChannelMeters = absoluteChannelLateralMeters,
+                .fluidSurfaceElevationOffsetMeters = microState.fluidSurfaceElevationOffsetMeters,
+                .fluidDepthMeters = microState.fluidDepthMeters,
+                .flowVelocityMetersPerSecond = microState.flowVelocityMetersPerSecond,
+                .aerationFraction = microState.aerationFraction,
+                .hasChannelWater = microState.hasChannelWater,
+            },
         .downhillFaceAcross = microState.downhillFaceAcross,
         .downhillFaceAlong = microState.downhillFaceAlong,
-        .hasChannelWater = microState.hasChannelWater,
     };
 }
 
