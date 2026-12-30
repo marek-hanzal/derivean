@@ -4,13 +4,43 @@
 #include "hdr-bloom/constant/HdrBloomSettings.hpp"
 
 #include <SDL3/SDL_gpu.h>
+#include <SDL3/SDL_rect.h>
+#include <algorithm>
 #include <cstdint>
+#include <glm/vec4.hpp>
 #include <memory>
+#include <optional>
 
 namespace derivean::render::world {
 
 [[nodiscard]] inline std::uint32_t computeHdrBloomDispatchGroupCount(std::uint32_t extentPixels) noexcept {
     return (extentPixels + hdrBloomComputeThreadGroupSize - 1U) / hdrBloomComputeThreadGroupSize;
+}
+
+[[nodiscard]] inline glm::vec4 computeHdrBloomActiveViewportCoordinateBounds(
+    std::uint32_t sceneWidthPixels, std::uint32_t sceneHeightPixels, const std::optional<SDL_Rect>& viewport) noexcept {
+    if (sceneWidthPixels == 0U || sceneHeightPixels == 0U) {
+        return {0.0f, 0.0f, 1.0f, 1.0f};
+    }
+    const float inverseSceneWidth = 1.0f / static_cast<float>(sceneWidthPixels);
+    const float inverseSceneHeight = 1.0f / static_cast<float>(sceneHeightPixels);
+    const bool hasCustomViewport = viewport && viewport->w > 0 && viewport->h > 0;
+    const std::uint32_t originX = hasCustomViewport ? static_cast<std::uint32_t>(std::max(viewport->x, 0)) : 0U;
+    const std::uint32_t originY = hasCustomViewport ? static_cast<std::uint32_t>(std::max(viewport->y, 0)) : 0U;
+    const std::uint32_t extentWidth = hasCustomViewport ? static_cast<std::uint32_t>(viewport->w) : sceneWidthPixels;
+    const std::uint32_t extentHeight = hasCustomViewport ? static_cast<std::uint32_t>(viewport->h) : sceneHeightPixels;
+    const std::uint32_t clampedOriginX = std::min(originX, sceneWidthPixels - 1U);
+    const std::uint32_t clampedOriginY = std::min(originY, sceneHeightPixels - 1U);
+    const std::uint32_t maximumPixelX =
+        std::min(clampedOriginX + std::max(extentWidth, 1U) - 1U, sceneWidthPixels - 1U);
+    const std::uint32_t maximumPixelY =
+        std::min(clampedOriginY + std::max(extentHeight, 1U) - 1U, sceneHeightPixels - 1U);
+    return {
+        (static_cast<float>(clampedOriginX) + 0.5f) * inverseSceneWidth,
+        (static_cast<float>(clampedOriginY) + 0.5f) * inverseSceneHeight,
+        (static_cast<float>(maximumPixelX) + 0.5f) * inverseSceneWidth,
+        (static_cast<float>(maximumPixelY) + 0.5f) * inverseSceneHeight,
+    };
 }
 
 [[nodiscard]] inline SDL_GPUGraphicsPipeline* buildHdrBloomCompositePipeline(

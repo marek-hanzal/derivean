@@ -140,7 +140,8 @@ namespace detail {
         return false;
     }
 
-    const bool storeDepthAfterPass = passInputs.surfaceUniforms->regionalGeometry.z != 0U;
+    const bool storeDepthAfterPass =
+        passInputs.preserveDepthAfterPass || passInputs.surfaceUniforms->regionalGeometry.z != 0U;
     const SDL_GPUColorTargetInfo colorTargetInformation{
         .texture = passInputs.colorTarget, .load_op = SDL_GPU_LOADOP_LOAD, .store_op = SDL_GPU_STOREOP_STORE};
     const SDL_GPUDepthStencilTargetInfo depthTargetInformation{

@@ -2,6 +2,7 @@
 
 #include "temporal-antialiasing/constant/TemporalAntialiasingSettings.hpp"
 #include "temporal-antialiasing/schema/TemporalAntialiasingCameraHistory.hpp"
+#include "temporal-antialiasing/schema/TemporalAntialiasingPreparedFrame.hpp"
 #include "temporal-antialiasing/schema/TemporalAntialiasingResources.hpp"
 #include "visibility-buffer/schema/VisibilityFrameUniforms.hpp"
 
@@ -39,12 +40,13 @@ class TemporalAntialiasingRenderer final {
                                     const TemporalAntialiasingPreparedFrame& preparedFrame,
                                     const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,
                                     SDL_GPUTexture* currentSceneColorTexture, SDL_GPUBuffer* visibilityDepthBuffer,
-                                    bool hasVisibilityDepth) noexcept;
+                                    bool hasVisibilityDepth, SDL_GPUTexture* postOpaqueDepthTexture = nullptr) noexcept;
 
     [[nodiscard]] bool isInitialized() const noexcept {
         return device_ != nullptr && generateMotionVectorsPipeline_ != nullptr &&
                resolveTemporalAntialiasingPipeline_ != nullptr && linearClampSampler_ != nullptr &&
-               nearestClampSampler_ != nullptr && fallbackVisibilityDepthBuffer_ != nullptr;
+               nearestClampSampler_ != nullptr && fallbackVisibilityDepthBuffer_ != nullptr &&
+               fallbackPostOpaqueDepthTexture_ != nullptr;
     }
 
     [[nodiscard]] SDL_GPUTexture* currentResolvedColorTexture() const noexcept {
@@ -102,6 +104,9 @@ class TemporalAntialiasingRenderer final {
     SDL_GPUComputePipeline* generateMotionVectorsPipeline_ = nullptr;
     SDL_GPUComputePipeline* resolveTemporalAntialiasingPipeline_ = nullptr;
     SDL_GPUBuffer* fallbackVisibilityDepthBuffer_ = nullptr;
+    SDL_GPUTexture* fallbackPostOpaqueDepthTexture_ = nullptr;
+    bool fallbackPostOpaqueDepthCleared_ = false;
+    bool pendingFallbackPostOpaqueDepthCleared_ = false;
     TemporalAntialiasingResources resources_{};
 
     TemporalAntialiasingCameraSnapshot committedCameraSnapshot_{};

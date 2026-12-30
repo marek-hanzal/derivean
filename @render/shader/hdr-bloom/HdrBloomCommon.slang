@@ -30,6 +30,8 @@ struct HdrBloomCompositeUniforms {
     float4 bloomParameters;
     // xy: inverse scene texture dimensions (1/width, 1/height) for RCAS neighbor taps, zw: reserved.
     float4 inverseSceneDimensionsAndReserved;
+    // xy: minimum active viewport texel-center UV, zw: maximum active viewport texel-center UV.
+    float4 activeViewportCoordinateBounds;
 };
 
 // Strictly below R11G11B10_UFLOAT's B10_UFLOAT finite maximum (64,512.0) to prevent +Inf/NaN overflow.

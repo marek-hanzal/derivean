@@ -1,5 +1,6 @@
 #include "temporal-antialiasing/service/TemporalAntialiasingRenderer.hpp"
 
+#include "device/fn/GpuFallbackTextureHelpers.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "temporal-antialiasing/fn/HaltonSubPixelJitter.hpp"
 #include "temporal-antialiasing/fn/RecordTemporalAntialiasingPasses.hpp"
@@ -33,7 +34,7 @@ bool TemporalAntialiasingRenderer::initialize(const device::GraphicsDevice& grap
         .threadCountX = temporalAntialiasingComputeThreadGroupSize,
         .threadCountY = temporalAntialiasingComputeThreadGroupSize,
         .threadCountZ = 1U,
-        .samplerCount = 1U,
+        .samplerCount = 2U,
     });
     resolveTemporalAntialiasingPipeline_ = graphicsDevice.acquireCachedComputePipeline({
         .resourcePath = "shader/temporal-antialiasing/ResolveTemporalAntialiasing.comp",
@@ -43,7 +44,7 @@ bool TemporalAntialiasingRenderer::initialize(const device::GraphicsDevice& grap
         .threadCountX = temporalAntialiasingComputeThreadGroupSize,
         .threadCountY = temporalAntialiasingComputeThreadGroupSize,
         .threadCountZ = 1U,
-        .samplerCount = 3U,
+        .samplerCount = 4U,
     });
 
     const SDL_GPUBufferCreateInfo fallbackBufferDescription{
@@ -52,8 +53,13 @@ bool TemporalAntialiasingRenderer::initialize(const device::GraphicsDevice& grap
         .props = 0U,
     };
     fallbackVisibilityDepthBuffer_ = SDL_CreateGPUBuffer(device_, &fallbackBufferDescription);
+    fallbackPostOpaqueDepthTexture_ =
+        device::createTexture2d(device_, 1U, 1U, SDL_GPU_TEXTUREFORMAT_R32_FLOAT,
+                                SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
+    fallbackPostOpaqueDepthCleared_ = false;
+    pendingFallbackPostOpaqueDepthCleared_ = false;
     if (generateMotionVectorsPipeline_ == nullptr || resolveTemporalAntialiasingPipeline_ == nullptr ||
-        fallbackVisibilityDepthBuffer_ == nullptr) {
+        fallbackVisibilityDepthBuffer_ == nullptr || fallbackPostOpaqueDepthTexture_ == nullptr) {
         release();
         return false;
     }
@@ -65,12 +71,15 @@ void TemporalAntialiasingRenderer::release() noexcept {
     if (device_ != nullptr && fallbackVisibilityDepthBuffer_ != nullptr) {
         SDL_ReleaseGPUBuffer(device_, fallbackVisibilityDepthBuffer_);
     }
+    device::releaseTextureIfValid(device_, fallbackPostOpaqueDepthTexture_);
     device_ = nullptr;
     linearClampSampler_ = nullptr;
     nearestClampSampler_ = nullptr;
     generateMotionVectorsPipeline_ = nullptr;
     resolveTemporalAntialiasingPipeline_ = nullptr;
     fallbackVisibilityDepthBuffer_ = nullptr;
+    fallbackPostOpaqueDepthCleared_ = false;
+    pendingFallbackPostOpaqueDepthCleared_ = false;
     invalidateHistory();
 }
 
@@ -98,6 +107,10 @@ void TemporalAntialiasingRenderer::finishSubmission(bool wasSubmitted) noexcept 
         committedAccumulatedFrameCount_ = pendingAccumulatedFrameCount_;
         committedFrameSequenceIndex_ = pendingFrameSequenceIndex_;
     }
+    if (wasSubmitted && pendingFallbackPostOpaqueDepthCleared_) {
+        fallbackPostOpaqueDepthCleared_ = true;
+    }
+    pendingFallbackPostOpaqueDepthCleared_ = false;
     hasPendingCommit_ = false;
 }
 
@@ -162,7 +175,8 @@ TemporalAntialiasingPreparedFrame TemporalAntialiasingRenderer::prepareFrame(
 bool TemporalAntialiasingRenderer::recordPasses(
     SDL_GPUCommandBuffer* commandBuffer, const TemporalAntialiasingPreparedFrame& preparedFrame,
     const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,
-    SDL_GPUTexture* currentSceneColorTexture, SDL_GPUBuffer* visibilityDepthBuffer, bool hasVisibilityDepth) noexcept {
+    SDL_GPUTexture* currentSceneColorTexture, SDL_GPUBuffer* visibilityDepthBuffer, bool hasVisibilityDepth,
+    SDL_GPUTexture* postOpaqueDepthTexture) noexcept {
     if (!preparedFrame.active || !isInitialized() || commandBuffer == nullptr || currentSceneColorTexture == nullptr) {
         return false;
     }
@@ -171,12 +185,22 @@ bool TemporalAntialiasingRenderer::recordPasses(
                                                               resources_)) {
         return false;
     }
+    if (!fallbackPostOpaqueDepthCleared_) {
+        if (!device::clearSinglePixelFallbackTexture(commandBuffer, fallbackPostOpaqueDepthTexture_, 0.0f)) {
+            return false;
+        }
+        pendingFallbackPostOpaqueDepthCleared_ = true;
+    }
 
     const bool validVisibilityDepth = hasVisibilityDepth && visibilityDepthBuffer != nullptr;
+    const bool validPostOpaqueDepth = postOpaqueDepthTexture != nullptr;
     const TemporalAntialiasingFrameUniforms frameUniforms = detail::buildTemporalAntialiasingFrameUniforms(
-        preparedFrame, cameraFrameUniforms, resources_, committedFrameSequenceIndex_ + 1U, validVisibilityDepth);
+        preparedFrame, cameraFrameUniforms, resources_, committedFrameSequenceIndex_ + 1U, validVisibilityDepth,
+        validPostOpaqueDepth);
     SDL_GPUBuffer* const boundDepthBuffer =
         validVisibilityDepth ? visibilityDepthBuffer : fallbackVisibilityDepthBuffer_;
+    SDL_GPUTexture* const boundPostOpaqueDepthTexture =
+        validPostOpaqueDepth ? postOpaqueDepthTexture : fallbackPostOpaqueDepthTexture_;
     SDL_GPUTexture* const previousDepthTexture =
         resources_.halfResolutionLinearDepthTextures[preparedFrame.readHistorySlotIndex];
     SDL_GPUTexture* const currentDepthTexture =
@@ -187,14 +211,15 @@ bool TemporalAntialiasingRenderer::recordPasses(
         resources_.historyColorTextures[preparedFrame.writeHistorySlotIndex];
 
     if (!detail::recordTemporalMotionVectorComputePass(
-            commandBuffer, generateMotionVectorsPipeline_, nearestClampSampler_, previousDepthTexture, boundDepthBuffer,
-            resources_, currentDepthTexture, frameUniforms, lastMotionVectorEncodeMilliseconds_)) {
+            commandBuffer, generateMotionVectorsPipeline_, nearestClampSampler_, previousDepthTexture,
+            boundPostOpaqueDepthTexture, boundDepthBuffer, resources_, currentDepthTexture, frameUniforms,
+            lastMotionVectorEncodeMilliseconds_)) {
         return false;
     }
     if (!detail::recordTemporalResolveComputePass(
             commandBuffer, resolveTemporalAntialiasingPipeline_, nearestClampSampler_, linearClampSampler_,
-            currentSceneColorTexture, previousHistoryColorTexture, previousDepthTexture, boundDepthBuffer,
-            resolvedHistoryColorTexture, frameUniforms, lastResolveEncodeMilliseconds_)) {
+            currentSceneColorTexture, previousHistoryColorTexture, previousDepthTexture, boundPostOpaqueDepthTexture,
+            boundDepthBuffer, resolvedHistoryColorTexture, frameUniforms, lastResolveEncodeMilliseconds_)) {
         return false;
     }
 

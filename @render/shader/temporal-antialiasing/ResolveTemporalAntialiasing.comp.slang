@@ -8,7 +8,8 @@
 Sampler2D currentSceneColorTexture : register(t0, space0) : register(s0, space0);
 Sampler2D previousHistoryColorTexture : register(t1, space0) : register(s1, space0);
 Sampler2D previousHalfResolutionLinearDepthTexture : register(t2, space0) : register(s2, space0);
-ByteAddressBuffer visibilityDepthBuffer : register(t3, space0);
+Sampler2D postOpaqueDepthTexture : register(t3, space0) : register(s3, space0);
+ByteAddressBuffer visibilityDepthBuffer : register(t4, space0);
 WTexture2D<float4> resolvedHistoryColorOutputTexture : register(u0, space1);
 ConstantBuffer<TemporalAntialiasingFrameUniforms> frameUniforms : register(b0, space2);
 #else
@@ -18,24 +19,33 @@ StructuredBuffer<uint> visibilityDepthBuffer;
 Sampler2D currentSceneColorTexture;
 Sampler2D previousHistoryColorTexture;
 Sampler2D previousHalfResolutionLinearDepthTexture;
+Sampler2D postOpaqueDepthTexture;
 WTexture2D<float4> resolvedHistoryColorOutputTexture;
 #endif
 
 groupshared float3 sharedTileLinearRadiance[10][10];
 groupshared float sharedTileDeviceDepth[10][10];
 
-float loadResolveVisibilityDeviceDepth(uint2 pixelCoordinate) {
-    if (frameUniforms.temporalFlagsAndCounters.z == 0u) {
+float loadResolveCombinedDeviceDepth(uint2 pixelCoordinate, float2 sampleCoordinate) {
+    const uint depthSourceFlags = frameUniforms.temporalFlagsAndCounters.z;
+    if (depthSourceFlags == 0u) {
         return 0.0;
     }
-    const uint targetWidth = max(frameUniforms.targetAndViewportDimensions.x, 1u);
-    const uint linearIndex = pixelCoordinate.y * targetWidth + pixelCoordinate.x;
+    float deviceDepth = 0.0;
+    if ((depthSourceFlags & temporalDepthSourceVisibilityBufferBit) != 0u) {
+        const uint targetWidth = max(frameUniforms.targetAndViewportDimensions.x, 1u);
+        const uint linearIndex = pixelCoordinate.y * targetWidth + pixelCoordinate.x;
 #ifdef DERIVEAN_DXIL
-    const uint depthBits = visibilityDepthBuffer.Load(linearIndex * 4u);
+        const uint depthBits = visibilityDepthBuffer.Load(linearIndex * 4u);
 #else
-    const uint depthBits = visibilityDepthBuffer[linearIndex];
+        const uint depthBits = visibilityDepthBuffer[linearIndex];
 #endif
-    return asfloat(depthBits);
+        deviceDepth = asfloat(depthBits);
+    }
+    if ((depthSourceFlags & temporalDepthSourcePostOpaqueTextureBit) != 0u) {
+        deviceDepth = max(deviceDepth, postOpaqueDepthTexture.SampleLevel(sampleCoordinate, 0.0).r);
+    }
+    return deviceDepth;
 }
 
 [numthreads(8, 8, 1)]
@@ -48,8 +58,23 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupIdenti
     const int2 viewportMaximumPixel = min(viewportOrigin + viewportExtent - int2(1, 1), targetSize - int2(1, 1));
     const float2 inverseTargetDimensions = frameUniforms.subPixelJitterNormalizedDeviceAndInverseTargetSize.zw;
 
-    // Cooperatively load the 10x10 neighborhood tile of linear HDR color and reversed-Z visibility depth.
-    const int2 tileOriginPixel = viewportOrigin + int2(groupIdentifier.xy * 8u) - int2(1, 1);
+    // Workgroup-uniform fast clear for sub-viewport exterior tiles (zero extra workgroups in full-window 3D play).
+    const int2 groupMinimumPixel = int2(groupIdentifier.xy * 8u);
+    const int2 groupMaximumPixel = groupMinimumPixel + int2(7, 7);
+    const bool groupIntersectsViewport =
+        groupMaximumPixel.x >= viewportOrigin.x && groupMaximumPixel.y >= viewportOrigin.y &&
+        groupMinimumPixel.x <= viewportMaximumPixel.x && groupMinimumPixel.y <= viewportMaximumPixel.y;
+    if (!groupIntersectsViewport) {
+        const uint2 exteriorPixel = threadIdentifier.xy;
+        if (exteriorPixel.x < frameUniforms.targetAndViewportDimensions.x &&
+            exteriorPixel.y < frameUniforms.targetAndViewportDimensions.y) {
+            resolvedHistoryColorOutputTexture.Store(exteriorPixel, float4(0.0, 0.0, 0.0, 1.0));
+        }
+        return;
+    }
+
+    // Cooperatively load the 10x10 neighborhood tile of linear HDR color and combined reversed-Z depth.
+    const int2 tileOriginPixel = groupMinimumPixel - int2(1, 1);
     const uint localLinearIndex = groupThreadIdentifier.y * 8u + groupThreadIdentifier.x;
     for (uint sampleIndex = localLinearIndex; sampleIndex < 100u; sampleIndex += 64u) {
         const uint tileRow = sampleIndex / 10u;
@@ -59,19 +84,22 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupIdenti
         const float2 sampleCoordinate = (float2(clampedPixel) + float2(0.5, 0.5)) * inverseTargetDimensions;
         sharedTileLinearRadiance[tileRow][tileColumn] =
             sanitizeTemporalLinearRadiance(currentSceneColorTexture.SampleLevel(sampleCoordinate, 0.0).rgb);
-        sharedTileDeviceDepth[tileRow][tileColumn] = loadResolveVisibilityDeviceDepth(uint2(clampedPixel));
+        sharedTileDeviceDepth[tileRow][tileColumn] =
+            loadResolveCombinedDeviceDepth(uint2(clampedPixel), sampleCoordinate);
     }
 
     GroupMemoryBarrierWithGroupSync();
 
-    if (threadIdentifier.x >= frameUniforms.viewportAndHalfResolutionDimensions.x ||
-        threadIdentifier.y >= frameUniforms.viewportAndHalfResolutionDimensions.y) {
-        return;
-    }
-
-    const uint2 pixelCoordinate = threadIdentifier.xy + frameUniforms.targetAndViewportDimensions.zw;
+    const uint2 pixelCoordinate = threadIdentifier.xy;
     if (pixelCoordinate.x >= frameUniforms.targetAndViewportDimensions.x ||
         pixelCoordinate.y >= frameUniforms.targetAndViewportDimensions.y) {
+        return;
+    }
+    const uint2 viewportOriginUnsigned = frameUniforms.targetAndViewportDimensions.zw;
+    const uint2 viewportExclusiveEndUnsigned =
+        viewportOriginUnsigned + frameUniforms.viewportAndHalfResolutionDimensions.xy;
+    if (any(pixelCoordinate < viewportOriginUnsigned) || any(pixelCoordinate >= viewportExclusiveEndUnsigned)) {
+        resolvedHistoryColorOutputTexture.Store(pixelCoordinate, float4(0.0, 0.0, 0.0, 1.0));
         return;
     }
 

@@ -6,7 +6,8 @@
 
 #ifdef DERIVEAN_DXIL
 Sampler2D previousHalfResolutionLinearDepthTexture : register(t0, space0) : register(s0, space0);
-ByteAddressBuffer visibilityDepthBuffer : register(t1, space0);
+Sampler2D postOpaqueDepthTexture : register(t1, space0) : register(s1, space0);
+ByteAddressBuffer visibilityDepthBuffer : register(t2, space0);
 WTexture2D<float2> motionVectorOutputTexture : register(u0, space1);
 WTexture2D<float> disocclusionConfidenceOutputTexture : register(u1, space1);
 WTexture2D<float> currentHalfResolutionLinearDepthOutputTexture : register(u2, space1);
@@ -16,25 +17,37 @@ ConstantBuffer<TemporalAntialiasingFrameUniforms> frameUniforms : register(b0, s
 ConstantBuffer<TemporalAntialiasingFrameUniforms> frameUniforms;
 StructuredBuffer<uint> visibilityDepthBuffer;
 Sampler2D previousHalfResolutionLinearDepthTexture;
+Sampler2D postOpaqueDepthTexture;
 WTexture2D<float2> motionVectorOutputTexture;
 WTexture2D<float> disocclusionConfidenceOutputTexture;
 WTexture2D<float> currentHalfResolutionLinearDepthOutputTexture;
 #endif
 
-float loadVisibilityDeviceDepthAtPixel(uint2 pixelCoordinate) {
-    if (frameUniforms.temporalFlagsAndCounters.z == 0u) {
+float loadCombinedDeviceDepthAtPixel(uint2 pixelCoordinate) {
+    const uint depthSourceFlags = frameUniforms.temporalFlagsAndCounters.z;
+    if (depthSourceFlags == 0u) {
         return 0.0;
     }
     const uint targetWidth = max(frameUniforms.targetAndViewportDimensions.x, 1u);
     const uint targetHeight = max(frameUniforms.targetAndViewportDimensions.y, 1u);
     const uint2 clampedPixel = min(pixelCoordinate, uint2(targetWidth - 1u, targetHeight - 1u));
-    const uint linearIndex = clampedPixel.y * targetWidth + clampedPixel.x;
+    float deviceDepth = 0.0;
+    if ((depthSourceFlags & temporalDepthSourceVisibilityBufferBit) != 0u) {
+        const uint linearIndex = clampedPixel.y * targetWidth + clampedPixel.x;
 #ifdef DERIVEAN_DXIL
-    const uint depthBits = visibilityDepthBuffer.Load(linearIndex * 4u);
+        const uint depthBits = visibilityDepthBuffer.Load(linearIndex * 4u);
 #else
-    const uint depthBits = visibilityDepthBuffer[linearIndex];
+        const uint depthBits = visibilityDepthBuffer[linearIndex];
 #endif
-    return asfloat(depthBits);
+        deviceDepth = asfloat(depthBits);
+    }
+    if ((depthSourceFlags & temporalDepthSourcePostOpaqueTextureBit) != 0u) {
+        const float2 pixelCoordinateNormalized =
+            (float2(clampedPixel) + float2(0.5, 0.5)) *
+            frameUniforms.subPixelJitterNormalizedDeviceAndInverseTargetSize.zw;
+        deviceDepth = max(deviceDepth, postOpaqueDepthTexture.SampleLevel(pixelCoordinateNormalized, 0.0).r);
+    }
+    return deviceDepth;
 }
 
 [numthreads(8, 8, 1)]
@@ -54,19 +67,19 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
 
     // Select foreground-closest (maximum reversed-Z) pixel in the 2x2 quad so thin silhouettes dilate cleanly.
     uint2 closestFullPixel = baseFullPixel;
-    float closestDeviceDepth = loadVisibilityDeviceDepthAtPixel(baseFullPixel);
+    float closestDeviceDepth = loadCombinedDeviceDepthAtPixel(baseFullPixel);
 
-    const float rightDepth = loadVisibilityDeviceDepthAtPixel(rightFullPixel);
+    const float rightDepth = loadCombinedDeviceDepthAtPixel(rightFullPixel);
     if (rightDepth > closestDeviceDepth) {
         closestDeviceDepth = rightDepth;
         closestFullPixel = rightFullPixel;
     }
-    const float downDepth = loadVisibilityDeviceDepthAtPixel(downFullPixel);
+    const float downDepth = loadCombinedDeviceDepthAtPixel(downFullPixel);
     if (downDepth > closestDeviceDepth) {
         closestDeviceDepth = downDepth;
         closestFullPixel = downFullPixel;
     }
-    const float diagonalDepth = loadVisibilityDeviceDepthAtPixel(diagonalFullPixel);
+    const float diagonalDepth = loadCombinedDeviceDepthAtPixel(diagonalFullPixel);
     if (diagonalDepth > closestDeviceDepth) {
         closestDeviceDepth = diagonalDepth;
         closestFullPixel = diagonalFullPixel;

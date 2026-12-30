@@ -1,4 +1,4 @@
-// Cohesive pass-recording unit (270 lines): sequences HDR target preparation, Halton temporal jitter, sky/atmosphere
+// Cohesive pass-recording unit (274 lines): sequences HDR target preparation, Halton temporal jitter, sky/atmosphere
 // lookup updates, shadow/visibility/occlusion passes, deferred shading, translucent fluid, plumes, TAA, and HDR bloom.
 #include "planet-surface/fn/RecordPlanetSurfaceRenderPass.hpp"
 
@@ -210,7 +210,9 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
     }
     SDL_EndGPURenderPass(renderPass);
 
-    surfaceUniforms.regionalGeometry.z = hasVolumetricPlumes ? 1U : 0U;
+    const bool preservePostTranslucentDepth =
+        hasVolumetricPlumes || (hasTranslucentFluid && useLinearHdrPipeline && temporalFrame.active);
+    surfaceUniforms.regionalGeometry.z = preservePostTranslucentDepth ? 1U : 0U;
     if (hasTranslucentFluid &&
         !inputs.gpuFluidRenderer->drawTranslucentFluidPass(gpuFluid::GpuFluidTranslucentPassInputs{
             .commandBuffer = inputs.commandBuffer,
@@ -229,6 +231,7 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
             .nearPlaneMeters = cascadeShadowNearPlaneMeters,
             .farPlaneMeters = farPlaneMeters,
             .useLinearHdrPipeline = useLinearHdrPipeline,
+            .preserveDepthAfterPass = preservePostTranslucentDepth,
             .viewport = options.viewport ? &*options.viewport : nullptr,
         })) {
         return false;
@@ -248,9 +251,10 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         SDL_GPUBuffer* const visibilityDepthBuffer = (visibilityResolved && inputs.visibilityBufferRenderer != nullptr)
                                                          ? inputs.visibilityBufferRenderer->visibilityDepthBuffer()
                                                          : nullptr;
+        SDL_GPUTexture* const postOpaqueDepthTexture = hasTranslucentFluid ? inputs.depthTarget : nullptr;
         if (!inputs.temporalAntialiasingRenderer->recordPasses(inputs.commandBuffer, temporalFrame, cameraFrameUniforms,
                                                                hdrSceneTarget, visibilityDepthBuffer,
-                                                               visibilityResolved)) {
+                                                               visibilityResolved, postOpaqueDepthTexture)) {
             return false;
         }
         bloomSceneSourceOverride = inputs.temporalAntialiasingRenderer->currentResolvedColorTexture();

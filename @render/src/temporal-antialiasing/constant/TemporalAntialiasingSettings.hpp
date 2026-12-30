@@ -9,6 +9,10 @@ namespace derivean::render::temporalAntialiasing {
 inline constexpr std::uint32_t temporalAntialiasingHaltonPhaseCount = 16U;
 inline constexpr std::uint32_t temporalAntialiasingComputeThreadGroupSize = 8U;
 
+// Bitmask flags packed into TemporalAntialiasingFrameUniforms::temporalFlagsAndCounters.z.
+inline constexpr std::uint32_t temporalDepthSourceVisibilityBufferBit = 1U << 0U;
+inline constexpr std::uint32_t temporalDepthSourcePostOpaqueTextureBit = 1U << 1U;
+
 // Strict VRAM ceiling at 2560x1440 (<= 40 MB binary and decimal: 37,785,600 bytes = 36.04 MiB = 37.79 MB).
 inline constexpr std::size_t temporalAntialiasingMaximumAllowedGpuBytesAt1440p = 40ULL * 1000ULL * 1000ULL;
 

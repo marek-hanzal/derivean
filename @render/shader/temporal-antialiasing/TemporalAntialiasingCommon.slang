@@ -21,16 +21,16 @@ struct TemporalAntialiasingFrameUniforms {
     uint4 targetAndViewportDimensions;
     // x: viewportWidthPixels, y: viewportHeightPixels, z: halfResolutionWidthPixels, w: halfResolutionHeightPixels.
     uint4 viewportAndHalfResolutionDimensions;
-    // x: historyResetFlag (1 = Frame 0 reset), y: frameSequenceIndex,
-    // z: hasVisibilityDepthFlag (1 = visibilityDepthBuffer valid), w: accumulatedHistoryFrameCount.
+    // x: historyResetFlag, y: frameSequenceIndex, z: depthSourceFlags (bit0=visibility, bit1=postOpaque), w: historyCount.
     uint4 temporalFlagsAndCounters;
-    // x: varianceClipGammaStatic, y: varianceClipGammaMoving,
-    // z: minimumCurrentSampleBlendWeight, w: maximumCurrentSampleBlendWeight.
+    // x: varianceClipGammaStatic, y: varianceClipGammaMoving, z: minBlendWeight, w: maxBlendWeight.
     float4 resolveTuningParameters;
 };
 
 static const float temporalMaximumSafeLinearRadiance = 64000.0;
 static const float temporalMaximumHalfFloatLinearDepthMeters = 65000.0;
+static const uint temporalDepthSourceVisibilityBufferBit = 1u;
+static const uint temporalDepthSourcePostOpaqueTextureBit = 2u;
 
 struct TemporalMotionEvaluation {
     float2 velocityTargetSpace;

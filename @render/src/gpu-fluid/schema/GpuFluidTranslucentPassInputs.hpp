@@ -30,6 +30,7 @@ struct GpuFluidTranslucentPassInputs {
     float nearPlaneMeters = 0.1f;
     float farPlaneMeters = 100000.0f;
     bool useLinearHdrPipeline = false;
+    bool preserveDepthAfterPass = false;
     const SDL_Rect* viewport = nullptr;
 };
 

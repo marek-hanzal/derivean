@@ -15,7 +15,8 @@ float4 fragmentMain(HdrBloomVertexOutput input) : SV_Target {
     const float sharpeningStrength = uniforms.bloomParameters.z;
     const float3 sceneRadiance = sharpeningStrength > 1.0e-4
         ? applyContrastAdaptiveSharpeningLinearRadiance(
-              sceneHdrTexture, coordinate, uniforms.inverseSceneDimensionsAndReserved.xy, sharpeningStrength)
+              sceneHdrTexture, coordinate, uniforms.inverseSceneDimensionsAndReserved.xy,
+              uniforms.activeViewportCoordinateBounds, sharpeningStrength)
         : sanitizeHdrBloomRadiance(sceneHdrTexture.SampleLevel(coordinate, 0.0).rgb,
                                    hdrBloomMaximumSafeFloat10Radiance);
     const float3 bloomRadiance = sanitizeHdrBloomRadiance(bloomMipTexture.SampleLevel(coordinate, 0.0).rgb,

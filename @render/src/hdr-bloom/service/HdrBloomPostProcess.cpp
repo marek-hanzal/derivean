@@ -1,4 +1,4 @@
-// Cohesion note (281 lines): owns the single HDR bloom post-process service lifecycle (HDR render target, R11G11B10
+// Cohesion note (283 lines): owns the single HDR bloom post-process service lifecycle (HDR render target, R11G11B10
 // mip chain, compute downsample, additive fragment upsample, and cached composite pipeline).
 #include "hdr-bloom/service/HdrBloomPostProcess.hpp"
 
@@ -265,6 +265,8 @@ bool HdrBloomPostProcess::applyBloomAndResolve(SDL_GPUCommandBuffer* commands, S
                 0.0f,
                 0.0f,
             },
+        .activeViewportCoordinateBounds =
+            computeHdrBloomActiveViewportCoordinateBounds(sceneWidthPixels_, sceneHeightPixels_, viewport),
     };
     const std::array<SDL_GPUTextureSamplerBinding, 2U> bindings{{
         {activeSceneTexture, linearClampSampler_},

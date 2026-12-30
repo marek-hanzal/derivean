@@ -1,7 +1,8 @@
-// Cohesive GPU contract test suite (448 lines) for Issue #620: verifies Halton jitter, static convergence, motion
-// stability, chart re-anchor continuity, teleport reset, A/B toggle parity, 1440p VRAM (<= 40 MB), and GPU timing.
+// Cohesive GPU contract test suite (460 lines) for Issue #620: verifies Halton jitter, static convergence, motion
+// stability, deep-water surface depth motion vectors, sub-viewport safety, chart re-anchor, VRAM, and GPU timing.
 #include "GpuContractTests.hpp"
 #include "TemporalAntialiasingTestHelpers.hpp"
+#include "TemporalAntialiasingWaterTestHelper.hpp"
 
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
@@ -390,6 +391,13 @@ bool verifyTemporalAntialiasingGpu(render::device::GraphicsDevice& graphicsDevic
         surfaceRenderer.temporalAntialiasingRenderer().lastPreparedFrameResetHistory() &&
         surfaceRenderer.temporalAntialiasingRenderer().committedAccumulatedHistoryFrameCount() == 0U;
 
+    // 2b. Deep liquid ocean horizontal camera translation (P1-1 translucent fluid depth) + partial sub-viewport safety.
+    const temporalTest::WaterMotionVerificationResult waterResult =
+        temporalTest::verifyDeepOceanTranslationAndSubViewport(graphicsDevice, surfaceRenderer, skyTextures,
+                                                               depthTarget720p, baseOptions, testWidthPixels,
+                                                               testHeightPixels);
+    surfaceRenderer.setSurfaceLandingGeneration(6202U);
+
     // 3. Optional A/B PNG capture for prismatic & pillars visual inspection.
     const char* captureDirectoryEnvironment = std::getenv("DERIVEAN_TAA_CAPTURE_DIR");
     if (captureDirectoryEnvironment != nullptr && captureDirectoryEnvironment[0] != '\0') {
@@ -423,13 +431,14 @@ bool verifyTemporalAntialiasingGpu(render::device::GraphicsDevice& graphicsDevic
         enabledMetrics.meanGradientMagnitude >= disabledMetrics.meanGradientMagnitude * 0.72;
     const bool rotationStabilityOk = rotationValid && meanFrameToFrameDeltaOn <= meanFrameToFrameDeltaOff * 1.15;
     const bool passed = staticConvergenceOk && rotationStabilityOk && preReanchor && postReanchor && postTeleport &&
-                        reanchorPreservedHistory && teleportResetHistory && benchmark720pOk && benchmark1440pOk &&
-                        videoMemory1440pWithinBudget && gpuTime1440pWithinBudget;
+                        reanchorPreservedHistory && teleportResetHistory && waterResult.passed && benchmark720pOk &&
+                        benchmark1440pOk && videoMemory1440pWithinBudget && gpuTime1440pWithinBudget;
 
     constexpr double bytesPerMegabyte = 1024.0 * 1024.0;
     std::printf(
         "[temporal-aa] static(lumOff=%.2f,lumOn=%.2f,drift=%.3f%%,gradOff=%.2f,gradOn=%.2f,lapOff=%.1f,lapOn=%.1f,"
         "diff=%.2f,abOffDiff=%.4f,accum=%u) rotDelta(off=%.2f,on=%.2f) reanchor=%d teleportReset=%d "
+        "water(depth=%.2fm,vx=%.2fpx/exp=%.2fpx,vy=%.2fpx,lum=%.1f/%.1f,grad=%.2f/%.2f,subVp=%d,ok=%d) "
         "720p(pass=%.3fms,off=%.2fms,on=%.2fms,vram=%.2fMiB/%zuB) "
         "1440p(pass=%.3fms,off=%.2fms,on=%.2fms,vram=%.2fMiB/%zuB) pass=%d\n",
         disabledMetrics.meanLuminance, enabledMetrics.meanLuminance, relativeLuminanceDrift * 100.0,
@@ -437,7 +446,10 @@ bool verifyTemporalAntialiasingGpu(render::device::GraphicsDevice& graphicsDevic
         disabledMetrics.highFrequencyLaplacianEnergy, enabledMetrics.highFrequencyLaplacianEnergy,
         staticTemporalDifference, toggleParityDrift, accumulatedAfterStatic, meanFrameToFrameDeltaOff,
         meanFrameToFrameDeltaOn, reanchorPreservedHistory ? 1 : 0, teleportResetHistory ? 1 : 0,
-        timing720p.isolatedPassMilliseconds, timing720p.fullFrameDisabledMilliseconds,
+        waterResult.centerLinearDepthMeters, waterResult.measuredMotionPixelsX, waterResult.expectedMotionPixelsX,
+        waterResult.measuredMotionPixelsY, waterResult.meanLuminanceOff, waterResult.meanLuminanceOn,
+        waterResult.meanGradientOff, waterResult.meanGradientOn, waterResult.partialViewportExteriorClean ? 1 : 0,
+        waterResult.passed ? 1 : 0, timing720p.isolatedPassMilliseconds, timing720p.fullFrameDisabledMilliseconds,
         timing720p.fullFrameEnabledMilliseconds, static_cast<double>(timing720p.allocatedGpuBytes) / bytesPerMegabyte,
         timing720p.allocatedGpuBytes, timing1440p.isolatedPassMilliseconds, timing1440p.fullFrameDisabledMilliseconds,
         timing1440p.fullFrameEnabledMilliseconds, static_cast<double>(timing1440p.allocatedGpuBytes) / bytesPerMegabyte,
