@@ -48,7 +48,7 @@ namespace derivean::render::sparseSdf::detail {
     const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceRelief& relief,
     double planetRadiusMeters, const world::PlanetSurfaceUniforms& surfaceUniforms,
     const glm::vec3& observerChartMeters, const ColumnContextClipmapState& clipmapState,
-    const SparseSdfBrickPoolState& brickPoolState, bool bandAActive) noexcept {
+    const SparseSdfBrickPoolState& brickPoolState, bool bandAActive, std::uint32_t sharpTileCapacityPerKind) noexcept {
     // Build exact world-locked planet anchor (int3 whole meters + float3 fractional meters) for zero noise swimming.
     const glm::dvec3 anchorWorldMeters = explorer.up * planetRadiusMeters;
     const glm::dvec3 anchorWholeDouble = glm::floor(anchorWorldMeters);
@@ -141,7 +141,8 @@ namespace derivean::render::sparseSdf::detail {
         .observerChartAndElapsedSeconds = {observerChartMeters.x, observerChartMeters.y, observerChartMeters.z,
                                            surfaceUniforms.solarIrradianceAndLightingOptions.y},
         .clipmapRingOriginsAndSpacing = ringOriginsAndSpacing,
-        .clipmapDimensionsAndCounts = {sparseSdfClipmapRingSide, clipmapState.maximumValidRingCount, 0U, gridFlags},
+        .clipmapDimensionsAndCounts = {sparseSdfClipmapRingSide, clipmapState.maximumValidRingCount,
+                                       sharpTileCapacityPerKind, gridFlags},
         .ringBrickOrigin0AndEdge = {ringOrigins[0U].x, ringOrigins[0U].y, ringOrigins[0U].z,
                                     std::bit_cast<std::int32_t>(sparseSdfRingConfigurations[0U].brickEdgeMeters)},
         .ringBrickOrigin1AndEdge = {ringOrigins[1U].x, ringOrigins[1U].y, ringOrigins[1U].z,

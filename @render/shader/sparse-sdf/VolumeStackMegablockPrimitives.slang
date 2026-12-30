@@ -1,4 +1,4 @@
-// VolumeStack Pass 4b primitives: 2D staggered-hex surface-anchored 7-plane embedded 2-10 m faceted rock megablocks
+// VolumeStack Pass 4b primitives: 2D staggered-hexagonal surface-anchored 7-plane embedded 2-10 m faceted rock megablocks
 // (continuous sphere lower-bound culling -> zero discontinuities) and tumbled 6-sided prismatic column segments
 // (Quilez 2013 sdHexPrism; docs/credits.md).
 #pragma once
@@ -34,7 +34,7 @@ float evaluateConvexPolyhedronRockBlockMeters(float3 localChartOffsetMeters, flo
                                edgeBevelMeters);
 }
 
-float2 computeSurfaceStaggeredHexCenterUnits(int2 cellCoordinate, uint seedSalt) {
+float2 computeSurfaceStaggeredHexagonalCenterUnits(int2 cellCoordinate, uint seedSalt) {
     const float hexagonalRowHeight = 0.8660254;
     const float jitterEast =
         (hashPrismaticCellUnitFloat(int3(cellCoordinate.x, 17, cellCoordinate.y), seedSalt ^ 0x31u) - 0.5) * 0.54;
@@ -75,12 +75,13 @@ float evaluateSurfaceAnchoredMegablockCellMeters(int2 cellCoordinate, float2 pla
     if (presenceHash < occupancyThreshold) {
         return 1.0e5;
     }
-    const float2 centerUnits = computeSurfaceStaggeredHexCenterUnits(cellCoordinate, seedSalt);
+    const float2 centerUnits = computeSurfaceStaggeredHexagonalCenterUnits(cellCoordinate, seedSalt);
     const float2 horizontalOffsetMeters = (planeCoordinateUnits - centerUnits) * cellSpacingMeters;
     // Fast 2D squared-radius reject before sizeHash/pow/embedHash/sqrt (culls 7-8 of 9 cells in 4 FLOPs!).
-    const float maxPossibleRadiusMeters = min(maximumRadiusMeters, cellSpacingMeters * 0.44);
-    const float maxHorizontalReachMeters = maxPossibleRadiusMeters * 1.95 + 1.4;
-    if (dot(horizontalOffsetMeters, horizontalOffsetMeters) > maxHorizontalReachMeters * maxHorizontalReachMeters) {
+    const float maximumPossibleRadiusMeters = min(maximumRadiusMeters, cellSpacingMeters * 0.44);
+    const float maximumHorizontalReachMeters = maximumPossibleRadiusMeters * 1.95 + 1.4;
+    if (dot(horizontalOffsetMeters, horizontalOffsetMeters) >
+        maximumHorizontalReachMeters * maximumHorizontalReachMeters) {
         return 1.0e5;
     }
 
@@ -143,7 +144,7 @@ float evaluateSurfaceAnchoredCollapsedSegmentCellMeters(int2 cellCoordinate, flo
     if (presenceHash < 0.30) {
         return 1.0e5;
     }
-    const float2 centerUnits = computeSurfaceStaggeredHexCenterUnits(cellCoordinate, seedSalt ^ 0x17u);
+    const float2 centerUnits = computeSurfaceStaggeredHexagonalCenterUnits(cellCoordinate, seedSalt ^ 0x17u);
     const float2 horizontalOffsetMeters = (planeCoordinateUnits - centerUnits) * cellSpacingMeters;
     if (dot(horizontalOffsetMeters, horizontalOffsetMeters) > 24.0) {
         return 1.0e5;
@@ -185,10 +186,10 @@ float evaluateSurfaceAnchoredCollapsedSegmentCellMeters(int2 cellCoordinate, flo
            cosineSlope;
 }
 
-float dispatchSurfaceHexPrimitive2D(uint tierKind, int2 cellCoordinate, float2 planeUnits, float cellSpacingMeters,
-                                    float heightAboveGroundMeters, float cosineSlope, float minimumRadiusMeters,
-                                    float maximumRadiusMeters, float occupancyThreshold, float edgeBevelMeters,
-                                    uint seedSalt) {
+float dispatchSurfaceHexagonalPrimitive2D(uint tierKind, int2 cellCoordinate, float2 planeUnits,
+                                          float cellSpacingMeters, float heightAboveGroundMeters, float cosineSlope,
+                                          float minimumRadiusMeters, float maximumRadiusMeters,
+                                          float occupancyThreshold, float edgeBevelMeters, uint seedSalt) {
     if (tierKind == 2u) {
         return evaluateSurfaceAnchoredCollapsedSegmentCellMeters(
             cellCoordinate, planeUnits, cellSpacingMeters, heightAboveGroundMeters, cosineSlope, maximumRadiusMeters,
@@ -228,7 +229,7 @@ void recordCloserSurfaceCell2D(int2 candidateCell, float signedDistanceMeters, i
     }
 }
 
-int2 resolveStaggeredHexBaseCell2D(float2 planeUnits) {
+int2 resolveStaggeredHexagonalBaseCell2D(float2 planeUnits) {
     const float hexagonalRowHeight = 0.8660254;
     const int baseRow = int(floor(planeUnits.y / hexagonalRowHeight));
     const float oddShift = (baseRow & 1) != 0 ? 0.5 : 0.0;

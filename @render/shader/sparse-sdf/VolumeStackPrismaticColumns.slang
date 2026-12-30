@@ -225,10 +225,10 @@ float evaluateColumnarCoolingJoints3D(SparseSdfGridUniforms grid, float3 chartPo
     int2 closestVisualCell = winningCell;
     float closestVisualCapMinusWall = 0.0;
 
-    // Evaluate strictly the 6 true staggered-hex Voronoi neighbors of winningCell (skips 2 impossible diagonal corners
-    // at distance sqrt(3) > 1.41 under +-0.16 jitter) so 100% of all 5-6 polygonal bisectors are captured with -25% ALU.
+    // Evaluate strictly the 6 true staggered-hexagonal Voronoi neighbors of winningCell (skips 2 impossible diagonal
+    // corners at distance sqrt(3) > 1.41 under +-0.16 jitter) so all 5-6 polygonal bisectors are captured with -25% ALU.
     const int diagonalColumnShift = (winningCell.y & 1) != 0 ? 0 : -1;
-    const int2 hexNeighborOffsets[6] = {
+    const int2 hexagonalNeighborOffsets[6] = {
         int2(-1, 0),
         int2(1, 0),
         int2(diagonalColumnShift, -1),
@@ -238,7 +238,7 @@ float evaluateColumnarCoolingJoints3D(SparseSdfGridUniforms grid, float3 chartPo
     };
     [unroll]
     for (uint neighborIndex = 0u; neighborIndex < 6u; ++neighborIndex) {
-        const int2 neighborCell = winningCell + hexNeighborOffsets[neighborIndex];
+        const int2 neighborCell = winningCell + hexagonalNeighborOffsets[neighborIndex];
         const float2 neighborCenterUnits = computeHexagonalSeedCenterUnits(neighborCell, planetSeed);
         const float2 neighborDeltaUnits = neighborCenterUnits - coolingCoordinate;
         const float2 edgeAxisUnits = neighborDeltaUnits - winningDeltaUnits;

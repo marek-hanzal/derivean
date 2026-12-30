@@ -1,4 +1,4 @@
-// Cohesive pass-recording header (286 lines): sequences 4-cascade GPU macro shadows, 2-pass Reversed-Z Hi-Z
+// Cohesive pass-recording header (295 lines): sequences 4-cascade GPU macro shadows, 2-pass Reversed-Z Hi-Z
 // Visibility Buffer opaque rasterization (Band A Sparse SDF + Band A 3D Surfels + Band B/C GPU Meshlets + Opaque
 // Fluid + Dynamic Voxels), analytical Visibility Buffer compute resolve, and SSAO depth-normal generation.
 #pragma once
@@ -241,6 +241,15 @@ inline void recordOpaqueSurfaceShadowGeometry(SDL_GPURenderPass* depthRenderPass
                         visibilityRenderer.hiZWidthPixels(), visibilityRenderer.hiZHeightPixels(),
                         visibilityRenderer.hiZPyramidMipCount(), cascadeShadowNearPlaneMeters, farPlaneMeters,
                         options.viewport)) {
+                    return false;
+                }
+            }
+
+            // Band A Pass 3: Half-res 3D SDF cone shadow + crevice AO runs AFTER Channel 7 3D Surfel resolve so both
+            // Channel 6 Band A terrain and Channel 7 surfels/vegetation tufts receive volumetric shadowing.
+            if (hasSparseSdfBandA) {
+                if (!inputs.sparseSignedDistanceRenderer->recordConeLightingPass(
+                        inputs.commandBuffer, visibilityRenderer.resources(), cameraFrameUniforms, surfaceUniforms)) {
                     return false;
                 }
             }

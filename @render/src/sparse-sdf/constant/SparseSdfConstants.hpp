@@ -127,10 +127,9 @@ inline constexpr std::uint32_t sparseSdfGridFlagClipmapValid = 2U;
 inline constexpr std::uint32_t sparseSdfGridFlagHasColumnarRecipes = 4U;
 inline constexpr std::uint32_t sparseSdfGridFlagHasFacetedRecipes = 8U;
 
-// Compacted 8x8 screen-tile list for indirect close-range sharp geometry refinement (4.0 MiB max: 131,072 columnar +
-// 131,072 faceted/megablock slots; 0 threadgroups dispatched on sky, Band B, distant, or non-sharp terrain).
-inline constexpr std::uint32_t sparseSdfMaximumSharpTileCountPerKind = 131'072U;
-inline constexpr std::uint32_t sparseSdfMaximumSharpTileCount = sparseSdfMaximumSharpTileCountPerKind * 2U;
+// Compacted 8x8 screen-tile list for indirect close-range sharp geometry refinement (dynamically resized per viewport
+// to max(tilesX * tilesY, 1024) slots per kind: columnar + faceted/megablock; 0 threadgroups on non-sharp terrain).
+inline constexpr std::uint32_t sparseSdfMinimumSharpTileCountPerKind = 1024U;
 inline constexpr std::uint32_t sparseSdfSharpTileRecordByteStride = 16U;
 inline constexpr std::uint32_t sparseSdfSharpTileIndirectDispatchBytes = 32U;
 

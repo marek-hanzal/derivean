@@ -22,6 +22,47 @@ Texture3D<uint> sparseSdfIndirectionClipmap;
 WTexture2D<float> conePretraceStartTexture;
 #endif
 
+bool areOverlappedBricksEmptyAir(SparseSdfGridUniforms grid, Texture3D<uint> indirectionClipmap, uint ringIndex,
+                                 int3 baseBrickCoordinate, int3 closeFaceOffset) {
+    int3 ringOrigin;
+    uint3 ringDimensions;
+    float unusedBrickEdgeMeters;
+    fetchSparseSdfRingDescriptor(grid, ringIndex, ringOrigin, ringDimensions, unusedBrickEdgeMeters);
+    const int zSliceBase = int(ringIndex * grid.atlasGridDimensionsAndReserved.w);
+    const int stepCountX = closeFaceOffset.x != 0 ? 2 : 1;
+    const int stepCountY = closeFaceOffset.y != 0 ? 2 : 1;
+    const int stepCountZ = closeFaceOffset.z != 0 ? 2 : 1;
+    [loop]
+    for (int indexZ = 0; indexZ < stepCountZ; ++indexZ) {
+        const int offsetZ = indexZ == 0 ? 0 : closeFaceOffset.z;
+        [loop]
+        for (int indexY = 0; indexY < stepCountY; ++indexY) {
+            const int offsetY = indexY == 0 ? 0 : closeFaceOffset.y;
+            [loop]
+            for (int indexX = 0; indexX < stepCountX; ++indexX) {
+                const int offsetX = indexX == 0 ? 0 : closeFaceOffset.x;
+                if ((offsetX | offsetY | offsetZ) == 0) {
+                    continue;
+                }
+                const int3 neighborBrick = baseBrickCoordinate + int3(offsetX, offsetY, offsetZ);
+                const int3 localNeighbor = neighborBrick - ringOrigin;
+                if (localNeighbor.x < 0 || localNeighbor.y < 0 || localNeighbor.z < 0 ||
+                    localNeighbor.x >= int(ringDimensions.x) || localNeighbor.y >= int(ringDimensions.y) ||
+                    localNeighbor.z >= int(ringDimensions.z)) {
+                    return false;
+                }
+                const int3 wrapped = wrapSparseSdfIndirectionCoordinatePowerOfTwo(neighborBrick, ringIndex);
+                const uint neighborSlot =
+                    indirectionClipmap.Load(int4(wrapped.x, wrapped.y, wrapped.z + zSliceBase, 0));
+                if (neighborSlot != sparseSdfBrickEmptyAirSentinel) {
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
 [numthreads(8, 8, 1)]
 [shader("compute")]
 void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
@@ -102,10 +143,32 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
             break;
         }
         if (query.slotIndex == sparseSdfBrickEmptyAirSentinel) {
-            const float slabExitMeters = computeEmptyAirSkipDistanceMeters(
+            uint emptyRingIndex = query.ringIndex;
+            int3 emptyBrickCoordinate = query.brickCoordinate;
+            float emptyBrickEdgeMeters = query.brickEdgeMeters;
+            const float slabExitMeters = computeEmptyAirSkipDistanceAndBrickMeters(
                 gridUniforms, sparseSdfIndirectionClipmap, samplePoint, rayDirectionChartUnit, inverseRayDirection,
-                query);
-            previousSignedDistanceMeters = max(query.brickEdgeMeters * 0.5, 0.5);
+                query, emptyRingIndex, emptyBrickCoordinate, emptyBrickEdgeMeters);
+            const float3 brickMinimum = float3(emptyBrickCoordinate) * emptyBrickEdgeMeters;
+            const float3 brickMaximum =
+                brickMinimum + float3(emptyBrickEdgeMeters, emptyBrickEdgeMeters, emptyBrickEdgeMeters);
+            const float3 distanceToMinimum = samplePoint - brickMinimum;
+            const float3 distanceToMaximum = brickMaximum - samplePoint;
+            const float3 faceClearance = min(distanceToMinimum, distanceToMaximum);
+            const float minimumFaceClearanceMeters = min(faceClearance.x, min(faceClearance.y, faceClearance.z));
+            if (minimumFaceClearanceMeters < coneRadiusMeters) {
+                const int3 closeFaceOffset = int3(
+                    distanceToMinimum.x < coneRadiusMeters ? -1 : (distanceToMaximum.x < coneRadiusMeters ? 1 : 0),
+                    distanceToMinimum.y < coneRadiusMeters ? -1 : (distanceToMaximum.y < coneRadiusMeters ? 1 : 0),
+                    distanceToMinimum.z < coneRadiusMeters ? -1 : (distanceToMaximum.z < coneRadiusMeters ? 1 : 0));
+                if (coneRadiusMeters >= emptyBrickEdgeMeters * 0.49 ||
+                    !areOverlappedBricksEmptyAir(gridUniforms, sparseSdfIndirectionClipmap, emptyRingIndex,
+                                                 emptyBrickCoordinate, closeFaceOffset)) {
+                    safeStartDistanceMeters = max(startDistanceMeters, rayDistanceMeters - coneRadiusMeters - 0.85);
+                    break;
+                }
+            }
+            previousSignedDistanceMeters = max(emptyBrickEdgeMeters * 0.5, 0.5);
             rayDistanceMeters += max(slabExitMeters - coneRadiusMeters, 0.25);
             continue;
         }

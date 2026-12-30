@@ -1,4 +1,4 @@
-// Band A 3D SDF Cone-Traced Soft Contact Shadows (Aaltonen 2018) and 4-Tap Deep Crevice Ambient Occlusion
+// Band A 3D SDF Cone-Traced Soft Contact Shadows (Aaltonen 2018) and 2-Tap Deep Crevice Ambient Occlusion
 // (Evans 2015; docs/credits.md) evaluated against the cascaded 4-ring Sparse SDF Brick Pool.
 #pragma once
 
@@ -119,11 +119,13 @@ float evaluateSparseSdfConeAmbientOcclusion(SparseSdfGridUniforms grid, Sampler3
         return 1.0;
     }
 
-    const float3 probeOrigin = hitChartPointMeters + hitChartNormalUnit * 0.16;
-    const float3 coneDirectionA = hitChartNormalUnit;
-    const float3 coneDirectionB = normalize(hitChartNormalUnit + float3(0.0, 0.65, 0.0));
-    const float sampleRadii[2] = {1.05, 3.60};
-    const float sampleWeights[2] = {0.56, 0.44};
+    const float3 probeOrigin = hitChartPointMeters + hitChartNormalUnit * 0.18;
+    // Bias sky-visibility probes into the upper hemisphere so exposed vertical flanks and close boulders do not
+    // self-occlude against adjacent flat ground while true overhangs, arches, and deep crevices still occlude cleanly.
+    const float3 coneDirectionA = normalize(hitChartNormalUnit + float3(0.0, 0.28, 0.0));
+    const float3 coneDirectionB = normalize(hitChartNormalUnit + float3(0.0, 0.85, 0.0));
+    const float sampleRadii[2] = {0.85, 2.60};
+    const float sampleWeights[2] = {0.54, 0.46};
 
     const bool hasBrickVerticalBounds = grid.activeBrickVerticalBoundsAndLapseRate.z > 0.5;
     const float maximumActiveBrickY = grid.activeBrickVerticalBoundsAndLapseRate.y;
@@ -138,8 +140,9 @@ float evaluateSparseSdfConeAmbientOcclusion(SparseSdfGridUniforms grid, Sampler3
         if (hasBrickVerticalBounds && probePoint.y > maximumActiveBrickY) {
             continue;
         }
-        // Probe Ring 2 (0.5 m voxels) / Ring 3 (1.0 m voxels) directly for L1-coherent 1.05 m & 3.60 m cone AO.
-        const uint minimumRing = max(resolveFirstCandidateSparseSdfRing(grid, probePoint), tapIndex + 2u);
+        // Match voxel resolution to probe radius (Ring 1 0.25 m voxels for 0.85 m, Ring 2 0.50 m voxels for 2.60 m)
+        // for L1-coherent cone AO without coarse Ring 3 brick smearing or near-field ground self-occlusion.
+        const uint minimumRing = max(resolveFirstCandidateSparseSdfRing(grid, probePoint), tapIndex + 1u);
         const SparseSdfRingQuery query = sampleSparseSdfBrickPoolFastNoBorderBlend(
             grid, brickAtlas, indirectionClipmap, probePoint, minimumRing, indirectionCache);
         if (!query.valid || query.slotIndex == sparseSdfBrickEmptyAirSentinel ||
@@ -149,7 +152,8 @@ float evaluateSparseSdfConeAmbientOcclusion(SparseSdfGridUniforms grid, Sampler3
         const float deficit = saturate((radius - max(query.signedDistanceMeters, 0.0)) / radius);
         occlusionAccumulation += deficit * sampleWeights[tapIndex];
     }
-    // Preserve 18% multi-bounce indirect radiance floor inside deep overhangs and arches (never crush to 0.0).
-    const float coneVisibility = lerp(0.18, 1.0, saturate(1.0 - occlusionAccumulation * 1.10));
+    // Preserve 36% multi-bounce indirect radiance floor inside deep overhangs and arches (prevents crushed soot on
+    // dark humus/basalt walls already attenuated by macro terrain AO and baked crevice occlusion).
+    const float coneVisibility = lerp(0.36, 1.0, saturate(1.0 - occlusionAccumulation * 0.95));
     return lerp(1.0, coneVisibility, distanceFade);
 }

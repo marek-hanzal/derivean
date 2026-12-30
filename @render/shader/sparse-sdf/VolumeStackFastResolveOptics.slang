@@ -1,4 +1,4 @@
-// Lightweight Band A Fast-Resolve optical helpers (<= 165 lines): evaluates single-point Pass 4a/4b optical masks
+// Lightweight Band A Fast-Resolve optical helpers: evaluates single-point Pass 4a/4b optical masks (columnar cell
 // (columnar cell albedo, distant megablock protrusion mask, faceted block tint) and packs ResolvedSurfaceSample without
 // linking Pass 4b Voronoi neighbor loops, 2x2x2 polyhedron loops, 18-cell megablock loops, or 4-tap VolumeStack SDFs.
 #pragma once
@@ -101,9 +101,10 @@ FractureBreakupResult evaluateFastDistantFractureOptics(SparseSdfGridUniforms gr
                     }
                 }
             }
-            const float edgeApproxMeters = 0.5 * (sqrt(secondClosestSquared) - sqrt(closestSquared)) * cellSpacingMeters;
+            const float edgeApproximateMeters =
+                0.5 * (sqrt(secondClosestSquared) - sqrt(closestSquared)) * cellSpacingMeters;
             const float jointHalfWidthMeters = clamp(cellRadiusMeters * 0.030, 0.010, 0.022);
-            const float hairlineJointMask = 1.0 - smoothstep(0.0, jointHalfWidthMeters * 4.0, edgeApproxMeters);
+            const float hairlineJointMask = 1.0 - smoothstep(0.0, jointHalfWidthMeters * 4.0, edgeApproximateMeters);
             const float columnAlbedoHash =
                 hashPrismaticCellUnitFloat(int3(winningCell.x, 67, winningCell.y), planetSeed ^ 0x414C4231u);
             const float crownTopMask = smoothstep(0.62, 0.88, hitChartNormalUnit.y);
@@ -126,8 +127,11 @@ FractureBreakupResult evaluateFastDistantFractureOptics(SparseSdfGridUniforms gr
                               dryActiveWeight;
     if (facetedGate > 1.0e-3) {
         const float blockScaleMeters = clamp(recipe.pass4FacetedAndMegablocks.y, 2.2, 9.0);
-        const int3 approxCell = int3(floor(hitChartPointMeters / blockScaleMeters));
-        const float blockHash = hashPrismaticCellUnitFloat(approxCell, planetSeed ^ 0x46414335u);
+        int3 worldLockedBlockCell;
+        float3 unusedBlockFraction;
+        computeExactWorldLockedLatticeCoordinates(grid, hitChartPointMeters, blockScaleMeters, worldLockedBlockCell,
+                                                  unusedBlockFraction);
+        const float blockHash = hashPrismaticCellUnitFloat(worldLockedBlockCell, planetSeed ^ 0x46414335u);
         result.exposedBlockRockMask = max(result.exposedBlockRockMask, facetedGate * 0.85);
         result.blockAlbedoModulation = lerp(result.blockAlbedoModulation, lerp(0.88, 1.14, blockHash), facetedGate);
         result.blockMineralTintBias = lerp(result.blockMineralTintBias, lerp(-0.28, 0.28, blockHash), facetedGate);

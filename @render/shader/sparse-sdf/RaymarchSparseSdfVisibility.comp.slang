@@ -1,4 +1,4 @@
-// Cohesive Band A (0..142 m cylindrical) GPU Sparse 3D SDF Compute Raymarcher Pass 1b (548 lines) into Unified
+// Cohesive Band A (0..142 m cylindrical) GPU Sparse 3D SDF Compute Raymarcher Pass 1b (553 lines) into Unified
 // Visibility Channel 6: ultra-thin pure-texture sphere-tracer (zero VolumeStack code linked -> zero register spill)
 // accelerated by 1/4-res conservative 2x2-min cone pre-trace (8x8 px guard band), hierarchical coarse-ring open-air
 // stepping, bottom-up empty-air skips, cached brick-origin coordinates, bounded grazing bracketing, zero-extra-fetch
@@ -95,6 +95,7 @@ void traceCoarseSparseSdfRay(float3 rayOriginChartMeters, float3 rayDirectionCha
                              inout CoarseRaymarchHitState hitStateInOut,
                              inout SparseSdfIndirectionCache indirectionCacheInOut) {
     uint grazingProbeEvents = 0u;
+    bool hasSeenPositiveSignedDistance = false;
     [loop]
     for (uint stepIndex = 0u; stepIndex < maximumSteps && hitStateInOut.rayDistanceMeters < maximumRayDistanceMeters;
          ++stepIndex) {
@@ -115,6 +116,7 @@ void traceCoarseSparseSdfRay(float3 rayOriginChartMeters, float3 rayDirectionCha
             !query.valid || query.slotIndex == sparseSdfBrickUnbakedHeightfieldSentinel ||
             query.slotIndex == sparseSdfBrickSolidInteriorSentinel;
         if (!useAnalyticalFallback && query.slotIndex == sparseSdfBrickEmptyAirSentinel) {
+            hasSeenPositiveSignedDistance = true;
             hitStateInOut.previousRayDistanceMeters = hitStateInOut.rayDistanceMeters;
             hitStateInOut.previousSignedDistanceMeters = max(query.brickEdgeMeters * 0.5, 0.25);
             hitStateInOut.rayDistanceMeters += computeEmptyAirSkipDistanceMeters(
@@ -135,8 +137,9 @@ void traceCoarseSparseSdfRay(float3 rayOriginChartMeters, float3 rayDirectionCha
         const float minimumStep = max(voxelSizeMeters * 0.30, 0.022 + 0.0010 * hitStateInOut.rayDistanceMeters);
 
         if (signedDistanceMeters <= hitToleranceMeters) {
-            if (allowInitialInsideEscape && stepIndex == 0u && signedDistanceMeters < -0.25) {
-                hitStateInOut.rayDistanceMeters += max(voxelSizeMeters, 0.25);
+            if (allowInitialInsideEscape && !hasSeenPositiveSignedDistance && stepIndex < 8u &&
+                signedDistanceMeters < -0.05) {
+                hitStateInOut.rayDistanceMeters += max(abs(signedDistanceMeters) * 0.85, max(voxelSizeMeters, 0.25));
                 continue;
             }
             float recordedHitSignedDistanceMeters = signedDistanceMeters;
@@ -228,6 +231,7 @@ void traceCoarseSparseSdfRay(float3 rayOriginChartMeters, float3 rayDirectionCha
             break;
         }
 
+        hasSeenPositiveSignedDistance = true;
         hitStateInOut.previousRayDistanceMeters = hitStateInOut.rayDistanceMeters;
         hitStateInOut.previousSignedDistanceMeters = signedDistanceMeters;
         const float stepFactor = signedDistanceMeters > voxelSizeMeters * 2.0 ? 0.94 : 0.82;
@@ -351,10 +355,10 @@ uint traceAndWriteBandAPixel(uint2 pixelCoordinate, uint targetWidth, bool anySh
 
     if (!hitState.foundHit && hitState.rayDistanceMeters < maximumRayDistanceMeters) {
         const float remainingSpanMeters = max(maximumRayDistanceMeters - hitState.rayDistanceMeters, 0.0);
-        const float maximumRescueStepMeters = max(4.0, remainingSpanMeters * (1.0 / 30.0));
-        const float rescueStep = clamp(remainingSpanMeters * (1.0 / 32.0), 0.25, maximumRescueStepMeters);
+        const float maximumRescueStepMeters = max(3.5, remainingSpanMeters * (1.0 / 60.0));
+        const float rescueStep = clamp(remainingSpanMeters * (1.0 / 64.0), 0.25, maximumRescueStepMeters);
         [loop]
-        for (uint rescueIndex = 0u; rescueIndex < 32u && hitState.rayDistanceMeters < maximumRayDistanceMeters;
+        for (uint rescueIndex = 0u; rescueIndex < 64u && hitState.rayDistanceMeters < maximumRayDistanceMeters;
              ++rescueIndex) {
             const float rescueSignedDistance = evaluateAnalyticalHeightfieldSdfMeters(
                 rayOriginChartMeters + rayDirectionChartUnit * hitState.rayDistanceMeters);
@@ -439,11 +443,11 @@ uint traceAndWriteBandAPixel(uint2 pixelCoordinate, uint targetWidth, bool anySh
     return sharpFeatureKind;
 }
 
-void appendCompactedSharpTile(uint indirectCounterWordIndex, uint tileRecordBaseOffset, uint2 groupIdentifier,
-                              uint maskLow, uint maskHigh, uint reservedFlagBit) {
+void appendCompactedSharpTile(uint indirectCounterWordIndex, uint tileRecordBaseOffset, uint sharpTileCapacityPerKind,
+                              uint2 groupIdentifier, uint maskLow, uint maskHigh, uint reservedFlagBit) {
     uint tileSlot = 0u;
     InterlockedAdd(sharpTileIndirectDispatchBuffer[indirectCounterWordIndex], 1u, tileSlot);
-    if (tileSlot < sparseSdfMaximumSharpTileCountPerKind) {
+    if (tileSlot < sharpTileCapacityPerKind) {
         SparseSdfSharpTileRecord tileRecord;
         tileRecord.packedTileCoordinate = (groupIdentifier.y << 16u) | (groupIdentifier.x & 0xFFFFu);
         tileRecord.reservedFlags = reservedFlagBit;
@@ -534,13 +538,14 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupIdenti
         }
         GroupMemoryBarrierWithGroupSync();
         if (groupThreadIndex == 0u) {
+            const uint sharpTileCapacityPerKind = gridUniforms.clipmapDimensionsAndCounts.z;
             const uint reservedBit = previousMaskValue == 0xFFFFFFFFu ? 1u : 0u;
             if (sharedColumnarPixelMaskLow != 0u || sharedColumnarPixelMaskHigh != 0u) {
-                appendCompactedSharpTile(0u, 0u, groupIdentifier.xy, sharedColumnarPixelMaskLow,
-                                         sharedColumnarPixelMaskHigh, reservedBit);
+                appendCompactedSharpTile(0u, 0u, sharpTileCapacityPerKind, groupIdentifier.xy,
+                                         sharedColumnarPixelMaskLow, sharedColumnarPixelMaskHigh, reservedBit);
             }
             if (sharedFacetedPixelMaskLow != 0u || sharedFacetedPixelMaskHigh != 0u) {
-                appendCompactedSharpTile(4u, sparseSdfMaximumSharpTileCountPerKind, groupIdentifier.xy,
+                appendCompactedSharpTile(4u, sharpTileCapacityPerKind, sharpTileCapacityPerKind, groupIdentifier.xy,
                                          sharedFacetedPixelMaskLow, sharedFacetedPixelMaskHigh, reservedBit);
             }
         }

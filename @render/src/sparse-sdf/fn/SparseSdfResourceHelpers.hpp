@@ -1,4 +1,4 @@
-// Cohesive Band A GPU Sparse SDF resource allocation and pipeline acquisition helpers (362 lines): owns 3D brick
+// Cohesive Band A GPU Sparse SDF resource allocation and pipeline acquisition helpers (406 lines): owns 3D brick
 // atlas, 4-ring indirection clipmap, cone pretrace texture, compacted sharp-tile buffers, and compute pipelines.
 #pragma once
 
@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 
 namespace derivean::render::sparseSdf::detail {
 
@@ -35,6 +36,7 @@ struct SparseSdfGpuResourceBundle {
     SDL_GPUBuffer* bakeJobsBuffer = nullptr;
     SDL_GPUBuffer* sharpTileIndirectDispatchBuffer = nullptr;
     SDL_GPUBuffer* sharpTileRecordsBuffer = nullptr;
+    std::uint32_t sharpTileCapacityPerKind = 0U;
 
     SDL_GPUTransferBuffer* clipmapTransferBuffer = nullptr;
     SDL_GPUTransferBuffer* tablesTransferBuffer = nullptr;
@@ -90,6 +92,7 @@ inline void releaseSparseSdfGpuResources(SDL_GPUDevice* device, SparseSdfGpuReso
     releaseGpuBufferSlot(device, bundle.bakeJobsBuffer);
     releaseGpuBufferSlot(device, bundle.sharpTileIndirectDispatchBuffer);
     releaseGpuBufferSlot(device, bundle.sharpTileRecordsBuffer);
+    bundle.sharpTileCapacityPerKind = 0U;
     releaseGpuTransferSlot(device, bundle.clipmapTransferBuffer);
     releaseGpuTransferSlot(device, bundle.tablesTransferBuffer);
     releaseGpuTransferSlot(device, bundle.gridUniformTransferBuffer);
@@ -148,6 +151,44 @@ inline void releaseSparseSdfGpuResources(SDL_GPUDevice* device, SparseSdfGpuReso
     return true;
 }
 
+[[nodiscard]] inline bool ensureSparseSdfSharpTileRecordsBuffer(SDL_GPUDevice* device,
+                                                                SparseSdfGpuResourceBundle& bundle,
+                                                                std::uint32_t viewportWidth,
+                                                                std::uint32_t viewportHeight) noexcept {
+    if (device == nullptr || viewportWidth == 0U || viewportHeight == 0U) {
+        return false;
+    }
+    const std::uint32_t tilesX = (viewportWidth + 7U) / 8U;
+    const std::uint32_t tilesY = (viewportHeight + 7U) / 8U;
+    const std::uint32_t targetTilesPerKind = std::max(tilesX * tilesY, sparseSdfMinimumSharpTileCountPerKind);
+    if (bundle.sharpTileRecordsBuffer != nullptr && bundle.sharpTileCapacityPerKind == targetTilesPerKind) {
+        return true;
+    }
+    const std::size_t previousBytes =
+        static_cast<std::size_t>(bundle.sharpTileCapacityPerKind) * 2ULL * sparseSdfSharpTileRecordByteStride;
+    releaseGpuBufferSlot(device, bundle.sharpTileRecordsBuffer);
+    bundle.allocatedGpuBytes -= std::min(bundle.allocatedGpuBytes, previousBytes);
+    bundle.sharpTileCapacityPerKind = 0U;
+
+    const std::size_t targetBytesSize =
+        static_cast<std::size_t>(targetTilesPerKind) * 2ULL * sparseSdfSharpTileRecordByteStride;
+    if (targetBytesSize > std::numeric_limits<std::uint32_t>::max()) {
+        return false;
+    }
+    const SDL_GPUBufferCreateInfo bufferDescription{
+        SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE,
+        static_cast<std::uint32_t>(targetBytesSize),
+        0U,
+    };
+    bundle.sharpTileRecordsBuffer = SDL_CreateGPUBuffer(device, &bufferDescription);
+    if (bundle.sharpTileRecordsBuffer == nullptr) {
+        return false;
+    }
+    bundle.sharpTileCapacityPerKind = targetTilesPerKind;
+    bundle.allocatedGpuBytes += targetBytesSize;
+    return true;
+}
+
 [[nodiscard]] inline bool initializeSparseSdfGpuResources(const device::GraphicsDevice& graphicsDevice,
                                                           SparseSdfGpuResourceBundle& bundle) {
     SDL_GPUDevice* device = graphicsDevice.deviceHandle();
@@ -199,7 +240,8 @@ inline void releaseSparseSdfGpuResources(SDL_GPUDevice* device, SparseSdfGpuReso
         sparseSdfMaximumIndirectionUpdatesPerDispatch * static_cast<std::uint32_t>(sizeof(SparseSdfIndirectionUpdate));
     constexpr std::uint32_t bakeJobsBytes =
         sparseSdfMaximumBakeJobsPerDispatch * static_cast<std::uint32_t>(sizeof(SparseSdfBrickBakeJob));
-    constexpr std::uint32_t sharpTileRecordsBytes = sparseSdfMaximumSharpTileCount * sparseSdfSharpTileRecordByteStride;
+    constexpr std::uint32_t sharpTileRecordsBytes =
+        sparseSdfMinimumSharpTileCountPerKind * 2U * sparseSdfSharpTileRecordByteStride;
     constexpr std::uint32_t tablesTransferBytes = std::max({recipesBytes, stratigraphyBytes, gridStateBytes});
 
     const auto makeBuffer = [&](SDL_GPUBufferUsageFlags usage, std::uint32_t bytes) noexcept {
@@ -221,6 +263,8 @@ inline void releaseSparseSdfGpuResources(SDL_GPUDevice* device, SparseSdfGpuReso
                    sparseSdfSharpTileIndirectDispatchBytes);
     bundle.sharpTileRecordsBuffer = makeBuffer(
         SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE, sharpTileRecordsBytes);
+    bundle.sharpTileCapacityPerKind =
+        bundle.sharpTileRecordsBuffer != nullptr ? sparseSdfMinimumSharpTileCountPerKind : 0U;
 
     bundle.clipmapTransferBuffer = makeUpload(sparseSdfClipmapTransferBufferBytes);
     bundle.tablesTransferBuffer = makeUpload(tablesTransferBytes);

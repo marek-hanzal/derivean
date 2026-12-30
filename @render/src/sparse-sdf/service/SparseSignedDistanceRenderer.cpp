@@ -1,4 +1,4 @@
-// Cohesive GPU Sparse 3D SDF renderer service (259 lines): coordinates toroidal ColumnContextClipmap updates,
+// Cohesive GPU Sparse 3D SDF renderer service (277 lines): coordinates toroidal ColumnContextClipmap updates,
 // 4-ring brick atlas baking, raymarch visibility dispatch, and 288 KiB collision bubble readback lifecycle.
 #include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
 
@@ -151,9 +151,9 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(SDL_GPUCommandBuffer* com
     const bool ringThreeReady = brickPoolState_.ringThreeWarmedUp || !brickPoolState_.hasPendingRingThreeBricks;
     const bool bandAActive = bandAEligible && ringThreeReady && brickPoolState_.activeAllocatedSlotCount > 0U &&
                              brickPoolState_.minimumDistanceToActiveBrickMeters <= sparseSdfBandAOuterRadiusMeters;
-    activeGridUniforms_ =
-        detail::buildSparseSdfGridUniforms(explorer, *relief, planetRadiusMeters, surfaceUniforms, observerChartMeters,
-                                           clipmapState_, brickPoolState_, bandAActive);
+    activeGridUniforms_ = detail::buildSparseSdfGridUniforms(explorer, *relief, planetRadiusMeters, surfaceUniforms,
+                                                             observerChartMeters, clipmapState_, brickPoolState_,
+                                                             bandAActive, gpuResources_.sharpTileCapacityPerKind);
 
     if (!detail::uploadDirtyColumnContextSpans(
             device_, commandBuffer, gpuResources_.clipmapTransferBuffer, sparseSdfClipmapTransferBufferBytes,
@@ -232,7 +232,25 @@ bool SparseSignedDistanceRenderer::recordRaymarchVisibilityPass(
                                                  activeGridUniforms_)) {
         return false;
     }
+    activeGridUniforms_.clipmapDimensionsAndCounts.z = gpuResources_.sharpTileCapacityPerKind;
     lastRaymarchEncodeMilliseconds_ =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+    return true;
+}
+
+bool SparseSignedDistanceRenderer::recordConeLightingPass(
+    SDL_GPUCommandBuffer* commandBuffer, const visibilityBuffer::VisibilityBufferResources& visibilityResources,
+    const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,
+    const world::PlanetSurfaceUniforms& surfaceUniforms) noexcept {
+    if (!activeForCurrentFrame_) {
+        return true;
+    }
+    const auto started = std::chrono::steady_clock::now();
+    if (!detail::recordSparseSdfConeLightingPass(commandBuffer, gpuResources_, linearClampSampler_, visibilityResources,
+                                                 cameraFrameUniforms, surfaceUniforms, activeGridUniforms_)) {
+        return false;
+    }
+    lastRaymarchEncodeMilliseconds_ +=
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     return true;
 }

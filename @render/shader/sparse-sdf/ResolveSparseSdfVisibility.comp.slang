@@ -121,11 +121,14 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
             ? max(pixelConeRadiusMeters, 3.0)
             : pixelConeRadiusMeters;
 
-    const bool needsHorizontalWarp =
+    const bool hasHorizontalStructuralWarp =
         erosionPotentiallyActive || abs(recipe.pass1TiltAndFold.x) > 1.0e-4 || abs(recipe.pass1TiltAndFold.z) > 1.0e-4 ||
         abs(recipe.pass1FaultAndStrain.w) > 1.0e-3 ||
         (!hasPrecomputedSharp && !verifiedSmoothCloseTurf && recipe.pass3ArchAndPrecipitate.w >= 0.5 &&
          recipe.pass4FracturePrimary.w > 1.0e-4);
+    const bool hasCoupledMultiHorizonWarp =
+        saturate(recipe.pass1Anisotropy.y) > 1.0e-4 && (horizonCount > 1u || recipe.pass2Horizons.w > 0.05);
+    const bool needsHorizontalWarp = hasHorizontalStructuralWarp || hasCoupledMultiHorizonWarp;
     const StratigraphicWarpSample centerWarpSample =
         needsHorizontalWarp
             ? evaluateStratigraphicWarp3D(gridUniforms, hitChartPointMeters, columnContext, recipe,

@@ -59,6 +59,11 @@ class SparseSignedDistanceRenderer final {
         const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,
         const world::PlanetSurfaceUniforms& surfaceUniforms) noexcept;
 
+    [[nodiscard]] bool recordConeLightingPass(
+        SDL_GPUCommandBuffer* commandBuffer, const visibilityBuffer::VisibilityBufferResources& visibilityResources,
+        const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,
+        const world::PlanetSurfaceUniforms& surfaceUniforms) noexcept;
+
     void finishSubmission(bool wasSubmitted) noexcept;
 
     [[nodiscard]] bool isSupported() const noexcept {

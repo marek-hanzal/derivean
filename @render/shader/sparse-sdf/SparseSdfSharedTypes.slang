@@ -1,4 +1,4 @@
-// Cohesive shared 16-byte std140 GPU schemas (270 lines) for the unified 7-ring ColumnContextClipmap
+// Cohesive shared 16-byte std140 GPU schemas (269 lines) for the unified 7-ring ColumnContextClipmap
 // (0.5 m .. 1,048 km), 9x9x9 R16_FLOAT brick atlas mapping, Band A carving envelope, and smooth min/max (Quilez 2013).
 #pragma once
 
@@ -38,7 +38,6 @@ static const uint sparseSdfPayloadBackgroundWasSkyFlag = 1u << 10u;
 static const float sparseSdfSharpAnalyticalCutoffMeters = 28.0;
 static const float sparseSdfSharpAnalyticalCrossfadeStartMeters = 20.0;
 static const float sparseSdfConePretraceMissDistanceMeters = 1.0e9;
-static const uint sparseSdfMaximumSharpTileCountPerKind = 131072u;
 static const uint sparseSdfSharpPrecomputeValidTag = 1u;
 static const uint sparseSdfSharpPrecomputeSmoothTurfTag = 2u;
 

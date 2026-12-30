@@ -2,7 +2,7 @@
 // Uses slim field-by-field clipmap loading + analytical bilinear terrainGradientXZ (0 extra loads), precomputed
 // zero-hash collapsed-segment descriptors, and 3-tap camera-facing forward-difference normal + 1-step planar Newton.
 #include "sparse-sdf/SparseSdfSharpRefineCommon.slang"
-#include "sparse-sdf/VolumeStackSharpFastCache.slang"
+#include "sparse-sdf/VolumeStackColumnarFastCache.slang"
 
 #ifdef DERIVEAN_DXIL
 ByteAddressBuffer columnContextClipmap : register(t0, space0);
@@ -29,7 +29,7 @@ WTexture2D<uint2> visibilityPayloadTexture;
 float evaluateColumnarTapDistanceMeters(float3 offsetMeters, float3 centerHitPointMeters, float solidElevationMeters,
                                         float2 terrainGradientXZ, float inverseSlopeMagnitude, float slopeGradient,
                                         float activeColumnarWeight, ColumnarCoolingFanWarpCache fanWarpCache,
-                                        ColumnarCoolingTetrahedronCache columnarTetraCache,
+                                        ColumnarCoolingTetrahedronCache columnarTetrahedronCache,
                                         CachedCollapsedSegmentDescriptor primarySegment,
                                         CachedCollapsedSegmentDescriptor secondarySegment,
                                         float segmentSinkOffsetMeters, SharpMantleScalarTerms mantleTerms,
@@ -38,9 +38,9 @@ float evaluateColumnarTapDistanceMeters(float3 offsetMeters, float3 centerHitPoi
     const float deltaGroundMeters = dot(terrainGradientXZ, offsetMeters.xz);
     const float localElevation = solidElevationMeters + deltaGroundMeters;
     const float tapBaseSignedDistanceMeters = (tapPoint.y - localElevation) * inverseSlopeMagnitude;
-    float tapSculpted = evaluateColumnarCoolingDistanceFromTetraCache(
+    float tapSculpted = evaluateColumnarCoolingDistanceFromTetrahedronCache(
         tapPoint, tapBaseSignedDistanceMeters, localElevation, slopeGradient, fanWarpCache, offsetMeters,
-        terrainGradientXZ, activeColumnarWeight, columnarTetraCache);
+        terrainGradientXZ, activeColumnarWeight, columnarTetrahedronCache);
     if (primarySegment.active) {
         const float3 tapDeltaRelativeToGround =
             float3(offsetMeters.x, offsetMeters.y - deltaGroundMeters, offsetMeters.z);
@@ -58,7 +58,8 @@ float evaluateColumnarTapDistanceMeters(float3 offsetMeters, float3 centerHitPoi
 [numthreads(8, 8, 1)]
 [shader("compute")]
 void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier : SV_GroupThreadID) {
-    if ((gridUniforms.clipmapDimensionsAndCounts.w & 1u) == 0u) {
+    const uint sharpTileCapacityPerKind = gridUniforms.clipmapDimensionsAndCounts.z;
+    if ((gridUniforms.clipmapDimensionsAndCounts.w & 1u) == 0u || groupIdentifier.x >= sharpTileCapacityPerKind) {
         return;
     }
     SharpTilePixelContext pixel;
@@ -87,14 +88,14 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
 
     const ColumnarCoolingFanWarpCache fanWarpCache =
         evaluateColumnarCoolingFanWarpCache(gridUniforms, pixel.coarseHitPointMeters, recipe);
-    ColumnarCoolingTetrahedronCache columnarTetraCache;
+    ColumnarCoolingTetrahedronCache columnarTetrahedronCache;
     float creviceProximity = 0.0;
     float exposedBlockRockMask = 0.0;
     float blockAlbedoModulation = 1.0;
     float blockMineralTintBias = 0.0;
     float pass4BSignedDistanceMeters = captureColumnarCoolingTetrahedronCache(
         gridUniforms, pixel.coarseHitPointMeters, baseSignedDistanceMeters, columnContext, recipe, fanWarpCache,
-        terrainGradientXZ, activeColumnarWeight, columnarTetraCache, creviceProximity, exposedBlockRockMask,
+        terrainGradientXZ, activeColumnarWeight, columnarTetrahedronCache, creviceProximity, exposedBlockRockMask,
         blockAlbedoModulation, blockMineralTintBias);
 
     const float debrisCover = saturate(columnContext.macroCoupling.y);
@@ -111,7 +112,7 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         abs(pass4BSignedDistanceMeters) < 5.0) {
         const float heightAboveGround = pixel.coarseHitPointMeters.y - solidElevationMeters;
         float segmentDistance = 1.0e5;
-        const SurfaceCellPair2D segmentCells = captureSurfaceHexFieldTierWithDistance2D(
+        const SurfaceCellPair2D segmentCells = captureSurfaceHexagonalFieldTierWithDistance2D(
             2u, gridUniforms, pixel.coarseHitPointMeters.xz + float2(1.7, -2.3), 3.4, heightAboveGround, cosineSlope,
             0.28, columnarRadiusMeters, 0.30, 0.014, planetSeed ^ 0x53454700u, segmentDistance);
         if (segmentCells.activeCellCount > 0u) {
@@ -134,7 +135,7 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         }
     }
 
-    if (!columnarTetraCache.active && !primarySegment.active) {
+    if (!columnarTetrahedronCache.active && !primarySegment.active) {
         resolvedSurfaceBuffer[pixel.pixelLinearIndex].word0.w = sparseSdfSharpPrecomputeSmoothTurfTag;
         return;
     }
@@ -151,17 +152,17 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
     const float sampleDistanceX = evaluateColumnarTapDistanceMeters(
         float3(axisSign.x * gradientStepMeters, 0.0, 0.0), pixel.coarseHitPointMeters, solidElevationMeters,
         terrainGradientXZ, inverseSlopeMagnitude, slopeGradient, activeColumnarWeight, fanWarpCache,
-        columnarTetraCache, primarySegment, secondarySegment, segmentSinkOffsetMeters, mantleTerms, stackWeight,
+        columnarTetrahedronCache, primarySegment, secondarySegment, segmentSinkOffsetMeters, mantleTerms, stackWeight,
         carvingEnvelope);
     const float sampleDistanceY = evaluateColumnarTapDistanceMeters(
         float3(0.0, axisSign.y * gradientStepMeters, 0.0), pixel.coarseHitPointMeters, solidElevationMeters,
         terrainGradientXZ, inverseSlopeMagnitude, slopeGradient, activeColumnarWeight, fanWarpCache,
-        columnarTetraCache, primarySegment, secondarySegment, segmentSinkOffsetMeters, mantleTerms, stackWeight,
+        columnarTetrahedronCache, primarySegment, secondarySegment, segmentSinkOffsetMeters, mantleTerms, stackWeight,
         carvingEnvelope);
     const float sampleDistanceZ = evaluateColumnarTapDistanceMeters(
         float3(0.0, 0.0, axisSign.z * gradientStepMeters), pixel.coarseHitPointMeters, solidElevationMeters,
         terrainGradientXZ, inverseSlopeMagnitude, slopeGradient, activeColumnarWeight, fanWarpCache,
-        columnarTetraCache, primarySegment, secondarySegment, segmentSinkOffsetMeters, mantleTerms, stackWeight,
+        columnarTetrahedronCache, primarySegment, secondarySegment, segmentSinkOffsetMeters, mantleTerms, stackWeight,
         carvingEnvelope);
     finalizeSharpForwardDifferenceAndCommit(
         surfaceUniforms, visibilityPayloadTexture, visibilityDepthBuffer, resolvedSurfaceBuffer, pixel,

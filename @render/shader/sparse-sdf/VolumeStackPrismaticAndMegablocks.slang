@@ -1,4 +1,4 @@
-// Cohesive VolumeStack Pass 4b orchestrator (262 lines): combines ColumnarCoolingJoints, FacetedPolyhedralBlockField,
+// Cohesive VolumeStack Pass 4b orchestrator (263 lines): combines ColumnarCoolingJoints, FacetedPolyhedralBlockField,
 // 2D surface-anchored multi-tier EmbeddedFacetedMegablockField (2-10 m), and CollapsedPrismSegmentField with center
 // caching and smooth SDF offset gating (zero discontinuous branches, zero double-shells, zero Band A<->B seams).
 #pragma once
@@ -22,16 +22,16 @@ struct PrismaticAndMegablockResult {
     float blockMineralTintBias;
 };
 
-// Captures top-2 closest 2D staggered-hex surface cells at hit point and returns primary distance (zero double eval!).
-SurfaceCellPair2D captureSurfaceHexFieldTierWithDistance2D(uint tierKind, SparseSdfGridUniforms grid, float2 chartXZ,
-                                                           float cellSpacingMeters, float heightAboveGroundMeters,
-                                                           float cosineSlope, float minimumRadiusMeters,
-                                                           float maximumRadiusMeters, float occupancyThreshold,
-                                                           float edgeBevelMeters, uint seedSalt,
-                                                           out float primaryDistanceMetersOut) {
+// Captures top-2 closest 2D staggered-hexagonal surface cells at hit point and returns primary distance.
+SurfaceCellPair2D captureSurfaceHexagonalFieldTierWithDistance2D(uint tierKind, SparseSdfGridUniforms grid,
+                                                                 float2 chartXZ, float cellSpacingMeters,
+                                                                 float heightAboveGroundMeters, float cosineSlope,
+                                                                 float minimumRadiusMeters, float maximumRadiusMeters,
+                                                                 float occupancyThreshold, float edgeBevelMeters,
+                                                                 uint seedSalt, out float primaryDistanceMetersOut) {
     SurfaceCellPair2D capturedPair = makeEmptySurfaceCellPair2D();
     const float2 planeUnits = computeWorldLockedCoolingPlaneUnits(grid, chartXZ, cellSpacingMeters);
-    const int2 baseCell = resolveStaggeredHexBaseCell2D(planeUnits);
+    const int2 baseCell = resolveStaggeredHexagonalBaseCell2D(planeUnits);
     float primaryDistance = 1.6;
     float secondaryDistance = 1.6;
     [loop]
@@ -39,7 +39,7 @@ SurfaceCellPair2D captureSurfaceHexFieldTierWithDistance2D(uint tierKind, Sparse
         [loop]
         for (int columnOffset = -1; columnOffset <= 1; ++columnOffset) {
             const int2 candidate = baseCell + int2(columnOffset, rowOffset);
-            const float candidateDistance = dispatchSurfaceHexPrimitive2D(
+            const float candidateDistance = dispatchSurfaceHexagonalPrimitive2D(
                 tierKind, candidate, planeUnits, cellSpacingMeters, heightAboveGroundMeters, cosineSlope,
                 minimumRadiusMeters, maximumRadiusMeters, occupancyThreshold, edgeBevelMeters, seedSalt);
             recordCloserSurfaceCell2D(candidate, candidateDistance, primaryDistance, secondaryDistance, capturedPair);
@@ -49,45 +49,46 @@ SurfaceCellPair2D captureSurfaceHexFieldTierWithDistance2D(uint tierKind, Sparse
     return capturedPair;
 }
 
-SurfaceCellPair2D captureSurfaceHexFieldTier2D(uint tierKind, SparseSdfGridUniforms grid, float2 chartXZ,
-                                               float cellSpacingMeters, float heightAboveGroundMeters,
-                                               float cosineSlope, float minimumRadiusMeters, float maximumRadiusMeters,
-                                               float occupancyThreshold, float edgeBevelMeters, uint seedSalt) {
+SurfaceCellPair2D captureSurfaceHexagonalFieldTier2D(uint tierKind, SparseSdfGridUniforms grid, float2 chartXZ,
+                                                     float cellSpacingMeters, float heightAboveGroundMeters,
+                                                     float cosineSlope, float minimumRadiusMeters,
+                                                     float maximumRadiusMeters, float occupancyThreshold,
+                                                     float edgeBevelMeters, uint seedSalt) {
     float unusedPrimaryDistance = 1.0e5;
-    return captureSurfaceHexFieldTierWithDistance2D(
+    return captureSurfaceHexagonalFieldTierWithDistance2D(
         tierKind, grid, chartXZ, cellSpacingMeters, heightAboveGroundMeters, cosineSlope, minimumRadiusMeters,
         maximumRadiusMeters, occupancyThreshold, edgeBevelMeters, seedSalt, unusedPrimaryDistance);
 }
 
-// Unified 2D staggered-hex surface scatter evaluator for megablocks (tiers 0/1) and fallen prism logs (tier 2).
-float evaluateSurfaceHexFieldTier2D(uint tierKind, SparseSdfGridUniforms grid, float2 chartXZ,
-                                    float cellSpacingMeters, float heightAboveGroundMeters, float cosineSlope,
-                                    float minimumRadiusMeters, float maximumRadiusMeters, float occupancyThreshold,
-                                    float edgeBevelMeters, uint seedSalt, bool useCachedCells,
-                                    SurfaceCellPair2D cachedCells) {
+// Unified 2D staggered-hexagonal surface scatter evaluator for megablocks (tiers 0/1) and fallen prism logs (tier 2).
+float evaluateSurfaceHexagonalFieldTier2D(uint tierKind, SparseSdfGridUniforms grid, float2 chartXZ,
+                                          float cellSpacingMeters, float heightAboveGroundMeters, float cosineSlope,
+                                          float minimumRadiusMeters, float maximumRadiusMeters,
+                                          float occupancyThreshold, float edgeBevelMeters, uint seedSalt,
+                                          bool useCachedCells, SurfaceCellPair2D cachedCells) {
     const float2 planeUnits = computeWorldLockedCoolingPlaneUnits(grid, chartXZ, cellSpacingMeters);
     float minimumDistance = 1.0e5;
     if (useCachedCells) {
         if (cachedCells.activeCellCount >= 1u) {
-            minimumDistance = min(minimumDistance, dispatchSurfaceHexPrimitive2D(
+            minimumDistance = min(minimumDistance, dispatchSurfaceHexagonalPrimitive2D(
                 tierKind, cachedCells.primaryCellCoordinate, planeUnits, cellSpacingMeters, heightAboveGroundMeters,
                 cosineSlope, minimumRadiusMeters, maximumRadiusMeters, occupancyThreshold, edgeBevelMeters, seedSalt));
         }
         if (cachedCells.activeCellCount >= 2u) {
-            minimumDistance = min(minimumDistance, dispatchSurfaceHexPrimitive2D(
+            minimumDistance = min(minimumDistance, dispatchSurfaceHexagonalPrimitive2D(
                 tierKind, cachedCells.secondaryCellCoordinate, planeUnits, cellSpacingMeters, heightAboveGroundMeters,
                 cosineSlope, minimumRadiusMeters, maximumRadiusMeters, occupancyThreshold, edgeBevelMeters, seedSalt));
         }
         return minimumDistance;
     }
 
-    const int2 baseCell = resolveStaggeredHexBaseCell2D(planeUnits);
+    const int2 baseCell = resolveStaggeredHexagonalBaseCell2D(planeUnits);
     [unroll]
     for (int rowOffset = -1; rowOffset <= 1; ++rowOffset) {
         [unroll]
         for (int columnOffset = -1; columnOffset <= 1; ++columnOffset) {
             const int2 candidate = baseCell + int2(columnOffset, rowOffset);
-            minimumDistance = min(minimumDistance, dispatchSurfaceHexPrimitive2D(
+            minimumDistance = min(minimumDistance, dispatchSurfaceHexagonalPrimitive2D(
                 tierKind, candidate, planeUnits, cellSpacingMeters, heightAboveGroundMeters, cosineSlope,
                 minimumRadiusMeters, maximumRadiusMeters, occupancyThreshold, edgeBevelMeters, seedSalt));
         }
@@ -132,17 +133,17 @@ PrismaticAndMegablockCenterCache preparePrismaticAndMegablockCenterCache3D(
     if (megablockWeight > 1.0e-3 && slopeGradient < 1.15) {
         const float maximumRadiusMeters = clamp(recipe.pass4FacetedAndMegablocks.w, 2.0, 4.8);
         const float occupancy = lerp(0.58, 0.36, megablockWeight);
-        cache.heroMegablockCells = captureSurfaceHexFieldTier2D(
+        cache.heroMegablockCells = captureSurfaceHexagonalFieldTier2D(
             0u, grid, chartPointMeters.xz, clamp(maximumRadiusMeters * 1.95, 7.6, 9.6), heightAboveGround, cosineSlope,
             1.5, maximumRadiusMeters, occupancy, edgeBevelMeters, planetSeed ^ 0x4D454700u);
-        cache.companionBoulderCells = captureSurfaceHexFieldTier2D(
+        cache.companionBoulderCells = captureSurfaceHexagonalFieldTier2D(
             1u, grid, chartPointMeters.xz + float2(3.1, 1.9), 5.2, heightAboveGround, cosineSlope, 0.90, 1.9,
             occupancy + 0.18, edgeBevelMeters, planetSeed ^ 0x424F5500u);
     }
 
     const float debrisCover = saturate(columnContext.macroCoupling.y);
     if (columnarWeight > 0.15 && (slopeGradient < 0.76 || debrisCover > 0.05)) {
-        cache.collapsedSegmentCells = captureSurfaceHexFieldTier2D(
+        cache.collapsedSegmentCells = captureSurfaceHexagonalFieldTier2D(
             2u, grid, chartPointMeters.xz + float2(1.7, -2.3), 3.4, heightAboveGround, cosineSlope, 0.28,
             clamp(recipe.pass4ColumnarCooling.y, 0.25, 1.10), 0.30, 0.014, planetSeed ^ 0x53454700u);
     }
@@ -221,11 +222,11 @@ PrismaticAndMegablockResult evaluatePrismaticAndMegablockPass4B(
     if (megablockGate > 1.0e-3 && abs(sculptedDistanceMeters) < 8.5) {
         const float maximumRadiusMeters = clamp(recipe.pass4FacetedAndMegablocks.w, 2.0, 4.8);
         const float occupancy = lerp(0.58, 0.36, megablockWeight);
-        const float heroDistance = evaluateSurfaceHexFieldTier2D(
+        const float heroDistance = evaluateSurfaceHexagonalFieldTier2D(
             0u, grid, chartPointMeters.xz, clamp(maximumRadiusMeters * 1.95, 7.6, 9.6), heightAboveGround, cosineSlope,
             1.5, maximumRadiusMeters, occupancy, edgeBevelMeters, planetSeed ^ 0x4D454700u,
             cache.useCachedCells, cache.heroMegablockCells);
-        const float companionDistance = evaluateSurfaceHexFieldTier2D(
+        const float companionDistance = evaluateSurfaceHexagonalFieldTier2D(
             1u, grid, chartPointMeters.xz + float2(3.1, 1.9), 5.2, heightAboveGround, cosineSlope, 0.90, 1.9,
             occupancy + 0.18, edgeBevelMeters, planetSeed ^ 0x424F5500u, cache.useCachedCells,
             cache.companionBoulderCells);
@@ -244,7 +245,7 @@ PrismaticAndMegablockResult evaluatePrismaticAndMegablockPass4B(
         max(smoothstep(0.04, 0.16, slopeGradient) * (1.0 - smoothstep(0.48, 0.78, slopeGradient)), 0.50 * debrisCover);
     const float collapsedSegmentGate = smoothstep(0.15, 0.65, columnarWeight) * talusFootGate * dryActiveWeight;
     if (collapsedSegmentGate > 1.0e-3 && abs(sculptedDistanceMeters) < 5.0) {
-        const float segmentDistance = evaluateSurfaceHexFieldTier2D(
+        const float segmentDistance = evaluateSurfaceHexagonalFieldTier2D(
             2u, grid, chartPointMeters.xz + float2(1.7, -2.3), 3.4, heightAboveGround, cosineSlope, 0.28,
             clamp(recipe.pass4ColumnarCooling.y, 0.25, 1.10), 0.30, 0.014, planetSeed ^ 0x53454700u,
             cache.useCachedCells, cache.collapsedSegmentCells);

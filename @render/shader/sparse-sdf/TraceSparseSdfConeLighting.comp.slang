@@ -42,8 +42,8 @@ bool isConeLightingChannel(uint channelIdentifier) {
 
 bool tryLoadCloseConePixelDepth(uint2 localPixelCoordinate, uint2 viewportExtent, uint2 viewportOrigin,
                                 uint targetWidth, uint targetHeight, float nearPlaneMeters, float farPlaneMeters,
-                                out uint2 pixelCoordinateOut, out uint linearIndexOut, out uint depthBitsOut,
-                                out float linearDepthMetersOut) {
+                                float maximumLinearDepthMeters, out uint2 pixelCoordinateOut, out uint linearIndexOut,
+                                out uint depthBitsOut, out float linearDepthMetersOut) {
     pixelCoordinateOut = uint2(0u, 0u);
     linearIndexOut = 0u;
     depthBitsOut = 0u;
@@ -62,7 +62,7 @@ bool tryLoadCloseConePixelDepth(uint2 localPixelCoordinate, uint2 viewportExtent
     }
     const float linearDepthMeters =
         convertVisibilityDepthToLinearMeters(asfloat(depthBits), nearPlaneMeters, farPlaneMeters);
-    if (linearDepthMeters >= 36.0) {
+    if (linearDepthMeters >= maximumLinearDepthMeters) {
         return false;
     }
     pixelCoordinateOut = pixelCoordinate;
@@ -90,35 +90,45 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupThread
     float4 halfResolutionSample = float4(1.0, 1.0, 0.0, 0.0);
     const bool halfInBounds = threadIdentifier.x < halfExtent.x && threadIdentifier.y < halfExtent.y;
     if (halfInBounds) {
-        // Select first valid < 36 m Channel 6/7 pixel in this 2x2 quad so silhouettes always get a representative tap.
+        // Prefer a < 36 m Channel 6/7 representative in this 2x2 quad; fall back to [36..48 m] neutral depth sample so
+        // adjacent bilateral upsample neighbors never bleed foreground shadow/AO across the 36 m cutoff boundary!
         uint2 chosenPixelCoordinate = uint2(0u, 0u);
         uint chosenDepthBits = 0u;
         uint chosenNormalWord = 0u;
+        bool chosenIsVegetationTuft = false;
         float chosenLinearDepthMeters = 0.0;
         bool foundRepresentative = false;
+        bool foundCloseRepresentative = false;
         [unroll]
-        for (uint offsetY = 0u; offsetY < 2u && !foundRepresentative; ++offsetY) {
+        for (uint offsetY = 0u; offsetY < 2u && !foundCloseRepresentative; ++offsetY) {
             [unroll]
-            for (uint offsetX = 0u; offsetX < 2u && !foundRepresentative; ++offsetX) {
+            for (uint offsetX = 0u; offsetX < 2u && !foundCloseRepresentative; ++offsetX) {
                 uint2 pixelCoordinate;
                 uint linearIndex;
                 uint depthBits;
                 float linearDepthMeters;
                 if (!tryLoadCloseConePixelDepth(threadIdentifier.xy * 2u + uint2(offsetX, offsetY), viewportExtent,
                                                 viewportOrigin, targetWidth, targetHeight, nearPlaneMeters,
-                                                farPlaneMeters, pixelCoordinate, linearIndex, depthBits,
+                                                farPlaneMeters, 48.0, pixelCoordinate, linearIndex, depthBits,
                                                 linearDepthMeters)) {
                     continue;
                 }
                 const uint4 word0 = resolvedSurfaceBuffer[linearIndex].word0;
-                if (!isConeLightingChannel(unpackResolvedSampleChannelIdentifier(word0.w))) {
+                const uint channelIdentifier = unpackResolvedSampleChannelIdentifier(word0.w);
+                if (!isConeLightingChannel(channelIdentifier)) {
                     continue;
                 }
-                chosenPixelCoordinate = pixelCoordinate;
-                chosenDepthBits = depthBits;
-                chosenNormalWord = word0.x;
-                chosenLinearDepthMeters = linearDepthMeters;
-                foundRepresentative = true;
+                const bool isClose = linearDepthMeters < 36.0;
+                if (!foundRepresentative || isClose) {
+                    chosenPixelCoordinate = pixelCoordinate;
+                    chosenDepthBits = depthBits;
+                    chosenNormalWord = word0.x;
+                    chosenIsVegetationTuft = channelIdentifier == visibilityChannelThreeDimensionalSurfel &&
+                                             (((word0.z >> 24u) & 0xFFu) > 127u);
+                    chosenLinearDepthMeters = linearDepthMeters;
+                    foundRepresentative = true;
+                    foundCloseRepresentative = isClose;
+                }
             }
         }
 
@@ -152,15 +162,20 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupThread
                     dot(sunDirectionUnit, localSouthTangentUnit));
 
                 float coneShadow = 1.0;
-                if (dot(surfaceNormalUnit, sunDirectionUnit) > 0.0 && dot(radialUpUnit, sunDirectionUnit) > -0.02) {
+                if ((dot(surfaceNormalUnit, sunDirectionUnit) > 0.0 || chosenIsVegetationTuft) &&
+                    dot(radialUpUnit, sunDirectionUnit) > -0.02) {
                     coneShadow = evaluateSparseSdfConeSoftShadow(
                         gridUniforms, sparseSdfBrickAtlas, sparseSdfIndirectionClipmap, hitChartPointMeters,
                         surfaceNormalChartUnit, sunDirectionChartUnit, eyeDistanceMeters);
                 }
+                const float3 occlusionNormalChartUnit =
+                    chosenIsVegetationTuft ? float3(0.0, 1.0, 0.0) : surfaceNormalChartUnit;
                 const float coneOcclusion = evaluateSparseSdfConeAmbientOcclusion(
                     gridUniforms, sparseSdfBrickAtlas, sparseSdfIndirectionClipmap, hitChartPointMeters,
-                    surfaceNormalChartUnit, eyeDistanceMeters);
+                    occlusionNormalChartUnit, eyeDistanceMeters);
                 halfResolutionSample = float4(coneShadow, coneOcclusion, chosenLinearDepthMeters, 1.0);
+            } else {
+                halfResolutionSample = float4(1.0, 1.0, chosenLinearDepthMeters, 1.0);
             }
         }
     }
@@ -183,7 +198,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupThread
             float pixelLinearDepthMeters;
             if (!tryLoadCloseConePixelDepth(threadIdentifier.xy * 2u + uint2(offsetX, offsetY), viewportExtent,
                                             viewportOrigin, targetWidth, targetHeight, nearPlaneMeters, farPlaneMeters,
-                                            unusedPixelCoordinate, linearIndex, unusedDepthBits,
+                                            36.0, unusedPixelCoordinate, linearIndex, unusedDepthBits,
                                             pixelLinearDepthMeters)) {
                 continue;
             }
@@ -205,12 +220,11 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupThread
             const float weight01 = sample01.w * 3.0 * exp(-abs(pixelLinearDepthMeters - sample01.z) * inverseDepthSigma);
             const float weight11 = sample11.w * 1.0 * exp(-abs(pixelLinearDepthMeters - sample11.z) * inverseDepthSigma);
             const float weightSum = weight00 + weight10 + weight01 + weight11;
+            const float neutralPriorWeight = 1.0e-2;
             const float2 resolvedCone =
-                weightSum > 1.0e-5
-                    ? ((sample00.xy * weight00 + sample10.xy * weight10 + sample01.xy * weight01 +
-                        sample11.xy * weight11) /
-                       weightSum)
-                    : halfResolutionSample.xy;
+                (sample00.xy * weight00 + sample10.xy * weight10 + sample01.xy * weight01 + sample11.xy * weight11 +
+                 float2(1.0, 1.0) * neutralPriorWeight) /
+                (weightSum + neutralPriorWeight);
 
             const uint shadowDeficit = uint(round(saturate(1.0 - resolvedCone.x) * 255.0)) & 0xFFu;
             const uint occlusionDeficit = uint(round(saturate(1.0 - resolvedCone.y) * 255.0)) & 0xFFu;

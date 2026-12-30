@@ -1,10 +1,10 @@
-// Cohesive Band A Pass 1c-B (309 lines): Dedicated Zero-Spill Indirect Faceted Cliff & Embedded Megablock Sharp
+// Cohesive Band A Pass 1c-B (310 lines): Dedicated Zero-Spill Indirect Faceted Cliff & Embedded Megablock Sharp
 // Refiner (< 28 m). Uses slim field-by-field clipmap loading + analytical bilinear terrainGradientXZ (0 extra loads),
 // deduplicated Pass 3 erosion cache, precomputed zero-hash megablock/faceted descriptors (at most 2 combined
 // megablock cells), and 3-tap camera-facing forward-difference normal + 1-step exact planar Newton depth projection.
 #include "sparse-sdf/SparseSdfSharpRefineCommon.slang"
 #include "sparse-sdf/VolumeStackErosion.slang"
-#include "sparse-sdf/VolumeStackSharpFastCache.slang"
+#include "sparse-sdf/VolumeStackFacetedFastCache.slang"
 
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<VisibilityCameraFrameUniforms> cameraFrame : register(b0, space2);
@@ -85,7 +85,7 @@ float evaluateFacetedTapDistanceMeters(float3 offsetMeters, float3 centerHitPoin
                                        float2 terrainGradientXZ, float inverseSlopeMagnitude,
                                        float centerErosionOffsetMeters, float erosionVerticalSlope, float facetedGate,
                                        FacetedCliffBlockCache cleavageCache,
-                                       FacetedCliffTetrahedronCache facetedTetraCache,
+                                       FacetedCliffTetrahedronCache facetedTetrahedronCache,
                                        CachedMegablockDescriptor primaryBlock, CachedMegablockDescriptor secondaryBlock,
                                        float megablockSinkOffsetMeters, SharpMantleScalarTerms mantleTerms,
                                        float stackWeight, float carvingEnvelope) {
@@ -94,9 +94,9 @@ float evaluateFacetedTapDistanceMeters(float3 offsetMeters, float3 centerHitPoin
     const float localElevation = solidElevationMeters + deltaGroundMeters;
     const float tapBaseSignedDistanceMeters = (tapPoint.y - localElevation) * inverseSlopeMagnitude;
     float tapSculpted = tapBaseSignedDistanceMeters + centerErosionOffsetMeters + erosionVerticalSlope * offsetMeters.y;
-    if (facetedTetraCache.active) {
-        tapSculpted = evaluateFacetedCliffDistanceFromTetraCache(
-            offsetMeters, tapSculpted, facetedGate, cleavageCache, facetedTetraCache);
+    if (facetedTetrahedronCache.active) {
+        tapSculpted = evaluateFacetedCliffDistanceFromTetrahedronCache(
+            offsetMeters, tapSculpted, facetedGate, cleavageCache, facetedTetrahedronCache);
     }
     if (primaryBlock.active) {
         const float3 tapDeltaRelativeToGround =
@@ -115,11 +115,12 @@ float evaluateFacetedTapDistanceMeters(float3 offsetMeters, float3 centerHitPoin
 [numthreads(8, 8, 1)]
 [shader("compute")]
 void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier : SV_GroupThreadID) {
-    if ((gridUniforms.clipmapDimensionsAndCounts.w & 1u) == 0u) {
+    const uint sharpTileCapacityPerKind = gridUniforms.clipmapDimensionsAndCounts.z;
+    if ((gridUniforms.clipmapDimensionsAndCounts.w & 1u) == 0u || groupIdentifier.x >= sharpTileCapacityPerKind) {
         return;
     }
     SharpTilePixelContext pixel;
-    if (!tryDecodeSharpTilePixel(sparseSdfMaximumSharpTileCountPerKind + groupIdentifier.x, groupThreadIdentifier.xy,
+    if (!tryDecodeSharpTilePixel(sharpTileCapacityPerKind + groupIdentifier.x, groupThreadIdentifier.xy,
                                  sharpTileRecordsBuffer, visibilityDepthBuffer, resolvedSurfaceBuffer, cameraFrame,
                                  surfaceUniforms, pixel)) {
         return;
@@ -170,13 +171,13 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
     float companionPrimaryDistance = 1.0e5;
     if (megablockGate > 1.0e-3 && megablockSinkOffsetMeters < maximumMegablockRadiusMeters * 0.85) {
         if (abs(centerHeightAboveGround) < maximumMegablockRadiusMeters + 1.8) {
-            heroCells = captureSurfaceHexFieldTierWithDistance2D(
+            heroCells = captureSurfaceHexagonalFieldTierWithDistance2D(
                 0u, gridUniforms, pixel.coarseHitPointMeters.xz, heroCellSpacingMeters, centerHeightAboveGround,
                 cosineSlope, 1.5, maximumMegablockRadiusMeters, megablockOccupancy, edgeBevelMeters,
                 planetSeed ^ 0x4D454700u, heroPrimaryDistance);
         }
         if (megablockSinkOffsetMeters < 1.9 && abs(centerHeightAboveGround) < 3.4) {
-            companionCells = captureSurfaceHexFieldTierWithDistance2D(
+            companionCells = captureSurfaceHexagonalFieldTierWithDistance2D(
                 1u, gridUniforms, pixel.coarseHitPointMeters.xz + float2(3.1, 1.9), 5.2, centerHeightAboveGround,
                 cosineSlope, 0.90, 1.9, megablockOccupancy + 0.18, edgeBevelMeters, planetSeed ^ 0x424F5500u,
                 companionPrimaryDistance);
@@ -205,14 +206,14 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
     float blockMineralTintBias = 0.0;
 
     FacetedCliffBlockCache cleavageCache = makeEmptyFacetedCliffBlockCache();
-    FacetedCliffTetrahedronCache facetedTetraCache = (FacetedCliffTetrahedronCache)0;
+    FacetedCliffTetrahedronCache facetedTetrahedronCache = (FacetedCliffTetrahedronCache)0;
     if (facetedGate > 1.0e-3 && abs(pass4BSignedDistanceMeters) < 6.5) {
         const float blockScaleMeters = clamp(recipe.pass4FacetedAndMegablocks.y, 2.2, 9.0);
         cleavageCache =
             captureFacetedCliffBlockCache3D(gridUniforms, pixel.coarseHitPointMeters, columnContext, blockScaleMeters);
         pass4BSignedDistanceMeters = captureFacetedCliffTetrahedronCache(
             gridUniforms, pixel.coarseHitPointMeters, pass4BSignedDistanceMeters, columnContext, blockScaleMeters,
-            edgeBevelMeters, facetedGate, planetSeed, cleavageCache, facetedTetraCache, creviceProximity,
+            edgeBevelMeters, facetedGate, planetSeed, cleavageCache, facetedTetrahedronCache, creviceProximity,
             exposedBlockRockMask, blockAlbedoModulation, blockMineralTintBias);
     }
 
@@ -272,7 +273,7 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         }
     }
 
-    if (!facetedTetraCache.active && exposedBlockRockMask <= 0.02) {
+    if (!facetedTetrahedronCache.active && exposedBlockRockMask <= 0.02) {
         resolvedSurfaceBuffer[pixel.pixelLinearIndex].word0.w = sparseSdfSharpPrecomputeSmoothTurfTag;
         return;
     }
@@ -289,17 +290,17 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
     const float sampleDistanceX = evaluateFacetedTapDistanceMeters(
         float3(axisSign.x * gradientStepMeters, 0.0, 0.0), pixel.coarseHitPointMeters, solidElevationMeters,
         terrainGradientXZ, inverseSlopeMagnitude, centerErosionOffsetMeters, erosionVerticalSlope, facetedGate,
-        cleavageCache, facetedTetraCache, primaryBlock, secondaryBlock, megablockSinkOffsetMeters, mantleTerms,
+        cleavageCache, facetedTetrahedronCache, primaryBlock, secondaryBlock, megablockSinkOffsetMeters, mantleTerms,
         stackWeight, carvingEnvelope);
     const float sampleDistanceY = evaluateFacetedTapDistanceMeters(
         float3(0.0, axisSign.y * gradientStepMeters, 0.0), pixel.coarseHitPointMeters, solidElevationMeters,
         terrainGradientXZ, inverseSlopeMagnitude, centerErosionOffsetMeters, erosionVerticalSlope, facetedGate,
-        cleavageCache, facetedTetraCache, primaryBlock, secondaryBlock, megablockSinkOffsetMeters, mantleTerms,
+        cleavageCache, facetedTetrahedronCache, primaryBlock, secondaryBlock, megablockSinkOffsetMeters, mantleTerms,
         stackWeight, carvingEnvelope);
     const float sampleDistanceZ = evaluateFacetedTapDistanceMeters(
         float3(0.0, 0.0, axisSign.z * gradientStepMeters), pixel.coarseHitPointMeters, solidElevationMeters,
         terrainGradientXZ, inverseSlopeMagnitude, centerErosionOffsetMeters, erosionVerticalSlope, facetedGate,
-        cleavageCache, facetedTetraCache, primaryBlock, secondaryBlock, megablockSinkOffsetMeters, mantleTerms,
+        cleavageCache, facetedTetrahedronCache, primaryBlock, secondaryBlock, megablockSinkOffsetMeters, mantleTerms,
         stackWeight, carvingEnvelope);
     finalizeSharpForwardDifferenceAndCommit(
         surfaceUniforms, visibilityPayloadTexture, visibilityDepthBuffer, resolvedSurfaceBuffer, pixel,

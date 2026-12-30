@@ -21,23 +21,25 @@ namespace derivean::render::sparseSdf::detail {
     if (device == nullptr || commandBuffer == nullptr || resources.pretraceConePipeline == nullptr ||
         resources.raymarchVisibilityPipeline == nullptr || resources.refineColumnarSharpPipeline == nullptr ||
         resources.refineFacetedSharpPipeline == nullptr || resources.resolveVisibilityPipeline == nullptr ||
-        resources.traceConeLightingPipeline == nullptr || visibilityResources.visibilityPayloadTexture == nullptr ||
+        visibilityResources.visibilityPayloadTexture == nullptr ||
         visibilityResources.visibilityDepthBuffer == nullptr || visibilityResources.resolvedSurfaceBuffer == nullptr) {
         return true;
     }
     const std::uint32_t viewportWidth = cameraFrameUniforms.viewportExtentAndReserved.x;
     const std::uint32_t viewportHeight = cameraFrameUniforms.viewportExtentAndReserved.y;
-    if (!ensureSparseSdfConePretraceTexture(device, resources, viewportWidth, viewportHeight)) {
+    if (!ensureSparseSdfConePretraceTexture(device, resources, viewportWidth, viewportHeight) ||
+        !ensureSparseSdfSharpTileRecordsBuffer(device, resources, viewportWidth, viewportHeight)) {
         return false;
     }
 
+    SparseSdfGridUniforms passGridUniforms = activeGridUniforms;
+    passGridUniforms.clipmapDimensionsAndCounts.z = resources.sharpTileCapacityPerKind;
+
     const std::uint32_t pretraceGroupCountX = (resources.conePretraceWidth + 7U) / 8U;
     const std::uint32_t pretraceGroupCountY = (resources.conePretraceHeight + 7U) / 8U;
-    const std::uint32_t coneGroupCountX = (((viewportWidth + 1U) >> 1U) + 7U) / 8U;
-    const std::uint32_t coneGroupCountY = (((viewportHeight + 1U) >> 1U) + 7U) / 8U;
     const std::uint32_t groupCountX = (viewportWidth + 7U) / 8U;
     const std::uint32_t groupCountY = (viewportHeight + 7U) / 8U;
-    const std::uint32_t gridFlags = activeGridUniforms.clipmapDimensionsAndCounts.w;
+    const std::uint32_t gridFlags = passGridUniforms.clipmapDimensionsAndCounts.w;
     const bool columnarSharpEnabled = (gridFlags & sparseSdfGridFlagHasColumnarRecipes) != 0U;
     const bool facetedSharpEnabled = (gridFlags & sparseSdfGridFlagHasFacetedRecipes) != 0U;
     const bool anySharpEnabled = columnarSharpEnabled || facetedSharpEnabled;
@@ -72,7 +74,7 @@ namespace derivean::render::sparseSdf::detail {
     SDL_BindGPUComputeStorageTextures(pretracePass, 0U, &resources.indirectionClipmapTexture, 1U);
     SDL_PushGPUComputeUniformData(commandBuffer, 0U, &cameraFrameUniforms, sizeof(cameraFrameUniforms));
     SDL_PushGPUComputeUniformData(commandBuffer, 1U, &surfaceUniforms, sizeof(surfaceUniforms));
-    SDL_PushGPUComputeUniformData(commandBuffer, 2U, &activeGridUniforms, sizeof(activeGridUniforms));
+    SDL_PushGPUComputeUniformData(commandBuffer, 2U, &passGridUniforms, sizeof(passGridUniforms));
     SDL_DispatchGPUCompute(pretracePass, pretraceGroupCountX, pretraceGroupCountY, 1U);
     SDL_EndGPUComputePass(pretracePass);
 
@@ -103,7 +105,7 @@ namespace derivean::render::sparseSdf::detail {
     SDL_BindGPUComputeStorageBuffers(raymarchPass, 0U, raymarchReadOnlyBuffers.data(), 2U);
     SDL_PushGPUComputeUniformData(commandBuffer, 0U, &cameraFrameUniforms, sizeof(cameraFrameUniforms));
     SDL_PushGPUComputeUniformData(commandBuffer, 1U, &surfaceUniforms, sizeof(surfaceUniforms));
-    SDL_PushGPUComputeUniformData(commandBuffer, 2U, &activeGridUniforms, sizeof(activeGridUniforms));
+    SDL_PushGPUComputeUniformData(commandBuffer, 2U, &passGridUniforms, sizeof(passGridUniforms));
     SDL_DispatchGPUCompute(raymarchPass, groupCountX, groupCountY, 1U);
     SDL_EndGPUComputePass(raymarchPass);
 
@@ -120,7 +122,7 @@ namespace derivean::render::sparseSdf::detail {
         }
         SDL_PushGPUComputeUniformData(commandBuffer, 0U, &cameraFrameUniforms, sizeof(cameraFrameUniforms));
         SDL_PushGPUComputeUniformData(commandBuffer, 1U, &surfaceUniforms, sizeof(surfaceUniforms));
-        SDL_PushGPUComputeUniformData(commandBuffer, 2U, &activeGridUniforms, sizeof(activeGridUniforms));
+        SDL_PushGPUComputeUniformData(commandBuffer, 2U, &passGridUniforms, sizeof(passGridUniforms));
         if (columnarSharpEnabled) {
             const std::array<SDL_GPUBuffer*, 3U> columnarBuffers{
                 resources.columnContextClipmapBuffer, resources.stackRecipesBuffer, resources.sharpTileRecordsBuffer};
@@ -158,12 +160,32 @@ namespace derivean::render::sparseSdf::detail {
     SDL_BindGPUComputeStorageBuffers(resolvePass, 0U, sharedReadOnlyBuffers.data(), 3U);
     SDL_PushGPUComputeUniformData(commandBuffer, 0U, &cameraFrameUniforms, sizeof(cameraFrameUniforms));
     SDL_PushGPUComputeUniformData(commandBuffer, 1U, &surfaceUniforms, sizeof(surfaceUniforms));
-    SDL_PushGPUComputeUniformData(commandBuffer, 2U, &activeGridUniforms, sizeof(activeGridUniforms));
+    SDL_PushGPUComputeUniformData(commandBuffer, 2U, &passGridUniforms, sizeof(passGridUniforms));
     SDL_DispatchGPUCompute(resolvePass, groupCountX, groupCountY, 1U);
     SDL_EndGPUComputePass(resolvePass);
+    return true;
+}
 
-    // Pass 3: Half-res (2x2 block) 3D SDF cone shadow + crevice AO with in-group bilateral upsample into
-    // word1.z[16..31].
+// Pass 3: Half-res (2x2 block) 3D SDF cone shadow + 2-tap crevice AO with in-group bilateral upsample into
+// word1.z[16..31]. Dispatched after Channel 7 3D Surfel visibility resolve so both Channel 6 terrain and Channel 7
+// surfels/vegetation tufts receive volumetric 0..36 m cone shadows and crevice occlusion.
+[[nodiscard]] inline bool recordSparseSdfConeLightingPass(
+    SDL_GPUCommandBuffer* commandBuffer, const SparseSdfGpuResourceBundle& resources,
+    SDL_GPUSampler* linearClampSampler, const visibilityBuffer::VisibilityBufferResources& visibilityResources,
+    const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,
+    const world::PlanetSurfaceUniforms& surfaceUniforms, const SparseSdfGridUniforms& activeGridUniforms) noexcept {
+    if (commandBuffer == nullptr || resources.traceConeLightingPipeline == nullptr ||
+        visibilityResources.visibilityDepthBuffer == nullptr || visibilityResources.resolvedSurfaceBuffer == nullptr) {
+        return true;
+    }
+    const std::uint32_t viewportWidth = cameraFrameUniforms.viewportExtentAndReserved.x;
+    const std::uint32_t viewportHeight = cameraFrameUniforms.viewportExtentAndReserved.y;
+    if (viewportWidth == 0U || viewportHeight == 0U) {
+        return true;
+    }
+    const std::uint32_t coneGroupCountX = (((viewportWidth + 1U) >> 1U) + 7U) / 8U;
+    const std::uint32_t coneGroupCountY = (((viewportHeight + 1U) >> 1U) + 7U) / 8U;
+    const SDL_GPUTextureSamplerBinding atlasSamplerBinding{resources.brickAtlasTexture, linearClampSampler};
     const SDL_GPUStorageBufferReadWriteBinding coneResolvedBinding{
         .buffer = visibilityResources.resolvedSurfaceBuffer,
         .cycle = false,
