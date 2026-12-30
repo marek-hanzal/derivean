@@ -83,6 +83,8 @@ if __name__ == "__main__":
             "sparse-sdf/ResolveSparseSdfVisibility.comp",
             "sparse-sdf/TraceSparseSdfConeLighting.comp",
             "sparse-sdf/UpdateSparseSdfIndirection.comp",
+            "temporal-antialiasing/GenerateTemporalMotionVectors.comp",
+            "temporal-antialiasing/ResolveTemporalAntialiasing.comp",
             "thermal-globe/ThermalGlobe.frag",
             "thermal-globe/ThermalGlobe.vert",
             "ui/InterfaceOverlay.frag",

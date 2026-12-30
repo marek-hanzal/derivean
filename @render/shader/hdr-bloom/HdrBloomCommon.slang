@@ -26,8 +26,10 @@ struct HdrBloomUpsampleUniforms {
 };
 
 struct HdrBloomCompositeUniforms {
-    // x: bloomIntensity, y: exposureScale, z: reserved, w: reserved.
+    // x: bloomIntensity, y: exposureScale, z: contrastAdaptiveSharpeningStrength (0 disables RCAS), w: reserved.
     float4 bloomParameters;
+    // xy: inverse scene texture dimensions (1/width, 1/height) for RCAS neighbor taps, zw: reserved.
+    float4 inverseSceneDimensionsAndReserved;
 };
 
 // Strictly below R11G11B10_UFLOAT's B10_UFLOAT finite maximum (64,512.0) to prevent +Inf/NaN overflow.

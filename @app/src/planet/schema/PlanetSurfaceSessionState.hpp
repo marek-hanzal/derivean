@@ -22,6 +22,8 @@ struct SurfaceRenderStatistics {
     std::size_t activeTerrainDrawCallCount = 0U;
     double lastTileBakeMilliseconds = 0.0;
     double lastGpuEncodeMilliseconds = 0.0;
+    double lastTemporalAntialiasingEncodeMilliseconds = 0.0;
+    std::size_t temporalAntialiasingAllocatedGpuBytes = 0U;
 };
 
 struct PlanetSurfaceSessionState {

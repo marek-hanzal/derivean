@@ -85,6 +85,22 @@ bool preparePlanetSurfaceFrame(
     surfaceUniforms.oceanWaveField = oceanWaveFieldData.uniforms;
 
     preparedFrameOut.displayTimeSeconds = displayTimeSeconds;
+    preparedFrameOut.planetRadiusMeters = radiusMeters;
+    preparedFrameOut.planetSeed =
+        (relief != nullptr && relief->planetaryCells) ? relief->planetaryCells->planetSeed : 0U;
+    preparedFrameOut.sourceRunIdentity = relief != nullptr ? relief->sourceRunIdentity : 0U;
+    preparedFrameOut.sourceMatterRevision = relief != nullptr ? relief->sourceMatterRevision : 0U;
+    preparedFrameOut.reliefBaseRevision = relief != nullptr ? relief->baseRevision : 0U;
+    preparedFrameOut.landingGeneration = clockAndExposure.currentLandingGeneration;
+    preparedFrameOut.chartEastAxis = explorer.east;
+    preparedFrameOut.chartUpAxis = explorer.up;
+    preparedFrameOut.chartSouthAxis = explorer.south;
+    const glm::dvec3 rawSunDirection{skyLayout.sunDirectionAndIrradianceScale.x,
+                                     skyLayout.sunDirectionAndIrradianceScale.y,
+                                     skyLayout.sunDirectionAndIrradianceScale.z};
+    const double sunDirectionLength = glm::length(rawSunDirection);
+    preparedFrameOut.sunDirectionWorldUnit =
+        sunDirectionLength > 1.0e-8 ? (rawSunDirection / sunDirectionLength) : glm::dvec3{0.0, 1.0, 0.0};
     preparedFrameOut.explorerView = explorerView;
     preparedFrameOut.cameraViewUp = viewUp;
     preparedFrameOut.verticalFieldOfViewRadians = verticalFieldOfView;

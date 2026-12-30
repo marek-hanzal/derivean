@@ -154,7 +154,8 @@ json definitions() {
          {"altitudeMeters", {{"type", "number"}, {"minimum", 0}}},
          {"yawRadians", number},
          {"pitchRadians", number},
-         {"flashlightMode", flashlightMode}},
+         {"flashlightMode", flashlightMode},
+         {"temporalAntialiasingEnabled", boolean}},
         true);
     add("game_leave_surface", "Return from 3D surface mode cleanly to the orbital globe.");
     add("game_move_surface", "Move, fly, walk, jump, look, toggle 2:1 surface map, or teleport in 3D surface mode.",
@@ -178,6 +179,7 @@ json definitions() {
          {"teleportLongitudeDegrees", number},
          {"flatMap", boolean},
          {"flashlightMode", flashlightMode},
+         {"temporalAntialiasingEnabled", boolean},
          {"liveTimePlaying", boolean},
          {"liveTimeStepSeconds", {{"type", "number"}, {"exclusiveMinimum", 0}, {"maximum", 120}}},
          {"watchUpcomingBolide", boolean}},

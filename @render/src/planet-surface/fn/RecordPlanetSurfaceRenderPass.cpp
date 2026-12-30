@@ -1,3 +1,5 @@
+// Cohesive pass-recording unit (270 lines): sequences HDR target preparation, Halton temporal jitter, sky/atmosphere
+// lookup updates, shadow/visibility/occlusion passes, deferred shading, translucent fluid, plumes, TAA, and HDR bloom.
 #include "planet-surface/fn/RecordPlanetSurfaceRenderPass.hpp"
 
 #include "cascade-shadows/constant/CascadeShadowSettings.hpp"
@@ -6,6 +8,7 @@
 #include "gpu-fluid/service/GpuFluidRenderer.hpp"
 #include "gpu-meshlets/service/GpuTerrainMeshletRenderer.hpp"
 #include "hdr-bloom/service/HdrBloomPostProcess.hpp"
+#include "planet-surface/fn/ApplyPlanetSurfaceTemporalJitter.hpp"
 #include "planet-surface/fn/BuildPlanetSurfaceUniforms.hpp"
 #include "planet-surface/fn/RecordSurfaceDepthAndOcclusionPasses.hpp"
 #include "planet-surface/schema/PlanetSurfacePreparedFrame.hpp"
@@ -96,6 +99,13 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         surfaceUniforms.linearHdrOutput = 1.0f;
         skyUniforms.atmosphericShellParameters.w = 1.0f;
     }
+    const float farPlaneMeters = 4.0f * static_cast<float>(engine::surfaceExplorer::outerSurfaceChartExtentMeters);
+    const temporalAntialiasing::TemporalAntialiasingPreparedFrame temporalFrame =
+        prepareAndApplyPlanetSurfaceTemporalJitter(inputs.temporalAntialiasingRenderer, preparedFrame, options,
+                                                   useLinearHdrPipeline, cascadeShadowNearPlaneMeters, farPlaneMeters,
+                                                   resolvedDepthWidthPixels, resolvedDepthHeightPixels, surfaceUniforms,
+                                                   skyUniforms);
+
     const bool hasCustomViewport = options.viewport && options.viewport->w > 0 && options.viewport->h > 0;
     const bool hasResolvedDepthExtent = resolvedDepthWidthPixels > 0U && resolvedDepthHeightPixels > 0U;
     const std::uint32_t skyViewportWidthPixels = hasCustomViewport
@@ -126,12 +136,12 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         return false;
     }
 
-    const float farPlaneMeters = 4.0f * static_cast<float>(engine::surfaceExplorer::outerSurfaceChartExtentMeters);
     const visibilityBuffer::VisibilityCameraFrameUniforms cameraFrameUniforms =
         visibilityBuffer::buildVisibilityCameraFrameUniforms(
             preparedFrame.explorerView, preparedFrame.cameraViewUp, preparedFrame.verticalFieldOfViewRadians,
             preparedFrame.aspectRatio, cascadeShadowNearPlaneMeters, farPlaneMeters, resolvedDepthWidthPixels,
-            resolvedDepthHeightPixels, options.viewport);
+            resolvedDepthHeightPixels, options.viewport, temporalFrame.subPixelJitterNormalizedDevice,
+            temporalFrame.subPixelJitterPixels);
 
     CascadeShadowShaderUniforms cascadeShadowUniforms{};
     bool visibilityResolved = false;
@@ -232,9 +242,26 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         return false;
     }
 
+    SDL_GPUTexture* bloomSceneSourceOverride = nullptr;
+    float contrastAdaptiveSharpeningStrength = 0.0f;
+    if (useLinearHdrPipeline && temporalFrame.active && inputs.temporalAntialiasingRenderer != nullptr) {
+        SDL_GPUBuffer* const visibilityDepthBuffer = (visibilityResolved && inputs.visibilityBufferRenderer != nullptr)
+                                                         ? inputs.visibilityBufferRenderer->visibilityDepthBuffer()
+                                                         : nullptr;
+        if (!inputs.temporalAntialiasingRenderer->recordPasses(inputs.commandBuffer, temporalFrame, cameraFrameUniforms,
+                                                               hdrSceneTarget, visibilityDepthBuffer,
+                                                               visibilityResolved)) {
+            return false;
+        }
+        bloomSceneSourceOverride = inputs.temporalAntialiasingRenderer->currentResolvedColorTexture();
+        contrastAdaptiveSharpeningStrength =
+            inputs.temporalAntialiasingRenderer->activeContrastAdaptiveSharpeningStrength();
+    }
+
     if (useLinearHdrPipeline &&
-        !inputs.hdrBloomPostProcess->applyBloomAndResolve(inputs.commandBuffer, inputs.colorTarget,
-                                                          inputs.swapchainFormat, options.viewport)) {
+        !inputs.hdrBloomPostProcess->applyBloomAndResolve(
+            inputs.commandBuffer, inputs.colorTarget, inputs.swapchainFormat, options.viewport, hdrBloomIntensity, 1.0f,
+            bloomSceneSourceOverride, contrastAdaptiveSharpeningStrength)) {
         return false;
     }
     return true;

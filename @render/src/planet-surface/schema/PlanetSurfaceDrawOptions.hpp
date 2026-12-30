@@ -19,6 +19,11 @@ struct PlanetSurfaceDrawOptions {
     bool allowStaggeredClipmapReset = true;
     // Temporarily disabled by default in production while preserving the #616 3D surfel pipeline & GPU contract tests.
     bool enableThreeDimensionalSurfels = false;
+    // Enables 16-phase Halton(2, 3) sub-pixel camera jitter, screen-space motion vectors, linear HDR TAA resolve,
+    // and post-history FidelityFX RCAS sharpening before AgX tone mapping. Enabled by default in interactive desktop
+    // play (PlanetSurfaceFrame::temporalAntialiasingEnabled = true); defaults false here so low-level pixel-exact
+    // headless regression tests remain deterministic unjittered references unless explicitly opting in.
+    bool temporalAntialiasingEnabled = false;
     SurfaceFlashlightMode flashlightMode = SurfaceFlashlightMode::Off;
     float surfaceAtmosphericPressureScale = 0.0f;
     float atmosphericScaleHeightMeters = 8400.0f;

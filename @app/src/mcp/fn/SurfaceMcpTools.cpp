@@ -76,7 +76,13 @@ PlanetControl::Result handleEnterSurfaceMcp(PlanetControl& planet, const nlohman
     if (!entered) {
         return entered;
     }
-    return applyOptionalFlashlightMode(planet, arguments);
+    if (auto flashlightResult = applyOptionalFlashlightMode(planet, arguments); !flashlightResult) {
+        return flashlightResult;
+    }
+    if (arguments.contains("temporalAntialiasingEnabled")) {
+        return planet.setSurfaceTemporalAntialiasingEnabled(arguments.at("temporalAntialiasingEnabled").get<bool>());
+    }
+    return {};
 }
 
 PlanetControl::Result handleMoveSurfaceMcp(PlanetControl& planet, const nlohmann::json& arguments) {
@@ -124,6 +130,13 @@ PlanetControl::Result handleMoveSurfaceMcp(PlanetControl& planet, const nlohmann
     }
     if (auto result = applyOptionalFlashlightMode(planet, arguments); !result) {
         return result;
+    }
+    if (arguments.contains("temporalAntialiasingEnabled")) {
+        if (auto result =
+                planet.setSurfaceTemporalAntialiasingEnabled(arguments.at("temporalAntialiasingEnabled").get<bool>());
+            !result) {
+            return result;
+        }
     }
     if (arguments.contains("flatMap")) {
         if (auto result = planet.setSurfaceFlatMap(arguments.at("flatMap").get<bool>()); !result) {

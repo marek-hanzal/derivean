@@ -19,6 +19,7 @@
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
+#include "temporal-antialiasing/service/TemporalAntialiasingRenderer.hpp"
 #include "visibility-buffer/service/VisibilityBufferRenderer.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -77,6 +78,19 @@ class PlanetSurfaceRenderer {
 
     [[nodiscard]] const gpuSurfels::GpuSurfelRenderer& gpuSurfelRenderer() const noexcept {
         return gpuSurfelRenderer_;
+    }
+
+    [[nodiscard]] const temporalAntialiasing::TemporalAntialiasingRenderer& temporalAntialiasingRenderer()
+        const noexcept {
+        return temporalAntialiasingRenderer_;
+    }
+
+    [[nodiscard]] double lastTemporalAntialiasingEncodeMilliseconds() const noexcept {
+        return temporalAntialiasingRenderer_.lastTotalEncodeMilliseconds();
+    }
+
+    [[nodiscard]] std::size_t temporalAntialiasingAllocatedGpuBytes() const noexcept {
+        return temporalAntialiasingRenderer_.allocatedGpuBytes();
     }
 
     [[nodiscard]] std::shared_ptr<const engine::surfaceExplorer::LocalSignedDistanceCollisionField>
@@ -207,6 +221,7 @@ class PlanetSurfaceRenderer {
     CascadeShadowRenderer cascadeShadowRenderer_{};
     ScreenSpaceAmbientOcclusion screenSpaceOcclusion_{};
     visibilityBuffer::VisibilityBufferRenderer visibilityBufferRenderer_{};
+    temporalAntialiasing::TemporalAntialiasingRenderer temporalAntialiasingRenderer_{};
     sparseSdf::SparseSignedDistanceRenderer sparseSignedDistanceRenderer_{};
     gpuMeshlets::GpuTerrainMeshletRenderer gpuTerrainMeshletRenderer_{};
     gpuFluid::GpuFluidRenderer gpuFluidRenderer_{};

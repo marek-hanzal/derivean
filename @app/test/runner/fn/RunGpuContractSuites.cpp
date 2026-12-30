@@ -38,6 +38,7 @@ constexpr GpuContractSuite suites[]{
     {"cascade-shadows-and-occlusion", "cascadeShadowsAndOcclusion",
      runDeviceContract<verifyCascadeShadowsAndOcclusionGpu>},
     {"gpu-surfels", "gpuSurfels", runDeviceContract<verifyGpuSurfelRasterizerGpu>},
+    {"temporal-antialiasing", "temporalAntialiasing", runDeviceContract<verifyTemporalAntialiasingGpu>},
 };
 
 } // namespace

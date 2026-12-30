@@ -27,6 +27,7 @@ void PlanetSurfaceRenderer::releaseSurfaceResources() noexcept {
     gpuFluidRenderer_.release();
     gpuTerrainMeshletRenderer_.release();
     sparseSignedDistanceRenderer_.release();
+    temporalAntialiasingRenderer_.release();
     visibilityBufferRenderer_.release();
     screenSpaceOcclusion_.release();
     cascadeShadowRenderer_.release();
@@ -79,6 +80,7 @@ bool PlanetSurfaceRenderer::ensureSurfaceResourcesInitialized() {
     if (!skyRenderer_.initialize(graphicsDevice) || !surfaceClipmap_.initialize(graphicsDevice) ||
         !cascadeShadowRenderer_.initialize(graphicsDevice) || !screenSpaceOcclusion_.initialize(graphicsDevice) ||
         !visibilityBufferRenderer_.initialize(graphicsDevice) ||
+        !temporalAntialiasingRenderer_.initialize(graphicsDevice) ||
         !sparseSignedDistanceRenderer_.initialize(graphicsDevice) ||
         !gpuTerrainMeshletRenderer_.initialize(graphicsDevice) || !gpuFluidRenderer_.initialize(graphicsDevice) ||
         !gpuSurfelRenderer_.initialize(graphicsDevice) || !dynamicVoxelRenderer_.initialize(graphicsDevice) ||
@@ -177,6 +179,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .cascadeShadowRenderer = &cascadeShadowRenderer_,
         .screenSpaceOcclusion = &screenSpaceOcclusion_,
         .visibilityBufferRenderer = &visibilityBufferRenderer_,
+        .temporalAntialiasingRenderer = &temporalAntialiasingRenderer_,
         .hdrBloomPostProcess = &hdrBloom_,
         .preparedFrame = &preparedFrame,
         .relief = relief,
@@ -213,6 +216,7 @@ void PlanetSurfaceRenderer::finishSubmission(bool wasSubmitted) noexcept {
     dynamicVoxelRenderer_.finishSubmission(wasSubmitted);
     cascadeShadowRenderer_.finishSubmission(wasSubmitted);
     visibilityBufferRenderer_.finishSubmission(wasSubmitted);
+    temporalAntialiasingRenderer_.finishSubmission(wasSubmitted);
 }
 
 } // namespace derivean::render::world

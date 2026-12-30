@@ -30,7 +30,7 @@ struct VisibilityDrawPushUniforms {
     uint reservedPadding;
 };
 
-// Matches C++ VisibilityCameraFrameUniforms (96 bytes, std140).
+// Matches C++ VisibilityCameraFrameUniforms (112 bytes, std140).
 struct VisibilityCameraFrameUniforms {
     float4 viewLookAndNearPlaneMeters;
     float4 viewRightScaledAndFarPlaneMeters;
@@ -38,6 +38,8 @@ struct VisibilityCameraFrameUniforms {
     float4 viewportOriginAndInverseSize;
     uint4 targetAndViewportDimensions;
     uint4 viewportExtentAndReserved;
+    // xy: sub-pixel Halton jitter in normalized device coordinates, zw: sub-pixel jitter in viewport pixels.
+    float4 subPixelJitterNormalizedDeviceAndPixels;
 };
 
 // Compact 32-byte (2 x uint4) unified resolved surface shading sample shared across all opaque channels

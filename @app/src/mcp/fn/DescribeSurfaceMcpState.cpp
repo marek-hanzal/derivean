@@ -28,6 +28,7 @@ nlohmann::json describeSurfaceStateMcp(const PlanetControl& planet,
         {"flatMap", surface.flatMap},
         {"flying", surface.explorer.flying},
         {"flashlightMode", std::string{render::world::surfaceFlashlightModeIdentifier(surface.flashlightMode)}},
+        {"temporalAntialiasingEnabled", surface.temporalAntialiasingEnabled},
         {"altitudeMeters", surface.explorer.altitudeMeters},
         {"groundElevationMeters", surface.groundElevationMeters},
         {"cruiseMetersPerSecond", surface.cruiseMetersPerSecond},
@@ -41,6 +42,10 @@ nlohmann::json describeSurfaceStateMcp(const PlanetControl& planet,
         {"activeTerrainDrawCallCount", planet.surfaceRenderStatistics().activeTerrainDrawCallCount},
         {"lastTileBakeMilliseconds", planet.surfaceRenderStatistics().lastTileBakeMilliseconds},
         {"lastGpuEncodeMilliseconds", planet.surfaceRenderStatistics().lastGpuEncodeMilliseconds},
+        {"lastTemporalAntialiasingEncodeMilliseconds",
+         planet.surfaceRenderStatistics().lastTemporalAntialiasingEncodeMilliseconds},
+        {"temporalAntialiasingAllocatedGpuBytes",
+         planet.surfaceRenderStatistics().temporalAntialiasingAllocatedGpuBytes},
     };
     if (!landingAvailability.unlocked) {
         data["landingLockedMessage"] = engine::planetRun::formatSurfaceLandingLockedMessage(landingAvailability);

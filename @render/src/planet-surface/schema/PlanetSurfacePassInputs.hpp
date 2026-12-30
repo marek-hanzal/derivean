@@ -27,6 +27,10 @@ namespace sparseSdf {
 class SparseSignedDistanceRenderer;
 }
 
+namespace temporalAntialiasing {
+class TemporalAntialiasingRenderer;
+}
+
 namespace visibilityBuffer {
 class VisibilityBufferRenderer;
 }
@@ -70,6 +74,7 @@ struct PlanetSurfacePassInputs {
     CascadeShadowRenderer* cascadeShadowRenderer = nullptr;
     ScreenSpaceAmbientOcclusion* screenSpaceOcclusion = nullptr;
     visibilityBuffer::VisibilityBufferRenderer* visibilityBufferRenderer = nullptr;
+    temporalAntialiasing::TemporalAntialiasingRenderer* temporalAntialiasingRenderer = nullptr;
     HdrBloomPostProcess* hdrBloomPostProcess = nullptr;
     const PlanetSurfacePreparedFrame* preparedFrame = nullptr;
     const engine::surfaceExplorer::SurfaceRelief* relief = nullptr;

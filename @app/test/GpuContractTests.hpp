@@ -21,6 +21,7 @@ bool verifyVolumetricPlumeGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyCascadeShadowsAndOcclusionGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyGpuSurfelRasterizerGpu(render::device::GraphicsDevice& graphicsDevice);
+bool verifyTemporalAntialiasingGpu(render::device::GraphicsDevice& graphicsDevice);
 bool runTerrainVisualAuditGpu(render::device::GraphicsDevice& graphicsDevice);
 bool runTerrainFoundationAuditGpu(render::device::GraphicsDevice& graphicsDevice);
 bool runTerrainArchetypeShowcaseGpu(render::device::GraphicsDevice& graphicsDevice);

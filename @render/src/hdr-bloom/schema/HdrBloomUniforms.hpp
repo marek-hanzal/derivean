@@ -18,10 +18,11 @@ struct alignas(16) HdrBloomUpsampleUniforms {
 
 struct alignas(16) HdrBloomCompositeUniforms {
     glm::vec4 bloomParameters{};
+    glm::vec4 inverseSceneDimensionsAndReserved{};
 };
 
 static_assert(sizeof(HdrBloomDownsampleUniforms) == 48U);
 static_assert(sizeof(HdrBloomUpsampleUniforms) == 32U);
-static_assert(sizeof(HdrBloomCompositeUniforms) == 16U);
+static_assert(sizeof(HdrBloomCompositeUniforms) == 32U);
 
 } // namespace derivean::render::world

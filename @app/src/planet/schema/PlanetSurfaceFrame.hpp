@@ -23,6 +23,7 @@ struct PlanetSurfaceFrame {
     bool mapOverlayOpen = false;
     bool flatMap = false;
     bool liveTimePlaying = true;
+    bool temporalAntialiasingEnabled = true;
     bool hasActiveSurfaceFlow = false;
     std::size_t dayTimeJumpPresetIndex = defaultSurfaceDayTimeJumpPresetIndex;
     double localElapsedSeconds = 0.0;
