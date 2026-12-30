@@ -1,7 +1,7 @@
-// Cohesive unified 7-ring toroidal ColumnContextClipmap updater (703 lines): maintains persistent Voronoi column
-// stratigraphy caches, deterministic 64-bit open-addressed interning, persistent scratch buffers, staggered outer-ring
-// chart re-anchor & altitude-gated fine rings, zero-walk in-place local-flow fluid patching, and 2D sub-span dirty
-// upload masks with split solid/fluid/scrolled ring tracking.
+// Cohesive unified 7-ring toroidal ColumnContextClipmap updater (953 lines): maintains persistent Voronoi column
+// stratigraphy caches, deterministic 64-bit open-addressed interning, persistent scratch buffers, zero-collapse
+// staggered chart re-anchor & altitude-gated fine rings, zero-walk in-place local-flow fluid patching, and 2D sub-span
+// dirty upload masks with split solid/fluid/scrolled ring tracking.
 #include "sparse-sdf/fn/UpdateColumnContextClipmap.hpp"
 
 #include "planet-columns/schema/PlanetColumns.hpp"
@@ -62,19 +62,32 @@ template <typename PackedGpuRecord>
 }
 
 template <typename PackedGpuRecord>
+void seedDefaultInternHashSlot(std::array<OpenAddressedInternSlot, sparseSdfInternHashTableCapacity>& internTable,
+                               const PackedGpuRecord& defaultRecord) noexcept {
+    const std::uint64_t defaultHash = hashPackedGpuRecordBytes(defaultRecord);
+    const std::uint32_t probeSlot = static_cast<std::uint32_t>(defaultHash) & sparseSdfInternHashTableMask;
+    internTable[probeSlot] = OpenAddressedInternSlot{.hash = defaultHash, .entryIndex = 0U};
+}
+
+template <typename PackedGpuRecord>
 [[nodiscard]] std::uint32_t internPackedGpuRecord(
     std::vector<PackedGpuRecord>& gpuRecords,
-    std::array<OpenAddressedInternSlot, sparseSdfInternHashTableCapacity>& internTable, std::uint32_t maximumCapacity,
-    const PackedGpuRecord& candidateRecord, std::uint64_t candidateHash, bool& tablesChangedOut) {
+    std::array<OpenAddressedInternSlot, sparseSdfInternHashTableCapacity>& internTable,
+    std::uint32_t& epochWriteCursorInOut, std::uint32_t epochEndLimit, const PackedGpuRecord& candidateRecord,
+    std::uint64_t candidateHash, bool& tablesChangedOut) {
     std::uint32_t probeSlot = static_cast<std::uint32_t>(candidateHash) & sparseSdfInternHashTableMask;
     for (std::uint32_t probeCount = 0U; probeCount < sparseSdfInternHashTableCapacity; ++probeCount) {
         OpenAddressedInternSlot& slot = internTable[probeSlot];
         if (slot.entryIndex == sparseSdfInternInvalidSlotIndex) {
-            if (gpuRecords.size() >= maximumCapacity) {
+            if (epochWriteCursorInOut >= epochEndLimit) {
                 return 0U;
             }
-            const auto newIndex = static_cast<std::uint32_t>(gpuRecords.size());
-            gpuRecords.push_back(candidateRecord);
+            const std::uint32_t newIndex = epochWriteCursorInOut++;
+            if (newIndex < gpuRecords.size()) {
+                gpuRecords[newIndex] = candidateRecord;
+            } else {
+                gpuRecords.push_back(candidateRecord);
+            }
             slot = OpenAddressedInternSlot{.hash = candidateHash, .entryIndex = newIndex};
             tablesChangedOut = true;
             return newIndex;
@@ -85,6 +98,39 @@ template <typename PackedGpuRecord>
         probeSlot = (probeSlot + 1U) & sparseSdfInternHashTableMask;
     }
     return 0U;
+}
+
+void flipInternTablesForPreservedReanchorEpoch(ColumnContextClipmapState& clipmapState) {
+    clipmapState.activeTableEpoch ^= 1U;
+    clipmapState.recipeInternTable.fill(OpenAddressedInternSlot{});
+    clipmapState.stratigraphyInternTable.fill(OpenAddressedInternSlot{});
+    std::fill(clipmapState.cachedColumnInternedStratigraphyIndex.begin(),
+              clipmapState.cachedColumnInternedStratigraphyIndex.end(), sparseSdfInternInvalidSlotIndex);
+    const GpuGeologicalStackRecipe defaultGpuRecipe =
+        packGpuGeologicalStackRecipe(engine::terrainArchetypes::GeologicalStackRecipe{});
+    const GpuColumnStratigraphyRecord defaultGpuStratigraphy =
+        packGpuColumnStratigraphyRecord(engine::terrainArchetypes::SharedColumnHorizonProfile{});
+    if (clipmapState.gpuRecipes.empty()) {
+        clipmapState.gpuRecipes.push_back(defaultGpuRecipe);
+    }
+    if (clipmapState.gpuStratigraphyRecords.empty()) {
+        clipmapState.gpuStratigraphyRecords.push_back(defaultGpuStratigraphy);
+    }
+    seedDefaultInternHashSlot(clipmapState.recipeInternTable, clipmapState.gpuRecipes[0U]);
+    seedDefaultInternHashSlot(clipmapState.stratigraphyInternTable, clipmapState.gpuStratigraphyRecords[0U]);
+    if (clipmapState.activeTableEpoch == 1U) {
+        if (clipmapState.gpuRecipes.size() < sparseSdfStackRecipesPerEpoch) {
+            clipmapState.gpuRecipes.resize(sparseSdfStackRecipesPerEpoch, defaultGpuRecipe);
+        }
+        if (clipmapState.gpuStratigraphyRecords.size() < sparseSdfStratigraphyRecordsPerEpoch) {
+            clipmapState.gpuStratigraphyRecords.resize(sparseSdfStratigraphyRecordsPerEpoch, defaultGpuStratigraphy);
+        }
+        clipmapState.recipeEpochWriteCursor = sparseSdfStackRecipesPerEpoch;
+        clipmapState.stratigraphyEpochWriteCursor = sparseSdfStratigraphyRecordsPerEpoch;
+    } else {
+        clipmapState.recipeEpochWriteCursor = 1U;
+        clipmapState.stratigraphyEpochWriteCursor = 1U;
+    }
 }
 
 void ensureCachedVoronoiColumnStratigraphy(
@@ -254,12 +300,16 @@ void evaluateRingDirtyCells(ColumnContextClipmapState& clipmapState, std::uint32
     if (!fullRebuild && deltaX == 0 && deltaZ == 0 && !checkLocalFlowRectangles) {
         return;
     }
-    const bool rebuildAll = fullRebuild || std::abs(deltaX) >= static_cast<std::int32_t>(side) ||
+    const bool rebuildAll = fullRebuild || ring.hasPreservedOriginChartMeters ||
+                            std::abs(deltaX) >= static_cast<std::int32_t>(side) ||
                             std::abs(deltaZ) >= static_cast<std::int32_t>(side);
     const std::int32_t previousOriginX = ring.originCellX;
     const std::int32_t previousOriginZ = ring.originCellZ;
     ring.originCellX = targetOriginX;
     ring.originCellZ = targetOriginZ;
+    ring.preservedOriginEastMeters = 0.0f;
+    ring.preservedOriginSouthMeters = 0.0f;
+    ring.hasPreservedOriginChartMeters = false;
     ring.initialized = true;
 
     auto& dirtyCoordinates = clipmapState.scratchDirtyCoordinates;
@@ -425,6 +475,11 @@ void evaluateRingDirtyCells(ColumnContextClipmapState& clipmapState, std::uint32
         solidMutatedInFluidOnlyPatch = anyFluidOnlySolidShift.load(std::memory_order_relaxed);
 
         // Deterministic sequential interning preserves 1T == NT insertion order bit-for-bit.
+        const std::uint32_t recipeEpochEndLimit =
+            clipmapState.activeTableEpoch == 0U ? sparseSdfStackRecipesPerEpoch : sparseSdfMaximumStackRecipes;
+        const std::uint32_t stratigraphyEpochEndLimit = clipmapState.activeTableEpoch == 0U
+                                                            ? sparseSdfStratigraphyRecordsPerEpoch
+                                                            : sparseSdfMaximumStratigraphyRecords;
         for (std::size_t index = 0U; index < dirtyCoordinates.size(); ++index) {
             if (dirtyCoordinates[index].fluidOnlyPatch) {
                 continue;
@@ -435,8 +490,8 @@ void evaluateRingDirtyCells(ColumnContextClipmapState& clipmapState, std::uint32
             std::uint32_t stratigraphyIndex = 0U;
             if (!entry.skipRecipeAndStratigraphy) {
                 recipeIndex = internPackedGpuRecord(clipmapState.gpuRecipes, clipmapState.recipeInternTable,
-                                                    sparseSdfMaximumStackRecipes, entry.packedRecipe, entry.recipeHash,
-                                                    tablesChangedOut) &
+                                                    clipmapState.recipeEpochWriteCursor, recipeEpochEndLimit,
+                                                    entry.packedRecipe, entry.recipeHash, tablesChangedOut) &
                               0x3FFU;
                 if (entry.cachedStratigraphyColumnIndex >= 0) {
                     const auto columnIndex = static_cast<std::size_t>(entry.cachedStratigraphyColumnIndex);
@@ -445,16 +500,17 @@ void evaluateRingDirtyCells(ColumnContextClipmapState& clipmapState, std::uint32
                         const auto& cachedEntry = clipmapState.cachedVoronoiStratigraphy[columnIndex];
                         cachedSlotIndex = internPackedGpuRecord(
                             clipmapState.gpuStratigraphyRecords, clipmapState.stratigraphyInternTable,
-                            sparseSdfMaximumStratigraphyRecords, cachedEntry.packedRecord, cachedEntry.packedHash,
-                            tablesChangedOut);
+                            clipmapState.stratigraphyEpochWriteCursor, stratigraphyEpochEndLimit,
+                            cachedEntry.packedRecord, cachedEntry.packedHash, tablesChangedOut);
                     }
                     stratigraphyIndex = cachedSlotIndex & 0x3FFU;
                 } else if (entry.fallbackStratigraphyIndex >= 0) {
                     const auto fallbackSlot = static_cast<std::size_t>(entry.fallbackStratigraphyIndex);
                     stratigraphyIndex =
                         internPackedGpuRecord(clipmapState.gpuStratigraphyRecords, clipmapState.stratigraphyInternTable,
-                                              sparseSdfMaximumStratigraphyRecords, fallbackRecords[fallbackSlot],
-                                              fallbackHashes[fallbackSlot], tablesChangedOut) &
+                                              clipmapState.stratigraphyEpochWriteCursor, stratigraphyEpochEndLimit,
+                                              fallbackRecords[fallbackSlot], fallbackHashes[fallbackSlot],
+                                              tablesChangedOut) &
                         0x3FFU;
                 }
             }
@@ -512,6 +568,153 @@ void evaluateRingDirtyCells(ColumnContextClipmapState& clipmapState, std::uint32
     }
 }
 
+[[nodiscard]] bool tryShiftPreservedClipmapRingOrigins(ColumnContextClipmapState& clipmapState,
+                                                       std::uint32_t minimumActiveRing,
+                                                       const PreviousChartFrameBasis& previousBasis,
+                                                       const engine::surfaceExplorer::SurfaceExplorer& explorer,
+                                                       double planetRadiusMeters) noexcept {
+    const double safeRadius = std::max(planetRadiusMeters, 1.0);
+    std::array<glm::vec2, sparseSdfClipmapRingCount> shiftedOrigins{};
+    for (std::uint32_t ringIndex = minimumActiveRing; ringIndex < sparseSdfClipmapRingCount; ++ringIndex) {
+        const ToroidalClipmapRingState& ring = clipmapState.rings[ringIndex];
+        const double spacing = static_cast<double>(ring.cellSpacingMeters);
+        const double halfSpan = 0.5 * static_cast<double>(ring.gridSide) * spacing;
+        const double oldOriginEast = ring.hasPreservedOriginChartMeters
+                                         ? static_cast<double>(ring.preservedOriginEastMeters)
+                                         : (static_cast<double>(ring.originCellX) * spacing);
+        const double oldOriginSouth = ring.hasPreservedOriginChartMeters
+                                          ? static_cast<double>(ring.preservedOriginSouthMeters)
+                                          : (static_cast<double>(ring.originCellZ) * spacing);
+        const double oldCenterEast = oldOriginEast + halfSpan;
+        const double oldCenterSouth = oldOriginSouth + halfSpan;
+        const glm::dvec3 centerWorldDirection =
+            glm::normalize(previousBasis.upAxis + (oldCenterEast / safeRadius) * previousBasis.eastAxis +
+                           (oldCenterSouth / safeRadius) * previousBasis.southAxis);
+        const double newUpDot = glm::dot(centerWorldDirection, explorer.up);
+        if (newUpDot <= 0.5) {
+            return false;
+        }
+        const double newCenterEast = (safeRadius / newUpDot) * glm::dot(centerWorldDirection, explorer.east);
+        const double newCenterSouth = (safeRadius / newUpDot) * glm::dot(centerWorldDirection, explorer.south);
+        shiftedOrigins[ringIndex] = glm::vec2{
+            static_cast<float>(newCenterEast - halfSpan),
+            static_cast<float>(newCenterSouth - halfSpan),
+        };
+    }
+    for (std::uint32_t ringIndex = minimumActiveRing; ringIndex < sparseSdfClipmapRingCount; ++ringIndex) {
+        ToroidalClipmapRingState& ring = clipmapState.rings[ringIndex];
+        ring.preservedOriginEastMeters = shiftedOrigins[ringIndex].x;
+        ring.preservedOriginSouthMeters = shiftedOrigins[ringIndex].y;
+        ring.hasPreservedOriginChartMeters = true;
+    }
+    return true;
+}
+
+void reprojectPreservedClipmapRing(ColumnContextClipmapState& clipmapState, std::uint32_t ringIndex,
+                                   std::int32_t targetOriginX, std::int32_t targetOriginZ,
+                                   const PreviousChartFrameBasis& previousBasis,
+                                   const engine::surfaceExplorer::SurfaceExplorer& explorer, double planetRadiusMeters,
+                                   std::vector<GpuColumnContextCell>& previousRingSnapshot,
+                                   std::vector<DirtyClipmapBufferSpan>& dirtySpansOut) {
+    ToroidalClipmapRingState& ring = clipmapState.rings[ringIndex];
+    const std::uint32_t side = ring.gridSide;
+    const std::uint32_t mask = side - 1U;
+    const std::uint32_t ringCellCount = side * side;
+    const std::uint32_t ringBase = ring.bufferBaseCellOffset;
+    previousRingSnapshot.assign(clipmapState.cpuCells.begin() + static_cast<std::ptrdiff_t>(ringBase),
+                                clipmapState.cpuCells.begin() + static_cast<std::ptrdiff_t>(ringBase) +
+                                    static_cast<std::ptrdiff_t>(ringCellCount));
+
+    const std::int32_t previousOriginX = ring.originCellX;
+    const std::int32_t previousOriginZ = ring.originCellZ;
+    const double spacing = static_cast<double>(ring.cellSpacingMeters);
+    const double previousOriginEast = ring.hasPreservedOriginChartMeters
+                                          ? static_cast<double>(ring.preservedOriginEastMeters)
+                                          : (static_cast<double>(previousOriginX) * spacing);
+    const double previousOriginSouth = ring.hasPreservedOriginChartMeters
+                                           ? static_cast<double>(ring.preservedOriginSouthMeters)
+                                           : (static_cast<double>(previousOriginZ) * spacing);
+    const double safeRadius = std::max(planetRadiusMeters, 1.0);
+    const double inverseRadius = 1.0 / safeRadius;
+
+    const double upDotPreviousUp = glm::dot(explorer.up, previousBasis.upAxis);
+    const double eastDotPreviousUp = glm::dot(explorer.east, previousBasis.upAxis);
+    const double southDotPreviousUp = glm::dot(explorer.south, previousBasis.upAxis);
+    const double upDotPreviousEast = glm::dot(explorer.up, previousBasis.eastAxis);
+    const double eastDotPreviousEast = glm::dot(explorer.east, previousBasis.eastAxis);
+    const double southDotPreviousEast = glm::dot(explorer.south, previousBasis.eastAxis);
+    const double upDotPreviousSouth = glm::dot(explorer.up, previousBasis.southAxis);
+    const double eastDotPreviousSouth = glm::dot(explorer.east, previousBasis.southAxis);
+    const double southDotPreviousSouth = glm::dot(explorer.south, previousBasis.southAxis);
+
+    const auto rotateEastToNewEast = static_cast<float>(eastDotPreviousEast);
+    const auto rotateSouthToNewEast = static_cast<float>(eastDotPreviousSouth);
+    const auto rotateEastToNewSouth = static_cast<float>(southDotPreviousEast);
+    const auto rotateSouthToNewSouth = static_cast<float>(southDotPreviousSouth);
+    const auto maximumLocalIndex = static_cast<std::int32_t>(side - 1U);
+
+    for (std::uint32_t localZ = 0U; localZ < side; ++localZ) {
+        const std::int32_t newCellZ = targetOriginZ + static_cast<std::int32_t>(localZ);
+        const std::uint32_t newWrapZ = static_cast<std::uint32_t>(newCellZ) & mask;
+        const double newSouthNormalized = (static_cast<double>(newCellZ) * spacing) * inverseRadius;
+        const double rowPreviousUp = upDotPreviousUp + newSouthNormalized * southDotPreviousUp;
+        const double rowPreviousEast = upDotPreviousEast + newSouthNormalized * southDotPreviousEast;
+        const double rowPreviousSouth = upDotPreviousSouth + newSouthNormalized * southDotPreviousSouth;
+        const std::uint32_t destinationRowBase = ringBase + newWrapZ * side;
+
+        for (std::uint32_t localX = 0U; localX < side; ++localX) {
+            const std::int32_t newCellX = targetOriginX + static_cast<std::int32_t>(localX);
+            const std::uint32_t newWrapX = static_cast<std::uint32_t>(newCellX) & mask;
+            const double newEastNormalized = (static_cast<double>(newCellX) * spacing) * inverseRadius;
+            const double projectedPreviousUp = std::max(rowPreviousUp + newEastNormalized * eastDotPreviousUp, 0.1);
+            const double projectedPreviousEast =
+                safeRadius * (rowPreviousEast + newEastNormalized * eastDotPreviousEast) / projectedPreviousUp;
+            const double projectedPreviousSouth =
+                safeRadius * (rowPreviousSouth + newEastNormalized * eastDotPreviousSouth) / projectedPreviousUp;
+
+            const auto sourceLocalX = std::clamp<std::int32_t>(
+                static_cast<std::int32_t>(std::floor((projectedPreviousEast - previousOriginEast) / spacing + 0.5)), 0,
+                maximumLocalIndex);
+            const auto sourceLocalZ = std::clamp<std::int32_t>(
+                static_cast<std::int32_t>(std::floor((projectedPreviousSouth - previousOriginSouth) / spacing + 0.5)),
+                0, maximumLocalIndex);
+            const std::uint32_t sourceWrapX = static_cast<std::uint32_t>(previousOriginX + sourceLocalX) & mask;
+            const std::uint32_t sourceWrapZ = static_cast<std::uint32_t>(previousOriginZ + sourceLocalZ) & mask;
+
+            GpuColumnContextCell copiedCell = previousRingSnapshot[sourceWrapZ * side + sourceWrapX];
+            const float strikeEast = copiedCell.axesChartVectors.x;
+            const float strikeSouth = copiedCell.axesChartVectors.y;
+            const float windEast = copiedCell.axesChartVectors.z;
+            const float windSouth = copiedCell.axesChartVectors.w;
+            copiedCell.axesChartVectors = {
+                strikeEast * rotateEastToNewEast + strikeSouth * rotateSouthToNewEast,
+                strikeEast * rotateEastToNewSouth + strikeSouth * rotateSouthToNewSouth,
+                windEast * rotateEastToNewEast + windSouth * rotateSouthToNewEast,
+                windEast * rotateEastToNewSouth + windSouth * rotateSouthToNewSouth,
+            };
+            const float flowEast = copiedCell.fluidWaveAndFlow.z;
+            const float flowSouth = copiedCell.fluidWaveAndFlow.w;
+            copiedCell.fluidWaveAndFlow.z = flowEast * rotateEastToNewEast + flowSouth * rotateSouthToNewEast;
+            copiedCell.fluidWaveAndFlow.w = flowEast * rotateEastToNewSouth + flowSouth * rotateSouthToNewSouth;
+            clipmapState.cpuCells[destinationRowBase + newWrapX] = copiedCell;
+        }
+    }
+
+    ring.originCellX = targetOriginX;
+    ring.originCellZ = targetOriginZ;
+    ring.preservedOriginEastMeters = 0.0f;
+    ring.preservedOriginSouthMeters = 0.0f;
+    ring.hasPreservedOriginChartMeters = false;
+    ring.initialized = true;
+    dirtySpansOut.push_back(DirtyClipmapBufferSpan{
+        .firstCellIndex = ringBase,
+        .cellCount = ringCellCount,
+    });
+    clipmapState.lastDirtyCellCount += ringCellCount;
+    const std::uint32_t ringBit = 1U << ringIndex;
+    clipmapState.lastDirtyRingMask |= ringBit;
+}
+
 } // namespace
 
 void resetColumnContextClipmap(ColumnContextClipmapState& clipmapState) {
@@ -522,6 +725,9 @@ void resetColumnContextClipmap(ColumnContextClipmapState& clipmapState) {
             .cellSpacingMeters = sparseSdfClipmapRingCellSpacingsMeters[ringIndex],
             .originCellX = 0,
             .originCellZ = 0,
+            .preservedOriginEastMeters = 0.0f,
+            .preservedOriginSouthMeters = 0.0f,
+            .hasPreservedOriginChartMeters = false,
             .initialized = false,
         };
     }
@@ -540,17 +746,17 @@ void resetColumnContextClipmap(ColumnContextClipmapState& clipmapState) {
               clipmapState.cachedColumnInternedStratigraphyIndex.end(), sparseSdfInternInvalidSlotIndex);
     clipmapState.liveModificationDeltas.clear();
 
-    bool unusedChanged = false;
     const GpuGeologicalStackRecipe defaultGpuRecipe =
         packGpuGeologicalStackRecipe(engine::terrainArchetypes::GeologicalStackRecipe{});
-    static_cast<void>(internPackedGpuRecord(clipmapState.gpuRecipes, clipmapState.recipeInternTable,
-                                            sparseSdfMaximumStackRecipes, defaultGpuRecipe,
-                                            hashPackedGpuRecordBytes(defaultGpuRecipe), unusedChanged));
+    clipmapState.gpuRecipes.push_back(defaultGpuRecipe);
+    seedDefaultInternHashSlot(clipmapState.recipeInternTable, defaultGpuRecipe);
     const GpuColumnStratigraphyRecord defaultGpuStratigraphy =
         packGpuColumnStratigraphyRecord(engine::terrainArchetypes::SharedColumnHorizonProfile{});
-    static_cast<void>(internPackedGpuRecord(clipmapState.gpuStratigraphyRecords, clipmapState.stratigraphyInternTable,
-                                            sparseSdfMaximumStratigraphyRecords, defaultGpuStratigraphy,
-                                            hashPackedGpuRecordBytes(defaultGpuStratigraphy), unusedChanged));
+    clipmapState.gpuStratigraphyRecords.push_back(defaultGpuStratigraphy);
+    seedDefaultInternHashSlot(clipmapState.stratigraphyInternTable, defaultGpuStratigraphy);
+    clipmapState.activeTableEpoch = 0U;
+    clipmapState.recipeEpochWriteCursor = 1U;
+    clipmapState.stratigraphyEpochWriteCursor = 1U;
 
     clipmapState.previousLocalFlowBounds = {};
     clipmapState.pendingFullRebuildRingMask = 0U;
@@ -573,7 +779,8 @@ void updateColumnContextClipmapForObserver(ColumnContextClipmapState& clipmapSta
                                            double planetRadiusMeters, core::WorkQueue* workQueue, bool forceFullRefresh,
                                            std::vector<DirtyClipmapBufferSpan>& dirtySpansOut, bool& tablesChangedOut,
                                            bool& liveDeltasChangedOut, bool localFlowPatchChanged,
-                                           bool allowProgressiveStreaming, bool isSamePlanetChartReanchor) {
+                                           bool allowProgressiveStreaming, bool isSamePlanetChartReanchor,
+                                           const PreviousChartFrameBasis& previousChartBasis) {
     dirtySpansOut.clear();
     tablesChangedOut = liveDeltasChangedOut = false;
     clipmapState.lastDirtyCellCount = 0U;
@@ -589,15 +796,6 @@ void updateColumnContextClipmapForObserver(ColumnContextClipmapState& clipmapSta
                                         : nullptr;
     ensureCachedVoronoiColumnStratigraphy(clipmapState, relief, stratigraphyState, hasValidPlanetary);
 
-    const bool performedReset = forceFullRefresh || !clipmapState.initialized;
-    if (performedReset) {
-        resetColumnContextClipmap(clipmapState);
-        tablesChangedOut = true;
-        if (allowProgressiveStreaming && isSamePlanetChartReanchor) {
-            clipmapState.pendingFullRebuildRingMask = (1U << sparseSdfClipmapRingCount) - 1U;
-        }
-    }
-
     // Altitude-gated fine-ring freezing during progressive interactive flight (avoids wasting 0.5 m / 3 m updates at
     // 300 m .. 3 km AGL while preserving all 7 rings for cold teleports, showcases, and ground exploration).
     std::uint32_t minimumActiveRing = 0U;
@@ -608,8 +806,66 @@ void updateColumnContextClipmapForObserver(ColumnContextClipmapState& clipmapSta
             minimumActiveRing = 1U;
         }
     }
+
+    const auto computeRingOrigin = [&](const ToroidalClipmapRingState& ring) noexcept {
+        const auto halfSide = static_cast<std::int32_t>(ring.gridSide / 2U);
+        const auto centerCellX = static_cast<std::int32_t>(std::floor(explorer.chartMeters.x / ring.cellSpacingMeters));
+        const auto centerCellZ = static_cast<std::int32_t>(std::floor(explorer.chartMeters.y / ring.cellSpacingMeters));
+        return std::pair<std::int32_t, std::int32_t>{centerCellX - halfSide, centerCellZ - halfSide};
+    };
+
+    const bool performedReset = forceFullRefresh || !clipmapState.initialized;
+    bool preservedStaggeredReanchor = false;
+    if (performedReset) {
+        bool allActiveRingsInitialized =
+            clipmapState.initialized && clipmapState.cpuCells.size() >= sparseSdfClipmapTotalCellCount;
+        for (std::uint32_t ringIndex = minimumActiveRing;
+             allActiveRingsInitialized && ringIndex < sparseSdfClipmapRingCount; ++ringIndex) {
+            allActiveRingsInitialized = clipmapState.rings[ringIndex].initialized;
+        }
+        const bool canPreserveOnReanchor = allowProgressiveStreaming && isSamePlanetChartReanchor &&
+                                           allActiveRingsInitialized && previousChartBasis.valid &&
+                                           glm::dot(previousChartBasis.upAxis, explorer.up) > 0.99;
+
+        if (canPreserveOnReanchor) {
+            const bool basisTranslationOnly = glm::dot(previousChartBasis.eastAxis, explorer.east) > 0.995 &&
+                                              glm::dot(previousChartBasis.southAxis, explorer.south) > 0.995;
+            if (basisTranslationOnly &&
+                tryShiftPreservedClipmapRingOrigins(clipmapState, minimumActiveRing, previousChartBasis, explorer,
+                                                    planetRadiusMeters)) {
+                preservedStaggeredReanchor = true;
+            } else if (!basisTranslationOnly) {
+                // Polar panel crossing rotated (east, south): fast CPU nearest-reproject keeps all outer rings live
+                // out to 1,048 km with zero horizon/ocean collapse until each staggered rebuild slot runs!
+                std::vector<GpuColumnContextCell> previousRingSnapshot;
+                previousRingSnapshot.reserve(sparseSdfClipmapCellsPerRing);
+                for (std::uint32_t ringIndex = minimumActiveRing + 1U; ringIndex < sparseSdfClipmapRingCount;
+                     ++ringIndex) {
+                    const auto [targetOriginX, targetOriginZ] = computeRingOrigin(clipmapState.rings[ringIndex]);
+                    reprojectPreservedClipmapRing(clipmapState, ringIndex, targetOriginX, targetOriginZ,
+                                                  previousChartBasis, explorer, planetRadiusMeters,
+                                                  previousRingSnapshot, dirtySpansOut);
+                }
+                preservedStaggeredReanchor = true;
+            }
+        }
+
+        if (preservedStaggeredReanchor) {
+            if (clipmapState.pendingFullRebuildRingMask == 0U) {
+                flipInternTablesForPreservedReanchorEpoch(clipmapState);
+            }
+            clipmapState.previousLocalFlowBounds = {};
+            clipmapState.pendingFullRebuildRingMask =
+                ((1U << sparseSdfClipmapRingCount) - 1U) & ~((1U << minimumActiveRing) - 1U);
+        } else {
+            resetColumnContextClipmap(clipmapState);
+            tablesChangedOut = true;
+        }
+    }
+
     for (std::uint32_t frozenRing = 0U; frozenRing < minimumActiveRing; ++frozenRing) {
         clipmapState.rings[frozenRing].initialized = false;
+        clipmapState.rings[frozenRing].hasPreservedOriginChartMeters = false;
         clipmapState.pendingFullRebuildRingMask &= ~(1U << frozenRing);
     }
 
@@ -629,18 +885,11 @@ void updateColumnContextClipmapForObserver(ColumnContextClipmapState& clipmapSta
     engine::surfaceExplorer::SurfaceRelief reliefWithoutLocalFlow = relief;
     reliefWithoutLocalFlow.localFlow = nullptr;
 
-    const auto computeRingOrigin = [&](const ToroidalClipmapRingState& ring) noexcept {
-        const auto halfSide = static_cast<std::int32_t>(ring.gridSide / 2U);
-        const auto centerCellX = static_cast<std::int32_t>(std::floor(explorer.chartMeters.x / ring.cellSpacingMeters));
-        const auto centerCellZ = static_cast<std::int32_t>(std::floor(explorer.chartMeters.y / ring.cellSpacingMeters));
-        return std::pair<std::int32_t, std::int32_t>{centerCellX - halfSide, centerCellZ - halfSide};
-    };
-
-    // On staggered same-planet chart re-anchor: rebuild strictly 1 ring per frame in priority order [2, 1, 0, 3, 4, 5,
-    // 6] so Frame 0 immediately covers +-1,024 m (Ring 2) in <= 60 ms, then expands inward (Rings 1, 0) and outward
-    // (Rings 3..6) while maintaining a strictly contiguous initialized ring range on every single frame.
+    // On staggered same-planet chart re-anchor: outer rings stay preserved at valid shifted/reprojected origins out to
+    // 1,048 km (zero horizon/ocean collapse on Frame 0), while rebuilding strictly 1 ring per frame from finest active
+    // ring outward [0, 1, 2, 3, 4, 5, 6] so Band A and near-field terrain converge first while maxFrame stays <= 45 ms.
     constexpr std::array<std::uint32_t, sparseSdfClipmapRingCount> staggeredReanchorRingOrder{
-        2U, 1U, 0U, 3U, 4U, 5U, 6U,
+        0U, 1U, 2U, 3U, 4U, 5U, 6U,
     };
     std::uint32_t selectedPendingRingThisFrame = sparseSdfClipmapRingCount;
     if (allowProgressiveStreaming && clipmapState.pendingFullRebuildRingMask != 0U) {
@@ -660,7 +909,8 @@ void updateColumnContextClipmapForObserver(ColumnContextClipmapState& clipmapSta
             continue;
         }
         const bool ringWasUninitialized = !clipmapState.rings[ringIndex].initialized;
-        const bool ringForcedRebuild = performedReset || ringPendingFullRebuild || ringWasUninitialized;
+        const bool ringForcedRebuild =
+            (performedReset && !preservedStaggeredReanchor) || ringPendingFullRebuild || ringWasUninitialized;
         const auto [targetOriginX, targetOriginZ] = computeRingOrigin(clipmapState.rings[ringIndex]);
         evaluateRingDirtyCells(clipmapState, ringIndex, targetOriginX, targetOriginZ, ringForcedRebuild,
                                ringWasUninitialized, dirtyRectangles, explorer, relief, reliefWithoutLocalFlow,

@@ -30,6 +30,11 @@ struct HdrBloomCompositeUniforms {
     float4 bloomParameters;
 };
 
+// Strictly below R11G11B10_UFLOAT's B10_UFLOAT finite maximum (64,512.0) to prevent +Inf/NaN overflow.
+static const float hdrBloomMaximumSafeFloat10Radiance = 64000.0;
+// Pass-0 prefilter and additive upsample cap (16,000 * 3.68928 = 59,028.48 < 64,512.0 B10_UFLOAT max).
+static const float hdrBloomMaximumMipContributionRadiance = 16000.0;
+
 float3 sanitizeHdrBloomRadiance(float3 radiance, float maximumValue) {
     const float3 finiteRadiance = select(isfinite(radiance), radiance, float3(0.0, 0.0, 0.0));
     return clamp(finiteRadiance, float3(0.0, 0.0, 0.0), float3(maximumValue, maximumValue, maximumValue));

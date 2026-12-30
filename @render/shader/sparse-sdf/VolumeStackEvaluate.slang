@@ -1,6 +1,7 @@
-// Unified GPU VolumeStack evaluator: fast scalar SDF (shared identically by Brick Baking, 144 KB Jolt Collision
-// Bubble, and Raymarch secant refinement) plus single-hit full optical surface evaluation into ResolvedSurfaceSample
-// shared identically by Band A Sparse SDF (Channel 6) and Band B/C GPU Meshlets (Channel 1).
+// Cohesive unified GPU VolumeStack evaluator (252 lines): fast scalar SDF (shared identically by Brick Baking and 144 KB
+// Jolt Collision Bubble), center-cached scalar SDF for Band A 4-tap tetrahedron normals (reusing Pass 1 warp Jacobian,
+// Pass 2 horizon bracket, Pass 4 precomputed world joint planes, and Pass 5 slow modulators while keeping Pass 3
+// erosion & Pass 5 scree exact), plus single-hit full optical surface evaluation into ResolvedSurfaceSample.
 #pragma once
 
 #include "planet-surface/PlanetChartProjectionCommon.slang"
@@ -40,41 +41,33 @@ float evaluateLiveModificationDeltaSdf(float currentSdfMeters, float3 chartPoint
     return currentSdfMeters;
 }
 
-// Smoothly attenuates non-monotonic 3D overhangs/undercuts to 0.0 across [125..148 m] so Band A SDF rays exiting the
-// 150 m sphere converge seamlessly onto Band B's exact height/slope surface with zero sky holes or silhouette snaps.
-float computeBandACarvingEnvelope(SparseSdfGridUniforms grid, float3 chartPointMeters) {
-    const float cutoutRadius = grid.chartUpWorldAndBandACutout.w;
-    if (cutoutRadius <= 1.0) {
-        return 0.0;
+bool tryComputeVolumeStackBaseDistanceAndGate(float3 chartPointMeters, GpuColumnContextCell columnContext,
+                                              GpuGeologicalStackRecipe recipe, float bandACarvingEnvelope,
+                                              out float baseSignedDistanceMetersOut, out float stackWeightOut) {
+    const float solidBedElevationMeters = columnContext.elevationAndWater.x;
+    const float slopeGradient = max(columnContext.elevationAndWater.w, 0.0);
+    baseSignedDistanceMetersOut =
+        (chartPointMeters.y - solidBedElevationMeters) * rsqrt(1.0 + slopeGradient * slopeGradient);
+    stackWeightOut = saturate(columnContext.gatesAndExposure.z);
+    if (stackWeightOut <= 1.0e-4 || bandACarvingEnvelope <= 1.0e-4) {
+        return false;
     }
-    const float3 deltaObserver = chartPointMeters - grid.observerChartAndElapsedSeconds.xyz;
-    const float observerDistanceMeters = length(deltaObserver);
-    const float fadeStart = max(cutoutRadius - 10.0, 40.0);
-    const float fadeEnd = min(max(grid.chartSouthWorldAndBandAOuter.w - 2.0, fadeStart + 8.0), cutoutRadius + 13.0);
-    return 1.0 - smoothstep(fadeStart, fadeEnd, observerDistanceMeters);
+    const float overhangEnvelope = max(recipe.pass3OverhangAndArch.x, 12.0) + max(recipe.pass4And5Talus.w, 0.0) +
+                                   max(recipe.pass5Cryosphere.y, 0.0) + 6.0;
+    return abs(baseSignedDistanceMetersOut) <= overhangEnvelope;
 }
 
 // Fast scalar-only signed distance evaluation (meters; negative = solid rock/mantle, positive = air).
 // Persistent brick baking and Jolt collision bubble pass bandACarvingEnvelope = 1.0 so cached bricks remain 100%
-// world-locked and observer-independent; RaymarchSparseSdfVisibility applies dynamic [125..148 m] convergence.
+// world-locked and observer-independent; Band A raymarch/resolve applies dynamic [125..148 m] convergence.
 float evaluateVolumeStackSignedDistanceMeters(SparseSdfGridUniforms grid, float3 chartPointMeters,
                                               GpuColumnContextCell columnContext, GpuGeologicalStackRecipe recipe,
                                               VolumeStackStratigraphyBuffer stratigraphyRecords, uint stratigraphyIndex,
                                               float filterWidthMeters, float bandACarvingEnvelope) {
-    const float solidBedElevationMeters = columnContext.elevationAndWater.x;
-    const float slopeGradient = max(columnContext.elevationAndWater.w, 0.0);
-    const float inverseSlopeNorm = rsqrt(1.0 + slopeGradient * slopeGradient);
-    const float baseSignedDistanceMeters = (chartPointMeters.y - solidBedElevationMeters) * inverseSlopeNorm;
-
-    const float stackWeight = saturate(columnContext.gatesAndExposure.z);
-    if (stackWeight <= 1.0e-4 || bandACarvingEnvelope <= 1.0e-4) {
-        return baseSignedDistanceMeters;
-    }
-
-    const float overhangEnvelope = max(recipe.pass3OverhangAndArch.x, 12.0) +
-                                   max(recipe.pass4And5Talus.w, 0.0) +
-                                   max(recipe.pass5Cryosphere.y, 0.0) + 6.0;
-    if (abs(baseSignedDistanceMeters) > overhangEnvelope) {
+    float baseSignedDistanceMeters = 0.0;
+    float stackWeight = 0.0;
+    if (!tryComputeVolumeStackBaseDistanceAndGate(chartPointMeters, columnContext, recipe, bandACarvingEnvelope,
+                                                  baseSignedDistanceMeters, stackWeight)) {
         return baseSignedDistanceMeters;
     }
 
@@ -82,7 +75,7 @@ float evaluateVolumeStackSignedDistanceMeters(SparseSdfGridUniforms grid, float3
         evaluateStratigraphicWarp3D(grid, chartPointMeters, columnContext, recipe, filterWidthMeters);
     const StratigraphicHorizonSample horizonSample = evaluateStratigraphicHorizons3D(
         stratigraphyRecords, stratigraphyIndex, columnContext, recipe,
-        warpSample.stratigraphicDepthBelowReferenceMeters, filterWidthMeters);
+        warpSample.stratigraphicDepthBelowReferenceMeters, filterWidthMeters, false);
     const DifferentialErosionResult erosionResult = evaluateDifferentialErosion3D(
         grid, chartPointMeters, baseSignedDistanceMeters, columnContext, recipe, warpSample, horizonSample,
         bandACarvingEnvelope);
@@ -92,18 +85,75 @@ float evaluateVolumeStackSignedDistanceMeters(SparseSdfGridUniforms grid, float3
     const SurficialMantleResult mantleResult = evaluateSurficialMantle3D(
         grid, chartPointMeters, fractureResult.signedDistanceMeters, baseSignedDistanceMeters, columnContext, recipe,
         horizonSample, erosionResult, fractureResult, bandACarvingEnvelope, false);
-
     return lerp(baseSignedDistanceMeters, mantleResult.signedDistanceMeters, stackWeight);
 }
 
-// Single-hit full 5-pass optical surface evaluation packing a complete 32-byte Unified Visibility ResolvedSurfaceSample.
-ResolvedSurfaceSample evaluateVolumeStackSurfaceSample(
-    PlanetSurfaceUniforms surfaceUniforms, SparseSdfGridUniforms grid, float3 hitChartPointMeters,
-    float3 hitChartNormalUnit, float3 hitOutwardUnit, float eyeDistanceMeters, float pixelConeRadiusMeters,
-    float analyticalScaledCurvature, GpuColumnContextCell columnContext, GpuGeologicalStackRecipe recipe,
+struct VolumeStackTetrahedronCache {
+    StratigraphicWarpSample centerWarpSample;
+    StratigraphicHorizonBracket centerHorizonBracket;
+    FractureCenterCache fractureCache;
+    SurficialMantleSlowModulators mantleSlowModulators;
+};
+
+VolumeStackTetrahedronCache prepareVolumeStackTetrahedronCache(
+    SparseSdfGridUniforms grid, float3 hitChartPointMeters, GpuColumnContextCell columnContext,
+    GpuGeologicalStackRecipe recipe, VolumeStackStratigraphyBuffer stratigraphyRecords, uint stratigraphyIndex,
+    float filterWidthMeters, float bandACarvingEnvelope, out StratigraphicHorizonSample centerHorizonSampleOut) {
+    VolumeStackTetrahedronCache cache;
+    cache.centerWarpSample = evaluateStratigraphicWarpWithJacobian3D(
+        grid, hitChartPointMeters, columnContext, recipe, filterWidthMeters);
+    centerHorizonSampleOut = evaluateStratigraphicHorizonsAndBracket3D(
+        stratigraphyRecords, stratigraphyIndex, columnContext, recipe,
+        cache.centerWarpSample.stratigraphicDepthBelowReferenceMeters, filterWidthMeters, true,
+        cache.centerHorizonBracket);
+    cache.fractureCache =
+        prepareFractureCenterCache3D(grid, hitChartPointMeters, recipe, cache.centerWarpSample, true);
+    cache.mantleSlowModulators = evaluateSurficialMantleSlowModulators3D(
+        grid, hitChartPointMeters, columnContext, recipe, max(bandACarvingEnvelope, 1.0), true);
+    return cache;
+}
+
+float evaluateVolumeStackSignedDistanceFromCenterCache(
+    SparseSdfGridUniforms grid, float3 chartPointMeters, float3 offsetFromCenterMeters,
+    VolumeStackTetrahedronCache centerCache, GpuColumnContextCell columnContext, GpuGeologicalStackRecipe recipe,
     VolumeStackStratigraphyBuffer stratigraphyRecords, uint stratigraphyIndex, float filterWidthMeters,
-    float bandACarvingEnvelope, out float centerSignedDistanceMetersOut,
-    uint outputChannelIdentifier = visibilityChannelSparseSignedDistanceField) {
+    float bandACarvingEnvelope) {
+    float baseSignedDistanceMeters = 0.0;
+    float stackWeight = 0.0;
+    if (!tryComputeVolumeStackBaseDistanceAndGate(chartPointMeters, columnContext, recipe, bandACarvingEnvelope,
+                                                  baseSignedDistanceMeters, stackWeight)) {
+        return baseSignedDistanceMeters;
+    }
+
+    const float3 linearizedWarpOffsetMeters =
+        evaluateLinearizedWarpOffsetMeters(centerCache.centerWarpSample.warpJacobian, offsetFromCenterMeters);
+    const StratigraphicWarpSample warpSample = finalizeStratigraphicWarp3D(
+        grid, chartPointMeters, linearizedWarpOffsetMeters, centerCache.centerWarpSample.warpJacobian, columnContext,
+        recipe, filterWidthMeters);
+    const StratigraphicHorizonSample horizonSample = evaluateStratigraphicHorizonFromBracket3D(
+        stratigraphyRecords, stratigraphyIndex, columnContext, recipe,
+        warpSample.stratigraphicDepthBelowReferenceMeters, filterWidthMeters, centerCache.centerHorizonBracket);
+    const DifferentialErosionResult erosionResult = evaluateDifferentialErosion3D(
+        grid, chartPointMeters, baseSignedDistanceMeters, columnContext, recipe, warpSample, horizonSample, 1.0);
+    const FractureBreakupResult fractureResult = evaluateFractureBreakupFromCache3D(
+        grid, erosionResult.signedDistanceMeters, columnContext, recipe, warpSample, horizonSample, 1.0,
+        centerCache.fractureCache, offsetFromCenterMeters);
+    const SurficialMantleResult mantleResult = evaluateSurficialMantleWithSlowModulators3D(
+        grid, chartPointMeters, fractureResult.signedDistanceMeters, baseSignedDistanceMeters, columnContext, recipe,
+        horizonSample, erosionResult, fractureResult, 1.0, centerCache.mantleSlowModulators, offsetFromCenterMeters,
+        false);
+    const float worldLockedSignedDistanceMeters =
+        lerp(baseSignedDistanceMeters, mantleResult.signedDistanceMeters, stackWeight);
+    return lerp(baseSignedDistanceMeters, worldLockedSignedDistanceMeters, bandACarvingEnvelope);
+}
+
+// Single-hit full 5-pass optical surface evaluation reusing precomputed center warp, horizon, and slow modulators.
+ResolvedSurfaceSample evaluateVolumeStackSurfaceSampleFromCenterCache(
+    SparseSdfGridUniforms grid, float3 hitChartPointMeters, float3 hitChartNormalUnit, float3 hitOutwardUnit,
+    float pixelConeRadiusMeters, float analyticalScaledCurvature, GpuColumnContextCell columnContext,
+    GpuGeologicalStackRecipe recipe, VolumeStackTetrahedronCache centerCache,
+    StratigraphicHorizonSample centerHorizonSample, float bandACarvingEnvelope,
+    out float centerSignedDistanceMetersOut, uint outputChannelIdentifier) {
     const float solidBedElevationMeters = columnContext.elevationAndWater.x;
     const float slopeGradient = max(columnContext.elevationAndWater.w, 0.0);
     const float inverseSlopeNorm = rsqrt(1.0 + slopeGradient * slopeGradient);
@@ -112,20 +162,16 @@ ResolvedSurfaceSample evaluateVolumeStackSurfaceSample(
             ? ((hitChartPointMeters.y - solidBedElevationMeters) * inverseSlopeNorm)
             : 0.0;
 
-    const StratigraphicWarpSample warpSample =
-        evaluateStratigraphicWarp3D(grid, hitChartPointMeters, columnContext, recipe, filterWidthMeters);
-    const StratigraphicHorizonSample horizonSample = evaluateStratigraphicHorizons3D(
-        stratigraphyRecords, stratigraphyIndex, columnContext, recipe,
-        warpSample.stratigraphicDepthBelowReferenceMeters, filterWidthMeters);
     const DifferentialErosionResult erosionResult = evaluateDifferentialErosion3D(
-        grid, hitChartPointMeters, baseSignedDistanceMeters, columnContext, recipe, warpSample, horizonSample,
-        bandACarvingEnvelope);
-    const FractureBreakupResult fractureResult = evaluateFractureBreakup3D(
-        grid, hitChartPointMeters, erosionResult.signedDistanceMeters, columnContext, recipe, warpSample, horizonSample,
-        bandACarvingEnvelope);
-    const SurficialMantleResult mantleResult = evaluateSurficialMantle3D(
+        grid, hitChartPointMeters, baseSignedDistanceMeters, columnContext, recipe, centerCache.centerWarpSample,
+        centerHorizonSample, bandACarvingEnvelope);
+    const FractureBreakupResult fractureResult = evaluateFractureBreakupFromCache3D(
+        grid, erosionResult.signedDistanceMeters, columnContext, recipe, centerCache.centerWarpSample,
+        centerHorizonSample, bandACarvingEnvelope, centerCache.fractureCache, float3(0.0, 0.0, 0.0));
+    const SurficialMantleResult mantleResult = evaluateSurficialMantleWithSlowModulators3D(
         grid, hitChartPointMeters, fractureResult.signedDistanceMeters, baseSignedDistanceMeters, columnContext, recipe,
-        horizonSample, erosionResult, fractureResult, bandACarvingEnvelope, true);
+        centerHorizonSample, erosionResult, fractureResult, bandACarvingEnvelope, centerCache.mantleSlowModulators,
+        float3(0.0, 0.0, 0.0), true);
     centerSignedDistanceMetersOut =
         lerp(baseSignedDistanceMeters, mantleResult.signedDistanceMeters, saturate(columnContext.gatesAndExposure.z));
 
@@ -159,21 +205,48 @@ ResolvedSurfaceSample evaluateVolumeStackSurfaceSample(
                                                  0.18 * erosionResult.archWallWeight);
 
     const uint packedMatterClasses =
-        (mantleResult.primaryMatterClass & 0xFu) | ((mantleResult.secondaryMatterClass & 0xFu) << 4u) |
+        (mantleResult.primaryMatterClass & 0xFu) |
+        ((mantleResult.secondaryMatterClass & 0xFu) << 4u) |
         ((uint(round(saturate(mantleResult.secondaryMatterBlend) * 255.0)) & 0xFFu) << 8u);
 
     ResolvedSurfaceSample sample;
     sample.word0 = uint4(
         packOctahedralUnitNormalSnorm16(worldCurvedNormalUnit),
         packGamma2AlbedoAndOcclusionUnorm8x4(mantleResult.linearAlbedoRgb, bakedCreviceOcclusion),
-        packUnorm8x4Words(float4(mantleResult.roughness, mantleResult.wetness, horizonSample.stratigraphicBandPhase,
-                                 waterContactProximity)),
+        packUnorm8x4Words(float4(mantleResult.roughness, mantleResult.wetness,
+                                 centerHorizonSample.stratigraphicBandPhase, waterContactProximity)),
         packResolvedSampleTemperatureAndChannel(temperatureKelvin, fractureResult.fractureProximity,
                                                 moltenPlateFlag > 0.5, outputChannelIdentifier));
     sample.word1 = uint4(
         packHalf2Words(float2(horizontalFootprintMeters, verticalFootprintMeters)),
-        packHalf2Words(float2(warpSample.stratigraphicHeightOffsetMeters, analyticalScaledCurvature)),
+        packHalf2Words(float2(centerCache.centerWarpSample.stratigraphicHeightOffsetMeters, analyticalScaledCurvature)),
         packedMatterClasses,
-        packSignedVectorAndUnorm8(warpSample.stratigraphicGradientChart, 1.25, warpSample.dipExposure));
+        packSignedVectorAndUnorm8(centerCache.centerWarpSample.stratigraphicGradientChart, 1.25,
+                                  centerCache.centerWarpSample.dipExposure));
     return sample;
+}
+
+// Single-hit full 5-pass optical surface evaluation packing a complete 32-byte Unified Visibility ResolvedSurfaceSample.
+ResolvedSurfaceSample evaluateVolumeStackSurfaceSample(
+    PlanetSurfaceUniforms surfaceUniforms, SparseSdfGridUniforms grid, float3 hitChartPointMeters,
+    float3 hitChartNormalUnit, float3 hitOutwardUnit, float eyeDistanceMeters, float pixelConeRadiusMeters,
+    float analyticalScaledCurvature, GpuColumnContextCell columnContext, GpuGeologicalStackRecipe recipe,
+    VolumeStackStratigraphyBuffer stratigraphyRecords, uint stratigraphyIndex, float filterWidthMeters,
+    float bandACarvingEnvelope, out float centerSignedDistanceMetersOut,
+    uint outputChannelIdentifier = visibilityChannelSparseSignedDistanceField) {
+    VolumeStackTetrahedronCache cache;
+    cache.centerWarpSample =
+        evaluateStratigraphicWarp3D(grid, hitChartPointMeters, columnContext, recipe, filterWidthMeters);
+    const StratigraphicHorizonSample horizonSample = evaluateStratigraphicHorizons3D(
+        stratigraphyRecords, stratigraphyIndex, columnContext, recipe,
+        cache.centerWarpSample.stratigraphicDepthBelowReferenceMeters, filterWidthMeters, true);
+    cache.centerHorizonBracket = makeEmptyStratigraphicHorizonBracket();
+    cache.fractureCache =
+        prepareFractureCenterCache3D(grid, hitChartPointMeters, recipe, cache.centerWarpSample, false);
+    cache.mantleSlowModulators = evaluateSurficialMantleSlowModulators3D(
+        grid, hitChartPointMeters, columnContext, recipe, bandACarvingEnvelope, false);
+    return evaluateVolumeStackSurfaceSampleFromCenterCache(
+        grid, hitChartPointMeters, hitChartNormalUnit, hitOutwardUnit, pixelConeRadiusMeters, analyticalScaledCurvature,
+        columnContext, recipe, cache, horizonSample, bandACarvingEnvelope, centerSignedDistanceMetersOut,
+        outputChannelIdentifier);
 }

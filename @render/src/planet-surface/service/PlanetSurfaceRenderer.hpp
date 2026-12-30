@@ -190,7 +190,8 @@ class PlanetSurfaceRenderer {
 
     [[nodiscard]] bool hasPendingProgressiveChunks() const noexcept {
         return surfaceResourcesInitialized_ && (surfaceClipmap_.hasPendingStaggeredReset() ||
-                                                sparseSignedDistanceRenderer_.hasPendingProgressiveBricks());
+                                                sparseSignedDistanceRenderer_.hasPendingProgressiveBricks() ||
+                                                sparseSignedDistanceRenderer_.hasPendingProgressiveClipmapRings());
     }
 
   private:

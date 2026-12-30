@@ -48,7 +48,8 @@ struct SurfaceFrameIdentity {
 };
 
 [[nodiscard]] inline std::uint64_t computeSurfaceLiveOverlayRevision(
-    const engine::surfaceExplorer::SurfaceTerrainCacheRevision& cacheRevision) noexcept {
+    const engine::surfaceExplorer::SurfaceTerrainCacheRevision& cacheRevision,
+    const engine::surfaceExplorer::SurfaceRelief& relief) noexcept {
     std::uint64_t hash = mixSurfaceChunkHash(cacheRevision.reliefBaseRevision);
     const auto mixWord = [&](std::uint64_t value) noexcept {
         hash ^= mixSurfaceChunkHash(value + hash);
@@ -59,12 +60,16 @@ struct SurfaceFrameIdentity {
     mixWord(cacheRevision.liveSeismicLedgerRevision);
     mixWord(cacheRevision.liveSeismicThermalBucketRevision);
     mixWord(cacheRevision.stratifiedContinuumRevision);
+    const bool useUniformAmbientShaderCooling =
+        relief.localFlow && engine::surfaceExplorer::hasValidLocalSurfaceFlowSnapshot(*relief.localFlow) &&
+        relief.localFlow->useUniformAmbientShaderCooling;
+    mixWord(useUniformAmbientShaderCooling ? 1U : 0U);
     return mixSurfaceChunkHash(hash);
 }
 
-// Tracks localFlow attachment, detachment, fluidKind, ambientOnly, and uniform ambient cooling mode independently of
-// liveOverlayRevision so mid-flight shoreline/altitude transitions perform scoped dirty-rect updates instead of nuking
-// all 7 clipmap rings, Band A SDF bricks, and Band B/C solid meshlets.
+// Tracks localFlow attachment, detachment, fluidKind, and ambientOnly independently of liveOverlayRevision so
+// mid-flight shoreline/altitude transitions perform scoped dirty-rect updates instead of nuking all 7 clipmap rings,
+// Band A SDF bricks, and Band B/C solid meshlets.
 [[nodiscard]] inline std::uint64_t computeSurfaceLocalFlowModeRevision(
     const engine::surfaceExplorer::SurfaceRelief& relief) noexcept {
     std::uint64_t hash = 0U;
@@ -75,7 +80,6 @@ struct SurfaceFrameIdentity {
         };
         mixWord(1U + static_cast<std::uint64_t>(localFlow.fluidKind));
         mixWord(localFlow.ambientOnly ? 1U : 0U);
-        mixWord(localFlow.useUniformAmbientShaderCooling ? 1U : 0U);
         hash = mixSurfaceChunkHash(hash);
     }
     return hash;
@@ -119,7 +123,7 @@ struct SurfaceFrameIdentity {
         .planetSeed = relief.planetaryCells ? relief.planetaryCells->planetSeed : 0U,
         .sourceRunIdentity = cacheRevision.sourceRunIdentity,
         .sourceMatterRevision = cacheRevision.sourceMatterRevision,
-        .liveOverlayRevision = computeSurfaceLiveOverlayRevision(cacheRevision),
+        .liveOverlayRevision = computeSurfaceLiveOverlayRevision(cacheRevision, relief),
         .liveLocalFlowRevision = localFlowRevision,
         .localFlowModeRevision = computeSurfaceLocalFlowModeRevision(relief),
         .landingGeneration = landingGeneration,

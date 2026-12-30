@@ -12,7 +12,7 @@ namespace derivean::render::visibilityBuffer {
 // - visibilityPayloadTexture (R32G32_UINT): written by Pass A hardware rasterizers & future SDF/Surfel compute passes.
 // - visibilityHardwareDepthTexture (D32_FLOAT): reversed-Z hardware depth buffer synced to visibilityDepthBuffer.
 // - visibilityDepthBuffer (RWStructuredBuffer<uint>): exact IEEE-754 asuint(reversedZDepth) for compute merge & GTAO.
-// - resolvedSurfaceBuffer (RWStructuredBuffer<ResolvedSurfaceSample>): compact 48 B/px unified surface payload.
+// - resolvedSurfaceBuffer (RWStructuredBuffer<ResolvedSurfaceSample>): compact 32 B/px unified surface payload.
 // - visibilitySurfelWinnerBuffer (RWStructuredBuffer<uint>): lazily allocated deterministic 32-bit winner buffer for
 //   Phase 3 3D Surfels (zero VRAM consumed until requested).
 struct VisibilityBufferResources {

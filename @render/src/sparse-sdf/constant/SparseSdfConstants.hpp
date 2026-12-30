@@ -79,8 +79,12 @@ inline constexpr std::array<float, sparseSdfClipmapRingCount> sparseSdfClipmapRi
     0.5f, 3.0f, 16.0f, 96.0f, 512.0f, 4096.0f, 16384.0f,
 };
 
-inline constexpr std::uint32_t sparseSdfMaximumStackRecipes = 512U;
-inline constexpr std::uint32_t sparseSdfMaximumStratigraphyRecords = 512U;
+// Dual 512-slot ping-pong epochs fit within the 10-bit (0..1023) packedMetadata indices so preserved outer clipmap
+// rings keep valid table indices across same-planet chart re-anchors while newly rebuilt rings get 512 fresh slots.
+inline constexpr std::uint32_t sparseSdfStackRecipesPerEpoch = 512U;
+inline constexpr std::uint32_t sparseSdfMaximumStackRecipes = sparseSdfStackRecipesPerEpoch * 2U;
+inline constexpr std::uint32_t sparseSdfStratigraphyRecordsPerEpoch = 512U;
+inline constexpr std::uint32_t sparseSdfMaximumStratigraphyRecords = sparseSdfStratigraphyRecordsPerEpoch * 2U;
 inline constexpr std::uint32_t sparseSdfMaximumLiveModificationDeltas = 64U;
 inline constexpr std::uint32_t sparseSdfMaximumHorizons = 16U;
 

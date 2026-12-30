@@ -56,7 +56,7 @@ struct DeferredSurfaceShadingBindings {
 };
 
 // RAII owner for the portable Unified Visibility Buffer (R32G32_UINT payload + D32_FLOAT hardware depth +
-// RWStructuredBuffer<uint> merged depth + compact 48 B/px ResolvedSurfaceSample), shared Reversed-Z Hi-Z occlusion
+// RWStructuredBuffer<uint> merged depth + compact 32 B/px ResolvedSurfaceSample), shared Reversed-Z Hi-Z occlusion
 // pyramid (reused by #617 GPU Meshlets and #616 3D Surfels), and the Single Fullscreen Deferred Shading Pass.
 class VisibilityBufferRenderer final {
   public:

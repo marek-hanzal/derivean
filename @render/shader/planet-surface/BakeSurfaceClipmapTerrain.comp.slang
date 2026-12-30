@@ -50,17 +50,21 @@ TerrainClipmapBakeSample blendTerrainClipmapBakeCorners(SparseSdfToroidalCornerQ
     const float weight10 = corners.bilinearFraction.x * (1.0 - corners.bilinearFraction.y);
     const float weight01 = (1.0 - corners.bilinearFraction.x) * corners.bilinearFraction.y;
     const float weight11 = corners.bilinearFraction.x * corners.bilinearFraction.y;
-    const TerrainClipmapBakeSample s00 = loadTerrainClipmapBakeSample(corners.index00);
-    const TerrainClipmapBakeSample s10 = loadTerrainClipmapBakeSample(corners.index10);
-    const TerrainClipmapBakeSample s01 = loadTerrainClipmapBakeSample(corners.index01);
-    const TerrainClipmapBakeSample s11 = loadTerrainClipmapBakeSample(corners.index11);
+    const TerrainClipmapBakeSample sample00 = loadTerrainClipmapBakeSample(corners.index00);
+    const TerrainClipmapBakeSample sample10 = loadTerrainClipmapBakeSample(corners.index10);
+    const TerrainClipmapBakeSample sample01 = loadTerrainClipmapBakeSample(corners.index01);
+    const TerrainClipmapBakeSample sample11 = loadTerrainClipmapBakeSample(corners.index11);
     TerrainClipmapBakeSample result;
-    result.fallbackAlbedoRgb = s00.fallbackAlbedoRgb * weight00 + s10.fallbackAlbedoRgb * weight10 +
-                               s01.fallbackAlbedoRgb * weight01 + s11.fallbackAlbedoRgb * weight11;
-    result.surfaceElevationMeters = s00.surfaceElevationMeters * weight00 + s10.surfaceElevationMeters * weight10 +
-                                    s01.surfaceElevationMeters * weight01 + s11.surfaceElevationMeters * weight11;
-    result.skinTemperatureKelvin = s00.skinTemperatureKelvin * weight00 + s10.skinTemperatureKelvin * weight10 +
-                                   s01.skinTemperatureKelvin * weight01 + s11.skinTemperatureKelvin * weight11;
+    result.fallbackAlbedoRgb = sample00.fallbackAlbedoRgb * weight00 + sample10.fallbackAlbedoRgb * weight10 +
+                               sample01.fallbackAlbedoRgb * weight01 + sample11.fallbackAlbedoRgb * weight11;
+    result.surfaceElevationMeters = sample00.surfaceElevationMeters * weight00 +
+                                    sample10.surfaceElevationMeters * weight10 +
+                                    sample01.surfaceElevationMeters * weight01 +
+                                    sample11.surfaceElevationMeters * weight11;
+    result.skinTemperatureKelvin = sample00.skinTemperatureKelvin * weight00 +
+                                   sample10.skinTemperatureKelvin * weight10 +
+                                   sample01.skinTemperatureKelvin * weight01 +
+                                   sample11.skinTemperatureKelvin * weight11;
     return result;
 }
 

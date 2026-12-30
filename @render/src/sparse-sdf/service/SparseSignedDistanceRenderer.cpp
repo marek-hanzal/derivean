@@ -1,21 +1,25 @@
-// Cohesive RAII GPU service (527 lines): owns persistent 9x9x9 R16_FLOAT Sparse SDF Brick Pool (cycle=false),
+// Cohesive RAII GPU service (576 lines): owns persistent 9x9x9 R16_FLOAT Sparse SDF Brick Pool (cycle=false),
 // 4-ring R32_UINT indirection clipmaps (cycle=false), unified 7-ring toroidal 2D ColumnContextClipmap (0.5 m .. 1,048
 // km shared across Band A SDF, Band B/C GPU Meshlets, GPU Fluid, and GPU SurfaceLightingClipmap bake), compute
 // raymarching into Unified Visibility Buffer Channel 6, and async 144 KB Jolt collision bubble readback.
 #include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
+#include "planet-surface/fn/HashSurfaceChunkKeys.hpp"
 #include "sparse-sdf/fn/QueryColumnContextClipmapEnvelope.hpp"
 #include "sparse-sdf/fn/SparseSdfBrickPoolOperations.hpp"
 #include "sparse-sdf/fn/SparseSdfGpuTransfer.hpp"
 #include "sparse-sdf/fn/UpdateColumnContextClipmap.hpp"
 #include "surface-relief/schema/SurfaceTerrainCacheRevision.hpp"
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <glm/geometric.hpp>
+#include <limits>
 
 namespace derivean::render::sparseSdf {
 namespace {
@@ -163,8 +167,8 @@ bool SparseSignedDistanceRenderer::initialize(const device::GraphicsDevice& grap
     });
     raymarchVisibilityPipeline_ = graphicsDevice.acquireCachedComputePipeline({
         .resourcePath = "shader/sparse-sdf/RaymarchSparseSdfVisibility.comp",
-        .readOnlyStorageBufferCount = 3U,
-        .readWriteStorageBufferCount = 2U,
+        .readOnlyStorageBufferCount = 1U,
+        .readWriteStorageBufferCount = 1U,
         .readOnlyStorageTextureCount = 1U,
         .readWriteStorageTextureCount = 1U,
         .uniformBufferCount = 3U,
@@ -172,6 +176,16 @@ bool SparseSignedDistanceRenderer::initialize(const device::GraphicsDevice& grap
         .threadCountY = 8U,
         .threadCountZ = 1U,
         .samplerCount = 1U,
+    });
+    resolveVisibilityPipeline_ = graphicsDevice.acquireCachedComputePipeline({
+        .resourcePath = "shader/sparse-sdf/ResolveSparseSdfVisibility.comp",
+        .readOnlyStorageBufferCount = 3U,
+        .readWriteStorageBufferCount = 1U,
+        .readOnlyStorageTextureCount = 1U,
+        .uniformBufferCount = 3U,
+        .threadCountX = 8U,
+        .threadCountY = 8U,
+        .threadCountZ = 1U,
     });
 
     const bool allAllocated = brickAtlasTexture_ != nullptr && indirectionClipmapTexture_ != nullptr &&
@@ -183,6 +197,7 @@ bool SparseSignedDistanceRenderer::initialize(const device::GraphicsDevice& grap
                               indirectionTransferBuffer_ != nullptr && bakeJobsTransferBuffer_ != nullptr &&
                               updateIndirectionPipeline_ != nullptr && bakeBricksPipeline_ != nullptr &&
                               evaluateCollisionBubblePipeline_ != nullptr && raymarchVisibilityPipeline_ != nullptr &&
+                              resolveVisibilityPipeline_ != nullptr &&
                               collisionBubbleController_.initialize(device_, evaluateCollisionBubblePipeline_);
     if (!allAllocated) {
         release();
@@ -221,7 +236,7 @@ void SparseSignedDistanceRenderer::release() noexcept {
     device_ = nullptr;
     linearClampSampler_ = nullptr;
     updateIndirectionPipeline_ = bakeBricksPipeline_ = evaluateCollisionBubblePipeline_ = raymarchVisibilityPipeline_ =
-        nullptr;
+        resolveVisibilityPipeline_ = nullptr;
     supported_ = activeForCurrentFrame_ = hasValidClipmapForCurrentFrame_ = frameIdentityChangedThisFrame_ =
         hasPendingGpuSubmission_ = false;
     activeFrameIdentity_ = {};
@@ -254,22 +269,33 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(SDL_GPUCommandBuffer* com
     hasPendingGpuSubmission_ = true;
     collisionBubbleController_.pollCompletedReadbacks();
 
+    const world::SurfaceFrameIdentity previousIdentity = activeFrameIdentity_;
     const world::SurfaceFrameIdentity nextIdentity =
         world::makeSurfaceFrameIdentity(explorer, *relief, planetRadiusMeters, landingGeneration);
-    const bool identityChanged =
-        !activeFrameIdentity_.initialized || !activeFrameIdentity_.matchesSolidSurface(nextIdentity);
+    const bool identityChanged = !previousIdentity.initialized || !previousIdentity.matchesSolidSurface(nextIdentity);
+    double chartShiftMeters = std::numeric_limits<double>::infinity();
+    if (previousIdentity.initialized && identityChanged) {
+        const double normalDot =
+            std::clamp(glm::dot(previousIdentity.chartUpAxis, nextIdentity.chartUpAxis), -1.0, 1.0);
+        chartShiftMeters = std::acos(normalDot) * std::max(nextIdentity.planetRadiusMeters, 1.0);
+    }
     const bool samePlanetChartReanchor =
-        activeFrameIdentity_.initialized && identityChanged &&
-        activeFrameIdentity_.planetSeed == nextIdentity.planetSeed &&
-        activeFrameIdentity_.sourceRunIdentity == nextIdentity.sourceRunIdentity &&
-        activeFrameIdentity_.sourceMatterRevision == nextIdentity.sourceMatterRevision &&
-        activeFrameIdentity_.liveOverlayRevision == nextIdentity.liveOverlayRevision &&
-        activeFrameIdentity_.landingGeneration == nextIdentity.landingGeneration &&
-        std::abs(activeFrameIdentity_.planetRadiusMeters - nextIdentity.planetRadiusMeters) <= 1.0e-3 &&
-        !activeFrameIdentity_.matchesChartFrame(nextIdentity);
+        previousIdentity.initialized && identityChanged && previousIdentity.planetSeed == nextIdentity.planetSeed &&
+        previousIdentity.sourceRunIdentity == nextIdentity.sourceRunIdentity &&
+        previousIdentity.sourceMatterRevision == nextIdentity.sourceMatterRevision &&
+        previousIdentity.liveOverlayRevision == nextIdentity.liveOverlayRevision &&
+        previousIdentity.landingGeneration == nextIdentity.landingGeneration &&
+        std::abs(previousIdentity.planetRadiusMeters - nextIdentity.planetRadiusMeters) <= 1.0e-3 &&
+        !previousIdentity.matchesChartFrame(nextIdentity) && chartShiftMeters <= world::maximumChartReanchorShiftMeters;
+    const PreviousChartFrameBasis previousChartBasis{
+        .eastAxis = previousIdentity.chartEastAxis,
+        .upAxis = previousIdentity.chartUpAxis,
+        .southAxis = previousIdentity.chartSouthAxis,
+        .valid = previousIdentity.initialized,
+    };
     const bool localFlowPatchChanged =
-        !identityChanged && (activeFrameIdentity_.liveLocalFlowRevision != nextIdentity.liveLocalFlowRevision ||
-                             activeFrameIdentity_.localFlowModeRevision != nextIdentity.localFlowModeRevision);
+        !identityChanged && (previousIdentity.liveLocalFlowRevision != nextIdentity.liveLocalFlowRevision ||
+                             previousIdentity.localFlowModeRevision != nextIdentity.localFlowModeRevision);
     if (identityChanged || localFlowPatchChanged) {
         activeFrameIdentity_ = nextIdentity;
         if (identityChanged) {
@@ -285,7 +311,8 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(SDL_GPUCommandBuffer* com
     bool liveDeltasChanged = false;
     updateColumnContextClipmapForObserver(clipmapState_, explorer, *relief, planetRadiusMeters, workQueue,
                                           identityChanged, scratchDirtySpans_, tablesChanged, liveDeltasChanged,
-                                          localFlowPatchChanged, allowProgressiveStreaming, samePlanetChartReanchor);
+                                          localFlowPatchChanged, allowProgressiveStreaming, samePlanetChartReanchor,
+                                          previousChartBasis);
 
     const float groundElevation = sampleColumnContextCenterSurfaceElevationMeters(
         clipmapState_, static_cast<float>(explorer.chartMeters.x), static_cast<float>(explorer.chartMeters.y));
@@ -342,9 +369,15 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(SDL_GPUCommandBuffer* com
         const std::uint32_t wrapX = static_cast<std::uint32_t>(ring.originCellX) & (ring.gridSide - 1U);
         const std::uint32_t wrapZ = static_cast<std::uint32_t>(ring.originCellZ) & (ring.gridSide - 1U);
         const std::uint32_t packedWrap = (wrapX & 0xFFFFU) | ((wrapZ & 0xFFFFU) << 16U);
+        const float originEastMeters = ring.hasPreservedOriginChartMeters
+                                           ? ring.preservedOriginEastMeters
+                                           : (static_cast<float>(ring.originCellX) * ring.cellSpacingMeters);
+        const float originSouthMeters = ring.hasPreservedOriginChartMeters
+                                            ? ring.preservedOriginSouthMeters
+                                            : (static_cast<float>(ring.originCellZ) * ring.cellSpacingMeters);
         ringOriginsAndSpacing[ringIndex] = glm::vec4{
-            static_cast<float>(ring.originCellX) * ring.cellSpacingMeters,
-            static_cast<float>(ring.originCellZ) * ring.cellSpacingMeters,
+            originEastMeters,
+            originSouthMeters,
             ring.cellSpacingMeters,
             std::bit_cast<float>(packedWrap),
         };
@@ -462,44 +495,60 @@ bool SparseSignedDistanceRenderer::recordRaymarchVisibilityPass(
     const world::PlanetSurfaceUniforms& surfaceUniforms) noexcept {
     lastRaymarchEncodeMilliseconds_ = 0.0;
     if (!activeForCurrentFrame_ || commandBuffer == nullptr || raymarchVisibilityPipeline_ == nullptr ||
-        visibilityResources.visibilityPayloadTexture == nullptr ||
+        resolveVisibilityPipeline_ == nullptr || visibilityResources.visibilityPayloadTexture == nullptr ||
         visibilityResources.visibilityDepthBuffer == nullptr || visibilityResources.resolvedSurfaceBuffer == nullptr) {
         return true;
     }
     const auto started = std::chrono::steady_clock::now();
-    // visibilityPayloadTexture and visibilityDepthBuffer preserve Pass A/B data (cycle=false); resolvedSurfaceBuffer
-    // cycles fresh here (cycle=true) and Pass D channel resolvers subsequently bind resolvedSurfaceBuffer cycle=false!
+    const std::uint32_t groupCountX = (cameraFrameUniforms.viewportExtentAndReserved.x + 7U) / 8U;
+    const std::uint32_t groupCountY = (cameraFrameUniforms.viewportExtentAndReserved.y + 7U) / 8U;
+
+    // Pass 1: Decoupled low-register sphere-tracer writing Channel 6 payload + depth (cycle=false preserves Band B/C).
     const SDL_GPUStorageTextureReadWriteBinding payloadBinding{
         .texture = visibilityResources.visibilityPayloadTexture,
         .mip_level = 0U,
         .layer = 0U,
         .cycle = false,
     };
-    const std::array<SDL_GPUStorageBufferReadWriteBinding, 2U> readWriteBufferBindings{{
-        {.buffer = visibilityResources.visibilityDepthBuffer, .cycle = false},
-        {.buffer = visibilityResources.resolvedSurfaceBuffer, .cycle = true},
-    }};
-    SDL_GPUComputePass* computePass =
-        SDL_BeginGPUComputePass(commandBuffer, &payloadBinding, 1U, readWriteBufferBindings.data(), 2U);
-    if (computePass == nullptr) {
+    const SDL_GPUStorageBufferReadWriteBinding depthBinding{
+        .buffer = visibilityResources.visibilityDepthBuffer,
+        .cycle = false,
+    };
+    SDL_GPUComputePass* raymarchPass = SDL_BeginGPUComputePass(commandBuffer, &payloadBinding, 1U, &depthBinding, 1U);
+    if (raymarchPass == nullptr) {
         return false;
     }
-
     const SDL_GPUTextureSamplerBinding atlasSamplerBinding{brickAtlasTexture_, linearClampSampler_};
-    const std::array<SDL_GPUBuffer*, 3U> readOnlyBuffers{columnContextClipmapBuffer_, stackRecipesBuffer_,
-                                                         stratigraphyRecordsBuffer_};
-    SDL_BindGPUComputePipeline(computePass, raymarchVisibilityPipeline_);
-    SDL_BindGPUComputeSamplers(computePass, 0U, &atlasSamplerBinding, 1U);
-    SDL_BindGPUComputeStorageTextures(computePass, 0U, &indirectionClipmapTexture_, 1U);
-    SDL_BindGPUComputeStorageBuffers(computePass, 0U, readOnlyBuffers.data(), 3U);
+    SDL_BindGPUComputePipeline(raymarchPass, raymarchVisibilityPipeline_);
+    SDL_BindGPUComputeSamplers(raymarchPass, 0U, &atlasSamplerBinding, 1U);
+    SDL_BindGPUComputeStorageTextures(raymarchPass, 0U, &indirectionClipmapTexture_, 1U);
+    SDL_BindGPUComputeStorageBuffers(raymarchPass, 0U, &columnContextClipmapBuffer_, 1U);
     SDL_PushGPUComputeUniformData(commandBuffer, 0U, &cameraFrameUniforms, sizeof(cameraFrameUniforms));
     SDL_PushGPUComputeUniformData(commandBuffer, 1U, &surfaceUniforms, sizeof(surfaceUniforms));
     SDL_PushGPUComputeUniformData(commandBuffer, 2U, &activeGridUniforms_, sizeof(activeGridUniforms_));
+    SDL_DispatchGPUCompute(raymarchPass, groupCountX, groupCountY, 1U);
+    SDL_EndGPUComputePass(raymarchPass);
 
-    const std::uint32_t groupCountX = (cameraFrameUniforms.viewportExtentAndReserved.x + 7U) / 8U;
-    const std::uint32_t groupCountY = (cameraFrameUniforms.viewportExtentAndReserved.y + 7U) / 8U;
-    SDL_DispatchGPUCompute(computePass, groupCountX, groupCountY, 1U);
-    SDL_EndGPUComputePass(computePass);
+    // Pass 2: Channel 6 VolumeStack normal/curvature/optics resolve (cycle=true cycles resolvedSurfaceBuffer fresh).
+    const SDL_GPUStorageBufferReadWriteBinding resolvedSurfaceBinding{
+        .buffer = visibilityResources.resolvedSurfaceBuffer,
+        .cycle = true,
+    };
+    SDL_GPUComputePass* resolvePass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &resolvedSurfaceBinding, 1U);
+    if (resolvePass == nullptr) {
+        return false;
+    }
+    const std::array<SDL_GPUBuffer*, 3U> resolveReadOnlyBuffers{columnContextClipmapBuffer_, stackRecipesBuffer_,
+                                                                stratigraphyRecordsBuffer_};
+    SDL_BindGPUComputePipeline(resolvePass, resolveVisibilityPipeline_);
+    SDL_BindGPUComputeStorageTextures(resolvePass, 0U, &visibilityResources.visibilityPayloadTexture, 1U);
+    SDL_BindGPUComputeStorageBuffers(resolvePass, 0U, resolveReadOnlyBuffers.data(), 3U);
+    SDL_PushGPUComputeUniformData(commandBuffer, 0U, &cameraFrameUniforms, sizeof(cameraFrameUniforms));
+    SDL_PushGPUComputeUniformData(commandBuffer, 1U, &surfaceUniforms, sizeof(surfaceUniforms));
+    SDL_PushGPUComputeUniformData(commandBuffer, 2U, &activeGridUniforms_, sizeof(activeGridUniforms_));
+    SDL_DispatchGPUCompute(resolvePass, groupCountX, groupCountY, 1U);
+    SDL_EndGPUComputePass(resolvePass);
+
     lastRaymarchEncodeMilliseconds_ =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     return true;

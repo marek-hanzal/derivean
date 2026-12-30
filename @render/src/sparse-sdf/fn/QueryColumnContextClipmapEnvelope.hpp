@@ -22,10 +22,16 @@ inline void queryColumnContextElevationEnvelopeMeters(const ColumnContextClipmap
         if (!ring.initialized || clipmapState.cpuCells.empty()) {
             return false;
         }
-        const float minimumCellX = minimumEastMeters / ring.cellSpacingMeters - static_cast<float>(ring.originCellX);
-        const float maximumCellX = maximumEastMeters / ring.cellSpacingMeters - static_cast<float>(ring.originCellX);
-        const float minimumCellZ = minimumSouthMeters / ring.cellSpacingMeters - static_cast<float>(ring.originCellZ);
-        const float maximumCellZ = maximumSouthMeters / ring.cellSpacingMeters - static_cast<float>(ring.originCellZ);
+        const float originEastMeters = ring.hasPreservedOriginChartMeters
+                                           ? ring.preservedOriginEastMeters
+                                           : (static_cast<float>(ring.originCellX) * ring.cellSpacingMeters);
+        const float originSouthMeters = ring.hasPreservedOriginChartMeters
+                                            ? ring.preservedOriginSouthMeters
+                                            : (static_cast<float>(ring.originCellZ) * ring.cellSpacingMeters);
+        const float minimumCellX = (minimumEastMeters - originEastMeters) / ring.cellSpacingMeters;
+        const float maximumCellX = (maximumEastMeters - originEastMeters) / ring.cellSpacingMeters;
+        const float minimumCellZ = (minimumSouthMeters - originSouthMeters) / ring.cellSpacingMeters;
+        const float maximumCellZ = (maximumSouthMeters - originSouthMeters) / ring.cellSpacingMeters;
         const float maximumValidIndex = static_cast<float>(ring.gridSide - 1U);
         if (!allowBoundaryClamp && (minimumCellX < 0.0f || minimumCellZ < 0.0f || maximumCellX >= maximumValidIndex ||
                                     maximumCellZ >= maximumValidIndex)) {

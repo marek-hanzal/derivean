@@ -1,4 +1,4 @@
-// Cohesive 2D ColumnContextClipmap cell sampler & fast in-place local-flow fluid updater (695 lines): evaluates
+// Cohesive 2D ColumnContextClipmap cell sampler & fast in-place local-flow fluid updater (696 lines): evaluates
 // authoritative planetary relief, Band A GeologicalStackRecipe + cached Voronoi 16-horizon stratigraphy, Band B macro
 // optics, ocean/terrestrial/molten FluidChannel state, and zero-walk in-place local-flow SWE fluid updates.
 #include "sparse-sdf/fn/SampleColumnContextClipmapCell.hpp"
@@ -689,7 +689,8 @@ bool updateColumnContextCellFluidOnly(GpuColumnContextCell& cellInOut, const Bas
     cellInOut.clipmapSurfaceElevationMeters = clipmapSurface;
     cellInOut.clipmapSkinTemperatureKelvin = surfaceTemperatureKelvin;
     return std::abs(cellInOut.elevationAndWater.x - previousSolidBed) > 1.0e-3f ||
-           std::abs(cellInOut.clipmapSurfaceElevationMeters - previousClipmapSurface) > 1.0e-3f;
+           std::abs(cellInOut.clipmapSurfaceElevationMeters - previousClipmapSurface) > 1.0e-3f ||
+           std::abs(cellInOut.clipmapSkinTemperatureKelvin - previousClipmapSkin) > 1.0f;
 }
 
 } // namespace derivean::render::sparseSdf

@@ -39,6 +39,17 @@ VisibilityPixelRayFrame computeVisibilityPixelRayFrame(uint2 pixelCoordinate, Vi
     return rayFrame;
 }
 
+void computeBandAChartRayOriginAndDirection(VisibilityPixelRayFrame rayFrame, float4 eyeMetersAndRadius,
+                                            out float3 rayOriginChartMetersOut, out float3 rayDirectionChartUnitOut) {
+    rayOriginChartMetersOut =
+        reconstructChartCoordinatesFromEyeRelative(float3(0.0, 0.0, 0.0), eyeMetersAndRadius);
+    const float3 farSampleChartMeters =
+        reconstructChartCoordinatesFromEyeRelative(rayFrame.centerRay * 100.0, eyeMetersAndRadius);
+    const float3 chartRayDelta = farSampleChartMeters - rayOriginChartMetersOut;
+    const float chartRayScale = max(length(chartRayDelta), 1.0e-5);
+    rayDirectionChartUnitOut = chartRayDelta / chartRayScale;
+}
+
 AnalyticalTriangleDifferentials evaluateAnalyticalTriangleBarycentrics(
     float3 vertexZeroEyeRelative, float3 vertexOneEyeRelative, float3 vertexTwoEyeRelative,
     VisibilityPixelRayFrame rayFrame, float linearViewDepthMeters
@@ -121,6 +132,7 @@ uint unpackUint16FromPackedWord(uint packedWord, uint indexOffset) {
 }
 
 struct VisibilityChannelPixelDispatch {
+    bool inBounds;
     uint2 pixelCoordinate;
     uint pixelLinearIndex;
     uint2 payload;
@@ -130,6 +142,7 @@ bool tryResolveVisibilityChannelPixel(
     uint3 threadIdentifier, VisibilityCameraFrameUniforms cameraFrame, Texture2D<uint2> visibilityPayloadTexture,
     uint expectedChannelIdentifier, out VisibilityChannelPixelDispatch dispatchOut
 ) {
+    dispatchOut.inBounds = false;
     dispatchOut.pixelCoordinate = uint2(0u, 0u);
     dispatchOut.pixelLinearIndex = 0u;
     dispatchOut.payload = uint2(0u, 0u);
@@ -142,14 +155,12 @@ bool tryResolveVisibilityChannelPixel(
         pixelCoordinate.y >= cameraFrame.targetAndViewportDimensions.y) {
         return false;
     }
-    const uint2 payload = visibilityPayloadTexture.Load(int3(int2(pixelCoordinate), 0));
-    if ((payload.x >> visibilityChannelShiftBits) != expectedChannelIdentifier) {
-        return false;
-    }
+    dispatchOut.inBounds = true;
     dispatchOut.pixelCoordinate = pixelCoordinate;
     dispatchOut.pixelLinearIndex = pixelCoordinate.y * cameraFrame.targetAndViewportDimensions.x + pixelCoordinate.x;
+    const uint2 payload = visibilityPayloadTexture.Load(int3(int2(pixelCoordinate), 0));
     dispatchOut.payload = payload;
-    return true;
+    return (payload.x >> visibilityChannelShiftBits) == expectedChannelIdentifier;
 }
 
 float interpolateLocalObjectPositionAndFootprint(

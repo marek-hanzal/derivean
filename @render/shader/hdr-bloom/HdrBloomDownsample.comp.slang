@@ -104,5 +104,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupIdenti
                  (tapInnerTopLeft + tapInnerTopRight + tapInnerBottomLeft + tapInnerBottomRight) * 0.125;
     }
 
-    destinationTexture.Store(threadIdentifier.xy, float4(max(result, float3(0.0, 0.0, 0.0)), 1.0));
+    destinationTexture.Store(
+        threadIdentifier.xy,
+        float4(sanitizeHdrBloomRadiance(result, hdrBloomMaximumMipContributionRadiance), 1.0));
 }

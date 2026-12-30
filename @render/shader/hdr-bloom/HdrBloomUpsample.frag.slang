@@ -12,27 +12,34 @@ Sampler2D sourceTexture;
 
 [shader("fragment")]
 float4 fragmentMain(HdrBloomVertexOutput input) : SV_Target {
-    const float2 uv = input.textureCoordinate;
+    const float2 textureCoordinate = input.textureCoordinate;
     const float2 texelStep = uniforms.inverseDestinationAndScatterWeight.xy * 2.0;
 
-    const float3 topLeft = sourceTexture.SampleLevel(uv + float2(-texelStep.x, -texelStep.y), 0.0).rgb;
-    const float3 topCenter = sourceTexture.SampleLevel(uv + float2(0.0, -texelStep.y), 0.0).rgb;
-    const float3 topRight = sourceTexture.SampleLevel(uv + float2(texelStep.x, -texelStep.y), 0.0).rgb;
+    const float3 topLeft =
+        sourceTexture.SampleLevel(textureCoordinate + float2(-texelStep.x, -texelStep.y), 0.0).rgb;
+    const float3 topCenter = sourceTexture.SampleLevel(textureCoordinate + float2(0.0, -texelStep.y), 0.0).rgb;
+    const float3 topRight =
+        sourceTexture.SampleLevel(textureCoordinate + float2(texelStep.x, -texelStep.y), 0.0).rgb;
 
-    const float3 middleLeft = sourceTexture.SampleLevel(uv + float2(-texelStep.x, 0.0), 0.0).rgb;
-    const float3 middleCenter = sourceTexture.SampleLevel(uv, 0.0).rgb;
-    const float3 middleRight = sourceTexture.SampleLevel(uv + float2(texelStep.x, 0.0), 0.0).rgb;
+    const float3 middleLeft = sourceTexture.SampleLevel(textureCoordinate + float2(-texelStep.x, 0.0), 0.0).rgb;
+    const float3 middleCenter = sourceTexture.SampleLevel(textureCoordinate, 0.0).rgb;
+    const float3 middleRight = sourceTexture.SampleLevel(textureCoordinate + float2(texelStep.x, 0.0), 0.0).rgb;
 
-    const float3 bottomLeft = sourceTexture.SampleLevel(uv + float2(-texelStep.x, texelStep.y), 0.0).rgb;
-    const float3 bottomCenter = sourceTexture.SampleLevel(uv + float2(0.0, texelStep.y), 0.0).rgb;
-    const float3 bottomRight = sourceTexture.SampleLevel(uv + float2(texelStep.x, texelStep.y), 0.0).rgb;
+    const float3 bottomLeft =
+        sourceTexture.SampleLevel(textureCoordinate + float2(-texelStep.x, texelStep.y), 0.0).rgb;
+    const float3 bottomCenter = sourceTexture.SampleLevel(textureCoordinate + float2(0.0, texelStep.y), 0.0).rgb;
+    const float3 bottomRight =
+        sourceTexture.SampleLevel(textureCoordinate + float2(texelStep.x, texelStep.y), 0.0).rgb;
 
-    const float3 tentFiltered =
+    const float3 rawTentFiltered =
         (middleCenter * 4.0 + (topCenter + middleLeft + middleRight + bottomCenter) * 2.0 +
          (topLeft + topRight + bottomLeft + bottomRight)) *
         (1.0 / 16.0);
+    const float3 tentFiltered = sanitizeHdrBloomRadiance(rawTentFiltered, hdrBloomMaximumSafeFloat10Radiance);
     const float scatterWeight = uniforms.inverseDestinationAndScatterWeight.z;
-    const float3 contribution = min(max(tentFiltered, float3(0.0, 0.0, 0.0)) * scatterWeight,
-                                    float3(65000.0, 65000.0, 65000.0));
+    const float3 contribution =
+        min(tentFiltered * scatterWeight,
+            float3(hdrBloomMaximumMipContributionRadiance, hdrBloomMaximumMipContributionRadiance,
+                   hdrBloomMaximumMipContributionRadiance));
     return float4(contribution, 1.0);
 }

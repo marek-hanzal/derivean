@@ -78,6 +78,7 @@ if __name__ == "__main__":
             "sparse-sdf/BakeSparseSdfBricks.comp",
             "sparse-sdf/EvaluateCollisionBubbleSdf.comp",
             "sparse-sdf/RaymarchSparseSdfVisibility.comp",
+            "sparse-sdf/ResolveSparseSdfVisibility.comp",
             "sparse-sdf/UpdateSparseSdfIndirection.comp",
             "thermal-globe/ThermalGlobe.frag",
             "thermal-globe/ThermalGlobe.vert",

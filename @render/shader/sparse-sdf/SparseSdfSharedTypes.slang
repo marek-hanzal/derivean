@@ -1,6 +1,6 @@
-// Cohesive shared GPU schema & world-locked lattice primitives (375 lines): 16-byte std140 GPU schemas for the
+// Cohesive shared GPU schema & world-locked lattice primitives (461 lines): 16-byte std140 GPU schemas for the
 // unified 7-ring ColumnContextClipmap (0.5 m .. 1,048 km), bilinear blending, 9x9x9 R16_FLOAT atlas UV mapping,
-// and Veltkamp-split world-locked 3D quintic lattice noise (zero double, zero fma, zero noise swimming).
+// and Veltkamp-split world-locked 3D quintic lattice noise + analytical gradients (zero double, zero fma).
 #pragma once
 
 static const uint sparseSdfBrickCoreCells = 8u;
@@ -183,34 +183,59 @@ float evaluateWorldLockedAxisPhaseRadians(SparseSdfGridUniforms grid, float3 cha
     return frac(cycles) * 6.28318530718;
 }
 
-float evaluateFactoredLatticeNoiseSigned(int3 baseCell, float3 quinticWeights, uint combinedSeed) {
-    const uint hx0 = hashSparseSdfInteger(uint(baseCell.x) ^ combinedSeed);
-    const uint hx1 = hashSparseSdfInteger(uint(baseCell.x + 1) ^ combinedSeed);
+float4 evaluateFactoredLatticeNoiseValueAndGradientWorld(int3 baseCell, float3 quinticWeights,
+                                                         float3 quinticDerivative, float inverseWavelength,
+                                                         uint combinedSeed) {
+    const uint hashX0 = hashSparseSdfInteger(uint(baseCell.x) ^ combinedSeed);
+    const uint hashX1 = hashSparseSdfInteger(uint(baseCell.x + 1) ^ combinedSeed);
     const uint y0Term = uint(baseCell.y) * 374761393u;
     const uint y1Term = uint(baseCell.y + 1) * 374761393u;
     const uint z0Term = uint(baseCell.z) * 668265263u;
     const uint z1Term = uint(baseCell.z + 1) * 668265263u;
 
-    const uint h00 = hashSparseSdfInteger(hx0 ^ y0Term);
-    const uint h10 = hashSparseSdfInteger(hx1 ^ y0Term);
-    const uint h01 = hashSparseSdfInteger(hx0 ^ y1Term);
-    const uint h11 = hashSparseSdfInteger(hx1 ^ y1Term);
+    const uint hash00 = hashSparseSdfInteger(hashX0 ^ y0Term);
+    const uint hash10 = hashSparseSdfInteger(hashX1 ^ y0Term);
+    const uint hash01 = hashSparseSdfInteger(hashX0 ^ y1Term);
+    const uint hash11 = hashSparseSdfInteger(hashX1 ^ y1Term);
 
     const float scale = 2.0 / 16777215.0;
-    const float corner000 = float(hashSparseSdfInteger(h00 ^ z0Term) & 0x00FFFFFFu) * scale - 1.0;
-    const float corner100 = float(hashSparseSdfInteger(h10 ^ z0Term) & 0x00FFFFFFu) * scale - 1.0;
-    const float corner010 = float(hashSparseSdfInteger(h01 ^ z0Term) & 0x00FFFFFFu) * scale - 1.0;
-    const float corner110 = float(hashSparseSdfInteger(h11 ^ z0Term) & 0x00FFFFFFu) * scale - 1.0;
-    const float corner001 = float(hashSparseSdfInteger(h00 ^ z1Term) & 0x00FFFFFFu) * scale - 1.0;
-    const float corner101 = float(hashSparseSdfInteger(h10 ^ z1Term) & 0x00FFFFFFu) * scale - 1.0;
-    const float corner011 = float(hashSparseSdfInteger(h01 ^ z1Term) & 0x00FFFFFFu) * scale - 1.0;
-    const float corner111 = float(hashSparseSdfInteger(h11 ^ z1Term) & 0x00FFFFFFu) * scale - 1.0;
+    const float corner000 = float(hashSparseSdfInteger(hash00 ^ z0Term) & 0x00FFFFFFu) * scale - 1.0;
+    const float corner100 = float(hashSparseSdfInteger(hash10 ^ z0Term) & 0x00FFFFFFu) * scale - 1.0;
+    const float corner010 = float(hashSparseSdfInteger(hash01 ^ z0Term) & 0x00FFFFFFu) * scale - 1.0;
+    const float corner110 = float(hashSparseSdfInteger(hash11 ^ z0Term) & 0x00FFFFFFu) * scale - 1.0;
+    const float corner001 = float(hashSparseSdfInteger(hash00 ^ z1Term) & 0x00FFFFFFu) * scale - 1.0;
+    const float corner101 = float(hashSparseSdfInteger(hash10 ^ z1Term) & 0x00FFFFFFu) * scale - 1.0;
+    const float corner011 = float(hashSparseSdfInteger(hash01 ^ z1Term) & 0x00FFFFFFu) * scale - 1.0;
+    const float corner111 = float(hashSparseSdfInteger(hash11 ^ z1Term) & 0x00FFFFFFu) * scale - 1.0;
+
     const float blendX00 = lerp(corner000, corner100, quinticWeights.x);
     const float blendX10 = lerp(corner010, corner110, quinticWeights.x);
     const float blendX01 = lerp(corner001, corner101, quinticWeights.x);
     const float blendX11 = lerp(corner011, corner111, quinticWeights.x);
-    return lerp(lerp(blendX00, blendX10, quinticWeights.y), lerp(blendX01, blendX11, quinticWeights.y),
-                quinticWeights.z);
+    const float blendY0 = lerp(blendX00, blendX10, quinticWeights.y);
+    const float blendY1 = lerp(blendX01, blendX11, quinticWeights.y);
+    const float value = lerp(blendY0, blendY1, quinticWeights.z);
+
+    const float derivativeX =
+        lerp(lerp(corner100 - corner000, corner110 - corner010, quinticWeights.y),
+             lerp(corner101 - corner001, corner111 - corner011, quinticWeights.y), quinticWeights.z) *
+        quinticDerivative.x * inverseWavelength;
+    const float derivativeY =
+        lerp(blendX10 - blendX00, blendX11 - blendX01, quinticWeights.z) * quinticDerivative.y * inverseWavelength;
+    const float derivativeZ = (blendY1 - blendY0) * quinticDerivative.z * inverseWavelength;
+    return float4(value, derivativeX, derivativeY, derivativeZ);
+}
+
+float3 projectWorldGradientToChartSpace(SparseSdfGridUniforms grid, float3 worldGradient) {
+    return float3(dot(worldGradient, grid.chartEastWorldAndRadius.xyz),
+                  dot(worldGradient, grid.chartUpWorldAndBandACutout.xyz),
+                  dot(worldGradient, grid.chartSouthWorldAndBandAOuter.xyz));
+}
+
+float evaluateFactoredLatticeNoiseSigned(int3 baseCell, float3 quinticWeights, uint combinedSeed) {
+    return evaluateFactoredLatticeNoiseValueAndGradientWorld(
+               baseCell, quinticWeights, float3(0.0, 0.0, 0.0), 0.0, combinedSeed)
+        .x;
 }
 
 float evaluateWorldLockedNoiseSigned(SparseSdfGridUniforms grid, float3 chartPointMeters, float wavelengthMeters,
@@ -222,6 +247,22 @@ float evaluateWorldLockedNoiseSigned(SparseSdfGridUniforms grid, float3 chartPoi
                               asuint(grid.anchorWorldFractionAndSeedHigh.w);
     const float3 quinticWeights = fraction * fraction * fraction * (fraction * (fraction * 6.0 - 15.0) + 10.0);
     return evaluateFactoredLatticeNoiseSigned(baseCell, quinticWeights, combinedSeed);
+}
+
+float4 evaluateWorldLockedNoiseValueAndGradientChart(SparseSdfGridUniforms grid, float3 chartPointMeters,
+                                                     float wavelengthMeters, uint seedSalt) {
+    const float safeScale = max(wavelengthMeters, 1.0e-3);
+    int3 baseCell;
+    float3 fraction;
+    computeWorldLockedLatticeCoordinates(grid, chartPointMeters, safeScale, baseCell, fraction);
+    const uint combinedSeed = seedSalt ^ uint(grid.anchorWorldWholeMetersAndSeedLow.w) ^
+                              asuint(grid.anchorWorldFractionAndSeedHigh.w);
+    const float3 quinticWeights = fraction * fraction * fraction * (fraction * (fraction * 6.0 - 15.0) + 10.0);
+    const float3 oneMinusFraction = float3(1.0, 1.0, 1.0) - fraction;
+    const float3 quinticDerivative = 30.0 * fraction * fraction * oneMinusFraction * oneMinusFraction;
+    const float4 worldResult = evaluateFactoredLatticeNoiseValueAndGradientWorld(
+        baseCell, quinticWeights, quinticDerivative, 1.0 / safeScale, combinedSeed);
+    return float4(worldResult.x, projectWorldGradientToChartSpace(grid, worldResult.yzw));
 }
 
 float3 evaluateWorldLockedNoiseSignedTriple(SparseSdfGridUniforms grid, float3 chartPointMeters, float wavelengthMeters,
@@ -239,6 +280,37 @@ float3 evaluateWorldLockedNoiseSignedTriple(SparseSdfGridUniforms grid, float3 c
     return float3(valueX, valueY, valueZ);
 }
 
+void evaluateWorldLockedNoiseTripleValueAndGradientChart(SparseSdfGridUniforms grid, float3 chartPointMeters,
+                                                         float wavelengthMeters, uint seedSaltX, uint seedSaltY,
+                                                         uint seedSaltZ, bool evaluateY, out float3 valuesOut,
+                                                         out float3 gradientXOut, out float3 gradientYOut,
+                                                         out float3 gradientZOut) {
+    const float safeScale = max(wavelengthMeters, 1.0e-3);
+    int3 baseCell;
+    float3 fraction;
+    computeWorldLockedLatticeCoordinates(grid, chartPointMeters, safeScale, baseCell, fraction);
+    const uint planetSeed =
+        uint(grid.anchorWorldWholeMetersAndSeedLow.w) ^ asuint(grid.anchorWorldFractionAndSeedHigh.w);
+    const float3 quinticWeights = fraction * fraction * fraction * (fraction * (fraction * 6.0 - 15.0) + 10.0);
+    const float3 oneMinusFraction = float3(1.0, 1.0, 1.0) - fraction;
+    const float3 quinticDerivative = 30.0 * fraction * fraction * oneMinusFraction * oneMinusFraction;
+    const float inverseWavelength = 1.0 / safeScale;
+
+    const float4 resultX = evaluateFactoredLatticeNoiseValueAndGradientWorld(
+        baseCell, quinticWeights, quinticDerivative, inverseWavelength, seedSaltX ^ planetSeed);
+    const float4 resultY = evaluateY
+                               ? evaluateFactoredLatticeNoiseValueAndGradientWorld(
+                                     baseCell, quinticWeights, quinticDerivative, inverseWavelength,
+                                     seedSaltY ^ planetSeed)
+                               : float4(0.0, 0.0, 0.0, 0.0);
+    const float4 resultZ = evaluateFactoredLatticeNoiseValueAndGradientWorld(
+        baseCell, quinticWeights, quinticDerivative, inverseWavelength, seedSaltZ ^ planetSeed);
+    valuesOut = float3(resultX.x, resultY.x, resultZ.x);
+    gradientXOut = projectWorldGradientToChartSpace(grid, resultX.yzw);
+    gradientYOut = evaluateY ? projectWorldGradientToChartSpace(grid, resultY.yzw) : float3(0.0, 0.0, 0.0);
+    gradientZOut = projectWorldGradientToChartSpace(grid, resultZ.yzw);
+}
+
 float3 computeSparseSdfAtlasTextureCoordinates(uint slotIndex, float3 localCellCoordinate) {
     const uint slotX = slotIndex % sparseSdfAtlasBricksX;
     const uint slotY = (slotIndex / sparseSdfAtlasBricksX) % sparseSdfAtlasBricksY;
@@ -252,6 +324,20 @@ float3 computeSparseSdfAtlasTextureCoordinates(uint slotIndex, float3 localCellC
            float3(1.0 / float(sparseSdfAtlasBricksX * sparseSdfBrickAtlasStride),
                   1.0 / float(sparseSdfAtlasBricksY * sparseSdfBrickAtlasStride),
                   1.0 / float(sparseSdfAtlasBricksZ * sparseSdfBrickAtlasStride));
+}
+
+// Smoothly attenuates non-monotonic 3D overhangs/undercuts to 0.0 across [125..148 m] so Band A SDF rays exiting the
+// 150 m sphere converge seamlessly onto Band B's exact height/slope surface with zero sky holes or silhouette snaps.
+float computeBandACarvingEnvelope(SparseSdfGridUniforms grid, float3 chartPointMeters) {
+    const float cutoutRadius = grid.chartUpWorldAndBandACutout.w;
+    if (cutoutRadius <= 1.0) {
+        return 0.0;
+    }
+    const float3 deltaObserver = chartPointMeters - grid.observerChartAndElapsedSeconds.xyz;
+    const float observerDistanceMeters = length(deltaObserver);
+    const float fadeStart = max(cutoutRadius - 10.0, 40.0);
+    const float fadeEnd = min(max(grid.chartSouthWorldAndBandAOuter.w - 2.0, fadeStart + 8.0), cutoutRadius + 13.0);
+    return 1.0 - smoothstep(fadeStart, fadeEnd, observerDistanceMeters);
 }
 
 float polynomialSmoothMin(float valueA, float valueB, float blendRadius) {

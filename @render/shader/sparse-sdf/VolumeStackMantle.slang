@@ -1,4 +1,4 @@
-// VolumeStack Pass 5 surficial mantle & optical projection (246 lines): repose-bounded talus scree,
+// Cohesive VolumeStack Pass 5 surficial mantle & optical projection (315 lines): repose-bounded talus scree,
 // root-bound soil cap with overhanging turf lip, glacial blue-ice & tensile crevasses, wind-drifted snow, and
 // 100% continuous Band A <-> Band B optical projection (Lekner & Dorf 1988 wet darkening; Kokaly et al. 2017 albedos).
 #pragma once
@@ -27,13 +27,65 @@ float3 evaluateWetSurfaceAlbedoRgb(float3 dryAlbedoRgb, float wetnessFraction) {
     return lerp(dryAlbedoRgb, darkened, clampedWetness);
 }
 
-SurficialMantleResult evaluateSurficialMantle3D(SparseSdfGridUniforms grid, float3 chartPointMeters,
-                                                float bedrockSignedDistanceMeters, float baseHeightfieldDistanceMeters,
-                                                GpuColumnContextCell columnContext, GpuGeologicalStackRecipe recipe,
-                                                StratigraphicHorizonSample horizonSample,
-                                                DifferentialErosionResult erosionResult,
-                                                FractureBreakupResult fractureResult, float bandACarvingEnvelope,
-                                                bool evaluateOptics) {
+struct SurficialMantleSlowModulators {
+    float4 iceWarpValueAndGradient;
+    float4 icePatchValueAndGradient;
+    float4 snowDriftValueAndGradient;
+};
+
+SurficialMantleSlowModulators evaluateSurficialMantleSlowModulators3D(SparseSdfGridUniforms grid,
+                                                                      float3 chartPointMeters,
+                                                                      GpuColumnContextCell columnContext,
+                                                                      GpuGeologicalStackRecipe recipe,
+                                                                      float bandACarvingEnvelope,
+                                                                      bool computeGradients) {
+    SurficialMantleSlowModulators modulators;
+    modulators.iceWarpValueAndGradient = float4(0.0, 0.0, 0.0, 0.0);
+    modulators.icePatchValueAndGradient = float4(-1.0, 0.0, 0.0, 0.0);
+    modulators.snowDriftValueAndGradient = float4(0.70, 0.0, 0.0, 0.0);
+
+    const float stackWeight = saturate(columnContext.gatesAndExposure.z);
+    const float temperatureKelvin = columnContext.tectonicAndClimate.z;
+    const float iceMask = saturate(columnContext.macroCoupling.z);
+    const float crevasseStrain = saturate(columnContext.macroCoupling.w);
+    const float iceThickness = max(recipe.pass5Cryosphere.y, 0.0) * iceMask;
+    const float crevasseAperture = max(recipe.pass5Cryosphere.z, 0.0) * crevasseStrain * bandACarvingEnvelope;
+    if (iceThickness > 0.05 && temperatureKelvin < 276.0 && stackWeight > 1.0e-3 && crevasseAperture > 0.05) {
+        if (computeGradients) {
+            modulators.iceWarpValueAndGradient =
+                evaluateWorldLockedNoiseValueAndGradientChart(grid, chartPointMeters, 24.0, 0xC4E5A1u) * 3.2;
+            modulators.icePatchValueAndGradient =
+                evaluateWorldLockedNoiseValueAndGradientChart(grid, chartPointMeters, 34.0, 0xD5F6B2u);
+        } else {
+            modulators.iceWarpValueAndGradient =
+                float4(3.2 * evaluateWorldLockedNoiseSigned(grid, chartPointMeters, 24.0, 0xC4E5A1u), 0.0, 0.0, 0.0);
+            modulators.icePatchValueAndGradient =
+                float4(evaluateWorldLockedNoiseSigned(grid, chartPointMeters, 34.0, 0xD5F6B2u), 0.0, 0.0, 0.0);
+        }
+    }
+
+    const float snowThickness =
+        min(max(recipe.pass5Cryosphere.x, 0.0), max(columnContext.surficialThicknesses.y, 0.0) + 0.35);
+    const float snowColdGate = 1.0 - smoothstep(268.0, 276.0, temperatureKelvin);
+    if (snowThickness > 0.02 && snowColdGate > 0.02) {
+        if (computeGradients) {
+            const float4 snowRaw = evaluateWorldLockedNoiseValueAndGradientChart(grid, chartPointMeters, 6.5, 0xF6E7C8u);
+            modulators.snowDriftValueAndGradient = float4(0.70 + 0.30 * snowRaw.x, 0.30 * snowRaw.yzw);
+        } else {
+            modulators.snowDriftValueAndGradient =
+                float4(0.70 + 0.30 * evaluateWorldLockedNoiseSigned(grid, chartPointMeters, 6.5, 0xF6E7C8u),
+                       0.0, 0.0, 0.0);
+        }
+    }
+    return modulators;
+}
+
+SurficialMantleResult evaluateSurficialMantleWithSlowModulators3D(
+    SparseSdfGridUniforms grid, float3 chartPointMeters, float bedrockSignedDistanceMeters,
+    float baseHeightfieldDistanceMeters, GpuColumnContextCell columnContext, GpuGeologicalStackRecipe recipe,
+    StratigraphicHorizonSample horizonSample, DifferentialErosionResult erosionResult,
+    FractureBreakupResult fractureResult, float bandACarvingEnvelope, SurficialMantleSlowModulators slowModulators,
+    float3 offsetFromCenterMeters, bool evaluateOptics) {
     SurficialMantleResult result;
     result.signedDistanceMeters = bedrockSignedDistanceMeters;
     result.linearAlbedoRgb = horizonSample.linearAlbedoRgb;
@@ -117,8 +169,8 @@ SurficialMantleResult evaluateSurficialMantle3D(SparseSdfGridUniforms grid, floa
         const float crevasseAperture = max(recipe.pass5Cryosphere.z, 0.0) * crevasseStrain * bandACarvingEnvelope;
         if (crevasseAperture > 0.05) {
             const float crevasseSpacing = 9.5;
-            const float warpOffset =
-                3.2 * evaluateWorldLockedNoiseSigned(grid, chartPointMeters, 24.0, 0xC4E5A1u);
+            const float warpOffset = slowModulators.iceWarpValueAndGradient.x +
+                                     dot(slowModulators.iceWarpValueAndGradient.yzw, offsetFromCenterMeters);
             const float3 warpedIcePoint = chartPointMeters + float3(warpOffset, 0.0, warpOffset * 0.7);
             const float phase = evaluateWorldLockedAxisPhaseRadians(
                 grid, warpedIcePoint, float3(columnContext.axesChartVectors.x, 0.0, columnContext.axesChartVectors.y),
@@ -126,8 +178,10 @@ SurficialMantleResult evaluateSurficialMantle3D(SparseSdfGridUniforms grid, floa
             const float rawDistanceToCleftMeters = min(phase, 6.28318530718 - phase) * (crevasseSpacing / 6.28318530718);
             const float smoothDistanceToCleftMeters =
                 sqrt(rawDistanceToCleftMeters * rawDistanceToCleftMeters + 0.04);
-            const float patchMask =
-                smoothstep(-0.05, 0.55, evaluateWorldLockedNoiseSigned(grid, chartPointMeters, 34.0, 0xD5F6B2u));
+            const float patchMask = smoothstep(
+                -0.05, 0.55,
+                slowModulators.icePatchValueAndGradient.x +
+                    dot(slowModulators.icePatchValueAndGradient.yzw, offsetFromCenterMeters));
             const float cleftDepth =
                 crevasseAperture * 2.4 * patchMask *
                 (1.0 - smoothstep(0.0, crevasseAperture * 0.85, smoothDistanceToCleftMeters));
@@ -145,8 +199,8 @@ SurficialMantleResult evaluateSurficialMantle3D(SparseSdfGridUniforms grid, floa
     const float snowColdGate = 1.0 - smoothstep(268.0, 276.0, temperatureKelvin);
     if (snowThickness > 0.02 && snowColdGate > 0.02) {
         const float snowSlopeRetention = 1.0 - smoothstep(0.65, 1.22, slopeGradient);
-        const float driftNoise =
-            0.70 + 0.30 * evaluateWorldLockedNoiseSigned(grid, chartPointMeters, 6.5, 0xF6E7C8u);
+        const float driftNoise = slowModulators.snowDriftValueAndGradient.x +
+                                 dot(slowModulators.snowDriftValueAndGradient.yzw, offsetFromCenterMeters);
         const float nominalSnowMeters = snowThickness * snowColdGate * snowSlopeRetention * driftNoise * (1.0 - fluidMask);
         const float geometricSnowMeters = nominalSnowMeters * bandACarvingEnvelope;
         if (geometricSnowMeters > 0.01) {
@@ -243,4 +297,19 @@ SurficialMantleResult evaluateSurficialMantle3D(SparseSdfGridUniforms grid, floa
     result.secondaryMatterClass = secondaryClass;
     result.secondaryMatterBlend = saturate(secondaryBlend);
     return result;
+}
+
+SurficialMantleResult evaluateSurficialMantle3D(SparseSdfGridUniforms grid, float3 chartPointMeters,
+                                                float bedrockSignedDistanceMeters, float baseHeightfieldDistanceMeters,
+                                                GpuColumnContextCell columnContext, GpuGeologicalStackRecipe recipe,
+                                                StratigraphicHorizonSample horizonSample,
+                                                DifferentialErosionResult erosionResult,
+                                                FractureBreakupResult fractureResult, float bandACarvingEnvelope,
+                                                bool evaluateOptics) {
+    const SurficialMantleSlowModulators slowModulators = evaluateSurficialMantleSlowModulators3D(
+        grid, chartPointMeters, columnContext, recipe, bandACarvingEnvelope, false);
+    return evaluateSurficialMantleWithSlowModulators3D(
+        grid, chartPointMeters, bedrockSignedDistanceMeters, baseHeightfieldDistanceMeters, columnContext, recipe,
+        horizonSample, erosionResult, fractureResult, bandACarvingEnvelope, slowModulators, float3(0.0, 0.0, 0.0),
+        evaluateOptics);
 }

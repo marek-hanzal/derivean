@@ -77,6 +77,10 @@ class SparseSignedDistanceRenderer final {
         return activeForCurrentFrame_ && brickPoolState_.hasPendingProgressiveBricks;
     }
 
+    [[nodiscard]] bool hasPendingProgressiveClipmapRings() const noexcept {
+        return clipmapState_.pendingFullRebuildRingMask != 0U;
+    }
+
     [[nodiscard]] SDL_GPUTexture* brickAtlasTexture() const noexcept {
         return brickAtlasTexture_;
     }
@@ -203,6 +207,7 @@ class SparseSignedDistanceRenderer final {
     SDL_GPUComputePipeline* bakeBricksPipeline_ = nullptr;
     SDL_GPUComputePipeline* evaluateCollisionBubblePipeline_ = nullptr;
     SDL_GPUComputePipeline* raymarchVisibilityPipeline_ = nullptr;
+    SDL_GPUComputePipeline* resolveVisibilityPipeline_ = nullptr;
 
     ColumnContextClipmapState clipmapState_{};
     SparseSdfBrickPoolState brickPoolState_{};

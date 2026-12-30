@@ -98,6 +98,9 @@ struct ToroidalClipmapRingState {
     float cellSpacingMeters = 1.0f;
     std::int32_t originCellX = 0;
     std::int32_t originCellZ = 0;
+    float preservedOriginEastMeters = 0.0f;
+    float preservedOriginSouthMeters = 0.0f;
+    bool hasPreservedOriginChartMeters = false;
     bool initialized = false;
 };
 
@@ -118,6 +121,9 @@ struct ColumnContextClipmapState {
     std::vector<GpuColumnStratigraphyRecord> gpuStratigraphyRecords;
     std::array<OpenAddressedInternSlot, sparseSdfInternHashTableCapacity> stratigraphyInternTable{};
     std::vector<GpuLiveModificationDelta> liveModificationDeltas;
+    std::uint32_t activeTableEpoch = 0U;
+    std::uint32_t recipeEpochWriteCursor = 1U;
+    std::uint32_t stratigraphyEpochWriteCursor = 1U;
 
     // Persistent Voronoi column stratigraphy cache preserved across same-planet chart re-anchors.
     std::vector<CachedVoronoiColumnStratigraphy> cachedVoronoiStratigraphy;
