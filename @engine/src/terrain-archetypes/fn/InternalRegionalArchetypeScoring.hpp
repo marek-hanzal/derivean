@@ -1,4 +1,4 @@
-// Cohesive regional archetype affinity competition (260 lines): evaluates coupled sea-level-relative affinities across
+// Cohesive regional archetype affinity competition (262 lines): evaluates coupled sea-level-relative affinities across
 // fluid, cryosphere, tectonic, sedimentary, karst, humus, impact, and submerged-remainder regimes in one ordered pass.
 #pragma once
 
@@ -83,7 +83,8 @@ namespace derivean::engine::terrainArchetypes::detail {
         const double sedimentSignal = evaluateHermiteSmoothStep(18.0, 95.0, sedimentThicknessMeters);
         const double lithificationSignal = evaluateHermiteSmoothStep(0.35, 0.68, lithificationFraction);
         const double plateauElevationSignal =
-            0.35 + 0.65 * evaluateHermiteSmoothStep(0.0, 320.0, elevationAboveSeaLevelMeters);
+            evaluateHermiteSmoothStep(-500.0, -350.0, elevationAboveSeaLevelMeters) *
+            (0.35 + 0.65 * evaluateHermiteSmoothStep(0.0, 320.0, elevationAboveSeaLevelMeters));
         const double highOrogenSuppression =
             1.0 - 0.85 * evaluateHermiteSmoothStep(1'500.0, 2'300.0, elevationAboveSeaLevelMeters);
         const double warmSurfaceGate = evaluateHermiteSmoothStep(268.0, 278.0, temperatureKelvin);
@@ -141,8 +142,8 @@ namespace derivean::engine::terrainArchetypes::detail {
         elevationAboveSeaLevelMeters >= 20.0 && elevationAboveSeaLevelMeters <= 1'400.0) {
         const double exposedCarbonateSignal = std::max(evaluateHermiteSmoothStep(0.35, 0.68, carbonateFraction),
                                                        evaluateHermiteSmoothStep(0.75, 0.90, carbonateDominanceRatio));
-        const double thicknessSignal =
-            carbonateMeters >= 12.0 ? evaluateHermiteSmoothStep(12.0, 48.0, carbonateMeters) : exposedCarbonateSignal;
+        const double thicknessSignal = std::max(evaluateHermiteSmoothStep(12.0, 48.0, carbonateMeters),
+                                                evaluateHermiteSmoothStep(0.50, 0.68, carbonateFraction));
         const double carbonateSignal = exposedCarbonateSignal * thicknessSignal;
         const double climateMoistureGate = 1.0 - evaluateHermiteSmoothStep(1.45, 1.80, budykoAridityIndex);
         const double hydrologySignal =
@@ -191,6 +192,7 @@ namespace derivean::engine::terrainArchetypes::detail {
         (soilThicknessMeters >= 0.15 || vegetationCarbon >= 1.5) && budykoAridityIndex < 1.85) {
         const double warmSurfaceSignal = evaluateHermiteSmoothStep(268.0, 278.0, temperatureKelvin);
         const double elevationBandSignal =
+            evaluateHermiteSmoothStep(-250.0, -150.0, elevationAboveSeaLevelMeters) *
             (0.65 + 0.35 * evaluateHermiteSmoothStep(-50.0, 40.0, elevationAboveSeaLevelMeters)) *
             (1.0 - evaluateHermiteSmoothStep(1'250.0, 1'550.0, elevationAboveSeaLevelMeters));
         const double vegetationSignal = evaluateHermiteSmoothStep(0.30, 0.95, vegetationCarbon);

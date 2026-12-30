@@ -5,16 +5,13 @@
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
-#include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
-#include "terrain-archetypes/schema/DirectColumnTriangleCache.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <cstdint>
 
 namespace derivean::engine::terrainArchetypes::detail {
 
@@ -53,6 +50,24 @@ inline void accumulateSeaLevelDatumSample(SeaLevelDatumAccumulators& accumulator
         world::accumulate(accumulators.shallowArea, cellArea);
         world::accumulate(accumulators.shallowWeightedElevation, cellArea * waterSurfaceElevationMeters);
     }
+}
+
+[[nodiscard]] inline SeaLevelDatumChunkTotals summarizeSeaLevelDatumChunk(
+    const SeaLevelDatumAccumulators& accumulators) noexcept {
+    return SeaLevelDatumChunkTotals{
+        .deepOceanAreaSquareMeters = world::combined(accumulators.deepArea),
+        .deepOceanWeightedElevationMeters = world::combined(accumulators.deepWeightedElevation),
+        .shallowWetAreaSquareMeters = world::combined(accumulators.shallowArea),
+        .shallowWetWeightedElevationMeters = world::combined(accumulators.shallowWeightedElevation),
+    };
+}
+
+inline void reduceSeaLevelDatumChunkTotals(SeaLevelDatumAccumulators& accumulators,
+                                           const SeaLevelDatumChunkTotals& totals) noexcept {
+    world::accumulate(accumulators.deepArea, totals.deepOceanAreaSquareMeters);
+    world::accumulate(accumulators.deepWeightedElevation, totals.deepOceanWeightedElevationMeters);
+    world::accumulate(accumulators.shallowArea, totals.shallowWetAreaSquareMeters);
+    world::accumulate(accumulators.shallowWeightedElevation, totals.shallowWetWeightedElevationMeters);
 }
 
 [[nodiscard]] inline PlanetColumnsSeaLevelDatum finalizeSeaLevelDatumSums(
@@ -99,20 +114,7 @@ inline void accumulateSeaLevelDatumSample(SeaLevelDatumAccumulators& accumulator
         accumulateSeaLevelDatumSample(accumulators, cellArea, waterDepthMeters, temperatureKelvin,
                                       bedElevationMeters + waterDepthMeters);
     }
-    return SeaLevelDatumChunkTotals{
-        .deepOceanAreaSquareMeters = world::combined(accumulators.deepArea),
-        .deepOceanWeightedElevationMeters = world::combined(accumulators.deepWeightedElevation),
-        .shallowWetAreaSquareMeters = world::combined(accumulators.shallowArea),
-        .shallowWetWeightedElevationMeters = world::combined(accumulators.shallowWeightedElevation),
-    };
-}
-
-inline void reduceSeaLevelDatumChunkTotals(SeaLevelDatumAccumulators& accumulators,
-                                           const SeaLevelDatumChunkTotals& totals) noexcept {
-    world::accumulate(accumulators.deepArea, totals.deepOceanAreaSquareMeters);
-    world::accumulate(accumulators.deepWeightedElevation, totals.deepOceanWeightedElevationMeters);
-    world::accumulate(accumulators.shallowArea, totals.shallowWetAreaSquareMeters);
-    world::accumulate(accumulators.shallowWeightedElevation, totals.shallowWetWeightedElevationMeters);
+    return summarizeSeaLevelDatumChunk(accumulators);
 }
 
 [[nodiscard]] inline std::size_t resolvePlanetColumnsSeaLevelCellCount(
@@ -176,58 +178,6 @@ inline void reduceSeaLevelDatumChunkTotals(SeaLevelDatumAccumulators& accumulato
 [[nodiscard]] inline double computePlanetColumnsSeaLevelReferenceMeters(
     const simulation::planetColumns::PlanetColumns& columns, core::WorkQueue* workQueue = nullptr) {
     return computePlanetColumnsSeaLevelDatum(columns, workQueue).seaLevelReferenceMeters;
-}
-
-[[nodiscard]] inline double scanPlanetarySurfaceReliefSeaLevelReferenceMeters(
-    const surfaceExplorer::PlanetarySurfaceRelief& planetary) noexcept {
-    if (!planetary.hasAuthoritativeSurfaceWater || !planetary.grid) {
-        return 0.0;
-    }
-    const std::size_t cellCount = std::min(
-        {static_cast<std::size_t>(planetary.grid->totalCellCount), planetary.hydrosphere.cellWaterDepthMeters.size(),
-         planetary.hydrosphere.cellWaterSurfaceElevationMeters.size(), planetary.grid->cellAreasSquareMeters.size()});
-    if (cellCount == 0U) {
-        return 0.0;
-    }
-
-    const bool hasTemperatures = planetary.cellSurfaceTemperaturesKelvin.size() >= cellCount;
-    SeaLevelDatumAccumulators accumulators{};
-    for (std::size_t index = 0U; index < cellCount; ++index) {
-        const double temperatureKelvin =
-            hasTemperatures ? sanitizeFiniteDouble(static_cast<double>(planetary.cellSurfaceTemperaturesKelvin[index]),
-                                                   defaultSurfaceTemperatureKelvin)
-                            : defaultSurfaceTemperatureKelvin;
-        accumulateSeaLevelDatumSample(accumulators, planetary.grid->cellAreasSquareMeters[index],
-                                      static_cast<double>(planetary.hydrosphere.cellWaterDepthMeters[index]),
-                                      temperatureKelvin, planetary.hydrosphere.cellWaterSurfaceElevationMeters[index]);
-    }
-    return finalizeSeaLevelDatumSums(accumulators).seaLevelReferenceMeters;
-}
-
-// Resolves the authoritative global sea-level datum [m] for a PlanetarySurfaceRelief in O(1) on production relief
-// (using processFields.referenceBaseElevationMeters when surface water is active) and via cached hydrosphere scan on
-// synthetic relief fixtures without populated processFields (guaranteeing bitwise cached == uncached parity).
-[[nodiscard]] inline double resolvePlanetarySurfaceReliefSeaLevelReferenceMeters(
-    const surfaceExplorer::PlanetarySurfaceRelief& planetary,
-    DirectColumnTriangleCache* triangleCache = nullptr) noexcept {
-    if (!planetary.hasAuthoritativeSurfaceWater) {
-        return 0.0;
-    }
-    if (planetary.processFields.valid && planetary.processFields.hasSurfaceHydrosphere &&
-        std::isfinite(planetary.processFields.referenceBaseElevationMeters)) {
-        return planetary.processFields.referenceBaseElevationMeters;
-    }
-    if (triangleCache != nullptr && triangleCache->cachedSeaLevelPlanetaryPointer == &planetary &&
-        triangleCache->cachedSeaLevelGeneration == triangleCache->generation) {
-        return triangleCache->cachedSeaLevelReferenceMeters;
-    }
-    const double resolvedSeaLevelMeters = scanPlanetarySurfaceReliefSeaLevelReferenceMeters(planetary);
-    if (triangleCache != nullptr) {
-        triangleCache->cachedSeaLevelPlanetaryPointer = &planetary;
-        triangleCache->cachedSeaLevelGeneration = triangleCache->generation;
-        triangleCache->cachedSeaLevelReferenceMeters = resolvedSeaLevelMeters;
-    }
-    return resolvedSeaLevelMeters;
 }
 
 } // namespace derivean::engine::terrainArchetypes::detail

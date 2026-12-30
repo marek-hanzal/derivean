@@ -5,6 +5,14 @@
 #include <cstdint>
 #include <glm/vec3.hpp>
 
+namespace derivean::simulation::planetColumns {
+struct PlanetColumns;
+}
+
+namespace derivean::world::voronoiSphere {
+struct VoronoiSphereGrid;
+}
+
 namespace derivean::engine::surfaceExplorer {
 struct PlanetarySurfaceRelief;
 }
@@ -90,13 +98,27 @@ struct DirectColumnTriangleCache {
         bool hasAnyWetCorner = false;
     };
 
+    struct SeaLevelCacheKey {
+        const surfaceExplorer::PlanetarySurfaceRelief* planetaryPointer = nullptr;
+        const simulation::planetColumns::PlanetColumns* sourceColumnsPointer = nullptr;
+        const world::voronoiSphere::VoronoiSphereGrid* gridPointer = nullptr;
+        std::uint64_t planetSeed = 0U;
+        std::uint64_t sourceRunIdentity = 0U;
+        std::uint64_t sourceMatterRevision = 0U;
+        std::uint64_t sourceCrustalSurfaceRevision = 0U;
+        bool hasProcessSourceColumns = false;
+
+        bool operator==(const SeaLevelCacheKey&) const = default;
+    };
+
     static constexpr std::size_t slotCapacity = 64U;
 
     std::array<CachedTriangleEntry, slotCapacity> entries{};
     std::uint64_t generation = 1U;
-    const surfaceExplorer::PlanetarySurfaceRelief* cachedSeaLevelPlanetaryPointer = nullptr;
+    SeaLevelCacheKey cachedSeaLevelKey{};
     std::uint64_t cachedSeaLevelGeneration = 0U;
     double cachedSeaLevelReferenceMeters = 0.0;
+    bool hasCachedSeaLevel = false;
 };
 
 } // namespace derivean::engine::terrainArchetypes

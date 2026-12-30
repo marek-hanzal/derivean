@@ -9,6 +9,7 @@
 #include "sandbox-planet/fn/BuildSandboxPlanetColumns.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "terrain-archetypes/TerrainArchetypeBoundaryChecks.hpp"
+#include "terrain-archetypes/TerrainArchetypeSeaLevelParityChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeTestHelpers.hpp"
 #include "terrain-archetypes/fn/BuildPlanetArchetypeCatalog.hpp"
 #include "terrain-archetypes/fn/BuildWorldArchetypeContext.hpp"
@@ -232,7 +233,8 @@ namespace derivean::engine::test::detail {
         }
     }
 
-    return verifyZeroFallbackBoundaryTransitions(2'524.0);
+    return verifyZeroFallbackBoundaryTransitions(2'524.0) &&
+           verifyPerchedUplandLakeZeroUlpDatumParity(dryBaseColumns, fourThreadQueue);
 }
 
 } // namespace derivean::engine::test::detail

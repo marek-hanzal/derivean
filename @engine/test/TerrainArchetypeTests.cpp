@@ -65,7 +65,8 @@ namespace {
         std::abs(voxelContext.livePrecipitationRateMetersPerSecond - 1.5e-6) < 1.0e-12 &&
         materialContext.columnIndex == 19U && std::abs(materialContext.elevationMeters - (-120.0)) < 1.0e-6 &&
         std::abs(materialContext.waterDepthMeters - 120.0) < 1.0e-6 &&
-        std::abs(materialContext.surfaceIceFraction - 0.25) < 1.0e-6;
+        std::abs(materialContext.surfaceIceFraction - 0.25) < 1.0e-6 &&
+        detail::verifyShiftedSurfaceMaterialSampleBuilders(materialSample, direction);
     if (!valid) {
         std::fprintf(stderr, "[FAIL] TerrainArchetypeTests: SurfaceVoxelColumn context builders failed\n");
     }

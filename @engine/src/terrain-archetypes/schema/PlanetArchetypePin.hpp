@@ -16,6 +16,8 @@ struct PlanetArchetypePin {
     core::Vector3Double unitDirection{0.0, 1.0, 0.0};
     double latitudeDegrees = 0.0;
     double longitudeDegrees = 0.0;
+    // Elevation relative to the planet's authoritative global sea-level datum [m a.s.l.] (or reference sphere on dry
+    // worlds without a liquid ocean).
     double elevationMeters = 0.0;
     double surfaceTemperatureKelvin = 0.0;
     double waterDepthMeters = 0.0;

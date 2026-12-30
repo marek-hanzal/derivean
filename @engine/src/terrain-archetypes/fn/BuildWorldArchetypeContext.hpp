@@ -30,8 +30,11 @@ namespace derivean::engine::terrainArchetypes {
     const LiveArchetypeEvents& liveEvents = {}) noexcept;
 
 // Builds a WorldArchetypeContext from a full SurfaceMaterialSample (containing SurfaceVoxelColumn + live overlays).
+// Pass a finite seaLevelReferenceMetersOverride to anchor inland and perched-lake samples to the global ocean datum;
+// otherwise falls back to nearby or local water surface elevation when present.
 [[nodiscard]] WorldArchetypeContext buildWorldArchetypeContextFromSurfaceMaterialSample(
     const surfaceExplorer::SurfaceMaterialSample& materialSample, const core::Vector3Double& unitDirection,
-    double planetRadiusMeters, const LiveArchetypeEvents& liveEvents = {}) noexcept;
+    double planetRadiusMeters, const LiveArchetypeEvents& liveEvents = {},
+    double seaLevelReferenceMetersOverride = std::numeric_limits<double>::quiet_NaN()) noexcept;
 
 } // namespace derivean::engine::terrainArchetypes

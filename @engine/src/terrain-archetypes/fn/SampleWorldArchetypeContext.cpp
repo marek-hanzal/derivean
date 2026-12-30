@@ -15,7 +15,7 @@
 #include "terrain-archetypes/fn/InternalDirectColumnAttributeInterpolation.hpp"
 #include "terrain-archetypes/fn/InternalDirectColumnTriangleCacheHelpers.hpp"
 #include "terrain-archetypes/fn/InternalDirectLiveReliefDeltas.hpp"
-#include "terrain-archetypes/fn/InternalSeaLevelReference.hpp"
+#include "terrain-archetypes/fn/InternalSurfaceReliefSeaLevelReference.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 

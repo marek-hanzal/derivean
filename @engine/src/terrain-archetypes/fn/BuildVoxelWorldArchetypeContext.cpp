@@ -35,19 +35,25 @@ WorldArchetypeContext buildWorldArchetypeContextFromSurfaceVoxelColumn(
 
 WorldArchetypeContext buildWorldArchetypeContextFromSurfaceMaterialSample(
     const surfaceExplorer::SurfaceMaterialSample& materialSample, const core::Vector3Double& unitDirection,
-    double planetRadiusMeters, const LiveArchetypeEvents& liveEvents) noexcept {
+    double planetRadiusMeters, const LiveArchetypeEvents& liveEvents, double seaLevelReferenceMetersOverride) noexcept {
     WorldArchetypeContext context =
         buildWorldArchetypeContextFromSurfaceVoxelColumn(materialSample.column, unitDirection, planetRadiusMeters);
     context.columnIndex = materialSample.nearestColumnIndex;
     const double temperatureKelvin = detail::sanitizeFiniteDouble(materialSample.surfaceTemperatureKelvin, 0.0);
     context.surfaceTemperatureKelvin = temperatureKelvin > 0.0 ? temperatureKelvin : defaultSurfaceTemperatureKelvin;
     context.surfaceLiquidFraction = detail::sanitizeClampedUnitDouble(materialSample.liquidMassFraction);
+    const bool hasGlobalSeaLevelOverride = std::isfinite(seaLevelReferenceMetersOverride);
+    if (hasGlobalSeaLevelOverride) {
+        context.seaLevelReferenceMeters = seaLevelReferenceMetersOverride;
+    }
     const auto& ocean = materialSample.oceanSurfaceDecomposition;
     context.hasWater = ocean.hasWater;
     context.hasNearbyWaterSurface = ocean.hasNearbyWaterSurface;
     if (ocean.hasNearbyWaterSurface && std::isfinite(ocean.waterSurfaceReferenceElevationMeters)) {
         context.waterSurfaceReferenceElevationMeters = ocean.waterSurfaceReferenceElevationMeters;
-        context.seaLevelReferenceMeters = ocean.waterSurfaceReferenceElevationMeters;
+        if (!hasGlobalSeaLevelOverride) {
+            context.seaLevelReferenceMeters = ocean.waterSurfaceReferenceElevationMeters;
+        }
     }
     if (ocean.hasWater) {
         context.elevationMeters = detail::sanitizeFiniteDouble(ocean.solidBedElevationMeters, context.elevationMeters);
@@ -57,7 +63,9 @@ WorldArchetypeContext buildWorldArchetypeContextFromSurfaceMaterialSample(
         context.waterDepthMeters = detail::sanitizeNonNegativeDouble(ocean.effectiveWaterDepthMeters);
         context.waterSurfaceReferenceElevationMeters = detail::sanitizeFiniteDouble(
             ocean.waterSurfaceReferenceElevationMeters, context.elevationMeters + context.waterDepthMeters);
-        context.seaLevelReferenceMeters = context.waterSurfaceReferenceElevationMeters;
+        if (!hasGlobalSeaLevelOverride) {
+            context.seaLevelReferenceMeters = context.waterSurfaceReferenceElevationMeters;
+        }
         context.surfaceIceFraction = detail::sanitizeClampedUnitDouble(ocean.seaIceConcentrationFraction);
         context.seaIceBlendWeight = static_cast<float>(detail::sanitizeClampedUnitDouble(ocean.seaIceBlendWeight));
         context.seaIceFreeboardDeltaMeters = detail::sanitizeNonNegativeDouble(ocean.seaIceFreeboardDeltaMeters);

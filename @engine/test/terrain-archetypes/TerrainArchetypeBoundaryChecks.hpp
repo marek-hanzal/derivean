@@ -2,6 +2,7 @@
 
 #include "terrain-archetypes/TerrainArchetypeTestHelpers.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
+#include "terrain-archetypes/fn/InternalRegionalArchetypeScoring.hpp"
 
 #include <cstdio>
 #include <string>
@@ -131,6 +132,46 @@ namespace derivean::engine::test::detail {
     hotCrater.budykoAridityIndex = 8.0;
     if (evaluateRegionalArchetype(hotCrater).primaryIdentifier != ArchetypeIdentifier::BolideImpactField) {
         std::fprintf(stderr, "[FAIL] BoundaryChecks: hot arid cratered highland misclassified\n");
+        return false;
+    }
+
+    // 6. C1 monotonic continuity for CarbonateCascadeTerrace across carbonateThicknessMeters == 12.0 m at
+    //    carbonateFraction == 0.68 (zero step drop across 11.9 -> 12.0 -> 12.1 -> 24.0 m) and sub-sea-level dry-basin
+    //    C1 zero-value guards at -500 m (StratifiedFluvialIncision) and -250 m (HumusCanopyFloor).
+    double previousCarbonateAffinity = -1.0;
+    for (const double thicknessMeters : {11.9, 12.0, 12.1, 24.0}) {
+        WorldArchetypeContext carbonateSlope = makeShiftedBase(280.0);
+        carbonateSlope.surfaceTemperatureKelvin = 292.0;
+        carbonateSlope.carbonateFraction = 0.68;
+        carbonateSlope.carbonateThicknessMeters = thicknessMeters;
+        carbonateSlope.poreMoistureFraction = 0.45;
+        carbonateSlope.budykoAridityIndex = 0.85;
+        carbonateSlope.runoffDischargeCubicMetersPerSecond = 25.0;
+        const auto affinities = terrainArchetypes::detail::evaluateRegionalArchetypeAffinities(carbonateSlope, {});
+        const double carbonateAffinity =
+            affinities[archetypeIdentifierIndex(ArchetypeIdentifier::CarbonateCascadeTerrace)];
+        const RegionalArchetypeWeights weights = evaluateRegionalArchetype(carbonateSlope);
+        if (weights.primaryIdentifier != ArchetypeIdentifier::CarbonateCascadeTerrace || carbonateAffinity < 0.80 ||
+            carbonateAffinity + 1.0e-12 < previousCarbonateAffinity) {
+            std::fprintf(stderr, "[FAIL] BoundaryChecks: carbonate continuity broke at %.1f m (affinity=%.6f)\n",
+                         thicknessMeters, carbonateAffinity);
+            return false;
+        }
+        previousCarbonateAffinity = carbonateAffinity;
+    }
+
+    WorldArchetypeContext stratifiedCutoff = dryBasin;
+    stratifiedCutoff.elevationMeters = shiftedSeaLevelMeters - 500.0;
+    WorldArchetypeContext humusCutoff = makeShiftedBase(-250.0);
+    humusCutoff.surfaceTemperatureKelvin = 295.0;
+    humusCutoff.vegetationCarbonKilogramsPerSquareMeter = 4.0;
+    humusCutoff.soilThicknessMeters = 1.0;
+    humusCutoff.budykoAridityIndex = 0.70;
+    if (terrainArchetypes::detail::evaluateRegionalArchetypeAffinities(
+            stratifiedCutoff, {})[archetypeIdentifierIndex(ArchetypeIdentifier::StratifiedFluvialIncision)] != 0.0 ||
+        terrainArchetypes::detail::evaluateRegionalArchetypeAffinities(
+            humusCutoff, {})[archetypeIdentifierIndex(ArchetypeIdentifier::HumusCanopyFloor)] != 0.0) {
+        std::fprintf(stderr, "[FAIL] BoundaryChecks: sub-sea-level dry-basin C1 cutoff is non-zero\n");
         return false;
     }
 
