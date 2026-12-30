@@ -51,7 +51,7 @@ StructuredBuffer<SparseSdfGridUniforms> sparseSdfGridStateBuffer;
 [[vk::binding(7, 2)]] Sampler2D atmosphereDirectTransmittanceTexture : register(t7, space2) : register(s7, space2);
 [[vk::binding(8, 2)]] Sampler2DArray cascadeShadowDepthArray : register(t8, space2) : register(s8, space2);
 [[vk::binding(9, 2)]] Sampler2D screenSpaceAmbientOcclusionTexture : register(t9, space2) : register(s9, space2);
-[[vk::binding(10, 2)]] Sampler3D sparseSdfBrickAtlas : register(t10, space2) : register(s10, space2);
+[[vk::binding(10, 2)]] Sampler2D sdfGlobalIlluminationTexture : register(t10, space2) : register(s10, space2);
 [[vk::binding(11, 2)]] Sampler2DArray proceduralPbrAlbedoHeightArray : register(t11, space2) : register(s11, space2);
 [[vk::binding(12, 2)]] Sampler2DArray proceduralPbrNormalRoughnessOcclusionArray : register(t12, space2) : register(s12, space2);
 [[vk::binding(13, 2)]] Texture3D<uint> sparseSdfIndirectionClipmap : register(t13, space2);
@@ -140,10 +140,10 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
     const DeferredSurfaceLightingContext lighting = evaluateDeferredSurfaceLightingContext(
         uniforms, atmosphereLookupUniforms, cascadeShadowUniforms, sparseSdfBandAActive, precomputedConeShadow,
         precomputedConeOcclusion, atmosphereDirectTransmittanceTexture, cascadeShadowDepthArray,
-        screenSpaceAmbientOcclusionTexture, channelIdentifier, isThreeDimensionalSurfel, isDynamicVoxel,
-        isVegetationTuft, input.clipPosition.xy, surfacePointMeters, surfaceOffsetFromEyeMeters, surfaceRadiusMeters,
-        planetRadiusMeters, radialUpUnit, planetCenteredPosition, surfaceNormalUnit, materialCoordinatesMeters,
-        eyeDistanceMeters);
+        screenSpaceAmbientOcclusionTexture, sdfGlobalIlluminationTexture, channelIdentifier, isThreeDimensionalSurfel,
+        isDynamicVoxel, isVegetationTuft, input.clipPosition.xy, surfacePointMeters, surfaceOffsetFromEyeMeters,
+        surfaceRadiusMeters, planetRadiusMeters, radialUpUnit, planetCenteredPosition, surfaceNormalUnit,
+        materialCoordinatesMeters, eyeDistanceMeters);
 
     float3 reflectedRadiance = float3(0.0, 0.0, 0.0);
     float3 directEmissionRadiance = float3(0.0, 0.0, 0.0);

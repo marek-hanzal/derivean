@@ -1,4 +1,4 @@
-// Cohesive pass-recording unit (275 lines): sequences HDR target preparation, Halton temporal jitter, sky/atmosphere
+// Cohesive pass-recording unit (277 lines): sequences HDR target preparation, Halton temporal jitter, sky/atmosphere
 // lookup updates, shadow/visibility/occlusion passes, deferred shading, translucent fluid, plumes, TAA, and HDR bloom.
 #include "planet-surface/fn/RecordPlanetSurfaceRenderPass.hpp"
 
@@ -145,9 +145,10 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
 
     CascadeShadowShaderUniforms cascadeShadowUniforms{};
     bool visibilityResolved = false;
-    if (!recordSurfaceShadowVisibilityAndOcclusion(
-            inputs, surfaceUniforms, cameraFrameUniforms, resolvedDepthWidthPixels, resolvedDepthHeightPixels,
-            hasOpaqueTerrain, hasOpaqueFluid, hasDynamicVoxels, cascadeShadowUniforms, visibilityResolved)) {
+    if (!recordSurfaceShadowVisibilityAndOcclusion(inputs, surfaceUniforms, cameraFrameUniforms, temporalFrame,
+                                                   resolvedDepthWidthPixels, resolvedDepthHeightPixels,
+                                                   hasOpaqueTerrain, hasOpaqueFluid, hasDynamicVoxels,
+                                                   cascadeShadowUniforms, visibilityResolved)) {
         return false;
     }
 
@@ -202,6 +203,7 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
                 .screenSpaceOcclusion = inputs.screenSpaceOcclusion,
                 .sparseSignedDistanceRenderer = inputs.sparseSignedDistanceRenderer,
                 .proceduralPbrTextureCache = inputs.proceduralPbrTextureCache,
+                .sdfGlobalIlluminationRenderer = inputs.sdfGlobalIlluminationRenderer,
             },
             useLinearHdrPipeline, useFastFroxelPipeline);
     }

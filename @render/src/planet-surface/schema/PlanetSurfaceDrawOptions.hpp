@@ -24,6 +24,9 @@ struct PlanetSurfaceDrawOptions {
     // play (PlanetSurfaceFrame::temporalAntialiasingEnabled = true); defaults false here so low-level pixel-exact
     // headless regression tests remain deterministic unjittered references unless explicitly opting in.
     bool temporalAntialiasingEnabled = false;
+    // Enables half-resolution Band A (0..142 m) 1-bounce 3D SDF cone-traced global illumination with temporal
+    // reprojection and depth+normal cross-bilateral filtering. Enabled by default; toggleable for A/B tests.
+    bool sdfGlobalIlluminationEnabled = true;
     SurfaceFlashlightMode flashlightMode = SurfaceFlashlightMode::Off;
     float surfaceAtmosphericPressureScale = 0.0f;
     float atmosphericScaleHeightMeters = 8400.0f;

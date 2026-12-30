@@ -75,6 +75,8 @@ if __name__ == "__main__":
             "procedural-pbr-cache/DownsampleProceduralPbrMips.comp",
             "screen-space-occlusion/ComputeScreenSpaceOcclusionVisibility.comp",
             "screen-space-occlusion/FilterScreenSpaceOcclusion.comp",
+            "sdf-global-illumination/FilterSdfGlobalIllumination.comp",
+            "sdf-global-illumination/TraceSdfGlobalIllumination.comp",
             "space-sky/BakeComputedMilkyWay.comp",
             "sparse-sdf/BakeSparseSdfBricks.comp",
             "sparse-sdf/EvaluateCollisionBubbleSdf.comp",

@@ -1,3 +1,5 @@
+// Cohesive RAII orchestrator header (262 lines): owns all planetary surface sub-renderers (sky, clipmap, shadows,
+// GTAO, Visibility Buffer, TAA, Band A Sparse SDF, 1-bounce SDF GI, meshlets, fluid, surfels, voxels, plumes, bloom).
 #pragma once
 
 #include "cascade-shadows/service/CascadeShadowRenderer.hpp"
@@ -15,6 +17,7 @@
 #include "planet-surface/service/VolumetricPlumeRenderer.hpp"
 #include "procedural-pbr-cache/service/ProceduralPbrTextureCache.hpp"
 #include "screen-space-occlusion/service/ScreenSpaceAmbientOcclusion.hpp"
+#include "sdf-global-illumination/service/SdfGlobalIlluminationRenderer.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
@@ -88,6 +91,23 @@ class PlanetSurfaceRenderer {
 
     [[nodiscard]] double lastTemporalAntialiasingEncodeMilliseconds() const noexcept {
         return temporalAntialiasingRenderer_.lastTotalEncodeMilliseconds();
+    }
+
+    [[nodiscard]] const SurfaceLightingClipmap& surfaceLightingClipmap() const noexcept {
+        return surfaceClipmap_;
+    }
+
+    [[nodiscard]] const sdfGlobalIllumination::SdfGlobalIlluminationRenderer& sdfGlobalIlluminationRenderer()
+        const noexcept {
+        return sdfGlobalIlluminationRenderer_;
+    }
+
+    [[nodiscard]] double lastSdfGlobalIlluminationEncodeMilliseconds() const noexcept {
+        return sdfGlobalIlluminationRenderer_.lastTotalEncodeMilliseconds();
+    }
+
+    [[nodiscard]] std::size_t sdfGlobalIlluminationAllocatedGpuBytes() const noexcept {
+        return sdfGlobalIlluminationRenderer_.allocatedGpuBytes();
     }
 
     [[nodiscard]] std::size_t temporalAntialiasingAllocatedGpuBytes() const noexcept {
@@ -228,6 +248,7 @@ class PlanetSurfaceRenderer {
     ScreenSpaceAmbientOcclusion screenSpaceOcclusion_{};
     visibilityBuffer::VisibilityBufferRenderer visibilityBufferRenderer_{};
     temporalAntialiasing::TemporalAntialiasingRenderer temporalAntialiasingRenderer_{};
+    sdfGlobalIllumination::SdfGlobalIlluminationRenderer sdfGlobalIlluminationRenderer_{};
     sparseSdf::SparseSignedDistanceRenderer sparseSignedDistanceRenderer_{};
     gpuMeshlets::GpuTerrainMeshletRenderer gpuTerrainMeshletRenderer_{};
     gpuFluid::GpuFluidRenderer gpuFluidRenderer_{};

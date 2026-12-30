@@ -64,6 +64,22 @@ class SurfaceLightingClipmap {
         return tracking_.staggeredRingResetActive;
     }
 
+    [[nodiscard]] bool hasBakedLighting() const noexcept {
+        return hasBakedLighting_;
+    }
+
+    [[nodiscard]] SDL_GPUTexture* heightEmissionTexture() const noexcept {
+        return heightEmissionTexture_;
+    }
+
+    [[nodiscard]] SDL_GPUTexture* heightRadianceTexture() const noexcept {
+        return heightRadianceTexture_;
+    }
+
+    [[nodiscard]] SDL_GPUSampler* sampler() const noexcept {
+        return sampler_;
+    }
+
   private:
     SDL_GPUDevice* device_ = nullptr;
     SDL_GPUComputePipeline* terrainBakePipeline_ = nullptr;

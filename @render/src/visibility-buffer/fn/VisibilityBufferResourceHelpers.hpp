@@ -176,7 +176,8 @@ inline void releaseVisibilityBufferResources(SDL_GPUDevice* device, VisibilityBu
         .props = 0U,
     };
     const SDL_GPUBufferCreateInfo resolvedSurfaceBufferDescription{
-        .usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
+        .usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE |
+                 SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
         .size = pixelCount * resolvedSurfaceSampleByteSize,
         .props = 0U,
     };

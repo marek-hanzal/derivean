@@ -28,6 +28,7 @@ void PlanetSurfaceRenderer::releaseSurfaceResources() noexcept {
     gpuFluidRenderer_.release();
     gpuTerrainMeshletRenderer_.release();
     sparseSignedDistanceRenderer_.release();
+    sdfGlobalIlluminationRenderer_.release();
     temporalAntialiasingRenderer_.release();
     visibilityBufferRenderer_.release();
     screenSpaceOcclusion_.release();
@@ -82,6 +83,7 @@ bool PlanetSurfaceRenderer::ensureSurfaceResourcesInitialized() {
         !cascadeShadowRenderer_.initialize(graphicsDevice) || !screenSpaceOcclusion_.initialize(graphicsDevice) ||
         !visibilityBufferRenderer_.initialize(graphicsDevice) ||
         !temporalAntialiasingRenderer_.initialize(graphicsDevice) ||
+        !sdfGlobalIlluminationRenderer_.initialize(graphicsDevice) ||
         !sparseSignedDistanceRenderer_.initialize(graphicsDevice) ||
         !gpuTerrainMeshletRenderer_.initialize(graphicsDevice) || !gpuFluidRenderer_.initialize(graphicsDevice) ||
         !gpuSurfelRenderer_.initialize(graphicsDevice) || !proceduralPbrTextureCache_.initialize(graphicsDevice) ||
@@ -185,6 +187,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .gpuSurfelRenderer = &gpuSurfelRenderer_,
         .sparseSignedDistanceRenderer = &sparseSignedDistanceRenderer_,
         .proceduralPbrTextureCache = &proceduralPbrTextureCache_,
+        .sdfGlobalIlluminationRenderer = &sdfGlobalIlluminationRenderer_,
         .volumetricPlumeRenderer = &volumetricPlumeRenderer_,
         .cascadeShadowRenderer = &cascadeShadowRenderer_,
         .screenSpaceOcclusion = &screenSpaceOcclusion_,
@@ -227,6 +230,7 @@ void PlanetSurfaceRenderer::finishSubmission(bool wasSubmitted) noexcept {
     dynamicVoxelRenderer_.finishSubmission(wasSubmitted);
     cascadeShadowRenderer_.finishSubmission(wasSubmitted);
     visibilityBufferRenderer_.finishSubmission(wasSubmitted);
+    sdfGlobalIlluminationRenderer_.finishSubmission(wasSubmitted);
     temporalAntialiasingRenderer_.finishSubmission(wasSubmitted);
 }
 

@@ -31,6 +31,10 @@ namespace proceduralPbrCache {
 class ProceduralPbrTextureCache;
 } // namespace proceduralPbrCache
 
+namespace sdfGlobalIllumination {
+class SdfGlobalIlluminationRenderer;
+} // namespace sdfGlobalIllumination
+
 namespace sparseSdf {
 class SparseSignedDistanceRenderer;
 } // namespace sparseSdf
@@ -56,6 +60,7 @@ struct DeferredSurfaceShadingBindings {
     const world::ScreenSpaceAmbientOcclusion* screenSpaceOcclusion = nullptr;
     const sparseSdf::SparseSignedDistanceRenderer* sparseSignedDistanceRenderer = nullptr;
     const proceduralPbrCache::ProceduralPbrTextureCache* proceduralPbrTextureCache = nullptr;
+    const sdfGlobalIllumination::SdfGlobalIlluminationRenderer* sdfGlobalIlluminationRenderer = nullptr;
 };
 
 // RAII owner for the portable Unified Visibility Buffer (R32G32_UINT payload + D32_FLOAT hardware depth +

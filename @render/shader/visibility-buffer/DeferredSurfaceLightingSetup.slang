@@ -22,7 +22,8 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
     PlanetSurfaceUniforms uniforms, AtmosphereLookupSamplingUniforms atmosphereLookupUniforms,
     CascadeShadowShaderUniforms cascadeShadowUniforms, bool sparseSdfBandAActive, float precomputedSparseSdfConeShadow,
     float precomputedSparseSdfConeOcclusion, Sampler2D atmosphereDirectTransmittanceTexture,
-    Sampler2DArray cascadeShadowDepthArray, Sampler2D screenSpaceAmbientOcclusionTexture, uint channelIdentifier,
+    Sampler2DArray cascadeShadowDepthArray, Sampler2D screenSpaceAmbientOcclusionTexture,
+    Sampler2D sdfGlobalIlluminationTexture, uint channelIdentifier,
     bool isThreeDimensionalSurfel, bool isDynamicVoxel, bool isVegetationTuft, float2 screenPositionPixels,
     float3 surfacePointMeters, float3 surfaceOffsetFromEyeMeters, float surfaceRadiusMeters, float planetRadiusMeters,
     float3 radialUpUnit, float3 planetCenteredPosition, float3 surfaceNormalUnit, float3 materialCoordinatesMeters,
@@ -120,6 +121,30 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
         samplePreintegratedTerrainOcclusionAndBounce(
             uniforms.surfaceClipmap, chartPositionMeters, radialUpUnit, surfaceNormalUnit, clipmapOuterFadeWeight,
             baseClipmapRingIndex, terrainSkyVisibility, unifiedBounceIrradiance);
+    }
+
+    // Smooth Band A (0..135 m) handoff from half-resolution 1-bounce 3D SDF cone-traced GI into macro
+    // SurfaceLightingClipmap irradiance & horizon sky occlusion (energy-conserving transmission composition).
+    const float bandAGlobalIlluminationWeight =
+        (cascadeShadowUniforms.screenOcclusionCoordinateScaleAndActive.w > 0.5 && !isDynamicVoxel &&
+         channelIdentifier != visibilityChannelOpaqueFluid)
+            ? (1.0 - smoothstep(110.0, 135.0, eyeDistanceMeters))
+            : 0.0;
+    if (bandAGlobalIlluminationWeight > 1.0e-4) {
+        const float2 globalIlluminationCoordinate =
+            screenPositionPixels * cascadeShadowUniforms.screenOcclusionCoordinateScaleAndActive.xy;
+        const float4 sdfGlobalIlluminationSample =
+            sdfGlobalIlluminationTexture.SampleLevel(globalIlluminationCoordinate, 0.0);
+        const float3 sdfBounceIrradiance = max(sdfGlobalIlluminationSample.rgb, float3(0.0, 0.0, 0.0));
+        const float sdfSkyVisibility = saturate(sdfGlobalIlluminationSample.a);
+        // Preserve multi-bounce sky-interreflection floor (0.18) alongside GTAO + local 3D cone crevice AO so deep
+        // overhangs & arches attenuate sky ambient cleanly (~85% drop) without crushing shadowed dark humus to 0/255.
+        const float flooredSdfSkyVisibility = lerp(0.18, 1.0, sdfSkyVisibility);
+        terrainSkyVisibility = lerp(
+            terrainSkyVisibility, min(terrainSkyVisibility, flooredSdfSkyVisibility), bandAGlobalIlluminationWeight);
+        unifiedBounceIrradiance = lerp(
+            unifiedBounceIrradiance, sdfBounceIrradiance + sdfSkyVisibility * unifiedBounceIrradiance,
+            bandAGlobalIlluminationWeight);
     }
 
     const float upwardFacing = 0.5 + 0.5 * dot(surfaceNormalUnit, radialUpUnit);

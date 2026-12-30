@@ -36,6 +36,11 @@ class TemporalAntialiasingRenderer final {
     [[nodiscard]] TemporalAntialiasingPreparedFrame prepareFrame(
         const TemporalAntialiasingCameraSnapshot& currentCameraSnapshot, bool enabled) noexcept;
 
+    [[nodiscard]] bool recordOpaqueMotionVectorsPass(
+        SDL_GPUCommandBuffer* commandBuffer, const TemporalAntialiasingPreparedFrame& preparedFrame,
+        const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,
+        SDL_GPUBuffer* visibilityDepthBuffer, bool hasVisibilityDepth) noexcept;
+
     [[nodiscard]] bool recordPasses(SDL_GPUCommandBuffer* commandBuffer,
                                     const TemporalAntialiasingPreparedFrame& preparedFrame,
                                     const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,
@@ -63,6 +68,14 @@ class TemporalAntialiasingRenderer final {
 
     [[nodiscard]] SDL_GPUTexture* currentHalfResolutionLinearDepthTexture() const noexcept {
         return activeHalfResolutionLinearDepthTexture_;
+    }
+
+    [[nodiscard]] SDL_GPUTexture* previousHalfResolutionLinearDepthTexture() const noexcept {
+        return activePreviousHalfResolutionLinearDepthTexture_;
+    }
+
+    [[nodiscard]] bool hasPreparedOpaqueMotionVectors() const noexcept {
+        return hasPreparedOpaqueMotionVectors_;
     }
 
     [[nodiscard]] float activeContrastAdaptiveSharpeningStrength() const noexcept {
@@ -124,6 +137,9 @@ class TemporalAntialiasingRenderer final {
 
     SDL_GPUTexture* activeResolvedColorTexture_ = nullptr;
     SDL_GPUTexture* activeHalfResolutionLinearDepthTexture_ = nullptr;
+    SDL_GPUTexture* activePreviousHalfResolutionLinearDepthTexture_ = nullptr;
+    bool hasPreparedOpaqueMotionVectors_ = false;
+    std::uint32_t preparedOpaqueWriteSlotIndex_ = 0U;
     float activeContrastAdaptiveSharpeningStrength_ = 0.0f;
     bool lastPreparedFrameResetHistory_ = true;
     double lastMotionVectorEncodeMilliseconds_ = 0.0;

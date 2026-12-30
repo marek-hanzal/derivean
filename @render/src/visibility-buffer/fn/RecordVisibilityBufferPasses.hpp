@@ -5,6 +5,7 @@
 #include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
 #include "procedural-pbr-cache/service/ProceduralPbrTextureCache.hpp"
 #include "screen-space-occlusion/service/ScreenSpaceAmbientOcclusion.hpp"
+#include "sdf-global-illumination/service/SdfGlobalIlluminationRenderer.hpp"
 #include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
 #include "visibility-buffer/constant/VisibilityBufferConstants.hpp"
@@ -24,16 +25,17 @@ namespace derivean::render::visibilityBuffer::detail {
     return (extentPixels + visibilityComputeThreadGroupSize - 1U) / visibilityComputeThreadGroupSize;
 }
 
-inline void bindDeferredShadingSamplers(SDL_GPURenderPass* renderPass,
-                                        const world::SurfaceLightingClipmap* surfaceClipmap,
-                                        const world::VolumetricCloudNoiseTextures* volumetricCloudNoise,
-                                        const world::AtmosphereLookupTextures* atmosphereLookupTextures,
-                                        const world::CascadeShadowRenderer* cascadeShadowRenderer,
-                                        const world::ScreenSpaceAmbientOcclusion* screenSpaceOcclusion,
-                                        const sparseSdf::SparseSignedDistanceRenderer* sparseSignedDistanceRenderer,
-                                        const proceduralPbrCache::ProceduralPbrTextureCache* proceduralPbrTextureCache,
-                                        const VisibilityFallbackTextures& fallbacks, SDL_GPUSampler* linearClampSampler,
-                                        SDL_GPUSampler* nearestClampSampler) noexcept {
+inline void bindDeferredShadingSamplers(
+    SDL_GPURenderPass* renderPass, const world::SurfaceLightingClipmap* surfaceClipmap,
+    const world::VolumetricCloudNoiseTextures* volumetricCloudNoise,
+    const world::AtmosphereLookupTextures* atmosphereLookupTextures,
+    const world::CascadeShadowRenderer* cascadeShadowRenderer,
+    const world::ScreenSpaceAmbientOcclusion* screenSpaceOcclusion,
+    const sparseSdf::SparseSignedDistanceRenderer* sparseSignedDistanceRenderer,
+    const sdfGlobalIllumination::SdfGlobalIlluminationRenderer* sdfGlobalIlluminationRenderer,
+    const proceduralPbrCache::ProceduralPbrTextureCache* proceduralPbrTextureCache,
+    const VisibilityFallbackTextures& fallbacks, SDL_GPUSampler* linearClampSampler,
+    SDL_GPUSampler* nearestClampSampler) noexcept {
     if (surfaceClipmap != nullptr) {
         surfaceClipmap->bind(renderPass);
     } else {
@@ -75,14 +77,13 @@ inline void bindDeferredShadingSamplers(SDL_GPURenderPass* renderPass,
         const SDL_GPUTextureSamplerBinding fallbackOcclusion{fallbacks.fallbackColorTexture2d, linearClampSampler};
         SDL_BindGPUFragmentSamplers(renderPass, 9U, &fallbackOcclusion, 1U);
     }
-    const bool hasSparseSdfAtlas = sparseSignedDistanceRenderer != nullptr &&
-                                   sparseSignedDistanceRenderer->isActiveForCurrentFrame() &&
-                                   sparseSignedDistanceRenderer->brickAtlasTexture() != nullptr &&
-                                   sparseSignedDistanceRenderer->indirectionClipmapTexture() != nullptr;
-    const SDL_GPUTextureSamplerBinding sparseSdfAtlasBinding{
-        hasSparseSdfAtlas ? sparseSignedDistanceRenderer->brickAtlasTexture() : fallbacks.fallbackTexture3d,
+    const bool hasSdfGlobalIllumination = sdfGlobalIlluminationRenderer != nullptr &&
+                                          sdfGlobalIlluminationRenderer->isActiveThisFrame() &&
+                                          sdfGlobalIlluminationRenderer->resolvedTexture() != nullptr;
+    const SDL_GPUTextureSamplerBinding sdfGlobalIlluminationBinding{
+        hasSdfGlobalIllumination ? sdfGlobalIlluminationRenderer->resolvedTexture() : fallbacks.fallbackColorTexture2d,
         linearClampSampler};
-    SDL_BindGPUFragmentSamplers(renderPass, 10U, &sparseSdfAtlasBinding, 1U);
+    SDL_BindGPUFragmentSamplers(renderPass, 10U, &sdfGlobalIlluminationBinding, 1U);
     if (proceduralPbrTextureCache != nullptr && proceduralPbrTextureCache->isInitialized()) {
         proceduralPbrTextureCache->bindFragmentSamplers(renderPass, 11U);
     } else {
@@ -92,8 +93,12 @@ inline void bindDeferredShadingSamplers(SDL_GPURenderPass* renderPass,
         }};
         SDL_BindGPUFragmentSamplers(renderPass, 11U, fallbackProceduralPbr.data(), 2U);
     }
-    SDL_GPUTexture* indirectionTexture = hasSparseSdfAtlas ? sparseSignedDistanceRenderer->indirectionClipmapTexture()
-                                                           : fallbacks.fallbackIndirectionTexture3d;
+    const bool hasSparseSdfIndirection = sparseSignedDistanceRenderer != nullptr &&
+                                         sparseSignedDistanceRenderer->isActiveForCurrentFrame() &&
+                                         sparseSignedDistanceRenderer->indirectionClipmapTexture() != nullptr;
+    SDL_GPUTexture* indirectionTexture = hasSparseSdfIndirection
+                                             ? sparseSignedDistanceRenderer->indirectionClipmapTexture()
+                                             : fallbacks.fallbackIndirectionTexture3d;
     SDL_BindGPUFragmentStorageTextures(renderPass, 0U, &indirectionTexture, 1U);
 }
 

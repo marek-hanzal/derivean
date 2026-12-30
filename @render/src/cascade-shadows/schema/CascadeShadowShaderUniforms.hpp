@@ -21,7 +21,8 @@ struct alignas(16) CascadeShadowShaderUniforms {
     // xyz = camera forward unit vector in chart axes, w = inverseShadowMapResolution.
     glm::vec4 cameraForwardAndInverseResolution{0.0f, 0.0f, -1.0f,
                                                 1.0f / static_cast<float>(cascadeShadowMapResolution)};
-    // x = inverseDoubleHalfWidth, y = inverseDoubleHalfHeight, z = screenOcclusionActiveFlag (> 0.5), w = 0.0.
+    // x = inverseDoubleHalfWidth, y = inverseDoubleHalfHeight, z = screenOcclusionActiveFlag (> 0.5),
+    // w = sdfGlobalIlluminationActiveFlag (> 0.5).
     glm::vec4 screenOcclusionCoordinateScaleAndActive{0.0f, 0.0f, 0.0f, 0.0f};
 };
 

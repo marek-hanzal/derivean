@@ -287,7 +287,8 @@ void VisibilityBufferRenderer::recordDeferredSurfaceShadingDraw(
     detail::bindDeferredShadingSamplers(
         renderPass, bindings.surfaceClipmap, bindings.volumetricCloudNoise, bindings.atmosphereLookupTextures,
         bindings.cascadeShadowRenderer, bindings.screenSpaceOcclusion, bindings.sparseSignedDistanceRenderer,
-        bindings.proceduralPbrTextureCache, fallbackTextures_, linearClampSampler_, nearestClampSampler_);
+        bindings.sdfGlobalIlluminationRenderer, bindings.proceduralPbrTextureCache, fallbackTextures_,
+        linearClampSampler_, nearestClampSampler_);
     SDL_GPUBuffer* sparseSdfGridStateBuffer =
         (bindings.sparseSignedDistanceRenderer != nullptr &&
          bindings.sparseSignedDistanceRenderer->isActiveForCurrentFrame() &&

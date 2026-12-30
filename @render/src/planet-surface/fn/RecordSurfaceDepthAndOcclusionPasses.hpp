@@ -1,6 +1,6 @@
-// Cohesive pass-recording header (295 lines): sequences 4-cascade GPU macro shadows, 2-pass Reversed-Z Hi-Z
+// Cohesive pass-recording header (334 lines): sequences 4-cascade GPU macro shadows, 2-pass Reversed-Z Hi-Z
 // Visibility Buffer opaque rasterization (Band A Sparse SDF + Band A 3D Surfels + Band B/C GPU Meshlets + Opaque
-// Fluid + Dynamic Voxels), analytical Visibility Buffer compute resolve, and SSAO depth-normal generation.
+// Fluid + Dynamic Voxels), analytical Visibility Buffer compute resolve, SSAO, and Band A 1-bounce SDF GI.
 #pragma once
 
 #include "cascade-shadows/constant/CascadeShadowSettings.hpp"
@@ -14,8 +14,11 @@
 #include "planet-surface/schema/PlanetSurfacePreparedFrame.hpp"
 #include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"
 #include "screen-space-occlusion/service/ScreenSpaceAmbientOcclusion.hpp"
+#include "sdf-global-illumination/service/SdfGlobalIlluminationRenderer.hpp"
 #include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
 #include "surface-chart/constant/SurfaceChartResolution.hpp"
+#include "temporal-antialiasing/schema/TemporalAntialiasingPreparedFrame.hpp"
+#include "temporal-antialiasing/service/TemporalAntialiasingRenderer.hpp"
 #include "visibility-buffer/schema/VisibilityChannelBindings.hpp"
 #include "visibility-buffer/schema/VisibilityFrameUniforms.hpp"
 #include "visibility-buffer/service/VisibilityBufferRenderer.hpp"
@@ -52,9 +55,11 @@ inline void recordOpaqueSurfaceShadowGeometry(SDL_GPURenderPass* depthRenderPass
 // half-resolution compute GTAO, and analytical per-channel compute surface resolve.
 [[nodiscard]] inline bool recordSurfaceShadowVisibilityAndOcclusion(
     const PlanetSurfacePassInputs& inputs, const PlanetSurfaceUniforms& surfaceUniforms,
-    const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms, std::uint32_t resolvedDepthWidthPixels,
-    std::uint32_t resolvedDepthHeightPixels, bool hasOpaqueTerrain, bool hasOpaqueFluid, bool hasDynamicVoxels,
-    CascadeShadowShaderUniforms& cascadeShadowUniformsOut, bool& visibilityResolvedOut) noexcept {
+    const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,
+    const temporalAntialiasing::TemporalAntialiasingPreparedFrame& temporalFrame,
+    std::uint32_t resolvedDepthWidthPixels, std::uint32_t resolvedDepthHeightPixels, bool hasOpaqueTerrain,
+    bool hasOpaqueFluid, bool hasDynamicVoxels, CascadeShadowShaderUniforms& cascadeShadowUniformsOut,
+    bool& visibilityResolvedOut) noexcept {
     visibilityResolvedOut = false;
     const PlanetSurfaceDrawOptions& options = *inputs.drawOptions;
     const PlanetSurfacePreparedFrame& preparedFrame = *inputs.preparedFrame;
@@ -277,18 +282,52 @@ inline void recordOpaqueSurfaceShadowGeometry(SDL_GPURenderPass* depthRenderPass
                 return false;
             }
             visibilityResolvedOut = true;
+
+            // Prepare opaque half-res motion vectors & disocclusion confidence (#620) before Band A SDF GI (#621)
+            // so GI reuses exact camera reprojection and non-water scenes execute motion vectors only once per frame.
+            if (temporalFrame.active && inputs.temporalAntialiasingRenderer != nullptr) {
+                if (!inputs.temporalAntialiasingRenderer->recordOpaqueMotionVectorsPass(
+                        inputs.commandBuffer, temporalFrame, cameraFrameUniforms,
+                        visibilityRenderer.visibilityDepthBuffer(), true)) {
+                    return false;
+                }
+            }
+            if (inputs.sdfGlobalIlluminationRenderer != nullptr) {
+                if (options.sdfGlobalIlluminationEnabled && hasSparseSdfBandA) {
+                    if (!inputs.sdfGlobalIlluminationRenderer->recordPasses(
+                            inputs.commandBuffer, visibilityRenderer.resources(), cameraFrameUniforms, surfaceUniforms,
+                            *inputs.sparseSignedDistanceRenderer, inputs.surfaceClipmap, temporalFrame,
+                            inputs.temporalAntialiasingRenderer)) {
+                        return false;
+                    }
+                } else {
+                    inputs.sdfGlobalIlluminationRenderer->setInactive();
+                }
+            }
         }
     }
 
-    if (!visibilityResolvedOut && inputs.screenSpaceOcclusion != nullptr) {
-        inputs.screenSpaceOcclusion->setInactive();
+    if (!visibilityResolvedOut) {
+        if (inputs.screenSpaceOcclusion != nullptr) {
+            inputs.screenSpaceOcclusion->setInactive();
+        }
+        if (inputs.sdfGlobalIlluminationRenderer != nullptr) {
+            inputs.sdfGlobalIlluminationRenderer->setInactive();
+        }
     }
 
     cascadeShadowUniformsOut = shadowPlan.shaderUniforms;
-    if (inputs.screenSpaceOcclusion != nullptr) {
-        cascadeShadowUniformsOut.screenOcclusionCoordinateScaleAndActive =
-            inputs.screenSpaceOcclusion->samplingCoordinateScaleAndActive();
+    glm::vec4 halfResolutionScaleAndFlags{0.0f, 0.0f, 0.0f, 0.0f};
+    if (inputs.screenSpaceOcclusion != nullptr && inputs.screenSpaceOcclusion->isActiveThisFrame()) {
+        halfResolutionScaleAndFlags = inputs.screenSpaceOcclusion->samplingCoordinateScaleAndActive();
     }
+    if (inputs.sdfGlobalIlluminationRenderer != nullptr && inputs.sdfGlobalIlluminationRenderer->isActiveThisFrame()) {
+        const glm::vec2 globalIlluminationScale = inputs.sdfGlobalIlluminationRenderer->samplingCoordinateScale();
+        halfResolutionScaleAndFlags.x = globalIlluminationScale.x;
+        halfResolutionScaleAndFlags.y = globalIlluminationScale.y;
+        halfResolutionScaleAndFlags.w = 1.0f;
+    }
+    cascadeShadowUniformsOut.screenOcclusionCoordinateScaleAndActive = halfResolutionScaleAndFlags;
     return true;
 }
 

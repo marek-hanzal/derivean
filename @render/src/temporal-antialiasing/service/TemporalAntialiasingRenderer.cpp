@@ -1,3 +1,5 @@
+// Cohesive RAII GPU service (296 lines): owns portable TAA pipelines, ping-pong linear HDR history, reusable
+// half-resolution motion vectors & disocclusion confidence (shared with #621 SDF GI), and chart re-anchor history.
 #include "temporal-antialiasing/service/TemporalAntialiasingRenderer.hpp"
 
 #include "device/fn/GpuFallbackTextureHelpers.hpp"
@@ -93,6 +95,9 @@ void TemporalAntialiasingRenderer::invalidateHistory() noexcept {
     pendingCameraSnapshot_ = {};
     activeResolvedColorTexture_ = nullptr;
     activeHalfResolutionLinearDepthTexture_ = nullptr;
+    activePreviousHalfResolutionLinearDepthTexture_ = nullptr;
+    hasPreparedOpaqueMotionVectors_ = false;
+    preparedOpaqueWriteSlotIndex_ = 0U;
     activeContrastAdaptiveSharpeningStrength_ = 0.0f;
     lastPreparedFrameResetHistory_ = true;
     lastMotionVectorEncodeMilliseconds_ = 0.0;
@@ -112,12 +117,16 @@ void TemporalAntialiasingRenderer::finishSubmission(bool wasSubmitted) noexcept 
     }
     pendingFallbackPostOpaqueDepthCleared_ = false;
     hasPendingCommit_ = false;
+    hasPreparedOpaqueMotionVectors_ = false;
 }
 
 TemporalAntialiasingPreparedFrame TemporalAntialiasingRenderer::prepareFrame(
     const TemporalAntialiasingCameraSnapshot& currentCameraSnapshot, bool enabled) noexcept {
     activeResolvedColorTexture_ = nullptr;
     activeHalfResolutionLinearDepthTexture_ = nullptr;
+    activePreviousHalfResolutionLinearDepthTexture_ = nullptr;
+    hasPreparedOpaqueMotionVectors_ = false;
+    preparedOpaqueWriteSlotIndex_ = 0U;
     activeContrastAdaptiveSharpeningStrength_ = 0.0f;
     lastMotionVectorEncodeMilliseconds_ = 0.0;
     lastResolveEncodeMilliseconds_ = 0.0;
@@ -172,6 +181,48 @@ TemporalAntialiasingPreparedFrame TemporalAntialiasingRenderer::prepareFrame(
     return prepared;
 }
 
+bool TemporalAntialiasingRenderer::recordOpaqueMotionVectorsPass(
+    SDL_GPUCommandBuffer* commandBuffer, const TemporalAntialiasingPreparedFrame& preparedFrame,
+    const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms, SDL_GPUBuffer* visibilityDepthBuffer,
+    bool hasVisibilityDepth) noexcept {
+    hasPreparedOpaqueMotionVectors_ = false;
+    activePreviousHalfResolutionLinearDepthTexture_ = nullptr;
+    if (!preparedFrame.active || !isInitialized() || commandBuffer == nullptr) {
+        return true;
+    }
+    if (!detail::ensureTemporalAntialiasingResourcesAllocated(device_, preparedFrame.cameraSnapshot.targetWidthPixels,
+                                                              preparedFrame.cameraSnapshot.targetHeightPixels,
+                                                              resources_)) {
+        return false;
+    }
+    if (!fallbackPostOpaqueDepthCleared_) {
+        if (!device::clearSinglePixelFallbackTexture(commandBuffer, fallbackPostOpaqueDepthTexture_, 0.0f)) {
+            return false;
+        }
+        pendingFallbackPostOpaqueDepthCleared_ = true;
+    }
+    const bool validVisibilityDepth = hasVisibilityDepth && visibilityDepthBuffer != nullptr;
+    const TemporalAntialiasingFrameUniforms frameUniforms = detail::buildTemporalAntialiasingFrameUniforms(
+        preparedFrame, cameraFrameUniforms, resources_, committedFrameSequenceIndex_ + 1U, validVisibilityDepth, false);
+    SDL_GPUBuffer* const boundDepthBuffer =
+        validVisibilityDepth ? visibilityDepthBuffer : fallbackVisibilityDepthBuffer_;
+    SDL_GPUTexture* const previousDepthTexture =
+        resources_.halfResolutionLinearDepthTextures[preparedFrame.readHistorySlotIndex];
+    SDL_GPUTexture* const currentDepthTexture =
+        resources_.halfResolutionLinearDepthTextures[preparedFrame.writeHistorySlotIndex];
+    if (!detail::recordTemporalMotionVectorComputePass(
+            commandBuffer, generateMotionVectorsPipeline_, nearestClampSampler_, previousDepthTexture,
+            fallbackPostOpaqueDepthTexture_, boundDepthBuffer, resources_, currentDepthTexture, frameUniforms,
+            lastMotionVectorEncodeMilliseconds_)) {
+        return false;
+    }
+    activeHalfResolutionLinearDepthTexture_ = currentDepthTexture;
+    activePreviousHalfResolutionLinearDepthTexture_ = previousDepthTexture;
+    hasPreparedOpaqueMotionVectors_ = true;
+    preparedOpaqueWriteSlotIndex_ = preparedFrame.writeHistorySlotIndex;
+    return true;
+}
+
 bool TemporalAntialiasingRenderer::recordPasses(
     SDL_GPUCommandBuffer* commandBuffer, const TemporalAntialiasingPreparedFrame& preparedFrame,
     const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,
@@ -185,7 +236,7 @@ bool TemporalAntialiasingRenderer::recordPasses(
                                                               resources_)) {
         return false;
     }
-    if (!fallbackPostOpaqueDepthCleared_) {
+    if (!fallbackPostOpaqueDepthCleared_ && !pendingFallbackPostOpaqueDepthCleared_) {
         if (!device::clearSinglePixelFallbackTexture(commandBuffer, fallbackPostOpaqueDepthTexture_, 0.0f)) {
             return false;
         }
@@ -210,7 +261,10 @@ bool TemporalAntialiasingRenderer::recordPasses(
     SDL_GPUTexture* const resolvedHistoryColorTexture =
         resources_.historyColorTextures[preparedFrame.writeHistorySlotIndex];
 
-    if (!detail::recordTemporalMotionVectorComputePass(
+    const bool canReuseOpaqueMotionVectors = hasPreparedOpaqueMotionVectors_ && !validPostOpaqueDepth &&
+                                             preparedOpaqueWriteSlotIndex_ == preparedFrame.writeHistorySlotIndex;
+    if (!canReuseOpaqueMotionVectors &&
+        !detail::recordTemporalMotionVectorComputePass(
             commandBuffer, generateMotionVectorsPipeline_, nearestClampSampler_, previousDepthTexture,
             boundPostOpaqueDepthTexture, boundDepthBuffer, resources_, currentDepthTexture, frameUniforms,
             lastMotionVectorEncodeMilliseconds_)) {
