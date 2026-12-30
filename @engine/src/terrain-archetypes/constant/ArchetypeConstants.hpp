@@ -3,7 +3,6 @@
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "surface-relief/constant/GeologicalMaterialOpticsConstants.hpp"
-#include "surface-relief/constant/MagmaOceanCrustConstants.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -17,7 +16,7 @@ inline constexpr float fallbackSurfaceRoughness = 0.85f;
 inline constexpr double defaultPlanetRadiusMeters = 6'371'000.0;
 inline constexpr double defaultSurfaceTemperatureKelvin = 288.15;
 
-// Silicate solidus, liquidus, percolation, and cooling-crust thermal anchors from authoritative simulation EOS.
+// Silicate solidus, liquidus, percolation, and fluid-depth anchors from authoritative simulation EOS.
 inline constexpr double silicateSolidusTemperatureKelvin = simulation::planetColumns::basaltSolidusTemperatureKelvin;
 inline constexpr double silicateLiquidusTemperatureKelvin = simulation::planetColumns::basaltLiquidusTemperatureKelvin;
 inline constexpr double silicateMeltPercolationThreshold = simulation::planetColumns::crustMeltPercolationThreshold;
@@ -26,71 +25,13 @@ inline constexpr double minimumMoltenSurfaceTemperatureKelvin =
 inline constexpr double moltenTemperatureGateSpanKelvin = 120.0;
 inline constexpr double moltenSilicateMinimumLiquidFraction = 0.02;
 inline constexpr double moltenSilicateFullLiquidFraction = 0.25;
-inline constexpr double moltenCrustSuperheatedMeltoutStartKelvin =
-    surfaceExplorer::magmaCrustSuperheatedMeltoutStartKelvin;
-inline constexpr double moltenCrustSuperheatedMeltoutCompleteKelvin =
-    surfaceExplorer::magmaCrustSuperheatedMeltoutCompleteKelvin;
 inline constexpr double moltenMinimumFluidDepthMeters = 0.25;
 inline constexpr double moltenMaximumFluidDepthReferenceMeters = 500.0;
 inline constexpr double moltenMinimumCrustReferenceMeters = 50.0;
-inline constexpr double moltenCrustLargeShieldScaleMeters = 63.0;
-inline constexpr double moltenCrustRaftPlateScaleMeters = 28.0;
-inline constexpr double moltenCrustSubFractureScaleMeters = 10.5;
-inline constexpr double moltenCrustMacroConvectionScaleMeters = 336.0;
-inline constexpr double moltenCrustMesoConvectionScaleMeters = 168.0;
-inline constexpr double moltenCrustMegaConvectionScaleMeters = 672.0;
-inline constexpr double moltenCrustDomainWarpScaleMeters = 14.0;
-inline constexpr double moltenCrustSurfaceRoughnessScaleMeters = 5.25;
-inline constexpr double moltenCrustLargeShieldWarpAmplitudeMeters = 5.40;
-inline constexpr double moltenCrustDomainWarpAmplitudeMeters = 1.85;
-inline constexpr double moltenCrustSubFractureWarpAmplitudeMeters = 0.55;
-inline constexpr double moltenCrustShieldElevationAmplitudeMeters = 1.90;
-inline constexpr double moltenCrustRaftElevationAmplitudeMeters = 1.45;
-inline constexpr double moltenCrustFounderElevationAmplitudeMeters = 0.72;
-inline constexpr double moltenCrustRimUpCurlElevationMeters = 0.48;
-inline constexpr double moltenCrustCompressionRidgeBoostMeters = 0.78;
-inline constexpr double moltenCrustTopRoughnessAmplitudeMeters = 0.36;
-inline constexpr double moltenCrustPerSlabBuoyancyAmplitudeMeters = 0.46;
-inline constexpr double moltenCrustMaximumTiltRiseMeters = 1.55;
-inline constexpr double moltenCrustMaximumTiltDropMeters = 1.65;
-inline constexpr double moltenCrustFractureRecessMeters = 0.90;
-inline constexpr double moltenCrustUpwellingPoolRecessMeters = 1.35;
-inline constexpr double moltenCrustSolidifiedSeamRecessMeters = 0.22;
-inline constexpr double moltenCrustSlabWallWidthMeters = 0.58;
-inline constexpr double moltenCrustSecondarySlabWallWidthMeters = 0.40;
-inline constexpr double moltenCrustPrimaryRiftMaximumHalfWidthMeters = 1.15;
-inline constexpr double moltenCrustSecondaryRiftWidthRatio = 0.26;
-inline constexpr double moltenCrustCompressionRiftScale = 0.58;
-inline constexpr double moltenCrustUpwellingPoolErosionMeters = 7.8;
-inline constexpr double moltenCrustSubductionOverflowStartMeters = 0.24;
-inline constexpr double moltenCrustSubductionOverflowFullMeters = -0.82;
-inline constexpr double moltenCrustReliefFilterFadeStartMeters = 1.2;
-inline constexpr double moltenCrustReliefFilterFadeEndMeters = 10.0;
-inline constexpr double moltenCrustOldSlabTemperatureRatio = 0.42;
-inline constexpr double moltenCrustOldSlabMinimumKelvin = 560.0;
-inline constexpr double moltenCrustOldSlabMaximumKelvin = 1'200.0;
-inline constexpr double moltenCrustMidSlabTemperatureRatio = 0.52;
-inline constexpr double moltenCrustMidSlabMinimumKelvin = 700.0;
-inline constexpr double moltenCrustMidSlabMaximumKelvin = 1'420.0;
-inline constexpr double moltenCrustYoungSlabTemperatureRatio = 0.64;
-inline constexpr double moltenCrustYoungSlabMinimumKelvin = 860.0;
-inline constexpr double moltenCrustYoungSlabMaximumKelvin = 1'680.0;
-inline constexpr double moltenCrustRimLowerLipTemperatureRatio = 0.84;
-inline constexpr double moltenCrustRimLowerLipMinimumKelvin = 1'250.0;
-inline constexpr double moltenCrustRimLowerLipMaximumKelvin = 2'080.0;
-inline constexpr double moltenCrustRimMidWallTemperatureRatio = 0.72;
-inline constexpr double moltenCrustRimMidWallMinimumKelvin = 1'020.0;
-inline constexpr double moltenCrustRimMidWallMaximumKelvin = 1'820.0;
-inline constexpr double moltenCrustSlabCenterCoolingScale = 0.94;
-inline constexpr double moltenCrustSlabMarginConductionReachMeters = 3.5;
-inline constexpr double moltenCrustMinimumChilledSkinKelvin = moltenCrustOldSlabMinimumKelvin;
 
-// Dark charcoal vesicular crust slabs and dark glassy molten silicate reflectance anchors
-// (Pollack, Toon & Khare 1973; Kokaly et al. 2017; docs/credits.md). Visible incandescence is purely Planck emission.
+// Dark vesicular silicate reflectance anchors (Pollack, Toon & Khare 1973; Kokaly et al. 2017; docs/credits.md).
 inline constexpr glm::vec3 chilledSilicateCrustAlbedoRgb{0.088f, 0.076f, 0.070f};
 inline constexpr float chilledSilicateCrustRoughness = 0.76f;
-inline constexpr glm::vec3 incandescentFractureLinearAlbedoRgb{0.055f, 0.042f, 0.036f};
-inline constexpr float moltenFractureSurfaceRoughness = 0.28f;
 inline constexpr glm::vec3 moltenSilicateOpticalAbsorptionRgb{12.0f, 18.0f, 28.0f};
 
 // Column-local liquid water ocean classification and seabed/fluid optical anchors (zero global sea level).

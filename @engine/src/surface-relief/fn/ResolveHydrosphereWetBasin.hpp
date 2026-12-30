@@ -1,6 +1,6 @@
 #pragma once
 
-#include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
+#include "surface-relief/fn/EvaluateSolidifiedBasaltCrust.hpp"
 #include "surface-relief/schema/OceanAndSeaIceSurfaceDecomposition.hpp"
 #include "surface-relief/schema/SurfaceHydrosphereReliefFields.hpp"
 
@@ -121,13 +121,13 @@ struct ResolvedHydrosphereWetBasin {
             localWaterSurfaceElevationMeters - hydrosphere.cellWaterSurfaceElevationMeters[cellIndex];
         if (submergenceMeters > 0.0) {
             dryBelowWaterWeight +=
-                std::max(0.0, barycentricWeights[corner]) * magmaCrustSmoothRamp(submergenceMeters, 0.0, 1.0);
+                std::max(0.0, barycentricWeights[corner]) * smoothSurfaceRamp(submergenceMeters, 0.0, 1.0);
         }
     }
     if (dryBelowWaterWeight >= 0.5 || dryBelowWaterWeight >= wetWeightSum) {
         return resolved;
     }
-    const double wetDomainWeight = magmaCrustSmoothRamp(wetWeightSum, 0.0, 0.02);
+    const double wetDomainWeight = smoothSurfaceRamp(wetWeightSum, 0.0, 0.02);
     if (!(wetDomainWeight > 0.0)) {
         return resolved;
     }
@@ -138,7 +138,7 @@ struct ResolvedHydrosphereWetBasin {
     resolved.wetCornerIceFraction = hasIceData ? std::clamp(weightedIceFraction / wetWeightSum, 0.0, 1.0) : 0.0;
     resolved.cellAverageIceThicknessMeters = hasIceData ? std::max(0.0, weightedIceThickness / wetWeightSum) : 0.0;
     resolved.wetDomainWeight = wetDomainWeight;
-    resolved.nearbyWaterWeight = magmaCrustSmoothRamp(wetWeightSum, 0.08, 0.45);
+    resolved.nearbyWaterWeight = smoothSurfaceRamp(wetWeightSum, 0.08, 0.45);
     resolved.activeBasinWeights = activeBasinWeights;
     return resolved;
 }

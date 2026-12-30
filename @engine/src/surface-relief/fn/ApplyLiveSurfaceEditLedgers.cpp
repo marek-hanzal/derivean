@@ -5,8 +5,8 @@
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/CompositeWaterFlowSeaIceOverlay.hpp"
-#include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
+#include "surface-relief/fn/EvaluateSolidifiedBasaltCrust.hpp"
 #include "surface-relief/fn/InternalGeologicalLayerStack.hpp"
 #include "surface-relief/fn/SurfaceOpticalPropertiesHelpers.hpp"
 
@@ -139,7 +139,7 @@ bool applyLiveSurfaceEditLedgersToSample(const SurfaceRelief& relief, glm::dvec3
         waterState.seaIceSurfaceAlbedoRgb = glm::vec3{0.0f};
         waterState.dryBedAlbedoRgb = updatedDryBedAlbedoRgb;
         const float depthWetnessFraction =
-            static_cast<float>(magmaCrustSmoothRamp(waterState.effectiveWaterDepthMeters, 0.0, 0.05));
+            static_cast<float>(smoothSurfaceRamp(waterState.effectiveWaterDepthMeters, 0.0, 0.05));
         waterState.seabedWetnessFraction =
             std::clamp(std::max(previousSeabedWetnessFraction, depthWetnessFraction), 0.0f, 1.0f);
 

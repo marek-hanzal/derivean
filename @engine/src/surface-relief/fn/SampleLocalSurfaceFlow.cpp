@@ -3,7 +3,9 @@
 #include "surface-relief/fn/InternalLocalFlowBilinearStencil.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <glm/geometric.hpp>
 
 namespace derivean::engine::surfaceExplorer {
@@ -47,7 +49,7 @@ bool chartBoundsOverlapLocalSurfaceFlow(const LocalSurfaceFlowSnapshot& patch, c
 bool sampleLocalSurfaceFlowOverlay(
     const LocalSurfaceFlowSnapshot& patch, glm::dvec3 surfaceDirection, double baseElevationMeters,
     float baseTemperatureKelvin, glm::vec3 baseAlbedoRgb, double& outElevationMeters, float& outTemperatureKelvin,
-    glm::vec3& outAlbedoRgb, double filterWidthMeters, bool photometricAreaAverageOnly,
+    glm::vec3& outAlbedoRgb, double /*filterWidthMeters*/, bool /*photometricAreaAverageOnly*/,
     double* flowOverlayBlendWeightOut, glm::vec3* flowOverlayPatchAlbedoOut, float* blendedMobileDepthMetersOut,
     float* blendedWaveExposureFractionOut, float* blendedBreakingFoamFractionOut,
     float* blendedSurfaceVelocityEastMetersPerSecondOut, float* blendedSurfaceVelocitySouthMetersPerSecondOut,
@@ -66,16 +68,8 @@ bool sampleLocalSurfaceFlowOverlay(
                                       stencil.secondRowIndex * stride + stencil.firstColumnIndex,
                                       stencil.secondRowIndex * stride + stencil.secondColumnIndex, stencil.weightEast,
                                       stencil.weightSouth, patchElevation);
-    float patchTemperature = blended.temperatureKelvin;
-    glm::vec3 patchAlbedo = blended.matteAlbedoRgb;
-    float patchMoltenPlateWeight = 0.0f;
-    if (patch.fluidKind == SurfaceFlowFluidKind::Magma) {
-        static_cast<void>(applyMagmaOceanCrustToFlowOverlay(
-            patch, surfaceDirection, filterWidthMeters, static_cast<double>(blended.bulkTemperatureKelvin),
-            static_cast<double>(blended.mobileDepthMeters), static_cast<double>(blended.liquidMassFraction),
-            patchElevation, patchTemperature, patchAlbedo, false, photometricAreaAverageOnly, 0.0, 0.0, 0.0, nullptr,
-            nullptr, &patchMoltenPlateWeight));
-    }
+    const float patchTemperature = blended.temperatureKelvin;
+    const glm::vec3 patchAlbedo = blended.matteAlbedoRgb;
     const double radialClearance = patch.halfExtentMeters - stencil.radialDistanceMeters;
     double radialBlendWeight = 1.0;
     if (patch.edgeBlendMarginMeters > 0.0 && radialClearance < patch.edgeBlendMarginMeters) {
@@ -90,44 +84,22 @@ bool sampleLocalSurfaceFlowOverlay(
     if (!(blendWeight > 0.0)) {
         return false;
     }
-    double outerBaseElevation = baseElevationMeters;
-    float outerBaseTemperature = baseTemperatureKelvin;
-    glm::vec3 outerBaseAlbedo = baseAlbedoRgb;
-    float outerCrustActivityWeight = 0.0f;
-    float outerMoltenPlateWeight = 0.0f;
-    double outerBulkTemperatureKelvin = 0.0;
-    if (!gateNonWaterByShorelineOccupancy && patch.fluidKind == SurfaceFlowFluidKind::Magma && blendWeight < 1.0 &&
-        static_cast<double>(blended.mobileDepthMeters) > magmaCrustMinimumDepthMeters) {
-        outerBulkTemperatureKelvin =
-            std::max(static_cast<double>(baseTemperatureKelvin), static_cast<double>(blended.bulkTemperatureKelvin));
-        static_cast<void>(applyMagmaOceanCrustToFlowOverlay(
-            patch, surfaceDirection, filterWidthMeters, outerBulkTemperatureKelvin,
-            static_cast<double>(blended.mobileDepthMeters), static_cast<double>(blended.liquidMassFraction),
-            outerBaseElevation, outerBaseTemperature, outerBaseAlbedo, true, photometricAreaAverageOnly, 0.0, 0.0, 0.0,
-            &outerCrustActivityWeight, nullptr, &outerMoltenPlateWeight));
-    }
     const bool isDrainedWaterPatch = patch.fluidKind == SurfaceFlowFluidKind::Water &&
                                      patch.mobileDepthMeters.size() >= stride * stride &&
                                      !(blended.mobileDepthMeters > 0.0f);
     const double effectivePatchElevationMeters =
-        isDrainedWaterPatch ? std::min(patchElevation, outerBaseElevation) : patchElevation;
-    outElevationMeters = outerBaseElevation + blendWeight * (effectivePatchElevationMeters - outerBaseElevation);
+        isDrainedWaterPatch ? std::min(patchElevation, baseElevationMeters) : patchElevation;
+    outElevationMeters = baseElevationMeters + blendWeight * (effectivePatchElevationMeters - baseElevationMeters);
     outTemperatureKelvin =
-        outerBaseTemperature + static_cast<float>(blendWeight) * (patchTemperature - outerBaseTemperature);
-    outAlbedoRgb = outerBaseAlbedo + static_cast<float>(blendWeight) * (patchAlbedo - outerBaseAlbedo);
-    const double clampedOuterCrustWeight = std::clamp(static_cast<double>(outerCrustActivityWeight), 0.0, 1.0);
-    const double effectiveOverlayWeight = blendWeight + (1.0 - blendWeight) * clampedOuterCrustWeight;
+        baseTemperatureKelvin + static_cast<float>(blendWeight) * (patchTemperature - baseTemperatureKelvin);
+    outAlbedoRgb = baseAlbedoRgb + static_cast<float>(blendWeight) * (patchAlbedo - baseAlbedoRgb);
     const auto assignOutput = [](auto* destination, auto value) noexcept {
         if (destination != nullptr) {
             *destination = value;
         }
     };
-    assignOutput(flowOverlayBlendWeightOut, effectiveOverlayWeight);
-    assignOutput(flowOverlayPatchAlbedoOut,
-                 effectiveOverlayWeight > 1.0e-6
-                     ? (outerBaseAlbedo +
-                        static_cast<float>(blendWeight / effectiveOverlayWeight) * (patchAlbedo - outerBaseAlbedo))
-                     : patchAlbedo);
+    assignOutput(flowOverlayBlendWeightOut, blendWeight);
+    assignOutput(flowOverlayPatchAlbedoOut, patchAlbedo);
     assignOutput(blendedMobileDepthMetersOut, blended.mobileDepthMeters);
     assignOutput(blendedWaveExposureFractionOut, blended.waveExposureFraction);
     assignOutput(blendedBreakingFoamFractionOut, blended.shallowWaterBreakingFoamFraction);
@@ -137,17 +109,8 @@ bool sampleLocalSurfaceFlowOverlay(
     assignOutput(blendedSurfaceVelocitySouthMetersPerSecondOut,
                  resolveBlendedSurfaceFlowVelocityComponentMetersPerSecond(
                      blendWeight, blended.surfaceVelocitySouthMetersPerSecond));
-    const float blendFloat = static_cast<float>(blendWeight);
-    const float combinedMoltenWeight =
-        blendFloat * patchMoltenPlateWeight + (1.0f - blendFloat) * outerMoltenPlateWeight;
-    const float combinedMoltenBulkKelvin =
-        combinedMoltenWeight > 1.0e-4f
-            ? (blendFloat * patchMoltenPlateWeight * blended.bulkTemperatureKelvin +
-               (1.0f - blendFloat) * outerMoltenPlateWeight * static_cast<float>(outerBulkTemperatureKelvin)) /
-                  combinedMoltenWeight
-            : 0.0f;
-    assignOutput(blendedMoltenPlateWeightOut, combinedMoltenWeight);
-    assignOutput(blendedMoltenBulkTemperatureKelvinOut, combinedMoltenBulkKelvin);
+    assignOutput(blendedMoltenPlateWeightOut, 0.0f);
+    assignOutput(blendedMoltenBulkTemperatureKelvinOut, 0.0f);
     const std::size_t expectedCells = stride * stride;
     const bool hasAuthoritativeMagmaLiquidFraction =
         patch.fluidKind == SurfaceFlowFluidKind::Magma && patch.liquidMassFraction.size() >= expectedCells;
@@ -177,6 +140,69 @@ double sampleLocalSurfaceFlowMobileDepthMeters(const LocalSurfaceFlowSnapshot& p
         std::clamp((localMeters.y + patch.halfExtentMeters) / patch.cellSpacingMeters, 0.0, sideLimit));
     const std::size_t index = rowIndex * static_cast<std::size_t>(patch.gridSideCells) + columnIndex;
     return index < patch.mobileDepthMeters.size() ? static_cast<double>(patch.mobileDepthMeters[index]) : 0.0;
+}
+
+double sampleLocalSurfaceFlowNonWaterThicknessMeters(const LocalSurfaceFlowSnapshot& patch,
+                                                     glm::dvec3 surfaceDirection) noexcept {
+    if (!hasValidLocalSurfaceFlowSnapshot(patch) || patch.ambientOnly ||
+        patch.fluidKind == SurfaceFlowFluidKind::Water) {
+        return 0.0;
+    }
+    detail::LocalFlowBilinearCellStencil stencil{};
+    if (!detail::resolveLocalFlowBilinearCellStencil(patch, surfaceDirection, stencil)) {
+        return 0.0;
+    }
+    const std::size_t expectedCells = stencil.stride * stencil.stride;
+    const bool hasMobileDepth = patch.mobileDepthMeters.size() >= expectedCells;
+    const bool hasAccretedThickness = patch.accretedBedThicknessMeters.size() >= expectedCells;
+    if (!hasMobileDepth && !hasAccretedThickness) {
+        return 1.0;
+    }
+    const auto readCellThicknessMeters = [&](std::size_t row, std::size_t column) noexcept -> double {
+        const std::size_t cellIndex = row * stencil.stride + column;
+        const double mobileMeters = hasMobileDepth && std::isfinite(patch.mobileDepthMeters[cellIndex])
+                                        ? std::max(0.0, static_cast<double>(patch.mobileDepthMeters[cellIndex]))
+                                        : 0.0;
+        const double accretedMeters =
+            hasAccretedThickness && std::isfinite(patch.accretedBedThicknessMeters[cellIndex])
+                ? std::max(0.0, static_cast<double>(patch.accretedBedThicknessMeters[cellIndex]))
+                : 0.0;
+        return mobileMeters + accretedMeters;
+    };
+    const std::array<double, 4U> cornerThicknessesMeters{{
+        readCellThicknessMeters(stencil.firstRowIndex, stencil.firstColumnIndex),
+        readCellThicknessMeters(stencil.firstRowIndex, stencil.secondColumnIndex),
+        readCellThicknessMeters(stencil.secondRowIndex, stencil.firstColumnIndex),
+        readCellThicknessMeters(stencil.secondRowIndex, stencil.secondColumnIndex),
+    }};
+    const std::array<double, 4U> cornerWeights{{
+        (1.0 - stencil.weightEast) * (1.0 - stencil.weightSouth),
+        stencil.weightEast * (1.0 - stencil.weightSouth),
+        (1.0 - stencil.weightEast) * stencil.weightSouth,
+        stencil.weightEast * stencil.weightSouth,
+    }};
+    double interpolatedThicknessMeters = 0.0;
+    double occupiedWeightSum = 0.0;
+    bool allOccupied = true;
+    bool allEmpty = true;
+    for (std::size_t cornerIndex = 0U; cornerIndex < 4U; ++cornerIndex) {
+        const double thicknessMeters = cornerThicknessesMeters[cornerIndex];
+        interpolatedThicknessMeters += cornerWeights[cornerIndex] * thicknessMeters;
+        const bool isOccupied = thicknessMeters > static_cast<double>(localSurfaceFlowWettingThresholdMeters);
+        if (isOccupied) {
+            occupiedWeightSum += cornerWeights[cornerIndex];
+        }
+        allOccupied = allOccupied && isOccupied;
+        allEmpty = allEmpty && !isOccupied;
+    }
+    if (allEmpty) {
+        return 0.0;
+    }
+    if (allOccupied) {
+        return interpolatedThicknessMeters;
+    }
+    const float occupancyBlend = computeShorelineOverlayOccupancyBlend(occupiedWeightSum, interpolatedThicknessMeters);
+    return static_cast<double>(occupancyBlend) * interpolatedThicknessMeters;
 }
 
 } // namespace derivean::engine::surfaceExplorer

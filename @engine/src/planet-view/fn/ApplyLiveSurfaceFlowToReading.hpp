@@ -7,7 +7,7 @@
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluateLocalSurfaceFlowSnapshot.hpp"
-#include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
+#include "surface-relief/fn/EvaluateSolidifiedBasaltCrust.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/SampleAuthoritativeSurfaceElevation.hpp"
 #include "surface-relief/schema/SurfaceOpticalProperties.hpp"
@@ -114,7 +114,7 @@ struct LiveSurfaceFlowReadingOverlay {
         const double blend = std::isfinite(ocean.seaIceBlendWeight)
                                  ? std::clamp(static_cast<double>(ocean.seaIceBlendWeight), 0.0, 1.0)
                                  : 0.0;
-        const double shorelineIceTaper = surfaceExplorer::magmaCrustSmoothRamp(result.waterDepthMeters, 0.05, 0.60);
+        const double shorelineIceTaper = surfaceExplorer::smoothSurfaceRamp(result.waterDepthMeters, 0.05, 0.60);
         result.surfaceIceFraction = concentration > 0.0 ? (concentration * shorelineIceTaper) : blend;
     }
     result.matteAlbedoRgb = sample.matteAlbedoRgb;

@@ -12,44 +12,7 @@ namespace derivean::engine::sandboxPlanet {
     return degrees * (std::numbers::pi / 180.0);
 }
 
-// 1. MoltenSilicateOcean: square active silicate melt basin with incandescent chilled rim.
-inline constexpr SandboxIslandDescriptor moltenSilicateShowcaseIsland{
-    .targetArchetype = terrainArchetypes::ArchetypeIdentifier::MoltenSilicateOcean,
-    .centerLatitudeRadians = degreesToRadians(26.0),
-    .centerLongitudeRadians = degreesToRadians(-72.0),
-    .halfWidthRadians = degreesToRadians(5.0),
-    .halfHeightRadians = degreesToRadians(5.0),
-    .cornerRoundingRadians = degreesToRadians(0.75),
-    .coastalShelfWidthRadians = degreesToRadians(3.0),
-    .interiorRampWidthRadians = degreesToRadians(2.4),
-    .marginTemplate = {.elevationMeters = 45.0,
-                       .waterDepthMeters = 0.0,
-                       .basaltThicknessMeters = 8'500.0,
-                       .lithosphereThicknessMeters = 1'100.0,
-                       .mantleTemperatureKelvin = 1'850.0,
-                       .crustTemperatureKelvin = 1'460.0,
-                       .surfaceTemperatureKelvin = 1'460.0,
-                       .surfaceHeatFluxWattsPerSquareMeter = 240.0,
-                       .basalHeatFluxWattsPerSquareMeter = 0.85,
-                       .crustAgeGigayears = 0.0,
-                       .brittleDamage = 0.12,
-                       .maficVolcanicEdificeThicknessMeters = 140.0},
-    .peakTemplate = {.elevationMeters = 145.0,
-                     .waterDepthMeters = 0.0,
-                     .basaltThicknessMeters = 7'500.0,
-                     .lithosphereThicknessMeters = 250.0,
-                     .mantleTemperatureKelvin = 1'920.0,
-                     .crustTemperatureKelvin = 1'860.0,
-                     .surfaceTemperatureKelvin = 1'860.0,
-                     .surfaceHeatFluxWattsPerSquareMeter = 680.0,
-                     .basalHeatFluxWattsPerSquareMeter = 1.40,
-                     .crustAgeGigayears = 0.0,
-                     .brittleDamage = 0.05,
-                     .maficVolcanicEdificeThicknessMeters = 420.0},
-    .coastalShelfTemplate = volcanicBasaltShelfColumnTemplate,
-};
-
-// 2. OrogenicFoldBelt: square alpine cordillera massif with thickened crust and brittle fold damage.
+// 1. OrogenicFoldBelt: square alpine cordillera massif with thickened crust and brittle fold damage.
 inline constexpr SandboxIslandDescriptor orogenicFoldBeltShowcaseIsland{
     .targetArchetype = terrainArchetypes::ArchetypeIdentifier::OrogenicFoldBelt,
     .centerLatitudeRadians = degreesToRadians(28.0),

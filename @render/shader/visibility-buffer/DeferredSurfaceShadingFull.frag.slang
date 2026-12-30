@@ -1,3 +1,3 @@
-// Full fallback Fullscreen Deferred Shading Pass supporting molten crust hierarchy, opaque molten fluid crust,
-// solar-eclipse penumbra raymarching, and ultra-far (>256 km) orbital atmospheric shell integration.
+// Full Fullscreen Deferred Shading Pass supporting consolidated sea-ice opaque fluid, solar-eclipse penumbra
+// raymarching, volumetric clouds, and ultra-far (>256 km) orbital atmospheric shell integration.
 #include "visibility-buffer/DeferredSurfaceShadingBody.slang"

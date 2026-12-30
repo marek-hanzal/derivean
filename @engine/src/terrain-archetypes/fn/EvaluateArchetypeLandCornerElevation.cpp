@@ -1,4 +1,4 @@
-// Cohesive archetype land-corner macro elevation dispatcher (255 lines): evaluates weighted regional archetype
+// Cohesive archetype land-corner macro elevation dispatcher (243 lines): evaluates weighted regional archetype
 // relief channels and extracts coupled GeologicalColumnMacroCoupling metadata for Band A/B consumers.
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
 
@@ -12,7 +12,6 @@
 #include "terrain-archetypes/fn/InternalGlacialCryosphereField.hpp"
 #include "terrain-archetypes/fn/InternalHumusCanopyFloorField.hpp"
 #include "terrain-archetypes/fn/InternalJointedAreniteField.hpp"
-#include "terrain-archetypes/fn/InternalMoltenCrustSlabField.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicFoldBeltField.hpp"
 #include "terrain-archetypes/fn/InternalPlanetaryLandformOperators.hpp"
 #include "terrain-archetypes/fn/InternalStratifiedIncisionField.hpp"
@@ -54,19 +53,8 @@ void storeCachedPointSample(ArchetypeCachedPointSample* cachedPointOut, Archetyp
         composition.threeDimensionalMacroAmplitudeMeters * landNyquist * threeDimensionalGate;
     switch (identifier) {
     case ArchetypeIdentifier::Fallback:
+    case ArchetypeIdentifier::MoltenSilicateOcean:
         return 0.0;
-    case ArchetypeIdentifier::MoltenSilicateOcean: {
-        const double nyquist =
-            1.0 - detail::evaluateHermiteSmoothStep(moltenCrustReliefFilterFadeStartMeters,
-                                                    moltenCrustReliefFilterFadeEndMeters, safeFilterWidthMeters);
-        const double temperature =
-            detail::sanitizeFiniteDouble(worldContext.surfaceTemperatureKelvin, silicateSolidusTemperatureKelvin);
-        const double liquid = detail::sanitizeClampedUnitDouble(worldContext.surfaceLiquidFraction);
-        return detail::evaluateMoltenCrustSlabFieldSample(
-                   surfaceMeters, planetRadiusMeters, worldContext.planetSeed, temperature, liquid,
-                   std::clamp(clampedDetailBudget * nyquist, 0.0, 1.0), safeFilterWidthMeters)
-            .reliefMeters;
-    }
     case ArchetypeIdentifier::LiquidWaterOcean: {
         const double nyquist = 1.0 - detail::evaluateHermiteSmoothStep(1.25, 6.0, safeFilterWidthMeters);
         const double waterDepth = detail::sanitizeNonNegativeDouble(worldContext.waterDepthMeters);

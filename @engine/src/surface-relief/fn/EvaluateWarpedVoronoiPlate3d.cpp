@@ -1,6 +1,4 @@
-#include "surface-relief/fn/EvaluateMagmaCrustVoronoi.hpp"
-#include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
-#include "surface-relief/fn/InternalMagmaCrustVoronoi.hpp"
+#include "surface-relief/fn/EvaluateWarpedVoronoiPlate3d.hpp"
 
 #include <algorithm>
 #include <array>
@@ -12,32 +10,33 @@
 namespace derivean::engine::surfaceExplorer::detail {
 namespace {
 
-[[nodiscard]] std::uint64_t advanceMagmaCrustSplitMix64(std::uint64_t state) noexcept {
+// Deterministic SplitMix64 mixing (Steele, Lea & Flood 2014; docs/credits.md).
+[[nodiscard]] std::uint64_t advanceWarpedVoronoiSplitMix64(std::uint64_t state) noexcept {
     state += 0x9E3779B97F4A7C15ULL;
     state = (state ^ (state >> 30U)) * 0xBF58476D1CE4E5B9ULL;
     state = (state ^ (state >> 27U)) * 0x94D049BB133111EBULL;
     return state ^ (state >> 31U);
 }
 
-[[nodiscard]] std::uint64_t hashMagmaCrustLattice3d(std::int64_t cellX, std::int64_t cellY, std::int64_t cellZ,
-                                                    std::uint64_t seed) noexcept {
-    return advanceMagmaCrustSplitMix64(seed ^ (static_cast<std::uint64_t>(cellX) * 0x9E3779B97F4A7C15ULL) ^
-                                       (static_cast<std::uint64_t>(cellY) * 0xBF58476D1CE4E5B9ULL) ^
-                                       (static_cast<std::uint64_t>(cellZ) * 0x94D049BB133111EBULL));
+[[nodiscard]] std::uint64_t hashWarpedVoronoiLattice3d(std::int64_t cellX, std::int64_t cellY, std::int64_t cellZ,
+                                                       std::uint64_t seed) noexcept {
+    return advanceWarpedVoronoiSplitMix64(seed ^ (static_cast<std::uint64_t>(cellX) * 0x9E3779B97F4A7C15ULL) ^
+                                          (static_cast<std::uint64_t>(cellY) * 0xBF58476D1CE4E5B9ULL) ^
+                                          (static_cast<std::uint64_t>(cellZ) * 0x94D049BB133111EBULL));
 }
 
-[[nodiscard]] double magmaCrustHashToUnitDouble(std::uint64_t bits) noexcept {
+[[nodiscard]] double warpedVoronoiHashToUnitDouble(std::uint64_t bits) noexcept {
     return static_cast<double>(bits >> 11U) * (1.0 / 9007199254740992.0);
 }
 
-[[nodiscard]] glm::vec3 magmaCrustHashToSignedTripleFloat(std::uint64_t bits) noexcept {
+[[nodiscard]] glm::vec3 warpedVoronoiHashToSignedTripleFloat(std::uint64_t bits) noexcept {
     constexpr float inverseChannel = 2.0f / 2097151.0f;
     return {static_cast<float>(bits & 0x1FFFFFULL) * inverseChannel - 1.0f,
             static_cast<float>((bits >> 21U) & 0x1FFFFFULL) * inverseChannel - 1.0f,
             static_cast<float>((bits >> 42U) & 0x1FFFFFULL) * inverseChannel - 1.0f};
 }
 
-[[nodiscard]] glm::dvec3 evaluateMagmaCrustVectorNoise3d(const glm::dvec3& point, std::uint64_t seed) noexcept {
+[[nodiscard]] glm::dvec3 evaluateWarpedVoronoiVectorNoise3d(const glm::dvec3& point, std::uint64_t seed) noexcept {
     const glm::dvec3 floored = glm::floor(point);
     const glm::vec3 fraction = glm::vec3(point - floored);
     const glm::vec3 smooth = fraction * fraction * (3.0f - 2.0f * fraction);
@@ -45,8 +44,8 @@ namespace {
     const auto baseY = static_cast<std::int64_t>(floored.y);
     const auto baseZ = static_cast<std::int64_t>(floored.z);
     const auto sampleCorner = [&](std::int64_t offsetX, std::int64_t offsetY, std::int64_t offsetZ) noexcept {
-        return magmaCrustHashToSignedTripleFloat(
-            hashMagmaCrustLattice3d(baseX + offsetX, baseY + offsetY, baseZ + offsetZ, seed));
+        return warpedVoronoiHashToSignedTripleFloat(
+            hashWarpedVoronoiLattice3d(baseX + offsetX, baseY + offsetY, baseZ + offsetZ, seed));
     };
     const glm::vec3 corner00 = glm::mix(sampleCorner(0, 0, 0), sampleCorner(1, 0, 0), smooth.x);
     const glm::vec3 corner10 = glm::mix(sampleCorner(0, 1, 0), sampleCorner(1, 1, 0), smooth.x);
@@ -59,17 +58,17 @@ namespace {
 
 } // namespace
 
-MagmaCrustVoronoiPlateHit evaluateVoronoiPlate3d(const glm::dvec3& worldMeters, double cellSizeMeters,
-                                                 std::uint64_t seed) noexcept {
-    // Three-octave jagged non-periodic 3D domain warp (|grad warp| < 0.64) producing crisp angular basalt fractures.
+WarpedVoronoiPlateHit evaluateWarpedVoronoiPlate3d(const glm::dvec3& worldMeters, double cellSizeMeters,
+                                                   std::uint64_t seed) noexcept {
+    // Three-octave jagged non-periodic 3D domain warp (|grad warp| < 0.64) producing crisp angular polygonal plates.
     const double inverseCellSize = 1.0 / cellSizeMeters;
     const glm::dvec3 scaledBase = worldMeters * inverseCellSize;
     const glm::dvec3 coarseNoise =
-        evaluateMagmaCrustVectorNoise3d(scaledBase * (1.0 / 0.64), seed ^ 0x11A2B3C4D5E6F701ULL);
+        evaluateWarpedVoronoiVectorNoise3d(scaledBase * (1.0 / 0.64), seed ^ 0x11A2B3C4D5E6F701ULL);
     const glm::dvec3 fineNoise =
-        evaluateMagmaCrustVectorNoise3d(scaledBase * (1.0 / 0.23), seed ^ 0x44D5E6F708192A34ULL);
+        evaluateWarpedVoronoiVectorNoise3d(scaledBase * (1.0 / 0.23), seed ^ 0x44D5E6F708192A34ULL);
     const glm::dvec3 microNoise =
-        evaluateMagmaCrustVectorNoise3d(scaledBase * (1.0 / 0.10), seed ^ 0x77E8F90A1B2C3D45ULL);
+        evaluateWarpedVoronoiVectorNoise3d(scaledBase * (1.0 / 0.10), seed ^ 0x77E8F90A1B2C3D45ULL);
     const glm::dvec3 scaled = scaledBase + 0.16 * coarseNoise + 0.055 * fineNoise + 0.018 * microNoise;
     const glm::dvec3 cellOrigin = glm::floor(scaled);
     const auto baseX = static_cast<std::int64_t>(cellOrigin.x);
@@ -84,10 +83,10 @@ MagmaCrustVoronoiPlateHit evaluateVoronoiPlate3d(const glm::dvec3& worldMeters, 
     std::uint64_t bestCellHash = 0U;
 
     const auto evaluateCell = [&](std::int64_t offsetX, std::int64_t offsetY, std::int64_t offsetZ) noexcept {
-        const std::uint64_t hash0 = hashMagmaCrustLattice3d(baseX + offsetX, baseY + offsetY, baseZ + offsetZ, seed);
+        const std::uint64_t hash0 = hashWarpedVoronoiLattice3d(baseX + offsetX, baseY + offsetY, baseZ + offsetZ, seed);
         const glm::vec3 offset =
             glm::vec3{static_cast<float>(offsetX), static_cast<float>(offsetY), static_cast<float>(offsetZ)} +
-            (0.5f + 0.40f * magmaCrustHashToSignedTripleFloat(hash0)) - localPosition;
+            (0.5f + 0.40f * warpedVoronoiHashToSignedTripleFloat(hash0)) - localPosition;
         const float distanceSquared = glm::dot(offset, offset);
         if (distanceSquared < bestDistanceSquared) {
             secondDistanceSquared = bestDistanceSquared;
@@ -101,8 +100,8 @@ MagmaCrustVoronoiPlateHit evaluateVoronoiPlate3d(const glm::dvec3& worldMeters, 
         }
     };
 
-    // Probe the owning cell and its two nearest face-adjacent neighbors first to tighten secondDistanceSquared, then
-    // exact-prune the remaining 3x3x3 neighborhood using the guaranteed [0.10, 0.90] feature-point bounds.
+    // Probe the owning cell and its nearest face-adjacent neighbors first to tighten secondDistanceSquared, then
+    // exact-prune the remaining 3x3x3 neighborhood using guaranteed [0.10, 0.90] feature-point bounds.
     const std::int64_t nearX = localPosition.x < 0.5f ? -1 : 1;
     const std::int64_t nearY = localPosition.y < 0.5f ? -1 : 1;
     const std::int64_t nearZ = localPosition.z < 0.5f ? -1 : 1;
@@ -151,29 +150,14 @@ MagmaCrustVoronoiPlateHit evaluateVoronoiPlate3d(const glm::dvec3& worldMeters, 
     const double normalizedEdge = separationLength > 1.0e-9 ? glm::dot(0.5 * (bestOffsetDouble + secondOffsetDouble),
                                                                        separation / separationLength)
                                                             : 0.0;
-    const std::uint64_t phaseHash = advanceMagmaCrustSplitMix64(bestCellHash ^ 0xA24BAED4963EE407ULL);
-    const std::uint64_t periodHash = advanceMagmaCrustSplitMix64(phaseHash);
-    return {std::max(0.0, normalizedEdge) * cellSizeMeters,
-            magmaCrustHashToUnitDouble(phaseHash),
-            0.78 + 0.44 * magmaCrustHashToUnitDouble(periodHash),
-            2.0 * magmaCrustHashToUnitDouble(advanceMagmaCrustSplitMix64(periodHash)) - 1.0,
-            std::clamp(1.0 + 0.34 * fineNoise.x + 0.16 * microNoise.y, 0.55, 1.48),
-            0.6 * fineNoise.z + 0.4 * microNoise.z};
-}
-
-MagmaCrustScaleEvaluation evaluateSingleCrustScale(const glm::dvec3& worldMeters,
-                                                   const MagmaCrustScaleDescriptor& descriptor,
-                                                   double superheatFraction, double elapsedSeconds,
-                                                   double filterWidthMeters, std::uint64_t baseSeed) noexcept {
-    const double detailVisibility = computeScaleDetailVisibility(descriptor, filterWidthMeters);
-    const double canonicalElevationVisibility =
-        computeScaleDetailVisibility(descriptor, canonicalMagmaElevationFilterWidthMeters);
-    if (!(detailVisibility > 1.0e-4) && !(canonicalElevationVisibility > 1.0e-4)) {
-        return {0.0, 0.0, 0.72 - 0.14 * superheatFraction, 0.0, 0.0};
-    }
-    const MagmaCrustVoronoiPlateHit hit = resolveMagmaCrustVoronoiPlateHit(worldMeters, descriptor, baseSeed);
-    return evaluateSingleCrustScaleFromHit(hit, descriptor, detailVisibility, superheatFraction, elapsedSeconds,
-                                           filterWidthMeters, false);
+    const std::uint64_t phaseHash = advanceWarpedVoronoiSplitMix64(bestCellHash ^ 0xA24BAED4963EE407ULL);
+    const std::uint64_t periodHash = advanceWarpedVoronoiSplitMix64(phaseHash);
+    return WarpedVoronoiPlateHit{
+        .edgeDistanceMeters = std::max(0.0, normalizedEdge) * cellSizeMeters,
+        .plateThicknessBias = 2.0 * warpedVoronoiHashToUnitDouble(advanceWarpedVoronoiSplitMix64(periodHash)) - 1.0,
+        .widthModulation = std::clamp(1.0 + 0.34 * fineNoise.x + 0.16 * microNoise.y, 0.55, 1.48),
+        .surfaceRoughness = 0.6 * fineNoise.z + 0.4 * microNoise.z,
+    };
 }
 
 } // namespace derivean::engine::surfaceExplorer::detail

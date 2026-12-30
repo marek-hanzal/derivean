@@ -1,4 +1,4 @@
-// Cohesive RAII GPU service (323 lines): owns portable 32-bit Visibility Buffer targets, shared Reversed-Z Hi-Z
+// Cohesive RAII GPU service (316 lines): owns portable 32-bit Visibility Buffer targets, shared Reversed-Z Hi-Z
 // occlusion pyramid, draw-metadata upload, analytical compute resolve dispatch, and deferred fullscreen shading.
 #include "visibility-buffer/service/VisibilityBufferRenderer.hpp"
 
@@ -301,20 +301,13 @@ void VisibilityBufferRenderer::recordDeferredSurfaceShadingDraw(
     const world::AtmosphereLookupSamplingUniforms resolvedLookup = bindings.atmosphereLookupUniforms != nullptr
                                                                        ? *bindings.atmosphereLookupUniforms
                                                                        : world::AtmosphereLookupSamplingUniforms{};
-    const world::MagmaCrustShaderUniforms resolvedMagma =
-        bindings.magmaCrustUniforms != nullptr ? *bindings.magmaCrustUniforms : world::MagmaCrustShaderUniforms{};
     const world::CascadeShadowShaderUniforms resolvedShadow = bindings.cascadeShadowUniforms != nullptr
                                                                   ? *bindings.cascadeShadowUniforms
                                                                   : world::CascadeShadowShaderUniforms{};
     SDL_PushGPUVertexUniformData(commandBuffer, 0U, &cameraFrameUniforms, sizeof(cameraFrameUniforms));
     SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &surfaceUniforms, sizeof(surfaceUniforms));
     SDL_PushGPUFragmentUniformData(commandBuffer, 1U, &resolvedLookup, sizeof(resolvedLookup));
-    if (useFastFroxelPipeline) {
-        SDL_PushGPUFragmentUniformData(commandBuffer, 2U, &resolvedShadow, sizeof(resolvedShadow));
-    } else {
-        SDL_PushGPUFragmentUniformData(commandBuffer, 2U, &resolvedMagma, sizeof(resolvedMagma));
-        SDL_PushGPUFragmentUniformData(commandBuffer, 3U, &resolvedShadow, sizeof(resolvedShadow));
-    }
+    SDL_PushGPUFragmentUniformData(commandBuffer, 2U, &resolvedShadow, sizeof(resolvedShadow));
     SDL_DrawGPUPrimitives(renderPass, 3U, 1U, 0U, 0U);
     lastDeferredShadingEncodeMilliseconds_ =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();

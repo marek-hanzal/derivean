@@ -1,7 +1,7 @@
 #include "surface-relief/fn/EvaluateObstacleAwareWaterWaveOverlay.hpp"
 
 #include "column-hydrosphere/fn/EvaluateDispersiveOceanWaveSurface.hpp"
-#include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
+#include "surface-relief/fn/EvaluateSolidifiedBasaltCrust.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 
 #include <algorithm>
@@ -94,7 +94,7 @@ void evaluateObstacleAwareDynamicWaterWaveAndFoam(const LocalSurfaceFlowSnapshot
 
     const double openSurfaceFoamFactor =
         (oceanState.effectiveFloeDiameterMeters > 0.5f && std::isfinite(oceanState.effectiveFloeDiameterMeters))
-            ? (1.0 - magmaCrustSmoothRamp(static_cast<double>(oceanState.effectiveFloeDiameterMeters), 0.5, 4.0))
+            ? (1.0 - smoothSurfaceRamp(static_cast<double>(oceanState.effectiveFloeDiameterMeters), 0.5, 4.0))
             : 1.0;
 
     if (localFlow.carriesObstacleAwareWaves) {

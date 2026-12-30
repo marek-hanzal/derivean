@@ -1,5 +1,5 @@
 // Cohesive cubed-sphere globe-tile baker evaluating authoritative multiscale relief, geological optics, craters,
-// macro ocean/sea-ice, regional ponded lakes, and orbital water reflectance into packed atlas textures (280 lines).
+// macro ocean/sea-ice, regional ponded lakes, and orbital water reflectance into packed atlas textures (279 lines).
 #include "globe-tiles/fn/BakeGlobeTile.hpp"
 
 #include "globe-tiles/constant/GlobeTileSettings.hpp"
@@ -7,7 +7,6 @@
 #include "globe-tiles/fn/EncodeBakedGlobeTile.hpp"
 #include "globe-tiles/fn/GlobeCubeProjection.hpp"
 #include "surface-relief/fn/EvaluateGeologicalSurfaceOptics.hpp"
-#include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 #include "surface-relief/fn/EvaluateMultiscaleLandformRelief.hpp"
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 #include "surface-relief/fn/InterpolateSurfaceProcessFields.hpp"

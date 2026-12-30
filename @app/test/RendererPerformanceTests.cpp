@@ -1,4 +1,4 @@
-// Cohesive renderer frame-time and relief gradient performance test suite (716 lines): benchmarks orbital globe,
+// Cohesive renderer frame-time and relief gradient performance test suite (665 lines): benchmarks orbital globe,
 // flat-map, hillshade relief, 3D terrain, and Retina live-ocean coastline budgets across representative epochs.
 #include "GpuContractTests.hpp"
 
@@ -218,58 +218,6 @@ struct SunlitMountainJunction {
         }
     }
     return best;
-}
-
-[[nodiscard]] core::Vector3Double findSunlitMoltenSite(const engine::planetRun::Snapshot& snapshot,
-                                                       glm::dvec3 sunDirectionUnit) {
-    const auto& grid = *snapshot.surfaceGrid();
-    core::Vector3Double bestDirection = grid.cellDirections.front();
-    double bestScore = -1.0e9;
-    for (std::uint32_t columnIndex = 0U; columnIndex < grid.totalCellCount; ++columnIndex) {
-        const auto& direction = grid.cellDirections[columnIndex];
-        const double sunDot = direction.coordinateX * sunDirectionUnit.x + direction.coordinateY * sunDirectionUnit.y +
-                              direction.coordinateZ * sunDirectionUnit.z;
-        const double temperatureKelvin = snapshot.surfaceSkinTemperatureKelvin(columnIndex);
-        const double score = temperatureKelvin + 180.0 * std::clamp(sunDot, -0.1, 0.75);
-        if (score > bestScore) {
-            bestScore = score;
-            bestDirection = direction;
-        }
-    }
-    return bestDirection;
-}
-
-[[nodiscard]] core::Vector3Double findCoolingShorelineSite(const engine::planetRun::Snapshot& snapshot,
-                                                           glm::dvec3 sunDirectionUnit,
-                                                           double targetTemperatureKelvin) {
-    const auto& grid = *snapshot.surfaceGrid();
-    core::Vector3Double bestDirection = grid.cellDirections.front();
-    double bestScore = -1.0e9;
-    for (const auto& edge : grid.edges) {
-        const double firstTemperature = snapshot.surfaceSkinTemperatureKelvin(edge.firstCellIndex);
-        const double secondTemperature = snapshot.surfaceSkinTemperatureKelvin(edge.secondCellIndex);
-        const double minimumTemperature = std::min(firstTemperature, secondTemperature);
-        const double maximumTemperature = std::max(firstTemperature, secondTemperature);
-        if (targetTemperatureKelvin < minimumTemperature || targetTemperatureKelvin > maximumTemperature ||
-            !(maximumTemperature - minimumTemperature > 1.0)) {
-            continue;
-        }
-        const double fraction = (targetTemperatureKelvin - firstTemperature) / (secondTemperature - firstTemperature);
-        const auto& firstDirection = grid.cellDirections[edge.firstCellIndex];
-        const auto& secondDirection = grid.cellDirections[edge.secondCellIndex];
-        const glm::dvec3 interpolated = glm::normalize(
-            glm::dvec3{firstDirection.coordinateX, firstDirection.coordinateY, firstDirection.coordinateZ} *
-                (1.0 - fraction) +
-            glm::dvec3{secondDirection.coordinateX, secondDirection.coordinateY, secondDirection.coordinateZ} *
-                fraction);
-        const double sunDot = glm::dot(interpolated, sunDirectionUnit);
-        const double score = sunDot * 100.0 + (maximumTemperature - minimumTemperature) * 0.05;
-        if (score > bestScore) {
-            bestScore = score;
-            bestDirection = {interpolated.x, interpolated.y, interpolated.z};
-        }
-    }
-    return bestDirection;
 }
 
 struct CoastalOceanSite {
@@ -662,44 +610,45 @@ bool verifyRendererPerformance(render::device::GraphicsDevice&) {
                 passed = false;
             }
 
-            // Apples-to-apples live day-time active surface waves benchmark (unlocked Sandbox L4 showcase basin).
+            // Apples-to-apples live day-time active surface waves benchmark (unlocked Sandbox L4 coastal ocean).
             passed &= scene.planet.leaveLocalSurface().has_value();
-            const engine::planetRun::Configuration magmaConfiguration = makeFastSandboxTestConfiguration(4U);
-            passed &= scene.planet.start(magmaConfiguration) && waitPlanetReady(scene.planet);
-            const auto magmaPrepared = scene.planet.prepare();
-            const auto magmaSnapshot = scene.planet.read().snapshot;
-            if (passed && magmaPrepared && magmaSnapshot) {
-                const auto magmaSun = (*magmaPrepared)->spaceSky.sunDirectionAndIrradianceScale;
-                const glm::dvec3 magmaSunUnit = glm::normalize(glm::dvec3{magmaSun.x, magmaSun.y, magmaSun.z});
-                const core::Vector3Double moltenSite = findSunlitMoltenSite(*magmaSnapshot, magmaSunUnit);
-                passed &= scene.planet.enterLocalSurface(moltenSite, true, 10.0, 0.55, -0.34).has_value();
-                passed &= (drawDesktop(headless, desktop, &frame, &scene) == DesktopFrameResult::Complete);
-                constexpr int waveFrames = 60;
-                const auto waveMetrics = runMeasuredLoop(
-                    "live-waves-alt-10m", headless, desktop, frame, scene, waveFrames,
-                    [&](int) {
-                        return scene.planet.stepSurfaceLiveTime(1.0 / 30.0).has_value();
-                    },
-                    passed);
-                // Post-4G-5a (0.25 m voxels, ~230 dynamic chunks) and 4G-6b1-v2 (4-scale 3D warped Voronoi magma crust)
-                // live waves must maintain >= 60 FPS (< 16.7 ms total, < 14.0 ms remesh; matches
-                // SurfaceFlowStressTests).
-                passed &= (waveMetrics.meanRemeshMilliseconds < 14.0) && (waveMetrics.meanTotalMilliseconds < 16.7);
-                passed &= scene.planet.leaveLocalSurface().has_value();
+            const engine::planetRun::Configuration oceanConfiguration = makeFastSandboxTestConfiguration(4U);
+            passed &= scene.planet.start(oceanConfiguration) && waitPlanetReady(scene.planet);
+            const auto oceanPrepared = scene.planet.prepare();
+            const auto oceanSnapshot = scene.planet.read().snapshot;
+            if (passed && oceanPrepared && oceanSnapshot) {
+                const auto oceanSun = (*oceanPrepared)->spaceSky.sunDirectionAndIrradianceScale;
+                const glm::dvec3 oceanSunUnit = glm::normalize(glm::dvec3{oceanSun.x, oceanSun.y, oceanSun.z});
+                const CoastalOceanSite coastalSite = findSunlitCoastalOceanSite(*oceanSnapshot, oceanSunUnit);
+                passed &= coastalSite.found;
+                if (coastalSite.found) {
+                    passed &= scene.planet.enterLocalSurface(coastalSite.cameraDirection, true, 10.0, 0.55, -0.34)
+                                  .has_value();
+                    passed &= (drawDesktop(headless, desktop, &frame, &scene) == DesktopFrameResult::Complete);
+                    constexpr int waveFrames = 60;
+                    const auto waveMetrics = runMeasuredLoop(
+                        "live-waves-alt-10m", headless, desktop, frame, scene, waveFrames,
+                        [&](int) {
+                            return scene.planet.stepSurfaceLiveTime(1.0 / 30.0).has_value();
+                        },
+                        passed);
+                    passed &= (waveMetrics.meanRemeshMilliseconds < 14.0) && (waveMetrics.meanTotalMilliseconds < 16.7);
+                    passed &= scene.planet.leaveLocalSurface().has_value();
 
-                // Proof 1: Crisp 0.125 m stepped waves along the active Sandbox molten basin rim (zero fake jitter).
-                const core::Vector3Double shorelineSite =
-                    findCoolingShorelineSite(*magmaSnapshot, magmaSunUnit, 1525.0);
-                passed &= scene.planet.enterLocalSurface(shorelineSite, false, 6.0, 0.55, -0.34).has_value();
-                passed &= scene.planet.setSurfaceFlying(true).has_value();
-                while (scene.planet.surfaceState().localElapsedSeconds < 25.0) {
-                    if (!scene.planet.stepSurfaceLiveTime(0.05).has_value()) {
-                        passed = false;
-                        break;
+                    // Proof 1: Crisp 0.125 m stepped waves along the active Sandbox coastal shoreline.
+                    passed &= scene.planet.enterLocalSurface(coastalSite.cameraDirection, false, 6.0, 0.55, -0.34)
+                                  .has_value();
+                    passed &= scene.planet.setSurfaceFlying(true).has_value();
+                    while (scene.planet.surfaceState().localElapsedSeconds < 25.0) {
+                        if (!scene.planet.stepSurfaceLiveTime(0.05).has_value()) {
+                            passed = false;
+                            break;
+                        }
                     }
+                    passed &= (drawDesktop(headless, desktop, &frame, &scene) == DesktopFrameResult::Complete);
+                    saveProofPngIfRequested(frame.download(), proofDirectory, "01_ground_waves_crisp_voxels.png",
+                                            passed);
                 }
-                passed &= (drawDesktop(headless, desktop, &frame, &scene) == DesktopFrameResult::Complete);
-                saveProofPngIfRequested(frame.download(), proofDirectory, "01_ground_waves_crisp_voxels.png", passed);
             } else {
                 passed = false;
             }

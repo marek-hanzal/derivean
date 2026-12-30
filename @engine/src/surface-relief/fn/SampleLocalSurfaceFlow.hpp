@@ -2,7 +2,6 @@
 
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/fn/EvaluateLocalSurfaceFlowSnapshot.hpp"
-#include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 #include "surface-relief/schema/BlendedShorelineOverlayAttributes.hpp"
 #include "surface-relief/schema/LocalSurfaceFlowSnapshot.hpp"
 
@@ -17,18 +16,6 @@ namespace derivean::engine::surfaceExplorer {
     const LocalSurfaceFlowSnapshot& patch, std::size_t southWestIndex, std::size_t southEastIndex,
     std::size_t northWestIndex, std::size_t northEastIndex, double weightEast, double weightSouth,
     double& outPatchElevationMeters) noexcept;
-
-// Evaluates the world-fixed basaltic magma-ocean crust modulation for an already-interpolated local flow point.
-// Activates strictly when the snapshot carries valid silicate melting bounds and genuine molten fluid depth/melt;
-// returns false (exact 0.000000 perturbation) on synthetic test grids without melting bounds or on dry solid rock.
-[[nodiscard]] bool applyMagmaOceanCrustToFlowOverlay(
-    const LocalSurfaceFlowSnapshot& patch, glm::dvec3 surfaceDirectionUnit, double filterWidthMeters,
-    double bulkTemperatureKelvin, double mobileDepthMeters, double liquidMassFraction, double& elevationMetersInOut,
-    float& temperatureKelvinInOut, glm::vec3& matteAlbedoRgbInOut, bool hasNearbyMoltenFluid = false,
-    bool photometricAreaAverageOnly = false, double solidusTemperatureOverrideKelvin = 0.0,
-    double liquidusTemperatureOverrideKelvin = 0.0, double meltPercolationOverride = 0.0,
-    float* crustActivityWeightOut = nullptr, glm::vec3* unblendedCrustAlbedoRgbOut = nullptr,
-    float* moltenPlateWeightOut = nullptr) noexcept;
 
 // Projects a unit world-space surface direction onto the local flow patch's gnomonic tangent coordinates.
 // Fast single dot-product reject skips 99.9% of distant chunks outside the 256 m x 256 m patch.
@@ -51,8 +38,8 @@ namespace derivean::engine::surfaceExplorer {
                                                        glm::dvec2 maximumChartMeters) noexcept;
 
 // Bilinearly interpolates authoritative dynamic surface-flow elevation, temperature, and strictly matte
-// diffuse albedo onto any 0.25 m voxel coordinate, preserving crisp 0.5 m wet/dry shoreline separation and
-// composing the world-fixed basaltic magma-ocean crust so Jolt collision, HUD, and chunks agree identically.
+// diffuse albedo onto any 0.25 m voxel coordinate, preserving crisp 0.5 m wet/dry shoreline separation so Jolt
+// collision, HUD, and surface geometry agree identically.
 [[nodiscard]] bool sampleLocalSurfaceFlowOverlay(
     const LocalSurfaceFlowSnapshot& patch, glm::dvec3 surfaceDirection, double baseElevationMeters,
     float baseTemperatureKelvin, glm::vec3 baseAlbedoRgb, double& outElevationMeters, float& outTemperatureKelvin,
@@ -68,10 +55,10 @@ namespace derivean::engine::surfaceExplorer {
 [[nodiscard]] double sampleLocalSurfaceFlowMobileDepthMeters(const LocalSurfaceFlowSnapshot& patch,
                                                              glm::dvec3 surfaceDirection) noexcept;
 
-// Bilinearly evaluates total active non-water magma thickness (mobile lava + solidified accreted lava) [m] on the
-// exact 2x2 cell stencil used by sampleLocalSurfaceFlowOverlay. Returns a positive sentinel when a synthetic magma
+// Bilinearly evaluates total active non-water flow thickness (mobile fluid + solidified accreted deposit) [m] on the
+// exact 2x2 cell stencil used by sampleLocalSurfaceFlowOverlay. Returns a positive sentinel when a synthetic non-water
 // snapshot omits both depth fields so untouched ocean/sea-ice cells with mobileDepth == 0 are never overwritten.
-[[nodiscard]] double sampleLocalSurfaceFlowMagmaThicknessMeters(const LocalSurfaceFlowSnapshot& patch,
-                                                                glm::dvec3 surfaceDirection) noexcept;
+[[nodiscard]] double sampleLocalSurfaceFlowNonWaterThicknessMeters(const LocalSurfaceFlowSnapshot& patch,
+                                                                   glm::dvec3 surfaceDirection) noexcept;
 
 } // namespace derivean::engine::surfaceExplorer

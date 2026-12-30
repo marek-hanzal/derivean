@@ -1,4 +1,4 @@
-// Cohesive high-speed planetary surface flight and reanchor budget GPU test suite (507 lines).
+// Cohesive high-speed planetary surface flight and reanchor budget GPU test suite (531 lines).
 #include "GpuContractTests.hpp"
 
 #include "desktop/fn/DrawDesktop.hpp"
@@ -8,6 +8,7 @@
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-flight-speed/fn/SurfaceFlightSpeed.hpp"
 #include "surface-flow-patch/fn/PersistentSurfaceFlowStore.hpp"
+#include "surface-flow-patch/fn/ReadAuthoritativeFlowColumn.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowTileFrame.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "ui/DesktopUiTestHelpers.hpp"
@@ -59,18 +60,40 @@ struct FlightBenchmarkSummary {
     return samples[index];
 }
 
-[[nodiscard]] core::Vector3Double findHottestActiveSite(const engine::planetRun::Snapshot& snapshot,
-                                                        glm::dvec3 sunDirectionUnit) {
+[[nodiscard]] core::Vector3Double findSunlitDeepLiquidOceanSite(const engine::planetRun::Snapshot& snapshot,
+                                                                glm::dvec3 sunDirectionUnit) {
     const auto& grid = *snapshot.surfaceGrid();
+    const auto* columns = snapshot.columns();
     core::Vector3Double bestDirection = grid.cellDirections.front();
     double bestScore = -1.0e9;
+    const auto isDeepOpenWaterColumn = [&](std::uint32_t columnIndex) {
+        const auto flowColumn = engine::surfaceFlowPatch::readAuthoritativeFlowColumnData(snapshot, columnIndex);
+        if (!(flowColumn.availableLiquidDepthMeters > 40.0) ||
+            flowColumn.fluidKind != engine::surfaceExplorer::SurfaceFlowFluidKind::Water) {
+            return false;
+        }
+        if (columns != nullptr && columnIndex < columns->surfaceIceFraction.size() &&
+            columns->surfaceIceFraction[columnIndex] > 0.02) {
+            return false;
+        }
+        return true;
+    };
     for (std::uint32_t column = 0U; column < grid.totalCellCount; ++column) {
+        if (!isDeepOpenWaterColumn(column)) {
+            continue;
+        }
+        bool allNeighborsDeepWater = true;
+        for (const std::uint32_t neighbor : grid.cellNeighborIndices[column]) {
+            if (!isDeepOpenWaterColumn(neighbor)) {
+                allNeighborsDeepWater = false;
+                break;
+            }
+        }
         const auto& direction = grid.cellDirections[column];
         const double sunDot = direction.coordinateX * sunDirectionUnit.x + direction.coordinateY * sunDirectionUnit.y +
                               direction.coordinateZ * sunDirectionUnit.z;
-        const double temperature = snapshot.surfaceSkinTemperatureKelvin(column);
-        const double score = temperature + 120.0 * std::clamp(sunDot, -0.1, 0.75);
-        if (score > bestScore) {
+        const double score = (allNeighborsDeepWater ? 1000.0 : 0.0) + sunDot * 100.0;
+        if (sunDot > 0.25 && score > bestScore) {
             bestScore = score;
             bestDirection = direction;
         }
@@ -386,50 +409,51 @@ bool verifyHighSpeedFlight2000MetersPerSecond(render::device::GraphicsDevice&) {
                       "72-frame hill-crossing + panning flight has zero disappearing meshlets or sky holes");
         }
 
-        // 2. Unlocked Sandbox active molten showcase basin at LIVE +180 s: fly at 120 m/s across multiple 128 m wet
+        // 2. Unlocked Sandbox active liquid ocean basin at LIVE +180 s: fly at 120 m/s across multiple 128 m wet
         // tiles above the 180 m detachment altitude, then land on a brand-new unvisited wet tile and verify < 2.0 ms
         // main-thread dispatch + exact bitwise asynchronous-vs-synchronous catch-up parity.
         checkStep(scene.planet.leaveLocalSurface().has_value(), "leave Sandbox high-speed flight surface");
-        const engine::planetRun::Configuration moltenConfiguration = makeFastSandboxTestConfiguration(4U, 598U);
-        checkStep(scene.planet.start(moltenConfiguration) && waitPlanetReady(scene.planet),
+        const engine::planetRun::Configuration oceanConfiguration = makeFastSandboxTestConfiguration(4U, 598U);
+        checkStep(scene.planet.start(oceanConfiguration) && waitPlanetReady(scene.planet),
                   "start Sandbox showcase planet for LIVE +180 s wet-tile catch-up");
-        const auto moltenPrepared = scene.planet.prepare();
-        const auto moltenSnapshot = scene.planet.read().snapshot;
-        checkStep(moltenPrepared.has_value() && moltenSnapshot != nullptr, "prepare Sandbox molten showcase planet");
-        if (moltenPrepared && moltenSnapshot) {
+        const auto oceanPrepared = scene.planet.prepare();
+        const auto oceanSnapshot = scene.planet.read().snapshot;
+        checkStep(oceanPrepared.has_value() && oceanSnapshot != nullptr,
+                  "prepare Sandbox liquid ocean showcase planet");
+        if (oceanPrepared && oceanSnapshot) {
             const glm::dvec3 sunDirectionUnit = glm::normalize(glm::dvec3{
-                (*moltenPrepared)->spaceSky.sunDirectionAndIrradianceScale.x,
-                (*moltenPrepared)->spaceSky.sunDirectionAndIrradianceScale.y,
-                (*moltenPrepared)->spaceSky.sunDirectionAndIrradianceScale.z,
+                (*oceanPrepared)->spaceSky.sunDirectionAndIrradianceScale.x,
+                (*oceanPrepared)->spaceSky.sunDirectionAndIrradianceScale.y,
+                (*oceanPrepared)->spaceSky.sunDirectionAndIrradianceScale.z,
             });
-            const core::Vector3Double hottestSite = findHottestActiveSite(*moltenSnapshot, sunDirectionUnit);
-            checkStep(scene.planet.enterLocalSurface(hottestSite, false, 8.0, 0.3, -0.22).has_value(),
-                      "enter Sandbox molten showcase basin");
+            const core::Vector3Double oceanSite = findSunlitDeepLiquidOceanSite(*oceanSnapshot, sunDirectionUnit);
+            checkStep(scene.planet.enterLocalSurface(oceanSite, false, 8.0, 0.3, -0.22).has_value(),
+                      "enter Sandbox liquid ocean basin");
             checkStep(scene.planet.surfaceState().hasActiveSurfaceFlow,
-                      "Sandbox molten showcase basin has active surface flow");
+                      "Sandbox liquid ocean basin has active surface flow");
             for (int batchIndex = 0; batchIndex < 36; ++batchIndex) {
-                checkStep(scene.planet.stepSurfaceLiveTime(5.0).has_value(), "advance molten session to +180 s");
+                checkStep(scene.planet.stepSurfaceLiveTime(5.0).has_value(), "advance ocean session to +180 s");
             }
             checkStep(scene.planet.surfaceState().localElapsedSeconds >= 179.9, "session elapsed time reached 180 s");
 
             // Fly above the 180 m AGL local-flow detachment altitude at bounded 120 m/s cruise across multiple 128 m
             // wet tiles and verify zero abandoned catch-up storms, then land on a brand-new unvisited wet tile at
             // LIVE +180 s and verify < 2.0 ms main-thread dispatch + bitwise catch-up!
-            const auto moltenFlightSummary = runBoundedFlightLeg(
+            const auto oceanFlightSummary = runBoundedFlightLeg(
                 headless, desktop, scene, frame, "Sandbox +180s Alt220m 120m/s", 220.0,
                 engine::surfaceExplorer::maximumCruiseMetersPerSecond, 120, 1.0 / 30.0, true, 0, passed);
             checkStep(
-                moltenFlightSummary.maximumMotionMilliseconds < 20.0,
+                oceanFlightSummary.maximumMotionMilliseconds < 20.0,
                 "Sandbox LIVE +180 s 120 m/s motion/flow step stays free of blocking catch-up storms (< 20.0 ms)");
-            checkStep(moltenFlightSummary.meanMilliseconds < 35.0 && moltenFlightSummary.maximumMilliseconds < 65.0,
-                      "Sandbox LIVE +180 s 120 m/s stays within post-4G-6b1-v2 Voronoi crust reanchor envelope");
+            checkStep(oceanFlightSummary.meanMilliseconds < 35.0 && oceanFlightSummary.maximumMilliseconds < 65.0,
+                      "Sandbox LIVE +180 s 120 m/s stays within reanchor budget envelope");
             checkStep(!scene.planet.surfaceFlowCatchUpPending(),
                       "no abandoned wet-tile catch-up storm active during detached 120 m/s flight");
 
             // Drop to grounded low-altitude surface mode on a brand-new unvisited wet tile at LIVE +180+ s.
             checkStep(scene.planet.setSurfaceFlying(false).has_value(),
                       "exit high flight before landing on fresh tile");
-            const double radiusMeters = moltenSnapshot->reference.meanSurfaceRadiusMeters;
+            const double radiusMeters = oceanSnapshot->reference.meanSurfaceRadiusMeters;
             const double targetSessionSeconds = scene.planet.surfaceState().localElapsedSeconds;
             const glm::dvec3 currentDirection =
                 engine::surfaceExplorer::surfaceGroundDirection(scene.planet.surfaceState().explorer, radiusMeters);
@@ -461,9 +485,9 @@ bool verifyHighSpeedFlight2000MetersPerSecond(render::device::GraphicsDevice&) {
             if (committedFlow != nullptr) {
                 engine::surfaceFlowPatch::PersistentSurfaceFlowStore referenceStore{};
                 static_cast<void>(engine::surfaceFlowPatch::synchronizePersistentSurfaceFlowStoreSession(
-                    referenceStore, moltenSnapshot->runIdentity, moltenSnapshot->revision()));
+                    referenceStore, oceanSnapshot->runIdentity, oceanSnapshot->revision()));
                 auto referenceTile = engine::surfaceFlowPatch::selectOrAcquirePersistentSurfaceFlowTile(
-                    referenceStore, *moltenSnapshot, freshWetDirection, targetSessionSeconds, false, nullptr);
+                    referenceStore, *oceanSnapshot, freshWetDirection, targetSessionSeconds, false, nullptr);
                 checkStep(referenceTile.has_value() && (*referenceTile)->snapshot != nullptr,
                           "synchronous reference catch-up succeeded at t=180 s");
                 if (referenceTile && (*referenceTile)->snapshot != nullptr) {

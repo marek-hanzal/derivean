@@ -6,7 +6,7 @@
 #include "surface-flow-patch/fn/SampleOwnerTileOverlay.hpp"
 #include "surface-flow-patch/fn/SolveTwoLayerThermalCell.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
-#include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
+#include "surface-relief/fn/EvaluateSolidifiedBasaltCrust.hpp"
 
 #include <algorithm>
 #include <cmath>

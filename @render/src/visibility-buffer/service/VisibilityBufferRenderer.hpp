@@ -2,7 +2,6 @@
 
 #include "cascade-shadows/schema/CascadeShadowShaderUniforms.hpp"
 #include "planet-surface/schema/AtmosphereLookupUniforms.hpp"
-#include "planet-surface/schema/MagmaCrustShaderUniforms.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
 #include "planet-surface/schema/SurfaceFrameIdentity.hpp"
 #include "visibility-buffer/fn/AcquireVisibilityBufferPipelines.hpp"
@@ -45,7 +44,6 @@ namespace visibilityBuffer {
 // Non-owning read-only shading inputs for the fullscreen deferred surface lighting pass.
 struct DeferredSurfaceShadingBindings {
     const world::AtmosphereLookupSamplingUniforms* atmosphereLookupUniforms = nullptr;
-    const world::MagmaCrustShaderUniforms* magmaCrustUniforms = nullptr;
     const world::CascadeShadowShaderUniforms* cascadeShadowUniforms = nullptr;
     const world::SurfaceLightingClipmap* surfaceClipmap = nullptr;
     const world::VolumetricCloudNoiseTextures* volumetricCloudNoise = nullptr;

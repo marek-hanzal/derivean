@@ -142,10 +142,10 @@ struct VisibilityBufferPipelineSet {
                                               "shader/visibility-buffer/DeferredSurfaceShadingFastFroxel.frag", 3U);
     pipelines.deferredShadingFullHdrPipeline =
         acquireDeferredSurfaceShadingPipeline(graphicsDevice, "visibility-buffer-deferred-full", hdrFormat,
-                                              "shader/visibility-buffer/DeferredSurfaceShadingFull.frag", 4U);
+                                              "shader/visibility-buffer/DeferredSurfaceShadingFull.frag", 3U);
     pipelines.deferredShadingFullSdrPipeline =
         acquireDeferredSurfaceShadingPipeline(graphicsDevice, "visibility-buffer-deferred-full", swapchainFormat,
-                                              "shader/visibility-buffer/DeferredSurfaceShadingFull.frag", 4U);
+                                              "shader/visibility-buffer/DeferredSurfaceShadingFull.frag", 3U);
 
     return pipelines;
 }

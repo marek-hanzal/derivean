@@ -2,7 +2,6 @@
 
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
-#include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 #include "surface-relief/fn/EvaluatePlanetaryCascadePoint.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 #include "surface-relief/schema/DualStageSurfaceMaterialSample.hpp"
@@ -59,11 +58,6 @@ inline constexpr std::uint32_t invalidDelaunayTriangleHint = std::numeric_limits
 
 [[nodiscard]] double readPlanetarySurfaceElevationMeters(const PlanetarySurfaceRelief& relief,
                                                          glm::dvec3 surfaceDirection) noexcept;
-
-[[nodiscard]] double resolvePlanetarySampleMoltenBulkTemperatureKelvin(
-    const SurfaceMaterialSample& sample, const LocalSurfaceFlowSnapshot* localFlow,
-    double surfaceTemperatureOverrideKelvin = -1.0, double fallbackSolidusKelvin = defaultMagmaCrustSolidusKelvin,
-    double fallbackLiquidusKelvin = defaultMagmaCrustLiquidusKelvin, double fallbackPercolation = 0.40) noexcept;
 
 [[nodiscard]] SurfaceMaterialSample sampleSurfaceReliefWithHint(
     const SurfaceRelief& relief, glm::dvec3 surfaceDirection, std::uint32_t& hintTriangleIndex,

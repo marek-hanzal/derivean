@@ -3,7 +3,7 @@
 #include "column-hydrosphere/fn/EvaluateDispersiveOceanWaveSurface.hpp"
 #include "surface-flow-patch/fn/AdvanceSurfaceFlowMomentumOperators.hpp"
 #include "surface-flow/constant/SurfaceFlowConstants.hpp"
-#include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
+#include "surface-relief/fn/EvaluateSolidifiedBasaltCrust.hpp"
 
 #include <algorithm>
 #include <cmath>

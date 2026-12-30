@@ -148,23 +148,18 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
 #ifndef DERIVEAN_DEFERRED_FAST_FROXEL_ONLY
     } else if (channelIdentifier == visibilityChannelOpaqueFluid) {
         reflectedRadiance = evaluateDeferredOpaqueFluidRadiance(
-            sample, magmaCrustUniforms, uniforms, materialCoordinatesMeters, surfaceNormalUnit, radialUpUnit,
-            viewDirectionUnit, lighting.sunDirectionUnit, lighting.directSolarIrradianceOverPi,
-            lighting.moonDirectionUnit, lighting.directMoonIrradianceOverPi, lighting.diffuseSkyAndBounceIrradiance,
-            lighting.flashlightSample, eyeDistanceMeters, lighting.screenSpaceOcclusion,
-            resolvedEmissionTemperatureKelvin);
+            sample, uniforms, materialCoordinatesMeters, surfaceNormalUnit, viewDirectionUnit,
+            lighting.sunDirectionUnit, lighting.directSolarIrradianceOverPi, lighting.moonDirectionUnit,
+            lighting.directMoonIrradianceOverPi, lighting.diffuseSkyAndBounceIrradiance, lighting.flashlightSample,
+            eyeDistanceMeters, lighting.screenSpaceOcclusion, resolvedEmissionTemperatureKelvin);
 #endif
     } else {
         const bool isBandBGpuMeshlet = channelIdentifier == visibilityChannelGpuTerrainMeshlet;
         reflectedRadiance = evaluateDeferredTerrainMatterRadiance(
-            sample, uniforms,
-#ifndef DERIVEAN_DEFERRED_FAST_FROXEL_ONLY
-            magmaCrustUniforms,
-#endif
-            materialCoordinatesMeters, surfaceNormalUnit, radialUpUnit, viewDirectionUnit, lighting.sunDirectionUnit,
-            lighting.directSolarIrradianceOverPi, lighting.moonDirectionUnit, lighting.directMoonIrradianceOverPi,
-            lighting.diffuseSkyAndBounceIrradiance, lighting.flashlightSample, eyeDistanceMeters,
-            lighting.screenSpaceOcclusion, isBandBGpuMeshlet, resolvedEmissionTemperatureKelvin);
+            sample, uniforms, materialCoordinatesMeters, surfaceNormalUnit, radialUpUnit, viewDirectionUnit,
+            lighting.sunDirectionUnit, lighting.directSolarIrradianceOverPi, lighting.moonDirectionUnit,
+            lighting.directMoonIrradianceOverPi, lighting.diffuseSkyAndBounceIrradiance, lighting.flashlightSample,
+            eyeDistanceMeters, lighting.screenSpaceOcclusion, isBandBGpuMeshlet, resolvedEmissionTemperatureKelvin);
     }
 
     DeferredSurfaceShadingOutput output;

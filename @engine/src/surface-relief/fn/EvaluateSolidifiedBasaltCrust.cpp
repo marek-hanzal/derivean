@@ -1,7 +1,7 @@
-#include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
+#include "surface-relief/fn/EvaluateSolidifiedBasaltCrust.hpp"
 
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
-#include "surface-relief/fn/InternalMagmaCrustVoronoi.hpp"
+#include "surface-relief/fn/EvaluateWarpedVoronoiPlate3d.hpp"
 
 #include <algorithm>
 #include <array>
@@ -21,10 +21,9 @@ struct SolidifiedBasaltScaleDescriptor {
     std::uint64_t seedSalt;
 };
 
-// Reuses the exact 3D warped Voronoi plate seed salts from magmaCrustScaleCascade so molten magma-ocean rafts freeze
-// in place as stepped flood-basalt lava-flow terraces with sharp angular flow-front ledges, buckled pressure rims, and
-// deeply recessed polygonal cooling joints (Hon et al. 1994; Keszthelyi & Denlinger 1996; Goehring, Mahadevan & Morris
-// 2009, PNAS 106(2):387-392; docs/credits.md).
+// Reuses deterministic 3D warped Voronoi plate seed salts to synthesize stepped flood-basalt lava-flow terraces with
+// sharp angular flow-front ledges, buckled pressure rims, and deeply recessed polygonal cooling joints (Hon et al.
+// 1994; Keszthelyi & Denlinger 1996; Goehring, Mahadevan & Morris 2009, PNAS 106(2):387-392; docs/credits.md).
 constexpr std::array<SolidifiedBasaltScaleDescriptor, 4U> solidifiedBasaltScaleCascade{{
     {10.5, 0.28, 0.42, 0.55, 0x33F1A2B4C5D6E701ULL},
     {25.0, 0.68, 1.00, 0.70, 0x1A2B3C4D5E6F7081ULL},
@@ -60,33 +59,32 @@ SolidifiedBasaltCrustSample evaluateSolidifiedBasaltCrust(glm::dvec3 surfaceDire
     double albedoWeightSum = 0.0;
 
     for (const SolidifiedBasaltScaleDescriptor& descriptor : solidifiedBasaltScaleCascade) {
-        const detail::MagmaCrustVoronoiPlateHit hit =
-            detail::evaluateVoronoiPlate3d(worldMeters, descriptor.cellSizeMeters, seed ^ descriptor.seedSalt);
+        const detail::WarpedVoronoiPlateHit hit =
+            detail::evaluateWarpedVoronoiPlate3d(worldMeters, descriptor.cellSizeMeters, seed ^ descriptor.seedSalt);
         const double riftHalfWidth = descriptor.riftHalfWidthMeters * hit.widthModulation;
         const double elevationTransitionMeters =
             std::max(0.24 * riftHalfWidth, 0.65 * canonicalElevationFilterWidthMeters);
-        const double rawRift =
-            1.0 - magmaCrustSmoothRamp(hit.edgeDistanceMeters,
-                                       std::max(0.0, riftHalfWidth - 0.25 * elevationTransitionMeters),
-                                       riftHalfWidth + elevationTransitionMeters);
+        const double rawRift = 1.0 - smoothSurfaceRamp(hit.edgeDistanceMeters,
+                                                       std::max(0.0, riftHalfWidth - 0.25 * elevationTransitionMeters),
+                                                       riftHalfWidth + elevationTransitionMeters);
         const double resolvedRift = std::clamp(rawRift, 0.0, 1.0);
         const double rimDistance =
             std::abs(hit.edgeDistanceMeters - (riftHalfWidth + 0.085 * descriptor.cellSizeMeters)) /
             (0.075 * descriptor.cellSizeMeters);
         const double buckledRim =
             rimDistance < 1.0 ? ((1.0 - rimDistance * rimDistance) * (1.0 - rimDistance * rimDistance)) : 0.0;
-        const double interiorWeight = magmaCrustSmoothRamp(hit.edgeDistanceMeters, riftHalfWidth,
-                                                           riftHalfWidth + 0.12 * descriptor.cellSizeMeters);
-        const double flowFrontWeight = magmaCrustSmoothRamp(hit.edgeDistanceMeters, riftHalfWidth,
-                                                            riftHalfWidth + 0.055 * descriptor.cellSizeMeters);
+        const double interiorWeight =
+            smoothSurfaceRamp(hit.edgeDistanceMeters, riftHalfWidth, riftHalfWidth + 0.12 * descriptor.cellSizeMeters);
+        const double flowFrontWeight =
+            smoothSurfaceRamp(hit.edgeDistanceMeters, riftHalfWidth, riftHalfWidth + 0.055 * descriptor.cellSizeMeters);
 
         // Stepped flood-basalt lava-flow terrace tiering (3 soft-quantized stacked flow sheets derived monotonically
-        // from plateThicknessBias so thick magma-ocean rafts freeze directly into elevated flood-basalt trap ledges)
-        // paired with sharp angular flow-front edges and deeper polygonal cooling joints (Goehring et al. 2009).
+        // from plateThicknessBias) paired with sharp angular flow-front edges and deeper polygonal cooling joints
+        // (Goehring et al. 2009).
         const double normalizedThickness = std::clamp(0.5 * (hit.plateThicknessBias + 1.0), 0.0, 1.0);
         const double scaledTier = 3.0 * normalizedThickness;
         const double tierFloor = std::floor(scaledTier);
-        const double steppedTier = (tierFloor + magmaCrustSmoothRamp(scaledTier - tierFloor, 0.22, 0.78)) / 3.0;
+        const double steppedTier = (tierFloor + smoothSurfaceRamp(scaledTier - tierFloor, 0.22, 0.78)) / 3.0;
         const double terraceStep = std::clamp(0.75 * steppedTier + 0.25 * normalizedThickness, 0.0, 1.0);
         const double signedTerraceTone = 2.0 * terraceStep - 1.0;
         const double coolingJointNotch = resolvedRift * resolvedRift;
@@ -102,8 +100,8 @@ SolidifiedBasaltCrustSample evaluateSolidifiedBasaltCrust(glm::dvec3 surfaceDire
 
         if (!elevationOnly) {
             const double albedoFadeOut =
-                1.0 - magmaCrustSmoothRamp(effectiveAlbedoFilterWidthMeters, 0.14 * descriptor.cellSizeMeters,
-                                           0.42 * descriptor.cellSizeMeters);
+                1.0 - smoothSurfaceRamp(effectiveAlbedoFilterWidthMeters, 0.14 * descriptor.cellSizeMeters,
+                                        0.42 * descriptor.cellSizeMeters);
             if (albedoFadeOut > 1.0e-4) {
                 const double scaleAlbedoWeight = albedoFadeOut * descriptor.albedoWeight;
                 seamDarkeningAccumulation = std::max(
@@ -163,7 +161,7 @@ void applySolidifiedBasaltCrustOverlay(std::span<const float> cellSolidifiedBasa
         const double moltenPercolationOnset =
             std::max(0.0, simulation::planetColumns::crustMeltPercolationThreshold - 0.02);
         const double rampStart = std::max(0.0, moltenPercolationOnset - 0.14);
-        solidPhaseWeight = 1.0 - magmaCrustSmoothRamp(interpolatedLiquidFraction, rampStart, moltenPercolationOnset);
+        solidPhaseWeight = 1.0 - smoothSurfaceRamp(interpolatedLiquidFraction, rampStart, moltenPercolationOnset);
     }
     const double solidifiedWeight = retentionWeight * solidPhaseWeight;
     if (!(solidifiedWeight > 1.0e-4)) {

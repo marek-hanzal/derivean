@@ -71,7 +71,8 @@ bool checkSandboxPlanet() {
         return false;
     }
 
-    // 2. Verify catalog detects all 8 non-fallback archetypes with >= 1 pin each and 0.0% Fallback.
+    // 2. Verify catalog detects all 8 final-world non-fallback archetypes with >= 1 pin each, 0 MoltenSilicateOcean,
+    //    and 0.0% Fallback.
     const PlanetArchetypeCatalog catalog = buildPlanetArchetypeCatalog(columns, {}, {}, &fourThreadQueue);
     std::printf("  [sandbox-planet] L%u (%u cols) build=%.1f ms | fallback=%u (%.3f%%) | totalPins=%zu\n",
                 configuration.surfaceRefinements, columns.columnCount(), buildMilliseconds, catalog.fallbackColumnCount,
@@ -81,10 +82,11 @@ bool checkSandboxPlanet() {
         std::printf("    %-26s cols=%5u (%5.2f%%) pins=%u\n",
                     std::string(archetypeIdentifierStableKey(identifier)).c_str(), summary.columnCount,
                     summary.coverageFraction * 100.0, summary.pinCount);
-        if (identifier == ArchetypeIdentifier::Fallback) {
-            if (summary.columnCount != 0U) {
-                std::fprintf(stderr, "[FAIL] SandboxPlanetTests: expected 0 Fallback columns, got %u\n",
-                             summary.columnCount);
+        if (identifier == ArchetypeIdentifier::Fallback || identifier == ArchetypeIdentifier::MoltenSilicateOcean) {
+            if (summary.columnCount != 0U || summary.pinCount != 0U) {
+                std::fprintf(stderr, "[FAIL] SandboxPlanetTests: expected 0 %s columns/pins, got cols=%u pins=%u\n",
+                             std::string(archetypeIdentifierStableKey(identifier)).c_str(), summary.columnCount,
+                             summary.pinCount);
                 return false;
             }
             continue;

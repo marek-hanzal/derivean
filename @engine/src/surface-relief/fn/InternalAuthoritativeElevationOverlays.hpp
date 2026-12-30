@@ -2,8 +2,8 @@
 
 #include "surface-relief/fn/ApplyAuthoritativeImpactCraterOverlay.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
-#include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 #include "surface-relief/fn/EvaluateMultiscaleLandformRelief.hpp"
+#include "surface-relief/fn/EvaluateSolidifiedBasaltCrust.hpp"
 #include "surface-relief/schema/ImpactCraterOpticalState.hpp"
 #include "surface-relief/schema/SurfaceOpticalProperties.hpp"
 

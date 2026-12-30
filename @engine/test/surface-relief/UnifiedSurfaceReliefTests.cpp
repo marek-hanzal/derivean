@@ -1,5 +1,5 @@
 // Cohesive unified surface-relief, live Day-Time bolide parity, solidified basalt crust inheritance, mixed-crust phase
-// consistency, and external bolide momentum diagnostics regression suite (6,388 lines).
+// consistency, and external bolide momentum diagnostics regression suite (6,300 lines).
 #include "surface-relief/UnifiedSurfaceReliefTests.hpp"
 #include "surface-relief/CoastalAndAeolianTests.hpp"
 #include "surface-relief/MultiscaleLandformIntegrationTests.hpp"
@@ -55,10 +55,9 @@
 #include "surface-relief/fn/BuildDiagnosticSurfaceMapLayers.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/CompositeWaterFlowSeaIceOverlay.hpp"
-#include "surface-relief/fn/EvaluateCachedMagmaCrust.hpp"
 #include "surface-relief/fn/EvaluateGeologicalSurfaceOptics.hpp"
-#include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
+#include "surface-relief/fn/EvaluateSolidifiedBasaltCrust.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/PrepareChartRegionImpactCraters.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
@@ -1627,75 +1626,6 @@ bool checkSolidifiedBasaltCrustInheritanceAndParity(const planetRun::Snapshot& b
         }
     }
 
-    // Cooling shoreline Delaunay triangle mutual-exclusion & continuity check: vertex 0 molten (phi = 0.95, T = 2000
-    // K), all neighbors solid basalt (phi = 0.0, T = 1000 K). At NO barycentric point may both solidified basalt AND
-    // active molten magma crust activate simultaneously.
-    {
-        auto shorelineColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*solidifiedColumns);
-        shorelineColumns->revision += 1U;
-        std::fill(shorelineColumns->surfaceTemperatureKelvin.begin(), shorelineColumns->surfaceTemperatureKelvin.end(),
-                  1000.0);
-        shorelineColumns->surfaceTemperatureKelvin[0U] = 2000.0;
-        shorelineColumns->surfaceLiquidFraction[0U] = 0.95;
-
-        auto shorelineSample =
-            std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
-        shorelineSample->columns = shorelineColumns;
-        planetRun::Snapshot shorelineSnapshot = baseSnapshot;
-        shorelineSnapshot.sample = shorelineSample;
-        const auto shorelineRelief = surfaceExplorer::prepareSurfaceRelief(shorelineSnapshot);
-        if (!shorelineRelief || !shorelineRelief->planetaryCells ||
-            !shorelineRelief->planetaryCells->hasAuthoritativeMoltenSurface ||
-            !shorelineRelief->planetaryCells->hasSolidifiedBasaltCrust) {
-            std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: shoreline snapshot missing mixed phases\n");
-            return false;
-        }
-        const auto& shorelinePlanetary = *shorelineRelief->planetaryCells;
-        const std::uint32_t neighborIndex = grid.cellNeighborIndices[0U][0U];
-        const core::Vector3Double neighborDirection = grid.cellDirections[neighborIndex];
-        for (int fractionIndex = 0; fractionIndex <= 40; ++fractionIndex) {
-            const double moltenWeight = static_cast<double>(fractionIndex) / 40.0;
-            const core::Vector3Double probeDirection = core::normalizeVector(core::addVectors(
-                core::scaleVector(origin, moltenWeight), core::scaleVector(neighborDirection, 1.0 - moltenWeight)));
-            const glm::dvec3 probeGlm{probeDirection.coordinateX, probeDirection.coordinateY,
-                                      probeDirection.coordinateZ};
-            std::uint32_t hint = surfaceExplorer::invalidDelaunayTriangleHint;
-            double planetaryElevation = 0.0;
-            const auto sample = surfaceExplorer::samplePlanetarySurfaceWithHint(shorelinePlanetary, probeGlm, hint,
-                                                                                &planetaryElevation);
-            const double resolvedBulkTemperature = surfaceExplorer::resolveAuthoritativeMoltenBulkTemperatureKelvin(
-                static_cast<double>(sample.surfaceTemperatureKelvin),
-                static_cast<double>(sample.solidusTemperatureKelvin),
-                static_cast<double>(sample.liquidusTemperatureKelvin),
-                static_cast<double>(sample.mobileFluidDepthMeters), static_cast<double>(sample.liquidMassFraction),
-                static_cast<double>(sample.meltPercolationThreshold));
-            const auto moltenCrust = surfaceExplorer::evaluateMagmaOceanCrust(
-                surfaceExplorer::MagmaOceanCrustQuery{
-                    .surfaceDirectionUnit = probeGlm,
-                    .planetRadiusMeters = radiusMeters,
-                    .bulkTemperatureKelvin = resolvedBulkTemperature,
-                    .solidusTemperatureKelvin = static_cast<double>(sample.solidusTemperatureKelvin),
-                    .liquidusTemperatureKelvin = static_cast<double>(sample.liquidusTemperatureKelvin),
-                    .mobileDepthMeters = static_cast<double>(sample.mobileFluidDepthMeters),
-                    .liquidMassFraction = static_cast<double>(sample.liquidMassFraction),
-                    .meltPercolationThreshold = static_cast<double>(sample.meltPercolationThreshold),
-                    .worldCrustSeed = surfaceExplorer::derivePlanetaryBasaltCrustSeed(shorelinePlanetary.planetSeed),
-                    .hasNearbyMoltenFluid = sample.hasNearbyMoltenFluid,
-                },
-                sample.matteAlbedoRgb);
-            const bool activeMoltenRelief = std::abs(moltenCrust.elevationDeltaMeters) > 1.0e-6;
-            const bool activeSolidifiedRelief = std::abs(planetaryElevation) > 1.0e-6;
-            if (activeMoltenRelief && activeSolidifiedRelief) {
-                std::fprintf(stderr,
-                             "[FAIL] UnifiedSurfaceReliefTests: shoreline double-application at w=%.3f "
-                             "phi=%.3f solidified=%.4f m molten=%.4f m\n",
-                             moltenWeight, static_cast<double>(sample.liquidMassFraction), planetaryElevation,
-                             moltenCrust.elevationDeltaMeters);
-                return false;
-            }
-        }
-    }
-
     // Sub-percolation mush phase-ramp locality check: even when hasAuthoritativeMoltenSurface == false (no cell >
     // 0.40), cooling mush cells must still obey the [0.24, 0.38] phase ramp with zero global snap when a distant cell
     // cools from 0.45 (hasAuthoritativeMoltenSurface == true) to 0.39 (hasAuthoritativeMoltenSurface == false).
@@ -1938,45 +1868,6 @@ bool checkLiquidSeismicAndHotWorldBolidePhysics() {
                      "displacement (%.3f m)\n",
                      lowSpeedTravelMeters);
         return false;
-    }
-
-    // 4. Superheated magma ocean crust must remain continuous across the 3200 K meltout threshold with zero -160 K
-    //    foundering-slab dip or +160 K jump.
-    const glm::vec3 baseBasaltAlbedo{0.085f, 0.082f, 0.080f};
-    for (int timeStepIndex = 0; timeStepIndex < 16; ++timeStepIndex) {
-        surfaceExplorer::MagmaOceanCrustQuery superheatedQuery{};
-        superheatedQuery.surfaceDirectionUnit =
-            glm::normalize(glm::dvec3{0.25 + 0.02 * static_cast<double>(timeStepIndex), 0.94, 0.18});
-        superheatedQuery.planetRadiusMeters = 6'371'000.0;
-        superheatedQuery.solidusTemperatureKelvin = 1'320.0;
-        superheatedQuery.liquidusTemperatureKelvin = 1'520.0;
-        superheatedQuery.mobileDepthMeters = 25.0;
-        superheatedQuery.liquidMassFraction = 1.0;
-        superheatedQuery.meltPercolationThreshold = 0.40;
-        superheatedQuery.elapsedSeconds = 4.0 * static_cast<double>(timeStepIndex);
-        superheatedQuery.filterWidthMeters = 0.50;
-        superheatedQuery.worldCrustSeed = 0x5150ULL;
-        superheatedQuery.hasNearbyMoltenFluid = true;
-
-        superheatedQuery.bulkTemperatureKelvin = 3'198.0;
-        const auto sampleAt3198 = surfaceExplorer::evaluateMagmaOceanCrust(superheatedQuery, baseBasaltAlbedo);
-        superheatedQuery.bulkTemperatureKelvin = 3'199.0;
-        const auto sampleAt3199 = surfaceExplorer::evaluateMagmaOceanCrust(superheatedQuery, baseBasaltAlbedo);
-        superheatedQuery.bulkTemperatureKelvin = 3'201.0;
-        const auto sampleAt3201 = surfaceExplorer::evaluateMagmaOceanCrust(superheatedQuery, baseBasaltAlbedo);
-        if (!std::isfinite(sampleAt3198.surfaceTemperatureKelvin) ||
-            !std::isfinite(sampleAt3199.surfaceTemperatureKelvin) ||
-            !std::isfinite(sampleAt3201.surfaceTemperatureKelvin) || sampleAt3198.surfaceTemperatureKelvin < 3'190.0f ||
-            sampleAt3199.surfaceTemperatureKelvin < 3'190.0f ||
-            std::abs(sampleAt3201.surfaceTemperatureKelvin - sampleAt3198.surfaceTemperatureKelvin) > 10.0f ||
-            std::abs(sampleAt3201.surfaceTemperatureKelvin - sampleAt3199.surfaceTemperatureKelvin) > 10.0f) {
-            std::fprintf(stderr,
-                         "[FAIL] UnifiedSurfaceReliefTests: magma ocean crust discontinuity near 3200 K meltout "
-                         "(step=%d temperatureAt3198=%.2f K temperatureAt3199=%.2f K temperatureAt3201=%.2f K)\n",
-                         timeStepIndex, sampleAt3198.surfaceTemperatureKelvin, sampleAt3199.surfaceTemperatureKelvin,
-                         sampleAt3201.surfaceTemperatureKelvin);
-            return false;
-        }
     }
     return true;
 }
@@ -6091,88 +5982,6 @@ bool checkSurfaceProcessReliefAndGeologicalOptics(const planetRun::Snapshot& bas
                              mixedAridOchre.matteAlbedoRgb.r, mixedAridOchre.matteAlbedoRgb.b,
                              quartzErg.matteAlbedoRgb.r, rockyHamada.matteAlbedoRgb.r, flatGlacier.matteAlbedoRgb.r,
                              flatGlacier.matteAlbedoRgb.b, flatPureSnow.matteAlbedoRgb.r);
-                return false;
-            }
-
-            // Magma crust elevation LOD invariance across filter widths [0.25..600.0] m while optical temperature
-            // remains band-limited.
-            const glm::dvec3 magmaDirection = glm::normalize(glm::dvec3{0.23, 0.41, 0.88});
-            constexpr double magmaRadiusMeters = 6'371'000.0;
-            constexpr std::uint64_t magmaSeed = 0x123456789ABCDEF0ULL;
-            const glm::vec3 baseBasalt{0.18f, 0.14f, 0.12f};
-            const auto makeMagmaQuery = [&](double filterWidthMeters) {
-                return surfaceExplorer::MagmaOceanCrustQuery{
-                    .surfaceDirectionUnit = magmaDirection,
-                    .planetRadiusMeters = magmaRadiusMeters,
-                    .bulkTemperatureKelvin = 1'950.0,
-                    .solidusTemperatureKelvin = 1'350.0,
-                    .liquidusTemperatureKelvin = 1'850.0,
-                    .mobileDepthMeters = 6.0,
-                    .liquidMassFraction = 0.92,
-                    .meltPercolationThreshold = 0.40,
-                    .elapsedSeconds = 37.5,
-                    .filterWidthMeters = filterWidthMeters,
-                    .worldCrustSeed = magmaSeed,
-                    .hasNearbyMoltenFluid = false,
-                };
-            };
-            const auto referenceFineMagma = surfaceExplorer::evaluateMagmaOceanCrust(makeMagmaQuery(0.25), baseBasalt);
-            double maximumMagmaElevationDrift = 0.0;
-            for (const double filterWidth : {0.25, 0.50, 1.0, 2.0, 4.0, 32.0, 600.0}) {
-                const auto sample = surfaceExplorer::evaluateMagmaOceanCrust(makeMagmaQuery(filterWidth), baseBasalt);
-                const auto cachedHits = surfaceExplorer::precomputeMagmaCrustVoronoiHits(
-                    magmaDirection, magmaRadiusMeters, magmaSeed, filterWidth);
-                const double cachedElevation = surfaceExplorer::evaluateCachedMagmaCrustElevationDelta(
-                    cachedHits, 1'950.0, 1'350.0, 1'850.0, 6.0, 0.92, 0.40, 37.5, filterWidth, false);
-                double appliedElevation = 0.0;
-                float appliedTemperature = 1'950.0f;
-                glm::vec3 appliedAlbedo = baseBasalt;
-                static_cast<void>(surfaceExplorer::applyCachedMagmaCrustToSurfaceValues(
-                    cachedHits, magmaDirection, magmaRadiusMeters, magmaSeed, filterWidth, 1'950.0, 1'350.0, 1'850.0,
-                    6.0, 0.92, 0.40, 37.5, false, appliedElevation, appliedTemperature, appliedAlbedo));
-                maximumMagmaElevationDrift =
-                    std::max({maximumMagmaElevationDrift,
-                              std::abs(sample.elevationDeltaMeters - referenceFineMagma.elevationDeltaMeters),
-                              std::abs(cachedElevation - referenceFineMagma.elevationDeltaMeters),
-                              std::abs(appliedElevation - referenceFineMagma.elevationDeltaMeters)});
-                if (filterWidth >= 600.0 &&
-                    ((cachedHits.validScaleMask & 0b0011U) != 0b0011U || (cachedHits.validScaleMask & 0b1100U) != 0U)) {
-                    std::fprintf(stderr,
-                                 "[FAIL] UnifiedSurfaceReliefTests: far magma cachedHits validScaleMask mismatch "
-                                 "(mask=0x%02x expected=0x03)\n",
-                                 static_cast<unsigned int>(cachedHits.validScaleMask));
-                    return false;
-                }
-            }
-            // Empty/uninitialized cachedHits (baseSeed == 0U) must fall back cleanly to exact evaluateMagmaOceanCrust.
-            const surfaceExplorer::CachedMagmaCrustVoronoiHits uninitializedHits{};
-            double emptyCacheElevation = 0.0;
-            float emptyCacheTemperature = 1'950.0f;
-            glm::vec3 emptyCacheAlbedo = baseBasalt;
-            float emptyCacheActivity = 0.0f;
-            const bool emptyCacheApplied = surfaceExplorer::applyCachedMagmaCrustToSurfaceValues(
-                uninitializedHits, magmaDirection, magmaRadiusMeters, magmaSeed, 0.25, 1'950.0, 1'350.0, 1'850.0, 6.0,
-                0.92, 0.40, 37.5, false, emptyCacheElevation, emptyCacheTemperature, emptyCacheAlbedo,
-                &emptyCacheActivity);
-            if (!emptyCacheApplied ||
-                std::abs(emptyCacheElevation - referenceFineMagma.elevationDeltaMeters) > 1.0e-12 ||
-                emptyCacheTemperature != referenceFineMagma.surfaceTemperatureKelvin ||
-                glm::length(emptyCacheAlbedo - referenceFineMagma.matteAlbedoRgb) > 1.0e-6f ||
-                emptyCacheActivity != referenceFineMagma.crustActivityWeight) {
-                std::fprintf(stderr,
-                             "[FAIL] UnifiedSurfaceReliefTests: uninitialized magma cache fallback mismatch "
-                             "(applied=%d elev=%.6f vs %.6f temp=%.3f vs %.3f)\n",
-                             static_cast<int>(emptyCacheApplied), emptyCacheElevation,
-                             referenceFineMagma.elevationDeltaMeters, emptyCacheTemperature,
-                             referenceFineMagma.surfaceTemperatureKelvin);
-                return false;
-            }
-            if (!(std::abs(referenceFineMagma.elevationDeltaMeters) > 1.0e-3) ||
-                !(maximumMagmaElevationDrift <= 1.0e-12)) {
-                std::fprintf(stderr,
-                             "[FAIL] UnifiedSurfaceReliefTests: magma crust elevation LOD drift detected "
-                             "(ref=%.6f m maxDrift=%.3e m)\n",
-                             referenceFineMagma.elevationDeltaMeters, maximumMagmaElevationDrift);
                 return false;
             }
         }

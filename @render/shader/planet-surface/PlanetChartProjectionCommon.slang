@@ -1,6 +1,6 @@
-// Shared planetary gnomonic chart projection, octahedral normal decoding (Cigolle et al. 2014), continuous 13-class
-// surface matter weight decomposition, and deterministic molten-crust vertical heave shared bit-for-bit across Band A
-// Sparse SDF, Band B/C GPU Meshlets, GPU Fluid, and Cascade Shadow Passes.
+// Shared planetary gnomonic chart projection, octahedral normal decoding (Cigolle et al. 2014), and continuous 13-class
+// surface matter weight decomposition shared bit-for-bit across Band A Sparse SDF, Band B/C GPU Meshlets, GPU Fluid,
+// and Cascade Shadow Passes.
 #pragma once
 
 #include "planet-surface/PlanetSurfaceUniforms.slang"
@@ -20,34 +20,6 @@ float3 decodeOctahedralChartUnitNormal(float2 encodedNormal) {
         normal.z = folded.y;
     }
     return normalize(normal);
-}
-
-// Deterministic convective vertical heave and rocking on molten silicate crust surfaces.
-float evaluateMoltenCrustVerticalHeaveMeters(PlanetSurfaceUniforms uniforms, float2 chartMeters,
-                                             float observerDistanceMeters, float moltenPlateWeight,
-                                             out float slopeEastOut, out float slopeSouthOut) {
-    slopeEastOut = 0.0;
-    slopeSouthOut = 0.0;
-    const float liveElapsedSeconds = max(uniforms.solarIrradianceAndLightingOptions.y, 0.0);
-    if (liveElapsedSeconds <= 0.0 || moltenPlateWeight <= 0.5) {
-        return 0.0;
-    }
-    const float heaveDistanceFade = 1.0 - smoothstep(260.0, 1400.0, observerDistanceMeters);
-    if (heaveDistanceFade <= 1.0e-3) {
-        return 0.0;
-    }
-    const float2 phaseOriginMeters =
-        chartMeters + float2(uniforms.surfaceGrid.xy) / max(float(uniforms.surfaceGrid.z), 1.0);
-    const float wavePhaseA = phaseOriginMeters.x * 0.048 + phaseOriginMeters.y * 0.031 - liveElapsedSeconds * 0.42;
-    const float wavePhaseB = phaseOriginMeters.x * -0.029 + phaseOriginMeters.y * 0.056 + liveElapsedSeconds * 0.31;
-    const float wavePhaseC = phaseOriginMeters.x * 0.115 + phaseOriginMeters.y * -0.088 - liveElapsedSeconds * 0.68;
-    float sineA, cosineA, sineB, cosineB, sineC, cosineC;
-    sincos(wavePhaseA, sineA, cosineA);
-    sincos(wavePhaseB, sineB, cosineB);
-    sincos(wavePhaseC, sineC, cosineC);
-    slopeEastOut = (0.24 * 0.048 * cosineA - 0.18 * 0.029 * cosineB + 0.09 * 0.115 * cosineC) * heaveDistanceFade;
-    slopeSouthOut = (0.24 * 0.031 * cosineA + 0.18 * 0.056 * cosineB - 0.09 * 0.088 * cosineC) * heaveDistanceFade;
-    return (0.24 * sineA + 0.18 * sineB + 0.09 * sineC) * heaveDistanceFade;
 }
 
 // Cancellation-free gnomonic projection from chart (east, south, elevation) to planet-anchor-projected space.

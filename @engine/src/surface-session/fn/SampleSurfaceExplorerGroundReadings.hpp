@@ -3,7 +3,7 @@
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
-#include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
+#include "surface-relief/fn/EvaluateSolidifiedBasaltCrust.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "surface-session/schema/SurfaceExplorerGroundReadings.hpp"
@@ -59,7 +59,7 @@ namespace derivean::engine::surfaceSession {
         const double blend = std::isfinite(ocean.seaIceBlendWeight)
                                  ? std::clamp(static_cast<double>(ocean.seaIceBlendWeight), 0.0, 1.0)
                                  : 0.0;
-        const double shorelineIceTaper = surfaceExplorer::magmaCrustSmoothRamp(reportedWaterDepthMeters, 0.05, 0.60);
+        const double shorelineIceTaper = surfaceExplorer::smoothSurfaceRamp(reportedWaterDepthMeters, 0.05, 0.60);
         readings.surfaceSeaIceFraction = concentration > 0.0 ? (concentration * shorelineIceTaper) : blend;
     }
     return readings;

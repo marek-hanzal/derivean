@@ -9,8 +9,8 @@
 #include "globe-tiles/schema/GlobeTileKey.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "surface-relief/fn/EvaluateImpactCraterOpticalOverlay.hpp"
-#include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 #include "surface-relief/fn/EvaluateMultiscaleLandformRelief.hpp"
+#include "surface-relief/fn/EvaluateSolidifiedBasaltCrust.hpp"
 #include "surface-relief/schema/SurfaceOpticalProperties.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 

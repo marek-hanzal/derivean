@@ -3,8 +3,8 @@
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/CompositeWaterFlowSeaIceOverlay.hpp"
 #include "surface-relief/fn/EvaluateLocalSurfaceFlowSnapshot.hpp"
-#include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
+#include "surface-relief/fn/EvaluateSolidifiedBasaltCrust.hpp"
 #include "surface-relief/fn/InternalGeologicalLayerStack.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 #include "surface-relief/fn/SurfaceOpticalPropertiesHelpers.hpp"
@@ -69,7 +69,7 @@ inline void finalizeEmergentNonWaterFlowSurfaceSample(double blendedElevationMet
     const LocalSurfaceFlowSnapshot& localFlow, glm::dvec3 surfaceDirectionUnit, double filterWidthMeters,
     bool photometricAreaAverageOnly, SurfaceMaterialSample& sampleInOut, double& elevationMetersInOut,
     float* moltenPlateWeightOut = nullptr, float* moltenBulkTemperatureKelvinOut = nullptr) noexcept {
-    if (!(sampleLocalSurfaceFlowMagmaThicknessMeters(localFlow, surfaceDirectionUnit) >
+    if (!(sampleLocalSurfaceFlowNonWaterThicknessMeters(localFlow, surfaceDirectionUnit) >
           localSurfaceFlowMagmaPresenceThresholdMeters)) {
         return false;
     }
@@ -138,7 +138,7 @@ inline void finalizeEmergentNonWaterFlowSurfaceSample(double blendedElevationMet
         ocean.seaIceSurfaceAlbedoRgb = glm::vec3{0.0f};
         ocean.dryBedAlbedoRgb = blendedAlbedoRgb;
         const float depthWetnessFraction =
-            static_cast<float>(magmaCrustSmoothRamp(ocean.effectiveWaterDepthMeters, 0.0, 0.05));
+            static_cast<float>(smoothSurfaceRamp(ocean.effectiveWaterDepthMeters, 0.0, 0.05));
         ocean.seabedWetnessFraction =
             std::clamp(std::max(previousSeabedWetnessFraction, depthWetnessFraction), 0.0f, 1.0f);
 

@@ -35,11 +35,10 @@ inline constexpr SandboxIslandDescriptor equatorialTransitionShowcaseIsland{
     .coastalShelfTemplate = biogenicCoralShelfColumnTemplate,
 };
 
-// Data-driven table of 10 standalone archetype showcase islands/shoal + 1 equatorial multi-zone Transition Island.
-inline constexpr std::size_t sandboxIslandDescriptorCount = 11U;
+// Data-driven table of 9 standalone final-world archetype showcase islands/shoal + 1 equatorial Transition Island.
+inline constexpr std::size_t sandboxIslandDescriptorCount = 10U;
 
 inline constexpr std::array<SandboxIslandDescriptor, sandboxIslandDescriptorCount> sandboxIslandDescriptors{{
-    moltenSilicateShowcaseIsland,
     orogenicFoldBeltShowcaseIsland,
     glacialCryosphereShowcaseIsland,
     stratifiedFluvialShowcaseIsland,

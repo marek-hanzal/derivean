@@ -6,7 +6,7 @@
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
-#include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
+#include "surface-relief/fn/EvaluateSolidifiedBasaltCrust.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -26,7 +26,7 @@ namespace derivean::engine::surfaceExplorer::detail {
     if (!(basaltMassKilograms > 0.0)) {
         return 0.0f;
     }
-    const double basaltCompositionWeight = 1.0 - magmaCrustSmoothRamp(felsicSilicateFraction, 0.15, 0.55);
+    const double basaltCompositionWeight = 1.0 - smoothSurfaceRamp(felsicSilicateFraction, 0.15, 0.55);
     if (!(basaltCompositionWeight > 1.0e-5)) {
         return 0.0f;
     }
@@ -37,17 +37,17 @@ namespace derivean::engine::surfaceExplorer::detail {
     constexpr double weatheredPrecipitationFullMetersPerSecond = 0.10 / simulation::chronology::secondsPerJulianYear;
 
     const double atmosphericWeatheringCoupling =
-        hasAtmosphere ? magmaCrustSmoothRamp(surfacePressurePascals, 1'000.0, 20'000.0) : 0.0;
+        hasAtmosphere ? smoothSurfaceRamp(surfacePressurePascals, 1'000.0, 20'000.0) : 0.0;
     const double localHydrologicCoupling =
-        hasSurfaceHydrosphere ? std::max(waterDepthMeters > 0.0 ? 1.0 : 0.0,
-                                         magmaCrustSmoothRamp(localPrecipitationMetersPerSecond,
-                                                              hyperAridPrecipitationFloorMetersPerSecond,
-                                                              weatheredPrecipitationFullMetersPerSecond))
-                              : 0.0;
+        hasSurfaceHydrosphere
+            ? std::max(waterDepthMeters > 0.0 ? 1.0 : 0.0,
+                       smoothSurfaceRamp(localPrecipitationMetersPerSecond, hyperAridPrecipitationFloorMetersPerSecond,
+                                         weatheredPrecipitationFullMetersPerSecond))
+            : 0.0;
     const double climateWeatheringIntensity = atmosphericWeatheringCoupling * localHydrologicCoupling;
     const double ageWeatheringProgress = (std::isfinite(crustAgeSeconds) && crustAgeSeconds >= 0.0)
-                                             ? magmaCrustSmoothRamp(crustAgeSeconds, youngBasaltWeatheringStartSeconds,
-                                                                    matureBasaltWeatheringCompleteSeconds)
+                                             ? smoothSurfaceRamp(crustAgeSeconds, youngBasaltWeatheringStartSeconds,
+                                                                 matureBasaltWeatheringCompleteSeconds)
                                              : 0.0;
     const double weatheringRetention = 1.0 - ageWeatheringProgress * climateWeatheringIntensity;
     const double unweatheredRegolithFloor = 0.35 * (1.0 - climateWeatheringIntensity);

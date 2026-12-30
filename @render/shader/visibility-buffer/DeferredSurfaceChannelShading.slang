@@ -1,18 +1,15 @@
-// Cohesive per-channel deferred surface optics header (257 lines): unpacks the compact 32-byte ResolvedSurfaceSample
+// Cohesive per-channel deferred surface optics header (264 lines): unpacks the compact 32-byte ResolvedSurfaceSample
 // Fullscreen Deferred Shading Pass: terrain matter unpacking, 3D surfel PBR + foliage velvet/backscatter + Toksvig AA,
-// dynamic boulder dielectric shading, and opaque fluid consolidated-ice / molten-crust evaluation (ZERO ddx/ddy).
+// dynamic boulder dielectric shading, and opaque fluid (consolidated sea-ice) micro-relief PBR (ZERO ddx/ddy).
 #pragma once
 
 #include "planet-surface/PlanetChartProjectionCommon.slang"
 #include "planet-surface/SurfaceDielectricShading.slang"
 #include "planet-surface/SurfaceFlashlight.slang"
+#include "planet-surface/SurfaceNoisePrimitives.slang"
 #include "planet-surface/SurfaceVolumetricMatterShading.slang"
 #include "visibility-buffer/VisibilityBufferCommon.slang"
 #include "world/PhysicalBlackbodyCommon.slang"
-
-#ifndef DERIVEAN_DEFERRED_FAST_FROXEL_ONLY
-#include "gpu-fluid/GpuOpaqueFluidCrustShading.slang"
-#endif
 
 ResolvedTerrainMatterInputs unpackResolvedTerrainMatterInputs(ResolvedSurfaceSample sample,
                                                               float3 materialCoordinatesMeters,
@@ -183,11 +180,50 @@ float3 evaluateDeferredDynamicVoxelRadiance(
 }
 
 #ifndef DERIVEAN_DEFERRED_FAST_FROXEL_ONLY
+struct OpaqueFluidMicroReliefSample {
+    float3 normalTiltChart;
+    float cavityOcclusion;
+    float albedoModulation;
+    float sparkleSignal;
+};
+
+OpaqueFluidMicroReliefSample evaluateProceduralOpaqueFluidMicroRelief(
+    float3 chartCoordinatesMeters, uint2 originCells, uint cellsPerMeterUnsigned, float eyeDistanceMeters
+) {
+    OpaqueFluidMicroReliefSample result = {float3(0.0, 0.0, 0.0), 1.0, 0.5, 0.0};
+    const float detailFade = 1.0 - smoothstep(24.0, 140.0, eyeDistanceMeters);
+    if (detailFade <= 1.0e-3) {
+        return result;
+    }
+    const float cellsPerMeter = max(float(cellsPerMeterUnsigned), 1.0);
+    const float3 voxelCoordinates = chartCoordinatesMeters * cellsPerMeter;
+    const float3 voxelFloor = floor(voxelCoordinates);
+    const float3 voxelFraction = voxelCoordinates - voxelFloor;
+    const uint3 biasedCell = uint3(originCells.x, 0u, originCells.y) + asuint(int3(voxelFloor)) +
+                             uint3(0x40000000u, 0x20000000u, 0x40000000u);
+
+    const float4 coarseNoise =
+        evaluateRebaseInvariantOctaveThreeDimensional(biasedCell, voxelFraction, 1u, 3u, uint3(137u, 271u, 523u));
+    const float fineFade = (1.0 - smoothstep(10.0, 48.0, eyeDistanceMeters)) * detailFade;
+    float4 fineNoise = float4(0.0, 0.0, 0.0, 0.0);
+    if (fineFade > 1.0e-3) {
+        fineNoise = evaluateRebaseInvariantOctaveThreeDimensional(
+            biasedCell, voxelFraction, 1u, 1u, uint3(619u, 313u, 881u)) * fineFade;
+    }
+
+    const float combinedValue = 0.62 * coarseNoise.x + 0.38 * fineNoise.x;
+    const float reliefHeight = saturate(0.5 + 0.45 * combinedValue);
+    result.normalTiltChart = -(coarseNoise.yzw * 0.24 + fineNoise.yzw * 0.32) * detailFade;
+    result.cavityOcclusion = clamp(lerp(1.0, 0.58 + 0.42 * reliefHeight, detailFade), 0.28, 1.0);
+    result.albedoModulation = saturate(0.5 + 0.36 * combinedValue * detailFade);
+    result.sparkleSignal = smoothstep(0.42, 0.78, fineNoise.x) * fineFade;
+    return result;
+}
+
 float3 evaluateDeferredOpaqueFluidRadiance(
-    ResolvedSurfaceSample sample, MagmaCrustShaderUniforms magmaCrustUniforms, PlanetSurfaceUniforms uniforms,
-    float3 materialCoordinatesMeters, float3 macroNormalUnit, float3 radialUpUnit, float3 viewDirectionUnit,
-    float3 sunDirectionUnit, float3 directSolarIrradianceOverPi, float3 moonDirectionUnit,
-    float3 directMoonIrradianceOverPi, float3 diffuseSkyAndBounceIrradiance,
+    ResolvedSurfaceSample sample, PlanetSurfaceUniforms uniforms, float3 materialCoordinatesMeters,
+    float3 macroNormalUnit, float3 viewDirectionUnit, float3 sunDirectionUnit, float3 directSolarIrradianceOverPi,
+    float3 moonDirectionUnit, float3 directMoonIrradianceOverPi, float3 diffuseSkyAndBounceIrradiance,
     SurfaceFlashlightLightSample flashlightSample, float eyeDistanceMeters, float screenSpaceOcclusion,
     out float emissionTemperatureKelvinOut
 ) {
@@ -201,31 +237,11 @@ float3 evaluateDeferredOpaqueFluidRadiance(
 
     const OpaqueFluidMicroReliefSample microRelief = evaluateProceduralOpaqueFluidMicroRelief(
         materialCoordinatesMeters, uniforms.surfaceGrid.xy, uniforms.surfaceGrid.z, eyeDistanceMeters);
-
     const SurfaceMatterOpticalRow opaqueFluidRow =
         lookupSurfaceMatterOpticalRow(surfaceMatterClassMoltenSilicateCrust);
-    const float3 chilledSilicateAlbedo = opaqueFluidRow.primaryLinearAlbedoRgb;
-    const float2 derivativeXHorizontal = unpackHalf2Words(sample.word1.y);
-    const float2 derivativeYHorizontal = unpackHalf2Words(sample.word1.z);
-    const float3 materialDerivativeX = float3(derivativeXHorizontal.x, 0.0, derivativeXHorizontal.y);
-    const float3 materialDerivativeY = float3(derivativeYHorizontal.x, 0.0, derivativeYHorizontal.y);
-
-    // Evaluate molten crust first so fully molten ocean pixels skip redundant chilled-silicate/ice dielectric PBR.
-    const OpaqueFluidMoltenCrustResult moltenCrust = evaluateOpaqueFluidMoltenCrustShading(
-        magmaCrustUniforms, meltWeight, bulkTemperatureKelvin, chilledSilicateAlbedo, materialCoordinatesMeters,
-        materialDerivativeX, materialDerivativeY, macroNormalUnit, radialUpUnit, viewDirectionUnit, sunDirectionUnit,
-        directSolarIrradianceOverPi, moonDirectionUnit, directMoonIrradianceOverPi, diffuseSkyAndBounceIrradiance,
-        flashlightSample, uniforms.chartEastWorldAndReserved.xyz, uniforms.chartUpWorldAndReserved.xyz,
-        uniforms.chartSouthWorldAndReserved.xyz, eyeDistanceMeters, screenSpaceOcclusion, microRelief);
-
-    if (moltenCrust.activeBlendWeight >= 0.9999) {
-        emissionTemperatureKelvinOut = moltenCrust.resolvedTemperatureKelvin;
-        return moltenCrust.reflectedRadianceRgb;
-    }
-
-    const float3 consolidatedIceAlbedo = opaqueFluidRow.secondaryLinearAlbedoRgb;
-    const float3 baseSurfaceAlbedo = lerp(chilledSilicateAlbedo, consolidatedIceAlbedo, iceWeight) *
-                                     (1.0 + 0.32 * (microRelief.albedoModulation - 0.5));
+    const float3 baseSurfaceAlbedo =
+        lerp(opaqueFluidRow.primaryLinearAlbedoRgb, opaqueFluidRow.secondaryLinearAlbedoRgb, iceWeight) *
+        (1.0 + 0.32 * (microRelief.albedoModulation - 0.5));
     const float baseRoughness =
         lerp(lerp(opaqueFluidRow.primaryRoughness, 0.72, coolingCrustSkinFraction), opaqueFluidRow.secondaryRoughness,
              iceWeight);
@@ -237,21 +253,12 @@ float3 evaluateDeferredOpaqueFluidRadiance(
         baseShadingNormal = normalize(baseShadingNormal + viewDirectionUnit * (0.03 - baseNormalDotView));
     }
 
-    float3 reflectedRadiance = evaluateDielectricSolidSurfaceRadiance(
+    emissionTemperatureKelvinOut = bulkTemperatureKelvin * meltWeight;
+    return evaluateDielectricSolidSurfaceRadiance(
         baseSurfaceAlbedo, baseShadingNormal, macroNormalUnit, viewDirectionUnit,
         float4(baseRoughness, 0.0, 1.0 - iceWeight, iceWeight), 0.0, microRelief.sparkleSignal * iceWeight,
         diffuseSkyAndBounceIrradiance, sunDirectionUnit, directSolarIrradianceOverPi, moonDirectionUnit,
         directMoonIrradianceOverPi, flashlightSample, microRelief.cavityOcclusion,
         saturate(microRelief.cavityOcclusion * screenSpaceOcclusion), 1.0, true, 0.0);
-    float resolvedEmissionTemperatureKelvin = bulkTemperatureKelvin * meltWeight;
-
-    if (moltenCrust.activeBlendWeight > 1.0e-3) {
-        reflectedRadiance = lerp(reflectedRadiance, moltenCrust.reflectedRadianceRgb, moltenCrust.activeBlendWeight);
-        resolvedEmissionTemperatureKelvin =
-            lerp(resolvedEmissionTemperatureKelvin, moltenCrust.resolvedTemperatureKelvin, moltenCrust.activeBlendWeight);
-    }
-
-    emissionTemperatureKelvinOut = resolvedEmissionTemperatureKelvin;
-    return reflectedRadiance;
 }
 #endif

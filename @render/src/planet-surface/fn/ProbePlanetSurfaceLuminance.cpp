@@ -4,7 +4,6 @@
 #include "planet-surface/fn/PackSurfaceAlbedo.hpp"
 #include "planet-surface/fn/SampleExposureGroundSurface.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
-#include "surface-relief/constant/MagmaOceanCrustConstants.hpp"
 #include "world/fn/ComputeAtmosphericOpticalUniforms.hpp"
 #include "world/fn/ComputeSurfaceDirectSunTransmittance.hpp"
 #include "world/fn/PhysicalCameraExposure.hpp"
@@ -189,29 +188,8 @@ double evaluateSurfaceExposureGroundRayLuminance(
             (1.0 - fresnelReflectance) * reflectedLuminance + fresnelReflectance * atmosphereProbe.meteredSkyLuminance;
         reflectedLuminance += static_cast<double>(liquidWaterFraction) * (waterLuminance - reflectedLuminance);
     }
-    double emissionLuminance = computePhysicalBlackbodyLinearLuminance(renderedTemperatureKelvin) *
-                               static_cast<double>(referenceSilicateThermalEmissivity);
-    const double solidusKelvin = sample.solidusTemperatureKelvin > 0.0f
-                                     ? static_cast<double>(sample.solidusTemperatureKelvin)
-                                     : engine::surfaceExplorer::defaultMagmaCrustSolidusKelvin;
-    const double liquidFraction = std::clamp(static_cast<double>(sample.liquidMassFraction), 0.0, 1.0);
-    if (renderedTemperatureKelvin > solidusKelvin && liquidFraction > 0.02 &&
-        renderedTemperatureKelvin < engine::surfaceExplorer::magmaCrustSuperheatedMeltoutCompleteKelvin) {
-        // Weight exposure metering by the actual crusted ocean area (~70% chilled dark silicate crust vs ~30% open
-        // glowing rifts & upwelling pools) so auto-exposure preserves HDR bloom headroom on incandescent melt leads.
-        const double superheatSurvival =
-            1.0 - simulation::math::evaluateSmoothStep(
-                      engine::surfaceExplorer::magmaCrustSuperheatedMeltoutStartKelvin,
-                      engine::surfaceExplorer::magmaCrustSuperheatedMeltoutCompleteKelvin, renderedTemperatureKelvin);
-        const double riftOpenness = simulation::math::evaluateSmoothStep(0.02, 0.75, liquidFraction);
-        const double exposedMoltenFraction = std::lerp(0.38 * riftOpenness, 1.0, 1.0 - superheatSurvival);
-        const double chilledCrustKelvin =
-            std::min(renderedTemperatureKelvin, std::clamp(renderedTemperatureKelvin * 0.52, 700.0, 1'420.0));
-        const double crustLuminance = computePhysicalBlackbodyLinearLuminance(chilledCrustKelvin);
-        const double moltenLuminance = computePhysicalBlackbodyLinearLuminance(renderedTemperatureKelvin * 0.96);
-        emissionLuminance = ((1.0 - exposedMoltenFraction) * crustLuminance + exposedMoltenFraction * moltenLuminance) *
-                            static_cast<double>(referenceSilicateThermalEmissivity);
-    }
+    const double emissionLuminance = computePhysicalBlackbodyLinearLuminance(renderedTemperatureKelvin) *
+                                     static_cast<double>(referenceSilicateThermalEmissivity);
     return reflectedLuminance + emissionLuminance;
 }
 

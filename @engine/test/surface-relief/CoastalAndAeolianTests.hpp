@@ -1,7 +1,7 @@
 #pragma once
 
 #include "surface-relief/fn/EvaluateCoastalAndAeolianRelief.hpp"
-#include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
+#include "surface-relief/fn/EvaluateSolidifiedBasaltCrust.hpp"
 
 #include <algorithm>
 #include <array>

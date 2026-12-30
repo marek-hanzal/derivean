@@ -1,5 +1,5 @@
 // Cohesive planetary surface lighting, atmospheric scattering, PBR strata, water interior, and HUD skin-temperature
-// GPU contract suite (1720 lines): verifies physical shading laws and headless visual proofs across lighting regimes.
+// GPU contract suite (1709 lines): verifies physical shading laws and headless visual proofs across lighting regimes.
 #include "GpuContractTests.hpp"
 
 #include "OceanFresnelAndExposureTests.hpp"
@@ -26,7 +26,6 @@
 #include "surface-relief/fn/EvaluateLocalSurfaceFlowSnapshot.hpp"
 #include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 #include "surface-relief/schema/LocalSurfaceFlowSnapshot.hpp"
-#include "surface-session/fn/DetectNearbyMoltenPlanetarySurface.hpp"
 #include "ui/DesktopUiTestHelpers.hpp"
 #include "ui/SurfaceWaterHudContractTestHelper.hpp"
 #include "ui/service/DiagnosticHud.hpp"
@@ -825,9 +824,8 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
     return skinMatchesInterior && exposureDeltaStops < 0.25;
 }
 
-[[nodiscard]] bool verifyBolideAndMagmaCrustAmbientUniformIsolation() {
+[[nodiscard]] bool verifyBolideAmbientUniformIsolation() {
     using namespace engine::surfaceExplorer;
-    const auto explorer = makeTestSurfaceExplorer(true, 10.0, 0.0, -0.35);
     auto planetary = std::make_shared<PlanetarySurfaceRelief>();
     planetary->grid =
         derivean::world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(1U, testPlanetRadiusMeters);
@@ -851,28 +849,19 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
     coldContinentRelief.localFlow = flowSnapshot;
 
     // 1. Default live flow snapshots (useUniformAmbientShaderCooling == false) never bind uniform shader cooling,
-    // preserving baked static magma crust rifts AND fresh > 1,320 K bolide craters.
+    // preserving fresh > 1,320 K bolide impact craters.
     const render::world::PlanetSurfaceUniforms baseUniforms{};
     const auto bakedModeUniforms = render::world::withAmbientMoltenSkinUniforms(baseUniforms, &coldContinentRelief);
     const bool bakedModeUnmodified = bakedModeUniforms.ambientMoltenSkinParameters == glm::vec4{0.0f};
 
-    // 2. Even if legacy uniform ambient cooling is enabled, cold solid continents never bind stale ocean cooling.
+    // 2. Even if uniform ambient cooling is enabled, cold solid continents never bind stale ocean cooling.
     flowSnapshot->useUniformAmbientShaderCooling = true;
     const auto coldLegacyUniforms = render::world::withAmbientMoltenSkinUniforms(baseUniforms, &coldContinentRelief);
     const bool coldContinentProtected = coldLegacyUniforms.ambientMoltenSkinParameters == glm::vec4{0.0f};
-    const bool coldNearbyMolten = engine::surfaceSession::hasNearbyMoltenPlanetarySurface(
-        &coldContinentRelief, explorer, testPlanetRadiusMeters, 1400.0);
 
-    // 3. Genuine molten ocean is detected by hasNearbyMoltenPlanetarySurface.
-    planetary->cellSurfaceTemperaturesKelvin.assign(planetary->grid->totalCellCount, 2200.0f);
-    const bool hotNearbyMolten = engine::surfaceSession::hasNearbyMoltenPlanetarySurface(
-        &coldContinentRelief, explorer, testPlanetRadiusMeters, 1400.0);
-
-    std::printf("[surface-lighting] bolide-crust-uniform-isolation bakedUnmodified=%d coldProtected=%d "
-                "coldNearby=%d hotNearby=%d\n",
-                bakedModeUnmodified ? 1 : 0, coldContinentProtected ? 1 : 0, coldNearbyMolten ? 1 : 0,
-                hotNearbyMolten ? 1 : 0);
-    return bakedModeUnmodified && coldContinentProtected && !coldNearbyMolten && hotNearbyMolten;
+    std::printf("[surface-lighting] bolide-ambient-uniform-isolation bakedUnmodified=%d coldProtected=%d\n",
+                bakedModeUnmodified ? 1 : 0, coldContinentProtected ? 1 : 0);
+    return bakedModeUnmodified && coldContinentProtected;
 }
 
 [[nodiscard]] bool verifyHudSkinTemperatureAndProofs(render::device::GraphicsDevice& headless) {
@@ -1702,7 +1691,7 @@ bool verifySurfaceLighting(render::device::GraphicsDevice&) {
             passed &= verifyLunarAtmosphereAndCoastalHorizonContract(headless, renderer, skyTextures);
             passed &= verifyClipmapRingSeamContinuityContract(headless, renderer, skyTextures);
             passed &= verifyPartialMeltOceanHorizonContinuity();
-            passed &= verifyBolideAndMagmaCrustAmbientUniformIsolation();
+            passed &= verifyBolideAmbientUniformIsolation();
             passed &= verifyOceanFresnelAndOvercastExposureContract(headless, renderer, skyTextures);
             passed &= verifyAtmosphereLookupAndWaterInteriorContract(headless);
             passed &= verifyShallowWaterScanlineAndSeaIceShorelineContract(headless, renderer, skyTextures);

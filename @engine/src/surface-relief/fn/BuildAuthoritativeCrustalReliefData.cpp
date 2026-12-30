@@ -9,7 +9,6 @@
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/ComputeMatteSurfaceAlbedo.hpp"
-#include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 #include "surface-relief/fn/InternalFastOrbitalLiveAlbedo.hpp"
 #include "surface-relief/fn/InternalReliefBufferLifecycle.hpp"
 #include "surface-relief/fn/InternalSolidifiedBasaltRetention.hpp"

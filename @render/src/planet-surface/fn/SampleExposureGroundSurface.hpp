@@ -19,8 +19,8 @@
 namespace derivean::render::world::detail {
 
 // Samples coarse beam-averaged surface relief for exposure metering: preserves macro impact basins, water/sea-ice
-// decomposition, local flow, Wien photometric magma mean, and live bolide/seismic incandescence while skipping
-// sub-beam mesoscale crater synthesis and zero-mean micro-Voronoi basalt relief.
+// decomposition, local flow, and live bolide/seismic incandescence while skipping sub-beam mesoscale crater synthesis
+// and zero-mean micro-Voronoi basalt relief.
 [[nodiscard]] inline engine::surfaceExplorer::SurfaceMaterialSample sampleExposureGroundSurface(
     const engine::surfaceExplorer::SurfaceRelief& relief, const glm::dvec3& hitWorldDirection,
     std::uint32_t& localTriangleHint, double filterWidthMeters, double& sampledElevationMetersOut) noexcept {

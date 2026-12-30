@@ -78,9 +78,9 @@ inline void applyDryAboveWaterlineCapillarySwashToSurface(const OceanAndSeaIceSu
     }
 }
 
-// Single-owner local surface-flow compositor shared across SurfaceRelief (explorer/Jolt/HUD) and uncached/seam chunk
-// baking (EvaluateChunkMagmaCrust): enforces shoreline SWE clamping, C^0 swash wetting, seabed wetness parity, optical
-// channels, ocean decomposition updates, and impact-crater overlay blending.
+// Single-owner local surface-flow compositor shared across SurfaceRelief (explorer/Jolt/HUD) and chunk baking:
+// enforces shoreline SWE clamping, C^0 swash wetting, seabed wetness parity, optical channels, ocean decomposition
+// updates, and impact-crater overlay blending.
 [[nodiscard]] inline bool applyLocalSurfaceFlowOverlayToSurfaceSample(
     const LocalSurfaceFlowSnapshot& localFlow, glm::dvec3 surfaceDirectionUnit, double filterWidthMeters,
     bool photometricAreaAverageOnly, SurfaceMaterialSample& sampleInOut, double& elevationMetersInOut,

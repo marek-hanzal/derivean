@@ -1,7 +1,6 @@
 #pragma once
 
 #include "column-hydrosphere/schema/OceanWaveGpuFieldSnapshot.hpp"
-#include "planet-surface/schema/MagmaCrustShaderUniforms.hpp"
 #include "planet-surface/schema/PlanetSurfaceSkyUniforms.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
 #include "surface-explorer/schema/SurfaceExplorerView.hpp"
@@ -19,7 +18,6 @@ struct PlanetSurfacePreparedFrame {
     float aspectRatio = 1.0f;
     PlanetSurfaceUniforms surfaceUniforms{};
     PlanetSurfaceSkyUniforms skyUniforms{};
-    MagmaCrustShaderUniforms magmaCrustUniforms{};
     simulation::columnHydrosphere::OceanWaveGpuFieldSnapshot oceanWaveFieldSnapshot{};
 };
 

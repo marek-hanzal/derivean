@@ -1,9 +1,9 @@
 #pragma once
 
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
-#include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 #include "surface-relief/fn/EvaluateObstacleAwareWaterWaveOverlay.hpp"
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
+#include "surface-relief/fn/EvaluateSolidifiedBasaltCrust.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 #include "surface-relief/schema/LocalSurfaceFlowSnapshot.hpp"
 #include "surface-relief/schema/OceanAndSeaIceSurfaceDecomposition.hpp"
@@ -44,7 +44,7 @@ inline void applyFloatingSeaIceOverlayOnDynamicWater(const OceanAndSeaIceSurface
         std::min(rawFreeboardMeters, maximumFreeboardToDepthRatio * dynamicWaterDepthMeters);
     const double groundingRetention = rawFreeboardMeters > 1.0e-9
                                           ? std::clamp(clampedFreeboardMeters / rawFreeboardMeters, 0.0, 1.0)
-                                          : magmaCrustSmoothRamp(dynamicWaterDepthMeters, 0.05, 0.60);
+                                          : smoothSurfaceRamp(dynamicWaterDepthMeters, 0.05, 0.60);
     const float effectiveIceBlend =
         static_cast<float>(std::clamp(static_cast<double>(seaIce.seaIceBlendWeight) * groundingRetention, 0.0, 1.0));
     elevationMetersInOut += clampedFreeboardMeters;

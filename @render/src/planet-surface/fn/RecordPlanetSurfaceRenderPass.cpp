@@ -46,9 +46,8 @@ namespace {
 
 [[nodiscard]] bool selectFastFroxelDeferredShadingPipeline(
     const PlanetSurfacePassInputs& inputs, const PlanetSurfaceUniforms& surfaceUniforms,
-    const AtmosphereLookupSamplingUniforms& resolvedLookup,
-    const MagmaCrustShaderUniforms& magmaCrustUniforms) noexcept {
-    if (magmaCrustUniforms.stateParameters.x > 0.5f || surfaceUniforms.regionalGeometry.y != 0U) {
+    const AtmosphereLookupSamplingUniforms& resolvedLookup) noexcept {
+    if (surfaceUniforms.regionalGeometry.y != 0U) {
         return false;
     }
     if (inputs.gpuFluidRenderer != nullptr && inputs.gpuFluidRenderer->hasDrawableOpaqueFluid()) {
@@ -58,9 +57,9 @@ namespace {
     if (airlessWorld) {
         return true;
     }
-    // Use the specialized FastFroxel PSO (zero Magma Voronoi, OpaqueFluid crust, Eclipse, or 3D foreground cloud
-    // raymarch code linked) whenever froxel + transmittance lookups are active and the observer is below the cloud deck
-    // and stratospheric altitudes (distant horizon beyond froxel range uses exact C^1 Beer-Lambert tail extrapolation).
+    // Use the specialized FastFroxel PSO (zero OpaqueFluid, Eclipse, or 3D foreground cloud raymarch code linked)
+    // whenever froxel + transmittance lookups are active and the observer is below the cloud deck and stratospheric
+    // altitudes (distant horizon beyond froxel range uses exact C^1 Beer-Lambert tail extrapolation).
     const bool lookupsReady =
         resolvedLookup.aerialRangeAndLookupFlags.z > 0.5f && resolvedLookup.aerialRangeAndLookupFlags.w > 0.5f;
     if (!lookupsReady) {
@@ -179,13 +178,12 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
     const AtmosphereLookupSamplingUniforms* const sharedAtmosphereLookupPointer =
         inputs.atmosphereLookupTextures != nullptr ? &sharedAtmosphereLookupUniforms : nullptr;
     if (visibilityResolved && inputs.visibilityBufferRenderer != nullptr) {
-        const bool useFastFroxelPipeline = selectFastFroxelDeferredShadingPipeline(
-            inputs, surfaceUniforms, sharedAtmosphereLookupUniforms, preparedFrame.magmaCrustUniforms);
+        const bool useFastFroxelPipeline =
+            selectFastFroxelDeferredShadingPipeline(inputs, surfaceUniforms, sharedAtmosphereLookupUniforms);
         inputs.visibilityBufferRenderer->recordDeferredSurfaceShadingDraw(
             renderPass, inputs.commandBuffer, cameraFrameUniforms, surfaceUniforms,
             visibilityBuffer::DeferredSurfaceShadingBindings{
                 .atmosphereLookupUniforms = sharedAtmosphereLookupPointer,
-                .magmaCrustUniforms = &preparedFrame.magmaCrustUniforms,
                 .cascadeShadowUniforms = &cascadeShadowUniforms,
                 .surfaceClipmap = inputs.surfaceClipmap,
                 .volumetricCloudNoise = inputs.volumetricCloudNoise,

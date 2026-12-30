@@ -1,7 +1,7 @@
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
-#include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
+#include "surface-relief/fn/EvaluateSolidifiedBasaltCrust.hpp"
 #include "surface-relief/fn/SurfaceOpticalPropertiesHelpers.hpp"
 
 #include <algorithm>
@@ -112,7 +112,7 @@ void applyCoastalSwashWetRockAlbedo(glm::vec3& dryRockAlbedoRgbInOut, double hei
     if (heightAboveWaterlineMeters >= swashBandMeters) {
         return;
     }
-    const double verticalFade = 1.0 - magmaCrustSmoothRamp(heightAboveWaterlineMeters, 0.0, swashBandMeters);
+    const double verticalFade = 1.0 - smoothSurfaceRamp(heightAboveWaterlineMeters, 0.0, swashBandMeters);
     const double effectiveWetness = std::clamp(shoreWetnessWeight * verticalFade, 0.0, 1.0);
     dryRockAlbedoRgbInOut = evaluateLeknerDorfWetRockAlbedoRgb(dryRockAlbedoRgbInOut, effectiveWetness);
     if (opticalPropertiesInOut != nullptr) {
@@ -122,9 +122,9 @@ void applyCoastalSwashWetRockAlbedo(glm::vec3& dryRockAlbedoRgbInOut, double hei
 
 glm::vec3 evaluateSeaIceTopAlbedoRgb(double surfaceTemperatureKelvin) noexcept {
     const double coldSnowWeight =
-        1.0 - magmaCrustSmoothRamp(surfaceTemperatureKelvin,
-                                   simulation::columnHydrosphere::seaIceColdSnowAlbedoTemperatureKelvin,
-                                   simulation::columnHydrosphere::seaIceSeawaterFreezingPointKelvin);
+        1.0 - smoothSurfaceRamp(surfaceTemperatureKelvin,
+                                simulation::columnHydrosphere::seaIceColdSnowAlbedoTemperatureKelvin,
+                                simulation::columnHydrosphere::seaIceSeawaterFreezingPointKelvin);
     return glm::mix(meltingSeaIceAlbedoRgb, coldSnowSeaIceAlbedoRgb, static_cast<float>(coldSnowWeight));
 }
 
@@ -146,9 +146,9 @@ glm::vec3 evaluatePopeFryWaterAlbedoRgb(const glm::vec3& seabedAlbedoRgb, double
     // mid-ocean ridge (200 m-2.5 km), abyssal plain (2.5-5 km), and hadal trench (5-9 km) while keeping exact
     // continuity at depth == 0.0 m and preserving Earth's physical ~0.06 open-ocean orbital Bond albedo.
     const float coastalToShelfBlend = static_cast<float>(1.0 - std::exp(-clampedDepth / 45.0));
-    const float shelfToRidgeBlend = static_cast<float>(magmaCrustSmoothRamp(clampedDepth, 120.0, 2'400.0));
-    const float ridgeToAbyssBlend = static_cast<float>(magmaCrustSmoothRamp(clampedDepth, 2'200.0, 5'200.0));
-    const float abyssToTrenchBlend = static_cast<float>(magmaCrustSmoothRamp(clampedDepth, 4'800.0, 9'000.0));
+    const float shelfToRidgeBlend = static_cast<float>(smoothSurfaceRamp(clampedDepth, 120.0, 2'400.0));
+    const float ridgeToAbyssBlend = static_cast<float>(smoothSurfaceRamp(clampedDepth, 2'200.0, 5'200.0));
+    const float abyssToTrenchBlend = static_cast<float>(smoothSurfaceRamp(clampedDepth, 4'800.0, 9'000.0));
     glm::vec3 waterColumnScatter =
         glm::mix(shallowShelfSubsurfaceScatterRgb, continentalShelfSubsurfaceScatterRgb, coastalToShelfBlend);
     waterColumnScatter = glm::mix(waterColumnScatter, midOceanRidgeSubsurfaceScatterRgb, shelfToRidgeBlend);

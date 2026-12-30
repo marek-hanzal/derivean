@@ -7,7 +7,6 @@
 #include "surface-flow-patch/fn/PublishLocalSurfaceFlowSnapshot.hpp"
 #include "surface-flow-patch/schema/PersistentSurfaceFlowStore.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
-#include "surface-session/fn/DetectNearbyMoltenPlanetarySurface.hpp"
 #include "surface-session/fn/SampleSurfaceExplorerGroundReadings.hpp"
 #include "surface-session/schema/SurfaceSessionCouplingTarget.hpp"
 #include "threading/schema/ThreadQualityOfService.hpp"
@@ -59,7 +58,7 @@ inline void applySurfaceExplorerGroundReadings(PlanetSurfaceFrame& surface, doub
 inline void attachActiveFlowState(PlanetSurfaceFrame& surface,
                                   engine::surfaceFlowPatch::PersistentSurfaceFlowStore& store,
                                   const engine::surfaceFlowPatch::LocalSurfaceFlowPatch* activePatch,
-                                  double planetRadiusMeters) {
+                                  double /*planetRadiusMeters*/) {
     const bool hasActiveLiveFlow = activePatch != nullptr &&
                                    (activePatch->hasActiveMobileFlow || activePatch->hasActiveNeighborhoodFlow) &&
                                    activePatch->snapshot != nullptr && !activePatch->snapshot->ambientOnly;
@@ -70,12 +69,6 @@ inline void attachActiveFlowState(PlanetSurfaceFrame& surface,
     std::shared_ptr<const engine::surfaceExplorer::LocalSurfaceFlowSnapshot> snapshotToAttach{};
     if (hasActiveLiveFlow) {
         snapshotToAttach = activePatch->snapshot;
-    } else if (store.lastAmbientOceanReference.valid &&
-               engine::surfaceSession::hasNearbyMoltenPlanetarySurface(
-                   surface.relief.get(), surface.explorer, planetRadiusMeters,
-                   store.lastAmbientOceanReference.referenceCell.solidusTemperatureKelvin)) {
-        snapshotToAttach = engine::surfaceFlowPatch::publishAmbientOnlySurfaceFlowSnapshot(
-            store.lastAmbientOceanReference, store.sessionElapsedSeconds, store.completedCanonicalSubsteps);
     }
     surface.relief =
         engine::surfaceExplorer::attachLocalSurfaceFlowSnapshot(surface.relief, std::move(snapshotToAttach));
