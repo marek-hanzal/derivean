@@ -72,10 +72,12 @@ float evaluateSurfaceAnchoredMegablockCellMeters(int2 cellCoordinate, float2 pla
                                            heightAboveGroundMeters - centerElevationOffsetMeters,
                                            horizontalOffsetMeters.y);
 
-    // Continuous sphere lower-bound skip (never jumps discontinuously to 1e5 near surface!).
+    // Continuous circumscribed-sphere lower-bound skip (strictly encloses oblique polyhedron corners; zero bites).
+    const float boundingRadiusMeters =
+        length(float3(verticalHalfExtentMeters, radiusMeters * 1.04, radiusMeters * 0.92)) * 1.18;
     const float radialDistanceMeters = length(localPointMeters);
-    if (radialDistanceMeters > radiusMeters + 2.2) {
-        return (radialDistanceMeters - radiusMeters) * cosineSlope;
+    if (radialDistanceMeters > boundingRadiusMeters + 1.2) {
+        return (radialDistanceMeters - boundingRadiusMeters) * cosineSlope;
     }
 
     const float azimuthRadians =

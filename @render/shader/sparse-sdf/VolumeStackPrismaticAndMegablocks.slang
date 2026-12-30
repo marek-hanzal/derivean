@@ -175,15 +175,15 @@ PrismaticAndMegablockResult evaluatePrismaticAndMegablockPass4B(
         if (activeColumnarWeight > 1.0e-3) {
             float columnarCrevice = 0.0;
             float exposedColumnMask = 0.0;
-            float columnAlbedoMod = 1.0;
+            float columnAlbedoModulation = 1.0;
             float columnMineralTint = 0.0;
             sculptedDistanceMeters = evaluateColumnarCoolingJoints3D(
                 grid, chartPointMeters, sculptedDistanceMeters, columnContext, recipe, cache.columnarFanTiltXZ,
-                terrainGradientXZ, activeColumnarWeight, columnarCrevice, exposedColumnMask, columnAlbedoMod,
+                terrainGradientXZ, activeColumnarWeight, columnarCrevice, exposedColumnMask, columnAlbedoModulation,
                 columnMineralTint);
             result.creviceProximity = max(result.creviceProximity, columnarCrevice);
             result.exposedBlockRockMask = max(result.exposedBlockRockMask, exposedColumnMask);
-            result.blockAlbedoModulation = columnAlbedoMod;
+            result.blockAlbedoModulation = columnAlbedoModulation;
             result.blockMineralTintBias = columnMineralTint;
         }
     }

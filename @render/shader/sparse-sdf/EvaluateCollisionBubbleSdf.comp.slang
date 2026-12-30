@@ -27,18 +27,21 @@ void evaluateCollisionBubbleColumn(float eastMeters, float southMeters, uint pai
     const GpuColumnContextCell columnContext = sampleColumnContextCellWithFluidSupport(
         gridUniforms, columnContextClipmap, float2(eastMeters, southMeters), fluidSupportElevationMeters,
         fluidPresenceWeight);
+    const float2 terrainGradientXZ = sampleColumnElevationGradientXZ(
+        gridUniforms, columnContextClipmap, float2(eastMeters, southMeters), columnContext.elevationAndWater.x);
     const uint packedMetadata = columnContext.packedMetadata;
     const GpuGeologicalStackRecipe recipe =
         loadGeologicalStackRecipeFromBuffer(stackRecipes, packedMetadata & 0x3FFu);
     const uint stratigraphyIndex = (packedMetadata >> 10u) & 0x3FFu;
     const bool hasActiveFluidSupport = fluidPresenceWeight >= 0.05;
+    const float canonicalFilterWidthMeters = 0.25;
     [loop]
     for (uint yIndex = 0u; yIndex < dimensionY; ++yIndex) {
         const float elevationMeters = bubbleUniforms.originChartAndSpacingMeters.y + float(yIndex) * spacingMeters;
         const float3 chartPointMeters = float3(eastMeters, elevationMeters, southMeters);
         float signedDistanceMeters = evaluateVolumeStackSignedDistanceMeters(
             gridUniforms, chartPointMeters, columnContext, recipe, stratigraphyRecords, stratigraphyIndex,
-            spacingMeters, 1.0);
+            canonicalFilterWidthMeters, 1.0, terrainGradientXZ);
         if (hasActiveFluidSupport) {
             signedDistanceMeters = min(signedDistanceMeters, elevationMeters - fluidSupportElevationMeters);
         }

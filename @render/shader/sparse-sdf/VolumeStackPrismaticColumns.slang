@@ -1,7 +1,7 @@
 // VolumeStack Pass 4b (Part 1): World-locked slender 5-6-sided prismatic cooling columns with exact 1-Lipschitz flat
 // perpendicular stepped hexagonal crowns, hairline cooling joints, staggered horizontal cross-fractures, composable
 // mechanical-weathering bevel, and per-column mineral variation (Aydin & DeGraff 1988; Goehring & Morris 2008;
-// Quilez 2013 Voronoi/sdHexPrism; docs/credits.md).
+// Hetényi et al. 2012; Quilez 2013 Voronoi/sdHexPrism; docs/credits.md).
 #pragma once
 
 #include "sparse-sdf/SparseSdfSharedTypes.slang"
@@ -78,17 +78,15 @@ float evaluateChamferedPrismIntersectionMeters(float wallMeters, float capMeters
 
 // Analytically exact flat crown plane perpendicular to the tilted column axis (grad == columnAxisUnit, ||grad|| == 1).
 float evaluateExactPerpendicularCrownMeters(int2 cellCoordinate, float2 deltaShearedMeters, float3 chartPointMeters,
-                                            float solidBedElevationMeters, float macroElevationMeters,
-                                            float2 terrainGradientXZ, float stepSpacingMeters, float2 columnAxisTiltXZ,
-                                            float cosineTilt, uint planetSeed, out float axialDepthBelowCrownMetersOut) {
+                                            float solidBedElevationMeters, float2 terrainGradientXZ,
+                                            float stepSpacingMeters, float2 columnAxisTiltXZ, float cosineTilt,
+                                            uint planetSeed, out float axialDepthBelowCrownMetersOut) {
     const float tiltDotGradient = dot(columnAxisTiltXZ, terrainGradientXZ);
     const float safeDenominator = clamp(1.0 - tiltDotGradient, 0.45, 2.20);
-    const float2 relativeHorizontalMeters =
-        deltaShearedMeters - columnAxisTiltXZ * (chartPointMeters.y - macroElevationMeters);
+    const float2 horizontalOffsetAtBedMeters =
+        deltaShearedMeters - columnAxisTiltXZ * (chartPointMeters.y - solidBedElevationMeters);
     const float rawCrownGroundMeters =
-        macroElevationMeters +
-        ((solidBedElevationMeters - macroElevationMeters) + dot(relativeHorizontalMeters, terrainGradientXZ)) /
-            safeDenominator;
+        solidBedElevationMeters + dot(horizontalOffsetAtBedMeters, terrainGradientXZ) / safeDenominator;
     const float crownGroundMeters =
         clamp(rawCrownGroundMeters, solidBedElevationMeters - 3.6, solidBedElevationMeters + 3.6);
 
@@ -123,7 +121,7 @@ float evaluateColumnarCoolingJoints3D(SparseSdfGridUniforms grid, float3 chartPo
     const float stepSpacingMeters = clamp(recipe.pass4ColumnarCooling.w, 0.65, 2.8);
     const float cosineTilt = rsqrt(1.0 + dot(columnAxisTiltXZ, columnAxisTiltXZ));
     const float macroElevationMeters = columnContext.elevationAndWater.y;
-    const float heightAboveMacroMeters = clamp(chartPointMeters.y - macroElevationMeters, -48.0, 48.0);
+    const float heightAboveMacroMeters = clamp(chartPointMeters.y - macroElevationMeters, -8192.0, 8192.0);
     const float2 shearedChartXZ = chartPointMeters.xz - columnAxisTiltXZ * heightAboveMacroMeters;
     const float2 coolingCoordinate = computeWorldLockedCoolingPlaneUnits(grid, shearedChartXZ, cellSpacingMeters);
 
@@ -191,7 +189,7 @@ float evaluateColumnarCoolingJoints3D(SparseSdfGridUniforms grid, float3 chartPo
             float unusedNeighborAxialDepth = 0.0;
             const float neighborCapMeters = evaluateExactPerpendicularCrownMeters(
                 neighborCell, neighborDeltaUnits * cellSpacingMeters, chartPointMeters, solidBedElevationMeters,
-                macroElevationMeters, terrainGradientXZ, stepSpacingMeters, columnAxisTiltXZ, cosineTilt, planetSeed,
+                terrainGradientXZ, stepSpacingMeters, columnAxisTiltXZ, cosineTilt, planetSeed,
                 unusedNeighborAxialDepth);
             const float neighborWallMeters = bisectorDistanceMeters + jointHalfWidthMeters;
             const float neighborPrismMeters =
@@ -207,8 +205,7 @@ float evaluateColumnarCoolingJoints3D(SparseSdfGridUniforms grid, float3 chartPo
     float winningAxialDepthMeters = 0.0;
     const float winningCapMeters = evaluateExactPerpendicularCrownMeters(
         winningCell, winningDeltaUnits * cellSpacingMeters, chartPointMeters, solidBedElevationMeters,
-        macroElevationMeters, terrainGradientXZ, stepSpacingMeters, columnAxisTiltXZ, cosineTilt, planetSeed,
-        winningAxialDepthMeters);
+        terrainGradientXZ, stepSpacingMeters, columnAxisTiltXZ, cosineTilt, planetSeed, winningAxialDepthMeters);
     const float winningWallMeters = jointHalfWidthMeters - minimumEdgeDistanceMeters;
     float winningPrismMeters =
         evaluateChamferedPrismIntersectionMeters(winningWallMeters, winningCapMeters, columnEdgeBevelMeters);

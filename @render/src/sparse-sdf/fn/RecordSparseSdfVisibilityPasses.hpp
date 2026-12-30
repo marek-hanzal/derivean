@@ -41,14 +41,12 @@ namespace derivean::render::sparseSdf::detail {
         return false;
     }
     const SDL_GPUTextureSamplerBinding atlasSamplerBinding{resources.brickAtlasTexture, linearClampSampler};
-    const std::array<SDL_GPUBuffer*, 2U> raymarchReadOnlyBuffers{resources.columnContextClipmapBuffer,
-                                                                 resources.stackRecipesBuffer};
-    const std::array<SDL_GPUBuffer*, 3U> resolveReadOnlyBuffers{
+    const std::array<SDL_GPUBuffer*, 3U> sharedReadOnlyBuffers{
         resources.columnContextClipmapBuffer, resources.stackRecipesBuffer, resources.stratigraphyRecordsBuffer};
     SDL_BindGPUComputePipeline(raymarchPass, resources.raymarchVisibilityPipeline);
     SDL_BindGPUComputeSamplers(raymarchPass, 0U, &atlasSamplerBinding, 1U);
     SDL_BindGPUComputeStorageTextures(raymarchPass, 0U, &resources.indirectionClipmapTexture, 1U);
-    SDL_BindGPUComputeStorageBuffers(raymarchPass, 0U, raymarchReadOnlyBuffers.data(), 2U);
+    SDL_BindGPUComputeStorageBuffers(raymarchPass, 0U, sharedReadOnlyBuffers.data(), 3U);
     SDL_PushGPUComputeUniformData(commandBuffer, 0U, &cameraFrameUniforms, sizeof(cameraFrameUniforms));
     SDL_PushGPUComputeUniformData(commandBuffer, 1U, &surfaceUniforms, sizeof(surfaceUniforms));
     SDL_PushGPUComputeUniformData(commandBuffer, 2U, &activeGridUniforms, sizeof(activeGridUniforms));
@@ -66,7 +64,7 @@ namespace derivean::render::sparseSdf::detail {
     }
     SDL_BindGPUComputePipeline(resolvePass, resources.resolveVisibilityPipeline);
     SDL_BindGPUComputeStorageTextures(resolvePass, 0U, &visibilityResources.visibilityPayloadTexture, 1U);
-    SDL_BindGPUComputeStorageBuffers(resolvePass, 0U, resolveReadOnlyBuffers.data(), 3U);
+    SDL_BindGPUComputeStorageBuffers(resolvePass, 0U, sharedReadOnlyBuffers.data(), 3U);
     SDL_PushGPUComputeUniformData(commandBuffer, 0U, &cameraFrameUniforms, sizeof(cameraFrameUniforms));
     SDL_PushGPUComputeUniformData(commandBuffer, 1U, &surfaceUniforms, sizeof(surfaceUniforms));
     SDL_PushGPUComputeUniformData(commandBuffer, 2U, &activeGridUniforms, sizeof(activeGridUniforms));
