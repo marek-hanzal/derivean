@@ -1,4 +1,4 @@
-// Cohesive GPU Compute Band B/C Terrain Meshlet Synthesizer (266 lines, 1 workgroup of 64 threads per meshlet):
+// Cohesive GPU Compute Band B/C Terrain Meshlet Synthesizer (268 lines, 1 workgroup of 64 threads per meshlet):
 // Synthesizes world-locked curved vertices, exact 2:1 outer-ring edge stitching, cross-meshlet smooth normals,
 // downward watertight perimeter skirts, conservative planet-anchor bounding spheres, and backface normal cones
 // directly from the unified 7-ring ColumnContextClipmap (zero CPU terrain meshing!).
@@ -91,11 +91,13 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         return;
     }
 
-    const GpuTerrainMeshletRingConfig ringConfig = buildUniforms.rings[ringIndex];
-    const float meshletEdgeMeters = ringConfig.originChartEdgeAndFirstMeshlet.z;
+    const GpuTerrainMeshletRingConfiguration ringConfiguration = buildUniforms.rings[ringIndex];
+    const float meshletEdgeMeters = ringConfiguration.originChartEdgeAndFirstMeshlet.z;
     const float vertexSpacingMeters = meshletEdgeMeters * (1.0 / float(gpuTerrainMeshletQuadsPerSide));
-    const float meshletWestMeters = ringConfig.originChartEdgeAndFirstMeshlet.x + float(localMeshletX) * meshletEdgeMeters;
-    const float meshletNorthMeters = ringConfig.originChartEdgeAndFirstMeshlet.y + float(localMeshletZ) * meshletEdgeMeters;
+    const float meshletWestMeters =
+        ringConfiguration.originChartEdgeAndFirstMeshlet.x + float(localMeshletX) * meshletEdgeMeters;
+    const float meshletNorthMeters =
+        ringConfiguration.originChartEdgeAndFirstMeshlet.y + float(localMeshletZ) * meshletEdgeMeters;
     const float planetRadiusMeters = max(buildUniforms.planetRadiusAndReserved.x, 1.0);
 
     const bool hasOuterRing = (ringIndex + 1u) < buildUniforms.dirtyRingMaskAndCounts.z;

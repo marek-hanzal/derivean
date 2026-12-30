@@ -5,8 +5,6 @@
 #pragma once
 
 #include "planet-surface/fn/BuildMagmaCrustShaderUniforms.hpp"
-#include "regional-surface-geometry/fn/PackSurfaceChunkMagmaCrust.hpp"
-#include "regional-surface-geometry/fn/PackSurfaceTemperatureAndAttributes.hpp"
 #include "surface-relief/constant/MagmaOceanCrustConstants.hpp"
 #include "surface-relief/fn/ApplyLocalFlowOverlayToSurfaceSample.hpp"
 #include "surface-relief/fn/EvaluateMagmaCrustVoronoi.hpp"
@@ -104,75 +102,6 @@ struct EmulatedUint64 {
     return true;
 }
 
-[[nodiscard]] inline bool verifyPerVertexIsolationAndCornerContinuity() noexcept {
-    using namespace render::world;
-    SurfaceChunkMagmaCrustAccumulator coldAccumulator{};
-    if (packSurfaceChunkMagmaCrustHeaderWord(coldAccumulator) != 0.0f) {
-        return false;
-    }
-
-    // 4 molten corners + interior dry quenched collar (631 K) and interior live bolide crater (1400 K):
-    // every interior dry/edited vertex must unpack moltenPlateFlag == false (exact 0.0 GPU weight).
-    SurfaceChunkMagmaCrustAccumulator mixedAccumulator{};
-    for (int row = 0; row < static_cast<int>(heightfieldVerticesPerSide); ++row) {
-        for (int column = 0; column < static_cast<int>(heightfieldVerticesPerSide); ++column) {
-            const bool isDryQuenchedCollar = (row >= 5 && row <= 7 && column >= 5 && column <= 7);
-            const bool isLiveBolideInterior = (row >= 9 && row <= 11 && column >= 9 && column <= 11);
-            const AppliedMagmaCrustVertexSummary summary =
-                isDryQuenchedCollar ? AppliedMagmaCrustVertexSummary{0.0f, 1320.0f, false}
-                                    : (isLiveBolideInterior ? AppliedMagmaCrustVertexSummary{1.0f, 1982.0f, true}
-                                                            : AppliedMagmaCrustVertexSummary{1.0f, 1982.0f, false});
-            accumulateSurfaceChunkMagmaCrustVertex(mixedAccumulator, row, column, summary);
-            const bool moltenFlag = isAuthoritativeMoltenMagmaPlateVertex(summary);
-            const float skinTemperature = isDryQuenchedCollar ? 631.0f : (isLiveBolideInterior ? 1400.0f : 1982.0f);
-            const float packedWord = packSurfaceTemperatureAndAttributesToSafeFloat(skinTemperature, {}, moltenFlag);
-            if (!std::isfinite(packedWord) || !std::isnormal(packedWord) || !(packedWord > 0.0f) ||
-                std::abs(unpackSurfaceTemperatureKelvinFromSafeFloat(packedWord) - skinTemperature) > 0.25f) {
-                return false;
-            }
-            const bool unpackedFlag = unpackSurfaceMagmaMoltenPlateFlagFromSafeFloat(packedWord);
-            if ((isDryQuenchedCollar || isLiveBolideInterior) ? unpackedFlag : !unpackedFlag) {
-                return false;
-            }
-        }
-    }
-    const UnpackedSurfaceChunkMagmaCrustHeader unpackedMixed =
-        unpackSurfaceChunkMagmaCrustHeaderWord(packSurfaceChunkMagmaCrustHeaderWord(mixedAccumulator));
-    if (!unpackedMixed.valid || std::abs(unpackedMixed.cornerBulkTemperaturesKelvin[0U] - 1982.0f) > 2.0f) {
-        return false;
-    }
-
-    // Shared-corner bulk temperature global-quantum continuity across adjacent chunks with spatial thermal gradient.
-    SurfaceChunkMagmaCrustAccumulator westChunk{};
-    SurfaceChunkMagmaCrustAccumulator eastChunk{};
-    constexpr int last = static_cast<int>(heightfieldVerticesPerSide - 1U);
-    accumulateSurfaceChunkMagmaCrustVertex(westChunk, 0, 0, {1.0f, 1891.0f, false});
-    accumulateSurfaceChunkMagmaCrustVertex(westChunk, 0, last, {1.0f, 1915.0f, false});
-    accumulateSurfaceChunkMagmaCrustVertex(westChunk, last, 0, {1.0f, 1897.0f, false});
-    accumulateSurfaceChunkMagmaCrustVertex(westChunk, last, last, {1.0f, 1919.0f, false});
-    accumulateSurfaceChunkMagmaCrustVertex(eastChunk, 0, 0, {1.0f, 1915.0f, false});
-    accumulateSurfaceChunkMagmaCrustVertex(eastChunk, 0, last, {1.0f, 1939.0f, false});
-    accumulateSurfaceChunkMagmaCrustVertex(eastChunk, last, 0, {1.0f, 1919.0f, false});
-    accumulateSurfaceChunkMagmaCrustVertex(eastChunk, last, last, {1.0f, 1941.0f, false});
-    const auto unpackedWest = unpackSurfaceChunkMagmaCrustHeaderWord(packSurfaceChunkMagmaCrustHeaderWord(westChunk));
-    const auto unpackedEast = unpackSurfaceChunkMagmaCrustHeaderWord(packSurfaceChunkMagmaCrustHeaderWord(eastChunk));
-    const bool sharedCornersBitIdentical =
-        unpackedWest.valid && unpackedEast.valid &&
-        unpackedWest.cornerBulkTemperaturesKelvin[1U] == unpackedEast.cornerBulkTemperaturesKelvin[0U] &&
-        unpackedWest.cornerBulkTemperaturesKelvin[3U] == unpackedEast.cornerBulkTemperaturesKelvin[2U] &&
-        std::abs(unpackedWest.cornerBulkTemperaturesKelvin[1U] - 1915.0f) <= 1.0f;
-
-    // Wide-step (16 K) encoding for steep 180 K chunk gradient.
-    SurfaceChunkMagmaCrustAccumulator steepChunk{};
-    accumulateSurfaceChunkMagmaCrustVertex(steepChunk, 0, 0, {1.0f, 1744.0f, false});
-    accumulateSurfaceChunkMagmaCrustVertex(steepChunk, 0, last, {1.0f, 1920.0f, false});
-    accumulateSurfaceChunkMagmaCrustVertex(steepChunk, last, 0, {1.0f, 1760.0f, false});
-    accumulateSurfaceChunkMagmaCrustVertex(steepChunk, last, last, {1.0f, 1904.0f, false});
-    const auto unpackedSteep = unpackSurfaceChunkMagmaCrustHeaderWord(packSurfaceChunkMagmaCrustHeaderWord(steepChunk));
-    return sharedCornersBitIdentical && unpackedSteep.valid && unpackedSteep.cornerStepKelvin == 16.0f &&
-           std::abs(unpackedSteep.cornerBulkTemperaturesKelvin[1U] - 1920.0f) <= 8.0f;
-}
-
 [[nodiscard]] inline bool verifyPostFlowSummaryAndRadiusParity(
     const engine::surfaceExplorer::SurfaceRelief& activeRelief, double inflatedRadiusMeters) noexcept {
     using namespace engine::surfaceExplorer;
@@ -229,10 +158,6 @@ struct EmulatedUint64 {
                                                          double inflatedRadiusMeters) noexcept {
     if (!magmaContractDetail::verifySplitMix64Uint2Parity()) {
         std::fprintf(stderr, "[FAIL] magma-ocean-crust: uint2 SplitMix64 parity check failed\n");
-        return false;
-    }
-    if (!magmaContractDetail::verifyPerVertexIsolationAndCornerContinuity()) {
-        std::fprintf(stderr, "[FAIL] magma-ocean-crust: per-vertex isolation / corner continuity failed\n");
         return false;
     }
     if (!magmaContractDetail::verifyPostFlowSummaryAndRadiusParity(activeRelief, inflatedRadiusMeters)) {

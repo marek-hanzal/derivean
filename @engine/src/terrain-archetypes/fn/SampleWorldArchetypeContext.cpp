@@ -1,9 +1,12 @@
+// Cohesive direct terrain-archetype context sampler (301 lines): resolves Delaunay planetary columns, impact craters,
+// raw SCVT hydrosphere/sea-ice decomposition, local surface flow overlays, live edit ledgers, and non-planetary relief.
 #include "terrain-archetypes/fn/SampleWorldArchetypeContext.hpp"
 
 #include "surface-relief/fn/ApplyAuthoritativeImpactCraterOverlay.hpp"
 #include "surface-relief/fn/ApplyRawHydrosphereSurfaceOverlay.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluateLocalSurfaceFlowSnapshot.hpp"
+#include "surface-relief/fn/SurfaceOpticalPropertiesHelpers.hpp"
 #include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 #include "surface-relief/schema/OceanAndSeaIceSurfaceDecomposition.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
@@ -163,6 +166,28 @@ WorldArchetypeContext sampleWorldArchetypeContextFromPlanetaryReliefDirect(
 
     detail::populateDirectColumnScalarsFromCachedEntry(triangleEntry, barycentricWeights, context);
 
+    if (!planetary.processFields.valid && planetary.grid) {
+        const std::size_t totalCellCount = planetary.grid->totalCellCount;
+        if (planetary.cellMatteAlbedoRgb.size() >= totalCellCount) {
+            const glm::vec3 resolvedAlbedo =
+                planetary.interpolateDelaunay
+                    ? (static_cast<float>(firstWeight) * planetary.cellMatteAlbedoRgb[vertexCellIndices[0U]] +
+                       static_cast<float>(secondWeight) * planetary.cellMatteAlbedoRgb[vertexCellIndices[1U]] +
+                       static_cast<float>(thirdWeight) * planetary.cellMatteAlbedoRgb[vertexCellIndices[2U]])
+                    : planetary.cellMatteAlbedoRgb[vertexCellIndices[0U]];
+            context.explicitSurfaceLinearAlbedoRgb = glm::clamp(resolvedAlbedo, glm::vec3{0.0f}, glm::vec3{1.0f});
+            context.hasExplicitSurfaceOpticalOverride = true;
+        }
+        if (planetary.cellOpticalProperties.size() >= totalCellCount) {
+            context.explicitSurfaceOpticalProperties =
+                planetary.interpolateDelaunay
+                    ? surfaceExplorer::interpolateTriangleSurfaceOpticalProperties(
+                          planetary.cellOpticalProperties, vertexCellIndices, barycentricWeights)
+                    : planetary.cellOpticalProperties[vertexCellIndices[0U]];
+            context.hasExplicitSurfaceOpticalOverride = true;
+        }
+    }
+
     // Authoritative @simulation macro/mesoscale impact crater elevation deltas (zero procedural optics).
     if (planetary.hasImpactCraters && planetary.grid && planetary.impactCatalog && planetary.impactSpatialIndex) {
         surfaceExplorer::applyAuthoritativeImpactCraterOverlay(
@@ -236,10 +261,41 @@ WorldArchetypeContext sampleWorldArchetypeContextDirect(const surfaceExplorer::S
     }
 
     WorldArchetypeContext context = buildWorldArchetypeContextFromSurfaceVoxelColumn(
-        relief.reference, surfaceDirectionUnit, planetRadiusMeters, nullptr, liveEvents);
+        relief.reference, surfaceDirectionUnit, planetRadiusMeters, nullptr, LiveArchetypeEvents{});
     context.sourceRevision = relief.sourceMatterRevision;
+    if (relief.planetaryCells && relief.planetaryCells->grid != nullptr &&
+        relief.planetaryCells->grid->totalCellCount > 0U &&
+        relief.planetaryCells->cellMatteAlbedoRgb.size() == relief.planetaryCells->grid->totalCellCount) {
+        const auto located = world::voronoiSphere::locateDelaunayBarycentricWithHint(
+            *relief.planetaryCells->grid, context.unitDirection, delaunayTriangleHintInOut);
+        const auto& indices = located.vertexCellIndices;
+        const auto& weights = located.barycentricWeights;
+        const glm::vec3 resolvedAlbedo =
+            relief.planetaryCells->interpolateDelaunay
+                ? (static_cast<float>(weights[0U]) * relief.planetaryCells->cellMatteAlbedoRgb[indices[0U]] +
+                   static_cast<float>(weights[1U]) * relief.planetaryCells->cellMatteAlbedoRgb[indices[1U]] +
+                   static_cast<float>(weights[2U]) * relief.planetaryCells->cellMatteAlbedoRgb[indices[2U]])
+                : relief.planetaryCells->cellMatteAlbedoRgb[located.nearestCellIndex];
+        context.explicitSurfaceLinearAlbedoRgb = glm::clamp(resolvedAlbedo, glm::vec3{0.0f}, glm::vec3{1.0f});
+        context.hasExplicitSurfaceOpticalOverride = true;
+    }
     context.waterSurfaceReferenceElevationMeters = context.elevationMeters;
-    return context;
+    double solidElevationMeters = context.elevationMeters;
+    const glm::dvec3 glmDirectionUnit{context.unitDirection.coordinateX, context.unitDirection.coordinateY,
+                                      context.unitDirection.coordinateZ};
+    if (relief.localFlow && surfaceExplorer::hasValidLocalSurfaceFlowSnapshot(*relief.localFlow)) {
+        detail::applyDirectLocalSurfaceFlowDeltas(*relief.localFlow, glmDirectionUnit, solidElevationMeters, context,
+                                                  true);
+    }
+    detail::applyDirectLiveSurfaceEditLedgers(relief, glmDirectionUnit, solidElevationMeters, context);
+    context.elevationMeters = solidElevationMeters;
+    context.solidSeabedElevationMeters = solidElevationMeters;
+    if (!context.hasWater) {
+        context.waterSurfaceReferenceElevationMeters = solidElevationMeters;
+    }
+    context.worldPositionMeters =
+        core::scaleVector(context.unitDirection, context.planetRadiusMeters + solidElevationMeters);
+    return applyLiveArchetypeEvents(context, liveEvents);
 }
 
 } // namespace derivean::engine::terrainArchetypes

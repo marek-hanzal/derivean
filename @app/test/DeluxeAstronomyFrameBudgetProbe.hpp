@@ -5,7 +5,6 @@
 
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 #include "runner/fn/ReadGpuImage.hpp"
-#include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "thermal-globe/fn/DrawThermalGlobe.hpp"
 
@@ -115,8 +114,6 @@ inline bool verifyDeluxeSkyFrameBudgetAndSurfaceStar(render::device::GraphicsDev
             explorer.altitudeMeters = 8.0;
             explorer.yawRadians = 0.0;
             explorer.pitchRadians = pitchRadians;
-            engine::surfaceExplorer::SurfaceChunkStream stream{};
-            engine::surfaceExplorer::updateSurfaceChunkStream(stream, explorer.chartMeters, explorer.altitudeMeters);
             render::world::PlanetSurfaceDrawOptions options{};
             options.surfaceAtmosphericPressureScale = 0.0f;
             options.exposureAdaptationDeltaSeconds = 0.0f;
@@ -127,8 +124,8 @@ inline bool verifyDeluxeSkyFrameBudgetAndSurfaceStar(render::device::GraphicsDev
                     ? readGpuImage(headless, 320U, 200U, {0.0f, 0.0f, 0.0f, 1.0f},
                                    [&](SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget) {
                                        return surfaceRenderer.draw(commands, colorTarget, probeDepthTarget, skyTextures,
-                                                                   explorer, stream, 6'371'000.0, 320.0f / 200.0f,
-                                                                   nightLayout, nullptr, options);
+                                                                   explorer, 6'371'000.0, 320.0f / 200.0f, nightLayout,
+                                                                   nullptr, options);
                                    })
                     : PresentedFrame::Surface{nullptr, SDL_DestroySurface};
             surfaceRenderer.finishSubmission(static_cast<bool>(surfaceImage));
@@ -146,7 +143,6 @@ inline bool verifyDeluxeSkyFrameBudgetAndSurfaceStar(render::device::GraphicsDev
             SDL_GPUTexture* benchmarkDepthTarget =
                 headless.prepareDepthTarget(benchmarkWidthPixels, benchmarkHeightPixels);
             if (benchmarkDepthTarget != nullptr) {
-                engine::surfaceExplorer::SurfaceChunkStream emptySkyStream{};
                 const auto runBatchedSurfaceFrames = [&](int frameCount, double& elapsedMilliseconds) {
                     auto* surfaceCommandBuffer = SDL_AcquireGPUCommandBuffer(device);
                     if (surfaceCommandBuffer == nullptr) {
@@ -155,9 +151,9 @@ inline bool verifyDeluxeSkyFrameBudgetAndSurfaceStar(render::device::GraphicsDev
                     const auto surfaceStarted = std::chrono::steady_clock::now();
                     bool surfaceDrawnAll = true;
                     for (int frameIndex = 0; frameIndex < frameCount && surfaceDrawnAll; ++frameIndex) {
-                        surfaceDrawnAll &= surfaceRenderer.draw(
-                            surfaceCommandBuffer, renderTarget, benchmarkDepthTarget, skyTextures, explorer,
-                            emptySkyStream, 6'371'000.0, aspectRatio, modernLayout, nullptr, options);
+                        surfaceDrawnAll &=
+                            surfaceRenderer.draw(surfaceCommandBuffer, renderTarget, benchmarkDepthTarget, skyTextures,
+                                                 explorer, 6'371'000.0, aspectRatio, modernLayout, nullptr, options);
                     }
                     auto* surfaceFence =
                         surfaceDrawnAll ? SDL_SubmitGPUCommandBufferAndAcquireFence(surfaceCommandBuffer) : nullptr;

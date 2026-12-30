@@ -88,6 +88,11 @@ bool SurfaceLightingClipmap::update(
         outgoingRadiancePipeline_ == nullptr || indirectLightingPipeline_ == nullptr || commands == nullptr) {
         return false;
     }
+    if (columnContextClipmapBuffer == nullptr || gridUniforms == nullptr) {
+        lastUpdatedTexelCount_ = 0U;
+        lastUpdateMilliseconds_ = 0.0;
+        return true;
+    }
     const auto updateStarted = std::chrono::steady_clock::now();
     const SurfaceClipmapUpdateResult updateResult =
         updateSurfaceClipmapRings(rings_, tracking_, explorer, radiusMeters, relief, dirtyColumnContextRingMask,

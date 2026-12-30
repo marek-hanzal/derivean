@@ -1,6 +1,6 @@
-// Cohesive unified 7-ring toroidal ColumnContextClipmap updater (265 lines): computes dirty toroidal edge strips
-// across Rings 0..6 (0.5 m .. 1,048 km), evaluates cells in parallel via WorkQueue, refines finite-difference slopes,
-// and emits compact dirty byte spans for GPU upload.
+// Cohesive unified 7-ring toroidal ColumnContextClipmap updater (378 lines): computes dirty toroidal edge strips
+// and scoped local-flow dirty rectangles across Rings 0..6 (0.5 m .. 1,048 km), evaluates cells in 64-cell coherent
+// WorkQueue batches, refines finite-difference slopes, and emits compact dirty byte spans for GPU upload.
 #include "sparse-sdf/fn/UpdateColumnContextClipmap.hpp"
 
 #include "planet-columns/schema/PlanetColumns.hpp"
@@ -9,20 +9,81 @@
 #include "sparse-sdf/fn/RefineColumnContextClipmapSlope.hpp"
 #include "sparse-sdf/fn/SampleColumnContextClipmapCell.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
+#include "surface-relief/fn/EvaluateLocalSurfaceFlowSnapshot.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "terrain-archetypes/schema/DirectColumnTriangleCache.hpp"
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <glm/geometric.hpp>
 #include <utility>
 
 namespace derivean::render::sparseSdf {
 namespace {
 
+template <typename PackedGpuRecord>
+[[nodiscard]] std::uint64_t hashPackedGpuRecordBytes(const PackedGpuRecord& record) noexcept {
+    std::array<std::uint8_t, sizeof(PackedGpuRecord)> bytes{};
+    std::memcpy(bytes.data(), &record, sizeof(PackedGpuRecord));
+    std::uint64_t hash = 14695981039346656037ULL;
+    for (const std::uint8_t byteValue : bytes) {
+        hash ^= static_cast<std::uint64_t>(byteValue);
+        hash *= 1099511628211ULL;
+    }
+    return hash;
+}
+
+[[nodiscard]] ClipmapDirtyChartRectangle computeLocalFlowDirtyChartRectangle(
+    const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceRelief& relief,
+    double planetRadiusMeters) noexcept {
+    if (!relief.localFlow || !engine::surfaceExplorer::hasValidLocalSurfaceFlowSnapshot(*relief.localFlow) ||
+        relief.localFlow->ambientOnly) {
+        return {};
+    }
+    const auto& localFlow = *relief.localFlow;
+    const double upwardDot = glm::dot(localFlow.centerDirectionUnit, explorer.up);
+    if (upwardDot <= 0.05) {
+        return {};
+    }
+    const double safeRadius = std::max(planetRadiusMeters, 1.0);
+    const double centerEastMeters = (glm::dot(localFlow.centerDirectionUnit, explorer.east) * safeRadius) / upwardDot;
+    const double centerSouthMeters = (glm::dot(localFlow.centerDirectionUnit, explorer.south) * safeRadius) / upwardDot;
+    const double paddedHalfSpan =
+        std::max(localFlow.halfExtentMeters, 0.0) + 2.0 * std::max(localFlow.cellSpacingMeters, 1.0);
+    return ClipmapDirtyChartRectangle{
+        .minimumChartX = centerEastMeters - paddedHalfSpan,
+        .maximumChartX = centerEastMeters + paddedHalfSpan,
+        .minimumChartZ = centerSouthMeters - paddedHalfSpan,
+        .maximumChartZ = centerSouthMeters + paddedHalfSpan,
+        .valid = true,
+    };
+}
+
+[[nodiscard]] bool isCellInsideDirtyRectangles(
+    std::int32_t worldX, std::int32_t worldZ, float cellSpacingMeters,
+    const std::array<ClipmapDirtyChartRectangle, 2U>& dirtyRectangles) noexcept {
+    const double coordinateX = static_cast<double>(worldX) * static_cast<double>(cellSpacingMeters);
+    const double coordinateZ = static_cast<double>(worldZ) * static_cast<double>(cellSpacingMeters);
+    const double cellMargin = static_cast<double>(cellSpacingMeters);
+    for (const auto& rectangle : dirtyRectangles) {
+        if (rectangle.valid && coordinateX >= rectangle.minimumChartX - cellMargin &&
+            coordinateX <= rectangle.maximumChartX + cellMargin &&
+            coordinateZ >= rectangle.minimumChartZ - cellMargin &&
+            coordinateZ <= rectangle.maximumChartZ + cellMargin) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void evaluateRingDirtyCells(ColumnContextClipmapState& clipmapState, std::uint32_t ringIndex,
                             std::int32_t targetOriginX, std::int32_t targetOriginZ, bool fullRebuild,
+                            const std::array<ClipmapDirtyChartRectangle, 2U>& dirtyRectangles,
                             const engine::surfaceExplorer::SurfaceExplorer& explorer,
                             const engine::surfaceExplorer::SurfaceRelief& relief, double planetRadiusMeters,
                             core::WorkQueue* workQueue, std::vector<DirtyClipmapBufferSpan>& dirtySpansOut,
@@ -32,7 +93,8 @@ void evaluateRingDirtyCells(ColumnContextClipmapState& clipmapState, std::uint32
     const std::uint32_t mask = side - 1U;
     const std::int32_t deltaX = targetOriginX - ring.originCellX;
     const std::int32_t deltaZ = targetOriginZ - ring.originCellZ;
-    if (!fullRebuild && deltaX == 0 && deltaZ == 0) {
+    const bool hasAnyDirtyRectangle = dirtyRectangles[0U].valid || dirtyRectangles[1U].valid;
+    if (!fullRebuild && deltaX == 0 && deltaZ == 0 && !hasAnyDirtyRectangle) {
         return;
     }
     const bool rebuildAll = fullRebuild || std::abs(deltaX) >= static_cast<std::int32_t>(side) ||
@@ -51,7 +113,7 @@ void evaluateRingDirtyCells(ColumnContextClipmapState& clipmapState, std::uint32
 
     std::vector<DirtyCoordinate> dirtyCoordinates;
     dirtyCoordinates.reserve(rebuildAll ? static_cast<std::size_t>(side) * side
-                                        : static_cast<std::size_t>(side) * (std::abs(deltaX) + std::abs(deltaZ) + 2U));
+                                        : static_cast<std::size_t>(side) * (std::abs(deltaX) + std::abs(deltaZ) + 4U));
     std::vector<std::uint8_t> dirtyRows(side, 0U);
     for (std::uint32_t localZ = 0U; localZ < side; ++localZ) {
         const std::int32_t worldZ = targetOriginZ + static_cast<std::int32_t>(localZ);
@@ -60,7 +122,11 @@ void evaluateRingDirtyCells(ColumnContextClipmapState& clipmapState, std::uint32
         const std::uint32_t wrapZ = static_cast<std::uint32_t>(worldZ) & mask;
         for (std::uint32_t localX = 0U; localX < side; ++localX) {
             const std::int32_t worldX = targetOriginX + static_cast<std::int32_t>(localX);
-            if (rowOld && worldX >= previousOriginX && worldX < previousOriginX + static_cast<std::int32_t>(side)) {
+            const bool insideOldRing =
+                rowOld && worldX >= previousOriginX && worldX < previousOriginX + static_cast<std::int32_t>(side);
+            if (insideOldRing &&
+                (!hasAnyDirtyRectangle ||
+                 !isCellInsideDirtyRectangles(worldX, worldZ, ring.cellSpacingMeters, dirtyRectangles))) {
                 continue;
             }
             const std::uint32_t wrapX = static_cast<std::uint32_t>(worldX) & mask;
@@ -77,28 +143,53 @@ void evaluateRingDirtyCells(ColumnContextClipmapState& clipmapState, std::uint32
     const auto* stratigraphyState = (hasValidPlanetary && relief.planetaryCells->processFields.sourceColumns)
                                         ? &relief.planetaryCells->processFields.sourceColumns->stratigraphy
                                         : nullptr;
-    std::vector<EvaluatedColumnContextSample> evaluated(dirtyCoordinates.size());
-    const auto evaluateColumnTask = [&](std::size_t taskIndex) {
+
+    struct EvaluatedHashedSample {
+        EvaluatedColumnContextSample sample{};
+        GpuGeologicalStackRecipe packedRecipe{};
+        GpuColumnStratigraphyRecord packedStratigraphy{};
+        std::uint64_t recipeHash = 0U;
+        std::uint64_t stratigraphyHash = 0U;
+    };
+
+    std::vector<EvaluatedHashedSample> evaluated(dirtyCoordinates.size());
+    constexpr std::size_t cellsPerWorkerBatch = 64U;
+    const std::size_t batchCount = (dirtyCoordinates.size() + cellsPerWorkerBatch - 1U) / cellsPerWorkerBatch;
+    const auto evaluateColumnBatch = [&](std::size_t batchIndex) {
         thread_local engine::terrainArchetypes::DirectColumnTriangleCache localTriangleCache{};
         ++localTriangleCache.generation;
         std::uint32_t hint = engine::surfaceExplorer::invalidDelaunayTriangleHint;
-        const auto& coordinate = dirtyCoordinates[taskIndex];
-        evaluated[taskIndex] = sampleColumnContextClipmapCell(
-            static_cast<double>(coordinate.cellX) * ring.cellSpacingMeters,
-            static_cast<double>(coordinate.cellZ) * ring.cellSpacingMeters, ring.cellSpacingMeters, explorer, relief,
-            planetRadiusMeters, hasValidPlanetary, stratigraphyState, hint, localTriangleCache);
+        const std::size_t startIndex = batchIndex * cellsPerWorkerBatch;
+        const std::size_t endIndex = std::min(startIndex + cellsPerWorkerBatch, dirtyCoordinates.size());
+        for (std::size_t index = startIndex; index < endIndex; ++index) {
+            const auto& coordinate = dirtyCoordinates[index];
+            EvaluatedHashedSample& entry = evaluated[index];
+            entry.sample = sampleColumnContextClipmapCell(
+                static_cast<double>(coordinate.cellX) * ring.cellSpacingMeters,
+                static_cast<double>(coordinate.cellZ) * ring.cellSpacingMeters, ring.cellSpacingMeters, explorer,
+                relief, planetRadiusMeters, hasValidPlanetary, stratigraphyState, hint, localTriangleCache);
+            entry.packedRecipe = packGpuGeologicalStackRecipe(entry.sample.recipe);
+            entry.recipeHash = hashPackedGpuRecordBytes(entry.packedRecipe);
+            entry.packedStratigraphy = packGpuColumnStratigraphyRecord(entry.sample.horizons);
+            entry.stratigraphyHash = hashPackedGpuRecordBytes(entry.packedStratigraphy);
+        }
     };
-    if (workQueue != nullptr && dirtyCoordinates.size() >= 64U) {
-        workQueue->runBatch(dirtyCoordinates.size(), evaluateColumnTask);
+    if (workQueue != nullptr && batchCount >= 2U) {
+        workQueue->runBatch(batchCount, evaluateColumnBatch);
     } else {
-        for (std::size_t index = 0U; index < dirtyCoordinates.size(); ++index) {
-            evaluateColumnTask(index);
+        for (std::size_t batchIndex = 0U; batchIndex < batchCount; ++batchIndex) {
+            evaluateColumnBatch(batchIndex);
         }
     }
 
-    const auto internRecipe = [&](const engine::terrainArchetypes::GeologicalStackRecipe& recipe) {
+    const auto internRecipe = [&](const EvaluatedHashedSample& entry) {
+        if (const auto found = clipmapState.recipeHashToIndex.find(entry.recipeHash);
+            found != clipmapState.recipeHashToIndex.end() &&
+            clipmapState.cpuRecipes[found->second] == entry.sample.recipe) {
+            return found->second;
+        }
         for (std::uint32_t existingIndex = 0U; existingIndex < clipmapState.cpuRecipes.size(); ++existingIndex) {
-            if (clipmapState.cpuRecipes[existingIndex] == recipe) {
+            if (clipmapState.cpuRecipes[existingIndex] == entry.sample.recipe) {
                 return existingIndex;
             }
         }
@@ -106,15 +197,21 @@ void evaluateRingDirtyCells(ColumnContextClipmapState& clipmapState, std::uint32
             return 0U;
         }
         const auto newIndex = static_cast<std::uint32_t>(clipmapState.cpuRecipes.size());
-        clipmapState.cpuRecipes.push_back(recipe);
-        clipmapState.gpuRecipes.push_back(packGpuGeologicalStackRecipe(recipe));
+        clipmapState.cpuRecipes.push_back(entry.sample.recipe);
+        clipmapState.gpuRecipes.push_back(entry.packedRecipe);
+        clipmapState.recipeHashToIndex.try_emplace(entry.recipeHash, newIndex);
         tablesChangedOut = true;
         return newIndex;
     };
-    const auto internProfile = [&](const engine::terrainArchetypes::SharedColumnHorizonProfile& profile) {
+    const auto internProfile = [&](const EvaluatedHashedSample& entry) {
+        if (const auto found = clipmapState.stratigraphyHashToIndex.find(entry.stratigraphyHash);
+            found != clipmapState.stratigraphyHashToIndex.end() &&
+            clipmapState.cpuStratigraphyProfiles[found->second] == entry.sample.horizons) {
+            return found->second;
+        }
         for (std::uint32_t existingIndex = 0U; existingIndex < clipmapState.cpuStratigraphyProfiles.size();
              ++existingIndex) {
-            if (clipmapState.cpuStratigraphyProfiles[existingIndex] == profile) {
+            if (clipmapState.cpuStratigraphyProfiles[existingIndex] == entry.sample.horizons) {
                 return existingIndex;
             }
         }
@@ -122,22 +219,23 @@ void evaluateRingDirtyCells(ColumnContextClipmapState& clipmapState, std::uint32
             return 0U;
         }
         const auto newIndex = static_cast<std::uint32_t>(clipmapState.cpuStratigraphyProfiles.size());
-        clipmapState.cpuStratigraphyProfiles.push_back(profile);
-        clipmapState.gpuStratigraphyRecords.push_back(packGpuColumnStratigraphyRecord(profile));
+        clipmapState.cpuStratigraphyProfiles.push_back(entry.sample.horizons);
+        clipmapState.gpuStratigraphyRecords.push_back(entry.packedStratigraphy);
+        clipmapState.stratigraphyHashToIndex.try_emplace(entry.stratigraphyHash, newIndex);
         tablesChangedOut = true;
         return newIndex;
     };
 
     for (std::size_t index = 0U; index < dirtyCoordinates.size(); ++index) {
         const std::uint32_t storageSlot = dirtyCoordinates[index].storageIndex;
-        const std::uint32_t recipeIndex = internRecipe(evaluated[index].recipe) & 0x3FFU;
-        const std::uint32_t stratigraphyIndex = internProfile(evaluated[index].horizons) & 0x3FFU;
-        GpuColumnContextCell cell = evaluated[index].cell;
+        const std::uint32_t recipeIndex = internRecipe(evaluated[index]) & 0x3FFU;
+        const std::uint32_t stratigraphyIndex = internProfile(evaluated[index]) & 0x3FFU;
+        GpuColumnContextCell cell = evaluated[index].sample.cell;
         const std::uint32_t existingUpperBits = cell.packedMetadata & 0xFFF00000U;
         cell.packedMetadata = existingUpperBits | recipeIndex | (stratigraphyIndex << 10U);
         clipmapState.cpuCells[storageSlot] = cell;
-        clipmapState.cpuUpwardMarginsMeters[storageSlot] = evaluated[index].upwardMarginMeters;
-        clipmapState.cpuDownwardMarginsMeters[storageSlot] = evaluated[index].downwardMarginMeters;
+        clipmapState.cpuUpwardMarginsMeters[storageSlot] = evaluated[index].sample.upwardMarginMeters;
+        clipmapState.cpuDownwardMarginsMeters[storageSlot] = evaluated[index].sample.downwardMarginMeters;
     }
 
     refineColumnContextRingSlopes(clipmapState, ring, targetOriginX, targetOriginZ, dirtyRows);
@@ -203,14 +301,21 @@ void resetColumnContextClipmap(ColumnContextClipmapState& clipmapState) {
     clipmapState.cpuDownwardMarginsMeters.assign(sparseSdfClipmapTotalCellCount, 2.0f);
     clipmapState.cpuRecipes.clear();
     clipmapState.gpuRecipes.clear();
+    clipmapState.recipeHashToIndex.clear();
     clipmapState.cpuStratigraphyProfiles.clear();
     clipmapState.gpuStratigraphyRecords.clear();
+    clipmapState.stratigraphyHashToIndex.clear();
     clipmapState.liveModificationDeltas.clear();
     clipmapState.cpuRecipes.push_back(engine::terrainArchetypes::GeologicalStackRecipe{});
-    clipmapState.gpuRecipes.push_back(packGpuGeologicalStackRecipe(clipmapState.cpuRecipes.front()));
+    const GpuGeologicalStackRecipe defaultGpuRecipe = packGpuGeologicalStackRecipe(clipmapState.cpuRecipes.front());
+    clipmapState.gpuRecipes.push_back(defaultGpuRecipe);
+    clipmapState.recipeHashToIndex.emplace(hashPackedGpuRecordBytes(defaultGpuRecipe), 0U);
     clipmapState.cpuStratigraphyProfiles.push_back(engine::terrainArchetypes::SharedColumnHorizonProfile{});
-    clipmapState.gpuStratigraphyRecords.push_back(
-        packGpuColumnStratigraphyRecord(clipmapState.cpuStratigraphyProfiles.front()));
+    const GpuColumnStratigraphyRecord defaultGpuStratigraphy =
+        packGpuColumnStratigraphyRecord(clipmapState.cpuStratigraphyProfiles.front());
+    clipmapState.gpuStratigraphyRecords.push_back(defaultGpuStratigraphy);
+    clipmapState.stratigraphyHashToIndex.emplace(hashPackedGpuRecordBytes(defaultGpuStratigraphy), 0U);
+    clipmapState.previousLocalFlowBounds = {};
     clipmapState.lastDirtyCellCount = 0U;
     clipmapState.lastDirtyRingMask = 0U;
     clipmapState.hasAnyTranslucentFluidCells = false;
@@ -224,15 +329,26 @@ void updateColumnContextClipmapForObserver(ColumnContextClipmapState& clipmapSta
                                            const engine::surfaceExplorer::SurfaceRelief& relief,
                                            double planetRadiusMeters, core::WorkQueue* workQueue, bool forceFullRefresh,
                                            std::vector<DirtyClipmapBufferSpan>& dirtySpansOut, bool& tablesChangedOut,
-                                           bool& liveDeltasChangedOut) {
+                                           bool& liveDeltasChangedOut, bool localFlowPatchChanged) {
     dirtySpansOut.clear();
     tablesChangedOut = liveDeltasChangedOut = false;
     clipmapState.lastDirtyCellCount = 0U;
     clipmapState.lastDirtyRingMask = 0U;
-    if (forceFullRefresh || !clipmapState.initialized) {
+    const bool performedReset = forceFullRefresh || !clipmapState.initialized;
+    if (performedReset) {
         resetColumnContextClipmap(clipmapState);
         tablesChangedOut = true;
     }
+
+    const ClipmapDirtyChartRectangle currentLocalFlowBounds =
+        computeLocalFlowDirtyChartRectangle(explorer, relief, planetRadiusMeters);
+    std::array<ClipmapDirtyChartRectangle, 2U> dirtyRectangles{};
+    if (!performedReset && localFlowPatchChanged) {
+        dirtyRectangles[0U] = clipmapState.previousLocalFlowBounds;
+        dirtyRectangles[1U] = currentLocalFlowBounds;
+    }
+    clipmapState.previousLocalFlowBounds = currentLocalFlowBounds;
+
     const auto computeRingOrigin = [&](const ToroidalClipmapRingState& ring) noexcept {
         const auto halfSide = static_cast<std::int32_t>(ring.gridSide / 2U);
         const auto centerCellX = static_cast<std::int32_t>(std::floor(explorer.chartMeters.x / ring.cellSpacingMeters));
@@ -242,10 +358,10 @@ void updateColumnContextClipmapForObserver(ColumnContextClipmapState& clipmapSta
 
     for (std::uint32_t ringIndex = 0U; ringIndex < sparseSdfClipmapRingCount; ++ringIndex) {
         const auto [targetOriginX, targetOriginZ] = computeRingOrigin(clipmapState.rings[ringIndex]);
-        evaluateRingDirtyCells(clipmapState, ringIndex, targetOriginX, targetOriginZ,
-                               forceFullRefresh || !clipmapState.rings[ringIndex].initialized, explorer, relief,
-                               planetRadiusMeters, workQueue, dirtySpansOut, tablesChangedOut,
-                               clipmapState.lastDirtyRingMask);
+        const bool ringForcedRebuild = forceFullRefresh || !clipmapState.rings[ringIndex].initialized;
+        evaluateRingDirtyCells(clipmapState, ringIndex, targetOriginX, targetOriginZ, ringForcedRebuild,
+                               dirtyRectangles, explorer, relief, planetRadiusMeters, workQueue, dirtySpansOut,
+                               tablesChangedOut, clipmapState.lastDirtyRingMask);
     }
 
     std::uint32_t totalTranslucent = 0U;

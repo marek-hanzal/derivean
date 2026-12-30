@@ -7,9 +7,18 @@
 
 #include <array>
 #include <cstdint>
+#include <unordered_map>
 #include <vector>
 
 namespace derivean::render::sparseSdf {
+
+struct ClipmapDirtyChartRectangle {
+    double minimumChartX = 0.0;
+    double maximumChartX = 0.0;
+    double minimumChartZ = 0.0;
+    double maximumChartZ = 0.0;
+    bool valid = false;
+};
 
 struct DirtyClipmapBufferSpan {
     std::uint32_t firstCellIndex = 0U;
@@ -38,9 +47,12 @@ struct ColumnContextClipmapState {
     std::vector<float> cpuDownwardMarginsMeters;
     std::vector<engine::terrainArchetypes::GeologicalStackRecipe> cpuRecipes;
     std::vector<GpuGeologicalStackRecipe> gpuRecipes;
+    std::unordered_map<std::uint64_t, std::uint32_t> recipeHashToIndex;
     std::vector<engine::terrainArchetypes::SharedColumnHorizonProfile> cpuStratigraphyProfiles;
     std::vector<GpuColumnStratigraphyRecord> gpuStratigraphyRecords;
+    std::unordered_map<std::uint64_t, std::uint32_t> stratigraphyHashToIndex;
     std::vector<GpuLiveModificationDelta> liveModificationDeltas;
+    ClipmapDirtyChartRectangle previousLocalFlowBounds{};
     std::uint32_t lastDirtyCellCount = 0U;
     std::uint32_t lastDirtyRingMask = 0U;
     bool hasAnyTranslucentFluidCells = false;

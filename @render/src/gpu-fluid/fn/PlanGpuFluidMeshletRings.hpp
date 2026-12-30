@@ -1,8 +1,8 @@
 #pragma once
 
 #include "gpu-fluid/constant/GpuFluidConstants.hpp"
-#include "gpu-fluid/schema/GpuFluidSchemas.hpp"
-#include "gpu-meshlets/fn/PlanGpuTerrainMeshletRings.hpp"
+#include "gpu-fluid/schema/GpuFluidMeshletBuildUniforms.hpp"
+#include "gpu-meshlets/schema/CachedMeshletRingPlacement.hpp"
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
 
 #include <algorithm>
@@ -47,24 +47,24 @@ namespace derivean::render::gpuFluid {
                 std::llround((originWestMeters[ringIndex - 1U] - originWestMeters[ringIndex]) / edgeMeters));
             const std::int64_t rawMinimumZ = static_cast<std::int64_t>(
                 std::llround((originNorthMeters[ringIndex - 1U] - originNorthMeters[ringIndex]) / edgeMeters));
-            const std::int64_t maxHoleStart =
+            const std::int64_t maximumHoleStart =
                 static_cast<std::int64_t>(gpuFluidMeshletRingGridSide - gpuFluidMeshletInnerHoleSide);
-            holeMinimumX = static_cast<std::uint32_t>(std::clamp<std::int64_t>(rawMinimumX, 0, maxHoleStart));
-            holeMinimumZ = static_cast<std::uint32_t>(std::clamp<std::int64_t>(rawMinimumZ, 0, maxHoleStart));
+            holeMinimumX = static_cast<std::uint32_t>(std::clamp<std::int64_t>(rawMinimumX, 0, maximumHoleStart));
+            holeMinimumZ = static_cast<std::uint32_t>(std::clamp<std::int64_t>(rawMinimumZ, 0, maximumHoleStart));
             holeMaximumX = holeMinimumX + gpuFluidMeshletInnerHoleSide;
             holeMaximumZ = holeMinimumZ + gpuFluidMeshletInnerHoleSide;
         }
 
         const std::uint32_t firstMeshletIndex =
             ringIndex == 0U ? 0U : (gpuFluidMeshletRingZeroCount + (ringIndex - 1U) * gpuFluidMeshletOuterRingCount);
-        auto& ringConfig = uniforms.rings[ringIndex];
-        ringConfig.originChartEdgeAndFirstMeshlet = {
+        auto& ringConfiguration = uniforms.rings[ringIndex];
+        ringConfiguration.originChartEdgeAndFirstMeshlet = {
             static_cast<float>(originWestMeters[ringIndex]),
             static_cast<float>(originNorthMeters[ringIndex]),
             static_cast<float>(edgeMeters),
             static_cast<float>(firstMeshletIndex),
         };
-        ringConfig.holeBoundsMeshlets = {holeMinimumX, holeMinimumZ, holeMaximumX, holeMaximumZ};
+        ringConfiguration.holeBoundsMeshlets = {holeMinimumX, holeMinimumZ, holeMaximumX, holeMaximumZ};
 
         // Map which unified 7-ring ColumnContextClipmap rings overlap this fluid ring's radial footprint.
         const double outerHalfExtentMeters = 0.5 * static_cast<double>(gpuFluidMeshletRingGridSide) * edgeMeters;

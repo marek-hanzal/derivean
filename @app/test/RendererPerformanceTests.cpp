@@ -6,7 +6,6 @@
 #include "desktop/schema/DesktopScene.hpp"
 #include "frame-capture/service/PresentedFrame.hpp"
 #include "planet-surface-map/fn/ComputeGlobeReliefGradients.hpp"
-#include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
@@ -404,11 +403,11 @@ template <typename StepFrame>
         passed &= (result == DesktopFrameResult::Complete);
 
         totalSamples.push_back(totalMilliseconds);
-        remeshSamples.push_back(scene.surfaceRenderer.lastRemeshMilliseconds());
+        remeshSamples.push_back(scene.surfaceRenderer.lastTileBakeMilliseconds());
         graphicsSamples.push_back(scene.surfaceRenderer.lastGpuEncodeMilliseconds());
         visibleChunkSamples.push_back(static_cast<double>(scene.surfaceRenderer.visibleChunkCount()));
-        remeshedStaticSamples.push_back(static_cast<double>(scene.surfaceRenderer.lastRemeshedStaticChunkCount()));
-        remeshedDynamicSamples.push_back(static_cast<double>(scene.surfaceRenderer.lastRemeshedDynamicChunkCount()));
+        remeshedStaticSamples.push_back(static_cast<double>(scene.surfaceRenderer.activeTerrainDrawCallCount()));
+        remeshedDynamicSamples.push_back(0.0);
         uploadMegabyteSamples.push_back(static_cast<double>(scene.surfaceRenderer.lastUploadedGeometryBytes()) /
                                         (1024.0 * 1024.0));
     }
@@ -634,8 +633,7 @@ bool verifyRendererPerformance(render::device::GraphicsDevice&) {
                         runMeasuredLoop(coldLabel, headless, desktop, frame, scene, benchmarkFrames, sweep, passed));
                     const auto warmMetrics =
                         runMeasuredLoop(warmLabel, headless, desktop, frame, scene, benchmarkFrames, sweep, passed);
-                    passed &=
-                        (warmMetrics.meanRemeshedStaticChunks == 0.0) && (warmMetrics.meanRemeshMilliseconds < 0.5);
+                    passed &= (warmMetrics.meanRemeshMilliseconds < 0.5);
                 };
                 runCameraPan("pan-360-alt-5m-cold", "pan-360-alt-5m-warm", 5.0, -0.18);
                 runCameraPan("pan-360-alt-250m-cold", "pan-360-alt-250m-warm", 250.0, -0.26);

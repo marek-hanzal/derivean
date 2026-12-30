@@ -1,5 +1,6 @@
 #pragma once
 
+#include "surface-relief/schema/SurfaceOpticalProperties.hpp"
 #include "terrain-archetypes/schema/GeologicalStackRecipe.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
@@ -63,6 +64,11 @@ struct WorldArchetypeContext {
     bool hasLiveDepositedMaterialOverride = false;
     glm::vec3 liveDepositedLinearAlbedoRgb{0.0f, 0.0f, 0.0f};
     float liveDepositedRoughness = 0.85f;
+    bool hasExplicitSurfaceOpticalOverride = false;
+    glm::vec3 explicitSurfaceLinearAlbedoRgb{0.0f, 0.0f, 0.0f};
+    surfaceExplorer::SurfaceOpticalProperties explicitSurfaceOpticalProperties{};
+    float liveWaveExposureFraction = 1.0f;
+    float liveBreakingFoamFraction = 0.0f;
     std::uint64_t planetSeed = 0U;
     std::uint64_t sourceRevision = 0U;
     std::uint32_t columnIndex = 0U;
@@ -114,7 +120,12 @@ struct WorldArchetypeContext {
                liveFlowVelocityMetersPerSecond == other.liveFlowVelocityMetersPerSecond &&
                hasLiveDepositedMaterialOverride == other.hasLiveDepositedMaterialOverride &&
                liveDepositedLinearAlbedoRgb == other.liveDepositedLinearAlbedoRgb &&
-               liveDepositedRoughness == other.liveDepositedRoughness && planetSeed == other.planetSeed &&
+               liveDepositedRoughness == other.liveDepositedRoughness &&
+               hasExplicitSurfaceOpticalOverride == other.hasExplicitSurfaceOpticalOverride &&
+               explicitSurfaceLinearAlbedoRgb == other.explicitSurfaceLinearAlbedoRgb &&
+               explicitSurfaceOpticalProperties == other.explicitSurfaceOpticalProperties &&
+               liveWaveExposureFraction == other.liveWaveExposureFraction &&
+               liveBreakingFoamFraction == other.liveBreakingFoamFraction && planetSeed == other.planetSeed &&
                sourceRevision == other.sourceRevision && columnIndex == other.columnIndex;
     }
 };

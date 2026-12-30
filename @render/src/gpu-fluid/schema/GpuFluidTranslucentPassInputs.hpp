@@ -1,0 +1,36 @@
+#pragma once
+
+#include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
+#include "planet-surface/service/AtmosphereLookupTextures.hpp"
+#include "planet-surface/service/OceanWaveFieldTextures.hpp"
+#include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
+#include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
+#include "surface-explorer/schema/SurfaceExplorerView.hpp"
+
+#include <SDL3/SDL_gpu.h>
+#include <SDL3/SDL_rect.h>
+#include <cstdint>
+
+namespace derivean::render::gpuFluid {
+
+struct GpuFluidTranslucentPassInputs {
+    SDL_GPUCommandBuffer* commandBuffer = nullptr;
+    SDL_GPUTexture* colorTarget = nullptr;
+    SDL_GPUTextureFormat colorTargetFormat = SDL_GPU_TEXTUREFORMAT_INVALID;
+    SDL_GPUTexture* depthTarget = nullptr;
+    std::uint32_t depthWidthPixels = 0U;
+    std::uint32_t depthHeightPixels = 0U;
+    const world::SurfaceLightingClipmap* surfaceClipmap = nullptr;
+    const world::VolumetricCloudNoiseTextures* volumetricCloudNoise = nullptr;
+    const world::OceanWaveFieldTextures* oceanWaveFieldTextures = nullptr;
+    const world::AtmosphereLookupTextures* atmosphereLookupTextures = nullptr;
+    const world::PlanetSurfaceUniforms* surfaceUniforms = nullptr;
+    const engine::surfaceExplorer::SurfaceExplorerView* explorerView = nullptr;
+    SDL_GPUBuffer* staticMeshletIndexBuffer = nullptr;
+    float nearPlaneMeters = 0.1f;
+    float farPlaneMeters = 100000.0f;
+    bool useLinearHdrPipeline = false;
+    const SDL_Rect* viewport = nullptr;
+};
+
+} // namespace derivean::render::gpuFluid

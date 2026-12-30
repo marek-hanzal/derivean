@@ -4,9 +4,6 @@
 #include "desktop/fn/DrawDesktop.hpp"
 #include "desktop/schema/DesktopScene.hpp"
 #include "frame-capture/service/PresentedFrame.hpp"
-#include "planet-surface/fn/ComputeSurfaceChunkCullingBounds.hpp"
-#include "surface-chunk-cache/fn/BakePlanetarySurfaceChunk.hpp"
-#include "surface-chunk-cache/fn/PlanSurfaceChunkSampling.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-flight-speed/fn/SurfaceFlightSpeed.hpp"
@@ -257,7 +254,7 @@ struct FlightBenchmarkSummary {
                 worstMotionMilliseconds = motionMilliseconds;
                 worstRenderMilliseconds = renderMilliseconds;
                 worstCollisionMilliseconds = planet.lastSurfaceCollisionMilliseconds();
-                worstFrameRemeshMilliseconds = scene.surfaceRenderer.lastRemeshMilliseconds();
+                worstFrameRemeshMilliseconds = scene.surfaceRenderer.lastTileBakeMilliseconds();
                 worstFrameAltitudeMeters = planet.surfaceState().explorer.altitudeMeters;
             }
 
@@ -268,12 +265,12 @@ struct FlightBenchmarkSummary {
                 ++summary.reanchorCount;
                 summary.maximumReanchorTotalMilliseconds =
                     std::max(summary.maximumReanchorTotalMilliseconds, totalMilliseconds);
-                summary.maximumReanchorRemeshMilliseconds =
-                    std::max(summary.maximumReanchorRemeshMilliseconds, scene.surfaceRenderer.lastRemeshMilliseconds());
+                summary.maximumReanchorRemeshMilliseconds = std::max(summary.maximumReanchorRemeshMilliseconds,
+                                                                     scene.surfaceRenderer.lastTileBakeMilliseconds());
                 summary.maximumReanchorGraphicsMilliseconds = std::max(
                     summary.maximumReanchorGraphicsMilliseconds, scene.surfaceRenderer.lastGpuEncodeMilliseconds());
-                summary.maximumReanchorStaticChunksBaked = std::max(
-                    summary.maximumReanchorStaticChunksBaked, scene.surfaceRenderer.lastRemeshedStaticChunkCount());
+                summary.maximumReanchorStaticChunksBaked = std::max(summary.maximumReanchorStaticChunksBaked,
+                                                                    scene.surfaceRenderer.activeTerrainDrawCallCount());
             }
             previousAnchor = currentAnchor;
         }
@@ -336,38 +333,6 @@ bool verifyHighSpeedFlight2000MetersPerSecond(render::device::GraphicsDevice&) {
             checkStep(scene.planet.enterLocalSurface(landingDirection, false, 50.0, 0.4, -0.18).has_value(),
                       "enter 40 Myr surface at Alt 50 m");
 
-            // Explicit contract check: chunk.z >= 256 m must bake as a continuous 17 x 17 heightfield
-            // (zero greedy voxel fallback) and compute tight 5-point culling bounds.
-            if (scene.planet.surfaceState().relief && scene.planet.surfaceState().relief->planetaryCells) {
-                const auto& planetary = *scene.planet.surfaceState().relief->planetaryCells;
-                const auto& relief = *scene.planet.surfaceState().relief;
-                const double radiusMeters = tectonicSnapshot->reference.meanSurfaceRadiusMeters;
-                render::world::CachedSurfaceChunkGeometry coarseGeometry{};
-                const glm::vec4 coarseChunk{0.0f, 0.0f, 256.0f, 0.0f};
-                const auto coarseSampling = render::world::planSurfaceChunkSampling(
-                    coarseChunk, relief, planetary, scene.planet.surfaceState().explorer, radiusMeters, true);
-                render::world::bakePlanetarySurfaceChunk(coarseGeometry, coarseSampling, relief, planetary,
-                                                         scene.planet.surfaceState().explorer, radiusMeters, true);
-                const bool usedContinuousHeightfield =
-                    coarseGeometry.roofKind == render::world::SurfaceChunkRoofKind::Heightfield &&
-                    coarseGeometry.heightfieldRoofWords.size() == render::world::heightfieldSurfaceChunkDrawWords;
-
-                std::uint32_t cullingTriangleHint = engine::surfaceExplorer::invalidDelaunayTriangleHint;
-                const engine::surfaceExplorer::SurfaceChunk sampleChunk{0, 0, 256, 0U, 0U};
-                const auto resolvedBounds = render::world::computeChunkStaticCullingBounds(
-                    sampleChunk, radiusMeters, -10000.0, 10000.0, &planetary, &scene.planet.surfaceState().explorer,
-                    cullingTriangleHint);
-                const double boundsSpanMeters =
-                    resolvedBounds.maximumElevationMeters - resolvedBounds.minimumElevationMeters;
-                const bool usedTightPaddedCulling = boundsSpanMeters > 0.0 && boundsSpanMeters < 4000.0;
-                std::printf("[flight-2000ms] coarse chunk check: heightfield256m=%d tightFivePointCull=%d "
-                            "span=%.1f m\n",
-                            usedContinuousHeightfield ? 1 : 0, usedTightPaddedCulling ? 1 : 0, boundsSpanMeters);
-                checkStep(usedContinuousHeightfield, "chunk.z >= 256 m uses continuous 17 x 17 heightfield");
-                checkStep(usedTightPaddedCulling,
-                          "chunk.z >= 256 m uses tight 5-point culling bounds instead of planetwide fallback");
-            }
-
             // Advance live clock past the 0.25 s initial synchronous-init window so crossing any newly encountered
             // wet shoreline tile at Alt 50 m exercises the real non-blocking async catch-up path.
             checkStep(scene.planet.stepSurfaceLiveTime(0.5).has_value(), "advance 40 Myr live clock to 0.5 s");
@@ -392,12 +357,11 @@ bool verifyHighSpeedFlight2000MetersPerSecond(render::device::GraphicsDevice&) {
             checkStep(highAltitudeSummary.meanMilliseconds < 25.0 && highAltitudeSummary.maximumMilliseconds < 150.0,
                       "40 Myr Alt 500 m 120 m/s stays within post-4G-5a synchronous reanchor envelope");
 
-            // Continuous 72-frame hill-crossing + panning flight stability check: verify zero disappearing chunks /
-            // zero empty frames and zero GPU arena emergency reclamations across altitude undulation and yaw sweeps.
+            // Continuous 72-frame hill-crossing + panning flight stability check: verify zero disappearing meshlets /
+            // zero empty frames across altitude undulation and yaw sweeps.
             checkStep(scene.planet.setSurfaceFlying(true).has_value() &&
                           scene.planet.setSurfaceCruiseSpeed(60.0).has_value(),
                       "configure 60 m/s hill-crossing stability leg");
-            const std::uint64_t emergencyBeforeLeg = scene.surfaceRenderer.staticArenaEmergencyReclamationCount();
             std::size_t minimumVisibleChunksDuringLeg = std::numeric_limits<std::size_t>::max();
             std::uint32_t minimumHeightfieldsDuringLeg = std::numeric_limits<std::uint32_t>::max();
             bool allStabilityFramesComplete = true;
@@ -419,17 +383,12 @@ bool verifyHighSpeedFlight2000MetersPerSecond(render::device::GraphicsDevice&) {
                 minimumHeightfieldsDuringLeg =
                     std::min(minimumHeightfieldsDuringLeg, scene.surfaceRenderer.heightfieldChunkCount());
             }
-            const std::uint64_t emergencyDelta =
-                scene.surfaceRenderer.staticArenaEmergencyReclamationCount() - emergencyBeforeLeg;
-            std::printf("[flight-2000ms] hill-crossing-pan-72f complete=%d minVisible=%zu minHeightfields=%u "
-                        "arenaEmergencyReclaims=%llu\n",
-                        allStabilityFramesComplete ? 1 : 0, minimumVisibleChunksDuringLeg, minimumHeightfieldsDuringLeg,
-                        static_cast<unsigned long long>(emergencyDelta));
+            std::printf("[flight-2000ms] hill-crossing-pan-72f complete=%d minVisible=%zu minHeightfields=%u\n",
+                        allStabilityFramesComplete ? 1 : 0, minimumVisibleChunksDuringLeg,
+                        minimumHeightfieldsDuringLeg);
             checkStep(allStabilityFramesComplete && minimumVisibleChunksDuringLeg > 100U &&
                           minimumHeightfieldsDuringLeg > 100U,
-                      "72-frame hill-crossing + panning flight has zero disappearing chunks or sky holes");
-            checkStep(emergencyDelta == 0U,
-                      "72-frame hill-crossing + panning flight incurs zero GPU arena emergency reclamations");
+                      "72-frame hill-crossing + panning flight has zero disappearing meshlets or sky holes");
         }
 
         // 2. Year-0 molten magma ocean at LIVE +180 s: fly at 2,000 m/s across dozens of 128 m wet tiles, then

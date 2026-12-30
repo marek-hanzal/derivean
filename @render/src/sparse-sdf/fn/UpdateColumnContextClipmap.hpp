@@ -11,12 +11,13 @@ namespace derivean::render::sparseSdf {
 
 void resetColumnContextClipmap(ColumnContextClipmapState& clipmapState);
 
-// Evaluates strictly dirty toroidal strips in parallel via core::WorkQueue and populates dirty upload spans.
+// Evaluates strictly dirty toroidal strips (and scoped local-flow patch rectangles) in parallel via core::WorkQueue
+// and populates compact dirty upload spans.
 void updateColumnContextClipmapForObserver(ColumnContextClipmapState& clipmapState,
                                            const engine::surfaceExplorer::SurfaceExplorer& explorer,
                                            const engine::surfaceExplorer::SurfaceRelief& relief,
                                            double planetRadiusMeters, core::WorkQueue* workQueue, bool forceFullRefresh,
                                            std::vector<DirtyClipmapBufferSpan>& dirtySpansOut, bool& tablesChangedOut,
-                                           bool& liveDeltasChangedOut);
+                                           bool& liveDeltasChangedOut, bool localFlowPatchChanged = false);
 
 } // namespace derivean::render::sparseSdf

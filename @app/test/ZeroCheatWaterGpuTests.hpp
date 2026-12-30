@@ -98,8 +98,6 @@ namespace derivean::application::test {
                                                 const render::world::SpaceSkyLayout& skyLayout) {
         constexpr std::uint32_t widthPixels = 320U;
         constexpr std::uint32_t heightPixels = 200U;
-        SurfaceChunkStream stream{};
-        updateSurfaceChunkStream(stream, explorer.chartMeters, explorer.altitudeMeters);
         render::world::PlanetSurfaceDrawOptions options{};
         options.exposureAdaptationDeltaSeconds = 0.0f;
         options.surfaceAtmosphericPressureScale = 1.0f;
@@ -110,7 +108,7 @@ namespace derivean::application::test {
         auto image =
             readGpuImage(graphicsDevice, widthPixels, heightPixels, {0.0f, 0.0f, 0.0f, 1.0f},
                          [&](SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget) {
-                             return renderer.draw(commands, colorTarget, depthTarget, skyTextures, explorer, stream,
+                             return renderer.draw(commands, colorTarget, depthTarget, skyTextures, explorer,
                                                   planetRadiusMeters, aspectRatio, skyLayout, &relief, options);
                          });
         renderer.finishSubmission(static_cast<bool>(image));
@@ -547,8 +545,6 @@ namespace derivean::application::test {
                                                 render::world::SurfaceFlashlightMode flashlightMode) {
         constexpr std::uint32_t widthPixels = 320U;
         constexpr std::uint32_t heightPixels = 200U;
-        SurfaceChunkStream stream{};
-        updateSurfaceChunkStream(stream, explorer.chartMeters, explorer.altitudeMeters);
         render::world::PlanetSurfaceDrawOptions options{};
         options.exposureAdaptationDeltaSeconds = 0.0f;
         options.flashlightMode = flashlightMode;
@@ -561,7 +557,7 @@ namespace derivean::application::test {
         auto image = readGpuImage(graphicsDevice, widthPixels, heightPixels, {0.0f, 0.0f, 0.0f, 1.0f},
                                   [&](SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget) {
                                       return renderer.draw(commands, colorTarget, depthTarget, skyTextures, explorer,
-                                                           stream, planetRadiusMeters, aspectRatio, earlyNoonSunSky,
+                                                           planetRadiusMeters, aspectRatio, earlyNoonSunSky,
                                                            &earlyDeepOceanFlowRelief, options);
                                   });
         renderer.finishSubmission(static_cast<bool>(image));
@@ -571,15 +567,15 @@ namespace derivean::application::test {
     const auto earlyFloodZeroMeterFrame =
         renderEarlySteamOceanFrame(earlyOceanZeroMeterExplorer, render::world::SurfaceFlashlightMode::Flood);
     const std::size_t earlyAbyssalVolumetricBricksZeroMeters =
-        renderer.terrainTileManager().activeVolumetricTileCount();
+        renderer.sparseSignedDistanceRenderer().activeBrickCount();
     const std::size_t earlyAbyssalVolumetricChunksZeroMeters =
-        renderer.terrainTileManager().activeVolumetricTileCount();
+        renderer.sparseSignedDistanceRenderer().activeBrickCount();
     const auto earlyOffZeroMeterFrame =
         renderEarlySteamOceanFrame(earlyOceanZeroMeterExplorer, render::world::SurfaceFlashlightMode::Off);
     const auto earlyFloodTwentyMeterFrame =
         renderEarlySteamOceanFrame(earlyOceanTwentyMeterExplorer, render::world::SurfaceFlashlightMode::Flood);
     const std::size_t earlyAbyssalVolumetricBricksTwentyMeters =
-        renderer.terrainTileManager().activeVolumetricTileCount();
+        renderer.sparseSignedDistanceRenderer().activeBrickCount();
     if (!earlyFloodZeroMeterFrame || !earlyOffZeroMeterFrame || !earlyFloodTwentyMeterFrame) {
         return false;
     }
@@ -660,7 +656,7 @@ namespace derivean::application::test {
     const auto volumetricShelfExplorer = makeTestSurfaceExplorer(true, 40.0, 0.5 * std::numbers::pi, -0.30, {0.0, 0.0});
     const auto volumetricShelfFrame =
         renderClearEarthWaterFrame(volumetricShelfExplorer, volumetricSubmergedShelfRelief, sunlitShelfSky);
-    const std::size_t volumetricShelfBrickCount = renderer.terrainTileManager().activeTileCount();
+    const std::size_t volumetricShelfBrickCount = renderer.sparseSignedDistanceRenderer().activeBrickCount();
     if (!grazingShallowShelfFrame || !volumetricShelfFrame) {
         return false;
     }

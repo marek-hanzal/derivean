@@ -122,30 +122,31 @@ struct GpuFluidPipelineSet {
         .samplerCount = 1U,
     });
 
-    constexpr device::ShaderLoadSpecification opaqueVisibilityVertexSpec{
+    constexpr device::ShaderLoadSpecification opaqueVisibilityVertexSpecification{
         .resourcePath = "shader/gpu-fluid/GpuOpaqueFluidVisibility.vert",
         .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
         .storageBufferCount = 2U,
         .uniformBufferCount = 2U,
     };
-    constexpr device::ShaderLoadSpecification opaqueVisibilityFragmentSpec{
+    constexpr device::ShaderLoadSpecification opaqueVisibilityFragmentSpecification{
         .resourcePath = "shader/gpu-fluid/GpuOpaqueFluidVisibility.frag",
         .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
     };
     pipelines.opaqueVisibilityPipeline = world::acquireSurfaceDepthGraphicsPipeline(
         graphicsDevice, "gpu-fluid-opaque-visibility", visibilityBuffer::visibilityPayloadTextureFormat,
-        opaqueVisibilityVertexSpec, opaqueVisibilityFragmentSpec, true, SDL_GPU_COMPAREOP_GREATER,
+        opaqueVisibilityVertexSpecification, opaqueVisibilityFragmentSpecification, true, SDL_GPU_COMPAREOP_GREATER,
         SDL_GPU_CULLMODE_BACK);
 
-    constexpr device::ShaderLoadSpecification opaqueShadowVertexSpec{
+    constexpr device::ShaderLoadSpecification opaqueShadowVertexSpecification{
         .resourcePath = "shader/gpu-fluid/GpuOpaqueFluidDepthOnly.vert",
         .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
         .storageBufferCount = 2U,
         .uniformBufferCount = 2U,
     };
     pipelines.opaqueShadowDepthPipeline = world::acquireDepthOnlySurfacePipeline(
-        graphicsDevice, "gpu-fluid-opaque-shadow", opaqueShadowVertexSpec, world::SurfaceDepthPassMode::ShadowCascade,
-        SDL_GPU_CULLMODE_BACK, "shader/gpu-fluid/GpuOpaqueFluidDepthOnly.frag");
+        graphicsDevice, "gpu-fluid-opaque-shadow", opaqueShadowVertexSpecification,
+        world::SurfaceDepthPassMode::ShadowCascade, SDL_GPU_CULLMODE_BACK,
+        "shader/gpu-fluid/GpuOpaqueFluidDepthOnly.frag");
 
     pipelines.translucentHdrPipeline = acquireTranslucentGpuFluidPipeline(graphicsDevice, gpuFluidHdrColorFormat);
     pipelines.translucentSdrPipeline =

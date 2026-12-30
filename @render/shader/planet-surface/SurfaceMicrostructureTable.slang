@@ -38,9 +38,9 @@ static const SurfaceMicrostructureParameters surfaceMicrostructureTable[11] = {
     // 0: Felsic crystalline bedrock (craggy granite ribs, steep tectonic joints, zero sedimentary horizontal stripes).
     { 1.00, 0.90, 0.80, 0.00, 0.84, 0.36, 0.00, 0.72, 0.32, 0.16, 0.15, 0.04, 0.00 },
     // 1: Clastic stratified bedrock (crisp horizontal sandstone/shale bedding ledges + vertical orthogonal joints).
-    { 0.90, 0.86, 0.76, 0.92, 0.64, 0.24, 0.00, 0.74, 0.36, 0.18, 0.19, 0.00, 0.00 },
-    // 2: Mafic fractured bedrock (steep angular blocky/columnar jointing, crisp dark crevices, subtle mineral grain).
-    { 0.94, 0.92, 0.84, 0.04, 0.92, 0.40, 0.00, 0.76, 0.34, 0.18, 0.14, 0.02, 0.00 },
+    { 0.96, 0.88, 0.78, 0.92, 0.78, 0.34, 0.00, 0.74, 0.33, 0.16, 0.18, 0.02, 0.00 },
+    // 2: Mafic fractured bedrock (steep angular blocky/columnar jointing, crisp dark crevices, strong facet relief).
+    { 0.96, 0.94, 0.86, 0.04, 0.96, 0.52, 0.00, 0.88, 0.40, 0.18, 0.21, 0.02, 0.00 },
     // 3: Carbonate layered bedrock (stepped travertine/limestone bedding terraces + karst dissolution joints).
     { 0.82, 0.84, 0.74, 0.80, 0.58, 0.28, 0.00, 0.68, 0.30, 0.16, 0.15, 0.00, 0.00 },
     // 4: Evaporite crust (polygonal salt pressure ridges and crystalline crust grain).
@@ -50,7 +50,7 @@ static const SurfaceMicrostructureParameters surfaceMicrostructureTable[11] = {
     // 6: Desiccated soil and clay (organic/mineral crumb texture, shallow silt micro-rills, gentle relief).
     { 0.48, 0.62, 0.74, 0.00, 0.20, 0.62, 0.04, 0.42, 0.20, 0.14, 0.14, 0.00, 0.08 },
     // 7: Aeolian sand (branching wind ripples, fine quartz grain, soft stoss/lee trough micro-shading).
-    { 0.36, 0.52, 0.68, 0.00, 0.00, 0.20, 0.94, 0.38, 0.14, 0.10, 0.08, 0.12, 0.00 },
+    { 0.36, 0.52, 0.68, 0.00, 0.00, 0.20, 0.94, 0.38, 0.08, 0.10, 0.08, 0.12, 0.00 },
     // 8: Organic humus, moss, and turf (tufted matte litter/moss clumps, velvety grazing scatter, soft micro-cavities).
     { 0.46, 0.66, 0.86, 0.00, 0.00, 0.60, 0.00, 0.46, 0.24, 0.12, 0.16, 0.00, 1.00 },
     // 9: Wind-scoured snow and firn (subtle organic sastrugi drifts, velvety wind hollows, sunlit ice-crystal sparkle).

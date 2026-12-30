@@ -1,8 +1,7 @@
-// Cohesive volumetric plume, faceted dual-contoured rock boulder, and static-chunk magma crust GPU parity tests
-// (661 lines): verifies zero-leakage idle invariance, incandescent impact plasma, sunlit rockfall dust, inside-box
-// right-handed
-// fissure plume rendering, cold dry fissure zero-radiance emission, depth occlusion, GPU budget, 8-archetype faceted
-// dual-contoured boulder shading & 1800 K hot ejecta emission, and static-chunk magma crust seed/dry gating.
+// Cohesive volumetric plume and faceted dual-contoured rock boulder GPU contract tests (584 lines): verifies
+// zero-leakage idle invariance, incandescent impact plasma, sunlit rockfall dust, inside-box right-handed fissure
+// plume rendering, cold dry fissure zero-radiance emission, depth occlusion, GPU budget, and 8-archetype faceted
+// dual-contoured boulder shading & 1800 K hot ejecta emission.
 #include "GpuContractTests.hpp"
 
 #include "SurfaceLightingFixtures.hpp"
@@ -13,8 +12,6 @@
 #include "seismic-mechanics/schema/VolumetricPlumeInstance.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "surface-bolides/schema/DynamicSurfaceVoxelInstance.hpp"
-#include "surface-chunk-cache/fn/EvaluateChunkMagmaCrust.hpp"
-#include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
 
@@ -45,8 +42,6 @@ constexpr double plumeTestPlanetRadiusMeters = 6'371'000.0;
     const render::world::SpaceSkyTextures& skyTextures, const SurfaceExplorer& explorer, const SurfaceRelief& relief,
     const render::world::SpaceSkyLayout& skyLayout, std::span<const VolumetricPlumeInstance> plumes,
     std::span<const engine::surfaceBolides::DynamicSurfaceVoxelInstance> dynamicVoxels = {}) {
-    SurfaceChunkStream stream{};
-    updateSurfaceChunkStream(stream, explorer.chartMeters, explorer.altitudeMeters);
     render::world::PlanetSurfaceDrawOptions options{};
     options.exposureAdaptationDeltaSeconds = 0.0f;
     options.volumetricPlumes = plumes;
@@ -58,8 +53,8 @@ constexpr double plumeTestPlanetRadiusMeters = 6'371'000.0;
     auto image = readGpuImage(graphicsDevice, 320U, 200U, {0.0f, 0.0f, 0.0f, 1.0f},
                               [&](SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget) {
                                   return renderer.draw(commands, colorTarget, depthTarget, skyTextures, explorer,
-                                                       stream, plumeTestPlanetRadiusMeters, 320.0f / 200.0f, skyLayout,
-                                                       &relief, options);
+                                                       plumeTestPlanetRadiusMeters, 320.0f / 200.0f, skyLayout, &relief,
+                                                       options);
                               });
     renderer.finishSubmission(static_cast<bool>(image));
     return image;
@@ -290,8 +285,6 @@ struct BoulderShadingSpreadStatistics {
                 SDL_CreateGPUTexture(graphicsDevice.deviceHandle(), &scratchColorInformation);
             SDL_GPUTexture* scratchDepth = graphicsDevice.prepareDepthTarget(320U, 200U);
             if (scratchColor != nullptr && scratchDepth != nullptr) {
-                SurfaceChunkStream rollbackStream{};
-                updateSurfaceChunkStream(rollbackStream, explorer.chartMeters, explorer.altitudeMeters);
                 render::world::PlanetSurfaceDrawOptions rollbackOptions{};
                 rollbackOptions.exposureAdaptationDeltaSeconds = 0.0f;
                 rollbackOptions.dynamicVoxels = daylightBoulders;
@@ -299,8 +292,8 @@ struct BoulderShadingSpreadStatistics {
                 const bool cancelledDrawn =
                     cancelledCommands != nullptr &&
                     rollbackRenderer.draw(cancelledCommands, scratchColor, scratchDepth, skyTextures, explorer,
-                                          rollbackStream, plumeTestPlanetRadiusMeters, 320.0f / 200.0f, sunlitSky,
-                                          &flatRelief, rollbackOptions);
+                                          plumeTestPlanetRadiusMeters, 320.0f / 200.0f, sunlitSky, &flatRelief,
+                                          rollbackOptions);
                 if (cancelledCommands != nullptr) {
                     SDL_CancelGPUCommandBuffer(cancelledCommands);
                 }
@@ -376,14 +369,12 @@ struct BoulderShadingSpreadStatistics {
                                                   const SurfaceExplorer& explorer, const SurfaceRelief& relief,
                                                   const render::world::SpaceSkyLayout& skyLayout,
                                                   std::span<const VolumetricPlumeInstance> plumes, int iterations) {
-    SurfaceChunkStream stream{};
-    updateSurfaceChunkStream(stream, explorer.chartMeters, explorer.altitudeMeters);
     render::world::PlanetSurfaceDrawOptions options{};
     options.exposureAdaptationDeltaSeconds = 0.0f;
     options.volumetricPlumes = plumes;
     const auto submitOne = [&](bool waitFence) {
         SDL_GPUCommandBuffer* commands = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-        const bool drawn = renderer.draw(commands, colorTarget, depthTarget, skyTextures, explorer, stream,
+        const bool drawn = renderer.draw(commands, colorTarget, depthTarget, skyTextures, explorer,
                                          plumeTestPlanetRadiusMeters, 640.0f / 360.0f, skyLayout, &relief, options);
         if (!drawn) {
             SDL_CancelGPUCommandBuffer(commands);
@@ -526,76 +517,7 @@ bool verifyVolumetricPlumeGpu(render::device::GraphicsDevice& graphicsDevice) {
     // cannot increase above ambient dark dust scattering).
     const bool coldNightFissureZeroGlow = insideColdFissurePatch.meanLuminance <= insideIdlePatch.meanLuminance + 1.0;
 
-    // 3c. Static-chunk magma crust authoritative gating & persistent planetSeed parity (independent of
-    // sourceRunIdentity).
-    const auto crustGrid =
-        world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(2U, plumeTestPlanetRadiusMeters);
-    bool staticChunkCrustParity = false;
-    if (crustGrid && crustGrid->totalCellCount > 0U) {
-        const std::size_t cellCount = crustGrid->totalCellCount;
-        const std::vector<double> flatElevations(cellCount, 0.0);
-        const std::vector<double> hotDryTemperatures(cellCount, 1'340.0);
-        const std::vector<glm::vec3> rockAlbedos(cellCount, glm::vec3{0.22f, 0.20f, 0.18f});
-        PlanetarySurfaceRelief dryPlanetary =
-            buildPlanetarySurfaceRelief(crustGrid, plumeTestPlanetRadiusMeters, flatElevations, hotDryTemperatures,
-                                        rockAlbedos, true, {}, 0U, {}, nullptr, nullptr, 1U, 7U, 42U);
-        SurfaceRelief dryRelief{};
-        dryRelief.planetaryCells = std::make_shared<const PlanetarySurfaceRelief>(dryPlanetary);
-        const auto dryContext = render::world::makeChunkMagmaCrustContext(dryRelief, dryRelief.planetaryCells.get(),
-                                                                          plumeTestPlanetRadiusMeters);
-        SurfaceMaterialSample isolatedDrySample{};
-        isolatedDrySample.surfaceTemperatureKelvin = 1'340.0f;
-        isolatedDrySample.matteAlbedoRgb = {0.22f, 0.20f, 0.18f};
-        double isolatedDryElevation = 12.5;
-        const bool dryApplied = render::world::applyChunkMagmaCrustToPlanetarySample(
-            dryContext, explorer.up, 0.25, isolatedDrySample, isolatedDryElevation);
-        const bool isolatedDryUntouched = !dryApplied && isolatedDryElevation == 12.5 &&
-                                          isolatedDrySample.surfaceTemperatureKelvin == 1'340.0f &&
-                                          isolatedDrySample.matteAlbedoRgb == glm::vec3{0.22f, 0.20f, 0.18f};
-
-        PlanetarySurfaceRelief moltenRunOne = dryPlanetary;
-        moltenRunOne.cellSurfaceTemperaturesKelvin.assign(cellCount, 1'950.0f);
-        moltenRunOne.cellMobileFluidDepthMeters.assign(cellCount, 20.0f);
-        moltenRunOne.cellLiquidMassFractions.assign(cellCount, 0.90f);
-        moltenRunOne.cellSolidusTemperaturesKelvin.assign(cellCount, 1'380.0f);
-        moltenRunOne.cellLiquidusTemperaturesKelvin.assign(cellCount, 2'050.0f);
-        moltenRunOne.cellHasNearbyMoltenFluid.assign(cellCount, 1U);
-        refreshPlanetarySurfaceReliefBounds(moltenRunOne);
-
-        PlanetarySurfaceRelief moltenRunTwo = moltenRunOne;
-        moltenRunTwo.sourceRunIdentity = 999'999U;
-        SurfaceRelief reliefRunOne{};
-        reliefRunOne.planetaryCells = std::make_shared<const PlanetarySurfaceRelief>(moltenRunOne);
-        SurfaceRelief reliefRunTwo{};
-        reliefRunTwo.planetaryCells = std::make_shared<const PlanetarySurfaceRelief>(moltenRunTwo);
-        const auto contextRunOne = render::world::makeChunkMagmaCrustContext(
-            reliefRunOne, reliefRunOne.planetaryCells.get(), plumeTestPlanetRadiusMeters);
-        const auto contextRunTwo = render::world::makeChunkMagmaCrustContext(
-            reliefRunTwo, reliefRunTwo.planetaryCells.get(), plumeTestPlanetRadiusMeters);
-        SurfaceMaterialSample moltenSampleOne{};
-        moltenSampleOne.surfaceTemperatureKelvin = 1'950.0f;
-        moltenSampleOne.matteAlbedoRgb = {0.22f, 0.20f, 0.18f};
-        moltenSampleOne.mobileFluidDepthMeters = 20.0f;
-        moltenSampleOne.liquidMassFraction = 0.90f;
-        moltenSampleOne.solidusTemperatureKelvin = 1'380.0f;
-        moltenSampleOne.liquidusTemperatureKelvin = 2'050.0f;
-        moltenSampleOne.meltPercolationThreshold = 0.40f;
-        moltenSampleOne.hasNearbyMoltenFluid = true;
-        SurfaceMaterialSample moltenSampleTwo = moltenSampleOne;
-        double moltenElevationOne = 0.0;
-        double moltenElevationTwo = 0.0;
-        const bool appliedOne = render::world::applyChunkMagmaCrustToPlanetarySample(
-            contextRunOne, explorer.up, 0.25, moltenSampleOne, moltenElevationOne);
-        const bool appliedTwo = render::world::applyChunkMagmaCrustToPlanetarySample(
-            contextRunTwo, explorer.up, 0.25, moltenSampleTwo, moltenElevationTwo);
-        staticChunkCrustParity = isolatedDryUntouched && appliedOne && appliedTwo &&
-                                 contextRunOne.worldCrustSeed == contextRunTwo.worldCrustSeed &&
-                                 moltenElevationOne == moltenElevationTwo &&
-                                 moltenSampleOne.surfaceTemperatureKelvin == moltenSampleTwo.surfaceTemperatureKelvin &&
-                                 moltenSampleOne.matteAlbedoRgb == moltenSampleTwo.matteAlbedoRgb;
-    }
-
-    // 3d. Dual-contoured 8-archetype faceted rock boulders (daylight faceted shading, 1800 K hot ejecta, occlusion).
+    // 3c. Dual-contoured 8-archetype faceted rock boulders (daylight faceted shading, 1800 K hot ejecta, occlusion).
     const bool facetedBouldersPassed =
         verifyFacetedRockBouldersGpu(graphicsDevice, renderer, skyTextures, explorer, flatRelief, wallRelief, sunlitSky,
                                      nightSky, *idleBaseline, *nightIdle, *wallIdle);
@@ -638,17 +560,16 @@ bool verifyVolumetricPlumeGpu(render::device::GraphicsDevice& graphicsDevice) {
                         nightPlasmaCenter.meanRed > nightPlasmaCenter.meanBlue &&
                         std::abs(dayDustCenter.meanLuminance - dayIdleCenter.meanLuminance) > 3.0 &&
                         wallOccludedCore.meanLuminance < wallIdleCore.meanLuminance + 4.0 && insideBoxFissureVisible &&
-                        coldNightFissureZeroGlow && staticChunkCrustParity && facetedBouldersPassed &&
-                        incrementalPlumeMs < 0.50;
+                        coldNightFissureZeroGlow && facetedBouldersPassed && incrementalPlumeMs < 0.50;
     std::printf("  [volumetric-plume-gpu] idleDiff=%zu expiredDiff=%zu | nightPlasmaLum=%.1f->%.1f (R=%.1f B=%.1f) | "
                 "dayDustLum=%.1f->%.1f | wallOccludedLum=%.1f->%.1f | insideFissureLum=%.1f->%.1f(cold=%.1f ok=%d) | "
-                "chunkCrustParity=%d | gpuMs=(idle=%.3f active=%.3f delta=%.3f)\n",
+                "gpuMs=(idle=%.3f active=%.3f delta=%.3f)\n",
                 idleRepeatDiff, expiredDiff, nightIdleCenter.meanLuminance, nightPlasmaCenter.meanLuminance,
                 nightPlasmaCenter.meanRed, nightPlasmaCenter.meanBlue, dayIdleCenter.meanLuminance,
                 dayDustCenter.meanLuminance, wallIdleCore.meanLuminance, wallOccludedCore.meanLuminance,
                 insideIdlePatch.meanLuminance, insideHotFissurePatch.meanLuminance,
                 insideColdFissurePatch.meanLuminance, (insideBoxFissureVisible && coldNightFissureZeroGlow) ? 1 : 0,
-                staticChunkCrustParity ? 1 : 0, idleFrameMs, activeFrameMs, incrementalPlumeMs);
+                idleFrameMs, activeFrameMs, incrementalPlumeMs);
     return passed;
 }
 

@@ -629,7 +629,7 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
 
             flowMilliseconds.push_back(scene.planet.lastSurfaceFlowMilliseconds());
             collisionMilliseconds.push_back(scene.planet.lastSurfaceCollisionMilliseconds());
-            remeshMilliseconds.push_back(scene.surfaceRenderer.lastRemeshMilliseconds());
+            remeshMilliseconds.push_back(scene.surfaceRenderer.lastTileBakeMilliseconds());
             graphicsMilliseconds.push_back(scene.surfaceRenderer.lastGpuEncodeMilliseconds());
             totalMilliseconds.push_back(frameTotalMilliseconds);
         }
@@ -642,15 +642,15 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
         const double effectiveFramesPerSecond =
             totalSummary.meanMilliseconds > 0.0 ? (1000.0 / totalSummary.meanMilliseconds) : 0.0;
 
-        std::printf("[surface-flow-stress] 60 live frames (128x128 flow, 0.125m voxels, staticChunks=%zu "
-                    "dynamicChunks=%zu heightfields=%u)\n"
+        std::printf("[surface-flow-stress] 60 live frames (128x128 flow, 0.125m voxels, meshlets=%zu "
+                    "drawCalls=%zu heightfields=%u)\n"
                     "  flow:   mean=%.2f ms  p95=%.2f ms\n"
                     "  remesh: mean=%.2f ms  p95=%.2f ms\n"
                     "  gpu:    mean=%.2f ms  p95=%.2f ms\n"
                     "  jolt:   mean=%.2f ms  p95=%.2f ms\n"
                     "  total:  mean=%.2f ms  p95=%.2f ms  (effective %.1f FPS)\n"
                     "  thermal: maxFrameDrop=%.3f K minWetOceanTemp=%.1f K\n",
-                    scene.surfaceRenderer.cachedStaticChunkCount(), scene.surfaceRenderer.dynamicFlowChunkCount(),
+                    scene.surfaceRenderer.visibleChunkCount(), scene.surfaceRenderer.activeTerrainDrawCallCount(),
                     scene.surfaceRenderer.heightfieldChunkCount(), flowSummary.meanMilliseconds,
                     flowSummary.ninetyFifthPercentileMilliseconds, remeshSummary.meanMilliseconds,
                     remeshSummary.ninetyFifthPercentileMilliseconds, graphicsSummary.meanMilliseconds,
@@ -659,8 +659,8 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
                     totalSummary.ninetyFifthPercentileMilliseconds, effectiveFramesPerSecond,
                     maximumSingleFrameTroughDropKelvin, minimumWetOceanTemperatureKelvin);
 
-        checkStep(scene.surfaceRenderer.cachedStaticChunkCount() > 0U, "cachedStaticChunkCount > 0");
-        checkStep(scene.surfaceRenderer.dynamicFlowChunkCount() > 0U, "dynamicFlowChunkCount > 0");
+        checkStep(scene.surfaceRenderer.visibleChunkCount() > 0U, "visibleChunkCount > 0");
+        checkStep(scene.surfaceRenderer.activeTerrainDrawCallCount() > 0U, "activeTerrainDrawCallCount > 0");
         checkStep(totalSummary.meanMilliseconds < 16.7, "mean total frame time < 16.7 ms (>= 60 FPS)");
         checkStep(maximumSingleFrameTroughDropKelvin < 10.0,
                   "zero single-frame wave-trough temperature flash (< 10 K/frame across 60 frames)");

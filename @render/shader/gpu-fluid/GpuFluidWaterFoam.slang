@@ -61,24 +61,16 @@ float evaluateFluidBreakingWhitecapFraction(
         return 0.0;
     }
 
-    // Open-ocean steep crest whitecaps (Miche 1944 / Monahan & O'Muircheartaigh 1980).
+    // Open-ocean steep crest whitecaps (Miche 1944 / Monahan & O'Muircheartaigh 1980); shallow shoreline surf foam
+    // is driven strictly by authoritative shallow-water breakingFoamFraction without fabricated coastal swash cheats.
+    const float deepWaterGate = smoothstep(5.0, 12.0, resolvedDepthMeters);
     const float energyOnset = smoothstep(0.35, 1.80, effectiveWaveHeightMeters);
     const float normalizedCrest = verticalDisplacementMeters / max(0.36 * effectiveWaveHeightMeters, 0.14);
     const float crestHeightWeight = smoothstep(0.32, 1.08, normalizedCrest);
     const float steepnessWeight = smoothstep(0.12, 0.36, max(waveSteepnessSignal, resolvedNormalTilt * 0.85));
-    const float openOceanWhitecap = energyOnset * crestHeightWeight * (0.45 + 0.55 * steepnessWeight);
+    const float openOceanWhitecap = energyOnset * crestHeightWeight * (0.45 + 0.55 * steepnessWeight) * deepWaterGate;
 
-    // Coastal depth-limited surf breaking and pulsing shoreline swash (McCowan H_b = 0.78 * depth).
-    const float breakingDepthScale = max(1.65 * effectiveWaveHeightMeters, 0.55);
-    const float shoalingRatio = effectiveWaveHeightMeters / max(0.78 * max(resolvedDepthMeters, 0.04), 0.04);
-    const float surfZoneWeight =
-        smoothstep(0.01, 0.12, resolvedDepthMeters) * (1.0 - smoothstep(breakingDepthScale * 0.45, breakingDepthScale, resolvedDepthMeters));
-    const float swashPhase = dot(chartPositionMeters, dominantWindChartUnit) * 0.55 - elapsedSeconds * 1.35;
-    const float swashPulse = 0.55 + 0.45 * sin(swashPhase + verticalDisplacementMeters * 3.0);
-    const float shorelineSwashFoam =
-        surfZoneWeight * smoothstep(0.65, 1.35, shoalingRatio) * swashPulse * smoothstep(0.12, 0.45, effectiveWaveHeightMeters);
-
-    return saturate(max(openOceanWhitecap * 0.88, shorelineSwashFoam * 0.92) * openLiquidFactor);
+    return saturate(openOceanWhitecap * 0.88 * openLiquidFactor);
 }
 
 float evaluateArchetypeFluidCellularFoamCoverage(

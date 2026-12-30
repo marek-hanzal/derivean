@@ -1,7 +1,8 @@
-// Cohesive GPU Compute Fluid Patch Synthesizer (277 lines): synthesizes 8x8-quad fluid meshlets (81 surface + 32
+// Cohesive GPU Compute Fluid Patch Synthesizer (336 lines): synthesizes 8x8-quad fluid meshlets (81 surface + 32
 // downward perimeter skirt vertices) across 0.5 m .. 524 km directly from ColumnContextClipmap (zero CPU fluid
-// meshing!), classifying empty / translucent / opaque fluid meshlets, clamping dry shoreline bank vertices, snapping
-// 2:1 outer LOD borders, and packing exact curved bounding spheres.
+// meshing!), applying upwind clipmap topographic wave sheltering before vertex displacement, classifying empty /
+// translucent / opaque fluid meshlets, clamping dry shoreline bank vertices, snapping 2:1 outer LOD borders, and
+// packing exact curved bounding spheres.
 #include "gpu-fluid/GpuFluidMeshletShared.slang"
 #include "planet-surface/PlanetChartProjectionCommon.slang"
 #include "sparse-sdf/SparseSdfClipmapSampling.slang"
@@ -58,6 +59,48 @@ GpuColumnContextCell sampleFluidClipmapCell(float2 chartPositionMeters) {
     return fineCell;
 }
 
+float evaluateSingleClipmapWaveShelterRayFromColumnContext(float2 chartPositionMeters,
+                                                           float obstacleThresholdElevationMeters,
+                                                           float2 rayDirectionUnit) {
+    static const float stepDistancesMeters[6] = { 12.0, 32.0, 72.0, 144.0, 280.0, 480.0 };
+    float rayExposure = 1.0;
+    [unroll]
+    for (int stepIndex = 0; stepIndex < 6; ++stepIndex) {
+        const float2 sampleChart = chartPositionMeters + rayDirectionUnit * stepDistancesMeters[stepIndex];
+        const GpuColumnContextCell sampledCell = sampleFluidClipmapCell(sampleChart);
+        const float obstacleHeightMeters = sampledCell.clipmapSurfaceElevationMeters - obstacleThresholdElevationMeters;
+        if (obstacleHeightMeters > 0.0) {
+            rayExposure = min(rayExposure, 1.0 - smoothstep(0.0, 0.65, obstacleHeightMeters));
+            if (rayExposure <= 1.0e-3) {
+                return 0.0;
+            }
+        }
+    }
+    return rayExposure;
+}
+
+float evaluateClipmapWaveShelterFromColumnContext(float2 chartPositionMeters, float fluidElevationMeters,
+                                                  float significantWaveHeightMeters, float2 dominantWaveDirectionChart) {
+    const float directionLength = length(dominantWaveDirectionChart);
+    if (significantWaveHeightMeters <= 1.0e-4 || directionLength <= 1.0e-4) {
+        return 1.0;
+    }
+    const float2 upwindCenter = -dominantWaveDirectionChart / directionLength;
+    const float2 upwindLeft = float2(0.92718385 * upwindCenter.x - 0.37460659 * upwindCenter.y,
+                                     0.37460659 * upwindCenter.x + 0.92718385 * upwindCenter.y);
+    const float2 upwindRight = float2(0.92718385 * upwindCenter.x + 0.37460659 * upwindCenter.y,
+                                      -0.37460659 * upwindCenter.x + 0.92718385 * upwindCenter.y);
+    const float obstacleThresholdElevationMeters =
+        fluidElevationMeters + max(0.35, 0.75 * max(significantWaveHeightMeters, 0.0));
+    const float centerExposure = evaluateSingleClipmapWaveShelterRayFromColumnContext(
+        chartPositionMeters, obstacleThresholdElevationMeters, upwindCenter);
+    const float leftExposure = evaluateSingleClipmapWaveShelterRayFromColumnContext(
+        chartPositionMeters, obstacleThresholdElevationMeters, upwindLeft);
+    const float rightExposure = evaluateSingleClipmapWaveShelterRayFromColumnContext(
+        chartPositionMeters, obstacleThresholdElevationMeters, upwindRight);
+    return 0.50 * centerExposure + 0.25 * leftExposure + 0.25 * rightExposure;
+}
+
 [numthreads(8, 8, 1)]
 [shader("compute")]
 void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier : SV_GroupThreadID) {
@@ -75,14 +118,17 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
     }
 
     const uint linearThread = groupThreadIdentifier.y * 8u + groupThreadIdentifier.x;
-    const GpuTerrainMeshletRingConfig ringConfig = buildUniforms.rings[ringIndex];
-    const float meshletEdgeMeters = ringConfig.originChartEdgeAndFirstMeshlet.z;
+    const GpuTerrainMeshletRingConfiguration ringConfiguration = buildUniforms.rings[ringIndex];
+    const float meshletEdgeMeters = ringConfiguration.originChartEdgeAndFirstMeshlet.z;
     const float vertexSpacingMeters = meshletEdgeMeters * (1.0 / float(gpuTerrainMeshletQuadsPerSide));
-    const float meshletWestMeters = ringConfig.originChartEdgeAndFirstMeshlet.x + float(localMeshletX) * meshletEdgeMeters;
-    const float meshletNorthMeters = ringConfig.originChartEdgeAndFirstMeshlet.y + float(localMeshletZ) * meshletEdgeMeters;
+    const float meshletWestMeters =
+        ringConfiguration.originChartEdgeAndFirstMeshlet.x + float(localMeshletX) * meshletEdgeMeters;
+    const float meshletNorthMeters =
+        ringConfiguration.originChartEdgeAndFirstMeshlet.y + float(localMeshletZ) * meshletEdgeMeters;
     const float planetRadiusMeters = max(buildUniforms.planetRadiusAndReserved.x, 1.0);
 
     // Pass 1: Sample all 81 surface nodes from ColumnContextClipmap.
+    // Bit 0: anyWet, Bit 1: anyMolten, Bit 2: anyNonConsolidatedWater (marginal sea-ice & open water stay translucent).
     uint localFluidMask = 0u;
     for (uint slot = linearThread; slot < gpuTerrainMeshletSurfaceVertexCount; slot += 64u) {
         const uint eastIndex = slot % gpuTerrainMeshletGridPointsPerSide;
@@ -91,28 +137,39 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
                                                   meshletNorthMeters + float(southIndex) * vertexSpacingMeters);
         const GpuColumnContextCell cell = sampleFluidClipmapCell(chartPositionMeters);
         const float4 fluidChannels = unpackFluidChannelsUnorm8x4(cell.packedFluidChannels);
-        const uint flags = (cell.packedMetadata >> 24u) & 0xFFu;
+        const uint columnFlags = (cell.packedMetadata >> 24u) & 0xFFu;
         const float presence = fluidChannels.w;
-        const bool nodeHasFluid = presence > 0.015 || ((flags & sparseSdfColumnFlagHasActiveFluidSurface) != 0u);
-        const bool nodeIsOpaque = nodeHasFluid &&
-                                  ((fluidChannels.x > 0.05) || (fluidChannels.y >= 0.65) ||
-                                   ((flags & sparseSdfColumnFlagIsOpaqueFluid) != 0u));
+        const bool nodeHasFluid = presence > 0.015 || ((columnFlags & sparseSdfColumnFlagHasActiveFluidSurface) != 0u);
+        const float intrinsicMelt = presence > 1.0e-3 ? saturate(fluidChannels.x / presence) : 0.0;
+        const float intrinsicIce = presence > 1.0e-3 ? saturate(fluidChannels.y / presence) : 0.0;
+        const bool nodeIsMolten =
+            nodeHasFluid && (intrinsicMelt > 0.05 || ((columnFlags & sparseSdfColumnFlagMoltenPlate) != 0u));
+        const bool nodeIsNonConsolidatedWater = nodeHasFluid && !nodeIsMolten && intrinsicIce < 0.65;
         sharedFluidElevations[slot] = cell.elevationAndWater.z;
         sharedBedElevations[slot] = cell.elevationAndWater.x;
         sharedFluidPresence[slot] = nodeHasFluid ? max(presence, 0.02) : 0.0;
         sharedFluidDepths[slot] = nodeHasFluid ? max(cell.waterDepthMeters, 0.0) : 0.0;
-        sharedMeltFractions[slot] = fluidChannels.x;
-        sharedIceFractions[slot] = fluidChannels.y;
+        sharedMeltFractions[slot] = intrinsicMelt;
+        sharedIceFractions[slot] = intrinsicIce;
         sharedCrustOrAeration[slot] = fluidChannels.z;
         sharedTemperatures[slot] = max(cell.fluidTemperatureKelvin, 1.0);
+        float4 resolvedWaveAndDirection = cell.fluidWaveAndFlow;
+        if (nodeHasFluid && !nodeIsMolten && resolvedWaveAndDirection.x > 1.0e-4) {
+            const float shelterFactor = evaluateClipmapWaveShelterFromColumnContext(
+                chartPositionMeters, cell.elevationAndWater.z, resolvedWaveAndDirection.x, resolvedWaveAndDirection.zw);
+            resolvedWaveAndDirection.x *= shelterFactor;
+        }
         sharedOpticsAndVelocity[slot] = cell.fluidOpticsAndVelocity;
-        sharedWaveAndDirection[slot] = cell.fluidWaveAndFlow;
-        sharedNodeFlags[slot] = flags;
+        sharedWaveAndDirection[slot] = resolvedWaveAndDirection;
+        sharedNodeFlags[slot] = columnFlags;
         if (nodeHasFluid) {
             localFluidMask |= 1u;
         }
-        if (nodeIsOpaque) {
+        if (nodeIsMolten) {
             localFluidMask |= 2u;
+        }
+        if (nodeIsNonConsolidatedWater) {
+            localFluidMask |= 4u;
         }
     }
     sharedThreadFluidFlags[linearThread] = localFluidMask;
@@ -265,7 +322,9 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         const float3 center = 0.5 * (minimumProjected + maximumProjected);
         const float halfDiagonal = 0.5 * length(maximumProjected - minimumProjected);
         const float boundingRadius = halfDiagonal + skirtDropMeters + maximumWaveHeight * 1.5 + 0.5;
-        const uint fluidKind = (combinedFluidFlags & 2u) != 0u ? gpuFluidKindOpaque : gpuFluidKindTranslucent;
+        const bool anyMolten = (combinedFluidFlags & 2u) != 0u;
+        const bool anyNonConsolidatedWater = (combinedFluidFlags & 4u) != 0u;
+        const uint fluidKind = (anyMolten || !anyNonConsolidatedWater) ? gpuFluidKindOpaque : gpuFluidKindTranslucent;
 
         GpuFluidMeshletDescriptor descriptor;
         descriptor.projectedBoundingSphere = float4(center, boundingRadius);

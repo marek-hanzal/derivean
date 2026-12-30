@@ -80,9 +80,7 @@ float4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
     const float vertexWaveExposure = saturate(input.oceanWaveDisplacementAndState.y);
     const float effectiveWaveHeightMeters = max(input.oceanWaveDisplacementAndState.z, 0.0);
     const float waveSteepnessSignal = max(input.oceanWaveDisplacementAndState.w, 0.0);
-    const float baseLocalWaveExposure =
-        max(vertexWaveExposure, smoothstep(0.05, 1.40, fluidDepthHintMeters) * (1.0 - 0.85 * iceCoverFraction) *
-                                    smoothstep(0.01, 0.15, effectiveWaveHeightMeters));
+    const float baseLocalWaveExposure = vertexWaveExposure;
     float2 dominantWindChartUnit = float2(1.0, 0.0);
     const float localWaveExposure = resolveArchetypeFluidShelteredWaveExposure(
         uniforms, chartPositionMeters, stillWaterElevationMeters, baseLocalWaveExposure,
@@ -203,10 +201,13 @@ float4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
     } else {
         const float normalCosine = saturate(dot(fluidNormalUnit, baseNormalUnit));
         const float resolvedNormalTilt = sqrt(max(1.0 - normalCosine * normalCosine, 0.0));
-        const float breakingWhitecapFraction = evaluateFluidBreakingWhitecapFraction(
-            verticalWaveDisplacementMeters, waveSteepnessSignal, resolvedNormalTilt, effectiveWaveHeightMeters,
-            resolvedDepthMeters, localWaveExposure, iceCoverFraction, elapsedWaveSeconds, chartPositionMeters,
-            dominantWindChartUnit);
+        const float authoritativeBreakingFoam = saturate(input.crustVelocityAndBedElevation.x);
+        const float breakingWhitecapFraction = max(
+            authoritativeBreakingFoam,
+            evaluateFluidBreakingWhitecapFraction(
+                verticalWaveDisplacementMeters, waveSteepnessSignal, resolvedNormalTilt, effectiveWaveHeightMeters,
+                resolvedDepthMeters, localWaveExposure, iceCoverFraction, elapsedWaveSeconds, chartPositionMeters,
+                dominantWindChartUnit));
         if (breakingWhitecapFraction > 1.0e-4) {
             const float2 foamAdvectionVelocity =
                 length(flowVelocityChartMetersPerSecond) > 0.08

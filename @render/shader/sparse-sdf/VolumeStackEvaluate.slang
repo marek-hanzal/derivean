@@ -55,20 +55,22 @@ float computeBandACarvingEnvelope(SparseSdfGridUniforms grid, float3 chartPointM
 }
 
 // Fast scalar-only signed distance evaluation (meters; negative = solid rock/mantle, positive = air).
+// Persistent brick baking and Jolt collision bubble pass bandACarvingEnvelope = 1.0 so cached bricks remain 100%
+// world-locked and observer-independent; RaymarchSparseSdfVisibility applies dynamic [125..148 m] convergence.
 float evaluateVolumeStackSignedDistanceMeters(SparseSdfGridUniforms grid, float3 chartPointMeters,
                                               GpuColumnContextCell columnContext, GpuGeologicalStackRecipe recipe,
-                                              GpuColumnStratigraphyRecord stratigraphyRecord, float filterWidthMeters) {
+                                              GpuColumnStratigraphyRecord stratigraphyRecord, float filterWidthMeters,
+                                              float bandACarvingEnvelope) {
     const float solidBedElevationMeters = columnContext.elevationAndWater.x;
     const float slopeGradient = max(columnContext.elevationAndWater.w, 0.0);
     const float inverseSlopeNorm = rsqrt(1.0 + slopeGradient * slopeGradient);
     const float baseSignedDistanceMeters = (chartPointMeters.y - solidBedElevationMeters) * inverseSlopeNorm;
 
     const float stackWeight = saturate(columnContext.gatesAndExposure.z);
-    if (stackWeight <= 1.0e-4) {
+    if (stackWeight <= 1.0e-4 || bandACarvingEnvelope <= 1.0e-4) {
         return baseSignedDistanceMeters;
     }
 
-    const float bandACarvingEnvelope = computeBandACarvingEnvelope(grid, chartPointMeters);
     const float overhangEnvelope = max(recipe.pass3OverhangAndArch.x, 12.0) +
                                    max(recipe.pass4And5Talus.w, 0.0) +
                                    max(recipe.pass5Cryosphere.y, 0.0) + 6.0;
@@ -98,7 +100,7 @@ ResolvedSurfaceSample evaluateVolumeStackSurfaceSample(
     PlanetSurfaceUniforms surfaceUniforms, SparseSdfGridUniforms grid, float3 hitChartPointMeters,
     float3 hitChartNormalUnit, float3 hitOutwardUnit, float eyeDistanceMeters, float pixelConeRadiusMeters,
     float analyticalScaledCurvature, GpuColumnContextCell columnContext, GpuGeologicalStackRecipe recipe,
-    GpuColumnStratigraphyRecord stratigraphyRecord, float filterWidthMeters,
+    GpuColumnStratigraphyRecord stratigraphyRecord, float filterWidthMeters, float bandACarvingEnvelope,
     uint outputChannelIdentifier = visibilityChannelSparseSignedDistanceField) {
     const float solidBedElevationMeters = columnContext.elevationAndWater.x;
     const float slopeGradient = max(columnContext.elevationAndWater.w, 0.0);
@@ -106,10 +108,6 @@ ResolvedSurfaceSample evaluateVolumeStackSurfaceSample(
     const float baseSignedDistanceMeters =
         outputChannelIdentifier == visibilityChannelSparseSignedDistanceField
             ? ((hitChartPointMeters.y - solidBedElevationMeters) * inverseSlopeNorm)
-            : 0.0;
-    const float bandACarvingEnvelope =
-        outputChannelIdentifier == visibilityChannelSparseSignedDistanceField
-            ? computeBandACarvingEnvelope(grid, hitChartPointMeters)
             : 0.0;
 
     const StratigraphicWarpSample warpSample =

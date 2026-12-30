@@ -1,4 +1,4 @@
-// Cohesive 2D ColumnContextClipmap cell sampler (345 lines): evaluates authoritative planetary relief, 5-pass
+// Cohesive 2D ColumnContextClipmap cell sampler (372 lines): evaluates authoritative planetary relief, 5-pass
 // GeologicalStackRecipe + 16-horizon stratigraphy, Band B macro optics, ocean/terrestrial/molten FluidChannel state,
 // and SurfaceLightingClipmap elevation & thermal skin temperature in a single shared CPU pass per dirty clipmap cell.
 #include "sparse-sdf/fn/SampleColumnContextClipmapCell.hpp"
@@ -6,6 +6,7 @@
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
+#include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/ApplyLiveSurficialArchetypeModifiers.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeFluidFast.hpp"
@@ -78,16 +79,20 @@ EvaluatedColumnContextSample sampleColumnContextClipmapCell(
                                                                    nullptr, &relief, liveEvents, &triangleCache)
             : sampleWorldArchetypeContextDirect(relief, unitDirection, planetRadiusMeters, triangleHintInOut,
                                                 liveEvents, &triangleCache);
-    const RegionalArchetypeWeights weights = evaluateRegionalArchetype(context, solidSettings, false);
-
+    RegionalArchetypeWeights weights{.isFallback = true};
     ArchetypeCachedPointSample cachedPoint{};
-    const ArchetypeLandCornerElevationSample elevationSample = evaluateArchetypeLandCornerElevationSample(
-        context.unitDirection, context, weights, 1.0, static_cast<double>(cellSpacingMeters), &cachedPoint, nullptr,
-        stratigraphyState, false);
-    double solidBedMeters =
-        elevationSample.valid ? elevationSample.solidBedElevationMeters : context.solidSeabedElevationMeters;
-    const ResolvedGeologicalStackRecipe resolvedRecipe =
-        resolveArchetypeGeologicalStackRecipe(weights.primaryIdentifier, context, weights);
+    double solidBedMeters = context.solidSeabedElevationMeters;
+    ResolvedGeologicalStackRecipe resolvedRecipe{};
+    if (hasValidPlanetary) {
+        weights = evaluateRegionalArchetype(context, solidSettings, false);
+        const ArchetypeLandCornerElevationSample elevationSample = evaluateArchetypeLandCornerElevationSample(
+            context.unitDirection, context, weights, 1.0, static_cast<double>(cellSpacingMeters), &cachedPoint, nullptr,
+            stratigraphyState, false);
+        if (elevationSample.valid) {
+            solidBedMeters = elevationSample.solidBedElevationMeters;
+        }
+        resolvedRecipe = resolveArchetypeGeologicalStackRecipe(weights.primaryIdentifier, context, weights);
+    }
 
     EvaluatedColumnContextSample output{};
     output.horizons = prepareColumnHorizonProfile(context, stratigraphyState);
@@ -108,8 +113,9 @@ EvaluatedColumnContextSample sampleColumnContextClipmapCell(
 
     glm::vec3 fallbackAlbedo = fallbackLinearAlbedoRgb;
     float fallbackRoughness = fallbackSurfaceRoughness;
-    std::uint8_t fallbackMatterClass = engine::surfaceExplorer::surfaceMatterClassIgneousGranite;
-    if (output.horizons.horizonCount > 0U) {
+    std::uint8_t fallbackMatterClass = hasValidPlanetary ? engine::surfaceExplorer::surfaceMatterClassIgneousGranite
+                                                         : engine::surfaceExplorer::surfaceMatterClassSandAeolian;
+    if (hasValidPlanetary && output.horizons.horizonCount > 0U) {
         fallbackAlbedo = output.horizons.horizons[0U].linearAlbedoRgb;
         fallbackRoughness = output.horizons.horizons[0U].roughness;
         fallbackMatterClass = output.horizons.horizons[0U].matterClass;
@@ -161,6 +167,22 @@ EvaluatedColumnContextSample sampleColumnContextClipmapCell(
     } else if (context.hasLiveDepositedMaterialOverride) {
         fallbackAlbedo = context.liveDepositedLinearAlbedoRgb;
         fallbackRoughness = context.liveDepositedRoughness;
+    } else if (context.hasExplicitSurfaceOpticalOverride) {
+        fallbackAlbedo = context.explicitSurfaceLinearAlbedoRgb;
+        const auto& explicitOptics = context.explicitSurfaceOpticalProperties;
+        fallbackRoughness = std::clamp(explicitOptics.roughness, 0.08f, 0.98f);
+        stack.liveWetnessFraction = std::max(stack.liveWetnessFraction, std::clamp(explicitOptics.wetness, 0.0f, 1.0f));
+        if (explicitOptics.snowIceCover >= 0.5f) {
+            fallbackMatterClass = engine::surfaceExplorer::surfaceMatterClassSnowFirn;
+        } else if (explicitOptics.exposedBedrockStrata >= 0.5f) {
+            fallbackMatterClass = (explicitOptics.mineralGrainScale >= 0.5f)
+                                      ? engine::surfaceExplorer::surfaceMatterClassMaficCrystalline
+                                      : engine::surfaceExplorer::surfaceMatterClassSandstoneSedimentary;
+        } else if (explicitOptics.mineralGrainScale < 0.15f) {
+            fallbackMatterClass = engine::surfaceExplorer::surfaceMatterClassSandAeolian;
+        } else {
+            fallbackMatterClass = engine::surfaceExplorer::surfaceMatterClassIgneousGranite;
+        }
     }
 
     if (!fluidSample.hasFluid && context.hasWater && context.waterDepthMeters >= liquidWaterMinimumDepthMeters) {
@@ -225,8 +247,10 @@ EvaluatedColumnContextSample sampleColumnContextClipmapCell(
         storedFluidSurfaceElevationMeters = resolvedFluidElevationMeters;
         fluidOpticalAbsorption = fluidSample.opticalAbsorptionRgb;
         if (!isOpaqueMeltFluid && context.hasWater) {
-            oceanWaveHeightMeters = std::max(0.0f, context.oceanSignificantWaveHeightMeters);
+            oceanWaveHeightMeters = std::max(0.0f, context.oceanSignificantWaveHeightMeters) *
+                                    std::clamp(context.liveWaveExposureFraction, 0.0f, 1.0f);
             oceanWavePeriodSeconds = std::max(0.0f, context.oceanPeakWavePeriodSeconds);
+            fluidCoolingOrAeration = std::clamp(context.liveBreakingFoamFraction, 0.0f, 1.0f);
             projectWorldDirectionToChart(glm::dvec3{context.oceanDominantWaveDirectionUnit.coordinateX,
                                                     context.oceanDominantWaveDirectionUnit.coordinateY,
                                                     context.oceanDominantWaveDirectionUnit.coordinateZ},
@@ -250,9 +274,11 @@ EvaluatedColumnContextSample sampleColumnContextClipmapCell(
                                      explorer, fluidDirectionEast, fluidDirectionSouth);
     }
 
+    // Translucent water is optically transparent to sunlight and must never be baked as an opaque horizon-shadow
+    // occluder above submerged seabeds; only opaque fluid surfaces (molten crust / consolidated ice) raise the lid.
     const float clipmapSurfaceElevationMeters =
-        emitActiveFluidSurface ? static_cast<float>(std::max(solidBedMeters, resolvedFluidElevationMeters))
-                               : static_cast<float>(solidBedMeters);
+        isOpaqueFluid ? static_cast<float>(std::max(solidBedMeters, resolvedFluidElevationMeters))
+                      : static_cast<float>(solidBedMeters);
     const float clipmapSkinTemperatureKelvin =
         std::max(stack.surfaceTemperatureKelvin, emitActiveFluidSurface ? fluidTemperatureKelvin : 0.0f);
 

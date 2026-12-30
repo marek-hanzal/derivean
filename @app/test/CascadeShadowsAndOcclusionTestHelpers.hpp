@@ -7,7 +7,6 @@
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "surface-bolides/schema/DynamicSurfaceVoxelInstance.hpp"
-#include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
 #include "world/fn/ComputeAtmosphericOpticalUniforms.hpp"
 
 #include <SDL3/SDL_gpu.h>
@@ -160,8 +159,6 @@ inline constexpr double cascadeTestPlanetRadiusMeters = 6'371'000.0;
     const engine::surfaceExplorer::SurfaceRelief& relief, const render::world::SpaceSkyLayout& skyLayout,
     float atmosphericPressureScale, std::span<const engine::surfaceBolides::DynamicSurfaceVoxelInstance> boulders,
     std::uint32_t widthPixels = 320U, std::uint32_t heightPixels = 200U) {
-    engine::surfaceExplorer::SurfaceChunkStream stream{};
-    engine::surfaceExplorer::updateSurfaceChunkStream(stream, explorer.chartMeters, explorer.altitudeMeters);
     const auto options = makeCascadeTestDrawOptions(atmosphericPressureScale, boulders);
     SDL_GPUTexture* depthTarget = graphicsDevice.prepareDepthTarget(widthPixels, heightPixels);
     if (depthTarget == nullptr) {
@@ -171,7 +168,7 @@ inline constexpr double cascadeTestPlanetRadiusMeters = 6'371'000.0;
     auto image =
         readGpuImage(graphicsDevice, widthPixels, heightPixels, {0.0f, 0.0f, 0.0f, 1.0f},
                      [&](SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget) {
-                         return renderer.draw(commands, colorTarget, depthTarget, skyTextures, explorer, stream,
+                         return renderer.draw(commands, colorTarget, depthTarget, skyTextures, explorer,
                                               cascadeTestPlanetRadiusMeters, aspectRatio, skyLayout, &relief, options);
                      });
     renderer.finishSubmission(static_cast<bool>(image));

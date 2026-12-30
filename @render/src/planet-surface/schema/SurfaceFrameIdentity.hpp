@@ -21,6 +21,7 @@ struct SurfaceFrameIdentity {
     std::uint64_t sourceRunIdentity = 0U;
     std::uint64_t sourceMatterRevision = 0U;
     std::uint64_t liveOverlayRevision = 0U;
+    std::uint64_t liveLocalFlowRevision = 0U;
     std::uint64_t landingGeneration = 0U;
     std::uint64_t chartIdentityHash = 0U;
     glm::dvec3 chartEastAxis{1.0, 0.0, 0.0};
@@ -37,11 +38,17 @@ struct SurfaceFrameIdentity {
                planetRadiusMeters == other.planetRadiusMeters;
     }
 
+    [[nodiscard]] bool matchesSolidSurface(const SurfaceFrameIdentity& other) const noexcept {
+        return matchesChartFrame(other) && sourceMatterRevision == other.sourceMatterRevision &&
+               liveOverlayRevision == other.liveOverlayRevision && chartIdentityHash == other.chartIdentityHash;
+    }
+
     [[nodiscard]] bool operator==(const SurfaceFrameIdentity&) const noexcept = default;
 };
 
 [[nodiscard]] inline std::uint64_t computeSurfaceLiveOverlayRevision(
-    const engine::surfaceExplorer::SurfaceTerrainCacheRevision& cacheRevision) noexcept {
+    const engine::surfaceExplorer::SurfaceTerrainCacheRevision& cacheRevision,
+    const engine::surfaceExplorer::SurfaceRelief& relief) noexcept {
     std::uint64_t hash = mixSurfaceChunkHash(cacheRevision.reliefBaseRevision);
     const auto mixWord = [&](std::uint64_t value) noexcept {
         hash ^= mixSurfaceChunkHash(value + hash);
@@ -51,8 +58,15 @@ struct SurfaceFrameIdentity {
     mixWord(cacheRevision.liveBolideThermalBucketRevision);
     mixWord(cacheRevision.liveSeismicLedgerRevision);
     mixWord(cacheRevision.liveSeismicThermalBucketRevision);
-    mixWord(cacheRevision.localFlowPatchRevision);
     mixWord(cacheRevision.stratifiedContinuumRevision);
+    // Mix structural local-flow mode changes (ambient-only cooling, fluid kind, ambient temperature) into the solid
+    // surface identity while keeping per-tick SWE patchRevision in liveLocalFlowRevision for scoped dirty-rect updates.
+    if (relief.localFlow && engine::surfaceExplorer::hasValidLocalSurfaceFlowSnapshot(*relief.localFlow)) {
+        const auto& localFlow = *relief.localFlow;
+        mixWord(1U + static_cast<std::uint64_t>(localFlow.fluidKind));
+        mixWord(localFlow.ambientOnly ? 1U : 0U);
+        mixWord(localFlow.useUniformAmbientShaderCooling ? 1U : 0U);
+    }
     return mixSurfaceChunkHash(hash);
 }
 
@@ -84,12 +98,18 @@ struct SurfaceFrameIdentity {
     const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceRelief& relief,
     double planetRadiusMeters, std::uint64_t landingGeneration) noexcept {
     const auto cacheRevision = engine::surfaceExplorer::buildSurfaceTerrainCacheRevision(relief, 0U);
+    std::uint64_t localFlowRevision = 0U;
+    if (relief.localFlow && engine::surfaceExplorer::hasValidLocalSurfaceFlowSnapshot(*relief.localFlow) &&
+        !relief.localFlow->ambientOnly) {
+        localFlowRevision = std::max<std::uint64_t>(relief.localFlow->patchRevision, 1U);
+    }
     return SurfaceFrameIdentity{
         .initialized = true,
         .planetSeed = relief.planetaryCells ? relief.planetaryCells->planetSeed : 0U,
         .sourceRunIdentity = cacheRevision.sourceRunIdentity,
         .sourceMatterRevision = cacheRevision.sourceMatterRevision,
-        .liveOverlayRevision = computeSurfaceLiveOverlayRevision(cacheRevision),
+        .liveOverlayRevision = computeSurfaceLiveOverlayRevision(cacheRevision, relief),
+        .liveLocalFlowRevision = localFlowRevision,
         .landingGeneration = landingGeneration,
         .chartIdentityHash = computeSurfaceChartIdentityHash(explorer, relief, planetRadiusMeters, landingGeneration),
         .chartEastAxis = explorer.east,

@@ -120,8 +120,6 @@ namespace {
     std::uint32_t heightPixels, std::optional<SDL_Rect> customViewport = std::nullopt) {
     constexpr double planetRadiusMeters = 6'371'000.0;
 
-    engine::surfaceExplorer::SurfaceChunkStream stream{};
-    engine::surfaceExplorer::updateSurfaceChunkStream(stream, explorer.chartMeters, explorer.altitudeMeters);
     render::world::PlanetSurfaceDrawOptions options{};
     options.exposureAdaptationDeltaSeconds = 0.0f;
     options.surfaceAtmosphericPressureScale = static_cast<float>(
@@ -137,12 +135,11 @@ namespace {
     const float aspectRatio = (customViewport && customViewport->w > 0 && customViewport->h > 0)
                                   ? (static_cast<float>(customViewport->w) / static_cast<float>(customViewport->h))
                                   : (static_cast<float>(widthPixels) / static_cast<float>(heightPixels));
-    auto image =
-        readGpuImage(graphicsDevice, widthPixels, heightPixels, {0.0f, 0.0f, 0.0f, 1.0f},
-                     [&](SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget) {
-                         return renderer.draw(commands, colorTarget, depthTarget, skyTextures, explorer, stream,
-                                              planetRadiusMeters, aspectRatio, skyLayout, &relief, options);
-                     });
+    auto image = readGpuImage(graphicsDevice, widthPixels, heightPixels, {0.0f, 0.0f, 0.0f, 1.0f},
+                              [&](SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget) {
+                                  return renderer.draw(commands, colorTarget, depthTarget, skyTextures, explorer,
+                                                       planetRadiusMeters, aspectRatio, skyLayout, &relief, options);
+                              });
     renderer.finishSubmission(static_cast<bool>(image));
     return image;
 }
@@ -177,7 +174,6 @@ namespace {
         return std::numeric_limits<double>::infinity();
     }
 
-    engine::surfaceExplorer::SurfaceChunkStream emptySkyStream{};
     render::world::PlanetSurfaceDrawOptions options{};
     options.exposureAdaptationDeltaSeconds = 0.0f;
     options.surfaceAtmosphericPressureScale = static_cast<float>(
@@ -194,8 +190,8 @@ namespace {
         const auto started = std::chrono::steady_clock::now();
         bool drawnAll = true;
         for (int frameIndex = 0; frameIndex < frameCount && drawnAll; ++frameIndex) {
-            drawnAll &= renderer.draw(commandBuffer, renderTarget, depthTarget, skyTextures, explorer, emptySkyStream,
-                                      6'371'000.0, aspectRatio, skyLayout, nullptr, options);
+            drawnAll &= renderer.draw(commandBuffer, renderTarget, depthTarget, skyTextures, explorer, 6'371'000.0,
+                                      aspectRatio, skyLayout, nullptr, options);
         }
         auto* fence = drawnAll ? SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer) : nullptr;
         if (!drawnAll) {
@@ -864,7 +860,6 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
             // block background stars cleanly via occludedBySolidPlanet.
             const auto lowOrbitDownwardExplorer =
                 makeTestSurfaceExplorer(true, 150'000.0, 0.5 * std::numbers::pi, -1.20);
-            engine::surfaceExplorer::SurfaceChunkStream emptyChunkStream{};
             render::world::PlanetSurfaceDrawOptions vacuumOccluderOptions{};
             vacuumOccluderOptions.exposureAdaptationDeltaSeconds = 0.0f;
             vacuumOccluderOptions.surfaceAtmosphericPressureScale = 0.0f;
@@ -875,10 +870,10 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                 occluderDepthTarget != nullptr
                     ? readGpuImage(headless, 320U, 200U, {0.0f, 0.0f, 0.0f, 1.0f},
                                    [&](SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget) {
-                                       return surfaceRenderer.draw(
-                                           commands, colorTarget, occluderDepthTarget, skyTextures,
-                                           lowOrbitDownwardExplorer, emptyChunkStream, planetRadiusMeters,
-                                           320.0f / 200.0f, nightSunLayout, nullptr, vacuumOccluderOptions);
+                                       return surfaceRenderer.draw(commands, colorTarget, occluderDepthTarget,
+                                                                   skyTextures, lowOrbitDownwardExplorer,
+                                                                   planetRadiusMeters, 320.0f / 200.0f, nightSunLayout,
+                                                                   nullptr, vacuumOccluderOptions);
                                    })
                     : PresentedFrame::Surface{nullptr, SDL_DestroySurface};
             surfaceRenderer.finishSubmission(static_cast<bool>(lowOrbitVacuumPlanetOccluderFrame));

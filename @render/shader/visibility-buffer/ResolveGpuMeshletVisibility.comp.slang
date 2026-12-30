@@ -191,7 +191,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const ResolvedSurfaceSample resolvedSample = evaluateVolumeStackSurfaceSample(
         surfaceUniforms, gridUniforms, hitChartPointMeters, hitChartNormalUnit, hitOutwardUnit, eyeDistanceMeters,
         pixelConeRadiusMeters, analyticalScaledCurvature, columnContext, recipe, stratigraphyRecord,
-        pixelConeRadiusMeters, visibilityChannelCdlodTerrain);
+        pixelConeRadiusMeters, 0.0, visibilityChannelCdlodTerrain);
 
     resolvedSurfaceBuffer[pixelLinearIndex] = resolvedSample;
 }

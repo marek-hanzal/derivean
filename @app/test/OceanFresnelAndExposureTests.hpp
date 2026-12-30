@@ -1,26 +1,13 @@
-// Cohesive ocean Fresnel reflection, live-overlay water/clipmap parity, and aerial exposure GPU test suite (984 lines).
+// Cohesive ocean Fresnel reflection, translucent shelf visibility, and aerial exposure GPU test suite (438 lines).
 #pragma once
 
-#include "SurfaceClipmapSeismicAndDrawdownTests.hpp"
 #include "SurfaceLightingFixtures.hpp"
 
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
 #include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
 #include "column-atmosphere/schema/PlanetAtmosphereState.hpp"
-#include "crustal-impacts/fn/ImpactCraterScaling.hpp"
 #include "planet-surface/fn/EvaluatePlanetSurfaceExposure.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
-#include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
-#include "regional-surface-geometry/fn/PackWaterSurfaceAttributes.hpp"
-#include "seismic-mechanics/schema/LiveSeismicLedger.hpp"
-#include "surface-bolides/schema/LiveBolideCraterLedger.hpp"
-#include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
-#include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
-#include "surface-chunk-cache/fn/BlendHeightfieldChunkTransition.hpp"
-#include "surface-chunk-cache/fn/EvaluateChunkMagmaCrust.hpp"
-#include "surface-chunk-cache/fn/EvaluateDynamicFlowChunk.hpp"
-#include "surface-chunk-cache/fn/PlanSurfaceChunkSampling.hpp"
-#include "surface-clipmap/fn/SampleClipmapTexel.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
@@ -36,530 +23,6 @@
 #include <numbers>
 
 namespace derivean::application::test {
-
-[[nodiscard]] inline bool verifyWaterPackingAndHeightfieldUnitChecks() {
-    using namespace render::world;
-    using namespace engine::surfaceExplorer;
-
-    // 1. Exhaustive bit-safety check across all (blue 0..255, red/green boundary channels, snowIceTag 0..7,
-    // waterTag 0..3): strictly finite positive normal float with exponent in [64, 127], and snowIceTag=0, waterTag=0
-    // bit-identical to 0x20000000U | R | (G << 8) | (B << 16).
-    constexpr std::array<std::uint32_t, 4U> channelBoundaryValues{0U, 1U, 127U, 255U};
-    bool exhaustivePackingValid = true;
-    for (std::uint32_t waterTag = 0U; waterTag < 4U && exhaustivePackingValid; ++waterTag) {
-        const float waterFraction = static_cast<float>(waterTag) / 3.0f;
-        for (std::uint32_t snowIceTag = 0U; snowIceTag < 8U && exhaustivePackingValid; ++snowIceTag) {
-            const float snowIceCover = static_cast<float>(snowIceTag) / 7.0f;
-            for (std::uint32_t blueChannel = 0U; blueChannel <= 255U && exhaustivePackingValid; ++blueChannel) {
-                const float blueLinear =
-                    (static_cast<float>(blueChannel) / 255.0f) * (static_cast<float>(blueChannel) / 255.0f);
-                for (std::uint32_t redChannel : channelBoundaryValues) {
-                    const float redLinear =
-                        (static_cast<float>(redChannel) / 255.0f) * (static_cast<float>(redChannel) / 255.0f);
-                    for (std::uint32_t greenChannel : channelBoundaryValues) {
-                        const float greenLinear =
-                            (static_cast<float>(greenChannel) / 255.0f) * (static_cast<float>(greenChannel) / 255.0f);
-                        const float packed = packSurfaceMatteAlbedoToSafeFloat({redLinear, greenLinear, blueLinear},
-                                                                               waterFraction, snowIceCover);
-                        const std::uint32_t bits = std::bit_cast<std::uint32_t>(packed);
-                        const std::uint32_t exponentBits = (bits >> 23U) & 255U;
-                        const bool exponentInBounds = exponentBits >= 64U && exponentBits <= 127U;
-                        const bool bitIdenticalBaseline =
-                            (waterTag != 0U || snowIceTag != 0U) ||
-                            bits == (0x20000000U | redChannel | (greenChannel << 8U) | (blueChannel << 16U));
-                        if (!std::isfinite(packed) || !std::isnormal(packed) || !(packed > 0.0f) || !exponentInBounds ||
-                            readPackedSurfaceLiquidWaterTag(packed) != waterTag ||
-                            readPackedSurfaceSnowIceCoverTag(packed) != snowIceTag || !bitIdenticalBaseline) {
-                            exhaustivePackingValid = false;
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    const glm::vec3 sampleAlbedo{0.015f, 0.054f, 0.145f};
-    const float dryPacked = packSurfaceMatteAlbedoToSafeFloat(sampleAlbedo, 0.0f);
-    const float defaultPacked = packSurfaceMatteAlbedoToSafeFloat(sampleAlbedo);
-    const float oneThirdPacked = packSurfaceMatteAlbedoToSafeFloat(sampleAlbedo, 1.0f / 3.0f);
-    const float twoThirdsPacked = packSurfaceMatteAlbedoToSafeFloat(sampleAlbedo, 2.0f / 3.0f);
-    const float openWaterPacked = packSurfaceMatteAlbedoToSafeFloat(sampleAlbedo, 1.0f);
-    const bool safeFloatValid =
-        exhaustivePackingValid && dryPacked == defaultPacked &&
-        std::abs(unpackSurfaceLiquidWaterFractionFromSafeFloat(oneThirdPacked) - (1.0f / 3.0f)) < 1.0e-5f &&
-        std::abs(unpackSurfaceLiquidWaterFractionFromSafeFloat(twoThirdsPacked) - (2.0f / 3.0f)) < 1.0e-5f &&
-        std::abs(unpackSurfaceLiquidWaterFractionFromSafeFloat(openWaterPacked) - 1.0f) < 1.0e-5f &&
-        glm::length(unpackSurfaceMatteAlbedoFromSafeFloat(openWaterPacked) - sampleAlbedo) < 0.004f;
-
-    // 2. Breaking foam crest (breakingFoamFraction = 0.85) inside open ocean unpacks liquidWaterFraction == 0.0f.
-    const OceanAndSeaIceSurfaceDecomposition openOceanDecomposition{
-        .solidBedElevationMeters = -2.0,
-        .effectiveWaterDepthMeters = 2.0,
-        .seaIceBlendWeight = 0.0f,
-        .hasWater = true,
-    };
-    const float breakingCrestWaterFraction =
-        computeOceanDecompositionLiquidWaterFraction(openOceanDecomposition, 0.85f);
-    const float breakingCrestPacked =
-        packSurfaceMatteAlbedoToSafeFloat({0.55f, 0.55f, 0.55f}, breakingCrestWaterFraction);
-    const bool breakingFoamPackingValid = unpackSurfaceLiquidWaterFractionFromSafeFloat(breakingCrestPacked) == 0.0f;
-
-    // 3. planSurfaceChunkSampling on gently sloped non-crustal water (0.05 m slope across 4 m) returns std::nullopt.
-    const glm::vec4 chunk{0.0f, 0.0f, 4.0f, 0.0f};
-    constexpr double unitCheckRadiusMeters = 6'371'000.0;
-    const auto smallGrid =
-        derivean::world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(2U, unitCheckRadiusMeters);
-    auto slopedWaterPlanetary = std::make_shared<PlanetarySurfaceRelief>();
-    slopedWaterPlanetary->grid = smallGrid;
-    slopedWaterPlanetary->referenceRadiusMeters = unitCheckRadiusMeters;
-    slopedWaterPlanetary->interpolateDelaunay = true;
-    slopedWaterPlanetary->cellElevationsMeters.assign(smallGrid->totalCellCount, -2000.0);
-    slopedWaterPlanetary->cellColumns.assign(smallGrid->totalCellCount, makeSurfaceVoxelColumn(-2000.0));
-    slopedWaterPlanetary->cellSurfaceTemperaturesKelvin.assign(smallGrid->totalCellCount, 290.0f);
-    slopedWaterPlanetary->cellMatteAlbedoRgb.assign(smallGrid->totalCellCount, {0.10f, 0.09f, 0.08f});
-    slopedWaterPlanetary->hydrosphere.cellWaterDepthMeters.assign(smallGrid->totalCellCount, 2000.0f);
-    slopedWaterPlanetary->hydrosphere.cellWaterSurfaceElevationMeters.resize(smallGrid->totalCellCount, 0.0);
-    // Assign a 0.0125 m/m east-west water-surface slope (~0.05 m over 4 m, well within one 0.25 m voxel band).
-    for (std::size_t cellIndex = 0U; cellIndex < smallGrid->totalCellCount; ++cellIndex) {
-        slopedWaterPlanetary->hydrosphere.cellWaterSurfaceElevationMeters[cellIndex] =
-            0.0125 * unitCheckRadiusMeters * smallGrid->cellDirections[cellIndex].coordinateX;
-    }
-    refreshPlanetarySurfaceReliefBounds(*slopedWaterPlanetary);
-    SurfaceRelief slopedWaterRelief{};
-    slopedWaterRelief.planetaryCells = slopedWaterPlanetary;
-    const SurfaceExplorer waterExplorer = makeTestSurfaceExplorer(true, 2.0, 0.0, 0.0);
-    const SurfaceChunkSampling slopedWaterPlan = planSurfaceChunkSampling(
-        chunk, slopedWaterRelief, *slopedWaterPlanetary, waterExplorer, unitCheckRadiusMeters, true);
-    const bool slopedWaterSamplingGuardValid = !slopedWaterPlan.uniformCell.has_value();
-
-    // 4. Submerged live bolide crater / seismic fissure over ocean preserves oceanSurfaceDecomposition and Pass-2
-    // translucent water coverage (zero dry hole in rendered water mesh), while an emerging shoal crater rim clears
-    // water cleanly across both static and dynamic continuous heightfield chunk samplers.
-    auto flatOceanPlanetary = std::make_shared<PlanetarySurfaceRelief>(*slopedWaterPlanetary);
-    std::fill(flatOceanPlanetary->hydrosphere.cellWaterSurfaceElevationMeters.begin(),
-              flatOceanPlanetary->hydrosphere.cellWaterSurfaceElevationMeters.end(), 0.0);
-    refreshPlanetarySurfaceReliefBounds(*flatOceanPlanetary);
-    const glm::dvec3 chartCenterDirection =
-        computeSurfaceChartDirection(waterExplorer, glm::dvec2{2.0, 2.0}, unitCheckRadiusMeters);
-    const glm::dvec3 chartEastDirection =
-        glm::normalize(computeSurfaceChartDirection(waterExplorer, glm::dvec2{3.0, 2.0}, unitCheckRadiusMeters) -
-                       chartCenterDirection);
-    const glm::dvec3 chartSouthDirection =
-        glm::normalize(computeSurfaceChartDirection(waterExplorer, glm::dvec2{2.0, 3.0}, unitCheckRadiusMeters) -
-                       chartCenterDirection);
-
-    auto bolideLedger = std::make_shared<engine::surfaceBolides::LiveBolideCraterLedger>();
-    bolideLedger->currentTimestamp = engine::surfaceBolides::ExactBolideTimestamp{100LL, 0.0};
-    engine::surfaceBolides::PersistentBolideCraterEdit oceanCraterEdit{};
-    oceanCraterEdit.crater.centerDirectionX = static_cast<float>(chartCenterDirection.x);
-    oceanCraterEdit.crater.centerDirectionY = static_cast<float>(chartCenterDirection.y);
-    oceanCraterEdit.crater.centerDirectionZ = static_cast<float>(chartCenterDirection.z);
-    oceanCraterEdit.crater.rimRadiusMeters = 40.0f;
-    oceanCraterEdit.crater.excavationDepthMeters = 8.0f;
-    oceanCraterEdit.crater.rimHeightMeters = 2.0f;
-    oceanCraterEdit.crater.impactAngleRadians = static_cast<float>(0.5 * std::numbers::pi);
-    oceanCraterEdit.preparedGeometry = simulation::crustalImpacts::prepareObliqueCraterGeometry(oceanCraterEdit.crater);
-    oceanCraterEdit.planetRadiusMeters = unitCheckRadiusMeters;
-    oceanCraterEdit.surfaceGravityMetersPerSecondSquared = 9.80665;
-    oceanCraterEdit.outerBoundingRadiusMeters = oceanCraterEdit.preparedGeometry.outerBoundingRadiusMeters;
-    oceanCraterEdit.minimumNormalDot = -1.0;
-    oceanCraterEdit.impactTimestamp = engine::surfaceBolides::ExactBolideTimestamp{0LL, 0.0};
-    oceanCraterEdit.excavationDurationSeconds = 1.0;
-    oceanCraterEdit.analyticalEjectaVolumeScale = 1.0;
-    if (!bolideLedger->craters.append(oceanCraterEdit).has_value()) {
-        return false;
-    }
-
-    SurfaceRelief bolideOceanRelief{};
-    bolideOceanRelief.planetaryCells = flatOceanPlanetary;
-    bolideOceanRelief.liveBolideCraters = bolideLedger;
-    const ChunkMagmaCrustContext emptyCrustContext{};
-    std::uint32_t bolideStaticHint = invalidDelaunayTriangleHint;
-    bool unusedAppliedCrust = false;
-    const auto bolideStaticSample = sampleStaticPlanetaryDualStageWithMagmaCrust(
-        bolideOceanRelief, *flatOceanPlanetary, chartCenterDirection, bolideStaticHint,
-        PlanetaryCascadeEvaluationMode::StageCOnly, false, true, emptyCrustContext, 0.25, true, unusedAppliedCrust);
-    LocalSurfaceFlowSnapshot minimalWaterFlow{};
-    minimalWaterFlow.fluidKind = SurfaceFlowFluidKind::Water;
-    minimalWaterFlow.centerDirectionUnit = chartCenterDirection;
-    minimalWaterFlow.eastAxisUnit = chartEastDirection;
-    minimalWaterFlow.southAxisUnit = chartSouthDirection;
-    minimalWaterFlow.planetRadiusMeters = unitCheckRadiusMeters;
-    minimalWaterFlow.gridSideCells = 4U;
-    minimalWaterFlow.cellSpacingMeters = 2.0;
-    minimalWaterFlow.halfExtentMeters = 4.0;
-    minimalWaterFlow.hasActiveMobileFlow = true;
-    minimalWaterFlow.surfaceElevationMeters.assign(16U, 0.0);
-    minimalWaterFlow.mobileDepthMeters.assign(16U, 2.0f);
-    minimalWaterFlow.temperatureKelvin.assign(16U, 290.0f);
-    minimalWaterFlow.bulkTemperatureKelvin.assign(16U, 290.0f);
-    minimalWaterFlow.liquidMassFraction.assign(16U, 1.0f);
-    minimalWaterFlow.matteAlbedoRgb.assign(16U, sampleAlbedo);
-    minimalWaterFlow.initialWaterMask.assign(16U, 1U);
-    constexpr std::size_t centerVertexIndex = 8U * heightfieldVerticesPerSide + 8U;
-    constexpr std::size_t heightfieldAlbedoBaseWord =
-        2U + heightfieldPaddedElevationWords + heightfieldVertexAttributeWords;
-    constexpr std::size_t waterAttributeBaseWord = 1U + heightfieldPaddedElevationWords;
-    const auto readPackedScalar = [](const std::vector<glm::vec4>& words, std::size_t baseWord,
-                                     std::size_t index) noexcept {
-        return words[baseWord + index / 4U][static_cast<glm::length_t>(index % 4U)];
-    };
-    const auto verifyDynamicBakedCenterWet = [&](const CachedSurfaceChunkGeometry& baked) noexcept {
-        if (baked.roofKind != SurfaceChunkRoofKind::Heightfield ||
-            baked.heightfieldRoofWords.size() != heightfieldSurfaceChunkDrawWords ||
-            baked.waterSurfaceWords.size() != waterSurfaceChunkDrawWords) {
-            return false;
-        }
-        const float centerAlbedo =
-            readPackedScalar(baked.heightfieldRoofWords, heightfieldAlbedoBaseWord, centerVertexIndex);
-        if (unpackSurfaceLiquidWaterFractionFromSafeFloat(centerAlbedo) != 0.0f) {
-            return false;
-        }
-        const float centerWaterAttribute =
-            readPackedScalar(baked.waterSurfaceWords, waterAttributeBaseWord, centerVertexIndex);
-        return unpackWaterSurfacePresenceWeight(centerWaterAttribute) > 0.95f &&
-               unpackWaterSurfaceOpticalDepthHintMeters(centerWaterAttribute) > 10.0f;
-    };
-    const auto verifyDynamicBakedCenterDry = [&](const CachedSurfaceChunkGeometry& baked) noexcept {
-        if (baked.roofKind != SurfaceChunkRoofKind::Heightfield ||
-            baked.heightfieldRoofWords.size() != heightfieldSurfaceChunkDrawWords) {
-            return false;
-        }
-        const float centerAlbedo =
-            readPackedScalar(baked.heightfieldRoofWords, heightfieldAlbedoBaseWord, centerVertexIndex);
-        if (unpackSurfaceLiquidWaterFractionFromSafeFloat(centerAlbedo) != 0.0f) {
-            return false;
-        }
-        if (baked.waterSurfaceWords.empty()) {
-            return true;
-        }
-        const float centerWaterAttribute =
-            readPackedScalar(baked.waterSurfaceWords, waterAttributeBaseWord, centerVertexIndex);
-        return unpackWaterSurfaceOpticalDepthHintMeters(centerWaterAttribute) == 0.0f;
-    };
-
-    CachedDynamicChunkBase bolideDynamicBase{};
-    buildDynamicChunkBase(bolideDynamicBase, chunk, bolideOceanRelief, flatOceanPlanetary.get(), minimalWaterFlow,
-                          waterExplorer, unitCheckRadiusMeters);
-    CachedSurfaceChunkGeometry bolideDynamicBaked{};
-    bakeDynamicFlowChunkFromBase(bolideDynamicBaked, bolideDynamicBase, bolideOceanRelief, flatOceanPlanetary.get(),
-                                 minimalWaterFlow, waterExplorer, unitCheckRadiusMeters, true);
-
-    auto seismicLedger = std::make_shared<engine::seismicMechanics::LiveSeismicLedger>();
-    engine::seismicMechanics::PersistentSeismicFissureEdit oceanFissureEdit{};
-    oceanFissureEdit.centerDirectionUnit = chartCenterDirection;
-    oceanFissureEdit.strikeAxisUnit = chartEastDirection;
-    oceanFissureEdit.crossAxisUnit = chartSouthDirection;
-    oceanFissureEdit.boundingCenterDirection = {chartCenterDirection.x, chartCenterDirection.y, chartCenterDirection.z};
-    oceanFissureEdit.planetRadiusMeters = unitCheckRadiusMeters;
-    oceanFissureEdit.boundingRadiusMeters = 30.0;
-    oceanFissureEdit.minimumNormalDot = -1.0;
-    oceanFissureEdit.halfLengthMeters = 18.0;
-    oceanFissureEdit.maximumHalfWidthMeters = 4.0;
-    oceanFissureEdit.maximumDepthMeters = 3.0;
-    oceanFissureEdit.roughnessSeed = 1U;
-    if (!seismicLedger->fissures.append(oceanFissureEdit).has_value()) {
-        return false;
-    }
-    SurfaceRelief seismicOceanRelief{};
-    seismicOceanRelief.planetaryCells = flatOceanPlanetary;
-    seismicOceanRelief.liveSeismicEdits = seismicLedger;
-    bool seismicOceanPreserved = false;
-    for (int stepIndex = -8; stepIndex <= 8; ++stepIndex) {
-        const glm::dvec2 probeChart{2.0, 2.0 + 0.5 * static_cast<double>(stepIndex)};
-        const glm::dvec3 probeDirection =
-            computeSurfaceChartDirection(waterExplorer, probeChart, unitCheckRadiusMeters);
-        std::uint32_t seismicStaticHint = invalidDelaunayTriangleHint;
-        const auto seismicStaticSample = sampleStaticPlanetaryDualStageWithMagmaCrust(
-            seismicOceanRelief, *flatOceanPlanetary, probeDirection, seismicStaticHint,
-            PlanetaryCascadeEvaluationMode::StageCOnly, false, true, emptyCrustContext, 0.25, true, unusedAppliedCrust);
-        if (seismicStaticSample.primary.oceanSurfaceDecomposition.solidBedElevationMeters < -2000.2) {
-            const glm::vec4 probeChunk{static_cast<float>(probeChart.x - 2.0), static_cast<float>(probeChart.y - 2.0),
-                                       4.0f, 0.0f};
-            CachedDynamicChunkBase seismicDynamicBase{};
-            buildDynamicChunkBase(seismicDynamicBase, probeChunk, seismicOceanRelief, flatOceanPlanetary.get(),
-                                  minimalWaterFlow, waterExplorer, unitCheckRadiusMeters);
-            CachedSurfaceChunkGeometry seismicDynamicBaked{};
-            bakeDynamicFlowChunkFromBase(seismicDynamicBaked, seismicDynamicBase, seismicOceanRelief,
-                                         flatOceanPlanetary.get(), minimalWaterFlow, waterExplorer,
-                                         unitCheckRadiusMeters, true);
-            seismicOceanPreserved = seismicStaticSample.primary.oceanSurfaceDecomposition.hasWater &&
-                                    std::abs(seismicStaticSample.primaryElevationMeters) < 1.0e-6 &&
-                                    computeSurfaceMaterialLiquidWaterFraction(seismicStaticSample.primary) == 1.0f &&
-                                    seismicDynamicBase.continuousHeightfieldTemplates.empty() &&
-                                    verifyDynamicBakedCenterWet(seismicDynamicBaked);
-            break;
-        }
-    }
-
-    // Verify shoal ocean (-0.6 m bed, 8 m bowl depth, +2.0 m rim uplift):
-    // - Submerged bowl keeps Pass-2 transparent water at 0.0 m with deepened optical depth while lowering Pass-1 bed.
-    // - Emerging rim clears Pass-2 water cleanly at the dry rim.
-    auto shoalOceanPlanetary = std::make_shared<PlanetarySurfaceRelief>(*flatOceanPlanetary);
-    std::fill(shoalOceanPlanetary->cellElevationsMeters.begin(), shoalOceanPlanetary->cellElevationsMeters.end(), -0.6);
-    std::fill(shoalOceanPlanetary->cellColumns.begin(), shoalOceanPlanetary->cellColumns.end(),
-              makeSurfaceVoxelColumn(-0.6));
-    std::fill(shoalOceanPlanetary->hydrosphere.cellWaterDepthMeters.begin(),
-              shoalOceanPlanetary->hydrosphere.cellWaterDepthMeters.end(), 0.6f);
-    refreshPlanetarySurfaceReliefBounds(*shoalOceanPlanetary);
-    SurfaceRelief shoalBolideRelief{};
-    shoalBolideRelief.planetaryCells = shoalOceanPlanetary;
-    shoalBolideRelief.liveBolideCraters = bolideLedger;
-    std::uint32_t shoalBowlHint = invalidDelaunayTriangleHint;
-    const auto shoalBowlStaticSample = sampleStaticPlanetaryDualStageWithMagmaCrust(
-        shoalBolideRelief, *shoalOceanPlanetary, chartCenterDirection, shoalBowlHint,
-        PlanetaryCascadeEvaluationMode::StageCOnly, false, true, emptyCrustContext, 0.25, true, unusedAppliedCrust);
-    CachedDynamicChunkBase shoalBowlDynamicBase{};
-    buildDynamicChunkBase(shoalBowlDynamicBase, chunk, shoalBolideRelief, shoalOceanPlanetary.get(), minimalWaterFlow,
-                          waterExplorer, unitCheckRadiusMeters);
-    CachedSurfaceChunkGeometry shoalBowlDynamicBaked{};
-    bakeDynamicFlowChunkFromBase(shoalBowlDynamicBaked, shoalBowlDynamicBase, shoalBolideRelief,
-                                 shoalOceanPlanetary.get(), minimalWaterFlow, waterExplorer, unitCheckRadiusMeters,
-                                 true);
-    constexpr std::size_t centerPaddedIndex = 9U * heightfieldPaddedVerticesPerSide + 9U;
-    const bool shoalBowlTranslucentWaterValid =
-        shoalBowlStaticSample.primary.oceanSurfaceDecomposition.hasWater &&
-        std::abs(shoalBowlStaticSample.primaryElevationMeters) < 1.0e-6 &&
-        shoalBowlStaticSample.primary.oceanSurfaceDecomposition.solidBedElevationMeters < -7.0 &&
-        shoalBowlStaticSample.primary.oceanSurfaceDecomposition.effectiveWaterDepthMeters > 7.0 &&
-        shoalBowlDynamicBaked.roofKind == SurfaceChunkRoofKind::Heightfield &&
-        shoalBowlDynamicBaked.heightfieldRoofWords.size() == heightfieldSurfaceChunkDrawWords &&
-        shoalBowlDynamicBaked.waterSurfaceWords.size() == waterSurfaceChunkDrawWords &&
-        readPackedScalar(shoalBowlDynamicBaked.heightfieldRoofWords, 2U, centerPaddedIndex) < -7.0f &&
-        std::abs(readPackedScalar(shoalBowlDynamicBaked.waterSurfaceWords, 1U, centerPaddedIndex)) < 0.05f &&
-        unpackWaterSurfacePresenceWeight(readPackedScalar(shoalBowlDynamicBaked.waterSurfaceWords,
-                                                          waterAttributeBaseWord, centerVertexIndex)) > 0.95f &&
-        unpackWaterSurfaceOpticalDepthHintMeters(readPackedScalar(shoalBowlDynamicBaked.waterSurfaceWords,
-                                                                  waterAttributeBaseWord, centerVertexIndex)) > 6.5f;
-
-    const glm::dvec2 shoalRimChart{42.0, 2.0};
-    const glm::dvec3 shoalRimDirection =
-        computeSurfaceChartDirection(waterExplorer, shoalRimChart, unitCheckRadiusMeters);
-    std::uint32_t shoalRimHint = invalidDelaunayTriangleHint;
-    const auto shoalRimStaticSample = sampleStaticPlanetaryDualStageWithMagmaCrust(
-        shoalBolideRelief, *shoalOceanPlanetary, shoalRimDirection, shoalRimHint,
-        PlanetaryCascadeEvaluationMode::StageCOnly, false, true, emptyCrustContext, 0.25, true, unusedAppliedCrust);
-    const glm::vec4 shoalRimChunk{static_cast<float>(shoalRimChart.x - 2.0), static_cast<float>(shoalRimChart.y - 2.0),
-                                  4.0f, 0.0f};
-    CachedDynamicChunkBase shoalRimDynamicBase{};
-    buildDynamicChunkBase(shoalRimDynamicBase, shoalRimChunk, shoalBolideRelief, shoalOceanPlanetary.get(),
-                          minimalWaterFlow, waterExplorer, unitCheckRadiusMeters);
-    CachedSurfaceChunkGeometry shoalRimDynamicBaked{};
-    bakeDynamicFlowChunkFromBase(shoalRimDynamicBaked, shoalRimDynamicBase, shoalBolideRelief,
-                                 shoalOceanPlanetary.get(), minimalWaterFlow, waterExplorer, unitCheckRadiusMeters,
-                                 true);
-
-    // Verify adjacent two-chunk Pass-1 cohesion across a punched-through polar sea-ice fissure:
-    // chunk A ([-2, 2] x [0, 4]) lies completely inside the punched fissure while adjacent chunk B ([2, 6] x [0, 4])
-    // straddles into unedited polar sea ice. Preserving seaIceConcentrationFraction keeps BOTH on Pass 1 with 0.0 m
-    // seam elevation (zero 64 m Pass-1/Pass-2 vertical tear).
-    auto polarSeaIcePlanetary = std::make_shared<PlanetarySurfaceRelief>(*flatOceanPlanetary);
-    std::fill(polarSeaIcePlanetary->cellElevationsMeters.begin(), polarSeaIcePlanetary->cellElevationsMeters.end(),
-              -80.0);
-    std::fill(polarSeaIcePlanetary->cellColumns.begin(), polarSeaIcePlanetary->cellColumns.end(),
-              makeSurfaceVoxelColumn(-80.0));
-    std::fill(polarSeaIcePlanetary->cellSurfaceTemperaturesKelvin.begin(),
-              polarSeaIcePlanetary->cellSurfaceTemperaturesKelvin.end(), 252.0f);
-    std::fill(polarSeaIcePlanetary->hydrosphere.cellWaterDepthMeters.begin(),
-              polarSeaIcePlanetary->hydrosphere.cellWaterDepthMeters.end(), 80.0f);
-    polarSeaIcePlanetary->hasAuthoritativeSeaIce = true;
-    polarSeaIcePlanetary->hydrosphere.cellSurfaceIceFraction.assign(polarSeaIcePlanetary->grid->totalCellCount, 0.99f);
-    polarSeaIcePlanetary->hydrosphere.cellSeaIceThicknessMeters.assign(polarSeaIcePlanetary->grid->totalCellCount,
-                                                                       2.4f);
-    refreshPlanetarySurfaceReliefBounds(*polarSeaIcePlanetary);
-
-    const glm::dvec3 polarFissureCenter =
-        computeSurfaceChartDirection(waterExplorer, glm::dvec2{0.0, 2.0}, unitCheckRadiusMeters);
-    const glm::dvec3 polarFissureEast = glm::normalize(
-        computeSurfaceChartDirection(waterExplorer, glm::dvec2{1.0, 2.0}, unitCheckRadiusMeters) - polarFissureCenter);
-    const glm::dvec3 polarFissureSouth = glm::normalize(
-        computeSurfaceChartDirection(waterExplorer, glm::dvec2{0.0, 3.0}, unitCheckRadiusMeters) - polarFissureCenter);
-    auto polarFissureLedger = std::make_shared<engine::seismicMechanics::LiveSeismicLedger>();
-    engine::seismicMechanics::PersistentSeismicFissureEdit polarFissureEdit{};
-    polarFissureEdit.centerDirectionUnit = polarFissureCenter;
-    polarFissureEdit.strikeAxisUnit = polarFissureEast;
-    polarFissureEdit.crossAxisUnit = polarFissureSouth;
-    polarFissureEdit.boundingCenterDirection = {polarFissureCenter.x, polarFissureCenter.y, polarFissureCenter.z};
-    polarFissureEdit.planetRadiusMeters = unitCheckRadiusMeters;
-    polarFissureEdit.boundingRadiusMeters = 20.0;
-    polarFissureEdit.minimumNormalDot = -1.0;
-    polarFissureEdit.halfLengthMeters = 6.0;
-    polarFissureEdit.maximumHalfWidthMeters = 8.0;
-    polarFissureEdit.maximumDepthMeters = 4.0;
-    polarFissureEdit.roughnessSeed = 1U;
-    if (!polarFissureLedger->fissures.append(polarFissureEdit).has_value()) {
-        return false;
-    }
-    SurfaceRelief polarFissureRelief{};
-    polarFissureRelief.planetaryCells = polarSeaIcePlanetary;
-    polarFissureRelief.liveSeismicEdits = polarFissureLedger;
-
-    CachedSurfaceChunkGeometry polarPunchedChunkA{};
-    bakeContinuousHeightfieldChunk(polarPunchedChunkA, glm::vec4{-2.0f, 0.0f, 4.0f, 0.0f}, invalidDelaunayTriangleHint,
-                                   polarFissureRelief, *polarSeaIcePlanetary, waterExplorer, unitCheckRadiusMeters,
-                                   true, &emptyCrustContext, true);
-    CachedSurfaceChunkGeometry polarStraddlingChunkB{};
-    bakeContinuousHeightfieldChunk(polarStraddlingChunkB, glm::vec4{2.0f, 0.0f, 4.0f, 0.0f},
-                                   invalidDelaunayTriangleHint, polarFissureRelief, *polarSeaIcePlanetary,
-                                   waterExplorer, unitCheckRadiusMeters, true, &emptyCrustContext, true);
-    bool polarAdjacentOpaquePassSeamValid =
-        polarPunchedChunkA.roofKind == SurfaceChunkRoofKind::Heightfield &&
-        polarStraddlingChunkB.roofKind == SurfaceChunkRoofKind::Heightfield &&
-        polarPunchedChunkA.heightfieldRoofWords.size() == heightfieldSurfaceChunkDrawWords &&
-        polarStraddlingChunkB.heightfieldRoofWords.size() == heightfieldSurfaceChunkDrawWords &&
-        polarPunchedChunkA.waterSurfaceWords.empty() && polarStraddlingChunkB.waterSurfaceWords.empty() &&
-        unpackSurfaceLiquidWaterFractionFromSafeFloat(readPackedScalar(
-            polarPunchedChunkA.heightfieldRoofWords, heightfieldAlbedoBaseWord, centerVertexIndex)) == 1.0f;
-    for (std::size_t seamRow = 0U; seamRow < heightfieldVerticesPerSide && polarAdjacentOpaquePassSeamValid;
-         ++seamRow) {
-        const std::size_t paddedRow = seamRow + 1U;
-        const float eastBorderElevationA =
-            readPackedScalar(polarPunchedChunkA.heightfieldRoofWords, 2U,
-                             paddedRow * heightfieldPaddedVerticesPerSide + heightfieldVerticesPerSide);
-        const float westBorderElevationB = readPackedScalar(polarStraddlingChunkB.heightfieldRoofWords, 2U,
-                                                            paddedRow * heightfieldPaddedVerticesPerSide + 1U);
-        if (std::abs(eastBorderElevationA) > 1.0e-3f || std::abs(westBorderElevationB) > 1.0e-3f ||
-            std::abs(eastBorderElevationA - westBorderElevationB) > 1.0e-4f) {
-            polarAdjacentOpaquePassSeamValid = false;
-        }
-    }
-
-    // Verify far-field clipmap sampling over -2000 m ocean keeps decoded elevation at 0.0 m on both submerged crater
-    // bowl and submerged crater rim (zero -8 m hole or +2 m phantom island), while emerging cleanly on a -0.6 m shoal.
-    std::uint32_t clipmapHint = invalidDelaunayTriangleHint;
-    std::array<std::uint16_t, 4U> deepCenterHalfs{};
-    std::array<std::uint8_t, 4U> deepCenterAlbedo{};
-    sampleSurfaceClipmapTexel(&bolideOceanRelief, flatOceanPlanetary.get(), nullptr, false, waterExplorer,
-                              unitCheckRadiusMeters, glm::dvec2{2.0, 2.0}, 0.0, clipmapHint, deepCenterHalfs.data(),
-                              deepCenterAlbedo.data());
-    std::array<std::uint16_t, 4U> deepRimHalfs{};
-    std::array<std::uint8_t, 4U> deepRimAlbedo{};
-    sampleSurfaceClipmapTexel(&bolideOceanRelief, flatOceanPlanetary.get(), nullptr, false, waterExplorer,
-                              unitCheckRadiusMeters, shoalRimChart, 0.0, clipmapHint, deepRimHalfs.data(),
-                              deepRimAlbedo.data());
-    std::array<std::uint16_t, 4U> shoalBowlClipmapHalfs{};
-    std::array<std::uint8_t, 4U> shoalBowlClipmapAlbedo{};
-    sampleSurfaceClipmapTexel(&shoalBolideRelief, shoalOceanPlanetary.get(), nullptr, false, waterExplorer,
-                              unitCheckRadiusMeters, glm::dvec2{2.0, 2.0}, 0.0, clipmapHint,
-                              shoalBowlClipmapHalfs.data(), shoalBowlClipmapAlbedo.data());
-    std::array<std::uint16_t, 4U> shoalRimClipmapHalfs{};
-    std::array<std::uint8_t, 4U> shoalRimClipmapAlbedo{};
-    sampleSurfaceClipmapTexel(&shoalBolideRelief, shoalOceanPlanetary.get(), nullptr, false, waterExplorer,
-                              unitCheckRadiusMeters, shoalRimChart, 0.0, clipmapHint, shoalRimClipmapHalfs.data(),
-                              shoalRimClipmapAlbedo.data());
-
-    // Verify already-wet ocean and floating sea ice with an active +0.50 m SWE wave update liquidWaveDisplacementMeters
-    // consistently before live bolide ledger edits: open ocean stays at equilibrium 0.0 m while floating sea ice riding
-    // the +0.50 m wave punches through to +0.50 m liquid waterline under a 0.45 m crater excavation.
-    auto clipmapWaveFlow = std::make_shared<LocalSurfaceFlowSnapshot>();
-    clipmapWaveFlow->fluidKind = SurfaceFlowFluidKind::Water;
-    clipmapWaveFlow->centerDirectionUnit = waterExplorer.up;
-    clipmapWaveFlow->eastAxisUnit = waterExplorer.east;
-    clipmapWaveFlow->southAxisUnit = waterExplorer.south;
-    clipmapWaveFlow->planetRadiusMeters = unitCheckRadiusMeters;
-    clipmapWaveFlow->halfExtentMeters = 16.0;
-    clipmapWaveFlow->cellSpacingMeters = 2.0;
-    clipmapWaveFlow->edgeBlendMarginMeters = 2.0;
-    clipmapWaveFlow->minimumNormalDot = std::cos(32.0 / unitCheckRadiusMeters);
-    clipmapWaveFlow->gridSideCells = 16U;
-    clipmapWaveFlow->patchRevision = 1U;
-    clipmapWaveFlow->hasActiveMobileFlow = true;
-    clipmapWaveFlow->carriesObstacleAwareWaves = true;
-    clipmapWaveFlow->surfaceElevationMeters.assign(256U, 0.50);
-    clipmapWaveFlow->temperatureKelvin.assign(256U, 252.0f);
-    clipmapWaveFlow->liquidMassFraction.assign(256U, 1.0f);
-    clipmapWaveFlow->mobileDepthMeters.assign(256U, 80.5f);
-    clipmapWaveFlow->matteAlbedoRgb.assign(256U, glm::vec3{0.02f, 0.05f, 0.09f});
-    clipmapWaveFlow->initialWaterMask.assign(256U, 1U);
-    clipmapWaveFlow->waveExposureFraction.assign(256U, 0.0f);
-    clipmapWaveFlow->breakingFoamFraction.assign(256U, 0.0f);
-    auto polarWaveCraterLedger = std::make_shared<engine::surfaceBolides::LiveBolideCraterLedger>();
-    polarWaveCraterLedger->ledgerRevision = 1U;
-    engine::surfaceBolides::PersistentBolideCraterEdit polarWaveCrater{};
-    const glm::dvec3 waveCraterCenter =
-        computeSurfaceChartDirection(waterExplorer, glm::dvec2{0.0, 0.0}, unitCheckRadiusMeters);
-    polarWaveCrater.crater.centerDirectionX = static_cast<float>(waveCraterCenter.x);
-    polarWaveCrater.crater.centerDirectionY = static_cast<float>(waveCraterCenter.y);
-    polarWaveCrater.crater.centerDirectionZ = static_cast<float>(waveCraterCenter.z);
-    polarWaveCrater.crater.rimRadiusMeters = 6.0f;
-    polarWaveCrater.crater.excavationDepthMeters = 0.45f;
-    polarWaveCrater.crater.rimHeightMeters = 0.10f;
-    polarWaveCrater.preparedGeometry = simulation::crustalImpacts::prepareObliqueCraterGeometry(polarWaveCrater.crater);
-    polarWaveCrater.planetRadiusMeters = unitCheckRadiusMeters;
-    polarWaveCrater.outerBoundingRadiusMeters = 15.0;
-    polarWaveCrater.minimumNormalDot = std::cos(15.0 / unitCheckRadiusMeters);
-    polarWaveCrater.peakShockFloorTemperatureKelvin = 252.0;
-    polarWaveCrater.ambientFloorTemperatureKelvin = 252.0;
-    if (!polarWaveCraterLedger->craters.append(polarWaveCrater).has_value()) {
-        return false;
-    }
-    const SurfaceRelief polarWaveCraterRelief{
-        .planetaryCells = polarSeaIcePlanetary,
-        .localFlow = clipmapWaveFlow,
-        .liveBolideCraters = polarWaveCraterLedger,
-    };
-    const SurfaceRelief openOceanWaveCraterRelief{
-        .planetaryCells = flatOceanPlanetary,
-        .localFlow = clipmapWaveFlow,
-        .liveBolideCraters = polarWaveCraterLedger,
-    };
-    std::array<std::uint16_t, 4U> polarWavePunchedHalfs{};
-    std::array<std::uint8_t, 4U> polarWavePunchedAlbedo{};
-    sampleSurfaceClipmapTexel(&polarWaveCraterRelief, polarSeaIcePlanetary.get(), clipmapWaveFlow.get(), true,
-                              waterExplorer, unitCheckRadiusMeters, glm::dvec2{0.0, 0.0}, 0.0, clipmapHint,
-                              polarWavePunchedHalfs.data(), polarWavePunchedAlbedo.data());
-    std::array<std::uint16_t, 4U> openOceanWaveCraterHalfs{};
-    std::array<std::uint8_t, 4U> openOceanWaveCraterAlbedo{};
-    sampleSurfaceClipmapTexel(&openOceanWaveCraterRelief, flatOceanPlanetary.get(), clipmapWaveFlow.get(), true,
-                              waterExplorer, unitCheckRadiusMeters, glm::dvec2{0.0, 0.0}, 0.0, clipmapHint,
-                              openOceanWaveCraterHalfs.data(), openOceanWaveCraterAlbedo.data());
-    const float polarWavePunchedElevation = core::decodeHalfBitsToSinglePrecision(polarWavePunchedHalfs[0U]);
-    const float openOceanWaveCraterElevation = core::decodeHalfBitsToSinglePrecision(openOceanWaveCraterHalfs[0U]);
-    const bool clipmapSubmergedWaterValid =
-        std::abs(core::decodeHalfBitsToSinglePrecision(deepCenterHalfs[0U])) < 1.0e-3f &&
-        std::abs(core::decodeHalfBitsToSinglePrecision(deepRimHalfs[0U])) < 1.0e-3f &&
-        std::abs(core::decodeHalfBitsToSinglePrecision(shoalBowlClipmapHalfs[0U])) < 1.0e-3f &&
-        core::decodeHalfBitsToSinglePrecision(shoalRimClipmapHalfs[0U]) > 0.5f &&
-        std::abs(polarWavePunchedElevation - 0.50f) < 0.02f && std::abs(openOceanWaveCraterElevation) < 1.0e-3f;
-
-    const bool liveOverlayWaterClearingValid =
-        bolideStaticSample.primary.oceanSurfaceDecomposition.hasWater &&
-        std::abs(bolideStaticSample.primaryElevationMeters) < 1.0e-6 &&
-        bolideStaticSample.primary.oceanSurfaceDecomposition.solidBedElevationMeters < -2004.0 &&
-        computeSurfaceMaterialLiquidWaterFraction(bolideStaticSample.primary) == 1.0f &&
-        bolideDynamicBase.continuousHeightfieldTemplates.empty() && verifyDynamicBakedCenterWet(bolideDynamicBaked) &&
-        seismicOceanPreserved && shoalBowlTranslucentWaterValid && polarAdjacentOpaquePassSeamValid &&
-        clipmapSubmergedWaterValid && !shoalRimStaticSample.primary.oceanSurfaceDecomposition.hasWater &&
-        shoalRimStaticSample.primaryElevationMeters > 0.5 &&
-        computeSurfaceMaterialLiquidWaterFraction(shoalRimStaticSample.primary) == 0.0f &&
-        verifyDynamicBakedCenterDry(shoalRimDynamicBaked);
-
-    // 5. Heightfield LOD transition blending smoothly interpolates BOTH linear RGB albedo and liquidWaterFraction.
-    std::vector<glm::vec4> sourceHeightfield(heightfieldSurfaceChunkDrawWords, glm::vec4{0.0f});
-    std::vector<glm::vec4> targetHeightfield(heightfieldSurfaceChunkDrawWords, glm::vec4{0.0f});
-    constexpr std::size_t albedoWordOffset = 2U + heightfieldPaddedElevationWords + heightfieldVertexAttributeWords;
-    sourceHeightfield[albedoWordOffset] = glm::vec4{dryPacked, dryPacked, dryPacked, dryPacked};
-    targetHeightfield[albedoWordOffset] = glm::vec4{openWaterPacked, openWaterPacked, openWaterPacked, openWaterPacked};
-    std::vector<glm::vec4> blendedHeightfield;
-    blendHeightfieldRoofWords(sourceHeightfield, targetHeightfield, 0.34f, blendedHeightfield);
-    const float blendedWaterAtOneThird =
-        unpackSurfaceLiquidWaterFractionFromSafeFloat(blendedHeightfield[albedoWordOffset].x);
-    blendHeightfieldRoofWords(sourceHeightfield, targetHeightfield, 0.67f, blendedHeightfield);
-    const float blendedWaterAtTwoThirds =
-        unpackSurfaceLiquidWaterFractionFromSafeFloat(blendedHeightfield[albedoWordOffset].x);
-    const bool transitionBlendValid = std::abs(blendedWaterAtOneThird - (1.0f / 3.0f)) < 1.0e-5f &&
-                                      std::abs(blendedWaterAtTwoThirds - (2.0f / 3.0f)) < 1.0e-5f;
-
-    const bool clipmapSeismicAndDrawdownValid = verifySurfaceClipmapSeismicAndCoastalDrawdownParity();
-    std::printf("[surface-lighting] water-pack-heightfield safeFloat=%d foamPack=%d "
-                "slopedPlan=%d overlayClear=%d transitionBlend=%d clipmapSeismicDrawdown=%d\n",
-                safeFloatValid ? 1 : 0, breakingFoamPackingValid ? 1 : 0, slopedWaterSamplingGuardValid ? 1 : 0,
-                liveOverlayWaterClearingValid ? 1 : 0, transitionBlendValid ? 1 : 0,
-                clipmapSeismicAndDrawdownValid ? 1 : 0);
-    return safeFloatValid && breakingFoamPackingValid && slopedWaterSamplingGuardValid &&
-           liveOverlayWaterClearingValid && transitionBlendValid && clipmapSeismicAndDrawdownValid;
-}
 
 [[nodiscard]] inline bool verifyOceanFresnelAndOvercastExposureContract(
     render::device::GraphicsDevice& graphicsDevice, render::world::PlanetSurfaceRenderer& renderer,
@@ -654,8 +117,6 @@ namespace derivean::application::test {
             render::world::SurfaceFlashlightMode flashlightMode = render::world::SurfaceFlashlightMode::Off) {
             constexpr std::uint32_t widthPixels = 320U;
             constexpr std::uint32_t heightPixels = 200U;
-            SurfaceChunkStream stream{};
-            updateSurfaceChunkStream(stream, explorer.chartMeters, explorer.altitudeMeters);
             render::world::PlanetSurfaceDrawOptions options{};
             options.flashlightMode = flashlightMode;
             options.exposureAdaptationDeltaSeconds = 0.0f;
@@ -672,7 +133,7 @@ namespace derivean::application::test {
             auto image =
                 readGpuImage(graphicsDevice, widthPixels, heightPixels, {0.0f, 0.0f, 0.0f, 1.0f},
                              [&](SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget) {
-                                 return renderer.draw(commands, colorTarget, depthTarget, skyTextures, explorer, stream,
+                                 return renderer.draw(commands, colorTarget, depthTarget, skyTextures, explorer,
                                                       planetRadiusMeters, aspectRatio, skyLayout, &relief, options);
                              });
             renderer.finishSubmission(static_cast<bool>(image));
@@ -761,8 +222,6 @@ namespace derivean::application::test {
     double sdrSkyUpperLuminance = 0.0;
     double sdrSkyHorizonLuminance = 0.0;
     {
-        SurfaceChunkStream subViewportStream{};
-        updateSurfaceChunkStream(subViewportStream, steepNadirExplorer.chartMeters, steepNadirExplorer.altitudeMeters);
         render::world::PlanetSurfaceDrawOptions subViewportOptions{};
         subViewportOptions.exposureAdaptationDeltaSeconds = 0.0f;
         subViewportOptions.surfaceAtmosphericPressureScale = 1.0f;
@@ -776,8 +235,8 @@ namespace derivean::application::test {
             readGpuImage(graphicsDevice, 320U, 200U, {0.0f, 0.0f, 0.0f, 1.0f},
                          [&](SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget) {
                              return renderer.draw(commands, colorTarget, depthTarget, skyTextures, steepNadirExplorer,
-                                                  subViewportStream, planetRadiusMeters, 1.6f, daySun42Sky,
-                                                  &shallowClearShelfRelief, subViewportOptions);
+                                                  planetRadiusMeters, 1.6f, daySun42Sky, &shallowClearShelfRelief,
+                                                  subViewportOptions);
                          });
         renderer.finishSubmission(static_cast<bool>(subViewportFrame));
         const double subViewportLuminance =
@@ -808,23 +267,21 @@ namespace derivean::application::test {
             sdrFallbackOptions.depthTargetHeightPixels = 0U;
             sdrFallbackOptions.viewport = std::nullopt;
             if (standaloneDepth != nullptr) {
-                sdrFrame = readGpuImage(sdrDevice, 160U, 100U, {0.0f, 0.0f, 0.0f, 1.0f},
-                                        [&](SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget) {
-                                            return sdrRenderer.draw(
-                                                commands, colorTarget, standaloneDepth, sdrSkyTextures,
-                                                steepNadirExplorer, subViewportStream, planetRadiusMeters, 1.6f,
-                                                daySun42Sky, &shallowClearShelfRelief, sdrFallbackOptions);
-                                        });
-                sdrRenderer.finishSubmission(static_cast<bool>(sdrFrame));
-                const auto sdrSkyExplorer = makeTestSurfaceExplorer(true, 20.0, 0.0, 0.45);
-                SurfaceChunkStream emptySdrSkyStream{};
-                sdrSkyFrame =
+                sdrFrame =
                     readGpuImage(sdrDevice, 160U, 100U, {0.0f, 0.0f, 0.0f, 1.0f},
                                  [&](SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget) {
                                      return sdrRenderer.draw(commands, colorTarget, standaloneDepth, sdrSkyTextures,
-                                                             sdrSkyExplorer, emptySdrSkyStream, planetRadiusMeters,
-                                                             1.6f, daySun42Sky, nullptr, sdrFallbackOptions);
+                                                             steepNadirExplorer, planetRadiusMeters, 1.6f, daySun42Sky,
+                                                             &shallowClearShelfRelief, sdrFallbackOptions);
                                  });
+                sdrRenderer.finishSubmission(static_cast<bool>(sdrFrame));
+                const auto sdrSkyExplorer = makeTestSurfaceExplorer(true, 20.0, 0.0, 0.45);
+                sdrSkyFrame = readGpuImage(
+                    sdrDevice, 160U, 100U, {0.0f, 0.0f, 0.0f, 1.0f},
+                    [&](SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget) {
+                        return sdrRenderer.draw(commands, colorTarget, standaloneDepth, sdrSkyTextures, sdrSkyExplorer,
+                                                planetRadiusMeters, 1.6f, daySun42Sky, nullptr, sdrFallbackOptions);
+                    });
                 sdrRenderer.finishSubmission(static_cast<bool>(sdrSkyFrame));
                 SDL_ReleaseGPUTexture(sdrDevice.deviceHandle(), standaloneDepth);
             }
@@ -976,9 +433,9 @@ namespace derivean::application::test {
         shallowFlashlightOffSpecular.meanBlue, shallowFlashlightOffSpecular.meanLuminance,
         deepFlashlightOffSpecular.meanLuminance, polarSeaIceSurface.meanLuminance,
         sdrAndSubViewportDrawsSucceeded ? 1 : 0, sdrSkyUpperLuminance, sdrSkyHorizonLuminance);
-    return verifyWaterPackingAndHeightfieldUnitChecks() && venus92WarmAndVisible && earth1BarBlueAndGlint &&
-           nightStaysDark && vacuumDryRockMatte && flashlightWaterPhysical && moonlitOceanReflections &&
-           farFieldGpuWavesActive && shallowTransparentSeabedVisible;
+    return venus92WarmAndVisible && earth1BarBlueAndGlint && nightStaysDark && vacuumDryRockMatte &&
+           flashlightWaterPhysical && moonlitOceanReflections && farFieldGpuWavesActive &&
+           shallowTransparentSeabedVisible;
 }
 
 } // namespace derivean::application::test

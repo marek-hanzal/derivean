@@ -104,9 +104,9 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     if (cullPassMode == gpuTerrainCullModeCameraPassOnePreviousHiZ) {
         const float3 centerPreviousEyeRelative = sphereCenterEyeRelative + cullUniforms.hiZEyeDeltaAndBandACutout.xyz;
         if (isBoundingSphereOccludedByHiZ(hiZPyramidTexture, cullUniforms.hiZViewProjection,
-                                          cullUniforms.hiZViewportOriginAndScaleUv, cullUniforms.hiZDimensionsAndMode.xyz,
-                                          cullUniforms.hiZNearFarAndOptions.x, centerPreviousEyeRelative,
-                                          boundingRadiusMeters)) {
+                                          cullUniforms.hiZViewportOriginAndScaleNormalized,
+                                          cullUniforms.hiZDimensionsAndMode.xyz, cullUniforms.hiZNearFarAndOptions.x,
+                                          centerPreviousEyeRelative, boundingRadiusMeters)) {
             uint occludedSlot = 0u;
             InterlockedAdd(cullCounters[0u], 1u, occludedSlot);
             if (occludedSlot < cullUniforms.bufferOffsetsAndCounts.x) {
@@ -116,9 +116,9 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         }
     } else if (cullPassMode == gpuTerrainCullModeCameraPassTwoCurrentHiZ) {
         if (isBoundingSphereOccludedByHiZ(hiZPyramidTexture, cullUniforms.hiZViewProjection,
-                                          cullUniforms.hiZViewportOriginAndScaleUv, cullUniforms.hiZDimensionsAndMode.xyz,
-                                          cullUniforms.hiZNearFarAndOptions.x, sphereCenterEyeRelative,
-                                          boundingRadiusMeters)) {
+                                          cullUniforms.hiZViewportOriginAndScaleNormalized,
+                                          cullUniforms.hiZDimensionsAndMode.xyz, cullUniforms.hiZNearFarAndOptions.x,
+                                          sphereCenterEyeRelative, boundingRadiusMeters)) {
             return;
         }
     }

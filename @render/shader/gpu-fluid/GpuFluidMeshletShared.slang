@@ -32,7 +32,7 @@ struct GpuFluidMeshletDescriptor {
 
 // Matches C++ GpuFluidMeshletBuildUniforms (512 bytes = 32 x 16B std140).
 struct GpuFluidMeshletBuildUniforms {
-    GpuTerrainMeshletRingConfig rings[15];
+    GpuTerrainMeshletRingConfiguration rings[15];
     uint4 dirtyRingMaskAndCounts;
     float4 planetRadiusAndReserved;
 };
@@ -45,7 +45,7 @@ struct GpuFluidMeshletCullUniforms {
     float4 eyeProjectedMetersAndRadius;
     uint4 hiZDimensionsAndTargetKind;
     uint4 bufferOffsetsAndCounts;
-    float4 hiZViewportOriginAndScaleUv;
+    float4 hiZViewportOriginAndScaleNormalized;
     float4 hiZNearFarAndOptions;
 };
 

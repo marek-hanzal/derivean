@@ -1,4 +1,4 @@
-// Cohesive RAII GPU service (484 lines): owns persistent 9x9x9 R16_FLOAT Sparse SDF Brick Pool (cycle=false),
+// Cohesive RAII GPU service (503 lines): owns persistent 9x9x9 R16_FLOAT Sparse SDF Brick Pool (cycle=false),
 // 4-ring R32_UINT indirection clipmaps (cycle=false), unified 7-ring toroidal 2D ColumnContextClipmap (0.5 m .. 1,048
 // km shared across Band A SDF, Band B/C GPU Meshlets, GPU Fluid, and GPU SurfaceLightingClipmap bake), compute
 // raymarching into Unified Visibility Buffer Channel 6, and async 144 KB Jolt collision bubble readback.
@@ -71,7 +71,7 @@ bool SparseSignedDistanceRenderer::initialize(const device::GraphicsDevice& grap
         return false;
     }
 
-    const SDL_GPUTextureCreateInfo atlasInfo{
+    const SDL_GPUTextureCreateInfo atlasTextureDescription{
         .type = SDL_GPU_TEXTURETYPE_3D,
         .format = SDL_GPU_TEXTUREFORMAT_R16_FLOAT,
         .usage = atlasUsage,
@@ -82,7 +82,7 @@ bool SparseSignedDistanceRenderer::initialize(const device::GraphicsDevice& grap
         .sample_count = SDL_GPU_SAMPLECOUNT_1,
         .props = 0U,
     };
-    const SDL_GPUTextureCreateInfo indirectionInfo{
+    const SDL_GPUTextureCreateInfo indirectionTextureDescription{
         .type = SDL_GPU_TEXTURETYPE_3D,
         .format = SDL_GPU_TEXTUREFORMAT_R32_UINT,
         .usage = indirectionUsage,
@@ -93,14 +93,14 @@ bool SparseSignedDistanceRenderer::initialize(const device::GraphicsDevice& grap
         .sample_count = SDL_GPU_SAMPLECOUNT_1,
         .props = 0U,
     };
-    brickAtlasTexture_ = SDL_CreateGPUTexture(device_, &atlasInfo);
-    indirectionClipmapTexture_ = SDL_CreateGPUTexture(device_, &indirectionInfo);
+    brickAtlasTexture_ = SDL_CreateGPUTexture(device_, &atlasTextureDescription);
+    indirectionClipmapTexture_ = SDL_CreateGPUTexture(device_, &indirectionTextureDescription);
 
     constexpr std::uint32_t clipmapBytes =
         sparseSdfClipmapTotalCellCount * static_cast<std::uint32_t>(sizeof(GpuColumnContextCell));
     constexpr std::uint32_t recipesBytes =
         sparseSdfMaximumStackRecipes * static_cast<std::uint32_t>(sizeof(GpuGeologicalStackRecipe));
-    constexpr std::uint32_t strataBytes =
+    constexpr std::uint32_t stratigraphyBytes =
         sparseSdfMaximumStratigraphyRecords * static_cast<std::uint32_t>(sizeof(GpuColumnStratigraphyRecord));
     constexpr std::uint32_t deltasBytes =
         sparseSdfMaximumLiveModificationDeltas * static_cast<std::uint32_t>(sizeof(GpuLiveModificationDelta));
@@ -109,19 +109,20 @@ bool SparseSignedDistanceRenderer::initialize(const device::GraphicsDevice& grap
         sparseSdfMaximumIndirectionUpdatesPerDispatch * static_cast<std::uint32_t>(sizeof(SparseSdfIndirectionUpdate));
     constexpr std::uint32_t bakeJobsBytes =
         sparseSdfMaximumBakeJobsPerDispatch * static_cast<std::uint32_t>(sizeof(SparseSdfBrickBakeJob));
-    constexpr std::uint32_t tablesTransferBytes = std::max({recipesBytes, strataBytes, deltasBytes, gridStateBytes});
+    constexpr std::uint32_t tablesTransferBytes =
+        std::max({recipesBytes, stratigraphyBytes, deltasBytes, gridStateBytes});
 
     const auto makeBuffer = [&](SDL_GPUBufferUsageFlags usage, std::uint32_t bytes) noexcept {
-        const SDL_GPUBufferCreateInfo info{usage, bytes, 0U};
-        return SDL_CreateGPUBuffer(device_, &info);
+        const SDL_GPUBufferCreateInfo bufferCreateInfo{usage, bytes, 0U};
+        return SDL_CreateGPUBuffer(device_, &bufferCreateInfo);
     };
     const auto makeUpload = [&](std::uint32_t bytes) noexcept {
-        const SDL_GPUTransferBufferCreateInfo info{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, bytes, 0U};
-        return SDL_CreateGPUTransferBuffer(device_, &info);
+        const SDL_GPUTransferBufferCreateInfo transferBufferCreateInfo{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, bytes, 0U};
+        return SDL_CreateGPUTransferBuffer(device_, &transferBufferCreateInfo);
     };
     columnContextClipmapBuffer_ = makeBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, clipmapBytes);
     stackRecipesBuffer_ = makeBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, recipesBytes);
-    stratigraphyRecordsBuffer_ = makeBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, strataBytes);
+    stratigraphyRecordsBuffer_ = makeBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, stratigraphyBytes);
     liveModificationDeltasBuffer_ = makeBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, deltasBytes);
     gridStateStorageBuffer_ = makeBuffer(SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, gridStateBytes);
     indirectionUpdatesBuffer_ = makeBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, indirectionUpdatesBytes);
@@ -192,7 +193,7 @@ bool SparseSignedDistanceRenderer::initialize(const device::GraphicsDevice& grap
     constexpr std::size_t indirectionBytes = static_cast<std::size_t>(sparseSdfIndirectionTextureWidth) *
                                              sparseSdfIndirectionTextureHeight * sparseSdfIndirectionTextureDepth *
                                              4ULL;
-    allocatedGpuBytes_ = atlasBytes + indirectionBytes + clipmapBytes + recipesBytes + strataBytes + deltasBytes +
+    allocatedGpuBytes_ = atlasBytes + indirectionBytes + clipmapBytes + recipesBytes + stratigraphyBytes + deltasBytes +
                          gridStateBytes + indirectionUpdatesBytes + bakeJobsBytes;
     resetColumnContextClipmap(clipmapState_);
     resetSparseSdfBrickPool(brickPoolState_);
@@ -219,7 +220,8 @@ void SparseSignedDistanceRenderer::release() noexcept {
     linearClampSampler_ = nullptr;
     updateIndirectionPipeline_ = bakeBricksPipeline_ = evaluateCollisionBubblePipeline_ = raymarchVisibilityPipeline_ =
         nullptr;
-    supported_ = activeForCurrentFrame_ = hasValidClipmapForCurrentFrame_ = frameIdentityChangedThisFrame_ = false;
+    supported_ = activeForCurrentFrame_ = hasValidClipmapForCurrentFrame_ = frameIdentityChangedThisFrame_ =
+        hasPendingGpuSubmission_ = false;
     activeFrameIdentity_ = {};
     clipmapState_ = {};
     brickPoolState_ = {};
@@ -240,21 +242,26 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(SDL_GPUCommandBuffer* com
     lastUploadedBytes_ = 0U;
     lastBakedBrickCount_ = 0U;
     lastBakeEncodeMilliseconds_ = 0.0;
-    if (!supported_ || commandBuffer == nullptr ||
-        !engine::surfaceExplorer::isPlanetarySurfaceTerrainEligible(relief) || !(planetRadiusMeters > 0.0)) {
+    if (!supported_ || commandBuffer == nullptr || relief == nullptr || !(planetRadiusMeters > 0.0)) {
         return true;
     }
 
     const auto started = std::chrono::steady_clock::now();
     ++frameCounter_;
+    hasPendingGpuSubmission_ = true;
     collisionBubbleController_.pollCompletedReadbacks();
 
     const world::SurfaceFrameIdentity nextIdentity =
         world::makeSurfaceFrameIdentity(explorer, *relief, planetRadiusMeters, landingGeneration);
-    const bool identityChanged = !activeFrameIdentity_.initialized || nextIdentity != activeFrameIdentity_;
-    if (identityChanged) {
+    const bool identityChanged =
+        !activeFrameIdentity_.initialized || !activeFrameIdentity_.matchesSolidSurface(nextIdentity);
+    const bool localFlowPatchChanged =
+        !identityChanged && (activeFrameIdentity_.liveLocalFlowRevision != nextIdentity.liveLocalFlowRevision);
+    if (identityChanged || localFlowPatchChanged) {
         activeFrameIdentity_ = nextIdentity;
-        collisionBubbleController_.invalidate();
+        if (identityChanged) {
+            collisionBubbleController_.invalidate();
+        }
     }
     frameIdentityChangedThisFrame_ = identityChanged;
 
@@ -264,7 +271,8 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(SDL_GPUCommandBuffer* com
     bool tablesChanged = false;
     bool liveDeltasChanged = false;
     updateColumnContextClipmapForObserver(clipmapState_, explorer, *relief, planetRadiusMeters, workQueue,
-                                          identityChanged, scratchDirtySpans_, tablesChanged, liveDeltasChanged);
+                                          identityChanged, scratchDirtySpans_, tablesChanged, liveDeltasChanged,
+                                          localFlowPatchChanged);
 
     const float groundElevation = sampleColumnContextCenterSurfaceElevationMeters(
         clipmapState_, static_cast<float>(explorer.chartMeters.x), static_cast<float>(explorer.chartMeters.y));
@@ -286,7 +294,9 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(SDL_GPUCommandBuffer* com
         static_cast<float>(scaledZ * safeRadius),
     };
 
-    const bool bandAEligible = explorer.altitudeMeters <= sparseSdfBandAOuterRadiusMeters + 120.0;
+    const bool planetaryTerrainEligible = engine::surfaceExplorer::isPlanetarySurfaceTerrainEligible(relief);
+    const bool bandAEligible =
+        planetaryTerrainEligible && explorer.altitudeMeters <= sparseSdfBandAOuterRadiusMeters + 120.0;
     scratchIndirectionUpdates_.clear();
     scratchBakeJobs_.clear();
     if (bandAEligible) {
@@ -322,7 +332,8 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(SDL_GPUCommandBuffer* com
         };
     }
 
-    const std::uint32_t gridFlags = sparseSdfGridFlagClipmapValid | (bandAEligible ? sparseSdfGridFlagBandAActive : 0U);
+    const bool bandAActive = bandAEligible && brickPoolState_.activeAllocatedSlotCount > 0U;
+    const std::uint32_t gridFlags = sparseSdfGridFlagClipmapValid | (bandAActive ? sparseSdfGridFlagBandAActive : 0U);
     const auto& ringOrigins = brickPoolState_.ringOrigins;
     activeGridUniforms_ = SparseSdfGridUniforms{
         .anchorWorldWholeMetersAndSeedLow = {anchorWhole.x, anchorWhole.y, anchorWhole.z,
@@ -333,7 +344,7 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(SDL_GPUCommandBuffer* com
                                     static_cast<float>(explorer.east.z), static_cast<float>(planetRadiusMeters)},
         .chartUpWorldAndBandACutout = {static_cast<float>(explorer.up.x), static_cast<float>(explorer.up.y),
                                        static_cast<float>(explorer.up.z),
-                                       bandAEligible ? sparseSdfBandACutoutRadiusMeters : 0.0f},
+                                       bandAActive ? sparseSdfBandACutoutRadiusMeters : 0.0f},
         .chartSouthWorldAndBandAOuter = {static_cast<float>(explorer.south.x), static_cast<float>(explorer.south.y),
                                          static_cast<float>(explorer.south.z), sparseSdfBandAOuterRadiusMeters},
         .observerChartAndElapsedSeconds = {observerChartMeters.x, observerChartMeters.y, observerChartMeters.z,
@@ -369,17 +380,18 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(SDL_GPUCommandBuffer* com
     }
     if (tablesChanged) {
         const auto& recipes = clipmapState_.gpuRecipes;
-        const auto& strata = clipmapState_.gpuStratigraphyRecords;
+        const auto& stratigraphyRecords = clipmapState_.gpuStratigraphyRecords;
         const auto recipesBytes = static_cast<std::uint32_t>(recipes.size() * sizeof(GpuGeologicalStackRecipe));
-        const auto strataBytes = static_cast<std::uint32_t>(strata.size() * sizeof(GpuColumnStratigraphyRecord));
+        const auto stratigraphyBytes =
+            static_cast<std::uint32_t>(stratigraphyRecords.size() * sizeof(GpuColumnStratigraphyRecord));
         if (!detail::uploadContiguousBufferViaTransfer(device_, commandBuffer, tablesTransferBuffer_,
                                                        stackRecipesBuffer_, 0U, recipes.data(), recipesBytes, true) ||
             !detail::uploadContiguousBufferViaTransfer(device_, commandBuffer, tablesTransferBuffer_,
-                                                       stratigraphyRecordsBuffer_, 0U, strata.data(), strataBytes,
-                                                       true)) {
+                                                       stratigraphyRecordsBuffer_, 0U, stratigraphyRecords.data(),
+                                                       stratigraphyBytes, true)) {
             return false;
         }
-        lastUploadedBytes_ += recipesBytes + strataBytes;
+        lastUploadedBytes_ += recipesBytes + stratigraphyBytes;
     }
     if (liveDeltasChanged && !clipmapState_.liveModificationDeltas.empty()) {
         const auto& deltas = clipmapState_.liveModificationDeltas;
@@ -409,7 +421,7 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(SDL_GPUCommandBuffer* com
             return false;
         }
         lastBakedBrickCount_ = static_cast<std::uint32_t>(scratchBakeJobs_.size());
-        activeForCurrentFrame_ = true;
+        activeForCurrentFrame_ = bandAActive;
         const bool requireImmediateCollisionSync = !explorer.flying && (!allowProgressiveStreaming || identityChanged);
         collisionBubbleController_.requestRefreshIfNeeded(observerChartMeters, explorer.up, explorer.east,
                                                           planetRadiusMeters, nextIdentity.liveOverlayRevision,
@@ -476,9 +488,16 @@ void SparseSignedDistanceRenderer::finishSubmission(bool wasSubmitted) noexcept 
                                                                      stackRecipesBuffer_, stratigraphyRecordsBuffer_,
                                                                      liveModificationDeltasBuffer_);
     } else if (!wasSubmitted) {
+        if (hasPendingGpuSubmission_) {
+            activeFrameIdentity_ = {};
+            clipmapState_.initialized = false;
+            resetSparseSdfBrickPool(brickPoolState_);
+            collisionBubbleController_.invalidate();
+        }
         activeForCurrentFrame_ = false;
         hasValidClipmapForCurrentFrame_ = false;
     }
+    hasPendingGpuSubmission_ = false;
 }
 
 } // namespace derivean::render::sparseSdf

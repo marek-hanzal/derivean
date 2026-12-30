@@ -92,8 +92,10 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const uint packedMetadata1 = context1.packedMetadata;
     const GpuGeologicalStackRecipe recipe0 = loadBubbleStackRecipe(packedMetadata0 & 0x3FFu);
     const GpuGeologicalStackRecipe recipe1 = loadBubbleStackRecipe(packedMetadata1 & 0x3FFu);
-    const GpuColumnStratigraphyRecord strata0 = loadBubbleStratigraphyRecord((packedMetadata0 >> 10u) & 0x3FFu);
-    const GpuColumnStratigraphyRecord strata1 = loadBubbleStratigraphyRecord((packedMetadata1 >> 10u) & 0x3FFu);
+    const GpuColumnStratigraphyRecord stratigraphy0 =
+        loadBubbleStratigraphyRecord((packedMetadata0 >> 10u) & 0x3FFu);
+    const GpuColumnStratigraphyRecord stratigraphy1 =
+        loadBubbleStratigraphyRecord((packedMetadata1 >> 10u) & 0x3FFu);
     const uint liveDeltaCount = min(gridUniforms.clipmapDimensionsAndCounts.z, 64u);
 
     [loop]
@@ -101,10 +103,10 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         const float elevationMeters = bubbleUniforms.originChartAndSpacingMeters.y + float(yIndex) * spacingMeters;
         const float3 point0 = float3(east0, elevationMeters, southMeters);
         const float3 point1 = float3(east1, elevationMeters, southMeters);
-        float signedDistance0 =
-            evaluateVolumeStackSignedDistanceMeters(gridUniforms, point0, context0, recipe0, strata0, spacingMeters);
-        float signedDistance1 =
-            evaluateVolumeStackSignedDistanceMeters(gridUniforms, point1, context1, recipe1, strata1, spacingMeters);
+        float signedDistance0 = evaluateVolumeStackSignedDistanceMeters(
+            gridUniforms, point0, context0, recipe0, stratigraphy0, spacingMeters, 1.0);
+        float signedDistance1 = evaluateVolumeStackSignedDistanceMeters(
+            gridUniforms, point1, context1, recipe1, stratigraphy1, spacingMeters, 1.0);
         for (uint deltaIndex = 0u; deltaIndex < liveDeltaCount; ++deltaIndex) {
             const GpuLiveModificationDelta delta = loadBubbleLiveDelta(deltaIndex);
             signedDistance0 = evaluateLiveModificationDeltaSdf(signedDistance0, point0, delta);

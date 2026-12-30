@@ -29,7 +29,7 @@ constexpr GpuContractSuite suites[]{
     {"surface-lighting", "surfaceLighting", runDeviceContract<verifySurfaceLighting>},
     {"surface-flow-stress", "surfaceFlowStress", runDeviceContract<verifySurfaceFlowStress>},
     {"flight-2000ms", "flight2000MetersPerSecond", runDeviceContract<verifyHighSpeedFlight2000MetersPerSecond>},
-    {"unified-terrain", "unifiedTerrain", runDeviceContract<verifyUnifiedSixRockTerrainGpu>},
+    {"gpu-meshlets-hiz-fluid", "gpuMeshletsHiZFluid", runDeviceContract<verifyGpuMeshletsHiZFluidGpu>},
     {"renderer-performance", "rendererPerformance", runDeviceContract<verifyRendererPerformance>},
     {"solar-optics", "solarOptics", runDeviceContract<verifySolarOptics>},
     {"self-healing-cache", "selfHealingCache", runDeviceContract<verifySelfHealingChunkCacheAndCullingBounds>},

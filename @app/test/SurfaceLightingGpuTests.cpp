@@ -1,4 +1,3 @@
-#include "CoastalSurfaceFlowRenderParityTests.hpp"
 #include "GpuContractTests.hpp"
 
 #include "OceanFresnelAndExposureTests.hpp"
@@ -9,22 +8,17 @@
 #include "desktop/schema/DesktopScene.hpp"
 #include "device/fn/UploadDeviceBuffers.hpp"
 #include "frame-capture/service/PresentedFrame.hpp"
+#include "gpu-fluid/fn/AcquireGpuFluidPipelines.hpp"
 #include "hdr-bloom/constant/HdrBloomSettings.hpp"
-#include "planet-surface/fn/AcquirePlanetWaterSurfacePipeline.hpp"
 #include "planet-surface/fn/BuildAtmosphereLookupUniforms.hpp"
 #include "planet-surface/fn/BuildOceanWaveFieldFrameData.hpp"
 #include "planet-surface/fn/BuildPlanetSurfaceUniforms.hpp"
-#include "planet-surface/fn/BuildPlanetWaterPassUniforms.hpp"
-#include "planet-surface/fn/ComputeSurfaceChunkCullingBounds.hpp"
 #include "planet-surface/fn/CreateWaterCopyResources.hpp"
 #include "planet-surface/fn/EvaluateLunarIllumination.hpp"
 #include "planet-surface/fn/EvaluatePlanetSurfaceExposure.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 #include "planet-view/fn/PlanetView.hpp"
-#include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
-#include "regional-surface-geometry/fn/PackWaterSurfaceAttributes.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
-#include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/EvaluateLocalSurfaceFlowSnapshot.hpp"
@@ -522,8 +516,6 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
                                       const AtmosphericOpticalUniforms& optics) {
         constexpr std::uint32_t widthPixels = 320U;
         constexpr std::uint32_t heightPixels = 200U;
-        SurfaceChunkStream stream{};
-        updateSurfaceChunkStream(stream, explorer.chartMeters, explorer.altitudeMeters);
         PlanetSurfaceDrawOptions options{};
         options.exposureAdaptationDeltaSeconds = 0.0f;
         options.surfaceAtmosphericPressureScale =
@@ -535,8 +527,8 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
         auto image = readGpuImage(graphicsDevice, widthPixels, heightPixels, {0.0f, 0.0f, 0.0f, 1.0f},
                                   [&](SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget) {
                                       return renderer.draw(commands, colorTarget, depthTarget, skyTextures, explorer,
-                                                           stream, testPlanetRadiusMeters, aspectRatio, skyLayout,
-                                                           &oceanRelief, options);
+                                                           testPlanetRadiusMeters, aspectRatio, skyLayout, &oceanRelief,
+                                                           options);
                                   });
         renderer.finishSubmission(static_cast<bool>(image));
         return image;
@@ -681,26 +673,11 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
         dryPlanetFrame.uniforms.elapsedSecondsWaveHeightIceDampingAndActive.w < 0.5f &&
         airlessCalmFrame.uniforms.elapsedSecondsWaveHeightIceDampingAndActive.w < 0.5f;
 
-    // 4. Verify <= 32 m foreground translucent water chunks and 64 m underwater closing-skirt chunks cover -72 m.
-    std::uint32_t cullingHint = invalidDelaunayTriangleHint;
-    const auto fineWaterChunkBounds =
-        computeChunkStaticCullingBounds(SurfaceChunk{0, 0, 4, 0U, 0U}, testPlanetRadiusMeters, -2000.0, 2000.0,
-                                        oceanPlanetary.get(), &explorer, cullingHint);
-    const auto mediumWaterChunkBounds =
-        computeChunkStaticCullingBounds(SurfaceChunk{0, 0, 32, 0U, 0U}, testPlanetRadiusMeters, -2000.0, 2000.0,
-                                        oceanPlanetary.get(), &explorer, cullingHint);
-    const auto closingSkirtWaterChunkBounds =
-        computeChunkStaticCullingBounds(SurfaceChunk{0, 0, 64, 0U, 0U}, testPlanetRadiusMeters, -2000.0, 2000.0,
-                                        oceanPlanetary.get(), &explorer, cullingHint);
-    const bool translucentWaterCullingBoundsValid = fineWaterChunkBounds.minimumElevationMeters <= -72.0 &&
-                                                    mediumWaterChunkBounds.minimumElevationMeters <= -72.0 &&
-                                                    closingSkirtWaterChunkBounds.minimumElevationMeters <= -72.0;
-
     std::printf("[surface-lighting] lunar-and-coastal crescentRatio=%.4f(exp=%.4f) "
                 "eclipseAtm=(%.3f,%.3f,%.3f) eclipseAirless=(%.3f,%.3f,%.3f) "
                 "atmTotality=(%.1f,%.1f,%.1f) airlessTotalityLum=%.1f "
                 "vacLow=(%.1f,%.1f,%.1f) denseLow=(%.1f,%.1f,%.1f) denseHighLum=%.1f "
-                "coastal25km=%d yawInvariant=%d inlandFallback=%d dryInactive=%d cullMin4m=%.1f\n",
+                "coastal25km=%d yawInvariant=%d inlandFallback=%d dryInactive=%d\n",
                 measuredCrescentRatio, expectedCrescentIntegral, penumbralAtmosphericRatio, partialAtmosphericRatio,
                 totalAtmosphericRatio, penumbralAirlessRatio, partialAirlessRatio,
                 static_cast<double>(totalAirlessState.directionAndIrradianceScale.w), atmosphericTotalityGlint.meanRed,
@@ -711,10 +688,9 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
                 twentyFiveKilometerFrame.uniforms.elapsedSecondsWaveHeightIceDampingAndActive.w > 0.5f ? 1 : 0,
                 coastalProbeYawInvariant ? 1 : 0,
                 inlandFallbackFrame.uniforms.elapsedSecondsWaveHeightIceDampingAndActive.w > 0.5f ? 1 : 0,
-                dryPlanetFrame.uniforms.elapsedSecondsWaveHeightIceDampingAndActive.w < 0.5f ? 1 : 0,
-                fineWaterChunkBounds.minimumElevationMeters);
+                dryPlanetFrame.uniforms.elapsedSecondsWaveHeightIceDampingAndActive.w < 0.5f ? 1 : 0);
     return linearCrescentAndEclipseValid && denseLowMoonWarmRedAndDim && totalityCopperyRedVsAirlessDark &&
-           coastalHorizonProbeValid && translucentWaterCullingBoundsValid;
+           coastalHorizonProbeValid;
 }
 
 [[nodiscard]] bool verifyClipmapRingSeamContinuityContract(render::device::GraphicsDevice& graphicsDevice,
@@ -992,12 +968,12 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
 
 [[nodiscard]] bool verifyAtmosphereLookupAndWaterInteriorContract(render::device::GraphicsDevice& graphicsDevice) {
     using namespace render::world;
-    SDL_GPUGraphicsPipeline* shorelinePipeline = acquirePlanetWaterSurfacePipeline(
-        graphicsDevice, hdrSceneTextureFormat, PlanetWaterSurfacePipelineKind::Shoreline);
-    SDL_GPUGraphicsPipeline* interiorPipeline = acquirePlanetWaterSurfacePipeline(
-        graphicsDevice, hdrSceneTextureFormat, PlanetWaterSurfacePipelineKind::Interior);
-    const bool distinctWaterPipelines =
-        shorelinePipeline != nullptr && interiorPipeline != nullptr && shorelinePipeline != interiorPipeline;
+    SDL_GPUGraphicsPipeline* hdrTranslucentPipeline =
+        render::gpuFluid::acquireTranslucentGpuFluidPipeline(graphicsDevice, hdrSceneTextureFormat);
+    SDL_GPUGraphicsPipeline* sdrTranslucentPipeline =
+        render::gpuFluid::acquireTranslucentGpuFluidPipeline(graphicsDevice, graphicsDevice.swapchainFormat());
+    const bool distinctWaterPipelines = hdrTranslucentPipeline != nullptr && sdrTranslucentPipeline != nullptr &&
+                                        hdrTranslucentPipeline != sdrTranslucentPipeline;
 
     const glm::vec3 earthAfterglow = evaluateNormalizedSunsetAfterglowRgb(0.097f);
     const bool warmSunsetAfterglow = std::abs(earthAfterglow.x - 1.0f) < 1.0e-5f &&
@@ -1072,8 +1048,6 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
     constexpr std::uint32_t heightPixels = 200U;
     const auto obliqueExplorer = makeTestSurfaceExplorer(true, 22.0, 0.0, -0.18);
     const auto daySunSky = makeDirectionalSunSkyLayout(glm::normalize(glm::dvec3{0.65, 0.76, 0.0}));
-    SurfaceChunkStream stream{};
-    updateSurfaceChunkStream(stream, obliqueExplorer.chartMeters, obliqueExplorer.altitudeMeters);
     render::world::PlanetSurfaceDrawOptions drawOptions{};
     drawOptions.exposureAdaptationDeltaSeconds = 0.0f;
     drawOptions.surfaceAtmosphericPressureScale =
@@ -1089,7 +1063,7 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
     const auto obliqueFrame = readGpuImage(
         graphicsDevice, widthPixels, heightPixels, {0.0f, 0.0f, 0.0f, 1.0f},
         [&](SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget) {
-            return renderer.draw(commands, colorTarget, depthTarget, skyTextures, obliqueExplorer, stream,
+            return renderer.draw(commands, colorTarget, depthTarget, skyTextures, obliqueExplorer,
                                  testPlanetRadiusMeters, aspectRatio, daySunSky, &shallowSlopeRelief, drawOptions);
         });
     renderer.finishSubmission(static_cast<bool>(obliqueFrame));
@@ -1254,8 +1228,6 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
                                         const render::world::SpaceSkyLayout& skyLayout,
                                         render::world::SurfaceFlashlightMode flashlightMode =
                                             render::world::SurfaceFlashlightMode::Off) {
-        SurfaceChunkStream stream{};
-        updateSurfaceChunkStream(stream, explorer.chartMeters, explorer.altitudeMeters);
         render::world::PlanetSurfaceDrawOptions drawOptions{};
         drawOptions.flashlightMode = flashlightMode;
         drawOptions.exposureAdaptationDeltaSeconds = 0.0f;
@@ -1268,7 +1240,7 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
         auto image =
             readGpuImage(graphicsDevice, widthPixels, heightPixels, {0.0f, 0.0f, 0.0f, 1.0f},
                          [&](SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget) {
-                             return renderer.draw(commands, colorTarget, depthTarget, skyTextures, explorer, stream,
+                             return renderer.draw(commands, colorTarget, depthTarget, skyTextures, explorer,
                                                   testPlanetRadiusMeters, aspectRatio, skyLayout, &relief, drawOptions);
                          });
         renderer.finishSubmission(static_cast<bool>(image));
@@ -1577,7 +1549,8 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
         return relief;
     };
     const auto measureOceanBorderMaximumSpikes = [](const SDL_Surface& surface, double& meanLuminanceOut,
-                                                    double& maximumLuminanceSpikeOut, double& maximumBlueSpikeOut) {
+                                                    double& maximumLuminanceSpikeOut, double& maximumBlueSpikeOut,
+                                                    int& peakRowOut) {
         constexpr int startRow = 92;
         constexpr int endRow = 182;
         constexpr int startColumn = 40;
@@ -1595,10 +1568,15 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
         meanLuminanceOut = luminanceSum / static_cast<double>(endRow - startRow);
         maximumLuminanceSpikeOut = 0.0;
         maximumBlueSpikeOut = 0.0;
+        peakRowOut = startRow;
         for (std::size_t index = 2U; index + 2U < rowLuminances.size(); ++index) {
             const double neighborLuminance = 0.5 * (rowLuminances[index - 2U] + rowLuminances[index + 2U]);
             const double neighborBlue = 0.5 * (rowBlues[index - 2U] + rowBlues[index + 2U]);
-            maximumLuminanceSpikeOut = std::max(maximumLuminanceSpikeOut, rowLuminances[index] - neighborLuminance);
+            const double luminanceSpike = rowLuminances[index] - neighborLuminance;
+            if (luminanceSpike > maximumLuminanceSpikeOut) {
+                maximumLuminanceSpikeOut = luminanceSpike;
+                peakRowOut = startRow + static_cast<int>(index);
+            }
             maximumBlueSpikeOut = std::max(maximumBlueSpikeOut, rowBlues[index] - neighborBlue);
         }
     };
@@ -1612,16 +1590,19 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
     }
     double deepMeanLuminance = 0.0, deepLuminanceSpike = 0.0, deepBlueSpike = 0.0;
     double shelfMeanLuminance = 0.0, shelfLuminanceSpike = 0.0, shelfBlueSpike = 0.0;
-    measureOceanBorderMaximumSpikes(*deepOceanBorderFrame, deepMeanLuminance, deepLuminanceSpike, deepBlueSpike);
-    measureOceanBorderMaximumSpikes(*sandShelfBorderFrame, shelfMeanLuminance, shelfLuminanceSpike, shelfBlueSpike);
+    int deepPeakRow = 0, shelfPeakRow = 0;
+    measureOceanBorderMaximumSpikes(*deepOceanBorderFrame, deepMeanLuminance, deepLuminanceSpike, deepBlueSpike,
+                                    deepPeakRow);
+    measureOceanBorderMaximumSpikes(*sandShelfBorderFrame, shelfMeanLuminance, shelfLuminanceSpike, shelfBlueSpike,
+                                    shelfPeakRow);
     const bool oceanBordersZeroSkyBleed = deepMeanLuminance > 10.0 && deepMeanLuminance < 180.0 &&
                                           shelfMeanLuminance > 10.0 && shelfMeanLuminance < 180.0 &&
                                           deepLuminanceSpike < 3.5 && deepBlueSpike < 4.5 &&
                                           shelfLuminanceSpike < 3.5 && shelfBlueSpike < 4.5;
-    std::printf("[surface-lighting] ocean-border-sky-bleed deep=(meanL=%.1f spikeL=%.2f spikeB=%.2f) "
-                "shelf8m=(meanL=%.1f spikeL=%.2f spikeB=%.2f)\n",
-                deepMeanLuminance, deepLuminanceSpike, deepBlueSpike, shelfMeanLuminance, shelfLuminanceSpike,
-                shelfBlueSpike);
+    std::printf("[surface-lighting] ocean-border-sky-bleed deep=(meanL=%.1f spikeL=%.2f@r%d spikeB=%.2f) "
+                "shelf8m=(meanL=%.1f spikeL=%.2f@r%d spikeB=%.2f)\n",
+                deepMeanLuminance, deepLuminanceSpike, deepPeakRow, deepBlueSpike, shelfMeanLuminance,
+                shelfLuminanceSpike, shelfPeakRow, shelfBlueSpike);
 
     // 6. Stage B rock-crease shadow-gating check (vacuum sky so any direct-sun leak produces an unmistakable bright
     //    stripe): crisp +18 m exposed rock cliff lip inside a +90 m East mountain horizon shadow under a 22 deg East
@@ -1737,7 +1718,6 @@ bool verifySurfaceLighting(render::device::GraphicsDevice&) {
         renderer.release();
     }
     passed &= verifyHudSkinTemperatureAndProofs(headless);
-    passed &= verifyCoastalNonWaterFlowRenderAndClipmapParity();
     headless.shutdown();
     return passed;
 }

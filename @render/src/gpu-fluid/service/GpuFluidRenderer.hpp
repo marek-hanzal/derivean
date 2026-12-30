@@ -3,9 +3,9 @@
 #include "cascade-shadows/schema/CascadeShadowFramePlan.hpp"
 #include "gpu-fluid/constant/GpuFluidConstants.hpp"
 #include "gpu-fluid/fn/AcquireGpuFluidPipelines.hpp"
+#include "gpu-fluid/fn/GpuFluidBufferResources.hpp"
 #include "gpu-fluid/fn/RecordGpuFluidTranslucentPass.hpp"
-#include "gpu-fluid/schema/GpuFluidSchemas.hpp"
-#include "gpu-meshlets/fn/PlanGpuTerrainMeshletRings.hpp"
+#include "gpu-meshlets/schema/CachedMeshletRingPlacement.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
 #include "planet-surface/schema/SurfaceFrameIdentity.hpp"
 #include "sparse-sdf/schema/ColumnContextClipmapState.hpp"
@@ -82,7 +82,7 @@ class GpuFluidRenderer final {
     }
 
     [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
-        return allocatedBaseGpuBytes_ + opaqueSceneCopyState_.allocatedGpuBytes();
+        return resources_.allocatedBaseGpuBytes + opaqueSceneCopyState_.allocatedGpuBytes();
     }
 
     [[nodiscard]] double lastSynthesisEncodeMilliseconds() const noexcept {
@@ -106,28 +106,18 @@ class GpuFluidRenderer final {
     SDL_GPUSampler* nearestClampSampler_ = nullptr;
     SDL_GPUTextureFormat swapchainFormat_ = SDL_GPU_TEXTUREFORMAT_INVALID;
 
-    SDL_GPUBuffer* fluidMeshletVerticesBuffer_ = nullptr;
-    SDL_GPUBuffer* fluidMeshletDescriptorsBuffer_ = nullptr;
-    SDL_GPUBuffer* visibleFluidIndicesBuffer_ = nullptr;
-    SDL_GPUBuffer* indirectCommandsBuffer_ = nullptr;
-    SDL_GPUBuffer* cullCountersBuffer_ = nullptr;
-
-    SDL_GPUTexture* fallbackColorTexture2d_ = nullptr;
-    SDL_GPUTexture* fallbackDepthTexture2d_ = nullptr;
-    SDL_GPUTexture* fallbackHiZTexture_ = nullptr;
-
+    GpuFluidBufferResources resources_{};
     GpuFluidPipelineSet pipelines_{};
     GpuFluidOpaqueSceneCopyState opaqueSceneCopyState_{};
     std::array<gpuMeshlets::CachedMeshletRingPlacement, gpuFluidMeshletRingCount> cachedRingPlacements_{};
     world::SurfaceFrameIdentity activeFrameIdentity_{};
 
     bool fallbacksInitialized_ = false;
-    bool pendingFallbacksInit_ = false;
+    bool pendingFallbacksInitialization_ = false;
     bool readyForCurrentFrame_ = false;
     bool hasOpaqueFluid_ = false;
     bool hasTranslucentFluid_ = false;
 
-    std::size_t allocatedBaseGpuBytes_ = 0U;
     double lastSynthesisEncodeMilliseconds_ = 0.0;
     double lastCullEncodeMilliseconds_ = 0.0;
     mutable double lastDrawEncodeMilliseconds_ = 0.0;

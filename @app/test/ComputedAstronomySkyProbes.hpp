@@ -6,7 +6,6 @@
 #include "astronomy/constant/SolarSystemOrbitalElements.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 #include "runner/fn/ReadGpuImage.hpp"
-#include "surface-chunk-stream/fn/UpdateSurfaceChunkStream.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 
 #include <SDL3/SDL.h>
@@ -130,8 +129,6 @@ inline bool verifyComputedMilkyWayAndSolarSystemSky(render::device::GraphicsDevi
             constexpr double planetRadiusMeters = 6'371'000.0;
             constexpr std::uint32_t surfaceWidth = 320U;
             constexpr std::uint32_t surfaceHeight = 200U;
-            engine::surfaceExplorer::SurfaceChunkStream stream{};
-            engine::surfaceExplorer::updateSurfaceChunkStream(stream, explorer.chartMeters, explorer.altitudeMeters);
             render::world::PlanetSurfaceDrawOptions options{};
             options.surfaceAtmosphericPressureScale = 0.0f;
             options.exposureAdaptationDeltaSeconds = 0.0f;
@@ -139,14 +136,13 @@ inline bool verifyComputedMilkyWayAndSolarSystemSky(render::device::GraphicsDevi
             SDL_GPUTexture* depthTarget = headless.prepareDepthTarget(surfaceWidth, surfaceHeight);
             const float aspectRatio = static_cast<float>(surfaceWidth) / static_cast<float>(surfaceHeight);
             const auto surfaceImage =
-                depthTarget
-                    ? readGpuImage(headless, surfaceWidth, surfaceHeight, {0.0f, 0.0f, 0.0f, 1.0f},
-                                   [&](SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget) {
-                                       return surfaceRenderer.draw(commands, colorTarget, depthTarget, skyTextures,
-                                                                   explorer, stream, planetRadiusMeters, aspectRatio,
-                                                                   modernLayout, nullptr, options);
-                                   })
-                    : PresentedFrame::Surface{nullptr, SDL_DestroySurface};
+                depthTarget ? readGpuImage(headless, surfaceWidth, surfaceHeight, {0.0f, 0.0f, 0.0f, 1.0f},
+                                           [&](SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget) {
+                                               return surfaceRenderer.draw(commands, colorTarget, depthTarget,
+                                                                           skyTextures, explorer, planetRadiusMeters,
+                                                                           aspectRatio, modernLayout, nullptr, options);
+                                           })
+                            : PresentedFrame::Surface{nullptr, SDL_DestroySurface};
             surfaceRenderer.finishSubmission(static_cast<bool>(surfaceImage));
             if (surfaceImage) {
                 const PixelRgbSample surfaceCore = sampleBoxRgb(*surfaceImage, static_cast<int>(surfaceWidth / 2U),

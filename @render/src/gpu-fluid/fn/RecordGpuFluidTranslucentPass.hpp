@@ -3,13 +3,10 @@
 #include "device/fn/GpuFallbackTextureHelpers.hpp"
 #include "gpu-fluid/constant/GpuFluidConstants.hpp"
 #include "gpu-fluid/fn/AcquireGpuFluidPipelines.hpp"
-#include "gpu-fluid/schema/GpuFluidSchemas.hpp"
-#include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
-#include "planet-surface/service/AtmosphereLookupTextures.hpp"
-#include "planet-surface/service/OceanWaveFieldTextures.hpp"
-#include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
-#include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
-#include "surface-explorer/schema/SurfaceExplorerView.hpp"
+#include "gpu-fluid/fn/GpuFluidBufferResources.hpp"
+#include "gpu-fluid/schema/GpuFluidOpaqueSceneCopyState.hpp"
+#include "gpu-fluid/schema/GpuFluidTranslucentPassInputs.hpp"
+#include "gpu-fluid/schema/GpuTranslucentFluidPassUniforms.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <SDL3/SDL_rect.h>
@@ -20,49 +17,6 @@
 #include <glm/vec3.hpp>
 
 namespace derivean::render::gpuFluid {
-
-struct GpuFluidTranslucentPassInputs {
-    SDL_GPUCommandBuffer* commandBuffer = nullptr;
-    SDL_GPUTexture* colorTarget = nullptr;
-    SDL_GPUTextureFormat colorTargetFormat = SDL_GPU_TEXTUREFORMAT_INVALID;
-    SDL_GPUTexture* depthTarget = nullptr;
-    std::uint32_t depthWidthPixels = 0U;
-    std::uint32_t depthHeightPixels = 0U;
-    const world::SurfaceLightingClipmap* surfaceClipmap = nullptr;
-    const world::VolumetricCloudNoiseTextures* volumetricCloudNoise = nullptr;
-    const world::OceanWaveFieldTextures* oceanWaveFieldTextures = nullptr;
-    const world::AtmosphereLookupTextures* atmosphereLookupTextures = nullptr;
-    const world::PlanetSurfaceUniforms* surfaceUniforms = nullptr;
-    const engine::surfaceExplorer::SurfaceExplorerView* explorerView = nullptr;
-    SDL_GPUBuffer* staticMeshletIndexBuffer = nullptr;
-    float nearPlaneMeters = 0.1f;
-    float farPlaneMeters = 100000.0f;
-    bool useLinearHdrPipeline = false;
-    const SDL_Rect* viewport = nullptr;
-};
-
-struct GpuFluidOpaqueSceneCopyState {
-    SDL_GPUTexture* colorCopyTexture = nullptr;
-    SDL_GPUTexture* depthCopyTexture = nullptr;
-    SDL_GPUTextureFormat colorFormat = SDL_GPU_TEXTUREFORMAT_INVALID;
-    std::uint32_t widthPixels = 0U;
-    std::uint32_t heightPixels = 0U;
-
-    void release(SDL_GPUDevice* device) noexcept {
-        device::releaseTextureIfValid(device, colorCopyTexture);
-        device::releaseTextureIfValid(device, depthCopyTexture);
-        colorFormat = SDL_GPU_TEXTUREFORMAT_INVALID;
-        widthPixels = heightPixels = 0U;
-    }
-
-    [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
-        if (colorCopyTexture == nullptr || depthCopyTexture == nullptr || widthPixels == 0U || heightPixels == 0U) {
-            return 0U;
-        }
-        const std::size_t pixelCount = static_cast<std::size_t>(widthPixels) * static_cast<std::size_t>(heightPixels);
-        return pixelCount * (4ULL + 8ULL);
-    }
-};
 
 namespace detail {
 
@@ -148,6 +102,108 @@ namespace detail {
         .cameraLookChartAndReserved = {lookUnit, 0.0f},
         .viewportSizeAndOffsets = {visibleBaseOffset, viewportWidthPixels, viewportHeightPixels, 0U},
     };
+}
+
+[[nodiscard]] inline bool recordGpuFluidTranslucentRenderPass(
+    const device::GraphicsDevice& graphicsDevice, SDL_GPUDevice* device, SDL_GPUTextureFormat swapchainFormat,
+    SDL_GPUSampler* linearClampSampler, SDL_GPUSampler* nearestClampSampler, const GpuFluidPipelineSet& pipelines,
+    const GpuFluidBufferResources& resources, GpuFluidOpaqueSceneCopyState& opaqueSceneCopyState,
+    const GpuFluidTranslucentPassInputs& passInputs) noexcept {
+    const SDL_GPUTextureFormat resolvedColorFormat =
+        passInputs.colorTargetFormat != SDL_GPU_TEXTUREFORMAT_INVALID
+            ? passInputs.colorTargetFormat
+            : (passInputs.useLinearHdrPipeline ? gpuFluidHdrColorFormat : swapchainFormat);
+    SDL_GPUGraphicsPipeline* pipeline =
+        (passInputs.useLinearHdrPipeline && resolvedColorFormat == gpuFluidHdrColorFormat)
+            ? pipelines.translucentHdrPipeline
+            : ((!passInputs.useLinearHdrPipeline && resolvedColorFormat == swapchainFormat)
+                   ? pipelines.translucentSdrPipeline
+                   : acquireTranslucentGpuFluidPipeline(graphicsDevice, resolvedColorFormat));
+    if (pipeline == nullptr) {
+        return false;
+    }
+
+    const std::uint32_t halfWidthPixels = std::max(1U, (passInputs.depthWidthPixels + 1U) / 2U);
+    const std::uint32_t halfHeightPixels = std::max(1U, (passInputs.depthHeightPixels + 1U) / 2U);
+    SDL_GPUGraphicsPipeline* downsamplePipeline =
+        resolvedColorFormat == gpuFluidHdrColorFormat
+            ? pipelines.downsampleHdrPipeline
+            : acquireOpaqueSceneDownsamplePipeline(graphicsDevice, resolvedColorFormat);
+    const bool copyOpaqueScene = passInputs.useLinearHdrPipeline && passInputs.depthWidthPixels > 0U &&
+                                 passInputs.depthHeightPixels > 0U && downsamplePipeline != nullptr &&
+                                 ensureOpaqueSceneCopyTextures(device, halfWidthPixels, halfHeightPixels,
+                                                               resolvedColorFormat, opaqueSceneCopyState);
+    if (copyOpaqueScene &&
+        !recordOpaqueSceneDownsample(passInputs.commandBuffer, downsamplePipeline, passInputs.colorTarget,
+                                     opaqueSceneCopyState.colorCopyTexture, passInputs.depthTarget,
+                                     opaqueSceneCopyState.depthCopyTexture, linearClampSampler, nearestClampSampler)) {
+        return false;
+    }
+
+    const bool storeDepthAfterPass = passInputs.surfaceUniforms->regionalGeometry.z != 0U;
+    const SDL_GPUColorTargetInfo colorTargetInformation{
+        .texture = passInputs.colorTarget, .load_op = SDL_GPU_LOADOP_LOAD, .store_op = SDL_GPU_STOREOP_STORE};
+    const SDL_GPUDepthStencilTargetInfo depthTargetInformation{
+        .texture = passInputs.depthTarget,
+        .load_op = SDL_GPU_LOADOP_LOAD,
+        .store_op = storeDepthAfterPass ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE};
+    SDL_GPURenderPass* renderPass =
+        SDL_BeginGPURenderPass(passInputs.commandBuffer, &colorTargetInformation, 1U, &depthTargetInformation);
+    if (renderPass == nullptr) {
+        return false;
+    }
+    if (passInputs.viewport != nullptr && passInputs.viewport->w > 0 && passInputs.viewport->h > 0) {
+        const SDL_Rect& bounds = *passInputs.viewport;
+        const SDL_GPUViewport gpuViewport{static_cast<float>(bounds.x),
+                                          static_cast<float>(bounds.y),
+                                          static_cast<float>(bounds.w),
+                                          static_cast<float>(bounds.h),
+                                          0.0f,
+                                          1.0f};
+        SDL_SetGPUViewport(renderPass, &gpuViewport);
+        SDL_SetGPUScissor(renderPass, &bounds);
+    }
+
+    SDL_BindGPUGraphicsPipeline(renderPass, pipeline);
+    passInputs.oceanWaveFieldTextures->bindVertex(renderPass, 0U);
+    passInputs.surfaceClipmap->bind(renderPass);
+    passInputs.volumetricCloudNoise->bind(renderPass, 3U);
+    passInputs.oceanWaveFieldTextures->bind(renderPass, 5U);
+    const std::array<SDL_GPUTextureSamplerBinding, 2U> opaqueSceneBindings{{
+        {copyOpaqueScene ? opaqueSceneCopyState.colorCopyTexture : resources.fallbackColorTexture2d,
+         linearClampSampler},
+        {copyOpaqueScene ? opaqueSceneCopyState.depthCopyTexture : resources.fallbackDepthTexture2d,
+         nearestClampSampler},
+    }};
+    SDL_BindGPUFragmentSamplers(renderPass, 7U, opaqueSceneBindings.data(), 2U);
+    passInputs.atmosphereLookupTextures->bind(renderPass, 9U);
+
+    const world::AtmosphereLookupSamplingUniforms lookupUniforms =
+        passInputs.atmosphereLookupTextures->samplingUniforms();
+    const GpuTranslucentFluidPassUniforms passUniforms = buildTranslucentFluidPassUniforms(
+        copyOpaqueScene ? passInputs.depthWidthPixels : 0U, copyOpaqueScene ? passInputs.depthHeightPixels : 0U,
+        *passInputs.explorerView, passInputs.nearPlaneMeters, passInputs.farPlaneMeters,
+        passInputs.useLinearHdrPipeline, copyOpaqueScene, passInputs.viewport,
+        gpuFluidIndirectSlotTranslucentCamera * gpuFluidMeshletTotalCount);
+    SDL_PushGPUVertexUniformData(passInputs.commandBuffer, 0U, passInputs.surfaceUniforms,
+                                 sizeof(*passInputs.surfaceUniforms));
+    SDL_PushGPUVertexUniformData(passInputs.commandBuffer, 1U, &passUniforms, sizeof(passUniforms));
+    SDL_PushGPUFragmentUniformData(passInputs.commandBuffer, 0U, passInputs.surfaceUniforms,
+                                   sizeof(*passInputs.surfaceUniforms));
+    SDL_PushGPUFragmentUniformData(passInputs.commandBuffer, 1U, &passUniforms, sizeof(passUniforms));
+    SDL_PushGPUFragmentUniformData(passInputs.commandBuffer, 2U, &lookupUniforms, sizeof(lookupUniforms));
+
+    const std::array<SDL_GPUBuffer*, 2U> vertexBuffers{resources.visibleFluidIndicesBuffer,
+                                                       resources.fluidMeshletVerticesBuffer};
+    SDL_BindGPUVertexStorageBuffers(renderPass, 0U, vertexBuffers.data(), 2U);
+    const SDL_GPUBufferBinding indexBinding{passInputs.staticMeshletIndexBuffer, 0U};
+    SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
+    SDL_DrawGPUIndexedPrimitivesIndirect(renderPass, resources.indirectCommandsBuffer,
+                                         gpuFluidIndirectSlotTranslucentCamera *
+                                             static_cast<std::uint32_t>(sizeof(SDL_GPUIndexedIndirectDrawCommand)),
+                                         1U);
+    SDL_EndGPURenderPass(renderPass);
+    return true;
 }
 
 } // namespace detail

@@ -1,4 +1,4 @@
-// Cohesive VolumeStack Pass 5 surficial mantle & optical projection (246 lines): repose-bounded talus scree,
+// VolumeStack Pass 5 surficial mantle & optical projection (246 lines): repose-bounded talus scree,
 // root-bound soil cap with overhanging turf lip, glacial blue-ice & tensile crevasses, wind-drifted snow, and
 // 100% continuous Band A <-> Band B optical projection (Lekner & Dorf 1988 wet darkening; Kokaly et al. 2017 albedos).
 #pragma once
@@ -169,7 +169,10 @@ SurficialMantleResult evaluateSurficialMantle3D(SparseSdfGridUniforms grid, floa
     uint primaryClass = stackWeight > 0.35 ? horizonSample.primaryMatterClass
                                            : ((columnContext.packedMetadata >> 20u) & 0xFu);
     uint secondaryClass = horizonSample.secondaryMatterClass;
-    float secondaryBlend = horizonSample.secondaryMatterBlend;
+    float secondaryBlend = stackWeight > 0.35 ? horizonSample.secondaryMatterBlend : 0.0;
+    if (stackWeight <= 0.35 && (primaryClass == 10u || primaryClass == 11u)) {
+        result.snowIceCover = 1.0;
+    }
 
     // Fissure and undercut overhang ambient darkening.
     const float creviceShade = lerp(1.0, 0.56, saturate(fractureResult.fractureProximity * 0.80 +

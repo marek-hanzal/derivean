@@ -128,7 +128,7 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         const float elevationMeters = brickOriginChartMeters.y + float(localY) * voxelSizeMeters;
         const float3 chartPointMeters = float3(eastMeters, elevationMeters, southMeters);
         float signedDistanceMeters = evaluateVolumeStackSignedDistanceMeters(
-            gridUniforms, chartPointMeters, columnContext, recipe, stratigraphyRecord, voxelSizeMeters);
+            gridUniforms, chartPointMeters, columnContext, recipe, stratigraphyRecord, voxelSizeMeters, 1.0);
         for (uint deltaIndex = 0u; deltaIndex < liveDeltaCount; ++deltaIndex) {
             signedDistanceMeters =
                 evaluateLiveModificationDeltaSdf(signedDistanceMeters, chartPointMeters, loadLiveDelta(deltaIndex));

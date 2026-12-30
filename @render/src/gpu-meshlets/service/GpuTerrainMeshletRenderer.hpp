@@ -1,10 +1,10 @@
 #pragma once
 
 #include "cascade-shadows/schema/CascadeShadowFramePlan.hpp"
-#include "cascade-shadows/schema/SurfaceDepthPassMode.hpp"
 #include "gpu-meshlets/constant/GpuTerrainMeshletConstants.hpp"
-#include "gpu-meshlets/fn/PlanGpuTerrainMeshletRings.hpp"
-#include "gpu-meshlets/schema/GpuTerrainMeshletSchemas.hpp"
+#include "gpu-meshlets/fn/AcquireGpuTerrainMeshletPipelines.hpp"
+#include "gpu-meshlets/fn/GpuTerrainMeshletBufferResources.hpp"
+#include "gpu-meshlets/schema/CachedMeshletRingPlacement.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
 #include "planet-surface/schema/SurfaceFrameIdentity.hpp"
 #include "sparse-sdf/schema/SparseSdfGpuSchemas.hpp"
@@ -82,7 +82,8 @@ class GpuTerrainMeshletRenderer final {
                                          const sparseSdf::SparseSdfGridUniforms& gridUniforms) const noexcept;
 
     [[nodiscard]] bool isReadyForCurrentFrame() const noexcept {
-        return readyForCurrentFrame_ && meshletVerticesBuffer_ != nullptr && staticIndexBuffer_ != nullptr;
+        return readyForCurrentFrame_ && resources_.meshletVerticesBuffer != nullptr &&
+               resources_.staticIndexBuffer != nullptr;
     }
 
     [[nodiscard]] bool usedTwoPassHiZThisFrame() const noexcept {
@@ -90,11 +91,11 @@ class GpuTerrainMeshletRenderer final {
     }
 
     [[nodiscard]] SDL_GPUBuffer* staticMeshletIndexBuffer() const noexcept {
-        return staticIndexBuffer_;
+        return resources_.staticIndexBuffer;
     }
 
     [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
-        return allocatedGpuBytes_;
+        return resources_.allocatedGpuBytes;
     }
 
     [[nodiscard]] std::uint32_t totalMeshletCount() const noexcept {
@@ -124,40 +125,18 @@ class GpuTerrainMeshletRenderer final {
     }
 
   private:
-    void recordIndexedIndirectDraw(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
-                                   SDL_GPUGraphicsPipeline* pipeline, const world::PlanetSurfaceUniforms& uniforms,
-                                   std::uint32_t indirectCommandSlot, const glm::vec3& observerChartMeters,
-                                   float bandACutoutRadiusMeters) const noexcept;
     [[nodiscard]] bool ensureStaticResourcesUploaded(SDL_GPUCommandBuffer* commandBuffer) noexcept;
 
     SDL_GPUDevice* device_ = nullptr;
     SDL_GPUSampler* nearestClampSampler_ = nullptr;
-    SDL_GPUTexture* fallbackHiZTexture_ = nullptr;
-
-    SDL_GPUBuffer* staticIndexBuffer_ = nullptr;
-    SDL_GPUBuffer* meshletVerticesBuffer_ = nullptr;
-    SDL_GPUBuffer* meshletDescriptorsBuffer_ = nullptr;
-    SDL_GPUBuffer* visibleMeshletIndicesBuffer_ = nullptr;
-    SDL_GPUBuffer* occludedCandidateBuffer_ = nullptr;
-    SDL_GPUBuffer* passTwoDummySinkBuffer_ = nullptr;
-    SDL_GPUBuffer* indirectCommandsBuffer_ = nullptr;
-    SDL_GPUBuffer* cullCountersBuffer_ = nullptr;
-    SDL_GPUTransferBuffer* staticIndexTransferBuffer_ = nullptr;
-
-    SDL_GPUComputePipeline* buildMeshletsPipeline_ = nullptr;
-    SDL_GPUComputePipeline* resetIndirectPipeline_ = nullptr;
-    SDL_GPUComputePipeline* cullMeshletsPipeline_ = nullptr;
-    SDL_GPUGraphicsPipeline* visibilityPipeline_ = nullptr;
-    SDL_GPUGraphicsPipeline* shadowDepthPipeline_ = nullptr;
-
+    GpuTerrainMeshletBufferResources resources_{};
+    GpuTerrainMeshletPipelineSet pipelines_{};
     std::array<CachedMeshletRingPlacement, gpuTerrainMeshletRingCount> cachedRingPlacements_{};
     world::SurfaceFrameIdentity activeFrameIdentity_{};
     bool staticResourcesInitialized_ = false;
-    bool pendingStaticResourcesInit_ = false;
+    bool pendingStaticResourcesInitialization_ = false;
     bool readyForCurrentFrame_ = false;
     bool usedTwoPassHiZThisFrame_ = false;
-
-    std::size_t allocatedGpuBytes_ = 0U;
     double lastSynthesisEncodeMilliseconds_ = 0.0;
     double lastCullEncodeMilliseconds_ = 0.0;
     mutable double lastDrawEncodeMilliseconds_ = 0.0;

@@ -17,11 +17,11 @@ bool isBoundingSphereInsideFrustum(float4 frustumPlanes[6], float3 centerEyeRela
 // Conservative reversed-Z Hi-Z test against the 8 corners of the bounding cube [center - R, center + R] in Hi-Z camera
 // eye-relative space: returns true ONLY when the nearest corner depth is strictly behind the farthest Hi-Z occluder.
 bool isBoundingSphereOccludedByHiZ(Sampler2D hiZPyramidTexture, float4x4 hiZViewProjection,
-                                   float4 hiZViewportOriginAndScaleUv, uint3 hiZDimensionsAndMipCount,
+                                   float4 hiZViewportOriginAndScaleNormalized, uint3 hiZDimensionsAndMipCount,
                                    float nearPlaneMeters, float3 centerHiZEyeRelative, float radiusMeters) {
     const float safeNearPlaneMeters = max(nearPlaneMeters, 0.02);
-    float2 minimumUv = float2(1.0, 1.0);
-    float2 maximumUv = float2(0.0, 0.0);
+    float2 minimumNormalizedCoordinates = float2(1.0, 1.0);
+    float2 maximumNormalizedCoordinates = float2(0.0, 0.0);
     float nearestReversedDepth = 0.0;
 
     [unroll]
@@ -35,32 +35,60 @@ bool isBoundingSphereOccludedByHiZ(Sampler2D hiZPyramidTexture, float4x4 hiZView
             return false;
         }
         const float3 normalizedDevice = clipPosition.xyz / clipPosition.w;
-        const float2 screenUv = float2(normalizedDevice.x * 0.5 + 0.5, 0.5 - normalizedDevice.y * 0.5);
-        minimumUv = min(minimumUv, screenUv);
-        maximumUv = max(maximumUv, screenUv);
+        const float2 screenNormalizedCoordinates =
+            float2(normalizedDevice.x * 0.5 + 0.5, 0.5 - normalizedDevice.y * 0.5);
+        minimumNormalizedCoordinates = min(minimumNormalizedCoordinates, screenNormalizedCoordinates);
+        maximumNormalizedCoordinates = max(maximumNormalizedCoordinates, screenNormalizedCoordinates);
         nearestReversedDepth = max(nearestReversedDepth, normalizedDevice.z);
     }
 
     // If the bounding box falls outside the previous frame's viewport bounds, conservatively keep it visible.
-    if (minimumUv.x < 0.0 || minimumUv.y < 0.0 || maximumUv.x > 1.0 || maximumUv.y > 1.0) {
+    if (minimumNormalizedCoordinates.x < 0.0 || minimumNormalizedCoordinates.y < 0.0 ||
+        maximumNormalizedCoordinates.x > 1.0 || maximumNormalizedCoordinates.y > 1.0) {
         return false;
     }
 
-    const float2 clampedMinimumUv = clamp(
-        hiZViewportOriginAndScaleUv.xy + minimumUv * hiZViewportOriginAndScaleUv.zw, float2(0.0, 0.0), float2(1.0, 1.0));
-    const float2 clampedMaximumUv = clamp(
-        hiZViewportOriginAndScaleUv.xy + maximumUv * hiZViewportOriginAndScaleUv.zw, float2(0.0, 0.0), float2(1.0, 1.0));
+    const float2 clampedMinimumCoordinates = clamp(
+        hiZViewportOriginAndScaleNormalized.xy +
+            minimumNormalizedCoordinates * hiZViewportOriginAndScaleNormalized.zw,
+        float2(0.0, 0.0), float2(1.0, 1.0));
+    const float2 clampedMaximumCoordinates = clamp(
+        hiZViewportOriginAndScaleNormalized.xy +
+            maximumNormalizedCoordinates * hiZViewportOriginAndScaleNormalized.zw,
+        float2(0.0, 0.0), float2(1.0, 1.0));
 
-    const float2 hiZExtent = float2(float(max(hiZDimensionsAndMipCount.x, 1u)),
-                                    float(max(hiZDimensionsAndMipCount.y, 1u)));
-    const float2 footprintPixels = max((clampedMaximumUv - clampedMinimumUv) * hiZExtent, float2(1.0, 1.0));
-    const float maximumMip = float(max(hiZDimensionsAndMipCount.z, 1u) - 1u);
-    const float mipLevel = clamp(ceil(log2(max(footprintPixels.x, footprintPixels.y))), 0.0, maximumMip);
+    // Exact integer-halving NPOT mip footprint mapping (W_m = max(1, W_0 >> m)): base pixel p maps to
+    // min(p >> m, W_m - 1) across every odd-dimension downsample edge with zero NPOT coordinate drift.
+    const uint2 hiZDimensions = max(hiZDimensionsAndMipCount.xy, uint2(1u, 1u));
+    const float2 hiZExtent = float2(hiZDimensions);
+    const uint2 minimumPixel = min(uint2(floor(clampedMinimumCoordinates * hiZExtent)), hiZDimensions - 1u);
+    const uint2 maximumPixel = min(uint2(floor(clampedMaximumCoordinates * hiZExtent)), hiZDimensions - 1u);
 
-    const float depth00 = hiZPyramidTexture.SampleLevel(float2(clampedMinimumUv.x, clampedMinimumUv.y), mipLevel).r;
-    const float depth10 = hiZPyramidTexture.SampleLevel(float2(clampedMaximumUv.x, clampedMinimumUv.y), mipLevel).r;
-    const float depth01 = hiZPyramidTexture.SampleLevel(float2(clampedMinimumUv.x, clampedMaximumUv.y), mipLevel).r;
-    const float depth11 = hiZPyramidTexture.SampleLevel(float2(clampedMaximumUv.x, clampedMaximumUv.y), mipLevel).r;
+    const uint maximumMip = max(hiZDimensionsAndMipCount.z, 1u) - 1u;
+    const float spanPixels =
+        max(float(maximumPixel.x - minimumPixel.x + 1u), float(maximumPixel.y - minimumPixel.y + 1u));
+    uint mipLevel = min(uint(ceil(log2(max(spanPixels, 1.0)))), maximumMip);
+    if (((maximumPixel.x >> mipLevel) - (minimumPixel.x >> mipLevel) > 1u) ||
+        ((maximumPixel.y >> mipLevel) - (minimumPixel.y >> mipLevel) > 1u)) {
+        mipLevel = min(mipLevel + 1u, maximumMip);
+    }
+
+    const uint2 mipExtent = max(hiZDimensions >> mipLevel, uint2(1u, 1u));
+    const uint texelX0 = min(minimumPixel.x >> mipLevel, mipExtent.x - 1u);
+    const uint texelX1 = min(maximumPixel.x >> mipLevel, mipExtent.x - 1u);
+    const uint texelY0 = min(minimumPixel.y >> mipLevel, mipExtent.y - 1u);
+    const uint texelY1 = min(maximumPixel.y >> mipLevel, mipExtent.y - 1u);
+
+    const float2 inverseMipExtent = 1.0 / float2(mipExtent);
+    const float mipLevelFloat = float(mipLevel);
+    const float depth00 =
+        hiZPyramidTexture.SampleLevel((float2(texelX0, texelY0) + 0.5) * inverseMipExtent, mipLevelFloat).r;
+    const float depth10 =
+        hiZPyramidTexture.SampleLevel((float2(texelX1, texelY0) + 0.5) * inverseMipExtent, mipLevelFloat).r;
+    const float depth01 =
+        hiZPyramidTexture.SampleLevel((float2(texelX0, texelY1) + 0.5) * inverseMipExtent, mipLevelFloat).r;
+    const float depth11 =
+        hiZPyramidTexture.SampleLevel((float2(texelX1, texelY1) + 0.5) * inverseMipExtent, mipLevelFloat).r;
     const float farthestOccluderDepth = min(min(depth00, depth10), min(depth01, depth11));
     return (nearestReversedDepth + 2.0e-5) < farthestOccluderDepth;
 }

@@ -160,6 +160,7 @@ class SparseSignedDistanceRenderer final {
     bool activeForCurrentFrame_ = false;
     bool hasValidClipmapForCurrentFrame_ = false;
     bool frameIdentityChangedThisFrame_ = false;
+    bool hasPendingGpuSubmission_ = false;
 
     SDL_GPUTexture* brickAtlasTexture_ = nullptr;
     SDL_GPUTexture* indirectionClipmapTexture_ = nullptr;

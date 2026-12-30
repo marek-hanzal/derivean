@@ -68,6 +68,8 @@ bool GraphicsDevice::initialize(SDL_Window* window) {
     samplerInformation.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     samplerInformation.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     samplerInformation.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    samplerInformation.min_lod = 0.0f;
+    samplerInformation.max_lod = 16.0f;
     linearClampSampler_ = SDL_CreateGPUSampler(gpuDevice_, &samplerInformation);
     samplerInformation.min_filter = SDL_GPU_FILTER_NEAREST;
     samplerInformation.mag_filter = SDL_GPU_FILTER_NEAREST;

@@ -1,5 +1,5 @@
 // Shared GPU-Driven Band B/C Terrain Meshlet structs, constants, and ring-slot bijection matching
-// @render/src/gpu-meshlets/{constant/GpuTerrainMeshletConstants,schema/GpuTerrainMeshletSchemas}.hpp byte-for-byte.
+// @render/src/gpu-meshlets/{constant/GpuTerrainMeshletConstants,schema/*}.hpp byte-for-byte.
 #pragma once
 
 static const uint gpuTerrainMeshletQuadsPerSide = 8u;
@@ -8,6 +8,7 @@ static const uint gpuTerrainMeshletSurfaceVertexCount = 81u;
 static const uint gpuTerrainMeshletSkirtVertexCount = 32u;
 static const uint gpuTerrainMeshletTotalVertexCount = 113u;
 static const uint gpuTerrainMeshletTotalTriangleCount = 192u;
+static const uint gpuTerrainMeshletSurfaceIndexCount = 384u;
 static const uint gpuTerrainMeshletTotalIndexCount = 576u;
 
 static const uint gpuTerrainMeshletRingGridSide = 24u;
@@ -43,15 +44,15 @@ struct GpuTerrainMeshletDescriptor {
     float4 elevationBoundsAndFlags;
 };
 
-// Matches C++ GpuTerrainMeshletRingConfig (32 bytes, 2 x 16B std140).
-struct GpuTerrainMeshletRingConfig {
+// Matches C++ GpuTerrainMeshletRingConfiguration (32 bytes, 2 x 16B std140).
+struct GpuTerrainMeshletRingConfiguration {
     float4 originChartEdgeAndFirstMeshlet;
     uint4 holeBoundsMeshlets;
 };
 
 // Matches C++ GpuTerrainMeshletBuildUniforms (448 bytes, 28 x 16B std140).
 struct GpuTerrainMeshletBuildUniforms {
-    GpuTerrainMeshletRingConfig rings[13];
+    GpuTerrainMeshletRingConfiguration rings[13];
     uint4 dirtyRingMaskAndCounts;
     float4 planetRadiusAndReserved;
 };
@@ -66,7 +67,7 @@ struct GpuTerrainMeshletCullUniforms {
     float4 observerChartAndShadowFlag;
     uint4 hiZDimensionsAndMode;
     uint4 bufferOffsetsAndCounts;
-    float4 hiZViewportOriginAndScaleUv;
+    float4 hiZViewportOriginAndScaleNormalized;
     float4 hiZNearFarAndOptions;
 };
 

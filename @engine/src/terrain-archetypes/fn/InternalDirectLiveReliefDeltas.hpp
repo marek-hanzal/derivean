@@ -2,6 +2,7 @@
 
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
+#include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluateLocalSurfaceFlowSnapshot.hpp"
 #include "surface-relief/fn/InternalLocalFlowBilinearStencil.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
@@ -18,7 +19,8 @@ namespace derivean::engine::terrainArchetypes::detail {
 
 inline void applyDirectLocalSurfaceFlowDeltas(const surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow,
                                               glm::dvec3 surfaceDirectionUnit, double& solidElevationMetersInOut,
-                                              WorldArchetypeContext& contextInOut) noexcept {
+                                              WorldArchetypeContext& contextInOut,
+                                              bool applyMatteAlbedoOverride = false) noexcept {
     if (localFlow.useUniformAmbientShaderCooling) {
         contextInOut.surfaceTemperatureKelvin =
             static_cast<double>(surfaceExplorer::evaluateAmbientQuiescentSkinTemperatureKelvin(
@@ -52,6 +54,33 @@ inline void applyDirectLocalSurfaceFlowDeltas(const surfaceExplorer::LocalSurfac
         surfaceExplorer::resolveLocalFlowOverlayBlendWeight(localFlow, blended, radialBlendWeight);
     if (!(blendWeight > 0.0)) {
         return;
+    }
+
+    if (applyMatteAlbedoOverride && localFlow.matteAlbedoRgb.size() >= stride * stride) {
+        const glm::vec3 baseAlbedo = contextInOut.hasLiveDepositedMaterialOverride
+                                         ? contextInOut.liveDepositedLinearAlbedoRgb
+                                         : fallbackLinearAlbedoRgb;
+        const glm::vec3 clampedPatchAlbedo = glm::clamp(blended.matteAlbedoRgb, glm::vec3{0.0f}, glm::vec3{1.0f});
+        contextInOut.hasLiveDepositedMaterialOverride = true;
+        contextInOut.liveDepositedLinearAlbedoRgb =
+            glm::mix(baseAlbedo, clampedPatchAlbedo, static_cast<float>(blendWeight));
+        contextInOut.liveDepositedRoughness = 0.88f;
+    }
+
+    if (localFlow.waveExposureFraction.size() >= stride * stride && std::isfinite(blended.waveExposureFraction)) {
+        const float targetExposure = std::clamp(blended.waveExposureFraction, 0.0f, 1.0f);
+        contextInOut.liveWaveExposureFraction =
+            std::clamp(contextInOut.liveWaveExposureFraction +
+                           static_cast<float>(blendWeight) * (targetExposure - contextInOut.liveWaveExposureFraction),
+                       0.0f, 1.0f);
+    }
+    if (localFlow.breakingFoamFraction.size() >= stride * stride &&
+        std::isfinite(blended.shallowWaterBreakingFoamFraction)) {
+        const float targetFoam = std::clamp(blended.shallowWaterBreakingFoamFraction, 0.0f, 1.0f);
+        contextInOut.liveBreakingFoamFraction =
+            std::clamp(contextInOut.liveBreakingFoamFraction +
+                           static_cast<float>(blendWeight) * (targetFoam - contextInOut.liveBreakingFoamFraction),
+                       0.0f, 1.0f);
     }
 
     const double velocityEast =

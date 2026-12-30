@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CascadeShadowsAndOcclusionTestHelpers.hpp"
-#include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
+#include "surface-chart/constant/SurfaceChartResolution.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -85,8 +85,6 @@ namespace derivean::application::test {
         boulders.push_back(makeTestBoulderInstance(std::cos(angle) * radius, 4.0, std::sin(angle) * radius, 2.6f,
                                                    static_cast<std::uint32_t>(index + 1)));
     }
-    engine::surfaceExplorer::SurfaceChunkStream stream{};
-    engine::surfaceExplorer::updateSurfaceChunkStream(stream, explorer.chartMeters, explorer.altitudeMeters);
     const auto options = makeCascadeTestDrawOptions(1.0f, boulders, widthPixels, heightPixels);
     const float aspectRatio = static_cast<float>(widthPixels) / static_cast<float>(heightPixels);
 
@@ -104,7 +102,7 @@ namespace derivean::application::test {
             }
             const auto started = std::chrono::steady_clock::now();
             const bool drawn =
-                renderer.draw(commands, target.colorTexture(), target.depthTexture(), skyTextures, explorer, stream,
+                renderer.draw(commands, target.colorTexture(), target.depthTexture(), skyTextures, explorer,
                               cascadeTestPlanetRadiusMeters, aspectRatio, skyLayout, &relief, options);
             if (!drawn) {
                 SDL_CancelGPUCommandBuffer(commands);

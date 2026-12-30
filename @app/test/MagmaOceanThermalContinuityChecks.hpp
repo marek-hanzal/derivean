@@ -3,7 +3,6 @@
 // cycle-wrap continuity in both temperature and elevation on plate interiors and margins.
 #pragma once
 
-#include "regional-surface-geometry/fn/PackSurfaceChunkMagmaCrust.hpp"
 #include "surface-relief/constant/MagmaOceanCrustConstants.hpp"
 #include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 
@@ -14,119 +13,9 @@
 #include <glm/vec3.hpp>
 
 namespace derivean::application::test {
-namespace magmaThermalDetail {
-
-[[nodiscard]] inline float packCornerTemperatures(const std::array<float, 4U>& corners) noexcept {
-    using namespace render::world;
-    constexpr int last = static_cast<int>(heightfieldVerticesPerSide - 1U);
-    constexpr std::array<std::array<int, 2U>, 4U> coordinates{{{0, 0}, {0, last}, {last, 0}, {last, last}}};
-    SurfaceChunkMagmaCrustAccumulator accumulator{};
-    for (std::size_t corner = 0U; corner < 4U; ++corner) {
-        accumulateSurfaceChunkMagmaCrustVertex(accumulator, coordinates[corner][0U], coordinates[corner][1U],
-                                               {1.0f, corners[corner], false});
-    }
-    return packSurfaceChunkMagmaCrustHeaderWord(accumulator);
-}
-
-[[nodiscard]] inline bool verifyHeaderMorphContinuity() noexcept {
-    using namespace render::world;
-    // 1a. Standard valid-to-valid smooth interpolation across [0, 1].
-    constexpr std::array<float, 4U> coolCorners{1520.0f, 1524.0f, 1522.0f, 1526.0f};
-    constexpr std::array<float, 4U> hotCorners{1820.0f, 1824.0f, 1822.0f, 1826.0f};
-    const float sourceWord = packCornerTemperatures(coolCorners);
-    const float targetWord = packCornerTemperatures(hotCorners);
-    constexpr std::array<float, 5U> weights{0.0f, 0.25f, 0.5f, 0.75f, 1.0f};
-    std::array<float, 4U> previousCorners{};
-    for (std::size_t stepIndex = 0U; stepIndex < weights.size(); ++stepIndex) {
-        const float weight = weights[stepIndex];
-        const auto unpacked = unpackSurfaceChunkMagmaCrustHeaderWord(
-            blendPackedSurfaceChunkMagmaCrustHeaderWord(sourceWord, targetWord, weight));
-        if (!unpacked.valid) {
-            std::fprintf(stderr, "[FAIL] magma-ocean-crust: blended magma header invalid at weight=%.2f\n", weight);
-            return false;
-        }
-        for (std::size_t corner = 0U; corner < 4U; ++corner) {
-            const float expected = coolCorners[corner] + weight * (hotCorners[corner] - coolCorners[corner]);
-            const float actual = unpacked.cornerBulkTemperaturesKelvin[corner];
-            if (std::abs(actual - expected) > 2.0f || (stepIndex > 0U && actual < previousCorners[corner])) {
-                std::fprintf(stderr, "[FAIL] magma-ocean-crust: morph blend discontinuity actual=%.1f expected=%.1f\n",
-                             actual, expected);
-                return false;
-            }
-            previousCorners[corner] = actual;
-        }
-    }
-
-    // 1b. Bidirectional mixed fine (2 K) <-> wide (16 K) morphs (heating and cooling across endpoint residues & 0.5).
-    const auto verifyMonotonicMorph = [](const std::array<float, 4U>& sourceCorners,
-                                         const std::array<float, 4U>& targetCorners) noexcept -> bool {
-        const float firstWord = packCornerTemperatures(sourceCorners);
-        const float secondWord = packCornerTemperatures(targetCorners);
-        constexpr std::array<float, 9U> probeWeights{0.0f,    0.0001f, 0.25f,   0.4999f, 0.5000f,
-                                                     0.5001f, 0.75f,   0.9999f, 1.0f};
-        std::array<float, 4U> previous{};
-        for (std::size_t stepIndex = 0U; stepIndex < probeWeights.size(); ++stepIndex) {
-            const auto unpacked = unpackSurfaceChunkMagmaCrustHeaderWord(
-                blendPackedSurfaceChunkMagmaCrustHeaderWord(firstWord, secondWord, probeWeights[stepIndex]));
-            if (!unpacked.valid) {
-                return false;
-            }
-            if (stepIndex > 0U) {
-                for (std::size_t corner = 0U; corner < 4U; ++corner) {
-                    const float current = unpacked.cornerBulkTemperaturesKelvin[corner];
-                    const bool warming = targetCorners[corner] >= sourceCorners[corner];
-                    if (warming ? (current < previous[corner]) : (current > previous[corner])) {
-                        std::fprintf(
-                            stderr, "[FAIL] magma-ocean-crust: mixed-quantum reversal corner=%zu prev=%.1f next=%.1f\n",
-                            corner, previous[corner], current);
-                        return false;
-                    }
-                }
-            }
-            previous = unpacked.cornerBulkTemperaturesKelvin;
-        }
-        return true;
-    };
-    if (!verifyMonotonicMorph({1532.0f, 1544.0f, 1532.0f, 1532.0f}, {1552.0f, 1600.0f, 1552.0f, 1552.0f}) ||
-        !verifyMonotonicMorph({1526.0f, 1542.0f, 1526.0f, 1526.0f}, {1536.0f, 1600.0f, 1536.0f, 1536.0f}) ||
-        !verifyMonotonicMorph({1536.0f, 1600.0f, 1536.0f, 1536.0f}, {1610.0f, 1626.0f, 1610.0f, 1610.0f}) ||
-        !verifyMonotonicMorph({1544.0f, 1544.0f, 1544.0f, 1544.0f}, {1536.0f, 1488.0f, 1536.0f, 1536.0f}) ||
-        !verifyMonotonicMorph({1600.0f, 1536.0f, 1600.0f, 1600.0f}, {1526.0f, 1510.0f, 1526.0f, 1526.0f})) {
-        return false;
-    }
-
-    // 1c. Molten<->cold transitions must ramp bulk temperature smoothly below solidus before the 0.5 binary flag switch
-    // while keeping cold->cold strictly 0.0f.
-    const float hotSingleWord = packCornerTemperatures({1982.0f, 1982.0f, 1982.0f, 1982.0f});
-    if (blendPackedSurfaceChunkMagmaCrustHeaderWord(0.0f, 0.0f, 0.5f) != 0.0f) {
-        std::fprintf(stderr, "[FAIL] magma-ocean-crust: cold-to-cold morph non-zero\n");
-        return false;
-    }
-    const auto coolingBeforeMidpoint =
-        unpackSurfaceChunkMagmaCrustHeaderWord(blendPackedSurfaceChunkMagmaCrustHeaderWord(hotSingleWord, 0.0f, 0.49f));
-    const auto coolingAtMidpoint =
-        unpackSurfaceChunkMagmaCrustHeaderWord(blendPackedSurfaceChunkMagmaCrustHeaderWord(hotSingleWord, 0.0f, 0.50f));
-    const auto warmingBeforeMidpoint =
-        unpackSurfaceChunkMagmaCrustHeaderWord(blendPackedSurfaceChunkMagmaCrustHeaderWord(0.0f, hotSingleWord, 0.49f));
-    const auto warmingAtMidpoint =
-        unpackSurfaceChunkMagmaCrustHeaderWord(blendPackedSurfaceChunkMagmaCrustHeaderWord(0.0f, hotSingleWord, 0.50f));
-    const float solidusKelvin = static_cast<float>(engine::surfaceExplorer::defaultMagmaCrustSolidusKelvin);
-    if (!coolingBeforeMidpoint.valid || coolingBeforeMidpoint.cornerBulkTemperaturesKelvin[0U] >= solidusKelvin ||
-        coolingAtMidpoint.valid || warmingBeforeMidpoint.valid || !warmingAtMidpoint.valid ||
-        warmingAtMidpoint.cornerBulkTemperaturesKelvin[0U] >= solidusKelvin) {
-        std::fprintf(stderr, "[FAIL] magma-ocean-crust: molten<->cold morph did not ramp cleanly through solidus\n");
-        return false;
-    }
-    return true;
-}
-
-} // namespace magmaThermalDetail
 
 [[nodiscard]] inline bool verifyMagmaOceanThermalContinuity() noexcept {
     using namespace engine::surfaceExplorer;
-    if (!magmaThermalDetail::verifyHeaderMorphContinuity()) {
-        return false;
-    }
 
     // 2. Increasing bulk temperature at fixed elapsedSeconds must evolve crust temperature smoothly & monotonically.
     constexpr double radiusMeters = 6'398'558.0;

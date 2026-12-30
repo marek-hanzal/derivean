@@ -1,0 +1,225 @@
+#pragma once
+
+#include "cascade-shadows/schema/CascadeShadowFramePlan.hpp"
+#include "gpu-meshlets/constant/GpuTerrainMeshletConstants.hpp"
+#include "gpu-meshlets/fn/AcquireGpuTerrainMeshletPipelines.hpp"
+#include "gpu-meshlets/fn/ExtractFrustumPlanes.hpp"
+#include "gpu-meshlets/fn/GpuTerrainMeshletBufferResources.hpp"
+#include "gpu-meshlets/schema/GpuTerrainMeshletBuildUniforms.hpp"
+#include "gpu-meshlets/schema/GpuTerrainMeshletCullUniforms.hpp"
+#include "gpu-meshlets/schema/GpuTerrainMeshletDrawUniforms.hpp"
+#include "gpu-meshlets/schema/ResetGpuIndirectUniforms.hpp"
+#include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
+#include "sparse-sdf/schema/SparseSdfGpuSchemas.hpp"
+
+#include <SDL3/SDL_gpu.h>
+#include <SDL3/SDL_rect.h>
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <glm/mat4x4.hpp>
+#include <glm/vec3.hpp>
+#include <optional>
+
+namespace derivean::render::gpuMeshlets {
+
+[[nodiscard]] inline bool recordGpuMeshletSynthesisComputePass(
+    SDL_GPUCommandBuffer* commandBuffer, SDL_GPUComputePipeline* buildPipeline, SDL_GPUBuffer* verticesBuffer,
+    SDL_GPUBuffer* descriptorsBuffer, SDL_GPUBuffer* columnContextClipmapBuffer,
+    const sparseSdf::SparseSdfGridUniforms& gridUniforms, const void* buildUniformsData,
+    std::uint32_t buildUniformsByteSize, std::uint32_t meshletGroupCount) noexcept {
+    // Persistent vertex & descriptor buffers MUST ALWAYS bind cycle = false so clean rings stay intact!
+    const std::array<SDL_GPUStorageBufferReadWriteBinding, 2U> writeBindings{{
+        {.buffer = verticesBuffer, .cycle = false},
+        {.buffer = descriptorsBuffer, .cycle = false},
+    }};
+    SDL_GPUComputePass* computePass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, writeBindings.data(), 2U);
+    if (computePass == nullptr) {
+        return false;
+    }
+    SDL_BindGPUComputePipeline(computePass, buildPipeline);
+    SDL_BindGPUComputeStorageBuffers(computePass, 0U, &columnContextClipmapBuffer, 1U);
+    SDL_PushGPUComputeUniformData(commandBuffer, 0U, &gridUniforms, sizeof(gridUniforms));
+    SDL_PushGPUComputeUniformData(commandBuffer, 1U, buildUniformsData, buildUniformsByteSize);
+    SDL_DispatchGPUCompute(computePass, meshletGroupCount, 1U, 1U);
+    SDL_EndGPUComputePass(computePass);
+    return true;
+}
+
+[[nodiscard]] inline bool recordGpuTerrainMeshletSynthesisPass(SDL_GPUCommandBuffer* commandBuffer,
+                                                               const GpuTerrainMeshletPipelineSet& pipelines,
+                                                               const GpuTerrainMeshletBufferResources& resources,
+                                                               const sparseSdf::SparseSdfGridUniforms& gridUniforms,
+                                                               const GpuTerrainMeshletBuildUniforms& buildUniforms,
+                                                               SDL_GPUBuffer* columnContextClipmapBuffer) noexcept {
+    return recordGpuMeshletSynthesisComputePass(
+        commandBuffer, pipelines.buildMeshletsPipeline, resources.meshletVerticesBuffer,
+        resources.meshletDescriptorsBuffer, columnContextClipmapBuffer, gridUniforms, &buildUniforms,
+        static_cast<std::uint32_t>(sizeof(buildUniforms)), gpuTerrainMeshletTotalCount);
+}
+
+[[nodiscard]] inline bool recordGpuIndirectCommandsResetPass(SDL_GPUCommandBuffer* commandBuffer,
+                                                             SDL_GPUComputePipeline* resetIndirectPipeline,
+                                                             SDL_GPUBuffer* indirectCommandsBuffer,
+                                                             SDL_GPUBuffer* cullCountersBuffer,
+                                                             std::uint32_t commandSlotCount) noexcept {
+    const std::array<SDL_GPUStorageBufferReadWriteBinding, 2U> resetBindings{{
+        {.buffer = indirectCommandsBuffer, .cycle = false},
+        {.buffer = cullCountersBuffer, .cycle = false},
+    }};
+    SDL_GPUComputePass* resetPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, resetBindings.data(), 2U);
+    if (resetPass == nullptr) {
+        return false;
+    }
+    const ResetGpuIndirectUniforms resetUniforms{
+        .countsAndIndices = {commandSlotCount, gpuTerrainMeshletTotalIndexCount, 1U, 0U},
+    };
+    SDL_BindGPUComputePipeline(resetPass, resetIndirectPipeline);
+    SDL_PushGPUComputeUniformData(commandBuffer, 0U, &resetUniforms, sizeof(resetUniforms));
+    SDL_DispatchGPUCompute(resetPass, 1U, 1U, 1U);
+    SDL_EndGPUComputePass(resetPass);
+    return true;
+}
+
+[[nodiscard]] inline bool recordGpuTerrainMeshletPassOneAndShadowCulls(
+    SDL_GPUCommandBuffer* commandBuffer, const GpuTerrainMeshletPipelineSet& pipelines,
+    const GpuTerrainMeshletBufferResources& resources, SDL_GPUSampler* nearestClampSampler,
+    const world::PlanetSurfaceUniforms& surfaceUniforms, const world::CascadeShadowFramePlan& shadowPlan,
+    const glm::vec3& observerChartMeters, float bandACutoutRadiusMeters, float nearPlaneMeters, float farPlaneMeters,
+    bool enableHiZ, SDL_GPUTexture* hiZPyramidTexture, std::uint32_t hiZWidthPixels, std::uint32_t hiZHeightPixels,
+    std::uint32_t hiZMipCount, const glm::mat4& previousHiZViewProjection,
+    const glm::vec3& previousHiZEyeProjectedMeters, const std::optional<SDL_Rect>& viewport) noexcept {
+    const std::array<SDL_GPUStorageBufferReadWriteBinding, 4U> cullWriteBindings{{
+        {.buffer = resources.visibleMeshletIndicesBuffer, .cycle = false},
+        {.buffer = resources.occludedCandidateBuffer, .cycle = false},
+        {.buffer = resources.indirectCommandsBuffer, .cycle = false},
+        {.buffer = resources.cullCountersBuffer, .cycle = false},
+    }};
+    SDL_GPUComputePass* cullPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, cullWriteBindings.data(), 4U);
+    if (cullPass == nullptr) {
+        return false;
+    }
+    SDL_BindGPUComputePipeline(cullPass, pipelines.cullMeshletsPipeline);
+    const SDL_GPUTextureSamplerBinding hiZBinding{enableHiZ ? hiZPyramidTexture : resources.fallbackHiZTexture,
+                                                  nearestClampSampler};
+    const std::array<SDL_GPUBuffer*, 2U> readOnlyBuffers{resources.meshletDescriptorsBuffer,
+                                                         resources.passTwoDummySinkBuffer};
+    SDL_BindGPUComputeSamplers(cullPass, 0U, &hiZBinding, 1U);
+    SDL_BindGPUComputeStorageBuffers(cullPass, 0U, readOnlyBuffers.data(), 2U);
+
+    const std::uint32_t dispatchGroups = (gpuTerrainMeshletTotalCount + 63U) / 64U;
+    const glm::vec3 currentEyeProjected{surfaceUniforms.eyeMetersAndRadius};
+    const GpuTerrainMeshletCullUniforms cameraCullUniforms{
+        .cullViewProjection = surfaceUniforms.viewProjection,
+        .hiZViewProjection = enableHiZ ? previousHiZViewProjection : surfaceUniforms.viewProjection,
+        .frustumPlanes = extractNormalizedFrustumPlanesZeroToOneDepth(surfaceUniforms.viewProjection),
+        .eyeProjectedMetersAndRadius = surfaceUniforms.eyeMetersAndRadius,
+        .hiZEyeDeltaAndBandACutout = {currentEyeProjected - previousHiZEyeProjectedMeters, bandACutoutRadiusMeters},
+        .observerChartAndShadowFlag = {observerChartMeters, 0.0f},
+        .hiZDimensionsAndMode = {std::max(hiZWidthPixels, 1U), std::max(hiZHeightPixels, 1U), std::max(hiZMipCount, 1U),
+                                 enableHiZ ? gpuTerrainCullModeCameraPassOnePreviousHiZ
+                                           : gpuTerrainCullModeFrustumOnly},
+        .bufferOffsetsAndCounts = {gpuTerrainMeshletTotalCount,
+                                   gpuTerrainIndirectSlotCameraPassOne * gpuTerrainMeshletTotalCount,
+                                   gpuTerrainIndirectSlotCameraPassOne, gpuTerrainMeshletTotalIndexCount},
+        .hiZViewportOriginAndScaleNormalized =
+            computeHiZViewportNormalizedOriginAndScale(viewport, hiZWidthPixels, hiZHeightPixels),
+        .hiZNearFarAndOptions = {nearPlaneMeters, farPlaneMeters, 1.0f, 0.0f},
+    };
+    SDL_PushGPUComputeUniformData(commandBuffer, 0U, &cameraCullUniforms, sizeof(cameraCullUniforms));
+    SDL_DispatchGPUCompute(cullPass, dispatchGroups, 1U, 1U);
+
+    if (shadowPlan.shadowPassActive) {
+        for (std::uint32_t cascadeIndex = 0U; cascadeIndex < gpuTerrainShadowCascadeCount; ++cascadeIndex) {
+            const std::uint32_t slot = gpuTerrainIndirectSlotShadowCascadeBase + cascadeIndex;
+            const glm::mat4& lightViewProjection = shadowPlan.shaderUniforms.lightViewProjectionMatrices[cascadeIndex];
+            const GpuTerrainMeshletCullUniforms shadowCullUniforms{
+                .cullViewProjection = lightViewProjection,
+                .hiZViewProjection = lightViewProjection,
+                .frustumPlanes = extractNormalizedFrustumPlanesZeroToOneDepth(lightViewProjection),
+                .eyeProjectedMetersAndRadius = surfaceUniforms.eyeMetersAndRadius,
+                .hiZEyeDeltaAndBandACutout = {0.0f, 0.0f, 0.0f, 0.0f},
+                .observerChartAndShadowFlag = {observerChartMeters, 1.0f},
+                .hiZDimensionsAndMode = {1U, 1U, 1U, gpuTerrainCullModeShadowCascade},
+                .bufferOffsetsAndCounts = {gpuTerrainMeshletTotalCount, slot * gpuTerrainMeshletTotalCount, slot,
+                                           gpuTerrainMeshletTotalIndexCount},
+                .hiZViewportOriginAndScaleNormalized = {0.0f, 0.0f, 1.0f, 1.0f},
+                .hiZNearFarAndOptions = {nearPlaneMeters, farPlaneMeters, 0.0f, 0.0f},
+            };
+            SDL_PushGPUComputeUniformData(commandBuffer, 0U, &shadowCullUniforms, sizeof(shadowCullUniforms));
+            SDL_DispatchGPUCompute(cullPass, dispatchGroups, 1U, 1U);
+        }
+    }
+    SDL_EndGPUComputePass(cullPass);
+    return true;
+}
+
+[[nodiscard]] inline bool recordGpuTerrainMeshletPassTwoDisocclusionCull(
+    SDL_GPUCommandBuffer* commandBuffer, const GpuTerrainMeshletPipelineSet& pipelines,
+    const GpuTerrainMeshletBufferResources& resources, SDL_GPUSampler* nearestClampSampler,
+    const world::PlanetSurfaceUniforms& surfaceUniforms, const glm::vec3& observerChartMeters,
+    float bandACutoutRadiusMeters, float nearPlaneMeters, float farPlaneMeters,
+    SDL_GPUTexture* currentHiZPyramidTexture, std::uint32_t hiZWidthPixels, std::uint32_t hiZHeightPixels,
+    std::uint32_t hiZMipCount, const std::optional<SDL_Rect>& viewport) noexcept {
+    const std::array<SDL_GPUStorageBufferReadWriteBinding, 4U> cullWriteBindings{{
+        {.buffer = resources.visibleMeshletIndicesBuffer, .cycle = false},
+        {.buffer = resources.passTwoDummySinkBuffer, .cycle = false},
+        {.buffer = resources.indirectCommandsBuffer, .cycle = false},
+        {.buffer = resources.cullCountersBuffer, .cycle = false},
+    }};
+    SDL_GPUComputePass* computePass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, cullWriteBindings.data(), 4U);
+    if (computePass == nullptr) {
+        return false;
+    }
+    SDL_BindGPUComputePipeline(computePass, pipelines.cullMeshletsPipeline);
+    const SDL_GPUTextureSamplerBinding hiZBinding{currentHiZPyramidTexture, nearestClampSampler};
+    const std::array<SDL_GPUBuffer*, 2U> readOnlyBuffers{resources.meshletDescriptorsBuffer,
+                                                         resources.occludedCandidateBuffer};
+    SDL_BindGPUComputeSamplers(computePass, 0U, &hiZBinding, 1U);
+    SDL_BindGPUComputeStorageBuffers(computePass, 0U, readOnlyBuffers.data(), 2U);
+
+    const GpuTerrainMeshletCullUniforms passTwoUniforms{
+        .cullViewProjection = surfaceUniforms.viewProjection,
+        .hiZViewProjection = surfaceUniforms.viewProjection,
+        .frustumPlanes = extractNormalizedFrustumPlanesZeroToOneDepth(surfaceUniforms.viewProjection),
+        .eyeProjectedMetersAndRadius = surfaceUniforms.eyeMetersAndRadius,
+        .hiZEyeDeltaAndBandACutout = {0.0f, 0.0f, 0.0f, bandACutoutRadiusMeters},
+        .observerChartAndShadowFlag = {observerChartMeters, 0.0f},
+        .hiZDimensionsAndMode = {std::max(hiZWidthPixels, 1U), std::max(hiZHeightPixels, 1U), std::max(hiZMipCount, 1U),
+                                 gpuTerrainCullModeCameraPassTwoCurrentHiZ},
+        .bufferOffsetsAndCounts = {gpuTerrainMeshletTotalCount,
+                                   gpuTerrainIndirectSlotCameraPassTwo * gpuTerrainMeshletTotalCount,
+                                   gpuTerrainIndirectSlotCameraPassTwo, gpuTerrainMeshletTotalIndexCount},
+        .hiZViewportOriginAndScaleNormalized =
+            computeHiZViewportNormalizedOriginAndScale(viewport, hiZWidthPixels, hiZHeightPixels),
+        .hiZNearFarAndOptions = {nearPlaneMeters, farPlaneMeters, 1.0f, 0.0f},
+    };
+    SDL_PushGPUComputeUniformData(commandBuffer, 0U, &passTwoUniforms, sizeof(passTwoUniforms));
+    SDL_DispatchGPUCompute(computePass, (gpuTerrainMeshletTotalCount + 63U) / 64U, 1U, 1U);
+    SDL_EndGPUComputePass(computePass);
+    return true;
+}
+
+inline void recordGpuTerrainMeshletIndexedIndirectDraw(
+    SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer, SDL_GPUGraphicsPipeline* pipeline,
+    const GpuTerrainMeshletBufferResources& resources, const world::PlanetSurfaceUniforms& uniforms,
+    std::uint32_t indirectCommandSlot, const glm::vec3& observerChartMeters, float bandACutoutRadiusMeters) noexcept {
+    SDL_BindGPUGraphicsPipeline(renderPass, pipeline);
+    const std::array<SDL_GPUBuffer*, 2U> vertexBuffers{resources.visibleMeshletIndicesBuffer,
+                                                       resources.meshletVerticesBuffer};
+    SDL_BindGPUVertexStorageBuffers(renderPass, 0U, vertexBuffers.data(), 2U);
+    const SDL_GPUBufferBinding indexBinding{resources.staticIndexBuffer, 0U};
+    SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
+    const GpuTerrainMeshletDrawUniforms drawUniforms{
+        .drawOffsetsAndFlags = {indirectCommandSlot * gpuTerrainMeshletTotalCount, 0U, 0U, 0U},
+        .observerChartAndBandACutout = {observerChartMeters, bandACutoutRadiusMeters},
+    };
+    SDL_PushGPUVertexUniformData(commandBuffer, 0U, &uniforms, sizeof(uniforms));
+    SDL_PushGPUVertexUniformData(commandBuffer, 1U, &drawUniforms, sizeof(drawUniforms));
+    // SINGLE-COMMAND INDIRECT DRAW (draw_count = 1, first_instance = 0): zero CPU loop on Metal, 100% DX12 parity!
+    SDL_DrawGPUIndexedPrimitivesIndirect(
+        renderPass, resources.indirectCommandsBuffer,
+        indirectCommandSlot * static_cast<std::uint32_t>(sizeof(SDL_GPUIndexedIndirectDrawCommand)), 1U);
+}
+
+} // namespace derivean::render::gpuMeshlets

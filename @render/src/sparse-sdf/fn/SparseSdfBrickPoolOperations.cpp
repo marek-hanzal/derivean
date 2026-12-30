@@ -88,13 +88,16 @@ void planSparseSdfFrameBrickStreaming(SparseSdfBrickPoolState& poolState, glm::v
         const float brickEdge = ring.brickEdgeMeters;
         const float voxelSize = brickEdge * 0.125f;
         const float halfHeightMeters = 0.5f * static_cast<float>(ring.verticalDimension) * brickEdge;
-        // Center Ring 3 around the observer (slightly biased toward ground) so the 150 m sphere never exits vertically;
-        // finer rings stay anchored near observer/ground so steep cliffs near the player have maximum resolution.
+        // Keep all 4 Band A brick rings within vertical reach of the observer so abyssal seabeds (> 150 m below the
+        // camera) never drag brick rings kilometers underwater where Band A raymarching cannot reach them.
+        const float clampedGroundElevationMeters =
+            std::clamp(groundElevationUnderObserverMeters, observerChartMeters.y - sparseSdfBandAOuterRadiusMeters,
+                       observerChartMeters.y + sparseSdfBandAOuterRadiusMeters);
         const float verticalCenterMeters =
             ringIndex == (sparseSdfRingCount - 1U)
-                ? (0.75f * observerChartMeters.y + 0.25f * groundElevationUnderObserverMeters)
-                : std::clamp(observerChartMeters.y, groundElevationUnderObserverMeters - 0.45f * halfHeightMeters,
-                             groundElevationUnderObserverMeters + 0.65f * halfHeightMeters);
+                ? (0.75f * observerChartMeters.y + 0.25f * clampedGroundElevationMeters)
+                : std::clamp(observerChartMeters.y, clampedGroundElevationMeters - 0.45f * halfHeightMeters,
+                             clampedGroundElevationMeters + 0.65f * halfHeightMeters);
 
         const glm::ivec3 targetOrigin{
             static_cast<std::int32_t>(std::floor(observerChartMeters.x / brickEdge)) -
@@ -148,11 +151,15 @@ void planSparseSdfFrameBrickStreaming(SparseSdfBrickPoolState& poolState, glm::v
                     }
                     const float brickMinimumY = static_cast<float>(brickIndexY) * brickEdge;
                     const float brickMaximumY = brickMinimumY + brickEdge;
+                    const float bandAVerticalReachMeters = sparseSdfBandAOuterRadiusMeters + brickEdge;
+                    const bool outsideBandAVerticalReach =
+                        brickMinimumY > observerChartMeters.y + bandAVerticalReachMeters ||
+                        brickMaximumY < observerChartMeters.y - bandAVerticalReachMeters;
                     const float upwardPadding = upwardMargin + 1.5f * voxelSize + 0.5f * brickEdge;
                     const float downwardPadding = downwardMargin + 1.5f * voxelSize + 0.5f * brickEdge;
 
                     const std::uint32_t previousSlot = ring.slotByWrappedIndex[wrappedFlatIndex];
-                    if (brickMinimumY > maximumElevationMeters + upwardPadding ||
+                    if (outsideBandAVerticalReach || brickMinimumY > maximumElevationMeters + upwardPadding ||
                         brickMaximumY < minimumElevationMeters - downwardPadding) {
                         // Coarse pre-pass surface cull: pure empty air or deep bedrock brick -> 0 pool slots allocated!
                         const std::uint32_t culledSentinel = brickMinimumY > maximumElevationMeters + upwardPadding
