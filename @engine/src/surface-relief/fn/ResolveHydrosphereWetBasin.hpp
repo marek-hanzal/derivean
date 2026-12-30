@@ -77,7 +77,39 @@ struct ResolvedHydrosphereWetBasin {
         return resolved;
     }
 
-    const double localWaterSurfaceElevationMeters = weightedWaterSurfaceElevation / wetWeightSum;
+    const double localWaterSurfaceElevationMeters = [&]() noexcept {
+        double backwaterWeightSum = 0.0;
+        double backwaterWeightedElevation = 0.0;
+        for (std::size_t corner = 0U; corner < 3U; ++corner) {
+            const std::uint32_t cellIndex = vertexCellIndices[corner];
+            if (!(hydrosphere.cellWaterDepthMeters[cellIndex] > 0.0f) || !(activeBasinWeights[corner] > 0.0)) {
+                continue;
+            }
+            const double weight = activeBasinWeights[corner];
+            const double cornerSurfaceElevation = hydrosphere.cellWaterSurfaceElevationMeters[cellIndex];
+            // M1 gradually varied backwater attraction (Chow 1959; Henderson 1966): lower receiving basin corners pull
+            // connected higher inflow corners asymptotically toward receiving level while staying C^0 across all edges.
+            double higherNeighborInfluence = 0.0;
+            for (std::size_t otherCorner = 0U; otherCorner < 3U; ++otherCorner) {
+                const std::uint32_t otherCellIndex = vertexCellIndices[otherCorner];
+                if (!(hydrosphere.cellWaterDepthMeters[otherCellIndex] > 0.0f) ||
+                    !(activeBasinWeights[otherCorner] > 0.0)) {
+                    continue;
+                }
+                const double headExcessMeters =
+                    hydrosphere.cellWaterSurfaceElevationMeters[otherCellIndex] - cornerSurfaceElevation;
+                if (headExcessMeters > 0.0) {
+                    higherNeighborInfluence +=
+                        activeBasinWeights[otherCorner] * (headExcessMeters / (headExcessMeters + 0.15));
+                }
+            }
+            const double backwaterWeight = weight * (1.0 + 2.5 * (higherNeighborInfluence / wetWeightSum));
+            backwaterWeightSum += backwaterWeight;
+            backwaterWeightedElevation += backwaterWeight * cornerSurfaceElevation;
+        }
+        return backwaterWeightSum > 1.0e-9 ? (backwaterWeightedElevation / backwaterWeightSum)
+                                           : (weightedWaterSurfaceElevation / wetWeightSum);
+    }();
     double dryBelowWaterWeight = 0.0;
     for (std::size_t corner = 0U; corner < 3U; ++corner) {
         const std::uint32_t cellIndex = vertexCellIndices[corner];
@@ -138,6 +170,36 @@ struct PreparedHydrosphereWetBasinOverlay {
         .wetBasin = resolveHydrosphereWetBasin(hydrosphere, vertexCellIndices, barycentricWeights, hasIceData),
         .hasIceData = hasIceData,
     };
+}
+
+// Smooth M1/M2 gradually varied backwater profile (Chow 1959, Open-Channel Hydraulics, Ch. 9; Henderson 1966):
+// relaxes a flowing or ponded channel approaching a lower receiving ocean or lake basin smoothly onto exact
+// receivingBasinSurfaceElevationMeters with zero elevation step at solidBedElevationMeters == receivingLevel,
+// while leaving disconnected perched inland lakes strictly untouched.
+[[nodiscard]] inline double evaluateGraduallyVariedBackwaterSurfaceElevationMeters(
+    double solidBedElevationMeters, double naturalChannelWaterElevationMeters,
+    double receivingBasinSurfaceElevationMeters, double backwaterTransitionHeightMeters = 6.0) noexcept {
+    if (!std::isfinite(solidBedElevationMeters) || !std::isfinite(naturalChannelWaterElevationMeters) ||
+        !std::isfinite(receivingBasinSurfaceElevationMeters) || !(backwaterTransitionHeightMeters > 0.0)) {
+        return naturalChannelWaterElevationMeters;
+    }
+    const double naturalWaterDepthMeters = naturalChannelWaterElevationMeters - solidBedElevationMeters;
+    const double headAboveReceivingMeters = naturalChannelWaterElevationMeters - receivingBasinSurfaceElevationMeters;
+    if (!(naturalWaterDepthMeters > 0.0) || !(headAboveReceivingMeters > 0.0) ||
+        headAboveReceivingMeters > 2.5 * backwaterTransitionHeightMeters) {
+        return naturalChannelWaterElevationMeters;
+    }
+    const double bedClearanceAboveReceivingMeters = solidBedElevationMeters - receivingBasinSurfaceElevationMeters;
+    if (bedClearanceAboveReceivingMeters <= 0.0) {
+        return std::max(solidBedElevationMeters, receivingBasinSurfaceElevationMeters);
+    }
+    if (bedClearanceAboveReceivingMeters >= backwaterTransitionHeightMeters) {
+        return naturalChannelWaterElevationMeters;
+    }
+    const double normalizedClearance = bedClearanceAboveReceivingMeters / backwaterTransitionHeightMeters;
+    const double hermiteProfile = normalizedClearance * normalizedClearance * (3.0 - 2.0 * normalizedClearance);
+    const double asymptoticFactor = (1.0 - std::exp(-2.2 * normalizedClearance)) / (1.0 - std::exp(-2.2));
+    return solidBedElevationMeters + naturalWaterDepthMeters * (hermiteProfile * asymptoticFactor);
 }
 
 } // namespace derivean::engine::surfaceExplorer::detail

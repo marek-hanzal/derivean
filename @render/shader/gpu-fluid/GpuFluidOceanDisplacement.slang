@@ -16,7 +16,8 @@ ArchetypeFluidVertexOutput buildDisplacedTranslucentFluidVertexOutput(
     Sampler2D oceanWaveSwellFieldTexture, Sampler2D oceanWaveChopFieldTexture,
     float4 chartPositionAndDepthMeters, float4 chartNormalAndTemperatureKelvin,
     float4 meltIcePresenceAndVelocity, float4 opticalAbsorptionAndCrustSkin,
-    float4 oceanWaveStateAndDirectionChart, PlanetSurfaceUniforms uniforms, float skirtDropMeters = 0.0
+    float4 oceanWaveStateAndDirectionChart, PlanetSurfaceUniforms uniforms, float skirtDropMeters = 0.0,
+    float4 flowDynamicsChannels = float4(0.0, 0.0, 0.0, 0.5), float estuaryPlumeTurbidity = 0.0
 ) {
     const float2 baseChartMeters = chartPositionAndDepthMeters.xz;
     const float stillWaterElevationMeters = chartPositionAndDepthMeters.y;
@@ -155,6 +156,8 @@ ArchetypeFluidVertexOutput buildDisplacedTranslucentFluidVertexOutput(
         stillWaterElevationMeters - fluidDepthMeters, max(oceanWaveStateAndDirectionChart.y, 0.0));
     output.oceanWaveDisplacementAndState = float4(
         verticalDisplacementMeters, localWaveExposure, effectiveWaveHeightMeters, waveSteepnessSignal);
-    output.dominantWaveDirectionChart = oceanWaveStateAndDirectionChart.zw;
+    output.dominantWaveDirectionAndEstuary =
+        float3(oceanWaveStateAndDirectionChart.zw, saturate(estuaryPlumeTurbidity));
+    output.flowDynamicsChannels = saturate(flowDynamicsChannels);
     return output;
 }

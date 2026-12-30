@@ -1,9 +1,10 @@
-// Cohesive GPU Compute Fluid Patch Synthesizer (288 lines): synthesizes 8x8-quad fluid meshlets (81 surface + 32
+// Cohesive GPU Compute Fluid Patch Synthesizer (355 lines): synthesizes 8x8-quad fluid meshlets (81 surface + 32
 // downward perimeter skirt vertices) across 0.5 m .. 524 km directly from ColumnContextClipmap (zero CPU fluid
-// meshing!), applying upwind clipmap topographic wave sheltering, classifying empty / translucent / opaque fluid
-// meshlets, pulling dry shoreline banks via border-invariant world-space 8-neighbors, snapping 2:1 outer LOD borders,
-// and parallel-reducing curved bounding spheres.
-#include "gpu-fluid/GpuFluidClipmapSampling.slang"
+// meshing!), evaluating GPU SDF flowmaps, bend asymmetry, confluence momentum blending, estuary M1/M2 backwater
+// relaxation, upwind clipmap wave sheltering, smooth sawtooth-free bank intersection, 2:1 outer LOD edge snapping,
+// and parallel-reduced curved bounding spheres.
+#define DERIVEAN_GPU_FLUID_FLOWMAP_CLIPMAP
+#include "gpu-fluid/GpuFluidFlowMap.slang"
 #include "gpu-fluid/GpuFluidMeshletShared.slang"
 #include "planet-surface/PlanetChartProjectionCommon.slang"
 
@@ -31,6 +32,8 @@ groupshared float sharedCrustOrAeration[81];
 groupshared float sharedTemperatures[81];
 groupshared float4 sharedOpticsAndVelocity[81];
 groupshared float4 sharedWaveAndDirection[81];
+groupshared float4 sharedFlowDynamics[81];
+groupshared float sharedEstuaryPlume[81];
 groupshared uint sharedNodeFlags[81];
 groupshared uint sharedThreadFluidFlags[64];
 groupshared float3 sharedThreadMinimumProjected[64];
@@ -86,7 +89,30 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
             (intrinsicIce >= gpuFluidConsolidatedSeaIceThreshold ||
              ((columnFlags & sparseSdfColumnFlagConsolidatedSeaIce) != 0u));
         const bool nodeIsNonConsolidatedWater = nodeHasFluid && !nodeIsMolten && !nodeIsConsolidatedSeaIce;
-        sharedFluidElevations[slot] = cell.fluidSurfaceElevationMeters;
+        float resolvedFluidElevationMeters = cell.fluidSurfaceElevationMeters;
+        float4 resolvedOpticsAndVelocity = cell.fluidOpticsAndVelocity;
+        float4 resolvedWaveAndDirection = cell.fluidWaveAndFlow;
+        float4 resolvedFlowDynamics = float4(0.0, 0.0, 0.0, 0.5);
+        float resolvedEstuaryPlume = 0.0;
+        if (nodeIsNonConsolidatedWater) {
+            const bool isTerrestrialFluid = (columnFlags & sparseSdfColumnFlagIsTerrestrialFluid) != 0u;
+            const GpuFluidFlowMapSample flowMap = evaluateGpuFluidFlowMap(
+                gridUniforms, columnContextClipmap, chartPositionMeters, cell, vertexSpacingMeters, isTerrestrialFluid);
+            resolvedFluidElevationMeters = flowMap.relaxedFluidElevationMeters;
+            resolvedOpticsAndVelocity =
+                float4(flowMap.blendedOpticalAbsorptionRgb, flowMap.flowSpeedMetersPerSecond);
+            resolvedWaveAndDirection.zw = flowMap.flowDirectionChartUnit;
+            if (resolvedWaveAndDirection.x > 1.0e-4) {
+                const float shelterFactor = evaluateClipmapWaveShelterFromColumnContext(
+                    gridUniforms, columnContextClipmap, chartPositionMeters, resolvedFluidElevationMeters,
+                    resolvedWaveAndDirection.x, resolvedWaveAndDirection.zw);
+                resolvedWaveAndDirection.x *= shelterFactor * flowMap.waveExposureScale;
+            }
+            resolvedFlowDynamics = float4(flowMap.obstaclePillowFoam, flowMap.downstreamWakeCalm,
+                                          flowMap.confluenceShearFactor, flowMap.bendOuterThalwegFactor);
+            resolvedEstuaryPlume = flowMap.estuaryPlumeTurbidity;
+        }
+        sharedFluidElevations[slot] = resolvedFluidElevationMeters;
         sharedBedElevations[slot] = cell.solidBedElevationMeters;
         sharedNodeFlags[slot] = columnFlags;
         sharedFluidPresence[slot] = nodeHasFluid ? max(presence, 0.02) : 0.0;
@@ -95,15 +121,10 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         sharedIceFractions[slot] = intrinsicIce;
         sharedCrustOrAeration[slot] = fluidChannels.z;
         sharedTemperatures[slot] = max(cell.fluidTemperatureKelvin, 1.0);
-        float4 resolvedWaveAndDirection = cell.fluidWaveAndFlow;
-        if (nodeHasFluid && !nodeIsMolten && resolvedWaveAndDirection.x > 1.0e-4) {
-            const float shelterFactor = evaluateClipmapWaveShelterFromColumnContext(
-                gridUniforms, columnContextClipmap, chartPositionMeters, cell.fluidSurfaceElevationMeters,
-                resolvedWaveAndDirection.x, resolvedWaveAndDirection.zw);
-            resolvedWaveAndDirection.x *= shelterFactor;
-        }
-        sharedOpticsAndVelocity[slot] = cell.fluidOpticsAndVelocity;
+        sharedOpticsAndVelocity[slot] = resolvedOpticsAndVelocity;
         sharedWaveAndDirection[slot] = resolvedWaveAndDirection;
+        sharedFlowDynamics[slot] = resolvedFlowDynamics;
+        sharedEstuaryPlume[slot] = resolvedEstuaryPlume;
         if (nodeHasFluid) {
             localFluidMask |= 1u | (nodeIsMolten ? 2u : 0u) | (nodeIsNonConsolidatedWater ? 4u : 0u);
         }
@@ -131,51 +152,97 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
     }
 
     // Pass 2: Pull dry bank vertices adjacent to wet nodes onto local shoreline level using border-invariant
-    // world-space 8-neighbors (off-meshlet border neighbors query ColumnContextClipmap -> bitwise-identical borders).
+    // world-space 8-neighbors (staged into thread-local registers before barrier for 100% race-free determinism).
+    float stagedElevations[2];
+    float stagedPresences[2];
+    float4 stagedOptics[2];
+    float4 stagedWaves[2];
+    float4 stagedDynamics[2];
+    float stagedPlumes[2];
+    uint stagedSlots[2];
+    bool stagedHasWrite[2];
+    bool stagedCopyAttributes[2];
+    stagedHasWrite[0] = false;
+    stagedHasWrite[1] = false;
+    stagedCopyAttributes[0] = false;
+    stagedCopyAttributes[1] = false;
+    uint stageIndex = 0u;
     for (uint slot = linearThread; slot < gpuTerrainMeshletSurfaceVertexCount; slot += 64u) {
-        if (sharedFluidPresence[slot] > 0.015) {
-            continue;
-        }
-        const int eastIndex = int(slot % gpuTerrainMeshletGridPointsPerSide);
-        const int southIndex = int(slot / gpuTerrainMeshletGridPointsPerSide);
-        float wetElevationSum = 0.0;
-        float wetWeightSum = 0.0;
-        uint neighborTerrestrial = 0u;
-        for (int deltaSouth = -1; deltaSouth <= 1; ++deltaSouth) {
-            for (int deltaEast = -1; deltaEast <= 1; ++deltaEast) {
-                if (deltaEast == 0 && deltaSouth == 0) {
-                    continue;
-                }
-                const int neighborEast = eastIndex + deltaEast;
-                const int neighborSouth = southIndex + deltaSouth;
-                if (neighborEast >= 0 && neighborEast <= 8 && neighborSouth >= 0 && neighborSouth <= 8) {
-                    const uint neighborSlot = uint(neighborSouth) * 9u + uint(neighborEast);
-                    if (sharedFluidPresence[neighborSlot] > 0.015) {
-                        wetElevationSum += sharedFluidElevations[neighborSlot];
-                        wetWeightSum += 1.0;
-                        neighborTerrestrial |= (sharedNodeFlags[neighborSlot] & sparseSdfColumnFlagIsTerrestrialFluid);
+        stagedSlots[stageIndex] = slot;
+        if (sharedFluidPresence[slot] <= 0.015) {
+            const int eastIndex = int(slot % gpuTerrainMeshletGridPointsPerSide);
+            const int southIndex = int(slot / gpuTerrainMeshletGridPointsPerSide);
+            float wetElevationSum = 0.0;
+            float wetWeightSum = 0.0;
+            float4 wetOpticsVelocitySum = float4(0.0, 0.0, 0.0, 0.0);
+            float4 wetWaveDirectionSum = float4(0.0, 0.0, 0.0, 0.0);
+            float4 wetFlowDynamicsSum = float4(0.0, 0.0, 0.0, 0.0);
+            float wetEstuaryPlumeSum = 0.0;
+            float localWetAttributeCount = 0.0;
+            uint neighborTerrestrial = 0u;
+            for (int deltaSouth = -1; deltaSouth <= 1; ++deltaSouth) {
+                for (int deltaEast = -1; deltaEast <= 1; ++deltaEast) {
+                    if (deltaEast == 0 && deltaSouth == 0) {
+                        continue;
                     }
-                } else {
-                    float neighborElevation = 0.0;
-                    uint neighborFlags = 0u;
-                    const float2 neighborChart = float2(
-                        meshletWestMeters + float(neighborEast) * vertexSpacingMeters,
-                        meshletNorthMeters + float(neighborSouth) * vertexSpacingMeters);
-                    if (trySampleActiveFluidNeighborElevation(gridUniforms, columnContextClipmap, neighborChart,
-                                                              neighborElevation, neighborFlags)) {
-                        wetElevationSum += neighborElevation;
-                        wetWeightSum += 1.0;
-                        neighborTerrestrial |= (neighborFlags & sparseSdfColumnFlagIsTerrestrialFluid);
+                    const int neighborEast = eastIndex + deltaEast;
+                    const int neighborSouth = southIndex + deltaSouth;
+                    if (neighborEast >= 0 && neighborEast <= 8 && neighborSouth >= 0 && neighborSouth <= 8) {
+                        const uint neighborSlot = uint(neighborSouth) * 9u + uint(neighborEast);
+                        if (sharedFluidPresence[neighborSlot] > 0.015) {
+                            wetElevationSum += sharedFluidElevations[neighborSlot];
+                            wetOpticsVelocitySum += sharedOpticsAndVelocity[neighborSlot];
+                            wetWaveDirectionSum += sharedWaveAndDirection[neighborSlot];
+                            wetFlowDynamicsSum += sharedFlowDynamics[neighborSlot];
+                            wetEstuaryPlumeSum += sharedEstuaryPlume[neighborSlot];
+                            localWetAttributeCount += 1.0;
+                            wetWeightSum += 1.0;
+                            neighborTerrestrial |= (sharedNodeFlags[neighborSlot] & sparseSdfColumnFlagIsTerrestrialFluid);
+                        }
+                    } else {
+                        float neighborElevation = 0.0;
+                        uint neighborFlags = 0u;
+                        const float2 neighborChart = float2(
+                            meshletWestMeters + float(neighborEast) * vertexSpacingMeters,
+                            meshletNorthMeters + float(neighborSouth) * vertexSpacingMeters);
+                        if (trySampleActiveFluidNeighborElevation(gridUniforms, columnContextClipmap, neighborChart,
+                                                                  neighborElevation, neighborFlags)) {
+                            wetElevationSum += neighborElevation;
+                            wetWeightSum += 1.0;
+                            neighborTerrestrial |= (neighborFlags & sparseSdfColumnFlagIsTerrestrialFluid);
+                        }
                     }
                 }
             }
+            stagedHasWrite[stageIndex] = true;
+            resolveDryShorelineBankVertex(sharedBedElevations[slot], sharedFluidElevations[slot],
+                                          sharedFluidPresence[slot], wetElevationSum, wetWeightSum,
+                                          neighborTerrestrial != 0u, stagedElevations[stageIndex],
+                                          stagedPresences[stageIndex]);
+            if (wetWeightSum > 0.0 && localWetAttributeCount > 0.0) {
+                const float inverseAttributeCount = 1.0 / localWetAttributeCount;
+                stagedOptics[stageIndex] = wetOpticsVelocitySum * inverseAttributeCount;
+                stagedWaves[stageIndex] = wetWaveDirectionSum * inverseAttributeCount;
+                stagedDynamics[stageIndex] = wetFlowDynamicsSum * inverseAttributeCount;
+                stagedPlumes[stageIndex] = wetEstuaryPlumeSum * inverseAttributeCount;
+                stagedCopyAttributes[stageIndex] = true;
+            }
         }
-        if (wetWeightSum > 0.0) {
-            const float targetElevation = wetElevationSum / wetWeightSum;
-            sharedFluidElevations[slot] =
-                neighborTerrestrial != 0u ? min(targetElevation, sharedBedElevations[slot] - 0.05) : targetElevation;
-        } else {
-            sharedFluidElevations[slot] = min(sharedFluidElevations[slot], sharedBedElevations[slot] - 0.05);
+        ++stageIndex;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    for (uint writeIndex = 0u; writeIndex < stageIndex; ++writeIndex) {
+        if (!stagedHasWrite[writeIndex]) {
+            continue;
+        }
+        const uint writeSlot = stagedSlots[writeIndex];
+        sharedFluidElevations[writeSlot] = stagedElevations[writeIndex];
+        sharedFluidPresence[writeSlot] = stagedPresences[writeIndex];
+        if (stagedCopyAttributes[writeIndex]) {
+            sharedOpticsAndVelocity[writeSlot] = stagedOptics[writeIndex];
+            sharedWaveAndDirection[writeSlot] = stagedWaves[writeIndex];
+            sharedFlowDynamics[writeSlot] = stagedDynamics[writeIndex];
+            sharedEstuaryPlume[writeSlot] = stagedPlumes[writeIndex];
         }
     }
     GroupMemoryBarrierWithGroupSync();
@@ -233,7 +300,7 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
             float4(eastMeters, sharedFluidElevations[slot], southMeters, sharedFluidDepths[slot]), chartNormalUnit,
             sharedTemperatures[slot], sharedMeltFractions[slot], sharedIceFractions[slot], sharedFluidPresence[slot],
             sharedOpticsAndVelocity[slot].w, sharedOpticsAndVelocity[slot].xyz, sharedCrustOrAeration[slot],
-            sharedWaveAndDirection[slot]);
+            sharedWaveAndDirection[slot], sharedFlowDynamics[slot], sharedEstuaryPlume[slot]);
 
         float3 unusedOutward;
         const float3 projected = projectPlanetChartPointToAnchorMeters(

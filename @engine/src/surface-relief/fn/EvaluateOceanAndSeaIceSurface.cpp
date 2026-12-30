@@ -1,5 +1,5 @@
 // Cohesive authoritative surface water overlay owner: equipotential ocean shoreline, polygonal Voronoi sea-ice floes,
-// and Priority-Flood mesoscale ponded water/ice surfaces (282 lines).
+// M1/M2 estuary backwater curve relaxation, and Priority-Flood mesoscale ponded water/ice surfaces (292 lines).
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
@@ -220,7 +220,17 @@ void applyRegionalPondedWaterSurfaceOverlay(double regionalWaterDepthMeters, dou
 
     const double solidBedElevationMeters = elevationMetersInOut;
     const glm::vec3 dryBedAlbedoRgb = matteAlbedoRgbInOut != nullptr ? *matteAlbedoRgbInOut : glm::vec3{0.0f};
-    const double clampedWaterDepthMeters = std::min(regionalWaterDepthMeters, 1.0e4);
+    double clampedWaterDepthMeters = std::min(regionalWaterDepthMeters, 1.0e4);
+    if (decompositionInOut != nullptr && decompositionInOut->hasNearbyWaterSurface &&
+        std::isfinite(decompositionInOut->waterSurfaceReferenceElevationMeters)) {
+        const double relaxedElevationMeters = detail::evaluateGraduallyVariedBackwaterSurfaceElevationMeters(
+            solidBedElevationMeters, solidBedElevationMeters + clampedWaterDepthMeters,
+            decompositionInOut->waterSurfaceReferenceElevationMeters);
+        clampedWaterDepthMeters = std::max(0.0, relaxedElevationMeters - solidBedElevationMeters);
+        if (!(clampedWaterDepthMeters > 1.0e-6)) {
+            return;
+        }
+    }
     const double freshwaterFreezeFraction =
         1.0 - magmaCrustSmoothRamp(surfaceTemperatureKelvin,
                                    simulation::columnHydrosphere::seaIceFullCoverTemperatureKelvin,

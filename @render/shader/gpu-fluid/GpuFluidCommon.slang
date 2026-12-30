@@ -35,8 +35,10 @@ struct ArchetypeFluidVertexOutput {
     float4 crustVelocityAndBedElevation : TEXCOORD5;
     // x: verticalWaveDisplacementMeters, y: localWaveExposure, z: effectiveWaveHeightMeters, w: waveSteepnessSignal.
     float4 oceanWaveDisplacementAndState : TEXCOORD6;
-    // xy: dominant wave propagation unit vector in local chart axes (east, south).
-    float2 dominantWaveDirectionChart : TEXCOORD7;
+    // xy: dominant wave or flow unit vector in local chart axes (east, south), z: estuaryPlumeTurbidity in [0, 1].
+    float3 dominantWaveDirectionAndEstuary : TEXCOORD7;
+    // x: obstaclePillowFoam, y: downstreamWakeCalm, z: confluenceShearFactor, w: bendOuterThalwegFactor.
+    float4 flowDynamicsChannels : TEXCOORD8;
 };
 
 struct ArchetypeFluidGnomonicProjection {
@@ -130,6 +132,7 @@ ArchetypeFluidVertexOutput buildArchetypeFluidVertexOutput(
         saturate(opticalAbsorptionAndCrustSkin.w), max(meltIcePresenceAndVelocity.w, 0.0),
         fluidElevationMeters - fluidDepthMeters, max(oceanWaveStateAndDirectionChart.y, 0.0));
     output.oceanWaveDisplacementAndState = float4(0.0, 0.0, max(oceanWaveStateAndDirectionChart.x, 0.0), 0.0);
-    output.dominantWaveDirectionChart = oceanWaveStateAndDirectionChart.zw;
+    output.dominantWaveDirectionAndEstuary = float3(oceanWaveStateAndDirectionChart.zw, 0.0);
+    output.flowDynamicsChannels = float4(0.0, 0.0, 0.0, 0.5);
     return output;
 }

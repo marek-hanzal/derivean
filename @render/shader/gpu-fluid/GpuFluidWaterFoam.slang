@@ -3,6 +3,7 @@
 // References: Koepke (1984); Vlachos (2010); Pope & Fry (1997); Perovich (1996); Miche (1944) (docs/credits.md).
 #pragma once
 
+#include "gpu-fluid/GpuFluidFlowMap.slang"
 #include "planet-surface/SurfaceNoisePrimitives.slang"
 
 static const float3 fluidKoepkeWhitecapFoamAlbedoRgb = float3(0.53, 0.56, 0.58);
@@ -93,11 +94,8 @@ float evaluateArchetypeFluidCellularFoamCoverage(
         const float advectionSpeedMetersPerSecond = length(flowAdvectionVelocityChart);
         if (advectionSpeedMetersPerSecond > 0.08) {
             static const float foamFlowPeriodSeconds = 2.5;
-            const float wrappedElapsedSeconds = elapsedSeconds - floor(elapsedSeconds * (1.0 / 16380.0)) * 16380.0;
-            const float flowCycle = wrappedElapsedSeconds / foamFlowPeriodSeconds;
-            const float phaseZero = frac(flowCycle);
-            const float phaseOne = frac(flowCycle + 0.5);
-            const float phaseBlend = abs(2.0 * phaseZero - 1.0);
+            const VlachosDualPhaseFlowWeights phaseWeights =
+                evaluateVlachosDualPhaseFlowWeights(elapsedSeconds, foamFlowPeriodSeconds);
             const float2 effectiveFlowVelocity =
                 flowAdvectionVelocityChart * smoothstep(0.08, 0.16, advectionSpeedMetersPerSecond);
             float foamDensityZero = 0.38;
@@ -106,14 +104,14 @@ float evaluateArchetypeFluidCellularFoamCoverage(
             float fineAlphaOne = 0.73 * 0.84;
             evaluateFluidFoamClusterSample(
                 globalVoxelCell, localVoxelFraction, metersPerVoxelCell,
-                effectiveFlowVelocity * ((phaseZero - 0.5) * foamFlowPeriodSeconds), broadFoamWeight, fineFoamWeight,
+                effectiveFlowVelocity * phaseWeights.timeOffsetZeroSeconds, broadFoamWeight, fineFoamWeight,
                 foamDensityZero, fineAlphaZero);
             evaluateFluidFoamClusterSample(
                 globalVoxelCell, localVoxelFraction, metersPerVoxelCell,
-                effectiveFlowVelocity * ((phaseOne - 0.5) * foamFlowPeriodSeconds), broadFoamWeight, fineFoamWeight,
+                effectiveFlowVelocity * phaseWeights.timeOffsetOneSeconds, broadFoamWeight, fineFoamWeight,
                 foamDensityOne, fineAlphaOne);
-            foamClusterDensity = lerp(foamDensityZero, foamDensityOne, phaseBlend);
-            fineBubbleAlpha = lerp(fineAlphaZero, fineAlphaOne, phaseBlend);
+            foamClusterDensity = lerp(foamDensityZero, foamDensityOne, phaseWeights.triangleBlendWeight);
+            fineBubbleAlpha = lerp(fineAlphaZero, fineAlphaOne, phaseWeights.triangleBlendWeight);
         } else {
             evaluateFluidFoamClusterSample(
                 globalVoxelCell, localVoxelFraction, metersPerVoxelCell, float2(0.0, 0.0), broadFoamWeight,

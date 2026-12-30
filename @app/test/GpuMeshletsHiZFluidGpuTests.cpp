@@ -3,6 +3,8 @@
 #include "GpuMeshletsHiZFluidTestHelpers.hpp"
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
+#include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
+#include "surface-relief/fn/ResolveHydrosphereWetBasin.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>
@@ -285,6 +287,141 @@ namespace {
     return passed;
 }
 
+[[nodiscard]] bool verifyGpuFluidFlowMapAndEstuaryBackwater(render::device::GraphicsDevice& graphicsDevice,
+                                                            const render::world::SpaceSkyTextures& skyTextures,
+                                                            const render::world::SpaceSkyLayout& skyLayout,
+                                                            const render::world::PlanetSurfaceDrawOptions& options) {
+    using namespace engine::surfaceExplorer;
+
+    // 1. Verify C++ M1/M2 backwater curve continuity & monotonicity across coastal transitions while preserving
+    //    disconnected high perched lakes and Delaunay edge C^0 continuity.
+    const double mouthElevation = detail::evaluateGraduallyVariedBackwaterSurfaceElevationMeters(0.0, 1.8, 0.0, 6.0);
+    const double midBackwater = detail::evaluateGraduallyVariedBackwaterSurfaceElevationMeters(2.0, 3.8, 0.0, 6.0);
+    const double inlandElevation = detail::evaluateGraduallyVariedBackwaterSurfaceElevationMeters(8.0, 9.8, 0.0, 6.0);
+    const double perchedLake = detail::evaluateGraduallyVariedBackwaterSurfaceElevationMeters(450.0, 475.0, 0.0, 6.0);
+
+    SurfaceHydrosphereReliefFields estuaryFields{};
+    estuaryFields.cellWaterDepthMeters = {40.0f, 3.0f, 0.0f};
+    estuaryFields.cellWaterSurfaceElevationMeters = {0.0, 0.80, 12.0};
+    const auto basinMouthSide =
+        detail::resolveHydrosphereWetBasin(estuaryFields, {0U, 1U, 2U}, {0.75, 0.25, 0.0}, false);
+    const auto basinRiverSide =
+        detail::resolveHydrosphereWetBasin(estuaryFields, {0U, 1U, 2U}, {0.25, 0.75, 0.0}, false);
+    const auto edgeTriangleA =
+        detail::resolveHydrosphereWetBasin(estuaryFields, {0U, 1U, 2U}, {0.50, 0.50, 0.0}, false);
+    estuaryFields.cellWaterDepthMeters[2U] = 10.0f;
+    estuaryFields.cellWaterSurfaceElevationMeters[2U] = 0.20;
+    const auto edgeTriangleB =
+        detail::resolveHydrosphereWetBasin(estuaryFields, {0U, 1U, 2U}, {0.50, 0.50, 0.0}, false);
+
+    double coastalRegionalElevation = 1.5;
+    OceanAndSeaIceSurfaceDecomposition coastalDecomposition{};
+    coastalDecomposition.hasNearbyWaterSurface = true;
+    coastalDecomposition.waterSurfaceReferenceElevationMeters = 0.0;
+    applyRegionalPondedWaterSurfaceOverlay(2.0, 288.0, coastalRegionalElevation, nullptr, &coastalDecomposition,
+                                           nullptr);
+
+    const bool backwaterMathValid =
+        std::abs(mouthElevation - 0.0) < 1.0e-9 && midBackwater > 2.0 && midBackwater < 3.8 &&
+        std::abs(inlandElevation - 9.8) < 1.0e-9 && std::abs(perchedLake - 475.0) < 1.0e-9 && basinMouthSide.valid &&
+        basinRiverSide.valid && basinMouthSide.localWaterSurfaceElevationMeters < 0.20 &&
+        basinMouthSide.localWaterSurfaceElevationMeters < basinRiverSide.localWaterSurfaceElevationMeters &&
+        std::abs(edgeTriangleA.localWaterSurfaceElevationMeters - edgeTriangleB.localWaterSurfaceElevationMeters) <
+            1.0e-12 &&
+        coastalRegionalElevation > 1.5 && coastalRegionalElevation < 3.5;
+
+    // 2. Verify GPU SDF flowmap, boulder obstacle deflection, and river-mouth estuary rendering determinism & finite
+    //    pixel output on a synthetic meandering flowing river with an emerged boulder entering an open coastal basin.
+    const auto anchorExplorer = makeTestSurfaceExplorer(true, 18.0, 0.5 * std::numbers::pi, -0.34);
+    SurfaceRelief estuaryRelief = buildFluidClassificationRelief(7629U, false);
+    if (estuaryRelief.planetaryCells != nullptr) {
+        auto planetary = std::make_shared<PlanetarySurfaceRelief>(*estuaryRelief.planetaryCells);
+        const std::size_t cellCount = planetary->cellElevationsMeters.size();
+        planetary->cellElevationsMeters.assign(cellCount, -2.0);
+        planetary->cellColumns.assign(cellCount, makeSurfaceVoxelColumn(-2.0));
+        planetary->cellSurfaceTemperaturesKelvin.assign(cellCount, 289.0f);
+        planetary->hydrosphere.cellWaterDepthMeters.assign(cellCount, 0.0f);
+        planetary->hydrosphere.cellWaterSurfaceElevationMeters.assign(cellCount, -2.0);
+        planetary->hydrosphere.cellSurfaceIceFraction.assign(cellCount, 0.0f);
+        planetary->hydrosphere.cellSeaIceThicknessMeters.assign(cellCount, 0.0f);
+        refreshPlanetarySurfaceReliefBounds(*planetary);
+        estuaryRelief.planetaryCells = std::move(planetary);
+    }
+    auto patch = std::make_shared<LocalSurfaceFlowSnapshot>();
+    patch->centerDirectionUnit = anchorExplorer.up;
+    patch->eastAxisUnit = anchorExplorer.east;
+    patch->southAxisUnit = anchorExplorer.south;
+    patch->planetRadiusMeters = gpuMeshletsTestPlanetRadiusMeters;
+    patch->cellSpacingMeters = 1.0;
+    patch->gridSideCells = 64U;
+    patch->halfExtentMeters = 32.0;
+    patch->edgeBlendMarginMeters = 3.0;
+    patch->minimumNormalDot = std::cos(80.0 / gpuMeshletsTestPlanetRadiusMeters);
+    patch->patchRevision = 7629U;
+    patch->fluidKind = SurfaceFlowFluidKind::Water;
+    patch->hasActiveMobileFlow = true;
+    const std::size_t cellTotal = 64U * 64U;
+    patch->surfaceElevationMeters.resize(cellTotal, 2.5);
+    patch->temperatureKelvin.resize(cellTotal, 289.0f);
+    patch->liquidMassFraction.resize(cellTotal, 0.0f);
+    patch->mobileDepthMeters.resize(cellTotal, 0.0f);
+    patch->accretedBedThicknessMeters.resize(cellTotal, 0.0f);
+    patch->matteAlbedoRgb.resize(cellTotal, {0.28f, 0.25f, 0.20f});
+    for (std::uint32_t row = 0U; row < 64U; ++row) {
+        const double southMeters = (static_cast<double>(row) + 0.5) - 32.0;
+        for (std::uint32_t column = 0U; column < 64U; ++column) {
+            const double eastMeters = (static_cast<double>(column) + 0.5) - 32.0;
+            const std::size_t index = static_cast<std::size_t>(row) * 64U + column;
+            const double meanderCenterSouth = 4.5 * std::sin(eastMeters * 0.14);
+            const double lateralMeters = std::abs(southMeters - meanderCenterSouth);
+            const double boulderDistance = std::hypot(eastMeters - 6.0, southMeters - meanderCenterSouth);
+            if (eastMeters >= 16.0) {
+                patch->surfaceElevationMeters[index] = 0.0;
+                patch->mobileDepthMeters[index] = 2.0f;
+            } else if (lateralMeters < 5.5 && boulderDistance > 1.8) {
+                const double channelRamp = std::max(0.0, (16.0 - eastMeters) * 0.04);
+                patch->surfaceElevationMeters[index] = channelRamp;
+                patch->mobileDepthMeters[index] = static_cast<float>(1.25 * (1.0 - (lateralMeters / 5.5) * 0.70));
+            } else if (boulderDistance <= 1.8) {
+                patch->surfaceElevationMeters[index] = 1.6;
+                patch->mobileDepthMeters[index] = 0.0f;
+            }
+        }
+    }
+    patch->minimumElevationMeters = -2.0;
+    patch->maximumElevationMeters = 2.5;
+    estuaryRelief.localFlow = std::move(patch);
+
+    render::world::PlanetSurfaceRenderer rendererOne;
+    render::world::PlanetSurfaceRenderer rendererTwo;
+    if (!rendererOne.initialize(graphicsDevice) || !rendererTwo.initialize(graphicsDevice)) {
+        rendererOne.release();
+        rendererTwo.release();
+        return false;
+    }
+    const auto frameOne = renderSurfaceAtResolution(graphicsDevice, rendererOne, skyTextures, anchorExplorer,
+                                                    estuaryRelief, skyLayout, options, 320U, 200U);
+    const auto frameTwo = renderSurfaceAtResolution(graphicsDevice, rendererTwo, skyTextures, anchorExplorer,
+                                                    estuaryRelief, skyLayout, options, 320U, 200U);
+    const bool hasTranslucentFluid = rendererOne.gpuFluidRenderer().hasDrawableTranslucentFluid() &&
+                                     rendererTwo.gpuFluidRenderer().hasDrawableTranslucentFluid();
+    const SurfaceFrameComparison replayComparison =
+        (frameOne && frameTwo) ? compareSurfaceFrames(*frameOne, *frameTwo, 8.0) : SurfaceFrameComparison{};
+    const PatchColorStatistics riverPatch =
+        frameOne ? measureSurfacePatchColor(*frameOne, 80, 105, 160, 75) : PatchColorStatistics{};
+    rendererOne.release();
+    rendererTwo.release();
+
+    const bool gpuRenderValid = frameOne != nullptr && frameTwo != nullptr && hasTranslucentFluid &&
+                                std::isfinite(riverPatch.meanLuminance) && riverPatch.meanLuminance > 15.0 &&
+                                replayComparison.meanAbsoluteChannelDifference < 0.5 &&
+                                replayComparison.largeDivergencePixelCount == 0U;
+    std::printf("  [gpu-629] river-flow-estuary backwaterMath=%d translucent=%d riverLum=%.1f replayDiff=%.4f\n",
+                backwaterMathValid ? 1 : 0, hasTranslucentFluid ? 1 : 0, riverPatch.meanLuminance,
+                replayComparison.meanAbsoluteChannelDifference);
+    return backwaterMathValid && gpuRenderValid;
+}
+
 } // namespace
 
 bool verifyGpuMeshletsHiZFluidGpu(render::device::GraphicsDevice& graphicsDevice) {
@@ -305,6 +442,7 @@ bool verifyGpuMeshletsHiZFluidGpu(render::device::GraphicsDevice& graphicsDevice
     passed &= verifyWorldLockedBandASeamContinuity(graphicsDevice, skyTextures, ruggedRelief, sunlitSky, options);
     passed &= verifyProgressiveBandACutoutConsistency(graphicsDevice, skyTextures, ruggedRelief, sunlitSky, options);
     passed &= verifyGpuFluidSeaIceClassification(graphicsDevice, skyTextures, sunlitSky, options);
+    passed &= verifyGpuFluidFlowMapAndEstuaryBackwater(graphicsDevice, skyTextures, sunlitSky, options);
     passed &= verifyClipmapNullGuardAndNonPlanetaryFixture(graphicsDevice, skyTextures, options);
 
     skyTextures.release();

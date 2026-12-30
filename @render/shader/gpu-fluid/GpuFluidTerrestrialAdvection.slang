@@ -3,6 +3,7 @@
 // References: Vlachos (2010); Toksvig (2005) (docs/credits.md).
 #pragma once
 
+#include "gpu-fluid/GpuFluidFlowMap.slang"
 #include "world/SurfaceWaterMicroCapillary.slang"
 
 struct TerrestrialAdvectedLattice {
@@ -48,18 +49,16 @@ TerrestrialFlowPhaseState evaluateTerrestrialFlowPhaseState(
     const float directionLength = length(flowDirectionChartUnit);
     const float2 flowUnit = directionLength > 1.0e-4 ? (flowDirectionChartUnit / directionLength) : float2(1.0, 0.0);
     const float2 flowVelocityChart = flowUnit * max(flowSpeedMetersPerSecond, minimumAdvectionSpeedMetersPerSecond);
-    const float wrappedElapsedSeconds = elapsedFlowSeconds - floor(elapsedFlowSeconds * (1.0 / 16380.0)) * 16380.0;
-    const float flowCycle = wrappedElapsedSeconds / flowPeriodSeconds;
-    const float phaseZero = frac(flowCycle);
-    const float phaseOne = frac(flowCycle + 0.5);
+    const VlachosDualPhaseFlowWeights phaseWeights =
+        evaluateVlachosDualPhaseFlowWeights(elapsedFlowSeconds, flowPeriodSeconds);
 
     TerrestrialFlowPhaseState state;
     state.globalVoxelCell = originCells + asuint(int2(localVoxelFloor)) + cellOffsetSalt;
     state.localVoxelFraction = localVoxelCoordinates - localVoxelFloor;
     state.flowUnit = flowUnit;
-    state.shiftZero = flowVelocityChart * ((phaseZero - 0.5) * flowPeriodSeconds);
-    state.shiftOne = flowVelocityChart * ((phaseOne - 0.5) * flowPeriodSeconds);
-    state.phaseBlend = abs(2.0 * phaseZero - 1.0);
+    state.shiftZero = flowVelocityChart * phaseWeights.timeOffsetZeroSeconds;
+    state.shiftOne = flowVelocityChart * phaseWeights.timeOffsetOneSeconds;
+    state.phaseBlend = phaseWeights.triangleBlendWeight;
     return state;
 }
 
@@ -91,22 +90,28 @@ float2 evaluateTerrestrialAdvectedSlopeOctave(
     return evaluateQuinticGradientNoiseDerivative(lattice.cellOrigin, lattice.localCoordinate, 0x0FFFFFFFu);
 }
 
-// Applies distance-preserving rebase-invariant dual-phase flow-advected current ripples along flowDirectionChartUnit.
+// Applies distance-preserving rebase-invariant dual-phase flow-advected current ripples along flowDirectionChartUnit,
+// damped smoothly inside downstream obstacle wakes and modulated by outer-bend vs. inner point-bar energy.
 void applyTerrestrialFlowCurrentNormals(
     uint2 originCells, float2 chartPositionMeters, float metersPerVoxelCell, float elapsedFlowSeconds,
     float eyeDistanceMeters, float flowSpeedMetersPerSecond, float surfaceSlopeCosine, float terrestrialAerationHint,
     float2 flowDirectionChartUnit, float3 radialUpUnit, float3 viewDirectionUnit, inout float3 fluidNormalUnitInOut,
-    inout float unresolvedSlopeVarianceInOut
+    inout float unresolvedSlopeVarianceInOut, float downstreamWakeCalm = 0.0, float bendOuterThalwegFactor = 0.5,
+    float channelFlowRegimeWeight = 1.0
 ) {
     const float slopeDrive = 1.0 - smoothstep(0.72, 0.96, surfaceSlopeCosine);
     const float speedDrive = smoothstep(0.08, 3.20, flowSpeedMetersPerSecond);
-    const float rippleIntensity = saturate(max(0.20 * smoothstep(0.05, 0.45, flowSpeedMetersPerSecond),
-                                               max(0.85 * speedDrive, max(slopeDrive, 0.70 * terrestrialAerationHint))));
+    const float rippleIntensity =
+        saturate(max(0.20 * smoothstep(0.05, 0.45, flowSpeedMetersPerSecond),
+                     max(0.85 * speedDrive, max(slopeDrive, 0.70 * terrestrialAerationHint)))) *
+        saturate(channelFlowRegimeWeight);
     if (rippleIntensity <= 1.0e-4) {
         return;
     }
 
-    const float targetRootMeanSquareSlope = lerp(0.032, 0.25, rippleIntensity);
+    const float wakeCalmScale = lerp(1.0, 0.28, saturate(downstreamWakeCalm));
+    const float bendEnergyScale = lerp(0.72, 1.24, saturate(bendOuterThalwegFactor));
+    const float targetRootMeanSquareSlope = lerp(0.032, 0.25, rippleIntensity) * wakeCalmScale * bendEnergyScale;
     const float fineResolveWeight = 1.0 - smoothstep(28.0, 95.0, eyeDistanceMeters);
     const float mediumResolveWeight = 1.0 - smoothstep(95.0, 260.0, eyeDistanceMeters);
     const float broadResolveWeight = 1.0 - smoothstep(320.0, 820.0, eyeDistanceMeters);
@@ -148,8 +153,8 @@ void applyTerrestrialFlowCurrentNormals(
 
     const float2 crossFlowUnit = float2(-phase.flowUnit.y, phase.flowUnit.x);
     const float2 directionalSlope =
-        (phase.flowUnit * (dot(rawSlope, phase.flowUnit) * 0.58) +
-         crossFlowUnit * (dot(rawSlope, crossFlowUnit) * 1.22)) * targetRootMeanSquareSlope;
+        (phase.flowUnit * (dot(rawSlope, phase.flowUnit) * 0.36) +
+         crossFlowUnit * (dot(rawSlope, crossFlowUnit) * 1.44)) * targetRootMeanSquareSlope;
     const float3 tangentEastUnit = normalize(float3(1.0, 0.0, 0.0) - radialUpUnit * radialUpUnit.x);
     const float3 tangentSouthUnit = normalize(cross(tangentEastUnit, radialUpUnit));
     float3 perturbedNormal =

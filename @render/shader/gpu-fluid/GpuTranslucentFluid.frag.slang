@@ -1,9 +1,8 @@
-// Cohesion note (~256 lines): per-tile Pass 2 translucent FluidChannel fragment shader combining full-range dual-cascade
-// JONSWAP wave normals, sub-voxel micro-capillary sun-glint wavelets, Toksvig roughness, Fresnel atmospheric/cloud sky
-// reflection, depth-safe 3D Snell refraction with Beer-Lambert Pope & Fry absorption, backlit wave-crest subsurface
-// scattering, Koepke (1984) breaking whitecap & shoreline swash foam, and marginal pancake/brash sea-ice floe blending.
-// References: Pope & Fry (1997); Hasselmann et al. (1973); Cox & Munk (1954); Koepke (1984);
-// Morel & Prieur (1977); Toksvig (2005); Perovich (1996); Hillaire (2020) (docs/credits.md).
+// Per-tile Pass 2 translucent FluidChannel fragment shader combining dual-cascade JONSWAP waves, SDF-guided river
+// flow advection (Vlachos 2010), obstacle wake & bend asymmetry, soft estuary sediment plumes, depth-safe 3D Snell
+// refraction, Pope & Fry absorption, unified whitewater/whitecap foam, shoreline meniscus feathering, and sea ice.
+// References: Pope & Fry (1997); Hasselmann et al. (1973); Cox & Munk (1954); Koepke (1984); Vlachos (2010);
+// Morel & Prieur (1977); Toksvig (2005); Perovich (1996); Chow (1959); Dietrich & Whiting (1989) (docs/credits.md).
 #include "gpu-fluid/GpuFluidCommon.slang"
 #include "gpu-fluid/GpuFluidTerrestrialFlow.slang"
 #include "gpu-fluid/GpuFluidWaterFoam.slang"
@@ -84,7 +83,9 @@ float4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
     float2 dominantWindChartUnit = float2(1.0, 0.0);
     const float localWaveExposure = resolveArchetypeFluidShelteredWaveExposure(
         uniforms, chartPositionMeters, stillWaterElevationMeters, baseLocalWaveExposure,
-        input.dominantWaveDirectionChart, dominantWindChartUnit);
+        input.dominantWaveDirectionAndEstuary.xy, dominantWindChartUnit);
+    const float estuaryPlumeTurbidity = saturate(input.dominantWaveDirectionAndEstuary.z);
+    const float4 flowDynamicsChannels = saturate(input.flowDynamicsChannels);
 
     // Clear the legacy local-flow SWE suppression disk so GPU JONSWAP swell, chop, and capillary waves run seamlessly
     // from 0 m under the camera out to the 60 km horizon without a flat glassy ring around the observer.
@@ -93,11 +94,17 @@ float4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
     const float elapsedWaveSeconds = fullRangeWaveField.elapsedSecondsWaveHeightIceDampingAndActive.x;
     const float elapsedFlowSeconds = max(elapsedWaveSeconds, max(uniforms.solarIrradianceAndLightingOptions.y, 0.0));
     const float flowSpeedMetersPerSecond = max(input.crustVelocityAndBedElevation.y, 0.0);
-    const float terrestrialAerationHint = saturate(input.crustVelocityAndBedElevation.x);
+    const float crustOrAerationChannel = saturate(input.crustVelocityAndBedElevation.x);
     const float baseSurfaceSlopeCosine = saturate(dot(baseNormalUnit, radialUpUnit));
-    const bool isTerrestrialChannelFlow =
-        (effectiveWaveHeightMeters <= 1.0e-4) &&
-        (flowSpeedMetersPerSecond > 0.04 || terrestrialAerationHint > 1.0e-3 || baseSurfaceSlopeCosine < 0.96);
+    // Continuous unified wave-regime weight: attenuates river currents smoothly as open-basin wave exposure rises.
+    const float flowVelocityDrive = smoothstep(0.04, 0.42, flowSpeedMetersPerSecond);
+    const float slopeChuteDrive = 1.0 - smoothstep(0.76, 0.96, baseSurfaceSlopeCosine);
+    const float terrestrialAerationDrive =
+        crustOrAerationChannel * (1.0 - smoothstep(0.02, 0.35, effectiveWaveHeightMeters));
+    const float channelFlowRegimeWeight = saturate(
+        max(max(flowVelocityDrive, slopeChuteDrive),
+            max(terrestrialAerationDrive, max(flowDynamicsChannels.x, flowDynamicsChannels.z))) *
+        (1.0 - 0.78 * smoothstep(0.30, 0.90, localWaveExposure)));
 
     float unresolvedWaveSlopeVariance = 0.0015;
     float3 fluidNormalUnit = baseNormalUnit;
@@ -112,15 +119,16 @@ float4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
     const float metersPerVoxelCell = 1.0 / max(float(uniforms.surfaceGrid.z), 1.0);
     const float2 flowVelocityChartMetersPerSecond = dominantWindChartUnit * flowSpeedMetersPerSecond;
     const float shorelineContactFactor = 1.0 - smoothstep(0.05, 0.65, fluidDepthHintMeters);
-    if (isTerrestrialChannelFlow) {
+    if (channelFlowRegimeWeight > 1.0e-3) {
         applyTerrestrialFlowCurrentNormals(
             uniforms.surfaceGrid.xy, chartPositionMeters, metersPerVoxelCell, elapsedFlowSeconds, eyeDistanceMeters,
-            flowSpeedMetersPerSecond, baseSurfaceSlopeCosine, terrestrialAerationHint, dominantWindChartUnit,
-            radialUpUnit, viewDirectionUnit, fluidNormalUnit, unresolvedWaveSlopeVariance);
+            flowSpeedMetersPerSecond, baseSurfaceSlopeCosine, terrestrialAerationDrive, dominantWindChartUnit,
+            radialUpUnit, viewDirectionUnit, fluidNormalUnit, unresolvedWaveSlopeVariance, flowDynamicsChannels.y,
+            flowDynamicsChannels.w, channelFlowRegimeWeight);
     }
     applySubVoxelAtmosphericMicroCapillaryWavelets(
         uniforms.surfaceGrid.xy, chartPositionMeters, metersPerVoxelCell,
-        isTerrestrialChannelFlow ? elapsedFlowSeconds : elapsedWaveSeconds, eyeDistanceMeters,
+        channelFlowRegimeWeight > 0.25 ? elapsedFlowSeconds : elapsedWaveSeconds, eyeDistanceMeters,
         atmospherePressureScale, shorelineContactFactor, localWaveExposure,
         max(effectiveWaveHeightMeters, fullRangeWaveField.elapsedSecondsWaveHeightIceDampingAndActive.y * localWaveExposure),
         dominantWindChartUnit, flowVelocityChartMetersPerSecond, radialUpUnit, viewDirectionUnit, fluidNormalUnit,
@@ -164,15 +172,16 @@ float4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
         columnLighting.effectiveRefractedLightCosine, columnLighting.flashlightDominanceWeight, 0.0);
 
     const float resolvedDepthMeters = max(refraction.submergedDepthMeters, fluidDepthHintMeters);
-    const float customSpectrumWeight =
-        hasVertexAbsorption * smoothstep(1.0e-3, 1.5e-2, length(absorptionCoefficientPerMeter - popeFryAbsorptionPerMeter));
+    const float customSpectrumWeight = saturate(max(
+        hasVertexAbsorption * smoothstep(1.0e-3, 1.5e-2, length(absorptionCoefficientPerMeter - popeFryAbsorptionPerMeter)),
+        max(estuaryPlumeTurbidity, flowDynamicsChannels.z * 0.45)));
     float3 underwaterRadianceRgb = refraction.underwaterWaterLeavingRadianceRgb;
     if (customSpectrumWeight > 1.0e-3) {
         const float3 customRadiativeColumn = evaluateCustomSpectrumWaterColumnRadiance(
             resolvedDepthMeters, absorptionCoefficientPerMeter, fluidNormalUnit, viewDirectionUnit,
             columnLighting.effectiveRefractedLightCosine, columnLighting.surfaceEntryTransmission,
             refraction.unrefractedSeabedLinearRadianceRgb, columnLighting.totalSubsurfaceIrradianceRgb,
-            isTerrestrialChannelFlow);
+            channelFlowRegimeWeight, flowDynamicsChannels.w, estuaryPlumeTurbidity, flowDynamicsChannels.z);
         underwaterRadianceRgb = lerp(underwaterRadianceRgb, customRadiativeColumn, customSpectrumWeight);
     }
 
@@ -186,47 +195,13 @@ float4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
         (1.0 - fresnelView) * (underwaterRadianceRgb + waveCrestSubsurfaceRadiance) +
         fresnelView * skyReflectionRadiance + columnLighting.directSpecularRadianceRgb;
 
-    if (isTerrestrialChannelFlow) {
-        const TerrestrialWhitewaterSample whitewater = evaluateTerrestrialCascadeWhitewater(
-            fluidPresence, baseSurfaceSlopeCosine, flowSpeedMetersPerSecond, terrestrialAerationHint,
-            uniforms.surfaceGrid.xyz, chartPositionMeters, metersPerVoxelCell, eyeDistanceMeters, elapsedFlowSeconds,
-            dominantWindChartUnit);
-        if (whitewater.foamCoverage > 1.0e-4) {
-            const float foamDirectionalModulation = 0.78 + 0.22 * saturate(dot(fluidNormalUnit, lighting.sunDirectionUnit));
-            preFogRadiance = lerp(
-                preFogRadiance,
-                whitewater.foamAlbedoRgb * columnLighting.airIncidentIrradianceRgb * foamDirectionalModulation,
-                whitewater.foamCoverage);
-        }
-    } else {
-        const float normalCosine = saturate(dot(fluidNormalUnit, baseNormalUnit));
-        const float resolvedNormalTilt = sqrt(max(1.0 - normalCosine * normalCosine, 0.0));
-        const float authoritativeBreakingFoam = saturate(input.crustVelocityAndBedElevation.x);
-        const float breakingWhitecapFraction = max(
-            authoritativeBreakingFoam,
-            evaluateFluidBreakingWhitecapFraction(
-                verticalWaveDisplacementMeters, waveSteepnessSignal, resolvedNormalTilt, effectiveWaveHeightMeters,
-                resolvedDepthMeters, localWaveExposure, iceCoverFraction, elapsedWaveSeconds, chartPositionMeters,
-                dominantWindChartUnit));
-        if (breakingWhitecapFraction > 1.0e-4) {
-            const float2 foamAdvectionVelocity =
-                length(flowVelocityChartMetersPerSecond) > 0.08
-                    ? flowVelocityChartMetersPerSecond
-                    : (dominantWindChartUnit * clamp(0.28 * effectiveWaveHeightMeters, 0.0, 0.90));
-            const float totalFoamCoverage = evaluateArchetypeFluidCellularFoamCoverage(
-                breakingWhitecapFraction, uniforms.surfaceGrid.xyz, chartPositionMeters, metersPerVoxelCell,
-                eyeDistanceMeters, elapsedWaveSeconds, foamAdvectionVelocity);
-            if (totalFoamCoverage > 1.0e-4) {
-                const float waveNormalDirectionalModulation =
-                    0.72 + 0.28 * saturate(dot(fluidNormalUnit, lighting.sunDirectionUnit));
-                preFogRadiance = lerp(
-                    preFogRadiance,
-                    fluidKoepkeWhitecapFoamAlbedoRgb * columnLighting.airIncidentIrradianceRgb *
-                        waveNormalDirectionalModulation,
-                    totalFoamCoverage);
-            }
-        }
-    }
+    preFogRadiance = applyUnifiedTranslucentFluidFoam(
+        preFogRadiance, fluidPresence, baseSurfaceSlopeCosine, flowSpeedMetersPerSecond, crustOrAerationChannel,
+        channelFlowRegimeWeight, localWaveExposure, verticalWaveDisplacementMeters, waveSteepnessSignal,
+        effectiveWaveHeightMeters, resolvedDepthMeters, iceCoverFraction, uniforms.surfaceGrid.xyz, chartPositionMeters,
+        metersPerVoxelCell, eyeDistanceMeters, elapsedFlowSeconds, elapsedWaveSeconds, dominantWindChartUnit,
+        flowVelocityChartMetersPerSecond, fluidNormalUnit, baseNormalUnit, lighting.sunDirectionUnit,
+        columnLighting.airIncidentIrradianceRgb, flowDynamicsChannels);
 
     const float pancakeIceCoverage =
         evaluateMarginalSeaIceFloeCoverage(iceCoverFraction, uniforms.surfaceGrid.xyz, chartPositionMeters, eyeDistanceMeters);
@@ -241,11 +216,12 @@ float4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
     }
 
     const float fadeDepthMeters =
-        (isTerrestrialChannelFlow && passUniforms.projectionNearFarAndOutputFlags.w > 0.5)
+        (passUniforms.projectionNearFarAndOutputFlags.w > 0.5 && channelFlowRegimeWeight > 0.15)
             ? max(refraction.submergedDepthMeters, 0.0)
             : max(resolvedDepthMeters, 0.02);
-    const float shorelineDepthFade =
-        saturate(fluidPresence * smoothstep(0.0, isTerrestrialChannelFlow ? 0.10 : 0.14, fadeDepthMeters));
+    const float shorelineDepthFade = saturate(
+        smoothstep(0.01, 0.24, fluidPresence) *
+        smoothstep(0.0, lerp(0.14, 0.12, channelFlowRegimeWeight), fadeDepthMeters));
     if (shorelineDepthFade < 0.999 && passUniforms.projectionNearFarAndOutputFlags.w > 0.5) {
         preFogRadiance = lerp(refraction.unrefractedSeabedLinearRadianceRgb, preFogRadiance, shorelineDepthFade);
     }

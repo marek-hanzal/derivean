@@ -90,26 +90,46 @@ FluidClipmapCellSample blendFluidClipmapFields(ColumnContextClipmapBuffer clipma
     const float weight10 = corners.bilinearFraction.x * (1.0 - corners.bilinearFraction.y);
     const float weight01 = (1.0 - corners.bilinearFraction.x) * corners.bilinearFraction.y;
     const float weight11 = corners.bilinearFraction.x * corners.bilinearFraction.y;
+    // Presence-weighted fluid attribute blending prevents dry bank corners (fluidSurface == solidBed) from tilting
+    // shoreline water elevations or polluting optical absorption and current velocity right at channel edges.
+    const float wetWeight00 = weight00 * cell00.fluidChannels.w;
+    const float wetWeight10 = weight10 * cell10.fluidChannels.w;
+    const float wetWeight01 = weight01 * cell01.fluidChannels.w;
+    const float wetWeight11 = weight11 * cell11.fluidChannels.w;
+    const float wetWeightSum = wetWeight00 + wetWeight10 + wetWeight01 + wetWeight11;
+    const bool hasWetCornerSupport = wetWeightSum > 1.0e-4;
+    const float inverseWetWeightSum = hasWetCornerSupport ? (1.0 / wetWeightSum) : 0.0;
+    const float fluidWeight00 = hasWetCornerSupport ? (wetWeight00 * inverseWetWeightSum) : weight00;
+    const float fluidWeight10 = hasWetCornerSupport ? (wetWeight10 * inverseWetWeightSum) : weight10;
+    const float fluidWeight01 = hasWetCornerSupport ? (wetWeight01 * inverseWetWeightSum) : weight01;
+    const float fluidWeight11 = hasWetCornerSupport ? (wetWeight11 * inverseWetWeightSum) : weight11;
+
     FluidClipmapCellSample result;
     result.solidBedElevationMeters = cell00.solidBedElevationMeters * weight00 +
                                      cell10.solidBedElevationMeters * weight10 +
                                      cell01.solidBedElevationMeters * weight01 +
                                      cell11.solidBedElevationMeters * weight11;
-    result.fluidSurfaceElevationMeters =
+    const float rawBilinearFluidElevationMeters =
         cell00.fluidSurfaceElevationMeters * weight00 + cell10.fluidSurfaceElevationMeters * weight10 +
         cell01.fluidSurfaceElevationMeters * weight01 + cell11.fluidSurfaceElevationMeters * weight11;
+    const float wetWeightedFluidElevationMeters =
+        cell00.fluidSurfaceElevationMeters * fluidWeight00 + cell10.fluidSurfaceElevationMeters * fluidWeight10 +
+        cell01.fluidSurfaceElevationMeters * fluidWeight01 + cell11.fluidSurfaceElevationMeters * fluidWeight11;
+    // Taking min(rawBilinear, wetWeighted) keeps water flat into uphill banks (never crawling up dry solidBed)
+    // while still tucking smoothly behind downhill cascade/rimstone cliffs (never floating over cliff drops).
+    result.fluidSurfaceElevationMeters = min(rawBilinearFluidElevationMeters, wetWeightedFluidElevationMeters);
     result.waterDepthMeters = cell00.waterDepthMeters * weight00 + cell10.waterDepthMeters * weight10 +
                               cell01.waterDepthMeters * weight01 + cell11.waterDepthMeters * weight11;
     result.fluidTemperatureKelvin =
-        cell00.fluidTemperatureKelvin * weight00 + cell10.fluidTemperatureKelvin * weight10 +
-        cell01.fluidTemperatureKelvin * weight01 + cell11.fluidTemperatureKelvin * weight11;
+        cell00.fluidTemperatureKelvin * fluidWeight00 + cell10.fluidTemperatureKelvin * fluidWeight10 +
+        cell01.fluidTemperatureKelvin * fluidWeight01 + cell11.fluidTemperatureKelvin * fluidWeight11;
     result.fluidChannels = cell00.fluidChannels * weight00 + cell10.fluidChannels * weight10 +
                            cell01.fluidChannels * weight01 + cell11.fluidChannels * weight11;
     result.fluidOpticsAndVelocity =
-        cell00.fluidOpticsAndVelocity * weight00 + cell10.fluidOpticsAndVelocity * weight10 +
-        cell01.fluidOpticsAndVelocity * weight01 + cell11.fluidOpticsAndVelocity * weight11;
-    result.fluidWaveAndFlow = cell00.fluidWaveAndFlow * weight00 + cell10.fluidWaveAndFlow * weight10 +
-                              cell01.fluidWaveAndFlow * weight01 + cell11.fluidWaveAndFlow * weight11;
+        cell00.fluidOpticsAndVelocity * fluidWeight00 + cell10.fluidOpticsAndVelocity * fluidWeight10 +
+        cell01.fluidOpticsAndVelocity * fluidWeight01 + cell11.fluidOpticsAndVelocity * fluidWeight11;
+    result.fluidWaveAndFlow = cell00.fluidWaveAndFlow * fluidWeight00 + cell10.fluidWaveAndFlow * fluidWeight10 +
+                              cell01.fluidWaveAndFlow * fluidWeight01 + cell11.fluidWaveAndFlow * fluidWeight11;
     const bool eastHalf = corners.bilinearFraction.x >= 0.5;
     const bool southHalf = corners.bilinearFraction.y >= 0.5;
     result.columnFlags = southHalf ? (eastHalf ? cell11.columnFlags : cell01.columnFlags)
