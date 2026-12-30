@@ -106,7 +106,7 @@ class PagedHistoryChannel final {
         candidateActive_ = false;
     }
 
-    [[nodiscard]] Record& operator[](std::size_t index) noexcept {
+    [[nodiscard]] Record& operator[](std::size_t index) {
         return storage_.recordAt(index);
     }
 
@@ -114,7 +114,7 @@ class PagedHistoryChannel final {
         return storage_.recordAt(index);
     }
 
-    [[nodiscard]] Record& front() noexcept {
+    [[nodiscard]] Record& front() {
         return (*this)[0U];
     }
 
@@ -122,7 +122,7 @@ class PagedHistoryChannel final {
         return (*this)[0U];
     }
 
-    [[nodiscard]] Record& back() noexcept {
+    [[nodiscard]] Record& back() {
         return (*this)[storage_.size() - 1U];
     }
 

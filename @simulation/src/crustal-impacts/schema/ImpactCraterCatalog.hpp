@@ -38,19 +38,14 @@ struct ImpactCraterCatalog {
     double elapsedBombardmentSeconds = 0.0;
     std::int64_t elapsedBombardmentWholeSeconds = 0;
     double elapsedBombardmentFractionalSeconds = 0.0;
-    std::uint64_t completedStepCount = 0U;
     double referenceGravityMetersPerSecondSquared = 9.81;
 
-    // Cumulative physical bolide mass, kinetic energy, impact melt, and count ledger across planetary history.
-    std::uint64_t cumulativeBolideCount = 0U;
+    // Cumulative physical bolide mass, kinetic energy, and impact melt ledger across planetary history.
     double cumulativeImpactorAccretedMassKilograms = 0.0;
     double cumulativeImpactorDeliveredKineticEnergyJoules = 0.0;
     double cumulativeImpactMeltVolumeCubicMeters = 0.0;
 
     history::PagedHistoryChannel<ImpactCraterRecord> macroCraters;
-    // Append-only immutable birth descriptions for retained macro craters, permanently indexed by
-    // HistoryEventRecord::payloadChannelIndex. Never compacted or reordered as macroCraters evolves.
-    history::PagedHistoryChannel<ImpactCraterRecord> craterBirthRecords;
     std::vector<float> cellImpactFluencePerSquareKilometer;
     std::vector<float> cellImpactBurialDepthMeters;
     std::vector<float> cellImpactDegradation;

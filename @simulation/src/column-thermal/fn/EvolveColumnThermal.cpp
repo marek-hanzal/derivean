@@ -17,11 +17,13 @@ namespace {
 
 void commitThermalClimateWarmStarts(const ThermalEvolutionContext& context, planetColumns::PlanetColumns& columns) {
     const std::uint32_t count = columns.columnCount();
-    if (context.oceanCirculationField.hasActiveOceanCirculation &&
-        context.oceanCirculationField.barotropicStreamfunctionCubicMetersPerSecond.size() == count) {
-        columnClimate::commitFloatWarmStartVector(
-            context.oceanCirculationField.barotropicStreamfunctionCubicMetersPerSecond,
-            columns.oceanStreamfunctionWarmStartCubicMetersPerSecond, false);
+    const columnClimate::PlanetaryOceanCirculationField& activeOceanField =
+        context.activeOceanCirculationField != nullptr ? *context.activeOceanCirculationField
+                                                       : context.oceanCirculationField;
+    if (activeOceanField.hasActiveOceanCirculation &&
+        activeOceanField.barotropicStreamfunctionCubicMetersPerSecond.size() == count) {
+        columnClimate::commitFloatWarmStartVector(activeOceanField.barotropicStreamfunctionCubicMetersPerSecond,
+                                                  columns.oceanStreamfunctionWarmStartCubicMetersPerSecond, false);
     }
     if (context.lateralClimateWorkspace.warmStartPotentialTemperatureKelvin.size() == count) {
         columnClimate::commitFloatWarmStartVector(context.lateralClimateWorkspace.warmStartPotentialTemperatureKelvin,

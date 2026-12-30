@@ -1,7 +1,6 @@
 #include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
 #include "spherical-multigrid/fn/SphericalHierarchyBuilderInternal.hpp"
 
-#include "matter/fn/MaterialTotals.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
@@ -106,127 +105,39 @@ SphericalHierarchyTransfer buildSphericalHierarchyLevelTransfer(
         const std::uint32_t parentCell = transfer.parentCoarseCellByFineCell[fineCell];
         transfer.fineChildrenByCoarseCell[writeCursors[parentCell]++] = fineCell;
     }
+
+    // Build transposed barycentric P1^T CSR in exact ascending fine-cell order for deterministic parallel gather.
+    std::vector<std::uint32_t> supportCounts(coarseGrid.totalCellCount, 0U);
+    for (std::uint32_t fineCell = 0U; fineCell < fineGrid.totalCellCount; ++fineCell) {
+        const auto& vertices = transfer.barycentricCoarseCells[fineCell];
+        const auto& weights = transfer.barycentricWeights[fineCell];
+        for (std::size_t corner = 0U; corner < 3U; ++corner) {
+            if (weights[corner] != 0.0) {
+                ++supportCounts[vertices[corner]];
+            }
+        }
+    }
+    transfer.barycentricSupportOffsetsByCoarseCell.assign(static_cast<std::size_t>(coarseGrid.totalCellCount) + 1U, 0U);
+    for (std::uint32_t coarseCell = 0U; coarseCell < coarseGrid.totalCellCount; ++coarseCell) {
+        transfer.barycentricSupportOffsetsByCoarseCell[static_cast<std::size_t>(coarseCell) + 1U] =
+            transfer.barycentricSupportOffsetsByCoarseCell[coarseCell] + supportCounts[coarseCell];
+    }
+    const std::uint32_t totalSupportEntries = transfer.barycentricSupportOffsetsByCoarseCell.back();
+    transfer.barycentricFineCellsByCoarseCell.resize(totalSupportEntries, 0U);
+    transfer.barycentricFineWeightsByCoarseCell.resize(totalSupportEntries, 0.0);
+    std::vector<std::uint32_t> supportWriteCursors = transfer.barycentricSupportOffsetsByCoarseCell;
+    for (std::uint32_t fineCell = 0U; fineCell < fineGrid.totalCellCount; ++fineCell) {
+        const auto& vertices = transfer.barycentricCoarseCells[fineCell];
+        const auto& weights = transfer.barycentricWeights[fineCell];
+        for (std::size_t corner = 0U; corner < 3U; ++corner) {
+            if (weights[corner] != 0.0) {
+                const std::uint32_t slot = supportWriteCursors[vertices[corner]]++;
+                transfer.barycentricFineCellsByCoarseCell[slot] = fineCell;
+                transfer.barycentricFineWeightsByCoarseCell[slot] = weights[corner];
+            }
+        }
+    }
     return transfer;
-}
-
-void populateMantleToSurfaceBarycentricSupport(const world::voronoiSphere::VoronoiSphereGrid& mantleGrid,
-                                               const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
-                                               MantleToSurfaceGridMapping& mapping) {
-    mapping.mantleColumnCount = mantleGrid.totalCellCount;
-    mapping.surfaceCellCount = surfaceGrid.totalCellCount;
-    mapping.parentMantleColumnBySurfaceCell.resize(surfaceGrid.totalCellCount, 0U);
-    mapping.barycentricMantleColumns.resize(surfaceGrid.totalCellCount);
-    mapping.barycentricMantleWeights.resize(surfaceGrid.totalCellCount);
-
-    std::vector<std::uint32_t> childCounts(mantleGrid.totalCellCount, 0U);
-    std::uint32_t hintTriangle = 0U;
-    for (std::uint32_t surfaceCell = 0U; surfaceCell < surfaceGrid.totalCellCount; ++surfaceCell) {
-        const auto location = world::voronoiSphere::locateDelaunayBarycentricWithHint(
-            mantleGrid, surfaceGrid.cellDirections[surfaceCell], hintTriangle);
-        mapping.parentMantleColumnBySurfaceCell[surfaceCell] = location.nearestCellIndex;
-        mapping.barycentricMantleColumns[surfaceCell] = location.vertexCellIndices;
-        std::array<double, 3> cleanedWeights = location.barycentricWeights;
-        double cleanedWeightSum = 0.0;
-        for (double& cornerWeight : cleanedWeights) {
-            if (!(cornerWeight > 1.0e-14)) {
-                cornerWeight = 0.0;
-            } else {
-                cleanedWeightSum += cornerWeight;
-            }
-        }
-        if (cleanedWeightSum > 0.0) {
-            const double inverseCleanedWeightSum = 1.0 / cleanedWeightSum;
-            for (double& cornerWeight : cleanedWeights) {
-                cornerWeight *= inverseCleanedWeightSum;
-            }
-        }
-        mapping.barycentricMantleWeights[surfaceCell] = cleanedWeights;
-        ++childCounts[location.nearestCellIndex];
-    }
-
-    mapping.surfaceChildrenOffsetsByMantleColumn.assign(static_cast<std::size_t>(mantleGrid.totalCellCount) + 1U, 0U);
-    for (std::uint32_t column = 0U; column < mantleGrid.totalCellCount; ++column) {
-        mapping.surfaceChildrenOffsetsByMantleColumn[static_cast<std::size_t>(column) + 1U] =
-            mapping.surfaceChildrenOffsetsByMantleColumn[column] + childCounts[column];
-    }
-    mapping.surfaceChildrenByMantleColumn.resize(surfaceGrid.totalCellCount, 0U);
-    std::vector<std::uint32_t> writeCursors = mapping.surfaceChildrenOffsetsByMantleColumn;
-    for (std::uint32_t surfaceCell = 0U; surfaceCell < surfaceGrid.totalCellCount; ++surfaceCell) {
-        const std::uint32_t parentColumn = mapping.parentMantleColumnBySurfaceCell[surfaceCell];
-        mapping.surfaceChildrenByMantleColumn[writeCursors[parentColumn]++] = surfaceCell;
-    }
-
-    // Build canonical transposed barycentric hat CSR (ascending surfaceCell per mantle column) and exact compensated
-    // solid-angle normalization weights for C0-smooth conservative mantle -> surface volume deposition.
-    std::vector<std::uint32_t> supportCounts(mantleGrid.totalCellCount, 0U);
-    std::vector<world::CompensatedSum> hatSolidAngleSums(mantleGrid.totalCellCount);
-    for (std::uint32_t surfaceCell = 0U; surfaceCell < surfaceGrid.totalCellCount; ++surfaceCell) {
-        const auto& stencilColumns = mapping.barycentricMantleColumns[surfaceCell];
-        const auto& stencilWeights = mapping.barycentricMantleWeights[surfaceCell];
-        const double cellSolidAngle = surfaceGrid.cellSolidAnglesSteradians[surfaceCell];
-        for (std::size_t corner = 0U; corner < 3U; ++corner) {
-            const double weight = stencilWeights[corner];
-            if (!(weight > 0.0)) {
-                continue;
-            }
-            const std::uint32_t column = stencilColumns[corner];
-            bool duplicateCorner = false;
-            for (std::size_t previous = 0U; previous < corner; ++previous) {
-                if (stencilWeights[previous] > 0.0 && stencilColumns[previous] == column) {
-                    duplicateCorner = true;
-                    break;
-                }
-            }
-            if (!duplicateCorner) {
-                ++supportCounts[column];
-            }
-            world::accumulate(hatSolidAngleSums[column], weight * cellSolidAngle);
-        }
-    }
-    mapping.barycentricHatSolidAnglesByMantleColumn.resize(mantleGrid.totalCellCount, 0.0);
-    for (std::uint32_t column = 0U; column < mantleGrid.totalCellCount; ++column) {
-        mapping.barycentricHatSolidAnglesByMantleColumn[column] = world::combined(hatSolidAngleSums[column]);
-    }
-    mapping.barycentricSupportOffsetsByMantleColumn.assign(static_cast<std::size_t>(mantleGrid.totalCellCount) + 1U,
-                                                           0U);
-    for (std::uint32_t column = 0U; column < mantleGrid.totalCellCount; ++column) {
-        mapping.barycentricSupportOffsetsByMantleColumn[static_cast<std::size_t>(column) + 1U] =
-            mapping.barycentricSupportOffsetsByMantleColumn[column] + supportCounts[column];
-    }
-    const std::uint32_t totalSupportEntries = mapping.barycentricSupportOffsetsByMantleColumn.back();
-    mapping.barycentricSupportCellsByMantleColumn.resize(totalSupportEntries, 0U);
-    mapping.barycentricSupportWeightsByMantleColumn.resize(totalSupportEntries, 0.0);
-    std::vector<std::uint32_t> supportWriteCursors = mapping.barycentricSupportOffsetsByMantleColumn;
-    for (std::uint32_t surfaceCell = 0U; surfaceCell < surfaceGrid.totalCellCount; ++surfaceCell) {
-        const auto& stencilColumns = mapping.barycentricMantleColumns[surfaceCell];
-        const auto& stencilWeights = mapping.barycentricMantleWeights[surfaceCell];
-        for (std::size_t corner = 0U; corner < 3U; ++corner) {
-            const double weight = stencilWeights[corner];
-            if (!(weight > 0.0)) {
-                continue;
-            }
-            const std::uint32_t column = stencilColumns[corner];
-            double combinedWeight = weight;
-            bool duplicateCorner = false;
-            for (std::size_t previous = 0U; previous < corner; ++previous) {
-                if (stencilWeights[previous] > 0.0 && stencilColumns[previous] == column) {
-                    duplicateCorner = true;
-                    break;
-                }
-            }
-            if (duplicateCorner) {
-                continue;
-            }
-            for (std::size_t later = corner + 1U; later < 3U; ++later) {
-                if (stencilWeights[later] > 0.0 && stencilColumns[later] == column) {
-                    combinedWeight += stencilWeights[later];
-                }
-            }
-            const std::uint32_t slot = supportWriteCursors[column]++;
-            mapping.barycentricSupportCellsByMantleColumn[slot] = surfaceCell;
-            mapping.barycentricSupportWeightsByMantleColumn[slot] = combinedWeight;
-        }
-    }
 }
 
 } // namespace detail

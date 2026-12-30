@@ -6,10 +6,19 @@
 #include "planet-evolution/schema/ZeroCompetenceMoltenStatus.hpp"
 #include "sample-time/schema/ExactSeconds.hpp"
 #include "sample-time/schema/PhysicalInterval.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 
 #include <cstdint>
 
 namespace derivean::simulation::planetEvolution::detail {
+
+struct PlanetCoolingRegimeSummary {
+    CrustCoolingTimescales coolingTimescales{};
+    ZeroCompetenceMoltenStatus moltenStatus{};
+    bool hasActiveFluidLid = false;
+    bool requiresThinLidSubwindowing = false;
+    bool hasActiveAtmospherePath = false;
+};
 
 inline constexpr double thinLithosphereSubwindowThresholdSeconds = 1.0e3 * chronology::secondsPerJulianYear;
 inline constexpr std::int64_t activeFluidLidScanWindowWholeSeconds = 100LL * chronology::secondsPerJulianYear;
@@ -22,8 +31,12 @@ inline constexpr double hotSilicateRockRainPressureThresholdPascals = 100.0;
 inline constexpr double maximumCoupledPhysicalStepSeconds = 5.0e6 * chronology::secondsPerJulianYear;
 inline constexpr double maximumRapidAtmosphereCoupledStepSeconds = 1.0e6 * chronology::secondsPerJulianYear;
 
-[[nodiscard]] CrustCoolingTimescales estimateCrustCoolingTimescales(
-    const planetColumns::PlanetColumns& columns) noexcept;
+// Fused parallel deterministic chunked scan replacing 5 separate serial full-planet cooling-regime passes.
+[[nodiscard]] PlanetCoolingRegimeSummary evaluatePlanetCoolingRegimeSummary(
+    const planetColumns::PlanetColumns& columns, core::WorkQueue* workQueue = nullptr) noexcept;
+
+[[nodiscard]] CrustCoolingTimescales estimateCrustCoolingTimescales(const planetColumns::PlanetColumns& columns,
+                                                                    core::WorkQueue* workQueue = nullptr) noexcept;
 
 [[nodiscard]] ZeroCompetenceMoltenStatus inspectZeroCompetenceMagmaOcean(
     const planetColumns::PlanetColumns& columns) noexcept;

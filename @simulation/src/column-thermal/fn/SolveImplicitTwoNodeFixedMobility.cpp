@@ -1,7 +1,11 @@
+// Cohesive implicit two-node fixed-mobility Backward-Euler solver (288 lines): solves exact piecewise-linear crust
+// and 3 GPa mantle enthalpy via direct depressed-quartic elimination with safeguarded Newton fallback and exact
+// closure.
 #include "column-thermal/fn/ColumnThermalSolverInternal.hpp"
 
 #include "column-thermal/constant/ColumnThermalConstants.hpp"
 #include "column-thermal/fn/RadiativeEquilibrium.hpp"
+#include "column-thermal/fn/SolveImplicitTwoNodeDepressedQuartic.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
@@ -119,54 +123,107 @@ ImplicitTwoNodeResult solveImplicitTwoNodeFixedMobilityPrepared(
     double derivative = 1.0;
 
     double crustTemperature = std::clamp(initialGuessCrustTemperatureKelvin, lowTemperature, highTemperature);
-    const double energyScale = std::max({initialCrustEnergyJoules, initialMantleEnergyJoules * 1.0e-4, 1.0});
-    bool evaluatedAtCurrentTemperature = false;
-    bool highBoundVerified = false;
-    for (int iteration = 0; iteration < 48; ++iteration) {
-        const double residual = evaluateResidualAndDerivative(crustTemperature, skinTemperature, skinTemperature,
-                                                              emittedEnergy, mantleTemperature, derivative);
-        evaluatedAtCurrentTemperature = true;
-        if (residual < 0.0) {
-            lowTemperature = crustTemperature;
-            if (!highBoundVerified) {
-                double boundSkinTemperature = 0.0;
-                double boundEmittedEnergy = 0.0;
-                double boundMantleTemperature = 0.0;
-                double boundDerivative = 1.0;
-                while (evaluateResidualAndDerivative(highTemperature, boundSkinTemperature, boundSkinTemperature,
-                                                     boundEmittedEnergy, boundMantleTemperature,
-                                                     boundDerivative) < 0.0 &&
-                       highTemperature < 1.0e5) {
-                    highTemperature *= 2.0;
-                }
-                highBoundVerified = true;
-            }
-        } else {
-            highTemperature = crustTemperature;
-            highBoundVerified = true;
+    bool solvedDirectlyByQuartic = false;
+    if (crustMass > 0.0 && surfaceConductance > 0.0 && areaDuration > 0.0) {
+        const DepressedQuarticSegmentInputs quarticInputs{
+            .initialCrustEnergyJoules = initialCrustEnergyJoules,
+            .crustMassKilograms = crustMass,
+            .crustMeltingSpecificHeatJoulesPerKilogramKelvin = meltingSpecificHeat,
+            .radiationFactor = radiationFactor,
+            .cosmicBackgroundFourthPower = cosmicBackgroundFourthPower,
+            .areaDuration = areaDuration,
+            .totalDownwellingFluxWattsPerSquareMeter = totalDownwellingFlux,
+            .surfaceConductanceWattsPerSquareMeterKelvin = surfaceConductance,
+            .mantleCrustConductanceTime = mantleCrustConductanceTime,
+            .coreConductanceAdiabatTime = coreConductanceTime * lowerMantleAdiabatMultiplier,
+            .mantleSolidCapacityJoulesPerKelvin = contextInOut.mantleSolidCapacityJoulesPerKelvin,
+            .mantleMeltingCapacityJoulesPerKelvin = contextInOut.mantleMeltingCapacityJoulesPerKelvin,
+            .inverseMantleSolidDenominator = inverseMantleSolidDenominator,
+            .inverseMantleMeltingDenominator = inverseMantleMeltingDenominator,
+            .mantleLatentEnergyTotalJoules = mantleLatentEnergyTotal,
+            .mantleSolidusRightHandThreshold = mantleSolidusRightHandThreshold,
+            .mantleLiquidusRightHandThreshold = mantleLiquidusRightHandThreshold,
+            .mantleRightHandBase = mantleRightHandBase,
+            .crustRadiogenicEnergyJoules = parameters.crustRadiogenicEnergyJoules,
+            .initialSkinTemperatureGuessKelvin = parameters.initialSkinTemperatureGuessKelvin,
+            .crustPhase = phase,
+            .mantlePhase = mantlePhase,
+        };
+        const std::uint8_t guessCrustSegment = classifyCrustEnthalpySegment(crustTemperature, phase);
+        const std::uint8_t guessMantleSegment =
+            classifyMantleEnthalpySegment(mantleRightHandBase + mantleCrustConductanceTime * crustTemperature,
+                                          mantleSolidusRightHandThreshold, mantleLiquidusRightHandThreshold);
+        DepressedQuarticTwoNodeSolution quarticSolution{};
+        std::uint8_t nextCrustSegment = guessCrustSegment;
+        std::uint8_t nextMantleSegment = guessMantleSegment;
+        solvedDirectlyByQuartic = trySolveDepressedQuarticSegment(quarticInputs, guessCrustSegment, guessMantleSegment,
+                                                                  quarticSolution, nextCrustSegment, nextMantleSegment);
+        if (!solvedDirectlyByQuartic &&
+            (nextCrustSegment != guessCrustSegment || nextMantleSegment != guessMantleSegment)) {
+            std::uint8_t secondCrustSegment = nextCrustSegment;
+            std::uint8_t secondMantleSegment = nextMantleSegment;
+            solvedDirectlyByQuartic =
+                trySolveDepressedQuarticSegment(quarticInputs, nextCrustSegment, nextMantleSegment, quarticSolution,
+                                                secondCrustSegment, secondMantleSegment);
         }
-        if (std::abs(residual) <= 1.0e-13 * energyScale ||
-            (highTemperature - lowTemperature) <= 1.0e-12 * std::max(1.0, crustTemperature)) {
-            break;
+        if (solvedDirectlyByQuartic) {
+            crustTemperature = quarticSolution.crustTemperatureKelvin;
+            skinTemperature = quarticSolution.skinTemperatureKelvin;
+            mantleTemperature = quarticSolution.mantleTemperatureKelvin;
+            emittedEnergy = quarticSolution.emittedEnergyJoules;
         }
-        double candidate = crustTemperature;
-        if (derivative > 0.0) {
-            const double step = residual / derivative;
-            if (std::abs(step) <= 1.0e-12 * std::max(1.0, crustTemperature)) {
-                break;
-            }
-            candidate = crustTemperature - step;
-        }
-        if (!(candidate > lowTemperature && candidate < highTemperature)) {
-            candidate = 0.5 * (lowTemperature + highTemperature);
-        }
-        crustTemperature = candidate;
-        evaluatedAtCurrentTemperature = false;
     }
 
-    if (!evaluatedAtCurrentTemperature) {
-        (void)evaluateResidualAndDerivative(crustTemperature, skinTemperature, skinTemperature, emittedEnergy,
-                                            mantleTemperature, derivative);
+    if (!solvedDirectlyByQuartic) {
+        const double energyScale = std::max({initialCrustEnergyJoules, initialMantleEnergyJoules * 1.0e-4, 1.0});
+        bool evaluatedAtCurrentTemperature = false;
+        bool highBoundVerified = false;
+        for (int iteration = 0; iteration < 48; ++iteration) {
+            const double residual = evaluateResidualAndDerivative(crustTemperature, skinTemperature, skinTemperature,
+                                                                  emittedEnergy, mantleTemperature, derivative);
+            evaluatedAtCurrentTemperature = true;
+            if (residual < 0.0) {
+                lowTemperature = crustTemperature;
+                if (!highBoundVerified) {
+                    double boundSkinTemperature = 0.0;
+                    double boundEmittedEnergy = 0.0;
+                    double boundMantleTemperature = 0.0;
+                    double boundDerivative = 1.0;
+                    while (evaluateResidualAndDerivative(highTemperature, boundSkinTemperature, boundSkinTemperature,
+                                                         boundEmittedEnergy, boundMantleTemperature,
+                                                         boundDerivative) < 0.0 &&
+                           highTemperature < 1.0e5) {
+                        highTemperature *= 2.0;
+                    }
+                    highBoundVerified = true;
+                }
+            } else {
+                highTemperature = crustTemperature;
+                highBoundVerified = true;
+            }
+            if (std::abs(residual) <= 1.0e-13 * energyScale ||
+                (highTemperature - lowTemperature) <= 1.0e-12 * std::max(1.0, crustTemperature)) {
+                break;
+            }
+            double candidate = crustTemperature;
+            if (derivative > 0.0) {
+                const double step = residual / derivative;
+                if (std::abs(step) <= 1.0e-12 * std::max(1.0, crustTemperature)) {
+                    break;
+                }
+                candidate = crustTemperature - step;
+            }
+            if (!(candidate > lowTemperature && candidate < highTemperature)) {
+                candidate = 0.5 * (lowTemperature + highTemperature);
+            }
+            crustTemperature = candidate;
+            evaluatedAtCurrentTemperature = false;
+        }
+
+        if (!evaluatedAtCurrentTemperature) {
+            (void)evaluateResidualAndDerivative(crustTemperature, skinTemperature, skinTemperature, emittedEnergy,
+                                                mantleTemperature, derivative);
+        }
     }
     const double coreHeatExtracted =
         coreConductanceTime * (parameters.coreTemperatureKelvin - lowerMantleAdiabatMultiplier * mantleTemperature);

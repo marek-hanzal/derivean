@@ -22,8 +22,7 @@ namespace derivean::simulation::columnImpacts::detail {
     planetColumns::PlanetColumns& columns, const time::PhysicalInterval& interval,
     const ColumnImpactSurfaceResurfacing& surfaceResurfacing, core::WorkQueue* workQueue);
 
-[[nodiscard]] bool prepareColumnImpactAdvectionWorkspace(const planetColumns::PlanetColumns& columns,
-                                                         std::size_t chunkSize,
+[[nodiscard]] bool prepareColumnImpactAdvectionWorkspace(planetColumns::PlanetColumns& columns, std::size_t chunkSize,
                                                          ColumnImpactAdvectionWorkspace& workspace,
                                                          core::WorkQueue* workQueue);
 

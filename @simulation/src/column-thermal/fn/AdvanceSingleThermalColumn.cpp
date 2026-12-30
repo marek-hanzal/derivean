@@ -23,7 +23,8 @@ ColumnThermalTotals evolveSingleThermalColumnSubstep(
     double mantleTurbulentConvectiveBasePrefactor, double coreTemperatureKelvin, double rawLatitudeFactor,
     double localGreenhouseBlanketingFactor, double surfaceInfraredTransmission, double atmosphericShortwaveAlbedo,
     double meanBareBondAlbedo, double globalEffectiveBondAlbedo, double lateralHeatFluxWattsPerSquareMeter,
-    double terrestrialSnowCoverFraction, bool atmosphereActive, const ThermalSubstepForcing& substep) noexcept {
+    double terrestrialSnowCoverFraction, bool atmosphereActive, const ThermalSubstepForcing& substep,
+    double* deferredStratifiedCrustThicknessOut, double* deferredEndMantleLiquidFractionOut) noexcept {
     const auto& grid = *columns.grid;
     const double areaSquareMeters = grid.cellAreasSquareMeters[columnIndex];
     const double solidAngle = grid.cellSolidAnglesSteradians[columnIndex];
@@ -133,12 +134,17 @@ ColumnThermalTotals evolveSingleThermalColumnSubstep(
     columns.basalHeatFluxWattsPerSquareMeter[columnIndex] = solved.mantleToCrustEnergyJoules * inverseAreaDuration;
 
     const double crustMeltMobility = solved.endMeltMobility;
-    const ColumnLithosphereThermalUpdate lithosphereUpdate = advanceColumnLithosphereAndKeelSmooth(
-        columns.lithosphereThicknessMeters[columnIndex], columns.cratonicKeelThicknessMeters[columnIndex],
-        stratifiedCrustThickness, solved.mantleTemperatureKelvin, solved.liquidFraction, solved.endMantleLiquidFraction,
-        substep.durationSeconds);
-    columns.lithosphereThicknessMeters[columnIndex] = lithosphereUpdate.lithosphereThicknessMeters;
-    columns.cratonicKeelThicknessMeters[columnIndex] = lithosphereUpdate.cratonicKeelThicknessMeters;
+    if (deferredStratifiedCrustThicknessOut != nullptr && deferredEndMantleLiquidFractionOut != nullptr) {
+        *deferredStratifiedCrustThicknessOut = stratifiedCrustThickness;
+        *deferredEndMantleLiquidFractionOut = solved.endMantleLiquidFraction;
+    } else {
+        const ColumnLithosphereThermalUpdate lithosphereUpdate = advanceColumnLithosphereAndKeelSmooth(
+            columns.lithosphereThicknessMeters[columnIndex], columns.cratonicKeelThicknessMeters[columnIndex],
+            stratifiedCrustThickness, solved.mantleTemperatureKelvin, solved.liquidFraction,
+            solved.endMantleLiquidFraction, substep.durationSeconds);
+        columns.lithosphereThicknessMeters[columnIndex] = lithosphereUpdate.lithosphereThicknessMeters;
+        columns.cratonicKeelThicknessMeters[columnIndex] = lithosphereUpdate.cratonicKeelThicknessMeters;
+    }
 
     // Exact phi_1 exponential integrator for dA/dt = (1 - m) - (m / tau) * A so crust age stays strictly dt-invariant
     // across partial-melt mobility regimes while collapsing smoothly to A += dt (solid) and A *= exp(-dt/tau) (molten).
@@ -148,12 +154,18 @@ ColumnThermalTotals evolveSingleThermalColumnSubstep(
     } else {
         const double erosionRatePerSecond = crustMeltMobility / moltenLithosphereErosionTimescaleSeconds;
         const double erosionOpticalDepth = erosionRatePerSecond * substep.durationSeconds;
-        const double ageRetention = erosionOpticalDepth > 0.0 ? std::exp(-erosionOpticalDepth) : 1.0;
-        const double ageIncrement =
-            erosionOpticalDepth <= 1.0e-8
-                ? ((1.0 - crustMeltMobility) * substep.durationSeconds * (1.0 - 0.5 * erosionOpticalDepth))
-                : ((1.0 - crustMeltMobility) * ((1.0 - ageRetention) / erosionRatePerSecond));
-        columns.crustAgeSeconds[columnIndex] = currentCrustAgeSeconds * ageRetention + ageIncrement;
+        if (erosionOpticalDepth <= 1.0e-8) {
+            // For optical depth <= 1e-8, exp(-x) = 1 - x + 0.5*x^2 to < 1.7e-25 (bit-exact on 100% of solid columns).
+            const double ageRetention =
+                erosionOpticalDepth > 0.0 ? (1.0 - erosionOpticalDepth * (1.0 - 0.5 * erosionOpticalDepth)) : 1.0;
+            const double ageIncrement =
+                (1.0 - crustMeltMobility) * substep.durationSeconds * (1.0 - 0.5 * erosionOpticalDepth);
+            columns.crustAgeSeconds[columnIndex] = currentCrustAgeSeconds * ageRetention + ageIncrement;
+        } else {
+            const double ageRetention = std::exp(-erosionOpticalDepth);
+            const double ageIncrement = (1.0 - crustMeltMobility) * ((1.0 - ageRetention) / erosionRatePerSecond);
+            columns.crustAgeSeconds[columnIndex] = currentCrustAgeSeconds * ageRetention + ageIncrement;
+        }
     }
 
     const double surfaceIceFraction = columns.surfaceIceFraction[columnIndex];

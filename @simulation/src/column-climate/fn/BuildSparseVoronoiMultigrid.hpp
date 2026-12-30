@@ -2,6 +2,7 @@
 
 #include "column-climate/schema/SparseVoronoiLinearSystem.hpp"
 #include "column-climate/schema/SparseVoronoiMultigridHierarchy.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 
 #include <cstdint>
 #include <span>
@@ -16,12 +17,14 @@ namespace derivean::simulation::columnClimate {
                                                         std::uint32_t finestSubdivisionLevel,
                                                         SparseVoronoiMultigridHierarchy& hierarchyOut,
                                                         double coarseCorrectionOverrelaxation = 1.0,
-                                                        std::span<const double> finestBaseTransportDiagonal = {});
+                                                        std::span<const double> finestBaseTransportDiagonal = {},
+                                                        core::WorkQueue* workQueue = nullptr);
 
 // Fast diagonal-only hierarchy update for Newton iterations with invariant off-diagonal transport weights: refreshes
 // coarse diagonal entries from (finestDiagonal - finestBaseTransportDiagonal) and re-factors the L1 dense LU.
 void refreshSparseVoronoiMultigridDiagonals(const SparseVoronoiLinearSystem& finestSystem,
                                             std::span<const double> finestBaseTransportDiagonal,
-                                            SparseVoronoiMultigridHierarchy& hierarchyInOut);
+                                            SparseVoronoiMultigridHierarchy& hierarchyInOut,
+                                            core::WorkQueue* workQueue = nullptr);
 
 } // namespace derivean::simulation::columnClimate

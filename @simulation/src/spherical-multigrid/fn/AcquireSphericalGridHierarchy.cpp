@@ -18,7 +18,6 @@ namespace {
 struct HierarchyCacheStorage {
     std::mutex cacheMutex;
     std::unordered_map<std::uint32_t, std::shared_ptr<const SphericalGridHierarchy>> hierarchies;
-    std::unordered_map<std::uint64_t, std::shared_ptr<const MantleToSurfaceGridMapping>> mappings;
 };
 
 HierarchyCacheStorage& getHierarchyCacheStorage() {
@@ -63,41 +62,6 @@ std::shared_ptr<const SphericalGridHierarchy> acquireSphericalGridHierarchy(std:
     auto& storage = getHierarchyCacheStorage();
     std::scoped_lock lock(storage.cacheMutex);
     const auto [iterator, inserted] = storage.hierarchies.emplace(clampedLevel, immutableHierarchy);
-    return iterator->second;
-}
-
-std::shared_ptr<const MantleToSurfaceGridMapping> acquireMantleToSurfaceGridMapping(
-    std::uint32_t mantleSubdivisionLevel, std::uint32_t surfaceSubdivisionLevel) {
-    const std::uint32_t clampedMantle =
-        std::clamp(mantleSubdivisionLevel, world::voronoiSphere::minimumPlanetarySubdivisionLevel,
-                   world::voronoiSphere::maximumPlanetarySubdivisionLevel);
-    const std::uint32_t clampedSurface =
-        std::clamp(surfaceSubdivisionLevel, clampedMantle, world::voronoiSphere::maximumPlanetarySubdivisionLevel);
-    const std::uint64_t cacheKey = (static_cast<std::uint64_t>(clampedMantle) << 32U) | clampedSurface;
-    {
-        auto& storage = getHierarchyCacheStorage();
-        std::scoped_lock lock(storage.cacheMutex);
-        if (const auto iterator = storage.mappings.find(cacheKey); iterator != storage.mappings.end()) {
-            return iterator->second;
-        }
-    }
-
-    auto mantleGrid = world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(clampedMantle, 1.0);
-    auto surfaceGrid = world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(clampedSurface, 1.0);
-    if (!mantleGrid || !surfaceGrid) {
-        return nullptr;
-    }
-
-    auto mapping = std::make_shared<MantleToSurfaceGridMapping>();
-    mapping->mantleSubdivisionLevel = clampedMantle;
-    mapping->surfaceSubdivisionLevel = clampedSurface;
-    detail::populateMantleToSurfaceBarycentricSupport(*mantleGrid, *surfaceGrid, *mapping);
-    detail::solveSinkhornAreaPreservingWeights(*mantleGrid, *surfaceGrid, *mapping);
-
-    std::shared_ptr<const MantleToSurfaceGridMapping> immutableMapping = std::move(mapping);
-    auto& storage = getHierarchyCacheStorage();
-    std::scoped_lock lock(storage.cacheMutex);
-    const auto [iterator, inserted] = storage.mappings.emplace(cacheKey, immutableMapping);
     return iterator->second;
 }
 

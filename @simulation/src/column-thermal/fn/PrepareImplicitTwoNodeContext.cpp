@@ -2,6 +2,7 @@
 
 #include "column-thermal/constant/ColumnThermalConstants.hpp"
 #include "column-thermal/fn/ColumnThermalSolver.hpp"
+#include "column-thermal/fn/FastErrorFunction.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
@@ -143,8 +144,8 @@ ImplicitTwoNodeResult solveMidpointPolishedThermalSubstep(
     const ImplicitTwoNodeParameters& parameters, PreparedImplicitTwoNodeContext& contextInOut) noexcept {
     const double resolvedStartMantleMobility = (startCrustMobility > minimumTurbulentMagmaConvectionMobility)
                                                    ? startMantleMobility
-                                                   : smoothMeltMobilityFactor(startMantleLiquidFraction);
-    const double endMantleMobility = smoothMeltMobilityFactor(trialResult.endMantleLiquidFraction);
+                                                   : evaluateFastColumnSmoothMeltMobility(startMantleLiquidFraction);
+    const double endMantleMobility = evaluateFastColumnSmoothMeltMobility(trialResult.endMantleLiquidFraction);
     if (std::abs(trialEndCrustMobility - startCrustMobility) <= 1.0e-5 &&
         std::abs(endMantleMobility - resolvedStartMantleMobility) <= 1.0e-5 &&
         std::abs(trialResult.crustTemperatureKelvin - startCrustTemperatureKelvin) <= 0.5 &&
@@ -167,8 +168,8 @@ ImplicitTwoNodeResult solveMidpointPolishedThermalSubstep(
         initialMantleEnergyJoules, initialCrustEnergyJoules, startMantleTemperatureKelvin, startCrustTemperatureKelvin,
         midpointCrustMobility, midpointMantleMobility, midpointCrustTemperatureKelvin, midpointMantleTemperatureKelvin,
         trialResult.crustTemperatureKelvin, polishParameters, contextInOut);
-    polished.endMeltMobility = smoothMeltMobilityFactor(polished.liquidFraction);
-    polished.endMantleMobility = smoothMeltMobilityFactor(polished.endMantleLiquidFraction);
+    polished.endMeltMobility = evaluateFastColumnSmoothMeltMobility(polished.liquidFraction);
+    polished.endMantleMobility = evaluateFastColumnSmoothMeltMobility(polished.endMantleLiquidFraction);
     return polished;
 }
 

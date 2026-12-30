@@ -87,9 +87,7 @@ std::expected<void, std::string> validatePlanetColumnsScalarsAndLedgers(const Pl
         !hasColumnCount(stratigraphy.exposedSurface.exposedFineClasticFraction) ||
         !hasColumnCount(stratigraphy.exposedSurface.exposedCarbonateFraction) ||
         !hasColumnCount(stratigraphy.exposedSurface.exposedEvaporiteFraction) ||
-        !hasColumnCount(stratigraphy.exposedSurface.exposedPorosityFraction) ||
-        !hasColumnCount(stratigraphy.exposedSurface.exposedCementationFraction) ||
-        !hasColumnCount(stratigraphy.exposedSurface.exposedBrittleDamageFraction)) {
+        !hasColumnCount(stratigraphy.exposedSurface.exposedCementationFraction)) {
         return std::unexpected("PlanetColumns stratigraphy state array sizes do not match carrier grid");
     }
     for (const auto& layer : stratigraphy.layers) {

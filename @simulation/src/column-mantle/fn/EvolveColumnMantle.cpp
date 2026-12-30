@@ -1,5 +1,6 @@
 #include "column-mantle/fn/EvolveColumnMantle.hpp"
 
+#include "chronology/constant/JulianTime.hpp"
 #include "column-mantle/constant/ColumnMantleConstants.hpp"
 #include "column-mantle/fn/EvaluatePoloidalMantleFlow.hpp"
 #include "column-mantle/fn/TransportMantleEnergy.hpp"
@@ -13,6 +14,18 @@
 #include <cstdint>
 
 namespace derivean::simulation::columnMantle {
+namespace {
+
+struct MantleValidationAndQuickScan {
+    std::uint8_t invalidMass = 0U;
+    std::uint8_t invalidEnergy = 0U;
+    std::uint8_t hasInitializedVelocity = 0U;
+    std::uint8_t hasMoltenSurface = 0U;
+    double maximumVelocityMetersPerSecond = 0.0;
+    double maximumBasalTractionPascals = 0.0;
+};
+
+} // namespace
 
 std::expected<ColumnMantleStepSummary, std::string> evolveColumnMantle(planetColumns::PlanetColumns& columns,
                                                                        const time::PhysicalInterval& interval,
@@ -34,18 +47,90 @@ std::expected<ColumnMantleStepSummary, std::string> evolveColumnMantle(planetCol
     if (columns.mantleMassKilograms.size() != cellCount || columns.mantleInternalEnergyJoules.size() != cellCount) {
         return std::unexpected("Column mantle evolution requires mantle mass and internal energy per column");
     }
-    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const double mantleMassKilograms = columns.mantleMassKilograms[cellIndex];
-        const double mantleInternalEnergyJoules = columns.mantleInternalEnergyJoules[cellIndex];
-        if (!std::isfinite(mantleMassKilograms) || mantleMassKilograms < 0.0) {
-            return std::unexpected("Column mantle evolution requires finite non-negative mantle mass");
-        }
-        if (!std::isfinite(mantleInternalEnergyJoules) || mantleInternalEnergyJoules < 0.0) {
-            return std::unexpected("Column mantle evolution requires finite non-negative mantle internal energy");
-        }
-    }
+
     const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
     const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
+    constexpr double quasiStaticDayTimeThresholdSeconds = 10.0 * chronology::secondsPerJulianYear;
+    const bool candidateDayTimeQuasiStatic = (durationSeconds <= quasiStaticDayTimeThresholdSeconds) &&
+                                             (columns.mantleBuoyancyPotentialKelvin.size() == cellCount) &&
+                                             (columns.mantleVelocityEastMetersPerSecond.size() == cellCount) &&
+                                             (columns.mantleVelocityNorthMetersPerSecond.size() == cellCount) &&
+                                             (columns.plateVelocityEastMetersPerSecond.size() == cellCount) &&
+                                             (columns.plateVelocityNorthMetersPerSecond.size() == cellCount) &&
+                                             (columns.surfaceLiquidFraction.size() == cellCount);
+
+    // Parallel validation fused with Day-Time quasi-static eligibility and summary check (eliminates serial scan).
+    planetColumns::DeterministicChunkBuffer<MantleValidationAndQuickScan> chunkScans(chunkCount);
+    MantleValidationAndQuickScan* scanPointer = chunkScans.data();
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, chunkSize, workQueue,
+        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            MantleValidationAndQuickScan local{};
+            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                const double mantleMassKilograms = columns.mantleMassKilograms[cellIndex];
+                const double mantleInternalEnergyJoules = columns.mantleInternalEnergyJoules[cellIndex];
+                if (!std::isfinite(mantleMassKilograms) || mantleMassKilograms < 0.0) {
+                    local.invalidMass = 1U;
+                    break;
+                }
+                if (!std::isfinite(mantleInternalEnergyJoules) || mantleInternalEnergyJoules < 0.0) {
+                    local.invalidEnergy = 1U;
+                    break;
+                }
+                if (candidateDayTimeQuasiStatic) {
+                    if (columns.surfaceLiquidFraction[cellIndex] > 0.0) {
+                        local.hasMoltenSurface = 1U;
+                    }
+                    const double velocityEast = columns.mantleVelocityEastMetersPerSecond[cellIndex];
+                    const double velocityNorth = columns.mantleVelocityNorthMetersPerSecond[cellIndex];
+                    if (velocityEast != 0.0 || velocityNorth != 0.0) {
+                        local.hasInitializedVelocity = 1U;
+                        const double speed = std::sqrt(velocityEast * velocityEast + velocityNorth * velocityNorth);
+                        local.maximumVelocityMetersPerSecond = std::max(local.maximumVelocityMetersPerSecond, speed);
+                        const double effectiveViscosity =
+                            computeEffectiveChannelViscosityPascalSeconds(columns.mantleTemperatureKelvin[cellIndex]);
+                        const double tractionFactor =
+                            (asthenosphereViscosityRatio * effectiveViscosity) / asthenosphereChannelThicknessMeters;
+                        const double tractionEast =
+                            tractionFactor * (velocityEast - columns.plateVelocityEastMetersPerSecond[cellIndex]);
+                        const double tractionNorth =
+                            tractionFactor * (velocityNorth - columns.plateVelocityNorthMetersPerSecond[cellIndex]);
+                        local.maximumBasalTractionPascals =
+                            std::max(local.maximumBasalTractionPascals,
+                                     std::sqrt(tractionEast * tractionEast + tractionNorth * tractionNorth));
+                    }
+                }
+            }
+            scanPointer[chunkIndex] = local;
+        });
+
+    bool hasInitializedVelocity = false;
+    bool hasMoltenSurface = false;
+    double quasiStaticMaxVelocity = 0.0;
+    double quasiStaticMaxTraction = 0.0;
+    for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+        if (scanPointer[chunkIndex].invalidMass != 0U) {
+            return std::unexpected("Column mantle evolution requires finite non-negative mantle mass");
+        }
+        if (scanPointer[chunkIndex].invalidEnergy != 0U) {
+            return std::unexpected("Column mantle evolution requires finite non-negative mantle internal energy");
+        }
+        hasInitializedVelocity = hasInitializedVelocity || (scanPointer[chunkIndex].hasInitializedVelocity != 0U);
+        hasMoltenSurface = hasMoltenSurface || (scanPointer[chunkIndex].hasMoltenSurface != 0U);
+        quasiStaticMaxVelocity =
+            std::max(quasiStaticMaxVelocity, scanPointer[chunkIndex].maximumVelocityMetersPerSecond);
+        quasiStaticMaxTraction = std::max(quasiStaticMaxTraction, scanPointer[chunkIndex].maximumBasalTractionPascals);
+    }
+
+    // On quasi-static Day-Time intervals (<= 10 yr) over a solid lid with initialized velocities, upper-mantle
+    // convective displacement is < 0.3 m across >= 100 km cells (CFL < 1e-6); skip all 4 Helmholtz solves cleanly.
+    if (candidateDayTimeQuasiStatic && hasInitializedVelocity && !hasMoltenSurface) {
+        ColumnMantleStepSummary summary{};
+        summary.maximumMantleVelocityMetersPerSecond = quasiStaticMaxVelocity;
+        summary.maximumBasalTractionPascals = quasiStaticMaxTraction;
+        return summary;
+    }
+
     const auto compactGeometry = planetColumns::acquireCompactColumnGridGeometry(grid);
 
     thread_local MantleEvolutionScratch evolutionScratch{};

@@ -13,7 +13,8 @@
 namespace derivean::simulation::columnClimate {
 namespace {
 
-void runCoarseVoronoiCycle(std::size_t coarseLevelIndex, SparseVoronoiMultigridHierarchy& hierarchy) {
+void runCoarseVoronoiCycle(std::size_t coarseLevelIndex, SparseVoronoiMultigridHierarchy& hierarchy,
+                           core::WorkQueue* activeWorkQueue) {
     const auto& level = hierarchy.coarseLevels[coarseLevelIndex];
     const std::span<const double> rightHandSide = hierarchy.coarseRightHandSides[coarseLevelIndex];
     const std::span<double> solution = hierarchy.coarseSolutions[coarseLevelIndex];
@@ -39,27 +40,48 @@ void runCoarseVoronoiCycle(std::size_t coarseLevelIndex, SparseVoronoiMultigridH
         return;
     }
 
-    std::ranges::fill(solution, 0.0);
-    detail::runCoarseGaussSeidelSweep(level, rightHandSide, solution, false);
+    const bool useParallelCoarseSmoother = (level.cellCount >= detail::sparseVoronoiParallelDispatchMinimumCells);
+    const std::size_t levelChunkSize = planetColumns::chooseDeterministicColumnChunkSize(level.cellCount);
+    std::span<double> activeSolution = solution;
+    if (useParallelCoarseSmoother) {
+        if (hierarchy.coarseSmootherScratch.size() < level.cellCount) {
+            hierarchy.coarseSmootherScratch.resize(level.cellCount, 0.0);
+        }
+        activeSolution = std::span<double>{hierarchy.coarseSmootherScratch.data(), level.cellCount};
+        detail::runCoarseChunkGaussSeidelPreSmooth(level, rightHandSide, activeSolution, levelChunkSize,
+                                                   activeWorkQueue);
+    } else {
+        std::ranges::fill(solution, 0.0);
+        detail::runCoarseGaussSeidelSweep(level, rightHandSide, solution, false);
+    }
 
     const std::size_t nextCoarseIndex = coarseLevelIndex - 1U;
     const auto& transfer = hierarchy.geometryHierarchy->transfersToCoarser[nextCoarseIndex];
     detail::computeCoarseResidualAndRestrict(
-        level, rightHandSide, solution, hierarchy.coarseResiduals[coarseLevelIndex], transfer,
-        hierarchy.coarseLevels[nextCoarseIndex], hierarchy.coarseRightHandSides[nextCoarseIndex]);
-    runCoarseVoronoiCycle(nextCoarseIndex, hierarchy);
+        level, rightHandSide, activeSolution, hierarchy.coarseResiduals[coarseLevelIndex], transfer,
+        hierarchy.coarseLevels[nextCoarseIndex], hierarchy.coarseRightHandSides[nextCoarseIndex], activeWorkQueue);
+    runCoarseVoronoiCycle(nextCoarseIndex, hierarchy, activeWorkQueue);
 
     const double overrelaxation = hierarchy.coarseCorrectionOverrelaxation;
     const double* coarseSolutionData = hierarchy.coarseSolutions[nextCoarseIndex].data();
     const auto* parentCells = transfer.parentCoarseCellByFineCell.data();
     const auto* activeMask = level.activeCellMask.data();
-    double* solutionData = solution.data();
-    for (std::uint32_t fineCell = 0U; fineCell < level.cellCount; ++fineCell) {
-        if (activeMask[fineCell] != 0U) {
-            solutionData[fineCell] += overrelaxation * coarseSolutionData[parentCells[fineCell]];
-        }
+    double* activeSolutionData = activeSolution.data();
+    planetColumns::dispatchDeterministicChunks(
+        level.cellCount, levelChunkSize, useParallelCoarseSmoother ? activeWorkQueue : nullptr,
+        [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            for (std::size_t fineCell = beginIndex; fineCell < endIndex; ++fineCell) {
+                if (activeMask[fineCell] != 0U) {
+                    activeSolutionData[fineCell] += overrelaxation * coarseSolutionData[parentCells[fineCell]];
+                }
+            }
+        });
+    if (useParallelCoarseSmoother) {
+        detail::runCoarseChunkGaussSeidelPostSmooth(level, rightHandSide, activeSolution, solution, levelChunkSize,
+                                                    activeWorkQueue);
+    } else {
+        detail::runCoarseGaussSeidelSweep(level, rightHandSide, solution, true);
     }
-    detail::runCoarseGaussSeidelSweep(level, rightHandSide, solution, true);
 }
 
 void ensureMultigridCycleScratch(const SparseVoronoiLinearSystem& finestSystem,
@@ -148,7 +170,7 @@ void applySparseVoronoiMultigridCycle(const SparseVoronoiLinearSystem& finestSys
             }
         });
 
-    runCoarseVoronoiCycle(topCoarseIndex, hierarchy);
+    runCoarseVoronoiCycle(topCoarseIndex, hierarchy, activeWorkQueue);
 
     const double overrelaxation = hierarchy.coarseCorrectionOverrelaxation;
     const double* topCoarseSolution = hierarchy.coarseSolutions[topCoarseIndex].data();

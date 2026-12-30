@@ -1,3 +1,5 @@
+// Cohesive sparse Voronoi multigrid smoothers and restriction kernels (292 lines): serial and deterministic chunk-local
+// forward/backward Gauss-Seidel smoothers plus parallel coarse residual restriction for 1T == NT bitwise parity.
 #pragma once
 
 #include "column-climate/fn/SparseVoronoiSolverPrimitives.hpp"
@@ -152,13 +154,83 @@ inline void runCoarseGaussSeidelSweep(const SparseVoronoiCoarseMatrixLevel& leve
     }
 }
 
-inline void computeCoarseResidualAndRestrict(const SparseVoronoiCoarseMatrixLevel& fineLevel,
-                                             std::span<const double> fineRightHandSide,
-                                             std::span<const double> fineSolution,
-                                             std::span<double> fineResidualScratch,
-                                             const sphericalMultigrid::SphericalHierarchyTransfer& transfer,
-                                             const SparseVoronoiCoarseMatrixLevel& coarseLevel,
-                                             std::span<double> coarseRightHandSide) noexcept {
+inline void runCoarseChunkGaussSeidelPreSmooth(const SparseVoronoiCoarseMatrixLevel& level,
+                                               std::span<const double> rightHandSide, std::span<double> solutionOut,
+                                               std::size_t chunkSize, core::WorkQueue* activeWorkQueue) {
+    const std::uint32_t cellCount = level.cellCount;
+    const auto* activeMask = level.activeCellMask.data();
+    const auto* rowOffsets = level.rowOffsets.data();
+    const auto* neighbors = level.neighborCellIndices.data();
+    const auto* offDiagonals = level.offDiagonalWeights.data();
+    const double* inverseDiagonals = level.inverseDiagonalWeights.data();
+    const double* rightHandSideData = rightHandSide.data();
+    double* solutionData = solutionOut.data();
+
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, chunkSize, activeWorkQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            for (std::size_t index = beginIndex; index < endIndex; ++index) {
+                const std::uint32_t cellIndex = static_cast<std::uint32_t>(index);
+                if (activeMask[cellIndex] == 0U) {
+                    solutionData[cellIndex] = 0.0;
+                    continue;
+                }
+                double offDiagonalSum = 0.0;
+                const std::uint32_t rowBegin = rowOffsets[cellIndex];
+                const std::uint32_t rowEnd = rowOffsets[cellIndex + 1U];
+                for (std::uint32_t entry = rowBegin; entry < rowEnd; ++entry) {
+                    const std::uint32_t neighborIndex = neighbors[entry];
+                    if (neighborIndex >= beginIndex && neighborIndex < cellIndex) {
+                        offDiagonalSum += offDiagonals[entry] * solutionData[neighborIndex];
+                    }
+                }
+                solutionData[cellIndex] = inverseDiagonals[cellIndex] * (rightHandSideData[cellIndex] - offDiagonalSum);
+            }
+        });
+}
+
+inline void runCoarseChunkGaussSeidelPostSmooth(const SparseVoronoiCoarseMatrixLevel& level,
+                                                std::span<const double> rightHandSide,
+                                                std::span<const double> sourceSolution,
+                                                std::span<double> targetSolutionOut, std::size_t chunkSize,
+                                                core::WorkQueue* activeWorkQueue) {
+    const std::uint32_t cellCount = level.cellCount;
+    const auto* activeMask = level.activeCellMask.data();
+    const auto* rowOffsets = level.rowOffsets.data();
+    const auto* neighbors = level.neighborCellIndices.data();
+    const auto* offDiagonals = level.offDiagonalWeights.data();
+    const double* inverseDiagonals = level.inverseDiagonalWeights.data();
+    const double* rightHandSideData = rightHandSide.data();
+    const double* sourceData = sourceSolution.data();
+    double* targetData = targetSolutionOut.data();
+
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, chunkSize, activeWorkQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            for (std::size_t index = endIndex; index-- > beginIndex;) {
+                const std::uint32_t cellIndex = static_cast<std::uint32_t>(index);
+                if (activeMask[cellIndex] == 0U) {
+                    targetData[cellIndex] = 0.0;
+                    continue;
+                }
+                double offDiagonalSum = 0.0;
+                const std::uint32_t rowBegin = rowOffsets[cellIndex];
+                const std::uint32_t rowEnd = rowOffsets[cellIndex + 1U];
+                for (std::uint32_t entry = rowBegin; entry < rowEnd; ++entry) {
+                    const std::uint32_t neighborIndex = neighbors[entry];
+                    const double neighborValue = (neighborIndex > cellIndex && neighborIndex < endIndex)
+                                                     ? targetData[neighborIndex]
+                                                     : sourceData[neighborIndex];
+                    offDiagonalSum += offDiagonals[entry] * neighborValue;
+                }
+                targetData[cellIndex] = inverseDiagonals[cellIndex] * (rightHandSideData[cellIndex] - offDiagonalSum);
+            }
+        });
+}
+
+inline void computeCoarseResidualAndRestrict(
+    const SparseVoronoiCoarseMatrixLevel& fineLevel, std::span<const double> fineRightHandSide,
+    std::span<const double> fineSolution, std::span<double> fineResidualScratch,
+    const sphericalMultigrid::SphericalHierarchyTransfer& transfer, const SparseVoronoiCoarseMatrixLevel& coarseLevel,
+    std::span<double> coarseRightHandSide, core::WorkQueue* activeWorkQueue = nullptr) noexcept {
     const std::uint32_t fineCount = fineLevel.cellCount;
     const auto* fineActive = fineLevel.activeCellMask.data();
     const auto* diagonals = fineLevel.diagonalWeights.data();
@@ -169,37 +241,49 @@ inline void computeCoarseResidualAndRestrict(const SparseVoronoiCoarseMatrixLeve
     const double* fineSolutionData = fineSolution.data();
     double* fineResidualData = fineResidualScratch.data();
 
-    for (std::uint32_t cellIndex = 0U; cellIndex < fineCount; ++cellIndex) {
-        if (fineActive[cellIndex] == 0U) {
-            fineResidualData[cellIndex] = 0.0;
-            continue;
-        }
-        double action = diagonals[cellIndex] * fineSolutionData[cellIndex];
-        const std::uint32_t rowBegin = rowOffsets[cellIndex];
-        const std::uint32_t rowEnd = rowOffsets[cellIndex + 1U];
-        for (std::uint32_t entry = rowBegin; entry < rowEnd; ++entry) {
-            action += offDiagonals[entry] * fineSolutionData[neighbors[entry]];
-        }
-        fineResidualData[cellIndex] = fineRightHandSideData[cellIndex] - action;
-    }
+    const std::size_t fineChunkSize = planetColumns::chooseDeterministicColumnChunkSize(fineCount);
+    core::WorkQueue* levelQueue = (fineCount >= sparseVoronoiParallelDispatchMinimumCells) ? activeWorkQueue : nullptr;
+    planetColumns::dispatchDeterministicChunks(
+        fineCount, fineChunkSize, levelQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            for (std::size_t index = beginIndex; index < endIndex; ++index) {
+                const std::uint32_t cellIndex = static_cast<std::uint32_t>(index);
+                if (fineActive[cellIndex] == 0U) {
+                    fineResidualData[cellIndex] = 0.0;
+                    continue;
+                }
+                double action = diagonals[cellIndex] * fineSolutionData[cellIndex];
+                const std::uint32_t rowBegin = rowOffsets[cellIndex];
+                const std::uint32_t rowEnd = rowOffsets[cellIndex + 1U];
+                for (std::uint32_t entry = rowBegin; entry < rowEnd; ++entry) {
+                    action += offDiagonals[entry] * fineSolutionData[neighbors[entry]];
+                }
+                fineResidualData[cellIndex] = fineRightHandSideData[cellIndex] - action;
+            }
+        });
 
     const auto* childOffsets = transfer.fineChildrenOffsetsByCoarseCell.data();
     const auto* fineChildren = transfer.fineChildrenByCoarseCell.data();
     const auto* coarseActive = coarseLevel.activeCellMask.data();
     double* coarseRightHandSideData = coarseRightHandSide.data();
-    for (std::uint32_t coarseCell = 0U; coarseCell < coarseLevel.cellCount; ++coarseCell) {
-        if (coarseActive[coarseCell] == 0U) {
-            coarseRightHandSideData[coarseCell] = 0.0;
-            continue;
-        }
-        double sum = 0.0;
-        const std::uint32_t childBegin = childOffsets[coarseCell];
-        const std::uint32_t childEnd = childOffsets[coarseCell + 1U];
-        for (std::uint32_t slot = childBegin; slot < childEnd; ++slot) {
-            sum += fineResidualData[fineChildren[slot]];
-        }
-        coarseRightHandSideData[coarseCell] = sum;
-    }
+    const std::size_t coarseChunkSize = planetColumns::chooseDeterministicColumnChunkSize(coarseLevel.cellCount);
+    planetColumns::dispatchDeterministicChunks(coarseLevel.cellCount, coarseChunkSize, levelQueue,
+                                               [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                                                   for (std::size_t index = beginIndex; index < endIndex; ++index) {
+                                                       const std::uint32_t coarseCell =
+                                                           static_cast<std::uint32_t>(index);
+                                                       if (coarseActive[coarseCell] == 0U) {
+                                                           coarseRightHandSideData[coarseCell] = 0.0;
+                                                           continue;
+                                                       }
+                                                       double sum = 0.0;
+                                                       const std::uint32_t childBegin = childOffsets[coarseCell];
+                                                       const std::uint32_t childEnd = childOffsets[coarseCell + 1U];
+                                                       for (std::uint32_t slot = childBegin; slot < childEnd; ++slot) {
+                                                           sum += fineResidualData[fineChildren[slot]];
+                                                       }
+                                                       coarseRightHandSideData[coarseCell] = sum;
+                                                   }
+                                               });
 }
 
 } // namespace derivean::simulation::columnClimate::detail

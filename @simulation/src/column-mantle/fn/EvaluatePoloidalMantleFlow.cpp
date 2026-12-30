@@ -4,9 +4,11 @@
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "thermodynamics/fn/HighwayMathBatch.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 
@@ -92,60 +94,95 @@ void evaluatePoloidalMantleVelocityAndTraction(
     const double* inverseAreas = grid.cellInverseAreasPerSquareMeter.data();
     const bool hasInverseAreas = grid.cellInverseAreasPerSquareMeter.size() == cellCount;
 
+    // Precompute exact Karato-Wu (1993) + Turcotte-Schubert (2014) Ra^(2/3) effective channel viscosity constants:
+    //   eta_eff(T) = eta_ref * exp((2/3) * clamp((E_a + P_ref * V_a) / R * (1 / max(T, 600) - 1 / T_ref), lnMin,
+    //   lnMax))
+    constexpr double referenceUpperMantleViscosity =
+        upperMantleToBulkReferenceViscosityRatio *
+        thermodynamics::forsteriteEquationOfState.solidReferenceViscosityPascalSeconds;
+    constexpr double referenceEnthalpyOverGasConstant =
+        (thermodynamics::forsteriteEquationOfState.solidActivationEnergyJoulesPerMole +
+         thermodynamics::forsteriteEquationOfState.solidReferencePressurePascals *
+             thermodynamics::forsteriteEquationOfState.activationVolumeCubicMetersPerMole) /
+        material::universalGasConstantJoulesPerMoleKelvin;
+    constexpr double inverseReferenceTemperature =
+        1.0 / thermodynamics::forsteriteEquationOfState.solidReferenceTemperatureKelvin;
+    const double minimumLogRatio =
+        std::log(minimumConvectingMantleViscosityPascalSeconds / referenceUpperMantleViscosity);
+    const double maximumLogRatio =
+        std::log(maximumConvectingMantleViscosityPascalSeconds / referenceUpperMantleViscosity);
+    constexpr double twoThirds = 2.0 / 3.0;
+    const double* mantleTemperatures = columns.mantleTemperatureKelvin.data();
+
     planetColumns::dispatchDeterministicChunks(
         cellCount, chunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             double localMaximumVelocity = 0.0;
             double localMaximumTraction = 0.0;
-            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
-                const double inverseArea = hasInverseAreas
-                                               ? inverseAreas[cellIndex]
-                                               : (1.0 / std::max(grid.cellAreasSquareMeters[cellIndex], 1.0));
-                const double potentialSelf = smoothedPotentialKelvin[cellIndex];
-                const std::size_t baseSlot = cellIndex * 6U;
-                core::Vector3Double gradient{};
-                for (std::uint8_t slot = 0U; slot < 6U; ++slot) {
-                    const double deltaPotential =
-                        smoothedPotentialKelvin[incidentNeighbors[baseSlot + slot]] - potentialSelf;
-                    const auto& halfTangent = halfLengthTangents[baseSlot + slot];
-                    gradient.coordinateX += halfTangent.coordinateX * deltaPotential;
-                    gradient.coordinateY += halfTangent.coordinateY * deltaPotential;
-                    gradient.coordinateZ += halfTangent.coordinateZ * deltaPotential;
-                }
-                gradient = core::scaleVector(gradient, inverseArea);
-                const auto& normal = grid.cellDirections[cellIndex];
-                gradient = core::subtractVectors(gradient,
-                                                 core::scaleVector(normal, core::computeDotProduct(gradient, normal)));
+            constexpr std::size_t viscosityTileSize = 64U;
+            alignas(64) std::array<double, viscosityTileSize> scaledExponents{};
+            alignas(64) std::array<double, viscosityTileSize> viscosityFactors{};
 
-                // Hot plumes (higher Phi_m) diverge outward down the gradient (-grad Phi_m) with local temperature-
-                // dependent Ra^(2/3) effective channel viscosity (hot plumes soften locally, focusing upwellings while
-                // cold downwellings stiffen).
-                const double localEffectiveChannelViscosity =
-                    computeEffectiveChannelViscosityPascalSeconds(columns.mantleTemperatureKelvin[cellIndex]);
-                const double localStokesVelocityFactor = stokesBuoyancyNumerator / localEffectiveChannelViscosity;
-                const core::Vector3Double velocity = core::scaleVector(gradient, -localStokesVelocityFactor);
-                if (mantleVelocityVectorsOutput != nullptr) {
-                    (*mantleVelocityVectorsOutput)[cellIndex] = velocity;
+            for (std::size_t tileBegin = beginIndex; tileBegin < endIndex; tileBegin += viscosityTileSize) {
+                const std::size_t tileCount = std::min(viscosityTileSize, endIndex - tileBegin);
+                for (std::size_t offset = 0U; offset < tileCount; ++offset) {
+                    const double clampedTemperature = std::max(mantleTemperatures[tileBegin + offset], 600.0);
+                    const double rawExponent =
+                        referenceEnthalpyOverGasConstant * ((1.0 / clampedTemperature) - inverseReferenceTemperature);
+                    scaledExponents[offset] = twoThirds * std::clamp(rawExponent, minimumLogRatio, maximumLogRatio);
                 }
-                if (!computeTractionAndSummary) {
-                    continue;
+                thermodynamics::evaluateExponentialBatchHighway(scaledExponents.data(), viscosityFactors.data(),
+                                                                tileCount);
+
+                for (std::size_t offset = 0U; offset < tileCount; ++offset) {
+                    const std::size_t cellIndex = tileBegin + offset;
+                    const double inverseArea = hasInverseAreas
+                                                   ? inverseAreas[cellIndex]
+                                                   : (1.0 / std::max(grid.cellAreasSquareMeters[cellIndex], 1.0));
+                    const double potentialSelf = smoothedPotentialKelvin[cellIndex];
+                    const std::size_t baseSlot = cellIndex * 6U;
+                    core::Vector3Double gradient{};
+                    for (std::uint8_t slot = 0U; slot < 6U; ++slot) {
+                        const double deltaPotential =
+                            smoothedPotentialKelvin[incidentNeighbors[baseSlot + slot]] - potentialSelf;
+                        const auto& halfTangent = halfLengthTangents[baseSlot + slot];
+                        gradient.coordinateX += halfTangent.coordinateX * deltaPotential;
+                        gradient.coordinateY += halfTangent.coordinateY * deltaPotential;
+                        gradient.coordinateZ += halfTangent.coordinateZ * deltaPotential;
+                    }
+                    gradient = core::scaleVector(gradient, inverseArea);
+                    const auto& normal = grid.cellDirections[cellIndex];
+                    gradient = core::subtractVectors(
+                        gradient, core::scaleVector(normal, core::computeDotProduct(gradient, normal)));
+
+                    const double localEffectiveChannelViscosity =
+                        referenceUpperMantleViscosity * viscosityFactors[offset];
+                    const double localStokesVelocityFactor = stokesBuoyancyNumerator / localEffectiveChannelViscosity;
+                    const core::Vector3Double velocity = core::scaleVector(gradient, -localStokesVelocityFactor);
+                    if (mantleVelocityVectorsOutput != nullptr) {
+                        (*mantleVelocityVectorsOutput)[cellIndex] = velocity;
+                    }
+                    if (!computeTractionAndSummary) {
+                        continue;
+                    }
+
+                    const double velocityEast = core::computeDotProduct(velocity, grid.cellEastTangents[cellIndex]);
+                    const double velocityNorth = core::computeDotProduct(velocity, grid.cellNorthTangents[cellIndex]);
+                    columns.mantleVelocityEastMetersPerSecond[cellIndex] = velocityEast;
+                    columns.mantleVelocityNorthMetersPerSecond[cellIndex] = velocityNorth;
+                    localMaximumVelocity = std::max(
+                        localMaximumVelocity, std::sqrt(velocityEast * velocityEast + velocityNorth * velocityNorth));
+
+                    const double localAsthenosphereViscosity =
+                        asthenosphereViscosityRatio * localEffectiveChannelViscosity;
+                    const double tractionFactor = localAsthenosphereViscosity / asthenosphereChannelThicknessMeters;
+                    const double tractionEast =
+                        tractionFactor * (velocityEast - columns.plateVelocityEastMetersPerSecond[cellIndex]);
+                    const double tractionNorth =
+                        tractionFactor * (velocityNorth - columns.plateVelocityNorthMetersPerSecond[cellIndex]);
+                    localMaximumTraction = std::max(
+                        localMaximumTraction, std::sqrt(tractionEast * tractionEast + tractionNorth * tractionNorth));
                 }
-
-                const double velocityEast = core::computeDotProduct(velocity, grid.cellEastTangents[cellIndex]);
-                const double velocityNorth = core::computeDotProduct(velocity, grid.cellNorthTangents[cellIndex]);
-                columns.mantleVelocityEastMetersPerSecond[cellIndex] = velocityEast;
-                columns.mantleVelocityNorthMetersPerSecond[cellIndex] = velocityNorth;
-                localMaximumVelocity = std::max(localMaximumVelocity,
-                                                std::sqrt(velocityEast * velocityEast + velocityNorth * velocityNorth));
-
-                const double localAsthenosphereViscosity = asthenosphereViscosityRatio * localEffectiveChannelViscosity;
-                const double tractionFactor = localAsthenosphereViscosity / asthenosphereChannelThicknessMeters;
-                const double tractionEast =
-                    tractionFactor * (velocityEast - columns.plateVelocityEastMetersPerSecond[cellIndex]);
-                const double tractionNorth =
-                    tractionFactor * (velocityNorth - columns.plateVelocityNorthMetersPerSecond[cellIndex]);
-                localMaximumTraction = std::max(localMaximumTraction,
-                                                std::sqrt(tractionEast * tractionEast + tractionNorth * tractionNorth));
             }
             if (computeTractionAndSummary) {
                 chunkMaximumVelocity[chunkIndex] = localMaximumVelocity;

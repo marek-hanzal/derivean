@@ -185,7 +185,6 @@ void commitBolideBatchLedger(planetColumns::PlanetColumns& targetColumns,
                          summary.escapedAngularMomentumKilogramMetersSquaredPerSecond);
 
     auto& targetCatalog = targetColumns.impactCraters;
-    targetCatalog.cumulativeBolideCount += summary.incomingBolideCount;
     targetCatalog.cumulativeImpactorAccretedMassKilograms += summary.accretedIronMassKilograms +
                                                              summary.accretedSilicateMassKilograms +
                                                              summary.accretedVolatileMassKilograms;

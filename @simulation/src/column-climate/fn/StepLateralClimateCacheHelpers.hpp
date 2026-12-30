@@ -34,10 +34,10 @@ inline constexpr double stepClimateCacheRelativeSurfaceWaterTolerance = 0.05;
     }
     if (stepClimateCache->lateralClimateAtmosphereActive != atmosphereActive ||
         stepClimateCache->lateralClimateUniformInsolation != columns.parameters.uniformInsolationControl ||
-        stepClimateCache->lateralClimateHasOceanCirculation != hasOceanCirculation) {
+        stepClimateCache->lateralClimateHasOceanCirculation != hasOceanCirculation ||
+        stepClimateCache->lateralClimateHasAnyMoltenSurfaceColumn != hasAnyMoltenSurfaceColumn) {
         return false;
     }
-    static_cast<void>(hasAnyMoltenSurfaceColumn);
     if (hasOceanCirculation &&
         !isOceanExtentWithinTolerance(oceanSignature, stepClimateCache->lateralClimateOceanSignature, cellCount)) {
         return false;
@@ -58,17 +58,15 @@ inline constexpr double stepClimateCacheRelativeSurfaceWaterTolerance = 0.05;
     return true;
 }
 
-inline void recordCachedLateralClimateForcing(
-    StepClimateTransferCache& stepClimateCache, const planetColumns::PlanetColumns& columns,
-    const LateralClimateThermalForcing& forcing, bool atmosphereActive, bool hasAnyMoltenSurfaceColumn,
-    bool hasOceanCirculation, const ActiveOceanMaskSignature& oceanSignature, double meanSurfaceTemperatureKelvin,
-    double greenhouseFactor, double solarConstantWattsPerSquareMeter, double bareBondAlbedo,
-    double substepDurationSeconds, double surfacePressurePascals, double totalSpatialSurfaceWaterMassKilograms,
-    bool hasAnySnowCover, std::uint32_t substepsSinceRefresh) {
+inline void recordCachedLateralClimateForcingMetadata(
+    StepClimateTransferCache& stepClimateCache, const planetColumns::PlanetColumns& columns, bool atmosphereActive,
+    bool hasAnyMoltenSurfaceColumn, bool hasOceanCirculation, const ActiveOceanMaskSignature& oceanSignature,
+    double meanSurfaceTemperatureKelvin, double greenhouseFactor, double solarConstantWattsPerSquareMeter,
+    double bareBondAlbedo, double substepDurationSeconds, double surfacePressurePascals,
+    double totalSpatialSurfaceWaterMassKilograms, bool hasAnySnowCover, std::uint32_t substepsSinceRefresh) noexcept {
     if (stepClimateCache.windGeneration == 0U) {
         return;
     }
-    stepClimateCache.lateralClimateForcing = forcing;
     stepClimateCache.lateralClimateOceanSignature = oceanSignature;
     stepClimateCache.lateralClimateMeanSurfaceTemperatureKelvin = meanSurfaceTemperatureKelvin;
     stepClimateCache.lateralClimateGreenhouseFactor = greenhouseFactor;
@@ -85,6 +83,24 @@ inline void recordCachedLateralClimateForcing(
     stepClimateCache.lateralClimateUniformInsolation = columns.parameters.uniformInsolationControl;
     stepClimateCache.lateralClimateHasAnyMoltenSurfaceColumn = hasAnyMoltenSurfaceColumn;
     stepClimateCache.hasLateralClimateForcing = true;
+}
+
+inline void recordCachedLateralClimateForcing(
+    StepClimateTransferCache& stepClimateCache, const planetColumns::PlanetColumns& columns,
+    const LateralClimateThermalForcing& forcing, bool atmosphereActive, bool hasAnyMoltenSurfaceColumn,
+    bool hasOceanCirculation, const ActiveOceanMaskSignature& oceanSignature, double meanSurfaceTemperatureKelvin,
+    double greenhouseFactor, double solarConstantWattsPerSquareMeter, double bareBondAlbedo,
+    double substepDurationSeconds, double surfacePressurePascals, double totalSpatialSurfaceWaterMassKilograms,
+    bool hasAnySnowCover, std::uint32_t substepsSinceRefresh) {
+    if (stepClimateCache.windGeneration == 0U) {
+        return;
+    }
+    stepClimateCache.lateralClimateForcing = forcing;
+    recordCachedLateralClimateForcingMetadata(
+        stepClimateCache, columns, atmosphereActive, hasAnyMoltenSurfaceColumn, hasOceanCirculation, oceanSignature,
+        meanSurfaceTemperatureKelvin, greenhouseFactor, solarConstantWattsPerSquareMeter, bareBondAlbedo,
+        substepDurationSeconds, surfacePressurePascals, totalSpatialSurfaceWaterMassKilograms, hasAnySnowCover,
+        substepsSinceRefresh);
 }
 
 } // namespace derivean::simulation::columnClimate

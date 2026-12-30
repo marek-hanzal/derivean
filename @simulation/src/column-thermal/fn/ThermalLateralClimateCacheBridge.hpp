@@ -10,17 +10,19 @@ namespace derivean::simulation::columnThermal::detail {
 
 inline void restoreCachedLateralClimateForcingIntoContext(
     const planetColumns::PlanetColumns& columns, const columnClimate::ActiveOceanMaskSignature& oceanSignature,
-    ThermalEvolutionContext& context, const columnClimate::StepClimateTransferCache* stepClimateCache) {
+    ThermalEvolutionContext& context, const columnClimate::StepClimateTransferCache* stepClimateCache) noexcept {
     if (context.needsCirculationContrastRefresh) {
         return;
     }
+    const bool hasOceanCirculation = (context.activeOceanCirculationField != nullptr) &&
+                                     context.activeOceanCirculationField->hasActiveOceanCirculation;
     if (!columnClimate::canReuseCachedLateralClimateForcing(
-            stepClimateCache, columns, context.atmosphereActive, context.hasAnyMoltenSurfaceColumn,
-            context.oceanCirculationField.hasActiveOceanCirculation, oceanSignature,
-            columns.atmosphere.surfacePressurePascals, context.totalSpatialSurfaceWaterMassKilograms)) {
+            stepClimateCache, columns, context.atmosphereActive, context.hasAnyMoltenSurfaceColumn, hasOceanCirculation,
+            oceanSignature, columns.atmosphere.surfacePressurePascals, context.totalSpatialSurfaceWaterMassKilograms)) {
         return;
     }
-    context.cachedLateralForcing = stepClimateCache->lateralClimateForcing;
+    // Zero-copy view directly onto stepClimateCache->lateralClimateForcing (saves ~1 MB memcpy per thermal call).
+    context.activeLateralForcing = &stepClimateCache->lateralClimateForcing;
     context.hasCachedLateralForcing = true;
     context.cachedLateralHasAnySnowCover = stepClimateCache->lateralClimateHasAnySnowCover;
     context.cachedLateralMeanTemperatureKelvin = stepClimateCache->lateralClimateMeanSurfaceTemperatureKelvin;
@@ -32,19 +34,19 @@ inline void restoreCachedLateralClimateForcingIntoContext(
     context.substepsSinceLateralForcingRefresh = stepClimateCache->lateralClimateSubstepsSinceRefresh;
 }
 
-inline void persistCachedLateralClimateForcingToStepCache(const planetColumns::PlanetColumns& columns,
-                                                          const ThermalEvolutionContext& context,
-                                                          columnClimate::StepClimateTransferCache* stepClimateCache) {
+inline void persistCachedLateralClimateForcingMetadataToStepCache(
+    const planetColumns::PlanetColumns& columns, const ThermalEvolutionContext& context,
+    columnClimate::StepClimateTransferCache* stepClimateCache) noexcept {
     if (stepClimateCache == nullptr || !context.hasCachedLateralForcing) {
         return;
     }
+    const bool hasOceanCirculation = (context.activeOceanCirculationField != nullptr) &&
+                                     context.activeOceanCirculationField->hasActiveOceanCirculation;
     const columnClimate::ActiveOceanMaskSignature& oceanSignature =
-        context.oceanCirculationField.hasActiveOceanCirculation ? stepClimateCache->oceanSignature
-                                                                : stepClimateCache->windOceanSignature;
-    columnClimate::recordCachedLateralClimateForcing(
-        *stepClimateCache, columns, context.cachedLateralForcing, context.atmosphereActive,
-        context.hasAnyMoltenSurfaceColumn, context.oceanCirculationField.hasActiveOceanCirculation, oceanSignature,
-        context.cachedLateralMeanTemperatureKelvin, context.cachedLateralGreenhouseFactor,
+        hasOceanCirculation ? stepClimateCache->oceanSignature : stepClimateCache->windOceanSignature;
+    columnClimate::recordCachedLateralClimateForcingMetadata(
+        *stepClimateCache, columns, context.atmosphereActive, context.hasAnyMoltenSurfaceColumn, hasOceanCirculation,
+        oceanSignature, context.cachedLateralMeanTemperatureKelvin, context.cachedLateralGreenhouseFactor,
         context.cachedLateralSolarConstantWattsPerSquareMeter, context.cachedLateralBareBondAlbedo,
         context.cachedLateralSubstepDurationSeconds, columns.atmosphere.surfacePressurePascals,
         context.totalSpatialSurfaceWaterMassKilograms, context.cachedLateralHasAnySnowCover,

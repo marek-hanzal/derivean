@@ -35,6 +35,9 @@ inline void resetThermalEvolutionContextForCall(ThermalEvolutionContext& context
     columnClimate::clearLateralClimateSurfaceScan(context.surfaceScan);
     context.lateralClimateWorkspace.warmStartPotentialTemperatureKelvin.clear();
     columnClimate::clearLateralClimateThermalForcing(context.cachedLateralForcing);
+    context.activeSurfaceWindField = &context.surfaceWindField;
+    context.activeOceanCirculationField = &context.oceanCirculationField;
+    context.activeLateralForcing = &context.cachedLateralForcing;
 
     context.hasCachedLateralForcing = false;
     context.cachedLateralHasAnySnowCover = false;

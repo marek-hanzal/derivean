@@ -133,7 +133,6 @@ std::expected<void, std::string> advectAndRelaxColumnImpactCatalog(
                                                       ? 0.0
                                                       : (static_cast<double>(intervalEnd.fractionalNumerator) /
                                                          static_cast<double>(intervalEnd.fractionalDenominator));
-    catalog.completedStepCount += 1U;
     return {};
 }
 

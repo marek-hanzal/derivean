@@ -18,8 +18,4 @@ namespace derivean::simulation::sphericalMultigrid {
 [[nodiscard]] std::shared_ptr<const SphericalGridHierarchy> acquireSphericalGridHierarchy(
     std::uint32_t finestSubdivisionLevel);
 
-// Acquires a cached conservative geometric mapping between mantleSubdivisionLevel and surfaceSubdivisionLevel.
-[[nodiscard]] std::shared_ptr<const MantleToSurfaceGridMapping> acquireMantleToSurfaceGridMapping(
-    std::uint32_t mantleSubdivisionLevel, std::uint32_t surfaceSubdivisionLevel);
-
 } // namespace derivean::simulation::sphericalMultigrid

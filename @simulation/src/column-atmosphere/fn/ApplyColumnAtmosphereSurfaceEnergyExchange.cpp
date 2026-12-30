@@ -178,7 +178,9 @@ double transferCrustThermalEnergyWithWeights(planetColumns::PlanetColumns& colum
     }
 
     // Water-filling remainder redistribution when one or more cold columns clamp at their CMB internal energy floor.
-    std::vector<double> columnWithdrawnEnergy(cellCount, 0.0);
+    thread_local std::vector<double> threadLocalColumnWithdrawnEnergy;
+    threadLocalColumnWithdrawnEnergy.assign(cellCount, 0.0);
+    double* const columnWithdrawnEnergy = threadLocalColumnWithdrawnEnergy.data();
     double remainingWithdrawal = requestedWithdrawal;
     for (int redistributionPass = 0; redistributionPass < 32; ++redistributionPass) {
         if (!(remainingWithdrawal > 1.0e-15 * requestedWithdrawal)) {

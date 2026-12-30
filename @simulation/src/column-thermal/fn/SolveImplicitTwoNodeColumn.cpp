@@ -2,6 +2,7 @@
 
 #include "chronology/constant/JulianTime.hpp"
 #include "column-thermal/fn/ColumnThermalSolverInternal.hpp"
+#include "column-thermal/fn/FastErrorFunction.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 
@@ -98,7 +99,8 @@ namespace {
                 currentCrustTemperatureKelvin, currentCrustMobility, currentMantleMobility,
                 currentCrustTemperatureKelvin, currentMantleTemperatureKelvin, currentCrustTemperatureKelvin,
                 substepParameters, contextInOut);
-            const double trialEndCrustMobility = smoothMeltMobilityFactor(trialResult.liquidFraction);
+            const double trialEndCrustMobility =
+                detail::evaluateFastColumnSmoothMeltMobility(trialResult.liquidFraction);
             const bool crossesTurbulentTransition =
                 std::max(currentCrustMobility, trialEndCrustMobility) > minimumTurbulentMagmaConvectionMobility;
             const bool needsShrink =
@@ -185,7 +187,7 @@ ImplicitTwoNodeResult solveImplicitTwoNodeThermalStep(double initialMantleEnergy
     constexpr double adaptiveTransientMobilityDeltaThreshold = 0.03;
     constexpr double adaptiveTransientTemperatureDeltaKelvin = 80.0;
 
-    const double startCrustMobility = smoothMeltMobilityFactor(initialLiquidFraction);
+    const double startCrustMobility = detail::evaluateFastColumnSmoothMeltMobility(initialLiquidFraction);
     detail::PreparedImplicitTwoNodeContext context =
         detail::prepareImplicitTwoNodeContext(parameters, startCrustMobility > minimumTurbulentMagmaConvectionMobility);
     const auto startMantleState =
@@ -198,15 +200,16 @@ ImplicitTwoNodeResult solveImplicitTwoNodeThermalStep(double initialMantleEnergy
                   initialCrustEnergyJoules / parameters.crustMassKilograms, context.crustPhase)
                   .temperatureKelvin
             : startMantleState.temperatureKelvin;
-    const double startMantleMobility = (startCrustMobility > minimumTurbulentMagmaConvectionMobility)
-                                           ? smoothMeltMobilityFactor(startMantleState.liquidFraction)
-                                           : 0.0;
+    const double startMantleMobility =
+        (startCrustMobility > minimumTurbulentMagmaConvectionMobility)
+            ? detail::evaluateFastColumnSmoothMeltMobility(startMantleState.liquidFraction)
+            : 0.0;
 
     ImplicitTwoNodeResult solved = detail::solveImplicitTwoNodeFixedMobilityPrepared(
         initialMantleEnergyJoules, initialCrustEnergyJoules, startMantleState.temperatureKelvin, startCrustTemperature,
         startCrustMobility, startMantleMobility, startCrustTemperature, startMantleState.temperatureKelvin,
         startCrustTemperature, parameters, context);
-    const double endCrustMobility = smoothMeltMobilityFactor(solved.liquidFraction);
+    const double endCrustMobility = detail::evaluateFastColumnSmoothMeltMobility(solved.liquidFraction);
     if (std::max(startCrustMobility, endCrustMobility) > minimumTurbulentMagmaConvectionMobility) {
         const double mobilityDelta = std::abs(endCrustMobility - startCrustMobility);
         const double crustTemperatureDelta = std::abs(solved.crustTemperatureKelvin - startCrustTemperature);

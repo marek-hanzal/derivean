@@ -170,12 +170,6 @@ void buildBasinRoutingBedrockElevations(const planetColumns::PlanetColumns& colu
         });
 }
 
-void reconstructUnloadedBedrockElevations(const planetColumns::PlanetColumns& columns,
-                                          std::vector<double>& unloadedBedrockElevationsOut,
-                                          core::WorkQueue* workQueue) {
-    buildBasinRoutingBedrockElevations(columns, unloadedBedrockElevationsOut, true, workQueue);
-}
-
 double computeWaterBoilingPointKelvin(double surfacePressurePascals) noexcept {
     if (!std::isfinite(surfacePressurePascals) || !(surfacePressurePascals > 0.0)) {
         return 0.0;

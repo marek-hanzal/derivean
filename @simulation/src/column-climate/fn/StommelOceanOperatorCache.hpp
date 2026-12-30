@@ -171,8 +171,8 @@ inline void assembleStommelOceanSystemAndMultigrid(const world::voronoiSphere::V
             }
         });
 
-    cache.hasMultigrid =
-        buildSparseVoronoiMultigridHierarchy(cache.stommelSystem, grid.subdivisionLevel, cache.stommelMultigrid, 1.0);
+    cache.hasMultigrid = buildSparseVoronoiMultigridHierarchy(cache.stommelSystem, grid.subdivisionLevel,
+                                                              cache.stommelMultigrid, 1.0, {}, activeWorkQueue);
     cache.subdivisionLevel = grid.subdivisionLevel;
     cache.lloydRelaxationIterations = grid.lloydRelaxationIterations;
     cache.cellCount = cellCount;

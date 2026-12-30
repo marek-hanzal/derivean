@@ -1,48 +1,41 @@
+// Cohesive planetary cooling-regime classifier (317 lines): fuses five full-planet magma-ocean, fluid-lid, thin-lid,
+// cooling-timescale, and atmosphere-activity scans into one parallel deterministic chunked reduction (1T == NT).
 #include "planet-evolution/fn/EvaluatePlanetCoolingRegime.hpp"
 
 #include "column-impacts/fn/SampleColumnImpactProperties.hpp"
+#include "column-thermal/fn/ColumnThermalSolver.hpp"
+#include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
+#include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 
 namespace derivean::simulation::planetEvolution::detail {
+namespace {
 
-// Estimates the physical radiative cooling timescales [s] from current planetary surface/mantle state:
-// 1. crustAndMantleLockUpSeconds: time across the next Delta-phi ~ 0.15 solidification step including coupled
-//    upper-mantle enthalpy + latent heat while convecting above 3 GPa lock-up. Automatically tightens to < 1 yr during
-//    fast vacuum crust quench (preventing P1-T9 overshoot past phi = 0.438) and widens to ~1..10 kyr under thick steam.
-// 2. silicateRadiativeQuenchSeconds: time to cool the radiating basalt crust by Delta T = 20 K at current mean surface
-//    temperature and atmospheric greenhouse blanketing, clamped to [60 s, 1000 yr].
-CrustCoolingTimescales estimateCrustCoolingTimescales(const planetColumns::PlanetColumns& columns) noexcept {
-    CrustCoolingTimescales timescales{};
-    const std::uint32_t cellCount = columns.columnCount();
-    if (cellCount == 0U || !columns.grid) {
-        return timescales;
-    }
-    const auto& grid = *columns.grid;
+struct CoolingRegimeChunkReduction {
     double weightedTemperature = 0.0;
     double weightedMantleTemperature = 0.0;
     double weightedSolidAngle = 0.0;
     double minimumCrustMassPerArea = 1.0e30;
     double minimumMantleMassPerArea = 1.0e30;
-    for (std::uint32_t columnIndex = 0U; columnIndex < cellCount; ++columnIndex) {
-        const double solidAngle = grid.cellSolidAnglesSteradians[columnIndex];
-        weightedTemperature += solidAngle * columns.surfaceTemperatureKelvin[columnIndex];
-        weightedMantleTemperature += solidAngle * columns.mantleTemperatureKelvin[columnIndex];
-        weightedSolidAngle += solidAngle;
-        const double area = std::max(grid.cellAreasSquareMeters[columnIndex], 1.0);
-        const double crustMassPerArea =
-            (columns.basaltMassKilograms[columnIndex] + columns.felsicMassKilograms[columnIndex] +
-             columns.surfaceIronMassKilograms[columnIndex]) /
-            area;
-        const double mantleMassPerArea = columns.mantleMassKilograms[columnIndex] / area;
-        minimumCrustMassPerArea = std::min(minimumCrustMassPerArea, crustMassPerArea);
-        minimumMantleMassPerArea = std::min(minimumMantleMassPerArea, mantleMassPerArea);
-    }
+    std::uint32_t fluidLidCount = 0U;
+    std::uint32_t thinLidCount = 0U;
+    std::uint8_t allZeroCompetence = 1U;
+    std::uint8_t allDeepMolten = 1U;
+    std::uint8_t anyHotSilicateSurface = 0U;
+    std::uint8_t anySurfaceWaterOrHotCrust = 0U;
+};
+
+[[nodiscard]] CrustCoolingTimescales finalizeCrustCoolingTimescales(
+    const planetColumns::PlanetColumns& columns, double weightedTemperature, double weightedMantleTemperature,
+    double weightedSolidAngle, double minimumCrustMassPerArea, double minimumMantleMassPerArea) noexcept {
+    CrustCoolingTimescales timescales{};
     const double meanSurfaceTemperature =
         weightedSolidAngle > 0.0 ? std::max(weightedTemperature / weightedSolidAngle, 200.0) : 1400.0;
     const double meanMantleTemperature =
@@ -62,8 +55,7 @@ CrustCoolingTimescales estimateCrustCoolingTimescales(const planetColumns::Plane
                                             30.0 * planetColumns::basaltSpecificHeatCapacityJoulesPerKilogramKelvin);
     const auto& mantlePhase = planetColumns::upperMantlePhaseProperties();
     const double mantleLiquidFraction = planetColumns::mantleLiquidFractionFromTemperature(meanMantleTemperature);
-    const double mantleMobility =
-        0.5 * (1.0 + std::erf((mantleLiquidFraction - planetColumns::crustMeltPercolationThreshold) / 0.08));
+    const double mantleMobility = columnThermal::smoothMeltMobilityFactor(mantleLiquidFraction);
     const double mantleBandEnthalpyPerSquareMeter =
         mantleMobility * std::max(minimumMantleMassPerArea, 1.0e6) *
         (0.05 * mantlePhase.latentHeatJoulesPerKilogram + 25.0 * mantlePhase.specificHeatJoulesPerKilogramKelvin);
@@ -80,33 +72,154 @@ CrustCoolingTimescales estimateCrustCoolingTimescales(const planetColumns::Plane
     return timescales;
 }
 
-// Evaluates whether every column lies safely above Costa percolation solid-crust competence onset (competence == 0.0
-// identically for all phi >= 0.44; safety margin phi >= 0.55 guarantees every bolide is a molten splash with zero
-// crater or brittle fracture even across a batched magma-ocean cooling window). Scans all columns unconditionally so
-// anyHotSilicateSurface is strictly invariant to column ordering.
-ZeroCompetenceMoltenStatus inspectZeroCompetenceMagmaOcean(const planetColumns::PlanetColumns& columns) noexcept {
-    ZeroCompetenceMoltenStatus status{};
+} // namespace
+
+PlanetCoolingRegimeSummary evaluatePlanetCoolingRegimeSummary(const planetColumns::PlanetColumns& columns,
+                                                              core::WorkQueue* workQueue) noexcept {
+    PlanetCoolingRegimeSummary summary{};
     const std::uint32_t cellCount = columns.columnCount();
-    if (cellCount == 0U) {
-        return status;
+    if (cellCount == 0U || !columns.grid) {
+        return summary;
     }
-    status.allZeroCompetence = true;
-    status.allDeepMolten = true;
-    for (std::uint32_t columnIndex = 0U; columnIndex < cellCount; ++columnIndex) {
-        const double liquidFraction = planetColumns::computeSurfaceAccessibleCrustMeltFraction(
-            columns.surfaceTemperatureKelvin[columnIndex], columns.surfaceLiquidFraction[columnIndex],
-            columns.lithosphereThicknessMeters[columnIndex]);
-        if (liquidFraction < zeroCompetenceSafetyMeltThreshold) {
-            status.allZeroCompetence = false;
-            status.allDeepMolten = false;
-        } else if (liquidFraction < zeroCompetenceHighMeltThreshold) {
-            status.allDeepMolten = false;
-        }
-        if (columns.surfaceTemperatureKelvin[columnIndex] > hotSilicateRockRainTemperatureThresholdKelvin) {
-            status.anyHotSilicateSurface = true;
-        }
+    const auto& grid = *columns.grid;
+    const bool atmosphereHasGlobalVolatiles =
+        columns.parameters.enableAtmosphere && (columns.atmosphere.totalAtmosphericGasMassKilograms() > 0.0 ||
+                                                columns.atmosphere.totalPlanetaryVolatileMassKilograms() > 0.0);
+    const bool needAtmosphereColumnScan = columns.parameters.enableAtmosphere && !atmosphereHasGlobalVolatiles;
+
+    const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
+    const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
+    planetColumns::DeterministicChunkBuffer<CoolingRegimeChunkReduction> chunkBuffer(chunkCount);
+    CoolingRegimeChunkReduction* chunkResults = chunkBuffer.data();
+
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, chunkSize, workQueue,
+        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            world::CompensatedSum weightedTemperatureSum{};
+            world::CompensatedSum weightedMantleTemperatureSum{};
+            world::CompensatedSum weightedSolidAngleSum{};
+            double minimumCrustMassPerArea = 1.0e30;
+            double minimumMantleMassPerArea = 1.0e30;
+            std::uint32_t fluidLidCount = 0U;
+            std::uint32_t thinLidCount = 0U;
+            std::uint8_t allZeroCompetence = 1U;
+            std::uint8_t allDeepMolten = 1U;
+            std::uint8_t anyHotSilicateSurface = 0U;
+            std::uint8_t anySurfaceWaterOrHotCrust = 0U;
+
+            for (std::size_t index = beginIndex; index < endIndex; ++index) {
+                const std::uint32_t columnIndex = static_cast<std::uint32_t>(index);
+                const double solidAngle = grid.cellSolidAnglesSteradians[columnIndex];
+                const double surfaceTemperature = columns.surfaceTemperatureKelvin[columnIndex];
+                const double surfaceLiquid = columns.surfaceLiquidFraction[columnIndex];
+                const double lithosphereThickness = columns.lithosphereThicknessMeters[columnIndex];
+                world::accumulate(weightedTemperatureSum, solidAngle * surfaceTemperature);
+                world::accumulate(weightedMantleTemperatureSum,
+                                  solidAngle * columns.mantleTemperatureKelvin[columnIndex]);
+                world::accumulate(weightedSolidAngleSum, solidAngle);
+
+                const double inverseArea = 1.0 / std::max(grid.cellAreasSquareMeters[columnIndex], 1.0);
+                const double crustMassPerArea =
+                    (columns.basaltMassKilograms[columnIndex] + columns.felsicMassKilograms[columnIndex] +
+                     columns.surfaceIronMassKilograms[columnIndex]) *
+                    inverseArea;
+                const double mantleMassPerArea = columns.mantleMassKilograms[columnIndex] * inverseArea;
+                minimumCrustMassPerArea = std::min(minimumCrustMassPerArea, crustMassPerArea);
+                minimumMantleMassPerArea = std::min(minimumMantleMassPerArea, mantleMassPerArea);
+
+                const double accessibleMeltFraction = planetColumns::computeSurfaceAccessibleCrustMeltFraction(
+                    surfaceTemperature, surfaceLiquid, lithosphereThickness);
+                if (accessibleMeltFraction < zeroCompetenceSafetyMeltThreshold) {
+                    allZeroCompetence = 0U;
+                    allDeepMolten = 0U;
+                } else if (accessibleMeltFraction < zeroCompetenceHighMeltThreshold) {
+                    allDeepMolten = 0U;
+                }
+                if (surfaceTemperature > hotSilicateRockRainTemperatureThresholdKelvin) {
+                    anyHotSilicateSurface = 1U;
+                }
+                if (planetColumns::hasSurfaceAccessibleFluidLidMelt(surfaceTemperature, surfaceLiquid,
+                                                                    lithosphereThickness) &&
+                    columnImpacts::computeColumnSolidCrustCompetence(columns, columnIndex) < 0.99) {
+                    ++fluidLidCount;
+                }
+                if (lithosphereThickness < 2000.0 || planetColumns::hasSurfaceAccessiblePercolatingMelt(
+                                                         surfaceTemperature, surfaceLiquid, lithosphereThickness)) {
+                    ++thinLidCount;
+                }
+                if (needAtmosphereColumnScan &&
+                    (columns.waterMassKilograms[columnIndex] > 0.0 ||
+                     surfaceTemperature > hotSilicateRockRainTemperatureThresholdKelvin ||
+                     columns.crustTemperatureKelvin[columnIndex] > hotSilicateRockRainTemperatureThresholdKelvin)) {
+                    anySurfaceWaterOrHotCrust = 1U;
+                }
+            }
+
+            chunkResults[chunkIndex] = CoolingRegimeChunkReduction{
+                .weightedTemperature = world::combined(weightedTemperatureSum),
+                .weightedMantleTemperature = world::combined(weightedMantleTemperatureSum),
+                .weightedSolidAngle = world::combined(weightedSolidAngleSum),
+                .minimumCrustMassPerArea = minimumCrustMassPerArea,
+                .minimumMantleMassPerArea = minimumMantleMassPerArea,
+                .fluidLidCount = fluidLidCount,
+                .thinLidCount = thinLidCount,
+                .allZeroCompetence = allZeroCompetence,
+                .allDeepMolten = allDeepMolten,
+                .anyHotSilicateSurface = anyHotSilicateSurface,
+                .anySurfaceWaterOrHotCrust = anySurfaceWaterOrHotCrust,
+            };
+        });
+
+    world::CompensatedSum weightedTemperatureSum{};
+    world::CompensatedSum weightedMantleTemperatureSum{};
+    world::CompensatedSum weightedSolidAngleSum{};
+    double minimumCrustMassPerArea = 1.0e30;
+    double minimumMantleMassPerArea = 1.0e30;
+    std::uint32_t fluidLidCount = 0U;
+    std::uint32_t thinLidCount = 0U;
+    std::uint8_t allZeroCompetence = 1U;
+    std::uint8_t allDeepMolten = 1U;
+    std::uint8_t anyHotSilicateSurface = 0U;
+    std::uint8_t anySurfaceWaterOrHotCrust = 0U;
+    for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+        const auto& chunk = chunkResults[chunkIndex];
+        world::accumulate(weightedTemperatureSum, chunk.weightedTemperature);
+        world::accumulate(weightedMantleTemperatureSum, chunk.weightedMantleTemperature);
+        world::accumulate(weightedSolidAngleSum, chunk.weightedSolidAngle);
+        minimumCrustMassPerArea = std::min(minimumCrustMassPerArea, chunk.minimumCrustMassPerArea);
+        minimumMantleMassPerArea = std::min(minimumMantleMassPerArea, chunk.minimumMantleMassPerArea);
+        fluidLidCount += chunk.fluidLidCount;
+        thinLidCount += chunk.thinLidCount;
+        allZeroCompetence = static_cast<std::uint8_t>(allZeroCompetence & chunk.allZeroCompetence);
+        allDeepMolten = static_cast<std::uint8_t>(allDeepMolten & chunk.allDeepMolten);
+        anyHotSilicateSurface = static_cast<std::uint8_t>(anyHotSilicateSurface | chunk.anyHotSilicateSurface);
+        anySurfaceWaterOrHotCrust =
+            static_cast<std::uint8_t>(anySurfaceWaterOrHotCrust | chunk.anySurfaceWaterOrHotCrust);
     }
-    return status;
+
+    const std::uint32_t thresholdCount = (cellCount + 99U) / 100U;
+    summary.coolingTimescales = finalizeCrustCoolingTimescales(
+        columns, world::combined(weightedTemperatureSum), world::combined(weightedMantleTemperatureSum),
+        world::combined(weightedSolidAngleSum), minimumCrustMassPerArea, minimumMantleMassPerArea);
+    summary.moltenStatus = ZeroCompetenceMoltenStatus{
+        .allZeroCompetence = (allZeroCompetence != 0U),
+        .allDeepMolten = (allDeepMolten != 0U),
+        .anyHotSilicateSurface = (anyHotSilicateSurface != 0U),
+    };
+    summary.hasActiveFluidLid = (fluidLidCount >= thresholdCount);
+    summary.requiresThinLidSubwindowing = (thinLidCount >= thresholdCount);
+    summary.hasActiveAtmospherePath =
+        columns.parameters.enableAtmosphere && (atmosphereHasGlobalVolatiles || anySurfaceWaterOrHotCrust != 0U);
+    return summary;
+}
+
+CrustCoolingTimescales estimateCrustCoolingTimescales(const planetColumns::PlanetColumns& columns,
+                                                      core::WorkQueue* workQueue) noexcept {
+    return evaluatePlanetCoolingRegimeSummary(columns, workQueue).coolingTimescales;
+}
+
+ZeroCompetenceMoltenStatus inspectZeroCompetenceMagmaOcean(const planetColumns::PlanetColumns& columns) noexcept {
+    return evaluatePlanetCoolingRegimeSummary(columns, nullptr).moltenStatus;
 }
 
 bool hasActiveFluidLidSolidification(const planetColumns::PlanetColumns& columns) noexcept {
@@ -121,8 +234,7 @@ bool hasActiveFluidLidSolidification(const planetColumns::PlanetColumns& columns
                                                             columns.surfaceLiquidFraction[columnIndex],
                                                             columns.lithosphereThicknessMeters[columnIndex]) &&
             columnImpacts::computeColumnSolidCrustCompetence(columns, columnIndex) < 0.99) {
-            ++fluidLidCount;
-            if (fluidLidCount >= thresholdCount) {
+            if (++fluidLidCount >= thresholdCount) {
                 return true;
             }
         }
@@ -142,8 +254,7 @@ bool requiresThinLithosphereSubwindowing(const planetColumns::PlanetColumns& col
             planetColumns::hasSurfaceAccessiblePercolatingMelt(columns.surfaceTemperatureKelvin[columnIndex],
                                                                columns.surfaceLiquidFraction[columnIndex],
                                                                columns.lithosphereThicknessMeters[columnIndex])) {
-            ++thinLidCount;
-            if (thinLidCount >= thresholdCount) {
+            if (++thinLidCount >= thresholdCount) {
                 return true;
             }
         }
@@ -151,8 +262,6 @@ bool requiresThinLithosphereSubwindowing(const planetColumns::PlanetColumns& col
     return false;
 }
 
-// Determines whether atmospheric phase equilibrium, weathering, or silicate-vapor coupling is physically active on
-// this state so completely airless, volatile-free, sub-2000 K runs avoid unnecessary Strang thermal deferral.
 bool hasActiveAtmospherePath(const planetColumns::PlanetColumns& columns) noexcept {
     if (!columns.parameters.enableAtmosphere) {
         return false;

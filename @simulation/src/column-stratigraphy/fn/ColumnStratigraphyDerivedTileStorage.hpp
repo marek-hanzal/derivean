@@ -58,9 +58,7 @@ struct StagedDerivedOutputsTile {
     alignas(64) std::array<float, cacheTileColumnCount> exposedFine{};
     alignas(64) std::array<float, cacheTileColumnCount> exposedCarbonate{};
     alignas(64) std::array<float, cacheTileColumnCount> exposedEvaporite{};
-    alignas(64) std::array<float, cacheTileColumnCount> exposedPorosity{};
     alignas(64) std::array<float, cacheTileColumnCount> exposedCementation{};
-    alignas(64) std::array<float, cacheTileColumnCount> exposedDamage{};
 };
 
 inline void gatherLayerTile(const StratigraphicLayerReadPointers& layer, std::size_t blockBegin, std::size_t count,
@@ -97,9 +95,7 @@ inline void writeExposedSampleToDerivedTile(StagedDerivedOutputsTile& outputTile
     outputTile.exposedFine[offset] = sample.fineClasticFraction;
     outputTile.exposedCarbonate[offset] = sample.carbonateFraction;
     outputTile.exposedEvaporite[offset] = sample.evaporiteFraction;
-    outputTile.exposedPorosity[offset] = sample.porosityFraction;
     outputTile.exposedCementation[offset] = sample.cementationFraction;
-    outputTile.exposedDamage[offset] = sample.brittleDamageFraction;
 }
 
 inline void scatterDerivedOutputsTile(ColumnStratigraphyState& state,
@@ -175,10 +171,7 @@ inline void scatterDerivedOutputsTile(ColumnStratigraphyState& state,
                     floatBytes);
         std::memcpy(exposed.exposedEvaporiteFraction.data() + blockBegin, outputTile.exposedEvaporite.data(),
                     floatBytes);
-        std::memcpy(exposed.exposedPorosityFraction.data() + blockBegin, outputTile.exposedPorosity.data(), floatBytes);
         std::memcpy(exposed.exposedCementationFraction.data() + blockBegin, outputTile.exposedCementation.data(),
-                    floatBytes);
-        std::memcpy(exposed.exposedBrittleDamageFraction.data() + blockBegin, outputTile.exposedDamage.data(),
                     floatBytes);
     }
 }

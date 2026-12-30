@@ -1,3 +1,5 @@
+// Cohesive paged history directory with copy-on-write sealed pages (347 lines): preserves lock-free atomic page
+// reads, O(1) sealed-page sharing across PlanetColumns snapshots, ASan tail poisoning, and exact detach-on-write.
 #pragma once
 
 #include "history/constant/HistoryConstants.hpp"
@@ -13,6 +15,7 @@
 #include <new>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace derivean::simulation::history::detail {
 
@@ -32,16 +35,23 @@ template <typename Record, std::size_t RecordsPerPage> class PagedHistoryPageDir
     PagedHistoryPageDirectory(const PagedHistoryPageDirectory& other) {
         if constexpr (std::is_trivially_copyable_v<Record>) {
             const std::size_t sourceCount = other.totalCount_;
-            const std::size_t fullPages = (sourceCount + RecordsPerPage - 1U) / RecordsPerPage;
-            for (std::size_t pageIndex = 0U; pageIndex < fullPages; ++pageIndex) {
-                if (!ensurePageAllocated(pageIndex)) {
+            const std::size_t fullSealedPages = sourceCount / RecordsPerPage;
+            const std::size_t tailRecordCount = sourceCount % RecordsPerPage;
+            pageOwners_.reserve(fullSealedPages + (tailRecordCount > 0U ? 1U : 0U));
+            for (std::size_t pageIndex = 0U; pageIndex < fullSealedPages; ++pageIndex) {
+                if (!attachSharedSealedPage(pageIndex, other.pageOwners_[pageIndex])) {
                     releaseAllPages();
                     throw std::bad_alloc();
                 }
-                const std::size_t pageRecordsCount = std::min(RecordsPerPage, sourceCount - pageIndex * RecordsPerPage);
-                const std::size_t copyBytes = pageRecordsCount * sizeof(Record);
-                Record* destination = loadPageRecords(pageIndex);
-                const Record* source = other.loadPageRecords(pageIndex);
+            }
+            if (tailRecordCount > 0U) {
+                if (!ensurePageAllocated(fullSealedPages)) {
+                    releaseAllPages();
+                    throw std::bad_alloc();
+                }
+                const std::size_t copyBytes = tailRecordCount * sizeof(Record);
+                Record* destination = loadPageRecords(fullSealedPages);
+                const Record* source = other.loadPageRecords(fullSealedPages);
                 unpoisonMemoryRegion(destination, copyBytes);
                 std::memcpy(destination, source, copyBytes);
             }
@@ -63,6 +73,12 @@ template <typename Record, std::size_t RecordsPerPage> class PagedHistoryPageDir
 
     PagedHistoryPageDirectory& operator=(const PagedHistoryPageDirectory& other) {
         if (this != &other) {
+            if constexpr (std::is_trivially_copyable_v<Record>) {
+                if (other.totalCount_ == 0U) {
+                    truncateToCount(0U);
+                    return *this;
+                }
+            }
             PagedHistoryPageDirectory copy(other);
             *this = std::move(copy);
         }
@@ -87,6 +103,11 @@ template <typename Record, std::size_t RecordsPerPage> class PagedHistoryPageDir
         if (!ensurePageAllocated(pageIndex)) {
             return false;
         }
+        if constexpr (std::is_trivially_copyable_v<Record>) {
+            if (!detachPageForWrite(pageIndex, slotIndex)) {
+                return false;
+            }
+        }
         Record* destination = loadPageRecords(pageIndex) + slotIndex;
         unpoisonMemoryRegion(destination, sizeof(Record));
         std::construct_at(destination, std::forward<ValueType>(record));
@@ -105,6 +126,12 @@ template <typename Record, std::size_t RecordsPerPage> class PagedHistoryPageDir
         for (std::size_t pageIndex = firstPageIndex; pageIndex <= lastPageIndex; ++pageIndex) {
             const std::size_t slotBegin = (pageIndex == firstPageIndex) ? firstSlotIndex : 0U;
             const std::size_t slotEnd = (pageIndex == lastPageIndex) ? lastSlotEnd : RecordsPerPage;
+            if constexpr (std::is_trivially_copyable_v<Record>) {
+                if (pageOwners_[pageIndex].use_count() > 1) {
+                    // Never poison a COW-shared sealed page still read by another immutable snapshot.
+                    continue;
+                }
+            }
             Record* pageRecords = loadPageRecords(pageIndex);
             Record* basePointer = pageRecords + slotBegin;
             if constexpr (!std::is_trivially_destructible_v<Record>) {
@@ -119,13 +146,7 @@ template <typename Record, std::size_t RecordsPerPage> class PagedHistoryPageDir
 
     void releaseAllPages() noexcept {
         truncateToCount(0U);
-        for (std::size_t pageIndex = 0U; pageIndex < allocatedPageCount_; ++pageIndex) {
-            Record* pageRecords = loadPageRecords(pageIndex);
-            if (pageRecords != nullptr) {
-                unpoisonMemoryRegion(pageRecords, pageByteCount);
-                ::operator delete(pageRecords, std::align_val_t{pageAlignmentBytes});
-            }
-        }
+        pageOwners_.clear();
         for (std::size_t bucketIndex = 0U; bucketIndex < bucketDirectoryCount; ++bucketIndex) {
             auto* bucket = pageBuckets_[bucketIndex].exchange(nullptr, std::memory_order_acq_rel);
             delete[] bucket;
@@ -141,8 +162,15 @@ template <typename Record, std::size_t RecordsPerPage> class PagedHistoryPageDir
         return bucket[offsetInBucket].load(std::memory_order_acquire);
     }
 
-    [[nodiscard]] Record& recordAt(std::size_t index) noexcept {
-        return loadPageRecords(index / RecordsPerPage)[index % RecordsPerPage];
+    [[nodiscard]] Record& recordAt(std::size_t index) {
+        const std::size_t pageIndex = index / RecordsPerPage;
+        if constexpr (std::is_trivially_copyable_v<Record>) {
+            const std::size_t liveInPage = std::min(RecordsPerPage, totalCount_ - pageIndex * RecordsPerPage);
+            if (!detachPageForWrite(pageIndex, liveInPage)) {
+                throw std::bad_alloc();
+            }
+        }
+        return loadPageRecords(pageIndex)[index % RecordsPerPage];
     }
 
     [[nodiscard]] const Record& recordAt(std::size_t index) const noexcept {
@@ -170,6 +198,17 @@ template <typename Record, std::size_t RecordsPerPage> class PagedHistoryPageDir
     }
 
   private:
+    struct AlignedPageDeleter {
+        void operator()(Record* pageRecords) const noexcept {
+            if (pageRecords != nullptr) {
+                unpoisonMemoryRegion(pageRecords, pageByteCount);
+                ::operator delete(pageRecords, std::align_val_t{pageAlignmentBytes});
+            }
+        }
+    };
+
+    using SharedPagePointer = std::shared_ptr<Record>;
+
     static constexpr std::size_t bucketDirectoryCount = 20U;
     static constexpr std::size_t maximumAddressablePages = (std::size_t{1U} << bucketDirectoryCount) - 1U;
 
@@ -186,10 +225,84 @@ template <typename Record, std::size_t RecordsPerPage> class PagedHistoryPageDir
                 other.pageBuckets_[bucketIndex].exchange(nullptr, std::memory_order_acq_rel),
                 std::memory_order_release);
         }
+        pageOwners_ = std::move(other.pageOwners_);
         allocatedPageCount_ = other.allocatedPageCount_;
         totalCount_ = other.totalCount_;
         other.allocatedPageCount_ = 0U;
         other.totalCount_ = 0U;
+    }
+
+    [[nodiscard]] std::atomic<Record*>* ensureBucketForPage(std::size_t pageIndex,
+                                                            std::size_t& offsetInBucketOut) noexcept {
+        std::size_t bucketIndex = 0U;
+        decodePageDirectoryAddress(pageIndex, bucketIndex, offsetInBucketOut);
+        std::atomic<Record*>* bucket = pageBuckets_[bucketIndex].load(std::memory_order_relaxed);
+        if (bucket == nullptr) {
+            const std::size_t bucketCapacity = std::size_t{1U} << bucketIndex;
+            bucket = new (std::nothrow) std::atomic<Record*>[bucketCapacity];
+            if (bucket == nullptr) {
+                return nullptr;
+            }
+            for (std::size_t slot = 0U; slot < bucketCapacity; ++slot) {
+                bucket[slot].store(nullptr, std::memory_order_relaxed);
+            }
+            pageBuckets_[bucketIndex].store(bucket, std::memory_order_release);
+        }
+        return bucket;
+    }
+
+    [[nodiscard]] bool attachSharedSealedPage(std::size_t pageIndex, const SharedPagePointer& sharedPage) noexcept {
+        if (pageIndex >= maximumAddressablePages || !sharedPage) {
+            return false;
+        }
+        std::size_t offsetInBucket = 0U;
+        std::atomic<Record*>* bucket = ensureBucketForPage(pageIndex, offsetInBucket);
+        if (bucket == nullptr) {
+            return false;
+        }
+        try {
+            if (pageIndex < pageOwners_.size()) {
+                pageOwners_[pageIndex] = sharedPage;
+            } else {
+                pageOwners_.push_back(sharedPage);
+            }
+        } catch (...) {
+            return false;
+        }
+        bucket[offsetInBucket].store(sharedPage.get(), std::memory_order_release);
+        allocatedPageCount_ = std::max(allocatedPageCount_, pageIndex + 1U);
+        return true;
+    }
+
+    [[nodiscard]] bool detachPageForWrite(std::size_t pageIndex, std::size_t liveRecordCount) noexcept {
+        if (pageIndex >= pageOwners_.size() || pageOwners_[pageIndex].use_count() <= 1) {
+            return true;
+        }
+        void* rawMemory = ::operator new(pageByteCount, std::align_val_t{pageAlignmentBytes}, std::nothrow);
+        if (rawMemory == nullptr) {
+            return false;
+        }
+        poisonMemoryRegion(rawMemory, pageByteCount);
+        SharedPagePointer privatePage;
+        try {
+            privatePage = SharedPagePointer(static_cast<Record*>(rawMemory), AlignedPageDeleter{});
+        } catch (...) {
+            unpoisonMemoryRegion(rawMemory, pageByteCount);
+            ::operator delete(rawMemory, std::align_val_t{pageAlignmentBytes});
+            return false;
+        }
+        if (liveRecordCount > 0U) {
+            const std::size_t copyBytes = liveRecordCount * sizeof(Record);
+            unpoisonMemoryRegion(privatePage.get(), copyBytes);
+            std::memcpy(privatePage.get(), pageOwners_[pageIndex].get(), copyBytes);
+        }
+        std::size_t bucketIndex = 0U;
+        std::size_t offsetInBucket = 0U;
+        decodePageDirectoryAddress(pageIndex, bucketIndex, offsetInBucket);
+        auto* bucket = pageBuckets_[bucketIndex].load(std::memory_order_relaxed);
+        pageOwners_[pageIndex] = std::move(privatePage);
+        bucket[offsetInBucket].store(pageOwners_[pageIndex].get(), std::memory_order_release);
+        return true;
     }
 
     [[nodiscard]] bool ensurePageAllocated(std::size_t pageIndex) noexcept {
@@ -199,32 +312,34 @@ template <typename Record, std::size_t RecordsPerPage> class PagedHistoryPageDir
         if (pageIndex >= maximumAddressablePages) {
             return false;
         }
-        std::size_t bucketIndex = 0U;
         std::size_t offsetInBucket = 0U;
-        decodePageDirectoryAddress(pageIndex, bucketIndex, offsetInBucket);
-        std::atomic<Record*>* bucket = pageBuckets_[bucketIndex].load(std::memory_order_relaxed);
+        std::atomic<Record*>* bucket = ensureBucketForPage(pageIndex, offsetInBucket);
         if (bucket == nullptr) {
-            const std::size_t bucketCapacity = std::size_t{1U} << bucketIndex;
-            bucket = new (std::nothrow) std::atomic<Record*>[bucketCapacity];
-            if (bucket == nullptr) {
-                return false;
-            }
-            for (std::size_t slot = 0U; slot < bucketCapacity; ++slot) {
-                bucket[slot].store(nullptr, std::memory_order_relaxed);
-            }
-            pageBuckets_[bucketIndex].store(bucket, std::memory_order_release);
+            return false;
         }
         void* rawMemory = ::operator new(pageByteCount, std::align_val_t{pageAlignmentBytes}, std::nothrow);
         if (rawMemory == nullptr) {
             return false;
         }
         poisonMemoryRegion(rawMemory, pageByteCount);
-        bucket[offsetInBucket].store(static_cast<Record*>(rawMemory), std::memory_order_release);
+        SharedPagePointer ownedPage;
+        try {
+            ownedPage = SharedPagePointer(static_cast<Record*>(rawMemory), AlignedPageDeleter{});
+            pageOwners_.push_back(ownedPage);
+        } catch (...) {
+            if (!ownedPage) {
+                unpoisonMemoryRegion(rawMemory, pageByteCount);
+                ::operator delete(rawMemory, std::align_val_t{pageAlignmentBytes});
+            }
+            return false;
+        }
+        bucket[offsetInBucket].store(ownedPage.get(), std::memory_order_release);
         allocatedPageCount_ = pageIndex + 1U;
         return true;
     }
 
     std::array<std::atomic<std::atomic<Record*>*>, bucketDirectoryCount> pageBuckets_{};
+    std::vector<SharedPagePointer> pageOwners_{};
     std::size_t allocatedPageCount_ = 0U;
     std::size_t totalCount_ = 0U;
 };

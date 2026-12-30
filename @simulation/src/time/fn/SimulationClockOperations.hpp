@@ -162,17 +162,4 @@ inline SimulationClock clampNonNegativeSimulationClock(const SimulationClock& cl
     return clock;
 }
 
-// Effective rounding resolution [s] of a SimulationClock value: covers both the 106-bit double-double
-// residual precision around epochSeconds and the 53-bit FP64 ULP of localSeconds.
-inline double computeSimulationClockResolutionSeconds(const SimulationClock& clock) noexcept {
-    constexpr double kDoubleEpsilon = std::numeric_limits<double>::epsilon();
-    const double epochResidualResolutionSeconds = std::abs(clock.epochSeconds) * (kDoubleEpsilon * kDoubleEpsilon);
-    const double localResolutionSeconds = std::abs(clock.localSeconds) * kDoubleEpsilon;
-    return std::max({
-        epochResidualResolutionSeconds,
-        localResolutionSeconds,
-        std::numeric_limits<double>::min(),
-    });
-}
-
 } // namespace derivean::simulation::time

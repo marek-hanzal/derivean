@@ -316,11 +316,7 @@ void checkMantleHeadroomWaterRetentionAndStratigraphyParity(int& failures) {
                     columnCount * sizeof(float)) == 0 &&
         std::memcmp(singleExposed.exposedEvaporiteFraction.data(), rangeExposed.exposedEvaporiteFraction.data(),
                     columnCount * sizeof(float)) == 0 &&
-        std::memcmp(singleExposed.exposedPorosityFraction.data(), rangeExposed.exposedPorosityFraction.data(),
-                    columnCount * sizeof(float)) == 0 &&
         std::memcmp(singleExposed.exposedCementationFraction.data(), rangeExposed.exposedCementationFraction.data(),
-                    columnCount * sizeof(float)) == 0 &&
-        std::memcmp(singleExposed.exposedBrittleDamageFraction.data(), rangeExposed.exposedBrittleDamageFraction.data(),
                     columnCount * sizeof(float)) == 0;
     const bool bitwiseMatch =
         bitwiseExposedMatch &&

@@ -1,3 +1,5 @@
+// Cohesive atmospheric moisture advection-diffusion solver (262 lines): assembles the column-diagonally-dominant
+// M-matrix over sub-boiling columns, parallelizes warm-start scaling and multigrid BiCGSTAB, and closes H2O mass.
 #include "column-climate/fn/EvaluateAdvectiveMoistureTransport.hpp"
 
 #include "column-climate/constant/ColumnClimateConstants.hpp"
@@ -159,37 +161,50 @@ AtmosphericMoistureTransportResult evaluateAdvectiveMoistureTransport(
     bool hasMoistureWarmStart = false;
     if (columns.moisturePrecipitableWaterWarmStartKilogramsPerSquareMeter.size() == cellCount) {
         const float* warmStartData = columns.moisturePrecipitableWaterWarmStartKilogramsPerSquareMeter.data();
-        world::CompensatedSum warmStartNetSinkSum{};
-        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-            if (!useFullMask && subBoilingMask[cellIndex] == 0U) {
-                continue;
-            }
-            const float candidate = warmStartData[cellIndex];
-            if (std::isfinite(candidate) && candidate > 0.0F) {
-                world::accumulate(warmStartNetSinkSum, std::max(grid.cellAreasSquareMeters[cellIndex], 0.0) *
-                                                           prepared.netRainoutRatePerSecond[cellIndex] *
-                                                           static_cast<double>(candidate));
-            }
-        }
-        const double warmStartNetSink = world::combined(warmStartNetSinkSum);
+        const std::size_t warmChunkCount = planetColumns::computeDeterministicChunkCount(cellCount, cellChunkSize);
+        planetColumns::DeterministicChunkBuffer<double> chunkWarmSums(warmChunkCount, 0.0);
+        double* warmSumPointer = chunkWarmSums.data();
+        planetColumns::dispatchDeterministicChunks(
+            cellCount, cellChunkSize, activeWorkQueue,
+            [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                world::CompensatedSum localNetSinkSum{};
+                for (std::size_t index = beginIndex; index < endIndex; ++index) {
+                    if (!useFullMask && subBoilingMask[index] == 0U) {
+                        continue;
+                    }
+                    const float candidate = warmStartData[index];
+                    if (std::isfinite(candidate) && candidate > 0.0F) {
+                        world::accumulate(localNetSinkSum, std::max(grid.cellAreasSquareMeters[index], 0.0) *
+                                                               prepared.netRainoutRatePerSecond[index] *
+                                                               static_cast<double>(candidate));
+                    }
+                }
+                warmSumPointer[chunkIndex] = world::combined(localNetSinkSum);
+            });
+        const double warmStartNetSink = planetColumns::sumDeterministicChunkTotals(chunkWarmSums.span());
         const double scaleFactor = (warmStartNetSink > 0.0 && std::isfinite(warmStartNetSink))
                                        ? (totalEvaporationMassFlux / warmStartNetSink)
                                        : 0.0;
         if (std::isfinite(scaleFactor) && scaleFactor > 0.0) {
-            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-                const float candidate = warmStartData[cellIndex];
-                if ((useFullMask || subBoilingMask[cellIndex] != 0U) && std::isfinite(candidate) && candidate > 0.0F) {
-                    result.columnPrecipitableWaterKilogramsPerSquareMeter[cellIndex] =
-                        static_cast<double>(candidate) * scaleFactor;
-                }
-            }
+            double* precipitableWaterOut = result.columnPrecipitableWaterKilogramsPerSquareMeter.data();
+            planetColumns::dispatchDeterministicChunks(
+                cellCount, cellChunkSize, activeWorkQueue,
+                [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                    for (std::size_t index = beginIndex; index < endIndex; ++index) {
+                        const float candidate = warmStartData[index];
+                        if ((useFullMask || subBoilingMask[index] != 0U) && std::isfinite(candidate) &&
+                            candidate > 0.0F) {
+                            precipitableWaterOut[index] = static_cast<double>(candidate) * scaleFactor;
+                        }
+                    }
+                });
             hasMoistureWarmStart = true;
         }
     }
 
     thread_local SparseVoronoiMultigridHierarchy threadLocalMoistureMultigrid{};
-    const bool hasMultigrid =
-        buildSparseVoronoiMultigridHierarchy(moistureSystem, grid.subdivisionLevel, threadLocalMoistureMultigrid, 1.0);
+    const bool hasMultigrid = buildSparseVoronoiMultigridHierarchy(
+        moistureSystem, grid.subdivisionLevel, threadLocalMoistureMultigrid, 1.0, {}, activeWorkQueue);
     static_cast<void>(solveSparseVoronoiLinearSystem(
         moistureSystem, result.columnPrecipitableWaterKilogramsPerSquareMeter, hasMoistureWarmStart, activeWorkQueue,
         detail::moistureTransportSolverRelativeTolerance, detail::moistureTransportSolverMaximumIterations,

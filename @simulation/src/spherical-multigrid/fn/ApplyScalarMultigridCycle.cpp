@@ -34,6 +34,26 @@ void restrictScalarResidual(std::span<const double> fineResidual, const Spherica
                             std::span<double> coarseRightHandSide, core::WorkQueue* workQueue) {
     const double* fineData = fineResidual.data();
     double* coarseData = coarseRightHandSide.data();
+    if (transfer.barycentricSupportOffsetsByCoarseCell.size() ==
+        static_cast<std::size_t>(transfer.coarseCellCount) + 1U) {
+        const auto* supportOffsets = transfer.barycentricSupportOffsetsByCoarseCell.data();
+        const auto* supportFineCells = transfer.barycentricFineCellsByCoarseCell.data();
+        const auto* supportWeights = transfer.barycentricFineWeightsByCoarseCell.data();
+        core::WorkQueue* activeQueue = (transfer.fineCellCount >= 16384U) ? workQueue : nullptr;
+        dispatchScalarCells(transfer.coarseCellCount, activeQueue,
+                            [&](std::size_t beginCell, std::size_t endCell) noexcept {
+                                for (std::size_t coarseCell = beginCell; coarseCell < endCell; ++coarseCell) {
+                                    const std::uint32_t slotBegin = supportOffsets[coarseCell];
+                                    const std::uint32_t slotEnd = supportOffsets[coarseCell + 1U];
+                                    double sum = 0.0;
+                                    for (std::uint32_t slot = slotBegin; slot < slotEnd; ++slot) {
+                                        sum += supportWeights[slot] * fineData[supportFineCells[slot]];
+                                    }
+                                    coarseData[coarseCell] = sum;
+                                }
+                            });
+        return;
+    }
     if (transfer.barycentricCoarseCells.size() == transfer.fineCellCount &&
         transfer.barycentricWeights.size() == transfer.fineCellCount) {
         std::ranges::fill(coarseRightHandSide, 0.0);
@@ -148,9 +168,8 @@ void executeCoarseSubcycle(std::size_t targetCoarseIndex, const ScalarMultigridH
 void applyScalarMultigridPreconditioner(const ScalarMatrixView& finestMatrix, const ScalarMultigridHierarchy& hierarchy,
                                         std::span<const double> rightHandSide, std::span<double> solutionOut,
                                         ScalarMultigridWorkspace& workspace, core::WorkQueue* workQueue) {
-    std::vector<double> unusedChunkDotSums;
     static_cast<void>(detail::applyScalarMultigridPreconditionerAndDotProduct(
-        finestMatrix, hierarchy, rightHandSide, solutionOut, workspace, unusedChunkDotSums, workQueue));
+        finestMatrix, hierarchy, rightHandSide, solutionOut, workspace, workspace.chunkDotSums, workQueue));
 }
 
 namespace detail {

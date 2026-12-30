@@ -15,9 +15,7 @@ struct ExposedSurfaceHorizonSummary {
     std::vector<float> exposedFineClasticFraction;
     std::vector<float> exposedCarbonateFraction;
     std::vector<float> exposedEvaporiteFraction;
-    std::vector<float> exposedPorosityFraction;
     std::vector<float> exposedCementationFraction;
-    std::vector<float> exposedBrittleDamageFraction;
 };
 
 } // namespace derivean::simulation::columnStratigraphy

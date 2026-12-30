@@ -1,4 +1,4 @@
-// Cohesive column boiling-mask and localized flash-vaporization pass (310 lines): evaluates pressure-dependent
+// Cohesive column boiling-mask and localized flash-vaporization pass (327 lines): evaluates pressure-dependent
 // IAPWS-95 boiling/sublimation mask and transfers local vaporization and stranded sea-ice fusion latent heat.
 #include "column-hydrosphere/fn/EvaluateHydrologicBoilingMask.hpp"
 
@@ -65,11 +65,19 @@ double computeEffectiveLocalBoilingThresholdKelvin(const planetColumns::PlanetCo
 
 namespace {
 
-void vaporizeEntireInventoryIntoSuperheatedAtmosphere(planetColumns::PlanetColumns& columns,
-                                                      std::span<const double> boiledColumnWaterMassKilograms,
-                                                      std::span<const double> boiledColumnIceMassKilograms,
-                                                      double totalBoiledSpatialMassKilograms,
-                                                      double drainedBufferMassKilograms, core::WorkQueue* workQueue) {
+struct BoilingMaskScratch {
+    std::vector<double> localCoolingJoules;
+    std::vector<double> boiledColumnWater;
+    std::vector<double> boiledColumnIce;
+    std::vector<double> priorWaterMass;
+    std::vector<double> priorSurfaceIceMass;
+    std::vector<double> localMeltCoolingJoules;
+};
+
+void vaporizeEntireInventoryIntoSuperheatedAtmosphere(
+    planetColumns::PlanetColumns& columns, std::span<const double> boiledColumnWaterMassKilograms,
+    std::span<const double> boiledColumnIceMassKilograms, double totalBoiledSpatialMassKilograms,
+    double drainedBufferMassKilograms, std::vector<double>& localCoolingJoules, core::WorkQueue* workQueue) {
     const double totalVaporizedMass = totalBoiledSpatialMassKilograms + drainedBufferMassKilograms;
     if (!(totalVaporizedMass > 0.0)) {
         return;
@@ -80,7 +88,7 @@ void vaporizeEntireInventoryIntoSuperheatedAtmosphere(planetColumns::PlanetColum
 
     const std::uint32_t cellCount = columns.columnCount();
     if (boiledColumnWaterMassKilograms.size() == cellCount && boiledColumnIceMassKilograms.size() == cellCount) {
-        std::vector<double> localCoolingJoules(cellCount, 0.0);
+        localCoolingJoules.assign(cellCount, 0.0);
         double requestedLocalCooling = 0.0;
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
             const double waterMass = std::max(0.0, boiledColumnWaterMassKilograms[cellIndex]);
@@ -201,8 +209,11 @@ HydrologicBoilingEvaluation evaluateHydrologicBoilingMask(planetColumns::PlanetC
         }
         if (scan.allMoltenOrSupercritical) {
             if (scan.totalBoiledMassKilograms > 0.0 || drainedBufferMass > 0.0) {
-                std::vector<double> boiledColumnWater(cellCount, 0.0);
-                std::vector<double> boiledColumnIce(cellCount, 0.0);
+                thread_local BoilingMaskScratch threadLocalScratch{};
+                auto& boiledColumnWater = threadLocalScratch.boiledColumnWater;
+                auto& boiledColumnIce = threadLocalScratch.boiledColumnIce;
+                boiledColumnWater.assign(cellCount, 0.0);
+                boiledColumnIce.assign(cellCount, 0.0);
                 for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
                     const double marineWater = std::max(0.0, columns.waterMassKilograms[cellIndex]);
                     const double columnIce = std::max(0.0, columns.surfaceIceMassKilograms[cellIndex]);
@@ -221,7 +232,7 @@ HydrologicBoilingEvaluation evaluateHydrologicBoilingMask(planetColumns::PlanetC
                 routedColumnWaterMassOut.assign(cellCount, 0.0);
                 vaporizeEntireInventoryIntoSuperheatedAtmosphere(columns, boiledColumnWater, boiledColumnIce,
                                                                  scan.totalBoiledMassKilograms, drainedBufferMass,
-                                                                 workQueue);
+                                                                 threadLocalScratch.localCoolingJoules, workQueue);
                 evaluation.boiledWaterMassKilograms = scan.totalBoiledMassKilograms;
                 evaluation.drainedBufferMassKilograms = drainedBufferMass;
                 evaluation.boiledEntireInventoryToVapor = true;
@@ -230,8 +241,9 @@ HydrologicBoilingEvaluation evaluateHydrologicBoilingMask(planetColumns::PlanetC
         }
         // Subcritical solid planet superheated above ambient pressure: close via exact Dalton saturation equilibrium
         // so only the true vapor deficit boils off with exact crust latent cooling (zero supersaturation).
-        std::vector<double> priorWaterMass;
-        std::vector<double> priorSurfaceIceMass;
+        thread_local BoilingMaskScratch threadLocalEquilibrationScratch{};
+        auto& priorWaterMass = threadLocalEquilibrationScratch.priorWaterMass;
+        auto& priorSurfaceIceMass = threadLocalEquilibrationScratch.priorSurfaceIceMass;
         if (hasRoutingElevations) {
             priorWaterMass.assign(columns.waterMassKilograms.begin(), columns.waterMassKilograms.end());
             priorSurfaceIceMass.assign(columns.surfaceIceMassKilograms.begin(), columns.surfaceIceMassKilograms.end());
@@ -275,7 +287,9 @@ HydrologicBoilingEvaluation evaluateHydrologicBoilingMask(planetColumns::PlanetC
     // Local flash-boiling of grounded continental ice on locally molten/superheated columns: convert grounded ice
     // into routedColumnWaterMass / condensate and exchange exact local fusion latent heat with those boiling columns.
     if (scan.subBoilingColumnCount > 0U && scan.totalBoiledMassKilograms > 0.0) {
-        std::vector<double> localMeltCoolingJoules(cellCount, 0.0);
+        thread_local BoilingMaskScratch threadLocalFlashScratch{};
+        auto& localMeltCoolingJoules = threadLocalFlashScratch.localMeltCoolingJoules;
+        localMeltCoolingJoules.assign(cellCount, 0.0);
         bool anyGroundedIceFlashed = false;
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
             if (subBoilingMaskOut[cellIndex] == 0U && !(columns.waterMassKilograms[cellIndex] > 0.0) &&

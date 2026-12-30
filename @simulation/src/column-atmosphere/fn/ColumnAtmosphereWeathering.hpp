@@ -1,3 +1,6 @@
+// Cohesive coupled carbonate-silicate weathering thermostat ODE solver (333 lines): backward-Euler Walker-Hays-Kasting
+// (1981) / Sleep & Zahnle (2001) / Foley (2015) / Krissansen-Totton et al. (2018) drawdown using safeguarded Illinois
+// root-finding for both radiative-equilibrium temperature and CO2 mass balance.
 #pragma once
 
 #include "astronomy/solar/fn/EvaluateGoughSolarConstant.hpp"
@@ -17,11 +20,57 @@
 #include <cstdint>
 
 namespace derivean::simulation::columnAtmosphere {
+namespace detail {
 
-// Solves the coupled carbonate-silicate weathering thermostat ODE dM_CO2/dt = S_volcanic - W(M_CO2, T_eq(M_CO2)) via
-// unconditionally stable, strictly mass-conserving backward-Euler bisection across the step interval (Walker, Hays &
-// Kasting 1981; Sleep & Zahnle 2001; Foley 2015; Krissansen-Totton et al. 2018). Uses bracketed bisection for
-// radiative-equilibrium temperature so T_eq(M_CO2) and W(M_CO2) are strictly monotonic and converge to < 1e-6 K.
+// Safeguarded Illinois (modified regula falsi) solver on a bracket [lowerBound, upperBound] with lowerResidual < 0 <=
+// upperResidual, converging superlinearly while strictly preserving the monotonic bracket invariant.
+template <typename EvaluateResidual>
+[[nodiscard]] inline double solveMonotonicBracketIllinois(double lowerBound, double upperBound, double lowerResidual,
+                                                          double upperResidual, double bracketTolerance,
+                                                          double residualTolerance, int maximumIterations,
+                                                          EvaluateResidual&& evaluateResidual) noexcept {
+    double scaledLowerResidual = lowerResidual;
+    double scaledUpperResidual = upperResidual;
+    int lastUpdatedSide = 0;
+    for (int iteration = 0; iteration < maximumIterations; ++iteration) {
+        const double span = upperBound - lowerBound;
+        if (span <= bracketTolerance) {
+            break;
+        }
+        double candidate = 0.5 * (lowerBound + upperBound);
+        const double residualSpan = scaledUpperResidual - scaledLowerResidual;
+        if (residualSpan > 0.0 && (iteration % 5) != 4) {
+            const double secantPoint = lowerBound - scaledLowerResidual * (span / residualSpan);
+            const double margin = 1.0e-9 * span;
+            if (secantPoint > lowerBound + margin && secantPoint < upperBound - margin) {
+                candidate = secantPoint;
+            }
+        }
+        const double residual = evaluateResidual(candidate);
+        if (std::abs(residual) <= residualTolerance) {
+            return candidate;
+        }
+        if (residual >= 0.0) {
+            upperBound = candidate;
+            scaledUpperResidual = residual;
+            if (lastUpdatedSide == 1) {
+                scaledLowerResidual *= 0.5;
+            }
+            lastUpdatedSide = 1;
+        } else {
+            lowerBound = candidate;
+            scaledLowerResidual = residual;
+            if (lastUpdatedSide == -1) {
+                scaledUpperResidual *= 0.5;
+            }
+            lastUpdatedSide = -1;
+        }
+    }
+    return 0.5 * (lowerBound + upperBound);
+}
+
+} // namespace detail
+
 inline double solveCoupledCarbonateSilicateWeathering(planetColumns::PlanetColumns& columns,
                                                       const GlobalColumnSurfaceSummary& surface,
                                                       const time::PhysicalInterval& interval,
@@ -83,6 +132,10 @@ inline double solveCoupledCarbonateSilicateWeathering(planetColumns::PlanetColum
         return outgoingLongwave - (absorbedSolar + geothermalFlux);
     };
 
+    double warmEquilibriumTemperatureKelvin =
+        std::clamp(surface.meanSurfaceTemperatureKelvin, 150.0, waterCriticalPointTemperatureKelvin);
+    bool hasSubstepWarmBracket = false;
+
     const auto evaluateWeatheringRateKilogramsPerYear = [&](double trialCarbonDioxideMassKilograms,
                                                             double midpointSeconds) noexcept {
         if (!(trialCarbonDioxideMassKilograms > 0.0)) {
@@ -95,9 +148,6 @@ inline double solveCoupledCarbonateSilicateWeathering(planetColumns::PlanetColum
             trialAtmosphere.atmosphericCarbonDioxideMassKilograms, trialAtmosphere.atmosphericNitrogenMassKilograms,
             trialAtmosphere.atmosphericSilicateVaporMassKilograms, trialAtmosphere.atmosphericOxygenMassKilograms);
 
-        // Scan a 16-segment coarse grid across [150, 647.096] K to isolate the lowest physical radiative-equilibrium
-        // root bracket (robust against any residual critical-point or cloud non-monotonicity), then refine via
-        // bracketed bisection to < 1e-6 K.
         constexpr int coarseSegmentCount = 16;
         constexpr double minimumEquilibriumTemperatureKelvin = 150.0;
         const double maximumEquilibriumTemperatureKelvin = waterCriticalPointTemperatureKelvin;
@@ -105,56 +155,81 @@ inline double solveCoupledCarbonateSilicateWeathering(planetColumns::PlanetColum
                                         static_cast<double>(coarseSegmentCount);
         double lowerTemperature = minimumEquilibriumTemperatureKelvin;
         double upperTemperature = maximumEquilibriumTemperatureKelvin;
-        const double lowerBoundaryResidual = evaluateNetOutgoingFluxWattsPerSquareMeter(
-            minimumEquilibriumTemperatureKelvin, solarConstant, dryGasInventory);
+        double lowerResidual = 0.0;
+        double upperResidual = 0.0;
         double equilibriumTemperature = maximumEquilibriumTemperatureKelvin;
-        if (lowerBoundaryResidual >= 0.0) {
-            equilibriumTemperature = minimumEquilibriumTemperatureKelvin;
-        } else {
-            double previousTemperature = minimumEquilibriumTemperatureKelvin;
-            bool foundBracket = false;
-            for (int segment = 1; segment <= coarseSegmentCount; ++segment) {
-                const double sampleTemperature =
-                    (segment == coarseSegmentCount)
-                        ? maximumEquilibriumTemperatureKelvin
-                        : (minimumEquilibriumTemperatureKelvin + static_cast<double>(segment) * coarseStepKelvin);
-                const double sampleResidual =
-                    evaluateNetOutgoingFluxWattsPerSquareMeter(sampleTemperature, solarConstant, dryGasInventory);
-                if (sampleResidual >= 0.0) {
-                    lowerTemperature = previousTemperature;
-                    upperTemperature = sampleTemperature;
+        bool foundBracket = false;
+
+        if (hasSubstepWarmBracket) {
+            const double warmLow =
+                std::max(minimumEquilibriumTemperatureKelvin, warmEquilibriumTemperatureKelvin - 6.0);
+            const double warmHigh =
+                std::min(maximumEquilibriumTemperatureKelvin, warmEquilibriumTemperatureKelvin + 2.0);
+            if (warmHigh > warmLow) {
+                const double warmLowResidual =
+                    evaluateNetOutgoingFluxWattsPerSquareMeter(warmLow, solarConstant, dryGasInventory);
+                const double warmHighResidual =
+                    evaluateNetOutgoingFluxWattsPerSquareMeter(warmHigh, solarConstant, dryGasInventory);
+                if (warmLowResidual < 0.0 && warmHighResidual >= 0.0) {
+                    lowerTemperature = warmLow;
+                    upperTemperature = warmHigh;
+                    lowerResidual = warmLowResidual;
+                    upperResidual = warmHighResidual;
                     foundBracket = true;
-                    break;
                 }
-                previousTemperature = sampleTemperature;
             }
-            if (foundBracket) {
-                for (int iteration = 0; iteration < 32; ++iteration) {
-                    const double midpointTemperature = 0.5 * (lowerTemperature + upperTemperature);
-                    const double residual =
-                        evaluateNetOutgoingFluxWattsPerSquareMeter(midpointTemperature, solarConstant, dryGasInventory);
-                    if (residual >= 0.0) {
-                        upperTemperature = midpointTemperature;
-                    } else {
-                        lowerTemperature = midpointTemperature;
-                    }
-                    if ((upperTemperature - lowerTemperature) < 1.0e-6) {
+        }
+
+        if (!foundBracket) {
+            const double lowerBoundaryResidual = evaluateNetOutgoingFluxWattsPerSquareMeter(
+                minimumEquilibriumTemperatureKelvin, solarConstant, dryGasInventory);
+            if (lowerBoundaryResidual >= 0.0) {
+                equilibriumTemperature = minimumEquilibriumTemperatureKelvin;
+                warmEquilibriumTemperatureKelvin = equilibriumTemperature;
+                hasSubstepWarmBracket = true;
+            } else {
+                double previousTemperature = minimumEquilibriumTemperatureKelvin;
+                double previousResidual = lowerBoundaryResidual;
+                for (int segment = 1; segment <= coarseSegmentCount; ++segment) {
+                    const double sampleTemperature =
+                        (segment == coarseSegmentCount)
+                            ? maximumEquilibriumTemperatureKelvin
+                            : (minimumEquilibriumTemperatureKelvin + static_cast<double>(segment) * coarseStepKelvin);
+                    const double sampleResidual =
+                        evaluateNetOutgoingFluxWattsPerSquareMeter(sampleTemperature, solarConstant, dryGasInventory);
+                    if (sampleResidual >= 0.0) {
+                        lowerTemperature = previousTemperature;
+                        upperTemperature = sampleTemperature;
+                        lowerResidual = previousResidual;
+                        upperResidual = sampleResidual;
+                        foundBracket = true;
                         break;
                     }
+                    previousTemperature = sampleTemperature;
+                    previousResidual = sampleResidual;
                 }
-                equilibriumTemperature = 0.5 * (lowerTemperature + upperTemperature);
-                static_cast<void>(
-                    evaluateNetOutgoingFluxWattsPerSquareMeter(equilibriumTemperature, solarConstant, dryGasInventory));
-            } else {
-                equilibriumTemperature = maximumEquilibriumTemperatureKelvin;
+                if (!foundBracket) {
+                    equilibriumTemperature = maximumEquilibriumTemperatureKelvin;
+                    warmEquilibriumTemperatureKelvin = equilibriumTemperature;
+                }
             }
+        }
+
+        if (foundBracket) {
+            equilibriumTemperature =
+                detail::solveMonotonicBracketIllinois(lowerTemperature, upperTemperature, lowerResidual, upperResidual,
+                                                      1.0e-6, 1.0e-12, 32, [&](double candidateTemperature) noexcept {
+                                                          return evaluateNetOutgoingFluxWattsPerSquareMeter(
+                                                              candidateTemperature, solarConstant, dryGasInventory);
+                                                      });
+            warmEquilibriumTemperatureKelvin = equilibriumTemperature;
+            hasSubstepWarmBracket = true;
+            static_cast<void>(
+                evaluateNetOutgoingFluxWattsPerSquareMeter(equilibriumTemperature, solarConstant, dryGasInventory));
         }
 
         const double supercriticalCutoff =
             1.0 - math::evaluateSmoothStep(600.0, waterCriticalPointTemperatureKelvin, equilibriumTemperature);
-        // Continental runoff requires unfrozen liquid watersheds (273.15..283.15 K; Walker, Hays & Kasting 1981);
-        // submarine basalt weathering requires ice-free air-sea CO2 exchange above polar seawater's (~33 psu) freezing
-        // point (271.35..281.35 K; Millero 1978; Sleep & Zahnle 2001; Foley 2015) so Archean climates avoid Snowball.
         const double continentalLiquidGate =
             waterAvailability *
             math::evaluateSmoothStep(continentalWeatheringFreezingLowerKelvin, continentalWeatheringFreezingUpperKelvin,
@@ -169,7 +244,6 @@ inline double solveCoupledCarbonateSilicateWeathering(planetColumns::PlanetColum
             return 0.0;
         }
 
-        // Exact Dalton partial pressure of CO2 at equilibriumTemperature.
         const double currentPartialPressure = trialAtmosphere.carbonDioxidePartialPressurePascals;
         const double pressureRatio =
             std::max(currentPartialPressure / weatheringReferenceCarbonDioxidePressurePascals, 1.0e-6);
@@ -212,31 +286,40 @@ inline double solveCoupledCarbonateSilicateWeathering(planetColumns::PlanetColum
         }
         const double midpointSeconds =
             intervalBeginSeconds + (static_cast<double>(substep) + 0.5) * substepDurationSeconds;
+        hasSubstepWarmBracket = false;
         const double upperRate = evaluateWeatheringRateKilogramsPerYear(upperMass, midpointSeconds);
-        // Solve backward-Euler withdrawal directly in [0, min(upperMass, supplyCapRate * substepYears)] so short
-        // Day-Time intervals (seconds to hours) resolve weathering accurately to < 1e-12 without ever exceeding the
-        // physical supply cap.
         const double maximumPermittedWithdrawal = std::min(upperMass, std::max(0.0, supplyCapRate * substepYears));
         double drawnMass = 0.0;
-        if (upperRate * substepYears > 0.0 && maximumPermittedWithdrawal > 0.0) {
+        const double explicitWithdrawal = upperRate * substepYears;
+        if (explicitWithdrawal > 0.0 && maximumPermittedWithdrawal > 0.0) {
             double lowerDrawn = 0.0;
-            double upperDrawn = maximumPermittedWithdrawal;
+            double lowerResidual = -explicitWithdrawal;
+            double upperDrawn = std::min(explicitWithdrawal, maximumPermittedWithdrawal);
             const double drawnTolerance = 1.0e-12 * std::max(maximumPermittedWithdrawal, 1.0);
-            for (int bisection = 0; bisection < 48; ++bisection) {
-                const double midpointDrawn = 0.5 * (lowerDrawn + upperDrawn);
-                const double trialRemainingMass = std::max(0.0, upperMass - midpointDrawn);
-                const double rateAtTrial = evaluateWeatheringRateKilogramsPerYear(trialRemainingMass, midpointSeconds);
-                const double residual = midpointDrawn - rateAtTrial * substepYears;
-                if (residual >= 0.0) {
-                    upperDrawn = midpointDrawn;
-                } else {
-                    lowerDrawn = midpointDrawn;
-                }
-                if ((upperDrawn - lowerDrawn) <= drawnTolerance) {
-                    break;
-                }
+            const double rateAtInitialUpper =
+                evaluateWeatheringRateKilogramsPerYear(std::max(0.0, upperMass - upperDrawn), midpointSeconds);
+            double upperResidual = upperDrawn - rateAtInitialUpper * substepYears;
+            if (upperResidual < 0.0 && upperDrawn < maximumPermittedWithdrawal) {
+                lowerDrawn = upperDrawn;
+                lowerResidual = upperResidual;
+                upperDrawn = maximumPermittedWithdrawal;
+                const double rateAtCap =
+                    evaluateWeatheringRateKilogramsPerYear(std::max(0.0, upperMass - upperDrawn), midpointSeconds);
+                upperResidual = upperDrawn - rateAtCap * substepYears;
             }
-            drawnMass = std::clamp(0.5 * (lowerDrawn + upperDrawn), 0.0, maximumPermittedWithdrawal);
+            if (upperResidual <= 0.0) {
+                drawnMass = upperDrawn;
+            } else {
+                const double solved = detail::solveMonotonicBracketIllinois(
+                    lowerDrawn, upperDrawn, lowerResidual, upperResidual, drawnTolerance, drawnTolerance, 48,
+                    [&](double candidateDrawn) noexcept {
+                        const double trialRemainingMass = std::max(0.0, upperMass - candidateDrawn);
+                        return candidateDrawn -
+                               evaluateWeatheringRateKilogramsPerYear(trialRemainingMass, midpointSeconds) *
+                                   substepYears;
+                    });
+                drawnMass = std::clamp(solved, 0.0, maximumPermittedWithdrawal);
+            }
         }
         currentMass = std::max(0.0, upperMass - drawnMass);
         totalWeathered += drawnMass;

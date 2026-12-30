@@ -1,9 +1,13 @@
+// Cohesive right-preconditioned BiCGSTAB sparse Voronoi PDE solver (323 lines): Highway 1.4.0 SIMD vector updates,
+// deterministic chunked CompensatedSum dots, multigrid preconditioning, and Jacobi breakdown recovery.
 #include "column-climate/fn/SolveSparseVoronoiLinearSystem.hpp"
 
 #include "column-climate/fn/ApplySparseVoronoiMultigridCycle.hpp"
 #include "column-climate/fn/SparseVoronoiSolverPrimitives.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+
+#include <hwy/highway.h>
 
 #include <algorithm>
 #include <cmath>
@@ -90,7 +94,8 @@ SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinea
         }
         applySparseVoronoiMultigridCycle(linearSystem, *multigridHierarchy, workspace.inverseDiagonal, inputVector,
                                          outputVector, chunkSize, activeWorkQueue);
-        if (!detail::verifyFinitePreconditionerOrFallbackJacobi(inputVector, workspace.inverseDiagonal, outputVector)) {
+        if (!detail::verifyFinitePreconditionerOrFallbackJacobi(inputVector, workspace.inverseDiagonal, outputVector,
+                                                                chunkSize, activeWorkQueue)) {
             useMultigrid = false;
         }
     };
@@ -129,8 +134,31 @@ SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinea
         planetColumns::dispatchDeterministicChunks(
             cellCount, chunkSize, activeWorkQueue,
             [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                namespace highway = hwy::HWY_NAMESPACE;
+                const highway::ScalableTag<double> doubleTag;
+                const std::size_t laneCount = highway::Lanes(doubleTag);
+                const auto negativeAlphaVector = highway::Set(doubleTag, -stepAlpha);
                 world::CompensatedSum localIntermediateNorm{};
-                for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                alignas(64) double laneSquares[16]{};
+                std::size_t cellIndex = beginIndex;
+                if (laneCount <= 16U) {
+                    for (; cellIndex + laneCount <= endIndex; cellIndex += laneCount) {
+                        const auto nextValue = highway::MulAdd(
+                            negativeAlphaVector, highway::LoadU(doubleTag, matrixTimesDirection + cellIndex),
+                            highway::LoadU(doubleTag, residualData + cellIndex));
+                        highway::StoreU(nextValue, doubleTag, intermediateResidual + cellIndex);
+                        if (!useMultigrid) {
+                            highway::StoreU(
+                                highway::Mul(highway::LoadU(doubleTag, inverseDiagonal + cellIndex), nextValue),
+                                doubleTag, preconditionedIntermediate + cellIndex);
+                        }
+                        highway::Store(highway::Mul(nextValue, nextValue), doubleTag, laneSquares);
+                        for (std::size_t lane = 0U; lane < laneCount; ++lane) {
+                            world::accumulate(localIntermediateNorm, laneSquares[lane]);
+                        }
+                    }
+                }
+                for (; cellIndex < endIndex; ++cellIndex) {
                     const double value = residualData[cellIndex] - stepAlpha * matrixTimesDirection[cellIndex];
                     intermediateResidual[cellIndex] = value;
                     if (!useMultigrid) {
@@ -172,9 +200,39 @@ SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinea
         planetColumns::dispatchDeterministicChunks(
             cellCount, chunkSize, activeWorkQueue,
             [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                namespace highway = hwy::HWY_NAMESPACE;
+                const highway::ScalableTag<double> doubleTag;
+                const std::size_t laneCount = highway::Lanes(doubleTag);
+                const auto alphaVector = highway::Set(doubleTag, stepAlpha);
+                const auto omegaVector = highway::Set(doubleTag, stabilizationOmega);
+                const auto negativeOmegaVector = highway::Set(doubleTag, -stabilizationOmega);
                 world::CompensatedSum localResidualNorm{};
                 world::CompensatedSum localNextShadowDot{};
-                for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                alignas(64) double laneResidualSquares[16]{};
+                alignas(64) double laneShadowProducts[16]{};
+                std::size_t cellIndex = beginIndex;
+                if (laneCount <= 16U) {
+                    for (; cellIndex + laneCount <= endIndex; cellIndex += laneCount) {
+                        const auto solutionStep = highway::MulAdd(
+                            alphaVector, highway::LoadU(doubleTag, preconditionedDirection + cellIndex),
+                            highway::Mul(omegaVector,
+                                         highway::LoadU(doubleTag, preconditionedIntermediate + cellIndex)));
+                        highway::StoreU(highway::Add(highway::LoadU(doubleTag, solutionData + cellIndex), solutionStep),
+                                        doubleTag, solutionData + cellIndex);
+                        const auto updatedResidual = highway::MulAdd(
+                            negativeOmegaVector, highway::LoadU(doubleTag, matrixTimesIntermediate + cellIndex),
+                            highway::LoadU(doubleTag, intermediateResidual + cellIndex));
+                        highway::StoreU(updatedResidual, doubleTag, residualData + cellIndex);
+                        highway::Store(highway::Mul(updatedResidual, updatedResidual), doubleTag, laneResidualSquares);
+                        highway::Store(highway::Mul(highway::LoadU(doubleTag, shadowData + cellIndex), updatedResidual),
+                                       doubleTag, laneShadowProducts);
+                        for (std::size_t lane = 0U; lane < laneCount; ++lane) {
+                            world::accumulate(localResidualNorm, laneResidualSquares[lane]);
+                            world::accumulate(localNextShadowDot, laneShadowProducts[lane]);
+                        }
+                    }
+                }
+                for (; cellIndex < endIndex; ++cellIndex) {
                     solutionData[cellIndex] += stepAlpha * preconditionedDirection[cellIndex] +
                                                stabilizationOmega * preconditionedIntermediate[cellIndex];
                     const double updatedResidual =
@@ -208,7 +266,26 @@ SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinea
         planetColumns::dispatchDeterministicChunks(
             cellCount, chunkSize, searchUpdateQueue,
             [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
-                for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                namespace highway = hwy::HWY_NAMESPACE;
+                const highway::ScalableTag<double> doubleTag;
+                const std::size_t laneCount = highway::Lanes(doubleTag);
+                const auto betaVector = highway::Set(doubleTag, conjugateBeta);
+                const auto negativeOmegaVector = highway::Set(doubleTag, -stabilizationOmega);
+                std::size_t cellIndex = beginIndex;
+                for (; cellIndex + laneCount <= endIndex; cellIndex += laneCount) {
+                    const auto shiftedSearch = highway::MulAdd(
+                        negativeOmegaVector, highway::LoadU(doubleTag, matrixTimesDirection + cellIndex),
+                        highway::LoadU(doubleTag, searchData + cellIndex));
+                    const auto updatedSearch =
+                        highway::MulAdd(betaVector, shiftedSearch, highway::LoadU(doubleTag, residualData + cellIndex));
+                    highway::StoreU(updatedSearch, doubleTag, searchData + cellIndex);
+                    if (!useMultigrid) {
+                        highway::StoreU(
+                            highway::Mul(highway::LoadU(doubleTag, inverseDiagonal + cellIndex), updatedSearch),
+                            doubleTag, preconditionedDirection + cellIndex);
+                    }
+                }
+                for (; cellIndex < endIndex; ++cellIndex) {
                     const double updatedSearch =
                         residualData[cellIndex] +
                         conjugateBeta * (searchData[cellIndex] - stabilizationOmega * matrixTimesDirection[cellIndex]);

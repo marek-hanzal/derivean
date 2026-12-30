@@ -1,4 +1,4 @@
-// Portable Google Highway SIMD batch transcendentals (Exp, Expm1, Log1p) for thermodynamics and settling.
+// Portable Google Highway SIMD batch transcendentals (Exp, Expm1) for thermodynamics and settling.
 // See docs/credits.md (Google Highway).
 #pragma once
 
@@ -39,21 +39,6 @@ inline void evaluateOneMinusNegativeExpBatchHighway(const double* positiveArgume
     }
     for (; index < count; ++index) {
         outputs[index] = -std::expm1(-positiveArguments[index]);
-    }
-}
-
-// Evaluates outputs[i] = log1p(nonNegativeArguments[i]) using Google Highway SIMD (2 ULP accuracy over [0, DBL_MAX]).
-inline void evaluateLog1pBatchHighway(const double* nonNegativeArguments, double* outputs, std::size_t count) noexcept {
-    namespace highway = hwy::HWY_NAMESPACE;
-    const highway::ScalableTag<double> doubleTag;
-    const std::size_t laneCount = highway::Lanes(doubleTag);
-    std::size_t index = 0U;
-    for (; index + laneCount <= count; index += laneCount) {
-        const auto argument = highway::LoadU(doubleTag, nonNegativeArguments + index);
-        highway::StoreU(highway::Log1p(doubleTag, argument), doubleTag, outputs + index);
-    }
-    for (; index < count; ++index) {
-        outputs[index] = std::log1p(nonNegativeArguments[index]);
     }
 }
 

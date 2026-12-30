@@ -171,9 +171,7 @@ void runColumnPoreSoluteAuditChecks(int& failures) {
             exposedMatchesDerivedSummary &&
             std::abs(exposed.exposedThicknessMeters[cellIndex] - derived.exposedThicknessMeters) <= 1.0e-5F &&
             std::abs(exposed.exposedFineClasticFraction[cellIndex] - derived.exposedFineClasticFraction) <= 1.0e-6F &&
-            std::abs(exposed.exposedPorosityFraction[cellIndex] - derived.exposedPorosityFraction) <= 1.0e-6F &&
-            std::abs(exposed.exposedCementationFraction[cellIndex] - derived.exposedCementationFraction) <= 1.0e-6F &&
-            std::abs(exposed.exposedBrittleDamageFraction[cellIndex] - derived.exposedBrittleDamageFraction) <= 1.0e-6F;
+            std::abs(exposed.exposedCementationFraction[cellIndex] - derived.exposedCementationFraction) <= 1.0e-6F;
     }
 
     requireSimulationCondition(

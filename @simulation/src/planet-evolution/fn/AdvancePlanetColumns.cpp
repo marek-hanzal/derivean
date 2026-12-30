@@ -1,3 +1,5 @@
+// Cohesive root planetary evolution step driver (259 lines): manages recycled in-place buffer advancement, coupled
+// multi-substep orchestration, and full-interval conservation closure with atomic rollback on violation.
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
 
 #include "column-atmosphere/schema/VolcanicAtmosphereForcing.hpp"
@@ -24,9 +26,9 @@
 
 namespace derivean::simulation::planetEvolution {
 
-std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetColumns::PlanetColumns& committedColumns,
-                                                                  const time::PhysicalInterval& interval,
-                                                                  const PlanetStepInputs& inputs) {
+std::expected<void, std::string> advancePlanetColumnsInto(const planetColumns::PlanetColumns& committedColumns,
+                                                          const time::PhysicalInterval& interval,
+                                                          PlanetStepResult& result, const PlanetStepInputs& inputs) {
     auto validatedCommitted = detail::validateCommittedPlanetStepStart(committedColumns, interval, inputs);
     if (!validatedCommitted) {
         return std::unexpected(std::move(validatedCommitted.error()));
@@ -34,8 +36,18 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
     const planetColumns::PlanetColumnBalance committedBalance = *validatedCommitted;
     planetColumns::PlanetColumnBalance substepStartBalance = committedBalance;
 
-    PlanetStepResult result{};
     result.columns = committedColumns;
+    result.balance = {};
+    result.impacts = {};
+    result.mantle = {};
+    result.tectonics = {};
+    result.fracture = {};
+    result.flexure = {};
+    result.atmosphere = {};
+    result.hydrosphere = {};
+    result.biosphere = {};
+    result.erosion = {};
+    result.aeolian = {};
 
     thread_local detail::PlanetStepScratchWorkspace scratch{};
     scratch.surfaceResurfacing.cellStepResurfacingFraction.clear();
@@ -211,9 +223,18 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
     result.columns.revision = committedColumns.revision + 1U;
 
     // Enforce exact full-interval constituent mass, bolide KE/momentum partition, and internal energy closure.
-    if (auto verified = planetColumns::verifyPlanetColumnStepFromBalance(
-            committedBalance, result.columns, inputs.workQueue, &result.balance, interval.durationSeconds.toDouble());
-        !verified) {
+    // When multiple substeps ran, the final substep already validated result.columns and computed substepStartBalance.
+    if (executedSubstepCount > 1U) {
+        if (auto verified = detail::verifyFullIntervalBalanceFromSubstepEnd(
+                committedBalance, substepStartBalance, result.columns, interval.durationSeconds.toDouble());
+            !verified) {
+            return std::unexpected(std::move(verified.error()));
+        }
+        result.balance = substepStartBalance;
+    } else if (auto verified = planetColumns::verifyPlanetColumnStepFromBalance(committedBalance, result.columns,
+                                                                                inputs.workQueue, &result.balance,
+                                                                                interval.durationSeconds.toDouble());
+               !verified) {
         return std::unexpected(std::move(verified.error()));
     }
     if (inputs.cancellation.stop_requested()) {
@@ -221,6 +242,16 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
     }
     if (auto recorded = detail::recordPlanetStepHistoryEvents(result, interval, inputs); !recorded) {
         return std::unexpected(std::move(recorded.error()));
+    }
+    return {};
+}
+
+std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetColumns::PlanetColumns& committedColumns,
+                                                                  const time::PhysicalInterval& interval,
+                                                                  const PlanetStepInputs& inputs) {
+    PlanetStepResult result{};
+    if (auto advanced = advancePlanetColumnsInto(committedColumns, interval, result, inputs); !advanced) {
+        return std::unexpected(std::move(advanced.error()));
     }
     return result;
 }

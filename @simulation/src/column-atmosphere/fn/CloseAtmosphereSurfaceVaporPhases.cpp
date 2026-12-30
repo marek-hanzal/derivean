@@ -1,3 +1,5 @@
+// Cohesive coupled atmosphere-surface vapor-phase equilibrium closure (284 lines): iterates H2O/silicate Dalton phase
+// equilibration, weighted crust latent enthalpy exchange, and targeted surface thermal/basalt refresh.
 #include "column-atmosphere/fn/EvolveColumnAtmosphereInternal.hpp"
 
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
@@ -5,6 +7,7 @@
 #include "column-atmosphere/fn/ColumnAtmosphereSurfaceCoupling.hpp"
 #include "column-atmosphere/fn/EquilibrateAtmosphericVaporPhases.hpp"
 #include "column-atmosphere/fn/EquilibrateSilicateVaporPhase.hpp"
+#include "column-atmosphere/fn/RefreshSurfacePhaseClosureSummary.hpp"
 #include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
 #include "column-atmosphere/schema/VaporPhaseEquilibriumDelta.hpp"
 #include "column-hydrosphere/fn/SpatialSurfaceWaterBalance.hpp"
@@ -192,9 +195,12 @@ void runCoupledSurfacePhaseClosure(planetColumns::PlanetColumns& columns, Global
     const double clampedPendingCarbonDioxide = std::max(0.0, pendingAtmosphericCarbonDioxideKilograms);
     thread_local AtmospherePhaseClosureWorkspace workspace{};
     workspace.resetForRun();
+    bool deferredAlbedoRefreshNeeded = false;
+    double lastMinimumSurfaceTemperatureKelvin = workingSurface.meanSurfaceTemperatureKelvin;
     for (int closureIteration = 0; closureIteration < maximumIterations; ++closureIteration) {
         const double equilibriumTemperature = solveCoupledSurfacePhaseEquilibriumTemperatureKelvin(
-            columns, atmosphere, workingSurface, gravityMetersPerSecondSquared, clampedPendingCarbonDioxide);
+            columns, atmosphere, workingSurface, gravityMetersPerSecondSquared, clampedPendingCarbonDioxide, &workspace,
+            workQueue);
         const VaporPhaseEquilibriumDelta phaseDelta = equilibrateAtmosphericVaporPhases(
             columns, workingSurface, equilibriumTemperature, gravityMetersPerSecondSquared, workQueue, workspace);
         summary.condensedWaterMassChangeKilograms += phaseDelta.condensedWaterMassChangeKilograms;
@@ -210,11 +216,33 @@ void runCoupledSurfacePhaseClosure(planetColumns::PlanetColumns& columns, Global
         const double transferredEnergy = closeVolatileEnthalpyWithCrust(columns, workingSurface, equilibriumTemperature,
                                                                         phaseDelta.crustBasaltMassChanged, workspace,
                                                                         workQueue, clampedPendingCarbonDioxide);
-        const bool columnsMutated =
-            phaseDelta.crustBasaltMassChanged || phaseDelta.withdrawnSpatialWaterMassKilograms > 0.0 ||
-            std::abs(phaseDelta.condensedWaterMassChangeKilograms) > 0.0 || std::abs(transferredEnergy) > 0.0;
-        if (columnsMutated) {
-            workingSurface = summarizeGlobalSurfaceColumns(columns, workQueue);
+        const bool waterChanged = phaseDelta.withdrawnSpatialWaterMassKilograms > 0.0 ||
+                                  std::abs(phaseDelta.condensedWaterMassChangeKilograms) > 0.0;
+        const bool phaseOrWaterChanged = phaseDelta.crustBasaltMassChanged || waterChanged;
+        const bool columnsMutated = phaseOrWaterChanged || std::abs(transferredEnergy) > 0.0;
+        if (phaseOrWaterChanged) {
+            if (phaseDelta.crustBasaltMassChanged && workingSurface.totalCrustalPoreFluidMassKilograms > 0.0) {
+                workingSurface = summarizeGlobalSurfaceColumns(columns, workQueue);
+            } else {
+                refreshSurfacePhaseClosureSummary(columns, phaseDelta.crustBasaltMassChanged, waterChanged, workQueue,
+                                                  workingSurface, lastMinimumSurfaceTemperatureKelvin);
+                deferredAlbedoRefreshNeeded = true;
+            }
+        } else if (std::abs(transferredEnergy) > 0.0) {
+            workingSurface.totalCrustEnergyJoules += transferredEnergy;
+            const double approximateTemperatureShift =
+                workingSurface.totalCrustHeatCapacityJoulesPerKelvin > 0.0
+                    ? (transferredEnergy / workingSurface.totalCrustHeatCapacityJoulesPerKelvin)
+                    : 1.0;
+            if (std::abs(approximateTemperatureShift) <= 1.0e-6) {
+                workingSurface.meanSurfaceTemperatureKelvin =
+                    std::max(10.0, workingSurface.meanSurfaceTemperatureKelvin + approximateTemperatureShift);
+                workingSurface.meanCrustTemperatureKelvin =
+                    std::max(10.0, workingSurface.meanCrustTemperatureKelvin + approximateTemperatureShift);
+            } else {
+                refreshSurfacePhaseClosureSummary(columns, false, false, workQueue, workingSurface,
+                                                  lastMinimumSurfaceTemperatureKelvin);
+            }
         }
         const double phaseMassMoved = std::abs(phaseDelta.condensedWaterMassChangeKilograms) +
                                       phaseDelta.condensedSilicateRainMassKilograms +
@@ -239,6 +267,15 @@ void runCoupledSurfacePhaseClosure(planetColumns::PlanetColumns& columns, Global
             (phaseConverged && std::abs(transferredEnergy) <= 1.0e-10 * std::max(targetVolatileEnergy, 1.0) &&
              residualEnergy <= 1.0e-9 * std::max(targetVolatileEnergy, 1.0))) {
             break;
+        }
+    }
+    if (deferredAlbedoRefreshNeeded) {
+        const bool pureHotBasaltMagmaOcean =
+            workingSurface.meanSurfaceTemperatureKelvin > 380.0 && lastMinimumSurfaceTemperatureKelvin > 300.0 &&
+            workingSurface.totalSpatialSurfaceWaterMassKilograms == 0.0 &&
+            atmosphere.condensedSurfaceWaterMassKilograms == 0.0 && workingSurface.continentalAreaFraction == 0.0;
+        if (!pureHotBasaltMagmaOcean) {
+            workingSurface = summarizeGlobalSurfaceColumns(columns, workQueue);
         }
     }
 }

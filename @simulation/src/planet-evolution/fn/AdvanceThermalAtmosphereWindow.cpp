@@ -80,7 +80,7 @@ std::expected<void, std::string> executeStrangThermalAndBolideWindow(
     columnImpacts::ColumnImpactStepSummary& impactSummaryInOut,
     columnAtmosphere::ColumnAtmosphereStepSummary& atmosphereSummaryInOut,
     std::vector<double>& newlyCreatedArrivalTimesInOut, planetColumns::PlanetColumnBalance& windowBalanceInOut,
-    bool verifyWindowBalance) {
+    bool verifyWindowBalance, columnClimate::StepClimateTransferCache* stepClimateCache) {
     const time::ExactSeconds halfDuration = time::scaleExactSecondsByFraction(windowInterval.durationSeconds, 1U, 2U);
     const time::ExactSeconds midpointTime = windowInterval.beginSeconds + halfDuration;
     const time::ExactSeconds windowEnd = windowInterval.beginSeconds + windowInterval.durationSeconds;
@@ -90,8 +90,8 @@ std::expected<void, std::string> executeStrangThermalAndBolideWindow(
             .beginSeconds = windowInterval.beginSeconds,
             .durationSeconds = halfDuration,
         };
-        if (auto thermalFirst =
-                columnThermal::evolveColumnThermal(columns, firstThermalHalf, inputs.cancellation, inputs.workQueue);
+        if (auto thermalFirst = columnThermal::evolveColumnThermal(columns, firstThermalHalf, inputs.cancellation,
+                                                                   inputs.workQueue, stepClimateCache);
             !thermalFirst) {
             return std::unexpected("Column thermal (first half): " + thermalFirst.error());
         }
@@ -116,8 +116,8 @@ std::expected<void, std::string> executeStrangThermalAndBolideWindow(
             .beginSeconds = midpointTime,
             .durationSeconds = secondHalfDuration,
         };
-        if (auto thermalSecond =
-                columnThermal::evolveColumnThermal(columns, secondThermalHalf, inputs.cancellation, inputs.workQueue);
+        if (auto thermalSecond = columnThermal::evolveColumnThermal(columns, secondThermalHalf, inputs.cancellation,
+                                                                    inputs.workQueue, stepClimateCache);
             !thermalSecond) {
             return std::unexpected("Column thermal (second half): " + thermalSecond.error());
         }
@@ -146,7 +146,8 @@ std::expected<void, std::string> executeFastPhaseCrossingBolideScan(
     std::size_t& bolideCursorInOut, time::ExactSeconds& windowCursorInOut, const time::ExactSeconds& remaining,
     const PlanetStepInputs& inputs, columnImpacts::ColumnImpactStepSummary& impactSummaryInOut,
     columnAtmosphere::ColumnAtmosphereStepSummary& atmosphereSummaryInOut,
-    std::vector<double>& newlyCreatedArrivalTimesInOut, planetColumns::PlanetColumnBalance& windowBalanceInOut) {
+    std::vector<double>& newlyCreatedArrivalTimesInOut, planetColumns::PlanetColumnBalance& windowBalanceInOut,
+    columnClimate::StepClimateTransferCache* stepClimateCache, bool verifyWindowBalance) {
     const time::ExactSeconds scanLimit{activeFluidLidScanWindowWholeSeconds};
     const time::ExactSeconds scanDuration = remaining < scanLimit ? remaining : scanLimit;
     const time::ExactSeconds scanEnd = windowCursorInOut + scanDuration;
@@ -163,7 +164,7 @@ std::expected<void, std::string> executeFastPhaseCrossingBolideScan(
                 .durationSeconds = arrivalTime - windowCursorInOut,
             };
             if (auto thermal = columnThermal::evolveColumnThermal(columns, preImpactThermal, inputs.cancellation,
-                                                                  inputs.workQueue);
+                                                                  inputs.workQueue, stepClimateCache);
                 !thermal) {
                 return std::unexpected("Column thermal: " + thermal.error());
             }
@@ -189,8 +190,8 @@ std::expected<void, std::string> executeFastPhaseCrossingBolideScan(
             .beginSeconds = windowCursorInOut,
             .durationSeconds = scanEnd - windowCursorInOut,
         };
-        if (auto thermal =
-                columnThermal::evolveColumnThermal(columns, tailThermal, inputs.cancellation, inputs.workQueue);
+        if (auto thermal = columnThermal::evolveColumnThermal(columns, tailThermal, inputs.cancellation,
+                                                              inputs.workQueue, stepClimateCache);
             !thermal) {
             return std::unexpected("Column thermal: " + thermal.error());
         }
@@ -201,13 +202,15 @@ std::expected<void, std::string> executeFastPhaseCrossingBolideScan(
         }
         windowCursorInOut = scanEnd;
     }
-    planetColumns::PlanetColumnBalance windowEndBalance{};
-    if (auto verified = planetColumns::verifyPlanetColumnStepFromBalance(windowBalanceInOut, columns, inputs.workQueue,
-                                                                         &windowEndBalance, scanDuration.toDouble());
-        !verified) {
-        return std::unexpected(std::move(verified.error()));
+    if (verifyWindowBalance) {
+        planetColumns::PlanetColumnBalance windowEndBalance{};
+        if (auto verified = planetColumns::verifyPlanetColumnStepFromBalance(
+                windowBalanceInOut, columns, inputs.workQueue, &windowEndBalance, scanDuration.toDouble());
+            !verified) {
+            return std::unexpected(std::move(verified.error()));
+        }
+        windowBalanceInOut = windowEndBalance;
     }
-    windowBalanceInOut = windowEndBalance;
     return {};
 }
 

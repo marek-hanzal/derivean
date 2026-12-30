@@ -119,6 +119,7 @@ GlobalColumnSurfaceSummary summarizeGlobalSurfaceColumns(const planetColumns::Pl
                         .weightedBasalHeatFlux = solidAngle * columns.basalHeatFluxWattsPerSquareMeter[columnIndex],
                         .continentalSolidAngle = solidAngle * landWeight,
                         .continentalBioticActivitySolidAngle = solidAngle * landWeight * bioticActivity,
+                        .minimumSurfaceTemperatureKelvin = columns.surfaceTemperatureKelvin[columnIndex],
                     });
             }
             chunkTotals[chunkIndex] = detail::combineSurfaceTotals(chunkAccumulator);
@@ -158,7 +159,10 @@ GlobalColumnSurfaceSummary summarizeGlobalSurfaceColumns(const planetColumns::Pl
     const bool hasCondensedSurfaceWater =
         summary.totalSpatialSurfaceWaterMassKilograms > 0.0 ||
         (atmosphereActive && columns.atmosphere.condensedSurfaceWaterMassKilograms > 0.0);
-    if (atmosphereActive && !columns.parameters.uniformInsolationControl && hasCondensedSurfaceWater) {
+    const bool surfaceHotAndSnowFree =
+        summary.meanSurfaceTemperatureKelvin > 380.0 && globalTotals.minimumSurfaceTemperatureKelvin > 300.0;
+    if (atmosphereActive && !columns.parameters.uniformInsolationControl && hasCondensedSurfaceWater &&
+        !surfaceHotAndSnowFree) {
         const auto latitudeFactors = columnThermal::detail::acquireNormalizedLatitudeInsolationFactors(grid);
         thread_local std::vector<double> terrestrialSnowCoverFraction;
         summary.meanBareBondAlbedo =

@@ -1,3 +1,5 @@
+// Cohesive thermal-climate circulation and lateral forcing bridge (274 lines): binds zero-copy wind, ocean, and
+// lateral-heat-flux views directly onto StepClimateTransferCache and manages magma-ocean lateral flux refreshes.
 #include "column-thermal/fn/ColumnThermalEvolutionSteps.hpp"
 
 #include "column-climate/fn/ClearClimateFields.hpp"
@@ -66,33 +68,43 @@ void populateThermalClimateCirculationFields(const planetColumns::PlanetColumns&
     const bool canReuseWind = columnClimate::canReuseCachedSurfaceWind(
         stepClimateCache, columns, oceanSignature, context.currentMeanSurfaceTemperatureKelvin, currentSurfacePressure);
 
-    if (canReuseWind) {
-        context.surfaceWindField = stepClimateCache->surfaceWindField;
+    if (stepClimateCache != nullptr) {
+        if (!canReuseWind) {
+            columnClimate::evaluateTwoDimensionalSurfaceWindInto(columns, stepClimateCache->surfaceWindField,
+                                                                 evaluationSeconds, workQueue, true);
+            columnClimate::recordCachedSurfaceWindMetadata(*stepClimateCache, columns, oceanSignature,
+                                                           context.currentMeanSurfaceTemperatureKelvin,
+                                                           currentSurfacePressure);
+        }
+        context.activeSurfaceWindField = &stepClimateCache->surfaceWindField;
     } else {
         columnClimate::evaluateTwoDimensionalSurfaceWindInto(columns, context.surfaceWindField, evaluationSeconds,
                                                              workQueue, true);
-        if (stepClimateCache != nullptr) {
-            columnClimate::recordCachedSurfaceWind(*stepClimateCache, columns, context.surfaceWindField, oceanSignature,
-                                                   context.currentMeanSurfaceTemperatureKelvin, currentSurfacePressure);
-        }
+        context.activeSurfaceWindField = &context.surfaceWindField;
     }
 
     if (context.totalSpatialSurfaceWaterMassKilograms > 0.0) {
-        if (canReuseWind && columnClimate::canReuseCachedOceanCirculation(stepClimateCache, cellCount, oceanSignature,
-                                                                          context.currentMeanSurfaceTemperatureKelvin,
-                                                                          currentSurfacePressure)) {
-            context.oceanCirculationField = stepClimateCache->oceanCirculationField;
-        } else {
-            columnClimate::evaluatePlanetaryOceanCirculationInto(columns, context.surfaceWindField,
-                                                                 context.oceanCirculationField, workQueue);
-            if (stepClimateCache != nullptr) {
-                columnClimate::recordCachedOceanCirculation(*stepClimateCache, context.oceanCirculationField,
-                                                            oceanSignature, context.currentMeanSurfaceTemperatureKelvin,
-                                                            currentSurfacePressure, true);
+        if (stepClimateCache != nullptr) {
+            const bool canReuseOcean =
+                canReuseWind && columnClimate::canReuseCachedOceanCirculation(
+                                    stepClimateCache, cellCount, oceanSignature,
+                                    context.currentMeanSurfaceTemperatureKelvin, currentSurfacePressure);
+            if (!canReuseOcean) {
+                columnClimate::evaluatePlanetaryOceanCirculationInto(
+                    columns, *context.activeSurfaceWindField, stepClimateCache->oceanCirculationField, workQueue);
+                columnClimate::recordCachedOceanCirculationMetadata(*stepClimateCache, oceanSignature,
+                                                                    context.currentMeanSurfaceTemperatureKelvin,
+                                                                    currentSurfacePressure, true);
             }
+            context.activeOceanCirculationField = &stepClimateCache->oceanCirculationField;
+        } else {
+            columnClimate::evaluatePlanetaryOceanCirculationInto(columns, *context.activeSurfaceWindField,
+                                                                 context.oceanCirculationField, workQueue);
+            context.activeOceanCirculationField = &context.oceanCirculationField;
         }
     } else {
         columnClimate::clearPlanetaryOceanCirculationField(context.oceanCirculationField);
+        context.activeOceanCirculationField = &context.oceanCirculationField;
         if (stepClimateCache != nullptr) {
             stepClimateCache->oceanSignature = oceanSignature;
             stepClimateCache->oceanWindGeneration = 0U;
@@ -174,11 +186,13 @@ const columnClimate::LateralClimateThermalForcing* refreshCachedLateralClimateFo
         steamTransientRegime ? (snowFreeWarmRegime ? 0.05 : 0.02) : (snowFreeRegime ? 0.015 : 0.005);
     const double albedoRefreshThreshold =
         steamTransientRegime ? (snowFreeWarmRegime ? 0.02 : 0.008) : (snowFreeRegime ? 0.006 : 0.002);
+    const columnClimate::LateralClimateThermalForcing* currentLateralForcing =
+        context.activeLateralForcing != nullptr ? context.activeLateralForcing : &context.cachedLateralForcing;
     bool anyLocalSnowCoverShifted = false;
     if (context.hasCachedLateralForcing && terrestrialSnowCoverFraction.size() == count &&
-        context.cachedLateralForcing.terrestrialSnowCoverFraction.size() == count) {
+        currentLateralForcing->terrestrialSnowCoverFraction.size() == count) {
         constexpr double localSnowRefreshThreshold = 0.12;
-        const double* cachedSnow = context.cachedLateralForcing.terrestrialSnowCoverFraction.data();
+        const double* cachedSnow = currentLateralForcing->terrestrialSnowCoverFraction.data();
         for (std::uint32_t cellIndex = 0U; cellIndex < count; ++cellIndex) {
             if (std::abs(terrestrialSnowCoverFraction[cellIndex] - cachedSnow[cellIndex]) >=
                 localSnowRefreshThreshold) {
@@ -219,29 +233,41 @@ const columnClimate::LateralClimateThermalForcing* refreshCachedLateralClimateFo
             .thermalSubstepDurationSeconds = substepDurationSeconds,
             .atmosphereActive = context.atmosphereActive,
         };
-        columnClimate::evaluateLateralClimateHeatTransportInto(
-            columns, context.surfaceWindField, context.oceanCirculationField, heatInputs, context.cachedLateralForcing,
-            workQueue, &context.lateralClimateWorkspace);
+        const columnClimate::TwoDimensionalSurfaceWindField& activeWindField =
+            context.activeSurfaceWindField != nullptr ? *context.activeSurfaceWindField : context.surfaceWindField;
+        const columnClimate::PlanetaryOceanCirculationField& activeOceanField =
+            context.activeOceanCirculationField != nullptr ? *context.activeOceanCirculationField
+                                                           : context.oceanCirculationField;
+        const bool writeDirectlyIntoStepCache =
+            (stepClimateCache != nullptr) && (stepClimateCache->windGeneration > 0U);
+        columnClimate::LateralClimateThermalForcing& targetLateralForcing =
+            writeDirectlyIntoStepCache ? stepClimateCache->lateralClimateForcing : context.cachedLateralForcing;
+        columnClimate::evaluateLateralClimateHeatTransportInto(columns, activeWindField, activeOceanField, heatInputs,
+                                                               targetLateralForcing, workQueue,
+                                                               &context.lateralClimateWorkspace);
+        context.activeLateralForcing = &targetLateralForcing;
         context.hasCachedLateralForcing = true;
-        context.cachedLateralHasAnySnowCover = std::any_of(
-            context.cachedLateralForcing.terrestrialSnowCoverFraction.begin(),
-            context.cachedLateralForcing.terrestrialSnowCoverFraction.end(), [](double snowFraction) noexcept {
-                return snowFraction > 0.0;
-            });
+        context.cachedLateralHasAnySnowCover =
+            std::any_of(targetLateralForcing.terrestrialSnowCoverFraction.begin(),
+                        targetLateralForcing.terrestrialSnowCoverFraction.end(), [](double snowFraction) noexcept {
+                            return snowFraction > 0.0;
+                        });
         context.cachedLateralMeanTemperatureKelvin = context.currentMeanSurfaceTemperatureKelvin;
         context.cachedLateralGreenhouseFactor = substepGreenhouseBlanketing;
         context.cachedLateralSolarConstantWattsPerSquareMeter = solarConstantWattsPerSquareMeter;
         context.cachedLateralBareBondAlbedo = context.meanBareBondAlbedo;
         context.cachedLateralSubstepDurationSeconds = substepDurationSeconds;
         context.substepsSinceLateralForcingRefresh = 0U;
-        persistCachedLateralClimateForcingToStepCache(columns, context, stepClimateCache);
+        if (writeDirectlyIntoStepCache) {
+            persistCachedLateralClimateForcingMetadataToStepCache(columns, context, stepClimateCache);
+        }
     } else {
         ++context.substepsSinceLateralForcingRefresh;
         if (stepClimateCache != nullptr && stepClimateCache->hasLateralClimateForcing) {
             stepClimateCache->lateralClimateSubstepsSinceRefresh = context.substepsSinceLateralForcingRefresh;
         }
     }
-    return &context.cachedLateralForcing;
+    return context.activeLateralForcing != nullptr ? context.activeLateralForcing : &context.cachedLateralForcing;
 }
 
 } // namespace derivean::simulation::columnThermal::detail

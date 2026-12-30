@@ -58,7 +58,7 @@ std::expected<void, std::string> evolveSurvivingSubResolutionMacroCraters(
     const ColumnImpactSurfaceResurfacing& surfaceResurfacing, const NewlyCreatedMacroCraters* newlyCreated,
     core::WorkQueue* workQueue) {
     auto& catalog = columns.impactCraters;
-    auto& priorMacroCraters = catalog.macroCraters;
+    const auto& priorMacroCraters = catalog.macroCraters;
     const std::size_t inputCount = priorMacroCraters.size();
     if (inputCount == 0U) {
         return {};

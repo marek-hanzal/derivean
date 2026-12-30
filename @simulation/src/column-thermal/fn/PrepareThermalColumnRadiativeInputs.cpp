@@ -64,8 +64,17 @@ std::vector<ThermalSubstepForcing> buildThermalSubstepForcings(double beginSecon
     const double effectiveInitialFluidLidStep =
         maximumActiveFluidLidThermalSubstepSeconds * std::clamp(initialGreenhouseBlanketingFactor, 1.0, 1000.0);
 
-    std::vector<double> durations;
+    std::vector<ThermalSubstepForcing> substeps;
+    double elapsedOffsetSeconds = 0.0;
+    const auto appendSubstep = [&](double substepDuration) {
+        const double substepBegin = beginSeconds + elapsedOffsetSeconds;
+        elapsedOffsetSeconds += substepDuration;
+        substeps.push_back(
+            buildSingleThermalSubstepForcing(substepBegin, substepDuration, presentSolarConstantWattsPerSquareMeter));
+    };
+
     if (hasActiveFluidLidMelt || needsThinLidResolution) {
+        substeps.reserve(48U);
         double remainingSeconds = durationSeconds;
         double candidateStepSeconds =
             hasActiveFluidLidMelt ? effectiveInitialFluidLidStep : initialThinSolidLidThermalSubstepSeconds;
@@ -73,11 +82,11 @@ std::vector<ThermalSubstepForcing> buildThermalSubstepForcings(double beginSecon
             hasActiveFluidLidMelt ? fluidLidThermalGrowthRatio : solidThinLidSteamThermalGrowthRatio;
         while (remainingSeconds > 0.0 && candidateStepSeconds < maximumSolidThermalSubstepSeconds) {
             if (remainingSeconds <= candidateStepSeconds * 1.5) {
-                durations.push_back(remainingSeconds);
+                appendSubstep(remainingSeconds);
                 remainingSeconds = 0.0;
                 break;
             }
-            durations.push_back(candidateStepSeconds);
+            appendSubstep(candidateStepSeconds);
             remainingSeconds -= candidateStepSeconds;
             candidateStepSeconds *= growthRatio;
         }
@@ -85,22 +94,19 @@ std::vector<ThermalSubstepForcing> buildThermalSubstepForcings(double beginSecon
             const std::uint32_t tailCount = std::max<std::uint32_t>(
                 1U, static_cast<std::uint32_t>(std::ceil(remainingSeconds / maximumSolidThermalSubstepSeconds)));
             const double tailDuration = remainingSeconds / static_cast<double>(tailCount);
-            durations.insert(durations.end(), tailCount, tailDuration);
+            substeps.reserve(substeps.size() + tailCount);
+            for (std::uint32_t tailIndex = 0U; tailIndex < tailCount; ++tailIndex) {
+                appendSubstep(tailDuration);
+            }
         }
     } else {
         const std::uint32_t uniformCount = std::max<std::uint32_t>(
             1U, static_cast<std::uint32_t>(std::ceil(durationSeconds / maximumSolidThermalSubstepSeconds)));
-        durations.assign(uniformCount, durationSeconds / static_cast<double>(uniformCount));
-    }
-
-    std::vector<ThermalSubstepForcing> substeps(durations.size());
-    double elapsedOffsetSeconds = 0.0;
-    for (std::size_t index = 0U; index < durations.size(); ++index) {
-        const double substepDuration = durations[index];
-        const double substepBegin = beginSeconds + elapsedOffsetSeconds;
-        elapsedOffsetSeconds += substepDuration;
-        substeps[index] =
-            buildSingleThermalSubstepForcing(substepBegin, substepDuration, presentSolarConstantWattsPerSquareMeter);
+        const double uniformDuration = durationSeconds / static_cast<double>(uniformCount);
+        substeps.reserve(uniformCount);
+        for (std::uint32_t substepIndex = 0U; substepIndex < uniformCount; ++substepIndex) {
+            appendSubstep(uniformDuration);
+        }
     }
     return substeps;
 }

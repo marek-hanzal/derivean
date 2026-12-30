@@ -173,11 +173,12 @@ void evaluateLateralClimateHeatTransportInto(const planetColumns::PlanetColumns&
                                            : 0.0;
         std::fill(newtonStepKelvin.begin(), newtonStepKelvin.end(), uniformMeanStep);
         if (iteration == 0U) {
-            hasMultigridHierarchy = buildSparseVoronoiMultigridHierarchy(
-                newtonSystem, grid.subdivisionLevel, activeWorkspace.multigridHierarchy, 1.0, baseTransportDiagonal);
+            hasMultigridHierarchy = buildSparseVoronoiMultigridHierarchy(newtonSystem, grid.subdivisionLevel,
+                                                                         activeWorkspace.multigridHierarchy, 1.0,
+                                                                         baseTransportDiagonal, activeWorkQueue);
         } else if (hasMultigridHierarchy) {
             refreshSparseVoronoiMultigridDiagonals(newtonSystem, baseTransportDiagonal,
-                                                   activeWorkspace.multigridHierarchy);
+                                                   activeWorkspace.multigridHierarchy, activeWorkQueue);
         }
 
         const double linearTolerance = detail::computeEisenstatWalkerLinearTolerance(

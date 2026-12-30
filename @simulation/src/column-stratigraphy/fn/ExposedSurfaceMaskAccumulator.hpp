@@ -135,9 +135,7 @@ inline void writeNormalizedExposedSurfaceToState(ExposedSurfaceHorizonSummary& e
     exposed.exposedFineClasticFraction[columnIndex] = sample.fineClasticFraction;
     exposed.exposedCarbonateFraction[columnIndex] = sample.carbonateFraction;
     exposed.exposedEvaporiteFraction[columnIndex] = sample.evaporiteFraction;
-    exposed.exposedPorosityFraction[columnIndex] = sample.porosityFraction;
     exposed.exposedCementationFraction[columnIndex] = sample.cementationFraction;
-    exposed.exposedBrittleDamageFraction[columnIndex] = sample.brittleDamageFraction;
 }
 
 } // namespace derivean::simulation::columnStratigraphy::detail

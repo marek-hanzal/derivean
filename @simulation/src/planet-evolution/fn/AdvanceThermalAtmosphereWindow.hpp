@@ -1,6 +1,7 @@
 #pragma once
 
 #include "column-atmosphere/schema/ColumnAtmosphereStepSummary.hpp"
+#include "column-climate/schema/StepClimateTransferCache.hpp"
 #include "column-impacts/schema/ColumnImpactStepSummary.hpp"
 #include "crustal-impacts/schema/PhysicalBolideImpactEvent.hpp"
 #include "planet-columns/schema/PlanetColumnBalance.hpp"
@@ -40,13 +41,14 @@ namespace derivean::simulation::planetEvolution::detail {
     columnImpacts::ColumnImpactStepSummary& impactSummaryInOut,
     columnAtmosphere::ColumnAtmosphereStepSummary& atmosphereSummaryInOut,
     std::vector<double>& newlyCreatedArrivalTimesInOut, planetColumns::PlanetColumnBalance& windowBalanceInOut,
-    bool verifyWindowBalance);
+    bool verifyWindowBalance, columnClimate::StepClimateTransferCache* stepClimateCache = nullptr);
 
 [[nodiscard]] std::expected<void, std::string> executeFastPhaseCrossingBolideScan(
     planetColumns::PlanetColumns& columns, std::span<const crustalImpacts::PhysicalBolideImpactEvent> substepBolides,
     std::size_t& bolideCursorInOut, time::ExactSeconds& windowCursorInOut, const time::ExactSeconds& remaining,
     const PlanetStepInputs& inputs, columnImpacts::ColumnImpactStepSummary& impactSummaryInOut,
     columnAtmosphere::ColumnAtmosphereStepSummary& atmosphereSummaryInOut,
-    std::vector<double>& newlyCreatedArrivalTimesInOut, planetColumns::PlanetColumnBalance& windowBalanceInOut);
+    std::vector<double>& newlyCreatedArrivalTimesInOut, planetColumns::PlanetColumnBalance& windowBalanceInOut,
+    columnClimate::StepClimateTransferCache* stepClimateCache = nullptr, bool verifyWindowBalance = false);
 
 } // namespace derivean::simulation::planetEvolution::detail

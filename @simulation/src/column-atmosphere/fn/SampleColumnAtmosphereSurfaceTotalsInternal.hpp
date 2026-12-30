@@ -30,6 +30,7 @@ struct SurfaceTotalsSample {
     double weightedBasalHeatFlux = 0.0;
     double continentalSolidAngle = 0.0;
     double continentalBioticActivitySolidAngle = 0.0;
+    double minimumSurfaceTemperatureKelvin = 1.0e30;
 };
 
 struct SurfaceTotalsAccumulator {
@@ -58,6 +59,7 @@ struct SurfaceTotalsAccumulator {
     world::CompensatedSum weightedBasalHeatFlux{};
     world::CompensatedSum continentalSolidAngle{};
     world::CompensatedSum continentalBioticActivitySolidAngle{};
+    double minimumSurfaceTemperatureKelvin = 1.0e30;
 };
 
 inline void accumulateSurfaceTotals(SurfaceTotalsAccumulator& accumulator, const SurfaceTotalsSample& sample) noexcept {
@@ -106,6 +108,9 @@ inline void accumulateSurfaceTotals(SurfaceTotalsAccumulator& accumulator, const
     if (sample.continentalBioticActivitySolidAngle != 0.0) {
         world::accumulate(accumulator.continentalBioticActivitySolidAngle, sample.continentalBioticActivitySolidAngle);
     }
+    if (sample.minimumSurfaceTemperatureKelvin < accumulator.minimumSurfaceTemperatureKelvin) {
+        accumulator.minimumSurfaceTemperatureKelvin = sample.minimumSurfaceTemperatureKelvin;
+    }
 }
 
 [[nodiscard]] inline SurfaceTotalsSample combineSurfaceTotals(const SurfaceTotalsAccumulator& accumulator) noexcept {
@@ -135,6 +140,7 @@ inline void accumulateSurfaceTotals(SurfaceTotalsAccumulator& accumulator, const
         .weightedBasalHeatFlux = world::combined(accumulator.weightedBasalHeatFlux),
         .continentalSolidAngle = world::combined(accumulator.continentalSolidAngle),
         .continentalBioticActivitySolidAngle = world::combined(accumulator.continentalBioticActivitySolidAngle),
+        .minimumSurfaceTemperatureKelvin = accumulator.minimumSurfaceTemperatureKelvin,
     };
 }
 

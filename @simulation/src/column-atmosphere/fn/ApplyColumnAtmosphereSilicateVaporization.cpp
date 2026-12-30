@@ -59,7 +59,9 @@ double removeWeightedHotColumnBasaltForVaporization(planetColumns::PlanetColumns
         return maximumRemovable;
     };
 
-    std::vector<double> columnRemoved(cellCount, 0.0);
+    thread_local std::vector<double> threadLocalColumnRemoved;
+    threadLocalColumnRemoved.assign(cellCount, 0.0);
+    double* const columnRemoved = threadLocalColumnRemoved.data();
     double remainingRemoval = requestedRemoval;
     for (int pass = 0; pass < 16 && remainingRemoval > 1.0e-15 * requestedRemoval; ++pass) {
         planetColumns::dispatchDeterministicChunks(

@@ -108,11 +108,11 @@ ColumnImpactAdvectionParameters prepareColumnImpactAdvectionParametersAndSynchro
     return parameters;
 }
 
-bool prepareColumnImpactAdvectionWorkspace(const planetColumns::PlanetColumns& columns, std::size_t chunkSize,
+bool prepareColumnImpactAdvectionWorkspace(planetColumns::PlanetColumns& columns, std::size_t chunkSize,
                                            ColumnImpactAdvectionWorkspace& workspace, core::WorkQueue* workQueue) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = grid.totalCellCount;
-    const auto& catalog = columns.impactCraters;
+    auto& catalog = columns.impactCraters;
 
     workspace.cellPlateVelocityVectors.resize(cellCount);
     const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
@@ -140,18 +140,25 @@ bool prepareColumnImpactAdvectionWorkspace(const planetColumns::PlanetColumns& c
         return flag != 0U;
     });
 
-    // Double-buffer catalog arrays only when plates move; stationary steps update each cell strictly in place.
+    // Ping-pong swap catalog arrays with workspace double buffers when plates move (0 B memcpy instead of 26.7 MB at
+    // L6): every cell in the advection pass overwrites all 10 destination arrays unconditionally.
     if (hasAnyPlateMotion) {
-        workspace.priorGenerationIdentifier = catalog.cellSurfaceGenerationId;
-        workspace.priorFluence = catalog.cellImpactFluencePerSquareKilometer;
-        workspace.priorBurial = catalog.cellImpactBurialDepthMeters;
-        workspace.priorDegradation = catalog.cellImpactDegradation;
-        workspace.priorTracks = catalog.cellImpactHistoryTracks;
-        workspace.priorBandFluence = catalog.cellMesoscaleBandFluencePerSquareKilometer;
-        workspace.priorBandTracks = catalog.cellMesoscaleBandHistoryTracks;
-        workspace.priorOriginX = catalog.cellMaterialOriginX;
-        workspace.priorOriginY = catalog.cellMaterialOriginY;
-        workspace.priorOriginZ = catalog.cellMaterialOriginZ;
+        auto swapAndEnsureSize = [cellCount](auto& catalogBuffer, auto& priorBuffer) {
+            catalogBuffer.swap(priorBuffer);
+            if (catalogBuffer.size() != cellCount) {
+                catalogBuffer.resize(cellCount);
+            }
+        };
+        swapAndEnsureSize(catalog.cellSurfaceGenerationId, workspace.priorGenerationIdentifier);
+        swapAndEnsureSize(catalog.cellImpactFluencePerSquareKilometer, workspace.priorFluence);
+        swapAndEnsureSize(catalog.cellImpactBurialDepthMeters, workspace.priorBurial);
+        swapAndEnsureSize(catalog.cellImpactDegradation, workspace.priorDegradation);
+        swapAndEnsureSize(catalog.cellImpactHistoryTracks, workspace.priorTracks);
+        swapAndEnsureSize(catalog.cellMesoscaleBandFluencePerSquareKilometer, workspace.priorBandFluence);
+        swapAndEnsureSize(catalog.cellMesoscaleBandHistoryTracks, workspace.priorBandTracks);
+        swapAndEnsureSize(catalog.cellMaterialOriginX, workspace.priorOriginX);
+        swapAndEnsureSize(catalog.cellMaterialOriginY, workspace.priorOriginY);
+        swapAndEnsureSize(catalog.cellMaterialOriginZ, workspace.priorOriginZ);
     }
     return hasAnyPlateMotion;
 }

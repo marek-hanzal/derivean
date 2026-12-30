@@ -30,12 +30,6 @@ void buildBasinRoutingBedrockElevations(const planetColumns::PlanetColumns& colu
                                         std::vector<double>& routingBedrockElevationsOut,
                                         bool applyCoupledWaterLoadIsostasy, core::WorkQueue* workQueue = nullptr);
 
-// Reconstructs exact unloaded bedrock elevation z_i^0 = elevationMeters[i] + (rho_w / rho_m) * d_i^old across all
-// columns while preserving active flexuralDeflectionMeters identically (1T == NT deterministic).
-void reconstructUnloadedBedrockElevations(const planetColumns::PlanetColumns& columns,
-                                          std::vector<double>& unloadedBedrockElevationsOut,
-                                          core::WorkQueue* workQueue = nullptr);
-
 // Exact H2O boiling / sublimation phase-boundary temperature [K] at atmospheric surfacePressurePascals, obtained by
 // inverting Wagner & Pruss (2002) IAPWS-95 / Murphy & Koop (2005) saturation vapor pressure via bracketed bisection.
 // Clamps cleanly at the 647.096 K critical temperature above 22.064 MPa (no liquid phase exists in supercritical

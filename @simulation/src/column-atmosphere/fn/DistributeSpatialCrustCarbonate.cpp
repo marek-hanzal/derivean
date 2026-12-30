@@ -150,7 +150,7 @@ void synchronizeSpatialCrustCarbonatePartition(planetColumns::PlanetColumns& col
         }
         postStepTotal = detail::sumSpatialCarbonateDeterministic(columns, chunkSize, workQueue);
     }
-    if (postStepTotal > 0.0 && std::abs(targetTotal - postStepTotal) > 0.0) {
+    if (postStepTotal > 0.0 && std::abs(targetTotal - postStepTotal) > 1.0e-13 * std::max(targetTotal, 1.0)) {
         const double normalizationScale = targetTotal / postStepTotal;
         const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
         const double safeEnthalpyPerKilogramCaO =

@@ -1,12 +1,16 @@
+// Cohesive parallel thermal substep dispatcher (259 lines): coordinates snow/climate refresh, BSE radiogenic balance,
+// deterministic 64-column tiled thermal + Highway lithosphere evolution, and compensated core/flux accumulation.
 #include "column-thermal/fn/ColumnThermalEvolutionSteps.hpp"
 
 #include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
 #include "column-climate/fn/EvaluateLateralClimateHeatTransport.hpp"
 #include "column-climate/schema/LateralClimateThermalForcing.hpp"
+#include "column-thermal/fn/UpdateColumnLithosphereTileHighway.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -72,9 +76,10 @@ std::expected<double, std::string> advanceThermalColumnSubstep(
         substepGlobalEffectiveBondAlbedo = radiative.effectiveBondAlbedo;
     }
 
-    const bool hasLateralClimateTransport =
-        !context.hasHotAtmosphericMagmaSkin && !context.hasActiveFluidLidMelt &&
-        (context.atmosphereActive || context.oceanCirculationField.hasActiveOceanCirculation);
+    const bool hasActiveOceanCirculation = (context.activeOceanCirculationField != nullptr) &&
+                                           context.activeOceanCirculationField->hasActiveOceanCirculation;
+    const bool hasLateralClimateTransport = !context.hasHotAtmosphericMagmaSkin && !context.hasActiveFluidLidMelt &&
+                                            (context.atmosphereActive || hasActiveOceanCirculation);
     const columnClimate::LateralClimateThermalForcing* activeLateralForcing =
         hasLateralClimateTransport
             ? refreshCachedLateralClimateForcing(columns, context, substep.solarConstantWattsPerSquareMeter,
@@ -148,32 +153,45 @@ std::expected<double, std::string> advanceThermalColumnSubstep(
             world::CompensatedSum weightedBareAlbedoSum{};
             world::CompensatedSum weightedLiquidFractionSum{};
             double localMinimumSurfaceTemperature = std::numeric_limits<double>::infinity();
-            for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
+            std::array<double, thermalLithosphereTileSize> tileCrustThicknessMeters{};
+            std::array<double, thermalLithosphereTileSize> tileEndMantleLiquidFractions{};
+            for (std::size_t tileBegin = beginIndex; tileBegin < endIndex; tileBegin += thermalLithosphereTileSize) {
                 if (cancellation.stop_requested()) {
                     return;
                 }
-                const double rawLatitudeFactor = latitudeFactorData != nullptr ? latitudeFactorData[columnIndex] : 1.0;
-                const double localGreenhouse =
-                    localGreenhouseData != nullptr ? localGreenhouseData[columnIndex] : substepGreenhouseBlanketing;
-                const double lateralHeatFlux = lateralHeatFluxData != nullptr ? lateralHeatFluxData[columnIndex] : 0.0;
-                const double snowCover = snowCoverData != nullptr ? snowCoverData[columnIndex] : 0.0;
-                const ColumnThermalTotals columnTotals = evolveSingleThermalColumnSubstep(
-                    columns, static_cast<std::uint32_t>(columnIndex), context.totalSolidAngle,
-                    context.coreAreaSquareMeters, context.coreBoundaryLayerThicknessMeters, context.mantleDepthMeters,
-                    context.lowerMantleAdiabatMultiplier, context.basaltTurbulentConvectiveBasePrefactor,
-                    context.mantleTurbulentConvectiveBasePrefactor, coreTemperatureSubstepStart, rawLatitudeFactor,
-                    localGreenhouse, surfaceInfraredTransmission, substepAtmosphericShortwaveAlbedo,
-                    context.meanBareBondAlbedo, substepGlobalEffectiveBondAlbedo, lateralHeatFlux, snowCover,
-                    context.atmosphereActive, balancedSubstep);
-                world::accumulate(radiatedSum, columnTotals.radiatedEnergyJoules);
-                world::accumulate(solarSum, columnTotals.solarInputEnergyJoules);
-                world::accumulate(radiogenicSum, columnTotals.radiogenicHeatJoules);
-                world::accumulate(coreExtractedSum, columnTotals.coreHeatExtractedJoules);
-                world::accumulate(weightedTemperatureSum, columnTotals.weightedSurfaceTemperature);
-                world::accumulate(weightedBareAlbedoSum, columnTotals.weightedBareBondAlbedo);
-                world::accumulate(weightedLiquidFractionSum, columnTotals.weightedLiquidFraction);
-                localMinimumSurfaceTemperature =
-                    std::min(localMinimumSurfaceTemperature, columnTotals.minimumSurfaceTemperatureKelvin);
+                const std::size_t tileEnd = std::min(tileBegin + thermalLithosphereTileSize, endIndex);
+                const std::size_t tileCount = tileEnd - tileBegin;
+                for (std::size_t localIndex = 0U; localIndex < tileCount; ++localIndex) {
+                    const std::size_t columnIndex = tileBegin + localIndex;
+                    const double rawLatitudeFactor =
+                        latitudeFactorData != nullptr ? latitudeFactorData[columnIndex] : 1.0;
+                    const double localGreenhouse =
+                        localGreenhouseData != nullptr ? localGreenhouseData[columnIndex] : substepGreenhouseBlanketing;
+                    const double lateralHeatFlux =
+                        lateralHeatFluxData != nullptr ? lateralHeatFluxData[columnIndex] : 0.0;
+                    const double snowCover = snowCoverData != nullptr ? snowCoverData[columnIndex] : 0.0;
+                    const ColumnThermalTotals columnTotals = evolveSingleThermalColumnSubstep(
+                        columns, static_cast<std::uint32_t>(columnIndex), context.totalSolidAngle,
+                        context.coreAreaSquareMeters, context.coreBoundaryLayerThicknessMeters,
+                        context.mantleDepthMeters, context.lowerMantleAdiabatMultiplier,
+                        context.basaltTurbulentConvectiveBasePrefactor, context.mantleTurbulentConvectiveBasePrefactor,
+                        coreTemperatureSubstepStart, rawLatitudeFactor, localGreenhouse, surfaceInfraredTransmission,
+                        substepAtmosphericShortwaveAlbedo, context.meanBareBondAlbedo, substepGlobalEffectiveBondAlbedo,
+                        lateralHeatFlux, snowCover, context.atmosphereActive, balancedSubstep,
+                        &tileCrustThicknessMeters[localIndex], &tileEndMantleLiquidFractions[localIndex]);
+                    world::accumulate(radiatedSum, columnTotals.radiatedEnergyJoules);
+                    world::accumulate(solarSum, columnTotals.solarInputEnergyJoules);
+                    world::accumulate(radiogenicSum, columnTotals.radiogenicHeatJoules);
+                    world::accumulate(coreExtractedSum, columnTotals.coreHeatExtractedJoules);
+                    world::accumulate(weightedTemperatureSum, columnTotals.weightedSurfaceTemperature);
+                    world::accumulate(weightedBareAlbedoSum, columnTotals.weightedBareBondAlbedo);
+                    world::accumulate(weightedLiquidFractionSum, columnTotals.weightedLiquidFraction);
+                    localMinimumSurfaceTemperature =
+                        std::min(localMinimumSurfaceTemperature, columnTotals.minimumSurfaceTemperatureKelvin);
+                }
+                advanceColumnLithosphereAndKeelTileHighway(columns, tileBegin, tileCount, tileCrustThicknessMeters,
+                                                           tileEndMantleLiquidFractions,
+                                                           balancedSubstep.durationSeconds);
             }
             chunkTotals[chunkIndex] = ColumnThermalTotals{
                 .radiatedEnergyJoules = world::combined(radiatedSum),

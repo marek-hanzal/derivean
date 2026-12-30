@@ -1,9 +1,9 @@
 #include "column-thermal/fn/ColumnThermalSolver.hpp"
 
 #include "column-thermal/fn/ColumnThermalSolverInternal.hpp"
+#include "column-thermal/fn/FastErrorFunction.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
-#include "rheology/fn/MeltMobility.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -11,18 +11,7 @@
 namespace derivean::simulation::columnThermal {
 
 double smoothMeltMobilityFactor(double liquidFraction) noexcept {
-    if (liquidFraction == 0.0) {
-        static const double mobilityAtZero = rheology::smoothMeltMobilityFactor(
-            0.0, planetColumns::crustMeltPercolationThreshold, meltMobilityTransitionWidth);
-        return mobilityAtZero;
-    }
-    if (liquidFraction == 1.0) {
-        static const double mobilityAtOne = rheology::smoothMeltMobilityFactor(
-            1.0, planetColumns::crustMeltPercolationThreshold, meltMobilityTransitionWidth);
-        return mobilityAtOne;
-    }
-    return rheology::smoothMeltMobilityFactor(liquidFraction, planetColumns::crustMeltPercolationThreshold,
-                                              meltMobilityTransitionWidth);
+    return detail::evaluateFastColumnSmoothMeltMobility(liquidFraction);
 }
 
 double computeLiquidSilicateViscosityPascalSeconds(double temperatureKelvin) noexcept {
@@ -38,8 +27,9 @@ namespace {
                                                                        double temperatureKelvin) noexcept {
     constexpr double minusActivationOverThreeKelvin = -liquidSilicateViscosityActivationTemperatureKelvin / 3.0;
     const double clampedTemperature = std::max(temperatureKelvin, minimumLiquidSilicateViscosityTemperatureKelvin);
-    return basePrefactor * std::exp(minusActivationOverThreeKelvin /
-                                    (clampedTemperature - liquidSilicateViscosityOffsetTemperatureKelvin));
+    return basePrefactor *
+           detail::evaluateFastNegativeExponential(
+               minusActivationOverThreeKelvin / (clampedTemperature - liquidSilicateViscosityOffsetTemperatureKelvin));
 }
 
 // Solves R*(T_int - u^3)^4 - F_down - P_turb*u^4 = 0 directly in u = (T_int - T_skin)^(1/3) >= 0 so every Newton
@@ -74,9 +64,9 @@ namespace {
         const double skinTemperature = clampedInterior - temperatureDrop;
         const double skinSquared = skinTemperature * skinTemperature;
         const double skinThirdPower = skinSquared * skinTemperature;
-        const double residual = radiationFactor * (skinThirdPower * skinTemperature) -
-                                downwellingFluxWattsPerSquareMeter -
-                                turbulentConvectivePrefactor * (cubeRootSquared * cubeRootSquared);
+        const double residual = std::fma(radiationFactor * skinThirdPower, skinTemperature,
+                                         std::fma(-turbulentConvectivePrefactor * cubeRootSquared, cubeRootSquared,
+                                                  -downwellingFluxWattsPerSquareMeter));
         if (residual > 0.0) {
             lowCubeRoot = cubeRootDrop;
         } else {
@@ -84,10 +74,10 @@ namespace {
         }
         const double negativeDerivative =
             4.0 * cubeRootSquared *
-            (3.0 * radiationFactor * skinThirdPower + turbulentConvectivePrefactor * cubeRootDrop);
+            std::fma(3.0 * radiationFactor, skinThirdPower, turbulentConvectivePrefactor * cubeRootDrop);
         const double step = residual / std::max(negativeDerivative, 1.0e-30);
         const double scale = std::max(1.0, cubeRootDrop);
-        if (std::abs(step) <= 1.0e-13 * scale || (highCubeRoot - lowCubeRoot) <= 1.0e-13 * scale) {
+        if (std::abs(step) <= 1.0e-11 * scale || (highCubeRoot - lowCubeRoot) <= 1.0e-11 * scale) {
             break;
         }
         double candidate = cubeRootDrop + step;

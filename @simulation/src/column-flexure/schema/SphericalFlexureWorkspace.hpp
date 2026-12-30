@@ -1,7 +1,10 @@
 #pragma once
 
+#include "spherical-multigrid/schema/ScalarMultigridOperator.hpp"
+
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace derivean::simulation::columnFlexure {
@@ -17,6 +20,17 @@ struct SphericalFlexureWorkspace {
     std::vector<double> action;
     std::vector<double> chunkPrimarySums;
     std::vector<double> chunkSecondarySums;
+
+    // Cached variable-coefficient factored screened-Helmholtz preconditioner H = diag(sqrt(f_i)) + L_tilde(sqrt(c)).
+    std::vector<double> helmholtzSquareRootFoundation;
+    std::vector<double> helmholtzSquareRootBending;
+    std::vector<double> helmholtzDiagonal;
+    std::vector<double> helmholtzConductances;
+    std::vector<double> helmholtzIntermediate;
+    std::optional<sphericalMultigrid::ScalarMultigridHierarchy> helmholtzHierarchy;
+    sphericalMultigrid::ScalarMultigridWorkspace helmholtzWorkspace;
+    const void* cachedGridPointer = nullptr;
+    std::uint32_t cachedCellCount = 0U;
 
     void resize(std::uint32_t cellCount, std::size_t chunkCount) {
         if (bendingWeightNewtonsPerMeter.size() != cellCount) {

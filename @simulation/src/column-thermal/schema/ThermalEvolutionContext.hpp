@@ -41,6 +41,11 @@ struct ThermalEvolutionContext {
     columnClimate::LateralClimateSurfaceScan surfaceScan{};
     columnClimate::LateralClimateHeatTransportWorkspace lateralClimateWorkspace{};
     columnClimate::LateralClimateThermalForcing cachedLateralForcing{};
+    // Non-owning active views bound directly to StepClimateTransferCache when available to eliminate ~5.6 MB/substep
+    // deep copies between context and stepClimateCache; default to the local context fields above.
+    const columnClimate::TwoDimensionalSurfaceWindField* activeSurfaceWindField = nullptr;
+    const columnClimate::PlanetaryOceanCirculationField* activeOceanCirculationField = nullptr;
+    const columnClimate::LateralClimateThermalForcing* activeLateralForcing = nullptr;
     bool hasCachedLateralForcing = false;
     bool cachedLateralHasAnySnowCover = false;
     double cachedLateralMeanTemperatureKelvin = 0.0;

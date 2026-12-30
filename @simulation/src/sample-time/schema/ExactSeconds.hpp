@@ -199,10 +199,12 @@ struct ExactSeconds {
     }
     const std::uint64_t crossFirst = std::gcd(duration.fractionalNumerator, denominator);
     const std::uint64_t crossSecond = std::gcd(numerator, duration.fractionalDenominator);
-    const auto numProduct = multiplyUnsigned64(duration.fractionalNumerator / crossFirst, numerator / crossSecond);
-    const auto denProduct = multiplyUnsigned64(duration.fractionalDenominator / crossSecond, denominator / crossFirst);
-    if (numProduct.high == 0U && denProduct.high == 0U) {
-        return scaledWhole + ExactSeconds{numProduct.low, denProduct.low};
+    const auto numeratorProduct =
+        multiplyUnsigned64(duration.fractionalNumerator / crossFirst, numerator / crossSecond);
+    const auto denominatorProduct =
+        multiplyUnsigned64(duration.fractionalDenominator / crossSecond, denominator / crossFirst);
+    if (numeratorProduct.high == 0U && denominatorProduct.high == 0U) {
+        return scaledWhole + ExactSeconds{numeratorProduct.low, denominatorProduct.low};
     }
     constexpr std::uint64_t scale = 1'000'000'000ULL;
     const double scaledFraction =

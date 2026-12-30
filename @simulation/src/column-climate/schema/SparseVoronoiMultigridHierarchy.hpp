@@ -41,6 +41,7 @@ struct SparseVoronoiMultigridHierarchy {
     std::vector<SparseVoronoiCoarseMatrixLevel> coarseLevels;
     DensePartialPivotFactorization coarsestFactorization;
     std::vector<double> finestSmootherScratch;
+    std::vector<double> coarseSmootherScratch;
     std::vector<std::vector<double>> coarseRightHandSides;
     std::vector<std::vector<double>> coarseSolutions;
     std::vector<std::vector<double>> coarseResiduals;

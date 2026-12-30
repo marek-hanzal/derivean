@@ -55,6 +55,7 @@ struct ScalarMultigridWorkspace {
     // Dedicated finest fused buffer kept separate from smootherScratch so coarse L5+ Jacobi cannot overwrite it.
     std::vector<double> finestFusedSolution;
     std::vector<double> smootherScratch;
+    std::vector<double> chunkDotSums;
 };
 
 } // namespace derivean::simulation::sphericalMultigrid

@@ -4,7 +4,9 @@
 #include "column-hydrosphere/schema/DepressionMergeTree.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 
-#include <algorithm>
+#include <hwy/contrib/sort/vqsort.h>
+
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <numeric>
@@ -13,13 +15,8 @@
 
 namespace derivean::simulation::columnHydrosphere::detail {
 
-struct CellElevationSortKey {
-    double elevationMeters = 0.0;
-    std::uint32_t cellIndex = 0U;
-};
-
 struct DepressionMergeTreeBuildWorkspace {
-    std::vector<CellElevationSortKey> elevationSortKeys;
+    std::vector<hwy::uint128_t> elevationSortKeys;
     std::vector<std::uint8_t> visitedCell;
     std::vector<std::uint32_t> disjointSetParent;
     std::vector<std::uint32_t> disjointSetRank;
@@ -28,30 +25,38 @@ struct DepressionMergeTreeBuildWorkspace {
     std::vector<world::CompensatedSum> nodeRelativeElevationMomentSums;
 };
 
+// Maps finite IEEE-754 double to an unsigned 64-bit integer with strictly identical ascending order (canonicalizing
+// -0.0 to +0.0 so tied elevations break deterministically by cellIndex in the low 64 bits).
+[[nodiscard]] inline std::uint64_t encodeOrderPreservingDoubleKey(double value) noexcept {
+    std::uint64_t bits = std::bit_cast<std::uint64_t>(value);
+    if (bits == 0x8000000000000000ULL) {
+        bits = 0ULL;
+    }
+    const std::uint64_t mask = (bits >> 63U) != 0ULL ? ~0ULL : 0x8000000000000000ULL;
+    return bits ^ mask;
+}
+
 inline void sortAllowedCellIndicesByElevation(std::uint32_t cellCount, std::span<const double> unloadedElevationMeters,
                                               std::span<const std::uint8_t> allowedCellMask,
-                                              std::vector<CellElevationSortKey>& elevationSortKeys,
+                                              std::vector<hwy::uint128_t>& elevationSortKeys,
                                               std::vector<std::uint32_t>& sortedCellIndicesOut) {
     const bool useAllowedMask = allowedCellMask.size() == cellCount;
     elevationSortKeys.clear();
     elevationSortKeys.reserve(cellCount);
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         if (!useAllowedMask || allowedCellMask[cellIndex] != 0U) {
-            elevationSortKeys.push_back(CellElevationSortKey{
-                .elevationMeters = unloadedElevationMeters[cellIndex],
-                .cellIndex = cellIndex,
+            elevationSortKeys.push_back(hwy::uint128_t{
+                .lo = static_cast<std::uint64_t>(cellIndex),
+                .hi = encodeOrderPreservingDoubleKey(unloadedElevationMeters[cellIndex]),
             });
         }
     }
-    std::sort(elevationSortKeys.begin(), elevationSortKeys.end(),
-              [](const CellElevationSortKey& leftKey, const CellElevationSortKey& rightKey) noexcept {
-                  return (leftKey.elevationMeters < rightKey.elevationMeters) ||
-                         (leftKey.elevationMeters == rightKey.elevationMeters &&
-                          leftKey.cellIndex < rightKey.cellIndex);
-              });
+    if (!elevationSortKeys.empty()) {
+        hwy::VQSort(elevationSortKeys.data(), elevationSortKeys.size(), hwy::SortAscending{});
+    }
     sortedCellIndicesOut.resize(elevationSortKeys.size());
     for (std::size_t entryIndex = 0U; entryIndex < elevationSortKeys.size(); ++entryIndex) {
-        sortedCellIndicesOut[entryIndex] = elevationSortKeys[entryIndex].cellIndex;
+        sortedCellIndicesOut[entryIndex] = static_cast<std::uint32_t>(elevationSortKeys[entryIndex].lo);
     }
 }
 

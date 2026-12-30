@@ -30,6 +30,12 @@ struct AtmospherePhaseClosureWorkspace {
     std::vector<double> condensationBasaltWeights;
     std::vector<double> appliedBasaltDelta;
     std::vector<double> localEnthalpy;
+    std::vector<double> hotSilicateAreas;
+    std::vector<double> hotSilicateInitialTemperatures;
+    std::vector<double> hotSilicateBasaltMasses;
+    std::vector<double> hotSilicateChunkPressureSums;
+    std::vector<double> hotSilicateChunkDerivativeSums;
+    std::vector<double> hotSilicateChunkVaporizingBasaltSums;
     double condensationLatentEnergyScaleJoules = 0.0;
     double evaporationLatentEnergyScaleJoules = 0.0;
     double closureCondensationLatentScaleJoules = 0.0;

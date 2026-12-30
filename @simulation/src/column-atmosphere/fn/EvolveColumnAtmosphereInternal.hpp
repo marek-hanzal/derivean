@@ -63,10 +63,13 @@ void exchangeMantleVolatileEnthalpy(planetColumns::PlanetColumns& columns, Globa
     double spatialEvaporiteMassKilograms = 0.0, double spatialPoreCarbonateSoluteMassKilograms = 0.0,
     double spatialPoreSilicaSoluteMassKilograms = 0.0, double spatialPoreHaliteSoluteMassKilograms = 0.0) noexcept;
 
+struct AtmospherePhaseClosureWorkspace;
+
 [[nodiscard]] double solveCoupledSurfacePhaseEquilibriumTemperatureKelvin(
     const planetColumns::PlanetColumns& columns, const PlanetAtmosphereState& atmosphere,
     const GlobalColumnSurfaceSummary& surface, double gravityMetersPerSecondSquared,
-    double pendingAtmosphericCarbonDioxideKilograms = 0.0);
+    double pendingAtmosphericCarbonDioxideKilograms = 0.0, AtmospherePhaseClosureWorkspace* workspace = nullptr,
+    core::WorkQueue* workQueue = nullptr);
 
 void runCoupledSurfacePhaseClosure(planetColumns::PlanetColumns& columns, GlobalColumnSurfaceSummary& workingSurface,
                                    ColumnAtmosphereStepSummary& summary, double gravityMetersPerSecondSquared,

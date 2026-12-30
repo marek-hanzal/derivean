@@ -74,7 +74,9 @@ void prepareThermalColumnRadiativeInputsInto(const planetColumns::PlanetColumns&
     double mantleTurbulentConvectiveBasePrefactor, double coreTemperatureKelvin, double rawLatitudeFactor,
     double localGreenhouseBlanketingFactor, double surfaceInfraredTransmission, double atmosphericShortwaveAlbedo,
     double meanBareBondAlbedo, double globalEffectiveBondAlbedo, double lateralHeatFluxWattsPerSquareMeter,
-    double terrestrialSnowCoverFraction, bool atmosphereActive, const ThermalSubstepForcing& substep) noexcept;
+    double terrestrialSnowCoverFraction, bool atmosphereActive, const ThermalSubstepForcing& substep,
+    double* deferredStratifiedCrustThicknessOut = nullptr,
+    double* deferredEndMantleLiquidFractionOut = nullptr) noexcept;
 
 [[nodiscard]] std::expected<double, std::string> advanceThermalColumnSubstep(
     planetColumns::PlanetColumns& columns, ThermalEvolutionContext& context, const ThermalSubstepForcing& substep,

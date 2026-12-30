@@ -1,3 +1,5 @@
+// Cohesive spatial surface-water and grounded-ice water-filling withdrawal (260 lines): removes requested evaporative
+// mass proportionally to saturation pressure across wet ocean/lake columns first, then grounded continental ice sheets.
 #include "column-hydrosphere/fn/SpatialSurfaceWaterBalance.hpp"
 
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
@@ -15,10 +17,17 @@
 namespace derivean::simulation::columnHydrosphere {
 namespace {
 
+struct WaterWithdrawalScratch {
+    std::vector<double> columnWeights;
+    std::vector<double> oceanWithdrawn;
+    std::vector<double> continentalIceWithdrawn;
+};
+
 template <typename ReadAvailable>
 double runWeightedWaterFillingWithdrawal(const planetColumns::PlanetColumns& columns, double requestedMassKilograms,
                                          std::size_t chunkSize, std::size_t chunkCount, double* chunkScratch,
                                          core::WorkQueue* workQueue, ReadAvailable&& readAvailable,
+                                         std::vector<double>& columnWeightsBuffer,
                                          std::vector<double>& columnWithdrawnOut) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
@@ -54,7 +63,9 @@ double runWeightedWaterFillingWithdrawal(const planetColumns::PlanetColumns& col
         return totalAvailable;
     }
 
-    std::vector<double> columnWeights(cellCount, 0.0);
+    columnWeightsBuffer.assign(cellCount, 0.0);
+    double* const columnWeights = columnWeightsBuffer.data();
+    double* const columnWithdrawn = columnWithdrawnOut.data();
     planetColumns::dispatchDeterministicChunks(
         cellCount, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
@@ -82,7 +93,7 @@ double runWeightedWaterFillingWithdrawal(const planetColumns::PlanetColumns& col
                 world::CompensatedSum activeWeightSum{};
                 for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
                     const double available = readAvailable(columnIndex);
-                    if (available - columnWithdrawnOut[columnIndex] > 1.0e-15 * std::max(available, 1.0)) {
+                    if (available - columnWithdrawn[columnIndex] > 1.0e-15 * std::max(available, 1.0)) {
                         world::accumulate(activeWeightSum, columnWeights[columnIndex]);
                     }
                 }
@@ -99,13 +110,13 @@ double runWeightedWaterFillingWithdrawal(const planetColumns::PlanetColumns& col
                 world::CompensatedSum passTakenSum{};
                 for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
                     const double available = readAvailable(columnIndex);
-                    const double remainingAvailable = std::max(0.0, available - columnWithdrawnOut[columnIndex]);
+                    const double remainingAvailable = std::max(0.0, available - columnWithdrawn[columnIndex]);
                     if (!(remainingAvailable > 1.0e-15 * std::max(available, 1.0))) {
                         continue;
                     }
                     const double desiredTake = remainingWithdrawal * (columnWeights[columnIndex] / totalActiveWeight);
                     const double actualTake = std::min(desiredTake, remainingAvailable);
-                    columnWithdrawnOut[columnIndex] += actualTake;
+                    columnWithdrawn[columnIndex] += actualTake;
                     world::accumulate(passTakenSum, actualTake);
                 }
                 chunkScratch[chunkIndex] = world::combined(passTakenSum);
@@ -123,7 +134,7 @@ double runWeightedWaterFillingWithdrawal(const planetColumns::PlanetColumns& col
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             world::CompensatedSum withdrawnSum{};
             for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
-                world::accumulate(withdrawnSum, columnWithdrawnOut[columnIndex]);
+                world::accumulate(withdrawnSum, columnWithdrawn[columnIndex]);
             }
             chunkScratch[chunkIndex] = world::combined(withdrawnSum);
         });
@@ -156,20 +167,22 @@ double withdrawSpatialSurfaceWaterMassKilograms(planetColumns::PlanetColumns& co
         columns.surfaceIceMassKilograms.size() == cellCount && columns.surfaceIceFraction.size() == cellCount;
 
     // Tier 1: Withdraw from wet ocean/lake columns (waterMassKilograms > 0).
-    std::vector<double> oceanWithdrawn;
+    thread_local WaterWithdrawalScratch threadLocalScratch{};
+    auto& scratch = threadLocalScratch;
     static_cast<void>(runWeightedWaterFillingWithdrawal(
         columns, requestedMassKilograms, chunkSize, chunkCount, chunkScratch, workQueue,
         [&](std::size_t columnIndex) noexcept {
             return std::max(0.0, columns.waterMassKilograms[columnIndex]);
         },
-        oceanWithdrawn));
+        scratch.columnWeights, scratch.oceanWithdrawn));
+    const double* const oceanWithdrawnData = scratch.oceanWithdrawn.data();
 
     planetColumns::dispatchDeterministicChunks(
         cellCount, chunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             world::CompensatedSum committedSum{};
             for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
-                const double withdrawn = oceanWithdrawn[columnIndex];
+                const double withdrawn = oceanWithdrawnData[columnIndex];
                 if (withdrawn > 0.0) {
                     const double previous = columns.waterMassKilograms[columnIndex];
                     const double next = std::max(0.0, previous - withdrawn);
@@ -202,7 +215,6 @@ double withdrawSpatialSurfaceWaterMassKilograms(planetColumns::PlanetColumns& co
     // Tier 2: Only if wet ocean/lake water is exhausted, sublimate from grounded continental ice sheets.
     const double remainingAfterOcean = std::max(0.0, requestedMassKilograms - totalCommitted);
     if (hasIceArrays && remainingAfterOcean > 1.0e-15 * requestedMassKilograms) {
-        std::vector<double> continentalIceWithdrawn;
         static_cast<void>(runWeightedWaterFillingWithdrawal(
             columns, remainingAfterOcean, chunkSize, chunkCount, chunkScratch, workQueue,
             [&](std::size_t columnIndex) noexcept {
@@ -210,13 +222,14 @@ double withdrawSpatialSurfaceWaterMassKilograms(planetColumns::PlanetColumns& co
                            ? std::max(0.0, columns.surfaceIceMassKilograms[columnIndex])
                            : 0.0;
             },
-            continentalIceWithdrawn));
+            scratch.columnWeights, scratch.continentalIceWithdrawn));
+        const double* const continentalIceWithdrawnData = scratch.continentalIceWithdrawn.data();
         planetColumns::dispatchDeterministicChunks(
             cellCount, chunkSize, workQueue,
             [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
                 world::CompensatedSum committedSum{};
                 for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
-                    const double withdrawn = continentalIceWithdrawn[columnIndex];
+                    const double withdrawn = continentalIceWithdrawnData[columnIndex];
                     if (withdrawn > 0.0) {
                         const double previousIce = columns.surfaceIceMassKilograms[columnIndex];
                         const double nextIce = std::max(0.0, previousIce - withdrawn);

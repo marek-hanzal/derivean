@@ -1,4 +1,4 @@
-// Cohesive grounded continental ice sheet solver (443 lines): Vialov (1958) / Cuffey & Paterson (2010) bed-slope
+// Cohesive grounded continental ice sheet solver (468 lines): Vialov (1958) / Cuffey & Paterson (2010) bed-slope
 // plastic and Arrhenius Glen n = 3 Shallow Ice Approximation equilibrium thickness, Bassis & Walker (2012)
 // marine-margin calving boundary, Hock (2003) degree-day melt, exact eustatic ocean withdrawal/return, and local
 // Feistel & Wagner (2006) fusion latent-heat exchange.
@@ -25,6 +25,11 @@ struct ContinentalIceScanTotals {
     double desiredGrowthMass = 0.0;
     double desiredMeltMass = 0.0;
     double availableOceanLiquidMass = 0.0;
+};
+
+struct ContinentalIceWorkspace {
+    std::vector<double> desiredDeltaIceMass;
+    std::vector<double> localFusionEnergyJoules;
 };
 
 [[nodiscard]] double computeContinentalIceEquilibriumThicknessMeters(
@@ -72,9 +77,10 @@ struct ContinentalIceScanTotals {
     const double shallowIceApproximationHeightEighthPower =
         (5.0 * snowfallMassBalanceMetersPerSecond * halfWidthFourth) /
         (glenFlowRatePerPascalCubedSecond * specificWeightCubed);
-    const double shallowIceApproximationHeightMeters = shallowIceApproximationHeightEighthPower > 0.0
-                                                           ? std::pow(shallowIceApproximationHeightEighthPower, 0.125)
-                                                           : 0.0;
+    const double shallowIceApproximationHeightMeters =
+        shallowIceApproximationHeightEighthPower > 0.0
+            ? std::sqrt(std::sqrt(std::sqrt(shallowIceApproximationHeightEighthPower)))
+            : 0.0;
     return std::clamp(glacierFraction, 0.0, 1.0) * std::clamp(marineCalvingRetentionFraction, 0.0, 1.0) *
            std::min(plasticHeightMeters, shallowIceApproximationHeightMeters);
 }
@@ -85,14 +91,26 @@ struct ContinentalIceScanTotals {
     const std::uint32_t cellCount = columns.columnCount();
     const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[columnIndex];
     const double selfElevation = columns.elevationMeters[columnIndex];
-    const double cellSpacingMeters = std::sqrt(std::max(grid.cellAreasSquareMeters[columnIndex], 1.0));
+    const bool hasIncidentEdges = grid.cellIncidentEdgeIndices.size() == cellCount && !grid.edges.empty();
+    const double fallbackCellSpacingMeters = std::sqrt(std::max(grid.cellAreasSquareMeters[columnIndex], 1.0));
     double maximumSlope = 0.0;
     for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-        const std::uint32_t neighborIndex = grid.cellNeighborIndices[columnIndex][slot];
+        std::uint32_t neighborIndex = grid.cellNeighborIndices[columnIndex][slot];
+        double spacingMeters = fallbackCellSpacingMeters;
+        if (hasIncidentEdges) {
+            const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[columnIndex][slot];
+            if (edgeIndex < grid.edges.size()) {
+                const auto& edge = grid.edges[edgeIndex];
+                neighborIndex = (edge.firstCellIndex == columnIndex) ? edge.secondCellIndex : edge.firstCellIndex;
+                if (edge.centerDistanceMeters > 0.0) {
+                    spacingMeters = edge.centerDistanceMeters;
+                }
+            }
+        }
         if (neighborIndex < cellCount) {
             const double dropMeters = selfElevation - columns.elevationMeters[neighborIndex];
             if (dropMeters > 0.0) {
-                maximumSlope = std::max(maximumSlope, dropMeters / cellSpacingMeters);
+                maximumSlope = std::max(maximumSlope, dropMeters / spacingMeters);
             }
         }
     }
@@ -140,9 +158,12 @@ struct ContinentalIceMarginFactors {
     }
     const double inverseNeighborCount = 1.0 / static_cast<double>(neighborCount);
     const double marineShorelineShare = marineNeighborCount * inverseNeighborCount;
+    // Vialov (1958) cell-averaged parabolic marine margin retention modulated smoothly over [0.0, 0.67] shoreline
+    // exposure so resolution refinement preserves coastal ice shelves/peninsulas without collapsing 100% of coastal
+    // cells to zero (previously smoothstep(0, 0.15, >= 1/6) == 1.0 unconditionally).
     const double marineCalvingRetention =
         marineNeighborCount > 0.0
-            ? std::clamp(1.0 - math::evaluateSmoothStep(0.0, 0.15, marineShorelineShare), 0.0, 1.0)
+            ? std::clamp(1.0 - math::evaluateSmoothStep(0.0, 0.67, marineShorelineShare), 0.0, 1.0)
             : 1.0;
     const double coldNeighborShare = std::clamp(coldGlaciatedNeighborWeightSum * inverseNeighborCount, 0.0, 1.0);
     // Isolated single alpine peak (coldNeighborShare == 0) gets narrow mountain-glacier scale (0.05 * L_max ~ 25 km);
@@ -204,7 +225,10 @@ ContinentalIceStepResult evaluateColumnContinentalIceSheets(planetColumns::Plane
 
     const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
     const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
-    std::vector<double> desiredDeltaIceMass(cellCount, 0.0);
+    thread_local ContinentalIceWorkspace threadLocalWorkspace{};
+    ContinentalIceWorkspace* const workspacePointer = &threadLocalWorkspace;
+    workspacePointer->desiredDeltaIceMass.assign(cellCount, 0.0);
+    double* const desiredDeltaIceMass = workspacePointer->desiredDeltaIceMass.data();
     planetColumns::DeterministicChunkBuffer<ContinentalIceScanTotals> chunkScanBuffer(chunkCount);
     ContinentalIceScanTotals* chunkScans = chunkScanBuffer.data();
 
@@ -320,7 +344,8 @@ ContinentalIceStepResult evaluateColumnContinentalIceSheets(planetColumns::Plane
         }
     }
 
-    std::vector<double> localFusionEnergyJoules(cellCount, 0.0);
+    workspacePointer->localFusionEnergyJoules.assign(cellCount, 0.0);
+    double* const localFusionEnergyJoules = workspacePointer->localFusionEnergyJoules.data();
     planetColumns::DeterministicChunkBuffer<double> chunkAccumulatedBuffer(chunkCount, 0.0);
     planetColumns::DeterministicChunkBuffer<double> chunkMeltedBuffer(chunkCount, 0.0);
     planetColumns::DeterministicChunkBuffer<double> chunkTotalIceBuffer(chunkCount, 0.0);
@@ -386,8 +411,8 @@ ContinentalIceStepResult evaluateColumnContinentalIceSheets(planetColumns::Plane
 
     // Apply exact local fusion latent heat strictly inside growing/melting continental columns.
     if (columns.parameters.enableAtmosphere) {
-        const double appliedEnergy =
-            columnAtmosphere::transferLocalColumnCrustThermalEnergy(columns, localFusionEnergyJoules, workQueue);
+        const double appliedEnergy = columnAtmosphere::transferLocalColumnCrustThermalEnergy(
+            columns, workspacePointer->localFusionEnergyJoules, workQueue);
         columns.atmosphere.volatileAndAtmosphereInternalEnergyJoules -= appliedEnergy;
         result.fusionLatentEnergyIntoCrustJoules = appliedEnergy;
     }

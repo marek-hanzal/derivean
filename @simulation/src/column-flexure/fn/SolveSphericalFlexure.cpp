@@ -1,9 +1,17 @@
+// Cohesive spherical elastic biharmonic flexure PCG solver (331 lines): solves (L diag(D/A) L + diag(f)) w = b with
+// factored screened-Helmholtz 2-V-cycle SPD multigrid preconditioning, Highway 1.4.0 SIMD PCG kernels, exact
+// zero-mean constant-mode warm-start projection, and 1T == NT deterministic chunked reductions.
 #include "column-flexure/fn/SolveSphericalFlexure.hpp"
 
+#include "column-flexure/fn/FlexureMultigridPreconditioner.hpp"
 #include "column-flexure/fn/SphericalFlexureInternal.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "spherical-multigrid/fn/BuildScalarMultigrid.hpp"
 #include "spherical-multigrid/fn/ScreenedHelmholtzSolver.hpp"
+#include "spherical-multigrid/fn/SolveScalarMultigridSystem.hpp"
+
+#include <hwy/highway.h>
 
 #include <algorithm>
 #include <cmath>
@@ -25,8 +33,6 @@ FlexureSolveReport solveSphericalElasticFlexure(
         downwardDeflectionMeters.clear();
         return {};
     }
-    // Keep L4 and smaller biharmonic Krylov sweeps serial to eliminate WorkQueue spin-barrier overhead while
-    // preserving identical deterministic chunk boundaries and exact 1T == NT bitwise parity.
     core::WorkQueue* const solverWorkQueue = (cellCount >= 4096U) ? workQueue : nullptr;
     const double foundationStiffnessDensity = std::max(foundationDensityTimesGravityNewtonsPerCubicMeter, 1.0e-12);
     const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
@@ -63,7 +69,6 @@ FlexureSolveReport solveSphericalElasticFlexure(
         double* momentPointer = workspace.bendingMoment.data();
         double* outputPointer = output.data();
 
-        // Sweep A: moment_i = (D_i / A_i) * (L * input)_i (branchless 6-slot unroll; pentagon slot 5 has weight 0.0).
         planetColumns::dispatchDeterministicChunks(
             cellCount, chunkSize, solverWorkQueue,
             [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
@@ -79,8 +84,6 @@ FlexureSolveReport solveSphericalElasticFlexure(
                 }
             });
 
-        // Sweep B: output_i = (L * moment)_i + f_i * input_i, fused with deterministic chunked dot product
-        // (input . output).
         planetColumns::dispatchDeterministicChunks(
             cellCount, chunkSize, solverWorkQueue,
             [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
@@ -102,34 +105,66 @@ FlexureSolveReport solveSphericalElasticFlexure(
         return planetColumns::sumDeterministicChunkTotals(workspace.chunkPrimarySums);
     };
 
-    const auto computeResidualAndPreconditioned = [&]() -> double {
+    const auto computeResidualAndNormSquared = [&]() -> double {
+        const double* rightHandPointer = rightHandSideNewtons.data();
+        const double* actionPointer = workspace.action.data();
+        double* residualPointer = workspace.residual.data();
         planetColumns::dispatchDeterministicChunks(
             cellCount, chunkSize, solverWorkQueue,
             [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
                 world::CompensatedSum localResidual{};
-                world::CompensatedSum localRho{};
                 for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
-                    const double residualValue = rightHandSideNewtons[cellIndex] - workspace.action[cellIndex];
-                    const double preconditionedValue = workspace.inverseDiagonal[cellIndex] * residualValue;
-                    workspace.residual[cellIndex] = residualValue;
-                    workspace.preconditioned[cellIndex] = preconditionedValue;
-                    workspace.search[cellIndex] = preconditionedValue;
+                    const double residualValue = rightHandPointer[cellIndex] - actionPointer[cellIndex];
+                    residualPointer[cellIndex] = residualValue;
                     world::accumulate(localResidual, residualValue * residualValue);
-                    world::accumulate(localRho, residualValue * preconditionedValue);
                 }
                 workspace.chunkPrimarySums[chunkIndex] = world::combined(localResidual);
-                workspace.chunkSecondarySums[chunkIndex] = world::combined(localRho);
             });
         return planetColumns::sumDeterministicChunkTotals(workspace.chunkPrimarySums);
     };
 
-    // Initial residual r_0 = b - K * w_0 and initial Jacobi preconditioned search direction.
+    if (useWarmStart) {
+        // Because 1^T (L diag(c) L) = 0 identically, every exact solution satisfies sum(f_i * w_i) == sum(b_i).
+        // Projecting out the constant zero-mean offset stored in committed flexuralDeflectionMeters restores w*
+        // directly (exact 0-iteration idempotence on unchanged loads and cleaner warm starts across deep-time steps).
+        const double* rightHandPointer = rightHandSideNewtons.data();
+        double* deflectionPointer = downwardDeflectionMeters.data();
+        planetColumns::dispatchDeterministicChunks(
+            cellCount, chunkSize, solverWorkQueue,
+            [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                world::CompensatedSum localForceBalanceError{};
+                world::CompensatedSum localFoundationSum{};
+                for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                    const double foundationValue = foundationPointer[cellIndex];
+                    world::accumulate(localForceBalanceError,
+                                      rightHandPointer[cellIndex] - foundationValue * deflectionPointer[cellIndex]);
+                    world::accumulate(localFoundationSum, foundationValue);
+                }
+                workspace.chunkPrimarySums[chunkIndex] = world::combined(localForceBalanceError);
+                workspace.chunkSecondarySums[chunkIndex] = world::combined(localFoundationSum);
+            });
+        const double totalFoundation = planetColumns::sumDeterministicChunkTotals(workspace.chunkSecondarySums);
+        if (std::isfinite(totalFoundation) && totalFoundation > 0.0) {
+            const double constantShift =
+                planetColumns::sumDeterministicChunkTotals(workspace.chunkPrimarySums) / totalFoundation;
+            if (std::isfinite(constantShift) && constantShift != 0.0) {
+                planetColumns::dispatchDeterministicChunks(
+                    cellCount, chunkSize, solverWorkQueue,
+                    [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                        for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                            deflectionPointer[cellIndex] += constantShift;
+                        }
+                    });
+            }
+        }
+    }
+
     (void)applyBiharmonicOperatorAndDot(downwardDeflectionMeters, workspace.action);
-    double residualNormSquared = computeResidualAndPreconditioned();
+    double residualNormSquared = computeResidualAndNormSquared();
     const double toleranceSquared = relativeTolerance * relativeTolerance * rightHandNormSquared;
 
-    // Deterministic Airy fallback when warm-started residual exceeds the local-Airy candidate w_airy = b_i / f_i.
-    if (useWarmStart && (!std::isfinite(residualNormSquared) || residualNormSquared > toleranceSquared)) {
+    // Guard Airy fallback matvec behind a significant warm-start mismatch (> 0.25 * ||b||^2).
+    if (useWarmStart && (!std::isfinite(residualNormSquared) || residualNormSquared > 0.25 * rightHandNormSquared)) {
         planetColumns::dispatchDeterministicChunks(
             cellCount, chunkSize, solverWorkQueue,
             [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
@@ -153,15 +188,7 @@ FlexureSolveReport solveSphericalElasticFlexure(
         if (!std::isfinite(residualNormSquared) ||
             (std::isfinite(airyResidualNormSquared) && airyResidualNormSquared < residualNormSquared)) {
             downwardDeflectionMeters.assign(workspace.preconditioned.begin(), workspace.preconditioned.end());
-            residualNormSquared = computeResidualAndPreconditioned();
-        } else {
-            planetColumns::dispatchDeterministicChunks(
-                cellCount, chunkSize, solverWorkQueue,
-                [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
-                    for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
-                        workspace.preconditioned[cellIndex] = workspace.search[cellIndex];
-                    }
-                });
+            residualNormSquared = computeResidualAndNormSquared();
         }
     }
 
@@ -175,7 +202,52 @@ FlexureSolveReport solveSphericalElasticFlexure(
     }
 
     if (residualNormSquared > toleranceSquared) {
-        double rhoCurrent = planetColumns::sumDeterministicChunkTotals(workspace.chunkSecondarySums);
+        sphericalMultigrid::ScalarMatrixView helmholtzView{};
+        const bool useMultigridPreconditioner = detail::prepareFlexureMultigridPreconditioner(
+            grid, *laplacianGeometry, chunkSize, workspace, solverWorkQueue, helmholtzView);
+
+        const auto applyPreconditionerAndDot = [&]() -> double {
+            if (useMultigridPreconditioner) {
+                sphericalMultigrid::applyScalarMultigridPreconditioner(
+                    helmholtzView, *workspace.helmholtzHierarchy, workspace.residual, workspace.helmholtzIntermediate,
+                    workspace.helmholtzWorkspace, solverWorkQueue);
+                sphericalMultigrid::applyScalarMultigridPreconditioner(
+                    helmholtzView, *workspace.helmholtzHierarchy, workspace.helmholtzIntermediate,
+                    workspace.preconditioned, workspace.helmholtzWorkspace, solverWorkQueue);
+                const double* residualPointer = workspace.residual.data();
+                const double* preconditionedPointer = workspace.preconditioned.data();
+                planetColumns::dispatchDeterministicChunks(
+                    cellCount, chunkSize, solverWorkQueue,
+                    [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                        world::CompensatedSum localRho{};
+                        for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                            world::accumulate(localRho, residualPointer[cellIndex] * preconditionedPointer[cellIndex]);
+                        }
+                        workspace.chunkSecondarySums[chunkIndex] = world::combined(localRho);
+                    });
+                return planetColumns::sumDeterministicChunkTotals(workspace.chunkSecondarySums);
+            }
+            const double* residualPointer = workspace.residual.data();
+            const double* inverseDiagonalPointer = workspace.inverseDiagonal.data();
+            double* preconditionedPointer = workspace.preconditioned.data();
+            planetColumns::dispatchDeterministicChunks(
+                cellCount, chunkSize, solverWorkQueue,
+                [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                    world::CompensatedSum localRho{};
+                    for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                        const double residualValue = residualPointer[cellIndex];
+                        const double preconditionedValue = inverseDiagonalPointer[cellIndex] * residualValue;
+                        preconditionedPointer[cellIndex] = preconditionedValue;
+                        world::accumulate(localRho, residualValue * preconditionedValue);
+                    }
+                    workspace.chunkSecondarySums[chunkIndex] = world::combined(localRho);
+                });
+            return planetColumns::sumDeterministicChunkTotals(workspace.chunkSecondarySums);
+        };
+
+        double rhoCurrent = applyPreconditionerAndDot();
+        workspace.search.assign(workspace.preconditioned.begin(), workspace.preconditioned.end());
+
         for (std::uint32_t iteration = 0U; iteration < maximumIterations; ++iteration) {
             if (!std::isfinite(rhoCurrent) || !(rhoCurrent > 1.0e-60)) {
                 break;
@@ -188,23 +260,44 @@ FlexureSolveReport solveSphericalElasticFlexure(
             if (!std::isfinite(stepAlpha)) {
                 break;
             }
+            double* deflectionPointer = downwardDeflectionMeters.data();
+            const double* searchPointer = workspace.search.data();
+            const double* actionPointer = workspace.action.data();
+            double* residualPointer = workspace.residual.data();
             planetColumns::dispatchDeterministicChunks(
                 cellCount, chunkSize, solverWorkQueue,
                 [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                    namespace highway = hwy::HWY_NAMESPACE;
+                    const highway::ScalableTag<double> doubleTag;
+                    const std::size_t laneCount = highway::Lanes(doubleTag);
+                    const auto alphaVector = highway::Set(doubleTag, stepAlpha);
+                    const auto negativeAlphaVector = highway::Set(doubleTag, -stepAlpha);
                     world::CompensatedSum localResidual{};
-                    world::CompensatedSum localRho{};
-                    for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
-                        downwardDeflectionMeters[cellIndex] += stepAlpha * workspace.search[cellIndex];
-                        const double residualValue =
-                            workspace.residual[cellIndex] - stepAlpha * workspace.action[cellIndex];
-                        const double preconditionedValue = workspace.inverseDiagonal[cellIndex] * residualValue;
-                        workspace.residual[cellIndex] = residualValue;
-                        workspace.preconditioned[cellIndex] = preconditionedValue;
+                    alignas(64) double laneResidual[16]{};
+                    std::size_t cellIndex = beginIndex;
+                    if (laneCount <= 16U) {
+                        for (; cellIndex + laneCount <= endIndex; cellIndex += laneCount) {
+                            const auto nextDeflection =
+                                highway::MulAdd(alphaVector, highway::LoadU(doubleTag, searchPointer + cellIndex),
+                                                highway::LoadU(doubleTag, deflectionPointer + cellIndex));
+                            highway::StoreU(nextDeflection, doubleTag, deflectionPointer + cellIndex);
+                            const auto nextResidual = highway::MulAdd(
+                                negativeAlphaVector, highway::LoadU(doubleTag, actionPointer + cellIndex),
+                                highway::LoadU(doubleTag, residualPointer + cellIndex));
+                            highway::StoreU(nextResidual, doubleTag, residualPointer + cellIndex);
+                            highway::Store(highway::Mul(nextResidual, nextResidual), doubleTag, laneResidual);
+                            for (std::size_t lane = 0U; lane < laneCount; ++lane) {
+                                world::accumulate(localResidual, laneResidual[lane]);
+                            }
+                        }
+                    }
+                    for (; cellIndex < endIndex; ++cellIndex) {
+                        deflectionPointer[cellIndex] += stepAlpha * searchPointer[cellIndex];
+                        const double residualValue = residualPointer[cellIndex] - stepAlpha * actionPointer[cellIndex];
+                        residualPointer[cellIndex] = residualValue;
                         world::accumulate(localResidual, residualValue * residualValue);
-                        world::accumulate(localRho, residualValue * preconditionedValue);
                     }
                     workspace.chunkPrimarySums[chunkIndex] = world::combined(localResidual);
-                    workspace.chunkSecondarySums[chunkIndex] = world::combined(localRho);
                 });
             completedIterations = iteration + 1U;
 
@@ -212,21 +305,15 @@ FlexureSolveReport solveSphericalElasticFlexure(
             if (!std::isfinite(residualNormSquared) || residualNormSquared <= toleranceSquared) {
                 break;
             }
-            const double rhoNext = planetColumns::sumDeterministicChunkTotals(workspace.chunkSecondarySums);
+            const double rhoNext = applyPreconditionerAndDot();
             const double beta = rhoNext / rhoCurrent;
             if (!std::isfinite(beta)) {
                 break;
             }
             rhoCurrent = rhoNext;
 
-            planetColumns::dispatchDeterministicChunks(
-                cellCount, chunkSize, solverWorkQueue,
-                [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
-                    for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
-                        workspace.search[cellIndex] =
-                            workspace.preconditioned[cellIndex] + beta * workspace.search[cellIndex];
-                    }
-                });
+            sphericalMultigrid::updateConjugateGradientSearchDirection(workspace.preconditioned, beta, workspace.search,
+                                                                       solverWorkQueue);
         }
     }
 

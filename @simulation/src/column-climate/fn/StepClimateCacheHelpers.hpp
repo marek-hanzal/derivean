@@ -189,12 +189,10 @@ inline constexpr double stepClimateCacheVegetationDensityToleranceKilogramsPerSq
                                                 stepClimateCache->oceanSurfacePressurePascals);
 }
 
-inline void recordCachedSurfaceWind(StepClimateTransferCache& stepClimateCache,
-                                    const planetColumns::PlanetColumns& columns,
-                                    const TwoDimensionalSurfaceWindField& windField,
-                                    const ActiveOceanMaskSignature& oceanSignature, double meanSurfaceTemperatureKelvin,
-                                    double surfacePressurePascals) {
-    stepClimateCache.surfaceWindField = windField;
+inline void recordCachedSurfaceWindMetadata(StepClimateTransferCache& stepClimateCache,
+                                            const planetColumns::PlanetColumns& columns,
+                                            const ActiveOceanMaskSignature& oceanSignature,
+                                            double meanSurfaceTemperatureKelvin, double surfacePressurePascals) {
     stepClimateCache.windElevationMeters.assign(columns.elevationMeters.begin(), columns.elevationMeters.end());
     stepClimateCache.windVegetationCarbonMassKilograms.assign(columns.vegetationCarbonMassKilograms.begin(),
                                                               columns.vegetationCarbonMassKilograms.end());
@@ -213,17 +211,35 @@ inline void recordCachedSurfaceWind(StepClimateTransferCache& stepClimateCache,
     }
 }
 
+inline void recordCachedSurfaceWind(StepClimateTransferCache& stepClimateCache,
+                                    const planetColumns::PlanetColumns& columns,
+                                    const TwoDimensionalSurfaceWindField& windField,
+                                    const ActiveOceanMaskSignature& oceanSignature, double meanSurfaceTemperatureKelvin,
+                                    double surfacePressurePascals) {
+    stepClimateCache.surfaceWindField = windField;
+    recordCachedSurfaceWindMetadata(stepClimateCache, columns, oceanSignature, meanSurfaceTemperatureKelvin,
+                                    surfacePressurePascals);
+}
+
+inline void recordCachedOceanCirculationMetadata(StepClimateTransferCache& stepClimateCache,
+                                                 const ActiveOceanMaskSignature& oceanSignature,
+                                                 double meanSurfaceTemperatureKelvin, double surfacePressurePascals,
+                                                 bool pairedWithCachedWind) noexcept {
+    stepClimateCache.oceanSignature = oceanSignature;
+    stepClimateCache.oceanMeanSurfaceTemperatureKelvin = meanSurfaceTemperatureKelvin;
+    stepClimateCache.oceanSurfacePressurePascals = surfacePressurePascals;
+    stepClimateCache.oceanWindGeneration = pairedWithCachedWind ? stepClimateCache.windGeneration : 0U;
+    stepClimateCache.hasOceanCirculationField = pairedWithCachedWind && (stepClimateCache.windGeneration > 0U);
+}
+
 inline void recordCachedOceanCirculation(StepClimateTransferCache& stepClimateCache,
                                          const PlanetaryOceanCirculationField& oceanField,
                                          const ActiveOceanMaskSignature& oceanSignature,
                                          double meanSurfaceTemperatureKelvin, double surfacePressurePascals,
                                          bool pairedWithCachedWind) {
     stepClimateCache.oceanCirculationField = oceanField;
-    stepClimateCache.oceanSignature = oceanSignature;
-    stepClimateCache.oceanMeanSurfaceTemperatureKelvin = meanSurfaceTemperatureKelvin;
-    stepClimateCache.oceanSurfacePressurePascals = surfacePressurePascals;
-    stepClimateCache.oceanWindGeneration = pairedWithCachedWind ? stepClimateCache.windGeneration : 0U;
-    stepClimateCache.hasOceanCirculationField = pairedWithCachedWind && (stepClimateCache.windGeneration > 0U);
+    recordCachedOceanCirculationMetadata(stepClimateCache, oceanSignature, meanSurfaceTemperatureKelvin,
+                                         surfacePressurePascals, pairedWithCachedWind);
 }
 
 } // namespace derivean::simulation::columnClimate

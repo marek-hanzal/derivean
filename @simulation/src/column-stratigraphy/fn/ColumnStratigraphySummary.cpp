@@ -105,9 +105,7 @@ void writeExposedSurfaceSummaryForColumn(ColumnStratigraphyState& state, std::si
     exposed.exposedFineClasticFraction[columnIndex] = summary.exposedFineClasticFraction;
     exposed.exposedCarbonateFraction[columnIndex] = summary.exposedCarbonateFraction;
     exposed.exposedEvaporiteFraction[columnIndex] = summary.exposedEvaporiteFraction;
-    exposed.exposedPorosityFraction[columnIndex] = summary.exposedPorosityFraction;
     exposed.exposedCementationFraction[columnIndex] = summary.exposedCementationFraction;
-    exposed.exposedBrittleDamageFraction[columnIndex] = summary.exposedBrittleDamageFraction;
 }
 
 void writeEvaporiteAndSoluteTotalsForColumn(ColumnStratigraphyState& state, std::size_t columnIndex,

@@ -15,12 +15,14 @@ namespace derivean::simulation::planetEvolution::detail {
 namespace {
 
 [[nodiscard]] time::ExactSeconds selectAdaptiveThermalBolideWindowDuration(
-    const planetColumns::PlanetColumns& columns, const time::ExactSeconds& windowCursor,
-    const time::ExactSeconds& substepMidpoint, const time::ExactSeconds& remaining,
-    const ZeroCompetenceMoltenStatus& moltenStatus, const CrustCoolingTimescales& coolingTimescales,
-    bool currentlyActiveFluidLid, bool currentlyThinLid, bool activeHotSilicateVaporSynchronization,
-    bool hotSilicateSkinTransientSettled, double hotSilicateSynchronizationStepSeconds,
-    double& candidateWindowSecondsInOut) noexcept {
+    const time::ExactSeconds& windowCursor, const time::ExactSeconds& substepMidpoint,
+    const time::ExactSeconds& remaining, const PlanetCoolingRegimeSummary& regimeSummary,
+    bool activeHotSilicateVaporSynchronization, bool hotSilicateSkinTransientSettled,
+    double hotSilicateSynchronizationStepSeconds, double& candidateWindowSecondsInOut) noexcept {
+    const auto& moltenStatus = regimeSummary.moltenStatus;
+    const auto& coolingTimescales = regimeSummary.coolingTimescales;
+    const bool currentlyActiveFluidLid = regimeSummary.hasActiveFluidLid;
+    const bool currentlyThinLid = regimeSummary.requiresThinLidSubwindowing;
     time::ExactSeconds windowDuration = remaining;
     const double crustBandCoolingSeconds = coolingTimescales.crustAndMantleLockUpSeconds;
     if (activeHotSilicateVaporSynchronization &&
@@ -77,7 +79,7 @@ namespace {
         candidateWindowSecondsInOut *= thinLithosphereSubwindowGrowthRatio;
     }
     // Land cleanly on substepMidpoint once solid so atmospheric weathering gets the trailing thermal half.
-    if (hasActiveAtmospherePath(columns) && !currentlyActiveFluidLid && windowCursor < substepMidpoint &&
+    if (regimeSummary.hasActiveAtmospherePath && !currentlyActiveFluidLid && windowCursor < substepMidpoint &&
         (windowCursor + windowDuration) > substepMidpoint) {
         windowDuration = substepMidpoint - windowCursor;
     }
@@ -145,10 +147,16 @@ std::expected<time::PhysicalInterval, std::string> advanceSubstepThermalAndBolid
     double hotSilicateSynchronizationStepSeconds = 60.0;
     bool hotSilicateSkinTransientSettled = false;
 
+    bool hasCachedPostWindowSummary = false;
+    PlanetCoolingRegimeSummary cachedRegimeSummary{};
     while (windowCursor < substepEnd) {
-        const bool currentlyActiveFluidLid = hasActiveFluidLidSolidification(columns);
-        const bool currentlyThinLid = requiresThinLithosphereSubwindowing(columns);
-        if (hasActiveAtmospherePath(columns) && windowCursor >= substepMidpoint && !currentlyActiveFluidLid &&
+        const PlanetCoolingRegimeSummary regimeSummary =
+            hasCachedPostWindowSummary ? cachedRegimeSummary
+                                       : evaluatePlanetCoolingRegimeSummary(columns, inputs.workQueue);
+        hasCachedPostWindowSummary = false;
+        const bool currentlyActiveFluidLid = regimeSummary.hasActiveFluidLid;
+        const bool currentlyThinLid = regimeSummary.requiresThinLidSubwindowing;
+        if (regimeSummary.hasActiveAtmospherePath && windowCursor >= substepMidpoint && !currentlyActiveFluidLid &&
             !currentlyThinLid) {
             const auto remainingEvents = sliceBolideEventsUpTo(substepBolides, bolideCursor, substepEnd);
             if (auto applied = applyBolideEventSpan(columns, remainingEvents, inputs, impactSummaryInOut,
@@ -164,15 +172,15 @@ std::expected<time::PhysicalInterval, std::string> advanceSubstepThermalAndBolid
         }
 
         const time::ExactSeconds remaining = substepEnd - windowCursor;
-        const ZeroCompetenceMoltenStatus moltenStatus = inspectZeroCompetenceMagmaOcean(columns);
-        const CrustCoolingTimescales coolingTimescales = estimateCrustCoolingTimescales(columns);
+        const ZeroCompetenceMoltenStatus& moltenStatus = regimeSummary.moltenStatus;
+        const CrustCoolingTimescales& coolingTimescales = regimeSummary.coolingTimescales;
         const bool fastPhaseCrossing =
             coolingTimescales.crustAndMantleLockUpSeconds < (50.0 * chronology::secondsPerJulianYear);
         if (currentlyActiveFluidLid && !moltenStatus.allZeroCompetence && fastPhaseCrossing &&
             remaining > time::ExactSeconds{1}) {
             if (auto scanned = executeFastPhaseCrossingBolideScan(
                     columns, substepBolides, bolideCursor, windowCursor, remaining, inputs, impactSummaryInOut,
-                    atmosphereSummaryInOut, newlyCreatedArrivalTimesInOut, windowBalance);
+                    atmosphereSummaryInOut, newlyCreatedArrivalTimesInOut, windowBalance, stepClimateCache);
                 !scanned) {
                 return std::unexpected(std::move(scanned.error()));
             }
@@ -186,9 +194,8 @@ std::expected<time::PhysicalInterval, std::string> advanceSubstepThermalAndBolid
         const double previousSurfaceTemperatureKelvin = coolingTimescales.meanSurfaceTemperatureKelvin;
         const double previousSilicatePressurePascals = columns.atmosphere.silicateVaporPartialPressurePascals;
         const time::ExactSeconds windowDuration = selectAdaptiveThermalBolideWindowDuration(
-            columns, windowCursor, substepMidpoint, remaining, moltenStatus, coolingTimescales, currentlyActiveFluidLid,
-            currentlyThinLid, activeHotSilicateVaporSynchronization, hotSilicateSkinTransientSettled,
-            hotSilicateSynchronizationStepSeconds, candidateWindowSeconds);
+            windowCursor, substepMidpoint, remaining, regimeSummary, activeHotSilicateVaporSynchronization,
+            hotSilicateSkinTransientSettled, hotSilicateSynchronizationStepSeconds, candidateWindowSeconds);
 
         const time::PhysicalInterval windowInterval{
             .beginSeconds = windowCursor,
@@ -198,7 +205,7 @@ std::expected<time::PhysicalInterval, std::string> advanceSubstepThermalAndBolid
         const auto windowEvents = sliceBolideEventsUpTo(substepBolides, bolideCursor, windowCursor);
         if (auto evolvedWindow = executeStrangThermalAndBolideWindow(
                 columns, windowInterval, windowEvents, inputs, impactSummaryInOut, atmosphereSummaryInOut,
-                newlyCreatedArrivalTimesInOut, windowBalance, true);
+                newlyCreatedArrivalTimesInOut, windowBalance, false, stepClimateCache);
             !evolvedWindow) {
             return std::unexpected(std::move(evolvedWindow.error()));
         }
@@ -206,7 +213,10 @@ std::expected<time::PhysicalInterval, std::string> advanceSubstepThermalAndBolid
             hotSilicateSkinTransientSettled = false;
             hotSilicateSynchronizationStepSeconds = 60.0;
         } else if (activeHotSilicateVaporSynchronization && !hotSilicateSkinTransientSettled) {
-            const CrustCoolingTimescales postWindowTimescales = estimateCrustCoolingTimescales(columns);
+            // Compute the post-window summary once and reuse it directly on the next loop iteration!
+            cachedRegimeSummary = evaluatePlanetCoolingRegimeSummary(columns, inputs.workQueue);
+            hasCachedPostWindowSummary = true;
+            const CrustCoolingTimescales& postWindowTimescales = cachedRegimeSummary.coolingTimescales;
             const double surfaceTemperatureShiftKelvin =
                 std::abs(postWindowTimescales.meanSurfaceTemperatureKelvin - previousSurfaceTemperatureKelvin);
             const double silicatePressureShiftPascals =

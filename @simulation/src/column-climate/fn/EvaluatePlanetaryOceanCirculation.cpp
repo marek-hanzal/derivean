@@ -134,13 +134,29 @@ void evaluatePlanetaryOceanCirculationInto(const planetColumns::PlanetColumns& c
     bool hasWarmStartStreamfunction = false;
     if (columns.oceanStreamfunctionWarmStartCubicMetersPerSecond.size() == cellCount) {
         const float* warmStartData = columns.oceanStreamfunctionWarmStartCubicMetersPerSecond.data();
-        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-            if (field.activeOceanMask[cellIndex] != 0U) {
-                const float candidate = warmStartData[cellIndex];
-                if (std::isfinite(candidate) && candidate != 0.0F) {
-                    field.barotropicStreamfunctionCubicMetersPerSecond[cellIndex] = static_cast<double>(candidate);
-                    hasWarmStartStreamfunction = true;
+        const std::uint8_t* activeMaskData = field.activeOceanMask.data();
+        double* streamfunctionData = field.barotropicStreamfunctionCubicMetersPerSecond.data();
+        planetColumns::DeterministicChunkBuffer<std::uint8_t> chunkWarmFlags(cellChunkCount, 0U);
+        std::uint8_t* warmFlagPointer = chunkWarmFlags.data();
+        planetColumns::dispatchDeterministicChunks(
+            cellCount, cellChunkSize, activeWorkQueue,
+            [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                std::uint8_t localWarm = 0U;
+                for (std::size_t index = beginIndex; index < endIndex; ++index) {
+                    if (activeMaskData[index] != 0U) {
+                        const float candidate = warmStartData[index];
+                        if (std::isfinite(candidate) && candidate != 0.0F) {
+                            streamfunctionData[index] = static_cast<double>(candidate);
+                            localWarm = 1U;
+                        }
+                    }
                 }
+                warmFlagPointer[chunkIndex] = localWarm;
+            });
+        for (std::size_t chunkIndex = 0U; chunkIndex < cellChunkCount; ++chunkIndex) {
+            if (warmFlagPointer[chunkIndex] != 0U) {
+                hasWarmStartStreamfunction = true;
+                break;
             }
         }
     }
