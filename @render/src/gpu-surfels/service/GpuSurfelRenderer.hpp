@@ -102,7 +102,7 @@ class GpuSurfelRenderer final {
     GpuSurfelPipelineSet pipelines_{};
     GpuSurfelBufferResources resources_{};
 
-    std::uint64_t syncedBrickPoolGeneration_ = 0U;
+    std::uint64_t synchronizedBrickPoolGeneration_ = 0U;
     std::uint32_t activeBrickCount_ = 0U;
     std::uint32_t lastScatteredBrickCount_ = 0U;
     double lastScatterEncodeMilliseconds_ = 0.0;

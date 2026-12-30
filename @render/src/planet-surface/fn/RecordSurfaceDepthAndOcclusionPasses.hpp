@@ -1,4 +1,4 @@
-// Cohesive pass-recording header (280 lines): sequences 4-cascade GPU macro shadows, 2-pass Reversed-Z Hi-Z
+// Cohesive pass-recording header (286 lines): sequences 4-cascade GPU macro shadows, 2-pass Reversed-Z Hi-Z
 // Visibility Buffer opaque rasterization (Band A Sparse SDF + Band A 3D Surfels + Band B/C GPU Meshlets + Opaque
 // Fluid + Dynamic Voxels), analytical Visibility Buffer compute resolve, and SSAO depth-normal generation.
 #pragma once

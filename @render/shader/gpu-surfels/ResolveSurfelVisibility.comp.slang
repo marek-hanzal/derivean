@@ -156,9 +156,15 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         resolvedNormalUnit = normalize(resolvedNormalUnit + viewDirectionUnit * (0.05 - normalDotView));
     }
 
-    // Smooth sub-pixel fade (< 1.55 px) into pre-resolved Band A SDF + Toksvig (2005) specular AA roughness widening.
-    const float coverageFade = smoothstep(0.65, 1.55, projection.projectedDiameterPixels);
-    float unresolvedNormalVariance = (1.0 - smoothstep(1.15, 3.80, projection.projectedDiameterPixels)) * 0.14;
+    // Smooth sub-pixel (< 1.55 px) and close-range angular fade into pre-resolved Band A SDF with single Toksvig AA.
+    const float maximumAllowedDiameterPixels = computeMaximumAllowedSurfelDiameterPixels(cameraFrame);
+    const float farCoverageFade = smoothstep(0.65, 1.55, projection.projectedDiameterPixels);
+    const float nearCoverageFade =
+        1.0 - smoothstep(maximumAllowedDiameterPixels * 0.78, maximumAllowedDiameterPixels,
+                         projection.projectedDiameterPixels);
+    const float coverageFade = farCoverageFade * nearCoverageFade;
+    float unresolvedNormalVariance =
+        coverageFade * (1.0 - smoothstep(1.15, 3.80, projection.projectedDiameterPixels)) * 0.14;
     bool resolvedOrganicFoliage = surfel.organicFoliage;
 
     if (coverageFade < 0.999) {
@@ -166,26 +172,27 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         const uint previousChannel = (previousSample.word2.z >> 24u) & 0xFFu;
         if (previousChannel == visibilityChannelSparseSignedDistanceField) {
             const float3 previousNormalUnit = unpackOctahedralUnitNormalSnorm16(previousSample.word0.x);
-            const float2 previousAlbedoRG = unpackHalf2Words(previousSample.word0.y);
-            const float2 previousAlbedoBOcclusion = unpackHalf2Words(previousSample.word0.z);
-            const float3 previousAlbedoRgb = float3(previousAlbedoRG.x, previousAlbedoRG.y, previousAlbedoBOcclusion.x);
+            const float2 previousAlbedoRedGreen = unpackHalf2Words(previousSample.word0.y);
+            const float2 previousAlbedoBlueAndOcclusion = unpackHalf2Words(previousSample.word0.z);
+            const float3 previousAlbedoRgb =
+                float3(previousAlbedoRedGreen.x, previousAlbedoRedGreen.y, previousAlbedoBlueAndOcclusion.x);
             const float4 previousOptics = unpackUnorm8x4Words(previousSample.word0.w);
 
             const float normalDivergence = 1.0 - saturate(dot(resolvedNormalUnit, previousNormalUnit));
-            unresolvedNormalVariance += (1.0 - coverageFade) * normalDivergence * 0.55;
+            // Bimodal normal mixture variance 1 - |w*n1 + (1-w)*n2|^2 = 2*w*(1-w)*(1 - dot(n1, n2)) vanishes at w -> 0, 1.
+            unresolvedNormalVariance += coverageFade * (1.0 - coverageFade) * normalDivergence * 1.10;
             resolvedAlbedoRgb = lerp(previousAlbedoRgb, resolvedAlbedoRgb, coverageFade);
             resolvedNormalUnit = normalize(lerp(previousNormalUnit, resolvedNormalUnit, coverageFade));
             resolvedRoughness = lerp(previousOptics.x, resolvedRoughness, coverageFade);
-            localOcclusion = lerp(saturate(previousAlbedoBOcclusion.y), localOcclusion, coverageFade);
+            localOcclusion = lerp(saturate(previousAlbedoBlueAndOcclusion.y), localOcclusion, coverageFade);
             cavityAmbientOcclusion = lerp(1.0, cavityAmbientOcclusion, coverageFade);
             surfaceWetness = lerp(previousOptics.y, surfaceWetness, coverageFade);
             resolvedOrganicFoliage = resolvedOrganicFoliage && (coverageFade > 0.35);
         }
     }
 
-    resolvedRoughness =
-        clamp(sqrt(resolvedRoughness * resolvedRoughness + unresolvedNormalVariance * (1.0 - 0.50 * surfaceWetness)),
-              0.12, 0.98);
+    // Defer Toksvig (2005) roughness widening to evaluateDielectricSolidSurfaceRadiance so it applies exactly once.
+    resolvedRoughness = clamp(resolvedRoughness, 0.12, 0.98);
 
     ResolvedSurfaceSample sample;
     sample.word0 = uint4(

@@ -1,4 +1,4 @@
-// Cohesive RAII GPU service (503 lines): owns persistent 9x9x9 R16_FLOAT Sparse SDF Brick Pool (cycle=false),
+// Cohesive RAII GPU service (509 lines): owns persistent 9x9x9 R16_FLOAT Sparse SDF Brick Pool (cycle=false),
 // 4-ring R32_UINT indirection clipmaps (cycle=false), unified 7-ring toroidal 2D ColumnContextClipmap (0.5 m .. 1,048
 // km shared across Band A SDF, Band B/C GPU Meshlets, GPU Fluid, and GPU SurfaceLightingClipmap bake), compute
 // raymarching into Unified Visibility Buffer Channel 6, and async 144 KB Jolt collision bubble readback.

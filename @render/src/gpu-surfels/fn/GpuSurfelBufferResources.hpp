@@ -139,28 +139,29 @@ inline void releaseGpuSurfelBufferResources(SDL_GPUDevice* device, GpuSurfelBuff
         return false;
     }
 
-    resourcesOut.fixedPoolGpuBytes = static_cast<std::size_t>(surfelPoolBytes) + brickMetadataBytes +
-                                     brickSummaryBytes + scatterJobsBytes + visibleBricksBytes +
-                                     smallVisibleIndicesBytes + indirectAndCountersBytes + 4ULL;
+    constexpr std::size_t computedFixedPoolGpuBytes =
+        static_cast<std::size_t>(surfelPoolBytes) + brickMetadataBytes + brickSummaryBytes + scatterJobsBytes +
+        visibleBricksBytes + smallVisibleIndicesBytes + indirectAndCountersBytes + gpuSurfelFallbackHiZTextureBytes;
+    static_assert(computedFixedPoolGpuBytes == gpuSurfelFixedPoolGpuBytes);
+    resourcesOut.fixedPoolGpuBytes = computedFixedPoolGpuBytes;
     return true;
 }
 
 [[nodiscard]] inline bool ensureGpuSurfelScreenTileBuffersAllocated(SDL_GPUDevice* device,
                                                                     std::uint32_t requiredTileCount,
                                                                     GpuSurfelBufferResources& resources) noexcept {
-    if (device == nullptr || requiredTileCount == 0U) {
+    if (device == nullptr || requiredTileCount == 0U || requiredTileCount > gpuSurfelMaximumSupportedTileCount) {
         return false;
     }
-    const std::uint32_t clampedTileCount = std::min(requiredTileCount, gpuSurfelMaximumSupportedTileCount);
-    if (resources.allocatedTileCapacity >= clampedTileCount && resources.tileSurfelCountsBuffer != nullptr &&
+    if (resources.allocatedTileCapacity >= requiredTileCount && resources.tileSurfelCountsBuffer != nullptr &&
         resources.tileSurfelListsBuffer != nullptr) {
         return true;
     }
     releaseGpuSurfelTileBuffers(device, resources);
 
-    const std::uint32_t countsBytes = clampedTileCount * static_cast<std::uint32_t>(sizeof(std::uint32_t));
+    const std::uint32_t countsBytes = requiredTileCount * static_cast<std::uint32_t>(sizeof(std::uint32_t));
     const std::uint32_t listsBytes =
-        clampedTileCount * gpuSurfelMaximumEntriesPerTile * static_cast<std::uint32_t>(sizeof(std::uint32_t));
+        requiredTileCount * gpuSurfelMaximumEntriesPerTile * static_cast<std::uint32_t>(sizeof(std::uint32_t));
     if (resources.fixedPoolGpuBytes + countsBytes + listsBytes > gpuSurfelMaximumAllowedGpuBytes) {
         return false;
     }
@@ -174,7 +175,7 @@ inline void releaseGpuSurfelBufferResources(SDL_GPUDevice* device, GpuSurfelBuff
         releaseGpuSurfelTileBuffers(device, resources);
         return false;
     }
-    resources.allocatedTileCapacity = clampedTileCount;
+    resources.allocatedTileCapacity = requiredTileCount;
     resources.tileBuffersGpuBytes = static_cast<std::size_t>(countsBytes) + listsBytes;
     return true;
 }

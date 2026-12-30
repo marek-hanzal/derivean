@@ -1,4 +1,4 @@
-// Cohesive per-surfel culling & screen-tile binning kernel (260 lines) dispatched indirectly over visible Band A
+// Cohesive per-surfel culling & screen-tile binning kernel (261 lines) dispatched indirectly over visible Band A
 // bricks (64 threads/brick): enforces multi-ring partition-of-unity cross-fade, prefix-ordered deterministic distance &
 // grazing thinning, wind sway, frustum + current-frame Hi-Z cull, and Path A small vs Path B 16x16 tile binning.
 #include "gpu-surfels/GpuSurfelProjection.slang"
@@ -103,7 +103,7 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         return;
     }
 
-    // Smooth distance density fade (full lush density 0..78 m, prefix-ordered thinning across 78..135 m).
+    // Smooth distance density fade (full lush density 0..70 m, prefix-ordered thinning across 70..120 m).
     const float maximumDistanceMeters = frameUniforms.nearFarAndWindParameters.z;
     const float observerDistanceMeters =
         length(surfel.chartPositionMeters - frameUniforms.observerChartAndElapsedSeconds.xyz);
@@ -152,7 +152,8 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
     if (!projection.visible) {
         return;
     }
-    if (projection.projectedDiameterPixels < 0.35 || projection.projectedDiameterPixels > 64.0) {
+    const float maximumAllowedDiameterPixels = computeMaximumAllowedSurfelDiameterPixels(cameraFrame);
+    if (projection.projectedDiameterPixels < 0.35 || projection.projectedDiameterPixels > maximumAllowedDiameterPixels) {
         return;
     }
 

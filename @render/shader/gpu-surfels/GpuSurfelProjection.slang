@@ -51,6 +51,11 @@ void buildSurfelWorldOrthonormalBasis(float3 chartNormalUnit, float3 outwardUnit
     bitangentUnitOut = -baseTangent * sineAngle + baseBitangent * cosineAngle;
 }
 
+float computeMaximumAllowedSurfelDiameterPixels(VisibilityCameraFrameUniforms cameraFrame) {
+    return max(192.0,
+               0.35 * float(max(cameraFrame.viewportExtentAndReserved.x, cameraFrame.viewportExtentAndReserved.y)));
+}
+
 float convertLinearViewDepthToReversedZ(float linearViewDepthMeters, float nearPlaneMeters, float farPlaneMeters) {
     const float denominator = max(linearViewDepthMeters * (farPlaneMeters - nearPlaneMeters), 1.0e-7);
     return (nearPlaneMeters * (farPlaneMeters - linearViewDepthMeters)) / denominator;

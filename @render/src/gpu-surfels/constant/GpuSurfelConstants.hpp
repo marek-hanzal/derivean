@@ -1,6 +1,10 @@
 #pragma once
 
+#include "gpu-surfels/schema/GpuSurfelBrickMetadata.hpp"
+#include "gpu-surfels/schema/GpuSurfelBrickSummary.hpp"
+#include "gpu-surfels/schema/GpuSurfelRecord.hpp"
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
+#include "sparse-sdf/schema/SparseSdfGpuSchemas.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -13,7 +17,7 @@ inline constexpr std::uint32_t gpuSurfelPoolCapacity =
     sparseSdf::sparseSdfTotalBrickSlotCapacity * gpuSurfelSlotsPerBrick;
 inline constexpr std::uint32_t gpuSurfelMaximumSmallVisibleCount = 1'048'576U;
 inline constexpr std::uint32_t gpuSurfelTileSizePixels = 16U;
-inline constexpr std::uint32_t gpuSurfelMaximumEntriesPerTile = 256U;
+inline constexpr std::uint32_t gpuSurfelMaximumEntriesPerTile = 128U;
 inline constexpr std::uint32_t gpuSurfelMaximumSupportedTileCount = 58'000U;
 inline constexpr std::uint32_t gpuSurfelIndirectAndCounterWordCount = 16U;
 
@@ -22,11 +26,41 @@ inline constexpr std::uint32_t gpuSurfelShapeProfileFoliageTuft = 1U;
 inline constexpr std::uint32_t gpuSurfelShapeProfileGranularClast = 2U;
 inline constexpr std::uint32_t gpuSurfelShapeProfileSurfaceMat = 3U;
 
-inline constexpr float gpuSurfelMaximumRenderDistanceMeters = 135.0f;
+// Cap outer surfel distance inside the unmorphed Band A [0..120 m] SDF carving zone (before [125..148 m] morph).
+inline constexpr float gpuSurfelMaximumRenderDistanceMeters = 120.0f;
 inline constexpr float gpuSurfelSmallDiameterThresholdPixels = 5.5f;
 
 inline constexpr std::size_t gpuSurfelMaximumAllowedGpuBytes = 128ULL * 1024ULL * 1024ULL;
+inline constexpr std::size_t gpuSurfelFallbackHiZTextureBytes = 4ULL;
+inline constexpr std::size_t gpuSurfelFixedPoolGpuBytes =
+    static_cast<std::size_t>(gpuSurfelPoolCapacity) * sizeof(GpuSurfelRecord) +
+    static_cast<std::size_t>(sparseSdf::sparseSdfTotalBrickSlotCapacity) * sizeof(GpuSurfelBrickMetadata) +
+    static_cast<std::size_t>(sparseSdf::sparseSdfTotalBrickSlotCapacity) * sizeof(GpuSurfelBrickSummary) +
+    static_cast<std::size_t>(sparseSdf::sparseSdfMaximumBakeJobsPerDispatch) *
+        sizeof(sparseSdf::SparseSdfBrickBakeJob) +
+    static_cast<std::size_t>(sparseSdf::sparseSdfTotalBrickSlotCapacity) * sizeof(std::uint32_t) +
+    static_cast<std::size_t>(gpuSurfelMaximumSmallVisibleCount) * sizeof(std::uint32_t) +
+    static_cast<std::size_t>(gpuSurfelIndirectAndCounterWordCount) * sizeof(std::uint32_t) +
+    gpuSurfelFallbackHiZTextureBytes;
+
+[[nodiscard]] constexpr std::uint32_t computeGpuSurfelScreenTileCount(std::uint32_t viewportWidthPixels,
+                                                                      std::uint32_t viewportHeightPixels) noexcept {
+    if (viewportWidthPixels == 0U || viewportHeightPixels == 0U) {
+        return 0U;
+    }
+    const std::uint32_t tileCountX = (viewportWidthPixels + gpuSurfelTileSizePixels - 1U) / gpuSurfelTileSizePixels;
+    const std::uint32_t tileCountY = (viewportHeightPixels + gpuSurfelTileSizePixels - 1U) / gpuSurfelTileSizePixels;
+    return tileCountX * tileCountY;
+}
+
+[[nodiscard]] constexpr std::size_t computeGpuSurfelTotalGpuBytesForTileCount(std::uint32_t tileCount) noexcept {
+    return gpuSurfelFixedPoolGpuBytes +
+           static_cast<std::size_t>(tileCount) * (1ULL + gpuSurfelMaximumEntriesPerTile) * sizeof(std::uint32_t);
+}
 
 static_assert(gpuSurfelPoolCapacity == 3'276'800U);
+static_assert(gpuSurfelFixedPoolGpuBytes + static_cast<std::size_t>(gpuSurfelMaximumSupportedTileCount) *
+                                               (1ULL + gpuSurfelMaximumEntriesPerTile) * sizeof(std::uint32_t) <=
+              gpuSurfelMaximumAllowedGpuBytes);
 
 } // namespace derivean::render::gpuSurfels

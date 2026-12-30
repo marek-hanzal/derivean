@@ -1,4 +1,4 @@
-// Cohesion note (364 lines): Single Fullscreen Deferred Surface Shading Pass shared across two specialized PSOs
+// Cohesion note (367 lines): Single Fullscreen Deferred Surface Shading Pass shared across two specialized PSOs
 // (DeferredSurfaceShadingFastFroxel.frag.slang and DeferredSurfaceShadingFull.frag.slang).
 // Evaluates PBR, triplanar microstructure, #604 weathering, capillary wetness, 4-cascade shadows, 18-step clipmap
 // horizon shadows, clipmap GI bounce, GTAO, and froxel aerial perspective EXACTLY ONCE per visible opaque pixel

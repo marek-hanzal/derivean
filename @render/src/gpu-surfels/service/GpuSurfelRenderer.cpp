@@ -50,7 +50,7 @@ void GpuSurfelRenderer::release() noexcept {
     pipelines_ = {};
     supported_ = activeForCurrentFrame_ = hasPendingGpuSubmission_ = false;
     needsFullActiveRescatter_ = true;
-    syncedBrickPoolGeneration_ = 0U;
+    synchronizedBrickPoolGeneration_ = 0U;
     activeBrickCount_ = lastScatteredBrickCount_ = 0U;
     lastScatterEncodeMilliseconds_ = lastRasterEncodeMilliseconds_ = 0.0;
     scratchActiveBricks_.clear();
@@ -66,7 +66,7 @@ bool GpuSurfelRenderer::prepareAndScatterFrame(SDL_GPUCommandBuffer* commandBuff
     if (!supported_ || commandBuffer == nullptr || !sparseSdfRenderer.isActiveForCurrentFrame()) {
         if (sparseSdfRenderer.frameIdentityChangedThisFrame()) {
             needsFullActiveRescatter_ = true;
-            syncedBrickPoolGeneration_ = 0U;
+            synchronizedBrickPoolGeneration_ = 0U;
             activeBrickCount_ = 0U;
         }
         return true;
@@ -85,7 +85,7 @@ bool GpuSurfelRenderer::prepareAndScatterFrame(SDL_GPUCommandBuffer* commandBuff
     const bool identityChanged = sparseSdfRenderer.frameIdentityChangedThisFrame();
     const std::uint64_t brickPoolGeneration = sparseSdfRenderer.brickPoolGeneration();
     const bool needsMetadataRefresh =
-        identityChanged || needsFullActiveRescatter_ || (brickPoolGeneration != syncedBrickPoolGeneration_);
+        identityChanged || needsFullActiveRescatter_ || (brickPoolGeneration != synchronizedBrickPoolGeneration_);
     const bool needsFullScatter = identityChanged || needsFullActiveRescatter_;
 
     if (needsMetadataRefresh) {
@@ -95,7 +95,7 @@ bool GpuSurfelRenderer::prepareAndScatterFrame(SDL_GPUCommandBuffer* commandBuff
         if (!uploadActiveSurfelBrickMetadata(device_, commandBuffer, resources_, scratchActiveBricks_)) {
             return false;
         }
-        syncedBrickPoolGeneration_ = brickPoolGeneration;
+        synchronizedBrickPoolGeneration_ = brickPoolGeneration;
     }
 
     const std::span<const sparseSdf::SparseSdfBrickBakeJob> scatterJobs =
@@ -145,9 +145,14 @@ bool GpuSurfelRenderer::recordSurfelVisibilityPasses(
 
     const std::uint32_t tileCountX = (viewportWidth + gpuSurfelTileSizePixels - 1U) / gpuSurfelTileSizePixels;
     const std::uint32_t tileCountY = (viewportHeight + gpuSurfelTileSizePixels - 1U) / gpuSurfelTileSizePixels;
-    const std::uint32_t totalTileCount = tileCountX * tileCountY;
-    if (totalTileCount == 0U || totalTileCount > gpuSurfelMaximumSupportedTileCount ||
-        !ensureGpuSurfelScreenTileBuffersAllocated(device_, totalTileCount, resources_)) {
+    const std::uint64_t totalTileCountWide =
+        static_cast<std::uint64_t>(tileCountX) * static_cast<std::uint64_t>(tileCountY);
+    if (totalTileCountWide == 0U || totalTileCountWide > gpuSurfelMaximumSupportedTileCount) {
+        // Gracefully skip surfel visibility on extreme (> 5K / 8K) render targets without aborting surface draw.
+        return true;
+    }
+    const std::uint32_t totalTileCount = static_cast<std::uint32_t>(totalTileCountWide);
+    if (!ensureGpuSurfelScreenTileBuffersAllocated(device_, totalTileCount, resources_)) {
         return false;
     }
 
@@ -196,7 +201,7 @@ void GpuSurfelRenderer::finishSubmission(bool wasSubmitted) noexcept {
     resources_.pendingFallbackHiZInitialization = false;
     if (!wasSubmitted && hasPendingGpuSubmission_) {
         needsFullActiveRescatter_ = true;
-        syncedBrickPoolGeneration_ = 0U;
+        synchronizedBrickPoolGeneration_ = 0U;
         activeBrickCount_ = 0U;
         activeForCurrentFrame_ = false;
     }

@@ -13,7 +13,7 @@ struct alignas(16) GpuSurfelFrameUniforms {
     glm::vec4 eyeProjectedMetersAndRadius{0.0f, 0.0f, 0.0f, 6'371'000.0f};
     glm::vec4 observerChartAndElapsedSeconds{0.0f, 0.0f, 0.0f, 0.0f};
     glm::vec4 hiZViewportOriginAndScaleNormalized{0.0f, 0.0f, 1.0f, 1.0f};
-    glm::vec4 nearFarAndWindParameters{0.15f, 100'000.0f, 135.0f, 5.5f};
+    glm::vec4 nearFarAndWindParameters{0.15f, 100'000.0f, 120.0f, 5.5f};
     glm::uvec4 viewportDimensionsAndTileGrid{0U, 0U, 0U, 0U};
     glm::uvec4 targetAndHiZDimensions{1U, 1U, 1U, 1U};
     glm::uvec4 countsAndHiZMipCount{0U, 0U, 1U, 1U};

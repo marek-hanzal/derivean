@@ -1,12 +1,14 @@
-// Cohesive GPU contract test suite (315 lines) for Phase 3 (#616) 3D Surfels & Portable Compute Software Rasterizer:
+// Cohesive GPU contract test suite (380 lines) for Phase 3 (#616) 3D Surfels & Portable Compute Software Rasterizer:
 // verifies positive surfel coverage on forest & pillars, bitwise 1T == NT frame determinism, close-range 16x16
-// tile-binning + ellipsoid depth offset correctness at 1.5 m altitude, distance-sweep Toksvig temporal stability,
-// submission cancellation recovery, and strict VRAM (<= 128 MB) & encode/frame time (<= 2.0 ms) budgets.
+// tile-binning + ellipsoid depth offset at 1.5 m, grounded 2560x1440 (-0.80 rad pitch, 1.65 m eye) foreground density
+// with zero bald ring, 5120x2880 (57,600 tiles) HiDPI VRAM budget (<= 128 MiB), distance-sweep Toksvig temporal
+// stability, submission cancellation recovery, and encode time (<= 2.0 ms) budgets.
 #include "GpuContractTests.hpp"
 #include "GpuMeshletsHiZFluidTestHelpers.hpp"
 #include "TerrainArchetypeShowcaseFixtures.hpp"
 
 #include "gpu-surfels/constant/GpuSurfelConstants.hpp"
+#include "gpu-surfels/fn/GpuSurfelBufferResources.hpp"
 #include "surface-relief/fn/SphericalTangentFrame.hpp"
 
 #include <SDL3/SDL_gpu.h>
@@ -29,6 +31,7 @@ struct SurfelReadbackStatistics {
     std::uint32_t largeVisibleSurfelCount = 0U;
     std::uint32_t tileOverflowCount = 0U;
     std::uint32_t winningSurfelPixelCount = 0U;
+    std::uint32_t bottomForegroundWinningSurfelPixelCount = 0U;
     bool valid = false;
 };
 
@@ -59,12 +62,12 @@ struct SurfelReadbackStatistics {
         render::gpuSurfels::gpuSurfelIndirectAndCounterWordCount * static_cast<std::uint32_t>(sizeof(std::uint32_t));
     const std::uint32_t pixelCount = widthPixels * heightPixels;
     const std::uint32_t winnerBytes = pixelCount * static_cast<std::uint32_t>(sizeof(std::uint32_t));
-    const SDL_GPUTransferBufferCreateInfo transferCreateInfo{
+    const SDL_GPUTransferBufferCreateInfo transferCreateInformation{
         .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,
         .size = countersBytes + winnerBytes,
         .props = 0U,
     };
-    SDL_GPUTransferBuffer* downloadTransfer = SDL_CreateGPUTransferBuffer(device, &transferCreateInfo);
+    SDL_GPUTransferBuffer* downloadTransfer = SDL_CreateGPUTransferBuffer(device, &transferCreateInformation);
     if (downloadTransfer == nullptr) {
         return statistics;
     }
@@ -106,13 +109,19 @@ struct SurfelReadbackStatistics {
 
         const auto* winners =
             reinterpret_cast<const std::uint32_t*>(static_cast<const std::byte*>(mapped) + countersBytes);
+        const std::uint32_t bottomForegroundStartPixel = ((heightPixels * 65U) / 100U) * widthPixels;
         std::uint32_t winningPixels = 0U;
+        std::uint32_t bottomForegroundWinningPixels = 0U;
         for (std::uint32_t pixelIndex = 0U; pixelIndex < pixelCount; ++pixelIndex) {
             if (winners[pixelIndex] != 0U) {
                 ++winningPixels;
+                if (pixelIndex >= bottomForegroundStartPixel) {
+                    ++bottomForegroundWinningPixels;
+                }
             }
         }
         statistics.winningSurfelPixelCount = winningPixels;
+        statistics.bottomForegroundWinningSurfelPixelCount = bottomForegroundWinningPixels;
         statistics.valid = true;
         SDL_UnmapGPUTransferBuffer(device, downloadTransfer);
     }
@@ -208,7 +217,26 @@ bool verifyGpuSurfelRasterizerGpu(render::device::GraphicsDevice& graphicsDevice
     const bool closeGroundNoBlackTiles =
         closeGroundFrame != nullptr && hasZeroBlackTileBlocksInLowerHalf(*closeGroundFrame);
 
-    // 3. Distance-sweep temporal stability across 4 m -> 92 m (smooth Toksvig AA, no luminance spikes).
+    // 3. 2560x1440 grounded -0.80 rad pitch (1.65 m eye height): dense feet-level surfels with zero bald ring.
+    constexpr std::uint32_t groundedWidthPixels = 2560U;
+    constexpr std::uint32_t groundedHeightPixels = 1440U;
+    auto groundedOptions = options;
+    groundedOptions.depthTargetWidthPixels = groundedWidthPixels;
+    groundedOptions.depthTargetHeightPixels = groundedHeightPixels;
+    ShowcaseCameraPose grounded1440Pose = forestFixture.poses[1U];
+    grounded1440Pose.altitudeMeters = 1.65;
+    grounded1440Pose.pitchRadians = -0.80;
+    const auto grounded1440Sky = configurePose(grounded1440Pose);
+    const auto grounded1440Frame =
+        renderSurfaceAtResolution(graphicsDevice, renderer, skyTextures, explorer, forestFixture.relief,
+                                  grounded1440Sky, groundedOptions, groundedWidthPixels, groundedHeightPixels);
+    const SurfelReadbackStatistics grounded1440Statistics =
+        downloadSurfelFrameStatistics(graphicsDevice, renderer, groundedWidthPixels, groundedHeightPixels);
+    const std::size_t surfelVramBytes1440 = renderer.gpuSurfelRenderer().allocatedGpuBytes();
+    const bool grounded1440NoBlackTiles =
+        grounded1440Frame != nullptr && hasZeroBlackTileBlocksInLowerHalf(*grounded1440Frame);
+
+    // 4. Distance-sweep temporal stability across 4 m -> 92 m (smooth Toksvig AA, no luminance spikes).
     constexpr std::array<double, 5U> sweepAltitudesMeters{4.0, 12.0, 28.0, 56.0, 92.0};
     double previousGroundLuminance = -1.0;
     double maximumSweepLuminanceStep = 0.0;
@@ -237,12 +265,12 @@ bool verifyGpuSurfelRasterizerGpu(render::device::GraphicsDevice& graphicsDevice
         previousGroundLuminance = groundPatch.meanLuminance;
     }
 
-    // 4. Positive coverage on pillars Band A chasm floor/talus ledges + finishSubmission(false) recovery check.
+    // 5. Positive coverage on pillars Band A chasm floor/talus ledges + finishSubmission(false) recovery check.
     const auto pillarSky = configurePose(pillarFixture.poses[0U]);
     SDL_GPUCommandBuffer* cancelledCommands = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
     if (cancelledCommands != nullptr) {
         SDL_GPUTexture* depthTarget = graphicsDevice.prepareDepthTarget(widthPixels, heightPixels);
-        const SDL_GPUTextureCreateInfo dummyColorInfo{
+        const SDL_GPUTextureCreateInfo dummyColorInformation{
             .type = SDL_GPU_TEXTURETYPE_2D,
             .format = graphicsDevice.swapchainFormat(),
             .usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
@@ -253,7 +281,7 @@ bool verifyGpuSurfelRasterizerGpu(render::device::GraphicsDevice& graphicsDevice
             .sample_count = SDL_GPU_SAMPLECOUNT_1,
             .props = 0U,
         };
-        SDL_GPUTexture* dummyColor = SDL_CreateGPUTexture(graphicsDevice.deviceHandle(), &dummyColorInfo);
+        SDL_GPUTexture* dummyColor = SDL_CreateGPUTexture(graphicsDevice.deviceHandle(), &dummyColorInformation);
         if (dummyColor != nullptr && depthTarget != nullptr) {
             static_cast<void>(renderer.draw(cancelledCommands, dummyColor, depthTarget, skyTextures, explorer,
                                             pillarFixture.planetRadiusMeters,
@@ -275,6 +303,27 @@ bool verifyGpuSurfelRasterizerGpu(render::device::GraphicsDevice& graphicsDevice
     renderer.release();
     skyTextures.release();
 
+    // 6. 5K Retina HiDPI (5120x2880 -> 57,600 tiles) live VRAM budget verification (<= 128 MiB) + 8K extreme guard.
+    constexpr std::uint32_t fiveKTileCount = render::gpuSurfels::computeGpuSurfelScreenTileCount(5120U, 2880U);
+    constexpr std::uint32_t eightKTileCount = render::gpuSurfels::computeGpuSurfelScreenTileCount(7680U, 4320U);
+    static_assert(fiveKTileCount == 57'600U);
+    static_assert(fiveKTileCount <= render::gpuSurfels::gpuSurfelMaximumSupportedTileCount);
+    static_assert(eightKTileCount > render::gpuSurfels::gpuSurfelMaximumSupportedTileCount);
+    static_assert(render::gpuSurfels::computeGpuSurfelTotalGpuBytesForTileCount(fiveKTileCount) <=
+                  render::gpuSurfels::gpuSurfelMaximumAllowedGpuBytes);
+
+    render::gpuSurfels::GpuSurfelBufferResources fiveKResources{};
+    const bool fiveKPoolCreated =
+        render::gpuSurfels::createGpuSurfelBufferResources(graphicsDevice.deviceHandle(), fiveKResources);
+    const bool fiveKTilesAllocated =
+        fiveKPoolCreated && render::gpuSurfels::ensureGpuSurfelScreenTileBuffersAllocated(
+                                graphicsDevice.deviceHandle(), fiveKTileCount, fiveKResources);
+    const std::size_t fiveKAllocatedGpuBytes = fiveKResources.allocatedGpuBytes();
+    const bool eightKRejectedSafely =
+        fiveKTilesAllocated && !render::gpuSurfels::ensureGpuSurfelScreenTileBuffersAllocated(
+                                   graphicsDevice.deviceHandle(), eightKTileCount, fiveKResources);
+    render::gpuSurfels::releaseGpuSurfelBufferResources(graphicsDevice.deviceHandle(), fiveKResources);
+
     const bool forestCoverageOk =
         forestFrameOne != nullptr && forestFrameTwo != nullptr && forestStatistics.valid &&
         forestStatistics.visibleBrickCount > 0U &&
@@ -287,16 +336,26 @@ bool verifyGpuSurfelRasterizerGpu(render::device::GraphicsDevice& graphicsDevice
                                closeGroundStatistics.largeVisibleSurfelCount > 500U &&
                                closeGroundStatistics.tileOverflowCount == 0U &&
                                closeGroundStatistics.winningSurfelPixelCount > 20'000U && closeGroundNoBlackTiles;
+    const bool grounded1440Ok =
+        grounded1440Frame != nullptr && grounded1440Statistics.valid &&
+        grounded1440Statistics.largeVisibleSurfelCount > 500U && grounded1440Statistics.tileOverflowCount == 0U &&
+        grounded1440Statistics.winningSurfelPixelCount > 100'000U &&
+        grounded1440Statistics.bottomForegroundWinningSurfelPixelCount > 30'000U && grounded1440NoBlackTiles;
     const bool sweepStabilityOk = allSweepFramesValid && maximumSweepLuminanceStep < 32.0;
     const bool pillarRecoveryOk = pillarFrame != nullptr && pillarStatistics.valid &&
                                   pillarStatistics.visibleBrickCount > 0U &&
                                   pillarStatistics.winningSurfelPixelCount > 1'500U;
-    const bool budgetsOk =
-        surfelVramBytes <= render::gpuSurfels::gpuSurfelMaximumAllowedGpuBytes && steadyRasterEncodeMilliseconds <= 2.0;
+    const bool fiveKBudgetOk = fiveKTilesAllocated && eightKRejectedSafely &&
+                               fiveKAllocatedGpuBytes <= render::gpuSurfels::gpuSurfelMaximumAllowedGpuBytes;
+    const bool budgetsOk = surfelVramBytes <= render::gpuSurfels::gpuSurfelMaximumAllowedGpuBytes &&
+                           surfelVramBytes1440 <= render::gpuSurfels::gpuSurfelMaximumAllowedGpuBytes &&
+                           steadyRasterEncodeMilliseconds <= 2.0;
 
     std::printf("  [gpu-616] forest=(bricks=%u,small=%u,large=%u,px=%u,steadyScatter=%u) "
                 "determinism=(meanDiff=%.4f,divPx=%zu) "
                 "close1.5m=(large=%u,overflow=%u,px=%u,noBlack=%d) "
+                "grounded1440p=(large=%u,overflow=%u,px=%u,feetPx=%u,noBlack=%d,vram=%.2fMB) "
+                "fiveK=(tiles=%u,ok=%d,vram=%.2fMB,8kGuard=%d) "
                 "sweep=(ok=%d,maxStep=%.2f) pillars=(bricks=%u,px=%u) "
                 "vram=%.2fMB encode=%.3fms wall=%.2fms\n",
                 forestStatistics.visibleBrickCount, forestStatistics.smallVisibleSurfelCount,
@@ -304,12 +363,18 @@ bool verifyGpuSurfelRasterizerGpu(render::device::GraphicsDevice& graphicsDevice
                 steadyScatteredBricks, determinismComparison.meanAbsoluteChannelDifference,
                 determinismComparison.largeDivergencePixelCount, closeGroundStatistics.largeVisibleSurfelCount,
                 closeGroundStatistics.tileOverflowCount, closeGroundStatistics.winningSurfelPixelCount,
-                closeGroundNoBlackTiles ? 1 : 0, allSweepFramesValid ? 1 : 0, maximumSweepLuminanceStep,
+                closeGroundNoBlackTiles ? 1 : 0, grounded1440Statistics.largeVisibleSurfelCount,
+                grounded1440Statistics.tileOverflowCount, grounded1440Statistics.winningSurfelPixelCount,
+                grounded1440Statistics.bottomForegroundWinningSurfelPixelCount, grounded1440NoBlackTiles ? 1 : 0,
+                static_cast<double>(surfelVramBytes1440) / (1024.0 * 1024.0), fiveKTileCount,
+                fiveKTilesAllocated ? 1 : 0, static_cast<double>(fiveKAllocatedGpuBytes) / (1024.0 * 1024.0),
+                eightKRejectedSafely ? 1 : 0, allSweepFramesValid ? 1 : 0, maximumSweepLuminanceStep,
                 pillarStatistics.visibleBrickCount, pillarStatistics.winningSurfelPixelCount,
                 static_cast<double>(surfelVramBytes) / (1024.0 * 1024.0), steadyRasterEncodeMilliseconds,
                 steadyWallMilliseconds);
 
-    return forestCoverageOk && determinismOk && closeGroundOk && sweepStabilityOk && pillarRecoveryOk && budgetsOk;
+    return forestCoverageOk && determinismOk && closeGroundOk && grounded1440Ok && sweepStabilityOk &&
+           pillarRecoveryOk && fiveKBudgetOk && budgetsOk;
 }
 
 } // namespace derivean::application::test

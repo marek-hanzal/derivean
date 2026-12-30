@@ -1,5 +1,5 @@
 // Cohesive Band A (0..150 m) GPU Sparse 3D SDF Compute Raymarcher into #614 Unified Visibility Buffer Channel 6
-// (311 lines): DDA empty-brick skipping + HW trilinear sphere tracing (Hart 1996) + dynamic [125..148 m] Band A<->B
+// (313 lines): DDA empty-brick skipping + HW trilinear sphere tracing (Hart 1996) + dynamic [125..148 m] Band A<->B
 // heightfield convergence on world-locked bricks + secant/bisection refinement + 4-tap tetrahedron analytical
 // VolumeStack normal & curvature + single-hit surface optics (zero ddx/ddy).
 #include "sparse-sdf/SparseSdfClipmapSampling.slang"

@@ -1,4 +1,4 @@
-// Cohesive Band A GPU surfel scatter kernel (260 lines): scans each newly-baked 9x9x9 Band A SDF brick for
+// Cohesive Band A GPU surfel scatter kernel (276 lines): scans each newly-baked 9x9x9 Band A SDF brick for
 // |sdf| < voxelSize crossings, runs 2 Newton-Raphson isosurface projections, orients frames by gradSdf(p), and writes
 // compact 24 B data-driven surfels into the persistent brick-coupled GPU pool (ALWAYS cycle = false).
 #include "gpu-surfels/GpuSurfelSubstrateProfile.slang"
@@ -161,7 +161,9 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
     const float localSampleX = float(cellX) + jitterX;
     const float localSampleZ = float(cellZ) + jitterZ;
 
-    // Scan vertical column through the 9x9x9 brick for an exact sign crossing (or grazing surface |sdf| < voxelSize).
+    // Scan vertical column through the 9x9x9 brick for an upward solid->air crossing (sdf <= 0 -> sdf >= 0) so
+    // downward-facing overhang/bridge ceilings never shadow out the upward-facing caprock top above.
+    bool foundUpwardCrossing = false;
     bool foundCandidate = false;
     float candidateLocalY = 0.0;
     float bestAbsoluteDistance = voxelSizeMeters * 1.15;
@@ -169,11 +171,12 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
     [loop]
     for (uint layerY = 0u; layerY < 8u; ++layerY) {
         const float nextSdf = sampleBrickAtlasLocalDistance(slotIndex, float3(localSampleX, float(layerY + 1u), localSampleZ));
-        if ((previousSdf <= 0.0 && nextSdf >= 0.0) || (previousSdf >= 0.0 && nextSdf <= 0.0)) {
+        if (previousSdf <= 0.0 && nextSdf >= 0.0) {
             const float denominator = previousSdf - nextSdf;
             const float crossingFraction = abs(denominator) > 1.0e-5 ? saturate(previousSdf / denominator) : 0.5;
             candidateLocalY = float(layerY) + crossingFraction;
             foundCandidate = true;
+            foundUpwardCrossing = true;
             break;
         }
         const float absoluteCurrent = abs(previousSdf);
@@ -183,6 +186,11 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
             foundCandidate = true;
         }
         previousSdf = nextSdf;
+    }
+    if (!foundUpwardCrossing && abs(previousSdf) < bestAbsoluteDistance) {
+        bestAbsoluteDistance = abs(previousSdf);
+        candidateLocalY = 8.0;
+        foundCandidate = true;
     }
 
     GpuSurfelRecord outputRecord = makeInactiveGpuSurfelRecord();
@@ -207,9 +215,17 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
 
         const float residualSdfMeters = abs(sampleSeamlessBrickSdfMeters(
             projectedPointMeters, ringIndex, slotIndex, brickOriginChartMeters, inverseVoxelSize));
-        const float3 brickMinimum = brickOriginChartMeters - float3(voxelSizeMeters * 0.10);
-        const float3 brickMaximum = brickOriginChartMeters + float3(brickEdgeMeters + voxelSizeMeters * 0.10);
-        const bool insideOwnedBrick = all(projectedPointMeters >= brickMinimum) && all(projectedPointMeters <= brickMaximum);
+        // Enforce half-open vertical ownership [origin.y, origin.y + edge) so vertically stacked bricks never
+        // double-spawn 2x horizontal contour stripes, while retaining +-0.10 voxel lateral margin on xz.
+        const float lateralMarginMeters = voxelSizeMeters * 0.10;
+        const float2 brickHorizontalMinimum =
+            brickOriginChartMeters.xz - float2(lateralMarginMeters, lateralMarginMeters);
+        const float2 brickHorizontalMaximum =
+            brickOriginChartMeters.xz + float2(brickEdgeMeters + lateralMarginMeters, brickEdgeMeters + lateralMarginMeters);
+        const bool insideOwnedBrick = all(projectedPointMeters.xz >= brickHorizontalMinimum) &&
+                                      all(projectedPointMeters.xz <= brickHorizontalMaximum) &&
+                                      projectedPointMeters.y >= brickOriginChartMeters.y &&
+                                      projectedPointMeters.y < (brickOriginChartMeters.y + brickEdgeMeters);
         if (insideOwnedBrick && residualSdfMeters < voxelSizeMeters * 0.42) {
             const float3 finalGradient = sampleSeamlessBrickSdfGradient(
                 projectedPointMeters, gradientStepMeters, ringIndex, slotIndex, brickOriginChartMeters, inverseVoxelSize);
