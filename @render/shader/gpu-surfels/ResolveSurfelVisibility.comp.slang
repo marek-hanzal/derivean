@@ -1,4 +1,4 @@
-// Cohesive Path C Channel 7 Unified Visibility Resolve for winning 3D Surfels (253 lines): reconstructs analytical 3D
+// Cohesive Path C Channel 7 Unified Visibility Resolve for winning 3D Surfels (264 lines): reconstructs analytical 3D
 // ellipsoid normals & profile micro-shading, inherits underlying SDF terrain albedo/normal smoothly from root to tip,
 // fades sub-pixel surfels (< 1.55 px) with Toksvig (2005) specular AA, and commits Channel 7 to resolvedSurfaceBuffer.
 // References: Zwicker et al. (2001); Toksvig (2005); Evans (2015) (docs/credits.md).
@@ -118,7 +118,8 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float3 ellipsoidNormalUnit =
         rawNormalLength > 1.0e-5 ? (rawEllipsoidNormal / rawNormalLength) : projection.normalUnit;
 
-    const float heightFraction = saturate(localHitUnit.y * 0.5 + 0.5);
+    // Remap above-ground root-to-tip height from the visible ground contact collar (localHitUnit.y ~= -0.12..+1.0).
+    const float heightFraction = saturate((localHitUnit.y + 0.12) * (1.0 / 1.12));
     const float radialRimFactor = saturate(length(localHitUnit.xz));
     float3 resolvedAlbedoRgb = surfel.linearAlbedoRgb;
     float resolvedRoughness = surfel.roughness;
@@ -193,8 +194,18 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         unpackGamma2AlbedoAndOcclusionUnorm8x4(previousSample.word0.y, previousAlbedoRgb, previousOcclusion);
         const float4 previousOptics = unpackUnorm8x4Words(previousSample.word0.z);
 
-        // Guard root-to-tip terrain inheritance by macro-normal alignment so silhouettes against distant cliffs stay crisp.
-        const float substrateNormalAlignment = smoothstep(0.08, 0.50, dot(previousNormalUnit, projection.normalUnit));
+        // Guard root-to-tip terrain inheritance by both macro-normal alignment and pixel footprint coherence so
+        // foreground ridge-crest surfels never inherit distant background albedos across occlusion silhouettes.
+        const float previousHorizontalFootprintMeters = max(unpackHalf2Words(previousSample.word1.x).x, 1.0e-4);
+        const float surfelPixelFootprintMeters = max(
+            max(projection.effectiveSemiAxesMeters.x, projection.effectiveSemiAxesMeters.z) * 2.0 /
+                max(projection.projectedDiameterPixels, 1.0),
+            1.0e-3);
+        const float footprintCoherenceGate =
+            1.0 - smoothstep(surfelPixelFootprintMeters * 2.5, surfelPixelFootprintMeters * 6.0,
+                             previousHorizontalFootprintMeters);
+        const float substrateNormalAlignment =
+            smoothstep(0.08, 0.50, dot(previousNormalUnit, projection.normalUnit)) * footprintCoherenceGate;
         const bool isGranularClastProfile = (surfel.shapeProfileCode == gpuSurfelShapeProfileGranularClast);
         const float rootAlbedoBlend =
             (isGranularClastProfile ? ((1.0 - smoothstep(0.06, 0.54, heightFraction)) * 0.78)

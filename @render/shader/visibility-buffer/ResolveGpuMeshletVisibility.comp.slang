@@ -126,20 +126,25 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         gridUniforms, columnContextClipmap, stackRecipes, rayFrame, eyeDistanceMeters, hitChartPointMeters.xz,
         pixelConeRadiusMeters, metadataCorners, recipe, stratigraphyIndex);
 
-    // Match Band A's symmetric 2.0 m shared macro-normal & curvature seamlessly across the 135..158 m Band A <-> B
-    // handoff collar so neither geometric shading normals nor SurficialSubstrate transitions show a ring step.
+    // Match Band A's symmetric 2.0 m shared macro-normal & curvature seamlessly across the Band A <-> B handoff collar
+    // (anchored to chartUpWorldAndBandACutout.w and disabled when Band A is inactive) for zero ring step.
     float analyticalScaledCurvature = 0.0;
-    const float observerHorizontalDistanceMeters =
-        length(hitChartPointMeters.xz - gridUniforms.observerChartAndElapsedSeconds.xz);
-    const float bandASeamHandoffWeight = 1.0 - smoothstep(138.0, 158.0, observerHorizontalDistanceMeters);
-    if (bandASeamHandoffWeight > 1.0e-3) {
-        float3 sharedMacroNormalUnit = hitChartNormalUnit;
-        float sharedMacroCurvature = 0.0;
-        sampleSharedMacroTerrainNormalAndCurvatureChart(
-            gridUniforms, columnContextClipmap, hitChartPointMeters.xz, columnContext.elevationAndWater.x, 2.0,
-            sharedMacroNormalUnit, sharedMacroCurvature);
-        hitChartNormalUnit = normalize(lerp(hitChartNormalUnit, sharedMacroNormalUnit, bandASeamHandoffWeight));
-        analyticalScaledCurvature = sharedMacroCurvature * bandASeamHandoffWeight;
+    const float bandACutoutRadiusMeters = gridUniforms.chartUpWorldAndBandACutout.w;
+    if (bandACutoutRadiusMeters > 1.0) {
+        const float observerHorizontalDistanceMeters =
+            length(hitChartPointMeters.xz - gridUniforms.observerChartAndElapsedSeconds.xz);
+        const float bandASeamHandoffWeight =
+            1.0 - smoothstep(bandACutoutRadiusMeters + 3.0, bandACutoutRadiusMeters + 23.0,
+                             observerHorizontalDistanceMeters);
+        if (bandASeamHandoffWeight > 1.0e-3) {
+            float3 sharedMacroNormalUnit = hitChartNormalUnit;
+            float sharedMacroCurvature = 0.0;
+            sampleSharedMacroTerrainNormalAndCurvatureChart(
+                gridUniforms, columnContextClipmap, hitChartPointMeters.xz, columnContext.elevationAndWater.x, 2.0,
+                sharedMacroNormalUnit, sharedMacroCurvature);
+            hitChartNormalUnit = normalize(lerp(hitChartNormalUnit, sharedMacroNormalUnit, bandASeamHandoffWeight));
+            analyticalScaledCurvature = sharedMacroCurvature * bandASeamHandoffWeight;
+        }
     }
 
     VolumeStackTetrahedronCache cache;

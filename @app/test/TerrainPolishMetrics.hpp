@@ -1,4 +1,4 @@
-// Cohesive analysis metrics (292 lines) for TerrainPolishGpuTests: 4-phase vertical 3D undercut terrace ledge
+// Cohesive analysis metrics (297 lines) for TerrainPolishGpuTests: 4-phase vertical 3D undercut terrace ledge
 // cavity detection, Rest Areas tile contrast variance, Height-Blend/curvature population, surfel root-to-tip
 // substrate continuity, and exact Band A (Channel 6) <-> Band B (Channel 1) boundary seam continuity.
 #pragma once
@@ -26,44 +26,48 @@ namespace derivean::application::test {
             int phase = 0; // 0: bed(<0), 1: cavity(>0), 2: solid ledge(<0), 3: air above(>0)
             std::uint32_t cavityVoxels = 0U;
             std::uint32_t ledgeVoxels = 0U;
-            double columnMaximumCavitySdf = 0.0;
-            double columnMinimumLedgeSdf = 0.0;
+            double columnMaximumCavitySignedDistanceMeters = 0.0;
+            double columnMinimumLedgeSignedDistanceMeters = 0.0;
             for (std::uint32_t indexY = 1U; indexY + 1U < field.samplesY; ++indexY) {
-                const double sdfMeters = static_cast<double>(field.sampleGridCornerMeters(indexX, indexY, indexZ));
-                if (std::abs(sdfMeters) < 1.5) {
-                    const double gradX =
+                const double signedDistanceMeters =
+                    static_cast<double>(field.sampleGridCornerMeters(indexX, indexY, indexZ));
+                if (std::abs(signedDistanceMeters) < 1.5) {
+                    const double gradientX =
                         (static_cast<double>(field.sampleGridCornerMeters(indexX + 1U, indexY, indexZ)) -
                          static_cast<double>(field.sampleGridCornerMeters(indexX - 1U, indexY, indexZ))) /
                         (2.0 * spacingMeters);
-                    const double gradY =
+                    const double gradientY =
                         (static_cast<double>(field.sampleGridCornerMeters(indexX, indexY + 1U, indexZ)) -
                          static_cast<double>(field.sampleGridCornerMeters(indexX, indexY - 1U, indexZ))) /
                         (2.0 * spacingMeters);
-                    const double gradZ =
+                    const double gradientZ =
                         (static_cast<double>(field.sampleGridCornerMeters(indexX, indexY, indexZ + 1U)) -
                          static_cast<double>(field.sampleGridCornerMeters(indexX, indexY, indexZ - 1U))) /
                         (2.0 * spacingMeters);
-                    metrics.maximumGradientMagnitude = std::max(
-                        metrics.maximumGradientMagnitude, std::sqrt(gradX * gradX + gradY * gradY + gradZ * gradZ));
+                    metrics.maximumGradientMagnitude =
+                        std::max(metrics.maximumGradientMagnitude,
+                                 std::sqrt(gradientX * gradientX + gradientY * gradientY + gradientZ * gradientZ));
                 }
                 if (phase == 0) {
-                    if (sdfMeters < -0.05) {
+                    if (signedDistanceMeters < -0.05) {
                         phase = 1;
                     }
                 } else if (phase == 1) {
-                    if (sdfMeters > 0.05) {
+                    if (signedDistanceMeters > 0.05) {
                         ++cavityVoxels;
-                        columnMaximumCavitySdf = std::max(columnMaximumCavitySdf, sdfMeters);
-                    } else if (cavityVoxels >= 2U && sdfMeters < -0.05) {
+                        columnMaximumCavitySignedDistanceMeters =
+                            std::max(columnMaximumCavitySignedDistanceMeters, signedDistanceMeters);
+                    } else if (cavityVoxels >= 2U && signedDistanceMeters < -0.05) {
                         phase = 2;
                         ++ledgeVoxels;
-                        columnMinimumLedgeSdf = sdfMeters;
+                        columnMinimumLedgeSignedDistanceMeters = signedDistanceMeters;
                     }
                 } else if (phase == 2) {
-                    if (sdfMeters < -0.05) {
+                    if (signedDistanceMeters < -0.05) {
                         ++ledgeVoxels;
-                        columnMinimumLedgeSdf = std::min(columnMinimumLedgeSdf, sdfMeters);
-                    } else if (ledgeVoxels >= 1U && sdfMeters > 0.05) {
+                        columnMinimumLedgeSignedDistanceMeters =
+                            std::min(columnMinimumLedgeSignedDistanceMeters, signedDistanceMeters);
+                    } else if (ledgeVoxels >= 1U && signedDistanceMeters > 0.05) {
                         phase = 3;
                     }
                 }
@@ -75,9 +79,9 @@ namespace derivean::application::test {
                 metrics.maximumSolidLedgeThicknessMeters = std::max(metrics.maximumSolidLedgeThicknessMeters,
                                                                     static_cast<double>(ledgeVoxels) * spacingMeters);
                 metrics.maximumCavitySignedDistanceMeters =
-                    std::max(metrics.maximumCavitySignedDistanceMeters, columnMaximumCavitySdf);
+                    std::max(metrics.maximumCavitySignedDistanceMeters, columnMaximumCavitySignedDistanceMeters);
                 metrics.minimumLedgeSignedDistanceMeters =
-                    std::min(metrics.minimumLedgeSignedDistanceMeters, columnMinimumLedgeSdf);
+                    std::min(metrics.minimumLedgeSignedDistanceMeters, columnMinimumLedgeSignedDistanceMeters);
             }
         }
     }
@@ -97,7 +101,7 @@ namespace derivean::application::test {
     std::uint32_t widthPixels, std::uint32_t heightPixels) {
     HeightBlendAndRestAreaMetrics metrics{};
     for (const auto& pixel : resolvedSamples) {
-        const std::uint32_t channel = unpackResolvedChannelId(pixel);
+        const std::uint32_t channel = unpackResolvedChannelIdentifier(pixel);
         if (channel != 6U && channel != 1U) {
             continue;
         }
@@ -127,7 +131,7 @@ namespace derivean::application::test {
                 for (int xCoordinate = tileX + 1; xCoordinate < tileX + tileSize - 1; ++xCoordinate) {
                     const std::size_t index =
                         static_cast<std::size_t>(yCoordinate) * widthPixels + static_cast<std::size_t>(xCoordinate);
-                    if (unpackResolvedChannelId(resolvedSamples[index]) != 6U) {
+                    if (unpackResolvedChannelIdentifier(resolvedSamples[index]) != 6U) {
                         continue;
                     }
                     const double center = readSurfacePixelLuminance(surface, xCoordinate, yCoordinate);
@@ -164,12 +168,12 @@ namespace derivean::application::test {
             const std::size_t index =
                 static_cast<std::size_t>(yCoordinate) * widthPixels + static_cast<std::size_t>(xCoordinate);
             const auto& surfelPixel = resolvedSamples[index];
-            if (unpackResolvedChannelId(surfelPixel) != 7U) {
+            if (unpackResolvedChannelIdentifier(surfelPixel) != 7U) {
                 continue;
             }
             const std::size_t neighborOffsets[4]{index - 1U, index + 1U, index - widthPixels, index + widthPixels};
             for (const std::size_t neighborIndex : neighborOffsets) {
-                if (unpackResolvedChannelId(resolvedSamples[neighborIndex]) != 6U) {
+                if (unpackResolvedChannelIdentifier(resolvedSamples[neighborIndex]) != 6U) {
                     continue;
                 }
                 const float heightFraction = static_cast<float>((surfelPixel.word0[2] >> 8U) & 0xFFU) / 255.0f;
@@ -230,7 +234,7 @@ namespace derivean::application::test {
         for (std::uint32_t xCoordinate = 1U; xCoordinate + 1U < widthPixels; ++xCoordinate) {
             const std::size_t index =
                 static_cast<std::size_t>(yCoordinate) * widthPixels + static_cast<std::size_t>(xCoordinate);
-            const std::uint32_t channelHere = unpackResolvedChannelId(resolvedSamples[index]);
+            const std::uint32_t channelHere = unpackResolvedChannelIdentifier(resolvedSamples[index]);
             if (channelHere != 6U && channelHere != 1U) {
                 continue;
             }
@@ -242,8 +246,8 @@ namespace derivean::application::test {
             };
             const double luminanceHere =
                 readSurfacePixelLuminance(surface, static_cast<int>(xCoordinate), static_cast<int>(yCoordinate));
-            for (const auto& [neighborIndex, neighborCoords] : pairs) {
-                const std::uint32_t channelNeighbor = unpackResolvedChannelId(resolvedSamples[neighborIndex]);
+            for (const auto& [neighborIndex, neighborCoordinates] : pairs) {
+                const std::uint32_t channelNeighbor = unpackResolvedChannelIdentifier(resolvedSamples[neighborIndex]);
                 if (channelNeighbor != 6U && channelNeighbor != 1U) {
                     continue;
                 }
@@ -256,8 +260,9 @@ namespace derivean::application::test {
                         continue;
                     }
                 }
-                const double luminanceDelta = std::abs(
-                    luminanceHere - readSurfacePixelLuminance(surface, neighborCoords.first, neighborCoords.second));
+                const double luminanceDelta =
+                    std::abs(luminanceHere -
+                             readSurfacePixelLuminance(surface, neighborCoordinates.first, neighborCoordinates.second));
                 if (channelHere != channelNeighbor) {
                     const glm::vec3 normalA = unpackOctahedralNormalWord(resolvedSamples[index].word0[0]);
                     const glm::vec3 normalB = unpackOctahedralNormalWord(resolvedSamples[neighborIndex].word0[0]);

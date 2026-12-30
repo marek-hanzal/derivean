@@ -1,4 +1,4 @@
-// Cohesive readback & metric analysis helpers (303 lines) for TerrainPolishGpuTests: GPU ResolvedSurfaceSample and
+// Cohesive readback & metric analysis helpers (304 lines) for TerrainPolishGpuTests: GPU ResolvedSurfaceSample and
 // reversed-Z visibility depth download, single-brick R16_FLOAT visual-to-collision parity check, and normal/albedo
 // unpack.
 #pragma once
@@ -69,7 +69,7 @@ struct BandABHandoffSeamMetrics {
     double meanInteriorImageLuminanceDelta = 0.0;
 };
 
-[[nodiscard]] inline std::uint32_t unpackResolvedChannelId(const ResolvedSurfaceReadbackPixel& pixel) noexcept {
+[[nodiscard]] inline std::uint32_t unpackResolvedChannelIdentifier(const ResolvedSurfaceReadbackPixel& pixel) noexcept {
     return (pixel.word0[3] >> 25U) & 0x7U;
 }
 
@@ -168,17 +168,18 @@ struct BandABHandoffSeamMetrics {
 }
 
 [[nodiscard]] inline BrickCollisionParityMetrics measureVisualToCollisionBrickParity(
-    render::device::GraphicsDevice& graphicsDevice, const render::sparseSdf::SparseSignedDistanceRenderer& sdfRenderer,
+    render::device::GraphicsDevice& graphicsDevice,
+    const render::sparseSdf::SparseSignedDistanceRenderer& signedDistanceRenderer,
     const engine::surfaceExplorer::LocalSignedDistanceCollisionField& collisionField) {
     using namespace render::sparseSdf;
     BrickCollisionParityMetrics metrics{};
     SDL_GPUDevice* device = graphicsDevice.deviceHandle();
-    SDL_GPUTexture* brickAtlas = sdfRenderer.brickAtlasTexture();
+    SDL_GPUTexture* brickAtlas = signedDistanceRenderer.brickAtlasTexture();
     if (device == nullptr || brickAtlas == nullptr || !collisionField.isReady()) {
         return metrics;
     }
 
-    const auto& activeBricks = sdfRenderer.brickPoolState().activeBricks;
+    const auto& activeBricks = signedDistanceRenderer.brickPoolState().activeBricks;
     const ActiveSparseSdfBrickRecord* selectedBrick = nullptr;
     for (const auto& brick : activeBricks) {
         if (brick.ringIndex > 1U || brick.slotIndex >= sparseSdfTotalBrickSlotCapacity) {
@@ -280,11 +281,11 @@ struct BandABHandoffSeamMetrics {
                     const std::size_t brickIndex =
                         (static_cast<std::size_t>(localZ) * stride + static_cast<std::size_t>(localY)) * stride +
                         static_cast<std::size_t>(localX);
-                    const double visualSdf = static_cast<double>(
+                    const double visualSignedDistanceMeters = static_cast<double>(
                         engine::surfaceExplorer::decodeBinary16ToFloat(brickHalfValues[brickIndex]));
-                    const double collisionSdf =
+                    const double collisionSignedDistanceMeters =
                         static_cast<double>(collisionField.sampleGridCornerMeters(gridX, gridY, gridZ));
-                    const double absoluteDelta = std::abs(visualSdf - collisionSdf);
+                    const double absoluteDelta = std::abs(visualSignedDistanceMeters - collisionSignedDistanceMeters);
                     maximumDelta = std::max(maximumDelta, absoluteDelta);
                     deltaSum += absoluteDelta;
                     ++comparedNodes;

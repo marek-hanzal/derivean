@@ -27,20 +27,22 @@ struct CarbonateCascadeFaceFluidState {
     double watershedPhase, double meanderSlopeAlong, double lateralMeters, double corridorHalfWidthMeters) noexcept {
     const double lowerPoolWaterOffsetMeters = baseFloorMeters + tierFloor * stepHeightMeters + 0.92;
     const double upperPoolWaterOffsetMeters = baseFloorMeters + (tierFloor + 1.0) * stepHeightMeters + 0.92;
-    const double spillwayActiveMask = evaluateHermiteSmoothStep(0.24, 0.56, baySpillwayIntensity);
-    // Keep dry dam walls anchored strictly at the flat lower/upper pool waterline so shoreline triangles tuck
-    // horizontally into dry travertine without climbing the wall face or creating sawtooth waterfall teeth.
+    constexpr double spillwayCurtainThreshold = 0.42;
+    const bool isActiveSpillwayCurtain = (baySpillwayIntensity >= spillwayCurtainThreshold);
+    const double spillwaySheetWeight = evaluateHermiteSmoothStep(spillwayCurtainThreshold, 0.64, baySpillwayIntensity);
+    const double spillwayActiveMask = evaluateHermiteSmoothStep(0.36, 0.64, baySpillwayIntensity);
+    // Keep dry dam walls anchored strictly at the flat lower/upper pool waterline (never lerping elevation halfway up
+    // an open vertical air gap!), so shoreline triangles tuck cleanly under dry overhanging travertine ledges.
     const double dryWallReferenceMeters =
         (tierFraction < 0.15) ? lowerPoolWaterOffsetMeters : upperPoolWaterOffsetMeters;
-    // Project active free-falling waterfall curtains cleanly over the overhanging 3D terrace lip into the deep pool.
-    const double freeFallCurtainFraction = evaluateHermiteSmoothStep(0.0, 0.026, tierFraction);
+    // Project active free-falling waterfall curtains cleanly over the front tip of the projecting 3D lip into the pool.
+    const double freeFallCurtainFraction = evaluateHermiteSmoothStep(0.015, 0.050, tierFraction);
     const double freeFallCurtainMeters =
         std::lerp(lowerPoolWaterOffsetMeters, upperPoolWaterOffsetMeters, freeFallCurtainFraction);
     const double spillwayCurtainMeters =
-        std::clamp(std::max(detailedSteppedElevationMeters + 0.58, freeFallCurtainMeters), lowerPoolWaterOffsetMeters,
+        std::clamp(std::max(detailedSteppedElevationMeters + 0.22, freeFallCurtainMeters), lowerPoolWaterOffsetMeters,
                    upperPoolWaterOffsetMeters);
-    const double wallOrDryWaterOffsetMeters =
-        std::lerp(dryWallReferenceMeters, spillwayCurtainMeters, spillwayActiveMask);
+    const double wallOrDryWaterOffsetMeters = isActiveSpillwayCurtain ? spillwayCurtainMeters : dryWallReferenceMeters;
     const double poolTransitionBlend = evaluateHermiteSmoothStep(0.15, 0.19, tierFraction);
     const double detailedWaterElevationOffsetMeters =
         std::lerp(wallOrDryWaterOffsetMeters, upperPoolWaterOffsetMeters, poolTransitionBlend);
@@ -48,8 +50,14 @@ struct CarbonateCascadeFaceFluidState {
         std::lerp(continuousMacroElevationMeters + 0.45, detailedWaterElevationOffsetMeters, detailedStepWeight);
 
     const double rawFluidDepthMeters = waterElevationOffsetMeters - totalReliefMeters;
+    // Taper lateral waterfall sheet thickness cleanly to zero at the active spillway margin while keeping pool basins
+    // at full depth and excluding dry overhanging wall faces outside active spillways.
+    const double curtainWallMask = 1.0 - evaluateHermiteSmoothStep(0.14, 0.18, tierFraction);
+    const double lateralCurtainDepthScale =
+        isActiveSpillwayCurtain ? std::lerp(1.0, spillwaySheetWeight, curtainWallMask) : 1.0;
+    const double effectiveFluidDepthMeters = rawFluidDepthMeters * lateralCurtainDepthScale;
     const bool hasChannelWater =
-        (corridorInteriorMask > 0.08) && (nyquistScallops > 0.25) && (rawFluidDepthMeters > 0.035);
+        (corridorInteriorMask > 0.08) && (nyquistScallops > 0.25) && (effectiveFluidDepthMeters > 0.035);
     const double spillwayDropProgress = 1.0 - evaluateHermiteSmoothStep(0.005, 0.155, tierFraction);
     const double lipApproachMask = evaluateHermiteSmoothStep(0.14, 0.22, tierFraction) *
                                    (1.0 - evaluateHermiteSmoothStep(0.22, 0.32, tierFraction));
@@ -62,10 +70,15 @@ struct CarbonateCascadeFaceFluidState {
     const double poolDriftSpeedMetersPerSecond = 0.26 + 0.18 * (1.0 - clampedLateralRatio);
     const double flowVelocityMetersPerSecond = std::max({poolDriftSpeedMetersPerSecond, lipSpeedMetersPerSecond,
                                                          plungeSpeedMetersPerSecond, curtainSpeedMetersPerSecond});
-    const double aerationFraction = std::clamp(std::max({detailedSpillwayMask * (0.68 + 0.30 * spillwayDropProgress),
-                                                         std::max(detailedSplashMask, lowerPlungeApronMask) * 0.92,
-                                                         lipApproachMask * spillwayActiveMask * 0.34}),
-                                               0.0, 1.0);
+    // Match whitewater aeration strictly to the active falling curtain boundary so falling water stays aerated to its
+    // edge with zero transparent refracting sheet stripes across dry undercut grottos.
+    const double activeCurtainAeration = (isActiveSpillwayCurtain ? (0.76 + 0.22 * spillwayDropProgress) : 0.0) *
+                                         (1.0 - evaluateHermiteSmoothStep(0.16, 0.23, tierFraction));
+    const double aerationFraction = std::clamp(
+        std::max(
+            {activeCurtainAeration, detailedSpillwayMask * spillwayActiveMask * (0.68 + 0.30 * spillwayDropProgress),
+             std::max(detailedSplashMask, lowerPlungeApronMask) * 0.92, lipApproachMask * spillwayActiveMask * 0.34}),
+        0.0, 1.0);
     const double downhillAlongSign = watershedPhase < 0.5 ? -1.0 : 1.0;
     const double lateralInwardBias =
         -0.32 * std::clamp(lateralMeters / std::max(corridorHalfWidthMeters, 1.0), -1.0, 1.0);
@@ -74,7 +87,7 @@ struct CarbonateCascadeFaceFluidState {
 
     return CarbonateCascadeFaceFluidState{
         .waterElevationOffsetMeters = waterElevationOffsetMeters,
-        .fluidDepthMeters = hasChannelWater ? std::clamp(rawFluidDepthMeters, 0.035, 1.85) : 0.0,
+        .fluidDepthMeters = hasChannelWater ? std::clamp(effectiveFluidDepthMeters, 0.035, 1.85) : 0.0,
         .flowVelocityMetersPerSecond = flowVelocityMetersPerSecond,
         .aerationFraction = aerationFraction,
         .downhillFaceAcross = downhillLength > 1.0e-6 ? (rawDownhillAcross / downhillLength) : 0.0,

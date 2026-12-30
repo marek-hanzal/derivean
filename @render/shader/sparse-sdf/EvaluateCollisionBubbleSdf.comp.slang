@@ -40,12 +40,12 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupThread
 
     float fluidSupportElevationMeters = 0.0;
     float fluidPresenceWeight = 0.0;
+    float fluidSupportBlend = 0.0;
     GpuColumnContextCell columnContext = (GpuColumnContextCell)0;
     float2 terrainGradientXZ = float2(0.0, 0.0);
     float4 terraceStepProfile = float4(0.0, 0.0, 0.0, 0.0);
     GpuGeologicalStackRecipe recipe = (GpuGeologicalStackRecipe)0;
     uint stratigraphyIndex = 0u;
-    bool hasActiveFluidSupport = false;
 
     if (columnInBounds) {
         columnContext = sampleColumnContextCellWithFluidSupport(
@@ -58,7 +58,15 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupThread
         stratigraphyIndex = (packedMetadata >> 10u) & 0x3FFu;
         terraceStepProfile = sampleHorizontalTerraceStepProfile(
             gridUniforms, columnContextClipmap, float2(eastMeters, southMeters), recipe.pass3ArchAndPrecipitate.z);
-        hasActiveFluidSupport = fluidPresenceWeight >= 0.05;
+        const uint columnFlags = (packedMetadata >> 24u) & 0xFFu;
+        const bool isSolidifiedFluidSurface =
+            ((columnFlags & (sparseSdfColumnFlagConsolidatedSeaIce | sparseSdfColumnFlagMoltenPlate)) != 0u);
+        const float solidSlopeGradient = max(columnContext.elevationAndWater.w, 0.0);
+        // Gate walkable fluid support smoothly off steep free-falling waterfall walls and lateral shoreline edges so
+        // underground solid rock is never overwritten by an unbounded vertical half-space (preserving |grad| <= 1.65).
+        const float walkableSlopeGate =
+            isSolidifiedFluidSurface ? 1.0 : (1.0 - smoothstep(0.85, 1.45, solidSlopeGradient));
+        fluidSupportBlend = smoothstep(0.05, 0.55, fluidPresenceWeight) * walkableSlopeGate;
     }
 
     const float canonicalFilterWidthMeters = 0.25;
@@ -71,8 +79,14 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupThread
             float signedDistanceMeters = evaluateVolumeStackSignedDistanceMeters(
                 gridUniforms, chartPointMeters, columnContext, recipe, stratigraphyRecords, stratigraphyIndex,
                 canonicalFilterWidthMeters, 1.0, terrainGradientXZ, terraceStepProfile);
-            if (hasActiveFluidSupport) {
-                signedDistanceMeters = min(signedDistanceMeters, elevationMeters - fluidSupportElevationMeters);
+            if (fluidSupportBlend > 1.0e-4) {
+                const float rockDepthFade = smoothstep(-0.75, 0.0, signedDistanceMeters);
+                const float boundedFluidSupportDistanceMeters = max(
+                    elevationMeters - fluidSupportElevationMeters,
+                    min(signedDistanceMeters, -0.75 * rockDepthFade));
+                signedDistanceMeters =
+                    lerp(signedDistanceMeters, min(signedDistanceMeters, boundedFluidSupportDistanceMeters),
+                         fluidSupportBlend);
             }
             lowHalfWord = f32tof16(clamp(signedDistanceMeters, -65000.0, 65000.0)) & 0xFFFFu;
         }

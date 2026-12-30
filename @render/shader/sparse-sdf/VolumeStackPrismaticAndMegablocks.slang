@@ -131,7 +131,7 @@ PrismaticAndMegablockCenterCache preparePrismaticAndMegablockCenterCache3D(
     }
 
     const float megablockWeight = saturate(recipe.pass4FacetedAndMegablocks.z) * (1.0 - 0.75 * columnarWeight);
-    if (megablockWeight > 1.0e-3 && slopeGradient < 1.15) {
+    if (megablockWeight > 1.0e-3 && slopeGradient < 1.48) {
         const float maximumRadiusMeters = clamp(recipe.pass4FacetedAndMegablocks.w, 2.0, 4.8);
         const float occupancy = lerp(0.58, 0.36, megablockWeight);
         cache.heroMegablockCells = captureSurfaceHexagonalFieldTier2D(
@@ -217,7 +217,7 @@ PrismaticAndMegablockResult evaluatePrismaticAndMegablockPass4B(
 
     // Grounded 2-10 m faceted rock megablocks embedded 35-55% into valley floors, gentle aprons, and talus slopes.
     const float megablockWeight = saturate(recipe.pass4FacetedAndMegablocks.z) * (1.0 - 0.75 * columnarWeight);
-    const float megablockSlopeBand = 1.0 - smoothstep(0.82, 1.12, slopeGradient);
+    const float megablockSlopeBand = 1.0 - smoothstep(0.65, 1.45, slopeGradient);
     const float megablockGate =
         megablockWeight * megablockSlopeBand * (1.0 - 0.85 * activeGlacialIceMask) * dryActiveWeight;
     if (megablockGate > 1.0e-3 && abs(sculptedDistanceMeters) < 8.5) {
@@ -232,7 +232,7 @@ PrismaticAndMegablockResult evaluatePrismaticAndMegablockPass4B(
             occupancy + 0.18, edgeBevelMeters, planetSeed ^ 0x424F5500u, cache.useCachedCells,
             cache.companionBoulderCells);
         const float megablockSinkFactor = 1.0 - smoothstep(0.02, 0.34, megablockGate);
-        const float gatedMegablockDistance = min(heroDistance, companionDistance) + megablockSinkFactor * 5.0;
+        const float gatedMegablockDistance = min(heroDistance, companionDistance) + megablockSinkFactor * 3.2;
         const float contactApronRadiusMeters = computeGravitationalContactApronRadiusMeters(
             heightAboveGround, slopeGradient, saturate(columnContext.macroCoupling.x), 0.42, 0.05);
         const float unioned =

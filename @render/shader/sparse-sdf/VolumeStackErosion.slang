@@ -79,7 +79,7 @@ DifferentialErosionResult evaluateDifferentialErosion3D(SparseSdfGridUniforms gr
     float precipitateLipMeters = 0.0;
     float fluteNoise = 0.65;
     const float maximumLipOverhang = max(recipe.pass3ArchAndPrecipitate.z, 0.0);
-    const bool useThreeDimensionalTerraceLedge = maximumLipOverhang > 0.05 && terraceStepProfile.w > 0.12;
+    const bool useThreeDimensionalTerraceLedge = maximumLipOverhang > 0.05 && terraceStepProfile.w > 1.0e-4;
     if (maximumLipOverhang > 1.0e-3) {
         fluteNoise = 0.65 + 0.35 * evaluateExactWorldLockedNoiseSigned(grid, chartPointMeters, 2.8, 0xC3B495u);
         if (!useThreeDimensionalTerraceLedge) {

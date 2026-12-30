@@ -1,4 +1,4 @@
-// Cohesive VolumeStack Pass 5 surficial mantle & optical projection (438 lines): repose-bounded talus scree with
+// Cohesive VolumeStack Pass 5 surficial mantle & optical projection (441 lines): repose-bounded talus scree with
 // basal gravitational contact skirts, root-bound soil cap with overhanging turf lip, glacial blue-ice & tensile
 // crevasses, wind-drifted snow, and full [0.05..0.95] symmetric Height-Blend class propagation across Band A <-> B.
 #pragma once
@@ -159,21 +159,23 @@ SurficialMantleResult evaluateSurficialMantleWithSlowModulators3D(
         max(recipe.pass4And5Talus.w, 0.0) * (1.0 - 0.85 * saturate(recipe.pass4ColumnarCooling.x));
     const float talusReposeTangent = max(recipe.pass4And5Talus.z, 0.35);
     if (talusThickness > 0.05 && stackWeight > 1.0e-3) {
-        const float slopeBand = smoothstep(0.18, 0.42, slopeGradient) *
-                                (1.0 - smoothstep(talusReposeTangent * 0.82, talusReposeTangent * 1.14, slopeGradient));
-        const float talusActivity = max(slopeBand * 0.85, debrisCover) * (1.0 - fluidMask);
+        const float slopeBand = smoothstep(0.16, 0.44, slopeGradient) *
+                                (1.0 - smoothstep(talusReposeTangent * 0.65, talusReposeTangent * 1.35, slopeGradient));
+        const float talusActivity = max(slopeBand * 0.85, debrisCover) * (1.0 - fluidMask) *
+                                    (1.0 - smoothstep(0.05, 0.35, erosionResult.undercutRecessWeight));
         if (talusActivity > 0.02) {
             const float screeRough = clamp(slowModulators.screeRoughValueAndGradient.x +
                                                dot(slowModulators.screeRoughValueAndGradient.yzw, offsetFromCenterMeters),
                                            0.40, 1.00);
             const float nominalDepositMeters = talusThickness * talusActivity * screeRough;
-            const float geometricDepositMeters = nominalDepositMeters * bandACarvingEnvelope;
+            const float surfaceProximity = smoothstep(-2.4, -0.4, baseHeightfieldDistanceMeters);
+            const float geometricDepositMeters = nominalDepositMeters * bandACarvingEnvelope * surfaceProximity;
             // Strictly 1-Lipschitz C^1 union with exposed blocks (never gate SDF talusBlend by 9 cm exposedBlockRockMask
             // transitions, which would create non-Lipschitz trenches around embedded boulders; mask optics instead).
-            // Clamp talusSdf by a thickness-bounded bridge to finalSdf so deep overhangs/arches are never sealed.
-            const float talusBlend = smoothstep(0.02, 0.24, talusActivity) * smoothstep(0.05, 0.18, talusThickness);
-            const float talusSdf =
-                max(baseHeightfieldDistanceMeters, finalSdf - geometricDepositMeters * 2.5) - geometricDepositMeters;
+            // Clamp talusSdf to finalSdf so deep overhangs/undercuts are never sealed and underground solid rock is
+            // never pulled deeper across slopeBand transitions.
+            const float talusBlend = smoothstep(0.02, 0.35, talusActivity) * smoothstep(0.05, 0.18, talusThickness);
+            const float talusSdf = max(baseHeightfieldDistanceMeters, finalSdf) - geometricDepositMeters;
             const float talusFilletRadius =
                 computeBasalMantleContactFilletRadiusMeters(baseHeightfieldDistanceMeters, 0.28, 0.56) * talusBlend;
             const float merged = polynomialSmoothMin(finalSdf, talusSdf, max(talusFilletRadius, 1.0e-3));
@@ -207,11 +209,12 @@ SurficialMantleResult evaluateSurficialMantleWithSlowModulators3D(
             smoothstep(0.35, 0.65, slopeGradient) * (1.0 - smoothstep(0.75, 0.98, slopeGradient));
         const float lipExtension = maximumTurfLip * exp(-heightOffset * heightOffset * 6.0) * cutBankLipSlopeBand *
                                    bandACarvingEnvelope;
+        const float soilSurfaceProximity = smoothstep(-2.4, -0.4, baseHeightfieldDistanceMeters);
         const float effectiveSoilMeters =
             (soilCapThickness * gentleSlopeGate * bandACarvingEnvelope + lipExtension) * soilRetention *
-            thermalSoilGate * (1.0 - fluidMask);
+            thermalSoilGate * (1.0 - fluidMask) * soilSurfaceProximity;
         if (effectiveSoilMeters > 1.0e-4) {
-            const float bridgedGroundSdf = max(groundMantleSdf, finalSdf - effectiveSoilMeters * 2.5);
+            const float bridgedGroundSdf = max(groundMantleSdf, finalSdf);
             const float soilSdf = bridgedGroundSdf - effectiveSoilMeters;
             const float soilBasalFilletScale =
                 computeBasalMantleContactFilletRadiusMeters(baseHeightfieldDistanceMeters, 2.0, 3.2);
@@ -328,7 +331,7 @@ SurficialMantleResult evaluateSurficialMantleWithSlowModulators3D(
         roughness = lerp(roughness, lerp(soilRow.primaryRoughness, turfRow.primaryRoughness, vegetationCover),
                          soilWeight);
         const uint soilOverlayClass =
-            vegetationCover > 0.38 ? surfaceMatterClassOrganicTurfMoss : surfaceMatterClassSoilClayLoam;
+            vegetationCover > 0.55 ? surfaceMatterClassOrganicTurfMoss : surfaceMatterClassSoilClayLoam;
         applySurficialOverlayMatterClassTransition(
             soilWeight, soilOverlayClass, primaryClass, secondaryClass, secondaryBlend);
     }
@@ -392,8 +395,8 @@ SurficialMantleSlowModulators evaluateSurficialMantleSlowValues3D(SparseSdfGridU
         max(recipe.pass4And5Talus.w, 0.0) * (1.0 - 0.85 * saturate(recipe.pass4ColumnarCooling.x));
     const float talusReposeTangent = max(recipe.pass4And5Talus.z, 0.35);
     const float talusActivity =
-        max(smoothstep(0.18, 0.42, slopeGradient) *
-                (1.0 - smoothstep(talusReposeTangent * 0.82, talusReposeTangent * 1.14, slopeGradient)) * 0.85,
+        max(smoothstep(0.16, 0.44, slopeGradient) *
+                (1.0 - smoothstep(talusReposeTangent * 0.65, talusReposeTangent * 1.35, slopeGradient)) * 0.85,
             saturate(columnContext.macroCoupling.y)) *
         (1.0 - fluidMask);
     if (talusThickness > 0.05 && talusActivity > 0.02 && stackWeight > 1.0e-3) {

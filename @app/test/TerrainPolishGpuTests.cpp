@@ -1,4 +1,4 @@
-// Cohesive GPU contract test suite (296 lines) for Issue #628 3D Terrain Polish: verifies (1) independent 3D undercut
+// Cohesive GPU contract test suite (297 lines) for Issue #628 3D Terrain Polish: verifies (1) independent 3D undercut
 // terrace ledges (solid bed -> open undercut cavity -> solid projecting ledge -> air) & visual-to-collision parity,
 // (2) gravitational contact skirts & exact 0.0000 m collision-bubble SDF parity on rock outcrops, (3) Height-Blend
 // crevice/ridge transitions + curvature micro-bevel + Rest Areas contrast modulation, (4) 3D surfel root-to-tip
@@ -110,15 +110,15 @@ void maybeSaveTerrainPolishPng(const PresentedFrame::Surface& image, const char*
         }
     }
 
-    const double elevEast = sampleShowcaseSculptedElevationMeters(relief, explorer, planetRadiusMeters,
-                                                                  bestDamChart + glm::dvec2{2.5, 0.0});
-    const double elevWest = sampleShowcaseSculptedElevationMeters(relief, explorer, planetRadiusMeters,
-                                                                  bestDamChart - glm::dvec2{2.5, 0.0});
-    const double elevSouth = sampleShowcaseSculptedElevationMeters(relief, explorer, planetRadiusMeters,
-                                                                   bestDamChart + glm::dvec2{0.0, 2.5});
-    const double elevNorth = sampleShowcaseSculptedElevationMeters(relief, explorer, planetRadiusMeters,
-                                                                   bestDamChart - glm::dvec2{0.0, 2.5});
-    glm::dvec2 uphillUnit{elevEast - elevWest, elevSouth - elevNorth};
+    const double eastElevationMeters = sampleShowcaseSculptedElevationMeters(relief, explorer, planetRadiusMeters,
+                                                                             bestDamChart + glm::dvec2{2.5, 0.0});
+    const double westElevationMeters = sampleShowcaseSculptedElevationMeters(relief, explorer, planetRadiusMeters,
+                                                                             bestDamChart - glm::dvec2{2.5, 0.0});
+    const double southElevationMeters = sampleShowcaseSculptedElevationMeters(relief, explorer, planetRadiusMeters,
+                                                                              bestDamChart + glm::dvec2{0.0, 2.5});
+    const double northElevationMeters = sampleShowcaseSculptedElevationMeters(relief, explorer, planetRadiusMeters,
+                                                                              bestDamChart - glm::dvec2{0.0, 2.5});
+    glm::dvec2 uphillUnit{eastElevationMeters - westElevationMeters, southElevationMeters - northElevationMeters};
     uphillUnit = glm::length(uphillUnit) > 1.0e-4 ? glm::normalize(uphillUnit) : glm::dvec2{0.0, -1.0};
     const glm::dvec2 sideUnit{-uphillUnit.y, uphillUnit.x};
     // Stand 7.5 m downhill + 4.5 m obliquely sideways of the dam wall so the 23.5 m collision bubble spans the entire
@@ -174,7 +174,8 @@ bool verifyTerrainPolishGpu(render::device::GraphicsDevice& graphicsDevice) {
                                     undercutMetrics.maximumCavityHeightMeters >= 1.5 &&
                                     undercutMetrics.maximumSolidLedgeThicknessMeters >= 0.75 &&
                                     undercutMetrics.maximumCavitySignedDistanceMeters >= 0.25 &&
-                                    undercutMetrics.minimumLedgeSignedDistanceMeters <= -0.10;
+                                    undercutMetrics.minimumLedgeSignedDistanceMeters <= -0.10 &&
+                                    undercutMetrics.maximumGradientMagnitude <= 1.65;
         std::printf("[terrain-polish] undercutLedge columns=%u maxCavityH=%.2fm maxLedgeThick=%.2fm "
                     "maxCavitySdf=%.3fm minLedgeSdf=%.3fm maxGrad=%.2f pass=%d\n",
                     undercutMetrics.undercutColumnCount, undercutMetrics.maximumCavityHeightMeters,

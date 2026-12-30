@@ -1,4 +1,4 @@
-// Cohesive GPU showcase fixture builder (260 lines): constructs planetary relief presets for all 7 geological
+// Cohesive GPU showcase fixture builder (302 lines): constructs planetary relief presets for all 7 geological
 // archetypes plus the default coast/ocean smoke site for visual and performance regression verification.
 #pragma once
 
@@ -22,12 +22,14 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <glm/geometric.hpp>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 #include <memory>
 #include <numbers>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace derivean::application::test {
@@ -42,6 +44,45 @@ struct ShowcaseCameraPose {
 };
 
 inline constexpr double showcasePlanetRadiusMeters = 6'371'000.0;
+
+[[nodiscard]] inline std::uint64_t resolveShowcaseArchetypeRunIdentity(std::string_view archetypeName) noexcept {
+    if (archetypeName == "smoke") {
+        return 901U;
+    }
+    if (archetypeName == "orogenic") {
+        return 902U;
+    }
+    if (archetypeName == "canyon") {
+        return 903U;
+    }
+    if (archetypeName == "glacier") {
+        return 904U;
+    }
+    if (archetypeName == "pillars") {
+        return 905U;
+    }
+    if (archetypeName == "cascades") {
+        return 906U;
+    }
+    if (archetypeName == "forest") {
+        return 907U;
+    }
+    if (archetypeName == "crater") {
+        return 908U;
+    }
+    if (archetypeName == "prismatic") {
+        return 909U;
+    }
+    if (archetypeName == "megablocks") {
+        return 910U;
+    }
+    std::uint64_t hashValue = 14'695'981'039'346'656'037ULL;
+    for (const char character : archetypeName) {
+        hashValue ^= static_cast<std::uint64_t>(static_cast<unsigned char>(character));
+        hashValue *= 1'099'511'628'211ULL;
+    }
+    return 1000U + (hashValue & 0xFFFF'FFFFULL);
+}
 
 struct ShowcaseArchetypeFixture {
     engine::surfaceExplorer::SurfaceRelief relief{};
@@ -84,12 +125,13 @@ struct ShowcaseArchetypeFixture {
     columns->lithosphereFabric.assign(cellCount, 0.25);
     columns->surfaceHeatFluxWattsPerSquareMeter.assign(cellCount, 0.065);
 
+    const std::uint64_t archetypeRunIdentity = resolveShowcaseArchetypeRunIdentity(archetypeName);
     auto planetary = std::make_shared<PlanetarySurfaceRelief>();
     planetary->grid = grid;
     planetary->referenceRadiusMeters = planetRadiusMeters;
     planetary->characteristicCellSpacingMeters = 120'000.0;
     planetary->planetSeed = columns->parameters.seed;
-    planetary->sourceRunIdentity = 901U;
+    planetary->sourceRunIdentity = archetypeRunIdentity;
     planetary->sourceMatterRevision = 1U;
     planetary->sourceCrustalSurfaceRevision = 1U;
     planetary->interpolateDelaunay = true;
@@ -171,7 +213,7 @@ struct ShowcaseArchetypeFixture {
         archetypeName == "pillars" || archetypeName == "cascades" || archetypeName == "forest" ||
         archetypeName == "crater" || archetypeName == "prismatic" || archetypeName == "megablocks") {
         SurfaceRelief relief{.planetaryCells = planetary,
-                             .sourceRunIdentity = 901U,
+                             .sourceRunIdentity = archetypeRunIdentity,
                              .sourceMatterRevision = 1U,
                              .baseRevision = 1U,
                              .revision = 1U};
@@ -243,7 +285,7 @@ struct ShowcaseArchetypeFixture {
     refreshPlanetarySurfaceReliefBounds(*planetary);
     return ShowcaseArchetypeFixture{
         .relief = SurfaceRelief{.planetaryCells = std::move(planetary),
-                                .sourceRunIdentity = 901U,
+                                .sourceRunIdentity = archetypeRunIdentity,
                                 .sourceMatterRevision = 1U,
                                 .baseRevision = 1U,
                                 .revision = 1U},

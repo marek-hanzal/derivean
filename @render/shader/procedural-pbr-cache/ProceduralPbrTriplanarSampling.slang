@@ -1,7 +1,7 @@
-// Hardware-mipmapped 8x-anisotropic triplanar PBR cache sampling, exact-endpoint symmetric crevice-first Height-Blend
-// (Mishkin 2012), strata-aligned cliff projection, Mikkelsen (2010, 2020) tangent-plane surface-gradient projection,
-// and porosity-driven Lekner & Dorf (1988) wetness response for the Deferred Surface Shading Pass.
-// References: Toksvig (2005); Mikkelsen (2010, 2020); Mishkin (2012); Lekner & Dorf (1988) (docs/credits.md).
+// Cohesive procedural PBR triplanar sampling & Height-Blend library (282 lines): hardware-mipmapped 8x-anisotropic
+// triplanar PBR cache sampling, exact-endpoint symmetric crevice-first Height-Blend (Mishkinis 2013), strata-aligned
+// cliff projection, Mikkelsen (2010, 2020) tangent-plane surface-gradient projection, and Lekner & Dorf (1988) wetness.
+// References: Toksvig (2005); Mikkelsen (2010, 2020); Mishkinis (2013); Lekner & Dorf (1988) (docs/credits.md).
 #pragma once
 
 #include "procedural-pbr-cache/ProceduralPbrCacheTypes.slang"
@@ -120,7 +120,7 @@ TriplanarProceduralPbrSample sampleCachedProceduralPbrTriplanar(
     return result;
 }
 
-// Symmetric crevice-first exact-endpoint Height-Blend (Mishkin 2012): soft/porous overlays (sand, humus, moss, snow)
+// Symmetric crevice-first exact-endpoint Height-Blend (Mishkinis 2013): soft/porous overlays (sand, humus, moss, snow)
 // settle into primary micro-crevices, macro joints, and concave inner corners first while sharp raised rock ridges
 // protrude crisply through. Strictly symmetric under (primary <-> secondary, blend -> 1 - blend) for zero 0.50 pop.
 float computeHeightBlendSecondaryWeight(
@@ -149,9 +149,9 @@ float computeHeightBlendSecondaryWeight(
     return smoothstep(-rampHalfWidth, rampHalfWidth, signedContrast);
 }
 
-// Hue-preserving endpoint reconstruction from a packed linear blend: solves directly for the true local bedrock color
-// whenever rock meets a surficial overlay (moss/soil/talus/snow) so cream sandstone, dark basalt, and grey granite keep
-// their exact native hue with zero color-fringed transition halos across the entire [0.0..1.0] blend range.
+// Hue-preserving luminance-anchored endpoint reconstruction from a packed linear blend: anchors surficial overlays to
+// local darkening so shadowed crevices never glow neon, bounds bedrock chromaticity against channel inversion (zero
+// magenta shift), and converges C1-smoothly to meanLinearAlbedoRgb at both blend -> 0 and blend -> 1 (zero 0.005 pop).
 void reconstructHeightBlendMaterialEndpoints(
     float3 meanLinearAlbedoRgb, float meanRoughness, float3 primaryReferenceTint, float3 secondaryReferenceTint,
     float primaryReferenceRoughness, float secondaryReferenceRoughness, float primaryBedrockIndicator,
@@ -162,40 +162,75 @@ void reconstructHeightBlendMaterialEndpoints(
     const float clampedBlend = saturate(linearSecondaryBlend);
     const float3 lumaCoefficients = float3(0.2126, 0.7152, 0.0722);
     const float3 referenceLinearMix = lerp(primaryReferenceTint, secondaryReferenceTint, clampedBlend);
-    const float meanLuminance = dot(meanLinearAlbedoRgb, lumaCoefficients);
+    const float meanLuminance = max(dot(meanLinearAlbedoRgb, lumaCoefficients), 0.008);
     const float referenceLuminance = max(dot(referenceLinearMix, lumaCoefficients), 0.015);
-    const float luminanceScale = clamp(meanLuminance / referenceLuminance, 0.55, 1.75);
+    const float luminanceScale = clamp(meanLuminance / referenceLuminance, 0.42, 1.75);
+    const float overlayLuminanceScale = clamp(meanLuminance / referenceLuminance, 0.40, 1.08);
 
     const float3 primaryAnchored = clamp(primaryReferenceTint * luminanceScale, float3(0.008), float3(0.96));
     const float3 secondaryAnchored = clamp(secondaryReferenceTint * luminanceScale, float3(0.008), float3(0.96));
     if (primaryBedrockIndicator > secondaryBedrockIndicator + 0.5) {
-        // Primary is local bedrock (arbitrary true hue), secondary is surficial overlay (known reference hue).
+        // Primary is local bedrock (arbitrary true hue), secondary is luminance- and chroma-anchored surficial overlay.
+        const float3 rawOverlayAnchored =
+            clamp(secondaryReferenceTint * overlayLuminanceScale, float3(0.008), float3(0.96));
+        const float overlayLuminance = max(dot(rawOverlayAnchored, lumaCoefficients), 0.008);
+        const float3 meanHueAtOverlayLuminance =
+            clamp(meanLinearAlbedoRgb * (overlayLuminance / meanLuminance), float3(0.008), float3(0.96));
+        const float3 overlayAnchored = lerp(rawOverlayAnchored, meanHueAtOverlayLuminance, 0.50);
+        secondaryEndpointAlbedoOut = lerp(overlayAnchored, meanLinearAlbedoRgb, smoothstep(0.84, 0.99, clampedBlend));
+
         const float primaryWeight = max(1.0 - clampedBlend, 0.35);
-        const float3 solvedPrimary =
-            (meanLinearAlbedoRgb - secondaryReferenceTint * clampedBlend) / primaryWeight;
+        const float3 rawSolvedPrimary =
+            (meanLinearAlbedoRgb - secondaryEndpointAlbedoOut * clampedBlend) / primaryWeight;
+        const float solvedPrimaryLuminance = max(dot(max(rawSolvedPrimary, float3(0.008)), lumaCoefficients), 0.008);
+        const float3 meanHueAtSolvedLuminance =
+            clamp(meanLinearAlbedoRgb * (solvedPrimaryLuminance / meanLuminance), float3(0.008), float3(0.96));
+        const float3 boundedSolvedPrimary = clamp(
+            rawSolvedPrimary,
+            max(min(meanHueAtSolvedLuminance, primaryAnchored) * 0.92, float3(0.008)),
+            min(max(meanHueAtSolvedLuminance, primaryAnchored) * 1.08, float3(0.96)));
         const float solveConfidence = smoothstep(0.04, 0.18, 1.0 - clampedBlend);
+        const float3 resolvedPrimary = lerp(primaryAnchored, boundedSolvedPrimary, solveConfidence);
         primaryEndpointAlbedoOut =
-            clamp(lerp(primaryAnchored, clamp(solvedPrimary, float3(0.012), float3(0.96)), solveConfidence),
-                  float3(0.008), float3(0.96));
-        secondaryEndpointAlbedoOut = clamp(secondaryReferenceTint, float3(0.008), float3(0.96));
+            clamp(lerp(meanLinearAlbedoRgb, resolvedPrimary, smoothstep(0.0, 0.12, clampedBlend)), float3(0.008),
+                  float3(0.96));
     } else if (secondaryBedrockIndicator > primaryBedrockIndicator + 0.5) {
-        // Primary is surficial overlay (known reference hue), secondary is local bedrock (arbitrary true hue).
-        const float secondaryWeight = max(clampedBlend, 0.20);
-        const float3 solvedSecondary =
-            (meanLinearAlbedoRgb - primaryReferenceTint * (1.0 - clampedBlend)) / secondaryWeight;
+        // Primary is luminance- and chroma-anchored surficial overlay, secondary is local bedrock (arbitrary true hue).
+        const float3 rawOverlayAnchored =
+            clamp(primaryReferenceTint * overlayLuminanceScale, float3(0.008), float3(0.96));
+        const float overlayLuminance = max(dot(rawOverlayAnchored, lumaCoefficients), 0.008);
+        const float3 meanHueAtOverlayLuminance =
+            clamp(meanLinearAlbedoRgb * (overlayLuminance / meanLuminance), float3(0.008), float3(0.96));
+        const float3 overlayAnchored = lerp(rawOverlayAnchored, meanHueAtOverlayLuminance, 0.50);
+        primaryEndpointAlbedoOut = lerp(meanLinearAlbedoRgb, overlayAnchored, smoothstep(0.0, 0.16, clampedBlend));
+
+        const float secondaryWeight = max(clampedBlend, 0.35);
+        const float3 rawSolvedSecondary =
+            (meanLinearAlbedoRgb - primaryEndpointAlbedoOut * (1.0 - clampedBlend)) / secondaryWeight;
+        const float solvedSecondaryLuminance =
+            max(dot(max(rawSolvedSecondary, float3(0.008)), lumaCoefficients), 0.008);
+        const float3 meanHueAtSolvedLuminance =
+            clamp(meanLinearAlbedoRgb * (solvedSecondaryLuminance / meanLuminance), float3(0.008), float3(0.96));
+        const float3 boundedSolvedSecondary = clamp(
+            rawSolvedSecondary,
+            max(min(meanHueAtSolvedLuminance, secondaryAnchored) * 0.92, float3(0.008)),
+            min(max(meanHueAtSolvedLuminance, secondaryAnchored) * 1.08, float3(0.96)));
         const float solveConfidence = smoothstep(0.06, 0.24, clampedBlend);
-        primaryEndpointAlbedoOut = clamp(primaryReferenceTint, float3(0.008), float3(0.96));
+        const float3 resolvedSecondary = lerp(secondaryAnchored, boundedSolvedSecondary, solveConfidence);
         secondaryEndpointAlbedoOut =
-            clamp(lerp(secondaryAnchored, clamp(solvedSecondary, float3(0.012), float3(0.96)), solveConfidence),
-                  float3(0.008), float3(0.96));
+            clamp(lerp(resolvedSecondary, meanLinearAlbedoRgb, smoothstep(0.88, 1.0, clampedBlend)), float3(0.008),
+                  float3(0.96));
     } else {
         const float3 anchoredMean = lerp(primaryAnchored, secondaryAnchored, clampedBlend);
         const float3 boundedChromaticShift =
-            clamp(meanLinearAlbedoRgb - anchoredMean, -anchoredMean * 0.22, float3(0.06, 0.06, 0.06));
-        primaryEndpointAlbedoOut =
+            clamp(meanLinearAlbedoRgb - anchoredMean, -anchoredMean * 0.25, anchoredMean * 0.30);
+        const float3 primaryCandidate =
             clamp(primaryAnchored + boundedChromaticShift * (1.0 - clampedBlend), float3(0.008), float3(0.96));
-        secondaryEndpointAlbedoOut =
+        const float3 secondaryCandidate =
             clamp(secondaryAnchored + boundedChromaticShift * clampedBlend, float3(0.008), float3(0.96));
+        primaryEndpointAlbedoOut = lerp(meanLinearAlbedoRgb, primaryCandidate, smoothstep(0.0, 0.14, clampedBlend));
+        secondaryEndpointAlbedoOut =
+            lerp(secondaryCandidate, meanLinearAlbedoRgb, smoothstep(0.86, 1.0, clampedBlend));
     }
 
     const float referenceRoughnessMix = lerp(primaryReferenceRoughness, secondaryReferenceRoughness, clampedBlend);

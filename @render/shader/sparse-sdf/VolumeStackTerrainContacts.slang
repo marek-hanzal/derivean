@@ -31,76 +31,70 @@ float computeBasalMantleContactFilletRadiusMeters(float baseSignedDistanceMeters
 // beneath an open air/fluid undercut cavity, while projecting a solid thickness-bounded horizontal upper ledge slab
 // forward from the upper terrace rim with fluted rimstone overhang geometry (zero hollow shells, zero floating bridges).
 // terraceStepProfile: x = downhillRecessedElevationMeters, y = uphillRimElevationMeters,
-//                     z = farUphillElevationMeters, w = broadSlopeGradient (<= 0 disables operator).
+//                     z = reserved, w = broadSlopeGradient (<= 0 disables operator).
 float evaluateUndercutTerraceLedge3D(float3 chartPointMeters, float sculptedSignedDistanceMeters,
                                      GpuColumnContextCell columnContext, GpuGeologicalStackRecipe recipe,
                                      float bandACarvingEnvelope, float4 terraceStepProfile, float fluteNoise,
                                      inout float undercutRecessWeightInOut, inout float ledgeProtrusionWeightInOut) {
     const float maximumLipOverhangMeters = max(recipe.pass3ArchAndPrecipitate.z, 0.0);
-    const float broadSlopeGradient = terraceStepProfile.w;
-    if (maximumLipOverhangMeters <= 0.05 || broadSlopeGradient <= 0.12) {
+    if (maximumLipOverhangMeters <= 0.05 || terraceStepProfile.w <= 1.0e-4) {
         return sculptedSignedDistanceMeters;
     }
 
     const float centerElevationMeters = columnContext.elevationAndWater.x;
     const float downhillRecessedElevationMeters = terraceStepProfile.x;
     const float uphillRimElevationMeters = terraceStepProfile.y;
-    const float farUphillElevationMeters = terraceStepProfile.z;
 
-    const float terraceStepRiseMeters = uphillRimElevationMeters - downhillRecessedElevationMeters;
-    const float stepRiseGate = smoothstep(1.15, 2.95, terraceStepRiseMeters);
-    const float corridorWallGate = smoothstep(0.05, 0.32, saturate(columnContext.gatesAndExposure.y));
-    const float slopeActivationGate = smoothstep(0.14, 0.40, broadSlopeGradient);
-    const float ledgeActivity = stepRiseGate * corridorWallGate * slopeActivationGate *
-                                saturate(columnContext.gatesAndExposure.z) * saturate(bandACarvingEnvelope);
-    if (ledgeActivity <= 1.0e-4) {
-        return sculptedSignedDistanceMeters;
-    }
+    // Pure 1-Lipschitz CSG undercut terrace ledge built strictly from fixed-radius smooth extrema: zero outer lerp,
+    // zero direction-vector stretch, zero spatially varying rsqrt(1 + slope^2)! On flat pools (uphill ~= downhill),
+    // ledgeUnderside sits below recessedFloor so cavitySignedDistanceMeters > 0 everywhere (geometrically empty).
+    const float corridorActivity =
+        smoothstep(0.05, 0.35, saturate(columnContext.gatesAndExposure.y)) *
+        saturate(columnContext.gatesAndExposure.z) * saturate(bandACarvingEnvelope);
+    const float corridorRetractMeters = (1.0 - corridorActivity) * 4.0;
 
-    // Strictly 1-Lipschitz recessed back wall & continuing lower pool floor: taking smooth-min(center, downhill)
-    // guarantees horizontal gradient <= max(|grad h|, |grad h_down|) everywhere while preserving upper pools cleanly.
-    const float recessedBedElevationMeters =
-        polynomialSmoothMin(centerElevationMeters, downhillRecessedElevationMeters, 0.45);
-    const float effectiveBackElevationMeters =
-        lerp(centerElevationMeters, recessedBedElevationMeters, ledgeActivity);
-    const float effectiveBackSlope =
-        max(max(2.4, max(columnContext.elevationAndWater.w, 0.0)), max(broadSlopeGradient, terraceStepRiseMeters * 0.38));
-    const float backWallSignedDistanceMeters =
-        (chartPointMeters.y - effectiveBackElevationMeters) * rsqrt(1.0 + effectiveBackSlope * effectiveBackSlope);
-
-    // Strictly 1-Lipschitz solid horizontal projecting ledge slab (minimum 1.25 m thick -> zero hollow shells).
     const float upperRimSurfaceElevationMeters =
         polynomialSmoothMax(centerElevationMeters, uphillRimElevationMeters, 0.45);
-    const float ledgeTopElevationMeters =
-        lerp(centerElevationMeters, upperRimSurfaceElevationMeters, ledgeActivity);
     const float ledgeThicknessMeters = clamp(maximumLipOverhangMeters * 0.78, 1.25, 1.55);
-    const float ledgeUndersideElevationMeters = ledgeTopElevationMeters - ledgeThicknessMeters;
-    const float slabSlopeNormalization = rsqrt(1.0 + effectiveBackSlope * effectiveBackSlope * 0.35);
-    const float topPlaneSignedDistanceMeters = (chartPointMeters.y - ledgeTopElevationMeters) * slabSlopeNormalization;
-    const float undersidePlaneSignedDistanceMeters =
-        (ledgeUndersideElevationMeters - chartPointMeters.y) * slabSlopeNormalization;
+    const float ledgeUndersideElevationMeters = upperRimSurfaceElevationMeters - ledgeThicknessMeters;
+    const float recessedFloorElevationMeters =
+        polynomialSmoothMin(centerElevationMeters, downhillRecessedElevationMeters, 0.45);
 
-    // Scalloped front lip cutoff bounded to |grad| <= 0.85 so sphere tracing never oversteps across curved bays.
+    // Constant 0.30 normalization guarantees |grad| <= sqrt(1 + 2.4^2) * 0.30 = 0.78 <= 1.0 everywhere in R^3.
+    const float cavityCeilingSignedDistanceMeters = (chartPointMeters.y - ledgeUndersideElevationMeters) * 0.30;
+    const float cavityFloorAndBackWallSignedDistanceMeters = (recessedFloorElevationMeters - chartPointMeters.y) * 0.30;
+    const float cavitySignedDistanceMeters =
+        polynomialSmoothMax(cavityCeilingSignedDistanceMeters, cavityFloorAndBackWallSignedDistanceMeters, 0.22) +
+        corridorRetractMeters;
+    const float carvedSignedDistanceMeters =
+        polynomialSmoothMax(sculptedSignedDistanceMeters, -cavitySignedDistanceMeters, 0.24);
+
+    // Strictly 1-Lipschitz solid horizontal projecting ledge slab (minimum 1.25 m thick -> zero hollow shells).
+    // Gate the front lip by (center - downhillRecessed) so flat upper and lower pools stay strictly positive (+0.41 m,
+    // zero floating ridges in the lower pool) while the upper dam wall projects a crisp fluted 3D overhang lip.
+    const float topPlaneSignedDistanceMeters = (chartPointMeters.y - upperRimSurfaceElevationMeters) * 0.30;
+    const float undersidePlaneSignedDistanceMeters = (ledgeUndersideElevationMeters - chartPointMeters.y) * 0.30;
     const float fluteProjectionMeters = (fluteNoise - 0.65) * 0.36;
     const float frontLipSignedDistanceMeters =
-        (farUphillElevationMeters - uphillRimElevationMeters - 0.88) * 0.34 - fluteProjectionMeters;
+        (1.65 - (centerElevationMeters - downhillRecessedElevationMeters)) * 0.19 - fluteProjectionMeters * 0.65 +
+        corridorRetractMeters;
 
     const float slabVerticalSignedDistanceMeters =
-        polynomialSmoothMax(topPlaneSignedDistanceMeters, undersidePlaneSignedDistanceMeters, 0.24);
+        polynomialSmoothMax(topPlaneSignedDistanceMeters, undersidePlaneSignedDistanceMeters, 0.20);
     const float overhangSlabSignedDistanceMeters =
-        polynomialSmoothMax(slabVerticalSignedDistanceMeters, frontLipSignedDistanceMeters, 0.28);
+        polynomialSmoothMax(slabVerticalSignedDistanceMeters, frontLipSignedDistanceMeters, 0.24);
     const float terraceUnionSignedDistanceMeters =
-        polynomialSmoothMin(backWallSignedDistanceMeters, overhangSlabSignedDistanceMeters, 0.38);
+        polynomialSmoothMin(carvedSignedDistanceMeters, overhangSlabSignedDistanceMeters, 0.24 * corridorActivity);
 
     const float insideUndercutZone =
-        smoothstep(-0.15, 0.55, ledgeUndersideElevationMeters + 0.35 - chartPointMeters.y) *
+        smoothstep(-0.05, 0.45, -cavitySignedDistanceMeters) *
         (1.0 - smoothstep(-0.35, 0.45, frontLipSignedDistanceMeters));
-    undercutRecessWeightInOut = max(undercutRecessWeightInOut, ledgeActivity * insideUndercutZone);
+    undercutRecessWeightInOut = max(undercutRecessWeightInOut, corridorActivity * insideUndercutZone);
 
     const float onProjectingLip =
         smoothstep(-0.55, 0.15, chartPointMeters.y - ledgeUndersideElevationMeters) *
         (1.0 - smoothstep(-0.20, 0.55, abs(frontLipSignedDistanceMeters)));
-    ledgeProtrusionWeightInOut = max(ledgeProtrusionWeightInOut, ledgeActivity * onProjectingLip);
+    ledgeProtrusionWeightInOut = max(ledgeProtrusionWeightInOut, corridorActivity * onProjectingLip);
 
-    return lerp(sculptedSignedDistanceMeters, terraceUnionSignedDistanceMeters, smoothstep(0.0, 0.35, ledgeActivity));
+    return terraceUnionSignedDistanceMeters;
 }

@@ -1,4 +1,4 @@
-// Cohesive unified 7-ring toroidal 2D ColumnContextClipmap bilinear sampler (479 lines) with 8-cell C^1 cross-ring
+// Cohesive unified 7-ring toroidal 2D ColumnContextClipmap bilinear sampler (471 lines) with 8-cell C^1 cross-ring
 // boundary blending, slim field-by-field loads, shared Band A<->B macro-normal/curvature sampling, and terrace step
 // profile lookup shared across Band A/B/C, collision bubble, fluid, and surfels.
 #pragma once
@@ -441,39 +441,31 @@ void sampleSharedMacroTerrainNormalAndCurvatureChart(SparseSdfGridUniforms grid,
                               -1.5, 1.5);
 }
 
-// Samples broad uphill/downhill terrace step elevation profile ONCE per (x, z) column for independent 3D undercut
-// terrace ledges (returns float4(0) immediately on non-terrace recipes with zero extra clipmap reads).
+// Samples rotation-invariant fixed-radius 4-cardinal terrace step extrema ONCE per (x, z) column for independent 3D
+// undercut terrace ledges (returns float4(0) immediately on non-terrace recipes with zero extra clipmap reads).
+// Fixed-radius smooth min/max strictly preserves |grad| <= max(|grad h|) everywhere with zero direction-vector stretch.
 float4 sampleHorizontalTerraceStepProfile(SparseSdfGridUniforms grid, ColumnContextClipmapBuffer clipmapBuffer,
                                           float2 chartXZ, float maximumLipOverhangMeters) {
     if (maximumLipOverhangMeters <= 0.05) {
         return float4(0.0, 0.0, 0.0, 0.0);
     }
-    const float broadStepMeters = 1.8;
+    const float probeRadiusMeters = clamp(maximumLipOverhangMeters * 1.12, 1.0, 2.35);
     const float eastElevationMeters =
-        sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ + float2(broadStepMeters, 0.0)).x;
+        sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ + float2(probeRadiusMeters, 0.0)).x;
     const float westElevationMeters =
-        sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ - float2(broadStepMeters, 0.0)).x;
+        sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ - float2(probeRadiusMeters, 0.0)).x;
     const float southElevationMeters =
-        sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ + float2(0.0, broadStepMeters)).x;
+        sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ + float2(0.0, probeRadiusMeters)).x;
     const float northElevationMeters =
-        sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ - float2(0.0, broadStepMeters)).x;
-    const float2 broadGradientXZ =
-        float2(eastElevationMeters - westElevationMeters, southElevationMeters - northElevationMeters) *
-        (0.5 / broadStepMeters);
-    const float broadSlopeGradient = length(broadGradientXZ);
-    if (broadSlopeGradient <= 0.12) {
-        return float4(0.0, 0.0, 0.0, 0.0);
-    }
-    const float2 uphillUnitXZ = broadGradientXZ / broadSlopeGradient;
-    const float recessDistanceMeters = clamp(maximumLipOverhangMeters * 1.08, 0.80, 2.20);
-    const float overhangDistanceMeters = clamp(maximumLipOverhangMeters * 1.18, 0.90, 2.40);
-    const float farUphillDistanceMeters = overhangDistanceMeters + 1.80;
-    const float downhillRecessedElevationMeters =
-        sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ - uphillUnitXZ * recessDistanceMeters).x;
-    const float uphillRimElevationMeters =
-        sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ + uphillUnitXZ * overhangDistanceMeters).x;
-    const float farUphillElevationMeters =
-        sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ + uphillUnitXZ * farUphillDistanceMeters).x;
-    return float4(downhillRecessedElevationMeters, uphillRimElevationMeters, farUphillElevationMeters,
-                  broadSlopeGradient);
+        sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ - float2(0.0, probeRadiusMeters)).x;
+    const float downhillRecessedElevationMeters = polynomialSmoothMin(
+        polynomialSmoothMin(eastElevationMeters, westElevationMeters, 0.35),
+        polynomialSmoothMin(southElevationMeters, northElevationMeters, 0.35), 0.35);
+    const float uphillRimElevationMeters = polynomialSmoothMax(
+        polynomialSmoothMax(eastElevationMeters, westElevationMeters, 0.35),
+        polynomialSmoothMax(southElevationMeters, northElevationMeters, 0.35), 0.35);
+    const float broadSlopeGradient =
+        length(float2(eastElevationMeters - westElevationMeters, southElevationMeters - northElevationMeters)) *
+        (0.5 / probeRadiusMeters);
+    return float4(downhillRecessedElevationMeters, uphillRimElevationMeters, 0.0, max(broadSlopeGradient, 1.0e-3));
 }

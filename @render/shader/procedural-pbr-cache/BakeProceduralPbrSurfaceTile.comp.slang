@@ -1,4 +1,4 @@
-// Cohesive GPU compute PBR tile synthesizer (294 lines): synthesizes seamless 512x512 Mip 0 plus groupshared Toksvig
+// Cohesive GPU compute PBR tile synthesizer (300 lines): synthesizes seamless 512x512 Mip 0 plus groupshared Toksvig
 // Mip 1 (256x256) and Mip 2 (128x128) and exports Mip 2 to scratch for Passes 2..3 down to 1x1.
 // Zero material-class conditionals: every mineral grain, anisotropic strata/gravity micro-streak, stratified bed,
 // cleavage fracture, wind drift, micro-pore, organic litter cushion, and moisture response emerges smoothly from
@@ -60,19 +60,25 @@ ProceduralPbrScratchTexel synthesizeProceduralPbrSurfaceTexel(float2 unitTexture
     const float3 octaveMicro =
         evaluatePeriodicGradientNoiseTwoDimensional(unitTextureCoordinates, uint2(32u, 32u), seed + 449u);
 
-    // Anisotropic directional micro-grain: stretches fine laminations horizontally along geological bedding when
-    // stratified (8x32), or vertically along gravity water-drainage paths on weathered non-bedded rock (32x8).
+    // Anisotropic directional micro-grain: smoothly crossfades fine laminations along geological bedding (8x32) and
+    // gravity-aligned vertical water-drainage paths on weathered non-bedded rock (32x8) with zero branch jumps.
+    const float beddingCrossfade = smoothstep(0.02, 0.16, beddingFrequencyPerMeter);
+    const float beddingAnisotropyWeight = beddingCrossfade * saturate(beddingFrequencyPerMeter * 0.50);
+    const float drainageAnisotropyWeight =
+        (1.0 - beddingCrossfade) * smoothstep(0.12, 0.28, weatheringAge) *
+        (1.0 - smoothstep(0.20, 0.42, directionalDriftStrength)) *
+        (1.0 - smoothstep(0.35, 0.62, organicLitterFraction)) * saturate(weatheringAge * (0.35 + 0.65 * porosity)) *
+        0.72;
     float3 anisotropicGrain = float3(0.0, 0.0, 0.0);
-    float anisotropicGrainWeight = 0.0;
-    if (beddingFrequencyPerMeter > 0.04) {
-        anisotropicGrain =
-            evaluatePeriodicGradientNoiseTwoDimensional(warpedTextureCoordinates, uint2(8u, 32u), seed + 487u);
-        anisotropicGrainWeight = saturate(beddingFrequencyPerMeter * 0.50);
-    } else if (weatheringAge > 0.16 && directionalDriftStrength < 0.35 && organicLitterFraction < 0.50) {
-        anisotropicGrain =
-            evaluatePeriodicGradientNoiseTwoDimensional(warpedTextureCoordinates, uint2(32u, 8u), seed + 491u);
-        anisotropicGrainWeight =
-            saturate(weatheringAge * (0.35 + 0.65 * porosity) * (1.0 - directionalDriftStrength * 2.0)) * 0.72;
+    if (beddingAnisotropyWeight > 1.0e-4) {
+        anisotropicGrain +=
+            evaluatePeriodicGradientNoiseTwoDimensional(warpedTextureCoordinates, uint2(8u, 32u), seed + 487u) *
+            beddingAnisotropyWeight;
+    }
+    if (drainageAnisotropyWeight > 1.0e-4) {
+        anisotropicGrain +=
+            evaluatePeriodicGradientNoiseTwoDimensional(warpedTextureCoordinates, uint2(32u, 8u), seed + 491u) *
+            drainageAnisotropyWeight;
     }
 
     const float grainLogNormalized = saturate((log2(grainSizeMeters) + 9.0) * 0.10);
@@ -83,7 +89,7 @@ ProceduralPbrScratchTexel synthesizeProceduralPbrSurfaceTexel(float2 unitTexture
 
     float heightScalar = 0.50 + (octaveCoarse.x * coarseOctaveWeight + octaveMedium.x * mediumOctaveWeight +
                                  octaveFine.x * fineOctaveWeight + octaveMicro.x * microOctaveWeight +
-                                 anisotropicGrain.x * (0.18 * anisotropicGrainWeight)) *
+                                 anisotropicGrain.x * 0.18) *
                                     0.22;
     // Keep macro/medium octaves gentle so flat chiseled SDF rock faces never look like lumpy camo clay,
     // concentrating crisp tactile relief in fine anisotropic grain, hairline fractures, and stratified bedding.
@@ -91,7 +97,7 @@ ProceduralPbrScratchTexel synthesizeProceduralPbrSurfaceTexel(float2 unitTexture
                                     octaveMedium.yz * (mediumOctaveWeight * 0.13) +
                                     octaveFine.yz * (fineOctaveWeight * 0.15) +
                                     octaveMicro.yz * (microOctaveWeight * 0.10) +
-                                    anisotropicGrain.yz * (0.12 * anisotropicGrainWeight)) *
+                                    anisotropicGrain.yz * 0.12) *
                                    lerp(1.0, 0.65, weatheringAge);
 
     // 2. Single-pass power-of-two periodic cellular mineral crystals / pebbles (sharp when fresh, rounded when weathered).
@@ -116,7 +122,7 @@ ProceduralPbrScratchTexel synthesizeProceduralPbrSurfaceTexel(float2 unitTexture
     float cavityOcclusion = 1.0 - (1.0 - grainShape) * grainWeight * 0.70;
     float mineralToneSignal =
         (octaveCoarse.x * 0.33 + octaveMedium.x * 0.33 + octaveFine.x * 0.19 + octaveMicro.x * 0.09 +
-         anisotropicGrain.x * (0.20 * anisotropicGrainWeight)) +
+         anisotropicGrain.x * 0.20) +
         (primaryGrain.cellRandomTone - 0.5) * lerp(0.42, 0.72, grainLogNormalized);
 
     // 3. Domain-warped periodic cleavage & micro-fracture network (single 8x8 Voronoi lattice, smooth activation).

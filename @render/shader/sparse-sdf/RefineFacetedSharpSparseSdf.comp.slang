@@ -1,4 +1,4 @@
-// Cohesive Band A Pass 1c-B (317 lines): Dedicated Zero-Spill Indirect Faceted Cliff & Embedded Megablock Sharp
+// Cohesive Band A Pass 1c-B (318 lines): Dedicated Zero-Spill Indirect Faceted Cliff & Embedded Megablock Sharp
 // Refiner (< 28 m). Uses slim field-by-field clipmap loading + analytical bilinear terrainGradientXZ (0 extra loads),
 // deduplicated Pass 3 erosion cache, precomputed zero-hash megablock/faceted descriptors with asymmetric gravitational
 // contact aprons, and 3-tap camera-facing forward-difference normal + 1-step exact planar Newton depth projection.
@@ -142,7 +142,8 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
     const float dryActiveWeight = stackWeight * carvingEnvelope * (1.0 - saturate(columnContext.macroCoupling.x));
     const float baseSignedDistanceMeters = (pixel.coarseHitPointMeters.y - solidElevationMeters) * inverseSlopeMagnitude;
     if (dryActiveWeight <= 1.0e-3 || abs(baseSignedDistanceMeters) > 10.5 ||
-        (recipe.pass3ArchAndPrecipitate.z > 0.05 && slopeGradient > 0.32)) {
+        (recipe.pass3ArchAndPrecipitate.z > 0.05 &&
+         (slopeGradient > 0.10 || saturate(columnContext.gatesAndExposure.y) > 0.05))) {
         resolvedSurfaceBuffer[pixel.pixelLinearIndex].word0.w = sparseSdfSharpPrecomputeSmoothTurfTag;
         return;
     }
@@ -159,12 +160,12 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
                               dryActiveWeight;
     const float edgeBevelMeters = clamp(recipe.pass4And5Talus.y, 0.02, 0.14);
     const float megablockWeight = saturate(recipe.pass4FacetedAndMegablocks.z) * (1.0 - 0.75 * columnarWeight);
-    const float megablockGate = megablockWeight * (1.0 - smoothstep(0.82, 1.12, slopeGradient)) *
+    const float megablockGate = megablockWeight * (1.0 - smoothstep(0.65, 1.45, slopeGradient)) *
                                 (1.0 - 0.85 * activeGlacialIceMask) * dryActiveWeight;
     const float maximumMegablockRadiusMeters = clamp(recipe.pass4FacetedAndMegablocks.w, 2.0, 4.8);
     const float heroCellSpacingMeters = clamp(maximumMegablockRadiusMeters * 1.95, 7.6, 9.6);
     const float megablockOccupancy = lerp(0.58, 0.36, megablockWeight);
-    const float megablockSinkOffsetMeters = (1.0 - smoothstep(0.02, 0.34, megablockGate)) * 5.0;
+    const float megablockSinkOffsetMeters = (1.0 - smoothstep(0.02, 0.34, megablockGate)) * 3.2;
     const float cosineSlope = rsqrt(1.0 + min(slopeGradient, 2.0) * min(slopeGradient, 2.0));
     const float centerHeightAboveGround = pixel.coarseHitPointMeters.y - solidElevationMeters;
 
