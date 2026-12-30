@@ -1,4 +1,4 @@
-// Cohesive ColumnContextClipmap cell sampler (327 lines): evaluates planetary/synthetic elevation, archetypes,
+// Cohesive ColumnContextClipmap cell sampler (334 lines): evaluates planetary/synthetic elevation, archetypes,
 // geological stack recipe, stratigraphy horizons, surficial cover, and fluid state into one 64-byte GPU cell.
 #include "sparse-sdf/fn/SampleColumnContextClipmapCell.hpp"
 
@@ -311,12 +311,19 @@ EvaluatedColumnContextSample sampleColumnContextClipmapCell(
                              static_cast<float>(std::max(0.0, output.recipe.fractureApertureMeters)) * slopeGate *
                                  boundedFractureSlopeScale +
                              columnarWeight * (columnarStepMeters * 0.65f + 0.85f) + facetedBlockReach * 0.55f;
+        const float archFloorMeters = static_cast<float>(stack.baseMacroElevationMeters +
+                                                         std::max(0.0, output.recipe.basalArchFloorClearanceMeters));
+        const float archApertureHeightMeters =
+            static_cast<float>(std::max(0.0, output.recipe.basalArchApertureHeightMeters));
+        const bool columnArchEligible =
+            archApertureHeightMeters > 0.5f && output.recipe.basalArchSpanWidthMeters > 0.5 &&
+            output.recipe.basalArchCellSpacingMeters > 2.0 && slopeGate > 0.15f &&
+            (static_cast<float>(solidBedMeters) - 4.0f) > (archFloorMeters + archApertureHeightMeters + 8.0f);
         const float archAllowance =
-            (output.recipe.basalArchApertureHeightMeters > 0.5 && slopeGate > 0.15f)
-                ? static_cast<float>(std::min(output.recipe.basalArchApertureHeightMeters, 10.0)) * slopeGate
-                : 0.0f;
+            columnArchEligible ? std::max(static_cast<float>(solidBedMeters) - archFloorMeters, 0.0f) : 0.0f;
+        const float maximumDownwardMarginMeters = columnArchEligible ? 36.0f : 24.0f;
         output.upwardMarginMeters = std::clamp(protrusion + 2.0f, 2.0f, 18.0f);
-        output.downwardMarginMeters = std::clamp(recess + archAllowance + 2.0f, 2.0f, 24.0f);
+        output.downwardMarginMeters = std::clamp(recess + archAllowance + 2.0f, 2.0f, maximumDownwardMarginMeters);
     } else {
         output.upwardMarginMeters = 0.50f;
         output.downwardMarginMeters = 0.50f;

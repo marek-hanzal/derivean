@@ -71,7 +71,7 @@ float evaluateSparseSdfConeSoftShadow(SparseSdfGridUniforms grid, Sampler3D bric
         }
         const float sdfMeters = query.signedDistanceMeters;
         if (sdfMeters < 0.01) {
-            if (stepIndex <= 1u || rayDistance < 2.0 * query.voxelSizeMeters) {
+            if (stepIndex == 0u || rayDistance < 1.85 * query.voxelSizeMeters) {
                 // Skip coarse voxel-shell grazing self-intersection near convex hilltops and sharp polygon surfaces.
                 previousDistance = 1.0e4;
                 rayDistance += max(query.voxelSizeMeters * 1.6, 0.40);

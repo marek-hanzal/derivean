@@ -1,4 +1,4 @@
-// Cohesive 4-ring Sparse SDF Brick Pool streaming planner (384 lines): power-of-two indirection wrapping, out-of-window
+// Cohesive 4-ring Sparse SDF Brick Pool streaming planner (386 lines): power-of-two indirection wrapping, out-of-window
 // brick eviction into the 3-frame quarantine, coarse-to-fine allocation with Ring 3 slot reservation, and O(1) active
 // brick bounds/proximity update.
 #include "sparse-sdf/fn/SparseSdfBrickPoolOperations.hpp"
@@ -67,8 +67,10 @@ inline constexpr std::uint32_t sparseSdfRingThreeStreamingHeadroomSlots = 2048U;
 void reclaimInnerRingSlotsForRingThree(SparseSdfBrickPoolState& poolState, std::uint64_t currentFrameNumber,
                                        std::uint32_t maximumSlotsToReclaim) {
     std::uint32_t reclaimedCount = 0U;
-    for (std::uint32_t victimRingIndex = 0U;
-         victimRingIndex + 1U < sparseSdfRingCount && reclaimedCount < maximumSlotsToReclaim; ++victimRingIndex) {
+    // Evict outer inner rings first (2 -> 1 -> 0) to preserve finest near-camera Ring 0 detail.
+    for (std::int32_t victimRingSigned = static_cast<std::int32_t>(sparseSdfRingCount) - 2;
+         victimRingSigned >= 0 && reclaimedCount < maximumSlotsToReclaim; --victimRingSigned) {
+        const auto victimRingIndex = static_cast<std::uint32_t>(victimRingSigned);
         auto& victimRing = poolState.rings[victimRingIndex];
         std::size_t index = 0U;
         while (index < poolState.activeBricks.size() && reclaimedCount < maximumSlotsToReclaim) {

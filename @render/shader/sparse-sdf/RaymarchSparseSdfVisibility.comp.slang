@@ -1,8 +1,8 @@
-// Cohesive Band A (0..142 m cylindrical) GPU Sparse 3D SDF Compute Raymarcher Pass 1 (604 lines) into Unified
+// Cohesive Band A (0..142 m cylindrical) GPU Sparse 3D SDF Compute Raymarcher Pass 1 (644 lines) into Unified
 // Visibility Channel 6: decoupled 224-step brick-atlas sphere-tracer (zero VolumeStack code inside the outer loop) with
-// horizontal cylinder outer reach, upward sky-slab early-out, last-brick indirection cache, first-candidate-ring DDA
-// empty-brick skipping, grazing-angle zero-crossing hit bracketing in both coarse and near-field analytical passes,
-// analytical heightfield SDF fallback + 32-step bracketed rescue, and smooth [40..48 m] crossfade.
+// horizontal cylinder outer reach, [slabMinY, slabMaxY] vertical slab exit clamping, last-brick indirection cache,
+// first-candidate-ring DDA empty-brick skipping, sub-voxel Nyquist grazing-angle hit bracketing in both coarse and
+// near-field analytical passes, analytical heightfield SDF fallback + 64-step adaptive rescue, and [40..48 m] crossfade.
 #include "planet-surface/PlanetChartProjectionCommon.slang"
 #include "sparse-sdf/SparseSdfAnalyticalRefine.slang"
 #include "sparse-sdf/SparseSdfClipmapSampling.slang"
@@ -127,9 +127,10 @@ void traceCoarseSparseSdfRay(float3 rayOriginChartMeters, float3 rayDirectionCha
                 [loop]
                 for (uint grazeStepIndex = 0u;
                      grazeStepIndex < 6u && grazingDistanceMeters < maximumRayDistanceMeters; ++grazeStepIndex) {
-                    const float nextGrazingDistanceMeters = min(
-                        grazingDistanceMeters + grazingStepMeters * float(grazeStepIndex + 1u),
-                        maximumRayDistanceMeters);
+                    const float stepIncrementMeters =
+                        min(grazingStepMeters * (1.0 + 0.35 * float(grazeStepIndex)), max(hitVoxelSizeMeters * 0.5, 0.04));
+                    const float nextGrazingDistanceMeters =
+                        min(grazingDistanceMeters + stepIncrementMeters, maximumRayDistanceMeters);
                     const float nextSignedDistanceMeters = evaluateRaymarchDistanceScalar(
                         rayOriginChartMeters + rayDirectionChartUnit * nextGrazingDistanceMeters,
                         nextGrazingDistanceMeters, useAnalyticalFallback, indirectionCacheInOut);
@@ -141,6 +142,20 @@ void traceCoarseSparseSdfRay(float3 rayOriginChartMeters, float3 rayDirectionCha
                         break;
                     }
                     if (nextSignedDistanceMeters > bestSignedDistanceMeters + 1.0e-4) {
+                        if (bestSignedDistanceMeters < hitToleranceMeters * 0.5) {
+                            const float midpointGrazingDistanceMeters =
+                                0.5 * (bestRayDistanceMeters + nextGrazingDistanceMeters);
+                            const float midpointSignedDistanceMeters = evaluateRaymarchDistanceScalar(
+                                rayOriginChartMeters + rayDirectionChartUnit * midpointGrazingDistanceMeters,
+                                midpointGrazingDistanceMeters, useAnalyticalFallback, indirectionCacheInOut);
+                            if (midpointSignedDistanceMeters <= 0.0) {
+                                hitStateInOut.previousRayDistanceMeters = bestRayDistanceMeters;
+                                hitStateInOut.previousSignedDistanceMeters = bestSignedDistanceMeters;
+                                hitStateInOut.rayDistanceMeters = midpointGrazingDistanceMeters;
+                                crossedZero = true;
+                                break;
+                            }
+                        }
                         hitStateInOut.previousRayDistanceMeters = bestRayDistanceMeters;
                         hitStateInOut.previousSignedDistanceMeters = bestSignedDistanceMeters;
                         hitStateInOut.rayDistanceMeters = nextGrazingDistanceMeters;
@@ -323,8 +338,9 @@ bool tryRefineAnalyticalSharpHitBracketed(float3 rayOriginChartMeters, float3 ra
             [loop]
             for (uint grazeIndex = 0u;
                  grazeIndex < 6u && grazeDistanceMeters < maximumRefineDistanceMeters; ++grazeIndex) {
+                const float stepIncrementMeters = min(grazeStepMeters * (1.0 + 0.35 * float(grazeIndex)), 0.06);
                 const float probeDistanceMeters =
-                    min(grazeDistanceMeters + grazeStepMeters * float(grazeIndex + 1u), maximumRefineDistanceMeters);
+                    min(grazeDistanceMeters + stepIncrementMeters, maximumRefineDistanceMeters);
                 const float probeSignedDistanceMeters = evaluateCachedFivePassDistanceMeters(
                     gridUniforms, columnContextClipmap, stratigraphyRecords, stratigraphyIndex, baseContext, recipe,
                     centerCache, coarseHitPoint, rayOriginChartMeters + rayDirectionChartUnit * probeDistanceMeters,
@@ -338,6 +354,22 @@ bool tryRefineAnalyticalSharpHitBracketed(float3 rayOriginChartMeters, float3 ra
                     break;
                 }
                 if (probeSignedDistanceMeters > bestSignedDistanceMeters + 1.0e-4) {
+                    if (bestSignedDistanceMeters < hitToleranceMeters * 0.5) {
+                        const float midpointProbeDistanceMeters = 0.5 * (bestDistanceMeters + probeDistanceMeters);
+                        const float midpointSignedDistanceMeters = evaluateCachedFivePassDistanceMeters(
+                            gridUniforms, columnContextClipmap, stratigraphyRecords, stratigraphyIndex, baseContext,
+                            recipe, centerCache, coarseHitPoint,
+                            rayOriginChartMeters + rayDirectionChartUnit * midpointProbeDistanceMeters,
+                            canonicalFilterWidthMeters, carvingEnvelope, terrainGradientXZ);
+                        if (midpointSignedDistanceMeters <= 0.0) {
+                            previousDistanceMeters = bestDistanceMeters;
+                            previousSignedDistanceMeters = bestSignedDistanceMeters;
+                            currentDistanceMeters = midpointProbeDistanceMeters;
+                            hitSignedDistanceMeters = midpointSignedDistanceMeters;
+                            crossedZero = true;
+                            break;
+                        }
+                    }
                     previousDistanceMeters = bestDistanceMeters;
                     previousSignedDistanceMeters = bestSignedDistanceMeters;
                     currentDistanceMeters = probeDistanceMeters;
@@ -433,8 +465,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     // downward looks inside horizontal radius 135 m are covered across their entire height with zero sky gap.
     const float2 horizontalOriginOffsetMeters = rayOriginChartMeters.xz - gridUniforms.observerChartAndElapsedSeconds.xz;
     const float horizontalDirectionSquared = dot(rayDirectionChartUnit.xz, rayDirectionChartUnit.xz);
-    const float maximumVerticalSpanMeters = min(bandAOuterRadiusMeters * 2.5, farPlaneMeters);
-    float cylinderExitDistanceMeters = maximumVerticalSpanMeters;
+    float cylinderExitDistanceMeters = farPlaneMeters;
     if (horizontalDirectionSquared > 1.0e-5) {
         const float radialProjection = dot(horizontalOriginOffsetMeters, rayDirectionChartUnit.xz);
         const float radialConstant = dot(horizontalOriginOffsetMeters, horizontalOriginOffsetMeters) -
@@ -448,7 +479,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
                bandAOuterRadiusMeters * bandAOuterRadiusMeters) {
         return;
     }
-    float maximumRayDistanceMeters = min(cylinderExitDistanceMeters, maximumVerticalSpanMeters);
+    float maximumRayDistanceMeters = min(cylinderExitDistanceMeters, farPlaneMeters);
     if (existingDepthBits != 0u) {
         const float existingLinearDepthMeters =
             convertVisibilityDepthToLinearMeters(asfloat(existingDepthBits), nearPlaneMeters, farPlaneMeters);
@@ -462,6 +493,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float3 inverseRayDirection = computeSafeInverseRayDirection(rayDirectionChartUnit);
     float startDistanceMeters = nearPlaneMeters;
     if (gridUniforms.activeBrickVerticalBoundsAndLapseRate.z > 0.5) {
+        const float slabMinimumY = gridUniforms.activeBrickVerticalBoundsAndLapseRate.x;
         const float slabMaximumY = gridUniforms.activeBrickVerticalBoundsAndLapseRate.y;
         if (rayOriginChartMeters.y > slabMaximumY) {
             if (rayDirectionChartUnit.y >= -1.0e-5) {
@@ -475,6 +507,13 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         } else if (rayDirectionChartUnit.y > 1.0e-5) {
             const float skyExitDistance = (slabMaximumY - rayOriginChartMeters.y) * inverseRayDirection.y;
             maximumRayDistanceMeters = min(maximumRayDistanceMeters, max(skyExitDistance, nearPlaneMeters));
+        }
+        if (rayDirectionChartUnit.y < -1.0e-5 && rayOriginChartMeters.y >= slabMinimumY) {
+            const float floorExitDistance = (slabMinimumY - rayOriginChartMeters.y) * inverseRayDirection.y;
+            maximumRayDistanceMeters = min(maximumRayDistanceMeters, max(floorExitDistance, nearPlaneMeters));
+        }
+        if (maximumRayDistanceMeters <= startDistanceMeters) {
+            return;
         }
     }
 
@@ -528,12 +567,13 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     }
 
     if (!hitState.foundHit && hitState.rayDistanceMeters < maximumRayDistanceMeters) {
-        // Bounded-step analytical rescue with explicit sign-change bracketing so rays exhausting 224 steps while
-        // skimming a foreground spire never leap over mid-distance pillars.
-        const float rescueStep =
-            clamp((maximumRayDistanceMeters - hitState.rayDistanceMeters) * (1.0 / 32.0), 0.25, 3.0);
+        // Bounded-step analytical rescue with explicit sign-change bracketing and adaptive step span so rays
+        // exhausting 224 steps while skimming a foreground spire cover the entire remaining cylindrical slab.
+        const float remainingSpanMeters = max(maximumRayDistanceMeters - hitState.rayDistanceMeters, 0.0);
+        const float maximumRescueStepMeters = max(3.5, remainingSpanMeters * (1.0 / 60.0));
+        const float rescueStep = clamp(remainingSpanMeters * (1.0 / 64.0), 0.25, maximumRescueStepMeters);
         [loop]
-        for (uint rescueIndex = 0u; rescueIndex < 32u && hitState.rayDistanceMeters < maximumRayDistanceMeters;
+        for (uint rescueIndex = 0u; rescueIndex < 64u && hitState.rayDistanceMeters < maximumRayDistanceMeters;
              ++rescueIndex) {
             const float rescueSignedDistance = evaluateAnalyticalHeightfieldSdfMeters(
                 rayOriginChartMeters + rayDirectionChartUnit * hitState.rayDistanceMeters);
@@ -564,7 +604,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
             }
             hitState.previousRayDistanceMeters = hitState.rayDistanceMeters;
             hitState.previousSignedDistanceMeters = rescueSignedDistance;
-            hitState.rayDistanceMeters += min(max(rescueSignedDistance * 0.62, rescueStep), 3.0);
+            hitState.rayDistanceMeters += min(max(rescueSignedDistance * 0.62, rescueStep), maximumRescueStepMeters);
         }
     }
     if (!hitState.foundHit) {

@@ -1,4 +1,4 @@
-// Cohesive VolumeStack Pass 5 surficial mantle & optical projection (371 lines): repose-bounded talus scree,
+// Cohesive VolumeStack Pass 5 surficial mantle & optical projection (374 lines): repose-bounded talus scree,
 // root-bound soil cap with overhanging turf lip, glacial blue-ice & tensile crevasses, wind-drifted snow, and
 // 100% continuous Band A <-> Band B optical projection (Lekner & Dorf 1988 wet darkening; Kokaly et al. 2017 albedos).
 #pragma once
@@ -148,8 +148,10 @@ SurficialMantleResult evaluateSurficialMantleWithSlowModulators3D(
             const float geometricDepositMeters = nominalDepositMeters * bandACarvingEnvelope;
             // Strictly 1-Lipschitz C^1 union with exposed blocks (never gate SDF talusBlend by 9 cm exposedBlockRockMask
             // transitions, which would create non-Lipschitz trenches around embedded boulders; mask optics instead).
-            const float talusBlend = smoothstep(0.02, 0.24, talusActivity);
-            const float talusSdf = baseHeightfieldDistanceMeters - geometricDepositMeters;
+            // Clamp talusSdf by a thickness-bounded bridge to finalSdf so deep overhangs/arches are never sealed.
+            const float talusBlend = smoothstep(0.02, 0.24, talusActivity) * smoothstep(0.05, 0.18, talusThickness);
+            const float talusSdf =
+                max(baseHeightfieldDistanceMeters, finalSdf - geometricDepositMeters * 2.5) - geometricDepositMeters;
             const float merged = polynomialSmoothMin(finalSdf, talusSdf, max(0.32 * talusBlend, 1.0e-3));
             const float opticalProximity =
                 1.0 - smoothstep(0.0, 0.65, max(baseHeightfieldDistanceMeters - nominalDepositMeters, 0.0));
@@ -185,7 +187,8 @@ SurficialMantleResult evaluateSurficialMantleWithSlowModulators3D(
             (soilCapThickness * gentleSlopeGate * bandACarvingEnvelope + lipExtension) * soilRetention *
             thermalSoilGate * (1.0 - fluidMask);
         if (effectiveSoilMeters > 1.0e-4) {
-            const float soilSdf = groundMantleSdf - effectiveSoilMeters;
+            const float bridgedGroundSdf = max(groundMantleSdf, finalSdf - effectiveSoilMeters * 2.5);
+            const float soilSdf = bridgedGroundSdf - effectiveSoilMeters;
             const float soilBlendRadius = min(0.24, effectiveSoilMeters * 2.0);
             finalSdf = polynomialSmoothMin(finalSdf, soilSdf, soilBlendRadius);
         }
