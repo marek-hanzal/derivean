@@ -1,45 +1,12 @@
-// Cohesive unified GPU VolumeStack evaluator (252 lines): fast scalar SDF (shared identically by Brick Baking and 144 KB
-// Jolt Collision Bubble), center-cached scalar SDF for Band A 4-tap tetrahedron normals (reusing Pass 1 warp Jacobian,
-// Pass 2 horizon bracket, Pass 4 precomputed world joint planes, and Pass 5 slow modulators while keeping Pass 3
-// erosion & Pass 5 scree exact), plus single-hit full optical surface evaluation into ResolvedSurfaceSample.
+// Unified GPU VolumeStack evaluator: fast scalar SDF (shared identically by Brick Baking and 144 KB Jolt Collision
+// Bubble), center-cached scalar SDF for Band A 4-tap tetrahedron normals (reusing Pass 1 warp Jacobian, Pass 2 horizon
+// bracket, Pass 4 precomputed world joint planes, and Pass 5 slow modulators while keeping Pass 3 erosion & Pass 5
+// scree exact), plus single-hit full optical surface evaluation into ResolvedSurfaceSample.
 #pragma once
 
 #include "planet-surface/PlanetChartProjectionCommon.slang"
 #include "sparse-sdf/VolumeStackMantle.slang"
 #include "visibility-buffer/VisibilityBufferCommon.slang"
-
-float evaluateLiveModificationDeltaSdf(float currentSdfMeters, float3 chartPointMeters,
-                                       GpuLiveModificationDelta delta) {
-    const float radiusMeters = max(delta.chartCenterAndRadiusMeters.w, 0.25);
-    const float3 offset = chartPointMeters - delta.chartCenterAndRadiusMeters.xyz;
-    const float horizontalDistance = length(offset.xz);
-    const uint deltaKind = asuint(delta.shapeAndAmplitude.w);
-    const float blendMeters = max(delta.shapeAndAmplitude.z, 0.15);
-
-    if (deltaKind == 1u) {
-        const float verticalScale = max(abs(delta.shapeAndAmplitude.x), 0.25);
-        const float3 normalizedOffset = float3(offset.x / radiusMeters, offset.y / verticalScale, offset.z / radiusMeters);
-        const float cavitySdf = (length(normalizedOffset) - 1.0) * min(radiusMeters, verticalScale);
-        return polynomialSmoothMax(currentSdfMeters, -cavitySdf, blendMeters);
-    }
-    if (deltaKind == 2u) {
-        const float verticalScale = max(abs(delta.shapeAndAmplitude.x), 0.25);
-        const float3 normalizedOffset = float3(offset.x / radiusMeters, offset.y / verticalScale, offset.z / radiusMeters);
-        const float moundSdf = (length(normalizedOffset) - 1.0) * min(radiusMeters, verticalScale);
-        return polynomialSmoothMin(currentSdfMeters, moundSdf, blendMeters);
-    }
-    if (deltaKind == 3u) {
-        const float normalizedRadius = horizontalDistance / radiusMeters;
-        if (normalizedRadius > 1.75) {
-            return currentSdfMeters;
-        }
-        const float bowlDepth = max(delta.shapeAndAmplitude.x, 0.0) * saturate(1.0 - normalizedRadius * normalizedRadius);
-        const float rimRing = max(delta.shapeAndAmplitude.y, 0.0) *
-                              exp(-pow((normalizedRadius - 1.06) / 0.22, 2.0));
-        return currentSdfMeters + bowlDepth - rimRing;
-    }
-    return currentSdfMeters;
-}
 
 bool tryComputeVolumeStackBaseDistanceAndGate(float3 chartPointMeters, GpuColumnContextCell columnContext,
                                               GpuGeologicalStackRecipe recipe, float bandACarvingEnvelope,
@@ -156,10 +123,10 @@ ResolvedSurfaceSample evaluateVolumeStackSurfaceSampleFromCenterCache(
     out float centerSignedDistanceMetersOut, uint outputChannelIdentifier) {
     const float solidBedElevationMeters = columnContext.elevationAndWater.x;
     const float slopeGradient = max(columnContext.elevationAndWater.w, 0.0);
-    const float inverseSlopeNorm = rsqrt(1.0 + slopeGradient * slopeGradient);
+    const float inverseSlopeMagnitude = rsqrt(1.0 + slopeGradient * slopeGradient);
     const float baseSignedDistanceMeters =
         outputChannelIdentifier == visibilityChannelSparseSignedDistanceField
-            ? ((hitChartPointMeters.y - solidBedElevationMeters) * inverseSlopeNorm)
+            ? ((hitChartPointMeters.y - solidBedElevationMeters) * inverseSlopeMagnitude)
             : 0.0;
 
     const DifferentialErosionResult erosionResult = evaluateDifferentialErosion3D(
@@ -177,8 +144,11 @@ ResolvedSurfaceSample evaluateVolumeStackSurfaceSampleFromCenterCache(
 
     const uint columnFlags = (columnContext.packedMetadata >> 24u) & 0xFFu;
     const float moltenPlateFlag = (columnFlags & sparseSdfColumnFlagMoltenPlate) != 0u ? 1.0 : 0.0;
+    const float lapseRateKelvinPerMeter = max(grid.activeBrickVerticalBoundsAndLapseRate.w, 0.0);
     const float temperatureKelvin = max(
-        columnContext.tectonicAndClimate.z - 0.0065 * (hitChartPointMeters.y - columnContext.elevationAndWater.y), 50.0);
+        columnContext.tectonicAndClimate.z -
+            lapseRateKelvinPerMeter * (hitChartPointMeters.y - columnContext.elevationAndWater.y),
+        50.0);
 
     float waterContactProximity = 0.0;
     if ((columnFlags & sparseSdfColumnFlagHasWater) != 0u && moltenPlateFlag < 0.5 &&

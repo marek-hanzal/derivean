@@ -54,7 +54,7 @@ VolumetricMatterShadingResult evaluateVolumetricMatterShading(
     const float glacialBlueIceWeight = saturate(input.cryosphereAndSandWeights.y);
     const float snowIceCover = saturate(snowFirnWeight + glacialBlueIceWeight);
 
-    // Orthonormal chart-curved tangent basis matching VolumetricTerrainCommon.slang bit-for-bit.
+    // Orthonormal chart-curved tangent basis shared across deferred surface shading channels.
     const float3 eastTangentUnit = normalize(float3(1.0, 0.0, 0.0) - radialUpUnit * radialUpUnit.x);
     const float3 southTangentUnit = cross(eastTangentUnit, radialUpUnit);
     const float3 surfaceNormalChartUnit = float3(

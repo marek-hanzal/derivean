@@ -135,7 +135,7 @@ std::optional<std::string> resolveImpactedSurfaceBolideEvent(
         }
         craterHandle = *committedCrater;
     }
-    outcome.newlyImpactedEvents.push_back(std::move(impactRecord));
+    outcome.newlyImpactedEvents.push_back(impactRecord);
 
     if (airburstOccurred) {
         return std::nullopt;
@@ -147,7 +147,7 @@ std::optional<std::string> resolveImpactedSurfaceBolideEvent(
             for (auto& meteoriteBoulder : survivingMeteoriteBoulders) {
                 meteoriteBoulder.pendingLiquidAbsorption = true;
                 meteoriteBoulder.settled = false;
-                newlyLandedLiquidMeteorites.push_back(std::move(meteoriteBoulder));
+                newlyLandedLiquidMeteorites.push_back(meteoriteBoulder);
             }
         }
         return std::nullopt;

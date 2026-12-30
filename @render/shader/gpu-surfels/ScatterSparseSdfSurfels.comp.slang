@@ -1,6 +1,6 @@
-// Cohesive Band A GPU surfel scatter kernel (270 lines): scans each newly-baked 9x9x9 Band A SDF brick for
-// |sdf| < voxelSize crossings, runs 2 Newton-Raphson isosurface projections, orients frames by gradSdf(p), and writes
-// compact 16 B brick-local data-driven surfels into the persistent brick-coupled GPU pool (ALWAYS cycle = false).
+// Band A GPU surfel scatter kernel: scans each newly-baked 9x9x9 Band A SDF brick for |sdf| < voxelSize crossings,
+// runs 2 Newton-Raphson isosurface projections, orients frames by gradSdf(p), and writes compact 16 B brick-local
+// data-driven surfels into the persistent brick-coupled GPU pool (ALWAYS cycle = false).
 #include "gpu-surfels/GpuSurfelSubstrateProfile.slang"
 #include "sparse-sdf/SparseSdfClipmapSampling.slang"
 #include "sparse-sdf/SparseSdfRaymarchCommon.slang"
@@ -41,39 +41,6 @@ SparseSdfBrickBakeJob loadSurfelScatterJob(uint jobIndex) {
 #else
     return scatterJobs[jobIndex];
 #endif
-}
-
-GpuColumnContextCell loadScatterClipmapCell(uint cellIndex) {
-#ifdef DERIVEAN_DXIL
-    return columnContextClipmap.Load<GpuColumnContextCell>(cellIndex * sparseSdfColumnContextCellByteStride);
-#else
-    return columnContextClipmap[cellIndex];
-#endif
-}
-
-GpuGeologicalStackRecipe loadScatterStackRecipe(uint index) {
-#ifdef DERIVEAN_DXIL
-    return stackRecipes.Load<GpuGeologicalStackRecipe>(index * 208u);
-#else
-    return stackRecipes[index];
-#endif
-}
-
-GpuColumnContextCell sampleScatterColumnContext(SparseSdfGridUniforms grid, float2 chartXZ) {
-    const SparseSdfToroidalCornerQuery corners = resolveToroidalClipmapCorners(grid, chartXZ);
-    GpuColumnContextCell fineCell = blendColumnContextCells(
-        loadScatterClipmapCell(corners.index00), loadScatterClipmapCell(corners.index10),
-        loadScatterClipmapCell(corners.index01), loadScatterClipmapCell(corners.index11), corners.bilinearFraction);
-    if (corners.coarseRingBlendWeight > 1.0e-4) {
-        const SparseSdfToroidalCornerQuery coarseCorners =
-            resolveToroidalClipmapCornersForExactRing(grid, chartXZ, corners.ringIndex + 1u);
-        const GpuColumnContextCell coarseCell = blendColumnContextCells(
-            loadScatterClipmapCell(coarseCorners.index00), loadScatterClipmapCell(coarseCorners.index10),
-            loadScatterClipmapCell(coarseCorners.index01), loadScatterClipmapCell(coarseCorners.index11),
-            coarseCorners.bilinearFraction);
-        fineCell = lerpColumnContextCells(fineCell, coarseCell, corners.coarseRingBlendWeight);
-    }
-    return fineCell;
 }
 
 float sampleBrickAtlasLocalDistance(uint slotIndex, float3 localCellCoordinate) {
@@ -227,9 +194,11 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
             const float3 surfaceChartNormalUnit =
                 finalGradientLength > 1.0e-5 ? (finalGradient / finalGradientLength) : float3(0.0, 1.0, 0.0);
 
-            const GpuColumnContextCell columnContext = sampleScatterColumnContext(gridUniforms, projectedPointMeters.xz);
+            const GpuColumnContextCell columnContext =
+                sampleColumnContextCell(gridUniforms, columnContextClipmap, projectedPointMeters.xz);
             const uint packedMetadata = columnContext.packedMetadata;
-            const GpuGeologicalStackRecipe stackRecipe = loadScatterStackRecipe(packedMetadata & 0x3FFu);
+            const GpuGeologicalStackRecipe stackRecipe =
+                loadGeologicalStackRecipeFromBuffer(stackRecipes, packedMetadata & 0x3FFu);
             const uint stratigraphyIndex = (packedMetadata >> 10u) & 0x3FFu;
 
             UnpackedGpuSurfel synthesizedSurfel;

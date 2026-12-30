@@ -44,8 +44,11 @@ bool synthesizeDataDrivenSurfelAtSurface(
     const uint columnFlags = (columnContext.packedMetadata >> 24u) & 0xFFu;
     const bool isMoltenPlate = (columnFlags & sparseSdfColumnFlagMoltenPlate) != 0u;
     const bool hasActiveFluid = (columnFlags & sparseSdfColumnFlagHasActiveFluidSurface) != 0u;
+    const float lapseRateKelvinPerMeter = max(gridUniforms.activeBrickVerticalBoundsAndLapseRate.w, 0.0);
     const float temperatureKelvin = max(
-        columnContext.tectonicAndClimate.z - 0.0065 * (surfaceChartMeters.y - columnContext.elevationAndWater.y), 50.0);
+        columnContext.tectonicAndClimate.z -
+            lapseRateKelvinPerMeter * (surfaceChartMeters.y - columnContext.elevationAndWater.y),
+        50.0);
     if (isMoltenPlate || temperatureKelvin > 580.0) {
         return false;
     }
@@ -59,8 +62,9 @@ bool synthesizeDataDrivenSurfelAtSurface(
     // Evaluate continuous VolumeStack mantle optics once at the exact projected SDF isosurface point.
     const float solidBedElevationMeters = columnContext.elevationAndWater.x;
     const float columnSlopeGradient = max(columnContext.elevationAndWater.w, 0.0);
-    const float inverseColumnSlopeNorm = rsqrt(1.0 + columnSlopeGradient * columnSlopeGradient);
-    const float baseSignedDistanceMeters = (surfaceChartMeters.y - solidBedElevationMeters) * inverseColumnSlopeNorm;
+    const float inverseColumnSlopeMagnitude = rsqrt(1.0 + columnSlopeGradient * columnSlopeGradient);
+    const float baseSignedDistanceMeters =
+        (surfaceChartMeters.y - solidBedElevationMeters) * inverseColumnSlopeMagnitude;
     const StratigraphicWarpSample warpSample =
         evaluateStratigraphicWarp3D(gridUniforms, surfaceChartMeters, columnContext, stackRecipe, 0.12);
     const StratigraphicHorizonSample horizonSample = evaluateStratigraphicHorizons3D(
@@ -99,9 +103,9 @@ bool synthesizeDataDrivenSurfelAtSurface(
     const float finePatch =
         0.5 + 0.5 * evaluateWorldLockedNoiseSigned(gridUniforms, surfaceChartMeters, 0.48, 0xC83F29u);
 
+    const SurfaceMatterOpticalRow substrateMatterRow = lookupSurfaceMatterOpticalRow(mantleResult.primaryMatterClass);
     const float organicTurfAffinity =
-        saturate(vegetationCover * 1.18 + (mantleResult.primaryMatterClass == 9u ? 0.42 : 0.0) +
-                 (mantleResult.primaryMatterClass == 7u ? 0.16 : 0.0)) *
+        saturate(vegetationCover * 1.18 + substrateMatterRow.organicCoverAffinity) *
         temperateOrganicGate * (1.0 - snowIceCover) * submergenceGate;
 
     // 1. Slender compliant foliage tufts (grasses, sedges, ferns on vegetated humus slopes & ledges).
@@ -120,8 +124,7 @@ bool synthesizeDataDrivenSurfelAtSurface(
         lerp(0.45, 1.0, macroPatch) * (0.68 + 0.32 * mediumPatch);
 
     // 3. Grounded angular scree, talus fragments, stream-bar cobbles, ejecta clasts, and moraine gravel.
-    const float screeMatterAffinity =
-        (mantleResult.primaryMatterClass == 6u || mantleResult.primaryMatterClass == 8u) ? 0.65 : 0.0;
+    const float screeMatterAffinity = substrateMatterRow.granularClastAffinity;
     const float streamBarPebbleAffinity =
         saturate(max(fluidMask, wetness) * smoothstep(0.52, 0.88, upwardFacingCosine) *
                  (1.0 - smoothstep(0.40, 0.72, waterDepthMeters)));
@@ -183,36 +186,36 @@ bool synthesizeDataDrivenSurfelAtSurface(
 
     const float patchToneScale = lerp(0.86, 1.14, macroPatch) * lerp(0.93, 1.07, mediumPatch) * lerp(0.93, 1.07, toneHash);
     if (profileHash < foliageTuftWeight) {
+        const SurfelSubstrateOpticalRow foliageRow = surfelSubstrateOpticalTable[surfelOpticalRowFoliageTuft];
         shapeProfileCode = gpuSurfelShapeProfileFoliageTuft;
         organicFoliage = true;
         radiusMeters = clamp(lerp(0.044, 0.106, scaleHash) * organicRingScale, 0.036, 0.38);
         aspectRatio = clamp(lerp(0.95, 1.68, aspectHash) * outerFlattenFactor, 0.42, 1.72);
-        const float3 emeraldTurf = float3(0.048, 0.104, 0.030);
-        const float3 warmMeadowOlive = float3(0.088, 0.114, 0.038);
-        const float3 mutedHeatherSedge = float3(0.104, 0.082, 0.044);
-        const float3 botanicalDrift = lerp(lerp(emeraldTurf, warmMeadowOlive, macroPatch), mutedHeatherSedge,
-                                           saturate((1.0 - wetness) * 0.44 * (1.0 - mediumPatch)));
+        const float3 botanicalDrift =
+            lerp(lerp(foliageRow.primaryLinearAlbedoRgb, foliageRow.secondaryLinearAlbedoRgb, macroPatch),
+                 foliageRow.tertiaryLinearAlbedoRgb, saturate((1.0 - wetness) * 0.44 * (1.0 - mediumPatch)));
         albedoRgb = lerp(mantleResult.linearAlbedoRgb, botanicalDrift, 0.58) * patchToneScale;
-        roughness = lerp(0.72, 0.90, toneHash);
+        roughness = lerp(foliageRow.minimumRoughness, foliageRow.maximumRoughness, toneHash);
         complianceOrWetness = lerp(0.55, 1.0, aspectHash);
         normalEmbedFraction = 0.16;
         const float3 upwardGrowthNormal = normalize(lerp(surfaceChartNormalUnit, float3(0.0, 1.0, 0.0), 0.58));
         orientedChartNormal = normalize(upwardGrowthNormal + float3(tiltHashA * 0.46, 0.0, tiltHashB * 0.46));
     } else if (profileHash < foliageTuftWeight + cushionOrganicWeight) {
+        const SurfelSubstrateOpticalRow cushionRow = surfelSubstrateOpticalTable[surfelOpticalRowOrganicCushion];
         shapeProfileCode = gpuSurfelShapeProfileCushion;
         organicFoliage = true;
         const float lushBotanicalGate = saturate(vegetationCover * 1.45);
         const float bareRockScale = lerp(0.58, 1.0, lushBotanicalGate);
         radiusMeters = clamp(lerp(0.042, 0.100, scaleHash) * bareRockScale * organicRingScale, 0.024, 0.38);
         aspectRatio = clamp(lerp(0.38, 0.68, aspectHash) * outerFlattenFactor, 0.22, 0.72);
-        const float3 deepVelvetMoss = float3(0.042, 0.092, 0.028);
-        const float3 sageHeatherCushion = float3(0.084, 0.096, 0.042);
-        const float3 mineralBiofilmTint = mantleResult.linearAlbedoRgb * float3(0.84, 0.90, 0.78);
-        const float3 cushionPalette = lerp(mineralBiofilmTint,
-                                           lerp(sageHeatherCushion, deepVelvetMoss, saturate(wetness * 0.55 + macroPatch * 0.45)),
-                                           lushBotanicalGate);
+        const float3 mineralBiofilmTint = mantleResult.linearAlbedoRgb * cushionRow.tertiaryLinearAlbedoRgb;
+        const float3 cushionPalette = lerp(
+            mineralBiofilmTint,
+            lerp(cushionRow.secondaryLinearAlbedoRgb, cushionRow.primaryLinearAlbedoRgb,
+                 saturate(wetness * 0.55 + macroPatch * 0.45)),
+            lushBotanicalGate);
         albedoRgb = lerp(mantleResult.linearAlbedoRgb, cushionPalette, lerp(0.35, 0.58, lushBotanicalGate)) * patchToneScale;
-        roughness = lerp(0.78, 0.94, toneHash);
+        roughness = lerp(cushionRow.minimumRoughness, cushionRow.maximumRoughness, toneHash);
         complianceOrWetness = lerp(0.10, 0.28, scaleHash) * lushBotanicalGate;
         normalEmbedFraction = 0.08;
         orientedChartNormal = normalize(surfaceChartNormalUnit + float3(tiltHashA * 0.22, 0.0, tiltHashB * 0.22));
@@ -234,16 +237,13 @@ bool synthesizeDataDrivenSurfelAtSurface(
         radiusMeters = clamp(lerp(0.038, 0.098, scaleHash) * organicRingScale, 0.032, 0.34);
         aspectRatio = clamp(lerp(0.22, 0.42, aspectHash) * outerFlattenFactor, 0.18, 0.44);
         const bool isSnowDriftCluster = snowClusterWeight >= litterMatWeight;
-        if (isSnowDriftCluster) {
-            albedoRgb = lerp(mantleResult.linearAlbedoRgb, float3(0.84, 0.88, 0.94), 0.42) * lerp(0.94, 1.04, toneHash);
-            roughness = lerp(0.44, 0.62, toneHash);
-            complianceOrWetness = 0.22;
-        } else {
-            const float3 humusDuff = float3(0.070, 0.056, 0.032);
-            albedoRgb = lerp(mantleResult.linearAlbedoRgb, humusDuff, 0.46) * patchToneScale;
-            roughness = lerp(0.82, 0.95, toneHash);
-            complianceOrWetness = wetness * 0.60;
-        }
+        const SurfelSubstrateOpticalRow matRow = surfelSubstrateOpticalTable[
+            isSnowDriftCluster ? surfelOpticalRowCryosphereDrift : surfelOpticalRowOrganicLitter];
+        const float matBlendWeight = isSnowDriftCluster ? 0.42 : 0.46;
+        const float matToneScale = isSnowDriftCluster ? lerp(0.94, 1.04, toneHash) : patchToneScale;
+        albedoRgb = lerp(mantleResult.linearAlbedoRgb, matRow.primaryLinearAlbedoRgb, matBlendWeight) * matToneScale;
+        roughness = lerp(matRow.minimumRoughness, matRow.maximumRoughness, toneHash);
+        complianceOrWetness = isSnowDriftCluster ? 0.22 : (wetness * 0.60);
         normalEmbedFraction = 0.05;
         orientedChartNormal = normalize(surfaceChartNormalUnit + float3(tiltHashA * 0.14, 0.0, tiltHashB * 0.14));
     }

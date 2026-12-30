@@ -13,7 +13,7 @@ namespace derivean::engine::test::detail {
 // Verifies physical ArchetypeLodContext self-gating:
 // 1. Macro landforms retain full-height macro silhouette out to the 524+ km planetary horizon (never attenuated toward
 // 0).
-// 2. 3D Dual Contouring overhangs self-gate strictly to 0.0f beyond lodLevel > 2 or horizontalFilterWidthMeters > 2.0
+// 2. 3D Band A overhangs self-gate strictly to 0.0f beyond lodLevel > 2 or horizontalFilterWidthMeters > 2.0
 // m.
 // 3. Micro-clutter self-gates cleanly to zero instances beyond its physical distance / meters-per-pixel visibility
 // cutoff.

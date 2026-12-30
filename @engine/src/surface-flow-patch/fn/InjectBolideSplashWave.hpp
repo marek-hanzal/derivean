@@ -15,10 +15,10 @@ namespace derivean::engine::surfaceFlowPatch {
 [[nodiscard]] bool injectBolideSplashWaveAcrossSurfaceFlowPatches(
     std::span<LocalSurfaceFlowPatch*> patches, const surfaceBolides::LiveBolideImpactEventRecord& impactEvent,
     double* netVolumeChangeCubicMetersOut = nullptr, double* netMassChangeKilogramsOut = nullptr,
-    double* netEnthalpyChangeJoulesOut = nullptr, double* depositedShockThermalEnergyJoulesOut = nullptr) noexcept;
+    double* netEnthalpyChangeJoulesOut = nullptr, double* depositedShockThermalEnergyJoulesOut = nullptr);
 
 [[nodiscard]] bool injectBolideSplashWaveIntoSurfaceFlowPatch(
     LocalSurfaceFlowPatch& patch, const surfaceBolides::LiveBolideImpactEventRecord& impactEvent,
-    double* netVolumeChangeCubicMetersOut = nullptr) noexcept;
+    double* netVolumeChangeCubicMetersOut = nullptr);
 
 } // namespace derivean::engine::surfaceFlowPatch

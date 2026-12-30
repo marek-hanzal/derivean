@@ -1,7 +1,8 @@
 #pragma once
 
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
-#include "sparse-sdf/schema/SparseSdfGpuSchemas.hpp"
+#include "sparse-sdf/schema/CollisionBubbleUniforms.hpp"
+#include "sparse-sdf/schema/SparseSdfGridUniforms.hpp"
 #include "surface-player-collision/schema/LocalSignedDistanceCollisionField.hpp"
 
 #include <SDL3/SDL_gpu.h>
@@ -15,8 +16,8 @@ namespace derivean::render::sparseSdf {
 
 // Double-buffered async 144 KB (48x32x48 @ 0.5 m binary16) GPU->CPU Jolt collision bubble readback service using
 // SDL_DownloadFromGPUBuffer + SDL_QueryGPUFence. Runs EvaluateCollisionBubbleSdf.comp (single-source Slang VolumeStack
-// SDF, zero C++ mirror!), triggering non-blocking async prefetch on > 6 m player movement and one-shot sync readback
-// strictly on initial walking landing, teleport, or chart re-anchor.
+// SDF, zero C++ mirror!), triggering non-blocking async prefetch on > 4.5 m horizontal / > 2.0 m vertical movement and
+// one-shot sync readback on initial walking landing, mode switch, teleport, chart re-anchor, or margin escape.
 class CollisionBubbleReadbackController final {
   public:
     CollisionBubbleReadbackController() = default;
@@ -32,16 +33,15 @@ class CollisionBubbleReadbackController final {
     void pollCompletedReadbacks() noexcept;
 
     // Records desire to refresh collision bubble once the current main frame's ColumnContextClipmap upload submits.
-    void requestRefreshIfNeeded(glm::vec3 playerChartMeters, glm::dvec3 chartUp, glm::dvec3 chartEast,
-                                double planetRadiusMeters, std::uint64_t reliefRevision,
-                                bool requireImmediateBlockingSync) noexcept;
+    void requestRefreshIfNeeded(glm::vec3 bubbleCenterChartMeters, glm::dvec3 chartUp, glm::dvec3 chartEast,
+                                double planetRadiusMeters, std::uint64_t sourceMatterRevision,
+                                std::uint64_t liveOverlayRevision, bool requireImmediateBlockingSync) noexcept;
 
     // Executes queued 144 KB compute + SDL_DownloadFromGPUBuffer on a dedicated command buffer right after the main
     // frame submits so ColumnContextClipmap is already resident on the GPU queue (zero frame stalls during movement!).
     void dispatchQueuedReadbackAfterSubmit(const SparseSdfGridUniforms& gridUniforms,
                                            SDL_GPUBuffer* columnContextClipmapBuffer, SDL_GPUBuffer* stackRecipesBuffer,
-                                           SDL_GPUBuffer* stratigraphyRecordsBuffer,
-                                           SDL_GPUBuffer* liveModificationDeltasBuffer) noexcept;
+                                           SDL_GPUBuffer* stratigraphyRecordsBuffer) noexcept;
 
     [[nodiscard]] std::shared_ptr<const engine::surfaceExplorer::LocalSignedDistanceCollisionField>
     latestCollisionField() const noexcept {
@@ -66,6 +66,8 @@ class CollisionBubbleReadbackController final {
         glm::dvec3 chartEast{1.0, 0.0, 0.0};
         double planetRadiusMeters = 0.0;
         std::uint64_t revision = 0U;
+        std::uint64_t sourceMatterRevision = 0U;
+        std::uint64_t liveOverlayRevision = 0U;
         bool inFlight = false;
     };
 
@@ -78,7 +80,8 @@ class CollisionBubbleReadbackController final {
     std::shared_ptr<const engine::surfaceExplorer::LocalSignedDistanceCollisionField> latestField_;
 
     glm::vec3 lastDispatchedCenterMeters_{0.0f, 0.0f, 0.0f};
-    std::uint64_t lastDispatchedRevision_ = 0U;
+    std::uint64_t lastDispatchedSourceMatterRevision_ = 0U;
+    std::uint64_t lastDispatchedLiveOverlayRevision_ = 0U;
     std::uint64_t nextRevisionNumber_ = 1U;
     std::uint64_t minimumValidRevision_ = 0U;
     bool hasDispatchedAny_ = false;
@@ -88,7 +91,8 @@ class CollisionBubbleReadbackController final {
     glm::dvec3 queuedChartUp_{0.0, 1.0, 0.0};
     glm::dvec3 queuedChartEast_{1.0, 0.0, 0.0};
     double queuedPlanetRadiusMeters_ = 0.0;
-    std::uint64_t queuedReliefRevision_ = 0U;
+    std::uint64_t queuedSourceMatterRevision_ = 0U;
+    std::uint64_t queuedLiveOverlayRevision_ = 0U;
     bool initialized_ = false;
 };
 

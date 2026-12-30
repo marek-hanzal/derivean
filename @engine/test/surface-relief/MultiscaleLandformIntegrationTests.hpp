@@ -670,7 +670,7 @@ namespace derivean::engine::test {
         double checksum = 0.0;
         const auto startTime = std::chrono::steady_clock::now();
         for (int index = 0; index < benchmarkCount; ++index) {
-            double bed = -2'200.0 - static_cast<double>(index & 15);
+            double bed = -2'200.0 - static_cast<double>(static_cast<unsigned>(index) & 15U);
             const auto result = surfaceExplorer::applyMultiscaleLandformRelief(abyssalInputs, bed);
             checksum += bed + result.elevationDeltaMeters;
         }
@@ -946,8 +946,8 @@ namespace derivean::engine::test {
                 for (int column = 0; column < gridSide; ++column) {
                     const double eastOffset = static_cast<double>(column - 20) * gridSpacingMeters;
                     const double southOffset = static_cast<double>(row - 20) * gridSpacingMeters;
-                    sampled[static_cast<std::size_t>(row * gridSide + column)] =
-                        evaluateAtOffset(eastOffset, southOffset);
+                    sampled[static_cast<std::size_t>(row) * static_cast<std::size_t>(gridSide) +
+                            static_cast<std::size_t>(column)] = evaluateAtOffset(eastOffset, southOffset);
                 }
             }
             double coarseMaximumSlopeDegrees = 0.0;
@@ -956,11 +956,14 @@ namespace derivean::engine::test {
             double extremumSouthMeters = 0.0;
             for (int row = 1; row < gridSide - 1; ++row) {
                 for (int column = 1; column < gridSide - 1; ++column) {
-                    const double center = sampled[static_cast<std::size_t>(row * gridSide + column)];
-                    const double eastPlus = sampled[static_cast<std::size_t>(row * gridSide + column + 1)];
-                    const double eastMinus = sampled[static_cast<std::size_t>(row * gridSide + column - 1)];
-                    const double southPlus = sampled[static_cast<std::size_t>((row + 1) * gridSide + column)];
-                    const double southMinus = sampled[static_cast<std::size_t>((row - 1) * gridSide + column)];
+                    const std::size_t rowIndex = static_cast<std::size_t>(row);
+                    const std::size_t columnIndex = static_cast<std::size_t>(column);
+                    const std::size_t stride = static_cast<std::size_t>(gridSide);
+                    const double center = sampled[rowIndex * stride + columnIndex];
+                    const double eastPlus = sampled[rowIndex * stride + columnIndex + 1U];
+                    const double eastMinus = sampled[rowIndex * stride + columnIndex - 1U];
+                    const double southPlus = sampled[(rowIndex + 1U) * stride + columnIndex];
+                    const double southMinus = sampled[(rowIndex - 1U) * stride + columnIndex];
                     if ((center >= eastPlus && center >= eastMinus && center >= southPlus && center >= southMinus) ||
                         (center <= eastPlus && center <= eastMinus && center <= southPlus && center <= southMinus)) {
                         if (localExtremumCount == 0) {
@@ -981,7 +984,8 @@ namespace derivean::engine::test {
             std::array<double, static_cast<std::size_t>(fineSide * fineSide)> fineSampled{};
             for (int row = 0; row < fineSide; ++row) {
                 for (int column = 0; column < fineSide; ++column) {
-                    fineSampled[static_cast<std::size_t>(row * fineSide + column)] =
+                    fineSampled[static_cast<std::size_t>(row) * static_cast<std::size_t>(fineSide) +
+                                static_cast<std::size_t>(column)] =
                         evaluateAtOffset(extremumEastMeters + static_cast<double>(column - 10) * fineSpacingMeters,
                                          extremumSouthMeters + static_cast<double>(row - 10) * fineSpacingMeters);
                 }
@@ -990,11 +994,14 @@ namespace derivean::engine::test {
             double maximumSlopeDegrees = coarseMaximumSlopeDegrees;
             for (int row = 1; row < fineSide - 1; ++row) {
                 for (int column = 1; column < fineSide - 1; ++column) {
-                    const double center = fineSampled[static_cast<std::size_t>(row * fineSide + column)];
-                    const double eastPlus = fineSampled[static_cast<std::size_t>(row * fineSide + column + 1)];
-                    const double eastMinus = fineSampled[static_cast<std::size_t>(row * fineSide + column - 1)];
-                    const double southPlus = fineSampled[static_cast<std::size_t>((row + 1) * fineSide + column)];
-                    const double southMinus = fineSampled[static_cast<std::size_t>((row - 1) * fineSide + column)];
+                    const std::size_t rowIndex = static_cast<std::size_t>(row);
+                    const std::size_t columnIndex = static_cast<std::size_t>(column);
+                    const std::size_t stride = static_cast<std::size_t>(fineSide);
+                    const double center = fineSampled[rowIndex * stride + columnIndex];
+                    const double eastPlus = fineSampled[rowIndex * stride + columnIndex + 1U];
+                    const double eastMinus = fineSampled[rowIndex * stride + columnIndex - 1U];
+                    const double southPlus = fineSampled[(rowIndex + 1U) * stride + columnIndex];
+                    const double southMinus = fineSampled[(rowIndex - 1U) * stride + columnIndex];
                     maximumProminence = std::max(
                         maximumProminence, std::abs(center - 0.25 * (eastPlus + eastMinus + southPlus + southMinus)));
                     const double finiteSlope = std::hypot((eastPlus - eastMinus) / (2.0 * fineSpacingMeters),

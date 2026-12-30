@@ -287,19 +287,21 @@ namespace derivean::engine::test {
                 maximumPlateauExposure = std::max(maximumPlateauExposure, result.seaCliffExposureWeight);
                 maximumPlateauSlope =
                     std::max(maximumPlateauSlope, std::hypot(0.01 + result.gradientEast, result.gradientNorth));
-                plateauElevations[static_cast<std::size_t>(row * plateauSide + column)] =
-                    35.0 + result.coastalElevationDeltaMeters;
+                plateauElevations[static_cast<std::size_t>(row) * static_cast<std::size_t>(plateauSide) +
+                                  static_cast<std::size_t>(column)] = 35.0 + result.coastalElevationDeltaMeters;
             }
         }
         double maximumPlateauBowlBumpMeters = 0.0;
         for (int row = 1; row < plateauSide - 1; ++row) {
             for (int column = 1; column < plateauSide - 1; ++column) {
-                const double center = plateauElevations[static_cast<std::size_t>(row * plateauSide + column)];
-                const double neighborMean =
-                    0.25 * (plateauElevations[static_cast<std::size_t>(row * plateauSide + column + 1)] +
-                            plateauElevations[static_cast<std::size_t>(row * plateauSide + column - 1)] +
-                            plateauElevations[static_cast<std::size_t>((row + 1) * plateauSide + column)] +
-                            plateauElevations[static_cast<std::size_t>((row - 1) * plateauSide + column)]);
+                const std::size_t rowIndex = static_cast<std::size_t>(row);
+                const std::size_t columnIndex = static_cast<std::size_t>(column);
+                const std::size_t stride = static_cast<std::size_t>(plateauSide);
+                const double center = plateauElevations[rowIndex * stride + columnIndex];
+                const double neighborMean = 0.25 * (plateauElevations[rowIndex * stride + columnIndex + 1U] +
+                                                    plateauElevations[rowIndex * stride + columnIndex - 1U] +
+                                                    plateauElevations[(rowIndex + 1U) * stride + columnIndex] +
+                                                    plateauElevations[(rowIndex - 1U) * stride + columnIndex]);
                 maximumPlateauBowlBumpMeters = std::max(maximumPlateauBowlBumpMeters, std::abs(center - neighborMean));
             }
         }
@@ -400,7 +402,8 @@ namespace derivean::engine::test {
         std::array<double, static_cast<std::size_t>(stationarySide * stationarySide)> coastalGrid{};
         for (int row = 0; row < stationarySide; ++row) {
             for (int column = 0; column < stationarySide; ++column) {
-                coastalGrid[static_cast<std::size_t>(row * stationarySide + column)] =
+                coastalGrid[static_cast<std::size_t>(row) * static_cast<std::size_t>(stationarySide) +
+                            static_cast<std::size_t>(column)] =
                     evaluateCurvedCoastalBasalt(static_cast<double>(column - 16), static_cast<double>(row - 16));
             }
         }
@@ -408,11 +411,14 @@ namespace derivean::engine::test {
         double maximumCoastalFiniteSlope = 0.0;
         for (int row = 1; row < stationarySide - 1; ++row) {
             for (int column = 1; column < stationarySide - 1; ++column) {
-                const double center = coastalGrid[static_cast<std::size_t>(row * stationarySide + column)];
-                const double eastPlus = coastalGrid[static_cast<std::size_t>(row * stationarySide + column + 1)];
-                const double eastMinus = coastalGrid[static_cast<std::size_t>(row * stationarySide + column - 1)];
-                const double northPlus = coastalGrid[static_cast<std::size_t>((row + 1) * stationarySide + column)];
-                const double northMinus = coastalGrid[static_cast<std::size_t>((row - 1) * stationarySide + column)];
+                const std::size_t rowIndex = static_cast<std::size_t>(row);
+                const std::size_t columnIndex = static_cast<std::size_t>(column);
+                const std::size_t stride = static_cast<std::size_t>(stationarySide);
+                const double center = coastalGrid[rowIndex * stride + columnIndex];
+                const double eastPlus = coastalGrid[rowIndex * stride + columnIndex + 1U];
+                const double eastMinus = coastalGrid[rowIndex * stride + columnIndex - 1U];
+                const double northPlus = coastalGrid[(rowIndex + 1U) * stride + columnIndex];
+                const double northMinus = coastalGrid[(rowIndex - 1U) * stride + columnIndex];
                 maximumNeedleProminenceMeters =
                     std::max(maximumNeedleProminenceMeters,
                              std::abs(center - 0.25 * (eastPlus + eastMinus + northPlus + northMinus)));
@@ -941,7 +947,7 @@ namespace derivean::engine::test {
         const auto start = std::chrono::steady_clock::now();
         for (int index = 0; index < iterations; ++index) {
             auto query = baseQuery;
-            query.surfaceDirectionUnit.x += static_cast<double>(index & 1023) * 1.0e-7;
+            query.surfaceDirectionUnit.x += static_cast<double>(static_cast<unsigned>(index) & 1023U) * 1.0e-7;
             sink += surfaceExplorer::evaluateCoastalAndAeolianRelief(query).elevationDeltaMeters;
         }
         const double elapsedNanoseconds =

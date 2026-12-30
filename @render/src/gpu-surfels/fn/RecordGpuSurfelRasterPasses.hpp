@@ -6,7 +6,7 @@
 #include "gpu-surfels/schema/GpuSurfelFrameUniforms.hpp"
 #include "gpu-surfels/schema/GpuSurfelResetUniforms.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
-#include "sparse-sdf/schema/SparseSdfGpuSchemas.hpp"
+#include "sparse-sdf/schema/SparseSdfGridUniforms.hpp"
 #include "visibility-buffer/constant/VisibilityBufferConstants.hpp"
 #include "visibility-buffer/schema/VisibilityBufferResources.hpp"
 #include "visibility-buffer/schema/VisibilityFrameUniforms.hpp"

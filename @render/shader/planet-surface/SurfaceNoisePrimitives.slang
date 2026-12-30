@@ -118,30 +118,32 @@ float evaluateScalarValueNoiseTwoDimensional(uint2 baseCell, float2 cellOffset, 
 }
 
 // Exact dyadic rational coordinate split preserves bit-identical noise phase across uint32 chart origin rebases.
-float4 evaluateRebaseInvariantOctaveThreeDimensional(uint3 biasedVoxelCell, float3 voxelFraction, uint numerator,
-                                                     uint shiftBits, uint3 seedSalt) {
+void resolveDyadicRationalCell(uint3 biasedVoxelCell, float3 voxelFraction, uint numerator, uint shiftBits,
+                               uint3 seedSalt, out uint3 baseCellOut, out float3 offsetOut) {
     const uint remainderMask = (1u << shiftBits) - 1u;
     const float inverseDenominator = 1.0 / float(1u << shiftBits);
     const uint3 quotient = biasedVoxelCell >> shiftBits;
     const uint3 remainder = biasedVoxelCell & remainderMask;
     const uint3 scaledRemainder = remainder * numerator;
-    const uint3 baseCell = quotient * numerator + (scaledRemainder >> shiftBits) + seedSalt;
-    const float3 offset = float3(scaledRemainder & remainderMask) * inverseDenominator +
-                          voxelFraction * (float(numerator) * inverseDenominator);
+    baseCellOut = quotient * numerator + (scaledRemainder >> shiftBits) + seedSalt;
+    offsetOut = float3(scaledRemainder & remainderMask) * inverseDenominator +
+                voxelFraction * (float(numerator) * inverseDenominator);
+}
+
+float4 evaluateRebaseInvariantOctaveThreeDimensional(uint3 biasedVoxelCell, float3 voxelFraction, uint numerator,
+                                                     uint shiftBits, uint3 seedSalt) {
+    uint3 baseCell;
+    float3 offset;
+    resolveDyadicRationalCell(biasedVoxelCell, voxelFraction, numerator, shiftBits, seedSalt, baseCell, offset);
     return evaluateQuinticGradientNoiseThreeDimensional(baseCell, offset);
 }
 
 // Value-only rebase-invariant 3D octave (zero analytical gradient or derivative computation).
 float evaluateRebaseInvariantScalarOctaveThreeDimensional(uint3 biasedVoxelCell, float3 voxelFraction, uint numerator,
                                                           uint shiftBits, uint3 seedSalt) {
-    const uint remainderMask = (1u << shiftBits) - 1u;
-    const float inverseDenominator = 1.0 / float(1u << shiftBits);
-    const uint3 quotient = biasedVoxelCell >> shiftBits;
-    const uint3 remainder = biasedVoxelCell & remainderMask;
-    const uint3 scaledRemainder = remainder * numerator;
-    const uint3 baseCell = quotient * numerator + (scaledRemainder >> shiftBits) + seedSalt;
-    const float3 offset = float3(scaledRemainder & remainderMask) * inverseDenominator +
-                          voxelFraction * (float(numerator) * inverseDenominator);
+    uint3 baseCell;
+    float3 offset;
+    resolveDyadicRationalCell(biasedVoxelCell, voxelFraction, numerator, shiftBits, seedSalt, baseCell, offset);
     return evaluateScalarValueNoiseThreeDimensional(baseCell, offset);
 }
 

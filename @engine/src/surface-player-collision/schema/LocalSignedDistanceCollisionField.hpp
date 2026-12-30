@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <glm/geometric.hpp>
 #include <glm/vec3.hpp>
 #include <vector>
 
@@ -27,7 +28,7 @@ inline constexpr double localCollisionFieldExtentElevationMeters =
     static_cast<double>(localCollisionFieldSamplesY - 1U) * localCollisionFieldVoxelSpacingMeters;
 inline constexpr double localCollisionFieldExtentSouthMeters =
     static_cast<double>(localCollisionFieldSamplesZ - 1U) * localCollisionFieldVoxelSpacingMeters;
-inline constexpr double localCollisionFieldPrefetchTriggerMeters = 6.0;
+inline constexpr double localCollisionFieldPrefetchTriggerMeters = 4.5;
 
 static_assert(localCollisionFieldTotalSampleCount == 73'728U);
 static_assert(localCollisionFieldByteSize == 147'456U);
@@ -85,6 +86,8 @@ struct LocalSignedDistanceCollisionField {
     std::uint32_t samplesY = localCollisionFieldSamplesY;
     std::uint32_t samplesZ = localCollisionFieldSamplesZ;
     std::uint64_t fieldRevision = 0U;
+    std::uint64_t sourceMatterRevision = 0U;
+    std::uint64_t liveOverlayRevision = 0U;
     std::vector<std::uint16_t> signedDistanceHalfValues;
     bool valid = false;
 
@@ -96,6 +99,23 @@ struct LocalSignedDistanceCollisionField {
     [[nodiscard]] bool isReady() const noexcept {
         return valid && samplesX >= 2U && samplesY >= 2U && samplesZ >= 2U && voxelSpacingMeters > 1.0e-4 &&
                signedDistanceHalfValues.size() == expectedSampleCount();
+    }
+
+    [[nodiscard]] bool matchesContext(const glm::dvec3& expectedChartUp, const glm::dvec3& expectedChartEast,
+                                      double expectedPlanetRadiusMeters, std::uint64_t expectedSourceMatterRevision,
+                                      std::uint64_t expectedLiveOverlayRevision) const noexcept {
+        if (!isReady()) {
+            return false;
+        }
+        if (planetRadiusMeters > 0.0 && std::abs(planetRadiusMeters - expectedPlanetRadiusMeters) > 1.0) {
+            return false;
+        }
+        if (glm::dot(chartUp, expectedChartUp) < 1.0 - 1.0e-12 ||
+            glm::dot(chartEast, expectedChartEast) < 1.0 - 1.0e-12) {
+            return false;
+        }
+        return sourceMatterRevision == expectedSourceMatterRevision &&
+               liveOverlayRevision == expectedLiveOverlayRevision;
     }
 
     [[nodiscard]] float sampleGridCornerMeters(std::uint32_t indexX, std::uint32_t indexY,

@@ -1,5 +1,5 @@
-// Deterministic planet-fixed procedural weathering field primitives shared across Band A (VolumetricTerrain) and
-// Band B (CdlodTerrain): screen-space Weingarten curvature (Rusinkiewicz 2004), ledge-anchored radial-up-aligned
+// Deterministic planet-fixed procedural weathering field primitives shared across Band A (SparseSdfTerrain) and
+// Band B/C (GpuTerrainMeshlet): screen-space Weingarten curvature (Rusinkiewicz 2004), ledge-anchored radial-up-aligned
 // vertical desert varnish / mineral runoff streaks (Potter & Rossman 1977), and discrete stochastic microfacet
 // normal perturbation glints (Jakob et al. 2014). Zero bitmap textures, zero biome branches (docs/credits.md).
 #pragma once

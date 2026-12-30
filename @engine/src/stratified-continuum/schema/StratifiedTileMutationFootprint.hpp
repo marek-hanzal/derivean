@@ -6,7 +6,7 @@
 namespace derivean::engine::stratifiedContinuum {
 
 // Recorded localized 3D tile-tangent footprint for one mutation revision of StratifiedMatterVolumeTileCache,
-// enabling VolumetricTerrainBrickCache and Jolt collision to evict strictly overlapping bricks.
+// enabling SparseSignedDistanceRenderer brick pools and Jolt collision to evict strictly overlapping bricks.
 struct StratifiedTileMutationFootprint {
     std::uint64_t mutationRevision = 0U;
     glm::dvec3 centerDirectionUnit{0.0, 1.0, 0.0};

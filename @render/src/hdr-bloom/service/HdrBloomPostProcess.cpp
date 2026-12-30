@@ -214,9 +214,9 @@ bool HdrBloomPostProcess::applyBloomAndResolve(SDL_GPUCommandBuffer* commands, S
                 : fineMip.heightPixels;
         if (clampToOriginViewport &&
             (dispatchWidthPixels < fineMip.widthPixels || dispatchHeightPixels < fineMip.heightPixels)) {
-            const SDL_Rect scissorRect{0, 0, static_cast<int>(dispatchWidthPixels),
-                                       static_cast<int>(dispatchHeightPixels)};
-            SDL_SetGPUScissor(upsamplePass, &scissorRect);
+            const SDL_Rect scissorRectangle{0, 0, static_cast<int>(dispatchWidthPixels),
+                                            static_cast<int>(dispatchHeightPixels)};
+            SDL_SetGPUScissor(upsamplePass, &scissorRectangle);
         }
         const HdrBloomUpsampleUniforms upsampleUniforms{
             .inverseDestinationAndScatterWeight =

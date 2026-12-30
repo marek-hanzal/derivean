@@ -44,26 +44,14 @@ inline void applyRawHydrosphereSurfaceOverlay(const SurfaceHydrosphereReliefFiel
                                               glm::vec3* matteAlbedoRgbInOut = nullptr,
                                               OceanAndSeaIceSurfaceDecomposition* decompositionOut = nullptr,
                                               SurfaceOpticalProperties* opticalPropertiesInOut = nullptr) noexcept {
-    if (decompositionOut != nullptr) {
-        *decompositionOut = OceanAndSeaIceSurfaceDecomposition{
-            .solidBedElevationMeters = elevationMetersInOut,
-            .dryBedAlbedoRgb = matteAlbedoRgbInOut != nullptr ? *matteAlbedoRgbInOut : glm::vec3{0.0f},
-        };
-    }
-    const std::size_t cellCount = hydrosphere.cellWaterDepthMeters.size();
-    if (cellCount == 0U || hydrosphere.cellWaterSurfaceElevationMeters.size() != cellCount ||
-        vertexCellIndices[0U] >= cellCount || vertexCellIndices[1U] >= cellCount ||
-        vertexCellIndices[2U] >= cellCount) {
+    const detail::PreparedHydrosphereWetBasinOverlay prepared =
+        detail::prepareHydrosphereWetBasinOverlay(hydrosphere, vertexCellIndices, barycentricWeights,
+                                                  elevationMetersInOut, matteAlbedoRgbInOut, decompositionOut);
+    if (!prepared.wetBasin.valid) {
         return;
     }
-
-    const bool hasIceData = hydrosphere.cellSurfaceIceFraction.size() == cellCount &&
-                            hydrosphere.cellSeaIceThicknessMeters.size() == cellCount;
-    const detail::ResolvedHydrosphereWetBasin wetBasin =
-        detail::resolveHydrosphereWetBasin(hydrosphere, vertexCellIndices, barycentricWeights, hasIceData);
-    if (!wetBasin.valid) {
-        return;
-    }
+    const bool hasIceData = prepared.hasIceData;
+    const detail::ResolvedHydrosphereWetBasin& wetBasin = prepared.wetBasin;
 
     const double localWaterSurfaceElevationMeters = wetBasin.localWaterSurfaceElevationMeters;
     const double rawWaterDepthMeters = localWaterSurfaceElevationMeters - elevationMetersInOut;

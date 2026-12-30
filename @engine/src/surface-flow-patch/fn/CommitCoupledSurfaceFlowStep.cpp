@@ -78,7 +78,7 @@ void commitCoupledSurfaceFlowStepToStore(
             return received != 0U;
         });
 
-    const auto commitTile = [&](std::size_t tileIndex) noexcept {
+    const auto commitTile = [&](std::size_t tileIndex) {
         auto& tile = *coupledTiles[tileIndex];
         const auto cellOffset = static_cast<std::ptrdiff_t>(tileIndex * layout.cellsPerTile);
         const auto edgeOffset = static_cast<std::ptrdiff_t>(tileIndex * layout.internalEdgesPerTile);

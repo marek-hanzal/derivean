@@ -46,7 +46,7 @@ inline constexpr std::uint32_t liquidWaterFractionBitMask = 3U;
     return std::bit_cast<float>(packed);
 }
 
-// Mirrors SurfaceAttributeUnpacking.slang unpackSurfaceMatteAlbedo for exact linear RGB matte albedo interpolation.
+// Unpacks sqrt-encoded linear RGB matte albedo from a safe-float word for exact linear RGB interpolation.
 [[nodiscard]] inline glm::vec3 unpackSurfaceMatteAlbedoFromSafeFloat(float packedWord) noexcept {
     const std::uint32_t bits = std::bit_cast<std::uint32_t>(packedWord);
     constexpr float inverseChannelMaximum = 1.0f / 255.0f;

@@ -94,16 +94,22 @@ SurfacePlayerCollisionResult SurfacePlayerCollision::move(
     bool jumping, double gravityMetersPerSecondSquared, double seconds, core::WorkQueue* workQueue) {
     static_cast<void>(workQueue);
     auto& resources = *resources_;
-    if (canUseLocalSignedDistanceCollisionField(explorer, resources.pendingSignedDistanceField, radiusMeters,
+    bool usingSignedDistanceCollision = false;
+    if (canUseLocalSignedDistanceCollisionField(explorer, relief, resources.pendingSignedDistanceField, radiusMeters,
                                                 feetMeters)) {
-        resources.patchState.valid = false;
+        bool rebuiltSignedDistanceBody = false;
         if (refreshLocalSignedDistanceCollisionBody(resources.signedDistanceState, resources.world,
                                                     resources.terrainBody, resources.invalidated,
-                                                    resources.pendingSignedDistanceField)) {
-            ++resources.completedTerrainRebuildCount;
-            resources.world.OptimizeBroadPhase();
+                                                    resources.pendingSignedDistanceField, rebuiltSignedDistanceBody)) {
+            usingSignedDistanceCollision = true;
+            resources.patchState.valid = false;
+            if (rebuiltSignedDistanceBody) {
+                ++resources.completedTerrainRebuildCount;
+                resources.world.OptimizeBroadPhase();
+            }
         }
-    } else {
+    }
+    if (!usingSignedDistanceCollision) {
         deactivateLocalSignedDistanceCollisionBody(resources.signedDistanceState, resources.world,
                                                    resources.terrainBody, resources.invalidated);
         refreshSurfaceCollisionPatchBody(resources.patchState, resources.world, resources.allocator,

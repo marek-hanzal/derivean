@@ -65,21 +65,21 @@ bool InterfaceRenderBackend::initialize(const render::device::GraphicsDevice& gr
             colorTarget.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
             colorTarget.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
 
-            SDL_GPUGraphicsPipelineCreateInfo pipelineInfo{};
-            pipelineInfo.vertex_shader = vertexShader;
-            pipelineInfo.fragment_shader = fragmentShader;
-            pipelineInfo.vertex_input_state.vertex_buffer_descriptions = &vertexBufferDescription;
-            pipelineInfo.vertex_input_state.num_vertex_buffers = 1;
-            pipelineInfo.vertex_input_state.vertex_attributes = attributes;
-            pipelineInfo.vertex_input_state.num_vertex_attributes = 3;
-            pipelineInfo.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-            pipelineInfo.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-            pipelineInfo.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-            pipelineInfo.target_info.color_target_descriptions = &colorTarget;
-            pipelineInfo.target_info.num_color_targets = 1;
-            pipelineInfo.target_info.has_depth_stencil_target = false;
+            SDL_GPUGraphicsPipelineCreateInfo pipelineCreateDescription{};
+            pipelineCreateDescription.vertex_shader = vertexShader;
+            pipelineCreateDescription.fragment_shader = fragmentShader;
+            pipelineCreateDescription.vertex_input_state.vertex_buffer_descriptions = &vertexBufferDescription;
+            pipelineCreateDescription.vertex_input_state.num_vertex_buffers = 1;
+            pipelineCreateDescription.vertex_input_state.vertex_attributes = attributes;
+            pipelineCreateDescription.vertex_input_state.num_vertex_attributes = 3;
+            pipelineCreateDescription.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+            pipelineCreateDescription.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+            pipelineCreateDescription.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+            pipelineCreateDescription.target_info.color_target_descriptions = &colorTarget;
+            pipelineCreateDescription.target_info.num_color_targets = 1;
+            pipelineCreateDescription.target_info.has_depth_stencil_target = false;
 
-            SDL_GPUGraphicsPipeline* pipeline = SDL_CreateGPUGraphicsPipeline(device, &pipelineInfo);
+            SDL_GPUGraphicsPipeline* pipeline = SDL_CreateGPUGraphicsPipeline(device, &pipelineCreateDescription);
             SDL_ReleaseGPUShader(device, vertexShader);
             SDL_ReleaseGPUShader(device, fragmentShader);
             return pipeline;

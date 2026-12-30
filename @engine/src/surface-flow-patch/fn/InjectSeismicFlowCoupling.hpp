@@ -20,14 +20,15 @@ namespace derivean::engine::surfaceFlowPatch {
 // Jointly injects a single world-space Okada (1985)-style coseismic dipole vertical seabed displacement anchored
 // strictly to waveEvent.epicenterDirectionUnit across all participating resident surface-flow tiles, carrying exact
 // donor volume, mass, and enthalpy atomically across tile edges and 4-tile junctions.
-[[nodiscard]] bool injectCoseismicTsunamiAcrossSurfaceFlowPatches(
-    std::span<LocalSurfaceFlowPatch*> patches, const seismicMechanics::SeismicWaveEvent& waveEvent,
-    double* netVolumeChangeCubicMetersOut = nullptr, double* netMassChangeKilogramsOut = nullptr,
-    double* netEnthalpyChangeJoulesOut = nullptr) noexcept;
+[[nodiscard]] bool injectCoseismicTsunamiAcrossSurfaceFlowPatches(std::span<LocalSurfaceFlowPatch*> patches,
+                                                                  const seismicMechanics::SeismicWaveEvent& waveEvent,
+                                                                  double* netVolumeChangeCubicMetersOut = nullptr,
+                                                                  double* netMassChangeKilogramsOut = nullptr,
+                                                                  double* netEnthalpyChangeJoulesOut = nullptr);
 
-[[nodiscard]] bool injectCoseismicTsunamiOffsetIntoSurfaceFlowPatch(
-    LocalSurfaceFlowPatch& patch, const seismicMechanics::SeismicWaveEvent& waveEvent,
-    double* netVolumeChangeCubicMetersOut = nullptr) noexcept;
+[[nodiscard]] bool injectCoseismicTsunamiOffsetIntoSurfaceFlowPatch(LocalSurfaceFlowPatch& patch,
+                                                                    const seismicMechanics::SeismicWaveEvent& waveEvent,
+                                                                    double* netVolumeChangeCubicMetersOut = nullptr);
 
 // Transfers the exact donor-withdrawn ConservedFissureMeltTransaction mass, volume, and enthalpy ONCE across all
 // owning resident LocalSurfaceFlowPatch cells inside the fissure footprint. Strictly returns false with 0.000000

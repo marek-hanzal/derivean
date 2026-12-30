@@ -1,7 +1,8 @@
 #pragma once
 
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
-#include "sparse-sdf/schema/SparseSdfGpuSchemas.hpp"
+#include "sparse-sdf/schema/GpuColumnStratigraphyRecord.hpp"
+#include "sparse-sdf/schema/GpuGeologicalStackRecipe.hpp"
 #include "terrain-archetypes/schema/GeologicalStackRecipe.hpp"
 #include "terrain-archetypes/schema/SharedColumnHorizonProfile.hpp"
 

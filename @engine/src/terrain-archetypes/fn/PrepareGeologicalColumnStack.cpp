@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <numbers>
+#include <utility>
 
 namespace derivean::engine::terrainArchetypes {
 namespace {
@@ -192,10 +193,9 @@ PreparedGeologicalColumnStack prepareGeologicalColumnStackWithHorizons(
 OwnedGeologicalColumnStack prepareGeologicalColumnStack(
     const WorldArchetypeContext& worldContext,
     const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState) noexcept {
-    OwnedGeologicalColumnStack owned{};
-    owned.horizonProfile = prepareColumnHorizonProfile(worldContext, stratigraphyState);
-    owned.columnStack = prepareGeologicalColumnStackWithHorizons(worldContext, &owned.horizonProfile);
-    return owned;
+    SharedColumnHorizonProfile profile = prepareColumnHorizonProfile(worldContext, stratigraphyState);
+    PreparedGeologicalColumnStack stack = prepareGeologicalColumnStackWithHorizons(worldContext, nullptr);
+    return OwnedGeologicalColumnStack{profile, stack};
 }
 
 OwnedGeologicalColumnStack prepareGeologicalColumnStackFromPlanetColumn(

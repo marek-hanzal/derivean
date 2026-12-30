@@ -12,7 +12,7 @@ namespace derivean::render::world {
 
 // Builds and caches a depth-only D32_FLOAT graphics pipeline (zero color targets, empty SurfaceDepthOnly.frag)
 // for either standard [0, 1] shadow cascade rasterization (LESS) or reversed-Z camera depth prepass (GREATER).
-// Shared across PlanetSurface, DynamicSurfaceVoxel, and Slice 3 VolumetricTerrainRenderer.
+// Shared across GpuTerrainMeshlet, GpuFluid, and DynamicSurfaceVoxel shadow cascade passes.
 [[nodiscard]] inline SDL_GPUGraphicsPipeline* acquireDepthOnlySurfacePipeline(
     const device::GraphicsDevice& graphicsDevice, std::string_view cacheBaseIdentifier,
     const device::ShaderLoadSpecification& vertexShaderSpecification, SurfaceDepthPassMode depthPassMode,

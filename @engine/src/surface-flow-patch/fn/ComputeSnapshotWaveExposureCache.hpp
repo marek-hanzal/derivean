@@ -99,7 +99,7 @@ inline void computeOpenOceanConnectivityMaskFromWetMask(std::uint32_t side, cons
     frontierQueue.clear();
     frontierQueue.reserve(cellCount);
 
-    const auto enqueueIfWet = [&](std::uint32_t row, std::uint32_t column) noexcept {
+    const auto enqueueIfWet = [&](std::uint32_t row, std::uint32_t column) {
         const std::size_t cellIndex = static_cast<std::size_t>(row) * side + column;
         if (connectedMaskOut[cellIndex] == 0U && wetMask[cellIndex] != 0U) {
             connectedMaskOut[cellIndex] = 1U;

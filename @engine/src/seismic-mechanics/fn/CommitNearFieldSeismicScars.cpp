@@ -219,7 +219,7 @@ void commitNearFieldRockfallForWave(LiveSeismicSystem& system, SeismicWaveEvent&
                 }
             }
         }
-        system.rockfallBoulders.push_back(std::move(boulder));
+        system.rockfallBoulders.push_back(boulder);
     }
     if (rockfall.dustPlume.totalLifetimeSeconds > 0.0f && rockfall.dustPlume.dustDensityScale > 0.0f) {
         registerVolumetricPlumeTrack(system, wave.eventIdentifier ^ 0x40C6D057ULL, triggerTimestamp,

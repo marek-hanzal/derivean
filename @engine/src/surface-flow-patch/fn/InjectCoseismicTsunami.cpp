@@ -18,7 +18,7 @@ bool injectCoseismicTsunamiAcrossSurfaceFlowPatches(std::span<LocalSurfaceFlowPa
                                                     const seismicMechanics::SeismicWaveEvent& waveEvent,
                                                     double* netVolumeChangeCubicMetersOut,
                                                     double* netMassChangeKilogramsOut,
-                                                    double* netEnthalpyChangeJoulesOut) noexcept {
+                                                    double* netEnthalpyChangeJoulesOut) {
     writeOptionalFluidConservationOutputs(0.0, 0.0, 0.0, netVolumeChangeCubicMetersOut, netMassChangeKilogramsOut,
                                           netEnthalpyChangeJoulesOut);
     if (!(waveEvent.coseismicVerticalOffsetMeters > 0.01)) {
@@ -175,7 +175,7 @@ bool injectCoseismicTsunamiAcrossSurfaceFlowPatches(std::span<LocalSurfaceFlowPa
 
 bool injectCoseismicTsunamiOffsetIntoSurfaceFlowPatch(LocalSurfaceFlowPatch& patch,
                                                       const seismicMechanics::SeismicWaveEvent& waveEvent,
-                                                      double* netVolumeChangeCubicMetersOut) noexcept {
+                                                      double* netVolumeChangeCubicMetersOut) {
     LocalSurfaceFlowPatch* singlePatch = &patch;
     return injectCoseismicTsunamiAcrossSurfaceFlowPatches(std::span{&singlePatch, 1U}, waveEvent,
                                                           netVolumeChangeCubicMetersOut);

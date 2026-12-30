@@ -91,45 +91,6 @@ SurfaceAimTeleportDestination finalizeSurfaceAimTeleportDestination(const Surfac
     };
 }
 
-SurfaceAimTeleportDestination finalizeVolumetricSurfaceAimTeleportDestination(
-    const SurfaceExplorer& explorer, const SurfaceRelief* relief, double radiusMeters, glm::dvec3 hitDirectionUnit,
-    glm::dvec3 walkTargetDirectionUnit, double hitSurfaceElevationMeters, double walkTargetFeetElevationMeters,
-    double rayHitDistanceMeters) noexcept {
-    const glm::dvec3 chosenDirectionUnit = explorer.flying ? hitDirectionUnit : walkTargetDirectionUnit;
-    const double chordLength = glm::length(chosenDirectionUnit - surfaceGroundDirection(explorer, radiusMeters));
-    const double surfaceArcMeters = 2.0 * radiusMeters * std::asin(std::clamp(0.5 * chordLength, 0.0, 1.0));
-    const bool exceedsLongRange = surfaceArcMeters > longRangeTeleportReanchorMeters;
-    const SurfaceExplorer destinationExplorer =
-        relocateSurfaceAimExplorer(explorer, chosenDirectionUnit, radiusMeters, relief, exceedsLongRange);
-    const bool chartChanged = destinationExplorer.surfaceGridOriginCells != explorer.surfaceGridOriginCells ||
-                              glm::dot(destinationExplorer.up, explorer.up) < 1.0 - 1.0e-12;
-    const double groundMeters = readSurfaceExplorerGroundElevationMeters(destinationExplorer, radiusMeters, relief);
-
-    double targetFeetElevationMeters = walkTargetFeetElevationMeters;
-    double targetAltitudeMeters = targetFeetElevationMeters - groundMeters;
-    if (explorer.flying) {
-        const double flightClearanceMeters = computeFlightTeleportClearanceMeters(explorer);
-        const double minimumFlightFeetMeters = std::max(groundMeters + minimumFlightTeleportClearanceMeters,
-                                                        hitSurfaceElevationMeters + flightClearanceMeters);
-        targetAltitudeMeters = std::clamp(minimumFlightFeetMeters - groundMeters, 0.0, maximumSurfaceAltitudeMeters);
-        targetFeetElevationMeters = groundMeters + targetAltitudeMeters;
-    } else {
-        targetAltitudeMeters =
-            std::clamp(targetAltitudeMeters, minimumSignedWalkAltitudeMeters, maximumSurfaceAltitudeMeters);
-        targetFeetElevationMeters = groundMeters + targetAltitudeMeters;
-    }
-
-    return SurfaceAimTeleportDestination{
-        .unitDirection = chosenDirectionUnit,
-        .hitSurfaceElevationMeters = hitSurfaceElevationMeters,
-        .hitSupportElevationMeters = hitSurfaceElevationMeters,
-        .targetFeetElevationMeters = targetFeetElevationMeters,
-        .targetAltitudeMeters = targetAltitudeMeters,
-        .rayHitDistanceMeters = rayHitDistanceMeters,
-        .requiresLongRangeReanchor = exceedsLongRange || chartChanged,
-    };
-}
-
 SurfaceExplorer applySurfaceAimTeleport(const SurfaceExplorer& explorer,
                                         const SurfaceAimTeleportDestination& destination, double radiusMeters,
                                         const SurfaceRelief* relief) noexcept {

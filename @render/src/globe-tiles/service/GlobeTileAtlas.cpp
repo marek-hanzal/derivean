@@ -74,7 +74,7 @@ void GlobeTileAtlas::installResidentTile(const BakedGlobeTileData& tile, std::ui
     quadtreeDirty_ = true;
 }
 
-bool GlobeTileAtlas::stageQuadtreeNodesIfDirty() noexcept {
+bool GlobeTileAtlas::stageQuadtreeNodesIfDirty() {
     if (!quadtreeDirty_) {
         return true;
     }
@@ -205,7 +205,7 @@ void GlobeTileAtlas::uploadReadyTiles(SDL_GPUCopyPass* copyPass) noexcept {
     pendingNodeUploadBytes_ = 0U;
 }
 
-void GlobeTileAtlas::finishSubmission(bool wasSubmitted) noexcept {
+void GlobeTileAtlas::finishSubmission(bool wasSubmitted) {
     if (wasSubmitted) {
         commitGlobeTileAtlasTransaction(pendingTransaction_, hasValidQuadtreeOnGpu_);
         stagedTileUploads_.clear();

@@ -22,13 +22,13 @@ std::size_t pruneExcessActiveBallisticEjecta(std::vector<ActiveBallisticEjectaVo
         auto& entry = ejectaVoxelsInOut[readIndex];
         if (prunedExistingCount < excessCount && !entry.pendingLiquidAbsorption) {
             if (prunedEjectaOut != nullptr) {
-                prunedEjectaOut->push_back(std::move(entry));
+                prunedEjectaOut->push_back(entry);
             }
             ++prunedExistingCount;
             continue;
         }
         if (writeIndex != readIndex) {
-            ejectaVoxelsInOut[writeIndex] = std::move(entry);
+            ejectaVoxelsInOut[writeIndex] = entry;
         }
         ++writeIndex;
     }

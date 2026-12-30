@@ -1,4 +1,4 @@
-// Cohesive pass-recording header (286 lines): sequences 4-cascade GPU macro shadows, 2-pass Reversed-Z Hi-Z
+// Cohesive pass-recording header (285 lines): sequences 4-cascade GPU macro shadows, 2-pass Reversed-Z Hi-Z
 // Visibility Buffer opaque rasterization (Band A Sparse SDF + Band A 3D Surfels + Band B/C GPU Meshlets + Opaque
 // Fluid + Dynamic Voxels), analytical Visibility Buffer compute resolve, and SSAO depth-normal generation.
 #pragma once
@@ -263,8 +263,7 @@ inline void recordOpaqueSurfaceShadowGeometry(SDL_GPURenderPass* depthRenderPass
                 }
             }
             if (!visibilityRenderer.recordResolveVisibilitySurfacePass(inputs.commandBuffer, cameraFrameUniforms,
-                                                                       surfaceUniforms, channelBindings,
-                                                                       hasSparseSdfBandA || hasGpuSurfels)) {
+                                                                       surfaceUniforms, channelBindings)) {
                 return false;
             }
             visibilityResolvedOut = true;

@@ -166,7 +166,8 @@ BallisticEjectaSpawnResult spawnBallisticEjectaVoxels(
                              std::round((targetTopElevationMeters - existingTop) * depositedVoxelCellsPerMeter) *
                                  depositedVoxelCellSizeMeters);
                 const float storedDeltaMeters = static_cast<float>(quantizedDelta);
-                targetCellDeltas[static_cast<std::size_t>(offsetY * spanCells + offsetX)] = storedDeltaMeters;
+                targetCellDeltas[static_cast<std::size_t>(offsetY) * static_cast<std::size_t>(spanCells) +
+                                 static_cast<std::size_t>(offsetX)] = storedDeltaMeters;
                 physicalVolumeCubicMeters += static_cast<double>(storedDeltaMeters) * cellAreaSquareMeters;
                 scheduledCellHeights[packDepositedVoxelCoordinateKey(cellX, cellY)].addedHeightMeters += quantizedDelta;
             }

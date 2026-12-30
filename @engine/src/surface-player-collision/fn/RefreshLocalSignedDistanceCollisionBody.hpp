@@ -1,8 +1,11 @@
 #pragma once
 
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
+#include "surface-player-collision/constant/SurfacePlayerCollisionSettings.hpp"
 #include "surface-player-collision/fn/ExtractSurfaceNetsCollisionMesh.hpp"
 #include "surface-player-collision/schema/LocalSignedDistanceCollisionField.hpp"
+#include "surface-relief/schema/SurfaceRelief.hpp"
+#include "surface-relief/schema/SurfaceTerrainCacheRevision.hpp"
 
 #include <Jolt/Jolt.h>
 
@@ -28,60 +31,20 @@ struct LocalSignedDistanceCollisionBodyState {
 };
 
 [[nodiscard]] inline bool canUseLocalSignedDistanceCollisionField(
-    const SurfaceExplorer& explorer, const std::shared_ptr<const LocalSignedDistanceCollisionField>& field,
-    double radiusMeters, glm::dvec3 feetMeters) noexcept {
+    const SurfaceExplorer& explorer, const SurfaceRelief* relief,
+    const std::shared_ptr<const LocalSignedDistanceCollisionField>& field, double radiusMeters,
+    glm::dvec3 feetMeters) noexcept {
     if (explorer.flying || !field || !field->isReady()) {
         return false;
     }
-    if (field->planetRadiusMeters > 0.0 && std::abs(field->planetRadiusMeters - radiusMeters) > 1.0) {
+    const auto [expectedSourceMatterRevision, expectedLiveOverlayRevision] =
+        computeSurfaceCollisionRevisionPair(relief);
+    if (!field->matchesContext(explorer.up, explorer.east, radiusMeters, expectedSourceMatterRevision,
+                               expectedLiveOverlayRevision)) {
         return false;
     }
-    if (glm::dot(field->chartUp, explorer.up) < 1.0 - 1.0e-12 ||
-        glm::dot(field->chartEast, explorer.east) < 1.0 - 1.0e-12) {
-        return false;
-    }
-    return field->containsChartPoint(feetMeters, 1.5);
-}
-
-[[nodiscard]] inline bool refreshLocalSignedDistanceCollisionBody(
-    LocalSignedDistanceCollisionBodyState& state, JPH::PhysicsSystem& world, JPH::BodyID& terrainBody,
-    bool& invalidated, const std::shared_ptr<const LocalSignedDistanceCollisionField>& field) {
-    if (!field || !field->isReady()) {
-        return false;
-    }
-    const bool alreadyResident = state.active && !invalidated && state.activeField == field &&
-                                 state.cachedFieldRevision == field->fieldRevision &&
-                                 state.cachedOriginChartMeters == field->originChartMeters && !terrainBody.IsInvalid();
-    if (alreadyResident) {
-        return false;
-    }
-
-    const ExtractedCollisionShapeSummary extracted = buildSurfaceNetsCollisionShape(*field);
-    JPH::BodyID nextBody{};
-    if (extracted.shape) {
-        const JPH::BodyCreationSettings settings(
-            extracted.shape,
-            JPH::RVec3{field->originChartMeters.x, field->originChartMeters.y, field->originChartMeters.z},
-            JPH::Quat::sIdentity(), JPH::EMotionType::Static, 0);
-        nextBody = world.GetBodyInterface().CreateAndAddBody(settings, JPH::EActivation::DontActivate);
-        if (nextBody.IsInvalid()) {
-            throw std::runtime_error("Jolt local signed-distance collision body capacity exhausted");
-        }
-    }
-
-    if (!terrainBody.IsInvalid()) {
-        auto& bodyInterface = world.GetBodyInterface();
-        bodyInterface.RemoveBody(terrainBody);
-        bodyInterface.DestroyBody(terrainBody);
-    }
-    terrainBody = nextBody;
-    state.activeField = field;
-    state.cachedShape = extracted.shape;
-    state.cachedOriginChartMeters = field->originChartMeters;
-    state.cachedFieldRevision = field->fieldRevision;
-    state.active = true;
-    invalidated = false;
-    return true;
+    const glm::dvec3 headMeters = feetMeters + glm::dvec3{0.0, static_cast<double>(surfacePlayerClearanceMeters), 0.0};
+    return field->containsChartPoint(feetMeters, 1.5) && field->containsChartPoint(headMeters, 1.0);
 }
 
 inline void deactivateLocalSignedDistanceCollisionBody(LocalSignedDistanceCollisionBodyState& state,
@@ -104,6 +67,52 @@ inline void deactivateLocalSignedDistanceCollisionBody(LocalSignedDistanceCollis
     state.cachedFieldRevision = 0U;
     state.active = false;
     invalidated = true;
+}
+
+// Returns true when a valid static Jolt mesh body backs `field` (either already resident or newly extracted).
+// Returns false when `field` contains zero extracted triangles (all-solid or all-air bubble) so the caller cleanly
+// falls back to the authoritative 2.5D collider instead of leaving the player without floor support.
+[[nodiscard]] inline bool refreshLocalSignedDistanceCollisionBody(
+    LocalSignedDistanceCollisionBodyState& state, JPH::PhysicsSystem& world, JPH::BodyID& terrainBody,
+    bool& invalidated, const std::shared_ptr<const LocalSignedDistanceCollisionField>& field, bool& rebuiltOut) {
+    rebuiltOut = false;
+    if (!field || !field->isReady()) {
+        return false;
+    }
+    const bool alreadyResident = state.active && !invalidated && state.activeField == field &&
+                                 state.cachedFieldRevision == field->fieldRevision &&
+                                 state.cachedOriginChartMeters == field->originChartMeters && !terrainBody.IsInvalid();
+    if (alreadyResident) {
+        return true;
+    }
+
+    const ExtractedCollisionShapeSummary extracted = buildSurfaceNetsCollisionShape(*field);
+    if (!extracted.shape) {
+        deactivateLocalSignedDistanceCollisionBody(state, world, terrainBody, invalidated);
+        return false;
+    }
+    const JPH::BodyCreationSettings settings(
+        extracted.shape, JPH::RVec3{field->originChartMeters.x, field->originChartMeters.y, field->originChartMeters.z},
+        JPH::Quat::sIdentity(), JPH::EMotionType::Static, 0);
+    const JPH::BodyID nextBody = world.GetBodyInterface().CreateAndAddBody(settings, JPH::EActivation::DontActivate);
+    if (nextBody.IsInvalid()) {
+        throw std::runtime_error("Jolt local signed-distance collision body capacity exhausted");
+    }
+
+    if (!terrainBody.IsInvalid()) {
+        auto& bodyInterface = world.GetBodyInterface();
+        bodyInterface.RemoveBody(terrainBody);
+        bodyInterface.DestroyBody(terrainBody);
+    }
+    terrainBody = nextBody;
+    state.activeField = field;
+    state.cachedShape = extracted.shape;
+    state.cachedOriginChartMeters = field->originChartMeters;
+    state.cachedFieldRevision = field->fieldRevision;
+    state.active = true;
+    invalidated = false;
+    rebuiltOut = true;
+    return true;
 }
 
 } // namespace derivean::engine::surfaceExplorer

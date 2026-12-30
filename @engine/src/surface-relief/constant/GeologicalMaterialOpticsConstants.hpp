@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <glm/vec3.hpp>
 
@@ -164,10 +166,26 @@ inline constexpr double snowAltitudeCoolingUpperKelvin = 275.5;
 inline constexpr double snowPrecipitationSupplyLowerMetersPerSecond = 1.0e-9;
 inline constexpr double snowPrecipitationSupplyUpperMetersPerSecond = 1.2e-8;
 
-// Tropospheric moist/dry environmental lapse multipliers relative to dry adiabatic g / c_p.
+// Tropospheric moist/dry environmental lapse multipliers relative to dry adiabatic g / c_p and ISO 2533:1975
+// International Standard Atmosphere baseline tropospheric lapse rate (0.0065 K/m; docs/credits.md).
 inline constexpr double moistEnvironmentalLapseDryAdiabaticRatio = 0.65;
 inline constexpr double dryEnvironmentalLapseDryAdiabaticRatio = 0.75;
 inline constexpr double environmentalLapseThinAtmospherePressureScalePascals = 200.0;
 inline constexpr double maximumEnvironmentalLapseRateKelvinPerMeter = 0.05;
+inline constexpr double standardTroposphericEnvironmentalLapseRateKelvinPerMeter = 0.0065;
+
+[[nodiscard]] inline double resolveSurfaceEnvironmentalLapseRateKelvinPerMeter(
+    bool hasAtmosphere, double explicitEnvironmentalLapseRateKelvinPerMeter,
+    double atmosphericPressureScale = 1.0) noexcept {
+    if (!hasAtmosphere || !std::isfinite(atmosphericPressureScale) || !(atmosphericPressureScale > 0.0)) {
+        return 0.0;
+    }
+    if (std::isfinite(explicitEnvironmentalLapseRateKelvinPerMeter) &&
+        explicitEnvironmentalLapseRateKelvinPerMeter > 0.0) {
+        return std::clamp(explicitEnvironmentalLapseRateKelvinPerMeter, 0.0,
+                          maximumEnvironmentalLapseRateKelvinPerMeter);
+    }
+    return standardTroposphericEnvironmentalLapseRateKelvinPerMeter;
+}
 
 } // namespace derivean::engine::surfaceExplorer

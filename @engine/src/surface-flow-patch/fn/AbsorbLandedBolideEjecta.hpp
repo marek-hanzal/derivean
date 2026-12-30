@@ -73,7 +73,7 @@ struct LandedEjectaAbsorptionAccounting {
 // energy change + exact thermalized remainder summing identically to 0.5 * m * v^2) on wet ejecta landing.
 [[nodiscard]] inline bool absorbLandedEjectaIntoSurfaceFlowPatch(
     LocalSurfaceFlowPatch& patch, const surfaceBolides::LandedLiquidEjectaPacket& packet,
-    LandedEjectaAbsorptionAccounting* accountingOut = nullptr) noexcept {
+    LandedEjectaAbsorptionAccounting* accountingOut = nullptr) {
     if (accountingOut != nullptr) {
         *accountingOut = {};
     }

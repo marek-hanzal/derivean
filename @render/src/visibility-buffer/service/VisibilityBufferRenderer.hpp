@@ -106,8 +106,7 @@ class VisibilityBufferRenderer final {
     [[nodiscard]] bool recordResolveVisibilitySurfacePass(SDL_GPUCommandBuffer* commandBuffer,
                                                           const VisibilityCameraFrameUniforms& cameraFrameUniforms,
                                                           const world::PlanetSurfaceUniforms& surfaceUniforms,
-                                                          const VisibilityChannelBindings& channelBindings,
-                                                          bool preservePreResolvedSamples = false) noexcept;
+                                                          const VisibilityChannelBindings& channelBindings) noexcept;
 
     void recordDeferredSurfaceShadingDraw(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
                                           const VisibilityCameraFrameUniforms& cameraFrameUniforms,

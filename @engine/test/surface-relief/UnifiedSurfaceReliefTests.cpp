@@ -107,21 +107,23 @@ bool checkImpactCraterSamplerParityAndReconciliation(const planetRun::Snapshot& 
     const double gravity = modifiedColumns->parameters.surfaceGravityMetersPerSecondSquared;
     const double radiusMeters = modifiedColumns->parameters.referenceRadiusMeters;
     const auto dimensions = simulation::crustalImpacts::computeVolumeConservingCraterDimensions(60'000.0, gravity);
-    static_cast<void>(modifiedColumns->impactCraters.macroCraters.append(simulation::crustalImpacts::ImpactCraterRecord{
-        .centerDirectionX = static_cast<float>(craterCenter.coordinateX),
-        .centerDirectionY = static_cast<float>(craterCenter.coordinateY),
-        .centerDirectionZ = static_cast<float>(craterCenter.coordinateZ),
-        .rimRadiusMeters = static_cast<float>(dimensions.rimRadiusMeters),
-        .excavationDepthMeters = static_cast<float>(dimensions.excavationDepthMeters),
-        .rimHeightMeters = static_cast<float>(dimensions.rimHeightMeters),
-        .centralUpliftHeightMeters = static_cast<float>(dimensions.centralUpliftHeightMeters),
-        .burialFillMeters = 0.0F,
-        .degradationFraction = 0.0F,
-        .complexityBlend = static_cast<float>(dimensions.complexityBlend),
-        .impactAngleRadians = static_cast<float>(0.35 * std::numbers::pi),
-        .impactAzimuthRadians = 0.0F,
-        .hostCellIndex = 0U,
-    }));
+    if (!modifiedColumns->impactCraters.macroCraters.append(simulation::crustalImpacts::ImpactCraterRecord{
+            .centerDirectionX = static_cast<float>(craterCenter.coordinateX),
+            .centerDirectionY = static_cast<float>(craterCenter.coordinateY),
+            .centerDirectionZ = static_cast<float>(craterCenter.coordinateZ),
+            .rimRadiusMeters = static_cast<float>(dimensions.rimRadiusMeters),
+            .excavationDepthMeters = static_cast<float>(dimensions.excavationDepthMeters),
+            .rimHeightMeters = static_cast<float>(dimensions.rimHeightMeters),
+            .centralUpliftHeightMeters = static_cast<float>(dimensions.centralUpliftHeightMeters),
+            .burialFillMeters = 0.0F,
+            .degradationFraction = 0.0F,
+            .complexityBlend = static_cast<float>(dimensions.complexityBlend),
+            .impactAngleRadians = static_cast<float>(0.35 * std::numbers::pi),
+            .impactAzimuthRadians = 0.0F,
+            .hostCellIndex = 0U,
+        })) {
+        return false;
+    }
     modifiedColumns->impactCraters.referenceGravityMetersPerSecondSquared = gravity;
     modifiedColumns->impactCraters.elapsedBombardmentSeconds = 1.0e14;
     modifiedColumns->impactCraters.elapsedBombardmentWholeSeconds = 100'000'000'000'000LL;
@@ -232,7 +234,8 @@ bool checkImpactCraterSamplerParityAndReconciliation(const planetRun::Snapshot& 
     overlappingCrater.morphologySeed = simulation::crustalImpacts::computeImmutableBirthMorphologySeed(
         secondCenter, overlappingCrater.rimRadiusMeters, overlappingCrater.impactAngleRadians, 1.35);
     auto overlapColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*modifiedColumns);
-    static_cast<void>(overlapColumns->impactCraters.macroCraters.append(overlappingCrater));
+    const bool appendedOverlap = overlapColumns->impactCraters.macroCraters.append(overlappingCrater).has_value();
+    static_cast<void>(appendedOverlap);
     overlapColumns->revision += 1U;
     auto overlapSample = std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
     overlapSample->columns = overlapColumns;
@@ -260,7 +263,8 @@ bool checkImpactCraterSamplerParityAndReconciliation(const planetRun::Snapshot& 
         liveOpticalEdit.impactTimestamp = surfaceBolides::ExactBolideTimestamp{0LL, 0.0};
         liveOpticalEdit.excavationDurationSeconds = 1.0;
         liveOpticalEdit.analyticalEjectaVolumeScale = 1.0;
-        static_cast<void>(liveOpticalLedger.craters.append(liveOpticalEdit));
+        const bool appendedLiveOptical = liveOpticalLedger.craters.append(liveOpticalEdit).has_value();
+        static_cast<void>(appendedLiveOptical);
     }
 
     double liveElevationMeters = 0.0;
@@ -298,7 +302,9 @@ bool checkImpactCraterSamplerParityAndReconciliation(const planetRun::Snapshot& 
     solidOneSnapshot.sample = solidOneSample;
 
     auto solidTwoCraterColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*solidOneCraterColumns);
-    static_cast<void>(solidTwoCraterColumns->impactCraters.macroCraters.append(overlappingCrater));
+    const bool appendedSolidTwo =
+        solidTwoCraterColumns->impactCraters.macroCraters.append(overlappingCrater).has_value();
+    static_cast<void>(appendedSolidTwo);
     solidTwoCraterColumns->revision += 1U;
     auto solidTwoSample = std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
     solidTwoSample->columns = solidTwoCraterColumns;
@@ -307,7 +313,8 @@ bool checkImpactCraterSamplerParityAndReconciliation(const planetRun::Snapshot& 
 
     auto singleLiveLedger = std::make_shared<surfaceBolides::LiveBolideCraterLedger>();
     singleLiveLedger->currentTimestamp = surfaceBolides::ExactBolideTimestamp{1000LL, 0.0};
-    static_cast<void>(singleLiveLedger->craters.append(liveOpticalLedger.craters[1U]));
+    const bool appendedSingleLive = singleLiveLedger->craters.append(liveOpticalLedger.craters[1U]).has_value();
+    static_cast<void>(appendedSingleLive);
     const auto solidBothSampler = surfaceExplorer::UnifiedAuthoritativeElevationSampler::create(solidTwoSnapshot);
     auto solidMixedSampler = surfaceExplorer::UnifiedAuthoritativeElevationSampler::create(solidOneSnapshot);
     solidMixedSampler.liveBolideCraters = singleLiveLedger;
@@ -492,7 +499,8 @@ bool checkImpactCraterSamplerParityAndReconciliation(const planetRun::Snapshot& 
     scaledLedger.currentTimestamp = surfaceBolides::ExactBolideTimestamp{1000LL, 0.0};
     surfaceBolides::PersistentBolideCraterEdit scaledEdit = liveOpticalLedger.craters[0U];
     scaledEdit.analyticalEjectaVolumeScale = 0.15;
-    static_cast<void>(scaledLedger.craters.append(scaledEdit));
+    const bool appendedScaled = scaledLedger.craters.append(scaledEdit).has_value();
+    static_cast<void>(appendedScaled);
     const double scaledRimMeters = scaledEdit.preparedGeometry.rimRadiusMeters;
     glm::vec3 previousScaledAlbedo{0.0f};
     float maximumScaledAlbedoStep = 0.0f;
@@ -620,9 +628,10 @@ bool checkImpactCraterSamplerParityAndReconciliation(const planetRun::Snapshot& 
     localEdit.eventIdentifier = 1002U;
     localEdit.impactTimestamp = surfaceBolides::ExactBolideTimestamp{50'000'000'000'000LL, 0.0};
     localEdit.isMacroStreamEvent = false;
-    static_cast<void>(liveLedger->craters.append(committedMacroEdit));
-    static_cast<void>(liveLedger->craters.append(boundaryMacroEdit));
-    static_cast<void>(liveLedger->craters.append(localEdit));
+    const bool appendedReconcile = liveLedger->craters.append(committedMacroEdit).has_value() &&
+                                   liveLedger->craters.append(boundaryMacroEdit).has_value() &&
+                                   liveLedger->craters.append(localEdit).has_value();
+    static_cast<void>(appendedReconcile);
 
     const auto reconciled = surfaceBolides::reconcileLiveBolideCraterLedgerWithCommittedBombardment(
         liveLedger,
@@ -3477,22 +3486,25 @@ bool checkBulkCrustPhaseAndRadiativeParity(const planetRun::Snapshot& baseSnapsh
                 const auto dimensions =
                     simulation::crustalImpacts::computeVolumeConservingCraterDimensions(60'000.0, gravity);
                 const core::Vector3Double craterCenter = marineColumns->grid->cellDirections[0U];
-                static_cast<void>(
-                    marineColumns->impactCraters.macroCraters.append(simulation::crustalImpacts::ImpactCraterRecord{
-                        .centerDirectionX = static_cast<float>(craterCenter.coordinateX),
-                        .centerDirectionY = static_cast<float>(craterCenter.coordinateY),
-                        .centerDirectionZ = static_cast<float>(craterCenter.coordinateZ),
-                        .rimRadiusMeters = static_cast<float>(dimensions.rimRadiusMeters),
-                        .excavationDepthMeters = static_cast<float>(dimensions.excavationDepthMeters),
-                        .rimHeightMeters = 800.0F,
-                        .centralUpliftHeightMeters = 900.0F,
-                        .burialFillMeters = 0.0F,
-                        .degradationFraction = 0.0F,
-                        .complexityBlend = static_cast<float>(dimensions.complexityBlend),
-                        .impactAngleRadians = static_cast<float>(0.35 * std::numbers::pi),
-                        .impactAzimuthRadians = 0.0F,
-                        .hostCellIndex = 0U,
-                    }));
+                const bool appendedMarineCrater =
+                    marineColumns->impactCraters.macroCraters
+                        .append(simulation::crustalImpacts::ImpactCraterRecord{
+                            .centerDirectionX = static_cast<float>(craterCenter.coordinateX),
+                            .centerDirectionY = static_cast<float>(craterCenter.coordinateY),
+                            .centerDirectionZ = static_cast<float>(craterCenter.coordinateZ),
+                            .rimRadiusMeters = static_cast<float>(dimensions.rimRadiusMeters),
+                            .excavationDepthMeters = static_cast<float>(dimensions.excavationDepthMeters),
+                            .rimHeightMeters = 800.0F,
+                            .centralUpliftHeightMeters = 900.0F,
+                            .burialFillMeters = 0.0F,
+                            .degradationFraction = 0.0F,
+                            .complexityBlend = static_cast<float>(dimensions.complexityBlend),
+                            .impactAngleRadians = static_cast<float>(0.35 * std::numbers::pi),
+                            .impactAzimuthRadians = 0.0F,
+                            .hostCellIndex = 0U,
+                        })
+                        .has_value();
+                static_cast<void>(appendedMarineCrater);
                 marineColumns->impactCraters.referenceGravityMetersPerSecondSquared = gravity;
                 marineColumns->impactCraters.elapsedBombardmentSeconds = 1.0e14;
                 marineColumns->impactCraters.elapsedBombardmentWholeSeconds = 100'000'000'000'000LL;
@@ -3684,7 +3696,8 @@ bool checkBulkCrustPhaseAndRadiativeParity(const planetRun::Snapshot& baseSnapsh
                 double maximumSparseMarginDiameter = 0.0;
                 for (int sampleIndex = 0; sampleIndex < 36; ++sampleIndex) {
                     const double eastMeters = static_cast<double>((sampleIndex % 6) - 3) * 18.0;
-                    const double southMeters = static_cast<double>((sampleIndex / 6) - 3) * 18.0;
+                    const int southGridOffset = (sampleIndex / 6) - 3;
+                    const double southMeters = static_cast<double>(southGridOffset) * 18.0;
                     const glm::dvec3 direction =
                         glm::normalize(probeCenter + (marginalIceExplorer.east * eastMeters +
                                                       marginalIceExplorer.south * southMeters) /

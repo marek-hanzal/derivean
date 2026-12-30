@@ -19,10 +19,10 @@ Rml::CompiledGeometryHandle InterfaceRenderBackend::CompileGeometry(Rml::Span<co
     const auto vertexByteCount = static_cast<std::uint32_t>(vertexSize);
     const auto indexByteCount = static_cast<std::uint32_t>(indexSize);
 
-    SDL_GPUBufferCreateInfo vertexInfo{SDL_GPU_BUFFERUSAGE_VERTEX, vertexByteCount, 0};
-    SDL_GPUBufferCreateInfo indexInfo{SDL_GPU_BUFFERUSAGE_INDEX, indexByteCount, 0};
-    SDL_GPUBuffer* vertexBuffer = resources_.createBuffer(gpuDevice_, &vertexInfo);
-    SDL_GPUBuffer* indexBuffer = resources_.createBuffer(gpuDevice_, &indexInfo);
+    SDL_GPUBufferCreateInfo vertexBufferDescription{SDL_GPU_BUFFERUSAGE_VERTEX, vertexByteCount, 0};
+    SDL_GPUBufferCreateInfo indexBufferDescription{SDL_GPU_BUFFERUSAGE_INDEX, indexByteCount, 0};
+    SDL_GPUBuffer* vertexBuffer = resources_.createBuffer(gpuDevice_, &vertexBufferDescription);
+    SDL_GPUBuffer* indexBuffer = resources_.createBuffer(gpuDevice_, &indexBufferDescription);
     if (vertexBuffer == nullptr || indexBuffer == nullptr) {
         if (vertexBuffer != nullptr) {
             SDL_ReleaseGPUBuffer(gpuDevice_, vertexBuffer);

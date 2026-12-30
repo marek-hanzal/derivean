@@ -1,5 +1,5 @@
 // Cohesive authoritative surface water overlay owner: equipotential ocean shoreline, polygonal Voronoi sea-ice floes,
-// and Priority-Flood mesoscale ponded water/ice surfaces (294 lines).
+// and Priority-Flood mesoscale ponded water/ice surfaces (282 lines).
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
@@ -45,26 +45,14 @@ void applyOceanAndSeaIceSurfaceOverlay(const SurfaceHydrosphereReliefFields& hyd
                                        double& elevationMetersInOut, glm::vec3* matteAlbedoRgbInOut,
                                        double filterWidthMeters, OceanAndSeaIceSurfaceDecomposition* decompositionOut,
                                        SurfaceOpticalProperties* opticalPropertiesInOut) noexcept {
-    if (decompositionOut != nullptr) {
-        *decompositionOut = OceanAndSeaIceSurfaceDecomposition{
-            .solidBedElevationMeters = elevationMetersInOut,
-            .dryBedAlbedoRgb = matteAlbedoRgbInOut != nullptr ? *matteAlbedoRgbInOut : glm::vec3{0.0f},
-        };
-    }
-    const std::size_t cellCount = hydrosphere.cellWaterDepthMeters.size();
-    if (cellCount == 0U || hydrosphere.cellWaterSurfaceElevationMeters.size() != cellCount ||
-        vertexCellIndices[0U] >= cellCount || vertexCellIndices[1U] >= cellCount ||
-        vertexCellIndices[2U] >= cellCount) {
+    const detail::PreparedHydrosphereWetBasinOverlay prepared =
+        detail::prepareHydrosphereWetBasinOverlay(hydrosphere, vertexCellIndices, barycentricWeights,
+                                                  elevationMetersInOut, matteAlbedoRgbInOut, decompositionOut);
+    if (!prepared.wetBasin.valid) {
         return;
     }
-
-    const bool hasIceData = hydrosphere.cellSurfaceIceFraction.size() == cellCount &&
-                            hydrosphere.cellSeaIceThicknessMeters.size() == cellCount;
-    const detail::ResolvedHydrosphereWetBasin wetBasin =
-        detail::resolveHydrosphereWetBasin(hydrosphere, vertexCellIndices, barycentricWeights, hasIceData);
-    if (!wetBasin.valid) {
-        return;
-    }
+    const bool hasIceData = prepared.hasIceData;
+    const detail::ResolvedHydrosphereWetBasin& wetBasin = prepared.wetBasin;
 
     const bool elevationOnly = (matteAlbedoRgbInOut == nullptr);
     const double localWaterSurfaceElevationMeters = wetBasin.localWaterSurfaceElevationMeters;

@@ -140,7 +140,7 @@ bool populatePlanetSurfaceMapDiagnosticLayers(
     const engine::surfaceExplorer::AuthoritativeCrustalReliefData& extractedRelief,
     const PlanetSurfaceMapScalarBuffers& scalarBuffers, const PlanetSurfaceMapBuildOptions& buildOptions,
     core::WorkQueue* workQueue, const std::function<bool()>& shouldCancel) {
-    const auto isCancelled = [&]() noexcept {
+    const auto isCancelled = [&]() {
         return static_cast<bool>(shouldCancel) && shouldCancel();
     };
     const auto& surfaceGrid = *extractedRelief.relief.grid;

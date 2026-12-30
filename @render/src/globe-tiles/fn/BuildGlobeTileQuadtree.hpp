@@ -91,23 +91,27 @@ inline void rebuildGlobeTileQuadtreeNodes(std::span<const ResidentGlobeTileMetad
     nodesOut.clear();
     nodesOut.resize(globeTileCubeFaceCount, GlobeTileNodeRecord{});
 
-    std::vector<const ResidentGlobeTileMetadata*> orderedTiles;
-    orderedTiles.reserve(residentTiles.size());
-    for (const ResidentGlobeTileMetadata& metadata : residentTiles) {
+    std::vector<std::size_t> orderedTileIndices;
+    orderedTileIndices.reserve(residentTiles.size());
+    for (std::size_t tileIndex = 0U; tileIndex < residentTiles.size(); ++tileIndex) {
+        const ResidentGlobeTileMetadata& metadata = residentTiles[tileIndex];
         if (metadata.key.cubeFaceIndex < globeTileCubeFaceCount &&
             metadata.key.levelOfDetail <= globeTileMaximumLevelOfDetail) {
-            orderedTiles.push_back(&metadata);
+            orderedTileIndices.push_back(tileIndex);
         }
     }
-    std::sort(orderedTiles.begin(), orderedTiles.end(),
-              [](const ResidentGlobeTileMetadata* first, const ResidentGlobeTileMetadata* second) noexcept {
-                  if (first->key.levelOfDetail != second->key.levelOfDetail) {
-                      return first->key.levelOfDetail < second->key.levelOfDetail;
+    std::sort(orderedTileIndices.begin(), orderedTileIndices.end(),
+              [&residentTiles](std::size_t firstIndex, std::size_t secondIndex) noexcept {
+                  const ResidentGlobeTileMetadata& first = residentTiles[firstIndex];
+                  const ResidentGlobeTileMetadata& second = residentTiles[secondIndex];
+                  if (first.key.levelOfDetail != second.key.levelOfDetail) {
+                      return first.key.levelOfDetail < second.key.levelOfDetail;
                   }
-                  return packGlobeTileKeyBits(first->key) < packGlobeTileKeyBits(second->key);
+                  return packGlobeTileKeyBits(first.key) < packGlobeTileKeyBits(second.key);
               });
 
-    for (const ResidentGlobeTileMetadata* metadata : orderedTiles) {
+    for (const std::size_t tileIndex : orderedTileIndices) {
+        const ResidentGlobeTileMetadata* metadata = &residentTiles[tileIndex];
         const GlobeTileKey& key = metadata->key;
         const glm::uvec4 payload = packGlobeTileNodePayload(
             metadata->sliceIndex, key.levelOfDetail, metadata->baseElevationMeters, metadata->texelSpacingMeters);

@@ -61,7 +61,9 @@ bool verifyFastGenerationDecouplingWithGraphics(render::device::GraphicsDevice& 
             return finish(false);
         }
     }
-    static_cast<void>(scene.planet.setShowGrid(false));
+    if (!scene.planet.setShowGrid(false)) {
+        return finish(false);
+    }
 
     auto* fastButton = desktop.document()->GetElementById("fastGeneration");
     if (!fastButton || !fastButton->IsVisible(true) || !fastButton->IsClassSet("chosen") ||
@@ -83,7 +85,9 @@ bool verifyFastGenerationDecouplingWithGraphics(render::device::GraphicsDevice& 
     const auto stepDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     PresentedFrame runningFrame;
     while (std::chrono::steady_clock::now() < stepDeadline) {
-        static_cast<void>(scene.planet.rotate(0.02, 0.0));
+        if (!scene.planet.rotate(0.02, 0.0)) {
+            return finish(false);
+        }
         if (drawDesktop(graphics, desktop, &runningFrame, &scene) != DesktopFrameResult::Complete) {
             return finish(false);
         }
@@ -113,7 +117,9 @@ bool verifyFastGenerationDecouplingWithGraphics(render::device::GraphicsDevice& 
         std::fprintf(stderr, "[fast-decouple-test] Fast mode unexpectedly triggered live map rebuild while running.\n");
         return finish(false);
     }
-    static_cast<void>(scene.planet.setLayer(engine::planetView::Layer::natural));
+    if (!scene.planet.setLayer(engine::planetView::Layer::natural)) {
+        return finish(false);
+    }
 
     // Toggle Fast OFF via F key (and ensure key-repeat is ignored) -> live preview map rebuilds while running.
     sendKeyDown(desktop, SDLK_F, SDL_KMOD_NONE, SDL_SCANCODE_F, 0U, true);
@@ -176,7 +182,9 @@ bool verifyFastGenerationDecouplingWithGraphics(render::device::GraphicsDevice& 
         std::fprintf(stderr, "[fast-decouple-test] Switching to unbuilt layer in Fast mode did not refresh.\n");
         return finish(false);
     }
-    static_cast<void>(scene.planet.setLayer(engine::planetView::Layer::natural));
+    if (!scene.planet.setLayer(engine::planetView::Layer::natural)) {
+        return finish(false);
+    }
 
     // Pause -> verify immediate exact full map + POI upgrade.
     if (!scene.planet.pause() || !waitPlanetReady(scene.planet) || !drawTestFrame(graphics, desktop, scene)) {

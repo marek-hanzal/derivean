@@ -5,7 +5,8 @@
 #include "gpu-surfels/fn/GpuSurfelBufferResources.hpp"
 #include "gpu-surfels/schema/GpuSurfelBrickMetadata.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
-#include "sparse-sdf/schema/SparseSdfGpuSchemas.hpp"
+#include "sparse-sdf/schema/SparseSdfBrickBakeJob.hpp"
+#include "sparse-sdf/schema/SparseSdfGridUniforms.hpp"
 #include "visibility-buffer/schema/VisibilityBufferResources.hpp"
 #include "visibility-buffer/schema/VisibilityFrameUniforms.hpp"
 

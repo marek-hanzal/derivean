@@ -15,6 +15,8 @@ static const uint gpuFluidMeshletVertexByteStride = 48u;
 static const uint gpuFluidKindEmpty = 0u;
 static const uint gpuFluidKindTranslucent = 1u;
 static const uint gpuFluidKindOpaque = 2u;
+// Matches surfaceConsolidatedSeaIceThreshold in @engine/src/surface-relief/constant/SurfaceMatterClassConstants.hpp.
+static const float gpuFluidConsolidatedSeaIceThreshold = 0.50;
 
 // Matches C++ GpuFluidMeshletVertex (48 bytes = 3 x 16B std140, -40% VRAM & vertex bandwidth vs 80B).
 struct GpuFluidMeshletVertex {

@@ -1,8 +1,17 @@
 // Shared unified 7-ring toroidal 2D ColumnContextClipmap bilinear sampler with 8-cell C^1 cross-ring boundary
-// blending shared across Band A Sparse SDF, Band B/C GPU Meshlets, GPU Fluid, and GPU SurfaceLightingClipmap bake.
+// blending and centralized buffer load/sample helpers shared across Band A Sparse SDF, Band B/C GPU Meshlets,
+// GPU Fluid, 3D Surfels, and GPU SurfaceLightingClipmap bake.
 #pragma once
 
 #include "sparse-sdf/SparseSdfSharedTypes.slang"
+
+#ifdef DERIVEAN_DXIL
+typedef ByteAddressBuffer ColumnContextClipmapBuffer;
+typedef ByteAddressBuffer GeologicalStackRecipeBuffer;
+#else
+typedef StructuredBuffer<GpuColumnContextCell> ColumnContextClipmapBuffer;
+typedef StructuredBuffer<GpuGeologicalStackRecipe> GeologicalStackRecipeBuffer;
+#endif
 
 struct SparseSdfToroidalCornerQuery {
     uint index00;
@@ -22,11 +31,11 @@ SparseSdfToroidalCornerQuery resolveToroidalClipmapCornersForExactRing(SparseSdf
     const uint ringCellStride = ringSide * ringSide;
     const uint mask = ringSide - 1u;
 
-    const float4 ringInfo = grid.clipmapRingOriginsAndSpacing[clampedRingIndex];
-    const float2 local = (chartXZ - ringInfo.xy) / max(ringInfo.z, 0.05);
+    const float4 ringDescriptor = grid.clipmapRingOriginsAndSpacing[clampedRingIndex];
+    const float2 local = (chartXZ - ringDescriptor.xy) / max(ringDescriptor.z, 0.05);
     const float2 clampedLocal =
         clamp(local, float2(0.0, 0.0), float2(float(ringSide) - 1.001, float(ringSide) - 1.001));
-    const uint packedWrap = asuint(ringInfo.w);
+    const uint packedWrap = asuint(ringDescriptor.w);
     const uint2 wrapOrigin = uint2(packedWrap & 0xFFFFu, (packedWrap >> 16u) & 0xFFFFu);
     const int2 baseCell = int2(floor(clampedLocal));
     const uint2 wrapped00 = (uint2(baseCell) + wrapOrigin) & mask;
@@ -58,8 +67,8 @@ SparseSdfToroidalCornerQuery resolveToroidalClipmapCornersAtMinimumRing(SparseSd
         if (ringIndex < startRing || ringIndex >= ringCount) {
             continue;
         }
-        const float4 ringInfo = grid.clipmapRingOriginsAndSpacing[ringIndex];
-        const float2 local = (chartXZ - ringInfo.xy) / max(ringInfo.z, 0.05);
+        const float4 ringDescriptor = grid.clipmapRingOriginsAndSpacing[ringIndex];
+        const float2 local = (chartXZ - ringDescriptor.xy) / max(ringDescriptor.z, 0.05);
         const bool isLastRing = (ringIndex + 1u == ringCount);
         const float edgeDistanceCells =
             min(min(local.x, local.y), min(float(ringSide) - 1.0 - local.x, float(ringSide) - 1.0 - local.y));
@@ -78,4 +87,76 @@ SparseSdfToroidalCornerQuery resolveToroidalClipmapCornersAtMinimumRing(SparseSd
 
 SparseSdfToroidalCornerQuery resolveToroidalClipmapCorners(SparseSdfGridUniforms grid, float2 chartXZ) {
     return resolveToroidalClipmapCornersAtMinimumRing(grid, chartXZ, 0u);
+}
+
+GpuColumnContextCell loadColumnContextCellFromBuffer(ColumnContextClipmapBuffer clipmapBuffer, uint cellIndex) {
+#ifdef DERIVEAN_DXIL
+    return clipmapBuffer.Load<GpuColumnContextCell>(cellIndex * sparseSdfColumnContextCellByteStride);
+#else
+    return clipmapBuffer[cellIndex];
+#endif
+}
+
+GpuGeologicalStackRecipe loadGeologicalStackRecipeFromBuffer(GeologicalStackRecipeBuffer recipeBuffer,
+                                                             uint recipeIndex) {
+#ifdef DERIVEAN_DXIL
+    return recipeBuffer.Load<GpuGeologicalStackRecipe>(recipeIndex * 208u);
+#else
+    return recipeBuffer[recipeIndex];
+#endif
+}
+
+float2 loadColumnElevationAndSlopeFromBuffer(ColumnContextClipmapBuffer clipmapBuffer, uint cellIndex) {
+#ifdef DERIVEAN_DXIL
+    const float4 elevationAndWater = asfloat(clipmapBuffer.Load4(cellIndex * sparseSdfColumnContextCellByteStride));
+#else
+    const float4 elevationAndWater = clipmapBuffer[cellIndex].elevationAndWater;
+#endif
+    return float2(elevationAndWater.x, elevationAndWater.w);
+}
+
+GpuColumnContextCell sampleColumnContextCell(SparseSdfGridUniforms grid, ColumnContextClipmapBuffer clipmapBuffer,
+                                             float2 chartXZ) {
+    const SparseSdfToroidalCornerQuery corners = resolveToroidalClipmapCorners(grid, chartXZ);
+    GpuColumnContextCell fineCell = blendColumnContextCells(
+        loadColumnContextCellFromBuffer(clipmapBuffer, corners.index00),
+        loadColumnContextCellFromBuffer(clipmapBuffer, corners.index10),
+        loadColumnContextCellFromBuffer(clipmapBuffer, corners.index01),
+        loadColumnContextCellFromBuffer(clipmapBuffer, corners.index11), corners.bilinearFraction);
+    if (corners.coarseRingBlendWeight > 1.0e-4) {
+        const SparseSdfToroidalCornerQuery coarseCorners =
+            resolveToroidalClipmapCornersForExactRing(grid, chartXZ, corners.ringIndex + 1u);
+        const GpuColumnContextCell coarseCell = blendColumnContextCells(
+            loadColumnContextCellFromBuffer(clipmapBuffer, coarseCorners.index00),
+            loadColumnContextCellFromBuffer(clipmapBuffer, coarseCorners.index10),
+            loadColumnContextCellFromBuffer(clipmapBuffer, coarseCorners.index01),
+            loadColumnContextCellFromBuffer(clipmapBuffer, coarseCorners.index11), coarseCorners.bilinearFraction);
+        fineCell = lerpColumnContextCells(fineCell, coarseCell, corners.coarseRingBlendWeight);
+    }
+    return fineCell;
+}
+
+float2 blendColumnElevationAndSlopeCorners(ColumnContextClipmapBuffer clipmapBuffer,
+                                           SparseSdfToroidalCornerQuery corners) {
+    const float weight00 = (1.0 - corners.bilinearFraction.x) * (1.0 - corners.bilinearFraction.y);
+    const float weight10 = corners.bilinearFraction.x * (1.0 - corners.bilinearFraction.y);
+    const float weight01 = (1.0 - corners.bilinearFraction.x) * corners.bilinearFraction.y;
+    const float weight11 = corners.bilinearFraction.x * corners.bilinearFraction.y;
+    return loadColumnElevationAndSlopeFromBuffer(clipmapBuffer, corners.index00) * weight00 +
+           loadColumnElevationAndSlopeFromBuffer(clipmapBuffer, corners.index10) * weight10 +
+           loadColumnElevationAndSlopeFromBuffer(clipmapBuffer, corners.index01) * weight01 +
+           loadColumnElevationAndSlopeFromBuffer(clipmapBuffer, corners.index11) * weight11;
+}
+
+float2 sampleColumnElevationAndSlope(SparseSdfGridUniforms grid, ColumnContextClipmapBuffer clipmapBuffer,
+                                     float2 chartXZ) {
+    const SparseSdfToroidalCornerQuery corners = resolveToroidalClipmapCorners(grid, chartXZ);
+    float2 fineSample = blendColumnElevationAndSlopeCorners(clipmapBuffer, corners);
+    if (corners.coarseRingBlendWeight > 1.0e-4) {
+        const SparseSdfToroidalCornerQuery coarseCorners =
+            resolveToroidalClipmapCornersForExactRing(grid, chartXZ, corners.ringIndex + 1u);
+        fineSample = lerp(fineSample, blendColumnElevationAndSlopeCorners(clipmapBuffer, coarseCorners),
+                          corners.coarseRingBlendWeight);
+    }
+    return fineSample;
 }

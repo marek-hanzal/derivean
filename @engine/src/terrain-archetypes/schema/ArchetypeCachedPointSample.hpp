@@ -14,8 +14,8 @@
 
 namespace derivean::engine::terrainArchetypes {
 
-// Compact single-vertex cache of the dominant land archetype's evaluated PointSample so CDLOD vertex packing and
-// companion fluid sampling reuse Pass-1 field work without re-evaluating heavy geomorphology fields 2-3x per vertex.
+// Compact single-vertex cache of the dominant land archetype's evaluated PointSample so ColumnContextClipmap and
+// fluid sampling reuse Pass-1 field work without re-evaluating heavy geomorphology fields 2-3x per sample.
 struct ArchetypeCachedPointSample {
     using PayloadVariant = std::variant<std::monostate, detail::OrogenicReliefPointSample,
                                         detail::StratifiedIncisionPointSample, detail::GlacialCryospherePointSample,

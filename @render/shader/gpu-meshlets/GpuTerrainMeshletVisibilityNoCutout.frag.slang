@@ -12,7 +12,7 @@ struct GpuTerrainMeshletVisibilityFragmentInput {
 [shader("fragment")]
 uint2 fragmentMain(GpuTerrainMeshletVisibilityFragmentInput input, uint primitiveIdentifier : SV_PrimitiveID) : SV_Target {
     const uint packedHeader =
-        (visibilityChannelCdlodTerrain << visibilityChannelShiftBits) |
+        (visibilityChannelGpuTerrainMeshlet << visibilityChannelShiftBits) |
         (input.meshletIndex & visibilityDrawIdentifierMask);
     return uint2(packedHeader, primitiveIdentifier);
 }

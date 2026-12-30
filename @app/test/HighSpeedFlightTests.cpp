@@ -141,7 +141,7 @@ struct FlightBenchmarkSummary {
     const int windowCount = std::max(1, reanchorWindowCount);
     const int framesPerWindow = std::max(1, frameCount / windowCount);
     std::vector<double> frameMilliseconds;
-    frameMilliseconds.reserve(static_cast<std::size_t>(windowCount * framesPerWindow));
+    frameMilliseconds.reserve(static_cast<std::size_t>(windowCount) * static_cast<std::size_t>(framesPerWindow));
     FlightBenchmarkSummary summary{};
     const double radiusMeters = planet.read().snapshot->reference.meanSurfaceRadiusMeters;
     const double retentionHalfExtentMeters = computeChartRetentionHalfExtentMeters(radiusMeters);

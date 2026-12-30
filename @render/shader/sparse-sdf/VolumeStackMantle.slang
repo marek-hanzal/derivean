@@ -1,8 +1,9 @@
-// Cohesive VolumeStack Pass 5 surficial mantle & optical projection (315 lines): repose-bounded talus scree,
+// Cohesive VolumeStack Pass 5 surficial mantle & optical projection (325 lines): repose-bounded talus scree,
 // root-bound soil cap with overhanging turf lip, glacial blue-ice & tensile crevasses, wind-drifted snow, and
 // 100% continuous Band A <-> Band B optical projection (Lekner & Dorf 1988 wet darkening; Kokaly et al. 2017 albedos).
 #pragma once
 
+#include "planet-surface/SurfaceMatterClassTable.slang"
 #include "sparse-sdf/VolumeStackErosion.slang"
 #include "sparse-sdf/VolumeStackFracture.slang"
 
@@ -224,7 +225,8 @@ SurficialMantleResult evaluateSurficialMantleWithSlowModulators3D(
                                            : ((columnContext.packedMetadata >> 20u) & 0xFu);
     uint secondaryClass = horizonSample.secondaryMatterClass;
     float secondaryBlend = stackWeight > 0.35 ? horizonSample.secondaryMatterBlend : 0.0;
-    if (stackWeight <= 0.35 && (primaryClass == 10u || primaryClass == 11u)) {
+    const SurfaceMatterOpticalRow baseMatterRow = lookupSurfaceMatterOpticalRow(primaryClass);
+    if (stackWeight <= 0.35 && baseMatterRow.cryosphereCoverFlag > 0.5) {
         result.snowIceCover = 1.0;
     }
 
@@ -234,47 +236,55 @@ SurficialMantleResult evaluateSurficialMantleWithSlowModulators3D(
     albedo *= creviceShade;
 
     if (talusWeight > 0.05) {
-        const float3 screeAlbedo = lerp(albedo * 0.88, float3(0.24, 0.22, 0.20), 0.35);
+        const SurfaceMatterOpticalRow talusRow = lookupSurfaceMatterOpticalRow(surfaceMatterClassTalusScree);
+        const float3 screeAlbedo = lerp(albedo * 0.88, talusRow.primaryLinearAlbedoRgb, 0.35);
         albedo = lerp(albedo, screeAlbedo, talusWeight);
-        roughness = lerp(roughness, 0.88, talusWeight);
+        roughness = lerp(roughness, talusRow.primaryRoughness, talusWeight);
         if (talusWeight > 0.50) {
             secondaryClass = primaryClass;
-            primaryClass = 6u; // surfaceMatterClassTalusScree
+            primaryClass = surfaceMatterClassTalusScree;
             secondaryBlend = 1.0 - talusWeight;
         }
     }
     if (soilWeight > 0.05) {
         const float vegetationCover = saturate(columnContext.surficialThicknesses.z);
-        const float3 soilAlbedo = float3(0.095, 0.074, 0.052);
-        const float3 mossTurfAlbedo = float3(0.068, 0.128, 0.044);
-        const float3 mantleAlbedo = lerp(soilAlbedo, mossTurfAlbedo, vegetationCover * 0.85);
+        const SurfaceMatterOpticalRow soilRow = lookupSurfaceMatterOpticalRow(surfaceMatterClassSoilClayLoam);
+        const SurfaceMatterOpticalRow turfRow = lookupSurfaceMatterOpticalRow(surfaceMatterClassOrganicTurfMoss);
+        const float3 mantleAlbedo =
+            lerp(soilRow.primaryLinearAlbedoRgb, turfRow.primaryLinearAlbedoRgb, vegetationCover * 0.85);
         albedo = lerp(albedo, mantleAlbedo, soilWeight);
-        roughness = lerp(roughness, lerp(0.89, 0.92, vegetationCover), soilWeight);
+        roughness = lerp(roughness, lerp(soilRow.primaryRoughness, turfRow.primaryRoughness, vegetationCover),
+                         soilWeight);
         if (soilWeight > 0.45) {
             secondaryClass = primaryClass;
-            primaryClass = vegetationCover > 0.38 ? 9u : 7u; // OrganicTurfMoss / SoilClayLoam
+            primaryClass = vegetationCover > 0.38 ? surfaceMatterClassOrganicTurfMoss : surfaceMatterClassSoilClayLoam;
             secondaryBlend = 1.0 - soilWeight;
         }
     }
     if (glacialIceWeight > 0.05) {
+        const SurfaceMatterOpticalRow glacialRow = lookupSurfaceMatterOpticalRow(surfaceMatterClassGlacialBlueIce);
         const float crevasseBlue = saturate(crevasseStrain * 0.85 + fractureResult.fractureProximity * 0.45);
-        const float3 glacialAlbedo = lerp(float3(0.62, 0.74, 0.84), float3(0.26, 0.52, 0.70), crevasseBlue);
+        const float3 glacialAlbedo =
+            lerp(glacialRow.primaryLinearAlbedoRgb, glacialRow.secondaryLinearAlbedoRgb, crevasseBlue);
         albedo = lerp(albedo, glacialAlbedo, glacialIceWeight);
-        roughness = lerp(roughness, lerp(0.42, 0.26, crevasseBlue), glacialIceWeight);
+        roughness =
+            lerp(roughness, lerp(glacialRow.primaryRoughness, glacialRow.secondaryRoughness, crevasseBlue),
+                 glacialIceWeight);
         result.snowIceCover = max(result.snowIceCover, glacialIceWeight);
         if (glacialIceWeight > 0.45) {
             secondaryClass = primaryClass;
-            primaryClass = 11u; // GlacialBlueIce
+            primaryClass = surfaceMatterClassGlacialBlueIce;
             secondaryBlend = 1.0 - glacialIceWeight;
         }
     }
     if (snowWeight > 0.05) {
-        albedo = lerp(albedo, float3(0.82, 0.85, 0.90), snowWeight);
-        roughness = lerp(roughness, 0.52, snowWeight);
+        const SurfaceMatterOpticalRow snowRow = lookupSurfaceMatterOpticalRow(surfaceMatterClassSnowFirn);
+        albedo = lerp(albedo, snowRow.primaryLinearAlbedoRgb, snowWeight);
+        roughness = lerp(roughness, snowRow.primaryRoughness, snowWeight);
         result.snowIceCover = max(result.snowIceCover, snowWeight);
         if (snowWeight > 0.45) {
             secondaryClass = primaryClass;
-            primaryClass = 10u; // SnowFirn
+            primaryClass = surfaceMatterClassSnowFirn;
             secondaryBlend = 1.0 - snowWeight;
         }
     }

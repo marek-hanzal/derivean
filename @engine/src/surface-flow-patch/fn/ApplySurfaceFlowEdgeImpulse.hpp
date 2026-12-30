@@ -10,7 +10,7 @@ namespace derivean::engine::surfaceFlowPatch {
 
 // Visits each wet interior graph edge with precomputed endpoint directions, unit chord vector, and mean mobile depth.
 template <typename VisitWetEdge>
-inline void forEachWetSurfaceFlowEdge(const LocalSurfaceFlowPatch& patch, VisitWetEdge&& visitWetEdge) noexcept {
+inline void forEachWetSurfaceFlowEdge(const LocalSurfaceFlowPatch& patch, VisitWetEdge&& visitWetEdge) {
     if (!patch.sharedGraph) {
         return;
     }

@@ -71,7 +71,6 @@ if __name__ == "__main__":
             "planet-surface/SurfaceDepthOnly.frag",
             "planet-surface/VolumetricPlume.frag",
             "planet-surface/VolumetricPlume.vert",
-            "screen-space-occlusion/ComputeScreenSpaceOcclusion.comp",
             "screen-space-occlusion/ComputeScreenSpaceOcclusionVisibility.comp",
             "screen-space-occlusion/FilterScreenSpaceOcclusion.comp",
             "space-sky/BakeComputedMilkyWay.comp",

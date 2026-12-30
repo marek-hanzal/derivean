@@ -2,7 +2,9 @@
 
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
 #include "sparse-sdf/schema/ColumnContextClipmapState.hpp"
-#include "sparse-sdf/schema/SparseSdfGpuSchemas.hpp"
+#include "sparse-sdf/schema/SparseSdfBrickBakeJob.hpp"
+#include "sparse-sdf/schema/SparseSdfGridUniforms.hpp"
+#include "sparse-sdf/schema/SparseSdfIndirectionUpdate.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>
@@ -160,8 +162,7 @@ namespace derivean::render::sparseSdf::detail {
     SDL_GPUTexture* brickAtlasTexture, SDL_GPUBuffer* bakeJobsStorageBuffer,
     SDL_GPUTransferBuffer* bakeJobsTransferBuffer, SDL_GPUBuffer* columnContextClipmapBuffer,
     SDL_GPUBuffer* stackRecipesBuffer, SDL_GPUBuffer* stratigraphyRecordsBuffer,
-    SDL_GPUBuffer* liveModificationDeltasBuffer, const SparseSdfGridUniforms& gridUniforms,
-    std::span<const SparseSdfBrickBakeJob> bakeJobs) noexcept {
+    const SparseSdfGridUniforms& gridUniforms, std::span<const SparseSdfBrickBakeJob> bakeJobs) noexcept {
     if (bakeJobs.empty()) {
         return true;
     }
@@ -185,9 +186,8 @@ namespace derivean::render::sparseSdf::detail {
         if (computePass == nullptr) {
             return false;
         }
-        const std::array<SDL_GPUBuffer*, 5U> readOnlyBuffers{bakeJobsStorageBuffer, columnContextClipmapBuffer,
-                                                             stackRecipesBuffer, stratigraphyRecordsBuffer,
-                                                             liveModificationDeltasBuffer};
+        const std::array<SDL_GPUBuffer*, 4U> readOnlyBuffers{bakeJobsStorageBuffer, columnContextClipmapBuffer,
+                                                             stackRecipesBuffer, stratigraphyRecordsBuffer};
         const glm::uvec4 dispatchHeader{batchCount, 0U, 0U, 0U};
         SDL_BindGPUComputePipeline(computePass, bakeBricksPipeline);
         SDL_BindGPUComputeStorageBuffers(computePass, 0U, readOnlyBuffers.data(),

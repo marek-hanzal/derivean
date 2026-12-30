@@ -1,6 +1,6 @@
-// Cohesive Band A (0..150 m) GPU Sparse 3D SDF Compute Raymarcher Pass 1 (253 lines) into #614 Unified Visibility
-// Buffer Channel 6: decoupled low-register sphere-tracer (zero VolumeStack/stratigraphy register pressure -> maximum
-// GPU occupancy) with sky-slab early-out, last-brick indirection cache, first-candidate-ring DDA empty-brick skipping,
+// Band A (0..150 m) GPU Sparse 3D SDF Compute Raymarcher Pass 1 into #614 Unified Visibility Buffer Channel 6:
+// decoupled low-register sphere-tracer (zero VolumeStack/stratigraphy register pressure -> maximum GPU occupancy)
+// with sky-slab early-out, last-brick indirection cache, first-candidate-ring DDA empty-brick skipping,
 // HW trilinear sphere tracing (Hart 1996), field-only [125..148 m] Band A<->B convergence, and 5-step secant refinement.
 #include "planet-surface/PlanetChartProjectionCommon.slang"
 #include "sparse-sdf/SparseSdfClipmapSampling.slang"
@@ -27,43 +27,12 @@ Texture3D<uint> sparseSdfIndirectionClipmap;
 WTexture2D<uint2> visibilityPayloadTexture;
 #endif
 
-float2 loadRaymarchElevationAndSlopeOnly(uint cellIndex) {
-#ifdef DERIVEAN_DXIL
-    const float4 elevationAndWater = asfloat(columnContextClipmap.Load4(cellIndex * sparseSdfColumnContextCellByteStride));
-#else
-    const float4 elevationAndWater = columnContextClipmap[cellIndex].elevationAndWater;
-#endif
-    return float2(elevationAndWater.x, elevationAndWater.w);
-}
-
-float2 blendElevationAndSlopeCorners(SparseSdfToroidalCornerQuery corners) {
-    const float weight00 = (1.0 - corners.bilinearFraction.x) * (1.0 - corners.bilinearFraction.y);
-    const float weight10 = corners.bilinearFraction.x * (1.0 - corners.bilinearFraction.y);
-    const float weight01 = (1.0 - corners.bilinearFraction.x) * corners.bilinearFraction.y;
-    const float weight11 = corners.bilinearFraction.x * corners.bilinearFraction.y;
-    return loadRaymarchElevationAndSlopeOnly(corners.index00) * weight00 +
-           loadRaymarchElevationAndSlopeOnly(corners.index10) * weight10 +
-           loadRaymarchElevationAndSlopeOnly(corners.index01) * weight01 +
-           loadRaymarchElevationAndSlopeOnly(corners.index11) * weight11;
-}
-
-float2 sampleRaymarchElevationAndSlopeOnly(SparseSdfGridUniforms grid, float2 chartXZ) {
-    const SparseSdfToroidalCornerQuery corners = resolveToroidalClipmapCorners(grid, chartXZ);
-    float2 fineSample = blendElevationAndSlopeCorners(corners);
-    if (corners.coarseRingBlendWeight > 1.0e-4) {
-        const SparseSdfToroidalCornerQuery coarseCorners =
-            resolveToroidalClipmapCornersForExactRing(grid, chartXZ, corners.ringIndex + 1u);
-        fineSample = lerp(fineSample, blendElevationAndSlopeCorners(coarseCorners), corners.coarseRingBlendWeight);
-    }
-    return fineSample;
-}
-
 float blendBrickSdfWithBandAConvergence(float3 chartPointMeters, float brickSignedDistanceMeters) {
     const float carvingEnvelope = computeBandACarvingEnvelope(gridUniforms, chartPointMeters);
     if (carvingEnvelope >= 0.9999) {
         return brickSignedDistanceMeters;
     }
-    const float2 elevationAndSlope = sampleRaymarchElevationAndSlopeOnly(gridUniforms, chartPointMeters.xz);
+    const float2 elevationAndSlope = sampleColumnElevationAndSlope(gridUniforms, columnContextClipmap, chartPointMeters.xz);
     const float slopeGradient = max(elevationAndSlope.y, 0.0);
     const float baseHeightfieldDistanceMeters =
         (chartPointMeters.y - elevationAndSlope.x) * rsqrt(1.0 + slopeGradient * slopeGradient);
@@ -122,9 +91,9 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
 
     const float3 inverseRayDirection = computeSafeInverseRayDirection(rayDirectionChartUnit);
     float rayDistanceMeters = nearPlaneMeters;
-    if (gridUniforms.activeBrickVerticalBoundsAndReserved.z > 0.5) {
-        const float slabMinimumY = gridUniforms.activeBrickVerticalBoundsAndReserved.x;
-        const float slabMaximumY = gridUniforms.activeBrickVerticalBoundsAndReserved.y;
+    if (gridUniforms.activeBrickVerticalBoundsAndLapseRate.z > 0.5) {
+        const float slabMinimumY = gridUniforms.activeBrickVerticalBoundsAndLapseRate.x;
+        const float slabMaximumY = gridUniforms.activeBrickVerticalBoundsAndLapseRate.y;
         if (abs(rayDirectionChartUnit.y) < 1.0e-5) {
             if (rayOriginChartMeters.y < slabMinimumY || rayOriginChartMeters.y > slabMaximumY) {
                 return;

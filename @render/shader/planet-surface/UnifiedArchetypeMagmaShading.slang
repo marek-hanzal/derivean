@@ -1,5 +1,5 @@
 // Unified single-source-of-truth multi-scale convective molten crust and incandescent upwelling shading shared
-// identically across CDLOD, VolumetricTerrain, BreaklineMeshlet, and HorizonEnvelopeRing (0 m..524 km).
+// identically across SparseSdfTerrain, GpuTerrainMeshlet, and GpuFluid (0 m..1,048 km).
 // Mirrors CPU InternalMoltenCrustHierarchy.hpp bit-for-bit with continuous Nyquist band-limiting, zero distance-ring
 // seams, 3D plate tilt normals, live deterministic drift, and 555 nm Wien photometric mean conservation.
 // References: Planck (1901); Hon et al. (1994); Solomatov (2000); Flynn et al. (1993); Spampinato et al. (2008).

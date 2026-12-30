@@ -1,0 +1,14 @@
+#pragma once
+
+#include <cstdint>
+
+namespace derivean::render::sparseSdf {
+
+struct DirtyClipmapCoordinate {
+    std::int32_t cellX = 0;
+    std::int32_t cellZ = 0;
+    std::uint32_t storageIndex = 0U;
+    bool fluidOnlyPatch = false;
+};
+
+} // namespace derivean::render::sparseSdf

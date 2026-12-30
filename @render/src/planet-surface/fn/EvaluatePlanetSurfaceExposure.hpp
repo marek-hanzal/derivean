@@ -22,7 +22,7 @@ namespace derivean::render::world {
     const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceExplorerView& view,
     const glm::dvec3& viewUp, double planetRadiusMeters, float tangentHalfFieldOfView, float aspectRatio,
     const SpaceSkyLayout& skyLayout, const engine::surfaceExplorer::SurfaceRelief* relief,
-    const PlanetSurfaceDrawOptions& options, core::WorkQueue* workQueue = nullptr) noexcept;
+    const PlanetSurfaceDrawOptions& options, core::WorkQueue* workQueue = nullptr);
 
 // Evaluates continuous target exposure and advances base-2 logarithmic temporal eye adaptation.
 [[nodiscard]] float resolveAdaptedPlanetSurfaceCameraExposure(
@@ -31,6 +31,6 @@ namespace derivean::render::world {
     const glm::dvec3& viewUp, double planetRadiusMeters, float tangentHalfFieldOfView, float aspectRatio,
     const SpaceSkyLayout& skyLayout, const engine::surfaceExplorer::SurfaceRelief* relief,
     const PlanetSurfaceDrawOptions& options, double frameDeltaSeconds, float& targetExposureScaleOut,
-    core::WorkQueue* workQueue = nullptr) noexcept;
+    core::WorkQueue* workQueue = nullptr);
 
 } // namespace derivean::render::world

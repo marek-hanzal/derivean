@@ -15,9 +15,13 @@ namespace derivean::application::test {
 
 [[nodiscard]] inline double measureStandaloneOcclusionGpuMilliseconds(render::device::GraphicsDevice& graphicsDevice,
                                                                       const OffscreenGpuReadbackTarget& target,
+                                                                      SDL_GPUBuffer* visibilityDepthBuffer,
                                                                       std::uint32_t widthPixels,
                                                                       std::uint32_t heightPixels,
                                                                       float aspectRatio) noexcept {
+    if (visibilityDepthBuffer == nullptr) {
+        return 0.0;
+    }
     render::world::ScreenSpaceAmbientOcclusion standaloneOcclusion;
     if (!standaloneOcclusion.initialize(graphicsDevice)) {
         return 0.0;
@@ -30,9 +34,9 @@ namespace derivean::application::test {
         if (occlusionCommands == nullptr) {
             break;
         }
-        const bool dispatched =
-            standaloneOcclusion.computeOcclusion(occlusionCommands, target.depthTexture(), widthPixels, heightPixels,
-                                                 std::nullopt, verticalFieldOfView, aspectRatio, 0.06f, farPlaneMeters);
+        const bool dispatched = standaloneOcclusion.computeOcclusionFromVisibilityDepth(
+            occlusionCommands, visibilityDepthBuffer, widthPixels, heightPixels, std::nullopt, verticalFieldOfView,
+            aspectRatio, 0.06f, farPlaneMeters);
         if (!dispatched) {
             SDL_CancelGPUCommandBuffer(occlusionCommands);
             break;
@@ -140,8 +144,9 @@ namespace derivean::application::test {
                                        medianDayMilliseconds)) {
         return false;
     }
-    const double medianOcclusionGpuMilliseconds =
-        measureStandaloneOcclusionGpuMilliseconds(graphicsDevice, target, widthPixels, heightPixels, aspectRatio);
+    const double medianOcclusionGpuMilliseconds = measureStandaloneOcclusionGpuMilliseconds(
+        graphicsDevice, target, renderer.visibilityBufferRenderer().visibilityDepthBuffer(), widthPixels, heightPixels,
+        aspectRatio);
 
     double medianNightMilliseconds = 0.0;
     double unusedShadow = 0.0;

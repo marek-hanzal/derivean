@@ -27,7 +27,7 @@ constexpr double maximumVerticalMeteringHalfAngleRadians = 1.25;
     const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceExplorerView& view,
     const glm::dvec3& viewUp, double planetRadiusMeters, float tangentHalfFieldOfView, float aspectRatio,
     const SpaceSkyLayout& skyLayout, const engine::surfaceExplorer::SurfaceRelief* relief,
-    const PlanetSurfaceDrawOptions& options, core::WorkQueue* workQueue, float& maximumExposureScaleOut) noexcept {
+    const PlanetSurfaceDrawOptions& options, core::WorkQueue* workQueue, float& maximumExposureScaleOut) {
     maximumExposureScaleOut = nominalCameraExposureScale;
     if (relief == nullptr || !(planetRadiusMeters > 0.0) || !(tangentHalfFieldOfView > 0.0f) || !(aspectRatio > 0.0f)) {
         return nominalCameraExposureScale;
@@ -140,11 +140,7 @@ constexpr double maximumVerticalMeteringHalfAngleRadians = 1.25;
         }
     };
     if (workQueue != nullptr) {
-        try {
-            workQueue->runBatch(static_cast<std::size_t>(horizontalMeteringColumnCount), evaluateMeteringColumn);
-        } catch (...) {
-            evaluateAllColumnsSerially();
-        }
+        workQueue->runBatch(static_cast<std::size_t>(horizontalMeteringColumnCount), evaluateMeteringColumn);
     } else {
         evaluateAllColumnsSerially();
     }
@@ -163,11 +159,13 @@ constexpr double maximumVerticalMeteringHalfAngleRadians = 1.25;
 
 } // namespace
 
-float evaluatePlanetSurfaceCameraExposure(
-    const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceExplorerView& view,
-    const glm::dvec3& viewUp, double planetRadiusMeters, float tangentHalfFieldOfView, float aspectRatio,
-    const SpaceSkyLayout& skyLayout, const engine::surfaceExplorer::SurfaceRelief* relief,
-    const PlanetSurfaceDrawOptions& options, core::WorkQueue* workQueue) noexcept {
+float evaluatePlanetSurfaceCameraExposure(const engine::surfaceExplorer::SurfaceExplorer& explorer,
+                                          const engine::surfaceExplorer::SurfaceExplorerView& view,
+                                          const glm::dvec3& viewUp, double planetRadiusMeters,
+                                          float tangentHalfFieldOfView, float aspectRatio,
+                                          const SpaceSkyLayout& skyLayout,
+                                          const engine::surfaceExplorer::SurfaceRelief* relief,
+                                          const PlanetSurfaceDrawOptions& options, core::WorkQueue* workQueue) {
     float unusedMaximumExposureScale = nominalCameraExposureScale;
     return evaluatePlanetSurfaceCameraExposureInternal(explorer, view, viewUp, planetRadiusMeters,
                                                        tangentHalfFieldOfView, aspectRatio, skyLayout, relief, options,
@@ -180,7 +178,7 @@ float resolveAdaptedPlanetSurfaceCameraExposure(
     const glm::dvec3& viewUp, double planetRadiusMeters, float tangentHalfFieldOfView, float aspectRatio,
     const SpaceSkyLayout& skyLayout, const engine::surfaceExplorer::SurfaceRelief* relief,
     const PlanetSurfaceDrawOptions& options, double frameDeltaSeconds, float& targetExposureScaleOut,
-    core::WorkQueue* workQueue) noexcept {
+    core::WorkQueue* workQueue) {
     const glm::dvec3 observerFromCenter = view.eyeMeters + glm::dvec3{0.0, planetRadiusMeters, 0.0};
     const double observerRadiusMeters = glm::length(observerFromCenter);
     const glm::dvec3 observerWorldPositionMeters =

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "sparse-sdf/schema/SparseSdfGpuSchemas.hpp"
+#include "sparse-sdf/schema/SparseSdfGridUniforms.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <cstdint>

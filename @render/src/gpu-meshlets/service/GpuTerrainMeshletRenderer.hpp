@@ -7,7 +7,7 @@
 #include "gpu-meshlets/schema/CachedMeshletRingPlacement.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
 #include "planet-surface/schema/SurfaceFrameIdentity.hpp"
-#include "sparse-sdf/schema/SparseSdfGpuSchemas.hpp"
+#include "sparse-sdf/schema/SparseSdfGridUniforms.hpp"
 #include "visibility-buffer/schema/VisibilityChannelBindings.hpp"
 
 #include <SDL3/SDL_gpu.h>

@@ -9,8 +9,16 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <utility>
 
 namespace derivean::engine::surfaceExplorer {
+
+[[nodiscard]] inline std::uint64_t mixSurfaceRevisionHashWord(std::uint64_t value) noexcept {
+    value += 0x9e3779b97f4a7c15ULL;
+    value = (value ^ (value >> 30U)) * 0xbf58476d1ce4e5b9ULL;
+    value = (value ^ (value >> 27U)) * 0x94d049bb133111ebULL;
+    return value ^ (value >> 31U);
+}
 
 // Shared eligibility gate for GPU Sparse SDF Band A and Band B/C planetary terrain rendering.
 [[nodiscard]] inline bool isPlanetarySurfaceTerrainEligible(const SurfaceRelief* relief) noexcept {
@@ -72,6 +80,34 @@ struct SurfaceTerrainCacheRevision {
             std::max<std::uint64_t>(relief.stratifiedContinuumCache->mutationRevision(), 1U);
     }
     return revision;
+}
+
+[[nodiscard]] inline std::uint64_t computeSurfaceLiveOverlayRevisionHash(
+    const SurfaceTerrainCacheRevision& cacheRevision, const SurfaceRelief& relief) noexcept {
+    std::uint64_t hash = mixSurfaceRevisionHashWord(cacheRevision.reliefBaseRevision);
+    const auto mixWord = [&](std::uint64_t value) noexcept {
+        hash ^= mixSurfaceRevisionHashWord(value + hash);
+    };
+    mixWord(cacheRevision.sourceCrustalSurfaceRevision);
+    mixWord(cacheRevision.liveBolideLedgerRevision);
+    mixWord(cacheRevision.liveBolideThermalBucketRevision);
+    mixWord(cacheRevision.liveSeismicLedgerRevision);
+    mixWord(cacheRevision.liveSeismicThermalBucketRevision);
+    mixWord(cacheRevision.stratifiedContinuumRevision);
+    const bool useUniformAmbientShaderCooling = relief.localFlow &&
+                                                hasValidLocalSurfaceFlowSnapshot(*relief.localFlow) &&
+                                                relief.localFlow->useUniformAmbientShaderCooling;
+    mixWord(useUniformAmbientShaderCooling ? 1U : 0U);
+    return mixSurfaceRevisionHashWord(hash);
+}
+
+[[nodiscard]] inline std::pair<std::uint64_t, std::uint64_t> computeSurfaceCollisionRevisionPair(
+    const SurfaceRelief* relief) noexcept {
+    if (relief == nullptr) {
+        return {0U, 0U};
+    }
+    const SurfaceTerrainCacheRevision cacheRevision = buildSurfaceTerrainCacheRevision(*relief, 0U);
+    return {cacheRevision.sourceMatterRevision, computeSurfaceLiveOverlayRevisionHash(cacheRevision, *relief)};
 }
 
 } // namespace derivean::engine::surfaceExplorer

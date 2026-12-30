@@ -34,8 +34,7 @@ namespace derivean::engine::surfaceFlowPatch {
 void markCommittedTileStateDigest(LocalSurfaceFlowPatch& patch) noexcept;
 
 // Scans hot store tiles for any external physical state input since the last committed tick.
-void detectExternalPhysicalInputsInStore(PersistentSurfaceFlowStore& store,
-                                         core::WorkQueue* workQueue = nullptr) noexcept;
+void detectExternalPhysicalInputsInStore(PersistentSurfaceFlowStore& store, core::WorkQueue* workQueue = nullptr);
 
 // When any tile in groupInOut (or a directly adjacent synchronized permeable neighbor) carries an external
 // physical input, expands groupInOut deterministically across permeable wet seams up to the hot tile budget.

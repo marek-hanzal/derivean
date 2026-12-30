@@ -1,4 +1,4 @@
-// Cohesive per-channel deferred surface optics header (253 lines): unpacks the compact 32-byte ResolvedSurfaceSample
+// Cohesive per-channel deferred surface optics header (257 lines): unpacks the compact 32-byte ResolvedSurfaceSample
 // Fullscreen Deferred Shading Pass: terrain matter unpacking, 3D surfel PBR + foliage velvet/backscatter + Toksvig AA,
 // dynamic boulder dielectric shading, and opaque fluid consolidated-ice / molten-crust evaluation (ZERO ddx/ddy).
 #pragma once
@@ -202,7 +202,9 @@ float3 evaluateDeferredOpaqueFluidRadiance(
     const OpaqueFluidMicroReliefSample microRelief = evaluateProceduralOpaqueFluidMicroRelief(
         materialCoordinatesMeters, uniforms.surfaceGrid.xy, uniforms.surfaceGrid.z, eyeDistanceMeters);
 
-    const float3 chilledSilicateAlbedo = float3(0.068, 0.064, 0.060);
+    const SurfaceMatterOpticalRow opaqueFluidRow =
+        lookupSurfaceMatterOpticalRow(surfaceMatterClassMoltenSilicateCrust);
+    const float3 chilledSilicateAlbedo = opaqueFluidRow.primaryLinearAlbedoRgb;
     const float2 derivativeXHorizontal = unpackHalf2Words(sample.word1.y);
     const float2 derivativeYHorizontal = unpackHalf2Words(sample.word1.z);
     const float3 materialDerivativeX = float3(derivativeXHorizontal.x, 0.0, derivativeXHorizontal.y);
@@ -221,10 +223,12 @@ float3 evaluateDeferredOpaqueFluidRadiance(
         return moltenCrust.reflectedRadianceRgb;
     }
 
-    const float3 consolidatedIceAlbedo = float3(0.76, 0.82, 0.88);
+    const float3 consolidatedIceAlbedo = opaqueFluidRow.secondaryLinearAlbedoRgb;
     const float3 baseSurfaceAlbedo = lerp(chilledSilicateAlbedo, consolidatedIceAlbedo, iceWeight) *
                                      (1.0 + 0.32 * (microRelief.albedoModulation - 0.5));
-    const float baseRoughness = lerp(lerp(0.42, 0.72, coolingCrustSkinFraction), 0.24, iceWeight);
+    const float baseRoughness =
+        lerp(lerp(opaqueFluidRow.primaryRoughness, 0.72, coolingCrustSkinFraction), opaqueFluidRow.secondaryRoughness,
+             iceWeight);
     const float3 baseTangentTilt =
         microRelief.normalTiltChart - macroNormalUnit * dot(microRelief.normalTiltChart, macroNormalUnit);
     float3 baseShadingNormal = normalize(macroNormalUnit + baseTangentTilt * lerp(0.55, 0.30, iceWeight));

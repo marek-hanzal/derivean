@@ -47,6 +47,7 @@ template <typename DrawBackgroundFn, typename ClearTargetFn>
         published = scene->planet.publish(scene->prepared, visible, submitDirect).has_value();
         scene->globeBuffers.finishSubmission(submitted);
         scene->surfaceRenderer.finishSubmission(submitted);
+        scene->planet.updateLocalSignedDistanceCollisionField(scene->surfaceRenderer.latestCollisionField());
     } else {
         published = submitDirect(true);
     }

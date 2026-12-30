@@ -62,8 +62,8 @@ JPH::RefConst<JPH::Shape> buildContinuousSurfaceCollisionTileShape(const Surface
     constexpr float cellMeters = surfaceCollisionCellMeters;
     JPH::VertexList vertices;
     JPH::IndexedTriangleList triangles;
-    vertices.reserve(static_cast<std::size_t>(verticesPerSide * verticesPerSide));
-    triangles.reserve(2U * static_cast<std::size_t>(width * width));
+    vertices.reserve(static_cast<std::size_t>(verticesPerSide) * static_cast<std::size_t>(verticesPerSide));
+    triangles.reserve(2U * static_cast<std::size_t>(width) * static_cast<std::size_t>(width));
 
     for (int southGrid = 0; southGrid < verticesPerSide; ++southGrid) {
         const float southMeters = static_cast<float>(southGrid) * cellMeters;

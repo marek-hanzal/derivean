@@ -32,7 +32,7 @@ struct DomainBoussinesqReference {
 
 [[nodiscard]] DomainBoussinesqReference computeDomainBoussinesqReference(
     const simulation::surfaceFlow::SurfaceFlowState& coupledState, std::size_t tileCount, std::size_t cellsPerTile,
-    core::WorkQueue* workQueue) noexcept {
+    core::WorkQueue* workQueue) {
     if (tileCount == 0U || cellsPerTile == 0U) {
         return {};
     }

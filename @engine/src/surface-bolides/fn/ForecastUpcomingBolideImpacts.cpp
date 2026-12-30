@@ -75,7 +75,7 @@ std::vector<UpcomingBolideForecast> forecastUpcomingBolideImpacts(const BolideFo
             for (auto readCursor = writeCursor; readCursor != localEvents.end(); ++readCursor) {
                 if (passesObserverSpatialFilter(readCursor->impactTimestamp, readCursor->impactEvent, false)) {
                     if (writeCursor != readCursor) {
-                        *writeCursor = std::move(*readCursor);
+                        *writeCursor = *readCursor;
                     }
                     ++writeCursor;
                 }

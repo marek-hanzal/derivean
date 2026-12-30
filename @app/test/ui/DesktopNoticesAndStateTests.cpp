@@ -176,8 +176,7 @@ bool verifyDisabledStatesAndNotices(render::device::GraphicsDevice& graphics) {
         scene.releaseRenderResources();
         return false;
     }
-    static_cast<void>(scene.planet.pause());
-    if (!waitPlanetReady(scene.planet) || !drawTestFrame(graphics, desktop, scene)) {
+    if (!scene.planet.pause() || !waitPlanetReady(scene.planet) || !drawTestFrame(graphics, desktop, scene)) {
         scene.releaseRenderResources();
         return false;
     }
@@ -202,7 +201,10 @@ bool verifyDisabledStatesAndNotices(render::device::GraphicsDevice& graphics) {
         scene.releaseRenderResources();
         return false;
     }
-    static_cast<void>(scene.planet.pause());
+    if (!scene.planet.pause()) {
+        scene.releaseRenderResources();
+        return false;
+    }
     static_cast<void>(waitPlanetReady(scene.planet));
 
     const bool surfaceWaterHudAccurate = verifyDryCoastalLandVsOceanHudContract(desktop, scene);

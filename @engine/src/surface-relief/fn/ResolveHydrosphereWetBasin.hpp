@@ -1,6 +1,7 @@
 #pragma once
 
 #include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
+#include "surface-relief/schema/OceanAndSeaIceSurfaceDecomposition.hpp"
 #include "surface-relief/schema/SurfaceHydrosphereReliefFields.hpp"
 
 #include <algorithm>
@@ -8,6 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <glm/vec3.hpp>
 
 namespace derivean::engine::surfaceExplorer::detail {
 
@@ -105,6 +107,37 @@ struct ResolvedHydrosphereWetBasin {
     resolved.wetDomainWeight = wetDomainWeight;
     resolved.activeBasinWeights = activeBasinWeights;
     return resolved;
+}
+
+struct PreparedHydrosphereWetBasinOverlay {
+    ResolvedHydrosphereWetBasin wetBasin{};
+    bool hasIceData = false;
+};
+
+// Shared overlay preamble initializing optional decomposition output, validating cell indices, and resolving the
+// dominant connected wet basin once across raw SCVT hydrosphere and Voronoi sea-ice floe evaluators.
+[[nodiscard]] inline PreparedHydrosphereWetBasinOverlay prepareHydrosphereWetBasinOverlay(
+    const SurfaceHydrosphereReliefFields& hydrosphere, const std::array<std::uint32_t, 3U>& vertexCellIndices,
+    const std::array<double, 3U>& barycentricWeights, double solidBedElevationMeters, const glm::vec3* matteAlbedoRgb,
+    OceanAndSeaIceSurfaceDecomposition* decompositionOut) noexcept {
+    if (decompositionOut != nullptr) {
+        *decompositionOut = OceanAndSeaIceSurfaceDecomposition{
+            .solidBedElevationMeters = solidBedElevationMeters,
+            .dryBedAlbedoRgb = matteAlbedoRgb != nullptr ? *matteAlbedoRgb : glm::vec3{0.0f},
+        };
+    }
+    const std::size_t cellCount = hydrosphere.cellWaterDepthMeters.size();
+    if (cellCount == 0U || hydrosphere.cellWaterSurfaceElevationMeters.size() != cellCount ||
+        vertexCellIndices[0U] >= cellCount || vertexCellIndices[1U] >= cellCount ||
+        vertexCellIndices[2U] >= cellCount) {
+        return {};
+    }
+    const bool hasIceData = hydrosphere.cellSurfaceIceFraction.size() == cellCount &&
+                            hydrosphere.cellSeaIceThicknessMeters.size() == cellCount;
+    return PreparedHydrosphereWetBasinOverlay{
+        .wetBasin = resolveHydrosphereWetBasin(hydrosphere, vertexCellIndices, barycentricWeights, hasIceData),
+        .hasIceData = hasIceData,
+    };
 }
 
 } // namespace derivean::engine::surfaceExplorer::detail

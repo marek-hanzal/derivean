@@ -1,20 +1,29 @@
 #include "surface-collision-tile/fn/BuildSurfaceCollisionTile.hpp"
 
+#include "planet-columns/schema/PlanetColumns.hpp"
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-collision-tile/fn/InternalSurfaceCollisionTileHelpers.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 #include "surface-relief/fn/EvaluateLocalSurfaceFlowSnapshot.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/PrepareChartRegionImpactCraters.hpp"
+#include "surface-relief/schema/SurfaceTerrainCacheRevision.hpp"
+#include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
+#include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
+#include "terrain-archetypes/fn/InternalLocalFeatureChannels.hpp"
+#include "terrain-archetypes/fn/SampleWorldArchetypeContext.hpp"
+#include "terrain-archetypes/schema/DirectColumnTriangleCache.hpp"
+#include "vector/schema/Vector3Double.hpp"
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <glm/geometric.hpp>
 #include <limits>
-#include <optional>
 
 namespace derivean::engine::surfaceExplorer {
 namespace {
@@ -22,53 +31,11 @@ namespace {
 constexpr int tileWidthCells = detail::surfaceCollisionTileWidth;
 constexpr int verticesPerSide = detail::surfaceCollisionTileVerticesPerSide;
 constexpr double inverseCellsPerMeter = 1.0 / static_cast<double>(surfaceCellsPerMeter);
-constexpr double uniformCornerShortcutToleranceMeters = 1.0e-6;
-constexpr double minimumUniformShortcutPlanetRadiusMeters = 1.0e5;
 
 [[nodiscard]] glm::dvec3 computeCollisionCornerDirection(const SurfaceExplorer& explorer, double radiusMeters,
                                                          glm::ivec2 cornerCell) noexcept {
     const glm::dvec2 slope = (glm::dvec2(cornerCell) * inverseCellsPerMeter) / radiusMeters;
     return glm::normalize(surfaceDirectionToWorld(explorer, {slope.x, 1.0, slope.y}));
-}
-
-[[nodiscard]] std::optional<float> findUniformPlanetaryElevationMeters(const SurfaceExplorer& explorer,
-                                                                       const PlanetarySurfaceRelief& planetary,
-                                                                       double radiusMeters,
-                                                                       glm::ivec2 minimumCell) noexcept {
-    if (!planetary.interpolateDelaunay || planetary.hasImpactCraters || planetary.hasSolidifiedBasaltCrust ||
-        planetary.hasAuthoritativeSurfaceWater || planetary.hasAuthoritativeSeaIce ||
-        (planetary.processFields.valid && planetary.processFields.hasActiveMultiscaleLandforms) ||
-        radiusMeters < minimumUniformShortcutPlanetRadiusMeters) {
-        return std::nullopt;
-    }
-    const std::array<glm::dvec3, 4U> corners{
-        computeCollisionCornerDirection(explorer, radiusMeters, minimumCell),
-        computeCollisionCornerDirection(explorer, radiusMeters, minimumCell + glm::ivec2{tileWidthCells, 0}),
-        computeCollisionCornerDirection(explorer, radiusMeters, minimumCell + glm::ivec2{0, tileWidthCells}),
-        computeCollisionCornerDirection(explorer, radiusMeters,
-                                        minimumCell + glm::ivec2{tileWidthCells, tileWidthCells}),
-    };
-    std::uint32_t triangleHint = invalidDelaunayTriangleHint;
-    double firstElevationMeters = 0.0;
-    const auto firstSample = samplePlanetarySurfaceWithHint(planetary, corners.front(), triangleHint,
-                                                            &firstElevationMeters, nullptr, nullptr, true);
-    double minimumElevationMeters = firstElevationMeters;
-    double maximumElevationMeters = firstElevationMeters;
-    for (std::size_t cornerIndex = 1U; cornerIndex < corners.size(); ++cornerIndex) {
-        double cornerElevationMeters = 0.0;
-        const auto sample = samplePlanetarySurfaceWithHint(planetary, corners[cornerIndex], triangleHint,
-                                                           &cornerElevationMeters, nullptr, nullptr, true);
-        if (sample.triangleIndex != firstSample.triangleIndex) {
-            return std::nullopt;
-        }
-        minimumElevationMeters = std::min(minimumElevationMeters, cornerElevationMeters);
-        maximumElevationMeters = std::max(maximumElevationMeters, cornerElevationMeters);
-    }
-    // Convex spherical Delaunay triangle with linear barycentric interpolation bounds interior elevations tightly.
-    if (maximumElevationMeters - minimumElevationMeters <= uniformCornerShortcutToleranceMeters) {
-        return static_cast<float>(0.5 * (minimumElevationMeters + maximumElevationMeters));
-    }
-    return std::nullopt;
 }
 
 } // namespace
@@ -98,8 +65,50 @@ double sampleSurfaceCollisionCornerElevationMeters(
     const SurfaceExplorer& explorer, const SurfaceRelief& relief, const PlanetarySurfaceRelief& planetary,
     double radiusMeters, glm::ivec2 cornerCell, bool touchesDynamicOverlay, std::uint32_t& triangleHintInOut,
     const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters,
-    const SingleDelaunayTriangleRegion* singleTriangle) noexcept {
+    const SingleDelaunayTriangleRegion* singleTriangle,
+    terrainArchetypes::DirectColumnTriangleCache* triangleCache) noexcept {
     const glm::dvec3 direction = computeCollisionCornerDirection(explorer, radiusMeters, cornerCell);
+    if (isPlanetarySurfaceTerrainEligible(&relief)) {
+        using namespace terrainArchetypes;
+        const core::Vector3Double unitDirection{direction.x, direction.y, direction.z};
+        const LiveArchetypeEvents liveEvents{};
+        const WorldArchetypeContext context = sampleWorldArchetypeContextFromPlanetaryReliefDirect(
+            planetary, unitDirection, radiusMeters, triangleHintInOut, singleTriangle, regionalImpactCraters, &relief,
+            liveEvents, triangleCache);
+        constexpr ArchetypeDebugSettings solidSettings{};
+        const RegionalArchetypeWeights weights = evaluateRegionalArchetype(context, solidSettings, false);
+        if (!weights.isFallback || context.hasGeologicalStackRecipeOverride) {
+            const auto* stratigraphyState =
+                planetary.processFields.sourceColumns ? &planetary.processFields.sourceColumns->stratigraphy : nullptr;
+            const ArchetypeLandCornerElevationSample elevationSample = evaluateArchetypeLandCornerElevationSample(
+                context.unitDirection, context, weights, 1.0, inverseCellsPerMeter, nullptr, nullptr, stratigraphyState,
+                false);
+            if (elevationSample.valid && std::isfinite(elevationSample.solidBedElevationMeters)) {
+                double elevationMeters = elevationSample.solidBedElevationMeters;
+                if (context.hasWater && context.waterDepthMeters > 0.0 &&
+                    std::isfinite(context.waterSurfaceReferenceElevationMeters)) {
+                    const double waterOrIceElevationMeters =
+                        context.surfaceIceFraction >= surfaceConsolidatedSeaIceThreshold
+                            ? (context.waterSurfaceReferenceElevationMeters +
+                               std::max(0.0, context.seaIceFreeboardDeltaMeters))
+                            : context.waterSurfaceReferenceElevationMeters;
+                    elevationMeters = std::max(elevationMeters, waterOrIceElevationMeters);
+                }
+                const float moltenWeight =
+                    weights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::MoltenSilicateOcean)];
+                if (weights.primaryIdentifier == ArchetypeIdentifier::MoltenSilicateOcean || moltenWeight > 0.25f) {
+                    const LocalFeatureArchetypeResult moltenResult =
+                        terrainArchetypes::detail::evaluateMoltenSilicateArchetype(
+                            context.worldPositionMeters, context.elevationMeters, context, inverseCellsPerMeter);
+                    if (moltenResult.fluid.hasFluid && std::isfinite(moltenResult.fluid.fluidSurfaceElevationMeters)) {
+                        elevationMeters = std::max(elevationMeters, moltenResult.fluid.fluidSurfaceElevationMeters);
+                    }
+                }
+                return elevationMeters;
+            }
+        }
+    }
+
     double elevationMeters = 0.0;
     if (touchesDynamicOverlay) {
         static_cast<void>(sampleSurfaceReliefWithHint(relief, direction, triangleHintInOut, &elevationMeters, nullptr,
@@ -155,12 +164,6 @@ SurfaceCollisionTile readSurfaceCollisionTile(
     // Keep Jolt collision 1:1 with rendered basalt magma-ocean crust relief even outside the 256 m local flow patch.
     const bool tileTouchesDynamicOverlay = overlap.touchesLocalFlow || planetary.hasAuthoritativeMoltenSurface ||
                                            overlap.touchesLiveBolideCraters || overlap.touchesLiveSeismicEdits;
-    if (!tileTouchesDynamicOverlay) {
-        if (const auto uniformElevation =
-                findUniformPlanetaryElevationMeters(explorer, planetary, radiusMeters, minimumCell)) {
-            return *uniformElevation;
-        }
-    }
 
     std::uint32_t triangleHint = invalidDelaunayTriangleHint;
     const simulation::crustalImpacts::RegionalImpactCraterSet* activeRegionalCraters = nullptr;
@@ -180,11 +183,13 @@ SurfaceCollisionTile readSurfaceCollisionTile(
         }
     }
 
+    terrainArchetypes::DirectColumnTriangleCache tileTriangleCache{};
     for (int southOffset = 0; southOffset < verticesPerSide; ++southOffset) {
         for (int eastOffset = 0; eastOffset < verticesPerSide; ++eastOffset) {
             const double elevationMeters = detail::sampleSurfaceCollisionCornerElevationMeters(
                 explorer, *relief, planetary, radiusMeters, minimumCell + glm::ivec2{eastOffset, southOffset},
-                tileTouchesDynamicOverlay, triangleHint, activeRegionalCraters, activeSingleTriangle);
+                tileTouchesDynamicOverlay, triangleHint, activeRegionalCraters, activeSingleTriangle,
+                &tileTriangleCache);
             minimumElevationMeters = std::min(minimumElevationMeters, elevationMeters);
             maximumElevationMeters = std::max(maximumElevationMeters, elevationMeters);
             elevations[static_cast<std::size_t>(southOffset)][static_cast<std::size_t>(eastOffset)] =

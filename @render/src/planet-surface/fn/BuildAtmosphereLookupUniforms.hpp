@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 #include <glm/geometric.hpp>
 #include <glm/vec3.hpp>
 
@@ -127,8 +126,7 @@ inline constexpr float horizonMarginDistanceMeters = 16000.0f;
 [[nodiscard]] inline bool didAtmosphereTransmittanceBakeUniformsChange(
     bool hasBakedTransmittance, const AtmosphereTransmittanceBakeUniforms& previousUniforms,
     const AtmosphereTransmittanceBakeUniforms& currentUniforms) noexcept {
-    return !hasBakedTransmittance ||
-           std::memcmp(&previousUniforms, &currentUniforms, sizeof(AtmosphereTransmittanceBakeUniforms)) != 0;
+    return !hasBakedTransmittance || !(previousUniforms == currentUniforms);
 }
 
 } // namespace derivean::render::world

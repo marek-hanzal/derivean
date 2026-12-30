@@ -87,7 +87,7 @@ std::expected<CommittedBolideCraterHandle, std::string> commitBolideImpactCrater
     effectiveRelief.liveBolideCraters = mutationState.mutableLedger;
     mutationState.ledgerGeometryModified = true;
     impactRecordInOut.craterEdit = craterEdit;
-    outcome.newlyImpactedCraters.push_back(std::move(craterEdit));
+    outcome.newlyImpactedCraters.push_back(craterEdit);
     return CommittedBolideCraterHandle{
         .craterLedgerIndex = *appendedCraterIndex,
         .craterBatchIndex = craterBatchIndex,

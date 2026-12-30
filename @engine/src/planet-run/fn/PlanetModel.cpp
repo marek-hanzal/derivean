@@ -53,6 +53,7 @@ struct RecycledPlanetColumnsPool {
             }
         } catch (...) {
             // Destroy outside pool if mutex acquisition ever throws.
+            retired.reset();
         }
     }
 };

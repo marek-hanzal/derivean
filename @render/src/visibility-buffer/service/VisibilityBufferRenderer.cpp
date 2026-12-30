@@ -1,4 +1,4 @@
-// Cohesive RAII GPU service (325 lines): owns portable 32-bit Visibility Buffer targets, shared Reversed-Z Hi-Z
+// Cohesive RAII GPU service (323 lines): owns portable 32-bit Visibility Buffer targets, shared Reversed-Z Hi-Z
 // occlusion pyramid, draw-metadata upload, analytical compute resolve dispatch, and deferred fullscreen shading.
 #include "visibility-buffer/service/VisibilityBufferRenderer.hpp"
 
@@ -231,9 +231,7 @@ bool VisibilityBufferRenderer::hasValidPreviousHiZ(const world::SurfaceFrameIden
 
 bool VisibilityBufferRenderer::recordResolveVisibilitySurfacePass(
     SDL_GPUCommandBuffer* commandBuffer, const VisibilityCameraFrameUniforms& cameraFrameUniforms,
-    const world::PlanetSurfaceUniforms& surfaceUniforms, const VisibilityChannelBindings& channelBindings,
-    bool preservePreResolvedSamples) noexcept {
-    (void)preservePreResolvedSamples;
+    const world::PlanetSurfaceUniforms& surfaceUniforms, const VisibilityChannelBindings& channelBindings) noexcept {
     lastResolvePassEncodeMilliseconds_ = 0.0;
     if (device_ == nullptr || commandBuffer == nullptr || resources_.visibilityPayloadTexture == nullptr ||
         resources_.visibilityDepthBuffer == nullptr || resources_.resolvedSurfaceBuffer == nullptr) {

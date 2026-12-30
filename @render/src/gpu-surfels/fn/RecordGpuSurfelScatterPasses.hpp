@@ -5,7 +5,8 @@
 #include "gpu-surfels/schema/GpuSurfelBrickMetadata.hpp"
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
 #include "sparse-sdf/fn/SparseSdfGpuTransfer.hpp"
-#include "sparse-sdf/schema/SparseSdfGpuSchemas.hpp"
+#include "sparse-sdf/schema/SparseSdfBrickBakeJob.hpp"
+#include "sparse-sdf/schema/SparseSdfGridUniforms.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>

@@ -58,6 +58,11 @@ struct alignas(16) AtmosphereTransmittanceBakeUniforms {
     // x: planet radius (m), y: atmospheric density scale height (m), z: pressure scale, w: bake active (> 0.5).
     glm::vec4 planetRadiusScaleHeightAndPressure{6'371'000.0f, 8400.0f, 0.0f, 0.0f};
     AtmosphericOpticalUniforms atmosphericOptics{};
+
+    [[nodiscard]] bool operator==(const AtmosphereTransmittanceBakeUniforms& other) const noexcept {
+        return planetRadiusScaleHeightAndPressure == other.planetRadiusScaleHeightAndPressure &&
+               atmosphericOptics == other.atmosphericOptics;
+    }
 };
 
 static_assert(sizeof(AtmosphereTransmittanceBakeUniforms) == 192U);

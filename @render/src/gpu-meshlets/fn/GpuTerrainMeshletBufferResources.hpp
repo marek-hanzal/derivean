@@ -79,8 +79,8 @@ inline void releaseGpuTerrainMeshletBufferResources(SDL_GPUDevice* device,
         return false;
     }
     const auto createBuffer = [&](SDL_GPUBufferUsageFlags usage, std::uint32_t byteSize) noexcept {
-        const SDL_GPUBufferCreateInfo bufferCreateInfo{usage, byteSize, 0U};
-        return SDL_CreateGPUBuffer(device, &bufferCreateInfo);
+        const SDL_GPUBufferCreateInfo bufferCreateDescription{usage, byteSize, 0U};
+        return SDL_CreateGPUBuffer(device, &bufferCreateDescription);
     };
 
     constexpr std::uint32_t indexBytes =
@@ -116,8 +116,8 @@ inline void releaseGpuTerrainMeshletBufferResources(SDL_GPUDevice* device,
     resourcesOut.cullCountersBuffer = createBuffer(
         SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, countersBytes);
 
-    const SDL_GPUTransferBufferCreateInfo indexTransferCreateInfo{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, indexBytes, 0U};
-    resourcesOut.staticIndexTransferBuffer = SDL_CreateGPUTransferBuffer(device, &indexTransferCreateInfo);
+    const SDL_GPUTransferBufferCreateInfo indexTransferDescription{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, indexBytes, 0U};
+    resourcesOut.staticIndexTransferBuffer = SDL_CreateGPUTransferBuffer(device, &indexTransferDescription);
     resourcesOut.fallbackHiZTexture =
         device::createTexture2d(device, 1U, 1U, SDL_GPU_TEXTUREFORMAT_R32_FLOAT,
                                 SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER, 1U);

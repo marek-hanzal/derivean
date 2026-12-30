@@ -40,7 +40,6 @@ void ScreenSpaceAmbientOcclusion::release() noexcept {
     device_ = nullptr;
     linearClampSampler_ = nullptr;
     nearestClampSampler_ = nullptr;
-    computeOcclusionPipeline_ = nullptr;
     computeVisibilityOcclusionPipeline_ = nullptr;
     filterOcclusionPipeline_ = nullptr;
     fallbackWhiteTexture_ = nullptr;
@@ -63,15 +62,6 @@ bool ScreenSpaceAmbientOcclusion::initialize(const device::GraphicsDevice& graph
 
     fallbackWhiteTexture_ = createSinglePixelWhiteOcclusionFallback(graphicsDevice);
     filteredFormat_ = selectFilteredScreenOcclusionFormat(device_);
-    computeOcclusionPipeline_ = graphicsDevice.acquireCachedComputePipeline({
-        .resourcePath = "shader/screen-space-occlusion/ComputeScreenSpaceOcclusion.comp",
-        .readWriteStorageTextureCount = 1U,
-        .uniformBufferCount = 1U,
-        .threadCountX = screenSpaceOcclusionComputeThreadGroupSize,
-        .threadCountY = screenSpaceOcclusionComputeThreadGroupSize,
-        .threadCountZ = 1U,
-        .samplerCount = 1U,
-    });
     computeVisibilityOcclusionPipeline_ = graphicsDevice.acquireCachedComputePipeline({
         .resourcePath = "shader/screen-space-occlusion/ComputeScreenSpaceOcclusionVisibility.comp",
         .readOnlyStorageBufferCount = 1U,
@@ -90,7 +80,7 @@ bool ScreenSpaceAmbientOcclusion::initialize(const device::GraphicsDevice& graph
         .threadCountZ = 1U,
         .samplerCount = 1U,
     });
-    if (nearestClampSampler_ == nullptr || fallbackWhiteTexture_ == nullptr || computeOcclusionPipeline_ == nullptr ||
+    if (nearestClampSampler_ == nullptr || fallbackWhiteTexture_ == nullptr ||
         computeVisibilityOcclusionPipeline_ == nullptr || filterOcclusionPipeline_ == nullptr) {
         release();
         return false;
@@ -128,16 +118,14 @@ bool ScreenSpaceAmbientOcclusion::ensureHalfResolutionTextures(std::uint32_t hal
     return true;
 }
 
-bool ScreenSpaceAmbientOcclusion::computeOcclusionInternal(
-    SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* depthTarget, SDL_GPUBuffer* visibilityDepthBuffer,
-    std::uint32_t depthWidthPixels, std::uint32_t depthHeightPixels, const std::optional<SDL_Rect>& viewport,
-    float verticalFieldOfViewRadians, float aspectRatio, float nearPlaneMeters, float farPlaneMeters) noexcept {
+bool ScreenSpaceAmbientOcclusion::computeOcclusionFromVisibilityDepth(
+    SDL_GPUCommandBuffer* commandBuffer, SDL_GPUBuffer* visibilityDepthBuffer, std::uint32_t depthWidthPixels,
+    std::uint32_t depthHeightPixels, const std::optional<SDL_Rect>& viewport, float verticalFieldOfViewRadians,
+    float aspectRatio, float nearPlaneMeters, float farPlaneMeters) noexcept {
     activeThisFrame_ = false;
-    const bool useVisibilityBuffer = visibilityDepthBuffer != nullptr;
-    if (device_ == nullptr || commandBuffer == nullptr || depthWidthPixels == 0U || depthHeightPixels == 0U ||
-        filterOcclusionPipeline_ == nullptr ||
-        (useVisibilityBuffer ? (computeVisibilityOcclusionPipeline_ == nullptr)
-                             : (depthTarget == nullptr || computeOcclusionPipeline_ == nullptr))) {
+    if (device_ == nullptr || commandBuffer == nullptr || visibilityDepthBuffer == nullptr || depthWidthPixels == 0U ||
+        depthHeightPixels == 0U || computeVisibilityOcclusionPipeline_ == nullptr ||
+        filterOcclusionPipeline_ == nullptr) {
         return false;
     }
     const auto started = std::chrono::steady_clock::now();
@@ -174,15 +162,9 @@ bool ScreenSpaceAmbientOcclusion::computeOcclusionInternal(
     const std::uint32_t groupCountX = computeScreenSpaceOcclusionGroupCount(activeHalfWidthPixels);
     const std::uint32_t groupCountY = computeScreenSpaceOcclusionGroupCount(activeHalfHeightPixels);
 
-    const bool rawPassDispatched =
-        useVisibilityBuffer
-            ? dispatchVisibilityDepthOcclusionComputePass(
-                  commandBuffer, computeVisibilityOcclusionPipeline_, visibilityDepthBuffer,
-                  rawOcclusionAndDepthTexture_, &computeUniforms, sizeof(computeUniforms), groupCountX, groupCountY)
-            : dispatchSingleSamplerOcclusionComputePass(
-                  commandBuffer, computeOcclusionPipeline_, depthTarget, nearestClampSampler_,
-                  rawOcclusionAndDepthTexture_, &computeUniforms, sizeof(computeUniforms), groupCountX, groupCountY);
-    if (!rawPassDispatched ||
+    if (!dispatchVisibilityDepthOcclusionComputePass(
+            commandBuffer, computeVisibilityOcclusionPipeline_, visibilityDepthBuffer, rawOcclusionAndDepthTexture_,
+            &computeUniforms, sizeof(computeUniforms), groupCountX, groupCountY) ||
         !dispatchSingleSamplerOcclusionComputePass(
             commandBuffer, filterOcclusionPipeline_, rawOcclusionAndDepthTexture_, nearestClampSampler_,
             filteredOcclusionTexture_, &filterUniforms, sizeof(filterUniforms), groupCountX, groupCountY)) {
@@ -193,23 +175,6 @@ bool ScreenSpaceAmbientOcclusion::computeOcclusionInternal(
     lastEncodeMilliseconds_ =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     return true;
-}
-
-bool ScreenSpaceAmbientOcclusion::computeOcclusion(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* depthTarget,
-                                                   std::uint32_t depthWidthPixels, std::uint32_t depthHeightPixels,
-                                                   const std::optional<SDL_Rect>& viewport,
-                                                   float verticalFieldOfViewRadians, float aspectRatio,
-                                                   float nearPlaneMeters, float farPlaneMeters) noexcept {
-    return computeOcclusionInternal(commandBuffer, depthTarget, nullptr, depthWidthPixels, depthHeightPixels, viewport,
-                                    verticalFieldOfViewRadians, aspectRatio, nearPlaneMeters, farPlaneMeters);
-}
-
-bool ScreenSpaceAmbientOcclusion::computeOcclusionFromVisibilityDepth(
-    SDL_GPUCommandBuffer* commandBuffer, SDL_GPUBuffer* visibilityDepthBuffer, std::uint32_t depthWidthPixels,
-    std::uint32_t depthHeightPixels, const std::optional<SDL_Rect>& viewport, float verticalFieldOfViewRadians,
-    float aspectRatio, float nearPlaneMeters, float farPlaneMeters) noexcept {
-    return computeOcclusionInternal(commandBuffer, nullptr, visibilityDepthBuffer, depthWidthPixels, depthHeightPixels,
-                                    viewport, verticalFieldOfViewRadians, aspectRatio, nearPlaneMeters, farPlaneMeters);
 }
 
 void ScreenSpaceAmbientOcclusion::setInactive() noexcept {

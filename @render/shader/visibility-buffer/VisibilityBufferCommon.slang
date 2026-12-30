@@ -4,9 +4,7 @@
 #pragma once
 
 static const uint visibilityChannelEmptySky = 0u;
-static const uint visibilityChannelCdlodTerrain = 1u;
-static const uint visibilityChannelVolumetricTerrain = 2u;
-static const uint visibilityChannelReservedThree = 3u;
+static const uint visibilityChannelGpuTerrainMeshlet = 1u;
 static const uint visibilityChannelOpaqueFluid = 4u;
 static const uint visibilityChannelDynamicSurfaceVoxel = 5u;
 static const uint visibilityChannelSparseSignedDistanceField = 6u;
@@ -16,28 +14,20 @@ static const uint visibilityChannelShiftBits = 29u;
 static const uint visibilityDrawIdentifierMask = 0x1FFFFFFFu;
 static const uint dynamicVoxelPrimitiveBitCount = 12u;
 
-// Matches C++ VisibilityDrawRecord (32 bytes, std140).
+// Matches C++ VisibilityDrawRecord (16 bytes, std140).
 struct VisibilityDrawRecord {
     uint firstVertexOrInstanceOffset;
     uint firstIndexOffset;
     uint channelAndCategoryCode;
-    float observerAltitudeMeters;
-    float morphStartDistanceMeters;
-    float morphEndDistanceMeters;
-    float observerChartEastMeters;
-    float observerChartSouthMeters;
+    uint reservedPadding;
 };
 
-// Matches C++ VisibilityDrawPushUniforms (32 bytes, std140).
+// Matches C++ VisibilityDrawPushUniforms (16 bytes, std140).
 struct VisibilityDrawPushUniforms {
     uint packedChannelAndDrawHeader;
     uint firstVertexOrInstanceOffset;
     uint categoryCodeOrPrimitiveBits;
-    float observerAltitudeMeters;
-    float morphStartDistanceMeters;
-    float morphEndDistanceMeters;
-    float observerChartEastMeters;
-    float observerChartSouthMeters;
+    uint reservedPadding;
 };
 
 // Matches C++ VisibilityCameraFrameUniforms (96 bytes, std140).
@@ -123,8 +113,8 @@ float4 unpackUnorm8x4Words(uint packedWord) {
 }
 
 uint packOctahedralUnitNormalSnorm16(float3 unitNormal) {
-    const float normSum = abs(unitNormal.x) + abs(unitNormal.y) + abs(unitNormal.z);
-    float3 projected = normSum > 1.0e-7 ? (unitNormal / normSum) : float3(0.0, 1.0, 0.0);
+    const float componentAbsoluteSum = abs(unitNormal.x) + abs(unitNormal.y) + abs(unitNormal.z);
+    float3 projected = componentAbsoluteSum > 1.0e-7 ? (unitNormal / componentAbsoluteSum) : float3(0.0, 1.0, 0.0);
     float2 octahedral = projected.xz;
     if (projected.y < 0.0) {
         octahedral = (1.0 - abs(octahedral.yx)) *
@@ -149,20 +139,20 @@ float3 unpackOctahedralUnitNormalSnorm16(uint packedWord) {
     return normalize(normal);
 }
 
-uint packSignedVectorAndUnorm8(float3 vectorValue, float maxComponentScale, float scalarWeight) {
-    const float3 normalizedVector = clamp(vectorValue / max(maxComponentScale, 1.0e-5), float3(-1.0), float3(1.0));
+uint packSignedVectorAndUnorm8(float3 vectorValue, float maximumComponentScale, float scalarWeight) {
+    const float3 normalizedVector = clamp(vectorValue / max(maximumComponentScale, 1.0e-5), float3(-1.0), float3(1.0));
     const int3 quantizedVector = int3(round(normalizedVector * 127.0));
     const uint quantizedWeight = uint(round(saturate(scalarWeight) * 255.0));
     return (uint(quantizedVector.x) & 0xFFu) | ((uint(quantizedVector.y) & 0xFFu) << 8u) |
            ((uint(quantizedVector.z) & 0xFFu) << 16u) | ((quantizedWeight & 0xFFu) << 24u);
 }
 
-void unpackSignedVectorAndUnorm8(uint packedWord, float maxComponentScale, out float3 vectorValueOut,
+void unpackSignedVectorAndUnorm8(uint packedWord, float maximumComponentScale, out float3 vectorValueOut,
                                  out float scalarWeightOut) {
     const int signedX = (int(packedWord << 24u)) >> 24;
     const int signedY = (int(packedWord << 16u)) >> 24;
     const int signedZ = (int(packedWord << 8u)) >> 24;
-    vectorValueOut = float3(float(signedX), float(signedY), float(signedZ)) * (maxComponentScale / 127.0);
+    vectorValueOut = float3(float(signedX), float(signedY), float(signedZ)) * (maximumComponentScale / 127.0);
     scalarWeightOut = float((packedWord >> 24u) & 0xFFu) * (1.0 / 255.0);
 }
 

@@ -35,7 +35,7 @@ uint loadDynamicVoxelDepthBits(uint pixelLinearIndex) {
 
 VisibilityDrawRecord loadDynamicVoxelDrawRecord(uint drawIdentifier) {
 #ifdef DERIVEAN_DXIL
-    return visibilityDrawRecords.Load<VisibilityDrawRecord>(drawIdentifier * 32u);
+    return visibilityDrawRecords.Load<VisibilityDrawRecord>(drawIdentifier * 16u);
 #else
     return visibilityDrawRecords[drawIdentifier];
 #endif

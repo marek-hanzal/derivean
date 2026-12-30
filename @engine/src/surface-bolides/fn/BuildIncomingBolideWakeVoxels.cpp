@@ -182,12 +182,12 @@ std::vector<BolideClusterVoxelOffset> buildBolideClusterVoxels(std::uint64_t see
     if (voxels.size() < 8U) {
         voxels.clear();
         const float halfStep = 0.5f * static_cast<float>(voxelEdgeMeters);
-        for (int cornerIndex = 0; cornerIndex < 8; ++cornerIndex) {
+        for (std::uint32_t cornerIndex = 0U; cornerIndex < 8U; ++cornerIndex) {
             hashState = simulation::crustalImpacts::advanceDeterministicImpactHash(hashState);
             voxels.push_back(BolideClusterVoxelOffset{
-                .localOffsetMeters = {(cornerIndex & 1) ? halfStep : -halfStep,
-                                      (cornerIndex & 2) ? halfStep : -halfStep,
-                                      (cornerIndex & 4) ? halfStep : -halfStep},
+                .localOffsetMeters = {(cornerIndex & 1U) != 0U ? halfStep : -halfStep,
+                                      (cornerIndex & 2U) != 0U ? halfStep : -halfStep,
+                                      (cornerIndex & 4U) != 0U ? halfStep : -halfStep},
                 .voxelEdgeMeters = static_cast<float>(voxelEdgeMeters),
                 .materialSeed = static_cast<std::uint32_t>(hashState & 0xFFFFFFFFULL),
             });

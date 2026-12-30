@@ -38,8 +38,8 @@ struct ArchetypeLandCornerElevationSample {
     bool valid = false;
 };
 
-// Fast single-point macro 2.5D elevation evaluator for Band B/C CDLOD tiles and ColumnContextClipmap CPU sampling.
-// True 3D VolumeStack SDF evaluation lives exclusively in Slang compute shaders (@render/shader/sparse-sdf/).
+// Fast single-point macro 2.5D elevation evaluator for sculpted fallback collision and ColumnContextClipmap CPU
+// sampling. True 3D VolumeStack SDF evaluation lives exclusively in Slang compute shaders (@render/shader/sparse-sdf/).
 [[nodiscard]] ArchetypeLandCornerElevationSample evaluateArchetypeLandCornerElevationSample(
     const core::Vector3Double& surfaceDirectionUnit, const WorldArchetypeContext& worldContext,
     const RegionalArchetypeWeights& regionalWeights, double clampedDetailBudget, double horizontalFilterWidthMeters,

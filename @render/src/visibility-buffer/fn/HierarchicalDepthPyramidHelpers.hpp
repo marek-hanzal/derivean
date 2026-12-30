@@ -74,10 +74,10 @@ inline void releaseHiZPyramidResources(SDL_GPUDevice* device, HierarchicalDepthP
         dummyTexture = device::createTexture2d(device, 1U, 1U, SDL_GPU_TEXTUREFORMAT_R32_FLOAT, dummyUsage, 1U);
         dummiesCreated &= (dummyTexture != nullptr);
     }
-    const SDL_GPUBufferCreateInfo scratchACreateInfo{scratchBufferUsage, scratchABytes, 0U};
-    const SDL_GPUBufferCreateInfo scratchBCreateInfo{scratchBufferUsage, scratchBBytes, 0U};
-    resources.scratchDepthBufferA = SDL_CreateGPUBuffer(device, &scratchACreateInfo);
-    resources.scratchDepthBufferB = SDL_CreateGPUBuffer(device, &scratchBCreateInfo);
+    const SDL_GPUBufferCreateInfo scratchBufferADescription{scratchBufferUsage, scratchABytes, 0U};
+    const SDL_GPUBufferCreateInfo scratchBufferBDescription{scratchBufferUsage, scratchBBytes, 0U};
+    resources.scratchDepthBufferA = SDL_CreateGPUBuffer(device, &scratchBufferADescription);
+    resources.scratchDepthBufferB = SDL_CreateGPUBuffer(device, &scratchBufferBDescription);
     if (resources.pyramidTexture == nullptr || !dummiesCreated || resources.scratchDepthBufferA == nullptr ||
         resources.scratchDepthBufferB == nullptr) {
         releaseHiZPyramidResources(device, resources);

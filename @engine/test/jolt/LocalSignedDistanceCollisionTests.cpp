@@ -1,8 +1,11 @@
+// Cohesive local SDF collision and procedural rock mesh test suite (522 lines): verifies binary16 trilinear SDF
+// sampling, Surface Nets arch navigation, revision invalidation, empty-bubble/2.5D fallback, and rock clasts.
 #include "jolt/LocalSignedDistanceCollisionTests.hpp"
 
 #include "jolt/service/JoltLibrary.hpp"
 #include "procedural-rock-mesh/fn/BuildProceduralRockBoulderMesh.hpp"
 #include "surface-chart/fn/TerrainChart.hpp"
+#include "surface-collision-tile/fn/BuildSurfaceCollisionTile.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
@@ -10,7 +13,19 @@
 #include "surface-player-collision/fn/RefreshLocalSignedDistanceCollisionBody.hpp"
 #include "surface-player-collision/schema/LocalSignedDistanceCollisionField.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
+#include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
+#include "surface-relief/fn/LocateSurfaceReliefTriangle.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
+#include "surface-relief/schema/SurfaceTerrainCacheRevision.hpp"
+#include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
+#include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
+#include "terrain-archetypes/fn/SampleWorldArchetypeContext.hpp"
+#include "terrain-archetypes/schema/DirectColumnTriangleCache.hpp"
+#include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
+
+#include <Jolt/Jolt.h>
+#include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/RayCast.h>
 
 #include <algorithm>
 #include <cmath>
@@ -18,6 +33,7 @@
 #include <cstdio>
 #include <glm/geometric.hpp>
 #include <glm/vec3.hpp>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -50,7 +66,8 @@ using namespace surfaceExplorer;
 }
 
 [[nodiscard]] std::shared_ptr<LocalSignedDistanceCollisionField> buildAnalyticalArchCollisionField(
-    const SurfaceExplorer& explorer, double planetRadiusMeters) {
+    const SurfaceExplorer& explorer, double planetRadiusMeters, const SurfaceRelief* relief = nullptr) {
+    const auto [sourceMatterRevision, liveOverlayRevision] = computeSurfaceCollisionRevisionPair(relief);
     auto field = std::make_shared<LocalSignedDistanceCollisionField>();
     field->originChartMeters = {-12.0, -4.0, -12.0};
     field->chartUp = explorer.up;
@@ -61,6 +78,8 @@ using namespace surfaceExplorer;
     field->samplesY = localCollisionFieldSamplesY;
     field->samplesZ = localCollisionFieldSamplesZ;
     field->fieldRevision = 1U;
+    field->sourceMatterRevision = sourceMatterRevision;
+    field->liveOverlayRevision = liveOverlayRevision;
     field->signedDistanceHalfValues.resize(localCollisionFieldTotalSampleCount);
 
     for (std::uint32_t indexZ = 0U; indexZ < field->samplesZ; ++indexZ) {
@@ -106,7 +125,8 @@ using namespace surfaceExplorer;
     explorer.chartMeters = {-5.0, 0.0};
     explorer.altitudeMeters = 0.0;
 
-    const auto archField = buildAnalyticalArchCollisionField(explorer, planetRadiusMeters);
+    const SurfaceRelief flatReferenceRelief{};
+    const auto archField = buildAnalyticalArchCollisionField(explorer, planetRadiusMeters, &flatReferenceRelief);
     if (!archField->isReady() || archField->signedDistanceHalfValues.size() * sizeof(std::uint16_t) != 147'456U) {
         std::fprintf(stderr, "[FAIL] LocalSdfCollision: field byte size mismatch\n");
         return false;
@@ -125,7 +145,6 @@ using namespace surfaceExplorer;
     // roof!
     SurfacePlayerCollision collision{};
     collision.setLocalSignedDistanceField(archField);
-    const SurfaceRelief flatReferenceRelief{};
 
     glm::dvec3 feetMeters{-5.0, 0.05, 0.0};
     double verticalVelocity = 0.0;
@@ -190,8 +209,9 @@ using namespace surfaceExplorer;
     originalExplorer.chartMeters = {0.0, 0.0};
     originalExplorer.altitudeMeters = 0.0;
 
-    const auto archField = buildAnalyticalArchCollisionField(originalExplorer, planetRadiusMeters);
     const SurfaceRelief flatReferenceRelief{};
+    const auto archField =
+        buildAnalyticalArchCollisionField(originalExplorer, planetRadiusMeters, &flatReferenceRelief);
 
     // (a) Verify invalidateTerrain() clears stale pending SDF field and tears down the active Jolt arch body so the
     // player falls through where the old y = 7.0 m arch roof stood instead of staying supported on stale geometry.
@@ -233,9 +253,35 @@ using namespace surfaceExplorer;
 
     // (b) Verify chart frame orientation mismatch at identical local chartMeters = (0, 0) rejects the stale field.
     const glm::dvec3 localOriginFeetMeters{0.0, 0.05, 0.0};
-    if (!canUseLocalSignedDistanceCollisionField(originalExplorer, archField, planetRadiusMeters,
+    if (!canUseLocalSignedDistanceCollisionField(originalExplorer, &flatReferenceRelief, archField, planetRadiusMeters,
                                                  localOriginFeetMeters)) {
         std::fprintf(stderr, "[FAIL] LocalSdfCollision: matching chart frame unexpectedly rejected\n");
+        return false;
+    }
+
+    // Verify revision invalidation rejects stale SDF bubbles when matter or live overlay revisions advance.
+    SurfaceRelief modifiedMatterRelief = flatReferenceRelief;
+    modifiedMatterRelief.sourceMatterRevision = 42U;
+    if (canUseLocalSignedDistanceCollisionField(originalExplorer, &modifiedMatterRelief, archField, planetRadiusMeters,
+                                                localOriginFeetMeters)) {
+        std::fprintf(stderr, "[FAIL] LocalSdfCollision: stale sourceMatterRevision unexpectedly accepted\n");
+        return false;
+    }
+    SurfaceRelief modifiedOverlayRelief = flatReferenceRelief;
+    modifiedOverlayRelief.baseRevision = 9U;
+    if (canUseLocalSignedDistanceCollisionField(originalExplorer, &modifiedOverlayRelief, archField, planetRadiusMeters,
+                                                localOriginFeetMeters)) {
+        std::fprintf(stderr, "[FAIL] LocalSdfCollision: stale liveOverlayRevision unexpectedly accepted\n");
+        return false;
+    }
+
+    // Verify head clearance margin rejects a bubble when feet are inside but the player head exceeds the top margin.
+    const double bubbleTopMeters =
+        archField->originChartMeters.y + static_cast<double>(archField->samplesY - 1U) * archField->voxelSpacingMeters;
+    const glm::dvec3 nearCeilingFeetMeters{0.0, bubbleTopMeters - 2.0, 0.0};
+    if (canUseLocalSignedDistanceCollisionField(originalExplorer, &flatReferenceRelief, archField, planetRadiusMeters,
+                                                nearCeilingFeetMeters)) {
+        std::fprintf(stderr, "[FAIL] LocalSdfCollision: head exceeding upper bubble margin unexpectedly accepted\n");
         return false;
     }
 
@@ -244,7 +290,7 @@ using namespace surfaceExplorer;
     relocatedExplorer.flying = false;
     relocatedExplorer.chartMeters = {0.0, 0.0};
     relocatedExplorer.altitudeMeters = 0.0;
-    if (canUseLocalSignedDistanceCollisionField(relocatedExplorer, archField, planetRadiusMeters,
+    if (canUseLocalSignedDistanceCollisionField(relocatedExplorer, &flatReferenceRelief, archField, planetRadiusMeters,
                                                 localOriginFeetMeters)) {
         std::fprintf(stderr, "[FAIL] LocalSdfCollision: relocated chart up/east frame accepted stale SDF bubble\n");
         return false;
@@ -255,7 +301,7 @@ using namespace surfaceExplorer;
     reanchoredExplorer.up = glm::normalize(originalExplorer.up * std::cos(smallReanchorAngleRadians) +
                                            originalExplorer.east * std::sin(smallReanchorAngleRadians));
     reanchoredExplorer.east = glm::normalize(glm::cross(reanchoredExplorer.south, reanchoredExplorer.up));
-    if (canUseLocalSignedDistanceCollisionField(reanchoredExplorer, archField, planetRadiusMeters,
+    if (canUseLocalSignedDistanceCollisionField(reanchoredExplorer, &flatReferenceRelief, archField, planetRadiusMeters,
                                                 localOriginFeetMeters)) {
         std::fprintf(stderr, "[FAIL] LocalSdfCollision: small chart re-anchor accepted stale SDF bubble\n");
         return false;
@@ -264,8 +310,8 @@ using namespace surfaceExplorer;
     SurfaceExplorer rotatedTangentExplorer = originalExplorer;
     rotatedTangentExplorer.east = originalExplorer.south;
     rotatedTangentExplorer.south = -originalExplorer.east;
-    if (canUseLocalSignedDistanceCollisionField(rotatedTangentExplorer, archField, planetRadiusMeters,
-                                                localOriginFeetMeters)) {
+    if (canUseLocalSignedDistanceCollisionField(rotatedTangentExplorer, &flatReferenceRelief, archField,
+                                                planetRadiusMeters, localOriginFeetMeters)) {
         std::fprintf(stderr, "[FAIL] LocalSdfCollision: rotated chartEast frame accepted stale SDF bubble\n");
         return false;
     }
@@ -318,9 +364,159 @@ using namespace surfaceExplorer;
 
 } // namespace
 
+[[nodiscard]] bool verifyZeroCrossingFreeBubbleAndSculptedFallbackParity() {
+    derivean::engine::jolt::JoltLibrary joltLibrary;
+    constexpr double planetRadiusMeters = 6'371'000.0;
+    SurfaceExplorer explorer = placeSurfaceExplorer({0.0, 1.0, 0.0});
+    static_cast<void>(alignTerrainChart(explorer, planetRadiusMeters));
+    explorer.flying = false;
+    explorer.chartMeters = {0.0, 0.0};
+    explorer.altitudeMeters = 0.0;
+    const SurfaceRelief flatReferenceRelief{};
+    const auto [sourceMatterRevision, liveOverlayRevision] = computeSurfaceCollisionRevisionPair(&flatReferenceRelief);
+
+    const auto makeConstantField = [&](float signedDistanceMeters, std::uint64_t revision) {
+        auto field = std::make_shared<LocalSignedDistanceCollisionField>();
+        field->originChartMeters = {-12.0, -4.0, -12.0};
+        field->chartUp = explorer.up;
+        field->chartEast = explorer.east;
+        field->planetRadiusMeters = planetRadiusMeters;
+        field->voxelSpacingMeters = localCollisionFieldVoxelSpacingMeters;
+        field->samplesX = localCollisionFieldSamplesX;
+        field->samplesY = localCollisionFieldSamplesY;
+        field->samplesZ = localCollisionFieldSamplesZ;
+        field->fieldRevision = revision;
+        field->sourceMatterRevision = sourceMatterRevision;
+        field->liveOverlayRevision = liveOverlayRevision;
+        field->signedDistanceHalfValues.assign(localCollisionFieldTotalSampleCount,
+                                               encodeFloatToBinary16(signedDistanceMeters));
+        field->valid = true;
+        return field;
+    };
+
+    // Both all-solid (-2.0 m) and all-air (+4.0 m) SDF bubbles contain zero surface crossings; collision MUST fall back
+    // cleanly to the authoritative 2.5D terrain collider instead of leaving an empty Jolt body and dropping into void!
+    for (const float constantDistance : {-2.0f, 4.0f}) {
+        SurfacePlayerCollision collision{};
+        collision.setLocalSignedDistanceField(makeConstantField(constantDistance, constantDistance < 0.0f ? 2U : 3U));
+        glm::dvec3 feetMeters{0.0, 0.35, 0.0};
+        double verticalVelocity = 0.0;
+        bool grounded = false;
+        for (int stepIndex = 0; stepIndex < 45; ++stepIndex) {
+            const SurfacePlayerCollisionResult step =
+                collision.move(explorer, &flatReferenceRelief, planetRadiusMeters, feetMeters, {0.0, 0.0, 0.0}, 0.0,
+                               verticalVelocity, false, 9.81, 1.0 / 60.0);
+            feetMeters = step.feetMeters;
+            verticalVelocity = step.verticalMetersPerSecond;
+            grounded = step.onGround;
+        }
+        if (collision.hasActiveVolumetricTerrainCollision() || !grounded || feetMeters.y < -0.25) {
+            std::fprintf(stderr,
+                         "[FAIL] LocalSdfCollision: zero-crossing-free bubble (d=%.1fm) failed 2.5D fallback "
+                         "(active=%d grounded=%d y=%.2fm)\n",
+                         constantDistance, collision.hasActiveVolumetricTerrainCollision() ? 1 : 0, grounded ? 1 : 0,
+                         feetMeters.y);
+            return false;
+        }
+    }
+
+    // Verify 2.5D fallback readSurfaceCollisionTile evaluates authoritative sculpted archetype ground elevation rather
+    // than collapsing to flat macro Delaunay elevation when planetary process fields are active.
+    auto grid = world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(2U, planetRadiusMeters);
+    const std::size_t cellCount = grid->totalCellCount;
+    std::vector<double> flatElevations(cellCount, 2'400.0);
+    auto planetary = std::make_shared<PlanetarySurfaceRelief>(
+        buildPlanetarySurfaceRelief(grid, planetRadiusMeters, flatElevations, {}, {}, true));
+    planetary->planetSeed = 4242U;
+    planetary->sourceRunIdentity = 77U;
+    planetary->sourceMatterRevision = 5U;
+    planetary->sourceCrustalSurfaceRevision = 5U;
+    planetary->characteristicCellSpacingMeters = 240'000.0;
+    planetary->hasPlasticDamage = true;
+    planetary->cellSurfaceTemperaturesKelvin.assign(cellCount, 272.0f);
+    planetary->cellSlopeMagnitudes.assign(cellCount, 0.22f);
+    planetary->cellPlasticDamages.assign(cellCount, 0.55f);
+    planetary->processFields.valid = true;
+    planetary->processFields.hasAtmosphere = true;
+    planetary->processFields.hasActiveMultiscaleLandforms = true;
+    planetary->processFields.deformation.felsicSilicateFraction.assign(cellCount, 0.78f);
+    planetary->processFields.deformation.crustalThicknessMeters.assign(cellCount, 48'000.0f);
+    planetary->processFields.deformation.maximumIncidentEdgeDamage.assign(cellCount, 0.55f);
+    planetary->processFields.deformation.signedConvergencePerSecond.assign(cellCount, -2.5e-15f);
+    planetary->processFields.deformation.deviatoricShearRatePerSecond.assign(cellCount, 1.0e-15f);
+    planetary->processFields.deformation.principalStrikeEast.assign(cellCount, 0.40f);
+    planetary->processFields.deformation.principalStrikeNorth.assign(cellCount, 0.9165f);
+    planetary->processFields.deformation.scarpPolarityCrossStrike.assign(cellCount, 0.45f);
+    planetary->processFields.deformation.topographicGradientEast.assign(cellCount, 0.20f);
+    planetary->processFields.deformation.topographicGradientNorth.assign(cellCount, 0.05f);
+    planetary->processFields.drainage.grossPrecipitationMetersPerSecond.assign(cellCount, 2.5e-8f);
+    planetary->processFields.drainage.budykoAridityIndex.assign(cellCount, 0.90f);
+    planetary->processFields.drainage.runoffDischargeCubicMetersPerSecond.assign(cellCount, 25.0f);
+    planetary->processFields.drainage.closedBasinEvaporiteIndex.assign(cellCount, 0.0f);
+    planetary->processFields.drainage.equilibriumSnowIceFraction.assign(cellCount, 0.25f);
+    planetary->processFields.drainage.equilibriumGlacierFraction.assign(cellCount, 0.15f);
+    planetary->processFields.drainage.downhillFlowEast.assign(cellCount, -1.0f);
+    planetary->processFields.drainage.downhillFlowNorth.assign(cellCount, 0.0f);
+    planetary->processFields.aeolian.sandAccumulationPotential.assign(cellCount, 0.0f);
+    planetary->processFields.aeolian.deflationLagPotential.assign(cellCount, 0.0f);
+    planetary->processFields.aeolian.aerodynamicDragLengthMeters.assign(cellCount, 0.25f);
+    planetary->processFields.surfaceWind.windSpeedTenMetersPerSecond.assign(cellCount, 6.0f);
+    planetary->processFields.surfaceWind.windEastMetersPerSecond.assign(cellCount, 6.0f);
+    planetary->processFields.surfaceWind.windNorthMetersPerSecond.assign(cellCount, 0.0f);
+    planetary->processFields.cellGlacialErosionDepthMeters.assign(cellCount, 300.0f);
+    planetary->processFields.cellTopographicReliefSlope.assign(cellCount, 0.22f);
+    refreshPlanetarySurfaceReliefBounds(*planetary);
+
+    const SurfaceRelief sculptedRelief{
+        .reference = {},
+        .planetaryCells = planetary,
+        .baseRevision = 5U,
+        .revision = 5U,
+    };
+    const auto tileVariant = readSurfaceCollisionTile(explorer, &sculptedRelief, planetRadiusMeters, {0, 0});
+    const auto* meshShape = std::get_if<JPH::RefConst<JPH::Shape>>(&tileVariant);
+    if (meshShape == nullptr || !*meshShape) {
+        std::fprintf(stderr, "[FAIL] LocalSdfCollision: sculpted 2.5D fallback collapsed to uniform flat elevation\n");
+        return false;
+    }
+
+    const core::Vector3Double originUnit{explorer.up.x, explorer.up.y, explorer.up.z};
+    std::uint32_t triangleHint = std::numeric_limits<std::uint32_t>::max();
+    terrainArchetypes::DirectColumnTriangleCache cache{};
+    const terrainArchetypes::WorldArchetypeContext context =
+        terrainArchetypes::sampleWorldArchetypeContextFromPlanetaryReliefDirect(
+            *planetary, originUnit, planetRadiusMeters, triangleHint, nullptr, nullptr, &sculptedRelief, {}, &cache);
+    const terrainArchetypes::RegionalArchetypeWeights weights =
+        terrainArchetypes::evaluateRegionalArchetype(context, {}, false);
+    const terrainArchetypes::ArchetypeLandCornerElevationSample expectedCorner =
+        terrainArchetypes::evaluateArchetypeLandCornerElevationSample(context.unitDirection, context, weights, 1.0,
+                                                                      1.0 / static_cast<double>(surfaceCellsPerMeter),
+                                                                      nullptr, nullptr, nullptr, false);
+    if (!expectedCorner.valid) {
+        std::fprintf(stderr, "[FAIL] LocalSdfCollision: expected sculpted archetype sample to be valid\n");
+        return false;
+    }
+    const float rayStartY = static_cast<float>(expectedCorner.solidBedElevationMeters) + 25.0f;
+    const JPH::RayCast ray{JPH::Vec3{0.001f, rayStartY, 0.001f}, JPH::Vec3{0.0f, -50.0f, 0.0f}};
+    JPH::RayCastResult hit{};
+    if (!(*meshShape)->CastRay(ray, JPH::SubShapeIDCreator(), hit)) {
+        std::fprintf(stderr, "[FAIL] LocalSdfCollision: sculpted 2.5D fallback raycast missed\n");
+        return false;
+    }
+    const double hitElevationMeters = static_cast<double>(rayStartY) - 50.0 * static_cast<double>(hit.mFraction);
+    if (std::abs(hitElevationMeters - expectedCorner.solidBedElevationMeters) > 0.25) {
+        std::fprintf(stderr,
+                     "[FAIL] LocalSdfCollision: sculpted 2.5D fallback elevation mismatch (hit=%.3fm expected=%.3fm)\n",
+                     hitElevationMeters, expectedCorner.solidBedElevationMeters);
+        return false;
+    }
+    return true;
+}
+
 bool checkLocalSignedDistanceCollisionAndRockMeshes() {
     return verifyBinary16AndTrilinearFieldSampling() && verifyArchSurfaceNetsAndJoltNavigation() &&
-           verifyInvalidationAndChartFrameIdentityRejection() && verifyProceduralRockBoulderMeshes();
+           verifyInvalidationAndChartFrameIdentityRejection() &&
+           verifyZeroCrossingFreeBubbleAndSculptedFallbackParity() && verifyProceduralRockBoulderMeshes();
 }
 
 } // namespace derivean::engine::test

@@ -57,7 +57,7 @@ inline void rollbackGlobeTileAtlasTransaction(
     std::array<GlobeTileAtlasSliceSlot, globeTileAtlasSliceCapacity>& sliceSlots,
     std::unordered_map<GlobeTileKey, std::uint32_t, GlobeTileKeyHash>& residentSliceByKey,
     std::deque<BakedGlobeTileData>& readyToUploadQueue, std::vector<StagedGlobeTileSliceUpload>& stagedTileUploads,
-    std::uint32_t& pendingNodeUploadBytes, bool& quadtreeDirty, bool& allRootTilesResident) noexcept {
+    std::uint32_t& pendingNodeUploadBytes, bool& quadtreeDirty, bool& allRootTilesResident) {
     if (transaction.hasChanges()) {
         for (auto iterator = transaction.replacedSlots.rbegin(); iterator != transaction.replacedSlots.rend();
              ++iterator) {

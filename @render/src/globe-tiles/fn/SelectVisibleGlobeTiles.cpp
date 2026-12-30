@@ -199,8 +199,10 @@ std::vector<SelectedGlobeTile> selectVisibleGlobeTiles(const GlobeTileSelectionR
                 const GlobeTileKey childKey{
                     .cubeFaceIndex = parent.key.cubeFaceIndex,
                     .levelOfDetail = childLevel,
-                    .tileColumn = static_cast<std::uint16_t>((parent.key.tileColumn << 1U) | columnOffset),
-                    .tileRow = static_cast<std::uint16_t>((parent.key.tileRow << 1U) | rowOffset),
+                    .tileColumn = static_cast<std::uint16_t>((static_cast<std::uint32_t>(parent.key.tileColumn) << 1U) |
+                                                             static_cast<std::uint32_t>(columnOffset)),
+                    .tileRow = static_cast<std::uint16_t>((static_cast<std::uint32_t>(parent.key.tileRow) << 1U) |
+                                                          static_cast<std::uint32_t>(rowOffset)),
                 };
                 const TileVisibilityEvaluation evaluation = evaluateGlobeTileVisibility(selectionRequest, childKey);
                 if (!evaluation.visible) {

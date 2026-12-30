@@ -22,13 +22,13 @@ namespace derivean::render::device {
         std::min(maximumCapacity, std::bit_ceil(std::max(clampedRequired, initialCapacity)));
     const std::uint32_t nextBytes = nextCapacity * recordByteSize;
 
-    const SDL_GPUBufferCreateInfo storageInfo{storageUsageFlags, nextBytes, 0U};
-    const SDL_GPUTransferBufferCreateInfo transferInfo{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, nextBytes, 0U};
-    SDL_GPUBuffer* nextStorage = SDL_CreateGPUBuffer(device, &storageInfo);
+    const SDL_GPUBufferCreateInfo storageBufferDescription{storageUsageFlags, nextBytes, 0U};
+    const SDL_GPUTransferBufferCreateInfo transferBufferDescription{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, nextBytes, 0U};
+    SDL_GPUBuffer* nextStorage = SDL_CreateGPUBuffer(device, &storageBufferDescription);
     if (nextStorage == nullptr) {
         return false;
     }
-    SDL_GPUTransferBuffer* nextTransfer = SDL_CreateGPUTransferBuffer(device, &transferInfo);
+    SDL_GPUTransferBuffer* nextTransfer = SDL_CreateGPUTransferBuffer(device, &transferBufferDescription);
     if (nextTransfer == nullptr) {
         SDL_ReleaseGPUBuffer(device, nextStorage);
         return false;

@@ -94,7 +94,7 @@ std::vector<ActiveBallisticEjectaVoxel> buildSurvivingMeteoriteDepositedBoulders
         cellDeltas[static_cast<std::size_t>(slot)] = static_cast<float>(cellAddedHeightMeters);
     }
 
-    boulders.reserve(static_cast<std::size_t>(tileSideCount * tileSideCount));
+    boulders.reserve(static_cast<std::size_t>(tileSideCount) * static_cast<std::size_t>(tileSideCount));
     for (int tileY = 0; tileY < tileSideCount; ++tileY) {
         for (int tileX = 0; tileX < tileSideCount; ++tileX) {
             const std::int32_t baseCellX = originCellX + tileX * spanCells;

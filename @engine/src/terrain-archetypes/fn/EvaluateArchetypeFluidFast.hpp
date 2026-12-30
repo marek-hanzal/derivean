@@ -30,7 +30,7 @@ namespace derivean::engine::terrainArchetypes {
 }
 
 // Lightweight fluid-only evaluator matching EvaluateLocalFeatureArchetype bit-for-bit on terrestrial channel fluid
-// without evaluating solid albedo/mineral matter or 3D detail, enabling fast CDLOD companion fluid baking.
+// without evaluating solid albedo/mineral matter or 3D detail, enabling fast ColumnContextClipmap fluid sampling.
 [[nodiscard]] inline ArchetypeFluidSample evaluateTerrestrialArchetypeFluidFast(
     const core::Vector3Double& queryPositionMeters, const WorldArchetypeContext& worldContext,
     const RegionalArchetypeWeights& regionalWeights, double horizontalFilterWidthMeters,

@@ -1546,7 +1546,9 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                             measureSurfacePatchColor(*antiTilingClearFrame, antiTilingStartX + offsetX,
                                                      antiTilingStartY + offsetY, 1, 1)
                                 .meanLuminance;
-                        antiTilingDetrended[static_cast<std::size_t>(offsetY * antiTilingWidth + offsetX)] = signal;
+                        antiTilingDetrended[static_cast<std::size_t>(offsetY) *
+                                                static_cast<std::size_t>(antiTilingWidth) +
+                                            static_cast<std::size_t>(offsetX)] = signal;
                         antiTilingSignalSum += signal;
                         antiTilingSignalSquaredSum += signal * signal;
                         rowMean += signal;
@@ -1555,7 +1557,9 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                     rowMean /= static_cast<double>(antiTilingWidth);
                     const double rowSlope = rowSlopeNumerator / std::max(rowXVarianceSum, 1.0);
                     for (int offsetX = 0; offsetX < antiTilingWidth; ++offsetX) {
-                        antiTilingDetrended[static_cast<std::size_t>(offsetY * antiTilingWidth + offsetX)] -=
+                        antiTilingDetrended[static_cast<std::size_t>(offsetY) *
+                                                static_cast<std::size_t>(antiTilingWidth) +
+                                            static_cast<std::size_t>(offsetX)] -=
                             rowMean + rowSlope * (static_cast<double>(offsetX) - halfRowIndex);
                     }
                 }
@@ -1570,12 +1574,14 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                         double leftEnergy = 0.0;
                         double rightEnergy = 0.0;
                         for (int offsetY = 0; offsetY < antiTilingHeight; ++offsetY) {
-                            const int rowBase = offsetY * antiTilingWidth;
+                            const std::size_t rowBase =
+                                static_cast<std::size_t>(offsetY) * static_cast<std::size_t>(antiTilingWidth);
                             for (int offsetX = 0; offsetX + lagPixels < antiTilingWidth; ++offsetX) {
                                 const double leftValue =
-                                    antiTilingDetrended[static_cast<std::size_t>(rowBase + offsetX)];
+                                    antiTilingDetrended[rowBase + static_cast<std::size_t>(offsetX)];
                                 const double rightValue =
-                                    antiTilingDetrended[static_cast<std::size_t>(rowBase + offsetX + lagPixels)];
+                                    antiTilingDetrended[rowBase + static_cast<std::size_t>(offsetX) +
+                                                        static_cast<std::size_t>(lagPixels)];
                                 dotProduct += leftValue * rightValue;
                                 leftEnergy += leftValue * leftValue;
                                 rightEnergy += rightValue * rightValue;

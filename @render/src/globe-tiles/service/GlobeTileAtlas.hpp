@@ -45,7 +45,7 @@ class GlobeTileAtlas final {
     void uploadReadyTiles(SDL_GPUCopyPass* copyPass) noexcept;
 
     // Commits or rolls back the last staged frame transaction once command-buffer submission succeeds or fails.
-    void finishSubmission(bool wasSubmitted) noexcept;
+    void finishSubmission(bool wasSubmitted);
 
     // Binds albedo (slot 3) and elevation/thermal/water (slot 4) Texture2DArray samplers to the fragment pass.
     void bindSamplers(SDL_GPURenderPass* renderPass) const noexcept;
@@ -65,7 +65,7 @@ class GlobeTileAtlas final {
   private:
     void clearResidentState() noexcept;
     void installResidentTile(const BakedGlobeTileData& tile, std::uint32_t sliceIndex);
-    [[nodiscard]] bool stageQuadtreeNodesIfDirty() noexcept;
+    [[nodiscard]] bool stageQuadtreeNodesIfDirty();
 
     SDL_GPUDevice* graphicsDeviceHandle_ = nullptr;
     GlobeTileAtlasGpuHandles gpuHandles_{};

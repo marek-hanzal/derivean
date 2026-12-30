@@ -102,8 +102,8 @@ inline void dispatchActiveVisibilityChannelResolves(
     const VisibilityBufferResources& resources, SDL_GPUBuffer* drawRecordStorageBuffer,
     std::uint32_t uploadedDrawRecordCount, const VisibilityChannelBindings& channelBindings, std::uint32_t groupCountX,
     std::uint32_t groupCountY) noexcept {
-    if ((channelBindings.activeChannelMask & visibilityChannelBitMask(VisibilityChannelIdentifier::CdlodTerrain)) !=
-            0U &&
+    if ((channelBindings.activeChannelMask &
+         visibilityChannelBitMask(VisibilityChannelIdentifier::GpuTerrainMeshlet)) != 0U &&
         channelBindings.gpuTerrainMeshletVertexBuffer != nullptr &&
         channelBindings.gpuTerrainMeshletIndexBuffer != nullptr &&
         channelBindings.columnContextClipmapBuffer != nullptr && channelBindings.stackRecipesBuffer != nullptr &&

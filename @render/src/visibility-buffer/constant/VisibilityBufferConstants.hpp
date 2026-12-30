@@ -6,12 +6,9 @@
 namespace derivean::render::visibilityBuffer {
 
 // Reserved 3-bit channel identifiers stored in the high bits of visibilityPayloadTexture.x (R32G32_UINT).
-// Channels 6 and 7 reserve portable merge slots for Phase 2 GPU Sparse SDF Raymarching and Phase 3 3D Surfels.
 enum class VisibilityChannelIdentifier : std::uint32_t {
     EmptySky = 0U,
-    CdlodTerrain = 1U,
-    VolumetricTerrain = 2U,
-    ReservedThree = 3U,
+    GpuTerrainMeshlet = 1U,
     OpaqueFluid = 4U,
     DynamicSurfaceVoxel = 5U,
     SparseSignedDistanceField = 6U,

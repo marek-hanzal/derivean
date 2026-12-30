@@ -47,11 +47,10 @@ namespace derivean::application {
         commands, screen, depthTarget, scene.skyTextures, frame.surface.explorer, surfaceRadiusMeters,
         static_cast<float>(frame.aspectRatio), frame.spaceSky, frame.surface.relief.get(), options);
     if (drawn) {
-        scene.planet.updateLocalSignedDistanceCollisionField(scene.surfaceRenderer.latestCollisionField());
         const auto& meshletRenderer = scene.surfaceRenderer.gpuTerrainMeshletRenderer();
         const auto& fluidRenderer = scene.surfaceRenderer.gpuFluidRenderer();
         const auto& sdfRenderer = scene.surfaceRenderer.sparseSignedDistanceRenderer();
-        scene.planet.recordSurfaceRenderStats(SurfaceRenderStatistics{
+        scene.planet.recordSurfaceRenderStatistics(SurfaceRenderStatistics{
             .visibleChunkCount = meshletRenderer.totalMeshletCount(),
             .heightfieldChunkCount = meshletRenderer.totalMeshletCount(),
             .activeVolumetricTileCount = sdfRenderer.activeBrickCount(),

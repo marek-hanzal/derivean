@@ -18,12 +18,6 @@ namespace derivean::engine::surfaceExplorer {
     const SurfaceExplorer& explorer, const SurfaceRelief* relief, double radiusMeters, glm::dvec3 hitDirectionUnit,
     double sampledSupportMeters, double rayHitDistanceMeters) noexcept;
 
-// Resolves a near-field 3D volumetric aim hit while preserving exact 3D ledge/cliff landing elevation.
-[[nodiscard]] SurfaceAimTeleportDestination finalizeVolumetricSurfaceAimTeleportDestination(
-    const SurfaceExplorer& explorer, const SurfaceRelief* relief, double radiusMeters, glm::dvec3 hitDirectionUnit,
-    glm::dvec3 walkTargetDirectionUnit, double hitSurfaceElevationMeters, double walkTargetFeetElevationMeters,
-    double rayHitDistanceMeters) noexcept;
-
 // Applies a resolved aim-teleport destination, resetting velocities and landing state safely.
 [[nodiscard]] SurfaceExplorer applySurfaceAimTeleport(const SurfaceExplorer& explorer,
                                                       const SurfaceAimTeleportDestination& destination,

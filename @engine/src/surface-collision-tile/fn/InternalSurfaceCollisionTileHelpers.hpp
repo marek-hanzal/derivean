@@ -12,7 +12,12 @@ namespace derivean::simulation::crustalImpacts {
 struct RegionalImpactCraterSet;
 }
 
-namespace derivean::engine::surfaceExplorer {
+namespace derivean::engine {
+namespace terrainArchetypes {
+struct DirectColumnTriangleCache;
+} // namespace terrainArchetypes
+
+namespace surfaceExplorer {
 
 struct PlanetarySurfaceRelief;
 struct SingleDelaunayTriangleRegion;
@@ -42,7 +47,8 @@ struct DynamicCollisionOverlayOverlap {
     const SurfaceExplorer& explorer, const SurfaceRelief& relief, const PlanetarySurfaceRelief& planetary,
     double radiusMeters, glm::ivec2 cornerCell, bool touchesDynamicOverlay, std::uint32_t& triangleHintInOut,
     const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters,
-    const SingleDelaunayTriangleRegion* singleTriangle) noexcept;
+    const SingleDelaunayTriangleRegion* singleTriangle,
+    terrainArchetypes::DirectColumnTriangleCache* triangleCache = nullptr) noexcept;
 
 [[nodiscard]] JPH::RefConst<JPH::Shape> buildContinuousSurfaceCollisionTileShape(
     const SurfaceCollisionTileElevations& elevations);
@@ -54,4 +60,5 @@ struct DynamicCollisionOverlayOverlap {
 [[nodiscard]] JPH::RefConst<JPH::Shape> buildSingleSurfaceCollisionTileShape(const SurfaceCollisionTile& tile);
 
 } // namespace detail
-} // namespace derivean::engine::surfaceExplorer
+} // namespace surfaceExplorer
+} // namespace derivean::engine

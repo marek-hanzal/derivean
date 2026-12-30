@@ -26,76 +26,11 @@ RWStructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer;
 Texture2D<uint2> visibilityPayloadTexture;
 #endif
 
-GpuColumnContextCell loadResolveClipmapCell(uint cellIndex) {
-#ifdef DERIVEAN_DXIL
-    return columnContextClipmap.Load<GpuColumnContextCell>(cellIndex * sparseSdfColumnContextCellByteStride);
-#else
-    return columnContextClipmap[cellIndex];
-#endif
-}
-
-GpuGeologicalStackRecipe loadResolveStackRecipe(uint index) {
-#ifdef DERIVEAN_DXIL
-    return stackRecipes.Load<GpuGeologicalStackRecipe>(index * 208u);
-#else
-    return stackRecipes[index];
-#endif
-}
-
-float2 loadResolveElevationAndSlopeOnly(uint cellIndex) {
-#ifdef DERIVEAN_DXIL
-    const float4 elevationAndWater = asfloat(columnContextClipmap.Load4(cellIndex * sparseSdfColumnContextCellByteStride));
-#else
-    const float4 elevationAndWater = columnContextClipmap[cellIndex].elevationAndWater;
-#endif
-    return float2(elevationAndWater.x, elevationAndWater.w);
-}
-
-float2 blendResolveElevationAndSlopeCorners(SparseSdfToroidalCornerQuery corners) {
-    const float weight00 = (1.0 - corners.bilinearFraction.x) * (1.0 - corners.bilinearFraction.y);
-    const float weight10 = corners.bilinearFraction.x * (1.0 - corners.bilinearFraction.y);
-    const float weight01 = (1.0 - corners.bilinearFraction.x) * corners.bilinearFraction.y;
-    const float weight11 = corners.bilinearFraction.x * corners.bilinearFraction.y;
-    return loadResolveElevationAndSlopeOnly(corners.index00) * weight00 +
-           loadResolveElevationAndSlopeOnly(corners.index10) * weight10 +
-           loadResolveElevationAndSlopeOnly(corners.index01) * weight01 +
-           loadResolveElevationAndSlopeOnly(corners.index11) * weight11;
-}
-
-float2 sampleResolveElevationAndSlopeOnly(SparseSdfGridUniforms grid, float2 chartXZ) {
-    const SparseSdfToroidalCornerQuery corners = resolveToroidalClipmapCorners(grid, chartXZ);
-    float2 fineSample = blendResolveElevationAndSlopeCorners(corners);
-    if (corners.coarseRingBlendWeight > 1.0e-4) {
-        const SparseSdfToroidalCornerQuery coarseCorners =
-            resolveToroidalClipmapCornersForExactRing(grid, chartXZ, corners.ringIndex + 1u);
-        fineSample = lerp(fineSample, blendResolveElevationAndSlopeCorners(coarseCorners),
-                          corners.coarseRingBlendWeight);
-    }
-    return fineSample;
-}
-
 GpuColumnContextCell withLocalResolveElevationAndSlope(GpuColumnContextCell baseContext, float2 elevationAndSlope) {
     GpuColumnContextCell localizedContext = baseContext;
     localizedContext.elevationAndWater.x = elevationAndSlope.x;
     localizedContext.elevationAndWater.w = elevationAndSlope.y;
     return localizedContext;
-}
-
-GpuColumnContextCell sampleResolveColumnContext(SparseSdfGridUniforms grid, float2 chartXZ) {
-    const SparseSdfToroidalCornerQuery corners = resolveToroidalClipmapCorners(grid, chartXZ);
-    GpuColumnContextCell fineCell = blendColumnContextCells(
-        loadResolveClipmapCell(corners.index00), loadResolveClipmapCell(corners.index10),
-        loadResolveClipmapCell(corners.index01), loadResolveClipmapCell(corners.index11), corners.bilinearFraction);
-    if (corners.coarseRingBlendWeight > 1.0e-4) {
-        const SparseSdfToroidalCornerQuery coarseCorners =
-            resolveToroidalClipmapCornersForExactRing(grid, chartXZ, corners.ringIndex + 1u);
-        const GpuColumnContextCell coarseCell = blendColumnContextCells(
-            loadResolveClipmapCell(coarseCorners.index00), loadResolveClipmapCell(coarseCorners.index10),
-            loadResolveClipmapCell(coarseCorners.index01), loadResolveClipmapCell(coarseCorners.index11),
-            coarseCorners.bilinearFraction);
-        fineCell = lerpColumnContextCells(fineCell, coarseCell, corners.coarseRingBlendWeight);
-    }
-    return fineCell;
 }
 
 [numthreads(8, 8, 1)]
@@ -132,9 +67,10 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         max(length(rayFrame.rayDerivativeX), length(rayFrame.rayDerivativeY)) / max(length(rayFrame.centerRay), 1.0e-5);
     const float pixelConeRadiusMeters = max(eyeDistanceMeters * raySpreadPerMeter, 1.0e-3);
 
-    const GpuColumnContextCell columnContext = sampleResolveColumnContext(gridUniforms, hitChartPointMeters.xz);
+    const GpuColumnContextCell columnContext =
+        sampleColumnContextCell(gridUniforms, columnContextClipmap, hitChartPointMeters.xz);
     const uint packedMetadata = columnContext.packedMetadata;
-    const GpuGeologicalStackRecipe recipe = loadResolveStackRecipe(packedMetadata & 0x3FFu);
+    const GpuGeologicalStackRecipe recipe = loadGeologicalStackRecipeFromBuffer(stackRecipes, packedMetadata & 0x3FFu);
     const uint stratigraphyIndex = (packedMetadata >> 10u) & 0x3FFu;
 
     const float hitBandACarvingEnvelope = computeBandACarvingEnvelope(gridUniforms, hitChartPointMeters);
@@ -159,23 +95,23 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
 
     const float sampleDistanceZero = evaluateVolumeStackSignedDistanceFromCenterCache(
         gridUniforms, samplePointZero, offsetZero, centerCache,
-        withLocalResolveElevationAndSlope(columnContext,
-                                          sampleResolveElevationAndSlopeOnly(gridUniforms, samplePointZero.xz)),
+        withLocalResolveElevationAndSlope(
+            columnContext, sampleColumnElevationAndSlope(gridUniforms, columnContextClipmap, samplePointZero.xz)),
         recipe, stratigraphyRecords, stratigraphyIndex, pixelConeRadiusMeters, hitBandACarvingEnvelope);
     const float sampleDistanceOne = evaluateVolumeStackSignedDistanceFromCenterCache(
         gridUniforms, samplePointOne, offsetOne, centerCache,
-        withLocalResolveElevationAndSlope(columnContext,
-                                          sampleResolveElevationAndSlopeOnly(gridUniforms, samplePointOne.xz)),
+        withLocalResolveElevationAndSlope(
+            columnContext, sampleColumnElevationAndSlope(gridUniforms, columnContextClipmap, samplePointOne.xz)),
         recipe, stratigraphyRecords, stratigraphyIndex, pixelConeRadiusMeters, hitBandACarvingEnvelope);
     const float sampleDistanceTwo = evaluateVolumeStackSignedDistanceFromCenterCache(
         gridUniforms, samplePointTwo, offsetTwo, centerCache,
-        withLocalResolveElevationAndSlope(columnContext,
-                                          sampleResolveElevationAndSlopeOnly(gridUniforms, samplePointTwo.xz)),
+        withLocalResolveElevationAndSlope(
+            columnContext, sampleColumnElevationAndSlope(gridUniforms, columnContextClipmap, samplePointTwo.xz)),
         recipe, stratigraphyRecords, stratigraphyIndex, pixelConeRadiusMeters, hitBandACarvingEnvelope);
     const float sampleDistanceThree = evaluateVolumeStackSignedDistanceFromCenterCache(
         gridUniforms, samplePointThree, offsetThree, centerCache,
-        withLocalResolveElevationAndSlope(columnContext,
-                                          sampleResolveElevationAndSlopeOnly(gridUniforms, samplePointThree.xz)),
+        withLocalResolveElevationAndSlope(
+            columnContext, sampleColumnElevationAndSlope(gridUniforms, columnContextClipmap, samplePointThree.xz)),
         recipe, stratigraphyRecords, stratigraphyIndex, pixelConeRadiusMeters, hitBandACarvingEnvelope);
 
     const float3 rawNormalChart = tetraOffsetZero * sampleDistanceZero + tetraOffsetOne * sampleDistanceOne +

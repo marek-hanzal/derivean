@@ -2,8 +2,9 @@
 
 #include "sparse-sdf/fn/ManageSparseSdfBrickQuarantine.hpp"
 #include "sparse-sdf/schema/ColumnContextClipmapState.hpp"
+#include "sparse-sdf/schema/SparseSdfBrickBakeJob.hpp"
 #include "sparse-sdf/schema/SparseSdfBrickPoolState.hpp"
-#include "sparse-sdf/schema/SparseSdfGpuSchemas.hpp"
+#include "sparse-sdf/schema/SparseSdfIndirectionUpdate.hpp"
 
 #include <cstdint>
 #include <glm/vec3.hpp>

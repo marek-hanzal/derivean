@@ -20,7 +20,7 @@ bool injectBolideSplashWaveAcrossSurfaceFlowPatches(std::span<LocalSurfaceFlowPa
                                                     double* netVolumeChangeCubicMetersOut,
                                                     double* netMassChangeKilogramsOut,
                                                     double* netEnthalpyChangeJoulesOut,
-                                                    double* depositedShockThermalEnergyJoulesOut) noexcept {
+                                                    double* depositedShockThermalEnergyJoulesOut) {
     writeOptionalFluidConservationOutputs(0.0, 0.0, 0.0, netVolumeChangeCubicMetersOut, netMassChangeKilogramsOut,
                                           netEnthalpyChangeJoulesOut);
     if (depositedShockThermalEnergyJoulesOut != nullptr) {
@@ -197,7 +197,7 @@ bool injectBolideSplashWaveAcrossSurfaceFlowPatches(std::span<LocalSurfaceFlowPa
 
 bool injectBolideSplashWaveIntoSurfaceFlowPatch(LocalSurfaceFlowPatch& patch,
                                                 const surfaceBolides::LiveBolideImpactEventRecord& impactEvent,
-                                                double* netVolumeChangeCubicMetersOut) noexcept {
+                                                double* netVolumeChangeCubicMetersOut) {
     LocalSurfaceFlowPatch* singlePatch = &patch;
     return injectBolideSplashWaveAcrossSurfaceFlowPatches(std::span{&singlePatch, 1U}, impactEvent,
                                                           netVolumeChangeCubicMetersOut);

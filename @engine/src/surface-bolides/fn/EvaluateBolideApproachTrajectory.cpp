@@ -36,7 +36,7 @@ struct AtmosphericBrakingProfile {
         detail::resolveSafeAtmosphericScaleHeightMeters(bolide.atmosphericScaleHeightMeters);
     const double safeGravityMetersPerSecondSquared = std::clamp(surfaceGravityMetersPerSecondSquared, 0.1, 100.0);
 
-    double terminalSpeedMetersPerSecond = entrySpeedMetersPerSecond;
+    double terminalSpeedMetersPerSecond = 0.0;
     if (bolide.forecast.airburstOccurred) {
         // Delegate aerodynamic drag, breakup, and pancake deceleration to the canonical simulation entry solver
         // evaluated at the shifted hydrostatic base density rho(z_burst) = rho_0 * exp(-z_burst / H).

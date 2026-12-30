@@ -1,8 +1,9 @@
 #pragma once
 
 #include "column-stratigraphy/schema/ColumnStratigraphyState.hpp"
-#include "sparse-sdf/schema/ColumnContextClipmapState.hpp"
-#include "sparse-sdf/schema/SparseSdfGpuSchemas.hpp"
+#include "sparse-sdf/schema/BaselineColumnFluidState.hpp"
+#include "sparse-sdf/schema/CachedVoronoiColumnStratigraphy.hpp"
+#include "sparse-sdf/schema/GpuColumnContextCell.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "terrain-archetypes/schema/DirectColumnTriangleCache.hpp"

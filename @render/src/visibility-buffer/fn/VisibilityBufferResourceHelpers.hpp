@@ -3,7 +3,7 @@
 #include "device/fn/GpuFallbackTextureHelpers.hpp"
 #include "device/fn/GpuStorageBufferHelpers.hpp"
 #include "hdr-bloom/constant/HdrBloomSettings.hpp"
-#include "sparse-sdf/schema/SparseSdfGpuSchemas.hpp"
+#include "sparse-sdf/schema/SparseSdfGridUniforms.hpp"
 #include "visibility-buffer/constant/VisibilityBufferConstants.hpp"
 #include "visibility-buffer/schema/VisibilityBufferResources.hpp"
 #include "visibility-buffer/schema/VisibilityDrawRecord.hpp"
@@ -34,7 +34,7 @@ struct VisibilityFallbackTextures {
         fallbackColorTexture2d = device::createTexture2d(device, 1U, 1U, world::hdrSceneTextureFormat, usage);
         fallbackTexture2dArray = device::createFallbackTexture2dArray(device, world::hdrSceneTextureFormat);
         fallbackTexture3d = device::createFallbackTexture3d(device, world::hdrSceneTextureFormat);
-        const SDL_GPUTextureCreateInfo indirectionInfo{
+        const SDL_GPUTextureCreateInfo indirectionTextureDescription{
             .type = SDL_GPU_TEXTURETYPE_3D,
             .format = SDL_GPU_TEXTUREFORMAT_R32_UINT,
             .usage = SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ,
@@ -45,19 +45,19 @@ struct VisibilityFallbackTextures {
             .sample_count = SDL_GPU_SAMPLECOUNT_1,
             .props = 0U,
         };
-        fallbackIndirectionTexture3d = SDL_CreateGPUTexture(device, &indirectionInfo);
-        const SDL_GPUBufferCreateInfo gridBufferInfo{
+        fallbackIndirectionTexture3d = SDL_CreateGPUTexture(device, &indirectionTextureDescription);
+        const SDL_GPUBufferCreateInfo gridStateBufferDescription{
             .usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
             .size = static_cast<std::uint32_t>(sizeof(sparseSdf::SparseSdfGridUniforms)),
             .props = 0U,
         };
-        fallbackSparseSdfGridStateBuffer = SDL_CreateGPUBuffer(device, &gridBufferInfo);
-        const SDL_GPUTransferBufferCreateInfo uploadInfo{
+        fallbackSparseSdfGridStateBuffer = SDL_CreateGPUBuffer(device, &gridStateBufferDescription);
+        const SDL_GPUTransferBufferCreateInfo uploadTransferDescription{
             .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
             .size = static_cast<std::uint32_t>(sizeof(sparseSdf::SparseSdfGridUniforms)),
             .props = 0U,
         };
-        fallbackUploadTransferBuffer = SDL_CreateGPUTransferBuffer(device, &uploadInfo);
+        fallbackUploadTransferBuffer = SDL_CreateGPUTransferBuffer(device, &uploadTransferDescription);
         initialized = pendingInitialization = false;
         return fallbackColorTexture2d != nullptr && fallbackTexture2dArray != nullptr && fallbackTexture3d != nullptr &&
                fallbackIndirectionTexture3d != nullptr && fallbackSparseSdfGridStateBuffer != nullptr &&
@@ -144,7 +144,7 @@ inline void releaseVisibilityBufferResources(SDL_GPUDevice* device, VisibilityBu
     }
     releaseVisibilityBufferResources(device, resources);
 
-    const SDL_GPUTextureCreateInfo payloadTextureInfo{
+    const SDL_GPUTextureCreateInfo payloadTextureDescription{
         .type = SDL_GPU_TEXTURETYPE_2D,
         .format = visibilityPayloadTextureFormat,
         .usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER |
@@ -156,7 +156,7 @@ inline void releaseVisibilityBufferResources(SDL_GPUDevice* device, VisibilityBu
         .sample_count = SDL_GPU_SAMPLECOUNT_1,
         .props = 0U,
     };
-    const SDL_GPUTextureCreateInfo hardwareDepthTextureInfo{
+    const SDL_GPUTextureCreateInfo hardwareDepthTextureDescription{
         .type = SDL_GPU_TEXTURETYPE_2D,
         .format = visibilityHardwareDepthFormat,
         .usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER,
@@ -169,22 +169,22 @@ inline void releaseVisibilityBufferResources(SDL_GPUDevice* device, VisibilityBu
     };
 
     const std::uint32_t pixelCount = widthPixels * heightPixels;
-    const SDL_GPUBufferCreateInfo depthBufferInfo{
+    const SDL_GPUBufferCreateInfo depthBufferDescription{
         .usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE |
                  SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
         .size = pixelCount * static_cast<std::uint32_t>(sizeof(std::uint32_t)),
         .props = 0U,
     };
-    const SDL_GPUBufferCreateInfo resolvedSurfaceBufferInfo{
+    const SDL_GPUBufferCreateInfo resolvedSurfaceBufferDescription{
         .usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
         .size = pixelCount * resolvedSurfaceSampleByteSize,
         .props = 0U,
     };
 
-    resources.visibilityPayloadTexture = SDL_CreateGPUTexture(device, &payloadTextureInfo);
-    resources.visibilityHardwareDepthTexture = SDL_CreateGPUTexture(device, &hardwareDepthTextureInfo);
-    resources.visibilityDepthBuffer = SDL_CreateGPUBuffer(device, &depthBufferInfo);
-    resources.resolvedSurfaceBuffer = SDL_CreateGPUBuffer(device, &resolvedSurfaceBufferInfo);
+    resources.visibilityPayloadTexture = SDL_CreateGPUTexture(device, &payloadTextureDescription);
+    resources.visibilityHardwareDepthTexture = SDL_CreateGPUTexture(device, &hardwareDepthTextureDescription);
+    resources.visibilityDepthBuffer = SDL_CreateGPUBuffer(device, &depthBufferDescription);
+    resources.resolvedSurfaceBuffer = SDL_CreateGPUBuffer(device, &resolvedSurfaceBufferDescription);
     if (resources.visibilityPayloadTexture == nullptr || resources.visibilityHardwareDepthTexture == nullptr ||
         resources.visibilityDepthBuffer == nullptr || resources.resolvedSurfaceBuffer == nullptr) {
         releaseVisibilityBufferResources(device, resources);
@@ -204,12 +204,12 @@ inline void releaseVisibilityBufferResources(SDL_GPUDevice* device, VisibilityBu
         return true;
     }
     const std::uint32_t pixelCount = resources.widthPixels * resources.heightPixels;
-    const SDL_GPUBufferCreateInfo winnerBufferInfo{
+    const SDL_GPUBufferCreateInfo winnerBufferDescription{
         .usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE,
         .size = pixelCount * static_cast<std::uint32_t>(sizeof(std::uint32_t)),
         .props = 0U,
     };
-    resources.visibilitySurfelWinnerBuffer = SDL_CreateGPUBuffer(device, &winnerBufferInfo);
+    resources.visibilitySurfelWinnerBuffer = SDL_CreateGPUBuffer(device, &winnerBufferDescription);
     return resources.visibilitySurfelWinnerBuffer != nullptr;
 }
 

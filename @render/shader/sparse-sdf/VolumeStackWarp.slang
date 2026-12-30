@@ -235,7 +235,7 @@ StratigraphicWarpSample finalizeStratigraphicWarp3D(SparseSdfGridUniforms grid, 
         const float faultLocal = frac(faultCoordinate / faultSpacing);
         const float distanceToPlane = min(faultLocal, 1.0 - faultLocal) * faultSpacing;
         faultProximity = 1.0 - smoothstep(0.15, 1.40, distanceToPlane);
-        const float throwDirection = (frac(sin(faultCell * 12.9898 + 4.1414) * 43758.5453) > 0.5) ? 1.0 : -1.0;
+        const float throwDirection = ((hashSparseSdfInteger(uint(int(faultCell)) ^ 0x464C5431u) & 1u) != 0u) ? 1.0 : -1.0;
         const float smoothedStep = smoothstep(0.0, 0.08, faultLocal) - 0.5;
         strataOffsetMeters += faultThrow * throwDirection * smoothedStep;
     }

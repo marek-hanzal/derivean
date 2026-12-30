@@ -30,14 +30,14 @@ bool VolumetricPlumeRenderer::initialize(const device::GraphicsDevice& graphicsD
     }
     hdrPipeline_ = acquireVolumetricPlumePipeline(graphicsDevice, hdrSceneTextureFormat);
     sdrPipeline_ = acquireVolumetricPlumePipeline(graphicsDevice, graphicsDevice.swapchainFormat());
-    SDL_GPUSamplerCreateInfo samplerInfo{};
-    samplerInfo.min_filter = SDL_GPU_FILTER_NEAREST;
-    samplerInfo.mag_filter = SDL_GPU_FILTER_NEAREST;
-    samplerInfo.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
-    samplerInfo.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-    samplerInfo.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-    samplerInfo.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-    nearestClampSampler_ = SDL_CreateGPUSampler(device_, &samplerInfo);
+    SDL_GPUSamplerCreateInfo samplerCreateDescription{};
+    samplerCreateDescription.min_filter = SDL_GPU_FILTER_NEAREST;
+    samplerCreateDescription.mag_filter = SDL_GPU_FILTER_NEAREST;
+    samplerCreateDescription.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+    samplerCreateDescription.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    samplerCreateDescription.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    samplerCreateDescription.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    nearestClampSampler_ = SDL_CreateGPUSampler(device_, &samplerCreateDescription);
     if (hdrPipeline_ == nullptr || sdrPipeline_ == nullptr || nearestClampSampler_ == nullptr) {
         release();
         return false;
@@ -124,11 +124,11 @@ bool VolumetricPlumeRenderer::drawPass(SDL_GPUCommandBuffer* commands, SDL_GPUTe
         return false;
     }
 
-    SDL_GPUColorTargetInfo colorInfo{};
-    colorInfo.texture = colorTarget;
-    colorInfo.load_op = SDL_GPU_LOADOP_LOAD;
-    colorInfo.store_op = SDL_GPU_STOREOP_STORE;
-    auto* pass = SDL_BeginGPURenderPass(commands, &colorInfo, 1U, nullptr);
+    SDL_GPUColorTargetInfo colorTargetDescription{};
+    colorTargetDescription.texture = colorTarget;
+    colorTargetDescription.load_op = SDL_GPU_LOADOP_LOAD;
+    colorTargetDescription.store_op = SDL_GPU_STOREOP_STORE;
+    auto* pass = SDL_BeginGPURenderPass(commands, &colorTargetDescription, 1U, nullptr);
     if (pass == nullptr) {
         return false;
     }

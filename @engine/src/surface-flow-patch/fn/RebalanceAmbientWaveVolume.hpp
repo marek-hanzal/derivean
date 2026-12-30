@@ -40,7 +40,7 @@ struct AmbientWaveRebalanceEntry {
 
 inline void runAmbientWaveActiveSetRebalancePass(std::span<const AmbientWaveRebalanceEntry> entries,
                                                  bool applyBorderTaper, std::vector<double>& cellElevationDeltasMeters,
-                                                 std::vector<std::uint8_t>& cellActiveForRebalance) noexcept {
+                                                 std::vector<std::uint8_t>& cellActiveForRebalance) {
     cellActiveForRebalance.resize(entries.size());
     for (std::size_t entryIndex = 0U; entryIndex < entries.size(); ++entryIndex) {
         const double shiftFactor = entries[entryIndex].baseShiftFactorMeters *
@@ -96,7 +96,7 @@ inline void runAmbientWaveActiveSetRebalancePass(std::span<const AmbientWaveReba
 // Pass 1 keeps the 2-cell border rim unshifted (exact 0.000 m inter-tile seam continuity); Pass 2 relaxes the border
 // taper only if interior capacity saturates. Returns true iff residual volume <= 1e-12 m^3 and all deltas stay bounded.
 [[nodiscard]] inline bool rebalanceAmbientWaveElevationDeltas(std::span<const AmbientWaveRebalanceEntry> entries,
-                                                              std::vector<double>& cellElevationDeltasMeters) noexcept {
+                                                              std::vector<double>& cellElevationDeltasMeters) {
     std::vector<std::uint8_t> cellActiveForRebalance;
     runAmbientWaveActiveSetRebalancePass(entries, true, cellElevationDeltasMeters, cellActiveForRebalance);
     double residualVolumeCubicMeters = evaluateAmbientWaveResidualVolumeCubicMeters(entries, cellElevationDeltasMeters);

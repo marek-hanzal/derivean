@@ -69,16 +69,35 @@ namespace derivean::engine::terrainArchetypes::detail {
 [[nodiscard]] inline ArchetypeThreeDimensionalDetailSample dispatchCachedPointSampleSurfaceMatter(
     const core::Vector3Double& queryWorldPositionMeters, double queryElevationMeters, double upwardNormalCosine,
     const WorldArchetypeContext& worldContext, const ArchetypeCachedPointSample& cachedPoint) noexcept {
-    return std::visit(
-        [&](const auto& sample) noexcept -> ArchetypeThreeDimensionalDetailSample {
-            if constexpr (std::is_same_v<std::decay_t<decltype(sample)>, std::monostate>) {
-                return ArchetypeThreeDimensionalDetailSample{};
-            } else {
-                return evaluateArchetypeSurfaceMatterFromPointSample(queryWorldPositionMeters, queryElevationMeters,
-                                                                     upwardNormalCosine, worldContext, sample);
-            }
-        },
-        cachedPoint.payload);
+    if (const auto* sample = std::get_if<OrogenicReliefPointSample>(&cachedPoint.payload)) {
+        return evaluateArchetypeSurfaceMatterFromPointSample(queryWorldPositionMeters, queryElevationMeters,
+                                                             upwardNormalCosine, worldContext, *sample);
+    }
+    if (const auto* sample = std::get_if<StratifiedIncisionPointSample>(&cachedPoint.payload)) {
+        return evaluateArchetypeSurfaceMatterFromPointSample(queryWorldPositionMeters, queryElevationMeters,
+                                                             upwardNormalCosine, worldContext, *sample);
+    }
+    if (const auto* sample = std::get_if<GlacialCryospherePointSample>(&cachedPoint.payload)) {
+        return evaluateArchetypeSurfaceMatterFromPointSample(queryWorldPositionMeters, queryElevationMeters,
+                                                             upwardNormalCosine, worldContext, *sample);
+    }
+    if (const auto* sample = std::get_if<JointedArenitePointSample>(&cachedPoint.payload)) {
+        return evaluateArchetypeSurfaceMatterFromPointSample(queryWorldPositionMeters, queryElevationMeters,
+                                                             upwardNormalCosine, worldContext, *sample);
+    }
+    if (const auto* sample = std::get_if<CarbonateCascadePointSample>(&cachedPoint.payload)) {
+        return evaluateArchetypeSurfaceMatterFromPointSample(queryWorldPositionMeters, queryElevationMeters,
+                                                             upwardNormalCosine, worldContext, *sample);
+    }
+    if (const auto* sample = std::get_if<HumusCanopyFloorPointSample>(&cachedPoint.payload)) {
+        return evaluateArchetypeSurfaceMatterFromPointSample(queryWorldPositionMeters, queryElevationMeters,
+                                                             upwardNormalCosine, worldContext, *sample);
+    }
+    if (const auto* sample = std::get_if<BolideImpactPointSample>(&cachedPoint.payload)) {
+        return evaluateArchetypeSurfaceMatterFromPointSample(queryWorldPositionMeters, queryElevationMeters,
+                                                             upwardNormalCosine, worldContext, *sample);
+    }
+    return ArchetypeThreeDimensionalDetailSample{};
 }
 
 } // namespace derivean::engine::terrainArchetypes::detail

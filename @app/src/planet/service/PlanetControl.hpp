@@ -158,7 +158,7 @@ class PlanetControl final {
         return surfaceSession_.surface;
     }
 
-    void recordSurfaceRenderStats(const SurfaceRenderStatistics& renderStatistics) noexcept {
+    void recordSurfaceRenderStatistics(const SurfaceRenderStatistics& renderStatistics) noexcept {
         surfaceSession_.renderStatistics = renderStatistics;
     }
 

@@ -60,28 +60,12 @@ uint loadMeshletLocalIndex(uint indexOffset) {
     return unpackUint16FromPackedWord(packedWord, indexOffset);
 }
 
-GpuColumnContextCell loadMeshletResolveClipmapCell(uint cellIndex) {
-#ifdef DERIVEAN_DXIL
-    return columnContextClipmap.Load<GpuColumnContextCell>(cellIndex * sparseSdfColumnContextCellByteStride);
-#else
-    return columnContextClipmap[cellIndex];
-#endif
-}
-
-GpuGeologicalStackRecipe loadMeshletResolveRecipe(uint index) {
-#ifdef DERIVEAN_DXIL
-    return stackRecipes.Load<GpuGeologicalStackRecipe>(index * 208u);
-#else
-    return stackRecipes[index];
-#endif
-}
-
 [numthreads(8, 8, 1)]
 [shader("compute")]
 void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     VisibilityChannelPixelDispatch dispatch;
     if (!tryResolveVisibilityChannelPixel(threadIdentifier, cameraFrame, visibilityPayloadTexture,
-                                          visibilityChannelCdlodTerrain, dispatch)) {
+                                          visibilityChannelGpuTerrainMeshlet, dispatch)) {
         return;
     }
     const uint pixelLinearIndex = dispatch.pixelLinearIndex;
@@ -161,29 +145,17 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float analyticalScaledCurvature =
         clamp(-meanCurvature * clamp(pixelConeRadiusMeters * 2.5, 0.5, 14.0), -1.5, 1.5);
 
-    const SparseSdfToroidalCornerQuery corners = resolveToroidalClipmapCorners(gridUniforms, hitChartPointMeters.xz);
-    GpuColumnContextCell columnContext = blendColumnContextCells(
-        loadMeshletResolveClipmapCell(corners.index00), loadMeshletResolveClipmapCell(corners.index10),
-        loadMeshletResolveClipmapCell(corners.index01), loadMeshletResolveClipmapCell(corners.index11),
-        corners.bilinearFraction);
-    if (corners.coarseRingBlendWeight > 1.0e-4) {
-        const SparseSdfToroidalCornerQuery coarseCorners = resolveToroidalClipmapCornersForExactRing(
-            gridUniforms, hitChartPointMeters.xz, corners.ringIndex + 1u);
-        const GpuColumnContextCell coarseContext = blendColumnContextCells(
-            loadMeshletResolveClipmapCell(coarseCorners.index00), loadMeshletResolveClipmapCell(coarseCorners.index10),
-            loadMeshletResolveClipmapCell(coarseCorners.index01), loadMeshletResolveClipmapCell(coarseCorners.index11),
-            coarseCorners.bilinearFraction);
-        columnContext = lerpColumnContextCells(columnContext, coarseContext, corners.coarseRingBlendWeight);
-    }
+    const GpuColumnContextCell columnContext =
+        sampleColumnContextCell(gridUniforms, columnContextClipmap, hitChartPointMeters.xz);
     const uint packedMetadata = columnContext.packedMetadata;
-    const GpuGeologicalStackRecipe recipe = loadMeshletResolveRecipe(packedMetadata & 0x3FFu);
+    const GpuGeologicalStackRecipe recipe = loadGeologicalStackRecipeFromBuffer(stackRecipes, packedMetadata & 0x3FFu);
     const uint stratigraphyIndex = (packedMetadata >> 10u) & 0x3FFu;
 
     float unusedCenterDistance = 0.0;
     const ResolvedSurfaceSample resolvedSample = evaluateVolumeStackSurfaceSample(
         surfaceUniforms, gridUniforms, hitChartPointMeters, hitChartNormalUnit, hitOutwardUnit, eyeDistanceMeters,
         pixelConeRadiusMeters, analyticalScaledCurvature, columnContext, recipe, stratigraphyRecords, stratigraphyIndex,
-        pixelConeRadiusMeters, 0.0, unusedCenterDistance, visibilityChannelCdlodTerrain);
+        pixelConeRadiusMeters, 0.0, unusedCenterDistance, visibilityChannelGpuTerrainMeshlet);
 
     resolvedSurfaceBuffer[pixelLinearIndex] = resolvedSample;
 }

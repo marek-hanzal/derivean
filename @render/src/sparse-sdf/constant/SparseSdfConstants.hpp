@@ -85,8 +85,13 @@ inline constexpr std::uint32_t sparseSdfStackRecipesPerEpoch = 512U;
 inline constexpr std::uint32_t sparseSdfMaximumStackRecipes = sparseSdfStackRecipesPerEpoch * 2U;
 inline constexpr std::uint32_t sparseSdfStratigraphyRecordsPerEpoch = 512U;
 inline constexpr std::uint32_t sparseSdfMaximumStratigraphyRecords = sparseSdfStratigraphyRecordsPerEpoch * 2U;
-inline constexpr std::uint32_t sparseSdfMaximumLiveModificationDeltas = 64U;
 inline constexpr std::uint32_t sparseSdfMaximumHorizons = 16U;
+inline constexpr std::uint32_t sparseSdfInternHashTableCapacity = 2048U;
+inline constexpr std::uint32_t sparseSdfInternHashTableMask = sparseSdfInternHashTableCapacity - 1U;
+inline constexpr std::uint32_t sparseSdfInternInvalidSlotIndex = 0xFFFFFFFFU;
+inline constexpr std::uint32_t sparseSdfLocalFlowBaselineRingCount = 3U;
+inline constexpr std::uint32_t sparseSdfLocalFlowBaselineCellCount =
+    sparseSdfLocalFlowBaselineRingCount * sparseSdfClipmapCellsPerRing;
 
 // Band A raymarching outer sphere and Band A<->B GPU meshlet inner cutout overlap (135..150 m smooth seam).
 inline constexpr float sparseSdfBandACutoutRadiusMeters = 135.0f;
@@ -101,8 +106,8 @@ inline constexpr std::uint32_t sparseSdfMaximumBakeJobsPerDispatch = 8192U;
 inline constexpr std::uint32_t sparseSdfMaximumIndirectionUpdatesPerDispatch = 65536U;
 
 // Lightweight Jolt collision bubble async prefetch trigger distances (144 KB = 48 x 32 x 48 @ 0.5 m binary16).
-inline constexpr float sparseSdfCollisionBubbleHorizontalPrefetchMeters = 6.0f;
-inline constexpr float sparseSdfCollisionBubbleVerticalPrefetchMeters = 3.5f;
+inline constexpr float sparseSdfCollisionBubbleHorizontalPrefetchMeters = 4.5f;
+inline constexpr float sparseSdfCollisionBubbleVerticalPrefetchMeters = 2.0f;
 
 inline constexpr std::uint32_t sparseSdfColumnFlagHasWater = 1U;
 inline constexpr std::uint32_t sparseSdfColumnFlagMoltenPlate = 2U;
@@ -124,5 +129,6 @@ static_assert(sparseSdfAtlasHeightTexels == 360U);
 static_assert(sparseSdfAtlasDepthTexels == 288U);
 static_assert(sparseSdfTotalBrickSlotCapacity == 51200U);
 static_assert(sparseSdfClipmapTotalCellCount == 114688U);
+static_assert(sparseSdfMaximumStackRecipes <= 1024U && sparseSdfMaximumStratigraphyRecords <= 1024U);
 
 } // namespace derivean::render::sparseSdf

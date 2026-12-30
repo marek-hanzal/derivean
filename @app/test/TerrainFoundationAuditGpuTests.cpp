@@ -108,7 +108,7 @@ void saveFoundationPng(const PresentedFrame::Surface& surface, const std::filesy
         capturePose(80.0, -0.25, "alt80_dry", true);
         capturePose(350.0, -0.32, "alt350_dry", false);
     }
-    static_cast<void>(scene.planet.leaveLocalSurface());
+    passed &= scene.planet.leaveLocalSurface().has_value();
     return passed;
 }
 
@@ -197,10 +197,11 @@ bool runTerrainFoundationAuditGpu(render::device::GraphicsDevice& graphicsDevice
         (!levelEnvironment.empty() && levelEnvironment[0] >= '3' && levelEnvironment[0] <= '6')
             ? static_cast<unsigned>(levelEnvironment[0] - '0')
             : 6U;
-    const std::string_view stepsEnvironment = readEnvironment("DERIVEAN_FOUNDATION_AUDIT_STEPS");
+    const std::string stepsEnvironmentString(readEnvironment("DERIVEAN_FOUNDATION_AUDIT_STEPS"));
     const std::uint64_t totalSteps =
-        stepsEnvironment.empty() ? 914U
-                                 : std::max<std::uint64_t>(10U, std::strtoull(stepsEnvironment.data(), nullptr, 10));
+        stepsEnvironmentString.empty()
+            ? 914U
+            : std::max<std::uint64_t>(10U, std::strtoull(stepsEnvironmentString.c_str(), nullptr, 10));
     const bool captureSurfaceViews = readEnvironment("DERIVEAN_FOUNDATION_AUDIT_SKIP_3D") != "1";
 
     ui::DiagnosticHud desktop;
@@ -209,7 +210,9 @@ bool runTerrainFoundationAuditGpu(render::device::GraphicsDevice& graphicsDevice
     }
     DesktopScene scene;
     desktop.bindPlanet(scene.planet);
-    static_cast<void>(scene.planet.setFastGenerationMode(true));
+    if (!scene.planet.setFastGenerationMode(true)) {
+        return false;
+    }
     PresentedFrame frame;
     std::FILE* reportFile = std::fopen((outputDirectory / "metrics.txt").string().c_str(), "w");
     const std::uint64_t stepFiveHundredMillionYears =

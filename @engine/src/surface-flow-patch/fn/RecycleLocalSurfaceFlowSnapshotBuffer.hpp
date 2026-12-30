@@ -37,10 +37,14 @@ struct RecycledLocalSurfaceFlowSnapshotPool {
             return;
         }
         std::unique_ptr<surfaceExplorer::LocalSurfaceFlowSnapshot> owned(pointer);
-        const std::scoped_lock lock(poolMutex);
-        if (availableSnapshots.size() < maximumRecycledSnapshotBuffers &&
-            availableSnapshots.size() < availableSnapshots.capacity()) {
-            availableSnapshots.push_back(std::move(owned));
+        try {
+            const std::scoped_lock lock(poolMutex);
+            if (availableSnapshots.size() < maximumRecycledSnapshotBuffers &&
+                availableSnapshots.size() < availableSnapshots.capacity()) {
+                availableSnapshots.push_back(std::move(owned));
+            }
+        } catch (...) {
+            owned.reset();
         }
     }
 };

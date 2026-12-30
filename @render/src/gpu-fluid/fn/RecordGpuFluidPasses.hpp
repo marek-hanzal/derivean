@@ -11,7 +11,7 @@
 #include "gpu-meshlets/fn/GpuTerrainMeshletBufferResources.hpp"
 #include "gpu-meshlets/fn/RecordGpuTerrainMeshletPasses.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
-#include "sparse-sdf/schema/SparseSdfGpuSchemas.hpp"
+#include "sparse-sdf/schema/SparseSdfGridUniforms.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <SDL3/SDL_rect.h>

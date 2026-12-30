@@ -181,8 +181,8 @@ CoseismicRockfallSpawnResult triggerCoseismicNewmarkRockfall(
                 const std::int32_t cellX = reposeTarget.baseCellX + offsetX;
                 const std::int32_t cellY = reposeTarget.baseCellY + offsetY;
                 footprintTopHeight = std::max(footprintTopHeight, readTargetCellHeight(cellX, cellY));
-                targetDeltas[static_cast<std::size_t>(offsetY * static_cast<int>(spanCells) + offsetX)] =
-                    voxelEdgeMeters;
+                targetDeltas[static_cast<std::size_t>(offsetY) * static_cast<std::size_t>(spanCells) +
+                             static_cast<std::size_t>(offsetX)] = voxelEdgeMeters;
                 if (!landsOnMobileLiquid) {
                     scheduledTalusAdded[depositedVoxelGrid::packDepositedVoxelCoordinateKey(cellX, cellY)] +=
                         edgeMetersDouble;

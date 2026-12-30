@@ -3,9 +3,13 @@
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
 #include "planet-surface/schema/SurfaceFrameIdentity.hpp"
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
+#include "sparse-sdf/fn/SparseSdfResourceHelpers.hpp"
 #include "sparse-sdf/schema/ColumnContextClipmapState.hpp"
+#include "sparse-sdf/schema/DirtyClipmapBufferSpan.hpp"
+#include "sparse-sdf/schema/SparseSdfBrickBakeJob.hpp"
 #include "sparse-sdf/schema/SparseSdfBrickPoolState.hpp"
-#include "sparse-sdf/schema/SparseSdfGpuSchemas.hpp"
+#include "sparse-sdf/schema/SparseSdfGridUniforms.hpp"
+#include "sparse-sdf/schema/SparseSdfIndirectionUpdate.hpp"
 #include "sparse-sdf/service/CollisionBubbleReadbackController.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-player-collision/schema/LocalSignedDistanceCollisionField.hpp"
@@ -30,7 +34,7 @@ namespace sparseSdf {
 
 // RAII owner for the unified 7-ring toroidal 2D ColumnContextClipmap (0.5 m .. 1,048 km, 19.25 MiB VRAM) shared across
 // Band A Sparse SDF, Band B/C GPU Meshlets, GPU Fluid, and GPU SurfaceLightingClipmap bake, plus Band A (0..150 m)
-// 9x9x9 R16_FLOAT Sparse 3D SDF Brick Pool (71.19 MiB), 4-ring indirection clipmaps (0.88 MiB), compute raymarching
+// 9x9x9 R16_FLOAT Sparse 3D SDF Brick Pool (71.19 MiB), 4-ring indirection clipmaps (2.00 MiB), compute raymarching
 // into Unified Visibility Buffer Channel 6, hybrid 3D SDF AO/Soft Shadows, and async 144 KB Jolt collision readback.
 class SparseSignedDistanceRenderer final {
   public:
@@ -66,7 +70,7 @@ class SparseSignedDistanceRenderer final {
     }
 
     [[nodiscard]] bool hasValidColumnContextClipmap() const noexcept {
-        return hasValidClipmapForCurrentFrame_ && columnContextClipmapBuffer_ != nullptr;
+        return hasValidClipmapForCurrentFrame_ && gpuResources_.columnContextClipmapBuffer != nullptr;
     }
 
     [[nodiscard]] float activeBandACutoutRadiusMeters() const noexcept {
@@ -82,31 +86,27 @@ class SparseSignedDistanceRenderer final {
     }
 
     [[nodiscard]] SDL_GPUTexture* brickAtlasTexture() const noexcept {
-        return brickAtlasTexture_;
+        return gpuResources_.brickAtlasTexture;
     }
 
     [[nodiscard]] SDL_GPUTexture* indirectionClipmapTexture() const noexcept {
-        return indirectionClipmapTexture_;
+        return gpuResources_.indirectionClipmapTexture;
     }
 
     [[nodiscard]] SDL_GPUBuffer* columnContextClipmapBuffer() const noexcept {
-        return columnContextClipmapBuffer_;
+        return gpuResources_.columnContextClipmapBuffer;
     }
 
     [[nodiscard]] SDL_GPUBuffer* stackRecipesBuffer() const noexcept {
-        return stackRecipesBuffer_;
+        return gpuResources_.stackRecipesBuffer;
     }
 
     [[nodiscard]] SDL_GPUBuffer* stratigraphyRecordsBuffer() const noexcept {
-        return stratigraphyRecordsBuffer_;
-    }
-
-    [[nodiscard]] SDL_GPUBuffer* liveModificationDeltasBuffer() const noexcept {
-        return liveModificationDeltasBuffer_;
+        return gpuResources_.stratigraphyRecordsBuffer;
     }
 
     [[nodiscard]] SDL_GPUBuffer* gridStateStorageBuffer() const noexcept {
-        return gridStateStorageBuffer_;
+        return gpuResources_.gridStateStorageBuffer;
     }
 
     [[nodiscard]] const SparseSdfGridUniforms& activeGridUniforms() const noexcept {
@@ -159,7 +159,7 @@ class SparseSignedDistanceRenderer final {
     }
 
     [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
-        return allocatedGpuBytes_ + collisionBubbleController_.allocatedGpuBytes();
+        return gpuResources_.allocatedGpuBytes + collisionBubbleController_.allocatedGpuBytes();
     }
 
     [[nodiscard]] std::size_t lastUploadedBytes() const noexcept {
@@ -187,28 +187,7 @@ class SparseSignedDistanceRenderer final {
     bool frameIdentityChangedThisFrame_ = false;
     bool hasPendingGpuSubmission_ = false;
 
-    SDL_GPUTexture* brickAtlasTexture_ = nullptr;
-    SDL_GPUTexture* indirectionClipmapTexture_ = nullptr;
-    SDL_GPUBuffer* columnContextClipmapBuffer_ = nullptr;
-    SDL_GPUBuffer* stackRecipesBuffer_ = nullptr;
-    SDL_GPUBuffer* stratigraphyRecordsBuffer_ = nullptr;
-    SDL_GPUBuffer* liveModificationDeltasBuffer_ = nullptr;
-    SDL_GPUBuffer* gridStateStorageBuffer_ = nullptr;
-    SDL_GPUBuffer* indirectionUpdatesBuffer_ = nullptr;
-    SDL_GPUBuffer* bakeJobsBuffer_ = nullptr;
-
-    SDL_GPUTransferBuffer* clipmapTransferBuffer_ = nullptr;
-    SDL_GPUTransferBuffer* tablesTransferBuffer_ = nullptr;
-    SDL_GPUTransferBuffer* gridUniformTransferBuffer_ = nullptr;
-    SDL_GPUTransferBuffer* indirectionTransferBuffer_ = nullptr;
-    SDL_GPUTransferBuffer* bakeJobsTransferBuffer_ = nullptr;
-
-    SDL_GPUComputePipeline* updateIndirectionPipeline_ = nullptr;
-    SDL_GPUComputePipeline* bakeBricksPipeline_ = nullptr;
-    SDL_GPUComputePipeline* evaluateCollisionBubblePipeline_ = nullptr;
-    SDL_GPUComputePipeline* raymarchVisibilityPipeline_ = nullptr;
-    SDL_GPUComputePipeline* resolveVisibilityPipeline_ = nullptr;
-
+    detail::SparseSdfGpuResourceBundle gpuResources_{};
     ColumnContextClipmapState clipmapState_{};
     SparseSdfBrickPoolState brickPoolState_{};
     CollisionBubbleReadbackController collisionBubbleController_{};
@@ -221,7 +200,6 @@ class SparseSignedDistanceRenderer final {
 
     std::uint64_t frameCounter_ = 0U;
     std::uint64_t brickPoolGeneration_ = 0U;
-    std::size_t allocatedGpuBytes_ = 0U;
     std::size_t lastUploadedBytes_ = 0U;
     std::uint32_t lastBakedBrickCount_ = 0U;
     double lastBakeEncodeMilliseconds_ = 0.0;

@@ -7,14 +7,14 @@
 
 namespace derivean::render::world {
 
-// Plans and uploads unified CDLOD terrain tiles, companion fluid, dynamic voxels, and volumetric plumes within the
-// progressive per-frame GPU upload budget.
+// Updates ColumnContextClipmap, Sparse 3D SDF brick pool, GPU terrain/fluid meshlets, 3D surfels, dynamic voxels,
+// and volumetric plumes within the progressive per-frame GPU upload budget.
 [[nodiscard]] bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs,
                                                      std::size_t& uploadedGeometryBytesOut,
                                                      double* uploadedGpuMillisecondsOut = nullptr);
 
-// Records 3-cascade shadows, reversed-Z depth prepass, compute GTAO, Early-Z reused opaque pass, translucent fluid
-// pass, volumetric plumes, and HDR bloom.
+// Records 4-cascade shadows, unified Visibility Buffer + 2-pass Reversed-Z Hi-Z passes, visibility-depth GTAO,
+// single fullscreen deferred shading, translucent GPU fluid, volumetric plumes, and pre-AgX HDR bloom.
 [[nodiscard]] bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noexcept;
 
 } // namespace derivean::render::world

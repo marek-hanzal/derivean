@@ -108,7 +108,7 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
         return staged;
     };
 
-    const auto abortPreparation = [&]() noexcept {
+    const auto abortPreparation = [&]() {
         globeTileAtlas_.finishSubmission(false);
         return false;
     };
@@ -184,7 +184,7 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
     return true;
 }
 
-void ThermalGlobeStorageBuffers::finishSubmission(bool wasSubmitted) noexcept {
+void ThermalGlobeStorageBuffers::finishSubmission(bool wasSubmitted) {
     globeTileAtlas_.finishSubmission(wasSubmitted);
     if (wasSubmitted && hasPendingUpload_) {
         if (hasPendingTopologyUpload_) {

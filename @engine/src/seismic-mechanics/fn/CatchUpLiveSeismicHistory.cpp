@@ -198,10 +198,13 @@ LiveSeismicStepOutcome catchUpLiveSeismicHistoryAtRegion(
             matchedRegionRecord->lastProcessedTimestamp = targetTimestamp;
         }
     } else {
-        static_cast<void>(system.caughtUpRegionRecords.append(SeismicRegionCatchUpRecord{
-            .regionDirectionUnit = normalizedRegion,
-            .lastProcessedTimestamp = targetTimestamp,
-        }));
+        const bool appended = system.caughtUpRegionRecords
+                                  .append(SeismicRegionCatchUpRecord{
+                                      .regionDirectionUnit = normalizedRegion,
+                                      .lastProcessedTimestamp = targetTimestamp,
+                                  })
+                                  .has_value();
+        static_cast<void>(appended);
     }
     system.lastCatchUpRegionDirectionUnit = normalizedRegion;
     system.hasCaughtUpRegion = true;

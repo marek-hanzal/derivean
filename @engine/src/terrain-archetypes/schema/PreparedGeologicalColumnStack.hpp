@@ -7,12 +7,13 @@
 
 #include <array>
 #include <cstdint>
+#include <utility>
 
 namespace derivean::engine::terrainArchetypes {
 
-// Compact column-hoisted geological profile built once per 2D column and shared across inner 19^3 Dual Contouring
+// Compact column-hoisted geological profile built once per 2D column and shared across Band A Sparse SDF
 // and Band B evaluations with zero heap allocations. Heavy vertical horizon tables live in SharedColumnHorizonProfile
-// so all columns sharing identical stratigraphy inside a brick or tile stay L1-resident.
+// so all columns sharing identical stratigraphy stay L1-resident.
 struct PreparedGeologicalColumnStack {
     const SharedColumnHorizonProfile* horizonProfile = nullptr;
     core::Vector3Double strikeAxisUnit{1.0, 0.0, 0.0};
@@ -101,6 +102,12 @@ struct OwnedGeologicalColumnStack {
     PreparedGeologicalColumnStack columnStack{};
 
     OwnedGeologicalColumnStack() noexcept {
+        columnStack.horizonProfile = &horizonProfile;
+    }
+
+    OwnedGeologicalColumnStack(const SharedColumnHorizonProfile& profile,
+                               const PreparedGeologicalColumnStack& stack) noexcept
+        : horizonProfile(profile), columnStack(stack) {
         columnStack.horizonProfile = &horizonProfile;
     }
 

@@ -1,4 +1,4 @@
-// Cohesive double-buffered async GPU->CPU 144 KiB collision bubble service (269 lines): owns SDL_GPU storage, download
+// Cohesive double-buffered async GPU->CPU 144 KiB collision bubble service (276 lines): owns SDL_GPU storage, download
 // transfer, and fence handles, dispatches EvaluateCollisionBubbleSdf.comp, and discards pre-invalidation readbacks.
 #include "sparse-sdf/service/CollisionBubbleReadbackController.hpp"
 
@@ -38,18 +38,18 @@ bool CollisionBubbleReadbackController::initialize(SDL_GPUDevice* device,
     evaluateBubblePipeline_ = evaluateBubblePipeline;
     constexpr auto bufferBytes = static_cast<std::uint32_t>(localCollisionFieldByteSize);
     for (ReadbackSlot& slot : slots_) {
-        const SDL_GPUBufferCreateInfo storageInfo{
+        const SDL_GPUBufferCreateInfo storageDescription{
             .usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE,
             .size = bufferBytes,
             .props = 0U,
         };
-        const SDL_GPUTransferBufferCreateInfo downloadInfo{
+        const SDL_GPUTransferBufferCreateInfo downloadDescription{
             .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,
             .size = bufferBytes,
             .props = 0U,
         };
-        slot.gpuStorageBuffer = SDL_CreateGPUBuffer(device_, &storageInfo);
-        slot.downloadTransferBuffer = SDL_CreateGPUTransferBuffer(device_, &downloadInfo);
+        slot.gpuStorageBuffer = SDL_CreateGPUBuffer(device_, &storageDescription);
+        slot.downloadTransferBuffer = SDL_CreateGPUTransferBuffer(device_, &downloadDescription);
         if (slot.gpuStorageBuffer == nullptr || slot.downloadTransferBuffer == nullptr) {
             release();
             return false;
@@ -113,6 +113,8 @@ void CollisionBubbleReadbackController::harvestCompletedSlot(ReadbackSlot& slot)
                 field->samplesY = localCollisionFieldSamplesY;
                 field->samplesZ = localCollisionFieldSamplesZ;
                 field->fieldRevision = slot.revision;
+                field->sourceMatterRevision = slot.sourceMatterRevision;
+                field->liveOverlayRevision = slot.liveOverlayRevision;
                 field->signedDistanceHalfValues.resize(localCollisionFieldTotalSampleCount);
                 std::memcpy(field->signedDistanceHalfValues.data(), mapped, localCollisionFieldByteSize);
                 field->valid = true;
@@ -141,38 +143,40 @@ void CollisionBubbleReadbackController::pollCompletedReadbacks() noexcept {
     }
 }
 
-void CollisionBubbleReadbackController::requestRefreshIfNeeded(glm::vec3 playerChartMeters, glm::dvec3 chartUp,
+void CollisionBubbleReadbackController::requestRefreshIfNeeded(glm::vec3 bubbleCenterChartMeters, glm::dvec3 chartUp,
                                                                glm::dvec3 chartEast, double planetRadiusMeters,
-                                                               std::uint64_t reliefRevision,
+                                                               std::uint64_t sourceMatterRevision,
+                                                               std::uint64_t liveOverlayRevision,
                                                                bool requireImmediateBlockingSync) noexcept {
     if (!initialized_) {
         return;
     }
     const bool needsInitial = !hasDispatchedAny_ || !latestField_ || !latestField_->valid;
-    const bool revisionChanged = reliefRevision != lastDispatchedRevision_;
-    const float horizontalDrift = std::hypot(playerChartMeters.x - lastDispatchedCenterMeters_.x,
-                                             playerChartMeters.z - lastDispatchedCenterMeters_.z);
-    const float verticalDrift = std::abs(playerChartMeters.y - lastDispatchedCenterMeters_.y);
+    const bool revisionChanged = sourceMatterRevision != lastDispatchedSourceMatterRevision_ ||
+                                 liveOverlayRevision != lastDispatchedLiveOverlayRevision_;
+    const float horizontalDrift = std::hypot(bubbleCenterChartMeters.x - lastDispatchedCenterMeters_.x,
+                                             bubbleCenterChartMeters.z - lastDispatchedCenterMeters_.z);
+    const float verticalDrift = std::abs(bubbleCenterChartMeters.y - lastDispatchedCenterMeters_.y);
     const bool driftedEnough = horizontalDrift >= sparseSdfCollisionBubbleHorizontalPrefetchMeters ||
                                verticalDrift >= sparseSdfCollisionBubbleVerticalPrefetchMeters;
-    if (needsInitial || revisionChanged || driftedEnough) {
+    if (needsInitial || revisionChanged || driftedEnough || requireImmediateBlockingSync) {
         hasQueuedDispatch_ = true;
-        queuedCenterMeters_ = playerChartMeters;
+        queuedCenterMeters_ = bubbleCenterChartMeters;
         queuedChartUp_ = chartUp;
         queuedChartEast_ = chartEast;
         queuedPlanetRadiusMeters_ = planetRadiusMeters;
-        queuedReliefRevision_ = reliefRevision;
+        queuedSourceMatterRevision_ = sourceMatterRevision;
+        queuedLiveOverlayRevision_ = liveOverlayRevision;
         queuedBlockingSync_ = queuedBlockingSync_ || requireImmediateBlockingSync;
     }
 }
 
 void CollisionBubbleReadbackController::dispatchQueuedReadbackAfterSubmit(
     const SparseSdfGridUniforms& gridUniforms, SDL_GPUBuffer* columnContextClipmapBuffer,
-    SDL_GPUBuffer* stackRecipesBuffer, SDL_GPUBuffer* stratigraphyRecordsBuffer,
-    SDL_GPUBuffer* liveModificationDeltasBuffer) noexcept {
+    SDL_GPUBuffer* stackRecipesBuffer, SDL_GPUBuffer* stratigraphyRecordsBuffer) noexcept {
     if (!initialized_ || !hasQueuedDispatch_ || device_ == nullptr || evaluateBubblePipeline_ == nullptr ||
         columnContextClipmapBuffer == nullptr || stackRecipesBuffer == nullptr ||
-        stratigraphyRecordsBuffer == nullptr || liveModificationDeltasBuffer == nullptr) {
+        stratigraphyRecordsBuffer == nullptr) {
         return;
     }
 
@@ -215,8 +219,8 @@ void CollisionBubbleReadbackController::dispatchQueuedReadbackAfterSubmit(
         .gridDimensionsAndReserved = {localCollisionFieldSamplesX, localCollisionFieldSamplesY,
                                       localCollisionFieldSamplesZ, 0U},
     };
-    const std::array<SDL_GPUBuffer*, 4U> readOnlyBuffers{columnContextClipmapBuffer, stackRecipesBuffer,
-                                                         stratigraphyRecordsBuffer, liveModificationDeltasBuffer};
+    const std::array<SDL_GPUBuffer*, 3U> readOnlyBuffers{columnContextClipmapBuffer, stackRecipesBuffer,
+                                                         stratigraphyRecordsBuffer};
     SDL_BindGPUComputePipeline(computePass, evaluateBubblePipeline_);
     SDL_BindGPUComputeStorageBuffers(computePass, 0U, readOnlyBuffers.data(),
                                      static_cast<std::uint32_t>(readOnlyBuffers.size()));
@@ -250,11 +254,14 @@ void CollisionBubbleReadbackController::dispatchQueuedReadbackAfterSubmit(
     slot.chartEast = queuedChartEast_;
     slot.planetRadiusMeters = queuedPlanetRadiusMeters_;
     slot.revision = nextRevisionNumber_++;
+    slot.sourceMatterRevision = queuedSourceMatterRevision_;
+    slot.liveOverlayRevision = queuedLiveOverlayRevision_;
     slot.inFlight = true;
     nextSlotIndex_ = (nextSlotIndex_ + 1U) % slotCount;
 
     lastDispatchedCenterMeters_ = queuedCenterMeters_;
-    lastDispatchedRevision_ = queuedReliefRevision_;
+    lastDispatchedSourceMatterRevision_ = queuedSourceMatterRevision_;
+    lastDispatchedLiveOverlayRevision_ = queuedLiveOverlayRevision_;
     hasDispatchedAny_ = true;
     const bool waitNow = queuedBlockingSync_;
     hasQueuedDispatch_ = false;

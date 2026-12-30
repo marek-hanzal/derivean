@@ -19,7 +19,7 @@ uint2 fragmentMain(GpuTerrainMeshletVisibilityFragmentInput input, uint primitiv
         }
     }
     const uint packedHeader =
-        (visibilityChannelCdlodTerrain << visibilityChannelShiftBits) |
+        (visibilityChannelGpuTerrainMeshlet << visibilityChannelShiftBits) |
         (input.meshletIndex & visibilityDrawIdentifierMask);
     return uint2(packedHeader, primitiveIdentifier);
 }

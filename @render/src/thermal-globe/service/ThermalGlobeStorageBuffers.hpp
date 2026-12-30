@@ -40,7 +40,7 @@ class ThermalGlobeStorageBuffers {
                                      engine::camera::VectorOverlayMode vectorOverlayMode, bool showEdgeOverlay,
                                      const GlobeTileSelectionRequest* tileSelectionRequest = nullptr);
 
-    void finishSubmission(bool wasSubmitted) noexcept;
+    void finishSubmission(bool wasSubmitted);
     void bind(SDL_GPURenderPass* renderPass) const noexcept;
     void bindTileAtlasSamplers(SDL_GPURenderPass* renderPass) const noexcept;
     [[nodiscard]] bool isTileAtlasReady() const noexcept;

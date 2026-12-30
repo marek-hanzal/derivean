@@ -24,17 +24,17 @@ Rml::TextureHandle InterfaceRenderBackend::GenerateTexture(Rml::Span<const Rml::
     }
     const auto byteCount = static_cast<std::uint32_t>(sourceSize);
 
-    SDL_GPUTextureCreateInfo textureInfo{};
-    textureInfo.type = SDL_GPU_TEXTURETYPE_2D;
-    textureInfo.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-    textureInfo.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
-    textureInfo.width = widthPixels;
-    textureInfo.height = heightPixels;
-    textureInfo.layer_count_or_depth = 1;
-    textureInfo.num_levels = 1;
-    textureInfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    SDL_GPUTextureCreateInfo textureCreateDescription{};
+    textureCreateDescription.type = SDL_GPU_TEXTURETYPE_2D;
+    textureCreateDescription.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    textureCreateDescription.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    textureCreateDescription.width = widthPixels;
+    textureCreateDescription.height = heightPixels;
+    textureCreateDescription.layer_count_or_depth = 1;
+    textureCreateDescription.num_levels = 1;
+    textureCreateDescription.sample_count = SDL_GPU_SAMPLECOUNT_1;
 
-    SDL_GPUTexture* texture = resources_.createTexture(gpuDevice_, &textureInfo);
+    SDL_GPUTexture* texture = resources_.createTexture(gpuDevice_, &textureCreateDescription);
     if (texture == nullptr) {
         textureGenerationFailed_ = true;
         return 0;

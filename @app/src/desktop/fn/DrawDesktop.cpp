@@ -197,6 +197,7 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
         identity.frameNumber = scene->planet.publish(scene->prepared, visible, submit);
         scene->globeBuffers.finishSubmission(submitted);
         scene->surfaceRenderer.finishSubmission(submitted);
+        scene->planet.updateLocalSignedDistanceCollisionField(scene->surfaceRenderer.latestCollisionField());
     } else {
         submit(true);
     }

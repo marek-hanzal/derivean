@@ -4,7 +4,7 @@
 #pragma once
 
 #include "planet-surface/PlanetSurfaceUniforms.slang"
-#include "planet-surface/SurfaceAttributeUnpacking.slang"
+#include "planet-surface/SurfaceMatterClassTable.slang"
 
 struct TerrainDepthOnlyVertexOutput {
     precise float4 clipPosition : SV_Position;
@@ -91,32 +91,32 @@ void accumulateSurfaceMatterClassWeights(uint matterClass, float weight, inout f
     if (weight <= 0.0) {
         return;
     }
-    if (matterClass == 0u) {
+    if (matterClass == surfaceMatterClassIgneousGranite) {
         primarySurfaceWeights.x += weight;
         bedrockLithologyWeights.x += weight;
-    } else if (matterClass == 1u || matterClass == 4u) {
+    } else if (matterClass == surfaceMatterClassSandstoneSedimentary || matterClass == surfaceMatterClassShaleFine) {
         primarySurfaceWeights.x += weight;
         bedrockLithologyWeights.y += weight;
-    } else if (matterClass == 2u) {
+    } else if (matterClass == surfaceMatterClassMaficCrystalline) {
         primarySurfaceWeights.x += weight;
         bedrockLithologyWeights.z += weight;
-    } else if (matterClass == 3u) {
+    } else if (matterClass == surfaceMatterClassCarbonateLimestone) {
         primarySurfaceWeights.x += weight;
         bedrockLithologyWeights.w += weight;
-    } else if (matterClass == 5u) {
+    } else if (matterClass == surfaceMatterClassEvaporiteSalt) {
         primarySurfaceWeights.x += weight;
         cryosphereAndSandWeights.w += weight;
-    } else if (matterClass == 6u) {
+    } else if (matterClass == surfaceMatterClassTalusScree) {
         primarySurfaceWeights.y += weight;
-    } else if (matterClass == 7u) {
+    } else if (matterClass == surfaceMatterClassSoilClayLoam) {
         primarySurfaceWeights.z += weight;
-    } else if (matterClass == 8u) {
+    } else if (matterClass == surfaceMatterClassSandAeolian) {
         cryosphereAndSandWeights.z += weight;
-    } else if (matterClass == 9u) {
+    } else if (matterClass == surfaceMatterClassOrganicTurfMoss) {
         primarySurfaceWeights.w += weight;
-    } else if (matterClass == 10u) {
+    } else if (matterClass == surfaceMatterClassSnowFirn) {
         cryosphereAndSandWeights.x += weight;
-    } else if (matterClass == 11u) {
+    } else if (matterClass == surfaceMatterClassGlacialBlueIce) {
         cryosphereAndSandWeights.y += weight;
     } else {
         primarySurfaceWeights.x += weight;

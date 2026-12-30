@@ -23,6 +23,6 @@ void applyBolideSplashDepositionAndMomentum(
     double excavatedVolumeCubicMeters, double excavatedMassKilograms, double excavatedEnthalpyJoules,
     double rimWeightedAreaSquareMeters, double effectiveSurfaceKineticEnergyJoules,
     double remainingKineticEnergyBudgetJoules, double* netVolumeChangeCubicMetersOut, double* netMassChangeKilogramsOut,
-    double* netEnthalpyChangeJoulesOut, double* depositedShockThermalEnergyJoulesOut) noexcept;
+    double* netEnthalpyChangeJoulesOut, double* depositedShockThermalEnergyJoulesOut);
 
 } // namespace derivean::engine::surfaceFlowPatch

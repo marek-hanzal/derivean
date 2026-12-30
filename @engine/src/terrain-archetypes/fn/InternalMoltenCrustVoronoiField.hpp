@@ -12,7 +12,7 @@
 namespace derivean::engine::terrainArchetypes::detail {
 
 // Exact 64-bit Weyl-multiplied SplitMix64 lattice hash, 3D vector noise, and Euclidean bisector Voronoi primitives
-// mirrored bit-for-bit in UnifiedArchetypeMagmaLattice.slang so Band A Dual Contouring crust ledges align to the
+// mirrored bit-for-bit in UnifiedArchetypeMagmaLattice.slang so Band A Sparse 3D SDF crust ledges align to the
 // millimeter with GPU shading across Band A, Band B, and Band C.
 inline constexpr std::uint64_t moltenCrustLargeShieldSeedSalt = 0x4D4F4C54454E30ULL;
 inline constexpr std::uint64_t moltenCrustPrimarySeedSalt = 0x4D4F4C54454E31ULL;

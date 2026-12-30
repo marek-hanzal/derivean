@@ -45,8 +45,9 @@ bool InterfaceRenderBackend::recordPendingUploads(SDL_GPUCommandBuffer* commandB
     if (totalUploadBytes > stagingCapacityBytes_) {
         const auto allocatedBytes = static_cast<std::uint32_t>(
             std::clamp(totalUploadBytes * 2U, std::size_t{256U * 1024U}, maximumTransferBytes));
-        SDL_GPUTransferBufferCreateInfo transferInfo{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, allocatedBytes, 0};
-        SDL_GPUTransferBuffer* replacement = SDL_CreateGPUTransferBuffer(gpuDevice_, &transferInfo);
+        SDL_GPUTransferBufferCreateInfo transferCreateDescription{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, allocatedBytes,
+                                                                  0};
+        SDL_GPUTransferBuffer* replacement = SDL_CreateGPUTransferBuffer(gpuDevice_, &transferCreateDescription);
         if (replacement == nullptr) {
             return false;
         }

@@ -1,5 +1,5 @@
 // Data-driven physical surface microstructure parameter table evaluated uniformly across all 11 continuous
-// partition-of-unity surface classes carried by VolumetricTerrainVertexOutput (zero per-material shader branches).
+// partition-of-unity surface classes carried by ResolvedTerrainMatterInputs (zero per-material shader branches).
 // Every row specifies purely physical spatial, topographic, roughness, cavity, glint, and scatter properties.
 #pragma once
 
@@ -30,7 +30,7 @@ struct SurfaceMicrostructureParameters {
     float velvetScatterWeight;
 };
 
-// 11 continuous surface-matter rows ordered to match the partition-of-unity lanes in VolumetricTerrainVertexOutput:
+// 11 continuous surface-matter rows ordered to match the partition-of-unity lanes in ResolvedTerrainMatterInputs:
 // 0: felsic crystalline bedrock, 1: clastic stratified bedrock, 2: mafic fractured bedrock, 3: carbonate layered
 // bedrock, 4: evaporite crust, 5: angular talus scree, 6: desiccated soil and clay, 7: aeolian sand,
 // 8: organic humus moss and turf, 9: wind-scoured snow and firn, 10: faceted glacial blue ice.

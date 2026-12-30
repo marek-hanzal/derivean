@@ -45,8 +45,8 @@ inline void releaseGpuFluidBufferResources(SDL_GPUDevice* device, GpuFluidBuffer
         return false;
     }
     const auto createBuffer = [&](SDL_GPUBufferUsageFlags usage, std::uint32_t byteSize) noexcept {
-        const SDL_GPUBufferCreateInfo bufferCreateInfo{usage, byteSize, 0U};
-        return SDL_CreateGPUBuffer(device, &bufferCreateInfo);
+        const SDL_GPUBufferCreateInfo bufferCreateDescription{usage, byteSize, 0U};
+        return SDL_CreateGPUBuffer(device, &bufferCreateDescription);
     };
 
     constexpr std::uint32_t verticesBytes = gpuFluidMeshletTotalCount * gpuMeshlets::gpuTerrainMeshletTotalVertexCount *

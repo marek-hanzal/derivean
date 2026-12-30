@@ -20,7 +20,7 @@ namespace derivean::engine::surfaceFlowPatch {
 // (zero change to mobileDepthMeters or accretedBedThicknessMeters) and bounding total injected enthalpy
 // strictly <= craterEdit.shockThermalEnergyJoules.
 [[nodiscard]] inline bool injectBolideImpactHeatIntoSurfaceFlowPatch(
-    LocalSurfaceFlowPatch& patch, const surfaceBolides::PersistentBolideCraterEdit& craterEdit) noexcept {
+    LocalSurfaceFlowPatch& patch, const surfaceBolides::PersistentBolideCraterEdit& craterEdit) {
     if (!patch.hasActiveMobileFlow || patch.state.cells.size() != patch.cellDirectionsUnit.size() ||
         !(craterEdit.outerBoundingRadiusMeters > 0.0) || !(craterEdit.planetRadiusMeters > 0.0)) {
         return false;

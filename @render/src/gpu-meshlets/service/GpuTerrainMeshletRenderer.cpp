@@ -220,7 +220,7 @@ void GpuTerrainMeshletRenderer::attachVisibilityChannelBindings(
         return;
     }
     channelBindingsInOut.activeChannelMask |=
-        visibilityBuffer::visibilityChannelBitMask(visibilityBuffer::VisibilityChannelIdentifier::CdlodTerrain);
+        visibilityBuffer::visibilityChannelBitMask(visibilityBuffer::VisibilityChannelIdentifier::GpuTerrainMeshlet);
     channelBindingsInOut.gpuTerrainMeshletVertexBuffer = resources_.meshletVerticesBuffer;
     channelBindingsInOut.gpuTerrainMeshletIndexBuffer = resources_.staticIndexBuffer;
     channelBindingsInOut.columnContextClipmapBuffer = columnContextClipmapBuffer;

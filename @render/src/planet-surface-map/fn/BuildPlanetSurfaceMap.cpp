@@ -29,7 +29,7 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
                                                               core::WorkQueue* workQueue,
                                                               const PlanetSurfaceMapBuildOptions& buildOptions,
                                                               const std::function<bool()>& shouldCancel) {
-    const auto isCancelled = [&]() noexcept {
+    const auto isCancelled = [&]() {
         return static_cast<bool>(shouldCancel) && shouldCancel();
     };
     if (!engine::surfaceExplorer::hasValidSurfaceSnapshot(snapshot) || isCancelled()) {

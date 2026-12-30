@@ -47,7 +47,7 @@ void applyBolideSplashDepositionAndMomentum(
     double excavatedVolumeCubicMeters, double excavatedMassKilograms, double excavatedEnthalpyJoules,
     double rimWeightedAreaSquareMeters, double effectiveSurfaceKineticEnergyJoules,
     double remainingKineticEnergyBudgetJoules, double* netVolumeChangeCubicMetersOut, double* netMassChangeKilogramsOut,
-    double* netEnthalpyChangeJoulesOut, double* depositedShockThermalEnergyJoulesOut) noexcept {
+    double* netEnthalpyChangeJoulesOut, double* depositedShockThermalEnergyJoulesOut) {
     std::vector<std::uint8_t> patchModified(activePatches.size(), 0U);
     world::CompensatedSum netVolumeCheck{};
     world::CompensatedSum netMassCheck{};
@@ -157,7 +157,7 @@ void applyBolideSplashDepositionAndMomentum(
                                              const simulation::surfaceFlow::SurfaceFlowCellState& firstCell,
                                              const simulation::surfaceFlow::SurfaceFlowCellState& secondCell,
                                              const glm::dvec3& firstDirection, const glm::dvec3& secondDirection,
-                                             const glm::dvec3& edgeUnit, double meanDepthMeters) noexcept {
+                                             const glm::dvec3& edgeUnit, double meanDepthMeters) {
             const glm::dvec3 midpoint = glm::normalize(0.5 * (firstDirection + secondDirection));
             const double edgeRadius =
                 patch.planetRadiusMeters * std::acos(std::clamp(glm::dot(midpoint, impactDirectionUnit), -1.0, 1.0));

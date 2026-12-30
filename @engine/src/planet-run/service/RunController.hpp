@@ -1,3 +1,5 @@
+// Cohesive single-mutex RunController<Model> template owner (270 lines): lifecycle, commands, worker loop, and
+// scoped live-history commit exclusion. No calculation, cancellation, or join runs under the mutex.
 #pragma once
 
 #include "history/schema/CausalEventBatch.hpp"
@@ -21,8 +23,6 @@
 
 namespace derivean::engine::planetRun {
 
-// Cohesive single-mutex RunController<Model> template owner (270 lines): lifecycle, commands, worker loop, and
-// scoped live-history commit exclusion. No calculation, cancellation, or join runs under the mutex.
 template <class Model> class RunController final {
   public:
     using State = typename Model::Snapshot;

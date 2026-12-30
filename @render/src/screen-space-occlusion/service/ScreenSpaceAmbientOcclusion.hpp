@@ -25,11 +25,6 @@ class ScreenSpaceAmbientOcclusion {
     [[nodiscard]] bool initialize(const device::GraphicsDevice& graphicsDevice);
     void release() noexcept;
 
-    [[nodiscard]] bool computeOcclusion(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* depthTarget,
-                                        std::uint32_t depthWidthPixels, std::uint32_t depthHeightPixels,
-                                        const std::optional<SDL_Rect>& viewport, float verticalFieldOfViewRadians,
-                                        float aspectRatio, float nearPlaneMeters, float farPlaneMeters) noexcept;
-
     [[nodiscard]] bool computeOcclusionFromVisibilityDepth(
         SDL_GPUCommandBuffer* commandBuffer, SDL_GPUBuffer* visibilityDepthBuffer, std::uint32_t depthWidthPixels,
         std::uint32_t depthHeightPixels, const std::optional<SDL_Rect>& viewport, float verticalFieldOfViewRadians,
@@ -69,17 +64,10 @@ class ScreenSpaceAmbientOcclusion {
     void releaseHalfResolutionTextures() noexcept;
     [[nodiscard]] bool ensureHalfResolutionTextures(std::uint32_t halfWidthPixels,
                                                     std::uint32_t halfHeightPixels) noexcept;
-    [[nodiscard]] bool computeOcclusionInternal(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* depthTarget,
-                                                SDL_GPUBuffer* visibilityDepthBuffer, std::uint32_t depthWidthPixels,
-                                                std::uint32_t depthHeightPixels,
-                                                const std::optional<SDL_Rect>& viewport,
-                                                float verticalFieldOfViewRadians, float aspectRatio,
-                                                float nearPlaneMeters, float farPlaneMeters) noexcept;
 
     SDL_GPUDevice* device_ = nullptr;
     SDL_GPUSampler* linearClampSampler_ = nullptr;
     SDL_GPUSampler* nearestClampSampler_ = nullptr;
-    SDL_GPUComputePipeline* computeOcclusionPipeline_ = nullptr;
     SDL_GPUComputePipeline* computeVisibilityOcclusionPipeline_ = nullptr;
     SDL_GPUComputePipeline* filterOcclusionPipeline_ = nullptr;
     SDL_GPUTexture* rawOcclusionAndDepthTexture_ = nullptr;

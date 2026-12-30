@@ -82,7 +82,7 @@ void markCommittedTileStateDigest(LocalSurfaceFlowPatch& patch) noexcept {
     }
 }
 
-void detectExternalPhysicalInputsInStore(PersistentSurfaceFlowStore& store, core::WorkQueue* workQueue) noexcept {
+void detectExternalPhysicalInputsInStore(PersistentSurfaceFlowStore& store, core::WorkQueue* workQueue) {
     constexpr std::size_t inlineTileBatchCapacity = 64U;
     std::array<LocalSurfaceFlowPatch*, inlineTileBatchCapacity> candidateBatch{};
     std::size_t batchCount = 0U;
@@ -95,7 +95,7 @@ void detectExternalPhysicalInputsInStore(PersistentSurfaceFlowStore& store, core
             anyExternalMutation.store(true, std::memory_order_relaxed);
         }
     };
-    const auto flushBatch = [&]() noexcept {
+    const auto flushBatch = [&]() {
         if (batchCount == 0U) {
             return;
         }

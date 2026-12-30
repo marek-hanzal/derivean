@@ -1,6 +1,6 @@
 #pragma once
 
-#include "sparse-sdf/schema/SparseSdfGpuSchemas.hpp"
+#include "sparse-sdf/schema/SparseSdfGridUniforms.hpp"
 #include "surface-clipmap/constant/SurfaceClipmapSettings.hpp"
 #include "surface-clipmap/schema/SurfaceClipmapBakeUniforms.hpp"
 #include "surface-clipmap/schema/SurfaceClipmapRingState.hpp"

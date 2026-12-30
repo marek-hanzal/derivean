@@ -4,7 +4,7 @@
 #include "gpu-surfels/schema/GpuSurfelBrickSummary.hpp"
 #include "gpu-surfels/schema/GpuSurfelRecord.hpp"
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
-#include "sparse-sdf/schema/SparseSdfGpuSchemas.hpp"
+#include "sparse-sdf/schema/SparseSdfBrickBakeJob.hpp"
 
 #include <cstddef>
 #include <cstdint>

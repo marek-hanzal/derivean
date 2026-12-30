@@ -1,5 +1,5 @@
-// Unified procedural surface weathering composition applied identically across Band A (VolumetricTerrain) and
-// Band B (CdlodTerrain): curvature edge scour and crevice accumulation, vertical desert varnish / mineral runoff
+// Unified procedural surface weathering composition applied identically across Band A (SparseSdfTerrain) and
+// Band B/C (GpuTerrainMeshlet): curvature edge scour and crevice accumulation, vertical desert varnish / mineral runoff
 // streaks, and Lekner & Dorf (1988) capillary wet contact darkening. Zero hardcoded material or biome branches.
 // References: Lekner & Dorf (1988); Potter & Rossman (1977); Rusinkiewicz (2004); Jakob et al. (2014) (docs/credits.md).
 #pragma once

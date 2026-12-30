@@ -7,7 +7,7 @@
 
 namespace derivean::engine::terrainArchetypes {
 
-// Band A true 3D Dual Contouring signed-distance perturbation and outward-normal-gated surface matter attribution.
+// Band A true 3D signed-distance perturbation and outward-normal-gated surface matter attribution.
 struct ArchetypeThreeDimensionalDetailSample {
     double signedDistanceDeltaMeters = 0.0;
     bool hasMaterialOverride = false;

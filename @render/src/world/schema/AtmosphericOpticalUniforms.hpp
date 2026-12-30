@@ -36,6 +36,21 @@ struct alignas(16) AtmosphericOpticalUniforms {
     // and long (578.4, 615.5, 651.8 nm in xyz; w reserved padding).
     glm::vec4 lowerBoundaryThermalSpectralShort{0.0f, 0.0f, 0.0f, 0.0f};
     glm::vec4 lowerBoundaryThermalSpectralLong{0.0f, 0.0f, 0.0f, 0.0f};
+
+    [[nodiscard]] bool operator==(const AtmosphericOpticalUniforms& other) const noexcept {
+        return rayleighOpticalDepthAndMieAsymmetry == other.rayleighOpticalDepthAndMieAsymmetry &&
+               mieOpticalDepthAndMultiScatterWeight == other.mieOpticalDepthAndMultiScatterWeight &&
+               absorptionOpticalDepthAndSkyIrradianceBoost == other.absorptionOpticalDepthAndSkyIrradianceBoost &&
+               multiScatterTintAndSurfaceSunTransmittance == other.multiScatterTintAndSurfaceSunTransmittance &&
+               lowerBoundaryThermalRadianceAndFogExtinction == other.lowerBoundaryThermalRadianceAndFogExtinction &&
+               groundFogAlbedoAndScaleHeightMeters == other.groundFogAlbedoAndScaleHeightMeters &&
+               cloudDeckAltitudeCoverageAndExtinction == other.cloudDeckAltitudeCoverageAndExtinction &&
+               cloudAlbedoAndPhaseAsymmetry == other.cloudAlbedoAndPhaseAsymmetry &&
+               highCirrusAltitudeOpticalDepthCoverageAndAsymmetry ==
+                   other.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry &&
+               lowerBoundaryThermalSpectralShort == other.lowerBoundaryThermalSpectralShort &&
+               lowerBoundaryThermalSpectralLong == other.lowerBoundaryThermalSpectralLong;
+    }
 };
 
 static_assert(sizeof(AtmosphericOpticalUniforms) == 176U);

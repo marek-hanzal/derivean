@@ -3,6 +3,7 @@
 #include "surface-collision-tile/fn/InternalSurfaceCollisionTileHelpers.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "terrain-archetypes/schema/DirectColumnTriangleCache.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -76,13 +77,15 @@ void rebuildSurfaceCollisionPatchTiles(
     std::vector<double> sharedElevations(static_cast<std::size_t>(gridVerticesSouth) *
                                          static_cast<std::size_t>(gridVerticesEast));
     std::uint32_t triangleHint = invalidDelaunayTriangleHint;
+    terrainArchetypes::DirectColumnTriangleCache patchTriangleCache{};
     for (int southOffset = 0; southOffset < gridVerticesSouth; ++southOffset) {
         const std::size_t rowBase = static_cast<std::size_t>(southOffset) * static_cast<std::size_t>(gridVerticesEast);
         for (int eastOffset = 0; eastOffset < gridVerticesEast; ++eastOffset) {
             sharedElevations[rowBase + static_cast<std::size_t>(eastOffset)] =
                 detail::sampleSurfaceCollisionCornerElevationMeters(
                     explorer, *relief, planetary, radiusMeters, gridOriginCorner + glm::ivec2{eastOffset, southOffset},
-                    touchesDynamicOverlay, triangleHint, sharedRegionalCraters, sharedSingleTriangle);
+                    touchesDynamicOverlay, triangleHint, sharedRegionalCraters, sharedSingleTriangle,
+                    &patchTriangleCache);
         }
     }
 

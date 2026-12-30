@@ -50,21 +50,7 @@ struct SurfaceFrameIdentity {
 [[nodiscard]] inline std::uint64_t computeSurfaceLiveOverlayRevision(
     const engine::surfaceExplorer::SurfaceTerrainCacheRevision& cacheRevision,
     const engine::surfaceExplorer::SurfaceRelief& relief) noexcept {
-    std::uint64_t hash = mixSurfaceChunkHash(cacheRevision.reliefBaseRevision);
-    const auto mixWord = [&](std::uint64_t value) noexcept {
-        hash ^= mixSurfaceChunkHash(value + hash);
-    };
-    mixWord(cacheRevision.sourceCrustalSurfaceRevision);
-    mixWord(cacheRevision.liveBolideLedgerRevision);
-    mixWord(cacheRevision.liveBolideThermalBucketRevision);
-    mixWord(cacheRevision.liveSeismicLedgerRevision);
-    mixWord(cacheRevision.liveSeismicThermalBucketRevision);
-    mixWord(cacheRevision.stratifiedContinuumRevision);
-    const bool useUniformAmbientShaderCooling =
-        relief.localFlow && engine::surfaceExplorer::hasValidLocalSurfaceFlowSnapshot(*relief.localFlow) &&
-        relief.localFlow->useUniformAmbientShaderCooling;
-    mixWord(useUniformAmbientShaderCooling ? 1U : 0U);
-    return mixSurfaceChunkHash(hash);
+    return engine::surfaceExplorer::computeSurfaceLiveOverlayRevisionHash(cacheRevision, relief);
 }
 
 // Tracks localFlow attachment, detachment, fluidKind, and ambientOnly independently of liveOverlayRevision so

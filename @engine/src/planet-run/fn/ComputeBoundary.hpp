@@ -53,7 +53,8 @@ BoundaryResult<State> verifyPublication(BoundaryResult<State> result, std::uint6
     namespace time = simulation::time;
     const bool isSandbox = configuration.initializationMode == PlanetInitializationMode::SandboxShowcase;
     const std::uint64_t initialStep = isSandbox ? configuration.stepCount : 0U;
-    time::SampleTime initialTime = time::deepTimeBoundary(initialStep, configuration.stepCount).value();
+    const auto boundary = time::deepTimeBoundary(initialStep, configuration.stepCount);
+    time::SampleTime initialTime = boundary.has_value() ? *boundary : time::SampleTime{};
     if (isSandbox) {
         // Offset +91 solar days + 16 h 30 m from 21 Dec 00:00 UTC -> vernal equinox late afternoon (16:30 UTC,
         // ~21-24 deg raking sun elevation on the main prime-meridian showcase islands) so relief highlights, long

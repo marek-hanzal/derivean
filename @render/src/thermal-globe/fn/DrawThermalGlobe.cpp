@@ -45,17 +45,17 @@ SDL_GPUGraphicsPipeline* acquireThermalGlobePipeline(const device::GraphicsDevic
             colorTargetDescription.format = targetFormat;
             colorTargetDescription.blend_state.enable_blend = false;
 
-            SDL_GPUGraphicsPipelineCreateInfo pipelineInfo{};
-            pipelineInfo.vertex_shader = vertexShader;
-            pipelineInfo.fragment_shader = fragmentShader;
-            pipelineInfo.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-            pipelineInfo.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-            pipelineInfo.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-            pipelineInfo.target_info.num_color_targets = 1U;
-            pipelineInfo.target_info.color_target_descriptions = &colorTargetDescription;
-            pipelineInfo.target_info.has_depth_stencil_target = false;
+            SDL_GPUGraphicsPipelineCreateInfo pipelineCreateDescription{};
+            pipelineCreateDescription.vertex_shader = vertexShader;
+            pipelineCreateDescription.fragment_shader = fragmentShader;
+            pipelineCreateDescription.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+            pipelineCreateDescription.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+            pipelineCreateDescription.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+            pipelineCreateDescription.target_info.num_color_targets = 1U;
+            pipelineCreateDescription.target_info.color_target_descriptions = &colorTargetDescription;
+            pipelineCreateDescription.target_info.has_depth_stencil_target = false;
 
-            SDL_GPUGraphicsPipeline* pipeline = SDL_CreateGPUGraphicsPipeline(gpuDevice, &pipelineInfo);
+            SDL_GPUGraphicsPipeline* pipeline = SDL_CreateGPUGraphicsPipeline(gpuDevice, &pipelineCreateDescription);
             SDL_ReleaseGPUShader(gpuDevice, fragmentShader);
             SDL_ReleaseGPUShader(gpuDevice, vertexShader);
             return pipeline;

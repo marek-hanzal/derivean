@@ -19,7 +19,7 @@ LandedLiquidRockfallBoulderPacket buildLandedLiquidRockfallBoulderPacket(
     return LandedLiquidRockfallBoulderPacket{
         .liquidAbsorptionPacket =
             ballisticVoxels::buildLandedLiquidVoxelPacket(boulder, 0U, physicalVolumeCubicMeters, true),
-        .fallbackBoulder = std::move(fallbackBoulder),
+        .fallbackBoulder = fallbackBoulder,
     };
 }
 
