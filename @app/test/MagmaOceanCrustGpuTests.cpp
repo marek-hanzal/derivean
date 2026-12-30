@@ -1,6 +1,6 @@
-// GPU contract and visual-audit suite for per-pixel authoritative melt-crust shading and Planck blackbody emission:
-// runs CPU/packing parity & isolation checks, real cooled-world uniform isolation, Year-0 1280x720 real-time frame
-// timing, physical thermal radiance distribution checks, and optional offscreen PNG captures.
+// Cohesive GPU contract and visual-audit suite for authoritative melt-crust shading and Planck blackbody emission
+// (263 lines): runs CPU/packing parity & isolation checks, real cooled-world uniform isolation, Year-0 Deep Time 3D
+// landing lock refusal, unlocked Sandbox molten basin frame timing, thermal radiance checks, and optional PNG captures.
 #include "GpuContractTests.hpp"
 #include "MagmaOceanConvectionAndRimChecks.hpp"
 #include "MagmaOceanCrustContractChecks.hpp"
@@ -13,6 +13,7 @@
 #include "planet/service/PlanetControl.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
+#include "ui/DesktopUiTestHelpers.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
 #include <SDL3/SDL_surface.h>
@@ -170,10 +171,39 @@ bool verifyMagmaOceanCrustGpu(render::device::GraphicsDevice& graphicsDevice) {
     passed &= (activeUniforms.stateParameters.x > 0.5f && activeUniforms.stateParameters.z >= 800.0f &&
                inactiveUniforms.stateParameters.x == 0.0f);
 
+    // Incomplete Year-0 Deep Time must cleanly refuse 3D surface landing while remaining inspectable on CPU/globe.
+    const auto lockedYearZeroAttempt = scene.planet.enterLocalSurface(landingDirection, false, 0.1, 0.15, -0.22);
+    passed &=
+        !scene.planet.isSurfaceLandingUnlocked() && !lockedYearZeroAttempt.has_value() && !scene.planet.surfaceActive();
+
+    // Switch to the unlocked Sandbox showcase planet and position on its active molten silicate showcase basin.
+    const engine::planetRun::Configuration sandboxConfiguration = makeFastSandboxTestConfiguration(4U);
+    if (!scene.planet.start(sandboxConfiguration) || !waitMagmaPlanetPaused(scene.planet, 60)) {
+        scene.releaseRenderResources();
+        return false;
+    }
+    const auto sandboxSnapshot = scene.planet.read().snapshot;
+    if (!sandboxSnapshot || sandboxSnapshot->surfaceGrid() == nullptr) {
+        scene.releaseRenderResources();
+        return false;
+    }
+    passed &= scene.planet.isSurfaceLandingUnlocked() && scene.planet.setDaylight(true).has_value();
+    const auto& sandboxGrid = *sandboxSnapshot->surfaceGrid();
+    core::Vector3Double sandboxMoltenDirection = sandboxGrid.cellDirections.front();
+    double hottestTemperatureKelvin = -1.0;
+    for (std::uint32_t columnIndex = 0U; columnIndex < sandboxGrid.totalCellCount; ++columnIndex) {
+        const double skinTemperatureKelvin = sandboxSnapshot->surfaceSkinTemperatureKelvin(columnIndex);
+        if (skinTemperatureKelvin > hottestTemperatureKelvin) {
+            hottestTemperatureKelvin = skinTemperatureKelvin;
+            sandboxMoltenDirection = sandboxGrid.cellDirections[columnIndex];
+        }
+    }
+
     auto captureView = [&](bool flying, double altitudeMeters, double yawRadians, double pitchRadians,
                            const char* filename, bool benchmarkFrames) -> PresentedFrame::Surface {
-        passed &= scene.planet.enterLocalSurface(landingDirection, flying, altitudeMeters, yawRadians, pitchRadians)
-                      .has_value();
+        passed &=
+            scene.planet.enterLocalSurface(sandboxMoltenDirection, flying, altitudeMeters, yawRadians, pitchRadians)
+                .has_value();
         for (int warmup = 0; warmup < 36; ++warmup) {
             if (drawDesktop(graphicsDevice, desktop, &frame, &scene) != DesktopFrameResult::Complete) {
                 passed = false;
@@ -217,9 +247,11 @@ bool verifyMagmaOceanCrustGpu(render::device::GraphicsDevice& graphicsDevice) {
                     statistics.glowingOrangeFraction, statistics.crimsonEmberFraction,
                     statistics.darkCrustMeanLuminance, statistics.darkCrustStandardDeviation,
                     static_cast<unsigned long long>(statistics.darkCrustPixelCount));
-        passed &= statistics.glowingOrangeFraction > 0.03 && statistics.glowingOrangeFraction < 0.70 &&
-                  statistics.crimsonEmberFraction > 0.004 && statistics.darkCrustPixelCount > 50'000U &&
-                  statistics.darkCrustStandardDeviation > 5.0;
+        // On the unlocked Sandbox 1,860 K molten silicate showcase basin (cooler than Year-0 2,261 K global Hadean
+        // magma ocean), blackbody rifts emit deep crimson/amber glow amid textured dark basalt slabs.
+        passed &= (statistics.glowingOrangeFraction + statistics.crimsonEmberFraction) > 0.03 &&
+                  statistics.glowingOrangeFraction < 0.70 && statistics.crimsonEmberFraction > 0.004 &&
+                  statistics.darkCrustPixelCount > 50'000U && statistics.darkCrustStandardDeviation > 2.0;
     } else {
         passed = false;
     }

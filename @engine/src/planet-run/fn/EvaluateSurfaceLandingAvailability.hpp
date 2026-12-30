@@ -51,7 +51,7 @@ namespace derivean::engine::planetRun {
 
     constexpr std::uint64_t finalGenerationTotalSeconds =
         static_cast<std::uint64_t>(simulation::chronology::planetGenerationYears) *
-        simulation::chronology::secondsPerJulianYear;
+        static_cast<std::uint64_t>(simulation::chronology::secondsPerJulianYear);
     const bool reachedFinalStep = finalStepCount > 0U && sampleTime.step >= finalStepCount;
     const bool reachedFinalGenerationAge =
         sampleTime.elapsedSeconds >= simulation::time::ExactSeconds{finalGenerationTotalSeconds};

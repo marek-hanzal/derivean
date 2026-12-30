@@ -229,7 +229,8 @@ bool runTerrainFoundationAuditGpu(render::device::GraphicsDevice& graphicsDevice
             waitFoundationPlanetPaused(scene.planet, timeoutSeconds);
         cumulativeEvolveSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - phaseStart).count();
         return evolved && captureEpochDiagnostics(graphicsDevice, desktop, frame, scene, outputDirectory, reportFile,
-                                                  epochLabel, cumulativeEvolveSeconds, captureSurfaceViews);
+                                                  epochLabel, cumulativeEvolveSeconds,
+                                                  captureSurfaceViews && scene.planet.isSurfaceLandingUnlocked());
     };
     bool passed = runEpoch("500Myr", stepFiveHundredMillionYears, 1800, true);
     if (passed && stepFiveHundredMillionYears < totalSteps) {

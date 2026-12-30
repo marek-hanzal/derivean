@@ -1,4 +1,4 @@
-// Cohesive map POI, atlas labels, contours, layers panel, Tab In-Game Map, and Incoming Bolide UI test (482 lines).
+// Cohesive map POI, atlas labels, contours, layers panel, Tab In-Game Map, and Incoming Bolide UI test (479 lines).
 #include "planet-poi/fn/ProjectPointsOfInterest.hpp"
 #include "ui/DesktopUiTestHelpers.hpp"
 

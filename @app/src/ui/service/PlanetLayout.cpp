@@ -77,7 +77,7 @@ void DiagnosticHud::updateLayout() {
     show(document, "navigation", showNavigation);
     show(document, "surfaceLandingControls", showNavigation);
     element(document, "surfaceLandingControls")
-        .SetClass("stackedBelowNavigation", viewport.w < static_cast<int>(500.0f * displayDensityScale_));
+        .SetClass("stackedBelowNavigation", viewport.w < static_cast<int>(540.0f * displayDensityScale_));
     show(document, "shortcutStrip", showNavigation);
     show(document, "timeline", !visibility.setupVisible && visibility.displayedRun != 0U && !hideChromeForSurface);
     show(document, "transport", visibility.interactive);

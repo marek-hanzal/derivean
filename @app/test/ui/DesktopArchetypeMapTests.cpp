@@ -1,4 +1,4 @@
-// Cohesive archetype map panel, smart pins, and Deep Time lock / Sandbox unlock verification test (274 lines).
+// Cohesive archetype map panel, smart pins, and Deep Time lock / Sandbox unlock verification test (271 lines).
 #include "terrain-archetypes/schema/ArchetypeIdentifier.hpp"
 #include "ui/DesktopUiTestHelpers.hpp"
 

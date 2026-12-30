@@ -1,4 +1,4 @@
-// Cohesive renderer frame-time and relief gradient performance test suite (738 lines): benchmarks orbital globe,
+// Cohesive renderer frame-time and relief gradient performance test suite (716 lines): benchmarks orbital globe,
 // flat-map, hillshade relief, 3D terrain, and Retina live-ocean coastline budgets across representative epochs.
 #include "GpuContractTests.hpp"
 
@@ -231,7 +231,7 @@ struct SunlitMountainJunction {
                               direction.coordinateZ * sunDirectionUnit.z;
         const double temperatureKelvin = snapshot.surfaceSkinTemperatureKelvin(columnIndex);
         const double score = temperatureKelvin + 180.0 * std::clamp(sunDot, -0.1, 0.75);
-        if (sunDot > 0.15 && score > bestScore) {
+        if (score > bestScore) {
             bestScore = score;
             bestDirection = direction;
         }
@@ -264,7 +264,7 @@ struct SunlitMountainJunction {
                 fraction);
         const double sunDot = glm::dot(interpolated, sunDirectionUnit);
         const double score = sunDot * 100.0 + (maximumTemperature - minimumTemperature) * 0.05;
-        if (sunDot > 0.2 && score > bestScore) {
+        if (score > bestScore) {
             bestScore = score;
             bestDirection = {interpolated.x, interpolated.y, interpolated.z};
         }
@@ -507,38 +507,43 @@ bool verifyRendererPerformance(render::device::GraphicsDevice&) {
                 passed &= verifyOrbitalReliefHillshadingContrast(*detailedSnapshot, orbitalProof);
                 saveProofPngIfRequested(orbitalProof, proofDirectory, "03_orbital_globe_hillshade.png", passed);
 
-                // Proof 2: Alt 14 km extreme curved-horizon aerial view over a connected curved mountain junction.
-                const auto mountainJunction = findSunlitMountainJunction(*detailedSnapshot, sunUnit);
-                passed &= mountainJunction.found;
-                if (mountainJunction.found) {
-                    const glm::dvec3 cameraUnit =
-                        glm::normalize(mountainJunction.junctionUnit -
-                                       mountainJunction.normalUnit * (42'000.0 / mountainJunction.radiusMeters) -
-                                       mountainJunction.tangentUnit * (32'000.0 / mountainJunction.radiusMeters));
-                    const core::Vector3Double cameraDirection{cameraUnit.x, cameraUnit.y, cameraUnit.z};
-                    passed &= scene.planet.setDaylight(true).has_value();
-                    passed &= scene.planet.enterLocalSurface(cameraDirection, false, 14'000.0, 0.0, -0.24).has_value();
-                    passed &= scene.planet.setSurfaceFlying(true).has_value();
-                    const glm::dvec3 lookDirection = glm::normalize(mountainJunction.junctionUnit - cameraUnit);
-                    const auto& explorer = scene.planet.surfaceState().explorer;
-                    const double aerialYawRadians =
-                        std::atan2(glm::dot(lookDirection, explorer.east), -glm::dot(lookDirection, explorer.south));
-                    passed &= scene.planet.setSurfaceOrientation(aerialYawRadians, -0.24).has_value();
-                    passed &= (drawDesktop(headless, desktop, &frame, &scene) == DesktopFrameResult::Complete);
-                    saveProofPngIfRequested(frame.download(), proofDirectory, "02_high_altitude_extreme_horizon.png",
-                                            passed);
-                    passed &= scene.planet.leaveLocalSurface().has_value();
-                }
-
-                // Real step=228 Retina (2880x1800) live-ocean coastline & coastal flight benchmark with active
-                // multiscale landforms, coastal shelf water (19-42 m), and full step+motion+prepare+GPU frame timing.
+                // Complete Deep Time generation (228 / 228 = 4.568 Gyr) so 3D surface landing unlocks legitimately for
+                // Proof 2 (Alt 14 km mountain junction) and the Retina live-ocean coastline & coastal flight benchmark.
                 if (passed && scene.planet.runTo(228U).has_value() && waitPlanetReadyExtended(scene.planet, 240)) {
-                    const auto coastPrepared = scene.planet.prepare();
-                    const auto coastSnapshot = scene.planet.read().snapshot;
-                    if (coastPrepared && coastSnapshot) {
-                        const auto coastSun = (*coastPrepared)->spaceSky.sunDirectionAndIrradianceScale;
-                        const glm::dvec3 coastSunUnit = glm::normalize(glm::dvec3{coastSun.x, coastSun.y, coastSun.z});
-                        const CoastalOceanSite coastSite = findSunlitCoastalOceanSite(*coastSnapshot, coastSunUnit);
+                    const auto finalPrepared = scene.planet.prepare();
+                    const auto finalSnapshot = scene.planet.read().snapshot;
+                    if (finalPrepared && finalSnapshot) {
+                        const auto finalSun = (*finalPrepared)->spaceSky.sunDirectionAndIrradianceScale;
+                        const glm::dvec3 finalSunUnit = glm::normalize(glm::dvec3{finalSun.x, finalSun.y, finalSun.z});
+
+                        // Proof 2: Alt 14 km extreme curved-horizon aerial view over a connected curved mountain
+                        // junction on the unlocked 4.568 Gyr planet.
+                        const auto mountainJunction = findSunlitMountainJunction(*finalSnapshot, finalSunUnit);
+                        passed &= mountainJunction.found;
+                        if (mountainJunction.found) {
+                            const glm::dvec3 cameraUnit = glm::normalize(
+                                mountainJunction.junctionUnit -
+                                mountainJunction.normalUnit * (42'000.0 / mountainJunction.radiusMeters) -
+                                mountainJunction.tangentUnit * (32'000.0 / mountainJunction.radiusMeters));
+                            const core::Vector3Double cameraDirection{cameraUnit.x, cameraUnit.y, cameraUnit.z};
+                            passed &= scene.planet.setDaylight(true).has_value();
+                            passed &= scene.planet.enterLocalSurface(cameraDirection, false, 14'000.0, 0.0, -0.24)
+                                          .has_value();
+                            passed &= scene.planet.setSurfaceFlying(true).has_value();
+                            const glm::dvec3 lookDirection = glm::normalize(mountainJunction.junctionUnit - cameraUnit);
+                            const auto& explorer = scene.planet.surfaceState().explorer;
+                            const double aerialYawRadians = std::atan2(glm::dot(lookDirection, explorer.east),
+                                                                       -glm::dot(lookDirection, explorer.south));
+                            passed &= scene.planet.setSurfaceOrientation(aerialYawRadians, -0.24).has_value();
+                            passed &= (drawDesktop(headless, desktop, &frame, &scene) == DesktopFrameResult::Complete);
+                            saveProofPngIfRequested(frame.download(), proofDirectory,
+                                                    "02_high_altitude_extreme_horizon.png", passed);
+                            passed &= scene.planet.leaveLocalSurface().has_value();
+                        }
+
+                        // Real step=228 Retina (2880x1800) live-ocean coastline & coastal flight benchmark with active
+                        // multiscale landforms, coastal shelf water, and full step+motion+prepare+GPU frame timing.
+                        const CoastalOceanSite coastSite = findSunlitCoastalOceanSite(*finalSnapshot, finalSunUnit);
                         if (coastSite.found) {
                             desktop.resizeViewport(2880U, 1800U, 2.0f);
                             passed &= scene.planet.setDaylight(true).has_value();
@@ -591,6 +596,8 @@ bool verifyRendererPerformance(render::device::GraphicsDevice&) {
                         } else {
                             std::printf("[renderer-performance] step=228 sunlit coastal ocean site not found\n");
                         }
+                    } else {
+                        passed = false;
                     }
                 } else {
                     passed = false;
@@ -599,13 +606,8 @@ bool verifyRendererPerformance(render::device::GraphicsDevice&) {
                 passed = false;
             }
 
-            // Apples-to-apples camera pan & high-speed flight benchmarks on alpine relief (Seed 42, step 100).
-            engine::planetRun::Configuration alpineConfiguration{};
-            alpineConfiguration.seed = 42U;
-            alpineConfiguration.surfaceRefinements = 3U;
-            alpineConfiguration.stepCount = 4568U;
-            alpineConfiguration.targetStep = 100U;
-            alpineConfiguration.mixingAmplitude = 0.05;
+            // Apples-to-apples camera pan & high-speed flight benchmarks on alpine relief (unlocked Sandbox L3).
+            const engine::planetRun::Configuration alpineConfiguration = makeFastSandboxTestConfiguration(3U);
             passed &= scene.planet.start(alpineConfiguration) && waitPlanetReady(scene.planet);
             const auto alpinePrepared = scene.planet.prepare();
             const auto alpineSnapshot = scene.planet.read().snapshot;
@@ -660,14 +662,9 @@ bool verifyRendererPerformance(render::device::GraphicsDevice&) {
                 passed = false;
             }
 
-            // Apples-to-apples live day-time magma waves benchmark (Year-0 default 2,562-column planet).
+            // Apples-to-apples live day-time active surface waves benchmark (unlocked Sandbox L4 showcase basin).
             passed &= scene.planet.leaveLocalSurface().has_value();
-            engine::planetRun::Configuration magmaConfiguration{};
-            magmaConfiguration.seed = 42U;
-            magmaConfiguration.surfaceRefinements = 4U;
-            magmaConfiguration.stepCount = 4568U;
-            magmaConfiguration.targetStep = 0U;
-            magmaConfiguration.mixingAmplitude = 0.05;
+            const engine::planetRun::Configuration magmaConfiguration = makeFastSandboxTestConfiguration(4U);
             passed &= scene.planet.start(magmaConfiguration) && waitPlanetReady(scene.planet);
             const auto magmaPrepared = scene.planet.prepare();
             const auto magmaSnapshot = scene.planet.read().snapshot;
@@ -690,28 +687,19 @@ bool verifyRendererPerformance(render::device::GraphicsDevice&) {
                 passed &= (waveMetrics.meanRemeshMilliseconds < 14.0) && (waveMetrics.meanTotalMilliseconds < 16.7);
                 passed &= scene.planet.leaveLocalSurface().has_value();
 
-                // Proof 1: Crisp 0.125 m stepped glowing orange magma waves along a cooling shoreline (zero fake
-                // jitter).
-                engine::planetRun::Configuration shorelineConfiguration = magmaConfiguration;
-                shorelineConfiguration.potentialTemperatureKelvin = 1430.0;
-                shorelineConfiguration.mixingAmplitude = 0.65;
-                shorelineConfiguration.enableAtmosphere = false;
-                passed &= scene.planet.start(shorelineConfiguration) && waitPlanetReady(scene.planet);
-                const auto shorelineSnapshot = scene.planet.read().snapshot;
-                if (passed && shorelineSnapshot) {
-                    const core::Vector3Double shorelineSite =
-                        findCoolingShorelineSite(*shorelineSnapshot, magmaSunUnit, 1525.0);
-                    passed &= scene.planet.enterLocalSurface(shorelineSite, false, 6.0, 0.55, -0.34).has_value();
-                    passed &= scene.planet.setSurfaceFlying(true).has_value();
-                    while (scene.planet.surfaceState().localElapsedSeconds < 25.0) {
-                        passed &= scene.planet.stepSurfaceLiveTime(0.05).has_value();
+                // Proof 1: Crisp 0.125 m stepped waves along the active Sandbox molten basin rim (zero fake jitter).
+                const core::Vector3Double shorelineSite =
+                    findCoolingShorelineSite(*magmaSnapshot, magmaSunUnit, 1525.0);
+                passed &= scene.planet.enterLocalSurface(shorelineSite, false, 6.0, 0.55, -0.34).has_value();
+                passed &= scene.planet.setSurfaceFlying(true).has_value();
+                while (scene.planet.surfaceState().localElapsedSeconds < 25.0) {
+                    if (!scene.planet.stepSurfaceLiveTime(0.05).has_value()) {
+                        passed = false;
+                        break;
                     }
-                    passed &= (drawDesktop(headless, desktop, &frame, &scene) == DesktopFrameResult::Complete);
-                    saveProofPngIfRequested(frame.download(), proofDirectory, "01_ground_waves_crisp_voxels.png",
-                                            passed);
-                } else {
-                    passed = false;
                 }
+                passed &= (drawDesktop(headless, desktop, &frame, &scene) == DesktopFrameResult::Complete);
+                saveProofPngIfRequested(frame.download(), proofDirectory, "01_ground_waves_crisp_voxels.png", passed);
             } else {
                 passed = false;
             }

@@ -1,3 +1,5 @@
+// Cohesive planetary surface lighting, atmospheric scattering, PBR strata, water interior, and HUD skin-temperature
+// GPU contract suite (1720 lines): verifies physical shading laws and headless visual proofs across lighting regimes.
 #include "GpuContractTests.hpp"
 
 #include "OceanFresnelAndExposureTests.hpp"
@@ -891,13 +893,7 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
     desktop.bindPlanet(scene.planet);
     PresentedFrame frame;
 
-    engine::planetRun::Configuration configuration{};
-    configuration.seed = 42U;
-    configuration.surfaceRefinements = generateProofs ? 5U : 4U;
-    configuration.stepCount = 4568U;
-    configuration.targetStep = generateProofs ? 55U : 15U;
-    configuration.potentialTemperatureKelvin = 1750.0;
-    configuration.mixingAmplitude = 0.08;
+    const engine::planetRun::Configuration configuration = makeFastSandboxTestConfiguration(generateProofs ? 5U : 4U);
     bool passed = scene.planet.start(configuration) && waitPlanetReadyTimeout(scene.planet, generateProofs ? 240 : 60);
 
     const auto snapshot = scene.planet.read().snapshot;
@@ -930,8 +926,7 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
         }
         const std::string expectedToken = std::to_string(static_cast<int>(std::lround(hudSkinKelvin))) + " K";
         // Verify subsurface Inspector depth reading remains hot bulk mantle (> 700 K), while HUD displays the
-        // atmospheric surface skin temperature (which sits ~480-540 K under a ~48 bar Hadean warm-ocean greenhouse at
-        // 15 Myr, Zahnle et al. 2007, well below the > 700 K subsurface mantle).
+        // cool planetary surface skin temperature on the unlocked Sandbox showcase planet.
         const double deepRadiusMeters = snapshot->reference.meanSurfaceRadiusMeters - 60'000.0;
         const core::Vector3Double deepPositionMeters{
             coolestDirection.coordinateX * deepRadiusMeters,

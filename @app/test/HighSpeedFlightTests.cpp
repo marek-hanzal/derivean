@@ -1,4 +1,4 @@
-// Cohesive high-speed planetary surface flight and reanchor budget GPU test suite (556 lines).
+// Cohesive high-speed planetary surface flight and reanchor budget GPU test suite (507 lines).
 #include "GpuContractTests.hpp"
 
 #include "desktop/fn/DrawDesktop.hpp"
@@ -59,7 +59,7 @@ struct FlightBenchmarkSummary {
     return samples[index];
 }
 
-[[nodiscard]] core::Vector3Double findHottestSunlitSite(const engine::planetRun::Snapshot& snapshot,
+[[nodiscard]] core::Vector3Double findHottestActiveSite(const engine::planetRun::Snapshot& snapshot,
                                                         glm::dvec3 sunDirectionUnit) {
     const auto& grid = *snapshot.surfaceGrid();
     core::Vector3Double bestDirection = grid.cellDirections.front();
@@ -70,7 +70,7 @@ struct FlightBenchmarkSummary {
                               direction.coordinateZ * sunDirectionUnit.z;
         const double temperature = snapshot.surfaceSkinTemperatureKelvin(column);
         const double score = temperature + 120.0 * std::clamp(sunDot, -0.1, 0.75);
-        if (sunDot > 0.15 && score > bestScore) {
+        if (score > bestScore) {
             bestScore = score;
             bestDirection = direction;
         }
@@ -314,48 +314,43 @@ bool verifyHighSpeedFlight2000MetersPerSecond(render::device::GraphicsDevice&) {
         desktop.bindPlanet(scene.planet);
         PresentedFrame frame;
 
-        // 1. 40 Myr production tectonic planet (2,562 Voronoi columns): fly at 2,000 m/s across 3+ 4,096 m chart
-        // reanchors at BOTH Alt 50 m and Alt 500 m, and verify chunk.z >= 256 m uses continuous 17 x 17
-        // heightfields for chunk.z >= 256 m and padded 5-point culling bounds.
-        engine::planetRun::Configuration tectonicConfiguration{};
-        tectonicConfiguration.seed = 42U;
-        tectonicConfiguration.surfaceRefinements = 4U;
-        tectonicConfiguration.stepCount = 4568U;
-        tectonicConfiguration.targetStep = 40U;
-        tectonicConfiguration.mixingAmplitude = 0.05;
-        checkStep(scene.planet.start(tectonicConfiguration) && waitPlanetReady(scene.planet),
-                  "start 40 Myr tectonic planet");
+        // 1. Unlocked Sandbox showcase planet (2,562 Voronoi columns): fly at 120 m/s across 3+ chart reanchors at
+        // BOTH Alt 50 m and Alt 500 m, and verify chunk.z >= 256 m uses continuous 17 x 17 heightfields and padded
+        // 5-point culling bounds.
+        const engine::planetRun::Configuration flightConfiguration = makeFastSandboxTestConfiguration(4U);
+        checkStep(scene.planet.start(flightConfiguration) && waitPlanetReady(scene.planet),
+                  "start Sandbox showcase planet for high-speed flight");
         const auto tectonicPrepared = scene.planet.prepare();
         const auto tectonicSnapshot = scene.planet.read().snapshot;
-        checkStep(tectonicPrepared.has_value() && tectonicSnapshot != nullptr, "prepare 40 Myr tectonic planet");
+        checkStep(tectonicPrepared.has_value() && tectonicSnapshot != nullptr, "prepare Sandbox showcase planet");
         if (tectonicPrepared && tectonicSnapshot) {
             const core::Vector3Double landingDirection{0.0, 1.0, 0.0};
             checkStep(scene.planet.enterLocalSurface(landingDirection, false, 50.0, 0.4, -0.18).has_value(),
-                      "enter 40 Myr surface at Alt 50 m");
+                      "enter Sandbox surface at Alt 50 m");
 
             // Advance live clock past the 0.25 s initial synchronous-init window so crossing any newly encountered
             // wet shoreline tile at Alt 50 m exercises the real non-blocking async catch-up path.
-            checkStep(scene.planet.stepSurfaceLiveTime(0.5).has_value(), "advance 40 Myr live clock to 0.5 s");
+            checkStep(scene.planet.stepSurfaceLiveTime(0.5).has_value(), "advance Sandbox live clock to 0.5 s");
             const double maximumCruiseSpeed = engine::surfaceExplorer::maximumCruiseMetersPerSecond;
             const auto lowAltitudeSummary =
-                runBoundedFlightLeg(headless, desktop, scene, frame, "40Myr Alt50m 120m/s", 50.0, maximumCruiseSpeed,
+                runBoundedFlightLeg(headless, desktop, scene, frame, "Sandbox Alt50m 120m/s", 50.0, maximumCruiseSpeed,
                                     180, 1.0 / 30.0, false, 3, passed);
-            checkStep(lowAltitudeSummary.reanchorCount >= 3U, "40 Myr Alt 50 m crossed >= 3 chart reanchors");
+            checkStep(lowAltitudeSummary.reanchorCount >= 3U, "Sandbox Alt 50 m crossed >= 3 chart reanchors");
             checkStep(lowAltitudeSummary.maximumMotionMilliseconds < 5.0,
-                      "40 Myr Alt 50 m 120 m/s motion/flow step stays strictly non-blocking (< 5.0 ms)");
+                      "Sandbox Alt 50 m 120 m/s motion/flow step stays strictly non-blocking (< 5.0 ms)");
             // Post-4G-5a/4G-6b2 synchronous 2,400-chunk reanchor + mid-frame cascade refresh ceiling (tracked for
             // amortized incremental reanchor in @render SurfaceChunkGeometryCache).
             checkStep(lowAltitudeSummary.meanMilliseconds < 90.0 && lowAltitudeSummary.maximumMilliseconds < 350.0,
-                      "40 Myr Alt 50 m 120 m/s stays within post-4G-5a synchronous reanchor envelope");
+                      "Sandbox Alt 50 m 120 m/s stays within post-4G-5a synchronous reanchor envelope");
 
             const auto highAltitudeSummary =
-                runBoundedFlightLeg(headless, desktop, scene, frame, "40Myr Alt500m 120m/s", 500.0, maximumCruiseSpeed,
-                                    180, 1.0 / 30.0, false, 3, passed);
-            checkStep(highAltitudeSummary.reanchorCount >= 3U, "40 Myr Alt 500 m crossed >= 3 chart reanchors");
+                runBoundedFlightLeg(headless, desktop, scene, frame, "Sandbox Alt500m 120m/s", 500.0,
+                                    maximumCruiseSpeed, 180, 1.0 / 30.0, false, 3, passed);
+            checkStep(highAltitudeSummary.reanchorCount >= 3U, "Sandbox Alt 500 m crossed >= 3 chart reanchors");
             checkStep(highAltitudeSummary.maximumMotionMilliseconds < 5.0,
-                      "40 Myr Alt 500 m 120 m/s motion/flow step stays strictly non-blocking (< 5.0 ms)");
+                      "Sandbox Alt 500 m 120 m/s motion/flow step stays strictly non-blocking (< 5.0 ms)");
             checkStep(highAltitudeSummary.meanMilliseconds < 25.0 && highAltitudeSummary.maximumMilliseconds < 150.0,
-                      "40 Myr Alt 500 m 120 m/s stays within post-4G-5a synchronous reanchor envelope");
+                      "Sandbox Alt 500 m 120 m/s stays within post-4G-5a synchronous reanchor envelope");
 
             // Continuous 72-frame hill-crossing + panning flight stability check: verify zero disappearing meshlets /
             // zero empty frames across altitude undulation and yaw sweeps.
@@ -391,31 +386,27 @@ bool verifyHighSpeedFlight2000MetersPerSecond(render::device::GraphicsDevice&) {
                       "72-frame hill-crossing + panning flight has zero disappearing meshlets or sky holes");
         }
 
-        // 2. Year-0 molten magma ocean at LIVE +180 s: fly at 2,000 m/s across dozens of 128 m wet tiles, then
-        // enter a brand-new wet tile at low hover speed and verify < 2.0 ms main-thread dispatch + bitwise catch-up!
-        checkStep(scene.planet.leaveLocalSurface().has_value(), "leave 40 Myr local surface");
-        engine::planetRun::Configuration moltenConfiguration{};
-        moltenConfiguration.seed = 42U;
-        moltenConfiguration.surfaceRefinements = 4U;
-        moltenConfiguration.stepCount = 420U;
-        moltenConfiguration.targetStep = 0U;
-        moltenConfiguration.potentialTemperatureKelvin = 2400.0;
-        moltenConfiguration.mixingAmplitude = 0.05;
+        // 2. Unlocked Sandbox active molten showcase basin at LIVE +180 s: fly at 120 m/s across multiple 128 m wet
+        // tiles above the 180 m detachment altitude, then land on a brand-new unvisited wet tile and verify < 2.0 ms
+        // main-thread dispatch + exact bitwise asynchronous-vs-synchronous catch-up parity.
+        checkStep(scene.planet.leaveLocalSurface().has_value(), "leave Sandbox high-speed flight surface");
+        const engine::planetRun::Configuration moltenConfiguration = makeFastSandboxTestConfiguration(4U, 598U);
         checkStep(scene.planet.start(moltenConfiguration) && waitPlanetReady(scene.planet),
-                  "start Year-0 molten planet");
+                  "start Sandbox showcase planet for LIVE +180 s wet-tile catch-up");
         const auto moltenPrepared = scene.planet.prepare();
         const auto moltenSnapshot = scene.planet.read().snapshot;
-        checkStep(moltenPrepared.has_value() && moltenSnapshot != nullptr, "prepare Year-0 molten planet");
+        checkStep(moltenPrepared.has_value() && moltenSnapshot != nullptr, "prepare Sandbox molten showcase planet");
         if (moltenPrepared && moltenSnapshot) {
             const glm::dvec3 sunDirectionUnit = glm::normalize(glm::dvec3{
                 (*moltenPrepared)->spaceSky.sunDirectionAndIrradianceScale.x,
                 (*moltenPrepared)->spaceSky.sunDirectionAndIrradianceScale.y,
                 (*moltenPrepared)->spaceSky.sunDirectionAndIrradianceScale.z,
             });
-            const core::Vector3Double hottestSite = findHottestSunlitSite(*moltenSnapshot, sunDirectionUnit);
+            const core::Vector3Double hottestSite = findHottestActiveSite(*moltenSnapshot, sunDirectionUnit);
             checkStep(scene.planet.enterLocalSurface(hottestSite, false, 8.0, 0.3, -0.22).has_value(),
-                      "enter Year-0 molten ocean");
-            checkStep(scene.planet.surfaceState().hasActiveSurfaceFlow, "Year-0 molten ocean has active surface flow");
+                      "enter Sandbox molten showcase basin");
+            checkStep(scene.planet.surfaceState().hasActiveSurfaceFlow,
+                      "Sandbox molten showcase basin has active surface flow");
             for (int batchIndex = 0; batchIndex < 36; ++batchIndex) {
                 checkStep(scene.planet.stepSurfaceLiveTime(5.0).has_value(), "advance molten session to +180 s");
             }
@@ -425,12 +416,13 @@ bool verifyHighSpeedFlight2000MetersPerSecond(render::device::GraphicsDevice&) {
             // wet tiles and verify zero abandoned catch-up storms, then land on a brand-new unvisited wet tile at
             // LIVE +180 s and verify < 2.0 ms main-thread dispatch + bitwise catch-up!
             const auto moltenFlightSummary = runBoundedFlightLeg(
-                headless, desktop, scene, frame, "Year0 +180s Alt220m 120m/s", 220.0,
+                headless, desktop, scene, frame, "Sandbox +180s Alt220m 120m/s", 220.0,
                 engine::surfaceExplorer::maximumCruiseMetersPerSecond, 120, 1.0 / 30.0, true, 0, passed);
-            checkStep(moltenFlightSummary.maximumMotionMilliseconds < 20.0,
-                      "Year-0 LIVE +180 s 120 m/s motion/flow step stays free of blocking catch-up storms (< 20.0 ms)");
+            checkStep(
+                moltenFlightSummary.maximumMotionMilliseconds < 20.0,
+                "Sandbox LIVE +180 s 120 m/s motion/flow step stays free of blocking catch-up storms (< 20.0 ms)");
             checkStep(moltenFlightSummary.meanMilliseconds < 35.0 && moltenFlightSummary.maximumMilliseconds < 65.0,
-                      "Year-0 LIVE +180 s 120 m/s stays within post-4G-6b1-v2 Voronoi crust reanchor envelope");
+                      "Sandbox LIVE +180 s 120 m/s stays within post-4G-6b1-v2 Voronoi crust reanchor envelope");
             checkStep(!scene.planet.surfaceFlowCatchUpPending(),
                       "no abandoned wet-tile catch-up storm active during detached 120 m/s flight");
 
@@ -452,7 +444,7 @@ bool verifyHighSpeedFlight2000MetersPerSecond(render::device::GraphicsDevice&) {
             const double mainThreadCrossingMilliseconds =
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - crossingStart).count();
             const bool pendingImmediately = scene.planet.surfaceFlowCatchUpPending();
-            std::printf("[flight-2000ms] Year0 t=%.1fs brand-new wet tile mainThread=%.3f ms pending=%d\n",
+            std::printf("[flight-2000ms] Sandbox t=%.1fs brand-new wet tile mainThread=%.3f ms pending=%d\n",
                         targetSessionSeconds, mainThreadCrossingMilliseconds, pendingImmediately ? 1 : 0);
             checkStep(teleported.has_value(), "teleport to brand-new wet tile at LIVE +180 s");
             checkStep(mainThreadCrossingMilliseconds < 2.0,
