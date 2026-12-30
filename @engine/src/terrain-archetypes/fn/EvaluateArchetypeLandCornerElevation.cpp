@@ -1,3 +1,5 @@
+// Cohesive archetype land-corner macro elevation dispatcher (255 lines): evaluates weighted regional archetype
+// relief channels and extracts coupled GeologicalColumnMacroCoupling metadata for Band A/B consumers.
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
 
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"

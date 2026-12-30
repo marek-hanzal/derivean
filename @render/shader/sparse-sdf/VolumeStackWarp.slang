@@ -127,10 +127,11 @@ StratigraphicWarpSample evaluateStratigraphicWarp3D(SparseSdfGridUniforms grid, 
     const float faultSpacing = recipe.pass1FaultAndStrain.y;
     const float faultThrow = recipe.pass1FaultAndStrain.w;
     if (faultSpacing > 1.0 && abs(faultThrow) > 1.0e-3) {
-        const float faultDipTan = tan(clamp(recipe.pass1FaultAndStrain.z, 0.15, 1.42));
-        const float faultCoord = alongDipMeters + (warpedPoint.y - columnContext.elevationAndWater.y) / max(faultDipTan, 0.15);
-        const float faultCell = floor(faultCoord / faultSpacing);
-        const float faultLocal = frac(faultCoord / faultSpacing);
+        const float faultDipTangent = tan(clamp(recipe.pass1FaultAndStrain.z, 0.15, 1.42));
+        const float faultCoordinate =
+            alongDipMeters + (warpedPoint.y - columnContext.elevationAndWater.y) / max(faultDipTangent, 0.15);
+        const float faultCell = floor(faultCoordinate / faultSpacing);
+        const float faultLocal = frac(faultCoordinate / faultSpacing);
         const float distanceToPlane = min(faultLocal, 1.0 - faultLocal) * faultSpacing;
         faultProximity = 1.0 - smoothstep(0.15, 1.40, distanceToPlane);
         const float throwDirection = (frac(sin(faultCell * 12.9898 + 4.1414) * 43758.5453) > 0.5) ? 1.0 : -1.0;

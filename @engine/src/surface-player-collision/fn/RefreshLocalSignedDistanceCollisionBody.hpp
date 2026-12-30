@@ -10,7 +10,9 @@
 #include <Jolt/Physics/Body/BodyID.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 
+#include <cmath>
 #include <cstdint>
+#include <glm/geometric.hpp>
 #include <glm/vec3.hpp>
 #include <memory>
 #include <stdexcept>
@@ -32,6 +34,10 @@ struct LocalSignedDistanceCollisionBodyState {
         return false;
     }
     if (field->planetRadiusMeters > 0.0 && std::abs(field->planetRadiusMeters - radiusMeters) > 1.0) {
+        return false;
+    }
+    if (glm::dot(field->chartUp, explorer.up) < 1.0 - 1.0e-12 ||
+        glm::dot(field->chartEast, explorer.east) < 1.0 - 1.0e-12) {
         return false;
     }
     return field->containsChartPoint(feetMeters, 1.5);
@@ -82,6 +88,9 @@ inline void deactivateLocalSignedDistanceCollisionBody(LocalSignedDistanceCollis
                                                        JPH::PhysicsSystem& world, JPH::BodyID& terrainBody,
                                                        bool& invalidated) noexcept {
     if (!state.active) {
+        state.activeField.reset();
+        state.cachedShape = nullptr;
+        state.cachedFieldRevision = 0U;
         return;
     }
     if (!terrainBody.IsInvalid()) {
@@ -90,7 +99,9 @@ inline void deactivateLocalSignedDistanceCollisionBody(LocalSignedDistanceCollis
         bodyInterface.DestroyBody(terrainBody);
         terrainBody = JPH::BodyID{};
     }
+    state.activeField.reset();
     state.cachedShape = nullptr;
+    state.cachedFieldRevision = 0U;
     state.active = false;
     invalidated = true;
 }

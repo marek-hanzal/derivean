@@ -76,10 +76,10 @@ FractureBreakupResult evaluateFractureBreakup3D(SparseSdfGridUniforms grid, floa
     // Primary joint set: dipping across strike/dip aligned with tectonic fabric.
     const float3 normalSet0 = normalize(warpSample.dipChartUnit * sineDip + float3(0.0, cosineDip, 0.0));
     float proximity0 = 0.0;
-    float maxCreviceDepth = evaluateJointSetCreviceDepth(
+    float maximumCreviceDepth = evaluateJointSetCreviceDepth(
         grid, warpSample.warpedChartPointMeters, normalSet0, recipe.pass4FracturePrimary.x, fractureAperture,
         bevelMeters, proximity0);
-    float maxProximity = proximity0;
+    float maximumProximity = proximity0;
 
     // Secondary conjugate joint set: orthogonal or 60-deg rotated for columnar/blocky rock pillars.
     if (jointSetCount >= 2u) {
@@ -88,8 +88,8 @@ FractureBreakupResult evaluateFractureBreakup3D(SparseSdfGridUniforms grid, floa
         const float crevice1 = evaluateJointSetCreviceDepth(
             grid, warpSample.warpedChartPointMeters, normalSet1, recipe.pass4FracturePrimary.y,
             fractureAperture * 0.88, bevelMeters, proximity1);
-        maxCreviceDepth = max(maxCreviceDepth, crevice1);
-        maxProximity = max(maxProximity, proximity1);
+        maximumCreviceDepth = max(maximumCreviceDepth, crevice1);
+        maximumProximity = max(maximumProximity, proximity1);
     }
 
     // Tertiary oblique shear joint set (hexagonal/polygonal column breakup when 3 sets are active).
@@ -101,16 +101,16 @@ FractureBreakupResult evaluateFractureBreakup3D(SparseSdfGridUniforms grid, floa
             grid, warpSample.warpedChartPointMeters, normalSet2,
             0.5 * (recipe.pass4FracturePrimary.x + recipe.pass4FracturePrimary.y), fractureAperture * 0.76,
             bevelMeters, proximity2);
-        maxCreviceDepth = max(maxCreviceDepth, crevice2);
-        maxProximity = max(maxProximity, proximity2);
+        maximumCreviceDepth = max(maximumCreviceDepth, crevice2);
+        maximumProximity = max(maximumProximity, proximity2);
     }
 
     // Break up continuous crevices into realistic jointed rock segments.
     const float segmentBreak =
         0.55 + 0.45 * evaluateWorldLockedNoiseSigned(grid, chartPointMeters, max(recipe.pass4FracturePrimary.x * 1.4, 3.0), 0xD4C5A6u);
-    const float appliedCreviceMeters = maxCreviceDepth * fractureGate * saturate(segmentBreak);
+    const float appliedCreviceMeters = maximumCreviceDepth * fractureGate * saturate(segmentBreak);
 
     result.signedDistanceMeters = currentSignedDistanceMeters + appliedCreviceMeters;
-    result.fractureProximity = saturate(max(result.fractureProximity, maxProximity * fractureGate));
+    result.fractureProximity = saturate(max(result.fractureProximity, maximumProximity * fractureGate));
     return result;
 }

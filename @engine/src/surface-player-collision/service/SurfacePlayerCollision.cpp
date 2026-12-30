@@ -58,10 +58,11 @@ SurfacePlayerCollision::SurfacePlayerCollision() : resources_(std::make_unique<R
 SurfacePlayerCollision::~SurfacePlayerCollision() = default;
 
 void SurfacePlayerCollision::invalidateTerrain() noexcept {
+    resources_->pendingSignedDistanceField.reset();
+    deactivateLocalSignedDistanceCollisionBody(resources_->signedDistanceState, resources_->world,
+                                               resources_->terrainBody, resources_->invalidated);
     resources_->invalidated = true;
     resources_->patchState.valid = false;
-    resources_->signedDistanceState.active = false;
-    resources_->signedDistanceState.cachedShape = nullptr;
 }
 
 void SurfacePlayerCollision::setLocalSignedDistanceField(

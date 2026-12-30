@@ -61,10 +61,10 @@ SurficialMantleResult evaluateSurficialMantle3D(SparseSdfGridUniforms grid, floa
 
     // 1. Repose-bounded 3D talus / scree accumulation wedge at cliff foot slopes.
     const float talusThickness = max(recipe.pass4And5Talus.w, 0.0);
-    const float talusReposeTan = max(recipe.pass4And5Talus.z, 0.35);
+    const float talusReposeTangent = max(recipe.pass4And5Talus.z, 0.35);
     if (talusThickness > 0.05 && stackWeight > 1.0e-3) {
         const float slopeBand = smoothstep(0.18, 0.45, slopeGradient) *
-                                (1.0 - smoothstep(talusReposeTan * 0.90, talusReposeTan * 1.45, slopeGradient));
+                                (1.0 - smoothstep(talusReposeTangent * 0.90, talusReposeTangent * 1.45, slopeGradient));
         const float talusActivity = max(slopeBand * 0.85, debrisCover) * (1.0 - fluidMask);
         if (talusActivity > 0.02) {
             const float screeRough =
@@ -85,9 +85,9 @@ SurficialMantleResult evaluateSurficialMantle3D(SparseSdfGridUniforms grid, floa
     const float thermalSoilGate = smoothstep(255.0, 272.0, temperatureKelvin) * (1.0 - smoothstep(340.0, 360.0, temperatureKelvin));
     if (soilCapThickness > 0.02 && soilRetention > 0.02 && thermalSoilGate > 0.02 && stackWeight > 1.0e-3) {
         const float gentleSlopeGate = 1.0 - smoothstep(0.42, 0.95, slopeGradient);
-        const float turfLipMax = max(recipe.pass5Soil.z, 0.0) * saturate(columnContext.surficialThicknesses.z);
+        const float maximumTurfLip = max(recipe.pass5Soil.z, 0.0) * saturate(columnContext.surficialThicknesses.z);
         const float heightOffset = chartPointMeters.y - columnContext.elevationAndWater.x;
-        const float lipExtension = turfLipMax * exp(-heightOffset * heightOffset * 6.0) *
+        const float lipExtension = maximumTurfLip * exp(-heightOffset * heightOffset * 6.0) *
                                    smoothstep(0.35, 0.85, slopeGradient) * bandACarvingEnvelope;
         const float effectiveSoilMeters =
             (soilCapThickness * gentleSlopeGate + lipExtension) * soilRetention * thermalSoilGate * (1.0 - fluidMask);

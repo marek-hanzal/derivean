@@ -94,8 +94,9 @@ SparseSdfRingQuery sampleSparseSdfBrickPool(SparseSdfGridUniforms grid, Sampler3
             return result;
         }
         const float3 localCellCoordinate = (brickSpacePosition - float3(brickCoordinate)) * 8.0;
-        const float3 atlasUv = computeSparseSdfAtlasUv(slotValue, localCellCoordinate);
-        result.signedDistanceMeters = brickAtlas.SampleLevel(atlasUv, 0.0).r;
+        const float3 atlasTextureCoordinates =
+            computeSparseSdfAtlasTextureCoordinates(slotValue, localCellCoordinate);
+        result.signedDistanceMeters = brickAtlas.SampleLevel(atlasTextureCoordinates, 0.0).r;
         return result;
     }
     return result;
@@ -103,19 +104,19 @@ SparseSdfRingQuery sampleSparseSdfBrickPool(SparseSdfGridUniforms grid, Sampler3
 
 float computeBrickSlabExitDistanceMeters(float3 chartPointMeters, float3 rayDirectionChartUnit, int3 brickCoordinate,
                                          float brickEdgeMeters) {
-    const float3 brickMin = float3(brickCoordinate) * brickEdgeMeters;
-    const float3 brickMax = brickMin + float3(brickEdgeMeters, brickEdgeMeters, brickEdgeMeters);
+    const float3 brickMinimum = float3(brickCoordinate) * brickEdgeMeters;
+    const float3 brickMaximum = brickMinimum + float3(brickEdgeMeters, brickEdgeMeters, brickEdgeMeters);
     float exitDistance = 1.0e6;
     if (abs(rayDirectionChartUnit.x) > 1.0e-5) {
-        const float planeX = rayDirectionChartUnit.x > 0.0 ? brickMax.x : brickMin.x;
+        const float planeX = rayDirectionChartUnit.x > 0.0 ? brickMaximum.x : brickMinimum.x;
         exitDistance = min(exitDistance, max((planeX - chartPointMeters.x) / rayDirectionChartUnit.x, 0.0));
     }
     if (abs(rayDirectionChartUnit.y) > 1.0e-5) {
-        const float planeY = rayDirectionChartUnit.y > 0.0 ? brickMax.y : brickMin.y;
+        const float planeY = rayDirectionChartUnit.y > 0.0 ? brickMaximum.y : brickMinimum.y;
         exitDistance = min(exitDistance, max((planeY - chartPointMeters.y) / rayDirectionChartUnit.y, 0.0));
     }
     if (abs(rayDirectionChartUnit.z) > 1.0e-5) {
-        const float planeZ = rayDirectionChartUnit.z > 0.0 ? brickMax.z : brickMin.z;
+        const float planeZ = rayDirectionChartUnit.z > 0.0 ? brickMaximum.z : brickMinimum.z;
         exitDistance = min(exitDistance, max((planeZ - chartPointMeters.z) / rayDirectionChartUnit.z, 0.0));
     }
     if (exitDistance > 1.0e5) {

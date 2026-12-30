@@ -104,7 +104,7 @@ struct SparseSdfBrickBakeJob {
 
 // Matches C++ SparseSdfIndirectionUpdate (16 bytes, std140).
 struct SparseSdfIndirectionUpdate {
-    uint4 texelCoordAndValue;
+    uint4 texelCoordinateAndValue;
 };
 
 // Matches C++ CollisionBubbleUniforms (32 bytes, 2 x 16B std140).
@@ -194,7 +194,7 @@ float evaluateWorldLockedNoiseSigned(SparseSdfGridUniforms grid, float3 chartPoi
                 quinticWeights.z);
 }
 
-float3 computeSparseSdfAtlasUv(uint slotIndex, float3 localCellCoord) {
+float3 computeSparseSdfAtlasTextureCoordinates(uint slotIndex, float3 localCellCoordinate) {
     const uint slotX = slotIndex % sparseSdfAtlasBricksX;
     const uint slotY = (slotIndex / sparseSdfAtlasBricksX) % sparseSdfAtlasBricksY;
     const uint slotZ = slotIndex / (sparseSdfAtlasBricksX * sparseSdfAtlasBricksY);
@@ -202,7 +202,7 @@ float3 computeSparseSdfAtlasUv(uint slotIndex, float3 localCellCoord) {
         float(slotX * sparseSdfBrickAtlasStride),
         float(slotY * sparseSdfBrickAtlasStride),
         float(slotZ * sparseSdfBrickAtlasStride));
-    const float3 clampedLocal = clamp(localCellCoord, float3(0.0, 0.0, 0.0), float3(8.0, 8.0, 8.0));
+    const float3 clampedLocal = clamp(localCellCoordinate, float3(0.0, 0.0, 0.0), float3(8.0, 8.0, 8.0));
     return (brickOriginTexels + float3(0.5, 0.5, 0.5) + clampedLocal) *
            float3(1.0 / float(sparseSdfAtlasBricksX * sparseSdfBrickAtlasStride),
                   1.0 / float(sparseSdfAtlasBricksY * sparseSdfBrickAtlasStride),

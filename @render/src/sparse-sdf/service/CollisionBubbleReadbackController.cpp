@@ -1,11 +1,13 @@
-// Cohesive double-buffered async GPU->CPU 144 KiB collision bubble controller (258 lines): dispatches
-// EvaluateCollisionBubbleSdf.comp, downloads via SDL_DownloadFromGPUBuffer, and polls SDL_QueryGPUFence without stalls.
-#include "sparse-sdf/fn/CollisionBubbleReadbackController.hpp"
+// Cohesive double-buffered async GPU->CPU 144 KiB collision bubble service (269 lines): owns SDL_GPU storage, download
+// transfer, and fence handles, dispatches EvaluateCollisionBubbleSdf.comp, and discards pre-invalidation readbacks.
+#include "sparse-sdf/service/CollisionBubbleReadbackController.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
+#include <exception>
 
 namespace derivean::render::sparseSdf {
 namespace {
@@ -81,9 +83,12 @@ void CollisionBubbleReadbackController::release() noexcept {
     latestField_.reset();
     hasDispatchedAny_ = hasQueuedDispatch_ = queuedBlockingSync_ = initialized_ = false;
     nextSlotIndex_ = 0U;
+    nextRevisionNumber_ = 1U;
+    minimumValidRevision_ = 0U;
 }
 
 void CollisionBubbleReadbackController::invalidate() noexcept {
+    minimumValidRevision_ = nextRevisionNumber_;
     latestField_.reset();
     hasDispatchedAny_ = false;
     hasQueuedDispatch_ = false;
@@ -94,24 +99,30 @@ void CollisionBubbleReadbackController::harvestCompletedSlot(ReadbackSlot& slot)
     if (!slot.inFlight || slot.pendingFence == nullptr) {
         return;
     }
-    void* mapped = SDL_MapGPUTransferBuffer(device_, slot.downloadTransferBuffer, false);
-    if (mapped != nullptr) {
-        auto field = std::make_shared<LocalSignedDistanceCollisionField>();
-        field->originChartMeters = glm::dvec3{slot.originChartMeters};
-        field->chartUp = slot.chartUp;
-        field->chartEast = slot.chartEast;
-        field->planetRadiusMeters = slot.planetRadiusMeters;
-        field->voxelSpacingMeters = localCollisionFieldVoxelSpacingMeters;
-        field->samplesX = localCollisionFieldSamplesX;
-        field->samplesY = localCollisionFieldSamplesY;
-        field->samplesZ = localCollisionFieldSamplesZ;
-        field->fieldRevision = slot.revision;
-        field->signedDistanceHalfValues.resize(localCollisionFieldTotalSampleCount);
-        std::memcpy(field->signedDistanceHalfValues.data(), mapped, localCollisionFieldByteSize);
-        field->valid = true;
-        SDL_UnmapGPUTransferBuffer(device_, slot.downloadTransferBuffer);
-        if (!latestField_ || field->fieldRevision >= latestField_->fieldRevision) {
-            latestField_ = std::move(field);
+    if (slot.revision >= minimumValidRevision_) {
+        void* mapped = SDL_MapGPUTransferBuffer(device_, slot.downloadTransferBuffer, false);
+        if (mapped != nullptr) {
+            try {
+                auto field = std::make_shared<LocalSignedDistanceCollisionField>();
+                field->originChartMeters = glm::dvec3{slot.originChartMeters};
+                field->chartUp = slot.chartUp;
+                field->chartEast = slot.chartEast;
+                field->planetRadiusMeters = slot.planetRadiusMeters;
+                field->voxelSpacingMeters = localCollisionFieldVoxelSpacingMeters;
+                field->samplesX = localCollisionFieldSamplesX;
+                field->samplesY = localCollisionFieldSamplesY;
+                field->samplesZ = localCollisionFieldSamplesZ;
+                field->fieldRevision = slot.revision;
+                field->signedDistanceHalfValues.resize(localCollisionFieldTotalSampleCount);
+                std::memcpy(field->signedDistanceHalfValues.data(), mapped, localCollisionFieldByteSize);
+                field->valid = true;
+                if (!latestField_ || field->fieldRevision >= latestField_->fieldRevision) {
+                    latestField_ = std::move(field);
+                }
+            } catch (const std::exception& error) {
+                std::fprintf(stderr, "[sparse-sdf] Collision bubble harvest failed: %s\n", error.what());
+            }
+            SDL_UnmapGPUTransferBuffer(device_, slot.downloadTransferBuffer);
         }
     }
     SDL_ReleaseGPUFence(device_, slot.pendingFence);
@@ -139,9 +150,9 @@ void CollisionBubbleReadbackController::requestRefreshIfNeeded(glm::vec3 playerC
     }
     const bool needsInitial = !hasDispatchedAny_ || !latestField_ || !latestField_->valid;
     const bool revisionChanged = reliefRevision != lastDispatchedRevision_;
-    const float horizontalDrift = std::hypot(playerChartMeters.x - lastDispatchedCenterMeters.x,
-                                             playerChartMeters.z - lastDispatchedCenterMeters.z);
-    const float verticalDrift = std::abs(playerChartMeters.y - lastDispatchedCenterMeters.y);
+    const float horizontalDrift = std::hypot(playerChartMeters.x - lastDispatchedCenterMeters_.x,
+                                             playerChartMeters.z - lastDispatchedCenterMeters_.z);
+    const float verticalDrift = std::abs(playerChartMeters.y - lastDispatchedCenterMeters_.y);
     const bool driftedEnough = horizontalDrift >= sparseSdfCollisionBubbleHorizontalPrefetchMeters ||
                                verticalDrift >= sparseSdfCollisionBubbleVerticalPrefetchMeters;
     if (needsInitial || revisionChanged || driftedEnough) {
@@ -151,7 +162,7 @@ void CollisionBubbleReadbackController::requestRefreshIfNeeded(glm::vec3 playerC
         queuedChartEast_ = chartEast;
         queuedPlanetRadiusMeters_ = planetRadiusMeters;
         queuedReliefRevision_ = reliefRevision;
-        queuedBlockingSync_ = queuedBlockingSync_ || (requireImmediateBlockingSync && needsInitial);
+        queuedBlockingSync_ = queuedBlockingSync_ || requireImmediateBlockingSync;
     }
 }
 
@@ -242,7 +253,7 @@ void CollisionBubbleReadbackController::dispatchQueuedReadbackAfterSubmit(
     slot.inFlight = true;
     nextSlotIndex_ = (nextSlotIndex_ + 1U) % slotCount;
 
-    lastDispatchedCenterMeters = queuedCenterMeters_;
+    lastDispatchedCenterMeters_ = queuedCenterMeters_;
     lastDispatchedRevision_ = queuedReliefRevision_;
     hasDispatchedAny_ = true;
     const bool waitNow = queuedBlockingSync_;

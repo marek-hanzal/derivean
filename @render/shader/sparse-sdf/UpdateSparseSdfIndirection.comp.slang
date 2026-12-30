@@ -26,5 +26,5 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         return;
     }
     const SparseSdfIndirectionUpdate updateRecord = loadIndirectionUpdate(threadIdentifier.x);
-    sparseSdfIndirectionClipmap.Store(updateRecord.texelCoordAndValue.xyz, updateRecord.texelCoordAndValue.w);
+    sparseSdfIndirectionClipmap.Store(updateRecord.texelCoordinateAndValue.xyz, updateRecord.texelCoordinateAndValue.w);
 }

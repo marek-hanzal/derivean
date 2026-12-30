@@ -1,7 +1,7 @@
 #pragma once
 
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
-#include "sparse-sdf/fn/ColumnContextClipmapUpdater.hpp"
+#include "sparse-sdf/schema/ColumnContextClipmapState.hpp"
 #include "sparse-sdf/schema/SparseSdfGpuSchemas.hpp"
 
 #include <SDL3/SDL_gpu.h>

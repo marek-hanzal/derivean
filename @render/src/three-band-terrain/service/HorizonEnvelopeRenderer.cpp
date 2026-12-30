@@ -1,3 +1,5 @@
+// Cohesive Band C horizon-envelope ring RAII GPU service (257 lines): manages async ring geometry builds, solar
+// shadow refreshes, budgeted GPU uploads, and depth/opaque render-pass submission state.
 #include "three-band-terrain/service/HorizonEnvelopeRenderer.hpp"
 
 #include "device/service/GraphicsDevice.hpp"

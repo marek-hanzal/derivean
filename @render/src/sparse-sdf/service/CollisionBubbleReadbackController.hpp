@@ -13,10 +13,10 @@
 
 namespace derivean::render::sparseSdf {
 
-// Double-buffered async 144 KB (48x32x48 @ 0.5 m binary16) GPU->CPU Jolt collision bubble readback controller using
+// Double-buffered async 144 KB (48x32x48 @ 0.5 m binary16) GPU->CPU Jolt collision bubble readback service using
 // SDL_DownloadFromGPUBuffer + SDL_QueryGPUFence. Runs EvaluateCollisionBubbleSdf.comp (single-source Slang VolumeStack
 // SDF, zero C++ mirror!), triggering non-blocking async prefetch on > 6 m player movement and one-shot sync readback
-// strictly on initial landing or teleport.
+// strictly on initial walking landing, teleport, or chart re-anchor.
 class CollisionBubbleReadbackController final {
   public:
     CollisionBubbleReadbackController() = default;
@@ -77,9 +77,10 @@ class CollisionBubbleReadbackController final {
     std::size_t nextSlotIndex_ = 0U;
     std::shared_ptr<const engine::surfaceExplorer::LocalSignedDistanceCollisionField> latestField_;
 
-    glm::vec3 lastDispatchedCenterMeters{0.0f, 0.0f, 0.0f};
+    glm::vec3 lastDispatchedCenterMeters_{0.0f, 0.0f, 0.0f};
     std::uint64_t lastDispatchedRevision_ = 0U;
     std::uint64_t nextRevisionNumber_ = 1U;
+    std::uint64_t minimumValidRevision_ = 0U;
     bool hasDispatchedAny_ = false;
     bool hasQueuedDispatch_ = false;
     bool queuedBlockingSync_ = false;

@@ -1,3 +1,5 @@
+// Cohesive Band B/C CDLOD heightfield tile compiler (253 lines): evaluates fine/coarse halo grids, SIMD morph
+// normals, packed terrain vertices, companion fluid nodes, and tile archetype instances in one pass.
 #include "terrain-tile-manager/fn/CompileCdlodHeightfieldTile.hpp"
 
 #include "archetype-instances/fn/CompileTileArchetypeInstances.hpp"

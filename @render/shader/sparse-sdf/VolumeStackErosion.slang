@@ -61,13 +61,13 @@ DifferentialErosionResult evaluateDifferentialErosion3D(SparseSdfGridUniforms gr
 
     // Precipitate terrace lip overhang (mineral rim curtains over active cascade ledges).
     float precipitateLipMeters = 0.0;
-    const float lipOverhangMax = max(recipe.pass3ArchAndPrecipitate.z, 0.0);
-    if (lipOverhangMax > 1.0e-3) {
+    const float maximumLipOverhang = max(recipe.pass3ArchAndPrecipitate.z, 0.0);
+    if (maximumLipOverhang > 1.0e-3) {
         const float heightOffset = chartPointMeters.y - columnContext.elevationAndWater.x;
         const float lipBand = exp(-heightOffset * heightOffset * 1.45);
         const float fluteNoise =
             0.65 + 0.35 * evaluateWorldLockedNoiseSigned(grid, chartPointMeters, 2.8, 0xC3B495u);
-        precipitateLipMeters = lipOverhangMax * lipBand * fluteNoise * cliffWallGate;
+        precipitateLipMeters = maximumLipOverhang * lipBand * fluteNoise * cliffWallGate;
     }
 
     float sculptedDistance = baseSignedDistanceMeters +
@@ -75,7 +75,7 @@ DifferentialErosionResult evaluateDifferentialErosion3D(SparseSdfGridUniforms gr
                                  verticalEnvelope;
     result.undercutRecessWeight = saturate(recessDepthMeters / max(recipe.pass2And3Carving.z, 0.5)) * cliffWallGate;
     result.ledgeProtrusionWeight = saturate((protrusionMeters + precipitateLipMeters) /
-                                            max(recipe.pass2And3Carving.w + lipOverhangMax, 0.5)) * cliffWallGate;
+                                            max(recipe.pass2And3Carving.w + maximumLipOverhang, 0.5)) * cliffWallGate;
 
     // Stress-locked 3D basal arch / rock window aperture carved strictly beneath competent caprock lintels.
     const float archHeightMeters = recipe.pass3OverhangAndArch.z;

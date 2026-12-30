@@ -7,6 +7,7 @@
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-player-collision/fn/ExtractSurfaceNetsCollisionMesh.hpp"
+#include "surface-player-collision/fn/RefreshLocalSignedDistanceCollisionBody.hpp"
 #include "surface-player-collision/schema/LocalSignedDistanceCollisionField.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
@@ -180,6 +181,117 @@ using namespace surfaceExplorer;
     return true;
 }
 
+[[nodiscard]] bool verifyInvalidationAndChartFrameIdentityRejection() {
+    derivean::engine::jolt::JoltLibrary joltLibrary;
+    constexpr double planetRadiusMeters = 6'371'000.0;
+    SurfaceExplorer originalExplorer = placeSurfaceExplorer({0.0, 1.0, 0.0});
+    static_cast<void>(alignTerrainChart(originalExplorer, planetRadiusMeters));
+    originalExplorer.flying = false;
+    originalExplorer.chartMeters = {0.0, 0.0};
+    originalExplorer.altitudeMeters = 0.0;
+
+    const auto archField = buildAnalyticalArchCollisionField(originalExplorer, planetRadiusMeters);
+    const SurfaceRelief flatReferenceRelief{};
+
+    // (a) Verify invalidateTerrain() clears stale pending SDF field and tears down the active Jolt arch body so the
+    // player falls through where the old y = 7.0 m arch roof stood instead of staying supported on stale geometry.
+    SurfacePlayerCollision collision{};
+    collision.setLocalSignedDistanceField(archField);
+    const SurfacePlayerCollisionResult initialRoofStep =
+        collision.move(originalExplorer, &flatReferenceRelief, planetRadiusMeters, {0.0, 7.25, 0.0}, {0.0, 0.0, 0.0},
+                       0.0, 0.0, false, 9.81, 1.0 / 60.0);
+    static_cast<void>(initialRoofStep);
+    if (!collision.hasActiveVolumetricTerrainCollision() || collision.localSignedDistanceField() == nullptr) {
+        std::fprintf(stderr,
+                     "[FAIL] LocalSdfCollision: expected active volumetric collision before invalidateTerrain\n");
+        return false;
+    }
+
+    collision.invalidateTerrain();
+    if (collision.localSignedDistanceField() != nullptr || collision.hasActiveVolumetricTerrainCollision()) {
+        std::fprintf(
+            stderr,
+            "[FAIL] LocalSdfCollision: invalidateTerrain did not clear pending field or deactivate active Jolt body\n");
+        return false;
+    }
+
+    glm::dvec3 postInvalidationFeetMeters{0.0, 7.25, 0.0};
+    double postInvalidationVerticalVelocity = 0.0;
+    for (int stepIndex = 0; stepIndex < 60; ++stepIndex) {
+        const SurfacePlayerCollisionResult step =
+            collision.move(originalExplorer, &flatReferenceRelief, planetRadiusMeters, postInvalidationFeetMeters,
+                           {0.0, 0.0, 0.0}, 0.0, postInvalidationVerticalVelocity, false, 9.81, 1.0 / 60.0);
+        postInvalidationFeetMeters = step.feetMeters;
+        postInvalidationVerticalVelocity = step.verticalMetersPerSecond;
+    }
+    if (collision.hasActiveVolumetricTerrainCollision() || postInvalidationFeetMeters.y > 5.0) {
+        std::fprintf(stderr,
+                     "[FAIL] LocalSdfCollision: stale arch roof survived invalidateTerrain (active=%d y=%.2fm)\n",
+                     collision.hasActiveVolumetricTerrainCollision() ? 1 : 0, postInvalidationFeetMeters.y);
+        return false;
+    }
+
+    // (b) Verify chart frame orientation mismatch at identical local chartMeters = (0, 0) rejects the stale field.
+    const glm::dvec3 localOriginFeetMeters{0.0, 0.05, 0.0};
+    if (!canUseLocalSignedDistanceCollisionField(originalExplorer, archField, planetRadiusMeters,
+                                                 localOriginFeetMeters)) {
+        std::fprintf(stderr, "[FAIL] LocalSdfCollision: matching chart frame unexpectedly rejected\n");
+        return false;
+    }
+
+    SurfaceExplorer relocatedExplorer = placeSurfaceExplorer({1.0, 0.0, 0.0});
+    static_cast<void>(alignTerrainChart(relocatedExplorer, planetRadiusMeters));
+    relocatedExplorer.flying = false;
+    relocatedExplorer.chartMeters = {0.0, 0.0};
+    relocatedExplorer.altitudeMeters = 0.0;
+    if (canUseLocalSignedDistanceCollisionField(relocatedExplorer, archField, planetRadiusMeters,
+                                                localOriginFeetMeters)) {
+        std::fprintf(stderr, "[FAIL] LocalSdfCollision: relocated chart up/east frame accepted stale SDF bubble\n");
+        return false;
+    }
+
+    SurfaceExplorer reanchoredExplorer = originalExplorer;
+    constexpr double smallReanchorAngleRadians = 1.0e-4;
+    reanchoredExplorer.up = glm::normalize(originalExplorer.up * std::cos(smallReanchorAngleRadians) +
+                                           originalExplorer.east * std::sin(smallReanchorAngleRadians));
+    reanchoredExplorer.east = glm::normalize(glm::cross(reanchoredExplorer.south, reanchoredExplorer.up));
+    if (canUseLocalSignedDistanceCollisionField(reanchoredExplorer, archField, planetRadiusMeters,
+                                                localOriginFeetMeters)) {
+        std::fprintf(stderr, "[FAIL] LocalSdfCollision: small chart re-anchor accepted stale SDF bubble\n");
+        return false;
+    }
+
+    SurfaceExplorer rotatedTangentExplorer = originalExplorer;
+    rotatedTangentExplorer.east = originalExplorer.south;
+    rotatedTangentExplorer.south = -originalExplorer.east;
+    if (canUseLocalSignedDistanceCollisionField(rotatedTangentExplorer, archField, planetRadiusMeters,
+                                                localOriginFeetMeters)) {
+        std::fprintf(stderr, "[FAIL] LocalSdfCollision: rotated chartEast frame accepted stale SDF bubble\n");
+        return false;
+    }
+
+    // Even if a stale field is still pending on SurfacePlayerCollision, moving on a different chart frame must reject
+    // it and fall back to the 2.5D relief rather than keeping the old chart's arch roof solid.
+    collision.setLocalSignedDistanceField(archField);
+    glm::dvec3 relocatedFeetMeters{0.0, 7.25, 0.0};
+    double relocatedVerticalVelocity = 0.0;
+    for (int stepIndex = 0; stepIndex < 60; ++stepIndex) {
+        const SurfacePlayerCollisionResult step =
+            collision.move(relocatedExplorer, &flatReferenceRelief, planetRadiusMeters, relocatedFeetMeters,
+                           {0.0, 0.0, 0.0}, 0.0, relocatedVerticalVelocity, false, 9.81, 1.0 / 60.0);
+        relocatedFeetMeters = step.feetMeters;
+        relocatedVerticalVelocity = step.verticalMetersPerSecond;
+    }
+    if (collision.hasActiveVolumetricTerrainCollision() || relocatedFeetMeters.y > 5.0) {
+        std::fprintf(stderr,
+                     "[FAIL] LocalSdfCollision: SurfacePlayerCollision::move reused stale chart SDF bubble (active=%d "
+                     "y=%.2fm)\n",
+                     collision.hasActiveVolumetricTerrainCollision() ? 1 : 0, relocatedFeetMeters.y);
+        return false;
+    }
+    return true;
+}
+
 [[nodiscard]] bool verifyProceduralRockBoulderMeshes() {
     for (std::uint32_t seed = 0U; seed < 8U; ++seed) {
         const proceduralRockMesh::ProceduralRockMesh mesh = proceduralRockMesh::buildProceduralRockBoulderMesh(seed);
@@ -208,7 +320,7 @@ using namespace surfaceExplorer;
 
 bool checkLocalSignedDistanceCollisionAndRockMeshes() {
     return verifyBinary16AndTrilinearFieldSampling() && verifyArchSurfaceNetsAndJoltNavigation() &&
-           verifyProceduralRockBoulderMeshes();
+           verifyInvalidationAndChartFrameIdentityRejection() && verifyProceduralRockBoulderMeshes();
 }
 
 } // namespace derivean::engine::test

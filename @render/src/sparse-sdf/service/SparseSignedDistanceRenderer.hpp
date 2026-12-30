@@ -2,10 +2,10 @@
 
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
-#include "sparse-sdf/fn/CollisionBubbleReadbackController.hpp"
-#include "sparse-sdf/fn/ColumnContextClipmapUpdater.hpp"
-#include "sparse-sdf/fn/SparseSdfBrickPoolAllocator.hpp"
+#include "sparse-sdf/schema/ColumnContextClipmapState.hpp"
+#include "sparse-sdf/schema/SparseSdfBrickPoolState.hpp"
 #include "sparse-sdf/schema/SparseSdfGpuSchemas.hpp"
+#include "sparse-sdf/service/CollisionBubbleReadbackController.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-player-collision/schema/LocalSignedDistanceCollisionField.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
@@ -28,9 +28,9 @@ class GraphicsDevice;
 namespace sparseSdf {
 
 // RAII owner for Band A (0..150 m) GPU-Driven VolumeStack, 9x9x9 R16_FLOAT Sparse 3D SDF Brick Pool (71.19 MB),
-// 4-ring toroidal R32_UINT indirection clipmaps (0.78 MB), 2-ring toroidal 2D ColumnContextClipmap (10.00 MB),
+// 4-ring toroidal R32_UINT indirection clipmaps (0.88 MB), 2-ring toroidal 2D ColumnContextClipmap (4.00 MB),
 // compute raymarching into Unified Visibility Buffer Channel 6, hybrid 3D SDF AO/Soft Shadows bindings, and async
-// 144 KB Jolt collision bubble readback via SDL_DownloadFromGPUBuffer (total VRAM ~85 MB <= 250 MB).
+// 144 KB Jolt collision bubble readback via SDL_DownloadFromGPUBuffer (total VRAM ~78 MB <= 250 MB).
 class SparseSignedDistanceRenderer final {
   public:
     SparseSignedDistanceRenderer() = default;
@@ -65,11 +65,11 @@ class SparseSignedDistanceRenderer final {
     }
 
     [[nodiscard]] float activeBandACutoutRadiusMeters() const noexcept {
-        return (activeForCurrentFrame_ && brickAllocator_.isWarmedUp()) ? sparseSdfBandACutoutRadiusMeters : 0.0f;
+        return (activeForCurrentFrame_ && brickPoolState_.warmedUp) ? sparseSdfBandACutoutRadiusMeters : 0.0f;
     }
 
     [[nodiscard]] bool hasPendingProgressiveBricks() const noexcept {
-        return activeForCurrentFrame_ && brickAllocator_.hasPendingProgressiveBricks();
+        return activeForCurrentFrame_ && brickPoolState_.hasPendingProgressiveBricks;
     }
 
     [[nodiscard]] SDL_GPUTexture* brickAtlasTexture() const noexcept {
@@ -90,7 +90,7 @@ class SparseSignedDistanceRenderer final {
     }
 
     [[nodiscard]] std::uint32_t activeBrickCount() const noexcept {
-        return brickAllocator_.activeAllocatedSlotCount();
+        return brickPoolState_.activeAllocatedSlotCount;
     }
 
     [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
@@ -139,8 +139,8 @@ class SparseSignedDistanceRenderer final {
     SDL_GPUComputePipeline* evaluateCollisionBubblePipeline_ = nullptr;
     SDL_GPUComputePipeline* raymarchVisibilityPipeline_ = nullptr;
 
-    ColumnContextClipmapUpdater clipmapUpdater_{};
-    SparseSdfBrickPoolAllocator brickAllocator_{};
+    ColumnContextClipmapState clipmapState_{};
+    SparseSdfBrickPoolState brickPoolState_{};
     CollisionBubbleReadbackController collisionBubbleController_{};
     terrainTileManager::TerrainTileFrameIdentity activeFrameIdentity_{};
     SparseSdfGridUniforms activeGridUniforms_{};

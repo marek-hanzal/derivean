@@ -34,9 +34,10 @@ static_assert(localCollisionFieldByteSize == 147'456U);
 
 // Exact IEEE-754 binary16 <-> binary32 conversion (zero hardware F16C assumption, 100% portable C++23).
 [[nodiscard]] inline float decodeBinary16ToFloat(std::uint16_t halfBits) noexcept {
-    const std::uint32_t signBit = static_cast<std::uint32_t>(halfBits & 0x8000U) << 16U;
-    const std::uint32_t exponent = (halfBits >> 10U) & 0x1FU;
-    const std::uint32_t mantissa = halfBits & 0x03FFU;
+    const std::uint32_t rawBits = static_cast<std::uint32_t>(halfBits);
+    const std::uint32_t signBit = (rawBits & 0x8000U) << 16U;
+    const std::uint32_t exponent = (rawBits >> 10U) & 0x1FU;
+    const std::uint32_t mantissa = rawBits & 0x03FFU;
     if (exponent == 0U) {
         if (mantissa == 0U) {
             return std::bit_cast<float>(signBit);
@@ -111,11 +112,12 @@ struct LocalSignedDistanceCollisionField {
             return false;
         }
         const glm::dvec3 local = chartPointMeters - originChartMeters;
-        const double maxEast = static_cast<double>(samplesX - 1U) * voxelSpacingMeters;
-        const double maxElevation = static_cast<double>(samplesY - 1U) * voxelSpacingMeters;
-        const double maxSouth = static_cast<double>(samplesZ - 1U) * voxelSpacingMeters;
-        return local.x >= marginMeters && local.x <= maxEast - marginMeters && local.y >= marginMeters &&
-               local.y <= maxElevation - marginMeters && local.z >= marginMeters && local.z <= maxSouth - marginMeters;
+        const double maximumEast = static_cast<double>(samplesX - 1U) * voxelSpacingMeters;
+        const double maximumElevation = static_cast<double>(samplesY - 1U) * voxelSpacingMeters;
+        const double maximumSouth = static_cast<double>(samplesZ - 1U) * voxelSpacingMeters;
+        return local.x >= marginMeters && local.x <= maximumEast - marginMeters && local.y >= marginMeters &&
+               local.y <= maximumElevation - marginMeters && local.z >= marginMeters &&
+               local.z <= maximumSouth - marginMeters;
     }
 
     [[nodiscard]] double sampleSignedDistanceMeters(glm::dvec3 chartPointMeters) const noexcept {

@@ -1,0 +1,86 @@
+#pragma once
+
+#include "sparse-sdf/schema/ColumnContextClipmapState.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+
+namespace derivean::render::sparseSdf {
+
+// Coarse pre-pass surface height & upward/downward overhang margin envelope query over a brick footprint
+// [minimumEastMeters..maximumEastMeters] x [minimumSouthMeters..maximumSouthMeters] used BEFORE allocating brick pool
+// slots (zero VRAM wasted on air or deep bedrock).
+inline void queryColumnContextElevationEnvelopeMeters(const ColumnContextClipmapState& clipmapState,
+                                                      float minimumEastMeters, float maximumEastMeters,
+                                                      float minimumSouthMeters, float maximumSouthMeters,
+                                                      float& minimumElevationMetersOut,
+                                                      float& maximumElevationMetersOut, float& upwardMarginMetersOut,
+                                                      float& downwardMarginMetersOut) noexcept {
+    const auto queryRing = [&](const ToroidalClipmapRingState& ring, bool allowBoundaryClamp) noexcept -> bool {
+        if (!ring.initialized || clipmapState.cpuCells.empty()) {
+            return false;
+        }
+        const float minimumCellX = minimumEastMeters / ring.cellSpacingMeters - static_cast<float>(ring.originCellX);
+        const float maximumCellX = maximumEastMeters / ring.cellSpacingMeters - static_cast<float>(ring.originCellX);
+        const float minimumCellZ = minimumSouthMeters / ring.cellSpacingMeters - static_cast<float>(ring.originCellZ);
+        const float maximumCellZ = maximumSouthMeters / ring.cellSpacingMeters - static_cast<float>(ring.originCellZ);
+        const float maximumValidIndex = static_cast<float>(ring.gridSide - 1U);
+        if (!allowBoundaryClamp && (minimumCellX < 0.0f || minimumCellZ < 0.0f || maximumCellX >= maximumValidIndex ||
+                                    maximumCellZ >= maximumValidIndex)) {
+            return false;
+        }
+        const std::int32_t minimumGridX = std::clamp<std::int32_t>(
+            static_cast<std::int32_t>(std::floor(minimumCellX)) - 1, 0, static_cast<std::int32_t>(ring.gridSide - 1U));
+        const std::int32_t maximumGridX = std::clamp<std::int32_t>(
+            static_cast<std::int32_t>(std::ceil(maximumCellX)) + 1, 0, static_cast<std::int32_t>(ring.gridSide - 1U));
+        const std::int32_t minimumGridZ = std::clamp<std::int32_t>(
+            static_cast<std::int32_t>(std::floor(minimumCellZ)) - 1, 0, static_cast<std::int32_t>(ring.gridSide - 1U));
+        const std::int32_t maximumGridZ = std::clamp<std::int32_t>(
+            static_cast<std::int32_t>(std::ceil(maximumCellZ)) + 1, 0, static_cast<std::int32_t>(ring.gridSide - 1U));
+        const std::uint32_t mask = ring.gridSide - 1U;
+        float minimumElevation = std::numeric_limits<float>::infinity();
+        float maximumElevation = -std::numeric_limits<float>::infinity();
+        float maximumUpward = 1.75f;
+        float maximumDownward = 1.75f;
+        for (std::int32_t gridIndexZ = minimumGridZ; gridIndexZ <= maximumGridZ; ++gridIndexZ) {
+            const std::uint32_t wrapZ = static_cast<std::uint32_t>(ring.originCellZ + gridIndexZ) & mask;
+            const std::uint32_t rowBase = ring.bufferBaseCellOffset + wrapZ * ring.gridSide;
+            for (std::int32_t gridIndexX = minimumGridX; gridIndexX <= maximumGridX; ++gridIndexX) {
+                const std::uint32_t wrapX = static_cast<std::uint32_t>(ring.originCellX + gridIndexX) & mask;
+                const std::uint32_t slot = rowBase + wrapX;
+                const float columnElevation = clipmapState.cpuCells[slot].elevationAndWater.x;
+                minimumElevation = std::min(minimumElevation, columnElevation);
+                maximumElevation = std::max(maximumElevation, columnElevation);
+                maximumUpward = std::max(maximumUpward, clipmapState.cpuUpwardMarginsMeters[slot]);
+                maximumDownward = std::max(maximumDownward, clipmapState.cpuDownwardMarginsMeters[slot]);
+            }
+        }
+        minimumElevationMetersOut = minimumElevation;
+        maximumElevationMetersOut = maximumElevation;
+        upwardMarginMetersOut = maximumUpward;
+        downwardMarginMetersOut = maximumDownward;
+        return std::isfinite(minimumElevation) && std::isfinite(maximumElevation);
+    };
+    if (!queryRing(clipmapState.ring0, false) && !queryRing(clipmapState.ring1, true)) {
+        minimumElevationMetersOut = -1000.0f;
+        maximumElevationMetersOut = 1000.0f;
+        upwardMarginMetersOut = 12.0f;
+        downwardMarginMetersOut = 12.0f;
+    }
+}
+
+[[nodiscard]] inline float sampleColumnContextCenterSurfaceElevationMeters(
+    const ColumnContextClipmapState& clipmapState, float chartEastMeters, float chartSouthMeters) noexcept {
+    float minimumElevation = 0.0f;
+    float maximumElevation = 0.0f;
+    float unusedUpward = 0.0f;
+    float unusedDownward = 0.0f;
+    queryColumnContextElevationEnvelopeMeters(clipmapState, chartEastMeters, chartEastMeters, chartSouthMeters,
+                                              chartSouthMeters, minimumElevation, maximumElevation, unusedUpward,
+                                              unusedDownward);
+    return 0.5f * (minimumElevation + maximumElevation);
+}
+
+} // namespace derivean::render::sparseSdf

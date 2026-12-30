@@ -1,3 +1,5 @@
+// Cohesive application-layer PlanetControl facade (255 lines): owns PlanetRun plus viewport, map-cache, surface,
+// flow, hazard, and presentation states behind one synchronized command boundary.
 #pragma once
 
 #include "planet-run/service/PlanetRun.hpp"
