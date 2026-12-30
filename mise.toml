@@ -11,7 +11,7 @@ description = "Build and launch DeRivean desktop application in inspector mode"
 run = "mise -C @app run inspect"
 
 [tasks.mcp]
-description = "Serve the local Codex bridge without launching the game"
+description = "Serve the local MCP bridge without launching the game"
 quiet = true
 dir = "{{ config_root }}"
 run = "{% if os() == 'windows' %}python{% else %}python3{% endif %} @app/tools/derivean_mcp.py"
