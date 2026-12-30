@@ -1,4 +1,4 @@
-// Cohesive direct terrain-archetype context sampler (301 lines): resolves Delaunay planetary columns, impact craters,
+// Cohesive direct terrain-archetype context sampler (304 lines): resolves Delaunay planetary columns, impact craters,
 // raw SCVT hydrosphere/sea-ice decomposition, local surface flow overlays, live edit ledgers, and non-planetary relief.
 #include "terrain-archetypes/fn/SampleWorldArchetypeContext.hpp"
 
@@ -15,6 +15,7 @@
 #include "terrain-archetypes/fn/InternalDirectColumnAttributeInterpolation.hpp"
 #include "terrain-archetypes/fn/InternalDirectColumnTriangleCacheHelpers.hpp"
 #include "terrain-archetypes/fn/InternalDirectLiveReliefDeltas.hpp"
+#include "terrain-archetypes/fn/InternalSeaLevelReference.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
@@ -243,6 +244,8 @@ WorldArchetypeContext sampleWorldArchetypeContextFromPlanetaryReliefDirect(
     }
 
     context.elevationMeters = solidElevationMeters;
+    context.seaLevelReferenceMeters =
+        detail::resolvePlanetarySurfaceReliefSeaLevelReferenceMeters(planetary, triangleCache);
     context.solidSeabedElevationMeters = solidElevationMeters;
     context.worldPositionMeters = core::scaleVector(unitDirection, resolvedRadiusMeters + solidElevationMeters);
     return applyLiveArchetypeEvents(context, liveEvents);

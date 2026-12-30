@@ -6,6 +6,8 @@
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeCatalogScoring.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
+#include "terrain-archetypes/fn/InternalElevationAboveSeaLevel.hpp"
+#include "terrain-archetypes/fn/InternalSeaLevelReference.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
@@ -103,16 +105,17 @@ PlanetArchetypeCatalog buildPlanetArchetypeCatalog(const simulation::planetColum
     const std::uint32_t totalColumnCount = columns.columnCount();
     catalog.totalColumnCount = totalColumnCount;
 
+    const double seaLevelReferenceMeters = detail::computePlanetColumnsSeaLevelReferenceMeters(columns, workQueue);
     std::vector<EvaluatedColumnSummary> columnSummaries(totalColumnCount);
     const auto evaluateColumn = [&](std::size_t index) {
         const auto columnIndex = static_cast<std::uint32_t>(index);
         const WorldArchetypeContext context =
-            buildWorldArchetypeContextFromPlanetColumn(columns, columnIndex, liveEvents);
+            buildWorldArchetypeContextFromPlanetColumn(columns, columnIndex, liveEvents, seaLevelReferenceMeters);
         const RegionalArchetypeWeights weights = evaluateRegionalArchetype(context, debugSettings);
         columnSummaries[index] = EvaluatedColumnSummary{
             .primaryIdentifier = weights.primaryIdentifier,
             .representativeScore = detail::computeRepresentativeColumnScore(context, weights),
-            .elevationMeters = context.elevationMeters,
+            .elevationMeters = detail::computeElevationAboveSeaLevelMeters(context),
             .surfaceTemperatureKelvin = context.surfaceTemperatureKelvin,
             .waterDepthMeters = context.waterDepthMeters,
             .surfaceLiquidFraction = context.surfaceLiquidFraction,

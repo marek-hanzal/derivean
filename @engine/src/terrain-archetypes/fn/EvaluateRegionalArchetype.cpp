@@ -22,6 +22,7 @@ ArchetypeTileRevisionSignature computeArchetypeTileRevisionSignature(
     structuralHash = detail::combineSignatureHashDouble(structuralHash, worldContext.unitDirection.coordinateY);
     structuralHash = detail::combineSignatureHashDouble(structuralHash, worldContext.unitDirection.coordinateZ);
     structuralHash = detail::combineSignatureHashDouble(structuralHash, worldContext.elevationMeters);
+    structuralHash = detail::combineSignatureHashDouble(structuralHash, worldContext.seaLevelReferenceMeters);
     structuralHash = detail::combineSignatureHashDouble(structuralHash, worldContext.solidSeabedElevationMeters);
     structuralHash = detail::combineSignatureHashDouble(structuralHash, worldContext.lithosphereThicknessMeters);
     structuralHash = detail::combineSignatureHashDouble(structuralHash, worldContext.crustalTotalThicknessMeters);

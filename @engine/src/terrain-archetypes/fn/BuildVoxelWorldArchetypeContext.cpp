@@ -47,6 +47,7 @@ WorldArchetypeContext buildWorldArchetypeContextFromSurfaceMaterialSample(
     context.hasNearbyWaterSurface = ocean.hasNearbyWaterSurface;
     if (ocean.hasNearbyWaterSurface && std::isfinite(ocean.waterSurfaceReferenceElevationMeters)) {
         context.waterSurfaceReferenceElevationMeters = ocean.waterSurfaceReferenceElevationMeters;
+        context.seaLevelReferenceMeters = ocean.waterSurfaceReferenceElevationMeters;
     }
     if (ocean.hasWater) {
         context.elevationMeters = detail::sanitizeFiniteDouble(ocean.solidBedElevationMeters, context.elevationMeters);
@@ -56,6 +57,7 @@ WorldArchetypeContext buildWorldArchetypeContextFromSurfaceMaterialSample(
         context.waterDepthMeters = detail::sanitizeNonNegativeDouble(ocean.effectiveWaterDepthMeters);
         context.waterSurfaceReferenceElevationMeters = detail::sanitizeFiniteDouble(
             ocean.waterSurfaceReferenceElevationMeters, context.elevationMeters + context.waterDepthMeters);
+        context.seaLevelReferenceMeters = context.waterSurfaceReferenceElevationMeters;
         context.surfaceIceFraction = detail::sanitizeClampedUnitDouble(ocean.seaIceConcentrationFraction);
         context.seaIceBlendWeight = static_cast<float>(detail::sanitizeClampedUnitDouble(ocean.seaIceBlendWeight));
         context.seaIceFreeboardDeltaMeters = detail::sanitizeNonNegativeDouble(ocean.seaIceFreeboardDeltaMeters);

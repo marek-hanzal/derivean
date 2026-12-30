@@ -1,6 +1,7 @@
 #pragma once
 
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
+#include "terrain-archetypes/fn/InternalElevationAboveSeaLevel.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicPlanetaryBasis.hpp"
 #include "terrain-archetypes/fn/InternalPlanetaryLandformOperators.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
@@ -28,7 +29,7 @@ struct StratifiedFaceIncisionSample {
                                            sanitizeNonNegativeDouble(worldContext.carbonateThicknessMeters);
     const double sedimentVigor = evaluateHermiteSmoothStep(20.0, 260.0, sedimentThicknessMeters);
     const double elevationVigor =
-        evaluateHermiteSmoothStep(150.0, 1'100.0, sanitizeFiniteDouble(worldContext.elevationMeters, 0.0));
+        evaluateHermiteSmoothStep(150.0, 1'100.0, computeElevationAboveSeaLevelMeters(worldContext));
     const double lithificationVigor =
         evaluateHermiteSmoothStep(0.35, 0.85, sanitizeClampedUnitDouble(worldContext.sedimentLithificationFraction));
     return std::clamp(0.82 + 0.28 * (0.45 * sedimentVigor + 0.35 * elevationVigor + 0.20 * lithificationVigor), 0.82,

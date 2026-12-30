@@ -2,6 +2,7 @@
 
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeNoiseGradient.hpp"
+#include "terrain-archetypes/fn/InternalElevationAboveSeaLevel.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicPlanetaryBasis.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
@@ -130,7 +131,7 @@ struct OrogenicDomainWarpSample {
 
 [[nodiscard]] inline double computeOrogenicReliefVigor(const WorldArchetypeContext& worldContext) noexcept {
     const double elevationVigor =
-        evaluateHermiteSmoothStep(550.0, 2'200.0, sanitizeFiniteDouble(worldContext.elevationMeters));
+        evaluateHermiteSmoothStep(550.0, 2'200.0, computeElevationAboveSeaLevelMeters(worldContext));
     const double crustalVigor = evaluateHermiteSmoothStep(
         32'000.0, 48'000.0, sanitizeNonNegativeDouble(worldContext.crustalTotalThicknessMeters));
     const double deformationVigor =

@@ -8,6 +8,7 @@
 #include "vector/schema/Vector3Double.hpp"
 
 #include <cstdint>
+#include <limits>
 
 namespace derivean::engine::terrainArchetypes {
 
@@ -16,9 +17,11 @@ namespace derivean::engine::terrainArchetypes {
                                                              const LiveArchetypeEvents& liveEvents) noexcept;
 
 // Builds a read-only WorldArchetypeContext strictly from committed PlanetColumns state at columnIndex.
+// Pass a precomputed seaLevelReferenceMetersOverride during batch sweeps to avoid redundant O(N) datum scans.
 [[nodiscard]] WorldArchetypeContext buildWorldArchetypeContextFromPlanetColumn(
     const simulation::planetColumns::PlanetColumns& columns, std::uint32_t columnIndex,
-    const LiveArchetypeEvents& liveEvents = {}) noexcept;
+    const LiveArchetypeEvents& liveEvents = {},
+    double seaLevelReferenceMetersOverride = std::numeric_limits<double>::quiet_NaN()) noexcept;
 
 // Builds a WorldArchetypeContext from a quantized SurfaceVoxelColumn plus optional base column context and live events.
 [[nodiscard]] WorldArchetypeContext buildWorldArchetypeContextFromSurfaceVoxelColumn(

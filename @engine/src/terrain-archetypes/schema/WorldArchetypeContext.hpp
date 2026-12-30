@@ -16,6 +16,7 @@ struct WorldArchetypeContext {
     core::Vector3Double worldPositionMeters{0.0, 6'371'000.0, 0.0};
     double planetRadiusMeters = 6'371'000.0;
     double elevationMeters = 0.0;
+    double seaLevelReferenceMeters = 0.0;
     double solidSeabedElevationMeters = 0.0;
     double surfaceTemperatureKelvin = 288.15;
     double surfaceLiquidFraction = 0.0;
@@ -80,6 +81,7 @@ struct WorldArchetypeContext {
              *geologicalStackRecipeOverride == *other.geologicalStackRecipeOverride);
         return unitDirection == other.unitDirection && worldPositionMeters == other.worldPositionMeters &&
                planetRadiusMeters == other.planetRadiusMeters && elevationMeters == other.elevationMeters &&
+               seaLevelReferenceMeters == other.seaLevelReferenceMeters &&
                solidSeabedElevationMeters == other.solidSeabedElevationMeters &&
                surfaceTemperatureKelvin == other.surfaceTemperatureKelvin &&
                surfaceLiquidFraction == other.surfaceLiquidFraction && waterDepthMeters == other.waterDepthMeters &&

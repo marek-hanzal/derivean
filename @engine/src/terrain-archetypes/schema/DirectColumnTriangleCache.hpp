@@ -94,6 +94,9 @@ struct DirectColumnTriangleCache {
 
     std::array<CachedTriangleEntry, slotCapacity> entries{};
     std::uint64_t generation = 1U;
+    const surfaceExplorer::PlanetarySurfaceRelief* cachedSeaLevelPlanetaryPointer = nullptr;
+    std::uint64_t cachedSeaLevelGeneration = 0U;
+    double cachedSeaLevelReferenceMeters = 0.0;
 };
 
 } // namespace derivean::engine::terrainArchetypes

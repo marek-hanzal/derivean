@@ -6,6 +6,7 @@
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalColumnProvenanceHelpers.hpp"
+#include "terrain-archetypes/fn/InternalSeaLevelReference.hpp"
 #include "vector/fn/SphericalGeometry.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
@@ -101,7 +102,7 @@ WorldArchetypeContext applyLiveArchetypeEvents(const WorldArchetypeContext& base
 
 WorldArchetypeContext buildWorldArchetypeContextFromPlanetColumn(
     const simulation::planetColumns::PlanetColumns& columns, std::uint32_t columnIndex,
-    const LiveArchetypeEvents& liveEvents) noexcept {
+    const LiveArchetypeEvents& liveEvents, double seaLevelReferenceMetersOverride) noexcept {
     WorldArchetypeContext context{};
     context.planetSeed = columns.parameters.seed;
     context.sourceRevision = columns.revision;
@@ -121,6 +122,10 @@ WorldArchetypeContext buildWorldArchetypeContextFromPlanetColumn(
                                 ? detail::sanitizeUnitDirectionVector(grid.cellDirections[columnIndex])
                                 : core::Vector3Double{0.0, 1.0, 0.0};
     context.elevationMeters = detail::readColumnScalarOrDefault(columns.elevationMeters, columnIndex, 0.0);
+    context.seaLevelReferenceMeters =
+        std::isfinite(seaLevelReferenceMetersOverride)
+            ? seaLevelReferenceMetersOverride
+            : detail::computePlanetColumnsSeaLevelDatumSingleThreaded(columns).seaLevelReferenceMeters;
     context.solidSeabedElevationMeters = context.elevationMeters;
     context.worldPositionMeters =
         core::scaleVector(context.unitDirection, resolvedRadiusMeters + context.elevationMeters);

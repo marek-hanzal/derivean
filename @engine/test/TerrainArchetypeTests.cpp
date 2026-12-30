@@ -15,6 +15,7 @@
 #include "terrain-archetypes/TerrainArchetypeOrogenicChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypePillarFieldChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypePrismaticChecks.hpp"
+#include "terrain-archetypes/TerrainArchetypeSeaLevelChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeStratifiedIncisionChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeTerrestrialFluidChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeTestHelpers.hpp"
@@ -218,7 +219,8 @@ namespace {
         !detail::verifyErodedReliefAndSharpGeologicalTransitions() ||
         !detail::verifyBolideImpactFieldArchetype(stepZeroColumns, fourThreadQueue) ||
         !detail::verifyTerrestrialChannelFluidArchetypes() || !detail::verifyTerrainArchetypeTileCaches(**snapshot) ||
-        !detail::verifyTerrainArchetypeLayeredCompositionAndBandBTiming(stepZeroColumns, fourThreadQueue)) {
+        !detail::verifyTerrainArchetypeLayeredCompositionAndBandBTiming(stepZeroColumns, fourThreadQueue) ||
+        !detail::verifySeaLevelTranslationInvarianceAndBoundaries(stepZeroColumns, fourThreadQueue)) {
         return false;
     }
 
