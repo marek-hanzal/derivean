@@ -1,4 +1,4 @@
-// Cohesive RAII GPU service (320 lines): owns portable 32-bit Visibility Buffer targets, shared Reversed-Z Hi-Z
+// Cohesive RAII GPU service (321 lines): owns portable 32-bit Visibility Buffer targets, shared Reversed-Z Hi-Z
 // occlusion pyramid, draw-metadata upload, analytical compute resolve dispatch, and deferred fullscreen shading.
 #include "visibility-buffer/service/VisibilityBufferRenderer.hpp"
 
@@ -284,11 +284,11 @@ void VisibilityBufferRenderer::recordDeferredSurfaceShadingDraw(
     }
     const auto started = std::chrono::steady_clock::now();
     SDL_BindGPUGraphicsPipeline(renderPass, pipeline);
-    detail::bindDeferredShadingSamplers(
-        renderPass, bindings.surfaceClipmap, bindings.volumetricCloudNoise, bindings.atmosphereLookupTextures,
-        bindings.cascadeShadowRenderer, bindings.screenSpaceOcclusion, bindings.sparseSignedDistanceRenderer,
-        bindings.sdfGlobalIlluminationRenderer, bindings.proceduralPbrTextureCache, fallbackTextures_,
-        linearClampSampler_, nearestClampSampler_);
+    detail::bindDeferredShadingSamplers(renderPass, bindings.surfaceClipmap, bindings.volumetricCloudNoise,
+                                        bindings.atmosphereLookupTextures, bindings.cascadeShadowRenderer,
+                                        bindings.screenSpaceOcclusion, bindings.sparseSignedDistanceRenderer,
+                                        bindings.sdfGlobalIlluminationRenderer, bindings.proceduralPbrTextureCache,
+                                        fallbackTextures_, linearClampSampler_, nearestClampSampler_);
     SDL_GPUBuffer* sparseSdfGridStateBuffer =
         (bindings.sparseSignedDistanceRenderer != nullptr &&
          bindings.sparseSignedDistanceRenderer->isActiveForCurrentFrame() &&

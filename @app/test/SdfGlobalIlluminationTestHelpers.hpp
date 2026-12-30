@@ -1,5 +1,5 @@
-// Cohesive GPU test helper header (276 lines): frame capture, isolated 2-pass timing & VRAM benchmark, and
-// multi-archetype GI OFF vs GI ON vs GI ON + TAA PNG export helpers for Issue #621 verification.
+// Cohesive GPU test helper header (508 lines): frame capture, isolated 2-pass timing & VRAM benchmark, planetary
+// plain fixture, submerged translucent-water temporal convergence helper, and A/B PNG export for Issue #621.
 #pragma once
 
 #include "SurfaceLightingFixtures.hpp"
@@ -21,8 +21,12 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <glm/geometric.hpp>
+#include <glm/gtc/packing.hpp>
+#include <glm/mat4x4.hpp>
+#include <glm/vec4.hpp>
 #include <numbers>
 #include <string>
 #include <vector>
@@ -163,6 +167,12 @@ struct SdfGlobalIlluminationTimingMeasurement {
             temporalFrame.active = withTemporal;
             temporalFrame.resetHistory = false;
             temporalFrame.accumulatedHistoryFrameCount = 8U;
+            // Populate exact stationary depth row (row 3 = {view.look, 0}) so isolated temporal timing executes the
+            // full 2x2 opaque-guide disocclusion, history fetch, and neighborhood-clamping path on every pixel.
+            temporalFrame.previousUnjitteredViewProjectionInCurrentChart[0][3] = static_cast<float>(view.look.x);
+            temporalFrame.previousUnjitteredViewProjectionInCurrentChart[1][3] = static_cast<float>(view.look.y);
+            temporalFrame.previousUnjitteredViewProjectionInCurrentChart[2][3] = static_cast<float>(view.look.z);
+            temporalFrame.previousUnjitteredViewProjectionInCurrentChart[3][3] = 0.0f;
             const auto started = std::chrono::steady_clock::now();
             bool recorded = true;
             for (std::uint32_t iteration = 0U; iteration < iterationCount; ++iteration) {
@@ -233,7 +243,7 @@ inline void captureSdfGlobalIlluminationComparisonSet(
     disabledOptions.sdfGlobalIlluminationEnabled = false;
     disabledOptions.temporalAntialiasingEnabled = false;
     PresentedFrame::Surface disabledImage{nullptr, SDL_DestroySurface};
-    for (int pass = 0; pass < 2; ++pass) {
+    for (int pass = 0; pass < 5; ++pass) {
         disabledImage = renderSdfGlobalIlluminationFrame(graphicsDevice, surfaceRenderer, skyTextures, depthTarget,
                                                          explorer, fixture.planetRadiusMeters, aspectRatio, skyLayout,
                                                          fixture.relief, disabledOptions, widthPixels, heightPixels);
@@ -271,6 +281,228 @@ inline void captureSdfGlobalIlluminationComparisonSet(
         SDL_SavePNG(temporalEnabledImage.get(),
                     (captureDirectory / (std::string(outputPrefix) + "_gi_on_taa.png")).string().c_str());
     }
+}
+
+struct SubmergedWaterTemporalResult {
+    bool passed = false;
+    bool hasTranslucentWater = false;
+    bool globalIlluminationActive = false;
+    double rawGlobalIlluminationDelta = 0.0;
+    double resolvedGlobalIlluminationDelta = 0.0;
+    double lateImageLuminanceDelta = 0.0;
+};
+
+[[nodiscard]] inline bool downloadHalfResolutionGlobalIlluminationPatch(render::device::GraphicsDevice& graphicsDevice,
+                                                                        SDL_GPUTexture* texture, std::uint32_t originX,
+                                                                        std::uint32_t originY, std::uint32_t width,
+                                                                        std::uint32_t height,
+                                                                        std::vector<glm::vec4>& texelsOut) {
+    SDL_GPUDevice* const device = graphicsDevice.deviceHandle();
+    if (device == nullptr || texture == nullptr || width == 0U || height == 0U) {
+        return false;
+    }
+    const std::size_t texelCount = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
+    const std::uint32_t transferByteCount = static_cast<std::uint32_t>(texelCount * 8U);
+    const SDL_GPUTransferBufferCreateInfo transferDescription{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, transferByteCount,
+                                                              0U};
+    SDL_GPUTransferBuffer* transferBuffer = SDL_CreateGPUTransferBuffer(device, &transferDescription);
+    if (transferBuffer == nullptr) {
+        return false;
+    }
+    SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(device);
+    if (commandBuffer == nullptr) {
+        SDL_ReleaseGPUTransferBuffer(device, transferBuffer);
+        return false;
+    }
+    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
+    if (copyPass == nullptr) {
+        SDL_CancelGPUCommandBuffer(commandBuffer);
+        SDL_ReleaseGPUTransferBuffer(device, transferBuffer);
+        return false;
+    }
+    const SDL_GPUTextureRegion sourceRegion{texture, 0U, 0U, originX, originY, 0U, width, height, 1U};
+    const SDL_GPUTextureTransferInfo destinationInfo{transferBuffer, 0U, width, height};
+    SDL_DownloadFromGPUTexture(copyPass, &sourceRegion, &destinationInfo);
+    SDL_EndGPUCopyPass(copyPass);
+    SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+    if (fence == nullptr) {
+        SDL_ReleaseGPUTransferBuffer(device, transferBuffer);
+        return false;
+    }
+    SDL_WaitForGPUFences(device, true, &fence, 1U);
+    SDL_ReleaseGPUFence(device, fence);
+
+    const void* mapped = SDL_MapGPUTransferBuffer(device, transferBuffer, false);
+    if (mapped == nullptr) {
+        SDL_ReleaseGPUTransferBuffer(device, transferBuffer);
+        return false;
+    }
+    texelsOut.resize(texelCount);
+    const auto* rawHalfWords = static_cast<const std::uint16_t*>(mapped);
+    for (std::size_t index = 0U; index < texelCount; ++index) {
+        texelsOut[index] = {
+            glm::unpackHalf1x16(rawHalfWords[index * 4U + 0U]),
+            glm::unpackHalf1x16(rawHalfWords[index * 4U + 1U]),
+            glm::unpackHalf1x16(rawHalfWords[index * 4U + 2U]),
+            glm::unpackHalf1x16(rawHalfWords[index * 4U + 3U]),
+        };
+    }
+    SDL_UnmapGPUTransferBuffer(device, transferBuffer);
+    SDL_ReleaseGPUTransferBuffer(device, transferBuffer);
+    return true;
+}
+
+[[nodiscard]] inline double measureMeanAbsoluteGlobalIlluminationPatchDelta(const std::vector<glm::vec4>& first,
+                                                                            const std::vector<glm::vec4>& second) {
+    if (first.empty() || first.size() != second.size()) {
+        return 1.0e6;
+    }
+    double sum = 0.0;
+    for (std::size_t index = 0U; index < first.size(); ++index) {
+        const glm::vec4 delta = glm::abs(first[index] - second[index]);
+        sum += static_cast<double>(delta.x + delta.y + delta.z + delta.w) * 0.25;
+    }
+    return sum / static_cast<double>(first.size());
+}
+
+[[nodiscard]] inline engine::surfaceExplorer::SurfaceRelief buildFlatPlanetaryPlainRelief(double planetRadiusMeters) {
+    using namespace engine::surfaceExplorer;
+    const auto sphereGrid =
+        world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(2U, planetRadiusMeters);
+    const std::size_t cellCount = sphereGrid->totalCellCount;
+    auto planetary = std::make_shared<PlanetarySurfaceRelief>();
+    planetary->grid = sphereGrid;
+    planetary->planetSeed = 621U;
+    planetary->referenceRadiusMeters = planetRadiusMeters;
+    planetary->characteristicCellSpacingMeters = 120'000.0;
+    planetary->sourceRunIdentity = 621U;
+    planetary->sourceMatterRevision = 1U;
+    planetary->sourceCrustalSurfaceRevision = 1U;
+    planetary->interpolateDelaunay = true;
+    planetary->cellElevationsMeters.assign(cellCount, 100.0);
+    planetary->cellColumns.assign(cellCount, makeSurfaceVoxelColumn(100.0));
+    planetary->cellSlopeMagnitudes.assign(cellCount, 0.0f);
+    planetary->cellSurfaceTemperaturesKelvin.assign(cellCount, 285.0f);
+    planetary->cellMatteAlbedoRgb.assign(cellCount, glm::vec3{0.42f, 0.42f, 0.42f});
+    planetary->cellPlasticDamages.assign(cellCount, 0.0f);
+    planetary->cellLiquidMassFractions.assign(cellCount, 0.0f);
+    planetary->cellMobileFluidDepthMeters.assign(cellCount, 0.0f);
+    planetary->cellSolidusTemperaturesKelvin.assign(cellCount, 1'180.0f);
+    planetary->cellLiquidusTemperaturesKelvin.assign(cellCount, 1'480.0f);
+    planetary->cellHasNearbyMoltenFluid.assign(cellCount, 0U);
+    planetary->hydrosphere.cellWaterDepthMeters.assign(cellCount, 0.0f);
+    planetary->hydrosphere.cellWaterSurfaceElevationMeters.assign(cellCount, 0.0);
+    planetary->hydrosphere.cellSurfaceIceFraction.assign(cellCount, 0.0f);
+    planetary->hydrosphere.cellSeaIceThicknessMeters.assign(cellCount, 0.0f);
+    planetary->hydrosphere.cellOceanSignificantWaveHeightMeters.assign(cellCount, 0.0f);
+    planetary->hydrosphere.cellOceanPeakWavePeriodSeconds.assign(cellCount, 0.0f);
+    planetary->hydrosphere.cellOceanWindDirectionX.assign(cellCount, 1.0f);
+    planetary->hydrosphere.cellOceanWindDirectionY.assign(cellCount, 0.0f);
+    planetary->hydrosphere.cellOceanWindDirectionZ.assign(cellCount, 0.0f);
+    refreshPlanetarySurfaceReliefBounds(*planetary);
+
+    SurfaceRelief relief{};
+    relief.reference = makeSurfaceVoxelColumn(100.0);
+    relief.planetaryCells = std::move(planetary);
+    relief.sourceRunIdentity = 621U;
+    relief.sourceMatterRevision = 1U;
+    relief.baseRevision = 621U;
+    relief.revision = 621U;
+    return relief;
+}
+
+[[nodiscard]] inline SubmergedWaterTemporalResult verifySubmergedTranslucentWaterTemporalStability(
+    render::device::GraphicsDevice& graphicsDevice, render::world::PlanetSurfaceRenderer& surfaceRenderer,
+    const render::world::SpaceSkyTextures& skyTextures, SDL_GPUTexture* depthTarget,
+    const render::world::PlanetSurfaceDrawOptions& baseOptions, std::uint32_t widthPixels, std::uint32_t heightPixels) {
+    SubmergedWaterTemporalResult result{};
+    surfaceRenderer.setSurfaceLandingGeneration(6217U);
+    engine::surfaceExplorer::SurfaceExplorer explorer = temporalTest::makeTemporalTestExplorer();
+    const ShowcaseArchetypeFixture fixture = buildShowcaseReliefForArchetype("cascades", explorer);
+    if (fixture.poses.empty()) {
+        return result;
+    }
+    const ShowcaseCameraPose& pose = fixture.poses[0U];
+    explorer.chartMeters = pose.chartMeters;
+    explorer.altitudeMeters = pose.altitudeMeters;
+    explorer.yawRadians = pose.yawRadians;
+    explorer.pitchRadians = pose.pitchRadians;
+    const glm::dvec3 sunDirectionWorld =
+        glm::normalize(explorer.east * pose.sunDirectionLocal.x + explorer.up * pose.sunDirectionLocal.y +
+                       explorer.south * pose.sunDirectionLocal.z);
+    const render::world::SpaceSkyLayout skyLayout = makeDirectionalSunSkyLayout(sunDirectionWorld);
+    const float aspectRatio = static_cast<float>(widthPixels) / static_cast<float>(heightPixels);
+
+    // Warm up 4 static frames so Sparse SDF brick quarantine clears and Band A bricks are 100% resident before TAA.
+    render::world::PlanetSurfaceDrawOptions warmupOptions = baseOptions;
+    warmupOptions.sdfGlobalIlluminationEnabled = true;
+    warmupOptions.temporalAntialiasingEnabled = false;
+    warmupOptions.depthTargetWidthPixels = widthPixels;
+    warmupOptions.depthTargetHeightPixels = heightPixels;
+    for (int warmupIndex = 0; warmupIndex < 4; ++warmupIndex) {
+        auto warmupFrame = renderSdfGlobalIlluminationFrame(
+            graphicsDevice, surfaceRenderer, skyTextures, depthTarget, explorer, fixture.planetRadiusMeters,
+            aspectRatio, skyLayout, fixture.relief, warmupOptions, widthPixels, heightPixels);
+        if (!warmupFrame) {
+            return result;
+        }
+    }
+
+    render::world::PlanetSurfaceDrawOptions temporalOptions = warmupOptions;
+    temporalOptions.temporalAntialiasingEnabled = true;
+
+    const std::uint32_t patchOriginX = (widthPixels / 2U) / 5U;
+    const std::uint32_t patchOriginY = ((heightPixels / 2U) * 45U) / 100U;
+    const std::uint32_t patchWidth = ((widthPixels / 2U) * 3U) / 5U;
+    const std::uint32_t patchHeight = ((heightPixels / 2U) * 45U) / 100U;
+
+    std::vector<glm::vec4> rawFrame8;
+    std::vector<glm::vec4> rawFrame9;
+    std::vector<glm::vec4> patchFrame8;
+    std::vector<glm::vec4> patchFrame9;
+    PresentedFrame::Surface imageFrame8{nullptr, SDL_DestroySurface};
+    PresentedFrame::Surface imageFrame9{nullptr, SDL_DestroySurface};
+
+    for (int frameIndex = 0; frameIndex < 10; ++frameIndex) {
+        auto frame = renderSdfGlobalIlluminationFrame(graphicsDevice, surfaceRenderer, skyTextures, depthTarget,
+                                                      explorer, fixture.planetRadiusMeters, aspectRatio, skyLayout,
+                                                      fixture.relief, temporalOptions, widthPixels, heightPixels);
+        if (!frame || !verifyAllPixelsFinite(*frame)) {
+            return result;
+        }
+        if (frameIndex == 8) {
+            imageFrame8 = std::move(frame);
+            if (!downloadHalfResolutionGlobalIlluminationPatch(
+                    graphicsDevice, surfaceRenderer.sdfGlobalIlluminationRenderer().rawTexture(), patchOriginX,
+                    patchOriginY, patchWidth, patchHeight, rawFrame8) ||
+                !downloadHalfResolutionGlobalIlluminationPatch(
+                    graphicsDevice, surfaceRenderer.sdfGlobalIlluminationRenderer().resolvedTexture(), patchOriginX,
+                    patchOriginY, patchWidth, patchHeight, patchFrame8)) {
+                return result;
+            }
+        } else if (frameIndex == 9) {
+            imageFrame9 = std::move(frame);
+            result.hasTranslucentWater = surfaceRenderer.gpuFluidRenderer().hasDrawableTranslucentFluid();
+            result.globalIlluminationActive = surfaceRenderer.sdfGlobalIlluminationRenderer().isActiveThisFrame();
+            if (!downloadHalfResolutionGlobalIlluminationPatch(
+                    graphicsDevice, surfaceRenderer.sdfGlobalIlluminationRenderer().rawTexture(), patchOriginX,
+                    patchOriginY, patchWidth, patchHeight, rawFrame9) ||
+                !downloadHalfResolutionGlobalIlluminationPatch(
+                    graphicsDevice, surfaceRenderer.sdfGlobalIlluminationRenderer().resolvedTexture(), patchOriginX,
+                    patchOriginY, patchWidth, patchHeight, patchFrame9)) {
+                return result;
+            }
+        }
+    }
+
+    result.rawGlobalIlluminationDelta = measureMeanAbsoluteGlobalIlluminationPatchDelta(rawFrame8, rawFrame9);
+    result.resolvedGlobalIlluminationDelta = measureMeanAbsoluteGlobalIlluminationPatchDelta(patchFrame8, patchFrame9);
+    result.lateImageLuminanceDelta = temporalTest::measureMeanAbsoluteLuminanceDifference(*imageFrame8, *imageFrame9);
+    result.passed = result.hasTranslucentWater && result.globalIlluminationActive &&
+                    result.rawGlobalIlluminationDelta > 1.0e-3 && result.resolvedGlobalIlluminationDelta < 0.004 &&
+                    result.resolvedGlobalIlluminationDelta < result.rawGlobalIlluminationDelta * 0.25 &&
+                    result.lateImageLuminanceDelta < 0.65;
+    return result;
 }
 
 } // namespace derivean::application::test::sdfGlobalIlluminationTest

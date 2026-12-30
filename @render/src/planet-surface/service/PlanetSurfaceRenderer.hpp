@@ -1,5 +1,5 @@
-// Cohesive RAII orchestrator header (262 lines): owns all planetary surface sub-renderers (sky, clipmap, shadows,
-// GTAO, Visibility Buffer, TAA, Band A Sparse SDF, 1-bounce SDF GI, meshlets, fluid, surfels, voxels, plumes, bloom).
+// Cohesive RAII orchestrator header (269 lines): owns all planetary surface sub-renderers (sky, clipmap, shadows,
+// GTAO, Visibility Buffer, TAA, Band A Sparse SDF, 1-bounce SDF GI, PBR cache, meshlets, fluid, surfels, bloom).
 #pragma once
 
 #include "cascade-shadows/service/CascadeShadowRenderer.hpp"

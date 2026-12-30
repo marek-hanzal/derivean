@@ -1,4 +1,4 @@
-// Cohesive RAII GPU service (296 lines): owns portable TAA pipelines, ping-pong linear HDR history, reusable
+// Cohesive RAII GPU service (292 lines): owns portable TAA pipelines, ping-pong linear HDR history, reusable
 // half-resolution motion vectors & disocclusion confidence (shared with #621 SDF GI), and chart re-anchor history.
 #include "temporal-antialiasing/service/TemporalAntialiasingRenderer.hpp"
 
@@ -95,7 +95,6 @@ void TemporalAntialiasingRenderer::invalidateHistory() noexcept {
     pendingCameraSnapshot_ = {};
     activeResolvedColorTexture_ = nullptr;
     activeHalfResolutionLinearDepthTexture_ = nullptr;
-    activePreviousHalfResolutionLinearDepthTexture_ = nullptr;
     hasPreparedOpaqueMotionVectors_ = false;
     preparedOpaqueWriteSlotIndex_ = 0U;
     activeContrastAdaptiveSharpeningStrength_ = 0.0f;
@@ -124,7 +123,6 @@ TemporalAntialiasingPreparedFrame TemporalAntialiasingRenderer::prepareFrame(
     const TemporalAntialiasingCameraSnapshot& currentCameraSnapshot, bool enabled) noexcept {
     activeResolvedColorTexture_ = nullptr;
     activeHalfResolutionLinearDepthTexture_ = nullptr;
-    activePreviousHalfResolutionLinearDepthTexture_ = nullptr;
     hasPreparedOpaqueMotionVectors_ = false;
     preparedOpaqueWriteSlotIndex_ = 0U;
     activeContrastAdaptiveSharpeningStrength_ = 0.0f;
@@ -186,7 +184,6 @@ bool TemporalAntialiasingRenderer::recordOpaqueMotionVectorsPass(
     const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms, SDL_GPUBuffer* visibilityDepthBuffer,
     bool hasVisibilityDepth) noexcept {
     hasPreparedOpaqueMotionVectors_ = false;
-    activePreviousHalfResolutionLinearDepthTexture_ = nullptr;
     if (!preparedFrame.active || !isInitialized() || commandBuffer == nullptr) {
         return true;
     }
@@ -217,7 +214,6 @@ bool TemporalAntialiasingRenderer::recordOpaqueMotionVectorsPass(
         return false;
     }
     activeHalfResolutionLinearDepthTexture_ = currentDepthTexture;
-    activePreviousHalfResolutionLinearDepthTexture_ = previousDepthTexture;
     hasPreparedOpaqueMotionVectors_ = true;
     preparedOpaqueWriteSlotIndex_ = preparedFrame.writeHistorySlotIndex;
     return true;

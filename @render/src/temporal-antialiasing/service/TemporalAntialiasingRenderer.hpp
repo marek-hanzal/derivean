@@ -70,10 +70,6 @@ class TemporalAntialiasingRenderer final {
         return activeHalfResolutionLinearDepthTexture_;
     }
 
-    [[nodiscard]] SDL_GPUTexture* previousHalfResolutionLinearDepthTexture() const noexcept {
-        return activePreviousHalfResolutionLinearDepthTexture_;
-    }
-
     [[nodiscard]] bool hasPreparedOpaqueMotionVectors() const noexcept {
         return hasPreparedOpaqueMotionVectors_;
     }
@@ -137,7 +133,6 @@ class TemporalAntialiasingRenderer final {
 
     SDL_GPUTexture* activeResolvedColorTexture_ = nullptr;
     SDL_GPUTexture* activeHalfResolutionLinearDepthTexture_ = nullptr;
-    SDL_GPUTexture* activePreviousHalfResolutionLinearDepthTexture_ = nullptr;
     bool hasPreparedOpaqueMotionVectors_ = false;
     std::uint32_t preparedOpaqueWriteSlotIndex_ = 0U;
     float activeContrastAdaptiveSharpeningStrength_ = 0.0f;

@@ -1,26 +1,24 @@
-// Pass 2 of Band A 1-Bounce 3D SDF Global Illumination: shared-memory 5x5 depth+normal edge-preserving
-// cross-bilateral spatial filter combined with #620 motion-vector / disocclusion-confidence temporal accumulation
-// and soft neighborhood clamping (zero light leaks across corners/walls, zero flicker, sub-viewport safe).
+// Pass 2 of Band A 1-Bounce 3D SDF Global Illumination: shared-memory 13-tap depth+normal edge-preserving
+// cross-bilateral spatial filter combined with #620 opaque motion-vector reprojection, opaque-only previous guide
+// depth/normal disocclusion confidence (immune to post-translucent water depth), and soft neighborhood clamping.
 #include "sdf-global-illumination/SdfGlobalIlluminationCommon.slang"
 
 #ifdef DERIVEAN_DXIL
 Sampler2D rawRadianceAndSkyTexture : register(t0, space0) : register(s0, space0);
 Sampler2D previousHistoryRadianceTexture : register(t1, space0) : register(s1, space0);
 Sampler2D temporalMotionVectorTexture : register(t2, space0) : register(s2, space0);
-Sampler2D temporalDisocclusionConfidenceTexture : register(t3, space0) : register(s3, space0);
-Sampler2D previousHalfResolutionLinearDepthTexture : register(t4, space0) : register(s4, space0);
-Texture2D<uint> currentGuideNormalAndDepthTexture : register(t5, space0);
-Texture2D<uint> previousGuideNormalAndDepthTexture : register(t6, space0);
+Texture2D<uint> currentGuideNormalAndDepthTexture : register(t3, space0);
+Texture2D<uint> previousGuideNormalAndDepthTexture : register(t4, space0);
 WTexture2D<float4> resolvedHistoryOutputTexture : register(u0, space1);
 ConstantBuffer<SdfGlobalIlluminationUniforms> globalIlluminationUniforms : register(b0, space2);
+ConstantBuffer<VisibilityCameraFrameUniforms> cameraFrame : register(b1, space2);
 #else
 // SDL Metal compute ABI binds uniforms first; sampled textures before read-only and read-write storage textures.
 ConstantBuffer<SdfGlobalIlluminationUniforms> globalIlluminationUniforms;
+ConstantBuffer<VisibilityCameraFrameUniforms> cameraFrame;
 Sampler2D rawRadianceAndSkyTexture;
 Sampler2D previousHistoryRadianceTexture;
 Sampler2D temporalMotionVectorTexture;
-Sampler2D temporalDisocclusionConfidenceTexture;
-Sampler2D previousHalfResolutionLinearDepthTexture;
 Texture2D<uint> currentGuideNormalAndDepthTexture;
 Texture2D<uint> previousGuideNormalAndDepthTexture;
 WTexture2D<float4> resolvedHistoryOutputTexture;
@@ -138,8 +136,6 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupIdenti
         const float2 currentHalfTextureCoordinate = (float2(threadIdentifier.xy) + float2(0.5, 0.5)) * inverseHalfSize;
         const float2 motionVectorTargetSpace =
             temporalMotionVectorTexture.SampleLevel(currentHalfTextureCoordinate, 0.0).rg;
-        const float disocclusionConfidence =
-            temporalDisocclusionConfidenceTexture.SampleLevel(currentHalfTextureCoordinate, 0.0).r;
         const float2 previousHalfTextureCoordinate =
             currentHalfTextureCoordinate +
             motionVectorTargetSpace * globalIlluminationUniforms.motionVectorScaleAndInverseTargetSize.xy;
@@ -152,22 +148,62 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupIdenti
             all(previousHalfTextureCoordinate >= minimumViewportTextureCoordinate - inverseHalfSize * 0.5) &&
             all(previousHalfTextureCoordinate <= maximumViewportTextureCoordinate + inverseHalfSize * 0.5);
 
-        if (previousInBounds && disocclusionConfidence > 0.05) {
-            const float2 clampedPreviousTextureCoordinate = clamp(
-                previousHalfTextureCoordinate, minimumViewportTextureCoordinate, maximumViewportTextureCoordinate);
-            const float previousLinearDepthFromTemporalPass =
-                previousHalfResolutionLinearDepthTexture.SampleLevel(clampedPreviousTextureCoordinate, 0.0).r;
-            const int2 previousHalfTexel = clamp(
-                int2(floor(clampedPreviousTextureCoordinate * float2(float(halfWidth), float(halfHeight)))),
-                minimumViewportHalf, maximumViewportHalf);
-            const uint previousGuideWord = previousGuideNormalAndDepthTexture.Load(int3(previousHalfTexel, 0));
-            float3 previousNormalUnit;
-            float previousGuideDepthMeters;
-            unpackSdfGuideNormalAndDepthUint(previousGuideWord, previousNormalUnit, previousGuideDepthMeters);
+        if (previousInBounds) {
+            // Reconstruct expected previous-frame opaque linear depth directly against opaque-only
+            // previousGuideNormalAndDepthTexture so translucent water depth never contaminates GI disocclusion.
+            const float2 viewportOriginPixels = cameraFrame.viewportOriginAndInverseSize.xy;
+            const float2 clampedRepresentativePixel = clamp(
+                float2(threadIdentifier.xy) * 2.0 + float2(1.0, 1.0), viewportOriginPixels + float2(0.5, 0.5),
+                viewportOriginPixels + float2(max(cameraFrame.viewportExtentAndReserved.xy, uint2(1u, 1u))) -
+                    float2(0.5, 0.5));
+            const float2 viewportFraction =
+                (clampedRepresentativePixel - viewportOriginPixels) * cameraFrame.viewportOriginAndInverseSize.zw;
+            const float2 screenNormalizedDevice =
+                float2(viewportFraction.x * 2.0 - 1.0, 1.0 - viewportFraction.y * 2.0);
+            const float2 unjitteredNormalizedDevice =
+                screenNormalizedDevice - cameraFrame.subPixelJitterNormalizedDeviceAndPixels.xy;
+            const float3 eyeRelativeRay =
+                cameraFrame.viewLookAndNearPlaneMeters.xyz +
+                cameraFrame.viewRightScaledAndFarPlaneMeters.xyz * unjitteredNormalizedDevice.x +
+                cameraFrame.viewUpScaledAndReserved.xyz * unjitteredNormalizedDevice.y;
+            const float3 eyeRelativePositionMeters = eyeRelativeRay * centerDepthMeters;
+            const float expectedPreviousOpaqueLinearDepthMeters =
+                dot(globalIlluminationUniforms.previousClipDepthRow.xyz, eyeRelativePositionMeters) +
+                globalIlluminationUniforms.previousClipDepthRow.w;
+            const float nearPlaneMeters = max(cameraFrame.viewLookAndNearPlaneMeters.w, 0.05);
 
-            if (previousLinearDepthFromTemporalPass > 1.0e-4 && previousGuideDepthMeters > 1.0e-4) {
-                const float normalAgreement = smoothstep(0.65, 0.92, dot(centerNormalUnit, previousNormalUnit));
-                const float temporalConfidence = saturate(disocclusionConfidence * normalAgreement);
+            if (expectedPreviousOpaqueLinearDepthMeters > nearPlaneMeters * 0.5) {
+                const float2 clampedPreviousTextureCoordinate = clamp(
+                    previousHalfTextureCoordinate, minimumViewportTextureCoordinate, maximumViewportTextureCoordinate);
+                const float2 continuousPreviousHalfTexel =
+                    clampedPreviousTextureCoordinate * float2(float(halfWidth), float(halfHeight)) - float2(0.5, 0.5);
+                const int2 basePreviousHalfTexel = int2(floor(continuousPreviousHalfTexel));
+                const float depthToleranceMeters = max(0.06 * expectedPreviousOpaqueLinearDepthMeters, 0.25);
+
+                float temporalConfidence = 0.0;
+                [unroll]
+                for (int offsetY = 0; offsetY <= 1; ++offsetY) {
+                    [unroll]
+                    for (int offsetX = 0; offsetX <= 1; ++offsetX) {
+                        const int2 sampleTexel = clamp(basePreviousHalfTexel + int2(offsetX, offsetY),
+                                                       minimumViewportHalf, maximumViewportHalf);
+                        const uint previousGuideWord = previousGuideNormalAndDepthTexture.Load(int3(sampleTexel, 0));
+                        float3 previousNormalUnit;
+                        float previousGuideDepthMeters;
+                        unpackSdfGuideNormalAndDepthUint(previousGuideWord, previousNormalUnit,
+                                                         previousGuideDepthMeters);
+                        if (previousGuideDepthMeters > 1.0e-4) {
+                            const float depthErrorMeters =
+                                abs(previousGuideDepthMeters - expectedPreviousOpaqueLinearDepthMeters);
+                            const float depthConfidence =
+                                1.0 - smoothstep(depthToleranceMeters, depthToleranceMeters * 2.5, depthErrorMeters);
+                            const float normalAgreement =
+                                smoothstep(0.65, 0.92, dot(centerNormalUnit, previousNormalUnit));
+                            temporalConfidence = max(temporalConfidence, depthConfidence * normalAgreement);
+                        }
+                    }
+                }
+
                 if (temporalConfidence > 1.0e-3) {
                     const float4 rawPreviousHistory =
                         previousHistoryRadianceTexture.SampleLevel(clampedPreviousTextureCoordinate, 0.0);

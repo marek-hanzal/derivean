@@ -40,11 +40,11 @@ bool SdfGlobalIlluminationRenderer::initialize(const device::GraphicsDevice& gra
         .resourcePath = "shader/sdf-global-illumination/FilterSdfGlobalIllumination.comp",
         .readOnlyStorageTextureCount = 2U,
         .readWriteStorageTextureCount = 1U,
-        .uniformBufferCount = 1U,
+        .uniformBufferCount = 2U,
         .threadCountX = sdfGlobalIlluminationComputeThreadGroupSize,
         .threadCountY = sdfGlobalIlluminationComputeThreadGroupSize,
         .threadCountZ = 1U,
-        .samplerCount = 5U,
+        .samplerCount = 3U,
     });
 
     if (tracePipeline_ == nullptr || filterPipeline_ == nullptr || !fallbacks_.create(device_)) {
@@ -136,12 +136,9 @@ bool SdfGlobalIlluminationRenderer::recordPasses(
         return false;
     }
 
-    const bool hasPreparedMotionVectors =
-        temporalFrame.active && temporalAntialiasingRenderer != nullptr &&
-        temporalAntialiasingRenderer->hasPreparedOpaqueMotionVectors() &&
-        temporalAntialiasingRenderer->motionVectorTexture() != nullptr &&
-        temporalAntialiasingRenderer->disocclusionConfidenceTexture() != nullptr &&
-        temporalAntialiasingRenderer->previousHalfResolutionLinearDepthTexture() != nullptr;
+    const bool hasPreparedMotionVectors = temporalFrame.active && temporalAntialiasingRenderer != nullptr &&
+                                          temporalAntialiasingRenderer->hasPreparedOpaqueMotionVectors() &&
+                                          temporalAntialiasingRenderer->motionVectorTexture() != nullptr;
     const bool temporalActive = hasPreparedMotionVectors;
     const bool resetHistory =
         !temporalActive || temporalFrame.resetHistory || !resourcesAlreadyMatching || !hasCommittedHistory_;
@@ -161,9 +158,9 @@ bool SdfGlobalIlluminationRenderer::recordPasses(
 
     const bool hasThermalEmission = sparseSignedDistanceRenderer.columnContextClipmapState().hasAnyHighEmissionCells;
     const SdfGlobalIlluminationUniforms uniforms = detail::buildSdfGlobalIlluminationUniforms(
-        resources_, cameraFrameUniforms, nextFrameSequenceIndex,
-        resetHistory ? 0U : temporalFrame.accumulatedHistoryFrameCount, temporalActive, resetHistory,
-        hasClipmapRadiance, hasThermalEmission);
+        resources_, cameraFrameUniforms, temporalFrame.previousUnjitteredViewProjectionInCurrentChart,
+        nextFrameSequenceIndex, resetHistory ? 0U : temporalFrame.accumulatedHistoryFrameCount, temporalActive,
+        resetHistory, hasClipmapRadiance, hasThermalEmission);
 
     SDL_GPUTexture* const currentGuideTexture = resources_.guideNormalAndDepthTextures[writeSlotIndex];
     SDL_GPUTexture* const previousGuideTexture =
@@ -174,12 +171,6 @@ bool SdfGlobalIlluminationRenderer::recordPasses(
 
     SDL_GPUTexture* const motionVectorTexture =
         temporalActive ? temporalAntialiasingRenderer->motionVectorTexture() : fallbacks_.neutralRadianceTexture2d;
-    SDL_GPUTexture* const disocclusionTexture = temporalActive
-                                                    ? temporalAntialiasingRenderer->disocclusionConfidenceTexture()
-                                                    : fallbacks_.neutralRadianceTexture2d;
-    SDL_GPUTexture* const previousHalfDepthTexture =
-        temporalActive ? temporalAntialiasingRenderer->previousHalfResolutionLinearDepthTexture()
-                       : fallbacks_.neutralRadianceTexture2d;
 
     if (!detail::recordTraceSdfGlobalIlluminationPass(
             commandBuffer, tracePipeline_, linearClampSampler_, sparseSignedDistanceRenderer.brickAtlasTexture(),
@@ -191,11 +182,11 @@ bool SdfGlobalIlluminationRenderer::recordPasses(
         return false;
     }
 
-    if (!detail::recordFilterSdfGlobalIlluminationPass(
-            commandBuffer, filterPipeline_, linearClampSampler_, nearestClampSampler_,
-            resources_.rawRadianceAndSkyTexture, previousHistoryTexture, motionVectorTexture, disocclusionTexture,
-            previousHalfDepthTexture, currentGuideTexture, previousGuideTexture, resolvedHistoryTexture, uniforms,
-            lastFilterEncodeMilliseconds_)) {
+    if (!detail::recordFilterSdfGlobalIlluminationPass(commandBuffer, filterPipeline_, linearClampSampler_,
+                                                       nearestClampSampler_, resources_.rawRadianceAndSkyTexture,
+                                                       previousHistoryTexture, motionVectorTexture, currentGuideTexture,
+                                                       previousGuideTexture, resolvedHistoryTexture, uniforms,
+                                                       cameraFrameUniforms, lastFilterEncodeMilliseconds_)) {
         return false;
     }
 

@@ -13,7 +13,7 @@ static const uint sdfGlobalIlluminationFlagHasClipmapRadiance = 4u;
 static const uint sdfGlobalIlluminationFlagHasThermalEmission = 8u;
 static const float sdfGlobalIlluminationMaximumSafeRadiance = 60000.0;
 
-// Matches C++ SdfGlobalIlluminationUniforms (80 bytes, 5 x 16B std140).
+// Matches C++ SdfGlobalIlluminationUniforms (96 bytes, 6 x 16B std140).
 struct SdfGlobalIlluminationUniforms {
     // x: halfWidthPixels, y: halfHeightPixels, z: frameSequenceIndex, w: flags.
     uint4 halfDimensionsAndFlags;
@@ -25,6 +25,9 @@ struct SdfGlobalIlluminationUniforms {
     float4 coneTracingParameters;
     // xy: motion-vector full-target UV to half-resolution UV scale, zw: inverse full-target width and height.
     float4 motionVectorScaleAndInverseTargetSize;
+    // Row 3 of previousUnjitteredViewProjectionInCurrentChart: dot(xyz, eyeRelativeChartMeters) + w equals
+    // expected previous-frame opaque linear depth in meters (chart re-anchor invariant).
+    float4 previousClipDepthRow;
 };
 
 float3 sanitizeSdfGlobalIlluminationRadiance(float3 radiance) {
@@ -95,10 +98,10 @@ void resolveDominantLightDirectionChartUnit(
     const float3 sunDirectionUnit = hasSolarDisc ? normalize(toSun) : localSunDirectionUnit;
     const float lunarIrradianceScale = localMoonDirectionAndIrradianceScale.w;
     const float moonDirectionLength = length(localMoonDirectionAndIrradianceScale.xyz);
-    const bool sunDominant = solarIrradianceScale > 1.0e-5 && dot(radialUpUnit, sunDirectionUnit) > -0.02;
+    const bool sunDominant = solarIrradianceScale > 1.0e-5 && dot(radialUpUnit, sunDirectionUnit) > -0.05;
     const bool moonDominant =
         !sunDominant && lunarIrradianceScale > 1.0e-5 && moonDirectionLength > 1.0e-5 &&
-        dot(radialUpUnit, localMoonDirectionAndIrradianceScale.xyz / moonDirectionLength) > -0.02;
+        dot(radialUpUnit, localMoonDirectionAndIrradianceScale.xyz / moonDirectionLength) > -0.05;
     const float3 dominantLightUnit = sunDominant
         ? sunDirectionUnit
         : (moonDominant ? (localMoonDirectionAndIrradianceScale.xyz / moonDirectionLength) : float3(0.0, 1.0, 0.0));
@@ -198,7 +201,7 @@ void evaluateSingleSdfGlobalIlluminationCone(
                         max(radianceSample.gba - emissiveOutgoing, float3(0.0, 0.0, 0.0));
 
                     float surfaceLightExposure = 1.0;
-                    if (hasDominantDirectLight && effectiveAlpha > 0.08 &&
+                    if (hasDominantDirectLight &&
                         (reflectedOutgoing.r + reflectedOutgoing.g + reflectedOutgoing.b) > 1.0e-5) {
                         if (isSolidInterior && coneDirectionChartUnit.y > 0.30 &&
                             surfaceHitChartMeters.y < clipmapElevationMeters - 1.5) {
@@ -214,10 +217,15 @@ void evaluateSingleSdfGlobalIlluminationCone(
                                 probeBasePoint + dominantLightDirectionChartUnit * probeOffsetMeters, query.ringIndex,
                                 indirectionCacheInOut);
                             if (lightProbe.valid) {
-                                const float probeSignedDistanceMeters = resolveSparseSdfQueryDistanceMeters(lightProbe);
-                                const float directionalSlope =
-                                    (probeSignedDistanceMeters - baseSignedDistanceMeters) / probeOffsetMeters;
-                                surfaceLightExposure = smoothstep(-0.08, 0.22, directionalSlope);
+                                if (lightProbe.slotIndex == sparseSdfBrickSolidInteriorSentinel) {
+                                    surfaceLightExposure = 0.0;
+                                } else {
+                                    const float probeSignedDistanceMeters =
+                                        resolveSparseSdfQueryDistanceMeters(lightProbe);
+                                    const float directionalSlope =
+                                        (probeSignedDistanceMeters - baseSignedDistanceMeters) / probeOffsetMeters;
+                                    surfaceLightExposure = smoothstep(-0.08, 0.22, directionalSlope);
+                                }
                             }
                         }
                     }

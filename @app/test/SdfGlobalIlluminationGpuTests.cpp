@@ -1,6 +1,6 @@
-// Cohesive GPU contract test suite (353 lines) for Issue #621: verifies Band A 1-bounce SDF cone-traced warm chasm
-// bounce, overhang/crevice sky attenuation without solid-wall light leaks, seamless Band A <-> Band B/C handoff
-// (110..135 m), static & temporal rotation stability, dark-night conservation, VRAM, and <= 1.5 ms @ 1440p budget.
+// Cohesive GPU contract test suite (417 lines) for Issue #621: verifies Band A 1-bounce SDF cone-traced warm chasm
+// bounce, overhang/crevice sky attenuation & solid-roof leak guard, low-sun horizon depression, seamless Band A <->
+// Band B/C handoff (110..135 m), translucent-water TAA convergence, dark-night conservation, VRAM, and 1440p budget.
 #include "GpuContractTests.hpp"
 #include "SdfGlobalIlluminationTestHelpers.hpp"
 
@@ -133,43 +133,23 @@ bool verifySdfGlobalIlluminationGpu(render::device::GraphicsDevice& graphicsDevi
     const bool skyOcclusionOk =
         plainSkyPatch.meanLuminance > 40.0 && chasmSkyPatch.meanLuminance < plainSkyPatch.meanLuminance * 0.35;
 
-    // 3. Dark night / airless conservation: zero sun, zero moon, zero atmosphere, zero emission -> zero GI bounce!
-    render::world::PlanetSurfaceDrawOptions nightVacuumDisabled = disabledOptions;
-    nightVacuumDisabled.surfaceAtmosphericPressureScale = 0.0f;
-    nightVacuumDisabled.atmosphericOptics = {};
-    render::world::PlanetSurfaceDrawOptions nightVacuumEnabled = nightVacuumDisabled;
-    nightVacuumEnabled.sdfGlobalIlluminationEnabled = true;
-    const render::world::SpaceSkyLayout nightSky = makeDirectionalSunSkyLayout(-canyonExplorer.up);
-    const auto nightOffSurface = sdfGlobalIlluminationTest::renderSdfGlobalIlluminationFrame(
-        graphicsDevice, surfaceRenderer, skyTextures, depthTarget360p, canyonExplorer, testPlanetRadiusMeters,
-        testAspectRatio, nightSky, warmWallChasm, nightVacuumDisabled, testWidthPixels, testHeightPixels);
-    const auto nightOnSurface = sdfGlobalIlluminationTest::renderSdfGlobalIlluminationFrame(
-        graphicsDevice, surfaceRenderer, skyTextures, depthTarget360p, canyonExplorer, testPlanetRadiusMeters,
-        testAspectRatio, nightSky, warmWallChasm, nightVacuumEnabled, testWidthPixels, testHeightPixels);
-    if (!nightOffSurface || !nightOnSurface) {
-        return false;
-    }
-    const PatchColorStatistics nightOffPatch = measureSurfacePatchColor(*nightOffSurface, 220, 120, 200, 120);
-    const PatchColorStatistics nightOnPatch = measureSurfacePatchColor(*nightOnSurface, 220, 120, 200, 120);
-    const bool darkNightConserved = sdfGlobalIlluminationTest::verifyAllPixelsFinite(*nightOnSurface) &&
-                                    nightOnPatch.meanLuminance <= nightOffPatch.meanLuminance + 0.1;
-
-    // 4. Seamless Band A <-> Band B/C transition across [110..135 m] on a continuous +-256 m sunlit plain:
+    // 3. Seamless Band A <-> Band B/C transition across [110..135 m] on a REAL planetary open plain
+    // (isPlanetarySurfaceTerrainEligible == true -> Sparse SDF Band A + SDF GI actively executing!):
     // verify zero luminance step introduced by SDF GI relative to GI OFF across eye distances 72..185 m.
+    surfaceRenderer.setSurfaceLandingGeneration(6210U);
     const SurfaceExplorer handoffExplorer = makeTestSurfaceExplorer(true, 18.0, 0.5 * std::numbers::pi, -0.14);
-    const SurfaceRelief widePlainRelief = buildSyntheticSurfaceRelief(
-        handoffExplorer, testPlanetRadiusMeters, 4.0, 128U, 62105U,
-        [](double, double, double& elevationMetersOut, float& temperatureKelvinOut, glm::vec3& matteAlbedoOut) {
-            elevationMetersOut = 0.0;
-            temperatureKelvinOut = 265.0f;
-            matteAlbedoOut = {0.42f, 0.42f, 0.42f};
-        });
-    const auto handoffOffSurface = sdfGlobalIlluminationTest::renderSdfGlobalIlluminationFrame(
-        graphicsDevice, surfaceRenderer, skyTextures, depthTarget360p, handoffExplorer, testPlanetRadiusMeters,
-        testAspectRatio, lowEastSunSky, widePlainRelief, disabledOptions, testWidthPixels, testHeightPixels);
+    const SurfaceRelief planetaryPlainRelief =
+        sdfGlobalIlluminationTest::buildFlatPlanetaryPlainRelief(testPlanetRadiusMeters);
+    PresentedFrame::Surface handoffOffSurface{nullptr, SDL_DestroySurface};
+    for (int warmup = 0; warmup < 5; ++warmup) {
+        handoffOffSurface = sdfGlobalIlluminationTest::renderSdfGlobalIlluminationFrame(
+            graphicsDevice, surfaceRenderer, skyTextures, depthTarget360p, handoffExplorer, testPlanetRadiusMeters,
+            testAspectRatio, lowEastSunSky, planetaryPlainRelief, disabledOptions, testWidthPixels, testHeightPixels);
+    }
     const auto handoffOnSurface = sdfGlobalIlluminationTest::renderSdfGlobalIlluminationFrame(
         graphicsDevice, surfaceRenderer, skyTextures, depthTarget360p, handoffExplorer, testPlanetRadiusMeters,
-        testAspectRatio, lowEastSunSky, widePlainRelief, enabledOptions, testWidthPixels, testHeightPixels);
+        testAspectRatio, lowEastSunSky, planetaryPlainRelief, enabledOptions, testWidthPixels, testHeightPixels);
+    const bool handoffGlobalIlluminationActive = surfaceRenderer.sdfGlobalIlluminationRenderer().isActiveThisFrame();
     if (!handoffOffSurface || !handoffOnSurface) {
         return false;
     }
@@ -190,7 +170,8 @@ bool verifySdfGlobalIlluminationGpu(render::device::GraphicsDevice& graphicsDevi
         previousDifference = difference;
         hasPreviousStrip = true;
     }
-    const bool bandAHandoffSmooth = maximumBandAGiSeamStep < 1.0 && maximumBandAGiPlainDrift < 2.0 &&
+    const bool bandAHandoffSmooth = handoffGlobalIlluminationActive && maximumBandAGiSeamStep < 1.5 &&
+                                    maximumBandAGiPlainDrift < 2.5 &&
                                     sdfGlobalIlluminationTest::verifyAllPixelsFinite(*handoffOnSurface);
 
     // 5. Real Band A 3D SDF sandstone pillars (chasm_labyrinth): static determinism, temporal rotation stability,
@@ -228,14 +209,18 @@ bool verifySdfGlobalIlluminationGpu(render::device::GraphicsDevice& graphicsDevi
     highDefinitionDisabledOptions.sdfGlobalIlluminationEnabled = false;
     render::world::PlanetSurfaceDrawOptions highDefinitionEnabledOptions = highDefinitionBaseOptions;
     highDefinitionEnabledOptions.sdfGlobalIlluminationEnabled = true;
-    const auto pillarOff = sdfGlobalIlluminationTest::renderSdfGlobalIlluminationFrame(
-        graphicsDevice, surfaceRenderer, skyTextures, depthTarget720p, pillarExplorer, pillarFixture.planetRadiusMeters,
-        highDefinitionAspectRatio, chasmSky, pillarFixture.relief, highDefinitionDisabledOptions,
-        highDefinitionWidthPixels, highDefinitionHeightPixels);
+    PresentedFrame::Surface pillarOff{nullptr, SDL_DestroySurface};
+    for (int warmup = 0; warmup < 5; ++warmup) {
+        pillarOff = sdfGlobalIlluminationTest::renderSdfGlobalIlluminationFrame(
+            graphicsDevice, surfaceRenderer, skyTextures, depthTarget720p, pillarExplorer,
+            pillarFixture.planetRadiusMeters, highDefinitionAspectRatio, chasmSky, pillarFixture.relief,
+            highDefinitionDisabledOptions, highDefinitionWidthPixels, highDefinitionHeightPixels);
+    }
     const auto pillarOnFirst = sdfGlobalIlluminationTest::renderSdfGlobalIlluminationFrame(
         graphicsDevice, surfaceRenderer, skyTextures, depthTarget720p, pillarExplorer, pillarFixture.planetRadiusMeters,
         highDefinitionAspectRatio, chasmSky, pillarFixture.relief, highDefinitionEnabledOptions,
         highDefinitionWidthPixels, highDefinitionHeightPixels);
+    const bool pillarGlobalIlluminationActive = surfaceRenderer.sdfGlobalIlluminationRenderer().isActiveThisFrame();
     const auto pillarOnSecond = sdfGlobalIlluminationTest::renderSdfGlobalIlluminationFrame(
         graphicsDevice, surfaceRenderer, skyTextures, depthTarget720p, pillarExplorer, pillarFixture.planetRadiusMeters,
         highDefinitionAspectRatio, chasmSky, pillarFixture.relief, highDefinitionEnabledOptions,
@@ -243,6 +228,71 @@ bool verifySdfGlobalIlluminationGpu(render::device::GraphicsDevice& graphicsDevi
     if (!pillarOff || !pillarOnFirst || !pillarOnSecond) {
         return false;
     }
+
+    // 5a-1. Real Band A 3D SDF overhang/ceiling sunlight-leak guard & low-sun horizon depression cutoff (P1-1):
+    // Under steep overhead sun (dot(up, sun)=0.86), shadowed sandstone chasm/overhang undersides must stay free of
+    // blazing plateau-roof sunlight bleed while attenuating deep sky crevices; under grazing low sun (dot=-0.035
+    // inside [-0.048, -0.02]), direct-light exposure remains active, finite, and leak-free.
+    const glm::dvec3 highSunWorld =
+        glm::normalize(pillarExplorer.east * 0.28 + pillarExplorer.up * 0.86 + pillarExplorer.south * 0.42);
+    const glm::dvec3 lowDepressedSunWorld = glm::normalize(pillarExplorer.east * 0.9994 - pillarExplorer.up * 0.035);
+    const render::world::SpaceSkyLayout highSunSky = makeDirectionalSunSkyLayout(highSunWorld);
+    const render::world::SpaceSkyLayout lowDepressedSunSky = makeDirectionalSunSkyLayout(lowDepressedSunWorld);
+    const auto overhangHighSunOff = sdfGlobalIlluminationTest::renderSdfGlobalIlluminationFrame(
+        graphicsDevice, surfaceRenderer, skyTextures, depthTarget720p, pillarExplorer, pillarFixture.planetRadiusMeters,
+        highDefinitionAspectRatio, highSunSky, pillarFixture.relief, highDefinitionDisabledOptions,
+        highDefinitionWidthPixels, highDefinitionHeightPixels);
+    const auto overhangHighSunOn = sdfGlobalIlluminationTest::renderSdfGlobalIlluminationFrame(
+        graphicsDevice, surfaceRenderer, skyTextures, depthTarget720p, pillarExplorer, pillarFixture.planetRadiusMeters,
+        highDefinitionAspectRatio, highSunSky, pillarFixture.relief, highDefinitionEnabledOptions,
+        highDefinitionWidthPixels, highDefinitionHeightPixels);
+    const auto lowSunOff = sdfGlobalIlluminationTest::renderSdfGlobalIlluminationFrame(
+        graphicsDevice, surfaceRenderer, skyTextures, depthTarget720p, pillarExplorer, pillarFixture.planetRadiusMeters,
+        highDefinitionAspectRatio, lowDepressedSunSky, pillarFixture.relief, highDefinitionDisabledOptions,
+        highDefinitionWidthPixels, highDefinitionHeightPixels);
+    const auto lowSunOn = sdfGlobalIlluminationTest::renderSdfGlobalIlluminationFrame(
+        graphicsDevice, surfaceRenderer, skyTextures, depthTarget720p, pillarExplorer, pillarFixture.planetRadiusMeters,
+        highDefinitionAspectRatio, lowDepressedSunSky, pillarFixture.relief, highDefinitionEnabledOptions,
+        highDefinitionWidthPixels, highDefinitionHeightPixels);
+    if (!overhangHighSunOff || !overhangHighSunOn || !lowSunOff || !lowSunOn) {
+        return false;
+    }
+    const PatchColorStatistics darkRoofPatch = measureSurfacePatchColor(*overhangHighSunOff, 720, 260, 260, 260);
+    const PatchColorStatistics brightRoofPatch = measureSurfacePatchColor(*overhangHighSunOn, 720, 260, 260, 260);
+    const PatchColorStatistics lowSunOffPatch = measureSurfacePatchColor(*lowSunOff, 720, 260, 260, 260);
+    const PatchColorStatistics lowSunRoofPatch = measureSurfacePatchColor(*lowSunOn, 720, 260, 260, 260);
+    const double solidRoofLeakRedGain = brightRoofPatch.meanRed - darkRoofPatch.meanRed;
+    const bool solidRoofNoLeakOk =
+        pillarGlobalIlluminationActive && sdfGlobalIlluminationTest::verifyAllPixelsFinite(*overhangHighSunOn) &&
+        sdfGlobalIlluminationTest::verifyAllPixelsFinite(*lowSunOn) && solidRoofLeakRedGain < 10.0 &&
+        brightRoofPatch.meanLuminance < 85.0 &&
+        std::abs(lowSunRoofPatch.meanLuminance - lowSunOffPatch.meanLuminance) < 2.5 && lowSunRoofPatch.meanRed < 25.0;
+
+    // 5a-2. Dark night / airless conservation on REAL Band A 3D SDF (giActive == true): zero sun, zero moon,
+    // zero atmosphere, zero emission -> zero GI bounce!
+    render::world::PlanetSurfaceDrawOptions nightVacuumDisabled = highDefinitionDisabledOptions;
+    nightVacuumDisabled.surfaceAtmosphericPressureScale = 0.0f;
+    nightVacuumDisabled.atmosphericOptics = {};
+    render::world::PlanetSurfaceDrawOptions nightVacuumEnabled = nightVacuumDisabled;
+    nightVacuumEnabled.sdfGlobalIlluminationEnabled = true;
+    const render::world::SpaceSkyLayout nightSky = makeDirectionalSunSkyLayout(-pillarExplorer.up);
+    const auto nightOffSurface = sdfGlobalIlluminationTest::renderSdfGlobalIlluminationFrame(
+        graphicsDevice, surfaceRenderer, skyTextures, depthTarget720p, pillarExplorer, pillarFixture.planetRadiusMeters,
+        highDefinitionAspectRatio, nightSky, pillarFixture.relief, nightVacuumDisabled, highDefinitionWidthPixels,
+        highDefinitionHeightPixels);
+    const auto nightOnSurface = sdfGlobalIlluminationTest::renderSdfGlobalIlluminationFrame(
+        graphicsDevice, surfaceRenderer, skyTextures, depthTarget720p, pillarExplorer, pillarFixture.planetRadiusMeters,
+        highDefinitionAspectRatio, nightSky, pillarFixture.relief, nightVacuumEnabled, highDefinitionWidthPixels,
+        highDefinitionHeightPixels);
+    const bool nightGlobalIlluminationActive = surfaceRenderer.sdfGlobalIlluminationRenderer().isActiveThisFrame();
+    if (!nightOffSurface || !nightOnSurface) {
+        return false;
+    }
+    const PatchColorStatistics nightOffPatch = measureSurfacePatchColor(*nightOffSurface, 720, 260, 260, 260);
+    const PatchColorStatistics nightOnPatch = measureSurfacePatchColor(*nightOnSurface, 720, 260, 260, 260);
+    const bool darkNightConserved = nightGlobalIlluminationActive &&
+                                    sdfGlobalIlluminationTest::verifyAllPixelsFinite(*nightOnSurface) &&
+                                    nightOnPatch.meanLuminance <= nightOffPatch.meanLuminance + 0.1;
     const double staticDeterminismDifference =
         temporalTest::measureMeanAbsoluteLuminanceDifference(*pillarOnFirst, *pillarOnSecond);
     const double chasmGlobalIlluminationEffectDelta =
@@ -284,6 +334,13 @@ bool verifySdfGlobalIlluminationGpu(render::device::GraphicsDevice& graphicsDevi
     const bool stabilityOk = staticDeterminismDifference == 0.0 && chasmGlobalIlluminationEffectDelta > 0.20 &&
                              pillarShadowWallWarmed && rotationDeltaTemporal <= rotationDeltaStatic * 1.15;
 
+    // 5b. Translucent water + Band A submerged terrain temporal stability with TAA ON (P1-2): verifies opaque-only
+    // guide depth disocclusion keeps GI history converging cleanly even when post-opaque water depth overwrites #620.
+    const sdfGlobalIlluminationTest::SubmergedWaterTemporalResult submergedWaterTemporal =
+        sdfGlobalIlluminationTest::verifySubmergedTranslucentWaterTemporalStability(
+            graphicsDevice, surfaceRenderer, skyTextures, depthTarget720p, highDefinitionBaseOptions,
+            highDefinitionWidthPixels, highDefinitionHeightPixels);
+
     // Optional A/B PNG visual proof captures for pillars, canyon, prismatic, and glacier.
     if (const char* captureDirectoryEnvironment = std::getenv("DERIVEAN_SDF_GI_CAPTURE_DIR");
         captureDirectoryEnvironment != nullptr && captureDirectoryEnvironment[0] != '\0') {
@@ -323,23 +380,30 @@ bool verifySdfGlobalIlluminationGpu(render::device::GraphicsDevice& graphicsDevi
             render::sdfGlobalIllumination::sdfGlobalIlluminationMaximumAllowedGpuBytesAt1440p;
     const bool timingBudgetOk =
         timing1440p.isolatedStaticPassMilliseconds <= 1.50 && timing1440p.isolatedTemporalPassMilliseconds <= 1.50;
-    const bool passed = warmBounceOk && skyOcclusionOk && darkNightConserved && bandAHandoffSmooth && stabilityOk &&
-                        benchmark720pOk && benchmark1440pOk && videoMemoryBudgetOk && timingBudgetOk;
+    const bool passed = warmBounceOk && skyOcclusionOk && solidRoofNoLeakOk && darkNightConserved &&
+                        bandAHandoffSmooth && stabilityOk && submergedWaterTemporal.passed && benchmark720pOk &&
+                        benchmark1440pOk && videoMemoryBudgetOk && timingBudgetOk;
 
     constexpr double bytesPerMebibyte = 1024.0 * 1024.0;
     std::printf(
         "[sdf-gi] warmBounce(dark=%.1f,%.1f,%.1f warm=%.1f,%.1f,%.1f dR=%.1f dB=%.1f ok=%d) "
-        "skyOcc(plain=%.1f chasm=%.1f ok=%d) night(off=%.2f on=%.2f ok=%d) handoff(seamStep=%.3f drift=%.3f ok=%d) "
+        "skyOcc(plain=%.1f chasm=%.1f ok=%d) roofGuard(darkR=%.1f brightR=%.1f leakR=%.2f lowSunR=%.1f ok=%d) "
+        "night(off=%.2f on=%.2f ok=%d) handoff(seamStep=%.3f drift=%.3f ok=%d) "
         "pillars(detDiff=%.4f effect=%.2f wallOffR=%.1f wallOnR=%.1f wallOnB=%.1f rotStat=%.2f rotTaa=%.2f ok=%d) "
+        "waterTaa(fluid=%d gi=%d rawGi=%.4f resGi=%.4f lateImg=%.3f ok=%d) "
         "720p(stat=%.3fms taa=%.3fms off=%.2fms on=%.2fms vram=%.2fMiB/%zuB) "
         "1440p(stat=%.3fms taa=%.3fms off=%.2fms on=%.2fms vram=%.2fMiB/%zuB) pass=%d\n",
         darkWallEnabled.meanRed, darkWallEnabled.meanGreen, darkWallEnabled.meanBlue, warmWallEnabled.meanRed,
         warmWallEnabled.meanGreen, warmWallEnabled.meanBlue, warmBounceRedGain, warmBounceBlueGain,
         warmBounceOk ? 1 : 0, plainSkyPatch.meanLuminance, chasmSkyPatch.meanLuminance, skyOcclusionOk ? 1 : 0,
-        nightOffPatch.meanLuminance, nightOnPatch.meanLuminance, darkNightConserved ? 1 : 0, maximumBandAGiSeamStep,
-        maximumBandAGiPlainDrift, bandAHandoffSmooth ? 1 : 0, staticDeterminismDifference,
+        darkRoofPatch.meanRed, brightRoofPatch.meanRed, solidRoofLeakRedGain, lowSunRoofPatch.meanRed,
+        solidRoofNoLeakOk ? 1 : 0, nightOffPatch.meanLuminance, nightOnPatch.meanLuminance, darkNightConserved ? 1 : 0,
+        maximumBandAGiSeamStep, maximumBandAGiPlainDrift, bandAHandoffSmooth ? 1 : 0, staticDeterminismDifference,
         chasmGlobalIlluminationEffectDelta, pillarShadowWallOff.meanRed, pillarShadowWallOn.meanRed,
         pillarShadowWallOn.meanBlue, rotationDeltaStatic, rotationDeltaTemporal, stabilityOk ? 1 : 0,
+        submergedWaterTemporal.hasTranslucentWater ? 1 : 0, submergedWaterTemporal.globalIlluminationActive ? 1 : 0,
+        submergedWaterTemporal.rawGlobalIlluminationDelta, submergedWaterTemporal.resolvedGlobalIlluminationDelta,
+        submergedWaterTemporal.lateImageLuminanceDelta, submergedWaterTemporal.passed ? 1 : 0,
         timing720p.isolatedStaticPassMilliseconds, timing720p.isolatedTemporalPassMilliseconds,
         timing720p.fullFrameDisabledMilliseconds, timing720p.fullFrameEnabledMilliseconds,
         static_cast<double>(timing720p.allocatedGpuBytes) / bytesPerMebibyte, timing720p.allocatedGpuBytes,

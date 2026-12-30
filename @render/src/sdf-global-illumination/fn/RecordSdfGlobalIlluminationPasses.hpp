@@ -12,12 +12,14 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <glm/mat4x4.hpp>
 
 namespace derivean::render::sdfGlobalIllumination::detail {
 
 [[nodiscard]] inline SdfGlobalIlluminationUniforms buildSdfGlobalIlluminationUniforms(
     const SdfGlobalIlluminationResources& resources,
-    const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms, std::uint32_t frameSequenceIndex,
+    const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,
+    const glm::mat4& previousUnjitteredViewProjectionInCurrentChart, std::uint32_t frameSequenceIndex,
     std::uint32_t accumulatedHistoryFrameCount, bool temporalActive, bool resetHistory, bool hasClipmapRadiance,
     bool hasThermalEmission) noexcept {
     const std::uint32_t targetWidth = std::max(resources.targetWidthPixels, 1U);
@@ -66,6 +68,13 @@ namespace derivean::render::sdfGlobalIllumination::detail {
                 static_cast<float>(targetHeight) / static_cast<float>(2U * halfHeight),
                 1.0f / static_cast<float>(targetWidth),
                 1.0f / static_cast<float>(targetHeight),
+            },
+        .previousClipDepthRow =
+            {
+                previousUnjitteredViewProjectionInCurrentChart[0][3],
+                previousUnjitteredViewProjectionInCurrentChart[1][3],
+                previousUnjitteredViewProjectionInCurrentChart[2][3],
+                previousUnjitteredViewProjectionInCurrentChart[3][3],
             },
     };
 }
@@ -118,9 +127,9 @@ namespace derivean::render::sdfGlobalIllumination::detail {
     SDL_GPUCommandBuffer* commandBuffer, SDL_GPUComputePipeline* filterPipeline, SDL_GPUSampler* linearClampSampler,
     SDL_GPUSampler* nearestClampSampler, SDL_GPUTexture* rawRadianceAndSkyTexture,
     SDL_GPUTexture* previousHistoryRadianceTexture, SDL_GPUTexture* temporalMotionVectorTexture,
-    SDL_GPUTexture* temporalDisocclusionConfidenceTexture, SDL_GPUTexture* previousHalfResolutionLinearDepthTexture,
     SDL_GPUTexture* currentGuideTexture, SDL_GPUTexture* previousGuideTexture,
     SDL_GPUTexture* resolvedHistoryOutputTexture, const SdfGlobalIlluminationUniforms& globalIlluminationUniforms,
+    const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,
     double& encodeMillisecondsOut) noexcept {
     const auto started = std::chrono::steady_clock::now();
     const SDL_GPUStorageTextureReadWriteBinding outputBinding{
@@ -133,12 +142,10 @@ namespace derivean::render::sdfGlobalIllumination::detail {
     if (computePass == nullptr) {
         return false;
     }
-    const std::array<SDL_GPUTextureSamplerBinding, 5U> samplerBindings{{
+    const std::array<SDL_GPUTextureSamplerBinding, 3U> samplerBindings{{
         {rawRadianceAndSkyTexture, nearestClampSampler},
         {previousHistoryRadianceTexture, linearClampSampler},
         {temporalMotionVectorTexture, nearestClampSampler},
-        {temporalDisocclusionConfidenceTexture, nearestClampSampler},
-        {previousHalfResolutionLinearDepthTexture, nearestClampSampler},
     }};
     const std::array<SDL_GPUTexture*, 2U> readOnlyStorageTextures{currentGuideTexture, previousGuideTexture};
     SDL_BindGPUComputePipeline(computePass, filterPipeline);
@@ -147,6 +154,7 @@ namespace derivean::render::sdfGlobalIllumination::detail {
     SDL_BindGPUComputeStorageTextures(computePass, 0U, readOnlyStorageTextures.data(),
                                       static_cast<std::uint32_t>(readOnlyStorageTextures.size()));
     SDL_PushGPUComputeUniformData(commandBuffer, 0U, &globalIlluminationUniforms, sizeof(globalIlluminationUniforms));
+    SDL_PushGPUComputeUniformData(commandBuffer, 1U, &cameraFrameUniforms, sizeof(cameraFrameUniforms));
     SDL_DispatchGPUCompute(
         computePass, computeSdfGlobalIlluminationGroupCount(globalIlluminationUniforms.halfDimensionsAndFlags.x),
         computeSdfGlobalIlluminationGroupCount(globalIlluminationUniforms.halfDimensionsAndFlags.y), 1U);

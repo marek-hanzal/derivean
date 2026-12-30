@@ -71,6 +71,11 @@ class SdfGlobalIlluminationRenderer final {
                                                                      : fallbacks_.neutralRadianceTexture2d;
     }
 
+    [[nodiscard]] SDL_GPUTexture* rawTexture() const noexcept {
+        return activeThisFrame_ && resources_.rawRadianceAndSkyTexture != nullptr ? resources_.rawRadianceAndSkyTexture
+                                                                                  : fallbacks_.neutralRadianceTexture2d;
+    }
+
     [[nodiscard]] glm::vec2 samplingCoordinateScale() const noexcept {
         if (!isActiveThisFrame() || resources_.halfWidthPixels == 0U || resources_.halfHeightPixels == 0U) {
             return {0.0f, 0.0f};
