@@ -1,7 +1,6 @@
-// Path C: Channel 7 Unified Visibility Resolve for winning 3D Surfels.
-// Reconstructs analytical 3D ellipsoid normals & profile micro-shading, smoothly fades sub-pixel surfels (< 1.55 px)
-// into pre-resolved Band A SDF ResolvedSurfaceSamples with Toksvig (2005) specular AA normal-variance transfer, and
-// commits Channel 7 (visibilityChannelThreeDimensionalSurfel) into visibilityPayloadTexture + resolvedSurfaceBuffer.
+// Cohesive Path C Channel 7 Unified Visibility Resolve for winning 3D Surfels (253 lines): reconstructs analytical 3D
+// ellipsoid normals & profile micro-shading, inherits underlying SDF terrain albedo/normal smoothly from root to tip,
+// fades sub-pixel surfels (< 1.55 px) with Toksvig (2005) specular AA, and commits Channel 7 to resolvedSurfaceBuffer.
 // References: Zwicker et al. (2001); Toksvig (2005); Evans (2015) (docs/credits.md).
 #include "gpu-surfels/GpuSurfelProjection.slang"
 
@@ -129,24 +128,27 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     float surfaceWetness = surfel.organicFoliage ? 0.0 : surfel.complianceOrWetness;
 
     if (surfel.shapeProfileCode == gpuSurfelShapeProfileFoliageTuft) {
-        resolvedNormalUnit = normalize(lerp(projection.normalUnit, ellipsoidNormalUnit, 0.24));
-        const float microSprigVariation = 0.90 + 0.20 * sin(localHitUnit.x * 9.5 + localHitUnit.y * 7.2 + float(surfelPoolIndex & 63u));
-        const float tipLift = lerp(0.76, 1.18, heightFraction) * microSprigVariation;
-        const float warmTipShift = lerp(0.96, 1.06, heightFraction);
-        resolvedAlbedoRgb = clamp(resolvedAlbedoRgb * tipLift * float3(warmTipShift, 1.02, 0.95),
+        resolvedNormalUnit = normalize(lerp(projection.normalUnit, ellipsoidNormalUnit, 0.22));
+        const float seedAngle = float(surfelPoolIndex & 63u) * 0.6180339;
+        const float microSprigVariation =
+            0.93 + 0.11 * sin(localHitUnit.x * 5.2 + seedAngle) * cos(localHitUnit.z * 5.8 - seedAngle * 0.7);
+        const float tipLift = lerp(0.84, 1.16, heightFraction) * microSprigVariation;
+        const float warmTipShift = lerp(0.97, 1.05, heightFraction);
+        resolvedAlbedoRgb = clamp(resolvedAlbedoRgb * tipLift * float3(warmTipShift, 1.02, 0.96),
                                   float3(0.008), float3(0.92));
-        localOcclusion = lerp(0.70, 1.0, heightFraction);
-        cavityAmbientOcclusion = lerp(0.64, 1.0, heightFraction);
+        localOcclusion = lerp(0.82, 1.0, heightFraction);
+        cavityAmbientOcclusion = lerp(0.76, 1.0, heightFraction);
     } else if (surfel.shapeProfileCode == gpuSurfelShapeProfileCushion) {
-        const float microBumpX = sin(localHitUnit.x * 11.0 + localHitUnit.z * 7.0 + float(surfelPoolIndex & 31u)) * 0.16;
-        const float microBumpZ = cos(localHitUnit.z * 11.0 - localHitUnit.x * 6.0 + float((surfelPoolIndex >> 5u) & 31u)) * 0.16;
-        resolvedNormalUnit = normalize(lerp(projection.normalUnit, ellipsoidNormalUnit, 0.36) +
+        const float seedPhase = float(surfelPoolIndex & 63u) * 0.7548776;
+        const float microBumpX = sin(localHitUnit.x * 6.5 + seedPhase) * cos(localHitUnit.z * 5.0 - seedPhase) * 0.12;
+        const float microBumpZ = cos(localHitUnit.z * 6.5 - seedPhase) * sin(localHitUnit.x * 5.0 + seedPhase) * 0.12;
+        resolvedNormalUnit = normalize(lerp(projection.normalUnit, ellipsoidNormalUnit, 0.30) +
                                        projection.tangentUnit * microBumpX + projection.bitangentUnit * microBumpZ);
-        const float tuftGrain = 0.91 + 0.18 * sin(localHitUnit.x * 13.0 + localHitUnit.z * 11.0 + float(surfelPoolIndex & 63u));
-        resolvedAlbedoRgb = clamp(resolvedAlbedoRgb * lerp(0.82, 1.09, heightFraction) * tuftGrain * (1.0 - 0.05 * radialRimFactor),
+        const float tuftGrain = 0.95 + 0.08 * sin(localHitUnit.x * 5.5 + seedPhase) * cos(localHitUnit.z * 6.0);
+        resolvedAlbedoRgb = clamp(resolvedAlbedoRgb * lerp(0.88, 1.08, heightFraction) * tuftGrain * (1.0 - 0.04 * radialRimFactor),
                                   float3(0.008), float3(0.92));
-        localOcclusion = lerp(0.76, 1.0, heightFraction);
-        cavityAmbientOcclusion = lerp(0.72, 1.0, heightFraction);
+        localOcclusion = lerp(0.84, 1.0, heightFraction);
+        cavityAmbientOcclusion = lerp(0.80, 1.0, heightFraction);
     } else if (surfel.shapeProfileCode == gpuSurfelShapeProfileGranularClast) {
         resolvedNormalUnit = computeChiseledClastFacetNormal(
             localHitUnit, surfelPoolIndex, projection.tangentUnit, projection.normalUnit, projection.bitangentUnit,
@@ -167,7 +169,8 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         resolvedNormalUnit = normalize(resolvedNormalUnit + viewDirectionUnit * (0.05 - normalDotView));
     }
 
-    // Smooth sub-pixel (< 1.55 px) and close-range angular fade into pre-resolved Band A SDF with single Toksvig AA.
+    // Smooth root-to-tip inheritance + sub-pixel (< 1.55 px) fade into pre-resolved underlying Band A SDF terrain so
+    // grass tufts, cushions, litter, and embedded clasts emerge organically out of the substrate with zero harsh edge.
     const float maximumAllowedDiameterPixels = computeMaximumAllowedSurfelDiameterPixels(cameraFrame);
     const float farCoverageFade = smoothstep(0.65, 1.55, projection.projectedDiameterPixels);
     const float nearCoverageFade =
@@ -178,20 +181,44 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         coverageFade * (1.0 - smoothstep(1.15, 3.80, projection.projectedDiameterPixels)) * 0.14;
     bool resolvedOrganicFoliage = surfel.organicFoliage;
 
-    if (coverageFade < 0.999) {
-        const ResolvedSurfaceSample previousSample = resolvedSurfaceBuffer[pixelLinearIndex];
-        const uint previousChannel = unpackResolvedSampleChannelIdentifier(previousSample.word0.w);
-        if (previousChannel == visibilityChannelSparseSignedDistanceField) {
-            const float3 previousNormalUnit = unpackOctahedralUnitNormalSnorm16(previousSample.word0.x);
-            float3 previousAlbedoRgb = float3(0.0, 0.0, 0.0);
-            float previousOcclusion = 1.0;
-            unpackGamma2AlbedoAndOcclusionUnorm8x4(previousSample.word0.y, previousAlbedoRgb, previousOcclusion);
-            const float4 previousOptics = unpackUnorm8x4Words(previousSample.word0.z);
+    const ResolvedSurfaceSample previousSample = resolvedSurfaceBuffer[pixelLinearIndex];
+    const uint previousChannel = unpackResolvedSampleChannelIdentifier(previousSample.word0.w);
+    const bool hasUnderlyingTerrainSample =
+        previousChannel == visibilityChannelSparseSignedDistanceField ||
+        previousChannel == visibilityChannelGpuTerrainMeshlet;
+    if (hasUnderlyingTerrainSample) {
+        const float3 previousNormalUnit = unpackOctahedralUnitNormalSnorm16(previousSample.word0.x);
+        float3 previousAlbedoRgb = float3(0.0, 0.0, 0.0);
+        float previousOcclusion = 1.0;
+        unpackGamma2AlbedoAndOcclusionUnorm8x4(previousSample.word0.y, previousAlbedoRgb, previousOcclusion);
+        const float4 previousOptics = unpackUnorm8x4Words(previousSample.word0.z);
 
+        // Guard root-to-tip terrain inheritance by macro-normal alignment so silhouettes against distant cliffs stay crisp.
+        const float substrateNormalAlignment = smoothstep(0.08, 0.50, dot(previousNormalUnit, projection.normalUnit));
+        const bool isGranularClastProfile = (surfel.shapeProfileCode == gpuSurfelShapeProfileGranularClast);
+        const float rootAlbedoBlend =
+            (isGranularClastProfile ? ((1.0 - smoothstep(0.06, 0.54, heightFraction)) * 0.78)
+                                    : ((1.0 - smoothstep(0.08, 0.66, heightFraction)) * 0.94)) *
+            substrateNormalAlignment;
+        const float rootNormalBlend =
+            (isGranularClastProfile ? ((1.0 - smoothstep(0.08, 0.58, heightFraction)) * 0.88)
+                                    : ((1.0 - smoothstep(0.10, 0.74, heightFraction)) * 0.96)) *
+            substrateNormalAlignment;
+
+        if (rootAlbedoBlend > 1.0e-3 || rootNormalBlend > 1.0e-3) {
+            resolvedAlbedoRgb = max(lerp(resolvedAlbedoRgb, previousAlbedoRgb, rootAlbedoBlend), float3(0.008));
+            resolvedNormalUnit = normalize(lerp(resolvedNormalUnit, previousNormalUnit, rootNormalBlend));
+            resolvedRoughness = lerp(resolvedRoughness, previousOptics.x, rootAlbedoBlend * 0.85);
+            surfaceWetness = lerp(surfaceWetness, previousOptics.y,
+                                  rootAlbedoBlend * (surfel.organicFoliage ? 0.35 : 0.90));
+            localOcclusion = lerp(localOcclusion, saturate(previousOcclusion), rootAlbedoBlend * 0.65);
+        }
+
+        if (coverageFade < 0.999) {
             const float normalDivergence = 1.0 - saturate(dot(resolvedNormalUnit, previousNormalUnit));
             // Bimodal normal mixture variance 1 - |w*n1 + (1-w)*n2|^2 = 2*w*(1-w)*(1 - dot(n1, n2)) vanishes at w -> 0, 1.
             unresolvedNormalVariance += coverageFade * (1.0 - coverageFade) * normalDivergence * 1.10;
-            resolvedAlbedoRgb = lerp(previousAlbedoRgb, resolvedAlbedoRgb, coverageFade);
+            resolvedAlbedoRgb = max(lerp(previousAlbedoRgb, resolvedAlbedoRgb, coverageFade), float3(0.008));
             resolvedNormalUnit = normalize(lerp(previousNormalUnit, resolvedNormalUnit, coverageFade));
             resolvedRoughness = lerp(previousOptics.x, resolvedRoughness, coverageFade);
             localOcclusion = lerp(saturate(previousOcclusion), localOcclusion, coverageFade);

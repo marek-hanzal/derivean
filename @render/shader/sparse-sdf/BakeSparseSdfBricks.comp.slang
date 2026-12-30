@@ -64,6 +64,8 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
     const uint recipeIndex = packedMetadata & 0x3FFu;
     const uint stratigraphyIndex = (packedMetadata >> 10u) & 0x3FFu;
     const GpuGeologicalStackRecipe recipe = loadGeologicalStackRecipeFromBuffer(stackRecipes, recipeIndex);
+    const float4 terraceStepProfile = sampleHorizontalTerraceStepProfile(
+        gridUniforms, columnContextClipmap, float2(eastMeters, southMeters), recipe.pass3ArchAndPrecipitate.z);
 
     const uint slotIndex = job.atlasSlotAndFlags.x;
     const uint slotX = slotIndex % sparseSdfAtlasBricksX;
@@ -81,8 +83,11 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         const float3 chartPointMeters = float3(eastMeters, elevationMeters, southMeters);
         const float signedDistanceMeters = evaluateVolumeStackSignedDistanceMeters(
             gridUniforms, chartPointMeters, columnContext, recipe, stratigraphyRecords, stratigraphyIndex,
-            canonicalBakeFilterWidthMeters, 1.0, terrainGradientXZ);
+            canonicalBakeFilterWidthMeters, 1.0, terrainGradientXZ, terraceStepProfile);
         const uint3 targetTexel = atlasBaseTexel + uint3(groupThreadIdentifier.x, localY, groupThreadIdentifier.y);
-        sparseSdfBrickAtlas.Store(targetTexel, clamp(signedDistanceMeters, -32000.0, 32000.0));
+        // Quantize via the exact same f32tof16 path used by EvaluateCollisionBubbleSdf so dry bricks match 0.0000 m.
+        const float quantizedHalfSignedDistanceMeters =
+            f16tof32(f32tof16(clamp(signedDistanceMeters, -32000.0, 32000.0)));
+        sparseSdfBrickAtlas.Store(targetTexel, quantizedHalfSignedDistanceMeters);
     }
 }

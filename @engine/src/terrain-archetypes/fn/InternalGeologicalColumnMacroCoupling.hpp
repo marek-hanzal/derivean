@@ -61,11 +61,10 @@ namespace derivean::engine::terrainArchetypes::detail {
             std::clamp(1.0 - std::max({sample->corridorInteriorMask, sample->travertineRimMask,
                                        sample->damCurtainWallMask, sample->poolWaterMask}),
                        0.0, 1.0);
-        coupling.localDifferentialCarvingGate = std::clamp(
-            evaluateHermiteSmoothStep(0.14, 0.65, sample->damCurtainWallMask) * sample->corridorInteriorMask *
-                (1.0 - evaluateHermiteSmoothStep(0.04, 0.26, sample->poolWaterMask)) *
-                (1.0 - 0.65 * sample->spillwayWaterfallMask),
-            0.0, 1.0);
+        // Keep corridor differential carving gate spatially smooth across pools and terrace steps (1-Lipschitz safe);
+        // the 3D undercut terrace ledge operator naturally reduces to identity on flat pool interiors.
+        coupling.localDifferentialCarvingGate =
+            std::clamp(sample->corridorInteriorMask * (1.0 - 0.12 * sample->spillwayWaterfallMask), 0.0, 1.0);
         return coupling;
     }
 

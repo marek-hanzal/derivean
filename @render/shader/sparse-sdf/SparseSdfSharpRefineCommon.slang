@@ -1,10 +1,11 @@
-// Cohesive shared helpers (268 lines) for the split zero-spill indirect close-range (< 28 m) sharp geometry refiners
-// (RefineColumnarSharpSparseSdf & RefineFacetedSharpSparseSdf): tile decode, compact scalar mantle terms,
-// and refined depth/payload + precomputed word0 commit (zero code duplication, zero extra VRAM).
+// Cohesive shared helpers (289 lines) for the split zero-spill indirect close-range (< 28 m) sharp geometry refiners
+// (RefineColumnarSharpSparseSdf & RefineFacetedSharpSparseSdf): tile decode, compact scalar mantle terms with basal
+// gravitational contact aprons, and refined depth/payload + precomputed word0 commit (zero duplication, zero VRAM).
 #pragma once
 
 #include "planet-surface/PlanetChartProjectionCommon.slang"
 #include "sparse-sdf/SparseSdfClipmapSampling.slang"
+#include "sparse-sdf/VolumeStackTerrainContacts.slang"
 #include "visibility-buffer/VisibilityBarycentricCommon.slang"
 #include "visibility-buffer/VisibilityBufferCommon.slang"
 
@@ -168,8 +169,11 @@ float applySharpScalarMantleMeters(float sculptedDistanceMeters, float baseSigne
         const float talusSignedDistanceMeters =
             max(baseSignedDistanceMeters, sculptedDistanceMeters - mantleTerms.talusDepositMeters * 2.5) -
             mantleTerms.talusDepositMeters;
-        const float merged = polynomialSmoothMin(sculptedDistanceMeters, talusSignedDistanceMeters,
-                                                 max(0.32 * mantleTerms.talusBlendWeight, 1.0e-3));
+        const float talusFilletRadius =
+            computeBasalMantleContactFilletRadiusMeters(baseSignedDistanceMeters, 0.28, 0.56) *
+            mantleTerms.talusBlendWeight;
+        const float merged =
+            polynomialSmoothMin(sculptedDistanceMeters, talusSignedDistanceMeters, max(talusFilletRadius, 1.0e-3));
         sculptedDistanceMeters = lerp(sculptedDistanceMeters, merged, mantleTerms.talusBlendWeight);
         groundMantleSignedDistanceMeters =
             lerp(groundMantleSignedDistanceMeters, min(groundMantleSignedDistanceMeters, talusSignedDistanceMeters),
@@ -179,8 +183,10 @@ float applySharpScalarMantleMeters(float sculptedDistanceMeters, float baseSigne
         const float soilSignedDistanceMeters =
             max(groundMantleSignedDistanceMeters, sculptedDistanceMeters - mantleTerms.soilCapMeters * 2.5) -
             mantleTerms.soilCapMeters;
+        const float soilBasalFilletScale =
+            computeBasalMantleContactFilletRadiusMeters(baseSignedDistanceMeters, 2.0, 3.2);
         sculptedDistanceMeters = polynomialSmoothMin(sculptedDistanceMeters, soilSignedDistanceMeters,
-                                                     min(0.24, mantleTerms.soilCapMeters * 2.0));
+                                                     min(0.38, mantleTerms.soilCapMeters * soilBasalFilletScale));
     }
     if (mantleTerms.snowDepositMeters > 1.0e-4) {
         sculptedDistanceMeters = polynomialSmoothMin(
@@ -236,6 +242,21 @@ void prepareSharpForwardDifferenceParameters(SharpTilePixelContext pixel, out fl
     axisSignOut = float3(pixel.rayDirectionChartUnit.x >= 0.0 ? -1.0 : 1.0,
                          pixel.rayDirectionChartUnit.y >= 0.0 ? -1.0 : 1.0,
                          pixel.rayDirectionChartUnit.z >= 0.0 ? -1.0 : 1.0);
+}
+
+void prepareSharpMantleAndForwardPass(SparseSdfGridUniforms grid, SharpTilePixelContext pixel,
+                                      GpuColumnContextCell columnContext, GpuGeologicalStackRecipe recipe,
+                                      float slopeGradient, float columnarWeight, float pass4BSignedDistanceMeters,
+                                      float baseSignedDistanceMeters, float stackWeight, float carvingEnvelope,
+                                      out SharpMantleScalarTerms mantleTermsOut, out float centerDistanceMetersOut,
+                                      out float crossfadeWeightOut, out float gradientStepMetersOut,
+                                      out float3 axisSignOut, out float fluidMaskOut) {
+    mantleTermsOut = computeSharpMantleScalarTerms(
+        grid, pixel.coarseHitPointMeters, columnContext, recipe, slopeGradient, columnarWeight);
+    centerDistanceMetersOut = applySharpScalarMantleMeters(
+        pass4BSignedDistanceMeters, baseSignedDistanceMeters, mantleTermsOut, stackWeight, carvingEnvelope);
+    prepareSharpForwardDifferenceParameters(pixel, crossfadeWeightOut, gradientStepMetersOut, axisSignOut);
+    fluidMaskOut = saturate(columnContext.macroCoupling.x);
 }
 
 void finalizeSharpForwardDifferenceAndCommit(PlanetSurfaceUniforms surfaceUniforms,

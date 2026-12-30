@@ -3,6 +3,7 @@
 #pragma once
 
 #include "sparse-sdf/VolumeStackHorizons.slang"
+#include "sparse-sdf/VolumeStackTerrainContacts.slang"
 #include "sparse-sdf/VolumeStackWarp.slang"
 
 struct DifferentialErosionResult {
@@ -18,7 +19,8 @@ DifferentialErosionResult evaluateDifferentialErosion3D(SparseSdfGridUniforms gr
                                                         GpuGeologicalStackRecipe recipe,
                                                         StratigraphicWarpSample warpSample,
                                                         StratigraphicHorizonSample horizonSample,
-                                                        float bandACarvingEnvelope) {
+                                                        float bandACarvingEnvelope,
+                                                        float4 terraceStepProfile = float4(0.0, 0.0, 0.0, 0.0)) {
     DifferentialErosionResult result;
     result.signedDistanceMeters = baseSignedDistanceMeters;
     result.undercutRecessWeight = 0.0;
@@ -72,15 +74,19 @@ DifferentialErosionResult evaluateDifferentialErosion3D(SparseSdfGridUniforms gr
         protrusionMeters = rawProtrusionAmplitude * commonGain;
     }
 
-    // Precipitate terrace lip overhang (mineral rim curtains over active cascade ledges).
+    // Precipitate terrace lip overhang (independent 3D undercut terrace ledge when step profile is supplied, or
+    // local fluted rimstone lip fallback for clipmap-free specimens).
     float precipitateLipMeters = 0.0;
+    float fluteNoise = 0.65;
     const float maximumLipOverhang = max(recipe.pass3ArchAndPrecipitate.z, 0.0);
+    const bool useThreeDimensionalTerraceLedge = maximumLipOverhang > 0.05 && terraceStepProfile.w > 0.12;
     if (maximumLipOverhang > 1.0e-3) {
-        const float heightOffset = chartPointMeters.y - columnContext.elevationAndWater.x;
-        const float lipBand = exp(-heightOffset * heightOffset * 1.45);
-        const float fluteNoise =
-            0.65 + 0.35 * evaluateExactWorldLockedNoiseSigned(grid, chartPointMeters, 2.8, 0xC3B495u);
-        precipitateLipMeters = maximumLipOverhang * lipBand * fluteNoise * cliffWallGate * steepSlopeAttenuation;
+        fluteNoise = 0.65 + 0.35 * evaluateExactWorldLockedNoiseSigned(grid, chartPointMeters, 2.8, 0xC3B495u);
+        if (!useThreeDimensionalTerraceLedge) {
+            const float heightOffset = chartPointMeters.y - columnContext.elevationAndWater.x;
+            const float lipBand = exp(-heightOffset * heightOffset * 1.45);
+            precipitateLipMeters = maximumLipOverhang * lipBand * fluteNoise * cliffWallGate * steepSlopeAttenuation;
+        }
     }
 
     float sculptedDistance = baseSignedDistanceMeters +
@@ -91,6 +97,11 @@ DifferentialErosionResult evaluateDifferentialErosion3D(SparseSdfGridUniforms gr
     result.ledgeProtrusionWeight = saturate((protrusionMeters + precipitateLipMeters) /
                                             max(recipe.pass2And3Carving.w + maximumLipOverhang, 0.5)) *
                                    cliffWallGate * bandACarvingEnvelope;
+    if (useThreeDimensionalTerraceLedge) {
+        sculptedDistance = evaluateUndercutTerraceLedge3D(
+            chartPointMeters, sculptedDistance, columnContext, recipe, bandACarvingEnvelope, terraceStepProfile,
+            fluteNoise, result.undercutRecessWeight, result.ledgeProtrusionWeight);
+    }
 
     // Stress-locked 3D basal arch / rock window aperture carved strictly beneath thick competent caprock lintels.
     const float archHeightMeters = recipe.pass3OverhangAndArch.z;

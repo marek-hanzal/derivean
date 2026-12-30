@@ -1,5 +1,5 @@
-// Cohesive per-channel deferred surface optics header (264 lines): unpacks the compact 32-byte ResolvedSurfaceSample
-// Fullscreen Deferred Shading Pass: terrain matter unpacking, 3D surfel PBR + foliage velvet/backscatter + Toksvig AA,
+// Cohesive per-channel deferred surface optics header (265 lines): unpacks the compact 32-byte ResolvedSurfaceSample
+// Fullscreen Deferred Shading Pass: terrain matter unpacking, 3D surfel PBR + root-to-tip velvet + Toksvig AA,
 // dynamic boulder dielectric shading, and opaque fluid (consolidated sea-ice) micro-relief PBR (ZERO ddx/ddy).
 #pragma once
 
@@ -93,7 +93,8 @@ float3 evaluateDeferredThreeDimensionalSurfelRadiance(
     const bool isVegetationTuft = surfelParameters.w > 0.5;
     const float surfaceWetness = isVegetationTuft ? 0.0 : saturate(wetnessAndNormalVariance.x);
     const float unresolvedNormalVariance = max(wetnessAndNormalVariance.y, 0.0);
-    const float vegetationVelvetWeight = isVegetationTuft ? 0.85 : 0.0;
+    const float vegetationVelvetWeight =
+        isVegetationTuft ? lerp(0.18, 0.88, smoothstep(0.12, 0.72, surfelHeightFraction)) : 0.0;
 
     const float effectiveScreenOcclusion =
         isVegetationTuft ? lerp(1.0, screenSpaceOcclusion, 0.50) : screenSpaceOcclusion;

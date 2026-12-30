@@ -133,11 +133,15 @@ VolumetricMatterShadingResult evaluateVolumetricMatterShading(
     effectiveFilmWetness = weathering.effectiveFilmWetness;
     wetNormalFlattening = weathering.wetNormalFlattening;
 
-    // Mikkelsen (2010, 2020) surface-gradient normal perturbation projected onto the curved tangent plane.
+    // Mikkelsen (2010, 2020) surface-gradient normal perturbation modulated by Rest Areas and weathered edge bevel.
+    const float restAreaDetailActivity = evaluateRestAreaDetailActivity(
+        input.materialCoordinatesMeters, surfaceGrid, input.waterContactProximity, saturate(rawUpwardCosine),
+        snowIceCover);
     const float3 worldHeightGradient =
-        microstructure.chartSpaceHeightGradient.x * eastTangentUnit +
-        microstructure.chartSpaceHeightGradient.y * radialUpUnit +
-        microstructure.chartSpaceHeightGradient.z * southTangentUnit;
+        (microstructure.chartSpaceHeightGradient.x * eastTangentUnit +
+         microstructure.chartSpaceHeightGradient.y * radialUpUnit +
+         microstructure.chartSpaceHeightGradient.z * southTangentUnit) *
+        (restAreaDetailActivity * weathering.edgeBevelNormalSoftening);
     const float3 rawTangentGradient =
         (worldHeightGradient - surfaceNormalUnit * dot(worldHeightGradient, surfaceNormalUnit)) * wetNormalFlattening;
     const float rawTangentMagnitude = length(rawTangentGradient);

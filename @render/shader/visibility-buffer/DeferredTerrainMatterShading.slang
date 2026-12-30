@@ -1,9 +1,10 @@
-// Terrain solid-matter PBR shading for the Single Fullscreen Deferred Shading Pass: samples hardware-mipmapped
-// 8x-anisotropic Toksvig-filtered tiles from ProceduralPbrTextureCache with crevice-first Height-Blend and porosity-
-// driven Lekner & Dorf (1988) wetness (falling back cleanly to analytical evaluation if cache slots are not yet baked).
+// Cohesive deferred solid-matter terrain PBR shading (266 lines): hardware-mipmapped 8x-anisotropic Toksvig tiles from
+// ProceduralPbrTextureCache with crevice-first micro-relief Height-Blend, Rest Areas detail modulation, curvature-driven
+// edge micro-bevel, and porosity-driven Lekner & Dorf (1988) wetness (analytical fallback if cache slots are unbaked).
 #pragma once
 
 #include "planet-surface/SurfaceDielectricShading.slang"
+#include "planet-surface/SurfaceMatterClassTable.slang"
 #include "planet-surface/SurfaceProceduralWeathering.slang"
 #include "planet-surface/SurfaceVolumetricMatterShading.slang"
 #include "procedural-pbr-cache/ProceduralPbrTriplanarSampling.slang"
@@ -36,9 +37,11 @@ VolumetricMatterShadingResult evaluateCachedProceduralTerrainMatterShading(
     const TriplanarProceduralPbrSample primarySample = sampleCachedProceduralPbrTriplanar(
         proceduralPbrAlbedoHeightArray, proceduralPbrNormalRoughnessOcclusionArray, primarySlotMetadata.x,
         primarySlotMetadata.y, primarySlotMetadata.w, primaryOpticsMetadata.x, primaryTintMetadata.rgb,
-        input.materialCoordinatesMeters, surfaceNormalChartUnit, horizontalFootprintMeters, verticalFootprintMeters,
-        isotropicFootprintMeters);
+        input.materialCoordinatesMeters, input.stratigraphicHeightMeters, input.stratigraphicDipExposure,
+        surfaceNormalChartUnit, horizontalFootprintMeters, verticalFootprintMeters, isotropicFootprintMeters);
 
+    float3 baseLinearAlbedoRgb = input.linearAlbedoRgb;
+    float baseInputRoughness = input.roughness;
     float3 relativeAlbedoScale = primarySample.relativeMineralAlbedoScale;
     float3 chartSpaceHeightGradient = primarySample.chartSpaceHeightGradient;
     float microHeight = primarySample.microHeight;
@@ -49,6 +52,8 @@ VolumetricMatterShadingResult evaluateCachedProceduralTerrainMatterShading(
     float velvetScatterWeight = primaryOpticsMetadata.z;
     float crystalSparkleStrength = primaryOpticsMetadata.w;
     float recipeBaseRoughness = primaryTintMetadata.w;
+    float bedrockWeight = saturate(input.primarySurfaceWeights.x);
+    float snowIceCover = saturate(input.cryosphereAndSandWeights.x + input.cryosphereAndSandWeights.y);
 
     const float4 secondarySlotMetadata = proceduralPbrCacheUniforms.matterClassSlotAndScale[clampedSecondaryClass];
     if (secondaryMatterBlend > 0.005 && clampedSecondaryClass != clampedPrimaryClass && secondarySlotMetadata.x >= 0.0) {
@@ -59,12 +64,39 @@ VolumetricMatterShadingResult evaluateCachedProceduralTerrainMatterShading(
         const TriplanarProceduralPbrSample secondarySample = sampleCachedProceduralPbrTriplanar(
             proceduralPbrAlbedoHeightArray, proceduralPbrNormalRoughnessOcclusionArray, secondarySlotMetadata.x,
             secondarySlotMetadata.y, secondarySlotMetadata.w, secondaryOpticsMetadata.x, secondaryTintMetadata.rgb,
-            input.materialCoordinatesMeters, surfaceNormalChartUnit, horizontalFootprintMeters, verticalFootprintMeters,
-            isotropicFootprintMeters);
+            input.materialCoordinatesMeters, input.stratigraphicHeightMeters, input.stratigraphicDipExposure,
+            surfaceNormalChartUnit, horizontalFootprintMeters, verticalFootprintMeters, isotropicFootprintMeters);
         const float heightBlendContrast = lerp(primaryOpticsMetadata.y, secondaryOpticsMetadata.y, 0.5);
+        const float primaryHardnessProxy = saturate(1.0 - primarySlotMetadata.z);
+        const float secondaryHardnessProxy = saturate(1.0 - secondarySlotMetadata.z);
         const float secondaryWeight = computeHeightBlendSecondaryWeight(
-            primarySample.microHeight, secondarySample.microHeight, secondaryMatterBlend, heightBlendContrast);
+            primarySample.microHeight, secondarySample.microHeight, secondaryMatterBlend, heightBlendContrast,
+            primaryHardnessProxy, secondaryHardnessProxy, input.fractureProximity, input.analyticalScaledCurvature,
+            isotropicFootprintMeters);
 
+        const SurfaceMatterOpticalRow primaryOpticalRow = lookupSurfaceMatterOpticalRow(clampedPrimaryClass);
+        const SurfaceMatterOpticalRow secondaryOpticalRow = lookupSurfaceMatterOpticalRow(clampedSecondaryClass);
+        const float primaryBedrockIndicator =
+            1.0 - smoothstep(0.0, 0.12,
+                             max(primaryOpticalRow.cryosphereCoverFlag,
+                                 max(primaryOpticalRow.granularClastAffinity, primaryOpticalRow.organicCoverAffinity)));
+        const float secondaryBedrockIndicator =
+            1.0 - smoothstep(0.0, 0.12,
+                             max(secondaryOpticalRow.cryosphereCoverFlag,
+                                 max(secondaryOpticalRow.granularClastAffinity, secondaryOpticalRow.organicCoverAffinity)));
+
+        float3 primaryEndpointAlbedo = input.linearAlbedoRgb;
+        float3 secondaryEndpointAlbedo = input.linearAlbedoRgb;
+        float primaryEndpointRoughness = input.roughness;
+        float secondaryEndpointRoughness = input.roughness;
+        reconstructHeightBlendMaterialEndpoints(
+            input.linearAlbedoRgb, input.roughness, primaryTintMetadata.rgb, secondaryTintMetadata.rgb,
+            primaryTintMetadata.w, secondaryTintMetadata.w, primaryBedrockIndicator, secondaryBedrockIndicator,
+            secondaryMatterBlend, primaryEndpointAlbedo, secondaryEndpointAlbedo, primaryEndpointRoughness,
+            secondaryEndpointRoughness);
+
+        baseLinearAlbedoRgb = lerp(primaryEndpointAlbedo, secondaryEndpointAlbedo, secondaryWeight);
+        baseInputRoughness = lerp(primaryEndpointRoughness, secondaryEndpointRoughness, secondaryWeight);
         relativeAlbedoScale = lerp(relativeAlbedoScale, secondarySample.relativeMineralAlbedoScale, secondaryWeight);
         chartSpaceHeightGradient =
             lerp(chartSpaceHeightGradient, secondarySample.chartSpaceHeightGradient, secondaryWeight);
@@ -76,16 +108,25 @@ VolumetricMatterShadingResult evaluateCachedProceduralTerrainMatterShading(
         velvetScatterWeight = lerp(velvetScatterWeight, secondaryOpticsMetadata.z, secondaryWeight);
         crystalSparkleStrength = lerp(crystalSparkleStrength, secondaryOpticsMetadata.w, secondaryWeight);
         recipeBaseRoughness = lerp(recipeBaseRoughness, secondaryTintMetadata.w, secondaryWeight);
+        snowIceCover =
+            saturate(lerp(primaryOpticalRow.cryosphereCoverFlag, secondaryOpticalRow.cryosphereCoverFlag, secondaryWeight));
+        bedrockWeight = saturate(lerp(primaryBedrockIndicator, secondaryBedrockIndicator, secondaryWeight));
     }
 
-    const float bedrockWeight = saturate(input.primarySurfaceWeights.x);
-    const float snowIceCover = saturate(input.cryosphereAndSandWeights.x + input.cryosphereAndSandWeights.y);
-    float3 shadedAlbedo = clamp(input.linearAlbedoRgb * relativeAlbedoScale, float3(0.0015), float3(0.96));
-    // Preserve authoritative per-pixel roughness while adding micro-grain contrast and Toksvig mip-chain widening.
-    const float toksvigAndGrainRoughnessDelta = clamp(bakedRoughness - recipeBaseRoughness, -0.14, 0.35);
-    float resolvedRoughness = clamp(input.roughness + toksvigAndGrainRoughnessDelta, 0.10, 0.97);
-
     const float rawUpwardCosine = dot(surfaceNormalUnit, radialUpUnit);
+    const float restAreaDetailActivity = evaluateRestAreaDetailActivity(
+        input.materialCoordinatesMeters, surfaceGrid, input.waterContactProximity, saturate(rawUpwardCosine),
+        snowIceCover);
+    const float3 modulatedRelativeAlbedoScale =
+        lerp(float3(1.0, 1.0, 1.0), relativeAlbedoScale, clamp(restAreaDetailActivity, 0.38, 1.15));
+    float3 shadedAlbedo = clamp(baseLinearAlbedoRgb * modulatedRelativeAlbedoScale, float3(0.0015), float3(0.96));
+    // Preserve authoritative per-pixel roughness while adding micro-grain contrast and Toksvig mip-chain widening.
+    const float toksvigAndGrainRoughnessDelta =
+        clamp((bakedRoughness - recipeBaseRoughness) * lerp(0.65, 1.05, saturate(restAreaDetailActivity)), -0.14, 0.35);
+    const float restAreaCalmSmoothing = (1.0 - saturate(restAreaDetailActivity)) * 0.032 * (1.0 - snowIceCover);
+    float resolvedRoughness =
+        clamp(baseInputRoughness + toksvigAndGrainRoughnessDelta - restAreaCalmSmoothing, 0.10, 0.97);
+
     const float slopeGradient = rawUpwardCosine <= 0.05
         ? 10.0
         : (sqrt(max(1.0 - rawUpwardCosine * rawUpwardCosine, 0.0)) / rawUpwardCosine);
@@ -105,18 +146,19 @@ VolumetricMatterShadingResult evaluateCachedProceduralTerrainMatterShading(
         input.waterContactProximity, input.fractureProximity, signedMicroHeight, cavityAmbientOcclusion,
         combinedStructuralOcclusion, velvetScatterWeight, bedrockWeight, snowIceCover, saturate(input.moltenPlateWeight),
         input.surfaceTemperatureKelvin, input.materialCoordinatesMeters, input.stratigraphicHeightMeters, surfaceGrid,
-        surfaceNormalUnit, radialUpUnit, input.analyticalScaledCurvature, max(input.horizontalFootprintMeters, 1.0e-3),
-        max(input.verticalFootprintMeters, 1.0e-3), weatheringAndHazeParameters);
+        surfaceNormalUnit, radialUpUnit, input.analyticalScaledCurvature, horizontalFootprintMeters,
+        verticalFootprintMeters, weatheringAndHazeParameters);
     shadedAlbedo = weathering.albedoRgb;
     resolvedRoughness = weathering.roughness;
     effectiveFilmWetness = weathering.effectiveFilmWetness;
     wetNormalFlattening = weathering.wetNormalFlattening;
 
-    // Mikkelsen (2010, 2020) surface-gradient projection onto the curved tangent plane.
+    // Mikkelsen (2010, 2020) surface-gradient projection modulated by Rest Areas and weathered edge micro-bevel.
     const float3 worldHeightGradient =
-        chartSpaceHeightGradient.x * eastTangentUnit +
-        chartSpaceHeightGradient.y * radialUpUnit +
-        chartSpaceHeightGradient.z * southTangentUnit;
+        (chartSpaceHeightGradient.x * eastTangentUnit +
+         chartSpaceHeightGradient.y * radialUpUnit +
+         chartSpaceHeightGradient.z * southTangentUnit) *
+        (restAreaDetailActivity * weathering.edgeBevelNormalSoftening);
     const float3 rawTangentGradient =
         (worldHeightGradient - surfaceNormalUnit * dot(worldHeightGradient, surfaceNormalUnit)) * wetNormalFlattening;
     const float rawTangentMagnitude = length(rawTangentGradient);
@@ -136,7 +178,7 @@ VolumetricMatterShadingResult evaluateCachedProceduralTerrainMatterShading(
         (1.0 - smoothstep(0.08, 0.62, sunCosineOverSurface)) * smoothstep(0.01, 0.08, sunCosineOverSurface);
     const float microOccludedFraction =
         saturate(dot(chartSpaceHeightGradient, sunDirectionChartUnit) * 0.30 + saturate(0.5 - microHeight) * 0.55) *
-        grazingSunFactor * saturate(reliefAmplitude);
+        grazingSunFactor * saturate(reliefAmplitude) * saturate(restAreaDetailActivity);
     const float directHeightMicroShadow = clamp(1.0 - 0.22 * microOccludedFraction, 0.84, 1.0);
 
     const float physicalMicroGlint = evaluatePhysicalSurfaceMicroGlint(
@@ -152,7 +194,7 @@ VolumetricMatterShadingResult evaluateCachedProceduralTerrainMatterShading(
     // Toksvig sub-pixel normal variance is already integrated into every mip level of bakedRoughness.
     result.unresolvedNormalVariance = 0.0;
     result.snowCrystalSparkle = physicalMicroGlint;
-    const float cavityDepthScale = saturate(0.35 + 0.65 * reliefAmplitude);
+    const float cavityDepthScale = saturate(0.35 + 0.65 * reliefAmplitude) * lerp(0.55, 1.05, saturate(restAreaDetailActivity));
     result.cavityAmbientOcclusion = clamp(lerp(1.0 - 0.16 * cavityDepthScale, 1.0, cavityAmbientOcclusion), 0.84, 1.0);
     result.directHeightMicroShadow = directHeightMicroShadow;
     result.vegetationVelvetWeight = velvetScatterWeight;

@@ -113,7 +113,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         vertex1.chartNormalAndSlope.xyz * weights.y +
         vertex2.chartNormalAndSlope.xyz * weights.z;
     const float chartNormalLength = length(hitChartNormalRaw);
-    const float3 hitChartNormalUnit =
+    float3 hitChartNormalUnit =
         chartNormalLength > 1.0e-5 ? (hitChartNormalRaw / chartNormalLength) : float3(0.0, 1.0, 0.0);
     const float3 hitOutwardUnit = normalize(outward0 * weights.x + outward1 * weights.y + outward2 * weights.z);
 
@@ -125,6 +125,22 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const GpuColumnContextCell columnContext = resolveVisibilityColumnContextAndConeRadius(
         gridUniforms, columnContextClipmap, stackRecipes, rayFrame, eyeDistanceMeters, hitChartPointMeters.xz,
         pixelConeRadiusMeters, metadataCorners, recipe, stratigraphyIndex);
+
+    // Match Band A's symmetric 2.0 m shared macro-normal & curvature seamlessly across the 135..158 m Band A <-> B
+    // handoff collar so neither geometric shading normals nor SurficialSubstrate transitions show a ring step.
+    float analyticalScaledCurvature = 0.0;
+    const float observerHorizontalDistanceMeters =
+        length(hitChartPointMeters.xz - gridUniforms.observerChartAndElapsedSeconds.xz);
+    const float bandASeamHandoffWeight = 1.0 - smoothstep(138.0, 158.0, observerHorizontalDistanceMeters);
+    if (bandASeamHandoffWeight > 1.0e-3) {
+        float3 sharedMacroNormalUnit = hitChartNormalUnit;
+        float sharedMacroCurvature = 0.0;
+        sampleSharedMacroTerrainNormalAndCurvatureChart(
+            gridUniforms, columnContextClipmap, hitChartPointMeters.xz, columnContext.elevationAndWater.x, 2.0,
+            sharedMacroNormalUnit, sharedMacroCurvature);
+        hitChartNormalUnit = normalize(lerp(hitChartNormalUnit, sharedMacroNormalUnit, bandASeamHandoffWeight));
+        analyticalScaledCurvature = sharedMacroCurvature * bandASeamHandoffWeight;
+    }
 
     VolumeStackTetrahedronCache cache;
     cache.centerWarpSample =
@@ -143,8 +159,9 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
 
     float unusedCenterDistance = 0.0;
     const ResolvedSurfaceSample resolvedSample = evaluateVolumeStackSurfaceSampleFromCenterCache(
-        gridUniforms, hitChartPointMeters, hitChartNormalUnit, hitOutwardUnit, pixelConeRadiusMeters, 0.0,
-        columnContext, recipe, cache, horizonSample, 0.0, unusedCenterDistance, visibilityChannelGpuTerrainMeshlet);
+        gridUniforms, hitChartPointMeters, hitChartNormalUnit, hitOutwardUnit, pixelConeRadiusMeters,
+        analyticalScaledCurvature, columnContext, recipe, cache, horizonSample, 0.0, unusedCenterDistance,
+        visibilityChannelGpuTerrainMeshlet);
 
     resolvedSurfaceBuffer[pixelLinearIndex] = resolvedSample;
 }

@@ -86,22 +86,35 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float stackWeight = saturate(columnContext.gatesAndExposure.z);
     const bool usePureHeightfieldNormal = hitUsedHeightfieldFallback || stackWeight <= 1.0e-3;
     float3 hitChartNormalUnit = float3(0.0, 1.0, 0.0);
+    float analyticalScaledCurvature = 0.0;
     if (hasPrecomputedSharp) {
         hitChartNormalUnit = unpackOctahedralUnitNormalSnorm16(precomputedSharpWord0.x);
+        const float4 unpackedSharpOpticsPreview = unpackUnorm8x4Words(precomputedSharpWord0.y);
+        analyticalScaledCurvature =
+            clamp(0.28 * unpackedSharpOpticsPreview.y * (1.0 - unpackedSharpOpticsPreview.x) -
+                      0.55 * unpackedSharpOpticsPreview.x,
+                  -1.2, 1.2);
     } else {
-        // Inside 100 m (carvingEnvelope >= 0.999) on sculpted brick hits, terrainGradientXZ is dead -> skip loads!
-        const bool needsTerrainGradient = usePureHeightfieldNormal || hitBandACarvingEnvelope < 0.999;
-        const float2 terrainGradientXZ =
-            needsTerrainGradient
-                ? sampleColumnElevationGradientXZ(gridUniforms, columnContextClipmap, hitChartPointMeters.xz,
-                                                  columnContext.elevationAndWater.x)
-                : float2(0.0, 0.0);
-        hitChartNormalUnit =
-            usePureHeightfieldNormal
-                ? normalize(float3(-terrainGradientXZ.x, 1.0, -terrainGradientXZ.y))
-                : evaluateSparseSdfBrickAtlasNormalChartUnit(
-                      gridUniforms, sparseSdfBrickAtlas, sparseSdfIndirectionClipmap, hitChartPointMeters, hitRingIndex,
-                      pixelConeRadiusMeters, terrainGradientXZ, hitBandACarvingEnvelope);
+        // Inside 100 m (carvingEnvelope >= 0.999) on sculpted brick hits, macro terrain normal is dead -> skip loads!
+        // Across the 100..142 m Band A <-> Band B handoff, sample the exact symmetric 2.0 m macro normal & curvature
+        // shared identically by Band B Ring 0 meshlets so the 135 m cutout has zero normal or lighting step.
+        const bool needsSharedMacroNormal = usePureHeightfieldNormal || hitBandACarvingEnvelope < 0.999;
+        float3 sharedMacroNormalUnit = float3(0.0, 1.0, 0.0);
+        float sharedMacroCurvature = 0.0;
+        if (needsSharedMacroNormal) {
+            sampleSharedMacroTerrainNormalAndCurvatureChart(
+                gridUniforms, columnContextClipmap, hitChartPointMeters.xz, columnContext.elevationAndWater.x, 2.0,
+                sharedMacroNormalUnit, sharedMacroCurvature);
+        }
+        if (usePureHeightfieldNormal) {
+            hitChartNormalUnit = sharedMacroNormalUnit;
+            analyticalScaledCurvature = sharedMacroCurvature;
+        } else {
+            hitChartNormalUnit = evaluateSparseSdfBrickAtlasNormalAndCurvatureChart(
+                gridUniforms, sparseSdfBrickAtlas, sparseSdfIndirectionClipmap, hitChartPointMeters, hitRingIndex,
+                pixelConeRadiusMeters, sharedMacroNormalUnit, sharedMacroCurvature, hitBandACarvingEnvelope,
+                analyticalScaledCurvature);
+        }
     }
 
     const float solidBedElevationMeters = columnContext.elevationAndWater.x;
@@ -148,9 +161,11 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     erosionResult.ledgeProtrusionWeight = 0.0;
     erosionResult.archWallWeight = 0.0;
     if (erosionPotentiallyActive) {
+        const float4 terraceStepProfile = sampleHorizontalTerraceStepProfile(
+            gridUniforms, columnContextClipmap, hitChartPointMeters.xz, recipe.pass3ArchAndPrecipitate.z);
         erosionResult = evaluateDifferentialErosion3D(
             gridUniforms, hitChartPointMeters, baseSignedDistanceMeters, columnContext, recipe, centerWarpSample,
-            centerHorizonSample, hitBandACarvingEnvelope);
+            centerHorizonSample, hitBandACarvingEnvelope, terraceStepProfile);
     }
 
     FractureBreakupResult fractureResult;
@@ -180,7 +195,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         recipe, centerHorizonSample, erosionResult, fractureResult, hitBandACarvingEnvelope, true);
 
     resolvedSurfaceBuffer[pixelLinearIndex] = packResolvedVolumeStackSurfaceSample(
-        gridUniforms, hitChartPointMeters, hitChartNormalUnit, hitOutwardUnit, pixelConeRadiusMeters, 0.0,
-        columnContext, centerWarpSample, centerHorizonSample, erosionResult, fractureResult, mantleResult,
-        visibilityChannelSparseSignedDistanceField);
+        gridUniforms, hitChartPointMeters, hitChartNormalUnit, hitOutwardUnit, pixelConeRadiusMeters,
+        analyticalScaledCurvature, columnContext, centerWarpSample, centerHorizonSample, erosionResult, fractureResult,
+        mantleResult, visibilityChannelSparseSignedDistanceField);
 }

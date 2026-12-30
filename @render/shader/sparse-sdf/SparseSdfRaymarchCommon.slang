@@ -1,6 +1,6 @@
-// Cohesive Band A Sparse SDF lookup, slab-exit & brick-atlas normal header (599 lines): cascaded 4-ring power-of-two
-// indirection clipmap lookup with cached brick-origin texture coordinates, hardware trilinear 9x9x9 R16_FLOAT brick
-// pool sampling, smooth cross-ring border blending, bottom-up empty-air skip, and cached 4-tap brick-atlas normals.
+// Cohesive Band A Sparse SDF lookup, slab-exit & brick-atlas normal/curvature header (620 lines): cascaded 4-ring
+// power-of-two indirection clipmap lookup with cached brick-origin texture coordinates, hardware trilinear 9x9x9
+// R16_FLOAT brick pool sampling, smooth cross-ring border blending, bottom-up empty-air skip, and 5-tap curvature.
 #pragma once
 
 #include "sparse-sdf/SparseSdfSharedTypes.slang"
@@ -503,14 +503,17 @@ SparseSdfRingQuery sampleSparseSdfBrickPoolFastNoBorderBlend(SparseSdfGridUnifor
     return query;
 }
 
-// Fast hardware-trilinear 4-tap tetrahedron normal directly from the baked 9x9x9 R16_FLOAT Sparse SDF Brick Pool.
-float3 evaluateSparseSdfBrickAtlasNormalChartUnit(SparseSdfGridUniforms grid, Sampler3D brickAtlas,
-                                                  Texture3D<uint> indirectionClipmap, float3 hitChartPointMeters,
-                                                  uint hitRingIndex, float pixelConeRadiusMeters,
-                                                  float2 terrainGradientXZ, float bandACarvingEnvelope) {
-    const float3 heightfieldNormalUnit = normalize(float3(-terrainGradientXZ.x, 1.0, -terrainGradientXZ.y));
+// Fast hardware-trilinear 4-tap tetrahedron normal + 3D SDF discrete Laplacian mean curvature directly from the
+// baked 9x9x9 R16_FLOAT Sparse SDF Brick Pool (reuses centerQuery + 4 tetrahedron taps -> zero extra texture reads!).
+float3 evaluateSparseSdfBrickAtlasNormalAndCurvatureChart(SparseSdfGridUniforms grid, Sampler3D brickAtlas,
+                                                          Texture3D<uint> indirectionClipmap,
+                                                          float3 hitChartPointMeters, uint hitRingIndex,
+                                                          float pixelConeRadiusMeters, float3 macroNormalChartUnit,
+                                                          float macroCurvature, float bandACarvingEnvelope,
+                                                          out float resolvedCurvatureOut) {
+    resolvedCurvatureOut = macroCurvature;
     if (bandACarvingEnvelope <= 1.0e-3) {
-        return heightfieldNormalUnit;
+        return macroNormalChartUnit;
     }
     SparseSdfIndirectionCache indirectionCache = makeEmptySparseSdfIndirectionCache();
     const uint firstRing = min(resolveFirstCandidateSparseSdfRing(grid, hitChartPointMeters),
@@ -518,7 +521,7 @@ float3 evaluateSparseSdfBrickAtlasNormalChartUnit(SparseSdfGridUniforms grid, Sa
     const SparseSdfRingQuery centerQuery = sampleSparseSdfBrickPoolCached(
         grid, brickAtlas, indirectionClipmap, hitChartPointMeters, firstRing, indirectionCache);
     if (!centerQuery.valid || centerQuery.slotIndex >= sparseSdfTotalBrickSlotCapacity) {
-        return heightfieldNormalUnit;
+        return macroNormalChartUnit;
     }
 
     const float voxelSizeMeters = centerQuery.voxelSizeMeters;
@@ -582,7 +585,7 @@ float3 evaluateSparseSdfBrickAtlasNormalChartUnit(SparseSdfGridUniforms grid, Sa
             grid, brickAtlas, indirectionClipmap, hitChartPointMeters + tetrahedronOffsetThree * gradientStepMeters,
             indirectionCache, allTapsValid);
         if (!allTapsValid) {
-            return heightfieldNormalUnit;
+            return macroNormalChartUnit;
         }
     }
 
@@ -590,10 +593,28 @@ float3 evaluateSparseSdfBrickAtlasNormalChartUnit(SparseSdfGridUniforms grid, Sa
                                   tetrahedronOffsetTwo * distanceTwo + tetrahedronOffsetThree * distanceThree;
     const float normalLength = length(rawNormalChart);
     if (normalLength <= 1.0e-5) {
-        return heightfieldNormalUnit;
+        return macroNormalChartUnit;
     }
+    // Scale-normalized discrete 3D SDF Laplacian: positive on convex rock ridges/edges, negative in concave corners.
+    const float averageNeighborDistanceMeters = 0.25 * (distanceZero + distanceOne + distanceTwo + distanceThree);
+    const float brickScaledCurvature = clamp(
+        ((averageNeighborDistanceMeters - centerQuery.signedDistanceMeters) / max(gradientStepMeters, 0.08)) * 1.85,
+        -1.5, 1.5);
+    resolvedCurvatureOut =
+        bandACarvingEnvelope >= 0.999 ? brickScaledCurvature : lerp(macroCurvature, brickScaledCurvature, bandACarvingEnvelope);
     const float3 brickNormalUnit = rawNormalChart / normalLength;
     return bandACarvingEnvelope >= 0.999
                ? brickNormalUnit
-               : normalize(lerp(heightfieldNormalUnit, brickNormalUnit, bandACarvingEnvelope));
+               : normalize(lerp(macroNormalChartUnit, brickNormalUnit, bandACarvingEnvelope));
+}
+
+float3 evaluateSparseSdfBrickAtlasNormalChartUnit(SparseSdfGridUniforms grid, Sampler3D brickAtlas,
+                                                  Texture3D<uint> indirectionClipmap, float3 hitChartPointMeters,
+                                                  uint hitRingIndex, float pixelConeRadiusMeters,
+                                                  float2 terrainGradientXZ, float bandACarvingEnvelope) {
+    const float3 heightfieldNormalUnit = normalize(float3(-terrainGradientXZ.x, 1.0, -terrainGradientXZ.y));
+    float unusedCurvature = 0.0;
+    return evaluateSparseSdfBrickAtlasNormalAndCurvatureChart(
+        grid, brickAtlas, indirectionClipmap, hitChartPointMeters, hitRingIndex, pixelConeRadiusMeters,
+        heightfieldNormalUnit, 0.0, bandACarvingEnvelope, unusedCurvature);
 }

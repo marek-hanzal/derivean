@@ -1,9 +1,10 @@
-// Cohesive VolumeStack Pass 4b orchestrator (263 lines): combines ColumnarCoolingJoints, FacetedPolyhedralBlockField,
+// Cohesive VolumeStack Pass 4b orchestrator (270 lines): combines ColumnarCoolingJoints, FacetedPolyhedralBlockField,
 // 2D surface-anchored multi-tier EmbeddedFacetedMegablockField (2-10 m), and CollapsedPrismSegmentField with center
-// caching and smooth SDF offset gating (zero discontinuous branches, zero double-shells, zero Band A<->B seams).
+// caching, asymmetric gravitational contact aprons, and smooth SDF offset gating (zero Band A<->B seams).
 #pragma once
 
 #include "sparse-sdf/VolumeStackFacetedCliffBlocks.slang"
+#include "sparse-sdf/VolumeStackTerrainContacts.slang"
 
 struct PrismaticAndMegablockCenterCache {
     bool useCachedCells;
@@ -232,7 +233,10 @@ PrismaticAndMegablockResult evaluatePrismaticAndMegablockPass4B(
             cache.companionBoulderCells);
         const float megablockSinkFactor = 1.0 - smoothstep(0.02, 0.34, megablockGate);
         const float gatedMegablockDistance = min(heroDistance, companionDistance) + megablockSinkFactor * 5.0;
-        const float unioned = polynomialSmoothMin(sculptedDistanceMeters, gatedMegablockDistance, 0.05);
+        const float contactApronRadiusMeters = computeGravitationalContactApronRadiusMeters(
+            heightAboveGround, slopeGradient, saturate(columnContext.macroCoupling.x), 0.42, 0.05);
+        const float unioned =
+            polynomialSmoothMin(sculptedDistanceMeters, gatedMegablockDistance, contactApronRadiusMeters);
         const float blockDominance = smoothstep(0.01, 0.10, sculptedDistanceMeters - unioned);
         result.exposedBlockRockMask = max(result.exposedBlockRockMask, blockDominance);
         result.blockAlbedoModulation = lerp(result.blockAlbedoModulation, 1.08, blockDominance);
@@ -251,7 +255,10 @@ PrismaticAndMegablockResult evaluatePrismaticAndMegablockPass4B(
             cache.useCachedCells, cache.collapsedSegmentCells);
         const float segmentSinkFactor = 1.0 - smoothstep(0.02, 0.35, collapsedSegmentGate);
         const float gatedSegmentDistance = segmentDistance + segmentSinkFactor * 3.5;
-        const float unioned = polynomialSmoothMin(sculptedDistanceMeters, gatedSegmentDistance, 0.045);
+        const float segmentApronRadiusMeters = computeGravitationalContactApronRadiusMeters(
+            heightAboveGround, slopeGradient, saturate(columnContext.macroCoupling.x), 0.24, 0.045);
+        const float unioned =
+            polynomialSmoothMin(sculptedDistanceMeters, gatedSegmentDistance, segmentApronRadiusMeters);
         const float segmentDominance = smoothstep(0.01, 0.08, sculptedDistanceMeters - unioned);
         result.exposedBlockRockMask = max(result.exposedBlockRockMask, segmentDominance);
         result.blockAlbedoModulation = lerp(result.blockAlbedoModulation, 1.06, segmentDominance);

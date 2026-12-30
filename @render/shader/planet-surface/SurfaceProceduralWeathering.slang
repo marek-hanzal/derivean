@@ -1,6 +1,7 @@
 // Unified procedural surface weathering composition applied identically across Band A (SparseSdfTerrain) and
-// Band B/C (GpuTerrainMeshlet): preserves physically based Lekner & Dorf (1988) capillary wet shoreline darkening
-// while omitting curvature/AO double-dipping and artificial black varnish ink filaments (docs/credits.md).
+// Band B/C (GpuTerrainMeshlet): Lekner & Dorf (1988) capillary wet shoreline darkening, curvature-driven weathered
+// micro-bevel abrasion on convex rock edges and mineral accumulation in concave corners, and subtle gravity-aligned
+// anisotropic drainage micro-streaks on steep weathered bedrock faces (zero artificial black ink; docs/credits.md).
 #pragma once
 
 #include "planet-surface/SurfaceWeatheringFields.slang"
@@ -10,7 +11,33 @@ struct SurfaceProceduralWeatheringResult {
     float roughness;
     float effectiveFilmWetness;
     float wetNormalFlattening;
+    float edgeBevelNormalSoftening;
 };
+
+// Rebase-invariant low-frequency spatial modulation for natural Rest Areas (calm weathered faces alternating with
+// intricate fractured micro-detail) shared cleanly across Band A and Band B terrain shading.
+float evaluateRestAreaDetailActivity(
+    float3 materialCoordinatesMeters, uint4 surfaceGrid, float waterContactProximity, float upwardCosine,
+    float snowIceCover
+) {
+    const float cellsPerMeter = float(max(surfaceGrid.z, 1u));
+    const float3 voxelCoordinates = materialCoordinatesMeters * cellsPerMeter;
+    const float3 voxelFloor = floor(voxelCoordinates);
+    const float3 voxelFraction = voxelCoordinates - voxelFloor;
+    const uint3 biasedVoxelCell =
+        asuint(int3(voxelFloor)) + uint3(surfaceGrid.x, 0x40000000u, surfaceGrid.y) +
+        uint3(0x40000000u, 0u, 0x40000000u);
+    const float4 broadField = evaluateRebaseInvariantOctaveThreeDimensional(
+        biasedVoxelCell, voxelFraction, 1u, 6u, uint3(613u, 1181u, 1747u));
+    const float4 secondaryField = evaluateRebaseInvariantOctaveThreeDimensional(
+        biasedVoxelCell, voxelFraction, 1u, 5u, uint3(1453u, 823u, 2267u));
+    const float normalizedWave = saturate(0.54 + 0.36 * broadField.x + 0.16 * secondaryField.x);
+    const float smoothRestActivity = lerp(0.56, 1.34, smoothstep(0.16, 0.84, normalizedWave));
+    const float waterWornCalmness = saturate(waterContactProximity) * 0.22 + saturate(upwardCosine) * 0.06;
+    const float mineralActivity = clamp(smoothRestActivity * (1.0 - waterWornCalmness), 0.48, 1.34);
+    // Keep pure snow/ice sheets strictly independent of underlying bedrock flags while preserving subtle wind variation.
+    return lerp(mineralActivity, lerp(0.80, 1.08, normalizedWave), saturate(snowIceCover));
+}
 
 SurfaceProceduralWeatheringResult applyProceduralSurfaceWeathering(
     float3 baseAlbedoRgb, float baseRoughness, float baseEffectiveFilmWetness, float baseWetNormalFlattening,
@@ -29,8 +56,59 @@ SurfaceProceduralWeatheringResult applyProceduralSurfaceWeathering(
     float resolvedRoughness = baseRoughness;
     float resolvedFilmWetness = baseEffectiveFilmWetness;
     float resolvedWetNormalFlattening = baseWetNormalFlattening;
+    float edgeBevelNormalSoftening = 1.0;
 
-    // Physically based capillary wet contact band (~0.4..1.8 m above local liquid water) via Lekner & Dorf (1988).
+    // 1. Curvature-driven weathered micro-bevel on convex edges & subtle mineral accumulation in concave corners.
+    const float clampedCurvature = clamp(analyticalScaledCurvature, -1.0, 1.0);
+    const float organicSuppression = 1.0 - 0.72 * saturate(organicVelvetFraction);
+    if (exposedRockMask > 1.0e-3 && abs(clampedCurvature) > 0.04) {
+        const float convexEdgeMask =
+            smoothstep(0.08, 0.72, clampedCurvature) * exposedRockMask * (0.28 + 0.72 * bedrockWeight) *
+            organicSuppression;
+        if (convexEdgeMask > 1.0e-3) {
+            const float3 abrasionLift = lerp(float3(1.0, 1.0, 1.0), float3(1.13, 1.11, 1.08), convexEdgeMask);
+            resolvedAlbedoRgb *= abrasionLift;
+            resolvedRoughness =
+                lerp(resolvedRoughness, max(resolvedRoughness - 0.045, 0.28), convexEdgeMask * 0.55);
+            edgeBevelNormalSoftening = lerp(1.0, 0.76, convexEdgeMask);
+        }
+
+        const float concaveCornerMask =
+            smoothstep(0.08, 0.75, -clampedCurvature) * exposedRockMask * (0.45 + 0.55 * (1.0 - cavityAmbientOcclusion));
+        if (concaveCornerMask > 1.0e-3) {
+            const float3 accumulationTint = lerp(float3(1.0, 1.0, 1.0), float3(0.84, 0.83, 0.81), concaveCornerMask);
+            resolvedAlbedoRgb *= accumulationTint;
+            resolvedRoughness = lerp(resolvedRoughness, min(resolvedRoughness + 0.035, 0.96),
+                                     concaveCornerMask * (1.0 - saturate(existingWetness)));
+        }
+    }
+
+    // 2. Subtle gravity-aligned anisotropic water-drainage micro-streaks on steep weathered bedrock faces.
+    const float steepWallMask = 1.0 - smoothstep(0.32, 0.76, upwardCosine);
+    const float drainageNyquistWeight = evaluateNyquistAttenuationWeight(1.15, max(horizontalFootprintMeters, 1.0e-3));
+    const float drainageEligibility =
+        steepWallMask * exposedRockMask * bedrockWeight * organicSuppression * drainageNyquistWeight;
+    if (drainageEligibility > 0.02) {
+        const float cellsPerMeter = float(max(surfaceGrid.z, 1u));
+        const float3 stretchedCoordinates =
+            float3(materialCoordinatesMeters.x * 1.65, materialCoordinatesMeters.y * 0.34,
+                   materialCoordinatesMeters.z * 1.65) *
+            cellsPerMeter;
+        const float3 streakFloor = floor(stretchedCoordinates);
+        const float3 streakFraction = stretchedCoordinates - streakFloor;
+        const uint3 streakCell = asuint(int3(streakFloor)) + uint3(surfaceGrid.x, 0x40000000u, surfaceGrid.y) +
+                                 uint3(0x40000000u, 0u, 0x40000000u);
+        const float4 streakNoise = evaluateRebaseInvariantOctaveThreeDimensional(
+            streakCell, streakFraction, 1u, 3u, uint3(887u, 1511u, 2129u));
+        const float climaticMoisture = saturate(weatheringAndHazeParameters.x);
+        const float drainageActivity =
+            drainageEligibility * (0.35 + 0.40 * climaticMoisture + 0.25 * saturate(waterContactProximity));
+        const float streakChannel = smoothstep(0.08, 0.72, streakNoise.x) * drainageActivity;
+        resolvedAlbedoRgb *= lerp(float3(1.0, 1.0, 1.0), float3(0.93, 0.94, 0.96), streakChannel);
+        resolvedRoughness = lerp(resolvedRoughness, max(resolvedRoughness - 0.055, 0.24), streakChannel * 0.75);
+    }
+
+    // 3. Physically based capillary wet contact band (~0.4..1.8 m above local liquid water) via Lekner & Dorf (1988).
     const float clampedProximity = saturate(waterContactProximity);
     if (clampedProximity > 0.02 && surfaceTemperatureKelvin >= 272.5 && exposedRockMask > 1.0e-3) {
         const float heightAboveWaterMeters = (1.0 - clampedProximity) * 6.0;
@@ -61,5 +139,6 @@ SurfaceProceduralWeatheringResult applyProceduralSurfaceWeathering(
     result.roughness = clamp(resolvedRoughness, 0.10, 0.97);
     result.effectiveFilmWetness = saturate(resolvedFilmWetness);
     result.wetNormalFlattening = clamp(resolvedWetNormalFlattening, 0.25, 1.0);
+    result.edgeBevelNormalSoftening = clamp(edgeBevelNormalSoftening, 0.65, 1.0);
     return result;
 }

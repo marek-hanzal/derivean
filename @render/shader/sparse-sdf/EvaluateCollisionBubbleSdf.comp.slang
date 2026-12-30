@@ -42,6 +42,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupThread
     float fluidPresenceWeight = 0.0;
     GpuColumnContextCell columnContext = (GpuColumnContextCell)0;
     float2 terrainGradientXZ = float2(0.0, 0.0);
+    float4 terraceStepProfile = float4(0.0, 0.0, 0.0, 0.0);
     GpuGeologicalStackRecipe recipe = (GpuGeologicalStackRecipe)0;
     uint stratigraphyIndex = 0u;
     bool hasActiveFluidSupport = false;
@@ -55,6 +56,8 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupThread
         const uint packedMetadata = columnContext.packedMetadata;
         recipe = loadGeologicalStackRecipeFromBuffer(stackRecipes, packedMetadata & 0x3FFu);
         stratigraphyIndex = (packedMetadata >> 10u) & 0x3FFu;
+        terraceStepProfile = sampleHorizontalTerraceStepProfile(
+            gridUniforms, columnContextClipmap, float2(eastMeters, southMeters), recipe.pass3ArchAndPrecipitate.z);
         hasActiveFluidSupport = fluidPresenceWeight >= 0.05;
     }
 
@@ -67,7 +70,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupThread
             const float3 chartPointMeters = float3(eastMeters, elevationMeters, southMeters);
             float signedDistanceMeters = evaluateVolumeStackSignedDistanceMeters(
                 gridUniforms, chartPointMeters, columnContext, recipe, stratigraphyRecords, stratigraphyIndex,
-                canonicalFilterWidthMeters, 1.0, terrainGradientXZ);
+                canonicalFilterWidthMeters, 1.0, terrainGradientXZ, terraceStepProfile);
             if (hasActiveFluidSupport) {
                 signedDistanceMeters = min(signedDistanceMeters, elevationMeters - fluidSupportElevationMeters);
             }

@@ -1,7 +1,7 @@
-// Hardware-mipmapped 8x-anisotropic triplanar PBR cache sampling, exact-endpoint crevice-first Height-Blend,
-// Mikkelsen (2010, 2020) tangent-plane surface-gradient projection, and porosity-driven Lekner & Dorf (1988)
-// wetness response for the Deferred Surface Shading Pass.
-// References: Toksvig (2005); Mikkelsen (2010, 2020); Lekner & Dorf (1988) (docs/credits.md).
+// Hardware-mipmapped 8x-anisotropic triplanar PBR cache sampling, exact-endpoint symmetric crevice-first Height-Blend
+// (Mishkin 2012), strata-aligned cliff projection, Mikkelsen (2010, 2020) tangent-plane surface-gradient projection,
+// and porosity-driven Lekner & Dorf (1988) wetness response for the Deferred Surface Shading Pass.
+// References: Toksvig (2005); Mikkelsen (2010, 2020); Mishkin (2012); Lekner & Dorf (1988) (docs/credits.md).
 #pragma once
 
 #include "procedural-pbr-cache/ProceduralPbrCacheTypes.slang"
@@ -15,13 +15,14 @@ struct TriplanarProceduralPbrSample {
 };
 
 // Samples one cached 512x512 Toksvig-mipmapped PBR layer via analytical ray-differential SampleGrad triplanar mapping
-// (ZERO ddx/ddy quad bleeding or silhouette halos, 100% replay-deterministic hardware trilinear+anisotropic mipmaps),
-// skipping negligible projection axes (< 0.02 weight) for minimal texture bandwidth on horizontal terrain and cliffs.
+// (ZERO ddx/ddy quad bleeding or silhouette halos, 100% replay-deterministic hardware trilinear+anisotropic mipmaps).
+// Steep wall projections track geological bedding orientation via stratigraphicHeightMeters when strata dip.
 TriplanarProceduralPbrSample sampleCachedProceduralPbrTriplanar(
     Sampler2DArray albedoHeightArray, Sampler2DArray normalRoughnessOcclusionArray,
     float cacheLayerIndex, float inverseTileSpanPerMeter, float reliefAmplitude, float albedoContrastAmplitude,
-    float3 mineralogyReferenceTint, float3 materialCoordinatesMeters, float3 surfaceNormalChartUnit,
-    float horizontalFootprintMeters, float verticalFootprintMeters, float isotropicFootprintMeters
+    float3 mineralogyReferenceTint, float3 materialCoordinatesMeters, float stratigraphicHeightMeters,
+    float stratigraphicDipExposure, float3 surfaceNormalChartUnit, float horizontalFootprintMeters,
+    float verticalFootprintMeters, float isotropicFootprintMeters
 ) {
     const float3 absoluteNormal = abs(surfaceNormalChartUnit);
     const float3 sharpWeights = pow(max(absoluteNormal, float3(1.0e-4)), float3(4.0, 4.0, 4.0));
@@ -37,7 +38,12 @@ TriplanarProceduralPbrSample sampleCachedProceduralPbrTriplanar(
     const float2 groundGradientX = float2(isotropicTextureFootprint, 0.0);
     const float2 groundGradientY = float2(0.0, min(horizontalTextureFootprint, isotropicTextureFootprint * 4.0));
 
-    const float3 scaledPosition = materialCoordinatesMeters * inverseTileSpanPerMeter;
+    const float strataAlignedVerticalMeters =
+        lerp(materialCoordinatesMeters.y, stratigraphicHeightMeters, saturate(stratigraphicDipExposure) * 0.85);
+    const float3 scaledGroundPosition = materialCoordinatesMeters * inverseTileSpanPerMeter;
+    const float3 scaledCliffPosition =
+        float3(materialCoordinatesMeters.x, strataAlignedVerticalMeters, materialCoordinatesMeters.z) *
+        inverseTileSpanPerMeter;
 
     float3 accumulatedLinearAlbedo = float3(0.0, 0.0, 0.0);
     float accumulatedHeight = 0.0;
@@ -46,9 +52,9 @@ TriplanarProceduralPbrSample sampleCachedProceduralPbrTriplanar(
     float3 accumulatedChartGradient = float3(0.0, 0.0, 0.0);
     float accumulatedWeight = 0.0;
 
-    // X-facing cliff walls (YZ plane: u = z, v = y so horizontal bedding runs vertically along chart Y).
+    // X-facing cliff walls (YZ plane: u = z, v = strata-aligned vertical so bedding tracks dipping strata).
     if (prunedWeights.x > 0.0) {
-        const float2 textureCoordinatesX = scaledPosition.zy;
+        const float2 textureCoordinatesX = scaledCliffPosition.zy;
         const float4 albedoHeightX =
             albedoHeightArray.SampleGrad(float3(textureCoordinatesX, cacheLayerIndex), cliffGradientX, cliffGradientY);
         const float4 normalRoughnessOcclusionX = normalRoughnessOcclusionArray.SampleGrad(
@@ -65,7 +71,7 @@ TriplanarProceduralPbrSample sampleCachedProceduralPbrTriplanar(
 
     // Y-facing ground/plateau surfaces (XZ plane: u = x, v = z).
     if (prunedWeights.y > 0.0) {
-        const float2 textureCoordinatesY = scaledPosition.xz;
+        const float2 textureCoordinatesY = scaledGroundPosition.xz;
         const float4 albedoHeightY = albedoHeightArray.SampleGrad(
             float3(textureCoordinatesY, cacheLayerIndex), groundGradientX, groundGradientY);
         const float4 normalRoughnessOcclusionY = normalRoughnessOcclusionArray.SampleGrad(
@@ -82,9 +88,9 @@ TriplanarProceduralPbrSample sampleCachedProceduralPbrTriplanar(
         accumulatedWeight += prunedWeights.y;
     }
 
-    // Z-facing cliff walls (XY plane: u = x, v = y so horizontal bedding runs vertically along chart Y).
+    // Z-facing cliff walls (XY plane: u = x, v = strata-aligned vertical so bedding tracks dipping strata).
     if (prunedWeights.z > 0.0) {
-        const float2 textureCoordinatesZ = scaledPosition.xy;
+        const float2 textureCoordinatesZ = scaledCliffPosition.xy;
         const float4 albedoHeightZ =
             albedoHeightArray.SampleGrad(float3(textureCoordinatesZ, cacheLayerIndex), cliffGradientX, cliffGradientY);
         const float4 normalRoughnessOcclusionZ = normalRoughnessOcclusionArray.SampleGrad(
@@ -114,10 +120,14 @@ TriplanarProceduralPbrSample sampleCachedProceduralPbrTriplanar(
     return result;
 }
 
-// Crevice-first exact-endpoint Height-Blend: secondary matter (sand, moss, soil, snow) settles into primary rock
-// micro-crevices first while raised primary ridges poke sharply through, with exact 0.0 and 1.0 endpoint conservation.
-float computeHeightBlendSecondaryWeight(float primaryHeight, float secondaryHeight, float linearSecondaryBlend,
-                                        float heightBlendContrast) {
+// Symmetric crevice-first exact-endpoint Height-Blend (Mishkin 2012): soft/porous overlays (sand, humus, moss, snow)
+// settle into primary micro-crevices, macro joints, and concave inner corners first while sharp raised rock ridges
+// protrude crisply through. Strictly symmetric under (primary <-> secondary, blend -> 1 - blend) for zero 0.50 pop.
+float computeHeightBlendSecondaryWeight(
+    float primaryHeight, float secondaryHeight, float linearSecondaryBlend, float heightBlendContrast,
+    float primaryHardnessProxy, float secondaryHardnessProxy, float fractureProximity, float signedCurvature,
+    float isotropicFootprintMeters = 0.01
+) {
     const float clampedBlend = saturate(linearSecondaryBlend);
     if (clampedBlend <= 1.0e-4) {
         return 0.0;
@@ -125,13 +135,73 @@ float computeHeightBlendSecondaryWeight(float primaryHeight, float secondaryHeig
     if (clampedBlend >= 1.0 - 1.0e-4) {
         return 1.0;
     }
-    const float width = clamp(heightBlendContrast, 0.04, 0.45);
-    const float primaryScore = (1.0 - clampedBlend) * (1.0 + primaryHeight);
-    const float secondaryScore = clampedBlend * (1.0 + secondaryHeight);
-    const float floorThreshold = max(primaryScore, secondaryScore) - width;
-    const float primaryWeight = max(primaryScore - floorThreshold, 0.0);
-    const float secondaryWeight = max(secondaryScore - floorThreshold, 0.0);
-    return secondaryWeight / max(primaryWeight + secondaryWeight, 1.0e-5);
+    const float distanceAntiAlias = smoothstep(0.025, 0.22, max(isotropicFootprintMeters, 0.001));
+    const float endpointEnvelope = smoothstep(0.0, 0.08, clampedBlend) * smoothstep(0.0, 0.08, 1.0 - clampedBlend) *
+                                   (1.0 - 0.55 * distanceAntiAlias);
+    const float structuralRecessBias =
+        (saturate(fractureProximity) * 0.22 - clamp(signedCurvature, -1.0, 1.0) * 0.16) *
+        (1.0 - 0.65 * distanceAntiAlias);
+    const float effectivePrimaryHeight = primaryHeight - primaryHardnessProxy * structuralRecessBias;
+    const float effectiveSecondaryHeight = secondaryHeight - secondaryHardnessProxy * structuralRecessBias;
+    const float signedContrast =
+        (clampedBlend - 0.5) * 2.0 + (effectiveSecondaryHeight - effectivePrimaryHeight) * 1.15 * endpointEnvelope;
+    const float rampHalfWidth = clamp(heightBlendContrast * 1.15 + distanceAntiAlias * 0.34, 0.08, 0.56);
+    return smoothstep(-rampHalfWidth, rampHalfWidth, signedContrast);
+}
+
+// Hue-preserving endpoint reconstruction from a packed linear blend: solves directly for the true local bedrock color
+// whenever rock meets a surficial overlay (moss/soil/talus/snow) so cream sandstone, dark basalt, and grey granite keep
+// their exact native hue with zero color-fringed transition halos across the entire [0.0..1.0] blend range.
+void reconstructHeightBlendMaterialEndpoints(
+    float3 meanLinearAlbedoRgb, float meanRoughness, float3 primaryReferenceTint, float3 secondaryReferenceTint,
+    float primaryReferenceRoughness, float secondaryReferenceRoughness, float primaryBedrockIndicator,
+    float secondaryBedrockIndicator, float linearSecondaryBlend, out float3 primaryEndpointAlbedoOut,
+    out float3 secondaryEndpointAlbedoOut, out float primaryEndpointRoughnessOut,
+    out float secondaryEndpointRoughnessOut
+) {
+    const float clampedBlend = saturate(linearSecondaryBlend);
+    const float3 lumaCoefficients = float3(0.2126, 0.7152, 0.0722);
+    const float3 referenceLinearMix = lerp(primaryReferenceTint, secondaryReferenceTint, clampedBlend);
+    const float meanLuminance = dot(meanLinearAlbedoRgb, lumaCoefficients);
+    const float referenceLuminance = max(dot(referenceLinearMix, lumaCoefficients), 0.015);
+    const float luminanceScale = clamp(meanLuminance / referenceLuminance, 0.55, 1.75);
+
+    const float3 primaryAnchored = clamp(primaryReferenceTint * luminanceScale, float3(0.008), float3(0.96));
+    const float3 secondaryAnchored = clamp(secondaryReferenceTint * luminanceScale, float3(0.008), float3(0.96));
+    if (primaryBedrockIndicator > secondaryBedrockIndicator + 0.5) {
+        // Primary is local bedrock (arbitrary true hue), secondary is surficial overlay (known reference hue).
+        const float primaryWeight = max(1.0 - clampedBlend, 0.35);
+        const float3 solvedPrimary =
+            (meanLinearAlbedoRgb - secondaryReferenceTint * clampedBlend) / primaryWeight;
+        const float solveConfidence = smoothstep(0.04, 0.18, 1.0 - clampedBlend);
+        primaryEndpointAlbedoOut =
+            clamp(lerp(primaryAnchored, clamp(solvedPrimary, float3(0.012), float3(0.96)), solveConfidence),
+                  float3(0.008), float3(0.96));
+        secondaryEndpointAlbedoOut = clamp(secondaryReferenceTint, float3(0.008), float3(0.96));
+    } else if (secondaryBedrockIndicator > primaryBedrockIndicator + 0.5) {
+        // Primary is surficial overlay (known reference hue), secondary is local bedrock (arbitrary true hue).
+        const float secondaryWeight = max(clampedBlend, 0.20);
+        const float3 solvedSecondary =
+            (meanLinearAlbedoRgb - primaryReferenceTint * (1.0 - clampedBlend)) / secondaryWeight;
+        const float solveConfidence = smoothstep(0.06, 0.24, clampedBlend);
+        primaryEndpointAlbedoOut = clamp(primaryReferenceTint, float3(0.008), float3(0.96));
+        secondaryEndpointAlbedoOut =
+            clamp(lerp(secondaryAnchored, clamp(solvedSecondary, float3(0.012), float3(0.96)), solveConfidence),
+                  float3(0.008), float3(0.96));
+    } else {
+        const float3 anchoredMean = lerp(primaryAnchored, secondaryAnchored, clampedBlend);
+        const float3 boundedChromaticShift =
+            clamp(meanLinearAlbedoRgb - anchoredMean, -anchoredMean * 0.22, float3(0.06, 0.06, 0.06));
+        primaryEndpointAlbedoOut =
+            clamp(primaryAnchored + boundedChromaticShift * (1.0 - clampedBlend), float3(0.008), float3(0.96));
+        secondaryEndpointAlbedoOut =
+            clamp(secondaryAnchored + boundedChromaticShift * clampedBlend, float3(0.008), float3(0.96));
+    }
+
+    const float referenceRoughnessMix = lerp(primaryReferenceRoughness, secondaryReferenceRoughness, clampedBlend);
+    const float roughnessOffset = meanRoughness - referenceRoughnessMix;
+    primaryEndpointRoughnessOut = clamp(primaryReferenceRoughness + roughnessOffset, 0.10, 0.97);
+    secondaryEndpointRoughnessOut = clamp(secondaryReferenceRoughness + roughnessOffset, 0.10, 0.97);
 }
 
 // Physically based porosity-driven wetness modulation (Lekner & Dorf 1988): darkens porous diffuse surfaces strongly

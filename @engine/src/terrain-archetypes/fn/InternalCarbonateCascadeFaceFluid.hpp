@@ -32,8 +32,13 @@ struct CarbonateCascadeFaceFluidState {
     // horizontally into dry travertine without climbing the wall face or creating sawtooth waterfall teeth.
     const double dryWallReferenceMeters =
         (tierFraction < 0.15) ? lowerPoolWaterOffsetMeters : upperPoolWaterOffsetMeters;
+    // Project active free-falling waterfall curtains cleanly over the overhanging 3D terrace lip into the deep pool.
+    const double freeFallCurtainFraction = evaluateHermiteSmoothStep(0.0, 0.026, tierFraction);
+    const double freeFallCurtainMeters =
+        std::lerp(lowerPoolWaterOffsetMeters, upperPoolWaterOffsetMeters, freeFallCurtainFraction);
     const double spillwayCurtainMeters =
-        std::clamp(detailedSteppedElevationMeters + 0.32, lowerPoolWaterOffsetMeters, upperPoolWaterOffsetMeters);
+        std::clamp(std::max(detailedSteppedElevationMeters + 0.58, freeFallCurtainMeters), lowerPoolWaterOffsetMeters,
+                   upperPoolWaterOffsetMeters);
     const double wallOrDryWaterOffsetMeters =
         std::lerp(dryWallReferenceMeters, spillwayCurtainMeters, spillwayActiveMask);
     const double poolTransitionBlend = evaluateHermiteSmoothStep(0.15, 0.19, tierFraction);

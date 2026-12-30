@@ -1,4 +1,4 @@
-// Cohesive ColumnContextClipmap cell sampler (334 lines): evaluates planetary/synthetic elevation, archetypes,
+// Cohesive ColumnContextClipmap cell sampler (339 lines): evaluates planetary/synthetic elevation, archetypes,
 // geological stack recipe, stratigraphy horizons, surficial cover, and fluid state into one 64-byte GPU cell.
 #include "sparse-sdf/fn/SampleColumnContextClipmapCell.hpp"
 
@@ -321,9 +321,14 @@ EvaluatedColumnContextSample sampleColumnContextClipmapCell(
             (static_cast<float>(solidBedMeters) - 4.0f) > (archFloorMeters + archApertureHeightMeters + 8.0f);
         const float archAllowance =
             columnArchEligible ? std::max(static_cast<float>(solidBedMeters) - archFloorMeters, 0.0f) : 0.0f;
+        const float terraceUndercutMarginMeters =
+            output.recipe.precipitateTerraceLipOverhangMeters > 0.25
+                ? static_cast<float>(output.recipe.precipitateTerraceLipOverhangMeters) * 2.5f
+                : 0.0f;
         const float maximumDownwardMarginMeters = columnArchEligible ? 36.0f : 24.0f;
-        output.upwardMarginMeters = std::clamp(protrusion + 2.0f, 2.0f, 18.0f);
-        output.downwardMarginMeters = std::clamp(recess + archAllowance + 2.0f, 2.0f, maximumDownwardMarginMeters);
+        output.upwardMarginMeters = std::clamp(protrusion + terraceUndercutMarginMeters + 2.0f, 2.0f, 18.0f);
+        output.downwardMarginMeters =
+            std::clamp(recess + archAllowance + terraceUndercutMarginMeters + 2.0f, 2.0f, maximumDownwardMarginMeters);
     } else {
         output.upwardMarginMeters = 0.50f;
         output.downwardMarginMeters = 0.50f;

@@ -32,7 +32,8 @@ float evaluateVolumeStackSignedDistanceMeters(SparseSdfGridUniforms grid, float3
                                               GpuColumnContextCell columnContext, GpuGeologicalStackRecipe recipe,
                                               VolumeStackStratigraphyBuffer stratigraphyRecords, uint stratigraphyIndex,
                                               float filterWidthMeters, float bandACarvingEnvelope,
-                                              float2 terrainGradientXZ = float2(0.0, 0.0)) {
+                                              float2 terrainGradientXZ = float2(0.0, 0.0),
+                                              float4 terraceStepProfile = float4(0.0, 0.0, 0.0, 0.0)) {
     float baseSignedDistanceMeters = 0.0;
     float stackWeight = 0.0;
     if (!tryComputeVolumeStackBaseDistanceAndGate(chartPointMeters, columnContext, recipe, bandACarvingEnvelope,
@@ -47,7 +48,7 @@ float evaluateVolumeStackSignedDistanceMeters(SparseSdfGridUniforms grid, float3
         warpSample.stratigraphicDepthBelowReferenceMeters, filterWidthMeters, false);
     const DifferentialErosionResult erosionResult = evaluateDifferentialErosion3D(
         grid, chartPointMeters, baseSignedDistanceMeters, columnContext, recipe, warpSample, horizonSample,
-        bandACarvingEnvelope);
+        bandACarvingEnvelope, terraceStepProfile);
     const FractureBreakupResult fractureResult = evaluateFractureBreakup3D(
         grid, chartPointMeters, erosionResult.signedDistanceMeters, columnContext, recipe, warpSample, horizonSample,
         bandACarvingEnvelope, terrainGradientXZ);
@@ -86,7 +87,8 @@ float evaluateVolumeStackSignedDistanceFromCenterCache(
     SparseSdfGridUniforms grid, float3 chartPointMeters, float3 offsetFromCenterMeters,
     VolumeStackTetrahedronCache centerCache, GpuColumnContextCell columnContext, GpuGeologicalStackRecipe recipe,
     VolumeStackStratigraphyBuffer stratigraphyRecords, uint stratigraphyIndex, float filterWidthMeters,
-    float bandACarvingEnvelope, float2 terrainGradientXZ = float2(0.0, 0.0)) {
+    float bandACarvingEnvelope, float2 terrainGradientXZ = float2(0.0, 0.0),
+    float4 terraceStepProfile = float4(0.0, 0.0, 0.0, 0.0)) {
     float baseSignedDistanceMeters = 0.0;
     float stackWeight = 0.0;
     if (!tryComputeVolumeStackBaseDistanceAndGate(chartPointMeters, columnContext, recipe, bandACarvingEnvelope,
@@ -103,7 +105,8 @@ float evaluateVolumeStackSignedDistanceFromCenterCache(
         stratigraphyRecords, stratigraphyIndex, columnContext, recipe,
         warpSample.stratigraphicDepthBelowReferenceMeters, filterWidthMeters, centerCache.centerHorizonBracket);
     const DifferentialErosionResult erosionResult = evaluateDifferentialErosion3D(
-        grid, chartPointMeters, baseSignedDistanceMeters, columnContext, recipe, warpSample, horizonSample, 1.0);
+        grid, chartPointMeters, baseSignedDistanceMeters, columnContext, recipe, warpSample, horizonSample, 1.0,
+        terraceStepProfile);
     const FractureBreakupResult fractureResult = evaluateFractureBreakupFromCache3D(
         grid, chartPointMeters, erosionResult.signedDistanceMeters, columnContext, recipe, warpSample, horizonSample,
         1.0, centerCache.fractureCache, offsetFromCenterMeters, terrainGradientXZ);
@@ -123,7 +126,7 @@ ResolvedSurfaceSample evaluateVolumeStackSurfaceSampleFromCenterCache(
     GpuGeologicalStackRecipe recipe, VolumeStackTetrahedronCache centerCache,
     StratigraphicHorizonSample centerHorizonSample, float bandACarvingEnvelope,
     out float centerSignedDistanceMetersOut, uint outputChannelIdentifier,
-    float2 terrainGradientXZ = float2(0.0, 0.0)) {
+    float2 terrainGradientXZ = float2(0.0, 0.0), float4 terraceStepProfile = float4(0.0, 0.0, 0.0, 0.0)) {
     const float solidBedElevationMeters = columnContext.elevationAndWater.x;
     const float slopeGradient = max(columnContext.elevationAndWater.w, 0.0);
     const float inverseSlopeMagnitude = rsqrt(1.0 + slopeGradient * slopeGradient);
@@ -134,7 +137,7 @@ ResolvedSurfaceSample evaluateVolumeStackSurfaceSampleFromCenterCache(
 
     const DifferentialErosionResult erosionResult = evaluateDifferentialErosion3D(
         grid, hitChartPointMeters, baseSignedDistanceMeters, columnContext, recipe, centerCache.centerWarpSample,
-        centerHorizonSample, bandACarvingEnvelope);
+        centerHorizonSample, bandACarvingEnvelope, terraceStepProfile);
     const FractureBreakupResult fractureResult = evaluateFractureBreakupFromCache3D(
         grid, hitChartPointMeters, erosionResult.signedDistanceMeters, columnContext, recipe,
         centerCache.centerWarpSample, centerHorizonSample, bandACarvingEnvelope, centerCache.fractureCache,

@@ -24,6 +24,7 @@ bool verifyGpuSurfelRasterizerGpu(render::device::GraphicsDevice& graphicsDevice
 bool verifyTemporalAntialiasingGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyProceduralPbrCacheGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifySdfGlobalIlluminationGpu(render::device::GraphicsDevice& graphicsDevice);
+bool verifyTerrainPolishGpu(render::device::GraphicsDevice& graphicsDevice);
 bool runTerrainVisualAuditGpu(render::device::GraphicsDevice& graphicsDevice);
 bool runTerrainFoundationAuditGpu(render::device::GraphicsDevice& graphicsDevice);
 bool runTerrainArchetypeShowcaseGpu(render::device::GraphicsDevice& graphicsDevice);

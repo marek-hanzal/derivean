@@ -1,5 +1,6 @@
-// Cohesive unified 7-ring toroidal 2D ColumnContextClipmap bilinear sampler (412 lines) with 8-cell C^1 cross-ring
-// boundary blending, slim field-by-field loads, and centralized helpers shared across Band A/B/C, fluid, and surfels.
+// Cohesive unified 7-ring toroidal 2D ColumnContextClipmap bilinear sampler (479 lines) with 8-cell C^1 cross-ring
+// boundary blending, slim field-by-field loads, shared Band A<->B macro-normal/curvature sampling, and terrace step
+// profile lookup shared across Band A/B/C, collision bubble, fluid, and surfels.
 #pragma once
 
 #include "sparse-sdf/SparseSdfSharedTypes.slang"
@@ -409,4 +410,70 @@ float2 sampleColumnElevationGradientXZ(SparseSdfGridUniforms grid, ColumnContext
         sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ + float2(0.0, sampleStepMeters)).x;
     return float2((eastElevationMeters - centerElevationMeters) * (1.0 / sampleStepMeters),
                   (southElevationMeters - centerElevationMeters) * (1.0 / sampleStepMeters));
+}
+
+// Symmetric central-difference macro terrain normal and mean curvature at an explicit horizontal footprint (default
+// 2.0 m matching Band B Ring 0 meshlet vertex spacing) so Band A SDF and Band B Meshlets agree across 125..150 m.
+void sampleSharedMacroTerrainNormalAndCurvatureChart(SparseSdfGridUniforms grid,
+                                                     ColumnContextClipmapBuffer clipmapBuffer, float2 chartXZ,
+                                                     float centerElevationMeters, float sampleStepMeters,
+                                                     out float3 macroNormalChartUnitOut,
+                                                     out float macroCurvatureOut) {
+    const float clampedStepMeters = max(sampleStepMeters, 0.25);
+    const float eastElevationMeters =
+        sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ + float2(clampedStepMeters, 0.0)).x;
+    const float westElevationMeters =
+        sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ - float2(clampedStepMeters, 0.0)).x;
+    const float southElevationMeters =
+        sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ + float2(0.0, clampedStepMeters)).x;
+    const float northElevationMeters =
+        sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ - float2(0.0, clampedStepMeters)).x;
+    const float inverseSpanMeters = 0.5 / clampedStepMeters;
+    const float slopeEast = (eastElevationMeters - westElevationMeters) * inverseSpanMeters;
+    const float slopeSouth = (southElevationMeters - northElevationMeters) * inverseSpanMeters;
+    macroNormalChartUnitOut = normalize(float3(-slopeEast, 1.0, -slopeSouth));
+
+    // Positive on convex ridges/edges, negative in concave valleys/crevices (units: scaled inverse meters).
+    const float averageNeighborElevationMeters =
+        0.25 * (eastElevationMeters + westElevationMeters + southElevationMeters + northElevationMeters);
+    const float secondDerivativeScale = 1.0 / (clampedStepMeters * clampedStepMeters);
+    macroCurvatureOut = clamp((centerElevationMeters - averageNeighborElevationMeters) * secondDerivativeScale * 2.5,
+                              -1.5, 1.5);
+}
+
+// Samples broad uphill/downhill terrace step elevation profile ONCE per (x, z) column for independent 3D undercut
+// terrace ledges (returns float4(0) immediately on non-terrace recipes with zero extra clipmap reads).
+float4 sampleHorizontalTerraceStepProfile(SparseSdfGridUniforms grid, ColumnContextClipmapBuffer clipmapBuffer,
+                                          float2 chartXZ, float maximumLipOverhangMeters) {
+    if (maximumLipOverhangMeters <= 0.05) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+    const float broadStepMeters = 1.8;
+    const float eastElevationMeters =
+        sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ + float2(broadStepMeters, 0.0)).x;
+    const float westElevationMeters =
+        sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ - float2(broadStepMeters, 0.0)).x;
+    const float southElevationMeters =
+        sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ + float2(0.0, broadStepMeters)).x;
+    const float northElevationMeters =
+        sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ - float2(0.0, broadStepMeters)).x;
+    const float2 broadGradientXZ =
+        float2(eastElevationMeters - westElevationMeters, southElevationMeters - northElevationMeters) *
+        (0.5 / broadStepMeters);
+    const float broadSlopeGradient = length(broadGradientXZ);
+    if (broadSlopeGradient <= 0.12) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+    const float2 uphillUnitXZ = broadGradientXZ / broadSlopeGradient;
+    const float recessDistanceMeters = clamp(maximumLipOverhangMeters * 1.08, 0.80, 2.20);
+    const float overhangDistanceMeters = clamp(maximumLipOverhangMeters * 1.18, 0.90, 2.40);
+    const float farUphillDistanceMeters = overhangDistanceMeters + 1.80;
+    const float downhillRecessedElevationMeters =
+        sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ - uphillUnitXZ * recessDistanceMeters).x;
+    const float uphillRimElevationMeters =
+        sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ + uphillUnitXZ * overhangDistanceMeters).x;
+    const float farUphillElevationMeters =
+        sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ + uphillUnitXZ * farUphillDistanceMeters).x;
+    return float4(downhillRecessedElevationMeters, uphillRimElevationMeters, farUphillElevationMeters,
+                  broadSlopeGradient);
 }

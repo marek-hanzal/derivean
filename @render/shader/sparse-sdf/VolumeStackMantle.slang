@@ -1,11 +1,12 @@
-// Cohesive VolumeStack Pass 5 surficial mantle & optical projection (422 lines): repose-bounded talus scree,
-// root-bound soil cap with overhanging turf lip, glacial blue-ice & tensile crevasses, wind-drifted snow, and
-// 100% continuous Band A <-> Band B optical projection (Lekner & Dorf 1988 wet darkening; Kokaly et al. 2017 albedos).
+// Cohesive VolumeStack Pass 5 surficial mantle & optical projection (438 lines): repose-bounded talus scree with
+// basal gravitational contact skirts, root-bound soil cap with overhanging turf lip, glacial blue-ice & tensile
+// crevasses, wind-drifted snow, and full [0.05..0.95] symmetric Height-Blend class propagation across Band A <-> B.
 #pragma once
 
 #include "planet-surface/SurfaceMatterClassTable.slang"
 #include "sparse-sdf/VolumeStackErosion.slang"
 #include "sparse-sdf/VolumeStackFracture.slang"
+#include "sparse-sdf/VolumeStackTerrainContacts.slang"
 
 struct SurficialMantleResult {
     float signedDistanceMeters;
@@ -17,6 +18,27 @@ struct SurficialMantleResult {
     uint secondaryMatterClass;
     float secondaryMatterBlend;
 };
+
+// Propagates continuous surficial overlay coverage (0.05..1.0) into primary/secondary matter classes so deferred
+// Height-Blend fills joints and crevices at low overlay coverage and protrudes sharp rock ridges at high coverage.
+void applySurficialOverlayMatterClassTransition(float overlayWeight, uint overlayMatterClass,
+                                                inout uint primaryClassInOut, inout uint secondaryClassInOut,
+                                                inout float secondaryBlendInOut) {
+    const float clampedWeight = saturate(overlayWeight);
+    if (clampedWeight <= 0.05) {
+        return;
+    }
+    if (clampedWeight >= 0.50) {
+        if (overlayMatterClass != primaryClassInOut) {
+            secondaryClassInOut = primaryClassInOut;
+            primaryClassInOut = overlayMatterClass;
+        }
+        secondaryBlendInOut = 1.0 - clampedWeight;
+    } else if (overlayMatterClass != primaryClassInOut) {
+        secondaryClassInOut = overlayMatterClass;
+        secondaryBlendInOut = clampedWeight;
+    }
+}
 
 // Lekner & Dorf (1988) physically based internal-reflection wet rock darkening (docs/credits.md).
 float3 evaluateWetSurfaceAlbedoRgb(float3 dryAlbedoRgb, float wetnessFraction) {
@@ -152,7 +174,9 @@ SurficialMantleResult evaluateSurficialMantleWithSlowModulators3D(
             const float talusBlend = smoothstep(0.02, 0.24, talusActivity) * smoothstep(0.05, 0.18, talusThickness);
             const float talusSdf =
                 max(baseHeightfieldDistanceMeters, finalSdf - geometricDepositMeters * 2.5) - geometricDepositMeters;
-            const float merged = polynomialSmoothMin(finalSdf, talusSdf, max(0.32 * talusBlend, 1.0e-3));
+            const float talusFilletRadius =
+                computeBasalMantleContactFilletRadiusMeters(baseHeightfieldDistanceMeters, 0.28, 0.56) * talusBlend;
+            const float merged = polynomialSmoothMin(finalSdf, talusSdf, max(talusFilletRadius, 1.0e-3));
             const float opticalProximity =
                 1.0 - smoothstep(0.0, 0.65, max(baseHeightfieldDistanceMeters - nominalDepositMeters, 0.0));
             const float exposedRockAboveTalus =
@@ -189,7 +213,9 @@ SurficialMantleResult evaluateSurficialMantleWithSlowModulators3D(
         if (effectiveSoilMeters > 1.0e-4) {
             const float bridgedGroundSdf = max(groundMantleSdf, finalSdf - effectiveSoilMeters * 2.5);
             const float soilSdf = bridgedGroundSdf - effectiveSoilMeters;
-            const float soilBlendRadius = min(0.24, effectiveSoilMeters * 2.0);
+            const float soilBasalFilletScale =
+                computeBasalMantleContactFilletRadiusMeters(baseHeightfieldDistanceMeters, 2.0, 3.2);
+            const float soilBlendRadius = min(0.38, effectiveSoilMeters * soilBasalFilletScale);
             finalSdf = polynomialSmoothMin(finalSdf, soilSdf, soilBlendRadius);
         }
         const float nominalSoilMeters =
@@ -289,11 +315,8 @@ SurficialMantleResult evaluateSurficialMantleWithSlowModulators3D(
         const float3 screeAlbedo = lerp(albedo * 0.88, talusRow.primaryLinearAlbedoRgb, 0.35);
         albedo = lerp(albedo, screeAlbedo, talusWeight);
         roughness = lerp(roughness, talusRow.primaryRoughness, talusWeight);
-        if (talusWeight > 0.50) {
-            secondaryClass = primaryClass;
-            primaryClass = surfaceMatterClassTalusScree;
-            secondaryBlend = 1.0 - talusWeight;
-        }
+        applySurficialOverlayMatterClassTransition(
+            talusWeight, surfaceMatterClassTalusScree, primaryClass, secondaryClass, secondaryBlend);
     }
     if (soilWeight > 0.05) {
         const float vegetationCover = saturate(columnContext.surficialThicknesses.z);
@@ -304,11 +327,10 @@ SurficialMantleResult evaluateSurficialMantleWithSlowModulators3D(
         albedo = lerp(albedo, mantleAlbedo, soilWeight);
         roughness = lerp(roughness, lerp(soilRow.primaryRoughness, turfRow.primaryRoughness, vegetationCover),
                          soilWeight);
-        if (soilWeight > 0.45) {
-            secondaryClass = primaryClass;
-            primaryClass = vegetationCover > 0.38 ? surfaceMatterClassOrganicTurfMoss : surfaceMatterClassSoilClayLoam;
-            secondaryBlend = 1.0 - soilWeight;
-        }
+        const uint soilOverlayClass =
+            vegetationCover > 0.38 ? surfaceMatterClassOrganicTurfMoss : surfaceMatterClassSoilClayLoam;
+        applySurficialOverlayMatterClassTransition(
+            soilWeight, soilOverlayClass, primaryClass, secondaryClass, secondaryBlend);
     }
     if (glacialIceWeight > 0.05) {
         const SurfaceMatterOpticalRow glacialRow = lookupSurfaceMatterOpticalRow(surfaceMatterClassGlacialBlueIce);
@@ -320,22 +342,16 @@ SurficialMantleResult evaluateSurficialMantleWithSlowModulators3D(
             lerp(roughness, lerp(glacialRow.primaryRoughness, glacialRow.secondaryRoughness, crevasseBlue),
                  glacialIceWeight);
         result.snowIceCover = max(result.snowIceCover, glacialIceWeight);
-        if (glacialIceWeight > 0.45) {
-            secondaryClass = primaryClass;
-            primaryClass = surfaceMatterClassGlacialBlueIce;
-            secondaryBlend = 1.0 - glacialIceWeight;
-        }
+        applySurficialOverlayMatterClassTransition(
+            glacialIceWeight, surfaceMatterClassGlacialBlueIce, primaryClass, secondaryClass, secondaryBlend);
     }
     if (snowWeight > 0.05) {
         const SurfaceMatterOpticalRow snowRow = lookupSurfaceMatterOpticalRow(surfaceMatterClassSnowFirn);
         albedo = lerp(albedo, snowRow.primaryLinearAlbedoRgb, snowWeight);
         roughness = lerp(roughness, snowRow.primaryRoughness, snowWeight);
         result.snowIceCover = max(result.snowIceCover, snowWeight);
-        if (snowWeight > 0.45) {
-            secondaryClass = primaryClass;
-            primaryClass = surfaceMatterClassSnowFirn;
-            secondaryBlend = 1.0 - snowWeight;
-        }
+        applySurficialOverlayMatterClassTransition(
+            snowWeight, surfaceMatterClassSnowFirn, primaryClass, secondaryClass, secondaryBlend);
     }
 
     // Wetness & aquatic bed darkening (capillary contact band within 6 m of liquid water).

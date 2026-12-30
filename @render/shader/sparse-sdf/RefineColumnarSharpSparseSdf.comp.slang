@@ -28,7 +28,8 @@ WTexture2D<uint2> visibilityPayloadTexture;
 
 float evaluateColumnarTapDistanceMeters(float3 offsetMeters, float3 centerHitPointMeters, float solidElevationMeters,
                                         float2 terrainGradientXZ, float inverseSlopeMagnitude, float slopeGradient,
-                                        float activeColumnarWeight, ColumnarCoolingFanWarpCache fanWarpCache,
+                                        float fluidMask, float activeColumnarWeight,
+                                        ColumnarCoolingFanWarpCache fanWarpCache,
                                         ColumnarCoolingTetrahedronCache columnarTetrahedronCache,
                                         CachedCollapsedSegmentDescriptor primarySegment,
                                         CachedCollapsedSegmentDescriptor secondarySegment,
@@ -49,7 +50,10 @@ float evaluateColumnarTapDistanceMeters(float3 offsetMeters, float3 centerHitPoi
             segmentDistance = min(
                 segmentDistance, evaluateCachedCollapsedSegmentDescriptorMeters(secondarySegment, tapDeltaRelativeToGround));
         }
-        tapSculpted = polynomialSmoothMin(tapSculpted, segmentDistance + segmentSinkOffsetMeters, 0.045);
+        const float tapSegmentApronRadiusMeters = computeGravitationalContactApronRadiusMeters(
+            tapPoint.y - localElevation, slopeGradient, fluidMask, 0.24, 0.045);
+        tapSculpted =
+            polynomialSmoothMin(tapSculpted, segmentDistance + segmentSinkOffsetMeters, tapSegmentApronRadiusMeters);
     }
     return applySharpScalarMantleMeters(tapSculpted, tapBaseSignedDistanceMeters, mantleTerms, stackWeight,
                                         carvingEnvelope);
@@ -126,8 +130,10 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
                     segmentCells.secondaryCellCoordinate, segmentPlaneUnits, 3.4, heightAboveGround, cosineSlope,
                     columnarRadiusMeters, planetSeed ^ 0x53454700u);
             }
-            const float unioned =
-                polynomialSmoothMin(pass4BSignedDistanceMeters, segmentDistance + segmentSinkOffsetMeters, 0.045);
+            const float centerSegmentApronRadiusMeters = computeGravitationalContactApronRadiusMeters(
+                heightAboveGround, slopeGradient, saturate(columnContext.macroCoupling.x), 0.24, 0.045);
+            const float unioned = polynomialSmoothMin(
+                pass4BSignedDistanceMeters, segmentDistance + segmentSinkOffsetMeters, centerSegmentApronRadiusMeters);
             const float segmentDominance = smoothstep(0.01, 0.08, pass4BSignedDistanceMeters - unioned);
             exposedBlockRockMask = max(exposedBlockRockMask, segmentDominance);
             blockAlbedoModulation = lerp(blockAlbedoModulation, 1.06, segmentDominance);
@@ -140,28 +146,29 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         return;
     }
 
-    const SharpMantleScalarTerms mantleTerms = computeSharpMantleScalarTerms(
-        gridUniforms, pixel.coarseHitPointMeters, columnContext, recipe, slopeGradient, columnarWeight);
-    const float centerDistanceMeters = applySharpScalarMantleMeters(
-        pass4BSignedDistanceMeters, baseSignedDistanceMeters, mantleTerms, stackWeight, carvingEnvelope);
+    SharpMantleScalarTerms mantleTerms;
+    float centerDistanceMeters = 0.0;
     float crossfadeWeight = 0.0;
     float gradientStepMeters = 0.008;
     float3 axisSign = float3(-1.0, -1.0, -1.0);
-    prepareSharpForwardDifferenceParameters(pixel, crossfadeWeight, gradientStepMeters, axisSign);
-
+    float fluidMask = 0.0;
+    prepareSharpMantleAndForwardPass(
+        gridUniforms, pixel, columnContext, recipe, slopeGradient, columnarWeight, pass4BSignedDistanceMeters,
+        baseSignedDistanceMeters, stackWeight, carvingEnvelope, mantleTerms, centerDistanceMeters, crossfadeWeight,
+        gradientStepMeters, axisSign, fluidMask);
     const float sampleDistanceX = evaluateColumnarTapDistanceMeters(
         float3(axisSign.x * gradientStepMeters, 0.0, 0.0), pixel.coarseHitPointMeters, solidElevationMeters,
-        terrainGradientXZ, inverseSlopeMagnitude, slopeGradient, activeColumnarWeight, fanWarpCache,
+        terrainGradientXZ, inverseSlopeMagnitude, slopeGradient, fluidMask, activeColumnarWeight, fanWarpCache,
         columnarTetrahedronCache, primarySegment, secondarySegment, segmentSinkOffsetMeters, mantleTerms, stackWeight,
         carvingEnvelope);
     const float sampleDistanceY = evaluateColumnarTapDistanceMeters(
         float3(0.0, axisSign.y * gradientStepMeters, 0.0), pixel.coarseHitPointMeters, solidElevationMeters,
-        terrainGradientXZ, inverseSlopeMagnitude, slopeGradient, activeColumnarWeight, fanWarpCache,
+        terrainGradientXZ, inverseSlopeMagnitude, slopeGradient, fluidMask, activeColumnarWeight, fanWarpCache,
         columnarTetrahedronCache, primarySegment, secondarySegment, segmentSinkOffsetMeters, mantleTerms, stackWeight,
         carvingEnvelope);
     const float sampleDistanceZ = evaluateColumnarTapDistanceMeters(
         float3(0.0, 0.0, axisSign.z * gradientStepMeters), pixel.coarseHitPointMeters, solidElevationMeters,
-        terrainGradientXZ, inverseSlopeMagnitude, slopeGradient, activeColumnarWeight, fanWarpCache,
+        terrainGradientXZ, inverseSlopeMagnitude, slopeGradient, fluidMask, activeColumnarWeight, fanWarpCache,
         columnarTetrahedronCache, primarySegment, secondarySegment, segmentSinkOffsetMeters, mantleTerms, stackWeight,
         carvingEnvelope);
     finalizeSharpForwardDifferenceAndCommit(

@@ -116,9 +116,9 @@ struct CarbonateCascadeFaceSample {
     // [0.10..0.24] notched cleanly at spillways (+0.72 m vs +1.18 m dry rim), and gently dished flat rimstone pool
     // basin [0.22..0.99] holding 0.25..1.60 m stepped pools cleanly behind each dam crest.
     const double stepHeightMeters = carbonateCascadeTierStepHeightMeters * vigor;
-    const double wallRiseFraction = evaluateHermiteSmoothStep(0.0, 0.12, tierFraction);
-    const double rimRise = evaluateHermiteSmoothStep(0.09, 0.16, tierFraction);
-    const double rimFall = 1.0 - evaluateHermiteSmoothStep(0.16, 0.24, tierFraction);
+    const double wallRiseFraction = evaluateHermiteSmoothStep(0.0, 0.095, tierFraction);
+    const double rimRise = evaluateHermiteSmoothStep(0.08, 0.145, tierFraction);
+    const double rimFall = 1.0 - evaluateHermiteSmoothStep(0.145, 0.23, tierFraction);
     const double rimBell = rimRise * rimFall;
     const double rimBumpMeters = (1.18 - 0.46 * baySpillwayIntensity) * rimBell;
     const double poolBasinDishMeters =

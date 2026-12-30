@@ -31,7 +31,8 @@ int main(int argumentCount, char** argumentValues) {
     for (std::size_t suiteIndex = 0U; suiteIndex < onlySuiteCount; ++suiteIndex) {
         const char* suite = onlySuites[suiteIndex];
         if (std::strcmp(suite, "terrain-visual-audit") == 0 || std::strcmp(suite, "terrain-foundation-audit") == 0 ||
-            std::strcmp(suite, "archetype-showcase") == 0 || std::strcmp(suite, "gpu-surfels") == 0) {
+            std::strcmp(suite, "archetype-showcase") == 0 || std::strcmp(suite, "gpu-surfels") == 0 ||
+            std::strcmp(suite, "terrain-polish") == 0) {
             largeAuditResolutionMode = true;
         }
     }
