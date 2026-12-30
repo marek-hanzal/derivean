@@ -1,4 +1,4 @@
-// Cohesive GPU compute PBR tile synthesizer (288 lines): synthesizes seamless 512x512 Mip 0 plus groupshared Toksvig
+// Cohesive GPU compute PBR tile synthesizer (274 lines): synthesizes seamless 512x512 Mip 0 plus groupshared Toksvig
 // Mip 1 (256x256) and Mip 2 (128x128) and exports Mip 2 to scratch for Passes 2..3 down to 1x1.
 // Zero material-class conditionals: every mineral grain, stratified bed, cleavage fracture, wind drift, micro-pore,
 // organic litter cushion, and moisture response emerges smoothly from MaterialSurfaceRecipe physical parameters.
@@ -99,37 +99,23 @@ ProceduralPbrScratchTexel synthesizeProceduralPbrSurfaceTexel(float2 unitTexture
         (octaveCoarse.x * 0.35 + octaveMedium.x * 0.35 + octaveFine.x * 0.20 + octaveMicro.x * 0.10) +
         (primaryGrain.cellRandomTone - 0.5) * lerp(0.42, 0.72, grainLogNormalized);
 
-    // 3. Domain-warped periodic cleavage & micro-fracture network (continuous 4u -> 8u lattice blend).
+    // 3. Domain-warped periodic cleavage & micro-fracture network (single 8x8 Voronoi lattice, smooth activation).
     if (fractureDensity > 0.04) {
+        const float fractureActivation = smoothstep(0.04, 0.14, fractureDensity);
         const float2 crackCoordinates = unitTextureCoordinates + float2(octaveCoarse.x, octaveMedium.x) * 0.048;
+        const PeriodicCellularSample majorCrack = evaluatePeriodicCellularTwoDimensional(
+            crackCoordinates, uint2(8u, 8u), 0.90, seed + 733u);
         const float crackWidth = lerp(0.055, 0.145, weatheringAge) * lerp(0.75, 1.35, fractureDensity);
-        const float fineCrackWeight = smoothstep(0.35, 0.75, fractureDensity);
-        float majorCreaseMask = 0.0;
-        float2 majorCreaseGradient = float2(0.0, 0.0);
-        if (fineCrackWeight < 0.999) {
-            const PeriodicCellularSample coarseCrack = evaluatePeriodicCellularTwoDimensional(
-                crackCoordinates, uint2(4u, 4u), 0.90, seed + 733u);
-            const float coarseMask = 1.0 - smoothstep(0.008, crackWidth, coarseCrack.edgeBisectorDistance);
-            const float coarseSlope =
-                (1.0 - coarseMask) * smoothstep(0.0, crackWidth, coarseCrack.edgeBisectorDistance);
-            const float coarseWeight = 1.0 - fineCrackWeight;
-            majorCreaseMask += coarseMask * coarseWeight;
-            majorCreaseGradient += coarseCrack.edgeTextureGradient * (coarseSlope * coarseWeight);
-        }
-        if (fineCrackWeight > 0.001) {
-            const PeriodicCellularSample fineCrack = evaluatePeriodicCellularTwoDimensional(
-                crackCoordinates, uint2(8u, 8u), 0.90, seed + 863u);
-            const float fineMask = 1.0 - smoothstep(0.008, crackWidth, fineCrack.edgeBisectorDistance);
-            const float fineSlope = (1.0 - fineMask) * smoothstep(0.0, crackWidth, fineCrack.edgeBisectorDistance);
-            majorCreaseMask += fineMask * fineCrackWeight;
-            majorCreaseGradient += fineCrack.edgeTextureGradient * (fineSlope * fineCrackWeight);
-        }
+        const float majorCreaseMask = 1.0 - smoothstep(0.008, crackWidth, majorCrack.edgeBisectorDistance);
+        const float majorCreaseSlope =
+            (1.0 - majorCreaseMask) * smoothstep(0.0, crackWidth, majorCrack.edgeBisectorDistance);
 
-        const float crackDepth = fractureDensity * lerp(0.28, 0.16, weatheringAge);
+        const float effectiveFracture = fractureDensity * fractureActivation;
+        const float crackDepth = effectiveFracture * lerp(0.28, 0.16, weatheringAge);
         heightScalar -= majorCreaseMask * crackDepth;
-        heightTextureGradient += majorCreaseGradient * (crackDepth * 1.35);
-        cavityOcclusion *= 1.0 - majorCreaseMask * (0.38 * fractureDensity);
-        mineralToneSignal -= majorCreaseMask * (0.28 * fractureDensity);
+        heightTextureGradient += majorCrack.edgeTextureGradient * (majorCreaseSlope * crackDepth * 1.35);
+        cavityOcclusion *= 1.0 - majorCreaseMask * (0.38 * effectiveFracture);
+        mineralToneSignal -= majorCreaseMask * (0.28 * effectiveFracture);
     }
 
     // 4. Periodic warped sedimentary bedding laminations (exact integer vertical period wraps seamlessly at v=0/1).
