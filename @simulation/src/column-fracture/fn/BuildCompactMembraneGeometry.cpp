@@ -18,6 +18,8 @@ std::shared_ptr<const CompactMembraneGeometry> acquireCompactMembraneGeometry(
         const std::size_t linkCount = static_cast<std::size_t>(cellCount) * 6U;
         geometry->staticLinks.resize(linkCount);
         geometry->neighborIndices.assign(linkCount, 0U);
+        geometry->selfEdgeLevers.assign(linkCount, core::Vector3Double{});
+        geometry->neighborEdgeLevers.assign(linkCount, core::Vector3Double{});
         geometry->edgeCellPairs.resize(grid.edges.size());
         geometry->coarseTangentFrames.resize(cellCount);
         for (std::size_t edgeIndex = 0U; edgeIndex < grid.edges.size(); ++edgeIndex) {
@@ -64,6 +66,10 @@ std::shared_ptr<const CompactMembraneGeometry> acquireCompactMembraneGeometry(
                 const auto& neighborNorth = grid.cellNorthTangents[neighborIndex];
 
                 geometry->neighborIndices[baseSlot + slot] = neighborIndex;
+                geometry->selfEdgeLevers[baseSlot + slot] =
+                    core::computeCrossProduct(grid.cellDirections[cellIndex], tangentSelf);
+                geometry->neighborEdgeLevers[baseSlot + slot] =
+                    core::computeCrossProduct(grid.cellDirections[neighborIndex], tangentNeighbor);
                 geometry->csrNeighborCells.push_back(neighborIndex);
                 geometry->staticLinks[baseSlot + slot] = StaticTangentMembraneLink{
                     .neighborCellIndex = neighborIndex,

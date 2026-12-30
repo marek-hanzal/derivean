@@ -2,7 +2,10 @@
 
 #include "column-fracture/fn/RigidPlateMultigridInternal.hpp"
 
+#include <hwy/highway.h>
+
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 
@@ -132,14 +135,18 @@ void restrictCoarseResidualToNextLevel(const RigidPlateMultigridLevel& fineLevel
 
 void prolongateCoarseCorrectionToFineLevel(const RigidPlateMultigridLevel& fineLevel, const double* coarseCorrection,
                                            double* fineSolutionInOut, core::WorkQueue* workQueue) {
+    namespace highway = hwy::HWY_NAMESPACE;
+    const highway::FixedTag<double, 2> doublePairTag;
     dispatchAggregateChunks(fineLevel.aggregateCount, rigidPlateParallelProlongationThreshold, workQueue,
                             [&](std::uint32_t beginNode, std::uint32_t endNode) noexcept {
                                 for (std::uint32_t nodeIndex = beginNode; nodeIndex < endNode; ++nodeIndex) {
                                     const std::size_t parentBase =
                                         static_cast<std::size_t>(fineLevel.parentAggregateByChild[nodeIndex]) * 3U;
                                     const std::size_t nodeBase = static_cast<std::size_t>(nodeIndex) * 3U;
-                                    fineSolutionInOut[nodeBase + 0U] += coarseCorrection[parentBase + 0U];
-                                    fineSolutionInOut[nodeBase + 1U] += coarseCorrection[parentBase + 1U];
+                                    const auto sumPair =
+                                        highway::Add(highway::LoadU(doublePairTag, fineSolutionInOut + nodeBase),
+                                                     highway::LoadU(doublePairTag, coarseCorrection + parentBase));
+                                    highway::StoreU(sumPair, doublePairTag, fineSolutionInOut + nodeBase);
                                     fineSolutionInOut[nodeBase + 2U] += coarseCorrection[parentBase + 2U];
                                 }
                             });

@@ -1,5 +1,5 @@
 // Cohesive Pass-1 MUSCL tectonic edge flux, one-sided edge subduction sink, and Pass-2 lower-crustal Poiseuille flux
-// assembly sharing one edge geometry pass for exact pairwise conservation (325 lines).
+// assembly sharing one edge geometry pass for exact pairwise conservation (320 lines).
 #include "column-tectonics/fn/CrustalAdvectionStages.hpp"
 
 #include "column-tectonics/fn/EvaluateEdgeSubductionSink.hpp"
@@ -122,14 +122,17 @@ CrustalAdvectionSubstepFlags computeCrustalAdvectionFluxesSubstep(
     const planetColumns::PlanetColumns& columns, const planetColumns::CompactColumnGridGeometry& compactGeometry,
     std::span<const double> edgeRiftOpeningFactor, double substepDuration, double gravity, double felsicBuoyancyDensity,
     double felsicPotentialFactor, std::size_t cellChunkSize, std::size_t edgeChunkSize,
-    CrustalAdvectionWorkspace& workspace, core::WorkQueue* workQueue, double elapsedSeconds) {
+    CrustalAdvectionWorkspace& workspace, core::WorkQueue* workQueue, double elapsedSeconds,
+    double precomputedPlanetaryHydrationFraction) {
     constexpr double basaltDensity = planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
     constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     const std::size_t edgeCount = columns.edgeCount();
     const double planetaryHydrationFraction =
-        planetColumns::computePlanetaryMeanSurfaceHydrationFraction(columns, workQueue);
+        precomputedPlanetaryHydrationFraction >= 0.0
+            ? precomputedPlanetaryHydrationFraction
+            : planetColumns::computePlanetaryMeanSurfaceHydrationFraction(columns, workQueue);
 
     // Fused Cell Pass 1: Green-Gauss MUSCL gradients packed into contiguous scalar and gradient records plus
     // Bird lower-crustal spreading column metrics with inline >1 km felsic pre-filter.
@@ -154,9 +157,6 @@ CrustalAdvectionSubstepFlags computeCrustalAdvectionFluxesSubstep(
                     const auto spreadingProperties = computeColumnLowerCrustSpreadingProperties(
                         columns, columnIndex, gravity, felsicBuoyancyDensity, felsicPotentialFactor, elapsedSeconds,
                         planetaryHydrationFraction);
-                    workspace.cellDenudationExcessMeters[columnIndex] = spreadingProperties.denudationExcessMeters;
-                    workspace.cellDenudationDiffusivitySquareMetersPerSecond[columnIndex] =
-                        spreadingProperties.denudationDiffusivitySquareMetersPerSecond;
                     workspace.cellLowerCrustExcessMeters[columnIndex] = spreadingProperties.lowerCrustExcessMeters;
                     workspace.cellLowerCrustDiffusivitySquareMetersPerSecond[columnIndex] =
                         spreadingProperties.lowerCrustDiffusivitySquareMetersPerSecond;
@@ -168,8 +168,6 @@ CrustalAdvectionSubstepFlags computeCrustalAdvectionFluxesSubstep(
                         localActiveOrogen = 1U;
                     }
                 } else {
-                    workspace.cellDenudationExcessMeters[columnIndex] = 0.0;
-                    workspace.cellDenudationDiffusivitySquareMetersPerSecond[columnIndex] = 0.0;
                     workspace.cellLowerCrustExcessMeters[columnIndex] = 0.0;
                     workspace.cellLowerCrustDiffusivitySquareMetersPerSecond[columnIndex] = 0.0;
                     workspace.cellEffectiveExcessOrogenMeters[columnIndex] = 0.0;
@@ -287,11 +285,8 @@ CrustalAdvectionSubstepFlags computeCrustalAdvectionFluxesSubstep(
                     (hasAnyActiveOrogen &&
                      ((cellHasActiveSpreadingPointer[upwind] | cellHasActiveSpreadingPointer[downwind]) != 0U))
                         ? evaluateEdgeRawLowerCrustSpreadingMassKilograms(
-                              columns, edgeMetricsPointer[edgeIndex], workspace.cellDenudationExcessMeters,
-                              workspace.cellDenudationDiffusivitySquareMetersPerSecond,
-                              workspace.cellLowerCrustExcessMeters,
-                              workspace.cellLowerCrustDiffusivitySquareMetersPerSecond, substepDuration, {},
-                              &compactGeometry)
+                              columns, edgeMetricsPointer[edgeIndex], workspace.cellLowerCrustExcessMeters,
+                              workspace.cellLowerCrustDiffusivitySquareMetersPerSecond, substepDuration)
                         : 0.0;
 
                 rawTransfersPointer[edgeIndex] = EdgeRawTransferPacket{

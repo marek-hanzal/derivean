@@ -3,6 +3,8 @@
 #include "matter/fn/MaterialTotals.hpp"
 #include "spherical-multigrid/fn/SmoothTangentBlockLevelInternal.hpp"
 
+#include <hwy/highway.h>
+
 #include <cstddef>
 #include <cstdint>
 
@@ -12,21 +14,40 @@ namespace {
 void relaxBlockGaussSeidelCell(std::size_t cell, const std::uint32_t* rowOffsets, const std::uint32_t* neighbors,
                                const Block2x2Float* offDiagonals, const Block2x2Float* inverseDiagonals,
                                const float* rightHandSideData, float* solutionData) noexcept {
-    float sumEast = rightHandSideData[cell * 2U];
-    float sumNorth = rightHandSideData[cell * 2U + 1U];
+    namespace highway = hwy::HWY_NAMESPACE;
+    const highway::FixedTag<float, 4> floatQuadTag;
+    const highway::Half<decltype(floatQuadTag)> floatPairTag;
+
+    auto offDiagonalEven = highway::Zero(floatQuadTag);
+    auto offDiagonalOdd = highway::Zero(floatQuadTag);
     const std::uint32_t begin = rowOffsets[cell];
     const std::uint32_t end = rowOffsets[cell + 1U];
-    for (std::uint32_t slot = begin; slot < end; ++slot) {
-        const std::size_t neighborOffset = static_cast<std::size_t>(neighbors[slot]) * 2U;
-        const float neighborEast = solutionData[neighborOffset];
-        const float neighborNorth = solutionData[neighborOffset + 1U];
-        const Block2x2Float& block = offDiagonals[slot];
-        sumEast -= block[0] * neighborEast + block[1] * neighborNorth;
-        sumNorth -= block[2] * neighborEast + block[3] * neighborNorth;
+    std::uint32_t slot = begin;
+    for (; slot + 2U <= end; slot += 2U) {
+        const auto neighborEvenPair =
+            highway::LoadU(floatPairTag, solutionData + static_cast<std::size_t>(neighbors[slot]) * 2U);
+        const auto neighborOddPair =
+            highway::LoadU(floatPairTag, solutionData + static_cast<std::size_t>(neighbors[slot + 1U]) * 2U);
+        offDiagonalEven =
+            highway::MulAdd(highway::LoadU(floatQuadTag, offDiagonals[slot].data()),
+                            highway::Combine(floatQuadTag, neighborEvenPair, neighborEvenPair), offDiagonalEven);
+        offDiagonalOdd =
+            highway::MulAdd(highway::LoadU(floatQuadTag, offDiagonals[slot + 1U].data()),
+                            highway::Combine(floatQuadTag, neighborOddPair, neighborOddPair), offDiagonalOdd);
     }
-    const Block2x2Float& inverse = inverseDiagonals[cell];
-    solutionData[cell * 2U] = inverse[0] * sumEast + inverse[1] * sumNorth;
-    solutionData[cell * 2U + 1U] = inverse[2] * sumEast + inverse[3] * sumNorth;
+    for (; slot < end; ++slot) {
+        const auto neighborPair =
+            highway::LoadU(floatPairTag, solutionData + static_cast<std::size_t>(neighbors[slot]) * 2U);
+        offDiagonalEven = highway::MulAdd(highway::LoadU(floatQuadTag, offDiagonals[slot].data()),
+                                          highway::Combine(floatQuadTag, neighborPair, neighborPair), offDiagonalEven);
+    }
+
+    alignas(16) float offDiagonalTerms[4] = {};
+    highway::StoreU(highway::Add(offDiagonalEven, offDiagonalOdd), floatQuadTag, offDiagonalTerms);
+    const float sumEast = rightHandSideData[cell * 2U] - (offDiagonalTerms[0] + offDiagonalTerms[1]);
+    const float sumNorth = rightHandSideData[cell * 2U + 1U] - (offDiagonalTerms[2] + offDiagonalTerms[3]);
+    detail::multiplyBlock2x2FloatPair(inverseDiagonals[cell], sumEast, sumNorth, 1.0F, solutionData[cell * 2U],
+                                      solutionData[cell * 2U + 1U]);
 }
 
 } // namespace
@@ -67,11 +88,9 @@ void applyBlockPreSmooth(const ScaledFloatTangentBlockMatrix& matrix, std::span<
     detail::dispatchBlockSmootherChunks(
         matrix.cellCount, workQueue, [&](std::size_t, std::size_t beginCell, std::size_t endCell) noexcept {
             for (std::size_t cell = beginCell; cell < endCell; ++cell) {
-                const Block2x2Float& inverse = inverseDiagonals[cell];
-                const float rightEast = rightHandSideData[cell * 2U];
-                const float rightNorth = rightHandSideData[cell * 2U + 1U];
-                solutionData[cell * 2U] = dampingFactor * (inverse[0] * rightEast + inverse[1] * rightNorth);
-                solutionData[cell * 2U + 1U] = dampingFactor * (inverse[2] * rightEast + inverse[3] * rightNorth);
+                detail::multiplyBlock2x2FloatPair(inverseDiagonals[cell], rightHandSideData[cell * 2U],
+                                                  rightHandSideData[cell * 2U + 1U], dampingFactor,
+                                                  solutionData[cell * 2U], solutionData[cell * 2U + 1U]);
             }
         });
 }
@@ -101,6 +120,8 @@ void applyBlockPostSmoothAndUnscaleToDouble(const ScaledFloatTangentBlockMatrix&
                                             std::span<double> solutionOut, core::WorkQueue* workQueue,
                                             float dampingFactor, std::span<const double> residualForInnerProduct,
                                             std::vector<double>* chunkInnerProductSumsOut) {
+    namespace highway = hwy::HWY_NAMESPACE;
+    const highway::FixedTag<double, 2> doublePairTag;
     double* destination = solutionOut.data();
     if (chunkInnerProductSumsOut != nullptr &&
         residualForInnerProduct.size() == static_cast<std::size_t>(matrix.cellCount) * 2U) {
@@ -120,20 +141,36 @@ void applyBlockPostSmoothAndUnscaleToDouble(const ScaledFloatTangentBlockMatrix&
         detail::dispatchBlockSmootherChunks(
             matrix.cellCount, workQueue,
             [&](std::size_t chunkIndex, std::size_t beginCell, std::size_t endCell) noexcept {
-                world::CompensatedSum localInnerProduct{};
+                const auto scaleVector = highway::Set(doublePairTag, outputScale);
+                auto sumPair = highway::Zero(doublePairTag);
+                auto errorPair = highway::Zero(doublePairTag);
                 for (std::size_t cell = beginCell; cell < endCell; ++cell) {
                     float updatedEast = 0.0F;
                     float updatedNorth = 0.0F;
                     detail::computeDampedBlockJacobiCellUpdate(cell, diagonals, rowOffsets, neighbors, offDiagonals,
                                                                inverseDiagonals, rightHandSideData, solutionData,
                                                                dampingFactor, updatedEast, updatedNorth);
-                    const double doubleEast = outputScale * static_cast<double>(updatedEast);
-                    const double doubleNorth = outputScale * static_cast<double>(updatedNorth);
-                    destination[cell * 2U] = doubleEast;
-                    destination[cell * 2U + 1U] = doubleNorth;
-                    world::accumulate(localInnerProduct, residualData[cell * 2U] * doubleEast +
-                                                             residualData[cell * 2U + 1U] * doubleNorth);
+                    const double promoted[2] = {static_cast<double>(updatedEast), static_cast<double>(updatedNorth)};
+                    const auto scaledPair = highway::Mul(scaleVector, highway::LoadU(doublePairTag, promoted));
+                    highway::StoreU(scaledPair, doublePairTag, destination + cell * 2U);
+                    const auto productPair =
+                        highway::Mul(highway::LoadU(doublePairTag, residualData + cell * 2U), scaledPair);
+                    const auto nextSum = highway::Add(sumPair, productPair);
+                    const auto virtualAmount = highway::Sub(nextSum, sumPair);
+                    const auto sumRounding = highway::Sub(sumPair, highway::Sub(nextSum, virtualAmount));
+                    const auto amountRounding = highway::Sub(productPair, virtualAmount);
+                    errorPair = highway::Add(errorPair, highway::Add(sumRounding, amountRounding));
+                    sumPair = nextSum;
                 }
+                alignas(16) double sums[2] = {};
+                alignas(16) double errors[2] = {};
+                highway::StoreU(sumPair, doublePairTag, sums);
+                highway::StoreU(errorPair, doublePairTag, errors);
+                world::CompensatedSum localInnerProduct{};
+                world::accumulate(localInnerProduct, sums[0]);
+                world::accumulate(localInnerProduct, sums[1]);
+                world::accumulate(localInnerProduct, errors[0]);
+                world::accumulate(localInnerProduct, errors[1]);
                 chunkSumsData[chunkIndex] = world::combined(localInnerProduct);
             });
         return;

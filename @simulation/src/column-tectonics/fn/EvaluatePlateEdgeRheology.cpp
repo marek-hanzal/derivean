@@ -204,6 +204,7 @@ void evaluateStaticPlateEdgeRheology(const planetColumns::PlanetColumns& columns
                         .solidYieldGate = computeSolidYieldGate(meanSolid),
                         .meanBrittleThicknessMeters = meanBrittle,
                         .inverseIntactViscosity = 1.0 / std::max(intactViscosity, 1.0),
+                        .inverseDamagedViscosity = 1.0 / std::max(damagedViscosity, 1.0),
                         .damagedViscosityPascalSeconds = damagedViscosity,
                         .faultFloorViscosityPascalSeconds = faultFloorViscosity,
                         .logDamagedViscosity = 0.0,

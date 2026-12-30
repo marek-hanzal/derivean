@@ -18,7 +18,8 @@ bool refreshRigidPlateMultigridValues(const world::voronoiSphere::VoronoiSphereG
                                       RigidPlateMultigridWorkspace& workspaceInOut, core::WorkQueue* workQueue) {
     const std::uint32_t cellCount = grid.totalCellCount;
     if (!hierarchyInOut.isValid || hierarchyInOut.fineCellCount != cellCount || hierarchyInOut.coarseLevels.empty() ||
-        membraneWorkspace.inverseBlocks.size() != cellCount || cellBasalStiffnessNewtonsPerMeter.size() != cellCount ||
+        !membraneWorkspace.geometry || membraneWorkspace.inverseBlocks.size() != cellCount ||
+        cellBasalStiffnessNewtonsPerMeter.size() != cellCount ||
         edgeSpringStiffnessNewtonsPerMeter.size() != grid.edges.size()) {
         return false;
     }
@@ -69,8 +70,8 @@ bool refreshRigidPlateMultigridValues(const world::voronoiSphere::VoronoiSphereG
                     }
                 } else {
                     detail::accumulateFirstLevelAggregateGalerkin(
-                        grid, cellBasalStiffnessNewtonsPerMeter, edgeSpringStiffnessNewtonsPerMeter, hierarchyInOut,
-                        aggregateIndex, diagonal,
+                        grid, *membraneWorkspace.geometry, cellBasalStiffnessNewtonsPerMeter,
+                        edgeSpringStiffnessNewtonsPerMeter, hierarchyInOut, aggregateIndex, diagonal,
                         [&](std::uint32_t, std::uint32_t neighborAggregate, const core::Vector3Double& selfLever,
                             const core::Vector3Double& neighborLever, double stiffness) noexcept {
                             for (std::uint32_t coarseSlot = rowBegin; coarseSlot < rowEnd; ++coarseSlot) {
@@ -127,11 +128,11 @@ bool tryPrepareRigidPlateMultigridPreconditioner(const world::voronoiSphere::Vor
     if (edgeDamageForCoarsePlates.size() == edgeCount) {
         std::size_t fracturedEdgeCount = 0U;
         for (const double damage : edgeDamageForCoarsePlates) {
-            if (damage >= 0.35) {
-                ++fracturedEdgeCount;
+            if (damage >= 0.35 && ++fracturedEdgeCount >= minimumFracturedEdgesForRigidPlateMultigrid) {
+                activateRigidMultigrid = true;
+                break;
             }
         }
-        activateRigidMultigrid = (fracturedEdgeCount >= minimumFracturedEdgesForRigidPlateMultigrid);
     } else if (edgeSpringStiffnessNewtonsPerMeter.size() == edgeCount) {
         double maximumStiffness = 0.0;
         for (const double stiffness : edgeSpringStiffnessNewtonsPerMeter) {
@@ -141,11 +142,12 @@ bool tryPrepareRigidPlateMultigridPreconditioner(const world::voronoiSphere::Vor
             const double weakThreshold = 0.05 * maximumStiffness;
             std::size_t weakEdgeCount = 0U;
             for (const double stiffness : edgeSpringStiffnessNewtonsPerMeter) {
-                if (stiffness > 0.0 && stiffness <= weakThreshold) {
-                    ++weakEdgeCount;
+                if (stiffness > 0.0 && stiffness <= weakThreshold &&
+                    ++weakEdgeCount >= minimumFracturedEdgesForRigidPlateMultigrid) {
+                    activateRigidMultigrid = true;
+                    break;
                 }
             }
-            activateRigidMultigrid = (weakEdgeCount >= minimumFracturedEdgesForRigidPlateMultigrid);
         }
     }
     if (!activateRigidMultigrid) {

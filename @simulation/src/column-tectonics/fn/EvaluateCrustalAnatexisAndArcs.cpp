@@ -313,9 +313,9 @@ void computeIncomingArcLimiters(const planetColumns::PlanetColumns& columns,
         }
     }
 
+    const std::size_t cellChunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
     planetColumns::dispatchDeterministicChunks(
-        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
-        [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+        cellCount, cellChunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                 const std::uint32_t receiver = static_cast<std::uint32_t>(cellIndex);
                 const double totalIncoming = totalIncomingRawMass[receiver];

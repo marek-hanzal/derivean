@@ -1,11 +1,12 @@
-// Portable Google Highway SIMD batch natural logarithm and exponential helpers for visco-plastic plate rheology.
-// See docs/credits.md (Google Highway).
+// Cohesive Google Highway SIMD batch log/exp and visco-plastic plate edge rheology helpers (295 lines; see
+// docs/credits.md).
 #pragma once
 
 #include "column-fracture/constant/ColumnFractureConstants.hpp"
 #include "column-mantle/constant/ColumnMantleConstants.hpp"
 #include "column-tectonics/fn/PlateVelocitySolverStages.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
+#include "math/fn/Smoothstep.hpp"
 #include "rheology/constant/RheologyConstants.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
 #include "thermodynamics/fn/HighwayMathBatch.hpp"
@@ -34,27 +35,6 @@ inline void evaluateNaturalLogBatchHighway(const double* positiveInputs, double*
     }
 }
 
-[[nodiscard]] inline double computeEdgeAitkenRelaxationWeight(double baseRelaxationWeight, double previousStep,
-                                                              double previousResidual,
-                                                              double currentResidual) noexcept {
-    constexpr double minimumSignFlipSecantWeight = 0.25;
-    constexpr double maximumSignFlipSecantWeight = 0.55;
-    constexpr double minimumMonotoneAitkenWeight = 0.50;
-    constexpr double maximumMonotoneAitkenWeight = 1.65;
-    if (!(std::abs(previousStep) > 1.0e-9)) {
-        return baseRelaxationWeight;
-    }
-    const double deltaResidual = currentResidual - previousResidual;
-    if (currentResidual * previousResidual < 0.0) {
-        return std::clamp(std::abs(previousStep) / (std::abs(deltaResidual) + 1.0e-12), minimumSignFlipSecantWeight,
-                          maximumSignFlipSecantWeight);
-    }
-    if (std::abs(deltaResidual) > 1.0e-6 && deltaResidual * previousStep < 0.0) {
-        return std::clamp(-previousStep / deltaResidual, minimumMonotoneAitkenWeight, maximumMonotoneAitkenWeight);
-    }
-    return baseRelaxationWeight;
-}
-
 inline void commitUpdatedEdgeViscosity(const StaticPlateEdgeRheology& staticEdge, PicardPlateEdgeState& edgeState,
                                        double updatedViscosity, double stabilizationDurationSeconds,
                                        double& effectiveYieldOut, double& viscousStiffnessOut) noexcept {
@@ -65,6 +45,52 @@ inline void commitUpdatedEdgeViscosity(const StaticPlateEdgeRheology& staticEdge
     effectiveYieldOut = effectiveYield;
     viscousStiffnessOut =
         computeEdgeViscousStiffness(staticEdge, edgeState, effectiveYield, stabilizationDurationSeconds);
+}
+
+// Partitions inelastic damage-producing strain rate continuously into:
+//   (1) newly yielded visco-plastic strain rate eps_dot * max(0, 1 - eta_eff / eta_damaged) above sigma_y(D) (zero
+//       below yield and continuous at yield onset, free of Kaus stabilization stress), plus
+//   (2) dislocation-creep mylonite shear-zone maintenance eps_dot * max(0, eta_eff / eta_damaged - eta_eff /
+//   eta_intact)
+//       strictly inside already-localized plate boundaries (D > 0.55) actively slipping at >= 1.5-3.5 cm/yr (Bercovici
+//       & Ricard 2012, 2014), keeping diffuse intraplate interiors at exact 0.0 while preventing Reuss fault-floor
+//       subduction trenches from starving once shear-zone stress drops below brittle yield.
+[[nodiscard]] inline double computeEdgeDamageGeneratingStrainRatePerSecond(
+    const StaticPlateEdgeRheology& staticEdge, double currentViscosityPascalSeconds, double actualStressPascals,
+    double strainRatePerSecond, double inverseCenterDistanceMeters, bool isActivelyYielding) noexcept {
+    if (!(staticEdge.solidYieldGate > 0.0) || !(staticEdge.meanBrittleThicknessMeters > 1.0) ||
+        !(strainRatePerSecond > 1.0e-22)) {
+        return 0.0;
+    }
+    double activeYieldContribution = 0.0;
+    if (isActivelyYielding) {
+        const double onsetRamp = std::clamp((actualStressPascals - 0.85 * staticEdge.yieldStressPascals) /
+                                                std::max(0.15 * staticEdge.yieldStressPascals, 1.0),
+                                            0.0, 1.0);
+        const double plasticOnsetWeight = onsetRamp * onsetRamp * (3.0 - 2.0 * onsetRamp);
+        activeYieldContribution = plasticOnsetWeight * std::max(0.0, 1.0 - currentViscosityPascalSeconds *
+                                                                               staticEdge.inverseDamagedViscosity);
+    }
+    double myloniteMaintenanceContribution = 0.0;
+    if (staticEdge.seedDamage > myloniteLocalizationDamageOnset && inverseCenterDistanceMeters > 1.0e-12) {
+        const double preDamagedSlipFraction =
+            std::max(0.0, currentViscosityPascalSeconds *
+                              (staticEdge.inverseDamagedViscosity - staticEdge.inverseIntactViscosity));
+        if (preDamagedSlipFraction > 0.0) {
+            const double localizedSlipSpeedMetersPerSecond =
+                (strainRatePerSecond * preDamagedSlipFraction) / inverseCenterDistanceMeters;
+            if (localizedSlipSpeedMetersPerSecond > myloniteSustainingSlipOnsetMetersPerSecond) {
+                const double localizationGate = math::evaluateSmoothStep(
+                    myloniteLocalizationDamageOnset, myloniteLocalizationDamageFull, staticEdge.seedDamage);
+                const double slipGate = math::evaluateSmoothStep(myloniteSustainingSlipOnsetMetersPerSecond,
+                                                                 myloniteSustainingSlipFullMetersPerSecond,
+                                                                 localizedSlipSpeedMetersPerSecond);
+                myloniteMaintenanceContribution = localizationGate * slipGate * preDamagedSlipFraction;
+            }
+        }
+    }
+    return staticEdge.solidYieldGate * strainRatePerSecond *
+           std::min(1.0, activeYieldContribution + myloniteMaintenanceContribution);
 }
 
 struct StabilizationWeightUpdateResult {
@@ -153,6 +179,116 @@ inline void evaluateAsthenosphereDragRateBatchHighway(const double* mantleTemper
     thermodynamics::evaluateExponentialBatchHighway(exponentScratch, dragRatesOut, count);
     for (std::size_t index = 0U; index < count; ++index) {
         dragRatesOut[index] *= dragPrefactor;
+    }
+}
+
+struct PicardEdgeTileEntry {
+    double edgeConvergenceMetersPerSecond = 0.0;
+    double normalStrainRatePerSecond = 0.0;
+    double strainRatePerSecond = 0.0;
+    double targetLogViscosity = 0.0;
+    double directTargetViscosity = 0.0;
+    bool hasDirectTargetViscosity = true;
+    std::uint8_t logBatchSlot = 0xFFU;
+};
+
+[[nodiscard]] inline PicardEdgeTileEntry evaluateEdgeTargetTileEntry(const PlateEdgeKinematics& kinematics,
+                                                                     const StaticPlateEdgeRheology& staticEdge,
+                                                                     double* logInputs,
+                                                                     std::size_t& logBatchCountInOut) noexcept {
+    PicardEdgeTileEntry entry{
+        .edgeConvergenceMetersPerSecond = kinematics.edgeConvergenceMetersPerSecond,
+        .normalStrainRatePerSecond = kinematics.normalStrainRatePerSecond,
+        .strainRatePerSecond = kinematics.strainRatePerSecond,
+        .targetLogViscosity = staticEdge.logDamagedViscosity,
+        .directTargetViscosity = staticEdge.damagedViscosityPascalSeconds,
+        .hasDirectTargetViscosity = true,
+        .logBatchSlot = 0xFFU,
+    };
+    if (staticEdge.solidYieldGate > 0.0 && staticEdge.meanBrittleThicknessMeters > 1.0 &&
+        kinematics.strainRatePerSecond > 1.0e-22) {
+        const double damagedTrialStressPascals =
+            staticEdge.damagedViscosityPascalSeconds * staticEdge.twoMeanSolid * kinematics.strainRatePerSecond;
+        if (damagedTrialStressPascals > staticEdge.yieldStressPascals) {
+            const double yieldedViscosity =
+                std::clamp(staticEdge.yieldStressPascals / (staticEdge.twoMeanSolid * kinematics.strainRatePerSecond),
+                           staticEdge.faultFloorViscosityPascalSeconds, staticEdge.damagedViscosityPascalSeconds);
+            entry.directTargetViscosity = yieldedViscosity;
+            entry.hasDirectTargetViscosity = (staticEdge.solidYieldGate >= 1.0);
+            if (yieldedViscosity == staticEdge.faultFloorViscosityPascalSeconds) {
+                entry.targetLogViscosity = entry.hasDirectTargetViscosity
+                                               ? staticEdge.logFaultFloorViscosity
+                                               : (staticEdge.logDamagedViscosity +
+                                                  staticEdge.solidYieldGate * (staticEdge.logFaultFloorViscosity -
+                                                                               staticEdge.logDamagedViscosity));
+            } else {
+                entry.logBatchSlot = static_cast<std::uint8_t>(logBatchCountInOut);
+                logInputs[logBatchCountInOut++] = std::max(yieldedViscosity, 1.0);
+            }
+        }
+    }
+    return entry;
+}
+
+inline void commitEdgeNextLogViscosity(std::size_t edgeIndex, double currentLogViscosity, double targetLogViscosity,
+                                       double nextLogViscosity, double directTargetViscosity,
+                                       bool allowDirectTargetFastPath, bool stabilizationWeightsAdjusted,
+                                       double stabilizationDurationSeconds, const StaticPlateEdgeRheology& staticEdge,
+                                       PicardPlateEdgeState& edgeState, double* effectiveYieldPointer,
+                                       double* viscousStiffnessPointer, double* exponentialInputs,
+                                       std::size_t* exponentialEdgeIndices, std::size_t& exponentialBatchCountInOut,
+                                       std::uint32_t& localShiftedEdgeCountInOut,
+                                       std::uint32_t& localTopologyShiftedEdgeCountInOut,
+                                       std::uint32_t& localTopologyRupturedEdgeCountInOut) noexcept {
+    if (nextLogViscosity != currentLogViscosity) {
+        edgeState.logEffectiveViscosity = nextLogViscosity;
+        if (nextLogViscosity == staticEdge.logDamagedViscosity ||
+            nextLogViscosity == staticEdge.logFaultFloorViscosity ||
+            (allowDirectTargetFastPath && nextLogViscosity == targetLogViscosity)) {
+            const double directViscosity = (nextLogViscosity == staticEdge.logDamagedViscosity)
+                                               ? staticEdge.damagedViscosityPascalSeconds
+                                               : ((nextLogViscosity == staticEdge.logFaultFloorViscosity)
+                                                      ? staticEdge.faultFloorViscosityPascalSeconds
+                                                      : directTargetViscosity);
+            commitUpdatedEdgeViscosity(staticEdge, edgeState, directViscosity, stabilizationDurationSeconds,
+                                       effectiveYieldPointer[edgeIndex], viscousStiffnessPointer[edgeIndex]);
+        } else {
+            exponentialInputs[exponentialBatchCountInOut] = nextLogViscosity;
+            exponentialEdgeIndices[exponentialBatchCountInOut++] = edgeIndex;
+        }
+    } else if (stabilizationWeightsAdjusted) {
+        viscousStiffnessPointer[edgeIndex] = computeEdgeViscousStiffness(
+            staticEdge, edgeState, effectiveYieldPointer[edgeIndex], stabilizationDurationSeconds);
+    }
+    if (std::abs(nextLogViscosity - edgeState.logViscosityAtLastPreconditionerBuild) > 0.75) {
+        ++localShiftedEdgeCountInOut;
+    }
+    const double topologyLogDifference = std::abs(nextLogViscosity - edgeState.logViscosityAtLastTopologyBuild);
+    if (topologyLogDifference > 0.75) {
+        ++localTopologyShiftedEdgeCountInOut;
+        if (topologyLogDifference > 2.3) {
+            ++localTopologyRupturedEdgeCountInOut;
+        }
+    }
+}
+
+inline void flushExponentialViscosityTile(std::size_t exponentialBatchCount, const double* exponentialInputs,
+                                          double* exponentialOutputs, const std::size_t* exponentialEdgeIndices,
+                                          const StaticPlateEdgeRheology* staticEdges, PicardPlateEdgeState* edgeStates,
+                                          double stabilizationDurationSeconds, double* effectiveYieldPointer,
+                                          double* viscousStiffnessPointer) noexcept {
+    if (exponentialBatchCount == 0U) {
+        return;
+    }
+    thermodynamics::evaluateExponentialBatchHighway(exponentialInputs, exponentialOutputs, exponentialBatchCount);
+    for (std::size_t batchIndex = 0U; batchIndex < exponentialBatchCount; ++batchIndex) {
+        const std::size_t edgeIndex = exponentialEdgeIndices[batchIndex];
+        const auto& staticEdge = staticEdges[edgeIndex];
+        const double updatedViscosity =
+            std::clamp(exponentialOutputs[batchIndex], staticEdge.faultFloorViscosityPascalSeconds,
+                       staticEdge.damagedViscosityPascalSeconds);
+        commitUpdatedEdgeViscosity(staticEdge, edgeStates[edgeIndex], updatedViscosity, stabilizationDurationSeconds,
+                                   effectiveYieldPointer[edgeIndex], viscousStiffnessPointer[edgeIndex]);
     }
 }
 

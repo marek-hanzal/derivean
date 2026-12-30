@@ -37,7 +37,8 @@ void prepareCrustalAdvectionEdges(const planetColumns::PlanetColumns& columns,
     std::span<const double> edgeRiftOpeningFactor, double substepDuration, double gravity, double felsicBuoyancyDensity,
     double felsicPotentialFactor, std::size_t cellChunkSize, std::size_t edgeChunkSize,
     CrustalAdvectionWorkspace& workspace, core::WorkQueue* workQueue,
-    double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds);
+    double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds,
+    double precomputedPlanetaryHydrationFraction = -1.0);
 
 [[nodiscard]] std::uint8_t computeCrustalAdvectionLimitersSubstep(const planetColumns::PlanetColumns& columns,
                                                                   const CrustalAdvectionSubstepFlags& substepFlags,
@@ -45,11 +46,6 @@ void prepareCrustalAdvectionEdges(const planetColumns::PlanetColumns& columns,
                                                                   CrustalAdvectionWorkspace& workspace,
                                                                   core::WorkQueue* workQueue,
                                                                   std::uint8_t candidateLithologyMask = 0xFFU);
-
-[[nodiscard]] CellAdvectionTransferTotals gatherCellCrustalAdvectionTransfers(
-    const world::voronoiSphere::VoronoiSphereGrid& grid, std::uint32_t columnIndex,
-    const CrustalAdvectionWorkspace& workspace, const CrustalAdvectionSubstepFlags& substepFlags,
-    std::uint8_t globalActiveLithologyMask) noexcept;
 
 void commitCrustalAdvectionSubstep(planetColumns::PlanetColumns& columns,
                                    const CrustalAdvectionSubstepFlags& substepFlags,

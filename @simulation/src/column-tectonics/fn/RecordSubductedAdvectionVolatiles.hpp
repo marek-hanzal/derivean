@@ -3,9 +3,9 @@
 #include "atmosphere-state/constant/AtmosphereConstants.hpp"
 #include "column-stratigraphy/fn/ColumnStratigraphyAdvection.hpp"
 #include "column-tectonics/fn/GatherCrustalAdvectionTransfers.hpp"
+#include "column-tectonics/fn/PreserveMarineSeaIcePoreFluidReturn.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/SurfaceSoluteExchangeHelpers.hpp"
-#include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 
 #include <algorithm>
@@ -43,7 +43,7 @@ inline void recordSubductedAdvectionVolatiles(
         if (columns.parameters.enableAtmosphere) {
             world::accumulate(localSubductedPoreFluid, subductedFluidMass);
         } else {
-            planetColumns::returnLiberatedPoreFluidToColumn(columns, columnIndex, subductedFluidMass);
+            returnLiberatedPoreFluidPreservingMarineSeaIce(columns, columnIndex, subductedFluidMass);
         }
     }
     localSurfaceExchange.accumulate(planetColumns::SurfaceFluidAndSoluteExchange{

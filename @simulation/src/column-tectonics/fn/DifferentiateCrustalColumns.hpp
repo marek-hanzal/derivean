@@ -72,6 +72,7 @@ void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& columns, d
                                         std::span<const double> cellEdgeSubductedBasaltMassKilograms = {},
                                         std::span<const double> cellExtensionalDivergenceGate = {},
                                         std::span<const double> cellLateralDivergenceFraction = {},
-                                        double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds);
+                                        double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds,
+                                        double precomputedPlanetaryHydrationFraction = -1.0);
 
 } // namespace derivean::simulation::columnTectonics

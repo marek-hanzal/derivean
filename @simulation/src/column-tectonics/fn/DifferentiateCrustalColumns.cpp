@@ -52,6 +52,7 @@ void CrustalDifferentiationWorkspace::resize(std::uint32_t cellCount, std::size_
         chunkRidgeEmplaced.resize(chunkCount);
         chunkDecompressionMeltEmplaced.resize(chunkCount);
         chunkMeanMantleWeightedTemperature.resize(chunkCount);
+        chunkMeanMantleShiftedSquaredTemperature.resize(chunkCount);
         chunkMeanMantleSolidAngle.resize(chunkCount);
         chunkMeanSurfaceWeightedTemperature.resize(chunkCount);
         chunkSpatialWaterMass.resize(chunkCount);
@@ -81,11 +82,12 @@ void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& columns, d
                                         ColumnSurfaceResurfacingOutput* surfaceResurfacingOut,
                                         std::span<const double> cellEdgeSubductedBasaltMassKilograms,
                                         std::span<const double> cellExtensionalDivergenceGate,
-                                        std::span<const double> cellLateralDivergenceFraction, double elapsedSeconds) {
+                                        std::span<const double> cellLateralDivergenceFraction, double elapsedSeconds,
+                                        double precomputedPlanetaryHydrationFraction) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
-    const std::size_t cellChunkCount =
-        planetColumns::computeDeterministicChunkCount(cellCount, planetColumns::deterministicColumnChunkSize);
+    const std::size_t cellChunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
+    const std::size_t cellChunkCount = planetColumns::computeDeterministicChunkCount(cellCount, cellChunkSize);
     workspace.resize(cellCount, cellChunkCount);
 
     std::shared_ptr<const planetColumns::CompactColumnGridGeometry> ownedGeometry;
@@ -97,12 +99,17 @@ void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& columns, d
 
     const bool hasEdgeSubductionInput = !cellEdgeSubductedBasaltMassKilograms.empty();
     const bool needsAmbientReference = (decompressionMeltRateFactor > 0.0) || (ridgeRateFactor > 0.0);
-    const bool needsHydration = columns.parameters.enableAtmosphere &&
+    const bool hasPrecomputedHydration = precomputedPlanetaryHydrationFraction >= 0.0;
+    const bool needsHydration = !hasPrecomputedHydration && columns.parameters.enableAtmosphere &&
                                 (subductionRateFactor > 0.0 || archeanTtgRateFactor > 0.0 || hasEdgeSubductionInput);
     detail::MantleReferenceTemperatures referenceTemperatures{};
     if (needsAmbientReference || archeanTtgRateFactor > 0.0 || needsHydration) {
         referenceTemperatures = detail::computeMantleReferenceTemperatures(columns, needsAmbientReference,
                                                                            needsHydration, workspace, workQueue);
+    }
+    if (hasPrecomputedHydration) {
+        referenceTemperatures.planetaryHydrationFraction =
+            columns.parameters.enableAtmosphere ? std::clamp(precomputedPlanetaryHydrationFraction, 0.0, 1.0) : 1.0;
     }
 
     const CrustalDifferentiationParameters parameters{
@@ -111,6 +118,7 @@ void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& columns, d
         .archeanCratonRateFactor = archeanTtgRateFactor,
         .decompressionMeltRateFactor = decompressionMeltRateFactor,
         .meanMantleTemperatureKelvin = referenceTemperatures.meanMantleTemperatureKelvin,
+        .mantleTemperatureStandardDeviationKelvin = referenceTemperatures.mantleTemperatureStandardDeviationKelvin,
         .ambientReferenceMantleTemperatureKelvin = referenceTemperatures.ambientReferenceMantleTemperatureKelvin,
         .planetaryHydrationFraction = referenceTemperatures.planetaryHydrationFraction,
         .surfaceGravityMetersPerSecondSquared = columns.parameters.surfaceGravityMetersPerSecondSquared,
@@ -125,7 +133,7 @@ void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& columns, d
     // melting Archean TTG nucleation, Katz (2003) hydrous subduction arcs, gravity-scaled eclogitic root delamination,
     // and Syracuse & Abers (2006) geodesic overriding-plate arc routing.
     planetColumns::dispatchDeterministicChunks(
-        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+        cellCount, cellChunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             world::CompensatedSum localRidgeEmplaced{};
             world::CompensatedSum localDecompressionEmplaced{};
@@ -157,7 +165,8 @@ void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& columns, d
                 if (!delta.needsEclogiteDelamination && parameters.archeanCratonRateFactor > 0.0 &&
                     columns.mantleTemperatureKelvin[cellIndex] > archeanTtgMinimumMantleTemperatureKelvin &&
                     delta.solidFraction > 0.25 && columns.lithosphereThicknessMeters[cellIndex] > 8'000.0 &&
-                    columns.basaltThicknessMeters[cellIndex] > archeanTtgMinimumBasaltThicknessMeters) {
+                    (columns.basaltThicknessMeters[cellIndex] > archeanTtgMinimumBasaltThicknessMeters ||
+                     delta.basaltMassDeltaKilograms > 0.0)) {
                     detail::evaluateCellArcheanCratonNucleation(columns, cellIndex, parameters, workspace, delta);
                 }
                 if ((delta.needsBasaltSubduction || delta.needsEclogiteDelamination ||

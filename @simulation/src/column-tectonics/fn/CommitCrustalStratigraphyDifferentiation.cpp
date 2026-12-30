@@ -7,6 +7,7 @@
 #include "column-stratigraphy/fn/ColumnStratigraphyExcavation.hpp"
 #include "column-stratigraphy/fn/HorizonPhysicalProperties.hpp"
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
+#include "column-tectonics/fn/PreserveMarineSeaIcePoreFluidReturn.hpp"
 #include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 
 #include <algorithm>
@@ -202,7 +203,7 @@ void applyCellDifferentiationStratigraphyMutations(planetColumns::PlanetColumns&
             atmosphereState::stoichiometricCarbonateCationMassPerCarbonDioxideMass;
     }
     if (commitResult.recycledPoreFluidMassKilograms > 0.0 && !columns.parameters.enableAtmosphere) {
-        planetColumns::returnLiberatedPoreFluidToColumn(columns, selfCell, commitResult.recycledPoreFluidMassKilograms);
+        returnLiberatedPoreFluidPreservingMarineSeaIce(columns, selfCell, commitResult.recycledPoreFluidMassKilograms);
         commitResult.recycledPoreFluidMassKilograms = 0.0;
     }
     if (stratigraphyMutated) {

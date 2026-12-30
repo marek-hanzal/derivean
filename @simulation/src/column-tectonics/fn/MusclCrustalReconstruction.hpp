@@ -3,18 +3,15 @@
 #include "column-tectonics/schema/CellAdvectionGradients.hpp"
 #include "column-tectonics/schema/CellAdvectionScalars.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
-#include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "vector/schema/Vector3Double.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <span>
-#include <vector>
 
 namespace derivean::simulation::columnTectonics {
 
@@ -26,22 +23,6 @@ namespace derivean::simulation::columnTectonics {
 // Because 0 <= 0.5 * psi(r) <= 1, q_face stays strictly bounded inside [min(q_U, q_D), max(q_U, q_D)] (strict
 // positivity & TVD stability for CFL <= 0.5) while sharpening steep continent-ocean coastlines.
 struct CrustalScalarGradients {
-    std::vector<core::Vector3Double> basaltGradientPerMeter;
-    std::vector<core::Vector3Double> felsicGradientPerMeter;
-    std::vector<core::Vector3Double> keelGradientPerMeter;
-    std::vector<core::Vector3Double> fabricGradientPerMeter;
-    std::vector<core::Vector3Double> damageGradientPerMeter;
-
-    void resize(std::uint32_t cellCount) {
-        if (basaltGradientPerMeter.size() != cellCount) {
-            basaltGradientPerMeter.resize(cellCount);
-            felsicGradientPerMeter.resize(cellCount);
-            keelGradientPerMeter.resize(cellCount);
-            fabricGradientPerMeter.resize(cellCount);
-            damageGradientPerMeter.resize(cellCount);
-        }
-    }
-
     // Evaluates tangent-projected Green-Gauss gradients for one column purely from CompactColumnGridGeometry into
     // contiguous packed scalar and gradient records (zero 160 B VoronoiSphereEdge lookups; fixed 6-slot unroll).
     static inline void computeSingleCellFusedPacked(
@@ -146,47 +127,6 @@ struct CrustalScalarGradients {
         };
     }
 
-    inline void computeSingleCellFused(std::size_t cellIndex, const world::voronoiSphere::VoronoiSphereGrid& grid,
-                                       const planetColumns::CompactColumnGridGeometry& compactGeometry,
-                                       std::span<const double> basaltMeters, std::span<const double> felsicMeters,
-                                       std::span<const double> keelMeters,
-                                       std::span<const double> edgeRiftOpeningFactor = {},
-                                       std::span<const double> lithosphereFabric = {},
-                                       std::span<const double> brittleDamage = {}) noexcept {
-        CellAdvectionScalars unusedScalars{};
-        CellAdvectionGradients gradients{};
-        computeSingleCellFusedPacked(cellIndex, grid, compactGeometry, basaltMeters, felsicMeters, keelMeters,
-                                     edgeRiftOpeningFactor, lithosphereFabric, brittleDamage, unusedScalars, gradients);
-        basaltGradientPerMeter[cellIndex] = gradients.basaltGradientPerMeter;
-        felsicGradientPerMeter[cellIndex] = gradients.felsicGradientPerMeter;
-        keelGradientPerMeter[cellIndex] = gradients.keelGradientPerMeter;
-        if (!lithosphereFabric.empty()) {
-            fabricGradientPerMeter[cellIndex] = gradients.fabricGradientPerMeter;
-        }
-        if (!brittleDamage.empty()) {
-            damageGradientPerMeter[cellIndex] = gradients.damageGradientPerMeter;
-        }
-    }
-
-    // Fused parallel single-pass Green-Gauss gradient evaluation for basalt, felsic, and cratonic keel thicknesses.
-    void computeFused(const world::voronoiSphere::VoronoiSphereGrid& grid, std::span<const double> basaltMeters,
-                      std::span<const double> felsicMeters, std::span<const double> keelMeters,
-                      core::WorkQueue* workQueue = nullptr) {
-        const std::uint32_t cellCount = grid.totalCellCount;
-        resize(cellCount);
-        if (cellCount == 0U) {
-            return;
-        }
-        const auto compactGeometry = planetColumns::acquireCompactColumnGridGeometry(grid);
-        planetColumns::dispatchDeterministicChunks(
-            cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
-            [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
-                for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
-                    computeSingleCellFused(cellIndex, grid, *compactGeometry, basaltMeters, felsicMeters, keelMeters);
-                }
-            });
-    }
-
     // Division-free algebraically exact Darwish & Moukalled (2003) signed TVD face value for MC and Superbee limiters.
     [[nodiscard]] static double evaluatePrecomputedSignedTvdFaceValue(double upwindValue, double downwindValue,
                                                                       const core::Vector3Double& upwindGradient,
@@ -219,18 +159,6 @@ struct CrustalScalarGradients {
                                                                 bool useCompressiveSuperbee) noexcept {
         return std::max(0.0, evaluatePrecomputedSignedTvdFaceValue(upwindValue, downwindValue, upwindGradient,
                                                                    scaledUpwindTangent, useCompressiveSuperbee));
-    }
-
-    [[nodiscard]] static double evaluateUnstructuredTvdFaceValue(const world::voronoiSphere::VoronoiSphereEdge& edge,
-                                                                 std::uint32_t upwindCellIndex, double upwindValue,
-                                                                 double downwindValue,
-                                                                 const core::Vector3Double& upwindGradient,
-                                                                 bool useCompressiveSuperbee) noexcept {
-        const auto& tangent =
-            (edge.firstCellIndex == upwindCellIndex) ? edge.outwardTangentFromFirst : edge.outwardTangentFromSecond;
-        const core::Vector3Double scaledTangent = core::scaleVector(tangent, edge.centerDistanceMeters);
-        return evaluatePrecomputedTvdFaceValue(upwindValue, downwindValue, upwindGradient, scaledTangent,
-                                               useCompressiveSuperbee);
     }
 };
 

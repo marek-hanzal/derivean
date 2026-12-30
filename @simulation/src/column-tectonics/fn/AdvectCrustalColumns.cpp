@@ -5,6 +5,7 @@
 #include "column-tectonics/fn/CrustalAdvectionStages.hpp"
 #include "column-tectonics/fn/EvaluateMetallicDiapirSegregation.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnHydration.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
@@ -29,8 +30,6 @@ void CrustalAdvectionWorkspace::resize(std::uint32_t cellCount, std::size_t edge
         cellHasActiveSpreading.resize(cellCount);
         cellSnapshots.resize(cellCount);
         cellLithologySnapshots.resize(cellCount);
-        cellDenudationExcessMeters.resize(cellCount);
-        cellDenudationDiffusivitySquareMetersPerSecond.resize(cellCount);
         cellLowerCrustExcessMeters.resize(cellCount);
         cellLowerCrustDiffusivitySquareMetersPerSecond.resize(cellCount);
         cellEffectiveExcessOrogenMeters.resize(cellCount);
@@ -88,6 +87,8 @@ void advectAndDifferentiateCrustalColumnsWithWorkspace(
     constexpr double mantleDensity = planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
     const double felsicBuoyancyDensity = (mantleDensity - felsicDensity) * (felsicDensity / mantleDensity);
     const double felsicPotentialFactor = 0.5 * gravity * felsicBuoyancyDensity;
+    const double precomputedPlanetaryHydrationFraction =
+        planetColumns::computePlanetaryMeanSurfaceHydrationFraction(columns, workQueue);
 
     detail::prepareCrustalAdvectionEdges(columns, edgeNormalVelocityMetersPerSecond, edgeRiftOpeningFactor,
                                          edgeConvergenceMetersPerSecond, edgeYieldFraction, substepDuration,
@@ -113,7 +114,8 @@ void advectAndDifferentiateCrustalColumnsWithWorkspace(
         for (std::uint32_t substep = 0U; substep < substepCount; ++substep) {
             const detail::CrustalAdvectionSubstepFlags substepFlags = detail::computeCrustalAdvectionFluxesSubstep(
                 columns, *compactGeometry, edgeRiftOpeningFactor, substepDuration, gravity, felsicBuoyancyDensity,
-                felsicPotentialFactor, cellChunkSize, edgeChunkSize, workspace, workQueue, elapsedSeconds);
+                felsicPotentialFactor, cellChunkSize, edgeChunkSize, workspace, workQueue, elapsedSeconds,
+                precomputedPlanetaryHydrationFraction);
 
             const std::uint8_t globalActiveLithologyMask = detail::computeCrustalAdvectionLimitersSubstep(
                 columns, substepFlags, cellChunkSize, workspace, workQueue, candidateLithologyMask);
@@ -129,14 +131,16 @@ void advectAndDifferentiateCrustalColumnsWithWorkspace(
                 columns, ridgeRateFactor, subductionRateFactor, workspace.differentiationWorkspace, summary, workQueue,
                 compactGeometry.get(), archeanCratonRateFactor, decompressionMeltRateFactor, surfaceResurfacingOut,
                 workspace.cellEdgeSubductedBasaltMassKilograms, workspace.cellExtensionalDivergenceGate,
-                workspace.cellLateralDivergenceFraction, elapsedSeconds);
+                workspace.cellLateralDivergenceFraction, elapsedSeconds, precomputedPlanetaryHydrationFraction);
 
             // Secular Rayleigh-Taylor / Stokes diapiric foundering of any excess dense metallic iron above crustal
             // yield support (Monteux et al. 2009; Golabek et al. 2009; Rubie et al. 2003), exact semigroup invariant
-            // across substep duration.
-            const MetallicDiapirSegregationSummary diapirSummary =
-                evolveColumnMetallicDiapirSegregation(columns, substepDuration, workQueue);
-            summary.segregatedCoreIronMassKilograms += diapirSummary.segregatedCoreIronMassKilograms;
+            // across substep duration (skipped in O(1) when Pass 1 confirmed zero surface iron across the planet).
+            if (substepFlags.hasAnySurfaceIron) {
+                const MetallicDiapirSegregationSummary diapirSummary =
+                    evolveColumnMetallicDiapirSegregation(columns, substepDuration, workQueue);
+                summary.segregatedCoreIronMassKilograms += diapirSummary.segregatedCoreIronMassKilograms;
+            }
 
             // Subsequent substeps only re-scan lithology fields present on earlier substeps plus volcanic edifices
             // (differentiation can emplace fresh mafic/felsic volcanic edifices, never soil/veg/evaporite/glacial).

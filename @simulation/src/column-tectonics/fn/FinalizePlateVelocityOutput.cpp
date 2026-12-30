@@ -160,9 +160,10 @@ double clampProjectAndMeasurePicardVelocityChange(const world::voronoiSphere::Vo
 
 void finalizePlateVelocityOutput(const world::voronoiSphere::VoronoiSphereGrid& grid, std::size_t adaptiveCellChunkSize,
                                  std::size_t cellChunkCount, std::uint32_t totalSolverIterations,
-                                 double finalLinearRelativeResidual, double finalMaximumLogViscosityChange,
-                                 double maximumTensileStressPascals, PlateVelocityWorkspace& workspace,
-                                 PlateVelocitySolveOutput& output, core::WorkQueue* workQueue) {
+                                 std::uint32_t executedPicardIterations, double finalLinearRelativeResidual,
+                                 double finalMaximumLogViscosityChange, double maximumTensileStressPascals,
+                                 PlateVelocityWorkspace& workspace, PlateVelocitySolveOutput& output,
+                                 core::WorkQueue* workQueue) {
     // 4. Gather maximum plate speed and exact per-cell CFL outflow/inflow flux rates in deterministic chunk order.
     const std::uint32_t cellCount = grid.totalCellCount;
     const auto compactGeometry = planetColumns::acquireCompactColumnGridGeometry(grid);
@@ -202,6 +203,7 @@ void finalizePlateVelocityOutput(const world::voronoiSphere::VoronoiSphereGrid& 
         });
 
     output.solverIterations = totalSolverIterations;
+    output.picardIterations = executedPicardIterations;
     output.finalLinearRelativeResidual = finalLinearRelativeResidual;
     output.finalMaximumLogViscosityChange = finalMaximumLogViscosityChange;
     output.maximumTensileStressPascals = maximumTensileStressPascals;

@@ -1,6 +1,9 @@
 #include "spherical-multigrid/fn/TangentBlockMultigridCycleInternal.hpp"
 
 #include "matter/fn/MaterialTotals.hpp"
+#include "spherical-multigrid/fn/SmoothTangentBlockLevelInternal.hpp"
+
+#include <hwy/highway.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -17,20 +20,27 @@ constexpr float coarseCorrectionOverrelaxation = 1.8F;
 
 void prolongAndAddBlockCorrection(std::span<const float> coarseCorrection, const SphericalHierarchyTransfer& transfer,
                                   std::span<float> fineSolution, core::WorkQueue* workQueue) {
+    namespace highway = hwy::HWY_NAMESPACE;
+    const highway::FixedTag<float, 4> floatQuadTag;
+    const highway::Half<decltype(floatQuadTag)> floatPairTag;
+
     const auto* parentCells = transfer.parentCoarseCellByFineCell.data();
     const auto* rotations = transfer.coarseToFineTangentRotationsFloat.data();
     const float* coarseData = coarseCorrection.data();
     float* fineData = fineSolution.data();
     dispatchBlockCells(transfer.fineCellCount, workQueue, [&](std::size_t beginFine, std::size_t endFine) noexcept {
+        const auto overrelaxVector = highway::Set(floatPairTag, coarseCorrectionOverrelaxation);
         for (std::size_t fineCell = beginFine; fineCell < endFine; ++fineCell) {
             const std::size_t coarseBase = static_cast<std::size_t>(parentCells[fineCell]) * 2U;
-            const float coarseEast = coarseData[coarseBase];
-            const float coarseNorth = coarseData[coarseBase + 1U];
-            const auto& rotation = rotations[fineCell];
-            fineData[fineCell * 2U] +=
-                coarseCorrectionOverrelaxation * (rotation[0] * coarseEast + rotation[1] * coarseNorth);
-            fineData[fineCell * 2U + 1U] +=
-                coarseCorrectionOverrelaxation * (rotation[2] * coarseEast + rotation[3] * coarseNorth);
+            const auto coarsePair = highway::LoadU(floatPairTag, coarseData + coarseBase);
+            const auto productQuad = highway::Mul(highway::LoadU(floatQuadTag, rotations[fineCell].data()),
+                                                  highway::Combine(floatQuadTag, coarsePair, coarsePair));
+            alignas(16) float terms[4] = {};
+            highway::StoreU(productQuad, floatQuadTag, terms);
+            const float rotatedTerms[2] = {terms[0] + terms[1], terms[2] + terms[3]};
+            const auto updatedFine = highway::MulAdd(overrelaxVector, highway::LoadU(floatPairTag, rotatedTerms),
+                                                     highway::LoadU(floatPairTag, fineData + fineCell * 2U));
+            highway::StoreU(updatedFine, floatPairTag, fineData + fineCell * 2U);
         }
     });
 }

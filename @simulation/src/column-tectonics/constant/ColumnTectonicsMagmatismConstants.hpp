@@ -117,22 +117,26 @@ inline constexpr double decompressionMeltAmbientScatterBandKelvin = 25.0;
 // basaltic oceanic plateaus / volcanic roots (Moyen & Martin 2012, Lithos 148:312-336; Rapp & Watson 1995, J. Petrol.
 // 36:891-931; Bedard 2006, GCA 70(5):1188-1214; Dhuime et al. 2012, Science 335:1334-1336; Herzberg, Condie & Korenaga
 // 2010): draws mass strictly from thickened basalt (30% TTG felsic + 70% dense garnet-amphibolite/eclogitic restite
-// returning to mantle), localized to genuine hot Archean mantle plume cores (T_m in [1885, 1920] K and +65..90 K above
-// ambient mantle; Farnetani 1997; Dalton et al. 2014; Herzberg et al. 2010) or deep garnet-stable mafic sagduction
-// roots (1.05-1.35 GPa, ~36-46 km thickened plateau basalt; Rapp & Watson 1995), keeping ambient Archean oceanic
-// seafloor cleanly mafic while nucleating discrete thick Archean proto-cratons.
+// returning to mantle), localized to genuine hot Archean mantle plume cores (T_m in [1885, 1920] K and >= max(4.5 K,
+// min(1.75 * sigma_Tm, 32 K)) above mean mantle across L4-L6; Farnetani 1997; Dalton et al. 2014; Herzberg et al. 2010)
+// or deep garnet-amphibolite mafic sagduction roots (0.86-1.02 GPa, ~30.2-35.8 km thickened plateau basalt within the
+// 35 km = 0.996 GPa Stolper decompression ceiling and strictly above 25 km = 0.711 GPa ambient Archean MORB; Rapp &
+// Watson 1995 >= 0.8-1.0 GPa), keeping ambient Archean oceanic seafloor cleanly mafic while nucleating discrete
+// cratons.
 inline constexpr double archeanTtgMinimumMantleTemperatureKelvin = 1885.0;
 inline constexpr double archeanTtgTemperatureRampKelvin = 35.0;
-inline constexpr double archeanTtgPlumeExcessThresholdKelvin = 52.0;
-inline constexpr double archeanTtgPlumeExcessRampKelvin = 22.0;
+inline constexpr double archeanTtgPlumeExcessThresholdKelvin = 32.0;
+inline constexpr double archeanTtgPlumeExcessRampKelvin = 20.0;
+inline constexpr double archeanTtgMinimumPlumeExcessFloorKelvin = 4.5;
+inline constexpr double archeanTtgPlumeStandardDeviationMultiplier = 1.75;
 inline constexpr double archeanTtgMinimumBasaltThicknessMeters = 12'000.0;
 inline constexpr double archeanTtgFullBasaltThicknessMeters = 18'000.0;
 inline constexpr double archeanTtgMinimumMohoPressurePascals = 0.45e9;
 inline constexpr double archeanTtgFullMohoPressurePascals = 0.90e9;
-inline constexpr double archeanTtgDeepRootMinimumPressurePascals = 1.05e9;
-inline constexpr double archeanTtgDeepRootFullPressurePascals = 1.35e9;
+inline constexpr double archeanTtgDeepRootMinimumPressurePascals = 0.86e9;
+inline constexpr double archeanTtgDeepRootFullPressurePascals = 1.02e9;
 inline constexpr double archeanTtgTargetThicknessMeters = 34'000.0;
-inline constexpr double archeanTtgDifferentiationTimescaleSeconds = 75.0e6 * chronology::secondsPerJulianYear;
+inline constexpr double archeanTtgDifferentiationTimescaleSeconds = 22.0e6 * chronology::secondsPerJulianYear;
 
 // Hydrous/thermal overriding back-arc weakening belt (~150-350 km behind active subduction trenches; Hyndman, Currie &
 // Mazzotti 2005; Currie & Hyndman 2006): propagates softening across continent-continent edges behind trenches so

@@ -1,3 +1,4 @@
+// Cohesive coupled visco-plastic Picard + Anderson AA(4) thin-viscous-sheet plate velocity solver loop (255 lines).
 #include "column-tectonics/fn/SolvePlateVelocity.hpp"
 
 #include "column-fracture/fn/MatrixFreeMembraneSolver.hpp"
@@ -70,16 +71,18 @@ void solveThinViscousSheetPlateVelocityInto(const planetColumns::PlanetColumns& 
     const std::uint32_t effectiveMaximumIterations =
         std::max(maximumPlateVelocitySolverIterations,
                  static_cast<std::uint32_t>(std::ceil(2.0 * std::sqrt(static_cast<double>(cellCount)))));
-    // Eisenstat & Walker (1996, SIAM J. Sci. Comput. 17:16-32) inexact linear forcing tolerance: avoids oversolving
-    // early Picard linear systems while viscosity is changing rapidly, tightening smoothly from 1.0e-1 down to 5.0e-3
-    // before the final strict 2e-4 linear solve (accepting converged zero-iteration passes at <= solveTolerance).
-    constexpr double minimumIntermediatePicardTolerance = 5.0e-3;
-    constexpr double maximumIntermediatePicardTolerance = 1.0e-1;
-    const std::uint32_t aitkenStartIteration = useWarmSlabSeed ? 2U : (enableLiveSlabRefresh ? 3U : 2U);
+    // Eisenstat & Walker (1996, SIAM J. Sci. Comput. 17:16-32) & Walker & Ni (2011) inexact linear forcing tolerance:
+    // caps pre-AA passes at 3.5e-2 and AA(4) passes at <= 1.5e-2 so Krylov truncation noise never corrupts Anderson
+    // secant differences or blocks early-exit eligibility before the final strict 2e-4 linear solve.
+    constexpr double minimumIntermediatePicardTolerance = 3.5e-3;
+    constexpr double maximumPreAndersonPicardTolerance = 3.5e-2;
+    constexpr double maximumAndersonPicardTolerance = 1.5e-2;
+    const std::uint32_t andersonStartIteration = !enableLiveSlabRefresh ? 0U : (useWarmSlabSeed ? 1U : 2U);
     const bool usePreSlabRefreshUnderRelaxation = enableLiveSlabRefresh && !useWarmSlabSeed;
     const std::size_t topologyRuptureThreshold = detail::computeTopologyRuptureRebuildThreshold(edgeCount);
 
     std::uint32_t totalSolverIterations = 0U;
+    std::uint32_t executedPicardIterations = 0U;
     std::uint32_t lastLinearSolverIterations = 0U;
     std::uint32_t iterationsAfterLastRefresh = 0U;
     std::uint32_t picardIterationsSinceTopologyBuild = 0U;
@@ -96,12 +99,17 @@ void solveThinViscousSheetPlateVelocityInto(const planetColumns::PlanetColumns& 
     const std::uint32_t iterationCount = std::max(1U, viscoPlasticPicardIterationCount);
 
     for (std::uint32_t picardIteration = 0U; picardIteration < iterationCount; ++picardIteration) {
+        ++executedPicardIterations;
         const bool isFinalPicardPass = (picardIteration + 1U == iterationCount);
-        const bool useAitkenSecantOnThisPass = !isFinalPicardPass && (picardIteration >= aitkenStartIteration);
+        const bool enableAndersonAccelerationOnThisPass =
+            !isFinalPicardPass && (picardIteration >= andersonStartIteration);
+        const double adaptiveIntermediateFactor = (lastRelativeVelocityChange < 2.0e-2) ? 0.20 : 0.25;
+        const double maximumIntermediateTolerance =
+            enableAndersonAccelerationOnThisPass ? maximumAndersonPicardTolerance : maximumPreAndersonPicardTolerance;
         const double solveTolerance =
             isFinalPicardPass ? plateVelocitySolverRelativeTolerance
-                              : std::clamp(0.40 * lastRelativeVelocityChange, minimumIntermediatePicardTolerance,
-                                           maximumIntermediatePicardTolerance);
+                              : std::clamp(adaptiveIntermediateFactor * lastRelativeVelocityChange,
+                                           minimumIntermediatePicardTolerance, maximumIntermediateTolerance);
 
         // Separate cheap O(boundaryEdges) in-place Galerkin value refresh from full strength-aggregation topology
         // rebuild while scaling the rupture trigger with edgeCount and pacing consecutive rebuilds unless FPCG slows.
@@ -126,9 +134,9 @@ void solveThinViscousSheetPlateVelocityInto(const planetColumns::PlanetColumns& 
             (lastLinearSolverIterations >= std::max(10U, iterationsAfterLastRefresh + 4U));
         const bool shouldRefreshPreconditioner =
             (picardIteration == 0U) || shouldRebuildTopology || slabRefreshModifiedDrag ||
-            (shiftedEdgesSinceRebuild * 180U > edgeCount) ||
+            (shiftedEdgesSinceRebuild * 40U > edgeCount) ||
             (allowIntermediatePreconditionerUpdate && preconditionerDegraded) ||
-            (isFinalPicardPass && ((shiftedEdgesSinceRebuild * 180U > edgeCount) ||
+            (isFinalPicardPass && ((shiftedEdgesSinceRebuild * 40U > edgeCount) ||
                                    ((finalMaximumLogViscosityChange > 0.5) && (shiftedEdgesSinceRebuild > 0U))));
         slabRefreshModifiedDrag = false;
         if (shouldRebuildTopology) {
@@ -156,9 +164,9 @@ void solveThinViscousSheetPlateVelocityInto(const planetColumns::PlanetColumns& 
             lastRelativeVelocityChange = relativeVelocityChange;
         }
 
-        const bool freezeStabilizationWeights = (picardIteration >= 4U) && (lastRelativeVelocityChange < 5.0e-3);
+        const bool freezeStabilizationWeights = (picardIteration >= 4U) && (lastRelativeVelocityChange < 1.5e-2);
         const PlatePicardEdgeUpdateSummary edgeUpdate = detail::evaluateAndUpdatePlatePicardRheology(
-            grid, *strainRateGeometry, picardIteration, isFinalPicardPass, useAitkenSecantOnThisPass,
+            grid, *strainRateGeometry, picardIteration, isFinalPicardPass, enableAndersonAccelerationOnThisPass,
             usePreSlabRefreshUnderRelaxation, stabilizationDurationSeconds, adaptiveEdgeChunkSize, edgeChunkCount,
             workspace, linearSolverWorkQueue, freezeStabilizationWeights);
         finalMaximumLogViscosityChange = edgeUpdate.globalMaximumLogChange;
@@ -190,6 +198,11 @@ void solveThinViscousSheetPlateVelocityInto(const planetColumns::PlanetColumns& 
                 slabRelaxationWeight, adaptiveCellChunkSize, cellChunkCount, workspace, linearSolverWorkQueue);
             slabRefreshModifiedDrag = slabUpdate.significantDragChange;
             slabPullConverged = (!slabUpdate.significantDragChange && slabUpdate.relativeSlabForceChange <= 1.5e-2);
+            if (slabUpdate.significantDragChange || slabUpdate.relativeSlabForceChange > 2.5e-2) {
+                workspace.andersonHistoryCount = 0U;
+                workspace.andersonNextSlot = 0U;
+                workspace.andersonHasPrevious = false;
+            }
             if (picardIteration <= 2U &&
                 (slabUpdate.significantDragChange || slabUpdate.relativeSlabForceChange > 0.15)) {
                 detail::resetPicardStepHistory(edgeCount, adaptiveEdgeChunkSize, workspace, linearSolverWorkQueue);
@@ -199,19 +212,23 @@ void solveThinViscousSheetPlateVelocityInto(const planetColumns::PlanetColumns& 
         }
 
         // Skip remaining intermediate passes only when linear solve, slab-pull forcing, velocity step, AND boundary
-        // edge log-viscosities have all converged (never early-exit while boundary viscosities are still jumping).
-        const bool linearPassTightEnough = (report.relativeResidual <= minimumIntermediatePicardTolerance);
-        if (slabPullConverged && picardIteration >= aitkenStartIteration && linearPassTightEnough &&
-            relativeVelocityChange < 4.5e-3) {
+        // edge log-viscosities have all converged (jumping straight to the final 2e-4 pass).
+        const bool linearPassTightEnough =
+            (solveTolerance <= 1.5e-2) &&
+            (report.relativeResidual <= std::max(minimumIntermediatePicardTolerance, 1.05 * solveTolerance));
+        if (slabPullConverged && picardIteration >= andersonStartIteration && linearPassTightEnough &&
+            relativeVelocityChange < 5.0e-3) {
             ++consecutiveConvergedVelocityPasses;
         } else {
             consecutiveConvergedVelocityPasses = 0U;
         }
         const bool nonlinearConverged =
             slabPullConverged && !edgeUpdate.stabilizationWeightsChanged && linearPassTightEnough &&
-            ((edgeUpdate.globalMaximumLogChange < 0.02 && relativeVelocityChange < 5.0e-3) ||
-             (consecutiveConvergedVelocityPasses >= 2U && edgeUpdate.globalMaximumLogChange < 0.08) ||
-             (consecutiveConvergedVelocityPasses >= 3U && relativeVelocityChange < 2.5e-3 &&
+            ((edgeUpdate.globalMaximumLogChange < 0.04 && relativeVelocityChange < 5.0e-3) ||
+             (consecutiveConvergedVelocityPasses >= 2U &&
+              (edgeUpdate.globalMaximumLogChange < 0.12 ||
+               (edgeUpdate.rootMeanSquareLogChange < 0.03 && edgeUpdate.globalMaximumLogChange < 0.60))) ||
+             (consecutiveConvergedVelocityPasses >= 3U && relativeVelocityChange < 3.0e-3 &&
               edgeUpdate.rootMeanSquareLogChange < 0.045 && edgeUpdate.globalMaximumLogChange < 1.5));
         if (nonlinearConverged && picardIteration + 2U < iterationCount) {
             picardIteration = iterationCount - 2U;
@@ -219,8 +236,9 @@ void solveThinViscousSheetPlateVelocityInto(const planetColumns::PlanetColumns& 
     }
 
     detail::finalizePlateVelocityOutput(grid, adaptiveCellChunkSize, cellChunkCount, totalSolverIterations,
-                                        finalLinearRelativeResidual, finalMaximumLogViscosityChange,
-                                        maximumTensileStressPascals, workspace, output, workQueue);
+                                        executedPicardIterations, finalLinearRelativeResidual,
+                                        finalMaximumLogViscosityChange, maximumTensileStressPascals, workspace, output,
+                                        workQueue);
 }
 
 PlateVelocitySolveOutput solveThinViscousSheetPlateVelocity(

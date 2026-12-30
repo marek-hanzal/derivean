@@ -18,6 +18,7 @@ struct PlateVelocitySolveOutput {
     std::vector<double> edgeRiftOpeningFactor;
     std::vector<double> edgeEffectiveStressPascals;
     std::uint32_t solverIterations = 0U;
+    std::uint32_t picardIterations = 0U;
     double finalLinearRelativeResidual = 0.0;
     double finalMaximumLogViscosityChange = 0.0;
     double maximumTensileStressPascals = 0.0;

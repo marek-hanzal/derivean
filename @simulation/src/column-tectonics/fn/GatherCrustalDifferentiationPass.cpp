@@ -32,8 +32,9 @@ void gatherAndCommitCrustalDifferentiationPass(planetColumns::PlanetColumns& col
     // Reserve two extra horizon slots before parallel Pass 3 so worker threads never resize stratigraphy.layers.
     columnStratigraphy::reserveAdditionalStratigraphySlots(columns.stratigraphy, 2U);
 
+    const std::size_t cellChunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
     planetColumns::dispatchDeterministicChunks(
-        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+        cellCount, cellChunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             world::CompensatedSum localArcProduced{};
             world::CompensatedSum localArcheanCratonProduced{};

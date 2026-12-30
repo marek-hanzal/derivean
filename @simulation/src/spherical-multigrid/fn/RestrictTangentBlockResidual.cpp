@@ -3,6 +3,8 @@
 #include "spherical-multigrid/fn/SmoothTangentBlockLevelInternal.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
+#include <hwy/highway.h>
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -39,6 +41,9 @@ void computeResidualRestrictAndPreSmooth(const ScaledFloatTangentBlockMatrix& fi
                                          std::span<float> coarseRightHandSideOut, std::span<float> coarseSolutionOut,
                                          bool applyParallelCoarsePreSmooth, float coarseDampingFactor,
                                          core::WorkQueue* workQueue) {
+    namespace highway = hwy::HWY_NAMESPACE;
+    const highway::FixedTag<float, 2> floatPairTag;
+
     const auto* fineDiagonals = fineMatrix.diagonalBlocks.data();
     const auto* fineRowOffsets = fineMatrix.rowOffsets.data();
     const auto* fineNeighbors = fineMatrix.neighborCells.data();
@@ -65,8 +70,7 @@ void computeResidualRestrictAndPreSmooth(const ScaledFloatTangentBlockMatrix& fi
 
     const auto processCoarseRange = [&](std::size_t beginCoarse, std::size_t endCoarse) noexcept {
         for (std::size_t coarseCell = beginCoarse; coarseCell < endCoarse; ++coarseCell) {
-            float sumEast = 0.0F;
-            float sumNorth = 0.0F;
+            auto sumPair = highway::Zero(floatPairTag);
             const std::uint32_t beginSlot = childOffsets[coarseCell];
             const std::uint32_t endSlot = childOffsets[coarseCell + 1U];
             for (std::uint32_t slot = beginSlot; slot < endSlot; ++slot) {
@@ -79,17 +83,19 @@ void computeResidualRestrictAndPreSmooth(const ScaledFloatTangentBlockMatrix& fi
                 const float residualNorth =
                     fineRightHandSideData[static_cast<std::size_t>(fineCell) * 2U + 1U] - productNorth;
                 const auto& rotation = rotations[fineCell];
-                sumEast += rotation[0] * residualEast + rotation[2] * residualNorth;
-                sumNorth += rotation[1] * residualEast + rotation[3] * residualNorth;
+                sumPair = highway::MulAdd(highway::LoadU(floatPairTag, rotation.data() + 0U),
+                                          highway::Set(floatPairTag, residualEast), sumPair);
+                sumPair = highway::MulAdd(highway::LoadU(floatPairTag, rotation.data() + 2U),
+                                          highway::Set(floatPairTag, residualNorth), sumPair);
             }
-            coarseRightHandSideData[coarseCell * 2U] = sumEast;
-            coarseRightHandSideData[coarseCell * 2U + 1U] = sumNorth;
+            float sumTerms[2] = {};
+            highway::StoreU(sumPair, floatPairTag, sumTerms);
+            coarseRightHandSideData[coarseCell * 2U] = sumTerms[0];
+            coarseRightHandSideData[coarseCell * 2U + 1U] = sumTerms[1];
             if (applyParallelCoarsePreSmooth) {
-                const Block2x2Float& inverse = coarseInverseDiagonals[coarseCell];
-                coarseSolutionData[coarseCell * 2U] =
-                    coarseDampingFactor * (inverse[0] * sumEast + inverse[1] * sumNorth);
-                coarseSolutionData[coarseCell * 2U + 1U] =
-                    coarseDampingFactor * (inverse[2] * sumEast + inverse[3] * sumNorth);
+                detail::multiplyBlock2x2FloatPair(coarseInverseDiagonals[coarseCell], sumTerms[0], sumTerms[1],
+                                                  coarseDampingFactor, coarseSolutionData[coarseCell * 2U],
+                                                  coarseSolutionData[coarseCell * 2U + 1U]);
             } else {
                 coarseSolutionData[coarseCell * 2U] = 0.0F;
                 coarseSolutionData[coarseCell * 2U + 1U] = 0.0F;

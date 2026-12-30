@@ -30,8 +30,6 @@ struct CrustalAdvectionWorkspace {
     std::vector<EdgeSubductionSinkPacket> edgeSubductionSinks;
     std::vector<CellTransferSnapshot> cellSnapshots;
     std::vector<CellLithologyTransferSnapshot> cellLithologySnapshots;
-    std::vector<double> cellDenudationExcessMeters;
-    std::vector<double> cellDenudationDiffusivitySquareMetersPerSecond;
     std::vector<double> cellLowerCrustExcessMeters;
     std::vector<double> cellLowerCrustDiffusivitySquareMetersPerSecond;
     std::vector<double> cellEffectiveExcessOrogenMeters;

@@ -3,9 +3,12 @@
 #include "column-fracture/schema/MembraneSolveReport.hpp"
 #include "column-fracture/schema/MembraneSolverWorkspace.hpp"
 #include "column-fracture/schema/TangentVector2D.hpp"
+#include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 #include "work-queue/service/WorkQueue.hpp"
+
+#include <hwy/highway.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -30,6 +33,37 @@ inline void dispatchCellChunks(std::uint32_t cellCount, core::WorkQueue* workQue
 
 [[nodiscard]] inline double sumChunkReductions(std::span<const double> chunkTotals) noexcept {
     return planetColumns::sumDeterministicChunkTotals(chunkTotals);
+}
+
+// Branchless 2-lane Google Highway Knuth (1969) error-free TwoSum accumulation preserving full binary64 compensated
+// inner-product accuracy and exact 1T == NT bitwise parity across deterministic cell chunks.
+template <class DoublePairTag, class DoublePairVector>
+inline void accumulateSimdTwoSumPair(DoublePairTag tag, DoublePairVector amount, DoublePairVector& sumInOut,
+                                     DoublePairVector& errorInOut) noexcept {
+    namespace highway = hwy::HWY_NAMESPACE;
+    (void)tag;
+    const auto nextSum = highway::Add(sumInOut, amount);
+    const auto virtualAmount = highway::Sub(nextSum, sumInOut);
+    const auto sumRounding = highway::Sub(sumInOut, highway::Sub(nextSum, virtualAmount));
+    const auto amountRounding = highway::Sub(amount, virtualAmount);
+    errorInOut = highway::Add(errorInOut, highway::Add(sumRounding, amountRounding));
+    sumInOut = nextSum;
+}
+
+template <class DoublePairTag, class DoublePairVector>
+[[nodiscard]] inline double reduceSimdTwoSumPair(DoublePairTag tag, DoublePairVector sumVector,
+                                                 DoublePairVector errorVector) noexcept {
+    namespace highway = hwy::HWY_NAMESPACE;
+    alignas(16) double sums[2] = {};
+    alignas(16) double errors[2] = {};
+    highway::StoreU(sumVector, tag, sums);
+    highway::StoreU(errorVector, tag, errors);
+    world::CompensatedSum total{};
+    world::accumulate(total, sums[0]);
+    world::accumulate(total, sums[1]);
+    world::accumulate(total, errors[0]);
+    world::accumulate(total, errors[1]);
+    return world::combined(total);
 }
 
 inline void accumulateCoarsePlateTorque(std::int32_t plateIndex, const CompactCoarseTangentFrame& frame,

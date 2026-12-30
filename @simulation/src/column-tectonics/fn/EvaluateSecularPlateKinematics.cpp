@@ -6,6 +6,7 @@
 #include "column-tectonics/fn/AdvectCrustalColumns.hpp"
 #include "column-tectonics/fn/CellStrainRateTensor.hpp"
 #include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
+#include "column-tectonics/fn/PlateRheologyMathBatch.hpp"
 #include "column-tectonics/fn/PlateVelocitySolverStages.hpp"
 #include "column-tectonics/fn/SpreadLowerCrust.hpp"
 #include "column-tectonics/fn/SynchronizeAdvectedEdgeDamage.hpp"
@@ -153,18 +154,9 @@ void evaluateCommittedSecularPlateKinematics(const planetColumns::PlanetColumns&
                     std::clamp(std::max(staticEdge.seedDamage, yieldedRatio), 0.0, columnFracture::maximumDamageValue);
                 edgeYieldData[edgeIndex] = effectiveYield;
 
-                double plasticStrainRate = 0.0;
-                if (isActivelyYielding) {
-                    const double onsetRamp = std::clamp((actualStressPascals - 0.85 * staticEdge.yieldStressPascals) /
-                                                            std::max(0.15 * staticEdge.yieldStressPascals, 1.0),
-                                                        0.0, 1.0);
-                    const double plasticOnsetWeight = onsetRamp * onsetRamp * (3.0 - 2.0 * onsetRamp);
-                    if (plasticOnsetWeight > 0.0) {
-                        plasticStrainRate = staticEdge.solidYieldGate * plasticOnsetWeight * strainRate *
-                                            std::max(0.0, 1.0 - effectiveViscosity * staticEdge.inverseIntactViscosity);
-                    }
-                }
-                edgePlasticStrainRateData[edgeIndex] = plasticStrainRate;
+                edgePlasticStrainRateData[edgeIndex] = detail::computeEdgeDamageGeneratingStrainRatePerSecond(
+                    staticEdge, effectiveViscosity, actualStressPascals, strainRate,
+                    shearEntry.inverseCenterDistanceMeters, isActivelyYielding);
 
                 const double edgeDivergence = std::max(0.0, -kinematics.edgeConvergenceMetersPerSecond);
                 const double divergenceRatio =

@@ -69,12 +69,11 @@ inline void updateAdvectedPlateDamage(planetColumns::PlanetColumns& columns,
                 const auto lithosphereGeometry =
                     planetColumns::computeColumnLithosphereGeometry(columns, static_cast<std::uint32_t>(cellIndex));
                 const double keelThickness = lithosphereGeometry.effectiveSubMohoKeelThicknessMeters;
-                // Baseline brittle shear-zone root temperature is bounded physically at the brittle-ductile transition
-                // isotherm T_BDT (873 K; Kohlstedt, Evans & Mackwell 1995), because brittle shear zones terminate at
-                // T_BDT rather than tracking 0.5 * (T_surf + T_m) into ductile asthenospheric temperatures during the
-                // hot Archean. Cold cryogenic crusts retain slower healing below T_BDT, while thin young ridges
-                // (unified thermal lid H_L < 24 km) anneal rapidly via shallow asthenosphere intrusion
-                // (hotRidgeWeight).
+                // Conductive-to-ductile olivine shear-zone root annealing temperature (Bercovici & Ricard 2012, 2014;
+                // Foley & Bercovici 2014): mature >= 28 km plates anchor the brittle-mylonitic shear zone at the
+                // 873.0 K olivine brittle-ductile transition, while thin < 28 km lids (young ridge flanks and thin
+                // Archean lithosphere) couple smoothly across [10, 28] km to the hot asthenosphere without a 24 km
+                // cutoff cliff.
                 const double thermalLidMeters = lithosphereGeometry.thermalLithosphereThicknessMeters;
                 const double hotRidgeFraction =
                     std::clamp((hotRidgeAnnealingThermalLidCutoffMeters - thermalLidMeters) /

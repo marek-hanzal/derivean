@@ -13,17 +13,17 @@ namespace {
 constexpr std::uint32_t unassignedAggregateSentinel = 0xFFFFFFFFU;
 
 std::uint32_t compactAggregateIdentifiers(std::vector<std::uint32_t>& aggregateByNode,
-                                          std::span<const std::uint8_t> aggregateSizes,
-                                          std::uint32_t rawAggregateCount) {
-    std::vector<std::uint32_t> remappedIdentifiers(rawAggregateCount, unassignedAggregateSentinel);
+                                          std::span<const std::uint8_t> aggregateSizes, std::uint32_t rawAggregateCount,
+                                          std::vector<std::uint32_t>& remappedIdentifiersScratch) {
+    remappedIdentifiersScratch.assign(rawAggregateCount, unassignedAggregateSentinel);
     std::uint32_t compactedCount = 0U;
     for (std::uint32_t aggregateIndex = 0U; aggregateIndex < rawAggregateCount; ++aggregateIndex) {
         if (aggregateSizes[aggregateIndex] > 0U) {
-            remappedIdentifiers[aggregateIndex] = compactedCount++;
+            remappedIdentifiersScratch[aggregateIndex] = compactedCount++;
         }
     }
     for (std::uint32_t& assignedAggregate : aggregateByNode) {
-        assignedAggregate = remappedIdentifiers[assignedAggregate];
+        assignedAggregate = remappedIdentifiersScratch[assignedAggregate];
     }
     return compactedCount;
 }
@@ -34,10 +34,12 @@ template <typename ForEachStrongNeighbor>
 std::uint32_t runTwoRingStrengthAggregation(std::uint32_t nodeCount, std::uint32_t targetSeededSize,
                                             std::uint32_t maximumAbsorbedSize,
                                             ForEachStrongNeighbor&& forEachStrongNeighbor,
+                                            std::vector<std::uint8_t>& aggregateSizesScratch,
+                                            std::vector<std::uint32_t>& remappedIdentifiersScratch,
                                             std::vector<std::uint32_t>& aggregateByNodeOut) {
     aggregateByNodeOut.assign(nodeCount, unassignedAggregateSentinel);
-    std::vector<std::uint8_t> aggregateSizes;
-    aggregateSizes.reserve(static_cast<std::size_t>(nodeCount) / 4U + 1U);
+    aggregateSizesScratch.clear();
+    aggregateSizesScratch.reserve(static_cast<std::size_t>(nodeCount) / 4U + 1U);
     std::uint32_t aggregateCount = 0U;
 
     for (std::uint32_t seedNode = 0U; seedNode < nodeCount; ++seedNode) {
@@ -67,7 +69,7 @@ std::uint32_t runTwoRingStrengthAggregation(std::uint32_t nodeCount, std::uint32
                 ++currentSize;
             });
         }
-        aggregateSizes.push_back(static_cast<std::uint8_t>(std::min<std::uint32_t>(currentSize, 255U)));
+        aggregateSizesScratch.push_back(static_cast<std::uint8_t>(std::min<std::uint32_t>(currentSize, 255U)));
         ++aggregateCount;
     }
 
@@ -75,14 +77,15 @@ std::uint32_t runTwoRingStrengthAggregation(std::uint32_t nodeCount, std::uint32
     std::uint32_t absorbedCount = 0U;
     for (std::uint32_t nodeIndex = 0U; nodeIndex < nodeCount; ++nodeIndex) {
         const std::uint32_t currentAggregate = aggregateByNodeOut[nodeIndex];
-        if (aggregateSizes[currentAggregate] > 1U) {
+        if (aggregateSizesScratch[currentAggregate] > 1U) {
             continue;
         }
         std::uint32_t bestAggregate = unassignedAggregateSentinel;
         double bestStrength = -1.0;
         forEachStrongNeighbor(nodeIndex, [&](std::uint32_t neighborNode, double strengthWeight) noexcept {
             const std::uint32_t neighborAggregate = aggregateByNodeOut[neighborNode];
-            if (neighborAggregate == currentAggregate || aggregateSizes[neighborAggregate] >= maximumAbsorbedSize) {
+            if (neighborAggregate == currentAggregate ||
+                aggregateSizesScratch[neighborAggregate] >= maximumAbsorbedSize) {
                 return;
             }
             if (strengthWeight > bestStrength) {
@@ -92,14 +95,15 @@ std::uint32_t runTwoRingStrengthAggregation(std::uint32_t nodeCount, std::uint32
         });
         if (bestAggregate != unassignedAggregateSentinel) {
             aggregateByNodeOut[nodeIndex] = bestAggregate;
-            --aggregateSizes[currentAggregate];
-            ++aggregateSizes[bestAggregate];
+            --aggregateSizesScratch[currentAggregate];
+            ++aggregateSizesScratch[bestAggregate];
             ++absorbedCount;
         }
     }
 
     if (absorbedCount > 0U) {
-        return compactAggregateIdentifiers(aggregateByNodeOut, aggregateSizes, aggregateCount);
+        return compactAggregateIdentifiers(aggregateByNodeOut, aggregateSizesScratch, aggregateCount,
+                                           remappedIdentifiersScratch);
     }
     return aggregateCount;
 }
@@ -107,16 +111,17 @@ std::uint32_t runTwoRingStrengthAggregation(std::uint32_t nodeCount, std::uint32
 } // namespace
 
 std::uint32_t aggregateFineCellsByStrength(const world::voronoiSphere::VoronoiSphereGrid& grid,
-                                           std::span<const std::uint32_t> compactNeighborIndices,
+                                           const CompactMembraneGeometry& compactGeometry,
                                            std::span<const double> edgeSpringStiffnessNewtonsPerMeter,
-                                           double strengthThreshold, std::vector<double>& cellMaximumStiffnessScratch,
+                                           double strengthThreshold, RigidPlateMultigridWorkspace& workspace,
                                            std::vector<std::uint32_t>& aggregateByCellOut, core::WorkQueue* workQueue) {
     const std::uint32_t cellCount = grid.totalCellCount;
-    cellMaximumStiffnessScratch.resize(cellCount);
+    workspace.buildCellMaximumStiffness.resize(cellCount);
     const auto* neighborCounts = grid.cellPolygonVertexCounts.data();
-    const auto* incidentEdges = grid.cellIncidentEdgeIndices.data();
+    const auto* staticLinks = compactGeometry.staticLinks.data();
+    const std::uint32_t* neighborData = compactGeometry.neighborIndices.data();
     const double* edgeStiffness = edgeSpringStiffnessNewtonsPerMeter.data();
-    double* maximumStiffness = cellMaximumStiffnessScratch.data();
+    double* maximumStiffness = workspace.buildCellMaximumStiffness.data();
 
     const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
     planetColumns::dispatchDeterministicChunks(
@@ -124,39 +129,41 @@ std::uint32_t aggregateFineCellsByStrength(const world::voronoiSphere::VoronoiSp
             for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
                 double peakStiffness = 0.0;
                 const std::uint8_t degree = neighborCounts[cellIndex];
-                const auto& cellEdges = incidentEdges[cellIndex];
+                const std::size_t baseSlot = cellIndex * 6U;
                 for (std::uint8_t slot = 0U; slot < degree; ++slot) {
-                    peakStiffness = std::max(peakStiffness, edgeStiffness[cellEdges[slot]]);
+                    peakStiffness = std::max(peakStiffness, edgeStiffness[staticLinks[baseSlot + slot].edgeIndex]);
                 }
                 maximumStiffness[cellIndex] = peakStiffness;
             }
         });
 
-    const std::uint32_t* neighborData = compactNeighborIndices.data();
     return runTwoRingStrengthAggregation(
         cellCount, 12U, 14U,
         [&](std::uint32_t cellIndex, auto&& visitor) noexcept {
             const std::uint8_t degree = neighborCounts[cellIndex];
             const std::size_t baseSlot = static_cast<std::size_t>(cellIndex) * 6U;
-            const auto& cellEdges = incidentEdges[cellIndex];
             for (std::uint8_t slot = 0U; slot < degree; ++slot) {
-                const std::uint32_t neighborCell = neighborData[baseSlot + slot];
-                const double stiffness = edgeStiffness[cellEdges[slot]];
+                const std::size_t linkSlot = baseSlot + slot;
+                const std::uint32_t neighborCell = neighborData[linkSlot];
+                const double stiffness = edgeStiffness[staticLinks[linkSlot].edgeIndex];
                 if (stiffness > 0.0 && stiffness >= strengthThreshold * maximumStiffness[cellIndex] &&
                     stiffness >= strengthThreshold * maximumStiffness[neighborCell]) {
                     visitor(neighborCell, stiffness);
                 }
             }
         },
-        aggregateByCellOut);
+        workspace.buildAggregateSizes, workspace.buildRemappedIdentifiers, aggregateByCellOut);
 }
 
 std::uint32_t aggregateCoarseLevelByStrength(const RigidPlateMultigridLevel& fineLevel, double strengthThreshold,
                                              std::uint32_t maximumAggregateSize,
+                                             RigidPlateMultigridWorkspace& workspace,
                                              std::vector<std::uint32_t>& parentByAggregateOut) {
     const std::uint32_t nodeCount = fineLevel.aggregateCount;
-    std::vector<double> maximumCouplingSquared(nodeCount, 0.0);
-    std::vector<double> edgeCouplingSquared(fineLevel.offDiagonalBlocks.size(), 0.0);
+    workspace.buildCoarseMaximumCouplingSquared.assign(nodeCount, 0.0);
+    workspace.buildCoarseEdgeCouplingSquared.assign(fineLevel.offDiagonalBlocks.size(), 0.0);
+    double* maximumCouplingSquared = workspace.buildCoarseMaximumCouplingSquared.data();
+    double* edgeCouplingSquared = workspace.buildCoarseEdgeCouplingSquared.data();
     for (std::uint32_t nodeIndex = 0U; nodeIndex < nodeCount; ++nodeIndex) {
         double peakSquared = 0.0;
         const std::uint32_t rowBegin = fineLevel.rowOffsets[nodeIndex];
@@ -189,7 +196,7 @@ std::uint32_t aggregateCoarseLevelByStrength(const RigidPlateMultigridLevel& fin
                 }
             }
         },
-        parentByAggregateOut);
+        workspace.buildAggregateSizes, workspace.buildRemappedIdentifiers, parentByAggregateOut);
 }
 
 } // namespace derivean::simulation::columnFracture::detail

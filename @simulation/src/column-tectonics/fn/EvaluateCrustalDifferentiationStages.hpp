@@ -23,6 +23,7 @@ namespace derivean::simulation::columnTectonics::detail {
 
 struct MantleReferenceTemperatures {
     double meanMantleTemperatureKelvin = 1600.0;
+    double mantleTemperatureStandardDeviationKelvin = 0.0;
     double ambientReferenceMantleTemperatureKelvin = 1600.0;
     double planetaryHydrationFraction = 1.0;
 };

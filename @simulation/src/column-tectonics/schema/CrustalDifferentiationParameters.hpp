@@ -13,6 +13,7 @@ struct CrustalDifferentiationParameters {
     double archeanCratonRateFactor = 0.0;
     double decompressionMeltRateFactor = 0.0;
     double meanMantleTemperatureKelvin = 1600.0;
+    double mantleTemperatureStandardDeviationKelvin = 0.0;
     double ambientReferenceMantleTemperatureKelvin = 1600.0;
     double planetaryHydrationFraction = 1.0;
     double surfaceGravityMetersPerSecondSquared = 0.0;

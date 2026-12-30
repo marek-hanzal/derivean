@@ -162,6 +162,10 @@ inline void snapshotPreconditionerReferenceViscosity(std::size_t edgeCount, std:
 
 inline void resetPicardStepHistory(std::size_t edgeCount, std::size_t edgeChunkSize, PlateVelocityWorkspace& workspace,
                                    core::WorkQueue* workQueue) {
+    workspace.andersonHistoryCount = 0U;
+    workspace.andersonNextSlot = 0U;
+    workspace.andersonHasPrevious = false;
+    workspace.andersonPreviousResidualNormSquared = 0.0;
     auto* edgeStates = workspace.picardEdgeState.data();
     planetColumns::dispatchDeterministicChunks(
         edgeCount, edgeChunkSize, workQueue, [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
@@ -216,7 +220,7 @@ struct InitializedPlateVelocitySystem {
 
 [[nodiscard]] PlatePicardEdgeUpdateSummary evaluateAndUpdatePlatePicardRheology(
     const world::voronoiSphere::VoronoiSphereGrid& grid, const StaticStrainRateGeometry& strainRateGeometry,
-    std::uint32_t picardIteration, bool isFinalPicardPass, bool useAitkenSecantOnThisPass,
+    std::uint32_t picardIteration, bool isFinalPicardPass, bool enableAndersonAccelerationOnThisPass,
     bool usePreSlabRefreshUnderRelaxation, double stabilizationDurationSeconds, std::size_t adaptiveEdgeChunkSize,
     std::size_t edgeChunkCount, PlateVelocityWorkspace& workspace, core::WorkQueue* workQueue,
     bool freezeStabilizationWeights = false);
@@ -234,8 +238,9 @@ struct InitializedPlateVelocitySystem {
 
 void finalizePlateVelocityOutput(const world::voronoiSphere::VoronoiSphereGrid& grid, std::size_t adaptiveCellChunkSize,
                                  std::size_t cellChunkCount, std::uint32_t totalSolverIterations,
-                                 double finalLinearRelativeResidual, double finalMaximumLogViscosityChange,
-                                 double maximumTensileStressPascals, PlateVelocityWorkspace& workspace,
-                                 PlateVelocitySolveOutput& output, core::WorkQueue* workQueue);
+                                 std::uint32_t executedPicardIterations, double finalLinearRelativeResidual,
+                                 double finalMaximumLogViscosityChange, double maximumTensileStressPascals,
+                                 PlateVelocityWorkspace& workspace, PlateVelocitySolveOutput& output,
+                                 core::WorkQueue* workQueue);
 
 } // namespace derivean::simulation::columnTectonics::detail

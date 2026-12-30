@@ -6,6 +6,8 @@
 #include "column-tectonics/schema/StaticPlateEdgeRheology.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -46,7 +48,7 @@ struct PlateVelocityWorkspace {
     std::vector<std::uint32_t> chunkShiftedEdgeCount;
     std::vector<std::uint32_t> chunkTopologyShiftedEdgeCount;
     std::vector<std::uint32_t> chunkTopologyRupturedEdgeCount;
-    std::vector<std::uint8_t> chunkStabilizationWeightsChanged;
+    std::vector<std::uint32_t> chunkStabilizationShiftedEdgeCount;
     std::vector<std::uint32_t> chunkDragChangedCellCount;
     std::vector<double> chunkSlabForceDifferenceSquared;
     std::vector<double> chunkSlabForceNormSquared;
@@ -64,6 +66,23 @@ struct PlateVelocityWorkspace {
     std::vector<std::uint8_t> chunkHasActiveTrench;
     std::vector<double> chunkMaximumSpeed;
     std::vector<double> chunkMaximumFluxRate;
+
+    static constexpr std::size_t andersonHistoryCapacity = 4U;
+    static constexpr std::size_t maximumAndersonGramTerms =
+        (andersonHistoryCapacity * (andersonHistoryCapacity + 1U)) / 2U + andersonHistoryCapacity + 1U;
+
+    std::vector<double> andersonTargetLogViscosity;
+    std::vector<double> andersonDirectTargetViscosity;
+    std::vector<std::uint8_t> andersonEdgeFlags;
+    std::vector<double> andersonPreviousIterateLog;
+    std::vector<double> andersonPreviousResidualLog;
+    std::array<std::vector<double>, andersonHistoryCapacity> andersonDeltaIterates;
+    std::array<std::vector<double>, andersonHistoryCapacity> andersonDeltaResiduals;
+    std::vector<double> chunkAndersonGramScratch;
+    std::size_t andersonHistoryCount = 0U;
+    std::size_t andersonNextSlot = 0U;
+    bool andersonHasPrevious = false;
+    double andersonPreviousResidualNormSquared = 0.0;
 };
 
 } // namespace derivean::simulation::columnTectonics

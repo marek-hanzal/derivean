@@ -1,4 +1,4 @@
-// Cohesive coupled thin-viscous-sheet tectonics subcycle driver (299 lines).
+// Cohesive coupled thin-viscous-sheet tectonics subcycle driver (303 lines).
 #include "column-tectonics/fn/EvolveColumnTectonics.hpp"
 
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
@@ -165,6 +165,8 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
                                                workQueue, true, initialSlabDragSpan, subcycle > 0U,
                                                velocitySolveMidpointElapsedSeconds);
         summary.velocitySolverIterations += velocityOutput.solverIterations;
+        summary.picardIterations += velocityOutput.picardIterations;
+        ++summary.velocitySolveCount;
 
         // On cold starts without a prior velocity estimate, re-solve from cold start with the shorter Courant-bounded
         // stabilization horizon if fast plate speeds shrink the actual subcycle below half of the initial horizon
@@ -179,6 +181,8 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
                                                    stabilizationStepSeconds, workQueue, true, initialSlabDragSpan,
                                                    false, subcycleBeginSeconds + 0.5 * stabilizationStepSeconds);
             summary.velocitySolverIterations += velocityOutput.solverIterations;
+            summary.picardIterations += velocityOutput.picardIterations;
+            ++summary.velocitySolveCount;
             subcycleDurationSeconds = computeCourantBoundedSubcycleDuration(velocityOutput.maximumCellFluxRatePerSecond,
                                                                             stabilizationStepSeconds);
         }

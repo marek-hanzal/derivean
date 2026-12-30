@@ -38,10 +38,24 @@ InitializedPlateVelocitySystem initializePlateVelocitySystem(
     workspace.chunkShiftedEdgeCount.resize(edgeChunkCount);
     workspace.chunkTopologyShiftedEdgeCount.resize(edgeChunkCount);
     workspace.chunkTopologyRupturedEdgeCount.resize(edgeChunkCount);
-    workspace.chunkStabilizationWeightsChanged.resize(edgeChunkCount);
+    workspace.chunkStabilizationShiftedEdgeCount.resize(edgeChunkCount);
     workspace.chunkVelocityDifferenceSquared.resize(cellChunkCount);
     workspace.chunkVelocityNormSquared.resize(cellChunkCount);
     workspace.chunkMaximumTensileStress.resize(edgeChunkCount);
+    workspace.andersonTargetLogViscosity.resize(edgeCount);
+    workspace.andersonDirectTargetViscosity.resize(edgeCount);
+    workspace.andersonEdgeFlags.resize(edgeCount);
+    workspace.andersonPreviousIterateLog.resize(edgeCount);
+    workspace.andersonPreviousResidualLog.resize(edgeCount);
+    for (std::size_t slot = 0U; slot < PlateVelocityWorkspace::andersonHistoryCapacity; ++slot) {
+        workspace.andersonDeltaIterates[slot].resize(edgeCount);
+        workspace.andersonDeltaResiduals[slot].resize(edgeCount);
+    }
+    workspace.chunkAndersonGramScratch.resize(PlateVelocityWorkspace::maximumAndersonGramTerms * edgeChunkCount);
+    workspace.andersonHistoryCount = 0U;
+    workspace.andersonNextSlot = 0U;
+    workspace.andersonHasPrevious = false;
+    workspace.andersonPreviousResidualNormSquared = 0.0;
     workspace.previousPicardVelocity.resize(cellCount);
     if (hasCommittedPlateVelocity) {
         std::copy(workspace.membraneWorkspace.displacementMeters.begin(),

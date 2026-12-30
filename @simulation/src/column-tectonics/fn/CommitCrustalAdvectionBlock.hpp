@@ -187,14 +187,17 @@ inline void finalizeCrustalAdvectionCommitTileScalars(planetColumns::PlanetColum
             updatedDamage *= divergenceThinning;
         }
         columns.brittleDamage[columnIndex] = updatedDamage;
-        columns.lithosphereFabric[columnIndex] =
+        const double updatedFabric =
             std::clamp(selfSnapshot.lithosphereFabric + totals.fabricAdvectionAreaSumSquareMeters * inverseArea,
                        std::max(-1.0, totals.minimumNeighborFabric), std::min(1.0, totals.maximumNeighborFabric));
+        columns.lithosphereFabric[columnIndex] = updatedFabric;
 
-        columnStratigraphy::imprintTectonicDamageAndFabricOnColumnStratigraphy(
-            columns.stratigraphy, columnIndex, updatedDamage, columns.lithosphereFabric[columnIndex],
-            columns.plateVelocityEastMetersPerSecond[columnIndex],
-            columns.plateVelocityNorthMetersPerSecond[columnIndex]);
+        if (updatedDamage > 0.0 || updatedFabric != 0.0) {
+            columnStratigraphy::imprintTectonicDamageAndFabricOnColumnStratigraphy(
+                columns.stratigraphy, columnIndex, updatedDamage, updatedFabric,
+                columns.plateVelocityEastMetersPerSecond[columnIndex],
+                columns.plateVelocityNorthMetersPerSecond[columnIndex]);
+        }
 
         const double relaxedInflowFraction = totals.totalRelaxedInflowAreaSquareMeters * inverseArea;
         const double relaxedInflowLimiter = relaxedInflowFraction > 0.90 ? (0.90 / relaxedInflowFraction) : 1.0;

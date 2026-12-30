@@ -4,6 +4,7 @@
 #include "column-stratigraphy/fn/ColumnStratigraphyExcavation.hpp"
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
+#include "column-tectonics/fn/PreserveMarineSeaIcePoreFluidReturn.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
@@ -184,7 +185,7 @@ MetallicDiapirSegregationSummary evolveColumnMetallicDiapirSegregation(planetCol
                 columns.crustInternalEnergyJoules[columnIndex] = updatedCrustEnergyJoules;
 
                 const double runoff = liberatedFluidMassKilograms > 0.0
-                                          ? planetColumns::returnLiberatedPoreFluidToColumnOrAtmosphereRunoff(
+                                          ? detail::returnLiberatedPoreFluidOrAtmosphereRunoffPreservingMarineSeaIce(
                                                 columns, columnIndex, liberatedFluidMassKilograms)
                                           : 0.0;
                 localExchange.accumulate(planetColumns::SurfaceFluidAndSoluteExchange{

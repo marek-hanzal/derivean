@@ -3,6 +3,8 @@
 #include "spherical-multigrid/fn/SmoothTangentBlockLevel.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
+#include <hwy/highway.h>
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -39,27 +41,59 @@ inline void dispatchBlockSmootherChunks(std::size_t cellCount, core::WorkQueue* 
     }
 }
 
+inline void multiplyBlock2x2FloatPair(const Block2x2Float& block, float inputEast, float inputNorth, float scale,
+                                      float& outputEastOut, float& outputNorthOut) noexcept {
+    namespace highway = hwy::HWY_NAMESPACE;
+    const highway::FixedTag<float, 4> floatQuadTag;
+    const highway::Half<decltype(floatQuadTag)> floatPairTag;
+    const float inputValues[2] = {inputEast, inputNorth};
+    const auto inputPair = highway::LoadU(floatPairTag, inputValues);
+    const auto productQuad =
+        highway::Mul(highway::LoadU(floatQuadTag, block.data()), highway::Combine(floatQuadTag, inputPair, inputPair));
+    alignas(16) float terms[4] = {};
+    highway::StoreU(productQuad, floatQuadTag, terms);
+    outputEastOut = scale * (terms[0] + terms[1]);
+    outputNorthOut = scale * (terms[2] + terms[3]);
+}
+
 inline void computeBlockRowProduct(std::size_t cell, const Block2x2Float* diagonals, const std::uint32_t* rowOffsets,
                                    const std::uint32_t* neighbors, const Block2x2Float* offDiagonals,
                                    const float* solutionData, float& productEastOut, float& productNorthOut) noexcept {
-    const float selfEast = solutionData[cell * 2U];
-    const float selfNorth = solutionData[cell * 2U + 1U];
-    const Block2x2Float& diagonal = diagonals[cell];
-    float productEast = diagonal[0] * selfEast + diagonal[1] * selfNorth;
-    float productNorth = diagonal[2] * selfEast + diagonal[3] * selfNorth;
+    namespace highway = hwy::HWY_NAMESPACE;
+    const highway::FixedTag<float, 4> floatQuadTag;
+    const highway::Half<decltype(floatQuadTag)> floatPairTag;
+
+    const auto selfPair = highway::LoadU(floatPairTag, solutionData + cell * 2U);
+    auto accumulatorEven = highway::Mul(highway::LoadU(floatQuadTag, diagonals[cell].data()),
+                                        highway::Combine(floatQuadTag, selfPair, selfPair));
+    auto accumulatorOdd = highway::Zero(floatQuadTag);
 
     const std::uint32_t begin = rowOffsets[cell];
     const std::uint32_t end = rowOffsets[cell + 1U];
-    for (std::uint32_t slot = begin; slot < end; ++slot) {
-        const std::size_t neighborOffset = static_cast<std::size_t>(neighbors[slot]) * 2U;
-        const float neighborEast = solutionData[neighborOffset];
-        const float neighborNorth = solutionData[neighborOffset + 1U];
-        const Block2x2Float& block = offDiagonals[slot];
-        productEast += block[0] * neighborEast + block[1] * neighborNorth;
-        productNorth += block[2] * neighborEast + block[3] * neighborNorth;
+    std::uint32_t slot = begin;
+    for (; slot + 2U <= end; slot += 2U) {
+        const auto neighborEvenPair =
+            highway::LoadU(floatPairTag, solutionData + static_cast<std::size_t>(neighbors[slot]) * 2U);
+        const auto neighborOddPair =
+            highway::LoadU(floatPairTag, solutionData + static_cast<std::size_t>(neighbors[slot + 1U]) * 2U);
+        accumulatorEven =
+            highway::MulAdd(highway::LoadU(floatQuadTag, offDiagonals[slot].data()),
+                            highway::Combine(floatQuadTag, neighborEvenPair, neighborEvenPair), accumulatorEven);
+        accumulatorOdd =
+            highway::MulAdd(highway::LoadU(floatQuadTag, offDiagonals[slot + 1U].data()),
+                            highway::Combine(floatQuadTag, neighborOddPair, neighborOddPair), accumulatorOdd);
     }
-    productEastOut = productEast;
-    productNorthOut = productNorth;
+    for (; slot < end; ++slot) {
+        const auto neighborPair =
+            highway::LoadU(floatPairTag, solutionData + static_cast<std::size_t>(neighbors[slot]) * 2U);
+        accumulatorEven = highway::MulAdd(highway::LoadU(floatQuadTag, offDiagonals[slot].data()),
+                                          highway::Combine(floatQuadTag, neighborPair, neighborPair), accumulatorEven);
+    }
+
+    alignas(16) float terms[4] = {};
+    highway::StoreU(highway::Add(accumulatorEven, accumulatorOdd), floatQuadTag, terms);
+    productEastOut = terms[0] + terms[1];
+    productNorthOut = terms[2] + terms[3];
 }
 
 inline void computeDampedBlockJacobiCellUpdate(std::size_t cell, const Block2x2Float* diagonals,
@@ -74,10 +108,12 @@ inline void computeDampedBlockJacobiCellUpdate(std::size_t cell, const Block2x2F
                            productNorth);
     const float residualEast = rightHandSideData[cell * 2U] - productEast;
     const float residualNorth = rightHandSideData[cell * 2U + 1U] - productNorth;
-    const Block2x2Float& inverse = inverseDiagonals[cell];
-    updatedEastOut = solutionData[cell * 2U] + dampingFactor * (inverse[0] * residualEast + inverse[1] * residualNorth);
-    updatedNorthOut =
-        solutionData[cell * 2U + 1U] + dampingFactor * (inverse[2] * residualEast + inverse[3] * residualNorth);
+    float deltaEast = 0.0F;
+    float deltaNorth = 0.0F;
+    multiplyBlock2x2FloatPair(inverseDiagonals[cell], residualEast, residualNorth, dampingFactor, deltaEast,
+                              deltaNorth);
+    updatedEastOut = solutionData[cell * 2U] + deltaEast;
+    updatedNorthOut = solutionData[cell * 2U + 1U] + deltaNorth;
 }
 
 template <typename WriteCellOutput>

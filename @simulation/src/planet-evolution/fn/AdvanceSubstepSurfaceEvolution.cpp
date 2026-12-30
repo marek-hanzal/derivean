@@ -3,6 +3,7 @@
 #include "column-aeolian/fn/EvolveColumnAeolian.hpp"
 #include "column-atmosphere/fn/EvolveColumnAtmosphere.hpp"
 #include "column-biosphere/fn/EvolveColumnBiosphere.hpp"
+#include "column-climate/schema/StepClimateTransferCache.hpp"
 #include "column-erosion/fn/EvolveColumnSurfaceErosion.hpp"
 #include "column-hydrosphere/fn/ClearHydrosphereClimateContext.hpp"
 #include "column-hydrosphere/fn/EvolveColumnHydrosphere.hpp"
@@ -12,7 +13,9 @@
 #include "planet-evolution/fn/QuasiStaticBedrockElevation.hpp"
 #include "planet-evolution/fn/RecordPlanetStepSummaries.hpp"
 
+#include <algorithm>
 #include <utility>
+#include <vector>
 
 namespace derivean::simulation::planetEvolution::detail {
 namespace {
@@ -29,6 +32,37 @@ void refreshBedrockElevationFromQuasiStaticContext(planetColumns::PlanetColumns&
         refreshQuasiStaticBedrockElevation(columns, *context->snapshot, context->retentionFactor, workQueue);
     } else {
         planetColumns::refreshColumnIsostasyPreservingFlexure(columns, workQueue);
+    }
+}
+
+void captureMarineSeaIceAreaCoverSnapshot(const planetColumns::PlanetColumns& columns,
+                                          std::vector<double>& marineSeaIceFractionSnapshot) {
+    const std::size_t cellCount = columns.columnCount();
+    marineSeaIceFractionSnapshot.assign(cellCount, -1.0);
+    if (columns.waterMassKilograms.size() != cellCount || columns.surfaceIceMassKilograms.size() != cellCount ||
+        columns.surfaceIceFraction.size() != cellCount) {
+        return;
+    }
+    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        if (columns.waterMassKilograms[cellIndex] > 0.0 && columns.surfaceIceMassKilograms[cellIndex] > 0.0) {
+            marineSeaIceFractionSnapshot[cellIndex] = columns.surfaceIceFraction[cellIndex];
+        }
+    }
+}
+
+void restoreMarineSeaIceAreaCoverAfterPoreWaterExchange(planetColumns::PlanetColumns& columns,
+                                                        const std::vector<double>& marineSeaIceFractionSnapshot) {
+    const std::size_t cellCount = columns.columnCount();
+    if (marineSeaIceFractionSnapshot.size() != cellCount || columns.waterMassKilograms.size() != cellCount ||
+        columns.surfaceIceMassKilograms.size() != cellCount || columns.surfaceIceFraction.size() != cellCount) {
+        return;
+    }
+    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double priorAreaCoverFraction = marineSeaIceFractionSnapshot[cellIndex];
+        if (priorAreaCoverFraction > 0.0 && columns.waterMassKilograms[cellIndex] > 0.0 &&
+            columns.surfaceIceMassKilograms[cellIndex] > 0.0) {
+            columns.surfaceIceFraction[cellIndex] = std::clamp(priorAreaCoverFraction, 1.0e-12, 1.0);
+        }
     }
 }
 
@@ -62,16 +96,23 @@ std::expected<void, std::string> advanceSubstepSurfaceEvolutionInto(
     // updated coastline without 1.435x Airy amplification.
     double substepWeatheredCarbonDioxideMassKilograms = 0.0;
     const bool atmospherePathActive = hasActiveAtmospherePath(columns);
+    thread_local std::vector<double> marineSeaIceFractionSnapshot;
     if (atmospherePathActive) {
         if (auto releveled = columnHydrosphere::relevelHydrostaticSurfaceBasins(columns, inputs.cancellation,
                                                                                 inputs.workQueue, false);
             !releveled) {
             return std::unexpected("Column hydrosphere (pre-atmosphere): " + releveled.error());
         }
+        if (quasiStaticBedrock != nullptr) {
+            captureMarineSeaIceAreaCoverSnapshot(columns, marineSeaIceFractionSnapshot);
+        }
         auto atmosphereStep = columnAtmosphere::evolveColumnAtmosphere(columns, substepInterval, volcanicForcing,
                                                                        inputs.cancellation, inputs.workQueue);
         if (!atmosphereStep) {
             return std::unexpected("Column atmosphere: " + atmosphereStep.error());
+        }
+        if (quasiStaticBedrock != nullptr) {
+            restoreMarineSeaIceAreaCoverAfterPoreWaterExchange(columns, marineSeaIceFractionSnapshot);
         }
         substepWeatheredCarbonDioxideMassKilograms = atmosphereStep->weatheredCarbonDioxideMassKilograms;
         accumulateAtmosphereSummary(resultInOut.atmosphere, *atmosphereStep);
@@ -87,14 +128,18 @@ std::expected<void, std::string> advanceSubstepSurfaceEvolutionInto(
     const bool needHydrosphereClimateContext =
         inputs.enableSurfaceErosion ||
         (columns.parameters.enableAtmosphere && columns.atmosphere.surfacePressurePascals > 0.0);
+    const bool applyCoupledWaterLoadIsostasy = atmospherePathActive && (quasiStaticBedrock == nullptr);
     auto preAeolianHydrosphere = columnHydrosphere::evolveColumnHydrosphere(
         columns, substepInterval, inputs.cancellation, inputs.workQueue, true,
         needHydrosphereClimateContext ? &erosionClimateContext : nullptr, &output.substepOceanBasalHeatFlux,
-        stepClimateCache, halfSubstepSeaIceDurationSeconds, atmospherePathActive);
+        stepClimateCache, halfSubstepSeaIceDurationSeconds, applyCoupledWaterLoadIsostasy);
     if (!preAeolianHydrosphere) {
         return std::unexpected("Column hydrosphere: " + preAeolianHydrosphere.error());
     }
     accumulateHydrosphereSummary(resultInOut.hydrosphere, *preAeolianHydrosphere);
+    if (quasiStaticBedrock != nullptr) {
+        captureMarineSeaIceAreaCoverSnapshot(columns, marineSeaIceFractionSnapshot);
+    }
 
     // Engine 4c (Slices B0-B1): Global O2-C_org-O3 biogeochemistry, pedogenic soil, continuous terrestrial flora & O3.
     if (columns.parameters.enableBiosphere && columns.parameters.enableAtmosphere) {
@@ -145,6 +190,9 @@ std::expected<void, std::string> advanceSubstepSurfaceEvolutionInto(
         accumulateAeolianSummary(resultInOut.aeolian, columnAeolian::ColumnAeolianStepSummary{});
     }
 
+    if (quasiStaticBedrock != nullptr) {
+        restoreMarineSeaIceAreaCoverAfterPoreWaterExchange(columns, marineSeaIceFractionSnapshot);
+    }
     output.surfaceTransportedCrustMassKilograms =
         substepAeolianTransportedMassKilograms + substepErosionTransportedMassKilograms;
     if (output.surfaceTransportedCrustMassKilograms > 0.0) {

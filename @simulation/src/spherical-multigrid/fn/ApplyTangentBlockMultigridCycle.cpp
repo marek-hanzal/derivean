@@ -1,8 +1,11 @@
 #include "spherical-multigrid/fn/BuildTangentBlockMultigrid.hpp"
 
 #include "spherical-multigrid/fn/SmoothTangentBlockLevel.hpp"
+#include "spherical-multigrid/fn/SmoothTangentBlockLevelInternal.hpp"
 #include "spherical-multigrid/fn/TangentBlockMultigridCycleInternal.hpp"
 #include "work-queue/service/WorkQueue.hpp"
+
+#include <hwy/highway.h>
 
 #include <algorithm>
 #include <cmath>
@@ -18,6 +21,8 @@ void applyTangentBlockMultigridPreconditioner(const TangentBlockMatrixView& fine
                                               double precomputedMaximumAbsoluteRightHandSide,
                                               std::span<const double> residualForInnerProduct,
                                               std::vector<double>* chunkInnerProductSumsOut) {
+    namespace highway = hwy::HWY_NAMESPACE;
+
     if (finestMatrix.cellCount == 0U || hierarchy.finestLevel.cellCount != finestMatrix.cellCount) {
         return;
     }
@@ -30,12 +35,21 @@ void applyTangentBlockMultigridPreconditioner(const TangentBlockMatrixView& fine
         constexpr std::size_t scaleChunkSize = 4096U;
         const std::size_t scaleChunks = (finestScalars + scaleChunkSize - 1U) / scaleChunkSize;
         workspace.scaleChunkMaxima.resize(scaleChunks);
+        const double* rightHandSidePointer = rightHandSide.data();
         const auto findMaximumChunk = [&](std::size_t chunkIndex) noexcept {
+            const highway::ScalableTag<double> doubleTag;
+            const std::size_t laneCount = highway::Lanes(doubleTag);
             const std::size_t begin = chunkIndex * scaleChunkSize;
             const std::size_t end = std::min(begin + scaleChunkSize, finestScalars);
-            double localMaximum = 0.0;
-            for (std::size_t index = begin; index < end; ++index) {
-                localMaximum = std::max(localMaximum, std::abs(rightHandSide[index]));
+            auto maximumVector = highway::Zero(doubleTag);
+            std::size_t index = begin;
+            for (; index + laneCount <= end; index += laneCount) {
+                maximumVector =
+                    highway::Max(maximumVector, highway::Abs(highway::LoadU(doubleTag, rightHandSidePointer + index)));
+            }
+            double localMaximum = highway::ReduceMax(doubleTag, maximumVector);
+            for (; index < end; ++index) {
+                localMaximum = std::max(localMaximum, std::abs(rightHandSidePointer[index]));
             }
             workspace.scaleChunkMaxima[chunkIndex] = localMaximum;
         };
@@ -88,10 +102,9 @@ void applyTangentBlockMultigridPreconditioner(const TangentBlockMatrixView& fine
                         static_cast<float>(rightHandSideDoubleData[cell * 2U + 1U] * inverseRightHandSideScale);
                     rightHandSideFloatData[cell * 2U] = rightEast;
                     rightHandSideFloatData[cell * 2U + 1U] = rightNorth;
-                    const Block2x2Float& inverse = inverseDiagonals[cell];
-                    finestSolutionData[cell * 2U] = dampingFactor * (inverse[0] * rightEast + inverse[1] * rightNorth);
-                    finestSolutionData[cell * 2U + 1U] =
-                        dampingFactor * (inverse[2] * rightEast + inverse[3] * rightNorth);
+                    detail::multiplyBlock2x2FloatPair(inverseDiagonals[cell], rightEast, rightNorth, dampingFactor,
+                                                      finestSolutionData[cell * 2U],
+                                                      finestSolutionData[cell * 2U + 1U]);
                 }
             });
     } else {

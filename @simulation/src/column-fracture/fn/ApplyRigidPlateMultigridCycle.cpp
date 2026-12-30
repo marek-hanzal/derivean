@@ -3,12 +3,13 @@
 #include "column-fracture/fn/MembraneSolverOperators.hpp"
 #include "column-fracture/fn/RigidPlateMultigridInternal.hpp"
 #include "column-fracture/fn/RigidPlateMultigridSmoothers.hpp"
-#include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "spherical-multigrid/fn/DenseCholeskySolver.hpp"
 
+#include <hwy/highway.h>
+
 #include <algorithm>
-#include <cmath>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 
@@ -68,62 +69,22 @@ void runCoarseRigidPlateCycle(std::size_t levelIndex, const RigidPlateMultigridH
         // Notay & Vassilevski (2008, NLAA 15(5):473-487; docs/credits.md) 2-step Krylov K-cycle stabilizes rigid AMG.
         auto& primaryDirection = workspace.levelKrylovPrimaryDirection[levelIndex + 1U];
         auto& primaryAction = workspace.levelKrylovPrimaryAction[levelIndex + 1U];
+        auto& krylovResidual = workspace.levelKrylovResidual[levelIndex + 1U];
         runCoarseRigidPlateCycle(levelIndex + 1U, hierarchy, nextRightHandSide, primaryDirection, workspace, workQueue);
         detail::applyBlock3x3MatrixVector(nextLevel, primaryDirection.data(), primaryAction.data(), workQueue);
         double primaryCurvature = 0.0;
-        double primaryProjection = 0.0;
-        double rightHandSideNormSquared = 0.0;
-        for (std::size_t index = 0U; index < nextDimension; ++index) {
-            primaryCurvature += primaryDirection[index] * primaryAction[index];
-            primaryProjection += primaryDirection[index] * nextRightHandSide[index];
-            rightHandSideNormSquared += nextRightHandSide[index] * nextRightHandSide[index];
-        }
-        if (primaryCurvature > 1.0e-60) {
-            const double primaryStep = primaryProjection / primaryCurvature;
-            auto& krylovResidual = workspace.levelKrylovResidual[levelIndex + 1U];
-            double residualNormSquared = 0.0;
-            for (std::size_t index = 0U; index < nextDimension; ++index) {
-                const double residualValue = nextRightHandSide[index] - primaryStep * primaryAction[index];
-                krylovResidual[index] = residualValue;
-                residualNormSquared += residualValue * residualValue;
-            }
-            if (residualNormSquared <= 0.0625 * rightHandSideNormSquared) {
-                for (std::size_t index = 0U; index < nextDimension; ++index) {
-                    nextSolutionVector[index] = primaryStep * primaryDirection[index];
-                }
-            } else {
-                auto& secondaryDirection = workspace.levelKrylovSecondaryDirection[levelIndex + 1U];
-                auto& secondaryAction = workspace.levelKrylovSecondaryAction[levelIndex + 1U];
-                runCoarseRigidPlateCycle(levelIndex + 1U, hierarchy, krylovResidual.data(), secondaryDirection,
-                                         workspace, workQueue);
-                detail::applyBlock3x3MatrixVector(nextLevel, secondaryDirection.data(), secondaryAction.data(),
-                                                  workQueue);
-                double couplingCross = 0.0;
-                double secondaryCurvature = 0.0;
-                double secondaryProjection = 0.0;
-                for (std::size_t index = 0U; index < nextDimension; ++index) {
-                    couplingCross += secondaryDirection[index] * primaryAction[index];
-                    secondaryCurvature += secondaryDirection[index] * secondaryAction[index];
-                    secondaryProjection += secondaryDirection[index] * krylovResidual[index];
-                }
-                const double schurCurvature = secondaryCurvature - (couplingCross * couplingCross) / primaryCurvature;
-                if (secondaryCurvature > 1.0e-60 && schurCurvature > 1.0e-12 * secondaryCurvature &&
-                    schurCurvature > 1.0e-60 && std::isfinite(schurCurvature)) {
-                    const double secondaryWeight = secondaryProjection / schurCurvature;
-                    const double adjustedPrimaryWeight =
-                        primaryStep - (couplingCross / primaryCurvature) * secondaryWeight;
-                    for (std::size_t index = 0U; index < nextDimension; ++index) {
-                        nextSolutionVector[index] = adjustedPrimaryWeight * primaryDirection[index] +
-                                                    secondaryWeight * secondaryDirection[index];
-                    }
-                } else {
-                    for (std::size_t index = 0U; index < nextDimension; ++index) {
-                        nextSolutionVector[index] = primaryStep * primaryDirection[index];
-                    }
-                }
-            }
-        } else {
-            std::ranges::fill(nextSolutionVector, 0.0);
+        double primaryStep = 0.0;
+        if (detail::evaluatePrimaryCoarseKrylovStep(nextDimension, primaryDirection.data(), primaryAction.data(),
+                                                    nextRightHandSide, krylovResidual.data(), nextSolutionVector.data(),
+                                                    primaryCurvature, primaryStep)) {
+            auto& secondaryDirection = workspace.levelKrylovSecondaryDirection[levelIndex + 1U];
+            auto& secondaryAction = workspace.levelKrylovSecondaryAction[levelIndex + 1U];
+            runCoarseRigidPlateCycle(levelIndex + 1U, hierarchy, krylovResidual.data(), secondaryDirection, workspace,
+                                     workQueue);
+            detail::applyBlock3x3MatrixVector(nextLevel, secondaryDirection.data(), secondaryAction.data(), workQueue);
+            detail::combineSecondaryCoarseKrylovStep(
+                nextDimension, primaryCurvature, primaryStep, primaryDirection.data(), primaryAction.data(),
+                krylovResidual.data(), secondaryDirection.data(), secondaryAction.data(), nextSolutionVector.data());
         }
     }
 
@@ -147,9 +108,12 @@ void applyRigidPlateMultigridPreconditioner(const MembraneSolverWorkspace& membr
                                             std::span<const TangentVector2D> residual,
                                             std::span<TangentVector2D> preconditionedOut,
                                             RigidPlateMultigridWorkspace& workspace, core::WorkQueue* workQueue,
-                                            std::span<const TangentVector2D> projectionAction,
+                                            std::span<const TangentVector2D* const> projectionActions,
                                             std::span<double> chunkProjectionSumsOut,
                                             bool finePreSmoothAlreadyComputed) {
+    namespace highway = hwy::HWY_NAMESPACE;
+    const highway::FixedTag<double, 2> doublePairTag;
+
     const std::uint32_t cellCount = hierarchy.fineCellCount;
     const auto* inverseDiagonals = membraneWorkspace.inverseBlocks.data();
     const auto* residualData = residual.data();
@@ -208,12 +172,19 @@ void applyRigidPlateMultigridPreconditioner(const MembraneSolverWorkspace& membr
     auto* outputData = preconditionedOut.data();
     const std::size_t expectedChunkCount =
         planetColumns::computeDeterministicChunkCount(cellCount, detail::computeMembraneSolverChunkSize(cellCount));
-    const bool accumulateProjection =
-        (projectionAction.size() == cellCount) && (chunkProjectionSumsOut.size() >= expectedChunkCount);
-    const TangentVector2D* actionData = accumulateProjection ? projectionAction.data() : nullptr;
+    const std::size_t projectionCount =
+        std::min(projectionActions.size(), RigidPlateMultigridWorkspace::flexibleKrylovHistoryCapacity);
+    const bool accumulateProjections =
+        (projectionCount > 0U) && (chunkProjectionSumsOut.size() >= projectionCount * expectedChunkCount);
     detail::dispatchCellChunks(
         cellCount, workQueue, [&](std::size_t chunkIndex, std::uint32_t beginCell, std::uint32_t endCell) noexcept {
-            world::CompensatedSum localProjection{};
+            using PairVector = decltype(highway::Zero(doublePairTag));
+            std::array<PairVector, RigidPlateMultigridWorkspace::flexibleKrylovHistoryCapacity> projectionSums{};
+            std::array<PairVector, RigidPlateMultigridWorkspace::flexibleKrylovHistoryCapacity> projectionErrors{};
+            for (std::size_t historyIndex = 0U; historyIndex < projectionCount; ++historyIndex) {
+                projectionSums[historyIndex] = highway::Zero(doublePairTag);
+                projectionErrors[historyIndex] = highway::Zero(doublePairTag);
+            }
             for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
                 double actionEast = 0.0;
                 double actionNorth = 0.0;
@@ -221,21 +192,29 @@ void applyRigidPlateMultigridPreconditioner(const MembraneSolverWorkspace& membr
                 const double residualEast = residualData[cellIndex].east - actionEast;
                 const double residualNorth = residualData[cellIndex].north - actionNorth;
                 const auto& inverse = inverseDiagonals[cellIndex];
-                const double preconditionedEast =
-                    smoothedData[cellIndex].east +
-                    fineSmootherDampingFactor * (inverse.eastEast * residualEast + inverse.eastNorth * residualNorth);
-                const double preconditionedNorth =
-                    smoothedData[cellIndex].north +
-                    fineSmootherDampingFactor * (inverse.eastNorth * residualEast + inverse.northNorth * residualNorth);
-                outputData[cellIndex] = TangentVector2D{.east = preconditionedEast, .north = preconditionedNorth};
-                if (actionData != nullptr) {
-                    const auto actionVector = actionData[cellIndex];
-                    world::accumulate(localProjection, preconditionedEast * actionVector.east +
-                                                           preconditionedNorth * actionVector.north);
+                const double preconditionedComponents[2] = {
+                    smoothedData[cellIndex].east + fineSmootherDampingFactor * (inverse.eastEast * residualEast +
+                                                                                inverse.eastNorth * residualNorth),
+                    smoothedData[cellIndex].north + fineSmootherDampingFactor * (inverse.eastNorth * residualEast +
+                                                                                 inverse.northNorth * residualNorth),
+                };
+                const auto preconditionedPair = highway::LoadU(doublePairTag, preconditionedComponents);
+                highway::StoreU(preconditionedPair, doublePairTag, &outputData[cellIndex].east);
+                if (accumulateProjections) {
+                    for (std::size_t historyIndex = 0U; historyIndex < projectionCount; ++historyIndex) {
+                        const auto actionPair =
+                            highway::LoadU(doublePairTag, &projectionActions[historyIndex][cellIndex].east);
+                        detail::accumulateSimdTwoSumPair(doublePairTag, highway::Mul(preconditionedPair, actionPair),
+                                                         projectionSums[historyIndex], projectionErrors[historyIndex]);
+                    }
                 }
             }
-            if (actionData != nullptr) {
-                chunkProjectionSumsOut[chunkIndex] = world::combined(localProjection);
+            if (accumulateProjections) {
+                for (std::size_t historyIndex = 0U; historyIndex < projectionCount; ++historyIndex) {
+                    chunkProjectionSumsOut[historyIndex * expectedChunkCount + chunkIndex] =
+                        detail::reduceSimdTwoSumPair(doublePairTag, projectionSums[historyIndex],
+                                                     projectionErrors[historyIndex]);
+                }
             }
         });
 }

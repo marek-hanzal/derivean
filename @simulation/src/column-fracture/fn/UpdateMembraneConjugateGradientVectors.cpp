@@ -1,6 +1,6 @@
 #include "column-fracture/fn/MembraneSolverOperators.hpp"
 
-#include "matter/fn/MaterialTotals.hpp"
+#include <hwy/highway.h>
 
 #include <algorithm>
 #include <cmath>
@@ -29,6 +29,7 @@ void addCoarseRigidPlateVelocity(std::int32_t plateIndex, const CompactCoarseTan
 template <bool InitializeSearch>
 void runSearchDirectionUpdate(std::uint32_t cellCount, bool useCoarseSpace, double searchBeta,
                               MembraneSolverWorkspace& workspace, core::WorkQueue* workQueue) {
+    namespace highway = hwy::HWY_NAMESPACE;
     const auto* preconditionedPointer = workspace.preconditioned.data();
     const auto* coarseFramePointer = workspace.geometry->coarseTangentFrames.data();
     const std::int32_t* platePointer = useCoarseSpace ? workspace.coarseSpace.cellPlateIndices.data() : nullptr;
@@ -36,19 +37,55 @@ void runSearchDirectionUpdate(std::uint32_t cellCount, bool useCoarseSpace, doub
     auto* searchPointer = workspace.search.data();
 
     dispatchCellChunks(cellCount, workQueue, [&](std::size_t, std::uint32_t begin, std::uint32_t end) noexcept {
-        for (std::uint32_t cellIndex = begin; cellIndex < end; ++cellIndex) {
-            double preconditionedEast = preconditionedPointer[cellIndex].east;
-            double preconditionedNorth = preconditionedPointer[cellIndex].north;
-            if (useCoarseSpace) {
-                addCoarseRigidPlateVelocity(platePointer[cellIndex], coarseFramePointer[cellIndex], coarseEulerPointer,
-                                            preconditionedEast, preconditionedNorth);
-            }
+        if (!useCoarseSpace) {
+            const highway::ScalableTag<double> doubleTag;
+            const std::size_t laneCount = highway::Lanes(doubleTag);
+            const std::size_t scalarBegin = static_cast<std::size_t>(begin) * 2U;
+            const std::size_t scalarEnd = static_cast<std::size_t>(end) * 2U;
+            const double* sourceScalars = &preconditionedPointer[0].east;
+            double* destinationScalars = &searchPointer[0].east;
+            std::size_t index = scalarBegin;
             if constexpr (InitializeSearch) {
                 (void)searchBeta;
-                searchPointer[cellIndex] = TangentVector2D{.east = preconditionedEast, .north = preconditionedNorth};
+                for (; index + laneCount <= scalarEnd; index += laneCount) {
+                    highway::StoreU(highway::LoadU(doubleTag, sourceScalars + index), doubleTag,
+                                    destinationScalars + index);
+                }
+                for (; index < scalarEnd; ++index) {
+                    destinationScalars[index] = sourceScalars[index];
+                }
             } else {
-                searchPointer[cellIndex].east = preconditionedEast + searchPointer[cellIndex].east * searchBeta;
-                searchPointer[cellIndex].north = preconditionedNorth + searchPointer[cellIndex].north * searchBeta;
+                const auto betaVector = highway::Set(doubleTag, searchBeta);
+                for (; index + laneCount <= scalarEnd; index += laneCount) {
+                    const auto updated =
+                        highway::MulAdd(betaVector, highway::LoadU(doubleTag, destinationScalars + index),
+                                        highway::LoadU(doubleTag, sourceScalars + index));
+                    highway::StoreU(updated, doubleTag, destinationScalars + index);
+                }
+                for (; index < scalarEnd; ++index) {
+                    destinationScalars[index] = sourceScalars[index] + destinationScalars[index] * searchBeta;
+                }
+            }
+            return;
+        }
+
+        const highway::FixedTag<double, 2> doublePairTag;
+        const auto betaVector = highway::Set(doublePairTag, searchBeta);
+        for (std::uint32_t cellIndex = begin; cellIndex < end; ++cellIndex) {
+            double preconditionedComponents[2] = {
+                preconditionedPointer[cellIndex].east,
+                preconditionedPointer[cellIndex].north,
+            };
+            addCoarseRigidPlateVelocity(platePointer[cellIndex], coarseFramePointer[cellIndex], coarseEulerPointer,
+                                        preconditionedComponents[0], preconditionedComponents[1]);
+            const auto preconditionedPair = highway::LoadU(doublePairTag, preconditionedComponents);
+            if constexpr (InitializeSearch) {
+                (void)betaVector;
+                highway::StoreU(preconditionedPair, doublePairTag, &searchPointer[cellIndex].east);
+            } else {
+                const auto updated = highway::MulAdd(
+                    betaVector, highway::LoadU(doublePairTag, &searchPointer[cellIndex].east), preconditionedPair);
+                highway::StoreU(updated, doublePairTag, &searchPointer[cellIndex].east);
             }
         }
     });
@@ -58,12 +95,17 @@ template <bool AdvanceSolution>
 void runResidualChunksAndCoarseTorque(std::uint32_t cellCount, bool hasValidMultigrid, bool useCoarseSpace,
                                       double stepAlpha, MembraneSolverWorkspace& workspace,
                                       core::WorkQueue* workQueue) {
+    namespace highway = hwy::HWY_NAMESPACE;
+    const highway::FixedTag<double, 2> doublePairTag;
+
     const std::size_t coarseDimension =
         useCoarseSpace ? static_cast<std::size_t>(workspace.coarseSpace.plateCount) * 3U : 0U;
     const auto* actionPointer = workspace.action.data();
     const auto* inversePointer = workspace.inverseBlocks.data();
     const auto* coarseFramePointer = workspace.geometry->coarseTangentFrames.data();
     const std::int32_t* platePointer = useCoarseSpace ? workspace.coarseSpace.cellPlateIndices.data() : nullptr;
+    auto* solutionPointer = workspace.solution.data();
+    const auto* searchPointer = workspace.search.data();
     auto* residualPointer = workspace.residual.data();
     auto* preconditionedPointer = workspace.preconditioned.data();
     double* chunkTorqueBufferPointer = useCoarseSpace ? workspace.coarseSpace.chunkPlateTorqueBuffer.data() : nullptr;
@@ -77,59 +119,66 @@ void runResidualChunksAndCoarseTorque(std::uint32_t cellCount, bool hasValidMult
 
     dispatchCellChunks(
         cellCount, workQueue, [&](std::size_t chunkIndex, std::uint32_t begin, std::uint32_t end) noexcept {
-            world::CompensatedSum localResidual{};
-            world::CompensatedSum localRho{};
+            auto residualSum = highway::Zero(doublePairTag);
+            auto residualError = highway::Zero(doublePairTag);
+            auto rhoSum = highway::Zero(doublePairTag);
+            auto rhoError = highway::Zero(doublePairTag);
+            const auto alphaVector = highway::Set(doublePairTag, stepAlpha);
             double* localTorque = useCoarseSpace ? (chunkTorqueBufferPointer + chunkIndex * coarseDimension) : nullptr;
             if (localTorque != nullptr) {
                 std::fill(localTorque, localTorque + coarseDimension, 0.0);
             }
-            const auto updateCellResidual = [&](std::uint32_t cellIndex) noexcept -> TangentVector2D {
-                double residualEast = 0.0;
-                double residualNorth = 0.0;
+            const auto updateCellResidual = [&](std::uint32_t cellIndex) noexcept {
+                auto residualPair = highway::LoadU(doublePairTag, &residualPointer[cellIndex].east);
                 if constexpr (AdvanceSolution) {
-                    const auto searchVector = workspace.search[cellIndex];
-                    const auto actionVector = actionPointer[cellIndex];
-                    workspace.solution[cellIndex].east += searchVector.east * stepAlpha;
-                    workspace.solution[cellIndex].north += searchVector.north * stepAlpha;
-                    residualEast = residualPointer[cellIndex].east - actionVector.east * stepAlpha;
-                    residualNorth = residualPointer[cellIndex].north - actionVector.north * stepAlpha;
+                    const auto updatedSolution =
+                        highway::MulAdd(alphaVector, highway::LoadU(doublePairTag, &searchPointer[cellIndex].east),
+                                        highway::LoadU(doublePairTag, &solutionPointer[cellIndex].east));
+                    highway::StoreU(updatedSolution, doublePairTag, &solutionPointer[cellIndex].east);
+                    residualPair = highway::NegMulAdd(
+                        alphaVector, highway::LoadU(doublePairTag, &actionPointer[cellIndex].east), residualPair);
                 } else {
-                    residualEast = residualPointer[cellIndex].east - actionPointer[cellIndex].east;
-                    residualNorth = residualPointer[cellIndex].north - actionPointer[cellIndex].north;
+                    (void)alphaVector;
+                    residualPair =
+                        highway::Sub(residualPair, highway::LoadU(doublePairTag, &actionPointer[cellIndex].east));
                 }
-                const TangentVector2D updatedResidual{.east = residualEast, .north = residualNorth};
-                residualPointer[cellIndex] = updatedResidual;
-                world::accumulate(localResidual, residualEast * residualEast + residualNorth * residualNorth);
+                highway::StoreU(residualPair, doublePairTag, &residualPointer[cellIndex].east);
+                accumulateSimdTwoSumPair(doublePairTag, highway::Mul(residualPair, residualPair), residualSum,
+                                         residualError);
                 if (localTorque != nullptr) {
-                    accumulateCoarsePlateTorque(platePointer[cellIndex], coarseFramePointer[cellIndex], residualEast,
-                                                residualNorth, localTorque);
+                    alignas(16) double components[2] = {};
+                    highway::StoreU(residualPair, doublePairTag, components);
+                    accumulateCoarsePlateTorque(platePointer[cellIndex], coarseFramePointer[cellIndex], components[0],
+                                                components[1], localTorque);
                 }
-                return updatedResidual;
+                return residualPair;
             };
             if (hasValidMultigrid) {
-                double localMaximumAbsolute = 0.0;
+                auto maximumPair = highway::Zero(doublePairTag);
                 for (std::uint32_t cellIndex = begin; cellIndex < end; ++cellIndex) {
-                    const TangentVector2D updatedResidual = updateCellResidual(cellIndex);
-                    localMaximumAbsolute = std::max(localMaximumAbsolute, std::max(std::abs(updatedResidual.east),
-                                                                                   std::abs(updatedResidual.north)));
+                    const auto residualPair = updateCellResidual(cellIndex);
+                    maximumPair = highway::Max(maximumPair, highway::Abs(residualPair));
                 }
-                chunkMaximumAbsoluteResidualPointer[chunkIndex] = localMaximumAbsolute;
+                chunkMaximumAbsoluteResidualPointer[chunkIndex] = highway::ReduceMax(doublePairTag, maximumPair);
             } else {
                 for (std::uint32_t cellIndex = begin; cellIndex < end; ++cellIndex) {
-                    const TangentVector2D updatedResidual = updateCellResidual(cellIndex);
+                    const auto residualPair = updateCellResidual(cellIndex);
+                    alignas(16) double residualComponents[2] = {};
+                    highway::StoreU(residualPair, doublePairTag, residualComponents);
                     const auto inverseBlock = inversePointer[cellIndex];
-                    const double preconditionedEast =
-                        inverseBlock.eastEast * updatedResidual.east + inverseBlock.eastNorth * updatedResidual.north;
-                    const double preconditionedNorth =
-                        inverseBlock.eastNorth * updatedResidual.east + inverseBlock.northNorth * updatedResidual.north;
-                    preconditionedPointer[cellIndex] =
-                        TangentVector2D{.east = preconditionedEast, .north = preconditionedNorth};
-                    world::accumulate(localRho, updatedResidual.east * preconditionedEast +
-                                                    updatedResidual.north * preconditionedNorth);
+                    const double preconditionedComponents[2] = {
+                        inverseBlock.eastEast * residualComponents[0] + inverseBlock.eastNorth * residualComponents[1],
+                        inverseBlock.eastNorth * residualComponents[0] +
+                            inverseBlock.northNorth * residualComponents[1],
+                    };
+                    const auto preconditionedPair = highway::LoadU(doublePairTag, preconditionedComponents);
+                    highway::StoreU(preconditionedPair, doublePairTag, &preconditionedPointer[cellIndex].east);
+                    accumulateSimdTwoSumPair(doublePairTag, highway::Mul(residualPair, preconditionedPair), rhoSum,
+                                             rhoError);
                 }
-                chunkRhoSumsPointer[chunkIndex] = world::combined(localRho);
+                chunkRhoSumsPointer[chunkIndex] = reduceSimdTwoSumPair(doublePairTag, rhoSum, rhoError);
             }
-            chunkResidualSumsPointer[chunkIndex] = world::combined(localResidual);
+            chunkResidualSumsPointer[chunkIndex] = reduceSimdTwoSumPair(doublePairTag, residualSum, residualError);
         });
 }
 

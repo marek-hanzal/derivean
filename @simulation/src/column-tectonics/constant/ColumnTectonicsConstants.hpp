@@ -90,12 +90,7 @@ inline constexpr double plateBoundaryPhaseFieldWidthMeters = planetColumns::plat
 inline constexpr double lowerCrustContinentalMarginOnsetThicknessMeters = 10'000.0;
 inline constexpr double lowerCrustContinentalMarginTransitionWidthMeters = 6'000.0;
 inline constexpr double lowerCrustContinentalConfinementScaleMeters = 5'000.0;
-inline constexpr double extendedPlatformTotalCrustBaseMeters = 28'000.0;
 inline constexpr double continentalPlatformBaseThicknessMeters = 27'000.0;
-inline constexpr double continentalPlatformTotalCrustBaseMeters =
-    continentalPlatformBaseThicknessMeters + equilibriumRidgeBasaltThicknessMeters;
-inline constexpr double trappedBasinNeighborFelsicThresholdMeters = 12'000.0;
-inline constexpr std::uint8_t trappedBasinMaximumOpenNeighbors = 1U;
 inline constexpr double trappedBasinConfinementFloor = 0.0;
 inline constexpr double continentalDenudationDiffusivitySquareMetersPerSecond = 0.0;
 inline constexpr double lowerCrustReferenceViscosityPascalSeconds =
@@ -168,13 +163,18 @@ inline constexpr double fractalFabricYieldStrengthAmplitude = 0.35;
 inline constexpr double damageYieldWeakeningFraction = 0.85;
 inline constexpr double damageLocalizationSlipLengthMeters = 48'000.0;
 inline constexpr double cratonicSutureHealingTimescaleSeconds = 300.0e6 * chronology::secondsPerJulianYear;
-// Shallow hot asthenosphere strictly beneath thin young mid-ocean ridges (unified thermal lid H_L < 24 km, smoothly
-// ramped over 14 km) shifts the brittle shear-zone root temperature by up to 25% of (T_mantle - T_root,baseline) so
-// newly accreted oceanic ridge flanks anneal rapidly into rigid plates without altering >= 24 km early oceans, slabs,
-// or cratons.
-inline constexpr double hotRidgeAnnealingThermalLidCutoffMeters = 24'000.0;
-inline constexpr double hotRidgeAnnealingThermalLidTransitionWidthMeters = 14'000.0;
-inline constexpr double hotRidgeAnnealingRootTemperatureWeight = 0.25;
+// Smooth conductive-to-ductile thin-lid shear-zone root annealing (Bercovici & Ricard 2012, 2014; Foley & Bercovici
+// 2014, EPSL 390:294-305): mature >= 28 km plates anchor the brittle-mylonitic shear-zone root at the 873.0 K olivine
+// brittle-ductile transition (~105-420 Myr Zener-pinned boundary inheritance), while thin thermal lids (unified H_L <
+// 28 km, smoothly ramped across [10, 28] km) couple smoothly toward convective asthenosphere temperatures so young
+// ridge flanks and thin Archean lids anneal diffuse background damage while active localized boundaries remain weak.
+inline constexpr double hotRidgeAnnealingThermalLidCutoffMeters = 28'000.0;
+inline constexpr double hotRidgeAnnealingThermalLidTransitionWidthMeters = 18'000.0;
+inline constexpr double hotRidgeAnnealingRootTemperatureWeight = 0.35;
+inline constexpr double myloniteLocalizationDamageOnset = 0.55;
+inline constexpr double myloniteLocalizationDamageFull = 0.80;
+inline constexpr double myloniteSustainingSlipOnsetMetersPerSecond = 0.015 / chronology::secondsPerJulianYear;
+inline constexpr double myloniteSustainingSlipFullMetersPerSecond = 0.035 / chronology::secondsPerJulianYear;
 // Half-saturation excess-crust thickness [m] and bounded subcycle horizon gating L-stable Kaus, Muhlhaus & May (2010)
 // theta = 1.0 free-surface GPE stabilization across thickened arcs, plateaus, and orogens while leaving normal <= 7 km
 // oceanic trenches and strike-slip transform faults unglued.

@@ -11,6 +11,7 @@ struct StaticPlateEdgeRheology {
     double solidYieldGate = 0.0;
     double meanBrittleThicknessMeters = 0.0;
     double inverseIntactViscosity = 0.0;
+    double inverseDamagedViscosity = 0.0;
     double damagedViscosityPascalSeconds = 0.0;
     double faultFloorViscosityPascalSeconds = 0.0;
     double logDamagedViscosity = 0.0;

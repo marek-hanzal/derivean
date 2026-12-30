@@ -17,6 +17,7 @@ double evaluateFinalPicardEdgeChunk(std::size_t beginEdge, std::size_t endEdge,
                                     const StaticPlateEdgeRheology* staticEdges, const PicardPlateEdgeState* edgeStates,
                                     const double* effectiveYieldPointer, double stabilizationDurationSeconds,
                                     PlateVelocityWorkspace& workspace, double& localMaximumLogChangeOut) noexcept {
+    static_cast<void>(stabilizationDurationSeconds);
     constexpr std::size_t tileCapacity = 64U;
     std::array<double, tileCapacity> logInputs{};
     std::array<double, tileCapacity> logOutputs{};
@@ -75,27 +76,9 @@ double evaluateFinalPicardEdgeChunk(std::size_t beginEdge, std::size_t endEdge,
 
             const double currentViscosity = edgeState.effectiveViscosityPascalSeconds;
             const double actualStressPascals = currentViscosity * staticEdge.twoMeanSolid * strainRate;
-            double plasticStrainRate = 0.0;
-            if (isActivelyYielding) {
-                const double currentStabilizationViscosityMeters =
-                    computeEdgeGravitationalPotentialEnergyStabilizationViscosityMeters(
-                        staticEdge, edgeState, effectiveYieldPointer[edgeIndex], stabilizationDurationSeconds);
-                const double stabilizedSheetViscosity =
-                    currentViscosity +
-                    (staticEdge.fourMeanSolidLithosphere > 4.0e-4
-                         ? (currentStabilizationViscosityMeters / staticEdge.fourMeanSolidLithosphere)
-                         : 0.0);
-                const double stabilizedStressPascals = stabilizedSheetViscosity * staticEdge.twoMeanSolid * strainRate;
-                const double onsetRamp = std::clamp((stabilizedStressPascals - 0.85 * staticEdge.yieldStressPascals) /
-                                                        std::max(0.15 * staticEdge.yieldStressPascals, 1.0),
-                                                    0.0, 1.0);
-                const double plasticOnsetWeight = onsetRamp * onsetRamp * (3.0 - 2.0 * onsetRamp);
-                if (plasticOnsetWeight > 0.0) {
-                    plasticStrainRate = staticEdge.solidYieldGate * plasticOnsetWeight * strainRate *
-                                        std::max(0.0, 1.0 - currentViscosity * staticEdge.inverseIntactViscosity);
-                }
-            }
-            workspace.edgePlasticStrainRatePerSecond[edgeIndex] = plasticStrainRate;
+            workspace.edgePlasticStrainRatePerSecond[edgeIndex] = computeEdgeDamageGeneratingStrainRatePerSecond(
+                staticEdge, currentViscosity, actualStressPascals, strainRate,
+                edgeShearEntries[edgeIndex].inverseCenterDistanceMeters, isActivelyYielding);
             workspace.edgeEffectiveStressPascals[edgeIndex] = actualStressPascals;
 
             const double edgeDivergence = std::max(0.0, -kinematics.edgeConvergenceMetersPerSecond);

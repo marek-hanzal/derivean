@@ -17,8 +17,9 @@ void computeLowerCrustalSpreadingEdgeTransfers(const planetColumns::PlanetColumn
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     const std::size_t edgeCount = columns.edgeCount();
-    const std::size_t cellChunkCount =
-        planetColumns::computeDeterministicChunkCount(cellCount, planetColumns::deterministicColumnChunkSize);
+    const std::size_t cellChunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
+    const std::size_t edgeChunkSize = planetColumns::chooseDeterministicEdgeChunkSize(edgeCount);
+    const std::size_t cellChunkCount = planetColumns::computeDeterministicChunkCount(cellCount, cellChunkSize);
     workspace.resize(cellCount, edgeCount, cellChunkCount);
     const auto compactGeometry = planetColumns::acquireCompactColumnGridGeometry(grid);
 
@@ -31,19 +32,14 @@ void computeLowerCrustalSpreadingEdgeTransfers(const planetColumns::PlanetColumn
         planetColumns::computePlanetaryMeanSurfaceHydrationFraction(columns, workQueue);
 
     planetColumns::dispatchDeterministicChunks(
-        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+        cellCount, cellChunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             std::uint8_t localActiveOrogen = 0U;
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                 const std::uint32_t columnIndex = static_cast<std::uint32_t>(cellIndex);
-                workspace.cellTrappedBasinEnclosureWeight[columnIndex] =
-                    computeColumnContinentalEnclosureWeight(columns, *compactGeometry, columnIndex);
                 const auto properties = computeColumnLowerCrustSpreadingProperties(
                     columns, columnIndex, gravity, felsicBuoyancyDensity, felsicFactor, elapsedSeconds,
                     planetaryHydrationFraction);
-                workspace.cellDenudationExcessMeters[columnIndex] = properties.denudationExcessMeters;
-                workspace.cellDenudationDiffusivitySquareMetersPerSecond[columnIndex] =
-                    properties.denudationDiffusivitySquareMetersPerSecond;
                 workspace.cellLowerCrustExcessMeters[columnIndex] = properties.lowerCrustExcessMeters;
                 workspace.cellLowerCrustDiffusivitySquareMetersPerSecond[columnIndex] =
                     properties.lowerCrustDiffusivitySquareMetersPerSecond;
@@ -69,20 +65,16 @@ void computeLowerCrustalSpreadingEdgeTransfers(const planetColumns::PlanetColumn
 
     const auto* edgeMetricsPointer = compactGeometry->edgeMetrics.data();
     planetColumns::dispatchDeterministicChunks(
-        edgeCount, planetColumns::deterministicEdgeChunkSize, workQueue,
-        [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
+        edgeCount, edgeChunkSize, workQueue, [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
             for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
                 workspace.edgeSignedRawSpreadMassKilograms[edgeIndex] = evaluateEdgeRawLowerCrustSpreadingMassKilograms(
-                    columns, edgeMetricsPointer[edgeIndex], workspace.cellDenudationExcessMeters,
-                    workspace.cellDenudationDiffusivitySquareMetersPerSecond, workspace.cellLowerCrustExcessMeters,
-                    workspace.cellLowerCrustDiffusivitySquareMetersPerSecond, substepDuration,
-                    workspace.cellTrappedBasinEnclosureWeight);
+                    columns, edgeMetricsPointer[edgeIndex], workspace.cellLowerCrustExcessMeters,
+                    workspace.cellLowerCrustDiffusivitySquareMetersPerSecond, substepDuration);
             }
         });
 
     planetColumns::dispatchDeterministicChunks(
-        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
-        [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+        cellCount, cellChunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                 double outgoingMass = 0.0;
                 double incomingMass = 0.0;
@@ -116,8 +108,7 @@ void computeLowerCrustalSpreadingEdgeTransfers(const planetColumns::PlanetColumn
 
     const auto* endpointsPointer = compactGeometry->edgeEndpoints.data();
     planetColumns::dispatchDeterministicChunks(
-        edgeCount, planetColumns::deterministicEdgeChunkSize, workQueue,
-        [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
+        edgeCount, edgeChunkSize, workQueue, [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
             for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
                 const double rawSignedMass = workspace.edgeSignedRawSpreadMassKilograms[edgeIndex];
                 if (rawSignedMass == 0.0) {

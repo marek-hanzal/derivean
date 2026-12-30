@@ -17,8 +17,22 @@ namespace derivean::simulation::columnFracture::detail {
 inline void applyDampedInverseBlock3x3(const SymmetricBlock3x3Double& inverseBlock, double dampingFactor,
                                        double residualX, double residualY, double residualZ, double& outputX,
                                        double& outputY, double& outputZ) noexcept {
-    outputX = dampingFactor * (inverseBlock[0] * residualX + inverseBlock[1] * residualY + inverseBlock[2] * residualZ);
-    outputY = dampingFactor * (inverseBlock[3] * residualX + inverseBlock[4] * residualY + inverseBlock[5] * residualZ);
+    namespace highway = hwy::HWY_NAMESPACE;
+    const highway::FixedTag<double, 2> doublePairTag;
+    const auto residualVectorX = highway::Set(doublePairTag, residualX);
+    const auto residualVectorY = highway::Set(doublePairTag, residualY);
+    const auto residualVectorZ = highway::Set(doublePairTag, residualZ);
+    const double column0[2] = {inverseBlock[0], inverseBlock[3]};
+    const double column1[2] = {inverseBlock[1], inverseBlock[4]};
+    const double column2[2] = {inverseBlock[2], inverseBlock[5]};
+    auto pairXY = highway::Mul(highway::LoadU(doublePairTag, column0), residualVectorX);
+    pairXY = highway::MulAdd(highway::LoadU(doublePairTag, column1), residualVectorY, pairXY);
+    pairXY = highway::MulAdd(highway::LoadU(doublePairTag, column2), residualVectorZ, pairXY);
+    pairXY = highway::Mul(highway::Set(doublePairTag, dampingFactor), pairXY);
+    alignas(16) double outputXY[2] = {};
+    highway::StoreU(pairXY, doublePairTag, outputXY);
+    outputX = outputXY[0];
+    outputY = outputXY[1];
     outputZ = dampingFactor * (inverseBlock[6] * residualX + inverseBlock[7] * residualY + inverseBlock[8] * residualZ);
 }
 
@@ -80,18 +94,25 @@ inline void prolongateAggregateEulerToFineCells(const RigidPlateMultigridHierarc
                                                 const CompactCoarseTangentFrame* coarseFrames,
                                                 std::uint32_t aggregateIndex, double eulerX, double eulerY,
                                                 double eulerZ, TangentVector2D* fineSmoothedInOut) noexcept {
+    namespace highway = hwy::HWY_NAMESPACE;
+    const highway::FixedTag<double, 2> doublePairTag;
+    const auto eulerVectorX = highway::Set(doublePairTag, eulerX);
+    const auto eulerVectorY = highway::Set(doublePairTag, eulerY);
+    const auto eulerVectorZ = highway::Set(doublePairTag, eulerZ);
     const std::uint32_t childBegin = hierarchy.firstLevelChildOffsets[aggregateIndex];
     const std::uint32_t childEnd = hierarchy.firstLevelChildOffsets[static_cast<std::size_t>(aggregateIndex) + 1U];
     const std::uint32_t* childCells = hierarchy.firstLevelChildCells.data();
     for (std::uint32_t childSlot = childBegin; childSlot < childEnd; ++childSlot) {
         const std::uint32_t cellIndex = childCells[childSlot];
         const auto& frame = coarseFrames[cellIndex];
-        fineSmoothedInOut[cellIndex].east += eulerX * static_cast<double>(frame.northX) +
-                                             eulerY * static_cast<double>(frame.northY) +
-                                             eulerZ * static_cast<double>(frame.northZ);
-        fineSmoothedInOut[cellIndex].north -= eulerX * static_cast<double>(frame.eastX) +
-                                              eulerY * static_cast<double>(frame.eastY) +
-                                              eulerZ * static_cast<double>(frame.eastZ);
+        const double basisX[2] = {static_cast<double>(frame.northX), -static_cast<double>(frame.eastX)};
+        const double basisY[2] = {static_cast<double>(frame.northY), -static_cast<double>(frame.eastY)};
+        const double basisZ[2] = {static_cast<double>(frame.northZ), -static_cast<double>(frame.eastZ)};
+        auto updated = highway::MulAdd(eulerVectorX, highway::LoadU(doublePairTag, basisX),
+                                       highway::LoadU(doublePairTag, &fineSmoothedInOut[cellIndex].east));
+        updated = highway::MulAdd(eulerVectorY, highway::LoadU(doublePairTag, basisY), updated);
+        updated = highway::MulAdd(eulerVectorZ, highway::LoadU(doublePairTag, basisZ), updated);
+        highway::StoreU(updated, doublePairTag, &fineSmoothedInOut[cellIndex].east);
     }
 }
 
@@ -203,5 +224,16 @@ void restrictFineResidualToFirstLevel(const MembraneSolverWorkspace& membraneWor
                                       const TangentVector2D* residualData, const TangentVector2D* smoothedData,
                                       double* firstLevelRightHandSideOut, double* fusedFirstLevelJacobiSolutionOut,
                                       double firstLevelJacobiDampingFactor, core::WorkQueue* workQueue);
+
+// Highway-vectorized 2-step Notay & Vassilevski (2008) coarse Krylov K-cycle vector inner products and combinations.
+[[nodiscard]] bool evaluatePrimaryCoarseKrylovStep(std::size_t dimension, const double* primaryDirectionData,
+                                                   const double* primaryActionData, const double* rightHandSideData,
+                                                   double* krylovResidualOut, double* solutionOut,
+                                                   double& primaryCurvatureOut, double& primaryStepOut) noexcept;
+
+void combineSecondaryCoarseKrylovStep(std::size_t dimension, double primaryCurvature, double primaryStep,
+                                      const double* primaryDirectionData, const double* primaryActionData,
+                                      const double* krylovResidualData, const double* secondaryDirectionData,
+                                      const double* secondaryActionData, double* solutionOut) noexcept;
 
 } // namespace derivean::simulation::columnFracture::detail

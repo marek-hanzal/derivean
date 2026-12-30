@@ -20,6 +20,8 @@ struct ColumnTectonicsStepSummary {
     double maximumEdgeDamage = 0.0;
     double maximumStrainRatePerSecond = 0.0;
     std::uint32_t velocitySolverIterations = 0U;
+    std::uint32_t picardIterations = 0U;
+    std::uint32_t velocitySolveCount = 0U;
     std::uint32_t advectionSubsteps = 0U;
     std::uint32_t newlyFracturedEdgeCount = 0U;
     std::uint32_t activeDamagedEdgeCount = 0U;
