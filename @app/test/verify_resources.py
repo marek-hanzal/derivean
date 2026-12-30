@@ -32,6 +32,8 @@ if __name__ == "__main__":
         for name in (
             "archetype-fluid/ArchetypeOpaqueFluid.frag",
             "archetype-fluid/ArchetypeOpaqueFluid.vert",
+            "archetype-fluid/ArchetypeOpaqueFluidDepthOnly.frag",
+            "archetype-fluid/ArchetypeOpaqueFluidDepthOnly.vert",
             "archetype-fluid/ArchetypeTranslucentFluid.frag",
             "archetype-fluid/ArchetypeTranslucentFluid.vert",
             "archetype-instances/ArchetypeInstance.frag",
@@ -45,7 +47,6 @@ if __name__ == "__main__":
             "planet-surface/BakeClipmapOutgoingRadiance.comp",
             "planet-surface/BakeSurfaceClipmapLighting.comp",
             "planet-surface/CopyOpaqueDepth.frag",
-            "planet-surface/CopyOpaqueDepth.vert",
             "planet-surface/DynamicSurfaceVoxel.vert",
             "planet-surface/DynamicSurfaceVoxel.frag",
             "planet-surface/PlanetSurfaceSky.vert",
@@ -57,11 +58,14 @@ if __name__ == "__main__":
             "planet-surface/VolumetricPlume.frag",
             "planet-surface/VolumetricTerrain.vert",
             "planet-surface/VolumetricTerrain.frag",
+            "planet-surface/VolumetricTerrainDepthOnly.vert",
+            "planet-surface/VolumetricTerrainTerrestrialFroxel.frag",
             "screen-space-occlusion/ComputeScreenSpaceOcclusion.comp",
             "screen-space-occlusion/FilterScreenSpaceOcclusion.comp",
             "space-sky/BakeComputedMilkyWay.comp",
             "stratigraphic-shell/StratigraphicShellEvaluate.comp",
             "terrain-tile/CdlodTerrain.vert",
+            "terrain-tile/CdlodTerrainDepthOnly.vert",
             "three-band-terrain/BreaklineMeshlet.vert",
             "three-band-terrain/BreaklineMeshlet.frag",
             "three-band-terrain/HorizonEnvelopeRing.vert",
@@ -70,7 +74,6 @@ if __name__ == "__main__":
             "ui/InterfaceOverlay.frag",
             "thermal-globe/ThermalGlobe.vert",
             "thermal-globe/ThermalGlobe.frag",
-            "world/OrbitalGlobeDepthSample.comp",
         )
     }
     render_resources["image/space/moon.webp"] = render_assets / "space" / "moon.webp"
