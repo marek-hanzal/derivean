@@ -65,10 +65,7 @@ inline constexpr double farFieldAimSeaIceFreeboardThreshold = 0.05;
         terrainArchetypes::sampleWorldArchetypeContextFromPlanetaryReliefDirect(
             *relief->planetaryCells, unitDirectionCore, radiusMeters, hintTriangleIndexInOut, nullptr, nullptr, relief);
 
-    constexpr terrainArchetypes::ArchetypeDebugSettings volumeOnlyDebugSettings{
-        .enableMicroLayer = false,
-        .enableInstanceChannel = false,
-    };
+    constexpr terrainArchetypes::ArchetypeDebugSettings volumeOnlyDebugSettings{};
     const terrainArchetypes::RegionalArchetypeWeights regionalWeights =
         terrainArchetypes::evaluateRegionalArchetype(archetypeContext, volumeOnlyDebugSettings);
 

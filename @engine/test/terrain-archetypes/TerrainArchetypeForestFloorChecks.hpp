@@ -58,7 +58,8 @@ namespace derivean::engine::test::detail {
         return evaluateRegionalArchetype(copy).primaryIdentifier;
     };
     const bool classificationValid = forestWeights.primaryIdentifier == ArchetypeIdentifier::HumusCanopyFloor &&
-                                     !forestWeights.isFallback && farCompositeSample.instances.empty() &&
+                                     !forestWeights.isFallback &&
+                                     farCompositeSample.volume.threeDimensionalDetailAmplitudeMeters == 0.0f &&
                                      withEdits([](auto& context) {
                                          context.budykoAridityIndex = 2.35;
                                      }) == ArchetypeIdentifier::Fallback &&

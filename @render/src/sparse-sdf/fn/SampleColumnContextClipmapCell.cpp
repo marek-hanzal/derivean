@@ -68,7 +68,7 @@ EvaluatedColumnContextSample sampleColumnContextClipmapCell(
     const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState, std::uint32_t& triangleHintInOut,
     engine::terrainArchetypes::DirectColumnTriangleCache& triangleCache) noexcept {
     using namespace engine::terrainArchetypes;
-    constexpr ArchetypeDebugSettings solidSettings{.enableMicroLayer = false, .enableInstanceChannel = false};
+    constexpr ArchetypeDebugSettings solidSettings{};
     const LiveArchetypeEvents liveEvents{};
     const core::Vector3Double unitDirection =
         chartToUnitDirection(explorer, planetRadiusMeters, eastMeters, southMeters);

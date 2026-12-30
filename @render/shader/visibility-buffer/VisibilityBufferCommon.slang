@@ -6,7 +6,7 @@
 static const uint visibilityChannelEmptySky = 0u;
 static const uint visibilityChannelCdlodTerrain = 1u;
 static const uint visibilityChannelVolumetricTerrain = 2u;
-static const uint visibilityChannelArchetypeInstance = 3u;
+static const uint visibilityChannelReservedThree = 3u;
 static const uint visibilityChannelOpaqueFluid = 4u;
 static const uint visibilityChannelDynamicSurfaceVoxel = 5u;
 static const uint visibilityChannelSparseSignedDistanceField = 6u;
@@ -14,7 +14,6 @@ static const uint visibilityChannelThreeDimensionalSurfel = 7u;
 
 static const uint visibilityChannelShiftBits = 29u;
 static const uint visibilityDrawIdentifierMask = 0x1FFFFFFFu;
-static const uint archetypeInstancePrimitiveBitCount = 10u;
 static const uint dynamicVoxelPrimitiveBitCount = 12u;
 
 // Matches C++ VisibilityDrawRecord (32 bytes, std140).
@@ -52,7 +51,7 @@ struct VisibilityCameraFrameUniforms {
 };
 
 // Compact 48-byte (3 x uint4) unified resolved surface shading sample shared across all opaque channels
-// (CDLOD, Volumetric, ArchetypeInstance, OpaqueFluid, DynamicSurfaceVoxel, and future SDF/Surfels).
+// (Band B/C GPU Meshlets, OpaqueFluid, DynamicSurfaceVoxel, Band A Sparse SDF, and Band A 3D Surfels).
 struct ResolvedSurfaceSample {
     // x: snorm16x2 octahedral world normal, y: f16x2 albedo RG, z: f16x2 (albedo B, bakedOcclusion),
     // w: unorm8x4 channel-specific optical parameters.

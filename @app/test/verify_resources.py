@@ -30,7 +30,6 @@ if __name__ == "__main__":
     render_resources = {
         "shader/" + name: shaders / f"{name}.{extension}"
         for name in (
-            "archetype-instances/ArchetypeInstance.vert",
             "gpu-fluid/BuildGpuFluidMeshlets.comp",
             "gpu-fluid/CullGpuFluidMeshlets.comp",
             "gpu-fluid/GpuOpaqueFluidDepthOnly.frag",
@@ -45,6 +44,14 @@ if __name__ == "__main__":
             "gpu-meshlets/GpuTerrainMeshletVisibility.frag",
             "gpu-meshlets/GpuTerrainMeshletVisibility.vert",
             "gpu-meshlets/ResetGpuIndirectCommands.comp",
+            "gpu-surfels/CullAndBinSurfels.comp",
+            "gpu-surfels/CullSurfelBricks.comp",
+            "gpu-surfels/RasterizeLargeSurfelTiles.comp",
+            "gpu-surfels/RasterizeSmallSurfelsDepth.comp",
+            "gpu-surfels/RasterizeSmallSurfelsWinner.comp",
+            "gpu-surfels/ResetSurfelFrameState.comp",
+            "gpu-surfels/ResolveSurfelVisibility.comp",
+            "gpu-surfels/ScatterSparseSdfSurfels.comp",
             "hdr-bloom/HdrBloomComposite.frag",
             "hdr-bloom/HdrBloomDownsample.comp",
             "hdr-bloom/HdrBloomFullscreen.vert",
@@ -75,7 +82,6 @@ if __name__ == "__main__":
             "thermal-globe/ThermalGlobe.vert",
             "ui/InterfaceOverlay.frag",
             "ui/InterfaceOverlay.vert",
-            "visibility-buffer/ArchetypeInstanceVisibility.vert",
             "visibility-buffer/BuildHiZBaseFromVisibilityDepth.comp",
             "visibility-buffer/BuildHiZDownsampleFromDepth.comp",
             "visibility-buffer/DeferredFullscreen.vert",
@@ -83,7 +89,6 @@ if __name__ == "__main__":
             "visibility-buffer/DeferredSurfaceShadingFull.frag",
             "visibility-buffer/DownsampleHiZMip.comp",
             "visibility-buffer/DynamicSurfaceVoxelVisibility.vert",
-            "visibility-buffer/ResolveArchetypeInstanceVisibility.comp",
             "visibility-buffer/ResolveDynamicVoxelVisibility.comp",
             "visibility-buffer/ResolveGpuMeshletVisibility.comp",
             "visibility-buffer/ResolveOpaqueFluidVisibility.comp",

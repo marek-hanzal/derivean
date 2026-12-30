@@ -11,10 +11,8 @@ struct ArchetypeDebugSettings {
     bool enableWorldLayer = true;
     bool enableRegionalLayer = true;
     bool enableLocalLayer = true;
-    bool enableMicroLayer = true;
     bool enableVolumeChannel = true;
     bool enableFluidChannel = true;
-    bool enableInstanceChannel = true;
     bool forceFallbackMode = false;
     std::uint32_t enabledArchetypeBitmask = allArchetypesEnabledBitmask;
 

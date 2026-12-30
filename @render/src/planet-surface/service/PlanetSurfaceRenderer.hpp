@@ -1,10 +1,9 @@
 #pragma once
 
-#include "archetype-instances/fn/StreamNearFieldArchetypeInstances.hpp"
-#include "archetype-instances/service/ArchetypeInstanceRenderer.hpp"
 #include "cascade-shadows/service/CascadeShadowRenderer.hpp"
 #include "gpu-fluid/service/GpuFluidRenderer.hpp"
 #include "gpu-meshlets/service/GpuTerrainMeshletRenderer.hpp"
+#include "gpu-surfels/service/GpuSurfelRenderer.hpp"
 #include "hdr-bloom/service/HdrBloomPostProcess.hpp"
 #include "planet-surface/schema/PlanetSurfaceClockAndExposureState.hpp"
 #include "planet-surface/schema/PlanetSurfaceDrawOptions.hpp"
@@ -76,6 +75,10 @@ class PlanetSurfaceRenderer {
         return sparseSignedDistanceRenderer_;
     }
 
+    [[nodiscard]] const gpuSurfels::GpuSurfelRenderer& gpuSurfelRenderer() const noexcept {
+        return gpuSurfelRenderer_;
+    }
+
     [[nodiscard]] std::shared_ptr<const engine::surfaceExplorer::LocalSignedDistanceCollisionField>
     latestCollisionField() const noexcept {
         return sparseSignedDistanceRenderer_.latestCollisionField();
@@ -94,28 +97,18 @@ class PlanetSurfaceRenderer {
     }
 
     [[nodiscard]] std::size_t activeTerrainTriangleCount() const noexcept {
-        return gpuTerrainMeshletRenderer_.maximumActiveTriangleCount() +
-               archetypeInstanceRenderer_.activeTriangleCount();
+        return gpuTerrainMeshletRenderer_.maximumActiveTriangleCount();
     }
 
     [[nodiscard]] std::size_t activeTerrainDrawCallCount() const noexcept {
         return gpuTerrainMeshletRenderer_.activeDrawCallCount() +
                (gpuFluidRenderer_.hasDrawableOpaqueFluid() ? 1U : 0U) +
-               (gpuFluidRenderer_.hasDrawableTranslucentFluid() ? 1U : 0U) +
-               archetypeInstanceRenderer_.activeDrawCallCount();
-    }
-
-    [[nodiscard]] std::size_t activeArchetypeInstanceCount() const noexcept {
-        return archetypeInstanceRenderer_.cameraVisibleInstanceCount();
-    }
-
-    [[nodiscard]] const archetypeInstances::ArchetypeInstanceRenderer& archetypeInstanceRenderer() const noexcept {
-        return archetypeInstanceRenderer_;
+               (gpuFluidRenderer_.hasDrawableTranslucentFluid() ? 1U : 0U);
     }
 
     [[nodiscard]] double lastTileBakeMilliseconds() const noexcept {
         return gpuTerrainMeshletRenderer_.lastSynthesisEncodeMilliseconds() +
-               gpuFluidRenderer_.lastSynthesisEncodeMilliseconds() + nearFieldInstanceCache_.lastCompileMilliseconds;
+               gpuFluidRenderer_.lastSynthesisEncodeMilliseconds() + gpuSurfelRenderer_.lastScatterEncodeMilliseconds();
     }
 
     [[nodiscard]] std::size_t lastUploadedGeometryBytes() const noexcept {
@@ -216,8 +209,7 @@ class PlanetSurfaceRenderer {
     sparseSdf::SparseSignedDistanceRenderer sparseSignedDistanceRenderer_{};
     gpuMeshlets::GpuTerrainMeshletRenderer gpuTerrainMeshletRenderer_{};
     gpuFluid::GpuFluidRenderer gpuFluidRenderer_{};
-    archetypeInstances::ArchetypeInstanceRenderer archetypeInstanceRenderer_{};
-    archetypeInstances::NearFieldArchetypeInstanceCache nearFieldInstanceCache_{};
+    gpuSurfels::GpuSurfelRenderer gpuSurfelRenderer_{};
     DynamicSurfaceVoxelRenderer dynamicVoxelRenderer_{};
     VolumetricPlumeRenderer volumetricPlumeRenderer_{};
     VolumetricCloudNoiseTextures volumetricCloudNoise_{};

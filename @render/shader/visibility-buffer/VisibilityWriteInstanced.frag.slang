@@ -1,4 +1,4 @@
-// Portable hardware visibility write fragment shader for instanced channels (ArchetypeInstance, DynamicSurfaceVoxel):
+// Portable hardware visibility write fragment shader for instanced channels (DynamicSurfaceVoxel):
 // packs (instanceIndex << primitiveBitCount | primitiveIdentifier) into R32G32_UINT payload.y.
 struct VisibilityWriteInstancedFragmentInput {
     float4 clipPosition : SV_Position;

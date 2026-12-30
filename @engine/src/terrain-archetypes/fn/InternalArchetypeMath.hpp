@@ -80,22 +80,6 @@ namespace derivean::engine::terrainArchetypes::detail {
     return evaluateThreeDimensionalFilterGate(lodContext.horizontalFilterWidthMeters);
 }
 
-[[nodiscard]] inline double evaluateMicroClutterVisibilityWeight(const ArchetypeLodContext& lodContext) noexcept {
-    if (lodContext.lodLevel > microClutterMaximumLodLevel) {
-        return 0.0;
-    }
-    const double safeDistance = sanitizeNonNegativeDouble(lodContext.distanceToObserverMeters);
-    const double safeMetersPerPixel = sanitizeNonNegativeDouble(lodContext.metersPerPixel);
-    if (safeDistance >= microClutterCutoffDistanceMeters || safeMetersPerPixel >= microClutterCutoffMetersPerPixel) {
-        return 0.0;
-    }
-    const double distanceWeight = 1.0 - evaluateHermiteSmoothStep(microClutterFadeStartDistanceMeters,
-                                                                  microClutterCutoffDistanceMeters, safeDistance);
-    const double pixelWeight = 1.0 - evaluateHermiteSmoothStep(microClutterFadeStartMetersPerPixel,
-                                                               microClutterCutoffMetersPerPixel, safeMetersPerPixel);
-    return std::clamp(distanceWeight * pixelWeight, 0.0, 1.0);
-}
-
 // Deterministic SplitMix64 mixing step (Steele, Lea & Flood 2014, OOPSLA '14, section 4; docs/credits.md).
 [[nodiscard]] inline std::uint64_t mixSplitMix64Bits(std::uint64_t seedState) noexcept {
     std::uint64_t mixedBits = seedState + 0x9E3779B97F4A7C15ULL;

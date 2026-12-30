@@ -1,9 +1,8 @@
 #include "planet-surface/fn/RecordPlanetSurfaceRenderPass.hpp"
 
-#include "archetype-instances/fn/StreamNearFieldArchetypeInstances.hpp"
-#include "archetype-instances/service/ArchetypeInstanceRenderer.hpp"
 #include "gpu-fluid/service/GpuFluidRenderer.hpp"
 #include "gpu-meshlets/service/GpuTerrainMeshletRenderer.hpp"
+#include "gpu-surfels/service/GpuSurfelRenderer.hpp"
 #include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"
 #include "planet-surface/service/VolumetricPlumeRenderer.hpp"
 #include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
@@ -51,14 +50,11 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
             accumulatedGpuUploadMilliseconds += inputs.gpuFluidRenderer->lastSynthesisEncodeMilliseconds();
         }
 
-        if (inputs.archetypeInstanceRenderer != nullptr && inputs.nearFieldInstanceCache != nullptr) {
-            if (!archetypeInstances::streamAndUploadNearFieldArchetypeInstances(
-                    inputs.commandBuffer, *inputs.explorer, inputs.relief, inputs.radiusMeters,
-                    sdfRenderer.columnContextClipmapState(), frameIdentity, inputs.workQueue,
-                    *inputs.nearFieldInstanceCache, *inputs.archetypeInstanceRenderer)) {
+        if (inputs.gpuSurfelRenderer != nullptr) {
+            if (!inputs.gpuSurfelRenderer->prepareAndScatterFrame(inputs.commandBuffer, sdfRenderer)) {
                 return false;
             }
-            accumulatedGpuUploadMilliseconds += inputs.archetypeInstanceRenderer->lastUploadMilliseconds();
+            accumulatedGpuUploadMilliseconds += inputs.gpuSurfelRenderer->lastScatterEncodeMilliseconds();
         }
     }
 
@@ -77,9 +73,7 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
         *uploadedGpuMillisecondsOut = accumulatedGpuUploadMilliseconds;
     }
     uploadedGeometryBytesOut =
-        (inputs.sparseSignedDistanceRenderer != nullptr ? inputs.sparseSignedDistanceRenderer->lastUploadedBytes()
-                                                        : 0U) +
-        (inputs.archetypeInstanceRenderer != nullptr ? inputs.archetypeInstanceRenderer->lastUploadedBytes() : 0U);
+        inputs.sparseSignedDistanceRenderer != nullptr ? inputs.sparseSignedDistanceRenderer->lastUploadedBytes() : 0U;
     return true;
 }
 

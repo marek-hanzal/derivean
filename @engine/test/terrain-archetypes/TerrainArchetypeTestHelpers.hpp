@@ -40,7 +40,6 @@ namespace derivean::engine::test::detail {
     const bool rawFallbackValid = fallbackAbove.regionalWeights.primaryIdentifier == ArchetypeIdentifier::Fallback &&
                                   fallbackAbove.regionalWeights.isFallback && fallbackAbove.volume.isFallbackGrey &&
                                   !fallbackAbove.fluid.hasFluid && fallbackAbove.fluid.isFallback &&
-                                  fallbackAbove.instances.empty() &&
                                   std::abs(fallbackAbove.volume.signedDistanceMeters - 12.5) < 1.0e-6 &&
                                   std::abs(fallbackBelow.volume.signedDistanceMeters - (-4.0)) < 1.0e-6 &&
                                   fallbackAbove.volume.linearAlbedoRgb == fallbackLinearAlbedoRgb &&

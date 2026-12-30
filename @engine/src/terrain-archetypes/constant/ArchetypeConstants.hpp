@@ -142,53 +142,10 @@ inline constexpr double depositedMaterialFullBlendThicknessMeters = 0.15;
 inline constexpr double referencePoreFluidSaturationMassPerSquareMeter = 250.0;
 inline constexpr double exposedCarbonateDominanceThicknessMeters = 4.0;
 
-// Deterministic micro-clutter channel limits, physical LOD self-gating thresholds, and category codes.
+// Physical LOD self-gating thresholds for near-field 3D volumetric detail.
 inline constexpr std::uint32_t archetypeThreeDimensionalMaximumLodLevel = 2U;
 inline constexpr double archetypeThreeDimensionalFadeStartFilterMeters = 1.0;
 inline constexpr double archetypeThreeDimensionalCutoffFilterMeters = 2.0;
-
-inline constexpr std::uint32_t microClutterMaximumLodLevel = 1U;
-inline constexpr double microClutterClastFadeStartDistanceMeters = 90.0;
-inline constexpr double microClutterClastCutoffDistanceMeters = 150.0;
-inline constexpr double microClutterVegetationFadeStartDistanceMeters = 50.0;
-inline constexpr double microClutterVegetationCutoffDistanceMeters = 80.0;
-inline constexpr double microClutterFadeStartDistanceMeters = microClutterClastFadeStartDistanceMeters;
-inline constexpr double microClutterCutoffDistanceMeters = microClutterClastCutoffDistanceMeters;
-inline constexpr double microClutterFadeStartMetersPerPixel = 0.14;
-inline constexpr double microClutterCutoffMetersPerPixel = 0.25;
-inline constexpr double microClutterVegetationFadeStartMetersPerPixel = 0.09;
-inline constexpr double microClutterVegetationCutoffMetersPerPixel = 0.16;
-
-inline constexpr std::size_t maximumClastInstancesPerArchetypeSample = 24U;
-inline constexpr std::size_t maximumVegetationInstancesPerArchetypeSample = 36U;
-inline constexpr std::size_t maximumInstancesPerArchetypeSample =
-    maximumClastInstancesPerArchetypeSample + maximumVegetationInstancesPerArchetypeSample;
-inline constexpr std::size_t maximumClastInstancesPerMicroClutterTile = 320U;
-inline constexpr std::size_t maximumVegetationInstancesPerMicroClutterTile = 640U;
-inline constexpr double microClutterPatchHalfExtentMeters = 6.0;
-inline constexpr double microClutterClastLatticeSpacingMeters = 8.0;
-inline constexpr double microClutterClastClusterHaloMeters = 6.2;
-inline constexpr double microClutterVegetationLatticeSpacingMeters = 4.6;
-inline constexpr double microClutterVegetationClusterHaloMeters = 2.6;
-inline constexpr double microClutterMinimumScaleMeters = 0.18;
-inline constexpr double microClutterMaximumScaleMeters = 0.92;
-inline constexpr double angularTalusBlockMinimumScaleMeters = 0.18;
-inline constexpr double angularTalusBlockMaximumScaleMeters = 2.20;
-inline constexpr double roundedRiverBoulderMinimumScaleMeters = 0.18;
-inline constexpr double roundedRiverBoulderMaximumScaleMeters = 1.55;
-inline constexpr double groundVegetationTuftMinimumScaleMeters = 0.18;
-inline constexpr double groundVegetationTuftMaximumScaleMeters = 0.65;
-inline constexpr double groundVegetationMinimumTemperatureKelvin = 275.0;
-inline constexpr double groundVegetationMaximumTemperatureKelvin = 318.0;
-inline constexpr double groundVegetationMaximumWaterDepthMeters = 0.05;
-inline constexpr double shallowShorelineClastStartDepthMeters = 4.0;
-inline constexpr double shallowShorelineClastCutoffDepthMeters = 45.0;
-inline constexpr std::uint16_t microClutterCategoryChilledCrustBlock = 1U;
-inline constexpr std::uint16_t microClutterCategoryShorelineClast = 2U;
-inline constexpr std::uint16_t microClutterCategoryCarbonateRubble = 3U;
-inline constexpr std::uint16_t microClutterCategoryAngularTalusBlock = 4U;
-inline constexpr std::uint16_t microClutterCategoryRoundedRiverBoulder = 5U;
-inline constexpr std::uint16_t microClutterCategoryGroundVegetationTuft = 6U;
 
 // Planet-wide archetype catalog representative pin distribution settings.
 inline constexpr std::size_t maximumPinsPerArchetype = 6U;

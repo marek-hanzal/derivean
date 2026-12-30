@@ -11,7 +11,7 @@ enum class VisibilityChannelIdentifier : std::uint32_t {
     EmptySky = 0U,
     CdlodTerrain = 1U,
     VolumetricTerrain = 2U,
-    ArchetypeInstance = 3U,
+    ReservedThree = 3U,
     OpaqueFluid = 4U,
     DynamicSurfaceVoxel = 5U,
     SparseSignedDistanceField = 6U,
@@ -20,7 +20,6 @@ enum class VisibilityChannelIdentifier : std::uint32_t {
 
 inline constexpr std::uint32_t visibilityChannelShiftBits = 29U;
 inline constexpr std::uint32_t visibilityDrawIdentifierMask = 0x1FFFFFFFU;
-inline constexpr std::uint32_t archetypeInstancePrimitiveBitCount = 10U;
 inline constexpr std::uint32_t dynamicVoxelPrimitiveBitCount = 12U;
 
 inline constexpr std::uint32_t visibilityComputeThreadGroupSize = 8U;

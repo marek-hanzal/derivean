@@ -12,7 +12,6 @@
 #include "terrain-archetypes/TerrainArchetypeImpactFieldChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeLayeredCompositionChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeLodContextChecks.hpp"
-#include "terrain-archetypes/TerrainArchetypeMicroClutterChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeOrogenicChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypePillarFieldChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeStratifiedIncisionChecks.hpp"
@@ -217,7 +216,6 @@ namespace {
         !detail::verifyHumusCanopyFloorArchetype(stepZeroColumns, fourThreadQueue) ||
         !detail::verifyErodedReliefAndSharpGeologicalTransitions() ||
         !detail::verifyBolideImpactFieldArchetype(stepZeroColumns, fourThreadQueue) ||
-        !detail::verifyTerrainArchetypeMicroClutter(fourThreadQueue) ||
         !detail::verifyTerrestrialChannelFluidArchetypes() || !detail::verifyTerrainArchetypeTileCaches(**snapshot) ||
         !detail::verifyTerrainArchetypeLayeredCompositionAndBandBTiming(stepZeroColumns, fourThreadQueue)) {
         return false;

@@ -1,0 +1,234 @@
+// Analytical 3D oriented ellipsoid geometry, wind sway, orthonormal tangent frames, screen-space projection,
+// and reversed-Z depth conversion shared bit-for-bit across cull, Subpass 1, Subpass 2, 16x16 tiles, and resolve.
+// References: Zwicker et al. (2001); Evans (2015) (docs/credits.md).
+#pragma once
+
+#include "gpu-surfels/GpuSurfelShared.slang"
+
+float3 computeSurfelEllipsoidSemiAxesMeters(UnpackedGpuSurfel surfel) {
+    const float baseRadius = surfel.radiusMeters;
+    const float heightAxis = baseRadius * surfel.aspectRatio;
+    if (surfel.shapeProfileCode == gpuSurfelShapeProfileFoliageTuft) {
+        return float3(baseRadius * 0.62, heightAxis, baseRadius * 0.28);
+    }
+    if (surfel.shapeProfileCode == gpuSurfelShapeProfileGranularClast) {
+        return float3(baseRadius * 1.12, heightAxis, baseRadius * 0.80);
+    }
+    if (surfel.shapeProfileCode == gpuSurfelShapeProfileSurfaceMat) {
+        return float3(baseRadius * 1.24, heightAxis, baseRadius * 0.94);
+    }
+    return float3(baseRadius * 1.16, heightAxis, baseRadius * 0.94);
+}
+
+float3 evaluateSurfelWindDisplacementChartMeters(UnpackedGpuSurfel surfel, float elapsedSeconds) {
+    if (!surfel.organicFoliage || elapsedSeconds <= 1.0e-5 || surfel.complianceOrWetness <= 1.0e-3) {
+        return float3(0.0, 0.0, 0.0);
+    }
+    const float phasePrimary =
+        surfel.chartPositionMeters.x * 0.42 + surfel.chartPositionMeters.z * 0.29 + elapsedSeconds * 1.75;
+    const float phaseSecondary =
+        surfel.chartPositionMeters.x * -0.27 + surfel.chartPositionMeters.z * 0.51 + elapsedSeconds * 2.45;
+    const float gustEnvelope = 0.65 + 0.35 * sin(phaseSecondary * 0.45);
+    const float amplitudeMeters =
+        min(surfel.radiusMeters * surfel.aspectRatio * 0.22 * surfel.complianceOrWetness, 0.045) * gustEnvelope;
+    return float3(sin(phasePrimary) * amplitudeMeters, 0.0, cos(phaseSecondary) * amplitudeMeters * 0.65);
+}
+
+void buildSurfelWorldOrthonormalBasis(float3 chartNormalUnit, float3 outwardUnit, float azimuthRadians,
+                                      out float3 tangentUnitOut, out float3 normalUnitOut,
+                                      out float3 bitangentUnitOut) {
+    const float3 eastTangentUnit = normalize(float3(1.0, 0.0, 0.0) - outwardUnit * outwardUnit.x);
+    const float3 southTangentUnit = normalize(cross(eastTangentUnit, outwardUnit));
+    normalUnitOut = normalize(
+        chartNormalUnit.x * eastTangentUnit + chartNormalUnit.y * outwardUnit + chartNormalUnit.z * southTangentUnit);
+    const float3 referenceVector = abs(normalUnitOut.y) < 0.92 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+    const float3 baseTangent = normalize(cross(referenceVector, normalUnitOut));
+    const float3 baseBitangent = cross(normalUnitOut, baseTangent);
+    float sineAngle;
+    float cosineAngle;
+    sincos(azimuthRadians, sineAngle, cosineAngle);
+    tangentUnitOut = baseTangent * cosineAngle + baseBitangent * sineAngle;
+    bitangentUnitOut = -baseTangent * sineAngle + baseBitangent * cosineAngle;
+}
+
+float convertLinearViewDepthToReversedZ(float linearViewDepthMeters, float nearPlaneMeters, float farPlaneMeters) {
+    const float denominator = max(linearViewDepthMeters * (farPlaneMeters - nearPlaneMeters), 1.0e-7);
+    return (nearPlaneMeters * (farPlaneMeters - linearViewDepthMeters)) / denominator;
+}
+
+// Analytical 3D ray-ellipsoid intersection along centerRay (dot(centerRay, viewLook) == 1 -> t == linearViewDepth).
+bool intersectOrientedSurfelEllipsoid(float3 centerEyeRelativeMeters, float3 tangentUnit, float3 normalUnit,
+                                      float3 bitangentUnit, float3 inverseSemiAxesPerMeter, float3 centerRay,
+                                      float nearPlaneMeters, out float hitLinearDepthMetersOut,
+                                      out float3 localHitUnitOut) {
+    hitLinearDepthMetersOut = 0.0;
+    localHitUnitOut = float3(0.0, 1.0, 0.0);
+    const float3 localOriginScaled = float3(
+        dot(-centerEyeRelativeMeters, tangentUnit), dot(-centerEyeRelativeMeters, normalUnit),
+        dot(-centerEyeRelativeMeters, bitangentUnit)) * inverseSemiAxesPerMeter;
+    const float3 localDirectionScaled = float3(
+        dot(centerRay, tangentUnit), dot(centerRay, normalUnit), dot(centerRay, bitangentUnit)) *
+        inverseSemiAxesPerMeter;
+    const float quadraticA = dot(localDirectionScaled, localDirectionScaled);
+    const float quadraticB = dot(localOriginScaled, localDirectionScaled);
+    const float quadraticC = dot(localOriginScaled, localOriginScaled) - 1.0;
+    const float discriminant = quadraticB * quadraticB - quadraticA * quadraticC;
+    if (discriminant < 0.0 || quadraticA <= 1.0e-8) {
+        return false;
+    }
+    const float root = sqrt(discriminant);
+    const float hitDepth = (-quadraticB - root) / quadraticA;
+    if (hitDepth <= nearPlaneMeters) {
+        return false;
+    }
+    hitLinearDepthMetersOut = hitDepth;
+    localHitUnitOut = localOriginScaled + localDirectionScaled * hitDepth;
+    return true;
+}
+
+struct EvaluatedSurfelProjection {
+    bool visible;
+    float3 centerEyeRelativeMeters;
+    float3 tangentUnit;
+    float3 normalUnit;
+    float3 bitangentUnit;
+    float3 effectiveSemiAxesMeters;
+    float linearCenterDepthMeters;
+    float projectedDiameterPixels;
+    float2 screenCenterPixel;
+    float2 screenHalfExtentPixels;
+};
+
+EvaluatedSurfelProjection evaluateSurfelScreenProjection(UnpackedGpuSurfel surfel, PlanetSurfaceUniforms surfaceUniforms,
+                                                         VisibilityCameraFrameUniforms cameraFrame,
+                                                         float elapsedSeconds, bool enforceMinimumSmallRadius) {
+    EvaluatedSurfelProjection result;
+    result.visible = false;
+    result.centerEyeRelativeMeters = float3(0.0, 0.0, 0.0);
+    result.tangentUnit = float3(1.0, 0.0, 0.0);
+    result.normalUnit = float3(0.0, 1.0, 0.0);
+    result.bitangentUnit = float3(0.0, 0.0, 1.0);
+    result.effectiveSemiAxesMeters = float3(0.05, 0.05, 0.05);
+    result.linearCenterDepthMeters = 0.0;
+    result.projectedDiameterPixels = 0.0;
+    result.screenCenterPixel = float2(0.0, 0.0);
+    result.screenHalfExtentPixels = float2(0.0, 0.0);
+
+    const float3 displacedChartMeters =
+        surfel.chartPositionMeters + evaluateSurfelWindDisplacementChartMeters(surfel, elapsedSeconds);
+    float3 outwardUnit;
+    const float3 centerEyeRelative = projectPlanetChartPointToEyeRelativeMeters(
+        surfaceUniforms, displacedChartMeters.xz, displacedChartMeters.y, outwardUnit);
+    const float nearPlaneMeters = max(cameraFrame.viewLookAndNearPlaneMeters.w, 0.05);
+    const float linearCenterDepth = dot(centerEyeRelative, cameraFrame.viewLookAndNearPlaneMeters.xyz);
+    if (linearCenterDepth <= nearPlaneMeters + 0.05) {
+        return result;
+    }
+
+    const float4 clipCenter = mul(surfaceUniforms.viewProjection, float4(centerEyeRelative, 1.0));
+    if (clipCenter.w <= nearPlaneMeters) {
+        return result;
+    }
+    const float2 normalizedDevice = clipCenter.xy / clipCenter.w;
+    const float2 viewportSize = float2(cameraFrame.viewportExtentAndReserved.xy);
+    const float2 viewportOrigin = cameraFrame.viewportOriginAndInverseSize.xy;
+    const float2 screenCenterPixel = viewportOrigin +
+        float2(normalizedDevice.x * 0.5 + 0.5, 0.5 - normalizedDevice.y * 0.5) * viewportSize;
+
+    buildSurfelWorldOrthonormalBasis(surfel.chartNormalUnit, outwardUnit, surfel.azimuthRadians,
+                                     result.tangentUnit, result.normalUnit, result.bitangentUnit);
+
+    // Exact oriented ellipsoid projection onto camera right/up axes avoids 2.5-4x isotropic sphere AABB inflation.
+    const float3 rawSemiAxes = computeSurfelEllipsoidSemiAxesMeters(surfel);
+    const float3 viewRightUnit = normalize(cameraFrame.viewRightScaledAndFarPlaneMeters.xyz);
+    const float3 viewUpUnit = normalize(cameraFrame.viewUpScaledAndReserved.xyz);
+    const float verticalTangentScale = max(length(cameraFrame.viewUpScaledAndReserved.xyz), 1.0e-4);
+    const float pixelsPerMeterAtDepth = (0.5 * viewportSize.y) / max(linearCenterDepth * verticalTangentScale, 1.0e-4);
+    const float perspectiveEdgeMargin = 1.0 + min(length(normalizedDevice) * 0.16, 0.22);
+
+    const float3 projectedRightComponents = float3(
+        rawSemiAxes.x * dot(result.tangentUnit, viewRightUnit),
+        rawSemiAxes.y * dot(result.normalUnit, viewRightUnit),
+        rawSemiAxes.z * dot(result.bitangentUnit, viewRightUnit));
+    const float3 projectedUpComponents = float3(
+        rawSemiAxes.x * dot(result.tangentUnit, viewUpUnit),
+        rawSemiAxes.y * dot(result.normalUnit, viewUpUnit),
+        rawSemiAxes.z * dot(result.bitangentUnit, viewUpUnit));
+    const float2 trueHalfExtentPixels =
+        float2(length(projectedRightComponents), length(projectedUpComponents)) *
+        (pixelsPerMeterAtDepth * perspectiveEdgeMargin);
+    const float maximumTrueRadiusPixels = max(trueHalfExtentPixels.x, trueHalfExtentPixels.y);
+    const float projectedDiameterPixels = 2.0 * maximumTrueRadiusPixels;
+
+    float3 effectiveSemiAxes = rawSemiAxes;
+    float2 rasterHalfExtentPixels = trueHalfExtentPixels;
+    if (enforceMinimumSmallRadius && maximumTrueRadiusPixels < gpuSurfelMinimumSmallRasterRadiusPixels) {
+        const float scaleUpFactor =
+            gpuSurfelMinimumSmallRasterRadiusPixels / max(maximumTrueRadiusPixels, 1.0e-4);
+        effectiveSemiAxes = rawSemiAxes * min(scaleUpFactor, 6.0);
+        rasterHalfExtentPixels = min(trueHalfExtentPixels * min(scaleUpFactor, 6.0),
+                                     float2(gpuSurfelMinimumSmallRasterRadiusPixels, gpuSurfelMinimumSmallRasterRadiusPixels));
+        rasterHalfExtentPixels = max(rasterHalfExtentPixels, float2(0.55, 0.55));
+    }
+
+    result.visible = true;
+    result.centerEyeRelativeMeters = centerEyeRelative;
+    result.effectiveSemiAxesMeters = effectiveSemiAxes;
+    result.linearCenterDepthMeters = linearCenterDepth;
+    result.projectedDiameterPixels = projectedDiameterPixels;
+    result.screenCenterPixel = screenCenterPixel;
+    result.screenHalfExtentPixels = rasterHalfExtentPixels;
+    return result;
+}
+
+struct SmallSurfelRasterBounds {
+    bool valid;
+    int minimumPixelX;
+    int maximumPixelX;
+    int minimumPixelY;
+    int maximumPixelY;
+    uint targetWidth;
+    float nearPlaneMeters;
+    float farPlaneMeters;
+    float3 inverseSemiAxesPerMeter;
+};
+
+SmallSurfelRasterBounds computeSmallSurfelRasterBounds(EvaluatedSurfelProjection projection,
+                                                       VisibilityCameraFrameUniforms cameraFrame) {
+    SmallSurfelRasterBounds bounds;
+    bounds.valid = projection.visible;
+    bounds.targetWidth = cameraFrame.targetAndViewportDimensions.x;
+    const uint targetHeight = cameraFrame.targetAndViewportDimensions.y;
+    const int viewportOriginX = int(cameraFrame.targetAndViewportDimensions.z);
+    const int viewportOriginY = int(cameraFrame.targetAndViewportDimensions.w);
+    const int viewportMaximumX = min(viewportOriginX + int(cameraFrame.viewportExtentAndReserved.x) - 1, int(bounds.targetWidth) - 1);
+    const int viewportMaximumY = min(viewportOriginY + int(cameraFrame.viewportExtentAndReserved.y) - 1, int(targetHeight) - 1);
+    const float2 clampedHalfExtentPixels = min(projection.screenHalfExtentPixels + float2(0.5, 0.5), float2(4.75, 4.75));
+    bounds.minimumPixelX = clamp(int(floor(projection.screenCenterPixel.x - clampedHalfExtentPixels.x)), viewportOriginX, viewportMaximumX);
+    bounds.maximumPixelX = clamp(int(floor(projection.screenCenterPixel.x + clampedHalfExtentPixels.x)), viewportOriginX, viewportMaximumX);
+    bounds.minimumPixelY = clamp(int(floor(projection.screenCenterPixel.y - clampedHalfExtentPixels.y)), viewportOriginY, viewportMaximumY);
+    bounds.maximumPixelY = clamp(int(floor(projection.screenCenterPixel.y + clampedHalfExtentPixels.y)), viewportOriginY, viewportMaximumY);
+    bounds.nearPlaneMeters = max(cameraFrame.viewLookAndNearPlaneMeters.w, 0.05);
+    bounds.farPlaneMeters = max(cameraFrame.viewRightScaledAndFarPlaneMeters.w, 100.0);
+    bounds.inverseSemiAxesPerMeter = 1.0 / max(projection.effectiveSemiAxesMeters, float3(1.0e-4, 1.0e-4, 1.0e-4));
+    return bounds;
+}
+
+uint evaluateSmallSurfelPixelDepthAndLinearIndex(EvaluatedSurfelProjection projection, SmallSurfelRasterBounds bounds,
+                                               VisibilityCameraFrameUniforms cameraFrame, int pixelX, int pixelY,
+                                               out uint pixelLinearIndexOut) {
+    const uint2 pixelCoordinate = uint2(uint(pixelX), uint(pixelY));
+    pixelLinearIndexOut = pixelCoordinate.y * bounds.targetWidth + pixelCoordinate.x;
+    const VisibilityPixelRayFrame rayFrame = computeVisibilityPixelRayFrame(pixelCoordinate, cameraFrame);
+    float hitLinearDepthMeters = 0.0;
+    float3 unusedLocalHitUnit;
+    if (!intersectOrientedSurfelEllipsoid(projection.centerEyeRelativeMeters, projection.tangentUnit,
+                                          projection.normalUnit, projection.bitangentUnit,
+                                          bounds.inverseSemiAxesPerMeter, rayFrame.centerRay, bounds.nearPlaneMeters,
+                                          hitLinearDepthMeters, unusedLocalHitUnit)) {
+        return 0u;
+    }
+    const float deviceDepth =
+        convertLinearViewDepthToReversedZ(hitLinearDepthMeters, bounds.nearPlaneMeters, bounds.farPlaneMeters);
+    return (deviceDepth > 0.0 && deviceDepth < 1.0) ? asuint(deviceDepth) : 0u;
+}

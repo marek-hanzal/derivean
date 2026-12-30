@@ -143,6 +143,8 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float bandAOuterRadiusMeters = max(gridUniforms.chartSouthWorldAndBandAOuter.w, 150.0);
 
     const uint pixelLinearIndex = pixelCoordinate.y * targetWidth + pixelCoordinate.x;
+    // Clear pre-resolved channel tag so Channel 7 3D Surfels never blend with stale memory on non-SDF pixels.
+    resolvedSurfaceBuffer[pixelLinearIndex].word2.z = 0u;
     const uint existingDepthBits = visibilityDepthBuffer[pixelLinearIndex];
     float maximumRayDistanceMeters = bandAOuterRadiusMeters;
     if (existingDepthBits != 0u) {

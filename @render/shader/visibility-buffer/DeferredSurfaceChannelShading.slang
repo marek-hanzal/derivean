@@ -1,5 +1,5 @@
 // Per-channel surface optics helpers unpacked from the compact 48-byte ResolvedSurfaceSample for the Single
-// Fullscreen Deferred Shading Pass: terrain matter unpacking, instanced micro-clutter PBR + foliage velvet/backscatter,
+// Fullscreen Deferred Shading Pass: terrain matter unpacking, 3D surfel PBR + foliage velvet/backscatter + Toksvig AA,
 // dynamic boulder dielectric shading, and opaque fluid consolidated-ice / molten-crust evaluation (ZERO ddx/ddy).
 #pragma once
 
@@ -67,7 +67,7 @@ ResolvedTerrainMatterInputs unpackResolvedTerrainMatterInputs(ResolvedSurfaceSam
     return inputs;
 }
 
-float3 evaluateDeferredArchetypeInstanceRadiance(
+float3 evaluateDeferredThreeDimensionalSurfelRadiance(
     ResolvedSurfaceSample sample, float3 surfaceNormalUnit, float3 viewDirectionUnit, float3 sunDirectionUnit,
     float3 directSolarIrradianceOverPi, float3 moonDirectionUnit, float3 directMoonIrradianceOverPi,
     float3 diffuseSkyAndBounceIrradiance, SurfaceFlashlightLightSample flashlightSample, float screenSpaceOcclusion,
@@ -75,34 +75,37 @@ float3 evaluateDeferredArchetypeInstanceRadiance(
 ) {
     const float2 albedoRedGreen = unpackHalf2Words(sample.word0.y);
     const float2 albedoBlueAndOcclusion = unpackHalf2Words(sample.word0.z);
-    const float4 instanceParameters = unpackUnorm8x4Words(sample.word0.w);
+    const float4 surfelParameters = unpackUnorm8x4Words(sample.word0.w);
+    const float2 wetnessAndNormalVariance = unpackHalf2Words(sample.word1.x);
 
     const float3 resolvedAlbedoRgb =
         max(float3(albedoRedGreen.x, albedoRedGreen.y, albedoBlueAndOcclusion.x), float3(0.0, 0.0, 0.0));
-    const float localVertexOcclusion = saturate(albedoBlueAndOcclusion.y);
-    const float resolvedRoughness = clamp(instanceParameters.x, 0.08, 0.98);
-    const float vertexHeightFraction = saturate(instanceParameters.y);
-    const float cavityAmbientOcclusion = saturate(instanceParameters.z);
-    const bool isVegetationTuft = instanceParameters.w > 0.5;
+    const float localOcclusion = saturate(albedoBlueAndOcclusion.y);
+    const float resolvedRoughness = clamp(surfelParameters.x, 0.10, 0.98);
+    const float surfelHeightFraction = saturate(surfelParameters.y);
+    const float cavityAmbientOcclusion = saturate(surfelParameters.z);
+    const bool isVegetationTuft = surfelParameters.w > 0.5;
+    const float surfaceWetness = isVegetationTuft ? 0.0 : saturate(wetnessAndNormalVariance.x);
+    const float unresolvedNormalVariance = max(wetnessAndNormalVariance.y, 0.0);
     const float vegetationVelvetWeight = isVegetationTuft ? 0.85 : 0.0;
 
     const float effectiveScreenOcclusion =
-        isVegetationTuft ? lerp(1.0, screenSpaceOcclusion, 0.45) : screenSpaceOcclusion;
+        isVegetationTuft ? lerp(1.0, screenSpaceOcclusion, 0.50) : screenSpaceOcclusion;
     const float combinedIndirectOcclusion =
-        saturate(localVertexOcclusion * cavityAmbientOcclusion * effectiveScreenOcclusion);
-    const float4 opticalChannels = float4(resolvedRoughness, 0.0, isVegetationTuft ? 0.0 : 0.75, 0.0);
+        saturate(localOcclusion * cavityAmbientOcclusion * effectiveScreenOcclusion);
+    const float4 opticalChannels = float4(resolvedRoughness, surfaceWetness, isVegetationTuft ? 0.0 : 0.72, 0.0);
 
     float3 reflectedRadiance = evaluateDielectricSolidSurfaceRadiance(
-        resolvedAlbedoRgb, surfaceNormalUnit, surfaceNormalUnit, viewDirectionUnit, opticalChannels, 0.0, 0.0,
-        diffuseSkyAndBounceIrradiance, sunDirectionUnit, directSolarIrradianceOverPi, moonDirectionUnit,
-        directMoonIrradianceOverPi, flashlightSample, cavityAmbientOcclusion, combinedIndirectOcclusion, 1.0, true,
-        vegetationVelvetWeight);
+        resolvedAlbedoRgb, surfaceNormalUnit, surfaceNormalUnit, viewDirectionUnit, opticalChannels,
+        unresolvedNormalVariance, 0.0, diffuseSkyAndBounceIrradiance, sunDirectionUnit, directSolarIrradianceOverPi,
+        moonDirectionUnit, directMoonIrradianceOverPi, flashlightSample, cavityAmbientOcclusion,
+        combinedIndirectOcclusion, 1.0, true, vegetationVelvetWeight);
 
     if (isVegetationTuft) {
         const float backlightAlignment = saturate(dot(viewDirectionUnit, -sunDirectionUnit));
         const float backlightLobe = backlightAlignment * backlightAlignment * backlightAlignment;
         reflectedRadiance +=
-            directSolarIrradianceOverPi * resolvedAlbedoRgb * (0.24 * backlightLobe * (0.35 + 0.65 * vertexHeightFraction));
+            directSolarIrradianceOverPi * resolvedAlbedoRgb * (0.24 * backlightLobe * (0.35 + 0.65 * surfelHeightFraction));
     }
 
     emissionTemperatureKelvinOut = f16tof32(sample.word1.z & 0xFFFFu);

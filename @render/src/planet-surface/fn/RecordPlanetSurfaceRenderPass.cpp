@@ -1,6 +1,5 @@
 #include "planet-surface/fn/RecordPlanetSurfaceRenderPass.hpp"
 
-#include "archetype-instances/service/ArchetypeInstanceRenderer.hpp"
 #include "cascade-shadows/constant/CascadeShadowSettings.hpp"
 #include "cascade-shadows/service/CascadeShadowRenderer.hpp"
 #include "device/service/GraphicsDevice.hpp"
@@ -96,15 +95,12 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
     const bool hasOpaqueTerrain =
         inputs.gpuTerrainMeshletRenderer != nullptr && inputs.gpuTerrainMeshletRenderer->isReadyForCurrentFrame();
     const bool hasOpaqueFluid = inputs.gpuFluidRenderer != nullptr && inputs.gpuFluidRenderer->hasDrawableOpaqueFluid();
-    const bool hasArchetypeInstances =
-        inputs.archetypeInstanceRenderer != nullptr && inputs.archetypeInstanceRenderer->hasCameraAnyInstances();
     const bool hasTranslucentFluid =
         inputs.gpuFluidRenderer != nullptr && inputs.gpuTerrainMeshletRenderer != nullptr &&
         inputs.atmosphereLookupTextures != nullptr && inputs.gpuFluidRenderer->hasDrawableTranslucentFluid();
     const bool hasDynamicVoxels =
         inputs.dynamicVoxelRenderer != nullptr && inputs.dynamicVoxelRenderer->uploadedInstanceCount() != 0U;
-    const bool hasAnyTerrainGeometry =
-        hasOpaqueTerrain || hasOpaqueFluid || hasArchetypeInstances || hasTranslucentFluid || hasDynamicVoxels;
+    const bool hasAnyTerrainGeometry = hasOpaqueTerrain || hasOpaqueFluid || hasTranslucentFluid || hasDynamicVoxels;
     if (inputs.skyRenderer != nullptr && skyUniforms.atmosphericShellParameters.x > 0.0f &&
         !inputs.skyRenderer->prepareAtmosphereLayer(inputs.commandBuffer, skyUniforms, *inputs.volumetricCloudNoise,
                                                     skyViewportWidthPixels, skyViewportHeightPixels,
@@ -127,10 +123,9 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
 
     CascadeShadowShaderUniforms cascadeShadowUniforms{};
     bool visibilityResolved = false;
-    if (!recordSurfaceShadowVisibilityAndOcclusion(inputs, surfaceUniforms, cameraFrameUniforms,
-                                                   resolvedDepthWidthPixels, resolvedDepthHeightPixels,
-                                                   hasOpaqueTerrain, hasOpaqueFluid, hasArchetypeInstances,
-                                                   hasDynamicVoxels, cascadeShadowUniforms, visibilityResolved)) {
+    if (!recordSurfaceShadowVisibilityAndOcclusion(
+            inputs, surfaceUniforms, cameraFrameUniforms, resolvedDepthWidthPixels, resolvedDepthHeightPixels,
+            hasOpaqueTerrain, hasOpaqueFluid, hasDynamicVoxels, cascadeShadowUniforms, visibilityResolved)) {
         return false;
     }
 

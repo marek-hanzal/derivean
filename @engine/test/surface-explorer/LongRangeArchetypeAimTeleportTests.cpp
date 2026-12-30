@@ -170,16 +170,20 @@ struct ArchetypePeakBandCheck {
                                                               const SurfaceRelief& relief,
                                                               const ArchetypePeakBandCheck& band,
                                                               bool findMaximum) noexcept {
-    constexpr ArchetypeDebugSettings debugSettings{.enableMicroLayer = false, .enableInstanceChannel = false};
+    constexpr ArchetypeDebugSettings debugSettings{};
     LocatedArchetypePoint best{
         .elevationMeters =
             findMaximum ? -std::numeric_limits<double>::infinity() : std::numeric_limits<double>::infinity(),
     };
     std::uint32_t triangleHint = invalidDelaunayTriangleHint;
-    for (double eastMeters = band.minimumEastMeters; eastMeters <= band.maximumEastMeters;
-         eastMeters += band.searchStepMeters) {
-        for (double southMeters = -band.halfSouthSpanMeters; southMeters <= band.halfSouthSpanMeters;
-             southMeters += band.searchStepMeters) {
+    const double safeStepMeters = std::max(band.searchStepMeters, 1.0);
+    const int eastStepCount =
+        static_cast<int>(std::floor((band.maximumEastMeters - band.minimumEastMeters) / safeStepMeters));
+    const int southStepCount = static_cast<int>(std::floor((2.0 * band.halfSouthSpanMeters) / safeStepMeters));
+    for (int eastStep = 0; eastStep <= eastStepCount; ++eastStep) {
+        const double eastMeters = band.minimumEastMeters + static_cast<double>(eastStep) * safeStepMeters;
+        for (int southStep = 0; southStep <= southStepCount; ++southStep) {
+            const double southMeters = -band.halfSouthSpanMeters + static_cast<double>(southStep) * safeStepMeters;
             const glm::dvec3 directionUnit = glm::normalize(surfaceDirectionToWorld(
                 originExplorer, {eastMeters / testEarthRadiusMeters, 1.0, southMeters / testEarthRadiusMeters}));
             const auto context = sampleWorldArchetypeContextDirect(

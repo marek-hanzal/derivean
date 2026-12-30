@@ -2,12 +2,10 @@
 
 #include "terrain-archetypes/fn/BuildWorldArchetypeContext.hpp"
 #include "terrain-archetypes/fn/EvaluateLocalFeatureArchetype.hpp"
-#include "terrain-archetypes/fn/EvaluateMicroClutterArchetype.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
 
 #include <algorithm>
 #include <cstddef>
-#include <utility>
 
 namespace derivean::engine::terrainArchetypes {
 
@@ -21,14 +19,11 @@ ArchetypeCompositeSample evaluateArchetypeHierarchy(const core::Vector3Double& q
     const RegionalArchetypeWeights regionalWeights = evaluateRegionalArchetype(effectiveContext, debugSettings);
     const LocalFeatureArchetypeResult localFeature = evaluateLocalFeatureArchetype(
         queryPositionMeters, effectiveContext, regionalWeights, lodContext, debugSettings);
-    std::vector<ArchetypeInstanceRecord> instances = evaluateMicroClutterArchetype(
-        queryPositionMeters, effectiveContext, regionalWeights, localFeature.volume, lodContext, debugSettings);
 
     return ArchetypeCompositeSample{
         .regionalWeights = regionalWeights,
         .volume = localFeature.volume,
         .fluid = localFeature.fluid,
-        .instances = std::move(instances),
     };
 }
 

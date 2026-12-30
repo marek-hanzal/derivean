@@ -225,7 +225,8 @@ void SparseSignedDistanceRenderer::release() noexcept {
     activeFrameIdentity_ = {};
     clipmapState_ = {};
     brickPoolState_ = {};
-    frameCounter_ = allocatedGpuBytes_ = lastUploadedBytes_ = lastBakedBrickCount_ = 0U;
+    frameCounter_ = brickPoolGeneration_ = allocatedGpuBytes_ = lastUploadedBytes_ = lastBakedBrickCount_ = 0U;
+    scratchBakeJobs_.clear();
     lastBakeEncodeMilliseconds_ = lastRaymarchEncodeMilliseconds_ = 0.0;
 }
 
@@ -303,8 +304,12 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(SDL_GPUCommandBuffer* com
         planSparseSdfFrameBrickStreaming(brickPoolState_, observerChartMeters, groundElevation, clipmapState_,
                                          frameCounter_, identityChanged || liveDeltasChanged, allowProgressiveStreaming,
                                          scratchIndirectionUpdates_, scratchBakeJobs_);
+        if (identityChanged || liveDeltasChanged || !scratchIndirectionUpdates_.empty() || !scratchBakeJobs_.empty()) {
+            ++brickPoolGeneration_;
+        }
     } else if (identityChanged) {
         resetSparseSdfBrickPool(brickPoolState_);
+        ++brickPoolGeneration_;
     }
 
     // Build exact world-locked planet anchor (int3 whole meters + float3 fractional meters) for zero noise swimming.
@@ -492,6 +497,7 @@ void SparseSignedDistanceRenderer::finishSubmission(bool wasSubmitted) noexcept 
             activeFrameIdentity_ = {};
             clipmapState_.initialized = false;
             resetSparseSdfBrickPool(brickPoolState_);
+            ++brickPoolGeneration_;
             collisionBubbleController_.invalidate();
         }
         activeForCurrentFrame_ = false;

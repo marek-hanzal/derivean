@@ -121,9 +121,9 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
     const float eyeDistanceMeters = max(length(surfaceOffsetFromEyeMeters), 1.0e-5);
     const float3 viewDirectionUnit = -surfaceOffsetFromEyeMeters / eyeDistanceMeters;
 
-    const bool isArchetypeInstance = channelIdentifier == visibilityChannelArchetypeInstance;
+    const bool isThreeDimensionalSurfel = channelIdentifier == visibilityChannelThreeDimensionalSurfel;
     const bool isDynamicVoxel = channelIdentifier == visibilityChannelDynamicSurfaceVoxel;
-    const bool isVegetationTuft = isArchetypeInstance && (((sample.word0.w >> 24u) & 0xFFu) > 127u);
+    const bool isVegetationTuft = isThreeDimensionalSurfel && (((sample.word0.w >> 24u) & 0xFFu) > 127u);
     const float clipmapOuterFadeWeight =
         isDynamicVoxel ? 0.0 : computeClipmapOuterFadeWeight(uniforms.surfaceClipmap, chartPositionMeters);
     const int baseClipmapRingIndex =
@@ -156,11 +156,12 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
 
     float directSolarVisibility = horizonFraction * solarEclipseVisibility;
     if (directSolarVisibility > 0.0 && (rawSolarFacing > -0.06 || isVegetationTuft)) {
-        // For Band A Sparse SDF pixels, bias the 2.5D CDLOD macro cascade shadow query slightly outward along up+sun so
-        // coarse 2.5D heightfield triangles never self-shadow 3D-carved recesses/overhangs/crevasses, while tall
+        // For Band A Sparse SDF & 3D Surfel pixels, bias the 2.5D macro cascade shadow query slightly outward along
+        // up+sun so coarse heightfield triangles never self-shadow 3D-carved recesses/overhangs/crevasses, while tall
         // distant ridges (>5 m) still cast full 4.8 km macro shadows and 3D SDF cone tracing supplies exact 0..64 m shadows!
-        const bool isSparseSdfSurface = channelIdentifier == visibilityChannelSparseSignedDistanceField;
-        const float macroCascadeBiasMeters = (isSparseSdfSurface && sparseSdfConeActive) ? 2.5 : 0.0;
+        const bool isSparseSdfOrSurfelSurface =
+            channelIdentifier == visibilityChannelSparseSignedDistanceField || isThreeDimensionalSurfel;
+        const float macroCascadeBiasMeters = (isSparseSdfOrSurfelSurface && sparseSdfConeActive) ? 2.5 : 0.0;
         const float3 macroShadowSurfaceOffset =
             surfaceOffsetFromEyeMeters + (radialUpUnit + sunDirectionUnit) * macroCascadeBiasMeters;
         const float macroShadowElevationMeters = surfaceElevationMeters + macroCascadeBiasMeters;
@@ -282,8 +283,8 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
     float3 directEmissionRadiance = float3(0.0, 0.0, 0.0);
     float resolvedEmissionTemperatureKelvin = 0.0;
     bool useDirectEmissionRadiance = false;
-    if (isArchetypeInstance) {
-        reflectedRadiance = evaluateDeferredArchetypeInstanceRadiance(
+    if (isThreeDimensionalSurfel) {
+        reflectedRadiance = evaluateDeferredThreeDimensionalSurfelRadiance(
             sample, surfaceNormalUnit, viewDirectionUnit, sunDirectionUnit, directSolarIrradianceOverPi,
             moonDirectionUnit, directMoonIrradianceOverPi, diffuseSkyAndBounceIrradiance, flashlightSample,
             screenSpaceOcclusion, resolvedEmissionTemperatureKelvin);

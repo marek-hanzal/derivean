@@ -166,7 +166,7 @@ namespace derivean::engine::test::detail {
                                                        .metersPerPixel = 480.0});
     if (!(nearRimSample.volume.threeDimensionalDetailAmplitudeMeters > 0.10f &&
           lodThreeRimSample.volume.threeDimensionalDetailAmplitudeMeters == 0.0f &&
-          farComposite.volume.threeDimensionalDetailAmplitudeMeters == 0.0f && farComposite.instances.empty())) {
+          farComposite.volume.threeDimensionalDetailAmplitudeMeters == 0.0f)) {
         std::fprintf(stderr,
                      "[FAIL] TerrainArchetypeTests: BolideImpactField LOD self-gating failed "
                      "(nearAmp=%.2f lod3Amp=%.2f)\n",

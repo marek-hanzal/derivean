@@ -119,7 +119,7 @@ std::optional<double> evaluatePlanetaryArchetypeGroundElevationMeters(const Surf
     if (context.surfaceIceFraction >= surfaceConsolidatedSeaIceThreshold) {
         return std::nullopt;
     }
-    constexpr ArchetypeDebugSettings solidSettings{.enableMicroLayer = false, .enableInstanceChannel = false};
+    constexpr ArchetypeDebugSettings solidSettings{};
     const RegionalArchetypeWeights weights = evaluateRegionalArchetype(context, solidSettings, false);
     const auto* stratigraphyState = relief.planetaryCells->processFields.sourceColumns
                                         ? &relief.planetaryCells->processFields.sourceColumns->stratigraphy

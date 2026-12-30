@@ -38,7 +38,7 @@ constexpr GpuContractSuite suites[]{
     {"magma-ocean-crust", "magmaOceanCrust", runDeviceContract<verifyMagmaOceanCrustGpu>},
     {"cascade-shadows-and-occlusion", "cascadeShadowsAndOcclusion",
      runDeviceContract<verifyCascadeShadowsAndOcclusionGpu>},
-    {"archetype-instances", "archetypeInstances", runDeviceContract<verifyArchetypeInstancesGpu>},
+    {"gpu-surfels", "gpuSurfels", runDeviceContract<verifyGpuSurfelRasterizerGpu>},
 };
 
 } // namespace

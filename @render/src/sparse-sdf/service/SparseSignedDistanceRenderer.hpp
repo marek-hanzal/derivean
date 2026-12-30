@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace derivean::render {
@@ -129,6 +130,18 @@ class SparseSignedDistanceRenderer final {
         return collisionBubbleController_.latestCollisionField();
     }
 
+    [[nodiscard]] const SparseSdfBrickPoolState& brickPoolState() const noexcept {
+        return brickPoolState_;
+    }
+
+    [[nodiscard]] std::span<const SparseSdfBrickBakeJob> lastBakedBrickJobs() const noexcept {
+        return scratchBakeJobs_;
+    }
+
+    [[nodiscard]] std::uint64_t brickPoolGeneration() const noexcept {
+        return brickPoolGeneration_;
+    }
+
     [[nodiscard]] std::uint32_t activeBrickCount() const noexcept {
         return brickPoolState_.activeAllocatedSlotCount;
     }
@@ -193,6 +206,7 @@ class SparseSignedDistanceRenderer final {
     std::vector<SparseSdfBrickBakeJob> scratchBakeJobs_;
 
     std::uint64_t frameCounter_ = 0U;
+    std::uint64_t brickPoolGeneration_ = 0U;
     std::size_t allocatedGpuBytes_ = 0U;
     std::size_t lastUploadedBytes_ = 0U;
     std::uint32_t lastBakedBrickCount_ = 0U;

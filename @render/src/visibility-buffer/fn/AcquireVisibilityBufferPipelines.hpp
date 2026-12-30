@@ -11,8 +11,6 @@
 namespace derivean::render::visibilityBuffer {
 
 struct VisibilityBufferPipelineSet {
-    SDL_GPUGraphicsPipeline* archetypeInstanceSolidVisibilityPipeline = nullptr;
-    SDL_GPUGraphicsPipeline* archetypeInstanceDoubleSidedVisibilityPipeline = nullptr;
     SDL_GPUGraphicsPipeline* dynamicVoxelVisibilityPipeline = nullptr;
 
     SDL_GPUComputePipeline* syncVisibilityDepthPipeline = nullptr;
@@ -20,7 +18,6 @@ struct VisibilityBufferPipelineSet {
     SDL_GPUComputePipeline* buildHiZMip1Pipeline = nullptr;
     SDL_GPUComputePipeline* downsampleHiZMipPipeline = nullptr;
     SDL_GPUComputePipeline* resolveGpuTerrainMeshletPipeline = nullptr;
-    SDL_GPUComputePipeline* resolveArchetypeInstancePipeline = nullptr;
     SDL_GPUComputePipeline* resolveOpaqueFluidPipeline = nullptr;
     SDL_GPUComputePipeline* resolveDynamicVoxelPipeline = nullptr;
 
@@ -30,11 +27,9 @@ struct VisibilityBufferPipelineSet {
     SDL_GPUGraphicsPipeline* deferredShadingFullSdrPipeline = nullptr;
 
     [[nodiscard]] bool isComplete() const noexcept {
-        return archetypeInstanceSolidVisibilityPipeline != nullptr &&
-               archetypeInstanceDoubleSidedVisibilityPipeline != nullptr && dynamicVoxelVisibilityPipeline != nullptr &&
-               syncVisibilityDepthPipeline != nullptr && buildHiZBasePipeline != nullptr &&
-               buildHiZMip1Pipeline != nullptr && downsampleHiZMipPipeline != nullptr &&
-               resolveGpuTerrainMeshletPipeline != nullptr && resolveArchetypeInstancePipeline != nullptr &&
+        return dynamicVoxelVisibilityPipeline != nullptr && syncVisibilityDepthPipeline != nullptr &&
+               buildHiZBasePipeline != nullptr && buildHiZMip1Pipeline != nullptr &&
+               downsampleHiZMipPipeline != nullptr && resolveGpuTerrainMeshletPipeline != nullptr &&
                resolveOpaqueFluidPipeline != nullptr && resolveDynamicVoxelPipeline != nullptr &&
                deferredShadingFastFroxelHdrPipeline != nullptr && deferredShadingFastFroxelSdrPipeline != nullptr &&
                deferredShadingFullHdrPipeline != nullptr && deferredShadingFullSdrPipeline != nullptr;
@@ -87,13 +82,6 @@ struct VisibilityBufferPipelineSet {
     const SDL_GPUTextureFormat hdrFormat = world::hdrSceneTextureFormat;
 
     VisibilityBufferPipelineSet pipelines{};
-    pipelines.archetypeInstanceSolidVisibilityPipeline = acquireVisibilityRasterPipeline(
-        graphicsDevice, "visibility-buffer-instance-solid", "shader/visibility-buffer/ArchetypeInstanceVisibility.vert",
-        2U, "shader/visibility-buffer/VisibilityWriteInstanced.frag", SDL_GPU_CULLMODE_BACK);
-    pipelines.archetypeInstanceDoubleSidedVisibilityPipeline = acquireVisibilityRasterPipeline(
-        graphicsDevice, "visibility-buffer-instance-double-sided",
-        "shader/visibility-buffer/ArchetypeInstanceVisibility.vert", 2U,
-        "shader/visibility-buffer/VisibilityWriteInstanced.frag", SDL_GPU_CULLMODE_NONE);
     pipelines.dynamicVoxelVisibilityPipeline = acquireVisibilityRasterPipeline(
         graphicsDevice, "visibility-buffer-dynamic-voxel",
         "shader/visibility-buffer/DynamicSurfaceVoxelVisibility.vert", 2U,
@@ -141,16 +129,6 @@ struct VisibilityBufferPipelineSet {
         .readWriteStorageBufferCount = 1U,
         .readOnlyStorageTextureCount = 1U,
         .uniformBufferCount = 3U,
-        .threadCountX = visibilityComputeThreadGroupSize,
-        .threadCountY = visibilityComputeThreadGroupSize,
-        .threadCountZ = 1U,
-    });
-    pipelines.resolveArchetypeInstancePipeline = graphicsDevice.acquireCachedComputePipeline({
-        .resourcePath = "shader/visibility-buffer/ResolveArchetypeInstanceVisibility.comp",
-        .readOnlyStorageBufferCount = 5U,
-        .readWriteStorageBufferCount = 1U,
-        .readOnlyStorageTextureCount = 1U,
-        .uniformBufferCount = 2U,
         .threadCountX = visibilityComputeThreadGroupSize,
         .threadCountY = visibilityComputeThreadGroupSize,
         .threadCountZ = 1U,

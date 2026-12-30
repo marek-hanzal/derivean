@@ -23,8 +23,7 @@ void PlanetSurfaceRenderer::releaseSurfaceResources() noexcept {
     volumetricCloudNoise_.release();
     volumetricPlumeRenderer_.release();
     dynamicVoxelRenderer_.release();
-    archetypeInstanceRenderer_.release();
-    nearFieldInstanceCache_.clear();
+    gpuSurfelRenderer_.release();
     gpuFluidRenderer_.release();
     gpuTerrainMeshletRenderer_.release();
     sparseSignedDistanceRenderer_.release();
@@ -82,7 +81,7 @@ bool PlanetSurfaceRenderer::ensureSurfaceResourcesInitialized() {
         !visibilityBufferRenderer_.initialize(graphicsDevice) ||
         !sparseSignedDistanceRenderer_.initialize(graphicsDevice) ||
         !gpuTerrainMeshletRenderer_.initialize(graphicsDevice) || !gpuFluidRenderer_.initialize(graphicsDevice) ||
-        !archetypeInstanceRenderer_.initialize(graphicsDevice) || !dynamicVoxelRenderer_.initialize(graphicsDevice) ||
+        !gpuSurfelRenderer_.initialize(graphicsDevice) || !dynamicVoxelRenderer_.initialize(graphicsDevice) ||
         !volumetricPlumeRenderer_.initialize(graphicsDevice) ||
         !volumetricCloudNoise_.initialize(device_, activeWorkQueue) || !oceanWaveFieldTextures_.initialize(device_) ||
         !atmosphereLookupTextures_.initialize(graphicsDevice)) {
@@ -113,7 +112,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
 
     const auto gpuEncodeStarted = std::chrono::steady_clock::now();
     // 1. Update the unified 7-ring toroidal ColumnContextClipmap (0.5 m .. 1,048 km) & Band A Sparse SDF bricks FIRST
-    // so GPU SurfaceLightingClipmap bake, Band B/C GPU Meshlets, GPU Fluid, and near-field instances share ONE truth!
+    // so GPU SurfaceLightingClipmap bake, Band B/C GPU Meshlets, GPU Fluid, and 3D Surfels share ONE truth!
     if (!sparseSignedDistanceRenderer_.prepareAndBakeFrame(
             commands, explorer, relief, radiusMeters, preparedFrame.surfaceUniforms, activeWorkQueue,
             options.allowProgressiveChunkStreaming, clockAndExposure_.currentLandingGeneration)) {
@@ -128,7 +127,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         return false;
     }
 
-    // 3. Synthesize dirty Band B/C GPU Terrain Meshlets, GPU Fluid Meshlets, near-field instances, voxels & plumes.
+    // 3. Synthesize dirty Band B/C GPU Terrain Meshlets, GPU Fluid Meshlets, Band A 3D Surfels, voxels & plumes.
     clockAndExposure_.lastUploadedGeometryBytes = 0U;
     const PlanetSurfaceUploadInputs uploadInputs{
         .device = device_,
@@ -138,8 +137,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .sparseSignedDistanceRenderer = &sparseSignedDistanceRenderer_,
         .gpuTerrainMeshletRenderer = &gpuTerrainMeshletRenderer_,
         .gpuFluidRenderer = &gpuFluidRenderer_,
-        .archetypeInstanceRenderer = &archetypeInstanceRenderer_,
-        .nearFieldInstanceCache = &nearFieldInstanceCache_,
+        .gpuSurfelRenderer = &gpuSurfelRenderer_,
         .dynamicVoxelRenderer = &dynamicVoxelRenderer_,
         .volumetricPlumeRenderer = &volumetricPlumeRenderer_,
         .explorer = &explorer,
@@ -172,7 +170,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .dynamicVoxelRenderer = &dynamicVoxelRenderer_,
         .gpuTerrainMeshletRenderer = &gpuTerrainMeshletRenderer_,
         .gpuFluidRenderer = &gpuFluidRenderer_,
-        .archetypeInstanceRenderer = &archetypeInstanceRenderer_,
+        .gpuSurfelRenderer = &gpuSurfelRenderer_,
         .sparseSignedDistanceRenderer = &sparseSignedDistanceRenderer_,
         .volumetricPlumeRenderer = &volumetricPlumeRenderer_,
         .cascadeShadowRenderer = &cascadeShadowRenderer_,
@@ -206,7 +204,7 @@ void PlanetSurfaceRenderer::finishSubmission(bool wasSubmitted) noexcept {
     }
     gpuTerrainMeshletRenderer_.finishSubmission(wasSubmitted);
     gpuFluidRenderer_.finishSubmission(wasSubmitted);
-    archetypeInstanceRenderer_.finishSubmission(wasSubmitted);
+    gpuSurfelRenderer_.finishSubmission(wasSubmitted);
     sparseSignedDistanceRenderer_.finishSubmission(wasSubmitted);
     surfaceClipmap_.finishSubmission(wasSubmitted);
     oceanWaveFieldTextures_.finishSubmission(wasSubmitted);

@@ -1,0 +1,210 @@
+// Path C: Channel 7 Unified Visibility Resolve for winning 3D Surfels.
+// Reconstructs analytical 3D ellipsoid normals & profile micro-shading, smoothly fades sub-pixel surfels (< 1.55 px)
+// into pre-resolved Band A SDF ResolvedSurfaceSamples with Toksvig (2005) specular AA normal-variance transfer, and
+// commits Channel 7 (visibilityChannelThreeDimensionalSurfel) into visibilityPayloadTexture + resolvedSurfaceBuffer.
+// References: Zwicker et al. (2001); Toksvig (2005); Evans (2015) (docs/credits.md).
+#include "gpu-surfels/GpuSurfelProjection.slang"
+
+#ifdef DERIVEAN_DXIL
+ByteAddressBuffer visibilitySurfelWinnerBuffer : register(t0, space0);
+ByteAddressBuffer visibilityDepthBuffer : register(t1, space0);
+ByteAddressBuffer surfelPoolBuffer : register(t2, space0);
+WTexture2D<uint2> visibilityPayloadTexture : register(u0, space1);
+RWStructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer : register(u1, space1);
+ConstantBuffer<GpuSurfelFrameUniforms> frameUniforms : register(b0, space2);
+ConstantBuffer<VisibilityCameraFrameUniforms> cameraFrame : register(b1, space2);
+ConstantBuffer<PlanetSurfaceUniforms> surfaceUniforms : register(b2, space2);
+#else
+ConstantBuffer<GpuSurfelFrameUniforms> frameUniforms;
+ConstantBuffer<VisibilityCameraFrameUniforms> cameraFrame;
+ConstantBuffer<PlanetSurfaceUniforms> surfaceUniforms;
+StructuredBuffer<uint> visibilitySurfelWinnerBuffer;
+StructuredBuffer<uint> visibilityDepthBuffer;
+StructuredBuffer<GpuSurfelRecord> surfelPoolBuffer;
+WTexture2D<uint2> visibilityPayloadTexture;
+RWStructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer;
+#endif
+
+uint loadSurfelWinnerIdentifier(uint pixelLinearIndex) {
+#ifdef DERIVEAN_DXIL
+    return visibilitySurfelWinnerBuffer.Load(pixelLinearIndex * 4u);
+#else
+    return visibilitySurfelWinnerBuffer[pixelLinearIndex];
+#endif
+}
+
+uint loadResolvedSurfelDepthBits(uint pixelLinearIndex) {
+#ifdef DERIVEAN_DXIL
+    return visibilityDepthBuffer.Load(pixelLinearIndex * 4u);
+#else
+    return visibilityDepthBuffer[pixelLinearIndex];
+#endif
+}
+
+GpuSurfelRecord loadResolvedSurfelRecord(uint surfelPoolIndex) {
+#ifdef DERIVEAN_DXIL
+    return surfelPoolBuffer.Load<GpuSurfelRecord>(surfelPoolIndex * gpuSurfelRecordByteStride);
+#else
+    return surfelPoolBuffer[surfelPoolIndex];
+#endif
+}
+
+float3 computeChiseledClastFacetNormal(float3 localHitUnit, uint surfelPoolIndex, float3 tangentUnit, float3 normalUnit,
+                                       float3 bitangentUnit, float3 ellipsoidNormalUnit) {
+    const float hashA = float(hashSparseSdfInteger(surfelPoolIndex ^ 0x29384756u) & 0xFFFFu) * (1.0 / 65535.0) - 0.5;
+    const float hashB = float(hashSparseSdfInteger(surfelPoolIndex ^ 0x61524334u) & 0xFFFFu) * (1.0 / 65535.0) - 0.5;
+    const float3 quantizedLocal = normalize(round(localHitUnit * 2.25 + float3(hashA, 0.25, hashB)) + localHitUnit * 0.65);
+    const float3 facetWorld = normalize(
+        quantizedLocal.x * tangentUnit + quantizedLocal.y * normalUnit + quantizedLocal.z * bitangentUnit);
+    return normalize(lerp(ellipsoidNormalUnit, facetWorld, 0.42));
+}
+
+[numthreads(8, 8, 1)]
+[shader("compute")]
+void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
+    const uint2 viewportExtent = cameraFrame.viewportExtentAndReserved.xy;
+    if (threadIdentifier.x >= viewportExtent.x || threadIdentifier.y >= viewportExtent.y) {
+        return;
+    }
+    const uint2 pixelCoordinate = threadIdentifier.xy + cameraFrame.targetAndViewportDimensions.zw;
+    const uint targetWidth = cameraFrame.targetAndViewportDimensions.x;
+    const uint targetHeight = cameraFrame.targetAndViewportDimensions.y;
+    if (pixelCoordinate.x >= targetWidth || pixelCoordinate.y >= targetHeight) {
+        return;
+    }
+
+    const uint pixelLinearIndex = pixelCoordinate.y * targetWidth + pixelCoordinate.x;
+    const uint winnerIdentifier = loadSurfelWinnerIdentifier(pixelLinearIndex);
+    if (winnerIdentifier == 0u || loadResolvedSurfelDepthBits(pixelLinearIndex) == 0u) {
+        return;
+    }
+
+    const uint surfelPoolIndex = winnerIdentifier - 1u;
+    const UnpackedGpuSurfel surfel = unpackGpuSurfelRecord(loadResolvedSurfelRecord(surfelPoolIndex));
+    const float elapsedSeconds = frameUniforms.observerChartAndElapsedSeconds.w;
+    const EvaluatedSurfelProjection projection =
+        evaluateSurfelScreenProjection(surfel, surfaceUniforms, cameraFrame, elapsedSeconds, true);
+    const VisibilityPixelRayFrame rayFrame = computeVisibilityPixelRayFrame(pixelCoordinate, cameraFrame);
+    const float nearPlaneMeters = max(cameraFrame.viewLookAndNearPlaneMeters.w, 0.05);
+    const float3 inverseSemiAxesPerMeter = 1.0 / max(projection.effectiveSemiAxesMeters, float3(1.0e-4, 1.0e-4, 1.0e-4));
+
+    float hitLinearDepthMeters = projection.linearCenterDepthMeters;
+    float3 localHitUnit = float3(0.0, 1.0, 0.0);
+    const bool hitEllipsoid = intersectOrientedSurfelEllipsoid(
+        projection.centerEyeRelativeMeters, projection.tangentUnit, projection.normalUnit, projection.bitangentUnit,
+        inverseSemiAxesPerMeter, rayFrame.centerRay, nearPlaneMeters, hitLinearDepthMeters, localHitUnit);
+    const float localHitLength = hitEllipsoid ? length(localHitUnit) : 0.0;
+    if (localHitLength > 1.0e-4) {
+        localHitUnit /= localHitLength;
+    } else {
+        localHitUnit = float3(0.0, 1.0, 0.0);
+    }
+
+    const float3 rawEllipsoidNormal =
+        (localHitUnit.x * inverseSemiAxesPerMeter.x) * projection.tangentUnit +
+        (localHitUnit.y * inverseSemiAxesPerMeter.y) * projection.normalUnit +
+        (localHitUnit.z * inverseSemiAxesPerMeter.z) * projection.bitangentUnit;
+    const float rawNormalLength = length(rawEllipsoidNormal);
+    const float3 ellipsoidNormalUnit =
+        rawNormalLength > 1.0e-5 ? (rawEllipsoidNormal / rawNormalLength) : projection.normalUnit;
+
+    const float heightFraction = saturate(localHitUnit.y * 0.5 + 0.5);
+    const float radialRimFactor = saturate(length(localHitUnit.xz));
+    float3 resolvedAlbedoRgb = surfel.linearAlbedoRgb;
+    float resolvedRoughness = surfel.roughness;
+    float3 resolvedNormalUnit = ellipsoidNormalUnit;
+    float localOcclusion = 1.0;
+    float cavityAmbientOcclusion = 1.0;
+    float surfaceWetness = surfel.organicFoliage ? 0.0 : surfel.complianceOrWetness;
+
+    if (surfel.shapeProfileCode == gpuSurfelShapeProfileFoliageTuft) {
+        resolvedNormalUnit = normalize(lerp(projection.normalUnit, ellipsoidNormalUnit, 0.24));
+        const float microSprigVariation = 0.90 + 0.20 * sin(localHitUnit.x * 9.5 + localHitUnit.y * 7.2 + float(surfelPoolIndex & 63u));
+        const float tipLift = lerp(0.76, 1.18, heightFraction) * microSprigVariation;
+        const float warmTipShift = lerp(0.96, 1.06, heightFraction);
+        resolvedAlbedoRgb = clamp(resolvedAlbedoRgb * tipLift * float3(warmTipShift, 1.02, 0.95),
+                                  float3(0.008), float3(0.92));
+        localOcclusion = lerp(0.70, 1.0, heightFraction);
+        cavityAmbientOcclusion = lerp(0.64, 1.0, heightFraction);
+    } else if (surfel.shapeProfileCode == gpuSurfelShapeProfileCushion) {
+        const float microBumpX = sin(localHitUnit.x * 11.0 + localHitUnit.z * 7.0 + float(surfelPoolIndex & 31u)) * 0.16;
+        const float microBumpZ = cos(localHitUnit.z * 11.0 - localHitUnit.x * 6.0 + float((surfelPoolIndex >> 5u) & 31u)) * 0.16;
+        resolvedNormalUnit = normalize(lerp(projection.normalUnit, ellipsoidNormalUnit, 0.36) +
+                                       projection.tangentUnit * microBumpX + projection.bitangentUnit * microBumpZ);
+        const float tuftGrain = 0.91 + 0.18 * sin(localHitUnit.x * 13.0 + localHitUnit.z * 11.0 + float(surfelPoolIndex & 63u));
+        resolvedAlbedoRgb = clamp(resolvedAlbedoRgb * lerp(0.82, 1.09, heightFraction) * tuftGrain * (1.0 - 0.05 * radialRimFactor),
+                                  float3(0.008), float3(0.92));
+        localOcclusion = lerp(0.76, 1.0, heightFraction);
+        cavityAmbientOcclusion = lerp(0.72, 1.0, heightFraction);
+    } else if (surfel.shapeProfileCode == gpuSurfelShapeProfileGranularClast) {
+        resolvedNormalUnit = computeChiseledClastFacetNormal(
+            localHitUnit, surfelPoolIndex, projection.tangentUnit, projection.normalUnit, projection.bitangentUnit,
+            ellipsoidNormalUnit);
+        resolvedAlbedoRgb = clamp(resolvedAlbedoRgb * lerp(0.84, 1.08, heightFraction), float3(0.008), float3(0.94));
+        localOcclusion = lerp(0.78, 1.0, heightFraction);
+        cavityAmbientOcclusion = lerp(0.74, 1.0, heightFraction);
+    } else {
+        resolvedNormalUnit = normalize(lerp(projection.normalUnit, ellipsoidNormalUnit, 0.30));
+        resolvedAlbedoRgb = clamp(resolvedAlbedoRgb * lerp(0.88, 1.05, heightFraction), float3(0.008), float3(0.94));
+        localOcclusion = lerp(0.82, 1.0, heightFraction);
+        cavityAmbientOcclusion = lerp(0.78, 1.0, heightFraction);
+    }
+
+    const float3 viewDirectionUnit = normalize(-rayFrame.centerRay);
+    const float normalDotView = dot(resolvedNormalUnit, viewDirectionUnit);
+    if (!surfel.organicFoliage && normalDotView < 0.05) {
+        resolvedNormalUnit = normalize(resolvedNormalUnit + viewDirectionUnit * (0.05 - normalDotView));
+    }
+
+    // Smooth sub-pixel fade (< 1.55 px) into pre-resolved Band A SDF + Toksvig (2005) specular AA roughness widening.
+    const float coverageFade = smoothstep(0.65, 1.55, projection.projectedDiameterPixels);
+    float unresolvedNormalVariance = (1.0 - smoothstep(1.15, 3.80, projection.projectedDiameterPixels)) * 0.14;
+    bool resolvedOrganicFoliage = surfel.organicFoliage;
+
+    if (coverageFade < 0.999) {
+        const ResolvedSurfaceSample previousSample = resolvedSurfaceBuffer[pixelLinearIndex];
+        const uint previousChannel = (previousSample.word2.z >> 24u) & 0xFFu;
+        if (previousChannel == visibilityChannelSparseSignedDistanceField) {
+            const float3 previousNormalUnit = unpackOctahedralUnitNormalSnorm16(previousSample.word0.x);
+            const float2 previousAlbedoRG = unpackHalf2Words(previousSample.word0.y);
+            const float2 previousAlbedoBOcclusion = unpackHalf2Words(previousSample.word0.z);
+            const float3 previousAlbedoRgb = float3(previousAlbedoRG.x, previousAlbedoRG.y, previousAlbedoBOcclusion.x);
+            const float4 previousOptics = unpackUnorm8x4Words(previousSample.word0.w);
+
+            const float normalDivergence = 1.0 - saturate(dot(resolvedNormalUnit, previousNormalUnit));
+            unresolvedNormalVariance += (1.0 - coverageFade) * normalDivergence * 0.55;
+            resolvedAlbedoRgb = lerp(previousAlbedoRgb, resolvedAlbedoRgb, coverageFade);
+            resolvedNormalUnit = normalize(lerp(previousNormalUnit, resolvedNormalUnit, coverageFade));
+            resolvedRoughness = lerp(previousOptics.x, resolvedRoughness, coverageFade);
+            localOcclusion = lerp(saturate(previousAlbedoBOcclusion.y), localOcclusion, coverageFade);
+            cavityAmbientOcclusion = lerp(1.0, cavityAmbientOcclusion, coverageFade);
+            surfaceWetness = lerp(previousOptics.y, surfaceWetness, coverageFade);
+            resolvedOrganicFoliage = resolvedOrganicFoliage && (coverageFade > 0.35);
+        }
+    }
+
+    resolvedRoughness =
+        clamp(sqrt(resolvedRoughness * resolvedRoughness + unresolvedNormalVariance * (1.0 - 0.50 * surfaceWetness)),
+              0.12, 0.98);
+
+    ResolvedSurfaceSample sample;
+    sample.word0 = uint4(
+        packOctahedralUnitNormalSnorm16(resolvedNormalUnit),
+        packHalf2Words(resolvedAlbedoRgb.xy),
+        packHalf2Words(float2(resolvedAlbedoRgb.z, localOcclusion)),
+        packUnorm8x4Words(float4(resolvedRoughness, heightFraction, cavityAmbientOcclusion,
+                                 resolvedOrganicFoliage ? 1.0 : 0.0)));
+    sample.word1 = uint4(
+        packHalf2Words(float2(surfaceWetness, unresolvedNormalVariance)),
+        0u,
+        0u,
+        0u);
+    sample.word2 = uint4(0u, 0u, (visibilityChannelThreeDimensionalSurfel & 0xFFu) << 24u, 0u);
+
+    visibilityPayloadTexture.Store(
+        pixelCoordinate,
+        uint2((visibilityChannelThreeDimensionalSurfel << visibilityChannelShiftBits) |
+                  (surfelPoolIndex & visibilityDrawIdentifierMask),
+              winnerIdentifier));
+    resolvedSurfaceBuffer[pixelLinearIndex] = sample;
+}

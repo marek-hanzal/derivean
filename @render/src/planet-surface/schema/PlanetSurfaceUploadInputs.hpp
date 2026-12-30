@@ -1,7 +1,5 @@
 #pragma once
 
-#include "archetype-instances/fn/StreamNearFieldArchetypeInstances.hpp"
-#include "archetype-instances/service/ArchetypeInstanceRenderer.hpp"
 #include "planet-surface/schema/PlanetSurfaceDrawOptions.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
@@ -24,6 +22,10 @@ namespace gpuMeshlets {
 class GpuTerrainMeshletRenderer;
 }
 
+namespace gpuSurfels {
+class GpuSurfelRenderer;
+}
+
 namespace sparseSdf {
 class SparseSignedDistanceRenderer;
 }
@@ -33,7 +35,7 @@ namespace world {
 class DynamicSurfaceVoxelRenderer;
 class VolumetricPlumeRenderer;
 
-// Bundled non-owning inputs for GPU meshlet synthesis, GPU fluid synthesis, near-field clutter streaming,
+// Bundled non-owning inputs for GPU meshlet synthesis, GPU fluid synthesis, GPU 3D surfel scatter,
 // dynamic voxel, and volumetric plume GPU uploads.
 struct PlanetSurfaceUploadInputs {
     SDL_GPUDevice* device = nullptr;
@@ -43,8 +45,7 @@ struct PlanetSurfaceUploadInputs {
     sparseSdf::SparseSignedDistanceRenderer* sparseSignedDistanceRenderer = nullptr;
     gpuMeshlets::GpuTerrainMeshletRenderer* gpuTerrainMeshletRenderer = nullptr;
     gpuFluid::GpuFluidRenderer* gpuFluidRenderer = nullptr;
-    archetypeInstances::ArchetypeInstanceRenderer* archetypeInstanceRenderer = nullptr;
-    archetypeInstances::NearFieldArchetypeInstanceCache* nearFieldInstanceCache = nullptr;
+    gpuSurfels::GpuSurfelRenderer* gpuSurfelRenderer = nullptr;
     DynamicSurfaceVoxelRenderer* dynamicVoxelRenderer = nullptr;
     VolumetricPlumeRenderer* volumetricPlumeRenderer = nullptr;
     const engine::surfaceExplorer::SurfaceExplorer* explorer = nullptr;

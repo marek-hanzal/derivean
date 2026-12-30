@@ -31,20 +31,6 @@ namespace derivean::engine::test::detail {
                                                        .distanceToObserverMeters = 20.0,
                                                        .horizontalFilterWidthMeters = 0.25,
                                                        .metersPerPixel = 0.04});
-    const ArchetypeCompositeSample moltenHalfBudget =
-        evaluateArchetypeHierarchy(moltenSurfaceQuery, moltenContext, LiveArchetypeEvents{},
-                                   ArchetypeLodContext{.lodLevel = 1U,
-                                                       .tileEdgeMeters = 32.0,
-                                                       .distanceToObserverMeters = 130.0,
-                                                       .horizontalFilterWidthMeters = 0.50,
-                                                       .metersPerPixel = 0.07});
-    const ArchetypeCompositeSample moltenZeroBudget =
-        evaluateArchetypeHierarchy(moltenSurfaceQuery, moltenContext, LiveArchetypeEvents{},
-                                   ArchetypeLodContext{.lodLevel = 3U,
-                                                       .tileEdgeMeters = 128.0,
-                                                       .distanceToObserverMeters = 600.0,
-                                                       .horizontalFilterWidthMeters = 2.0,
-                                                       .metersPerPixel = 0.80});
 
     WorldArchetypeContext solidifiedContext = moltenContext;
     solidifiedContext.surfaceTemperatureKelvin = 320.0;
@@ -137,9 +123,7 @@ namespace derivean::engine::test::detail {
         moltenFullBudget.regionalWeights.primaryIdentifier == ArchetypeIdentifier::MoltenSilicateOcean &&
         !moltenFullBudget.regionalWeights.isFallback && !moltenFullBudget.volume.isFallbackGrey &&
         moltenFullBudget.fluid.hasFluid && moltenFullBudget.fluid.fluidMeltFraction > 0.70f &&
-        moltenFullBudget.fluid.coolingCrustSkinFraction > 0.40f && moltenZeroBudget.instances.empty() &&
-        !moltenHalfBudget.instances.empty() && moltenFullBudget.instances.size() >= moltenHalfBudget.instances.size() &&
-        moltenFullBudget.instances.size() <= maximumInstancesPerArchetypeSample && !solidifiedSample.fluid.hasFluid &&
+        moltenFullBudget.fluid.coolingCrustSkinFraction > 0.40f && !solidifiedSample.fluid.hasFluid &&
         solidifiedSample.regionalWeights.primaryIdentifier == ArchetypeIdentifier::Fallback && sawCoolDarkSlabTop &&
         sawHotRecessedRift && (maximumSlabReliefMeters - minimumSlabReliefMeters) >= 2.20 &&
         solidPlateCoverageFraction >= 0.55 && solidPlateCoverageFraction <= 0.88 &&
@@ -182,9 +166,7 @@ namespace derivean::engine::test::detail {
                             std::abs(waterSample.fluid.surfaceIceCoverFraction - 0.65f) < 1.0e-5f &&
                             waterSample.fluid.fluidMeltFraction == 0.0f &&
                             waterSample.fluid.opticalAbsorptionRgb == pureLiquidWaterOpticalAbsorptionRgb &&
-                            std::abs(waterSample.volume.biogenicCarbonateFraction - 0.70f) < 1.0e-5f &&
-                            !waterSample.instances.empty() &&
-                            waterSample.instances.front().categoryCode == microClutterCategoryCarbonateRubble;
+                            std::abs(waterSample.volume.biogenicCarbonateFraction - 0.70f) < 1.0e-5f;
     if (!waterValid) {
         std::fprintf(stderr, "[FAIL] TerrainArchetypeTests: LiquidWaterOcean + sea ice check failed\n");
         return false;
@@ -196,11 +178,10 @@ namespace derivean::engine::test::detail {
     const ArchetypeCompositeSample forcedFallbackSample = evaluateArchetypeHierarchy(
         moltenSurfaceQuery, moltenContext, LiveArchetypeEvents{}, ArchetypeLodContext{}, forceFallback);
 
-    ArchetypeDebugSettings disableFluidAndInstances{};
-    disableFluidAndInstances.enableFluidChannel = false;
-    disableFluidAndInstances.enableInstanceChannel = false;
+    ArchetypeDebugSettings disableFluid{};
+    disableFluid.enableFluidChannel = false;
     const ArchetypeCompositeSample channelMutedSample = evaluateArchetypeHierarchy(
-        moltenSurfaceQuery, moltenContext, LiveArchetypeEvents{}, ArchetypeLodContext{}, disableFluidAndInstances);
+        moltenSurfaceQuery, moltenContext, LiveArchetypeEvents{}, ArchetypeLodContext{}, disableFluid);
 
     ArchetypeDebugSettings maskOutMolten{};
     maskOutMolten.enabledArchetypeBitmask =
@@ -211,9 +192,9 @@ namespace derivean::engine::test::detail {
     const bool togglesValid =
         forcedFallbackSample.regionalWeights.isFallback && forcedFallbackSample.volume.isFallbackGrey &&
         forcedFallbackSample.volume.linearAlbedoRgb == fallbackLinearAlbedoRgb &&
-        !forcedFallbackSample.fluid.hasFluid && forcedFallbackSample.instances.empty() &&
+        !forcedFallbackSample.fluid.hasFluid &&
         channelMutedSample.regionalWeights.primaryIdentifier == ArchetypeIdentifier::MoltenSilicateOcean &&
-        !channelMutedSample.fluid.hasFluid && channelMutedSample.instances.empty() &&
+        !channelMutedSample.fluid.hasFluid &&
         maskedSample.regionalWeights.primaryIdentifier == ArchetypeIdentifier::Fallback && !maskedSample.fluid.hasFluid;
     if (!togglesValid) {
         std::fprintf(stderr, "[FAIL] TerrainArchetypeTests: debug toggle overrides failed\n");

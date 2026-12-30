@@ -3,7 +3,6 @@
 #include "terrain-archetypes/TerrainArchetypeTestHelpers.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeHierarchy.hpp"
 #include "terrain-archetypes/fn/EvaluateLocalFeatureArchetype.hpp"
-#include "terrain-archetypes/fn/EvaluateMicroClutterArchetype.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
 
 #include <cmath>
@@ -101,43 +100,12 @@ namespace derivean::engine::test::detail {
     const bool threeDimensionalSelfGated = farCanyon.volume.threeDimensionalDetailAmplitudeMeters == 0.0f &&
                                            coarseCanyon.volume.threeDimensionalDetailAmplitudeMeters == 0.0f;
 
-    // 3. Micro-clutter self-gating: emits near the observer and emits strictly zero instances past 160 m or 0.16 m/px.
-    WorldArchetypeContext moltenContext{};
-    moltenContext.unitDirection = core::normalizeVector(core::Vector3Double{0.6, 0.8, 0.0});
-    moltenContext.planetRadiusMeters = defaultPlanetRadiusMeters;
-    moltenContext.elevationMeters = 100.0;
-    moltenContext.worldPositionMeters = makeRadialQueryPosition(moltenContext, 0.0);
-    moltenContext.surfaceTemperatureKelvin = 1'650.0;
-    moltenContext.surfaceLiquidFraction = 0.72;
-    moltenContext.crustalTotalThicknessMeters = 2'000.0;
-    moltenContext.planetSeed = 1337U;
-    moltenContext.columnIndex = 12U;
-
-    const ArchetypeCompositeSample nearClutter = evaluateArchetypeHierarchy(
-        moltenContext.worldPositionMeters, moltenContext, LiveArchetypeEvents{}, nearLodContext);
-    const ArchetypeCompositeSample farDistanceClutter =
-        evaluateArchetypeHierarchy(moltenContext.worldPositionMeters, moltenContext, LiveArchetypeEvents{},
-                                   ArchetypeLodContext{.lodLevel = 1U,
-                                                       .tileEdgeMeters = 32.0,
-                                                       .distanceToObserverMeters = 220.0,
-                                                       .horizontalFilterWidthMeters = 0.50,
-                                                       .metersPerPixel = 0.05});
-    const ArchetypeCompositeSample coarsePixelClutter =
-        evaluateArchetypeHierarchy(moltenContext.worldPositionMeters, moltenContext, LiveArchetypeEvents{},
-                                   ArchetypeLodContext{.lodLevel = 0U,
-                                                       .tileEdgeMeters = 16.0,
-                                                       .distanceToObserverMeters = 40.0,
-                                                       .horizontalFilterWidthMeters = 0.25,
-                                                       .metersPerPixel = 0.25});
-    const bool clutterSelfGated =
-        !nearClutter.instances.empty() && farDistanceClutter.instances.empty() && coarsePixelClutter.instances.empty();
-
-    if (!macroHeightPreservedToHorizon || !threeDimensionalSelfGated || !clutterSelfGated) {
+    if (!macroHeightPreservedToHorizon || !threeDimensionalSelfGated) {
         std::fprintf(stderr,
                      "[FAIL] TerrainArchetypeTests: ArchetypeLodContext self-gating failed "
-                     "(macroHorizon=%d elevNear=%.1fm elev524km=%.1fm, threeDimensionalGate=%d, clutterGate=%d)\n",
+                     "(macroHorizon=%d elevNear=%.1fm elev524km=%.1fm, threeDimensionalGate=%d)\n",
                      macroHeightPreservedToHorizon ? 1 : 0, nearAlpineElevation, horizonAlpineElevation,
-                     threeDimensionalSelfGated ? 1 : 0, clutterSelfGated ? 1 : 0);
+                     threeDimensionalSelfGated ? 1 : 0);
         return false;
     }
     return true;

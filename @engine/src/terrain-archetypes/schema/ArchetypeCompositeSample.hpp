@@ -1,20 +1,17 @@
 #pragma once
 
 #include "terrain-archetypes/schema/ArchetypeFluidSample.hpp"
-#include "terrain-archetypes/schema/ArchetypeInstanceRecord.hpp"
 #include "terrain-archetypes/schema/ArchetypeVolumeSample.hpp"
 #include "terrain-archetypes/schema/RegionalArchetypeWeights.hpp"
 
-#include <vector>
-
 namespace derivean::engine::terrainArchetypes {
 
-// Full composed output of the 4-layer terrain archetype hierarchy (World -> Region -> Local -> Micro).
+// Composed output of the 3-layer terrain archetype hierarchy (World -> Region -> Local).
+// Near-field organic/granular micro-surface relief is synthesized 100% on GPU by @render/src/gpu-surfels/.
 struct ArchetypeCompositeSample {
     RegionalArchetypeWeights regionalWeights{};
     ArchetypeVolumeSample volume{};
     ArchetypeFluidSample fluid{};
-    std::vector<ArchetypeInstanceRecord> instances;
 
     bool operator==(const ArchetypeCompositeSample&) const = default;
 };

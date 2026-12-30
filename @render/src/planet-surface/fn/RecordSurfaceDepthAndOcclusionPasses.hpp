@@ -1,15 +1,15 @@
-// Cohesive pass-recording header (288 lines): sequences 4-cascade GPU macro shadows, 2-pass Reversed-Z Hi-Z
-// Visibility Buffer opaque rasterization (Band A Sparse SDF + Band B/C GPU Meshlets + Opaque Fluid + Near-Field
-// Instances + Dynamic Voxels), analytical Visibility Buffer compute resolve, and SSAO depth-normal generation.
+// Cohesive pass-recording header (280 lines): sequences 4-cascade GPU macro shadows, 2-pass Reversed-Z Hi-Z
+// Visibility Buffer opaque rasterization (Band A Sparse SDF + Band A 3D Surfels + Band B/C GPU Meshlets + Opaque
+// Fluid + Dynamic Voxels), analytical Visibility Buffer compute resolve, and SSAO depth-normal generation.
 #pragma once
 
-#include "archetype-instances/service/ArchetypeInstanceRenderer.hpp"
 #include "cascade-shadows/constant/CascadeShadowSettings.hpp"
 #include "cascade-shadows/fn/BuildCascadeShadowPlan.hpp"
 #include "cascade-shadows/schema/CascadeShadowShaderUniforms.hpp"
 #include "cascade-shadows/service/CascadeShadowRenderer.hpp"
 #include "gpu-fluid/service/GpuFluidRenderer.hpp"
 #include "gpu-meshlets/service/GpuTerrainMeshletRenderer.hpp"
+#include "gpu-surfels/service/GpuSurfelRenderer.hpp"
 #include "planet-surface/schema/PlanetSurfacePassInputs.hpp"
 #include "planet-surface/schema/PlanetSurfacePreparedFrame.hpp"
 #include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"
@@ -28,7 +28,7 @@
 namespace derivean::render::world {
 
 // Single opaque depth draw hook used by 4-cascade directional shadow maps (GPU terrain meshlets, opaque fluid,
-// near-field clutter instances, and dynamic surface voxels).
+// and dynamic surface voxels).
 inline void recordOpaqueSurfaceShadowGeometry(SDL_GPURenderPass* depthRenderPass, SDL_GPUCommandBuffer* commandBuffer,
                                               const PlanetSurfacePassInputs& inputs,
                                               const PlanetSurfaceUniforms& passUniforms,
@@ -41,9 +41,6 @@ inline void recordOpaqueSurfaceShadowGeometry(SDL_GPURenderPass* depthRenderPass
                 inputs.gpuTerrainMeshletRenderer->staticMeshletIndexBuffer(), cascadeIndex);
         }
     }
-    if (inputs.archetypeInstanceRenderer != nullptr && inputs.archetypeInstanceRenderer->hasShadowCastingInstances()) {
-        inputs.archetypeInstanceRenderer->drawDepthOnly(depthRenderPass, commandBuffer, passUniforms, depthPassMode);
-    }
     if (inputs.dynamicVoxelRenderer != nullptr && inputs.dynamicVoxelRenderer->uploadedInstanceCount() != 0U) {
         inputs.dynamicVoxelRenderer->drawDepthOnly(depthRenderPass, commandBuffer, passUniforms, depthPassMode);
     }
@@ -51,24 +48,20 @@ inline void recordOpaqueSurfaceShadowGeometry(SDL_GPURenderPass* depthRenderPass
 
 // Encodes GPU meshlet + fluid frustum/Hi-Z culling, 4-cascade macro shadow maps (4.8 km), 2-pass Reversed-Z Hi-Z
 // hardware Visibility Buffer rasterization (zero disocclusion popping!), Band A Sparse 3D SDF compute raymarching,
-// Final shared Reversed-Z Hi-Z pyramid build (reused by translucent fluid cull, next-frame Pass 1, and #616 Surfels),
+// Final shared Reversed-Z Hi-Z pyramid build, Phase 3 (#616) 3D Surfel Compute Software Rasterizer + Channel 7 resolve,
 // half-resolution compute GTAO, and analytical per-channel compute surface resolve.
 [[nodiscard]] inline bool recordSurfaceShadowVisibilityAndOcclusion(
     const PlanetSurfacePassInputs& inputs, const PlanetSurfaceUniforms& surfaceUniforms,
     const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms, std::uint32_t resolvedDepthWidthPixels,
-    std::uint32_t resolvedDepthHeightPixels, bool hasOpaqueTerrain, bool hasOpaqueFluid, bool hasArchetypeInstances,
-    bool hasDynamicVoxels, CascadeShadowShaderUniforms& cascadeShadowUniformsOut,
-    bool& visibilityResolvedOut) noexcept {
+    std::uint32_t resolvedDepthHeightPixels, bool hasOpaqueTerrain, bool hasOpaqueFluid, bool hasDynamicVoxels,
+    CascadeShadowShaderUniforms& cascadeShadowUniformsOut, bool& visibilityResolvedOut) noexcept {
     visibilityResolvedOut = false;
     const PlanetSurfaceDrawOptions& options = *inputs.drawOptions;
     const PlanetSurfacePreparedFrame& preparedFrame = *inputs.preparedFrame;
     const bool hasSparseSdfBandA = inputs.sparseSignedDistanceRenderer != nullptr &&
                                    inputs.sparseSignedDistanceRenderer->isActiveForCurrentFrame();
-    const bool hasInstanceShadows =
-        inputs.archetypeInstanceRenderer != nullptr && inputs.archetypeInstanceRenderer->hasShadowCastingInstances();
-    const bool hasShadowGeometry = hasOpaqueTerrain || hasOpaqueFluid || hasInstanceShadows || hasDynamicVoxels;
-    const bool hasOpaqueGeometry =
-        hasOpaqueTerrain || hasOpaqueFluid || hasArchetypeInstances || hasDynamicVoxels || hasSparseSdfBandA;
+    const bool hasShadowGeometry = hasOpaqueTerrain || hasOpaqueFluid || hasDynamicVoxels;
+    const bool hasOpaqueGeometry = hasOpaqueTerrain || hasOpaqueFluid || hasDynamicVoxels || hasSparseSdfBandA;
     const bool hasResolvedDepthExtent = resolvedDepthWidthPixels > 0U && resolvedDepthHeightPixels > 0U;
     const float farPlaneMeters = 4.0f * static_cast<float>(engine::surfaceExplorer::outerSurfaceChartExtentMeters);
 
@@ -151,11 +144,6 @@ inline void recordOpaqueSurfaceShadowGeometry(SDL_GPURenderPass* depthRenderPass
             inputs.gpuFluidRenderer->attachOpaqueVisibilityChannelBindings(
                 channelBindings, inputs.gpuTerrainMeshletRenderer->staticMeshletIndexBuffer());
         }
-        std::uint32_t archetypeInstanceFirstDrawIdentifier = 0U;
-        if (hasArchetypeInstances && inputs.archetypeInstanceRenderer != nullptr) {
-            archetypeInstanceFirstDrawIdentifier =
-                inputs.archetypeInstanceRenderer->collectVisibilityDraws(drawRecords, channelBindings);
-        }
         std::uint32_t dynamicVoxelFirstDrawIdentifier = 0U;
         if (hasDynamicVoxels && inputs.dynamicVoxelRenderer != nullptr) {
             dynamicVoxelFirstDrawIdentifier =
@@ -181,13 +169,6 @@ inline void recordOpaqueSurfaceShadowGeometry(SDL_GPURenderPass* depthRenderPass
                         visibilityPass, inputs.commandBuffer, surfaceUniforms,
                         inputs.gpuTerrainMeshletRenderer->staticMeshletIndexBuffer());
                 }
-            }
-            if (hasArchetypeInstances && inputs.archetypeInstanceRenderer != nullptr) {
-                inputs.archetypeInstanceRenderer->drawVisibility(
-                    visibilityPass, inputs.commandBuffer, surfaceUniforms,
-                    visibilityRenderer.pipelines().archetypeInstanceSolidVisibilityPipeline,
-                    visibilityRenderer.pipelines().archetypeInstanceDoubleSidedVisibilityPipeline,
-                    archetypeInstanceFirstDrawIdentifier);
             }
             if (hasDynamicVoxels && inputs.dynamicVoxelRenderer != nullptr) {
                 inputs.dynamicVoxelRenderer->drawVisibility(
@@ -240,12 +221,28 @@ inline void recordOpaqueSurfaceShadowGeometry(SDL_GPURenderPass* depthRenderPass
             }
 
             // Build Final Reversed-Z Hi-Z Pyramid from complete merged opaque depth (Band A + Band B/C + Opaque Fluid
-            // + Instances + Dynamic Voxels) — shared by translucent fluid cull, next frame Pass 1, and #616 Surfels!
+            // + Dynamic Voxels) — shared by translucent fluid cull, next frame Pass 1, and Phase 3 (#616) 3D Surfels!
             if (!visibilityRenderer.recordBuildHiZPyramidPass(inputs.commandBuffer)) {
                 return false;
             }
             visibilityRenderer.stageHiZFrameCommit(surfaceUniforms.viewProjection, currentEyeProjectedMeters,
                                                    currentCameraLookUnit, currentFrameIdentity, options.viewport);
+
+            // Phase 3 (#616) Band A 3D Surfels: Frustum + Current-Frame Hi-Z cull -> 2-subpass 32-bit small-surfel
+            // rasterizer + 16x16 screen-tile groupshared large-surfel rasterizer -> Channel 7 resolve BEFORE GTAO!
+            const bool hasGpuSurfels = hasSparseSdfBandA && inputs.gpuSurfelRenderer != nullptr &&
+                                       inputs.gpuSurfelRenderer->isActiveForCurrentFrame();
+            if (hasGpuSurfels) {
+                if (!visibilityRenderer.ensureSurfelWinnerBuffer() ||
+                    !inputs.gpuSurfelRenderer->recordSurfelVisibilityPasses(
+                        inputs.commandBuffer, visibilityRenderer.resources(), cameraFrameUniforms, surfaceUniforms,
+                        *inputs.sparseSignedDistanceRenderer, visibilityRenderer.hiZPyramidTexture(),
+                        visibilityRenderer.hiZWidthPixels(), visibilityRenderer.hiZHeightPixels(),
+                        visibilityRenderer.hiZPyramidMipCount(), cascadeShadowNearPlaneMeters, farPlaneMeters,
+                        options.viewport)) {
+                    return false;
+                }
+            }
 
             if (inputs.gpuFluidRenderer != nullptr && inputs.gpuFluidRenderer->hasDrawableTranslucentFluid()) {
                 if (!inputs.gpuFluidRenderer->cullTranslucentFluidAgainstHiZ(
@@ -265,8 +262,9 @@ inline void recordOpaqueSurfaceShadowGeometry(SDL_GPURenderPass* depthRenderPass
                     return false;
                 }
             }
-            if (!visibilityRenderer.recordResolveVisibilitySurfacePass(
-                    inputs.commandBuffer, cameraFrameUniforms, surfaceUniforms, channelBindings, hasSparseSdfBandA)) {
+            if (!visibilityRenderer.recordResolveVisibilitySurfacePass(inputs.commandBuffer, cameraFrameUniforms,
+                                                                       surfaceUniforms, channelBindings,
+                                                                       hasSparseSdfBandA || hasGpuSurfels)) {
                 return false;
             }
             visibilityResolvedOut = true;
