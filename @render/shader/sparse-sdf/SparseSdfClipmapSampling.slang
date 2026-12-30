@@ -100,7 +100,7 @@ GpuColumnContextCell loadColumnContextCellFromBuffer(ColumnContextClipmapBuffer 
 GpuGeologicalStackRecipe loadGeologicalStackRecipeFromBuffer(GeologicalStackRecipeBuffer recipeBuffer,
                                                              uint recipeIndex) {
 #ifdef DERIVEAN_DXIL
-    return recipeBuffer.Load<GpuGeologicalStackRecipe>(recipeIndex * 208u);
+    return recipeBuffer.Load<GpuGeologicalStackRecipe>(recipeIndex * sparseSdfGeologicalStackRecipeByteStride);
 #else
     return recipeBuffer[recipeIndex];
 #endif
@@ -208,4 +208,15 @@ float2 sampleColumnElevationAndSlope(SparseSdfGridUniforms grid, ColumnContextCl
                           corners.coarseRingBlendWeight);
     }
     return fineSample;
+}
+
+float2 sampleColumnElevationGradientXZ(SparseSdfGridUniforms grid, ColumnContextClipmapBuffer clipmapBuffer,
+                                       float2 chartXZ, float centerElevationMeters) {
+    const float sampleStepMeters = 0.5;
+    const float eastElevationMeters =
+        sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ + float2(sampleStepMeters, 0.0)).x;
+    const float southElevationMeters =
+        sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ + float2(0.0, sampleStepMeters)).x;
+    return float2((eastElevationMeters - centerElevationMeters) * (1.0 / sampleStepMeters),
+                  (southElevationMeters - centerElevationMeters) * (1.0 / sampleStepMeters));
 }

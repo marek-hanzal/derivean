@@ -3,11 +3,15 @@
 #pragma once
 
 #include "sparse-sdf/VolumeStackHorizons.slang"
+#include "sparse-sdf/VolumeStackPrismaticAndMegablocks.slang"
 #include "sparse-sdf/VolumeStackWarp.slang"
 
 struct FractureBreakupResult {
     float signedDistanceMeters;
     float fractureProximity;
+    float exposedBlockRockMask;
+    float blockAlbedoModulation;
+    float blockMineralTintBias;
 };
 
 struct PrecomputedJointPlaneAxis {
@@ -23,6 +27,7 @@ struct FractureCenterCache {
     PrecomputedJointPlaneAxis planeZero;
     PrecomputedJointPlaneAxis planeOne;
     PrecomputedJointPlaneAxis planeTwo;
+    PrismaticAndMegablockCenterCache prismaticAndMegablockCache;
 };
 
 PrecomputedJointPlaneAxis buildPrecomputedJointPlaneAxis(SparseSdfGridUniforms grid, float3 chartNormalUnit,
@@ -68,9 +73,10 @@ float evaluatePrecomputedJointPlaneCreviceDepth(float3 localWorldPointMeters, Pr
     return apertureMeters * (0.72 * slotProfile * slotProfile + 0.28 * shoulderProfile);
 }
 
-FractureCenterCache prepareFractureCenterCache3D(SparseSdfGridUniforms grid, float3 chartPointMeters,
-                                                 GpuGeologicalStackRecipe recipe, StratigraphicWarpSample warpSample,
-                                                 bool computeGradient) {
+FractureCenterCache prepareFractureCenterCacheWithContext3D(
+    SparseSdfGridUniforms grid, float3 chartPointMeters, GpuColumnContextCell columnContext,
+    GpuGeologicalStackRecipe recipe, StratigraphicWarpSample warpSample, bool computeGradient,
+    bool capturePrismaticAndMegablockCells) {
     FractureCenterCache cache;
     const uint jointSetCount = uint(round(max(recipe.pass3ArchAndPrecipitate.w, 0.0)));
     cache.jointSetCount = jointSetCount;
@@ -78,6 +84,8 @@ FractureCenterCache prepareFractureCenterCache3D(SparseSdfGridUniforms grid, flo
     cache.planeZero = buildPrecomputedJointPlaneAxis(grid, float3(0.0, 1.0, 0.0), 0.0);
     cache.planeOne = cache.planeZero;
     cache.planeTwo = cache.planeZero;
+    cache.prismaticAndMegablockCache = preparePrismaticAndMegablockCenterCache3D(
+        grid, chartPointMeters, columnContext, recipe, capturePrismaticAndMegablockCells);
 
     const float fractureAperture = max(recipe.pass4FracturePrimary.w, 0.0);
     if (jointSetCount == 0u || fractureAperture <= 1.0e-4) {
@@ -114,95 +122,115 @@ FractureCenterCache prepareFractureCenterCache3D(SparseSdfGridUniforms grid, flo
     return cache;
 }
 
-FractureBreakupResult evaluateFractureBreakupFromCache3D(SparseSdfGridUniforms grid, float currentSignedDistanceMeters,
-                                                         GpuColumnContextCell columnContext,
-                                                         GpuGeologicalStackRecipe recipe,
-                                                         StratigraphicWarpSample warpSample,
-                                                         StratigraphicHorizonSample horizonSample,
-                                                         float bandACarvingEnvelope, FractureCenterCache cache,
-                                                         float3 offsetFromCenterMeters) {
+FractureCenterCache prepareFractureCenterCache3D(SparseSdfGridUniforms grid, float3 chartPointMeters,
+                                                 GpuGeologicalStackRecipe recipe, StratigraphicWarpSample warpSample,
+                                                 bool computeGradient) {
+    GpuColumnContextCell emptyContext = (GpuColumnContextCell)0;
+    return prepareFractureCenterCacheWithContext3D(
+        grid, chartPointMeters, emptyContext, recipe, warpSample, computeGradient, false);
+}
+
+FractureBreakupResult evaluateFractureBreakupFromCache3D(
+    SparseSdfGridUniforms grid, float3 chartPointMeters, float currentSignedDistanceMeters,
+    GpuColumnContextCell columnContext, GpuGeologicalStackRecipe recipe, StratigraphicWarpSample warpSample,
+    StratigraphicHorizonSample horizonSample, float bandACarvingEnvelope, FractureCenterCache cache,
+    float3 offsetFromCenterMeters, float2 terrainGradientXZ = float2(0.0, 0.0)) {
     FractureBreakupResult result;
     result.signedDistanceMeters = currentSignedDistanceMeters;
     result.fractureProximity = warpSample.faultProximity * bandACarvingEnvelope;
+    result.exposedBlockRockMask = 0.0;
+    result.blockAlbedoModulation = 1.0;
+    result.blockMineralTintBias = 0.0;
 
     const float fractureAperture = max(recipe.pass4FracturePrimary.w, 0.0);
     const float activeWeight = saturate(columnContext.gatesAndExposure.z) * bandACarvingEnvelope;
-    if (cache.jointSetCount == 0u || fractureAperture <= 1.0e-4 || activeWeight <= 1.0e-4) {
-        return result;
-    }
-
     const float nearSurfaceMask = 1.0 - smoothstep(2.5, 9.0, abs(currentSignedDistanceMeters));
-    if (nearSurfaceMask <= 1.0e-4) {
-        return result;
+    if (cache.jointSetCount > 0u && fractureAperture > 1.0e-4 && activeWeight > 1.0e-4 && nearSurfaceMask > 1.0e-4) {
+        const float damage = saturate(columnContext.tectonicAndClimate.y);
+        const float effectiveBrittleness =
+            saturate(horizonSample.brittleness * (0.45 + 0.55 * damage) + 0.20 * warpSample.faultProximity);
+        const float breakupThreshold = saturate(recipe.pass4And5Talus.x);
+        const float slopeGradient = max(columnContext.elevationAndWater.w, 0.0);
+        const float exposedRockSlopeGate = lerp(0.18, 1.0, smoothstep(0.28, 0.78, slopeGradient));
+        const float fractureGate =
+            smoothstep(breakupThreshold * 0.45, breakupThreshold + 0.30, effectiveBrittleness) *
+            lerp(0.35, 1.0, saturate(columnContext.gatesAndExposure.y)) * exposedRockSlopeGate * activeWeight *
+            nearSurfaceMask;
+        if (fractureGate > 1.0e-4) {
+            const float3 warpedPoint = warpSample.warpedChartPointMeters;
+            const float3 localWorldPointMeters =
+                grid.anchorWorldFractionAndSeedHigh.xyz +
+                warpedPoint.x * grid.chartEastWorldAndRadius.xyz +
+                warpedPoint.y * grid.chartUpWorldAndBandACutout.xyz +
+                warpedPoint.z * grid.chartSouthWorldAndBandAOuter.xyz;
+            const float bevelMeters = max(recipe.pass4And5Talus.y, 0.02);
+
+            float proximity0 = 0.0;
+            float maximumCreviceDepth = evaluatePrecomputedJointPlaneCreviceDepth(
+                localWorldPointMeters, cache.planeZero, fractureAperture, bevelMeters, proximity0);
+            float maximumProximity = proximity0;
+
+            if (cache.jointSetCount >= 2u) {
+                float proximity1 = 0.0;
+                const float crevice1 = evaluatePrecomputedJointPlaneCreviceDepth(
+                    localWorldPointMeters, cache.planeOne, fractureAperture * 0.88, bevelMeters, proximity1);
+                maximumCreviceDepth = max(maximumCreviceDepth, crevice1);
+                maximumProximity = max(maximumProximity, proximity1);
+            }
+
+            if (cache.jointSetCount >= 3u) {
+                float proximity2 = 0.0;
+                const float crevice2 = evaluatePrecomputedJointPlaneCreviceDepth(
+                    localWorldPointMeters, cache.planeTwo, fractureAperture * 0.76, bevelMeters, proximity2);
+                maximumCreviceDepth = max(maximumCreviceDepth, crevice2);
+                maximumProximity = max(maximumProximity, proximity2);
+            }
+
+            const float segmentBreak =
+                saturate(cache.segmentBreakValueAndGradient.x +
+                         dot(cache.segmentBreakValueAndGradient.yzw, offsetFromCenterMeters));
+            const float appliedCreviceMeters = maximumCreviceDepth * fractureGate * segmentBreak;
+            result.signedDistanceMeters = currentSignedDistanceMeters + appliedCreviceMeters;
+            result.fractureProximity = saturate(max(result.fractureProximity, maximumProximity * fractureGate));
+        }
     }
 
-    const float damage = saturate(columnContext.tectonicAndClimate.y);
-    const float effectiveBrittleness =
-        saturate(horizonSample.brittleness * (0.45 + 0.55 * damage) + 0.20 * warpSample.faultProximity);
-    const float breakupThreshold = saturate(recipe.pass4And5Talus.x);
-    const float slopeGradient = max(columnContext.elevationAndWater.w, 0.0);
-    const float exposedRockSlopeGate = lerp(0.18, 1.0, smoothstep(0.28, 0.78, slopeGradient));
-    const float fractureGate =
-        smoothstep(breakupThreshold * 0.45, breakupThreshold + 0.30, effectiveBrittleness) *
-        lerp(0.35, 1.0, saturate(columnContext.gatesAndExposure.y)) * exposedRockSlopeGate * activeWeight *
-        nearSurfaceMask;
-    if (fractureGate <= 1.0e-4) {
-        return result;
-    }
-
-    const float3 warpedPoint = warpSample.warpedChartPointMeters;
-    const float3 localWorldPointMeters =
-        grid.anchorWorldFractionAndSeedHigh.xyz +
-        warpedPoint.x * grid.chartEastWorldAndRadius.xyz +
-        warpedPoint.y * grid.chartUpWorldAndBandACutout.xyz +
-        warpedPoint.z * grid.chartSouthWorldAndBandAOuter.xyz;
-    const float bevelMeters = max(recipe.pass4And5Talus.y, 0.02);
-
-    float proximity0 = 0.0;
-    float maximumCreviceDepth = evaluatePrecomputedJointPlaneCreviceDepth(
-        localWorldPointMeters, cache.planeZero, fractureAperture, bevelMeters, proximity0);
-    float maximumProximity = proximity0;
-
-    if (cache.jointSetCount >= 2u) {
-        float proximity1 = 0.0;
-        const float crevice1 = evaluatePrecomputedJointPlaneCreviceDepth(
-            localWorldPointMeters, cache.planeOne, fractureAperture * 0.88, bevelMeters, proximity1);
-        maximumCreviceDepth = max(maximumCreviceDepth, crevice1);
-        maximumProximity = max(maximumProximity, proximity1);
-    }
-
-    if (cache.jointSetCount >= 3u) {
-        float proximity2 = 0.0;
-        const float crevice2 = evaluatePrecomputedJointPlaneCreviceDepth(
-            localWorldPointMeters, cache.planeTwo, fractureAperture * 0.76, bevelMeters, proximity2);
-        maximumCreviceDepth = max(maximumCreviceDepth, crevice2);
-        maximumProximity = max(maximumProximity, proximity2);
-    }
-
-    const float segmentBreak =
-        saturate(cache.segmentBreakValueAndGradient.x +
-                 dot(cache.segmentBreakValueAndGradient.yzw, offsetFromCenterMeters));
-    const float appliedCreviceMeters = maximumCreviceDepth * fractureGate * segmentBreak;
-    result.signedDistanceMeters = currentSignedDistanceMeters + appliedCreviceMeters;
-    result.fractureProximity = saturate(max(result.fractureProximity, maximumProximity * fractureGate));
+    const PrismaticAndMegablockResult pass4BResult = evaluatePrismaticAndMegablockPass4B(
+        grid, chartPointMeters, result.signedDistanceMeters, columnContext, recipe, bandACarvingEnvelope,
+        terrainGradientXZ, cache.prismaticAndMegablockCache);
+    result.signedDistanceMeters = pass4BResult.signedDistanceMeters;
+    result.fractureProximity = saturate(max(result.fractureProximity, pass4BResult.creviceProximity));
+    result.exposedBlockRockMask = pass4BResult.exposedBlockRockMask;
+    result.blockAlbedoModulation = pass4BResult.blockAlbedoModulation;
+    result.blockMineralTintBias = pass4BResult.blockMineralTintBias;
     return result;
 }
 
 FractureBreakupResult evaluateFractureBreakup3D(SparseSdfGridUniforms grid, float3 chartPointMeters,
                                                 float currentSignedDistanceMeters, GpuColumnContextCell columnContext,
                                                 GpuGeologicalStackRecipe recipe, StratigraphicWarpSample warpSample,
-                                                StratigraphicHorizonSample horizonSample, float bandACarvingEnvelope) {
+                                                StratigraphicHorizonSample horizonSample, float bandACarvingEnvelope,
+                                                float2 terrainGradientXZ = float2(0.0, 0.0)) {
     const uint jointSetCount = uint(round(max(recipe.pass3ArchAndPrecipitate.w, 0.0)));
     const float fractureAperture = max(recipe.pass4FracturePrimary.w, 0.0);
     const float activeWeight = saturate(columnContext.gatesAndExposure.z) * bandACarvingEnvelope;
-    if (jointSetCount == 0u || fractureAperture <= 1.0e-4 || activeWeight <= 1.0e-4 ||
-        abs(currentSignedDistanceMeters) >= 9.0) {
+    const bool hasConjugateJoints = (jointSetCount > 0u && fractureAperture > 1.0e-4);
+    const bool hasPrismaticOrBlocks =
+        (recipe.pass4ColumnarCooling.x > 1.0e-3 || recipe.pass4FacetedAndMegablocks.x > 1.0e-3 ||
+         recipe.pass4FacetedAndMegablocks.z > 1.0e-3);
+    if ((!hasConjugateJoints && !hasPrismaticOrBlocks) || activeWeight <= 1.0e-4 ||
+        abs(currentSignedDistanceMeters) >= 12.0) {
         FractureBreakupResult passthrough;
         passthrough.signedDistanceMeters = currentSignedDistanceMeters;
         passthrough.fractureProximity = warpSample.faultProximity * bandACarvingEnvelope;
+        passthrough.exposedBlockRockMask = 0.0;
+        passthrough.blockAlbedoModulation = 1.0;
+        passthrough.blockMineralTintBias = 0.0;
         return passthrough;
     }
-    const FractureCenterCache cache = prepareFractureCenterCache3D(grid, chartPointMeters, recipe, warpSample, false);
-    return evaluateFractureBreakupFromCache3D(grid, currentSignedDistanceMeters, columnContext, recipe, warpSample,
-                                              horizonSample, bandACarvingEnvelope, cache, float3(0.0, 0.0, 0.0));
+    const FractureCenterCache cache = prepareFractureCenterCacheWithContext3D(
+        grid, chartPointMeters, columnContext, recipe, warpSample, false, false);
+    return evaluateFractureBreakupFromCache3D(grid, chartPointMeters, currentSignedDistanceMeters, columnContext,
+                                              recipe, warpSample, horizonSample, bandACarvingEnvelope, cache,
+                                              float3(0.0, 0.0, 0.0), terrainGradientXZ);
 }

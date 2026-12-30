@@ -19,12 +19,12 @@ float evaluateSparseSdfConeSoftShadow(SparseSdfGridUniforms grid, Sampler3D bric
         return 1.0;
     }
 
-    const float3 origin = hitChartPointMeters + hitChartNormalUnit * clamp(0.32 + 0.006 * eyeDistanceMeters, 0.32, 1.05);
+    const float3 origin = hitChartPointMeters + hitChartNormalUnit * clamp(0.45 + 0.008 * eyeDistanceMeters, 0.45, 1.20);
     const float3 inverseSunDirection = computeSafeInverseRayDirection(sunDirectionChartUnit);
-    const float penumbraSharpness = 10.0;
+    const float penumbraSharpness = 7.5;
     float visibility = 1.0;
     float previousDistance = 1.0e4;
-    float rayDistance = 0.45;
+    float rayDistance = 0.65;
     const float maximumShadowDistance = 64.0;
 
     const bool hasBrickVerticalBounds = grid.activeBrickVerticalBoundsAndLapseRate.z > 0.5;
@@ -58,10 +58,10 @@ float evaluateSparseSdfConeSoftShadow(SparseSdfGridUniforms grid, Sampler3D bric
         }
         const float sdfMeters = query.signedDistanceMeters;
         if (sdfMeters < 0.01) {
-            if (stepIndex == 0u) {
-                // Skip self-intersection when voxel quantization places the first probe slightly grazing the surface.
+            if (stepIndex <= 1u) {
+                // Skip coarse voxel-shell grazing self-intersection near analytical sharp polygon surfaces.
                 previousDistance = 1.0e4;
-                rayDistance += max(query.voxelSizeMeters * 1.5, 0.35);
+                rayDistance += max(query.voxelSizeMeters * 1.6, 0.40);
                 continue;
             }
             visibility = 0.0;

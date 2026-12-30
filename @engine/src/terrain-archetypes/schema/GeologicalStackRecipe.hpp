@@ -62,6 +62,16 @@ struct GeologicalStackRecipe {
     double brittleBreakupThreshold = 0.45;
     double sharpEdgeBevelMeters = 0.08;
 
+    // Pass 4b: Prismatic columnar cooling joints, faceted polyhedral rock blocks, and embedded 3D megablocks (2-12 m).
+    double columnarCoolingJointWeight = 0.0;
+    double columnarCoolingCellRadiusMeters = 0.72;
+    double columnarCoolingFanTiltStrength = 0.55;
+    double columnarStepFractureSpacingMeters = 1.60;
+    double facetedPolyhedralBlockWeight = 0.0;
+    double facetedPolyhedralBlockScaleMeters = 5.4;
+    double embeddedMegablockWeight = 0.0;
+    double embeddedMegablockMaximumRadiusMeters = 4.6;
+
     // Pass 5: 3D surficial mantle deposition (repose-bounded talus, root-bound soil cap, leeward/ledge snow).
     double talusReposeAngleDegrees = 35.0;
     double talusDepositThicknessMeters = 2.2;

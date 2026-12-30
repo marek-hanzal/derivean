@@ -67,6 +67,14 @@ namespace derivean::render::sparseSdf {
         .pass5Cryosphere = {toFiniteFloat(recipe.snowAccumulationThicknessMeters),
                             toFiniteFloat(recipe.cryosphereIceMantleThicknessMeters),
                             toFiniteFloat(recipe.cryosphereCrevasseApertureMeters), 0.0f},
+        .pass4ColumnarCooling = {toFiniteFloat(recipe.columnarCoolingJointWeight),
+                                 toFiniteFloat(recipe.columnarCoolingCellRadiusMeters),
+                                 toFiniteFloat(recipe.columnarCoolingFanTiltStrength),
+                                 toFiniteFloat(recipe.columnarStepFractureSpacingMeters)},
+        .pass4FacetedAndMegablocks = {toFiniteFloat(recipe.facetedPolyhedralBlockWeight),
+                                      toFiniteFloat(recipe.facetedPolyhedralBlockScaleMeters),
+                                      toFiniteFloat(recipe.embeddedMegablockWeight),
+                                      toFiniteFloat(recipe.embeddedMegablockMaximumRadiusMeters)},
     };
 }
 

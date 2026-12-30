@@ -73,16 +73,26 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         pixelConeRadiusMeters, metadataCorners, recipe, stratigraphyIndex);
 
     const float hitBandACarvingEnvelope = computeBandACarvingEnvelope(gridUniforms, hitChartPointMeters);
+    const float2 terrainGradientXZ = sampleColumnElevationGradientXZ(
+        gridUniforms, columnContextClipmap, hitChartPointMeters.xz, columnContext.elevationAndWater.x);
+    const bool hasSharpBlockRecipe =
+        (recipe.pass4ColumnarCooling.x > 0.05 || recipe.pass4FacetedAndMegablocks.x > 0.05 ||
+         recipe.pass4FacetedAndMegablocks.z > 0.05) &&
+        rayDistanceMeters < 52.0;
+    const float sdfFilterWidthMeters = hasSharpBlockRecipe ? min(pixelConeRadiusMeters, 0.012) : pixelConeRadiusMeters;
+
     StratigraphicHorizonSample centerHorizonSample;
     const VolumeStackTetrahedronCache centerCache = prepareVolumeStackTetrahedronCache(
         gridUniforms, hitChartPointMeters, columnContext, recipe, stratigraphyRecords, stratigraphyIndex,
-        pixelConeRadiusMeters, hitBandACarvingEnvelope, centerHorizonSample);
+        sdfFilterWidthMeters, hitBandACarvingEnvelope, centerHorizonSample);
     centerHorizonSample = blendStratigraphicHorizonSampleAcrossMetadataCorners(
         stratigraphyRecords, columnContext, recipe,
         centerCache.centerWarpSample.stratigraphicDepthBelowReferenceMeters, pixelConeRadiusMeters, metadataCorners,
         centerHorizonSample);
 
-    const float gradientStepMeters = clamp(max(pixelConeRadiusMeters * 1.35, 0.08), 0.08, 0.55);
+    const float gradientStepMeters = hasSharpBlockRecipe
+                                         ? clamp(pixelConeRadiusMeters * 0.45, 0.004, 0.028)
+                                         : clamp(max(pixelConeRadiusMeters * 1.35, 0.08), 0.08, 0.55);
     const float3 tetraOffsetZero = float3(1.0, -1.0, -1.0);
     const float3 tetraOffsetOne = float3(-1.0, -1.0, 1.0);
     const float3 tetraOffsetTwo = float3(-1.0, 1.0, -1.0);
@@ -100,22 +110,26 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         gridUniforms, samplePointZero, offsetZero, centerCache,
         withLocalResolveElevationAndSlope(
             columnContext, sampleColumnElevationAndSlope(gridUniforms, columnContextClipmap, samplePointZero.xz)),
-        recipe, stratigraphyRecords, stratigraphyIndex, pixelConeRadiusMeters, hitBandACarvingEnvelope);
+        recipe, stratigraphyRecords, stratigraphyIndex, sdfFilterWidthMeters, hitBandACarvingEnvelope,
+        terrainGradientXZ);
     const float sampleDistanceOne = evaluateVolumeStackSignedDistanceFromCenterCache(
         gridUniforms, samplePointOne, offsetOne, centerCache,
         withLocalResolveElevationAndSlope(
             columnContext, sampleColumnElevationAndSlope(gridUniforms, columnContextClipmap, samplePointOne.xz)),
-        recipe, stratigraphyRecords, stratigraphyIndex, pixelConeRadiusMeters, hitBandACarvingEnvelope);
+        recipe, stratigraphyRecords, stratigraphyIndex, sdfFilterWidthMeters, hitBandACarvingEnvelope,
+        terrainGradientXZ);
     const float sampleDistanceTwo = evaluateVolumeStackSignedDistanceFromCenterCache(
         gridUniforms, samplePointTwo, offsetTwo, centerCache,
         withLocalResolveElevationAndSlope(
             columnContext, sampleColumnElevationAndSlope(gridUniforms, columnContextClipmap, samplePointTwo.xz)),
-        recipe, stratigraphyRecords, stratigraphyIndex, pixelConeRadiusMeters, hitBandACarvingEnvelope);
+        recipe, stratigraphyRecords, stratigraphyIndex, sdfFilterWidthMeters, hitBandACarvingEnvelope,
+        terrainGradientXZ);
     const float sampleDistanceThree = evaluateVolumeStackSignedDistanceFromCenterCache(
         gridUniforms, samplePointThree, offsetThree, centerCache,
         withLocalResolveElevationAndSlope(
             columnContext, sampleColumnElevationAndSlope(gridUniforms, columnContextClipmap, samplePointThree.xz)),
-        recipe, stratigraphyRecords, stratigraphyIndex, pixelConeRadiusMeters, hitBandACarvingEnvelope);
+        recipe, stratigraphyRecords, stratigraphyIndex, sdfFilterWidthMeters, hitBandACarvingEnvelope,
+        terrainGradientXZ);
 
     const float3 rawNormalChart = tetraOffsetZero * sampleDistanceZero + tetraOffsetOne * sampleDistanceOne +
                                   tetraOffsetTwo * sampleDistanceTwo + tetraOffsetThree * sampleDistanceThree;
@@ -126,7 +140,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const ResolvedSurfaceSample resolvedSample = evaluateVolumeStackSurfaceSampleFromCenterCache(
         gridUniforms, hitChartPointMeters, hitChartNormalUnit, hitOutwardUnit, pixelConeRadiusMeters, 0.0,
         columnContext, recipe, centerCache, centerHorizonSample, hitBandACarvingEnvelope, centerDistanceMeters,
-        visibilityChannelSparseSignedDistanceField);
+        visibilityChannelSparseSignedDistanceField, terrainGradientXZ);
 
     resolvedSurfaceBuffer[pixelLinearIndex] = resolvedSample;
 }

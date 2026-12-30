@@ -27,6 +27,7 @@ static const uint sparseSdfColumnFlagIsTerrestrialFluid = 64u;
 static const uint sparseSdfColumnFlagHasHighEmission = 128u;
 
 static const uint sparseSdfColumnContextCellByteStride = 176u;
+static const uint sparseSdfGeologicalStackRecipeByteStride = 240u;
 
 // Matches C++ SparseSdfGridUniforms (352 bytes, 22 x 16B std140).
 struct SparseSdfGridUniforms {
@@ -70,7 +71,7 @@ struct GpuColumnContextCell {
     float clipmapSkinTemperatureKelvin;
 };
 
-// Matches C++ GpuGeologicalStackRecipe (208 bytes, 13 x 16B std140).
+// Matches C++ GpuGeologicalStackRecipe (240 bytes, 15 x 16B std140).
 struct GpuGeologicalStackRecipe {
     float4 pass1TiltAndFold;
     float4 pass1FaultAndStrain;
@@ -85,6 +86,8 @@ struct GpuGeologicalStackRecipe {
     float4 pass4And5Talus;
     float4 pass5Soil;
     float4 pass5Cryosphere;
+    float4 pass4ColumnarCooling;
+    float4 pass4FacetedAndMegablocks;
 };
 
 // Matches C++ GpuGeologicalHorizon (32 bytes, 2 x 16B std140; pure uint metadata avoids subnormal float flushing).

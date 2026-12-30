@@ -3,6 +3,7 @@
 #include "terrain-archetypes/constant/RegionalArchetypeCompositionTable.hpp"
 #include "terrain-archetypes/fn/InternalBolideImpactSlumps.hpp"
 #include "terrain-archetypes/fn/InternalCarbonateCascadeProfile.hpp"
+#include "terrain-archetypes/fn/InternalColumnarCoolingRecipeModulation.hpp"
 #include "terrain-archetypes/fn/InternalGeologicalStackRecipeBlend.hpp"
 #include "terrain-archetypes/fn/InternalGlacialCryosphereProfile.hpp"
 #include "terrain-archetypes/fn/InternalHumusCanopyFloorProfile.hpp"
@@ -58,6 +59,7 @@ namespace detail {
         recipeOut.basalArchCellSpacingMeters = composition.basalArchCellSpacingMeters;
         recipeOut.basalArchFloorClearanceMeters = composition.basalArchFloorClearanceMeters;
     }
+    applyDataDrivenColumnarCoolingModulation(worldContext, recipeOut);
     return true;
 }
 

@@ -55,9 +55,11 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
     const float eastMeters = brickOriginChartMeters.x + float(groupThreadIdentifier.x) * voxelSizeMeters;
     const float southMeters = brickOriginChartMeters.z + float(groupThreadIdentifier.y) * voxelSizeMeters;
 
-    // Sample column context, recipe, and conserved stratigraphy ONCE per (lx, lz) column.
+    // Sample column context, elevation gradient, recipe, and conserved stratigraphy ONCE per (lx, lz) column.
     const GpuColumnContextCell columnContext =
         sampleColumnContextCell(gridUniforms, columnContextClipmap, float2(eastMeters, southMeters));
+    const float2 terrainGradientXZ = sampleColumnElevationGradientXZ(
+        gridUniforms, columnContextClipmap, float2(eastMeters, southMeters), columnContext.elevationAndWater.x);
     const uint packedMetadata = columnContext.packedMetadata;
     const uint recipeIndex = packedMetadata & 0x3FFu;
     const uint stratigraphyIndex = (packedMetadata >> 10u) & 0x3FFu;
@@ -79,7 +81,7 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         const float3 chartPointMeters = float3(eastMeters, elevationMeters, southMeters);
         const float signedDistanceMeters = evaluateVolumeStackSignedDistanceMeters(
             gridUniforms, chartPointMeters, columnContext, recipe, stratigraphyRecords, stratigraphyIndex,
-            canonicalBakeFilterWidthMeters, 1.0);
+            canonicalBakeFilterWidthMeters, 1.0, terrainGradientXZ);
         const uint3 targetTexel = atlasBaseTexel + uint3(groupThreadIdentifier.x, localY, groupThreadIdentifier.y);
         sparseSdfBrickAtlas.Store(targetTexel, clamp(signedDistanceMeters, -32000.0, 32000.0));
     }

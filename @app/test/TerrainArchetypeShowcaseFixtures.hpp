@@ -1,4 +1,4 @@
-// Cohesive GPU showcase fixture builder (253 lines): constructs planetary relief presets for all 7 geological
+// Cohesive GPU showcase fixture builder (260 lines): constructs planetary relief presets for all 7 geological
 // archetypes plus the default coast/ocean smoke site for visual and performance regression verification.
 #pragma once
 
@@ -8,6 +8,7 @@
 #include "TerrainArchetypeShowcaseGlacialPreset.hpp"
 #include "TerrainArchetypeShowcasePillarPreset.hpp"
 #include "TerrainArchetypeShowcasePresets.hpp"
+#include "TerrainArchetypeShowcasePrismaticPreset.hpp"
 #include "TerrainArchetypeShowcaseStratifiedPreset.hpp"
 
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
@@ -168,7 +169,7 @@ struct ShowcaseArchetypeFixture {
 
     if (archetypeName == "orogenic" || archetypeName == "canyon" || archetypeName == "glacier" ||
         archetypeName == "pillars" || archetypeName == "cascades" || archetypeName == "forest" ||
-        archetypeName == "crater") {
+        archetypeName == "crater" || archetypeName == "prismatic" || archetypeName == "megablocks") {
         SurfaceRelief relief{.planetaryCells = planetary,
                              .sourceRunIdentity = 901U,
                              .sourceMatterRevision = 1U,
@@ -192,6 +193,12 @@ struct ShowcaseArchetypeFixture {
         } else if (archetypeName == "crater") {
             populateBolideImpactShowcasePreset(*columns, *planetary, explorer, planetRadiusMeters, relief,
                                                archetypePoses);
+        } else if (archetypeName == "prismatic") {
+            populatePrismaticColumnarOutcropShowcasePreset(*columns, *planetary, explorer, planetRadiusMeters, relief,
+                                                           archetypePoses);
+        } else if (archetypeName == "megablocks") {
+            populateFacetedMegablockCliffShowcasePreset(*columns, *planetary, explorer, planetRadiusMeters, relief,
+                                                        archetypePoses);
         } else {
             populateForestFloorShowcasePreset(*columns, *planetary, explorer, planetRadiusMeters, relief,
                                               archetypePoses);

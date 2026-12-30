@@ -187,7 +187,7 @@ inline void releaseSparseSdfGpuResources(SDL_GPUDevice* device, SparseSdfGpuReso
     });
     bundle.raymarchVisibilityPipeline = graphicsDevice.acquireCachedComputePipeline({
         .resourcePath = "shader/sparse-sdf/RaymarchSparseSdfVisibility.comp",
-        .readOnlyStorageBufferCount = 1U,
+        .readOnlyStorageBufferCount = 2U,
         .readWriteStorageBufferCount = 1U,
         .readOnlyStorageTextureCount = 1U,
         .readWriteStorageTextureCount = 1U,

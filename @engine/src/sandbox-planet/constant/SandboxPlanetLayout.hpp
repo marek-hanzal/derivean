@@ -3,6 +3,7 @@
 #include "sandbox-planet/constant/SandboxBolideIslandPreset.hpp"
 #include "sandbox-planet/constant/SandboxColumnPresets.hpp"
 #include "sandbox-planet/constant/SandboxNorthernIslandPresets.hpp"
+#include "sandbox-planet/constant/SandboxPrismaticOutcropIslandPreset.hpp"
 #include "sandbox-planet/constant/SandboxSouthernIslandPresets.hpp"
 #include "sandbox-planet/schema/SandboxIslandDescriptor.hpp"
 #include "terrain-archetypes/schema/ArchetypeIdentifier.hpp"
@@ -34,8 +35,8 @@ inline constexpr SandboxIslandDescriptor equatorialTransitionShowcaseIsland{
     .coastalShelfTemplate = biogenicCoralShelfColumnTemplate,
 };
 
-// Data-driven table of 9 standalone archetype showcase islands/shoal + 1 equatorial multi-zone Transition Island.
-inline constexpr std::size_t sandboxIslandDescriptorCount = 10U;
+// Data-driven table of 10 standalone archetype showcase islands/shoal + 1 equatorial multi-zone Transition Island.
+inline constexpr std::size_t sandboxIslandDescriptorCount = 11U;
 
 inline constexpr std::array<SandboxIslandDescriptor, sandboxIslandDescriptorCount> sandboxIslandDescriptors{{
     moltenSilicateShowcaseIsland,
@@ -48,6 +49,7 @@ inline constexpr std::array<SandboxIslandDescriptor, sandboxIslandDescriptorCoun
     coralShoalShowcasePatch,
     equatorialTransitionShowcaseIsland,
     bolideImpactShowcaseIsland,
+    prismaticCoolingOutcropShowcaseIsland,
 }};
 
 } // namespace derivean::engine::sandboxPlanet

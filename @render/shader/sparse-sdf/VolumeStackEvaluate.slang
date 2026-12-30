@@ -19,8 +19,11 @@ bool tryComputeVolumeStackBaseDistanceAndGate(float3 chartPointMeters, GpuColumn
     if (stackWeightOut <= 1.0e-4 || bandACarvingEnvelope <= 1.0e-4) {
         return false;
     }
-    const float overhangEnvelope = max(recipe.pass3OverhangAndArch.x, 12.0) + max(recipe.pass4And5Talus.w, 0.0) +
-                                   max(recipe.pass5Cryosphere.y, 0.0) + 6.0;
+    const float overhangEnvelope =
+        max(recipe.pass3OverhangAndArch.x, 12.0) + max(recipe.pass4And5Talus.w, 0.0) +
+        max(recipe.pass5Cryosphere.y, 0.0) +
+        max(recipe.pass4FacetedAndMegablocks.w, 0.0) * saturate(recipe.pass4FacetedAndMegablocks.z) +
+        max(recipe.pass4ColumnarCooling.w, 0.0) * saturate(recipe.pass4ColumnarCooling.x) + 6.0;
     return abs(baseSignedDistanceMetersOut) <= overhangEnvelope;
 }
 
@@ -30,7 +33,8 @@ bool tryComputeVolumeStackBaseDistanceAndGate(float3 chartPointMeters, GpuColumn
 float evaluateVolumeStackSignedDistanceMeters(SparseSdfGridUniforms grid, float3 chartPointMeters,
                                               GpuColumnContextCell columnContext, GpuGeologicalStackRecipe recipe,
                                               VolumeStackStratigraphyBuffer stratigraphyRecords, uint stratigraphyIndex,
-                                              float filterWidthMeters, float bandACarvingEnvelope) {
+                                              float filterWidthMeters, float bandACarvingEnvelope,
+                                              float2 terrainGradientXZ = float2(0.0, 0.0)) {
     float baseSignedDistanceMeters = 0.0;
     float stackWeight = 0.0;
     if (!tryComputeVolumeStackBaseDistanceAndGate(chartPointMeters, columnContext, recipe, bandACarvingEnvelope,
@@ -48,7 +52,7 @@ float evaluateVolumeStackSignedDistanceMeters(SparseSdfGridUniforms grid, float3
         bandACarvingEnvelope);
     const FractureBreakupResult fractureResult = evaluateFractureBreakup3D(
         grid, chartPointMeters, erosionResult.signedDistanceMeters, columnContext, recipe, warpSample, horizonSample,
-        bandACarvingEnvelope);
+        bandACarvingEnvelope, terrainGradientXZ);
     const SurficialMantleResult mantleResult = evaluateSurficialMantle3D(
         grid, chartPointMeters, fractureResult.signedDistanceMeters, baseSignedDistanceMeters, columnContext, recipe,
         horizonSample, erosionResult, fractureResult, bandACarvingEnvelope, false);
@@ -73,8 +77,8 @@ VolumeStackTetrahedronCache prepareVolumeStackTetrahedronCache(
         stratigraphyRecords, stratigraphyIndex, columnContext, recipe,
         cache.centerWarpSample.stratigraphicDepthBelowReferenceMeters, filterWidthMeters, true,
         cache.centerHorizonBracket);
-    cache.fractureCache =
-        prepareFractureCenterCache3D(grid, hitChartPointMeters, recipe, cache.centerWarpSample, true);
+    cache.fractureCache = prepareFractureCenterCacheWithContext3D(
+        grid, hitChartPointMeters, columnContext, recipe, cache.centerWarpSample, true, bandACarvingEnvelope > 1.0e-3);
     cache.mantleSlowModulators = evaluateSurficialMantleSlowModulators3D(
         grid, hitChartPointMeters, columnContext, recipe, max(bandACarvingEnvelope, 1.0), true);
     return cache;
@@ -84,7 +88,7 @@ float evaluateVolumeStackSignedDistanceFromCenterCache(
     SparseSdfGridUniforms grid, float3 chartPointMeters, float3 offsetFromCenterMeters,
     VolumeStackTetrahedronCache centerCache, GpuColumnContextCell columnContext, GpuGeologicalStackRecipe recipe,
     VolumeStackStratigraphyBuffer stratigraphyRecords, uint stratigraphyIndex, float filterWidthMeters,
-    float bandACarvingEnvelope) {
+    float bandACarvingEnvelope, float2 terrainGradientXZ = float2(0.0, 0.0)) {
     float baseSignedDistanceMeters = 0.0;
     float stackWeight = 0.0;
     if (!tryComputeVolumeStackBaseDistanceAndGate(chartPointMeters, columnContext, recipe, bandACarvingEnvelope,
@@ -103,8 +107,8 @@ float evaluateVolumeStackSignedDistanceFromCenterCache(
     const DifferentialErosionResult erosionResult = evaluateDifferentialErosion3D(
         grid, chartPointMeters, baseSignedDistanceMeters, columnContext, recipe, warpSample, horizonSample, 1.0);
     const FractureBreakupResult fractureResult = evaluateFractureBreakupFromCache3D(
-        grid, erosionResult.signedDistanceMeters, columnContext, recipe, warpSample, horizonSample, 1.0,
-        centerCache.fractureCache, offsetFromCenterMeters);
+        grid, chartPointMeters, erosionResult.signedDistanceMeters, columnContext, recipe, warpSample, horizonSample,
+        1.0, centerCache.fractureCache, offsetFromCenterMeters, terrainGradientXZ);
     const SurficialMantleResult mantleResult = evaluateSurficialMantleWithSlowModulators3D(
         grid, chartPointMeters, fractureResult.signedDistanceMeters, baseSignedDistanceMeters, columnContext, recipe,
         horizonSample, erosionResult, fractureResult, 1.0, centerCache.mantleSlowModulators, offsetFromCenterMeters,
@@ -120,7 +124,8 @@ ResolvedSurfaceSample evaluateVolumeStackSurfaceSampleFromCenterCache(
     float pixelConeRadiusMeters, float analyticalScaledCurvature, GpuColumnContextCell columnContext,
     GpuGeologicalStackRecipe recipe, VolumeStackTetrahedronCache centerCache,
     StratigraphicHorizonSample centerHorizonSample, float bandACarvingEnvelope,
-    out float centerSignedDistanceMetersOut, uint outputChannelIdentifier) {
+    out float centerSignedDistanceMetersOut, uint outputChannelIdentifier,
+    float2 terrainGradientXZ = float2(0.0, 0.0)) {
     const float solidBedElevationMeters = columnContext.elevationAndWater.x;
     const float slopeGradient = max(columnContext.elevationAndWater.w, 0.0);
     const float inverseSlopeMagnitude = rsqrt(1.0 + slopeGradient * slopeGradient);
@@ -133,8 +138,9 @@ ResolvedSurfaceSample evaluateVolumeStackSurfaceSampleFromCenterCache(
         grid, hitChartPointMeters, baseSignedDistanceMeters, columnContext, recipe, centerCache.centerWarpSample,
         centerHorizonSample, bandACarvingEnvelope);
     const FractureBreakupResult fractureResult = evaluateFractureBreakupFromCache3D(
-        grid, erosionResult.signedDistanceMeters, columnContext, recipe, centerCache.centerWarpSample,
-        centerHorizonSample, bandACarvingEnvelope, centerCache.fractureCache, float3(0.0, 0.0, 0.0));
+        grid, hitChartPointMeters, erosionResult.signedDistanceMeters, columnContext, recipe,
+        centerCache.centerWarpSample, centerHorizonSample, bandACarvingEnvelope, centerCache.fractureCache,
+        float3(0.0, 0.0, 0.0), terrainGradientXZ);
     const SurficialMantleResult mantleResult = evaluateSurficialMantleWithSlowModulators3D(
         grid, hitChartPointMeters, fractureResult.signedDistanceMeters, baseSignedDistanceMeters, columnContext, recipe,
         centerHorizonSample, erosionResult, fractureResult, bandACarvingEnvelope, centerCache.mantleSlowModulators,
@@ -212,8 +218,8 @@ ResolvedSurfaceSample evaluateVolumeStackSurfaceSample(
         stratigraphyRecords, stratigraphyIndex, columnContext, recipe,
         cache.centerWarpSample.stratigraphicDepthBelowReferenceMeters, filterWidthMeters, true);
     cache.centerHorizonBracket = makeEmptyStratigraphicHorizonBracket();
-    cache.fractureCache =
-        prepareFractureCenterCache3D(grid, hitChartPointMeters, recipe, cache.centerWarpSample, false);
+    cache.fractureCache = prepareFractureCenterCacheWithContext3D(
+        grid, hitChartPointMeters, columnContext, recipe, cache.centerWarpSample, false, bandACarvingEnvelope > 1.0e-3);
     cache.mantleSlowModulators = evaluateSurficialMantleSlowModulators3D(
         grid, hitChartPointMeters, columnContext, recipe, bandACarvingEnvelope, false);
     return evaluateVolumeStackSurfaceSampleFromCenterCache(

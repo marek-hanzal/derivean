@@ -1,4 +1,4 @@
-// Cohesive VolumeStack Pass 5 surficial mantle & optical projection (325 lines): repose-bounded talus scree,
+// Cohesive VolumeStack Pass 5 surficial mantle & optical projection (338 lines): repose-bounded talus scree,
 // root-bound soil cap with overhanging turf lip, glacial blue-ice & tensile crevasses, wind-drifted snow, and
 // 100% continuous Band A <-> Band B optical projection (Lekner & Dorf 1988 wet darkening; Kokaly et al. 2017 albedos).
 #pragma once
@@ -115,23 +115,29 @@ SurficialMantleResult evaluateSurficialMantleWithSlowModulators3D(
     // 1. Repose-bounded 3D talus / scree accumulation wedge at cliff foot slopes.
     // Geometric SDF protrusion attenuates cleanly over bandACarvingEnvelope [125..148 m], while optical talus coverage
     // remains continuous across Band A and Band B so distant slopes match near-field scree seamlessly.
-    const float talusThickness = max(recipe.pass4And5Talus.w, 0.0);
+    const float talusThickness =
+        max(recipe.pass4And5Talus.w, 0.0) * (1.0 - 0.85 * saturate(recipe.pass4ColumnarCooling.x));
     const float talusReposeTangent = max(recipe.pass4And5Talus.z, 0.35);
     if (talusThickness > 0.05 && stackWeight > 1.0e-3) {
-        const float slopeBand = smoothstep(0.18, 0.45, slopeGradient) *
-                                (1.0 - smoothstep(talusReposeTangent * 0.90, talusReposeTangent * 1.45, slopeGradient));
+        const float slopeBand = smoothstep(0.18, 0.42, slopeGradient) *
+                                (1.0 - smoothstep(talusReposeTangent * 0.82, talusReposeTangent * 1.14, slopeGradient));
         const float talusActivity = max(slopeBand * 0.85, debrisCover) * (1.0 - fluidMask);
         if (talusActivity > 0.02) {
             const float screeRough =
                 0.70 + 0.30 * evaluateWorldLockedNoiseSigned(grid, chartPointMeters, 2.6, 0xE5D6B7u);
             const float nominalDepositMeters = talusThickness * talusActivity * screeRough;
             const float geometricDepositMeters = nominalDepositMeters * bandACarvingEnvelope;
+            // Continuous C^1 blend (zero contour-step discontinuity or clipmap slope kink amplification).
+            const float talusBlend =
+                smoothstep(0.02, 0.24, talusActivity) * (1.0 - saturate(fractureResult.exposedBlockRockMask));
             const float talusSdf = baseHeightfieldDistanceMeters - geometricDepositMeters;
-            const float merged = polynomialSmoothMin(finalSdf, talusSdf, 0.55);
+            const float merged = polynomialSmoothMin(finalSdf, talusSdf, max(0.42 * talusBlend, 1.0e-3));
             const float opticalProximity =
                 1.0 - smoothstep(0.0, 0.65, max(baseHeightfieldDistanceMeters - nominalDepositMeters, 0.0));
-            talusWeight = saturate(talusActivity * opticalProximity * smoothstep(0.04, 0.25, nominalDepositMeters));
-            finalSdf = merged;
+            talusWeight =
+                saturate(talusActivity * opticalProximity * smoothstep(0.04, 0.25, nominalDepositMeters) *
+                         (1.0 - 0.85 * saturate(fractureResult.exposedBlockRockMask)));
+            finalSdf = lerp(finalSdf, merged, talusBlend);
         }
     }
 
@@ -141,23 +147,26 @@ SurficialMantleResult evaluateSurficialMantleWithSlowModulators3D(
     const float thermalSoilGate = smoothstep(255.0, 272.0, temperatureKelvin) *
                                   (1.0 - smoothstep(340.0, 360.0, temperatureKelvin));
     if (soilCapThickness > 0.02 && soilRetention > 0.02 && thermalSoilGate > 0.02 && stackWeight > 1.0e-3) {
-        const float gentleSlopeGate = 1.0 - smoothstep(0.42, 0.95, slopeGradient);
+        const float gentleSlopeGate = 1.0 - smoothstep(0.42, 0.88, slopeGradient);
+        const float bareRockSuppression = 1.0 - 0.92 * saturate(fractureResult.exposedBlockRockMask);
         const float maximumTurfLip = max(recipe.pass5Soil.z, 0.0) * saturate(columnContext.surficialThicknesses.z);
         const float heightOffset = chartPointMeters.y - columnContext.elevationAndWater.x;
-        const float lipExtension = maximumTurfLip * exp(-heightOffset * heightOffset * 6.0) *
-                                   smoothstep(0.35, 0.85, slopeGradient) * bandACarvingEnvelope;
+        const float cutBankLipSlopeBand =
+            smoothstep(0.35, 0.65, slopeGradient) * (1.0 - smoothstep(0.75, 0.98, slopeGradient));
+        const float lipExtension = maximumTurfLip * exp(-heightOffset * heightOffset * 6.0) * cutBankLipSlopeBand *
+                                   bandACarvingEnvelope;
         const float effectiveSoilMeters =
             (soilCapThickness * gentleSlopeGate * bandACarvingEnvelope + lipExtension) * soilRetention *
             thermalSoilGate * (1.0 - fluidMask);
-        if (effectiveSoilMeters > 0.01) {
-            const float soilSdf = baseHeightfieldDistanceMeters - effectiveSoilMeters;
-            finalSdf = polynomialSmoothMin(finalSdf, soilSdf, 0.24);
+        const float soilConformThicknessMeters = effectiveSoilMeters * bareRockSuppression;
+        if (soilConformThicknessMeters > 1.0e-4) {
+            finalSdf -= soilConformThicknessMeters;
         }
         const float nominalSoilMeters =
             soilCapThickness * gentleSlopeGate * soilRetention * thermalSoilGate * (1.0 - fluidMask);
         if (nominalSoilMeters > 0.01 || lipExtension > 0.01) {
             soilWeight = saturate(soilRetention * thermalSoilGate * (1.0 - fluidMask) *
-                                  max(gentleSlopeGate, lipExtension * 4.0));
+                                  max(gentleSlopeGate, lipExtension * 4.0) * bareRockSuppression);
         }
     }
 
@@ -230,10 +239,14 @@ SurficialMantleResult evaluateSurficialMantleWithSlowModulators3D(
         result.snowIceCover = 1.0;
     }
 
-    // Calm crevice shading inside carved Band A fissures and undercuts (fades cleanly to 1.0 by 130 m).
-    const float creviceShade = lerp(1.0, 0.90, saturate(fractureResult.fractureProximity * 0.65 +
-                                                        erosionResult.undercutRecessWeight * 0.35));
-    albedo *= creviceShade;
+    // Calm crevice shading inside carved Band A fissures and undercuts (fades cleanly to 1.0 by 130 m), plus
+    // data-driven per-column/per-block mineral variation (cool slate vertical facets vs lighter weathered crowns).
+    const float creviceShade = lerp(1.0, 0.86, saturate(fractureResult.fractureProximity * 0.70 +
+                                                        erosionResult.undercutRecessWeight * 0.30));
+    const float3 mineralTintRgb = lerp(float3(0.92, 0.96, 1.06), float3(1.08, 1.03, 0.93),
+                                       saturate(0.5 + 0.5 * fractureResult.blockMineralTintBias));
+    albedo *= creviceShade * mineralTintRgb * clamp(fractureResult.blockAlbedoModulation, 0.78, 1.55);
+    roughness = lerp(roughness, saturate(roughness - 0.06), saturate(fractureResult.exposedBlockRockMask * 0.55));
 
     if (talusWeight > 0.05) {
         const SurfaceMatterOpticalRow talusRow = lookupSurfaceMatterOpticalRow(surfaceMatterClassTalusScree);
@@ -300,7 +313,7 @@ SurficialMantleResult evaluateSurficialMantleWithSlowModulators3D(
     albedo = evaluateWetSurfaceAlbedoRgb(albedo, totalWetness * (1.0 - result.snowIceCover * 0.85));
     roughness = lerp(roughness, 0.22, totalWetness * 0.65 * (1.0 - result.snowIceCover));
 
-    result.linearAlbedoRgb = clamp(albedo, float3(0.008), float3(0.95));
+    result.linearAlbedoRgb = clamp(albedo, float3(0.008, 0.008, 0.008), float3(0.95, 0.95, 0.95));
     result.roughness = saturate(roughness);
     result.wetness = totalWetness;
     result.primaryMatterClass = primaryClass;

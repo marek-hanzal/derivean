@@ -11,6 +11,7 @@
 #include "surface-relief/fn/LocateSurfaceReliefTriangle.hpp"
 #include "terrain-archetypes/fn/BuildPlanetArchetypeCatalog.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
+#include "terrain-archetypes/fn/ResolveArchetypeGeologicalStackRecipe.hpp"
 #include "terrain-archetypes/fn/SampleWorldArchetypeContext.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -166,6 +167,40 @@ bool checkSandboxPlanet() {
                          directContext.elevationMeters, directContext.surfaceTemperatureKelvin);
             return false;
         }
+    }
+
+    // Verify the dedicated prismatic cooling outcrop island (#11) receives an [A] archetype pin and activates
+    // data-driven prismatic cooling joints and embedded 3D megablocks.
+    const double prismaticLatitudeDegrees =
+        prismaticCoolingOutcropShowcaseIsland.centerLatitudeRadians * (180.0 / std::numbers::pi);
+    const double prismaticLongitudeDegrees =
+        prismaticCoolingOutcropShowcaseIsland.centerLongitudeRadians * (180.0 / std::numbers::pi);
+    const auto prismaticDirection =
+        simulation::sphere::computeDirectionFromGeographicDegrees(prismaticLatitudeDegrees, prismaticLongitudeDegrees);
+    std::uint32_t prismaticTriangleHint = std::numeric_limits<std::uint32_t>::max();
+    const WorldArchetypeContext prismaticContext = sampleWorldArchetypeContextFromPlanetaryReliefDirect(
+        reliefData.relief, prismaticDirection, reliefData.relief.referenceRadiusMeters, prismaticTriangleHint, nullptr,
+        nullptr, nullptr, {});
+    const RegionalArchetypeWeights prismaticWeights = evaluateRegionalArchetype(prismaticContext);
+    const ResolvedGeologicalStackRecipe prismaticRecipe =
+        resolveArchetypeGeologicalStackRecipe(prismaticWeights.primaryIdentifier, prismaticContext, prismaticWeights);
+    bool foundPrismaticPin = false;
+    for (const PlanetArchetypePin& pin : catalog.pins) {
+        const double angularSeparationCosine = core::computeDotProduct(pin.unitDirection, prismaticDirection);
+        if (pin.identifier == prismaticCoolingOutcropShowcaseIsland.targetArchetype &&
+            angularSeparationCosine >= std::cos(7.5 * std::numbers::pi / 180.0)) {
+            foundPrismaticPin = true;
+            break;
+        }
+    }
+    if (!foundPrismaticPin || !prismaticRecipe.active || prismaticRecipe.recipe.columnarCoolingJointWeight < 0.85 ||
+        prismaticRecipe.recipe.embeddedMegablockWeight < 0.70) {
+        std::fprintf(stderr,
+                     "[FAIL] SandboxPlanetTests: prismatic outcrop pin/recipe invariant failed (pin=%d active=%d "
+                     "columnar=%.2f megablock=%.2f)\n",
+                     foundPrismaticPin ? 1 : 0, prismaticRecipe.active ? 1 : 0,
+                     prismaticRecipe.recipe.columnarCoolingJointWeight, prismaticRecipe.recipe.embeddedMegablockWeight);
+        return false;
     }
 
     // Verify all 5 zones along the equatorial Transition Island classify cleanly in 3D relief.

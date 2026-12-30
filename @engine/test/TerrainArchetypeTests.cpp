@@ -14,6 +14,7 @@
 #include "terrain-archetypes/TerrainArchetypeLodContextChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeOrogenicChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypePillarFieldChecks.hpp"
+#include "terrain-archetypes/TerrainArchetypePrismaticChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeStratifiedIncisionChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeTerrestrialFluidChecks.hpp"
 #include "terrain-archetypes/TerrainArchetypeTestHelpers.hpp"
@@ -229,7 +230,8 @@ namespace {
 bool checkTerrainArchetypes() {
     return detail::verifyRawFallbackAndLiveSurficialModifiers() &&
            detail::verifyMoltenOceanWaterOceanBudgetAndToggles() && detail::verifyArchetypeLodContextSelfGating() &&
-           verifyVoxelColumnContextBuilders() && verifyPlanetCatalogAndParallelDeterminism();
+           detail::verifyPrismaticCoolingAndMegablockRecipeInvariants() && verifyVoxelColumnContextBuilders() &&
+           verifyPlanetCatalogAndParallelDeterminism();
 }
 
 } // namespace derivean::engine::test

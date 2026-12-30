@@ -4,7 +4,7 @@
 
 namespace derivean::render::sparseSdf {
 
-// Matches Slang GpuGeologicalStackRecipe (208 bytes, 13 x float4).
+// Matches Slang GpuGeologicalStackRecipe (240 bytes, 15 x float4).
 struct alignas(16) GpuGeologicalStackRecipe {
     glm::vec4 pass1TiltAndFold{0.0f};
     glm::vec4 pass1FaultAndStrain{0.0f};
@@ -19,8 +19,10 @@ struct alignas(16) GpuGeologicalStackRecipe {
     glm::vec4 pass4And5Talus{0.0f};
     glm::vec4 pass5Soil{0.0f};
     glm::vec4 pass5Cryosphere{0.0f};
+    glm::vec4 pass4ColumnarCooling{0.0f};
+    glm::vec4 pass4FacetedAndMegablocks{0.0f};
 };
 
-static_assert(sizeof(GpuGeologicalStackRecipe) == 208U && alignof(GpuGeologicalStackRecipe) == 16U);
+static_assert(sizeof(GpuGeologicalStackRecipe) == 240U && alignof(GpuGeologicalStackRecipe) == 16U);
 
 } // namespace derivean::render::sparseSdf

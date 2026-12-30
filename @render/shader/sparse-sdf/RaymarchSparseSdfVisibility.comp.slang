@@ -1,9 +1,10 @@
-// Band A (0..142 m) GPU Sparse 3D SDF Compute Raymarcher Pass 1 into #614 Unified Visibility Buffer Channel 6:
+// Cohesive Band A (0..142 m) GPU Sparse 3D SDF Compute Raymarcher Pass 1 (265 lines) into Unified Visibility Channel 6:
 // decoupled low-register sphere-tracer (zero VolumeStack/stratigraphy register pressure -> maximum GPU occupancy)
 // with upward sky-slab early-out, last-brick indirection cache, first-candidate-ring DDA empty-brick skipping,
 // analytical heightfield SDF fallback on unbaked/vertical-exit/solid-interior bricks (zero sky holes or cube faces),
 // conservative 0.62x sphere tracing, [100..130 m] Band A<->B convergence, and bracketed 5-step secant refinement.
 #include "planet-surface/PlanetChartProjectionCommon.slang"
+#include "sparse-sdf/SparseSdfAnalyticalRefine.slang"
 #include "sparse-sdf/SparseSdfClipmapSampling.slang"
 #include "sparse-sdf/SparseSdfRaymarchCommon.slang"
 #include "visibility-buffer/VisibilityBarycentricCommon.slang"
@@ -12,6 +13,7 @@
 Sampler3D sparseSdfBrickAtlas : register(t0, space0) : register(s0, space0);
 Texture3D<uint> sparseSdfIndirectionClipmap : register(t1, space0);
 ByteAddressBuffer columnContextClipmap : register(t2, space0);
+ByteAddressBuffer stackRecipes : register(t3, space0);
 WTexture2D<uint2> visibilityPayloadTexture : register(u0, space1);
 RWStructuredBuffer<uint> visibilityDepthBuffer : register(u1, space1);
 ConstantBuffer<VisibilityCameraFrameUniforms> cameraFrame : register(b0, space2);
@@ -22,6 +24,7 @@ ConstantBuffer<VisibilityCameraFrameUniforms> cameraFrame;
 ConstantBuffer<PlanetSurfaceUniforms> surfaceUniforms;
 ConstantBuffer<SparseSdfGridUniforms> gridUniforms;
 StructuredBuffer<GpuColumnContextCell> columnContextClipmap;
+StructuredBuffer<GpuGeologicalStackRecipe> stackRecipes;
 RWStructuredBuffer<uint> visibilityDepthBuffer;
 Sampler3D sparseSdfBrickAtlas;
 Texture3D<uint> sparseSdfIndirectionClipmap;
@@ -120,7 +123,9 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     float previousSdfMeters = 1.0;
     bool foundHit = false;
     bool hitUsedHeightfieldFallback = false;
+    bool hitAnalyticallyRefined = false;
     uint hitRingIndex = 0u;
+    uint grazeRetryCount = 0u;
     float hitToleranceAtBreakMeters = 0.004;
     SparseSdfIndirectionCache indirectionCache = makeEmptySparseSdfIndirectionCache();
 
@@ -151,6 +156,26 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
             if (stepIndex == 0u && sdfMeters < -0.25) {
                 rayDistanceMeters += max(useAnalyticalFallback ? 0.25 : query.voxelSizeMeters, 0.25);
                 continue;
+            }
+            if (!useAnalyticalFallback && rayDistanceMeters < 48.0 && grazeRetryCount < 1u) {
+                float refinedDistance = rayDistanceMeters;
+                float resumeDistance = rayDistanceMeters;
+                bool hadSharpBlocks = false;
+                if (tryRefineSharpVolumeStackRayHit(gridUniforms, columnContextClipmap, stackRecipes,
+                                                    rayOriginChartMeters, rayDirectionChartUnit, nearPlaneMeters,
+                                                    maximumRayDistanceMeters, rayDistanceMeters, query.voxelSizeMeters,
+                                                    refinedDistance, resumeDistance, hadSharpBlocks)) {
+                    if (hadSharpBlocks) {
+                        rayDistanceMeters = refinedDistance;
+                        hitAnalyticallyRefined = true;
+                    }
+                } else {
+                    ++grazeRetryCount;
+                    previousRayDistanceMeters = resumeDistance;
+                    previousSdfMeters = 0.25;
+                    rayDistanceMeters = resumeDistance;
+                    continue;
+                }
             }
             foundHit = true;
             hitUsedHeightfieldFallback = useAnalyticalFallback;
@@ -188,43 +213,38 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         return;
     }
 
-    float lowDistance = previousRayDistanceMeters;
-    float highDistance = rayDistanceMeters;
-    float lowValue = max(previousSdfMeters, 0.0);
-    float highValue = evaluateRaymarchDistanceScalar(
-        rayOriginChartMeters + rayDirectionChartUnit * highDistance, highDistance, hitUsedHeightfieldFallback,
-        indirectionCache);
-    if (highValue >= 0.0) {
-        const float probeDistance =
-            min(highDistance + max(hitToleranceAtBreakMeters * 1.5, 0.01), maximumRayDistanceMeters);
-        const float probeValue = evaluateRaymarchDistanceScalar(
-            rayOriginChartMeters + rayDirectionChartUnit * probeDistance, probeDistance, hitUsedHeightfieldFallback,
+    if (!hitAnalyticallyRefined) {
+        float lowDistance = previousRayDistanceMeters;
+        float highDistance = rayDistanceMeters;
+        float lowValue = max(previousSdfMeters, 0.0);
+        float highValue = evaluateRaymarchDistanceScalar(
+            rayOriginChartMeters + rayDirectionChartUnit * highDistance, highDistance, hitUsedHeightfieldFallback,
             indirectionCache);
-        if (probeValue < highValue) {
-            lowDistance = highDistance;
-            lowValue = highValue;
-            highDistance = probeDistance;
-            highValue = probeValue;
-        }
-    }
-    if (highValue < 0.0 && lowValue > 0.0) {
-        [unroll]
-        for (uint refineIndex = 0u; refineIndex < 5u; ++refineIndex) {
-            const float denominator = lowValue - highValue;
-            const float midDistance =
-                lerp(lowDistance, highDistance, denominator > 1.0e-5 ? clamp(lowValue / denominator, 0.15, 0.85) : 0.5);
-            const float midValue = evaluateRaymarchDistanceScalar(
-                rayOriginChartMeters + rayDirectionChartUnit * midDistance, midDistance, hitUsedHeightfieldFallback,
+        if (highValue >= 0.0) {
+            const float probeDistance =
+                min(highDistance + max(hitToleranceAtBreakMeters * 1.5, 0.01), maximumRayDistanceMeters);
+            const float probeValue = evaluateRaymarchDistanceScalar(
+                rayOriginChartMeters + rayDirectionChartUnit * probeDistance, probeDistance, hitUsedHeightfieldFallback,
                 indirectionCache);
-            if (midValue > 0.0) {
-                lowDistance = midDistance;
-                lowValue = midValue;
-            } else {
-                highDistance = midDistance;
-                highValue = midValue;
+            if (probeValue < highValue) {
+                lowDistance = highDistance;
+                lowValue = highValue;
+                highDistance = probeDistance;
+                highValue = probeValue;
             }
         }
-        rayDistanceMeters = 0.5 * (lowDistance + highDistance);
+        if (highValue < 0.0 && lowValue > 0.0) {
+            [unroll]
+            for (uint refineIndex = 0u; refineIndex < 5u; ++refineIndex) {
+                const float midDistance =
+                    computeClampedSecantMidpointMeters(lowDistance, highDistance, lowValue, highValue);
+                const float midValue = evaluateRaymarchDistanceScalar(
+                    rayOriginChartMeters + rayDirectionChartUnit * midDistance, midDistance, hitUsedHeightfieldFallback,
+                    indirectionCache);
+                updateRootBracketInterval(midDistance, midValue, lowDistance, lowValue, highDistance, highValue);
+            }
+            rayDistanceMeters = 0.5 * (lowDistance + highDistance);
+        }
     }
 
     const float3 hitChartPointMeters = rayOriginChartMeters + rayDirectionChartUnit * rayDistanceMeters;
