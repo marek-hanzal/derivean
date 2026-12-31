@@ -87,7 +87,8 @@ SurfaceProceduralWeatheringResult applyProceduralSurfaceWeathering(
 
     // 2. Subtle gravity-aligned anisotropic water-drainage micro-streaks on steep weathered bedrock faces.
     const float steepWallMask = 1.0 - smoothstep(0.32, 0.76, upwardCosine);
-    const float drainageNyquistWeight = evaluateNyquistAttenuationWeight(1.15, max(horizontalFootprintMeters, 1.0e-3));
+    const float wallFootprintMeters = max(min(horizontalFootprintMeters, verticalFootprintMeters), 1.0e-3);
+    const float drainageNyquistWeight = evaluateNyquistAttenuationWeight(1.15, wallFootprintMeters);
     const float drainageEligibility =
         steepWallMask * exposedRockMask * bedrockWeight * organicSuppression * drainageNyquistWeight;
     if (drainageEligibility > 0.02) {
@@ -113,7 +114,7 @@ SurfaceProceduralWeatheringResult applyProceduralSurfaceWeathering(
     // 2b. Rebase-invariant Nyquist-gated macro landscape tonal, roughness, & subtle micro-topography breakup
     // (16 m, 32 m, and 128 m physical wavelengths at 4 cells/m, locked dynamically to surfaceGrid.z) activating smoothly
     // at mid-to-far footprints (> ~35 m) across Band A/B/C so distant valleys show organic breakup without flat quads.
-    const float macroFootprintMeters = max(horizontalFootprintMeters, 1.0e-3);
+    const float macroFootprintMeters = wallFootprintMeters;
     const float macroRangeActivation = smoothstep(0.075, 0.20, macroFootprintMeters) * exposedRockMask;
     const float cellsPerMeter = float(max(surfaceGrid.z, 1u));
     const float fineLandscapeWavelengthMeters = float(1u << 6u) / cellsPerMeter;

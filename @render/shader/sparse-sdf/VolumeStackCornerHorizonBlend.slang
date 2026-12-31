@@ -40,6 +40,7 @@ GpuColumnContextCell sampleClipmapRingCellAndPackedMetadata(
     cell.fallbackOptics = blendColumnFloat4Field(clipmapBuffer, ringCorners, 96u);
     const float4 fluidAuxiliary = blendColumnFloat4Field(clipmapBuffer, ringCorners, 144u);
     cell.fluidWetness = fluidAuxiliary.x;
+    cell.waterDepthMeters = fluidAuxiliary.y;
     cell.strataPhasePrimary = fluidAuxiliary.z;
     cell.packedMetadata =
         (fractionY >= 0.5) ? ((fractionX >= 0.5) ? packedMetadataCornersOut.w : packedMetadataCornersOut.z)
@@ -52,6 +53,30 @@ bool hasStratigraphyIndexMismatch(uint referenceStratigraphyIndex, uint4 packedM
            ((packedMetadataCorners.y >> 10u) & 0x3FFu) != referenceStratigraphyIndex ||
            ((packedMetadataCorners.z >> 10u) & 0x3FFu) != referenceStratigraphyIndex ||
            ((packedMetadataCorners.w >> 10u) & 0x3FFu) != referenceStratigraphyIndex;
+}
+
+float evaluateFourCornerColumnFlagWeight(uint4 packedMetadataCorners, float4 bilinearWeights, uint flagBitMask) {
+    const float4 cornerFlags = float4(
+        (((packedMetadataCorners.x >> 24u) & flagBitMask) != 0u) ? 1.0 : 0.0,
+        (((packedMetadataCorners.y >> 24u) & flagBitMask) != 0u) ? 1.0 : 0.0,
+        (((packedMetadataCorners.z >> 24u) & flagBitMask) != 0u) ? 1.0 : 0.0,
+        (((packedMetadataCorners.w >> 24u) & flagBitMask) != 0u) ? 1.0 : 0.0);
+    return saturate(dot(cornerFlags, bilinearWeights));
+}
+
+// Evaluates continuous bilinear + cross-ring coverage in [0, 1] for any packedMetadata column flag bit,
+// eliminating nearest-neighbor 0.5 m grid squares at fluid shorelines and shallow submerged beds.
+float evaluateBilinearColumnFlagWeight(ColumnContextMetadataCorners metadataCorners, uint flagBitMask) {
+    const float fineWeight =
+        evaluateFourCornerColumnFlagWeight(metadataCorners.finePackedMetadata, metadataCorners.fineBilinearWeights,
+                                           flagBitMask);
+    if (metadataCorners.coarseRingBlendWeight <= 1.0e-4) {
+        return fineWeight;
+    }
+    const float coarseWeight =
+        evaluateFourCornerColumnFlagWeight(metadataCorners.coarsePackedMetadata, metadataCorners.coarseBilinearWeights,
+                                           flagBitMask);
+    return lerp(fineWeight, coarseWeight, saturate(metadataCorners.coarseRingBlendWeight));
 }
 
 GpuColumnContextCell sampleColumnContextCellWithMetadataCorners(SparseSdfGridUniforms grid,

@@ -1,4 +1,4 @@
-// Cohesive VolumeStack Pass 5 surficial mantle & optical projection (456 lines): repose-bounded talus scree with
+// Cohesive VolumeStack Pass 5 surficial mantle & optical projection (485 lines): repose-bounded talus scree with
 // basal gravitational contact skirts, root-bound soil cap with overhanging turf lip, glacial blue-ice & tensile
 // crevasses, wind-drifted snow, and full [0.05..0.95] symmetric Height-Blend class propagation across Band A <-> B.
 #pragma once
@@ -126,7 +126,9 @@ SurficialMantleResult evaluateSurficialMantleWithSlowModulators3D(
     StratigraphicHorizonSample horizonSample, DifferentialErosionResult erosionResult,
     FractureBreakupResult fractureResult, float bandACarvingEnvelope, SurficialMantleSlowModulators slowModulators,
     float3 offsetFromCenterMeters, bool evaluateOptics,
-    float4 smoothedSlopeGateProfile = float4(-1.0, 0.0, 0.0, 0.0)) {
+    float4 smoothedSlopeGateProfile = float4(-1.0, 0.0, 0.0, 0.0),
+    float3 surfaceNormalChartUnit = float3(0.0, 1.0, 0.0),
+    float continuousWaterFlagWeight = -1.0) {
     SurficialMantleResult result;
     result.signedDistanceMeters = bedrockSignedDistanceMeters;
     result.linearAlbedoRgb = horizonSample.linearAlbedoRgb;
@@ -306,6 +308,24 @@ SurficialMantleResult evaluateSurficialMantleWithSlowModulators3D(
         return result;
     }
 
+    // Slope-aware 3D surficial mantle retention (strictly data-driven from surface normal slope & exposed block
+    // rock mask): steep cliff walls and vertical megablock flanks shed soil, grass, talus, and snow so bare
+    // stratified mineral bedrock is exposed cleanly without vertical 2D XZ turf stripes or green block sides.
+    const float surfaceUpwardCosine = saturate(surfaceNormalChartUnit.y);
+    const float trueSurfaceSlopeTangent =
+        surfaceUpwardCosine > 0.08
+            ? (sqrt(max(1.0 - surfaceUpwardCosine * surfaceUpwardCosine, 0.0)) / surfaceUpwardCosine)
+            : 12.0;
+    const float opticalSlopeGradient = max(slopeGradient, trueSurfaceSlopeTangent);
+    const float cliffWallSoilRetention = 1.0 - smoothstep(0.38, 0.78, trueSurfaceSlopeTangent);
+    const float exposedBlockCapAllowance = smoothstep(0.84, 0.97, surfaceUpwardCosine) * 0.22;
+    const float exposedBlockWallSuppression =
+        1.0 - saturate(fractureResult.exposedBlockRockMask) * (0.98 - exposedBlockCapAllowance);
+    soilWeight *= cliffWallSoilRetention * exposedBlockWallSuppression;
+    talusWeight *= (1.0 - smoothstep(0.88, 1.55, trueSurfaceSlopeTangent)) *
+                   (1.0 - 0.92 * saturate(fractureResult.exposedBlockRockMask));
+    snowWeight *= (1.0 - smoothstep(0.76, 1.48, trueSurfaceSlopeTangent));
+
     // Unified data-driven optical material projection (100% identical across Band A SDF and Band B/C GPU Meshlets!).
     float3 albedo = lerp(columnContext.fallbackOptics.xyz, horizonSample.linearAlbedoRgb, stackWeight);
     float roughness = lerp(columnContext.fallbackOptics.w, horizonSample.roughness, stackWeight);
@@ -336,7 +356,8 @@ SurficialMantleResult evaluateSurficialMantleWithSlowModulators3D(
             talusWeight, surfaceMatterClassTalusScree, primaryClass, secondaryClass, secondaryBlend);
     }
     if (soilWeight > 0.05) {
-        const float vegetationCover = saturate(columnContext.surficialThicknesses.z);
+        const float vegetationSlopeRetention = 1.0 - smoothstep(0.32, 0.68, opticalSlopeGradient);
+        const float vegetationCover = saturate(columnContext.surficialThicknesses.z) * vegetationSlopeRetention;
         const SurfaceMatterOpticalRow soilRow = lookupSurfaceMatterOpticalRow(surfaceMatterClassSoilClayLoam);
         const SurfaceMatterOpticalRow turfRow = lookupSurfaceMatterOpticalRow(surfaceMatterClassOrganicTurfMoss);
         const float3 mantleAlbedo =
@@ -372,11 +393,17 @@ SurficialMantleResult evaluateSurficialMantleWithSlowModulators3D(
     }
 
     // Wetness & aquatic bed darkening (capillary contact band within 6 m of liquid water).
+    // Uses continuous bilinear + cross-ring water flag weight so shallow submerged beds and shoreline rims
+    // never exhibit 0.5 m nearest-neighbor brightness squares.
     const uint columnFlags = (columnContext.packedMetadata >> 24u) & 0xFFu;
+    const float discreteWaterFlag = ((columnFlags & sparseSdfColumnFlagHasWater) != 0u) ? 1.0 : 0.0;
+    const float waterCoverageWeight =
+        max(continuousWaterFlagWeight >= 0.0 ? saturate(continuousWaterFlagWeight) : discreteWaterFlag,
+            smoothstep(0.01, 0.14, max(columnContext.waterDepthMeters, fluidMask * 0.20)));
     float capillaryWetness = 0.0;
-    if ((columnFlags & sparseSdfColumnFlagHasWater) != 0u && temperatureKelvin >= 272.5 && result.snowIceCover < 0.65) {
+    if (waterCoverageWeight > 1.0e-3 && temperatureKelvin >= 272.5 && result.snowIceCover < 0.65) {
         const float heightAboveWater = max(chartPointMeters.y - columnContext.elevationAndWater.z, 0.0);
-        capillaryWetness = saturate(1.0 - heightAboveWater / 6.0);
+        capillaryWetness = saturate(1.0 - heightAboveWater / 6.0) * smoothstep(0.0, 1.0, waterCoverageWeight);
     }
     const float totalWetness = saturate(max(result.wetness, capillaryWetness));
     albedo = evaluateWetSurfaceAlbedoRgb(albedo, totalWetness * (1.0 - result.snowIceCover * 0.85));
@@ -446,11 +473,13 @@ SurficialMantleResult evaluateSurficialMantle3D(SparseSdfGridUniforms grid, floa
                                                 DifferentialErosionResult erosionResult,
                                                 FractureBreakupResult fractureResult, float bandACarvingEnvelope,
                                                 bool evaluateOptics,
-                                                float4 smoothedSlopeGateProfile = float4(-1.0, 0.0, 0.0, 0.0)) {
+                                                float4 smoothedSlopeGateProfile = float4(-1.0, 0.0, 0.0, 0.0),
+                                                float3 surfaceNormalChartUnit = float3(0.0, 1.0, 0.0),
+                                                float continuousWaterFlagWeight = -1.0) {
     const SurficialMantleSlowModulators slowModulators = evaluateSurficialMantleSlowValues3D(
         grid, chartPointMeters, columnContext, recipe, bandACarvingEnvelope);
     return evaluateSurficialMantleWithSlowModulators3D(
         grid, chartPointMeters, bedrockSignedDistanceMeters, baseHeightfieldDistanceMeters, columnContext, recipe,
         horizonSample, erosionResult, fractureResult, bandACarvingEnvelope, slowModulators, float3(0.0, 0.0, 0.0),
-        evaluateOptics, smoothedSlopeGateProfile);
+        evaluateOptics, smoothedSlopeGateProfile, surfaceNormalChartUnit, continuousWaterFlagWeight);
 }

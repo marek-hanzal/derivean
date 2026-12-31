@@ -1,4 +1,4 @@
-// Cohesive data-driven SurficialSubstrate -> 3D Surfel synthesis header (266 lines): evaluates continuous foliage tuft,
+// Cohesive data-driven SurficialSubstrate -> 3D Surfel synthesis header (270 lines): evaluates continuous foliage tuft,
 // cushion organic, granular clast, and surface mat propensities solely from conserved VolumeStack mantle properties and
 // ColumnContextClipmap physical fields (zero hardcoded biome/material branches).
 // References: Kokaly et al. (2017); Lekner & Dorf (1988); Bonan (2008); Selby (1993) (docs/credits.md).
@@ -78,7 +78,8 @@ bool synthesizeDataDrivenSurfelAtSurface(
         horizonSample, 1.0);
     const SurficialMantleResult mantleResult = evaluateSurficialMantle3D(
         gridUniforms, surfaceChartMeters, fractureResult.signedDistanceMeters, baseSignedDistanceMeters, columnContext,
-        stackRecipe, horizonSample, erosionResult, fractureResult, 1.0, true);
+        stackRecipe, horizonSample, erosionResult, fractureResult, 1.0, true, float4(-1.0, 0.0, 0.0, 0.0),
+        surfaceChartNormalUnit);
 
     const float trueSlopeTangent = length(surfaceChartNormalUnit.xz) / max(upwardFacingCosine, 0.10);
     const float vegetationCover = saturate(columnContext.surficialThicknesses.z);
@@ -92,8 +93,11 @@ bool synthesizeDataDrivenSurfelAtSurface(
     const float submergenceGate = 1.0 - smoothstep(0.02, 0.14, waterDepthMeters);
     const float temperateOrganicGate =
         smoothstep(268.0, 279.0, temperatureKelvin) * (1.0 - smoothstep(314.0, 326.0, temperatureKelvin));
-    const float gentleSlopeGate = smoothstep(0.38, 0.78, upwardFacingCosine);
-    const float reposeSlopeGate = smoothstep(0.28, 0.62, upwardFacingCosine);
+    const float gentleSlopeGate = smoothstep(0.56, 0.84, upwardFacingCosine);
+    const float reposeSlopeGate = smoothstep(0.32, 0.66, upwardFacingCosine);
+    const float exposedBlockCapAllowance = smoothstep(0.84, 0.96, upwardFacingCosine) * 0.22;
+    const float exposedBlockWallSuppression =
+        1.0 - saturate(fractureResult.exposedBlockRockMask) * (0.96 - exposedBlockCapAllowance);
 
     // World-locked multi-scale organic patch fields create cohesive natural drifts, cushions, and scree pockets.
     const float macroPatch =
@@ -106,7 +110,7 @@ bool synthesizeDataDrivenSurfelAtSurface(
     const SurfaceMatterOpticalRow substrateMatterRow = lookupSurfaceMatterOpticalRow(mantleResult.primaryMatterClass);
     const float organicTurfAffinity =
         saturate(vegetationCover * 1.18 + substrateMatterRow.organicCoverAffinity) *
-        temperateOrganicGate * (1.0 - snowIceCover) * submergenceGate;
+        temperateOrganicGate * (1.0 - snowIceCover) * submergenceGate * exposedBlockWallSuppression;
 
     // 1. Slender compliant foliage tufts (grasses, sedges, ferns on vegetated humus slopes & ledges).
     const float foliageTuftWeight =
@@ -118,7 +122,7 @@ bool synthesizeDataDrivenSurfelAtSurface(
     const float moistColonyBoost =
         saturate(wetness * 0.36 * bareRockWetLedgeGate + vegetationCover * 0.80) *
         smoothstep(264.0, 275.0, temperatureKelvin) * (1.0 - smoothstep(312.0, 324.0, temperatureKelvin)) *
-        (1.0 - snowIceCover) * submergenceGate;
+        (1.0 - snowIceCover) * submergenceGate * exposedBlockWallSuppression;
     const float cushionOrganicWeight =
         max(organicTurfAffinity * 0.82 * reposeSlopeGate, moistColonyBoost * 0.46) *
         lerp(0.45, 1.0, macroPatch) * (0.68 + 0.32 * mediumPatch);

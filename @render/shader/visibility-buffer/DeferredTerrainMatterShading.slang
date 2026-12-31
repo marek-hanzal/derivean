@@ -165,7 +165,7 @@ VolumetricMatterShadingResult evaluateCachedProceduralTerrainMatterShading(
     const float3 rawTangentGradient =
         (worldHeightGradient - surfaceNormalUnit * dot(worldHeightGradient, surfaceNormalUnit)) * wetNormalFlattening;
     const float rawTangentMagnitude = length(rawTangentGradient);
-    const float clampedTangentMagnitude = min(rawTangentMagnitude, 0.58);
+    const float clampedTangentMagnitude = min(rawTangentMagnitude, 0.54);
     const float3 boundedTangentGradient = rawTangentMagnitude > 1.0e-5
         ? (rawTangentGradient * (clampedTangentMagnitude / rawTangentMagnitude))
         : float3(0.0, 0.0, 0.0);

@@ -106,17 +106,34 @@ float evaluatePhysicalSurfaceMicroGlint(
         return 0.0;
     }
 
-    // Rebase-invariant discrete 3D crystal/wet-grain lattice perturbed slightly by view direction for live twinkle.
+    // Rebase-invariant discrete 3D crystal/wet-grain lattice with tight jittered sub-cell pinpoint kernel (never lights
+    // up flat square 9 cm grid tiles on glossy shorelines or shallow submerged beds).
     const float3 viewChartShift = float3(
         dot(viewDirectionUnit, eastTangentUnit), dot(viewDirectionUnit, radialUpUnit),
         dot(viewDirectionUnit, southTangentUnit));
-    const float3 facetLatticePosition = materialCoordinatesMeters * 11.0 + viewChartShift * 0.36;
+    const float3 facetLatticePosition = materialCoordinatesMeters * 14.0 + viewChartShift * 0.28;
+    const float3 facetCellFloor = floor(facetLatticePosition);
+    const float3 facetLocalCoordinates = facetLatticePosition - facetCellFloor;
     const uint3 facetCell =
-        asuint(int3(floor(facetLatticePosition))) + uint3(surfaceGrid.x * 3u, 0x20000000u, surfaceGrid.y * 3u);
+        asuint(int3(facetCellFloor)) + uint3(surfaceGrid.x * 3u, 0x20000000u, surfaceGrid.y * 3u);
     const uint facetBits = surfaceGrainHashBits(facetCell);
     const float facetOccurrence = float(facetBits & 0x3FFu) * (1.0 / 1023.0);
-    const float sparseGate = smoothstep(0.74, 0.985, facetOccurrence);
+    const float sparseGate = smoothstep(0.76, 0.985, facetOccurrence);
     if (sparseGate <= 1.0e-4) {
+        return 0.0;
+    }
+
+    const uint positionHashBits = surfaceGrainHashBits(facetCell ^ uint3(0x51A7u, 0x9C3Du, 0x3E7Bu));
+    const float3 jitteredSparkleCenter =
+        float3(0.22, 0.22, 0.22) +
+        float3(float(positionHashBits & 0x3FFu), float((positionHashBits >> 10u) & 0x3FFu),
+               float((positionHashBits >> 20u) & 0x3FFu)) *
+            (0.56 / 1023.0);
+    const float3 deltaFromSparkleCenter = facetLocalCoordinates - jitteredSparkleCenter;
+    const float3 projectedOffset =
+        deltaFromSparkleCenter - shadingNormalUnit * dot(deltaFromSparkleCenter, shadingNormalUnit);
+    const float sparklePinpointWeight = 1.0 - smoothstep(0.05, 0.20, length(projectedOffset));
+    if (sparklePinpointWeight <= 1.0e-4) {
         return 0.0;
     }
 
@@ -134,5 +151,7 @@ float evaluatePhysicalSurfaceMicroGlint(
     const float facetDotHalf = saturate(dot(microfacetNormalUnit, halfVectorUnit));
     const float sharpGlintLobe = smoothstep(0.955, 0.998, facetDotHalf);
     const float rakingSunlightWeight = lerp(1.0, 0.58, smoothstep(0.14, 0.72, normalDotSun));
-    return clamp(sharpGlintLobe * sharpGlintLobe * sparseGate * combinedGate * rakingSunlightWeight * 1.45, 0.0, 1.0);
+    return clamp(sharpGlintLobe * sharpGlintLobe * sparseGate * sparklePinpointWeight * combinedGate *
+                     rakingSunlightWeight * 1.45,
+                 0.0, 1.0);
 }

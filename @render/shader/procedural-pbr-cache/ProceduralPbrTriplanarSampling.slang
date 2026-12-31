@@ -1,4 +1,4 @@
-// Cohesive procedural PBR triplanar sampling & Height-Blend library (362 lines): continuous 3-tier non-harmonic
+// Cohesive procedural PBR triplanar sampling & Height-Blend library (367 lines): continuous 3-tier non-harmonic
 // multi-scale hardware-mipmapped 8x-anisotropic Toksvig PBR cache sampling (zero flat Band B/C mip collapse),
 // exact-endpoint symmetric crevice-first Height-Blend (Mishkinis 2013), strata-aligned cliff projection, Mikkelsen
 // (2010, 2020) tangent-plane surface-gradient projection, and Lekner & Dorf (1988) wetness.
@@ -55,9 +55,14 @@ void accumulateSingleScaleTriplanarPbrLayer(
         accumulatedWeightInOut += weightX;
     }
 
-    // Y-facing ground/plateau surfaces (XZ plane: u = x, v = z).
+    // Y-facing ground/plateau surfaces (XZ plane: gently meandered coordinates turn any faint horizontal bedding
+    // into organic outcrop contours rather than ruler-straight East-West corduroy stripes under Height-Blend).
     if (prunedWeights.y > 0.0) {
-        const float2 baseCoordinateY = scaledGroundPosition.xz;
+        const float2 rawGroundCoordinate = scaledGroundPosition.xz;
+        const float2 baseCoordinateY =
+            rawGroundCoordinate +
+            float2(0.16 * sin(rawGroundCoordinate.y * 2.1 + 0.5),
+                   0.22 * sin(rawGroundCoordinate.x * 1.7) + 0.14 * cos((rawGroundCoordinate.x + rawGroundCoordinate.y) * 1.1));
         const float2 textureCoordinatesY =
             float2(cosine * baseCoordinateY.x - sine * baseCoordinateY.y,
                    sine * baseCoordinateY.x + cosine * baseCoordinateY.y) *
@@ -78,7 +83,7 @@ void accumulateSingleScaleTriplanarPbrLayer(
         // Horizontal sedimentary bedding ledges and fracture undercuts express full depth on steep walls (X/Z);
         // flat horizontal caps expose weathered bedding planes with gentler crevice darkening and slope.
         accumulatedOcclusionInOut += lerp(1.0, normalRoughnessOcclusionY.a, 0.45) * weightY;
-        const float horizontalSlopeScale = lerp(0.42, 0.72, saturate(scaleMultiplier));
+        const float horizontalSlopeScale = lerp(0.32, 0.52, saturate(scaleMultiplier));
         accumulatedChartGradientInOut += float3(slopeTextureY.x, 0.0, slopeTextureY.y) * (horizontalSlopeScale * weightY);
         accumulatedWeightInOut += weightY;
     }
@@ -130,11 +135,11 @@ TriplanarProceduralPbrSample sampleCachedProceduralPbrTriplanar(
     const float verticalTextureFootprint = max(verticalFootprintMeters * inverseTileSpanPerMeter, 1.0e-4);
     const float isotropicTextureFootprint = max(isotropicFootprintMeters * inverseTileSpanPerMeter, 1.0e-4);
     const float2 cliffFootprintPair = float2(
-        min(horizontalTextureFootprint, isotropicTextureFootprint * 4.0),
-        min(verticalTextureFootprint, isotropicTextureFootprint * 4.0));
+        isotropicTextureFootprint,
+        min(verticalTextureFootprint, isotropicTextureFootprint * 2.0));
     const float2 groundFootprintPair = float2(
         isotropicTextureFootprint,
-        min(horizontalTextureFootprint, isotropicTextureFootprint * 4.0));
+        min(horizontalTextureFootprint, isotropicTextureFootprint * 2.0));
 
     const float strataAlignedVerticalMeters =
         lerp(materialCoordinatesMeters.y, stratigraphicHeightMeters, saturate(stratigraphicDipExposure) * 0.85);
@@ -148,7 +153,7 @@ TriplanarProceduralPbrSample sampleCachedProceduralPbrTriplanar(
     // across Band B/C (zero close-range contrast leakage, zero mid/far flat mip collapse, 100% Band A<->B parity).
     const float rawFineWeight = 1.0 - smoothstep(0.045, 0.16, isotropicTextureFootprint);
     const float rawMacroWeight =
-        smoothstep(0.018, 0.105, isotropicTextureFootprint) * 0.86 *
+        smoothstep(0.014, 0.095, isotropicTextureFootprint) * 0.92 *
         lerp(1.0, 0.30, smoothstep(0.26, 0.72, isotropicTextureFootprint));
     const float rawBroadWeight = smoothstep(0.055, 0.34, isotropicTextureFootprint) * 0.78;
     const float inverseTierWeightSum = 1.0 / max(rawFineWeight + rawMacroWeight + rawBroadWeight, 1.0e-4);
@@ -188,7 +193,7 @@ TriplanarProceduralPbrSample sampleCachedProceduralPbrTriplanar(
     const float inverseWeight = 1.0 / max(accumulatedWeight, 1.0e-4);
     const float3 bakedLinearAlbedo = accumulatedLinearAlbedo * inverseWeight;
     const float3 safeReferenceTint = max(mineralogyReferenceTint, float3(0.025, 0.025, 0.025));
-    const float3 rawRelativeScale = clamp(bakedLinearAlbedo / safeReferenceTint, float3(0.76), float3(1.26));
+    const float3 rawRelativeScale = clamp(bakedLinearAlbedo / safeReferenceTint, float3(0.80), float3(1.22));
     const float contrastBlend = saturate(albedoContrastAmplitude * 4.2);
 
     TriplanarProceduralPbrSample result;

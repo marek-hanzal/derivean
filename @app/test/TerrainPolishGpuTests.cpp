@@ -1,9 +1,11 @@
-// Cohesive GPU contract test suite (308 lines) for Issue #628 3D Terrain Polish, Issue #650 3D SDF geometric
-// integrity, and Issue #653 Band A<->B<->C LOD/horizon continuity: verifies (1) independent 3D undercut terrace ledges
-// & visual-to-collision parity, (2) contact skirts & exact 0.0000 m collision-bubble parity, (3) Height-Blend +
-// curvature + Rest Areas, (4) 3D surfel root continuity + noBlack=1, (5) Band A <-> Band B 125-150 m handoff seam,
-// (6) zero floating SDF sky islands, Lipschitz integrity, & zero black/moire overhang patches, and (7) Band B/C detail
-// richness & multi-distance fly-in horizon continuity without Nyquist pop-in.
+// Cohesive GPU contract test suite (314 lines) for Issue #628 3D Terrain Polish, Issue #650 3D SDF geometric
+// integrity, Issue #653 Band A<->B<->C LOD/horizon continuity, and Issue #654 cliff texture & water edge refraction:
+// verifies (1) independent 3D undercut terrace ledges & visual-to-collision parity, (2) contact skirts & exact
+// 0.0000 m collision-bubble parity, (3) Height-Blend + curvature + Rest Areas, (4) 3D surfel root continuity +
+// noBlack=1, (5) Band A <-> Band B 125-150 m handoff seam, (6) zero floating SDF sky islands, Lipschitz integrity, &
+// zero black/moire overhang patches, (7) Band B/C detail richness & fly-in horizon continuity, and (8) cliff texture
+// chroma/blotch suppression, bare-rock boulder flanks on green meadow, and zero water screen-edge refraction smear.
+#include "CliffTextureAndWaterRefractionChecks.hpp"
 #include "GpuContractTests.hpp"
 #include "LevelOfDetailHorizonContinuityChecks.hpp"
 #include "SdfGeometricIntegrityChecks.hpp"
@@ -299,6 +301,10 @@ bool verifyTerrainPolishGpu(render::device::GraphicsDevice& graphicsDevice) {
     // 6. Issue #653 Band A <-> Band B <-> Band C horizon visibility, Band B/C detail richness, & approach continuity.
     passed &= verifyLevelOfDetailAndHorizonContinuityChecks(graphicsDevice, renderer, skyTextures, options, widthPixels,
                                                             heightPixels);
+
+    // 7. Issue #654 cliff vertical-stripe/Dalmatian camo suppression, bare-rock boulder walls, & zero water edge smear.
+    passed &= verifyCliffTextureAndWaterRefractionChecks(graphicsDevice, renderer, skyTextures, options, widthPixels,
+                                                         heightPixels);
 
     renderer.release();
     skyTextures.release();

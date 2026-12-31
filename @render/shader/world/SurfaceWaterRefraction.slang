@@ -108,7 +108,7 @@ WaterRefractionResult evaluateWaterRefractionAndVolumeRadiance(
         const float edgeClearance = min(min(currentViewportFraction.x, 1.0 - currentViewportFraction.x),
                                         min(currentViewportFraction.y, 1.0 - currentViewportFraction.y));
         float probePathMeters = min(rawVerticalDepthMeters / refractedDownwardCosine, maximumRefractionProbeMeters) *
-                                smoothstep(0.0, 0.04, edgeClearance) * (1.0 - passTwoToPassOneHandoff) *
+                                smoothstep(0.0, 0.06, edgeClearance) * (1.0 - passTwoToPassOneHandoff) *
                                 (1.0 - abyssalClampDepthWeight);
         float3 refractedOffsetFromEyeMeters = surfaceOffsetFromEyeMeters;
         float2 refractedViewportFraction = currentViewportFraction;

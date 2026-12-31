@@ -156,7 +156,7 @@ ResolvedSurfaceSample evaluateVolumeStackSurfaceSampleFromCenterCache(
     const SurficialMantleResult mantleResult = evaluateSurficialMantleWithSlowModulators3D(
         grid, hitChartPointMeters, fractureResult.signedDistanceMeters, baseSignedDistanceMeters, columnContext, recipe,
         centerHorizonSample, erosionResult, fractureResult, bandACarvingEnvelope, centerCache.mantleSlowModulators,
-        float3(0.0, 0.0, 0.0), true);
+        float3(0.0, 0.0, 0.0), true, float4(-1.0, 0.0, 0.0, 0.0), hitChartNormalUnit);
     centerSignedDistanceMetersOut =
         lerp(baseSignedDistanceMeters, mantleResult.signedDistanceMeters, saturate(columnContext.gatesAndExposure.z));
     return packResolvedVolumeStackSurfaceSample(

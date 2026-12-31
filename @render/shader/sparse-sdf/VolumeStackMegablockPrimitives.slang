@@ -1,4 +1,4 @@
-// VolumeStack Pass 4b primitives: 2D staggered-hexagonal surface-anchored 7-plane embedded 2-10 m faceted rock megablocks
+// VolumeStack Pass 4b primitives: 2D staggered-hexagonal surface-anchored 8-plane embedded 2-10 m faceted rock megablocks
 // (exact C^1 polyhedron evaluation -> zero discontinuities) and tumbled 6-sided prismatic column segments
 // (Quilez 2013 sdHexPrism; docs/credits.md).
 #pragma once
@@ -17,13 +17,17 @@ float3 buildSafeOrthonormalTangent(float3 primaryAxisUnit, float3 preferredAxisU
     return normalize(projected);
 }
 
-// Evaluates a 7-plane angular convex polyhedron rock block (3 oblique cleavage pairs + 1 diagonal spall cut; L == 1.0).
+// Evaluates an 8-plane weathered convex polyhedron rock block (3 oblique cleavage pairs + 2 opposing diagonal spall
+// planes with organic bevel rounding; L == 1.0 -> zero boxy concrete-slab silhouettes).
 float evaluateConvexPolyhedronRockBlockMeters(float3 localChartOffsetMeters, float3 primaryAxisUnit,
                                               float3 secondaryAxisUnit, float3 tertiaryAxisUnit,
-                                              float3 halfExtentsMeters, float edgeBevelMeters, float spallScale) {
+                                              float3 halfExtentsMeters, float edgeBevelMeters, float spallScale,
+                                              float secondarySpallScale = 1.06) {
     const float3 obliqueNormalOne = normalize(secondaryAxisUnit + 0.32 * primaryAxisUnit);
     const float3 obliqueNormalTwo = normalize(tertiaryAxisUnit - 0.26 * primaryAxisUnit + 0.24 * secondaryAxisUnit);
     const float3 spallNormal = normalize(primaryAxisUnit * 0.62 + secondaryAxisUnit * 0.54 + tertiaryAxisUnit * 0.57);
+    const float3 spallNormalTwo =
+        normalize(primaryAxisUnit * 0.58 - secondaryAxisUnit * 0.56 + tertiaryAxisUnit * 0.48);
 
     float signedDistanceMeters = polynomialSmoothMax(
         abs(dot(localChartOffsetMeters, primaryAxisUnit)) - halfExtentsMeters.x,
@@ -31,7 +35,10 @@ float evaluateConvexPolyhedronRockBlockMeters(float3 localChartOffsetMeters, flo
     signedDistanceMeters = polynomialSmoothMax(
         signedDistanceMeters, abs(dot(localChartOffsetMeters, obliqueNormalTwo)) - halfExtentsMeters.z, edgeBevelMeters);
     const float spallLimitMeters = dot(halfExtentsMeters, float3(0.34, 0.32, 0.30)) * spallScale;
-    return polynomialSmoothMax(signedDistanceMeters, dot(localChartOffsetMeters, spallNormal) - spallLimitMeters,
+    signedDistanceMeters = polynomialSmoothMax(
+        signedDistanceMeters, dot(localChartOffsetMeters, spallNormal) - spallLimitMeters, edgeBevelMeters);
+    const float spallLimitTwoMeters = dot(halfExtentsMeters, float3(0.36, 0.30, 0.32)) * secondarySpallScale;
+    return polynomialSmoothMax(signedDistanceMeters, dot(localChartOffsetMeters, spallNormalTwo) - spallLimitTwoMeters,
                                edgeBevelMeters);
 }
 
@@ -52,9 +59,9 @@ void computeMegablockOrientationFrame(int2 cellCoordinate, uint seedSalt, out fl
     const float azimuthRadians =
         hashPrismaticCellUnitFloat(int3(cellCoordinate.x, 53, cellCoordinate.y), seedSalt ^ 0x35u) * 6.2831853;
     const float pitchSlope =
-        (hashPrismaticCellUnitFloat(int3(cellCoordinate.x, 59, cellCoordinate.y), seedSalt ^ 0x36u) - 0.5) * 0.72;
+        (hashPrismaticCellUnitFloat(int3(cellCoordinate.x, 59, cellCoordinate.y), seedSalt ^ 0x36u) - 0.5) * 0.84;
     const float rollSlope =
-        (hashPrismaticCellUnitFloat(int3(cellCoordinate.x, 61, cellCoordinate.y), seedSalt ^ 0x37u) - 0.5) * 0.68;
+        (hashPrismaticCellUnitFloat(int3(cellCoordinate.x, 61, cellCoordinate.y), seedSalt ^ 0x37u) - 0.5) * 0.78;
     float sineAzimuth;
     float cosineAzimuth;
     sincos(azimuthRadians, sineAzimuth, cosineAzimuth);
@@ -108,9 +115,14 @@ float evaluateSurfaceAnchoredMegablockCellMeters(int2 cellCoordinate, float2 pla
     const float3 halfExtentsMeters =
         float3(verticalHalfExtentMeters, radiusMeters * lerp(0.84, 1.04, aspectHash),
                radiusMeters * lerp(0.68, 0.92, 1.0 - aspectHash));
+    const float primarySpallScale = lerp(
+        0.86, 1.08, hashPrismaticCellUnitFloat(int3(cellCoordinate.x, 73, cellCoordinate.y), seedSalt ^ 0x39u));
+    const float secondarySpallScale = lerp(
+        0.88, 1.12, hashPrismaticCellUnitFloat(int3(cellCoordinate.x, 79, cellCoordinate.y), seedSalt ^ 0x3Au));
+    const float weatheredBevelMeters = clamp(edgeBevelMeters * 0.72 + 0.045, 0.055, 0.14);
     const float polyhedronMeters = evaluateConvexPolyhedronRockBlockMeters(
-        localPointMeters, primaryAxisUnit, secondaryAxisUnit, tertiaryAxisUnit, halfExtentsMeters,
-        clamp(edgeBevelMeters * 0.22, 0.008, 0.036), 1.02);
+        localPointMeters, primaryAxisUnit, secondaryAxisUnit, tertiaryAxisUnit, halfExtentsMeters, weatheredBevelMeters,
+        primarySpallScale, secondarySpallScale);
     return polyhedronMeters * cosineSlope;
 }
 

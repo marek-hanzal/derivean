@@ -168,12 +168,15 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         horizonSample, 1.0, hitChartNormalUnit, analyticalScaledCurvature, fractureResult,
         erosionResult.undercutRecessWeight);
 
+    const float continuousWaterFlagWeight =
+        evaluateBilinearColumnFlagWeight(metadataCorners, sparseSdfColumnFlagHasWater);
     const SurficialMantleResult mantleResult = evaluateSurficialMantle3D(
         gridUniforms, hitChartPointMeters, fractureResult.signedDistanceMeters, 0.0, columnContext, recipe,
-        horizonSample, erosionResult, fractureResult, 0.0, true);
+        horizonSample, erosionResult, fractureResult, 0.0, true, float4(-1.0, 0.0, 0.0, 0.0), hitChartNormalUnit,
+        continuousWaterFlagWeight);
 
     resolvedSurfaceBuffer[pixelLinearIndex] = packResolvedVolumeStackSurfaceSample(
         gridUniforms, hitChartPointMeters, hitChartNormalUnit, hitOutwardUnit, pixelConeRadiusMeters,
         analyticalScaledCurvature, columnContext, centerWarpSample, horizonSample, erosionResult, fractureResult,
-        mantleResult, visibilityChannelGpuTerrainMeshlet);
+        mantleResult, visibilityChannelGpuTerrainMeshlet, continuousWaterFlagWeight);
 }

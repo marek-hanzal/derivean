@@ -201,12 +201,15 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
             erosionResult.undercutRecessWeight);
     }
 
+    const float continuousWaterFlagWeight =
+        evaluateBilinearColumnFlagWeight(metadataCorners, sparseSdfColumnFlagHasWater);
     const SurficialMantleResult mantleResult = evaluateSurficialMantle3D(
         gridUniforms, hitChartPointMeters, fractureResult.signedDistanceMeters, baseSignedDistanceMeters, columnContext,
-        recipe, centerHorizonSample, erosionResult, fractureResult, hitBandACarvingEnvelope, true);
+        recipe, centerHorizonSample, erosionResult, fractureResult, hitBandACarvingEnvelope, true,
+        float4(-1.0, 0.0, 0.0, 0.0), hitChartNormalUnit, continuousWaterFlagWeight);
 
     resolvedSurfaceBuffer[pixelLinearIndex] = packResolvedVolumeStackSurfaceSample(
         gridUniforms, hitChartPointMeters, hitChartNormalUnit, hitOutwardUnit, pixelConeRadiusMeters,
         analyticalScaledCurvature, columnContext, centerWarpSample, centerHorizonSample, erosionResult, fractureResult,
-        mantleResult, visibilityChannelSparseSignedDistanceField);
+        mantleResult, visibilityChannelSparseSignedDistanceField, continuousWaterFlagWeight);
 }

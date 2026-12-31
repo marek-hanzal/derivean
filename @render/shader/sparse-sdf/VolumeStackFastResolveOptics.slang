@@ -164,9 +164,9 @@ FractureBreakupResult evaluateFastDistantFractureOptics(SparseSdfGridUniforms gr
         const float soilCapThickness =
             min(max(recipe.pass5Soil.y, 0.0), max(columnContext.surficialThicknesses.x, 0.0) + 0.25);
         const float protrusionMask =
-            smoothstep(soilCapThickness + 0.04, soilCapThickness + 0.24, baseSignedDistanceMeters);
+            smoothstep(soilCapThickness + 0.04, soilCapThickness + 0.22, baseSignedDistanceMeters);
         const float flankMask =
-            smoothstep(0.88, 0.62, hitChartNormalUnit.y) * smoothstep(0.0, 0.12, baseSignedDistanceMeters);
+            smoothstep(0.86, 0.62, hitChartNormalUnit.y) * smoothstep(0.02, 0.14, baseSignedDistanceMeters);
         const float blockDominance = max(protrusionMask, flankMask) * smoothstep(0.02, 0.34, megablockGate);
         result.signedDistanceMeters = min(result.signedDistanceMeters, lerp(result.signedDistanceMeters, 0.0, blockDominance));
         result.exposedBlockRockMask = max(result.exposedBlockRockMask, blockDominance);
@@ -181,7 +181,7 @@ ResolvedSurfaceSample packResolvedVolumeStackSurfaceSample(
     float pixelConeRadiusMeters, float analyticalScaledCurvature, GpuColumnContextCell columnContext,
     StratigraphicWarpSample centerWarpSample, StratigraphicHorizonSample centerHorizonSample,
     DifferentialErosionResult erosionResult, FractureBreakupResult fractureResult, SurficialMantleResult mantleResult,
-    uint outputChannelIdentifier) {
+    uint outputChannelIdentifier, float continuousWaterFlagWeight = -1.0) {
     const uint columnFlags = (columnContext.packedMetadata >> 24u) & 0xFFu;
     const float moltenPlateFlag = (columnFlags & sparseSdfColumnFlagMoltenPlate) != 0u ? 1.0 : 0.0;
     const float lapseRateKelvinPerMeter = max(grid.activeBrickVerticalBoundsAndLapseRate.w, 0.0);
@@ -190,11 +190,15 @@ ResolvedSurfaceSample packResolvedVolumeStackSurfaceSample(
             lapseRateKelvinPerMeter * (hitChartPointMeters.y - columnContext.elevationAndWater.y),
         50.0);
 
+    const float discreteWaterFlag = ((columnFlags & sparseSdfColumnFlagHasWater) != 0u) ? 1.0 : 0.0;
+    const float waterCoverageWeight =
+        max(continuousWaterFlagWeight >= 0.0 ? saturate(continuousWaterFlagWeight) : discreteWaterFlag,
+            smoothstep(0.01, 0.14, max(columnContext.waterDepthMeters, saturate(columnContext.macroCoupling.x) * 0.20)));
     float waterContactProximity = 0.0;
-    if ((columnFlags & sparseSdfColumnFlagHasWater) != 0u && moltenPlateFlag < 0.5 &&
+    if (waterCoverageWeight > 1.0e-3 && moltenPlateFlag < 0.5 &&
         temperatureKelvin >= 272.5 && mantleResult.snowIceCover < 0.65) {
         const float heightAboveWater = max(hitChartPointMeters.y - columnContext.elevationAndWater.z, 0.0);
-        waterContactProximity = saturate(1.0 - heightAboveWater / 6.0);
+        waterContactProximity = saturate(1.0 - heightAboveWater / 6.0) * smoothstep(0.0, 1.0, waterCoverageWeight);
     }
 
     const float3 eastTangentUnit = normalize(float3(1.0, 0.0, 0.0) - hitOutwardUnit * hitOutwardUnit.x);
