@@ -5,6 +5,7 @@
 #include "gpu-surfels/service/GpuSurfelRenderer.hpp"
 #include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"
 #include "planet-surface/service/VolumetricPlumeRenderer.hpp"
+#include "prismatic-meshlets/service/PrismaticColumnMeshletRenderer.hpp"
 #include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
 
 #include <chrono>
@@ -42,6 +43,15 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
                 return false;
             }
             accumulatedGpuUploadMilliseconds += inputs.gpuTerrainMeshletRenderer->lastSynthesisEncodeMilliseconds();
+        }
+
+        if (inputs.prismaticColumnMeshletRenderer != nullptr) {
+            if (!inputs.prismaticColumnMeshletRenderer->prepareAndBuildFrame(
+                    inputs.commandBuffer, gridUniforms, sdfRenderer.columnContextClipmapState(), columnContextBuffer,
+                    sdfRenderer.stackRecipesBuffer(), *inputs.surfaceUniforms, sdfRenderer.isActiveForCurrentFrame())) {
+                return false;
+            }
+            accumulatedGpuUploadMilliseconds += inputs.prismaticColumnMeshletRenderer->lastBuildEncodeMilliseconds();
         }
 
         if (inputs.gpuFluidRenderer != nullptr) {

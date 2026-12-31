@@ -1,12 +1,14 @@
 #pragma once
 
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
+#include "terrain-archetypes/fn/EvaluateArchetypeGeometryContributions.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
 #include "terrain-archetypes/fn/ResolveArchetypeGeologicalStackRecipe.hpp"
 #include "terrain-archetypes/schema/ArchetypeIdentifier.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
+#include <cmath>
 #include <cstdio>
 #include <set>
 
@@ -84,6 +86,64 @@ namespace derivean::engine::test::detail {
                      distinctWeights.size());
         return false;
     }
+
+    // Verify Issue #665 declarative composite geometry channels (SDF + sharp procedural Meshlets + Surfels)
+    // and smooth multi-archetype weight blending with zero mutually exclusive SDF-vs-Mesh enum restriction.
+    const ArchetypeGeometryContributions fallbackGeometry =
+        evaluateArchetypeGeometryContributions(ArchetypeIdentifier::Fallback);
+    const ArchetypeGeometryContributions oceanGeometry =
+        evaluateArchetypeGeometryContributions(ArchetypeIdentifier::LiquidWaterOcean);
+    const ArchetypeGeometryContributions forestGeometry =
+        evaluateArchetypeGeometryContributions(ArchetypeIdentifier::HumusCanopyFloor);
+    const ArchetypeGeometryContributions prismaticHybrid =
+        evaluateArchetypeGeometryContributions(maficWeights, cooledMaficOutcrop);
+    const ArchetypeGeometryContributions buriedSedimentary = evaluateArchetypeGeometryContributions(
+        RegionalArchetypeWeights{.primaryIdentifier = ArchetypeIdentifier::StratifiedFluvialIncision,
+                                 .weights = {0.0f, 0.0f, 0.0f, 0.0f, 1.0f},
+                                 .isFallback = false},
+        buriedSedimentaryOutcrop);
+    const ArchetypeGeometryContributions moltenGeometry = evaluateArchetypeGeometryContributions(
+        RegionalArchetypeWeights{.primaryIdentifier = ArchetypeIdentifier::OrogenicFoldBelt,
+                                 .weights = {0.0f, 0.0f, 0.0f, 1.0f},
+                                 .isFallback = false},
+        moltenOutcrop);
+
+    RegionalArchetypeWeights blendedLandAndOcean{};
+    blendedLandAndOcean.primaryIdentifier = ArchetypeIdentifier::HumusCanopyFloor;
+    blendedLandAndOcean.isFallback = false;
+    blendedLandAndOcean.weights = {0.0f, 0.0f, 0.50f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.50f, 0.0f};
+    const ArchetypeGeometryContributions blendedGeometry = evaluateArchetypeGeometryContributions(blendedLandAndOcean);
+
+    const bool compositeChecksPassed =
+        !fallbackGeometry.hasAnyContribution() && !oceanGeometry.hasAnyContribution() &&
+        forestGeometry.sdfContribution.enabled && !forestGeometry.meshletContribution.enabled &&
+        forestGeometry.surfelContribution.enabled && forestGeometry.isHybridComposite() &&
+        prismaticHybrid.isHybridComposite() && prismaticHybrid.sdfContribution.enabled &&
+        prismaticHybrid.sdfContribution.carriesUnderlyingSubstrate &&
+        prismaticHybrid.sdfContribution.delegatesSharpSurfaceToMeshlets &&
+        prismaticHybrid.meshletContribution.enabled &&
+        prismaticHybrid.meshletContribution.mechanismKind == ProceduralMeshletMechanismKind::PrismaticCoolingColumns &&
+        prismaticHybrid.meshletContribution.weight >= 0.90f &&
+        prismaticHybrid.meshletContribution.jointHalfWidthMeters >= 0.011f &&
+        prismaticHybrid.meshletContribution.jointHalfWidthMeters <= 0.018f &&
+        prismaticHybrid.meshletContribution.edgeBevelMeters >= 0.012f && prismaticHybrid.surfelContribution.enabled &&
+        !buriedSedimentary.meshletContribution.enabled && buriedSedimentary.sdfContribution.enabled &&
+        !buriedSedimentary.sdfContribution.delegatesSharpSurfaceToMeshlets &&
+        !moltenGeometry.meshletContribution.enabled && blendedGeometry.sdfContribution.enabled &&
+        std::abs(blendedGeometry.sdfContribution.weight - 0.50f) < 1.0e-4f &&
+        blendedGeometry.surfelContribution.enabled &&
+        std::abs(blendedGeometry.surfelContribution.weight - 0.50f) < 1.0e-4f;
+    if (!compositeChecksPassed) {
+        std::fprintf(stderr,
+                     "[FAIL] PrismaticChecks: composite ArchetypeGeometryContributions contract failed "
+                     "(prismaticSdf=%d prismaticMeshlet=%d prismaticSurfel=%d blendedSdf=%.3f blendedSurfel=%.3f)\n",
+                     prismaticHybrid.sdfContribution.enabled ? 1 : 0,
+                     prismaticHybrid.meshletContribution.enabled ? 1 : 0,
+                     prismaticHybrid.surfelContribution.enabled ? 1 : 0, blendedGeometry.sdfContribution.weight,
+                     blendedGeometry.surfelContribution.weight);
+        return false;
+    }
+
     return true;
 }
 

@@ -16,6 +16,7 @@ struct VisibilityBufferPipelineSet {
     SDL_GPUComputePipeline* syncVisibilityDepthPipeline = nullptr;
     SDL_GPUComputePipeline* buildHiZMultiMipPipeline = nullptr;
     SDL_GPUComputePipeline* resolveGpuTerrainMeshletPipeline = nullptr;
+    SDL_GPUComputePipeline* resolveProceduralArchetypeMeshletPipeline = nullptr;
     SDL_GPUComputePipeline* resolveOpaqueFluidPipeline = nullptr;
     SDL_GPUComputePipeline* resolveDynamicVoxelPipeline = nullptr;
 
@@ -27,9 +28,10 @@ struct VisibilityBufferPipelineSet {
     [[nodiscard]] bool isComplete() const noexcept {
         return dynamicVoxelVisibilityPipeline != nullptr && syncVisibilityDepthPipeline != nullptr &&
                buildHiZMultiMipPipeline != nullptr && resolveGpuTerrainMeshletPipeline != nullptr &&
-               resolveOpaqueFluidPipeline != nullptr && resolveDynamicVoxelPipeline != nullptr &&
-               deferredShadingFastFroxelHdrPipeline != nullptr && deferredShadingFastFroxelSdrPipeline != nullptr &&
-               deferredShadingFullHdrPipeline != nullptr && deferredShadingFullSdrPipeline != nullptr;
+               resolveProceduralArchetypeMeshletPipeline != nullptr && resolveOpaqueFluidPipeline != nullptr &&
+               resolveDynamicVoxelPipeline != nullptr && deferredShadingFastFroxelHdrPipeline != nullptr &&
+               deferredShadingFastFroxelSdrPipeline != nullptr && deferredShadingFullHdrPipeline != nullptr &&
+               deferredShadingFullSdrPipeline != nullptr;
     }
 };
 
@@ -106,6 +108,16 @@ struct VisibilityBufferPipelineSet {
     pipelines.resolveGpuTerrainMeshletPipeline = graphicsDevice.acquireCachedComputePipeline({
         .resourcePath = "shader/visibility-buffer/ResolveGpuMeshletVisibility.comp",
         .readOnlyStorageBufferCount = 6U,
+        .readWriteStorageBufferCount = 1U,
+        .readOnlyStorageTextureCount = 1U,
+        .uniformBufferCount = 3U,
+        .threadCountX = visibilityComputeThreadGroupSize,
+        .threadCountY = visibilityComputeThreadGroupSize,
+        .threadCountZ = 1U,
+    });
+    pipelines.resolveProceduralArchetypeMeshletPipeline = graphicsDevice.acquireCachedComputePipeline({
+        .resourcePath = "shader/prismatic-meshlets/ResolvePrismaticColumnVisibility.comp",
+        .readOnlyStorageBufferCount = 5U,
         .readWriteStorageBufferCount = 1U,
         .readOnlyStorageTextureCount = 1U,
         .uniformBufferCount = 3U,

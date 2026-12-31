@@ -1,4 +1,4 @@
-// Cohesive VolumeStack Pass 4b orchestrator (299 lines): combines ColumnarCoolingJoints, FacetedPolyhedralBlockField,
+// Cohesive VolumeStack Pass 4b orchestrator (311 lines): combines ColumnarCoolingJoints, FacetedPolyhedralBlockField,
 // 2D surface-anchored multi-tier EmbeddedFacetedMegablockField (2-10 m), and CollapsedPrismSegmentField with center
 // caching, asymmetric gravitational contact aprons, and smooth SDF offset gating (zero Band A<->B seams).
 #pragma once
@@ -163,7 +163,8 @@ PrismaticAndMegablockResult evaluatePrismaticAndMegablockPass4B(
     SparseSdfGridUniforms grid, float3 chartPointMeters, float currentSignedDistanceMeters,
     GpuColumnContextCell columnContext, GpuGeologicalStackRecipe recipe, float bandACarvingEnvelope,
     float3 offsetFromCenterMeters, float2 terrainGradientXZ, PrismaticAndMegablockCenterCache cache,
-    float baseSignedDistanceMeters = 1.0e6, float4 smoothedSlopeGateProfile = float4(-1.0, 0.0, 0.0, 0.0)) {
+    float baseSignedDistanceMeters = 1.0e6, float4 smoothedSlopeGateProfile = float4(-1.0, 0.0, 0.0, 0.0),
+    bool suppressStandingColumnarSdf = false) {
     PrismaticAndMegablockResult result;
     result.signedDistanceMeters = currentSignedDistanceMeters;
     result.creviceProximity = 0.0;
@@ -208,18 +209,29 @@ PrismaticAndMegablockResult evaluatePrismaticAndMegablockPass4B(
         const float standingColumnSlopeMask = smoothstep(0.06, 0.24, slopeGradient);
         const float activeColumnarWeight = columnarWeight * dryActiveWeight * standingColumnSlopeMask;
         if (activeColumnarWeight > 1.0e-3) {
-            float columnarCrevice = 0.0;
-            float exposedColumnMask = 0.0;
-            float columnAlbedoModulation = 1.0;
-            float columnMineralTint = 0.0;
-            sculptedDistanceMeters = evaluateColumnarCoolingJoints3D(
-                grid, chartPointMeters, sculptedDistanceMeters, columnContext, recipe, cache.columnarFanWarpCache,
-                offsetFromCenterMeters, terrainGradientXZ, activeColumnarWeight, columnarCrevice, exposedColumnMask,
-                columnAlbedoModulation, columnMineralTint);
-            result.creviceProximity = max(result.creviceProximity, columnarCrevice);
-            result.exposedBlockRockMask = max(result.exposedBlockRockMask, exposedColumnMask);
-            result.blockAlbedoModulation = columnAlbedoModulation;
-            result.blockMineralTintBias = columnMineralTint;
+            if (suppressStandingColumnarSdf) {
+                // Hybrid archetype SDF substrate handoff: recess smooth underlying bedrock hillslope cleanly beneath
+                // the lowest stepped column crowns so sharp procedural GPU prismatic column meshlets (Channel 2) emerge
+                // from solid earth with zero 12.5 cm voxel halos poking through 2-4 cm joints or beveled rims.
+                const float stepSpacingMeters = clamp(recipe.pass4ColumnarCooling.w, 0.65, 2.8);
+                const float nearSurfaceFade = 1.0 - smoothstep(5.0, 10.0, abs(sculptedDistanceMeters));
+                const float substrateRecessMeters =
+                    (0.34 * stepSpacingMeters * 1.85 + 0.36) * activeColumnarWeight * nearSurfaceFade;
+                sculptedDistanceMeters += substrateRecessMeters;
+            } else {
+                float columnarCrevice = 0.0;
+                float exposedColumnMask = 0.0;
+                float columnAlbedoModulation = 1.0;
+                float columnMineralTint = 0.0;
+                sculptedDistanceMeters = evaluateColumnarCoolingJoints3D(
+                    grid, chartPointMeters, sculptedDistanceMeters, columnContext, recipe, cache.columnarFanWarpCache,
+                    offsetFromCenterMeters, terrainGradientXZ, activeColumnarWeight, columnarCrevice, exposedColumnMask,
+                    columnAlbedoModulation, columnMineralTint);
+                result.creviceProximity = max(result.creviceProximity, columnarCrevice);
+                result.exposedBlockRockMask = max(result.exposedBlockRockMask, exposedColumnMask);
+                result.blockAlbedoModulation = columnAlbedoModulation;
+                result.blockMineralTintBias = columnMineralTint;
+            }
         }
     }
 

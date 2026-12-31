@@ -1,4 +1,4 @@
-// Cohesive RAII orchestrator header (283 lines): owns all planetary surface sub-renderers (sky, clipmap, shadows,
+// Cohesive RAII orchestrator header (290 lines): owns all planetary surface sub-renderers (sky, clipmap, shadows,
 // GTAO, Visibility Buffer, TAA, Band A Sparse SDF, 1-bounce SDF GI, PBR cache, meshlets, fluid, surfels, bloom).
 #pragma once
 
@@ -16,6 +16,7 @@
 #include "planet-surface/service/PlanetSurfaceSkyRenderer.hpp"
 #include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
 #include "planet-surface/service/VolumetricPlumeRenderer.hpp"
+#include "prismatic-meshlets/service/PrismaticColumnMeshletRenderer.hpp"
 #include "procedural-pbr-cache/service/ProceduralPbrTextureCache.hpp"
 #include "screen-space-occlusion/service/ScreenSpaceAmbientOcclusion.hpp"
 #include "sdf-global-illumination/service/SdfGlobalIlluminationRenderer.hpp"
@@ -67,6 +68,11 @@ class PlanetSurfaceRenderer {
 
     [[nodiscard]] const gpuMeshlets::GpuTerrainMeshletRenderer& gpuTerrainMeshletRenderer() const noexcept {
         return gpuTerrainMeshletRenderer_;
+    }
+
+    [[nodiscard]] const prismaticMeshlets::PrismaticColumnMeshletRenderer& prismaticColumnMeshletRenderer()
+        const noexcept {
+        return prismaticColumnMeshletRenderer_;
     }
 
     [[nodiscard]] const gpuFluid::GpuFluidRenderer& gpuFluidRenderer() const noexcept {
@@ -265,6 +271,7 @@ class PlanetSurfaceRenderer {
     sdfGlobalIllumination::SdfGlobalIlluminationRenderer sdfGlobalIlluminationRenderer_{};
     sparseSdf::SparseSignedDistanceRenderer sparseSignedDistanceRenderer_{};
     gpuMeshlets::GpuTerrainMeshletRenderer gpuTerrainMeshletRenderer_{};
+    prismaticMeshlets::PrismaticColumnMeshletRenderer prismaticColumnMeshletRenderer_{};
     gpuFluid::GpuFluidRenderer gpuFluidRenderer_{};
     gpuSurfels::GpuSurfelRenderer gpuSurfelRenderer_{};
     proceduralPbrCache::ProceduralPbrTextureCache proceduralPbrTextureCache_{};

@@ -137,6 +137,24 @@ inline void dispatchActiveVisibilityChannelResolves(
         dispatchResolveChannel(computePass, pipelines.resolveGpuTerrainMeshletPipeline,
                                resources.visibilityPayloadTexture, buffers, groupCountX, groupCountY);
     }
+    if ((channelBindings.activeChannelMask &
+         visibilityChannelBitMask(VisibilityChannelIdentifier::ProceduralArchetypeMeshlet)) != 0U &&
+        channelBindings.prismaticColumnVertexBuffer != nullptr &&
+        channelBindings.prismaticColumnIndexBuffer != nullptr &&
+        channelBindings.prismaticColumnInstanceBuffer != nullptr &&
+        channelBindings.columnContextClipmapBuffer != nullptr && channelBindings.sparseSdfGridUniforms != nullptr) {
+        SDL_PushGPUComputeUniformData(commandBuffer, 2U, channelBindings.sparseSdfGridUniforms,
+                                      sizeof(sparseSdf::SparseSdfGridUniforms));
+        const std::array<SDL_GPUBuffer*, 5U> buffers{
+            resources.visibilityDepthBuffer,
+            channelBindings.prismaticColumnVertexBuffer,
+            channelBindings.prismaticColumnIndexBuffer,
+            channelBindings.prismaticColumnInstanceBuffer,
+            channelBindings.columnContextClipmapBuffer,
+        };
+        dispatchResolveChannel(computePass, pipelines.resolveProceduralArchetypeMeshletPipeline,
+                               resources.visibilityPayloadTexture, buffers, groupCountX, groupCountY);
+    }
     if ((channelBindings.activeChannelMask & visibilityChannelBitMask(VisibilityChannelIdentifier::OpaqueFluid)) !=
             0U &&
         channelBindings.opaqueFluidVertexBuffer != nullptr && channelBindings.opaqueFluidIndexBuffer != nullptr) {

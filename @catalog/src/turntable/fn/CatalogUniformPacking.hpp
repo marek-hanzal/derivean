@@ -15,7 +15,8 @@ namespace derivean::catalog {
 
 [[nodiscard]] inline CatalogTurntableFrameUniforms packCatalogTurntableFrameUniforms(
     CatalogSpecimenKind specimenKind, const CatalogCameraState& camera, const CatalogLightingState& lighting,
-    float viewportOriginX, float viewportOriginY, float viewportWidthPixels, float viewportHeightPixels) noexcept {
+    float viewportOriginX, float viewportOriginY, float viewportWidthPixels, float viewportHeightPixels,
+    const engine::terrainArchetypes::ArchetypeGeometryContributions* geometryContributions = nullptr) noexcept {
     const CatalogSpecimenDescriptor& specimen = lookupCatalogSpecimen(specimenKind);
     const CatalogCameraBasis cameraBasis = computeCatalogCameraBasis(camera);
     const CatalogStudioLightingRig lightingRig = evaluateCatalogStudioLightingRig(lighting);
@@ -32,7 +33,12 @@ namespace derivean::catalog {
     const CatalogMatterOpticalDefaults activeOptics = lookupCatalogMatterOpticalDefaults(activeMatterClass);
 
     const std::uint32_t volumeMode = [&]() noexcept -> std::uint32_t {
-        if (specimenKind == CatalogSpecimenKind::PrismaticColumnCluster) {
+        const bool usesPrismaticMeshlets =
+            (geometryContributions != nullptr && geometryContributions->meshletContribution.enabled &&
+             geometryContributions->meshletContribution.mechanismKind ==
+                 engine::terrainArchetypes::ProceduralMeshletMechanismKind::PrismaticCoolingColumns) ||
+            specimenKind == CatalogSpecimenKind::PrismaticColumnCluster;
+        if (usesPrismaticMeshlets) {
             return 2U;
         }
         if (specimen.usesVolumeStackLandform) {

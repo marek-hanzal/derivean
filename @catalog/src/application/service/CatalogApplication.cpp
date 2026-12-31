@@ -265,7 +265,7 @@ bool CatalogApplication::recordTurntableAndOverlay(SDL_GPUCommandBuffer* command
         const CatalogTurntableFrameUniforms frameUniforms = packCatalogTurntableFrameUniforms(
             activeSpecimen_, cameraState_, lightingState_, static_cast<float>(turntableRectangle.x),
             static_cast<float>(turntableRectangle.y), static_cast<float>(turntableRectangle.w),
-            static_cast<float>(turntableRectangle.h));
+            static_cast<float>(turntableRectangle.h), &geologicalPayload.geometryContributions);
         recorded = turntableRenderer_.recordFrame(commandBuffer, colorTarget, frameUniforms, geologicalPayload.uniforms,
                                                   geologicalPayload.stratigraphy, turntableRectangle);
     }

@@ -5,6 +5,7 @@
 
 static const uint visibilityChannelEmptySky = 0u;
 static const uint visibilityChannelGpuTerrainMeshlet = 1u;
+static const uint visibilityChannelProceduralArchetypeMeshlet = 2u;
 static const uint visibilityChannelOpaqueFluid = 4u;
 static const uint visibilityChannelDynamicSurfaceVoxel = 5u;
 static const uint visibilityChannelSparseSignedDistanceField = 6u;

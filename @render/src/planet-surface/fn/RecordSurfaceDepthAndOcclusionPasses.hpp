@@ -1,4 +1,4 @@
-// Cohesive pass-recording header (334 lines): sequences 4-cascade GPU macro shadows, 2-pass Reversed-Z Hi-Z
+// Cohesive pass-recording header (353 lines): sequences 4-cascade GPU macro shadows, 2-pass Reversed-Z Hi-Z
 // Visibility Buffer opaque rasterization (Band A Sparse SDF + Band A 3D Surfels + Band B/C GPU Meshlets + Opaque
 // Fluid + Dynamic Voxels), analytical Visibility Buffer compute resolve, SSAO, and Band A 1-bounce SDF GI.
 #pragma once
@@ -13,6 +13,7 @@
 #include "planet-surface/schema/PlanetSurfacePassInputs.hpp"
 #include "planet-surface/schema/PlanetSurfacePreparedFrame.hpp"
 #include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"
+#include "prismatic-meshlets/service/PrismaticColumnMeshletRenderer.hpp"
 #include "screen-space-occlusion/service/ScreenSpaceAmbientOcclusion.hpp"
 #include "sdf-global-illumination/service/SdfGlobalIlluminationRenderer.hpp"
 #include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
@@ -47,6 +48,11 @@ inline void recordOpaqueSurfaceShadowGeometry(SDL_GPURenderPass* depthRenderPass
     if (inputs.dynamicVoxelRenderer != nullptr && inputs.dynamicVoxelRenderer->uploadedInstanceCount() != 0U) {
         inputs.dynamicVoxelRenderer->drawDepthOnly(depthRenderPass, commandBuffer, passUniforms, depthPassMode);
     }
+    if (inputs.prismaticColumnMeshletRenderer != nullptr &&
+        inputs.prismaticColumnMeshletRenderer->isActiveForCurrentFrame()) {
+        inputs.prismaticColumnMeshletRenderer->drawShadowCascade(depthRenderPass, commandBuffer, passUniforms,
+                                                                 cascadeIndex);
+    }
 }
 
 // Encodes GPU meshlet + fluid frustum/Hi-Z culling, 4-cascade macro shadow maps (4.8 km), 2-pass Reversed-Z Hi-Z
@@ -65,8 +71,11 @@ inline void recordOpaqueSurfaceShadowGeometry(SDL_GPURenderPass* depthRenderPass
     const PlanetSurfacePreparedFrame& preparedFrame = *inputs.preparedFrame;
     const bool hasSparseSdfBandA = inputs.sparseSignedDistanceRenderer != nullptr &&
                                    inputs.sparseSignedDistanceRenderer->isActiveForCurrentFrame();
-    const bool hasShadowGeometry = hasOpaqueTerrain || hasOpaqueFluid || hasDynamicVoxels;
-    const bool hasOpaqueGeometry = hasOpaqueTerrain || hasOpaqueFluid || hasDynamicVoxels || hasSparseSdfBandA;
+    const bool hasPrismaticColumns = inputs.prismaticColumnMeshletRenderer != nullptr &&
+                                     inputs.prismaticColumnMeshletRenderer->isActiveForCurrentFrame();
+    const bool hasShadowGeometry = hasOpaqueTerrain || hasOpaqueFluid || hasDynamicVoxels || hasPrismaticColumns;
+    const bool hasOpaqueGeometry =
+        hasOpaqueTerrain || hasOpaqueFluid || hasDynamicVoxels || hasSparseSdfBandA || hasPrismaticColumns;
     const bool hasResolvedDepthExtent = resolvedDepthWidthPixels > 0U && resolvedDepthHeightPixels > 0U;
     const float farPlaneMeters = 4.0f * static_cast<float>(engine::surfaceExplorer::outerSurfaceChartExtentMeters);
 
@@ -145,6 +154,12 @@ inline void recordOpaqueSurfaceShadowGeometry(SDL_GPURenderPass* depthRenderPass
                 inputs.sparseSignedDistanceRenderer->stratigraphyRecordsBuffer(),
                 inputs.sparseSignedDistanceRenderer->activeGridUniforms());
         }
+        if (hasPrismaticColumns && inputs.prismaticColumnMeshletRenderer != nullptr &&
+            inputs.sparseSignedDistanceRenderer != nullptr) {
+            inputs.prismaticColumnMeshletRenderer->attachVisibilityChannelBindings(
+                channelBindings, inputs.sparseSignedDistanceRenderer->columnContextClipmapBuffer(),
+                inputs.sparseSignedDistanceRenderer->activeGridUniforms());
+        }
         if (hasOpaqueFluid && inputs.gpuFluidRenderer != nullptr && inputs.gpuTerrainMeshletRenderer != nullptr) {
             inputs.gpuFluidRenderer->attachOpaqueVisibilityChannelBindings(
                 channelBindings, inputs.gpuTerrainMeshletRenderer->staticMeshletIndexBuffer());
@@ -179,6 +194,10 @@ inline void recordOpaqueSurfaceShadowGeometry(SDL_GPURenderPass* depthRenderPass
                 inputs.dynamicVoxelRenderer->drawVisibility(
                     visibilityPass, inputs.commandBuffer, surfaceUniforms,
                     visibilityRenderer.pipelines().dynamicVoxelVisibilityPipeline, dynamicVoxelFirstDrawIdentifier);
+            }
+            if (hasPrismaticColumns && inputs.prismaticColumnMeshletRenderer != nullptr) {
+                inputs.prismaticColumnMeshletRenderer->drawVisibility(visibilityPass, inputs.commandBuffer,
+                                                                      surfaceUniforms);
             }
             SDL_EndGPURenderPass(visibilityPass);
 

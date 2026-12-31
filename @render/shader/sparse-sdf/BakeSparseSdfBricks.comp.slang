@@ -90,7 +90,7 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         const float signedDistanceMeters = evaluateVolumeStackSignedDistanceMeters(
             gridUniforms, chartPointMeters, columnContext, recipe, stratigraphyRecords, stratigraphyIndex,
             canonicalBakeFilterWidthMeters, 1.0, terrainGradientXZ, terraceStepProfile, true,
-            baseEuclideanSignedDistanceMeters, cliffDistanceStencil.smoothedSlopeGateProfile);
+            baseEuclideanSignedDistanceMeters, cliffDistanceStencil.smoothedSlopeGateProfile, true);
         const uint3 targetTexel = atlasBaseTexel + uint3(groupThreadIdentifier.x, localY, groupThreadIdentifier.y);
         // Quantize via the exact same f32tof16 path used by EvaluateCollisionBubbleSdf so dry bricks match 0.0000 m.
         const float quantizedHalfSignedDistanceMeters =

@@ -9,6 +9,7 @@ namespace derivean::render::visibilityBuffer {
 enum class VisibilityChannelIdentifier : std::uint32_t {
     EmptySky = 0U,
     GpuTerrainMeshlet = 1U,
+    ProceduralArchetypeMeshlet = 2U,
     OpaqueFluid = 4U,
     DynamicSurfaceVoxel = 5U,
     SparseSignedDistanceField = 6U,

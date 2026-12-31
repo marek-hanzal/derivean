@@ -42,7 +42,8 @@ float evaluateVolumeStackSignedDistanceMeters(SparseSdfGridUniforms grid, float3
                                               float4 terraceStepProfile = float4(0.0, 0.0, 0.0, 0.0),
                                               bool hasPrecomputedBaseSignedDistance = false,
                                               float precomputedBaseSignedDistanceMeters = 0.0,
-                                              float4 smoothedSlopeGateProfile = float4(-1.0, 0.0, 0.0, 0.0)) {
+                                              float4 smoothedSlopeGateProfile = float4(-1.0, 0.0, 0.0, 0.0),
+                                              bool suppressStandingColumnarSdf = false) {
     float baseSignedDistanceMeters = 0.0;
     float stackWeight = 0.0;
     if (!tryComputeVolumeStackBaseDistanceAndGate(chartPointMeters, columnContext, recipe, bandACarvingEnvelope,
@@ -62,7 +63,8 @@ float evaluateVolumeStackSignedDistanceMeters(SparseSdfGridUniforms grid, float3
         bandACarvingEnvelope, terraceStepProfile, smoothedSlopeGateProfile);
     const FractureBreakupResult fractureResult = evaluateFractureBreakup3D(
         grid, chartPointMeters, erosionResult.signedDistanceMeters, columnContext, recipe, warpSample, horizonSample,
-        bandACarvingEnvelope, terrainGradientXZ, baseSignedDistanceMeters, smoothedSlopeGateProfile);
+        bandACarvingEnvelope, terrainGradientXZ, baseSignedDistanceMeters, smoothedSlopeGateProfile,
+        suppressStandingColumnarSdf);
     const SurficialMantleResult mantleResult = evaluateSurficialMantle3D(
         grid, chartPointMeters, fractureResult.signedDistanceMeters, baseSignedDistanceMeters, columnContext, recipe,
         horizonSample, erosionResult, fractureResult, bandACarvingEnvelope, false, smoothedSlopeGateProfile);

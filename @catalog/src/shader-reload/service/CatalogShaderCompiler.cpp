@@ -1,5 +1,5 @@
-// Cohesive CatalogShaderCompiler (275 lines): tracks transitive shader dependencies across all 12 catalog turntable
-// and macro landscape stages and dispatches parallel live slangc subprocesses via SDL_Process.
+// Cohesive CatalogShaderCompiler (290 lines): tracks transitive shader dependencies across all 17 catalog turntable,
+// hybrid prismatic column meshlet, and macro landscape stages and dispatches parallel live slangc subprocesses.
 #include "shader-reload/service/CatalogShaderCompiler.hpp"
 
 #include "shader-reload/fn/CatalogShaderProcess.hpp"
@@ -35,6 +35,11 @@ constexpr std::array<CatalogShaderStageSpecification, catalogShaderStageCount> c
     {"CatalogMacroSkyBackdrop.frag.slang", "fragment", "fragmentMain"},
     {"CatalogMacroLandscape.vert.slang", "vertex", "vertexMain"},
     {"CatalogMacroLandscape.frag.slang", "fragment", "fragmentMain"},
+    {"CatalogBuildPrismaticColumns.comp.slang", "compute", "computeMain"},
+    {"CatalogPrismaticColumnsVisibility.vert.slang", "vertex", "vertexMain"},
+    {"CatalogPrismaticColumnsVisibility.frag.slang", "fragment", "fragmentMain"},
+    {"CatalogPrismaticColumnsShadow.vert.slang", "vertex", "vertexMain"},
+    {"CatalogPrismaticColumnsDepthOnly.frag.slang", "fragment", "fragmentMain"},
 }};
 
 struct LaunchedShaderCompileProcess {
@@ -229,6 +234,11 @@ CatalogShaderCompileOutcome CatalogShaderCompiler::compileFromDisk(bool forceAll
         &outcome.recompiledMacroSkyBackdrop,
         &outcome.recompiledMacroLandscapeVertex,
         &outcome.recompiledMacroLandscapeFragment,
+        &outcome.recompiledBuildPrismaticColumns,
+        &outcome.recompiledPrismaticVisibilityVertex,
+        &outcome.recompiledPrismaticVisibilityFragment,
+        &outcome.recompiledPrismaticShadowVertex,
+        &outcome.recompiledPrismaticDepthOnlyFragment,
     };
     std::vector<std::uint8_t>* outcomeBytes[catalogShaderStageCount] = {
         &outcome.vertexBytecode,
@@ -243,6 +253,11 @@ CatalogShaderCompileOutcome CatalogShaderCompiler::compileFromDisk(bool forceAll
         &outcome.macroSkyBackdropBytecode,
         &outcome.macroLandscapeVertexBytecode,
         &outcome.macroLandscapeFragmentBytecode,
+        &outcome.buildPrismaticColumnsBytecode,
+        &outcome.prismaticVisibilityVertexBytecode,
+        &outcome.prismaticVisibilityFragmentBytecode,
+        &outcome.prismaticShadowVertexBytecode,
+        &outcome.prismaticDepthOnlyFragmentBytecode,
     };
 
     bool allSucceeded = true;

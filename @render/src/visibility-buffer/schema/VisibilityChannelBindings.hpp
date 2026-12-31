@@ -13,6 +13,9 @@ struct VisibilityChannelBindings {
     std::uint32_t activeChannelMask = 0U;
     SDL_GPUBuffer* gpuTerrainMeshletVertexBuffer = nullptr;
     SDL_GPUBuffer* gpuTerrainMeshletIndexBuffer = nullptr;
+    SDL_GPUBuffer* prismaticColumnVertexBuffer = nullptr;
+    SDL_GPUBuffer* prismaticColumnIndexBuffer = nullptr;
+    SDL_GPUBuffer* prismaticColumnInstanceBuffer = nullptr;
     SDL_GPUBuffer* columnContextClipmapBuffer = nullptr;
     SDL_GPUBuffer* stackRecipesBuffer = nullptr;
     SDL_GPUBuffer* stratigraphyRecordsBuffer = nullptr;

@@ -26,6 +26,7 @@ void PlanetSurfaceRenderer::releaseSurfaceResources() noexcept {
     proceduralPbrTextureCache_.release();
     gpuSurfelRenderer_.release();
     gpuFluidRenderer_.release();
+    prismaticColumnMeshletRenderer_.release();
     gpuTerrainMeshletRenderer_.release();
     sparseSignedDistanceRenderer_.release();
     sdfGlobalIlluminationRenderer_.release();
@@ -85,7 +86,8 @@ bool PlanetSurfaceRenderer::ensureSurfaceResourcesInitialized() {
         !temporalAntialiasingRenderer_.initialize(graphicsDevice) ||
         !sdfGlobalIlluminationRenderer_.initialize(graphicsDevice) ||
         !sparseSignedDistanceRenderer_.initialize(graphicsDevice) ||
-        !gpuTerrainMeshletRenderer_.initialize(graphicsDevice) || !gpuFluidRenderer_.initialize(graphicsDevice) ||
+        !gpuTerrainMeshletRenderer_.initialize(graphicsDevice) ||
+        !prismaticColumnMeshletRenderer_.initialize(graphicsDevice) || !gpuFluidRenderer_.initialize(graphicsDevice) ||
         !gpuSurfelRenderer_.initialize(graphicsDevice) || !proceduralPbrTextureCache_.initialize(graphicsDevice) ||
         !dynamicVoxelRenderer_.initialize(graphicsDevice) || !volumetricPlumeRenderer_.initialize(graphicsDevice) ||
         !volumetricCloudNoise_.initialize(device_, activeWorkQueue) || !oceanWaveFieldTextures_.initialize(device_) ||
@@ -150,6 +152,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .allowProgressiveChunkStreaming = options.allowProgressiveChunkStreaming,
         .sparseSignedDistanceRenderer = &sparseSignedDistanceRenderer_,
         .gpuTerrainMeshletRenderer = &gpuTerrainMeshletRenderer_,
+        .prismaticColumnMeshletRenderer = &prismaticColumnMeshletRenderer_,
         .gpuFluidRenderer = &gpuFluidRenderer_,
         .gpuSurfelRenderer = &gpuSurfelRenderer_,
         .dynamicVoxelRenderer = &dynamicVoxelRenderer_,
@@ -183,6 +186,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .atmosphereLookupTextures = &atmosphereLookupTextures_,
         .dynamicVoxelRenderer = &dynamicVoxelRenderer_,
         .gpuTerrainMeshletRenderer = &gpuTerrainMeshletRenderer_,
+        .prismaticColumnMeshletRenderer = &prismaticColumnMeshletRenderer_,
         .gpuFluidRenderer = &gpuFluidRenderer_,
         .gpuSurfelRenderer = &gpuSurfelRenderer_,
         .sparseSignedDistanceRenderer = &sparseSignedDistanceRenderer_,
@@ -220,6 +224,7 @@ void PlanetSurfaceRenderer::finishSubmission(bool wasSubmitted) noexcept {
         return;
     }
     gpuTerrainMeshletRenderer_.finishSubmission(wasSubmitted);
+    prismaticColumnMeshletRenderer_.finishSubmission(wasSubmitted);
     gpuFluidRenderer_.finishSubmission(wasSubmitted);
     gpuSurfelRenderer_.finishSubmission(wasSubmitted);
     proceduralPbrTextureCache_.finishSubmission(wasSubmitted);

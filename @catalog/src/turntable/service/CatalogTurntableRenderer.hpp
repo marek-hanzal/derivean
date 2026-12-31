@@ -1,10 +1,12 @@
 #pragma once
 
 #include "device/service/GraphicsDevice.hpp"
+#include "prismatic-meshlets/fn/PrismaticColumnMeshletBufferResources.hpp"
 #include "procedural-pbr-cache/service/ProceduralPbrTextureCache.hpp"
 #include "shader-reload/schema/CatalogShaderCompileOutcome.hpp"
 #include "sparse-sdf/schema/GpuColumnStratigraphyRecord.hpp"
 #include "specimen/schema/CatalogSpecimenGeologicalUniforms.hpp"
+#include "turntable/fn/CatalogPrismaticColumnPasses.hpp"
 #include "turntable/schema/CatalogTurntableFrameUniforms.hpp"
 
 #include <SDL3/SDL.h>
@@ -15,11 +17,13 @@
 
 namespace derivean::catalog {
 
-// RAII 4-stage Band-A-style SDL_GPU turntable renderer:
-// 1. One-time 192^3 R16_FLOAT SDF brick bake per specimen switch / hot-reload + ProceduralPbrTextureCache,
+// RAII hybrid Band-A-style SDL_GPU turntable renderer:
+// 1. One-time 192^3 R16_FLOAT SDF brick bake + ProceduralPbrTextureCache (+ GPU prismatic column meshlet build),
 // 2. Fast Raymarch + Soft Shadow + 5-tap AO compute on hardware-trilinear 192^3 Sampler3D (+ hit-pixel primitive snap),
-// 3. Dedicated zero-spill columnar OR general landform hit-pixel analytical resolve (skipped on primitives/sky/plinth),
-// 4. Deferred production PBR Cache triplanar shading + DielectricSolidSurfaceRadiance + AgX fragment pass.
+// 3. Hybrid Reverse-Z D32_FLOAT + R32G32_UINT sharp prismatic column meshlet raster + 2048^2 PCF shadow + merge
+// resolve,
+//    OR general landform analytical resolve (skipped on primitives/sky/plinth),
+// 4. ONE unified Deferred production PBR Cache triplanar shading + Clay Mode + AgX fragment pass.
 class CatalogTurntableRenderer {
   public:
     CatalogTurntableRenderer() = default;
@@ -54,6 +58,8 @@ class CatalogTurntableRenderer {
     [[nodiscard]] bool ensureVolumeBakeAndResolvePipelines(std::uint32_t volumeMode, std::string& errorMessageOut);
     [[nodiscard]] bool ensureGeometrySampleBufferCapacity(std::uint32_t viewportWidthPixels,
                                                           std::uint32_t viewportHeightPixels);
+    [[nodiscard]] bool ensurePrismaticMeshletResources(SDL_GPUCommandBuffer* commandBuffer, std::uint32_t viewportWidth,
+                                                       std::uint32_t viewportHeight);
     [[nodiscard]] bool uploadStratigraphyIfNeeded(SDL_GPUCommandBuffer* commandBuffer,
                                                   const render::sparseSdf::GpuColumnStratigraphyRecord& stratigraphy);
     [[nodiscard]] bool bakeSpecimenVolumeIfNeeded(SDL_GPUCommandBuffer* commandBuffer,
@@ -62,12 +68,16 @@ class CatalogTurntableRenderer {
 
     SDL_GPUDevice* gpuDevice_ = nullptr;
     SDL_GPUSampler* linearClampSampler_ = nullptr;
+    SDL_GPUSampler* nearestClampSampler_ = nullptr;
     SDL_GPUTextureFormat colorTargetFormat_ = SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
 
     SDL_GPUComputePipeline* bakeVolumePipeline_ = nullptr;
     SDL_GPUComputePipeline* raymarchPipeline_ = nullptr;
     SDL_GPUComputePipeline* resolveLandformPipeline_ = nullptr;
     SDL_GPUComputePipeline* resolveColumnsPipeline_ = nullptr;
+    SDL_GPUComputePipeline* buildPrismaticColumnsPipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* prismaticVisibilityPipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* prismaticShadowPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* shadePipeline_ = nullptr;
 
     SDL_GPUTexture* specimenVolumeTexture_ = nullptr;
@@ -75,6 +85,13 @@ class CatalogTurntableRenderer {
     SDL_GPUTransferBuffer* stratigraphyTransferBuffer_ = nullptr;
     SDL_GPUBuffer* geometrySampleBuffer_ = nullptr;
     std::uint32_t geometrySampleCapacityPixels_ = 0U;
+
+    render::prismaticMeshlets::PrismaticColumnMeshletBufferResources prismaticBuffers_{};
+    CatalogPrismaticColumnTargets prismaticTargets_{};
+    bool prismaticStaticIndexUploaded_ = false;
+    bool pendingPrismaticStaticIndexUpload_ = false;
+    bool prismaticColumnsBuilt_ = false;
+    std::uint32_t builtPrismaticMaterialKey_ = 0xFFFFFFFFU;
 
     render::proceduralPbrCache::ProceduralPbrTextureCache proceduralPbrTextureCache_{};
 
@@ -84,6 +101,11 @@ class CatalogTurntableRenderer {
     std::vector<std::uint8_t> activeResolveLandformBytecode_{};
     std::vector<std::uint8_t> activeResolveColumnsBytecode_{};
     std::vector<std::uint8_t> activeShadeBytecode_{};
+    std::vector<std::uint8_t> activeBuildPrismaticColumnsBytecode_{};
+    std::vector<std::uint8_t> activePrismaticVisibilityVertexBytecode_{};
+    std::vector<std::uint8_t> activePrismaticVisibilityFragmentBytecode_{};
+    std::vector<std::uint8_t> activePrismaticShadowVertexBytecode_{};
+    std::vector<std::uint8_t> activePrismaticDepthOnlyFragmentBytecode_{};
 
     render::sparseSdf::GpuColumnStratigraphyRecord uploadedStratigraphy_{};
     bool stratigraphyUploaded_ = false;

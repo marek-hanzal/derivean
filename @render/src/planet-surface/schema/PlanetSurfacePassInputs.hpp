@@ -23,6 +23,10 @@ namespace gpuSurfels {
 class GpuSurfelRenderer;
 }
 
+namespace prismaticMeshlets {
+class PrismaticColumnMeshletRenderer;
+}
+
 namespace proceduralPbrCache {
 class ProceduralPbrTextureCache;
 }
@@ -75,6 +79,7 @@ struct PlanetSurfacePassInputs {
     AtmosphereLookupTextures* atmosphereLookupTextures = nullptr;
     const DynamicSurfaceVoxelRenderer* dynamicVoxelRenderer = nullptr;
     gpuMeshlets::GpuTerrainMeshletRenderer* gpuTerrainMeshletRenderer = nullptr;
+    prismaticMeshlets::PrismaticColumnMeshletRenderer* prismaticColumnMeshletRenderer = nullptr;
     gpuFluid::GpuFluidRenderer* gpuFluidRenderer = nullptr;
     gpuSurfels::GpuSurfelRenderer* gpuSurfelRenderer = nullptr;
     sparseSdf::SparseSignedDistanceRenderer* sparseSignedDistanceRenderer = nullptr;

@@ -26,6 +26,10 @@ namespace gpuSurfels {
 class GpuSurfelRenderer;
 }
 
+namespace prismaticMeshlets {
+class PrismaticColumnMeshletRenderer;
+}
+
 namespace sparseSdf {
 class SparseSignedDistanceRenderer;
 }
@@ -44,6 +48,7 @@ struct PlanetSurfaceUploadInputs {
     bool allowProgressiveChunkStreaming = false;
     sparseSdf::SparseSignedDistanceRenderer* sparseSignedDistanceRenderer = nullptr;
     gpuMeshlets::GpuTerrainMeshletRenderer* gpuTerrainMeshletRenderer = nullptr;
+    prismaticMeshlets::PrismaticColumnMeshletRenderer* prismaticColumnMeshletRenderer = nullptr;
     gpuFluid::GpuFluidRenderer* gpuFluidRenderer = nullptr;
     gpuSurfels::GpuSurfelRenderer* gpuSurfelRenderer = nullptr;
     DynamicSurfaceVoxelRenderer* dynamicVoxelRenderer = nullptr;

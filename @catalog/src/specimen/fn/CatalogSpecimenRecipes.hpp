@@ -7,6 +7,8 @@
 #include "specimen/schema/CatalogSpecimenGeologicalUniforms.hpp"
 #include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 #include "terrain-archetypes/constant/GeologicalStackPresets.hpp"
+#include "terrain-archetypes/fn/EvaluateArchetypeGeometryContributions.hpp"
+#include "terrain-archetypes/schema/ArchetypeGeometryContributions.hpp"
 #include "terrain-archetypes/schema/SharedColumnHorizonProfile.hpp"
 #include "turntable/schema/CatalogLightingState.hpp"
 
@@ -19,6 +21,7 @@ namespace derivean::catalog {
 struct CatalogSpecimenGeologicalPayload {
     CatalogSpecimenGeologicalUniforms uniforms{};
     render::sparseSdf::GpuColumnStratigraphyRecord stratigraphy{};
+    engine::terrainArchetypes::ArchetypeGeometryContributions geometryContributions{};
 };
 
 namespace detail {
@@ -235,6 +238,7 @@ inline void clearSurficialCover(engine::terrainArchetypes::GeologicalStackRecipe
     return CatalogSpecimenGeologicalPayload{
         .uniforms = {grid, columnContext, packGpuGeologicalStackRecipe(recipe)},
         .stratigraphy = packGpuColumnStratigraphyRecord(profile),
+        .geometryContributions = evaluateArchetypeGeometryContributions(recipe),
     };
 }
 

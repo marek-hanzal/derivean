@@ -55,39 +55,21 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         evaluateCatalogLandformMacroHeight(frameUniforms.specimenConfiguration.x, float2(pointX, pointZ));
 
     if (volumeMode == catalogVolumeModePrismaticColumns) {
-        const GpuColumnContextCell localContext = buildLocalLandformColumnContext(
-            geologicalUniforms.columnContext, macroSample, catalogSpecimenPrismaticColumnCluster);
-        const float slopeGradient = max(localContext.elevationAndWater.w, 0.0);
+        // Hybrid Archetype SDF Substrate: bake the smooth recessed underlying basalt massif core cleanly inside the
+        // cluster footprint so zero 12.5 cm SDF voxels ever poke through sharp procedural GPU prismatic column faces
+        // or 2-4 cm cooling joints while grounding the interior core solidly onto the studio turntable plinth.
+        const float slopeGradient = max(macroSample.slopeGradient, 0.0);
         const float inverseSlopeMagnitude = rsqrt(1.0 + slopeGradient * slopeGradient);
-        const float slabCenterY =
-            volumeMinimumMeters.y + (float(sliceStartY + sliceEndY) * 0.5 * inverseMaximumIndex) * volumeSpanMeters.y;
-        const float3 slabOriginMeters = float3(pointX, slabCenterY, pointZ);
-        const ColumnarCoolingFanWarpCache fanWarpCache = evaluateColumnarCoolingFanWarpCache(
-            geologicalUniforms.grid, slabOriginMeters, geologicalUniforms.recipe);
-        const float activeWeight = saturate(geologicalUniforms.recipe.pass4ColumnarCooling.x) *
-                                   saturate(localContext.gatesAndExposure.z) *
-                                   (1.0 - saturate(localContext.macroCoupling.x));
-        const float3 boxCenter = frameUniforms.specimenCenterOffsetAndBaseElevation.xyz;
-        const float3 boxHalfExtents = frameUniforms.specimenHalfExtentsAndDetailScale.xyz;
+        const float2 shifted = float2(pointX, pointZ) - float2(-0.55, -0.35);
+        const float coreRadialDistance = length(float2(shifted.x / 9.2, shifted.y / 8.7)) - 1.0;
+        const float coreLateralMeters = coreRadialDistance * 8.7;
+        const float recessedBedElevationMeters = macroSample.solidBedElevationMeters - 1.45;
 
         [loop]
         for (uint voxelY = sliceStartY; voxelY < sliceEndY; ++voxelY) {
             const float pointY = volumeMinimumMeters.y + (float(voxelY) * inverseMaximumIndex) * volumeSpanMeters.y;
-            const float3 samplePoint = float3(pointX, pointY, pointZ);
-            const float baseDistance = (pointY - macroSample.solidBedElevationMeters) * inverseSlopeMagnitude;
-            float sculptedDistance = baseDistance;
-            if (abs(baseDistance) <= 10.5) {
-                float unusedCrevice = 0.0;
-                float unusedExposed = 0.0;
-                float unusedAlbedo = 1.0;
-                float unusedTint = 0.0;
-                sculptedDistance = evaluateColumnarCoolingJoints3D(
-                    geologicalUniforms.grid, samplePoint, baseDistance, localContext, geologicalUniforms.recipe,
-                    fanWarpCache, samplePoint - slabOriginMeters, macroSample.terrainGradientHorizontal, activeWeight,
-                    unusedCrevice, unusedExposed, unusedAlbedo, unusedTint);
-            }
-            const float cutoutBox = evaluateRoundedBoxSignedDistanceMeters(samplePoint - boxCenter, boxHalfExtents, 0.05);
-            const float finalDistance = polynomialSmoothMax(sculptedDistance, cutoutBox, 0.025);
+            const float baseDistance = (pointY - recessedBedElevationMeters) * inverseSlopeMagnitude;
+            const float finalDistance = polynomialSmoothMax(max(baseDistance, -pointY), coreLateralMeters, 0.25);
             specimenVolumeTexture.Store(uint3(threadIdentifier.x, voxelY, threadIdentifier.y),
                                         clamp(finalDistance, -32.0, 32.0));
         }

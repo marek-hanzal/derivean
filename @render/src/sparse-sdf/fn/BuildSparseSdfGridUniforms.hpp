@@ -90,19 +90,18 @@ namespace derivean::render::sparseSdf::detail {
             hasAtmosphere, explicitLapseRate,
             static_cast<double>(surfaceUniforms.solarIrradianceAndLightingOptions.z)));
 
-    bool hasColumnarRecipes = false;
+    // Standing prismatic cooling columns are rendered directly via sharp procedural GPU meshlets (Channel 2) instead
+    // of 12.5 cm Band A SDF voxels, so disable redundant Pass 1c columnar SDF raymarch refinement while preserving
+    // faceted/megablock Pass 1c refinement on non-columnar outcrops.
     bool hasFacetedRecipes = false;
     if (bandAActive) {
         for (const GpuGeologicalStackRecipe& recipe : clipmapState.gpuRecipes) {
-            if (recipe.pass4ColumnarCooling.x > 0.15f) {
-                hasColumnarRecipes = true;
-            } else if (recipe.pass4FacetedAndMegablocks.z > 0.05f) {
+            if (recipe.pass4ColumnarCooling.x <= 0.15f && recipe.pass4FacetedAndMegablocks.z > 0.05f) {
                 hasFacetedRecipes = true;
             }
         }
     }
     const std::uint32_t gridFlags = sparseSdfGridFlagClipmapValid | (bandAActive ? sparseSdfGridFlagBandAActive : 0U) |
-                                    (hasColumnarRecipes ? sparseSdfGridFlagHasColumnarRecipes : 0U) |
                                     (hasFacetedRecipes ? sparseSdfGridFlagHasFacetedRecipes : 0U) |
                                     ((clipmapState.minimumValidRingIndex & 0xFU) << 8U);
     float slabMinimumElevationMeters = brickPoolState.activeBricksMinimumElevationMeters - 24.0f;

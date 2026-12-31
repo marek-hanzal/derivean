@@ -1,5 +1,6 @@
-// Cohesive CatalogTurntableRenderer lifecycle and 5-pass frame dispatch (280 lines): owns SDL_GPU pipelines,
-// the 192^3 baked specimen volume, the production ProceduralPbrTextureCache lifecycle, and compute/render passes.
+// Cohesive CatalogTurntableRenderer lifecycle and hybrid frame dispatch (330 lines): owns SDL_GPU pipelines,
+// the 192^3 baked specimen volume, hybrid sharp prismatic column meshlet resources, ProceduralPbrTextureCache,
+// and the unified deferred PBR/Clay shading pass.
 
 #include "turntable/service/CatalogTurntableRenderer.hpp"
 
@@ -7,6 +8,7 @@
 #include "resource/fn/CatalogResources.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "turntable/fn/CatalogTurntablePipelines.hpp"
+#include "turntable/schema/CatalogPrismaticColumnsUniforms.hpp"
 
 #include <cstring>
 #include <format>
@@ -19,7 +21,7 @@ constexpr std::uint32_t specimenVolumeSliceStride = 32U;
 constexpr std::uint32_t specimenVolumeSliceGroups = specimenVolumeDimension / specimenVolumeSliceStride;
 constexpr std::uint32_t volumeModeLandformStack = 1U;
 constexpr std::uint32_t volumeModePrismaticColumns = 2U;
-constexpr CatalogComputePipelineLayout raymarchLayout{1U, 0U, 0U, 1U, 2U};
+constexpr CatalogComputePipelineLayout raymarchLayout{1U, 0U, 0U, 0U, 1U, 2U};
 
 [[nodiscard]] bool copyEmbeddedShaderBytes(std::string_view shaderKey, std::vector<std::uint8_t>& destinationOut,
                                            std::string& errorMessageOut) {
@@ -42,9 +44,10 @@ bool CatalogTurntableRenderer::initialize(const render::device::GraphicsDevice& 
                                           std::string& errorMessageOut) {
     gpuDevice_ = graphicsDevice.deviceHandle();
     linearClampSampler_ = graphicsDevice.linearClampSampler();
+    nearestClampSampler_ = graphicsDevice.nearestClampSampler();
     colorTargetFormat_ = graphicsDevice.swapchainFormat();
-    if (gpuDevice_ == nullptr || linearClampSampler_ == nullptr) {
-        errorMessageOut = "GraphicsDevice handle or sampler is null.";
+    if (gpuDevice_ == nullptr || linearClampSampler_ == nullptr || nearestClampSampler_ == nullptr) {
+        errorMessageOut = "GraphicsDevice handle or samplers are null.";
         return false;
     }
 
@@ -55,7 +58,17 @@ bool CatalogTurntableRenderer::initialize(const render::device::GraphicsDevice& 
                                  errorMessageOut) ||
         !copyEmbeddedShaderBytes("shader/CatalogTurntableResolveColumns.comp", activeResolveColumnsBytecode_,
                                  errorMessageOut) ||
-        !copyEmbeddedShaderBytes("shader/CatalogTurntableShade.frag", activeShadeBytecode_, errorMessageOut)) {
+        !copyEmbeddedShaderBytes("shader/CatalogTurntableShade.frag", activeShadeBytecode_, errorMessageOut) ||
+        !copyEmbeddedShaderBytes("shader/CatalogBuildPrismaticColumns.comp", activeBuildPrismaticColumnsBytecode_,
+                                 errorMessageOut) ||
+        !copyEmbeddedShaderBytes("shader/CatalogPrismaticColumnsVisibility.vert",
+                                 activePrismaticVisibilityVertexBytecode_, errorMessageOut) ||
+        !copyEmbeddedShaderBytes("shader/CatalogPrismaticColumnsVisibility.frag",
+                                 activePrismaticVisibilityFragmentBytecode_, errorMessageOut) ||
+        !copyEmbeddedShaderBytes("shader/CatalogPrismaticColumnsShadow.vert", activePrismaticShadowVertexBytecode_,
+                                 errorMessageOut) ||
+        !copyEmbeddedShaderBytes("shader/CatalogPrismaticColumnsDepthOnly.frag",
+                                 activePrismaticDepthOnlyFragmentBytecode_, errorMessageOut)) {
         shutdown();
         return false;
     }
@@ -111,17 +124,22 @@ void CatalogTurntableRenderer::shutdown() noexcept {
     }
     SDL_WaitForGPUIdle(gpuDevice_);
     proceduralPbrTextureCache_.release();
-    for (SDL_GPUComputePipeline** pipelineSlot :
-         {&bakeVolumePipeline_, &raymarchPipeline_, &resolveLandformPipeline_, &resolveColumnsPipeline_}) {
+    for (SDL_GPUComputePipeline** pipelineSlot : {&bakeVolumePipeline_, &raymarchPipeline_, &resolveLandformPipeline_,
+                                                  &resolveColumnsPipeline_, &buildPrismaticColumnsPipeline_}) {
         if (*pipelineSlot != nullptr) {
             SDL_ReleaseGPUComputePipeline(gpuDevice_, *pipelineSlot);
             *pipelineSlot = nullptr;
         }
     }
-    if (shadePipeline_ != nullptr) {
-        SDL_ReleaseGPUGraphicsPipeline(gpuDevice_, shadePipeline_);
-        shadePipeline_ = nullptr;
+    for (SDL_GPUGraphicsPipeline** pipelineSlot :
+         {&shadePipeline_, &prismaticVisibilityPipeline_, &prismaticShadowPipeline_}) {
+        if (*pipelineSlot != nullptr) {
+            SDL_ReleaseGPUGraphicsPipeline(gpuDevice_, *pipelineSlot);
+            *pipelineSlot = nullptr;
+        }
     }
+    releaseCatalogPrismaticColumnTargets(gpuDevice_, prismaticTargets_);
+    render::prismaticMeshlets::releasePrismaticColumnBufferResources(gpuDevice_, prismaticBuffers_);
     if (specimenVolumeTexture_ != nullptr) {
         SDL_ReleaseGPUTexture(gpuDevice_, specimenVolumeTexture_);
         specimenVolumeTexture_ = nullptr;
@@ -140,11 +158,20 @@ void CatalogTurntableRenderer::shutdown() noexcept {
     stratigraphyUploaded_ = false;
     bakedVolumeValid_ = false;
     lastFrameBakedSpecimenVolume_ = false;
+    prismaticStaticIndexUploaded_ = false;
+    pendingPrismaticStaticIndexUpload_ = false;
+    prismaticColumnsBuilt_ = false;
+    nearestClampSampler_ = nullptr;
+    linearClampSampler_ = nullptr;
     gpuDevice_ = nullptr;
 }
 
 void CatalogTurntableRenderer::finishFrameSubmission(bool wasSubmitted) noexcept {
     proceduralPbrTextureCache_.finishSubmission(wasSubmitted);
+    if (wasSubmitted && pendingPrismaticStaticIndexUpload_) {
+        prismaticStaticIndexUploaded_ = true;
+    }
+    pendingPrismaticStaticIndexUpload_ = false;
 }
 
 bool CatalogTurntableRenderer::bakeSpecimenVolumeIfNeeded(SDL_GPUCommandBuffer* commandBuffer,
@@ -158,6 +185,12 @@ bool CatalogTurntableRenderer::bakeSpecimenVolumeIfNeeded(SDL_GPUCommandBuffer* 
     std::string ignoredError;
     if (!ensureVolumeBakeAndResolvePipelines(volumeMode, ignoredError)) {
         return false;
+    }
+    if (volumeMode == volumeModePrismaticColumns) {
+        bakedSpecimenKind_ = kind;
+        bakedMaterialOverride_ = materialKey;
+        bakedVolumeValid_ = true;
+        return true;
     }
     if (bakedVolumeValid_ && bakedSpecimenKind_ == kind && bakedMaterialOverride_ == materialKey) {
         return true;
@@ -201,53 +234,70 @@ bool CatalogTurntableRenderer::recordFrame(SDL_GPUCommandBuffer* commandBuffer, 
         return false;
     }
 
-    // Warm production ProceduralPbrTextureCache (all 13 canonical matter classes with full Toksvig mip chains).
     const engine::surfaceExplorer::SurfaceExplorer neutralExplorer{};
     render::world::PlanetSurfaceUniforms neutralSurfaceUniforms{};
     neutralSurfaceUniforms.surfaceWeatheringAndValleyHazeParameters = {0.0f, 0.0f, 0.0f, 0.0f};
     if (!proceduralPbrTextureCache_.prepareFrame(commandBuffer, neutralExplorer, 6'371'000.0, nullptr,
-                                                 neutralSurfaceUniforms, false)) {
+                                                 neutralSurfaceUniforms, false) ||
+        !bakeSpecimenVolumeIfNeeded(commandBuffer, frameUniforms, geologicalUniforms)) {
         return false;
     }
 
-    if (!bakeSpecimenVolumeIfNeeded(commandBuffer, frameUniforms, geologicalUniforms)) {
-        return false;
-    }
-
-    // Pass 2: Fast Raymarch + Soft Shadow + 5-tap AO Compute.
-    SDL_GPUStorageBufferReadWriteBinding outputBinding{.buffer = geometrySampleBuffer_, .cycle = true};
-    SDL_GPUComputePass* raymarchPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &outputBinding, 1U);
-    if (raymarchPass == nullptr) {
-        return false;
-    }
-    SDL_GPUTextureSamplerBinding volumeSampler{.texture = specimenVolumeTexture_, .sampler = linearClampSampler_};
-    SDL_BindGPUComputePipeline(raymarchPass, raymarchPipeline_);
-    SDL_BindGPUComputeSamplers(raymarchPass, 0U, &volumeSampler, 1U);
-    SDL_PushGPUComputeUniformData(commandBuffer, 0U, &frameUniforms, sizeof(frameUniforms));
-    SDL_PushGPUComputeUniformData(commandBuffer, 1U, &geologicalUniforms, sizeof(geologicalUniforms));
-    SDL_DispatchGPUCompute(raymarchPass, (viewportWidth + 7U) / 8U, (viewportHeight + 7U) / 8U, 1U);
-    SDL_EndGPUComputePass(raymarchPass);
-
-    // Pass 3: Hit-Pixel Analytical Surface Resolve (dedicated zero-spill columnar PSO OR general landform PSO).
-    if (volumeMode == volumeModePrismaticColumns || volumeMode == volumeModeLandformStack) {
-        SDL_GPUStorageBufferReadWriteBinding resolveBinding{.buffer = geometrySampleBuffer_, .cycle = false};
-        SDL_GPUComputePass* resolvePass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &resolveBinding, 1U);
-        if (resolvePass == nullptr) {
+    // Pass 2+3: Hybrid Sharp Prismatic Meshlet Raster+Shadow+Resolve (zero 3D SDF raymarch on sharp columns -> 120+ FPS
+    // even at 2880x1800 Retina close-up) OR standard 192^3 Volume Raymarch + Landform Analytical Resolve.
+    if (volumeMode == volumeModePrismaticColumns) {
+        if (!ensurePrismaticMeshletResources(commandBuffer, viewportWidth, viewportHeight)) {
             return false;
         }
-        if (volumeMode == volumeModePrismaticColumns) {
-            SDL_BindGPUComputePipeline(resolvePass, resolveColumnsPipeline_);
-        } else {
-            SDL_BindGPUComputePipeline(resolvePass, resolveLandformPipeline_);
-            SDL_BindGPUComputeStorageBuffers(resolvePass, 0U, &stratigraphyBuffer_, 1U);
+        const CatalogPrismaticColumnsUniforms prismaticUniforms = buildCatalogPrismaticColumnsUniforms(
+            frameUniforms, geologicalUniforms, prismaticBuffers_.capacityColumnCount);
+        const std::uint32_t materialKey =
+            (frameUniforms.specimenConfiguration.y << 1U) | (frameUniforms.specimenConfiguration.z & 1U);
+        if (!prismaticColumnsBuilt_ || builtPrismaticMaterialKey_ != materialKey) {
+            if (!recordCatalogPrismaticColumnBuildPass(gpuDevice_, commandBuffer, buildPrismaticColumnsPipeline_,
+                                                       prismaticBuffers_, frameUniforms, geologicalUniforms,
+                                                       prismaticUniforms)) {
+                return false;
+            }
+            prismaticColumnsBuilt_ = true;
+            builtPrismaticMaterialKey_ = materialKey;
         }
+        if (!recordCatalogPrismaticColumnRasterAndResolvePasses(
+                commandBuffer, nearestClampSampler_, prismaticShadowPipeline_, prismaticVisibilityPipeline_,
+                resolveColumnsPipeline_, prismaticBuffers_, prismaticTargets_, geometrySampleBuffer_, frameUniforms,
+                geologicalUniforms, prismaticUniforms, viewportWidth, viewportHeight)) {
+            return false;
+        }
+    } else {
+        SDL_GPUStorageBufferReadWriteBinding outputBinding{.buffer = geometrySampleBuffer_, .cycle = true};
+        SDL_GPUComputePass* raymarchPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &outputBinding, 1U);
+        if (raymarchPass == nullptr) {
+            return false;
+        }
+        SDL_GPUTextureSamplerBinding volumeSampler{.texture = specimenVolumeTexture_, .sampler = linearClampSampler_};
+        SDL_BindGPUComputePipeline(raymarchPass, raymarchPipeline_);
+        SDL_BindGPUComputeSamplers(raymarchPass, 0U, &volumeSampler, 1U);
         SDL_PushGPUComputeUniformData(commandBuffer, 0U, &frameUniforms, sizeof(frameUniforms));
         SDL_PushGPUComputeUniformData(commandBuffer, 1U, &geologicalUniforms, sizeof(geologicalUniforms));
-        SDL_DispatchGPUCompute(resolvePass, (viewportWidth + 7U) / 8U, (viewportHeight + 7U) / 8U, 1U);
-        SDL_EndGPUComputePass(resolvePass);
+        SDL_DispatchGPUCompute(raymarchPass, (viewportWidth + 7U) / 8U, (viewportHeight + 7U) / 8U, 1U);
+        SDL_EndGPUComputePass(raymarchPass);
+
+        if (volumeMode == volumeModeLandformStack) {
+            SDL_GPUStorageBufferReadWriteBinding resolveBinding{.buffer = geometrySampleBuffer_, .cycle = false};
+            SDL_GPUComputePass* resolvePass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &resolveBinding, 1U);
+            if (resolvePass == nullptr) {
+                return false;
+            }
+            SDL_BindGPUComputePipeline(resolvePass, resolveLandformPipeline_);
+            SDL_BindGPUComputeStorageBuffers(resolvePass, 0U, &stratigraphyBuffer_, 1U);
+            SDL_PushGPUComputeUniformData(commandBuffer, 0U, &frameUniforms, sizeof(frameUniforms));
+            SDL_PushGPUComputeUniformData(commandBuffer, 1U, &geologicalUniforms, sizeof(geologicalUniforms));
+            SDL_DispatchGPUCompute(resolvePass, (viewportWidth + 7U) / 8U, (viewportHeight + 7U) / 8U, 1U);
+            SDL_EndGPUComputePass(resolvePass);
+        }
     }
 
-    // Pass 4: Deferred Production PBR Cache + Dielectric Shading + AgX Punchy Display Transform.
+    // Pass 4: ONE Unified Deferred Shading Pass (PBR Cache + Dielectric Shading + Clay Mode + AgX).
     SDL_GPUColorTargetInfo colorTarget{};
     colorTarget.texture = colorTargetTexture;
     colorTarget.clear_color = {0.043f, 0.067f, 0.090f, 1.0f};

@@ -1,3 +1,5 @@
+// Cohesive CatalogTurntableRenderer lazy resource setup & live hot-reload swap (338 lines): manages turntable
+// buffers, hybrid prismatic meshlet pipelines/targets, and atomic swap of all recompiled turntable shader stages.
 #include "turntable/fn/CatalogTurntablePipelines.hpp"
 #include "turntable/service/CatalogTurntableRenderer.hpp"
 
@@ -10,10 +12,11 @@ namespace {
 constexpr std::uint32_t geometrySampleByteStride = 64U;
 constexpr std::uint32_t volumeModeLandformStack = 1U;
 constexpr std::uint32_t volumeModePrismaticColumns = 2U;
-constexpr CatalogComputePipelineLayout bakeVolumeLayout{0U, 1U, 1U, 0U, 2U};
-constexpr CatalogComputePipelineLayout raymarchLayout{1U, 0U, 0U, 1U, 2U};
-constexpr CatalogComputePipelineLayout resolveLandformLayout{0U, 1U, 0U, 1U, 2U};
-constexpr CatalogComputePipelineLayout resolveColumnsLayout{0U, 0U, 0U, 1U, 2U};
+constexpr CatalogComputePipelineLayout bakeVolumeLayout{0U, 0U, 1U, 1U, 0U, 2U};
+constexpr CatalogComputePipelineLayout raymarchLayout{1U, 0U, 0U, 0U, 1U, 2U};
+constexpr CatalogComputePipelineLayout resolveLandformLayout{0U, 0U, 1U, 0U, 1U, 2U};
+constexpr CatalogComputePipelineLayout resolveColumnsLayout{2U, 1U, 3U, 0U, 1U, 3U};
+constexpr CatalogComputePipelineLayout buildPrismaticColumnsLayout{0U, 0U, 0U, 0U, 3U, 3U};
 
 [[nodiscard]] bool areStratigraphyRecordsEqual(const render::sparseSdf::GpuColumnStratigraphyRecord& left,
                                                const render::sparseSdf::GpuColumnStratigraphyRecord& right) noexcept {
@@ -61,6 +64,27 @@ bool CatalogTurntableRenderer::ensureGeometrySampleBufferCapacity(std::uint32_t 
     return true;
 }
 
+bool CatalogTurntableRenderer::ensurePrismaticMeshletResources(SDL_GPUCommandBuffer* commandBuffer,
+                                                               std::uint32_t viewportWidth,
+                                                               std::uint32_t viewportHeight) {
+    if (prismaticBuffers_.capacityColumnCount == 0U) {
+        if (!render::prismaticMeshlets::createPrismaticColumnBufferResources(
+                gpuDevice_, render::prismaticMeshlets::catalogPrismaticColumnMaximumCapacity, prismaticBuffers_)) {
+            return false;
+        }
+        prismaticStaticIndexUploaded_ = false;
+        prismaticColumnsBuilt_ = false;
+    }
+    if (!prismaticStaticIndexUploaded_) {
+        if (!render::prismaticMeshlets::uploadStaticPrismaticColumnIndexTable(gpuDevice_, commandBuffer,
+                                                                              prismaticBuffers_)) {
+            return false;
+        }
+        pendingPrismaticStaticIndexUpload_ = true;
+    }
+    return ensureCatalogPrismaticColumnTargets(gpuDevice_, viewportWidth, viewportHeight, prismaticTargets_);
+}
+
 bool CatalogTurntableRenderer::uploadStratigraphyIfNeeded(
     SDL_GPUCommandBuffer* commandBuffer, const render::sparseSdf::GpuColumnStratigraphyRecord& stratigraphy) {
     if (stratigraphyUploaded_ && areStratigraphyRecordsEqual(uploadedStratigraphy_, stratigraphy)) {
@@ -103,11 +127,37 @@ bool CatalogTurntableRenderer::ensureVolumeBakeAndResolvePipelines(std::uint32_t
             return false;
         }
     }
-    if (volumeMode == volumeModePrismaticColumns && resolveColumnsPipeline_ == nullptr) {
-        resolveColumnsPipeline_ = createCatalogComputePipeline(gpuDevice_, activeResolveColumnsBytecode_,
-                                                               resolveColumnsLayout, "ResolveColumns", errorMessageOut);
+    if (volumeMode == volumeModePrismaticColumns) {
         if (resolveColumnsPipeline_ == nullptr) {
-            return false;
+            resolveColumnsPipeline_ = createCatalogComputePipeline(
+                gpuDevice_, activeResolveColumnsBytecode_, resolveColumnsLayout, "ResolveColumns", errorMessageOut);
+            if (resolveColumnsPipeline_ == nullptr) {
+                return false;
+            }
+        }
+        if (buildPrismaticColumnsPipeline_ == nullptr) {
+            buildPrismaticColumnsPipeline_ =
+                createCatalogComputePipeline(gpuDevice_, activeBuildPrismaticColumnsBytecode_,
+                                             buildPrismaticColumnsLayout, "BuildPrismaticColumns", errorMessageOut);
+            if (buildPrismaticColumnsPipeline_ == nullptr) {
+                return false;
+            }
+        }
+        if (prismaticVisibilityPipeline_ == nullptr) {
+            prismaticVisibilityPipeline_ = createCatalogPrismaticVisibilityGraphicsPipeline(
+                gpuDevice_, activePrismaticVisibilityVertexBytecode_, activePrismaticVisibilityFragmentBytecode_,
+                errorMessageOut);
+            if (prismaticVisibilityPipeline_ == nullptr) {
+                return false;
+            }
+        }
+        if (prismaticShadowPipeline_ == nullptr) {
+            prismaticShadowPipeline_ = createCatalogPrismaticShadowGraphicsPipeline(
+                gpuDevice_, activePrismaticShadowVertexBytecode_, activePrismaticDepthOnlyFragmentBytecode_,
+                errorMessageOut);
+            if (prismaticShadowPipeline_ == nullptr) {
+                return false;
+            }
         }
     }
     return true;
@@ -123,11 +173,20 @@ bool CatalogTurntableRenderer::applyHotReload(const CatalogShaderCompileOutcome&
     SDL_GPUComputePipeline* nextRaymarch = nullptr;
     SDL_GPUComputePipeline* nextResolve = nullptr;
     SDL_GPUComputePipeline* nextResolveColumns = nullptr;
+    SDL_GPUComputePipeline* nextBuildPrismatic = nullptr;
     SDL_GPUGraphicsPipeline* nextShade = nullptr;
+    SDL_GPUGraphicsPipeline* nextPrismaticVisibility = nullptr;
+    SDL_GPUGraphicsPipeline* nextPrismaticShadow = nullptr;
     auto releasePartial = [&]() noexcept {
-        for (SDL_GPUComputePipeline* pipeline : {nextBake, nextRaymarch, nextResolve, nextResolveColumns}) {
+        for (SDL_GPUComputePipeline* pipeline :
+             {nextBake, nextRaymarch, nextResolve, nextResolveColumns, nextBuildPrismatic}) {
             if (pipeline != nullptr) {
                 SDL_ReleaseGPUComputePipeline(gpuDevice_, pipeline);
+            }
+        }
+        for (SDL_GPUGraphicsPipeline* pipeline : {nextShade, nextPrismaticVisibility, nextPrismaticShadow}) {
+            if (pipeline != nullptr) {
+                SDL_ReleaseGPUGraphicsPipeline(gpuDevice_, pipeline);
             }
         }
     };
@@ -163,6 +222,43 @@ bool CatalogTurntableRenderer::applyHotReload(const CatalogShaderCompileOutcome&
             return false;
         }
     }
+    if (compileOutcome.recompiledBuildPrismaticColumns) {
+        nextBuildPrismatic =
+            createCatalogComputePipeline(gpuDevice_, compileOutcome.buildPrismaticColumnsBytecode,
+                                         buildPrismaticColumnsLayout, "BuildPrismaticColumns", errorMessageOut);
+        if (nextBuildPrismatic == nullptr) {
+            releasePartial();
+            return false;
+        }
+    }
+    if (compileOutcome.recompiledPrismaticVisibilityVertex || compileOutcome.recompiledPrismaticVisibilityFragment) {
+        const auto& vertexBytes = compileOutcome.recompiledPrismaticVisibilityVertex
+                                      ? compileOutcome.prismaticVisibilityVertexBytecode
+                                      : activePrismaticVisibilityVertexBytecode_;
+        const auto& fragmentBytes = compileOutcome.recompiledPrismaticVisibilityFragment
+                                        ? compileOutcome.prismaticVisibilityFragmentBytecode
+                                        : activePrismaticVisibilityFragmentBytecode_;
+        nextPrismaticVisibility =
+            createCatalogPrismaticVisibilityGraphicsPipeline(gpuDevice_, vertexBytes, fragmentBytes, errorMessageOut);
+        if (nextPrismaticVisibility == nullptr) {
+            releasePartial();
+            return false;
+        }
+    }
+    if (compileOutcome.recompiledPrismaticShadowVertex || compileOutcome.recompiledPrismaticDepthOnlyFragment) {
+        const auto& vertexBytes = compileOutcome.recompiledPrismaticShadowVertex
+                                      ? compileOutcome.prismaticShadowVertexBytecode
+                                      : activePrismaticShadowVertexBytecode_;
+        const auto& fragmentBytes = compileOutcome.recompiledPrismaticDepthOnlyFragment
+                                        ? compileOutcome.prismaticDepthOnlyFragmentBytecode
+                                        : activePrismaticDepthOnlyFragmentBytecode_;
+        nextPrismaticShadow =
+            createCatalogPrismaticShadowGraphicsPipeline(gpuDevice_, vertexBytes, fragmentBytes, errorMessageOut);
+        if (nextPrismaticShadow == nullptr) {
+            releasePartial();
+            return false;
+        }
+    }
     if (compileOutcome.recompiledVertex || compileOutcome.recompiledShadeFragment) {
         const auto& vertexBytes =
             compileOutcome.recompiledVertex ? compileOutcome.vertexBytecode : activeVertexBytecode_;
@@ -177,35 +273,54 @@ bool CatalogTurntableRenderer::applyHotReload(const CatalogShaderCompileOutcome&
     }
 
     SDL_WaitForGPUIdle(gpuDevice_);
-    if (nextBake != nullptr) {
-        if (bakeVolumePipeline_ != nullptr) {
-            SDL_ReleaseGPUComputePipeline(gpuDevice_, bakeVolumePipeline_);
+    const auto replaceCompute = [&](SDL_GPUComputePipeline*& target, SDL_GPUComputePipeline* replacement,
+                                    std::vector<std::uint8_t>& activeBytes, const std::vector<std::uint8_t>& newBytes) {
+        if (replacement == nullptr) {
+            return;
         }
-        bakeVolumePipeline_ = nextBake;
-        activeBakeVolumeBytecode_ = compileOutcome.bakeVolumeBytecode;
+        if (target != nullptr) {
+            SDL_ReleaseGPUComputePipeline(gpuDevice_, target);
+        }
+        target = replacement;
+        activeBytes = newBytes;
+    };
+    replaceCompute(bakeVolumePipeline_, nextBake, activeBakeVolumeBytecode_, compileOutcome.bakeVolumeBytecode);
+    replaceCompute(raymarchPipeline_, nextRaymarch, activeRaymarchBytecode_, compileOutcome.raymarchBytecode);
+    replaceCompute(resolveLandformPipeline_, nextResolve, activeResolveLandformBytecode_,
+                   compileOutcome.resolveLandformBytecode);
+    replaceCompute(resolveColumnsPipeline_, nextResolveColumns, activeResolveColumnsBytecode_,
+                   compileOutcome.resolveColumnsBytecode);
+    replaceCompute(buildPrismaticColumnsPipeline_, nextBuildPrismatic, activeBuildPrismaticColumnsBytecode_,
+                   compileOutcome.buildPrismaticColumnsBytecode);
+    if (nextBake != nullptr || nextRaymarch != nullptr || nextResolve != nullptr || nextResolveColumns != nullptr) {
         bakedVolumeValid_ = false;
     }
-    if (nextRaymarch != nullptr) {
-        SDL_ReleaseGPUComputePipeline(gpuDevice_, raymarchPipeline_);
-        raymarchPipeline_ = nextRaymarch;
-        activeRaymarchBytecode_ = compileOutcome.raymarchBytecode;
-        bakedVolumeValid_ = false;
+    if (nextBuildPrismatic != nullptr) {
+        prismaticColumnsBuilt_ = false;
     }
-    if (nextResolve != nullptr) {
-        if (resolveLandformPipeline_ != nullptr) {
-            SDL_ReleaseGPUComputePipeline(gpuDevice_, resolveLandformPipeline_);
+    if (nextPrismaticVisibility != nullptr) {
+        if (prismaticVisibilityPipeline_ != nullptr) {
+            SDL_ReleaseGPUGraphicsPipeline(gpuDevice_, prismaticVisibilityPipeline_);
         }
-        resolveLandformPipeline_ = nextResolve;
-        activeResolveLandformBytecode_ = compileOutcome.resolveLandformBytecode;
-        bakedVolumeValid_ = false;
+        prismaticVisibilityPipeline_ = nextPrismaticVisibility;
+        if (compileOutcome.recompiledPrismaticVisibilityVertex) {
+            activePrismaticVisibilityVertexBytecode_ = compileOutcome.prismaticVisibilityVertexBytecode;
+        }
+        if (compileOutcome.recompiledPrismaticVisibilityFragment) {
+            activePrismaticVisibilityFragmentBytecode_ = compileOutcome.prismaticVisibilityFragmentBytecode;
+        }
     }
-    if (nextResolveColumns != nullptr) {
-        if (resolveColumnsPipeline_ != nullptr) {
-            SDL_ReleaseGPUComputePipeline(gpuDevice_, resolveColumnsPipeline_);
+    if (nextPrismaticShadow != nullptr) {
+        if (prismaticShadowPipeline_ != nullptr) {
+            SDL_ReleaseGPUGraphicsPipeline(gpuDevice_, prismaticShadowPipeline_);
         }
-        resolveColumnsPipeline_ = nextResolveColumns;
-        activeResolveColumnsBytecode_ = compileOutcome.resolveColumnsBytecode;
-        bakedVolumeValid_ = false;
+        prismaticShadowPipeline_ = nextPrismaticShadow;
+        if (compileOutcome.recompiledPrismaticShadowVertex) {
+            activePrismaticShadowVertexBytecode_ = compileOutcome.prismaticShadowVertexBytecode;
+        }
+        if (compileOutcome.recompiledPrismaticDepthOnlyFragment) {
+            activePrismaticDepthOnlyFragmentBytecode_ = compileOutcome.prismaticDepthOnlyFragmentBytecode;
+        }
     }
     if (nextShade != nullptr) {
         SDL_ReleaseGPUGraphicsPipeline(gpuDevice_, shadePipeline_);
