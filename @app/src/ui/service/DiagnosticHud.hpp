@@ -1,16 +1,17 @@
 #pragma once
 
+#include "interface-backend/schema/InterfaceResourceFunctions.hpp"
+#include "interface-backend/service/EmbeddedInterfaceFileBackend.hpp"
+#include "interface-backend/service/InterfaceRenderBackend.hpp"
+#include "interface-backend/service/InterfaceSystemBackend.hpp"
 #include "planet/fn/PlanetViewport.hpp"
+#include "resource/fn/ApplicationResources.hpp"
 #include "surface-explorer/schema/SurfaceMotion.hpp"
 #include "ui/planet/schema/DeepTimeProgressEstimateState.hpp"
 #include "ui/schema/HudMapOverlayState.hpp"
 #include "ui/schema/HudNoticeBannerState.hpp"
 #include "ui/schema/HudPanelVisibilityState.hpp"
 #include "ui/schema/HudPointerInputState.hpp"
-#include "ui/schema/InterfaceResourceFunctions.hpp"
-#include "ui/service/InterfaceFileBackend.hpp"
-#include "ui/service/InterfaceRenderBackend.hpp"
-#include "ui/service/InterfaceSystemBackend.hpp"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/ElementDocument.h>
@@ -29,7 +30,9 @@ namespace ui {
 
 class DiagnosticHud final : public Rml::EventListener {
   public:
-    explicit DiagnosticHud(InterfaceResourceFunctions resources = {}) noexcept : renderBackend_(resources) {
+    explicit DiagnosticHud(render::interfaceBackend::InterfaceResourceFunctions resources = {}) noexcept
+        : fileBackend_(&lookupApplicationEmbeddedResource, &render::findEmbeddedRenderResource),
+          renderBackend_(resources) {
     }
 
     ~DiagnosticHud() override;
@@ -197,6 +200,12 @@ class DiagnosticHud final : public Rml::EventListener {
     void closeBolidePopover();
     void closeAllMapOverlays();
 
+    [[nodiscard]] static render::EmbeddedResourceView lookupApplicationEmbeddedResource(
+        std::string_view resourcePath) noexcept {
+        const ApplicationResourceView resourceView = findApplicationResource(resourcePath);
+        return render::EmbeddedResourceView{resourceView.dataPointer, resourceView.byteCount};
+    }
+
     HudPanelVisibilityState panelVisibility_{};
     HudMapOverlayState mapOverlay_{};
     HudPointerInputState pointerInput_{};
@@ -205,9 +214,9 @@ class DiagnosticHud final : public Rml::EventListener {
 
     SDL_Window* window_ = nullptr;
     PlanetControl* planet_ = nullptr;
-    InterfaceSystemBackend systemBackend_;
-    InterfaceFileBackend fileBackend_;
-    InterfaceRenderBackend renderBackend_;
+    render::interfaceBackend::InterfaceSystemBackend systemBackend_;
+    render::interfaceBackend::EmbeddedInterfaceFileBackend fileBackend_;
+    render::interfaceBackend::InterfaceRenderBackend renderBackend_;
     Rml::Context* context_ = nullptr;
     Rml::ElementDocument* document_ = nullptr;
     bool interfaceLibraryInitialized_ = false;

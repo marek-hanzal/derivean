@@ -1,0 +1,28 @@
+[tools]
+"github:shader-slang/slang" = "2026.23"
+
+[tasks.build]
+description = "Build standalone single-binary DeRivean Archetype Catalog (release)"
+run = "([ -f .xmake/macosx/arm64/xmake.conf ] || xmake f -m release -y) && xmake build derivean-catalog"
+
+[tasks.build-debug]
+description = "Build standalone DeRivean Archetype Catalog (debug)"
+run = "xmake f -m debug -y && xmake build derivean-catalog"
+
+[tasks.run]
+description = "Build and launch standalone DeRivean Archetype Catalog"
+depends = ["build"]
+run = "../.out/catalog/derivean-catalog"
+
+[tasks.verify-single-binary]
+description = "Release check: verify zero non-system dynamic library dependencies on macOS"
+depends = ["build"]
+run = """
+ls -lh ../.out/catalog/derivean-catalog
+otool -L ../.out/catalog/derivean-catalog
+if otool -L ../.out/catalog/derivean-catalog | tail -n +2 | grep -v -E '^[[:space:]]+(/System/Library/|/usr/lib/)'; then
+    echo "ERROR: Found non-system dynamic library dependency!"
+    exit 1
+fi
+echo "OK: 100% single-binary static link (system frameworks only)."
+"""

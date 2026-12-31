@@ -1,9 +1,9 @@
 #pragma once
 
+#include "device/service/OffscreenColorTarget.hpp"
 #include "frame-capture/schema/FrameIdentity.hpp"
 
 #include <SDL3/SDL.h>
-#include <memory>
 #include <optional>
 #include <utility>
 
@@ -14,6 +14,7 @@ namespace derivean::application {
 class PresentedFrame {
   public:
     using AcquireTarget = decltype(&SDL_WaitAndAcquireGPUSwapchainTexture);
+    using Surface = render::device::OffscreenColorTarget::Surface;
     enum class Presentation { complete, stretched, unavailable, failed };
 
     PresentedFrame() = default;
@@ -21,7 +22,7 @@ class PresentedFrame {
     explicit PresentedFrame(AcquireTarget acquire) : acquire_(acquire) {
     }
 
-    ~PresentedFrame();
+    ~PresentedFrame() = default;
     PresentedFrame(const PresentedFrame&) = delete;
     PresentedFrame& operator=(const PresentedFrame&) = delete;
 
@@ -45,16 +46,11 @@ class PresentedFrame {
         return identity_;
     }
 
-    using Surface = std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)>;
     [[nodiscard]] Surface download() const;
 
   private:
     AcquireTarget acquire_ = nullptr;
-    SDL_GPUDevice* device_ = nullptr;
-    SDL_GPUTexture* texture_ = nullptr;
-    std::uint32_t width_ = 0;
-    std::uint32_t height_ = 0;
-    SDL_PixelFormat pixelFormat_ = SDL_PIXELFORMAT_UNKNOWN;
+    render::device::OffscreenColorTarget colorTarget_{};
     std::optional<FrameIdentity> identity_;
 };
 

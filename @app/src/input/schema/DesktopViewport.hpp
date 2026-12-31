@@ -1,14 +1,9 @@
 #pragma once
 
-#include <cstdint>
+#include "device/schema/WindowViewport.hpp"
 
 namespace derivean::application::input {
 
-struct DesktopViewport {
-    int windowWidth;
-    int windowHeight;
-    std::uint32_t pixelWidth;
-    std::uint32_t pixelHeight;
-};
+using DesktopViewport = render::device::WindowViewport;
 
 } // namespace derivean::application::input

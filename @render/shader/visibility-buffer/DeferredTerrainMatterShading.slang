@@ -1,4 +1,4 @@
-// Cohesive deferred solid-matter terrain PBR shading (269 lines): hardware-mipmapped 8x-anisotropic Toksvig tiles from
+// Cohesive deferred solid-matter terrain PBR shading (278 lines): hardware-mipmapped 8x-anisotropic Toksvig tiles from
 // ProceduralPbrTextureCache with crevice-first micro-relief Height-Blend, Rest Areas detail modulation, curvature-driven
 // edge micro-bevel, and porosity-driven Lekner & Dorf (1988) wetness (analytical fallback if cache slots are unbaked).
 #pragma once
@@ -204,6 +204,29 @@ VolumetricMatterShadingResult evaluateCachedProceduralTerrainMatterShading(
     return result;
 }
 
+VolumetricMatterShadingResult evaluateCachedOrProceduralTerrainMatterShading(
+    ResolvedTerrainMatterInputs terrainInputs, uint packedMatterClasses, float3 effectiveSurfaceNormalUnit,
+    float3 radialUpUnit, float3 viewDirectionUnit, float3 sunDirectionUnit, float eyeDistanceMeters,
+    float ambientOcclusion, uint4 surfaceGrid, float4 surfaceWeatheringAndValleyHazeParameters
+) {
+    const uint primaryMatterClass = packedMatterClasses & 0xFu;
+    const uint secondaryMatterClass = (packedMatterClasses >> 4u) & 0xFu;
+    const float secondaryMatterBlend = float((packedMatterClasses >> 8u) & 0xFFu) * (1.0 / 255.0);
+    const bool cachedSlotReady =
+        proceduralPbrCacheUniforms.cacheStatusAndCounts.x != 0u &&
+        proceduralPbrCacheUniforms
+            .matterClassSlotAndScale[min(primaryMatterClass, proceduralPbrMatterClassCount - 1u)]
+            .x >= 0.0;
+    return cachedSlotReady
+        ? evaluateCachedProceduralTerrainMatterShading(
+              terrainInputs, primaryMatterClass, secondaryMatterClass, secondaryMatterBlend,
+              effectiveSurfaceNormalUnit, radialUpUnit, viewDirectionUnit, sunDirectionUnit, eyeDistanceMeters,
+              ambientOcclusion, surfaceGrid, surfaceWeatheringAndValleyHazeParameters)
+        : evaluateVolumetricMatterShading(
+              terrainInputs, effectiveSurfaceNormalUnit, radialUpUnit, viewDirectionUnit, sunDirectionUnit,
+              eyeDistanceMeters, ambientOcclusion, surfaceGrid, surfaceWeatheringAndValleyHazeParameters);
+}
+
 float3 evaluateDeferredTerrainMatterRadiance(
     ResolvedSurfaceSample sample, PlanetSurfaceUniforms uniforms, float3 materialCoordinatesMeters,
     float3 surfaceNormalUnit, float3 radialUpUnit, float3 viewDirectionUnit, float3 sunDirectionUnit,
@@ -236,23 +259,9 @@ float3 evaluateDeferredTerrainMatterRadiance(
         }
     }
 
-    const uint packedMatterClasses = sample.word1.z;
-    const uint primaryMatterClass = packedMatterClasses & 0xFu;
-    const uint secondaryMatterClass = (packedMatterClasses >> 4u) & 0xFu;
-    const float secondaryMatterBlend = float((packedMatterClasses >> 8u) & 0xFFu) * (1.0 / 255.0);
-    const bool cachedSlotReady =
-        proceduralPbrCacheUniforms.cacheStatusAndCounts.x != 0u &&
-        proceduralPbrCacheUniforms.matterClassSlotAndScale[min(primaryMatterClass, proceduralPbrMatterClassCount - 1u)].x >= 0.0;
-
-    const VolumetricMatterShadingResult matterShading = cachedSlotReady
-        ? evaluateCachedProceduralTerrainMatterShading(
-              terrainInputs, primaryMatterClass, secondaryMatterClass, secondaryMatterBlend,
-              effectiveSurfaceNormalUnit, radialUpUnit, viewDirectionUnit, sunDirectionUnit, eyeDistanceMeters,
-              screenSpaceOcclusion, uniforms.surfaceGrid, uniforms.surfaceWeatheringAndValleyHazeParameters)
-        : evaluateVolumetricMatterShading(
-              terrainInputs, effectiveSurfaceNormalUnit, radialUpUnit, viewDirectionUnit, sunDirectionUnit,
-              eyeDistanceMeters, screenSpaceOcclusion, uniforms.surfaceGrid,
-              uniforms.surfaceWeatheringAndValleyHazeParameters);
+    const VolumetricMatterShadingResult matterShading = evaluateCachedOrProceduralTerrainMatterShading(
+        terrainInputs, sample.word1.z, effectiveSurfaceNormalUnit, radialUpUnit, viewDirectionUnit, sunDirectionUnit,
+        eyeDistanceMeters, screenSpaceOcclusion, uniforms.surfaceGrid, uniforms.surfaceWeatheringAndValleyHazeParameters);
 
     const float resolvedCavityAmbientOcclusion = matterShading.cavityAmbientOcclusion * reliefCavityOcclusion;
     const float resolvedDirectHeightMicroShadow = matterShading.directHeightMicroShadow * reliefDirectSelfShadow;

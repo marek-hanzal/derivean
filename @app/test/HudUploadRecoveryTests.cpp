@@ -1,7 +1,7 @@
 #include "GpuContractTests.hpp"
 #include "OffscreenGpuReadbackTarget.hpp"
 
-#include "ui/service/InterfaceRenderBackend.hpp"
+#include "interface-backend/service/InterfaceRenderBackend.hpp"
 
 #include <RmlUi/Core/Matrix4.h>
 #include <RmlUi/Core/Vertex.h>
@@ -36,7 +36,7 @@ void* SDLCALL mapUploadTransferBuffer(SDL_GPUDevice* device, SDL_GPUTransferBuff
     return SDL_MapGPUTransferBuffer(device, transferBuffer, cycle);
 }
 
-Rml::CompiledGeometryHandle compileTile(ui::InterfaceRenderBackend& backend) {
+Rml::CompiledGeometryHandle compileTile(render::interfaceBackend::InterfaceRenderBackend& backend) {
     const Rml::ColourbPremultiplied white{255, 255, 255, 255};
     const std::array<Rml::Vertex, 4> vertices{{
         {{0.0f, 0.0f}, white, {0.0f, 0.0f}},
@@ -50,7 +50,7 @@ Rml::CompiledGeometryHandle compileTile(ui::InterfaceRenderBackend& backend) {
 
 std::optional<PixelSamples> submitAndReadPixels(SDL_GPUCommandBuffer* commandBuffer,
                                                 const OffscreenGpuReadbackTarget& readbackTarget,
-                                                ui::InterfaceRenderBackend& backend) {
+                                                render::interfaceBackend::InterfaceRenderBackend& backend) {
     if (!readbackTarget.recordDownload(commandBuffer)) {
         SDL_CancelGPUCommandBuffer(commandBuffer);
         backend.finishFrameSubmission(false);
@@ -97,7 +97,7 @@ bool matchPixels(const std::optional<PixelSamples>& actual, const PixelSamples& 
 bool verifyHudUploadRecovery(const render::device::GraphicsDevice& graphicsDevice) {
     auto* device = graphicsDevice.deviceHandle();
     OffscreenGpuReadbackTarget readbackTarget;
-    ui::InterfaceRenderBackend backend({.mapTransferBuffer = mapUploadTransferBuffer});
+    render::interfaceBackend::InterfaceRenderBackend backend({.mapTransferBuffer = mapUploadTransferBuffer});
     if (!readbackTarget.initialize(graphicsDevice, targetWidthPixels, targetHeightPixels) ||
         !backend.initialize(graphicsDevice)) {
         return false;

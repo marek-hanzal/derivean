@@ -13,7 +13,9 @@
     "@engine/src",
     "@render/src",
     "@render/shader",
-    "@app/src"
+    "@app/src",
+    "@catalog/src",
+    "@catalog/shader"
   ],
   "ignore": [
     "**/.out/**",

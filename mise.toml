@@ -11,14 +11,14 @@ description = "Build and launch DeRivean desktop application in inspector mode"
 run = "mise -C @app run inspect"
 
 [tasks.catalog]
-description = "Build and launch lightweight Archetype & Material Lookdev Catalog (zero-planet turntable)"
+description = "Build and launch standalone Archetype & Material Lookdev Catalog (@catalog)"
 dir = "{{ config_root }}"
 tools."github:shader-slang/slang" = "2026.23"
 run = """
 {% if os() == 'windows' %}
-cd @app && (if not exist .xmake\\windows\\x64\\xmake.conf xmake f -m release -y) && xmake build derivean-archetype-catalog && cd .. && .out\\app\\derivean-archetype-catalog.exe
+cd @catalog && (if not exist .xmake\\windows\\x64\\xmake.conf xmake f -m release -y) && xmake build derivean-catalog && cd .. && .out\\catalog\\derivean-catalog.exe
 {% else %}
-cd @app && ([ -f .xmake/macosx/arm64/xmake.conf ] || xmake f -m release -y) && xmake build derivean-archetype-catalog && cd .. && .out/app/derivean-archetype-catalog
+cd @catalog && ([ -f .xmake/macosx/arm64/xmake.conf ] || xmake f -m release -y) && xmake build derivean-catalog && cd .. && .out/catalog/derivean-catalog
 {% endif %}
 """
 
@@ -55,6 +55,7 @@ description = "Generate compile_commands.json databases for clangd and clang-tid
 dir = "{{ config_root }}"
 run = [
   "cd @app && ([ -f .xmake/macosx/arm64/xmake.conf ] || xmake f -m release -y) && xmake project --kind=compile_commands --lsp=clangd ../.out/clangd/app",
+  "cd @catalog && ([ -f .xmake/macosx/arm64/xmake.conf ] || xmake f -m release -y) && xmake project --kind=compile_commands --lsp=clangd ../.out/clangd/catalog",
   "cd @simulation && XMAKE_CONFIGDIR=../.out/simulation/xmake sh -c '([ -f ../.out/simulation/xmake/.xmake/macosx/arm64/xmake.conf ] || xmake config --yes --mode=release --builddir=../.out/simulation/build) && xmake project --kind=compile_commands --lsp=clangd ../.out/clangd/simulation'",
 ]
 
@@ -62,7 +63,7 @@ run = [
 description = "Format all C++ sources and tests according to .clang-format"
 dir = "{{ config_root }}"
 run = """
-find @core/src @world/src @simulation/src @simulation/test @engine/src @engine/test @render/src @app/src @app/test -type f \\( -name '*.cpp' -o -name '*.hpp' \\) -print0 | xargs -0 clang-format --style=file:.clang-format -i
+find @core/src @world/src @simulation/src @simulation/test @engine/src @engine/test @render/src @app/src @app/test @catalog/src -type f \\( -name '*.cpp' -o -name '*.hpp' \\) -print0 | xargs -0 clang-format --style=file:.clang-format -i
 """
 
 [tasks.format.tools."github:llvm/llvm-project"]
@@ -82,7 +83,7 @@ strip_components = 1
 description = "Verify all C++ sources and tests match .clang-format without modifying files"
 dir = "{{ config_root }}"
 run = """
-find @core/src @world/src @simulation/src @simulation/test @engine/src @engine/test @render/src @app/src @app/test -type f \\( -name '*.cpp' -o -name '*.hpp' \\) -print0 | xargs -0 clang-format --style=file:.clang-format --dry-run --Werror
+find @core/src @world/src @simulation/src @simulation/test @engine/src @engine/test @render/src @app/src @app/test @catalog/src -type f \\( -name '*.cpp' -o -name '*.hpp' \\) -print0 | xargs -0 clang-format --style=file:.clang-format --dry-run --Werror
 """
 
 [tasks.format-check.tools."github:llvm/llvm-project"]
@@ -112,7 +113,7 @@ run = """
 python3 - <<'PY'
 import concurrent.futures, json, os, subprocess, sys
 
-databases = [".out/clangd/app", ".out/clangd/simulation"]
+databases = [".out/clangd/app", ".out/clangd/catalog", ".out/clangd/simulation"]
 jobs = []
 seen = set()
 for database in databases:
@@ -186,6 +187,7 @@ run = [
 description = "Release verification checks (single-binary static link)"
 run = [
   "mise -C @app run verify-single-binary",
+  "mise -C @catalog run verify-single-binary",
 ]
 
 [tasks.test-mcp]

@@ -29,8 +29,6 @@ includes("../@render")
 
 add_requires("nlohmann_json v3.12.0")
 
-add_requires("rmlui 6.3", {configs = {shared = false, freetype = true, lua = false, svg = false}})
-
 rule("embed-application-resources")
     on_load(function (target)
         local embeddedOutputPath = path.join(os.scriptdir(), "../.out/embedded/ApplicationResources.cpp")
@@ -106,7 +104,7 @@ target("derivean-app-core")
     remove_files("src/main.cpp")
     add_includedirs("src", {public = true})
     add_deps("derivean-render", {public = true})
-    add_packages("libsdl3", "rmlui", "nlohmann_json", {public = true})
+    add_packages("nlohmann_json", {public = true})
     if is_plat("windows") then
         add_syslinks("ws2_32", "advapi32", {public = true})
     end
@@ -130,167 +128,8 @@ target("derivean-gpu-tests")
     set_default(false)
     set_warnings("all", "extra")
     add_files("test/**.cpp")
-    remove_files("test/TerrainArchetypeShowcaseMain.cpp", "test/catalog/**.cpp")
+    remove_files("test/TerrainArchetypeShowcaseMain.cpp")
     add_includedirs("test", "../@simulation/test", "../@engine/test")
-    add_deps("derivean-app-core")
-    set_targetdir("../.out/app")
-
-    if is_plat("macosx") then
-        add_frameworks("Cocoa", "Metal", "QuartzCore", "IOKit", "CoreVideo")
-        if is_mode("release") then
-            add_ldflags("-Wl,-dead_strip", {force = true})
-        end
-    end
-
-rule("embed-catalog-shaders")
-    on_load(function (target)
-        local catalogEmbeddedOutputPath = path.join(os.scriptdir(), "../.out/embedded/CatalogShaders.cpp")
-        if not os.isfile(catalogEmbeddedOutputPath) then
-            os.mkdir(path.directory(catalogEmbeddedOutputPath))
-            io.writefile(catalogEmbeddedOutputPath, "// Placeholder generated at configure time.\n")
-        end
-        target:add("files", catalogEmbeddedOutputPath)
-    end)
-
-    before_build(function (target)
-        local slangCompiler = os.getenv("SLANGC") or "slangc"
-        local applicationDirectory = os.scriptdir()
-        local catalogShaderDirectory = path.join(applicationDirectory, "test/catalog/shader")
-        local renderShaderDirectory = path.join(applicationDirectory, "../@render/shader")
-        local compiledOutputRoot = path.join(applicationDirectory, "../.out/shaders/catalog")
-        local catalogEmbeddedOutputPath = path.join(applicationDirectory, "../.out/embedded/CatalogShaders.cpp")
-
-        local targetFormat, targetExtension, targetSubdirectory
-        if is_plat("macosx") then
-            targetFormat, targetExtension, targetSubdirectory = "metallib", ".metallib", "metal"
-        else
-            targetFormat, targetExtension, targetSubdirectory = "dxil", ".dxil", "dxil"
-        end
-
-        local catalogShaderEntries = {
-            { file = "CatalogTurntable.vert.slang", stage = "vertex", entry = "vertexMain", key = "catalog/CatalogTurntable.vert" },
-            { file = "CatalogBakeSpecimenVolume.comp.slang", stage = "compute", entry = "computeMain", key = "catalog/CatalogBakeSpecimenVolume.comp" },
-            { file = "CatalogTurntableRaymarch.comp.slang", stage = "compute", entry = "computeMain", key = "catalog/CatalogTurntableRaymarch.comp" },
-            { file = "CatalogTurntableResolveLandform.comp.slang", stage = "compute", entry = "computeMain", key = "catalog/CatalogTurntableResolveLandform.comp" },
-            { file = "CatalogTurntableResolveColumns.comp.slang", stage = "compute", entry = "computeMain", key = "catalog/CatalogTurntableResolveColumns.comp" },
-            { file = "CatalogTurntableShade.frag.slang", stage = "fragment", entry = "fragmentMain", key = "catalog/CatalogTurntableShade.frag" },
-        }
-
-        local resolvedModificationCache = {}
-        local function computeTransitiveShaderModificationTime(filePath, visiting)
-            local normalizedPath = path.unix(path.absolute(filePath))
-            if resolvedModificationCache[normalizedPath] then
-                return resolvedModificationCache[normalizedPath]
-            end
-            if visiting[normalizedPath] then
-                return os.mtime(filePath)
-            end
-            visiting[normalizedPath] = true
-            local latestTime = os.mtime(filePath)
-            local content = os.isfile(filePath) and io.readfile(filePath) or ""
-            for includeRelative in content:gmatch('#include%s+"([^"]+)"') do
-                local catalogInclude = path.join(catalogShaderDirectory, includeRelative)
-                local renderInclude = path.join(renderShaderDirectory, includeRelative)
-                if os.isfile(catalogInclude) then
-                    latestTime = math.max(latestTime, computeTransitiveShaderModificationTime(catalogInclude, visiting))
-                elseif os.isfile(renderInclude) then
-                    latestTime = math.max(latestTime, computeTransitiveShaderModificationTime(renderInclude, visiting))
-                end
-            end
-            visiting[normalizedPath] = nil
-            resolvedModificationCache[normalizedPath] = latestTime
-            return latestTime
-        end
-
-        local recipeModificationTime = os.mtime(path.join(applicationDirectory, "xmake.lua"))
-        local embeddedEntries = {}
-        for _, specification in ipairs(catalogShaderEntries) do
-            local sourcePath = path.join(catalogShaderDirectory, specification.file)
-            local stemName = specification.file:gsub("%.slang$", "")
-            local outputPath = path.join(compiledOutputRoot, targetSubdirectory, stemName .. targetExtension)
-            os.mkdir(path.directory(outputPath))
-
-            local needsCompile = not os.isfile(outputPath)
-            if not needsCompile then
-                local outputTime = os.mtime(outputPath)
-                local sourceTime = computeTransitiveShaderModificationTime(sourcePath, {})
-                if sourceTime > outputTime or recipeModificationTime > outputTime then
-                    needsCompile = true
-                end
-            end
-            if needsCompile then
-                local arguments = {
-                    sourcePath,
-                    "-I", renderShaderDirectory,
-                    "-I", catalogShaderDirectory,
-                    "-matrix-layout-column-major",
-                    "-target", targetFormat,
-                    "-entry", specification.entry,
-                    "-stage", specification.stage,
-                    "-o", outputPath,
-                }
-                if targetFormat == "dxil" then
-                    table.insert(arguments, "-profile")
-                    table.insert(arguments, "sm_6_2")
-                    table.insert(arguments, "-DDERIVEAN_DXIL")
-                end
-                print("[slang-catalog] " .. specification.file .. " -> " .. path.unix(path.relative(outputPath, applicationDirectory)))
-                os.vrunv(slangCompiler, arguments)
-                os.touch(outputPath, {mtime = os.time()})
-            end
-            table.insert(embeddedEntries, { key = specification.key, file = path.unix(path.absolute(outputPath)) })
-        end
-
-        os.mkdir(path.directory(catalogEmbeddedOutputPath))
-        local lines = {
-            "// Auto-generated by @app/xmake.lua (derivean-archetype-catalog only) - DO NOT EDIT.",
-            "#include \"fn/CatalogShaderResources.hpp\"",
-            "#if defined(__clang__)",
-            "#pragma clang diagnostic push",
-            "#pragma clang diagnostic ignored \"-Wc23-extensions\"",
-            "#endif",
-            "namespace derivean::application::catalog {",
-            "namespace {",
-        }
-        for entryIndex, entry in ipairs(embeddedEntries) do
-            local fileHash = hash.sha256(entry.file)
-            table.insert(lines, string.format("// %s sha256=%s", entry.key, fileHash))
-            table.insert(lines, string.format("alignas(16) constexpr std::uint8_t embeddedCatalogShader%d[] = {\n#embed \"%s\"\n};", entryIndex, entry.file))
-        end
-        table.insert(lines, "struct CatalogShaderEntry { std::string_view shaderKey; const std::uint8_t* dataPointer; std::size_t byteCount; };")
-        table.insert(lines, "constexpr CatalogShaderEntry embeddedCatalogShaderEntries[] = {")
-        for entryIndex, entry in ipairs(embeddedEntries) do
-            table.insert(lines, string.format("    {\"%s\", embeddedCatalogShader%d, sizeof(embeddedCatalogShader%d)},", entry.key, entryIndex, entryIndex))
-        end
-        table.insert(lines, "};")
-        table.insert(lines, "} // namespace")
-        table.insert(lines, "CatalogEmbeddedShaderView findEmbeddedCatalogShader(std::string_view shaderKey) noexcept {")
-        table.insert(lines, "    for (const auto& entry : embeddedCatalogShaderEntries) {")
-        table.insert(lines, "        if (entry.shaderKey == shaderKey) {")
-        table.insert(lines, "            return CatalogEmbeddedShaderView{entry.dataPointer, entry.byteCount};")
-        table.insert(lines, "        }")
-        table.insert(lines, "    }")
-        table.insert(lines, "    return CatalogEmbeddedShaderView{nullptr, 0};")
-        table.insert(lines, "}")
-        table.insert(lines, "} // namespace derivean::application::catalog")
-        table.insert(lines, "#if defined(__clang__)")
-        table.insert(lines, "#pragma clang diagnostic pop")
-        table.insert(lines, "#endif")
-
-        local generatedContent = table.concat(lines, "\n") .. "\n"
-        local existingContent = os.isfile(catalogEmbeddedOutputPath) and io.readfile(catalogEmbeddedOutputPath) or nil
-        if existingContent ~= generatedContent then
-            io.writefile(catalogEmbeddedOutputPath, generatedContent)
-        end
-    end)
-
-target("derivean-archetype-catalog")
-    set_kind("binary")
-    set_default(false)
-    set_warnings("all", "extra")
-    add_rules("embed-catalog-shaders")
-    add_files("test/catalog/**.cpp")
-    add_includedirs("test/catalog", "test")
     add_deps("derivean-app-core")
     set_targetdir("../.out/app")
 

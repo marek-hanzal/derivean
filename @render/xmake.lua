@@ -7,6 +7,7 @@ includes("packages/WebpDecoder.lua")
 add_requires("libsdl3 release-3.4.22", {configs = {shared = false}})
 add_requires("glm 1.0.3")
 add_requires("derivean-webp-decoder 1.6.0")
+add_requires("rmlui 6.3", {configs = {shared = false, freetype = true, lua = false, svg = false}})
 
 target("derivean-render")
     set_default(false)
@@ -16,7 +17,7 @@ target("derivean-render")
     add_files("src/**.cpp")
     add_includedirs("src", {public = true})
     add_deps("derivean-engine", {public = true})
-    add_packages("libsdl3", "glm", "derivean-webp-decoder", {public = true})
+    add_packages("libsdl3", "glm", "derivean-webp-decoder", "rmlui", {public = true})
 
     on_load(function (target)
         local embeddedOutputPath = path.join(os.scriptdir(), "../.out/embedded/RenderResources.cpp")
@@ -150,6 +151,13 @@ target("derivean-render")
         for _, volumePath in ipairs(volumeFiles) do
             local relativePath = path.unix(path.relative(volumePath, assetDirectory))
             table.insert(entries, {key = "volume/" .. relativePath, file = path.unix(path.absolute(volumePath))})
+        end
+
+        local fontFiles = os.files(path.join(assetDirectory, "fonts/**.ttf"))
+        table.sort(fontFiles)
+        for _, fontPath in ipairs(fontFiles) do
+            local relativePath = path.unix(path.relative(fontPath, assetDirectory))
+            table.insert(entries, {key = relativePath, file = path.unix(path.absolute(fontPath))})
         end
 
         os.mkdir(path.directory(embeddedOutputPath))

@@ -22,8 +22,7 @@ if __name__ == "__main__":
     executable = Path(sys.argv[1]).read_bytes()
     assets = root / "@app" / "assets"
     verify(executable, "ApplicationResources.cpp",
-           {name: assets / name for name in ("fonts/Inter.ttf", "fonts/JetBrainsMono-Medium.ttf",
-                                             "ui/desktop.rml", "ui/desktop.rcss")})
+           {name: assets / name for name in ("ui/desktop.rml", "ui/desktop.rcss")})
     extension = "metallib" if sys.platform == "darwin" else "dxil"
     shaders = root / ".out" / "shaders" / ("metal" if sys.platform == "darwin" else "dxil")
     render_assets = root / "@render" / "assets"
@@ -105,6 +104,8 @@ if __name__ == "__main__":
             "visibility-buffer/VisibilityWriteInstanced.frag",
         )
     }
+    render_resources["fonts/Inter.ttf"] = render_assets / "fonts" / "Inter.ttf"
+    render_resources["fonts/JetBrainsMono-Medium.ttf"] = render_assets / "fonts" / "JetBrainsMono-Medium.ttf"
     render_resources["image/space/moon.webp"] = render_assets / "space" / "moon.webp"
     render_resources["volume/corona/psi-2020-electron-density.r16f"] = (
         render_assets / "corona" / "psi-2020-electron-density.r16f"
