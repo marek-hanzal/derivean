@@ -1,6 +1,7 @@
-// Cohesive procedural PBR triplanar sampling & Height-Blend library (282 lines): hardware-mipmapped 8x-anisotropic
-// triplanar PBR cache sampling, exact-endpoint symmetric crevice-first Height-Blend (Mishkinis 2013), strata-aligned
-// cliff projection, Mikkelsen (2010, 2020) tangent-plane surface-gradient projection, and Lekner & Dorf (1988) wetness.
+// Cohesive procedural PBR triplanar sampling & Height-Blend library (362 lines): continuous 3-tier non-harmonic
+// multi-scale hardware-mipmapped 8x-anisotropic Toksvig PBR cache sampling (zero flat Band B/C mip collapse),
+// exact-endpoint symmetric crevice-first Height-Blend (Mishkinis 2013), strata-aligned cliff projection, Mikkelsen
+// (2010, 2020) tangent-plane surface-gradient projection, and Lekner & Dorf (1988) wetness.
 // References: Toksvig (2005); Mikkelsen (2010, 2020); Mishkinis (2013); Lekner & Dorf (1988) (docs/credits.md).
 #pragma once
 
@@ -14,9 +15,104 @@ struct TriplanarProceduralPbrSample {
     float cavityAmbientOcclusion;
 };
 
+void accumulateSingleScaleTriplanarPbrLayer(
+    Sampler2DArray albedoHeightArray, Sampler2DArray normalRoughnessOcclusionArray, float cacheLayerIndex,
+    float3 prunedWeights, float3 scaledGroundPosition, float3 scaledCliffPosition, float2 cliffFootprintPair,
+    float2 groundFootprintPair, float scaleMultiplier, float2 rotationCosineSine, float2 planeTextureOffset,
+    float slopeGain, float tierWeight, inout float3 accumulatedLinearAlbedoInOut, inout float accumulatedHeightInOut,
+    inout float accumulatedRoughnessInOut, inout float accumulatedOcclusionInOut,
+    inout float3 accumulatedChartGradientInOut, inout float accumulatedWeightInOut
+) {
+    const float cosine = rotationCosineSine.x;
+    const float sine = rotationCosineSine.y;
+    const float2 cliffGradientX = float2(cosine, sine) * (cliffFootprintPair.x * scaleMultiplier);
+    const float2 cliffGradientY = float2(-sine, cosine) * (cliffFootprintPair.y * scaleMultiplier);
+    const float2 groundGradientX = float2(cosine, sine) * (groundFootprintPair.x * scaleMultiplier);
+    const float2 groundGradientY = float2(-sine, cosine) * (groundFootprintPair.y * scaleMultiplier);
+
+    // X-facing cliff walls (YZ plane: u = z, v = strata-aligned vertical so bedding tracks dipping strata).
+    if (prunedWeights.x > 0.0) {
+        const float2 baseCoordinateX = scaledCliffPosition.zy;
+        const float2 textureCoordinatesX =
+            float2(cosine * baseCoordinateX.x - sine * baseCoordinateX.y,
+                   sine * baseCoordinateX.x + cosine * baseCoordinateX.y) *
+                scaleMultiplier +
+            planeTextureOffset;
+        const float4 albedoHeightX =
+            albedoHeightArray.SampleGrad(float3(textureCoordinatesX, cacheLayerIndex), cliffGradientX, cliffGradientY);
+        const float4 normalRoughnessOcclusionX = normalRoughnessOcclusionArray.SampleGrad(
+            float3(textureCoordinatesX, cacheLayerIndex), cliffGradientX, cliffGradientY);
+        const float3 tangentNormalX = decodeProceduralPbrTangentNormal(normalRoughnessOcclusionX.rg);
+        const float2 rawSlopeX = -(tangentNormalX.xy / max(tangentNormalX.z, 0.25));
+        const float2 slopeTextureX =
+            float2(cosine * rawSlopeX.x + sine * rawSlopeX.y, -sine * rawSlopeX.x + cosine * rawSlopeX.y) * slopeGain;
+        const float weightX = prunedWeights.x * tierWeight;
+        accumulatedLinearAlbedoInOut += (albedoHeightX.rgb * albedoHeightX.rgb) * weightX;
+        accumulatedHeightInOut += albedoHeightX.a * weightX;
+        accumulatedRoughnessInOut += normalRoughnessOcclusionX.b * weightX;
+        accumulatedOcclusionInOut += normalRoughnessOcclusionX.a * weightX;
+        accumulatedChartGradientInOut += float3(0.0, slopeTextureX.y, slopeTextureX.x) * weightX;
+        accumulatedWeightInOut += weightX;
+    }
+
+    // Y-facing ground/plateau surfaces (XZ plane: u = x, v = z).
+    if (prunedWeights.y > 0.0) {
+        const float2 baseCoordinateY = scaledGroundPosition.xz;
+        const float2 textureCoordinatesY =
+            float2(cosine * baseCoordinateY.x - sine * baseCoordinateY.y,
+                   sine * baseCoordinateY.x + cosine * baseCoordinateY.y) *
+                scaleMultiplier +
+            planeTextureOffset;
+        const float4 albedoHeightY = albedoHeightArray.SampleGrad(
+            float3(textureCoordinatesY, cacheLayerIndex), groundGradientX, groundGradientY);
+        const float4 normalRoughnessOcclusionY = normalRoughnessOcclusionArray.SampleGrad(
+            float3(textureCoordinatesY, cacheLayerIndex), groundGradientX, groundGradientY);
+        const float3 tangentNormalY = decodeProceduralPbrTangentNormal(normalRoughnessOcclusionY.rg);
+        const float2 rawSlopeY = -(tangentNormalY.xy / max(tangentNormalY.z, 0.25));
+        const float2 slopeTextureY =
+            float2(cosine * rawSlopeY.x + sine * rawSlopeY.y, -sine * rawSlopeY.x + cosine * rawSlopeY.y) * slopeGain;
+        const float weightY = prunedWeights.y * tierWeight;
+        accumulatedLinearAlbedoInOut += (albedoHeightY.rgb * albedoHeightY.rgb) * weightY;
+        accumulatedHeightInOut += albedoHeightY.a * weightY;
+        accumulatedRoughnessInOut += normalRoughnessOcclusionY.b * weightY;
+        // Horizontal sedimentary bedding ledges and fracture undercuts express full depth on steep walls (X/Z);
+        // flat horizontal caps expose weathered bedding planes with gentler crevice darkening and slope.
+        accumulatedOcclusionInOut += lerp(1.0, normalRoughnessOcclusionY.a, 0.45) * weightY;
+        const float horizontalSlopeScale = lerp(0.42, 0.72, saturate(scaleMultiplier));
+        accumulatedChartGradientInOut += float3(slopeTextureY.x, 0.0, slopeTextureY.y) * (horizontalSlopeScale * weightY);
+        accumulatedWeightInOut += weightY;
+    }
+
+    // Z-facing cliff walls (XY plane: u = x, v = strata-aligned vertical so bedding tracks dipping strata).
+    if (prunedWeights.z > 0.0) {
+        const float2 baseCoordinateZ = scaledCliffPosition.xy;
+        const float2 textureCoordinatesZ =
+            float2(cosine * baseCoordinateZ.x - sine * baseCoordinateZ.y,
+                   sine * baseCoordinateZ.x + cosine * baseCoordinateZ.y) *
+                scaleMultiplier +
+            planeTextureOffset;
+        const float4 albedoHeightZ =
+            albedoHeightArray.SampleGrad(float3(textureCoordinatesZ, cacheLayerIndex), cliffGradientX, cliffGradientY);
+        const float4 normalRoughnessOcclusionZ = normalRoughnessOcclusionArray.SampleGrad(
+            float3(textureCoordinatesZ, cacheLayerIndex), cliffGradientX, cliffGradientY);
+        const float3 tangentNormalZ = decodeProceduralPbrTangentNormal(normalRoughnessOcclusionZ.rg);
+        const float2 rawSlopeZ = -(tangentNormalZ.xy / max(tangentNormalZ.z, 0.25));
+        const float2 slopeTextureZ =
+            float2(cosine * rawSlopeZ.x + sine * rawSlopeZ.y, -sine * rawSlopeZ.x + cosine * rawSlopeZ.y) * slopeGain;
+        const float weightZ = prunedWeights.z * tierWeight;
+        accumulatedLinearAlbedoInOut += (albedoHeightZ.rgb * albedoHeightZ.rgb) * weightZ;
+        accumulatedHeightInOut += albedoHeightZ.a * weightZ;
+        accumulatedRoughnessInOut += normalRoughnessOcclusionZ.b * weightZ;
+        accumulatedOcclusionInOut += normalRoughnessOcclusionZ.a * weightZ;
+        accumulatedChartGradientInOut += float3(slopeTextureZ.x, slopeTextureZ.y, 0.0) * weightZ;
+        accumulatedWeightInOut += weightZ;
+    }
+}
+
 // Samples one cached 512x512 Toksvig-mipmapped PBR layer via analytical ray-differential SampleGrad triplanar mapping
-// (ZERO ddx/ddy quad bleeding or silhouette halos, 100% replay-deterministic hardware trilinear+anisotropic mipmaps).
-// Steep wall projections track geological bedding orientation via stratigraphicHeightMeters when strata dip.
+// across a continuous 3-tier non-harmonic spatial cascade (1x fine, ~6.1x rotated macro, ~34.5x rotated broad) so
+// Band A, Band B, and Band C all retain crisp Toksvig-antialiased PBR normals, roughness, and tonal breakup with
+// ZERO flat mip collapse, ZERO screen-space ddx/ddy quad bleeding, and 100% Band A <-> Band B continuity.
 TriplanarProceduralPbrSample sampleCachedProceduralPbrTriplanar(
     Sampler2DArray albedoHeightArray, Sampler2DArray normalRoughnessOcclusionArray,
     float cacheLayerIndex, float inverseTileSpanPerMeter, float reliefAmplitude, float albedoContrastAmplitude,
@@ -33,10 +129,12 @@ TriplanarProceduralPbrSample sampleCachedProceduralPbrTriplanar(
     const float horizontalTextureFootprint = max(horizontalFootprintMeters * inverseTileSpanPerMeter, 1.0e-4);
     const float verticalTextureFootprint = max(verticalFootprintMeters * inverseTileSpanPerMeter, 1.0e-4);
     const float isotropicTextureFootprint = max(isotropicFootprintMeters * inverseTileSpanPerMeter, 1.0e-4);
-    const float2 cliffGradientX = float2(min(horizontalTextureFootprint, isotropicTextureFootprint * 4.0), 0.0);
-    const float2 cliffGradientY = float2(0.0, min(verticalTextureFootprint, isotropicTextureFootprint * 4.0));
-    const float2 groundGradientX = float2(isotropicTextureFootprint, 0.0);
-    const float2 groundGradientY = float2(0.0, min(horizontalTextureFootprint, isotropicTextureFootprint * 4.0));
+    const float2 cliffFootprintPair = float2(
+        min(horizontalTextureFootprint, isotropicTextureFootprint * 4.0),
+        min(verticalTextureFootprint, isotropicTextureFootprint * 4.0));
+    const float2 groundFootprintPair = float2(
+        isotropicTextureFootprint,
+        min(horizontalTextureFootprint, isotropicTextureFootprint * 4.0));
 
     const float strataAlignedVerticalMeters =
         lerp(materialCoordinatesMeters.y, stratigraphicHeightMeters, saturate(stratigraphicDipExposure) * 0.85);
@@ -45,6 +143,19 @@ TriplanarProceduralPbrSample sampleCachedProceduralPbrTriplanar(
         float3(materialCoordinatesMeters.x, strataAlignedVerticalMeters, materialCoordinatesMeters.z) *
         inverseTileSpanPerMeter;
 
+    // Continuous 3-tier non-harmonic octave weights driven purely by isotropicTextureFootprint: close-up (< ~35 m)
+    // stays 100% pure Mip 0-2 fine grain, then hands off seamlessly into rotated 6.1x macro & 34.5x broad PBR tiles
+    // across Band B/C (zero close-range contrast leakage, zero mid/far flat mip collapse, 100% Band A<->B parity).
+    const float rawFineWeight = 1.0 - smoothstep(0.045, 0.16, isotropicTextureFootprint);
+    const float rawMacroWeight =
+        smoothstep(0.018, 0.105, isotropicTextureFootprint) * 0.86 *
+        lerp(1.0, 0.30, smoothstep(0.26, 0.72, isotropicTextureFootprint));
+    const float rawBroadWeight = smoothstep(0.055, 0.34, isotropicTextureFootprint) * 0.78;
+    const float inverseTierWeightSum = 1.0 / max(rawFineWeight + rawMacroWeight + rawBroadWeight, 1.0e-4);
+    const float fineTierWeight = rawFineWeight * inverseTierWeightSum;
+    const float macroTierWeight = rawMacroWeight * inverseTierWeightSum;
+    const float broadTierWeight = rawBroadWeight * inverseTierWeightSum;
+
     float3 accumulatedLinearAlbedo = float3(0.0, 0.0, 0.0);
     float accumulatedHeight = 0.0;
     float accumulatedRoughness = 0.0;
@@ -52,63 +163,32 @@ TriplanarProceduralPbrSample sampleCachedProceduralPbrTriplanar(
     float3 accumulatedChartGradient = float3(0.0, 0.0, 0.0);
     float accumulatedWeight = 0.0;
 
-    // X-facing cliff walls (YZ plane: u = z, v = strata-aligned vertical so bedding tracks dipping strata).
-    if (prunedWeights.x > 0.0) {
-        const float2 textureCoordinatesX = scaledCliffPosition.zy;
-        const float4 albedoHeightX =
-            albedoHeightArray.SampleGrad(float3(textureCoordinatesX, cacheLayerIndex), cliffGradientX, cliffGradientY);
-        const float4 normalRoughnessOcclusionX = normalRoughnessOcclusionArray.SampleGrad(
-            float3(textureCoordinatesX, cacheLayerIndex), cliffGradientX, cliffGradientY);
-        const float3 tangentNormalX = decodeProceduralPbrTangentNormal(normalRoughnessOcclusionX.rg);
-        const float2 slopeTextureX = -(tangentNormalX.xy / max(tangentNormalX.z, 0.25));
-        accumulatedLinearAlbedo += (albedoHeightX.rgb * albedoHeightX.rgb) * prunedWeights.x;
-        accumulatedHeight += albedoHeightX.a * prunedWeights.x;
-        accumulatedRoughness += normalRoughnessOcclusionX.b * prunedWeights.x;
-        accumulatedOcclusion += normalRoughnessOcclusionX.a * prunedWeights.x;
-        accumulatedChartGradient += float3(0.0, slopeTextureX.y, slopeTextureX.x) * prunedWeights.x;
-        accumulatedWeight += prunedWeights.x;
+    if (fineTierWeight > 0.01) {
+        accumulateSingleScaleTriplanarPbrLayer(
+            albedoHeightArray, normalRoughnessOcclusionArray, cacheLayerIndex, prunedWeights, scaledGroundPosition,
+            scaledCliffPosition, cliffFootprintPair, groundFootprintPair, 1.0, float2(1.0, 0.0), float2(0.0, 0.0), 1.0,
+            fineTierWeight, accumulatedLinearAlbedo, accumulatedHeight, accumulatedRoughness, accumulatedOcclusion,
+            accumulatedChartGradient, accumulatedWeight);
     }
-
-    // Y-facing ground/plateau surfaces (XZ plane: u = x, v = z).
-    if (prunedWeights.y > 0.0) {
-        const float2 textureCoordinatesY = scaledGroundPosition.xz;
-        const float4 albedoHeightY = albedoHeightArray.SampleGrad(
-            float3(textureCoordinatesY, cacheLayerIndex), groundGradientX, groundGradientY);
-        const float4 normalRoughnessOcclusionY = normalRoughnessOcclusionArray.SampleGrad(
-            float3(textureCoordinatesY, cacheLayerIndex), groundGradientX, groundGradientY);
-        const float3 tangentNormalY = decodeProceduralPbrTangentNormal(normalRoughnessOcclusionY.rg);
-        const float2 slopeTextureY = -(tangentNormalY.xy / max(tangentNormalY.z, 0.25));
-        accumulatedLinearAlbedo += (albedoHeightY.rgb * albedoHeightY.rgb) * prunedWeights.y;
-        accumulatedHeight += albedoHeightY.a * prunedWeights.y;
-        accumulatedRoughness += normalRoughnessOcclusionY.b * prunedWeights.y;
-        // Horizontal sedimentary bedding ledges and fracture undercuts express full depth on steep walls (X/Z);
-        // flat horizontal caps expose weathered bedding planes with gentler crevice darkening and slope.
-        accumulatedOcclusion += lerp(1.0, normalRoughnessOcclusionY.a, 0.45) * prunedWeights.y;
-        accumulatedChartGradient += float3(slopeTextureY.x, 0.0, slopeTextureY.y) * (0.72 * prunedWeights.y);
-        accumulatedWeight += prunedWeights.y;
+    if (macroTierWeight > 0.01) {
+        accumulateSingleScaleTriplanarPbrLayer(
+            albedoHeightArray, normalRoughnessOcclusionArray, cacheLayerIndex, prunedWeights, scaledGroundPosition,
+            scaledCliffPosition, cliffFootprintPair, groundFootprintPair, 0.163, float2(0.80, 0.60), float2(0.37, 0.71),
+            0.86, macroTierWeight, accumulatedLinearAlbedo, accumulatedHeight, accumulatedRoughness,
+            accumulatedOcclusion, accumulatedChartGradient, accumulatedWeight);
     }
-
-    // Z-facing cliff walls (XY plane: u = x, v = strata-aligned vertical so bedding tracks dipping strata).
-    if (prunedWeights.z > 0.0) {
-        const float2 textureCoordinatesZ = scaledCliffPosition.xy;
-        const float4 albedoHeightZ =
-            albedoHeightArray.SampleGrad(float3(textureCoordinatesZ, cacheLayerIndex), cliffGradientX, cliffGradientY);
-        const float4 normalRoughnessOcclusionZ = normalRoughnessOcclusionArray.SampleGrad(
-            float3(textureCoordinatesZ, cacheLayerIndex), cliffGradientX, cliffGradientY);
-        const float3 tangentNormalZ = decodeProceduralPbrTangentNormal(normalRoughnessOcclusionZ.rg);
-        const float2 slopeTextureZ = -(tangentNormalZ.xy / max(tangentNormalZ.z, 0.25));
-        accumulatedLinearAlbedo += (albedoHeightZ.rgb * albedoHeightZ.rgb) * prunedWeights.z;
-        accumulatedHeight += albedoHeightZ.a * prunedWeights.z;
-        accumulatedRoughness += normalRoughnessOcclusionZ.b * prunedWeights.z;
-        accumulatedOcclusion += normalRoughnessOcclusionZ.a * prunedWeights.z;
-        accumulatedChartGradient += float3(slopeTextureZ.x, slopeTextureZ.y, 0.0) * prunedWeights.z;
-        accumulatedWeight += prunedWeights.z;
+    if (broadTierWeight > 0.01) {
+        accumulateSingleScaleTriplanarPbrLayer(
+            albedoHeightArray, normalRoughnessOcclusionArray, cacheLayerIndex, prunedWeights, scaledGroundPosition,
+            scaledCliffPosition, cliffFootprintPair, groundFootprintPair, 0.029, float2(-0.60, 0.80), float2(0.63, 0.19),
+            0.70, broadTierWeight, accumulatedLinearAlbedo, accumulatedHeight, accumulatedRoughness,
+            accumulatedOcclusion, accumulatedChartGradient, accumulatedWeight);
     }
 
     const float inverseWeight = 1.0 / max(accumulatedWeight, 1.0e-4);
     const float3 bakedLinearAlbedo = accumulatedLinearAlbedo * inverseWeight;
     const float3 safeReferenceTint = max(mineralogyReferenceTint, float3(0.025, 0.025, 0.025));
-    const float3 rawRelativeScale = clamp(bakedLinearAlbedo / safeReferenceTint, float3(0.78), float3(1.24));
+    const float3 rawRelativeScale = clamp(bakedLinearAlbedo / safeReferenceTint, float3(0.76), float3(1.26));
     const float contrastBlend = saturate(albedoContrastAmplitude * 4.2);
 
     TriplanarProceduralPbrSample result;

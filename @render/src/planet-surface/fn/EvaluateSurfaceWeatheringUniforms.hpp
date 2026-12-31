@@ -25,15 +25,15 @@
 namespace derivean::render::world {
 
 // Evaluates C-infinity circularly windowed soft-minimum basin floor and soft-maximum ridge elevation directly from
-// the unified 7-ring ColumnContextClipmapState (zero popping as the observer translates across valleys and plateaus).
+// the unified 9-ring ColumnContextClipmapState (zero popping as the observer translates across valleys and plateaus).
 inline bool evaluateSmoothLocalClipmapReliefBounds(const sparseSdf::ColumnContextClipmapState& columnContextClipmap,
                                                    double& floorElevationMetersOut, double& reliefSpanMetersOut,
                                                    CachedSurfaceWeatheringReliefBounds* cachedBounds = nullptr,
                                                    std::uint64_t sourceRunIdentity = 0U,
                                                    std::uint64_t reliefBaseRevision = 0U,
                                                    std::uint32_t mutatedSolidRingMask = 0xFFFFFFFFU) noexcept {
-    // Prefer Ring 3 (96 m cells, +-6.1 km) for valley-scale relief, falling back to Ring 2 (16 m, +-1 km) or Ring 4.
-    constexpr std::array<std::uint32_t, 3U> preferredRingOrder{3U, 2U, 4U};
+    // Prefer Ring 5 (96 m cells, +-6.1 km) for valley-scale relief, falling back to Ring 4 (32 m, +-2 km) or Ring 6.
+    constexpr std::array<std::uint32_t, 3U> preferredRingOrder{5U, 4U, 6U};
     std::uint32_t selectedRingIndex = sparseSdf::sparseSdfClipmapRingCount;
     for (const std::uint32_t candidateRingIndex : preferredRingOrder) {
         if (candidateRingIndex < sparseSdf::sparseSdfClipmapRingCount &&

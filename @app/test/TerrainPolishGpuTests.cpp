@@ -1,9 +1,11 @@
-// Cohesive GPU contract test suite (302 lines) for Issue #628 3D Terrain Polish & Issue #650 3D SDF geometric
-// integrity: verifies (1) independent 3D undercut terrace ledges & visual-to-collision parity, (2) contact skirts &
-// exact 0.0000 m collision-bubble parity, (3) Height-Blend + curvature + Rest Areas, (4) 3D surfel root continuity +
-// noBlack=1, (5) Band A <-> Band B 125-150 m handoff seam, and (6) zero floating SDF sky islands, Lipschitz integrity,
-// and zero black/moire overhang patches on pillars & SandboxShowcase towers.
+// Cohesive GPU contract test suite (308 lines) for Issue #628 3D Terrain Polish, Issue #650 3D SDF geometric
+// integrity, and Issue #653 Band A<->B<->C LOD/horizon continuity: verifies (1) independent 3D undercut terrace ledges
+// & visual-to-collision parity, (2) contact skirts & exact 0.0000 m collision-bubble parity, (3) Height-Blend +
+// curvature + Rest Areas, (4) 3D surfel root continuity + noBlack=1, (5) Band A <-> Band B 125-150 m handoff seam,
+// (6) zero floating SDF sky islands, Lipschitz integrity, & zero black/moire overhang patches, and (7) Band B/C detail
+// richness & multi-distance fly-in horizon continuity without Nyquist pop-in.
 #include "GpuContractTests.hpp"
+#include "LevelOfDetailHorizonContinuityChecks.hpp"
 #include "SdfGeometricIntegrityChecks.hpp"
 #include "TerrainArchetypeShowcaseFixtures.hpp"
 #include "TerrainPolishMetrics.hpp"
@@ -293,6 +295,10 @@ bool verifyTerrainPolishGpu(render::device::GraphicsDevice& graphicsDevice) {
     // 5. Issue #650 3D SDF geometric integrity: zero floating sky islands, bounded Lipschitz, zero black/moire patches.
     passed &= verifySparseSdfGeometricIntegrityChecks(graphicsDevice, renderer, skyTextures, explorer, options,
                                                       widthPixels, heightPixels);
+
+    // 6. Issue #653 Band A <-> Band B <-> Band C horizon visibility, Band B/C detail richness, & approach continuity.
+    passed &= verifyLevelOfDetailAndHorizonContinuityChecks(graphicsDevice, renderer, skyTextures, options, widthPixels,
+                                                            heightPixels);
 
     renderer.release();
     skyTextures.release();

@@ -60,9 +60,18 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
             channelIdentifier == visibilityChannelSparseSignedDistanceField || isThreeDimensionalSurfel;
         const float sdfConeBiasFade = sparseSdfConeActive ? (1.0 - smoothstep(28.0, 44.0, eyeDistanceMeters)) : 0.0;
         const float macroCascadeBiasMeters = isSparseSdfOrSurfelSurface ? (2.5 * sdfConeBiasFade) : 0.0;
+        // On near-vertical cliff faces, coarse Band B meshlet shadow triangles deviate from curved SDF/clipmap rock
+        // faces at grazing light; shift receiver outward along cliff normal ONLY on steep walls (0 on flat ground!).
+        const float steepWallShadowMask =
+            1.0 - smoothstep(0.20, 0.62, abs(dot(shadowEvaluationNormalUnit, radialUpUnit)));
+        const float grazingSolarMask = 1.0 - smoothstep(0.08, 0.52, saturate(rawSolarFacing));
+        const float steepWallShadowOffsetMeters =
+            steepWallShadowMask * (0.45 + 1.25 * grazingSolarMask) * clamp(eyeDistanceMeters * 0.0085, 0.35, 2.4);
         const float3 macroShadowSurfaceOffset =
-            surfaceOffsetFromEyeMeters + (radialUpUnit + sunDirectionUnit) * macroCascadeBiasMeters;
-        const float macroShadowElevationMeters = surfaceElevationMeters + macroCascadeBiasMeters;
+            surfaceOffsetFromEyeMeters + (radialUpUnit + sunDirectionUnit) * macroCascadeBiasMeters +
+            (shadowEvaluationNormalUnit + sunDirectionUnit * 0.35) * steepWallShadowOffsetMeters;
+        const float macroShadowElevationMeters =
+            surfaceElevationMeters + macroCascadeBiasMeters + steepWallShadowOffsetMeters * 0.25;
         float directionalShadowVisibility = evaluateSurfaceDirectionalShadowVisibility(
             cascadeShadowDepthArray, cascadeShadowUniforms, uniforms, chartPositionMeters, macroShadowElevationMeters,
             macroShadowElevationMeters, radialUpUnit, macroShadowSurfaceOffset, shadowEvaluationNormalUnit,

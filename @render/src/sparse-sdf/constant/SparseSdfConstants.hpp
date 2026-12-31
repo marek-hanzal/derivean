@@ -64,20 +64,20 @@ inline constexpr std::uint32_t sparseSdfBrickSolidInteriorSentinel = 0xFFFFFFFEU
 inline constexpr std::uint32_t sparseSdfBrickFallbackCoarserSentinel = 0xFFFFFFFDU;
 inline constexpr std::uint32_t sparseSdfBrickUnbakedHeightfieldSentinel = 0xFFFFFFFCU;
 
-// Unified 7-ring toroidal 2D ColumnContextClipmap (power-of-two 128x128 rings for single-cycle bitmask wrap;
-// covers 0.5 m .. 1,048 km radius, shared across Band A Sparse SDF, Band B/C GPU Meshlets, GPU Fluid, and GPU
-// SurfaceLightingClipmap bake; 19.25 MiB VRAM).
-inline constexpr std::uint32_t sparseSdfClipmapRingCount = 7U;
+// Unified 9-ring toroidal 2D ColumnContextClipmap (power-of-two 128x128 rings for single-cycle bitmask wrap;
+// covers 0.5 m .. 1,048 km radius with dense mid-range coverage so pillars/ridges retain full elevation out to ~900 m
+// without 500 m Nyquist pop-in; shared across Band A SDF, Band B/C Meshlets, Fluid, and LightingClipmap; 24.75 MiB).
+inline constexpr std::uint32_t sparseSdfClipmapRingCount = 9U;
 inline constexpr std::uint32_t sparseSdfClipmapRingSide = 128U;
 inline constexpr std::uint32_t sparseSdfClipmapCellsPerRing = sparseSdfClipmapRingSide * sparseSdfClipmapRingSide;
 inline constexpr std::uint32_t sparseSdfClipmapTotalCellCount =
     sparseSdfClipmapRingCount * sparseSdfClipmapCellsPerRing;
-// Bounded 3.0 MiB chunked staging buffer for ColumnContextClipmap uploads (saves 16.25 MiB UMA vs 19.25 MiB full-size
+// Bounded 3.0 MiB chunked staging buffer for ColumnContextClipmap uploads (saves 21.75 MiB UMA vs 24.75 MiB full-size
 // transfer buffer and eliminates 60-frame Metal staging-pool stall during continuous scrolling).
 inline constexpr std::uint32_t sparseSdfClipmapTransferBufferBytes = 3U * 1024U * 1024U;
 inline constexpr std::uint32_t sparseSdfGridUniformTransferBufferBytes = 512U;
 inline constexpr std::array<float, sparseSdfClipmapRingCount> sparseSdfClipmapRingCellSpacingsMeters{
-    0.5f, 2.0f, 8.0f, 48.0f, 256.0f, 2048.0f, 16384.0f,
+    0.5f, 2.0f, 5.0f, 14.0f, 32.0f, 96.0f, 384.0f, 2048.0f, 16384.0f,
 };
 
 // Dual 512-slot ping-pong epochs fit within the 10-bit (0..1023) packedMetadata indices so preserved outer clipmap
@@ -101,8 +101,9 @@ inline constexpr float sparseSdfBandAOuterRadiusMeters = 142.0f;
 // 3-frame CPU free-list quarantine prevents overwriting atlas bricks still referenced by in-flight GPU frames.
 inline constexpr std::uint32_t sparseSdfSlotEvictionQuarantineFrames = 3U;
 
-// Deterministic brick baking budgets (progressive interactive frames vs. cold landing/teleport/showcase warm-fill).
-inline constexpr std::uint32_t sparseSdfProgressiveBrickBakeBudgetPerFrame = 512U;
+// Deterministic brick baking budgets (steady progressive streaming vs. cold Ring 3 warmup before Band A activates).
+inline constexpr std::uint32_t sparseSdfProgressiveBrickBakeBudgetPerFrame = 768U;
+inline constexpr std::uint32_t sparseSdfInitialWarmupBrickBakeBudgetPerFrame = 2048U;
 inline constexpr std::uint32_t sparseSdfMaximumBakeJobsPerDispatch = 8192U;
 inline constexpr std::uint32_t sparseSdfMaximumIndirectionUpdatesPerDispatch = 65536U;
 
@@ -139,7 +140,7 @@ static_assert(sparseSdfAtlasWidthTexels == 360U);
 static_assert(sparseSdfAtlasHeightTexels == 360U);
 static_assert(sparseSdfAtlasDepthTexels == 288U);
 static_assert(sparseSdfTotalBrickSlotCapacity == 51200U);
-static_assert(sparseSdfClipmapTotalCellCount == 114688U);
+static_assert(sparseSdfClipmapTotalCellCount == 147456U);
 static_assert(sparseSdfMaximumStackRecipes <= 1024U && sparseSdfMaximumStratigraphyRecords <= 1024U);
 
 } // namespace derivean::render::sparseSdf

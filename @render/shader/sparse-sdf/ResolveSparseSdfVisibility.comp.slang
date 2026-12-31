@@ -5,7 +5,7 @@
 #include "sparse-sdf/SparseSdfClipmapSampling.slang"
 #include "sparse-sdf/SparseSdfRaymarchCommon.slang"
 #include "sparse-sdf/VolumeStackCornerHorizonBlend.slang"
-#include "sparse-sdf/VolumeStackFastResolveOptics.slang"
+#include "sparse-sdf/VolumeStackDistantBedrockRelief.slang"
 #include "visibility-buffer/VisibilityBarycentricCommon.slang"
 
 #ifdef DERIVEAN_DXIL
@@ -102,9 +102,11 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         float3 sharedMacroNormalUnit = float3(0.0, 1.0, 0.0);
         float sharedMacroCurvature = 0.0;
         if (needsSharedMacroNormal) {
+            const float macroNormalStepMeters = computeSharedMacroTerrainNormalStepMeters(
+                gridUniforms, hitChartPointMeters.xz, pixelConeRadiusMeters);
             sampleSharedMacroTerrainNormalAndCurvatureChart(
-                gridUniforms, columnContextClipmap, hitChartPointMeters.xz, columnContext.elevationAndWater.x, 2.0,
-                sharedMacroNormalUnit, sharedMacroCurvature);
+                gridUniforms, columnContextClipmap, hitChartPointMeters.xz, columnContext.elevationAndWater.x,
+                macroNormalStepMeters, sharedMacroNormalUnit, sharedMacroCurvature);
         }
         if (usePureHeightfieldNormal) {
             hitChartNormalUnit = sharedMacroNormalUnit;
@@ -126,17 +128,19 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         saturate(recipe.pass4ColumnarCooling.x) < 0.55 && slopeGradient > 0.24 &&
         (recipe.pass2And3Carving.z > 1.0e-3 || recipe.pass2And3Carving.w > 1.0e-3 ||
          recipe.pass3ArchAndPrecipitate.z > 1.0e-3 || recipe.pass3OverhangAndArch.z > 0.5);
+    const float distantReliefWeight = saturate(1.0 - hitBandACarvingEnvelope);
     const uint horizonCount = loadStratigraphyHorizonCount(stratigraphyRecords, stratigraphyIndex);
     // Single-horizon un-carved crystalline bedrock has zero fine stratigraphic bedding transitions -> Nyquist-gate
     // sub-meter micro/meso domain warp noises cleanly without altering lighting gradients or sedimentary strata!
     const float warpFilterWidthMeters =
-        (!erosionPotentiallyActive && horizonCount <= 1u && recipe.pass2Horizons.w <= 0.05)
+        (distantReliefWeight <= 1.0e-3 && !erosionPotentiallyActive && horizonCount <= 1u &&
+         recipe.pass2Horizons.w <= 0.05)
             ? max(pixelConeRadiusMeters, 3.0)
             : pixelConeRadiusMeters;
 
     const bool hasHorizontalStructuralWarp =
-        erosionPotentiallyActive || abs(recipe.pass1TiltAndFold.x) > 1.0e-4 || abs(recipe.pass1TiltAndFold.z) > 1.0e-4 ||
-        abs(recipe.pass1FaultAndStrain.w) > 1.0e-3 ||
+        distantReliefWeight > 1.0e-3 || erosionPotentiallyActive || abs(recipe.pass1TiltAndFold.x) > 1.0e-4 ||
+        abs(recipe.pass1TiltAndFold.z) > 1.0e-4 || abs(recipe.pass1FaultAndStrain.w) > 1.0e-3 ||
         (!hasPrecomputedSharp && !verifiedSmoothCloseTurf && recipe.pass3ArchAndPrecipitate.w >= 0.5 &&
          recipe.pass4FracturePrimary.w > 1.0e-4);
     const bool hasCoupledMultiHorizonWarp =
@@ -188,6 +192,13 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
             gridUniforms, hitChartPointMeters, hitChartNormalUnit, baseSignedDistanceMeters,
             erosionResult.signedDistanceMeters, columnContext, recipe, centerWarpSample, centerHorizonSample,
             hitBandACarvingEnvelope);
+    }
+
+    if (!hasPrecomputedSharp && distantReliefWeight > 1.0e-3) {
+        applyDistantBedrockRelief3D(
+            gridUniforms, hitChartPointMeters, pixelConeRadiusMeters, columnContext, recipe, centerWarpSample,
+            centerHorizonSample, distantReliefWeight, hitChartNormalUnit, analyticalScaledCurvature, fractureResult,
+            erosionResult.undercutRecessWeight);
     }
 
     const SurficialMantleResult mantleResult = evaluateSurficialMantle3D(

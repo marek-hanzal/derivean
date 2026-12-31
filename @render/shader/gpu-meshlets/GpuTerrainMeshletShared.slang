@@ -11,12 +11,12 @@ static const uint gpuTerrainMeshletTotalTriangleCount = 192u;
 static const uint gpuTerrainMeshletSurfaceIndexCount = 384u;
 static const uint gpuTerrainMeshletTotalIndexCount = 576u;
 
-static const uint gpuTerrainMeshletRingGridSide = 24u;
-static const uint gpuTerrainMeshletInnerHoleSide = 12u;
-static const uint gpuTerrainMeshletRingZeroCount = 576u;
-static const uint gpuTerrainMeshletOuterRingCount = 432u;
+static const uint gpuTerrainMeshletRingGridSide = 32u;
+static const uint gpuTerrainMeshletInnerHoleSide = 16u;
+static const uint gpuTerrainMeshletRingZeroCount = 1024u;
+static const uint gpuTerrainMeshletOuterRingCount = 768u;
 static const uint gpuTerrainMeshletRingCount = 13u;
-static const uint gpuTerrainMeshletTotalCount = 5760u;
+static const uint gpuTerrainMeshletTotalCount = 10240u;
 
 static const uint gpuTerrainCullModeFrustumOnly = 0u;
 static const uint gpuTerrainCullModeCameraPassOnePreviousHiZ = 1u;
@@ -111,7 +111,7 @@ void decodeConcentricRingMeshletCoordinate(uint ringIndex, uint slotInRing, uint
     }
 }
 
-// Maps flat meshletIndex [0..5759] to (ringIndex, localMeshletX, localMeshletZ) in O(1).
+// Maps flat meshletIndex [0..10239] to (ringIndex, localMeshletX, localMeshletZ) in O(1).
 void decodeTerrainMeshletRingSlot(uint meshletIndex, GpuTerrainMeshletBuildUniforms buildUniforms,
                                   out uint ringIndexOut, out uint localMeshletXOut, out uint localMeshletZOut) {
     const uint slotInRing =

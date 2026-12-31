@@ -1,4 +1,4 @@
-// Cohesive deferred solid-matter terrain PBR shading (266 lines): hardware-mipmapped 8x-anisotropic Toksvig tiles from
+// Cohesive deferred solid-matter terrain PBR shading (269 lines): hardware-mipmapped 8x-anisotropic Toksvig tiles from
 // ProceduralPbrTextureCache with crevice-first micro-relief Height-Blend, Rest Areas detail modulation, curvature-driven
 // edge micro-bevel, and porosity-driven Lekner & Dorf (1988) wetness (analytical fallback if cache slots are unbaked).
 #pragma once
@@ -153,12 +153,15 @@ VolumetricMatterShadingResult evaluateCachedProceduralTerrainMatterShading(
     effectiveFilmWetness = weathering.effectiveFilmWetness;
     wetNormalFlattening = weathering.wetNormalFlattening;
 
-    // Mikkelsen (2010, 2020) surface-gradient projection modulated by Rest Areas and weathered edge micro-bevel.
+    // Mikkelsen (2010, 2020) surface-gradient projection modulated by Rest Areas, weathered edge micro-bevel, and
+    // Nyquist-gated macro landscape micro-topography gradient (eliminates flat Band B/C valley triangles).
+    const float3 combinedChartHeightGradient =
+        chartSpaceHeightGradient * (restAreaDetailActivity * weathering.edgeBevelNormalSoftening) +
+        weathering.macroChartHeightGradient;
     const float3 worldHeightGradient =
-        (chartSpaceHeightGradient.x * eastTangentUnit +
-         chartSpaceHeightGradient.y * radialUpUnit +
-         chartSpaceHeightGradient.z * southTangentUnit) *
-        (restAreaDetailActivity * weathering.edgeBevelNormalSoftening);
+        combinedChartHeightGradient.x * eastTangentUnit +
+        combinedChartHeightGradient.y * radialUpUnit +
+        combinedChartHeightGradient.z * southTangentUnit;
     const float3 rawTangentGradient =
         (worldHeightGradient - surfaceNormalUnit * dot(worldHeightGradient, surfaceNormalUnit)) * wetNormalFlattening;
     const float rawTangentMagnitude = length(rawTangentGradient);

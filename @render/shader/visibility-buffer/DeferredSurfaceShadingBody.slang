@@ -88,8 +88,8 @@ ResolvedSurfaceSample loadDeferredResolvedSurfaceSample(uint pixelLinearIndex) {
 
 uint loadDeferredSparseSdfGridFlags() {
 #ifdef DERIVEAN_DXIL
-    // Byte offset of SparseSdfGridUniforms.clipmapDimensionsAndCounts.w = 6*16 + 7*16 + 12 = 220.
-    return sparseSdfGridStateBuffer.Load(220u);
+    // Byte offset of SparseSdfGridUniforms.clipmapDimensionsAndCounts.w = 6*16 + 9*16 + 12 = 252.
+    return sparseSdfGridStateBuffer.Load(252u);
 #else
     return sparseSdfGridStateBuffer[0u].clipmapDimensionsAndCounts.w;
 #endif

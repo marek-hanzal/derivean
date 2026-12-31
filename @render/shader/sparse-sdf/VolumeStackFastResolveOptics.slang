@@ -134,15 +134,24 @@ FractureBreakupResult evaluateFastDistantFractureOptics(SparseSdfGridUniforms gr
                               smoothstep(0.28, 1.05, slopeGradient) * (1.0 - 0.75 * activeGlacialIceMask) *
                               dryActiveWeight;
     if (facetedGate > 1.0e-3) {
+        // Use smooth world-locked continuous rock-block mineral variation (zero unwarped 3D cube-grid diamond
+        // checkerboards on curved shaded cliff faces while preserving natural mineral & albedo breakup).
         const float blockScaleMeters = clamp(recipe.pass4FacetedAndMegablocks.y, 2.2, 9.0);
-        int3 worldLockedBlockCell;
-        float3 unusedBlockFraction;
-        computeExactWorldLockedLatticeCoordinates(grid, hitChartPointMeters, blockScaleMeters, worldLockedBlockCell,
-                                                  unusedBlockFraction);
-        const float blockHash = hashPrismaticCellUnitFloat(worldLockedBlockCell, planetSeed ^ 0x46414335u);
+        const float3 domainWarpMeters =
+            evaluateWorldLockedNoiseSignedTriple(grid, hitChartPointMeters, blockScaleMeters * 3.2, 0x46414351u,
+                                                 0x46414352u, 0x46414353u, true) *
+            (blockScaleMeters * 0.65);
+        const float3 warpedPointMeters = hitChartPointMeters + domainWarpMeters;
+        const float blockVariationPrimary =
+            evaluateExactWorldLockedNoiseSigned(grid, warpedPointMeters, blockScaleMeters * 1.45, 0x46414335u);
+        const float blockVariationBroad =
+            evaluateExactWorldLockedNoiseSigned(grid, warpedPointMeters, blockScaleMeters * 3.8, 0x46414336u);
+        const float smoothBlockTone = saturate(0.5 + 0.36 * blockVariationPrimary + 0.24 * blockVariationBroad);
         result.exposedBlockRockMask = max(result.exposedBlockRockMask, facetedGate * 0.85);
-        result.blockAlbedoModulation = lerp(result.blockAlbedoModulation, lerp(0.88, 1.14, blockHash), facetedGate);
-        result.blockMineralTintBias = lerp(result.blockMineralTintBias, lerp(-0.28, 0.28, blockHash), facetedGate);
+        result.blockAlbedoModulation =
+            lerp(result.blockAlbedoModulation, lerp(0.89, 1.12, smoothBlockTone), facetedGate);
+        result.blockMineralTintBias =
+            lerp(result.blockMineralTintBias, lerp(-0.24, 0.24, smoothBlockTone), facetedGate);
     }
 
     const float megablockWeight = saturate(recipe.pass4FacetedAndMegablocks.z) * (1.0 - 0.75 * columnarWeight);

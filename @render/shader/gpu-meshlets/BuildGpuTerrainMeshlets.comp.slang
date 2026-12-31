@@ -1,7 +1,7 @@
 // Cohesive GPU Compute Band B/C Terrain Meshlet Synthesizer (320 lines, 1 workgroup of 64 threads per meshlet):
 // Synthesizes world-locked curved vertices, exact 2:1 outer-ring edge stitching, cross-meshlet smooth normals,
 // downward watertight perimeter skirts, conservative planet-anchor bounding spheres, and geometric face-normal
-// backface cones directly from the unified 7-ring ColumnContextClipmap (zero CPU terrain meshing!).
+// backface cones directly from the unified 9-ring ColumnContextClipmap (zero CPU terrain meshing!).
 #include "gpu-meshlets/GpuTerrainMeshletShared.slang"
 #include "planet-surface/PlanetChartProjectionCommon.slang"
 #include "sparse-sdf/SparseSdfClipmapSampling.slang"

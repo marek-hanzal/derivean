@@ -1,4 +1,4 @@
-// Cohesive 7-ring toroidal ColumnContextClipmap orchestrator (266 lines): coordinates chart re-anchor reprojection,
+// Cohesive 9-ring toroidal ColumnContextClipmap orchestrator (266 lines): coordinates chart re-anchor reprojection,
 // progressive/full ring dirty scheduling, live-flow patching, and GPU span emission.
 #include "sparse-sdf/fn/UpdateColumnContextClipmap.hpp"
 
@@ -198,7 +198,7 @@ void updateColumnContextClipmapForObserver(ColumnContextClipmapState& clipmapSta
     reliefWithoutLocalFlow.localFlow = nullptr;
 
     constexpr std::array<std::uint32_t, sparseSdfClipmapRingCount> staggeredReanchorRingOrder{
-        0U, 1U, 2U, 3U, 4U, 5U, 6U,
+        0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U,
     };
     std::uint32_t selectedPendingRingMaskThisFrame = 0U;
     if (allowProgressiveStreaming && clipmapState.pendingFullRebuildRingMask != 0U) {

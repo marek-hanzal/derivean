@@ -12,6 +12,7 @@ struct SurfaceProceduralWeatheringResult {
     float effectiveFilmWetness;
     float wetNormalFlattening;
     float edgeBevelNormalSoftening;
+    float3 macroChartHeightGradient;
 };
 
 // Rebase-invariant low-frequency spatial modulation for natural Rest Areas (calm weathered faces alternating with
@@ -57,6 +58,7 @@ SurfaceProceduralWeatheringResult applyProceduralSurfaceWeathering(
     float resolvedFilmWetness = baseEffectiveFilmWetness;
     float resolvedWetNormalFlattening = baseWetNormalFlattening;
     float edgeBevelNormalSoftening = 1.0;
+    float3 macroChartHeightGradient = float3(0.0, 0.0, 0.0);
 
     // 1. Curvature-driven weathered micro-bevel on convex edges & subtle mineral accumulation in concave corners.
     const float clampedCurvature = clamp(analyticalScaledCurvature, -1.0, 1.0);
@@ -108,6 +110,66 @@ SurfaceProceduralWeatheringResult applyProceduralSurfaceWeathering(
         resolvedRoughness = lerp(resolvedRoughness, max(resolvedRoughness - 0.055, 0.24), streakChannel * 0.75);
     }
 
+    // 2b. Rebase-invariant Nyquist-gated macro landscape tonal, roughness, & subtle micro-topography breakup
+    // (16 m, 32 m, and 128 m wavelengths) activating smoothly at mid-to-far footprints (> ~35 m) across Band A/B/C so
+    // distant meadows & valleys show rich organic tonal/roughness variation without puffy water-like normal waves.
+    const float macroFootprintMeters = max(horizontalFootprintMeters, 1.0e-3);
+    const float macroRangeActivation = smoothstep(0.045, 0.16, macroFootprintMeters) * exposedRockMask;
+    const float fineLandscapeNyquist = evaluateNyquistAttenuationWeight(16.0, macroFootprintMeters);
+    const float mesoLandscapeNyquist = evaluateNyquistAttenuationWeight(32.0, macroFootprintMeters);
+    const float broadLandscapeNyquist = evaluateNyquistAttenuationWeight(128.0, macroFootprintMeters);
+    if (macroRangeActivation > 1.0e-3 &&
+        (fineLandscapeNyquist > 1.0e-3 || mesoLandscapeNyquist > 1.0e-3 || broadLandscapeNyquist > 1.0e-3)) {
+        const float cellsPerMeter = float(max(surfaceGrid.z, 1u));
+        const float3 voxelCoordinates = materialCoordinatesMeters * cellsPerMeter;
+        const float3 voxelFloor = floor(voxelCoordinates);
+        const float3 voxelFraction = voxelCoordinates - voxelFloor;
+        const uint3 biasedVoxelCell =
+            asuint(int3(voxelFloor)) + uint3(surfaceGrid.x, 0x40000000u, surfaceGrid.y) +
+            uint3(0x40000000u, 0u, 0x40000000u);
+        float combinedWave = 0.0;
+        float warmthWave = 0.0;
+        float3 slopeGradientAccumulation = float3(0.0, 0.0, 0.0);
+        if (fineLandscapeNyquist > 1.0e-3) {
+            const float4 fineField = sampleMetricOctaveThreeDimensional(
+                biasedVoxelCell, voxelFraction, cellsPerMeter, 1u, 4u, uint3(293u, 733u, 1289u));
+            combinedWave += fineField.x * (0.42 * fineLandscapeNyquist);
+            warmthWave += fineField.x * (0.50 * fineLandscapeNyquist);
+            slopeGradientAccumulation += fineField.yzw * (0.42 * fineLandscapeNyquist);
+        }
+        if (mesoLandscapeNyquist > 1.0e-3) {
+            const float4 mesoField = sampleMetricOctaveThreeDimensional(
+                biasedVoxelCell, voxelFraction, cellsPerMeter, 1u, 5u, uint3(431u, 947u, 1597u));
+            combinedWave += mesoField.x * (0.48 * mesoLandscapeNyquist);
+            warmthWave += mesoField.x * (0.55 * mesoLandscapeNyquist);
+            slopeGradientAccumulation += mesoField.yzw * (0.72 * mesoLandscapeNyquist);
+        }
+        if (broadLandscapeNyquist > 1.0e-3) {
+            const float4 broadField = sampleMetricOctaveThreeDimensional(
+                biasedVoxelCell, voxelFraction, cellsPerMeter, 1u, 7u, uint3(1091u, 1871u, 2713u));
+            combinedWave += broadField.x * (0.46 * broadLandscapeNyquist);
+            warmthWave -= broadField.x * (0.45 * broadLandscapeNyquist);
+            slopeGradientAccumulation += broadField.yzw * (1.85 * broadLandscapeNyquist);
+        }
+        const float surficialPatchMask = (1.0 - bedrockWeight) * (1.0 - saturate(snowIceCover));
+        const float organicAndSoilWeight = saturate(surficialPatchMask * (0.55 + 0.45 * saturate(organicVelvetFraction)));
+        const float luminanceAmplitude =
+            lerp(0.09, 0.16, organicAndSoilWeight) * (1.0 - 0.55 * saturate(snowIceCover)) * macroRangeActivation;
+        const float luminanceScale = clamp(1.0 + combinedWave * luminanceAmplitude, 0.80, 1.20);
+        const float3 dryWarmTint =
+            lerp(float3(0.93, 0.99, 1.05), float3(1.10, 1.03, 0.89), saturate(0.5 + 0.5 * warmthWave));
+        const float tintStrength =
+            organicAndSoilWeight * (0.62 + 0.32 * saturate(weatheringAndHazeParameters.y)) * macroRangeActivation;
+        resolvedAlbedoRgb *= luminanceScale * lerp(float3(1.0, 1.0, 1.0), dryWarmTint, tintStrength);
+        const float dryRoughnessModulation =
+            combinedWave * (0.055 * exposedRockMask * (1.0 - saturate(resolvedFilmWetness)) * macroRangeActivation);
+        resolvedRoughness = clamp(resolvedRoughness - dryRoughnessModulation, 0.10, 0.97);
+        const float normalUndulationGain =
+            lerp(0.45, 0.65, organicAndSoilWeight) * (0.35 + 0.65 * upwardCosine) * macroRangeActivation *
+            resolvedWetNormalFlattening;
+        macroChartHeightGradient = slopeGradientAccumulation * normalUndulationGain;
+    }
+
     // 3. Physically based capillary wet contact band (~0.4..1.8 m above local liquid water) via Lekner & Dorf (1988).
     const float clampedProximity = saturate(waterContactProximity);
     if (clampedProximity > 0.02 && surfaceTemperatureKelvin >= 272.5 && exposedRockMask > 1.0e-3) {
@@ -140,5 +202,6 @@ SurfaceProceduralWeatheringResult applyProceduralSurfaceWeathering(
     result.effectiveFilmWetness = saturate(resolvedFilmWetness);
     result.wetNormalFlattening = clamp(resolvedWetNormalFlattening, 0.25, 1.0);
     result.edgeBevelNormalSoftening = clamp(edgeBevelNormalSoftening, 0.65, 1.0);
+    result.macroChartHeightGradient = macroChartHeightGradient;
     return result;
 }

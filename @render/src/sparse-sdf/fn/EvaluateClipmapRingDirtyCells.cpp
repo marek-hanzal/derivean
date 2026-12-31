@@ -1,4 +1,4 @@
-// Cohesive clipmap dirty-cell evaluator (290 lines): evaluates dirty ring cells in parallel via core::WorkQueue,
+// Cohesive clipmap dirty-cell evaluator (292 lines): evaluates dirty ring cells in parallel via core::WorkQueue,
 // interns deduplicated geological recipes/stratigraphy tables, updates margins/counters, and emits GPU upload spans.
 #include "sparse-sdf/fn/EvaluateClipmapRingDirtyCells.hpp"
 
@@ -110,7 +110,9 @@ void evaluateRingDirtyCells(ColumnContextClipmapState& clipmapState, std::uint32
     const auto* stratigraphyState = (hasValidPlanetary && relief.planetaryCells->processFields.sourceColumns)
                                         ? &relief.planetaryCells->processFields.sourceColumns->stratigraphy
                                         : nullptr;
-    constexpr bool skipBandARecipeAndStratigraphy = false;
+    // Skip per-column recipe/stratigraphy interning on planetary-horizon rings (>= 2048 m spacing, beyond 24.6 km)
+    // so thousands of distant Voronoi columns never saturate the 512-slot epoch table needed by Rings 0..6.
+    const bool skipBandARecipeAndStratigraphy = ring.cellSpacingMeters >= 2048.0f;
     const bool useSeparateBaselineRelief = hasBaselineStorage && activeLocalFlowOverlay != nullptr;
     const engine::surfaceExplorer::SurfaceRelief& samplingRelief =
         useSeparateBaselineRelief ? reliefWithoutLocalFlow : relief;

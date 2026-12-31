@@ -1,4 +1,4 @@
-// Cohesive shared 16-byte std140 GPU schemas (269 lines) for the unified 7-ring ColumnContextClipmap
+// Cohesive shared 16-byte std140 GPU schemas (269 lines) for the unified 9-ring ColumnContextClipmap
 // (0.5 m .. 1,048 km), 9x9x9 R16_FLOAT brick atlas mapping, Band A carving envelope, and smooth min/max (Quilez 2013).
 #pragma once
 
@@ -10,7 +10,7 @@ static const uint sparseSdfAtlasBricksZ = 32u;
 static const uint sparseSdfTotalBrickSlotCapacity = 51200u;
 static const uint sparseSdfIndirectionZSliceStride = 64u;
 static const uint sparseSdfRingCount = 4u;
-static const uint sparseSdfClipmapRingCount = 7u;
+static const uint sparseSdfClipmapRingCount = 9u;
 static const uint sparseSdfMaximumHorizons = 16u;
 static const uint sparseSdfBrickEmptyAirSentinel = 0xFFFFFFFFu;
 static const uint sparseSdfBrickSolidInteriorSentinel = 0xFFFFFFFEu;
@@ -49,7 +49,7 @@ struct SparseSdfSharpTileRecord {
     uint pixelMaskHigh;
 };
 
-// Matches C++ SparseSdfGridUniforms (352 bytes, 22 x 16B std140).
+// Matches C++ SparseSdfGridUniforms (384 bytes, 24 x 16B std140).
 struct SparseSdfGridUniforms {
     int4 anchorWorldWholeMetersAndSeedLow;
     float4 anchorWorldFractionAndSeedHigh;
@@ -57,7 +57,7 @@ struct SparseSdfGridUniforms {
     float4 chartUpWorldAndBandACutout;
     float4 chartSouthWorldAndBandAOuter;
     float4 observerChartAndElapsedSeconds;
-    float4 clipmapRingOriginsAndSpacing[7];
+    float4 clipmapRingOriginsAndSpacing[9];
     uint4 clipmapDimensionsAndCounts;
     int4 ringBrickOrigin0AndEdge;
     int4 ringBrickOrigin1AndEdge;

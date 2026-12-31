@@ -69,7 +69,7 @@ namespace derivean::render::gpuFluid {
         };
         ringConfiguration.holeBoundsMeshlets = {holeMinimumX, holeMinimumZ, holeMaximumX, holeMaximumZ};
 
-        // Map which unified 7-ring ColumnContextClipmap rings overlap this fluid ring's radial footprint.
+        // Map which unified 9-ring ColumnContextClipmap rings overlap this fluid ring's radial footprint.
         const double outerHalfExtentMeters = 0.5 * static_cast<double>(gpuFluidMeshletRingGridSide) * edgeMeters;
         const double innerHalfExtentMeters =
             ringIndex == 0U ? 0.0 : (0.5 * static_cast<double>(gpuFluidMeshletInnerHoleSide) * edgeMeters);

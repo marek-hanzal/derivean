@@ -137,11 +137,13 @@ VolumetricMatterShadingResult evaluateVolumetricMatterShading(
     const float restAreaDetailActivity = evaluateRestAreaDetailActivity(
         input.materialCoordinatesMeters, surfaceGrid, input.waterContactProximity, saturate(rawUpwardCosine),
         snowIceCover);
+    const float3 combinedChartHeightGradient =
+        microstructure.chartSpaceHeightGradient * (restAreaDetailActivity * weathering.edgeBevelNormalSoftening) +
+        weathering.macroChartHeightGradient;
     const float3 worldHeightGradient =
-        (microstructure.chartSpaceHeightGradient.x * eastTangentUnit +
-         microstructure.chartSpaceHeightGradient.y * radialUpUnit +
-         microstructure.chartSpaceHeightGradient.z * southTangentUnit) *
-        (restAreaDetailActivity * weathering.edgeBevelNormalSoftening);
+        combinedChartHeightGradient.x * eastTangentUnit +
+        combinedChartHeightGradient.y * radialUpUnit +
+        combinedChartHeightGradient.z * southTangentUnit;
     const float3 rawTangentGradient =
         (worldHeightGradient - surfaceNormalUnit * dot(worldHeightGradient, surfaceNormalUnit)) * wetNormalFlattening;
     const float rawTangentMagnitude = length(rawTangentGradient);

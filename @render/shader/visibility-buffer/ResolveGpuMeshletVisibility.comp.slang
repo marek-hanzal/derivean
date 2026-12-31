@@ -1,12 +1,12 @@
 // Analytical Visibility Buffer Channel 1 compute resolve for Band B/C GPU Terrain Meshlets (6 readonly storage
-// buffers <= 8, ZERO screen-space ddx/ddy): reconstructs exact barycentric chart coordinates, smooth interpolated
-// normals, analytical ray-cone footprint, and Rusinkiewicz curvature, then invokes the EXACT SAME single-source
-// evaluateVolumeStackSurfaceSample(...) used by Band A Sparse SDF for 100.0% Band A <-> Band B optical parity!
+// buffers <= 8, ZERO screen-space ddx/ddy): reconstructs exact barycentric chart coordinates, per-pixel analytical
+// clipmap macro normal & curvature across the full horizon, Nyquist-gated distant bedrock relief (cleavage facets,
+// bedding ledges, crag ribs), and invokes the EXACT SAME VolumeStack surficial mantle projection as Band A!
 #include "gpu-meshlets/GpuTerrainMeshletShared.slang"
 #include "planet-surface/PlanetChartProjectionCommon.slang"
 #include "sparse-sdf/SparseSdfClipmapSampling.slang"
 #include "sparse-sdf/VolumeStackCornerHorizonBlend.slang"
-#include "sparse-sdf/VolumeStackEvaluate.slang"
+#include "sparse-sdf/VolumeStackDistantBedrockRelief.slang"
 #include "visibility-buffer/VisibilityBarycentricCommon.slang"
 
 #ifdef DERIVEAN_DXIL
@@ -126,47 +126,54 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         gridUniforms, columnContextClipmap, stackRecipes, rayFrame, eyeDistanceMeters, hitChartPointMeters.xz,
         pixelConeRadiusMeters, metadataCorners, recipe, stratigraphyIndex);
 
-    // Match Band A's symmetric 2.0 m shared macro-normal & curvature seamlessly across the Band A <-> B handoff collar
-    // (anchored to chartUpWorldAndBandACutout.w and disabled when Band A is inactive) for zero ring step.
+    // Evaluate per-pixel ring-aware analytical clipmap macro normal & curvature across the entire Band B/C horizon
+    // (shared identically with Band A's 100..135 m collar) to eliminate flat low-poly triangle normal faceting.
     float analyticalScaledCurvature = 0.0;
-    const float bandACutoutRadiusMeters = gridUniforms.chartUpWorldAndBandACutout.w;
-    if (bandACutoutRadiusMeters > 1.0) {
-        const float observerHorizontalDistanceMeters =
-            length(hitChartPointMeters.xz - gridUniforms.observerChartAndElapsedSeconds.xz);
-        const float bandASeamHandoffWeight =
-            1.0 - smoothstep(bandACutoutRadiusMeters + 3.0, bandACutoutRadiusMeters + 23.0,
-                             observerHorizontalDistanceMeters);
-        if (bandASeamHandoffWeight > 1.0e-3) {
-            float3 sharedMacroNormalUnit = hitChartNormalUnit;
-            float sharedMacroCurvature = 0.0;
-            sampleSharedMacroTerrainNormalAndCurvatureChart(
-                gridUniforms, columnContextClipmap, hitChartPointMeters.xz, columnContext.elevationAndWater.x, 2.0,
-                sharedMacroNormalUnit, sharedMacroCurvature);
-            hitChartNormalUnit = normalize(lerp(hitChartNormalUnit, sharedMacroNormalUnit, bandASeamHandoffWeight));
-            analyticalScaledCurvature = sharedMacroCurvature * bandASeamHandoffWeight;
-        }
+    if ((gridUniforms.clipmapDimensionsAndCounts.w & 2u) != 0u) {
+        const float macroNormalStepMeters = computeSharedMacroTerrainNormalStepMeters(
+            gridUniforms, hitChartPointMeters.xz, pixelConeRadiusMeters);
+        float3 sharedMacroNormalUnit = hitChartNormalUnit;
+        float sharedMacroCurvature = 0.0;
+        sampleSharedMacroTerrainNormalAndCurvatureChart(
+            gridUniforms, columnContextClipmap, hitChartPointMeters.xz, columnContext.elevationAndWater.x,
+            macroNormalStepMeters, sharedMacroNormalUnit, sharedMacroCurvature);
+        hitChartNormalUnit = sharedMacroNormalUnit;
+        analyticalScaledCurvature = sharedMacroCurvature;
     }
 
-    VolumeStackTetrahedronCache cache;
-    cache.centerWarpSample =
+    const StratigraphicWarpSample centerWarpSample =
         evaluateStratigraphicWarp3D(gridUniforms, hitChartPointMeters, columnContext, recipe, pixelConeRadiusMeters);
     StratigraphicHorizonSample horizonSample = evaluateStratigraphicHorizons3D(
         stratigraphyRecords, stratigraphyIndex, columnContext, recipe,
-        cache.centerWarpSample.stratigraphicDepthBelowReferenceMeters, pixelConeRadiusMeters, true);
+        centerWarpSample.stratigraphicDepthBelowReferenceMeters, pixelConeRadiusMeters, true);
     horizonSample = blendStratigraphicHorizonSampleAcrossMetadataCorners(
-        stratigraphyRecords, columnContext, recipe, cache.centerWarpSample.stratigraphicDepthBelowReferenceMeters,
+        stratigraphyRecords, columnContext, recipe, centerWarpSample.stratigraphicDepthBelowReferenceMeters,
         pixelConeRadiusMeters, metadataCorners, horizonSample);
-    cache.centerHorizonBracket = makeEmptyStratigraphicHorizonBracket();
-    cache.fractureCache =
-        prepareFractureCenterCache3D(gridUniforms, hitChartPointMeters, recipe, cache.centerWarpSample, false);
-    cache.mantleSlowModulators =
-        evaluateSurficialMantleSlowModulators3D(gridUniforms, hitChartPointMeters, columnContext, recipe, 0.0, false);
 
-    float unusedCenterDistance = 0.0;
-    const ResolvedSurfaceSample resolvedSample = evaluateVolumeStackSurfaceSampleFromCenterCache(
+    DifferentialErosionResult erosionResult;
+    erosionResult.signedDistanceMeters = 0.0;
+    erosionResult.undercutRecessWeight = 0.0;
+    erosionResult.ledgeProtrusionWeight = 0.0;
+    erosionResult.archWallWeight = 0.0;
+
+    FractureBreakupResult fractureResult;
+    fractureResult.signedDistanceMeters = 0.0;
+    fractureResult.fractureProximity = 0.0;
+    fractureResult.exposedBlockRockMask = 0.0;
+    fractureResult.blockAlbedoModulation = 1.0;
+    fractureResult.blockMineralTintBias = 0.0;
+
+    applyDistantBedrockRelief3D(
+        gridUniforms, hitChartPointMeters, pixelConeRadiusMeters, columnContext, recipe, centerWarpSample,
+        horizonSample, 1.0, hitChartNormalUnit, analyticalScaledCurvature, fractureResult,
+        erosionResult.undercutRecessWeight);
+
+    const SurficialMantleResult mantleResult = evaluateSurficialMantle3D(
+        gridUniforms, hitChartPointMeters, fractureResult.signedDistanceMeters, 0.0, columnContext, recipe,
+        horizonSample, erosionResult, fractureResult, 0.0, true);
+
+    resolvedSurfaceBuffer[pixelLinearIndex] = packResolvedVolumeStackSurfaceSample(
         gridUniforms, hitChartPointMeters, hitChartNormalUnit, hitOutwardUnit, pixelConeRadiusMeters,
-        analyticalScaledCurvature, columnContext, recipe, cache, horizonSample, 0.0, unusedCenterDistance,
-        visibilityChannelGpuTerrainMeshlet);
-
-    resolvedSurfaceBuffer[pixelLinearIndex] = resolvedSample;
+        analyticalScaledCurvature, columnContext, centerWarpSample, horizonSample, erosionResult, fractureResult,
+        mantleResult, visibilityChannelGpuTerrainMeshlet);
 }

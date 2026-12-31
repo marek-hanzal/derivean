@@ -1,4 +1,4 @@
-// Cohesive 4-ring Sparse SDF Brick Pool streaming planner (386 lines): power-of-two indirection wrapping, out-of-window
+// Cohesive 4-ring Sparse SDF Brick Pool streaming planner (389 lines): power-of-two indirection wrapping, out-of-window
 // brick eviction into the 3-frame quarantine, coarse-to-fine allocation with Ring 3 slot reservation, and O(1) active
 // brick bounds/proximity update.
 #include "sparse-sdf/fn/SparseSdfBrickPoolOperations.hpp"
@@ -167,8 +167,11 @@ void planSparseSdfFrameBrickStreaming(SparseSdfBrickPoolState& poolState, glm::v
     }
 
     releaseMaturedSparseSdfQuarantineSlots(poolState, currentFrameNumber);
-    const std::uint32_t bakeBudget = allowProgressiveStreaming ? sparseSdfProgressiveBrickBakeBudgetPerFrame
-                                                               : std::numeric_limits<std::uint32_t>::max();
+    const std::uint32_t progressiveBakeBudget = poolState.ringThreeWarmedUp
+                                                    ? sparseSdfProgressiveBrickBakeBudgetPerFrame
+                                                    : sparseSdfInitialWarmupBrickBakeBudgetPerFrame;
+    const std::uint32_t bakeBudget =
+        allowProgressiveStreaming ? progressiveBakeBudget : std::numeric_limits<std::uint32_t>::max();
     std::uint32_t scheduledBakes = 0U;
     std::uint32_t reservedFreeSlotsForRingThree = 0U;
 

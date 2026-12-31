@@ -1,4 +1,4 @@
-// Cohesive unified 7-ring toroidal 2D ColumnContextClipmap bilinear sampler (470 lines) with 8-cell C^1 cross-ring
+// Cohesive unified 9-ring toroidal 2D ColumnContextClipmap bilinear sampler (486 lines) with 8-cell C^1 cross-ring
 // boundary blending, slim field-by-field loads, shared Band A<->B macro-normal/curvature sampling, and terrace step
 // profile lookup shared across Band A/B/C, collision bubble, fluid, and surfels.
 #pragma once
@@ -411,8 +411,24 @@ float2 sampleColumnElevationGradientXZ(SparseSdfGridUniforms grid, ColumnContext
                   (southElevationMeters - centerElevationMeters) * (1.0 / sampleStepMeters));
 }
 
-// Symmetric central-difference macro terrain normal and mean curvature at an explicit horizontal footprint (default
-// 2.0 m matching Band B Ring 0 meshlet vertex spacing) so Band A SDF and Band B Meshlets agree across 125..150 m.
+// Computes a ring-aware C^1 central-difference step spanning adjacent clipmap cell centers so Band A and Band B/C
+// agree bit-for-bit across the 135 m seam and avoid piecewise-constant bilinear-cell normal faceting at all ranges.
+float computeSharedMacroTerrainNormalStepMeters(SparseSdfGridUniforms grid, float2 chartXZ,
+                                                float pixelConeRadiusMeters) {
+    const SparseSdfToroidalCornerQuery corners = resolveToroidalClipmapCorners(grid, chartXZ);
+    const float fineSpacingMeters = max(grid.clipmapRingOriginsAndSpacing[corners.ringIndex].z, 0.5);
+    float effectiveSpacingMeters = fineSpacingMeters;
+    if (corners.coarseRingBlendWeight > 1.0e-4) {
+        const uint ringCount = clamp(grid.clipmapDimensionsAndCounts.y, 1u, sparseSdfClipmapRingCount);
+        const uint coarseRingIndex = min(corners.ringIndex + 1u, ringCount - 1u);
+        const float coarseSpacingMeters = max(grid.clipmapRingOriginsAndSpacing[coarseRingIndex].z, 0.5);
+        effectiveSpacingMeters = lerp(fineSpacingMeters, coarseSpacingMeters, corners.coarseRingBlendWeight);
+    }
+    return clamp(max(2.0, max(effectiveSpacingMeters * 0.72, pixelConeRadiusMeters * 2.4)), 2.0, 48.0);
+}
+
+// Symmetric central-difference macro terrain normal and mean curvature at an explicit horizontal footprint so Band A
+// SDF and Band B/C GPU Meshlets agree identically across the 135 m cutout and stay facet-free to the horizon.
 void sampleSharedMacroTerrainNormalAndCurvatureChart(SparseSdfGridUniforms grid,
                                                      ColumnContextClipmapBuffer clipmapBuffer, float2 chartXZ,
                                                      float centerElevationMeters, float sampleStepMeters,
