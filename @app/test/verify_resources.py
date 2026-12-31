@@ -222,6 +222,7 @@ def collect_catalog_resources(root: Path) -> dict[str, Path]:
             "CatalogTurntableResolveColumns.comp",
             "CatalogTurntableShade.frag",
             "CatalogMacroBakeHeightfield.comp",
+            "CatalogMacroErodeHeightfield.comp",
             "CatalogMacroBakeOcclusion.comp",
             "CatalogMacroSubdivideQuadtree.comp",
             "CatalogMacroSkyBackdrop.frag",

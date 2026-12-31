@@ -41,20 +41,38 @@ float evaluateMacroDirectionalShadowVisibility(float2 domainHorizontalMeters, fl
     const float sunSlope = sunDirectionUnit.y / horizontalSunLength;
     const float2 sunHorizontalUnit = sunDirectionUnit.xz / horizontalSunLength;
 
-    const float surfaceElevationMeters = max(macroElevationMeters, 8.0);
-    const float slopeBiasBoostMeters = clamp(length(macroSlopeEastSouth) * 1.6, 0.0, 4.8);
-    const float longRangeBiasMeters = clamp(pixelFootprintMeters * 1.10, 2.2, 10.5) + slopeBiasBoostMeters;
+    // Anchor shadow origin at the true FP32 bilinear heightfield (never a lowered triangle chord) and shift smoothly
+    // outward along the horizontal surface normal so grazing rays on steep diagonal 75-degree escarpment brows never
+    // clip adjacent 4.88 m rasterized plateau texels and produce black sawtooth teeth.
+    const float texelSpacingMeters = catalogMacroDomainSpanMeters / float(catalogMacroHeightfieldDimension - 1u);
+    const float bilinearSurfaceMeters = sampleMacroElevationFp32Bilinear(macroElevationTexture, domainHorizontalMeters);
+    const float surfaceElevationMeters = max(max(macroElevationMeters, bilinearSurfaceMeters), 8.0);
+    const float slopeMagnitude = length(macroSlopeEastSouth);
+    const float horizontalNormalLengthSquared = dot(geometricNormalUnit.xz, geometricNormalUnit.xz);
+    const float2 outwardHorizontalUnit =
+        horizontalNormalLengthSquared > 1.0e-5
+            ? (geometricNormalUnit.xz * rsqrt(horizontalNormalLengthSquared))
+            : float2(0.0, 0.0);
+    const float steepnessFactor = saturate(1.0 - geometricNormalUnit.y);
+    const float outwardOriginOffsetMeters = texelSpacingMeters * (0.28 + 1.42 * steepnessFactor);
+    const float2 shadowOriginDomainMeters = clamp(
+        domainHorizontalMeters + outwardHorizontalUnit * outwardOriginOffsetMeters,
+        float2(-foldedSlabDomainHalfExtentMeters, -foldedSlabDomainHalfExtentMeters),
+        float2(foldedSlabDomainHalfExtentMeters, foldedSlabDomainHalfExtentMeters));
+
+    const float slopeBiasBoostMeters = clamp(slopeMagnitude * texelSpacingMeters * 0.42, 0.0, 12.5);
+    const float longRangeBiasMeters = clamp(pixelFootprintMeters * 1.05, 2.0, 10.0) + slopeBiasBoostMeters;
     float previousDistanceMeters = 0.0;
-    float marchDistanceMeters = max(6.0, pixelFootprintMeters * 2.0);
+    float marchDistanceMeters = max(8.5, pixelFootprintMeters * 2.0);
     [loop]
     for (uint stepIndex = 0u; stepIndex < 56u; ++stepIndex) {
-        const float2 probeDomain = domainHorizontalMeters + sunHorizontalUnit * marchDistanceMeters;
+        const float2 probeDomain = shadowOriginDomainMeters + sunHorizontalUnit * marchDistanceMeters;
         if (abs(probeDomain.x) > foldedSlabDomainHalfExtentMeters ||
             abs(probeDomain.y) > foldedSlabDomainHalfExtentMeters) {
             break;
         }
         const float rayElevationMeters = surfaceElevationMeters + longRangeBiasMeters + marchDistanceMeters * sunSlope;
-        if (rayElevationMeters > 2650.0) {
+        if (rayElevationMeters > 2850.0) {
             break;
         }
         const float terrainElevationMeters =
@@ -69,7 +87,7 @@ float evaluateMacroDirectionalShadowVisibility(float2 domainHorizontalMeters, fl
         shadowVisibility = min(shadowVisibility, stepVisibility);
         if (stepVisibility < 0.60 && previousDistanceMeters > 0.0 && stepIndex < 36u) {
             const float midpointDistanceMeters = 0.5 * (previousDistanceMeters + marchDistanceMeters);
-            const float2 midpointDomain = domainHorizontalMeters + sunHorizontalUnit * midpointDistanceMeters;
+            const float2 midpointDomain = shadowOriginDomainMeters + sunHorizontalUnit * midpointDistanceMeters;
             const float midpointRayElevationMeters =
                 surfaceElevationMeters + longRangeBiasMeters + midpointDistanceMeters * sunSlope;
             const float midpointTerrainMeters =

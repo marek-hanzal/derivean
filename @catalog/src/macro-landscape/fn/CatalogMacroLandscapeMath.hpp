@@ -94,7 +94,8 @@ namespace derivean::catalog {
     };
 }
 
-// Generates the 1,920-index uint16 patch topology: 16x16 upward CCW surface quads plus 64 outward CCW perimeter skirts.
+// Generates the 2,304-index uint16 patch topology: 16x16 upward CCW surface quads plus double-sided (outward + inward)
+// perimeter skirts so hardware backface culling accelerates terrain rendering while sealing convex & concave cliffs.
 [[nodiscard]] inline std::array<std::uint16_t, catalogMacroPatchTotalIndexCount>
 buildCatalogMacroPatchIndexTable() noexcept {
     std::array<std::uint16_t, catalogMacroPatchTotalIndexCount> indices{};
@@ -140,12 +141,20 @@ buildCatalogMacroPatchIndexTable() noexcept {
         const std::uint32_t topEnd = resolvePerimeterTopVertex(nextRingIndex);
         const std::uint32_t bottomStart = catalogMacroPatchSurfaceVertexCount + ringIndex;
         const std::uint32_t bottomEnd = catalogMacroPatchSurfaceVertexCount + nextRingIndex;
+        // Outward-facing skirt quad (seals concave T-junction gaps).
         indices[writeCursor++] = static_cast<std::uint16_t>(topStart);
         indices[writeCursor++] = static_cast<std::uint16_t>(topEnd);
         indices[writeCursor++] = static_cast<std::uint16_t>(bottomStart);
         indices[writeCursor++] = static_cast<std::uint16_t>(topEnd);
         indices[writeCursor++] = static_cast<std::uint16_t>(bottomEnd);
         indices[writeCursor++] = static_cast<std::uint16_t>(bottomStart);
+        // Inward-facing skirt quad (seals convex steep cliff-brow T-junction gaps under hardware CULLMODE_BACK).
+        indices[writeCursor++] = static_cast<std::uint16_t>(topStart);
+        indices[writeCursor++] = static_cast<std::uint16_t>(bottomStart);
+        indices[writeCursor++] = static_cast<std::uint16_t>(topEnd);
+        indices[writeCursor++] = static_cast<std::uint16_t>(topEnd);
+        indices[writeCursor++] = static_cast<std::uint16_t>(bottomStart);
+        indices[writeCursor++] = static_cast<std::uint16_t>(bottomEnd);
     }
 
     return indices;

@@ -10,7 +10,7 @@ static const uint catalogMacroPatchGridPointsPerSide = 17u;
 static const uint catalogMacroPatchSurfaceVertexCount = 289u;
 static const uint catalogMacroPatchSkirtVertexCount = 64u;
 static const uint catalogMacroPatchTotalVertexCount = 353u;
-static const uint catalogMacroPatchTotalIndexCount = 1920u;
+static const uint catalogMacroPatchTotalIndexCount = 2304u;
 static const uint catalogMacroRootGridSide = 8u;
 static const uint catalogMacroMaximumSubdivideLevel = 8u;
 static const uint catalogMacroMaximumQueueNodes = 16384u;
@@ -57,11 +57,15 @@ float2 cacheNormalizedToDomainHorizontal(float2 normalizedCoordinates) {
            float2(foldedSlabDomainHalfExtentMeters, foldedSlabDomainHalfExtentMeters);
 }
 
-float4 sampleMacroTexelNearest(Sampler2D targetTexture, int2 texelCoordinate) {
-    const int maximumIndex = int(catalogMacroHeightfieldDimension - 1u);
+float4 sampleGridTexelNearest(Sampler2D targetTexture, int2 texelCoordinate, uint gridDimension) {
+    const int maximumIndex = int(gridDimension - 1u);
     const int2 clamped = clamp(texelCoordinate, int2(0, 0), int2(maximumIndex, maximumIndex));
-    const float inverseDimension = 1.0 / float(catalogMacroHeightfieldDimension);
+    const float inverseDimension = 1.0 / float(gridDimension);
     return targetTexture.SampleLevel((float2(clamped) + float2(0.5, 0.5)) * inverseDimension, 0.0);
+}
+
+float4 sampleMacroTexelNearest(Sampler2D targetTexture, int2 texelCoordinate) {
+    return sampleGridTexelNearest(targetTexture, texelCoordinate, catalogMacroHeightfieldDimension);
 }
 
 // Exact FP32 bilinear sampling from R32_FLOAT elevation texture via 4 nearest texel center samples
@@ -99,18 +103,16 @@ void computeCubicBSplineWeights(float2 fraction, out float2 weight0Out, out floa
     weight3Out = (1.0 / 6.0) * fractionCubed;
 }
 
-// Exact 16-tap FP32 Cubic B-Spline elevation sampling from R32_FLOAT (C2-smooth, zero overshoot, eliminates diagonal
-// 4.88 m bilinear ridge creases at close inspection while staying bit-identical across shared patch edges).
-float sampleMacroElevationFp32Cubic(Sampler2D elevationTexture, float2 domainHorizontalMeters) {
-    const float maxTexelFloat = float(catalogMacroHeightfieldDimension - 1u);
-    const float2 texelCoordinate = saturate(domainHorizontalToCacheNormalized(domainHorizontalMeters)) * maxTexelFloat;
+// Exact 16-tap FP32 Cubic B-Spline sampling from any square R32_FLOAT grid (C2-smooth, zero overshoot).
+float sampleGridFp32Cubic(Sampler2D targetTexture, float2 normalizedCoordinates, uint gridDimension) {
+    const float maximumTexelFloat = float(gridDimension - 1u);
+    const float2 texelCoordinate = saturate(normalizedCoordinates) * maximumTexelFloat;
     const int2 baseTexel = int2(floor(texelCoordinate));
     float2 weight0 = float2(0.0, 0.0);
     float2 weight1 = float2(0.0, 0.0);
     float2 weight2 = float2(0.0, 0.0);
     float2 weight3 = float2(0.0, 0.0);
     computeCubicBSplineWeights(texelCoordinate - float2(baseTexel), weight0, weight1, weight2, weight3);
-
     const float weightsEast[4] = {weight0.x, weight1.x, weight2.x, weight3.x};
     const float weightsSouth[4] = {weight0.y, weight1.y, weight2.y, weight3.y};
     float weightedElevation = 0.0;
@@ -119,7 +121,7 @@ float sampleMacroElevationFp32Cubic(Sampler2D elevationTexture, float2 domainHor
         float rowElevation = 0.0;
         [unroll]
         for (int columnOffset = -1; columnOffset <= 2; ++columnOffset) {
-            rowElevation += sampleMacroTexelNearest(elevationTexture, baseTexel + int2(columnOffset, rowOffset)).x *
+            rowElevation += sampleGridTexelNearest(targetTexture, baseTexel + int2(columnOffset, rowOffset), gridDimension).x *
                             weightsEast[columnOffset + 1];
         }
         weightedElevation += rowElevation * weightsSouth[rowOffset + 1];
@@ -127,13 +129,14 @@ float sampleMacroElevationFp32Cubic(Sampler2D elevationTexture, float2 domainHor
     return weightedElevation;
 }
 
+float sampleMacroElevationFp32Cubic(Sampler2D elevationTexture, float2 domainHorizontalMeters) {
+    return sampleGridFp32Cubic(elevationTexture, domainHorizontalToCacheNormalized(domainHorizontalMeters),
+                               catalogMacroHeightfieldDimension);
+}
+
 float resolveMacroRegimeDipTangent(uint reliefRegimeIndex) {
-    if (reliefRegimeIndex == reliefRegimeSteppedBlockEscarpments) {
-        return 0.14;
-    }
-    if (reliefRegimeIndex == reliefRegimeDiffusiveUplandMassif) {
-        return 0.45;
-    }
+    if (reliefRegimeIndex == reliefRegimeSteppedBlockEscarpments) { return 0.14; }
+    if (reliefRegimeIndex == reliefRegimeDiffusiveUplandMassif) { return 0.45; }
     return 0.72;
 }
 

@@ -8,7 +8,7 @@
 
 namespace derivean::catalog {
 
-inline constexpr std::size_t catalogShaderStageCount = 17U;
+inline constexpr std::size_t catalogShaderStageCount = 18U;
 
 struct CatalogShaderCompileOutcome {
     bool succeeded = false;
@@ -19,6 +19,7 @@ struct CatalogShaderCompileOutcome {
     bool recompiledResolveColumns = false;
     bool recompiledShadeFragment = false;
     bool recompiledMacroBakeHeightfield = false;
+    bool recompiledMacroErodeHeightfield = false;
     bool recompiledMacroBakeOcclusion = false;
     bool recompiledMacroSubdivideQuadtree = false;
     bool recompiledMacroSkyBackdrop = false;
@@ -38,6 +39,7 @@ struct CatalogShaderCompileOutcome {
     std::vector<std::uint8_t> resolveColumnsBytecode{};
     std::vector<std::uint8_t> shadeFragmentBytecode{};
     std::vector<std::uint8_t> macroBakeHeightfieldBytecode{};
+    std::vector<std::uint8_t> macroErodeHeightfieldBytecode{};
     std::vector<std::uint8_t> macroBakeOcclusionBytecode{};
     std::vector<std::uint8_t> macroSubdivideQuadtreeBytecode{};
     std::vector<std::uint8_t> macroSkyBackdropBytecode{};

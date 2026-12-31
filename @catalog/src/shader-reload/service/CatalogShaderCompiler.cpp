@@ -1,4 +1,4 @@
-// Cohesive CatalogShaderCompiler (290 lines): tracks transitive shader dependencies across all 17 catalog turntable,
+// Cohesive CatalogShaderCompiler (293 lines): tracks transitive shader dependencies across all 18 catalog turntable,
 // hybrid prismatic column meshlet, and macro landscape stages and dispatches parallel live slangc subprocesses.
 #include "shader-reload/service/CatalogShaderCompiler.hpp"
 
@@ -30,6 +30,7 @@ constexpr std::array<CatalogShaderStageSpecification, catalogShaderStageCount> c
     {"CatalogTurntableResolveColumns.comp.slang", "compute", "computeMain"},
     {"CatalogTurntableShade.frag.slang", "fragment", "fragmentMain"},
     {"CatalogMacroBakeHeightfield.comp.slang", "compute", "computeMain"},
+    {"CatalogMacroErodeHeightfield.comp.slang", "compute", "computeMain"},
     {"CatalogMacroBakeOcclusion.comp.slang", "compute", "computeMain"},
     {"CatalogMacroSubdivideQuadtree.comp.slang", "compute", "computeMain"},
     {"CatalogMacroSkyBackdrop.frag.slang", "fragment", "fragmentMain"},
@@ -229,6 +230,7 @@ CatalogShaderCompileOutcome CatalogShaderCompiler::compileFromDisk(bool forceAll
         &outcome.recompiledResolveColumns,
         &outcome.recompiledShadeFragment,
         &outcome.recompiledMacroBakeHeightfield,
+        &outcome.recompiledMacroErodeHeightfield,
         &outcome.recompiledMacroBakeOcclusion,
         &outcome.recompiledMacroSubdivideQuadtree,
         &outcome.recompiledMacroSkyBackdrop,
@@ -248,6 +250,7 @@ CatalogShaderCompileOutcome CatalogShaderCompiler::compileFromDisk(bool forceAll
         &outcome.resolveColumnsBytecode,
         &outcome.shadeFragmentBytecode,
         &outcome.macroBakeHeightfieldBytecode,
+        &outcome.macroErodeHeightfieldBytecode,
         &outcome.macroBakeOcclusionBytecode,
         &outcome.macroSubdivideQuadtreeBytecode,
         &outcome.macroSkyBackdropBytecode,

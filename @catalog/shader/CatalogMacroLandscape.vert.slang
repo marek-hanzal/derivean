@@ -62,7 +62,34 @@ CatalogMacroLandscapeVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID
 
     float elevationMeters = max(macroElevationMeters, 8.0);
     if (isSkirt) {
-        const float skirtDropMeters = clamp(patchEdgeMeters * 0.095, 0.45, 140.0);
+        const float spacingSingleMeters = vertexSpacingMeters;
+        const float spacingDoubleMeters = vertexSpacingMeters * 2.0;
+        const float neighborEastSingle = sampleMacroElevationFp32Nearest(
+            macroElevationTexture, domainHorizontalMeters + float2(spacingSingleMeters, 0.0));
+        const float neighborWestSingle = sampleMacroElevationFp32Nearest(
+            macroElevationTexture, domainHorizontalMeters - float2(spacingSingleMeters, 0.0));
+        const float neighborSouthSingle = sampleMacroElevationFp32Nearest(
+            macroElevationTexture, domainHorizontalMeters + float2(0.0, spacingSingleMeters));
+        const float neighborNorthSingle = sampleMacroElevationFp32Nearest(
+            macroElevationTexture, domainHorizontalMeters - float2(0.0, spacingSingleMeters));
+        const float neighborEastDouble = sampleMacroElevationFp32Nearest(
+            macroElevationTexture, domainHorizontalMeters + float2(spacingDoubleMeters, 0.0));
+        const float neighborWestDouble = sampleMacroElevationFp32Nearest(
+            macroElevationTexture, domainHorizontalMeters - float2(spacingDoubleMeters, 0.0));
+        const float neighborSouthDouble = sampleMacroElevationFp32Nearest(
+            macroElevationTexture, domainHorizontalMeters + float2(0.0, spacingDoubleMeters));
+        const float neighborNorthDouble = sampleMacroElevationFp32Nearest(
+            macroElevationTexture, domainHorizontalMeters - float2(0.0, spacingDoubleMeters));
+        const float minimumNeighborMeters = min(
+            min(min(neighborEastSingle, neighborWestSingle), min(neighborSouthSingle, neighborNorthSingle)),
+            min(min(neighborEastDouble, neighborWestDouble), min(neighborSouthDouble, neighborNorthDouble)));
+        const float maximumNeighborMeters = max(
+            max(max(neighborEastSingle, neighborWestSingle), max(neighborSouthSingle, neighborNorthSingle)),
+            max(max(neighborEastDouble, neighborWestDouble), max(neighborSouthDouble, neighborNorthDouble)));
+        const float localReliefDropMeters =
+            max(elevationMeters - minimumNeighborMeters, maximumNeighborMeters - elevationMeters);
+        const float skirtDropMeters =
+            clamp(max(patchEdgeMeters * 0.24, localReliefDropMeters * 2.2 + 12.0), 1.5, 480.0);
         elevationMeters -= skirtDropMeters;
     }
 

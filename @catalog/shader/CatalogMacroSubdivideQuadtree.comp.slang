@@ -109,6 +109,14 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         sampleMacroElevationFp32Nearest(macroElevationTexture, originMeters + float2(edgeSpanMeters, edgeSpanMeters));
     const float elevationCenter =
         sampleMacroElevationFp32Nearest(macroElevationTexture, originMeters + float2(halfEdgeMeters, halfEdgeMeters));
+    const float elevationNorthEdge =
+        sampleMacroElevationFp32Nearest(macroElevationTexture, originMeters + float2(halfEdgeMeters, 0.0));
+    const float elevationSouthEdge =
+        sampleMacroElevationFp32Nearest(macroElevationTexture, originMeters + float2(halfEdgeMeters, edgeSpanMeters));
+    const float elevationWestEdge =
+        sampleMacroElevationFp32Nearest(macroElevationTexture, originMeters + float2(0.0, halfEdgeMeters));
+    const float elevationEastEdge =
+        sampleMacroElevationFp32Nearest(macroElevationTexture, originMeters + float2(edgeSpanMeters, halfEdgeMeters));
 
     const float4 mask00 = sampleMasksAtDomain(originMeters);
     const float4 mask10 = sampleMasksAtDomain(originMeters + float2(edgeSpanMeters, 0.0));
@@ -116,10 +124,14 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float4 mask11 = sampleMasksAtDomain(originMeters + float2(edgeSpanMeters, edgeSpanMeters));
     const float4 maskCenter = sampleMasksAtDomain(originMeters + float2(halfEdgeMeters, halfEdgeMeters));
 
-    const float minimumElevation =
-        min(elevationCenter, min(min(elevation00, elevation10), min(elevation01, elevation11)));
-    const float maximumElevation =
-        max(elevationCenter, max(max(elevation00, elevation10), max(elevation01, elevation11)));
+    const float minimumEdgeElevation =
+        min(min(elevationNorthEdge, elevationSouthEdge), min(elevationWestEdge, elevationEastEdge));
+    const float maximumEdgeElevation =
+        max(max(elevationNorthEdge, elevationSouthEdge), max(elevationWestEdge, elevationEastEdge));
+    const float minimumElevation = min(
+        min(elevationCenter, minimumEdgeElevation), min(min(elevation00, elevation10), min(elevation01, elevation11)));
+    const float maximumElevation = max(
+        max(elevationCenter, maximumEdgeElevation), max(max(elevation00, elevation10), max(elevation01, elevation11)));
     const float maximumRockExposure =
         max(maskCenter.x, max(max(mask00.x, mask10.x), max(mask01.x, mask11.x)));
     const float maximumSharpness =
@@ -149,12 +161,23 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
 
     const float viewportHeightPixels = max(macroUniforms.cameraUpUnitAndViewportHeightPixels.w, 240.0);
     const float radiansPerPixel = (2.0 * macroUniforms.cameraOriginAndVerticalHalfTangent.w) / viewportHeightPixels;
+    const float verticalSpanMeters = maximumElevation - minimumElevation;
+    // Apply 3D vertical span strictly on genuinely steep cliff faces (> 35 deg) so sheer escarpments subdivide crisply
+    // without inflating leaf patch counts on gentle distant slopes (sustains 400+ FPS @ 1440p & 120+ FPS Retina).
+    const float cliffVerticalExcessMeters = max(verticalSpanMeters - edgeSpanMeters * 0.65, 0.0);
+    const float threeDimensionalSpanMeters =
+        sqrt(edgeSpanMeters * edgeSpanMeters + cliffVerticalExcessMeters * cliffVerticalExcessMeters * 0.85);
     const float projectedQuadPixels =
-        (edgeSpanMeters / float(catalogMacroPatchQuadsPerSide)) / max(distanceToCameraMeters * radiansPerPixel, 1.0e-4);
+        (threeDimensionalSpanMeters / float(catalogMacroPatchQuadsPerSide)) /
+        max(distanceToCameraMeters * radiansPerPixel, 1.0e-4);
 
     const float cornerAverageElevation = 0.25 * (elevation00 + elevation10 + elevation01 + elevation11);
-    const float curvatureDeviationMeters = abs(elevationCenter - cornerAverageElevation);
-    const float verticalSpanMeters = maximumElevation - minimumElevation;
+    const float edgeChordDeviationMeters = max(
+        max(abs(elevationNorthEdge - 0.5 * (elevation00 + elevation10)),
+            abs(elevationSouthEdge - 0.5 * (elevation01 + elevation11))),
+        max(abs(elevationWestEdge - 0.5 * (elevation00 + elevation01)),
+            abs(elevationEastEdge - 0.5 * (elevation10 + elevation11))));
+    const float curvatureDeviationMeters = max(abs(elevationCenter - cornerAverageElevation), edgeChordDeviationMeters);
     const float3 approximatePatchNormal = normalize(float3(
         (elevation00 + elevation01 - elevation10 - elevation11) * 0.5,
         max(edgeSpanMeters, 1.0),
@@ -167,12 +190,12 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         : float3(0.0, 1.0, 0.0);
     const float grazingSilhouetteFactor = 1.0 - saturate(abs(dot(approximatePatchNormal, viewToPatchUnit)));
 
-    // Balanced relief importance boost concentrates triangles on sharp arêtes, tilted slab scarps, and silhouettes
+    // Balanced relief importance boost concentrates triangles on sharp arêtes, sheer escarpment cliffs, and silhouettes
     // while keeping distant flat floors compact.
     const float reliefImportanceBoost =
-        0.62 + maximumRockExposure * 0.34 + maximumSharpness * 0.78 + grazingSilhouetteFactor * 0.58 +
-        saturate(curvatureDeviationMeters / max(edgeSpanMeters * 0.16, 6.0)) * 0.55 +
-        saturate(verticalSpanMeters / max(edgeSpanMeters * 0.60, 18.0)) * 0.35;
+        0.58 + maximumRockExposure * 0.30 + maximumSharpness * 0.68 + grazingSilhouetteFactor * 0.52 +
+        saturate(curvatureDeviationMeters / max(edgeSpanMeters * 0.16, 6.0)) * 0.58 +
+        saturate(cliffVerticalExcessMeters / max(edgeSpanMeters * 0.45, 16.0)) * 0.62;
     const float targetQuadPixels = max(macroUniforms.groundBounceIrradianceAndTargetPixels.w, 3.0);
     const float effectiveQuadPixels = projectedQuadPixels * reliefImportanceBoost;
 

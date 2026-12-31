@@ -50,6 +50,7 @@ class CatalogMacroLandscapeRenderer {
     [[nodiscard]] bool uploadStaticIndexBufferIfNeeded(SDL_GPUCommandBuffer* commandBuffer);
     [[nodiscard]] bool bakeMacroCachesIfNeeded(SDL_GPUCommandBuffer* commandBuffer,
                                                const CatalogMacroLandscapeUniforms& macroUniforms);
+    [[nodiscard]] bool recordErosionPasses(SDL_GPUCommandBuffer* commandBuffer, std::uint32_t reliefRegimeIndex);
     [[nodiscard]] bool recordAdaptiveQuadtreePasses(SDL_GPUCommandBuffer* commandBuffer,
                                                     const CatalogMacroLandscapeUniforms& macroUniforms);
 
@@ -59,13 +60,25 @@ class CatalogMacroLandscapeRenderer {
     SDL_GPUTextureFormat colorTargetFormat_ = SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
 
     SDL_GPUComputePipeline* bakeHeightfieldPipeline_ = nullptr;
+    SDL_GPUComputePipeline* erodeHeightfieldPipeline_ = nullptr;
     SDL_GPUComputePipeline* bakeOcclusionPipeline_ = nullptr;
     SDL_GPUComputePipeline* subdivideQuadtreePipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* skyBackdropPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* landscapePipeline_ = nullptr;
 
     SDL_GPUTexture* elevationCacheTexture_ = nullptr;
+    SDL_GPUTexture* elevationScratchTexture_ = nullptr;
     SDL_GPUTexture* masksCacheTexture_ = nullptr;
+    SDL_GPUTexture* masksBaseTexture_ = nullptr;
+    SDL_GPUTexture* erosionFlowFineTextureA_ = nullptr;
+    SDL_GPUTexture* erosionFlowFineTextureB_ = nullptr;
+    SDL_GPUTexture* erosionElevationCoarseTextureA_ = nullptr;
+    SDL_GPUTexture* erosionElevationCoarseTextureB_ = nullptr;
+    SDL_GPUTexture* erosionBaseElevationCoarseTexture_ = nullptr;
+    SDL_GPUTexture* erosionFlowCoarseTextureA_ = nullptr;
+    SDL_GPUTexture* erosionFlowCoarseTextureB_ = nullptr;
+    SDL_GPUTexture* erosionMasksCoarseTexture_ = nullptr;
+    SDL_GPUTexture* erosionDummyMasksTexture_ = nullptr;
     SDL_GPUTexture* normalOcclusionTexture_ = nullptr;
     SDL_GPUTexture* depthTargetTexture_ = nullptr;
     std::uint32_t depthTargetWidthPixels_ = 0U;
@@ -80,6 +93,7 @@ class CatalogMacroLandscapeRenderer {
 
     std::vector<std::uint8_t> activeFullscreenVertexBytecode_{};
     std::vector<std::uint8_t> activeBakeHeightfieldBytecode_{};
+    std::vector<std::uint8_t> activeErodeHeightfieldBytecode_{};
     std::vector<std::uint8_t> activeBakeOcclusionBytecode_{};
     std::vector<std::uint8_t> activeSubdivideQuadtreeBytecode_{};
     std::vector<std::uint8_t> activeSkyBackdropBytecode_{};

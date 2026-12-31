@@ -1,10 +1,9 @@
-// Regime 2: Faulted stepped tabular block massif — curved structural discontinuity with real vertical throw (~320 m)
-// and opposing differential block tilts, angular fracture-controlled multi-promontory blocks (towering sheer western
-// monolith vs. 4-to-6 unequally thick stepped eastern block), within-block stratigraphic continuity across tapering
-// irregular incised trenches, fracture-unified scattered outlier monoliths/spires, and smooth concave 30-34 deg aprons.
-// Strictly physical-geometric mechanisms — zero named geological entities, zero rim beads, zero Voronoi.
+// Regime 2: Faulted stepped tabular block massif — curved structural throw (~320 m), opposing block tilts, angular
+// fracture-articulated multi-promontory blocks, irregular talus ramps banking unevenly against sheer rock bastions,
+// and stepped outlier monolith spires. Strictly physical-geometric mechanisms — zero named entities.
 #pragma once
 
+#include "landform-sculpture/FoldedSlabMesoErosion.slang"
 #include "landform-sculpture/FoldedSlabShapingPrimitives.slang"
 #include "landform-sculpture/SteppedBlockRemnantPrimitives.slang"
 
@@ -123,17 +122,20 @@ float evaluateSteppedBlockBaseMeters(float2 domainHorizontalMeters, out float up
     const float benchModulationTertiary =
         evaluateSimplexFractalNoise2D(warpedMeters * 0.00042 + float2(3.1, -1.9), 2u, 35317u);
     const float alcoveEmbayments =
-        evaluateSimplexNoiseWithGradient2D(warpedMeters * 0.00072 + float2(-2.2, 3.1), 36433u).x * 0.088 +
-        mesoFacetJoint * 0.024;
+        evaluateSimplexNoiseWithGradient2D(warpedMeters * 0.00068 + float2(-2.2, 3.1), 36433u).x * 0.165 +
+        evaluateSimplexNoiseWithGradient2D(warpedMeters * 0.00148 + float2(4.1, -3.4), 37619u).x * 0.082 +
+        mesoFacetJoint * 0.068;
+    const float talusBurialVariation = saturate(
+        evaluateSimplexFractalNoise2D(domainHorizontalMeters * 0.00065 + float2(-3.8, 2.1), 3u, 39113u) * 0.72 + 0.48);
 
     const float westPresenceMask = saturate(max(westFootprint, smoothstep(0.02, 0.30, westOutlierPotential)));
     const float eastPresenceMask = saturate(max(eastFootprint, smoothstep(0.02, 0.30, eastOutlierPotential)));
     const float westModulationEnvelope =
         westFootprint * (1.0 - 0.84 * max(mainOffsetTrenchCut, westSideTrenchCut)) +
-        smoothstep(0.04, 0.34, westOutlierPotential) * 0.45 * (1.0 - westFootprint);
+        smoothstep(0.04, 0.34, westOutlierPotential) * 0.62 * (1.0 - westFootprint);
     const float eastModulationEnvelope =
         eastFootprint * (1.0 - 0.84 * max(mainOffsetTrenchCut, eastSideTrenchCut)) +
-        smoothstep(0.04, 0.34, eastOutlierPotential) * 0.50 * (1.0 - eastFootprint);
+        smoothstep(0.04, 0.34, eastOutlierPotential) * 0.64 * (1.0 - eastFootprint);
     const float westernShelfSeparation = 1.0 - smoothstep(-2550.0, -1050.0, warpedMeters.x);
     const float easternHeadlandFlare =
         saturate(0.55 * smoothstep(-1350.0, 950.0, warpedMeters.y) + 0.45 * smoothstep(1350.0, 3250.0, warpedMeters.x));
@@ -142,11 +144,11 @@ float evaluateSteppedBlockBaseMeters(float2 domainHorizontalMeters, out float up
     float westCliffBand = 0.0;
     const float westSteppedMeters = evaluateWestBlockStratifiedStackMeters(
         westBasePotential, benchModulationPrimary, benchModulationSecondary, alcoveEmbayments,
-        westModulationEnvelope, westernShelfSeparation, westCliffBand);
+        westModulationEnvelope, westernShelfSeparation, talusBurialVariation, westCliffBand);
     float eastCliffBand = 0.0;
     const float eastSteppedMeters = evaluateEastBlockStratifiedStackMeters(
         eastBasePotential, benchModulationPrimary, benchModulationSecondary, benchModulationTertiary,
-        alcoveEmbayments, eastModulationEnvelope, easternHeadlandFlare, eastCliffBand);
+        alcoveEmbayments, eastModulationEnvelope, easternHeadlandFlare, talusBurialVariation, eastCliffBand);
 
     // 7. Distinct opposing gentle block tilts (~4.0 deg NW->SE on west block vs. ~4.5 deg NE->SW on east block).
     const float westTiltMeters = clamp(
@@ -162,16 +164,18 @@ float evaluateSteppedBlockBaseMeters(float2 domainHorizontalMeters, out float up
             (erodedBlockStructure.x - 0.50) * 40.0 * smoothstep(0.22, 0.54, eastBasePotential),
         0.0);
 
-    // 8. Strictly concave sweeping outer pediment skirts merging block & outlier aprons smoothly into the 48 m plain.
+    // 8. Dramatic asymmetric sweeping debris ramps climbing unevenly up collapsed cliff bays (300-540 m) while leaving
+    //    jutting fractured rock prows exposed as raw vertical walls (breaks smooth uniform escarpment walls!).
+    const float pedimentFanVariation = lerp(0.45, 1.85, talusBurialVariation);
     const float westPedimentMeters =
-        245.0 * pow(smoothstep(0.0, 0.42, westBasePotential), 2.15) * (1.0 - 0.74 * westSideTrenchCut * westFootprint) *
-        smoothstep(0.02, 0.24, westPresenceMask);
+        310.0 * pedimentFanVariation * pow(smoothstep(0.0, 0.52, westBasePotential), 2.05) *
+        (1.0 - 0.74 * westSideTrenchCut * westFootprint) * smoothstep(0.02, 0.24, westPresenceMask);
     const float eastPedimentMeters =
-        205.0 * pow(smoothstep(0.0, 0.36, eastBasePotential), 2.15) * (1.0 - 0.74 * eastSideTrenchCut * eastFootprint) *
-        smoothstep(0.02, 0.24, eastPresenceMask);
+        245.0 * pedimentFanVariation * pow(smoothstep(0.0, 0.44, eastBasePotential), 2.05) *
+        (1.0 - 0.74 * eastSideTrenchCut * eastFootprint) * smoothstep(0.02, 0.24, eastPresenceMask);
     const float pairedBlocksMeters = evaluateSmoothMaximumZeroPreserving(
-        evaluateSmoothMaximumZeroPreserving(westTiltedReliefMeters, westPedimentMeters, 74.0),
-        evaluateSmoothMaximumZeroPreserving(eastTiltedReliefMeters, eastPedimentMeters, 68.0), 68.0);
+        evaluateSmoothMaximumZeroPreserving(westTiltedReliefMeters, westPedimentMeters, 96.0),
+        evaluateSmoothMaximumZeroPreserving(eastTiltedReliefMeters, eastPedimentMeters, 84.0), 76.0);
 
     // 9. Dramatic slender pinnacle/spire + companion side-shoulder standing forward in the open southern plain.
     float spireCliffBand = 0.0;
@@ -216,22 +220,30 @@ void evaluateSteppedBlockEscarpments(float2 domainHorizontalMeters, out float el
     const float curvatureNormalized =
         (eastBaseMeters + westBaseMeters + southBaseMeters + northBaseMeters - 4.0 * baseElevationMeters) /
         probeStepMeters;
-    const float rimConvexityTaper = smoothstep(-0.02, 0.24, curvatureNormalized);
-
-    // Broad, strictly monotonic concave middle-wall joint recesses carved cleanly inward with zero horizontal slice
-    // waves and zero protruding pilaster beads along tabular block or outlier crowns.
+    const float rimConvexityTaper = smoothstep(0.08, 0.34, curvatureNormalized);
     const float wallRecessIncision =
-        evaluateFlowAlignedConcaveChute2D(domainHorizontalMeters, baseGradient, 480.0, 1.85, 1.55, 32117u);
+        evaluateFlowAlignedConcaveChute2D(domainHorizontalMeters, baseGradient, 340.0, 1.95, 1.60, 32117u);
     const float steepCliffGate =
-        smoothstep(0.52, 0.90, baseSlopeMagnitude) * max(upperCliffBand, trenchMask * 0.65) *
-        smoothstep(160.0, 380.0, baseElevationMeters - 48.0) * rimConvexityTaper;
-    const float finalElevationMeters = max(baseElevationMeters - wallRecessIncision * 22.0 * steepCliffGate, 48.0);
+        smoothstep(0.54, 0.94, baseSlopeMagnitude) * max(upperCliffBand, trenchMask * 0.65) *
+        smoothstep(150.0, 360.0, baseElevationMeters - 48.0) * rimConvexityTaper;
+    const float wallJointArticulationMeters = evaluateSteepWallJointArticulationMeters(
+        domainHorizontalMeters, baseElevationMeters, baseGradient, steepCliffGate, 37117u);
+    const float talusApronGate =
+        smoothstep(0.15, 0.36, baseSlopeMagnitude) * (1.0 - smoothstep(0.86, 1.45, baseSlopeMagnitude)) *
+        (1.0 - upperCliffBand * 0.75) * smoothstep(20.0, 130.0, baseElevationMeters - 48.0);
+    const float talusMesoReliefMeters = evaluateSlopeModulatedMesoTurbulenceMeters(
+        domainHorizontalMeters, baseGradient, 420.0, 4u, 0.66, 0.30, 0.62, 0.13, 0.36, 44.0, 38917u) *
+        talusApronGate;
+    const float finalElevationMeters = max(
+        baseElevationMeters - wallRecessIncision * 40.0 * steepCliffGate + wallJointArticulationMeters +
+            talusMesoReliefMeters,
+        48.0);
     const float exposedWallMask =
-        saturate(smoothstep(0.40, 0.74, baseSlopeMagnitude) * max(upperCliffBand, trenchMask * 0.85));
+        saturate(smoothstep(0.42, 0.78, baseSlopeMagnitude) * max(upperCliffBand, trenchMask * 0.85));
 
     elevationMetersOut = finalElevationMeters;
     rockExposureOut = exposedWallMask;
-    structuralSharpnessOut = saturate(exposedWallMask * 0.90);
+    structuralSharpnessOut = saturate(exposedWallMask * 0.92);
     incisionMaskOut = saturate(trenchMask * smoothstep(0.28, 0.65, baseSlopeMagnitude));
     dipTangentOut = 0.14;
 }

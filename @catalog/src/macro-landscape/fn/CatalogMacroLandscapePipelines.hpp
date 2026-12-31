@@ -90,6 +90,7 @@ struct CatalogMacroComputePipelineSpecification {
     pipelineDescription.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
     pipelineDescription.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
     pipelineDescription.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+    // Double-sided skirt indices seal convex cliff T-junctions while hardware backface culling accelerates terrain.
     pipelineDescription.rasterizer_state.cull_mode =
         enableDepthAndBackfaceCull ? SDL_GPU_CULLMODE_BACK : SDL_GPU_CULLMODE_NONE;
     pipelineDescription.depth_stencil_state.enable_depth_test = enableDepthAndBackfaceCull;

@@ -8,6 +8,7 @@ namespace derivean::catalog {
 namespace {
 
 constexpr CatalogMacroComputePipelineSpecification bakeHeightfieldSpecification{0U, 0U, 2U, 0U, 1U, 8U, 8U, 1U};
+constexpr CatalogMacroComputePipelineSpecification erodeHeightfieldSpecification{4U, 0U, 3U, 0U, 1U, 16U, 16U, 1U};
 constexpr CatalogMacroComputePipelineSpecification bakeOcclusionSpecification{2U, 0U, 1U, 0U, 1U, 8U, 8U, 1U};
 constexpr CatalogMacroComputePipelineSpecification subdivideSpecification{2U, 1U, 0U, 3U, 2U, 64U, 1U, 1U};
 
@@ -74,12 +75,14 @@ bool CatalogMacroLandscapeRenderer::applyHotReload(const CatalogShaderCompileOut
         return false;
     }
     SDL_GPUComputePipeline* nextBakeHeightfield = nullptr;
+    SDL_GPUComputePipeline* nextErodeHeightfield = nullptr;
     SDL_GPUComputePipeline* nextBakeOcclusion = nullptr;
     SDL_GPUComputePipeline* nextSubdivide = nullptr;
     SDL_GPUGraphicsPipeline* nextSky = nullptr;
     SDL_GPUGraphicsPipeline* nextLandscape = nullptr;
     const auto releasePartial = [&]() noexcept {
-        for (SDL_GPUComputePipeline* pipeline : {nextBakeHeightfield, nextBakeOcclusion, nextSubdivide}) {
+        for (SDL_GPUComputePipeline* pipeline :
+             {nextBakeHeightfield, nextErodeHeightfield, nextBakeOcclusion, nextSubdivide}) {
             if (pipeline != nullptr) {
                 SDL_ReleaseGPUComputePipeline(gpuDevice_, pipeline);
             }
@@ -96,6 +99,15 @@ bool CatalogMacroLandscapeRenderer::applyHotReload(const CatalogShaderCompileOut
             createMacroLandscapeComputePipeline(gpuDevice_, compileOutcome.macroBakeHeightfieldBytecode,
                                                 bakeHeightfieldSpecification, "BakeHeightfield", errorMessageOut);
         if (nextBakeHeightfield == nullptr) {
+            return false;
+        }
+    }
+    if (compileOutcome.recompiledMacroErodeHeightfield) {
+        nextErodeHeightfield =
+            createMacroLandscapeComputePipeline(gpuDevice_, compileOutcome.macroErodeHeightfieldBytecode,
+                                                erodeHeightfieldSpecification, "ErodeHeightfield", errorMessageOut);
+        if (nextErodeHeightfield == nullptr) {
+            releasePartial();
             return false;
         }
     }
@@ -150,6 +162,12 @@ bool CatalogMacroLandscapeRenderer::applyHotReload(const CatalogShaderCompileOut
         SDL_ReleaseGPUComputePipeline(gpuDevice_, bakeHeightfieldPipeline_);
         bakeHeightfieldPipeline_ = nextBakeHeightfield;
         activeBakeHeightfieldBytecode_ = compileOutcome.macroBakeHeightfieldBytecode;
+        macroCachesBaked_ = false;
+    }
+    if (nextErodeHeightfield != nullptr) {
+        SDL_ReleaseGPUComputePipeline(gpuDevice_, erodeHeightfieldPipeline_);
+        erodeHeightfieldPipeline_ = nextErodeHeightfield;
+        activeErodeHeightfieldBytecode_ = compileOutcome.macroErodeHeightfieldBytecode;
         macroCachesBaked_ = false;
     }
     if (nextBakeOcclusion != nullptr) {
