@@ -48,13 +48,12 @@ namespace derivean::application {
         commands, screen, depthTarget, scene.skyTextures, frame.surface.explorer, surfaceRadiusMeters,
         static_cast<float>(frame.aspectRatio), frame.spaceSky, frame.surface.relief.get(), options);
     if (drawn) {
-        const auto& meshletRenderer = scene.surfaceRenderer.gpuTerrainMeshletRenderer();
+        const auto surfaceTelemetry = scene.surfaceRenderer.telemetry();
         const auto& fluidRenderer = scene.surfaceRenderer.gpuFluidRenderer();
-        const auto& sdfRenderer = scene.surfaceRenderer.sparseSignedDistanceRenderer();
         scene.planet.recordSurfaceRenderStatistics(SurfaceRenderStatistics{
-            .visibleChunkCount = meshletRenderer.totalMeshletCount(),
-            .heightfieldChunkCount = meshletRenderer.totalMeshletCount(),
-            .activeVolumetricTileCount = sdfRenderer.activeBrickCount(),
+            .visibleChunkCount = surfaceTelemetry.activeMeshletCount,
+            .heightfieldChunkCount = surfaceTelemetry.activeMeshletCount,
+            .activeVolumetricTileCount = surfaceTelemetry.brickPoolUsedCount,
             .activeFluidTileCount =
                 (fluidRenderer.hasDrawableOpaqueFluid() || fluidRenderer.hasDrawableTranslucentFluid())
                     ? render::gpuFluid::gpuFluidMeshletTotalCount
@@ -62,7 +61,7 @@ namespace derivean::application {
             .activeTerrainTriangleCount = scene.surfaceRenderer.activeTerrainTriangleCount(),
             .activeTerrainDrawCallCount = scene.surfaceRenderer.activeTerrainDrawCallCount(),
             .lastTileBakeMilliseconds = scene.surfaceRenderer.lastTileBakeMilliseconds(),
-            .lastGpuEncodeMilliseconds = scene.surfaceRenderer.lastGpuEncodeMilliseconds(),
+            .lastGpuEncodeMilliseconds = surfaceTelemetry.lastGpuEncodeMilliseconds,
             .lastTemporalAntialiasingEncodeMilliseconds =
                 scene.surfaceRenderer.lastTemporalAntialiasingEncodeMilliseconds(),
             .temporalAntialiasingAllocatedGpuBytes = scene.surfaceRenderer.temporalAntialiasingAllocatedGpuBytes(),

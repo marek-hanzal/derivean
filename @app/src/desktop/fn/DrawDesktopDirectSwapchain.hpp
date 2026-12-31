@@ -1,7 +1,10 @@
 #pragma once
 
 #include "desktop/fn/DrawDesktop.hpp"
+#include "desktop/fn/RecordDesktopPerformanceOverlay.hpp"
 #include "desktop/schema/DesktopScene.hpp"
+
+#include <chrono>
 
 namespace derivean::application::detail {
 
@@ -9,6 +12,7 @@ template <typename DrawBackgroundFn, typename ClearTargetFn>
 [[nodiscard]] inline DesktopFrameResult drawDesktopDirectSwapchain(render::device::GraphicsDevice& graphicsDevice,
                                                                    ui::DiagnosticHud& desktop, SDL_GPUDevice* device,
                                                                    SDL_Window* window, DesktopScene* scene,
+                                                                   double prepareMilliseconds,
                                                                    DrawBackgroundFn&& drawBackground,
                                                                    ClearTargetFn&& clearScreen) {
     const std::uint32_t width = desktop.widthPixels();
@@ -33,9 +37,14 @@ template <typename DrawBackgroundFn, typename ClearTargetFn>
         }
         return submitted ? DesktopFrameResult::Retry : DesktopFrameResult::Failed;
     }
+    const bool trackPerformanceOverlay = desktop.performanceOverlayVisible();
+    const auto encodeStarted =
+        trackPerformanceOverlay ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     const bool backgroundDrawn = (scene && visible)
                                      ? drawBackground(graphicsDevice, commands, swapchainTexture, width, height, *scene)
                                      : clearScreen(commands, swapchainTexture);
+    const auto overlayAndSubmitStarted = recordDesktopPerformanceBeforeOverlay(
+        desktop, scene, width, height, prepareMilliseconds, encodeStarted, backgroundDrawn);
     const bool drawn = backgroundDrawn && desktop.renderOverlay(commands, swapchainTexture);
     bool submitted = false;
     const auto submitDirect = [&](bool accepted) {
@@ -52,6 +61,7 @@ template <typename DrawBackgroundFn, typename ClearTargetFn>
         published = submitDirect(true);
     }
     desktop.finishFrameSubmission(submitted);
+    recordDesktopPerformanceAfterSubmission(desktop, overlayAndSubmitStarted, submitted && drawn);
     if (!submitted || !drawn) {
         return DesktopFrameResult::Failed;
     }

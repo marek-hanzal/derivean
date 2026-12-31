@@ -98,6 +98,11 @@ bool DiagnosticHud::initialize(const render::device::GraphicsDevice& graphicsDev
 
 void DiagnosticHud::bindPlanet(PlanetControl& planet) {
     planet_ = &planet;
+    if (panelVisibility_.performanceOverlayVisible) {
+        planet_->setPerformanceOverlayVisible(true);
+    } else if (planet_->performanceOverlayVisible()) {
+        applyPerformanceOverlayVisibility(true, false);
+    }
     if (document_ != nullptr) {
         updateStorageButtons();
         if (context_ != nullptr) {

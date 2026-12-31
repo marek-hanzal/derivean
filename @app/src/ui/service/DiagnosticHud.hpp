@@ -1,12 +1,16 @@
+// Cohesive RmlUi desktop HUD service header (259 lines): owns RmlUi context/document lifecycle, input routing,
+// panel visibility, map overlays, notices, and the F3 performance diagnostics overlay.
 #pragma once
 
 #include "interface-backend/schema/InterfaceResourceFunctions.hpp"
 #include "interface-backend/service/EmbeddedInterfaceFileBackend.hpp"
 #include "interface-backend/service/InterfaceRenderBackend.hpp"
 #include "interface-backend/service/InterfaceSystemBackend.hpp"
+#include "planet-surface/schema/PlanetSurfaceRendererTelemetry.hpp"
 #include "planet/fn/PlanetViewport.hpp"
 #include "resource/fn/ApplicationResources.hpp"
 #include "surface-explorer/schema/SurfaceMotion.hpp"
+#include "ui/diagnostics/schema/PerformanceOverlayState.hpp"
 #include "ui/planet/schema/DeepTimeProgressEstimateState.hpp"
 #include "ui/schema/HudArchiveBrowserState.hpp"
 #include "ui/schema/HudMapOverlayState.hpp"
@@ -17,6 +21,7 @@
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/EventListener.h>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -75,6 +80,24 @@ class DiagnosticHud final : public Rml::EventListener {
     [[nodiscard]] bool inspectorVisible() const noexcept {
         return panelVisibility_.inspectorVisible && !panelVisibility_.helpVisible &&
                !(panelVisibility_.setupVisible && panelVisibility_.displayedRun);
+    }
+
+    [[nodiscard]] bool performanceOverlayVisible() const noexcept {
+        return panelVisibility_.performanceOverlayVisible;
+    }
+
+    void setPerformanceOverlayVisible(bool visible);
+    void togglePerformanceOverlay();
+    void recordPerformanceOverlayFrame(const PlanetFrame* frame,
+                                       const render::world::PlanetSurfaceRendererTelemetry& surfaceTelemetry,
+                                       std::uint32_t renderWidthPixels, std::uint32_t renderHeightPixels,
+                                       double cpuWorkMilliseconds, double gpuEncodeMilliseconds,
+                                       std::chrono::steady_clock::time_point sampleClock);
+    void recordPerformanceOverlaySubmissionTail(double overlayAndSubmitMilliseconds,
+                                                std::chrono::steady_clock::time_point submittedClock) noexcept;
+
+    [[nodiscard]] double lastPerformanceOverlaySubmissionTailMilliseconds() const noexcept {
+        return performanceOverlay_.lastOverlayAndSubmitMilliseconds;
     }
 
     [[nodiscard]] bool setupVisible() const noexcept {
@@ -165,6 +188,11 @@ class DiagnosticHud final : public Rml::EventListener {
   private:
     void shutdown() noexcept;
     void showInspector(bool visible);
+    void applyPerformanceOverlayVisibility(bool visible, bool notifyPlanet);
+    void refreshPerformanceOverlayDom(const PlanetFrame* frame,
+                                      const render::world::PlanetSurfaceRendererTelemetry& surfaceTelemetry,
+                                      std::uint32_t renderWidthPixels, std::uint32_t renderHeightPixels,
+                                      bool forceRefresh);
     void movePointer(float horizontal, float vertical);
     [[nodiscard]] bool isPointerOverPlanetCanvas(float horizontal, float vertical) const noexcept;
     void handleInterfaceLeftButtonDown(const SDL_MouseButtonEvent& button);
@@ -222,6 +250,7 @@ class DiagnosticHud final : public Rml::EventListener {
     HudPointerInputState pointerInput_{};
     HudNoticeBannerState noticeBanner_{};
     DeepTimeProgressEstimateState deepTimeProgressEstimate_{};
+    PerformanceOverlayState performanceOverlay_{};
 
     SDL_Window* window_ = nullptr;
     PlanetControl* planet_ = nullptr;

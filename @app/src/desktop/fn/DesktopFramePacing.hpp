@@ -18,14 +18,16 @@ inline constexpr auto runningSnapshotRedrawInterval = std::chrono::milliseconds(
     const engine::planetView::View& currentView, bool currentFastGenerationMode, std::uint64_t currentSurfaceRevision,
     bool currentInspectorVisible, bool completedMapReady, bool pendingSurfaceStreaming, bool pendingGlobeTileStreaming,
     std::chrono::steady_clock::time_point nowClock, std::chrono::steady_clock::time_point lastRunningSnapshotRedraw,
-    bool hasLastRunningSnapshotRedraw) noexcept {
+    bool hasLastRunningSnapshotRedraw, bool currentPerformanceOverlayVisible = false) noexcept {
     const bool immediateStateChange =
         completedMapReady || prepared == nullptr || prepared->status.runIdentity != currentStatus.runIdentity ||
         prepared->status.phase != currentStatus.phase || prepared->status.targetStep != currentStatus.targetStep ||
         prepared->status.error != currentStatus.error || prepared->view != currentView ||
         prepared->fastGenerationMode != currentFastGenerationMode ||
         prepared->surface.surfaceRevision != currentSurfaceRevision ||
-        prepared->inspectorVisible != currentInspectorVisible || pendingSurfaceStreaming || pendingGlobeTileStreaming;
+        prepared->inspectorVisible != currentInspectorVisible ||
+        prepared->performanceOverlayVisible != currentPerformanceOverlayVisible || pendingSurfaceStreaming ||
+        pendingGlobeTileStreaming;
     if (immediateStateChange) {
         return {.shouldRedraw = true, .runningSnapshotDeferred = false, .deferredWaitMilliseconds = 0};
     }

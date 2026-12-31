@@ -177,7 +177,8 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
                     scene.prepared.get(), current, scene.planet.view(), scene.planet.fastGenerationMode(),
                     scene.planet.surfaceState().surfaceRevision, scene.planet.inspectorVisible(), completedMapReady,
                     hasPendingSurfaceStreaming(), hasPendingGlobeTileStreaming(), nowClock,
-                    lastRunningSnapshotRedrawClock, hasLastRunningSnapshotRedraw);
+                    lastRunningSnapshotRedrawClock, hasLastRunningSnapshotRedraw,
+                    scene.planet.performanceOverlayVisible());
                 if (pacing.shouldRedraw) {
                     redraw = true;
                 }

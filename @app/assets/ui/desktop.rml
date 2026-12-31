@@ -319,8 +319,14 @@
             <div class="split"><div>Fast generation (pause live map)</div><span>F</span></div>
             <div class="split"><div>Pause / resume</div><span>Space</span></div>
             <div class="split"><div>Help</div><span>F1</span></div>
+            <div class="split"><div>Performance overlay</div><span>F3</span></div>
             <div class="split"><div>Home menu / close</div><span>Esc</span></div>
         </div>
+    </div>
+    <div id="performanceOverlay" class="number">
+        <div id="performanceOverlayFrameLine" class="performanceOverlayLine"></div>
+        <div id="performanceOverlayRendererLine" class="performanceOverlayLine"></div>
+        <div id="performanceOverlayContextLine" class="performanceOverlayLine"></div>
     </div>
 </body>
 </rml>

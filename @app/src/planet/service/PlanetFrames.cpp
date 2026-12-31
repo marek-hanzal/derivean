@@ -113,6 +113,7 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
                presentation_.prepared->viewport.w == viewport.w && presentation_.prepared->viewport.h == viewport.h &&
                presentation_.prepared->pixelDensity == viewport_.pixelDensity &&
                presentation_.prepared->inspectorVisible == viewport_.inspectorVisible &&
+               presentation_.prepared->performanceOverlayVisible == viewport_.performanceOverlayVisible &&
                presentation_.prepared->fastGenerationMode == viewport_.fastGenerationMode &&
                presentation_.prepared->surfaceLanding == surfaceLanding;
     };
@@ -127,6 +128,7 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
     frame->pixelDensity = viewport_.pixelDensity;
     frame->aspectRatio = aspect;
     frame->inspectorVisible = viewport_.inspectorVisible;
+    frame->performanceOverlayVisible = viewport_.performanceOverlayVisible;
     frame->fastGenerationMode = viewport_.fastGenerationMode;
     frame->surfaceLanding = surfaceLanding;
 

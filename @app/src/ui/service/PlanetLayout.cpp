@@ -70,6 +70,10 @@ void DiagnosticHud::updateLayout() {
     const bool showNavigation = visibility.globeAvailable && visibility.interactive && !hideChromeForSurface;
     const bool showPlanetaryClock = inThreeDimensionalSurface && visibility.globeAvailable && !visibility.setupVisible;
     show(document, "planetaryClockBar", showPlanetaryClock);
+    const float stageWidthLogical = static_cast<float>(viewport.w) / displayDensityScale_;
+    show(document, "performanceOverlay", visibility.performanceOverlayVisible);
+    element(document, "performanceOverlay")
+        .SetClass("belowTopChrome", showNavigation || (showPlanetaryClock && stageWidthLogical < 1080.0f));
     if (!visibility.globeAvailable || !inThreeDimensionalSurface) {
         label(document, "planetaryClockPill", "");
     }

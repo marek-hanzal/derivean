@@ -110,6 +110,9 @@ PlanetControl::Result editPlanetView(PlanetControl& planet, const nlohmann::json
     if (arguments.contains("inspectorVisible")) {
         planet.showInspector(arguments.at("inspectorVisible").get<bool>());
     }
+    if (arguments.contains("performanceOverlayVisible")) {
+        planet.setPerformanceOverlayVisible(arguments.at("performanceOverlayVisible").get<bool>());
+    }
     return planet.applyView(next);
 }
 

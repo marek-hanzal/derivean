@@ -10,6 +10,7 @@ struct PlanetViewportState {
     engine::planetView::View view{};
     std::uint64_t viewRunIdentity = 0U;
     bool inspectorVisible = false;
+    bool performanceOverlayVisible = false;
     bool guideVisible = false;
     bool fastGenerationMode = true;
     std::uint32_t widthPixels = 1440U;

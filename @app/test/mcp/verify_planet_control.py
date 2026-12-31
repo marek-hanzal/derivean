@@ -132,10 +132,16 @@ def verify_queries(client, state):
         {"showContours": 0},
         {"depthMeters": -1},
         {"daylight": 0},
+        {"performanceOverlayVisible": 1},
     ):
         client.call("game_set_view", change, expect_error=True)
     client.call("game_set_view", {"zoom": 2, "inspectorVisible": False, "depthMeters": 1e15}, expect_error=True)
     assert client.call("game_get_state") == selected
+    overlay_enabled = client.call("game_set_view", {"performanceOverlayVisible": True})
+    assert overlay_enabled["performanceOverlayVisible"] is True, overlay_enabled
+    overlay_disabled = client.call("game_set_view", {"performanceOverlayVisible": False})
+    assert overlay_disabled["performanceOverlayVisible"] is False, overlay_disabled
+    assert overlay_disabled == selected
     invalid_restarts(client, selected)
     deep_view = client.call(
         "game_set_view",
@@ -365,6 +371,7 @@ def verify_precision(binary):
         assert (cruise_speed["type"], cruise_speed["minimum"], cruise_speed["maximum"]) == ("number", 4, 120)
         view_properties = schemas["game_set_view"]["properties"]
         assert view_properties["showContours"]["type"] == "boolean"
+        assert view_properties["performanceOverlayVisible"]["type"] == "boolean"
         assert (view_properties["zoom"]["type"], view_properties["zoom"]["exclusiveMinimum"],
                 view_properties["zoom"]["maximum"]) == ("number", 0, 4096)
         assert (view_properties["flatZoom"]["type"], view_properties["flatZoom"]["minimum"],

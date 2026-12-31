@@ -1,4 +1,4 @@
-// Cohesive RAII orchestrator header (269 lines): owns all planetary surface sub-renderers (sky, clipmap, shadows,
+// Cohesive RAII orchestrator header (283 lines): owns all planetary surface sub-renderers (sky, clipmap, shadows,
 // GTAO, Visibility Buffer, TAA, Band A Sparse SDF, 1-bounce SDF GI, PBR cache, meshlets, fluid, surfels, bloom).
 #pragma once
 
@@ -9,6 +9,7 @@
 #include "hdr-bloom/service/HdrBloomPostProcess.hpp"
 #include "planet-surface/schema/PlanetSurfaceClockAndExposureState.hpp"
 #include "planet-surface/schema/PlanetSurfaceDrawOptions.hpp"
+#include "planet-surface/schema/PlanetSurfaceRendererTelemetry.hpp"
 #include "planet-surface/service/AtmosphereLookupTextures.hpp"
 #include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"
 #include "planet-surface/service/OceanWaveFieldTextures.hpp"
@@ -156,6 +157,19 @@ class PlanetSurfaceRenderer {
 
     [[nodiscard]] double lastGpuEncodeMilliseconds() const noexcept {
         return clockAndExposure_.lastGpuEncodeMilliseconds;
+    }
+
+    [[nodiscard]] PlanetSurfaceRendererTelemetry telemetry() const noexcept {
+        const bool surfelsActive = surfaceResourcesInitialized_ && gpuSurfelRenderer_.isActiveForCurrentFrame();
+        return PlanetSurfaceRendererTelemetry{
+            .brickPoolUsedCount = surfaceResourcesInitialized_ ? sparseSignedDistanceRenderer_.activeBrickCount() : 0U,
+            .brickPoolCapacityCount = sparseSdf::sparseSdfTotalBrickSlotCapacity,
+            .activeMeshletCount = surfaceResourcesInitialized_ ? gpuTerrainMeshletRenderer_.totalMeshletCount() : 0U,
+            .activeSurfelBrickCount = surfelsActive ? gpuSurfelRenderer_.activeBrickCount() : 0U,
+            .activeSurfelCount = surfelsActive ? gpuSurfelRenderer_.maximumActiveSurfelCapacity() : 0U,
+            .lastGpuEncodeMilliseconds =
+                surfaceResourcesInitialized_ ? clockAndExposure_.lastGpuEncodeMilliseconds : 0.0,
+        };
     }
 
     [[nodiscard]] double lastGpuUploadMilliseconds() const noexcept {

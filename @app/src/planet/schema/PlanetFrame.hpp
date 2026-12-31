@@ -27,6 +27,7 @@ struct PlanetFrame {
     float pixelDensity = 1.0f;
     double aspectRatio = 1.6;
     bool inspectorVisible = false;
+    bool performanceOverlayVisible = false;
     bool fastGenerationMode = true;
     engine::planetRun::SurfaceLandingAvailability surfaceLanding{};
     std::shared_ptr<const render::world::PlanetSurfaceMap> surfaceMap;

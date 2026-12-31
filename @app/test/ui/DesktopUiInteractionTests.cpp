@@ -379,14 +379,15 @@ bool verifyDesktopUiInteractions(render::device::GraphicsDevice& graphicsDevice)
     const bool mapPointsOfInterestAndOverlays = verifyMapPointOfInterestAndOverlayControls(graphicsDevice);
     const bool archetypeMapPanelAndPins = verifyArchetypeMapPanelAndSmartPins(graphicsDevice);
     const bool planetaryClockAndMeridian = verifyPlanetaryClockHudAndPrimeMeridian(graphicsDevice);
+    const bool performanceOverlay = verifyPerformanceOverlayAndTelemetry(graphicsDevice);
     const bool fastGenerationDecoupling = verifyFastGenerationDecoupling();
     std::printf("Single-click jitter & orbital drag %d, disabled states & notices %d, surface controls & 2:1 map %d, "
                 "non-jumping timeline %d, map POI & overlays %d, archetypes map & pins %d, clock HUD & meridian %d, "
-                "fast decoupling %d\n",
+                "F3 performance overlay %d, fast decoupling %d\n",
                 clickAndDrag, statesAndNotices, surfaceAndMap, timelineLocked, mapPointsOfInterestAndOverlays,
-                archetypeMapPanelAndPins, planetaryClockAndMeridian, fastGenerationDecoupling);
+                archetypeMapPanelAndPins, planetaryClockAndMeridian, performanceOverlay, fastGenerationDecoupling);
     return clickAndDrag && statesAndNotices && surfaceAndMap && timelineLocked && mapPointsOfInterestAndOverlays &&
-           archetypeMapPanelAndPins && planetaryClockAndMeridian && fastGenerationDecoupling;
+           archetypeMapPanelAndPins && planetaryClockAndMeridian && performanceOverlay && fastGenerationDecoupling;
 }
 
 } // namespace derivean::application::test

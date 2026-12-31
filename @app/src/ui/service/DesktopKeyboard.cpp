@@ -74,6 +74,12 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
         }
         return;
     }
+    if (key == SDLK_F3) {
+        if (!event.repeat && !(event.mod & (SDL_KMOD_GUI | SDL_KMOD_ALT | SDL_KMOD_CTRL))) {
+            togglePerformanceOverlay();
+        }
+        return;
+    }
     if (key == SDLK_PAGEUP || key == SDLK_PAGEDOWN) {
         auto& panel = element(*document_, panelVisibility_.helpVisible    ? "guide"
                                           : panelVisibility_.setupVisible ? "setup"

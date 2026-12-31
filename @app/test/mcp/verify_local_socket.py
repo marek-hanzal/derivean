@@ -150,8 +150,13 @@ def verify_backpressure(binary):
     print("Stalled client released without stopping the game")
 
 
-def state(headless, inspector=False):
-    return {"worldAvailable": False, "headless": headless, "inspectorVisible": inspector}
+def state(headless, inspector=False, performance_overlay=False):
+    return {
+        "worldAvailable": False,
+        "headless": headless,
+        "inspectorVisible": inspector,
+        "performanceOverlayVisible": performance_overlay,
+    }
 
 
 def verify_no_renderer(binary):

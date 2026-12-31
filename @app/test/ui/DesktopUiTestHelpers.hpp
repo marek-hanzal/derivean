@@ -162,6 +162,7 @@ inline void replaceFieldText(ui::DiagnosticHud& desktop, const std::string& iden
 [[nodiscard]] bool verifyMapPointOfInterestAndOverlayControls(render::device::GraphicsDevice& graphicsDevice);
 [[nodiscard]] bool verifyArchetypeMapPanelAndSmartPins(render::device::GraphicsDevice& graphicsDevice);
 [[nodiscard]] bool verifyPlanetaryClockHudAndPrimeMeridian(render::device::GraphicsDevice& graphicsDevice);
+[[nodiscard]] bool verifyPerformanceOverlayAndTelemetry(render::device::GraphicsDevice& graphicsDevice);
 [[nodiscard]] bool verifyFastGenerationDecoupling();
 
 } // namespace derivean::application::test

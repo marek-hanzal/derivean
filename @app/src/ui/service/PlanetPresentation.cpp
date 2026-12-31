@@ -136,6 +136,8 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
     if (runChanged) {
         visibility.displayedRun = status.runIdentity;
         visibility.displayedTarget.reset();
+        performanceOverlay_.needsImmediateDomRefresh = true;
+        performanceOverlay_.archetypeDelaunayTriangleHint = 0U;
         deepTimeProgressEstimate_ = {};
         element(*document_, "details").SetScrollTop(0);
         noticeBanner_.feedback.clear();
@@ -171,13 +173,18 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
     const bool requested = planet_ && visibility.helpVisible ? planet_->inspectorVisible() : frame.inspectorVisible;
     const bool surfaceChanged = visibility.surfaceModeActive != frame.surface.active ||
                                 visibility.surfaceMapOverlayOpen != frame.surface.mapOverlayOpen;
+    const bool performanceOverlayChanged = visibility.performanceOverlayVisible != frame.performanceOverlayVisible;
     if (visibility.inspectorVisible != requested || visibility.globeAvailable != available || surfaceChanged ||
-        runChanged || !available) {
+        performanceOverlayChanged || runChanged || !available) {
         if (surfaceChanged) {
             cancelPointerInteractions(true);
             if (frame.surface.active && !frame.surface.mapOverlayOpen) {
                 closeAllMapOverlays();
             }
+            performanceOverlay_.needsImmediateDomRefresh = true;
+        }
+        if (performanceOverlayChanged) {
+            applyPerformanceOverlayVisibility(frame.performanceOverlayVisible, false);
         }
         visibility.inspectorVisible = requested;
         visibility.globeAvailable = available;

@@ -2,6 +2,7 @@
 
 #include "desktop/fn/DrawDesktopDirectSwapchain.hpp"
 #include "desktop/fn/DrawDesktopSurfaceScene.hpp"
+#include "desktop/fn/RecordDesktopPerformanceOverlay.hpp"
 #include "desktop/schema/DesktopScene.hpp"
 #include "hdr-bloom/constant/HdrBloomSettings.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
@@ -145,9 +146,14 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
     if (scene && !prepareScene(*scene, desktop, window != nullptr)) {
         return DesktopFrameResult::Failed;
     }
+    const bool trackPerformanceOverlay = desktop.performanceOverlayVisible();
+    const double prepareMilliseconds =
+        trackPerformanceOverlay
+            ? std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - frameStarted).count()
+            : 0.0;
     if (capture == nullptr && window != nullptr) {
         return detail::drawDesktopDirectSwapchain(
-            graphicsDevice, desktop, device, window, scene,
+            graphicsDevice, desktop, device, window, scene, prepareMilliseconds,
             [](render::device::GraphicsDevice& activeGraphics, SDL_GPUCommandBuffer* activeCommands,
                SDL_GPUTexture* activeTarget, std::uint32_t targetWidth, std::uint32_t targetHeight,
                DesktopScene& activeScene) {
@@ -176,9 +182,13 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
         return DesktopFrameResult::Failed;
     }
 
+    const auto encodeStarted =
+        trackPerformanceOverlay ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     const bool backgroundDrawn = (scene && visible)
                                      ? drawOrbitalScene(graphicsDevice, commands, screen, width, height, *scene, true)
                                      : clearTarget(commands, screen);
+    const auto overlayAndSubmitStarted = detail::recordDesktopPerformanceBeforeOverlay(
+        desktop, scene, width, height, prepareMilliseconds, encodeStarted, backgroundDrawn);
     const bool drawn = backgroundDrawn && desktop.renderOverlay(commands, screen);
 
     using Presentation = PresentedFrame::Presentation;
@@ -203,6 +213,7 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
     }
     const auto frameSubmitted = std::chrono::steady_clock::now();
     desktop.finishFrameSubmission(submitted);
+    detail::recordDesktopPerformanceAfterSubmission(desktop, overlayAndSubmitStarted, submitted && drawn);
 
     if (!submitted || presentation == Presentation::failed) {
         return DesktopFrameResult::Failed;

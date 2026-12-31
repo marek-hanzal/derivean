@@ -175,6 +175,17 @@ bool PlanetControl::inspectorVisible() const {
     return viewport_.inspectorVisible;
 }
 
+void PlanetControl::setPerformanceOverlayVisible(bool visible) {
+    if (viewport_.performanceOverlayVisible != visible) {
+        viewport_.performanceOverlayVisible = visible;
+        invalidatePreparedFrame();
+    }
+}
+
+bool PlanetControl::performanceOverlayVisible() const {
+    return viewport_.performanceOverlayVisible;
+}
+
 SDL_Rect PlanetControl::currentPlanetViewport() const noexcept {
     const bool fullViewport = surfaceSession_.surface.active && !surfaceSession_.surface.mapOverlayOpen;
     return computePlanetViewport(viewport_.widthPixels, viewport_.heightPixels, viewport_.pixelDensity,
