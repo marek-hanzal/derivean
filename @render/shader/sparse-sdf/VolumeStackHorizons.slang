@@ -1,4 +1,4 @@
-// Cohesive VolumeStack Pass 2 (330 lines): conserved 16-horizon ColumnStratigraphyState lookup with C^1
+// Cohesive VolumeStack Pass 2 (335 lines): conserved 16-horizon ColumnStratigraphyState lookup with C^1
 // unconformity-gated contact blending, cached center-horizon bracket reuse across Band A tetrahedron normal taps,
 // and deterministic bimodal uneven sub-bedding resistance and parting-seam darkening.
 #pragma once
@@ -34,15 +34,20 @@ void evaluateUnevenSubBedProfile(float stratigraphicDepthMeters, float subStrata
         thicknessVariance * (0.42 * sin(scaledDepth * 0.47 + phaseSeedRadians) +
                              0.26 * sin(scaledDepth * 1.19 - phaseSeedRadians * 1.37));
     const float warpedCycle = scaledDepth + thicknessWarp;
-    const float bedIndex = floor(warpedCycle);
+    const int bedIndexInteger = int(floor(warpedCycle));
     const float bedFraction = frac(warpedCycle);
-    const uint bedHash = hashSparseSdfInteger(uint(int(bedIndex)) ^ 0x61B293u);
-    const float bedCompetence = float(bedHash & 0xFFFFu) * (1.0 / 65535.0);
-    const float bimodalPreference = smoothstep(0.28, 0.72, bedCompetence);
-    const float edgeSoftness = 0.09;
-    const float bedPlateau = smoothstep(0.0, edgeSoftness, bedFraction) *
-                             (1.0 - smoothstep(1.0 - edgeSoftness, 1.0, bedFraction));
-    resistanceOffsetOut = (bimodalPreference * 2.0 - 1.0) * bedPlateau;
+    const uint currentBedHash = hashSparseSdfInteger(uint(bedIndexInteger) ^ 0x61B293u);
+    const uint nextBedHash = hashSparseSdfInteger(uint(bedIndexInteger + 1) ^ 0x61B293u);
+    const float currentCompetence = float(currentBedHash & 0xFFFFu) * (1.0 / 65535.0);
+    const float nextCompetence = float(nextBedHash & 0xFFFFu) * (1.0 / 65535.0);
+    const float currentPreference = smoothstep(0.28, 0.72, currentCompetence);
+    const float nextPreference = smoothstep(0.28, 0.72, nextCompetence);
+    // Smooth C^1 Hermite transition between consecutive strata beds (zero double-spike notches between adjacent hard
+    // beds; wide 60% transition bounds vertical derivative strictly below 1-Lipschitz on sheer spires & overhangs).
+    const float transitionWidth = 0.60;
+    const float transitionBlend = smoothstep(1.0 - transitionWidth, 1.0, bedFraction);
+    const float bimodalPreference = lerp(currentPreference, nextPreference, transitionBlend);
+    resistanceOffsetOut = bimodalPreference * 2.0 - 1.0;
     if (evaluateOptics) {
         bandPhaseOut = saturate(0.15 + 0.70 * bimodalPreference + 0.15 * sin(warpedCycle * 6.28318530718));
         partingSeamOut = 1.0 - smoothstep(0.0, 0.11, min(bedFraction, 1.0 - bedFraction));
@@ -171,7 +176,7 @@ StratigraphicHorizonSample evaluateStratigraphicHorizonsAndBracket3D(
     const float activeTop = activeHorizon.depthThicknessHardnessBrittleness.x;
     const float activeThickness = max(activeHorizon.depthThicknessHardnessBrittleness.y, 0.10);
     const float contactWidth =
-        min(max(lerp(1.80, 0.75, activeUnconformity), filterWidthMeters * 0.65), activeThickness * 0.49);
+        min(max(lerp(2.40, 1.35, activeUnconformity), filterWidthMeters * 0.65), activeThickness * 0.49);
 
     bracketOut.valid = true;
     bracketOut.activeTopMeters = activeTop;

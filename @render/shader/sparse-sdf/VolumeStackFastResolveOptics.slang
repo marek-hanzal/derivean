@@ -131,7 +131,7 @@ FractureBreakupResult evaluateFastDistantFractureOptics(SparseSdfGridUniforms gr
         smoothstep(0.05, 0.55, max(recipe.pass5Cryosphere.y, 0.0) * saturate(columnContext.macroCoupling.z)) *
         iceColdGate;
     const float facetedGate = saturate(recipe.pass4FacetedAndMegablocks.x) * (1.0 - 0.85 * columnarWeight) *
-                              smoothstep(0.40, 0.82, slopeGradient) * (1.0 - 0.75 * activeGlacialIceMask) *
+                              smoothstep(0.28, 1.05, slopeGradient) * (1.0 - 0.75 * activeGlacialIceMask) *
                               dryActiveWeight;
     if (facetedGate > 1.0e-3) {
         const float blockScaleMeters = clamp(recipe.pass4FacetedAndMegablocks.y, 2.2, 9.0);
@@ -147,7 +147,7 @@ FractureBreakupResult evaluateFastDistantFractureOptics(SparseSdfGridUniforms gr
 
     const float megablockWeight = saturate(recipe.pass4FacetedAndMegablocks.z) * (1.0 - 0.75 * columnarWeight);
     const float megablockGate =
-        megablockWeight * (1.0 - smoothstep(0.82, 1.12, slopeGradient)) * (1.0 - 0.85 * activeGlacialIceMask) *
+        megablockWeight * (1.0 - smoothstep(0.24, 0.72, slopeGradient)) * (1.0 - 0.85 * activeGlacialIceMask) *
         dryActiveWeight;
     if (megablockGate > 1.0e-3) {
         // At any baked surface hit (SDF == 0), a protruding embedded megablock sits above soilCapThickness or presents

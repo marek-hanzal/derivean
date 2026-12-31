@@ -8,11 +8,17 @@
 
 bool tryComputeVolumeStackBaseDistanceAndGate(float3 chartPointMeters, GpuColumnContextCell columnContext,
                                               GpuGeologicalStackRecipe recipe, float bandACarvingEnvelope,
-                                              out float baseSignedDistanceMetersOut, out float stackWeightOut) {
-    const float solidBedElevationMeters = columnContext.elevationAndWater.x;
-    const float slopeGradient = max(columnContext.elevationAndWater.w, 0.0);
-    baseSignedDistanceMetersOut =
-        (chartPointMeters.y - solidBedElevationMeters) * rsqrt(1.0 + slopeGradient * slopeGradient);
+                                              out float baseSignedDistanceMetersOut, out float stackWeightOut,
+                                              bool hasPrecomputedBaseSignedDistance = false,
+                                              float precomputedBaseSignedDistanceMeters = 0.0) {
+    if (hasPrecomputedBaseSignedDistance) {
+        baseSignedDistanceMetersOut = precomputedBaseSignedDistanceMeters;
+    } else {
+        const float solidBedElevationMeters = columnContext.elevationAndWater.x;
+        const float slopeGradient = max(columnContext.elevationAndWater.w, 0.0);
+        baseSignedDistanceMetersOut =
+            (chartPointMeters.y - solidBedElevationMeters) * rsqrt(1.0 + slopeGradient * slopeGradient);
+    }
     stackWeightOut = saturate(columnContext.gatesAndExposure.z);
     if (stackWeightOut <= 1.0e-4 || bandACarvingEnvelope <= 1.0e-4) {
         return false;
@@ -33,11 +39,16 @@ float evaluateVolumeStackSignedDistanceMeters(SparseSdfGridUniforms grid, float3
                                               VolumeStackStratigraphyBuffer stratigraphyRecords, uint stratigraphyIndex,
                                               float filterWidthMeters, float bandACarvingEnvelope,
                                               float2 terrainGradientXZ = float2(0.0, 0.0),
-                                              float4 terraceStepProfile = float4(0.0, 0.0, 0.0, 0.0)) {
+                                              float4 terraceStepProfile = float4(0.0, 0.0, 0.0, 0.0),
+                                              bool hasPrecomputedBaseSignedDistance = false,
+                                              float precomputedBaseSignedDistanceMeters = 0.0,
+                                              float4 smoothedSlopeGateProfile = float4(-1.0, 0.0, 0.0, 0.0)) {
     float baseSignedDistanceMeters = 0.0;
     float stackWeight = 0.0;
     if (!tryComputeVolumeStackBaseDistanceAndGate(chartPointMeters, columnContext, recipe, bandACarvingEnvelope,
-                                                  baseSignedDistanceMeters, stackWeight)) {
+                                                  baseSignedDistanceMeters, stackWeight,
+                                                  hasPrecomputedBaseSignedDistance,
+                                                  precomputedBaseSignedDistanceMeters)) {
         return baseSignedDistanceMeters;
     }
 
@@ -48,13 +59,13 @@ float evaluateVolumeStackSignedDistanceMeters(SparseSdfGridUniforms grid, float3
         warpSample.stratigraphicDepthBelowReferenceMeters, filterWidthMeters, false);
     const DifferentialErosionResult erosionResult = evaluateDifferentialErosion3D(
         grid, chartPointMeters, baseSignedDistanceMeters, columnContext, recipe, warpSample, horizonSample,
-        bandACarvingEnvelope, terraceStepProfile);
+        bandACarvingEnvelope, terraceStepProfile, smoothedSlopeGateProfile);
     const FractureBreakupResult fractureResult = evaluateFractureBreakup3D(
         grid, chartPointMeters, erosionResult.signedDistanceMeters, columnContext, recipe, warpSample, horizonSample,
-        bandACarvingEnvelope, terrainGradientXZ);
+        bandACarvingEnvelope, terrainGradientXZ, baseSignedDistanceMeters, smoothedSlopeGateProfile);
     const SurficialMantleResult mantleResult = evaluateSurficialMantle3D(
         grid, chartPointMeters, fractureResult.signedDistanceMeters, baseSignedDistanceMeters, columnContext, recipe,
-        horizonSample, erosionResult, fractureResult, bandACarvingEnvelope, false);
+        horizonSample, erosionResult, fractureResult, bandACarvingEnvelope, false, smoothedSlopeGateProfile);
     return lerp(baseSignedDistanceMeters, mantleResult.signedDistanceMeters, stackWeight);
 }
 

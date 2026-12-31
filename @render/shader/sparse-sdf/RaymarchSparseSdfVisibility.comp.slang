@@ -1,8 +1,8 @@
-// Cohesive Band A (0..142 m cylindrical) GPU Sparse 3D SDF Compute Raymarcher Pass 1b (566 lines) into Unified
+// Cohesive Band A (0..142 m cylindrical) GPU Sparse 3D SDF Compute Raymarcher Pass 1b (560 lines) into Unified
 // Visibility Channel 6: ultra-thin pure-texture sphere-tracer (zero VolumeStack code linked -> zero register spill)
 // accelerated by 1/4-res conservative 2x2-min cone pre-trace (8x8 px guard band), hierarchical coarse-ring open-air
-// stepping, bottom-up empty-air skips, cached brick-origin coordinates, bounded grazing bracketing, zero-extra-fetch
-// closed-form root for < 28 m sharp hits, slope-culled sharp-tile tagging, and wave-ballot split compaction.
+// stepping, bottom-up empty-air skips, cached brick-origin coordinates, bounded grazing bracketing, 2-iteration
+// unclamped secant root polish, slope-culled sharp-tile tagging, and wave-ballot split compaction.
 #include "planet-surface/PlanetChartProjectionCommon.slang"
 #include "sparse-sdf/SparseSdfClipmapSampling.slang"
 #include "sparse-sdf/SparseSdfRaymarchCommon.slang"
@@ -98,6 +98,7 @@ void traceCoarseSparseSdfRay(float3 rayOriginChartMeters, float3 rayDirectionCha
     const float inverseConservativeHorizontalSpeed = 1.0 / max(horizontalRaySpeed, 0.25);
     uint grazingProbeEvents = 0u;
     bool hasSeenPositiveSignedDistance = false;
+    float previousOpenAirSignedDistanceMeters = 0.0;
     [loop]
     for (uint stepIndex = 0u; stepIndex < maximumSteps && hitStateInOut.rayDistanceMeters < maximumRayDistanceMeters;
          ++stepIndex) {
@@ -107,7 +108,7 @@ void traceCoarseSparseSdfRay(float3 rayOriginChartMeters, float3 rayDirectionCha
             stepIndex == 0u
                 ? resolveFirstCandidateSparseSdfRing(gridUniforms, samplePoint)
                 : resolveHierarchicalOpenAirCandidateRing(gridUniforms, samplePoint,
-                                                          hitStateInOut.previousSignedDistanceMeters, naturalRing);
+                                                          previousOpenAirSignedDistanceMeters, naturalRing);
         if (stepIndex == 0u) {
             naturalRing = candidateRing;
         }
@@ -121,6 +122,7 @@ void traceCoarseSparseSdfRay(float3 rayOriginChartMeters, float3 rayDirectionCha
             hasSeenPositiveSignedDistance = true;
             hitStateInOut.previousRayDistanceMeters = hitStateInOut.rayDistanceMeters;
             hitStateInOut.previousSignedDistanceMeters = max(query.brickEdgeMeters * 0.5, 0.25);
+            previousOpenAirSignedDistanceMeters = hitStateInOut.previousSignedDistanceMeters;
             hitStateInOut.rayDistanceMeters += computeEmptyAirSkipDistanceMeters(
                 gridUniforms, sparseSdfIndirectionClipmap, samplePoint, rayDirectionChartUnit, inverseRayDirection,
                 query);
@@ -151,6 +153,7 @@ void traceCoarseSparseSdfRay(float3 rayOriginChartMeters, float3 rayDirectionCha
                 if (alreadyDiverging || grazingProbeEvents >= 2u) {
                     hitStateInOut.previousRayDistanceMeters = hitStateInOut.rayDistanceMeters;
                     hitStateInOut.previousSignedDistanceMeters = signedDistanceMeters;
+                    previousOpenAirSignedDistanceMeters = signedDistanceMeters;
                     hitStateInOut.rayDistanceMeters += max(signedDistanceMeters * 0.85, minimumStep);
                     continue;
                 }
@@ -209,6 +212,7 @@ void traceCoarseSparseSdfRay(float3 rayOriginChartMeters, float3 rayDirectionCha
                     grazingDistanceMeters = nextGrazingDistanceMeters;
                 }
                 if (divergedPastSilhouette) {
+                    previousOpenAirSignedDistanceMeters = hitStateInOut.previousSignedDistanceMeters;
                     continue;
                 }
                 if (!crossedZero) {
@@ -216,6 +220,7 @@ void traceCoarseSparseSdfRay(float3 rayOriginChartMeters, float3 rayDirectionCha
                         grazingDistanceMeters < maximumRayDistanceMeters) {
                         hitStateInOut.previousRayDistanceMeters = bestRayDistanceMeters;
                         hitStateInOut.previousSignedDistanceMeters = bestSignedDistanceMeters;
+                        previousOpenAirSignedDistanceMeters = bestSignedDistanceMeters;
                         hitStateInOut.rayDistanceMeters =
                             min(grazingDistanceMeters + minimumStep * 0.5, maximumRayDistanceMeters);
                         continue;
@@ -249,30 +254,24 @@ void traceCoarseSparseSdfRay(float3 rayOriginChartMeters, float3 rayDirectionCha
         const float maximumSafeNonEmptyStepMeters = nonEmptyHorizontalCapMeters * inverseConservativeHorizontalSpeed;
         stepDistanceMeters = min(stepDistanceMeters, max(maximumSafeNonEmptyStepMeters, minimumStep));
         hitStateInOut.previousRayDistanceMeters = hitStateInOut.rayDistanceMeters;
-        hitStateInOut.previousSignedDistanceMeters = min(signedDistanceMeters, maximumSafeNonEmptyStepMeters);
+        hitStateInOut.previousSignedDistanceMeters = signedDistanceMeters;
+        previousOpenAirSignedDistanceMeters = min(signedDistanceMeters, maximumSafeNonEmptyStepMeters);
         hitStateInOut.rayDistanceMeters += stepDistanceMeters;
     }
 }
 
 float refineCoarseBrickHitSecantMeters(float3 rayOriginChartMeters, float3 rayDirectionChartUnit,
                                        float maximumRayDistanceMeters, CoarseRaymarchHitState hitState,
-                                       bool fastSingleLinearRoot,
                                        inout SparseSdfIndirectionCache indirectionCacheInOut) {
     float lowDistanceMeters = hitState.previousRayDistanceMeters;
     float highDistanceMeters = hitState.rayDistanceMeters;
     float lowSignedDistanceMeters = max(hitState.previousSignedDistanceMeters, 0.0);
     float highSignedDistanceMeters = hitState.hitSignedDistanceMeters;
-    if (fastSingleLinearRoot && highSignedDistanceMeters < 0.0 && lowSignedDistanceMeters > 0.0) {
-        return computeClampedSecantMidpointMeters(
-            lowDistanceMeters, highDistanceMeters, lowSignedDistanceMeters, highSignedDistanceMeters);
-    }
     if (highSignedDistanceMeters >= 0.0) {
         const float probeStepMeters = max(hitState.hitToleranceAtBreakMeters * 2.0, 0.016);
-        const uint maximumProbes = fastSingleLinearRoot ? 2u : 3u;
         [loop]
         for (uint probeIndex = 0u;
-             probeIndex < maximumProbes && highSignedDistanceMeters >= 0.0 &&
-             highDistanceMeters < maximumRayDistanceMeters;
+             probeIndex < 3u && highSignedDistanceMeters >= 0.0 && highDistanceMeters < maximumRayDistanceMeters;
              ++probeIndex) {
             const float probeDistanceMeters =
                 min(highDistanceMeters + probeStepMeters * float(probeIndex + 1u), maximumRayDistanceMeters);
@@ -290,10 +289,6 @@ float refineCoarseBrickHitSecantMeters(float3 rayOriginChartMeters, float3 rayDi
         }
     }
     if (highSignedDistanceMeters < 0.0 && lowSignedDistanceMeters > 0.0) {
-        if (fastSingleLinearRoot) {
-            return computeClampedSecantMidpointMeters(
-                lowDistanceMeters, highDistanceMeters, lowSignedDistanceMeters, highSignedDistanceMeters);
-        }
         [loop]
         for (uint refineIndex = 0u; refineIndex < 2u; ++refineIndex) {
             const float midpointDistanceMeters = computeClampedSecantMidpointMeters(
@@ -304,7 +299,7 @@ float refineCoarseBrickHitSecantMeters(float3 rayOriginChartMeters, float3 rayDi
             updateRootBracketInterval(midpointDistanceMeters, midpointSignedDistanceMeters, lowDistanceMeters,
                                       lowSignedDistanceMeters, highDistanceMeters, highSignedDistanceMeters);
         }
-        return computeClampedSecantMidpointMeters(
+        return computeUnclampedSecantRootMeters(
             lowDistanceMeters, highDistanceMeters, lowSignedDistanceMeters, highSignedDistanceMeters);
     }
     return hitState.rayDistanceMeters;
@@ -362,7 +357,7 @@ uint traceAndWriteBandAPixel(uint2 pixelCoordinate, uint targetWidth, bool anySh
     SparseSdfIndirectionCache indirectionCache = makeEmptySparseSdfIndirectionCache();
 
     traceCoarseSparseSdfRay(rayOriginChartMeters, rayDirectionChartUnit, inverseRayDirection, maximumRayDistanceMeters,
-                            120u, true, hitState, indirectionCache);
+                            144u, true, hitState, indirectionCache);
 
     if (!hitState.foundHit && hitState.rayDistanceMeters < maximumRayDistanceMeters) {
         const float remainingSpanMeters = max(maximumRayDistanceMeters - hitState.rayDistanceMeters, 0.0);
@@ -422,8 +417,7 @@ uint traceAndWriteBandAPixel(uint2 pixelCoordinate, uint targetWidth, bool anySh
     }
 
     const float finalRayDistanceMeters = refineCoarseBrickHitSecantMeters(
-        rayOriginChartMeters, rayDirectionChartUnit, maximumRayDistanceMeters, hitState, sharpFeatureKind != 0u,
-        indirectionCache);
+        rayOriginChartMeters, rayDirectionChartUnit, maximumRayDistanceMeters, hitState, indirectionCache);
     if (finalRayDistanceMeters >= sparseSdfSharpAnalyticalCutoffMeters) {
         sharpFeatureKind = 0u;
     }

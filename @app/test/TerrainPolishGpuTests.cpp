@@ -1,9 +1,10 @@
-// Cohesive GPU contract test suite (297 lines) for Issue #628 3D Terrain Polish: verifies (1) independent 3D undercut
-// terrace ledges (solid bed -> open undercut cavity -> solid projecting ledge -> air) & visual-to-collision parity,
-// (2) gravitational contact skirts & exact 0.0000 m collision-bubble SDF parity on rock outcrops, (3) Height-Blend
-// crevice/ridge transitions + curvature micro-bevel + Rest Areas contrast modulation, (4) 3D surfel root-to-tip
-// terrain continuity + noBlack=1, and (5) Band A <-> Band B 125-150 m handoff seam smoothness + PNG inspection exports.
+// Cohesive GPU contract test suite (302 lines) for Issue #628 3D Terrain Polish & Issue #650 3D SDF geometric
+// integrity: verifies (1) independent 3D undercut terrace ledges & visual-to-collision parity, (2) contact skirts &
+// exact 0.0000 m collision-bubble parity, (3) Height-Blend + curvature + Rest Areas, (4) 3D surfel root continuity +
+// noBlack=1, (5) Band A <-> Band B 125-150 m handoff seam, and (6) zero floating SDF sky islands, Lipschitz integrity,
+// and zero black/moire overhang patches on pillars & SandboxShowcase towers.
 #include "GpuContractTests.hpp"
+#include "SdfGeometricIntegrityChecks.hpp"
 #include "TerrainArchetypeShowcaseFixtures.hpp"
 #include "TerrainPolishMetrics.hpp"
 
@@ -288,6 +289,10 @@ bool verifyTerrainPolishGpu(render::device::GraphicsDevice& graphicsDevice) {
                     surfelMetrics.zeroBlackTilesInLowerHalf ? 1 : 0, surfelPassed ? 1 : 0);
         passed &= surfelPassed;
     }
+
+    // 5. Issue #650 3D SDF geometric integrity: zero floating sky islands, bounded Lipschitz, zero black/moire patches.
+    passed &= verifySparseSdfGeometricIntegrityChecks(graphicsDevice, renderer, skyTextures, explorer, options,
+                                                      widthPixels, heightPixels);
 
     renderer.release();
     skyTextures.release();

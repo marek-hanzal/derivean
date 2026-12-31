@@ -1,6 +1,7 @@
 // GPU-driven 9x9x9 corner-aligned R16_FLOAT Sparse 3D SDF brick baker.
 // Uses [numthreads(9, 9, 1)] looping vertically ly = 0..8 so ColumnContextClipmap, stack recipe, and 16-horizon
 // stratigraphy are sampled ONCE per (lx, lz) column (9x memory bandwidth reduction). ALWAYS bound with cycle = false!
+#include "sparse-sdf/SparseSdfCliffDistanceEnvelope.slang"
 #include "sparse-sdf/SparseSdfClipmapSampling.slang"
 #include "sparse-sdf/VolumeStackEvaluate.slang"
 
@@ -66,6 +67,9 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
     const GpuGeologicalStackRecipe recipe = loadGeologicalStackRecipeFromBuffer(stackRecipes, recipeIndex);
     const float4 terraceStepProfile = sampleHorizontalTerraceStepProfile(
         gridUniforms, columnContextClipmap, float2(eastMeters, southMeters), recipe.pass3ArchAndPrecipitate.z);
+    const ColumnCliffDistanceStencil cliffDistanceStencil = sampleColumnCliffDistanceStencil(
+        gridUniforms, columnContextClipmap, float2(eastMeters, southMeters), columnContext.elevationAndWater.x,
+        max(columnContext.elevationAndWater.w, 0.0));
 
     const uint slotIndex = job.atlasSlotAndFlags.x;
     const uint slotX = slotIndex % sparseSdfAtlasBricksX;
@@ -81,9 +85,12 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
     for (uint localY = 0u; localY < sparseSdfBrickAtlasStride; ++localY) {
         const float elevationMeters = brickOriginChartMeters.y + float(localY) * voxelSizeMeters;
         const float3 chartPointMeters = float3(eastMeters, elevationMeters, southMeters);
+        const float baseEuclideanSignedDistanceMeters =
+            evaluateColumnCliffEuclideanSignedDistanceMeters(elevationMeters, cliffDistanceStencil);
         const float signedDistanceMeters = evaluateVolumeStackSignedDistanceMeters(
             gridUniforms, chartPointMeters, columnContext, recipe, stratigraphyRecords, stratigraphyIndex,
-            canonicalBakeFilterWidthMeters, 1.0, terrainGradientXZ, terraceStepProfile);
+            canonicalBakeFilterWidthMeters, 1.0, terrainGradientXZ, terraceStepProfile, true,
+            baseEuclideanSignedDistanceMeters, cliffDistanceStencil.smoothedSlopeGateProfile);
         const uint3 targetTexel = atlasBaseTexel + uint3(groupThreadIdentifier.x, localY, groupThreadIdentifier.y);
         // Quantize via the exact same f32tof16 path used by EvaluateCollisionBubbleSdf so dry bricks match 0.0000 m.
         const float quantizedHalfSignedDistanceMeters =

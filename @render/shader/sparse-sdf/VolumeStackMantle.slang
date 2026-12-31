@@ -1,4 +1,4 @@
-// Cohesive VolumeStack Pass 5 surficial mantle & optical projection (441 lines): repose-bounded talus scree with
+// Cohesive VolumeStack Pass 5 surficial mantle & optical projection (456 lines): repose-bounded talus scree with
 // basal gravitational contact skirts, root-bound soil cap with overhanging turf lip, glacial blue-ice & tensile
 // crevasses, wind-drifted snow, and full [0.05..0.95] symmetric Height-Blend class propagation across Band A <-> B.
 #pragma once
@@ -75,11 +75,11 @@ SurficialMantleSlowModulators evaluateSurficialMantleSlowModulators3D(SparseSdfG
     if (talusThickness > 0.05 && stackWeight > 1.0e-3) {
         if (computeGradients) {
             const float4 screeRaw =
-                evaluateExactWorldLockedNoiseValueAndGradientChart(grid, chartPointMeters, 2.6, 0xE5D6B7u);
-            modulators.screeRoughValueAndGradient = float4(0.70 + 0.30 * screeRaw.x, 0.30 * screeRaw.yzw);
+                evaluateExactWorldLockedNoiseValueAndGradientChart(grid, chartPointMeters, 3.4, 0xE5D6B7u);
+            modulators.screeRoughValueAndGradient = float4(0.76 + 0.24 * screeRaw.x, 0.24 * screeRaw.yzw);
         } else {
             modulators.screeRoughValueAndGradient = float4(
-                0.70 + 0.30 * evaluateExactWorldLockedNoiseSigned(grid, chartPointMeters, 2.6, 0xE5D6B7u), 0.0, 0.0,
+                0.76 + 0.24 * evaluateExactWorldLockedNoiseSigned(grid, chartPointMeters, 3.4, 0xE5D6B7u), 0.0, 0.0,
                 0.0);
         }
     }
@@ -125,7 +125,8 @@ SurficialMantleResult evaluateSurficialMantleWithSlowModulators3D(
     float baseHeightfieldDistanceMeters, GpuColumnContextCell columnContext, GpuGeologicalStackRecipe recipe,
     StratigraphicHorizonSample horizonSample, DifferentialErosionResult erosionResult,
     FractureBreakupResult fractureResult, float bandACarvingEnvelope, SurficialMantleSlowModulators slowModulators,
-    float3 offsetFromCenterMeters, bool evaluateOptics) {
+    float3 offsetFromCenterMeters, bool evaluateOptics,
+    float4 smoothedSlopeGateProfile = float4(-1.0, 0.0, 0.0, 0.0)) {
     SurficialMantleResult result;
     result.signedDistanceMeters = bedrockSignedDistanceMeters;
     result.linearAlbedoRgb = horizonSample.linearAlbedoRgb;
@@ -159,25 +160,29 @@ SurficialMantleResult evaluateSurficialMantleWithSlowModulators3D(
         max(recipe.pass4And5Talus.w, 0.0) * (1.0 - 0.85 * saturate(recipe.pass4ColumnarCooling.x));
     const float talusReposeTangent = max(recipe.pass4And5Talus.z, 0.35);
     if (talusThickness > 0.05 && stackWeight > 1.0e-3) {
-        const float slopeBand = smoothstep(0.16, 0.44, slopeGradient) *
-                                (1.0 - smoothstep(talusReposeTangent * 0.65, talusReposeTangent * 1.35, slopeGradient));
+        const float slopeBand =
+            smoothedSlopeGateProfile.x >= 0.0
+                ? smoothedSlopeGateProfile.z
+                : (smoothstep(0.16, 0.44, slopeGradient) *
+                   (1.0 - smoothstep(talusReposeTangent * 0.65, talusReposeTangent * 1.35, slopeGradient)));
         const float talusActivity = max(slopeBand * 0.85, debrisCover) * (1.0 - fluidMask) *
-                                    (1.0 - smoothstep(0.05, 0.35, erosionResult.undercutRecessWeight));
+                                    (1.0 - smoothstep(0.05, 0.75, erosionResult.undercutRecessWeight));
         if (talusActivity > 0.02) {
             const float screeRough = clamp(slowModulators.screeRoughValueAndGradient.x +
                                                dot(slowModulators.screeRoughValueAndGradient.yzw, offsetFromCenterMeters),
                                            0.40, 1.00);
             const float nominalDepositMeters = talusThickness * talusActivity * screeRough;
-            const float surfaceProximity = smoothstep(-2.4, -0.4, baseHeightfieldDistanceMeters);
-            const float geometricDepositMeters = nominalDepositMeters * bandACarvingEnvelope * surfaceProximity;
+            const float surfaceProximity = smoothstep(-4.5, -0.5, baseHeightfieldDistanceMeters);
+            const float geometricDepositMeters =
+                min(nominalDepositMeters, 0.60) * bandACarvingEnvelope * surfaceProximity;
             // Strictly 1-Lipschitz C^1 union with exposed blocks (never gate SDF talusBlend by 9 cm exposedBlockRockMask
             // transitions, which would create non-Lipschitz trenches around embedded boulders; mask optics instead).
             // Clamp talusSdf to finalSdf so deep overhangs/undercuts are never sealed and underground solid rock is
             // never pulled deeper across slopeBand transitions.
-            const float talusBlend = smoothstep(0.02, 0.35, talusActivity) * smoothstep(0.05, 0.18, talusThickness);
+            const float talusBlend = smoothstep(0.02, 0.72, talusActivity) * smoothstep(0.05, 0.18, talusThickness);
             const float talusSdf = max(baseHeightfieldDistanceMeters, finalSdf) - geometricDepositMeters;
             const float talusFilletRadius =
-                computeBasalMantleContactFilletRadiusMeters(baseHeightfieldDistanceMeters, 0.28, 0.56) * talusBlend;
+                computeBasalMantleContactFilletRadiusMeters(baseHeightfieldDistanceMeters, 0.24, 0.44) * talusBlend;
             const float merged = polynomialSmoothMin(finalSdf, talusSdf, max(talusFilletRadius, 1.0e-3));
             const float opticalProximity =
                 1.0 - smoothstep(0.0, 0.65, max(baseHeightfieldDistanceMeters - nominalDepositMeters, 0.0));
@@ -187,8 +192,10 @@ SurficialMantleResult evaluateSurficialMantleWithSlowModulators3D(
             talusWeight =
                 saturate(talusActivity * opticalProximity * smoothstep(0.04, 0.25, nominalDepositMeters) *
                          (1.0 - 0.85 * exposedRockAboveTalus));
-            finalSdf = lerp(finalSdf, merged, talusBlend);
-            groundMantleSdf = lerp(groundMantleSdf, min(groundMantleSdf, talusSdf), talusBlend);
+            // Pure 1-Lipschitz C^1 union without outer lerp product-rule gradient amplification (both
+            // geometricDepositMeters and talusFilletRadius smoothly approach 0 as talusActivity -> 0).
+            finalSdf = merged;
+            groundMantleSdf = min(groundMantleSdf, talusSdf);
         }
     }
 
@@ -198,18 +205,25 @@ SurficialMantleResult evaluateSurficialMantleWithSlowModulators3D(
     const float thermalSoilGate = smoothstep(255.0, 272.0, temperatureKelvin) *
                                   (1.0 - smoothstep(340.0, 360.0, temperatureKelvin));
     if (soilCapThickness > 0.02 && soilRetention > 0.02 && thermalSoilGate > 0.02 && stackWeight > 1.0e-3) {
-        const float gentleSlopeGate = 1.0 - smoothstep(0.42, 0.88, slopeGradient);
+        const float gentleSlopeGate =
+            smoothedSlopeGateProfile.x >= 0.0
+                ? smoothedSlopeGateProfile.y
+                : (1.0 - smoothstep(0.42, 0.88, slopeGradient));
         const float exposedRockAboveMantle =
             saturate(fractureResult.exposedBlockRockMask) *
             (1.0 - smoothstep(0.0, 0.35, bedrockSignedDistanceMeters - groundMantleSdf));
         const float bareRockSuppression = 1.0 - 0.92 * exposedRockAboveMantle;
         const float maximumTurfLip = max(recipe.pass5Soil.z, 0.0) * saturate(columnContext.surficialThicknesses.z);
-        const float heightOffset = chartPointMeters.y - columnContext.elevationAndWater.x;
         const float cutBankLipSlopeBand =
-            smoothstep(0.35, 0.65, slopeGradient) * (1.0 - smoothstep(0.75, 0.98, slopeGradient));
-        const float lipExtension = maximumTurfLip * exp(-heightOffset * heightOffset * 6.0) * cutBankLipSlopeBand *
-                                   bandACarvingEnvelope;
-        const float soilSurfaceProximity = smoothstep(-2.4, -0.4, baseHeightfieldDistanceMeters);
+            smoothedSlopeGateProfile.x >= 0.0
+                ? smoothedSlopeGateProfile.z
+                : (smoothstep(0.35, 0.65, slopeGradient) * (1.0 - smoothstep(0.75, 0.98, slopeGradient)));
+        // Use 1-Lipschitz baseHeightfieldDistanceMeters (not raw y - h) with gentle 0.90 Gaussian width so steep
+        // cliff rims never amplify vertical/horizontal turf-lip gradients beyond 1.65.
+        const float lipExtension =
+            min(maximumTurfLip, 0.22) * exp(-baseHeightfieldDistanceMeters * baseHeightfieldDistanceMeters * 0.90) *
+            cutBankLipSlopeBand * bandACarvingEnvelope;
+        const float soilSurfaceProximity = smoothstep(-4.5, -0.5, baseHeightfieldDistanceMeters);
         const float effectiveSoilMeters =
             (soilCapThickness * gentleSlopeGate * bandACarvingEnvelope + lipExtension) * soilRetention *
             thermalSoilGate * (1.0 - fluidMask) * soilSurfaceProximity;
@@ -401,7 +415,7 @@ SurficialMantleSlowModulators evaluateSurficialMantleSlowValues3D(SparseSdfGridU
         (1.0 - fluidMask);
     if (talusThickness > 0.05 && talusActivity > 0.02 && stackWeight > 1.0e-3) {
         modulators.screeRoughValueAndGradient.x =
-            0.70 + 0.30 * evaluateExactWorldLockedNoiseSignedFixedTenths(grid, chartPointMeters, 26, 0xE5D6B7u);
+            0.76 + 0.24 * evaluateExactWorldLockedNoiseSignedFixedTenths(grid, chartPointMeters, 34, 0xE5D6B7u);
     }
 
     const float temperatureKelvin = columnContext.tectonicAndClimate.z;
@@ -431,11 +445,12 @@ SurficialMantleResult evaluateSurficialMantle3D(SparseSdfGridUniforms grid, floa
                                                 StratigraphicHorizonSample horizonSample,
                                                 DifferentialErosionResult erosionResult,
                                                 FractureBreakupResult fractureResult, float bandACarvingEnvelope,
-                                                bool evaluateOptics) {
+                                                bool evaluateOptics,
+                                                float4 smoothedSlopeGateProfile = float4(-1.0, 0.0, 0.0, 0.0)) {
     const SurficialMantleSlowModulators slowModulators = evaluateSurficialMantleSlowValues3D(
         grid, chartPointMeters, columnContext, recipe, bandACarvingEnvelope);
     return evaluateSurficialMantleWithSlowModulators3D(
         grid, chartPointMeters, bedrockSignedDistanceMeters, baseHeightfieldDistanceMeters, columnContext, recipe,
         horizonSample, erosionResult, fractureResult, bandACarvingEnvelope, slowModulators, float3(0.0, 0.0, 0.0),
-        evaluateOptics);
+        evaluateOptics, smoothedSlopeGateProfile);
 }

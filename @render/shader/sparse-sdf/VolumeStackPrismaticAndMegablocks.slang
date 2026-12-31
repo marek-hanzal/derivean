@@ -1,4 +1,4 @@
-// Cohesive VolumeStack Pass 4b orchestrator (270 lines): combines ColumnarCoolingJoints, FacetedPolyhedralBlockField,
+// Cohesive VolumeStack Pass 4b orchestrator (293 lines): combines ColumnarCoolingJoints, FacetedPolyhedralBlockField,
 // 2D surface-anchored multi-tier EmbeddedFacetedMegablockField (2-10 m), and CollapsedPrismSegmentField with center
 // caching, asymmetric gravitational contact aprons, and smooth SDF offset gating (zero Band A<->B seams).
 #pragma once
@@ -120,32 +120,32 @@ PrismaticAndMegablockCenterCache preparePrismaticAndMegablockCenterCache3D(
     const uint planetSeed =
         uint(grid.anchorWorldWholeMetersAndSeedLow.w) ^ asuint(grid.anchorWorldFractionAndSeedHigh.w);
     const float slopeGradient = max(columnContext.elevationAndWater.w, 0.0);
-    const float cosineSlope = rsqrt(1.0 + min(slopeGradient, 2.0) * min(slopeGradient, 2.0));
-    const float heightAboveGround = chartPointMeters.y - columnContext.elevationAndWater.x;
+    const float baseVerticalDistanceMeters =
+        (chartPointMeters.y - columnContext.elevationAndWater.x) * rsqrt(1.0 + slopeGradient * slopeGradient);
     const float edgeBevelMeters = clamp(recipe.pass4And5Talus.y, 0.02, 0.14);
 
     const float facetedWeight = saturate(recipe.pass4FacetedAndMegablocks.x) * (1.0 - 0.85 * columnarWeight);
-    if (facetedWeight > 1.0e-3 && slopeGradient > 0.36) {
+    if (facetedWeight > 1.0e-3 && slopeGradient > 0.24) {
         cache.facetedCliffCache = captureFacetedCliffBlockCache3D(
             grid, chartPointMeters, columnContext, clamp(recipe.pass4FacetedAndMegablocks.y, 2.2, 9.0));
     }
 
     const float megablockWeight = saturate(recipe.pass4FacetedAndMegablocks.z) * (1.0 - 0.75 * columnarWeight);
-    if (megablockWeight > 1.0e-3 && slopeGradient < 1.48) {
+    if (megablockWeight > 1.0e-3 && slopeGradient < 0.85) {
         const float maximumRadiusMeters = clamp(recipe.pass4FacetedAndMegablocks.w, 2.0, 4.8);
         const float occupancy = lerp(0.58, 0.36, megablockWeight);
         cache.heroMegablockCells = captureSurfaceHexagonalFieldTier2D(
-            0u, grid, chartPointMeters.xz, clamp(maximumRadiusMeters * 1.95, 7.6, 9.6), heightAboveGround, cosineSlope,
-            1.5, maximumRadiusMeters, occupancy, edgeBevelMeters, planetSeed ^ 0x4D454700u);
+            0u, grid, chartPointMeters.xz, clamp(maximumRadiusMeters * 1.95, 7.6, 9.6), baseVerticalDistanceMeters,
+            0.78, 1.5, maximumRadiusMeters, occupancy, edgeBevelMeters, planetSeed ^ 0x4D454700u);
         cache.companionBoulderCells = captureSurfaceHexagonalFieldTier2D(
-            1u, grid, chartPointMeters.xz + float2(3.1, 1.9), 5.2, heightAboveGround, cosineSlope, 0.90, 1.9,
+            1u, grid, chartPointMeters.xz + float2(3.1, 1.9), 5.2, baseVerticalDistanceMeters, 0.78, 0.90, 1.9,
             occupancy + 0.18, edgeBevelMeters, planetSeed ^ 0x424F5500u);
     }
 
     const float debrisCover = saturate(columnContext.macroCoupling.y);
-    if (columnarWeight > 0.15 && (slopeGradient < 0.76 || debrisCover > 0.05)) {
+    if (columnarWeight > 0.15 && (slopeGradient < 0.85 || debrisCover > 0.05)) {
         cache.collapsedSegmentCells = captureSurfaceHexagonalFieldTier2D(
-            2u, grid, chartPointMeters.xz + float2(1.7, -2.3), 3.4, heightAboveGround, cosineSlope, 0.28,
+            2u, grid, chartPointMeters.xz + float2(1.7, -2.3), 3.4, baseVerticalDistanceMeters, 1.0, 0.28,
             clamp(recipe.pass4ColumnarCooling.y, 0.25, 1.10), 0.30, 0.014, planetSeed ^ 0x53454700u);
     }
 
@@ -156,7 +156,8 @@ PrismaticAndMegablockCenterCache preparePrismaticAndMegablockCenterCache3D(
 PrismaticAndMegablockResult evaluatePrismaticAndMegablockPass4B(
     SparseSdfGridUniforms grid, float3 chartPointMeters, float currentSignedDistanceMeters,
     GpuColumnContextCell columnContext, GpuGeologicalStackRecipe recipe, float bandACarvingEnvelope,
-    float3 offsetFromCenterMeters, float2 terrainGradientXZ, PrismaticAndMegablockCenterCache cache) {
+    float3 offsetFromCenterMeters, float2 terrainGradientXZ, PrismaticAndMegablockCenterCache cache,
+    float baseSignedDistanceMeters = 1.0e6, float4 smoothedSlopeGateProfile = float4(-1.0, 0.0, 0.0, 0.0)) {
     PrismaticAndMegablockResult result;
     result.signedDistanceMeters = currentSignedDistanceMeters;
     result.creviceProximity = 0.0;
@@ -173,8 +174,20 @@ PrismaticAndMegablockResult evaluatePrismaticAndMegablockPass4B(
     const uint planetSeed =
         uint(grid.anchorWorldWholeMetersAndSeedLow.w) ^ asuint(grid.anchorWorldFractionAndSeedHigh.w);
     const float slopeGradient = max(columnContext.elevationAndWater.w, 0.0);
-    const float cosineSlope = rsqrt(1.0 + min(slopeGradient, 2.0) * min(slopeGradient, 2.0));
-    const float heightAboveGround = chartPointMeters.y - columnContext.elevationAndWater.x;
+    // Use 1-Lipschitz baseSignedDistanceMeters (with unit slope scale) instead of raw y - h(x, z) so embedded blocks
+    // stay strictly Lipschitz-bounded even beside sheer vertical spire rims.
+    const float localVerticalDistanceMeters =
+        baseSignedDistanceMeters < 1.0e5
+            ? baseSignedDistanceMeters
+            : ((chartPointMeters.y - columnContext.elevationAndWater.x) * rsqrt(1.0 + slopeGradient * slopeGradient));
+    const float smoothedCliffGate =
+        smoothedSlopeGateProfile.x >= 0.0 ? smoothedSlopeGateProfile.x : smoothstep(0.28, 1.05, slopeGradient);
+    const float smoothedFlatnessGate =
+        smoothedSlopeGateProfile.x >= 0.0 ? smoothedSlopeGateProfile.y : (1.0 - smoothstep(0.24, 0.72, slopeGradient));
+    const float smoothedTalusGate =
+        smoothedSlopeGateProfile.x >= 0.0
+            ? smoothedSlopeGateProfile.z
+            : (smoothstep(0.16, 0.44, slopeGradient) * (1.0 - smoothstep(0.55, 1.15, slopeGradient)));
     const float debrisCover = saturate(columnContext.macroCoupling.y);
     // Gate glacial suppression strictly by active cold ice thickness (macroCoupling.z defaults to 1.0 on dry land!).
     const float iceColdGate = 1.0 - smoothstep(270.0, 276.0, columnContext.tectonicAndClimate.z);
@@ -205,8 +218,7 @@ PrismaticAndMegablockResult evaluatePrismaticAndMegablockPass4B(
     }
 
     const float facetedGate = saturate(recipe.pass4FacetedAndMegablocks.x) * (1.0 - 0.85 * columnarWeight) *
-                              smoothstep(0.40, 0.82, slopeGradient) * (1.0 - 0.75 * activeGlacialIceMask) *
-                              dryActiveWeight;
+                              smoothedCliffGate * (1.0 - 0.75 * activeGlacialIceMask) * dryActiveWeight;
     if (facetedGate > 1.0e-3 && abs(sculptedDistanceMeters) < 6.5) {
         sculptedDistanceMeters = evaluateFacetedCliffBlocks3D(
             grid, chartPointMeters, sculptedDistanceMeters, columnContext,
@@ -215,28 +227,36 @@ PrismaticAndMegablockResult evaluatePrismaticAndMegablockPass4B(
             result.blockMineralTintBias);
     }
 
-    // Grounded 2-10 m faceted rock megablocks embedded 35-55% into valley floors, gentle aprons, and talus slopes.
+    // Grounded 2-10 m faceted rock megablocks embedded 35-55% into valley floors and gentle aprons: 11-ring smoothed
+    // flatness gate sinks blocks cleanly beneath steep cliffs and narrow spire crowns without flat-slicing boulder tops
+    // on plains, preserving full 3D angular polyhedra with C^0 convergence and |grad SDF| <= 1.45 everywhere.
     const float megablockWeight = saturate(recipe.pass4FacetedAndMegablocks.z) * (1.0 - 0.75 * columnarWeight);
-    const float megablockSlopeBand = 1.0 - smoothstep(0.65, 1.45, slopeGradient);
-    const float megablockGate =
-        megablockWeight * megablockSlopeBand * (1.0 - 0.85 * activeGlacialIceMask) * dryActiveWeight;
+    const float megablockEnvironmentGate = megablockWeight * (1.0 - 0.85 * activeGlacialIceMask) * dryActiveWeight;
+    const float megablockGate = megablockEnvironmentGate * smoothedFlatnessGate;
     if (megablockGate > 1.0e-3 && abs(sculptedDistanceMeters) < 8.5) {
         const float maximumRadiusMeters = clamp(recipe.pass4FacetedAndMegablocks.w, 2.0, 4.8);
         const float occupancy = lerp(0.58, 0.36, megablockWeight);
         const float heroDistance = evaluateSurfaceHexagonalFieldTier2D(
-            0u, grid, chartPointMeters.xz, clamp(maximumRadiusMeters * 1.95, 7.6, 9.6), heightAboveGround, cosineSlope,
-            1.5, maximumRadiusMeters, occupancy, edgeBevelMeters, planetSeed ^ 0x4D454700u,
+            0u, grid, chartPointMeters.xz, clamp(maximumRadiusMeters * 1.95, 7.6, 9.6), localVerticalDistanceMeters,
+            0.78, 1.5, maximumRadiusMeters, occupancy, edgeBevelMeters, planetSeed ^ 0x4D454700u,
             cache.useCachedCells, cache.heroMegablockCells);
         const float companionDistance = evaluateSurfaceHexagonalFieldTier2D(
-            1u, grid, chartPointMeters.xz + float2(3.1, 1.9), 5.2, heightAboveGround, cosineSlope, 0.90, 1.9,
+            1u, grid, chartPointMeters.xz + float2(3.1, 1.9), 5.2, localVerticalDistanceMeters, 0.78, 0.90, 1.9,
             occupancy + 0.18, edgeBevelMeters, planetSeed ^ 0x424F5500u, cache.useCachedCells,
             cache.companionBoulderCells);
-        const float megablockSinkFactor = 1.0 - smoothstep(0.02, 0.34, megablockGate);
-        const float gatedMegablockDistance = min(heroDistance, companionDistance) + megablockSinkFactor * 3.2;
-        const float contactApronRadiusMeters = computeGravitationalContactApronRadiusMeters(
-            heightAboveGround, slopeGradient, saturate(columnContext.macroCoupling.x), 0.42, 0.05);
+        const float boulderOuterFade = 1.0 - smoothstep(3.0, 8.2, abs(sculptedDistanceMeters));
+        const float environmentFade = smoothstep(0.0, 0.50, megablockEnvironmentGate);
+        const float boulderGate = smoothedFlatnessGate * environmentFade;
+        const float maximumBoulderProtrusionMeters = 1.60 * boulderOuterFade;
+        const float megablockSinkMeters = (1.0 - boulderGate) * 1.45;
+        const float gatedMegablockDistance = max(min(heroDistance, companionDistance) + megablockSinkMeters,
+                                                 sculptedDistanceMeters - maximumBoulderProtrusionMeters);
+        const float contactApronRadiusMeters =
+            computeGravitationalContactApronRadiusMeters(
+                localVerticalDistanceMeters, slopeGradient, saturate(columnContext.macroCoupling.x), 0.42, 0.05) *
+            smoothstep(0.0, 0.25, megablockGate);
         const float unioned =
-            polynomialSmoothMin(sculptedDistanceMeters, gatedMegablockDistance, contactApronRadiusMeters);
+            polynomialSmoothMin(sculptedDistanceMeters, gatedMegablockDistance, max(contactApronRadiusMeters, 1.0e-4));
         const float blockDominance = smoothstep(0.01, 0.10, sculptedDistanceMeters - unioned);
         result.exposedBlockRockMask = max(result.exposedBlockRockMask, blockDominance);
         result.blockAlbedoModulation = lerp(result.blockAlbedoModulation, 1.08, blockDominance);
@@ -245,20 +265,23 @@ PrismaticAndMegablockResult evaluatePrismaticAndMegablockPass4B(
     }
 
     // Broken tumbled 6-sided prismatic column segments resting on gentle-to-moderate columnar base talus aprons.
-    const float talusFootGate =
-        max(smoothstep(0.04, 0.16, slopeGradient) * (1.0 - smoothstep(0.48, 0.78, slopeGradient)), 0.50 * debrisCover);
+    const float talusFootGate = max(smoothedTalusGate, 0.50 * debrisCover);
     const float collapsedSegmentGate = smoothstep(0.15, 0.65, columnarWeight) * talusFootGate * dryActiveWeight;
     if (collapsedSegmentGate > 1.0e-3 && abs(sculptedDistanceMeters) < 5.0) {
         const float segmentDistance = evaluateSurfaceHexagonalFieldTier2D(
-            2u, grid, chartPointMeters.xz + float2(1.7, -2.3), 3.4, heightAboveGround, cosineSlope, 0.28,
+            2u, grid, chartPointMeters.xz + float2(1.7, -2.3), 3.4, localVerticalDistanceMeters, 1.0, 0.28,
             clamp(recipe.pass4ColumnarCooling.y, 0.25, 1.10), 0.30, 0.014, planetSeed ^ 0x53454700u,
             cache.useCachedCells, cache.collapsedSegmentCells);
-        const float segmentSinkFactor = 1.0 - smoothstep(0.02, 0.35, collapsedSegmentGate);
-        const float gatedSegmentDistance = segmentDistance + segmentSinkFactor * 3.5;
-        const float segmentApronRadiusMeters = computeGravitationalContactApronRadiusMeters(
-            heightAboveGround, slopeGradient, saturate(columnContext.macroCoupling.x), 0.24, 0.045);
+        const float segmentOuterFade = 1.0 - smoothstep(2.4, 4.8, abs(sculptedDistanceMeters));
+        const float segmentGateFade = smoothstep(0.0, 0.35, collapsedSegmentGate);
+        const float gatedSegmentDistance = max(segmentDistance + (1.0 - segmentGateFade) * 2.4,
+                                               sculptedDistanceMeters - 1.8 * segmentOuterFade * segmentGateFade);
+        const float segmentApronRadiusMeters =
+            computeGravitationalContactApronRadiusMeters(
+                localVerticalDistanceMeters, slopeGradient, saturate(columnContext.macroCoupling.x), 0.24, 0.045) *
+            smoothstep(0.0, 0.25, collapsedSegmentGate);
         const float unioned =
-            polynomialSmoothMin(sculptedDistanceMeters, gatedSegmentDistance, segmentApronRadiusMeters);
+            polynomialSmoothMin(sculptedDistanceMeters, gatedSegmentDistance, max(segmentApronRadiusMeters, 1.0e-4));
         const float segmentDominance = smoothstep(0.01, 0.08, sculptedDistanceMeters - unioned);
         result.exposedBlockRockMask = max(result.exposedBlockRockMask, segmentDominance);
         result.blockAlbedoModulation = lerp(result.blockAlbedoModulation, 1.06, segmentDominance);

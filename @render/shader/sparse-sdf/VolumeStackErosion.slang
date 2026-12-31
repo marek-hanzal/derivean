@@ -20,7 +20,8 @@ DifferentialErosionResult evaluateDifferentialErosion3D(SparseSdfGridUniforms gr
                                                         StratigraphicWarpSample warpSample,
                                                         StratigraphicHorizonSample horizonSample,
                                                         float bandACarvingEnvelope,
-                                                        float4 terraceStepProfile = float4(0.0, 0.0, 0.0, 0.0)) {
+                                                        float4 terraceStepProfile = float4(0.0, 0.0, 0.0, 0.0),
+                                                        float4 smoothedSlopeGateProfile = float4(-1.0, 0.0, 0.0, 0.0)) {
     DifferentialErosionResult result;
     result.signedDistanceMeters = baseSignedDistanceMeters;
     result.undercutRecessWeight = 0.0;
@@ -42,18 +43,25 @@ DifferentialErosionResult evaluateDifferentialErosion3D(SparseSdfGridUniforms gr
     }
 
     const float slopeGradient = max(columnContext.elevationAndWater.w, 0.0);
-    const float cliffWallGate = smoothstep(0.24, 0.72, slopeGradient);
+    const float cliffWallGate =
+        smoothedSlopeGateProfile.x >= 0.0 ? smoothedSlopeGateProfile.x : smoothstep(0.28, 1.05, slopeGradient);
     const float exposureGain = lerp(0.45, 1.0, saturate(columnContext.gatesAndExposure.w));
-    // Bound vertical isosurface displacement DeltaY = DeltaD * sqrt(1 + slope^2) on sheer near-vertical walls
-    // (slope > 2.0) so normal-space undercuts stay within CPU brick margins (<= 14 m vertical) and never sever thin
-    // spires.
-    const float steepSlopeAttenuation = min(1.0, 1.55 * rsqrt(1.0 + slopeGradient * slopeGradient));
+    // Bound vertical isosurface displacement on sheer near-vertical walls and cap recess/protrusion relative to bed
+    // thickness using 7-ring smoothed slope gates so |grad SDF| stays strictly <= 1.65 without severing thin spires.
+    const float steepSlopeAttenuation = smoothedSlopeGateProfile.x >= 0.0
+                                            ? smoothedSlopeGateProfile.w
+                                            : min(1.0, 1.55 * rsqrt(1.0 + slopeGradient * slopeGradient));
+    const float safeSubStrataScaleMeters = max(recipe.pass2Horizons.w, 2.2);
+    const float boundedRecessCapacityMeters =
+        min(min(max(recipe.pass2And3Carving.z, 0.0), 0.17 * safeSubStrataScaleMeters), 0.70);
+    const float boundedProtrusionCapacityMeters =
+        min(min(max(recipe.pass2And3Carving.w, 0.0), 0.10 * safeSubStrataScaleMeters), 0.44);
 
     // Soft-bed inward undercut recess vs. hard-bed outward caprock protrusion (gate 3D noises strictly when active!).
-    const float softBedFactor = 1.0 - smoothstep(0.24, 0.52, horizonSample.hardness);
-    const float hardBedFactor = smoothstep(0.58, 0.84, horizonSample.hardness);
-    const float rawRecessAmplitude = max(recipe.pass2And3Carving.z, 0.0) * softBedFactor * cliffWallGate;
-    const float rawProtrusionAmplitude = max(recipe.pass2And3Carving.w, 0.0) * hardBedFactor * cliffWallGate;
+    const float softBedFactor = 1.0 - smoothstep(0.08, 0.62, horizonSample.hardness);
+    const float hardBedFactor = smoothstep(0.42, 0.94, horizonSample.hardness);
+    const float rawRecessAmplitude = boundedRecessCapacityMeters * softBedFactor * cliffWallGate;
+    const float rawProtrusionAmplitude = boundedProtrusionCapacityMeters * hardBedFactor * cliffWallGate;
     float recessDepthMeters = 0.0;
     float protrusionMeters = 0.0;
     if (rawRecessAmplitude > 1.0e-4 || rawProtrusionAmplitude > 1.0e-4) {
@@ -65,9 +73,11 @@ DifferentialErosionResult evaluateDifferentialErosion3D(SparseSdfGridUniforms gr
             0.35 * evaluateExactWorldLockedNoiseSigned(grid, warpSample.warpedChartPointMeters, gullyScale, 0xA19273u);
         const float windBoost =
             windStrength > 1.0e-4
-                ? (1.0 + 0.35 * windStrength *
-                             (0.5 + 0.5 * evaluateExactWorldLockedNoiseSigned(grid, warpSample.warpedChartPointMeters,
-                                                                              gullyScale * 0.55, 0xB2A384u)))
+                ? lerp(1.0,
+                       0.75 + 0.25 * (0.5 + 0.5 * evaluateExactWorldLockedNoiseSigned(
+                                                       grid, warpSample.warpedChartPointMeters, gullyScale * 0.55,
+                                                       0xB2A384u)),
+                       windStrength)
                 : 1.0;
         const float commonGain = exposureGain * gullyVariation * windBoost * steepSlopeAttenuation;
         recessDepthMeters = rawRecessAmplitude * commonGain;
@@ -83,8 +93,7 @@ DifferentialErosionResult evaluateDifferentialErosion3D(SparseSdfGridUniforms gr
     if (maximumLipOverhang > 1.0e-3) {
         fluteNoise = 0.65 + 0.35 * evaluateExactWorldLockedNoiseSigned(grid, chartPointMeters, 2.8, 0xC3B495u);
         if (!useThreeDimensionalTerraceLedge) {
-            const float heightOffset = chartPointMeters.y - columnContext.elevationAndWater.x;
-            const float lipBand = exp(-heightOffset * heightOffset * 1.45);
+            const float lipBand = exp(-baseSignedDistanceMeters * baseSignedDistanceMeters * 1.45);
             precipitateLipMeters = maximumLipOverhang * lipBand * fluteNoise * cliffWallGate * steepSlopeAttenuation;
         }
     }
@@ -103,12 +112,15 @@ DifferentialErosionResult evaluateDifferentialErosion3D(SparseSdfGridUniforms gr
             fluteNoise, result.undercutRecessWeight, result.ledgeProtrusionWeight);
     }
 
-    // Stress-locked 3D basal arch / rock window aperture carved strictly beneath thick competent caprock lintels.
+    // Stress-locked 3D basal alcove overhang recess carved strictly beneath thick competent caprock lintels: uses a
+    // bounded strictly-monotonic inward recess (zero hollow eggshell portals, zero parallel paper-curtain strips,
+    // smooth C^1 cliff gate, L <= 1.25).
     const float archHeightMeters = recipe.pass3OverhangAndArch.z;
     const float archSpanMeters = recipe.pass3OverhangAndArch.w;
     const float archCellSpacing = recipe.pass3ArchAndPrecipitate.x;
     const float archFloorClearance = recipe.pass3ArchAndPrecipitate.y;
-    if (archHeightMeters > 0.5 && archSpanMeters > 0.5 && archCellSpacing > 2.0 && cliffWallGate > 0.25) {
+    const float smoothAlcoveCliffGate = smoothstep(0.28, 0.92, cliffWallGate);
+    if (archHeightMeters > 0.5 && archSpanMeters > 0.5 && archCellSpacing > 2.0 && smoothAlcoveCliffGate > 1.0e-4) {
         int3 archCell;
         float3 archFraction;
         computeExactWorldLockedLatticeCoordinates(grid, float3(chartPointMeters.x, 0.0, chartPointMeters.z),
@@ -126,29 +138,20 @@ DifferentialErosionResult evaluateDifferentialErosion3D(SparseSdfGridUniforms gr
             const float heightInArch = chartPointMeters.y - archFloorMeters;
             const float halfSpan = max(archSpanMeters * 0.5, 0.5);
             const float halfHeight = max(archHeightMeters * 0.5, 0.5);
-            // Smooth parabolic arch opening running along dip axis through broad basal buttresses without severing
-            // narrow standalone spires.
             const float normalizedX = strikeDistance / halfSpan;
             const float normalizedY = (heightInArch - halfHeight * 0.85) / halfHeight;
-            const float archCrossSection = (sqrt(normalizedX * normalizedX + normalizedY * normalizedY) - 1.0) *
-                                           min(halfSpan, halfHeight);
-            const float floorCut = -(heightInArch);
+            const float radialDistance = sqrt(normalizedX * normalizedX + normalizedY * normalizedY);
+            const float floorWeight = smoothstep(0.0, 0.35, heightInArch / halfHeight);
             const float tunnelLength = max(archSpanMeters * 0.90, 3.5);
-            const float tunnelDepthCut = dipDistance - tunnelLength;
-            const float apertureSignedDistance = max(max(archCrossSection, floorCut), tunnelDepthCut);
-            // Require a thick competent lintel above the aperture and gate by verticalEnvelope so the SDF remains
-            // strictly C^1 continuous across the verticalEnvelope outer cutoff (zero 33 m sign flip).
+            const float dipEnvelope = 1.0 - smoothstep(0.45, 1.0, dipDistance / tunnelLength);
+            const float alcoveProfile = (1.0 - smoothstep(0.0, 1.0, radialDistance)) * floorWeight * dipEnvelope;
             const float lintelSafety = smoothstep(
                 8.0, 18.0, (columnContext.elevationAndWater.x - 4.0) - (archFloorMeters + archHeightMeters));
-            const float effectiveArchWeight = lintelSafety * carvingGate * cliffWallGate * verticalEnvelope;
-            if (effectiveArchWeight > 1.0e-4) {
-                const float archCarvedDistance =
-                    polynomialSmoothMax(sculptedDistance, -apertureSignedDistance, 0.55);
-                const float carvedWithArch = lerp(sculptedDistance, archCarvedDistance, effectiveArchWeight);
-                if (carvedWithArch > sculptedDistance + 0.02) {
-                    result.archWallWeight = saturate((carvedWithArch - sculptedDistance) * 0.85);
-                }
-                sculptedDistance = carvedWithArch;
+            const float alcoveDepthMeters = min(halfSpan * 0.28, 0.95) * alcoveProfile * lintelSafety * carvingGate *
+                                            smoothAlcoveCliffGate * verticalEnvelope * steepSlopeAttenuation;
+            if (alcoveDepthMeters > 1.0e-4) {
+                sculptedDistance += alcoveDepthMeters;
+                result.archWallWeight = saturate(alcoveDepthMeters * 1.15);
             }
         }
     }
@@ -184,10 +187,11 @@ DifferentialErosionSlowCache captureDifferentialErosionSlowCache3D(SparseSdfGrid
     const float gullyScale = max(recipe.pass3OverhangAndArch.y, 2.0);
     const float gullyVariation =
         0.65 + 0.35 * evaluateExactWorldLockedNoiseSigned(grid, warpSample.warpedChartPointMeters, gullyScale, 0xA19273u);
-    const float windBoost =
-        1.0 + 0.35 * windStrength *
-                  (0.5 + 0.5 * evaluateExactWorldLockedNoiseSigned(grid, warpSample.warpedChartPointMeters,
-                                                                   gullyScale * 0.55, 0xB2A384u));
+    const float windBoost = lerp(
+        1.0,
+        0.75 + 0.25 * (0.5 + 0.5 * evaluateExactWorldLockedNoiseSigned(grid, warpSample.warpedChartPointMeters,
+                                                                       gullyScale * 0.55, 0xB2A384u)),
+        windStrength);
     cache.gullyWindMultiplier = gullyVariation * windBoost;
     if (max(recipe.pass3ArchAndPrecipitate.z, 0.0) > 1.0e-3) {
         cache.fluteNoise =
@@ -215,21 +219,25 @@ float evaluateDifferentialErosionDistanceFromSlowCache3D(float3 chartPointMeters
         return baseSignedDistanceMeters;
     }
     const float slopeGradient = max(columnContext.elevationAndWater.w, 0.0);
-    const float cliffWallGate = smoothstep(0.24, 0.72, slopeGradient);
+    const float cliffWallGate = smoothstep(0.28, 1.05, slopeGradient);
     const float exposureGain = lerp(0.45, 1.0, saturate(columnContext.gatesAndExposure.w));
     const float steepSlopeAttenuation = min(1.0, 1.55 * rsqrt(1.0 + slopeGradient * slopeGradient));
-    const float softBedFactor = 1.0 - smoothstep(0.24, 0.52, horizonSample.hardness);
-    const float hardBedFactor = smoothstep(0.58, 0.84, horizonSample.hardness);
+    const float safeSubStrataScaleMeters = max(recipe.pass2Horizons.w, 2.2);
+    const float boundedRecessCapacityMeters =
+        min(min(max(recipe.pass2And3Carving.z, 0.0), 0.17 * safeSubStrataScaleMeters), 0.70);
+    const float boundedProtrusionCapacityMeters =
+        min(min(max(recipe.pass2And3Carving.w, 0.0), 0.10 * safeSubStrataScaleMeters), 0.44);
+    const float softBedFactor = 1.0 - smoothstep(0.08, 0.62, horizonSample.hardness);
+    const float hardBedFactor = smoothstep(0.42, 0.94, horizonSample.hardness);
     const float commonGain = cliffWallGate * exposureGain * slowCache.gullyWindMultiplier * steepSlopeAttenuation;
-    const float recessDepthMeters = max(recipe.pass2And3Carving.z, 0.0) * softBedFactor * commonGain;
-    const float protrusionMeters = max(recipe.pass2And3Carving.w, 0.0) * hardBedFactor * commonGain;
+    const float recessDepthMeters = boundedRecessCapacityMeters * softBedFactor * commonGain;
+    const float protrusionMeters = boundedProtrusionCapacityMeters * hardBedFactor * commonGain;
     float precipitateLipMeters = 0.0;
     const float maximumLipOverhang = max(recipe.pass3ArchAndPrecipitate.z, 0.0);
     if (maximumLipOverhang > 1.0e-3) {
-        const float heightOffset = chartPointMeters.y - columnContext.elevationAndWater.x;
         precipitateLipMeters =
-            maximumLipOverhang * exp(-heightOffset * heightOffset * 1.45) * slowCache.fluteNoise * cliffWallGate *
-            steepSlopeAttenuation;
+            maximumLipOverhang * exp(-baseSignedDistanceMeters * baseSignedDistanceMeters * 1.45) *
+            slowCache.fluteNoise * cliffWallGate * steepSlopeAttenuation;
     }
     return baseSignedDistanceMeters +
            (recessDepthMeters - protrusionMeters - precipitateLipMeters) * carvingGate * verticalEnvelope;

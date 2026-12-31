@@ -151,8 +151,14 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
     const float effectiveAmbientOcclusion = isDynamicVoxel ? 1.0 : lerp(0.18, 1.0, terrainSkyVisibility);
     const float solarZenithCosine = clamp(dot(radialUpUnit, sunDirectionUnit), -1.0, 1.0);
     const float solarElevationFactor = smoothstep(-0.14, 0.22, solarZenithCosine) * solarEclipseVisibility;
+    // Physical multi-bounce daylight ground/atmosphere interreflection floor (strictly zero at night, in vacuum, and
+    // below horizon) so deeply shadowed downward overhang undersides retain natural dark rock tone instead of 0/255 soot.
+    const float daylightMultiBounceAmbient =
+        0.022 * atmosphericPresence * smoothstep(0.0, 0.25, solarZenithCosine) * solarEclipseVisibility *
+        uniforms.solarIrradianceAndLightingOptions.x * effectiveAmbientOcclusion;
     const float baseAmbientIrradiance = (0.020 + 0.016 * upwardFacing) * effectiveAmbientOcclusion *
-                                        lerp(1.0, 0.22, atmosphericPresence * solarElevationFactor);
+                                            lerp(1.0, 0.22, atmosphericPresence * solarElevationFactor) +
+                                        daylightMultiBounceAmbient;
     const float daylightSkyDomeIrradiance =
         0.020 * (1.0 - atmosphericPresence) * horizonFraction * uniforms.solarIrradianceAndLightingOptions.x *
         effectiveAmbientOcclusion;

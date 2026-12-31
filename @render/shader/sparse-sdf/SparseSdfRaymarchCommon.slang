@@ -1,4 +1,4 @@
-// Cohesive Band A Sparse SDF lookup, slab-exit & brick-atlas normal/curvature header (620 lines): cascaded 4-ring
+// Cohesive Band A Sparse SDF lookup, slab-exit & brick-atlas normal/curvature header (658 lines): cascaded 4-ring
 // power-of-two indirection clipmap lookup with cached brick-origin texture coordinates, hardware trilinear 9x9x9
 // R16_FLOAT brick pool sampling, smooth cross-ring border blending, bottom-up empty-air skip, and 5-tap curvature.
 #pragma once
@@ -327,6 +327,14 @@ float computeClampedSecantMidpointMeters(float lowDistanceMeters, float highDist
     return lerp(lowDistanceMeters, highDistanceMeters, fraction);
 }
 
+// Final root interpolation without [0.15, 0.85] clamping so consecutive sphere-tracing step contours stay C^0 smooth.
+float computeUnclampedSecantRootMeters(float lowDistanceMeters, float highDistanceMeters, float lowValueMeters,
+                                       float highValueMeters) {
+    const float denominator = lowValueMeters - highValueMeters;
+    const float fraction = denominator > 1.0e-5 ? saturate(lowValueMeters / denominator) : 0.5;
+    return lerp(lowDistanceMeters, highDistanceMeters, fraction);
+}
+
 void updateRootBracketInterval(float sampleDistanceMeters, float sampleValueMeters, inout float lowDistanceInOut,
                                inout float lowValueInOut, inout float highDistanceInOut, inout float highValueInOut) {
     if (sampleValueMeters > 0.0) {
@@ -585,7 +593,37 @@ float3 evaluateSparseSdfBrickAtlasNormalAndCurvatureChart(SparseSdfGridUniforms 
             grid, brickAtlas, indirectionClipmap, hitChartPointMeters + tetrahedronOffsetThree * gradientStepMeters,
             indirectionCache, allTapsValid);
         if (!allTapsValid) {
-            return macroNormalChartUnit;
+            // Stay inside the valid allocated center brick rather than snapping abruptly to 2.5D macroNormalChartUnit
+            // on 3D overhang undersides or tower rims bordering EmptyAir / SolidInterior bricks!
+            const float clampedStepCells = min(stepCells, 3.5);
+            const float3 safeCenterCell = clamp(
+                centerLocalCell, float3(clampedStepCells, clampedStepCells, clampedStepCells),
+                float3(8.0 - clampedStepCells, 8.0 - clampedStepCells, 8.0 - clampedStepCells));
+            const float3 brickOriginTextureCoordinate = computeSparseSdfBrickOriginTextureCoordinate(centerQuery.slotIndex);
+            distanceZero =
+                brickAtlas
+                    .SampleLevel(computeSparseSdfAtlasTextureCoordinatesFromOrigin(
+                                     brickOriginTextureCoordinate, safeCenterCell + tetrahedronOffsetZero * clampedStepCells),
+                                 0.0)
+                    .r;
+            distanceOne =
+                brickAtlas
+                    .SampleLevel(computeSparseSdfAtlasTextureCoordinatesFromOrigin(
+                                     brickOriginTextureCoordinate, safeCenterCell + tetrahedronOffsetOne * clampedStepCells),
+                                 0.0)
+                    .r;
+            distanceTwo =
+                brickAtlas
+                    .SampleLevel(computeSparseSdfAtlasTextureCoordinatesFromOrigin(
+                                     brickOriginTextureCoordinate, safeCenterCell + tetrahedronOffsetTwo * clampedStepCells),
+                                 0.0)
+                    .r;
+            distanceThree =
+                brickAtlas
+                    .SampleLevel(computeSparseSdfAtlasTextureCoordinatesFromOrigin(
+                                     brickOriginTextureCoordinate, safeCenterCell + tetrahedronOffsetThree * clampedStepCells),
+                                 0.0)
+                    .r;
         }
     }
 

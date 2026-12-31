@@ -245,6 +245,6 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
 
     const float rawVisibility = weightAccumulator > 1.0e-4 ? saturate(visibilityAccumulator / weightAccumulator) : 1.0;
     const float distanceFadeWeight = 1.0 - smoothstep(fadeStartMeters, fadeEndMeters, centerLinearDepthMeters);
-    const float resolvedOcclusion = lerp(1.0, rawVisibility, distanceFadeWeight);
+    const float resolvedOcclusion = lerp(1.0, lerp(0.05, 1.0, rawVisibility), distanceFadeWeight);
     rawOcclusionAndDepthOutput.Store(threadIdentifier.xy, float2(resolvedOcclusion, min(centerLinearDepthMeters, 65000.0)));
 }

@@ -1,4 +1,4 @@
-// Cohesive unified 7-ring toroidal 2D ColumnContextClipmap bilinear sampler (471 lines) with 8-cell C^1 cross-ring
+// Cohesive unified 7-ring toroidal 2D ColumnContextClipmap bilinear sampler (470 lines) with 8-cell C^1 cross-ring
 // boundary blending, slim field-by-field loads, shared Band A<->B macro-normal/curvature sampling, and terrace step
 // profile lookup shared across Band A/B/C, collision bubble, fluid, and surfels.
 #pragma once
@@ -123,7 +123,7 @@ uint loadColumnPackedMetadataFromBuffer(ColumnContextClipmapBuffer clipmapBuffer
 #endif
 }
 
-// Returns 0 = none, 1 = columnar cooling prisms, 2 = faceted cliffs / embedded megablocks (slope-culled!).
+// Returns 0 = none, 1 = columnar cooling prisms, 2 = close-range gentle-terrain embedded megablocks (slope-culled!).
 uint loadRecipeSharpFeatureKindForSlope(GeologicalStackRecipeBuffer recipeBuffer, uint recipeIndex,
                                         float slopeGradient) {
 #ifdef DERIVEAN_DXIL
@@ -138,8 +138,7 @@ uint loadRecipeSharpFeatureKindForSlope(GeologicalStackRecipeBuffer recipeBuffer
         return slopeGradient > 0.03 ? 1u : 0u;
     }
     const bool hasMegablocks = pass4FacetedAndMegablocks.z > 0.05;
-    const bool hasFaceted = pass4FacetedAndMegablocks.x > 0.05;
-    if (hasMegablocks || (hasFaceted && slopeGradient > 0.34)) {
+    if (hasMegablocks && slopeGradient < 0.78) {
         return 2u;
     }
     return 0u;

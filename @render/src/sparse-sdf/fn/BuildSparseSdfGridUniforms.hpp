@@ -96,7 +96,7 @@ namespace derivean::render::sparseSdf::detail {
         for (const GpuGeologicalStackRecipe& recipe : clipmapState.gpuRecipes) {
             if (recipe.pass4ColumnarCooling.x > 0.15f) {
                 hasColumnarRecipes = true;
-            } else if (recipe.pass4FacetedAndMegablocks.x > 0.05f || recipe.pass4FacetedAndMegablocks.z > 0.05f) {
+            } else if (recipe.pass4FacetedAndMegablocks.z > 0.05f) {
                 hasFacetedRecipes = true;
             }
         }

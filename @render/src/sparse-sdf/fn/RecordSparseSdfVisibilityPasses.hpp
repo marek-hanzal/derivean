@@ -131,11 +131,10 @@ namespace derivean::render::sparseSdf::detail {
             SDL_DispatchGPUComputeIndirect(sharpPass, resources.sharpTileIndirectDispatchBuffer, 0U);
         }
         if (facetedSharpEnabled) {
-            const std::array<SDL_GPUBuffer*, 4U> facetedBuffers{
-                resources.columnContextClipmapBuffer, resources.stackRecipesBuffer, resources.stratigraphyRecordsBuffer,
-                resources.sharpTileRecordsBuffer};
+            const std::array<SDL_GPUBuffer*, 3U> facetedBuffers{
+                resources.columnContextClipmapBuffer, resources.stackRecipesBuffer, resources.sharpTileRecordsBuffer};
             SDL_BindGPUComputePipeline(sharpPass, resources.refineFacetedSharpPipeline);
-            SDL_BindGPUComputeStorageBuffers(sharpPass, 0U, facetedBuffers.data(), 4U);
+            SDL_BindGPUComputeStorageBuffers(sharpPass, 0U, facetedBuffers.data(), 3U);
             SDL_DispatchGPUComputeIndirect(sharpPass, resources.sharpTileIndirectDispatchBuffer, 16U);
         }
         SDL_EndGPUComputePass(sharpPass);

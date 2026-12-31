@@ -3,6 +3,7 @@
 // active fluid, consolidated sea-ice, and molten surface support parity.
 // Uses one thread per (x, z) column with groupshared pair packing so every packed uint32 word is written ONCE to the
 // write-only storage buffer (zero read-modify-write |= undefined behavior, 2x thread occupancy).
+#include "sparse-sdf/SparseSdfCliffDistanceEnvelope.slang"
 #include "sparse-sdf/SparseSdfClipmapSampling.slang"
 #include "sparse-sdf/VolumeStackEvaluate.slang"
 
@@ -44,6 +45,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupThread
     GpuColumnContextCell columnContext = (GpuColumnContextCell)0;
     float2 terrainGradientXZ = float2(0.0, 0.0);
     float4 terraceStepProfile = float4(0.0, 0.0, 0.0, 0.0);
+    ColumnCliffDistanceStencil cliffDistanceStencil = makeDefaultColumnCliffDistanceStencil(0.0, 0.0);
     GpuGeologicalStackRecipe recipe = (GpuGeologicalStackRecipe)0;
     uint stratigraphyIndex = 0u;
 
@@ -58,6 +60,9 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupThread
         stratigraphyIndex = (packedMetadata >> 10u) & 0x3FFu;
         terraceStepProfile = sampleHorizontalTerraceStepProfile(
             gridUniforms, columnContextClipmap, float2(eastMeters, southMeters), recipe.pass3ArchAndPrecipitate.z);
+        cliffDistanceStencil = sampleColumnCliffDistanceStencil(
+            gridUniforms, columnContextClipmap, float2(eastMeters, southMeters), columnContext.elevationAndWater.x,
+            max(columnContext.elevationAndWater.w, 0.0));
         const uint columnFlags = (packedMetadata >> 24u) & 0xFFu;
         const bool isSolidifiedFluidSurface =
             ((columnFlags & (sparseSdfColumnFlagConsolidatedSeaIce | sparseSdfColumnFlagMoltenPlate)) != 0u);
@@ -76,9 +81,12 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupThread
         if (columnInBounds) {
             const float elevationMeters = bubbleUniforms.originChartAndSpacingMeters.y + float(yIndex) * spacingMeters;
             const float3 chartPointMeters = float3(eastMeters, elevationMeters, southMeters);
+            const float baseEuclideanSignedDistanceMeters =
+                evaluateColumnCliffEuclideanSignedDistanceMeters(elevationMeters, cliffDistanceStencil);
             float signedDistanceMeters = evaluateVolumeStackSignedDistanceMeters(
                 gridUniforms, chartPointMeters, columnContext, recipe, stratigraphyRecords, stratigraphyIndex,
-                canonicalFilterWidthMeters, 1.0, terrainGradientXZ, terraceStepProfile);
+                canonicalFilterWidthMeters, 1.0, terrainGradientXZ, terraceStepProfile, true,
+                baseEuclideanSignedDistanceMeters, cliffDistanceStencil.smoothedSlopeGateProfile);
             if (fluidSupportBlend > 1.0e-4) {
                 const float rockDepthFade = smoothstep(-0.75, 0.0, signedDistanceMeters);
                 const float boundedFluidSupportDistanceMeters = max(

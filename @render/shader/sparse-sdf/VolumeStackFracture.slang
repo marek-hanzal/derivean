@@ -1,4 +1,4 @@
-// Cohesive VolumeStack Pass 4 (253 lines): conjugate 3D brittle joint sets, block facet breakup, and sharp V-slot
+// Cohesive VolumeStack Pass 4 (267 lines): conjugate 3D brittle joint sets, block facet breakup, and sharp V-slot
 // crevice carving, with precomputed world-space joint plane basis & segment-break caching for Band A normal taps.
 #pragma once
 
@@ -60,17 +60,18 @@ float evaluatePrecomputedJointPlaneCreviceDepth(float3 localWorldPointMeters, Pr
     const float normalizedCycle =
         frac(axis.anchorWholeCycles + dot(localWorldPointMeters, axis.worldNormalUnit) * axis.inverseSpacingMeters);
     const float rawDistanceToPlaneMeters = min(normalizedCycle, 1.0 - normalizedCycle) * axis.spacingMeters;
-    const float halfWidthMeters = max(apertureMeters * 0.55 + bevelMeters, 0.06);
+    const float effectiveApertureMeters = min(apertureMeters, 0.14);
+    const float halfWidthMeters = max(effectiveApertureMeters * 3.40 + bevelMeters, 0.28);
     if (rawDistanceToPlaneMeters >= halfWidthMeters * 2.4) {
         return 0.0;
     }
-    // Smooth the C^0 plane cusp with a bevel floor so analytical SDF normals never snap across zero-width slits.
+    // Smooth the C^0 plane cusp with a bevel floor and Lipschitz-bounded width/profile so |grad crevice| <= 0.27.
     const float distanceToPlaneMeters =
         sqrt(rawDistanceToPlaneMeters * rawDistanceToPlaneMeters + bevelMeters * bevelMeters * 0.35);
     const float slotProfile = 1.0 - smoothstep(0.0, halfWidthMeters, distanceToPlaneMeters);
     const float shoulderProfile = 1.0 - smoothstep(0.0, halfWidthMeters * 2.2, distanceToPlaneMeters);
     proximityOut = shoulderProfile;
-    return apertureMeters * (0.72 * slotProfile * slotProfile + 0.28 * shoulderProfile);
+    return effectiveApertureMeters * (0.35 * slotProfile + 0.65 * shoulderProfile);
 }
 
 FractureCenterCache prepareFractureCenterCacheWithContext3D(
@@ -132,7 +133,8 @@ FractureCenterCache prepareFractureCenterCache3D(SparseSdfGridUniforms grid, flo
 
 float evaluateConjugateFractureGate(float currentSignedDistanceMeters, GpuColumnContextCell columnContext,
                                     GpuGeologicalStackRecipe recipe, StratigraphicWarpSample warpSample,
-                                    StratigraphicHorizonSample horizonSample, float bandACarvingEnvelope) {
+                                    StratigraphicHorizonSample horizonSample, float bandACarvingEnvelope,
+                                    float4 smoothedSlopeGateProfile = float4(-1.0, 0.0, 0.0, 0.0)) {
     const float columnarAttenuation = 1.0 - smoothstep(0.15, 0.55, saturate(recipe.pass4ColumnarCooling.x));
     const float activeWeight = saturate(columnContext.gatesAndExposure.z) * bandACarvingEnvelope * columnarAttenuation;
     const float nearSurfaceMask = 1.0 - smoothstep(2.5, 9.0, abs(currentSignedDistanceMeters));
@@ -144,11 +146,13 @@ float evaluateConjugateFractureGate(float currentSignedDistanceMeters, GpuColumn
         saturate(horizonSample.brittleness * (0.45 + 0.55 * damage) + 0.20 * warpSample.faultProximity);
     const float breakupThreshold = saturate(recipe.pass4And5Talus.x);
     const float slopeGradient = max(columnContext.elevationAndWater.w, 0.0);
-    // Suppress vertical joint slits completely on gentle soil-capped hilltops (slope < 0.35) while retaining crisp
-    // fractures on steep cliff walls and subtle joints on barren rocky flats.
+    // Suppress vertical joint slits completely on gentle soil-capped hilltops while using 7-ring smoothed cliff gates
+    // so steep rims never create sharp horizontal slope-gate discontinuities.
     const float soilMantleMask =
         smoothstep(0.02, 0.15, max(recipe.pass5Soil.y, 0.0)) * saturate(columnContext.gatesAndExposure.x);
-    const float exposedRockSlopeGate = lerp(lerp(0.14, 0.0, soilMantleMask), 1.0, smoothstep(0.35, 0.80, slopeGradient));
+    const float smoothedCliffSlopeGate =
+        smoothedSlopeGateProfile.x >= 0.0 ? smoothedSlopeGateProfile.x : smoothstep(0.28, 1.05, slopeGradient);
+    const float exposedRockSlopeGate = lerp(lerp(0.14, 0.0, soilMantleMask), 1.0, smoothedCliffSlopeGate);
     return smoothstep(breakupThreshold * 0.45, breakupThreshold + 0.30, effectiveBrittleness) *
            lerp(0.35, 1.0, saturate(columnContext.gatesAndExposure.y)) * exposedRockSlopeGate * activeWeight *
            nearSurfaceMask;
@@ -158,7 +162,8 @@ FractureBreakupResult evaluateFractureBreakupFromCache3D(
     SparseSdfGridUniforms grid, float3 chartPointMeters, float currentSignedDistanceMeters,
     GpuColumnContextCell columnContext, GpuGeologicalStackRecipe recipe, StratigraphicWarpSample warpSample,
     StratigraphicHorizonSample horizonSample, float bandACarvingEnvelope, FractureCenterCache cache,
-    float3 offsetFromCenterMeters, float2 terrainGradientXZ = float2(0.0, 0.0)) {
+    float3 offsetFromCenterMeters, float2 terrainGradientXZ = float2(0.0, 0.0),
+    float baseSignedDistanceMeters = 1.0e6, float4 smoothedSlopeGateProfile = float4(-1.0, 0.0, 0.0, 0.0)) {
     FractureBreakupResult result;
     result.signedDistanceMeters = currentSignedDistanceMeters;
     result.fractureProximity = warpSample.faultProximity * bandACarvingEnvelope;
@@ -169,7 +174,8 @@ FractureBreakupResult evaluateFractureBreakupFromCache3D(
     const float fractureAperture = max(recipe.pass4FracturePrimary.w, 0.0);
     if (cache.jointSetCount > 0u && fractureAperture > 1.0e-4) {
         const float fractureGate = evaluateConjugateFractureGate(
-            currentSignedDistanceMeters, columnContext, recipe, warpSample, horizonSample, bandACarvingEnvelope);
+            currentSignedDistanceMeters, columnContext, recipe, warpSample, horizonSample, bandACarvingEnvelope,
+            smoothedSlopeGateProfile);
         const float slopeGradient = max(columnContext.elevationAndWater.w, 0.0);
         if (fractureGate > 1.0e-4) {
             const float3 warpedPoint = warpSample.warpedChartPointMeters;
@@ -204,7 +210,9 @@ FractureBreakupResult evaluateFractureBreakupFromCache3D(
             const float segmentBreak =
                 saturate(cache.segmentBreakValueAndGradient.x +
                          dot(cache.segmentBreakValueAndGradient.yzw, offsetFromCenterMeters));
-            const float steepFractureAttenuation = min(1.0, 2.0 * rsqrt(1.0 + slopeGradient * slopeGradient));
+            const float steepFractureAttenuation = smoothedSlopeGateProfile.x >= 0.0
+                                                       ? smoothedSlopeGateProfile.w
+                                                       : min(1.0, 1.55 * rsqrt(1.0 + slopeGradient * slopeGradient));
             const float appliedCreviceMeters =
                 maximumCreviceDepth * fractureGate * segmentBreak * steepFractureAttenuation;
             result.signedDistanceMeters = currentSignedDistanceMeters + appliedCreviceMeters;
@@ -212,9 +220,12 @@ FractureBreakupResult evaluateFractureBreakupFromCache3D(
         }
     }
 
+    const float resolvedBaseSignedDistanceMeters =
+        baseSignedDistanceMeters < 1.0e5 ? baseSignedDistanceMeters : currentSignedDistanceMeters;
     const PrismaticAndMegablockResult pass4BResult = evaluatePrismaticAndMegablockPass4B(
         grid, chartPointMeters, result.signedDistanceMeters, columnContext, recipe, bandACarvingEnvelope,
-        offsetFromCenterMeters, terrainGradientXZ, cache.prismaticAndMegablockCache);
+        offsetFromCenterMeters, terrainGradientXZ, cache.prismaticAndMegablockCache, resolvedBaseSignedDistanceMeters,
+        smoothedSlopeGateProfile);
     result.signedDistanceMeters = pass4BResult.signedDistanceMeters;
     result.fractureProximity = saturate(max(result.fractureProximity, pass4BResult.creviceProximity));
     result.exposedBlockRockMask = pass4BResult.exposedBlockRockMask;
@@ -227,7 +238,9 @@ FractureBreakupResult evaluateFractureBreakup3D(SparseSdfGridUniforms grid, floa
                                                 float currentSignedDistanceMeters, GpuColumnContextCell columnContext,
                                                 GpuGeologicalStackRecipe recipe, StratigraphicWarpSample warpSample,
                                                 StratigraphicHorizonSample horizonSample, float bandACarvingEnvelope,
-                                                float2 terrainGradientXZ = float2(0.0, 0.0)) {
+                                                float2 terrainGradientXZ = float2(0.0, 0.0),
+                                                float baseSignedDistanceMeters = 1.0e6,
+                                                float4 smoothedSlopeGateProfile = float4(-1.0, 0.0, 0.0, 0.0)) {
     const uint jointSetCount = uint(round(max(recipe.pass3ArchAndPrecipitate.w, 0.0)));
     const float fractureAperture = max(recipe.pass4FracturePrimary.w, 0.0);
     const float activeWeight = saturate(columnContext.gatesAndExposure.z) * bandACarvingEnvelope;
@@ -249,5 +262,6 @@ FractureBreakupResult evaluateFractureBreakup3D(SparseSdfGridUniforms grid, floa
         grid, chartPointMeters, columnContext, recipe, warpSample, false, false);
     return evaluateFractureBreakupFromCache3D(grid, chartPointMeters, currentSignedDistanceMeters, columnContext,
                                               recipe, warpSample, horizonSample, bandACarvingEnvelope, cache,
-                                              float3(0.0, 0.0, 0.0), terrainGradientXZ);
+                                              float3(0.0, 0.0, 0.0), terrainGradientXZ, baseSignedDistanceMeters,
+                                              smoothedSlopeGateProfile);
 }

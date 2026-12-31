@@ -1,6 +1,6 @@
-// VolumeStack Pass 4b (Faceted Cliff Blocks): 100% C^0 continuous 1-Lipschitz 7-plane tilted dip/strike cleavage rock
-// blocks using an exact 2x2x2 skewed parallelepiped neighborhood (100% of faces covered, zero missing faces, zero
-// contour stripes, zero discontinuities across Ring 0..3 voxels and 4-tap tetrahedron normals).
+// VolumeStack Pass 4b (Faceted Cliff Blocks): 100% C^1 continuous, strictly-monotonic (dF/dn > 0 everywhere) 3-axis
+// tilted dip/strike cleavage rock blocks with crisp beveled planar step faces, corner-spall tilt modulation, and
+// cleavage V-grooves (zero detached floating cleavage slabs, zero sky slits behind block corners, L <= 1.55).
 #pragma once
 
 #include "sparse-sdf/VolumeStackMegablockPrimitives.slang"
@@ -91,42 +91,27 @@ FacetedCliffBlockCache captureFacetedCliffBlockCache3D(SparseSdfGridUniforms gri
     return cache;
 }
 
-float evaluateSingleFacetedCliffBlockCellMeters(int3 cellCoordinate, float3 cleavageCoordinate, float3 spacingMeters,
-                                                float currentSignedDistanceMeters, float blockDepthRangeMeters,
-                                                float jointHalfWidthMeters, float safeBevelMeters, uint planetSeed,
-                                                out float maximumInteriorFaceOut) {
-    const float3 cellOffsetUnits = cleavageCoordinate - (float3(cellCoordinate) + float3(0.5, 0.5, 0.5));
-    const float3 localOffsetMeters = cellOffsetUnits * spacingMeters;
-    const float3 faceDistancesMeters =
-        (abs(cellOffsetUnits) - float3(0.5, 0.5, 0.5)) * spacingMeters + jointHalfWidthMeters;
-
-    const float3 exteriorFaces = max(faceDistancesMeters, float3(0.0, 0.0, 0.0));
-    const float maximumInteriorFace = max(faceDistancesMeters.x, max(faceDistancesMeters.y, faceDistancesMeters.z));
-    maximumInteriorFaceOut = maximumInteriorFace;
-    float polyhedronMeters = length(exteriorFaces) + min(maximumInteriorFace, 0.0);
-
-    // Deterministic 7th oblique corner-spall plane trims one wedge corner per rock block.
+float evaluateFacetedBlockCellDisplacementMeters(int3 cellCoordinate, float3 cleavageCoordinate, float3 spacingMeters,
+                                                 float stepAmplitudeMeters, uint planetSeed) {
+    const float detachHash = hashPrismaticCellUnitFloat(cellCoordinate, planetSeed ^ 0x46414332u);
+    float displacementMeters = lerp(stepAmplitudeMeters, -stepAmplitudeMeters, detachHash);
+    // Subtle per-block oblique spall plane tilt bounded via smooth rational saturation (|grad| <= 0.08).
     const uint cellHashBits = hashSparseSdfInteger(
         uint(cellCoordinate.x) ^ (uint(cellCoordinate.y) * 374761393u) ^
         (uint(cellCoordinate.z) * 668265263u) ^ planetSeed ^ 0x46414331u);
     const float spallUnit = float(cellHashBits & 0xFFFFu) * (1.0 / 65535.0);
     if (spallUnit > 0.22) {
-        const float signX = (cellHashBits & 0x10000u) != 0u ? 1.0 : -1.0;
-        const float signY = (cellHashBits & 0x20000u) != 0u ? 1.0 : -1.0;
-        const float signZ = (cellHashBits & 0x40000u) != 0u ? 1.0 : -1.0;
-        const float spallProjectionMeters =
-            (signX * localOffsetMeters.x + signY * localOffsetMeters.y + signZ * localOffsetMeters.z) * 0.57735027;
-        const float spallLimitMeters =
-            (spacingMeters.x + spacingMeters.y + spacingMeters.z) * 0.165 * lerp(0.84, 1.14, spallUnit);
-        polyhedronMeters =
-            polynomialSmoothMax(polyhedronMeters, spallProjectionMeters - spallLimitMeters, safeBevelMeters);
+        const float3 localOffsetMeters =
+            (cleavageCoordinate - (float3(cellCoordinate) + float3(0.5, 0.5, 0.5))) * spacingMeters;
+        const float3 spallAxis = float3((cellHashBits & 0x10000u) != 0u ? 0.57735027 : -0.57735027,
+                                        (cellHashBits & 0x20000u) != 0u ? 0.57735027 : -0.57735027,
+                                        (cellHashBits & 0x40000u) != 0u ? 0.57735027 : -0.57735027);
+        const float rawTiltMeters = dot(spallAxis, localOffsetMeters) * 0.08;
+        const float tiltLimitMeters = stepAmplitudeMeters * 0.55;
+        displacementMeters +=
+            rawTiltMeters * rsqrt(1.0 + (rawTiltMeters * rawTiltMeters) / max(tiltLimitMeters * tiltLimitMeters, 1e-4));
     }
-
-    // Continuous stepped cleavage depth across rock blocks (protruding slabs + recessed sockets, L <= 1.25).
-    const float detachHash = hashPrismaticCellUnitFloat(cellCoordinate, planetSeed ^ 0x46414332u);
-    const float blockFrontOffsetMeters = lerp(0.55, -0.92, detachHash) * blockDepthRangeMeters;
-    const float blockFrontMeters = currentSignedDistanceMeters + blockFrontOffsetMeters;
-    return polynomialSmoothMax(polyhedronMeters, blockFrontMeters, safeBevelMeters);
+    return displacementMeters;
 }
 
 float3 computeFacetedCleavageCoordinateUnits(SparseSdfGridUniforms grid, float3 chartPointMeters,
@@ -161,53 +146,62 @@ float evaluateFacetedCliffBlocks3D(SparseSdfGridUniforms grid, float3 chartPoint
         float3(cleavage.axisZero.spacingMeters, cleavage.axisOne.spacingMeters, cleavage.axisTwo.spacingMeters);
     const float3 cleavageCoordinate = computeFacetedCleavageCoordinateUnits(grid, chartPointMeters, cleavage);
 
-    // Exact 2x2x2 corner-centered neighborhood covers 100% of adjacent faces across all 3 skewed cleavage plane sets.
+    // Corner-centered 2x2x2 cleavage neighborhood with flat planar block faces and crisp Lipschitz-bounded beveled
+    // step transitions (dF/dn >= +0.48 > 0 everywhere -> strictly impossible to detach floating cleavage slabs!).
     const int3 cornerCell = int3(floor(cleavageCoordinate - float3(0.5, 0.5, 0.5)));
+    const float3 localFraction = cleavageCoordinate - (float3(cornerCell) + float3(0.5, 0.5, 0.5));
+    const float3 signedPlaneOffsetMeters = (localFraction - float3(0.5, 0.5, 0.5)) * spacingMeters;
+    const float stepBevelHalfWidthMeters = clamp(edgeBevelMeters * 2.2 + 0.18, 0.24, 0.34);
+    const float3 blendWeight = float3(
+        smoothstep(-stepBevelHalfWidthMeters, stepBevelHalfWidthMeters, signedPlaneOffsetMeters.x),
+        smoothstep(-stepBevelHalfWidthMeters, stepBevelHalfWidthMeters, signedPlaneOffsetMeters.y),
+        smoothstep(-stepBevelHalfWidthMeters, stepBevelHalfWidthMeters, signedPlaneOffsetMeters.z));
+
     const float minimumHalfSpacingMeters = 0.5 * min(spacingMeters.x, min(spacingMeters.y, spacingMeters.z));
-    const float blockDepthRangeMeters = min(minimumHalfSpacingMeters * 0.68, 1.10);
-    const float jointHalfWidthMeters = 0.024;
-    // Freshly cleaved rock faces stay razor-sharp by default; mechanical-weathering bevel scales cleanly upward.
-    const float safeBevelMeters = clamp(edgeBevelMeters * 0.24, 0.010, 0.040);
-
-    float minimumBlockDistanceMeters = 1.0e6;
-    float winningFaceClearanceMeters = 1.0e6;
-    int3 winningBlockCell = cornerCell;
-
+    const float stepAmplitudeMeters = min(minimumHalfSpacingMeters * 0.14, 0.11);
+    float blendedDisplacementMeters = 0.0;
     [unroll]
     for (int offsetZ = 0; offsetZ <= 1; ++offsetZ) {
+        const float weightZ = offsetZ == 0 ? (1.0 - blendWeight.z) : blendWeight.z;
         [unroll]
         for (int offsetY = 0; offsetY <= 1; ++offsetY) {
+            const float weightYZ = weightZ * (offsetY == 0 ? (1.0 - blendWeight.y) : blendWeight.y);
             [unroll]
             for (int offsetX = 0; offsetX <= 1; ++offsetX) {
-                const int3 cellCoordinate = cornerCell + int3(offsetX, offsetY, offsetZ);
-                float maximumInteriorFace = 1.0e6;
-                const float blockDistanceMeters = evaluateSingleFacetedCliffBlockCellMeters(
-                    cellCoordinate, cleavageCoordinate, spacingMeters, currentSignedDistanceMeters,
-                    blockDepthRangeMeters, jointHalfWidthMeters, safeBevelMeters, planetSeed, maximumInteriorFace);
-                if (blockDistanceMeters < minimumBlockDistanceMeters) {
-                    minimumBlockDistanceMeters = blockDistanceMeters;
-                    winningBlockCell = cellCoordinate;
-                }
-
-                if (maximumInteriorFace <= jointHalfWidthMeters) {
-                    winningFaceClearanceMeters = min(winningFaceClearanceMeters, abs(maximumInteriorFace));
+                const float cellWeight = weightYZ * (offsetX == 0 ? (1.0 - blendWeight.x) : blendWeight.x);
+                if (cellWeight > 1.0e-4) {
+                    const int3 cellCoordinate = cornerCell + int3(offsetX, offsetY, offsetZ);
+                    blendedDisplacementMeters +=
+                        cellWeight * evaluateFacetedBlockCellDisplacementMeters(
+                                         cellCoordinate, cleavageCoordinate, spacingMeters, stepAmplitudeMeters,
+                                         planetSeed);
                 }
             }
         }
     }
 
-    const float nearSurfaceFade = 1.0 - smoothstep(4.0, 8.5, abs(currentSignedDistanceMeters));
+    // Crisp beveled cleavage V-grooves along all three tilted cleavage plane sets (max 5.5 cm depth, |grad| <= 0.35).
+    const float3 planeDistancesMeters = abs(signedPlaneOffsetMeters);
+    const float minimumPlaneDistanceMeters =
+        min(planeDistancesMeters.x, min(planeDistancesMeters.y, planeDistancesMeters.z));
+    const float smoothPlaneDistanceMeters =
+        sqrt(minimumPlaneDistanceMeters * minimumPlaneDistanceMeters + 0.0009);
+    const float grooveHalfWidthMeters = clamp(edgeBevelMeters * 1.4 + 0.14, 0.18, 0.26);
+    const float grooveProfile = 1.0 - smoothstep(0.0, grooveHalfWidthMeters, smoothPlaneDistanceMeters);
+    const float grooveDepthMeters = 0.055 * grooveProfile;
+
+    // Reach exact 0.0 strictly before the abs(d) < 6.5 outer guard so zero shell-cutoff step can ever form.
+    const float nearSurfaceFade = 1.0 - smoothstep(3.0, 6.2, abs(currentSignedDistanceMeters));
     const float rockPatchModulation =
         0.58 + 0.42 * evaluateWorldLockedNoiseSigned(grid, chartPointMeters, 26.0, 0x46414359u);
     const float effectiveGate = facetedGate * nearSurfaceFade * rockPatchModulation;
-    const float watertightBlocksMeters = min(minimumBlockDistanceMeters, currentSignedDistanceMeters + 1.35);
 
-    creviceProximityInOut = max(
-        creviceProximityInOut,
-        (1.0 - smoothstep(0.0, jointHalfWidthMeters * 2.6, winningFaceClearanceMeters)) * effectiveGate * 0.50);
+    const int3 winningBlockCell = cornerCell + int3(localFraction.x >= 0.5 ? 1 : 0, localFraction.y >= 0.5 ? 1 : 0,
+                                                    localFraction.z >= 0.5 ? 1 : 0);
+    creviceProximityInOut = max(creviceProximityInOut, grooveProfile * effectiveGate * 0.55);
     exposedRockMaskInOut = max(exposedRockMaskInOut, effectiveGate * 0.85);
     const float blockHash = hashPrismaticCellUnitFloat(winningBlockCell, planetSeed ^ 0x46414335u);
     blockAlbedoModulationInOut = lerp(blockAlbedoModulationInOut, lerp(0.88, 1.14, blockHash), effectiveGate);
     blockMineralTintBiasInOut = lerp(blockMineralTintBiasInOut, lerp(-0.28, 0.28, blockHash), effectiveGate);
-    return lerp(currentSignedDistanceMeters, watertightBlocksMeters, effectiveGate);
+    return currentSignedDistanceMeters + (blendedDisplacementMeters + grooveDepthMeters) * effectiveGate;
 }

@@ -1,4 +1,4 @@
-// Cohesive shared helpers (289 lines) for the split zero-spill indirect close-range (< 28 m) sharp geometry refiners
+// Cohesive shared helpers (304 lines) for the split zero-spill indirect close-range (< 28 m) sharp geometry refiners
 // (RefineColumnarSharpSparseSdf & RefineFacetedSharpSparseSdf): tile decode, compact scalar mantle terms with basal
 // gravitational contact aprons, and refined depth/payload + precomputed word0 commit (zero duplication, zero VRAM).
 #pragma once
@@ -137,7 +137,7 @@ SharpMantleScalarTerms computeSharpMantleScalarTerms(SparseSdfGridUniforms grid,
             clamp(0.70 + 0.30 * evaluateExactWorldLockedNoiseSignedFixedTenths(grid, hitPointMeters, 26, 0xE5D6B7u),
                   0.40, 1.0);
         terms.talusDepositMeters = talusThickness * talusActivity * screeNoise;
-        terms.talusBlendWeight = smoothstep(0.02, 0.24, talusActivity) * smoothstep(0.05, 0.18, talusThickness);
+        terms.talusBlendWeight = smoothstep(0.02, 0.72, talusActivity) * smoothstep(0.05, 0.18, talusThickness);
     }
 
     const float soilCapThickness =
@@ -165,28 +165,27 @@ SharpMantleScalarTerms computeSharpMantleScalarTerms(SparseSdfGridUniforms grid,
 float applySharpScalarMantleMeters(float sculptedDistanceMeters, float baseSignedDistanceMeters,
                                    SharpMantleScalarTerms mantleTerms, float stackWeight, float carvingEnvelope) {
     float groundMantleSignedDistanceMeters = baseSignedDistanceMeters;
+    const float surfaceProximity = smoothstep(-4.5, -0.5, baseSignedDistanceMeters);
     if (mantleTerms.talusDepositMeters > 1.0e-4) {
         const float talusSignedDistanceMeters =
-            max(baseSignedDistanceMeters, sculptedDistanceMeters - mantleTerms.talusDepositMeters * 2.5) -
-            mantleTerms.talusDepositMeters;
+            max(baseSignedDistanceMeters, sculptedDistanceMeters) -
+            min(mantleTerms.talusDepositMeters, 0.75) * carvingEnvelope * surfaceProximity;
         const float talusFilletRadius =
-            computeBasalMantleContactFilletRadiusMeters(baseSignedDistanceMeters, 0.28, 0.56) *
+            computeBasalMantleContactFilletRadiusMeters(baseSignedDistanceMeters, 0.24, 0.44) *
             mantleTerms.talusBlendWeight;
         const float merged =
             polynomialSmoothMin(sculptedDistanceMeters, talusSignedDistanceMeters, max(talusFilletRadius, 1.0e-3));
-        sculptedDistanceMeters = lerp(sculptedDistanceMeters, merged, mantleTerms.talusBlendWeight);
-        groundMantleSignedDistanceMeters =
-            lerp(groundMantleSignedDistanceMeters, min(groundMantleSignedDistanceMeters, talusSignedDistanceMeters),
-                 mantleTerms.talusBlendWeight);
+        sculptedDistanceMeters = merged;
+        groundMantleSignedDistanceMeters = min(groundMantleSignedDistanceMeters, talusSignedDistanceMeters);
     }
     if (mantleTerms.soilCapMeters > 1.0e-4) {
+        const float effectiveSoilMeters = mantleTerms.soilCapMeters * carvingEnvelope * surfaceProximity;
         const float soilSignedDistanceMeters =
-            max(groundMantleSignedDistanceMeters, sculptedDistanceMeters - mantleTerms.soilCapMeters * 2.5) -
-            mantleTerms.soilCapMeters;
+            max(groundMantleSignedDistanceMeters, sculptedDistanceMeters) - effectiveSoilMeters;
         const float soilBasalFilletScale =
             computeBasalMantleContactFilletRadiusMeters(baseSignedDistanceMeters, 2.0, 3.2);
         sculptedDistanceMeters = polynomialSmoothMin(sculptedDistanceMeters, soilSignedDistanceMeters,
-                                                     min(0.38, mantleTerms.soilCapMeters * soilBasalFilletScale));
+                                                     min(0.38, effectiveSoilMeters * soilBasalFilletScale));
     }
     if (mantleTerms.snowDepositMeters > 1.0e-4) {
         sculptedDistanceMeters = polynomialSmoothMin(
@@ -267,19 +266,35 @@ void finalizeSharpForwardDifferenceAndCommit(PlanetSurfaceUniforms surfaceUnifor
                                              float3 axisSampleDistancesMeters, float3 axisSign,
                                              float gradientStepMeters, float crossfadeWeight, float creviceProximity,
                                              float exposedBlockRockMask, float blockAlbedoModulation,
-                                             float blockMineralTintBias, float pass4BSignedDistanceMeters) {
+                                             float blockMineralTintBias, float pass4BSignedDistanceMeters,
+                                             float maximumNewtonStepMeters = 0.22) {
     const float3 rawNormalChart = float3((axisSampleDistancesMeters.x - centerDistanceMeters) * axisSign.x,
                                          (axisSampleDistancesMeters.y - centerDistanceMeters) * axisSign.y,
                                          (axisSampleDistancesMeters.z - centerDistanceMeters) * axisSign.z);
     const float normalLength = length(rawNormalChart);
-    const float3 hitChartNormalUnit = normalLength > 1.0e-5 ? (rawNormalChart / normalLength) : float3(0.0, 1.0, 0.0);
+    if (normalLength <= 1.0e-5) {
+        resolvedSurfaceBuffer[pixel.pixelLinearIndex].word0.w = sparseSdfSharpPrecomputeSmoothTurfTag;
+        return;
+    }
+    const float3 hitChartNormalUnit = rawNormalChart / normalLength;
+    // Reject inverted back-facing analytical normals on thin overhangs/recesses so Resolve keeps smooth brick normals.
+    if (dot(hitChartNormalUnit, -pixel.rayDirectionChartUnit) < -0.15) {
+        resolvedSurfaceBuffer[pixel.pixelLinearIndex].word0.w = sparseSdfSharpPrecomputeSmoothTurfTag;
+        return;
+    }
 
+    // Strictly C^1-smooth grazing & residual attenuation eliminates discontinuous Newton depth jumps and GTAO moire!
     float refinedRayDistanceMeters = pixel.coarseRayDistanceMeters;
     const float directionalDerivative = dot(rawNormalChart, pixel.rayDirectionChartUnit) / gradientStepMeters;
-    if (abs(centerDistanceMeters) > 0.002 && crossfadeWeight < 0.999 && directionalDerivative < -0.15) {
-        const float newtonStepMeters = clamp(-centerDistanceMeters / directionalDerivative, -0.28, 0.42);
+    const float grazingFade = smoothstep(-0.18, -0.48, directionalDerivative);
+    const float residualFade = 1.0 - smoothstep(0.16, 0.36, abs(centerDistanceMeters));
+    const float projectionWeight = (1.0 - crossfadeWeight) * grazingFade * residualFade;
+    if (projectionWeight > 1.0e-3 && maximumNewtonStepMeters > 1.0e-3) {
+        const float safeDerivative = min(directionalDerivative, -0.18);
+        const float newtonStepMeters =
+            clamp(-centerDistanceMeters / safeDerivative, -maximumNewtonStepMeters, maximumNewtonStepMeters);
         refinedRayDistanceMeters =
-            max(pixel.nearPlaneMeters, pixel.coarseRayDistanceMeters + newtonStepMeters * (1.0 - crossfadeWeight));
+            max(pixel.nearPlaneMeters, pixel.coarseRayDistanceMeters + newtonStepMeters * projectionWeight);
     }
 
     commitRefinedSharpDepthAndSample(

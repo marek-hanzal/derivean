@@ -342,7 +342,7 @@ inline void releaseSparseSdfGpuResources(SDL_GPUDevice* device, SparseSdfGpuReso
     });
     bundle.refineFacetedSharpPipeline = graphicsDevice.acquireCachedComputePipeline({
         .resourcePath = "shader/sparse-sdf/RefineFacetedSharpSparseSdf.comp",
-        .readOnlyStorageBufferCount = 4U,
+        .readOnlyStorageBufferCount = 3U,
         .readWriteStorageBufferCount = 2U,
         .readWriteStorageTextureCount = 1U,
         .uniformBufferCount = 3U,
