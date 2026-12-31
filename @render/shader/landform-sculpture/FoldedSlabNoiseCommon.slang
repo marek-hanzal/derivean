@@ -1,6 +1,6 @@
 // Pure mathematical deterministic 2D noise, isotropic 2D Simplex noise with exact analytical gradients
 // (Perlin 2001; Gustavson 2012), non-folding gradient-damped eroded multifractal (de Carpentier 2009),
-// smooth Gaussian-windowed downhill erosion wave fields (Lagae et al. 2009), and smooth extrema (Quilez 2013).
+// non-periodic downslope line-integral concave chutes (Cabral & Leedom 1993), and smooth extrema (Quilez 2013).
 // Strictly physical-geometric mechanisms — zero named geological entities, zero Voronoi/Worley cells.
 #pragma once
 
@@ -201,48 +201,41 @@ float3 evaluateErodedRidgedMultifractal2D(float2 domainMeters, float initialFreq
     return float3(saturate(elevationSum / max(normalizationSum, 1.0e-5)), derivativeAccumulator);
 }
 
-// Smooth Gaussian-windowed downhill chute/rib erosion wave field (zero Voronoi cells, zero singularities).
-float evaluateDownhillGullyErosion2D(float2 domainMeters, float2 localGradientEastSouth, float cellSpacingMeters,
-                                     float gullyWaveNumber, uint seedSalt) {
+// Non-periodic, strictly monotonic concave downslope chute incision in [0, 1] via 7-tap downslope Line Integral
+// Convolution (Cabral & Leedom 1993) over isotropic C2 2D Simplex noise. Zero periodic cosines (no hatching or
+// cross-hatching), zero non-monotonic zero-crossing rings (no pockmarks/dimples), and purely downward concave carving.
+float evaluateFlowAlignedConcaveChute2D(float2 domainMeters, float2 localGradientEastSouth, float acrossScaleMeters,
+                                        float downslopeStretchRatio, float chuteSharpness, uint seedSalt) {
     const float slopeMagnitudeSquared = dot(localGradientEastSouth, localGradientEastSouth);
     if (slopeMagnitudeSquared < 1.0e-6) {
         return 0.0;
     }
-    const float inverseSlopeLength = rsqrt(slopeMagnitudeSquared);
-    const float2 downslopeUnit = -localGradientEastSouth * inverseSlopeLength;
-    const float2 contourUnit = float2(-downslopeUnit.y, downslopeUnit.x);
+    const float2 downslopeUnit = -localGradientEastSouth * rsqrt(slopeMagnitudeSquared);
+    const float safeScaleMeters = max(acrossScaleMeters, 80.0);
+    const float inverseScale = 1.0 / safeScaleMeters;
+    const float tapStepMeters = safeScaleMeters * clamp(downslopeStretchRatio, 0.5, 2.2) * 0.14;
 
-    const float2 scaledCoordinates = domainMeters / max(cellSpacingMeters, 20.0);
-    const float2 baseCellFloor = floor(scaledCoordinates);
-    const int2 baseCell = int2(baseCellFloor);
+    static const float tapOffsets[7] = {-3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0};
+    static const float tapWeights[7] = {0.06, 0.13, 0.20, 0.22, 0.20, 0.13, 0.06};
 
-    float weightedWaveSum = 0.0;
-    float totalWeight = 0.0;
-
+    float flowAveragedSignal = 0.0;
     [unroll]
-    for (int offsetY = -1; offsetY <= 1; ++offsetY) {
-        [unroll]
-        for (int offsetX = -1; offsetX <= 1; ++offsetX) {
-            const int2 neighborCell = baseCell + int2(offsetX, offsetY);
-            const float2 jitter = hashLatticeCellUnitPair(neighborCell, seedSalt);
-            const float2 cellCenterNormalized = float2(neighborCell) + float2(0.18, 0.18) + jitter * 0.64;
-            const float2 deltaNormalized = scaledCoordinates - cellCenterNormalized;
-            const float squaredRadius = dot(deltaNormalized, deltaNormalized);
-            if (squaredRadius < 1.44) {
-                const float falloff = 1.0 - squaredRadius * (1.0 / 1.44);
-                const float cubicWindow = falloff * falloff * falloff;
-                const float2 deltaMeters = deltaNormalized * cellSpacingMeters;
-                const float acrossChuteMeters = dot(deltaMeters, contourUnit);
-                const float alongSlopeMeters = dot(deltaMeters, downslopeUnit);
-                const float randomPhase = hashLatticeCellUnit(neighborCell, seedSalt ^ 0x6C8E9CF5u) * 6.283185307;
-                const float waveArgument =
-                    acrossChuteMeters * gullyWaveNumber + sin(alongSlopeMeters * gullyWaveNumber * 0.22) * 0.55 +
-                    randomPhase;
-                weightedWaveSum += cos(waveArgument) * cubicWindow;
-                totalWeight += cubicWindow;
-            }
-        }
+    for (uint tapIndex = 0u; tapIndex < 7u; ++tapIndex) {
+        const float2 sampleDomain = domainMeters + downslopeUnit * (tapOffsets[tapIndex] * tapStepMeters);
+        flowAveragedSignal +=
+            evaluateSimplexNoiseWithGradient2D(sampleDomain * inverseScale, seedSalt).x * tapWeights[tapIndex];
     }
 
-    return weightedWaveSum / max(totalWeight, 1.0e-4);
+    // Strictly monotonic transfer: high flow values stay at 0.0 (broad intact interfluve ribs) while low flow values
+    // carve wide open concave swales/chutes without closed zero-crossing trenches or pockmarks.
+    const float normalizedFlow = clamp(flowAveragedSignal * 1.42, -1.0, 1.0);
+    const float monotonicHollow = saturate(0.5 - 0.5 * normalizedFlow);
+    const float smoothHollow = monotonicHollow * monotonicHollow * (3.0 - 2.0 * monotonicHollow);
+    const float depthVariation =
+        evaluateSimplexNoiseWithGradient2D(domainMeters * (inverseScale * 0.45) + float2(3.7, -2.9),
+                                           seedSalt ^ 0x5A3C91E7u)
+                .x *
+            0.5 +
+        0.5;
+    return pow(smoothHollow, max(chuteSharpness, 1.0)) * lerp(0.45, 1.0, depthVariation);
 }

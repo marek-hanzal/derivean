@@ -137,7 +137,7 @@ bool CatalogMacroLandscapeRenderer::applyHotReload(const CatalogShaderCompileOut
                                         ? compileOutcome.macroLandscapeFragmentBytecode
                                         : activeLandscapeFragmentBytecode_;
         nextLandscape =
-            createMacroLandscapeGraphicsPipeline(gpuDevice_, colorTargetFormat_, vertexBytes, fragmentBytes, true, 2U,
+            createMacroLandscapeGraphicsPipeline(gpuDevice_, colorTargetFormat_, vertexBytes, fragmentBytes, true, 1U,
                                                  1U, 1U, 2U, 1U, "TerrainPatches", errorMessageOut);
         if (nextLandscape == nullptr) {
             releasePartial();

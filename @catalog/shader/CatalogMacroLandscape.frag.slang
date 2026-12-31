@@ -1,7 +1,7 @@
-// Pure-geometry adaptive fragment shader for the 10x10 km folded-slab macro landscape (100-350+ FPS @ 1440p & Retina).
-// Combines single-tap bilinear FP32-derived macro normals with exact analytical 3-tap strata/cleavage slope composition,
-// hybrid local analytical + 20-step FP32 long-range (6.8 km) directional self-shadowing, pre-baked multi-scale horizon
-// AO, Clay Mode (linear 0.42 matte grey, roughness 0.86, zero textures), subtle multi-km aerial separation, and AgX.
+// Pure-geometry adaptive fragment shader for the 10x10 km macro landscape (100-350+ FPS @ 1440p & Retina).
+// Renders pure macro normals (smooth C2 cubic B-spline close-up blended seamlessly into texel-centered bilinear),
+// 56-step deterministic FP32 long-range (7.2 km) directional self-shadowing with midpoint grazing refinement,
+// pre-baked multi-scale horizon AO, Clay Mode (linear 0.42 matte grey, roughness 0.86, zero hatching), and AgX.
 
 #include "world/CameraDisplayTransform.slang"
 #include "world/DielectricMicrofacetOptics.slang"
@@ -23,11 +23,10 @@ struct CatalogMacroLandscapeFragmentInput {
     float macroElevationMeters : TEXCOORD2;
 };
 
-// Hybrid local analytical strata shadow + 24-step deterministic FP32 long-range (up to 7.2 km) directional self-shadow.
+// Smooth deterministic 56-step FP32 long-range (10 m .. 7,200 m) directional self-shadow with midpoint grazing
+// refinement so cast shadow edges stay velvety smooth across ridges and cliff faces.
 float evaluateMacroDirectionalShadowVisibility(float2 domainHorizontalMeters, float macroElevationMeters,
-                                               float centerDetailMeters, float2 macroSlopeEastSouth,
-                                               float3 geometricNormalUnit, float rockExposure,
-                                               uint reliefRegimeIndex, float regimeDipTangent,
+                                               float2 macroSlopeEastSouth, float3 geometricNormalUnit,
                                                float pixelFootprintMeters) {
     const float3 sunDirectionUnit = macroUniforms.sunDirectionAndElevationSine.xyz;
     if (dot(geometricNormalUnit, sunDirectionUnit) <= 0.002) {
@@ -42,38 +41,11 @@ float evaluateMacroDirectionalShadowVisibility(float2 domainHorizontalMeters, fl
     const float sunSlope = sunDirectionUnit.y / horizontalSunLength;
     const float2 sunHorizontalUnit = sunDirectionUnit.xz / horizontalSunLength;
 
-    // Stage 1: Zero-texture-fetch local analytical strata-ledge self-shadow (1 m .. 18 m) using smooth planar macro
-    // slope projection so 4.88 m heightfield texel steps NEVER cause self-shadow triangle artifacts at close-up!
-    if (pixelFootprintMeters < 1.1 && rockExposure > 0.18) {
-        const float macroSlopeAlongSun = dot(macroSlopeEastSouth, sunHorizontalUnit);
-        const float relativeRaySlope = sunSlope - macroSlopeAlongSun;
-        float localDistanceMeters = max(pixelFootprintMeters * 2.2, 1.0);
-        const float localBiasMeters = max(pixelFootprintMeters * 0.55, 0.28);
-        [loop]
-        for (uint localStep = 0u; localStep < 3u; ++localStep) {
-            const float2 probeDomain = domainHorizontalMeters + sunHorizontalUnit * localDistanceMeters;
-            const float projectedMacroMeters = macroElevationMeters + macroSlopeAlongSun * localDistanceMeters;
-            float unusedStrataPhase = 0.0;
-            const float probeDetailMeters = evaluateCleanStructuralBeddingMeters(
-                probeDomain, projectedMacroMeters, rockExposure, regimeDipTangent, reliefRegimeIndex,
-                max(pixelFootprintMeters, 0.20), unusedStrataPhase);
-            const float clearanceMeters =
-                (centerDetailMeters + localBiasMeters + localDistanceMeters * relativeRaySlope) - probeDetailMeters;
-            if (clearanceMeters < 0.0) {
-                return 0.0;
-            }
-            shadowVisibility = min(shadowVisibility, saturate(clearanceMeters / (0.16 * localDistanceMeters + 0.45)));
-            localDistanceMeters *= 2.4;
-        }
-    }
-
-    // Stage 2: Smooth deterministic long-range FP32 march (10 m .. 7,200 m): 56 tight bilinear steps with
-    // midpoint grazing refinement so cast shadow edges are silky-smooth with zero discrete raymarch staircases.
-    const float surfaceElevationMeters = max(macroElevationMeters + centerDetailMeters, 8.0);
+    const float surfaceElevationMeters = max(macroElevationMeters, 8.0);
     const float slopeBiasBoostMeters = clamp(length(macroSlopeEastSouth) * 1.6, 0.0, 4.8);
     const float longRangeBiasMeters = clamp(pixelFootprintMeters * 1.10, 2.2, 10.5) + slopeBiasBoostMeters;
     float previousDistanceMeters = 0.0;
-    float marchDistanceMeters = max(10.0, pixelFootprintMeters * 2.8);
+    float marchDistanceMeters = max(6.0, pixelFootprintMeters * 2.0);
     [loop]
     for (uint stepIndex = 0u; stepIndex < 56u; ++stepIndex) {
         const float2 probeDomain = domainHorizontalMeters + sunHorizontalUnit * marchDistanceMeters;
@@ -92,25 +64,27 @@ float evaluateMacroDirectionalShadowVisibility(float2 domainHorizontalMeters, fl
         if (clearanceMeters < 0.0) {
             return 0.0;
         }
-        const float penumbraWidthMeters = 0.062 * marchDistanceMeters + 10.5;
+        const float penumbraWidthMeters = 0.075 * marchDistanceMeters + 12.5;
         const float stepVisibility = saturate(clearanceMeters / penumbraWidthMeters);
         shadowVisibility = min(shadowVisibility, stepVisibility);
         if (stepVisibility < 0.60 && previousDistanceMeters > 0.0 && stepIndex < 36u) {
-            const float midDistanceMeters = 0.5 * (previousDistanceMeters + marchDistanceMeters);
-            const float2 midDomain = domainHorizontalMeters + sunHorizontalUnit * midDistanceMeters;
-            const float midRayElevation = surfaceElevationMeters + longRangeBiasMeters + midDistanceMeters * sunSlope;
-            const float midTerrain =
-                (pixelFootprintMeters < 2.2 && stepIndex < 22u)
-                    ? sampleMacroElevationFp32Cubic(macroElevationTexture, midDomain)
-                    : sampleMacroElevationFp32Bilinear(macroElevationTexture, midDomain);
-            const float midClearance = midRayElevation - midTerrain;
-            if (midClearance < 0.0) {
+            const float midpointDistanceMeters = 0.5 * (previousDistanceMeters + marchDistanceMeters);
+            const float2 midpointDomain = domainHorizontalMeters + sunHorizontalUnit * midpointDistanceMeters;
+            const float midpointRayElevationMeters =
+                surfaceElevationMeters + longRangeBiasMeters + midpointDistanceMeters * sunSlope;
+            const float midpointTerrainMeters =
+                (pixelFootprintMeters < 2.6 && stepIndex < 22u)
+                    ? sampleMacroElevationFp32Cubic(macroElevationTexture, midpointDomain)
+                    : sampleMacroElevationFp32Bilinear(macroElevationTexture, midpointDomain);
+            const float midpointClearanceMeters = midpointRayElevationMeters - midpointTerrainMeters;
+            if (midpointClearanceMeters < 0.0) {
                 return 0.0;
             }
-            shadowVisibility = min(shadowVisibility, saturate(midClearance / (0.062 * midDistanceMeters + 10.5)));
+            shadowVisibility =
+                min(shadowVisibility, saturate(midpointClearanceMeters / (0.075 * midpointDistanceMeters + 12.5)));
         }
         previousDistanceMeters = marchDistanceMeters;
-        marchDistanceMeters += max(marchDistanceMeters * 0.068, 7.5);
+        marchDistanceMeters += max(marchDistanceMeters * 0.064, 5.8);
         if (marchDistanceMeters > 7200.0) {
             break;
         }
@@ -129,13 +103,26 @@ float4 fragmentMain(CatalogMacroLandscapeFragmentInput input) : SV_Target {
     const float pixelFootprintMeters =
         eyeDistanceMeters * (2.0 * macroUniforms.cameraOriginAndVerticalHalfTangent.w) / viewportHeightPixels;
 
-    // Use 4-tap cubic B-spline macro normal when zoomed in (< 1.8 m/px) to eliminate 4.88 m bilinear grid creases,
-    // and ultra-fast single bilinear fetch beyond 1.8 m/px for 85-280+ FPS across 1440p and 2880x1800 Retina!
-    const float2 cacheCoordinates = saturate(domainHorizontalToCacheNormalized(input.domainHorizontalMeters));
-    const float4 normalAndOcclusion =
-        pixelFootprintMeters < 1.8
-            ? sampleMacroAttributesCubic(macroNormalOcclusionTexture, input.domainHorizontalMeters)
-            : macroNormalOcclusionTexture.SampleLevel(cacheCoordinates, 0.0);
+    // Blend C2 4-tap cubic B-spline macro normal seamlessly into exact texel-centered bilinear across 1.6..2.4 m/px
+    // (eliminates both 4.88 m close-up grid creases and any hard LOD transition seam while sustaining 100-350+ FPS).
+    const float heightfieldDimension = float(catalogMacroHeightfieldDimension);
+    const float2 normalizedCacheCoordinates = saturate(domainHorizontalToCacheNormalized(input.domainHorizontalMeters));
+    const float2 texelCenteredCoordinates =
+        (normalizedCacheCoordinates * (heightfieldDimension - 1.0) + float2(0.5, 0.5)) * (1.0 / heightfieldDimension);
+
+    float4 normalAndOcclusion;
+    if (pixelFootprintMeters <= 1.6) {
+        normalAndOcclusion = sampleMacroAttributesCubic(macroNormalOcclusionTexture, input.domainHorizontalMeters);
+    } else if (pixelFootprintMeters >= 2.4) {
+        normalAndOcclusion = macroNormalOcclusionTexture.SampleLevel(texelCenteredCoordinates, 0.0);
+    } else {
+        const float cubicWeight = 1.0 - smoothstep(1.6, 2.4, pixelFootprintMeters);
+        const float4 cubicAttributes =
+            sampleMacroAttributesCubic(macroNormalOcclusionTexture, input.domainHorizontalMeters);
+        const float4 bilinearAttributes = macroNormalOcclusionTexture.SampleLevel(texelCenteredCoordinates, 0.0);
+        normalAndOcclusion = lerp(bilinearAttributes, cubicAttributes, cubicWeight);
+    }
+
     const float rockExposure = saturate(normalAndOcclusion.z);
     const float macroAmbientOcclusion = saturate(normalAndOcclusion.w);
 
@@ -143,52 +130,24 @@ float4 fragmentMain(CatalogMacroLandscapeFragmentInput input) : SV_Target {
     const float macroNormalY = sqrt(max(1.0 - min(normalHorizontalSquared, 0.992), 0.008));
     const float macroSlopeEast = -normalAndOcclusion.x / macroNormalY;
     const float macroSlopeSouth = -normalAndOcclusion.y / macroNormalY;
-    float slopeEast = macroSlopeEast;
-    float slopeSouth = macroSlopeSouth;
 
-    // Clean analytical gradient composition for coherent structural strata benches on steep exposed rock only
-    // (zero pitted micro-noise or harsh pimple concavity darkening).
-    const uint reliefRegimeIndex = macroUniforms.shadingAndBudgetFlags.w;
-    const float regimeDipTangent = resolveMacroRegimeDipTangent(reliefRegimeIndex);
-    const float detailFilterWidthMeters = clamp(pixelFootprintMeters * 0.85, 0.10, 16.0);
-    float strataPhase = 0.5;
-    float baseMacroElevationMeters = input.macroElevationMeters;
-    float centerDetailMeters = 0.0;
-    float centerElevationMeters = input.worldPositionMeters.y;
-    if (detailFilterWidthMeters < 9.5 && rockExposure > 0.18) {
-        baseMacroElevationMeters = sampleMacroElevationFp32Bilinear(macroElevationTexture, input.domainHorizontalMeters);
-        const float detailStepMeters = clamp(pixelFootprintMeters * 0.85, 0.12, 2.4);
-        centerDetailMeters = evaluateCleanStructuralBeddingMeters(
-            input.domainHorizontalMeters, baseMacroElevationMeters, rockExposure, regimeDipTangent, reliefRegimeIndex,
-            detailFilterWidthMeters, strataPhase);
-        float unusedPhaseA = 0.0;
-        float unusedPhaseB = 0.0;
-        const float eastDetail = evaluateCleanStructuralBeddingMeters(
-            input.domainHorizontalMeters + float2(detailStepMeters, 0.0),
-            baseMacroElevationMeters + macroSlopeEast * detailStepMeters, rockExposure, regimeDipTangent,
-            reliefRegimeIndex, detailFilterWidthMeters, unusedPhaseA);
-        const float southDetail = evaluateCleanStructuralBeddingMeters(
-            input.domainHorizontalMeters + float2(0.0, detailStepMeters),
-            baseMacroElevationMeters + macroSlopeSouth * detailStepMeters, rockExposure, regimeDipTangent,
-            reliefRegimeIndex, detailFilterWidthMeters, unusedPhaseB);
-
-        slopeEast += (eastDetail - centerDetailMeters) / detailStepMeters;
-        slopeSouth += (southDetail - centerDetailMeters) / detailStepMeters;
-        centerElevationMeters = max(baseMacroElevationMeters + centerDetailMeters, 8.0);
-    }
-
-    const float3 geometricNormalUnit = normalize(float3(-slopeEast, 1.0, -slopeSouth));
+    const float3 geometricNormalUnit = normalize(float3(-macroSlopeEast, 1.0, -macroSlopeSouth));
+    const float centerElevationMeters = max(input.macroElevationMeters, 8.0);
     const float shadowVisibility = evaluateMacroDirectionalShadowVisibility(
-        input.domainHorizontalMeters, baseMacroElevationMeters, centerDetailMeters,
-        float2(macroSlopeEast, macroSlopeSouth), geometricNormalUnit, rockExposure, reliefRegimeIndex,
-        regimeDipTangent, pixelFootprintMeters);
+        input.domainHorizontalMeters, centerElevationMeters, float2(macroSlopeEast, macroSlopeSouth),
+        geometricNormalUnit, pixelFootprintMeters);
     const float combinedAmbientOcclusion = clamp(macroAmbientOcclusion, 0.24, 1.0);
 
     const bool clayModeEnabled = macroUniforms.skyZenithIrradianceAndClayEnabled.w > 0.5;
     float3 linearAlbedo = float3(0.42, 0.42, 0.42);
     float surfaceRoughness = 0.86;
     if (!clayModeEnabled) {
-        const float3 rockSlabAlbedo = lerp(float3(0.24, 0.235, 0.225), float3(0.35, 0.33, 0.30), strataPhase);
+        const uint reliefRegimeIndex = macroUniforms.shadingAndBudgetFlags.w;
+        float strataPhase = 0.5;
+        evaluateCleanStructuralBeddingMeters(input.domainHorizontalMeters, centerElevationMeters, rockExposure,
+                                             resolveMacroRegimeDipTangent(reliefRegimeIndex), reliefRegimeIndex,
+                                             pixelFootprintMeters, strataPhase);
+        const float3 rockSlabAlbedo = lerp(float3(0.25, 0.24, 0.23), float3(0.34, 0.32, 0.295), strataPhase);
         const float3 talusApronAlbedo = float3(0.31, 0.295, 0.275);
         linearAlbedo = lerp(talusApronAlbedo, rockSlabAlbedo, rockExposure);
         const float highFlatFrost =

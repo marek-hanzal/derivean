@@ -1,18 +1,16 @@
 // Single-command indirect adaptive patch vertex shader for the 10x10 km folded-slab macro landscape.
-// Uses exact FP32 bilinear macro elevation (bit-identical across all LOD levels, zero float16 stair-steps) plus
-// continuous distance-filtered analytical strata/cleavage displacement with watertight downward perimeter skirts.
+// Uses exact FP32 bilinear macro elevation (bit-identical across all LOD levels, zero float16 stair-steps) with
+// smooth close-range C2 Cubic B-Spline height reconstruction and watertight downward perimeter skirts.
 
 #include "CatalogMacroLandscapeTypes.slang"
 
 #ifdef DERIVEAN_DXIL
 Sampler2D macroElevationTexture : register(t0, space0) : register(s0, space0);
-Sampler2D macroNormalOcclusionTexture : register(t1, space0) : register(s1, space0);
-ByteAddressBuffer leafPatchNodes : register(t2, space0);
+ByteAddressBuffer leafPatchNodes : register(t1, space0);
 ConstantBuffer<CatalogMacroLandscapeUniforms> macroUniforms : register(b0, space1);
 #else
 ConstantBuffer<CatalogMacroLandscapeUniforms> macroUniforms;
 Sampler2D macroElevationTexture;
-Sampler2D macroNormalOcclusionTexture;
 StructuredBuffer<CatalogMacroQuadtreeNode> leafPatchNodes;
 #endif
 
@@ -47,35 +45,22 @@ CatalogMacroLandscapeVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID
     const float2 domainHorizontalMeters =
         patchOriginMeters + float2(float(eastIndex), float(southIndex)) * vertexSpacingMeters;
 
-    const float bilinearElevationMeters = sampleMacroElevationFp32Bilinear(macroElevationTexture, domainHorizontalMeters);
-    const float rockExposure =
-        macroNormalOcclusionTexture.SampleLevel(saturate(domainHorizontalToCacheNormalized(domainHorizontalMeters)), 0.0).z;
+    const float bilinearElevationMeters =
+        sampleMacroElevationFp32Bilinear(macroElevationTexture, domainHorizontalMeters);
 
-    // Use continuous eye-distance filter width so neighboring LOD patches agree exactly on shared border vertices!
-    const float3 referencePositionMeters = float3(domainHorizontalMeters.x, bilinearElevationMeters, domainHorizontalMeters.y);
+    // Use continuous eye-distance weight so neighboring LOD patches agree identically on shared border vertices.
+    const float3 referencePositionMeters =
+        float3(domainHorizontalMeters.x, bilinearElevationMeters, domainHorizontalMeters.y);
     const float eyeDistanceMeters =
         max(length(macroUniforms.cameraOriginAndVerticalHalfTangent.xyz - referencePositionMeters), 4.0);
-    // Smoothly transition to C2 Cubic B-Spline FP32 height at close range to eliminate 4.88 m diagonal grid facets.
     const float cubicElevationWeight = 1.0 - smoothstep(1800.0, 2400.0, eyeDistanceMeters);
     const float macroElevationMeters =
         cubicElevationWeight > 0.001
-            ? lerp(bilinearElevationMeters, sampleMacroElevationFp32Cubic(macroElevationTexture, domainHorizontalMeters),
-                   cubicElevationWeight)
+            ? lerp(bilinearElevationMeters,
+                   sampleMacroElevationFp32Cubic(macroElevationTexture, domainHorizontalMeters), cubicElevationWeight)
             : bilinearElevationMeters;
 
-    const float viewportHeightPixels = max(macroUniforms.cameraUpUnitAndViewportHeightPixels.w, 240.0);
-    const float vertexFilterWidthMeters =
-        clamp(eyeDistanceMeters * (2.0 * macroUniforms.cameraOriginAndVerticalHalfTangent.w) / viewportHeightPixels * 1.15,
-              0.12, 16.0);
-
-    const uint reliefRegimeIndex = macroUniforms.shadingAndBudgetFlags.w;
-    const float regimeDipTangent = resolveMacroRegimeDipTangent(reliefRegimeIndex);
-    float strataPhase = 0.0;
-    const float fineDetailMeters = evaluateCleanStructuralBeddingMeters(
-        domainHorizontalMeters, macroElevationMeters, rockExposure, regimeDipTangent, reliefRegimeIndex,
-        vertexFilterWidthMeters, strataPhase);
-    float elevationMeters = max(macroElevationMeters + fineDetailMeters, 8.0);
-
+    float elevationMeters = max(macroElevationMeters, 8.0);
     if (isSkirt) {
         const float skirtDropMeters = clamp(patchEdgeMeters * 0.095, 0.45, 140.0);
         elevationMeters -= skirtDropMeters;

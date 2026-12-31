@@ -71,7 +71,7 @@ bool CatalogMacroLandscapeRenderer::initialize(const render::device::GraphicsDev
         gpuDevice_, colorTargetFormat_, activeFullscreenVertexBytecode_, activeSkyBackdropBytecode_, false, 0U, 0U, 0U,
         0U, 1U, "SkyBackdrop", errorMessageOut);
     landscapePipeline_ = createMacroLandscapeGraphicsPipeline(
-        gpuDevice_, colorTargetFormat_, activeLandscapeVertexBytecode_, activeLandscapeFragmentBytecode_, true, 2U, 1U,
+        gpuDevice_, colorTargetFormat_, activeLandscapeVertexBytecode_, activeLandscapeFragmentBytecode_, true, 1U, 1U,
         1U, 2U, 1U, "TerrainPatches", errorMessageOut);
     if (bakeHeightfieldPipeline_ == nullptr || bakeOcclusionPipeline_ == nullptr ||
         subdivideQuadtreePipeline_ == nullptr || skyBackdropPipeline_ == nullptr || landscapePipeline_ == nullptr) {
@@ -379,7 +379,7 @@ bool CatalogMacroLandscapeRenderer::recordFrame(SDL_GPUCommandBuffer* commandBuf
         {.texture = elevationCacheTexture_, .sampler = nearestClampSampler_},
         {.texture = normalOcclusionTexture_, .sampler = linearClampSampler_},
     }};
-    SDL_BindGPUVertexSamplers(renderPass, 0U, terrainSamplers.data(), 2U);
+    SDL_BindGPUVertexSamplers(renderPass, 0U, terrainSamplers.data(), 1U);
     SDL_BindGPUVertexStorageBuffers(renderPass, 0U, &leafPatchBuffer_, 1U);
     SDL_PushGPUVertexUniformData(commandBuffer, 0U, &macroUniforms, sizeof(macroUniforms));
     SDL_BindGPUFragmentSamplers(renderPass, 0U, terrainSamplers.data(), 2U);

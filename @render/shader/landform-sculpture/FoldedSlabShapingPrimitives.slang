@@ -18,18 +18,21 @@ float evaluateBranchingRidgeArmMeters(float2 sampleMeters, float2 startMeters, f
 
     const float2 relativeMeters = sampleMeters - startMeters;
     const float alongMeters = dot(relativeMeters, tangentUnit);
-    const float clampedFraction = saturate(alongMeters / armLengthMeters);
-    const float arcOffsetMeters = lateralArcMeters * sin(clampedFraction * 3.14159265);
+    // C-infinity smooth start transition prevents any C0 slope fold crease across the alongMeters == 0 root plane
+    // while keeping pitched natural ridge descent and zero-slope feathering at the outer tip.
+    const float rawFraction = alongMeters / armLengthMeters;
+    const float smoothAlongFraction = saturate(evaluateSmoothRamp(rawFraction, 0.11));
+    const float arcOffsetMeters = lateralArcMeters * sin(smoothAlongFraction * 3.14159265);
     const float signedLateralMeters = dot(relativeMeters, normalUnit) - arcOffsetMeters;
 
     const float safeCrestRadiusMeters = max(crestRadiusMeters, 24.0);
-    const float leftHalfWidthMeters = lerp(leftWidthStartMeters, leftWidthEndMeters, clampedFraction);
-    const float rightHalfWidthMeters = lerp(rightWidthStartMeters, rightWidthEndMeters, clampedFraction);
+    const float leftHalfWidthMeters = lerp(leftWidthStartMeters, leftWidthEndMeters, smoothAlongFraction);
+    const float rightHalfWidthMeters = lerp(rightWidthStartMeters, rightWidthEndMeters, smoothAlongFraction);
     const float sideBlend = smoothstep(-safeCrestRadiusMeters, safeCrestRadiusMeters, signedLateralMeters);
     const float activeHalfWidthMeters = max(lerp(leftHalfWidthMeters, rightHalfWidthMeters, sideBlend), 60.0);
 
-    const float rootCapMeters = max(0.5 * (leftWidthStartMeters + rightWidthStartMeters) * 0.90, 80.0);
-    const float endCapMeters = max(0.5 * (leftWidthEndMeters + rightWidthEndMeters) * 1.20, 100.0);
+    const float rootCapMeters = max(0.5 * (leftWidthStartMeters + rightWidthStartMeters) * 0.68, 80.0);
+    const float endCapMeters = max(0.5 * (leftWidthEndMeters + rightWidthEndMeters) * 1.15, 100.0);
     const float normalizedLateral = abs(signedLateralMeters) / activeHalfWidthMeters;
     const float normalizedStartCap = max(-alongMeters, 0.0) / rootCapMeters;
     const float normalizedEndCap = max(alongMeters - armLengthMeters, 0.0) / endCapMeters;
@@ -46,8 +49,8 @@ float evaluateBranchingRidgeArmMeters(float2 sampleMeters, float2 startMeters, f
     const float normalizedFlank = saturate(excessFlank / max(1.0 - shoulderWidthRatio, 0.18));
 
     const float flankProfile = pow(1.0 - normalizedFlank, flankConcavityExponent);
-    const float spineTaper = smoothstep(0.0, 1.0, pow(clampedFraction, max(heightTaperExponent, 0.25)));
-    const float spineHeightMeters = lerp(startHeightMeters, endHeightMeters, spineTaper);
+    const float spineRetention = pow(1.0 - smoothAlongFraction, max(heightTaperExponent, 1.08));
+    const float spineHeightMeters = lerp(endHeightMeters, startHeightMeters, spineRetention);
     return spineHeightMeters * flankProfile;
 }
 
