@@ -1,0 +1,164 @@
+// Differential-resistance escarpment tier stacks, angular fracture block envelopes, and tapering irregular branching
+// incised trench helpers for Regime 2 stepped tabular block relief. Strictly physical-geometric mechanisms.
+#pragma once
+
+#include "landform-sculpture/FoldedSlabShapingPrimitives.slang"
+
+// Smooth blocky superellipse norm (p = 3.0): flat-sided angular rock-slab footprint with C2-smooth beveled corners.
+float evaluateBlockySuperellipseNorm(float2 localMeters, float2 semiAxesMeters) {
+    const float2 normalized = abs(localMeters) / max(semiAxesMeters, float2(35.0, 35.0));
+    const float powerSum = pow(normalized.x + 1.0e-5, 3.0) + pow(normalized.y + 1.0e-5, 3.0);
+    return pow(powerSum, 1.0 / 3.0);
+}
+
+// Angular fracture-aligned block lobe envelope breaking circular/oval symmetry into straight joint-controlled walls.
+float evaluateAngularBlockLobeFootprint(float2 domainHorizontalMeters, float2 centerMeters, float rotationRadians,
+                                        float2 innerSemiAxesMeters, float2 outerSemiAxesMeters,
+                                        float edgeWarpAmplitudeMeters, uint seedSalt) {
+    const float2 deltaMeters = domainHorizontalMeters - centerMeters;
+    const float cosineAngle = cos(rotationRadians);
+    const float sineAngle = sin(rotationRadians);
+    const float2 localMeters = float2(deltaMeters.x * cosineAngle + deltaMeters.y * sineAngle,
+                                      -deltaMeters.x * sineAngle + deltaMeters.y * cosineAngle);
+
+    const float2 warpOffsetMeters = float2(
+        evaluateSimplexFractalNoise2D(domainHorizontalMeters * 0.00028 + float2(1.9, -2.7), 2u, seedSalt),
+        evaluateSimplexFractalNoise2D(domainHorizontalMeters * 0.00028 + float2(-3.1, 2.2), 2u, seedSalt ^ 0x5A17u)) *
+        edgeWarpAmplitudeMeters;
+    const float2 warpedLocalMeters = localMeters + warpOffsetMeters;
+
+    const float innerNorm = evaluateBlockySuperellipseNorm(warpedLocalMeters, innerSemiAxesMeters);
+    const float outerNorm = evaluateBlockySuperellipseNorm(warpedLocalMeters, outerSemiAxesMeters);
+    const float radialBlend = saturate((innerNorm - 1.0) / max(innerNorm / max(outerNorm, 1.0e-4) - 1.0, 0.25));
+    const float angularMask = 1.0 - smoothstep(0.0, 1.0, radialBlend);
+
+    const float edgeDistanceMeters = max(abs(domainHorizontalMeters.x), abs(domainHorizontalMeters.y));
+    const float boundaryClamp = 1.0 - smoothstep(4620.0, 4940.0, edgeDistanceMeters);
+    return angularMask * boundaryClamp;
+}
+
+// Tapering irregular branching incised trench cut eliminating uniform finger-slot geometry.
+float evaluateIncisedBranchingTrenchCut(float2 trenchSampleMeters, float widthIrregularity, float2 mainStartMeters,
+                                        float2 mainEndMeters, float2 mainArcsMeters, float2 branchStartMeters,
+                                        float2 branchEndMeters, float2 branchArcsMeters, float maximumCutStrength) {
+    float mainProgress = 0.0;
+    const float mainDistance = evaluateCurvedPathDistanceMeters(
+        trenchSampleMeters, mainStartMeters, mainEndMeters, mainArcsMeters.x, mainArcsMeters.y, mainProgress);
+    const float mainWidth = lerp(95.0, 530.0, pow(mainProgress, 1.18)) * widthIrregularity;
+    const float mainCut =
+        (1.0 - smoothstep(mainWidth * 0.24, mainWidth * 1.58, mainDistance)) *
+        smoothstep(0.0, 0.16, mainProgress) * maximumCutStrength;
+
+    float branchProgress = 0.0;
+    const float branchDistance = evaluateCurvedPathDistanceMeters(
+        trenchSampleMeters, branchStartMeters, branchEndMeters, branchArcsMeters.x, branchArcsMeters.y, branchProgress);
+    const float branchWidth = lerp(82.0, 280.0, pow(branchProgress, 1.15)) * widthIrregularity;
+    const float branchCut =
+        (1.0 - smoothstep(branchWidth * 0.24, branchWidth * 1.55, branchDistance)) *
+        smoothstep(0.0, 0.20, branchProgress) * (maximumCutStrength * 0.80);
+    return max(mainCut, branchCut);
+}
+
+// Asymmetric banked escarpment tier: crisp steep upper caprock wall backed seamlessly by a wide-blended (>= 58 m)
+// concave 30-34 deg debris apron using C1-flat saturation so zero horizontal crease line forms across sheer walls.
+float evaluateBankedEscarpmentTierMeters(float tierPotential, float edgeLow, float edgeHigh, float tierHeightMeters,
+                                         float apronFraction, out float upperCliffBandOut) {
+    const float rawCliffRise = smoothstep(edgeLow, edgeHigh, tierPotential);
+    const float cliffWidth = max(edgeHigh - edgeLow, 0.048);
+    const float apronReach = cliffWidth * 1.85;
+    const float apronNormalized = saturate((tierPotential - (edgeLow - apronReach)) / (apronReach + cliffWidth * 0.88));
+    const float apronConcave = pow(apronNormalized * apronNormalized * (3.0 - 2.0 * apronNormalized), 1.65);
+    const float concaveApronMeters = tierHeightMeters * apronFraction * apronConcave;
+
+    const float sheerWallMeters = tierHeightMeters * rawCliffRise;
+    const float blendRadiusMeters = max(58.0, tierHeightMeters * 0.145);
+    const float bankedTierMeters =
+        evaluateSmoothMaximumZeroPreserving(sheerWallMeters, concaveApronMeters, blendRadiusMeters);
+
+    const float upperMask = smoothstep(0.24, 0.48, rawCliffRise) * (1.0 - smoothstep(0.74, 0.92, rawCliffRise));
+    upperCliffBandOut = saturate(upperMask * 1.35);
+    return bankedTierMeters;
+}
+
+// Uplifted western block stack: colossal sheer upper monolith cliff (~780 m) above a bold fractured basal bench
+// (~340 m) on dominant faces, splitting with conserved total thickness into a 3-tier stepped western margin.
+float evaluateWestBlockStratifiedStackMeters(float basePotential, float benchModulationPrimary,
+                                             float benchModulationSecondary, float alcoveEmbayments,
+                                             float modulationEnvelope, float westernShelfSeparation,
+                                             out float upperCliffBandOut) {
+    const float lowerPotential =
+        basePotential + (benchModulationPrimary * 0.15 + alcoveEmbayments * 0.85) * modulationEnvelope;
+    const float upperPotential =
+        basePotential + (benchModulationSecondary * 0.115 + alcoveEmbayments * 0.95) * modulationEnvelope;
+    const float shelfPotential =
+        lerp(upperPotential,
+             basePotential + (benchModulationPrimary * 0.11 + alcoveEmbayments * 0.88) * modulationEnvelope,
+             westernShelfSeparation);
+
+    float cliffBandBasal = 0.0;
+    float cliffBandMiddle = 0.0;
+    float cliffBandUpper = 0.0;
+
+    const float basalBenchMeters =
+        evaluateBankedEscarpmentTierMeters(lowerPotential, 0.145, 0.245, 340.0, 0.46, cliffBandBasal);
+
+    // Conserved-thickness pinchout: where westernShelfSeparation == 0, middle and upper tiers share exact [0.435, 0.575]
+    // boundaries and fuse cleanly into one uninterrupted ~780 m sheer monolith wall.
+    const float middleEdgeLow = lerp(0.435, 0.315, westernShelfSeparation);
+    const float middleEdgeHigh = lerp(0.575, 0.420, westernShelfSeparation);
+    const float upperEdgeLow = lerp(0.435, 0.520, westernShelfSeparation);
+    const float upperEdgeHigh = lerp(0.575, 0.645, westernShelfSeparation);
+
+    const float middleTierMeters = evaluateBankedEscarpmentTierMeters(
+        shelfPotential, middleEdgeLow, middleEdgeHigh, 230.0, 0.40, cliffBandMiddle);
+    const float upperTierMeters = evaluateBankedEscarpmentTierMeters(
+        upperPotential, upperEdgeLow, upperEdgeHigh, 550.0, 0.38, cliffBandUpper);
+
+    upperCliffBandOut = saturate(max(cliffBandBasal, max(cliffBandMiddle, cliffBandUpper)));
+    return basalBenchMeters + middleTierMeters + upperTierMeters;
+}
+
+// Down-dropped eastern block stack: 4 to 6 unequally thick beds (285 m, 195 m, 165 m walls alternating with 125 m,
+// 92 m, 82 m ledges) whose benches pinch tightly along the fault flank and flare wide into angular eastern headlands.
+float evaluateEastBlockStratifiedStackMeters(float basePotential, float benchModulationPrimary,
+                                             float benchModulationSecondary, float benchModulationTertiary,
+                                             float alcoveEmbayments, float modulationEnvelope,
+                                             float easternHeadlandFlare, out float upperCliffBandOut) {
+    const float potentialTier1 =
+        basePotential + (benchModulationPrimary * 0.135 + alcoveEmbayments * 0.72) * modulationEnvelope;
+    const float potentialTier2 =
+        basePotential + (benchModulationSecondary * 0.145 + alcoveEmbayments * 0.82) * modulationEnvelope;
+    const float potentialTier3 =
+        basePotential + (benchModulationTertiary * 0.130 + alcoveEmbayments * 0.75) * modulationEnvelope;
+    const float potentialTier4 =
+        basePotential + (-benchModulationPrimary * 0.140 + alcoveEmbayments * 0.80) * modulationEnvelope;
+    const float potentialTier5 =
+        basePotential + (benchModulationSecondary * 0.115 + alcoveEmbayments * 0.70) * modulationEnvelope;
+    const float potentialTier6 =
+        basePotential + (-benchModulationTertiary * 0.110 + alcoveEmbayments * 0.74) * modulationEnvelope;
+
+    float band1 = 0.0;
+    float band2 = 0.0;
+    float band3 = 0.0;
+    float band4 = 0.0;
+    float band5 = 0.0;
+    float band6 = 0.0;
+
+    // Dramatic sector pinch/flare: tighter compound walls on west fault-facing flank, wide stepped terraces on S/E.
+    const float tier3Shift = lerp(-0.075, 0.035, easternHeadlandFlare);
+    const float tier5Shift = lerp(-0.068, 0.032, easternHeadlandFlare);
+
+    const float tier1Meters = evaluateBankedEscarpmentTierMeters(potentialTier1, 0.070, 0.132, 125.0, 0.46, band1);
+    const float tier2Meters = evaluateBankedEscarpmentTierMeters(potentialTier2, 0.195, 0.275, 285.0, 0.42, band2);
+    const float tier3Meters = evaluateBankedEscarpmentTierMeters(
+        potentialTier3, 0.360 + tier3Shift, 0.422 + tier3Shift, 92.0, 0.36, band3);
+    const float tier4Meters = evaluateBankedEscarpmentTierMeters(potentialTier4, 0.495, 0.570, 195.0, 0.40, band4);
+    const float tier5Meters = evaluateBankedEscarpmentTierMeters(
+        potentialTier5, 0.655 + tier5Shift, 0.715 + tier5Shift, 82.0, 0.35, band5);
+    const float tier6Meters = evaluateBankedEscarpmentTierMeters(potentialTier6, 0.775, 0.850, 165.0, 0.36, band6);
+
+    const float lowerBand = max(band1, max(band2, band3));
+    const float upperBand = max(band4, max(band5, band6));
+    upperCliffBandOut = saturate(max(lowerBand, upperBand));
+    return tier1Meters + tier2Meters + tier3Meters + tier4Meters + tier5Meters + tier6Meters;
+}
