@@ -38,10 +38,6 @@ namespace derivean::catalog {
         if (specimen.usesVolumeStackLandform) {
             return 1U;
         }
-        if (specimenKind == CatalogSpecimenKind::FacetedCliffBlock ||
-            specimenKind == CatalogSpecimenKind::FracturedMaterialBlock) {
-            return 3U;
-        }
         return 0U;
     }();
 

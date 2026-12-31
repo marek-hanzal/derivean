@@ -17,7 +17,7 @@ namespace derivean::catalog {
 
 // RAII 4-stage Band-A-style SDL_GPU turntable renderer:
 // 1. One-time 192^3 R16_FLOAT SDF brick bake per specimen switch / hot-reload + ProceduralPbrTextureCache,
-// 2. Fast Raymarch + Soft Shadow + 5-tap AO compute (primitives direct OR hardware-trilinear 192^3 Sampler3D),
+// 2. Fast Raymarch + Soft Shadow + 5-tap AO compute on hardware-trilinear 192^3 Sampler3D (+ hit-pixel primitive snap),
 // 3. Dedicated zero-spill columnar OR general landform hit-pixel analytical resolve (skipped on primitives/sky/plinth),
 // 4. Deferred production PBR Cache triplanar shading + DielectricSolidSurfaceRadiance + AgX fragment pass.
 class CatalogTurntableRenderer {

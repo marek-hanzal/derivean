@@ -1,4 +1,4 @@
-// Cohesive CatalogTurntableRenderer lifecycle and 5-pass frame dispatch (283 lines): owns SDL_GPU pipelines,
+// Cohesive CatalogTurntableRenderer lifecycle and 5-pass frame dispatch (280 lines): owns SDL_GPU pipelines,
 // the 192^3 baked specimen volume, the production ProceduralPbrTextureCache lifecycle, and compute/render passes.
 
 #include "turntable/service/CatalogTurntableRenderer.hpp"
@@ -17,7 +17,6 @@ namespace {
 constexpr std::uint32_t specimenVolumeDimension = 192U;
 constexpr std::uint32_t specimenVolumeSliceStride = 32U;
 constexpr std::uint32_t specimenVolumeSliceGroups = specimenVolumeDimension / specimenVolumeSliceStride;
-constexpr std::uint32_t volumeModeDirectPrimitive = 0U;
 constexpr std::uint32_t volumeModeLandformStack = 1U;
 constexpr std::uint32_t volumeModePrismaticColumns = 2U;
 constexpr CatalogComputePipelineLayout raymarchLayout{1U, 0U, 0U, 1U, 2U};
@@ -211,9 +210,7 @@ bool CatalogTurntableRenderer::recordFrame(SDL_GPUCommandBuffer* commandBuffer, 
         return false;
     }
 
-    lastFrameBakedSpecimenVolume_ = false;
-    if (volumeMode != volumeModeDirectPrimitive &&
-        !bakeSpecimenVolumeIfNeeded(commandBuffer, frameUniforms, geologicalUniforms)) {
+    if (!bakeSpecimenVolumeIfNeeded(commandBuffer, frameUniforms, geologicalUniforms)) {
         return false;
     }
 
