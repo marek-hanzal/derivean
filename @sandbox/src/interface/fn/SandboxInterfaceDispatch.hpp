@@ -1,0 +1,72 @@
+#pragma once
+
+#include "interface/schema/SandboxInterfaceCallbacks.hpp"
+#include "scene/constant/SandboxSceneCatalog.hpp"
+#include "scene/schema/SandboxLightingPreset.hpp"
+
+#include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Event.h>
+#include <string_view>
+
+namespace derivean::sandbox::detail {
+
+inline constexpr std::string_view sceneButtonPrefix = "scene_";
+inline constexpr std::string_view lightingButtonPrefix = "lighting_";
+
+inline void assignElementText(Rml::ElementDocument& document, const std::string& elementIdentifier,
+                              const std::string& text) {
+    if (Rml::Element* element = document.GetElementById(elementIdentifier); element != nullptr) {
+        element->SetInnerRML(text);
+    }
+}
+
+inline void assignElementClass(Rml::ElementDocument& document, const std::string& elementIdentifier,
+                               const std::string& className, bool enabled) {
+    if (Rml::Element* element = document.GetElementById(elementIdentifier); element != nullptr) {
+        element->SetClass(className, enabled);
+    }
+}
+
+inline void routeSandboxInterfaceClick(Rml::Event& event, const SandboxInterfaceCallbacks& callbacks) {
+    if (event.GetId() != Rml::EventId::Click) {
+        return;
+    }
+    Rml::Element* target = event.GetTargetElement();
+    while (target != nullptr && target->GetId().empty()) {
+        target = target->GetParentNode();
+    }
+    if (target == nullptr) {
+        return;
+    }
+    const std::string_view identifier = target->GetId();
+    if (identifier.starts_with(sceneButtonPrefix)) {
+        const auto sceneIndex = findSandboxSceneIndexByIdentifier(identifier.substr(sceneButtonPrefix.size()));
+        if (sceneIndex && callbacks.onSelectScene) {
+            callbacks.onSelectScene(*sceneIndex);
+        }
+        return;
+    }
+    if (identifier.starts_with(lightingButtonPrefix)) {
+        const auto preset = parseSandboxLightingPreset(identifier.substr(lightingButtonPrefix.size()));
+        if (preset && callbacks.onSelectLightingPreset) {
+            callbacks.onSelectLightingPreset(*preset);
+        }
+        return;
+    }
+    if (identifier == "action_advanceSolarHour" && callbacks.onAdvanceSolarHour) {
+        callbacks.onAdvanceSolarHour();
+    } else if (identifier == "action_toggleLiveTime" && callbacks.onToggleLiveTime) {
+        callbacks.onToggleLiveTime();
+    } else if (identifier == "action_toggleFlight" && callbacks.onToggleFlight) {
+        callbacks.onToggleFlight();
+    } else if (identifier == "action_cycleFlashlight" && callbacks.onCycleFlashlight) {
+        callbacks.onCycleFlashlight();
+    } else if (identifier == "action_resetPose" && callbacks.onResetPose) {
+        callbacks.onResetPose();
+    } else if (identifier == "action_captureScreenshot" && callbacks.onCaptureScreenshot) {
+        callbacks.onCaptureScreenshot();
+    }
+}
+
+} // namespace derivean::sandbox::detail

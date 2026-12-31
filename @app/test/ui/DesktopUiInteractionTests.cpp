@@ -41,6 +41,7 @@ bool checkSingleClickAndDrag(render::device::GraphicsDevice& graphics) {
     auto* quitButton = desktop.document()->GetElementById("quit");
     if (header != nullptr || saveButton != nullptr || std::abs(setupBounds.top) > 0.5f ||
         std::abs(setupBounds.height - 360.0f) > 0.5f || desktop.document()->GetElementById("setupSystem") != nullptr ||
+        desktop.document()->GetElementById("sandbox") != nullptr ||
         desktop.document()->GetElementById("inspect") != nullptr || !helpButton || !helpButton->IsVisible(true) ||
         !quitButton || !quitButton->IsVisible(true)) {
         return fail("Clean Home screen layout contract violated.");

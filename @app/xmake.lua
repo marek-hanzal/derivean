@@ -105,9 +105,6 @@ target("derivean-app-core")
     add_includedirs("src", {public = true})
     add_deps("derivean-render", {public = true})
     add_packages("nlohmann_json", {public = true})
-    if is_plat("windows") then
-        add_syslinks("ws2_32", "advapi32", {public = true})
-    end
 
 target("derivean")
     set_kind("binary")

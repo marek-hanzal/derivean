@@ -182,7 +182,6 @@
             <div id="choices">
                 <button id="play" class="single primary">Play</button>
                 <button id="customPlanet" class="single">Custom planet</button>
-                <button id="sandbox" class="single">Sandbox</button>
                 <button id="loadPlanet" class="single">Load</button>
                 <div id="homeDivider"></div>
                 <button id="help" class="single quiet">Help</button>
@@ -258,7 +257,7 @@
         <div class="group">
             <div class="eyebrow">ORBITAL VIEW &amp; MAP</div>
             <div class="split"><div>Inspect column or POI pin / cluster</div><span>Click</span></div>
-            <div class="split"><div>Land / teleport to site (4.568 Gyr / Sandbox)</div><span>Double-click</span></div>
+            <div class="split"><div>Land / teleport to site (4.568 Gyr)</div><span>Double-click</span></div>
             <div class="split"><div>Free 360° orbit / pan map</div><span>Drag / Arrows</span></div>
             <div class="split"><div>Zoom (spreads POI clusters)</div><span>Wheel / + −</span></div>
             <div class="split"><div>Globe ↔ 2:1 flat map</div><span>P</span></div>

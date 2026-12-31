@@ -1,4 +1,4 @@
-// Cohesive application-layer PlanetControl facade (266 lines): owns PlanetRun plus viewport, map-cache, surface,
+// Cohesive application-layer PlanetControl facade (265 lines): owns PlanetRun plus viewport, map-cache, surface,
 // flow, hazard, and presentation states behind one synchronized command boundary.
 #pragma once
 
@@ -39,7 +39,6 @@ class PlanetControl final {
 
     [[nodiscard]] Result start(engine::planetRun::Configuration configuration);
     [[nodiscard]] Result play();
-    [[nodiscard]] Result playSandbox();
     [[nodiscard]] Result advance(engine::planetRun::StepInput steps, std::optional<std::uint64_t> runIdentity = {},
                                  std::optional<std::uint64_t> revision = {});
     [[nodiscard]] Result runTo(engine::planetRun::StepInput targetStep);

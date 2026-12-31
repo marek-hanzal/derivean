@@ -279,16 +279,6 @@ bool verifyTimelineAtResolution(render::device::GraphicsDevice& graphics, int wi
     const bool dayTimeTogglePassed =
         verifyDayTimeToggleInvariance(graphics, desktop, scene, baseline, expectedSettledAge);
 
-    // Sandbox planets hide #generationProgress cleanly without disturbing timeline anchors.
-    bool sandboxHiddenPassed = true;
-    if (scene.planet.start(makeFastSandboxTestConfiguration(2U)) && waitPlanetReady(scene.planet) &&
-        drawTestFrame(graphics, desktop, scene)) {
-        sandboxHiddenPassed = !generationProgressElement->IsVisible(true) &&
-                              anchorsMatchExactly(baseline, measureTimelineAnchors(desktop), "SandboxHidden", false);
-    } else {
-        sandboxHiddenPassed = false;
-    }
-
     if (captureComparison) {
         if (const char* captureDirectory = std::getenv("DERIVEAN_CAPTURE_OPTICS_DIR");
             captureDirectory && *captureDirectory != '\0') {
@@ -304,8 +294,8 @@ bool verifyTimelineAtResolution(render::device::GraphicsDevice& graphics, int wi
         }
     }
 
-    const bool resolutionPassed = runningStatePassed && pausedBelowTargetPassed && stepFifteenPassed &&
-                                  dayTimeTogglePassed && sandboxHiddenPassed;
+    const bool resolutionPassed =
+        runningStatePassed && pausedBelowTargetPassed && stepFifteenPassed && dayTimeTogglePassed;
     std::printf("[timeline-layout-test] %dx%d oneX=%.1f progress=[%.1f,%.1f] estimate=[%.1f,%.1f] playbackX=%.1f "
                 "shift=0.0px passed=%d\n",
                 widthPixels, heightPixels, baseline.stepOne.left, baseline.progress.left,

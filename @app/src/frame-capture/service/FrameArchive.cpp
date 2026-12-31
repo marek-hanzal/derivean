@@ -1,9 +1,9 @@
 #include "frame-capture/service/FrameArchive.hpp"
 
+#include "device/fn/WriteSurfacePngFile.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
 #include <chrono>
 #include <cstdio>
-#include <fstream>
 #include <string>
 
 namespace derivean::application {
@@ -23,33 +23,15 @@ bool removeImage(const std::filesystem::path& path) {
     return !error;
 }
 
-bool storeImage(const std::filesystem::path& path, const std::filesystem::path& temporary,
-                PresentedFrame::Surface surface) try {
-    // SDL_SavePNG can report success on a short file write. Encode in memory
-    // and require both a full write and a successful close before publishing.
-    std::unique_ptr<SDL_IOStream, decltype(&SDL_CloseIO)> encoded(SDL_IOFromDynamicMem(), SDL_CloseIO);
-    if (!encoded || !SDL_SavePNG_IO(surface.get(), encoded.get(), false)) {
+bool storeImage(const std::filesystem::path& path, PresentedFrame::Surface surface) {
+    std::string errorMessage;
+    if (!render::device::writeSurfaceToPngFile(surface.get(), path, &errorMessage)) {
+        if (!errorMessage.empty()) {
+            std::fprintf(stderr, "[capture] %s\n", errorMessage.c_str());
+        }
         return false;
     }
-    const auto size = SDL_GetIOSize(encoded.get());
-    const auto properties = SDL_GetIOProperties(encoded.get());
-    const auto* bytes =
-        static_cast<const char*>(SDL_GetPointerProperty(properties, SDL_PROP_IOSTREAM_DYNAMIC_MEMORY_POINTER, nullptr));
-    if (size <= 0 || !bytes) {
-        return false;
-    }
-    std::error_code error;
-    std::ofstream output(temporary, std::ios::binary);
-    output.write(bytes, size);
-    output.close();
-    if (!output || std::filesystem::file_size(temporary, error) != static_cast<std::uintmax_t>(size) || error) {
-        return false;
-    }
-    std::filesystem::rename(temporary, path, error);
-    return !error;
-} catch (const std::exception& failure) {
-    std::fprintf(stderr, "[capture] %s\n", failure.what());
-    return false;
+    return true;
 }
 
 } // namespace
@@ -85,11 +67,8 @@ nlohmann::json FrameArchive::save(const PresentedFrame& frame, const std::filesy
         core::threading::applyCurrentThreadQualityOfService(core::threading::ThreadQualityOfService::EfficiencyCore);
         // Only this writer touches the archive until joined by finish() or destruction.
         constexpr std::size_t retainedFrames = 8;
-        auto temporary = path;
-        temporary += ".part";
         files.push_back(std::move(path));
-        if (!storeImage(files.back(), temporary, std::move(surface))) {
-            removeImage(temporary);
+        if (!storeImage(files.back(), std::move(surface))) {
             files.pop_back();
             return false;
         }

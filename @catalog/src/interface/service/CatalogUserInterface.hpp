@@ -1,22 +1,18 @@
 #pragma once
 
 #include "device/service/GraphicsDevice.hpp"
-#include "interface-backend/service/InterfaceRenderBackend.hpp"
-#include "interface-backend/service/InterfaceSystemBackend.hpp"
+#include "interface-backend/service/RmlInterfaceHost.hpp"
 #include "interface/schema/CatalogToastState.hpp"
 #include "interface/service/CatalogFileBackend.hpp"
 #include "specimen/schema/CatalogSpecimenKind.hpp"
 #include "turntable/schema/CatalogLightingState.hpp"
 
-#include <RmlUi/Core/Context.h>
-#include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/EventListener.h>
 #include <SDL3/SDL.h>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
-#include <string_view>
 
 namespace derivean::catalog {
 
@@ -32,7 +28,7 @@ struct CatalogUserInterfaceCallbacks {
     std::function<void()> onRequestFrameCamera{};
 };
 
-// Minimalist RmlUi 6.3 sidebar + turntable HUD overlay backed by @render's SDL_GPU interface backend.
+// Minimalist RmlUi 6.3 sidebar + turntable HUD overlay backed by @render's SDL_GPU interface host.
 class CatalogUserInterface final : public Rml::EventListener {
   public:
     CatalogUserInterface() = default;
@@ -54,15 +50,15 @@ class CatalogUserInterface final : public Rml::EventListener {
     void updateToast(const CatalogToastState& toastState);
 
     [[nodiscard]] std::uint32_t viewportWidthPixels() const noexcept {
-        return viewportWidthPixels_;
+        return host_.viewportWidthPixels();
     }
 
     [[nodiscard]] std::uint32_t viewportHeightPixels() const noexcept {
-        return viewportHeightPixels_;
+        return host_.viewportHeightPixels();
     }
 
     [[nodiscard]] float displayDensityScale() const noexcept {
-        return displayDensityScale_;
+        return host_.displayDensityScale();
     }
 
     [[nodiscard]] SDL_Rect computeTurntableViewportPixelsForTarget(std::uint32_t targetWidthPixels,
@@ -83,17 +79,10 @@ class CatalogUserInterface final : public Rml::EventListener {
   private:
     static constexpr float sidebarWidthDensityPixels = 292.0f;
 
-    render::interfaceBackend::InterfaceSystemBackend systemBackend_{};
     std::unique_ptr<CatalogFileBackend> fileBackend_{};
-    render::interfaceBackend::InterfaceRenderBackend renderBackend_{};
-    Rml::Context* context_ = nullptr;
-    Rml::ElementDocument* document_ = nullptr;
+    render::interfaceBackend::RmlInterfaceHost host_{};
     CatalogUserInterfaceCallbacks callbacks_{};
-    bool libraryInitialized_ = false;
     bool suppressingElementEvents_ = false;
-    std::uint32_t viewportWidthPixels_ = 1440U;
-    std::uint32_t viewportHeightPixels_ = 900U;
-    float displayDensityScale_ = 1.0f;
 };
 
 } // namespace derivean::catalog

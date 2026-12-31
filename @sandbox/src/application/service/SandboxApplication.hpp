@@ -1,0 +1,97 @@
+#pragma once
+
+#include "device/service/GraphicsDevice.hpp"
+#include "device/service/OffscreenColorTarget.hpp"
+#include "interface/schema/SandboxToastState.hpp"
+#include "interface/service/SandboxUserInterface.hpp"
+#include "mcp/schema/SandboxMcpTools.hpp"
+#include "mcp/service/SandboxMcpServer.hpp"
+#include "planet-surface/service/PlanetSurfaceRenderer.hpp"
+#include "scene/schema/SandboxRuntimeOptions.hpp"
+#include "scene/service/SandboxWorldController.hpp"
+#include "space-sky/service/SpaceSkyTextures.hpp"
+
+#include <SDL3/SDL.h>
+#include <bitset>
+#include <chrono>
+#include <cstdint>
+#include <deque>
+#include <filesystem>
+#include <nlohmann/json.hpp>
+#include <string>
+
+namespace derivean::sandbox {
+
+// Top-level coordinator for standalone derivean-sandbox (interactive 3D window or headless MCP server).
+class SandboxApplication final {
+  public:
+    explicit SandboxApplication(std::chrono::steady_clock::time_point processStartClock) noexcept;
+    ~SandboxApplication();
+
+    SandboxApplication(const SandboxApplication&) = delete;
+    SandboxApplication& operator=(const SandboxApplication&) = delete;
+
+    [[nodiscard]] int run(const SandboxRuntimeOptions& options);
+
+  private:
+    [[nodiscard]] int runHeadlessMcp(const SandboxRuntimeOptions& options);
+    [[nodiscard]] int runInteractive(const SandboxRuntimeOptions& options);
+
+    [[nodiscard]] bool initializeGraphicsAndSubsystems(SDL_Window* window, std::uint32_t viewportWidthPixels,
+                                                       std::uint32_t viewportHeightPixels, float displayDensityScale,
+                                                       bool hideUserInterface);
+    void shutdownGraphicsAndSubsystems() noexcept;
+
+    [[nodiscard]] bool recordSurfaceAndOverlayCommands(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTarget,
+                                                       std::uint32_t widthPixels, std::uint32_t heightPixels,
+                                                       bool hideUserInterface, bool allowProgressiveStreaming);
+    [[nodiscard]] bool submitCommandBufferAndFinalize(SDL_GPUCommandBuffer* commandBuffer, bool drawSucceeded);
+    [[nodiscard]] bool renderFrameToTexture(SDL_GPUTexture* colorTarget, std::uint32_t widthPixels,
+                                            std::uint32_t heightPixels, bool hideUserInterface,
+                                            bool allowProgressiveStreaming);
+    [[nodiscard]] bool renderToSwapchain(SDL_Window* window, bool hideUserInterface);
+    [[nodiscard]] nlohmann::json captureMcpScreenshot(bool hideUserInterface);
+    void triggerInteractiveScreenshot(bool hideUserInterface);
+
+    [[nodiscard]] SandboxMcpTools buildMcpTools(bool headlessMode);
+    void synchronizeInterface();
+    void reportWorldOutcome(const SandboxWorldController::Result& outcome);
+    void showToast(std::string message, bool isError = false);
+    void updateToastExpiry();
+
+    void acquirePointerLock(SDL_Window* window) noexcept;
+    void releasePointerLock(SDL_Window* window) noexcept;
+    [[nodiscard]] engine::surfaceExplorer::SurfaceMotion buildActiveSurfaceMotion() const noexcept;
+    void handleInteractiveEvent(const SDL_Event& event, SDL_Window* window, bool hideUserInterface, bool& runningInOut);
+    void handleInteractiveKeyDown(const SDL_KeyboardEvent& keyEvent, SDL_Window* window, bool hideUserInterface,
+                                  bool& runningInOut);
+
+    std::chrono::steady_clock::time_point processStartClock_{};
+    SandboxRuntimeOptions activeOptions_{};
+    SandboxWorldController world_{};
+    SandboxMcpServer mcpServer_{};
+    render::device::GraphicsDevice graphicsDevice_{};
+    render::device::OffscreenColorTarget offscreenTarget_{};
+    render::world::SpaceSkyTextures skyTextures_{};
+    render::world::PlanetSurfaceRenderer surfaceRenderer_{};
+    SandboxUserInterface userInterface_{};
+
+    SDL_Window* activeWindow_ = nullptr;
+    bool graphicsInitialized_ = false;
+    bool userInterfaceInitialized_ = false;
+    bool pointerLocked_ = false;
+    bool drawerCapturedPointer_ = false;
+    bool pendingSurfaceJump_ = false;
+    std::uint64_t lastSpacePressNanoseconds_ = 0U;
+    std::bitset<SDL_SCANCODE_COUNT> heldScancodes_{};
+
+    SandboxToastState toastState_{};
+    double startupMilliseconds_ = 0.0;
+    double smoothedFrameMilliseconds_ = 16.6;
+    double smoothedFramesPerSecond_ = 60.0;
+
+    std::uint64_t mcpScreenshotSequence_ = 0U;
+    std::deque<std::filesystem::path> archivedMcpScreenshots_{};
+};
+
+} // namespace derivean::sandbox

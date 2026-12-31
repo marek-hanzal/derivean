@@ -78,7 +78,6 @@ json definitions() {
                       false);
     start["inputSchema"]["properties"]["mixingAmplitude"] = {
         {"type", "number"}, {"minimum", 0}, {"maximum", 1}, {"default", 0.05}};
-    start["inputSchema"]["properties"]["sandbox"] = {{"type", "boolean"}, {"default", false}};
 
     add("game_advance", "Advance Deep Time by a positive step count from the observed revision.",
         {{"steps", integer}, {"runIdentity", integer}, {"revision", integer}});
@@ -146,7 +145,7 @@ json definitions() {
     const json flashlightMode{{"type", "string"}, {"enum", {"off", "pocket", "searchlight", "flood"}}};
     add("game_enter_surface",
         "Land in 3D surface mode at the selected Voronoi site, specified direction/coordinates, or camera center. "
-        "Available immediately on Sandbox planets and on Deep Time planets once generation completes at 4.568 Gyr.",
+        "Available on Deep Time planets once generation completes at 4.568 Gyr.",
         {{"direction", position},
          {"latitudeDegrees", {{"type", "number"}, {"minimum", -90}, {"maximum", 90}}},
          {"longitudeDegrees", number},

@@ -18,6 +18,9 @@ target("derivean-render")
     add_includedirs("src", {public = true})
     add_deps("derivean-engine", {public = true})
     add_packages("libsdl3", "glm", "derivean-webp-decoder", "rmlui", {public = true})
+    if is_plat("windows") then
+        add_syslinks("ws2_32", "advapi32", {public = true})
+    end
 
     on_load(function (target)
         local embeddedOutputPath = path.join(os.scriptdir(), "../.out/embedded/RenderResources.cpp")

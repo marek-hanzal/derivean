@@ -64,11 +64,6 @@ PlanetControl::Result command(PlanetControl& planet, const std::string& name, co
         if (configuration.mixingAmplitude == 0.0) {
             configuration.mixingAmplitude = 0.0;
         }
-        if (arguments.value("sandbox", false)) {
-            configuration.initializationMode = engine::planetRun::PlanetInitializationMode::SandboxShowcase;
-            configuration.targetStep = configuration.stepCount;
-            configuration.potentialTemperatureKelvin = 1'620.0;
-        }
         return planet.start(configuration);
     }
     if (name == "game_save_planet" || name == "game_load_planet") {

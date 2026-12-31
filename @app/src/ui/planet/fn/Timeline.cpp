@@ -37,8 +37,6 @@ void displayTimeline(Rml::ElementDocument& document, const PlanetFrame& frame, b
     const bool failed = status.phase == Phase::failed;
     const bool paused = status.phase == Phase::paused || failed;
     const bool dayTime = available && status.snapshot->sample->time.mode == simulation::time::TimeMode::DayTime;
-    const bool isSandboxShowcase =
-        status.configuration.initializationMode == engine::planetRun::PlanetInitializationMode::SandboxShowcase;
     const bool atDeepEnd =
         available && !dayTime && status.snapshot->sample->time.step == status.configuration.stepCount;
 
@@ -68,7 +66,7 @@ void displayTimeline(Rml::ElementDocument& document, const PlanetFrame& frame, b
                                            .targetStep = status.targetStep,
                                            .running = status.phase == Phase::running,
                                            .fastGenerationMode = frame.fastGenerationMode,
-                                           .visible = available && !dayTime && !isSandboxShowcase,
+                                           .visible = available && !dayTime,
                                        },
                                        monotonicNowSeconds);
     auto& generationProgressElement = element(document, "generationProgress");

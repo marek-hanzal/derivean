@@ -261,30 +261,12 @@ def verify_active_run(client, previous_run):
 
 
 def verify_surface_landing_unlock_contract(client, previous_run):
-    # 1. Sandbox planet (#597) unlocks 3D surface landing immediately upon initialization.
-    sandbox_start = start_planet(
-        client,
+    # 1. Main game (@app) is pure full-planet only: reject legacy `sandbox` argument cleanly.
+    client.call(
+        "game_start_planet",
         {"seed": "597", "surfaceRefinements": 2, "stepCount": "10", "targetStep": "10", "sandbox": True},
+        expect_error=True,
     )
-    sandbox_run = sandbox_start["runIdentity"]
-    assert sandbox_run != previous_run
-    sandbox_ready = settled_any_mode(client, sandbox_run)
-    assert sandbox_ready["surfaceLandingUnlocked"] is True, sandbox_ready
-    assert sandbox_ready["surfaceLandingLockReason"] == "none", sandbox_ready
-    assert "surfaceLandingLockedMessage" not in sandbox_ready, sandbox_ready
-    assert sandbox_ready["surface"]["landingUnlocked"] is True, sandbox_ready["surface"]
-
-    entered = client.call("game_enter_surface", {"flying": False, "yawRadians": 0.5, "pitchRadians": -0.1})
-    assert entered["surface"]["active"] is True and entered["surface"]["flying"] is False, entered["surface"]
-    assert entered["surface"]["streamedChunkCount"] > 50, entered["surface"]
-    moved = client.call("game_move_surface", {"forward": 1.0, "durationSeconds": 0.5})
-    assert moved["surface"]["active"] is True, moved["surface"]
-    # Grounded walkers straddling a 1-voxel (0.25 m) stair edge sit up to maximumWalkingStepHeightMeters (0.375 m) above center support.
-    assert moved["surface"]["altitudeMeters"] <= 0.375 + 1.0e-6, moved["surface"]
-    flat = client.call("game_move_surface", {"flatMap": True})
-    assert flat["surface"]["flatMap"] is True, flat["surface"]
-    left = client.call("game_leave_surface")
-    assert left["surface"]["active"] is False and left["surface"]["flatMap"] is False, left["surface"]
 
     # 2. Regular Deep Time planet stays locked at step 0 and mid-run (even paused at step == targetStep < stepCount),
     #    then immediately unlocks 3D landing once step == stepCount (4.568 Gyr).
@@ -293,7 +275,7 @@ def verify_surface_landing_unlock_contract(client, previous_run):
         {"seed": "42", "surfaceRefinements": 1, "stepCount": "2", "targetStep": "0"},
     )
     final_run = final_start["runIdentity"]
-    assert final_run != sandbox_run
+    assert final_run != previous_run
     step_zero = paused(client, final_run, 0)
     assert step_zero["surfaceLandingUnlocked"] is False, step_zero
     client.call("game_enter_surface", {"flying": False}, expect_error=True)
@@ -311,6 +293,18 @@ def verify_surface_landing_unlock_contract(client, previous_run):
     assert completed["surfaceLandingLockReason"] == "none", completed
     assert "surfaceLandingLockedMessage" not in completed, completed
     assert completed["surface"]["landingUnlocked"] is True, completed["surface"]
+
+    entered = client.call("game_enter_surface", {"flying": False, "yawRadians": 0.5, "pitchRadians": -0.1})
+    assert entered["surface"]["active"] is True and entered["surface"]["flying"] is False, entered["surface"]
+    assert entered["surface"]["streamedChunkCount"] > 50, entered["surface"]
+    moved = client.call("game_move_surface", {"forward": 1.0, "durationSeconds": 0.5})
+    assert moved["surface"]["active"] is True, moved["surface"]
+    # Grounded walkers straddling a 1-voxel (0.25 m) stair edge sit up to maximumWalkingStepHeightMeters (0.375 m) above center support.
+    assert moved["surface"]["altitudeMeters"] <= 0.375 + 1.0e-6, moved["surface"]
+    flat = client.call("game_move_surface", {"flatMap": True})
+    assert flat["surface"]["flatMap"] is True, flat["surface"]
+    left = client.call("game_leave_surface")
+    assert left["surface"]["active"] is False and left["surface"]["flatMap"] is False, left["surface"]
 
     final_entered = client.call("game_enter_surface", {"flying": True, "altitudeMeters": 10.0})
     assert final_entered["surface"]["active"] is True and final_entered["surface"]["flying"] is True, final_entered["surface"]

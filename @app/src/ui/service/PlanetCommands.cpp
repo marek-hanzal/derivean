@@ -83,8 +83,8 @@ void DiagnosticHud::activate(const std::string& action) {
         // Save/Load controls are permanently disabled during first-class history migration.
         return;
     }
-    if (action == "play" || action == "sandbox") {
-        auto started = action == "sandbox" ? planet_->playSandbox() : planet_->play();
+    if (action == "play") {
+        auto started = planet_->play();
         if (!started) {
             label(*document_, "playError", started.error());
         } else {

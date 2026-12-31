@@ -1,0 +1,33 @@
+[tools]
+"github:shader-slang/slang" = "2026.23"
+
+[tasks.build]
+description = "Build standalone single-binary DeRivean 3D Sandbox (release)"
+run = "([ -f .xmake/macosx/arm64/xmake.conf ] || xmake f -m release -y) && xmake build derivean-sandbox"
+
+[tasks.build-debug]
+description = "Build standalone DeRivean 3D Sandbox (debug)"
+run = "xmake f -m debug -y && xmake build derivean-sandbox"
+
+[tasks.run]
+description = "Build and launch standalone DeRivean 3D Sandbox with MCP enabled"
+depends = ["build"]
+run = "../.out/sandbox/derivean-sandbox --mcp"
+
+[tasks.test-mcp]
+description = "Verify headless 3D Sandbox startup, scene switching, and PNG capture via local MCP"
+depends = ["build"]
+run = "{% if os() == 'windows' %}python{% else %}python3{% endif %} test/verify_sandbox_mcp.py ../.out/sandbox/derivean-sandbox"
+
+[tasks.verify-single-binary]
+description = "Release check: verify zero non-system dynamic library dependencies on macOS"
+depends = ["build"]
+run = """
+ls -lh ../.out/sandbox/derivean-sandbox
+otool -L ../.out/sandbox/derivean-sandbox
+if otool -L ../.out/sandbox/derivean-sandbox | tail -n +2 | grep -v -E '^[[:space:]]+(/System/Library/|/usr/lib/)'; then
+    echo "ERROR: Found non-system dynamic library dependency!"
+    exit 1
+fi
+echo "OK: 100% single-binary static link (system frameworks only)."
+"""

@@ -1,0 +1,87 @@
+<rml>
+<head>
+    <title>DeRivean 3D Sandbox</title>
+    <link type="text/rcss" href="sandbox.rcss"/>
+</head>
+<body>
+    <div id="sceneDrawer">
+        <div id="drawerHeader">
+            <div class="eyebrowLabel">DERIVEAN SANDBOX</div>
+            <div id="drawerTitle">Showcase Islands</div>
+            <div id="drawerSubtitle" class="mutedText">Deterministic 3D terrain playground</div>
+        </div>
+
+        <div class="controlGroup">
+            <div class="groupHeading">SEDIMENTARY &amp; KARST</div>
+            <button id="scene_jointed-arenite-pillars" class="sceneButton chosen">1 · Jointed Arenite Pillars</button>
+            <button id="scene_carbonate-cascade-terrace" class="sceneButton">2 · Carbonate Cascade Terrace</button>
+            <button id="scene_stratified-fluvial-canyon" class="sceneButton">3 · Stratified Fluvial Canyon</button>
+        </div>
+
+        <div class="controlGroup">
+            <div class="groupHeading">ALPINE, IGNEOUS &amp; GLACIAL</div>
+            <button id="scene_prismatic-basalt-outcrop" class="sceneButton">4 · Prismatic Basalt Columns</button>
+            <button id="scene_orogenic-fold-belt" class="sceneButton">5 · Orogenic Fold Belt</button>
+            <button id="scene_glacial-cryosphere-trough" class="sceneButton">6 · Glacial Cryosphere Trough</button>
+        </div>
+
+        <div class="controlGroup">
+            <div class="groupHeading">IMPACT, BIOSPHERE &amp; COAST</div>
+            <button id="scene_bolide-impact-field" class="sceneButton">7 · Bolide Impact Field</button>
+            <button id="scene_humus-canopy-floor" class="sceneButton">8 · Humus Canopy Floor</button>
+            <button id="scene_equatorial-transition-island" class="sceneButton">9 · Equatorial Transition Island</button>
+            <button id="scene_coral-shoal-lagoon" class="sceneButton">0 · Coral Shoal Lagoon</button>
+        </div>
+
+        <div class="controlGroup">
+            <div class="groupHeading">SOLAR LIGHTING</div>
+            <div class="buttonRow">
+                <button id="lighting_morning" class="actionChip chosen">Morning</button>
+                <button id="lighting_noon" class="actionChip">Noon</button>
+                <button id="lighting_golden" class="actionChip">Golden</button>
+                <button id="lighting_twilight" class="actionChip">Twilight</button>
+            </div>
+            <div class="buttonRow">
+                <button id="action_advanceSolarHour" class="actionChip">+1 Hour</button>
+                <button id="action_toggleLiveTime" class="actionChip">Live Time</button>
+            </div>
+        </div>
+
+        <div class="controlGroup">
+            <div class="groupHeading">EXPLORER</div>
+            <div class="buttonRow">
+                <button id="action_toggleFlight" class="actionChip chosen">Fly Mode</button>
+                <button id="action_cycleFlashlight" class="actionChip">Light: Off</button>
+            </div>
+            <div class="buttonRow">
+                <button id="action_resetPose" class="actionChip">Reset Pose</button>
+                <button id="action_captureScreenshot" class="actionChip accent">Screenshot</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="viewportHud">
+        <div id="sceneCard" class="overlayCard">
+            <div id="sceneCardTitle">Jointed Arenite Pillar Field</div>
+            <div id="sceneCardSubtitle" class="mutedText">Lithified quartz-arenite monolith towers</div>
+            <div id="sceneCardMetrics" class="telemetryMono">40.00°S 72.00°W · FLY · Alt 26.0 m</div>
+        </div>
+
+        <div id="performanceCard" class="overlayCard">
+            <div id="performanceFrameRate" class="telemetryAccent">-- FPS</div>
+            <div id="performanceFrameDetails" class="telemetryMono">-- ms · -- bricks</div>
+        </div>
+
+        <div id="centerReticle" class="hidden">
+            <div id="reticleHorizontal"></div>
+            <div id="reticleVertical"></div>
+        </div>
+
+        <div id="notificationBanner" class="hidden">
+            <div id="notificationBannerText"></div>
+        </div>
+
+        <div id="controlsHintBar">Click 3D Look · WASD Move · 2×Space Fly · [ ] Speed · 1–0 Islands · Tab Panel · F12 Shot · Esc Unlock</div>
+    </div>
+</body>
+</rml>
