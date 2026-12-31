@@ -120,13 +120,13 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
     const float megablockEnvironmentGate = megablockWeight * (1.0 - 0.85 * activeGlacialIceMask) * dryActiveWeight;
     const float megablockGate = megablockEnvironmentGate * smoothedSlopeGateProfile.y;
     const float maximumMegablockRadiusMeters = clamp(recipe.pass4FacetedAndMegablocks.w, 2.0, 4.8);
-    const float heroCellSpacingMeters = clamp(maximumMegablockRadiusMeters * 1.95, 7.6, 9.6);
+    const float heroCellSpacingMeters = 9.2;
     const float megablockOccupancy = lerp(0.58, 0.36, megablockWeight);
     const float boulderOuterFade = 1.0 - smoothstep(4.8, 8.2, abs(baseSignedDistanceMeters));
     const float environmentFade = smoothstep(0.0, 0.50, megablockEnvironmentGate);
     const float boulderGate = smoothedSlopeGateProfile.y * environmentFade;
     const float maximumBoulderProtrusionMeters = 3.40 * boulderOuterFade;
-    const float megablockSinkMeters = (1.0 - boulderGate) * 2.55;
+    const float megablockSinkMeters = (1.0 - boulderGate) * 2.20;
     const float centerHeightAboveGround = baseSignedDistanceMeters;
 
     SurfaceCellPair2D heroCells = makeEmptySurfaceCellPair2D();

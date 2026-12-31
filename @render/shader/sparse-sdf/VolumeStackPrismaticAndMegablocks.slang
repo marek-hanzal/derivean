@@ -141,7 +141,7 @@ PrismaticAndMegablockCenterCache preparePrismaticAndMegablockCenterCache3D(
         const float maximumRadiusMeters = clamp(recipe.pass4FacetedAndMegablocks.w, 2.0, 4.8);
         const float occupancy = lerp(0.58, 0.36, megablockWeight);
         cache.heroMegablockCells = captureSurfaceHexagonalFieldTier2D(
-            0u, grid, chartPointMeters.xz, clamp(maximumRadiusMeters * 1.95, 7.6, 9.6), baseVerticalDistanceMeters,
+            0u, grid, chartPointMeters.xz, 9.2, baseVerticalDistanceMeters,
             1.0, 1.5, maximumRadiusMeters, occupancy, edgeBevelMeters, planetSeed ^ 0x4D454700u);
         cache.companionBoulderCells = captureSurfaceHexagonalFieldTier2D(
             1u, grid, chartPointMeters.xz + float2(3.1, 1.9), 5.2, baseVerticalDistanceMeters, 1.0, 0.90, 1.9,
@@ -243,7 +243,7 @@ PrismaticAndMegablockResult evaluatePrismaticAndMegablockPass4B(
         const float maximumRadiusMeters = clamp(recipe.pass4FacetedAndMegablocks.w, 2.0, 4.8);
         const float occupancy = lerp(0.58, 0.36, megablockWeight);
         const float heroDistance = evaluateSurfaceHexagonalFieldTier2D(
-            0u, grid, chartPointMeters.xz, clamp(maximumRadiusMeters * 1.95, 7.6, 9.6), localVerticalDistanceMeters,
+            0u, grid, chartPointMeters.xz, 9.2, localVerticalDistanceMeters,
             1.0, 1.5, maximumRadiusMeters, occupancy, edgeBevelMeters, planetSeed ^ 0x4D454700u,
             cache.useCachedCells, cache.heroMegablockCells);
         const float companionDistance = evaluateSurfaceHexagonalFieldTier2D(
@@ -254,7 +254,7 @@ PrismaticAndMegablockResult evaluatePrismaticAndMegablockPass4B(
         const float environmentFade = smoothstep(0.0, 0.50, megablockEnvironmentGate);
         const float boulderGate = smoothedFlatnessGate * environmentFade;
         const float maximumBoulderProtrusionMeters = 3.40 * boulderOuterFade;
-        const float megablockSinkMeters = (1.0 - boulderGate) * 2.55;
+        const float megablockSinkMeters = (1.0 - boulderGate) * 2.20;
         const float gatedMegablockDistance = max(min(heroDistance, companionDistance) + megablockSinkMeters,
                                                  sculptedDistanceMeters - maximumBoulderProtrusionMeters);
         const float contactApronRadiusMeters =

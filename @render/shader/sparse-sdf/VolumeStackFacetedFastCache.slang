@@ -30,7 +30,7 @@ CachedMegablockDescriptor buildCachedMegablockDescriptor(int2 cellCoordinate, fl
         hashPrismaticCellUnitFloat(int3(cellCoordinate.x, 43, cellCoordinate.y), seedSalt ^ 0x33u);
     const float radiusMeters =
         min(lerp(minimumRadiusMeters, maximumRadiusMeters, pow(sizeHash, 1.15)), cellSpacingMeters * 0.44);
-    const float verticalHalfExtentMeters = clamp(radiusMeters * 0.72, 1.10, 2.35);
+    const float verticalHalfExtentMeters = clamp(radiusMeters * 0.68, 1.08, 2.15);
     const float embedHash =
         hashPrismaticCellUnitFloat(int3(cellCoordinate.x, 47, cellCoordinate.y), seedSalt ^ 0x34u);
     const float centerElevationOffsetMeters = lerp(-0.14, 0.20, embedHash) * verticalHalfExtentMeters;
