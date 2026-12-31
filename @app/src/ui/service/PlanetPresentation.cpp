@@ -186,8 +186,8 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
         updateLayout();
     }
     if (visibility.interactive) {
-        updateStorageButtons();
-        if (runChanged) {
+        updateStorageButtons(runChanged);
+        if (runChanged && !noticeBanner_.storageNoticeDeadlineNanoseconds.has_value()) {
             clearStorageNotice();
         }
     }

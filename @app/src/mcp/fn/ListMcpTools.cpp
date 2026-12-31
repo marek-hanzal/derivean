@@ -96,10 +96,19 @@ json definitions() {
         {"pattern", "^[a-z0-9_-]+$"},
         {"description", "Named slot with lowercase ASCII letters, digits, hyphens or underscores."},
     };
-    add("game_save_planet", "Temporarily disabled while migrating to first-class history persistence.",
-        {{"slot", slot}}, true);
-    add("game_load_planet", "Temporarily disabled while migrating to first-class history persistence.",
-        {{"slot", slot}}, true);
+    const json archivePath{
+        {"type", "string"},
+        {"minLength", 1},
+        {"description", "Explicit filesystem path to a portable '.drvplanet' archive file."},
+    };
+    add("game_save_planet",
+        "Save the committed planet as an immutable zstd '.drvplanet' archive (with periodic Deep-Time checkpoints) "
+        "plus a separate '.drvsession' player state file.",
+        {{"slot", slot}, {"path", archivePath}}, true);
+    add("game_load_planet",
+        "Load a committed planet checkpoint from a portable zstd '.drvplanet' archive using O(1) random seek and "
+        "restore matching player session state.",
+        {{"slot", slot}, {"path", archivePath}, {"checkpointStep", integer}}, true);
 
     json queryProperties{
         {"positionMeters", position},

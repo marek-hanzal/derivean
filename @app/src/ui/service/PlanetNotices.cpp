@@ -83,6 +83,10 @@ bool DiagnosticHud::pollNotices(std::optional<std::uint64_t> nowNanoseconds) {
         noticeBanner_.calculationErrorDeadlineNanoseconds.reset();
         feedbackChanged = true;
     }
+    if (noticeBanner_.storageNoticeDeadlineNanoseconds && now >= *noticeBanner_.storageNoticeDeadlineNanoseconds) {
+        clearStorageNotice();
+        feedbackChanged = true;
+    }
     if (feedbackChanged) {
         updateFeedback();
         return true;
@@ -103,6 +107,7 @@ int DiagnosticHud::noticeWaitTimeoutMilliseconds(int maximumWaitMilliseconds,
     };
     consider(noticeBanner_.feedbackDeadlineNanoseconds);
     consider(noticeBanner_.calculationErrorDeadlineNanoseconds);
+    consider(noticeBanner_.storageNoticeDeadlineNanoseconds);
     if (!earliestDeadline) {
         return maximumWaitMilliseconds;
     }

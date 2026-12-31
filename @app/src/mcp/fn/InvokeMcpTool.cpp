@@ -10,6 +10,7 @@
 #include "planet/service/PlanetControl.hpp"
 
 #include <algorithm>
+#include <filesystem>
 
 namespace derivean::application {
 namespace {
@@ -65,13 +66,6 @@ PlanetControl::Result command(PlanetControl& planet, const std::string& name, co
             configuration.mixingAmplitude = 0.0;
         }
         return planet.start(configuration);
-    }
-    if (name == "game_save_planet" || name == "game_load_planet") {
-        std::optional<std::string_view> slot;
-        if (arguments.contains("slot")) {
-            slot = arguments.at("slot").get_ref<const std::string&>();
-        }
-        return name == "game_save_planet" ? planet.savePlanet(slot) : planet.loadPlanet(slot);
     }
     if (name == "game_run_to") {
         return planet.runTo(arguments.at("targetStep").get<std::uint64_t>());
@@ -148,6 +142,35 @@ nlohmann::json invokeMcpTool(const nlohmann::json& parameters, const McpTools& t
     if (name == "game_query") {
         auto data = queryPlanet(tools.planet, *arguments);
         return data ? success(std::move(*data)) : error(data.error());
+    }
+    if (name == "game_save_planet" || name == "game_load_planet") {
+        PlanetStorageTarget target{};
+        if (arguments->contains("slot")) {
+            target.slotName = arguments->at("slot").get_ref<const std::string&>();
+        }
+        if (arguments->contains("path")) {
+            target.archivePath = std::filesystem::path(arguments->at("path").get_ref<const std::string&>());
+        }
+        if (arguments->contains("checkpointStep")) {
+            target.checkpointStep = arguments->at("checkpointStep").get<std::uint64_t>();
+        }
+        auto outcome = name == "game_save_planet" ? tools.planet.savePlanetArchive(target)
+                                                  : tools.planet.loadPlanetArchive(target);
+        if (!outcome) {
+            return error(outcome.error());
+        }
+        json state = describePlanetState(tools);
+        state["archive"] = json{
+            {"archivePath", outcome->archivePath.string()},
+            {"sessionPath", outcome->sessionPath.string()},
+            {"planetIdentityHash", outcome->planetIdentityHexadecimal},
+            {"checkpointStep", std::to_string(outcome->checkpointStep)},
+            {"checkpointCount", std::to_string(outcome->checkpointCount)},
+            {"totalArchiveSizeBytes", std::to_string(outcome->totalArchiveSizeBytes)},
+            {"loadDurationMilliseconds", outcome->loadDurationMilliseconds},
+            {"archiveMutated", outcome->archiveMutated},
+        };
+        return success(std::move(state));
     }
     if (name != "game_get_state") {
         auto result = command(tools.planet, name, *arguments);

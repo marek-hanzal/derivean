@@ -249,6 +249,26 @@
             <button id="menuQuit" class="single">Quit</button>
         </div>
     </div>
+    <div id="archiveBrowser" class="panel">
+        <div class="split panelHeader">
+            <div class="eyebrow">SAVED PLANETS</div>
+            <button id="closeArchiveBrowser" class="quiet bannerClose">×</button>
+        </div>
+        <div id="archiveBrowserEmpty" class="note">No saved planet archives found.</div>
+        <div id="archiveBrowserBody">
+            <div class="caption">Archives</div>
+            <div id="archiveList"></div>
+            <div class="caption archiveSectionLabel">Checkpoints</div>
+            <div id="checkpointList"></div>
+        </div>
+        <div id="archiveBrowserFooter" class="split">
+            <div id="archiveSelectionSummary" class="note number"></div>
+            <div class="line">
+                <button id="cancelArchiveBrowser" class="quiet">Cancel</button>
+                <button id="confirmLoadArchive" class="single primary">Load checkpoint</button>
+            </div>
+        </div>
+    </div>
     <div id="guide" class="panel">
         <div class="split">
             <div class="eyebrow">CONTROLS</div>

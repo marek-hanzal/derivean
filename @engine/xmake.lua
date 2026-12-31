@@ -1,4 +1,7 @@
 -- Camera, worker scheduling and Jolt lifecycle.
+add_rules("mode.release", "mode.debug")
+set_languages("cxx23")
+set_exceptions("cxx")
 
 -- When cross-compiling Windows x64 on macOS via LLVM + xwin, xmake-repo's joltphysics invokes
 -- CMake (which looks for Visual Studio) and emits MSVC-only /arch:AVX2 + /MD flags. Build the same
@@ -79,6 +82,7 @@ end
 includes("../@simulation")
 
 add_requires("glm 1.0.3")
+add_requires("zstd v1.6.0", {configs = {shared = false, cmake = false}})
 
 target("derivean-engine")
     set_default(false)
@@ -87,8 +91,18 @@ target("derivean-engine")
     set_warnings("all", "extra")
     set_languages("cxx23")
     add_files("src/**.cpp")
+    remove_files("src/planet-cli/**.cpp")
     add_includedirs("src", {public = true})
-    add_packages("glm", "joltphysics", {public = true})
+    add_packages("glm", "joltphysics", "zstd", {public = true})
+
+target("derivean-planet-cli")
+    set_kind("binary")
+    set_default(false)
+    set_warnings("all", "extra")
+    set_languages("cxx23")
+    add_files("src/planet-cli/**.cpp")
+    add_deps("derivean-engine")
+    set_targetdir("../.out/engine")
 
 target("derivean-engine-tests")
     set_kind("binary")

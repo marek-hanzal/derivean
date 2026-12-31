@@ -4,7 +4,10 @@
 #include "ui/SurfaceWaterHudContractTestHelper.hpp"
 
 #include <RmlUi/Core/Elements/ElementFormControlInput.h>
+#include <chrono>
 #include <cstdio>
+#include <filesystem>
+#include <format>
 
 namespace derivean::application::test {
 
@@ -14,6 +17,12 @@ bool verifyDisabledStatesAndNotices(render::device::GraphicsDevice& graphics) {
         return false;
     }
     DesktopScene scene;
+    const auto isolatedStoragePath =
+        std::filesystem::temp_directory_path() /
+        std::format("derivean_ui_notices_storage_{}",
+                    static_cast<long long>(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(isolatedStoragePath);
+    scene.planet.setStorageDirectoryOverride(isolatedStoragePath);
     scene.planet.showInspector(true);
     desktop.bindPlanet(scene.planet);
 
@@ -78,15 +87,27 @@ bool verifyDisabledStatesAndNotices(render::device::GraphicsDevice& graphics) {
     }
     desktop.document()->Focus();
 
-    // 2. Save/Load controls stay visible and permanently inactive in Home/Pause menus during history migration.
+    // 2. Save/Load controls enable once committed state is available and round-trip cleanly into isolated storage.
     if (desktop.document()->GetElementById("savePlanet") != nullptr ||
+        desktop.document()->GetElementById("menuSavePlanet")->IsClassSet("inactive") ||
         !desktop.document()->GetElementById("loadPlanet")->IsClassSet("inactive") ||
-        !desktop.document()->GetElementById("menuSavePlanet")->IsClassSet("inactive") ||
-        !desktop.document()->GetElementById("menuLoadPlanet")->IsClassSet("inactive") ||
-        scene.planet.savePlanet().has_value() || scene.planet.loadPlanet().has_value()) {
+        !desktop.document()->GetElementById("menuLoadPlanet")->IsClassSet("inactive")) {
         std::fprintf(stderr,
-                     "[ui-test] Expected Save/Load controls permanently inactive and top #savePlanet removed.\n");
+                     "[ui-test] Expected #menuSavePlanet active on committed planet and Load buttons inactive while "
+                     "storage is empty.\n");
         scene.releaseRenderResources();
+        std::error_code removeError;
+        std::filesystem::remove_all(isolatedStoragePath, removeError);
+        return false;
+    }
+    if (!scene.planet.savePlanet().has_value() || !scene.planet.loadPlanet().has_value() ||
+        !drawTestFrame(graphics, desktop, scene) ||
+        desktop.document()->GetElementById("loadPlanet")->IsClassSet("inactive") ||
+        desktop.document()->GetElementById("menuLoadPlanet")->IsClassSet("inactive")) {
+        std::fprintf(stderr, "[ui-test] Expected Save/Load round-trip to succeed and activate Load buttons.\n");
+        scene.releaseRenderResources();
+        std::error_code removeError;
+        std::filesystem::remove_all(isolatedStoragePath, removeError);
         return false;
     }
 
@@ -209,6 +230,8 @@ bool verifyDisabledStatesAndNotices(render::device::GraphicsDevice& graphics) {
 
     const bool surfaceWaterHudAccurate = verifyDryCoastalLandVsOceanHudContract(desktop, scene);
     scene.releaseRenderResources();
+    std::error_code removeError;
+    std::filesystem::remove_all(isolatedStoragePath, removeError);
     return surfaceWaterHudAccurate;
 }
 

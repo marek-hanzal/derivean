@@ -1,5 +1,6 @@
-"""Check presented orbital globe captures, layers, flat map, selections, steps and disabled storage."""
+"""Check presented orbital globe captures, layers, flat map, selections, steps and portable archive storage."""
 
+import hashlib
 from pathlib import Path
 
 from mcp_client import connected, discover, game_process
@@ -94,13 +95,36 @@ def verify_captures(binary):
         assert report["continuity"] == {"status": "adjacent"}, report
         assert report["lastInterval"]["availability"] == "available", report
 
-        # Legacy binary save/load tools cleanly report disabled state while migrating to first-class history.
-        client.call("game_save_planet", {"slot": "voronoi-smoke"}, expect_error=True)
-        client.call("game_load_planet", {"slot": "voronoi-smoke"}, expect_error=True)
+        # Portable zstd .drvplanet archive save/load + separate .drvsession immutability check.
+        saved = client.call("game_save_planet", {"slot": "voronoi-smoke"})
+        archive_meta = saved["archive"]
+        archive_path = Path(archive_meta["archivePath"])
+        session_path = Path(archive_meta["sessionPath"])
+        assert archive_path.is_file() and session_path.is_file(), archive_meta
+        assert archive_meta["checkpointStep"] == "1" and archive_meta["archiveMutated"] is True, archive_meta
+        assert int(archive_meta["checkpointCount"]) >= 2, archive_meta
+        archive_sha_before = hashlib.sha256(archive_path.read_bytes()).hexdigest()
+
+        # Mutating view and re-saving at the same checkpoint updates only .drvsession without mutating .drvplanet.
+        client.call("game_set_view", {"layer": "elevation", "zoom": 2.0})
+        resaved = client.call("game_save_planet", {"slot": "voronoi-smoke"})
+        assert resaved["archive"]["archiveMutated"] is False, resaved["archive"]
+        assert hashlib.sha256(archive_path.read_bytes()).hexdigest() == archive_sha_before
+
+        # Load checkpoint 0 via explicit path + checkpointStep, then reload slot (restoring step 1 and elevation view).
+        loaded_zero = client.call("game_load_planet", {"path": str(archive_path), "checkpointStep": 0})
+        assert loaded_zero["step"] == "0" and loaded_zero["seed"] == MAXIMUM, loaded_zero
+        assert loaded_zero["archive"]["checkpointStep"] == "0", loaded_zero["archive"]
+
+        loaded_slot = client.call("game_load_planet", {"slot": "voronoi-smoke"})
+        assert loaded_slot["step"] == "1" and loaded_slot["elapsedSeconds"] == "10", loaded_slot
+        assert loaded_slot["seed"] == MAXIMUM and loaded_slot["view"]["layer"] == "elevation", loaded_slot
+        assert loaded_slot["view"]["zoom"] == 2.0 and loaded_slot["archive"]["loadDurationMilliseconds"] >= 0.0
+        advanced = loaded_slot
 
         # Check unsigned jump cap on acceptance, then pause cleanly
         capped = client.call("game_advance", {**boundary(advanced), "steps": MAXIMUM})
         assert capped["targetStep"] == advanced["stepCount"] and capped["phase"] == "running", capped
         client.call("game_pause")
         paused(client, advanced["runIdentity"])
-    print("Captured orbital/flat-map samples, diagnostics, disabled storage and controls passed")
+    print("Captured orbital/flat-map samples, diagnostics, portable archive storage and controls passed")

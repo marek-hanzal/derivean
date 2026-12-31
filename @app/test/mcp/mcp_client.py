@@ -7,6 +7,7 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
@@ -59,30 +60,33 @@ class Client:
 def game_process(binary, *arguments, headless=True, environment=None, launcher=()):
     flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
     command = [*launcher, binary, "--mcp", *(["--headless"] if headless else []), *arguments]
-    process = subprocess.Popen(command, stdin=subprocess.DEVNULL, env=environment, creationflags=flags)
-    endpoint = None
-    try:
-        deadline = time.monotonic() + 30
-        while time.monotonic() < deadline:
-            assert process.poll() is None, process.returncode
-            try:
-                endpoint = select_instance(process.pid)
-                break
-            except OSError:
-                time.sleep(0.03)
-        assert endpoint, "No local socket"
-        yield process, endpoint
-    finally:
-        if process.poll() is None:
-            process.send_signal(signal.CTRL_BREAK_EVENT if os.name == "nt" else signal.SIGTERM)
+    with tempfile.TemporaryDirectory(prefix="derivean-mcp-planets-") as storage_directory:
+        process_environment = dict(os.environ if environment is None else environment)
+        process_environment.setdefault("DERIVEAN_PLANET_STORAGE_DIRECTORY", storage_directory)
+        process = subprocess.Popen(command, stdin=subprocess.DEVNULL, env=process_environment, creationflags=flags)
+        endpoint = None
         try:
-            assert process.wait(timeout=15) == 0
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
-            raise
-        if endpoint:
-            assert not endpoint.parent.exists(), endpoint
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                assert process.poll() is None, process.returncode
+                try:
+                    endpoint = select_instance(process.pid)
+                    break
+                except OSError:
+                    time.sleep(0.03)
+            assert endpoint, "No local socket"
+            yield process, endpoint
+        finally:
+            if process.poll() is None:
+                process.send_signal(signal.CTRL_BREAK_EVENT if os.name == "nt" else signal.SIGTERM)
+            try:
+                assert process.wait(timeout=15) == 0
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+                raise
+            if endpoint:
+                assert not endpoint.parent.exists(), endpoint
 
 
 @contextmanager

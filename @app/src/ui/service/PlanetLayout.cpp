@@ -50,9 +50,12 @@ void DiagnosticHud::updateLayout() {
     show(document, "home", home);
     show(document, "form", visibility.customSetup);
     show(document, "setup", visibility.setupVisible);
-    show(document, "pauseMenu", visibility.homeMenuVisible && !visibility.setupVisible && !visibility.helpVisible);
+    show(document, "pauseMenu",
+         visibility.homeMenuVisible && !visibility.setupVisible && !visibility.helpVisible && !archiveBrowser_.visible);
+    show(document, "archiveBrowser", archiveBrowser_.visible && !visibility.helpVisible);
     show(document, "guide", visibility.helpVisible);
-    show(document, "shade", visibility.helpVisible || (visibility.homeMenuVisible && !visibility.setupVisible));
+    show(document, "shade",
+         visibility.helpVisible || archiveBrowser_.visible || (visibility.homeMenuVisible && !visibility.setupVisible));
     show(document, "stage", !visibility.setupVisible);
     show(document, "waiting", !visibility.globeAvailable);
     show(document, "toggleContours", !inThreeDimensionalSurface);
@@ -61,7 +64,7 @@ void DiagnosticHud::updateLayout() {
     show(document, "toggleArchetypesPanel", !inThreeDimensionalSurface);
     show(document, "crosshair",
          inThreeDimensionalSurface && visibility.globeAvailable && !visibility.setupVisible &&
-             !visibility.helpVisible && !visibility.homeMenuVisible);
+             !visibility.helpVisible && !visibility.homeMenuVisible && !archiveBrowser_.visible);
     show(document, "localTerrainStatus",
          inThreeDimensionalSurface && visibility.globeAvailable && !visibility.setupVisible);
     const bool showNavigation = visibility.globeAvailable && visibility.interactive && !hideChromeForSurface;
@@ -93,7 +96,7 @@ void DiagnosticHud::updateLayout() {
     }
     refreshMapOverlays(false);
     if (!inThreeDimensionalSurface || visibility.setupVisible || visibility.helpVisible || visibility.homeMenuVisible ||
-        inspectorVisible()) {
+        archiveBrowser_.visible || inspectorVisible()) {
         releaseSurfacePointerLock();
     } else if (visibility.globeAvailable) {
         acquireSurfacePointerLock();
@@ -109,6 +112,7 @@ void DiagnosticHud::showInspector(bool visible) {
         planet_->showInspector(visible);
     }
     if (visible) {
+        archiveBrowser_.visible = false;
         panelVisibility_.helpVisible = false;
         panelVisibility_.homeMenuVisible = false;
     }
@@ -119,11 +123,12 @@ void DiagnosticHud::showSetup(bool visible) {
     panelVisibility_.setupVisible = visible;
     panelVisibility_.customSetup = visible && panelVisibility_.displayedRun != 0U;
     if (visible) {
+        archiveBrowser_.visible = false;
         panelVisibility_.helpVisible = false;
         panelVisibility_.homeMenuVisible = false;
         if (planet_) {
             openForm(*document_, planet_->read().configuration, panelVisibility_.displayedRun != 0U);
-            updateStorageButtons();
+            updateStorageButtons(true);
         }
     }
     label(*document_, "playError", "");
@@ -134,9 +139,10 @@ void DiagnosticHud::showSetup(bool visible) {
 void DiagnosticHud::showHomeMenu(bool visible) {
     panelVisibility_.homeMenuVisible = visible;
     if (visible) {
+        archiveBrowser_.visible = false;
         panelVisibility_.helpVisible = false;
         if (planet_) {
-            updateStorageButtons();
+            updateStorageButtons(true);
         }
     }
     cancelPointerInteractions(true);

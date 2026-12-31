@@ -6,7 +6,16 @@
 
 namespace derivean::application {
 
-PlanetControl::PlanetControl() = default;
+PlanetControl::PlanetControl() {
+    auto recorder = storage_.checkpointRecorder;
+    run_.setSnapshotCommittedObserver(
+        [recorder = std::move(recorder)](std::uint64_t runIdentity,
+                                         const engine::planetRun::Configuration& configuration,
+                                         const std::shared_ptr<const engine::planetRun::Snapshot>& previousSnapshot,
+                                         const std::shared_ptr<const engine::planetRun::Snapshot>& committedSnapshot) {
+            recorder->onSnapshotCommitted(runIdentity, configuration, previousSnapshot, committedSnapshot);
+        });
+}
 
 PlanetControl::Status PlanetControl::read() const {
     return run_.read();
@@ -30,14 +39,6 @@ core::WorkQueue* PlanetControl::ensureInteractiveWorkQueue() {
     return ::derivean::application::ensureInteractiveWorkQueue(surfaceFlow_.workQueue).get();
 }
 
-PlanetControl::Result PlanetControl::savePlanet(std::optional<std::string_view> /*slot*/) {
-    return std::unexpected("Planet save/load is temporarily disabled while migrating to first-class history.");
-}
-
-PlanetControl::Result PlanetControl::loadPlanet(std::optional<std::string_view> /*slot*/) {
-    return std::unexpected("Planet save/load is temporarily disabled while migrating to first-class history.");
-}
-
 PlanetControl::Result PlanetControl::verifyBoundary(std::optional<std::uint64_t> runIdentity,
                                                     std::optional<std::uint64_t> revision) const {
     if (!runIdentity && !revision) {
@@ -56,7 +57,10 @@ PlanetControl::Result PlanetControl::verifyBoundary(std::optional<std::uint64_t>
 PlanetControl::Result PlanetControl::start(engine::planetRun::Configuration configuration) {
     auto started = run_.start(configuration);
     if (started) {
-        resetView(read().runIdentity);
+        const std::uint64_t newRunIdentity = read().runIdentity;
+        storage_.checkpointRecorder->resetForFreshRun(newRunIdentity);
+        storage_.liveSurfaceEditDeltas.clear();
+        resetView(newRunIdentity);
     }
     return started;
 }

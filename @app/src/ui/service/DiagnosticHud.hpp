@@ -8,6 +8,7 @@
 #include "resource/fn/ApplicationResources.hpp"
 #include "surface-explorer/schema/SurfaceMotion.hpp"
 #include "ui/planet/schema/DeepTimeProgressEstimateState.hpp"
+#include "ui/schema/HudArchiveBrowserState.hpp"
 #include "ui/schema/HudMapOverlayState.hpp"
 #include "ui/schema/HudNoticeBannerState.hpp"
 #include "ui/schema/HudPanelVisibilityState.hpp"
@@ -82,6 +83,10 @@ class DiagnosticHud final : public Rml::EventListener {
 
     [[nodiscard]] bool homeMenuVisible() const noexcept {
         return panelVisibility_.homeMenuVisible;
+    }
+
+    [[nodiscard]] bool archiveBrowserVisible() const noexcept {
+        return archiveBrowser_.visible;
     }
 
     [[nodiscard]] bool helpVisible(std::optional<std::uint64_t> runIdentity = {}) const noexcept {
@@ -176,7 +181,12 @@ class DiagnosticHud final : public Rml::EventListener {
     void clearTransientNotices();
     void requestQuit();
     void clearStorageNotice();
-    void updateStorageButtons();
+    void showStorageNotice(const std::string& message, bool isError);
+    void updateStorageButtons(bool refreshDirectoryListing = false);
+    void openArchiveBrowser();
+    void closeArchiveBrowser();
+    void refreshArchiveBrowser();
+    [[nodiscard]] bool handleStorageAction(const std::string& action);
     void handleKeyboard(const SDL_KeyboardEvent& event);
     void handleSurfaceKeyboard(const SDL_KeyboardEvent& event);
     void handlePointer(const SDL_Event& event);
@@ -207,6 +217,7 @@ class DiagnosticHud final : public Rml::EventListener {
     }
 
     HudPanelVisibilityState panelVisibility_{};
+    HudArchiveBrowserState archiveBrowser_{};
     HudMapOverlayState mapOverlay_{};
     HudPointerInputState pointerInput_{};
     HudNoticeBannerState noticeBanner_{};

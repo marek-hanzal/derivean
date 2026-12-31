@@ -12,6 +12,7 @@ struct HudNoticeBannerState {
     std::string calculationError;
     bool calculationErrorDismissed = false;
     std::optional<std::uint64_t> calculationErrorDeadlineNanoseconds;
+    std::optional<std::uint64_t> storageNoticeDeadlineNanoseconds;
 };
 
 } // namespace derivean::application::ui

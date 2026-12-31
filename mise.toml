@@ -34,6 +34,23 @@ cd @sandbox && ([ -f .xmake/macosx/arm64/xmake.conf ] || xmake f -m release -y) 
 {% endif %}
 """
 
+[tasks.build-planet-cli]
+description = "Build headless portable .drvplanet archive generator CLI"
+dir = "{{ config_root }}"
+run = """
+{% if os() == 'windows' %}
+cd @engine && (if not exist .xmake\\windows\\x64\\xmake.conf xmake f -m release -y) && xmake build derivean-planet-cli
+{% else %}
+cd @engine && ([ -f .xmake/macosx/arm64/xmake.conf ] || xmake f -m release -y) && xmake build derivean-planet-cli
+{% endif %}
+"""
+
+[tasks.generate-planet]
+description = "Build and run the headless portable .drvplanet archive generator CLI"
+depends = ["build-planet-cli"]
+dir = "{{ config_root }}"
+run = "{% if os() == 'windows' %}.out\\engine\\derivean-planet-cli.exe{% else %}.out/engine/derivean-planet-cli{% endif %}"
+
 [tasks.mcp]
 description = "Serve the local MCP bridge without launching the game"
 quiet = true

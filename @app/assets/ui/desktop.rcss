@@ -507,6 +507,32 @@ button.stageChip { height: 30dp; line-height: 28dp; padding: 0 10dp; font-size: 
     display: block; width: 100%; height: 40dp; line-height: 38dp;
     margin-top: 8dp; font-size: 15dp;
 }
+#archiveBrowser {
+    position: absolute; left: 50%; top: 50%; right: auto; bottom: auto;
+    width: 520dp; max-width: 92%; max-height: 82%;
+    margin-left: -260dp; margin-top: -230dp;
+    padding: 18dp 20dp;
+    background-color: #111922f7; border: 1dp #2f4252; border-radius: 8dp;
+    z-index: 6;
+}
+#archiveList, #checkpointList {
+    display: block; max-height: 140dp; overflow-y: auto; margin-top: 6dp; padding-right: 2dp;
+}
+.archiveSectionLabel { margin-top: 12dp; }
+button.archiveRow, button.checkpointRow {
+    display: flex; align-items: center; justify-content: space-between; gap: 8dp;
+    width: 100%; height: 30dp; line-height: 28dp; padding: 0 10dp; margin-bottom: 4dp;
+    font-size: 12dp; text-align: left;
+    background-color: #131e28; border: 1dp #243442; color: #d4e3ee;
+}
+button.archiveRow.chosen, button.checkpointRow.chosen {
+    background-color: #193734; border-color: #4a9388; color: #9ff0dd;
+}
+.archiveRowMeta { font-family: "JetBrains Mono"; font-size: 11dp; color: #9eb1c0; white-space: nowrap; }
+#archiveBrowserFooter {
+    margin-top: 14dp; padding-top: 12dp; border-top: 1dp #22303c;
+}
+#archiveSelectionSummary { flex: 1; min-width: 0; font-size: 11dp; text-align: left; }
 .medium #timeline { padding: 0 8dp; gap: 5dp; }
 .medium #timelineLeft { gap: 5dp; }
 .medium #transport { gap: 3dp; }

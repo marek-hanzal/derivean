@@ -1,5 +1,6 @@
-// Cohesive single-mutex RunController<Model> template owner (270 lines): lifecycle, commands, worker loop, and
-// scoped live-history commit exclusion. No calculation, cancellation, or join runs under the mutex.
+// Cohesive single-mutex RunController<Model> template owner (322 lines): lifecycle, commands, archive restore,
+// worker loop, checkpoint observer dispatch, and scoped live-history commit exclusion. No calculation, cancellation,
+// or join runs under the mutex.
 #pragma once
 
 #include "history/schema/CausalEventBatch.hpp"
@@ -11,9 +12,11 @@
 #include "planet-run/service/LiveHistoryCommitGuard.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
 
+#include <algorithm>
 #include <concepts>
 #include <condition_variable>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -27,6 +30,8 @@ template <class Model> class RunController final {
   public:
     using State = typename Model::Snapshot;
     using Result = BoundaryResult<State>;
+    using SnapshotCommittedObserver = std::function<void(
+        std::uint64_t, const Configuration&, const std::shared_ptr<const State>&, const std::shared_ptr<const State>&)>;
 
     explicit RunController(Model model = {})
         : model(std::move(model)), worker([this] {
@@ -67,6 +72,45 @@ template <class Model> class RunController final {
         }
         ++control.activeLiveCommitGuards;
         return LiveHistoryCommitGuard{this, &releaseLiveHistoryCommitGuardCallback};
+    }
+
+    void setSnapshotCommittedObserver(SnapshotCommittedObserver observer) {
+        const std::lock_guard lock(mutex);
+        snapshotCommittedObserver = std::move(observer);
+    }
+
+    [[nodiscard]] CommandResult restore(Configuration configuration, const std::shared_ptr<const State>& snapshot,
+                                        std::optional<std::uint64_t> requestedTargetStep = std::nullopt,
+                                        std::optional<planetInterval::Revision> origin = std::nullopt) {
+        if (auto valid = checkConfiguration(configuration); !valid) {
+            return valid;
+        }
+        if (!snapshot || !snapshot->sample) {
+            return std::unexpected("Cannot restore empty planet snapshot");
+        }
+        std::stop_source replacement;
+        auto replacementHistory = std::make_shared<PlanetRunHistory>();
+        const std::uint64_t currentStep = snapshot->sample->time.step;
+        const std::uint64_t restoredTargetStep =
+            std::clamp(requestedTargetStep.value_or(currentStep), currentStep, configuration.stepCount);
+        RunStatus<State> next{0, configuration, restoredTargetStep, Phase::paused, {}, {}, origin, {}};
+        {
+            const std::lock_guard lock(mutex);
+            if (status.runIdentity == std::numeric_limits<std::uint64_t>::max()) {
+                return std::unexpected("Planet run identity exhausted");
+            }
+            next.runIdentity = status.runIdentity + 1;
+            auto reboundSnapshot = std::make_shared<State>(*snapshot);
+            reboundSnapshot->runIdentity = next.runIdentity;
+            next.snapshot = std::move(reboundSnapshot);
+            replacementHistory->runIdentifier = next.runIdentity;
+            next.history = makeHistoryView(replacementHistory, 0U);
+            std::swap(status, next);
+            detail::swapRunControllerControlState(control, replacement, replacementHistory);
+        }
+        replacement.request_stop();
+        changed.notify_one();
+        return {};
     }
 
     [[nodiscard]] CommandResult start(Configuration configuration) {
@@ -239,6 +283,8 @@ template <class Model> class RunController final {
             }
             auto result =
                 computeBoundary(model, queue, base, token, duration, transition, runHistory.get(), nextPublishSequence);
+            SnapshotCommittedObserver observer;
+            std::shared_ptr<const State> committedSnapshot;
             lock.lock();
             if (!control.closing && status.runIdentity == base.runIdentity) {
                 if (!result) {
@@ -246,6 +292,8 @@ template <class Model> class RunController final {
                                                         std::move(result.error()));
                 } else {
                     status.snapshot = std::move(*result);
+                    committedSnapshot = status.snapshot;
+                    observer = snapshotCommittedObserver;
                     detail::commitBoundarySuccessLocked(
                         control, status.phase, status.targetStep, status.history, runHistory, nextPublishSequence,
                         status.snapshot->sample->time.step, transition.has_value(), duration.has_value());
@@ -253,8 +301,11 @@ template <class Model> class RunController final {
             } else if (runHistory) {
                 runHistory->rollbackCandidate();
             }
-            // Release old or superseded snapshots outside the reader lock.
+            // Release old or superseded snapshots and notify observers outside the reader lock.
             lock.unlock();
+            if (observer && committedSnapshot) {
+                observer(base.runIdentity, base.configuration, base.snapshot, committedSnapshot);
+            }
         }
     }
 
@@ -264,6 +315,7 @@ template <class Model> class RunController final {
     std::condition_variable changed;
     RunStatus<State> status;
     RunControllerControlState control{};
+    SnapshotCommittedObserver snapshotCommittedObserver{};
     std::jthread worker;
 };
 

@@ -6,8 +6,11 @@
 #include "ui/DesktopUiTestHelpers.hpp"
 
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <format>
 #include <numbers>
 #include <utility>
 
@@ -20,15 +23,25 @@ bool checkSingleClickAndDrag(render::device::GraphicsDevice& graphics) {
         return false;
     }
     DesktopScene scene;
+    const auto isolatedStoragePath =
+        std::filesystem::temp_directory_path() /
+        std::format("derivean_ui_interaction_storage_{}",
+                    static_cast<long long>(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(isolatedStoragePath);
+    scene.planet.setStorageDirectoryOverride(isolatedStoragePath);
     desktop.bindPlanet(scene.planet);
     if (!drawTestFrame(graphics, desktop, scene)) {
         scene.releaseRenderResources();
+        std::error_code removeError;
+        std::filesystem::remove_all(isolatedStoragePath, removeError);
         return false;
     }
 
     auto fail = [&](const char* message) {
         std::fprintf(stderr, "[ui-test] %s\n", message);
         scene.releaseRenderResources();
+        std::error_code removeError;
+        std::filesystem::remove_all(isolatedStoragePath, removeError);
         return false;
     };
 
@@ -53,7 +66,7 @@ bool checkSingleClickAndDrag(render::device::GraphicsDevice& graphics) {
         return fail("Expected Help and Quit below Load at bottom of Home menu.");
     }
     if (!loadButton || !loadButton->IsClassSet("inactive")) {
-        return fail("Expected #loadPlanet inactive before save migration.");
+        return fail("Expected #loadPlanet inactive when no saved planet archives exist.");
     }
     const float loadCenterX = loadBounds.left + loadBounds.width * 0.5f;
     const float loadCenterY = loadBounds.top + loadBounds.height * 0.5f;
@@ -351,6 +364,8 @@ bool checkSingleClickAndDrag(render::device::GraphicsDevice& graphics) {
     }
 
     scene.releaseRenderResources();
+    std::error_code removeError;
+    std::filesystem::remove_all(isolatedStoragePath, removeError);
     return true;
 }
 

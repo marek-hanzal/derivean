@@ -22,6 +22,8 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
         }
         if (panelVisibility_.helpVisible) {
             showHelp(false);
+        } else if (archiveBrowser_.visible) {
+            closeArchiveBrowser();
         } else if (panelVisibility_.setupVisible) {
             if (panelVisibility_.displayedRun != 0U) {
                 showSetup(false);
@@ -95,7 +97,7 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
     }
     if (key == SDLK_F5 || key == SDLK_F9) {
         if (!event.repeat && !(event.mod & SDL_KMOD_CTRL)) {
-            activate(key == SDLK_F5 ? "savePlanet" : "loadPlanet");
+            activate(key == SDLK_F5 ? "savePlanet" : "quickLoadPlanet");
         }
         return;
     }
@@ -118,7 +120,8 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
         }
         return;
     }
-    if (panelVisibility_.setupVisible || panelVisibility_.helpVisible || panelVisibility_.homeMenuVisible || !planet_) {
+    if (panelVisibility_.setupVisible || panelVisibility_.helpVisible || panelVisibility_.homeMenuVisible ||
+        archiveBrowser_.visible || !planet_) {
         return;
     }
     if (panelVisibility_.surfaceModeActive && !panelVisibility_.surfaceMapOverlayOpen) {

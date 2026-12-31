@@ -30,16 +30,24 @@ def call_bridge(script, messages, *options):
 
 
 def verify_storage_refusals(client, schemas):
+    save_schema = schemas["game_save_planet"]
+    assert "required" not in save_schema and set(save_schema["properties"]) == {"slot", "path"}, save_schema
+    load_schema = schemas["game_load_planet"]
+    assert "required" not in load_schema and set(load_schema["properties"]) == {
+        "slot",
+        "path",
+        "checkpointStep",
+    }, load_schema
     for tool in ("game_save_planet", "game_load_planet"):
-        schema = schemas[tool]
-        assert "required" not in schema and set(schema["properties"]) == {"slot"}, schema
-        slot_schema = schema["properties"]["slot"]
+        slot_schema = schemas[tool]["properties"]["slot"]
         assert (slot_schema["type"], slot_schema["minLength"], slot_schema["maxLength"]) == ("string", 1, 32)
         for slot in (None, True, 12, "", ".", "..", "../planet", "world/slot", "world\\slot",
                      "/tmp/world", "C:\\planet", "world\x00slot", "world\n", "Planet", "planéta", "x" * 33):
             client.call(tool, {"slot": slot}, expect_error=True)
         client.call(tool, {"path": "world.planet"}, expect_error=True)
+        client.call(tool, {"slot": "valid", "path": "world.drvplanet"}, expect_error=True)
     client.call("game_save_planet", expect_error=True)
+    client.call("game_load_planet", {"slot": "nonexistent-slot"}, expect_error=True)
 
 
 def verify_diagnostics_discovery(client, schemas):

@@ -76,11 +76,7 @@ void DiagnosticHud::activate(const std::string& action) {
     if (!planet_) {
         return;
     }
-    if (handleMapOverlayAction(action)) {
-        return;
-    }
-    if (action == "savePlanet" || action == "menuSavePlanet" || action == "loadPlanet" || action == "menuLoadPlanet") {
-        // Save/Load controls are permanently disabled during first-class history migration.
+    if (handleMapOverlayAction(action) || handleStorageAction(action)) {
         return;
     }
     if (action == "play") {

@@ -1,13 +1,17 @@
-// Cohesive application-layer PlanetControl facade (265 lines): owns PlanetRun plus viewport, map-cache, surface,
-// flow, hazard, and presentation states behind one synchronized command boundary.
+// Cohesive application-layer PlanetControl facade (276 lines): owns PlanetRun plus viewport, map-cache, surface,
+// flow, hazard, storage, and presentation states behind one synchronized command boundary.
 #pragma once
 
 #include "planet-run/schema/SurfaceLandingAvailability.hpp"
 #include "planet-run/service/PlanetRun.hpp"
+#include "planet-storage/schema/DiscoveredPlanetArchive.hpp"
+#include "planet-storage/schema/PlanetStorageOutcome.hpp"
+#include "planet-storage/schema/PlanetStorageTarget.hpp"
 #include "planet-view/fn/PlanetView.hpp"
 #include "planet/schema/PlanetLiveHazardSession.hpp"
 #include "planet/schema/PlanetMapCacheState.hpp"
 #include "planet/schema/PlanetPresentationState.hpp"
+#include "planet/schema/PlanetStorageState.hpp"
 #include "planet/schema/PlanetSurfaceFlowSession.hpp"
 #include "planet/schema/PlanetSurfaceSessionState.hpp"
 #include "planet/schema/PlanetViewportState.hpp"
@@ -51,6 +55,12 @@ class PlanetControl final {
                                         std::optional<std::uint64_t> revision = {});
     [[nodiscard]] Result savePlanet(std::optional<std::string_view> slot = {});
     [[nodiscard]] Result loadPlanet(std::optional<std::string_view> slot = {});
+    [[nodiscard]] std::expected<PlanetStorageOutcome, std::string> savePlanetArchive(
+        const PlanetStorageTarget& target = {});
+    [[nodiscard]] std::expected<PlanetStorageOutcome, std::string> loadPlanetArchive(
+        const PlanetStorageTarget& target = {});
+    [[nodiscard]] std::vector<DiscoveredPlanetArchive> listSavedPlanetArchives() const;
+    void setStorageDirectoryOverride(std::optional<std::filesystem::path> directory);
 
     [[nodiscard]] engine::planetView::View view() const;
     void showInspector(bool visible);
@@ -253,6 +263,7 @@ class PlanetControl final {
     [[nodiscard]] bool authorizePresentation(const Frame& frame, bool visible);
     [[nodiscard]] std::uint64_t recordSubmission(Frame frame, bool visible);
 
+    PlanetStorageState storage_{};
     engine::planetRun::PlanetRun run_;
     PlanetViewportState viewport_{};
     PlanetMapCacheState mapCache_{};
