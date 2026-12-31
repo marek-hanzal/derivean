@@ -37,6 +37,9 @@ namespace derivean::application::ui {
     } else {
         lines.contextLine = std::format("Orbital · Seed {} · {}", context.planetSeed, commitHash);
     }
+    if (context.clayGeometryMode) {
+        lines.contextLine += " · CLAY";
+    }
     return lines;
 }
 

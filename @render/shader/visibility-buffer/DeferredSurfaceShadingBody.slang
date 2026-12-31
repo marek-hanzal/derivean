@@ -127,9 +127,11 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
     const float eyeDistanceMeters = max(length(surfaceOffsetFromEyeMeters), 1.0e-5);
     const float3 viewDirectionUnit = -surfaceOffsetFromEyeMeters / eyeDistanceMeters;
 
+    const bool clayGeometryModeEnabled = uniforms.regionalGeometry.w != 0u;
     const bool isThreeDimensionalSurfel = channelIdentifier == visibilityChannelThreeDimensionalSurfel;
     const bool isDynamicVoxel = channelIdentifier == visibilityChannelDynamicSurfaceVoxel;
-    const bool isVegetationTuft = isThreeDimensionalSurfel && (((sample.word0.z >> 24u) & 0xFFu) > 127u);
+    const bool isVegetationTuft =
+        !clayGeometryModeEnabled && isThreeDimensionalSurfel && (((sample.word0.z >> 24u) & 0xFFu) > 127u);
     const bool sparseSdfBandAActive = (loadDeferredSparseSdfGridFlags() & 1u) != 0u;
     const bool hasPackedConeLighting =
         channelIdentifier == visibilityChannelSparseSignedDistanceField || isThreeDimensionalSurfel;
@@ -149,7 +151,20 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
     float3 directEmissionRadiance = float3(0.0, 0.0, 0.0);
     float resolvedEmissionTemperatureKelvin = 0.0;
     bool useDirectEmissionRadiance = false;
-    if (isThreeDimensionalSurfel) {
+    if (clayGeometryModeEnabled) {
+        float bakedOcclusion = 1.0;
+        if (!isDynamicVoxel && channelIdentifier != visibilityChannelOpaqueFluid) {
+            float3 unusedAlbedoRgb = float3(0.0, 0.0, 0.0);
+            unpackGamma2AlbedoAndOcclusionUnorm8x4(sample.word0.y, unusedAlbedoRgb, bakedOcclusion);
+        }
+        const float combinedIndirectOcclusion =
+            saturate(min(saturate(bakedOcclusion), lighting.screenSpaceOcclusion));
+        reflectedRadiance = evaluateClayGeometrySolidSurfaceRadiance(
+            surfaceNormalUnit, viewDirectionUnit, lighting.diffuseSkyAndBounceIrradiance, lighting.sunDirectionUnit,
+            lighting.directSolarIrradianceOverPi, lighting.moonDirectionUnit, lighting.directMoonIrradianceOverPi,
+            lighting.flashlightSample, combinedIndirectOcclusion);
+        useDirectEmissionRadiance = true;
+    } else if (isThreeDimensionalSurfel) {
         reflectedRadiance = evaluateDeferredThreeDimensionalSurfelRadiance(
             sample, surfaceNormalUnit, viewDirectionUnit, lighting.sunDirectionUnit,
             lighting.directSolarIrradianceOverPi, lighting.moonDirectionUnit, lighting.directMoonIrradianceOverPi,

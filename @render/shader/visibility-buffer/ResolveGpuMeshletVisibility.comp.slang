@@ -163,10 +163,12 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     fractureResult.blockAlbedoModulation = 1.0;
     fractureResult.blockMineralTintBias = 0.0;
 
-    applyDistantBedrockRelief3D(
-        gridUniforms, hitChartPointMeters, pixelConeRadiusMeters, columnContext, recipe, centerWarpSample,
-        horizonSample, 1.0, hitChartNormalUnit, analyticalScaledCurvature, fractureResult,
-        erosionResult.undercutRecessWeight);
+    if (surfaceUniforms.regionalGeometry.w == 0u) {
+        applyDistantBedrockRelief3D(
+            gridUniforms, hitChartPointMeters, pixelConeRadiusMeters, columnContext, recipe, centerWarpSample,
+            horizonSample, 1.0, hitChartNormalUnit, analyticalScaledCurvature, fractureResult,
+            erosionResult.undercutRecessWeight);
+    }
 
     const float continuousWaterFlagWeight =
         evaluateBilinearColumnFlagWeight(metadataCorners, sparseSdfColumnFlagHasWater);

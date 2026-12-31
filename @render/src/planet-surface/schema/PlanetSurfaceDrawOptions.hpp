@@ -27,6 +27,8 @@ struct PlanetSurfaceDrawOptions {
     // Enables half-resolution Band A (0..142 m) 1-bounce 3D SDF cone-traced global illumination with temporal
     // reprojection and depth+normal cross-bilateral filtering. Enabled by default; toggleable for A/B tests.
     bool sdfGlobalIlluminationEnabled = true;
+    // Neutral matte grey pure-geometry clay shading (disables PBR textures, normal maps, and micro-bump).
+    bool clayGeometryMode = false;
     SurfaceFlashlightMode flashlightMode = SurfaceFlashlightMode::Off;
     float surfaceAtmosphericPressureScale = 0.0f;
     float atmosphericScaleHeightMeters = 8400.0f;

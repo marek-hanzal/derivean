@@ -26,6 +26,7 @@ struct CatalogUserInterfaceCallbacks {
     std::function<void()> onRequestHotReload{};
     std::function<void()> onRequestScreenshot{};
     std::function<void()> onRequestFrameCamera{};
+    std::function<void()> onToggleClayGeometryMode{};
 };
 
 // Minimalist RmlUi 6.3 sidebar + turntable HUD overlay backed by @render's SDL_GPU interface host.

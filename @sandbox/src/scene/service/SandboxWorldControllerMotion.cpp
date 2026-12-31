@@ -106,6 +106,16 @@ SandboxWorldController::Result SandboxWorldController::setTemporalAntialiasingEn
     return {};
 }
 
+SandboxWorldController::Result SandboxWorldController::setClayGeometryMode(bool enabled) {
+    clayGeometryMode_ = enabled;
+    return {};
+}
+
+SandboxWorldController::Result SandboxWorldController::toggleClayGeometryMode() {
+    clayGeometryMode_ = !clayGeometryMode_;
+    return {};
+}
+
 SandboxWorldController::Result SandboxWorldController::setLiveTimePlaying(bool playing) {
     liveTimePlaying_ = playing;
     return {};

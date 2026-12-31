@@ -37,7 +37,7 @@ struct CatalogTurntableFrameUniforms {
     float4 sunIrradianceOverPiAndWetness;
     float4 skyZenithIrradianceAndPlinthRadius;
     float4 skyHorizonIrradianceAndPlinthGridSpacing;
-    float4 groundBounceIrradianceAndReserved;
+    float4 groundBounceIrradianceAndClayGeometryMode;
     float4 specimenHalfExtentsAndDetailScale;
     float4 specimenCenterOffsetAndBaseElevation;
     float4 overrideLinearAlbedoAndRoughness;

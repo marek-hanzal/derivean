@@ -55,6 +55,8 @@ void CatalogApplication::handleInteractiveEvent(const SDL_Event& event, SDL_Wind
             cameraState_ = frameCameraForSpecimen(lookupCatalogSpecimen(activeSpecimen_));
         } else if (event.key.key == SDLK_R) {
             triggerHotReload((event.key.mod & SDL_KMOD_SHIFT) != 0U);
+        } else if (event.key.key == SDLK_C && (event.key.mod & (SDL_KMOD_GUI | SDL_KMOD_ALT | SDL_KMOD_CTRL)) == 0U) {
+            toggleClayGeometryMode();
         } else if (event.key.key == SDLK_S) {
             captureCurrentWindowScreenshot();
         } else if (event.key.key == SDLK_LEFTBRACKET || event.key.key == SDLK_RIGHTBRACKET) {
@@ -154,6 +156,7 @@ int CatalogApplication::runInteractive(const CatalogRuntimeOptions& options) {
         return 1;
     }
 
+    lightingState_.clayGeometryMode = options.clayGeometryMode;
     if (options.singleSpecimenIdentifier) {
         if (const auto requested = findCatalogSpecimenByIdentifier(*options.singleSpecimenIdentifier); requested) {
             activeSpecimen_ = *requested;

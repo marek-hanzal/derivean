@@ -103,6 +103,11 @@ void DiagnosticHud::bindPlanet(PlanetControl& planet) {
     } else if (planet_->performanceOverlayVisible()) {
         applyPerformanceOverlayVisibility(true, false);
     }
+    if (panelVisibility_.clayGeometryMode) {
+        planet_->setClayGeometryMode(true);
+    } else if (planet_->clayGeometryMode()) {
+        applyClayGeometryMode(true, false);
+    }
     if (document_ != nullptr) {
         updateStorageButtons();
         if (context_ != nullptr) {

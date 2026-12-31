@@ -104,6 +104,11 @@ bool SandboxApplication::initializeGraphicsAndSubsystems(SDL_Window* window, std
         reportWorldOutcome(world_.cycleFlashlightMode());
         synchronizeInterface();
     };
+    callbacks.onToggleClayGeometryMode = [this]() {
+        reportWorldOutcome(world_.toggleClayGeometryMode());
+        synchronizeInterface();
+        showToast(world_.clayGeometryMode() ? "Clay mode: On" : "Clay mode: Off");
+    };
     callbacks.onResetPose = [this]() {
         if (const auto outcome = world_.resetActiveScenePose(); !outcome) {
             showToast(outcome.error(), true);

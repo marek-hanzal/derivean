@@ -178,3 +178,20 @@ float3 evaluateDielectricSolidSurfaceRadiance(
                                    (occludedSkyIrradiance + directDiffuseIrradiance);
     return diffuseRadiance + directSpecularRadiance + skySheenWeight * skyReflectionRadiance;
 }
+
+static const float3 clayGeometryLinearAlbedoRgb = float3(0.42, 0.42, 0.42);
+static const float clayGeometryDielectricRoughness = 0.86;
+
+// Neutral matte grey dielectric clay evaluation over pure geometric normals (zero textures, normal maps, or micro-bump).
+float3 evaluateClayGeometrySolidSurfaceRadiance(
+    float3 geometricNormalUnit, float3 viewDirectionUnit, float3 diffuseSkyAndBounceIrradianceRgb,
+    float3 sunDirectionUnit, float3 directSolarIrradianceOverPiRgb, float3 moonDirectionUnit,
+    float3 directMoonIrradianceOverPiRgb, SurfaceFlashlightLightSample flashlightSample,
+    float ambientOcclusionVisibility
+) {
+    return evaluateDielectricSolidSurfaceRadiance(
+        clayGeometryLinearAlbedoRgb, geometricNormalUnit, geometricNormalUnit, viewDirectionUnit,
+        float4(clayGeometryDielectricRoughness, 0.0, 0.0, 0.0), 0.0, 0.0, diffuseSkyAndBounceIrradianceRgb,
+        sunDirectionUnit, directSolarIrradianceOverPiRgb, moonDirectionUnit, directMoonIrradianceOverPiRgb,
+        flashlightSample, 1.0, saturate(ambientOcclusionVisibility), 1.0, true, 0.0);
+}

@@ -1,4 +1,4 @@
-// Cohesive Path C Channel 7 Unified Visibility Resolve for winning 3D Surfels (264 lines): reconstructs analytical 3D
+// Cohesive Path C Channel 7 Unified Visibility Resolve for winning 3D Surfels (271 lines): reconstructs analytical 3D
 // ellipsoid normals & profile micro-shading, inherits underlying SDF terrain albedo/normal smoothly from root to tip,
 // fades sub-pixel surfels (< 1.55 px) with Toksvig (2005) specular AA, and commits Channel 7 to resolvedSurfaceBuffer.
 // References: Zwicker et al. (2001); Toksvig (2005); Evans (2015) (docs/credits.md).
@@ -121,6 +121,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     // Remap above-ground root-to-tip height from the visible ground contact collar (localHitUnit.y ~= -0.12..+1.0).
     const float heightFraction = saturate((localHitUnit.y + 0.12) * (1.0 / 1.12));
     const float radialRimFactor = saturate(length(localHitUnit.xz));
+    const bool clayGeometryModeEnabled = surfaceUniforms.regionalGeometry.w != 0u;
     float3 resolvedAlbedoRgb = surfel.linearAlbedoRgb;
     float resolvedRoughness = surfel.roughness;
     float3 resolvedNormalUnit = ellipsoidNormalUnit;
@@ -128,7 +129,13 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     float cavityAmbientOcclusion = 1.0;
     float surfaceWetness = surfel.organicFoliage ? 0.0 : surfel.complianceOrWetness;
 
-    if (surfel.shapeProfileCode == gpuSurfelShapeProfileFoliageTuft) {
+    if (clayGeometryModeEnabled) {
+        resolvedAlbedoRgb = float3(0.42, 0.42, 0.42);
+        resolvedRoughness = 0.86;
+        localOcclusion = lerp(0.82, 1.0, heightFraction);
+        cavityAmbientOcclusion = 1.0;
+        surfaceWetness = 0.0;
+    } else if (surfel.shapeProfileCode == gpuSurfelShapeProfileFoliageTuft) {
         resolvedNormalUnit = normalize(lerp(projection.normalUnit, ellipsoidNormalUnit, 0.22));
         const float seedAngle = float(surfelPoolIndex & 63u) * 0.6180339;
         const float microSprigVariation =
@@ -166,7 +173,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
 
     const float3 viewDirectionUnit = normalize(-rayFrame.centerRay);
     const float normalDotView = dot(resolvedNormalUnit, viewDirectionUnit);
-    if (!surfel.organicFoliage && normalDotView < 0.05) {
+    if ((!surfel.organicFoliage || clayGeometryModeEnabled) && normalDotView < 0.05) {
         resolvedNormalUnit = normalize(resolvedNormalUnit + viewDirectionUnit * (0.05 - normalDotView));
     }
 
@@ -180,7 +187,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float coverageFade = farCoverageFade * nearCoverageFade;
     float unresolvedNormalVariance =
         coverageFade * (1.0 - smoothstep(1.15, 3.80, projection.projectedDiameterPixels)) * 0.14;
-    bool resolvedOrganicFoliage = surfel.organicFoliage;
+    bool resolvedOrganicFoliage = !clayGeometryModeEnabled && surfel.organicFoliage;
 
     const ResolvedSurfaceSample previousSample = resolvedSurfaceBuffer[pixelLinearIndex];
     const uint previousChannel = unpackResolvedSampleChannelIdentifier(previousSample.word0.w);

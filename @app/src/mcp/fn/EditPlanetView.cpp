@@ -113,6 +113,9 @@ PlanetControl::Result editPlanetView(PlanetControl& planet, const nlohmann::json
     if (arguments.contains("performanceOverlayVisible")) {
         planet.setPerformanceOverlayVisible(arguments.at("performanceOverlayVisible").get<bool>());
     }
+    if (arguments.contains("clayGeometryMode")) {
+        planet.setClayGeometryMode(arguments.at("clayGeometryMode").get<bool>());
+    }
     return planet.applyView(next);
 }
 

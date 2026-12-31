@@ -73,6 +73,8 @@ inline void dispatchCatalogInterfaceEvent(Rml::Event& event, const CatalogUserIn
             callbacks.onRequestScreenshot();
         } else if (identifier == "action_frame" && callbacks.onRequestFrameCamera) {
             callbacks.onRequestFrameCamera();
+        } else if (identifier == "action_clayMode" && callbacks.onToggleClayGeometryMode) {
+            callbacks.onToggleClayGeometryMode();
         }
     } else if (event.GetId() == Rml::EventId::Change) {
         const auto* inputElement = dynamic_cast<Rml::ElementFormControlInput*>(targetElement);

@@ -55,6 +55,7 @@ nlohmann::json describeSandboxState(const SandboxMcpTools& tools) {
         {"activeScene", describeSandboxSceneDescriptor(world.activeSceneDescriptor())},
         {"lightingPreset", sandboxLightingPresetIdentifier(world.activeLightingPreset())},
         {"sidebarVisible", tools.isSidebarVisible ? tools.isSidebarVisible() : false},
+        {"clayGeometryMode", world.clayGeometryMode()},
     };
 
     if (!ready) {
@@ -94,6 +95,7 @@ nlohmann::json describeSandboxState(const SandboxMcpTools& tools) {
         {"solarElevationDegrees", world.solarElevationDegrees()},
         {"flashlightMode", std::string{render::world::surfaceFlashlightModeIdentifier(world.flashlightMode())}},
         {"temporalAntialiasingEnabled", world.temporalAntialiasingEnabled()},
+        {"clayGeometryMode", world.clayGeometryMode()},
         {"liveTimePlaying", world.liveTimePlaying()},
         {"localElapsedSeconds", world.localElapsedSeconds()},
         {"surfaceSkinTemperatureKelvin", world.surfaceSkinTemperatureKelvin()},

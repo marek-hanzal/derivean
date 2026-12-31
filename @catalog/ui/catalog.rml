@@ -87,6 +87,9 @@
             <div class="sectionTitle">ACTIONS</div>
             <div class="actionRow">
                 <button id="action_reload" class="chipButton primary">Reload [R]</button>
+                <button id="action_clayMode" class="chipButton">Clay [C]</button>
+            </div>
+            <div class="actionRow">
                 <button id="action_screenshot" class="chipButton">Shot [S]</button>
                 <button id="action_frame" class="chipButton">Frame [F]</button>
             </div>
@@ -109,7 +112,7 @@
             <div id="toastBannerText"></div>
         </div>
 
-        <div id="shortcutBar">Left-Drag Orbit · Right-Drag Pan · Wheel Zoom · F Frame · R Hot-Reload · S Screenshot</div>
+        <div id="shortcutBar">Left-Drag Orbit · Right-Drag Pan · Wheel Zoom · C Clay · F Frame · R Hot-Reload · S Screenshot</div>
     </div>
 </body>
 </rml>

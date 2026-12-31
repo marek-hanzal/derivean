@@ -120,6 +120,13 @@ void SandboxApplication::handleInteractiveKeyDown(const SDL_KeyboardEvent& keyEv
         reportWorldOutcome(world_.advanceSolarTimeSeconds(3600.0));
         synchronizeInterface();
         break;
+    case SDLK_F4:
+        if ((keyEvent.mod & (SDL_KMOD_GUI | SDL_KMOD_ALT | SDL_KMOD_CTRL)) == 0U) {
+            reportWorldOutcome(world_.toggleClayGeometryMode());
+            synchronizeInterface();
+            showToast(world_.clayGeometryMode() ? "Clay mode: On" : "Clay mode: Off");
+        }
+        break;
     case SDLK_F12:
         triggerInteractiveScreenshot(hideUserInterface);
         break;

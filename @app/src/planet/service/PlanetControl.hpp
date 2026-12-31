@@ -1,4 +1,4 @@
-// Cohesive application-layer PlanetControl facade (278 lines): owns PlanetRun plus viewport, map-cache, surface,
+// Cohesive application-layer PlanetControl facade (280 lines): owns PlanetRun plus viewport, map-cache, surface,
 // flow, hazard, storage, and presentation states behind one synchronized command boundary.
 #pragma once
 
@@ -67,6 +67,8 @@ class PlanetControl final {
     [[nodiscard]] bool inspectorVisible() const;
     void setPerformanceOverlayVisible(bool visible);
     [[nodiscard]] bool performanceOverlayVisible() const;
+    void setClayGeometryMode(bool enabled);
+    [[nodiscard]] bool clayGeometryMode() const;
 
     [[nodiscard]] bool fastGenerationMode() const noexcept {
         return viewport_.fastGenerationMode;

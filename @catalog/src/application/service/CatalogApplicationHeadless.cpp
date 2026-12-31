@@ -19,6 +19,7 @@ int CatalogApplication::runHeadlessRenderAll(const CatalogRuntimeOptions& option
         std::fprintf(stderr, "[catalog-headless] SDL_Init failed: %s\n", SDL_GetError());
         return 1;
     }
+    lightingState_.clayGeometryMode = options.clayGeometryMode;
     if (!initializeGraphicsAndSubsystems(nullptr, options.viewportWidthPixels, options.viewportHeightPixels, 1.0f,
                                          options.hideUserInterface)) {
         return 1;
@@ -40,8 +41,9 @@ int CatalogApplication::runHeadlessRenderAll(const CatalogRuntimeOptions& option
         }
     }
 
-    std::fprintf(stdout, "[catalog-headless] Startup: %.1f ms (%ux%u, ui=%s)\n", startupMilliseconds_,
-                 options.viewportWidthPixels, options.viewportHeightPixels, options.hideUserInterface ? "off" : "on");
+    std::fprintf(stdout, "[catalog-headless] Startup: %.1f ms (%ux%u, ui=%s, clay=%s)\n", startupMilliseconds_,
+                 options.viewportWidthPixels, options.viewportHeightPixels, options.hideUserInterface ? "off" : "on",
+                 options.clayGeometryMode ? "on" : "off");
 
     bool allPassed = true;
     double cumulativeFrameMilliseconds = 0.0;

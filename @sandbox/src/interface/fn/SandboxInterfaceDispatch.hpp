@@ -62,6 +62,8 @@ inline void routeSandboxInterfaceClick(Rml::Event& event, const SandboxInterface
         callbacks.onToggleFlight();
     } else if (identifier == "action_cycleFlashlight" && callbacks.onCycleFlashlight) {
         callbacks.onCycleFlashlight();
+    } else if (identifier == "action_toggleClayMode" && callbacks.onToggleClayGeometryMode) {
+        callbacks.onToggleClayGeometryMode();
     } else if (identifier == "action_resetPose" && callbacks.onResetPose) {
         callbacks.onResetPose();
     } else if (identifier == "action_captureScreenshot" && callbacks.onCaptureScreenshot) {

@@ -145,6 +145,7 @@ json definitions() {
         {"depthMeters", {{"type", "number"}, {"minimum", 0}}},
         {"inspectorVisible", boolean},
         {"performanceOverlayVisible", boolean},
+        {"clayGeometryMode", boolean},
     };
     add("game_set_view",
         "Edit orbital camera, 2:1 flat map framing, Voronoi grid, topographic contours, diagnostic layer, vector arrow "

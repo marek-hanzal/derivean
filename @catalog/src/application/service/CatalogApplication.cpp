@@ -1,3 +1,4 @@
+// Cohesive CatalogApplication lifecycle, hot-reload, screenshot, and frame-submission controller (258 lines).
 #include "application/service/CatalogApplication.hpp"
 
 #include "image-export/fn/CatalogImageExport.hpp"
@@ -77,6 +78,10 @@ bool CatalogApplication::initializeGraphicsAndSubsystems(SDL_Window* window, std
                 [this]() {
                     cameraState_ = frameCameraForSpecimen(lookupCatalogSpecimen(activeSpecimen_));
                 },
+            .onToggleClayGeometryMode =
+                [this]() {
+                    toggleClayGeometryMode();
+                },
         };
         const std::filesystem::path interfaceDirectory = shaderCompiler_.hasRepositoryRoot()
                                                              ? (shaderCompiler_.repositoryRoot() / "@catalog/ui")
@@ -108,6 +113,12 @@ void CatalogApplication::selectSpecimen(CatalogSpecimenKind kind) {
     activeSpecimen_ = kind;
     cameraState_ = frameCameraForSpecimen(lookupCatalogSpecimen(activeSpecimen_));
     userInterface_.synchronizeControls(activeSpecimen_, lightingState_);
+}
+
+void CatalogApplication::toggleClayGeometryMode() {
+    lightingState_.clayGeometryMode = !lightingState_.clayGeometryMode;
+    userInterface_.synchronizeControls(activeSpecimen_, lightingState_);
+    showToast(lightingState_.clayGeometryMode ? "Clay mode: On" : "Clay mode: Off", false, 2.0);
 }
 
 void CatalogApplication::showToast(std::string_view message, bool isError, double durationSeconds) {

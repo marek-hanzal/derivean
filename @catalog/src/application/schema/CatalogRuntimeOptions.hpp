@@ -16,6 +16,7 @@ struct CatalogRuntimeOptions {
     std::optional<float> cameraTargetHeightOverrideMeters{};
     bool hideUserInterface = false;
     bool benchmarkHotReload = false;
+    bool clayGeometryMode = false;
     std::uint32_t viewportWidthPixels = 1440U;
     std::uint32_t viewportHeightPixels = 900U;
     std::uint32_t benchmarkFramesPerSpecimen = 12U;

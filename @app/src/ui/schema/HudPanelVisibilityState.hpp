@@ -20,6 +20,7 @@ struct HudPanelVisibilityState {
     bool atlasLabelsVisible = false;
     bool inspectorVisible = false;
     bool performanceOverlayVisible = false;
+    bool clayGeometryMode = false;
     std::uint64_t displayedRun = 0U;
     std::optional<std::uint64_t> displayedTarget;
 };

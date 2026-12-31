@@ -150,12 +150,13 @@ def verify_backpressure(binary):
     print("Stalled client released without stopping the game")
 
 
-def state(headless, inspector=False, performance_overlay=False):
+def state(headless, inspector=False, performance_overlay=False, clay_geometry_mode=False):
     return {
         "worldAvailable": False,
         "headless": headless,
         "inspectorVisible": inspector,
         "performanceOverlayVisible": performance_overlay,
+        "clayGeometryMode": clay_geometry_mode,
     }
 
 

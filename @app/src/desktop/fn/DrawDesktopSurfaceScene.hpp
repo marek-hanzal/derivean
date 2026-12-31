@@ -26,6 +26,7 @@ namespace derivean::application {
         .allowProgressiveChunkStreaming = true,
         .allowStaggeredClipmapReset = true,
         .temporalAntialiasingEnabled = frame.surface.temporalAntialiasingEnabled,
+        .clayGeometryMode = frame.clayGeometryMode,
         .flashlightMode = frame.surface.flashlightMode,
         .surfaceAtmosphericPressureScale = static_cast<float>(atmosphere.surfaceAtmosphericPressureScale),
         .atmosphericScaleHeightMeters = static_cast<float>(atmosphere.atmosphericScaleHeightMeters),

@@ -20,7 +20,7 @@ struct PlanetSurfaceUniforms {
     // xyz: observer position relative to planet center in chart axes (m), w: solar angular radius (rad).
     float4 localObserverAndSolarRadiusRadians;
     uint4 surfaceGrid; // xy: origin in cells, z: cells per meter, w: reserved.
-    uint4 regionalGeometry; // x: reserved, y: solar eclipse shadow possible, z: store depth after translucent fluid pass, w: reserved.
+    uint4 regionalGeometry; // x: reserved, y: solar eclipse shadow possible, z: store depth after translucent fluid pass, w: clayGeometryMode (1 = active).
     EclipseGeometry localEclipseGeometry;
     float4 flashlightOriginOffsetAndRangeMeters;
     float4 flashlightDirectionAndPower;

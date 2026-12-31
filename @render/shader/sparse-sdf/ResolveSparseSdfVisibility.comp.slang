@@ -194,7 +194,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
             hitBandACarvingEnvelope);
     }
 
-    if (!hasPrecomputedSharp && distantReliefWeight > 1.0e-3) {
+    if (!hasPrecomputedSharp && distantReliefWeight > 1.0e-3 && surfaceUniforms.regionalGeometry.w == 0u) {
         applyDistantBedrockRelief3D(
             gridUniforms, hitChartPointMeters, pixelConeRadiusMeters, columnContext, recipe, centerWarpSample,
             centerHorizonSample, distantReliefWeight, hitChartNormalUnit, analyticalScaledCurvature, fractureResult,

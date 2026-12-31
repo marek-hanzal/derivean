@@ -186,6 +186,17 @@ bool PlanetControl::performanceOverlayVisible() const {
     return viewport_.performanceOverlayVisible;
 }
 
+void PlanetControl::setClayGeometryMode(bool enabled) {
+    if (viewport_.clayGeometryMode != enabled) {
+        viewport_.clayGeometryMode = enabled;
+        invalidatePreparedFrame();
+    }
+}
+
+bool PlanetControl::clayGeometryMode() const {
+    return viewport_.clayGeometryMode;
+}
+
 SDL_Rect PlanetControl::currentPlanetViewport() const noexcept {
     const bool fullViewport = surfaceSession_.surface.active && !surfaceSession_.surface.mapOverlayOpen;
     return computePlanetViewport(viewport_.widthPixels, viewport_.heightPixels, viewport_.pixelDensity,

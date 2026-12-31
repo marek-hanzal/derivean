@@ -76,7 +76,7 @@ float3 shadeCatalogPlinthSurface(float3 hitPointMeters, float3 plinthNormalUnit,
     const float3 basePlinthAlbedo = lerp(float3(0.092, 0.098, 0.108), float3(0.068, 0.074, 0.084), radialRatio);
     const float3 plinthAlbedo = lerp(basePlinthAlbedo, float3(0.18, 0.21, 0.24), gridLineWeight);
     const float3 sunDirectionUnit = frameUniforms.sunDirectionAndElevationSine.xyz;
-    const float3 skyIrradiance = lerp(frameUniforms.groundBounceIrradianceAndReserved.xyz,
+    const float3 skyIrradiance = lerp(frameUniforms.groundBounceIrradianceAndClayGeometryMode.xyz,
                                       frameUniforms.skyZenithIrradianceAndPlinthRadius.xyz,
                                       0.5 + 0.5 * plinthNormalUnit.y);
     SurfaceFlashlightLightSample disabledFlashlight;
@@ -128,25 +128,6 @@ float4 fragmentMain(CatalogTurntableFragmentInput input) : SV_Target {
         } else {
             const float3 radialUpUnit = float3(0.0, 1.0, 0.0);
             const float3 sunDirectionUnit = frameUniforms.sunDirectionAndElevationSine.xyz;
-            // Shift triplanar material coordinates away from (0, 0, 0) so centered symmetric specimens (spheres/slabs)
-            // never straddle the x == z triplanar mirror plane while keeping 1:1 world-meter PBR tile scaling.
-            const float3 materialSampleCoordinatesMeters = hitPointMeters + float3(17.3, 0.0, -11.7);
-            ResolvedTerrainMatterInputs terrainInputs = unpackResolvedTerrainMatterInputs(
-                geometrySample.surfaceSample, materialSampleCoordinatesMeters, geometricNormalUnit, radialUpUnit);
-            terrainInputs.wetness = max(terrainInputs.wetness, saturate(frameUniforms.sunIrradianceOverPiAndWetness.w));
-
-            const VolumetricMatterShadingResult matterShading = evaluateCachedOrProceduralTerrainMatterShading(
-                terrainInputs, geometrySample.surfaceSample.word1.z, geometricNormalUnit, radialUpUnit,
-                viewDirectionUnit, sunDirectionUnit, eyeDistanceMeters, ambientOcclusion, frameUniforms.surfaceGrid,
-                frameUniforms.weatheringAndHazeParameters);
-
-            const float upwardBlend = 0.5 + 0.5 * dot(matterShading.perturbedNormalUnit, radialUpUnit);
-            const float3 skyHemisphereIrradiance = lerp(
-                frameUniforms.skyHorizonIrradianceAndPlinthGridSpacing.xyz,
-                frameUniforms.skyZenithIrradianceAndPlinthRadius.xyz,
-                saturate(dot(matterShading.perturbedNormalUnit, radialUpUnit)));
-            const float3 diffuseSkyAndBounceIrradiance = lerp(
-                frameUniforms.groundBounceIrradianceAndReserved.xyz, skyHemisphereIrradiance, upwardBlend);
             const float3 directSolarIrradianceOverPi =
                 frameUniforms.sunIrradianceOverPiAndWetness.xyz * shadowVisibility;
 
@@ -155,15 +136,56 @@ float4 fragmentMain(CatalogTurntableFragmentInput input) : SV_Target {
             disabledFlashlight.incidentIrradianceRgb = float3(0.0, 0.0, 0.0);
             disabledFlashlight.valid = 0.0;
 
-            const float combinedIndirectOcclusion = saturate(
-                matterShading.cavityAmbientOcclusion * min(terrainInputs.bakedVolumetricOcclusion, ambientOcclusion));
-            linearRadiance = evaluateDielectricSolidSurfaceRadiance(
-                matterShading.albedoRgb, matterShading.perturbedNormalUnit, geometricNormalUnit, viewDirectionUnit,
-                matterShading.resolvedOpticalChannels, matterShading.unresolvedNormalVariance,
-                matterShading.snowCrystalSparkle, diffuseSkyAndBounceIrradiance, sunDirectionUnit,
-                directSolarIrradianceOverPi, float3(0.0, 1.0, 0.0), float3(0.0, 0.0, 0.0), disabledFlashlight,
-                matterShading.cavityAmbientOcclusion, combinedIndirectOcclusion, matterShading.directHeightMicroShadow,
-                true, matterShading.vegetationVelvetWeight);
+            const bool clayGeometryModeEnabled = frameUniforms.groundBounceIrradianceAndClayGeometryMode.w > 0.5;
+            if (clayGeometryModeEnabled) {
+                float3 unusedAlbedoRgb = float3(0.0, 0.0, 0.0);
+                float bakedVolumetricOcclusion = 1.0;
+                unpackGamma2AlbedoAndOcclusionUnorm8x4(
+                    geometrySample.surfaceSample.word0.y, unusedAlbedoRgb, bakedVolumetricOcclusion);
+                const float upwardBlend = 0.5 + 0.5 * dot(geometricNormalUnit, radialUpUnit);
+                const float3 skyHemisphereIrradiance = lerp(
+                    frameUniforms.skyHorizonIrradianceAndPlinthGridSpacing.xyz,
+                    frameUniforms.skyZenithIrradianceAndPlinthRadius.xyz,
+                    saturate(dot(geometricNormalUnit, radialUpUnit)));
+                const float3 diffuseSkyAndBounceIrradiance = lerp(
+                    frameUniforms.groundBounceIrradianceAndClayGeometryMode.xyz, skyHemisphereIrradiance, upwardBlend);
+                const float combinedIndirectOcclusion = saturate(min(bakedVolumetricOcclusion, ambientOcclusion));
+                linearRadiance = evaluateClayGeometrySolidSurfaceRadiance(
+                    geometricNormalUnit, viewDirectionUnit, diffuseSkyAndBounceIrradiance, sunDirectionUnit,
+                    directSolarIrradianceOverPi, float3(0.0, 1.0, 0.0), float3(0.0, 0.0, 0.0), disabledFlashlight,
+                    combinedIndirectOcclusion);
+            } else {
+                // Shift triplanar material coordinates away from (0, 0, 0) so centered symmetric specimens (spheres/slabs)
+                // never straddle the x == z triplanar mirror plane while keeping 1:1 world-meter PBR tile scaling.
+                const float3 materialSampleCoordinatesMeters = hitPointMeters + float3(17.3, 0.0, -11.7);
+                ResolvedTerrainMatterInputs terrainInputs = unpackResolvedTerrainMatterInputs(
+                    geometrySample.surfaceSample, materialSampleCoordinatesMeters, geometricNormalUnit, radialUpUnit);
+                terrainInputs.wetness =
+                    max(terrainInputs.wetness, saturate(frameUniforms.sunIrradianceOverPiAndWetness.w));
+
+                const VolumetricMatterShadingResult matterShading = evaluateCachedOrProceduralTerrainMatterShading(
+                    terrainInputs, geometrySample.surfaceSample.word1.z, geometricNormalUnit, radialUpUnit,
+                    viewDirectionUnit, sunDirectionUnit, eyeDistanceMeters, ambientOcclusion, frameUniforms.surfaceGrid,
+                    frameUniforms.weatheringAndHazeParameters);
+
+                const float upwardBlend = 0.5 + 0.5 * dot(matterShading.perturbedNormalUnit, radialUpUnit);
+                const float3 skyHemisphereIrradiance = lerp(
+                    frameUniforms.skyHorizonIrradianceAndPlinthGridSpacing.xyz,
+                    frameUniforms.skyZenithIrradianceAndPlinthRadius.xyz,
+                    saturate(dot(matterShading.perturbedNormalUnit, radialUpUnit)));
+                const float3 diffuseSkyAndBounceIrradiance = lerp(
+                    frameUniforms.groundBounceIrradianceAndClayGeometryMode.xyz, skyHemisphereIrradiance, upwardBlend);
+
+                const float combinedIndirectOcclusion = saturate(
+                    matterShading.cavityAmbientOcclusion * min(terrainInputs.bakedVolumetricOcclusion, ambientOcclusion));
+                linearRadiance = evaluateDielectricSolidSurfaceRadiance(
+                    matterShading.albedoRgb, matterShading.perturbedNormalUnit, geometricNormalUnit, viewDirectionUnit,
+                    matterShading.resolvedOpticalChannels, matterShading.unresolvedNormalVariance,
+                    matterShading.snowCrystalSparkle, diffuseSkyAndBounceIrradiance, sunDirectionUnit,
+                    directSolarIrradianceOverPi, float3(0.0, 1.0, 0.0), float3(0.0, 0.0, 0.0), disabledFlashlight,
+                    matterShading.cavityAmbientOcclusion, combinedIndirectOcclusion,
+                    matterShading.directHeightMicroShadow, true, matterShading.vegetationVelvetWeight);
+            }
         }
     }
 

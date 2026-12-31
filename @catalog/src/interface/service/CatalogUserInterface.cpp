@@ -78,13 +78,17 @@ void CatalogUserInterface::synchronizeControls(CatalogSpecimenKind activeSpecime
                                       lightingState.materialOverrideClass == materialClass);
     }
 
+    detail::setElementChosenClass(*document, "action_clayMode", lightingState.clayGeometryMode);
+
     const CatalogSpecimenDescriptor& activeDescriptor = lookupCatalogSpecimen(activeSpecimen);
     detail::setElementText(*document, "specimenBadgeTitle", activeDescriptor.displayName);
     detail::setElementText(*document, "specimenBadgeSubtitle", activeDescriptor.subtitle);
     const glm::vec3 fullDimensions = activeDescriptor.boundingBoxHalfExtentsMeters * 2.0f;
-    detail::setElementText(
-        *document, "specimenBadgeDimensions",
-        std::format("Bounds {:.1f} x {:.1f} x {:.1f} m", fullDimensions.x, fullDimensions.y, fullDimensions.z));
+    const std::string_view claySuffix =
+        lightingState.clayGeometryMode ? std::string_view{" · CLAY"} : std::string_view{};
+    detail::setElementText(*document, "specimenBadgeDimensions",
+                           std::format("Bounds {:.1f} x {:.1f} x {:.1f} m{}", fullDimensions.x, fullDimensions.y,
+                                       fullDimensions.z, claySuffix));
     suppressingElementEvents_ = false;
 }
 

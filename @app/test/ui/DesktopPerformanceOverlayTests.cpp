@@ -1,3 +1,4 @@
+// Cohesive F3 performance overlay & F4 clay geometry mode UI/GPU contract tests (254 lines).
 #include "resource/fn/ApplicationBuildMetadata.hpp"
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
 #include "terrain-archetypes/schema/ArchetypeIdentifier.hpp"
@@ -55,15 +56,15 @@ namespace {
         return fail("Missing #performanceOverlay elements in desktop.rml.");
     }
     if (desktop.performanceOverlayVisible() || scene.planet.performanceOverlayVisible() ||
-        overlayElement->IsVisible(true)) {
-        return fail("Performance overlay must be hidden by default.");
+        overlayElement->IsVisible(true) || desktop.clayGeometryMode() || scene.planet.clayGeometryMode()) {
+        return fail("Performance overlay and clay geometry mode must be disabled by default.");
     }
 
     if (checkTextAndKeys) {
-        // F3 toggles ON (repeat & Ctrl-modified ignored) and never collides with F1 / F5 / F9.
+        // F3 toggles ON (repeat & Ctrl-modified ignored) and never collides with F1 / F4 / F5 / F9.
         sendKeyDown(desktop, SDLK_F3, SDL_KMOD_NONE, SDL_SCANCODE_F3, 0U, false);
         if (!desktop.performanceOverlayVisible() || !scene.planet.performanceOverlayVisible() ||
-            !overlayElement->IsVisible(true) || desktop.helpVisible()) {
+            !overlayElement->IsVisible(true) || desktop.helpVisible() || desktop.clayGeometryMode()) {
             return fail("F3 failed to enable performance overlay cleanly.");
         }
         sendKeyDown(desktop, SDLK_F3, SDL_KMOD_NONE, SDL_SCANCODE_F3, 0U, true);
@@ -71,15 +72,32 @@ namespace {
         if (!desktop.performanceOverlayVisible()) {
             return fail("F3 repeat or Ctrl+F3 unexpectedly toggled performance overlay.");
         }
+        // F4 toggles Clay Mode ON/OFF cleanly (repeat & Ctrl/Alt/Gui ignored) without colliding with F1/F3/F5/F9.
+        sendKeyDown(desktop, SDLK_F4, SDL_KMOD_NONE, SDL_SCANCODE_F4, 0U, false);
+        if (!desktop.clayGeometryMode() || !scene.planet.clayGeometryMode() || !desktop.performanceOverlayVisible() ||
+            desktop.helpVisible()) {
+            return fail("F4 failed to enable clay geometry mode cleanly without colliding with F1/F3.");
+        }
+        sendKeyDown(desktop, SDLK_F4, SDL_KMOD_NONE, SDL_SCANCODE_F4, 0U, true);
+        sendKeyDown(desktop, SDLK_F4, SDL_KMOD_CTRL, SDL_SCANCODE_F4, 0U, false);
+        sendKeyDown(desktop, SDLK_F4, SDL_KMOD_ALT, SDL_SCANCODE_F4, 0U, false);
+        sendKeyDown(desktop, SDLK_F4, SDL_KMOD_GUI, SDL_SCANCODE_F4, 0U, false);
+        if (!desktop.clayGeometryMode() || !scene.planet.clayGeometryMode()) {
+            return fail("F4 repeat or modified F4 unexpectedly toggled clay geometry mode.");
+        }
         sendKeyDown(desktop, SDLK_F1, SDL_KMOD_NONE, SDL_SCANCODE_F1, 0U, false);
-        if (!desktop.helpVisible() || !desktop.performanceOverlayVisible()) {
-            return fail("F1 Help collided with performance overlay state.");
+        if (!desktop.helpVisible() || !desktop.performanceOverlayVisible() || !desktop.clayGeometryMode()) {
+            return fail("F1 Help collided with performance overlay or clay mode state.");
         }
         sendKeyDown(desktop, SDLK_F1, SDL_KMOD_NONE, SDL_SCANCODE_F1, 0U, false);
         sendKeyDown(desktop, SDLK_F5, SDL_KMOD_NONE, SDL_SCANCODE_F5, 0U, false);
         sendKeyDown(desktop, SDLK_F9, SDL_KMOD_NONE, SDL_SCANCODE_F9, 0U, false);
-        if (desktop.helpVisible() || !desktop.performanceOverlayVisible()) {
-            return fail("F1/F5/F9 collided with performance overlay visibility.");
+        if (desktop.helpVisible() || !desktop.performanceOverlayVisible() || !desktop.clayGeometryMode()) {
+            return fail("F1/F5/F9 collided with performance overlay or clay mode state.");
+        }
+        sendKeyDown(desktop, SDLK_F4, SDL_KMOD_NONE, SDL_SCANCODE_F4, 0U, false);
+        if (desktop.clayGeometryMode() || scene.planet.clayGeometryMode() || !desktop.performanceOverlayVisible()) {
+            return fail("Second F4 failed to disable clay geometry mode cleanly.");
         }
         sendKeyDown(desktop, SDLK_F3, SDL_KMOD_NONE, SDL_SCANCODE_F3, 0U, false);
         if (desktop.performanceOverlayVisible() || scene.planet.performanceOverlayVisible() ||
@@ -189,6 +207,25 @@ namespace {
         if (!drawTestFrame(graphicsDevice, desktop, scene) || !desktop.performanceOverlayVisible() ||
             !overlayElement->IsVisible(true)) {
             return fail("PlanetControl::setPerformanceOverlayVisible(true) did not show overlay.");
+        }
+
+        // Verify F4 and PlanetControl::setClayGeometryMode update both F3 overlay and bottom terrain status bar.
+        auto* statusElement = desktop.document()->GetElementById("localTerrainStatus");
+        if (statusElement == nullptr || statusElement->GetInnerRML().find("CLAY") != std::string::npos ||
+            contextLineElement->GetInnerRML().find("CLAY") != std::string::npos) {
+            return fail("CLAY indicator unexpectedly appeared while clay geometry mode was disabled.");
+        }
+        sendKeyDown(desktop, SDLK_F4, SDL_KMOD_NONE, SDL_SCANCODE_F4, 0U, false);
+        if (!drawTestFrame(graphicsDevice, desktop, scene) || !desktop.clayGeometryMode() ||
+            !scene.planet.clayGeometryMode() || statusElement->GetInnerRML().find("CLAY") == std::string::npos ||
+            contextLineElement->GetInnerRML().find("CLAY") == std::string::npos) {
+            return fail("F4 in 3D surface mode did not activate CLAY indicators on HUD and F3 overlay.");
+        }
+        scene.planet.setClayGeometryMode(false);
+        if (!drawTestFrame(graphicsDevice, desktop, scene) || desktop.clayGeometryMode() ||
+            statusElement->GetInnerRML().find("CLAY") != std::string::npos ||
+            contextLineElement->GetInnerRML().find("CLAY") != std::string::npos) {
+            return fail("PlanetControl::setClayGeometryMode(false) did not clear CLAY indicators.");
         }
     }
 

@@ -1,3 +1,5 @@
+// Cohesive desktop planet-presentation sync unit (254 lines): updates 3D surface status bar, timeline, landing
+// controls, inspector, and visibility/overlay synchronization from immutable PlanetFrame snapshots.
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "planet-surface/fn/SurfaceFlashlightSettings.hpp"
 #include "planet/fn/SurfaceDayTimeJumpPresets.hpp"
@@ -88,6 +90,7 @@ void DiagnosticHud::updateSurfaceStatus(const PlanetFrame& frame) {
         frame.surface.flashlightMode == render::world::SurfaceFlashlightMode::Off
             ? std::string{}
             : std::format("  |  Light: {}", render::world::surfaceFlashlightModeLabel(frame.surface.flashlightMode));
+    const std::string clayGeometrySegment = frame.clayGeometryMode ? std::string{"  |  CLAY"} : std::string{};
     const std::size_t activeTileCount =
         planet_ != nullptr ? planet_->surfaceVisibleChunkCount() : frame.surface.activeTerrainTileCount;
     const std::string chunkText = std::format("{} tiles", activeTileCount);
@@ -121,12 +124,12 @@ void DiagnosticHud::updateSurfaceStatus(const PlanetFrame& frame) {
     }
 
     label(document, "localTerrainStatus",
-          std::format("{}  |  {}  |  Alt {} · R {}  |  {} m/s  |  {} {}  |  {} · {}{}  |  {}", liveSegment,
+          std::format("{}  |  {}  |  Alt {} · R {}  |  {} m/s  |  {} {}  |  {} · {}{}{}  |  {}", liveSegment,
                       flying ? "FLY" : "WALK", formatDistance(explorer.altitudeMeters),
                       formatRadialDistanceKilometers(radialDistanceFromCenterMeters),
                       static_cast<int>(std::lround(frame.surface.cruiseMetersPerSecond)),
                       formatLatitude(geographic.latitudeDegrees), formatLongitude(geographic.longitudeDegrees),
-                      materialSummary, atmosphereSummary, flashlightSegment, chunkText));
+                      materialSummary, atmosphereSummary, flashlightSegment, clayGeometrySegment, chunkText));
 }
 
 void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
@@ -174,8 +177,9 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
     const bool surfaceChanged = visibility.surfaceModeActive != frame.surface.active ||
                                 visibility.surfaceMapOverlayOpen != frame.surface.mapOverlayOpen;
     const bool performanceOverlayChanged = visibility.performanceOverlayVisible != frame.performanceOverlayVisible;
+    const bool clayGeometryModeChanged = visibility.clayGeometryMode != frame.clayGeometryMode;
     if (visibility.inspectorVisible != requested || visibility.globeAvailable != available || surfaceChanged ||
-        performanceOverlayChanged || runChanged || !available) {
+        performanceOverlayChanged || clayGeometryModeChanged || runChanged || !available) {
         if (surfaceChanged) {
             cancelPointerInteractions(true);
             if (frame.surface.active && !frame.surface.mapOverlayOpen) {
@@ -185,6 +189,9 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
         }
         if (performanceOverlayChanged) {
             applyPerformanceOverlayVisibility(frame.performanceOverlayVisible, false);
+        }
+        if (clayGeometryModeChanged) {
+            applyClayGeometryMode(frame.clayGeometryMode, false);
         }
         visibility.inspectorVisible = requested;
         visibility.globeAvailable = available;

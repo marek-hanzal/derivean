@@ -14,20 +14,21 @@
 namespace {
 
 void printCatalogUsage() {
-    std::fprintf(stdout,
-                 "Usage: derivean-catalog [options]\n"
-                 "  --specimen <id>        Start with or render only the specified specimen identifier\n"
-                 "  --render-all <dir>     Headless self-verification: render specimens to PNGs and report timings\n"
-                 "  --no-ui                Hide left sidebar and HUD overlays (pure 3D turntable viewport)\n"
-                 "  --width <pixels>       Viewport width in pixels (default: 1440)\n"
-                 "  --height <pixels>      Viewport height in pixels (default: 900)\n"
-                 "  --frames <count>       Benchmark frames per specimen in --render-all mode (default: 12)\n"
-                 "  --camera-distance <m>  Override default camera distance in meters\n"
-                 "  --camera-azimuth <deg> Override default camera azimuth in degrees\n"
-                 "  --camera-elevation <d> Override default camera elevation in degrees\n"
-                 "  --camera-target-y <m>  Override default camera target height in meters\n"
-                 "  --benchmark-reload     Also benchmark live slangc hot-reload during --render-all\n"
-                 "  --help                 Print this usage summary\n");
+    std::fprintf(
+        stdout, "Usage: derivean-catalog [options]\n"
+                "  --specimen <id>        Start with or render only the specified specimen identifier\n"
+                "  --render-all <dir>     Headless self-verification: render specimens to PNGs and report timings\n"
+                "  --no-ui                Hide left sidebar and HUD overlays (pure 3D turntable viewport)\n"
+                "  --clay                 Enable neutral matte grey Clay Mode shading without textures or normal maps\n"
+                "  --width <pixels>       Viewport width in pixels (default: 1440)\n"
+                "  --height <pixels>      Viewport height in pixels (default: 900)\n"
+                "  --frames <count>       Benchmark frames per specimen in --render-all mode (default: 12)\n"
+                "  --camera-distance <m>  Override default camera distance in meters\n"
+                "  --camera-azimuth <deg> Override default camera azimuth in degrees\n"
+                "  --camera-elevation <d> Override default camera elevation in degrees\n"
+                "  --camera-target-y <m>  Override default camera target height in meters\n"
+                "  --benchmark-reload     Also benchmark live slangc hot-reload during --render-all\n"
+                "  --help                 Print this usage summary\n");
 }
 
 [[nodiscard]] bool parseCatalogArguments(int argumentCount, char** argumentValues,
@@ -40,6 +41,8 @@ void printCatalogUsage() {
         }
         if (argument == "--no-ui") {
             optionsOut.hideUserInterface = true;
+        } else if (argument == "--clay") {
+            optionsOut.clayGeometryMode = true;
         } else if (argument == "--benchmark-reload") {
             optionsOut.benchmarkHotReload = true;
         } else if (argument == "--render-all" && index + 1 < argumentCount) {

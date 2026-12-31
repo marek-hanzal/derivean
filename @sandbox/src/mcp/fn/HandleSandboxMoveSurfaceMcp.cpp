@@ -29,6 +29,7 @@ nlohmann::json handleSandboxMoveSurfaceMcp(const nlohmann::json& arguments, cons
         "lightingPreset",
         "flashlightMode",
         "temporalAntialiasingEnabled",
+        "clayGeometryMode",
         "liveTimePlaying",
         "liveTimeStepSeconds",
         "sidebarVisible",
@@ -136,6 +137,14 @@ nlohmann::json handleSandboxMoveSurfaceMcp(const nlohmann::json& arguments, cons
         return makeSandboxToolError(errorMessage);
     } else if (antialiasing) {
         if (auto outcome = tools.world.setTemporalAntialiasingEnabled(*antialiasing); !outcome) {
+            return makeSandboxToolError(outcome.error());
+        }
+    }
+    if (const auto clayGeometryMode = readSandboxBoolean(arguments, "clayGeometryMode", errorMessage);
+        !errorMessage.empty()) {
+        return makeSandboxToolError(errorMessage);
+    } else if (clayGeometryMode) {
+        if (auto outcome = tools.world.setClayGeometryMode(*clayGeometryMode); !outcome) {
             return makeSandboxToolError(outcome.error());
         }
     }

@@ -29,6 +29,33 @@ void DiagnosticHud::togglePerformanceOverlay() {
     setPerformanceOverlayVisible(!panelVisibility_.performanceOverlayVisible);
 }
 
+void DiagnosticHud::setClayGeometryMode(bool enabled) {
+    if (panelVisibility_.clayGeometryMode == enabled) {
+        return;
+    }
+    applyClayGeometryMode(enabled, true);
+}
+
+void DiagnosticHud::toggleClayGeometryMode() {
+    setClayGeometryMode(!panelVisibility_.clayGeometryMode);
+}
+
+void DiagnosticHud::applyClayGeometryMode(bool enabled, bool notifyPlanet) {
+    panelVisibility_.clayGeometryMode = enabled;
+    if (notifyPlanet && planet_ != nullptr) {
+        planet_->setClayGeometryMode(enabled);
+    }
+    performanceOverlay_.needsImmediateDomRefresh = true;
+    if (panelVisibility_.performanceOverlayVisible && document_ != nullptr) {
+        const render::world::PlanetSurfaceRendererTelemetry fallbackTelemetry{
+            .brickPoolCapacityCount = render::sparseSdf::sparseSdfTotalBrickSlotCapacity,
+        };
+        const PlanetFrame* presentedFrame = planet_ != nullptr ? planet_->presented() : nullptr;
+        refreshPerformanceOverlayDom(presentedFrame, fallbackTelemetry, viewportWidthPixels_, viewportHeightPixels_,
+                                     true);
+    }
+}
+
 void DiagnosticHud::applyPerformanceOverlayVisibility(bool visible, bool notifyPlanet) {
     panelVisibility_.performanceOverlayVisible = visible;
     if (notifyPlanet && planet_ != nullptr) {
@@ -106,10 +133,12 @@ void DiagnosticHud::refreshPerformanceOverlayDom(const PlanetFrame* frame,
     const bool surfaceModeActive =
         frame != nullptr ? (frame->surface.active && !frame->surface.mapOverlayOpen)
                          : (panelVisibility_.surfaceModeActive && !panelVisibility_.surfaceMapOverlayOpen);
+    const bool clayGeometryMode = panelVisibility_.clayGeometryMode;
     const std::uint64_t planetSeed = frame != nullptr ? frame->status.configuration.seed
                                                       : (planet_ != nullptr ? planet_->read().configuration.seed : 0U);
     const bool contextChanged = performanceOverlay_.lastContextSurfaceModeActive != surfaceModeActive ||
                                 performanceOverlay_.lastContextHasPlanet != hasPlanet ||
+                                performanceOverlay_.lastContextClayGeometryMode != clayGeometryMode ||
                                 performanceOverlay_.lastContextPlanetSeed != planetSeed ||
                                 performanceOverlay_.lastContextRenderWidthPixels != renderWidthPixels ||
                                 performanceOverlay_.lastContextRenderHeightPixels != renderHeightPixels;
@@ -129,6 +158,7 @@ void DiagnosticHud::refreshPerformanceOverlayDom(const PlanetFrame* frame,
     performanceOverlay_.needsImmediateDomRefresh = (summary.sampleCount == 0U);
     performanceOverlay_.lastContextSurfaceModeActive = surfaceModeActive;
     performanceOverlay_.lastContextHasPlanet = hasPlanet;
+    performanceOverlay_.lastContextClayGeometryMode = clayGeometryMode;
     performanceOverlay_.lastContextPlanetSeed = planetSeed;
     performanceOverlay_.lastContextRenderWidthPixels = renderWidthPixels;
     performanceOverlay_.lastContextRenderHeightPixels = renderHeightPixels;
@@ -140,6 +170,7 @@ void DiagnosticHud::refreshPerformanceOverlayDom(const PlanetFrame* frame,
     const PerformanceOverlayContext context{
         .surfaceModeActive = surfaceModeActive,
         .hasPlanet = hasPlanet,
+        .clayGeometryMode = clayGeometryMode,
         .planetSeed = planetSeed,
         .renderWidthPixels = renderWidthPixels,
         .renderHeightPixels = renderHeightPixels,

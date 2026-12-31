@@ -11,6 +11,7 @@ struct PlanetViewportState {
     std::uint64_t viewRunIdentity = 0U;
     bool inspectorVisible = false;
     bool performanceOverlayVisible = false;
+    bool clayGeometryMode = false;
     bool guideVisible = false;
     bool fastGenerationMode = true;
     std::uint32_t widthPixels = 1440U;

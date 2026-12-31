@@ -8,6 +8,7 @@ namespace derivean::application::ui {
 struct PerformanceOverlayContext {
     bool surfaceModeActive = false;
     bool hasPlanet = false;
+    bool clayGeometryMode = false;
     std::uint64_t planetSeed = 0U;
     std::uint32_t renderWidthPixels = 0U;
     std::uint32_t renderHeightPixels = 0U;

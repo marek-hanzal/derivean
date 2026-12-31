@@ -18,6 +18,7 @@ struct PerformanceOverlayState {
     std::uint32_t archetypeDelaunayTriangleHint = 0U;
     bool lastContextSurfaceModeActive = false;
     bool lastContextHasPlanet = false;
+    bool lastContextClayGeometryMode = false;
     std::uint64_t lastContextPlanetSeed = 0U;
     std::uint32_t lastContextRenderWidthPixels = 0U;
     std::uint32_t lastContextRenderHeightPixels = 0U;

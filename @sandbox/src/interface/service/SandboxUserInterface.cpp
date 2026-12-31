@@ -81,6 +81,8 @@ void SandboxUserInterface::synchronizeWorldState(const SandboxWorldController& w
                                flashlight != render::world::SurfaceFlashlightMode::Off);
     detail::assignElementText(*document, "action_cycleFlashlight",
                               std::format("Light: {}", render::world::surfaceFlashlightModeLabel(flashlight)));
+    const bool clayMode = world.clayGeometryMode();
+    detail::assignElementClass(*document, "action_toggleClayMode", "chosen", clayMode);
 
     const std::uint32_t columnCount =
         world.snapshot()->columns() != nullptr ? world.snapshot()->columns()->columnCount() : 0U;
@@ -97,13 +99,14 @@ void SandboxUserInterface::synchronizeWorldState(const SandboxWorldController& w
     const auto geographic =
         simulation::sphere::computeGeographicCoordinatesDegrees({direction.x, direction.y, direction.z});
     const double sunDegrees = world.solarElevationDegrees();
-    detail::assignElementText(*document, "sceneCardMetrics",
-                              std::format("{:.2f}°{} {:.2f}°{} · {} · Alt {:.1f} m · {:.0f} m/s · Sun {:.0f}°",
-                                          std::abs(geographic.latitudeDegrees),
-                                          geographic.latitudeDegrees >= 0.0 ? "N" : "S",
-                                          std::abs(geographic.longitudeDegrees),
-                                          geographic.longitudeDegrees >= 0.0 ? "E" : "W", flying ? "FLY" : "WALK",
-                                          world.explorer().altitudeMeters, world.cruiseMetersPerSecond(), sunDegrees));
+    const std::string_view clayModeSuffix = clayMode ? std::string_view{" · CLAY"} : std::string_view{};
+    detail::assignElementText(
+        *document, "sceneCardMetrics",
+        std::format("{:.2f}°{} {:.2f}°{} · {} · Alt {:.1f} m · {:.0f} m/s · Sun {:.0f}°{}",
+                    std::abs(geographic.latitudeDegrees), geographic.latitudeDegrees >= 0.0 ? "N" : "S",
+                    std::abs(geographic.longitudeDegrees), geographic.longitudeDegrees >= 0.0 ? "E" : "W",
+                    flying ? "FLY" : "WALK", world.explorer().altitudeMeters, world.cruiseMetersPerSecond(), sunDegrees,
+                    clayModeSuffix));
 }
 
 void SandboxUserInterface::updatePerformanceMetrics(double framesPerSecond, double frameMilliseconds,

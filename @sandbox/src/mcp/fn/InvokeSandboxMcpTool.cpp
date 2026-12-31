@@ -17,7 +17,7 @@ using nlohmann::json;
 
 json handleSelectScene(const json& arguments, const SandboxMcpTools& tools) {
     static const std::set<std::string_view> allowedKeys{
-        "scene", "lightingPreset", "flying", "altitudeMeters", "yawRadians", "pitchRadians",
+        "scene", "lightingPreset", "flying", "altitudeMeters", "yawRadians", "pitchRadians", "clayGeometryMode",
     };
     std::string errorMessage;
     if (!detail::validateSandboxAllowedKeys(arguments, allowedKeys, errorMessage)) {
@@ -59,11 +59,20 @@ json handleSelectScene(const json& arguments, const SandboxMcpTools& tools) {
     if (!errorMessage.empty()) {
         return detail::makeSandboxToolError(errorMessage);
     }
+    const auto clayGeometryMode = detail::readSandboxBoolean(arguments, "clayGeometryMode", errorMessage);
+    if (!errorMessage.empty()) {
+        return detail::makeSandboxToolError(errorMessage);
+    }
 
     auto outcome =
         tools.world.selectScene(*sceneIndex, lightingOverride, flying, altitudeMeters, yawRadians, pitchRadians);
     if (!outcome) {
         return detail::makeSandboxToolError(outcome.error());
+    }
+    if (clayGeometryMode) {
+        if (auto clayOutcome = tools.world.setClayGeometryMode(*clayGeometryMode); !clayOutcome) {
+            return detail::makeSandboxToolError(clayOutcome.error());
+        }
     }
     return detail::makeSandboxToolSuccess(describeSandboxState(tools));
 }

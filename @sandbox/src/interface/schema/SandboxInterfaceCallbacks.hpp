@@ -14,6 +14,7 @@ struct SandboxInterfaceCallbacks {
     std::function<void()> onToggleLiveTime;
     std::function<void()> onToggleFlight;
     std::function<void()> onCycleFlashlight;
+    std::function<void()> onToggleClayGeometryMode;
     std::function<void()> onResetPose;
     std::function<void()> onCaptureScreenshot;
 };

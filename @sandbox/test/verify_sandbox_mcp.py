@@ -108,6 +108,8 @@ def verify_sandbox(executable_path, refinements):
         assert initial_state["application"] == "derivean-sandbox", initial_state
         assert initial_state["worldAvailable"] is True, initial_state
         assert initial_state["surface"]["active"] is True, initial_state
+        assert initial_state["clayGeometryMode"] is False, initial_state
+        assert initial_state["surface"]["clayGeometryMode"] is False, initial_state
         assert initial_state["activeScene"]["identifier"] == "jointed-arenite-pillars", initial_state
 
         # 2. Lists all 10 deterministic showcase islands.
@@ -150,15 +152,29 @@ def verify_sandbox(executable_path, refinements):
         second_png = Path(second_shot["path"]).read_bytes()
         assert second_png.startswith(b"\x89PNG") and second_png != first_png, second_shot
         assert second_shot["nonBlank"] is True, second_shot
+        assert second_shot["clayGeometryMode"] is False, second_shot
         assert second_shot["activeScene"]["identifier"] == "carbonate-cascade-terrace", second_shot
 
-        # 5. Reject invalid scene identifiers cleanly.
+        # 5. Toggle Clay Mode on/off via MCP and confirm neutral matte grey rendering differs from PBR.
+        clay_enabled = client.call_tool("sandbox_move_surface", {"clayGeometryMode": True})
+        assert clay_enabled["clayGeometryMode"] is True, clay_enabled
+        assert clay_enabled["surface"]["clayGeometryMode"] is True, clay_enabled
+        clay_shot = client.call_tool("sandbox_screenshot", {"hideUserInterface": True})
+        clay_png = Path(clay_shot["path"]).read_bytes()
+        assert clay_png.startswith(b"\x89PNG") and clay_png != second_png, clay_shot
+        assert clay_shot["nonBlank"] is True and clay_shot["clayGeometryMode"] is True, clay_shot
+        clay_disabled = client.call_tool("sandbox_move_surface", {"clayGeometryMode": False})
+        assert clay_disabled["clayGeometryMode"] is False, clay_disabled
+        assert clay_disabled["surface"]["clayGeometryMode"] is False, clay_disabled
+
+        # 6. Reject invalid scene identifiers cleanly.
         client.call_tool("sandbox_select_scene", {"scene": "nonexistent-island"}, expect_error=True)
 
         print(
             f"[sandbox-mcp-smoke] PASS scenes={scene_listing['sceneCount']} "
             f"shot1(luma={first_shot['meanLuminance']:.3f},std={first_shot['standardDeviationLuminance']:.3f}) "
-            f"shot2(luma={second_shot['meanLuminance']:.3f},std={second_shot['standardDeviationLuminance']:.3f})"
+            f"shot2(luma={second_shot['meanLuminance']:.3f},std={second_shot['standardDeviationLuminance']:.3f}) "
+            f"clay(luma={clay_shot['meanLuminance']:.3f},std={clay_shot['standardDeviationLuminance']:.3f})"
         )
     finally:
         if client is not None:

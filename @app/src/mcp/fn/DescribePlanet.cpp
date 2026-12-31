@@ -150,6 +150,7 @@ nlohmann::json describePlanetState(const McpTools& tools) {
     data["headless"] = tools.headless;
     data["inspectorVisible"] = tools.planet.inspectorVisible();
     data["performanceOverlayVisible"] = tools.planet.performanceOverlayVisible();
+    data["clayGeometryMode"] = tools.planet.clayGeometryMode();
     if (status.snapshot) {
         data["surface"] = describeSurfaceStateMcp(tools.planet, status.snapshot);
     }

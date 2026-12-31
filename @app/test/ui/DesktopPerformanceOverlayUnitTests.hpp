@@ -40,6 +40,27 @@ namespace derivean::application::test {
         return false;
     }
 
+    const auto clayFormatted = ui::formatPerformanceOverlay(
+        emptySummary, ui::PerformanceOverlayContext{
+                          .surfaceModeActive = true,
+                          .hasPlanet = true,
+                          .clayGeometryMode = true,
+                          .planetSeed = 42U,
+                          .renderWidthPixels = 1440U,
+                          .renderHeightPixels = 900U,
+                          .brickPoolUsedCount = 128U,
+                          .brickPoolCapacityCount = render::sparseSdf::sparseSdfTotalBrickSlotCapacity,
+                          .activeMeshletCount = 64U,
+                          .activeSurfelCount = 0U,
+                          .dominantArchetypeLabel = "Granite",
+                          .buildCommitShortHash = "abc1234",
+                      });
+    if (clayFormatted.contextLine != "Granite · Seed 42 · abc1234 · CLAY") {
+        std::fprintf(stderr, "[perf-overlay-test] Clay mode context line mismatch: '%s'\n",
+                     clayFormatted.contextLine.c_str());
+        return false;
+    }
+
     // 98 samples at 10.0 ms, 1 at 25.0 ms, 1 at 50.0 ms -> avg = 10.55 ms, nearest-rank p99 = 25.0 ms.
     for (int sampleIndex = 0; sampleIndex < 98; ++sampleIndex) {
         ui::recordPerformanceFrameSample(

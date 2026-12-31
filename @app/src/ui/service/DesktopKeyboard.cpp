@@ -1,3 +1,5 @@
+// Cohesive desktop keyboard input router (256 lines): handles global overlays (Esc, Tab, F1, F3, F4, F5/F9, I),
+// form field entry, 3D surface delegation, and orbital/flat-map navigation shortcuts.
 #include "input/keyboard/fn/DesktopKeys.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "ui/planet/fn/Elements.hpp"
@@ -77,6 +79,12 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
     if (key == SDLK_F3) {
         if (!event.repeat && !(event.mod & (SDL_KMOD_GUI | SDL_KMOD_ALT | SDL_KMOD_CTRL))) {
             togglePerformanceOverlay();
+        }
+        return;
+    }
+    if (key == SDLK_F4) {
+        if (!event.repeat && !(event.mod & (SDL_KMOD_GUI | SDL_KMOD_ALT | SDL_KMOD_CTRL))) {
+            toggleClayGeometryMode();
         }
         return;
     }

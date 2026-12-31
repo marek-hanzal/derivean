@@ -54,7 +54,10 @@
                 <button id="action_cycleFlashlight" class="actionChip">Light: Off</button>
             </div>
             <div class="buttonRow">
+                <button id="action_toggleClayMode" class="actionChip">Clay [F4]</button>
                 <button id="action_resetPose" class="actionChip">Reset Pose</button>
+            </div>
+            <div class="buttonRow">
                 <button id="action_captureScreenshot" class="actionChip accent">Screenshot</button>
             </div>
         </div>
@@ -81,7 +84,7 @@
             <div id="notificationBannerText"></div>
         </div>
 
-        <div id="controlsHintBar">Click 3D Look · WASD Move · 2×Space Fly · [ ] Speed · 1–0 Islands · Tab Panel · F12 Shot · Esc Unlock</div>
+        <div id="controlsHintBar">Click 3D Look · WASD Move · 2×Space Fly · [ ] Speed · 1–0 Islands · F4 Clay · Tab Panel · F12 Shot · Esc Unlock</div>
     </div>
 </body>
 </rml>

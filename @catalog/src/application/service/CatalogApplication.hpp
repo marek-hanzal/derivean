@@ -39,6 +39,7 @@ class CatalogApplication {
                                                        bool hideUserInterface);
     void shutdownSubsystems() noexcept;
     void selectSpecimen(CatalogSpecimenKind kind);
+    void toggleClayGeometryMode();
     void showToast(std::string_view message, bool isError, double durationSeconds = 3.5);
     void updateToastExpiry();
     void triggerHotReload(bool forceAllStages);

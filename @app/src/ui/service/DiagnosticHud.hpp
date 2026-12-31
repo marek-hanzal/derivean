@@ -1,4 +1,4 @@
-// Cohesive RmlUi desktop HUD service header (259 lines): owns RmlUi context/document lifecycle, input routing,
+// Cohesive RmlUi desktop HUD service header (278 lines): owns RmlUi context/document lifecycle, input routing,
 // panel visibility, map overlays, notices, and the F3 performance diagnostics overlay.
 #pragma once
 
@@ -88,6 +88,13 @@ class DiagnosticHud final : public Rml::EventListener {
 
     void setPerformanceOverlayVisible(bool visible);
     void togglePerformanceOverlay();
+
+    [[nodiscard]] bool clayGeometryMode() const noexcept {
+        return panelVisibility_.clayGeometryMode;
+    }
+
+    void setClayGeometryMode(bool enabled);
+    void toggleClayGeometryMode();
     void recordPerformanceOverlayFrame(const PlanetFrame* frame,
                                        const render::world::PlanetSurfaceRendererTelemetry& surfaceTelemetry,
                                        std::uint32_t renderWidthPixels, std::uint32_t renderHeightPixels,
@@ -189,6 +196,7 @@ class DiagnosticHud final : public Rml::EventListener {
     void shutdown() noexcept;
     void showInspector(bool visible);
     void applyPerformanceOverlayVisibility(bool visible, bool notifyPlanet);
+    void applyClayGeometryMode(bool enabled, bool notifyPlanet);
     void refreshPerformanceOverlayDom(const PlanetFrame* frame,
                                       const render::world::PlanetSurfaceRendererTelemetry& surfaceTelemetry,
                                       std::uint32_t renderWidthPixels, std::uint32_t renderHeightPixels,

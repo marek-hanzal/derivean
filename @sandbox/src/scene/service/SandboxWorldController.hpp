@@ -62,6 +62,8 @@ class SandboxWorldController final {
     [[nodiscard]] Result setFlashlightMode(render::world::SurfaceFlashlightMode mode);
     [[nodiscard]] Result cycleFlashlightMode();
     [[nodiscard]] Result setTemporalAntialiasingEnabled(bool enabled);
+    [[nodiscard]] Result setClayGeometryMode(bool enabled);
+    [[nodiscard]] Result toggleClayGeometryMode();
     [[nodiscard]] Result setLiveTimePlaying(bool playing);
     [[nodiscard]] Result toggleLiveTime();
 
@@ -128,6 +130,10 @@ class SandboxWorldController final {
         return temporalAntialiasingEnabled_;
     }
 
+    [[nodiscard]] bool clayGeometryMode() const noexcept {
+        return clayGeometryMode_;
+    }
+
     [[nodiscard]] std::uint64_t surfaceLandingGeneration() const noexcept {
         return surfaceLandingGeneration_;
     }
@@ -179,6 +185,7 @@ class SandboxWorldController final {
     double cruiseMetersPerSecond_ = engine::surfaceExplorer::flightMetersPerSecond;
     render::world::SurfaceFlashlightMode flashlightMode_ = render::world::SurfaceFlashlightMode::Off;
     bool temporalAntialiasingEnabled_ = true;
+    bool clayGeometryMode_ = false;
     std::uint64_t surfaceLandingGeneration_ = 0U;
     bool pendingInitialVolumetricSettle_ = false;
     double localGravityMetersPerSecondSquared_ = 9.81;

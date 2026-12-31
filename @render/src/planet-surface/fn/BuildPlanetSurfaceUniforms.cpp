@@ -63,6 +63,7 @@ PlanetSurfaceUniforms buildPlanetSurfaceUniforms(const engine::surfaceExplorer::
                                         localSphere(skyLayout.eclipseGeometry.moonCenterAndRadius)};
     }
     surface.regionalGeometry.y = skyLayout.solarDiscAndEclipseModes.w > 0.5f ? 1U : 0U;
+    surface.regionalGeometry.w = options.clayGeometryMode ? 1U : 0U;
     const SurfaceFlashlightBeam flashlightBeam = readSurfaceFlashlightBeam(options.flashlightMode);
     surface.flashlightOriginOffsetAndRangeMeters = {glm::vec3(view.right * 0.16 - viewUp * 0.14),
                                                     flashlightBeam.rangeMeters};
