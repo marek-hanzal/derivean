@@ -1,4 +1,4 @@
-// Cohesive deferred solid-matter terrain PBR shading (278 lines): hardware-mipmapped 8x-anisotropic Toksvig tiles from
+// Cohesive deferred solid-matter terrain PBR shading (294 lines): hardware-mipmapped 8x-anisotropic Toksvig tiles from
 // ProceduralPbrTextureCache with crevice-first micro-relief Height-Blend, Rest Areas detail modulation, curvature-driven
 // edge micro-bevel, and porosity-driven Lekner & Dorf (1988) wetness (analytical fallback if cache slots are unbaked).
 #pragma once
@@ -34,11 +34,13 @@ VolumetricMatterShadingResult evaluateCachedProceduralTerrainMatterShading(
     const float horizontalFootprintMeters = max(input.horizontalFootprintMeters, 1.0e-3);
     const float verticalFootprintMeters = max(input.verticalFootprintMeters, 1.0e-3);
     const float isotropicFootprintMeters = max(input.isotropicFootprintMeters, 1.0e-3);
+    const float grazingAnisotropyScale = 1.0 / clamp(abs(dot(surfaceNormalUnit, viewDirectionUnit)), 0.25, 1.0);
     const TriplanarProceduralPbrSample primarySample = sampleCachedProceduralPbrTriplanar(
         proceduralPbrAlbedoHeightArray, proceduralPbrNormalRoughnessOcclusionArray, primarySlotMetadata.x,
         primarySlotMetadata.y, primarySlotMetadata.w, primaryOpticsMetadata.x, primaryTintMetadata.rgb,
         input.materialCoordinatesMeters, input.stratigraphicHeightMeters, input.stratigraphicDipExposure,
-        surfaceNormalChartUnit, horizontalFootprintMeters, verticalFootprintMeters, isotropicFootprintMeters);
+        surfaceNormalChartUnit, horizontalFootprintMeters, verticalFootprintMeters, isotropicFootprintMeters,
+        grazingAnisotropyScale);
 
     float3 baseLinearAlbedoRgb = input.linearAlbedoRgb;
     float baseInputRoughness = input.roughness;
@@ -65,7 +67,8 @@ VolumetricMatterShadingResult evaluateCachedProceduralTerrainMatterShading(
             proceduralPbrAlbedoHeightArray, proceduralPbrNormalRoughnessOcclusionArray, secondarySlotMetadata.x,
             secondarySlotMetadata.y, secondarySlotMetadata.w, secondaryOpticsMetadata.x, secondaryTintMetadata.rgb,
             input.materialCoordinatesMeters, input.stratigraphicHeightMeters, input.stratigraphicDipExposure,
-            surfaceNormalChartUnit, horizontalFootprintMeters, verticalFootprintMeters, isotropicFootprintMeters);
+            surfaceNormalChartUnit, horizontalFootprintMeters, verticalFootprintMeters, isotropicFootprintMeters,
+            grazingAnisotropyScale);
         const float heightBlendContrast = lerp(primaryOpticsMetadata.y, secondaryOpticsMetadata.y, 0.5);
         const float primaryHardnessProxy = saturate(1.0 - primarySlotMetadata.z);
         const float secondaryHardnessProxy = saturate(1.0 - secondarySlotMetadata.z);
@@ -165,7 +168,20 @@ VolumetricMatterShadingResult evaluateCachedProceduralTerrainMatterShading(
     const float3 rawTangentGradient =
         (worldHeightGradient - surfaceNormalUnit * dot(worldHeightGradient, surfaceNormalUnit)) * wetNormalFlattening;
     const float rawTangentMagnitude = length(rawTangentGradient);
-    const float clampedTangentMagnitude = min(rawTangentMagnitude, 0.54);
+    // Physical grazing-view & raking-sun micro-normal antialiasing (Toksvig 2005; Mikkelsen 2020; docs/credits.md):
+    // keep close head-on rock (< ~6 m) at full crispness while smoothly folding unresolved grazing/terminator normal
+    // variance into GGX roughness at mid/far footprints where micro-facets compress near Nyquist across max(N.L, 0).
+    const float viewCosineMagnitude = abs(dot(surfaceNormalUnit, viewDirectionUnit));
+    const float solarCosinePositive = saturate(dot(surfaceNormalUnit, sunDirectionUnit));
+    const float grazingViewRetention = smoothstep(0.14, 0.88, viewCosineMagnitude);
+    const float grazingSolarRetention = smoothstep(0.08, 0.62, solarCosinePositive);
+    const float subPixelFootprintWeight = smoothstep(0.004, 0.014, isotropicFootprintMeters);
+    const float angularRetention = grazingViewRetention * lerp(1.0, lerp(0.45, 1.0, grazingSolarRetention), subPixelFootprintWeight);
+    const float grazingNormalScale = lerp(lerp(0.68, 0.22, subPixelFootprintWeight), lerp(1.0, 0.82, subPixelFootprintWeight), angularRetention);
+    const float maximumTangentSlope = lerp(lerp(0.36, 0.16, subPixelFootprintWeight), lerp(0.50, 0.40, subPixelFootprintWeight), angularRetention);
+    const float clampedTangentMagnitude = min(rawTangentMagnitude * grazingNormalScale, maximumTangentSlope);
+    const float suppressedSlopeDelta = max(rawTangentMagnitude - clampedTangentMagnitude, 0.0);
+    const float grazingNormalVariance = saturate(suppressedSlopeDelta * suppressedSlopeDelta * 0.40);
     const float3 boundedTangentGradient = rawTangentMagnitude > 1.0e-5
         ? (rawTangentGradient * (clampedTangentMagnitude / rawTangentMagnitude))
         : float3(0.0, 0.0, 0.0);
@@ -194,8 +210,8 @@ VolumetricMatterShadingResult evaluateCachedProceduralTerrainMatterShading(
     result.albedoRgb = min(shadedAlbedo, float3(0.98, 0.98, 0.98));
     result.perturbedNormalUnit = perturbedNormalUnit;
     result.resolvedOpticalChannels = float4(resolvedRoughness, effectiveFilmWetness, bedrockWeight, snowIceCover);
-    // Toksvig sub-pixel normal variance is already integrated into every mip level of bakedRoughness.
-    result.unresolvedNormalVariance = 0.0;
+    // Toksvig sub-pixel mip normal variance is baked into bakedRoughness; add residual grazing-angle slope variance.
+    result.unresolvedNormalVariance = grazingNormalVariance;
     result.snowCrystalSparkle = physicalMicroGlint;
     const float cavityDepthScale = saturate(0.35 + 0.65 * reliefAmplitude) * lerp(0.55, 1.05, saturate(restAreaDetailActivity));
     result.cavityAmbientOcclusion = clamp(lerp(1.0 - 0.16 * cavityDepthScale, 1.0, cavityAmbientOcclusion), 0.84, 1.0);

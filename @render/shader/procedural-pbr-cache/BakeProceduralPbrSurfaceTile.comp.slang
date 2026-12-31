@@ -1,4 +1,4 @@
-// Cohesive GPU compute PBR tile synthesizer (325 lines): synthesizes seamless 512x512 Mip 0 plus groupshared Toksvig
+// Cohesive GPU compute PBR tile synthesizer (311 lines): synthesizes seamless 512x512 Mip 0 plus groupshared Toksvig
 // Mip 1 (256x256) and Mip 2 (128x128) and exports Mip 2 to scratch for Passes 2..3 down to 1x1.
 // Zero material-class conditionals: every mineral grain, anisotropic strata/gravity micro-streak, stratified bed,
 // cleavage fracture, wind drift, micro-pore, organic litter cushion, and moisture response emerges smoothly from
@@ -49,8 +49,8 @@ ProceduralPbrScratchTexel synthesizeProceduralPbrSurfaceTexel(float2 unitTexture
     const float moistureFraction = saturate(uniforms.contrastSpanMoistureSparkle.z);
     const uint seed = uniforms.seedAndDimensions.x;
 
-    // 1. High-frequency power-of-two periodic mineral fBm (8..128 cycles/tile, zero coarse 4x4 camo blobs, crisp
-    // fine crystalline grain at 512x512 Mip 0 with rich Toksvig sub-pixel normal variance + anisotropic micro-streaks).
+    // 1. Band-limited power-of-two periodic mineral fBm (8..64 cycles/tile, zero coarse 4x4 camo blobs and zero
+    // sub-Nyquist 128x128 TAA shimmer; crisp crystalline grain at 512x512 Mip 0 + anisotropic micro-streaks).
     const float3 octaveBroad =
         evaluatePeriodicGradientNoiseTwoDimensional(unitTextureCoordinates, uint2(8u, 8u), seed + 101u);
     const float3 octaveMedium =
@@ -60,55 +60,51 @@ ProceduralPbrScratchTexel synthesizeProceduralPbrSurfaceTexel(float2 unitTexture
         evaluatePeriodicGradientNoiseTwoDimensional(warpedTextureCoordinates, uint2(32u, 32u), seed + 317u);
     const float3 octaveGrain =
         evaluatePeriodicGradientNoiseTwoDimensional(warpedTextureCoordinates, uint2(64u, 64u), seed + 449u);
-    const float3 octaveCrystal =
-        evaluatePeriodicGradientNoiseTwoDimensional(unitTextureCoordinates, uint2(128u, 128u), seed + 521u);
 
-    // Anisotropic directional micro-grain: smoothly crossfades fine laminations along geological bedding (16x64) and
-    // gravity-aligned vertical water-drainage micro-paths on weathered non-bedded rock (64x16) with zero branch jumps.
+    // Anisotropic directional micro-grain: smoothly crossfades fine laminations along geological bedding (8x32) and
+    // gravity-aligned vertical water-drainage micro-paths on weathered non-bedded rock (32x8) with zero branch jumps.
     const float beddingCrossfade = smoothstep(0.02, 0.16, beddingFrequencyPerMeter);
     const float beddingAnisotropyWeight = beddingCrossfade * saturate(beddingFrequencyPerMeter * 0.55);
     const float drainageAnisotropyWeight =
         (1.0 - beddingCrossfade) * smoothstep(0.12, 0.28, weatheringAge) *
         (1.0 - smoothstep(0.20, 0.42, directionalDriftStrength)) *
         (1.0 - smoothstep(0.35, 0.62, organicLitterFraction)) * saturate(weatheringAge * (0.35 + 0.65 * porosity)) *
-        0.62;
+        0.58;
     float3 anisotropicGrain = float3(0.0, 0.0, 0.0);
     if (beddingAnisotropyWeight > 1.0e-4) {
         anisotropicGrain +=
-            evaluatePeriodicGradientNoiseTwoDimensional(warpedTextureCoordinates, uint2(16u, 64u), seed + 487u) *
+            evaluatePeriodicGradientNoiseTwoDimensional(warpedTextureCoordinates, uint2(8u, 32u), seed + 487u) *
             beddingAnisotropyWeight;
     }
     if (drainageAnisotropyWeight > 1.0e-4) {
         anisotropicGrain +=
-            evaluatePeriodicGradientNoiseTwoDimensional(warpedTextureCoordinates, uint2(64u, 16u), seed + 491u) *
+            evaluatePeriodicGradientNoiseTwoDimensional(warpedTextureCoordinates, uint2(32u, 8u), seed + 491u) *
             drainageAnisotropyWeight;
     }
 
     const float grainLogNormalized = saturate((log2(grainSizeMeters) + 9.0) * 0.10);
-    const float broadOctaveWeight = lerp(0.06, 0.22, grainLogNormalized);
-    const float mediumOctaveWeight = lerp(0.18, 0.30, grainLogNormalized);
-    const float fineOctaveWeight = lerp(0.30, 0.24, grainLogNormalized);
-    const float grainOctaveWeight = lerp(0.28, 0.16, grainLogNormalized);
-    const float crystalOctaveWeight = lerp(0.18, 0.08, grainLogNormalized);
+    const float broadOctaveWeight = lerp(0.08, 0.24, grainLogNormalized);
+    const float mediumOctaveWeight = lerp(0.22, 0.34, grainLogNormalized);
+    const float fineOctaveWeight = lerp(0.42, 0.28, grainLogNormalized);
+    const float grainOctaveWeight = lerp(0.28, 0.14, grainLogNormalized);
 
     float heightScalar = 0.50 + (octaveBroad.x * broadOctaveWeight + octaveMedium.x * mediumOctaveWeight +
                                  octaveFine.x * fineOctaveWeight + octaveGrain.x * grainOctaveWeight +
-                                 octaveCrystal.x * crystalOctaveWeight + anisotropicGrain.x * 0.15) *
+                                 anisotropicGrain.x * 0.15) *
                                     0.21;
     // Scale analytical UV derivatives inversely with octave wavelength so physical micro-facet slopes remain crisp
-    // and concentrated in fine crystalline grain, hairline fractures, and subtle strata (zero lumpy low-frequency clay).
-    float2 heightTextureGradient = (octaveBroad.yz * (broadOctaveWeight * 0.032) +
-                                    octaveMedium.yz * (mediumOctaveWeight * 0.030) +
-                                    octaveFine.yz * (fineOctaveWeight * 0.028) +
-                                    octaveGrain.yz * (grainOctaveWeight * 0.024) +
-                                    octaveCrystal.yz * (crystalOctaveWeight * 0.017) +
-                                    anisotropicGrain.yz * 0.012) *
+    // and concentrated in fine crystalline grain, beveled cleavage facets, and subtle strata (zero lumpy clay).
+    float2 heightTextureGradient = (octaveBroad.yz * (broadOctaveWeight * 0.030) +
+                                    octaveMedium.yz * (mediumOctaveWeight * 0.028) +
+                                    octaveFine.yz * (fineOctaveWeight * 0.024) +
+                                    octaveGrain.yz * (grainOctaveWeight * 0.009) +
+                                    anisotropicGrain.yz * 0.018) *
                                    lerp(1.0, 0.68, weatheringAge);
 
-    // 2. Single-pass power-of-two periodic cellular mineral crystals / clasts (16..64/tile -> fine mineral facets,
-    // zero coarse Dalmatian blotches; sharp when fresh, rounded when weathered).
+    // 2. Single-pass power-of-two periodic cellular mineral crystals / clasts (16..32/tile -> Nyquist-safe fine
+    // mineral facets, zero coarse Dalmatian blotches; sharp when fresh, rounded when weathered).
     const uint grainPowerShift =
-        clamp(uint(round(log2(clamp(tileWorldSpanMeters / max(grainSizeMeters * 2.8, 0.045), 16.0, 64.0)))), 4u, 6u);
+        clamp(uint(round(log2(clamp(tileWorldSpanMeters / max(grainSizeMeters * 3.2, 0.06), 16.0, 32.0)))), 4u, 5u);
     const uint grainPeriod = 1u << grainPowerShift;
     const PeriodicCellularSample primaryGrain = evaluatePeriodicCellularTwoDimensional(
         warpedTextureCoordinates, uint2(grainPeriod, grainPeriod), 0.86, seed + 577u);
@@ -128,40 +124,34 @@ ProceduralPbrScratchTexel synthesizeProceduralPbrSurfaceTexel(float2 unitTexture
 
     float cavityOcclusion = 1.0 - (1.0 - grainShape) * grainWeight * 0.58;
     float mineralToneSignal =
-        (octaveBroad.x * 0.14 + octaveMedium.x * 0.20 + octaveFine.x * 0.26 + octaveGrain.x * 0.26 +
-         octaveCrystal.x * 0.22 + anisotropicGrain.x * 0.18) +
-        (primaryGrain.cellRandomTone - 0.5) * lerp(0.16, 0.32, grainLogNormalized);
+        (octaveBroad.x * 0.18 + octaveMedium.x * 0.28 + octaveFine.x * 0.32 + octaveGrain.x * 0.14 +
+         anisotropicGrain.x * 0.18) +
+        (primaryGrain.cellRandomTone - 0.5) * lerp(0.16, 0.28, grainLogNormalized);
 
-    // 3. Domain-warped periodic hairline cleavage & flat planar facet-tilt network (8x8 angular rock slabs, zero pillow
-    // domes or camo albedo blobs: each fractured block carries a flat cleavage-plane tilt beveled smoothly across
-    // hairline seams so mid-range cliffs retain crisp rock cleavage across Mip 0..4 without grazing black cow-spots).
+    // 3. Domain-warped periodic hairline cleavage & C2 smooth angular rock cleavage (zero Voronoi facet step jumps
+    // that shimmer under 720p TAA-OFF, zero pillow domes, zero Dalmatian camo albedo blobs).
     if (fractureDensity > 0.04) {
         const float fractureActivation = smoothstep(0.04, 0.14, fractureDensity);
         const float2 crackCoordinates = unitTextureCoordinates + float2(octaveBroad.x, octaveMedium.x) * 0.020;
         const PeriodicCellularSample majorCrack = evaluatePeriodicCellularTwoDimensional(
             crackCoordinates, uint2(8u, 8u), 0.90, seed + 733u);
-        const float crackWidth = lerp(0.022, 0.054, weatheringAge) * lerp(0.85, 1.15, fractureDensity);
-        const float majorCreaseMask = 1.0 - smoothstep(0.004, crackWidth, majorCrack.edgeBisectorDistance);
+        const float crackWidth = lerp(0.048, 0.090, weatheringAge) * lerp(0.85, 1.15, fractureDensity);
+        const float majorCreaseMask = 1.0 - smoothstep(0.012, crackWidth, majorCrack.edgeBisectorDistance);
         const float majorCreaseSlope =
             (1.0 - majorCreaseMask) * smoothstep(0.0, crackWidth, majorCrack.edgeBisectorDistance);
-        const float facetInteriorWeight = smoothstep(0.0, max(crackWidth * 1.6, 0.036), majorCrack.edgeBisectorDistance);
 
         const float effectiveFracture = fractureDensity * fractureActivation;
-        const float crackDepth = effectiveFracture * lerp(0.22, 0.12, weatheringAge);
-        const float facetAngleRadians = majorCrack.cellRandomTone * 6.28318530718;
-        float sineFacetAngle;
-        float cosineFacetAngle;
-        sincos(facetAngleRadians, sineFacetAngle, cosineFacetAngle);
-        const float2 flatFacetTilt = float2(cosineFacetAngle, sineFacetAngle);
-        const float flatFacetTiltAmplitude =
-            effectiveFracture * lerp(2.05, 1.42, weatheringAge) * facetInteriorWeight;
+        const float crackDepth = effectiveFracture * lerp(0.18, 0.10, weatheringAge);
+        const float3 smoothCleavageWave =
+            evaluatePeriodicGradientNoiseTwoDimensional(crackCoordinates, uint2(4u, 2u), seed + 613u);
+        const float cleavageReliefScale = effectiveFracture * lerp(1.0, 0.86, weatheringAge);
         heightScalar -= majorCreaseMask * crackDepth;
-        heightScalar += (majorCrack.cellRandomTone - 0.5) * (0.08 * effectiveFracture);
+        heightScalar += smoothCleavageWave.x * (0.05 * effectiveFracture);
         heightTextureGradient +=
-            majorCrack.edgeTextureGradient * (majorCreaseSlope * crackDepth * 0.72) +
-            flatFacetTilt * flatFacetTiltAmplitude;
-        cavityOcclusion *= 1.0 - majorCreaseMask * (0.30 * effectiveFracture);
-        mineralToneSignal -= majorCreaseMask * (0.16 * effectiveFracture);
+            majorCrack.edgeTextureGradient * (majorCreaseSlope * crackDepth * 0.44) +
+            float2(smoothCleavageWave.y * 0.54, smoothCleavageWave.z * 0.30) * cleavageReliefScale;
+        cavityOcclusion *= 1.0 - majorCreaseMask * (0.24 * effectiveFracture);
+        mineralToneSignal -= majorCreaseMask * (0.12 * effectiveFracture);
     }
 
     // 4. Periodic warped sedimentary bedding laminations (exact integer vertical period wraps seamlessly at v=0/1;
@@ -170,8 +160,8 @@ ProceduralPbrScratchTexel synthesizeProceduralPbrSurfaceTexel(float2 unitTexture
     if (beddingFrequencyPerMeter > 0.04) {
         const uint bedPeriod = clamp(uint(round(beddingFrequencyPerMeter * tileWorldSpanMeters)), 1u, 24u);
         const float bedActivation = saturate(beddingFrequencyPerMeter * 0.65);
-        const float verticalWarp = octaveBroad.x * 0.024 + octaveMedium.x * 0.008;
-        const float2 verticalWarpGradient = octaveBroad.yz * 0.024 + octaveMedium.yz * 0.008;
+        const float verticalWarp = octaveBroad.x * 0.036 + octaveMedium.x * 0.012;
+        const float2 verticalWarpGradient = octaveBroad.yz * 0.036 + octaveMedium.yz * 0.012;
         const float bedPhaseRadians = (unitTextureCoordinates.y + verticalWarp) * (6.28318530718 * float(bedPeriod));
         const float bedFundamental = sin(bedPhaseRadians);
         const float bedHarmonic = sin(bedPhaseRadians * 2.0 + 0.9) * 0.42 + sin(bedPhaseRadians * 3.0 + 2.1) * 0.20;
@@ -183,8 +173,7 @@ ProceduralPbrScratchTexel synthesizeProceduralPbrSurfaceTexel(float2 unitTexture
             (float2(0.0, 1.0) + verticalWarpGradient) * (bedDerivativePhase * 0.48 * normalizedBedSlopePeriod);
 
         heightScalar += bedProfile * (0.04 * bedActivation);
-        heightTextureGradient.x *= lerp(1.0, 0.90, bedActivation);
-        heightTextureGradient += bedGradient * (0.52 * bedActivation * lerp(1.0, 0.80, weatheringAge));
+        heightTextureGradient += bedGradient * (0.58 * bedActivation * lerp(1.0, 0.84, weatheringAge));
         const float bedUndercut = 1.0 - smoothstep(-0.75, 0.10, bedProfile);
         cavityOcclusion *= 1.0 - bedUndercut * (0.20 * bedActivation);
         beddingColorShift = bedProfile * bedActivation * 0.72;
@@ -201,12 +190,12 @@ ProceduralPbrScratchTexel synthesizeProceduralPbrSurfaceTexel(float2 unitTexture
         mineralToneSignal += broadDrift.x * (0.10 * directionalDriftStrength);
     }
 
-    // 6. Sub-centimeter micro-porosity pitting (reuses octaveGrain & octaveCrystal; wind-drifted grains fill open pores).
+    // 6. Fine micro-porosity pitting (reuses octaveFine & octaveGrain; wind-drifted grains fill open pores).
     const float openPoreFactor = porosity * (1.0 - 0.85 * directionalDriftStrength);
     if (openPoreFactor > 0.05) {
-        const float poreDimple = saturate(-0.60 * octaveGrain.x - 0.40 * octaveCrystal.x);
+        const float poreDimple = saturate(-0.55 * octaveFine.x - 0.45 * octaveGrain.x);
         heightScalar -= poreDimple * (0.055 * openPoreFactor);
-        heightTextureGradient += (octaveGrain.yz * 0.008 + octaveCrystal.yz * 0.005) * openPoreFactor;
+        heightTextureGradient += (octaveFine.yz * 0.012 + octaveGrain.yz * 0.005) * openPoreFactor;
         cavityOcclusion *= 1.0 - poreDimple * (0.10 * openPoreFactor);
     }
 
@@ -214,19 +203,16 @@ ProceduralPbrScratchTexel synthesizeProceduralPbrSurfaceTexel(float2 unitTexture
     float organicMask = 0.0;
     float organicTuftZeroMean = 0.0;
     if (organicLitterFraction > 0.04) {
-        const float tuftDeviation = 0.22 * octaveFine.x + 0.20 * octaveGrain.x + 0.14 * octaveCrystal.x;
+        const float tuftDeviation = 0.30 * octaveFine.x + 0.22 * octaveGrain.x;
         const float tuftHeight = 0.5 + tuftDeviation;
         const float creviceBias = saturate(1.15 - heightScalar);
         organicMask = saturate(organicLitterFraction * (0.65 + 0.35 * creviceBias) * (0.72 + 0.45 * tuftHeight));
         organicTuftZeroMean = tuftDeviation * organicMask;
         heightScalar = lerp(heightScalar, saturate(heightScalar * 0.65 + tuftHeight * 0.45), organicMask * 0.70);
         heightTextureGradient =
-            lerp(heightTextureGradient,
-                 (octaveFine.yz * 0.022 + octaveGrain.yz * 0.018 + octaveCrystal.yz * 0.012), organicMask * 0.58);
+            lerp(heightTextureGradient, (octaveFine.yz * 0.024 + octaveGrain.yz * 0.012), organicMask * 0.58);
         cavityOcclusion *= 1.0 - (1.0 - tuftHeight) * organicMask * 0.20;
-        mineralToneSignal = lerp(
-            mineralToneSignal, (octaveFine.x * 0.34 + octaveGrain.x * 0.38 + octaveCrystal.x * 0.28),
-            organicMask * 0.72);
+        mineralToneSignal = lerp(mineralToneSignal, (octaveFine.x * 0.55 + octaveGrain.x * 0.45), organicMask * 0.72);
     }
 
     // 8. Finalize physical linear albedo, perceptual roughness, tangent normal, height, and cavity AO.

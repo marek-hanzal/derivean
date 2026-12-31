@@ -1,4 +1,4 @@
-// Cohesive procedural PBR triplanar sampling & Height-Blend library (367 lines): continuous 3-tier non-harmonic
+// Cohesive procedural PBR triplanar sampling & Height-Blend library (376 lines): continuous 3-tier non-harmonic
 // multi-scale hardware-mipmapped 8x-anisotropic Toksvig PBR cache sampling (zero flat Band B/C mip collapse),
 // exact-endpoint symmetric crevice-first Height-Blend (Mishkinis 2013), strata-aligned cliff projection, Mikkelsen
 // (2010, 2020) tangent-plane surface-gradient projection, and Lekner & Dorf (1988) wetness.
@@ -123,7 +123,7 @@ TriplanarProceduralPbrSample sampleCachedProceduralPbrTriplanar(
     float cacheLayerIndex, float inverseTileSpanPerMeter, float reliefAmplitude, float albedoContrastAmplitude,
     float3 mineralogyReferenceTint, float3 materialCoordinatesMeters, float stratigraphicHeightMeters,
     float stratigraphicDipExposure, float3 surfaceNormalChartUnit, float horizontalFootprintMeters,
-    float verticalFootprintMeters, float isotropicFootprintMeters
+    float verticalFootprintMeters, float isotropicFootprintMeters, float grazingAnisotropyScale = 1.0
 ) {
     const float3 absoluteNormal = abs(surfaceNormalChartUnit);
     const float3 sharpWeights = pow(max(absoluteNormal, float3(1.0e-4)), float3(4.0, 4.0, 4.0));
@@ -134,12 +134,21 @@ TriplanarProceduralPbrSample sampleCachedProceduralPbrTriplanar(
     const float horizontalTextureFootprint = max(horizontalFootprintMeters * inverseTileSpanPerMeter, 1.0e-4);
     const float verticalTextureFootprint = max(verticalFootprintMeters * inverseTileSpanPerMeter, 1.0e-4);
     const float isotropicTextureFootprint = max(isotropicFootprintMeters * inverseTileSpanPerMeter, 1.0e-4);
+    const float boundedGrazingScale = clamp(grazingAnisotropyScale, 1.0, 4.0);
+    // Band A visibility stores pixelConeRadiusMeters (half-pixel radius), while hardware SampleGrad expects full
+    // pixel-diameter UV differentials; scaling by 2.0 keeps close-ups (< 4 m) at crisp Mip 0 while eliminating
+    // -1-mip Nyquist normal aliasing on mid-range 720p cliffs and columns.
+    const float pixelDiameterFilterScale = 2.0;
+    const float grazingMinorLift = lerp(1.0, 1.85, smoothstep(1.10, 2.6, boundedGrazingScale)) * pixelDiameterFilterScale;
     const float2 cliffFootprintPair = float2(
-        isotropicTextureFootprint,
-        min(verticalTextureFootprint, isotropicTextureFootprint * 2.0));
+        min(isotropicTextureFootprint * boundedGrazingScale * pixelDiameterFilterScale, isotropicTextureFootprint * 6.0),
+        min(max(verticalTextureFootprint * pixelDiameterFilterScale, isotropicTextureFootprint * grazingMinorLift),
+            isotropicTextureFootprint * 6.0));
     const float2 groundFootprintPair = float2(
-        isotropicTextureFootprint,
-        min(horizontalTextureFootprint, isotropicTextureFootprint * 2.0));
+        isotropicTextureFootprint * grazingMinorLift,
+        min(max(horizontalTextureFootprint * pixelDiameterFilterScale,
+                isotropicTextureFootprint * boundedGrazingScale * pixelDiameterFilterScale),
+            isotropicTextureFootprint * 6.0));
 
     const float strataAlignedVerticalMeters =
         lerp(materialCoordinatesMeters.y, stratigraphicHeightMeters, saturate(stratigraphicDipExposure) * 0.85);
