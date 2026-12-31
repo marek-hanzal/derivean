@@ -109,7 +109,6 @@ void updateColumnContextClipmapForObserver(ColumnContextClipmapState& clipmapSta
     const auto* stratigraphyState = (hasValidPlanetary && relief.planetaryCells->processFields.sourceColumns)
                                         ? &relief.planetaryCells->processFields.sourceColumns->stratigraphy
                                         : nullptr;
-    detail::ensureCachedVoronoiColumnStratigraphy(clipmapState, relief, stratigraphyState, hasValidPlanetary);
 
     std::uint32_t minimumActiveRing = 0U;
     if (allowProgressiveStreaming) {
@@ -178,6 +177,7 @@ void updateColumnContextClipmapForObserver(ColumnContextClipmapState& clipmapSta
             tablesChangedOut = true;
         }
     }
+    detail::ensureCachedVoronoiColumnStratigraphy(clipmapState, relief, stratigraphyState, hasValidPlanetary);
 
     for (std::uint32_t frozenRing = 0U; frozenRing < minimumActiveRing; ++frozenRing) {
         clipmapState.rings[frozenRing].initialized = false;
