@@ -1,11 +1,14 @@
 #include "desktop/fn/RunDesktop.hpp"
 #include "mcp/service/McpSession.hpp"
+#include "planet-generation/fn/RunPlanetGenerationCommand.hpp"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
+#include <cstddef>
 #include <cstdio>
 #include <memory>
 #include <string_view>
+#include <vector>
 
 static int runApplication(int argumentCount, char** argumentValues) {
     using namespace derivean::application;
@@ -24,7 +27,8 @@ static int runApplication(int argumentCount, char** argumentValues) {
             std::fprintf(stderr, "[application] Incompatible checkpoint. No planet available. No file was opened.\n");
             return 1;
         } else {
-            std::fprintf(stderr, "Usage: derivean [--inspect] [--mcp [--headless]]\n");
+            std::fprintf(stderr,
+                         "Usage: derivean [--inspect] [--mcp [--headless]] | derivean --generate-planet [options]\n");
             return 1;
         }
     }
@@ -57,6 +61,29 @@ static int runApplication(int argumentCount, char** argumentValues) {
 }
 
 int main(int argumentCount, char** argumentValues) {
+    if (argumentCount >= 2 && std::string_view(argumentValues[1]) == "--generate-planet") {
+        try {
+            std::vector<std::string_view> planetArguments;
+            planetArguments.reserve(static_cast<std::size_t>(argumentCount - 2));
+            for (int argumentIndex = 2; argumentIndex < argumentCount; ++argumentIndex) {
+                planetArguments.emplace_back(argumentValues[argumentIndex]);
+            }
+            return derivean::application::planetGeneration::runPlanetGenerationCommand(planetArguments);
+        } catch (const std::exception& failure) {
+            std::fprintf(stderr, "[generate-planet] Fatal error: %s\n", failure.what());
+            return 1;
+        }
+    }
+    if (argumentCount == 2 &&
+        (std::string_view(argumentValues[1]) == "--help" || std::string_view(argumentValues[1]) == "-h")) {
+        std::printf("Usage:\n"
+                    "  derivean [--inspect] [--mcp [--headless]]\n"
+                    "  derivean --generate-planet --out <file.drvplanet> [options]\n"
+                    "  derivean --generate-planet --inspect <file.drvplanet> [--verify-step <step>]\n"
+                    "  derivean --generate-planet --help\n");
+        return 0;
+    }
+
     int result = 1;
     try {
         result = runApplication(argumentCount, argumentValues);

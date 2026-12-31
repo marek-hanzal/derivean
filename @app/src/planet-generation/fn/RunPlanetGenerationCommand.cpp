@@ -1,5 +1,6 @@
-#include "planet-cli/ParsePlanetCliArguments.hpp"
+#include "planet-generation/fn/RunPlanetGenerationCommand.hpp"
 
+#include "planet-generation/fn/ParsePlanetGenerationArguments.hpp"
 #include "planet-persistence/constant/PlanetArchiveConstants.hpp"
 #include "planet-persistence/fn/ArchiveChecksums.hpp"
 #include "planet-persistence/fn/GeneratePlanetArchive.hpp"
@@ -10,16 +11,35 @@
 #include <cstdio>
 #include <exception>
 
+namespace derivean::application::planetGeneration {
 namespace {
 
-using namespace derivean::engine::planetCli;
 using namespace derivean::engine::planetPersistence;
 
-[[nodiscard]] int runInspectCommand(const std::filesystem::path& archivePath, std::optional<std::uint64_t> verifyStep,
-                                    bool benchmarkLoad) {
+[[nodiscard]] bool verifyArchiveCheckpointLoad(const char* loadPhaseLabel, const std::filesystem::path& archivePath,
+                                               std::optional<std::uint64_t> verifyCheckpointStep,
+                                               core::WorkQueue& workQueue) {
+    auto loadedCheckpoint = loadPlanetCheckpoint(archivePath, verifyCheckpointStep, &workQueue);
+    if (!loadedCheckpoint) {
+        std::fprintf(stderr, "[generate-planet] %s verification load failed: %s\n", loadPhaseLabel,
+                     loadedCheckpoint.error().c_str());
+        return false;
+    }
+    std::printf("  Verified %s load: step=%llu total=%.2f ms (inspect=%.2f read+crc=%.2f zstd=%.2f "
+                "deserialize=%.2f grid=%.2f validate=%.2f)\n",
+                loadPhaseLabel, static_cast<unsigned long long>(loadedCheckpoint->entry.step),
+                loadedCheckpoint->loadDurationMilliseconds, loadedCheckpoint->timings.inspectMilliseconds,
+                loadedCheckpoint->timings.readAndChecksumMilliseconds, loadedCheckpoint->timings.decompressMilliseconds,
+                loadedCheckpoint->timings.deserializeMilliseconds, loadedCheckpoint->timings.gridAcquireMilliseconds,
+                loadedCheckpoint->timings.validateMilliseconds);
+    return true;
+}
+
+[[nodiscard]] int runInspectArchiveCommand(const std::filesystem::path& archivePath,
+                                           std::optional<std::uint64_t> verifyCheckpointStep, bool benchmarkLoad) {
     auto summary = inspectPlanetArchive(archivePath);
     if (!summary) {
-        std::fprintf(stderr, "[planet-cli] Inspection failed: %s\n", summary.error().c_str());
+        std::fprintf(stderr, "[generate-planet] Inspection failed: %s\n", summary.error().c_str());
         return 1;
     }
     const auto& header = summary->header;
@@ -38,72 +58,55 @@ using namespace derivean::engine::planetPersistence;
     for (const auto& entry : summary->checkpoints) {
         const double compressedMegabytes = static_cast<double>(entry.compressedSizeBytes) / (1024.0 * 1024.0);
         const double uncompressedMegabytes = static_cast<double>(entry.uncompressedSizeBytes) / (1024.0 * 1024.0);
-        const double ratio = entry.compressedSizeBytes > 0U ? (uncompressedMegabytes / compressedMegabytes) : 0.0;
-        const bool isFinal = (entry.entryFlags & checkpointEntryFlagFinalState) != 0U;
+        const double compressionRatio =
+            entry.compressedSizeBytes > 0U ? (uncompressedMegabytes / compressedMegabytes) : 0.0;
+        const bool isFinalCheckpoint = (entry.entryFlags & checkpointEntryFlagFinalState) != 0U;
         std::printf("    step=%6llu | age=%8.2f Myr | rev=%5llu | offset=%10llu | compressed=%6.2f MB | "
                     "uncompressed=%6.2f MB | ratio=%5.2fx%s\n",
                     static_cast<unsigned long long>(entry.step), entry.ageYears * 1.0e-6,
                     static_cast<unsigned long long>(entry.revision),
                     static_cast<unsigned long long>(entry.compressedOffsetBytes), compressedMegabytes,
-                    uncompressedMegabytes, ratio, isFinal ? " [FINAL]" : "");
+                    uncompressedMegabytes, compressionRatio, isFinalCheckpoint ? " [FINAL]" : "");
     }
 
     if (benchmarkLoad) {
-        derivean::core::WorkQueue workQueue{
-            derivean::engine::planetRun::detail::computeDeepTimeWorkerThreadCount(),
-            derivean::engine::planetRun::detail::selectDeepTimeWorkerQualityOfService()};
-        auto coldLoaded = loadPlanetCheckpoint(archivePath, verifyStep, &workQueue);
-        if (!coldLoaded) {
-            std::fprintf(stderr, "[planet-cli] Verification load failed: %s\n", coldLoaded.error().c_str());
+        core::WorkQueue workQueue{engine::planetRun::detail::computeDeepTimeWorkerThreadCount(),
+                                  engine::planetRun::detail::selectDeepTimeWorkerQualityOfService()};
+        if (!verifyArchiveCheckpointLoad("cold", archivePath, verifyCheckpointStep, workQueue) ||
+            !verifyArchiveCheckpointLoad("warm", archivePath, verifyCheckpointStep, workQueue)) {
             return 1;
         }
-        std::printf("  Verified cold load: step=%llu total=%.2f ms (inspect=%.2f read+crc=%.2f zstd=%.2f "
-                    "deserialize=%.2f grid=%.2f validate=%.2f)\n",
-                    static_cast<unsigned long long>(coldLoaded->entry.step), coldLoaded->loadDurationMilliseconds,
-                    coldLoaded->timings.inspectMilliseconds, coldLoaded->timings.readAndChecksumMilliseconds,
-                    coldLoaded->timings.decompressMilliseconds, coldLoaded->timings.deserializeMilliseconds,
-                    coldLoaded->timings.gridAcquireMilliseconds, coldLoaded->timings.validateMilliseconds);
-        auto warmLoaded = loadPlanetCheckpoint(archivePath, verifyStep, &workQueue);
-        if (!warmLoaded) {
-            std::fprintf(stderr, "[planet-cli] Warm verification load failed: %s\n", warmLoaded.error().c_str());
-            return 1;
-        }
-        std::printf("  Verified warm load: step=%llu total=%.2f ms (inspect=%.2f read+crc=%.2f zstd=%.2f "
-                    "deserialize=%.2f grid=%.2f validate=%.2f)\n",
-                    static_cast<unsigned long long>(warmLoaded->entry.step), warmLoaded->loadDurationMilliseconds,
-                    warmLoaded->timings.inspectMilliseconds, warmLoaded->timings.readAndChecksumMilliseconds,
-                    warmLoaded->timings.decompressMilliseconds, warmLoaded->timings.deserializeMilliseconds,
-                    warmLoaded->timings.gridAcquireMilliseconds, warmLoaded->timings.validateMilliseconds);
     }
     return 0;
 }
 
 } // namespace
 
-int main(int argumentCount, char** argumentValues) {
+int runPlanetGenerationCommand(std::span<const std::string_view> arguments) {
     try {
-        auto parsed = parsePlanetCliArguments(argumentCount, argumentValues);
+        auto parsed = parsePlanetGenerationArguments(arguments);
         if (!parsed) {
-            std::fprintf(stderr, "[planet-cli] %s\n", parsed.error().c_str());
-            printPlanetCliUsage();
+            std::fprintf(stderr, "[generate-planet] %s\n", parsed.error().c_str());
+            printPlanetGenerationUsage(stderr);
             return 1;
         }
         if (parsed->showHelp) {
-            printPlanetCliUsage();
+            printPlanetGenerationUsage(stdout);
             return 0;
         }
         if (parsed->inspectArchivePath.has_value()) {
-            return runInspectCommand(*parsed->inspectArchivePath, parsed->verifyCheckpointStep, parsed->benchmarkLoad);
+            return runInspectArchiveCommand(*parsed->inspectArchivePath, parsed->verifyCheckpointStep,
+                                            parsed->benchmarkLoad);
         }
         if (parsed->generationRequest.outputArchivePath.empty()) {
-            std::fprintf(stderr, "[planet-cli] Specify --out <file.drvplanet> or --inspect <file.drvplanet>\n");
-            printPlanetCliUsage();
+            std::fprintf(stderr, "[generate-planet] Specify --out <file.drvplanet> or --inspect <file.drvplanet>\n");
+            printPlanetGenerationUsage(stderr);
             return 1;
         }
 
         auto generated = generatePlanetArchive(parsed->generationRequest);
         if (!generated) {
-            std::fprintf(stderr, "[planet-cli] Generation failed: %s\n", generated.error().c_str());
+            std::fprintf(stderr, "[generate-planet] Generation failed: %s\n", generated.error().c_str());
             return 1;
         }
         const auto& summary = generated->archiveSummary;
@@ -114,7 +117,9 @@ int main(int argumentCount, char** argumentValues) {
                     generated->generationDurationSeconds);
         return 0;
     } catch (const std::exception& error) {
-        std::fprintf(stderr, "[planet-cli] Fatal error: %s\n", error.what());
+        std::fprintf(stderr, "[generate-planet] Fatal error: %s\n", error.what());
         return 1;
     }
 }
+
+} // namespace derivean::application::planetGeneration

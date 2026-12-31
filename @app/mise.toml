@@ -3,7 +3,13 @@
 
 [tasks.build]
 description = "Build standalone single-binary native DeRivean desktop application (release, zero test code)"
-run = "([ -f .xmake/macosx/arm64/xmake.conf ] || xmake f -m release -y) && xmake build derivean"
+run = """
+{% if os() == 'windows' %}
+(if not exist .xmake\\windows\\x64\\xmake.conf xmake f -m release -y) && xmake build derivean
+{% else %}
+([ -f .xmake/macosx/arm64/xmake.conf ] || xmake f -m release -y) && xmake build derivean
+{% endif %}
+"""
 
 [tasks.build-debug]
 description = "Build native DeRivean desktop application (debug)"

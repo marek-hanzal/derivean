@@ -1,17 +1,18 @@
-#include "planet-cli/ParsePlanetCliArguments.hpp"
+#include "planet-generation/fn/ParsePlanetGenerationArguments.hpp"
 
 #include "planet-persistence/constant/PlanetArchiveConstants.hpp"
 
+#include <cctype>
 #include <charconv>
-#include <cstdio>
+#include <cmath>
+#include <cstddef>
 #include <cstdlib>
 #include <format>
-#include <string_view>
 
-namespace derivean::engine::planetCli {
+namespace derivean::application::planetGeneration {
 namespace {
 
-using namespace planetPersistence;
+constexpr double sandboxShowcaseDefaultPotentialTemperatureKelvin = 1620.0;
 
 template <typename UnsignedInteger>
 [[nodiscard]] std::optional<UnsignedInteger> parseUnsignedInteger(std::string_view text) noexcept {
@@ -26,23 +27,27 @@ template <typename UnsignedInteger>
     return parsed;
 }
 
-[[nodiscard]] std::optional<double> parseDouble(std::string_view text) {
-    if (text.empty()) {
+[[nodiscard]] std::optional<double> parseFiniteDouble(std::string_view text) {
+    if (text.empty() || std::isspace(static_cast<unsigned char>(text.front())) != 0) {
         return std::nullopt;
     }
     std::string owned(text);
     char* endPointer = nullptr;
     const double parsed = std::strtod(owned.c_str(), &endPointer);
-    return endPointer == owned.c_str() + owned.size() ? std::optional<double>{parsed} : std::nullopt;
+    if (endPointer != owned.c_str() + owned.size() || !std::isfinite(parsed)) {
+        return std::nullopt;
+    }
+    return parsed;
 }
 
 } // namespace
 
-void printPlanetCliUsage() {
-    std::printf(
+void printPlanetGenerationUsage(std::FILE* outputStream) {
+    std::fprintf(
+        outputStream,
         "Usage:\n"
-        "  derivean-planet-cli --out <file.drvplanet> [options]\n"
-        "  derivean-planet-cli --inspect <file.drvplanet> [--verify-step <step>]\n\n"
+        "  derivean --generate-planet --out <file.drvplanet> [options]\n"
+        "  derivean --generate-planet --inspect <file.drvplanet> [--verify-step <step>] [--no-verify-load]\n\n"
         "Generation options:\n"
         "  --seed <uint64>                Planetary seed (default: 42)\n"
         "  --refinements <1..7>           Icosahedral Voronoi subdivision level (default: 6 -> 40,962 columns)\n"
@@ -61,18 +66,22 @@ void printPlanetCliUsage() {
         "  --quiet                        Suppress per-checkpoint progress output\n");
 }
 
-std::expected<ParsedPlanetCliCommand, std::string> parsePlanetCliArguments(int argumentCount, char** argumentValues) {
-    ParsedPlanetCliCommand command{};
+std::expected<PlanetGenerationCommand, std::string> parsePlanetGenerationArguments(
+    std::span<const std::string_view> arguments) {
+    using namespace engine::planetPersistence;
+
+    PlanetGenerationCommand command{};
     command.generationRequest.printProgress = true;
     bool explicitTargetStep = false;
+    bool explicitPotentialTemperature = false;
 
-    for (int argumentIndex = 1; argumentIndex < argumentCount; ++argumentIndex) {
-        const std::string_view argument = argumentValues[argumentIndex];
+    for (std::size_t argumentIndex = 0U; argumentIndex < arguments.size(); ++argumentIndex) {
+        const std::string_view argument = arguments[argumentIndex];
         auto requireValue = [&](std::string_view optionName) -> std::expected<std::string_view, std::string> {
-            if (argumentIndex + 1 >= argumentCount) {
+            if (argumentIndex + 1U >= arguments.size()) {
                 return std::unexpected(std::format("Missing value for {}", optionName));
             }
-            return std::string_view(argumentValues[++argumentIndex]);
+            return arguments[++argumentIndex];
         };
         auto parseUnsignedOption =
             [&]<typename UnsignedInteger>(std::string_view optionName,
@@ -93,7 +102,7 @@ std::expected<ParsedPlanetCliCommand, std::string> parsePlanetCliArguments(int a
             if (!value) {
                 return std::unexpected(std::move(value.error()));
             }
-            auto parsed = parseDouble(*value);
+            auto parsed = parseFiniteDouble(*value);
             if (!parsed) {
                 return std::unexpected(std::format("Invalid {} value '{}'", optionName, *value));
             }
@@ -171,16 +180,17 @@ std::expected<ParsedPlanetCliCommand, std::string> parsePlanetCliArguments(int a
                 !status) {
                 return std::unexpected(std::move(status.error()));
             }
+            explicitPotentialTemperature = true;
         } else if (argument == "--compression-level") {
-            unsigned level = 0U;
-            if (auto status = parseUnsignedOption(argument, level); !status) {
+            unsigned compressionLevel = 0U;
+            if (auto status = parseUnsignedOption(argument, compressionLevel); !status) {
                 return std::unexpected(std::move(status.error()));
             }
-            if (level < static_cast<unsigned>(minimumArchiveCompressionLevel) ||
-                level > static_cast<unsigned>(maximumArchiveCompressionLevel)) {
+            if (compressionLevel < static_cast<unsigned>(minimumArchiveCompressionLevel) ||
+                compressionLevel > static_cast<unsigned>(maximumArchiveCompressionLevel)) {
                 return std::unexpected("Invalid --compression-level value (expected 1..19)");
             }
-            command.generationRequest.compressionLevel = static_cast<int>(level);
+            command.generationRequest.compressionLevel = static_cast<int>(compressionLevel);
         } else if (argument == "--threads") {
             if (auto status = parseUnsignedOption(argument, command.generationRequest.workerThreadCount); !status) {
                 return std::unexpected(std::move(status.error()));
@@ -194,8 +204,7 @@ std::expected<ParsedPlanetCliCommand, std::string> parsePlanetCliArguments(int a
             command.generationRequest.configuration.enableBiosphere = false;
         } else if (argument == "--sandbox") {
             command.generationRequest.configuration.initializationMode =
-                planetRun::PlanetInitializationMode::SandboxShowcase;
-            command.generationRequest.configuration.potentialTemperatureKelvin = 1620.0;
+                engine::planetRun::PlanetInitializationMode::SandboxShowcase;
         } else if (argument == "--quiet") {
             command.generationRequest.printProgress = false;
         } else {
@@ -203,10 +212,22 @@ std::expected<ParsedPlanetCliCommand, std::string> parsePlanetCliArguments(int a
         }
     }
 
+    if (command.inspectArchivePath.has_value() && !command.generationRequest.outputArchivePath.empty()) {
+        return std::unexpected("Specify either --out or --inspect, not both");
+    }
+    if (command.verifyCheckpointStep.has_value() && !command.inspectArchivePath.has_value()) {
+        return std::unexpected("--verify-step requires --inspect");
+    }
+    if (command.generationRequest.configuration.initializationMode ==
+            engine::planetRun::PlanetInitializationMode::SandboxShowcase &&
+        !explicitPotentialTemperature) {
+        command.generationRequest.configuration.potentialTemperatureKelvin =
+            sandboxShowcaseDefaultPotentialTemperatureKelvin;
+    }
     if (!command.inspectArchivePath.has_value() && !explicitTargetStep) {
         command.generationRequest.configuration.targetStep = command.generationRequest.configuration.stepCount;
     }
     return command;
 }
 
-} // namespace derivean::engine::planetCli
+} // namespace derivean::application::planetGeneration
