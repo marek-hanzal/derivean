@@ -1,7 +1,10 @@
-// Cohesive CatalogApplication lifecycle, hot-reload, screenshot, and frame-submission controller (258 lines).
+// Cohesive CatalogApplication orchestration (319 lines): owns subsystem lifecycle, specimen & Clay Mode switching,
+// runtime CLI camera/lighting overrides, live shader hot-reload, screenshot export, and frame dispatch across both
+// turntable specimens and the adaptive macro landscape renderer.
 #include "application/service/CatalogApplication.hpp"
 
 #include "image-export/fn/CatalogImageExport.hpp"
+#include "macro-landscape/fn/CatalogMacroLandscapeMath.hpp"
 #include "specimen/constant/CatalogSpecimenTable.hpp"
 #include "specimen/fn/CatalogSpecimenRecipes.hpp"
 #include "turntable/fn/CatalogCameraMath.hpp"
@@ -11,6 +14,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <format>
+#include <numbers>
 #include <string>
 
 namespace derivean::catalog {
@@ -30,6 +34,11 @@ bool CatalogApplication::initializeGraphicsAndSubsystems(SDL_Window* window, std
     std::string errorMessage;
     if (!turntableRenderer_.initialize(graphicsDevice_, errorMessage)) {
         std::fprintf(stderr, "[catalog] Turntable renderer initialization failed: %s\n", errorMessage.c_str());
+        shutdownSubsystems();
+        return false;
+    }
+    if (!macroLandscapeRenderer_.initialize(graphicsDevice_, errorMessage)) {
+        std::fprintf(stderr, "[catalog] Macro landscape renderer initialization failed: %s\n", errorMessage.c_str());
         shutdownSubsystems();
         return false;
     }
@@ -105,13 +114,56 @@ bool CatalogApplication::initializeGraphicsAndSubsystems(SDL_Window* window, std
 
 void CatalogApplication::shutdownSubsystems() noexcept {
     userInterface_.shutdown();
+    macroLandscapeRenderer_.shutdown();
     turntableRenderer_.shutdown();
     graphicsDevice_.shutdown();
 }
 
 void CatalogApplication::selectSpecimen(CatalogSpecimenKind kind) {
     activeSpecimen_ = kind;
-    cameraState_ = frameCameraForSpecimen(lookupCatalogSpecimen(activeSpecimen_));
+    const CatalogSpecimenDescriptor& descriptor = lookupCatalogSpecimen(activeSpecimen_);
+    cameraState_ = frameCameraForSpecimen(descriptor);
+    if (descriptor.isMacroLandscape) {
+        lightingState_.clayGeometryMode = true;
+        lightingState_.sunAzimuthDegrees = 58.0f;
+        lightingState_.sunElevationDegrees = 19.0f;
+        lightingState_.activePreset = CatalogLightingPreset::Custom;
+    }
+    userInterface_.synchronizeControls(activeSpecimen_, lightingState_);
+}
+
+void CatalogApplication::applyRuntimeCameraAndLightingOverrides(const CatalogRuntimeOptions& options) {
+    constexpr float degreesToRadians = std::numbers::pi_v<float> / 180.0f;
+    if (options.cameraDistanceOverrideMeters) {
+        cameraState_.distanceMeters = std::max(0.55f, *options.cameraDistanceOverrideMeters);
+    }
+    if (options.cameraAzimuthOverrideDegrees) {
+        cameraState_.azimuthRadians = *options.cameraAzimuthOverrideDegrees * degreesToRadians;
+    }
+    if (options.cameraElevationOverrideDegrees) {
+        cameraState_.elevationRadians =
+            std::clamp(*options.cameraElevationOverrideDegrees * degreesToRadians, -0.18f, 1.44f);
+    }
+    if (options.cameraTargetXOverrideMeters) {
+        cameraState_.targetMeters.x = *options.cameraTargetXOverrideMeters;
+    }
+    if (options.cameraTargetHeightOverrideMeters) {
+        cameraState_.targetMeters.y = *options.cameraTargetHeightOverrideMeters;
+    }
+    if (options.cameraTargetZOverrideMeters) {
+        cameraState_.targetMeters.z = *options.cameraTargetZOverrideMeters;
+    }
+    if (options.sunAzimuthOverrideDegrees) {
+        lightingState_.sunAzimuthDegrees = std::clamp(*options.sunAzimuthOverrideDegrees, 0.0f, 360.0f);
+        lightingState_.activePreset = CatalogLightingPreset::Custom;
+    }
+    if (options.sunElevationOverrideDegrees) {
+        lightingState_.sunElevationDegrees = std::clamp(*options.sunElevationOverrideDegrees, 4.0f, 88.0f);
+        lightingState_.activePreset = CatalogLightingPreset::Custom;
+    }
+    if (options.clayGeometryMode) {
+        lightingState_.clayGeometryMode = true;
+    }
     userInterface_.synchronizeControls(activeSpecimen_, lightingState_);
 }
 
@@ -151,7 +203,8 @@ void CatalogApplication::triggerHotReload(bool forceAllStages) {
         return;
     }
     std::string pipelineError;
-    if (!turntableRenderer_.applyHotReload(outcome, pipelineError)) {
+    if (!turntableRenderer_.applyHotReload(outcome, pipelineError) ||
+        !macroLandscapeRenderer_.applyHotReload(outcome, pipelineError)) {
         std::fprintf(stderr, "[catalog-reload] Pipeline rebuild failed: %s\n", pipelineError.c_str());
         showToast(std::format("Pipeline error: {}", pipelineError), true, 8.0);
         return;
@@ -197,16 +250,24 @@ bool CatalogApplication::recordTurntableAndOverlay(SDL_GPUCommandBuffer* command
     }
     const SDL_Rect turntableRectangle = userInterface_.computeTurntableViewportPixelsForTarget(
         targetWidthPixels, targetHeightPixels, hideUserInterface);
-    const CatalogSpecimenGeologicalPayload geologicalPayload =
-        buildCatalogSpecimenGeologicalPayload(activeSpecimen_, lightingState_);
-    const CatalogTurntableFrameUniforms frameUniforms = packCatalogTurntableFrameUniforms(
-        activeSpecimen_, cameraState_, lightingState_, static_cast<float>(turntableRectangle.x),
-        static_cast<float>(turntableRectangle.y), static_cast<float>(turntableRectangle.w),
-        static_cast<float>(turntableRectangle.h));
-
-    bool recorded =
-        turntableRenderer_.recordFrame(commandBuffer, colorTarget, frameUniforms, geologicalPayload.uniforms,
-                                       geologicalPayload.stratigraphy, turntableRectangle);
+    bool recorded = false;
+    if (lookupCatalogSpecimen(activeSpecimen_).isMacroLandscape) {
+        const CatalogMacroLandscapeUniforms macroUniforms = packCatalogMacroLandscapeUniforms(
+            cameraState_, lightingState_, static_cast<float>(turntableRectangle.x),
+            static_cast<float>(turntableRectangle.y), static_cast<float>(turntableRectangle.w),
+            static_cast<float>(turntableRectangle.h));
+        recorded = macroLandscapeRenderer_.recordFrame(commandBuffer, colorTarget, targetWidthPixels,
+                                                       targetHeightPixels, macroUniforms, turntableRectangle);
+    } else {
+        const CatalogSpecimenGeologicalPayload geologicalPayload =
+            buildCatalogSpecimenGeologicalPayload(activeSpecimen_, lightingState_);
+        const CatalogTurntableFrameUniforms frameUniforms = packCatalogTurntableFrameUniforms(
+            activeSpecimen_, cameraState_, lightingState_, static_cast<float>(turntableRectangle.x),
+            static_cast<float>(turntableRectangle.y), static_cast<float>(turntableRectangle.w),
+            static_cast<float>(turntableRectangle.h));
+        recorded = turntableRenderer_.recordFrame(commandBuffer, colorTarget, frameUniforms, geologicalPayload.uniforms,
+                                                  geologicalPayload.stratigraphy, turntableRectangle);
+    }
     if (recorded && !hideUserInterface) {
         recorded = userInterface_.renderOverlay(commandBuffer, colorTarget);
     }

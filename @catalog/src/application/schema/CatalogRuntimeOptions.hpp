@@ -13,7 +13,11 @@ struct CatalogRuntimeOptions {
     std::optional<float> cameraDistanceOverrideMeters{};
     std::optional<float> cameraAzimuthOverrideDegrees{};
     std::optional<float> cameraElevationOverrideDegrees{};
+    std::optional<float> cameraTargetXOverrideMeters{};
     std::optional<float> cameraTargetHeightOverrideMeters{};
+    std::optional<float> cameraTargetZOverrideMeters{};
+    std::optional<float> sunAzimuthOverrideDegrees{};
+    std::optional<float> sunElevationOverrideDegrees{};
     bool hideUserInterface = false;
     bool benchmarkHotReload = false;
     bool clayGeometryMode = false;

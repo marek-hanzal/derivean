@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <cstdio>
-#include <numbers>
 #include <string>
 #include <vector>
 
@@ -54,21 +53,9 @@ int CatalogApplication::runHeadlessRenderAll(const CatalogRuntimeOptions& option
         render::device::OffscreenColorTarget captureTarget;
         for (const CatalogSpecimenKind kind : specimensToRender) {
             const CatalogSpecimenDescriptor& descriptor = lookupCatalogSpecimen(kind);
+            lightingState_.clayGeometryMode = options.clayGeometryMode;
             selectSpecimen(kind);
-            constexpr float degreesToRadians = std::numbers::pi_v<float> / 180.0f;
-            if (options.cameraDistanceOverrideMeters) {
-                cameraState_.distanceMeters = std::max(0.55f, *options.cameraDistanceOverrideMeters);
-            }
-            if (options.cameraAzimuthOverrideDegrees) {
-                cameraState_.azimuthRadians = *options.cameraAzimuthOverrideDegrees * degreesToRadians;
-            }
-            if (options.cameraElevationOverrideDegrees) {
-                cameraState_.elevationRadians =
-                    std::clamp(*options.cameraElevationOverrideDegrees * degreesToRadians, -0.18f, 1.44f);
-            }
-            if (options.cameraTargetHeightOverrideMeters) {
-                cameraState_.targetMeters.y = *options.cameraTargetHeightOverrideMeters;
-            }
+            applyRuntimeCameraAndLightingOverrides(options);
 
             const auto warmupStartClock = std::chrono::steady_clock::now();
             if (!renderToOffscreenFrame(captureTarget, options.viewportWidthPixels, options.viewportHeightPixels,
@@ -81,8 +68,11 @@ int CatalogApplication::runHeadlessRenderAll(const CatalogRuntimeOptions& option
             SDL_WaitForGPUIdle(graphicsDevice_.deviceHandle());
             const double warmupBakeMilliseconds =
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - warmupStartClock).count();
-            const bool bakedVolumeOnSwitch = turntableRenderer_.lastFrameBakedSpecimenVolume();
-            const bool proceduralPbrCacheReady = turntableRenderer_.proceduralPbrCacheReady();
+            const bool bakedCacheOnSwitch = descriptor.isMacroLandscape
+                                                ? macroLandscapeRenderer_.lastFrameBakedMacroCache()
+                                                : turntableRenderer_.lastFrameBakedSpecimenVolume();
+            const bool rendererCacheReady =
+                descriptor.isMacroLandscape ? true : turntableRenderer_.proceduralPbrCacheReady();
 
             const std::uint32_t timedFrameCount = std::max(options.benchmarkFramesPerSpecimen, 1U);
             const auto benchmarkStartClock = std::chrono::steady_clock::now();
@@ -129,24 +119,27 @@ int CatalogApplication::runHeadlessRenderAll(const CatalogRuntimeOptions& option
                 allPassed = false;
                 continue;
             }
-            if (!metrics.passesNonBlankCheck || !proceduralPbrCacheReady) {
+            if (!metrics.passesNonBlankCheck || !rendererCacheReady) {
                 allPassed = false;
             }
+            const char* bakeModeLabel = descriptor.isMacroLandscape ? (bakedCacheOnSwitch ? "2048^2" : "cached")
+                                                                    : (bakedCacheOnSwitch ? "192^3" : "direct");
             std::fprintf(
                 stdout,
                 "  %-26s | %6.2f ms/frame (%6.1f FPS) | bake=%5.1f ms (%s) | pbr=%d | lum=%.3f/%.3f | %s -> %s\n",
                 std::string(descriptor.identifier).c_str(), averageFrameMilliseconds, averageFramesPerSecond,
-                warmupBakeMilliseconds, bakedVolumeOnSwitch ? "192^3" : "direct", proceduralPbrCacheReady ? 1 : 0,
-                metrics.meanLuminance, metrics.standardDeviationLuminance,
-                (metrics.passesNonBlankCheck && proceduralPbrCacheReady) ? "PASS" : "FAIL",
-                outputPath.string().c_str());
+                warmupBakeMilliseconds, bakeModeLabel, rendererCacheReady ? 1 : 0, metrics.meanLuminance,
+                metrics.standardDeviationLuminance,
+                (metrics.passesNonBlankCheck && rendererCacheReady) ? "PASS" : "FAIL", outputPath.string().c_str());
         }
     }
 
     if (options.benchmarkHotReload) {
         const CatalogShaderCompileOutcome reloadOutcome = shaderCompiler_.compileFromDisk(false);
         std::string pipelineError;
-        const bool swapped = reloadOutcome.succeeded && turntableRenderer_.applyHotReload(reloadOutcome, pipelineError);
+        const bool swapped = reloadOutcome.succeeded &&
+                             turntableRenderer_.applyHotReload(reloadOutcome, pipelineError) &&
+                             macroLandscapeRenderer_.applyHotReload(reloadOutcome, pipelineError);
         if (swapped) {
             shaderCompiler_.commitCompiledTimestamps(reloadOutcome);
         }

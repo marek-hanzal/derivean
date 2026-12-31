@@ -8,7 +8,7 @@
 
 namespace derivean::catalog {
 
-inline constexpr std::size_t catalogShaderStageCount = 6U;
+inline constexpr std::size_t catalogShaderStageCount = 12U;
 
 struct CatalogShaderCompileOutcome {
     bool succeeded = false;
@@ -18,6 +18,12 @@ struct CatalogShaderCompileOutcome {
     bool recompiledResolveLandform = false;
     bool recompiledResolveColumns = false;
     bool recompiledShadeFragment = false;
+    bool recompiledMacroBakeHeightfield = false;
+    bool recompiledMacroBakeOcclusion = false;
+    bool recompiledMacroSubdivideQuadtree = false;
+    bool recompiledMacroSkyBackdrop = false;
+    bool recompiledMacroLandscapeVertex = false;
+    bool recompiledMacroLandscapeFragment = false;
     double elapsedMilliseconds = 0.0;
     std::string diagnosticMessage{};
     std::vector<std::uint8_t> vertexBytecode{};
@@ -26,6 +32,12 @@ struct CatalogShaderCompileOutcome {
     std::vector<std::uint8_t> resolveLandformBytecode{};
     std::vector<std::uint8_t> resolveColumnsBytecode{};
     std::vector<std::uint8_t> shadeFragmentBytecode{};
+    std::vector<std::uint8_t> macroBakeHeightfieldBytecode{};
+    std::vector<std::uint8_t> macroBakeOcclusionBytecode{};
+    std::vector<std::uint8_t> macroSubdivideQuadtreeBytecode{};
+    std::vector<std::uint8_t> macroSkyBackdropBytecode{};
+    std::vector<std::uint8_t> macroLandscapeVertexBytecode{};
+    std::vector<std::uint8_t> macroLandscapeFragmentBytecode{};
     std::array<bool, catalogShaderStageCount> compiledStageMask{};
     std::array<std::filesystem::file_time_type, catalogShaderStageCount> candidateStageTimestamps{};
 };

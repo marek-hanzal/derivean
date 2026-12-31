@@ -23,6 +23,7 @@ struct CatalogSpecimenDescriptor {
     float defaultTargetHeightMeters = 1.5f;
     std::uint32_t defaultMatterClass = 0U;
     bool usesVolumeStackLandform = false;
+    bool isMacroLandscape = false;
 };
 
 } // namespace derivean::catalog

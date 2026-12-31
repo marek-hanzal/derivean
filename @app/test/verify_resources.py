@@ -211,6 +211,12 @@ def collect_catalog_resources(root: Path) -> dict[str, Path]:
             "CatalogTurntableResolveLandform.comp",
             "CatalogTurntableResolveColumns.comp",
             "CatalogTurntableShade.frag",
+            "CatalogMacroBakeHeightfield.comp",
+            "CatalogMacroBakeOcclusion.comp",
+            "CatalogMacroSubdivideQuadtree.comp",
+            "CatalogMacroSkyBackdrop.frag",
+            "CatalogMacroLandscape.vert",
+            "CatalogMacroLandscape.frag",
         )
     }
     resources["catalog.rcss"] = interface_directory / "catalog.rcss"

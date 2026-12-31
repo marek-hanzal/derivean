@@ -187,6 +187,23 @@ inline constexpr std::array<CatalogSpecimenDescriptor, catalogSpecimenCount> cat
         .defaultMatterClass = engine::surfaceExplorer::surfaceMatterClassCarbonateLimestone,
         .usesVolumeStackLandform = false,
     },
+    CatalogSpecimenDescriptor{
+        .kind = CatalogSpecimenKind::MacroMountainRange,
+        .group = CatalogSpecimenGroup::MacroLandscapes,
+        .identifier = "macro_mountain_range",
+        .displayName = "Mountain Range (10×10 km)",
+        .subtitle = "Pure-geometry folded slabs, serrated crests, couloirs & talus",
+        .boundingBoxHalfExtentsMeters = {5000.0f, 1300.0f, 5000.0f},
+        .plinthRadiusMeters = 5000.0f,
+        .plinthGridSpacingMeters = 500.0f,
+        .defaultCameraDistanceMeters = 8400.0f,
+        .defaultCameraAzimuthDegrees = 30.0f,
+        .defaultCameraElevationDegrees = 23.0f,
+        .defaultTargetHeightMeters = 650.0f,
+        .defaultMatterClass = engine::surfaceExplorer::surfaceMatterClassIgneousGranite,
+        .usesVolumeStackLandform = false,
+        .isMacroLandscape = true,
+    },
 }};
 
 struct CatalogMaterialChoiceDescriptor {

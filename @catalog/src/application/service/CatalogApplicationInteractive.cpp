@@ -49,6 +49,8 @@ void CatalogApplication::handleInteractiveEvent(const SDL_Event& event, SDL_Wind
         return;
     }
     if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
+        const bool isMacroLandscape = lookupCatalogSpecimen(activeSpecimen_).isMacroLandscape;
+        const bool hasCommandModifier = (event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0U;
         if (event.key.key == SDLK_ESCAPE) {
             runningInOut = false;
         } else if (event.key.key == SDLK_F) {
@@ -57,7 +59,8 @@ void CatalogApplication::handleInteractiveEvent(const SDL_Event& event, SDL_Wind
             triggerHotReload((event.key.mod & SDL_KMOD_SHIFT) != 0U);
         } else if (event.key.key == SDLK_C && (event.key.mod & (SDL_KMOD_GUI | SDL_KMOD_ALT | SDL_KMOD_CTRL)) == 0U) {
             toggleClayGeometryMode();
-        } else if (event.key.key == SDLK_S) {
+        } else if (event.key.key == SDLK_F12 ||
+                   (event.key.key == SDLK_S && (!isMacroLandscape || hasCommandModifier))) {
             captureCurrentWindowScreenshot();
         } else if (event.key.key == SDLK_LEFTBRACKET || event.key.key == SDLK_RIGHTBRACKET) {
             const auto currentIndex = static_cast<std::uint32_t>(activeSpecimen_);
@@ -159,10 +162,10 @@ int CatalogApplication::runInteractive(const CatalogRuntimeOptions& options) {
     lightingState_.clayGeometryMode = options.clayGeometryMode;
     if (options.singleSpecimenIdentifier) {
         if (const auto requested = findCatalogSpecimenByIdentifier(*options.singleSpecimenIdentifier); requested) {
-            activeSpecimen_ = *requested;
-            cameraState_ = frameCameraForSpecimen(lookupCatalogSpecimen(activeSpecimen_));
+            selectSpecimen(*requested);
         }
     }
+    applyRuntimeCameraAndLightingOverrides(options);
 
     activeWindow_ = window.get();
     activeHideUserInterface_ = options.hideUserInterface;
@@ -178,6 +181,7 @@ int CatalogApplication::runInteractive(const CatalogRuntimeOptions& options) {
 
     bool running = true;
     auto lastTelemetryUpdate = std::chrono::steady_clock::now();
+    auto lastFrameClock = lastTelemetryUpdate;
 
     while (running) {
         SDL_Event event{};
@@ -189,6 +193,23 @@ int CatalogApplication::runInteractive(const CatalogRuntimeOptions& options) {
             break;
         }
         const auto frameStart = std::chrono::steady_clock::now();
+        const float deltaSeconds =
+            std::clamp(std::chrono::duration<float>(frameStart - lastFrameClock).count(), 0.0f, 0.05f);
+        lastFrameClock = frameStart;
+        if (lookupCatalogSpecimen(activeSpecimen_).isMacroLandscape) {
+            const bool* keyboardState = SDL_GetKeyboardState(nullptr);
+            if (keyboardState != nullptr) {
+                const float forwardInput =
+                    (keyboardState[SDL_SCANCODE_W] ? 1.0f : 0.0f) - (keyboardState[SDL_SCANCODE_S] ? 1.0f : 0.0f);
+                const float rightInput =
+                    (keyboardState[SDL_SCANCODE_D] ? 1.0f : 0.0f) - (keyboardState[SDL_SCANCODE_A] ? 1.0f : 0.0f);
+                const float verticalInput =
+                    (keyboardState[SDL_SCANCODE_E] ? 1.0f : 0.0f) - (keyboardState[SDL_SCANCODE_Q] ? 1.0f : 0.0f);
+                const float speedMultiplier =
+                    (keyboardState[SDL_SCANCODE_LSHIFT] || keyboardState[SDL_SCANCODE_RSHIFT]) ? 3.0f : 1.0f;
+                flyCatalogCamera(cameraState_, forwardInput, rightInput, verticalInput, speedMultiplier, deltaSeconds);
+            }
+        }
         if (!renderToSwapchain(window.get(), options.hideUserInterface)) {
             std::fprintf(stderr, "[catalog] Swapchain render failed: %s\n", SDL_GetError());
             activeWindow_ = nullptr;

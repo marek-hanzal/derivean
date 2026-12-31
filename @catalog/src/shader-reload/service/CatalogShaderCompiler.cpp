@@ -1,3 +1,5 @@
+// Cohesive CatalogShaderCompiler (275 lines): tracks transitive shader dependencies across all 12 catalog turntable
+// and macro landscape stages and dispatches parallel live slangc subprocesses via SDL_Process.
 #include "shader-reload/service/CatalogShaderCompiler.hpp"
 
 #include "shader-reload/fn/CatalogShaderProcess.hpp"
@@ -27,6 +29,12 @@ constexpr std::array<CatalogShaderStageSpecification, catalogShaderStageCount> c
     {"CatalogTurntableResolveLandform.comp.slang", "compute", "computeMain"},
     {"CatalogTurntableResolveColumns.comp.slang", "compute", "computeMain"},
     {"CatalogTurntableShade.frag.slang", "fragment", "fragmentMain"},
+    {"CatalogMacroBakeHeightfield.comp.slang", "compute", "computeMain"},
+    {"CatalogMacroBakeOcclusion.comp.slang", "compute", "computeMain"},
+    {"CatalogMacroSubdivideQuadtree.comp.slang", "compute", "computeMain"},
+    {"CatalogMacroSkyBackdrop.frag.slang", "fragment", "fragmentMain"},
+    {"CatalogMacroLandscape.vert.slang", "vertex", "vertexMain"},
+    {"CatalogMacroLandscape.frag.slang", "fragment", "fragmentMain"},
 }};
 
 struct LaunchedShaderCompileProcess {
@@ -209,11 +217,33 @@ CatalogShaderCompileOutcome CatalogShaderCompiler::compileFromDisk(bool forceAll
     }
 
     bool* outcomeFlags[catalogShaderStageCount] = {
-        &outcome.recompiledVertex,          &outcome.recompiledBakeVolume,     &outcome.recompiledRaymarch,
-        &outcome.recompiledResolveLandform, &outcome.recompiledResolveColumns, &outcome.recompiledShadeFragment};
+        &outcome.recompiledVertex,
+        &outcome.recompiledBakeVolume,
+        &outcome.recompiledRaymarch,
+        &outcome.recompiledResolveLandform,
+        &outcome.recompiledResolveColumns,
+        &outcome.recompiledShadeFragment,
+        &outcome.recompiledMacroBakeHeightfield,
+        &outcome.recompiledMacroBakeOcclusion,
+        &outcome.recompiledMacroSubdivideQuadtree,
+        &outcome.recompiledMacroSkyBackdrop,
+        &outcome.recompiledMacroLandscapeVertex,
+        &outcome.recompiledMacroLandscapeFragment,
+    };
     std::vector<std::uint8_t>* outcomeBytes[catalogShaderStageCount] = {
-        &outcome.vertexBytecode,          &outcome.bakeVolumeBytecode,     &outcome.raymarchBytecode,
-        &outcome.resolveLandformBytecode, &outcome.resolveColumnsBytecode, &outcome.shadeFragmentBytecode};
+        &outcome.vertexBytecode,
+        &outcome.bakeVolumeBytecode,
+        &outcome.raymarchBytecode,
+        &outcome.resolveLandformBytecode,
+        &outcome.resolveColumnsBytecode,
+        &outcome.shadeFragmentBytecode,
+        &outcome.macroBakeHeightfieldBytecode,
+        &outcome.macroBakeOcclusionBytecode,
+        &outcome.macroSubdivideQuadtreeBytecode,
+        &outcome.macroSkyBackdropBytecode,
+        &outcome.macroLandscapeVertexBytecode,
+        &outcome.macroLandscapeFragmentBytecode,
+    };
 
     bool allSucceeded = true;
     std::string combinedErrors;

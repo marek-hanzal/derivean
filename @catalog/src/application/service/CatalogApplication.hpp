@@ -5,6 +5,7 @@
 #include "device/service/OffscreenColorTarget.hpp"
 #include "interface/schema/CatalogToastState.hpp"
 #include "interface/service/CatalogUserInterface.hpp"
+#include "macro-landscape/service/CatalogMacroLandscapeRenderer.hpp"
 #include "shader-reload/service/CatalogShaderCompiler.hpp"
 #include "specimen/schema/CatalogSpecimenKind.hpp"
 #include "turntable/schema/CatalogCameraState.hpp"
@@ -40,6 +41,7 @@ class CatalogApplication {
     void shutdownSubsystems() noexcept;
     void selectSpecimen(CatalogSpecimenKind kind);
     void toggleClayGeometryMode();
+    void applyRuntimeCameraAndLightingOverrides(const CatalogRuntimeOptions& options);
     void showToast(std::string_view message, bool isError, double durationSeconds = 3.5);
     void updateToastExpiry();
     void triggerHotReload(bool forceAllStages);
@@ -63,6 +65,7 @@ class CatalogApplication {
 
     render::device::GraphicsDevice graphicsDevice_{};
     CatalogTurntableRenderer turntableRenderer_{};
+    CatalogMacroLandscapeRenderer macroLandscapeRenderer_{};
     CatalogUserInterface userInterface_{};
     CatalogShaderCompiler shaderCompiler_{};
 

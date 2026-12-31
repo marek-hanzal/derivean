@@ -60,6 +60,12 @@ rule("embed-catalog-resources")
             { file = "CatalogTurntableResolveLandform.comp.slang", stage = "compute", entry = "computeMain", key = "shader/CatalogTurntableResolveLandform.comp" },
             { file = "CatalogTurntableResolveColumns.comp.slang", stage = "compute", entry = "computeMain", key = "shader/CatalogTurntableResolveColumns.comp" },
             { file = "CatalogTurntableShade.frag.slang", stage = "fragment", entry = "fragmentMain", key = "shader/CatalogTurntableShade.frag" },
+            { file = "CatalogMacroBakeHeightfield.comp.slang", stage = "compute", entry = "computeMain", key = "shader/CatalogMacroBakeHeightfield.comp" },
+            { file = "CatalogMacroBakeOcclusion.comp.slang", stage = "compute", entry = "computeMain", key = "shader/CatalogMacroBakeOcclusion.comp" },
+            { file = "CatalogMacroSubdivideQuadtree.comp.slang", stage = "compute", entry = "computeMain", key = "shader/CatalogMacroSubdivideQuadtree.comp" },
+            { file = "CatalogMacroSkyBackdrop.frag.slang", stage = "fragment", entry = "fragmentMain", key = "shader/CatalogMacroSkyBackdrop.frag" },
+            { file = "CatalogMacroLandscape.vert.slang", stage = "vertex", entry = "vertexMain", key = "shader/CatalogMacroLandscape.vert" },
+            { file = "CatalogMacroLandscape.frag.slang", stage = "fragment", entry = "fragmentMain", key = "shader/CatalogMacroLandscape.frag" },
         }
 
         local resolvedModificationCache = {}

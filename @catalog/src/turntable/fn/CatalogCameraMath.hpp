@@ -20,6 +20,17 @@ struct CatalogCameraBasis {
 
 [[nodiscard]] inline CatalogCameraState frameCameraForSpecimen(const CatalogSpecimenDescriptor& specimen) noexcept {
     constexpr float degreesToRadians = std::numbers::pi_v<float> / 180.0f;
+    if (specimen.isMacroLandscape) {
+        return CatalogCameraState{
+            .targetMeters = {0.0f, specimen.defaultTargetHeightMeters, 0.0f},
+            .azimuthRadians = specimen.defaultCameraAzimuthDegrees * degreesToRadians,
+            .elevationRadians = specimen.defaultCameraElevationDegrees * degreesToRadians,
+            .distanceMeters = specimen.defaultCameraDistanceMeters,
+            .minimumDistanceMeters = 15.0f,
+            .maximumDistanceMeters = 18000.0f,
+            .verticalFieldOfViewRadians = 42.0f * degreesToRadians,
+        };
+    }
     const float minimumExtent =
         std::min({specimen.boundingBoxHalfExtentsMeters.x, specimen.boundingBoxHalfExtentsMeters.y,
                   specimen.boundingBoxHalfExtentsMeters.z});
@@ -78,10 +89,30 @@ inline void panCatalogCamera(CatalogCameraState& camera, float deltaHorizontalPi
         std::max(viewportHeightPixels, 240.0f);
     camera.targetMeters -= basis.rightUnit * (deltaHorizontalPixels * worldUnitsPerPixel);
     camera.targetMeters += basis.upUnit * (deltaVerticalPixels * worldUnitsPerPixel);
-    const float clampHorizontal = camera.maximumDistanceMeters * 0.45f;
+    const bool isMacroScale = camera.maximumDistanceMeters >= 5000.0f;
+    const float clampHorizontal = isMacroScale ? 5400.0f : (camera.maximumDistanceMeters * 0.45f);
+    const float clampMinimumY = isMacroScale ? -120.0f : -2.0f;
+    const float clampMaximumY = isMacroScale ? 4500.0f : (camera.maximumDistanceMeters * 0.45f);
     camera.targetMeters.x = std::clamp(camera.targetMeters.x, -clampHorizontal, clampHorizontal);
     camera.targetMeters.z = std::clamp(camera.targetMeters.z, -clampHorizontal, clampHorizontal);
-    camera.targetMeters.y = std::clamp(camera.targetMeters.y, -2.0f, camera.maximumDistanceMeters * 0.45f);
+    camera.targetMeters.y = std::clamp(camera.targetMeters.y, clampMinimumY, clampMaximumY);
+}
+
+inline void flyCatalogCamera(CatalogCameraState& camera, float forwardInput, float rightInput, float verticalInput,
+                             float speedMultiplier, float deltaSeconds) noexcept {
+    if (deltaSeconds <= 0.0f || (forwardInput == 0.0f && rightInput == 0.0f && verticalInput == 0.0f)) {
+        return;
+    }
+    const CatalogCameraBasis basis = computeCatalogCameraBasis(camera);
+    const float baseSpeedMetersPerSecond = std::clamp(camera.distanceMeters * 0.48f, 14.0f, 3400.0f);
+    const float displacementMeters = baseSpeedMetersPerSecond * speedMultiplier * deltaSeconds;
+    camera.targetMeters += basis.forwardUnit * (forwardInput * displacementMeters);
+    camera.targetMeters += basis.rightUnit * (rightInput * displacementMeters);
+    camera.targetMeters.y += verticalInput * displacementMeters;
+    const float clampHorizontal = camera.maximumDistanceMeters >= 5000.0f ? 5400.0f : 48.0f;
+    camera.targetMeters.x = std::clamp(camera.targetMeters.x, -clampHorizontal, clampHorizontal);
+    camera.targetMeters.z = std::clamp(camera.targetMeters.z, -clampHorizontal, clampHorizontal);
+    camera.targetMeters.y = std::clamp(camera.targetMeters.y, -120.0f, 4500.0f);
 }
 
 inline void zoomCatalogCamera(CatalogCameraState& camera, float wheelSteps) noexcept {

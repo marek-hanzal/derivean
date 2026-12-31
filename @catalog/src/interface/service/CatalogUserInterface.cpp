@@ -84,11 +84,24 @@ void CatalogUserInterface::synchronizeControls(CatalogSpecimenKind activeSpecime
     detail::setElementText(*document, "specimenBadgeTitle", activeDescriptor.displayName);
     detail::setElementText(*document, "specimenBadgeSubtitle", activeDescriptor.subtitle);
     const glm::vec3 fullDimensions = activeDescriptor.boundingBoxHalfExtentsMeters * 2.0f;
-    const std::string_view claySuffix =
-        lightingState.clayGeometryMode ? std::string_view{" · CLAY"} : std::string_view{};
-    detail::setElementText(*document, "specimenBadgeDimensions",
-                           std::format("Bounds {:.1f} x {:.1f} x {:.1f} m{}", fullDimensions.x, fullDimensions.y,
-                                       fullDimensions.z, claySuffix));
+    if (activeDescriptor.isMacroLandscape) {
+        detail::setElementText(*document, "specimenBadgeDimensions",
+                               std::format("Domain {:.1f} x {:.1f} x {:.1f} km · {}", fullDimensions.x * 0.001f,
+                                           fullDimensions.y * 0.001f, fullDimensions.z * 0.001f,
+                                           lightingState.clayGeometryMode ? "CLAY" : "Relief Tint"));
+        detail::setElementText(
+            *document, "shortcutBar",
+            "Left-Drag Orbit · Right-Drag Pan · Wheel Zoom · WASD/QE Fly · C Clay · F Frame · R Reload");
+    } else {
+        const std::string_view claySuffix =
+            lightingState.clayGeometryMode ? std::string_view{" · CLAY"} : std::string_view{};
+        detail::setElementText(*document, "specimenBadgeDimensions",
+                               std::format("Bounds {:.1f} x {:.1f} x {:.1f} m{}", fullDimensions.x, fullDimensions.y,
+                                           fullDimensions.z, claySuffix));
+        detail::setElementText(
+            *document, "shortcutBar",
+            "Left-Drag Orbit · Right-Drag Pan · Wheel Zoom · C Clay · F Frame · R Hot-Reload · S Screenshot");
+    }
     suppressingElementEvents_ = false;
 }
 

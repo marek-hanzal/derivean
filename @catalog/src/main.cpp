@@ -26,7 +26,11 @@ void printCatalogUsage() {
                 "  --camera-distance <m>  Override default camera distance in meters\n"
                 "  --camera-azimuth <deg> Override default camera azimuth in degrees\n"
                 "  --camera-elevation <d> Override default camera elevation in degrees\n"
+                "  --camera-target-x <m>  Override default camera target east X in meters\n"
                 "  --camera-target-y <m>  Override default camera target height in meters\n"
+                "  --camera-target-z <m>  Override default camera target south Z in meters\n"
+                "  --sun-azimuth <deg>    Override default sun azimuth in degrees\n"
+                "  --sun-elevation <deg>  Override default sun elevation in degrees\n"
                 "  --benchmark-reload     Also benchmark live slangc hot-reload during --render-all\n"
                 "  --help                 Print this usage summary\n");
 }
@@ -64,8 +68,16 @@ void printCatalogUsage() {
             optionsOut.cameraAzimuthOverrideDegrees = std::strtof(argumentValues[++index], nullptr);
         } else if (argument == "--camera-elevation" && index + 1 < argumentCount) {
             optionsOut.cameraElevationOverrideDegrees = std::strtof(argumentValues[++index], nullptr);
+        } else if (argument == "--camera-target-x" && index + 1 < argumentCount) {
+            optionsOut.cameraTargetXOverrideMeters = std::strtof(argumentValues[++index], nullptr);
         } else if (argument == "--camera-target-y" && index + 1 < argumentCount) {
             optionsOut.cameraTargetHeightOverrideMeters = std::strtof(argumentValues[++index], nullptr);
+        } else if (argument == "--camera-target-z" && index + 1 < argumentCount) {
+            optionsOut.cameraTargetZOverrideMeters = std::strtof(argumentValues[++index], nullptr);
+        } else if (argument == "--sun-azimuth" && index + 1 < argumentCount) {
+            optionsOut.sunAzimuthOverrideDegrees = std::strtof(argumentValues[++index], nullptr);
+        } else if (argument == "--sun-elevation" && index + 1 < argumentCount) {
+            optionsOut.sunElevationOverrideDegrees = std::strtof(argumentValues[++index], nullptr);
         } else {
             std::fprintf(stderr, "[catalog] Unknown or incomplete argument: %s\n", argumentValues[index]);
             return false;
