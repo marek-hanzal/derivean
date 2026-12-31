@@ -24,6 +24,7 @@ struct CatalogSpecimenDescriptor {
     std::uint32_t defaultMatterClass = 0U;
     bool usesVolumeStackLandform = false;
     bool isMacroLandscape = false;
+    std::uint32_t macroReliefRegimeIndex = 0U;
 };
 
 } // namespace derivean::catalog

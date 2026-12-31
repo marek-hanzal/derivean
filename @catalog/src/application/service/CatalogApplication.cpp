@@ -1,4 +1,4 @@
-// Cohesive CatalogApplication orchestration (321 lines): owns subsystem lifecycle, specimen & Clay Mode switching,
+// Cohesive CatalogApplication orchestration (322 lines): owns subsystem lifecycle, specimen & Clay Mode switching,
 // runtime CLI camera/lighting overrides, live shader hot-reload, screenshot export, and frame dispatch across both
 // turntable specimens and the adaptive macro landscape renderer.
 #include "application/service/CatalogApplication.hpp"
@@ -252,11 +252,12 @@ bool CatalogApplication::recordTurntableAndOverlay(SDL_GPUCommandBuffer* command
     const SDL_Rect turntableRectangle = userInterface_.computeTurntableViewportPixelsForTarget(
         targetWidthPixels, targetHeightPixels, hideUserInterface);
     bool recorded = false;
-    if (lookupCatalogSpecimen(activeSpecimen_).isMacroLandscape) {
+    const CatalogSpecimenDescriptor& activeDescriptor = lookupCatalogSpecimen(activeSpecimen_);
+    if (activeDescriptor.isMacroLandscape) {
         const CatalogMacroLandscapeUniforms macroUniforms = packCatalogMacroLandscapeUniforms(
             cameraState_, lightingState_, static_cast<float>(turntableRectangle.x),
             static_cast<float>(turntableRectangle.y), static_cast<float>(turntableRectangle.w),
-            static_cast<float>(turntableRectangle.h));
+            static_cast<float>(turntableRectangle.h), activeDescriptor.macroReliefRegimeIndex);
         recorded = macroLandscapeRenderer_.recordFrame(commandBuffer, colorTarget, targetWidthPixels,
                                                        targetHeightPixels, macroUniforms, turntableRectangle);
     } else {

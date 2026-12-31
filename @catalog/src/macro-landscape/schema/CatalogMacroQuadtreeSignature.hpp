@@ -20,6 +20,7 @@ struct CatalogMacroQuadtreeSignature {
     float targetQuadPixels = 0.0f;
     std::uint32_t maximumLeafPatches = 0U;
     std::uint32_t maximumSubdivideLevel = 0U;
+    std::uint32_t macroReliefRegimeIndex = 0U;
     std::uint64_t elevationCacheRevision = 0U;
     std::uint64_t hotReloadGeneration = 0U;
 

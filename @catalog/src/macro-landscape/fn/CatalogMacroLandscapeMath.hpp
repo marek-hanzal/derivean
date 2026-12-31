@@ -35,7 +35,8 @@ namespace derivean::catalog {
 
 [[nodiscard]] inline CatalogMacroLandscapeUniforms packCatalogMacroLandscapeUniforms(
     const CatalogCameraState& camera, const CatalogLightingState& lighting, float viewportOriginX,
-    float viewportOriginY, float viewportWidthPixels, float viewportHeightPixels) noexcept {
+    float viewportOriginY, float viewportWidthPixels, float viewportHeightPixels,
+    std::uint32_t macroReliefRegimeIndex = 0U) noexcept {
     const CatalogCameraBasis cameraBasis = computeCatalogCameraBasis(camera);
     const CatalogStudioLightingRig lightingRig = evaluateCatalogStudioLightingRig(lighting);
 
@@ -63,7 +64,7 @@ namespace derivean::catalog {
         .frustumPlanes = buildMacroPerspectiveFrustumPlanes(cameraBasis, verticalHalfTangent, aspectRatio,
                                                             catalogMacroNearPlaneMeters, 34000.0f),
         .shadingAndBudgetFlags = {lighting.clayGeometryMode ? 1U : 0U, catalogMacroMaximumLeafPatches,
-                                  catalogMacroMaximumSubdivideLevel, 0U},
+                                  catalogMacroMaximumSubdivideLevel, macroReliefRegimeIndex},
         .aerialPerspectiveParameters = {850.0f, 28000.0f, 0.30f, 0.0f},
         .sculptureTuningParameters = {1.0f, 1.0f, 1.0f, 0.0f},
         .reservedParameters = {0.0f, 0.0f, 0.0f, 0.0f},
@@ -87,6 +88,7 @@ namespace derivean::catalog {
         .targetQuadPixels = macroUniforms.groundBounceIrradianceAndTargetPixels.w,
         .maximumLeafPatches = macroUniforms.shadingAndBudgetFlags.y,
         .maximumSubdivideLevel = macroUniforms.shadingAndBudgetFlags.z,
+        .macroReliefRegimeIndex = macroUniforms.shadingAndBudgetFlags.w,
         .elevationCacheRevision = elevationCacheRevision,
         .hotReloadGeneration = hotReloadGeneration,
     };

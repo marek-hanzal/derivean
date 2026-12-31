@@ -47,21 +47,33 @@ CatalogMacroLandscapeVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID
     const float2 domainHorizontalMeters =
         patchOriginMeters + float2(float(eastIndex), float(southIndex)) * vertexSpacingMeters;
 
-    const float macroElevationMeters = sampleMacroElevationFp32Bilinear(macroElevationTexture, domainHorizontalMeters);
+    const float bilinearElevationMeters = sampleMacroElevationFp32Bilinear(macroElevationTexture, domainHorizontalMeters);
     const float rockExposure =
         macroNormalOcclusionTexture.SampleLevel(saturate(domainHorizontalToCacheNormalized(domainHorizontalMeters)), 0.0).z;
 
     // Use continuous eye-distance filter width so neighboring LOD patches agree exactly on shared border vertices!
-    const float3 macroPositionMeters = float3(domainHorizontalMeters.x, macroElevationMeters, domainHorizontalMeters.y);
-    const float eyeDistanceMeters = max(length(macroUniforms.cameraOriginAndVerticalHalfTangent.xyz - macroPositionMeters), 4.0);
+    const float3 referencePositionMeters = float3(domainHorizontalMeters.x, bilinearElevationMeters, domainHorizontalMeters.y);
+    const float eyeDistanceMeters =
+        max(length(macroUniforms.cameraOriginAndVerticalHalfTangent.xyz - referencePositionMeters), 4.0);
+    // Smoothly transition to C2 Cubic B-Spline FP32 height at close range to eliminate 4.88 m diagonal grid facets.
+    const float cubicElevationWeight = 1.0 - smoothstep(1800.0, 2400.0, eyeDistanceMeters);
+    const float macroElevationMeters =
+        cubicElevationWeight > 0.001
+            ? lerp(bilinearElevationMeters, sampleMacroElevationFp32Cubic(macroElevationTexture, domainHorizontalMeters),
+                   cubicElevationWeight)
+            : bilinearElevationMeters;
+
     const float viewportHeightPixels = max(macroUniforms.cameraUpUnitAndViewportHeightPixels.w, 240.0);
     const float vertexFilterWidthMeters =
         clamp(eyeDistanceMeters * (2.0 * macroUniforms.cameraOriginAndVerticalHalfTangent.w) / viewportHeightPixels * 1.15,
               0.12, 16.0);
 
+    const uint reliefRegimeIndex = macroUniforms.shadingAndBudgetFlags.w;
+    const float regimeDipTangent = resolveMacroRegimeDipTangent(reliefRegimeIndex);
     float strataPhase = 0.0;
-    const float fineDetailMeters = evaluateFineStructuralDetailMeters(
-        domainHorizontalMeters, macroElevationMeters, rockExposure, 0.78, vertexFilterWidthMeters, strataPhase);
+    const float fineDetailMeters = evaluateCleanStructuralBeddingMeters(
+        domainHorizontalMeters, macroElevationMeters, rockExposure, regimeDipTangent, reliefRegimeIndex,
+        vertexFilterWidthMeters, strataPhase);
     float elevationMeters = max(macroElevationMeters + fineDetailMeters, 8.0);
 
     if (isSkirt) {

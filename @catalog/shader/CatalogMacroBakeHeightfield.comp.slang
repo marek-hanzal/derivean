@@ -24,11 +24,12 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float2 normalizedCoordinates = float2(float(threadIdentifier.x), float(threadIdentifier.y)) * inverseSpanIndex;
     const float2 domainHorizontalMeters = cacheNormalizedToDomainHorizontal(normalizedCoordinates);
 
-    const FoldedSlabMacroSample macroSample = evaluateFoldedSlabMacroSurface(domainHorizontalMeters);
+    const uint reliefRegimeIndex = macroUniforms.shadingAndBudgetFlags.w;
+    const FoldedSlabMacroSample macroSample = evaluateMacroReliefSurface(domainHorizontalMeters, reliefRegimeIndex);
     macroElevationTexture.Store(threadIdentifier.xy, macroSample.elevationMeters);
     macroMasksTexture.Store(threadIdentifier.xy, float4(
         macroSample.rockExposure,
         macroSample.structuralSharpness,
         macroSample.couloirIncisionMask,
-        saturate((macroSample.dipTangent - 0.5) * 1.5)));
+        saturate((macroSample.dipTangent - 0.1) * 1.1)));
 }

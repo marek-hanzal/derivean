@@ -1,5 +1,5 @@
 // Cohesive CatalogMacroLandscapeRenderer GPU resource ownership, FP32 cache bake, zero-hole adaptive quadtree
-// subdivision with stationary-camera dirty caching, and single-command Reverse-Z indirect rasterization (389 lines).
+// subdivision with stationary-camera dirty caching, and single-command Reverse-Z indirect rasterization (394 lines).
 #include "macro-landscape/service/CatalogMacroLandscapeRenderer.hpp"
 
 #include "macro-landscape/fn/CatalogMacroLandscapeMath.hpp"
@@ -174,6 +174,8 @@ void CatalogMacroLandscapeRenderer::shutdown() noexcept {
     pendingPatchIndexUploadCommit_ = false;
     pendingMacroCacheBakeCommit_ = false;
     pendingQuadtreeCacheCommit_ = false;
+    bakedMacroReliefRegimeIndex_ = 0xFFFFFFFFU;
+    pendingBakedMacroReliefRegimeIndex_ = 0xFFFFFFFFU;
     elevationCacheRevision_ = 0U;
     hotReloadGeneration_ = 0U;
     cachedQuadtreeSignature_ = {};
@@ -188,6 +190,7 @@ void CatalogMacroLandscapeRenderer::finishFrameSubmission(bool wasSubmitted) noe
         }
         if (pendingMacroCacheBakeCommit_) {
             macroCachesBaked_ = true;
+            bakedMacroReliefRegimeIndex_ = pendingBakedMacroReliefRegimeIndex_;
             ++elevationCacheRevision_;
         }
         if (pendingQuadtreeCacheCommit_) {
@@ -208,7 +211,8 @@ void CatalogMacroLandscapeRenderer::invalidateQuadtreeCache() noexcept {
 bool CatalogMacroLandscapeRenderer::bakeMacroCachesIfNeeded(SDL_GPUCommandBuffer* commandBuffer,
                                                             const CatalogMacroLandscapeUniforms& macroUniforms) {
     lastFrameBakedMacroCache_ = false;
-    if (macroCachesBaked_) {
+    const std::uint32_t requestedRegimeIndex = macroUniforms.shadingAndBudgetFlags.w;
+    if (macroCachesBaked_ && bakedMacroReliefRegimeIndex_ == requestedRegimeIndex) {
         return true;
     }
 
@@ -245,6 +249,7 @@ bool CatalogMacroLandscapeRenderer::bakeMacroCachesIfNeeded(SDL_GPUCommandBuffer
     SDL_EndGPUComputePass(occlusionPass);
 
     pendingMacroCacheBakeCommit_ = true;
+    pendingBakedMacroReliefRegimeIndex_ = requestedRegimeIndex;
     quadtreeCacheValid_ = false;
     lastFrameBakedMacroCache_ = true;
     return true;

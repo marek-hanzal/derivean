@@ -31,11 +31,19 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float eastElevationMeters = sampleMacroTexelNearest(macroElevationTexture, centerTexel + int2(1, 0)).x;
     const float northElevationMeters = sampleMacroTexelNearest(macroElevationTexture, centerTexel + int2(0, -1)).x;
     const float southElevationMeters = sampleMacroTexelNearest(macroElevationTexture, centerTexel + int2(0, 1)).x;
+    const float northWestElevationMeters = sampleMacroTexelNearest(macroElevationTexture, centerTexel + int2(-1, -1)).x;
+    const float northEastElevationMeters = sampleMacroTexelNearest(macroElevationTexture, centerTexel + int2(1, -1)).x;
+    const float southWestElevationMeters = sampleMacroTexelNearest(macroElevationTexture, centerTexel + int2(-1, 1)).x;
+    const float southEastElevationMeters = sampleMacroTexelNearest(macroElevationTexture, centerTexel + int2(1, 1)).x;
 
-    const float3 normalUnit = normalize(float3(
-        westElevationMeters - eastElevationMeters,
-        2.0 * texelSpacingMeters,
-        northElevationMeters - southElevationMeters));
+    // Isotropic 3x3 Sobel gradient eliminates diagonal grid anisotropy on steep 45-degree ridges.
+    const float slopeEastScaled =
+        (northWestElevationMeters + 2.0 * westElevationMeters + southWestElevationMeters) -
+        (northEastElevationMeters + 2.0 * eastElevationMeters + southEastElevationMeters);
+    const float slopeSouthScaled =
+        (northWestElevationMeters + 2.0 * northElevationMeters + northEastElevationMeters) -
+        (southWestElevationMeters + 2.0 * southElevationMeters + southEastElevationMeters);
+    const float3 normalUnit = normalize(float3(slopeEastScaled, 8.0 * texelSpacingMeters, slopeSouthScaled));
 
     const float4 masks = sampleMacroTexelNearest(macroMasksTexture, centerTexel);
 
@@ -47,7 +55,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         float2(-0.5, -0.8660254),
         float2(0.5, -0.8660254),
     };
-    static const float probeTexelRadii[4] = {9.0, 26.0, 68.0, 165.0};
+    static const float probeTexelRadii[4] = {10.0, 30.0, 80.0, 190.0};
 
     float skyVisibilityAccumulator = 0.0;
     [loop]

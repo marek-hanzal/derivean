@@ -1,3 +1,5 @@
+// Cohesive canonical catalog specimen and material-choice descriptor table (293 lines): defines all 14 lookdev
+// turntable and 10x10 km macro landscape presets, default camera framing, and CLI identifier lookup.
 #pragma once
 
 #include "specimen/schema/CatalogSpecimenDescriptor.hpp"
@@ -188,21 +190,58 @@ inline constexpr std::array<CatalogSpecimenDescriptor, catalogSpecimenCount> cat
         .usesVolumeStackLandform = false,
     },
     CatalogSpecimenDescriptor{
-        .kind = CatalogSpecimenKind::MacroMountainRange,
+        .kind = CatalogSpecimenKind::MacroAlpineMassif,
         .group = CatalogSpecimenGroup::MacroLandscapes,
-        .identifier = "macro_mountain_range",
-        .displayName = "Mountain Range (10×10 km)",
-        .subtitle = "Pure-geometry folded slabs, serrated crests, couloirs & talus",
-        .boundingBoxHalfExtentsMeters = {5000.0f, 1300.0f, 5000.0f},
+        .identifier = "macro_alpine_massif",
+        .displayName = "Alpine Branching Massif (10×10 km)",
+        .subtitle = "Dendritic hero massif, branching spurs, open valley & talus",
+        .boundingBoxHalfExtentsMeters = {5000.0f, 1200.0f, 5000.0f},
         .plinthRadiusMeters = 5000.0f,
         .plinthGridSpacingMeters = 500.0f,
         .defaultCameraDistanceMeters = 8400.0f,
-        .defaultCameraAzimuthDegrees = 30.0f,
-        .defaultCameraElevationDegrees = 23.0f,
-        .defaultTargetHeightMeters = 650.0f,
+        .defaultCameraAzimuthDegrees = 28.0f,
+        .defaultCameraElevationDegrees = 24.0f,
+        .defaultTargetHeightMeters = 620.0f,
         .defaultMatterClass = engine::surfaceExplorer::surfaceMatterClassIgneousGranite,
         .usesVolumeStackLandform = false,
         .isMacroLandscape = true,
+        .macroReliefRegimeIndex = 0U,
+    },
+    CatalogSpecimenDescriptor{
+        .kind = CatalogSpecimenKind::MacroErodedHighlands,
+        .group = CatalogSpecimenGroup::MacroLandscapes,
+        .identifier = "macro_eroded_highlands",
+        .displayName = "Broad Eroded Highlands (10×10 km)",
+        .subtitle = "Wide walkable ridgeways, upland shoulders & carved cirques",
+        .boundingBoxHalfExtentsMeters = {5000.0f, 950.0f, 5000.0f},
+        .plinthRadiusMeters = 5000.0f,
+        .plinthGridSpacingMeters = 500.0f,
+        .defaultCameraDistanceMeters = 8400.0f,
+        .defaultCameraAzimuthDegrees = 22.0f,
+        .defaultCameraElevationDegrees = 24.0f,
+        .defaultTargetHeightMeters = 560.0f,
+        .defaultMatterClass = engine::surfaceExplorer::surfaceMatterClassIgneousGranite,
+        .usesVolumeStackLandform = false,
+        .isMacroLandscape = true,
+        .macroReliefRegimeIndex = 1U,
+    },
+    CatalogSpecimenDescriptor{
+        .kind = CatalogSpecimenKind::MacroFaultedTableland,
+        .group = CatalogSpecimenGroup::MacroLandscapes,
+        .identifier = "macro_faulted_tableland",
+        .displayName = "Faulted Tableland Massif (10×10 km)",
+        .subtitle = "Tilted tabular benches, stepped fault scarps & gorges",
+        .boundingBoxHalfExtentsMeters = {5000.0f, 950.0f, 5000.0f},
+        .plinthRadiusMeters = 5000.0f,
+        .plinthGridSpacingMeters = 500.0f,
+        .defaultCameraDistanceMeters = 8400.0f,
+        .defaultCameraAzimuthDegrees = 32.0f,
+        .defaultCameraElevationDegrees = 25.0f,
+        .defaultTargetHeightMeters = 560.0f,
+        .defaultMatterClass = engine::surfaceExplorer::surfaceMatterClassSandstoneSedimentary,
+        .usesVolumeStackLandform = false,
+        .isMacroLandscape = true,
+        .macroReliefRegimeIndex = 2U,
     },
 }};
 
@@ -234,6 +273,15 @@ inline constexpr std::array<CatalogMaterialChoiceDescriptor, 12U> catalogMateria
 
 [[nodiscard]] inline std::optional<CatalogSpecimenKind> findCatalogSpecimenByIdentifier(
     std::string_view identifier) noexcept {
+    if (identifier == "macro_mountain_range" || identifier == "alpine") {
+        return CatalogSpecimenKind::MacroAlpineMassif;
+    }
+    if (identifier == "highlands") {
+        return CatalogSpecimenKind::MacroErodedHighlands;
+    }
+    if (identifier == "tableland") {
+        return CatalogSpecimenKind::MacroFaultedTableland;
+    }
     for (const CatalogSpecimenDescriptor& descriptor : catalogSpecimenTable) {
         if (descriptor.identifier == identifier) {
             return descriptor.kind;

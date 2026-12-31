@@ -23,10 +23,12 @@ enum class CatalogSpecimenKind : std::uint32_t {
     MaterialSphere = 8U,
     MaterialSlab = 9U,
     FracturedMaterialBlock = 10U,
-    MacroMountainRange = 11U,
+    MacroAlpineMassif = 11U,
+    MacroErodedHighlands = 12U,
+    MacroFaultedTableland = 13U,
 };
 
-inline constexpr std::uint32_t catalogSpecimenCount = 12U;
+inline constexpr std::uint32_t catalogSpecimenCount = 14U;
 
 enum class CatalogLightingPreset : std::uint32_t {
     Noon = 0U,

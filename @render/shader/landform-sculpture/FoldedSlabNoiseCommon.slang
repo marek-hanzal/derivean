@@ -1,5 +1,7 @@
-// Pure mathematical deterministic 2D lattice noise, smooth extrema, single-pass cellular ridge/couloir primitives,
-// and staggered interlocking inclined planar slab unions (zero named geological entities).
+// Pure mathematical deterministic 2D noise, isotropic 2D Simplex noise with exact analytical gradients
+// (Perlin 2001; Gustavson 2012), non-folding gradient-damped eroded multifractal (de Carpentier 2009),
+// smooth Gaussian-windowed downhill erosion wave fields (Lagae et al. 2009), and smooth extrema (Quilez 2013).
+// Strictly physical-geometric mechanisms — zero named geological entities, zero Voronoi/Worley cells.
 #pragma once
 
 uint hashSculptureUnsigned(uint value) {
@@ -32,10 +34,29 @@ float evaluateSmoothMaximum(float firstValue, float secondValue, float smoothing
     return lerp(firstValue, secondValue, blendFraction) + safeRadius * blendFraction * (1.0 - blendFraction);
 }
 
+// Non-negative smooth maximum whose smoothing radius tapers smoothly to zero when both operands approach zero,
+// preventing phantom constant elevation offsets across flat outer plains.
+float evaluateSmoothMaximumZeroPreserving(float firstValue, float secondValue, float smoothingRadius) {
+    const float dominantValue = max(firstValue, secondValue);
+    if (dominantValue <= 1.0e-5) {
+        return 0.0;
+    }
+    const float scaledRadius = smoothingRadius * smoothstep(0.0, max(smoothingRadius * 1.65, 1.0e-4), dominantValue);
+    if (scaledRadius <= 1.0e-5) {
+        return dominantValue;
+    }
+    return evaluateSmoothMaximum(firstValue, secondValue, scaledRadius);
+}
+
 float evaluateSmoothMinimum(float firstValue, float secondValue, float smoothingRadius) {
     const float safeRadius = max(smoothingRadius, 1.0e-4);
     const float blendFraction = saturate(0.5 + 0.5 * (secondValue - firstValue) / safeRadius);
     return lerp(secondValue, firstValue, blendFraction) - safeRadius * blendFraction * (1.0 - blendFraction);
+}
+
+float evaluateSmoothRamp(float signedValue, float smoothness) {
+    const float safeSmoothness = max(smoothness, 1.0e-4);
+    return 0.5 * (signedValue + sqrt(signedValue * signedValue + safeSmoothness * safeSmoothness));
 }
 
 float evaluateBeveledAbsolute(float value, float bevelWidth) {
@@ -59,14 +80,64 @@ float evaluateSculptureValueNoise2D(float2 coordinates, uint seedSalt) {
     return lerp(bottomRow, topRow, weights.y);
 }
 
-float evaluateSculptureFractalNoise2D(float2 coordinates, uint octaveCount, uint seedSalt) {
+float2 hashSimplexGradientUnit(int2 latticeCell, uint seedSalt) {
+    const float angleRadians = hashLatticeCellUnit(latticeCell, seedSalt) * 6.283185307;
+    return float2(cos(angleRadians), sin(angleRadians));
+}
+
+// Isotropic C2 2D Simplex gradient noise returning float3(value in [-1, 1], dValue/dx, dValue/dz).
+float3 evaluateSimplexNoiseWithGradient2D(float2 coordinates, uint seedSalt) {
+    static const float skewFactor = 0.366025403784;
+    static const float unskewFactor = 0.211324865405;
+
+    const float skewSum = (coordinates.x + coordinates.y) * skewFactor;
+    const float2 cellFloor = floor(coordinates + float2(skewSum, skewSum));
+    const int2 baseCell = int2(cellFloor);
+    const float unskewSum = (cellFloor.x + cellFloor.y) * unskewFactor;
+    const float2 offset0 = coordinates - cellFloor + float2(unskewSum, unskewSum);
+
+    const int2 middleStep = (offset0.x > offset0.y) ? int2(1, 0) : int2(0, 1);
+    const float2 offset1 = offset0 - float2(middleStep) + float2(unskewFactor, unskewFactor);
+    const float2 offset2 = offset0 - float2(1.0 - 2.0 * unskewFactor, 1.0 - 2.0 * unskewFactor);
+
+    const float2 gradient0 = hashSimplexGradientUnit(baseCell, seedSalt);
+    const float2 gradient1 = hashSimplexGradientUnit(baseCell + middleStep, seedSalt);
+    const float2 gradient2 = hashSimplexGradientUnit(baseCell + int2(1, 1), seedSalt);
+
+    const float radius0 = max(0.5 - dot(offset0, offset0), 0.0);
+    const float radius1 = max(0.5 - dot(offset1, offset1), 0.0);
+    const float radius2 = max(0.5 - dot(offset2, offset2), 0.0);
+
+    const float radius0Squared = radius0 * radius0;
+    const float radius1Squared = radius1 * radius1;
+    const float radius2Squared = radius2 * radius2;
+    const float radius0Fourth = radius0Squared * radius0Squared;
+    const float radius1Fourth = radius1Squared * radius1Squared;
+    const float radius2Fourth = radius2Squared * radius2Squared;
+
+    const float projection0 = dot(gradient0, offset0);
+    const float projection1 = dot(gradient1, offset1);
+    const float projection2 = dot(gradient2, offset2);
+
+    const float rawValue = radius0Fourth * projection0 + radius1Fourth * projection1 + radius2Fourth * projection2;
+    const float2 rawGradient =
+        radius0Fourth * gradient0 - (8.0 * radius0Squared * radius0 * projection0) * offset0 +
+        radius1Fourth * gradient1 - (8.0 * radius1Squared * radius1 * projection1) * offset1 +
+        radius2Fourth * gradient2 - (8.0 * radius2Squared * radius2 * projection2) * offset2;
+
+    static const float normalizationScale = 70.0;
+    return float3(rawValue * normalizationScale, rawGradient * normalizationScale);
+}
+
+float evaluateSimplexFractalNoise2D(float2 coordinates, uint octaveCount, uint seedSalt) {
     float accumulator = 0.0;
     float amplitude = 0.5;
     float totalAmplitude = 0.0;
     float2 rotatedCoordinates = coordinates;
     [loop]
     for (uint octaveIndex = 0u; octaveIndex < octaveCount; ++octaveIndex) {
-        accumulator += amplitude * evaluateSculptureValueNoise2D(rotatedCoordinates, seedSalt + octaveIndex * 19349663u);
+        accumulator +=
+            amplitude * evaluateSimplexNoiseWithGradient2D(rotatedCoordinates, seedSalt + octaveIndex * 19349663u).x;
         totalAmplitude += amplitude;
         rotatedCoordinates = float2(rotatedCoordinates.x * 1.62 - rotatedCoordinates.y * 1.24,
                                     rotatedCoordinates.x * 1.24 + rotatedCoordinates.y * 1.62);
@@ -75,120 +146,103 @@ float evaluateSculptureFractalNoise2D(float2 coordinates, uint octaveCount, uint
     return accumulator / max(totalAmplitude, 1.0e-5);
 }
 
-struct CellularCrestFieldSample {
-    float nearestFeatureDistance;
-    float edgeDistanceToBoundary;
-    float tripleJunctionWeight;
-    float nearestCellHash;
-};
+// Non-folding gradient-damped band-limited eroded Simplex multifractal (zero Voronoi, zero swirls, zero spikes).
+float3 evaluateErodedRidgedMultifractal2D(float2 domainMeters, float initialFrequencyPerMeter, uint octaveCount,
+                                          float lacunarity, float gain, float ridgeBevel, float ridgeBlend,
+                                          float derivativeWarpStrength, float slopeErosionDamping, uint seedSalt) {
+    float elevationSum = 0.0;
+    float amplitude = 0.55;
+    float normalizationSum = 0.0;
+    float2 derivativeAccumulator = float2(0.0, 0.0);
 
-// Single-pass 2D Voronoi F2-F1 cellular ridge/chute edge distance and F3-F1 trihedral horn weight.
-CellularCrestFieldSample evaluateCellularCrestField2D(float2 coordinates, float jitterStrength, uint seedSalt) {
-    const float2 cellFloor = floor(coordinates);
-    const int2 baseCell = int2(cellFloor);
-    const float2 localOffset = coordinates - cellFloor;
+    static const float cosineRotate = 0.80;
+    static const float sineRotate = 0.60;
+    float2 octavePoint = domainMeters * initialFrequencyPerMeter;
 
-    float nearestSquaredDistance = 1.0e9;
-    float secondSquaredDistance = 1.0e9;
-    float thirdSquaredDistance = 1.0e9;
-    float nearestHash = 0.0;
+    [loop]
+    for (uint octaveIndex = 0u; octaveIndex < octaveCount; ++octaveIndex) {
+        const float2 boundedWarp =
+            derivativeAccumulator * rsqrt(1.0 + dot(derivativeAccumulator, derivativeAccumulator));
+        const float2 warpedPoint = octavePoint + boundedWarp * derivativeWarpStrength;
+        const float3 simplexSample =
+            evaluateSimplexNoiseWithGradient2D(warpedPoint, seedSalt + octaveIndex * 2654435761u);
+
+        const float signedValue = simplexSample.x;
+        const float2 rawGradient = simplexSample.yz;
+
+        const float safeBevel = max(ridgeBevel, 0.14);
+        const float hyperbolicRoot = sqrt(signedValue * signedValue + safeBevel * safeBevel);
+        const float ridgeSignal = saturate(1.0 - (hyperbolicRoot - safeBevel));
+        const float2 ridgeGradient = -(signedValue / hyperbolicRoot) * rawGradient;
+
+        const float smoothSignal = signedValue * 0.5 + 0.5;
+        const float2 smoothGradient = rawGradient * 0.5;
+
+        const float blendedSignal = lerp(smoothSignal, ridgeSignal, ridgeBlend);
+        const float2 blendedGradient = lerp(smoothGradient, ridgeGradient, ridgeBlend);
+
+        const float slopeEnergy = dot(derivativeAccumulator, derivativeAccumulator);
+        const float erosionDampFactor = 1.0 / (1.0 + slopeErosionDamping * slopeEnergy);
+        const float elevationSupport = (octaveIndex == 0u) ? 1.0 : lerp(0.38, 1.0, saturate(elevationSum * 1.55));
+        const float octaveWeight = amplitude * erosionDampFactor * elevationSupport;
+
+        elevationSum += blendedSignal * octaveWeight;
+        normalizationSum += amplitude;
+        if (octaveIndex < 2u) {
+            derivativeAccumulator += blendedGradient * (amplitude * 0.65);
+        }
+
+        octavePoint = float2(octavePoint.x * cosineRotate - octavePoint.y * sineRotate,
+                             octavePoint.x * sineRotate + octavePoint.y * cosineRotate) *
+                      lacunarity;
+        amplitude *= gain;
+    }
+
+    return float3(saturate(elevationSum / max(normalizationSum, 1.0e-5)), derivativeAccumulator);
+}
+
+// Smooth Gaussian-windowed downhill chute/rib erosion wave field (zero Voronoi cells, zero singularities).
+float evaluateDownhillGullyErosion2D(float2 domainMeters, float2 localGradientEastSouth, float cellSpacingMeters,
+                                     float gullyWaveNumber, uint seedSalt) {
+    const float slopeMagnitudeSquared = dot(localGradientEastSouth, localGradientEastSouth);
+    if (slopeMagnitudeSquared < 1.0e-6) {
+        return 0.0;
+    }
+    const float inverseSlopeLength = rsqrt(slopeMagnitudeSquared);
+    const float2 downslopeUnit = -localGradientEastSouth * inverseSlopeLength;
+    const float2 contourUnit = float2(-downslopeUnit.y, downslopeUnit.x);
+
+    const float2 scaledCoordinates = domainMeters / max(cellSpacingMeters, 20.0);
+    const float2 baseCellFloor = floor(scaledCoordinates);
+    const int2 baseCell = int2(baseCellFloor);
+
+    float weightedWaveSum = 0.0;
+    float totalWeight = 0.0;
 
     [unroll]
     for (int offsetY = -1; offsetY <= 1; ++offsetY) {
         [unroll]
         for (int offsetX = -1; offsetX <= 1; ++offsetX) {
             const int2 neighborCell = baseCell + int2(offsetX, offsetY);
-            const float2 cellJitter = hashLatticeCellUnitPair(neighborCell, seedSalt);
-            const float2 featureOffset = float2(float(offsetX), float(offsetY)) +
-                                         lerp(float2(0.5, 0.5), cellJitter, jitterStrength) - localOffset;
-            const float distanceSquared = dot(featureOffset, featureOffset);
-            if (distanceSquared < nearestSquaredDistance) {
-                thirdSquaredDistance = secondSquaredDistance;
-                secondSquaredDistance = nearestSquaredDistance;
-                nearestSquaredDistance = distanceSquared;
-                nearestHash = cellJitter.x;
-            } else if (distanceSquared < secondSquaredDistance) {
-                thirdSquaredDistance = secondSquaredDistance;
-                secondSquaredDistance = distanceSquared;
-            } else if (distanceSquared < thirdSquaredDistance) {
-                thirdSquaredDistance = distanceSquared;
+            const float2 jitter = hashLatticeCellUnitPair(neighborCell, seedSalt);
+            const float2 cellCenterNormalized = float2(neighborCell) + float2(0.18, 0.18) + jitter * 0.64;
+            const float2 deltaNormalized = scaledCoordinates - cellCenterNormalized;
+            const float squaredRadius = dot(deltaNormalized, deltaNormalized);
+            if (squaredRadius < 1.44) {
+                const float falloff = 1.0 - squaredRadius * (1.0 / 1.44);
+                const float cubicWindow = falloff * falloff * falloff;
+                const float2 deltaMeters = deltaNormalized * cellSpacingMeters;
+                const float acrossChuteMeters = dot(deltaMeters, contourUnit);
+                const float alongSlopeMeters = dot(deltaMeters, downslopeUnit);
+                const float randomPhase = hashLatticeCellUnit(neighborCell, seedSalt ^ 0x6C8E9CF5u) * 6.283185307;
+                const float waveArgument =
+                    acrossChuteMeters * gullyWaveNumber + sin(alongSlopeMeters * gullyWaveNumber * 0.22) * 0.55 +
+                    randomPhase;
+                weightedWaveSum += cos(waveArgument) * cubicWindow;
+                totalWeight += cubicWindow;
             }
         }
     }
 
-    const float nearestDistance = sqrt(max(nearestSquaredDistance, 0.0));
-    const float secondDistance = sqrt(max(secondSquaredDistance, 0.0));
-    const float thirdDistance = sqrt(max(thirdSquaredDistance, 0.0));
-
-    CellularCrestFieldSample result;
-    result.nearestFeatureDistance = nearestDistance;
-    result.edgeDistanceToBoundary = max(secondDistance - nearestDistance, 0.0);
-    result.tripleJunctionWeight = saturate(1.0 - max(thirdDistance - nearestDistance, 0.0) * 1.9);
-    result.nearestCellHash = nearestHash;
-    return result;
-}
-
-// Evaluates bold, organically staggered, overlapping tilted triangular stone slabs via 3x3 neighborhood union.
-// Each plate features a broad planar dip-slope leaning at ~32-44 deg, a steep angular scarp cliff on the opposite side,
-// randomized per-plate strike yaw (+/-14 deg), and sharp faceted triangular wings so slabs interlock naturally.
-void evaluateOverlappingTiltedSlabField(float alongStrikeMeters, float acrossStrikeMeters, float strikeSpacingMeters,
-                                        float dipSpacingMeters, float dipWidthRatio, float scarpWidthRatio,
-                                        float slabPeakHeightMeters, uint seedSalt, out float slabHeightMetersOut,
-                                        out float scarpEdgeMaskOut) {
-    const float normalizedAlong = alongStrikeMeters / max(strikeSpacingMeters, 1.0);
-    const float normalizedAcross = acrossStrikeMeters / max(dipSpacingMeters, 1.0);
-    const int baseRow = int(floor(normalizedAcross));
-    const int baseColumn = int(floor(normalizedAlong));
-
-    float maximumSlabHeight = 0.0;
-    float maximumScarpEdge = 0.0;
-
-    [unroll]
-    for (int rowDelta = -1; rowDelta <= 1; ++rowDelta) {
-        const int rowIndex = baseRow + rowDelta;
-        [unroll]
-        for (int columnDelta = -1; columnDelta <= 1; ++columnDelta) {
-            const int columnIndex = baseColumn + columnDelta;
-            const float2 jitterPosition = hashLatticeCellUnitPair(int2(columnIndex, rowIndex), seedSalt);
-            const float2 jitterShape = hashLatticeCellUnitPair(int2(columnIndex * 7 + 11, rowIndex * 5 - 3), seedSalt ^ 0x6A09E6u);
-
-            const float centerAlong = float(columnIndex) + 0.14 + jitterPosition.x * 0.72;
-            const float centerAcross = float(rowIndex) + 0.14 + jitterPosition.y * 0.72;
-
-            const float rawDeltaAlong = normalizedAlong - centerAlong;
-            const float rawDeltaAcross = normalizedAcross - centerAcross;
-
-            // Organic per-plate strike rotation (+/-15 deg) eliminates stadium-seating row regularity.
-            const float yawAngle = (jitterShape.x - 0.5) * 0.52;
-            const float cosineYaw = cos(yawAngle);
-            const float sineYaw = sin(yawAngle);
-            const float localAlong = rawDeltaAlong * cosineYaw + rawDeltaAcross * sineYaw;
-            const float localAcross = -rawDeltaAlong * sineYaw + rawDeltaAcross * cosineYaw;
-
-            const float plateDipWidth = dipWidthRatio * lerp(0.82, 1.24, jitterShape.y);
-            const float plateScarpWidth = scarpWidthRatio * lerp(0.72, 1.15, jitterPosition.x);
-            const float dipRamp = 1.0 + localAcross / max(plateDipWidth, 0.25);
-            const float scarpFace = 1.0 - localAcross / max(plateScarpWidth, 0.12);
-            const float acrossProfile = evaluateSmoothMinimum(dipRamp, scarpFace, 0.022);
-
-            // Asymmetric angular triangular plate wings along strike (interlocking tilted structural fins).
-            const float leftWingSpan = lerp(0.62, 1.05, jitterShape.x);
-            const float rightWingSpan = lerp(0.62, 1.05, jitterShape.y);
-            const float wingSlope = localAlong < 0.0 ? (-localAlong / leftWingSpan) : (localAlong / rightWingSpan);
-            const float beveledWing = sqrt(wingSlope * wingSlope + 0.0005) - 0.022;
-            const float strikeTaper = 1.10 - beveledWing;
-
-            // Crisp faceted planar tilted stone plate union with chiseled intersection creases.
-            const float plateProfile = saturate(evaluateSmoothMinimum(acrossProfile, strikeTaper, 0.032));
-            const float plateScale = lerp(0.56, 1.24, jitterShape.y);
-            const float plateElevation = plateProfile * slabPeakHeightMeters * plateScale;
-            maximumSlabHeight = evaluateSmoothMaximum(maximumSlabHeight, plateElevation, slabPeakHeightMeters * 0.026);
-
-            const float crestLineWeight = 1.0 - smoothstep(0.0, 0.16, abs(localAcross));
-            maximumScarpEdge = max(maximumScarpEdge, crestLineWeight * saturate(plateProfile * 1.45));
-        }
-    }
-
-    slabHeightMetersOut = maximumSlabHeight;
-    scarpEdgeMaskOut = maximumScarpEdge;
+    return weightedWaveSum / max(totalWeight, 1.0e-4);
 }

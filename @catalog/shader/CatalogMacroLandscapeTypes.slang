@@ -87,6 +87,56 @@ float sampleMacroElevationFp32Nearest(Sampler2D elevationTexture, float2 domainH
     return sampleMacroTexelNearest(elevationTexture, int2(round(texelCoordinate))).x;
 }
 
+void computeCubicBSplineWeights(float2 fraction, out float2 weight0Out, out float2 weight1Out, out float2 weight2Out,
+                                out float2 weight3Out) {
+    const float2 fractionSquared = fraction * fraction;
+    const float2 fractionCubed = fractionSquared * fraction;
+    const float2 oneMinus = float2(1.0, 1.0) - fraction;
+
+    weight0Out = (1.0 / 6.0) * oneMinus * oneMinus * oneMinus;
+    weight1Out = (1.0 / 6.0) * (3.0 * fractionCubed - 6.0 * fractionSquared + float2(4.0, 4.0));
+    weight2Out = (1.0 / 6.0) * (-3.0 * fractionCubed + 3.0 * fractionSquared + 3.0 * fraction + float2(1.0, 1.0));
+    weight3Out = (1.0 / 6.0) * fractionCubed;
+}
+
+// Exact 16-tap FP32 Cubic B-Spline elevation sampling from R32_FLOAT (C2-smooth, zero overshoot, eliminates diagonal
+// 4.88 m bilinear ridge creases at close inspection while staying bit-identical across shared patch edges).
+float sampleMacroElevationFp32Cubic(Sampler2D elevationTexture, float2 domainHorizontalMeters) {
+    const float maxTexelFloat = float(catalogMacroHeightfieldDimension - 1u);
+    const float2 texelCoordinate = saturate(domainHorizontalToCacheNormalized(domainHorizontalMeters)) * maxTexelFloat;
+    const int2 baseTexel = int2(floor(texelCoordinate));
+    float2 weight0 = float2(0.0, 0.0);
+    float2 weight1 = float2(0.0, 0.0);
+    float2 weight2 = float2(0.0, 0.0);
+    float2 weight3 = float2(0.0, 0.0);
+    computeCubicBSplineWeights(texelCoordinate - float2(baseTexel), weight0, weight1, weight2, weight3);
+
+    const float weightsEast[4] = {weight0.x, weight1.x, weight2.x, weight3.x};
+    const float weightsSouth[4] = {weight0.y, weight1.y, weight2.y, weight3.y};
+    float weightedElevation = 0.0;
+    [unroll]
+    for (int rowOffset = -1; rowOffset <= 2; ++rowOffset) {
+        float rowElevation = 0.0;
+        [unroll]
+        for (int columnOffset = -1; columnOffset <= 2; ++columnOffset) {
+            rowElevation += sampleMacroTexelNearest(elevationTexture, baseTexel + int2(columnOffset, rowOffset)).x *
+                            weightsEast[columnOffset + 1];
+        }
+        weightedElevation += rowElevation * weightsSouth[rowOffset + 1];
+    }
+    return weightedElevation;
+}
+
+float resolveMacroRegimeDipTangent(uint reliefRegimeIndex) {
+    if (reliefRegimeIndex == reliefRegimeSteppedBlockEscarpments) {
+        return 0.14;
+    }
+    if (reliefRegimeIndex == reliefRegimeDiffusiveUplandMassif) {
+        return 0.45;
+    }
+    return 0.72;
+}
+
 // Fast 4-bilinear-tap cubic B-spline filter for RGBA16F normal+AO cache at close-up (eliminates 4.88 m bilinear diamonds).
 float4 sampleMacroAttributesCubic(Sampler2D attributeTexture, float2 domainHorizontalMeters) {
     const float dimension = float(catalogMacroHeightfieldDimension);
@@ -94,15 +144,11 @@ float4 sampleMacroAttributesCubic(Sampler2D attributeTexture, float2 domainHoriz
     const float2 normalized = saturate(domainHorizontalToCacheNormalized(domainHorizontalMeters));
     const float2 texelSpace = normalized * (dimension - 1.0) + float2(0.5, 0.5);
     const float2 centerTexel = floor(texelSpace - float2(0.5, 0.5)) + float2(0.5, 0.5);
-    const float2 fraction = texelSpace - centerTexel;
-    const float2 fractionSquared = fraction * fraction;
-    const float2 fractionCubed = fractionSquared * fraction;
-
-    const float2 oneMinus = float2(1.0, 1.0) - fraction;
-    const float2 weight0 = (1.0 / 6.0) * oneMinus * oneMinus * oneMinus;
-    const float2 weight1 = (1.0 / 6.0) * (3.0 * fractionCubed - 6.0 * fractionSquared + float2(4.0, 4.0));
-    const float2 weight2 = (1.0 / 6.0) * (-3.0 * fractionCubed + 3.0 * fractionSquared + 3.0 * fraction + float2(1.0, 1.0));
-    const float2 weight3 = (1.0 / 6.0) * fractionCubed;
+    float2 weight0 = float2(0.0, 0.0);
+    float2 weight1 = float2(0.0, 0.0);
+    float2 weight2 = float2(0.0, 0.0);
+    float2 weight3 = float2(0.0, 0.0);
+    computeCubicBSplineWeights(texelSpace - centerTexel, weight0, weight1, weight2, weight3);
 
     const float2 pairLow = weight0 + weight1;
     const float2 pairHigh = weight2 + weight3;

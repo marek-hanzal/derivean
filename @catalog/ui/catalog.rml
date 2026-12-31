@@ -36,7 +36,9 @@
 
         <div class="sectionGroup">
             <div class="sectionTitle">MACRO LANDSCAPES</div>
-            <button id="specimen_macro_mountain_range" class="specimenButton">Mountain Range (10×10 km)</button>
+            <button id="specimen_macro_alpine_massif" class="specimenButton">Alpine Branching Massif</button>
+            <button id="specimen_macro_eroded_highlands" class="specimenButton">Broad Eroded Highlands</button>
+            <button id="specimen_macro_faulted_tableland" class="specimenButton">Faulted Tableland Massif</button>
         </div>
 
         <div class="sectionGroup">

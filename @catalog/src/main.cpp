@@ -17,6 +17,7 @@ void printCatalogUsage() {
     std::fprintf(
         stdout, "Usage: derivean-catalog [options]\n"
                 "  --specimen <id>        Start with or render only the specified specimen identifier\n"
+                "  --macro-variant <name> Select 10x10 km macro variant (alpine, highlands, tableland)\n"
                 "  --render-all <dir>     Headless self-verification: render specimens to PNGs and report timings\n"
                 "  --no-ui                Hide left sidebar and HUD overlays (pure 3D turntable viewport)\n"
                 "  --clay                 Enable neutral matte grey Clay Mode shading without textures or normal maps\n"
@@ -53,6 +54,20 @@ void printCatalogUsage() {
             optionsOut.renderAllOutputDirectory = std::filesystem::path(argumentValues[++index]);
         } else if (argument == "--specimen" && index + 1 < argumentCount) {
             optionsOut.singleSpecimenIdentifier = std::string(argumentValues[++index]);
+        } else if (argument == "--macro-variant" && index + 1 < argumentCount) {
+            const std::string_view variantName = argumentValues[++index];
+            if (variantName == "alpine" || variantName == "macro_alpine_massif" ||
+                variantName == "macro_mountain_range") {
+                optionsOut.singleSpecimenIdentifier = "macro_alpine_massif";
+            } else if (variantName == "highlands" || variantName == "macro_eroded_highlands") {
+                optionsOut.singleSpecimenIdentifier = "macro_eroded_highlands";
+            } else if (variantName == "tableland" || variantName == "macro_faulted_tableland") {
+                optionsOut.singleSpecimenIdentifier = "macro_faulted_tableland";
+            } else {
+                std::fprintf(stderr, "[catalog] Unknown --macro-variant: %s (expected alpine, highlands, tableland)\n",
+                             argumentValues[index]);
+                return false;
+            }
         } else if (argument == "--width" && index + 1 < argumentCount) {
             optionsOut.viewportWidthPixels =
                 static_cast<std::uint32_t>(std::max(320L, std::strtol(argumentValues[++index], nullptr, 10)));

@@ -94,6 +94,8 @@ class CatalogMacroLandscapeRenderer {
     bool pendingPatchIndexUploadCommit_ = false;
     bool pendingMacroCacheBakeCommit_ = false;
     bool pendingQuadtreeCacheCommit_ = false;
+    std::uint32_t bakedMacroReliefRegimeIndex_ = 0xFFFFFFFFU;
+    std::uint32_t pendingBakedMacroReliefRegimeIndex_ = 0xFFFFFFFFU;
     std::uint64_t elevationCacheRevision_ = 0U;
     std::uint64_t hotReloadGeneration_ = 0U;
     CatalogMacroQuadtreeSignature cachedQuadtreeSignature_{};

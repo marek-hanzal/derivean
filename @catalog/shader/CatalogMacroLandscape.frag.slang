@@ -23,10 +23,11 @@ struct CatalogMacroLandscapeFragmentInput {
     float macroElevationMeters : TEXCOORD2;
 };
 
-// Hybrid local analytical strata shadow + 22-step deterministic FP32 long-range (up to 6.8 km) directional self-shadow.
+// Hybrid local analytical strata shadow + 24-step deterministic FP32 long-range (up to 7.2 km) directional self-shadow.
 float evaluateMacroDirectionalShadowVisibility(float2 domainHorizontalMeters, float macroElevationMeters,
                                                float centerDetailMeters, float2 macroSlopeEastSouth,
                                                float3 geometricNormalUnit, float rockExposure,
+                                               uint reliefRegimeIndex, float regimeDipTangent,
                                                float pixelFootprintMeters) {
     const float3 sunDirectionUnit = macroUniforms.sunDirectionAndElevationSine.xyz;
     if (dot(geometricNormalUnit, sunDirectionUnit) <= 0.002) {
@@ -43,7 +44,7 @@ float evaluateMacroDirectionalShadowVisibility(float2 domainHorizontalMeters, fl
 
     // Stage 1: Zero-texture-fetch local analytical strata-ledge self-shadow (1 m .. 18 m) using smooth planar macro
     // slope projection so 4.88 m heightfield texel steps NEVER cause self-shadow triangle artifacts at close-up!
-    if (pixelFootprintMeters < 1.1 && rockExposure > 0.05) {
+    if (pixelFootprintMeters < 1.1 && rockExposure > 0.18) {
         const float macroSlopeAlongSun = dot(macroSlopeEastSouth, sunHorizontalUnit);
         const float relativeRaySlope = sunSlope - macroSlopeAlongSun;
         float localDistanceMeters = max(pixelFootprintMeters * 2.2, 1.0);
@@ -53,9 +54,9 @@ float evaluateMacroDirectionalShadowVisibility(float2 domainHorizontalMeters, fl
             const float2 probeDomain = domainHorizontalMeters + sunHorizontalUnit * localDistanceMeters;
             const float projectedMacroMeters = macroElevationMeters + macroSlopeAlongSun * localDistanceMeters;
             float unusedStrataPhase = 0.0;
-            const float probeDetailMeters = evaluateFineStructuralDetailMeters(
-                probeDomain, projectedMacroMeters, rockExposure, 0.78, max(pixelFootprintMeters, 0.20),
-                unusedStrataPhase);
+            const float probeDetailMeters = evaluateCleanStructuralBeddingMeters(
+                probeDomain, projectedMacroMeters, rockExposure, regimeDipTangent, reliefRegimeIndex,
+                max(pixelFootprintMeters, 0.20), unusedStrataPhase);
             const float clearanceMeters =
                 (centerDetailMeters + localBiasMeters + localDistanceMeters * relativeRaySlope) - probeDetailMeters;
             if (clearanceMeters < 0.0) {
@@ -66,34 +67,51 @@ float evaluateMacroDirectionalShadowVisibility(float2 domainHorizontalMeters, fl
         }
     }
 
-    // Stage 2: Smooth deterministic long-range FP32 march (22 m .. 6,800 m): bilinear on first 3 near steps
-    // (eliminating 4.88 m vertical barcode striping on steep sunlit cliffs) + nearest on far steps (> 100 m).
+    // Stage 2: Smooth deterministic long-range FP32 march (10 m .. 7,200 m): 56 tight bilinear steps with
+    // midpoint grazing refinement so cast shadow edges are silky-smooth with zero discrete raymarch staircases.
     const float surfaceElevationMeters = max(macroElevationMeters + centerDetailMeters, 8.0);
-    const float slopeBiasBoostMeters = clamp(length(macroSlopeEastSouth) * 2.2, 0.0, 6.5);
-    const float longRangeBiasMeters = clamp(pixelFootprintMeters * 1.4, 3.2, 14.0) + slopeBiasBoostMeters;
-    float marchDistanceMeters = max(22.0, pixelFootprintMeters * 4.2);
+    const float slopeBiasBoostMeters = clamp(length(macroSlopeEastSouth) * 1.6, 0.0, 4.8);
+    const float longRangeBiasMeters = clamp(pixelFootprintMeters * 1.10, 2.2, 10.5) + slopeBiasBoostMeters;
+    float previousDistanceMeters = 0.0;
+    float marchDistanceMeters = max(10.0, pixelFootprintMeters * 2.8);
     [loop]
-    for (uint stepIndex = 0u; stepIndex < 21u; ++stepIndex) {
+    for (uint stepIndex = 0u; stepIndex < 56u; ++stepIndex) {
         const float2 probeDomain = domainHorizontalMeters + sunHorizontalUnit * marchDistanceMeters;
         if (abs(probeDomain.x) > foldedSlabDomainHalfExtentMeters ||
             abs(probeDomain.y) > foldedSlabDomainHalfExtentMeters) {
             break;
         }
         const float rayElevationMeters = surfaceElevationMeters + longRangeBiasMeters + marchDistanceMeters * sunSlope;
-        if (rayElevationMeters > 2550.0) {
+        if (rayElevationMeters > 2650.0) {
             break;
         }
         const float terrainElevationMeters =
-            stepIndex < 3u ? sampleMacroElevationFp32Bilinear(macroElevationTexture, probeDomain)
-                           : sampleMacroElevationFp32Nearest(macroElevationTexture, probeDomain);
+            stepIndex < 44u ? sampleMacroElevationFp32Bilinear(macroElevationTexture, probeDomain)
+                            : sampleMacroElevationFp32Nearest(macroElevationTexture, probeDomain);
         const float clearanceMeters = rayElevationMeters - terrainElevationMeters;
         if (clearanceMeters < 0.0) {
             return 0.0;
         }
-        const float penumbraWidthMeters = 0.060 * marchDistanceMeters + 7.5;
-        shadowVisibility = min(shadowVisibility, saturate(clearanceMeters / penumbraWidthMeters));
-        marchDistanceMeters += max(marchDistanceMeters * 0.25, 18.0);
-        if (marchDistanceMeters > 6800.0) {
+        const float penumbraWidthMeters = 0.062 * marchDistanceMeters + 10.5;
+        const float stepVisibility = saturate(clearanceMeters / penumbraWidthMeters);
+        shadowVisibility = min(shadowVisibility, stepVisibility);
+        if (stepVisibility < 0.60 && previousDistanceMeters > 0.0 && stepIndex < 36u) {
+            const float midDistanceMeters = 0.5 * (previousDistanceMeters + marchDistanceMeters);
+            const float2 midDomain = domainHorizontalMeters + sunHorizontalUnit * midDistanceMeters;
+            const float midRayElevation = surfaceElevationMeters + longRangeBiasMeters + midDistanceMeters * sunSlope;
+            const float midTerrain =
+                (pixelFootprintMeters < 2.2 && stepIndex < 22u)
+                    ? sampleMacroElevationFp32Cubic(macroElevationTexture, midDomain)
+                    : sampleMacroElevationFp32Bilinear(macroElevationTexture, midDomain);
+            const float midClearance = midRayElevation - midTerrain;
+            if (midClearance < 0.0) {
+                return 0.0;
+            }
+            shadowVisibility = min(shadowVisibility, saturate(midClearance / (0.062 * midDistanceMeters + 10.5)));
+        }
+        previousDistanceMeters = marchDistanceMeters;
+        marchDistanceMeters += max(marchDistanceMeters * 0.068, 7.5);
+        if (marchDistanceMeters > 7200.0) {
             break;
         }
     }
@@ -128,45 +146,43 @@ float4 fragmentMain(CatalogMacroLandscapeFragmentInput input) : SV_Target {
     float slopeEast = macroSlopeEast;
     float slopeSouth = macroSlopeSouth;
 
-    // Exact analytical gradient composition for fine structural rock strata & fracture facets using exact FP32 macro
-    // elevation so geological strata flow seamlessly across every triangle edge.
-    const float detailFilterWidthMeters = clamp(pixelFootprintMeters * 0.85, 0.08, 16.0);
-    float strataPhase = 0.0;
-    float localDetailConcavity = 0.0;
+    // Clean analytical gradient composition for coherent structural strata benches on steep exposed rock only
+    // (zero pitted micro-noise or harsh pimple concavity darkening).
+    const uint reliefRegimeIndex = macroUniforms.shadingAndBudgetFlags.w;
+    const float regimeDipTangent = resolveMacroRegimeDipTangent(reliefRegimeIndex);
+    const float detailFilterWidthMeters = clamp(pixelFootprintMeters * 0.85, 0.10, 16.0);
+    float strataPhase = 0.5;
     float baseMacroElevationMeters = input.macroElevationMeters;
     float centerDetailMeters = 0.0;
     float centerElevationMeters = input.worldPositionMeters.y;
-    if (detailFilterWidthMeters < 9.5 && rockExposure > 0.01) {
+    if (detailFilterWidthMeters < 9.5 && rockExposure > 0.18) {
         baseMacroElevationMeters = sampleMacroElevationFp32Bilinear(macroElevationTexture, input.domainHorizontalMeters);
-        const float detailStepMeters = clamp(pixelFootprintMeters * 0.80, 0.08, 2.2);
-        centerDetailMeters = evaluateFineStructuralDetailMeters(
-            input.domainHorizontalMeters, baseMacroElevationMeters, rockExposure, 0.78, detailFilterWidthMeters,
-            strataPhase);
+        const float detailStepMeters = clamp(pixelFootprintMeters * 0.85, 0.12, 2.4);
+        centerDetailMeters = evaluateCleanStructuralBeddingMeters(
+            input.domainHorizontalMeters, baseMacroElevationMeters, rockExposure, regimeDipTangent, reliefRegimeIndex,
+            detailFilterWidthMeters, strataPhase);
         float unusedPhaseA = 0.0;
         float unusedPhaseB = 0.0;
-        const float eastDetail = evaluateFineStructuralDetailMeters(
+        const float eastDetail = evaluateCleanStructuralBeddingMeters(
             input.domainHorizontalMeters + float2(detailStepMeters, 0.0),
-            baseMacroElevationMeters + macroSlopeEast * detailStepMeters, rockExposure, 0.78, detailFilterWidthMeters,
-            unusedPhaseA);
-        const float southDetail = evaluateFineStructuralDetailMeters(
+            baseMacroElevationMeters + macroSlopeEast * detailStepMeters, rockExposure, regimeDipTangent,
+            reliefRegimeIndex, detailFilterWidthMeters, unusedPhaseA);
+        const float southDetail = evaluateCleanStructuralBeddingMeters(
             input.domainHorizontalMeters + float2(0.0, detailStepMeters),
-            baseMacroElevationMeters + macroSlopeSouth * detailStepMeters, rockExposure, 0.78, detailFilterWidthMeters,
-            unusedPhaseB);
+            baseMacroElevationMeters + macroSlopeSouth * detailStepMeters, rockExposure, regimeDipTangent,
+            reliefRegimeIndex, detailFilterWidthMeters, unusedPhaseB);
 
         slopeEast += (eastDetail - centerDetailMeters) / detailStepMeters;
         slopeSouth += (southDetail - centerDetailMeters) / detailStepMeters;
         centerElevationMeters = max(baseMacroElevationMeters + centerDetailMeters, 8.0);
-        const float neighborDetailAverage = 0.5 * (eastDetail + southDetail);
-        localDetailConcavity =
-            saturate((neighborDetailAverage - centerDetailMeters) / max(detailStepMeters * 1.2, 0.15));
     }
 
     const float3 geometricNormalUnit = normalize(float3(-slopeEast, 1.0, -slopeSouth));
     const float shadowVisibility = evaluateMacroDirectionalShadowVisibility(
         input.domainHorizontalMeters, baseMacroElevationMeters, centerDetailMeters,
-        float2(macroSlopeEast, macroSlopeSouth), geometricNormalUnit, rockExposure, pixelFootprintMeters);
-    const float combinedAmbientOcclusion =
-        clamp(macroAmbientOcclusion * (1.0 - localDetailConcavity * 0.28), 0.22, 1.0);
+        float2(macroSlopeEast, macroSlopeSouth), geometricNormalUnit, rockExposure, reliefRegimeIndex,
+        regimeDipTangent, pixelFootprintMeters);
+    const float combinedAmbientOcclusion = clamp(macroAmbientOcclusion, 0.24, 1.0);
 
     const bool clayModeEnabled = macroUniforms.skyZenithIrradianceAndClayEnabled.w > 0.5;
     float3 linearAlbedo = float3(0.42, 0.42, 0.42);
