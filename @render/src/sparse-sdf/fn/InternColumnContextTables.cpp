@@ -2,10 +2,12 @@
 
 #include "sparse-sdf/fn/PackSparseSdfGpuSchemas.hpp"
 #include "terrain-archetypes/fn/PrepareGeologicalColumnStack.hpp"
+#include "terrain-archetypes/fn/SampleWorldArchetypeContext.hpp"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 
 namespace derivean::render::sparseSdf::detail {
 namespace {
@@ -50,42 +52,76 @@ void flipInternTablesForPreservedReanchorEpoch(ColumnContextClipmapState& clipma
 void ensureCachedVoronoiColumnStratigraphy(
     ColumnContextClipmapState& clipmapState, const engine::surfaceExplorer::SurfaceRelief& relief,
     const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState, bool hasValidPlanetary) {
-    if (!hasValidPlanetary || stratigraphyState == nullptr || stratigraphyState->activeUnitCount.empty()) {
+    if (!hasValidPlanetary || !relief.planetaryCells || !relief.planetaryCells->grid ||
+        relief.planetaryCells->grid->cellDirections.empty()) {
         clipmapState.cachedVoronoiStratigraphy.clear();
         clipmapState.cachedColumnInternedStratigraphyIndex.clear();
         clipmapState.cachedStratigraphyPlanetSeed = 0U;
         clipmapState.cachedStratigraphyBaseRevision = 0U;
         clipmapState.cachedStratigraphyStatePointer = nullptr;
+        clipmapState.cachedStratigraphyPlanetaryCellsPointer = nullptr;
         return;
     }
+    const std::size_t columnCount = relief.planetaryCells->grid->cellDirections.size();
     const std::uint64_t planetSeed = relief.planetaryCells->planetSeed;
+    const void* planetaryCellsPointer = static_cast<const void*>(relief.planetaryCells.get());
     if (clipmapState.cachedStratigraphyPlanetSeed == planetSeed &&
         clipmapState.cachedStratigraphyBaseRevision == relief.baseRevision &&
         clipmapState.cachedStratigraphyStatePointer == static_cast<const void*>(stratigraphyState) &&
-        clipmapState.cachedVoronoiStratigraphy.size() == stratigraphyState->activeUnitCount.size()) {
+        clipmapState.cachedStratigraphyPlanetaryCellsPointer == planetaryCellsPointer &&
+        clipmapState.cachedVoronoiStratigraphy.size() == columnCount) {
         return;
     }
 
-    const std::size_t columnCount = stratigraphyState->activeUnitCount.size();
     clipmapState.cachedVoronoiStratigraphy.assign(columnCount, CachedVoronoiColumnStratigraphy{});
     clipmapState.cachedColumnInternedStratigraphyIndex.assign(columnCount, sparseSdfInternInvalidSlotIndex);
-    for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
-        if (stratigraphyState->activeUnitCount[columnIndex] < minimumAuthoritativeStratigraphyUnits) {
-            continue;
-        }
-        engine::terrainArchetypes::WorldArchetypeContext columnKeyContext{};
-        columnKeyContext.columnIndex = columnIndex;
-        auto& entry = clipmapState.cachedVoronoiStratigraphy[columnIndex];
-        entry.horizons = engine::terrainArchetypes::prepareColumnHorizonProfile(columnKeyContext, stratigraphyState);
-        if (entry.horizons.horizonCount > 0U) {
-            entry.packedRecord = packGpuColumnStratigraphyRecord(entry.horizons);
-            entry.packedHash = hashPackedGpuRecordBytes(entry.packedRecord);
-            entry.valid = true;
+    if (stratigraphyState != nullptr && !stratigraphyState->activeUnitCount.empty()) {
+        const std::size_t authoritativeColumnCount = std::min(columnCount, stratigraphyState->activeUnitCount.size());
+        for (std::uint32_t columnIndex = 0U; columnIndex < authoritativeColumnCount; ++columnIndex) {
+            if (stratigraphyState->activeUnitCount[columnIndex] < minimumAuthoritativeStratigraphyUnits) {
+                continue;
+            }
+            engine::terrainArchetypes::WorldArchetypeContext columnKeyContext{};
+            columnKeyContext.columnIndex = columnIndex;
+            auto& entry = clipmapState.cachedVoronoiStratigraphy[columnIndex];
+            entry.horizons =
+                engine::terrainArchetypes::prepareColumnHorizonProfile(columnKeyContext, stratigraphyState);
+            if (entry.horizons.horizonCount > 0U) {
+                entry.packedRecord = packGpuColumnStratigraphyRecord(entry.horizons);
+                entry.packedHash = hashPackedGpuRecordBytes(entry.packedRecord);
+                entry.valid = true;
+            }
         }
     }
     clipmapState.cachedStratigraphyPlanetSeed = planetSeed;
     clipmapState.cachedStratigraphyBaseRevision = relief.baseRevision;
     clipmapState.cachedStratigraphyStatePointer = static_cast<const void*>(stratigraphyState);
+    clipmapState.cachedStratigraphyPlanetaryCellsPointer = planetaryCellsPointer;
+}
+
+void ensureFallbackVoronoiColumnStratigraphy(
+    ColumnContextClipmapState& clipmapState, std::size_t columnIndex,
+    const engine::surfaceExplorer::SurfaceRelief& relief, double planetRadiusMeters,
+    const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState) {
+    if (columnIndex >= clipmapState.cachedVoronoiStratigraphy.size()) {
+        return;
+    }
+    auto& entry = clipmapState.cachedVoronoiStratigraphy[columnIndex];
+    if (entry.valid) {
+        return;
+    }
+    if (relief.planetaryCells && relief.planetaryCells->grid &&
+        columnIndex < relief.planetaryCells->grid->cellDirections.size()) {
+        std::uint32_t triangleHint = std::numeric_limits<std::uint32_t>::max();
+        const engine::terrainArchetypes::WorldArchetypeContext columnCenterContext =
+            engine::terrainArchetypes::sampleWorldArchetypeContextFromPlanetaryReliefDirect(
+                *relief.planetaryCells, relief.planetaryCells->grid->cellDirections[columnIndex], planetRadiusMeters,
+                triangleHint, nullptr, nullptr, &relief);
+        entry.horizons = engine::terrainArchetypes::prepareColumnHorizonProfile(columnCenterContext, stratigraphyState);
+    }
+    entry.packedRecord = packGpuColumnStratigraphyRecord(entry.horizons);
+    entry.packedHash = hashPackedGpuRecordBytes(entry.packedRecord);
+    entry.valid = true;
 }
 
 } // namespace derivean::render::sparseSdf::detail

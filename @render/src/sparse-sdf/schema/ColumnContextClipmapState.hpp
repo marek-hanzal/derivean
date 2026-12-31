@@ -19,7 +19,7 @@
 
 namespace derivean::render::sparseSdf {
 
-// Pure data state for the unified 7-ring toroidal 2D ColumnContextClipmap (0.5 m .. 1,048 km, 19.25 MiB VRAM),
+// Pure data state for the unified 9-ring toroidal 2D ColumnContextClipmap (0.5 m .. 1,048 km, 24.75 MiB VRAM),
 // deduplicated stack recipe & 16-horizon stratigraphy tables, per-ring active fluid & emission counters, Band A
 // overhang margins, and persistent scratch/cache buffers (zero per-frame heap churn).
 struct ColumnContextClipmapState {
@@ -47,6 +47,7 @@ struct ColumnContextClipmapState {
     std::uint64_t cachedStratigraphyPlanetSeed = 0U;
     std::uint64_t cachedStratigraphyBaseRevision = 0U;
     const void* cachedStratigraphyStatePointer = nullptr;
+    const void* cachedStratigraphyPlanetaryCellsPointer = nullptr;
 
     // Persistent per-ring evaluation scratch buffers eliminating ~206 MB transient heap churn per chart re-anchor.
     std::vector<DirtyClipmapCoordinate> scratchDirtyCoordinates;

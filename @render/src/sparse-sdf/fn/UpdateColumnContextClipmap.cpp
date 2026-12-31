@@ -1,4 +1,4 @@
-// Cohesive 9-ring toroidal ColumnContextClipmap orchestrator (266 lines): coordinates chart re-anchor reprojection,
+// Cohesive 9-ring toroidal ColumnContextClipmap orchestrator (270 lines): coordinates chart re-anchor reprojection,
 // progressive/full ring dirty scheduling, live-flow patching, and GPU span emission.
 #include "sparse-sdf/fn/UpdateColumnContextClipmap.hpp"
 
@@ -52,8 +52,12 @@ void resetColumnContextClipmap(ColumnContextClipmapState& clipmapState) {
     clipmapState.recipeInternTable.fill(OpenAddressedInternSlot{});
     clipmapState.gpuStratigraphyRecords.clear();
     clipmapState.stratigraphyInternTable.fill(OpenAddressedInternSlot{});
-    std::fill(clipmapState.cachedColumnInternedStratigraphyIndex.begin(),
-              clipmapState.cachedColumnInternedStratigraphyIndex.end(), sparseSdfInternInvalidSlotIndex);
+    clipmapState.cachedVoronoiStratigraphy.clear();
+    clipmapState.cachedColumnInternedStratigraphyIndex.clear();
+    clipmapState.cachedStratigraphyPlanetSeed = 0U;
+    clipmapState.cachedStratigraphyBaseRevision = 0U;
+    clipmapState.cachedStratigraphyStatePointer = nullptr;
+    clipmapState.cachedStratigraphyPlanetaryCellsPointer = nullptr;
 
     const GpuGeologicalStackRecipe defaultGpuRecipe =
         packGpuGeologicalStackRecipe(engine::terrainArchetypes::GeologicalStackRecipe{});

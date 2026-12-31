@@ -424,7 +424,7 @@ float computeSharedMacroTerrainNormalStepMeters(SparseSdfGridUniforms grid, floa
         const float coarseSpacingMeters = max(grid.clipmapRingOriginsAndSpacing[coarseRingIndex].z, 0.5);
         effectiveSpacingMeters = lerp(fineSpacingMeters, coarseSpacingMeters, corners.coarseRingBlendWeight);
     }
-    return clamp(max(2.0, max(effectiveSpacingMeters * 0.72, pixelConeRadiusMeters * 2.4)), 2.0, 48.0);
+    return clamp(max(2.0, max(effectiveSpacingMeters * 0.72, pixelConeRadiusMeters * 2.4)), 2.0, 16384.0);
 }
 
 // Symmetric central-difference macro terrain normal and mean curvature at an explicit horizontal footprint so Band A

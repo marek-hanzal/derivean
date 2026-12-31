@@ -1,4 +1,4 @@
-// GPU Compute SurfaceLightingClipmap terrain bake: samples the unified 7-ring toroidal ColumnContextClipmap directly
+// GPU Compute SurfaceLightingClipmap terrain bake: samples the unified 9-ring toroidal ColumnContextClipmap directly
 // into heightEmissionOutput (R16G16B16A16_FLOAT: relativeHeightMeters + physical Planck blackbody emission) and
 // albedoOutput (R8G8B8A8_UNORM: gamma-2 encoded matte linear albedo), eliminating all CPU clipmap terrain baking and
 // transfer-buffer staging uploads!

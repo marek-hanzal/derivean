@@ -1,4 +1,4 @@
-// Cohesive ColumnContextClipmap cell sampler (339 lines): evaluates planetary/synthetic elevation, archetypes,
+// Cohesive ColumnContextClipmap cell sampler (345 lines): evaluates planetary/synthetic elevation, archetypes,
 // geological stack recipe, stratigraphy horizons, surficial cover, and fluid state into one 64-byte GPU cell.
 #include "sparse-sdf/fn/SampleColumnContextClipmapCell.hpp"
 
@@ -68,9 +68,15 @@ EvaluatedColumnContextSample sampleColumnContextClipmapCell(
     EvaluatedColumnContextSample output{};
     output.skipRecipeAndStratigraphy = skipBandARecipeAndStratigraphy;
     const SharedColumnHorizonProfile* activeHorizonsPointer = nullptr;
-    if (hasValidPlanetary && context.columnIndex < cachedStratigraphyByColumn.size() &&
-        cachedStratigraphyByColumn[context.columnIndex].valid) {
-        activeHorizonsPointer = &cachedStratigraphyByColumn[context.columnIndex].horizons;
+    if (hasValidPlanetary && context.columnIndex < cachedStratigraphyByColumn.size()) {
+        if (cachedStratigraphyByColumn[context.columnIndex].valid) {
+            activeHorizonsPointer = &cachedStratigraphyByColumn[context.columnIndex].horizons;
+        } else if (!skipBandARecipeAndStratigraphy &&
+                   (weights.isFallback || weights.primaryIdentifier == ArchetypeIdentifier::LiquidWaterOcean) &&
+                   !context.hasLiveDepositedMaterialOverride && !context.hasExplicitSurfaceOpticalOverride) {
+            output.horizons = prepareColumnHorizonProfile(context, stratigraphyState);
+            activeHorizonsPointer = &output.horizons;
+        }
         if (!skipBandARecipeAndStratigraphy) {
             output.cachedStratigraphyColumnIndex = static_cast<std::int32_t>(context.columnIndex);
         }

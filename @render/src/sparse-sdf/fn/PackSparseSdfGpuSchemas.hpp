@@ -107,4 +107,54 @@ namespace derivean::render::sparseSdf {
     return record;
 }
 
+// Quantizes synthesized non-planetary fallback stratigraphy into stable buckets with contiguous accumulated depths so
+// fallback records deduplicate cleanly without saturating the 512-slot epoch or crushing dark linear albedos to zero.
+[[nodiscard]] inline GpuColumnStratigraphyRecord packQuantizedFallbackGpuColumnStratigraphyRecord(
+    const engine::terrainArchetypes::SharedColumnHorizonProfile& profile) noexcept {
+    const auto quantizeUnitFraction = [](float value, float stepCount) noexcept {
+        return std::round(std::clamp(value, 0.0f, 1.0f) * stepCount) / stepCount;
+    };
+    const auto quantizePositiveAlbedoChannel = [](float value) noexcept {
+        const float clamped = std::clamp(value, 0.0f, 1.0f);
+        if (!(clamped > 0.0f)) {
+            return 0.0f;
+        }
+        return std::max(std::round(clamped * 64.0f) / 64.0f, 0.008f);
+    };
+    const auto quantizeThicknessMeters = [](double rawMeters) noexcept {
+        const double positiveMeters = std::isfinite(rawMeters) ? std::max(rawMeters, 0.0) : 0.0;
+        const double stepMeters =
+            positiveMeters < 20.0 ? 0.5 : (positiveMeters < 100.0 ? 5.0 : (positiveMeters < 500.0 ? 25.0 : 125.0));
+        return static_cast<float>(std::max(stepMeters, std::round(positiveMeters / stepMeters) * stepMeters));
+    };
+
+    GpuColumnStratigraphyRecord record{};
+    const std::uint32_t count = std::min<std::uint32_t>(profile.horizonCount, sparseSdfMaximumHorizons);
+    record.header = glm::uvec4{count, 0U, 0U, 0U};
+    float accumulatedDepthMeters = 0.0f;
+    for (std::uint32_t index = 0U; index < count; ++index) {
+        const auto& horizon = profile.horizons[index];
+        const float quantizedThicknessMeters = quantizeThicknessMeters(horizon.thicknessMeters);
+        const auto roughnessByte =
+            static_cast<std::uint32_t>(std::lround(std::clamp(horizon.roughness, 0.0f, 1.0f) * 255.0f)) & 0xF0U;
+        const auto unconformityByte = static_cast<std::uint32_t>(std::lround(
+                                          std::clamp(horizon.basalUnconformitySharpness, 0.0f, 1.0f) * 255.0f)) &
+                                      0xF0U;
+        const std::uint32_t packedMetadata = roughnessByte | (unconformityByte << 8U) |
+                                             (static_cast<std::uint32_t>(horizon.matterClass) << 16U) |
+                                             (static_cast<std::uint32_t>(horizon.sourceHorizonIndex) << 24U);
+        record.horizons[index] = GpuGeologicalHorizon{
+            .depthThicknessHardnessBrittleness = {accumulatedDepthMeters, quantizedThicknessMeters,
+                                                  quantizeUnitFraction(horizon.hardness, 16.0f),
+                                                  quantizeUnitFraction(horizon.brittleness, 16.0f)},
+            .linearAlbedoRed = quantizePositiveAlbedoChannel(horizon.linearAlbedoRgb.x),
+            .linearAlbedoGreen = quantizePositiveAlbedoChannel(horizon.linearAlbedoRgb.y),
+            .linearAlbedoBlue = quantizePositiveAlbedoChannel(horizon.linearAlbedoRgb.z),
+            .packedMetadata = packedMetadata,
+        };
+        accumulatedDepthMeters += quantizedThicknessMeters;
+    }
+    return record;
+}
+
 } // namespace derivean::render::sparseSdf

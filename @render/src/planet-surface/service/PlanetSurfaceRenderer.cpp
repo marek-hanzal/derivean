@@ -116,7 +116,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     }
 
     const auto gpuEncodeStarted = std::chrono::steady_clock::now();
-    // 1. Update the unified 7-ring toroidal ColumnContextClipmap (0.5 m .. 1,048 km) & Band A Sparse SDF bricks FIRST
+    // 1. Update the unified 9-ring toroidal ColumnContextClipmap (0.5 m .. 1,048 km) & Band A Sparse SDF bricks FIRST
     // so GPU SurfaceLightingClipmap bake, Band B/C GPU Meshlets, GPU Fluid, and 3D Surfels share ONE truth!
     if (!sparseSignedDistanceRenderer_.prepareAndBakeFrame(
             commands, explorer, relief, radiusMeters, preparedFrame.surfaceUniforms, activeWorkQueue,

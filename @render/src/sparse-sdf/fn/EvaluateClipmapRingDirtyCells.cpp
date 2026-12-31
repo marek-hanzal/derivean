@@ -1,4 +1,4 @@
-// Cohesive clipmap dirty-cell evaluator (292 lines): evaluates dirty ring cells in parallel via core::WorkQueue,
+// Cohesive clipmap dirty-cell evaluator (294 lines): evaluates dirty ring cells in parallel via core::WorkQueue,
 // interns deduplicated geological recipes/stratigraphy tables, updates margins/counters, and emits GPU upload spans.
 #include "sparse-sdf/fn/EvaluateClipmapRingDirtyCells.hpp"
 
@@ -195,7 +195,7 @@ void evaluateRingDirtyCells(ColumnContextClipmapState& clipmapState, std::uint32
                     entry.packedRecipe = packGpuGeologicalStackRecipe(sampled.recipe);
                     entry.recipeHash = hashPackedGpuRecordBytes(entry.packedRecipe);
                     if (sampled.cachedStratigraphyColumnIndex < 0) {
-                        fallbackRecords[index] = packGpuColumnStratigraphyRecord(sampled.horizons);
+                        fallbackRecords[index] = packQuantizedFallbackGpuColumnStratigraphyRecord(sampled.horizons);
                         fallbackHashes[index] = hashPackedGpuRecordBytes(fallbackRecords[index]);
                         entry.fallbackStratigraphyIndex = static_cast<std::int32_t>(index);
                     }
@@ -238,6 +238,8 @@ void evaluateRingDirtyCells(ColumnContextClipmapState& clipmapState, std::uint32
                     const auto columnIndex = static_cast<std::size_t>(entry.cachedStratigraphyColumnIndex);
                     std::uint32_t& cachedSlotIndex = clipmapState.cachedColumnInternedStratigraphyIndex[columnIndex];
                     if (cachedSlotIndex == sparseSdfInternInvalidSlotIndex) {
+                        ensureFallbackVoronoiColumnStratigraphy(clipmapState, columnIndex, samplingRelief,
+                                                                planetRadiusMeters, stratigraphyState);
                         const auto& cachedEntry = clipmapState.cachedVoronoiStratigraphy[columnIndex];
                         cachedSlotIndex = internPackedGpuRecord(
                             clipmapState, clipmapState.gpuStratigraphyRecords, clipmapState.stratigraphyInternTable,

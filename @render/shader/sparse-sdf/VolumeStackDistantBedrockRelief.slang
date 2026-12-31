@@ -1,4 +1,4 @@
-// Cohesive analytical Nyquist-bandlimited distant bedrock relief library (288 lines) shared across Band B/C GPU
+// Cohesive analytical Nyquist-bandlimited distant bedrock relief library (287 lines) shared across Band B/C GPU
 // Terrain Meshlets (weight 1.0) and Band A Sparse SDF outer crossfade (weight 1.0 - bandACarvingEnvelope over
 // 100..130 m): evaluates organically warped non-periodic rock fracture planes, strike-modulated stratigraphic bedding
 // ledges, and multi-scale vertical folded crag-rib buttresses purely from VolumeStack recipe & clipmap state.

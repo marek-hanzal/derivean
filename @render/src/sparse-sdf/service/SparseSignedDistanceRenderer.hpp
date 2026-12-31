@@ -32,7 +32,7 @@ class GraphicsDevice;
 
 namespace sparseSdf {
 
-// RAII owner for the unified 7-ring toroidal 2D ColumnContextClipmap (0.5 m .. 1,048 km, 19.25 MiB VRAM) shared across
+// RAII owner for the unified 9-ring toroidal 2D ColumnContextClipmap (0.5 m .. 1,048 km, 24.75 MiB VRAM) shared across
 // Band A Sparse SDF, Band B/C GPU Meshlets, GPU Fluid, and GPU SurfaceLightingClipmap bake, plus Band A (0..150 m)
 // 9x9x9 R16_FLOAT Sparse 3D SDF Brick Pool (71.19 MiB), 4-ring indirection clipmaps (2.00 MiB), compute raymarching
 // into Unified Visibility Buffer Channel 6, hybrid 3D SDF AO/Soft Shadows, and async 144 KB Jolt collision readback.

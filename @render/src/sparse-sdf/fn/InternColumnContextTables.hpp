@@ -103,4 +103,9 @@ void ensureCachedVoronoiColumnStratigraphy(
     ColumnContextClipmapState& clipmapState, const engine::surfaceExplorer::SurfaceRelief& relief,
     const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState, bool hasValidPlanetary);
 
+void ensureFallbackVoronoiColumnStratigraphy(
+    ColumnContextClipmapState& clipmapState, std::size_t columnIndex,
+    const engine::surfaceExplorer::SurfaceRelief& relief, double planetRadiusMeters,
+    const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState);
+
 } // namespace derivean::render::sparseSdf::detail

@@ -2,6 +2,7 @@
 
 #include "planet-surface/fn/HashSurfaceChunkKeys.hpp"
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
+#include "sparse-sdf/constant/SparseSdfConstants.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-clipmap/fn/EvaluateClipmapLiveLedgerChanges.hpp"
 #include "surface-clipmap/fn/SurfaceClipmapRegionMath.hpp"
@@ -25,14 +26,43 @@ constexpr std::size_t texelsPerRing =
     static_cast<std::size_t>(surfaceClipmapResolution) * static_cast<std::size_t>(surfaceClipmapResolution);
 constexpr double ambientSkinRefreshDeltaKelvin = 15.0;
 
-// Maps each of the 4 SurfaceLightingClipmap rings (half-extents 256 m, 4 km, 65 km, 1,048 km) to overlapping bits
-// in the unified 7-ring ColumnContextClipmap (half-extents 32 m, 192 m, 1 km, 6 km, 32 km, 262 km, 1,048 km).
-constexpr std::array<std::uint32_t, surfaceClipmapRingCount> overlappingColumnContextRingMasks{
-    (1U << 0U) | (1U << 1U) | (1U << 2U),
-    (1U << 2U) | (1U << 3U),
-    (1U << 4U) | (1U << 5U),
-    (1U << 5U) | (1U << 6U),
-};
+// Computes per-ring overlap bitmasks between the 4 SurfaceLightingClipmap rings (half-extents 256 m .. 1,048 km) and
+// the unified 9-ring ColumnContextClipmap directly from SparseSdfConstants, covering all baked inner texels (>= 1
+// surface texel span) and 8-cell coarse-ring blend margins so staggered chart re-anchors refresh every dependent ring.
+[[nodiscard]] constexpr std::array<std::uint32_t, surfaceClipmapRingCount>
+computeOverlappingColumnContextRingMasks() noexcept {
+    std::array<std::uint32_t, surfaceClipmapRingCount> masks{};
+    constexpr double halfColumnClipmapCells = 0.5 * static_cast<double>(sparseSdf::sparseSdfClipmapRingSide);
+    constexpr double coarseBlendInnerCells = halfColumnClipmapCells - 12.0;
+    for (std::uint32_t surfaceRingIndex = 0U; surfaceRingIndex < surfaceClipmapRingCount; ++surfaceRingIndex) {
+        const double surfaceTexelSpacingMeters = surfaceClipmapTexelSpacingsMeters[surfaceRingIndex];
+        const double surfaceHalfExtentMeters =
+            0.5 * static_cast<double>(surfaceClipmapResolution) * surfaceTexelSpacingMeters;
+        const double minimumRelevantExtentMeters = (surfaceRingIndex == 0U) ? 0.0 : surfaceTexelSpacingMeters;
+        std::uint32_t overlapMask = 0U;
+        for (std::uint32_t columnRingIndex = 0U; columnRingIndex < sparseSdf::sparseSdfClipmapRingCount;
+             ++columnRingIndex) {
+            const double columnHalfExtentMeters =
+                halfColumnClipmapCells *
+                static_cast<double>(sparseSdf::sparseSdfClipmapRingCellSpacingsMeters[columnRingIndex]);
+            const double previousBlendInnerMeters =
+                (columnRingIndex == 0U)
+                    ? 0.0
+                    : (coarseBlendInnerCells *
+                       static_cast<double>(sparseSdf::sparseSdfClipmapRingCellSpacingsMeters[columnRingIndex - 1U]));
+            const bool overlaps = (columnHalfExtentMeters >= minimumRelevantExtentMeters) &&
+                                  (previousBlendInnerMeters <= surfaceHalfExtentMeters + surfaceTexelSpacingMeters);
+            if (overlaps) {
+                overlapMask |= (1U << columnRingIndex);
+            }
+        }
+        masks[surfaceRingIndex] = overlapMask;
+    }
+    return masks;
+}
+
+constexpr std::array<std::uint32_t, surfaceClipmapRingCount> overlappingColumnContextRingMasks =
+    computeOverlappingColumnContextRingMasks();
 
 } // namespace
 

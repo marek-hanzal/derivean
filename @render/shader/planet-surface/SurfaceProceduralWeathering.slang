@@ -111,16 +111,22 @@ SurfaceProceduralWeatheringResult applyProceduralSurfaceWeathering(
     }
 
     // 2b. Rebase-invariant Nyquist-gated macro landscape tonal, roughness, & subtle micro-topography breakup
-    // (16 m, 32 m, and 128 m wavelengths) activating smoothly at mid-to-far footprints (> ~35 m) across Band A/B/C so
-    // distant meadows & valleys show rich organic tonal/roughness variation without puffy water-like normal waves.
+    // (16 m, 32 m, and 128 m physical wavelengths at 4 cells/m, locked dynamically to surfaceGrid.z) activating smoothly
+    // at mid-to-far footprints (> ~35 m) across Band A/B/C so distant valleys show organic breakup without flat quads.
     const float macroFootprintMeters = max(horizontalFootprintMeters, 1.0e-3);
-    const float macroRangeActivation = smoothstep(0.045, 0.16, macroFootprintMeters) * exposedRockMask;
-    const float fineLandscapeNyquist = evaluateNyquistAttenuationWeight(16.0, macroFootprintMeters);
-    const float mesoLandscapeNyquist = evaluateNyquistAttenuationWeight(32.0, macroFootprintMeters);
-    const float broadLandscapeNyquist = evaluateNyquistAttenuationWeight(128.0, macroFootprintMeters);
+    const float macroRangeActivation = smoothstep(0.075, 0.20, macroFootprintMeters) * exposedRockMask;
+    const float cellsPerMeter = float(max(surfaceGrid.z, 1u));
+    const float fineLandscapeWavelengthMeters = float(1u << 6u) / cellsPerMeter;
+    const float mesoLandscapeWavelengthMeters = float(1u << 7u) / cellsPerMeter;
+    const float broadLandscapeWavelengthMeters = float(1u << 9u) / cellsPerMeter;
+    const float fineLandscapeNyquist =
+        evaluateNyquistAttenuationWeight(fineLandscapeWavelengthMeters, macroFootprintMeters);
+    const float mesoLandscapeNyquist =
+        evaluateNyquistAttenuationWeight(mesoLandscapeWavelengthMeters, macroFootprintMeters);
+    const float broadLandscapeNyquist =
+        evaluateNyquistAttenuationWeight(broadLandscapeWavelengthMeters, macroFootprintMeters);
     if (macroRangeActivation > 1.0e-3 &&
         (fineLandscapeNyquist > 1.0e-3 || mesoLandscapeNyquist > 1.0e-3 || broadLandscapeNyquist > 1.0e-3)) {
-        const float cellsPerMeter = float(max(surfaceGrid.z, 1u));
         const float3 voxelCoordinates = materialCoordinatesMeters * cellsPerMeter;
         const float3 voxelFloor = floor(voxelCoordinates);
         const float3 voxelFraction = voxelCoordinates - voxelFloor;
@@ -132,29 +138,31 @@ SurfaceProceduralWeatheringResult applyProceduralSurfaceWeathering(
         float3 slopeGradientAccumulation = float3(0.0, 0.0, 0.0);
         if (fineLandscapeNyquist > 1.0e-3) {
             const float4 fineField = sampleMetricOctaveThreeDimensional(
-                biasedVoxelCell, voxelFraction, cellsPerMeter, 1u, 4u, uint3(293u, 733u, 1289u));
+                biasedVoxelCell, voxelFraction, cellsPerMeter, 1u, 6u, uint3(293u, 733u, 1289u));
             combinedWave += fineField.x * (0.42 * fineLandscapeNyquist);
             warmthWave += fineField.x * (0.50 * fineLandscapeNyquist);
-            slopeGradientAccumulation += fineField.yzw * (0.42 * fineLandscapeNyquist);
+            slopeGradientAccumulation += fineField.yzw * (0.95 * fineLandscapeNyquist);
         }
         if (mesoLandscapeNyquist > 1.0e-3) {
             const float4 mesoField = sampleMetricOctaveThreeDimensional(
-                biasedVoxelCell, voxelFraction, cellsPerMeter, 1u, 5u, uint3(431u, 947u, 1597u));
+                biasedVoxelCell, voxelFraction, cellsPerMeter, 1u, 7u, uint3(431u, 947u, 1597u));
             combinedWave += mesoField.x * (0.48 * mesoLandscapeNyquist);
             warmthWave += mesoField.x * (0.55 * mesoLandscapeNyquist);
-            slopeGradientAccumulation += mesoField.yzw * (0.72 * mesoLandscapeNyquist);
+            slopeGradientAccumulation += mesoField.yzw * (1.80 * mesoLandscapeNyquist);
         }
         if (broadLandscapeNyquist > 1.0e-3) {
             const float4 broadField = sampleMetricOctaveThreeDimensional(
-                biasedVoxelCell, voxelFraction, cellsPerMeter, 1u, 7u, uint3(1091u, 1871u, 2713u));
+                biasedVoxelCell, voxelFraction, cellsPerMeter, 1u, 9u, uint3(1091u, 1871u, 2713u));
             combinedWave += broadField.x * (0.46 * broadLandscapeNyquist);
             warmthWave -= broadField.x * (0.45 * broadLandscapeNyquist);
-            slopeGradientAccumulation += broadField.yzw * (1.85 * broadLandscapeNyquist);
+            slopeGradientAccumulation += broadField.yzw * (4.80 * broadLandscapeNyquist);
         }
         const float surficialPatchMask = (1.0 - bedrockWeight) * (1.0 - saturate(snowIceCover));
         const float organicAndSoilWeight = saturate(surficialPatchMask * (0.55 + 0.45 * saturate(organicVelvetFraction)));
+        const float upwardSlopeEligibility = smoothstep(0.25, 0.72, upwardCosine);
         const float luminanceAmplitude =
-            lerp(0.09, 0.16, organicAndSoilWeight) * (1.0 - 0.55 * saturate(snowIceCover)) * macroRangeActivation;
+            lerp(0.04, 0.16, organicAndSoilWeight) * (0.30 + 0.70 * upwardSlopeEligibility) *
+            (1.0 - 0.55 * saturate(snowIceCover)) * macroRangeActivation;
         const float luminanceScale = clamp(1.0 + combinedWave * luminanceAmplitude, 0.80, 1.20);
         const float3 dryWarmTint =
             lerp(float3(0.93, 0.99, 1.05), float3(1.10, 1.03, 0.89), saturate(0.5 + 0.5 * warmthWave));
@@ -165,7 +173,7 @@ SurfaceProceduralWeatheringResult applyProceduralSurfaceWeathering(
             combinedWave * (0.055 * exposedRockMask * (1.0 - saturate(resolvedFilmWetness)) * macroRangeActivation);
         resolvedRoughness = clamp(resolvedRoughness - dryRoughnessModulation, 0.10, 0.97);
         const float normalUndulationGain =
-            lerp(0.45, 0.65, organicAndSoilWeight) * (0.35 + 0.65 * upwardCosine) * macroRangeActivation *
+            lerp(0.12, 0.65, organicAndSoilWeight) * upwardSlopeEligibility * macroRangeActivation *
             resolvedWetNormalFlattening;
         macroChartHeightGradient = slopeGradientAccumulation * normalUndulationGain;
     }
