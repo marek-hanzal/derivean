@@ -1,5 +1,5 @@
 // Cohesive CatalogMacroLandscapeRenderer GPU resource ownership, FP32 cache bake, zero-hole adaptive quadtree
-// subdivision, and single-command Reverse-Z indirect patch rasterization (339 lines).
+// subdivision with stationary-camera dirty caching, and single-command Reverse-Z indirect rasterization (389 lines).
 #include "macro-landscape/service/CatalogMacroLandscapeRenderer.hpp"
 
 #include "macro-landscape/fn/CatalogMacroLandscapeMath.hpp"
@@ -169,7 +169,40 @@ void CatalogMacroLandscapeRenderer::shutdown() noexcept {
     patchIndexBufferUploaded_ = false;
     macroCachesBaked_ = false;
     lastFrameBakedMacroCache_ = false;
+    lastFrameUpdatedQuadtree_ = false;
+    quadtreeCacheValid_ = false;
+    pendingPatchIndexUploadCommit_ = false;
+    pendingMacroCacheBakeCommit_ = false;
+    pendingQuadtreeCacheCommit_ = false;
+    elevationCacheRevision_ = 0U;
+    hotReloadGeneration_ = 0U;
+    cachedQuadtreeSignature_ = {};
+    pendingQuadtreeSignature_ = {};
     gpuDevice_ = nullptr;
+}
+
+void CatalogMacroLandscapeRenderer::finishFrameSubmission(bool wasSubmitted) noexcept {
+    if (wasSubmitted) {
+        if (pendingPatchIndexUploadCommit_) {
+            patchIndexBufferUploaded_ = true;
+        }
+        if (pendingMacroCacheBakeCommit_) {
+            macroCachesBaked_ = true;
+            ++elevationCacheRevision_;
+        }
+        if (pendingQuadtreeCacheCommit_) {
+            cachedQuadtreeSignature_ = pendingQuadtreeSignature_;
+            quadtreeCacheValid_ = true;
+        }
+    }
+    pendingPatchIndexUploadCommit_ = false;
+    pendingMacroCacheBakeCommit_ = false;
+    pendingQuadtreeCacheCommit_ = false;
+}
+
+void CatalogMacroLandscapeRenderer::invalidateQuadtreeCache() noexcept {
+    quadtreeCacheValid_ = false;
+    pendingQuadtreeCacheCommit_ = false;
 }
 
 bool CatalogMacroLandscapeRenderer::bakeMacroCachesIfNeeded(SDL_GPUCommandBuffer* commandBuffer,
@@ -211,13 +244,24 @@ bool CatalogMacroLandscapeRenderer::bakeMacroCachesIfNeeded(SDL_GPUCommandBuffer
                            1U);
     SDL_EndGPUComputePass(occlusionPass);
 
-    macroCachesBaked_ = true;
+    pendingMacroCacheBakeCommit_ = true;
+    quadtreeCacheValid_ = false;
     lastFrameBakedMacroCache_ = true;
     return true;
 }
 
 bool CatalogMacroLandscapeRenderer::recordAdaptiveQuadtreePasses(SDL_GPUCommandBuffer* commandBuffer,
                                                                  const CatalogMacroLandscapeUniforms& macroUniforms) {
+    const std::uint64_t activeElevationCacheRevision =
+        pendingMacroCacheBakeCommit_ ? (elevationCacheRevision_ + 1U) : elevationCacheRevision_;
+    const CatalogMacroQuadtreeSignature currentSignature =
+        buildCatalogMacroQuadtreeSignature(macroUniforms, activeElevationCacheRevision, hotReloadGeneration_);
+    if (!pendingMacroCacheBakeCommit_ && quadtreeCacheValid_ && cachedQuadtreeSignature_ == currentSignature) {
+        lastFrameUpdatedQuadtree_ = false;
+        pendingQuadtreeCacheCommit_ = false;
+        return true;
+    }
+
     std::array<SDL_GPUTextureSamplerBinding, 2U> subdivideSamplers{{
         {.texture = elevationCacheTexture_, .sampler = nearestClampSampler_},
         {.texture = masksCacheTexture_, .sampler = linearClampSampler_},
@@ -239,12 +283,10 @@ bool CatalogMacroLandscapeRenderer::recordAdaptiveQuadtreePasses(SDL_GPUCommandB
         SDL_BindGPUComputeStorageBuffers(seedPass, 0U, &quadtreeQueueBufferB_, 1U);
         SDL_PushGPUComputeUniformData(commandBuffer, 0U, &macroUniforms, sizeof(macroUniforms));
         SDL_PushGPUComputeUniformData(commandBuffer, 1U, &seedUniforms, sizeof(seedUniforms));
-        SDL_DispatchGPUCompute(seedPass, 1U, 1U, 1U);
+        SDL_DispatchGPUCompute(seedPass, catalogMacroSubdivideWorkgroupCounts[0U], 1U, 1U);
         SDL_EndGPUComputePass(seedPass);
     }
 
-    constexpr std::array<std::uint32_t, catalogMacroMaximumSubdivideLevel + 1U> levelWorkgroups{1U, 4U, 12U, 12U, 10U,
-                                                                                                8U, 7U, 5U,  4U};
     for (std::uint32_t level = 0U; level <= catalogMacroMaximumSubdivideLevel; ++level) {
         const bool evenLevel = (level & 1U) == 0U;
         SDL_GPUBuffer* inputQueue = evenLevel ? quadtreeQueueBufferA_ : quadtreeQueueBufferB_;
@@ -265,9 +307,12 @@ bool CatalogMacroLandscapeRenderer::recordAdaptiveQuadtreePasses(SDL_GPUCommandB
         SDL_BindGPUComputeStorageBuffers(subdividePass, 0U, &inputQueue, 1U);
         SDL_PushGPUComputeUniformData(commandBuffer, 0U, &macroUniforms, sizeof(macroUniforms));
         SDL_PushGPUComputeUniformData(commandBuffer, 1U, &levelUniforms, sizeof(levelUniforms));
-        SDL_DispatchGPUCompute(subdividePass, levelWorkgroups[level], 1U, 1U);
+        SDL_DispatchGPUCompute(subdividePass, catalogMacroSubdivideWorkgroupCounts[level], 1U, 1U);
         SDL_EndGPUComputePass(subdividePass);
     }
+    pendingQuadtreeSignature_ = currentSignature;
+    pendingQuadtreeCacheCommit_ = true;
+    lastFrameUpdatedQuadtree_ = true;
     return true;
 }
 
@@ -275,6 +320,11 @@ bool CatalogMacroLandscapeRenderer::recordFrame(SDL_GPUCommandBuffer* commandBuf
                                                 std::uint32_t targetWidthPixels, std::uint32_t targetHeightPixels,
                                                 const CatalogMacroLandscapeUniforms& macroUniforms,
                                                 SDL_Rect viewportRectangle) {
+    lastFrameBakedMacroCache_ = false;
+    lastFrameUpdatedQuadtree_ = false;
+    pendingPatchIndexUploadCommit_ = false;
+    pendingMacroCacheBakeCommit_ = false;
+    pendingQuadtreeCacheCommit_ = false;
     if (gpuDevice_ == nullptr || commandBuffer == nullptr || colorTargetTexture == nullptr ||
         landscapePipeline_ == nullptr || skyBackdropPipeline_ == nullptr || viewportRectangle.w <= 0 ||
         viewportRectangle.h <= 0) {

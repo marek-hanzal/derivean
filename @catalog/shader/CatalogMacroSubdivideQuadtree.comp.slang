@@ -1,7 +1,8 @@
-// Pass 1..9 (Zero-Hole Guaranteed GPU Adaptive Quadtree Subdivision & Frustum Culling):
-// Uses per-level child budgets {256, 768, 768, 640, 512, 400, 320, 240} and clamps each level's active input count
-// to its exact written capacity so rejected splits never read stale ping-pong slots and total emitted leaves never
-// exceed 64 + 3 * 976 = 2,992 (< 3,200 buffer capacity). Mathematically guarantees ZERO overflow and ZERO holes.
+// Pass 1..9 (Zero-Hole Deterministic GPU Adaptive Quadtree Subdivision & Frustum Culling):
+// Generous per-level child capacities {256, 1024, 4096, 4608, 4096, 3072, 2560, 2048} keep levels 0..2 completely
+// unconstrained and provide ample headroom through level 8 so supported views never clip or race across warps.
+// Total splits across levels 0..7 are bounded by 5,440 -> total leaves <= 64 + 3 * 5,440 = 16,384 (matching
+// catalogMacroMaximumLeafPatches), and clamping activeInputCount guarantees zero stale ping-pong reads and zero holes.
 
 #include "CatalogMacroLandscapeTypes.slang"
 
@@ -82,10 +83,10 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         return;
     }
 
-    // Zero-contention per-level child caps: sum of all splits across levels 0..7 is at most 976 -> total leaves <= 2,992
-    // (< 3,200 capacity). Clamping activeInputCount to currentLevelCapacity guarantees rejected splits never cause stale
-    // ping-pong reads at the next level.
-    static const uint maximumChildrenForNextLevel[8] = {256u, 768u, 768u, 640u, 512u, 400u, 320u, 240u};
+    // Generous per-level child capacities: sum across levels 0..7 is 21,760 (5,440 splits) -> total leaves <= 16,384
+    // (exact match to catalogMacroMaximumLeafPatches, each level <= catalogMacroMaximumQueueNodes). Clamping
+    // activeInputCount to currentLevelCapacity guarantees rejected splits never cause stale ping-pong reads.
+    static const uint maximumChildrenForNextLevel[8] = {256u, 1024u, 4096u, 4608u, 4096u, 3072u, 2560u, 2048u};
     const uint currentLevelCapacity =
         (currentLevel == 0u) ? (catalogMacroRootGridSide * catalogMacroRootGridSide)
                              : maximumChildrenForNextLevel[min(currentLevel - 1u, 7u)];
@@ -135,7 +136,15 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     }
 
     const float3 cameraOriginMeters = macroUniforms.cameraOriginAndVerticalHalfTangent.xyz;
-    const float3 closestBoxPoint = clamp(cameraOriginMeters, boxMinimumMeters, boxMaximumMeters);
+    // Use a tighter vertical margin for camera distance than for frustum culling so fine patches tens of meters below
+    // or beside the camera do not collapse to the minimum distance floor and over-subdivide to level 8.
+    const float surfaceDistancePaddingMeters = min(verticalPaddingMeters, edgeSpanMeters * 0.35 + 6.0);
+    const float3 surfaceBoxMinimumMeters =
+        float3(originMeters.x, max(minimumElevation - surfaceDistancePaddingMeters, -30.0), originMeters.y);
+    const float3 surfaceBoxMaximumMeters = float3(
+        originMeters.x + edgeSpanMeters, maximumElevation + surfaceDistancePaddingMeters,
+        originMeters.y + edgeSpanMeters);
+    const float3 closestBoxPoint = clamp(cameraOriginMeters, surfaceBoxMinimumMeters, surfaceBoxMaximumMeters);
     const float distanceToCameraMeters = max(length(cameraOriginMeters - closestBoxPoint), 4.0);
 
     const float viewportHeightPixels = max(macroUniforms.cameraUpUnitAndViewportHeightPixels.w, 240.0);
@@ -151,7 +160,11 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         max(edgeSpanMeters, 1.0),
         (elevation00 + elevation10 - elevation01 - elevation11) * 0.5));
     const float3 boxCenterMeters = 0.5 * (boxMinimumMeters + boxMaximumMeters);
-    const float3 viewToPatchUnit = normalize(cameraOriginMeters - boxCenterMeters);
+    const float3 cameraOffsetFromBoxCenterMeters = cameraOriginMeters - boxCenterMeters;
+    const float cameraOffsetLengthSquared = dot(cameraOffsetFromBoxCenterMeters, cameraOffsetFromBoxCenterMeters);
+    const float3 viewToPatchUnit = cameraOffsetLengthSquared > 1.0e-6
+        ? (cameraOffsetFromBoxCenterMeters * rsqrt(cameraOffsetLengthSquared))
+        : float3(0.0, 1.0, 0.0);
     const float grazingSilhouetteFactor = 1.0 - saturate(abs(dot(approximatePatchNormal, viewToPatchUnit)));
 
     // Balanced relief importance boost concentrates triangles on sharp arêtes, tilted slab scarps, and silhouettes

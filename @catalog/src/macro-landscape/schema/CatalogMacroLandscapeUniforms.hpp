@@ -13,10 +13,43 @@ inline constexpr std::uint32_t catalogMacroPatchGridPointsPerSide = 17U;
 inline constexpr std::uint32_t catalogMacroPatchSurfaceVertexCount = 289U;
 inline constexpr std::uint32_t catalogMacroPatchSkirtVertexCount = 64U;
 inline constexpr std::uint32_t catalogMacroPatchTotalIndexCount = 1920U;
+inline constexpr std::uint32_t catalogMacroRootGridSide = 8U;
+inline constexpr std::uint32_t catalogMacroRootNodeCount = catalogMacroRootGridSide * catalogMacroRootGridSide;
 inline constexpr std::uint32_t catalogMacroMaximumSubdivideLevel = 8U;
-inline constexpr std::uint32_t catalogMacroMaximumQueueNodes = 4096U;
-inline constexpr std::uint32_t catalogMacroMaximumLeafPatches = 3200U;
+inline constexpr std::uint32_t catalogMacroSubdivideWorkgroupSize = 64U;
+inline constexpr std::uint32_t catalogMacroMaximumQueueNodes = 16384U;
+inline constexpr std::uint32_t catalogMacroMaximumLeafPatches = 16384U;
 inline constexpr float catalogMacroNearPlaneMeters = 1.5f;
+
+// Must match maximumChildrenForNextLevel in CatalogMacroSubdivideQuadtree.comp.slang.
+inline constexpr std::array<std::uint32_t, catalogMacroMaximumSubdivideLevel> catalogMacroMaximumChildrenPerLevel{
+    256U, 1024U, 4096U, 4608U, 4096U, 3072U, 2560U, 2048U,
+};
+
+inline constexpr std::array<std::uint32_t, catalogMacroMaximumSubdivideLevel + 1U>
+    catalogMacroSubdivideWorkgroupCounts = []() constexpr {
+        std::array<std::uint32_t, catalogMacroMaximumSubdivideLevel + 1U> counts{};
+        counts[0U] =
+            (catalogMacroRootNodeCount + catalogMacroSubdivideWorkgroupSize - 1U) / catalogMacroSubdivideWorkgroupSize;
+        for (std::size_t levelIndex = 1U; levelIndex <= catalogMacroMaximumSubdivideLevel; ++levelIndex) {
+            counts[levelIndex] =
+                (catalogMacroMaximumChildrenPerLevel[levelIndex - 1U] + catalogMacroSubdivideWorkgroupSize - 1U) /
+                catalogMacroSubdivideWorkgroupSize;
+        }
+        return counts;
+    }();
+
+static_assert([]() constexpr {
+    std::uint32_t totalMaximumChildren = 0U;
+    for (const std::uint32_t levelCapacity : catalogMacroMaximumChildrenPerLevel) {
+        if (levelCapacity == 0U || (levelCapacity % 4U) != 0U || levelCapacity > catalogMacroMaximumQueueNodes) {
+            return false;
+        }
+        totalMaximumChildren += levelCapacity;
+    }
+    const std::uint32_t worstCaseLeafPatches = catalogMacroRootNodeCount + 3U * (totalMaximumChildren / 4U);
+    return worstCaseLeafPatches <= catalogMacroMaximumLeafPatches;
+}());
 
 // Matches Slang CatalogMacroLandscapeUniforms (320 bytes, 20 x 16B std140 aligned, zero bare float3).
 struct alignas(16) CatalogMacroLandscapeUniforms {

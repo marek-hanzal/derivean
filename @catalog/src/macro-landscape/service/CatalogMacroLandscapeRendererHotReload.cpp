@@ -63,7 +63,7 @@ bool CatalogMacroLandscapeRenderer::uploadStaticIndexBufferIfNeeded(SDL_GPUComma
     const SDL_GPUBufferRegion destinationRegion{.buffer = patchIndexBuffer_, .offset = 0U, .size = byteCount};
     SDL_UploadToGPUBuffer(copyPass, &sourceLocation, &destinationRegion, true);
     SDL_EndGPUCopyPass(copyPass);
-    patchIndexBufferUploaded_ = true;
+    pendingPatchIndexUploadCommit_ = true;
     return true;
 }
 
@@ -184,6 +184,8 @@ bool CatalogMacroLandscapeRenderer::applyHotReload(const CatalogShaderCompileOut
         }
         macroCachesBaked_ = false;
     }
+    ++hotReloadGeneration_;
+    invalidateQuadtreeCache();
     return true;
 }
 

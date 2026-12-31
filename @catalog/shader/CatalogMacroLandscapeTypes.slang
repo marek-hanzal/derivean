@@ -13,8 +13,8 @@ static const uint catalogMacroPatchTotalVertexCount = 353u;
 static const uint catalogMacroPatchTotalIndexCount = 1920u;
 static const uint catalogMacroRootGridSide = 8u;
 static const uint catalogMacroMaximumSubdivideLevel = 8u;
-static const uint catalogMacroMaximumQueueNodes = 4096u;
-static const uint catalogMacroMaximumLeafPatches = 3200u;
+static const uint catalogMacroMaximumQueueNodes = 16384u;
+static const uint catalogMacroMaximumLeafPatches = 16384u;
 static const float catalogMacroDomainSpanMeters = 10000.0;
 static const float catalogMacroNearPlaneMeters = 1.5;
 

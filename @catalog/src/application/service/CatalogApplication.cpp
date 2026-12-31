@@ -1,4 +1,4 @@
-// Cohesive CatalogApplication orchestration (319 lines): owns subsystem lifecycle, specimen & Clay Mode switching,
+// Cohesive CatalogApplication orchestration (321 lines): owns subsystem lifecycle, specimen & Clay Mode switching,
 // runtime CLI camera/lighting overrides, live shader hot-reload, screenshot export, and frame dispatch across both
 // turntable specimens and the adaptive macro landscape renderer.
 #include "application/service/CatalogApplication.hpp"
@@ -128,6 +128,7 @@ void CatalogApplication::selectSpecimen(CatalogSpecimenKind kind) {
         lightingState_.sunAzimuthDegrees = 58.0f;
         lightingState_.sunElevationDegrees = 19.0f;
         lightingState_.activePreset = CatalogLightingPreset::Custom;
+        macroLandscapeRenderer_.invalidateQuadtreeCache();
     }
     userInterface_.synchronizeControls(activeSpecimen_, lightingState_);
 }
@@ -276,6 +277,7 @@ bool CatalogApplication::recordTurntableAndOverlay(SDL_GPUCommandBuffer* command
         SDL_CancelGPUCommandBuffer(commandBuffer);
     }
     turntableRenderer_.finishFrameSubmission(submitted);
+    macroLandscapeRenderer_.finishFrameSubmission(submitted);
     if (!hideUserInterface) {
         userInterface_.finishFrameSubmission(submitted);
     }

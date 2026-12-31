@@ -2,6 +2,7 @@
 
 #include "device/service/GraphicsDevice.hpp"
 #include "macro-landscape/schema/CatalogMacroLandscapeUniforms.hpp"
+#include "macro-landscape/schema/CatalogMacroQuadtreeSignature.hpp"
 #include "shader-reload/schema/CatalogShaderCompileOutcome.hpp"
 
 #include <SDL3/SDL.h>
@@ -33,8 +34,15 @@ class CatalogMacroLandscapeRenderer {
                                    std::uint32_t targetWidthPixels, std::uint32_t targetHeightPixels,
                                    const CatalogMacroLandscapeUniforms& macroUniforms, SDL_Rect viewportRectangle);
 
+    void finishFrameSubmission(bool wasSubmitted) noexcept;
+    void invalidateQuadtreeCache() noexcept;
+
     [[nodiscard]] bool lastFrameBakedMacroCache() const noexcept {
         return lastFrameBakedMacroCache_;
+    }
+
+    [[nodiscard]] bool lastFrameUpdatedQuadtree() const noexcept {
+        return lastFrameUpdatedQuadtree_;
     }
 
   private:
@@ -81,6 +89,15 @@ class CatalogMacroLandscapeRenderer {
     bool patchIndexBufferUploaded_ = false;
     bool macroCachesBaked_ = false;
     bool lastFrameBakedMacroCache_ = false;
+    bool lastFrameUpdatedQuadtree_ = false;
+    bool quadtreeCacheValid_ = false;
+    bool pendingPatchIndexUploadCommit_ = false;
+    bool pendingMacroCacheBakeCommit_ = false;
+    bool pendingQuadtreeCacheCommit_ = false;
+    std::uint64_t elevationCacheRevision_ = 0U;
+    std::uint64_t hotReloadGeneration_ = 0U;
+    CatalogMacroQuadtreeSignature cachedQuadtreeSignature_{};
+    CatalogMacroQuadtreeSignature pendingQuadtreeSignature_{};
 };
 
 } // namespace derivean::catalog

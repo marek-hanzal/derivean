@@ -1,6 +1,7 @@
 #pragma once
 
 #include "macro-landscape/schema/CatalogMacroLandscapeUniforms.hpp"
+#include "macro-landscape/schema/CatalogMacroQuadtreeSignature.hpp"
 #include "turntable/fn/CatalogCameraMath.hpp"
 #include "turntable/fn/CatalogLightingMath.hpp"
 
@@ -43,9 +44,9 @@ namespace derivean::catalog {
     const float aspectRatio = safeWidth / safeHeight;
     const float verticalHalfTangent = std::tan(0.5f * camera.verticalFieldOfViewRadians);
 
-    // Scale target screen-space quad size slightly with vertical pixel resolution so Retina 2880x1800 holds 60+ FPS
-    // while preserving sub-meter geometric sharpness on nearby ridges, slab edges, and skylines.
-    const float targetQuadPixels = safeHeight > 1200.0f ? 6.8f : 4.8f;
+    // Keep angular quad density invariant across standard 1440x900 and 2x Retina 2880x1800 viewports so Retina holds
+    // 60+ FPS and never saturates per-level quadtree capacities while preserving crisp ridge and silhouette geometry.
+    const float targetQuadPixels = std::max(safeHeight * (7.2f / 900.0f), 4.0f);
 
     return CatalogMacroLandscapeUniforms{
         .cameraOriginAndVerticalHalfTangent = {cameraBasis.originMeters, verticalHalfTangent},
@@ -66,6 +67,28 @@ namespace derivean::catalog {
         .aerialPerspectiveParameters = {850.0f, 28000.0f, 0.30f, 0.0f},
         .sculptureTuningParameters = {1.0f, 1.0f, 1.0f, 0.0f},
         .reservedParameters = {0.0f, 0.0f, 0.0f, 0.0f},
+    };
+}
+
+[[nodiscard]] inline CatalogMacroQuadtreeSignature buildCatalogMacroQuadtreeSignature(
+    const CatalogMacroLandscapeUniforms& macroUniforms, std::uint64_t elevationCacheRevision,
+    std::uint64_t hotReloadGeneration) noexcept {
+    return CatalogMacroQuadtreeSignature{
+        .cameraOriginAndVerticalHalfTangent = macroUniforms.cameraOriginAndVerticalHalfTangent,
+        .cameraForwardUnit =
+            glm::vec3{macroUniforms.cameraForwardAndExposureScale.x, macroUniforms.cameraForwardAndExposureScale.y,
+                      macroUniforms.cameraForwardAndExposureScale.z},
+        .cameraRightUnitAndAspectRatio = macroUniforms.cameraRightUnitAndAspectRatio,
+        .cameraUpUnitAndViewportHeightPixels = macroUniforms.cameraUpUnitAndViewportHeightPixels,
+        .viewportOriginAndSizePixels = macroUniforms.viewportOriginAndSizePixels,
+        .frustumPlanes = macroUniforms.frustumPlanes,
+        .sculptureTuningParameters = macroUniforms.sculptureTuningParameters,
+        .nearPlaneMeters = macroUniforms.skyHorizonIrradianceAndNearPlaneMeters.w,
+        .targetQuadPixels = macroUniforms.groundBounceIrradianceAndTargetPixels.w,
+        .maximumLeafPatches = macroUniforms.shadingAndBudgetFlags.y,
+        .maximumSubdivideLevel = macroUniforms.shadingAndBudgetFlags.z,
+        .elevationCacheRevision = elevationCacheRevision,
+        .hotReloadGeneration = hotReloadGeneration,
     };
 }
 
