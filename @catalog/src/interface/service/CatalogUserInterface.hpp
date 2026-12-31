@@ -1,18 +1,17 @@
 #pragma once
 
 #include "device/service/GraphicsDevice.hpp"
+#include "interface-backend/service/EmbeddedInterfaceFileBackend.hpp"
 #include "interface-backend/service/RmlInterfaceHost.hpp"
 #include "interface/schema/CatalogToastState.hpp"
-#include "interface/service/CatalogFileBackend.hpp"
+#include "resource/fn/CatalogResources.hpp"
 #include "specimen/schema/CatalogSpecimenKind.hpp"
 #include "turntable/schema/CatalogLightingState.hpp"
 
 #include <RmlUi/Core/EventListener.h>
 #include <SDL3/SDL.h>
 #include <cstdint>
-#include <filesystem>
 #include <functional>
-#include <memory>
 
 namespace derivean::catalog {
 
@@ -23,8 +22,6 @@ struct CatalogUserInterfaceCallbacks {
     std::function<void(float)> onChangeSunElevationDegrees{};
     std::function<void(float)> onChangeSurfaceWetness{};
     std::function<void(std::uint32_t)> onSelectMaterialOverride{};
-    std::function<void()> onRequestHotReload{};
-    std::function<void()> onRequestScreenshot{};
     std::function<void()> onRequestFrameCamera{};
     std::function<void()> onToggleClayGeometryMode{};
 };
@@ -32,16 +29,17 @@ struct CatalogUserInterfaceCallbacks {
 // Minimalist RmlUi 6.3 sidebar + turntable HUD overlay backed by @render's SDL_GPU interface host.
 class CatalogUserInterface final : public Rml::EventListener {
   public:
-    CatalogUserInterface() = default;
+    CatalogUserInterface() noexcept : fileBackend_(&findEmbeddedCatalogResource, &render::findEmbeddedRenderResource) {
+    }
+
     ~CatalogUserInterface() override;
 
     CatalogUserInterface(const CatalogUserInterface&) = delete;
     CatalogUserInterface& operator=(const CatalogUserInterface&) = delete;
 
     [[nodiscard]] bool initialize(const render::device::GraphicsDevice& graphicsDevice,
-                                  const std::filesystem::path& interfaceDirectory, std::uint32_t viewportWidthPixels,
-                                  std::uint32_t viewportHeightPixels, float displayDensityScale,
-                                  CatalogUserInterfaceCallbacks callbacks);
+                                  std::uint32_t viewportWidthPixels, std::uint32_t viewportHeightPixels,
+                                  float displayDensityScale, CatalogUserInterfaceCallbacks callbacks);
     void shutdown() noexcept;
 
     void resizeViewport(std::uint32_t viewportWidthPixels, std::uint32_t viewportHeightPixels,
@@ -80,7 +78,7 @@ class CatalogUserInterface final : public Rml::EventListener {
   private:
     static constexpr float sidebarWidthDensityPixels = 292.0f;
 
-    std::unique_ptr<CatalogFileBackend> fileBackend_{};
+    render::interfaceBackend::EmbeddedInterfaceFileBackend fileBackend_;
     render::interfaceBackend::RmlInterfaceHost host_{};
     CatalogUserInterfaceCallbacks callbacks_{};
     bool suppressingElementEvents_ = false;

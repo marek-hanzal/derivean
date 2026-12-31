@@ -1,11 +1,10 @@
 // Cohesive CatalogMacroLandscapeRenderer GPU resource ownership, FP32 cache bake with two-level hydraulic-thermal
 // erosion handoff, zero-hole adaptive quadtree subdivision with stationary-camera dirty caching, and single-command
-// Reverse-Z indirect rasterization (440 lines).
+// Reverse-Z indirect rasterization (466 lines).
 #include "macro-landscape/service/CatalogMacroLandscapeRenderer.hpp"
 
 #include "macro-landscape/fn/CatalogMacroLandscapeMath.hpp"
 #include "macro-landscape/fn/CatalogMacroLandscapePipelines.hpp"
-#include "resource/fn/CatalogResources.hpp"
 
 #include <array>
 #include <cstring>
@@ -18,17 +17,6 @@ constexpr CatalogMacroComputePipelineSpecification bakeHeightfieldSpecification{
 constexpr CatalogMacroComputePipelineSpecification erodeHeightfieldSpecification{4U, 0U, 3U, 0U, 1U, 16U, 16U, 1U};
 constexpr CatalogMacroComputePipelineSpecification bakeOcclusionSpecification{2U, 0U, 1U, 0U, 1U, 8U, 8U, 1U};
 constexpr CatalogMacroComputePipelineSpecification subdivideSpecification{2U, 1U, 0U, 3U, 2U, 64U, 1U, 1U};
-
-[[nodiscard]] bool loadEmbeddedMacroShader(std::string_view shaderKey, std::vector<std::uint8_t>& bytecodeOut,
-                                           std::string& errorMessageOut) {
-    const render::EmbeddedResourceView view = findEmbeddedCatalogResource(shaderKey);
-    if (view.isEmpty()) {
-        errorMessageOut = std::format("Missing embedded macro landscape shader: {}", shaderKey);
-        return false;
-    }
-    bytecodeOut.assign(view.dataPointer, view.dataPointer + view.byteCount);
-    return true;
-}
 
 } // namespace
 
@@ -47,39 +35,24 @@ bool CatalogMacroLandscapeRenderer::initialize(const render::device::GraphicsDev
         return false;
     }
 
-    if (!loadEmbeddedMacroShader("shader/CatalogTurntable.vert", activeFullscreenVertexBytecode_, errorMessageOut) ||
-        !loadEmbeddedMacroShader("shader/CatalogMacroBakeHeightfield.comp", activeBakeHeightfieldBytecode_,
-                                 errorMessageOut) ||
-        !loadEmbeddedMacroShader("shader/CatalogMacroErodeHeightfield.comp", activeErodeHeightfieldBytecode_,
-                                 errorMessageOut) ||
-        !loadEmbeddedMacroShader("shader/CatalogMacroBakeOcclusion.comp", activeBakeOcclusionBytecode_,
-                                 errorMessageOut) ||
-        !loadEmbeddedMacroShader("shader/CatalogMacroSubdivideQuadtree.comp", activeSubdivideQuadtreeBytecode_,
-                                 errorMessageOut) ||
-        !loadEmbeddedMacroShader("shader/CatalogMacroSkyBackdrop.frag", activeSkyBackdropBytecode_, errorMessageOut) ||
-        !loadEmbeddedMacroShader("shader/CatalogMacroLandscape.vert", activeLandscapeVertexBytecode_,
-                                 errorMessageOut) ||
-        !loadEmbeddedMacroShader("shader/CatalogMacroLandscape.frag", activeLandscapeFragmentBytecode_,
-                                 errorMessageOut)) {
-        shutdown();
-        return false;
-    }
-
-    bakeHeightfieldPipeline_ = createMacroLandscapeComputePipeline(
-        gpuDevice_, activeBakeHeightfieldBytecode_, bakeHeightfieldSpecification, "BakeHeightfield", errorMessageOut);
+    bakeHeightfieldPipeline_ =
+        createMacroLandscapeComputePipeline(gpuDevice_, "shader/CatalogMacroBakeHeightfield.comp",
+                                            bakeHeightfieldSpecification, "BakeHeightfield", errorMessageOut);
     erodeHeightfieldPipeline_ =
-        createMacroLandscapeComputePipeline(gpuDevice_, activeErodeHeightfieldBytecode_, erodeHeightfieldSpecification,
-                                            "ErodeHeightfield", errorMessageOut);
-    bakeOcclusionPipeline_ = createMacroLandscapeComputePipeline(
-        gpuDevice_, activeBakeOcclusionBytecode_, bakeOcclusionSpecification, "BakeOcclusion", errorMessageOut);
-    subdivideQuadtreePipeline_ = createMacroLandscapeComputePipeline(
-        gpuDevice_, activeSubdivideQuadtreeBytecode_, subdivideSpecification, "SubdivideQuadtree", errorMessageOut);
+        createMacroLandscapeComputePipeline(gpuDevice_, "shader/CatalogMacroErodeHeightfield.comp",
+                                            erodeHeightfieldSpecification, "ErodeHeightfield", errorMessageOut);
+    bakeOcclusionPipeline_ =
+        createMacroLandscapeComputePipeline(gpuDevice_, "shader/CatalogMacroBakeOcclusion.comp",
+                                            bakeOcclusionSpecification, "BakeOcclusion", errorMessageOut);
+    subdivideQuadtreePipeline_ =
+        createMacroLandscapeComputePipeline(gpuDevice_, "shader/CatalogMacroSubdivideQuadtree.comp",
+                                            subdivideSpecification, "SubdivideQuadtree", errorMessageOut);
     skyBackdropPipeline_ = createMacroLandscapeGraphicsPipeline(
-        gpuDevice_, colorTargetFormat_, activeFullscreenVertexBytecode_, activeSkyBackdropBytecode_, false, 0U, 0U, 0U,
-        0U, 1U, "SkyBackdrop", errorMessageOut);
+        gpuDevice_, colorTargetFormat_, "shader/CatalogTurntable.vert", "shader/CatalogMacroSkyBackdrop.frag", false,
+        0U, 0U, 0U, 0U, 1U, "SkyBackdrop", errorMessageOut);
     landscapePipeline_ = createMacroLandscapeGraphicsPipeline(
-        gpuDevice_, colorTargetFormat_, activeLandscapeVertexBytecode_, activeLandscapeFragmentBytecode_, true, 1U, 1U,
-        1U, 2U, 1U, "TerrainPatches", errorMessageOut);
+        gpuDevice_, colorTargetFormat_, "shader/CatalogMacroLandscape.vert", "shader/CatalogMacroLandscape.frag", true,
+        1U, 1U, 1U, 2U, 1U, "TerrainPatches", errorMessageOut);
     if (bakeHeightfieldPipeline_ == nullptr || erodeHeightfieldPipeline_ == nullptr ||
         bakeOcclusionPipeline_ == nullptr || subdivideQuadtreePipeline_ == nullptr || skyBackdropPipeline_ == nullptr ||
         landscapePipeline_ == nullptr) {
@@ -219,10 +192,63 @@ void CatalogMacroLandscapeRenderer::shutdown() noexcept {
     bakedMacroReliefRegimeIndex_ = 0xFFFFFFFFU;
     pendingBakedMacroReliefRegimeIndex_ = 0xFFFFFFFFU;
     elevationCacheRevision_ = 0U;
-    hotReloadGeneration_ = 0U;
     cachedQuadtreeSignature_ = {};
     pendingQuadtreeSignature_ = {};
     gpuDevice_ = nullptr;
+}
+
+bool CatalogMacroLandscapeRenderer::ensureDepthTargetCapacity(std::uint32_t targetWidthPixels,
+                                                              std::uint32_t targetHeightPixels) {
+    if (depthTargetTexture_ != nullptr && depthTargetWidthPixels_ == targetWidthPixels &&
+        depthTargetHeightPixels_ == targetHeightPixels) {
+        return true;
+    }
+    if (depthTargetTexture_ != nullptr) {
+        SDL_WaitForGPUIdle(gpuDevice_);
+        SDL_ReleaseGPUTexture(gpuDevice_, depthTargetTexture_);
+        depthTargetTexture_ = nullptr;
+    }
+    SDL_GPUTextureCreateInfo depthDescription{};
+    depthDescription.type = SDL_GPU_TEXTURETYPE_2D;
+    depthDescription.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+    depthDescription.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+    depthDescription.width = targetWidthPixels;
+    depthDescription.height = targetHeightPixels;
+    depthDescription.layer_count_or_depth = 1U;
+    depthDescription.num_levels = 1U;
+    depthDescription.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    depthTargetTexture_ = SDL_CreateGPUTexture(gpuDevice_, &depthDescription);
+    if (depthTargetTexture_ == nullptr) {
+        return false;
+    }
+    depthTargetWidthPixels_ = targetWidthPixels;
+    depthTargetHeightPixels_ = targetHeightPixels;
+    return true;
+}
+
+bool CatalogMacroLandscapeRenderer::uploadStaticIndexBufferIfNeeded(SDL_GPUCommandBuffer* commandBuffer) {
+    if (patchIndexBufferUploaded_) {
+        return true;
+    }
+    const auto indexTable = buildCatalogMacroPatchIndexTable();
+    void* mappedPointer = SDL_MapGPUTransferBuffer(gpuDevice_, patchIndexTransferBuffer_, true);
+    if (mappedPointer == nullptr) {
+        return false;
+    }
+    const auto byteCount = static_cast<Uint32>(indexTable.size() * sizeof(std::uint16_t));
+    std::memcpy(mappedPointer, indexTable.data(), byteCount);
+    SDL_UnmapGPUTransferBuffer(gpuDevice_, patchIndexTransferBuffer_);
+
+    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
+    if (copyPass == nullptr) {
+        return false;
+    }
+    const SDL_GPUTransferBufferLocation sourceLocation{.transfer_buffer = patchIndexTransferBuffer_, .offset = 0U};
+    const SDL_GPUBufferRegion destinationRegion{.buffer = patchIndexBuffer_, .offset = 0U, .size = byteCount};
+    SDL_UploadToGPUBuffer(copyPass, &sourceLocation, &destinationRegion, true);
+    SDL_EndGPUCopyPass(copyPass);
+    pendingPatchIndexUploadCommit_ = true;
+    return true;
 }
 
 void CatalogMacroLandscapeRenderer::finishFrameSubmission(bool wasSubmitted) noexcept {
@@ -306,7 +332,7 @@ bool CatalogMacroLandscapeRenderer::recordAdaptiveQuadtreePasses(SDL_GPUCommandB
     const std::uint64_t activeElevationCacheRevision =
         pendingMacroCacheBakeCommit_ ? (elevationCacheRevision_ + 1U) : elevationCacheRevision_;
     const CatalogMacroQuadtreeSignature currentSignature =
-        buildCatalogMacroQuadtreeSignature(macroUniforms, activeElevationCacheRevision, hotReloadGeneration_);
+        buildCatalogMacroQuadtreeSignature(macroUniforms, activeElevationCacheRevision);
     if (!pendingMacroCacheBakeCommit_ && quadtreeCacheValid_ && cachedQuadtreeSignature_ == currentSignature) {
         lastFrameUpdatedQuadtree_ = false;
         pendingQuadtreeCacheCommit_ = false;

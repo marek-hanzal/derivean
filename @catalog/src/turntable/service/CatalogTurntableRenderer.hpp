@@ -3,7 +3,6 @@
 #include "device/service/GraphicsDevice.hpp"
 #include "prismatic-meshlets/fn/PrismaticColumnMeshletBufferResources.hpp"
 #include "procedural-pbr-cache/service/ProceduralPbrTextureCache.hpp"
-#include "shader-reload/schema/CatalogShaderCompileOutcome.hpp"
 #include "sparse-sdf/schema/GpuColumnStratigraphyRecord.hpp"
 #include "specimen/schema/CatalogSpecimenGeologicalUniforms.hpp"
 #include "turntable/fn/CatalogPrismaticColumnPasses.hpp"
@@ -13,7 +12,6 @@
 #include <SDL3/SDL_gpu.h>
 #include <cstdint>
 #include <string>
-#include <vector>
 
 namespace derivean::catalog {
 
@@ -34,8 +32,6 @@ class CatalogTurntableRenderer {
 
     [[nodiscard]] bool initialize(const render::device::GraphicsDevice& graphicsDevice, std::string& errorMessageOut);
     void shutdown() noexcept;
-
-    [[nodiscard]] bool applyHotReload(const CatalogShaderCompileOutcome& compileOutcome, std::string& errorMessageOut);
 
     [[nodiscard]] bool recordFrame(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture,
                                    const CatalogTurntableFrameUniforms& frameUniforms,
@@ -58,8 +54,9 @@ class CatalogTurntableRenderer {
     [[nodiscard]] bool ensureVolumeBakeAndResolvePipelines(std::uint32_t volumeMode, std::string& errorMessageOut);
     [[nodiscard]] bool ensureGeometrySampleBufferCapacity(std::uint32_t viewportWidthPixels,
                                                           std::uint32_t viewportHeightPixels);
-    [[nodiscard]] bool ensurePrismaticMeshletResources(SDL_GPUCommandBuffer* commandBuffer, std::uint32_t viewportWidth,
-                                                       std::uint32_t viewportHeight);
+    [[nodiscard]] bool ensurePrismaticMeshletResources(SDL_GPUCommandBuffer* commandBuffer,
+                                                       std::uint32_t viewportWidthPixels,
+                                                       std::uint32_t viewportHeightPixels);
     [[nodiscard]] bool uploadStratigraphyIfNeeded(SDL_GPUCommandBuffer* commandBuffer,
                                                   const render::sparseSdf::GpuColumnStratigraphyRecord& stratigraphy);
     [[nodiscard]] bool bakeSpecimenVolumeIfNeeded(SDL_GPUCommandBuffer* commandBuffer,
@@ -94,18 +91,6 @@ class CatalogTurntableRenderer {
     std::uint32_t builtPrismaticMaterialKey_ = 0xFFFFFFFFU;
 
     render::proceduralPbrCache::ProceduralPbrTextureCache proceduralPbrTextureCache_{};
-
-    std::vector<std::uint8_t> activeVertexBytecode_{};
-    std::vector<std::uint8_t> activeBakeVolumeBytecode_{};
-    std::vector<std::uint8_t> activeRaymarchBytecode_{};
-    std::vector<std::uint8_t> activeResolveLandformBytecode_{};
-    std::vector<std::uint8_t> activeResolveColumnsBytecode_{};
-    std::vector<std::uint8_t> activeShadeBytecode_{};
-    std::vector<std::uint8_t> activeBuildPrismaticColumnsBytecode_{};
-    std::vector<std::uint8_t> activePrismaticVisibilityVertexBytecode_{};
-    std::vector<std::uint8_t> activePrismaticVisibilityFragmentBytecode_{};
-    std::vector<std::uint8_t> activePrismaticShadowVertexBytecode_{};
-    std::vector<std::uint8_t> activePrismaticDepthOnlyFragmentBytecode_{};
 
     render::sparseSdf::GpuColumnStratigraphyRecord uploadedStratigraphy_{};
     bool stratigraphyUploaded_ = false;

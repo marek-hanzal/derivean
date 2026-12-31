@@ -10,17 +10,6 @@
 
 namespace derivean::catalog {
 
-void CatalogApplication::captureCurrentWindowScreenshot() {
-    if (activeWindow_ != nullptr) {
-        if (const auto viewport = render::device::readWindowViewport(activeWindow_); viewport) {
-            triggerInteractiveScreenshot(viewport->pixelWidth, viewport->pixelHeight, activeHideUserInterface_);
-            return;
-        }
-    }
-    triggerInteractiveScreenshot(userInterface_.viewportWidthPixels(), userInterface_.viewportHeightPixels(),
-                                 activeHideUserInterface_);
-}
-
 void CatalogApplication::releasePointerCaptureState() noexcept {
     if (sidebarCapturedButton_ == SDL_BUTTON_LEFT) {
         userInterface_.processMouseButton(0, false);
@@ -49,19 +38,12 @@ void CatalogApplication::handleInteractiveEvent(const SDL_Event& event, SDL_Wind
         return;
     }
     if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
-        const bool isMacroLandscape = lookupCatalogSpecimen(activeSpecimen_).isMacroLandscape;
-        const bool hasCommandModifier = (event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0U;
         if (event.key.key == SDLK_ESCAPE) {
             runningInOut = false;
         } else if (event.key.key == SDLK_F) {
             cameraState_ = frameCameraForSpecimen(lookupCatalogSpecimen(activeSpecimen_));
-        } else if (event.key.key == SDLK_R) {
-            triggerHotReload((event.key.mod & SDL_KMOD_SHIFT) != 0U);
         } else if (event.key.key == SDLK_C && (event.key.mod & (SDL_KMOD_GUI | SDL_KMOD_ALT | SDL_KMOD_CTRL)) == 0U) {
             toggleClayGeometryMode();
-        } else if (event.key.key == SDLK_F12 ||
-                   (event.key.key == SDLK_S && (!isMacroLandscape || hasCommandModifier))) {
-            captureCurrentWindowScreenshot();
         } else if (event.key.key == SDLK_LEFTBRACKET || event.key.key == SDLK_RIGHTBRACKET) {
             const auto currentIndex = static_cast<std::uint32_t>(activeSpecimen_);
             const std::uint32_t nextIndex = event.key.key == SDLK_RIGHTBRACKET
@@ -167,13 +149,10 @@ int CatalogApplication::runInteractive(const CatalogRuntimeOptions& options) {
     }
     applyRuntimeCameraAndLightingOverrides(options);
 
-    activeWindow_ = window.get();
-    activeHideUserInterface_ = options.hideUserInterface;
     const auto viewport = render::device::readWindowViewport(window.get());
     if (!viewport || !initializeGraphicsAndSubsystems(window.get(), viewport->pixelWidth, viewport->pixelHeight,
                                                       render::device::computeWindowPixelDensity(*viewport),
                                                       options.hideUserInterface)) {
-        activeWindow_ = nullptr;
         return 1;
     }
     SDL_RaiseWindow(window.get());
@@ -212,7 +191,6 @@ int CatalogApplication::runInteractive(const CatalogRuntimeOptions& options) {
         }
         if (!renderToSwapchain(window.get(), options.hideUserInterface)) {
             std::fprintf(stderr, "[catalog] Swapchain render failed: %s\n", SDL_GetError());
-            activeWindow_ = nullptr;
             shutdownSubsystems();
             return 1;
         }
@@ -229,7 +207,6 @@ int CatalogApplication::runInteractive(const CatalogRuntimeOptions& options) {
         }
     }
 
-    activeWindow_ = nullptr;
     shutdownSubsystems();
     return 0;
 }

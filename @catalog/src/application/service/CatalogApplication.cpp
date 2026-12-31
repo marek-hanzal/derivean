@@ -1,9 +1,7 @@
-// Cohesive CatalogApplication orchestration (322 lines): owns subsystem lifecycle, specimen & Clay Mode switching,
-// runtime CLI camera/lighting overrides, live shader hot-reload, screenshot export, and frame dispatch across both
-// turntable specimens and the adaptive macro landscape renderer.
+// Cohesive CatalogApplication orchestration (255 lines): owns subsystem lifecycle, specimen & Clay Mode switching,
+// runtime CLI camera/lighting overrides, and frame dispatch across both turntable and macro landscape renderers.
 #include "application/service/CatalogApplication.hpp"
 
-#include "image-export/fn/CatalogImageExport.hpp"
 #include "macro-landscape/fn/CatalogMacroLandscapeMath.hpp"
 #include "specimen/constant/CatalogSpecimenTable.hpp"
 #include "specimen/fn/CatalogSpecimenRecipes.hpp"
@@ -13,7 +11,6 @@
 
 #include <algorithm>
 #include <cstdio>
-#include <format>
 #include <numbers>
 #include <string>
 
@@ -75,14 +72,6 @@ bool CatalogApplication::initializeGraphicsAndSubsystems(SDL_Window* window, std
                     lightingState_.materialOverrideClass = matterClass;
                     userInterface_.synchronizeControls(activeSpecimen_, lightingState_);
                 },
-            .onRequestHotReload =
-                [this]() {
-                    triggerHotReload(false);
-                },
-            .onRequestScreenshot =
-                [this]() {
-                    captureCurrentWindowScreenshot();
-                },
             .onRequestFrameCamera =
                 [this]() {
                     cameraState_ = frameCameraForSpecimen(lookupCatalogSpecimen(activeSpecimen_));
@@ -92,11 +81,8 @@ bool CatalogApplication::initializeGraphicsAndSubsystems(SDL_Window* window, std
                     toggleClayGeometryMode();
                 },
         };
-        const std::filesystem::path interfaceDirectory = shaderCompiler_.hasRepositoryRoot()
-                                                             ? (shaderCompiler_.repositoryRoot() / "@catalog/ui")
-                                                             : std::filesystem::path{};
-        if (!userInterface_.initialize(graphicsDevice_, interfaceDirectory, viewportWidthPixels, viewportHeightPixels,
-                                       displayDensityScale, std::move(callbacks))) {
+        if (!userInterface_.initialize(graphicsDevice_, viewportWidthPixels, viewportHeightPixels, displayDensityScale,
+                                       std::move(callbacks))) {
             std::fprintf(stderr, "[catalog] RmlUi initialization failed.\n");
             shutdownSubsystems();
             return false;
@@ -171,12 +157,11 @@ void CatalogApplication::applyRuntimeCameraAndLightingOverrides(const CatalogRun
 void CatalogApplication::toggleClayGeometryMode() {
     lightingState_.clayGeometryMode = !lightingState_.clayGeometryMode;
     userInterface_.synchronizeControls(activeSpecimen_, lightingState_);
-    showToast(lightingState_.clayGeometryMode ? "Clay mode: On" : "Clay mode: Off", false, 2.0);
+    showToast(lightingState_.clayGeometryMode ? "Clay mode: On" : "Clay mode: Off", 2.0);
 }
 
-void CatalogApplication::showToast(std::string_view message, bool isError, double durationSeconds) {
+void CatalogApplication::showToast(std::string_view message, double durationSeconds) {
     toastState_.message = std::string(message);
-    toastState_.isError = isError;
     toastState_.visible = true;
     toastState_.expiresAt =
         std::chrono::steady_clock::now() + std::chrono::milliseconds(static_cast<int>(durationSeconds * 1000.0));
@@ -188,58 +173,6 @@ void CatalogApplication::updateToastExpiry() {
         toastState_.visible = false;
         userInterface_.updateToast(toastState_);
     }
-}
-
-void CatalogApplication::triggerHotReload(bool forceAllStages) {
-    const CatalogShaderCompileOutcome outcome = shaderCompiler_.compileFromDisk(forceAllStages);
-    if (!outcome.succeeded) {
-        std::string condensedError = outcome.diagnosticMessage;
-        if (condensedError.size() > 280U) {
-            condensedError.resize(280U);
-            condensedError += "...";
-        }
-        std::fprintf(stderr, "[catalog-reload] Shader compile failed (%.1f ms):\n%s\n", outcome.elapsedMilliseconds,
-                     outcome.diagnosticMessage.c_str());
-        showToast(std::format("Shader error ({:.0f} ms): {}", outcome.elapsedMilliseconds, condensedError), true, 8.0);
-        return;
-    }
-    std::string pipelineError;
-    if (!turntableRenderer_.applyHotReload(outcome, pipelineError) ||
-        !macroLandscapeRenderer_.applyHotReload(outcome, pipelineError)) {
-        std::fprintf(stderr, "[catalog-reload] Pipeline rebuild failed: %s\n", pipelineError.c_str());
-        showToast(std::format("Pipeline error: {}", pipelineError), true, 8.0);
-        return;
-    }
-    shaderCompiler_.commitCompiledTimestamps(outcome);
-    std::fprintf(stdout, "[catalog-reload] Reloaded shaders in %.1f ms.\n", outcome.elapsedMilliseconds);
-    showToast(std::format("Shaders reloaded in {:.0f} ms", outcome.elapsedMilliseconds), false, 3.0);
-}
-
-void CatalogApplication::triggerInteractiveScreenshot(std::uint32_t viewportWidthPixels,
-                                                      std::uint32_t viewportHeightPixels, bool hideUserInterface) {
-    render::device::OffscreenColorTarget captureTarget;
-    if (!renderToOffscreenFrame(captureTarget, viewportWidthPixels, viewportHeightPixels, hideUserInterface)) {
-        showToast("Screenshot capture failed.", true, 4.0);
-        return;
-    }
-    auto surface = captureTarget.downloadRgb24();
-    if (!surface) {
-        showToast("Screenshot readback failed.", true, 4.0);
-        return;
-    }
-    const CatalogSpecimenDescriptor& specimen = lookupCatalogSpecimen(activeSpecimen_);
-    std::error_code currentPathError;
-    const std::filesystem::path outputDirectory =
-        shaderCompiler_.hasRepositoryRoot() ? (shaderCompiler_.repositoryRoot() / ".out/catalog")
-                                            : (std::filesystem::current_path(currentPathError) / "catalog-screenshots");
-    const std::filesystem::path outputPath = allocateUniqueCatalogScreenshotPath(outputDirectory, specimen.identifier);
-    std::string writeError;
-    if (!writeCatalogSurfaceToPngFile(surface.get(), outputPath, writeError)) {
-        showToast(std::format("Save failed: {}", writeError), true, 5.0);
-        return;
-    }
-    std::fprintf(stdout, "[catalog] Saved screenshot: %s\n", outputPath.string().c_str());
-    showToast(std::format("Saved {}", outputPath.filename().string()), false, 3.5);
 }
 
 bool CatalogApplication::recordTurntableAndOverlay(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTarget,

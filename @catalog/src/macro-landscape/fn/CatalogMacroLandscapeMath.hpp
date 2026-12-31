@@ -72,8 +72,7 @@ namespace derivean::catalog {
 }
 
 [[nodiscard]] inline CatalogMacroQuadtreeSignature buildCatalogMacroQuadtreeSignature(
-    const CatalogMacroLandscapeUniforms& macroUniforms, std::uint64_t elevationCacheRevision,
-    std::uint64_t hotReloadGeneration) noexcept {
+    const CatalogMacroLandscapeUniforms& macroUniforms, std::uint64_t elevationCacheRevision) noexcept {
     return CatalogMacroQuadtreeSignature{
         .cameraOriginAndVerticalHalfTangent = macroUniforms.cameraOriginAndVerticalHalfTangent,
         .cameraForwardUnit =
@@ -90,7 +89,6 @@ namespace derivean::catalog {
         .maximumSubdivideLevel = macroUniforms.shadingAndBudgetFlags.z,
         .macroReliefRegimeIndex = macroUniforms.shadingAndBudgetFlags.w,
         .elevationCacheRevision = elevationCacheRevision,
-        .hotReloadGeneration = hotReloadGeneration,
     };
 }
 

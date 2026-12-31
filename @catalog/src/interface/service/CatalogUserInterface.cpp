@@ -17,22 +17,15 @@ CatalogUserInterface::~CatalogUserInterface() {
 }
 
 bool CatalogUserInterface::initialize(const render::device::GraphicsDevice& graphicsDevice,
-                                      const std::filesystem::path& interfaceDirectory,
                                       std::uint32_t viewportWidthPixels, std::uint32_t viewportHeightPixels,
                                       float displayDensityScale, CatalogUserInterfaceCallbacks callbacks) {
     callbacks_ = std::move(callbacks);
-    fileBackend_ = std::make_unique<CatalogFileBackend>(interfaceDirectory);
-    if (!host_.initialize(graphicsDevice, fileBackend_.get(), "derivean-catalog", "catalog.rml", viewportWidthPixels,
-                          viewportHeightPixels, displayDensityScale, this, true)) {
-        fileBackend_.reset();
-        return false;
-    }
-    return true;
+    return host_.initialize(graphicsDevice, &fileBackend_, "derivean-catalog", "catalog.rml", viewportWidthPixels,
+                            viewportHeightPixels, displayDensityScale, this, true);
 }
 
 void CatalogUserInterface::shutdown() noexcept {
     host_.shutdown();
-    fileBackend_.reset();
 }
 
 void CatalogUserInterface::resizeViewport(std::uint32_t viewportWidthPixels, std::uint32_t viewportHeightPixels,
@@ -89,18 +82,16 @@ void CatalogUserInterface::synchronizeControls(CatalogSpecimenKind activeSpecime
                                std::format("Domain {:.1f} x {:.1f} x {:.1f} km · {}", fullDimensions.x * 0.001f,
                                            fullDimensions.y * 0.001f, fullDimensions.z * 0.001f,
                                            lightingState.clayGeometryMode ? "CLAY" : "Relief Tint"));
-        detail::setElementText(
-            *document, "shortcutBar",
-            "Left-Drag Orbit · Right-Drag Pan · Wheel Zoom · WASD/QE Fly · C Clay · F Frame · R Reload");
+        detail::setElementText(*document, "shortcutBar",
+                               "Left-Drag Orbit · Right-Drag Pan · Wheel Zoom · WASD/QE Fly · C Clay · F Frame");
     } else {
         const std::string_view claySuffix =
             lightingState.clayGeometryMode ? std::string_view{" · CLAY"} : std::string_view{};
         detail::setElementText(*document, "specimenBadgeDimensions",
                                std::format("Bounds {:.1f} x {:.1f} x {:.1f} m{}", fullDimensions.x, fullDimensions.y,
                                            fullDimensions.z, claySuffix));
-        detail::setElementText(
-            *document, "shortcutBar",
-            "Left-Drag Orbit · Right-Drag Pan · Wheel Zoom · C Clay · F Frame · R Hot-Reload · S Screenshot");
+        detail::setElementText(*document, "shortcutBar",
+                               "Left-Drag Orbit · Right-Drag Pan · Wheel Zoom · C Clay · F Frame");
     }
     suppressingElementEvents_ = false;
 }
@@ -123,7 +114,6 @@ void CatalogUserInterface::updateToast(const CatalogToastState& toastState) {
     }
     if (Rml::Element* banner = document->GetElementById("toastBanner"); banner != nullptr) {
         banner->SetClass("hidden", !toastState.visible);
-        banner->SetClass("error", toastState.isError);
         if (toastState.visible) {
             detail::setElementText(*document, "toastBannerText", toastState.message);
         }

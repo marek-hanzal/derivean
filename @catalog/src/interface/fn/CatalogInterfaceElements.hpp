@@ -67,10 +67,6 @@ inline void dispatchCatalogInterfaceEvent(Rml::Event& event, const CatalogUserIn
             if (classValue < 12U) {
                 callbacks.onSelectMaterialOverride(classValue);
             }
-        } else if (identifier == "action_reload" && callbacks.onRequestHotReload) {
-            callbacks.onRequestHotReload();
-        } else if (identifier == "action_screenshot" && callbacks.onRequestScreenshot) {
-            callbacks.onRequestScreenshot();
         } else if (identifier == "action_frame" && callbacks.onRequestFrameCamera) {
             callbacks.onRequestFrameCamera();
         } else if (identifier == "action_clayMode" && callbacks.onToggleClayGeometryMode) {

@@ -1,6 +1,6 @@
 // Pass 1 (One-time Specimen Volume Bake): bakes production 5-pass VolumeStack landform SDFs, prismatic column
 // clusters (fast slab-cached fan warp), OR procedural primitives into a 192^3 R16_FLOAT texture once per specimen
-// switch or R hot-reload so every interactive frame sphere-traces hardware-trilinear Sampler3D at 60-200+ FPS.
+// switch so every interactive frame sphere-traces hardware-trilinear Sampler3D at 60-200+ FPS.
 
 #include "CatalogTurntableLandforms.slang"
 #include "CatalogTurntablePrimitives.slang"

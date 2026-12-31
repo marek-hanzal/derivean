@@ -1,11 +1,10 @@
-// Cohesive CatalogTurntableRenderer lifecycle and hybrid frame dispatch (330 lines): owns SDL_GPU pipelines,
+// Cohesive CatalogTurntableRenderer lifecycle and hybrid frame dispatch (296 lines): owns SDL_GPU pipelines,
 // the 192^3 baked specimen volume, hybrid sharp prismatic column meshlet resources, ProceduralPbrTextureCache,
 // and the unified deferred PBR/Clay shading pass.
 
 #include "turntable/service/CatalogTurntableRenderer.hpp"
 
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
-#include "resource/fn/CatalogResources.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "turntable/fn/CatalogTurntablePipelines.hpp"
 #include "turntable/schema/CatalogPrismaticColumnsUniforms.hpp"
@@ -22,17 +21,6 @@ constexpr std::uint32_t specimenVolumeSliceGroups = specimenVolumeDimension / sp
 constexpr std::uint32_t volumeModeLandformStack = 1U;
 constexpr std::uint32_t volumeModePrismaticColumns = 2U;
 constexpr CatalogComputePipelineLayout raymarchLayout{1U, 0U, 0U, 0U, 1U, 2U};
-
-[[nodiscard]] bool copyEmbeddedShaderBytes(std::string_view shaderKey, std::vector<std::uint8_t>& destinationOut,
-                                           std::string& errorMessageOut) {
-    const render::EmbeddedResourceView view = findEmbeddedCatalogResource(shaderKey);
-    if (view.isEmpty()) {
-        errorMessageOut = std::format("Missing embedded catalog shader: {}", shaderKey);
-        return false;
-    }
-    destinationOut.assign(view.dataPointer, view.dataPointer + view.byteCount);
-    return true;
-}
 
 } // namespace
 
@@ -51,38 +39,16 @@ bool CatalogTurntableRenderer::initialize(const render::device::GraphicsDevice& 
         return false;
     }
 
-    if (!copyEmbeddedShaderBytes("shader/CatalogTurntable.vert", activeVertexBytecode_, errorMessageOut) ||
-        !copyEmbeddedShaderBytes("shader/CatalogBakeSpecimenVolume.comp", activeBakeVolumeBytecode_, errorMessageOut) ||
-        !copyEmbeddedShaderBytes("shader/CatalogTurntableRaymarch.comp", activeRaymarchBytecode_, errorMessageOut) ||
-        !copyEmbeddedShaderBytes("shader/CatalogTurntableResolveLandform.comp", activeResolveLandformBytecode_,
-                                 errorMessageOut) ||
-        !copyEmbeddedShaderBytes("shader/CatalogTurntableResolveColumns.comp", activeResolveColumnsBytecode_,
-                                 errorMessageOut) ||
-        !copyEmbeddedShaderBytes("shader/CatalogTurntableShade.frag", activeShadeBytecode_, errorMessageOut) ||
-        !copyEmbeddedShaderBytes("shader/CatalogBuildPrismaticColumns.comp", activeBuildPrismaticColumnsBytecode_,
-                                 errorMessageOut) ||
-        !copyEmbeddedShaderBytes("shader/CatalogPrismaticColumnsVisibility.vert",
-                                 activePrismaticVisibilityVertexBytecode_, errorMessageOut) ||
-        !copyEmbeddedShaderBytes("shader/CatalogPrismaticColumnsVisibility.frag",
-                                 activePrismaticVisibilityFragmentBytecode_, errorMessageOut) ||
-        !copyEmbeddedShaderBytes("shader/CatalogPrismaticColumnsShadow.vert", activePrismaticShadowVertexBytecode_,
-                                 errorMessageOut) ||
-        !copyEmbeddedShaderBytes("shader/CatalogPrismaticColumnsDepthOnly.frag",
-                                 activePrismaticDepthOnlyFragmentBytecode_, errorMessageOut)) {
-        shutdown();
-        return false;
-    }
-
     if (!proceduralPbrTextureCache_.initialize(graphicsDevice)) {
         errorMessageOut = "Failed to initialize production ProceduralPbrTextureCache.";
         shutdown();
         return false;
     }
 
-    raymarchPipeline_ =
-        createCatalogComputePipeline(gpuDevice_, activeRaymarchBytecode_, raymarchLayout, "Raymarch", errorMessageOut);
-    shadePipeline_ = createCatalogShadeGraphicsPipeline(gpuDevice_, colorTargetFormat_, activeVertexBytecode_,
-                                                        activeShadeBytecode_, errorMessageOut);
+    raymarchPipeline_ = createCatalogComputePipeline(gpuDevice_, "shader/CatalogTurntableRaymarch.comp", raymarchLayout,
+                                                     "Raymarch", errorMessageOut);
+    shadePipeline_ = createCatalogShadeGraphicsPipeline(gpuDevice_, colorTargetFormat_, "shader/CatalogTurntable.vert",
+                                                        "shader/CatalogTurntableShade.frag", errorMessageOut);
     if (raymarchPipeline_ == nullptr || shadePipeline_ == nullptr) {
         shutdown();
         return false;

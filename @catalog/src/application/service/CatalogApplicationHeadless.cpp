@@ -10,7 +10,7 @@
 
 namespace derivean::catalog {
 
-int CatalogApplication::runHeadlessRenderAll(const CatalogRuntimeOptions& options) {
+int CatalogApplication::runHeadlessCapture(const CatalogRuntimeOptions& options) {
 #if defined(__APPLE__)
     SDL_SetHint(SDL_HINT_MAC_BACKGROUND_APP, "1");
 #endif
@@ -34,6 +34,8 @@ int CatalogApplication::runHeadlessRenderAll(const CatalogRuntimeOptions& option
             return 1;
         }
         specimensToRender.push_back(*matched);
+    } else if (options.captureOutputFilePath) {
+        specimensToRender.push_back(activeSpecimen_);
     } else {
         for (const CatalogSpecimenDescriptor& descriptor : catalogSpecimenTable) {
             specimensToRender.push_back(descriptor.kind);
@@ -111,7 +113,9 @@ int CatalogApplication::runHeadlessRenderAll(const CatalogRuntimeOptions& option
             }
             const CatalogImageVerificationMetrics metrics = analyzeCatalogSurfacePixels(*surface);
             const std::filesystem::path outputPath =
-                *options.renderAllOutputDirectory / (std::string(descriptor.identifier) + ".png");
+                options.captureOutputFilePath
+                    ? *options.captureOutputFilePath
+                    : (*options.renderAllOutputDirectory / (std::string(descriptor.identifier) + ".png"));
             std::string writeError;
             if (!writeCatalogSurfaceToPngFile(surface.get(), outputPath, writeError)) {
                 std::fprintf(stderr, "[catalog-headless] PNG save failed for %s: %s\n",
@@ -131,24 +135,6 @@ int CatalogApplication::runHeadlessRenderAll(const CatalogRuntimeOptions& option
                 warmupBakeMilliseconds, bakeModeLabel, rendererCacheReady ? 1 : 0, metrics.meanLuminance,
                 metrics.standardDeviationLuminance,
                 (metrics.passesNonBlankCheck && rendererCacheReady) ? "PASS" : "FAIL", outputPath.string().c_str());
-        }
-    }
-
-    if (options.benchmarkHotReload) {
-        const CatalogShaderCompileOutcome reloadOutcome = shaderCompiler_.compileFromDisk(false);
-        std::string pipelineError;
-        const bool swapped = reloadOutcome.succeeded &&
-                             turntableRenderer_.applyHotReload(reloadOutcome, pipelineError) &&
-                             macroLandscapeRenderer_.applyHotReload(reloadOutcome, pipelineError);
-        if (swapped) {
-            shaderCompiler_.commitCompiledTimestamps(reloadOutcome);
-        }
-        std::fprintf(stdout, "[catalog-headless] Hot-reload benchmark (Shade stage): %.1f ms | %s\n",
-                     reloadOutcome.elapsedMilliseconds, swapped ? "PASS" : "FAIL");
-        if (!swapped) {
-            std::fprintf(stderr, "[catalog-headless] Hot-reload error: %s %s\n",
-                         reloadOutcome.diagnosticMessage.c_str(), pipelineError.c_str());
-            allPassed = false;
         }
     }
 

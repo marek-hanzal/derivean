@@ -3,13 +3,11 @@
 #include "device/service/GraphicsDevice.hpp"
 #include "macro-landscape/schema/CatalogMacroLandscapeUniforms.hpp"
 #include "macro-landscape/schema/CatalogMacroQuadtreeSignature.hpp"
-#include "shader-reload/schema/CatalogShaderCompileOutcome.hpp"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_gpu.h>
 #include <cstdint>
 #include <string>
-#include <vector>
 
 namespace derivean::catalog {
 
@@ -27,8 +25,6 @@ class CatalogMacroLandscapeRenderer {
 
     [[nodiscard]] bool initialize(const render::device::GraphicsDevice& graphicsDevice, std::string& errorMessageOut);
     void shutdown() noexcept;
-
-    [[nodiscard]] bool applyHotReload(const CatalogShaderCompileOutcome& compileOutcome, std::string& errorMessageOut);
 
     [[nodiscard]] bool recordFrame(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture,
                                    std::uint32_t targetWidthPixels, std::uint32_t targetHeightPixels,
@@ -91,15 +87,6 @@ class CatalogMacroLandscapeRenderer {
     SDL_GPUBuffer* leafPatchBuffer_ = nullptr;
     SDL_GPUBuffer* quadtreeCountersBuffer_ = nullptr;
 
-    std::vector<std::uint8_t> activeFullscreenVertexBytecode_{};
-    std::vector<std::uint8_t> activeBakeHeightfieldBytecode_{};
-    std::vector<std::uint8_t> activeErodeHeightfieldBytecode_{};
-    std::vector<std::uint8_t> activeBakeOcclusionBytecode_{};
-    std::vector<std::uint8_t> activeSubdivideQuadtreeBytecode_{};
-    std::vector<std::uint8_t> activeSkyBackdropBytecode_{};
-    std::vector<std::uint8_t> activeLandscapeVertexBytecode_{};
-    std::vector<std::uint8_t> activeLandscapeFragmentBytecode_{};
-
     bool patchIndexBufferUploaded_ = false;
     bool macroCachesBaked_ = false;
     bool lastFrameBakedMacroCache_ = false;
@@ -111,7 +98,6 @@ class CatalogMacroLandscapeRenderer {
     std::uint32_t bakedMacroReliefRegimeIndex_ = 0xFFFFFFFFU;
     std::uint32_t pendingBakedMacroReliefRegimeIndex_ = 0xFFFFFFFFU;
     std::uint64_t elevationCacheRevision_ = 0U;
-    std::uint64_t hotReloadGeneration_ = 0U;
     CatalogMacroQuadtreeSignature cachedQuadtreeSignature_{};
     CatalogMacroQuadtreeSignature pendingQuadtreeSignature_{};
 };

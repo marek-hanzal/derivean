@@ -120,7 +120,7 @@ bool CatalogMacroLandscapeRenderer::recordErosionPasses(SDL_GPUCommandBuffer* co
         }
     }
 
-    // 4. Mode 1 (Fine 2048x2048, 25 odd steps starting from scratch -> lands directly in elevationCacheTexture_!).
+    // 4. Mode 1 (Fine 2048x2048, 15 odd steps starting from scratch -> lands directly in elevationCacheTexture_!).
     static_assert((catalogMacroErosionFineIterations & 1U) == 1U);
     for (std::uint32_t iterationIndex = 0U; iterationIndex < catalogMacroErosionFineIterations; ++iterationIndex) {
         const bool evenIteration = (iterationIndex & 1U) == 0U;

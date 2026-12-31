@@ -9,6 +9,7 @@ namespace derivean::catalog {
 
 struct CatalogRuntimeOptions {
     std::optional<std::filesystem::path> renderAllOutputDirectory{};
+    std::optional<std::filesystem::path> captureOutputFilePath{};
     std::optional<std::string> singleSpecimenIdentifier{};
     std::optional<float> cameraDistanceOverrideMeters{};
     std::optional<float> cameraAzimuthOverrideDegrees{};
@@ -19,7 +20,6 @@ struct CatalogRuntimeOptions {
     std::optional<float> sunAzimuthOverrideDegrees{};
     std::optional<float> sunElevationOverrideDegrees{};
     bool hideUserInterface = false;
-    bool benchmarkHotReload = false;
     bool clayGeometryMode = false;
     std::uint32_t viewportWidthPixels = 1440U;
     std::uint32_t viewportHeightPixels = 900U;

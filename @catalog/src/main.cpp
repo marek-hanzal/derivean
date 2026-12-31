@@ -19,11 +19,13 @@ void printCatalogUsage() {
                 "  --specimen <id>        Start with or render only the specified specimen identifier\n"
                 "  --macro-variant <name> Select 10x10 km macro variant (alpine, highlands, tableland)\n"
                 "  --render-all <dir>     Headless self-verification: render specimens to PNGs and report timings\n"
+                "  --screenshot <png>     Headless capture: render selected specimen directly to a PNG file\n"
+                "  --capture <png>        Alias for --screenshot <png>\n"
                 "  --no-ui                Hide left sidebar and HUD overlays (pure 3D turntable viewport)\n"
                 "  --clay                 Enable neutral matte grey Clay Mode shading without textures or normal maps\n"
                 "  --width <pixels>       Viewport width in pixels (default: 1440)\n"
                 "  --height <pixels>      Viewport height in pixels (default: 900)\n"
-                "  --frames <count>       Benchmark frames per specimen in --render-all mode (default: 12)\n"
+                "  --frames <count>       Benchmark frames per specimen in headless capture mode (default: 12)\n"
                 "  --camera-distance <m>  Override default camera distance in meters\n"
                 "  --camera-azimuth <deg> Override default camera azimuth in degrees\n"
                 "  --camera-elevation <d> Override default camera elevation in degrees\n"
@@ -32,7 +34,6 @@ void printCatalogUsage() {
                 "  --camera-target-z <m>  Override default camera target south Z in meters\n"
                 "  --sun-azimuth <deg>    Override default sun azimuth in degrees\n"
                 "  --sun-elevation <deg>  Override default sun elevation in degrees\n"
-                "  --benchmark-reload     Also benchmark live slangc hot-reload during --render-all\n"
                 "  --help                 Print this usage summary\n");
 }
 
@@ -48,10 +49,10 @@ void printCatalogUsage() {
             optionsOut.hideUserInterface = true;
         } else if (argument == "--clay") {
             optionsOut.clayGeometryMode = true;
-        } else if (argument == "--benchmark-reload") {
-            optionsOut.benchmarkHotReload = true;
         } else if (argument == "--render-all" && index + 1 < argumentCount) {
             optionsOut.renderAllOutputDirectory = std::filesystem::path(argumentValues[++index]);
+        } else if ((argument == "--screenshot" || argument == "--capture") && index + 1 < argumentCount) {
+            optionsOut.captureOutputFilePath = std::filesystem::path(argumentValues[++index]);
         } else if (argument == "--specimen" && index + 1 < argumentCount) {
             optionsOut.singleSpecimenIdentifier = std::string(argumentValues[++index]);
         } else if (argument == "--macro-variant" && index + 1 < argumentCount) {
@@ -98,6 +99,18 @@ void printCatalogUsage() {
             return false;
         }
     }
+    if (optionsOut.renderAllOutputDirectory && optionsOut.captureOutputFilePath) {
+        std::fprintf(stderr, "[catalog] Cannot combine --render-all with --screenshot or --capture.\n");
+        return false;
+    }
+    if (optionsOut.renderAllOutputDirectory && optionsOut.renderAllOutputDirectory->empty()) {
+        std::fprintf(stderr, "[catalog] --render-all requires a non-empty output directory path.\n");
+        return false;
+    }
+    if (optionsOut.captureOutputFilePath && optionsOut.captureOutputFilePath->empty()) {
+        std::fprintf(stderr, "[catalog] --screenshot / --capture requires a non-empty output PNG path.\n");
+        return false;
+    }
     return true;
 }
 
@@ -118,8 +131,8 @@ int main(int argumentCount, char** argumentValues) {
             return 0;
         }
         derivean::catalog::CatalogApplication application(processStartClock);
-        if (options.renderAllOutputDirectory) {
-            exitCode = application.runHeadlessRenderAll(options);
+        if (options.renderAllOutputDirectory || options.captureOutputFilePath) {
+            exitCode = application.runHeadlessCapture(options);
         } else {
             exitCode = application.runInteractive(options);
         }

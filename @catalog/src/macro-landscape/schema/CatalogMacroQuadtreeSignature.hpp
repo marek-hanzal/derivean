@@ -22,7 +22,6 @@ struct CatalogMacroQuadtreeSignature {
     std::uint32_t maximumSubdivideLevel = 0U;
     std::uint32_t macroReliefRegimeIndex = 0U;
     std::uint64_t elevationCacheRevision = 0U;
-    std::uint64_t hotReloadGeneration = 0U;
 
     [[nodiscard]] bool operator==(const CatalogMacroQuadtreeSignature&) const = default;
 };

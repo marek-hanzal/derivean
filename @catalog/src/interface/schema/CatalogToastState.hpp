@@ -7,7 +7,6 @@ namespace derivean::catalog {
 
 struct CatalogToastState {
     std::string message{};
-    bool isError = false;
     bool visible = false;
     std::chrono::steady_clock::time_point expiresAt{};
 };
