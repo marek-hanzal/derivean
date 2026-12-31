@@ -146,19 +146,19 @@ float evaluateFacetedCliffBlocks3D(SparseSdfGridUniforms grid, float3 chartPoint
         float3(cleavage.axisZero.spacingMeters, cleavage.axisOne.spacingMeters, cleavage.axisTwo.spacingMeters);
     const float3 cleavageCoordinate = computeFacetedCleavageCoordinateUnits(grid, chartPointMeters, cleavage);
 
-    // Corner-centered 2x2x2 cleavage neighborhood with flat planar block faces and crisp Lipschitz-bounded beveled
-    // step transitions (dF/dn >= +0.48 > 0 everywhere -> strictly impossible to detach floating cleavage slabs!).
+    // Corner-centered 2x2x2 cleavage neighborhood with flat planar block faces and C^1 continuous Lipschitz-bounded
+    // beveled step transitions (up to ~0.52 m peak-to-peak stepped blocky facets, zero cell-center jumps, dF/dn > 0).
     const int3 cornerCell = int3(floor(cleavageCoordinate - float3(0.5, 0.5, 0.5)));
     const float3 localFraction = cleavageCoordinate - (float3(cornerCell) + float3(0.5, 0.5, 0.5));
     const float3 signedPlaneOffsetMeters = (localFraction - float3(0.5, 0.5, 0.5)) * spacingMeters;
-    const float stepBevelHalfWidthMeters = clamp(edgeBevelMeters * 2.2 + 0.18, 0.24, 0.34);
+    const float stepBevelHalfWidthMeters = clamp(edgeBevelMeters * 2.8 + 0.44, 0.46, 0.56);
     const float3 blendWeight = float3(
         smoothstep(-stepBevelHalfWidthMeters, stepBevelHalfWidthMeters, signedPlaneOffsetMeters.x),
         smoothstep(-stepBevelHalfWidthMeters, stepBevelHalfWidthMeters, signedPlaneOffsetMeters.y),
         smoothstep(-stepBevelHalfWidthMeters, stepBevelHalfWidthMeters, signedPlaneOffsetMeters.z));
 
     const float minimumHalfSpacingMeters = 0.5 * min(spacingMeters.x, min(spacingMeters.y, spacingMeters.z));
-    const float stepAmplitudeMeters = min(minimumHalfSpacingMeters * 0.14, 0.11);
+    const float stepAmplitudeMeters = min(minimumHalfSpacingMeters * 0.22, 0.26);
     float blendedDisplacementMeters = 0.0;
     [unroll]
     for (int offsetZ = 0; offsetZ <= 1; ++offsetZ) {
@@ -180,15 +180,15 @@ float evaluateFacetedCliffBlocks3D(SparseSdfGridUniforms grid, float3 chartPoint
         }
     }
 
-    // Crisp beveled cleavage V-grooves along all three tilted cleavage plane sets (max 5.5 cm depth, |grad| <= 0.35).
+    // Crisp beveled cleavage V-grooves along all three tilted cleavage plane sets (max 7.2 cm depth, |grad| <= 0.32).
     const float3 planeDistancesMeters = abs(signedPlaneOffsetMeters);
     const float minimumPlaneDistanceMeters =
         min(planeDistancesMeters.x, min(planeDistancesMeters.y, planeDistancesMeters.z));
     const float smoothPlaneDistanceMeters =
-        sqrt(minimumPlaneDistanceMeters * minimumPlaneDistanceMeters + 0.0009);
-    const float grooveHalfWidthMeters = clamp(edgeBevelMeters * 1.4 + 0.14, 0.18, 0.26);
+        sqrt(minimumPlaneDistanceMeters * minimumPlaneDistanceMeters + 0.0012);
+    const float grooveHalfWidthMeters = clamp(edgeBevelMeters * 1.6 + 0.18, 0.22, 0.30);
     const float grooveProfile = 1.0 - smoothstep(0.0, grooveHalfWidthMeters, smoothPlaneDistanceMeters);
-    const float grooveDepthMeters = 0.055 * grooveProfile;
+    const float grooveDepthMeters = 0.072 * grooveProfile;
 
     // Reach exact 0.0 strictly before the abs(d) < 6.5 outer guard so zero shell-cutoff step can ever form.
     const float nearSurfaceFade = 1.0 - smoothstep(3.0, 6.2, abs(currentSignedDistanceMeters));

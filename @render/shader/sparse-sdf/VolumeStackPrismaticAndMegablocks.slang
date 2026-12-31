@@ -1,4 +1,4 @@
-// Cohesive VolumeStack Pass 4b orchestrator (293 lines): combines ColumnarCoolingJoints, FacetedPolyhedralBlockField,
+// Cohesive VolumeStack Pass 4b orchestrator (299 lines): combines ColumnarCoolingJoints, FacetedPolyhedralBlockField,
 // 2D surface-anchored multi-tier EmbeddedFacetedMegablockField (2-10 m), and CollapsedPrismSegmentField with center
 // caching, asymmetric gravitational contact aprons, and smooth SDF offset gating (zero Band A<->B seams).
 #pragma once
@@ -32,14 +32,17 @@ SurfaceCellPair2D captureSurfaceHexagonalFieldTierWithDistance2D(uint tierKind, 
                                                                  uint seedSalt, out float primaryDistanceMetersOut) {
     SurfaceCellPair2D capturedPair = makeEmptySurfaceCellPair2D();
     const float2 planeUnits = computeWorldLockedCoolingPlaneUnits(grid, chartXZ, cellSpacingMeters);
-    const int2 baseCell = resolveStaggeredHexagonalBaseCell2D(planeUnits);
+    const int baseRow = int(floor(planeUnits.y / 0.8660254));
     float primaryDistance = 1.6;
     float secondaryDistance = 1.6;
     [loop]
     for (int rowOffset = -1; rowOffset <= 1; ++rowOffset) {
+        const int candidateRow = baseRow + rowOffset;
+        const float rowOddShift = (candidateRow & 1) != 0 ? 0.5 : 0.0;
+        const int rowBaseColumn = int(floor(planeUnits.x - rowOddShift));
         [loop]
         for (int columnOffset = -1; columnOffset <= 1; ++columnOffset) {
-            const int2 candidate = baseCell + int2(columnOffset, rowOffset);
+            const int2 candidate = int2(rowBaseColumn + columnOffset, candidateRow);
             const float candidateDistance = dispatchSurfaceHexagonalPrimitive2D(
                 tierKind, candidate, planeUnits, cellSpacingMeters, heightAboveGroundMeters, cosineSlope,
                 minimumRadiusMeters, maximumRadiusMeters, occupancyThreshold, edgeBevelMeters, seedSalt);
@@ -83,12 +86,15 @@ float evaluateSurfaceHexagonalFieldTier2D(uint tierKind, SparseSdfGridUniforms g
         return minimumDistance;
     }
 
-    const int2 baseCell = resolveStaggeredHexagonalBaseCell2D(planeUnits);
+    const int baseRow = int(floor(planeUnits.y / 0.8660254));
     [unroll]
     for (int rowOffset = -1; rowOffset <= 1; ++rowOffset) {
+        const int candidateRow = baseRow + rowOffset;
+        const float rowOddShift = (candidateRow & 1) != 0 ? 0.5 : 0.0;
+        const int rowBaseColumn = int(floor(planeUnits.x - rowOddShift));
         [unroll]
         for (int columnOffset = -1; columnOffset <= 1; ++columnOffset) {
-            const int2 candidate = baseCell + int2(columnOffset, rowOffset);
+            const int2 candidate = int2(rowBaseColumn + columnOffset, candidateRow);
             minimumDistance = min(minimumDistance, dispatchSurfaceHexagonalPrimitive2D(
                 tierKind, candidate, planeUnits, cellSpacingMeters, heightAboveGroundMeters, cosineSlope,
                 minimumRadiusMeters, maximumRadiusMeters, occupancyThreshold, edgeBevelMeters, seedSalt));
@@ -131,14 +137,14 @@ PrismaticAndMegablockCenterCache preparePrismaticAndMegablockCenterCache3D(
     }
 
     const float megablockWeight = saturate(recipe.pass4FacetedAndMegablocks.z) * (1.0 - 0.75 * columnarWeight);
-    if (megablockWeight > 1.0e-3 && slopeGradient < 0.85) {
+    if (megablockWeight > 1.0e-3 && slopeGradient < 1.15) {
         const float maximumRadiusMeters = clamp(recipe.pass4FacetedAndMegablocks.w, 2.0, 4.8);
         const float occupancy = lerp(0.58, 0.36, megablockWeight);
         cache.heroMegablockCells = captureSurfaceHexagonalFieldTier2D(
             0u, grid, chartPointMeters.xz, clamp(maximumRadiusMeters * 1.95, 7.6, 9.6), baseVerticalDistanceMeters,
-            0.78, 1.5, maximumRadiusMeters, occupancy, edgeBevelMeters, planetSeed ^ 0x4D454700u);
+            1.0, 1.5, maximumRadiusMeters, occupancy, edgeBevelMeters, planetSeed ^ 0x4D454700u);
         cache.companionBoulderCells = captureSurfaceHexagonalFieldTier2D(
-            1u, grid, chartPointMeters.xz + float2(3.1, 1.9), 5.2, baseVerticalDistanceMeters, 0.78, 0.90, 1.9,
+            1u, grid, chartPointMeters.xz + float2(3.1, 1.9), 5.2, baseVerticalDistanceMeters, 1.0, 0.90, 1.9,
             occupancy + 0.18, edgeBevelMeters, planetSeed ^ 0x424F5500u);
     }
 
@@ -183,7 +189,7 @@ PrismaticAndMegablockResult evaluatePrismaticAndMegablockPass4B(
     const float smoothedCliffGate =
         smoothedSlopeGateProfile.x >= 0.0 ? smoothedSlopeGateProfile.x : smoothstep(0.28, 1.05, slopeGradient);
     const float smoothedFlatnessGate =
-        smoothedSlopeGateProfile.x >= 0.0 ? smoothedSlopeGateProfile.y : (1.0 - smoothstep(0.24, 0.72, slopeGradient));
+        smoothedSlopeGateProfile.x >= 0.0 ? smoothedSlopeGateProfile.y : (1.0 - smoothstep(0.52, 1.05, slopeGradient));
     const float smoothedTalusGate =
         smoothedSlopeGateProfile.x >= 0.0
             ? smoothedSlopeGateProfile.z
@@ -238,17 +244,17 @@ PrismaticAndMegablockResult evaluatePrismaticAndMegablockPass4B(
         const float occupancy = lerp(0.58, 0.36, megablockWeight);
         const float heroDistance = evaluateSurfaceHexagonalFieldTier2D(
             0u, grid, chartPointMeters.xz, clamp(maximumRadiusMeters * 1.95, 7.6, 9.6), localVerticalDistanceMeters,
-            0.78, 1.5, maximumRadiusMeters, occupancy, edgeBevelMeters, planetSeed ^ 0x4D454700u,
+            1.0, 1.5, maximumRadiusMeters, occupancy, edgeBevelMeters, planetSeed ^ 0x4D454700u,
             cache.useCachedCells, cache.heroMegablockCells);
         const float companionDistance = evaluateSurfaceHexagonalFieldTier2D(
-            1u, grid, chartPointMeters.xz + float2(3.1, 1.9), 5.2, localVerticalDistanceMeters, 0.78, 0.90, 1.9,
+            1u, grid, chartPointMeters.xz + float2(3.1, 1.9), 5.2, localVerticalDistanceMeters, 1.0, 0.90, 1.9,
             occupancy + 0.18, edgeBevelMeters, planetSeed ^ 0x424F5500u, cache.useCachedCells,
             cache.companionBoulderCells);
-        const float boulderOuterFade = 1.0 - smoothstep(3.0, 8.2, abs(sculptedDistanceMeters));
+        const float boulderOuterFade = 1.0 - smoothstep(4.8, 8.2, abs(sculptedDistanceMeters));
         const float environmentFade = smoothstep(0.0, 0.50, megablockEnvironmentGate);
         const float boulderGate = smoothedFlatnessGate * environmentFade;
-        const float maximumBoulderProtrusionMeters = 1.60 * boulderOuterFade;
-        const float megablockSinkMeters = (1.0 - boulderGate) * 1.45;
+        const float maximumBoulderProtrusionMeters = 3.40 * boulderOuterFade;
+        const float megablockSinkMeters = (1.0 - boulderGate) * 2.55;
         const float gatedMegablockDistance = max(min(heroDistance, companionDistance) + megablockSinkMeters,
                                                  sculptedDistanceMeters - maximumBoulderProtrusionMeters);
         const float contactApronRadiusMeters =

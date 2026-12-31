@@ -138,7 +138,7 @@ uint loadRecipeSharpFeatureKindForSlope(GeologicalStackRecipeBuffer recipeBuffer
         return slopeGradient > 0.03 ? 1u : 0u;
     }
     const bool hasMegablocks = pass4FacetedAndMegablocks.z > 0.05;
-    if (hasMegablocks && slopeGradient < 0.78) {
+    if (hasMegablocks && slopeGradient < 1.35) {
         return 2u;
     }
     return 0u;

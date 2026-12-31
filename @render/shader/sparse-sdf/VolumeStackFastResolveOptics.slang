@@ -147,7 +147,7 @@ FractureBreakupResult evaluateFastDistantFractureOptics(SparseSdfGridUniforms gr
 
     const float megablockWeight = saturate(recipe.pass4FacetedAndMegablocks.z) * (1.0 - 0.75 * columnarWeight);
     const float megablockGate =
-        megablockWeight * (1.0 - smoothstep(0.24, 0.72, slopeGradient)) * (1.0 - 0.85 * activeGlacialIceMask) *
+        megablockWeight * (1.0 - smoothstep(0.52, 1.05, slopeGradient)) * (1.0 - 0.85 * activeGlacialIceMask) *
         dryActiveWeight;
     if (megablockGate > 1.0e-3) {
         // At any baked surface hit (SDF == 0), a protruding embedded megablock sits above soilCapThickness or presents

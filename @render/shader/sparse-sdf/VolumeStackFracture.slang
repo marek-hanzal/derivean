@@ -60,18 +60,19 @@ float evaluatePrecomputedJointPlaneCreviceDepth(float3 localWorldPointMeters, Pr
     const float normalizedCycle =
         frac(axis.anchorWholeCycles + dot(localWorldPointMeters, axis.worldNormalUnit) * axis.inverseSpacingMeters);
     const float rawDistanceToPlaneMeters = min(normalizedCycle, 1.0 - normalizedCycle) * axis.spacingMeters;
-    const float effectiveApertureMeters = min(apertureMeters, 0.14);
-    const float halfWidthMeters = max(effectiveApertureMeters * 3.40 + bevelMeters, 0.28);
+    const float effectiveApertureMeters = min(apertureMeters, 0.21);
+    const float halfWidthMeters = max(effectiveApertureMeters * 2.60 + bevelMeters, 0.30);
     if (rawDistanceToPlaneMeters >= halfWidthMeters * 2.4) {
         return 0.0;
     }
-    // Smooth the C^0 plane cusp with a bevel floor and Lipschitz-bounded width/profile so |grad crevice| <= 0.27.
+    // Smooth the C^0 plane cusp with a bevel floor and Lipschitz-bounded width/profile (|grad crevice| <= 0.40) so
+    // sheer chasm walls retain crisp 18-24 cm Pass 4a vertical V-clefts without floating slivers.
     const float distanceToPlaneMeters =
         sqrt(rawDistanceToPlaneMeters * rawDistanceToPlaneMeters + bevelMeters * bevelMeters * 0.35);
     const float slotProfile = 1.0 - smoothstep(0.0, halfWidthMeters, distanceToPlaneMeters);
     const float shoulderProfile = 1.0 - smoothstep(0.0, halfWidthMeters * 2.2, distanceToPlaneMeters);
     proximityOut = shoulderProfile;
-    return effectiveApertureMeters * (0.35 * slotProfile + 0.65 * shoulderProfile);
+    return effectiveApertureMeters * (0.45 * slotProfile + 0.55 * shoulderProfile);
 }
 
 FractureCenterCache prepareFractureCenterCacheWithContext3D(
@@ -210,11 +211,10 @@ FractureBreakupResult evaluateFractureBreakupFromCache3D(
             const float segmentBreak =
                 saturate(cache.segmentBreakValueAndGradient.x +
                          dot(cache.segmentBreakValueAndGradient.yzw, offsetFromCenterMeters));
-            const float steepFractureAttenuation = smoothedSlopeGateProfile.x >= 0.0
-                                                       ? smoothedSlopeGateProfile.w
-                                                       : min(1.0, 1.55 * rsqrt(1.0 + slopeGradient * slopeGradient));
+            const float narrowCrownFractureGuard =
+                smoothedSlopeGateProfile.x >= 0.0 ? smoothedSlopeGateProfile.w : 1.0;
             const float appliedCreviceMeters =
-                maximumCreviceDepth * fractureGate * segmentBreak * steepFractureAttenuation;
+                maximumCreviceDepth * fractureGate * segmentBreak * narrowCrownFractureGuard;
             result.signedDistanceMeters = currentSignedDistanceMeters + appliedCreviceMeters;
             result.fractureProximity = saturate(max(result.fractureProximity, maximumProximity * fractureGate));
         }

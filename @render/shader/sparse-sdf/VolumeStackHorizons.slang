@@ -42,9 +42,9 @@ void evaluateUnevenSubBedProfile(float stratigraphicDepthMeters, float subStrata
     const float nextCompetence = float(nextBedHash & 0xFFFFu) * (1.0 / 65535.0);
     const float currentPreference = smoothstep(0.28, 0.72, currentCompetence);
     const float nextPreference = smoothstep(0.28, 0.72, nextCompetence);
-    // Smooth C^1 Hermite transition between consecutive strata beds (zero double-spike notches between adjacent hard
-    // beds; wide 60% transition bounds vertical derivative strictly below 1-Lipschitz on sheer spires & overhangs).
-    const float transitionWidth = 0.60;
+    // Crisp C^1 Hermite transition between consecutive strata beds (zero double-spike notches between adjacent hard
+    // beds; 30% transition preserves sharp caprock shelves while keeping |d(erosion)/dy| <= 0.52 on sheer walls).
+    const float transitionWidth = 0.30;
     const float transitionBlend = smoothstep(1.0 - transitionWidth, 1.0, bedFraction);
     const float bimodalPreference = lerp(currentPreference, nextPreference, transitionBlend);
     resistanceOffsetOut = bimodalPreference * 2.0 - 1.0;

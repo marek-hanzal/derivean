@@ -1,5 +1,5 @@
 // VolumeStack Pass 4b primitives: 2D staggered-hexagonal surface-anchored 7-plane embedded 2-10 m faceted rock megablocks
-// (continuous sphere lower-bound culling -> zero discontinuities) and tumbled 6-sided prismatic column segments
+// (exact C^1 polyhedron evaluation -> zero discontinuities) and tumbled 6-sided prismatic column segments
 // (Quilez 2013 sdHexPrism; docs/credits.md).
 #pragma once
 
@@ -25,8 +25,9 @@ float evaluateConvexPolyhedronRockBlockMeters(float3 localChartOffsetMeters, flo
     const float3 obliqueNormalTwo = normalize(tertiaryAxisUnit - 0.26 * primaryAxisUnit + 0.24 * secondaryAxisUnit);
     const float3 spallNormal = normalize(primaryAxisUnit * 0.62 + secondaryAxisUnit * 0.54 + tertiaryAxisUnit * 0.57);
 
-    float signedDistanceMeters = max(abs(dot(localChartOffsetMeters, primaryAxisUnit)) - halfExtentsMeters.x,
-                                     abs(dot(localChartOffsetMeters, obliqueNormalOne)) - halfExtentsMeters.y);
+    float signedDistanceMeters = polynomialSmoothMax(
+        abs(dot(localChartOffsetMeters, primaryAxisUnit)) - halfExtentsMeters.x,
+        abs(dot(localChartOffsetMeters, obliqueNormalOne)) - halfExtentsMeters.y, edgeBevelMeters);
     signedDistanceMeters = polynomialSmoothMax(
         signedDistanceMeters, abs(dot(localChartOffsetMeters, obliqueNormalTwo)) - halfExtentsMeters.z, edgeBevelMeters);
     const float spallLimitMeters = dot(halfExtentsMeters, float3(0.34, 0.32, 0.30)) * spallScale;
@@ -37,9 +38,9 @@ float evaluateConvexPolyhedronRockBlockMeters(float3 localChartOffsetMeters, flo
 float2 computeSurfaceStaggeredHexagonalCenterUnits(int2 cellCoordinate, uint seedSalt) {
     const float hexagonalRowHeight = 0.8660254;
     const float jitterEast =
-        (hashPrismaticCellUnitFloat(int3(cellCoordinate.x, 17, cellCoordinate.y), seedSalt ^ 0x31u) - 0.5) * 0.54;
+        (hashPrismaticCellUnitFloat(int3(cellCoordinate.x, 17, cellCoordinate.y), seedSalt ^ 0x31u) - 0.5) * 0.40;
     const float jitterSouth =
-        (hashPrismaticCellUnitFloat(int3(cellCoordinate.x, 29, cellCoordinate.y), seedSalt ^ 0x32u) - 0.5) * 0.54;
+        (hashPrismaticCellUnitFloat(int3(cellCoordinate.x, 29, cellCoordinate.y), seedSalt ^ 0x32u) - 0.5) * 0.40;
     const float oddRowShift = (cellCoordinate.y & 1) != 0 ? 0.5 : 0.0;
     return float2(float(cellCoordinate.x) + oddRowShift + 0.5 + jitterEast,
                   (float(cellCoordinate.y) + 0.5) * hexagonalRowHeight + jitterSouth);
@@ -77,9 +78,9 @@ float evaluateSurfaceAnchoredMegablockCellMeters(int2 cellCoordinate, float2 pla
     }
     const float2 centerUnits = computeSurfaceStaggeredHexagonalCenterUnits(cellCoordinate, seedSalt);
     const float2 horizontalOffsetMeters = (planeCoordinateUnits - centerUnits) * cellSpacingMeters;
-    // Fast 2D squared-radius reject before sizeHash/pow/embedHash/sqrt (culls 7-8 of 9 cells in 4 FLOPs!).
+    // Fast 2D squared-radius reject strictly outside the 3D oblique tilted polyhedron reach + max protrusion margin.
     const float maximumPossibleRadiusMeters = min(maximumRadiusMeters, cellSpacingMeters * 0.44);
-    const float maximumHorizontalReachMeters = maximumPossibleRadiusMeters * 1.95 + 1.4;
+    const float maximumHorizontalReachMeters = maximumPossibleRadiusMeters * 2.45 + 3.2;
     if (dot(horizontalOffsetMeters, horizontalOffsetMeters) >
         maximumHorizontalReachMeters * maximumHorizontalReachMeters) {
         return 1.0e5;
@@ -89,22 +90,14 @@ float evaluateSurfaceAnchoredMegablockCellMeters(int2 cellCoordinate, float2 pla
         hashPrismaticCellUnitFloat(int3(cellCoordinate.x, 43, cellCoordinate.y), seedSalt ^ 0x33u);
     const float radiusMeters =
         min(lerp(minimumRadiusMeters, maximumRadiusMeters, pow(sizeHash, 1.15)), cellSpacingMeters * 0.44);
-    // Grounded angular monoliths: 2-9 m wide, 48-65% embedded underground, protruding 0.7-1.53 m above slope.
-    const float verticalHalfExtentMeters = clamp(radiusMeters * 0.44, 0.72, 1.42);
+    // Grounded angular monoliths: 2-9 m wide, 38-57% embedded underground, protruding 1.0-2.82 m above slope.
+    const float verticalHalfExtentMeters = clamp(radiusMeters * 0.72, 1.10, 2.35);
     const float embedHash =
         hashPrismaticCellUnitFloat(int3(cellCoordinate.x, 47, cellCoordinate.y), seedSalt ^ 0x34u);
-    const float centerElevationOffsetMeters = lerp(-0.26, 0.08, embedHash) * verticalHalfExtentMeters;
+    const float centerElevationOffsetMeters = lerp(-0.14, 0.20, embedHash) * verticalHalfExtentMeters;
     const float3 localPointMeters = float3(horizontalOffsetMeters.x,
                                            heightAboveGroundMeters - centerElevationOffsetMeters,
                                            horizontalOffsetMeters.y);
-
-    // Continuous circumscribed-sphere lower-bound skip (strictly encloses oblique polyhedron corners; zero bites).
-    const float boundingRadiusMeters =
-        length(float3(verticalHalfExtentMeters, radiusMeters * 1.04, radiusMeters * 0.92)) * 1.18;
-    const float radialDistanceMeters = length(localPointMeters);
-    if (radialDistanceMeters > boundingRadiusMeters + 1.2) {
-        return (radialDistanceMeters - boundingRadiusMeters) * cosineSlope;
-    }
 
     float3 primaryAxisUnit;
     float3 secondaryAxisUnit;
@@ -146,7 +139,7 @@ float evaluateSurfaceAnchoredCollapsedSegmentCellMeters(int2 cellCoordinate, flo
     }
     const float2 centerUnits = computeSurfaceStaggeredHexagonalCenterUnits(cellCoordinate, seedSalt ^ 0x17u);
     const float2 horizontalOffsetMeters = (planeCoordinateUnits - centerUnits) * cellSpacingMeters;
-    if (dot(horizontalOffsetMeters, horizontalOffsetMeters) > 24.0) {
+    if (dot(horizontalOffsetMeters, horizontalOffsetMeters) > 42.0) {
         return 1.0e5;
     }
 
@@ -163,11 +156,6 @@ float evaluateSurfaceAnchoredCollapsedSegmentCellMeters(int2 cellCoordinate, flo
                                     apothemRadiusMeters;
     const float3 localPointMeters = float3(horizontalOffsetMeters.x, heightAboveGroundMeters - embedOffsetMeters,
                                            horizontalOffsetMeters.y);
-    const float boundingRadiusMeters = halfLengthMeters + apothemRadiusMeters;
-    const float radialDistanceMeters = length(localPointMeters);
-    if (radialDistanceMeters > boundingRadiusMeters + 1.8) {
-        return (radialDistanceMeters - boundingRadiusMeters) * cosineSlope;
-    }
 
     const float azimuthRadians =
         hashPrismaticCellUnitFloat(int3(cellCoordinate.x, 89, cellCoordinate.y), seedSalt ^ 0x44u) * 6.2831853;

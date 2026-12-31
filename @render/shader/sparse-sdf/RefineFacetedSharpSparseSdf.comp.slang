@@ -1,4 +1,4 @@
-// Cohesive Band A Pass 1c-B Dedicated Zero-Spill Indirect Embedded Megablock Sharp Refiner (< 28 m, 253 lines):
+// Cohesive Band A Pass 1c-B Dedicated Zero-Spill Indirect Embedded Megablock Sharp Refiner (< 28 m, 260 lines):
 // sharpens millimeter-crisp analytical polyhedral normals & bounded planar Newton polish on gentle-terrain embedded
 // megablocks (where baseSignedDistance matches BakeSparseSdfBricks identically), while cleanly delegating steep cliff
 // walls to watertight 0.125 m Ring-0 baked brick-atlas normals so zero cell-edge moire or depth-step seams can form.
@@ -86,12 +86,17 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
     const float dryActiveWeight = stackWeight * carvingEnvelope * (1.0 - saturate(columnContext.macroCoupling.x));
     const float columnarWeight = saturate(recipe.pass4ColumnarCooling.x);
     const float megablockWeight = saturate(recipe.pass4FacetedAndMegablocks.z) * (1.0 - 0.75 * columnarWeight);
-    // Delegate steep cliff walls cleanly to the watertight 0.125 m Ring-0 baked brick atlas normals (evaluated from
-    // the full 36-tap cliff stencil + Pass 4a fractures) so mismatched lightweight approximations never tear seams.
-    if (dryActiveWeight <= 1.0e-3 || megablockWeight <= 1.0e-3 || slopeGradient >= 0.72 ||
+    const bool hasCliffFacetOrFractureOptics =
+        (recipe.pass4FacetedAndMegablocks.x > 1.0e-3 && slopeGradient > 0.24) ||
+        recipe.pass4FracturePrimary.w > 1.0e-4;
+    const uint fallbackPrecomputeTag =
+        hasCliffFacetOrFractureOptics ? 0u : sparseSdfSharpPrecomputeSmoothTurfTag;
+    // Delegate steep cliff walls cleanly via smoothedSlopeGateProfile.y (zero unsmoothed slope step!) while preserving
+    // Pass 4a/4b fast resolve optics on any faceted or fractured rock pixel via fallbackPrecomputeTag = 0u.
+    if (dryActiveWeight <= 1.0e-3 || megablockWeight <= 1.0e-3 ||
         (recipe.pass3ArchAndPrecipitate.z > 0.05 &&
          (slopeGradient > 0.10 || saturate(columnContext.gatesAndExposure.y) > 0.05))) {
-        resolvedSurfaceBuffer[pixel.pixelLinearIndex].word0.w = sparseSdfSharpPrecomputeSmoothTurfTag;
+        resolvedSurfaceBuffer[pixel.pixelLinearIndex].word0.w = fallbackPrecomputeTag;
         return;
     }
 
@@ -100,8 +105,8 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
     sampleLightweightCliffDistanceAndSlopeProfile(
         gridUniforms, columnContextClipmap, pixel.coarseHitPointMeters, solidElevationMeters, slopeGradient,
         baseSignedDistanceMeters, smoothedSlopeGateProfile);
-    if (abs(baseSignedDistanceMeters) > 8.5 || smoothedSlopeGateProfile.y <= 0.05) {
-        resolvedSurfaceBuffer[pixel.pixelLinearIndex].word0.w = sparseSdfSharpPrecomputeSmoothTurfTag;
+    if (abs(baseSignedDistanceMeters) > 8.5 || smoothedSlopeGateProfile.y <= 0.02) {
+        resolvedSurfaceBuffer[pixel.pixelLinearIndex].word0.w = fallbackPrecomputeTag;
         return;
     }
 
@@ -117,11 +122,11 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
     const float maximumMegablockRadiusMeters = clamp(recipe.pass4FacetedAndMegablocks.w, 2.0, 4.8);
     const float heroCellSpacingMeters = clamp(maximumMegablockRadiusMeters * 1.95, 7.6, 9.6);
     const float megablockOccupancy = lerp(0.58, 0.36, megablockWeight);
-    const float boulderOuterFade = 1.0 - smoothstep(3.0, 8.2, abs(baseSignedDistanceMeters));
+    const float boulderOuterFade = 1.0 - smoothstep(4.8, 8.2, abs(baseSignedDistanceMeters));
     const float environmentFade = smoothstep(0.0, 0.50, megablockEnvironmentGate);
     const float boulderGate = smoothedSlopeGateProfile.y * environmentFade;
-    const float maximumBoulderProtrusionMeters = 1.60 * boulderOuterFade;
-    const float megablockSinkMeters = (1.0 - boulderGate) * 1.45;
+    const float maximumBoulderProtrusionMeters = 3.40 * boulderOuterFade;
+    const float megablockSinkMeters = (1.0 - boulderGate) * 2.55;
     const float centerHeightAboveGround = baseSignedDistanceMeters;
 
     SurfaceCellPair2D heroCells = makeEmptySurfaceCellPair2D();
@@ -131,19 +136,19 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
     if (megablockGate > 1.0e-3) {
         if (abs(centerHeightAboveGround) < maximumMegablockRadiusMeters + 1.8) {
             heroCells = captureSurfaceHexagonalFieldTierWithDistance2D(
-                0u, gridUniforms, pixel.coarseHitPointMeters.xz, heroCellSpacingMeters, centerHeightAboveGround, 0.78,
+                0u, gridUniforms, pixel.coarseHitPointMeters.xz, heroCellSpacingMeters, centerHeightAboveGround, 1.0,
                 1.5, maximumMegablockRadiusMeters, megablockOccupancy, edgeBevelMeters,
                 planetSeed ^ 0x4D454700u, heroPrimaryDistance);
         }
         if (abs(centerHeightAboveGround) < 3.4) {
             companionCells = captureSurfaceHexagonalFieldTierWithDistance2D(
-                1u, gridUniforms, pixel.coarseHitPointMeters.xz + float2(3.1, 1.9), 5.2, centerHeightAboveGround, 0.78,
+                1u, gridUniforms, pixel.coarseHitPointMeters.xz + float2(3.1, 1.9), 5.2, centerHeightAboveGround, 1.0,
                 0.90, 1.9, megablockOccupancy + 0.18, edgeBevelMeters, planetSeed ^ 0x424F5500u,
                 companionPrimaryDistance);
         }
     }
     if (heroCells.activeCellCount == 0u && companionCells.activeCellCount == 0u) {
-        resolvedSurfaceBuffer[pixel.pixelLinearIndex].word0.w = sparseSdfSharpPrecomputeSmoothTurfTag;
+        resolvedSurfaceBuffer[pixel.pixelLinearIndex].word0.w = fallbackPrecomputeTag;
         return;
     }
 
@@ -187,28 +192,28 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
             if (heroWins && heroCells.activeCellCount > 0u) {
                 primaryBlock = buildCachedMegablockDescriptor(
                     heroCells.primaryCellCoordinate, heroPlaneUnits, heroCellSpacingMeters, centerHeightAboveGround,
-                    0.78, 1.5, maximumMegablockRadiusMeters, edgeBevelMeters, planetSeed ^ 0x4D454700u);
+                    1.0, 1.5, maximumMegablockRadiusMeters, edgeBevelMeters, planetSeed ^ 0x4D454700u);
                 if (companionCells.activeCellCount > 0u && (companionPrimaryDistance - heroPrimaryDistance) < 0.35) {
                     secondaryBlock = buildCachedMegablockDescriptor(
-                        companionCells.primaryCellCoordinate, companionPlaneUnits, 5.2, centerHeightAboveGround, 0.78,
+                        companionCells.primaryCellCoordinate, companionPlaneUnits, 5.2, centerHeightAboveGround, 1.0,
                         0.90, 1.9, edgeBevelMeters, planetSeed ^ 0x424F5500u);
                 } else if (heroCells.activeCellCount >= 2u) {
                     secondaryBlock = buildCachedMegablockDescriptor(
                         heroCells.secondaryCellCoordinate, heroPlaneUnits, heroCellSpacingMeters,
-                        centerHeightAboveGround, 0.78, 1.5, maximumMegablockRadiusMeters, edgeBevelMeters,
+                        centerHeightAboveGround, 1.0, 1.5, maximumMegablockRadiusMeters, edgeBevelMeters,
                         planetSeed ^ 0x4D454700u);
                 }
             } else if (companionCells.activeCellCount > 0u) {
                 primaryBlock = buildCachedMegablockDescriptor(
-                    companionCells.primaryCellCoordinate, companionPlaneUnits, 5.2, centerHeightAboveGround, 0.78, 0.90,
+                    companionCells.primaryCellCoordinate, companionPlaneUnits, 5.2, centerHeightAboveGround, 1.0, 0.90,
                     1.9, edgeBevelMeters, planetSeed ^ 0x424F5500u);
                 if (heroCells.activeCellCount > 0u && (heroPrimaryDistance - companionPrimaryDistance) < 0.35) {
                     secondaryBlock = buildCachedMegablockDescriptor(
                         heroCells.primaryCellCoordinate, heroPlaneUnits, heroCellSpacingMeters, centerHeightAboveGround,
-                        0.78, 1.5, maximumMegablockRadiusMeters, edgeBevelMeters, planetSeed ^ 0x4D454700u);
+                        1.0, 1.5, maximumMegablockRadiusMeters, edgeBevelMeters, planetSeed ^ 0x4D454700u);
                 } else if (companionCells.activeCellCount >= 2u) {
                     secondaryBlock = buildCachedMegablockDescriptor(
-                        companionCells.secondaryCellCoordinate, companionPlaneUnits, 5.2, centerHeightAboveGround, 0.78,
+                        companionCells.secondaryCellCoordinate, companionPlaneUnits, 5.2, centerHeightAboveGround, 1.0,
                         0.90, 1.9, edgeBevelMeters, planetSeed ^ 0x424F5500u);
                 }
             }
@@ -216,7 +221,7 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
     }
 
     if (exposedBlockRockMask <= 0.02 || !primaryBlock.active) {
-        resolvedSurfaceBuffer[pixel.pixelLinearIndex].word0.w = sparseSdfSharpPrecomputeSmoothTurfTag;
+        resolvedSurfaceBuffer[pixel.pixelLinearIndex].word0.w = fallbackPrecomputeTag;
         return;
     }
 
@@ -230,6 +235,8 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         gridUniforms, pixel, columnContext, recipe, slopeGradient, columnarWeight, pass4BSignedDistanceMeters,
         baseSignedDistanceMeters, stackWeight, carvingEnvelope, mantleTerms, centerDistanceMeters, crossfadeWeight,
         gradientStepMeters, axisSign, fluidMask);
+    // Fade Newton projection smoothly to 0 across the [0.02..0.20] rock-apron collar for C^1 depth continuity.
+    crossfadeWeight = lerp(1.0, crossfadeWeight, smoothstep(0.02, 0.20, exposedBlockRockMask));
     const float sampleDistanceX = evaluateFacetedTapDistanceMeters(
         float3(axisSign.x * gradientStepMeters, 0.0, 0.0), baseSignedDistanceMeters,
         terrainGradientXZ, inverseSlopeMagnitude, slopeGradient, fluidMask, primaryBlock, secondaryBlock,
@@ -249,5 +256,5 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         surfaceUniforms, visibilityPayloadTexture, visibilityDepthBuffer, resolvedSurfaceBuffer, pixel,
         centerDistanceMeters, float3(sampleDistanceX, sampleDistanceY, sampleDistanceZ), axisSign, gradientStepMeters,
         crossfadeWeight, creviceProximity, exposedBlockRockMask, blockAlbedoModulation, blockMineralTintBias,
-        pass4BSignedDistanceMeters, 0.04);
+        pass4BSignedDistanceMeters, 0.04, fallbackPrecomputeTag);
 }

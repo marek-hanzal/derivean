@@ -30,10 +30,10 @@ CachedMegablockDescriptor buildCachedMegablockDescriptor(int2 cellCoordinate, fl
         hashPrismaticCellUnitFloat(int3(cellCoordinate.x, 43, cellCoordinate.y), seedSalt ^ 0x33u);
     const float radiusMeters =
         min(lerp(minimumRadiusMeters, maximumRadiusMeters, pow(sizeHash, 1.15)), cellSpacingMeters * 0.44);
-    const float verticalHalfExtentMeters = clamp(radiusMeters * 0.44, 0.72, 1.42);
+    const float verticalHalfExtentMeters = clamp(radiusMeters * 0.72, 1.10, 2.35);
     const float embedHash =
         hashPrismaticCellUnitFloat(int3(cellCoordinate.x, 47, cellCoordinate.y), seedSalt ^ 0x34u);
-    const float centerElevationOffsetMeters = lerp(-0.26, 0.08, embedHash) * verticalHalfExtentMeters;
+    const float centerElevationOffsetMeters = lerp(-0.14, 0.20, embedHash) * verticalHalfExtentMeters;
     descriptor.centerLocalOffsetMeters =
         float3(horizontalOffsetMeters.x, centerHeightAboveGround - centerElevationOffsetMeters, horizontalOffsetMeters.y);
 
@@ -60,9 +60,9 @@ CachedMegablockDescriptor buildCachedMegablockDescriptor(int2 cellCoordinate, fl
 float evaluateCachedMegablockDescriptorMeters(CachedMegablockDescriptor descriptor,
                                               float3 tapDeltaRelativeToGroundMeters) {
     const float3 localPoint = descriptor.centerLocalOffsetMeters + tapDeltaRelativeToGroundMeters;
-    float signedDistanceMeters =
-        max(abs(dot(localPoint, descriptor.primaryAxisUnit)) - descriptor.halfExtentsMeters.x,
-            abs(dot(localPoint, descriptor.obliqueNormalOne)) - descriptor.halfExtentsMeters.y);
+    float signedDistanceMeters = polynomialSmoothMax(
+        abs(dot(localPoint, descriptor.primaryAxisUnit)) - descriptor.halfExtentsMeters.x,
+        abs(dot(localPoint, descriptor.obliqueNormalOne)) - descriptor.halfExtentsMeters.y, descriptor.bevelMeters);
     signedDistanceMeters =
         polynomialSmoothMax(signedDistanceMeters,
                             abs(dot(localPoint, descriptor.obliqueNormalTwo)) - descriptor.halfExtentsMeters.z,

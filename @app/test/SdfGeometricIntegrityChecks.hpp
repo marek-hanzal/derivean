@@ -1,7 +1,7 @@
-// Focused GPU regression checks for Issue #650 (3D SDF geometric integrity): verifies zero sky-surrounded floating
-// 3D SDF rock islands across sandstone pillar chasm / canyon / cliff poses, bounded Lipschitz gradient magnitude
-// (|grad SDF| <= 1.65) and 0.0000 m collision-bubble parity on sheer tower walls, and zero black/moire overhang patches
-// on close-range SandboxShowcase tower walls (40.46S 72.43W, Alt 2..19 m).
+// Cohesive GPU regression checks (251 lines) for Issue #650 (3D SDF geometric integrity): verifies zero sky-surrounded
+// floating 3D SDF rock islands across sandstone pillar chasm / summit poses, bounded Lipschitz gradient magnitude
+// (|grad SDF| <= 1.65), positive cliff wall relief & grounded megablock protrusion, 0.0000 m collision-bubble parity,
+// and zero black/moire overhang patches on close-range SandboxShowcase tower walls (40.46S 72.43W, Alt 6..19 m).
 #pragma once
 
 #include "SdfGeometricIntegrityMetrics.hpp"
@@ -71,21 +71,29 @@ namespace derivean::application::test {
             const CollisionFieldLipschitzMetrics lipschitzMetrics =
                 collisionField ? analyzeCollisionFieldLipschitz(*collisionField, 1.65)
                                : CollisionFieldLipschitzMetrics{};
+            const CollisionFieldReliefMetrics reliefMetrics =
+                collisionField
+                    ? analyzeCollisionFieldReliefAndProtrusion(
+                          *collisionField, renderer.sparseSignedDistanceRenderer().columnContextClipmapState())
+                    : CollisionFieldReliefMetrics{};
             const CloseRangeSurfaceIntegrityMetrics surfaceMetrics =
                 readSucceeded ? analyzeCloseRangeSurfaceIntegrity(*image, resolvedSamples, deviceDepths, widthPixels,
                                                                   heightPixels)
                               : CloseRangeSurfaceIntegrityMetrics{};
-            const bool posePassed =
-                readSucceeded && islandMetrics.floatingIslandPixelCount == 0U &&
-                surfaceMetrics.exactZeroBlackRockPixelCount == 0U && surfaceMetrics.exactZeroBlackPixelCount <= 16U &&
-                surfaceMetrics.highContrastMoireSpikeCount <= 4U && lipschitzMetrics.maximumGradientMagnitude <= 1.65;
+            const bool wallReliefPassed = (poseIndex != 0U) || (reliefMetrics.maximumSteepWallReliefMeters >= 0.30);
+            const bool posePassed = readSucceeded && islandMetrics.floatingIslandPixelCount == 0U &&
+                                    surfaceMetrics.exactZeroBlackRockPixelCount == 0U &&
+                                    surfaceMetrics.exactZeroBlackPixelCount <= 16U &&
+                                    surfaceMetrics.highContrastMoireSpikeCount <= 4U &&
+                                    lipschitzMetrics.maximumGradientMagnitude <= 1.65 && wallReliefPassed;
             std::printf("[sdf-integrity] pillars/%s islands=%u(%upx) exactZero=%u(rock=%u) moire=%u "
-                        "minLuma=%.2f maxGrad=%.2f(p99=%.2f,over=%u) pass=%d\n",
+                        "minLuma=%.2f maxGrad=%.2f(p99=%.2f,over=%u) wallRelief=%.2fm megablock=%.2fm pass=%d\n",
                         pose.suffix, islandMetrics.floatingIslandComponentCount, islandMetrics.floatingIslandPixelCount,
                         surfaceMetrics.exactZeroBlackPixelCount, surfaceMetrics.exactZeroBlackRockPixelCount,
                         surfaceMetrics.highContrastMoireSpikeCount, surfaceMetrics.minimumSolidLuminance,
                         lipschitzMetrics.maximumGradientMagnitude, lipschitzMetrics.percentile99GradientMagnitude,
-                        lipschitzMetrics.gradientAboveLimitCount, posePassed ? 1 : 0);
+                        lipschitzMetrics.gradientAboveLimitCount, reliefMetrics.maximumSteepWallReliefMeters,
+                        reliefMetrics.maximumGroundedProtrusionMeters, posePassed ? 1 : 0);
             passed &= posePassed;
         }
     }
@@ -149,19 +157,22 @@ namespace derivean::application::test {
             const char* label;
             double startAltitudeMeters;
             std::vector<double> forwardStepsMeters;
+            double yawRadians;
             double pitchRadians;
+            bool requireGroundedMegablocks;
         };
 
         const LiveFlightProbe liveProbes[]{
-            {"d340", 12.0, {250.0, 45.0, 45.0}, 0.26},
-            {"d370", 12.4, {200.0, 50.0, 40.0, 40.0, 40.0}, 0.22},
-            {"d385", 12.0, {250.0, 45.0, 45.0, 45.0}, 0.26},
+            {"plain_yaw240", 6.0, {}, 240.0 * std::numbers::pi / 180.0, -0.14, true},
+            {"d340", 12.0, {250.0, 45.0, 45.0}, 0.0, 0.26, false},
+            {"d370", 12.4, {200.0, 50.0, 40.0, 40.0, 40.0}, 0.0, 0.22, false},
+            {"d385", 12.0, {250.0, 45.0, 45.0, 45.0}, 0.0, 0.26, false},
         };
         const auto startDirection = simulation::sphere::computeDirectionFromGeographicDegrees(-40.46, -72.43);
         for (const auto& probe : liveProbes) {
             if (!control.enterLocalSurface(core::Vector3Double{startDirection.coordinateX, startDirection.coordinateY,
                                                                startDirection.coordinateZ},
-                                           true, probe.startAltitudeMeters, 0.0, 0.0) ||
+                                           true, probe.startAltitudeMeters, probe.yawRadians, probe.pitchRadians) ||
                 !control.setSurfaceCruiseSpeed(50.0)) {
                 return false;
             }
@@ -174,7 +185,7 @@ namespace derivean::application::test {
                     return false;
                 }
             }
-            static_cast<void>(control.setSurfaceOrientation(0.0, probe.pitchRadians));
+            static_cast<void>(control.setSurfaceOrientation(probe.yawRadians, probe.pitchRadians));
             const auto probeRelief = control.surfaceState().relief;
             const auto liveExplorer = control.surfaceState().explorer;
             const glm::dvec3 probeSunWorld =
@@ -202,23 +213,34 @@ namespace derivean::application::test {
             const CollisionFieldLipschitzMetrics lipschitzMetrics =
                 collisionField ? analyzeCollisionFieldLipschitz(*collisionField, 1.65)
                                : CollisionFieldLipschitzMetrics{};
+            const CollisionFieldReliefMetrics reliefMetrics =
+                collisionField
+                    ? analyzeCollisionFieldReliefAndProtrusion(
+                          *collisionField, renderer.sparseSignedDistanceRenderer().columnContextClipmapState())
+                    : CollisionFieldReliefMetrics{};
             const BrickCollisionParityMetrics parityMetrics =
                 collisionField ? measureVisualToCollisionBrickParity(
                                      graphicsDevice, renderer.sparseSignedDistanceRenderer(), *collisionField)
                                : BrickCollisionParityMetrics{};
+            const bool megablockHeightPassed =
+                !probe.requireGroundedMegablocks || (reliefMetrics.maximumGroundedProtrusionMeters >= 1.20);
             const bool probePassed =
                 readSucceeded && islandMetrics.floatingIslandPixelCount == 0U &&
                 surfaceMetrics.exactZeroBlackRockPixelCount == 0U && surfaceMetrics.exactZeroBlackPixelCount <= 16U &&
                 surfaceMetrics.highContrastMoireSpikeCount == 0U && lipschitzMetrics.maximumGradientMagnitude <= 1.65 &&
-                parityMetrics.comparedNodeCount >= 8U && parityMetrics.maximumAbsoluteDeltaMeters <= 0.0001;
+                parityMetrics.comparedNodeCount >= 8U && parityMetrics.maximumAbsoluteDeltaMeters <= 0.0001 &&
+                megablockHeightPassed;
             std::printf("[sdf-integrity] live/%s islands=%u(%upx) exactZero=%u(rock=%u) moire=%u "
-                        "minLuma=%.2f meanLuma=%.1f maxGrad=%.2f(p99=%.2f,over=%u) parity=%.4fm(n=%u) pass=%d\n",
+                        "minLuma=%.2f meanLuma=%.1f maxGrad=%.2f(p99=%.2f,over=%u) parity=%.4fm(n=%u) "
+                        "wallRelief=%.2fm megablock=%.2fm pass=%d\n",
                         probe.label, islandMetrics.floatingIslandComponentCount, islandMetrics.floatingIslandPixelCount,
                         surfaceMetrics.exactZeroBlackPixelCount, surfaceMetrics.exactZeroBlackRockPixelCount,
                         surfaceMetrics.highContrastMoireSpikeCount, surfaceMetrics.minimumSolidLuminance,
                         surfaceMetrics.meanSolidLuminance, lipschitzMetrics.maximumGradientMagnitude,
                         lipschitzMetrics.percentile99GradientMagnitude, lipschitzMetrics.gradientAboveLimitCount,
-                        parityMetrics.maximumAbsoluteDeltaMeters, parityMetrics.comparedNodeCount, probePassed ? 1 : 0);
+                        parityMetrics.maximumAbsoluteDeltaMeters, parityMetrics.comparedNodeCount,
+                        reliefMetrics.maximumSteepWallReliefMeters, reliefMetrics.maximumGroundedProtrusionMeters,
+                        probePassed ? 1 : 0);
             passed &= probePassed;
         }
     }

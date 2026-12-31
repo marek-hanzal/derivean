@@ -152,8 +152,8 @@ void evaluateSingleSdfGlobalIlluminationCone(
             break;
         }
 
-        const uint coneScaleRing = coneRadiusMeters > 1.8 ? 3u : (coneRadiusMeters > 0.85 ? 2u : baseMinimumRingIndex);
-        const uint minimumRing = max(resolveFirstCandidateSparseSdfRing(grid, samplePointChartMeters), coneScaleRing);
+        const uint coneScaleRing = coneRadiusMeters > 1.35 ? 3u : (coneRadiusMeters > 0.55 ? 2u : baseMinimumRingIndex);
+        const uint minimumRing = coneScaleRing >= 3u ? 3u : max(resolveFirstCandidateSparseSdfRing(grid, samplePointChartMeters), coneScaleRing);
         const SparseSdfRingQuery query = sampleSparseSdfBrickPoolFastNoBorderBlend(
             grid, sparseSdfBrickAtlas, sparseSdfIndirectionClipmap, samplePointChartMeters, minimumRing,
             indirectionCacheInOut);
@@ -173,7 +173,7 @@ void evaluateSingleSdfGlobalIlluminationCone(
         if (stepCoverage > 0.04) {
             const float effectiveAlpha = coneTransmittance * stepCoverage;
             float3 stepRadiance = float3(0.0, 0.0, 0.0);
-            if (hasClipmapRadiance && effectiveAlpha > 0.04) {
+            if (hasClipmapRadiance && effectiveAlpha > 0.06) {
                 const float3 surfaceHitChartMeters =
                     samplePointChartMeters +
                     coneDirectionChartUnit * clamp(signedDistanceMeters, -coneRadiusMeters * 0.5, coneRadiusMeters * 0.85);
@@ -235,12 +235,13 @@ void evaluateSingleSdfGlobalIlluminationCone(
             }
             coneBounceRadiance += stepRadiance * effectiveAlpha;
             coneTransmittance *= (1.0 - stepCoverage);
-            if (coneTransmittance < 0.05) {
+            if (coneTransmittance < 0.08) {
                 coneTransmittance = 0.0;
                 break;
             }
         }
-        rayDistanceMeters += clamp(max(signedDistanceMeters * 0.95, coneRadiusMeters * 1.45), 1.20, 12.0);
+        // Advance by full cone diameter (Crassin et al. 2011) so 4-step cones span wide chasms in 1-Lipschitz SDFs.
+        rayDistanceMeters += clamp(max(signedDistanceMeters * 0.95, coneRadiusMeters * 2.25), 1.20, 12.0);
     }
 
     coneTransmittanceOut = saturate(coneTransmittance);

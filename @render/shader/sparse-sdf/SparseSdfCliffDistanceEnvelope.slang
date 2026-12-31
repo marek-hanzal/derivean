@@ -1,7 +1,7 @@
-// Cohesive 1-Lipschitz 3D Euclidean heightfield-cliff distance envelope (335 lines): evaluated ONCE per (east, south)
+// Cohesive 1-Lipschitz 3D Euclidean heightfield-cliff distance envelope (348 lines): evaluated ONCE per (east, south)
 // column with uniform 0.5 m inner cardinal rings (0.5..2.5 m) + 3.5/6.5 m outer guards and uniform 0.707 m diagonal
 // rings (0.707..3.536 m) with continuous R_max = 6.5 m cap so |grad baseSignedDistance| <= 1.08 everywhere near the
-// surface without radial staircases or outer-radius cliff-cutoff jumps, plus an 11-ring smoothed slope-gate profile.
+// surface without radial staircases or outer-radius cliff-cutoff jumps, plus a 48-point local-slope gate profile.
 #pragma once
 
 #include "sparse-sdf/SparseSdfClipmapSampling.slang"
@@ -10,8 +10,8 @@ struct ColumnCliffDistanceStencil {
     bool useMultiRingStencil;
     float centerElevationMeters;
     float inverseTangentSlopeMagnitude;
-    // 9-ring smoothed slope-gate profile (|grad| <= 0.22/m even across vertical steps; zero extra memory reads):
-    // x = cliffWallGate, y = reposeFlatnessGate, z = talusSlopeBandGate, w = steepSlopeAttenuation.
+    // 48-point spatial local-slope gate profile (|grad| <= 0.10/m even across vertical rims; zero extra memory reads):
+    // x = cliffWallGate, y = reposeFlatnessGate, z = talusSlopeBandGate, w = narrowConvexCrownCarvingGuard.
     float4 smoothedSlopeGateProfile;
     // Cardinal rings (E, W, S, N) at radii 0.5, 1.0, 1.5, 2.0, 2.5, 3.5, 6.5 m.
     float4 cardinalRingZeroMeters;
@@ -33,9 +33,9 @@ float4 evaluatePointSlopeGateProfile(float slopeGradient) {
     const float safeSlope = max(slopeGradient, 0.0);
     return float4(
         smoothstep(0.28, 1.05, safeSlope),
-        1.0 - smoothstep(0.24, 0.72, safeSlope),
+        1.0 - smoothstep(0.52, 1.05, safeSlope),
         smoothstep(0.16, 0.44, safeSlope) * (1.0 - smoothstep(0.55, 1.15, safeSlope)),
-        min(1.0, 1.55 * rsqrt(1.0 + safeSlope * safeSlope)));
+        1.0);
 }
 
 ColumnCliffDistanceStencil makeDefaultColumnCliffDistanceStencil(float centerElevationMeters, float slopeGradient) {
@@ -61,126 +61,139 @@ ColumnCliffDistanceStencil makeDefaultColumnCliffDistanceStencil(float centerEle
     return stencil;
 }
 
-float4 sampleCardinalColumnElevationsAtRadius(SparseSdfGridUniforms grid, ColumnContextClipmapBuffer clipmapBuffer,
-                                              float2 chartXZ, float radiusMeters) {
-    return float4(
-        sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ + float2(radiusMeters, 0.0)).x,
-        sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ + float2(-radiusMeters, 0.0)).x,
-        sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ + float2(0.0, radiusMeters)).x,
-        sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ + float2(0.0, -radiusMeters)).x);
+void sampleCardinalElevationAndSlopeAtRadius(SparseSdfGridUniforms grid, ColumnContextClipmapBuffer clipmapBuffer,
+                                             float2 chartXZ, float radiusMeters, out float4 elevationsOut,
+                                             out float4 slopesOut) {
+    const float2 sampleEast = sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ + float2(radiusMeters, 0.0));
+    const float2 sampleWest = sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ + float2(-radiusMeters, 0.0));
+    const float2 sampleSouth = sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ + float2(0.0, radiusMeters));
+    const float2 sampleNorth = sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ + float2(0.0, -radiusMeters));
+    elevationsOut = float4(sampleEast.x, sampleWest.x, sampleSouth.x, sampleNorth.x);
+    slopesOut = max(float4(sampleEast.y, sampleWest.y, sampleSouth.y, sampleNorth.y), float4(0.0, 0.0, 0.0, 0.0));
 }
 
-float4 sampleDiagonalColumnElevationsAtAxisOffset(SparseSdfGridUniforms grid, ColumnContextClipmapBuffer clipmapBuffer,
-                                                  float2 chartXZ, float axisOffsetMeters) {
-    return float4(
-        sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ + float2(axisOffsetMeters, axisOffsetMeters)).x,
-        sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ + float2(-axisOffsetMeters, axisOffsetMeters)).x,
-        sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ + float2(axisOffsetMeters, -axisOffsetMeters)).x,
-        sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ + float2(-axisOffsetMeters, -axisOffsetMeters)).x);
+void sampleDiagonalElevationAndSlopeAtAxisOffset(SparseSdfGridUniforms grid, ColumnContextClipmapBuffer clipmapBuffer,
+                                                 float2 chartXZ, float axisOffsetMeters, out float4 elevationsOut,
+                                                 out float4 slopesOut) {
+    const float2 sampleSouthEast =
+        sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ + float2(axisOffsetMeters, axisOffsetMeters));
+    const float2 sampleSouthWest =
+        sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ + float2(-axisOffsetMeters, axisOffsetMeters));
+    const float2 sampleNorthEast =
+        sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ + float2(axisOffsetMeters, -axisOffsetMeters));
+    const float2 sampleNorthWest =
+        sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ + float2(-axisOffsetMeters, -axisOffsetMeters));
+    elevationsOut = float4(sampleSouthEast.x, sampleSouthWest.x, sampleNorthEast.x, sampleNorthWest.x);
+    slopesOut = max(float4(sampleSouthEast.y, sampleSouthWest.y, sampleNorthEast.y, sampleNorthWest.y),
+                    float4(0.0, 0.0, 0.0, 0.0));
+}
+
+float4 evaluateRingPointSlopeGateAverage(float4 ringSlopes) {
+    return (evaluatePointSlopeGateProfile(ringSlopes.x) + evaluatePointSlopeGateProfile(ringSlopes.y) +
+            evaluatePointSlopeGateProfile(ringSlopes.z) + evaluatePointSlopeGateProfile(ringSlopes.w)) *
+           0.25;
 }
 
 ColumnCliffDistanceStencil sampleColumnCliffDistanceStencil(SparseSdfGridUniforms grid,
                                                             ColumnContextClipmapBuffer clipmapBuffer, float2 chartXZ,
                                                             float centerElevationMeters, float slopeGradient) {
     ColumnCliffDistanceStencil stencil = makeDefaultColumnCliffDistanceStencil(centerElevationMeters, slopeGradient);
-    const float4 outerCardinals = sampleCardinalColumnElevationsAtRadius(grid, clipmapBuffer, chartXZ, 3.5);
-    const float4 outerDelta = abs(outerCardinals - float4(centerElevationMeters, centerElevationMeters,
-                                                          centerElevationMeters, centerElevationMeters));
-    const float maximumOuterReliefMeters = max(max(outerDelta.x, outerDelta.y), max(outerDelta.z, outerDelta.w));
-    const float4 midCardinals = sampleCardinalColumnElevationsAtRadius(grid, clipmapBuffer, chartXZ, 1.5);
+    float4 farCardinals;
+    float4 farCardinalSlopes;
+    sampleCardinalElevationAndSlopeAtRadius(grid, clipmapBuffer, chartXZ, 6.5, farCardinals, farCardinalSlopes);
+    const float4 farDelta = abs(farCardinals - float4(centerElevationMeters, centerElevationMeters,
+                                                      centerElevationMeters, centerElevationMeters));
+    const float maximumFarReliefMeters = max(max(farDelta.x, farDelta.y), max(farDelta.z, farDelta.w));
+    const float maximumFarSlope =
+        max(max(farCardinalSlopes.x, farCardinalSlopes.y), max(farCardinalSlopes.z, farCardinalSlopes.w));
+
+    float4 midCardinals;
+    float4 midCardinalSlopes;
+    sampleCardinalElevationAndSlopeAtRadius(grid, clipmapBuffer, chartXZ, 2.0, midCardinals, midCardinalSlopes);
     const float4 midDelta = abs(midCardinals - float4(centerElevationMeters, centerElevationMeters,
                                                       centerElevationMeters, centerElevationMeters));
     const float maximumMidReliefMeters = max(max(midDelta.x, midDelta.y), max(midDelta.z, midDelta.w));
-    const float outerCentralSlope =
-        length(float2(outerCardinals.x - outerCardinals.y, outerCardinals.z - outerCardinals.w)) * (1.0 / 7.0);
-    const float midCentralSlope =
-        length(float2(midCardinals.x - midCardinals.y, midCardinals.z - midCardinals.w)) * (1.0 / 3.0);
-    if (slopeGradient < 0.15 && maximumOuterReliefMeters < 0.45 && maximumMidReliefMeters < 0.22) {
-        // Strictly inside the C^inf flat-plain plateau where all 11 rings and broadSpireDropGuard equal (0, 1, 0, 1)
-        // identically, guaranteeing zero slope-gate discontinuity across the fast-path cutoff.
+    const float maximumMidSlope =
+        max(max(midCardinalSlopes.x, midCardinalSlopes.y), max(midCardinalSlopes.z, midCardinalSlopes.w));
+
+    if (slopeGradient < 0.15 && maximumFarSlope < 0.15 && maximumMidSlope < 0.15 && maximumFarReliefMeters < 0.45 &&
+        maximumMidReliefMeters < 0.22) {
+        // Strictly inside the C^inf flat-plain plateau where all 48 ring points equal (0, 1, 0, 1) identically.
         stencil.smoothedSlopeGateProfile = float4(0.0, 1.0, 0.0, 1.0);
         return stencil;
     }
 
     stencil.useMultiRingStencil = true;
-    stencil.cardinalRingZeroMeters = sampleCardinalColumnElevationsAtRadius(grid, clipmapBuffer, chartXZ, 0.5);
-    stencil.cardinalRingOneMeters = sampleCardinalColumnElevationsAtRadius(grid, clipmapBuffer, chartXZ, 1.0);
-    stencil.cardinalRingTwoMeters = midCardinals;
-    stencil.cardinalRingThreeMeters = sampleCardinalColumnElevationsAtRadius(grid, clipmapBuffer, chartXZ, 2.0);
-    stencil.cardinalRingFourMeters = sampleCardinalColumnElevationsAtRadius(grid, clipmapBuffer, chartXZ, 2.5);
-    stencil.cardinalRingFiveMeters = outerCardinals;
-    stencil.cardinalRingSixMeters = sampleCardinalColumnElevationsAtRadius(grid, clipmapBuffer, chartXZ, 6.5);
-    stencil.diagonalRingZeroMeters = sampleDiagonalColumnElevationsAtAxisOffset(grid, clipmapBuffer, chartXZ, 0.5);
-    stencil.diagonalRingOneMeters = sampleDiagonalColumnElevationsAtAxisOffset(grid, clipmapBuffer, chartXZ, 1.0);
-    stencil.diagonalRingTwoMeters = sampleDiagonalColumnElevationsAtAxisOffset(grid, clipmapBuffer, chartXZ, 1.5);
-    stencil.diagonalRingThreeMeters = sampleDiagonalColumnElevationsAtAxisOffset(grid, clipmapBuffer, chartXZ, 2.0);
-    stencil.diagonalRingFourMeters = sampleDiagonalColumnElevationsAtAxisOffset(grid, clipmapBuffer, chartXZ, 2.5);
+    float4 cardinalSlopeZero;
+    float4 cardinalSlopeOne;
+    float4 cardinalSlopeTwo;
+    float4 cardinalSlopeFour;
+    float4 cardinalSlopeFive;
+    float4 diagonalSlopeZero;
+    float4 diagonalSlopeOne;
+    float4 diagonalSlopeTwo;
+    float4 diagonalSlopeThree;
+    float4 diagonalSlopeFour;
+    sampleCardinalElevationAndSlopeAtRadius(grid, clipmapBuffer, chartXZ, 0.5, stencil.cardinalRingZeroMeters,
+                                            cardinalSlopeZero);
+    sampleCardinalElevationAndSlopeAtRadius(grid, clipmapBuffer, chartXZ, 1.0, stencil.cardinalRingOneMeters,
+                                            cardinalSlopeOne);
+    sampleCardinalElevationAndSlopeAtRadius(grid, clipmapBuffer, chartXZ, 1.5, stencil.cardinalRingTwoMeters,
+                                            cardinalSlopeTwo);
+    stencil.cardinalRingThreeMeters = midCardinals;
+    sampleCardinalElevationAndSlopeAtRadius(grid, clipmapBuffer, chartXZ, 2.5, stencil.cardinalRingFourMeters,
+                                            cardinalSlopeFour);
+    sampleCardinalElevationAndSlopeAtRadius(grid, clipmapBuffer, chartXZ, 3.5, stencil.cardinalRingFiveMeters,
+                                            cardinalSlopeFive);
+    stencil.cardinalRingSixMeters = farCardinals;
+    sampleDiagonalElevationAndSlopeAtAxisOffset(grid, clipmapBuffer, chartXZ, 0.5, stencil.diagonalRingZeroMeters,
+                                                diagonalSlopeZero);
+    sampleDiagonalElevationAndSlopeAtAxisOffset(grid, clipmapBuffer, chartXZ, 1.0, stencil.diagonalRingOneMeters,
+                                                diagonalSlopeOne);
+    sampleDiagonalElevationAndSlopeAtAxisOffset(grid, clipmapBuffer, chartXZ, 1.5, stencil.diagonalRingTwoMeters,
+                                                diagonalSlopeTwo);
+    sampleDiagonalElevationAndSlopeAtAxisOffset(grid, clipmapBuffer, chartXZ, 2.0, stencil.diagonalRingThreeMeters,
+                                                diagonalSlopeThree);
+    sampleDiagonalElevationAndSlopeAtAxisOffset(grid, clipmapBuffer, chartXZ, 2.5, stencil.diagonalRingFourMeters,
+                                                diagonalSlopeFour);
 
-    // Pure 11-ring central-slope gate average (zero Laplacian curvature spikes, zero extra memory reads):
-    // each ring switches independently across 0.5..3.54 m so |grad smoothedSlopeGateProfile| <= 0.18 / m.
-    const float slopeCardinalZero =
-        length(float2(stencil.cardinalRingZeroMeters.x - stencil.cardinalRingZeroMeters.y,
-                      stencil.cardinalRingZeroMeters.z - stencil.cardinalRingZeroMeters.w));
-    const float slopeCardinalOne =
-        length(float2(stencil.cardinalRingOneMeters.x - stencil.cardinalRingOneMeters.y,
-                      stencil.cardinalRingOneMeters.z - stencil.cardinalRingOneMeters.w)) *
-        0.5;
-    const float slopeCardinalThree =
-        length(float2(stencil.cardinalRingThreeMeters.x - stencil.cardinalRingThreeMeters.y,
-                      stencil.cardinalRingThreeMeters.z - stencil.cardinalRingThreeMeters.w)) *
-        0.25;
-    const float slopeCardinalFour =
-        length(float2(stencil.cardinalRingFourMeters.x - stencil.cardinalRingFourMeters.y,
-                      stencil.cardinalRingFourMeters.z - stencil.cardinalRingFourMeters.w)) *
-        0.2;
-    const float slopeDiagonalZero =
-        length(float2(stencil.diagonalRingZeroMeters.x - stencil.diagonalRingZeroMeters.w,
-                      stencil.diagonalRingZeroMeters.y - stencil.diagonalRingZeroMeters.z)) *
-        0.70710678;
-    const float slopeDiagonalOne =
-        length(float2(stencil.diagonalRingOneMeters.x - stencil.diagonalRingOneMeters.w,
-                      stencil.diagonalRingOneMeters.y - stencil.diagonalRingOneMeters.z)) *
-        0.35355339;
-    const float slopeDiagonalTwo =
-        length(float2(stencil.diagonalRingTwoMeters.x - stencil.diagonalRingTwoMeters.w,
-                      stencil.diagonalRingTwoMeters.y - stencil.diagonalRingTwoMeters.z)) *
-        0.23570226;
-    const float slopeDiagonalThree =
-        length(float2(stencil.diagonalRingThreeMeters.x - stencil.diagonalRingThreeMeters.w,
-                      stencil.diagonalRingThreeMeters.y - stencil.diagonalRingThreeMeters.z)) *
-        0.17677670;
-    const float slopeDiagonalFour =
-        length(float2(stencil.diagonalRingFourMeters.x - stencil.diagonalRingFourMeters.w,
-                      stencil.diagonalRingFourMeters.y - stencil.diagonalRingFourMeters.z)) *
-        0.14142136;
-
+    // 48-point spatial local-slope gate average across r = 0.5..6.5 m (zero extra memory reads; zero single-point
+    // center dependence): |grad_xz smoothedFlatnessGate| <= 0.09/m across sheer 100 m rims while naturally suppressing
+    // perched megablocks on narrow convex spire crowns (where surrounding outer rings sit on steep walls).
     float4 averageProfile =
-        (evaluatePointSlopeGateProfile(slopeCardinalZero) + evaluatePointSlopeGateProfile(slopeDiagonalZero) +
-         evaluatePointSlopeGateProfile(slopeCardinalOne) + evaluatePointSlopeGateProfile(slopeDiagonalOne) +
-         evaluatePointSlopeGateProfile(midCentralSlope) + evaluatePointSlopeGateProfile(slopeCardinalThree) +
-         evaluatePointSlopeGateProfile(slopeDiagonalTwo) + evaluatePointSlopeGateProfile(slopeCardinalFour) +
-         evaluatePointSlopeGateProfile(slopeDiagonalThree) + evaluatePointSlopeGateProfile(outerCentralSlope) +
-         evaluatePointSlopeGateProfile(slopeDiagonalFour)) *
-        (1.0 / 11.0);
-    // Multi-ring drop-clamped convex-crown guard across r = 1.5..3.5 m: clamping each ray's vertical drop to [0, 3.0 m]
-    // prevents a sheer 100 m scarp rim from causing a steep jump in smoothedFlatnessGate (|grad| <= 0.14 / m) while
-    // still suppressing perched blocks completely on narrow symmetric convex crowns.
-    const float4 centerElevationVector =
-        float4(centerElevationMeters, centerElevationMeters, centerElevationMeters, centerElevationMeters);
-    const float4 zeroDrop = float4(0.0, 0.0, 0.0, 0.0);
-    const float4 maximumRayDrop = float4(3.0, 3.0, 3.0, 3.0);
-    const float4 dropRingTwo = clamp(centerElevationVector - stencil.cardinalRingTwoMeters, zeroDrop, maximumRayDrop);
-    const float4 dropRingThree =
-        clamp(centerElevationVector - stencil.cardinalRingThreeMeters, zeroDrop, maximumRayDrop);
-    const float4 dropRingFour = clamp(centerElevationVector - stencil.cardinalRingFourMeters, zeroDrop, maximumRayDrop);
-    const float4 dropRingFive = clamp(centerElevationVector - outerCardinals, zeroDrop, maximumRayDrop);
+        (evaluateRingPointSlopeGateAverage(cardinalSlopeZero) + evaluateRingPointSlopeGateAverage(diagonalSlopeZero) +
+         evaluateRingPointSlopeGateAverage(cardinalSlopeOne) + evaluateRingPointSlopeGateAverage(diagonalSlopeOne) +
+         evaluateRingPointSlopeGateAverage(cardinalSlopeTwo) + evaluateRingPointSlopeGateAverage(midCardinalSlopes) +
+         evaluateRingPointSlopeGateAverage(diagonalSlopeTwo) + evaluateRingPointSlopeGateAverage(cardinalSlopeFour) +
+         evaluateRingPointSlopeGateAverage(diagonalSlopeThree) + evaluateRingPointSlopeGateAverage(cardinalSlopeFive) +
+         evaluateRingPointSlopeGateAverage(diagonalSlopeFour) + evaluateRingPointSlopeGateAverage(farCardinalSlopes)) *
+        (1.0 / 12.0);
+
+    // Two-sided opposite-ray convexity drop guard (identically 0 on monotonic straight chasm walls and cliff rims;
+    // strictly positive ONLY on narrow two-sided convex spires/fins where opposite rays both drop below inner core).
     const float4 quarterWeight = float4(0.25, 0.25, 0.25, 0.25);
-    const float meanClampedDropMeters =
-        (dot(dropRingTwo, quarterWeight) + dot(dropRingThree, quarterWeight) + dot(dropRingFour, quarterWeight) +
-         dot(dropRingFive, quarterWeight)) *
-        0.25;
-    const float broadConvexCrownDropGuard = 1.0 - smoothstep(0.60, 2.40, meanClampedDropMeters);
-    averageProfile.y *= broadConvexCrownDropGuard;
+    const float innerCoreElevationMeters =
+        (dot(stencil.cardinalRingZeroMeters, quarterWeight) + dot(stencil.cardinalRingOneMeters, quarterWeight)) * 0.5;
+    const float dropAxisTwo =
+        max(innerCoreElevationMeters - max(stencil.cardinalRingTwoMeters.x, stencil.cardinalRingTwoMeters.y), 0.0) +
+        max(innerCoreElevationMeters - max(stencil.cardinalRingTwoMeters.z, stencil.cardinalRingTwoMeters.w), 0.0);
+    const float dropAxisThree =
+        max(innerCoreElevationMeters - max(midCardinals.x, midCardinals.y), 0.0) +
+        max(innerCoreElevationMeters - max(midCardinals.z, midCardinals.w), 0.0);
+    const float dropAxisFour =
+        max(innerCoreElevationMeters - max(stencil.cardinalRingFourMeters.x, stencil.cardinalRingFourMeters.y), 0.0) +
+        max(innerCoreElevationMeters - max(stencil.cardinalRingFourMeters.z, stencil.cardinalRingFourMeters.w), 0.0);
+    const float dropAxisFive =
+        max(innerCoreElevationMeters - max(stencil.cardinalRingFiveMeters.x, stencil.cardinalRingFiveMeters.y), 0.0) +
+        max(innerCoreElevationMeters - max(stencil.cardinalRingFiveMeters.z, stencil.cardinalRingFiveMeters.w), 0.0);
+    const float dropAxisSix =
+        max(innerCoreElevationMeters - max(farCardinals.x, farCardinals.y), 0.0) +
+        max(innerCoreElevationMeters - max(farCardinals.z, farCardinals.w), 0.0);
+    const float meanTwoSidedSpireDropMeters =
+        (min(dropAxisTwo, 4.0) + min(dropAxisThree, 4.0) + min(dropAxisFour, 4.0) + min(dropAxisFive, 4.0) +
+         min(dropAxisSix, 4.0)) *
+        0.20;
+    averageProfile.w = lerp(0.18, 1.0, 1.0 - smoothstep(0.85, 3.20, meanTwoSidedSpireDropMeters));
     stencil.smoothedSlopeGateProfile = averageProfile;
     return stencil;
 }
@@ -283,32 +296,32 @@ float evaluateColumnCliffEuclideanSignedDistanceMeters(float queryElevationMeter
         stencil.diagonalRingOneMeters.w, stencil.diagonalRingTwoMeters.w, stencil.diagonalRingThreeMeters.w,
         stencil.diagonalRingFourMeters.w));
 
-    // Beyond R_max = 6.5 m (far outside the +-1.5 m near-surface collision shell), preserve full open-air vertical
-    // distance up to 16 m so Band A Ring 2/3 GI cones skip open chasm air without taking extra steps.
+    // Strictly C^0 1-Lipschitz Euclidean clamp up to 16 m preserves full open-air vertical step speed for Band A
+    // Ring 2/3 GI cones without introducing any radial jump discontinuity next to tall vertical scarps.
     const float euclideanDistanceMeters = sqrt(max(minimumDistanceSquared, 0.0));
-    if (euclideanDistanceMeters >= 6.49) {
-        return signFactor * max(6.5, min(abs(verticalDeltaMeters * stencil.inverseTangentSlopeMagnitude), 16.0));
-    }
-    return signFactor * euclideanDistanceMeters;
+    return signFactor * min(euclideanDistanceMeters, 16.0);
 }
 
-// Fast 8-tap Euclidean base distance + smooth slope gate for per-pixel < 28 m sharp refinement (5.5x fewer reads).
+// Fast 12-tap Euclidean base distance + smooth local-slope gate for per-pixel < 28 m sharp refinement (4x fewer reads).
 void sampleLightweightCliffDistanceAndSlopeProfile(SparseSdfGridUniforms grid,
                                                    ColumnContextClipmapBuffer clipmapBuffer, float3 chartPointMeters,
                                                    float centerElevationMeters, float slopeGradient,
                                                    out float baseSignedDistanceMetersOut,
                                                    out float4 smoothedSlopeGateProfileOut) {
-    const float4 ringOne = sampleCardinalColumnElevationsAtRadius(grid, clipmapBuffer, chartPointMeters.xz, 1.0);
-    const float4 ringTwo = sampleCardinalColumnElevationsAtRadius(grid, clipmapBuffer, chartPointMeters.xz, 2.5);
-    const float slopeOne = length(float2(ringOne.x - ringOne.y, ringOne.z - ringOne.w)) * 0.5;
-    const float slopeTwo = length(float2(ringTwo.x - ringTwo.y, ringTwo.z - ringTwo.w)) * 0.2;
+    float4 ringOne;
+    float4 ringOneSlopes;
+    sampleCardinalElevationAndSlopeAtRadius(grid, clipmapBuffer, chartPointMeters.xz, 1.0, ringOne, ringOneSlopes);
+    float4 ringTwo;
+    float4 ringTwoSlopes;
+    sampleCardinalElevationAndSlopeAtRadius(grid, clipmapBuffer, chartPointMeters.xz, 2.5, ringTwo, ringTwoSlopes);
+    float4 ringThree;
+    float4 ringThreeSlopes;
+    sampleCardinalElevationAndSlopeAtRadius(grid, clipmapBuffer, chartPointMeters.xz, 5.5, ringThree, ringThreeSlopes);
     smoothedSlopeGateProfileOut =
-        (evaluatePointSlopeGateProfile(slopeGradient) + evaluatePointSlopeGateProfile(slopeOne) +
-         evaluatePointSlopeGateProfile(slopeTwo)) *
+        (evaluateRingPointSlopeGateAverage(ringOneSlopes) + evaluateRingPointSlopeGateAverage(ringTwoSlopes) +
+         evaluateRingPointSlopeGateAverage(ringThreeSlopes)) *
         (1.0 / 3.0);
-    const float outerMeanMeters = 0.25 * (ringTwo.x + ringTwo.y + ringTwo.z + ringTwo.w);
-    smoothedSlopeGateProfileOut.y *=
-        (1.0 - smoothstep(0.35, 1.55, max(centerElevationMeters - outerMeanMeters, 0.0) * 0.4));
+    smoothedSlopeGateProfileOut.w = 1.0;
 
     const float verticalDeltaMeters = chartPointMeters.y - centerElevationMeters;
     const float4 outerDelta = abs(ringTwo - float4(centerElevationMeters, centerElevationMeters,

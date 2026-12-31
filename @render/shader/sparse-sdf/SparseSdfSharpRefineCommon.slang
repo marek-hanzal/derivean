@@ -1,4 +1,4 @@
-// Cohesive shared helpers (304 lines) for the split zero-spill indirect close-range (< 28 m) sharp geometry refiners
+// Cohesive shared helpers (305 lines) for the split zero-spill indirect close-range (< 28 m) sharp geometry refiners
 // (RefineColumnarSharpSparseSdf & RefineFacetedSharpSparseSdf): tile decode, compact scalar mantle terms with basal
 // gravitational contact aprons, and refined depth/payload + precomputed word0 commit (zero duplication, zero VRAM).
 #pragma once
@@ -267,19 +267,20 @@ void finalizeSharpForwardDifferenceAndCommit(PlanetSurfaceUniforms surfaceUnifor
                                              float gradientStepMeters, float crossfadeWeight, float creviceProximity,
                                              float exposedBlockRockMask, float blockAlbedoModulation,
                                              float blockMineralTintBias, float pass4BSignedDistanceMeters,
-                                             float maximumNewtonStepMeters = 0.22) {
+                                             float maximumNewtonStepMeters = 0.22,
+                                             uint fallbackPrecomputeTag = sparseSdfSharpPrecomputeSmoothTurfTag) {
     const float3 rawNormalChart = float3((axisSampleDistancesMeters.x - centerDistanceMeters) * axisSign.x,
                                          (axisSampleDistancesMeters.y - centerDistanceMeters) * axisSign.y,
                                          (axisSampleDistancesMeters.z - centerDistanceMeters) * axisSign.z);
     const float normalLength = length(rawNormalChart);
     if (normalLength <= 1.0e-5) {
-        resolvedSurfaceBuffer[pixel.pixelLinearIndex].word0.w = sparseSdfSharpPrecomputeSmoothTurfTag;
+        resolvedSurfaceBuffer[pixel.pixelLinearIndex].word0.w = fallbackPrecomputeTag;
         return;
     }
     const float3 hitChartNormalUnit = rawNormalChart / normalLength;
     // Reject inverted back-facing analytical normals on thin overhangs/recesses so Resolve keeps smooth brick normals.
     if (dot(hitChartNormalUnit, -pixel.rayDirectionChartUnit) < -0.15) {
-        resolvedSurfaceBuffer[pixel.pixelLinearIndex].word0.w = sparseSdfSharpPrecomputeSmoothTurfTag;
+        resolvedSurfaceBuffer[pixel.pixelLinearIndex].word0.w = fallbackPrecomputeTag;
         return;
     }
 
