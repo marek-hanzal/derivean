@@ -1,4 +1,4 @@
-// Cohesive Band A (0..142 m cylindrical) GPU Sparse 3D SDF Compute Raymarcher Pass 1b (553 lines) into Unified
+// Cohesive Band A (0..142 m cylindrical) GPU Sparse 3D SDF Compute Raymarcher Pass 1b (566 lines) into Unified
 // Visibility Channel 6: ultra-thin pure-texture sphere-tracer (zero VolumeStack code linked -> zero register spill)
 // accelerated by 1/4-res conservative 2x2-min cone pre-trace (8x8 px guard band), hierarchical coarse-ring open-air
 // stepping, bottom-up empty-air skips, cached brick-origin coordinates, bounded grazing bracketing, zero-extra-fetch
@@ -94,6 +94,8 @@ void traceCoarseSparseSdfRay(float3 rayOriginChartMeters, float3 rayDirectionCha
                              float maximumRayDistanceMeters, uint maximumSteps, bool allowInitialInsideEscape,
                              inout CoarseRaymarchHitState hitStateInOut,
                              inout SparseSdfIndirectionCache indirectionCacheInOut) {
+    const float horizontalRaySpeed = length(rayDirectionChartUnit.xz);
+    const float inverseConservativeHorizontalSpeed = 1.0 / max(horizontalRaySpeed, 0.25);
     uint grazingProbeEvents = 0u;
     bool hasSeenPositiveSignedDistance = false;
     [loop]
@@ -232,13 +234,22 @@ void traceCoarseSparseSdfRay(float3 rayOriginChartMeters, float3 rayDirectionCha
         }
 
         hasSeenPositiveSignedDistance = true;
-        hitStateInOut.previousRayDistanceMeters = hitStateInOut.rayDistanceMeters;
-        hitStateInOut.previousSignedDistanceMeters = signedDistanceMeters;
         const float stepFactor = signedDistanceMeters > voxelSizeMeters * 2.0 ? 0.94 : 0.82;
         float stepDistanceMeters = max(signedDistanceMeters * stepFactor, minimumStep);
         if (candidateRing > naturalRing) {
             stepDistanceMeters = min(stepDistanceMeters, max(signedDistanceMeters - voxelSizeMeters * 0.5, minimumStep));
         }
+        // Inside any non-empty brick (baked ALLOC or UNBAKED_HF), column-projected 2.5D SDF values
+        // (y - h(x, z)) / sqrt(1 + slope^2) can grossly overestimate horizontal distance to an adjacent sheer cliff
+        // or spire wall. Cap horizontal travel per step so rays never tunnel through vertical rock massifs!
+        const float nonEmptyHorizontalCapMeters =
+            useAnalyticalFallback
+                ? clamp(0.45 + 0.015 * hitStateInOut.rayDistanceMeters, 0.45, 1.75)
+                : clamp(query.brickEdgeMeters * 0.35, 0.45, 1.75);
+        const float maximumSafeNonEmptyStepMeters = nonEmptyHorizontalCapMeters * inverseConservativeHorizontalSpeed;
+        stepDistanceMeters = min(stepDistanceMeters, max(maximumSafeNonEmptyStepMeters, minimumStep));
+        hitStateInOut.previousRayDistanceMeters = hitStateInOut.rayDistanceMeters;
+        hitStateInOut.previousSignedDistanceMeters = min(signedDistanceMeters, maximumSafeNonEmptyStepMeters);
         hitStateInOut.rayDistanceMeters += stepDistanceMeters;
     }
 }
@@ -355,7 +366,9 @@ uint traceAndWriteBandAPixel(uint2 pixelCoordinate, uint targetWidth, bool anySh
 
     if (!hitState.foundHit && hitState.rayDistanceMeters < maximumRayDistanceMeters) {
         const float remainingSpanMeters = max(maximumRayDistanceMeters - hitState.rayDistanceMeters, 0.0);
-        const float maximumRescueStepMeters = max(3.5, remainingSpanMeters * (1.0 / 60.0));
+        const float horizontalRescueCapMeters = 1.75 / max(length(rayDirectionChartUnit.xz), 0.25);
+        const float maximumRescueStepMeters =
+            min(max(3.5, remainingSpanMeters * (1.0 / 60.0)), max(horizontalRescueCapMeters, remainingSpanMeters * (1.0 / 60.0)));
         const float rescueStep = clamp(remainingSpanMeters * (1.0 / 64.0), 0.25, maximumRescueStepMeters);
         [loop]
         for (uint rescueIndex = 0u; rescueIndex < 64u && hitState.rayDistanceMeters < maximumRayDistanceMeters;

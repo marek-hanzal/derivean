@@ -1,14 +1,17 @@
 // Cohesive GPU meshlet visibility, Hi-Z occlusion, volumetric collision settle, and translucent fluid contract suite
-// (782 lines): verifies compute culling, sparse SDF settle parity, and multi-pass fluid rendering invariants.
+// (1094 lines): verifies compute culling, sparse SDF settle parity, and multi-pass fluid rendering invariants.
 #include "GpuContractTests.hpp"
 
 #include "GpuMeshletsHiZFluidTestHelpers.hpp"
 #include "TerrainArchetypeShowcaseFixtures.hpp"
+#include "TerrainPolishTestHelpers.hpp"
 #include "desktop/fn/StepDesktopSurfaceMotion.hpp"
+#include "geography/fn/GeographicCoordinates.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
 #include "sparse-sdf/fn/SampleColumnContextClipmapCell.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
+#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-player-collision/schema/LocalSignedDistanceCollisionField.hpp"
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
@@ -749,6 +752,314 @@ namespace {
     return passed;
 }
 
+struct EnclosedSkyHoleMetrics {
+    std::uint32_t enclosedSkyPixelCount = 0U;
+    std::uint32_t depthPositiveWithoutChannelCount = 0U;
+};
+
+[[nodiscard]] EnclosedSkyHoleMetrics measureEnclosedSkyHoles(const std::vector<ResolvedSurfaceReadbackPixel>& samples,
+                                                             const std::vector<float>& depthValues,
+                                                             std::uint32_t widthPixels, std::uint32_t heightPixels) {
+    EnclosedSkyHoleMetrics metrics{};
+    const std::size_t pixelCount = static_cast<std::size_t>(widthPixels) * heightPixels;
+    if (widthPixels == 0U || heightPixels == 0U || samples.size() != pixelCount || depthValues.size() != pixelCount) {
+        metrics.enclosedSkyPixelCount = 1U;
+        return metrics;
+    }
+    std::vector<std::uint8_t> skyMask(pixelCount, 0U);
+    for (std::size_t pixelIndex = 0U; pixelIndex < pixelCount; ++pixelIndex) {
+        const bool depthIsZero = !(depthValues[pixelIndex] > 0.0f);
+        const std::uint32_t resolvedChannel = unpackResolvedChannelIdentifier(samples[pixelIndex]);
+        if (!depthIsZero && resolvedChannel == 0U) {
+            ++metrics.depthPositiveWithoutChannelCount;
+        }
+        if (depthIsZero || resolvedChannel == 0U) {
+            skyMask[pixelIndex] = 1U;
+        }
+    }
+    std::vector<std::uint8_t> borderReachableSky(pixelCount, 0U);
+    std::vector<std::uint32_t> floodQueue;
+    floodQueue.reserve(pixelCount / 2U);
+    for (std::uint32_t coordinateX = 0U; coordinateX < widthPixels; ++coordinateX) {
+        if (skyMask[coordinateX] != 0U) {
+            borderReachableSky[coordinateX] = 1U;
+            floodQueue.push_back(coordinateX);
+        }
+    }
+    for (std::size_t queueHead = 0U; queueHead < floodQueue.size(); ++queueHead) {
+        const std::uint32_t currentIndex = floodQueue[queueHead];
+        const std::uint32_t coordinateX = currentIndex % widthPixels;
+        const std::uint32_t coordinateY = currentIndex / widthPixels;
+        const auto enqueueNeighbor = [&](std::uint32_t neighborX, std::uint32_t neighborY) {
+            const std::uint32_t neighborIndex = neighborY * widthPixels + neighborX;
+            if (skyMask[neighborIndex] != 0U && borderReachableSky[neighborIndex] == 0U) {
+                borderReachableSky[neighborIndex] = 1U;
+                floodQueue.push_back(neighborIndex);
+            }
+        };
+        if (coordinateX > 0U) {
+            enqueueNeighbor(coordinateX - 1U, coordinateY);
+        }
+        if (coordinateX + 1U < widthPixels) {
+            enqueueNeighbor(coordinateX + 1U, coordinateY);
+        }
+        if (coordinateY > 0U) {
+            enqueueNeighbor(coordinateX, coordinateY - 1U);
+        }
+        if (coordinateY + 1U < heightPixels) {
+            enqueueNeighbor(coordinateX, coordinateY + 1U);
+        }
+    }
+    for (std::size_t pixelIndex = 0U; pixelIndex < pixelCount; ++pixelIndex) {
+        if (skyMask[pixelIndex] != 0U && borderReachableSky[pixelIndex] == 0U) {
+            ++metrics.enclosedSkyPixelCount;
+        }
+    }
+    return metrics;
+}
+
+[[nodiscard]] bool verifySteepMassifWatertightBandABAndBackfaceConeCulling(
+    render::device::GraphicsDevice& graphicsDevice, const render::world::SpaceSkyTextures& skyTextures,
+    const render::world::SpaceSkyLayout& skyLayout, const render::world::PlanetSurfaceDrawOptions& baseOptions) {
+    // 1. Regression for Issue #652 Root Cause #1: non-1-Lipschitz 2.5D SDF tunneling through sheer vertical rock
+    //    massifs inside Band A (0..142 m) across both cold-baked bricks and progressive 1-frame-per-step streaming.
+    bool realMassifPassed = false;
+    std::uint32_t worstRealColdHolePixels = 0U;
+    std::uint32_t worstRealStreamHolePixels = 0U;
+    std::uint32_t worstRealDroppedMeshletPixels = 0U;
+    std::uint32_t realDepthChannelMismatchCount = 0U;
+    {
+        PlanetControl control;
+        engine::planetRun::Configuration configuration{};
+        configuration.seed = 597ULL;
+        configuration.surfaceRefinements = 6U;
+        configuration.stepCount = 4568U;
+        configuration.targetStep = 4568U;
+        configuration.potentialTemperatureKelvin = 1620.0;
+        configuration.initializationMode = engine::planetRun::PlanetInitializationMode::SandboxShowcase;
+        bool planetReady = static_cast<bool>(control.start(configuration));
+        if (planetReady) {
+            const auto waitDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+            planetReady = false;
+            while (std::chrono::steady_clock::now() < waitDeadline) {
+                static_cast<void>(control.pollBackgroundState());
+                const auto status = control.read();
+                if (status.snapshot != nullptr && status.phase != engine::planetRun::Phase::running) {
+                    planetReady = true;
+                    break;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+        }
+        const auto targetDirection = simulation::sphere::computeDirectionFromGeographicDegrees(-40.46, -72.43);
+        const bool enteredSurface =
+            planetReady && static_cast<bool>(control.enterLocalSurface(core::Vector3Double{targetDirection.coordinateX,
+                                                                                           targetDirection.coordinateY,
+                                                                                           targetDirection.coordinateZ},
+                                                                       true, 19.2));
+        const auto relief = enteredSurface ? control.surfaceState().relief : decltype(control.surfaceState().relief){};
+        if (relief != nullptr && relief->planetaryCells != nullptr) {
+            const double radiusMeters = relief->planetaryCells->referenceRadiusMeters;
+            render::world::PlanetSurfaceRenderer streamRenderer;
+            render::world::PlanetSurfaceRenderer coldRenderer;
+            if (streamRenderer.initialize(graphicsDevice) && coldRenderer.initialize(graphicsDevice)) {
+                const auto baseExplorer = control.surfaceState().explorer;
+                const auto daylightSky = makeDirectionalSunSkyLayout(
+                    glm::normalize(baseExplorer.up * 0.72 + baseExplorer.east * 0.55 + baseExplorer.south * 0.42));
+                render::world::PlanetSurfaceDrawOptions streamOptions = baseOptions;
+                streamOptions.allowProgressiveChunkStreaming = true;
+                streamOptions.temporalAntialiasingEnabled = false;
+                render::world::PlanetSurfaceDrawOptions coldOptions = baseOptions;
+                coldOptions.allowProgressiveChunkStreaming = false;
+                coldOptions.temporalAntialiasingEnabled = false;
+
+                constexpr std::uint32_t widthPixels = 640U;
+                constexpr std::uint32_t heightPixels = 360U;
+                const float aspectRatio = static_cast<float>(widthPixels) / static_cast<float>(heightPixels);
+                SDL_GPUTexture* depthTarget = graphicsDevice.prepareDepthTarget(widthPixels, heightPixels);
+                bool allFramesRendered = depthTarget != nullptr;
+
+                // Warm up progressive Ring 3 activation just prior to the steep-pillar poses so both cold and
+                // streaming renderers have Band A active while flying past the towering rock massifs.
+                for (int warmupIndex = 0; warmupIndex < 16 && allFramesRendered; ++warmupIndex) {
+                    auto warmupExplorer = baseExplorer;
+                    warmupExplorer.flying = true;
+                    const double warmupAngle = 38.0 * (std::numbers::pi / 12.0);
+                    warmupExplorer.yawRadians = warmupAngle;
+                    warmupExplorer.pitchRadians = 0.0;
+                    warmupExplorer.altitudeMeters = 19.2;
+                    warmupExplorer.chartMeters = {
+                        std::cos(warmupAngle * 0.5) * 38.0 * 8.0,
+                        std::sin(warmupAngle * 0.5) * 38.0 * 8.0,
+                    };
+                    auto warmupFrame =
+                        readGpuImage(graphicsDevice, widthPixels, heightPixels, {0.0f, 0.0f, 0.0f, 1.0f},
+                                     [&](SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget) {
+                                         return streamRenderer.draw(commands, colorTarget, depthTarget, skyTextures,
+                                                                    warmupExplorer, radiusMeters, aspectRatio,
+                                                                    daylightSky, relief.get(), streamOptions);
+                                     });
+                    streamRenderer.finishSubmission(static_cast<bool>(warmupFrame));
+                    allFramesRendered &= (warmupFrame != nullptr);
+                    if (streamRenderer.sparseSignedDistanceRenderer().isActiveForCurrentFrame()) {
+                        break;
+                    }
+                }
+                const bool streamingBandAActivated =
+                    streamRenderer.sparseSignedDistanceRenderer().isActiveForCurrentFrame();
+
+                for (const int poseStepIndex : {39, 40, 41, 43, 44}) {
+                    auto explorer = baseExplorer;
+                    explorer.flying = true;
+                    const double headingRadians = static_cast<double>(poseStepIndex) * (std::numbers::pi / 12.0);
+                    explorer.yawRadians = headingRadians;
+                    explorer.pitchRadians =
+                        (poseStepIndex % 4 == 0)
+                            ? 0.12
+                            : ((poseStepIndex % 4 == 1) ? 0.0 : ((poseStepIndex % 4 == 2) ? -0.18 : 0.24));
+                    explorer.altitudeMeters =
+                        (poseStepIndex % 3 == 0) ? 19.2 : ((poseStepIndex % 3 == 1) ? 12.0 : 28.0);
+                    explorer.chartMeters = {
+                        std::cos(headingRadians * 0.5) * static_cast<double>(poseStepIndex) * 8.0,
+                        std::sin(headingRadians * 0.5) * static_cast<double>(poseStepIndex) * 8.0,
+                    };
+
+                    auto streamFrame =
+                        readGpuImage(graphicsDevice, widthPixels, heightPixels, {0.0f, 0.0f, 0.0f, 1.0f},
+                                     [&](SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget) {
+                                         return streamRenderer.draw(commands, colorTarget, depthTarget, skyTextures,
+                                                                    explorer, radiusMeters, aspectRatio, daylightSky,
+                                                                    relief.get(), streamOptions);
+                                     });
+                    streamRenderer.finishSubmission(static_cast<bool>(streamFrame));
+                    std::vector<ResolvedSurfaceReadbackPixel> streamSamples;
+                    std::vector<float> streamDepths;
+                    const bool streamReadbackOk = downloadResolvedSurfaceSamples(
+                        graphicsDevice, streamRenderer, widthPixels, heightPixels, streamSamples, &streamDepths);
+
+                    auto coldFrame = readGpuImage(
+                        graphicsDevice, widthPixels, heightPixels, {0.0f, 0.0f, 0.0f, 1.0f},
+                        [&](SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget) {
+                            return coldRenderer.draw(commands, colorTarget, depthTarget, skyTextures, explorer,
+                                                     radiusMeters, aspectRatio, daylightSky, relief.get(), coldOptions);
+                        });
+                    coldRenderer.finishSubmission(static_cast<bool>(coldFrame));
+                    std::vector<ResolvedSurfaceReadbackPixel> coldSamples;
+                    std::vector<float> coldDepths;
+                    const bool coldReadbackOk = downloadResolvedSurfaceSamples(
+                        graphicsDevice, coldRenderer, widthPixels, heightPixels, coldSamples, &coldDepths);
+
+                    allFramesRendered &=
+                        (streamFrame != nullptr && coldFrame != nullptr && streamReadbackOk && coldReadbackOk);
+                    if (!allFramesRendered) {
+                        break;
+                    }
+                    const auto streamMetrics =
+                        measureEnclosedSkyHoles(streamSamples, streamDepths, widthPixels, heightPixels);
+                    const auto coldMetrics =
+                        measureEnclosedSkyHoles(coldSamples, coldDepths, widthPixels, heightPixels);
+                    worstRealStreamHolePixels =
+                        std::max(worstRealStreamHolePixels, streamMetrics.enclosedSkyPixelCount);
+                    worstRealColdHolePixels = std::max(worstRealColdHolePixels, coldMetrics.enclosedSkyPixelCount);
+                    realDepthChannelMismatchCount +=
+                        streamMetrics.depthPositiveWithoutChannelCount + coldMetrics.depthPositiveWithoutChannelCount;
+                    std::uint32_t droppedMeshletPixels = 0U;
+                    const std::size_t pixelCount = static_cast<std::size_t>(widthPixels) * heightPixels;
+                    for (std::size_t pixelIndex = 0U; pixelIndex < pixelCount; ++pixelIndex) {
+                        const bool streamIsSky = !(streamDepths[pixelIndex] > 0.0f) ||
+                                                 unpackResolvedChannelIdentifier(streamSamples[pixelIndex]) == 0U;
+                        const bool coldIsMeshlet = (coldDepths[pixelIndex] > 0.0f) &&
+                                                   unpackResolvedChannelIdentifier(coldSamples[pixelIndex]) == 1U;
+                        if (streamIsSky && coldIsMeshlet) {
+                            ++droppedMeshletPixels;
+                        }
+                    }
+                    worstRealDroppedMeshletPixels = std::max(worstRealDroppedMeshletPixels, droppedMeshletPixels);
+                }
+                // Before fixing Issue #652, cold frames produced up to 2,653 enclosed sky-hole pixels and streaming
+                // frames produced up to 3,408 enclosed sky-hole pixels on these exact poses.
+                realMassifPassed = allFramesRendered && streamingBandAActivated && worstRealColdHolePixels == 0U &&
+                                   worstRealStreamHolePixels <= 2U && worstRealDroppedMeshletPixels == 0U &&
+                                   realDepthChannelMismatchCount == 0U;
+            }
+            streamRenderer.release();
+            coldRenderer.release();
+        }
+    }
+
+    // 2. Regression for Issue #652 Root Cause #2 + odd-resolution Hi-Z with TAA jitter:
+    //    synthetic steep knife-edge ridges and vertical spires in Band B at odd viewport (639x359) viewed from
+    //    low altitudes looking upward must produce zero enclosed sky holes and preserve 2-pass Hi-Z coverage.
+    bool steepMeshletPassed = false;
+    std::uint32_t worstSyntheticHolePixels = 0U;
+    std::uint32_t syntheticTwoPassFrames = 0U;
+    {
+        const auto anchor = makeTestSurfaceExplorer(true, 15.0, 0.5 * std::numbers::pi, 0.12, {0.0, 0.0});
+        const auto steepRelief = buildSyntheticSurfaceRelief(
+            anchor, gpuMeshletsTestPlanetRadiusMeters, 2.0, 256U, 65201U,
+            [](double eastMeters, double southMeters, double& elevationMetersOut, float& temperatureKelvinOut,
+               glm::vec3& matteAlbedoOut) {
+                double elevationMeters = 0.0;
+                const double pillarDistanceMeters = std::hypot(eastMeters - 170.0, southMeters - 20.0);
+                elevationMeters =
+                    std::max(elevationMeters,
+                             180.0 * std::exp(-(pillarDistanceMeters * pillarDistanceMeters) / (2.0 * 14.0 * 14.0)));
+                const double ridgeDistanceMeters = std::abs(eastMeters - 210.0 - 18.0 * std::sin(southMeters * 0.04));
+                elevationMeters = std::max(elevationMeters, std::max(0.0, 140.0 - ridgeDistanceMeters * 6.5));
+                const double spireDistanceMeters = std::hypot(eastMeters - 140.0, southMeters + 35.0);
+                elevationMeters = std::max(
+                    elevationMeters, spireDistanceMeters < 12.0 ? (150.0 * (1.0 - spireDistanceMeters / 12.0)) : 0.0);
+                elevationMetersOut = elevationMeters;
+                temperatureKelvinOut = 288.0f;
+                matteAlbedoOut = {0.42f, 0.36f, 0.30f};
+            });
+
+        render::world::PlanetSurfaceRenderer oddViewportRenderer;
+        if (oddViewportRenderer.initialize(graphicsDevice)) {
+            constexpr std::uint32_t oddWidthPixels = 639U;
+            constexpr std::uint32_t oddHeightPixels = 359U;
+            render::world::PlanetSurfaceDrawOptions jitteredOptions = baseOptions;
+            jitteredOptions.temporalAntialiasingEnabled = true;
+            bool allSyntheticFramesOk = true;
+            std::uint32_t syntheticMismatchCount = 0U;
+            for (int frameIndex = 0; frameIndex < 6; ++frameIndex) {
+                const double altitudeMeters = (frameIndex % 2 == 0) ? 12.0 : 19.2;
+                const double pitchRadians = 0.08 + 0.04 * static_cast<double>(frameIndex);
+                const double yawRadians = 0.5 * std::numbers::pi + 0.03 * static_cast<double>(frameIndex - 2);
+                const auto explorer = makeTestSurfaceExplorer(true, altitudeMeters, yawRadians, pitchRadians,
+                                                              {static_cast<double>(frameIndex) * 4.0, 0.0});
+                auto frame =
+                    renderSurfaceAtResolution(graphicsDevice, oddViewportRenderer, skyTextures, explorer, steepRelief,
+                                              skyLayout, jitteredOptions, oddWidthPixels, oddHeightPixels);
+                if (oddViewportRenderer.gpuTerrainMeshletRenderer().usedTwoPassHiZThisFrame()) {
+                    ++syntheticTwoPassFrames;
+                }
+                std::vector<ResolvedSurfaceReadbackPixel> samples;
+                std::vector<float> depthValues;
+                const bool readbackOk = downloadResolvedSurfaceSamples(
+                    graphicsDevice, oddViewportRenderer, oddWidthPixels, oddHeightPixels, samples, &depthValues);
+                allSyntheticFramesOk &= (frame != nullptr && readbackOk);
+                if (!allSyntheticFramesOk) {
+                    break;
+                }
+                const auto metrics = measureEnclosedSkyHoles(samples, depthValues, oddWidthPixels, oddHeightPixels);
+                worstSyntheticHolePixels = std::max(worstSyntheticHolePixels, metrics.enclosedSkyPixelCount);
+                syntheticMismatchCount += metrics.depthPositiveWithoutChannelCount;
+            }
+            steepMeshletPassed = allSyntheticFramesOk && worstSyntheticHolePixels == 0U &&
+                                 syntheticMismatchCount == 0U && syntheticTwoPassFrames >= 4U;
+            oddViewportRenderer.release();
+        }
+    }
+
+    const bool passed = realMassifPassed && steepMeshletPassed;
+    std::printf("  [gpu-652] steep-massif-watertight realColdHole=%u realStreamHole=%u realMeshletDrop=%u mismatch=%u "
+                "synthOddHole=%u twoPassFrames=%u\n",
+                worstRealColdHolePixels, worstRealStreamHolePixels, worstRealDroppedMeshletPixels,
+                realDepthChannelMismatchCount, worstSyntheticHolePixels, syntheticTwoPassFrames);
+    return passed;
+}
+
 } // namespace
 
 bool verifyGpuMeshletsHiZFluidGpu(render::device::GraphicsDevice& graphicsDevice) {
@@ -768,6 +1079,7 @@ bool verifyGpuMeshletsHiZFluidGpu(render::device::GraphicsDevice& graphicsDevice
                                                     1920U, 1080U);
     passed &= verifyWorldLockedBandASeamContinuity(graphicsDevice, skyTextures, ruggedRelief, sunlitSky, options);
     passed &= verifyProgressiveBandACutoutConsistency(graphicsDevice, skyTextures, ruggedRelief, sunlitSky, options);
+    passed &= verifySteepMassifWatertightBandABAndBackfaceConeCulling(graphicsDevice, skyTextures, sunlitSky, options);
     passed &= verifyGpuFluidSeaIceClassification(graphicsDevice, skyTextures, sunlitSky, options);
     passed &= verifyGpuFluidFlowMapAndEstuaryBackwater(graphicsDevice, skyTextures, sunlitSky, options);
     passed &= verifyClipmapNullGuardAndNonPlanetaryFixture(graphicsDevice, skyTextures, options);

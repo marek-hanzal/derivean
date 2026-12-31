@@ -137,56 +137,41 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         const SparseSdfRingQuery query = sampleSparseSdfBrickPoolFastNoBorderBlend(
             gridUniforms, sparseSdfBrickAtlas, sparseSdfIndirectionClipmap, samplePoint, candidateRing,
             indirectionCache);
-        if (!query.valid || query.slotIndex == sparseSdfBrickUnbakedHeightfieldSentinel ||
-            query.slotIndex == sparseSdfBrickSolidInteriorSentinel) {
+        // Any non-empty brick (baked ALLOC, UNBAKED_HF, SOLID_INT, or OOB) lies inside the active terrain height
+        // envelope where 2.5D column-projected SDF values (y - h(x,z)) / sqrt(1 + slope^2) are NOT globally
+        // 1-Lipschitz across sheer vertical cliffs or narrow spires; stop cone pre-trace conservatively right at
+        // the brick envelope so full-resolution raymarching never receives a false miss or overshoots cliffs!
+        if (!query.valid || query.slotIndex != sparseSdfBrickEmptyAirSentinel) {
             safeStartDistanceMeters = max(startDistanceMeters, rayDistanceMeters - coneRadiusMeters - 0.85);
             break;
         }
-        if (query.slotIndex == sparseSdfBrickEmptyAirSentinel) {
-            uint emptyRingIndex = query.ringIndex;
-            int3 emptyBrickCoordinate = query.brickCoordinate;
-            float emptyBrickEdgeMeters = query.brickEdgeMeters;
-            const float slabExitMeters = computeEmptyAirSkipDistanceAndBrickMeters(
-                gridUniforms, sparseSdfIndirectionClipmap, samplePoint, rayDirectionChartUnit, inverseRayDirection,
-                query, emptyRingIndex, emptyBrickCoordinate, emptyBrickEdgeMeters);
-            const float3 brickMinimum = float3(emptyBrickCoordinate) * emptyBrickEdgeMeters;
-            const float3 brickMaximum =
-                brickMinimum + float3(emptyBrickEdgeMeters, emptyBrickEdgeMeters, emptyBrickEdgeMeters);
-            const float3 distanceToMinimum = samplePoint - brickMinimum;
-            const float3 distanceToMaximum = brickMaximum - samplePoint;
-            const float3 faceClearance = min(distanceToMinimum, distanceToMaximum);
-            const float minimumFaceClearanceMeters = min(faceClearance.x, min(faceClearance.y, faceClearance.z));
-            if (minimumFaceClearanceMeters < coneRadiusMeters) {
-                const int3 closeFaceOffset = int3(
-                    distanceToMinimum.x < coneRadiusMeters ? -1 : (distanceToMaximum.x < coneRadiusMeters ? 1 : 0),
-                    distanceToMinimum.y < coneRadiusMeters ? -1 : (distanceToMaximum.y < coneRadiusMeters ? 1 : 0),
-                    distanceToMinimum.z < coneRadiusMeters ? -1 : (distanceToMaximum.z < coneRadiusMeters ? 1 : 0));
-                if (coneRadiusMeters >= emptyBrickEdgeMeters * 0.49 ||
-                    !areOverlappedBricksEmptyAir(gridUniforms, sparseSdfIndirectionClipmap, emptyRingIndex,
-                                                 emptyBrickCoordinate, closeFaceOffset)) {
-                    safeStartDistanceMeters = max(startDistanceMeters, rayDistanceMeters - coneRadiusMeters - 0.85);
-                    break;
-                }
+        uint emptyRingIndex = query.ringIndex;
+        int3 emptyBrickCoordinate = query.brickCoordinate;
+        float emptyBrickEdgeMeters = query.brickEdgeMeters;
+        const float slabExitMeters = computeEmptyAirSkipDistanceAndBrickMeters(
+            gridUniforms, sparseSdfIndirectionClipmap, samplePoint, rayDirectionChartUnit, inverseRayDirection,
+            query, emptyRingIndex, emptyBrickCoordinate, emptyBrickEdgeMeters);
+        const float3 brickMinimum = float3(emptyBrickCoordinate) * emptyBrickEdgeMeters;
+        const float3 brickMaximum =
+            brickMinimum + float3(emptyBrickEdgeMeters, emptyBrickEdgeMeters, emptyBrickEdgeMeters);
+        const float3 distanceToMinimum = samplePoint - brickMinimum;
+        const float3 distanceToMaximum = brickMaximum - samplePoint;
+        const float3 faceClearance = min(distanceToMinimum, distanceToMaximum);
+        const float minimumFaceClearanceMeters = min(faceClearance.x, min(faceClearance.y, faceClearance.z));
+        if (minimumFaceClearanceMeters < coneRadiusMeters) {
+            const int3 closeFaceOffset = int3(
+                distanceToMinimum.x < coneRadiusMeters ? -1 : (distanceToMaximum.x < coneRadiusMeters ? 1 : 0),
+                distanceToMinimum.y < coneRadiusMeters ? -1 : (distanceToMaximum.y < coneRadiusMeters ? 1 : 0),
+                distanceToMinimum.z < coneRadiusMeters ? -1 : (distanceToMaximum.z < coneRadiusMeters ? 1 : 0));
+            if (coneRadiusMeters >= emptyBrickEdgeMeters * 0.49 ||
+                !areOverlappedBricksEmptyAir(gridUniforms, sparseSdfIndirectionClipmap, emptyRingIndex,
+                                             emptyBrickCoordinate, closeFaceOffset)) {
+                safeStartDistanceMeters = max(startDistanceMeters, rayDistanceMeters - coneRadiusMeters - 0.85);
+                break;
             }
-            previousSignedDistanceMeters = max(emptyBrickEdgeMeters * 0.5, 0.5);
-            rayDistanceMeters += max(slabExitMeters - coneRadiusMeters, 0.25);
-            continue;
         }
-
-        const float signedDistanceMeters = query.signedDistanceMeters;
-        const float safetyMarginMeters = max(query.voxelSizeMeters * 0.75, 0.12);
-        const float conservativeClearanceMeters = signedDistanceMeters * 0.80 - coneRadiusMeters - safetyMarginMeters;
-        if (conservativeClearanceMeters <= 0.0) {
-            safeStartDistanceMeters =
-                max(startDistanceMeters, rayDistanceMeters - coneRadiusMeters - max(query.voxelSizeMeters * 0.85, 0.16));
-            break;
-        }
-        previousSignedDistanceMeters = signedDistanceMeters;
-        const float advanceMeters = (candidateRing > naturalRing)
-                                        ? min(conservativeClearanceMeters * 0.92,
-                                              max(signedDistanceMeters - query.voxelSizeMeters * 0.65, 0.16))
-                                        : (conservativeClearanceMeters * 0.92);
-        rayDistanceMeters += max(advanceMeters, max(query.voxelSizeMeters * 0.45, 0.14));
+        previousSignedDistanceMeters = max(emptyBrickEdgeMeters * 0.5, 0.5);
+        rayDistanceMeters += max(slabExitMeters - coneRadiusMeters, 0.25);
     }
 
     if (safeStartDistanceMeters >= sparseSdfConePretraceMissDistanceMeters * 0.5 &&
