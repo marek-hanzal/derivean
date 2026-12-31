@@ -1,5 +1,6 @@
 #pragma once
 
+#include "multiscale-field/schema/MultiscaleFieldContext.hpp"
 #include "terrain-archetypes/schema/ArchetypeDebugSettings.hpp"
 #include "terrain-archetypes/schema/ArchetypeTileRevisionSignature.hpp"
 #include "terrain-archetypes/schema/RegionalArchetypeWeights.hpp"
@@ -12,8 +13,17 @@ namespace derivean::engine::terrainArchetypes {
 [[nodiscard]] ArchetypeTileRevisionSignature computeArchetypeTileRevisionSignature(
     const WorldArchetypeContext& worldContext) noexcept;
 
-// Layer 2 (Region): classifies authoritative physical column state into normalized multi-vector Era-1 archetype
-// weights. Pass includeRevisionSignature = false in per-vertex tile compilation loops that do not read the hash.
+// Evaluates the deterministic Regional -> Meso -> Site multiscale geometric context for a world column context.
+[[nodiscard]] multiscaleField::MultiscaleFieldContext evaluateWorldArchetypeMultiscaleField(
+    const WorldArchetypeContext& worldContext) noexcept;
+
+// Layer 2 (Region): classifies authoritative physical column state and multiscale field context into normalized
+// multi-vector archetype weights. Pass includeRevisionSignature = false in hot clipmap loops that skip the hash.
+[[nodiscard]] RegionalArchetypeWeights evaluateRegionalArchetype(
+    const WorldArchetypeContext& worldContext, const multiscaleField::MultiscaleFieldContext& multiscaleContext,
+    const ArchetypeDebugSettings& debugSettings = {}, bool includeRevisionSignature = true) noexcept;
+
+// Convenience overload evaluating MultiscaleFieldContext on-demand from worldContext before scoring archetypes.
 [[nodiscard]] RegionalArchetypeWeights evaluateRegionalArchetype(const WorldArchetypeContext& worldContext,
                                                                  const ArchetypeDebugSettings& debugSettings = {},
                                                                  bool includeRevisionSignature = true) noexcept;

@@ -120,12 +120,15 @@ std::optional<double> evaluatePlanetaryArchetypeGroundElevationMeters(const Surf
         return std::nullopt;
     }
     constexpr ArchetypeDebugSettings solidSettings{};
-    const RegionalArchetypeWeights weights = evaluateRegionalArchetype(context, solidSettings, false);
+    const multiscaleField::MultiscaleFieldContext multiscaleContext = evaluateWorldArchetypeMultiscaleField(context);
+    const RegionalArchetypeWeights weights =
+        evaluateRegionalArchetype(context, multiscaleContext, solidSettings, false);
     const auto* stratigraphyState = relief.planetaryCells->processFields.sourceColumns
                                         ? &relief.planetaryCells->processFields.sourceColumns->stratigraphy
                                         : nullptr;
-    const ArchetypeLandCornerElevationSample elevationSample = evaluateArchetypeLandCornerElevationSample(
-        context.unitDirection, context, weights, 1.0, 0.5, nullptr, nullptr, stratigraphyState, false);
+    const ArchetypeLandCornerElevationSample elevationSample =
+        evaluateArchetypeLandCornerElevationSample(context.unitDirection, context, weights, 1.0, 0.5, nullptr, nullptr,
+                                                   stratigraphyState, false, &multiscaleContext);
     if (!elevationSample.valid) {
         return std::nullopt;
     }

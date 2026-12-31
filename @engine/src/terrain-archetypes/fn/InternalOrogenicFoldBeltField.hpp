@@ -1,5 +1,10 @@
+// Cohesive fold-belt relief evaluator (264 lines): combines domain-warped thrust spines, multifractal ridges, glacial
+// cirque excavation, fall-line gullies, scree aprons, and Regional -> Meso -> Site valley/ridge modulation.
 #pragma once
 
+#include "multiscale-field/fn/BuildPlanetaryTruthSample.hpp"
+#include "multiscale-field/fn/EvaluateMultiscaleFieldContext.hpp"
+#include "multiscale-field/schema/MultiscaleFieldContext.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalFlagshipHeroLandmarks.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicErosionGullies.hpp"
@@ -26,6 +31,8 @@ struct OrogenicReliefPointSample {
     double couloirConcavity = 0.0;
     double buttressExposure = 0.0;
     double structuralBenchMask = 0.0;
+    double valleyFloorWeight = 0.0;
+    double channelBenchWeight = 0.0;
 };
 
 struct OrogenicMacroEvaluationSample {
@@ -39,21 +46,41 @@ struct OrogenicMacroEvaluationSample {
     double couloirConcavity = 0.0;
     double buttressExposure = 0.0;
     double structuralBenchMask = 0.0;
+    double valleyFloorWeight = 0.0;
+    double channelBenchWeight = 0.0;
 };
 
-// Continuous interconnected Swiss Alps / Dolomites fold-belt geomorphology: domain-warped asymmetric thrust spines,
-// multi-scale rotated ridged multifractal branching aretes & deep V-valleys (Musgrave et al. 1989; zero washboard
-// ripples, zero flat tablelands), Voronoi glacial cirque amphitheaters carving sheer pyramidal horns, and coalescing
-// ~33-deg cliff-base talus scree cones.
+// Continuous interconnected fold-belt geomorphology modulated by the Regional -> Meso -> Site multiscale skeleton:
+// domain-warped asymmetric thrust spines & pyramidal horns concentrated along mesoscale ridge spines, sweeping scree
+// aprons along midslopes/footslopes, and broad 1-5 km alluvial valley corridors breaking up monotonous massifs.
 [[nodiscard]] inline OrogenicReliefPointSample evaluateOrogenicReliefPoint(
     const core::Vector3Double& unitDirection, const WorldArchetypeContext& worldContext,
     double horizontalFilterWidthMeters, const std::array<OrogenicPlanetaryAxisFrame, 6U>& frames,
-    const std::array<double, 6U>& axisWeights) noexcept {
+    const std::array<double, 6U>& axisWeights,
+    const multiscaleField::MultiscaleFieldContext* multiscaleContext = nullptr) noexcept {
     constexpr double primaryWavelengthMeters = 3'600.0;
     const double planetRadiusMeters = resolveSafePlanetRadiusMeters(worldContext);
     const double vigor = computeOrogenicReliefVigor(worldContext);
     const std::uint64_t seed = worldContext.planetSeed;
     const core::Vector3Double sphereSurfaceMeters = core::scaleVector(unitDirection, planetRadiusMeters);
+
+    multiscaleField::MultiscaleFieldContext localMultiscaleContext{};
+    if (multiscaleContext == nullptr) {
+        multiscaleField::PlanetaryTruthSample truthSample =
+            multiscaleField::buildPlanetaryTruthSampleFromWorldContext(worldContext);
+        truthSample.surfaceUnitNormal = unitDirection;
+        localMultiscaleContext =
+            multiscaleField::evaluateMultiscaleFieldContext(truthSample, sphereSurfaceMeters, seed);
+    }
+    const multiscaleField::MultiscaleFieldContext& activeMultiscale =
+        multiscaleContext != nullptr ? *multiscaleContext : localMultiscaleContext;
+    const double mesoRidgeSpine = sanitizeClampedUnitDouble(activeMultiscale.meso.ridgeSpineFactor);
+    const double mesoMidslope = sanitizeClampedUnitDouble(activeMultiscale.meso.midslopeGradientFactor);
+    const double mesoValleyFloor = sanitizeClampedUnitDouble(activeMultiscale.meso.valleyFloorWeight);
+    const double siteOutcrop = sanitizeClampedUnitDouble(activeMultiscale.site.outcropExposureWeight);
+    const double siteFootslope = sanitizeClampedUnitDouble(activeMultiscale.site.footslopeApronWeight);
+    const double siteChannelBench = sanitizeClampedUnitDouble(activeMultiscale.site.channelBenchWeight);
+    const double signedMesoReliefMeters = sanitizeFiniteDouble(activeMultiscale.meso.signedMesoReliefMeters, 0.0);
 
     // 3D planet-fixed multi-scale organic domain warp (breaks all regularity & grid alignment).
     const OrogenicDomainWarpSample warp = evaluateOrogenicDomainWarp(sphereSurfaceMeters, seed);
@@ -119,24 +146,35 @@ struct OrogenicMacroEvaluationSample {
                                    (1.0 - 0.30 * evaluateHermiteSmoothStep(0.88, 0.995, massifSkeleton));
     const double cirqueExcavationMeters = -285.0 * vigor * cirqueBowlRaw * cirqueFlankMask * nyquistCirque;
 
-    // Dramatic alpine relief (-620 m deep incised valleys to +1,520 m towering Matterhorn horns -> 45-68 deg rock
-    // walls).
-    const double heroSpireReliefMeters = evaluateOrogenicHeroThrustSpireMeters(
-        warpedSurfaceMeters, massifSkeleton, vigor, horizontalFilterWidthMeters, frames, seed);
-    const double rawBedrockReliefMeters =
-        regionalEnvelopeMeters +
-        vigor * (-640.0 + 960.0 * nyquistPrimary * foldSpineFraction + 840.0 * nyquistRidgeOne * ridgeOne +
-                 470.0 * nyquistRidgeTwo * hierarchyOne * (ridgeTwo - 0.22) +
-                 230.0 * nyquistRidgeThree * hierarchyTwo * (ridgeThree - 0.26) +
-                 94.0 * nyquistRidgeFour * hierarchyThree * (ridgeFour - 0.30) +
-                 42.0 * nyquistRidgeFive * hierarchyThree * (ridgeFive - 0.34) +
-                 15.0 * nyquistRidgeSix * hierarchyThree * (ridgeSix - 0.36)) +
-        cirqueExcavationMeters + heroSpireReliefMeters;
+    // Dramatic alpine relief organized by the mesoscale skeleton: towering peaks along ridge spines, scree-draped
+    // midslopes, and broad 1-5 km alluvial valley corridors where jagged spikes attenuate smoothly into valley floors.
+    const double valleyFloorOpening =
+        evaluateHermiteSmoothStep(0.32, 0.84, mesoValleyFloor) * (1.0 - 0.65 * mesoRidgeSpine);
+    const double massifRidgeGain =
+        (0.86 + 0.28 * mesoRidgeSpine + 0.12 * siteOutcrop) * (1.0 - 0.66 * valleyFloorOpening);
+    const double mesoEnvelopeOffsetMeters = 0.26 * signedMesoReliefMeters * nyquistPrimary;
 
-    // 4. Narrow winding glacial valley trough rounding, fall-line dendritic gullies/buttresses & scree fans.
-    const double narrowValleyTroughMeters = regionalEnvelopeMeters - 520.0 * vigor;
+    const double heroSpireReliefMeters =
+        (1.0 - 0.85 * valleyFloorOpening) * evaluateOrogenicHeroThrustSpireMeters(warpedSurfaceMeters, massifSkeleton,
+                                                                                  vigor, horizontalFilterWidthMeters,
+                                                                                  frames, seed);
+    const double rawBedrockReliefMeters =
+        regionalEnvelopeMeters + mesoEnvelopeOffsetMeters +
+        vigor * (-600.0 +
+                 massifRidgeGain * (960.0 * nyquistPrimary * foldSpineFraction + 840.0 * nyquistRidgeOne * ridgeOne +
+                                    470.0 * nyquistRidgeTwo * hierarchyOne * (ridgeTwo - 0.22) +
+                                    230.0 * nyquistRidgeThree * hierarchyTwo * (ridgeThree - 0.26) +
+                                    94.0 * nyquistRidgeFour * hierarchyThree * (ridgeFour - 0.30) +
+                                    42.0 * nyquistRidgeFive * hierarchyThree * (ridgeFive - 0.34) +
+                                    15.0 * nyquistRidgeSix * hierarchyThree * (ridgeSix - 0.36))) +
+        cirqueExcavationMeters * (1.0 - 0.65 * valleyFloorOpening) + heroSpireReliefMeters;
+
+    // 4. Broad winding valley trough rounding, fall-line dendritic gullies/buttresses & footslope scree fans.
+    const double narrowValleyTroughMeters =
+        regionalEnvelopeMeters + 0.20 * mesoEnvelopeOffsetMeters - (500.0 + 45.0 * valleyFloorOpening) * vigor;
+    const double valleySmoothRadiusMeters = 68.0 + 54.0 * valleyFloorOpening;
     const double valleyRoundedReliefMeters =
-        evaluatePolynomialSmoothMaximum(rawBedrockReliefMeters, narrowValleyTroughMeters, 68.0);
+        evaluatePolynomialSmoothMaximum(rawBedrockReliefMeters, narrowValleyTroughMeters, valleySmoothRadiusMeters);
     const double heightAboveTroughMeters = std::max(0.0, valleyRoundedReliefMeters - narrowValleyTroughMeters);
 
     // Keep fall-line direction anchored smoothly to the macro cordillera (foldSpine + ridgeOne + gentle ridgeTwo) so
@@ -156,13 +194,15 @@ struct OrogenicMacroEvaluationSample {
         0.5 + 0.5 * evaluateSmoothLatticeNoiseSigned(warpedSurfaceMeters, 290.0, seed ^ 0x534352454531ULL);
     const double lowerCliffBaseWindow = evaluateHermiteSmoothStep(24.0, 160.0, heightAboveTroughMeters) *
                                         (1.0 - evaluateHermiteSmoothStep(290.0, 640.0, heightAboveTroughMeters));
-    const double screeApronDepositMeters =
-        38.0 * vigor * lowerCliffBaseWindow * (0.45 + 0.55 * screeFanNoise) * nyquistRidgeFour;
-    const double finalReliefMeters =
-        valleyRoundedReliefMeters + gullySample.reliefDeltaMeters + screeApronDepositMeters;
+    const double screeApronDepositMeters = 38.0 * vigor * lowerCliffBaseWindow * (0.45 + 0.55 * screeFanNoise) *
+                                           (1.0 + 0.35 * siteFootslope) * nyquistRidgeFour;
+    const double finalReliefMeters = valleyRoundedReliefMeters +
+                                     gullySample.reliefDeltaMeters * (1.0 - 0.70 * valleyFloorOpening) +
+                                     screeApronDepositMeters;
     const double talusWeight =
-        std::clamp(std::max(lowerCliffBaseWindow * (0.50 + 0.50 * screeFanNoise) * (1.0 - 0.60 * cirqueBowlRaw),
-                            0.92 * gullySample.screeChuteFactor),
+        std::clamp(std::max({lowerCliffBaseWindow * (0.50 + 0.50 * screeFanNoise) * (1.0 - 0.60 * cirqueBowlRaw),
+                             0.92 * gullySample.screeChuteFactor,
+                             0.75 * siteFootslope * (0.45 + 0.55 * mesoMidslope) * (1.0 - 0.60 * mesoRidgeSpine)}),
                    0.0, 1.0);
 
     // 5. Heavily warped irregular metamorphic foliation (zero horizontal contour barcode scanlines).
@@ -182,18 +222,21 @@ struct OrogenicMacroEvaluationSample {
         .couloirConcavity = gullySample.couloirConcavity,
         .buttressExposure = gullySample.buttressExposure,
         .structuralBenchMask = gullySample.structuralBenchMask,
+        .valleyFloorWeight = mesoValleyFloor,
+        .channelBenchWeight = siteChannelBench,
     };
 }
 
 [[nodiscard]] inline OrogenicMacroEvaluationSample evaluateOrogenicFoldBeltMacroSample(
     const core::Vector3Double& queryPositionMeters, const WorldArchetypeContext& worldContext,
-    double horizontalFilterWidthMeters) noexcept {
+    double horizontalFilterWidthMeters,
+    const multiscaleField::MultiscaleFieldContext* multiscaleContext = nullptr) noexcept {
     const core::Vector3Double unitDirection = resolveQuerySurfaceUnitDirection(queryPositionMeters, worldContext);
     const double planetRadiusMeters = resolveSafePlanetRadiusMeters(worldContext);
     const auto& frames = buildGlobalIcosahedralAxisFrames(worldContext.planetSeed);
     const auto axisWeights = computeOrogenicAxisWeights(unitDirection, worldContext.tectonicStrikeWorldUnit, frames);
-    const OrogenicReliefPointSample center =
-        evaluateOrogenicReliefPoint(unitDirection, worldContext, horizontalFilterWidthMeters, frames, axisWeights);
+    const OrogenicReliefPointSample center = evaluateOrogenicReliefPoint(
+        unitDirection, worldContext, horizontalFilterWidthMeters, frames, axisWeights, multiscaleContext);
     const double probeStepMeters = std::clamp(0.5 * horizontalFilterWidthMeters, 2.0, 28.0);
     const MacroLandformSlopeSample slopeSample = evaluatePlanetaryMacroSlopeFromRelief(
         unitDirection, planetRadiusMeters, center.reliefMeters, probeStepMeters,
@@ -213,6 +256,8 @@ struct OrogenicMacroEvaluationSample {
         .couloirConcavity = center.couloirConcavity,
         .buttressExposure = center.buttressExposure,
         .structuralBenchMask = center.structuralBenchMask,
+        .valleyFloorWeight = center.valleyFloorWeight,
+        .channelBenchWeight = center.channelBenchWeight,
     };
 }
 

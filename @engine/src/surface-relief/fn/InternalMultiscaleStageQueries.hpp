@@ -147,6 +147,8 @@ namespace derivean::engine::surfaceExplorer::detail {
         .usedRegionalLandscapeSolver = regional.applied,
         .applied = true,
         .mesoscaleStratified = regional.mesoscaleStratified,
+        .multiscaleField = regional.multiscaleField,
+        .hasMultiscaleField = regional.hasMultiscaleField,
     };
 }
 

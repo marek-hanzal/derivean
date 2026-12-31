@@ -39,7 +39,8 @@ void storeCachedPointSample(ArchetypeCachedPointSample* cachedPointOut, Archetyp
 [[nodiscard]] double evaluateSingleArchetypeMacroReliefMeters(
     ArchetypeIdentifier identifier, const core::Vector3Double& unitDirection, const WorldArchetypeContext& worldContext,
     double clampedDetailBudget, double safeFilterWidthMeters, float& detailAmplitudeOut,
-    ArchetypeCachedPointSample* cachedPointOut, const PreparedBolideTileCraterList* preparedBolideCraters) noexcept {
+    ArchetypeCachedPointSample* cachedPointOut, const PreparedBolideTileCraterList* preparedBolideCraters,
+    const multiscaleField::MultiscaleFieldContext* multiscaleContext) noexcept {
     detailAmplitudeOut = 0.0f;
     const double planetRadiusMeters = detail::resolveSafePlanetRadiusMeters(worldContext);
     const core::Vector3Double surfaceMeters = core::scaleVector(unitDirection, planetRadiusMeters);
@@ -70,7 +71,7 @@ void storeCachedPointSample(ArchetypeCachedPointSample* cachedPointOut, Archetyp
         const auto axisWeights =
             detail::computeOrogenicAxisWeights(unitDirection, worldContext.tectonicStrikeWorldUnit, frames);
         const auto point = detail::evaluateOrogenicReliefPoint(unitDirection, worldContext, safeFilterWidthMeters,
-                                                               frames, axisWeights);
+                                                               frames, axisWeights, multiscaleContext);
         storeCachedPointSample(cachedPointOut, identifier, safeFilterWidthMeters, point);
         const double baseElevation = detail::sanitizeFiniteDouble(worldContext.elevationMeters, 0.0);
         const double cliffGate = detail::evaluateHermiteSmoothStep(baseElevation - 56.0, baseElevation + 220.0,
@@ -104,8 +105,8 @@ void storeCachedPointSample(ArchetypeCachedPointSample* cachedPointOut, Archetyp
     case ArchetypeIdentifier::JointedArenitePillarField: {
         const auto& basis = detail::buildGlobalSeededRotationBasis(worldContext.planetSeed ^ 0x4152454E49544531ULL);
         const auto& frames = detail::buildGlobalIcosahedralAxisFrames(worldContext.planetSeed ^ 0x4152454E49544532ULL);
-        const auto point =
-            detail::evaluateJointedArenitePoint(unitDirection, worldContext, safeFilterWidthMeters, basis, frames);
+        const auto point = detail::evaluateJointedArenitePoint(unitDirection, worldContext, safeFilterWidthMeters,
+                                                               basis, frames, multiscaleContext);
         storeCachedPointSample(cachedPointOut, identifier, safeFilterWidthMeters, point);
         const double shaftGate = detail::evaluateHermiteSmoothStep(9.0, 18.0, point.heightAboveChasmFloorMeters) *
                                  (1.0 - 0.90 * point.pillarSummitMask);
@@ -175,7 +176,7 @@ ArchetypeLandCornerElevationSample evaluateArchetypeLandCornerElevationSample(
     const RegionalArchetypeWeights& regionalWeights, double clampedDetailBudget, double horizontalFilterWidthMeters,
     ArchetypeCachedPointSample* cachedPointOut, const PreparedBolideTileCraterList* preparedBolideCraters,
     const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState,
-    bool applyBandBGeologicalProjection) noexcept {
+    bool applyBandBGeologicalProjection, const multiscaleField::MultiscaleFieldContext* multiscaleContext) noexcept {
     if (cachedPointOut != nullptr) {
         cachedPointOut->valid = false;
         cachedPointOut->cachedIdentifier = ArchetypeIdentifier::Fallback;
@@ -204,9 +205,9 @@ ArchetypeLandCornerElevationSample evaluateArchetypeLandCornerElevationSample(
         float channelAmplitude = 0.0f;
         ArchetypeCachedPointSample* channelCache =
             (identifier == regionalWeights.primaryIdentifier) ? primaryPointSink : nullptr;
-        const double channelRelief =
-            evaluateSingleArchetypeMacroReliefMeters(identifier, unitDirection, worldContext, safeBudget, safeFilter,
-                                                     channelAmplitude, channelCache, preparedBolideCraters);
+        const double channelRelief = evaluateSingleArchetypeMacroReliefMeters(
+            identifier, unitDirection, worldContext, safeBudget, safeFilter, channelAmplitude, channelCache,
+            preparedBolideCraters, multiscaleContext);
         reliefSum += static_cast<double>(weight) * channelRelief;
         amplitudeSum += weight * channelAmplitude;
     }

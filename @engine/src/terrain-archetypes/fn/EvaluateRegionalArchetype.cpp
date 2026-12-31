@@ -1,10 +1,14 @@
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
 
+#include "multiscale-field/fn/BuildPlanetaryTruthSample.hpp"
+#include "multiscale-field/fn/EvaluateMultiscaleFieldContext.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalRegionalArchetypeScoring.hpp"
 #include "terrain-archetypes/fn/InternalRegionalTransitionSharpening.hpp"
+#include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 
 namespace derivean::engine::terrainArchetypes {
@@ -123,7 +127,21 @@ ArchetypeTileRevisionSignature computeArchetypeTileRevisionSignature(
     };
 }
 
+multiscaleField::MultiscaleFieldContext evaluateWorldArchetypeMultiscaleField(
+    const WorldArchetypeContext& worldContext) noexcept {
+    const core::Vector3Double unitDirection = detail::sanitizeUnitDirectionVector(worldContext.unitDirection);
+    const double resolvedPlanetRadiusMeters =
+        (std::isfinite(worldContext.planetRadiusMeters) && worldContext.planetRadiusMeters > 0.0)
+            ? worldContext.planetRadiusMeters
+            : defaultPlanetRadiusMeters;
+    const core::Vector3Double surfacePointMeters = core::scaleVector(unitDirection, resolvedPlanetRadiusMeters);
+    const multiscaleField::PlanetaryTruthSample truthSample =
+        multiscaleField::buildPlanetaryTruthSampleFromWorldContext(worldContext);
+    return multiscaleField::evaluateMultiscaleFieldContext(truthSample, surfacePointMeters, worldContext.planetSeed);
+}
+
 RegionalArchetypeWeights evaluateRegionalArchetype(const WorldArchetypeContext& worldContext,
+                                                   const multiscaleField::MultiscaleFieldContext& multiscaleContext,
                                                    const ArchetypeDebugSettings& debugSettings,
                                                    bool includeRevisionSignature) noexcept {
     RegionalArchetypeWeights result{};
@@ -140,9 +158,9 @@ RegionalArchetypeWeights evaluateRegionalArchetype(const WorldArchetypeContext& 
     }
 
     const std::array<double, archetypeIdentifierCount> affinities =
-        detail::evaluateRegionalArchetypeAffinities(worldContext, debugSettings);
+        detail::evaluateRegionalArchetypeAffinities(worldContext, multiscaleContext, debugSettings);
     const std::array<double, archetypeIdentifierCount> sharpenedWeights =
-        detail::sharpenRegionalArchetypeWeights(affinities, worldContext);
+        detail::sharpenRegionalArchetypeWeights(affinities, worldContext, multiscaleContext);
     for (const ArchetypeIdentifier identifier : orderedArchetypeIdentifiers) {
         const std::size_t slotIndex = archetypeIdentifierIndex(identifier);
         result.weights[slotIndex] = static_cast<float>(sharpenedWeights[slotIndex]);
@@ -161,6 +179,14 @@ RegionalArchetypeWeights evaluateRegionalArchetype(const WorldArchetypeContext& 
     result.primaryIdentifier = bestIdentifier;
     result.isFallback = (bestIdentifier == ArchetypeIdentifier::Fallback);
     return result;
+}
+
+RegionalArchetypeWeights evaluateRegionalArchetype(const WorldArchetypeContext& worldContext,
+                                                   const ArchetypeDebugSettings& debugSettings,
+                                                   bool includeRevisionSignature) noexcept {
+    const multiscaleField::MultiscaleFieldContext multiscaleContext =
+        evaluateWorldArchetypeMultiscaleField(worldContext);
+    return evaluateRegionalArchetype(worldContext, multiscaleContext, debugSettings, includeRevisionSignature);
 }
 
 } // namespace derivean::engine::terrainArchetypes

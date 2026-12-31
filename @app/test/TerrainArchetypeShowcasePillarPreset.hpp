@@ -1,3 +1,5 @@
+// Cohesive jointed-arenite pillar showcase preset (291 lines): populates a uniform quartz-arenite plateau fixture and
+// locates escarpment-backed pillar massif chasm, flat-crowned summit, and aerial rock-city verification camera poses.
 #pragma once
 
 #include "TerrainArchetypeShowcasePresets.hpp"
@@ -110,28 +112,49 @@ inline void populateJointedArenitePillarShowcasePreset(simulation::planetColumns
     }
     refreshPlanetarySurfaceReliefBounds(planetary);
 
-    const auto samplePillarPoint = [&](glm::dvec2 chartMeters) noexcept {
+    struct PillarPresetProbe {
+        engine::terrainArchetypes::detail::JointedArenitePointSample point{};
+        double pillarArchetypeWeight = 0.0;
+    };
+
+    const auto samplePillarProbe = [&](glm::dvec2 chartMeters) noexcept {
         const glm::dvec3 direction = glm::normalize(surfaceDirectionToWorld(
             explorer, {chartMeters.x / planetRadiusMeters, 1.0, chartMeters.y / planetRadiusMeters}));
         std::uint32_t triangleHint = invalidDelaunayTriangleHint;
         const WorldArchetypeContext context = sampleWorldArchetypeContextDirect(
             relief, core::Vector3Double{direction.x, direction.y, direction.z}, planetRadiusMeters, triangleHint);
+        const engine::multiscaleField::MultiscaleFieldContext multiscaleContext =
+            evaluateWorldArchetypeMultiscaleField(context);
+        const RegionalArchetypeWeights weights = evaluateRegionalArchetype(context, multiscaleContext, {}, false);
         const auto basis = engine::terrainArchetypes::detail::buildGlobalSeededRotationBasis(context.planetSeed ^
                                                                                              0x4152454E49544531ULL);
         const auto frames = engine::terrainArchetypes::detail::buildGlobalIcosahedralAxisFrames(context.planetSeed ^
                                                                                                 0x4152454E49544532ULL);
-        return engine::terrainArchetypes::detail::evaluateJointedArenitePoint(
-            core::Vector3Double{direction.x, direction.y, direction.z}, context, 1.0, basis, frames);
+        return PillarPresetProbe{
+            .point = engine::terrainArchetypes::detail::evaluateJointedArenitePoint(
+                core::Vector3Double{direction.x, direction.y, direction.z}, context, 1.0, basis, frames,
+                &multiscaleContext),
+            .pillarArchetypeWeight = static_cast<double>(
+                weights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::JointedArenitePillarField)]),
+        };
+    };
+    const auto samplePillarPoint = [&](glm::dvec2 chartMeters) noexcept {
+        return samplePillarProbe(chartMeters).point;
     };
     const auto sampleElevation = [&](glm::dvec2 chartMeters) noexcept {
         return sampleShowcaseSculptedElevationMeters(relief, explorer, planetRadiusMeters, chartMeters);
     };
     glm::dvec2 massifCenterChart{0.0, 0.0};
     double bestMassifCoreScore = -std::numeric_limits<double>::infinity();
-    for (int southMeters = -2'400; southMeters <= 2'400; southMeters += 120) {
-        for (int eastMeters = -2'400; eastMeters <= 2'400; eastMeters += 120) {
+    for (int southMeters = -5'400; southMeters <= 5'400; southMeters += 180) {
+        for (int eastMeters = -5'400; eastMeters <= 5'400; eastMeters += 180) {
             const glm::dvec2 probeChart{static_cast<double>(eastMeters), static_cast<double>(southMeters)};
-            const double score = samplePillarPoint(probeChart).massifClusterMask - 0.00012 * glm::length(probeChart);
+            const PillarPresetProbe probe = samplePillarProbe(probeChart);
+            if (probe.pillarArchetypeWeight < 0.92) {
+                continue;
+            }
+            const double score =
+                probe.point.massifClusterMask + 0.50 * probe.pillarArchetypeWeight - 0.00008 * glm::length(probeChart);
             if (score > bestMassifCoreScore) {
                 bestMassifCoreScore = score;
                 massifCenterChart = probeChart;
@@ -144,8 +167,10 @@ inline void populateJointedArenitePillarShowcasePreset(simulation::planetColumns
         for (int eastOffset = -260; eastOffset <= 260; eastOffset += 12) {
             const glm::dvec2 candidateChart =
                 massifCenterChart + glm::dvec2{static_cast<double>(eastOffset), static_cast<double>(southOffset)};
-            const auto centerSample = samplePillarPoint(candidateChart);
-            if (centerSample.massifClusterMask < 0.85 || centerSample.heightAboveChasmFloorMeters > 1.2) {
+            const PillarPresetProbe centerProbe = samplePillarProbe(candidateChart);
+            const auto& centerSample = centerProbe.point;
+            if (centerProbe.pillarArchetypeWeight < 0.90 || centerSample.massifClusterMask < 0.85 ||
+                centerSample.heightAboveChasmFloorMeters > 1.2) {
                 continue;
             }
             const double floorElevationMeters = sampleElevation(candidateChart);
@@ -191,8 +216,10 @@ inline void populateJointedArenitePillarShowcasePreset(simulation::planetColumns
         for (int eastOffset = -260; eastOffset <= 260; eastOffset += 16) {
             const glm::dvec2 candidateChart =
                 massifCenterChart + glm::dvec2{static_cast<double>(eastOffset), static_cast<double>(southOffset)};
-            const auto sample = samplePillarPoint(candidateChart);
-            if (sample.massifClusterMask >= 0.85 && sample.heightAboveChasmFloorMeters > bestSummitHeightMeters) {
+            const PillarPresetProbe probe = samplePillarProbe(candidateChart);
+            const auto& sample = probe.point;
+            if (probe.pillarArchetypeWeight >= 0.90 && sample.massifClusterMask >= 0.85 &&
+                sample.heightAboveChasmFloorMeters > bestSummitHeightMeters) {
                 bestSummitHeightMeters = sample.heightAboveChasmFloorMeters;
                 summitCameraChart = candidateChart;
                 summitGroundElevationMeters = sampleElevation(candidateChart);

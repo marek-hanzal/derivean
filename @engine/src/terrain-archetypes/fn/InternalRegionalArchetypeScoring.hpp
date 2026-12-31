@@ -1,8 +1,11 @@
-// Cohesive regional archetype affinity competition (262 lines): evaluates coupled sea-level-relative affinities across
-// fluid, cryosphere, tectonic, sedimentary, karst, humus, impact, and submerged-remainder regimes in one ordered pass.
+// Cohesive regional archetype affinity competition (352 lines): evaluates coupled sea-level-relative and multiscale
+// geometric (Regional -> Meso -> Site) affinities across fluid, cryosphere, tectonic, sedimentary, karst, humus,
+// impact, and submerged-remainder regimes in one ordered pass while guaranteeing zero-fallback coverage.
 #pragma once
 
+#include "multiscale-field/schema/MultiscaleFieldContext.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
+#include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalElevationAboveSeaLevel.hpp"
 #include "terrain-archetypes/schema/ArchetypeDebugSettings.hpp"
@@ -15,7 +18,8 @@
 namespace derivean::engine::terrainArchetypes::detail {
 
 [[nodiscard]] inline std::array<double, archetypeIdentifierCount> evaluateRegionalArchetypeAffinities(
-    const WorldArchetypeContext& worldContext, const ArchetypeDebugSettings& debugSettings) noexcept {
+    const WorldArchetypeContext& worldContext, const multiscaleField::MultiscaleFieldContext& multiscaleContext,
+    const ArchetypeDebugSettings& debugSettings) noexcept {
     const double temperatureKelvin =
         sanitizeFiniteDouble(worldContext.surfaceTemperatureKelvin, defaultSurfaceTemperatureKelvin);
     const double liquidFraction = sanitizeClampedUnitDouble(worldContext.surfaceLiquidFraction);
@@ -24,6 +28,30 @@ namespace derivean::engine::terrainArchetypes::detail {
     const double crustalTotalThicknessMeters = sanitizeNonNegativeDouble(worldContext.crustalTotalThicknessMeters);
     const double brittleDamage = sanitizeClampedUnitDouble(worldContext.brittleDamage);
     const double localSlopeGradient = sanitizeNonNegativeDouble(worldContext.localSlopeGradient);
+
+    const double ridgeSpine = sanitizeClampedUnitDouble(multiscaleContext.meso.ridgeSpineFactor);
+    const double valleyFloor = sanitizeClampedUnitDouble(multiscaleContext.meso.valleyFloorWeight);
+    const double plateauEscarpment = sanitizeClampedUnitDouble(multiscaleContext.meso.plateauEscarpmentWeight);
+    const double drainageProximity = sanitizeClampedUnitDouble(multiscaleContext.meso.drainageChannelProximity);
+    const double outcropExposure = sanitizeClampedUnitDouble(multiscaleContext.site.outcropExposureWeight);
+    const double escarpmentRim = sanitizeClampedUnitDouble(multiscaleContext.site.escarpmentRimWeight);
+    const double channelBench = sanitizeClampedUnitDouble(multiscaleContext.site.channelBenchWeight);
+    const double beltEnvelope = sanitizeClampedUnitDouble(multiscaleContext.regional.orogenicBeltEnvelope);
+    const double watershedConvergence =
+        sanitizeClampedUnitDouble(multiscaleContext.regional.watershedConvergenceFactor);
+    const double signedMesoReliefMeters = sanitizeFiniteDouble(multiscaleContext.meso.signedMesoReliefMeters, 0.0);
+
+    const double ridgeExposure = std::clamp(0.55 * ridgeSpine + 0.25 * outcropExposure + 0.20 * beltEnvelope, 0.0, 1.0);
+    const double escarpmentFocus =
+        std::clamp(std::max(0.55 * plateauEscarpment + 0.25 * escarpmentRim + 0.20 * outcropExposure,
+                            0.68 * ridgeSpine + 0.32 * outcropExposure),
+                   0.0, 1.0);
+    const double valleyCorridor = std::clamp(
+        0.60 * valleyFloor + 0.24 * drainageProximity + 0.16 * std::max(channelBench, watershedConvergence), 0.0, 1.0);
+    const double mountainValleyOpening = evaluateHermiteSmoothStep(0.36, 0.78, valleyCorridor) *
+                                         (1.0 - evaluateHermiteSmoothStep(0.24, 0.58, ridgeSpine));
+    const double escarpmentConcentration = evaluateHermiteSmoothStep(0.16, 0.42, escarpmentFocus) *
+                                           (1.0 - 0.80 * evaluateHermiteSmoothStep(0.46, 0.78, valleyFloor));
 
     const auto isEnabled = [&](ArchetypeIdentifier identifier) noexcept {
         return isArchetypeEnabledInDebugSettings(debugSettings, identifier);
@@ -70,10 +98,12 @@ namespace derivean::engine::terrainArchetypes::detail {
         const double crustThicknessSignal = evaluateHermiteSmoothStep(36'500.0, 45'000.0, crustalTotalThicknessMeters);
         const double deformationSignal = std::max(evaluateHermiteSmoothStep(0.08, 0.35, brittleDamage),
                                                   evaluateHermiteSmoothStep(0.015, 0.045, localSlopeGradient));
+        const double rawOrogenic =
+            std::max(highSummitSignal, elevationSignal * std::max(crustThicknessSignal, deformationSignal));
+        const double ridgeModulatedOrogenic =
+            std::clamp(rawOrogenic + 0.12 * ridgeExposure * elevationSignal, 0.0, 1.0);
         orogenicAffinity =
-            std::clamp(std::max(highSummitSignal, elevationSignal * std::max(crustThicknessSignal, deformationSignal)) *
-                           (1.0 - moltenAffinity) * (1.0 - waterAffinity),
-                       0.0, 1.0);
+            std::clamp(ridgeModulatedOrogenic * (1.0 - moltenAffinity) * (1.0 - waterAffinity), 0.0, 1.0);
     }
 
     double stratifiedIncisionAffinity = 0.0;
@@ -85,20 +115,34 @@ namespace derivean::engine::terrainArchetypes::detail {
         const double plateauElevationSignal =
             evaluateHermiteSmoothStep(-500.0, -350.0, elevationAboveSeaLevelMeters) *
             (0.35 + 0.65 * evaluateHermiteSmoothStep(0.0, 320.0, elevationAboveSeaLevelMeters));
+        const double effectiveOrogenElevationMeters =
+            elevationAboveSeaLevelMeters - 480.0 * mountainValleyOpening * drainageProximity;
         const double highOrogenSuppression =
-            1.0 - 0.85 * evaluateHermiteSmoothStep(1'500.0, 2'300.0, elevationAboveSeaLevelMeters);
+            1.0 - 0.85 * evaluateHermiteSmoothStep(1'500.0, 2'300.0, effectiveOrogenElevationMeters);
         const double warmSurfaceGate = evaluateHermiteSmoothStep(268.0, 278.0, temperatureKelvin);
-        stratifiedIncisionAffinity = std::clamp(sedimentSignal * lithificationSignal * plateauElevationSignal *
-                                                    highOrogenSuppression * warmSurfaceGate * (1.0 - moltenAffinity) *
-                                                    (1.0 - waterAffinity) * (1.0 - 0.85 * orogenicAffinity),
-                                                0.0, 1.0);
+        const double orogenicSuppressionInValley = 0.85 * (1.0 - 0.65 * mountainValleyOpening * drainageProximity);
+        stratifiedIncisionAffinity = std::clamp(
+            sedimentSignal * lithificationSignal * plateauElevationSignal * highOrogenSuppression * warmSurfaceGate *
+                (1.0 - moltenAffinity) * (1.0 - waterAffinity) * (1.0 - orogenicSuppressionInValley * orogenicAffinity),
+            0.0, 1.0);
         const double gentlePlateauShield =
             (1.0 - evaluateHermiteSmoothStep(0.10, 0.24, brittleDamage)) *
             (1.0 - evaluateHermiteSmoothStep(1'350.0, 1'750.0, elevationAboveSeaLevelMeters));
-        orogenicAffinity *= (1.0 - stratifiedIncisionAffinity * gentlePlateauShield);
+        const double valleyIncisionShield =
+            std::max(gentlePlateauShield, 0.72 * mountainValleyOpening * drainageProximity);
+        orogenicAffinity *= (1.0 - stratifiedIncisionAffinity * valleyIncisionShield);
     }
 
-    // Quartz-arenite-dominant lithified sedimentary tablelands with moderate tectonic jointing (< 1,600 m a.s.l.).
+    const double vegetationCarbon = sanitizeNonNegativeDouble(worldContext.vegetationCarbonKilogramsPerSquareMeter);
+    const double soilThicknessMeters = sanitizeNonNegativeDouble(worldContext.soilThicknessMeters);
+    const double budykoAridityIndex = sanitizeFiniteDouble(worldContext.budykoAridityIndex, 1.0);
+    const bool humusEligibleForPlateauValleys =
+        isEnabled(ArchetypeIdentifier::HumusCanopyFloor) && canEvaluateTerrestrial && temperatureKelvin >= 268.0 &&
+        elevationAboveSeaLevelMeters >= -250.0 && elevationAboveSeaLevelMeters <= 1'550.0 && vegetationCarbon >= 0.30 &&
+        (soilThicknessMeters >= 0.15 || vegetationCarbon >= 1.5) && budykoAridityIndex < 1.85;
+
+    // Quartz-arenite-dominant lithified sedimentary tablelands with moderate tectonic jointing (< 1,600 m a.s.l.):
+    // pillars concentrate along eroded plateau escarpments & fracture rims while broad valleys open to meadow/fluvial.
     double jointedAreniteAffinity = 0.0;
     if (isEnabled(ArchetypeIdentifier::JointedArenitePillarField) && canEvaluateTerrestrial &&
         coarseSiliciclasticMeters >= 18.0 && coarseSiliciclasticMeters >= fineSiliciclasticMeters * 1.15 &&
@@ -115,12 +159,35 @@ namespace derivean::engine::terrainArchetypes::detail {
         const double warmSurfaceGate = evaluateHermiteSmoothStep(268.0, 278.0, temperatureKelvin);
         const double lowElevationOrogenShield =
             1.0 - evaluateHermiteSmoothStep(1'100.0, 1'500.0, elevationAboveSeaLevelMeters);
-        jointedAreniteAffinity =
+        const double baseJointedAffinity =
             std::clamp(coarseThicknessSignal * coarseDominanceSignal * lithificationSignal * tectonicJointingSignal *
                            elevationBandSignal * warmSurfaceGate * (1.0 - moltenAffinity) * (1.0 - waterAffinity) *
                            (1.0 - 0.85 * orogenicAffinity * (1.0 - lowElevationOrogenShield)),
                        0.0, 1.0);
-        stratifiedIncisionAffinity *= (1.0 - jointedAreniteAffinity);
+
+        const double aridIncisedChannelOpening = (!humusEligibleForPlateauValleys && stratifiedIncisionAffinity > 0.05)
+                                                     ? (evaluateHermiteSmoothStep(0.44, 0.80, valleyCorridor) *
+                                                        evaluateHermiteSmoothStep(0.32, 0.72, drainageProximity) *
+                                                        (1.0 - evaluateHermiteSmoothStep(0.28, 0.62, escarpmentFocus)))
+                                                     : 0.0;
+        // Humid sandstone basins (Budyko < 1.2) blanket broad valleys & flat interiors with woodland humus, leaving
+        // jointed pillars strictly along escarpment margins; semi-arid tablelands (Budyko 1.3..1.8) restrict meadow
+        // incursion to moisture-converging valley corridors.
+        const double humidPlateauMeadowDriver =
+            humusEligibleForPlateauValleys ? ((1.0 - evaluateHermiteSmoothStep(1.10, 1.52, budykoAridityIndex)) +
+                                              evaluateHermiteSmoothStep(1.10, 1.52, budykoAridityIndex) *
+                                                  evaluateHermiteSmoothStep(0.55, 0.85, valleyCorridor) *
+                                                  evaluateHermiteSmoothStep(0.40, 0.78, drainageProximity))
+                                           : 0.0;
+        const double valleyMeadowOpening =
+            std::clamp(humidPlateauMeadowDriver * (1.0 - escarpmentConcentration), 0.0, 1.0);
+        const double plateauLocalizationFactor =
+            humusEligibleForPlateauValleys ? (1.0 - 0.82 * valleyMeadowOpening)
+                                           : (1.0 - 0.82 * aridIncisedChannelOpening * stratifiedIncisionAffinity);
+        jointedAreniteAffinity = std::clamp(baseJointedAffinity * plateauLocalizationFactor, 0.0, 1.0);
+
+        const double fluvialSuppressionByJointed = baseJointedAffinity * (1.0 - 0.90 * aridIncisedChannelOpening);
+        stratifiedIncisionAffinity *= (1.0 - fluvialSuppressionByJointed);
         orogenicAffinity *= (1.0 - jointedAreniteAffinity * lowElevationOrogenShield);
     }
 
@@ -129,7 +196,6 @@ namespace derivean::engine::terrainArchetypes::detail {
     const double carbonateFraction = sanitizeClampedUnitDouble(worldContext.carbonateFraction);
     const double poreMoistureFraction = sanitizeClampedUnitDouble(worldContext.poreMoistureFraction);
     const double runoffDischarge = sanitizeNonNegativeDouble(worldContext.runoffDischargeCubicMetersPerSecond);
-    const double budykoAridityIndex = sanitizeFiniteDouble(worldContext.budykoAridityIndex, 1.0);
     const double carbonateDominanceRatio = carbonateMeters / std::max(sedimentThicknessMeters, 1.0e-6);
     const bool hasExposedCarbonate =
         (carbonateFraction >= 0.35 && (carbonateMeters >= 12.0 || carbonateFraction >= 0.50)) ||
@@ -183,18 +249,19 @@ namespace derivean::engine::terrainArchetypes::detail {
         carbonateCascadeAffinity *= (1.0 - 0.85 * glacialAffinity);
     }
 
-    // Moist temperate/sub-boreal humus-mantled vegetated lowlands and rolling foothills (-250..1,550 m a.s.l.).
+    // Moist temperate/sub-boreal humus-mantled lowlands, plateau valleys, and incised mountain valley floors.
     double humusCanopyFloorAffinity = 0.0;
-    const double vegetationCarbon = sanitizeNonNegativeDouble(worldContext.vegetationCarbonKilogramsPerSquareMeter);
-    const double soilThicknessMeters = sanitizeNonNegativeDouble(worldContext.soilThicknessMeters);
+    const double valleyElevationDropMeters = mountainValleyOpening * (720.0 + std::max(0.0, -signedMesoReliefMeters));
+    const double effectiveMeadowUpperElevationMeters = elevationAboveSeaLevelMeters - valleyElevationDropMeters;
     if (isEnabled(ArchetypeIdentifier::HumusCanopyFloor) && canEvaluateTerrestrial && temperatureKelvin >= 268.0 &&
-        elevationAboveSeaLevelMeters >= -250.0 && elevationAboveSeaLevelMeters <= 1'550.0 && vegetationCarbon >= 0.30 &&
-        (soilThicknessMeters >= 0.15 || vegetationCarbon >= 1.5) && budykoAridityIndex < 1.85) {
+        elevationAboveSeaLevelMeters >= -250.0 && effectiveMeadowUpperElevationMeters <= 1'550.0 &&
+        vegetationCarbon >= 0.30 && (soilThicknessMeters >= 0.15 || vegetationCarbon >= 1.5) &&
+        budykoAridityIndex < 1.85) {
         const double warmSurfaceSignal = evaluateHermiteSmoothStep(268.0, 278.0, temperatureKelvin);
         const double elevationBandSignal =
             evaluateHermiteSmoothStep(-250.0, -150.0, elevationAboveSeaLevelMeters) *
             (0.65 + 0.35 * evaluateHermiteSmoothStep(-50.0, 40.0, elevationAboveSeaLevelMeters)) *
-            (1.0 - evaluateHermiteSmoothStep(1'250.0, 1'550.0, elevationAboveSeaLevelMeters));
+            (1.0 - evaluateHermiteSmoothStep(1'250.0, 1'550.0, effectiveMeadowUpperElevationMeters));
         const double vegetationSignal = evaluateHermiteSmoothStep(0.30, 0.95, vegetationCarbon);
         const double substrateSignal = std::max(evaluateHermiteSmoothStep(0.15, 0.55, soilThicknessMeters),
                                                 evaluateHermiteSmoothStep(1.5, 4.5, vegetationCarbon));
@@ -202,16 +269,32 @@ namespace derivean::engine::terrainArchetypes::detail {
         const double denseCanopyMantleShield =
             evaluateHermiteSmoothStep(1.2, 2.8, vegetationCarbon) *
             (1.0 - evaluateHermiteSmoothStep(1.25, 1.80, budykoAridityIndex)) *
-            (1.0 - evaluateHermiteSmoothStep(950.0, 1'350.0, elevationAboveSeaLevelMeters));
+            (1.0 - evaluateHermiteSmoothStep(950.0, 1'350.0, effectiveMeadowUpperElevationMeters));
+        const double orogenicSuppressionFactor =
+            (1.0 - 0.65 * denseCanopyMantleShield) * (1.0 - 0.90 * mountainValleyOpening);
+        const double plateauValleyMeadowShield =
+            std::max(denseCanopyMantleShield,
+                     0.85 * (1.0 - escarpmentConcentration) * evaluateHermiteSmoothStep(0.28, 0.68, valleyCorridor));
+        const double humidJointedSuppression = 1.0 - (1.0 - evaluateHermiteSmoothStep(1.10, 1.52, budykoAridityIndex)) *
+                                                         (1.0 - evaluateHermiteSmoothStep(0.16, 0.42, escarpmentFocus));
+        const double jointedSuppressionFactor =
+            std::clamp(humidJointedSuppression * (1.0 - 0.80 * evaluateHermiteSmoothStep(0.55, 0.85, valleyCorridor) *
+                                                            evaluateHermiteSmoothStep(0.40, 0.78, drainageProximity)),
+                       0.0, 1.0);
         humusCanopyFloorAffinity =
             std::clamp(warmSurfaceSignal * elevationBandSignal * vegetationSignal * substrateSignal * moistureSignal *
                            (1.0 - moltenAffinity) * (1.0 - waterAffinity) * (1.0 - glacialAffinity) *
-                           (1.0 - orogenicAffinity * (1.0 - 0.65 * denseCanopyMantleShield)) *
-                           (1.0 - stratifiedIncisionAffinity * (1.0 - denseCanopyMantleShield)) *
-                           (1.0 - jointedAreniteAffinity) * (1.0 - carbonateCascadeAffinity),
+                           (1.0 - orogenicAffinity * orogenicSuppressionFactor) *
+                           (1.0 - stratifiedIncisionAffinity * (1.0 - plateauValleyMeadowShield)) *
+                           (1.0 - jointedAreniteAffinity * jointedSuppressionFactor) * (1.0 - carbonateCascadeAffinity),
                        0.0, 1.0);
-        stratifiedIncisionAffinity *= (1.0 - humusCanopyFloorAffinity * denseCanopyMantleShield);
-        orogenicAffinity *= (1.0 - 0.65 * humusCanopyFloorAffinity * denseCanopyMantleShield);
+        stratifiedIncisionAffinity *= (1.0 - humusCanopyFloorAffinity * plateauValleyMeadowShield);
+        jointedAreniteAffinity *= (1.0 - 0.85 * humusCanopyFloorAffinity * (1.0 - escarpmentConcentration) *
+                                             std::max(1.0 - evaluateHermiteSmoothStep(1.10, 1.52, budykoAridityIndex),
+                                                      evaluateHermiteSmoothStep(0.55, 0.85, valleyCorridor) *
+                                                          evaluateHermiteSmoothStep(0.40, 0.78, drainageProximity)));
+        orogenicAffinity *=
+            (1.0 - humusCanopyFloorAffinity * std::max(0.65 * denseCanopyMantleShield, 0.88 * mountainValleyOpening));
     }
 
     // Dry heavily brittle-damaged impact-scarred crust with weak fluvial/glacial/vegetative resurfacing.
@@ -257,6 +340,13 @@ namespace derivean::engine::terrainArchetypes::detail {
         stratifiedIncisionAffinity, glacialAffinity,      jointedAreniteAffinity, carbonateCascadeAffinity,
         humusCanopyFloorAffinity,   bolideImpactAffinity,
     };
+}
+
+[[nodiscard]] inline std::array<double, archetypeIdentifierCount> evaluateRegionalArchetypeAffinities(
+    const WorldArchetypeContext& worldContext, const ArchetypeDebugSettings& debugSettings) noexcept {
+    const multiscaleField::MultiscaleFieldContext multiscaleContext =
+        evaluateWorldArchetypeMultiscaleField(worldContext);
+    return evaluateRegionalArchetypeAffinities(worldContext, multiscaleContext, debugSettings);
 }
 
 } // namespace derivean::engine::terrainArchetypes::detail

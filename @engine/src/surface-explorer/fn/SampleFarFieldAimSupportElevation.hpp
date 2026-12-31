@@ -66,8 +66,10 @@ inline constexpr double farFieldAimSeaIceFreeboardThreshold = 0.05;
             *relief->planetaryCells, unitDirectionCore, radiusMeters, hintTriangleIndexInOut, nullptr, nullptr, relief);
 
     constexpr terrainArchetypes::ArchetypeDebugSettings volumeOnlyDebugSettings{};
+    const multiscaleField::MultiscaleFieldContext multiscaleContext =
+        terrainArchetypes::evaluateWorldArchetypeMultiscaleField(archetypeContext);
     const terrainArchetypes::RegionalArchetypeWeights regionalWeights =
-        terrainArchetypes::evaluateRegionalArchetype(archetypeContext, volumeOnlyDebugSettings);
+        terrainArchetypes::evaluateRegionalArchetype(archetypeContext, multiscaleContext, volumeOnlyDebugSettings);
 
     double solidElevationMeters = archetypeContext.solidSeabedElevationMeters;
     if (std::isfinite(archetypeContext.liveDepositedThicknessMeters) &&
@@ -81,7 +83,8 @@ inline constexpr double farFieldAimSeaIceFreeboardThreshold = 0.05;
         const double filterWidthMeters = computeFarFieldAimHorizontalFilterWidthMeters(rayDistanceMeters);
         const terrainArchetypes::ArchetypeLandCornerElevationSample landSample =
             terrainArchetypes::evaluateArchetypeLandCornerElevationSample(
-                archetypeContext.unitDirection, archetypeContext, regionalWeights, 1.0, filterWidthMeters);
+                archetypeContext.unitDirection, archetypeContext, regionalWeights, 1.0, filterWidthMeters, nullptr,
+                nullptr, nullptr, false, &multiscaleContext);
         if (landSample.valid && std::isfinite(landSample.solidBedElevationMeters)) {
             solidElevationMeters = landSample.solidBedElevationMeters;
         }

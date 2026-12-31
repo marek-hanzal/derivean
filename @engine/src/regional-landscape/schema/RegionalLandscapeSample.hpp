@@ -1,5 +1,6 @@
 #pragma once
 
+#include "multiscale-field/schema/MultiscaleFieldContext.hpp"
 #include "regional-landscape/schema/MesoscaleStratifiedSample.hpp"
 
 #include <glm/vec2.hpp>
@@ -9,7 +10,7 @@ namespace derivean::engine::regionalLandscape {
 // Authoritative regional (~500 m) and mesoscale stratified (~16 m) landscape sample interpolated from cached
 // deterministic FastScape + Priority-Flood + nonlinear hillslope diffusion + 3D stratified discontinuity/seepage tiles
 // (Braun & Willett 2013; Barnes et al. 2014; Roering, Kirchner & Dietrich 1999; Okada 1985; Snow 1969;
-// docs/credits.md).
+// docs/credits.md), enriched on-demand with the pure Regional -> Meso -> Site multiscale field projection.
 struct RegionalLandscapeSample {
     double elevationDeltaMeters = 0.0;
     glm::dvec2 gradientEastNorth{0.0, 0.0};
@@ -31,6 +32,8 @@ struct RegionalLandscapeSample {
     bool hasLakeSurface = false;
     bool applied = false;
     MesoscaleStratifiedSample mesoscaleStratified{};
+    multiscaleField::MultiscaleFieldContext multiscaleField{};
+    bool hasMultiscaleField = false;
 };
 
 } // namespace derivean::engine::regionalLandscape

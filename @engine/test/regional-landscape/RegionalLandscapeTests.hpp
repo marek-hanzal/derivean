@@ -123,7 +123,43 @@ namespace detail::regionalLandscapeTests {
            bitsEqualFloat(first.mesoscaleStratified.breaklineSharpnessWeight,
                           second.mesoscaleStratified.breaklineSharpnessWeight) &&
            first.mesoscaleStratified.hasActiveOutcropSeepage == second.mesoscaleStratified.hasActiveOutcropSeepage &&
-           first.mesoscaleStratified.applied == second.mesoscaleStratified.applied;
+           first.mesoscaleStratified.applied == second.mesoscaleStratified.applied &&
+           first.hasMultiscaleField == second.hasMultiscaleField &&
+           bitsEqualDouble(first.multiscaleField.regional.strikeDirectionTangent.coordinateX,
+                           second.multiscaleField.regional.strikeDirectionTangent.coordinateX) &&
+           bitsEqualDouble(first.multiscaleField.regional.strikeDirectionTangent.coordinateY,
+                           second.multiscaleField.regional.strikeDirectionTangent.coordinateY) &&
+           bitsEqualDouble(first.multiscaleField.regional.strikeDirectionTangent.coordinateZ,
+                           second.multiscaleField.regional.strikeDirectionTangent.coordinateZ) &&
+           bitsEqualDouble(first.multiscaleField.regional.orogenicBeltEnvelope,
+                           second.multiscaleField.regional.orogenicBeltEnvelope) &&
+           bitsEqualDouble(first.multiscaleField.regional.watershedConvergenceFactor,
+                           second.multiscaleField.regional.watershedConvergenceFactor) &&
+           bitsEqualDouble(first.multiscaleField.regional.macroStructuralIntensity,
+                           second.multiscaleField.regional.macroStructuralIntensity) &&
+           bitsEqualDouble(first.multiscaleField.meso.ridgeSpineFactor, second.multiscaleField.meso.ridgeSpineFactor) &&
+           bitsEqualDouble(first.multiscaleField.meso.midslopeGradientFactor,
+                           second.multiscaleField.meso.midslopeGradientFactor) &&
+           bitsEqualDouble(first.multiscaleField.meso.valleyFloorWeight,
+                           second.multiscaleField.meso.valleyFloorWeight) &&
+           bitsEqualDouble(first.multiscaleField.meso.plateauEscarpmentWeight,
+                           second.multiscaleField.meso.plateauEscarpmentWeight) &&
+           bitsEqualDouble(first.multiscaleField.meso.drainageChannelProximity,
+                           second.multiscaleField.meso.drainageChannelProximity) &&
+           bitsEqualDouble(first.multiscaleField.meso.enclosedBasinWeight,
+                           second.multiscaleField.meso.enclosedBasinWeight) &&
+           bitsEqualDouble(first.multiscaleField.meso.signedMesoReliefMeters,
+                           second.multiscaleField.meso.signedMesoReliefMeters) &&
+           bitsEqualDouble(first.multiscaleField.site.outcropExposureWeight,
+                           second.multiscaleField.site.outcropExposureWeight) &&
+           bitsEqualDouble(first.multiscaleField.site.escarpmentRimWeight,
+                           second.multiscaleField.site.escarpmentRimWeight) &&
+           bitsEqualDouble(first.multiscaleField.site.footslopeApronWeight,
+                           second.multiscaleField.site.footslopeApronWeight) &&
+           bitsEqualDouble(first.multiscaleField.site.channelBenchWeight,
+                           second.multiscaleField.site.channelBenchWeight) &&
+           bitsEqualDouble(first.multiscaleField.site.coastalPromontoryWeight,
+                           second.multiscaleField.site.coastalPromontoryWeight);
 }
 
 struct SyntheticRegionalPlanetFixture {

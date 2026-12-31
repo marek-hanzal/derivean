@@ -1,6 +1,7 @@
 #pragma once
 
 #include "column-stratigraphy/schema/ColumnStratigraphyState.hpp"
+#include "multiscale-field/schema/MultiscaleFieldContext.hpp"
 #include "terrain-archetypes/schema/ArchetypeCachedPointSample.hpp"
 #include "terrain-archetypes/schema/ArchetypeThreeDimensionalDetailSample.hpp"
 #include "terrain-archetypes/schema/PreparedBolideTileCraterList.hpp"
@@ -46,6 +47,7 @@ struct ArchetypeLandCornerElevationSample {
     ArchetypeCachedPointSample* cachedPointOut = nullptr,
     const PreparedBolideTileCraterList* preparedBolideCraters = nullptr,
     const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState = nullptr,
-    bool applyBandBGeologicalProjection = false) noexcept;
+    bool applyBandBGeologicalProjection = false,
+    const multiscaleField::MultiscaleFieldContext* multiscaleContext = nullptr) noexcept;
 
 } // namespace derivean::engine::terrainArchetypes

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "multiscale-field/schema/MultiscaleFieldContext.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/schema/ArchetypeIdentifier.hpp"
@@ -20,34 +21,46 @@ namespace derivean::engine::terrainArchetypes::detail {
            identifier != ArchetypeIdentifier::LiquidWaterOcean;
 }
 
-[[nodiscard]] inline double evaluateTerrestrialTopographicAffinityBias(ArchetypeIdentifier identifier,
-                                                                       double structuralReliefWave,
-                                                                       double steepSlopeFraction) noexcept {
+[[nodiscard]] inline double evaluateTerrestrialTopographicAffinityBias(
+    ArchetypeIdentifier identifier, const multiscaleField::MultiscaleFieldContext& multiscaleContext,
+    double steepSlopeFraction) noexcept {
+    const double ridgeSpine = sanitizeClampedUnitDouble(multiscaleContext.meso.ridgeSpineFactor);
+    const double valleyFloor = sanitizeClampedUnitDouble(multiscaleContext.meso.valleyFloorWeight);
+    const double plateauEscarpment = sanitizeClampedUnitDouble(multiscaleContext.meso.plateauEscarpmentWeight);
+    const double drainageProximity = sanitizeClampedUnitDouble(multiscaleContext.meso.drainageChannelProximity);
+    const double outcropExposure = sanitizeClampedUnitDouble(multiscaleContext.site.outcropExposureWeight);
+    const double escarpmentRim = sanitizeClampedUnitDouble(multiscaleContext.site.escarpmentRimWeight);
+    const double channelBench = sanitizeClampedUnitDouble(multiscaleContext.site.channelBenchWeight);
+    const double signedRidgeContrast = ridgeSpine - valleyFloor;
+
     switch (identifier) {
     case ArchetypeIdentifier::OrogenicFoldBelt:
-        return 0.115 * structuralReliefWave + 0.035 * steepSlopeFraction;
+        return 0.135 * signedRidgeContrast + 0.045 * outcropExposure + 0.030 * steepSlopeFraction;
     case ArchetypeIdentifier::JointedArenitePillarField:
-        return 0.095 * structuralReliefWave + 0.020 * steepSlopeFraction;
+        return 0.125 *
+                   (std::max(0.60 * plateauEscarpment + 0.40 * escarpmentRim, 0.75 * ridgeSpine) - 0.85 * valleyFloor) +
+               0.035 * outcropExposure + 0.020 * steepSlopeFraction;
     case ArchetypeIdentifier::GlacialCryosphereTrough:
-        return 0.065 * structuralReliefWave;
+        return 0.065 * signedRidgeContrast;
     case ArchetypeIdentifier::StratifiedFluvialIncision:
-        return -0.090 * structuralReliefWave;
+        return 0.075 * drainageProximity - 0.085 * signedRidgeContrast;
     case ArchetypeIdentifier::CarbonateCascadeTerrace:
-        return -0.100 * structuralReliefWave;
+        return -0.095 * signedRidgeContrast + 0.030 * channelBench;
     case ArchetypeIdentifier::HumusCanopyFloor:
-        return -0.115 * structuralReliefWave - 0.035 * steepSlopeFraction;
+        return 0.125 * valleyFloor + 0.045 * channelBench - 0.115 * ridgeSpine - 0.055 * plateauEscarpment -
+               0.035 * steepSlopeFraction;
     default:
         return 0.0;
     }
 }
 
-// Sharp height-, slope-, and 3D domain-warped C1 partition-of-unity geological contact competition
+// Sharp height-, slope-, and multiscale-field-guided C1 partition-of-unity geological contact competition
 // (inspired by Peytavie et al. 2009 & Genevaux et al. 2013; docs/credits.md): narrows multi-kilometer linear column
 // blends into crisp ~150-400 m natural geological contacts while strictly preserving fluid phase boundaries,
 // zero-fallback coverage, C1 continuity across chunk borders, and deterministic bitwise replay.
 [[nodiscard]] inline std::array<double, archetypeIdentifierCount> sharpenRegionalArchetypeWeights(
-    const std::array<double, archetypeIdentifierCount>& rawAffinities,
-    const WorldArchetypeContext& worldContext) noexcept {
+    const std::array<double, archetypeIdentifierCount>& rawAffinities, const WorldArchetypeContext& worldContext,
+    const multiscaleField::MultiscaleFieldContext& multiscaleContext) noexcept {
     std::array<double, archetypeIdentifierCount> linearShares{};
     double totalAffinity = 0.0;
     for (const double affinity : rawAffinities) {
@@ -122,10 +135,6 @@ namespace derivean::engine::terrainArchetypes::detail {
     const core::Vector3Double sphereSurfaceMeters = core::scaleVector(unitDirection, planetRadiusMeters);
     const std::uint64_t seed = worldContext.planetSeed;
 
-    // Shared mesoscale structural relief wave (1.8 km spurs + 560 m ridges/valleys) guiding elevation/slope affinity.
-    const double structuralReliefWave =
-        0.58 * evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 1'850.0, seed ^ 0x5452414E5331ULL) +
-        0.42 * evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 560.0, seed ^ 0x5452414E5332ULL);
     const double steepSlopeFraction =
         evaluateHermiteSmoothStep(0.02, 0.14, sanitizeNonNegativeDouble(worldContext.localSlopeGradient));
 
@@ -156,7 +165,7 @@ namespace derivean::engine::terrainArchetypes::detail {
             evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 210.0, slotSalt ^ 0x434F4E5433ULL);
         const double organicContactPerturbation = 0.085 * lobeNoise + 0.065 * contactWarp + 0.030 * fineContactDetail;
         const double topographicBias =
-            evaluateTerrestrialTopographicAffinityBias(identifier, structuralReliefWave, steepSlopeFraction);
+            evaluateTerrestrialTopographicAffinityBias(identifier, multiscaleContext, steepSlopeFraction);
         const double score = relativeShare + competitionEnvelope * (organicContactPerturbation + topographicBias);
         competitiveScores[slotIndex] = score;
         maximumScore = std::max(maximumScore, score);

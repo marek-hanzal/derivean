@@ -41,8 +41,9 @@ namespace derivean::engine::terrainArchetypes::detail {
             evaluateOrogenicFoldBeltMacroSample(queryPositionMeters, worldContext, horizontalFilterWidthMeters);
         const double sculpted = baseElevationMeters + macro.reliefMeters;
         const OrogenicReliefPointSample point{
-            macro.reliefMeters,   macro.talusApronWeight, macro.cirqueBowlWeight, macro.primaryRidgeFraction,
-            macro.foliationPhase, macro.couloirConcavity, macro.buttressExposure, macro.structuralBenchMask,
+            macro.reliefMeters,      macro.talusApronWeight,   macro.cirqueBowlWeight, macro.primaryRidgeFraction,
+            macro.foliationPhase,    macro.couloirConcavity,   macro.buttressExposure, macro.structuralBenchMask,
+            macro.valleyFloorWeight, macro.channelBenchWeight,
         };
         const double gate =
             evaluateHermiteSmoothStep(baseElevationMeters - 56.0, baseElevationMeters + 220.0, sculpted);

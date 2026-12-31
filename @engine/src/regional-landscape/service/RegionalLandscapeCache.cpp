@@ -2,6 +2,7 @@
 
 #include "regional-landscape/constant/RegionalLandscapeConstants.hpp"
 #include "regional-landscape/fn/EvaluateMesoscaleFocusHandoff.hpp"
+#include "regional-landscape/fn/EvaluateRegionalMultiscaleField.hpp"
 #include "regional-landscape/fn/InternalSampleAuthoritativeProfile.hpp"
 #include "regional-landscape/fn/MesoscaleTileBlendSet.hpp"
 #include "regional-landscape/fn/RegionalCubeProjection.hpp"
@@ -170,6 +171,12 @@ RegionalLandscapeSample RegionalLandscapeCache::sample(const glm::dvec3& unitDir
     }
     RegionalLandscapeSample regionalSample =
         combineRegionalLandscapeTileSamples(blendSet, tilePointers, filterAttenuation);
+    if (regionalSample.applied) {
+        regionalSample.multiscaleField = detail::evaluateRegionalSampleMultiscaleField(
+            *implementation_->configuration.grid, *implementation_->configuration.sourceColumns, context, unitDirection,
+            implementation_->configuration.planetRadiusMeters, implementation_->configuration.planetSeed);
+        regionalSample.hasMultiscaleField = true;
+    }
     if (regionalSample.applied && context.enableMesoscaleStratifiedRefinement &&
         implementation_->hasColumnStratigraphy) {
         const MesoscaleStratifiedSample mesoscale = sampleMesoscaleStratified(unitDirection, context);

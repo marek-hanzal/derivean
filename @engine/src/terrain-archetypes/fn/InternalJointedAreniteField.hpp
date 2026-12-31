@@ -1,5 +1,8 @@
 #pragma once
 
+#include "multiscale-field/fn/BuildPlanetaryTruthSample.hpp"
+#include "multiscale-field/fn/EvaluateMultiscaleFieldContext.hpp"
+#include "multiscale-field/schema/MultiscaleFieldContext.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalJointedAreniteProfile.hpp"
@@ -50,23 +53,47 @@ struct JointedAreniteMacroSample {
 [[nodiscard]] inline JointedArenitePointSample evaluateJointedArenitePoint(
     const core::Vector3Double& unitDirection, const WorldArchetypeContext& worldContext,
     double horizontalFilterWidthMeters, const std::array<core::Vector3Double, 3U>& basis,
-    const std::array<OrogenicPlanetaryAxisFrame, 6U>& frames) noexcept {
+    const std::array<OrogenicPlanetaryAxisFrame, 6U>& frames,
+    const multiscaleField::MultiscaleFieldContext* multiscaleContext = nullptr) noexcept {
     const std::uint64_t seed = worldContext.planetSeed;
     const PlanetaryTriplanarFrame triplanarFrame = buildPlanetaryTriplanarFrame(unitDirection, worldContext, basis);
     const core::Vector3Double& sphereSurfaceMeters = triplanarFrame.sphereSurfaceMeters;
     const double safeFilterWidthMeters = sanitizeNonNegativeDouble(horizontalFilterWidthMeters);
     const double vigor = computeJointedAreniteVigor(worldContext);
 
-    // 1. Macro sandstone rock-city regions (~1,080 m) with organic warped meandering glades and amphitheater clearings
-    //    (zero orthogonal sine-grid avenues!), plus a broader clearing landmark envelope so standalone hero spires
-    //    and weathered sandstone outcrops rise naturally out of open sunlit meadows (90/10 composition).
+    multiscaleField::MultiscaleFieldContext localMultiscaleContext{};
+    if (multiscaleContext == nullptr) {
+        multiscaleField::PlanetaryTruthSample truthSample =
+            multiscaleField::buildPlanetaryTruthSampleFromWorldContext(worldContext);
+        truthSample.surfaceUnitNormal = unitDirection;
+        localMultiscaleContext =
+            multiscaleField::evaluateMultiscaleFieldContext(truthSample, sphereSurfaceMeters, seed);
+    }
+    const multiscaleField::MultiscaleFieldContext& activeMultiscale =
+        multiscaleContext != nullptr ? *multiscaleContext : localMultiscaleContext;
+    const double mesoRidgeSpine = sanitizeClampedUnitDouble(activeMultiscale.meso.ridgeSpineFactor);
+    const double plateauEscarpment = sanitizeClampedUnitDouble(activeMultiscale.meso.plateauEscarpmentWeight);
+    const double mesoValleyFloor = sanitizeClampedUnitDouble(activeMultiscale.meso.valleyFloorWeight);
+    const double escarpmentRim = sanitizeClampedUnitDouble(activeMultiscale.site.escarpmentRimWeight);
+    const double outcropExposure = sanitizeClampedUnitDouble(activeMultiscale.site.outcropExposureWeight);
+    const double escarpmentFocus =
+        std::clamp(std::max(0.55 * plateauEscarpment + 0.25 * escarpmentRim + 0.20 * outcropExposure,
+                            0.68 * mesoRidgeSpine + 0.32 * outcropExposure),
+                   0.0, 1.0);
+    const double escarpmentClusterBias = 0.08 * evaluateHermiteSmoothStep(0.24, 0.58, escarpmentFocus) -
+                                         0.44 * evaluateHermiteSmoothStep(0.42, 0.78, mesoValleyFloor);
+
+    // 1. Macro tableland clusters (~1,080 m) concentrated along eroded plateau escarpment margins & fracture rims
+    //    while broad mesoscale valley floors open into sunlit clearings and serene meadows.
     const core::Vector3Double rotatedMacroPosition = rotatePositionIntoAxisFrame(sphereSurfaceMeters, frames[0U]);
     const core::Vector3Double rotatedMesoPosition = rotatePositionIntoAxisFrame(sphereSurfaceMeters, frames[3U]);
     const double macroTablelandWave =
         0.64 * evaluateSmoothLatticeNoiseSigned(rotatedMacroPosition, 1'040.0, seed ^ 0x4D415353494631ULL) +
-        0.36 * evaluateSmoothLatticeNoiseSigned(rotatedMesoPosition, 440.0, seed ^ 0x4D415353494632ULL);
+        0.36 * evaluateSmoothLatticeNoiseSigned(rotatedMesoPosition, 440.0, seed ^ 0x4D415353494632ULL) +
+        escarpmentClusterBias;
     const double macroTablelandMask = evaluateHermiteSmoothStep(-0.08, 0.14, macroTablelandWave);
-    const double clearingLandmarkMask = evaluateHermiteSmoothStep(-0.62, -0.18, macroTablelandWave);
+    const double clearingLandmarkMask = evaluateHermiteSmoothStep(-0.62, -0.18, macroTablelandWave) *
+                                        (1.0 - 0.55 * evaluateHermiteSmoothStep(0.45, 0.85, mesoValleyFloor));
 
     // 2. Mesoscale organic coalesced rock-city clusters (~280 m) parted by domain-warped meandering glade corridors.
     const double nyquistBastion = evaluateWavelengthNyquistWeight(220.0, safeFilterWidthMeters);
@@ -174,13 +201,14 @@ struct JointedAreniteMacroSample {
 
 [[nodiscard]] inline JointedAreniteMacroSample evaluateJointedAreniteMacroSample(
     const core::Vector3Double& queryPositionMeters, const WorldArchetypeContext& worldContext,
-    double horizontalFilterWidthMeters) noexcept {
+    double horizontalFilterWidthMeters,
+    const multiscaleField::MultiscaleFieldContext* multiscaleContext = nullptr) noexcept {
     const core::Vector3Double unitDirection = resolveQuerySurfaceUnitDirection(queryPositionMeters, worldContext);
     const double planetRadiusMeters = resolveSafePlanetRadiusMeters(worldContext);
     const auto basis = buildGlobalSeededRotationBasis(worldContext.planetSeed ^ 0x4152454E49544531ULL);
     const auto frames = buildGlobalIcosahedralAxisFrames(worldContext.planetSeed ^ 0x4152454E49544532ULL);
-    const JointedArenitePointSample center =
-        evaluateJointedArenitePoint(unitDirection, worldContext, horizontalFilterWidthMeters, basis, frames);
+    const JointedArenitePointSample center = evaluateJointedArenitePoint(
+        unitDirection, worldContext, horizontalFilterWidthMeters, basis, frames, multiscaleContext);
     const double probeStepMeters = std::clamp(0.40 * horizontalFilterWidthMeters, 0.85, 18.0);
     const MacroLandformSlopeSample slopeSample = evaluatePlanetaryMacroSlopeFromRelief(
         unitDirection, planetRadiusMeters, center.reliefMeters, probeStepMeters,

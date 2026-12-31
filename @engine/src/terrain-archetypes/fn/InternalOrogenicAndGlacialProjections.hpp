@@ -91,12 +91,20 @@ namespace derivean::engine::terrainArchetypes::detail {
         surface.secondaryMatterBlend = static_cast<float>(talusCover);
     }
 
-    const float meadowLushness = static_cast<float>(
-        std::clamp(0.25 + 0.75 * evaluateHermiteSmoothStep(274.8, 278.4, localTemperatureKelvin), 0.0, 1.0));
+    const double valleyFloorWeight = sanitizeClampedUnitDouble(pointSample.valleyFloorWeight);
+    const double channelBenchWeight = sanitizeClampedUnitDouble(pointSample.channelBenchWeight);
+    const double valleyMeadowAllowanceKelvin = 1.6 * std::max(valleyFloorWeight, channelBenchWeight);
+    const float meadowLushness = static_cast<float>(std::clamp(
+        0.25 + 0.75 * evaluateHermiteSmoothStep(274.8, 278.4, localTemperatureKelvin + valleyMeadowAllowanceKelvin),
+        0.0, 1.0));
+    const double baseMeadowWeight = evaluateHermiteSmoothStep(273.6, 276.8, localTemperatureKelvin) *
+                                    evaluateHermiteSmoothStep(0.72, 0.86, clampedUpwardCosine);
+    const double valleyCorridorMeadowWeight =
+        evaluateHermiteSmoothStep(272.4, 275.4, localTemperatureKelvin + valleyMeadowAllowanceKelvin) *
+        evaluateHermiteSmoothStep(0.76, 0.90, clampedUpwardCosine) *
+        evaluateHermiteSmoothStep(0.30, 0.72, std::max(valleyFloorWeight, 0.85 * channelBenchWeight));
     overlayBiosphereGroundcover(
-        surface,
-        evaluateHermiteSmoothStep(273.6, 276.8, localTemperatureKelvin) *
-            evaluateHermiteSmoothStep(0.72, 0.86, clampedUpwardCosine),
+        surface, std::max(baseMeadowWeight, valleyCorridorMeadowWeight),
         evaluateBiosphereSupplyFraction(worldContext, 0.05, 0.45),
         glm::mix(tundraMossLichenAlbedoRgb, humidMeadowGrassAlbedoRgb, meadowLushness), vegetationGroundcoverRoughness,
         talusCover > 0.35 ? surfaceMatterClassTalusScree : mineralogy.dominantVolumetricBedrockClass);

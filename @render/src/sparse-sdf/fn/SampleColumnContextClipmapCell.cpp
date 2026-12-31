@@ -1,9 +1,10 @@
-// Cohesive ColumnContextClipmap cell sampler (345 lines): evaluates planetary/synthetic elevation, archetypes,
+// Cohesive ColumnContextClipmap cell sampler (348 lines): evaluates planetary/synthetic elevation, archetypes,
 // geological stack recipe, stratigraphy horizons, surficial cover, and fluid state into one 64-byte GPU cell.
 #include "sparse-sdf/fn/SampleColumnContextClipmapCell.hpp"
 
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
 #include "sparse-sdf/fn/PackColumnContextFluidChannels.hpp"
+#include "sparse-sdf/fn/ResolveClipmapGeologicalStackRecipe.hpp"
 #include "sparse-sdf/fn/ResolveColumnContextFluidState.hpp"
 #include "surface-relief/constant/GeologicalMaterialOpticsConstants.hpp"
 #include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
@@ -53,15 +54,17 @@ EvaluatedColumnContextSample sampleColumnContextClipmapCell(
     double solidBedMeters = context.solidSeabedElevationMeters;
     ResolvedGeologicalStackRecipe resolvedRecipe{};
     if (hasValidPlanetary) {
-        weights = evaluateRegionalArchetype(context, solidSettings, false);
+        const engine::multiscaleField::MultiscaleFieldContext multiscaleContext =
+            evaluateWorldArchetypeMultiscaleField(context);
+        weights = evaluateRegionalArchetype(context, multiscaleContext, solidSettings, false);
         const ArchetypeLandCornerElevationSample elevationSample = evaluateArchetypeLandCornerElevationSample(
             context.unitDirection, context, weights, 1.0, static_cast<double>(cellSpacingMeters), &cachedPoint, nullptr,
-            stratigraphyState, false);
+            stratigraphyState, false, &multiscaleContext);
         if (elevationSample.valid) {
             solidBedMeters = elevationSample.solidBedElevationMeters;
         }
         if (!skipBandARecipeAndStratigraphy) {
-            resolvedRecipe = resolveArchetypeGeologicalStackRecipe(weights.primaryIdentifier, context, weights);
+            resolvedRecipe = detail::resolveClipmapGeologicalStackRecipe(weights.primaryIdentifier, context, weights);
         }
     }
 

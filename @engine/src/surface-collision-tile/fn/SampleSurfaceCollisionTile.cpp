@@ -76,13 +76,16 @@ double sampleSurfaceCollisionCornerElevationMeters(
             planetary, unitDirection, radiusMeters, triangleHintInOut, singleTriangle, regionalImpactCraters, &relief,
             liveEvents, triangleCache);
         constexpr ArchetypeDebugSettings solidSettings{};
-        const RegionalArchetypeWeights weights = evaluateRegionalArchetype(context, solidSettings, false);
+        const multiscaleField::MultiscaleFieldContext multiscaleContext =
+            evaluateWorldArchetypeMultiscaleField(context);
+        const RegionalArchetypeWeights weights =
+            evaluateRegionalArchetype(context, multiscaleContext, solidSettings, false);
         if (!weights.isFallback || context.hasGeologicalStackRecipeOverride) {
             const auto* stratigraphyState =
                 planetary.processFields.sourceColumns ? &planetary.processFields.sourceColumns->stratigraphy : nullptr;
             const ArchetypeLandCornerElevationSample elevationSample = evaluateArchetypeLandCornerElevationSample(
                 context.unitDirection, context, weights, 1.0, inverseCellsPerMeter, nullptr, nullptr, stratigraphyState,
-                false);
+                false, &multiscaleContext);
             if (elevationSample.valid && std::isfinite(elevationSample.solidBedElevationMeters)) {
                 double elevationMeters = elevationSample.solidBedElevationMeters;
                 if (context.hasWater && context.waterDepthMeters > 0.0 &&
