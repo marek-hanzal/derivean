@@ -1,28 +1,113 @@
-"""Check the embedded resource tables and their complete payloads in the release binary."""
+"""Check compressed zstd #embed resource bundles and exact byte-for-byte payloads in shipping binaries."""
 
+from argparse import ArgumentParser
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 
-def verify(binary, table, resources):
-    source = (root / ".out" / "embedded" / table).read_text(encoding="utf-8")
-    keys = re.findall(r'^    \{"([^"]+)", k', source, re.MULTILINE)
-    if sorted(keys) != sorted(resources):
-        raise SystemExit(f"{table} contains {keys}, expected {sorted(resources)}")
-    for key, path in resources.items():
-        data = path.read_bytes()
-        if not data or data not in binary or key.encode() not in binary:
-            raise SystemExit(f"Missing resource or mismatched payload for {key}")
-        print(f"{key} | {len(data)} bytes")
+MANIFEST_ENTRY_PATTERN = re.compile(
+    r'^    \{"([^"]+)",\s*(\d+)ULL,\s*(\d+)ULL,\s*derivean::render::EmbeddedResourceFilterKind::([A-Za-z0-9_]+)\},$',
+    re.MULTILINE,
+)
+TOTAL_SIZE_PATTERN = re.compile(r"\.totalUncompressedSizeBytes\s*=\s*(\d+)ULL,")
+EMBED_PATH_PATTERN = re.compile(r'#embed\s+"([^"]+)"')
 
 
-if __name__ == "__main__":
-    root = Path(__file__).resolve().parents[2]
-    executable = Path(sys.argv[1]).read_bytes()
-    assets = root / "@app" / "assets"
-    verify(executable, "ApplicationResources.cpp",
-           {name: assets / name for name in ("ui/desktop.rml", "ui/desktop.rcss")})
+def decompress_zstd(payload: bytes) -> bytes:
+    try:
+        import compression.zstd as zstd_module  # type: ignore[import-not-found]
+
+        return zstd_module.decompress(payload)
+    except ImportError:
+        pass
+    try:
+        import zstandard  # type: ignore[import-not-found]
+
+        return zstandard.ZstdDecompressor().decompress(payload)
+    except ImportError:
+        pass
+    result = subprocess.run(["zstd", "-d", "-c"], input=payload, capture_output=True, check=True)
+    return result.stdout
+
+
+def decode_second_order_sixteen_bit_delta_byte_split(encoded: bytes) -> bytes:
+    if len(encoded) % 2 != 0:
+        raise SystemExit(f"Filtered sixteen-bit payload has odd length: {len(encoded)}")
+    element_count = len(encoded) // 2
+    low_plane = encoded[:element_count]
+    high_plane = encoded[element_count:]
+    decoded = bytearray(len(encoded))
+    previous_first = 0
+    previous_second = 0
+    for element_index in range(element_count):
+        zigzag_value = low_plane[element_index] | (high_plane[element_index] << 8)
+        residual_unsigned = ((zigzag_value >> 1) ^ (-(zigzag_value & 1))) & 0xFFFF
+        predicted_value = (2 * previous_first - previous_second) & 0xFFFF
+        restored_value = (predicted_value + residual_unsigned) & 0xFFFF
+        output_offset = element_index * 2
+        decoded[output_offset] = restored_value & 0xFF
+        decoded[output_offset + 1] = (restored_value >> 8) & 0xFF
+        previous_second = previous_first
+        previous_first = restored_value
+    return bytes(decoded)
+
+
+def verify_bundle(root: Path, binary: bytes, table_filename: str, expected_resources: dict[str, Path]) -> None:
+    source = (root / ".out" / "embedded" / table_filename).read_text(encoding="utf-8")
+    manifest_matches = MANIFEST_ENTRY_PATTERN.findall(source)
+    if not manifest_matches:
+        raise SystemExit(f"{table_filename} contains no manifest entries.")
+
+    manifest = {
+        key: (int(offset_text), int(size_text), filter_kind)
+        for key, offset_text, size_text, filter_kind in manifest_matches
+    }
+    if sorted(manifest) != sorted(expected_resources):
+        raise SystemExit(f"{table_filename} contains {sorted(manifest)}, expected {sorted(expected_resources)}")
+
+    total_size_match = TOTAL_SIZE_PATTERN.search(source)
+    embed_path_match = EMBED_PATH_PATTERN.search(source)
+    if not total_size_match or not embed_path_match:
+        raise SystemExit(f"{table_filename} is missing totalUncompressedSizeBytes or #embed bundle path.")
+
+    expected_total_uncompressed = int(total_size_match.group(1))
+    compressed_bundle_path = Path(embed_path_match.group(1))
+    compressed_bundle_bytes = compressed_bundle_path.read_bytes()
+    if not compressed_bundle_bytes or compressed_bundle_bytes not in binary:
+        raise SystemExit(f"Compressed bundle {compressed_bundle_path.name} missing from shipping binary.")
+
+    decompressed_payload = decompress_zstd(compressed_bundle_bytes)
+    if len(decompressed_payload) != expected_total_uncompressed:
+        raise SystemExit(
+            f"{table_filename} decompressed size {len(decompressed_payload)} != manifest {expected_total_uncompressed}"
+        )
+
+    for key, resource_path in expected_resources.items():
+        if key.encode("utf-8") not in binary:
+            raise SystemExit(f"Missing manifest key string in shipping binary: {key}")
+        offset_bytes, size_bytes, filter_kind = manifest[key]
+        if offset_bytes % 16 != 0:
+            raise SystemExit(f"Unaligned bundle offset for {key}: {offset_bytes}")
+        extracted = decompressed_payload[offset_bytes : offset_bytes + size_bytes]
+        if filter_kind == "SecondOrderSixteenBitDeltaByteSplit":
+            extracted = decode_second_order_sixteen_bit_delta_byte_split(extracted)
+        elif filter_kind != "None":
+            raise SystemExit(f"Unsupported filter kind for {key}: {filter_kind}")
+        expected_bytes = resource_path.read_bytes()
+        if not expected_bytes or extracted != expected_bytes:
+            raise SystemExit(f"Mismatched decompressed payload for {key}")
+        print(f"{key} | {len(expected_bytes)} bytes")
+
+    saved_percent = 100.0 * (1.0 - len(compressed_bundle_bytes) / expected_total_uncompressed)
+    print(
+        f"[verify-resources] {table_filename}: {len(expected_resources)} entries | "
+        f"{expected_total_uncompressed} -> {len(compressed_bundle_bytes)} bytes ({saved_percent:.1f}% saved)"
+    )
+
+
+def collect_render_resources(root: Path) -> dict[str, Path]:
     extension = "metallib" if sys.platform == "darwin" else "dxil"
     shaders = root / ".out" / "shaders" / ("metal" if sys.platform == "darwin" else "dxil")
     render_assets = root / "@render" / "assets"
@@ -110,4 +195,77 @@ if __name__ == "__main__":
     render_resources["volume/corona/psi-2020-electron-density.r16f"] = (
         render_assets / "corona" / "psi-2020-electron-density.r16f"
     )
-    verify(executable, "RenderResources.cpp", render_resources)
+    return render_resources
+
+
+def collect_catalog_resources(root: Path) -> dict[str, Path]:
+    extension = "metallib" if sys.platform == "darwin" else "dxil"
+    shaders = root / ".out" / "shaders" / "catalog" / ("metal" if sys.platform == "darwin" else "dxil")
+    interface_directory = root / "@catalog" / "ui"
+    resources = {
+        "shader/" + name: shaders / f"{name}.{extension}"
+        for name in (
+            "CatalogTurntable.vert",
+            "CatalogBakeSpecimenVolume.comp",
+            "CatalogTurntableRaymarch.comp",
+            "CatalogTurntableResolveLandform.comp",
+            "CatalogTurntableResolveColumns.comp",
+            "CatalogTurntableShade.frag",
+        )
+    }
+    resources["catalog.rcss"] = interface_directory / "catalog.rcss"
+    resources["catalog.rml"] = interface_directory / "catalog.rml"
+    return resources
+
+
+def collect_sandbox_resources(root: Path) -> dict[str, Path]:
+    interface_directory = root / "@sandbox" / "ui"
+    return {
+        "sandbox.rcss": interface_directory / "sandbox.rcss",
+        "sandbox.rml": interface_directory / "sandbox.rml",
+    }
+
+
+if __name__ == "__main__":
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path, help="Path to shipping executable binary")
+    parser.add_argument(
+        "--target",
+        choices=("app", "catalog", "sandbox"),
+        default="app",
+        help="Target module whose embedded resource bundles should be verified",
+    )
+    arguments = parser.parse_args()
+
+    repository_root = Path(__file__).resolve().parents[2]
+    executable_bytes = arguments.binary.read_bytes()
+
+    if arguments.target == "app":
+        assets = repository_root / "@app" / "assets"
+        verify_bundle(
+            repository_root,
+            executable_bytes,
+            "ApplicationResources.cpp",
+            {name: assets / name for name in ("ui/desktop.rml", "ui/desktop.rcss")},
+        )
+    elif arguments.target == "catalog":
+        verify_bundle(
+            repository_root,
+            executable_bytes,
+            "CatalogResources.cpp",
+            collect_catalog_resources(repository_root),
+        )
+    elif arguments.target == "sandbox":
+        verify_bundle(
+            repository_root,
+            executable_bytes,
+            "SandboxResources.cpp",
+            collect_sandbox_resources(repository_root),
+        )
+
+    verify_bundle(
+        repository_root,
+        executable_bytes,
+        "RenderResources.cpp",
+        collect_render_resources(repository_root),
+    )

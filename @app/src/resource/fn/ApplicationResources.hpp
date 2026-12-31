@@ -1,11 +1,13 @@
 #pragma once
 
 #include "resource/schema/ApplicationResourceView.hpp"
+#include "resource/schema/EmbeddedResourceBundleMetrics.hpp"
 
 #include <string_view>
 
 namespace derivean::application {
 
-ApplicationResourceView findApplicationResource(std::string_view resourcePath) noexcept;
+[[nodiscard]] ApplicationResourceView findApplicationResource(std::string_view resourcePath) noexcept;
+[[nodiscard]] render::EmbeddedResourceBundleMetrics applicationResourceBundleMetrics() noexcept;
 
 } // namespace derivean::application

@@ -22,6 +22,7 @@ template <auto verify> bool runDeviceContract(const GpuContractContext& context)
 }
 
 constexpr GpuContractSuite suites[]{
+    {"embedded-resources", "embeddedResources", runDeviceContract<verifyEmbeddedResourceBundles>},
     {"hud-upload-retry", "hudUploadRecovery", runDeviceContract<verifyHudUploadRecovery>},
     {"desktop", "desktop", runDeviceContract<verifyDesktop>},
     {"orbital-globe", "orbitalGlobe", runDeviceContract<verifyOrbitalGlobe>},

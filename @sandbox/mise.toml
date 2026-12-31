@@ -23,6 +23,7 @@ run = "{% if os() == 'windows' %}python{% else %}python3{% endif %} test/verify_
 description = "Release check: verify zero non-system dynamic library dependencies on macOS"
 depends = ["build"]
 run = """
+python3 ../@app/test/verify_resources.py --target sandbox ../.out/sandbox/derivean-sandbox || exit 1
 ls -lh ../.out/sandbox/derivean-sandbox
 otool -L ../.out/sandbox/derivean-sandbox
 if otool -L ../.out/sandbox/derivean-sandbox | tail -n +2 | grep -v -E '^[[:space:]]+(/System/Library/|/usr/lib/)'; then

@@ -5,6 +5,7 @@
 namespace derivean::application::test {
 
 bool verifyCaptureRecovery();
+bool verifyEmbeddedResourceBundles(render::device::GraphicsDevice& graphicsDevice);
 bool verifyDesktop(render::device::GraphicsDevice& graphicsDevice);
 bool verifyDesktopUiInteractions(render::device::GraphicsDevice& graphicsDevice);
 bool verifyOrbitalGlobe(render::device::GraphicsDevice& graphicsDevice);
