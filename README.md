@@ -15,7 +15,7 @@ All shipping targets compile into **single self-contained native binaries** (mac
 - **Dedicated Standalone Lookdev Tools:** `@catalog` (`~8.8 MB`, 23 Meso & local specimens, Clay Mode, adaptive scale grid) and `@sandbox` (`~14 MB`, deterministic 3D showcase islands) — keeping the main game binary clean.
 
 ### Planned
-- `[Planned]` **Dedicated `@terrain` module & live-world Meso wiring:** Extract GPU terrain generation out of `@render` into `@terrain` (`#688`) and stream seamless halo-blended 10×10 km Meso tiles with CDLOD geomorphing and Jolt collisions directly onto the live planet (`#704`, `#703`).
+- `[Planned]` **Live-world Meso streaming & CDLOD:** Stream seamless halo-blended 10×10 km Meso tiles from `@terrain` with CDLOD geomorphing and Jolt collisions directly onto the live planet (`#704`, `#703`).
 - `[Planned]` **Scale-invariant `SurfaceAnchorSlot`:** Deterministic spatial sockets (from 10 cm rock fractures to 500 m valleys) placing clutter, talus, 3D overhangs/arches, waterfalls, veins, and natural negative space without blind noise guessing (`#666`).
 - `[Planned]` **Extended Data-Driven Matter & Photoreference PBR:** 24–32 physical/optical material rows (`metallic`, coal seams, ore & quartz veins) paired with histogram-preserving stochastic PBR tiling (`#662`, `#658`).
 - `[Planned]` **Atmospheric & Optical VFX:** Volumetric valley fog, interactive 3D clouds, god-rays, subsurface scattering, hybrid reflections, and water caustics (`#623`).
@@ -39,7 +39,7 @@ All shipping targets compile into **single self-contained native binaries** (mac
 Modules follow a strict linear dependency stack with zero cycles:
 
 ```text
-@core ← @world ← @simulation ← @engine ← @render ← {@app, @catalog, @sandbox}
+@core ← @world ← @simulation ← @engine ← @terrain ← @render ← {@app, @catalog, @sandbox}
 ```
 
 | Module | Ownership |
@@ -48,7 +48,8 @@ Modules follow a strict linear dependency stack with zero cycles:
 | `@world` | SCVT `VoronoiSphereGrid`, conserved matter records, planetary surface references |
 | `@simulation` | Deterministic CPU Deep-Time planetary evolution (tectonics, mantle, atmosphere, hydrosphere, erosion) |
 | `@engine` | Runtime orchestration, Jolt physics collisions, `RegionalField → MesoField → SiteField` projection, portable `zstd` `.drvplanet` persistence |
-| `@render` | `SDL_GPU` + Slang hybrid Visibility Buffer, `Sparse 3D SDF`, `GPU Meshlets` + Hi-Z, `3D Surfels`, 11-operator GPU `MesoSurfaceEvolutionPipeline`, procedural PBR cache, TAA/AgX |
+| `@terrain` | 11-operator GPU `MesoSurfaceEvolutionPipeline`, `VolumeStack` / `Sparse 3D SDF` shaping, procedural sharp meshlets, physical surface masks |
+| `@render` | `SDL_GPU` + Slang hybrid Visibility Buffer, deferred shading, Hi-Z culling, `3D Surfels`, procedural PBR cache, 1-bounce SDF GI, TAA/AgX |
 | `@app` | Main shipping game (`DeRivean`), UI (`RmlUi`), local MCP bridge, and headless `--generate-planet` CLI |
 | `@catalog` | Standalone lookdev & sculpting viewer (`derivean-catalog`, 10×10 km Meso & local specimens, Clay Mode, scale grid) |
 | `@sandbox` | Standalone deterministic 3D showcase islands (`derivean-sandbox`) |
