@@ -39,6 +39,7 @@
             <button id="specimen_macro_alpine_massif" class="specimenButton">Alpine Branching Massif</button>
             <button id="specimen_macro_eroded_highlands" class="specimenButton">Broad Eroded Highlands</button>
             <button id="specimen_macro_faulted_tableland" class="specimenButton">Faulted Tableland Massif</button>
+            <button id="specimen_macro_caldera_cone" class="specimenButton">Caldera Cone Massif</button>
         </div>
 
         <div class="sectionGroup">

@@ -26,9 +26,10 @@ enum class CatalogSpecimenKind : std::uint32_t {
     MacroAlpineMassif = 11U,
     MacroErodedHighlands = 12U,
     MacroFaultedTableland = 13U,
+    MacroCalderaCone = 14U,
 };
 
-inline constexpr std::uint32_t catalogSpecimenCount = 14U;
+inline constexpr std::uint32_t catalogSpecimenCount = 15U;
 
 enum class CatalogLightingPreset : std::uint32_t {
     Noon = 0U,

@@ -137,6 +137,7 @@ float sampleMacroElevationFp32Cubic(Sampler2D elevationTexture, float2 domainHor
 float resolveMacroRegimeDipTangent(uint reliefRegimeIndex) {
     if (reliefRegimeIndex == reliefRegimeSteppedBlockEscarpments) { return 0.14; }
     if (reliefRegimeIndex == reliefRegimeDiffusiveUplandMassif) { return 0.45; }
+    if (reliefRegimeIndex == reliefRegimeCalderaConeMassif) { return 0.38; }
     return 0.72;
 }
 

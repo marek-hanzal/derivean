@@ -3,8 +3,10 @@
 // Regime 0: Dendritic branching crest massif with open trough & concave debris aprons.
 // Regime 1: Diffusive broad upland massif with walkable rounded shoulders & carved amphitheater headwalls.
 // Regime 2: Stepped tilted tabular blocks with differential strata escarpments & incised structural trenches.
+// Regime 3: Collapsed summit caldera & concave-up stratocone with radial barrancos, flank vents, and viscous flow lobes.
 #pragma once
 
+#include "landform-sculpture/CalderaConeMassifField.slang"
 #include "landform-sculpture/DendriticCrestMassifField.slang"
 #include "landform-sculpture/DiffusiveUplandMassifField.slang"
 #include "landform-sculpture/FoldedSlabBeddingFacets.slang"
@@ -14,6 +16,7 @@ static const float foldedSlabDomainHalfExtentMeters = 5000.0;
 static const uint reliefRegimeDendriticCrestMassif = 0u;
 static const uint reliefRegimeDiffusiveUplandMassif = 1u;
 static const uint reliefRegimeSteppedBlockEscarpments = 2u;
+static const uint reliefRegimeCalderaConeMassif = 3u;
 
 struct FoldedSlabMacroSample {
     float elevationMeters;
@@ -46,6 +49,9 @@ FoldedSlabMacroSample evaluateMacroReliefSurface(float2 domainHorizontalMeters, 
     } else if (reliefRegimeIndex == reliefRegimeSteppedBlockEscarpments) {
         evaluateSteppedBlockEscarpments(domainHorizontalMeters, elevationMeters, rockExposure, structuralSharpness,
                                         incisionMask, dipTangent);
+    } else if (reliefRegimeIndex == reliefRegimeCalderaConeMassif) {
+        evaluateCalderaConeMassif(domainHorizontalMeters, elevationMeters, rockExposure, structuralSharpness,
+                                  incisionMask, dipTangent);
     } else {
         evaluateDendriticCrestMassif(domainHorizontalMeters, elevationMeters, rockExposure, structuralSharpness,
                                      incisionMask, dipTangent);

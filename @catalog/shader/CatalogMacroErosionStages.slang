@@ -30,6 +30,23 @@ void executeErosionDownsamplePass(Sampler2D sourceElevationTexture, Sampler2D so
     destinationMasksTexture.Store(pixelCoordinate, maskSum * (1.0 / 16.0));
 }
 
+void evaluateHighResolutionSlopeAndConvexity(Sampler2D highBaseElevationTexture, int2 highTexel, uint gridDimension,
+                                             float originalElevationMeters, float fineSpacingMeters,
+                                             out float fineSlopeOut, out float fineConvexityMetersOut) {
+    const float eastMeters =
+        sampleErosionTexelNearest(highBaseElevationTexture, highTexel + int2(1, 0), gridDimension).x;
+    const float westMeters =
+        sampleErosionTexelNearest(highBaseElevationTexture, highTexel + int2(-1, 0), gridDimension).x;
+    const float southMeters =
+        sampleErosionTexelNearest(highBaseElevationTexture, highTexel + int2(0, 1), gridDimension).x;
+    const float northMeters =
+        sampleErosionTexelNearest(highBaseElevationTexture, highTexel + int2(0, -1), gridDimension).x;
+    fineSlopeOut =
+        length(float2(eastMeters - westMeters, southMeters - northMeters)) / max(2.0 * fineSpacingMeters, 1.0);
+    fineConvexityMetersOut =
+        originalElevationMeters - 0.25 * (eastMeters + westMeters + southMeters + northMeters);
+}
+
 void executeErosionUpsamplePass(Sampler2D sourceElevationTexture, Sampler2D sourceFlowTexture,
                                 Sampler2D referenceElevationTexture, Sampler2D highBaseElevationTexture,
                                 WTexture2D<float> destinationElevationTexture,
@@ -52,24 +69,27 @@ void executeErosionUpsamplePass(Sampler2D sourceElevationTexture, Sampler2D sour
     // For Regime 2 stepped tabular blocks, gate the 512->2048 coarse delta strictly to smooth open talus slopes using
     // exact high-resolution slope and convexity so coarse B-spline support NEVER smears upward rim lips or zipper
     // artifacts onto sharp caprock brows, flat-tilted stone benches, sheer cliffs, or trench rims.
+    // For Regime 3 caldera cone massif, suppress coarse B-spline smearing on sharp convex rim brows and sheer inner
+    // collapse headwalls while keeping full two-level erosion on outer radial barrancos and ring-plain fans.
     float regimeUpsampleGate = 1.0;
     if (reliefRegimeIndex == reliefRegimeSteppedBlockEscarpments) {
-        const float fineSpacingMeters = catalogMacroDomainSpanMeters * inverseSpan;
-        const float eastMeters =
-            sampleErosionTexelNearest(highBaseElevationTexture, highTexel + int2(1, 0), gridDimension).x;
-        const float westMeters =
-            sampleErosionTexelNearest(highBaseElevationTexture, highTexel + int2(-1, 0), gridDimension).x;
-        const float southMeters =
-            sampleErosionTexelNearest(highBaseElevationTexture, highTexel + int2(0, 1), gridDimension).x;
-        const float northMeters =
-            sampleErosionTexelNearest(highBaseElevationTexture, highTexel + int2(0, -1), gridDimension).x;
-        const float fineSlope = length(float2(eastMeters - westMeters, southMeters - northMeters)) /
-                                max(2.0 * fineSpacingMeters, 1.0);
-        const float fineConvexityMeters =
-            originalElevationMeters - 0.25 * (eastMeters + westMeters + southMeters + northMeters);
+        float fineSlope = 0.0;
+        float fineConvexityMeters = 0.0;
+        evaluateHighResolutionSlopeAndConvexity(highBaseElevationTexture, highTexel, gridDimension,
+                                                originalElevationMeters, catalogMacroDomainSpanMeters * inverseSpan,
+                                                fineSlope, fineConvexityMeters);
         regimeUpsampleGate = smoothstep(0.26, 0.42, fineSlope) * (1.0 - smoothstep(0.68, 0.94, fineSlope)) *
                              (1.0 - smoothstep(0.05, 0.26, fineConvexityMeters)) *
                              smoothstep(56.0, 125.0, originalElevationMeters);
+    } else if (reliefRegimeIndex == reliefRegimeCalderaConeMassif) {
+        float fineSlope = 0.0;
+        float fineConvexityMeters = 0.0;
+        evaluateHighResolutionSlopeAndConvexity(highBaseElevationTexture, highTexel, gridDimension,
+                                                originalElevationMeters, catalogMacroDomainSpanMeters * inverseSpan,
+                                                fineSlope, fineConvexityMeters);
+        const float rimBrowSuppression = 1.0 - smoothstep(0.08, 0.34, fineConvexityMeters);
+        const float steepHeadwallSuppression = 1.0 - smoothstep(0.82, 1.24, fineSlope);
+        regimeUpsampleGate = rimBrowSuppression * steepHeadwallSuppression;
     }
 
     const float preservedWaterScale = (reliefRegimeIndex == reliefRegimeSteppedBlockEscarpments) ? 0.25 : 0.58;

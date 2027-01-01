@@ -17,7 +17,7 @@ void printCatalogUsage() {
     std::fprintf(
         stdout, "Usage: derivean-catalog [options]\n"
                 "  --specimen <id>        Start with or render only the specified specimen identifier\n"
-                "  --macro-variant <name> Select 10x10 km macro variant (alpine, highlands, tableland)\n"
+                "  --macro-variant <name> Select 10x10 km macro variant (alpine, highlands, tableland, caldera)\n"
                 "  --render-all <dir>     Headless self-verification: render specimens to PNGs and report timings\n"
                 "  --screenshot <png>     Headless capture: render selected specimen directly to a PNG file\n"
                 "  --capture <png>        Alias for --screenshot <png>\n"
@@ -64,8 +64,12 @@ void printCatalogUsage() {
                 optionsOut.singleSpecimenIdentifier = "macro_eroded_highlands";
             } else if (variantName == "tableland" || variantName == "macro_faulted_tableland") {
                 optionsOut.singleSpecimenIdentifier = "macro_faulted_tableland";
+            } else if (variantName == "caldera" || variantName == "caldera_cone" || variantName == "stratocone" ||
+                       variantName == "macro_caldera_cone") {
+                optionsOut.singleSpecimenIdentifier = "macro_caldera_cone";
             } else {
-                std::fprintf(stderr, "[catalog] Unknown --macro-variant: %s (expected alpine, highlands, tableland)\n",
+                std::fprintf(stderr,
+                             "[catalog] Unknown --macro-variant: %s (expected alpine, highlands, tableland, caldera)\n",
                              argumentValues[index]);
                 return false;
             }

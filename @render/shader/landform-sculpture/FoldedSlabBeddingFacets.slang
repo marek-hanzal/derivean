@@ -8,8 +8,9 @@ float evaluateCleanStructuralBeddingMeters(float2 domainHorizontalMeters, float 
                                            float rockExposure, float dipTangent, uint reliefRegimeIndex,
                                            float filterWidthMeters, out float strataPhaseOut) {
     const float broadAlong = domainHorizontalMeters.x * 0.00038 + domainHorizontalMeters.y * 0.00020;
-    const float broadVertical =
-        macroElevationMeters * ((reliefRegimeIndex == 2u) ? 0.0024 : 0.0018) - broadAlong * (dipTangent * 0.25);
+    const float verticalFrequency =
+        (reliefRegimeIndex == 2u) ? 0.0024 : ((reliefRegimeIndex == 3u) ? 0.0021 : 0.0018);
+    const float broadVertical = macroElevationMeters * verticalFrequency - broadAlong * (dipTangent * 0.25);
     const float smoothVariation =
         evaluateSimplexNoiseWithGradient2D(float2(broadVertical, broadAlong), 22109u).x * 0.5 + 0.5;
     const float unusedParametersGuard = saturate(rockExposure) * 0.0 + max(filterWidthMeters, 0.0) * 0.0;

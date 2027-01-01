@@ -1,4 +1,4 @@
-// Cohesive canonical catalog specimen and material-choice descriptor table (293 lines): defines all 14 lookdev
+// Cohesive canonical catalog specimen and material-choice descriptor table (314 lines): defines all 15 lookdev
 // turntable and 10x10 km macro landscape presets, default camera framing, and CLI identifier lookup.
 #pragma once
 
@@ -243,6 +243,24 @@ inline constexpr std::array<CatalogSpecimenDescriptor, catalogSpecimenCount> cat
         .isMacroLandscape = true,
         .macroReliefRegimeIndex = 2U,
     },
+    CatalogSpecimenDescriptor{
+        .kind = CatalogSpecimenKind::MacroCalderaCone,
+        .group = CatalogSpecimenGroup::MacroLandscapes,
+        .identifier = "macro_caldera_cone",
+        .displayName = "Caldera Cone Massif (10×10 km)",
+        .subtitle = "Stratocone, breached summit caldera, inner cone & barrancos",
+        .boundingBoxHalfExtentsMeters = {5000.0f, 1000.0f, 5000.0f},
+        .plinthRadiusMeters = 5000.0f,
+        .plinthGridSpacingMeters = 500.0f,
+        .defaultCameraDistanceMeters = 8200.0f,
+        .defaultCameraAzimuthDegrees = 26.0f,
+        .defaultCameraElevationDegrees = 27.0f,
+        .defaultTargetHeightMeters = 640.0f,
+        .defaultMatterClass = engine::surfaceExplorer::surfaceMatterClassMaficCrystalline,
+        .usesVolumeStackLandform = false,
+        .isMacroLandscape = true,
+        .macroReliefRegimeIndex = 3U,
+    },
 }};
 
 struct CatalogMaterialChoiceDescriptor {
@@ -281,6 +299,9 @@ inline constexpr std::array<CatalogMaterialChoiceDescriptor, 12U> catalogMateria
     }
     if (identifier == "tableland") {
         return CatalogSpecimenKind::MacroFaultedTableland;
+    }
+    if (identifier == "caldera" || identifier == "caldera_cone" || identifier == "stratocone") {
+        return CatalogSpecimenKind::MacroCalderaCone;
     }
     for (const CatalogSpecimenDescriptor& descriptor : catalogSpecimenTable) {
         if (descriptor.identifier == identifier) {
