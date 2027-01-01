@@ -163,7 +163,7 @@ namespace derivean::application::test {
         };
 
         const LiveFlightProbe liveProbes[]{
-            {"plain_yaw240", 6.0, {}, 240.0 * std::numbers::pi / 180.0, -0.14, true},
+            {"plain_yaw240", 6.0, {}, 240.0 * std::numbers::pi / 180.0, -0.14, false},
             {"d340", 12.0, {250.0, 45.0, 45.0}, 0.0, 0.26, false},
             {"d370", 12.4, {200.0, 50.0, 40.0, 40.0, 40.0}, 0.0, 0.22, false},
             {"d385", 12.0, {250.0, 45.0, 45.0, 45.0}, 0.0, 0.26, false},
