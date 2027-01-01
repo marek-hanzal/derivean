@@ -3,6 +3,7 @@
 #include "device/service/GraphicsDevice.hpp"
 #include "interface-backend/service/EmbeddedInterfaceFileBackend.hpp"
 #include "interface-backend/service/RmlInterfaceHost.hpp"
+#include "interface/schema/CatalogSidebarTabKind.hpp"
 #include "interface/schema/CatalogToastState.hpp"
 #include "resource/fn/CatalogResources.hpp"
 #include "specimen/schema/CatalogSpecimenKind.hpp"
@@ -21,12 +22,9 @@ struct CatalogUserInterfaceCallbacks {
     std::function<void(float)> onChangeSunAzimuthDegrees{};
     std::function<void(float)> onChangeSunElevationDegrees{};
     std::function<void(float)> onChangeSurfaceWetness{};
-    std::function<void(std::uint32_t)> onSelectMaterialOverride{};
-    std::function<void()> onRequestFrameCamera{};
-    std::function<void()> onToggleClayGeometryMode{};
 };
 
-// Minimalist RmlUi 6.3 sidebar + turntable HUD overlay backed by @render's SDL_GPU interface host.
+// Minimalist RmlUi 6.3 tabbed sidebar + turntable HUD overlay backed by @render's SDL_GPU interface host.
 class CatalogUserInterface final : public Rml::EventListener {
   public:
     CatalogUserInterface() noexcept : fileBackend_(&findEmbeddedCatalogResource, &render::findEmbeddedRenderResource) {
@@ -44,9 +42,19 @@ class CatalogUserInterface final : public Rml::EventListener {
 
     void resizeViewport(std::uint32_t viewportWidthPixels, std::uint32_t viewportHeightPixels,
                         float displayDensityScale);
+    void setActiveTab(CatalogSidebarTabKind activeTabKind);
+    void setSidebarVisible(bool sidebarVisible);
     void synchronizeControls(CatalogSpecimenKind activeSpecimen, const CatalogLightingState& lightingState);
     void updateTelemetry(double framesPerSecond, double frameMilliseconds, double startupMilliseconds);
     void updateToast(const CatalogToastState& toastState);
+
+    [[nodiscard]] CatalogSidebarTabKind activeTab() const noexcept {
+        return activeTabKind_;
+    }
+
+    [[nodiscard]] bool sidebarVisible() const noexcept {
+        return sidebarVisible_;
+    }
 
     [[nodiscard]] std::uint32_t viewportWidthPixels() const noexcept {
         return host_.viewportWidthPixels();
@@ -76,11 +84,15 @@ class CatalogUserInterface final : public Rml::EventListener {
     void ProcessEvent(Rml::Event& event) override;
 
   private:
-    static constexpr float sidebarWidthDensityPixels = 292.0f;
+    void applySidebarPresentation();
+
+    static constexpr float sidebarWidthDensityPixels = 312.0f;
 
     render::interfaceBackend::EmbeddedInterfaceFileBackend fileBackend_;
     render::interfaceBackend::RmlInterfaceHost host_{};
     CatalogUserInterfaceCallbacks callbacks_{};
+    CatalogSidebarTabKind activeTabKind_ = CatalogSidebarTabKind::Catalogue;
+    bool sidebarVisible_ = true;
     bool suppressingElementEvents_ = false;
 };
 

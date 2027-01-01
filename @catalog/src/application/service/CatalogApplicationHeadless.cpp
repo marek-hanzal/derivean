@@ -20,7 +20,7 @@ int CatalogApplication::runHeadlessCapture(const CatalogRuntimeOptions& options)
     }
     lightingState_.clayGeometryMode = options.clayGeometryMode;
     if (!initializeGraphicsAndSubsystems(nullptr, options.viewportWidthPixels, options.viewportHeightPixels, 1.0f,
-                                         options.hideUserInterface)) {
+                                         options)) {
         return 1;
     }
 

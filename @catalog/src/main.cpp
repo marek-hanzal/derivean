@@ -23,6 +23,8 @@ void printCatalogUsage() {
                 "  --screenshot <png>     Headless capture: render selected specimen directly to a PNG file\n"
                 "  --capture <png>        Alias for --screenshot <png>\n"
                 "  --no-ui                Hide left sidebar and HUD overlays (pure 3D turntable viewport)\n"
+                "  --ui-tab <tab>         Select initial left sidebar tab (catalogue, lighting)\n"
+                "  --hide-panel           Start with left sidebar panel collapsed while keeping HUD overlays\n"
                 "  --clay                 Enable neutral matte grey Clay Mode shading without textures or normal maps\n"
                 "  --width <pixels>       Viewport width in pixels (default: 1440)\n"
                 "  --height <pixels>      Viewport height in pixels (default: 900)\n"
@@ -48,6 +50,19 @@ void printCatalogUsage() {
         }
         if (argument == "--no-ui") {
             optionsOut.hideUserInterface = true;
+        } else if (argument == "--hide-panel") {
+            optionsOut.hideSidebarPanel = true;
+        } else if (argument == "--ui-tab" && index + 1 < argumentCount) {
+            const std::string_view tabName = argumentValues[++index];
+            if (tabName == "catalogue") {
+                optionsOut.initialSidebarTab = derivean::catalog::CatalogSidebarTabKind::Catalogue;
+            } else if (tabName == "lighting") {
+                optionsOut.initialSidebarTab = derivean::catalog::CatalogSidebarTabKind::Lighting;
+            } else {
+                std::fprintf(stderr, "[catalog] Unknown --ui-tab: %s (expected catalogue or lighting)\n",
+                             argumentValues[index]);
+                return false;
+            }
         } else if (argument == "--clay") {
             optionsOut.clayGeometryMode = true;
         } else if (argument == "--render-all" && index + 1 < argumentCount) {

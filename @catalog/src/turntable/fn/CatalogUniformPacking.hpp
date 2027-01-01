@@ -26,10 +26,7 @@ namespace derivean::catalog {
     const float aspectRatio = safeWidth / safeHeight;
     const float verticalHalfTangent = std::tan(0.5f * camera.verticalFieldOfViewRadians);
 
-    const bool hasMaterialOverride = lighting.materialOverrideClass != catalogMaterialOverrideDefault;
-    const std::uint32_t activeMatterClass = hasMaterialOverride
-                                                ? std::min<std::uint32_t>(lighting.materialOverrideClass, 11U)
-                                                : specimen.defaultMatterClass;
+    const std::uint32_t activeMatterClass = specimen.defaultMatterClass;
     const CatalogMatterOpticalDefaults activeOptics = lookupCatalogMatterOpticalDefaults(activeMatterClass);
 
     const std::uint32_t volumeMode = [&]() noexcept -> std::uint32_t {
@@ -67,7 +64,7 @@ namespace derivean::catalog {
             {
                 static_cast<std::uint32_t>(specimenKind),
                 activeMatterClass,
-                hasMaterialOverride ? 1U : 0U,
+                0U,
                 volumeMode,
             },
         .surfaceGrid = {0U, 0U, static_cast<std::uint32_t>(engine::surfaceExplorer::surfaceCellsPerMeter), 0U},

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "interface/schema/CatalogSidebarTabKind.hpp"
+
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -19,6 +21,8 @@ struct CatalogRuntimeOptions {
     std::optional<float> cameraTargetZOverrideMeters{};
     std::optional<float> sunAzimuthOverrideDegrees{};
     std::optional<float> sunElevationOverrideDegrees{};
+    CatalogSidebarTabKind initialSidebarTab = CatalogSidebarTabKind::Catalogue;
+    bool hideSidebarPanel = false;
     bool hideUserInterface = false;
     bool clayGeometryMode = false;
     std::uint32_t viewportWidthPixels = 1440U;

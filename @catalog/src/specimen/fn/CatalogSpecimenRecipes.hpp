@@ -91,10 +91,7 @@ inline void clearSurficialCover(engine::terrainArchetypes::GeologicalStackRecipe
     using namespace render::sparseSdf;
 
     const CatalogSpecimenDescriptor& specimen = lookupCatalogSpecimen(kind);
-    const bool hasMaterialOverride = lighting.materialOverrideClass != catalogMaterialOverrideDefault;
-    const std::uint32_t activeMatterClass = hasMaterialOverride
-                                                ? std::min<std::uint32_t>(lighting.materialOverrideClass, 11U)
-                                                : specimen.defaultMatterClass;
+    const std::uint32_t activeMatterClass = specimen.defaultMatterClass;
     const CatalogMatterOpticalDefaults activeOptics = lookupCatalogMatterOpticalDefaults(activeMatterClass);
 
     SparseSdfGridUniforms grid{};
@@ -134,9 +131,7 @@ inline void clearSurficialCover(engine::terrainArchetypes::GeologicalStackRecipe
         recipe.talusDepositThicknessMeters = 1.1;
         detail::clearSurficialCover(recipe);
         columnContext.macroCoupling = {0.0f, 0.16f, 0.0f, 0.0f};
-        if (!hasMaterialOverride) {
-            profile = detail::buildStratifiedSedimentaryProfile();
-        }
+        profile = detail::buildStratifiedSedimentaryProfile();
         break;
     case CatalogSpecimenKind::PrismaticColumnCluster:
         recipe = foldedThrustBedrockRecipe;
@@ -177,9 +172,7 @@ inline void clearSurficialCover(engine::terrainArchetypes::GeologicalStackRecipe
         recipe.talusDepositThicknessMeters = 1.45;
         detail::clearSurficialCover(recipe);
         columnContext.macroCoupling = {0.0f, 0.24f, 0.0f, 0.0f};
-        if (!hasMaterialOverride) {
-            profile = detail::buildStratifiedSedimentaryProfile();
-        }
+        profile = detail::buildStratifiedSedimentaryProfile();
         break;
     case CatalogSpecimenKind::RockyRidgeArch:
         recipe = jointedBlockyBedrockRecipe;
@@ -199,9 +192,7 @@ inline void clearSurficialCover(engine::terrainArchetypes::GeologicalStackRecipe
         detail::clearSurficialCover(recipe);
         columnContext.axesChartVectors = {1.0f, 0.0f, 0.5f, 0.35f};
         columnContext.macroCoupling = {0.0f, 0.14f, 0.0f, 0.0f};
-        if (!hasMaterialOverride) {
-            profile = detail::buildStratifiedSedimentaryProfile();
-        }
+        profile = detail::buildStratifiedSedimentaryProfile();
         break;
     case CatalogSpecimenKind::FracturedMaterialBlock:
         recipe = jointedBlockyBedrockRecipe;

@@ -19,6 +19,17 @@ void CatalogApplication::releasePointerCaptureState() noexcept {
     activeDragButton_ = 0U;
 }
 
+void CatalogApplication::toggleSidebarVisibility() {
+    const bool nextSidebarVisible = !userInterface_.sidebarVisible();
+    if (!nextSidebarVisible && sidebarCapturedButton_ != 0U) {
+        if (sidebarCapturedButton_ == SDL_BUTTON_LEFT) {
+            userInterface_.processMouseButton(0, false);
+        }
+        sidebarCapturedButton_ = 0U;
+    }
+    userInterface_.setSidebarVisible(nextSidebarVisible);
+}
+
 void CatalogApplication::handleInteractiveEvent(const SDL_Event& event, SDL_Window* window, bool hideUserInterface,
                                                 bool& runningInOut) {
     if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
@@ -38,11 +49,14 @@ void CatalogApplication::handleInteractiveEvent(const SDL_Event& event, SDL_Wind
         return;
     }
     if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
+        const bool noCommandModifiers = (event.key.mod & (SDL_KMOD_GUI | SDL_KMOD_ALT | SDL_KMOD_CTRL)) == 0U;
         if (event.key.key == SDLK_ESCAPE) {
             runningInOut = false;
-        } else if (event.key.key == SDLK_F) {
+        } else if (event.key.key == SDLK_B && noCommandModifiers && !hideUserInterface) {
+            toggleSidebarVisibility();
+        } else if (event.key.key == SDLK_F && noCommandModifiers) {
             cameraState_ = frameCameraForSpecimen(lookupCatalogSpecimen(activeSpecimen_));
-        } else if (event.key.key == SDLK_C && (event.key.mod & (SDL_KMOD_GUI | SDL_KMOD_ALT | SDL_KMOD_CTRL)) == 0U) {
+        } else if (event.key.key == SDLK_C && noCommandModifiers) {
             toggleClayGeometryMode();
         } else if (event.key.key == SDLK_LEFTBRACKET || event.key.key == SDLK_RIGHTBRACKET) {
             const auto currentIndex = static_cast<std::uint32_t>(activeSpecimen_);
@@ -72,7 +86,7 @@ void CatalogApplication::handleInteractiveEvent(const SDL_Event& event, SDL_Wind
                 panCatalogCamera(cameraState_, deltaHorizontalPixels, deltaVerticalPixels,
                                  static_cast<float>(stageRectangle.h));
             }
-        } else if (!hideUserInterface) {
+        } else if (!hideUserInterface && userInterface_.sidebarVisible()) {
             userInterface_.processPointerMotion(logicalX, logicalY);
         }
         return;
@@ -151,8 +165,7 @@ int CatalogApplication::runInteractive(const CatalogRuntimeOptions& options) {
 
     const auto viewport = render::device::readWindowViewport(window.get());
     if (!viewport || !initializeGraphicsAndSubsystems(window.get(), viewport->pixelWidth, viewport->pixelHeight,
-                                                      render::device::computeWindowPixelDensity(*viewport),
-                                                      options.hideUserInterface)) {
+                                                      render::device::computeWindowPixelDensity(*viewport), options)) {
         return 1;
     }
     SDL_RaiseWindow(window.get());

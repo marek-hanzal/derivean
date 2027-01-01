@@ -35,10 +35,11 @@ class CatalogApplication {
 
     [[nodiscard]] bool initializeGraphicsAndSubsystems(SDL_Window* window, std::uint32_t viewportWidthPixels,
                                                        std::uint32_t viewportHeightPixels, float displayDensityScale,
-                                                       bool hideUserInterface);
+                                                       const CatalogRuntimeOptions& options);
     void shutdownSubsystems() noexcept;
     void selectSpecimen(CatalogSpecimenKind kind);
     void toggleClayGeometryMode();
+    void toggleSidebarVisibility();
     void applyRuntimeCameraAndLightingOverrides(const CatalogRuntimeOptions& options);
     void showToast(std::string_view message, double durationSeconds = 2.0);
     void updateToastExpiry();

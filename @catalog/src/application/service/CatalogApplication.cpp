@@ -1,5 +1,3 @@
-// Cohesive CatalogApplication orchestration (255 lines): owns subsystem lifecycle, specimen & Clay Mode switching,
-// runtime CLI camera/lighting overrides, and frame dispatch across both turntable and macro landscape renderers.
 #include "application/service/CatalogApplication.hpp"
 
 #include "macro-landscape/fn/CatalogMacroLandscapeMath.hpp"
@@ -23,7 +21,7 @@ CatalogApplication::CatalogApplication(std::chrono::steady_clock::time_point pro
 
 bool CatalogApplication::initializeGraphicsAndSubsystems(SDL_Window* window, std::uint32_t viewportWidthPixels,
                                                          std::uint32_t viewportHeightPixels, float displayDensityScale,
-                                                         bool hideUserInterface) {
+                                                         const CatalogRuntimeOptions& options) {
     if (!graphicsDevice_.initialize(window)) {
         std::fprintf(stderr, "[catalog] GraphicsDevice initialization failed.\n");
         return false;
@@ -39,7 +37,7 @@ bool CatalogApplication::initializeGraphicsAndSubsystems(SDL_Window* window, std
         shutdownSubsystems();
         return false;
     }
-    if (!hideUserInterface) {
+    if (!options.hideUserInterface) {
         CatalogUserInterfaceCallbacks callbacks{
             .onSelectSpecimen =
                 [this](CatalogSpecimenKind kind) {
@@ -67,19 +65,6 @@ bool CatalogApplication::initializeGraphicsAndSubsystems(SDL_Window* window, std
                     lightingState_.surfaceWetness = std::clamp(wetness, 0.0f, 1.0f);
                     userInterface_.synchronizeControls(activeSpecimen_, lightingState_);
                 },
-            .onSelectMaterialOverride =
-                [this](std::uint32_t matterClass) {
-                    lightingState_.materialOverrideClass = matterClass;
-                    userInterface_.synchronizeControls(activeSpecimen_, lightingState_);
-                },
-            .onRequestFrameCamera =
-                [this]() {
-                    cameraState_ = frameCameraForSpecimen(lookupCatalogSpecimen(activeSpecimen_));
-                },
-            .onToggleClayGeometryMode =
-                [this]() {
-                    toggleClayGeometryMode();
-                },
         };
         if (!userInterface_.initialize(graphicsDevice_, viewportWidthPixels, viewportHeightPixels, displayDensityScale,
                                        std::move(callbacks))) {
@@ -87,12 +72,14 @@ bool CatalogApplication::initializeGraphicsAndSubsystems(SDL_Window* window, std
             shutdownSubsystems();
             return false;
         }
+        userInterface_.setActiveTab(options.initialSidebarTab);
+        userInterface_.setSidebarVisible(!options.hideSidebarPanel);
         userInterface_.synchronizeControls(activeSpecimen_, lightingState_);
     }
 
     startupMilliseconds_ =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - processStartClock_).count();
-    if (!hideUserInterface) {
+    if (!options.hideUserInterface) {
         userInterface_.updateTelemetry(smoothedFramesPerSecond_, smoothedFrameMilliseconds_, startupMilliseconds_);
     }
     return true;

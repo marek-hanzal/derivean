@@ -5,103 +5,81 @@
 </head>
 <body>
     <div id="sidebarPanel">
-        <div id="sidebarHeader">
-            <div class="eyebrow">DERIVEAN LOOKDEV</div>
-            <div id="catalogTitle">Archetype Catalog</div>
-            <div class="caption">Zero-planet production shader turntable</div>
-        </div>
-
-        <div class="sectionGroup">
-            <div class="sectionTitle">INDIVIDUAL PIECES</div>
-            <button id="specimen_rock_boulder" class="specimenButton chosen">Standalone Rock Boulder</button>
-            <button id="specimen_faceted_cliff_block" class="specimenButton">Sharp Faceted Cliff Block</button>
-            <button id="specimen_pebble_cobble" class="specimenButton">Pebble &amp; Cobble Cluster</button>
-            <button id="specimen_fractured_prism_column" class="specimenButton">Fractured Hexagonal Prism</button>
-        </div>
-
-        <div class="sectionGroup">
-            <div class="sectionTitle">LOCAL 3D LANDFORMS</div>
-            <button id="specimen_sandstone_pillar_tower" class="specimenButton">Sandstone Pillar Tower</button>
-            <button id="specimen_prismatic_cluster" class="specimenButton">Prismatic Column Cluster</button>
-            <button id="specimen_stratified_canyon_wall" class="specimenButton">Stratified Canyon Wall</button>
-            <button id="specimen_rocky_ridge_arch" class="specimenButton">Rocky Ridge &amp; Arch</button>
-        </div>
-
-        <div class="sectionGroup">
-            <div class="sectionTitle">MATERIAL SPECIMENS</div>
-            <button id="specimen_material_sphere" class="specimenButton">Material Sphere</button>
-            <button id="specimen_material_slab" class="specimenButton">Flat Material Slab</button>
-            <button id="specimen_fractured_material_block" class="specimenButton">Fractured Material Block</button>
-        </div>
-
-        <div class="sectionGroup">
-            <div class="sectionTitle">MACRO LANDSCAPES</div>
-            <button id="specimen_macro_alpine_massif" class="specimenButton">Alpine Branching Massif</button>
-            <button id="specimen_macro_eroded_highlands" class="specimenButton">Broad Eroded Highlands</button>
-            <button id="specimen_macro_faulted_tableland" class="specimenButton">Faulted Tableland Massif</button>
-            <button id="specimen_macro_caldera_cone" class="specimenButton">Caldera Cone Massif</button>
-            <button id="specimen_macro_alluvial_basin" class="specimenButton">Alluvial Valley &amp; Delta</button>
-            <button id="specimen_macro_coastal_headland" class="specimenButton">Coastal Cliffs &amp; Embayments</button>
-            <button id="specimen_macro_aeolian_dunes" class="specimenButton">Aeolian Dune Field</button>
-            <button id="specimen_macro_effusive_fissure" class="specimenButton">Fissure Flows &amp; Landslide</button>
-            <button id="specimen_macro_soluble_towers" class="specimenButton">Dissolution Towers &amp; Sinkholes</button>
-            <button id="specimen_macro_exfoliation_dome" class="specimenButton">Exfoliation Dome &amp; Frost Scarps</button>
-        </div>
-
-        <div class="sectionGroup">
-            <div class="sectionTitle">LIGHTING &amp; ENVIRONMENT</div>
-            <div class="presetRow">
-                <button id="preset_noon" class="chipButton">Noon</button>
-                <button id="preset_goldenHour" class="chipButton">Golden</button>
-                <button id="preset_backlight" class="chipButton">Backlight</button>
+        <div id="sidebarTabBar">
+            <div id="sidebarTabTrack">
+                <button id="catalogueTabButton" class="sidebarTabButton chosen">Catalogue</button>
+                <button id="lightingTabButton" class="sidebarTabButton">Lighting</button>
             </div>
-            <div class="sliderBlock">
-                <div class="sliderHeader">
-                    <div class="sliderLabel">Sun Azimuth</div>
-                    <div id="sunAzimuthValue" class="sliderValue">42°</div>
+        </div>
+
+        <div id="catalogueTabPane" class="sidebarTabPane">
+            <div class="sectionGroup">
+                <div class="sectionTitle">MESO / MACRO LANDSCAPES</div>
+                <button id="specimen_macro_alpine_massif" class="specimenButton">Alpine Branching Massif</button>
+                <button id="specimen_macro_eroded_highlands" class="specimenButton">Broad Eroded Highlands</button>
+                <button id="specimen_macro_faulted_tableland" class="specimenButton">Faulted Tableland Massif</button>
+                <button id="specimen_macro_caldera_cone" class="specimenButton">Caldera Cone Massif</button>
+                <button id="specimen_macro_alluvial_basin" class="specimenButton">Alluvial Valley &amp; Delta</button>
+                <button id="specimen_macro_coastal_headland" class="specimenButton">Coastal Cliffs &amp; Embayments</button>
+                <button id="specimen_macro_aeolian_dunes" class="specimenButton">Aeolian Dune Field</button>
+                <button id="specimen_macro_effusive_fissure" class="specimenButton">Fissure Flows &amp; Landslide</button>
+                <button id="specimen_macro_soluble_towers" class="specimenButton">Dissolution Towers &amp; Sinkholes</button>
+                <button id="specimen_macro_exfoliation_dome" class="specimenButton">Exfoliation Dome &amp; Frost Scarps</button>
+            </div>
+
+            <div class="sectionGroup">
+                <div class="sectionTitle">LOCAL 3D LANDFORMS</div>
+                <button id="specimen_sandstone_pillar_tower" class="specimenButton">Sandstone Pillar Tower</button>
+                <button id="specimen_prismatic_cluster" class="specimenButton">Prismatic Column Cluster</button>
+                <button id="specimen_stratified_canyon_wall" class="specimenButton">Stratified Canyon Wall</button>
+                <button id="specimen_rocky_ridge_arch" class="specimenButton">Rocky Ridge &amp; Arch</button>
+            </div>
+
+            <div class="sectionGroup">
+                <div class="sectionTitle">INDIVIDUAL PIECES</div>
+                <button id="specimen_rock_boulder" class="specimenButton chosen">Standalone Rock Boulder</button>
+                <button id="specimen_faceted_cliff_block" class="specimenButton">Sharp Faceted Cliff Block</button>
+                <button id="specimen_pebble_cobble" class="specimenButton">Pebble &amp; Cobble Cluster</button>
+                <button id="specimen_fractured_prism_column" class="specimenButton">Fractured Hexagonal Prism</button>
+            </div>
+
+            <div class="sectionGroup">
+                <div class="sectionTitle">MATERIAL SPECIMENS</div>
+                <button id="specimen_material_sphere" class="specimenButton">Material Sphere</button>
+                <button id="specimen_material_slab" class="specimenButton">Flat Material Slab</button>
+                <button id="specimen_fractured_material_block" class="specimenButton">Fractured Material Block</button>
+            </div>
+        </div>
+
+        <div id="lightingTabPane" class="sidebarTabPane hidden">
+            <div class="sectionGroup">
+                <div class="sectionTitle">LIGHTING &amp; ENVIRONMENT</div>
+                <div class="presetRow">
+                    <button id="preset_noon" class="chipButton">Noon</button>
+                    <button id="preset_goldenHour" class="chipButton">Golden</button>
+                    <button id="preset_backlight" class="chipButton">Backlight</button>
                 </div>
-                <input type="range" id="sunAzimuthSlider" min="0" max="360" step="1" value="42"/>
-            </div>
-            <div class="sliderBlock">
-                <div class="sliderHeader">
-                    <div class="sliderLabel">Sun Elevation</div>
-                    <div id="sunElevationValue" class="sliderValue">36°</div>
+                <div class="sliderBlock">
+                    <div class="sliderHeader">
+                        <div class="sliderLabel">Sun Azimuth</div>
+                        <div id="sunAzimuthValue" class="sliderValue">42°</div>
+                    </div>
+                    <input type="range" id="sunAzimuthSlider" min="0" max="360" step="1" value="42"/>
                 </div>
-                <input type="range" id="sunElevationSlider" min="5" max="85" step="1" value="36"/>
-            </div>
-            <div class="sliderBlock">
-                <div class="sliderHeader">
-                    <div class="sliderLabel">Surface Wetness</div>
-                    <div id="surfaceWetnessValue" class="sliderValue">0.00</div>
+                <div class="sliderBlock">
+                    <div class="sliderHeader">
+                        <div class="sliderLabel">Sun Elevation</div>
+                        <div id="sunElevationValue" class="sliderValue">36°</div>
+                    </div>
+                    <input type="range" id="sunElevationSlider" min="5" max="85" step="1" value="36"/>
                 </div>
-                <input type="range" id="surfaceWetnessSlider" min="0" max="100" step="1" value="0"/>
-            </div>
-        </div>
-
-        <div class="sectionGroup">
-            <div class="sectionTitle">MATERIAL OVERRIDE</div>
-            <div class="materialGrid">
-                <button id="material_default" class="chipButton chosen">Preset</button>
-                <button id="material_0" class="chipButton">Granite</button>
-                <button id="material_1" class="chipButton">Sandstone</button>
-                <button id="material_2" class="chipButton">Mafic</button>
-                <button id="material_3" class="chipButton">Limestone</button>
-                <button id="material_4" class="chipButton">Shale</button>
-                <button id="material_5" class="chipButton">Evaporite</button>
-                <button id="material_6" class="chipButton">Talus</button>
-                <button id="material_7" class="chipButton">Clay Soil</button>
-                <button id="material_8" class="chipButton">Sand</button>
-                <button id="material_9" class="chipButton">Turf Moss</button>
-                <button id="material_10" class="chipButton">Snow Firn</button>
-                <button id="material_11" class="chipButton">Blue Ice</button>
-            </div>
-        </div>
-
-        <div class="sectionGroup">
-            <div class="sectionTitle">ACTIONS</div>
-            <div class="actionRow">
-                <button id="action_clayMode" class="chipButton">Clay [C]</button>
-                <button id="action_frame" class="chipButton">Frame [F]</button>
+                <div class="sliderBlock">
+                    <div class="sliderHeader">
+                        <div class="sliderLabel">Surface Wetness</div>
+                        <div id="surfaceWetnessValue" class="sliderValue">0.00</div>
+                    </div>
+                    <input type="range" id="surfaceWetnessSlider" min="0" max="100" step="1" value="0"/>
+                </div>
             </div>
         </div>
     </div>
@@ -122,7 +100,7 @@
             <div id="toastBannerText"></div>
         </div>
 
-        <div id="shortcutBar">Left-Drag Orbit · Right-Drag Pan · Wheel Zoom · C Clay · F Frame</div>
+        <div id="shortcutBar">B Panel · C Clay · F Frame</div>
     </div>
 </body>
 </rml>

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "interface/schema/CatalogSidebarTabKind.hpp"
 #include "interface/service/CatalogUserInterface.hpp"
 #include "specimen/constant/CatalogSpecimenTable.hpp"
 
@@ -9,15 +10,27 @@
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/StringUtilities.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
+#include <optional>
 #include <string>
 #include <string_view>
 
 namespace derivean::catalog::detail {
 
 inline constexpr std::string_view specimenButtonPrefix = "specimen_";
-inline constexpr std::string_view materialButtonPrefix = "material_";
+
+struct CatalogSidebarTabBinding {
+    CatalogSidebarTabKind tabKind = CatalogSidebarTabKind::Catalogue;
+    std::string_view buttonIdentifier{};
+    std::string_view paneIdentifier{};
+};
+
+inline constexpr std::array<CatalogSidebarTabBinding, 2U> catalogSidebarTabBindings{{
+    {CatalogSidebarTabKind::Catalogue, "catalogueTabButton", "catalogueTabPane"},
+    {CatalogSidebarTabKind::Lighting, "lightingTabButton", "lightingTabPane"},
+}};
 
 inline void setElementText(Rml::ElementDocument& document, const char* elementIdentifier, std::string_view text) {
     if (Rml::Element* element = document.GetElementById(elementIdentifier); element != nullptr) {
@@ -25,10 +38,15 @@ inline void setElementText(Rml::ElementDocument& document, const char* elementId
     }
 }
 
-inline void setElementChosenClass(Rml::ElementDocument& document, const std::string& elementIdentifier, bool chosen) {
-    if (Rml::Element* element = document.GetElementById(elementIdentifier); element != nullptr) {
-        element->SetClass("chosen", chosen);
+inline void setElementClass(Rml::ElementDocument& document, std::string_view elementIdentifier,
+                            std::string_view className, bool enabled) {
+    if (Rml::Element* element = document.GetElementById(std::string(elementIdentifier)); element != nullptr) {
+        element->SetClass(std::string(className), enabled);
     }
+}
+
+inline void setElementChosenClass(Rml::ElementDocument& document, std::string_view elementIdentifier, bool chosen) {
+    setElementClass(document, elementIdentifier, "chosen", chosen);
 }
 
 inline void setRangeSliderValue(Rml::ElementDocument& document, const char* elementIdentifier, int value) {
@@ -37,6 +55,24 @@ inline void setRangeSliderValue(Rml::ElementDocument& document, const char* elem
             inputElement->SetValue(std::to_string(value));
         }
     }
+}
+
+[[nodiscard]] inline std::optional<CatalogSidebarTabKind> findCatalogSidebarTabFromClickEvent(
+    Rml::Event& event) noexcept {
+    if (event.GetId() != Rml::EventId::Click) {
+        return std::nullopt;
+    }
+    const Rml::Element* targetElement = event.GetTargetElement();
+    if (targetElement == nullptr) {
+        return std::nullopt;
+    }
+    const std::string_view identifier = targetElement->GetId();
+    for (const CatalogSidebarTabBinding& binding : catalogSidebarTabBindings) {
+        if (binding.buttonIdentifier == identifier) {
+            return binding.tabKind;
+        }
+    }
+    return std::nullopt;
 }
 
 inline void dispatchCatalogInterfaceEvent(Rml::Event& event, const CatalogUserInterfaceCallbacks& callbacks) {
@@ -59,18 +95,6 @@ inline void dispatchCatalogInterfaceEvent(Rml::Event& event, const CatalogUserIn
             callbacks.onSelectLightingPreset(CatalogLightingPreset::GoldenHour);
         } else if (identifier == "preset_backlight" && callbacks.onSelectLightingPreset) {
             callbacks.onSelectLightingPreset(CatalogLightingPreset::Backlight);
-        } else if (identifier == "material_default" && callbacks.onSelectMaterialOverride) {
-            callbacks.onSelectMaterialOverride(catalogMaterialOverrideDefault);
-        } else if (identifier.starts_with(materialButtonPrefix) && callbacks.onSelectMaterialOverride) {
-            const std::string suffix = identifier.substr(materialButtonPrefix.size());
-            const auto classValue = static_cast<std::uint32_t>(std::strtoul(suffix.c_str(), nullptr, 10));
-            if (classValue < 12U) {
-                callbacks.onSelectMaterialOverride(classValue);
-            }
-        } else if (identifier == "action_frame" && callbacks.onRequestFrameCamera) {
-            callbacks.onRequestFrameCamera();
-        } else if (identifier == "action_clayMode" && callbacks.onToggleClayGeometryMode) {
-            callbacks.onToggleClayGeometryMode();
         }
     } else if (event.GetId() == Rml::EventId::Change) {
         const auto* inputElement = dynamic_cast<Rml::ElementFormControlInput*>(targetElement);

@@ -1,4 +1,4 @@
-// Cohesive canonical catalog specimen and material-choice descriptor table (430 lines): defines all 21 lookdev
+// Cohesive canonical catalog specimen descriptor table (423 lines): defines all 21 lookdev
 // turntable and 10x10 km macro landscape presets, default camera framing, and CLI identifier lookup.
 #pragma once
 
@@ -369,27 +369,6 @@ inline constexpr std::array<CatalogSpecimenDescriptor, catalogSpecimenCount> cat
         .isMacroLandscape = true,
         .macroReliefRegimeIndex = 9U,
     },
-}};
-
-struct CatalogMaterialChoiceDescriptor {
-    std::uint32_t matterClass = 0U;
-    std::string_view identifier{};
-    std::string_view label{};
-};
-
-inline constexpr std::array<CatalogMaterialChoiceDescriptor, 12U> catalogMaterialChoiceTable{{
-    {engine::surfaceExplorer::surfaceMatterClassIgneousGranite, "granite", "Granite"},
-    {engine::surfaceExplorer::surfaceMatterClassSandstoneSedimentary, "sandstone", "Sandstone"},
-    {engine::surfaceExplorer::surfaceMatterClassMaficCrystalline, "mafic", "Mafic"},
-    {engine::surfaceExplorer::surfaceMatterClassCarbonateLimestone, "limestone", "Limestone"},
-    {engine::surfaceExplorer::surfaceMatterClassShaleFine, "shale", "Shale"},
-    {engine::surfaceExplorer::surfaceMatterClassEvaporiteSalt, "evaporite", "Evaporite"},
-    {engine::surfaceExplorer::surfaceMatterClassTalusScree, "talus", "Talus"},
-    {engine::surfaceExplorer::surfaceMatterClassSoilClayLoam, "soil", "Clay Soil"},
-    {engine::surfaceExplorer::surfaceMatterClassSandAeolian, "sand", "Sand"},
-    {engine::surfaceExplorer::surfaceMatterClassOrganicTurfMoss, "moss", "Turf Moss"},
-    {engine::surfaceExplorer::surfaceMatterClassSnowFirn, "snow", "Snow Firn"},
-    {engine::surfaceExplorer::surfaceMatterClassGlacialBlueIce, "ice", "Blue Ice"},
 }};
 
 [[nodiscard]] inline const CatalogSpecimenDescriptor& lookupCatalogSpecimen(CatalogSpecimenKind kind) noexcept {

@@ -9,6 +9,7 @@
 #include <cmath>
 #include <format>
 #include <string>
+#include <string_view>
 
 namespace derivean::catalog {
 
@@ -20,8 +21,12 @@ bool CatalogUserInterface::initialize(const render::device::GraphicsDevice& grap
                                       std::uint32_t viewportWidthPixels, std::uint32_t viewportHeightPixels,
                                       float displayDensityScale, CatalogUserInterfaceCallbacks callbacks) {
     callbacks_ = std::move(callbacks);
-    return host_.initialize(graphicsDevice, &fileBackend_, "derivean-catalog", "catalog.rml", viewportWidthPixels,
-                            viewportHeightPixels, displayDensityScale, this, true);
+    if (!host_.initialize(graphicsDevice, &fileBackend_, "derivean-catalog", "catalog.rml", viewportWidthPixels,
+                          viewportHeightPixels, displayDensityScale, this, true)) {
+        return false;
+    }
+    applySidebarPresentation();
+    return true;
 }
 
 void CatalogUserInterface::shutdown() noexcept {
@@ -31,6 +36,30 @@ void CatalogUserInterface::shutdown() noexcept {
 void CatalogUserInterface::resizeViewport(std::uint32_t viewportWidthPixels, std::uint32_t viewportHeightPixels,
                                           float displayDensityScale) {
     host_.resizeViewport(viewportWidthPixels, viewportHeightPixels, displayDensityScale);
+}
+
+void CatalogUserInterface::applySidebarPresentation() {
+    Rml::ElementDocument* document = host_.document();
+    if (document == nullptr) {
+        return;
+    }
+    for (const detail::CatalogSidebarTabBinding& binding : detail::catalogSidebarTabBindings) {
+        const bool isActive = binding.tabKind == activeTabKind_;
+        detail::setElementChosenClass(*document, binding.buttonIdentifier, isActive);
+        detail::setElementClass(*document, binding.paneIdentifier, "hidden", !isActive);
+    }
+    detail::setElementClass(*document, "sidebarPanel", "sidebarHidden", !sidebarVisible_);
+    detail::setElementClass(*document, "stageOverlay", "sidebarHidden", !sidebarVisible_);
+}
+
+void CatalogUserInterface::setActiveTab(CatalogSidebarTabKind activeTabKind) {
+    activeTabKind_ = activeTabKind;
+    applySidebarPresentation();
+}
+
+void CatalogUserInterface::setSidebarVisible(bool sidebarVisible) {
+    sidebarVisible_ = sidebarVisible;
+    applySidebarPresentation();
 }
 
 void CatalogUserInterface::synchronizeControls(CatalogSpecimenKind activeSpecimen,
@@ -63,16 +92,6 @@ void CatalogUserInterface::synchronizeControls(CatalogSpecimenKind activeSpecime
     detail::setElementText(*document, "sunElevationValue", std::format("{}°", elevationRounded));
     detail::setElementText(*document, "surfaceWetnessValue", std::format("{:.2f}", lightingState.surfaceWetness));
 
-    detail::setElementChosenClass(*document, "material_default",
-                                  lightingState.materialOverrideClass == catalogMaterialOverrideDefault);
-    for (std::uint32_t materialClass = 0U; materialClass < 12U; ++materialClass) {
-        detail::setElementChosenClass(*document,
-                                      std::string(detail::materialButtonPrefix) + std::to_string(materialClass),
-                                      lightingState.materialOverrideClass == materialClass);
-    }
-
-    detail::setElementChosenClass(*document, "action_clayMode", lightingState.clayGeometryMode);
-
     const CatalogSpecimenDescriptor& activeDescriptor = lookupCatalogSpecimen(activeSpecimen);
     detail::setElementText(*document, "specimenBadgeTitle", activeDescriptor.displayName);
     detail::setElementText(*document, "specimenBadgeSubtitle", activeDescriptor.subtitle);
@@ -82,16 +101,14 @@ void CatalogUserInterface::synchronizeControls(CatalogSpecimenKind activeSpecime
                                std::format("Domain {:.1f} x {:.1f} x {:.1f} km · {}", fullDimensions.x * 0.001f,
                                            fullDimensions.y * 0.001f, fullDimensions.z * 0.001f,
                                            lightingState.clayGeometryMode ? "CLAY" : "Relief Tint"));
-        detail::setElementText(*document, "shortcutBar",
-                               "Left-Drag Orbit · Right-Drag Pan · Wheel Zoom · WASD/QE Fly · C Clay · F Frame");
+        detail::setElementText(*document, "shortcutBar", "B Panel · C Clay · F Frame · WASD/QE Fly");
     } else {
         const std::string_view claySuffix =
             lightingState.clayGeometryMode ? std::string_view{" · CLAY"} : std::string_view{};
         detail::setElementText(*document, "specimenBadgeDimensions",
                                std::format("Bounds {:.1f} x {:.1f} x {:.1f} m{}", fullDimensions.x, fullDimensions.y,
                                            fullDimensions.z, claySuffix));
-        detail::setElementText(*document, "shortcutBar",
-                               "Left-Drag Orbit · Right-Drag Pan · Wheel Zoom · C Clay · F Frame");
+        detail::setElementText(*document, "shortcutBar", "B Panel · C Clay · F Frame");
     }
     suppressingElementEvents_ = false;
 }
@@ -125,7 +142,7 @@ SDL_Rect CatalogUserInterface::computeTurntableViewportPixelsForTarget(std::uint
                                                                        bool hideUserInterface) const noexcept {
     const int safeWidth = static_cast<int>(std::max(targetWidthPixels, 1U));
     const int safeHeight = static_cast<int>(std::max(targetHeightPixels, 1U));
-    if (hideUserInterface) {
+    if (hideUserInterface || !sidebarVisible_) {
         return SDL_Rect{0, 0, safeWidth, safeHeight};
     }
     const int clampedSidebar = detail::computeClampedSidebarPixels(
@@ -139,6 +156,9 @@ SDL_Rect CatalogUserInterface::computeTurntableViewportPixels(bool hideUserInter
 }
 
 bool CatalogUserInterface::isPointInsideSidebar(float logicalX) const noexcept {
+    if (!sidebarVisible_) {
+        return false;
+    }
     const int clampedSidebar = detail::computeClampedSidebarPixels(
         host_.viewportWidthPixels(), host_.displayDensityScale(), sidebarWidthDensityPixels);
     return logicalX >= 0.0f &&
@@ -166,9 +186,14 @@ void CatalogUserInterface::finishFrameSubmission(bool wasSubmitted) noexcept {
 }
 
 void CatalogUserInterface::ProcessEvent(Rml::Event& event) {
-    if (!suppressingElementEvents_) {
-        detail::dispatchCatalogInterfaceEvent(event, callbacks_);
+    if (suppressingElementEvents_) {
+        return;
     }
+    if (const auto selectedTab = detail::findCatalogSidebarTabFromClickEvent(event); selectedTab) {
+        setActiveTab(*selectedTab);
+        return;
+    }
+    detail::dispatchCatalogInterfaceEvent(event, callbacks_);
 }
 
 } // namespace derivean::catalog
