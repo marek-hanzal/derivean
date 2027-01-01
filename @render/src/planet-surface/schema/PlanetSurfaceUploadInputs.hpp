@@ -31,6 +31,10 @@ namespace prismaticMeshlets {
 class PrismaticColumnMeshletRenderer;
 }
 
+namespace adaptiveTerrain {
+class AdaptiveTerrainRenderer;
+}
+
 namespace sparseSdf {
 class SparseSignedDistanceRenderer;
 }
@@ -49,6 +53,7 @@ struct PlanetSurfaceUploadInputs {
     bool allowProgressiveChunkStreaming = false;
     terrain::meso_evolution::LiveMesoSurfaceTilePoolBindings liveMesoTilePoolBindings{};
     sparseSdf::SparseSignedDistanceRenderer* sparseSignedDistanceRenderer = nullptr;
+    adaptiveTerrain::AdaptiveTerrainRenderer* adaptiveTerrainRenderer = nullptr;
     gpuMeshlets::GpuTerrainMeshletRenderer* gpuTerrainMeshletRenderer = nullptr;
     prismaticMeshlets::PrismaticColumnMeshletRenderer* prismaticColumnMeshletRenderer = nullptr;
     gpuFluid::GpuFluidRenderer* gpuFluidRenderer = nullptr;
@@ -61,6 +66,8 @@ struct PlanetSurfaceUploadInputs {
     const PlanetSurfaceUniforms* surfaceUniforms = nullptr;
     core::WorkQueue* workQueue = nullptr;
     double radiusMeters = 0.0;
+    float verticalFieldOfViewRadians = 1.04719755f;
+    std::uint32_t viewportHeightPixels = 720U;
     const PlanetSurfaceDrawOptions* drawOptions = nullptr;
 };
 

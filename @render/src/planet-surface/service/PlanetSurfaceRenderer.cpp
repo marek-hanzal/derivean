@@ -31,6 +31,7 @@ void PlanetSurfaceRenderer::releaseSurfaceResources() noexcept {
     gpuFluidRenderer_.release();
     prismaticColumnMeshletRenderer_.release();
     gpuTerrainMeshletRenderer_.release();
+    adaptiveTerrainRenderer_.release();
     sparseSignedDistanceRenderer_.release();
     liveMesoSurfaceTilePool_.shutdown();
     sdfGlobalIlluminationRenderer_.release();
@@ -92,6 +93,7 @@ bool PlanetSurfaceRenderer::ensureSurfaceResourcesInitialized() {
         !sdfGlobalIlluminationRenderer_.initialize(graphicsDevice) ||
         !liveMesoSurfaceTilePool_.initialize(device_, liveMesoErrorMessage) ||
         !sparseSignedDistanceRenderer_.initialize(graphicsDevice) ||
+        !adaptiveTerrainRenderer_.initialize(graphicsDevice) ||
         !gpuTerrainMeshletRenderer_.initialize(graphicsDevice) ||
         !prismaticColumnMeshletRenderer_.initialize(graphicsDevice) || !gpuFluidRenderer_.initialize(graphicsDevice) ||
         !gpuSurfelRenderer_.initialize(graphicsDevice) || !proceduralPbrTextureCache_.initialize(graphicsDevice) ||
@@ -162,6 +164,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .allowProgressiveChunkStreaming = options.allowProgressiveChunkStreaming,
         .liveMesoTilePoolBindings = liveMesoBindings,
         .sparseSignedDistanceRenderer = &sparseSignedDistanceRenderer_,
+        .adaptiveTerrainRenderer = &adaptiveTerrainRenderer_,
         .gpuTerrainMeshletRenderer = &gpuTerrainMeshletRenderer_,
         .prismaticColumnMeshletRenderer = &prismaticColumnMeshletRenderer_,
         .gpuFluidRenderer = &gpuFluidRenderer_,
@@ -174,6 +177,10 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .surfaceUniforms = &preparedFrame.surfaceUniforms,
         .workQueue = activeWorkQueue,
         .radiusMeters = radiusMeters,
+        .verticalFieldOfViewRadians = preparedFrame.verticalFieldOfViewRadians,
+        .viewportHeightPixels = options.viewport
+                                    ? static_cast<std::uint32_t>(std::max(options.viewport->h, 1))
+                                    : (options.depthTargetHeightPixels > 0U ? options.depthTargetHeightPixels : 720U),
         .drawOptions = &options,
     };
     if (!uploadPlanetSurfaceFrameResources(uploadInputs, clockAndExposure_.lastUploadedGeometryBytes,
@@ -196,6 +203,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .oceanWaveFieldTextures = &oceanWaveFieldTextures_,
         .atmosphereLookupTextures = &atmosphereLookupTextures_,
         .dynamicVoxelRenderer = &dynamicVoxelRenderer_,
+        .adaptiveTerrainRenderer = &adaptiveTerrainRenderer_,
         .gpuTerrainMeshletRenderer = &gpuTerrainMeshletRenderer_,
         .prismaticColumnMeshletRenderer = &prismaticColumnMeshletRenderer_,
         .gpuFluidRenderer = &gpuFluidRenderer_,
@@ -235,6 +243,7 @@ void PlanetSurfaceRenderer::finishSubmission(bool wasSubmitted) noexcept {
     if (!surfaceResourcesInitialized_) {
         return;
     }
+    adaptiveTerrainRenderer_.finishSubmission(wasSubmitted);
     gpuTerrainMeshletRenderer_.finishSubmission(wasSubmitted);
     prismaticColumnMeshletRenderer_.finishSubmission(wasSubmitted);
     gpuFluidRenderer_.finishSubmission(wasSubmitted);

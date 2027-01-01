@@ -2,6 +2,7 @@
 // GTAO, Visibility Buffer, TAA, Band A Sparse SDF, 1-bounce SDF GI, PBR cache, meshlets, fluid, surfels, bloom).
 #pragma once
 
+#include "adaptive-terrain/service/AdaptiveTerrainRenderer.hpp"
 #include "cascade-shadows/service/CascadeShadowRenderer.hpp"
 #include "gpu-fluid/service/GpuFluidRenderer.hpp"
 #include "gpu-meshlets/service/GpuTerrainMeshletRenderer.hpp"
@@ -321,6 +322,7 @@ class PlanetSurfaceRenderer {
     sdfGlobalIllumination::SdfGlobalIlluminationRenderer sdfGlobalIlluminationRenderer_{};
     terrain::meso_evolution::LiveMesoSurfaceTilePool liveMesoSurfaceTilePool_{};
     sparseSdf::SparseSignedDistanceRenderer sparseSignedDistanceRenderer_{};
+    adaptiveTerrain::AdaptiveTerrainRenderer adaptiveTerrainRenderer_{};
     gpuMeshlets::GpuTerrainMeshletRenderer gpuTerrainMeshletRenderer_{};
     prismaticMeshlets::PrismaticColumnMeshletRenderer prismaticColumnMeshletRenderer_{};
     gpuFluid::GpuFluidRenderer gpuFluidRenderer_{};

@@ -1,0 +1,205 @@
+// Unified Adaptive GPU Terrain Quadtree Subdivider (0.5 m at feet .. 524 km planetary horizon in ONE tree):
+// Frustum-culls offscreen branches early and allocates triangle density by screen-space projected error weighted by
+// local terrain relief & curvature (high detail on canyon rims & silhouettes, minimal triangles on flat plains).
+#include "adaptive-terrain/AdaptiveTerrainShared.slang"
+#include "gpu-meshlets/GpuTerrainMeshletSampling.slang"
+#include "planet-surface/PlanetChartProjectionCommon.slang"
+
+#ifdef DERIVEAN_DXIL
+Sampler2DArray mesoElevationDeltaArray : register(t0, space0) : register(s0, space0);
+ByteAddressBuffer columnContextClipmap : register(t1, space0);
+ByteAddressBuffer inputQuadtreeNodes : register(t2, space0);
+RWStructuredBuffer<AdaptiveTerrainQuadtreeNode> outputQuadtreeNodes : register(u0, space1);
+RWStructuredBuffer<AdaptiveTerrainQuadtreeNode> leafPatchNodes : register(u1, space1);
+RWStructuredBuffer<uint> quadtreeCounters : register(u2, space1);
+ConstantBuffer<SparseSdfGridUniforms> gridUniforms : register(b0, space2);
+ConstantBuffer<MesoTilePoolUniforms> mesoTilePoolUniforms : register(b1, space2);
+ConstantBuffer<AdaptiveTerrainSubdivideUniforms> subdivideUniforms : register(b2, space2);
+#else
+ConstantBuffer<SparseSdfGridUniforms> gridUniforms;
+ConstantBuffer<MesoTilePoolUniforms> mesoTilePoolUniforms;
+ConstantBuffer<AdaptiveTerrainSubdivideUniforms> subdivideUniforms;
+Sampler2DArray mesoElevationDeltaArray;
+StructuredBuffer<GpuColumnContextCell> columnContextClipmap;
+StructuredBuffer<AdaptiveTerrainQuadtreeNode> inputQuadtreeNodes;
+RWStructuredBuffer<AdaptiveTerrainQuadtreeNode> outputQuadtreeNodes;
+RWStructuredBuffer<AdaptiveTerrainQuadtreeNode> leafPatchNodes;
+RWStructuredBuffer<uint> quadtreeCounters;
+#endif
+
+// Counter layout in quadtreeCounters (32 uints = 128 bytes):
+// [0..4]   : SDL_GPUIndexedIndirectDrawCommand {576, leafCount, 0, 0, 0} (byte offset 0)
+// [5..21]  : per-level queue counts for levels 0..16
+// [24..26] : SDL_GPUIndirectDispatchCommand {leafCount, 1, 1} (byte offset 96, 16-byte aligned)
+// [27]     : total split count (diagnostics)
+static const uint adaptiveTerrainIndirectDispatchWordOffset = 24u;
+
+AdaptiveTerrainQuadtreeNode loadInputQuadtreeNode(uint nodeIndex) {
+#ifdef DERIVEAN_DXIL
+    return inputQuadtreeNodes.Load<AdaptiveTerrainQuadtreeNode>(nodeIndex * 16u);
+#else
+    return inputQuadtreeNodes[nodeIndex];
+#endif
+}
+
+void emitLeafPatchSafe(AdaptiveTerrainQuadtreeNode node) {
+    uint leafSlot = 0u;
+    InterlockedAdd(quadtreeCounters[1u], 1u, leafSlot);
+    if (leafSlot < adaptiveTerrainMaximumLeafPatches) {
+        leafPatchNodes[leafSlot] = node;
+    }
+}
+
+float sampleAdaptiveElevationPoint(float2 chartPositionMeters, float spacingHintMeters) {
+    float unusedSlope = 0.0;
+    uint unusedMolten = 0u;
+    return sampleTerrainMeshletSolidElevationMeters(
+        columnContextClipmap, gridUniforms, mesoElevationDeltaArray, mesoTilePoolUniforms, chartPositionMeters,
+        spacingHintMeters, unusedSlope, unusedMolten);
+}
+
+[numthreads(64, 1, 1)]
+[shader("compute")]
+void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
+    const uint passMode = subdivideUniforms.passModeLevelAndLimits.x;
+    const uint currentLevel = subdivideUniforms.passModeLevelAndLimits.y;
+    const uint maximumLevel = subdivideUniforms.passModeLevelAndLimits.z;
+    const uint nextLevelCapacity = subdivideUniforms.passModeLevelAndLimits.w;
+
+    if (passMode == 0u) {
+        if (threadIdentifier.x == 0u) {
+            quadtreeCounters[0u] = gpuTerrainMeshletTotalIndexCount;
+            quadtreeCounters[1u] = 0u;
+            quadtreeCounters[2u] = 0u;
+            quadtreeCounters[3u] = 0u;
+            quadtreeCounters[4u] = 0u;
+            quadtreeCounters[5u] = adaptiveTerrainRootNodeCount;
+            [unroll]
+            for (uint slotIndex = 6u; slotIndex < 32u; ++slotIndex) {
+                quadtreeCounters[slotIndex] = 0u;
+            }
+            quadtreeCounters[adaptiveTerrainIndirectDispatchWordOffset + 1u] = 1u;
+            quadtreeCounters[adaptiveTerrainIndirectDispatchWordOffset + 2u] = 1u;
+        }
+        if (threadIdentifier.x < adaptiveTerrainRootNodeCount) {
+            const uint cellEast = threadIdentifier.x % adaptiveTerrainRootGridSide;
+            const uint cellSouth = threadIdentifier.x / adaptiveTerrainRootGridSide;
+            const float rootEdgeMeters = adaptiveTerrainDomainSpanMeters / float(adaptiveTerrainRootGridSide);
+            AdaptiveTerrainQuadtreeNode rootNode;
+            rootNode.originEdgeAndLevel = float4(
+                -adaptiveTerrainDomainHalfExtentMeters + float(cellEast) * rootEdgeMeters,
+                -adaptiveTerrainDomainHalfExtentMeters + float(cellSouth) * rootEdgeMeters,
+                rootEdgeMeters,
+                0.0);
+            outputQuadtreeNodes[threadIdentifier.x] = rootNode;
+        }
+        return;
+    }
+
+    if (passMode == 2u) {
+        if (threadIdentifier.x == 0u) {
+            const uint clampedLeafCount = min(quadtreeCounters[1u], adaptiveTerrainMaximumLeafPatches);
+            quadtreeCounters[1u] = clampedLeafCount;
+            quadtreeCounters[adaptiveTerrainIndirectDispatchWordOffset] = clampedLeafCount;
+            quadtreeCounters[adaptiveTerrainIndirectDispatchWordOffset + 1u] = 1u;
+            quadtreeCounters[adaptiveTerrainIndirectDispatchWordOffset + 2u] = 1u;
+        }
+        return;
+    }
+
+    // Clamp activeInputCount to currentLevel's exact capacity (matching CPU dispatch groups) so zero nodes are missed.
+    const uint currentLevelCapacity =
+        (currentLevel == 0u) ? adaptiveTerrainRootNodeCount : subdivideUniforms.projectionAndErrorThresholds.w > 0.5
+                                                                  ? uint(subdivideUniforms.projectionAndErrorThresholds.w)
+                                                                  : adaptiveTerrainMaximumQueueNodes;
+    const uint activeInputCount = min(quadtreeCounters[5u + currentLevel], currentLevelCapacity);
+    if (threadIdentifier.x >= activeInputCount) {
+        return;
+    }
+
+    const AdaptiveTerrainQuadtreeNode node = loadInputQuadtreeNode(threadIdentifier.x);
+    const float2 originMeters = node.originEdgeAndLevel.xy;
+    const float edgeMeters = node.originEdgeAndLevel.z;
+    const float halfEdgeMeters = edgeMeters * 0.5;
+    const float2 centerMeters = originMeters + float2(halfEdgeMeters, halfEdgeMeters);
+    const float planetRadiusMeters = max(subdivideUniforms.eyeProjectedAndPlanetRadius.w, 1.0);
+    const float spacingHintMeters = edgeMeters * (1.0 / float(gpuTerrainMeshletQuadsPerSide));
+
+    const float elevationCenter = sampleAdaptiveElevationPoint(centerMeters, spacingHintMeters);
+    const float elevation00 = sampleAdaptiveElevationPoint(originMeters, spacingHintMeters);
+    const float elevation10 = sampleAdaptiveElevationPoint(originMeters + float2(edgeMeters, 0.0), spacingHintMeters);
+    const float elevation01 = sampleAdaptiveElevationPoint(originMeters + float2(0.0, edgeMeters), spacingHintMeters);
+    const float elevation11 =
+        sampleAdaptiveElevationPoint(originMeters + float2(edgeMeters, edgeMeters), spacingHintMeters);
+
+    const float minimumElevation = min(elevationCenter, min(min(elevation00, elevation10), min(elevation01, elevation11)));
+    const float maximumElevation = max(elevationCenter, max(max(elevation00, elevation10), max(elevation01, elevation11)));
+    const float elevationRangeMeters = maximumElevation - minimumElevation;
+    const float midpointDeviationMeters =
+        abs(elevationCenter - 0.25 * (elevation00 + elevation10 + elevation01 + elevation11));
+    const float midElevationMeters = 0.5 * (minimumElevation + maximumElevation);
+
+    float3 unusedOutwardUnit;
+    const float3 projectedCenter = projectPlanetChartPointToAnchorMeters(
+        planetRadiusMeters, centerMeters, midElevationMeters, unusedOutwardUnit);
+    const float3 centerEyeRelative = projectedCenter - subdivideUniforms.eyeProjectedAndPlanetRadius.xyz;
+    // Conservative bounding sphere accounts for planetary curvature sagitta (edge^2 / 8R), relief span, and skirts.
+    const float curvatureSagittaMeters = (edgeMeters * edgeMeters) / max(8.0 * planetRadiusMeters, 1.0);
+    const float skirtMarginMeters = clamp(edgeMeters * 0.14, 0.35, 350.0);
+    const float reliefPaddingMeters = max(elevationRangeMeters * 0.65, min(edgeMeters * 0.35, 1800.0));
+    const float sphereRadiusMeters =
+        halfEdgeMeters * 1.42 + reliefPaddingMeters + curvatureSagittaMeters + skirtMarginMeters + 40.0;
+
+    const float2 horizontalDeltaObserver = centerMeters - subdivideUniforms.observerChartAndAltitude.xy;
+    const float horizontalDistanceMeters = length(horizontalDeltaObserver);
+    const bool keepForShadowCaster =
+        horizontalDistanceMeters < (subdivideUniforms.projectionAndErrorThresholds.z + halfEdgeMeters * 1.42);
+    const bool insideCameraFrustum =
+        isAdaptiveTerrainSphereInsideFrustum(subdivideUniforms.frustumPlanes, centerEyeRelative, sphereRadiusMeters);
+    if (!insideCameraFrustum && !keepForShadowCaster) {
+        return;
+    }
+
+    const float centerDistanceMeters = max(length(centerEyeRelative) - halfEdgeMeters * 1.10, 1.0);
+    const float focalLengthPixels = max(subdivideUniforms.projectionAndErrorThresholds.x, 100.0);
+    const float targetPatchPixels = max(subdivideUniforms.projectionAndErrorThresholds.y, 8.0);
+    const float projectedEdgePixels = (edgeMeters * focalLengthPixels) / centerDistanceMeters;
+
+    // Adaptive relief & silhouette weighting: steep walls and curved ridges receive up to 3x finer triangulation
+    // while flat plains and distant low-relief horizons collapse cleanly to coarse triangles.
+    const float slopeRatio = elevationRangeMeters / max(edgeMeters, 4.0);
+    const float curvatureRatio = midpointDeviationMeters / max(edgeMeters, 4.0);
+    const float reliefPriorityFactor =
+        insideCameraFrustum ? clamp(0.48 + 0.85 * slopeRatio + 2.40 * curvatureRatio, 0.48, 3.00) : 0.35;
+
+    const bool wantsSplit =
+        (currentLevel < maximumLevel) &&
+        ((projectedEdgePixels * reliefPriorityFactor > targetPatchPixels) || (currentLevel < 2u));
+
+    if (wantsSplit && nextLevelCapacity >= 4u) {
+        uint childBaseSlot = 0u;
+        InterlockedAdd(quadtreeCounters[5u + currentLevel + 1u], 4u, childBaseSlot);
+        if (childBaseSlot + 4u <= min(nextLevelCapacity, adaptiveTerrainMaximumQueueNodes)) {
+            const float nextLevelFloat = float(currentLevel + 1u);
+            AdaptiveTerrainQuadtreeNode child00;
+            child00.originEdgeAndLevel = float4(originMeters.x, originMeters.y, halfEdgeMeters, nextLevelFloat);
+            AdaptiveTerrainQuadtreeNode child10;
+            child10.originEdgeAndLevel =
+                float4(originMeters.x + halfEdgeMeters, originMeters.y, halfEdgeMeters, nextLevelFloat);
+            AdaptiveTerrainQuadtreeNode child01;
+            child01.originEdgeAndLevel =
+                float4(originMeters.x, originMeters.y + halfEdgeMeters, halfEdgeMeters, nextLevelFloat);
+            AdaptiveTerrainQuadtreeNode child11;
+            child11.originEdgeAndLevel = float4(
+                originMeters.x + halfEdgeMeters, originMeters.y + halfEdgeMeters, halfEdgeMeters, nextLevelFloat);
+            outputQuadtreeNodes[childBaseSlot + 0u] = child00;
+            outputQuadtreeNodes[childBaseSlot + 1u] = child10;
+            outputQuadtreeNodes[childBaseSlot + 2u] = child01;
+            outputQuadtreeNodes[childBaseSlot + 3u] = child11;
+            InterlockedAdd(quadtreeCounters[27u], 1u);
+            return;
+        }
+    }
+
+    emitLeafPatchSafe(node);
+}

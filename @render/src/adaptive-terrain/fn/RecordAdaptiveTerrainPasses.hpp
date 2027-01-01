@@ -1,0 +1,186 @@
+#pragma once
+
+#include "adaptive-terrain/constant/AdaptiveTerrainConstants.hpp"
+#include "adaptive-terrain/schema/AdaptiveTerrainPipelineSet.hpp"
+#include "adaptive-terrain/schema/AdaptiveTerrainResources.hpp"
+#include "adaptive-terrain/schema/AdaptiveTerrainSubdivideUniforms.hpp"
+#include "gpu-meshlets/fn/ExtractFrustumPlanes.hpp"
+#include "meso-evolution/schema/LiveMesoSurfaceTilePoolBindings.hpp"
+#include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
+#include "sparse-sdf/schema/SparseSdfGridUniforms.hpp"
+
+#include <SDL3/SDL_gpu.h>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <glm/vec3.hpp>
+
+namespace derivean::render::adaptiveTerrain {
+
+[[nodiscard]] inline bool recordAdaptiveTerrainSubdivideAndBuildPasses(
+    SDL_GPUCommandBuffer* commandBuffer, const AdaptiveTerrainPipelineSet& pipelines,
+    const AdaptiveTerrainResources& resources, const world::PlanetSurfaceUniforms& surfaceUniforms,
+    const terrain::sparseSdf::SparseSdfGridUniforms& gridUniforms, SDL_GPUBuffer* columnContextClipmapBuffer,
+    const terrain::meso_evolution::LiveMesoSurfaceTilePoolBindings& liveMesoBindings, double planetRadiusMeters,
+    float verticalFieldOfViewRadians, std::uint32_t viewportHeightPixels, float observerAltitudeMeters) noexcept {
+    const float safeHeightPixels = static_cast<float>(std::max(viewportHeightPixels, 360U));
+    const float halfFovTangent = std::max(std::tan(0.5f * std::max(verticalFieldOfViewRadians, 0.2f)), 0.1f);
+    const float focalLengthPixels = 0.5f * safeHeightPixels / halfFovTangent;
+
+    AdaptiveTerrainSubdivideUniforms uniforms{};
+    uniforms.frustumPlanes = gpuMeshlets::extractNormalizedFrustumPlanesZeroToOneDepth(surfaceUniforms.viewProjection);
+    uniforms.eyeProjectedAndPlanetRadius = {
+        surfaceUniforms.eyeMetersAndRadius.x,
+        surfaceUniforms.eyeMetersAndRadius.y,
+        surfaceUniforms.eyeMetersAndRadius.z,
+        static_cast<float>(planetRadiusMeters),
+    };
+    uniforms.projectionAndErrorThresholds = {
+        focalLengthPixels,
+        adaptiveTerrainTargetPatchPixels,
+        adaptiveTerrainShadowCasterKeepRadiusMeters,
+        0.0f,
+    };
+    uniforms.observerChartAndAltitude = {
+        gridUniforms.observerChartAndElapsedSeconds.x,
+        gridUniforms.observerChartAndElapsedSeconds.z,
+        observerAltitudeMeters,
+        0.0f,
+    };
+
+    const SDL_GPUTextureSamplerBinding mesoBinding{
+        .texture = liveMesoBindings.elevationDeltaMetersArray,
+        .sampler = liveMesoBindings.linearClampSampler,
+    };
+
+    const auto makeWriteBinding = [](SDL_GPUBuffer* buffer) noexcept {
+        return SDL_GPUStorageBufferReadWriteBinding{
+            .buffer = buffer,
+            .cycle = false,
+            .padding1 = 0U,
+            .padding2 = 0U,
+            .padding3 = 0U,
+        };
+    };
+
+    // Pass 0: Seed 8x8 root quadtree nodes into nodeQueueBufferA and reset counters.
+    {
+        const std::array<SDL_GPUStorageBufferReadWriteBinding, 3U> writeBindings{{
+            makeWriteBinding(resources.nodeQueueBufferA),
+            makeWriteBinding(resources.leafPatchNodesBuffer),
+            makeWriteBinding(resources.quadtreeCountersBuffer),
+        }};
+        SDL_GPUComputePass* seedPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, writeBindings.data(),
+                                                               static_cast<std::uint32_t>(writeBindings.size()));
+        if (seedPass == nullptr) {
+            return false;
+        }
+        SDL_BindGPUComputePipeline(seedPass, pipelines.subdivideQuadtreePipeline);
+        SDL_BindGPUComputeSamplers(seedPass, 0U, &mesoBinding, 1U);
+        const std::array<SDL_GPUBuffer*, 2U> readBuffers{{columnContextClipmapBuffer, resources.nodeQueueBufferB}};
+        SDL_BindGPUComputeStorageBuffers(seedPass, 0U, readBuffers.data(),
+                                         static_cast<std::uint32_t>(readBuffers.size()));
+        uniforms.passModeLevelAndLimits = {0U, 0U, adaptiveTerrainMaximumLevel, 0U};
+        SDL_PushGPUComputeUniformData(commandBuffer, 0U, &gridUniforms, sizeof(gridUniforms));
+        SDL_PushGPUComputeUniformData(commandBuffer, 1U, &liveMesoBindings.uniforms, sizeof(liveMesoBindings.uniforms));
+        SDL_PushGPUComputeUniformData(commandBuffer, 2U, &uniforms, sizeof(uniforms));
+        SDL_DispatchGPUCompute(seedPass, 1U, 1U, 1U);
+        SDL_EndGPUComputePass(seedPass);
+    }
+
+    // Passes 1..16: Ping-pong GPU quadtree subdivision across levels 0..15.
+    for (std::uint32_t level = 0U; level <= adaptiveTerrainMaximumLevel; ++level) {
+        const bool readFromA = (level & 1U) == 0U;
+        SDL_GPUBuffer* inputQueue = readFromA ? resources.nodeQueueBufferA : resources.nodeQueueBufferB;
+        SDL_GPUBuffer* outputQueue = readFromA ? resources.nodeQueueBufferB : resources.nodeQueueBufferA;
+        const std::uint32_t currentCapacity =
+            (level == 0U) ? adaptiveTerrainRootNodeCount : adaptiveTerrainChildCapacityPerLevel[level - 1U];
+        const std::uint32_t nextCapacity =
+            (level < adaptiveTerrainMaximumLevel) ? adaptiveTerrainChildCapacityPerLevel[level] : 0U;
+        const std::uint32_t dispatchGroups = (currentCapacity + 63U) / 64U;
+
+        const std::array<SDL_GPUStorageBufferReadWriteBinding, 3U> writeBindings{{
+            makeWriteBinding(outputQueue),
+            makeWriteBinding(resources.leafPatchNodesBuffer),
+            makeWriteBinding(resources.quadtreeCountersBuffer),
+        }};
+        SDL_GPUComputePass* levelPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, writeBindings.data(),
+                                                                static_cast<std::uint32_t>(writeBindings.size()));
+        if (levelPass == nullptr) {
+            return false;
+        }
+        SDL_BindGPUComputePipeline(levelPass, pipelines.subdivideQuadtreePipeline);
+        SDL_BindGPUComputeSamplers(levelPass, 0U, &mesoBinding, 1U);
+        const std::array<SDL_GPUBuffer*, 2U> readBuffers{{columnContextClipmapBuffer, inputQueue}};
+        SDL_BindGPUComputeStorageBuffers(levelPass, 0U, readBuffers.data(),
+                                         static_cast<std::uint32_t>(readBuffers.size()));
+        uniforms.projectionAndErrorThresholds.w = static_cast<float>(currentCapacity);
+        uniforms.passModeLevelAndLimits = {1U, level, adaptiveTerrainMaximumLevel, nextCapacity};
+        SDL_PushGPUComputeUniformData(commandBuffer, 0U, &gridUniforms, sizeof(gridUniforms));
+        SDL_PushGPUComputeUniformData(commandBuffer, 1U, &liveMesoBindings.uniforms, sizeof(liveMesoBindings.uniforms));
+        SDL_PushGPUComputeUniformData(commandBuffer, 2U, &uniforms, sizeof(uniforms));
+        SDL_DispatchGPUCompute(levelPass, dispatchGroups, 1U, 1U);
+        SDL_EndGPUComputePass(levelPass);
+    }
+
+    // Finalize pass: clamp emitted leaf count and populate indirect compute dispatch {leafCount, 1, 1}.
+    {
+        const std::array<SDL_GPUStorageBufferReadWriteBinding, 3U> writeBindings{{
+            makeWriteBinding(resources.nodeQueueBufferA),
+            makeWriteBinding(resources.leafPatchNodesBuffer),
+            makeWriteBinding(resources.quadtreeCountersBuffer),
+        }};
+        SDL_GPUComputePass* finalizePass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, writeBindings.data(),
+                                                                   static_cast<std::uint32_t>(writeBindings.size()));
+        if (finalizePass == nullptr) {
+            return false;
+        }
+        SDL_BindGPUComputePipeline(finalizePass, pipelines.subdivideQuadtreePipeline);
+        SDL_BindGPUComputeSamplers(finalizePass, 0U, &mesoBinding, 1U);
+        const std::array<SDL_GPUBuffer*, 2U> readBuffers{{columnContextClipmapBuffer, resources.nodeQueueBufferB}};
+        SDL_BindGPUComputeStorageBuffers(finalizePass, 0U, readBuffers.data(),
+                                         static_cast<std::uint32_t>(readBuffers.size()));
+        uniforms.passModeLevelAndLimits = {2U, 0U, adaptiveTerrainMaximumLevel, 0U};
+        SDL_PushGPUComputeUniformData(commandBuffer, 0U, &gridUniforms, sizeof(gridUniforms));
+        SDL_PushGPUComputeUniformData(commandBuffer, 1U, &liveMesoBindings.uniforms, sizeof(liveMesoBindings.uniforms));
+        SDL_PushGPUComputeUniformData(commandBuffer, 2U, &uniforms, sizeof(uniforms));
+        SDL_DispatchGPUCompute(finalizePass, 1U, 1U, 1U);
+        SDL_EndGPUComputePass(finalizePass);
+    }
+
+    // Indirect vertex synthesis pass: builds 81 surface + 32 skirt vertices ONLY for emitted active leaf patches.
+    {
+        const SDL_GPUStorageBufferReadWriteBinding writeBinding = makeWriteBinding(resources.patchVerticesBuffer);
+        SDL_GPUComputePass* buildPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &writeBinding, 1U);
+        if (buildPass == nullptr) {
+            return false;
+        }
+        SDL_BindGPUComputePipeline(buildPass, pipelines.buildPatchVerticesPipeline);
+        SDL_BindGPUComputeSamplers(buildPass, 0U, &mesoBinding, 1U);
+        const std::array<SDL_GPUBuffer*, 2U> readBuffers{{columnContextClipmapBuffer, resources.leafPatchNodesBuffer}};
+        SDL_BindGPUComputeStorageBuffers(buildPass, 0U, readBuffers.data(),
+                                         static_cast<std::uint32_t>(readBuffers.size()));
+        SDL_PushGPUComputeUniformData(commandBuffer, 0U, &gridUniforms, sizeof(gridUniforms));
+        SDL_PushGPUComputeUniformData(commandBuffer, 1U, &liveMesoBindings.uniforms, sizeof(liveMesoBindings.uniforms));
+        SDL_DispatchGPUComputeIndirect(buildPass, resources.quadtreeCountersBuffer,
+                                       adaptiveTerrainIndirectDispatchByteOffset);
+        SDL_EndGPUComputePass(buildPass);
+    }
+    return true;
+}
+
+inline void recordAdaptiveTerrainIndirectDraw(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
+                                              SDL_GPUGraphicsPipeline* pipeline,
+                                              const AdaptiveTerrainResources& resources,
+                                              const world::PlanetSurfaceUniforms& uniforms) noexcept {
+    SDL_BindGPUGraphicsPipeline(renderPass, pipeline);
+    SDL_PushGPUVertexUniformData(commandBuffer, 0U, &uniforms, sizeof(uniforms));
+    SDL_BindGPUVertexStorageBuffers(renderPass, 0U, &resources.patchVerticesBuffer, 1U);
+    const SDL_GPUBufferBinding indexBinding{resources.staticPatchIndexBuffer, 0U};
+    SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
+    SDL_DrawGPUIndexedPrimitivesIndirect(renderPass, resources.quadtreeCountersBuffer,
+                                         adaptiveTerrainIndirectDrawByteOffset, 1U);
+}
+
+} // namespace derivean::render::adaptiveTerrain

@@ -3,6 +3,7 @@
 // Fluid + Dynamic Voxels), analytical Visibility Buffer compute resolve, SSAO, and Band A 1-bounce SDF GI.
 #pragma once
 
+#include "adaptive-terrain/service/AdaptiveTerrainRenderer.hpp"
 #include "cascade-shadows/constant/CascadeShadowSettings.hpp"
 #include "cascade-shadows/fn/BuildCascadeShadowPlan.hpp"
 #include "cascade-shadows/schema/CascadeShadowShaderUniforms.hpp"
@@ -38,12 +39,14 @@ inline void recordOpaqueSurfaceShadowGeometry(SDL_GPURenderPass* depthRenderPass
                                               const PlanetSurfaceUniforms& passUniforms,
                                               const glm::vec3& /*observerChartMeters*/,
                                               SurfaceDepthPassMode depthPassMode, std::uint32_t cascadeIndex) noexcept {
-    if (inputs.gpuFluidRenderer != nullptr && inputs.gpuFluidRenderer->hasDrawableOpaqueFluid() &&
-        inputs.gpuTerrainMeshletRenderer != nullptr &&
-        inputs.gpuTerrainMeshletRenderer->staticMeshletIndexBuffer() != nullptr) {
-        inputs.gpuFluidRenderer->drawOpaqueShadowCascade(depthRenderPass, commandBuffer, passUniforms,
-                                                         inputs.gpuTerrainMeshletRenderer->staticMeshletIndexBuffer(),
-                                                         cascadeIndex);
+    if (inputs.adaptiveTerrainRenderer != nullptr && inputs.adaptiveTerrainRenderer->isReadyForCurrentFrame()) {
+        inputs.adaptiveTerrainRenderer->drawShadowCascade(depthRenderPass, commandBuffer, passUniforms);
+        if (inputs.gpuFluidRenderer != nullptr && inputs.gpuFluidRenderer->hasDrawableOpaqueFluid() &&
+            inputs.adaptiveTerrainRenderer->staticPatchIndexBuffer() != nullptr) {
+            inputs.gpuFluidRenderer->drawOpaqueShadowCascade(depthRenderPass, commandBuffer, passUniforms,
+                                                             inputs.adaptiveTerrainRenderer->staticPatchIndexBuffer(),
+                                                             cascadeIndex);
+        }
     }
     if (inputs.dynamicVoxelRenderer != nullptr && inputs.dynamicVoxelRenderer->uploadedInstanceCount() != 0U) {
         inputs.dynamicVoxelRenderer->drawDepthOnly(depthRenderPass, commandBuffer, passUniforms, depthPassMode);
@@ -58,15 +61,15 @@ inline void recordOpaqueSurfaceShadowGeometry(SDL_GPURenderPass* depthRenderPass
     const PlanetSurfacePassInputs& inputs, const PlanetSurfaceUniforms& surfaceUniforms,
     const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,
     const temporalAntialiasing::TemporalAntialiasingPreparedFrame& temporalFrame,
-    std::uint32_t resolvedDepthWidthPixels, std::uint32_t resolvedDepthHeightPixels, bool /*hasOpaqueTerrain*/,
+    std::uint32_t resolvedDepthWidthPixels, std::uint32_t resolvedDepthHeightPixels, bool hasOpaqueTerrain,
     bool hasOpaqueFluid, bool hasDynamicVoxels, CascadeShadowShaderUniforms& cascadeShadowUniformsOut,
     bool& visibilityResolvedOut) noexcept {
     visibilityResolvedOut = false;
     const PlanetSurfaceDrawOptions& options = *inputs.drawOptions;
     const PlanetSurfacePreparedFrame& preparedFrame = *inputs.preparedFrame;
-    // Legacy Band A SDF, Band B/C 14-ring CDLOD, Prismatic, and 3D Surfels gutted (#816 Commit 1).
-    const bool hasShadowGeometry = hasOpaqueFluid || hasDynamicVoxels;
-    const bool hasOpaqueGeometry = hasOpaqueFluid || hasDynamicVoxels;
+    // Unified single-tree adaptive GPU terrain (zero rings, zero Band A/B/C cutouts).
+    const bool hasShadowGeometry = hasOpaqueTerrain || hasOpaqueFluid || hasDynamicVoxels;
+    const bool hasOpaqueGeometry = hasOpaqueTerrain || hasOpaqueFluid || hasDynamicVoxels;
     const bool hasResolvedDepthExtent = resolvedDepthWidthPixels > 0U && resolvedDepthHeightPixels > 0U;
     const float farPlaneMeters = 4.0f * static_cast<float>(engine::surfaceExplorer::outerSurfaceChartExtentMeters);
 
@@ -122,10 +125,18 @@ inline void recordOpaqueSurfaceShadowGeometry(SDL_GPURenderPass* depthRenderPass
         visibilityBuffer::VisibilityChannelBindings channelBindings{};
         channelBindings.liveMesoTilePoolBindings = inputs.liveMesoTilePoolBindings;
 
-        if (hasOpaqueFluid && inputs.gpuFluidRenderer != nullptr && inputs.gpuTerrainMeshletRenderer != nullptr &&
-            inputs.gpuTerrainMeshletRenderer->staticMeshletIndexBuffer() != nullptr) {
+        if (hasOpaqueTerrain && inputs.adaptiveTerrainRenderer != nullptr &&
+            inputs.sparseSignedDistanceRenderer != nullptr) {
+            inputs.adaptiveTerrainRenderer->attachVisibilityChannelBindings(
+                channelBindings, inputs.sparseSignedDistanceRenderer->columnContextClipmapBuffer(),
+                inputs.sparseSignedDistanceRenderer->stackRecipesBuffer(),
+                inputs.sparseSignedDistanceRenderer->stratigraphyRecordsBuffer(),
+                inputs.sparseSignedDistanceRenderer->activeGridUniforms());
+        }
+        if (hasOpaqueFluid && inputs.gpuFluidRenderer != nullptr && inputs.adaptiveTerrainRenderer != nullptr &&
+            inputs.adaptiveTerrainRenderer->staticPatchIndexBuffer() != nullptr) {
             inputs.gpuFluidRenderer->attachOpaqueVisibilityChannelBindings(
-                channelBindings, inputs.gpuTerrainMeshletRenderer->staticMeshletIndexBuffer());
+                channelBindings, inputs.adaptiveTerrainRenderer->staticPatchIndexBuffer());
         }
         std::uint32_t dynamicVoxelFirstDrawIdentifier = 0U;
         if (hasDynamicVoxels && inputs.dynamicVoxelRenderer != nullptr) {
@@ -143,11 +154,14 @@ inline void recordOpaqueSurfaceShadowGeometry(SDL_GPURenderPass* depthRenderPass
             if (visibilityPass == nullptr) {
                 return false;
             }
-            if (hasOpaqueFluid && inputs.gpuFluidRenderer != nullptr && inputs.gpuTerrainMeshletRenderer != nullptr &&
-                inputs.gpuTerrainMeshletRenderer->staticMeshletIndexBuffer() != nullptr) {
-                inputs.gpuFluidRenderer->drawOpaqueVisibility(
-                    visibilityPass, inputs.commandBuffer, surfaceUniforms,
-                    inputs.gpuTerrainMeshletRenderer->staticMeshletIndexBuffer());
+            if (hasOpaqueTerrain && inputs.adaptiveTerrainRenderer != nullptr) {
+                inputs.adaptiveTerrainRenderer->drawVisibility(visibilityPass, inputs.commandBuffer, surfaceUniforms);
+                if (hasOpaqueFluid && inputs.gpuFluidRenderer != nullptr &&
+                    inputs.adaptiveTerrainRenderer->staticPatchIndexBuffer() != nullptr) {
+                    inputs.gpuFluidRenderer->drawOpaqueVisibility(
+                        visibilityPass, inputs.commandBuffer, surfaceUniforms,
+                        inputs.adaptiveTerrainRenderer->staticPatchIndexBuffer());
+                }
             }
             if (hasDynamicVoxels && inputs.dynamicVoxelRenderer != nullptr) {
                 inputs.dynamicVoxelRenderer->drawVisibility(

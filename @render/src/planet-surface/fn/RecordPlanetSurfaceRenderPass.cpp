@@ -115,11 +115,12 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
                                                       ? static_cast<std::uint32_t>(options.viewport->h)
                                                       : (hasResolvedDepthExtent ? resolvedDepthHeightPixels : 0U);
     const bool hasOpaqueTerrain =
-        inputs.gpuTerrainMeshletRenderer != nullptr && inputs.gpuTerrainMeshletRenderer->isReadyForCurrentFrame();
+        inputs.adaptiveTerrainRenderer != nullptr && inputs.adaptiveTerrainRenderer->isReadyForCurrentFrame();
     const bool hasOpaqueFluid = inputs.gpuFluidRenderer != nullptr && inputs.gpuFluidRenderer->hasDrawableOpaqueFluid();
-    const bool hasTranslucentFluid =
-        inputs.gpuFluidRenderer != nullptr && inputs.gpuTerrainMeshletRenderer != nullptr &&
-        inputs.atmosphereLookupTextures != nullptr && inputs.gpuFluidRenderer->hasDrawableTranslucentFluid();
+    const bool hasTranslucentFluid = inputs.gpuFluidRenderer != nullptr && inputs.adaptiveTerrainRenderer != nullptr &&
+                                     inputs.adaptiveTerrainRenderer->staticPatchIndexBuffer() != nullptr &&
+                                     inputs.atmosphereLookupTextures != nullptr &&
+                                     inputs.gpuFluidRenderer->hasDrawableTranslucentFluid();
     const bool hasDynamicVoxels =
         inputs.dynamicVoxelRenderer != nullptr && inputs.dynamicVoxelRenderer->uploadedInstanceCount() != 0U;
     const bool hasAnyTerrainGeometry = hasOpaqueTerrain || hasOpaqueFluid || hasTranslucentFluid || hasDynamicVoxels;
@@ -230,7 +231,7 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
             .atmosphereLookupTextures = inputs.atmosphereLookupTextures,
             .surfaceUniforms = &surfaceUniforms,
             .explorerView = &preparedFrame.explorerView,
-            .staticMeshletIndexBuffer = inputs.gpuTerrainMeshletRenderer->staticMeshletIndexBuffer(),
+            .staticMeshletIndexBuffer = inputs.adaptiveTerrainRenderer->staticPatchIndexBuffer(),
             .nearPlaneMeters = cascadeShadowNearPlaneMeters,
             .farPlaneMeters = farPlaneMeters,
             .useLinearHdrPipeline = useLinearHdrPipeline,

@@ -1,0 +1,201 @@
+#include "adaptive-terrain/service/AdaptiveTerrainRenderer.hpp"
+
+#include "adaptive-terrain/fn/AcquireAdaptiveTerrainPipelines.hpp"
+#include "adaptive-terrain/fn/RecordAdaptiveTerrainPasses.hpp"
+#include "device/fn/UploadDeviceBuffers.hpp"
+#include "device/service/GraphicsDevice.hpp"
+#include "gpu-meshlets/constant/GpuTerrainMeshletConstants.hpp"
+#include "gpu-meshlets/fn/BuildStaticMeshletIndexTable.hpp"
+#include "gpu-meshlets/schema/GpuTerrainMeshletVertex.hpp"
+#include "visibility-buffer/constant/VisibilityBufferConstants.hpp"
+
+#include <chrono>
+#include <cstdint>
+
+namespace derivean::render::adaptiveTerrain {
+
+namespace {
+
+void releaseBufferIfValid(SDL_GPUDevice* device, SDL_GPUBuffer*& buffer) noexcept {
+    if (device != nullptr && buffer != nullptr) {
+        SDL_ReleaseGPUBuffer(device, buffer);
+    }
+    buffer = nullptr;
+}
+
+[[nodiscard]] SDL_GPUBuffer* createStorageBuffer(SDL_GPUDevice* device, SDL_GPUBufferUsageFlags usage,
+                                                 std::uint32_t byteSize) noexcept {
+    const SDL_GPUBufferCreateInfo createInfo{
+        .usage = usage,
+        .size = byteSize,
+        .props = 0U,
+    };
+    return SDL_CreateGPUBuffer(device, &createInfo);
+}
+
+} // namespace
+
+AdaptiveTerrainRenderer::~AdaptiveTerrainRenderer() {
+    release();
+}
+
+bool AdaptiveTerrainRenderer::initialize(const device::GraphicsDevice& graphicsDevice) {
+    if (device_ != nullptr) {
+        return true;
+    }
+    device_ = graphicsDevice.deviceHandle();
+    if (device_ == nullptr) {
+        return false;
+    }
+    pipelines_ = acquireAdaptiveTerrainPipelineSet(graphicsDevice);
+    if (!pipelines_.isComplete()) {
+        release();
+        return false;
+    }
+    return true;
+}
+
+void AdaptiveTerrainRenderer::release() noexcept {
+    releaseBufferIfValid(device_, resources_.nodeQueueBufferA);
+    releaseBufferIfValid(device_, resources_.nodeQueueBufferB);
+    releaseBufferIfValid(device_, resources_.leafPatchNodesBuffer);
+    releaseBufferIfValid(device_, resources_.quadtreeCountersBuffer);
+    releaseBufferIfValid(device_, resources_.patchVerticesBuffer);
+    releaseBufferIfValid(device_, resources_.staticPatchIndexBuffer);
+    resources_ = {};
+    pipelines_ = {};
+    device_ = nullptr;
+    staticResourcesUploaded_ = false;
+    pendingStaticUpload_ = false;
+    readyForCurrentFrame_ = false;
+    lastBuildEncodeMilliseconds_ = 0.0;
+}
+
+void AdaptiveTerrainRenderer::finishSubmission(bool wasSubmitted) noexcept {
+    if (wasSubmitted && pendingStaticUpload_) {
+        staticResourcesUploaded_ = true;
+    } else if (!wasSubmitted) {
+        if (pendingStaticUpload_) {
+            staticResourcesUploaded_ = false;
+        }
+        readyForCurrentFrame_ = false;
+    }
+    pendingStaticUpload_ = false;
+}
+
+bool AdaptiveTerrainRenderer::ensureResourcesUploaded(SDL_GPUCommandBuffer* commandBuffer) noexcept {
+    if (staticResourcesUploaded_ || pendingStaticUpload_) {
+        return resources_.isComplete();
+    }
+    if (device_ == nullptr || commandBuffer == nullptr) {
+        return false;
+    }
+    const std::uint32_t queueBytes = adaptiveTerrainMaximumQueueNodes * adaptiveTerrainQuadtreeNodeByteSize;
+    const std::uint32_t leafBytes = adaptiveTerrainMaximumLeafPatches * adaptiveTerrainQuadtreeNodeByteSize;
+    const std::uint32_t counterBytes = adaptiveTerrainCounterWordCount * sizeof(std::uint32_t);
+    const std::uint32_t vertexBytes = adaptiveTerrainMaximumLeafPatches *
+                                      gpuMeshlets::gpuTerrainMeshletTotalVertexCount *
+                                      static_cast<std::uint32_t>(sizeof(gpuMeshlets::GpuTerrainMeshletVertex));
+    const std::uint32_t index16Bytes = gpuMeshlets::gpuTerrainMeshletTotalIndexCount * sizeof(std::uint16_t);
+
+    const SDL_GPUBufferUsageFlags queueUsage =
+        SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
+    resources_.nodeQueueBufferA = createStorageBuffer(device_, queueUsage, queueBytes);
+    resources_.nodeQueueBufferB = createStorageBuffer(device_, queueUsage, queueBytes);
+    resources_.leafPatchNodesBuffer = createStorageBuffer(device_, queueUsage, leafBytes);
+    resources_.quadtreeCountersBuffer = createStorageBuffer(
+        device_, SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_BUFFERUSAGE_INDIRECT, counterBytes);
+    resources_.patchVerticesBuffer =
+        createStorageBuffer(device_,
+                            SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ |
+                                SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
+                            vertexBytes);
+
+    const std::array<std::uint16_t, gpuMeshlets::gpuTerrainMeshletTotalIndexCount> indices16 =
+        gpuMeshlets::buildStaticMeshletIndexTable();
+    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
+    if (copyPass == nullptr) {
+        release();
+        return false;
+    }
+    resources_.staticPatchIndexBuffer =
+        device::uploadGpuBuffer(device_, SDL_GPU_BUFFERUSAGE_INDEX | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ,
+                                std::as_bytes(std::span{indices16}), copyPass);
+    SDL_EndGPUCopyPass(copyPass);
+    if (!resources_.isComplete()) {
+        release();
+        return false;
+    }
+    resources_.allocatedGpuBytes =
+        static_cast<std::size_t>(queueBytes) * 2U + leafBytes + counterBytes + vertexBytes + index16Bytes;
+    pendingStaticUpload_ = true;
+    return true;
+}
+
+bool AdaptiveTerrainRenderer::prepareAndBuildFrame(
+    SDL_GPUCommandBuffer* commandBuffer, const world::PlanetSurfaceUniforms& surfaceUniforms,
+    const terrain::sparseSdf::SparseSdfGridUniforms& gridUniforms, SDL_GPUBuffer* columnContextClipmapBuffer,
+    const terrain::meso_evolution::LiveMesoSurfaceTilePoolBindings& liveMesoBindings, double planetRadiusMeters,
+    float verticalFieldOfViewRadians, std::uint32_t viewportHeightPixels, float observerAltitudeMeters) noexcept {
+    readyForCurrentFrame_ = false;
+    lastBuildEncodeMilliseconds_ = 0.0;
+    if (device_ == nullptr || commandBuffer == nullptr || columnContextClipmapBuffer == nullptr ||
+        !pipelines_.isComplete() || liveMesoBindings.elevationDeltaMetersArray == nullptr ||
+        liveMesoBindings.linearClampSampler == nullptr) {
+        return true;
+    }
+    if (!ensureResourcesUploaded(commandBuffer)) {
+        return false;
+    }
+    const auto started = std::chrono::steady_clock::now();
+    if (!recordAdaptiveTerrainSubdivideAndBuildPasses(commandBuffer, pipelines_, resources_, surfaceUniforms,
+                                                      gridUniforms, columnContextClipmapBuffer, liveMesoBindings,
+                                                      planetRadiusMeters, verticalFieldOfViewRadians,
+                                                      viewportHeightPixels, observerAltitudeMeters)) {
+        return false;
+    }
+    readyForCurrentFrame_ = true;
+    lastBuildEncodeMilliseconds_ =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+    return true;
+}
+
+void AdaptiveTerrainRenderer::drawVisibility(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
+                                             const world::PlanetSurfaceUniforms& surfaceUniforms) const noexcept {
+    if (!readyForCurrentFrame_ || renderPass == nullptr || commandBuffer == nullptr ||
+        pipelines_.visibilityPipeline == nullptr) {
+        return;
+    }
+    recordAdaptiveTerrainIndirectDraw(renderPass, commandBuffer, pipelines_.visibilityPipeline, resources_,
+                                      surfaceUniforms);
+}
+
+void AdaptiveTerrainRenderer::drawShadowCascade(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
+                                                const world::PlanetSurfaceUniforms& cascadeUniforms) const noexcept {
+    if (!readyForCurrentFrame_ || renderPass == nullptr || commandBuffer == nullptr ||
+        pipelines_.shadowDepthPipeline == nullptr) {
+        return;
+    }
+    recordAdaptiveTerrainIndirectDraw(renderPass, commandBuffer, pipelines_.shadowDepthPipeline, resources_,
+                                      cascadeUniforms);
+}
+
+void AdaptiveTerrainRenderer::attachVisibilityChannelBindings(
+    visibilityBuffer::VisibilityChannelBindings& channelBindingsInOut, SDL_GPUBuffer* columnContextClipmapBuffer,
+    SDL_GPUBuffer* stackRecipesBuffer, SDL_GPUBuffer* stratigraphyRecordsBuffer,
+    const terrain::sparseSdf::SparseSdfGridUniforms& gridUniforms) const noexcept {
+    if (!readyForCurrentFrame_ || columnContextClipmapBuffer == nullptr || stackRecipesBuffer == nullptr ||
+        stratigraphyRecordsBuffer == nullptr) {
+        return;
+    }
+    channelBindingsInOut.activeChannelMask |=
+        visibilityBuffer::visibilityChannelBitMask(visibilityBuffer::VisibilityChannelIdentifier::GpuTerrainMeshlet);
+    channelBindingsInOut.gpuTerrainMeshletVertexBuffer = resources_.patchVerticesBuffer;
+    channelBindingsInOut.gpuTerrainMeshletIndexBuffer = resources_.staticPatchIndexBuffer;
+    channelBindingsInOut.columnContextClipmapBuffer = columnContextClipmapBuffer;
+    channelBindingsInOut.stackRecipesBuffer = stackRecipesBuffer;
+    channelBindingsInOut.stratigraphyRecordsBuffer = stratigraphyRecordsBuffer;
+    channelBindingsInOut.sparseSdfGridUniforms = &gridUniforms;
+}
+
+} // namespace derivean::render::adaptiveTerrain

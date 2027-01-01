@@ -1,5 +1,6 @@
 #include "planet-surface/fn/RecordPlanetSurfaceRenderPass.hpp"
 
+#include "adaptive-terrain/service/AdaptiveTerrainRenderer.hpp"
 #include "gpu-fluid/service/GpuFluidRenderer.hpp"
 #include "gpu-meshlets/service/GpuTerrainMeshletRenderer.hpp"
 #include "gpu-surfels/service/GpuSurfelRenderer.hpp"
@@ -36,7 +37,17 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
         const terrain::sparseSdf::SparseSdfGridUniforms& gridUniforms = sdfRenderer.activeGridUniforms();
         accumulatedGpuUploadMilliseconds += sdfRenderer.lastBakeEncodeMilliseconds();
 
-        // Legacy 14-ring Band B/C CDLOD meshlets, prismatic columns, and 3D surfels gutted (#816 Commit 1).
+        // Unified single-tree GPU adaptive quadtree terrain (0.5 m .. 524 km, zero rings, zero Band A/B/C cutouts).
+        if (inputs.adaptiveTerrainRenderer != nullptr && inputs.surfaceUniforms != nullptr &&
+            inputs.explorer != nullptr) {
+            if (!inputs.adaptiveTerrainRenderer->prepareAndBuildFrame(
+                    inputs.commandBuffer, *inputs.surfaceUniforms, gridUniforms, columnContextBuffer,
+                    inputs.liveMesoTilePoolBindings, inputs.radiusMeters, inputs.verticalFieldOfViewRadians,
+                    inputs.viewportHeightPixels, static_cast<float>(inputs.explorer->altitudeMeters))) {
+                return false;
+            }
+            accumulatedGpuUploadMilliseconds += inputs.adaptiveTerrainRenderer->lastBuildEncodeMilliseconds();
+        }
         if (inputs.gpuFluidRenderer != nullptr) {
             if (!inputs.gpuFluidRenderer->synthesizeDirtyRings(
                     inputs.commandBuffer, inputs.explorer->chartMeters, inputs.radiusMeters, gridUniforms,
