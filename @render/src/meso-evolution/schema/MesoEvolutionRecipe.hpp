@@ -113,6 +113,63 @@ struct CoastalAbrasionAndDriftParameters {
     [[nodiscard]] bool operator==(const CoastalAbrasionAndDriftParameters&) const = default;
 };
 
+struct EffusiveFlowAndTephraParameters {
+    float weight = 0.0F;
+    std::uint32_t iterationCount = 0U;
+    float primarySourceEastMeters = 0.0F;
+    float primarySourceSouthMeters = 0.0F;
+    float fissureLengthMeters = 0.0F;
+    float fissureAzimuthRadians = 0.0F;
+    float effusionVolumeRate = 0.0F;
+    float yieldStrengthMeters = 3.5F;
+    float coolingSolidificationRate = 0.04F;
+    float tephraFalloutDepthMeters = 0.0F;
+    float tephraWindDirectionEast = 0.8660254F;
+    float tephraWindDirectionSouth = 0.50F;
+    float tephraDispersionLengthMeters = 2400.0F;
+
+    [[nodiscard]] bool operator==(const EffusiveFlowAndTephraParameters&) const = default;
+};
+
+struct KarstDissolutionParameters {
+    float weight = 0.0F;
+    std::uint32_t iterationCount = 0U;
+    float solubleHardnessThreshold = 0.62F;
+    float fractureSpacingMeters = 420.0F;
+    float fractureAzimuthRadians = 0.42F;
+    float dissolutionRate = 0.0F;
+    float dolineCollapseDepthMeters = 0.0F;
+    float towerReliefPreservation = 0.72F;
+    float poljeBaseElevationMeters = 120.0F;
+
+    [[nodiscard]] bool operator==(const KarstDissolutionParameters&) const = default;
+};
+
+struct MassWastingLandslideParameters {
+    float weight = 0.0F;
+    std::uint32_t iterationCount = 0U;
+    float failureSlopeThresholdTangent = 0.58F;
+    float headscarpDropMeters = 0.0F;
+    float runoutMobilityFactor = 0.55F;
+    float debrisHummockAmplitudeMeters = 12.0F;
+    std::uint32_t triggerSeedOffset = 0U;
+
+    [[nodiscard]] bool operator==(const MassWastingLandslideParameters&) const = default;
+};
+
+struct FreezeThawAndExfoliationParameters {
+    float weight = 0.0F;
+    std::uint32_t iterationCount = 0U;
+    float freezeElevationMeters = 620.0F;
+    float cryogenicScarpStrength = 0.0F;
+    float solifluctionLobeStrength = 0.0F;
+    float exfoliationSheetingStrength = 0.0F;
+    float exfoliationShellSpacingMeters = 42.0F;
+    float exfoliationHardnessThreshold = 0.66F;
+
+    [[nodiscard]] bool operator==(const FreezeThawAndExfoliationParameters&) const = default;
+};
+
 struct MesoEvolutionRecipe {
     float domainSpanMeters = 10000.0F;
     std::uint32_t seedSalt = 68301U;
@@ -126,10 +183,10 @@ struct MesoEvolutionRecipe {
     GlacialTroughParameters glacialTrough{};
     AeolianTransportParameters aeolianTransport{};
     CoastalAbrasionAndDriftParameters coastalAbrasionAndDrift{};
-
-    // Extension point for Issue #684: future operator blocks (effusive/tephra deposition, soluble-rock dissolution,
-    // coherent mass-wasting slumps, and freeze-thaw/exfoliation breakdown) append cleanly here without changing
-    // existing operator layouts.
+    EffusiveFlowAndTephraParameters effusiveFlowAndTephra{};
+    KarstDissolutionParameters karstDissolution{};
+    MassWastingLandslideParameters massWastingLandslide{};
+    FreezeThawAndExfoliationParameters freezeThawAndExfoliation{};
 
     [[nodiscard]] bool operator==(const MesoEvolutionRecipe&) const = default;
 };

@@ -5,6 +5,7 @@
 
 #include "meso-evolution/MesoAeolianReliefPrimitives.slang"
 #include "meso-evolution/MesoCoastalReliefPrimitives.slang"
+#include "meso-evolution/MesoStructuralReliefPrimitives.slang"
 #include "meso-evolution/MesoTectonicReliefPrimitives.slang"
 
 #ifdef DERIVEAN_DXIL
@@ -61,6 +62,25 @@ float evaluateBedrockStratigraphyHardness(float2 domainHorizontalMeters, float e
             1.0 - smoothstep(channelWidthMeters * 0.42, channelWidthMeters * 0.82,
                              abs(domainHorizontalMeters.x - axisEastMeters));
         hardness = lerp(hardness, 0.14, troughFloorMask * basinSofteningWeight);
+    }
+    // High-competence massive intrusive core when crystalline dome sheeting is active: keeps dome monolith above
+    // exfoliation threshold while flanking periglacial shoulders stay moderately fractured for cryoplanation/solifluction.
+    if (uniforms.structuralDomeAndPoljeParameters.y > 0.05) {
+        const float2 domeOffset = domainHorizontalMeters - float2(-320.0, -1050.0);
+        const float domeCoreMask = 1.0 - smoothstep(1480.0, 2360.0, length(domeOffset));
+        hardness = lerp(hardness * 0.68, max(hardness, 0.88), domeCoreMask);
+    }
+    // Competent upland carbonate plateau caprock bench on West/Southwest (domain-warped cleanly to eliminate straight
+    // seams!) when soluble-rock dissolution is active.
+    if (uniforms.structuralDomeAndPoljeParameters.x > 1.0) {
+        const float2 plateauWarp = float2(
+            evaluateSimplexFractalNoise2D(domainHorizontalMeters * 0.00024 + float2(1.4, -2.2), 3u, seedSalt ^ 0x31A7u),
+            evaluateSimplexFractalNoise2D(domainHorizontalMeters * 0.00024 + float2(-2.9, 1.8), 3u, seedSalt ^ 0x74C9u)) *
+                                   640.0;
+        const float2 warpedHorizontal = domainHorizontalMeters + plateauWarp;
+        const float plateauSigned = -warpedHorizontal.x * 0.82 + warpedHorizontal.y * 0.36 - 480.0;
+        const float plateauCapMask = smoothstep(-320.0, 480.0, plateauSigned);
+        hardness = lerp(clamp(hardness * 0.88, 0.48, 0.71), max(hardness, 0.88), plateauCapMask);
     }
     return clamp(hardness, 0.05, 0.98);
 }
@@ -124,6 +144,11 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     } else if ((flags & 8u) != 0u) {
         evaluateAridDeflationBasinAndSandSheet(domainHorizontalMeters, tectonicUniforms, elevationMeters,
                                                initialSandMeters, structuralSharpness);
+    } else if (tectonicUniforms.tectonicBaseSlopeAndAmplitude.w > 1.0 ||
+               tectonicUniforms.structuralDomeAndPoljeParameters.x > 1.0 ||
+               tectonicUniforms.structuralDomeAndPoljeParameters.y > 0.05) {
+        evaluateGeneralStructuralUpliftSurface(domainHorizontalMeters, tectonicUniforms, elevationMeters,
+                                               initialAlluvialMeters, structuralSharpness);
     } else {
         elevationMeters += domainHorizontalMeters.x * tectonicUniforms.tectonicBaseSlopeAndAmplitude.y +
                            domainHorizontalMeters.y * tectonicUniforms.tectonicBaseSlopeAndAmplitude.z;

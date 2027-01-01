@@ -5,10 +5,30 @@
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 
 namespace derivean::render::meso_evolution {
+
+template <std::size_t SamplerCount, std::size_t OutputCount, typename UniformStruct>
+[[nodiscard]] inline bool dispatchMesoEvolutionComputePass(
+    SDL_GPUCommandBuffer* commandBuffer, SDL_GPUComputePipeline* pipeline,
+    const std::array<SDL_GPUTextureSamplerBinding, SamplerCount>& samplers,
+    const std::array<SDL_GPUStorageTextureReadWriteBinding, OutputCount>& outputs, const UniformStruct& uniforms,
+    std::uint32_t workgroupSide) noexcept {
+    SDL_GPUComputePass* computePass =
+        SDL_BeginGPUComputePass(commandBuffer, outputs.data(), static_cast<Uint32>(outputs.size()), nullptr, 0U);
+    if (computePass == nullptr) {
+        return false;
+    }
+    SDL_BindGPUComputePipeline(computePass, pipeline);
+    SDL_BindGPUComputeSamplers(computePass, 0U, samplers.data(), static_cast<Uint32>(samplers.size()));
+    SDL_PushGPUComputeUniformData(commandBuffer, 0U, &uniforms, sizeof(uniforms));
+    SDL_DispatchGPUCompute(computePass, workgroupSide, workgroupSide, 1U);
+    SDL_EndGPUComputePass(computePass);
+    return true;
+}
 
 [[nodiscard]] inline SDL_GPUTexture* createMesoEvolutionStorageTexture(SDL_GPUDevice* gpuDevice,
                                                                        SDL_GPUTextureFormat format,
@@ -83,7 +103,14 @@ namespace derivean::render::meso_evolution {
                                     recipe.aeolianTransport.windDirectionEast,
                                     recipe.aeolianTransport.windDirectionSouth},
         .duneWavelengthAndWaterDatum = {std::max(recipe.aeolianTransport.duneWavelengthMeters, 60.0F),
-                                        recipe.standingWaterDatumMeters, recipe.channelWaterGradeSlope, 0.0F},
+                                        recipe.standingWaterDatumMeters, recipe.channelWaterGradeSlope,
+                                        recipe.effusiveFlowAndTephra.weight > 0.0F ? 1.0F : 0.0F},
+        .structuralDomeAndPoljeParameters =
+            {recipe.karstDissolution.weight > 0.0F ? recipe.karstDissolution.poljeBaseElevationMeters : 0.0F,
+             recipe.freezeThawAndExfoliation.weight > 0.0F ? recipe.freezeThawAndExfoliation.exfoliationSheetingStrength
+                                                           : 0.0F,
+             recipe.effusiveFlowAndTephra.weight > 0.0F ? recipe.effusiveFlowAndTephra.primarySourceEastMeters : 0.0F,
+             recipe.effusiveFlowAndTephra.weight > 0.0F ? recipe.effusiveFlowAndTephra.primarySourceSouthMeters : 0.0F},
     };
 }
 
@@ -172,6 +199,10 @@ namespace derivean::render::meso_evolution {
                                    recipe.tectonicUpliftAndFault.baseElevationMeters},
         .materialNormalizationScales = {std::max(recipe.aeolianTransport.sandSupplyMeters * 0.65F, 12.0F), 18.0F, 14.0F,
                                         0.0F},
+        .extendedNormalizationScales = {std::max(recipe.effusiveFlowAndTephra.yieldStrengthMeters * 4.5F, 14.0F),
+                                        std::max(recipe.effusiveFlowAndTephra.tephraFalloutDepthMeters, 12.0F),
+                                        std::max(recipe.karstDissolution.dolineCollapseDepthMeters, 32.0F),
+                                        std::max(recipe.massWastingLandslide.headscarpDropMeters, 24.0F)},
     };
 }
 

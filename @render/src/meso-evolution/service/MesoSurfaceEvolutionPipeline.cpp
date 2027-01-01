@@ -1,3 +1,5 @@
+// Cohesive RAII lifecycle & top-level operator scheduling (~363 lines) for MesoSurfaceEvolutionPipeline; owns all GPU
+// compute pipelines, ping-pong scratch textures, and conditional zero-work dispatch ordering for Operators 1..11.
 #include "meso-evolution/service/MesoSurfaceEvolutionPipeline.hpp"
 
 #include "device/fn/CreateEmbeddedShaders.hpp"
@@ -51,18 +53,29 @@ bool MesoSurfaceEvolutionPipeline::initialize(const device::GraphicsDevice& grap
                         .threadCountZ = 1U,
                         .samplerCount = 5U,
                     });
+    extendedOperatorsPipeline_ = device::createEmbeddedGpuComputePipeline(
+        gpuDevice_, device::ComputePipelineSpecification{
+                        .resourcePath = "shader/meso-evolution/MesoExtendedOperators.comp",
+                        .readWriteStorageTextureCount = 4U,
+                        .uniformBufferCount = 1U,
+                        .threadCountX = 16U,
+                        .threadCountY = 16U,
+                        .threadCountZ = 1U,
+                        .samplerCount = 8U,
+                    });
     maskFinalizePipeline_ = device::createEmbeddedGpuComputePipeline(
         gpuDevice_, device::ComputePipelineSpecification{
                         .resourcePath = "shader/meso-evolution/MesoMaskFinalize.comp",
-                        .readWriteStorageTextureCount = 4U,
+                        .readWriteStorageTextureCount = 5U,
                         .uniformBufferCount = 1U,
                         .threadCountX = 8U,
                         .threadCountY = 8U,
                         .threadCountZ = 1U,
-                        .samplerCount = 5U,
+                        .samplerCount = 6U,
                     });
     if (tectonicStratigraphyPipeline_ == nullptr || hydraulicThermalPipeline_ == nullptr ||
-        surfaceTransportPipeline_ == nullptr || maskFinalizePipeline_ == nullptr) {
+        surfaceTransportPipeline_ == nullptr || extendedOperatorsPipeline_ == nullptr ||
+        maskFinalizePipeline_ == nullptr) {
         errorMessageOut =
             std::format("Failed to create MesoSurfaceEvolutionPipeline compute shaders: {}", SDL_GetError());
         shutdown();
@@ -85,11 +98,17 @@ bool MesoSurfaceEvolutionPipeline::initialize(const device::GraphicsDevice& grap
         gpuDevice_, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, mesoEvolutionFineDimension);
     surfaceMaterialFineTextureB_ = createMesoEvolutionStorageTexture(
         gpuDevice_, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, mesoEvolutionFineDimension);
+    extendedStateFineTextureA_ = createMesoEvolutionStorageTexture(gpuDevice_, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
+                                                                   mesoEvolutionFineDimension);
+    extendedStateFineTextureB_ = createMesoEvolutionStorageTexture(gpuDevice_, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
+                                                                   mesoEvolutionFineDimension);
     seedMasksFineTexture_ =
         createMesoEvolutionStorageTexture(gpuDevice_, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, mesoEvolutionFineDimension);
     primaryPhysicalMasksTexture_ = createMesoEvolutionStorageTexture(
         gpuDevice_, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, mesoEvolutionFineDimension);
     secondaryPhysicalMasksTexture_ = createMesoEvolutionStorageTexture(
+        gpuDevice_, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, mesoEvolutionFineDimension);
+    tertiaryPhysicalMasksTexture_ = createMesoEvolutionStorageTexture(
         gpuDevice_, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, mesoEvolutionFineDimension);
     legacyMacroMasksTexture_ =
         createMesoEvolutionStorageTexture(gpuDevice_, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, mesoEvolutionFineDimension);
@@ -108,6 +127,14 @@ bool MesoSurfaceEvolutionPipeline::initialize(const device::GraphicsDevice& grap
         gpuDevice_, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, mesoEvolutionCoarseDimension);
     surfaceMaterialCoarseTextureB_ = createMesoEvolutionStorageTexture(
         gpuDevice_, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, mesoEvolutionCoarseDimension);
+    extendedStateCoarseTextureA_ = createMesoEvolutionStorageTexture(
+        gpuDevice_, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, mesoEvolutionCoarseDimension);
+    extendedStateCoarseTextureB_ = createMesoEvolutionStorageTexture(
+        gpuDevice_, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, mesoEvolutionCoarseDimension);
+    transientFlowCoarseTextureA_ = createMesoEvolutionStorageTexture(
+        gpuDevice_, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, mesoEvolutionCoarseDimension);
+    transientFlowCoarseTextureB_ = createMesoEvolutionStorageTexture(
+        gpuDevice_, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, mesoEvolutionCoarseDimension);
     seedMasksCoarseTexture_ = createMesoEvolutionStorageTexture(gpuDevice_, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
                                                                 mesoEvolutionCoarseDimension);
     dummyStorageRgba8Texture_ =
@@ -115,7 +142,7 @@ bool MesoSurfaceEvolutionPipeline::initialize(const device::GraphicsDevice& grap
     dummyStorageRgba16fTexture_ =
         createMesoEvolutionStorageTexture(gpuDevice_, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, 16U);
 
-    const std::array<SDL_GPUTexture*, 22U> allTextures{
+    const std::array<SDL_GPUTexture*, 29U> allTextures{
         elevationFineTextureA_,
         elevationFineTextureB_,
         seedElevationFineTexture_,
@@ -124,9 +151,12 @@ bool MesoSurfaceEvolutionPipeline::initialize(const device::GraphicsDevice& grap
         flowFineTextureB_,
         surfaceMaterialFineTextureA_,
         surfaceMaterialFineTextureB_,
+        extendedStateFineTextureA_,
+        extendedStateFineTextureB_,
         seedMasksFineTexture_,
         primaryPhysicalMasksTexture_,
         secondaryPhysicalMasksTexture_,
+        tertiaryPhysicalMasksTexture_,
         legacyMacroMasksTexture_,
         elevationCoarseTextureA_,
         elevationCoarseTextureB_,
@@ -135,6 +165,10 @@ bool MesoSurfaceEvolutionPipeline::initialize(const device::GraphicsDevice& grap
         flowCoarseTextureB_,
         surfaceMaterialCoarseTextureA_,
         surfaceMaterialCoarseTextureB_,
+        extendedStateCoarseTextureA_,
+        extendedStateCoarseTextureB_,
+        transientFlowCoarseTextureA_,
+        transientFlowCoarseTextureB_,
         seedMasksCoarseTexture_,
         dummyStorageRgba8Texture_,
         dummyStorageRgba16fTexture_,
@@ -155,8 +189,9 @@ void MesoSurfaceEvolutionPipeline::shutdown() noexcept {
         return;
     }
     SDL_WaitForGPUIdle(gpuDevice_);
-    for (SDL_GPUComputePipeline** slot : {&tectonicStratigraphyPipeline_, &hydraulicThermalPipeline_,
-                                          &surfaceTransportPipeline_, &maskFinalizePipeline_}) {
+    for (SDL_GPUComputePipeline** slot :
+         {&tectonicStratigraphyPipeline_, &hydraulicThermalPipeline_, &surfaceTransportPipeline_,
+          &extendedOperatorsPipeline_, &maskFinalizePipeline_}) {
         if (*slot != nullptr) {
             SDL_ReleaseGPUComputePipeline(gpuDevice_, *slot);
             *slot = nullptr;
@@ -170,9 +205,12 @@ void MesoSurfaceEvolutionPipeline::shutdown() noexcept {
                                   &flowFineTextureB_,
                                   &surfaceMaterialFineTextureA_,
                                   &surfaceMaterialFineTextureB_,
+                                  &extendedStateFineTextureA_,
+                                  &extendedStateFineTextureB_,
                                   &seedMasksFineTexture_,
                                   &primaryPhysicalMasksTexture_,
                                   &secondaryPhysicalMasksTexture_,
+                                  &tertiaryPhysicalMasksTexture_,
                                   &legacyMacroMasksTexture_,
                                   &elevationCoarseTextureA_,
                                   &elevationCoarseTextureB_,
@@ -181,6 +219,10 @@ void MesoSurfaceEvolutionPipeline::shutdown() noexcept {
                                   &flowCoarseTextureB_,
                                   &surfaceMaterialCoarseTextureA_,
                                   &surfaceMaterialCoarseTextureB_,
+                                  &extendedStateCoarseTextureA_,
+                                  &extendedStateCoarseTextureB_,
+                                  &transientFlowCoarseTextureA_,
+                                  &transientFlowCoarseTextureB_,
                                   &seedMasksCoarseTexture_,
                                   &dummyStorageRgba8Texture_,
                                   &dummyStorageRgba16fTexture_}) {
@@ -222,6 +264,8 @@ bool MesoSurfaceEvolutionPipeline::recordEvolutionBake(SDL_GPUCommandBuffer* com
     bool activeElevationIsB = false;
     bool activeMaterialIsB = false;
     bool activeFlowIsB = false;
+    bool activeExtendedStateIsB = false;
+    bool hasExtendedState = false;
 
     if (!recordTectonicAndStratigraphyPasses(commandBuffer, recipe, externalSeedElevationTexture,
                                              externalSeedMasksTexture, activeElevationIsB, activeMaterialIsB)) {
@@ -261,6 +305,34 @@ bool MesoSurfaceEvolutionPipeline::recordEvolutionBake(SDL_GPUCommandBuffer* com
         }
     }
 
+    if (recipe.karstDissolution.weight > 0.0F && recipe.karstDissolution.iterationCount > 0U) {
+        if (!recordKarstDissolutionPass(commandBuffer, recipe, activeElevationIsB, activeMaterialIsB,
+                                        activeExtendedStateIsB, hasExtendedState)) {
+            return false;
+        }
+    }
+
+    if (recipe.effusiveFlowAndTephra.weight > 0.0F && recipe.effusiveFlowAndTephra.iterationCount > 0U) {
+        if (!recordEffusiveAndTephraPass(commandBuffer, recipe, activeElevationIsB, activeMaterialIsB,
+                                         activeExtendedStateIsB, hasExtendedState)) {
+            return false;
+        }
+    }
+
+    if (recipe.freezeThawAndExfoliation.weight > 0.0F && recipe.freezeThawAndExfoliation.iterationCount > 0U) {
+        if (!recordFreezeThawAndExfoliationPass(commandBuffer, recipe, activeElevationIsB, activeMaterialIsB,
+                                                activeExtendedStateIsB, hasExtendedState)) {
+            return false;
+        }
+    }
+
+    if (recipe.massWastingLandslide.weight > 0.0F && recipe.massWastingLandslide.iterationCount > 0U) {
+        if (!recordMassWastingLandslidePass(commandBuffer, recipe, activeElevationIsB, activeMaterialIsB,
+                                            activeExtendedStateIsB, hasExtendedState)) {
+            return false;
+        }
+    }
+
     if (recipe.thermalTalus.weight > 0.0F && recipe.thermalTalus.iterationCount > 0U) {
         if (!recordStandaloneThermalPass(commandBuffer, recipe, activeElevationIsB, activeMaterialIsB, activeFlowIsB)) {
             return false;
@@ -268,7 +340,7 @@ bool MesoSurfaceEvolutionPipeline::recordEvolutionBake(SDL_GPUCommandBuffer* com
     }
 
     if (!recordMaskFinalizePass(commandBuffer, recipe, hasExternalSeed, activeElevationIsB, activeMaterialIsB,
-                                activeFlowIsB)) {
+                                activeFlowIsB, activeExtendedStateIsB, hasExtendedState)) {
         return false;
     }
 
@@ -282,6 +354,7 @@ MesoEvolutionOutputs MesoSurfaceEvolutionPipeline::outputs() const noexcept {
         .displaySurfaceElevationTexture = displaySurfaceElevationTexture_,
         .primaryPhysicalMasksTexture = primaryPhysicalMasksTexture_,
         .secondaryPhysicalMasksTexture = secondaryPhysicalMasksTexture_,
+        .tertiaryPhysicalMasksTexture = tertiaryPhysicalMasksTexture_,
         .legacyMacroMasksTexture = legacyMacroMasksTexture_,
         .gridDimension = mesoEvolutionFineDimension,
     };

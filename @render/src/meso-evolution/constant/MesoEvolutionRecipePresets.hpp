@@ -1,5 +1,6 @@
 #pragma once
 
+#include "meso-evolution/constant/MesoEvolutionExtendedPresets.hpp"
 #include "meso-evolution/schema/MesoEvolutionRecipe.hpp"
 #include "meso-evolution/schema/MesoEvolutionUniforms.hpp"
 
@@ -292,6 +293,12 @@ namespace derivean::render::meso_evolution {
         return buildCoastalAbrasionEmbaymentEvolutionRecipe();
     case 6U:
         return buildAeolianSaltationErgEvolutionRecipe();
+    case 7U:
+        return buildEffusiveFissureAndLandslideRecipe();
+    case 8U:
+        return buildSolubleTowersAndPoljeRecipe();
+    case 9U:
+        return buildExfoliationDomeAndFrostScarpsRecipe();
     default:
         return buildDendriticCrestEvolutionRecipe();
     }

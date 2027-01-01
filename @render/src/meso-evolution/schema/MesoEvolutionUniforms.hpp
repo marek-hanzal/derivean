@@ -14,7 +14,7 @@ inline constexpr std::uint32_t mesoHydraulicModeDiffusiveUpland = 2U;
 inline constexpr std::uint32_t mesoHydraulicModeSteppedBlock = 3U;
 inline constexpr std::uint32_t mesoHydraulicModeConcentricRimCone = 4U;
 
-// Matches Slang MesoTectonicStratigraphyUniforms (160 bytes, 10 x 16B std140).
+// Matches Slang MesoTectonicStratigraphyUniforms (176 bytes, 11 x 16B std140).
 struct alignas(16) MesoTectonicStratigraphyUniforms {
     glm::uvec4 passModeDimensionSeedAndFlags{0U, mesoEvolutionFineDimension, 68301U, 0U};
     glm::vec4 domainSpanHalfExtentAndWeights{10000.0F, 5000.0F, 1.0F, 1.0F};
@@ -26,6 +26,7 @@ struct alignas(16) MesoTectonicStratigraphyUniforms {
     glm::vec4 stratigraphyDipLateralAndCaprock{0.04F, 0.25F, 240.0F, 0.0008F};
     glm::vec4 basinFloorAndSandSupply{0.0F, 0.0F, 0.8660254F, 0.50F};
     glm::vec4 duneWavelengthAndWaterDatum{520.0F, 0.0F, 0.0F, 0.0F};
+    glm::vec4 structuralDomeAndPoljeParameters{0.0F, 0.0F, 0.0F, 0.0F};
 };
 
 // Matches Slang MesoHydraulicThermalUniforms (112 bytes, 7 x 16B std140).
@@ -50,17 +51,34 @@ struct alignas(16) MesoTransportOperatorUniforms {
     glm::vec4 coastalAbrasionAndDrift{0.0F, 4.0F, 0.0F, 280.0F};
 };
 
-// Matches Slang MesoMaskFinalizeUniforms (64 bytes, 4 x 16B std140).
+// Matches Slang MesoExtendedOperatorUniforms (176 bytes, 11 x 16B std140).
+struct alignas(16) MesoExtendedOperatorUniforms {
+    glm::uvec4 passModeDimensionIterationAndSeed{0U, mesoEvolutionCoarseDimension, 0U, 68401U};
+    glm::vec4 cellSpacingDomainWeightAndFlags{19.56947F, 10000.0F, 1.0F, 0.0F};
+    glm::vec4 effusiveSourceAndFissure{0.0F, 0.0F, 0.0F, 0.0F};
+    glm::vec4 effusiveRheologyAndCooling{0.0F, 3.5F, 0.04F, 0.0F};
+    glm::vec4 tephraDepthWindAndDispersion{0.0F, 0.8660254F, 0.50F, 2400.0F};
+    glm::vec4 karstHardnessAndFractures{0.62F, 420.0F, 0.42F, 0.0F};
+    glm::vec4 karstDolineTowerAndPolje{0.0F, 0.72F, 120.0F, 0.0F};
+    glm::vec4 landslideThresholdsAndRunout{0.58F, 0.0F, 0.55F, 12.0F};
+    glm::uvec4 landslideSeedAndCounts{0U, 0U, 0U, 0U};
+    glm::vec4 cryogenicElevationAndStrengths{620.0F, 0.0F, 0.0F, 0.0F};
+    glm::vec4 exfoliationStrengthSpacingAndHardness{0.0F, 42.0F, 0.66F, 0.0F};
+};
+
+// Matches Slang MesoMaskFinalizeUniforms (80 bytes, 5 x 16B std140).
 struct alignas(16) MesoMaskFinalizeUniforms {
     glm::uvec4 gridDimensionRegimeSeedAndFlags{mesoEvolutionFineDimension, 0U, 68301U, 0U};
     glm::vec4 domainAndWaterSurface{10000.0F, 0.0F, 0.0F, 0.0F};
     glm::vec4 troughAndShelfGeometry{0.0F, 0.0F, 0.0F, 120.0F};
     glm::vec4 materialNormalizationScales{36.0F, 18.0F, 16.0F, 0.0F};
+    glm::vec4 extendedNormalizationScales{16.0F, 18.0F, 42.0F, 24.0F};
 };
 
-static_assert(sizeof(MesoTectonicStratigraphyUniforms) == 160U && sizeof(MesoTectonicStratigraphyUniforms) % 16U == 0U);
+static_assert(sizeof(MesoTectonicStratigraphyUniforms) == 176U && sizeof(MesoTectonicStratigraphyUniforms) % 16U == 0U);
 static_assert(sizeof(MesoHydraulicThermalUniforms) == 112U && sizeof(MesoHydraulicThermalUniforms) % 16U == 0U);
 static_assert(sizeof(MesoTransportOperatorUniforms) == 112U && sizeof(MesoTransportOperatorUniforms) % 16U == 0U);
-static_assert(sizeof(MesoMaskFinalizeUniforms) == 64U && sizeof(MesoMaskFinalizeUniforms) % 16U == 0U);
+static_assert(sizeof(MesoExtendedOperatorUniforms) == 176U && sizeof(MesoExtendedOperatorUniforms) % 16U == 0U);
+static_assert(sizeof(MesoMaskFinalizeUniforms) == 80U && sizeof(MesoMaskFinalizeUniforms) % 16U == 0U);
 
 } // namespace derivean::render::meso_evolution

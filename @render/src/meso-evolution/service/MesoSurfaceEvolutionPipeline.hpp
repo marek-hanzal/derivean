@@ -10,10 +10,10 @@
 
 namespace derivean::render::meso_evolution {
 
-// Shared RAII layered GPU compute service executing the 7 physical meso-scale surface evolution operators on a
+// Shared RAII layered GPU compute service executing the 11 physical meso-scale surface evolution operators on a
 // 2048x2048 (with 512x512 multi-scale coarse acceleration) heightfield and producing baked physical masks + exact
 // FP32 standing-water display surface for SiteField, Slots, Materials, and PBR consumers.
-// Every operator with weight <= 0.0F is skipped cleanly on the CPU (zero compute passes recorded).
+// Every operator with weight <= 0.0F or iterationCount == 0U is skipped cleanly on the CPU (zero compute passes).
 class MesoSurfaceEvolutionPipeline final {
   public:
     MesoSurfaceEvolutionPipeline() = default;
@@ -57,9 +57,37 @@ class MesoSurfaceEvolutionPipeline final {
     [[nodiscard]] bool recordStandaloneThermalPass(SDL_GPUCommandBuffer* commandBuffer,
                                                    const MesoEvolutionRecipe& recipe, bool& activeElevationIsB,
                                                    bool& activeMaterialIsB, bool& activeFlowIsB);
+    [[nodiscard]] bool recordExtendedDownsamplePass(SDL_GPUCommandBuffer* commandBuffer,
+                                                    const MesoEvolutionRecipe& recipe, float activeOperatorWeight,
+                                                    bool activeElevationIsB, bool activeMaterialIsB,
+                                                    bool activeExtendedStateIsB, bool hasExtendedState);
+    [[nodiscard]] bool recordExtendedCoarseLoop(SDL_GPUCommandBuffer* commandBuffer, const MesoEvolutionRecipe& recipe,
+                                                std::uint32_t passMode, std::uint32_t iterationCount,
+                                                float activeOperatorWeight, bool hasExtendedState, bool& coarseIsB,
+                                                bool activeMaterialIsB, bool activeExtendedStateIsB);
+    [[nodiscard]] bool recordExtendedFineUpsampleAndPolish(
+        SDL_GPUCommandBuffer* commandBuffer, const MesoEvolutionRecipe& recipe, std::uint32_t upsampleMode,
+        std::uint32_t finePolishMode, std::uint32_t fineIterationCount, float activeOperatorWeight, bool coarseIsB,
+        bool& activeElevationIsB, bool& activeMaterialIsB, bool& activeExtendedStateIsB, bool& hasExtendedState);
+    [[nodiscard]] bool recordEffusiveAndTephraPass(SDL_GPUCommandBuffer* commandBuffer,
+                                                   const MesoEvolutionRecipe& recipe, bool& activeElevationIsB,
+                                                   bool& activeMaterialIsB, bool& activeExtendedStateIsB,
+                                                   bool& hasExtendedState);
+    [[nodiscard]] bool recordKarstDissolutionPass(SDL_GPUCommandBuffer* commandBuffer,
+                                                  const MesoEvolutionRecipe& recipe, bool& activeElevationIsB,
+                                                  bool& activeMaterialIsB, bool& activeExtendedStateIsB,
+                                                  bool& hasExtendedState);
+    [[nodiscard]] bool recordMassWastingLandslidePass(SDL_GPUCommandBuffer* commandBuffer,
+                                                      const MesoEvolutionRecipe& recipe, bool& activeElevationIsB,
+                                                      bool& activeMaterialIsB, bool& activeExtendedStateIsB,
+                                                      bool& hasExtendedState);
+    [[nodiscard]] bool recordFreezeThawAndExfoliationPass(SDL_GPUCommandBuffer* commandBuffer,
+                                                          const MesoEvolutionRecipe& recipe, bool& activeElevationIsB,
+                                                          bool& activeMaterialIsB, bool& activeExtendedStateIsB,
+                                                          bool& hasExtendedState);
     [[nodiscard]] bool recordMaskFinalizePass(SDL_GPUCommandBuffer* commandBuffer, const MesoEvolutionRecipe& recipe,
                                               bool hasExternalSeed, bool activeElevationIsB, bool activeMaterialIsB,
-                                              bool activeFlowIsB);
+                                              bool activeFlowIsB, bool activeExtendedStateIsB, bool hasExtendedState);
 
     SDL_GPUDevice* gpuDevice_ = nullptr;
     SDL_GPUSampler* nearestClampSampler_ = nullptr;
@@ -67,6 +95,7 @@ class MesoSurfaceEvolutionPipeline final {
     SDL_GPUComputePipeline* tectonicStratigraphyPipeline_ = nullptr;
     SDL_GPUComputePipeline* hydraulicThermalPipeline_ = nullptr;
     SDL_GPUComputePipeline* surfaceTransportPipeline_ = nullptr;
+    SDL_GPUComputePipeline* extendedOperatorsPipeline_ = nullptr;
     SDL_GPUComputePipeline* maskFinalizePipeline_ = nullptr;
 
     // Fine 2048x2048 state and output textures.
@@ -78,9 +107,12 @@ class MesoSurfaceEvolutionPipeline final {
     SDL_GPUTexture* flowFineTextureB_ = nullptr;
     SDL_GPUTexture* surfaceMaterialFineTextureA_ = nullptr;
     SDL_GPUTexture* surfaceMaterialFineTextureB_ = nullptr;
+    SDL_GPUTexture* extendedStateFineTextureA_ = nullptr;
+    SDL_GPUTexture* extendedStateFineTextureB_ = nullptr;
     SDL_GPUTexture* seedMasksFineTexture_ = nullptr;
     SDL_GPUTexture* primaryPhysicalMasksTexture_ = nullptr;
     SDL_GPUTexture* secondaryPhysicalMasksTexture_ = nullptr;
+    SDL_GPUTexture* tertiaryPhysicalMasksTexture_ = nullptr;
     SDL_GPUTexture* legacyMacroMasksTexture_ = nullptr;
 
     // Coarse 512x512 multi-scale acceleration ping-pong textures.
@@ -91,6 +123,10 @@ class MesoSurfaceEvolutionPipeline final {
     SDL_GPUTexture* flowCoarseTextureB_ = nullptr;
     SDL_GPUTexture* surfaceMaterialCoarseTextureA_ = nullptr;
     SDL_GPUTexture* surfaceMaterialCoarseTextureB_ = nullptr;
+    SDL_GPUTexture* extendedStateCoarseTextureA_ = nullptr;
+    SDL_GPUTexture* extendedStateCoarseTextureB_ = nullptr;
+    SDL_GPUTexture* transientFlowCoarseTextureA_ = nullptr;
+    SDL_GPUTexture* transientFlowCoarseTextureB_ = nullptr;
     SDL_GPUTexture* seedMasksCoarseTexture_ = nullptr;
     SDL_GPUTexture* dummyStorageRgba8Texture_ = nullptr;
     SDL_GPUTexture* dummyStorageRgba16fTexture_ = nullptr;

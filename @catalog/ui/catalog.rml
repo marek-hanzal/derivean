@@ -43,6 +43,9 @@
             <button id="specimen_macro_alluvial_basin" class="specimenButton">Alluvial Valley &amp; Delta</button>
             <button id="specimen_macro_coastal_headland" class="specimenButton">Coastal Cliffs &amp; Embayments</button>
             <button id="specimen_macro_aeolian_dunes" class="specimenButton">Aeolian Dune Field</button>
+            <button id="specimen_macro_effusive_fissure" class="specimenButton">Fissure Flows &amp; Landslide</button>
+            <button id="specimen_macro_soluble_towers" class="specimenButton">Dissolution Towers &amp; Sinkholes</button>
+            <button id="specimen_macro_exfoliation_dome" class="specimenButton">Exfoliation Dome &amp; Frost Scarps</button>
         </div>
 
         <div class="sectionGroup">

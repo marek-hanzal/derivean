@@ -18,7 +18,7 @@ void printCatalogUsage() {
         stdout, "Usage: derivean-catalog [options]\n"
                 "  --specimen <id>        Start with or render only the specified specimen identifier\n"
                 "  --macro-variant <name> Select 10x10 km macro variant (alpine, highlands, tableland, caldera, "
-                "alluvial, coastal, dunes)\n"
+                "alluvial, coastal, dunes, effusive, karst, exfoliation)\n"
                 "  --render-all <dir>     Headless self-verification: render specimens to PNGs and report timings\n"
                 "  --screenshot <png>     Headless capture: render selected specimen directly to a PNG file\n"
                 "  --capture <png>        Alias for --screenshot <png>\n"
@@ -77,10 +77,19 @@ void printCatalogUsage() {
             } else if (variantName == "dunes" || variantName == "aeolian" || variantName == "aeolian_dunes" ||
                        variantName == "macro_aeolian_dunes") {
                 optionsOut.singleSpecimenIdentifier = "macro_aeolian_dunes";
+            } else if (variantName == "effusive" || variantName == "fissure" || variantName == "effusive_fissure" ||
+                       variantName == "macro_effusive_fissure") {
+                optionsOut.singleSpecimenIdentifier = "macro_effusive_fissure";
+            } else if (variantName == "karst" || variantName == "dissolution" || variantName == "towers" ||
+                       variantName == "soluble_towers" || variantName == "macro_soluble_towers") {
+                optionsOut.singleSpecimenIdentifier = "macro_soluble_towers";
+            } else if (variantName == "exfoliation" || variantName == "dome" || variantName == "periglacial" ||
+                       variantName == "exfoliation_dome" || variantName == "macro_exfoliation_dome") {
+                optionsOut.singleSpecimenIdentifier = "macro_exfoliation_dome";
             } else {
                 std::fprintf(stderr,
                              "[catalog] Unknown --macro-variant: %s (expected alpine, highlands, tableland, caldera, "
-                             "alluvial, coastal, dunes)\n",
+                             "alluvial, coastal, dunes, effusive, karst, exfoliation)\n",
                              argumentValues[index]);
                 return false;
             }

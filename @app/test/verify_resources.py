@@ -141,6 +141,7 @@ def collect_render_resources(root: Path) -> dict[str, Path]:
             "hdr-bloom/HdrBloomDownsample.comp",
             "hdr-bloom/HdrBloomFullscreen.vert",
             "hdr-bloom/HdrBloomUpsample.frag",
+            "meso-evolution/MesoExtendedOperators.comp",
             "meso-evolution/MesoHydraulicAndThermal.comp",
             "meso-evolution/MesoMaskFinalize.comp",
             "meso-evolution/MesoSurfaceTransportOperators.comp",

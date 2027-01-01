@@ -12,7 +12,7 @@ static const uint mesoHydraulicModeDiffusiveUpland = 2u;
 static const uint mesoHydraulicModeSteppedBlock = 3u;
 static const uint mesoHydraulicModeConcentricRimCone = 4u;
 
-// Matches C++ MesoTectonicStratigraphyUniforms (160 bytes, 10 x 16B std140).
+// Matches C++ MesoTectonicStratigraphyUniforms (176 bytes, 11 x 16B std140).
 struct MesoTectonicStratigraphyUniforms {
     uint4 passModeDimensionSeedAndFlags;
     float4 domainSpanHalfExtentAndWeights;
@@ -24,6 +24,7 @@ struct MesoTectonicStratigraphyUniforms {
     float4 stratigraphyDipLateralAndCaprock;
     float4 basinFloorAndSandSupply;
     float4 duneWavelengthAndWaterDatum;
+    float4 structuralDomeAndPoljeParameters;
 };
 
 // Matches C++ MesoHydraulicThermalUniforms (112 bytes, 7 x 16B std140).
@@ -48,12 +49,28 @@ struct MesoTransportOperatorUniforms {
     float4 coastalAbrasionAndDrift;
 };
 
-// Matches C++ MesoMaskFinalizeUniforms (64 bytes, 4 x 16B std140).
+// Matches C++ MesoExtendedOperatorUniforms (176 bytes, 11 x 16B std140).
+struct MesoExtendedOperatorUniforms {
+    uint4 passModeDimensionIterationAndSeed;
+    float4 cellSpacingDomainWeightAndFlags;
+    float4 effusiveSourceAndFissure;
+    float4 effusiveRheologyAndCooling;
+    float4 tephraDepthWindAndDispersion;
+    float4 karstHardnessAndFractures;
+    float4 karstDolineTowerAndPolje;
+    float4 landslideThresholdsAndRunout;
+    uint4 landslideSeedAndCounts;
+    float4 cryogenicElevationAndStrengths;
+    float4 exfoliationStrengthSpacingAndHardness;
+};
+
+// Matches C++ MesoMaskFinalizeUniforms (80 bytes, 5 x 16B std140).
 struct MesoMaskFinalizeUniforms {
     uint4 gridDimensionRegimeSeedAndFlags;
     float4 domainAndWaterSurface;
     float4 troughAndShelfGeometry;
     float4 materialNormalizationScales;
+    float4 extendedNormalizationScales;
 };
 
 float2 domainHorizontalToGridNormalized(float2 domainHorizontalMeters, float domainSpanMeters) {

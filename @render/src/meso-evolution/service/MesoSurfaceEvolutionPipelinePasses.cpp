@@ -1,5 +1,6 @@
-// Cohesive pass-recording implementation for MesoSurfaceEvolutionPipeline (tectonic/stratigraphy, multi-scale
-// hydraulic/alluvial, coarse-to-fine glacial/coastal/aeolian transport, standalone thermal talus, and mask finalize).
+// Cohesive pass-recording implementation (~428 lines) for Operators 1..7 and MaskFinalize of
+// MesoSurfaceEvolutionPipeline (tectonic/stratigraphy, multi-scale hydraulic/alluvial, glacial/coastal/aeolian
+// transport, standalone thermal talus, and 12-channel physical mask finalization).
 #include "meso-evolution/service/MesoSurfaceEvolutionPipeline.hpp"
 
 #include "meso-evolution/fn/MesoEvolutionPipelineHelpers.hpp"
@@ -7,28 +8,6 @@
 #include <array>
 
 namespace derivean::render::meso_evolution {
-namespace {
-
-template <std::size_t SamplerCount, std::size_t OutputCount, typename UniformStruct>
-[[nodiscard]] bool dispatchEvolutionComputePass(
-    SDL_GPUCommandBuffer* commandBuffer, SDL_GPUComputePipeline* pipeline,
-    const std::array<SDL_GPUTextureSamplerBinding, SamplerCount>& samplers,
-    const std::array<SDL_GPUStorageTextureReadWriteBinding, OutputCount>& outputs, const UniformStruct& uniforms,
-    std::uint32_t workgroupSide) noexcept {
-    SDL_GPUComputePass* computePass =
-        SDL_BeginGPUComputePass(commandBuffer, outputs.data(), static_cast<Uint32>(outputs.size()), nullptr, 0U);
-    if (computePass == nullptr) {
-        return false;
-    }
-    SDL_BindGPUComputePipeline(computePass, pipeline);
-    SDL_BindGPUComputeSamplers(computePass, 0U, samplers.data(), static_cast<Uint32>(samplers.size()));
-    SDL_PushGPUComputeUniformData(commandBuffer, 0U, &uniforms, sizeof(uniforms));
-    SDL_DispatchGPUCompute(computePass, workgroupSide, workgroupSide, 1U);
-    SDL_EndGPUComputePass(computePass);
-    return true;
-}
-
-} // namespace
 
 bool MesoSurfaceEvolutionPipeline::recordTectonicAndStratigraphyPasses(SDL_GPUCommandBuffer* commandBuffer,
                                                                        const MesoEvolutionRecipe& recipe,
@@ -73,8 +52,8 @@ bool MesoSurfaceEvolutionPipeline::recordTectonicAndStratigraphyPasses(SDL_GPUCo
         }};
         const MesoTectonicStratigraphyUniforms uniforms =
             packTectonicAndStratigraphyUniforms(recipe, 0U, mesoEvolutionFineDimension, hasExternalSeed);
-        if (!dispatchEvolutionComputePass(commandBuffer, tectonicStratigraphyPipeline_, samplers, targets, uniforms,
-                                          fineGroups8)) {
+        if (!dispatchMesoEvolutionComputePass(commandBuffer, tectonicStratigraphyPipeline_, samplers, targets, uniforms,
+                                              fineGroups8)) {
             return false;
         }
         activeElevationIsBOut = hasExternalSeed;
@@ -102,8 +81,8 @@ bool MesoSurfaceEvolutionPipeline::recordTectonicAndStratigraphyPasses(SDL_GPUCo
         }};
         const MesoTectonicStratigraphyUniforms uniforms =
             packTectonicAndStratigraphyUniforms(recipe, 1U, mesoEvolutionFineDimension, hasExternalSeed);
-        if (!dispatchEvolutionComputePass(commandBuffer, tectonicStratigraphyPipeline_, samplers, targets, uniforms,
-                                          fineGroups8)) {
+        if (!dispatchMesoEvolutionComputePass(commandBuffer, tectonicStratigraphyPipeline_, samplers, targets, uniforms,
+                                              fineGroups8)) {
             return false;
         }
         activeMaterialIsBOut = !activeMaterialIsBOut;
@@ -137,9 +116,9 @@ bool MesoSurfaceEvolutionPipeline::recordHydraulicAndAlluvialPasses(SDL_GPUComma
             {.texture = seedMasksCoarseTexture_, .mip_level = 0U, .layer = 0U, .cycle = true},
             {.texture = surfaceMaterialCoarseTextureA_, .mip_level = 0U, .layer = 0U, .cycle = true},
         }};
-        if (!dispatchEvolutionComputePass(commandBuffer, hydraulicThermalPipeline_, samplers, outputs,
-                                          packHydraulicAndThermalUniforms(recipe, 0U, mesoEvolutionCoarseDimension, 0U),
-                                          coarseGroups)) {
+        if (!dispatchMesoEvolutionComputePass(
+                commandBuffer, hydraulicThermalPipeline_, samplers, outputs,
+                packHydraulicAndThermalUniforms(recipe, 0U, mesoEvolutionCoarseDimension, 0U), coarseGroups)) {
             return false;
         }
     }
@@ -177,7 +156,7 @@ bool MesoSurfaceEvolutionPipeline::recordHydraulicAndAlluvialPasses(SDL_GPUComma
              .layer = 0U,
              .cycle = false},
         }};
-        if (!dispatchEvolutionComputePass(
+        if (!dispatchMesoEvolutionComputePass(
                 commandBuffer, hydraulicThermalPipeline_, samplers, outputs,
                 packHydraulicAndThermalUniforms(recipe, 1U, mesoEvolutionCoarseDimension, iterationIndex),
                 coarseGroups)) {
@@ -208,9 +187,9 @@ bool MesoSurfaceEvolutionPipeline::recordHydraulicAndAlluvialPasses(SDL_GPUComma
              .layer = 0U,
              .cycle = true},
         }};
-        if (!dispatchEvolutionComputePass(commandBuffer, hydraulicThermalPipeline_, samplers, outputs,
-                                          packHydraulicAndThermalUniforms(recipe, 2U, mesoEvolutionFineDimension, 0U),
-                                          fineGroups)) {
+        if (!dispatchMesoEvolutionComputePass(
+                commandBuffer, hydraulicThermalPipeline_, samplers, outputs,
+                packHydraulicAndThermalUniforms(recipe, 2U, mesoEvolutionFineDimension, 0U), fineGroups)) {
             return false;
         }
         activeElevationIsB = !activeElevationIsB;
@@ -247,7 +226,7 @@ bool MesoSurfaceEvolutionPipeline::recordCoarseToFineTransportPass(
             {.texture = elevationCoarseTextureA_, .mip_level = 0U, .layer = 0U, .cycle = true},
             {.texture = surfaceMaterialCoarseTextureA_, .mip_level = 0U, .layer = 0U, .cycle = true},
         }};
-        if (!dispatchEvolutionComputePass(
+        if (!dispatchMesoEvolutionComputePass(
                 commandBuffer, surfaceTransportPipeline_, samplers, outputs,
                 packTransportOperatorUniforms(recipe, 4U, mesoEvolutionCoarseDimension, 0U, operatorWeight),
                 coarseGroups)) {
@@ -282,11 +261,11 @@ bool MesoSurfaceEvolutionPipeline::recordCoarseToFineTransportPass(
              .layer = 0U,
              .cycle = false},
         }};
-        if (!dispatchEvolutionComputePass(commandBuffer, surfaceTransportPipeline_, samplers, outputs,
-                                          packTransportOperatorUniforms(recipe, operatorMode,
-                                                                        mesoEvolutionCoarseDimension, iterationIndex,
-                                                                        operatorWeight),
-                                          coarseGroups)) {
+        if (!dispatchMesoEvolutionComputePass(commandBuffer, surfaceTransportPipeline_, samplers, outputs,
+                                              packTransportOperatorUniforms(recipe, operatorMode,
+                                                                            mesoEvolutionCoarseDimension,
+                                                                            iterationIndex, operatorWeight),
+                                              coarseGroups)) {
             return false;
         }
         coarseIsB = !coarseIsB;
@@ -313,7 +292,7 @@ bool MesoSurfaceEvolutionPipeline::recordCoarseToFineTransportPass(
              .layer = 0U,
              .cycle = true},
         }};
-        if (!dispatchEvolutionComputePass(
+        if (!dispatchMesoEvolutionComputePass(
                 commandBuffer, surfaceTransportPipeline_, samplers, outputs,
                 packTransportOperatorUniforms(recipe, 3U, mesoEvolutionFineDimension, 0U, operatorWeight),
                 fineGroups)) {
@@ -344,11 +323,11 @@ bool MesoSurfaceEvolutionPipeline::recordCoarseToFineTransportPass(
              .layer = 0U,
              .cycle = false},
         }};
-        if (!dispatchEvolutionComputePass(commandBuffer, surfaceTransportPipeline_, samplers, outputs,
-                                          packTransportOperatorUniforms(recipe, operatorMode,
-                                                                        mesoEvolutionFineDimension, iterationIndex,
-                                                                        operatorWeight),
-                                          fineGroups)) {
+        if (!dispatchMesoEvolutionComputePass(commandBuffer, surfaceTransportPipeline_, samplers, outputs,
+                                              packTransportOperatorUniforms(recipe, operatorMode,
+                                                                            mesoEvolutionFineDimension, iterationIndex,
+                                                                            operatorWeight),
+                                              fineGroups)) {
             return false;
         }
         activeElevationIsB = !activeElevationIsB;
@@ -387,7 +366,7 @@ bool MesoSurfaceEvolutionPipeline::recordFineHydraulicOrThermalLoop(
              .layer = 0U,
              .cycle = false},
         }};
-        if (!dispatchEvolutionComputePass(
+        if (!dispatchMesoEvolutionComputePass(
                 commandBuffer, hydraulicThermalPipeline_, samplers, outputs,
                 packHydraulicAndThermalUniforms(recipe, passMode, mesoEvolutionFineDimension, iterationIndex),
                 fineGroups)) {
@@ -412,9 +391,13 @@ bool MesoSurfaceEvolutionPipeline::recordStandaloneThermalPass(SDL_GPUCommandBuf
 bool MesoSurfaceEvolutionPipeline::recordMaskFinalizePass(SDL_GPUCommandBuffer* commandBuffer,
                                                           const MesoEvolutionRecipe& recipe, bool hasExternalSeed,
                                                           bool activeElevationIsB, bool activeMaterialIsB,
-                                                          bool activeFlowIsB) {
+                                                          bool activeFlowIsB, bool activeExtendedStateIsB,
+                                                          bool hasExtendedState) {
     constexpr std::uint32_t fineGroups8 = mesoEvolutionFineDimension / 8U;
-    const std::array<SDL_GPUTextureSamplerBinding, 5U> samplers{{
+    SDL_GPUTexture* activeExtendedTexture =
+        hasExtendedState ? (activeExtendedStateIsB ? extendedStateFineTextureB_ : extendedStateFineTextureA_)
+                         : dummyStorageRgba16fTexture_;
+    const std::array<SDL_GPUTextureSamplerBinding, 6U> samplers{{
         {.texture = activeElevationIsB ? elevationFineTextureB_ : elevationFineTextureA_,
          .sampler = nearestClampSampler_},
         {.texture = activeFlowIsB ? flowFineTextureB_ : flowFineTextureA_, .sampler = nearestClampSampler_},
@@ -422,18 +405,24 @@ bool MesoSurfaceEvolutionPipeline::recordMaskFinalizePass(SDL_GPUCommandBuffer* 
          .sampler = nearestClampSampler_},
         {.texture = seedMasksFineTexture_, .sampler = nearestClampSampler_},
         {.texture = seedElevationFineTexture_, .sampler = nearestClampSampler_},
+        {.texture = activeExtendedTexture, .sampler = nearestClampSampler_},
     }};
-    const std::array<SDL_GPUStorageTextureReadWriteBinding, 4U> outputs{{
+    const std::array<SDL_GPUStorageTextureReadWriteBinding, 5U> outputs{{
         {.texture = primaryPhysicalMasksTexture_, .mip_level = 0U, .layer = 0U, .cycle = true},
         {.texture = secondaryPhysicalMasksTexture_, .mip_level = 0U, .layer = 0U, .cycle = true},
         {.texture = legacyMacroMasksTexture_, .mip_level = 0U, .layer = 0U, .cycle = true},
         {.texture = displaySurfaceElevationTexture_, .mip_level = 0U, .layer = 0U, .cycle = true},
+        {.texture = tertiaryPhysicalMasksTexture_, .mip_level = 0U, .layer = 0U, .cycle = true},
     }};
     MesoMaskFinalizeUniforms uniforms = packMaskFinalizeUniforms(recipe, hasExternalSeed);
     if (recipe.hydraulicErosionAndAlluvial.weight > 0.0F) {
         uniforms.gridDimensionRegimeSeedAndFlags.w |= 8U;
     }
-    return dispatchEvolutionComputePass(commandBuffer, maskFinalizePipeline_, samplers, outputs, uniforms, fineGroups8);
+    if (hasExtendedState) {
+        uniforms.gridDimensionRegimeSeedAndFlags.w |= 16U;
+    }
+    return dispatchMesoEvolutionComputePass(commandBuffer, maskFinalizePipeline_, samplers, outputs, uniforms,
+                                            fineGroups8);
 }
 
 } // namespace derivean::render::meso_evolution

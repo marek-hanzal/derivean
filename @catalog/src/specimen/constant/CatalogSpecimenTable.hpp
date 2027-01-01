@@ -1,4 +1,4 @@
-// Cohesive canonical catalog specimen and material-choice descriptor table (372 lines): defines all 18 lookdev
+// Cohesive canonical catalog specimen and material-choice descriptor table (430 lines): defines all 21 lookdev
 // turntable and 10x10 km macro landscape presets, default camera framing, and CLI identifier lookup.
 #pragma once
 
@@ -315,6 +315,60 @@ inline constexpr std::array<CatalogSpecimenDescriptor, catalogSpecimenCount> cat
         .isMacroLandscape = true,
         .macroReliefRegimeIndex = 6U,
     },
+    CatalogSpecimenDescriptor{
+        .kind = CatalogSpecimenKind::MacroEffusiveFissure,
+        .group = CatalogSpecimenGroup::MacroLandscapes,
+        .identifier = "macro_effusive_fissure",
+        .displayName = "Fissure Flows & Landslide (10×10 km)",
+        .subtitle = "Viscous fissure lobes, tephra apron & arcuate landslide",
+        .boundingBoxHalfExtentsMeters = {5000.0f, 680.0f, 5000.0f},
+        .plinthRadiusMeters = 5000.0f,
+        .plinthGridSpacingMeters = 500.0f,
+        .defaultCameraDistanceMeters = 7900.0f,
+        .defaultCameraAzimuthDegrees = 26.0f,
+        .defaultCameraElevationDegrees = 28.0f,
+        .defaultTargetHeightMeters = 280.0f,
+        .defaultMatterClass = engine::surfaceExplorer::surfaceMatterClassMaficCrystalline,
+        .usesVolumeStackLandform = false,
+        .isMacroLandscape = true,
+        .macroReliefRegimeIndex = 7U,
+    },
+    CatalogSpecimenDescriptor{
+        .kind = CatalogSpecimenKind::MacroSolubleTowers,
+        .group = CatalogSpecimenGroup::MacroLandscapes,
+        .identifier = "macro_soluble_towers",
+        .displayName = "Dissolution Towers & Sinkholes (10×10 km)",
+        .subtitle = "Fluted carbonate towers, collapse dolines & flat polje",
+        .boundingBoxHalfExtentsMeters = {5000.0f, 480.0f, 5000.0f},
+        .plinthRadiusMeters = 5000.0f,
+        .plinthGridSpacingMeters = 500.0f,
+        .defaultCameraDistanceMeters = 7800.0f,
+        .defaultCameraAzimuthDegrees = 24.0f,
+        .defaultCameraElevationDegrees = 27.0f,
+        .defaultTargetHeightMeters = 210.0f,
+        .defaultMatterClass = engine::surfaceExplorer::surfaceMatterClassCarbonateLimestone,
+        .usesVolumeStackLandform = false,
+        .isMacroLandscape = true,
+        .macroReliefRegimeIndex = 8U,
+    },
+    CatalogSpecimenDescriptor{
+        .kind = CatalogSpecimenKind::MacroExfoliationDome,
+        .group = CatalogSpecimenGroup::MacroLandscapes,
+        .identifier = "macro_exfoliation_dome",
+        .displayName = "Exfoliation Dome & Frost Scarps (10×10 km)",
+        .subtitle = "Peeled granite arch shells, glacial trough & frost scarps",
+        .boundingBoxHalfExtentsMeters = {5000.0f, 1050.0f, 5000.0f},
+        .plinthRadiusMeters = 5000.0f,
+        .plinthGridSpacingMeters = 500.0f,
+        .defaultCameraDistanceMeters = 7900.0f,
+        .defaultCameraAzimuthDegrees = 32.0f,
+        .defaultCameraElevationDegrees = 26.0f,
+        .defaultTargetHeightMeters = 510.0f,
+        .defaultMatterClass = engine::surfaceExplorer::surfaceMatterClassIgneousGranite,
+        .usesVolumeStackLandform = false,
+        .isMacroLandscape = true,
+        .macroReliefRegimeIndex = 9U,
+    },
 }};
 
 struct CatalogMaterialChoiceDescriptor {
@@ -367,6 +421,17 @@ inline constexpr std::array<CatalogMaterialChoiceDescriptor, 12U> catalogMateria
     }
     if (identifier == "dunes" || identifier == "aeolian" || identifier == "aeolian_dunes" || identifier == "erg") {
         return CatalogSpecimenKind::MacroAeolianDunes;
+    }
+    if (identifier == "effusive" || identifier == "fissure" || identifier == "effusive_fissure") {
+        return CatalogSpecimenKind::MacroEffusiveFissure;
+    }
+    if (identifier == "karst" || identifier == "dissolution" || identifier == "towers" ||
+        identifier == "soluble_towers") {
+        return CatalogSpecimenKind::MacroSolubleTowers;
+    }
+    if (identifier == "exfoliation" || identifier == "dome" || identifier == "periglacial" ||
+        identifier == "exfoliation_dome") {
+        return CatalogSpecimenKind::MacroExfoliationDome;
     }
     for (const CatalogSpecimenDescriptor& descriptor : catalogSpecimenTable) {
         if (descriptor.identifier == identifier) {

@@ -12,7 +12,8 @@ namespace derivean::render::meso_evolution {
 //     .r = bedrockExposure, .g = talusDeposit, .b = alluvialSediment, .a = waterFlowAccumulation
 // - secondaryPhysicalMasksTexture (RGBA16F):
 //     .r = standingWaterDepth (meters), .g = aeolianSand, .b = structuralSharpness, .a = bedrockHardness
-//   (channels cleanly extensible for future Issue #684 effusive/tephra masks via companion texture or packing).
+// - tertiaryPhysicalMasksTexture (RGBA16F):
+//     .r = effusiveDeposit, .g = tephraFallout, .b = dissolutionCavity, .a = massWastingAndWeathering
 // - legacyMacroMasksTexture (RGBA8_UNORM):
 //     .r = rockExposure, .g = structuralSharpness, .b = incisionMask, .a = slopeOrDipAttribute
 struct MesoEvolutionOutputs {
@@ -20,13 +21,14 @@ struct MesoEvolutionOutputs {
     SDL_GPUTexture* displaySurfaceElevationTexture = nullptr;
     SDL_GPUTexture* primaryPhysicalMasksTexture = nullptr;
     SDL_GPUTexture* secondaryPhysicalMasksTexture = nullptr;
+    SDL_GPUTexture* tertiaryPhysicalMasksTexture = nullptr;
     SDL_GPUTexture* legacyMacroMasksTexture = nullptr;
     std::uint32_t gridDimension = 2048U;
 
     [[nodiscard]] bool isValid() const noexcept {
         return elevationMetersTexture != nullptr && displaySurfaceElevationTexture != nullptr &&
                primaryPhysicalMasksTexture != nullptr && secondaryPhysicalMasksTexture != nullptr &&
-               legacyMacroMasksTexture != nullptr && gridDimension > 0U;
+               tertiaryPhysicalMasksTexture != nullptr && legacyMacroMasksTexture != nullptr && gridDimension > 0U;
     }
 };
 
