@@ -78,27 +78,48 @@ void executeMesoExtendedUpsample(Sampler2D sourceElevationTexture, Sampler2D sou
                max(lerp(baseFineMaterial.w, coarseMaterial.w, edgeGuard), 0.0));
 
     if (passMode == 2u) {
-        const float solidifiedCubicMeters =
+        // Isotropic 9-tap (3x3 circular Gaussian) C2 cubic B-spline filter over +-1.65 coarse texels eliminates ALL
+        // cardinal AND 45-deg diagonal 512x512 cellular stair-stepping along viscous flow walls & beveled snouts!
+        const float stepNormalized = 1.0 / float(mesoEvolutionCoarseDimension - 1u);
+        const float filterOffset = stepNormalized * 1.65;
+        const float solidCenter =
             max(sampleGridFp32Cubic(sourceExtendedStateTexture, normalizedCoordinates, mesoEvolutionCoarseDimension),
                 0.0);
-        const float stepNormalized = 1.0 / float(mesoEvolutionCoarseDimension - 1u);
-        const float solidEast = sampleGridBilinear(sourceExtendedStateTexture,
-                                                   normalizedCoordinates + float2(stepNormalized, 0.0),
-                                                   mesoEvolutionCoarseDimension)
-                                    .x;
-        const float solidWest = sampleGridBilinear(sourceExtendedStateTexture,
-                                                   normalizedCoordinates - float2(stepNormalized, 0.0),
-                                                   mesoEvolutionCoarseDimension)
-                                    .x;
-        const float solidSouth = sampleGridBilinear(sourceExtendedStateTexture,
-                                                    normalizedCoordinates + float2(0.0, stepNormalized),
-                                                    mesoEvolutionCoarseDimension)
-                                     .x;
-        const float solidNorth = sampleGridBilinear(sourceExtendedStateTexture,
-                                                    normalizedCoordinates - float2(0.0, stepNormalized),
-                                                    mesoEvolutionCoarseDimension)
-                                     .x;
-        const float2 solidifiedGradient = float2(solidEast - solidWest, solidSouth - solidNorth) * 0.025;
+        const float solidEast = max(sampleGridFp32Cubic(sourceExtendedStateTexture,
+                                                        normalizedCoordinates + float2(filterOffset, 0.0),
+                                                        mesoEvolutionCoarseDimension),
+                                    0.0);
+        const float solidWest = max(sampleGridFp32Cubic(sourceExtendedStateTexture,
+                                                        normalizedCoordinates - float2(filterOffset, 0.0),
+                                                        mesoEvolutionCoarseDimension),
+                                    0.0);
+        const float solidSouth = max(sampleGridFp32Cubic(sourceExtendedStateTexture,
+                                                         normalizedCoordinates + float2(0.0, filterOffset),
+                                                         mesoEvolutionCoarseDimension),
+                                     0.0);
+        const float solidNorth = max(sampleGridFp32Cubic(sourceExtendedStateTexture,
+                                                         normalizedCoordinates - float2(0.0, filterOffset),
+                                                         mesoEvolutionCoarseDimension),
+                                     0.0);
+        const float solidSouthEast = max(sampleGridFp32Cubic(sourceExtendedStateTexture,
+                                                             normalizedCoordinates + float2(filterOffset, filterOffset),
+                                                             mesoEvolutionCoarseDimension),
+                                         0.0);
+        const float solidSouthWest = max(sampleGridFp32Cubic(sourceExtendedStateTexture,
+                                                             normalizedCoordinates + float2(-filterOffset, filterOffset),
+                                                             mesoEvolutionCoarseDimension),
+                                         0.0);
+        const float solidNorthEast = max(sampleGridFp32Cubic(sourceExtendedStateTexture,
+                                                             normalizedCoordinates + float2(filterOffset, -filterOffset),
+                                                             mesoEvolutionCoarseDimension),
+                                         0.0);
+        const float solidNorthWest = max(sampleGridFp32Cubic(sourceExtendedStateTexture,
+                                                             normalizedCoordinates - float2(filterOffset, filterOffset),
+                                                             mesoEvolutionCoarseDimension),
+                                         0.0);
+        const float solidifiedSmoothMeters =
+            solidCenter * 0.25 + (solidEast + solidWest + solidSouth + solidNorth) * 0.125 +
+            (solidSouthEast + solidSouthWest + solidNorthEast + solidNorthWest) * 0.0625;
         const float smoothedBaseElevation =
             0.20 * baseFineElevation +
             0.20 * (sampleGridTexelNearest(referenceFineElevationTexture, fineTexel + int2(6, 0), gridDimension).x +
@@ -109,8 +130,8 @@ void executeMesoExtendedUpsample(Sampler2D sourceElevationTexture, Sampler2D sou
         float finalEffusiveMeters = 0.0;
         float finalTephraMeters = 0.0;
         evaluateFineEffusiveAndTephraProjection(domainHorizontalMeters, baseFineElevation, smoothedBaseElevation,
-                                                solidifiedCubicMeters, solidifiedGradient, coarseTransient.w, edgeGuard,
-                                                uniforms, finalElevationMeters, finalEffusiveMeters, finalTephraMeters);
+                                                solidifiedSmoothMeters, edgeGuard, uniforms, finalElevationMeters,
+                                                finalEffusiveMeters, finalTephraMeters);
         destinationElevationTexture.Store(pixelCoordinate, finalElevationMeters);
         destinationSurfaceMaterialTexture.Store(pixelCoordinate, blendedMaterial);
         destinationExtendedStateTexture.Store(
@@ -123,10 +144,23 @@ void executeMesoExtendedUpsample(Sampler2D sourceElevationTexture, Sampler2D sou
     const float coarseDeltaMeters = sampleCoarseElevationDeltaCubic(
         sourceElevationTexture, referenceCoarseElevationTexture, normalizedCoordinates);
     if (passMode == 6u) {
+        const float stepNormalized = 1.0 / float(mesoEvolutionCoarseDimension - 1u);
+        const float debrisOffset = stepNormalized * 1.45;
+        const float4 smoothCoarseTransient =
+            coarseTransient * 0.44 +
+            (sampleGridBilinear(sourceTransientFlowTexture, normalizedCoordinates + float2(debrisOffset, 0.0),
+                                mesoEvolutionCoarseDimension) +
+             sampleGridBilinear(sourceTransientFlowTexture, normalizedCoordinates - float2(debrisOffset, 0.0),
+                                mesoEvolutionCoarseDimension) +
+             sampleGridBilinear(sourceTransientFlowTexture, normalizedCoordinates + float2(0.0, debrisOffset),
+                                mesoEvolutionCoarseDimension) +
+             sampleGridBilinear(sourceTransientFlowTexture, normalizedCoordinates - float2(0.0, debrisOffset),
+                                mesoEvolutionCoarseDimension)) *
+                0.14;
         float finalElevationMeters = baseFineElevation;
         float massWastingMaskMeters = 0.0;
         evaluateFineLandslideReliefProjection(domainHorizontalMeters, baseFineElevation, coarseDeltaMeters,
-                                              coarseTransient, edgeGuard, uniforms, finalElevationMeters,
+                                              smoothCoarseTransient, edgeGuard, uniforms, finalElevationMeters,
                                               massWastingMaskMeters);
         destinationElevationTexture.Store(pixelCoordinate, finalElevationMeters);
         destinationSurfaceMaterialTexture.Store(pixelCoordinate, blendedMaterial);
@@ -146,6 +180,7 @@ void executeMesoExtendedUpsample(Sampler2D sourceElevationTexture, Sampler2D sou
 }
 
 void executeFreezeThawAndExfoliationMode(Sampler2D referenceCoarseElevationTexture,
+                                         Sampler2D referenceFineElevationTexture,
                                          Sampler2D sourceTransientFlowTexture,
                                          WTexture2D<float> destinationElevationTexture,
                                          WTexture2D<float4> destinationSurfaceMaterialTexture,
@@ -157,6 +192,7 @@ void executeFreezeThawAndExfoliationMode(Sampler2D referenceCoarseElevationTextu
                                          float localSlopeMagnitude, float edgeFade, bool isFineLevel,
                                          MesoExtendedOperatorUniforms uniforms) {
     float4 smoothDomeField = centerTransient;
+    float baselineMeters = centerElevationMeters;
     if (!isFineLevel) {
         const float wideEast =
             sampleGridTexelNearest(referenceCoarseElevationTexture, centerTexel + int2(10, 0), gridDimension).x;
@@ -173,15 +209,17 @@ void executeFreezeThawAndExfoliationMode(Sampler2D referenceCoarseElevationTextu
         const float wideConvexity =
             (baselineElevation - 0.25 * (wideEast + wideWest + wideSouth + wideNorth)) / max(10.0 * cellSpacingMeters, 1.0);
         smoothDomeField = float4(baselineElevation, wideGradient.x, wideGradient.y, wideConvexity);
+        baselineMeters = baselineElevation;
     } else {
         const float2 normalizedCoordinates = float2(pixelCoordinate) / max(float(gridDimension - 1u), 1.0);
         smoothDomeField =
             sampleGridBilinear(sourceTransientFlowTexture, normalizedCoordinates, mesoEvolutionCoarseDimension);
+        // Strictly use exact 2048x2048 baseline fine elevation (NEVER 512x512 bilinear smoothDomeField.x!) so steep
+        // cleaved monolith cliff faces stay 100% razor-smooth with ZERO coarse-grid bilinear diagonal teeth!
+        baselineMeters = sampleGridTexelNearest(referenceFineElevationTexture, centerTexel, gridDimension).x;
     }
 
-    // Evaluate exfoliation & cryoplanation/solifluction targets strictly from C2-smooth baseline elevation so
-    // shells & benches are razor-smooth with ZERO iterative frac() chatter!
-    const float baselineMeters = smoothDomeField.x;
+    // Evaluate exfoliation & cryoplanation targets strictly from exact baseline elevation so shells & cliffs stay smooth.
     float exfoliationTargetMeters = 0.0;
     float exfoliationSpallMeters = 0.0;
     float cryogenicTargetMeters = 0.0;

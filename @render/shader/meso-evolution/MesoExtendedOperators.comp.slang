@@ -239,11 +239,11 @@ void computeMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID,
                                   destinationTransientFlowTexture);
         return;
     }
-    executeFreezeThawAndExfoliationMode(referenceCoarseElevationTexture, sourceTransientFlowTexture,
-                                        destinationElevationTexture, destinationSurfaceMaterialTexture,
-                                        destinationExtendedStateTexture, destinationTransientFlowTexture,
-                                        dispatchThreadIdentifier.xy, centerTexel, gridDimension, cellSpacingMeters,
-                                        domainHorizontalMeters, centerElevation, centerMaterial, centerExtended,
-                                        centerTransient, localSlopeMagnitude, edgeBorderFade, isFineLevel,
-                                        extendedUniforms);
+    executeFreezeThawAndExfoliationMode(referenceCoarseElevationTexture, referenceFineElevationTexture,
+                                        sourceTransientFlowTexture, destinationElevationTexture,
+                                        destinationSurfaceMaterialTexture, destinationExtendedStateTexture,
+                                        destinationTransientFlowTexture, dispatchThreadIdentifier.xy, centerTexel,
+                                        gridDimension, cellSpacingMeters, domainHorizontalMeters, centerElevation,
+                                        centerMaterial, centerExtended, centerTransient, localSlopeMagnitude,
+                                        edgeBorderFade, isFineLevel, extendedUniforms);
 }

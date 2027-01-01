@@ -5,8 +5,9 @@
 
 namespace derivean::render::meso_evolution {
 
-// Preset 7 (macro_effusive_fissure): faulted upland & twin valleys with en-echelon fissure vents, viscous flow
-// tongues, downwind tephra drape, and eastern escarpment horseshoe landslide + hummocky avalanche lobe.
+// Preset 7 (macro_effusive_fissure): calm gently-tilted plateau with irregular broken terrace blocks, ONE staggered
+// eruptive rift fracture feeding smooth-sculpted convex macro flow tongues + tephra drape, and eastern escarpment
+// horseshoe landslide with clean broad-hummock avalanche lobe (ZERO fingerprint aliasing, ZERO folded crest crease!).
 [[nodiscard]] inline MesoEvolutionRecipe buildEffusiveFissureAndLandslideRecipe() noexcept {
     MesoEvolutionRecipe recipe{};
     recipe.domainSpanMeters = 10000.0F;
@@ -15,54 +16,54 @@ namespace derivean::render::meso_evolution {
     recipe.channelWaterGradeSlope = 0.0F;
     recipe.tectonicUpliftAndFault = {
         .weight = 1.0F,
-        .baseElevationMeters = 155.0F,
-        .regionalSlopeEast = -0.0080F,
-        .regionalSlopeSouth = -0.0240F,
-        .upliftAmplitudeMeters = 740.0F,
+        .baseElevationMeters = 335.0F,
+        .regionalSlopeEast = -0.0065F,
+        .regionalSlopeSouth = -0.0220F,
+        .upliftAmplitudeMeters = 640.0F,
         .basinTroughDepthMeters = 0.0F,
-        .faultThrowMeters = 175.0F,
+        .faultThrowMeters = 0.0F,
         .faultAzimuthRadians = 1.24F,
-        .faultCurveAmplitudeMeters = 420.0F,
-        .blockTiltDifferential = 0.0046F,
+        .faultCurveAmplitudeMeters = 0.0F,
+        .blockTiltDifferential = 0.0F,
     };
     recipe.bedrockStratigraphyHardness = {
         .weight = 1.0F,
-        .baseHardness = 0.56F,
-        .strataContrast = 0.30F,
-        .strataThicknessMeters = 44.0F,
-        .dipEastTangent = 0.048F,
-        .dipSouthTangent = 0.028F,
-        .lateralVariationAmplitude = 0.24F,
-        .caprockThresholdElevationMeters = 420.0F,
-        .lateralBandWaveNumber = 0.00060F,
+        .baseHardness = 0.62F,
+        .strataContrast = 0.08F,
+        .strataThicknessMeters = 78.0F,
+        .dipEastTangent = 0.022F,
+        .dipSouthTangent = 0.014F,
+        .lateralVariationAmplitude = 0.14F,
+        .caprockThresholdElevationMeters = 460.0F,
+        .lateralBandWaveNumber = 0.00045F,
     };
     recipe.hydraulicErosionAndAlluvial = {
-        .weight = 0.95F,
-        .coarseIterationCount = 56U,
+        .weight = 0.82F,
+        .coarseIterationCount = 28U,
         .fineIterationCount = 12U,
-        .rainfallRate = 0.185F,
-        .incisionCoefficient = 2.65F,
-        .transportCapacityCoefficient = 3.40F,
-        .alluvialDepositionRate = 0.28F,
-        .valleyFlatteningFactor = 0.10F,
-        .channelBaseLevelMeters = 52.0F,
-        .maximumStepErosionMeters = 2.40F,
-        .erosionSlopeGateLow = 0.060F,
-        .erosionSlopeGateHigh = 0.25F,
-        .fineHeightScale = 0.21F,
+        .rainfallRate = 0.165F,
+        .incisionCoefficient = 2.05F,
+        .transportCapacityCoefficient = 3.15F,
+        .alluvialDepositionRate = 0.30F,
+        .valleyFlatteningFactor = 0.14F,
+        .channelBaseLevelMeters = 120.0F,
+        .maximumStepErosionMeters = 1.55F,
+        .erosionSlopeGateLow = 0.100F,
+        .erosionSlopeGateHigh = 0.34F,
+        .fineHeightScale = 0.18F,
         .preserveExistingRegimeMode = mesoHydraulicModeGeneralRecipe,
     };
     recipe.effusiveFlowAndTephra = {
         .weight = 1.0F,
         .iterationCount = 260U,
-        .primarySourceEastMeters = -1250.0F,
-        .primarySourceSouthMeters = -1550.0F,
-        .fissureLengthMeters = 1650.0F,
-        .fissureAzimuthRadians = 0.16F,
-        .effusionVolumeRate = 7.40F,
-        .yieldStrengthMeters = 1.65F,
-        .coolingSolidificationRate = 0.0032F,
-        .tephraFalloutDepthMeters = 36.0F,
+        .primarySourceEastMeters = -1180.0F,
+        .primarySourceSouthMeters = -1520.0F,
+        .fissureLengthMeters = 1850.0F,
+        .fissureAzimuthRadians = 0.24F,
+        .effusionVolumeRate = 5.10F,
+        .yieldStrengthMeters = 1.55F,
+        .coolingSolidificationRate = 0.0030F,
+        .tephraFalloutDepthMeters = 32.0F,
         .tephraWindDirectionEast = -0.92F,
         .tephraWindDirectionSouth = -0.39F,
         .tephraDispersionLengthMeters = 2600.0F,
@@ -70,25 +71,26 @@ namespace derivean::render::meso_evolution {
     recipe.massWastingLandslide = {
         .weight = 1.0F,
         .iterationCount = 96U,
-        .failureSlopeThresholdTangent = 0.30F,
-        .headscarpDropMeters = 185.0F,
+        .failureSlopeThresholdTangent = 0.28F,
+        .headscarpDropMeters = 175.0F,
         .runoutMobilityFactor = 0.90F,
-        .debrisHummockAmplitudeMeters = 28.0F,
+        .debrisHummockAmplitudeMeters = 24.0F,
         .triggerSeedOffset = 107U,
     };
     recipe.thermalTalus = {
-        .weight = 0.78F,
-        .iterationCount = 6U,
+        .weight = 0.65F,
+        .iterationCount = 4U,
         .reposeSlopeTangent = 0.72F,
-        .diffusionRate = 0.018F,
-        .competentRockSlopeThreshold = 1.45F,
-        .screeDepositionGain = 0.36F,
+        .diffusionRate = 0.014F,
+        .competentRockSlopeThreshold = 1.65F,
+        .screeDepositionGain = 0.34F,
     };
     return recipe;
 }
 
-// Preset 8 (macro_soluble_towers): carbonate plateau with compound tiankeng & blind dry valleys, sinuous polje
-// watercourse, and craggy residual fengcong/fenglin carbonate towers feathering onto an alluvial plain.
+// Preset 8 (macro_soluble_towers): preserved elevated western limestone plateau with 5 varied-scale collapse sinkholes
+// & dry blind valleys, wide silky-flat alluviated valley floor with organic variable-width watercourse & braided gravel
+// bars, and 32..40 distinct standalone & 2-peak clustered Guilin fenglin sugarloaf towers (zero organ-pipe aliasing!).
 [[nodiscard]] inline MesoEvolutionRecipe buildSolubleTowersAndPoljeRecipe() noexcept {
     MesoEvolutionRecipe recipe{};
     recipe.domainSpanMeters = 10000.0F;
@@ -100,7 +102,7 @@ namespace derivean::render::meso_evolution {
         .baseElevationMeters = 128.0F,
         .regionalSlopeEast = 0.0F,
         .regionalSlopeSouth = 0.0F,
-        .upliftAmplitudeMeters = 395.0F,
+        .upliftAmplitudeMeters = 365.0F,
         .basinTroughDepthMeters = 0.0F,
         .faultThrowMeters = 0.0F,
         .faultAzimuthRadians = 0.58F,
@@ -109,55 +111,56 @@ namespace derivean::render::meso_evolution {
     };
     recipe.bedrockStratigraphyHardness = {
         .weight = 1.0F,
-        .baseHardness = 0.72F,
-        .strataContrast = 0.18F,
-        .strataThicknessMeters = 52.0F,
-        .dipEastTangent = 0.028F,
-        .dipSouthTangent = 0.015F,
-        .lateralVariationAmplitude = 0.14F,
-        .caprockThresholdElevationMeters = 290.0F,
-        .lateralBandWaveNumber = 0.00048F,
+        .baseHardness = 0.78F,
+        .strataContrast = 0.12F,
+        .strataThicknessMeters = 64.0F,
+        .dipEastTangent = 0.018F,
+        .dipSouthTangent = 0.010F,
+        .lateralVariationAmplitude = 0.10F,
+        .caprockThresholdElevationMeters = 300.0F,
+        .lateralBandWaveNumber = 0.00044F,
     };
     recipe.hydraulicErosionAndAlluvial = {
-        .weight = 0.88F,
-        .coarseIterationCount = 48U,
-        .fineIterationCount = 12U,
-        .rainfallRate = 0.175F,
-        .incisionCoefficient = 2.40F,
-        .transportCapacityCoefficient = 3.20F,
+        .weight = 0.65F,
+        .coarseIterationCount = 24U,
+        .fineIterationCount = 6U,
+        .rainfallRate = 0.155F,
+        .incisionCoefficient = 1.55F,
+        .transportCapacityCoefficient = 2.85F,
         .alluvialDepositionRate = 0.16F,
         .valleyFlatteningFactor = 0.10F,
-        .channelBaseLevelMeters = 102.0F,
-        .maximumStepErosionMeters = 2.25F,
-        .erosionSlopeGateLow = 0.075F,
-        .erosionSlopeGateHigh = 0.28F,
-        .fineHeightScale = 0.22F,
+        .channelBaseLevelMeters = 114.0F,
+        .maximumStepErosionMeters = 1.65F,
+        .erosionSlopeGateLow = 0.085F,
+        .erosionSlopeGateHigh = 0.30F,
+        .fineHeightScale = 0.18F,
         .preserveExistingRegimeMode = mesoHydraulicModeGeneralRecipe,
     };
     recipe.karstDissolution = {
         .weight = 1.0F,
-        .iterationCount = 38U,
+        .iterationCount = 28U,
         .solubleHardnessThreshold = 0.46F,
         .fractureSpacingMeters = 920.0F,
         .fractureAzimuthRadians = 0.42F,
-        .dissolutionRate = 1.38F,
-        .dolineCollapseDepthMeters = 125.0F,
-        .towerReliefPreservation = 0.88F,
+        .dissolutionRate = 1.15F,
+        .dolineCollapseDepthMeters = 132.0F,
+        .towerReliefPreservation = 0.94F,
         .poljeBaseElevationMeters = 122.0F,
     };
     recipe.thermalTalus = {
-        .weight = 0.65F,
-        .iterationCount = 4U,
-        .reposeSlopeTangent = 0.68F,
-        .diffusionRate = 0.016F,
-        .competentRockSlopeThreshold = 2.80F,
-        .screeDepositionGain = 0.36F,
+        .weight = 0.38F,
+        .iterationCount = 2U,
+        .reposeSlopeTangent = 0.72F,
+        .diffusionRate = 0.008F,
+        .competentRockSlopeThreshold = 3.20F,
+        .screeDepositionGain = 0.32F,
     };
     return recipe;
 }
 
-// Preset 9 (macro_exfoliation_dome): glacially sheared crystalline monolith dome with irregular exfoliation slabs,
-// open parabolic glacial U-trough, cold periglacial cryoplanation benches/solifluction lobes, and trough rockslide.
+// Preset 9 (macro_exfoliation_dome): towering 800+ m smoothly vaulted granite monolith dome (Half Dome / Uluru scale!)
+// with ONE dramatic ~76 deg cleaved sheer cliff face + concave rockfall talus apron plunging into a deep parabolic
+// glacial U-trough, 4 large smooth overlapping curved exfoliation arch shells, and subtle distant frost-scarp benches.
 [[nodiscard]] inline MesoEvolutionRecipe buildExfoliationDomeAndFrostScarpsRecipe() noexcept {
     MesoEvolutionRecipe recipe{};
     recipe.domainSpanMeters = 10000.0F;
@@ -166,77 +169,77 @@ namespace derivean::render::meso_evolution {
     recipe.channelWaterGradeSlope = 0.0F;
     recipe.tectonicUpliftAndFault = {
         .weight = 1.0F,
-        .baseElevationMeters = 175.0F,
+        .baseElevationMeters = 135.0F,
         .regionalSlopeEast = 0.0F,
         .regionalSlopeSouth = 0.0F,
-        .upliftAmplitudeMeters = 1040.0F,
-        .basinTroughDepthMeters = 225.0F,
-        .faultThrowMeters = 52.0F,
+        .upliftAmplitudeMeters = 960.0F,
+        .basinTroughDepthMeters = 160.0F,
+        .faultThrowMeters = 0.0F,
         .faultAzimuthRadians = -0.64F,
-        .faultCurveAmplitudeMeters = 310.0F,
-        .blockTiltDifferential = 0.0018F,
+        .faultCurveAmplitudeMeters = 0.0F,
+        .blockTiltDifferential = 0.0F,
     };
     recipe.bedrockStratigraphyHardness = {
         .weight = 1.0F,
-        .baseHardness = 0.74F,
-        .strataContrast = 0.12F,
-        .strataThicknessMeters = 85.0F,
-        .dipEastTangent = 0.020F,
-        .dipSouthTangent = 0.015F,
-        .lateralVariationAmplitude = 0.14F,
+        .baseHardness = 0.76F,
+        .strataContrast = 0.08F,
+        .strataThicknessMeters = 96.0F,
+        .dipEastTangent = 0.015F,
+        .dipSouthTangent = 0.012F,
+        .lateralVariationAmplitude = 0.10F,
         .caprockThresholdElevationMeters = 780.0F,
-        .lateralBandWaveNumber = 0.00042F,
+        .lateralBandWaveNumber = 0.00038F,
     };
     recipe.hydraulicErosionAndAlluvial = {
-        .weight = 0.76F,
-        .coarseIterationCount = 44U,
-        .fineIterationCount = 10U,
-        .rainfallRate = 0.16F,
-        .incisionCoefficient = 1.95F,
-        .transportCapacityCoefficient = 2.95F,
-        .alluvialDepositionRate = 0.30F,
-        .valleyFlatteningFactor = 0.26F,
-        .channelBaseLevelMeters = 150.0F,
-        .maximumStepErosionMeters = 2.00F,
-        .erosionSlopeGateLow = 0.08F,
-        .erosionSlopeGateHigh = 0.30F,
-        .fineHeightScale = 0.19F,
+        .weight = 0.38F,
+        .coarseIterationCount = 16U,
+        .fineIterationCount = 4U,
+        .rainfallRate = 0.130F,
+        .incisionCoefficient = 1.15F,
+        .transportCapacityCoefficient = 2.50F,
+        .alluvialDepositionRate = 0.26F,
+        .valleyFlatteningFactor = 0.22F,
+        .channelBaseLevelMeters = 128.0F,
+        .maximumStepErosionMeters = 1.25F,
+        .erosionSlopeGateLow = 0.12F,
+        .erosionSlopeGateHigh = 0.34F,
+        .fineHeightScale = 0.14F,
         .preserveExistingRegimeMode = mesoHydraulicModeGeneralRecipe,
     };
     recipe.glacialTrough = {
-        .weight = 1.0F,
-        .iterationCount = 24U,
-        .equilibriumElevationMeters = 240.0F,
-        .scourStrength = 0.95F,
-        .troughWideningFactor = 0.98F,
-        .cirqueHeadwallSteepening = 0.85F,
+        .weight = 0.0F,
+        .iterationCount = 0U,
+        .equilibriumElevationMeters = 220.0F,
+        .scourStrength = 0.0F,
+        .troughWideningFactor = 0.0F,
+        .cirqueHeadwallSteepening = 0.0F,
     };
     recipe.freezeThawAndExfoliation = {
         .weight = 1.0F,
-        .iterationCount = 14U,
-        .freezeElevationMeters = 410.0F,
-        .cryogenicScarpStrength = 1.0F,
-        .solifluctionLobeStrength = 0.85F,
+        .iterationCount = 12U,
+        .freezeElevationMeters = 330.0F,
+        .cryogenicScarpStrength = 0.85F,
+        .solifluctionLobeStrength = 0.0F,
         .exfoliationSheetingStrength = 1.0F,
-        .exfoliationShellSpacingMeters = 124.0F,
-        .exfoliationHardnessThreshold = 0.66F,
+        .exfoliationShellSpacingMeters = 140.0F,
+        .exfoliationHardnessThreshold = 0.78F,
     };
     recipe.massWastingLandslide = {
-        .weight = 0.85F,
-        .iterationCount = 72U,
-        .failureSlopeThresholdTangent = 0.34F,
-        .headscarpDropMeters = 105.0F,
-        .runoutMobilityFactor = 0.88F,
-        .debrisHummockAmplitudeMeters = 18.0F,
+        .weight = 0.0F,
+        .iterationCount = 0U,
+        .failureSlopeThresholdTangent = 0.40F,
+        .headscarpDropMeters = 0.0F,
+        .runoutMobilityFactor = 0.85F,
+        .debrisHummockAmplitudeMeters = 0.0F,
         .triggerSeedOffset = 219U,
     };
     recipe.thermalTalus = {
-        .weight = 0.45F,
-        .iterationCount = 3U,
-        .reposeSlopeTangent = 0.70F,
-        .diffusionRate = 0.010F,
-        .competentRockSlopeThreshold = 3.50F,
-        .screeDepositionGain = 0.30F,
+        .weight = 0.35F,
+        .iterationCount = 2U,
+        .reposeSlopeTangent = 0.64F,
+        .diffusionRate = 0.006F,
+        .competentRockSlopeThreshold = 5.20F,
+        .screeDepositionGain = 0.32F,
     };
     return recipe;
 }

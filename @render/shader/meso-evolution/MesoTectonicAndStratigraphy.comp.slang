@@ -73,24 +73,19 @@ float evaluateBedrockStratigraphyHardness(float2 domainHorizontalMeters, float e
             smoothstep(waterDatumMeters + 4.0, waterDatumMeters + 22.0, elevationMeters);
         hardness = max(hardness, offshoreSpireMask * 0.92);
     }
-    // High-competence massive intrusive core when crystalline dome sheeting is active: keeps dome monolith above
-    // exfoliation threshold while flanking periglacial shoulders stay moderately fractured for cryoplanation/solifluction.
+    // High-competence massive intrusive core when crystalline dome sheeting is active: keeps the towering granite
+    // monolith strictly above exfoliation threshold while distant flanking shoulders host subtle frost-scarp benches.
     if (uniforms.structuralDomeAndPoljeParameters.y > 0.05) {
-        const float2 domeOffset = domainHorizontalMeters - float2(-320.0, -1050.0);
-        const float domeCoreMask = 1.0 - smoothstep(1480.0, 2360.0, length(domeOffset));
-        hardness = lerp(hardness * 0.68, max(hardness, 0.88), domeCoreMask);
+        const float2 domeOffset = domainHorizontalMeters - float2(-260.0, -720.0);
+        const float domeCoreMask = 1.0 - smoothstep(1380.0, 2040.0, length(domeOffset));
+        hardness = lerp(hardness * 0.62, max(hardness, 0.94), domeCoreMask);
     }
-    // Competent upland carbonate plateau caprock bench on West/Southwest (domain-warped cleanly to eliminate straight
-    // seams!) when soluble-rock dissolution is active.
+    // Competent upland carbonate plateau caprock bench on West/Southwest (aligned exactly with plateau relief
+    // boundary!) when soluble-rock dissolution is active; keeps standalone fenglin towers firm yet distinct from plateau.
     if (uniforms.structuralDomeAndPoljeParameters.x > 1.0) {
-        const float2 plateauWarp = float2(
-            evaluateSimplexFractalNoise2D(domainHorizontalMeters * 0.00024 + float2(1.4, -2.2), 3u, seedSalt ^ 0x31A7u),
-            evaluateSimplexFractalNoise2D(domainHorizontalMeters * 0.00024 + float2(-2.9, 1.8), 3u, seedSalt ^ 0x74C9u)) *
-                                   640.0;
-        const float2 warpedHorizontal = domainHorizontalMeters + plateauWarp;
-        const float plateauSigned = -warpedHorizontal.x * 0.82 + warpedHorizontal.y * 0.36 - 480.0;
-        const float plateauCapMask = smoothstep(-320.0, 480.0, plateauSigned);
-        hardness = lerp(clamp(hardness * 0.88, 0.48, 0.71), max(hardness, 0.88), plateauCapMask);
+        const float plateauSigned = evaluateWesternCarbonatePlateauSignedMeters(domainHorizontalMeters, seedSalt);
+        const float plateauCapMask = smoothstep(-105.0, 125.0, plateauSigned);
+        hardness = lerp(clamp(hardness * 0.96, 0.64, 0.77), max(hardness, 0.90), plateauCapMask);
     }
     return clamp(hardness, 0.05, 0.98);
 }

@@ -1,7 +1,7 @@
 // Physical-geometric helpers for Operator 10 (MassWastingLandslidePass):
 // Deterministic threshold-slope failure detection, deep coherent arcuate horseshoe headscarp excavation, conserved
-// high-mobility debris-avalanche runout, and chaotic hummocky transverse-ridged avalanche lobes (Densmore, Ellis &
-// Anderson 1998; Varnes 1978; Iverson 1997). Zero named geological entities, zero abbreviations, strictly <= 250 lines.
+// high-mobility debris-avalanche runout, and clean broad-hummock lobate avalanche tongues (Densmore, Ellis & Anderson
+// 1998; Varnes 1978; Iverson 1997). ZERO spatially-varying dot-product fingerprint aliasing, zero abbreviations, <= 250 lines.
 #pragma once
 
 #include "landform-sculpture/FoldedSlabNoiseCommon.slang"
@@ -51,15 +51,14 @@ float evaluateArcuateHeadscarpCarveMeters(float2 domainHorizontalMeters, float2 
     const float acrossSlope = dot(offsetMeters, crossSlopeUnit);
 
     const float rimWarp =
-        evaluateSimplexFractalNoise2D(domainHorizontalMeters * 0.0020 + float2(1.9, -2.4), 2u, seedSalt ^ 0x61C3u) *
-        scarHalfWidthMeters * 0.16;
+        evaluateSimplexFractalNoise2D(domainHorizontalMeters * 0.0018 + float2(1.9, -2.4), 2u, seedSalt ^ 0x61C3u) *
+        scarHalfWidthMeters * 0.15;
     const float normalizedAcross = (acrossSlope + rimWarp * 0.55) / max(scarHalfWidthMeters, 90.0);
     const float acrossSquared = normalizedAcross * normalizedAcross;
     if (acrossSquared >= 1.24) {
         return 0.0;
     }
 
-    // Bold crescentic / horseshoe crown arches far upslope at center with crisp 50..65 deg amphitheater walls!
     const float crownAlongMeters = -scarLengthMeters * 0.62 * (1.0 - 0.86 * saturate(acrossSquared)) + rimWarp;
     const float chuteEndMeters = scarLengthMeters * 0.46 + rimWarp * 0.45;
     if (alongDownslope < crownAlongMeters - 65.0 || alongDownslope > chuteEndMeters + 160.0) {
@@ -76,7 +75,8 @@ float evaluateArcuateHeadscarpCarveMeters(float2 domainHorizontalMeters, float2 
     return headscarpDropMeters * headscarpWall * chuteExitFade * lateralBowl * rotationalStep;
 }
 
-// Fine 2048x2048 landslide projection: razor-sharp arcuate crown lip + chaotic hummocky transverse-ridged debris fan.
+// Fine 2048x2048 landslide projection: crisp arcuate horseshoe crown + smooth-sculpted broad macro hummock debris lobe.
+// Strictly uses world-space band-limited noise (ZERO spatially-varying dot(P, u(P)) radial moire / fingerprint rings!).
 void evaluateFineLandslideReliefProjection(float2 domainHorizontalMeters, float baseFineElevationMeters,
                                            float coarseDeltaMeters, float4 coarseTransientFlow, float edgeGuard,
                                            MesoExtendedOperatorUniforms uniforms, out float finalElevationMetersOut,
@@ -87,42 +87,30 @@ void evaluateFineLandslideReliefProjection(float2 domainHorizontalMeters, float 
 
     const float excavatedScarMeters = max(coarseTransientFlow.x, 0.0);
     const float depositedDebrisMeters = max(coarseTransientFlow.y, 0.0);
-    const float2 rawRunoutVector = coarseTransientFlow.zw;
-    const float runoutVectorLength = length(rawRunoutVector);
-    const float2 runoutUnit = (runoutVectorLength > 1.0e-4) ? (rawRunoutVector / runoutVectorLength) : float2(0.0, 1.0);
-    const float2 transverseUnit = float2(-runoutUnit.y, runoutUnit.x);
 
-    // 1. Chaotic coarse-hummocky debris-avalanche lobe (broad toma mounds & sweeping lobate transverse pressure ridges
-    //    — zero gravelly static noise or fine contour ripple aliasing!), mounding up into a bold lobate rockslide tongue!
-    const float smoothDebrisRamp =
-        smoothstep(1.0, 10.5, depositedDebrisMeters) * (1.0 - smoothstep(3.5, 18.0, excavatedScarMeters));
-    const float alongRunout = dot(domainHorizontalMeters, runoutUnit);
-    const float acrossRunout = dot(domainHorizontalMeters, transverseUnit);
-    const float ridgeWarp =
-        evaluateSimplexFractalNoise2D(domainHorizontalMeters * 0.0014 + float2(2.7, -1.9), 2u, seedSalt ^ 0x419Du) *
-        145.0;
-    const float transverseRidgeSignal =
-        evaluateSimplexNoiseWithGradient2D(float2((alongRunout + ridgeWarp) * 0.0038, acrossRunout * 0.0018),
-                                           seedSalt ^ 0x7E31u)
-            .x;
-    const float tomaMoundField =
-        evaluateSimplexFractalNoise2D(domainHorizontalMeters * 0.0032 + float2(-1.4, 3.3), 3u, seedSalt ^ 0x9B47u);
+    // 1. Clean bold smooth-sculpted macro hummocks (140..260 m broad toma mounds & seamlessly feathered convex lobate
+    //    apron — ZERO sharp cookie-cutter rim outline and ZERO radial fingerprint aliasing!).
+    const float outsideScarGate = 1.0 - smoothstep(3.5, 18.0, excavatedScarMeters);
+    const float smoothDebrisRamp = smoothstep(3.0, 24.0, depositedDebrisMeters) * outsideScarGate;
+    const float broadTomaSwell =
+        evaluateSimplexFractalNoise2D(domainHorizontalMeters * 0.0015 + float2(2.7, -1.9), 2u, seedSalt ^ 0x419Du);
+    const float secondaryHummock =
+        evaluateSimplexNoiseWithGradient2D(domainHorizontalMeters * 0.0023 + float2(-1.4, 3.3), seedSalt ^ 0x9B47u).x;
     const float hummockDeltaMeters =
-        (transverseRidgeSignal * 0.50 + tomaMoundField * 0.50 + 0.28) * hummockAmplitudeMeters * smoothDebrisRamp;
-    const float toeFrontLift = min(depositedDebrisMeters * 0.68, 38.0) * smoothstep(0.6, 8.5, depositedDebrisMeters) *
-                               (1.0 - smoothstep(3.5, 18.0, excavatedScarMeters));
+        (broadTomaSwell * 0.62 + secondaryHummock * 0.38 + 0.32) * hummockAmplitudeMeters * 0.85 * smoothDebrisRamp;
+    const float softToeFrontLift =
+        16.0 * (1.0 - exp(-depositedDebrisMeters / 48.0)) * smoothDebrisRamp;
 
-    // 2. Rugged fractured rockfall headscarp & irregular rocky chute relief (kills smooth washboard striations!).
-    const float scarMask = smoothstep(4.0, 22.0, excavatedScarMeters);
-    const float craggyHeadwallFractures =
-        evaluateSimplexFractalNoise2D(domainHorizontalMeters * 0.0026 + float2(2.1, -3.4), 3u, seedSalt ^ 0xC41Bu) *
-            14.5 +
-        evaluateSimplexNoiseWithGradient2D(float2(alongRunout * 0.0016, acrossRunout * 0.0044), seedSalt ^ 0xE27Du).x *
-            6.5;
-    const float scarRoughnessMeters = craggyHeadwallFractures * scarMask;
+    // 2. Broad fractured rockfall headscarp facets (pure world-space band-limited rock facets, zero moire or rim crease!).
+    const float scarMask = smoothstep(14.0, 48.0, excavatedScarMeters);
+    const float craggyHeadwallFacets =
+        evaluateSimplexFractalNoise2D(domainHorizontalMeters * 0.0018 + float2(2.1, -3.4), 2u, seedSalt ^ 0xC41Bu) *
+        10.5;
+    const float scarRoughnessMeters = craggyHeadwallFacets * scarMask;
 
     const float totalDeltaMeters =
-        (coarseDeltaMeters + (hummockDeltaMeters + toeFrontLift + scarRoughnessMeters) * operatorWeight) * edgeGuard;
+        (coarseDeltaMeters + (hummockDeltaMeters + softToeFrontLift + scarRoughnessMeters) * operatorWeight) *
+        edgeGuard;
     finalElevationMetersOut = max(baseFineElevationMeters + totalDeltaMeters, 16.0);
     massWastingMaskMetersOut = (excavatedScarMeters + depositedDebrisMeters * 1.15) * operatorWeight * edgeGuard;
 }

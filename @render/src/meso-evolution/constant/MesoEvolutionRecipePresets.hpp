@@ -226,9 +226,9 @@ namespace derivean::render::meso_evolution {
     return recipe;
 }
 
-// Pure-recipe planetary surface Preset 6: Arid deflation basin with wind-scoured upwind stratified bedrock outcrops
-// and yardangs feeding sweeping asymmetric barchan & sinuous transverse dune chains with sharp slip-faces and flat
-// interdune playa floors. Zero hydraulic pass (weight == 0.0F -> skipped!).
+// Pure-recipe planetary surface Preset 6: Composite Sahara / Namib megadune field (draa chains with Y-junction
+// bifurcations, razor-crisp ~33 deg slip-faces vs ~12 deg windward backs, flat gassi corridors, oblique secondary
+// dunes, and an asymmetric upwind stony hamada corner with angular inselbergs trailing smooth sand-shadow tails).
 [[nodiscard]] inline MesoEvolutionRecipe buildAeolianSaltationErgEvolutionRecipe() noexcept {
     MesoEvolutionRecipe recipe{};
     recipe.domainSpanMeters = 10000.0F;
@@ -237,51 +237,51 @@ namespace derivean::render::meso_evolution {
     recipe.channelWaterGradeSlope = 0.0F;
     recipe.tectonicUpliftAndFault = {
         .weight = 1.0F,
-        .baseElevationMeters = 122.0F,
-        .regionalSlopeEast = -0.0018F,
-        .regionalSlopeSouth = -0.0012F,
-        .upliftAmplitudeMeters = 24.0F,
+        .baseElevationMeters = 112.0F,
+        .regionalSlopeEast = 0.0014F,
+        .regionalSlopeSouth = -0.0008F,
+        .upliftAmplitudeMeters = 18.0F,
         .basinTroughDepthMeters = 0.0F,
-        .faultThrowMeters = 18.0F,
+        .faultThrowMeters = 0.0F,
         .faultAzimuthRadians = 0.62F,
-        .faultCurveAmplitudeMeters = 410.0F,
-        .blockTiltDifferential = 0.0015F,
+        .faultCurveAmplitudeMeters = 0.0F,
+        .blockTiltDifferential = 0.0F,
         .axialTroughChannelWidthMeters = 0.0F,
         .axialTroughMeanderAmplitudeMeters = 0.0F,
         .shelfTransitionNorthSouthMeters = 0.0F,
         .shelfDropDepthMeters = 0.0F,
         .lateralPromontoryModulationMeters = 0.0F,
-        .upwindEscarpmentHeightMeters = 188.0F,
+        .upwindEscarpmentHeightMeters = 12.0F,
     };
     recipe.bedrockStratigraphyHardness = {
         .weight = 1.0F,
-        .baseHardness = 0.68F,
-        .strataContrast = 0.38F,
-        .strataThicknessMeters = 26.0F,
-        .dipEastTangent = 0.042F,
-        .dipSouthTangent = 0.028F,
-        .lateralVariationAmplitude = 0.24F,
-        .caprockThresholdElevationMeters = 215.0F,
-        .lateralBandWaveNumber = 0.00072F,
+        .baseHardness = 0.72F,
+        .strataContrast = 0.24F,
+        .strataThicknessMeters = 32.0F,
+        .dipEastTangent = 0.032F,
+        .dipSouthTangent = 0.018F,
+        .lateralVariationAmplitude = 0.18F,
+        .caprockThresholdElevationMeters = 205.0F,
+        .lateralBandWaveNumber = 0.00062F,
         .basinFloorSofteningWeight = 0.0F,
     };
     recipe.aeolianTransport = {
         .weight = 1.0F,
-        .iterationCount = 24U,
-        .windDirectionEast = 0.848048F,
-        .windDirectionSouth = 0.529919F,
-        .sandSupplyMeters = 68.0F,
-        .saltationTransportRate = 0.88F,
-        .duneWavelengthMeters = 680.0F,
-        .slipFaceSlopeTangent = 0.63F,
+        .iterationCount = 6U,
+        .windDirectionEast = -0.940F,
+        .windDirectionSouth = -0.341F,
+        .sandSupplyMeters = 128.0F,
+        .saltationTransportRate = 0.22F,
+        .duneWavelengthMeters = 1200.0F,
+        .slipFaceSlopeTangent = 0.66F,
     };
     recipe.thermalTalus = {
-        .weight = 0.72F,
-        .iterationCount = 5U,
-        .reposeSlopeTangent = 0.63F,
-        .diffusionRate = 0.012F,
+        .weight = 0.45F,
+        .iterationCount = 2U,
+        .reposeSlopeTangent = 0.66F,
+        .diffusionRate = 0.005F,
         .competentRockSlopeThreshold = 3.20F,
-        .screeDepositionGain = 0.30F,
+        .screeDepositionGain = 0.25F,
     };
     return recipe;
 }
