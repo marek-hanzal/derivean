@@ -115,3 +115,40 @@ float evaluateSteepWallJointArticulationMeters(float2 domainMeters, float elevat
     const float rawSlabArticulation = angularFacetBlock * 18.0 + beddingLedgeStep * 9.0;
     return (clusteredChuteRecess + rawSlabArticulation) * saturate(wallGate);
 }
+
+// Single-source world-space oblique dipping lithologic strata + conjugate shear corridor signals (Stock & Montgomery
+// 1999; Ramsay & Huber 1987). Shared identically by analytical massif sculpture and GPU hydraulic-thermal bedrock
+// resistance so streams deflect obliquely around protruding hard rock bands into sinuous Y-branching valleys.
+// Returns float3(primaryStratum in [-1,1], secondaryStratum in [-1,1], conjugateShearCorridor in [0,1]).
+float3 evaluateObliqueBedrockFabricSignals(float2 domainHorizontalMeters, float elevationMeters,
+                                           float shearBevelWidth, float shearPowerExponent) {
+    const float2 organicWarpMeters = float2(
+        evaluateSimplexNoiseWithGradient2D(domainHorizontalMeters * 0.00062 + float2(2.7, -3.4), 40111u).x,
+        evaluateSimplexNoiseWithGradient2D(domainHorizontalMeters * 0.00062 + float2(-4.1, 1.9), 40829u).x) * 210.0;
+    const float2 warpedMeters = domainHorizontalMeters + organicWarpMeters;
+
+    const float dippingAxisFirst = (warpedMeters.x * 0.83 + warpedMeters.y * 0.56) * 0.00175 - elevationMeters * 0.00125;
+    const float strikeAxisFirst = (-warpedMeters.x * 0.56 + warpedMeters.y * 0.83) * 0.00068;
+    const float primaryStratum =
+        evaluateSimplexNoiseWithGradient2D(float2(dippingAxisFirst, strikeAxisFirst) + float2(3.1, -1.9), 41117u).x;
+
+    const float dippingAxisSecond =
+        (-warpedMeters.x * 0.52 + warpedMeters.y * 0.85) * 0.00245 - elevationMeters * 0.00145;
+    const float strikeAxisSecond = (warpedMeters.x * 0.85 + warpedMeters.y * 0.52) * 0.00105;
+    const float secondaryStratum =
+        evaluateSimplexNoiseWithGradient2D(float2(dippingAxisSecond, strikeAxisSecond) + float2(-2.4, 4.7), 43201u).x;
+
+    const float2 shearAxisFirst = float2(warpedMeters.x * 0.42 + warpedMeters.y * 0.91,
+                                         -warpedMeters.x * 0.91 + warpedMeters.y * 0.42);
+    const float2 shearAxisSecond = float2(warpedMeters.x * 0.74 - warpedMeters.y * 0.67,
+                                          warpedMeters.x * 0.67 + warpedMeters.y * 0.74);
+    const float shearTraceFirst = 1.0 - evaluateBeveledAbsolute(
+        evaluateSimplexNoiseWithGradient2D(shearAxisFirst * float2(0.00185, 0.00072) + float2(1.4, -2.8), 45121u).x,
+        shearBevelWidth);
+    const float shearTraceSecond = 1.0 - evaluateBeveledAbsolute(
+        evaluateSimplexNoiseWithGradient2D(shearAxisSecond * float2(0.00168, 0.00066) + float2(-3.2, 2.1), 47303u).x,
+        shearBevelWidth);
+    const float conjugateShearCorridor =
+        pow(saturate(max(shearTraceFirst, shearTraceSecond * 0.92)), shearPowerExponent);
+    return float3(primaryStratum, secondaryStratum, conjugateShearCorridor);
+}

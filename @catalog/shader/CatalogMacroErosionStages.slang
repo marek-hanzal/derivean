@@ -33,7 +33,8 @@ void executeErosionDownsamplePass(Sampler2D sourceElevationTexture, Sampler2D so
 void executeErosionUpsamplePass(Sampler2D sourceElevationTexture, Sampler2D sourceFlowTexture,
                                 Sampler2D referenceElevationTexture, Sampler2D highBaseElevationTexture,
                                 WTexture2D<float> destinationElevationTexture,
-                                WTexture2D<float4> destinationFlowTexture, uint2 pixelCoordinate, uint gridDimension) {
+                                WTexture2D<float4> destinationFlowTexture, uint2 pixelCoordinate, uint gridDimension,
+                                uint reliefRegimeIndex) {
     if (pixelCoordinate.x >= gridDimension || pixelCoordinate.y >= gridDimension) {
         return;
     }
@@ -46,11 +47,13 @@ void executeErosionUpsamplePass(Sampler2D sourceElevationTexture, Sampler2D sour
     const float4 coarseFlowState = sampleCoarseFlowBilinear(sourceFlowTexture, normalizedCoordinates);
     const float boundaryGuard =
         1.0 - smoothstep(0.475, 0.498, max(abs(normalizedCoordinates.x - 0.5), abs(normalizedCoordinates.y - 0.5)));
+    const float preservedWaterScale = (reliefRegimeIndex == reliefRegimeSteppedBlockEscarpments) ? 0.35 : 0.58;
     destinationElevationTexture.Store(pixelCoordinate,
                                       max(originalElevationMeters + coarseDeltaMeters * boundaryGuard, 8.0));
     destinationFlowTexture.Store(
         pixelCoordinate,
-        float4(coarseFlowState.x * 0.35, coarseFlowState.y * 0.22, coarseFlowState.z, coarseFlowState.w));
+        float4(coarseFlowState.x * preservedWaterScale, coarseFlowState.y * 0.22, coarseFlowState.z,
+               coarseFlowState.w));
 }
 
 void executeErosionFinalizeMasksPass(Sampler2D sourceFlowTexture, Sampler2D sourceMasksTexture,

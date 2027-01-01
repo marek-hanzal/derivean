@@ -166,3 +166,28 @@ float evaluateEastBlockStratifiedStackMeters(float basePotential, float benchMod
     upperCliffBandOut = saturate(max(lowerBand, upperBand));
     return tier1Meters + tier2Meters + tier3Meters + tier4Meters + tier5Meters + tier6Meters;
 }
+
+// Clustered irregular vertical structural pilasters & recessed conjugate joint chimneys evaluated in horizontal
+// potential space ONLY across the cliff-wall transition band (zero plateau dimples, zero rim beads, zero horizontal
+// slice cuts, zero accordion pleats) so tall sheer walls show authentic jointed rock pilasters from rim to toe.
+float evaluateVerticalPilasterJointOffset(float2 warpedMeters, float2 fractureAxisFirst, float2 fractureAxisSecond,
+                                          float blockBasePotential) {
+    const float wallZoneMask =
+        smoothstep(0.18, 0.34, blockBasePotential) * (1.0 - smoothstep(0.62, 0.78, blockBasePotential));
+    const float pilasterClusterMask = smoothstep(
+        0.18, 0.76, evaluateSimplexFractalNoise2D(warpedMeters * 0.00095 + float2(3.6, -2.1), 2u, 39607u) * 0.5 + 0.5);
+    const float verticalJointFissureFirst = 1.0 - evaluateBeveledAbsolute(
+        evaluateSimplexNoiseWithGradient2D(fractureAxisFirst * float2(0.0034, 0.0014) + float2(-1.8, 2.9), 39727u).x,
+        0.14);
+    const float verticalJointFissureSecond = 1.0 - evaluateBeveledAbsolute(
+        evaluateSimplexNoiseWithGradient2D(fractureAxisSecond * float2(0.0031, 0.0013) + float2(2.7, -3.1), 39821u).x,
+        0.14);
+    const float verticalPilasterBlock =
+        evaluateSimplexNoiseWithGradient2D(fractureAxisFirst * float2(0.0026, 0.0011) + float2(4.3, 1.5), 39901u).x *
+            0.55 +
+        evaluateSimplexNoiseWithGradient2D(fractureAxisSecond * float2(0.0024, 0.0010) + float2(-3.5, -2.4), 39971u).x *
+            0.45;
+    return (verticalPilasterBlock * 0.050 -
+            pow(saturate(max(verticalJointFissureFirst, verticalJointFissureSecond * 0.92)), 2.2) * 0.044) *
+           lerp(0.42, 1.0, pilasterClusterMask) * wallZoneMask;
+}

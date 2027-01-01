@@ -125,6 +125,8 @@ float evaluateSteppedBlockBaseMeters(float2 domainHorizontalMeters, out float up
         evaluateSimplexNoiseWithGradient2D(warpedMeters * 0.00068 + float2(-2.2, 3.1), 36433u).x * 0.165 +
         evaluateSimplexNoiseWithGradient2D(warpedMeters * 0.00148 + float2(4.1, -3.4), 37619u).x * 0.082 +
         mesoFacetJoint * 0.068;
+    const float westWallPilasterOffset =
+        evaluateVerticalPilasterJointOffset(warpedMeters, fractureAxisA, fractureAxisB, westBasePotential);
     const float talusBurialVariation = saturate(
         evaluateSimplexFractalNoise2D(domainHorizontalMeters * 0.00065 + float2(-3.8, 2.1), 3u, 39113u) * 0.72 + 0.48);
 
@@ -143,8 +145,9 @@ float evaluateSteppedBlockBaseMeters(float2 domainHorizontalMeters, out float up
     // 6. Distinct differential-resistance strata stacks per structural block (including unified outlier islands).
     float westCliffBand = 0.0;
     const float westSteppedMeters = evaluateWestBlockStratifiedStackMeters(
-        westBasePotential, benchModulationPrimary, benchModulationSecondary, alcoveEmbayments,
-        westModulationEnvelope, westernShelfSeparation, talusBurialVariation, westCliffBand);
+        westBasePotential, benchModulationPrimary, benchModulationSecondary,
+        alcoveEmbayments + westWallPilasterOffset, westModulationEnvelope, westernShelfSeparation,
+        talusBurialVariation, westCliffBand);
     float eastCliffBand = 0.0;
     const float eastSteppedMeters = evaluateEastBlockStratifiedStackMeters(
         eastBasePotential, benchModulationPrimary, benchModulationSecondary, benchModulationTertiary,
@@ -220,24 +223,20 @@ void evaluateSteppedBlockEscarpments(float2 domainHorizontalMeters, out float el
     const float curvatureNormalized =
         (eastBaseMeters + westBaseMeters + southBaseMeters + northBaseMeters - 4.0 * baseElevationMeters) /
         probeStepMeters;
-    const float rimConvexityTaper = smoothstep(0.08, 0.34, curvatureNormalized);
-    const float wallRecessIncision =
-        evaluateFlowAlignedConcaveChute2D(domainHorizontalMeters, baseGradient, 340.0, 1.95, 1.60, 32117u);
-    const float steepCliffGate =
-        smoothstep(0.54, 0.94, baseSlopeMagnitude) * max(upperCliffBand, trenchMask * 0.65) *
-        smoothstep(150.0, 360.0, baseElevationMeters - 48.0) * rimConvexityTaper;
+    // Protect ONLY the sharp convex upper caprock rim (zero rim beads!) while allowing vertical fracture pilasters and
+    // buttress facets across the full height of sheer rock walls; keep flat plateau benches & plain 100% crisp.
+    const float caprockBrowGuard = 1.0 - smoothstep(0.42, 0.96, -curvatureNormalized);
+    const float steepCliffGate = smoothstep(0.56, 1.05, baseSlopeMagnitude) * max(upperCliffBand, trenchMask * 0.60) *
+                                 smoothstep(140.0, 320.0, baseElevationMeters - 48.0) * caprockBrowGuard;
     const float wallJointArticulationMeters = evaluateSteepWallJointArticulationMeters(
-        domainHorizontalMeters, baseElevationMeters, baseGradient, steepCliffGate, 37117u);
+        domainHorizontalMeters, baseElevationMeters, baseGradient, steepCliffGate, 37117u) * 0.72;
     const float talusApronGate =
-        smoothstep(0.15, 0.36, baseSlopeMagnitude) * (1.0 - smoothstep(0.86, 1.45, baseSlopeMagnitude)) *
-        (1.0 - upperCliffBand * 0.75) * smoothstep(20.0, 130.0, baseElevationMeters - 48.0);
+        smoothstep(0.24, 0.44, baseSlopeMagnitude) * (1.0 - smoothstep(0.72, 1.10, baseSlopeMagnitude)) *
+        (1.0 - upperCliffBand * 0.85) * smoothstep(52.0, 165.0, baseElevationMeters - 48.0);
     const float talusMesoReliefMeters = evaluateSlopeModulatedMesoTurbulenceMeters(
-        domainHorizontalMeters, baseGradient, 420.0, 4u, 0.66, 0.30, 0.62, 0.13, 0.36, 44.0, 38917u) *
-        talusApronGate;
-    const float finalElevationMeters = max(
-        baseElevationMeters - wallRecessIncision * 40.0 * steepCliffGate + wallJointArticulationMeters +
-            talusMesoReliefMeters,
-        48.0);
+        domainHorizontalMeters, baseGradient, 460.0, 3u, 0.56, 0.24, 0.68, 0.22, 0.44, 13.0, 38917u) * talusApronGate;
+    const float finalElevationMeters =
+        max(baseElevationMeters + wallJointArticulationMeters + talusMesoReliefMeters, 48.0);
     const float exposedWallMask =
         saturate(smoothstep(0.42, 0.78, baseSlopeMagnitude) * max(upperCliffBand, trenchMask * 0.85));
 

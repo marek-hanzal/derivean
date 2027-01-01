@@ -86,7 +86,7 @@ void computeMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID,
     if (passMode == 2u) {
         executeErosionUpsamplePass(sourceElevationTexture, sourceFlowTexture, referenceElevationTexture,
                                    sourceMasksTexture, destinationElevationTexture, destinationFlowTexture,
-                                   dispatchThreadIdentifier.xy, gridDimension);
+                                   dispatchThreadIdentifier.xy, gridDimension, reliefRegimeIndex);
         return;
     }
     if (passMode == 3u) {
@@ -109,11 +109,12 @@ void computeMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID,
         const int2 globalTexel = groupOriginTexel + int2(int(loadIndex % 20u) - 2, int(loadIndex / 20u) - 2);
         const float4 flowSample = sampleErosionTexelNearest(sourceFlowTexture, globalTexel, gridDimension);
         const float4 maskSample = sampleErosionTexelNearest(sourceMasksTexture, globalTexel, gridDimension);
-        tileElevationMeters[loadIndex] = sampleErosionTexelNearest(sourceElevationTexture, globalTexel, gridDimension).x;
+        const float elevationMeters = sampleErosionTexelNearest(sourceElevationTexture, globalTexel, gridDimension).x;
+        tileElevationMeters[loadIndex] = elevationMeters;
         tileWaterDepthMeters[loadIndex] = max(flowSample.x, 0.0);
         tileSedimentDepthMeters[loadIndex] = max(flowSample.y, 0.0);
-        tileRockResistance[loadIndex] =
-            saturate(max(maskSample.x, maskSample.y * 0.88) * parameters.caprockResistanceWeight);
+        tileRockResistance[loadIndex] = resolveCombinedRockResistance(
+            globalTexel, gridDimension, elevationMeters, maskSample, parameters, reliefRegimeIndex);
     }
     GroupMemoryBarrierWithGroupSync();
 
