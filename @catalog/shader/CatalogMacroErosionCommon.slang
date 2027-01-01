@@ -39,72 +39,71 @@ struct CatalogMacroRegimeErosionParameters {
 CatalogMacroRegimeErosionParameters resolveRegimeErosionParameters(uint reliefRegimeIndex, uint gridDimension) {
     CatalogMacroRegimeErosionParameters parameters;
     const float resolutionScale = float(catalogMacroErosionCoarseDimension) / max(float(gridDimension), 1.0);
-    const float fineHeightScale = lerp(0.22, 1.0, saturate((resolutionScale - 0.25) / 0.75));
+    // Gentle -15% fine-pass dial-back keeps approved Regime 0 & 1 macro shapes intact while calming lower flanks.
+    const float fineHeightScale = lerp(0.185, 1.0, saturate((resolutionScale - 0.25) / 0.75));
 
     if (reliefRegimeIndex == reliefRegimeDiffusiveUplandMassif) {
-        // Regime 1: Stocky broad upland massif — soft winding Y-branching creek valleys, rounded noses, calm crowns.
-        parameters.rainfallMeters = 0.145 * lerp(0.18, 1.0, fineHeightScale);
+        // Regime 1: Stocky broad upland massif — soft winding Y-branching valleys with gentler -13% fine erosion.
+        parameters.rainfallMeters = 0.145 * lerp(0.16, 1.0, fineHeightScale);
         parameters.evaporationFraction = 0.010;
         parameters.freeSurfaceWaterFactor = 0.36;
         parameters.channelConvergenceExponent = lerp(2.85, 4.25, fineHeightScale);
         parameters.dischargeExponent = 0.78;
         parameters.slopeExponent = 0.94;
-        parameters.incisionCoefficient = 2.05 * fineHeightScale;
-        parameters.transportCapacityCoefficient = 3.35 * fineHeightScale;
+        parameters.incisionCoefficient = 1.78 * fineHeightScale;
+        parameters.transportCapacityCoefficient = 2.98 * fineHeightScale;
         parameters.depositionRateCoefficient = 0.34;
         parameters.sedimentYieldFraction = 0.26;
-        parameters.maximumStepErosionMeters = 2.6 * fineHeightScale;
+        parameters.maximumStepErosionMeters = 2.25 * fineHeightScale;
         parameters.looseTalusSlopeThreshold = 0.56;
         parameters.competentRockSlopeThreshold = 1.06;
         parameters.thermalRelaxationRate = 0.030;
-        parameters.erosionSlopeGateLow = 0.10;
-        parameters.erosionSlopeGateHigh = 0.28;
+        parameters.erosionSlopeGateLow = 0.12;
+        parameters.erosionSlopeGateHigh = 0.33;
         parameters.caprockResistanceWeight = 0.24;
         return parameters;
     }
 
     if (reliefRegimeIndex == reliefRegimeSteppedBlockEscarpments) {
-        // Regime 2: Stepped tabular blocks — gentle talus-only erosion leaving flat caprock crowns, crisp stepped
-        // eastern benches, sheer walls, and the flat surrounding plain 100% clean & uncrumpled (ZERO basal moats).
-        parameters.rainfallMeters = 0.046 * lerp(0.32, 1.0, fineHeightScale);
-        parameters.evaporationFraction = 0.022;
-        parameters.freeSurfaceWaterFactor = 0.30;
-        parameters.channelConvergenceExponent = 2.65;
-        parameters.dischargeExponent = 0.64;
+        // Regime 2: Hard water-resistant stepped stone slabs — strictly talus-only gentle erosion leaving flat-tilted
+        // benches, convex caprock brows, sheer walls, and the flat plain 100% crisp (zero rim lift, zero wet-clay mud).
+        parameters.rainfallMeters = 0.032 * lerp(0.28, 1.0, fineHeightScale);
+        parameters.evaporationFraction = 0.026;
+        parameters.freeSurfaceWaterFactor = 0.28;
+        parameters.channelConvergenceExponent = 2.40;
+        parameters.dischargeExponent = 0.62;
         parameters.slopeExponent = 1.08;
-        parameters.incisionCoefficient = 0.42 * fineHeightScale;
-        parameters.transportCapacityCoefficient = 1.25 * fineHeightScale;
-        parameters.depositionRateCoefficient = 0.24;
-        parameters.sedimentYieldFraction = 0.32;
-        parameters.maximumStepErosionMeters = 0.75 * fineHeightScale;
-        parameters.looseTalusSlopeThreshold = 0.92;
-        parameters.competentRockSlopeThreshold = 6.50;
-        parameters.thermalRelaxationRate = 0.008;
-        parameters.erosionSlopeGateLow = 0.30;
-        parameters.erosionSlopeGateHigh = 0.58;
-        parameters.caprockResistanceWeight = 0.96;
+        parameters.incisionCoefficient = 0.20 * fineHeightScale;
+        parameters.transportCapacityCoefficient = 0.85 * fineHeightScale;
+        parameters.depositionRateCoefficient = 0.18;
+        parameters.sedimentYieldFraction = 0.30;
+        parameters.maximumStepErosionMeters = 0.42 * fineHeightScale;
+        parameters.looseTalusSlopeThreshold = 0.72;
+        parameters.competentRockSlopeThreshold = 32.0;
+        parameters.thermalRelaxationRate = 0.006;
+        parameters.erosionSlopeGateLow = 0.34;
+        parameters.erosionSlopeGateHigh = 0.56;
+        parameters.caprockResistanceWeight = 0.99;
         return parameters;
     }
 
-    // Regime 0: Massive dendritic crest massif — strong coarse MFD convergence + Montgomery-Dietrich channelization
-    // onset + high discharge-to-slope concavity ratio promote sinuous Y-branching stream capture across oblique
-    // bedrock bands while suppressing unchannelized parallel vertical curtain pleats on upper rock walls.
-    parameters.rainfallMeters = 0.165 * lerp(0.16, 1.0, fineHeightScale);
+    // Regime 0: Massive dendritic crest massif — approved Y-branching stream capture with gentle -13% erosion dial-back.
+    parameters.rainfallMeters = 0.165 * lerp(0.15, 1.0, fineHeightScale);
     parameters.evaporationFraction = 0.008;
     parameters.freeSurfaceWaterFactor = 0.40;
     parameters.channelConvergenceExponent = lerp(3.40, 4.95, fineHeightScale);
     parameters.dischargeExponent = 0.86;
     parameters.slopeExponent = 0.94;
-    parameters.incisionCoefficient = 2.95 * fineHeightScale;
-    parameters.transportCapacityCoefficient = 4.20 * fineHeightScale;
+    parameters.incisionCoefficient = 2.58 * fineHeightScale;
+    parameters.transportCapacityCoefficient = 3.78 * fineHeightScale;
     parameters.depositionRateCoefficient = 0.30;
     parameters.sedimentYieldFraction = 0.25;
-    parameters.maximumStepErosionMeters = 3.8 * fineHeightScale;
+    parameters.maximumStepErosionMeters = 3.30 * fineHeightScale;
     parameters.looseTalusSlopeThreshold = 0.76;
     parameters.competentRockSlopeThreshold = 1.78;
     parameters.thermalRelaxationRate = 0.024;
-    parameters.erosionSlopeGateLow = 0.10;
-    parameters.erosionSlopeGateHigh = 0.30;
+    parameters.erosionSlopeGateLow = 0.12;
+    parameters.erosionSlopeGateHigh = 0.34;
     parameters.caprockResistanceWeight = 0.28;
     return parameters;
 }
@@ -134,7 +133,6 @@ float4 sampleCoarseFlowBilinear(Sampler2D coarseFlowTexture, float2 normalizedCo
 
 // Spatial bedrock heterogeneity (Stock & Montgomery 1999; Ramsay & Huber 1987): two cross-angled oblique dipping
 // resistant lithologic sets (280..750 m) plus conjugate weaker fracture/shear corridors evaluated ONCE per tile cell.
-// Modulates both hydraulic incision resistance and critical thermal rock slope so streams deflect into Y-trees.
 float evaluateSpatialBedrockResistanceOffset(int2 texelCoordinate, uint gridDimension, float elevationMeters,
                                              uint reliefRegimeIndex) {
     if (reliefRegimeIndex == reliefRegimeSteppedBlockEscarpments) {
@@ -155,20 +153,28 @@ float evaluateSpatialBedrockResistanceOffset(int2 texelCoordinate, uint gridDime
 
 float resolveCombinedRockResistance(int2 texelCoordinate, uint gridDimension, float elevationMeters, float4 maskSample,
                                     CatalogMacroRegimeErosionParameters parameters, uint reliefRegimeIndex) {
+    if (reliefRegimeIndex == reliefRegimeSteppedBlockEscarpments) {
+        // Hard stone walls and full caprock brows (maskSample.y) share maximum rock competency so thermal and hydraulic
+        // passes never erode behind a brow or pile a raised lip onto a slab edge.
+        const float slabCompetency = max(maskSample.x, maskSample.y);
+        return clamp(slabCompetency * parameters.caprockResistanceWeight, 0.02, 0.99);
+    }
     const float baseResistance = saturate(max(maskSample.x, maskSample.y * 0.88) * parameters.caprockResistanceWeight);
     const float bedrockOffset =
         evaluateSpatialBedrockResistanceOffset(texelCoordinate, gridDimension, elevationMeters, reliefRegimeIndex);
-    const float upperLimit = (reliefRegimeIndex == reliefRegimeSteppedBlockEscarpments) ? 0.96 : 0.80;
-    return clamp(baseResistance + bedrockOffset, 0.02, upperLimit);
+    return clamp(baseResistance + bedrockOffset, 0.02, 0.80);
 }
 
 float resolveThermalCriticalSlope(CatalogMacroRegimeErosionParameters parameters, uint reliefRegimeIndex,
-                                  float higherCellResistance, float pairSlopeMagnitude) {
-    // Strictly monotonic resistance-only threshold (ZERO pairSlope jump -> mathematically impossible to dig a
-    // cliff-foot moat where wall-to-foot flux vanishes while foot-to-talus flux drains!).
-    const float unusedGuard = float(reliefRegimeIndex) * 0.0 + pairSlopeMagnitude * 0.0;
-    return lerp(parameters.looseTalusSlopeThreshold, parameters.competentRockSlopeThreshold, higherCellResistance) +
-           unusedGuard;
+                                  float centerResistance, float neighborResistance, float heightDifferenceMeters) {
+    // For Regime 2, use symmetric max(centerResistance, neighborResistance) so ZERO thermal mass can ever transfer
+    // across a hard caprock brow or cliff face (eliminates raised bathtub rim lips completely while conserving mass).
+    // For Regimes 0 & 1, preserve strictly monotonic higher-cell resistance threshold.
+    const float effectiveResistance =
+        (reliefRegimeIndex == reliefRegimeSteppedBlockEscarpments)
+            ? max(centerResistance, neighborResistance)
+            : (heightDifferenceMeters >= 0.0 ? centerResistance : neighborResistance);
+    return lerp(parameters.looseTalusSlopeThreshold, parameters.competentRockSlopeThreshold, effectiveResistance);
 }
 
 void computeErosionAndDepositionMeters(CatalogMacroRegimeErosionParameters parameters, uint reliefRegimeIndex,
@@ -179,25 +185,27 @@ void computeErosionAndDepositionMeters(CatalogMacroRegimeErosionParameters param
                                        out float erodedMetersOut, out float depositedMetersOut) {
     const float slopeErosionGate =
         smoothstep(parameters.erosionSlopeGateLow, parameters.erosionSlopeGateHigh, localSlopeMagnitude);
-    // Strictly suppress hydraulic undercutting at concave cliff & outlier toes (localConcavity > 0): slope toes MUST
-    // deposit sweeping smooth talus/alluvial fans rather than carving a basal moat groove around cliffs or spires.
     const float uphillWallSlope = max(highestNeighborHeight - centerHeight, 0.0) / max(cellSpacingMeters, 1.0);
+    const bool isSteppedBlockRegime = (reliefRegimeIndex == reliefRegimeSteppedBlockEscarpments);
     const float concavityErosionGuard =
-        (reliefRegimeIndex == reliefRegimeSteppedBlockEscarpments)
-            ? ((1.0 - smoothstep(0.010, 0.068, localConcavityNormalized)) *
-               (1.0 - smoothstep(0.50, 0.96, uphillWallSlope)) * smoothstep(78.0, 148.0, centerHeight) *
-               (1.0 - smoothstep(0.76, 1.18, localSlopeMagnitude)))
+        isSteppedBlockRegime
+            ? ((1.0 - smoothstep(0.008, 0.055, localConcavityNormalized)) *
+               (1.0 - smoothstep(0.004, 0.036, -localConcavityNormalized)) *
+               (1.0 - smoothstep(0.46, 0.88, uphillWallSlope)) *
+               (1.0 - smoothstep(0.26, 0.58, centerResistance)) * smoothstep(78.0, 148.0, centerHeight) *
+               (1.0 - smoothstep(0.68, 0.96, localSlopeMagnitude)))
             : (1.0 - smoothstep(0.055, 0.18, localConcavityNormalized));
-    // Montgomery & Dietrich (1988) channelization onset + nonlinear bedrock competence contrast for Regimes 0 & 1:
-    // suppresses unchannelized upper-wall curtain rills while focusing incision into merged oblique Y-tributaries.
     const bool isDendriticRegime = (reliefRegimeIndex == reliefRegimeDendriticCrestMassif);
     const bool isUplandRegime = (reliefRegimeIndex == reliefRegimeDiffusiveUplandMassif);
     const float channelizationGate = isDendriticRegime
                                          ? lerp(0.05, 1.0, smoothstep(0.22, 0.95, dischargeMeters))
                                          : (isUplandRegime ? lerp(0.04, 1.0, smoothstep(0.30, 1.10, dischargeMeters)) : 1.0);
+    const float lowerFlankCalmFactor =
+        (isDendriticRegime || isUplandRegime) ? lerp(0.84, 1.0, smoothstep(140.0, 520.0, centerHeight)) : 1.0;
     const float erodibilityExponent = isDendriticRegime ? 1.60 : (isUplandRegime ? 1.30 : 1.0);
     const float erodibilityFactor = pow(saturate(1.0 - centerResistance), erodibilityExponent);
     const float streamPowerMeters = parameters.incisionCoefficient * hydraulicScale * channelizationGate *
+                                    lowerFlankCalmFactor *
                                     pow(max(dischargeMeters, 0.0), parameters.dischargeExponent) *
                                     pow(max(localSlopeMagnitude, 0.01), parameters.slopeExponent);
     const float transportCapacityMeters = parameters.transportCapacityCoefficient * hydraulicScale *
@@ -215,11 +223,17 @@ void computeErosionAndDepositionMeters(CatalogMacroRegimeErosionParameters param
     } else {
         const bool usesSoftFanProfile = isDendriticRegime || isUplandRegime;
         const float toeDepositionBoost =
-            1.0 + smoothstep(0.015, 0.11, localConcavityNormalized) * (usesSoftFanProfile ? 0.35 : 0.65);
+            1.0 + smoothstep(0.015, 0.11, localConcavityNormalized) * (usesSoftFanProfile ? 0.35 : 0.55);
+        const float steppedBlockDepositionGuard =
+            isSteppedBlockRegime
+                ? ((1.0 - smoothstep(0.24, 0.55, centerResistance)) * smoothstep(0.10, 0.24, localSlopeMagnitude) *
+                   (1.0 - smoothstep(0.004, 0.030, -localConcavityNormalized)))
+                : 1.0;
         const float fanSlopeGate = usesSoftFanProfile ? (1.0 - smoothstep(0.04, 0.44, localSlopeMagnitude))
-                                                      : (1.0 - smoothstep(0.14, 0.36, localSlopeMagnitude));
+                                                      : (1.0 - smoothstep(0.16, 0.42, localSlopeMagnitude));
         const float rawDeposition = parameters.depositionRateCoefficient * depositionScale * fanSlopeGate *
-                                    toeDepositionBoost * max(arrivedSediment - transportCapacityMeters * 0.65, 0.0);
+                                    steppedBlockDepositionGuard * toeDepositionBoost *
+                                    max(arrivedSediment - transportCapacityMeters * 0.65, 0.0);
         depositedMetersOut =
             min(arrivedSediment, min(rawDeposition, max(highestNeighborHeight - centerHeight, 0.0) * 0.42 + 0.38));
     }

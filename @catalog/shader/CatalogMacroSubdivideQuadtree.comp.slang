@@ -123,6 +123,10 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float4 mask01 = sampleMasksAtDomain(originMeters + float2(0.0, edgeSpanMeters));
     const float4 mask11 = sampleMasksAtDomain(originMeters + float2(edgeSpanMeters, edgeSpanMeters));
     const float4 maskCenter = sampleMasksAtDomain(originMeters + float2(halfEdgeMeters, halfEdgeMeters));
+    const float4 maskNorthEdge = sampleMasksAtDomain(originMeters + float2(halfEdgeMeters, 0.0));
+    const float4 maskSouthEdge = sampleMasksAtDomain(originMeters + float2(halfEdgeMeters, edgeSpanMeters));
+    const float4 maskWestEdge = sampleMasksAtDomain(originMeters + float2(0.0, halfEdgeMeters));
+    const float4 maskEastEdge = sampleMasksAtDomain(originMeters + float2(edgeSpanMeters, halfEdgeMeters));
 
     const float minimumEdgeElevation =
         min(min(elevationNorthEdge, elevationSouthEdge), min(elevationWestEdge, elevationEastEdge));
@@ -132,10 +136,14 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         min(elevationCenter, minimumEdgeElevation), min(min(elevation00, elevation10), min(elevation01, elevation11)));
     const float maximumElevation = max(
         max(elevationCenter, maximumEdgeElevation), max(max(elevation00, elevation10), max(elevation01, elevation11)));
-    const float maximumRockExposure =
-        max(maskCenter.x, max(max(mask00.x, mask10.x), max(mask01.x, mask11.x)));
-    const float maximumSharpness =
-        max(maskCenter.y, max(max(mask00.y, mask10.y), max(mask01.y, mask11.y)));
+    const float maximumEdgeRockExposure =
+        max(max(maskNorthEdge.x, maskSouthEdge.x), max(maskWestEdge.x, maskEastEdge.x));
+    const float maximumEdgeSharpness =
+        max(max(maskNorthEdge.y, maskSouthEdge.y), max(maskWestEdge.y, maskEastEdge.y));
+    const float maximumRockExposure = max(
+        max(maskCenter.x, maximumEdgeRockExposure), max(max(mask00.x, mask10.x), max(mask01.x, mask11.x)));
+    const float maximumSharpness = max(
+        max(maskCenter.y, maximumEdgeSharpness), max(max(mask00.y, mask10.y), max(mask01.y, mask11.y)));
 
     const float verticalPaddingMeters = clamp(edgeSpanMeters * 0.75, 45.0, 1200.0);
     const float3 boxMinimumMeters =

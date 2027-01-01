@@ -98,6 +98,6 @@ CatalogMacroLandscapeVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID
     output.clipPosition = projectWorldPointReverseZ(macroUniforms, worldPositionMeters);
     output.domainHorizontalMeters = domainHorizontalMeters;
     output.worldPositionMeters = worldPositionMeters;
-    output.macroElevationMeters = macroElevationMeters;
+    output.macroElevationMeters = elevationMeters;
     return output;
 }

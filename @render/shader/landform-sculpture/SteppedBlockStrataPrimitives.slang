@@ -1,14 +1,14 @@
-// Differential-resistance escarpment tier stacks, angular fracture block envelopes, and tapering irregular branching
-// incised trench helpers for Regime 2 stepped tabular block relief. Strictly physical-geometric mechanisms.
+// Differential-resistance escarpment tier stacks, angular fracture block envelopes, and smooth branching incised
+// trench helpers for Regime 2 stepped tabular block relief. Strictly physical-geometric mechanisms.
 #pragma once
 
 #include "landform-sculpture/FoldedSlabShapingPrimitives.slang"
 
-// Smooth blocky superellipse norm (p = 3.0): flat-sided angular rock-slab footprint with C2-smooth beveled corners.
+// Smooth blocky superellipse norm (p = 3.4): flat-sided angular rock-slab footprint with C2-smooth beveled corners.
 float evaluateBlockySuperellipseNorm(float2 localMeters, float2 semiAxesMeters) {
     const float2 normalized = abs(localMeters) / max(semiAxesMeters, float2(35.0, 35.0));
-    const float powerSum = pow(normalized.x + 1.0e-5, 3.0) + pow(normalized.y + 1.0e-5, 3.0);
-    return pow(powerSum, 1.0 / 3.0);
+    const float powerSum = pow(normalized.x + 1.0e-5, 3.4) + pow(normalized.y + 1.0e-5, 3.4);
+    return pow(powerSum, 1.0 / 3.4);
 }
 
 // Angular fracture-aligned block lobe envelope breaking circular/oval symmetry into straight joint-controlled walls.
@@ -22,8 +22,8 @@ float evaluateAngularBlockLobeFootprint(float2 domainHorizontalMeters, float2 ce
                                       -deltaMeters.x * sineAngle + deltaMeters.y * cosineAngle);
 
     const float2 warpOffsetMeters = float2(
-        evaluateSimplexFractalNoise2D(domainHorizontalMeters * 0.00028 + float2(1.9, -2.7), 2u, seedSalt),
-        evaluateSimplexFractalNoise2D(domainHorizontalMeters * 0.00028 + float2(-3.1, 2.2), 2u, seedSalt ^ 0x5A17u)) *
+        evaluateSimplexFractalNoise2D(domainHorizontalMeters * 0.00026 + float2(1.9, -2.7), 2u, seedSalt),
+        evaluateSimplexFractalNoise2D(domainHorizontalMeters * 0.00026 + float2(-3.1, 2.2), 2u, seedSalt ^ 0x5A17u)) *
         edgeWarpAmplitudeMeters;
     const float2 warpedLocalMeters = localMeters + warpOffsetMeters;
 
@@ -37,157 +37,175 @@ float evaluateAngularBlockLobeFootprint(float2 domainHorizontalMeters, float2 ce
     return angularMask * boundaryClamp;
 }
 
-// Tapering irregular branching incised trench cut eliminating uniform finger-slot geometry.
+// Smoothly fused branching incised trench cut: main and tributary channels converge at matching full cut depth via C2
+// smooth maximum so zero septum wall, basal sill, pinched ridge, or staircase seam forms inside the confluence.
 float evaluateIncisedBranchingTrenchCut(float2 trenchSampleMeters, float widthIrregularity, float2 mainStartMeters,
                                         float2 mainEndMeters, float2 mainArcsMeters, float2 branchStartMeters,
                                         float2 branchEndMeters, float2 branchArcsMeters, float maximumCutStrength) {
     float mainProgress = 0.0;
     const float mainDistance = evaluateCurvedPathDistanceMeters(
         trenchSampleMeters, mainStartMeters, mainEndMeters, mainArcsMeters.x, mainArcsMeters.y, mainProgress);
-    const float mainWidth = lerp(95.0, 530.0, pow(mainProgress, 1.18)) * widthIrregularity;
+    const float mainWidth = lerp(178.0, 540.0, pow(mainProgress, 1.06)) * widthIrregularity;
     const float mainCut =
-        (1.0 - smoothstep(mainWidth * 0.24, mainWidth * 1.58, mainDistance)) *
-        smoothstep(0.0, 0.16, mainProgress) * maximumCutStrength;
+        (1.0 - smoothstep(mainWidth * 0.24, mainWidth * 1.72, mainDistance)) *
+        smoothstep(0.0, 0.18, mainProgress) * maximumCutStrength;
 
     float branchProgress = 0.0;
     const float branchDistance = evaluateCurvedPathDistanceMeters(
         trenchSampleMeters, branchStartMeters, branchEndMeters, branchArcsMeters.x, branchArcsMeters.y, branchProgress);
-    const float branchWidth = lerp(82.0, 280.0, pow(branchProgress, 1.15)) * widthIrregularity;
+    const float branchWidth = lerp(156.0, 375.0, pow(branchProgress, 1.05)) * widthIrregularity;
+    const float branchDepthScale = lerp(0.95, 1.0, smoothstep(0.12, 0.64, branchProgress));
     const float branchCut =
-        (1.0 - smoothstep(branchWidth * 0.24, branchWidth * 1.55, branchDistance)) *
-        smoothstep(0.0, 0.20, branchProgress) * (maximumCutStrength * 0.80);
-    return max(mainCut, branchCut);
+        (1.0 - smoothstep(branchWidth * 0.24, branchWidth * 1.70, branchDistance)) *
+        smoothstep(0.0, 0.18, branchProgress) * (maximumCutStrength * branchDepthScale);
+    return saturate(evaluateSmoothMaximumZeroPreserving(mainCut, branchCut, 0.24));
 }
 
-// Asymmetric banked escarpment tier: crisp steep upper caprock wall backed seamlessly by a wide-blended (>= 58 m)
-// concave 30-34 deg debris apron using C1-flat saturation so zero horizontal crease line forms across sheer walls.
+// Asymmetric banked hard-stone escarpment tier: crisp ~66-72 deg rock wall transitioning through a strictly monotonic
+// downward weathered rock-slab brow chamfer (zero upward overshoot/lip), backed by a smooth concave 30-34 deg talus
+// ramp that clamps cleanly to zero on the flat plain (zero phantom outer-domain elevation sheet!).
 float evaluateBankedEscarpmentTierMeters(float tierPotential, float edgeLow, float edgeHigh, float tierHeightMeters,
-                                         float apronFraction, out float upperCliffBandOut) {
-    const float rawCliffRise = smoothstep(edgeLow, edgeHigh, tierPotential);
-    const float cliffWidth = max(edgeHigh - edgeLow, 0.048);
-    const float apronReach = cliffWidth * 1.85;
-    const float apronNormalized = saturate((tierPotential - (edgeLow - apronReach)) / (apronReach + cliffWidth * 0.88));
+                                         float apronFraction, out float upperCliffBandOut, out float browGuardBandOut) {
+    const float cliffWidth = max(edgeHigh - edgeLow, 0.065);
+    const float normalizedPotential = saturate((tierPotential - edgeLow) / cliffWidth);
+    // Strictly monotonic rational curve keeps the rock face crisp & steep while chamfering the upper brow smoothly.
+    const float chamferedProgress = normalizedPotential / (normalizedPotential + (1.0 - normalizedPotential) * 0.76);
+    const float rawCliffRise = smoothstep(0.0, 1.0, chamferedProgress);
+
+    const float apronStart = max(edgeLow - cliffWidth * 2.05, 0.008);
+    const float apronSpan = max(edgeLow + cliffWidth * 0.88 - apronStart, 0.045);
+    const float apronNormalized = saturate((tierPotential - apronStart) / apronSpan);
     const float apronConcave = pow(apronNormalized * apronNormalized * (3.0 - 2.0 * apronNormalized), 1.65);
     const float concaveApronMeters = tierHeightMeters * apronFraction * apronConcave;
 
     const float sheerWallMeters = tierHeightMeters * rawCliffRise;
-    const float blendRadiusMeters = max(58.0, tierHeightMeters * 0.145);
+    const float blendRadiusMeters = max(54.0, tierHeightMeters * 0.165);
     const float bankedTierMeters =
         evaluateSmoothMaximumZeroPreserving(sheerWallMeters, concaveApronMeters, blendRadiusMeters);
 
-    const float upperMask = smoothstep(0.24, 0.48, rawCliffRise) * (1.0 - smoothstep(0.74, 0.92, rawCliffRise));
+    const float upperMask = smoothstep(0.22, 0.46, rawCliffRise) * (1.0 - smoothstep(0.76, 0.93, rawCliffRise));
     upperCliffBandOut = saturate(upperMask * 1.35);
+    const float browEdgeLow = edgeLow + cliffWidth * 0.16;
+    const float browEdgeHigh = edgeHigh + cliffWidth * 0.50;
+    const float browRibbon =
+        smoothstep(browEdgeLow, edgeLow + cliffWidth * 0.36, tierPotential) *
+        (1.0 - smoothstep(edgeHigh + cliffWidth * 0.14, browEdgeHigh, tierPotential));
+    browGuardBandOut = saturate(max(upperCliffBandOut, browRibbon));
     return bankedTierMeters;
 }
 
-// Uplifted western block stack: colossal sheer upper monolith cliff (~780 m) above an asymmetrically buried basal
-// bench (~340 m) with spatially varying talus burial (raw sheer headlands beside deeply banked debris ramps).
+// Uplifted western block stack: colossal sheer upper monolith cliff (~760 m) above an asymmetrically banked basal
+// bench (~330 m) with naturally weathered caprock brows and clean concave talus ramps.
 float evaluateWestBlockStratifiedStackMeters(float basePotential, float benchModulationPrimary,
                                              float benchModulationSecondary, float alcoveEmbayments,
                                              float modulationEnvelope, float westernShelfSeparation,
-                                             float talusBurialVariation, out float upperCliffBandOut) {
+                                             float talusBurialVariation, out float upperCliffBandOut,
+                                             out float browGuardBandOut) {
     const float lowerPotential =
-        basePotential + (benchModulationPrimary * 0.22 + alcoveEmbayments * 1.18) * modulationEnvelope;
+        basePotential + (benchModulationPrimary * 0.14 + alcoveEmbayments * 0.88) * modulationEnvelope;
     const float upperPotential =
-        basePotential + (benchModulationSecondary * 0.165 + alcoveEmbayments * 1.32) * modulationEnvelope;
+        basePotential + (benchModulationSecondary * 0.11 + alcoveEmbayments * 0.94) * modulationEnvelope;
     const float shelfPotential =
         lerp(upperPotential,
-             basePotential + (benchModulationPrimary * 0.15 + alcoveEmbayments * 1.15) * modulationEnvelope,
+             basePotential + (benchModulationPrimary * 0.10 + alcoveEmbayments * 0.84) * modulationEnvelope,
              westernShelfSeparation);
 
     float cliffBandBasal = 0.0;
     float cliffBandMiddle = 0.0;
     float cliffBandUpper = 0.0;
+    float browBasal = 0.0;
+    float browMiddle = 0.0;
+    float browUpper = 0.0;
 
-    // Non-uniform talus burial: collapsed sectors ramp high up walls (0.64) while jutting rock prows expose raw cliffs.
-    const float basalApronFraction = lerp(0.22, 0.66, talusBurialVariation);
-    const float upperApronFraction = lerp(0.18, 0.56, 1.0 - talusBurialVariation * 0.65);
+    const float basalApronFraction = lerp(0.28, 0.58, talusBurialVariation);
+    const float upperApronFraction = lerp(0.24, 0.50, 1.0 - talusBurialVariation * 0.55);
 
-    const float basalBenchMeters =
-        evaluateBankedEscarpmentTierMeters(lowerPotential, 0.145, 0.245, 340.0, basalApronFraction, cliffBandBasal);
+    const float basalBenchMeters = evaluateBankedEscarpmentTierMeters(
+        lowerPotential, 0.145, 0.265, 330.0, basalApronFraction, cliffBandBasal, browBasal);
 
-    const float middleEdgeLow = lerp(0.435, 0.305, westernShelfSeparation);
-    const float middleEdgeHigh = lerp(0.575, 0.415, westernShelfSeparation);
-    const float upperEdgeLow = lerp(0.435, 0.520, westernShelfSeparation);
-    const float upperEdgeHigh = lerp(0.575, 0.655, westernShelfSeparation);
+    const float middleEdgeLow = lerp(0.415, 0.295, westernShelfSeparation);
+    const float middleEdgeHigh = lerp(0.580, 0.430, westernShelfSeparation);
+    const float upperEdgeLow = lerp(0.415, 0.505, westernShelfSeparation);
+    const float upperEdgeHigh = lerp(0.580, 0.660, westernShelfSeparation);
 
     const float middleTierMeters = evaluateBankedEscarpmentTierMeters(
-        shelfPotential, middleEdgeLow, middleEdgeHigh, 230.0, lerp(0.20, 0.54, talusBurialVariation), cliffBandMiddle);
+        shelfPotential, middleEdgeLow, middleEdgeHigh, 230.0, lerp(0.24, 0.48, talusBurialVariation), cliffBandMiddle,
+        browMiddle);
     const float upperTierMeters = evaluateBankedEscarpmentTierMeters(
-        upperPotential, upperEdgeLow, upperEdgeHigh, 550.0, upperApronFraction, cliffBandUpper);
+        upperPotential, upperEdgeLow, upperEdgeHigh, 540.0, upperApronFraction, cliffBandUpper, browUpper);
 
     upperCliffBandOut = saturate(max(cliffBandBasal, max(cliffBandMiddle, cliffBandUpper)));
+    browGuardBandOut = saturate(max(browBasal, max(browMiddle, browUpper)));
     return basalBenchMeters + middleTierMeters + upperTierMeters;
 }
 
-// Down-dropped eastern block stack: 4 to 6 unequally thick beds with strong irregular fracture embayments and
-// uneven collapsed talus ramps burying lower ledges asymmetrically while leaving angular headlands sheer.
-float evaluateEastBlockStratifiedStackMeters(float basePotential, float benchModulationPrimary,
-                                             float benchModulationSecondary, float benchModulationTertiary,
-                                             float alcoveEmbayments, float modulationEnvelope,
-                                             float easternHeadlandFlare, float talusBurialVariation,
-                                             out float upperCliffBandOut) {
-    const float potentialTier1 =
-        basePotential + (benchModulationPrimary * 0.195 + alcoveEmbayments * 1.05) * modulationEnvelope;
-    const float potentialTier2 =
-        basePotential + (benchModulationSecondary * 0.205 + alcoveEmbayments * 1.18) * modulationEnvelope;
-    const float potentialTier3 =
-        basePotential + (benchModulationTertiary * 0.185 + alcoveEmbayments * 1.08) * modulationEnvelope;
-    const float potentialTier4 =
-        basePotential + (-benchModulationPrimary * 0.195 + alcoveEmbayments * 1.15) * modulationEnvelope;
-    const float potentialTier5 =
-        basePotential + (benchModulationSecondary * 0.165 + alcoveEmbayments * 1.02) * modulationEnvelope;
-    const float potentialTier6 =
-        basePotential + (-benchModulationTertiary * 0.155 + alcoveEmbayments * 1.08) * modulationEnvelope;
+// Down-dropped eastern block stack: 4 bold, asymmetrically stepped hard-stone stratigraphic benches — stacked tightly
+// along the northwest fault escarpment while fanning into broad angular flat-tilted stone terraces to the south and
+// east (breaks concentric contour-ring uniformity while staying 100% crisp hard stone with zero wet-clay mud lumps).
+float evaluateEastBlockStratifiedStackMeters(float basePotential, float angularBlockBreak, float benchModulationPrimary,
+                                             float benchModulationSecondary, float alcoveEmbayments,
+                                             float modulationEnvelope, float easternHeadlandFlare,
+                                             float talusBurialVariation, out float upperCliffBandOut,
+                                             out float browGuardBandOut) {
+    // Conjugate straight fracture facets dominate step edges so benches break at angular rock joints, not round rings.
+    const float sharedContour =
+        basePotential + (alcoveEmbayments * 0.34 + (angularBlockBreak - 0.50) * 0.14) * modulationEnvelope;
+    const float potentialTier1 = sharedContour + benchModulationPrimary * 0.036 * modulationEnvelope;
+    const float potentialTier2 = sharedContour + benchModulationSecondary * 0.044 * modulationEnvelope;
+    const float potentialTier3 = sharedContour - benchModulationPrimary * 0.040 * modulationEnvelope;
+    const float potentialTier4 = sharedContour + benchModulationSecondary * 0.034 * modulationEnvelope;
 
     float band1 = 0.0;
     float band2 = 0.0;
     float band3 = 0.0;
     float band4 = 0.0;
-    float band5 = 0.0;
-    float band6 = 0.0;
+    float brow1 = 0.0;
+    float brow2 = 0.0;
+    float brow3 = 0.0;
+    float brow4 = 0.0;
 
-    const float tier3Shift = lerp(-0.085, 0.045, easternHeadlandFlare);
-    const float tier5Shift = lerp(-0.075, 0.042, easternHeadlandFlare);
-    const float lowRamp = lerp(0.22, 0.62, talusBurialVariation);
-    const float highRamp = lerp(0.18, 0.52, 1.0 - talusBurialVariation * 0.55);
+    // Regional asymmetric shelf compression: tight dramatic stacked escarpment on the NW fault scarp (flare = 0),
+    // opening into broad sweeping flat angular stone terraces across the south & east headlands (flare = 1).
+    const float tier2EdgeLow = lerp(0.325, 0.235, easternHeadlandFlare);
+    const float tier3EdgeLow = lerp(0.495, 0.525, easternHeadlandFlare);
+    const float tier4EdgeLow = lerp(0.655, 0.745, easternHeadlandFlare);
+    const float lowerTalusRamp = lerp(0.38, 0.52, talusBurialVariation);
+    const float upperTalusRamp = lerp(0.32, 0.46, 1.0 - talusBurialVariation * 0.45);
 
-    const float tier1Meters = evaluateBankedEscarpmentTierMeters(potentialTier1, 0.070, 0.132, 125.0, lowRamp, band1);
-    const float tier2Meters = evaluateBankedEscarpmentTierMeters(potentialTier2, 0.195, 0.275, 285.0, lowRamp, band2);
+    const float tier1Meters =
+        evaluateBankedEscarpmentTierMeters(potentialTier1, 0.075, 0.190, 140.0, lowerTalusRamp, band1, brow1);
+    const float tier2Meters = evaluateBankedEscarpmentTierMeters(
+        potentialTier2, tier2EdgeLow, tier2EdgeLow + 0.125, 225.0, lowerTalusRamp, band2, brow2);
     const float tier3Meters = evaluateBankedEscarpmentTierMeters(
-        potentialTier3, 0.360 + tier3Shift, 0.422 + tier3Shift, 92.0, highRamp, band3);
-    const float tier4Meters = evaluateBankedEscarpmentTierMeters(potentialTier4, 0.495, 0.570, 195.0, highRamp, band4);
-    const float tier5Meters = evaluateBankedEscarpmentTierMeters(
-        potentialTier5, 0.655 + tier5Shift, 0.715 + tier5Shift, 82.0, highRamp, band5);
-    const float tier6Meters = evaluateBankedEscarpmentTierMeters(potentialTier6, 0.775, 0.850, 165.0, highRamp, band6);
+        potentialTier3, tier3EdgeLow, tier3EdgeLow + 0.125, 175.0, upperTalusRamp, band3, brow3);
+    const float tier4Meters = evaluateBankedEscarpmentTierMeters(
+        potentialTier4, tier4EdgeLow, tier4EdgeLow + 0.125, 215.0, upperTalusRamp, band4, brow4);
 
-    const float lowerBand = max(band1, max(band2, band3));
-    const float upperBand = max(band4, max(band5, band6));
-    upperCliffBandOut = saturate(max(lowerBand, upperBand));
-    return tier1Meters + tier2Meters + tier3Meters + tier4Meters + tier5Meters + tier6Meters;
+    upperCliffBandOut = saturate(max(max(band1, band2), max(band3, band4)));
+    browGuardBandOut = saturate(max(max(brow1, brow2), max(brow3, brow4)));
+    return tier1Meters + tier2Meters + tier3Meters + tier4Meters;
 }
 
 // Clustered irregular vertical structural pilasters & recessed conjugate joint chimneys evaluated in horizontal
-// potential space ONLY across the cliff-wall transition band (zero plateau dimples, zero rim beads, zero horizontal
-// slice cuts, zero accordion pleats) so tall sheer walls show authentic jointed rock pilasters from rim to toe.
+// potential space ONLY across the mid cliff-wall band (zero rim blisters, zero plateau dimples, zero accordion pleats).
 float evaluateVerticalPilasterJointOffset(float2 warpedMeters, float2 fractureAxisFirst, float2 fractureAxisSecond,
                                           float blockBasePotential) {
     const float wallZoneMask =
-        smoothstep(0.18, 0.34, blockBasePotential) * (1.0 - smoothstep(0.62, 0.78, blockBasePotential));
+        smoothstep(0.24, 0.38, blockBasePotential) * (1.0 - smoothstep(0.54, 0.66, blockBasePotential));
     const float pilasterClusterMask = smoothstep(
-        0.18, 0.76, evaluateSimplexFractalNoise2D(warpedMeters * 0.00095 + float2(3.6, -2.1), 2u, 39607u) * 0.5 + 0.5);
+        0.22, 0.78, evaluateSimplexFractalNoise2D(warpedMeters * 0.00088 + float2(3.6, -2.1), 2u, 39607u) * 0.5 + 0.5);
     const float verticalJointFissureFirst = 1.0 - evaluateBeveledAbsolute(
-        evaluateSimplexNoiseWithGradient2D(fractureAxisFirst * float2(0.0034, 0.0014) + float2(-1.8, 2.9), 39727u).x,
-        0.14);
+        evaluateSimplexNoiseWithGradient2D(fractureAxisFirst * float2(0.0028, 0.0012) + float2(-1.8, 2.9), 39727u).x,
+        0.16);
     const float verticalJointFissureSecond = 1.0 - evaluateBeveledAbsolute(
-        evaluateSimplexNoiseWithGradient2D(fractureAxisSecond * float2(0.0031, 0.0013) + float2(2.7, -3.1), 39821u).x,
-        0.14);
+        evaluateSimplexNoiseWithGradient2D(fractureAxisSecond * float2(0.0026, 0.0011) + float2(2.7, -3.1), 39821u).x,
+        0.16);
     const float verticalPilasterBlock =
-        evaluateSimplexNoiseWithGradient2D(fractureAxisFirst * float2(0.0026, 0.0011) + float2(4.3, 1.5), 39901u).x *
+        evaluateSimplexNoiseWithGradient2D(fractureAxisFirst * float2(0.0022, 0.00095) + float2(4.3, 1.5), 39901u).x *
             0.55 +
-        evaluateSimplexNoiseWithGradient2D(fractureAxisSecond * float2(0.0024, 0.0010) + float2(-3.5, -2.4), 39971u).x *
+        evaluateSimplexNoiseWithGradient2D(fractureAxisSecond * float2(0.0020, 0.00090) + float2(-3.5, -2.4), 39971u).x *
             0.45;
-    return (verticalPilasterBlock * 0.050 -
-            pow(saturate(max(verticalJointFissureFirst, verticalJointFissureSecond * 0.92)), 2.2) * 0.044) *
-           lerp(0.42, 1.0, pilasterClusterMask) * wallZoneMask;
+    return (verticalPilasterBlock * 0.032 -
+            pow(saturate(max(verticalJointFissureFirst, verticalJointFissureSecond * 0.92)), 2.2) * 0.030) *
+           lerp(0.40, 1.0, pilasterClusterMask) * wallZoneMask;
 }

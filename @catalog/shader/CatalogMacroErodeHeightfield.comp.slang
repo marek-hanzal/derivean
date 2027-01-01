@@ -200,9 +200,7 @@ void computeMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID,
 
         const float heightDifference = centerHeight - neighborHeight;
         const float criticalSlope = resolveThermalCriticalSlope(
-            parameters, reliefRegimeIndex,
-            heightDifference >= 0.0 ? centerResistance : tileRockResistance[neighborShared],
-            abs(heightDifference) / neighborDistanceMeters);
+            parameters, reliefRegimeIndex, centerResistance, tileRockResistance[neighborShared], heightDifference);
         const float excessDropMeters = abs(heightDifference) - criticalSlope * neighborDistanceMeters;
         if (excessDropMeters > 0.0) {
             const float directionalFactor = (offset.x != 0 && offset.y != 0) ? 0.70710678 : 1.0;
