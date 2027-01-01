@@ -20,6 +20,7 @@ struct PlanetaryTruthSample {
     core::Vector3Double surfaceUnitNormal{0.0, 1.0, 0.0};
     core::Vector3Double macroStrikeTangent{0.0, 0.0, 0.0};
     double brittleDamageFraction = 0.0;
+    double planetaryRotationSign = 1.0;
 
     bool operator==(const PlanetaryTruthSample&) const = default;
 };

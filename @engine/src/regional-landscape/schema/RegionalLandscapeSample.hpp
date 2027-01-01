@@ -2,6 +2,7 @@
 
 #include "multiscale-field/schema/MultiscaleFieldContext.hpp"
 #include "regional-landscape/schema/MesoscaleStratifiedSample.hpp"
+#include "vector/schema/Vector3Double.hpp"
 
 #include <glm/vec2.hpp>
 
@@ -34,6 +35,13 @@ struct RegionalLandscapeSample {
     MesoscaleStratifiedSample mesoscaleStratified{};
     multiscaleField::MultiscaleFieldContext multiscaleField{};
     bool hasMultiscaleField = false;
+    glm::dvec2 prevailingWindEastNorth{0.0, 0.0};
+    core::Vector3Double prevailingWindTangent{1.0, 0.0, 0.0};
+    double prevailingWindSpeedMetersPerSecond = 0.0;
+    double preservedImpactBasinWeight = 0.0;
+    double preservedImpactBasinRadiusMeters = 0.0;
+    double preservedImpactBasinRadialNormalized = 1.0;
+    core::Vector3Double preservedImpactBasinOffsetTangent{0.0, 0.0, 0.0};
 };
 
 } // namespace derivean::engine::regionalLandscape

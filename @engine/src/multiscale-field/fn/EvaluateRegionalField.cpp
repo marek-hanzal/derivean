@@ -1,6 +1,8 @@
 #include "multiscale-field/fn/EvaluateRegionalField.hpp"
 
 #include "multiscale-field/constant/MultiscaleFieldConstants.hpp"
+#include "multiscale-field/fn/EvaluatePlanetaryCirculationWind.hpp"
+#include "multiscale-field/fn/EvaluatePreservedImpactBasin.hpp"
 #include "multiscale-field/fn/InternalMultiscaleFieldMath.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
@@ -126,11 +128,24 @@ RegionalFieldSample evaluateRegionalField(const PlanetaryTruthSample& planetaryT
     const double macroStructuralIntensity =
         std::clamp(rawStructuralIntensity * (0.60 + 0.40 * structuralWave) * submergedAttenuation, 0.0, 1.0);
 
+    const PlanetaryCirculationWindSample circulationWind =
+        evaluatePlanetaryCirculationWind(unitNormal, planetSeed, planetaryTruthSample.planetaryRotationSign);
+    const PreservedImpactBasinSample preservedImpactBasin = evaluatePreservedImpactBasin(
+        planetaryTruthSample, surfacePointMeters, unitNormal, orogenicBeltEnvelope, planetSeed);
+
     return RegionalFieldSample{
         .strikeDirectionTangent = baseStrikeTangent,
         .orogenicBeltEnvelope = orogenicBeltEnvelope,
         .watershedConvergenceFactor = watershedConvergenceFactor,
         .macroStructuralIntensity = macroStructuralIntensity,
+        .prevailingWindTangent = circulationWind.prevailingWindTangent,
+        .prevailingWindEastComponent = circulationWind.prevailingWindEastComponent,
+        .prevailingWindNorthComponent = circulationWind.prevailingWindNorthComponent,
+        .prevailingWindSpeedMetersPerSecond = circulationWind.prevailingWindSpeedMetersPerSecond,
+        .preservedImpactBasinWeight = preservedImpactBasin.preservedImpactBasinWeight,
+        .preservedImpactBasinRadiusMeters = preservedImpactBasin.preservedImpactBasinRadiusMeters,
+        .preservedImpactBasinRadialNormalized = preservedImpactBasin.preservedImpactBasinRadialNormalized,
+        .preservedImpactBasinOffsetTangent = preservedImpactBasin.preservedImpactBasinOffsetTangent,
     };
 }
 

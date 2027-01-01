@@ -176,6 +176,15 @@ RegionalLandscapeSample RegionalLandscapeCache::sample(const glm::dvec3& unitDir
             *implementation_->configuration.grid, *implementation_->configuration.sourceColumns, context, unitDirection,
             implementation_->configuration.planetRadiusMeters, implementation_->configuration.planetSeed);
         regionalSample.hasMultiscaleField = true;
+        const multiscaleField::RegionalFieldSample& regionalField = regionalSample.multiscaleField.regional;
+        regionalSample.prevailingWindEastNorth = {regionalField.prevailingWindEastComponent,
+                                                  regionalField.prevailingWindNorthComponent};
+        regionalSample.prevailingWindTangent = regionalField.prevailingWindTangent;
+        regionalSample.prevailingWindSpeedMetersPerSecond = regionalField.prevailingWindSpeedMetersPerSecond;
+        regionalSample.preservedImpactBasinWeight = regionalField.preservedImpactBasinWeight;
+        regionalSample.preservedImpactBasinRadiusMeters = regionalField.preservedImpactBasinRadiusMeters;
+        regionalSample.preservedImpactBasinRadialNormalized = regionalField.preservedImpactBasinRadialNormalized;
+        regionalSample.preservedImpactBasinOffsetTangent = regionalField.preservedImpactBasinOffsetTangent;
     }
     if (regionalSample.applied && context.enableMesoscaleStratifiedRefinement &&
         implementation_->hasColumnStratigraphy) {

@@ -137,6 +137,45 @@ namespace detail::regionalLandscapeTests {
                            second.multiscaleField.regional.watershedConvergenceFactor) &&
            bitsEqualDouble(first.multiscaleField.regional.macroStructuralIntensity,
                            second.multiscaleField.regional.macroStructuralIntensity) &&
+           bitsEqualDouble(first.multiscaleField.regional.prevailingWindTangent.coordinateX,
+                           second.multiscaleField.regional.prevailingWindTangent.coordinateX) &&
+           bitsEqualDouble(first.multiscaleField.regional.prevailingWindTangent.coordinateY,
+                           second.multiscaleField.regional.prevailingWindTangent.coordinateY) &&
+           bitsEqualDouble(first.multiscaleField.regional.prevailingWindTangent.coordinateZ,
+                           second.multiscaleField.regional.prevailingWindTangent.coordinateZ) &&
+           bitsEqualDouble(first.multiscaleField.regional.prevailingWindEastComponent,
+                           second.multiscaleField.regional.prevailingWindEastComponent) &&
+           bitsEqualDouble(first.multiscaleField.regional.prevailingWindNorthComponent,
+                           second.multiscaleField.regional.prevailingWindNorthComponent) &&
+           bitsEqualDouble(first.multiscaleField.regional.prevailingWindSpeedMetersPerSecond,
+                           second.multiscaleField.regional.prevailingWindSpeedMetersPerSecond) &&
+           bitsEqualDouble(first.multiscaleField.regional.preservedImpactBasinWeight,
+                           second.multiscaleField.regional.preservedImpactBasinWeight) &&
+           bitsEqualDouble(first.multiscaleField.regional.preservedImpactBasinRadiusMeters,
+                           second.multiscaleField.regional.preservedImpactBasinRadiusMeters) &&
+           bitsEqualDouble(first.multiscaleField.regional.preservedImpactBasinRadialNormalized,
+                           second.multiscaleField.regional.preservedImpactBasinRadialNormalized) &&
+           bitsEqualDouble(first.multiscaleField.regional.preservedImpactBasinOffsetTangent.coordinateX,
+                           second.multiscaleField.regional.preservedImpactBasinOffsetTangent.coordinateX) &&
+           bitsEqualDouble(first.multiscaleField.regional.preservedImpactBasinOffsetTangent.coordinateY,
+                           second.multiscaleField.regional.preservedImpactBasinOffsetTangent.coordinateY) &&
+           bitsEqualDouble(first.multiscaleField.regional.preservedImpactBasinOffsetTangent.coordinateZ,
+                           second.multiscaleField.regional.preservedImpactBasinOffsetTangent.coordinateZ) &&
+           bitsEqualDouble(first.prevailingWindEastNorth.x, second.prevailingWindEastNorth.x) &&
+           bitsEqualDouble(first.prevailingWindEastNorth.y, second.prevailingWindEastNorth.y) &&
+           bitsEqualDouble(first.prevailingWindTangent.coordinateX, second.prevailingWindTangent.coordinateX) &&
+           bitsEqualDouble(first.prevailingWindTangent.coordinateY, second.prevailingWindTangent.coordinateY) &&
+           bitsEqualDouble(first.prevailingWindTangent.coordinateZ, second.prevailingWindTangent.coordinateZ) &&
+           bitsEqualDouble(first.prevailingWindSpeedMetersPerSecond, second.prevailingWindSpeedMetersPerSecond) &&
+           bitsEqualDouble(first.preservedImpactBasinWeight, second.preservedImpactBasinWeight) &&
+           bitsEqualDouble(first.preservedImpactBasinRadiusMeters, second.preservedImpactBasinRadiusMeters) &&
+           bitsEqualDouble(first.preservedImpactBasinRadialNormalized, second.preservedImpactBasinRadialNormalized) &&
+           bitsEqualDouble(first.preservedImpactBasinOffsetTangent.coordinateX,
+                           second.preservedImpactBasinOffsetTangent.coordinateX) &&
+           bitsEqualDouble(first.preservedImpactBasinOffsetTangent.coordinateY,
+                           second.preservedImpactBasinOffsetTangent.coordinateY) &&
+           bitsEqualDouble(first.preservedImpactBasinOffsetTangent.coordinateZ,
+                           second.preservedImpactBasinOffsetTangent.coordinateZ) &&
            bitsEqualDouble(first.multiscaleField.meso.ridgeSpineFactor, second.multiscaleField.meso.ridgeSpineFactor) &&
            bitsEqualDouble(first.multiscaleField.meso.midslopeGradientFactor,
                            second.multiscaleField.meso.midslopeGradientFactor) &&
@@ -548,9 +587,31 @@ struct SyntheticRegionalPlanetFixture {
         worker.join();
     }
     for (std::size_t index = 0U; index < probeDirections.size(); ++index) {
-        if (!areRegionalSamplesBitwiseEqual(singleThreadResults[index], multiThreadResults[index])) {
+        const RegionalLandscapeSample& sample = singleThreadResults[index];
+        if (!areRegionalSamplesBitwiseEqual(sample, multiThreadResults[index])) {
             std::fprintf(stderr, "[FAIL] RegionalLandscapeTests: 1T vs 8T bitwise mismatch at probe %zu\n", index);
             return false;
+        }
+        if (sample.applied) {
+            const auto& regionalField = sample.multiscaleField.regional;
+            const double windOrthogonality =
+                std::abs(sample.prevailingWindTangent.coordinateX * probeDirections[index].x +
+                         sample.prevailingWindTangent.coordinateY * probeDirections[index].y +
+                         sample.prevailingWindTangent.coordinateZ * probeDirections[index].z);
+            if (!sample.hasMultiscaleField ||
+                sample.prevailingWindEastNorth.x != regionalField.prevailingWindEastComponent ||
+                sample.prevailingWindEastNorth.y != regionalField.prevailingWindNorthComponent ||
+                !(sample.prevailingWindTangent == regionalField.prevailingWindTangent) ||
+                sample.prevailingWindSpeedMetersPerSecond != regionalField.prevailingWindSpeedMetersPerSecond ||
+                sample.preservedImpactBasinWeight != regionalField.preservedImpactBasinWeight ||
+                sample.preservedImpactBasinRadiusMeters != regionalField.preservedImpactBasinRadiusMeters ||
+                sample.preservedImpactBasinRadialNormalized != regionalField.preservedImpactBasinRadialNormalized ||
+                !(sample.preservedImpactBasinOffsetTangent == regionalField.preservedImpactBasinOffsetTangent) ||
+                windOrthogonality > 1.0e-12) {
+                std::fprintf(stderr, "[FAIL] RegionalLandscapeTests: wind/impact propagation failed at probe %zu\n",
+                             index);
+                return false;
+            }
         }
     }
     std::printf("[regional-landscape] latency=%.2f ms (limit %.0f ms) | 1T==8T bitwise PASS (%zu probes)\n",

@@ -1,4 +1,4 @@
-// Cohesive multiscale-field spherical potential math (342 lines): seed-rotated C^4 degree-9 nonic 3D potential,
+// Cohesive multiscale-field spherical potential math (346 lines): seed-rotated C^4 degree-9 nonic 3D potential,
 // exact analytical spherical surface Laplacian (-Delta_S Phi), tangent gradient/Hessian, and orthonormal frame helpers.
 #pragma once
 
@@ -76,9 +76,13 @@ struct RotatedPotentialSample {
     return state ^ (state >> 31U);
 }
 
-[[nodiscard]] inline double convertHashToSignedUnit(std::uint64_t hashBits) noexcept {
+[[nodiscard]] inline double convertHashToUnit(std::uint64_t hashBits) noexcept {
     constexpr double inverseMantissaScale = 1.0 / 9'007'199'254'740'992.0; // 2^-53
-    return 2.0 * (static_cast<double>(hashBits >> 11U) * inverseMantissaScale) - 1.0;
+    return static_cast<double>(hashBits >> 11U) * inverseMantissaScale;
+}
+
+[[nodiscard]] inline double convertHashToSignedUnit(std::uint64_t hashBits) noexcept {
+    return 2.0 * convertHashToUnit(hashBits) - 1.0;
 }
 
 [[nodiscard]] inline std::uint64_t hashThreeDimensionalLatticeNode(std::int64_t latticeIndexX,

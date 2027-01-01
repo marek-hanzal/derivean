@@ -1,7 +1,8 @@
-// Cohesive multiscale-field unit test suite (533 lines): validates pure-function determinism, pole/antimeridian
+// Cohesive multiscale-field unit test suite (595 lines): validates pure-function determinism, pole/antimeridian
 // smoothness, Gauss-theorem zero-mean mesoscale relief conservation, deep-water attenuation, and intra-cell diversity.
 #include "multiscale-field/MultiscaleFieldTests.hpp"
 
+#include "multiscale-field/RegionalWindAndImpactBasinTests.hpp"
 #include "multiscale-field/constant/MultiscaleFieldConstants.hpp"
 #include "multiscale-field/fn/BuildPlanetaryTruthSample.hpp"
 #include "multiscale-field/fn/EvaluateMesoField.hpp"
@@ -47,7 +48,26 @@ using namespace terrainArchetypes;
     const double strikeLength = core::computeVectorLength(context.regional.strikeDirectionTangent);
     const double strikeOrthogonality =
         std::abs(core::computeDotProduct(context.regional.strikeDirectionTangent, unitNormal));
+    const double windLength = core::computeVectorLength(context.regional.prevailingWindTangent);
+    const double windOrthogonality =
+        std::abs(core::computeDotProduct(context.regional.prevailingWindTangent, unitNormal));
+    const double windEastNorthNormSquared =
+        context.regional.prevailingWindEastComponent * context.regional.prevailingWindEastComponent +
+        context.regional.prevailingWindNorthComponent * context.regional.prevailingWindNorthComponent;
+    const double basinOffsetOrthogonality =
+        std::abs(core::computeDotProduct(context.regional.preservedImpactBasinOffsetTangent, unitNormal));
     return std::abs(strikeLength - 1.0) < 1.0e-9 && strikeOrthogonality < 1.0e-9 &&
+           std::abs(windLength - 1.0) < 1.0e-9 && windOrthogonality < 1.0e-9 &&
+           std::abs(windEastNorthNormSquared - 1.0) < 1.0e-9 &&
+           std::isfinite(context.regional.prevailingWindSpeedMetersPerSecond) &&
+           context.regional.prevailingWindSpeedMetersPerSecond >= 0.0 &&
+           verifyUnitWeightRange(context.regional.preservedImpactBasinWeight) &&
+           std::isfinite(context.regional.preservedImpactBasinRadiusMeters) &&
+           context.regional.preservedImpactBasinRadiusMeters >= 0.0 &&
+           std::isfinite(context.regional.preservedImpactBasinRadialNormalized) &&
+           context.regional.preservedImpactBasinRadialNormalized >= 0.0 &&
+           core::finitePosition(context.regional.preservedImpactBasinOffsetTangent) &&
+           basinOffsetOrthogonality <= 1.0e-9 * std::max(context.regional.preservedImpactBasinRadiusMeters, 1.0) &&
            verifyUnitWeightRange(context.regional.orogenicBeltEnvelope) &&
            verifyUnitWeightRange(context.regional.watershedConvergenceFactor) &&
            verifyUnitWeightRange(context.regional.macroStructuralIntensity) &&
@@ -83,6 +103,30 @@ using namespace terrainArchetypes;
                                   secondContext.regional.watershedConvergenceFactor) &&
            areDoublesBitwiseEqual(firstContext.regional.macroStructuralIntensity,
                                   secondContext.regional.macroStructuralIntensity) &&
+           areDoublesBitwiseEqual(firstContext.regional.prevailingWindTangent.coordinateX,
+                                  secondContext.regional.prevailingWindTangent.coordinateX) &&
+           areDoublesBitwiseEqual(firstContext.regional.prevailingWindTangent.coordinateY,
+                                  secondContext.regional.prevailingWindTangent.coordinateY) &&
+           areDoublesBitwiseEqual(firstContext.regional.prevailingWindTangent.coordinateZ,
+                                  secondContext.regional.prevailingWindTangent.coordinateZ) &&
+           areDoublesBitwiseEqual(firstContext.regional.prevailingWindEastComponent,
+                                  secondContext.regional.prevailingWindEastComponent) &&
+           areDoublesBitwiseEqual(firstContext.regional.prevailingWindNorthComponent,
+                                  secondContext.regional.prevailingWindNorthComponent) &&
+           areDoublesBitwiseEqual(firstContext.regional.prevailingWindSpeedMetersPerSecond,
+                                  secondContext.regional.prevailingWindSpeedMetersPerSecond) &&
+           areDoublesBitwiseEqual(firstContext.regional.preservedImpactBasinWeight,
+                                  secondContext.regional.preservedImpactBasinWeight) &&
+           areDoublesBitwiseEqual(firstContext.regional.preservedImpactBasinRadiusMeters,
+                                  secondContext.regional.preservedImpactBasinRadiusMeters) &&
+           areDoublesBitwiseEqual(firstContext.regional.preservedImpactBasinRadialNormalized,
+                                  secondContext.regional.preservedImpactBasinRadialNormalized) &&
+           areDoublesBitwiseEqual(firstContext.regional.preservedImpactBasinOffsetTangent.coordinateX,
+                                  secondContext.regional.preservedImpactBasinOffsetTangent.coordinateX) &&
+           areDoublesBitwiseEqual(firstContext.regional.preservedImpactBasinOffsetTangent.coordinateY,
+                                  secondContext.regional.preservedImpactBasinOffsetTangent.coordinateY) &&
+           areDoublesBitwiseEqual(firstContext.regional.preservedImpactBasinOffsetTangent.coordinateZ,
+                                  secondContext.regional.preservedImpactBasinOffsetTangent.coordinateZ) &&
            areDoublesBitwiseEqual(firstContext.meso.ridgeSpineFactor, secondContext.meso.ridgeSpineFactor) &&
            areDoublesBitwiseEqual(firstContext.meso.midslopeGradientFactor,
                                   secondContext.meso.midslopeGradientFactor) &&
@@ -195,12 +239,14 @@ using namespace terrainArchetypes;
 
         const auto measureMaximumStep = [&](double stepMeters, int halfSampleCount, double& maximumMesoOut,
                                             double& maximumSiteOut, double& maximumReliefOut,
-                                            double& minimumStrikeDotOut) noexcept -> bool {
+                                            double& minimumStrikeDotOut,
+                                            double& maximumWindVelocityStepOut) noexcept -> bool {
             MultiscaleFieldContext previousContext{};
             maximumMesoOut = 0.0;
             maximumSiteOut = 0.0;
             maximumReliefOut = 0.0;
             minimumStrikeDotOut = 1.0;
+            maximumWindVelocityStepOut = 0.0;
             for (int stepIndex = -halfSampleCount; stepIndex <= halfSampleCount; ++stepIndex) {
                 const double offsetMeters = static_cast<double>(stepIndex) * stepMeters;
                 const core::Vector3Double unitNormal = offsetUnitDirectionOnSphere(
@@ -250,6 +296,15 @@ using namespace terrainArchetypes;
                         std::min(minimumStrikeDotOut,
                                  std::abs(core::computeDotProduct(currentContext.regional.strikeDirectionTangent,
                                                                   previousContext.regional.strikeDirectionTangent)));
+                    const core::Vector3Double currentWindVelocity =
+                        core::scaleVector(currentContext.regional.prevailingWindTangent,
+                                          currentContext.regional.prevailingWindSpeedMetersPerSecond);
+                    const core::Vector3Double previousWindVelocity =
+                        core::scaleVector(previousContext.regional.prevailingWindTangent,
+                                          previousContext.regional.prevailingWindSpeedMetersPerSecond);
+                    maximumWindVelocityStepOut = std::max(
+                        maximumWindVelocityStepOut,
+                        core::computeVectorLength(core::subtractVectors(currentWindVelocity, previousWindVelocity)));
                 }
                 previousContext = currentContext;
             }
@@ -260,22 +315,27 @@ using namespace terrainArchetypes;
         double coarseSiteStep = 0.0;
         double coarseReliefStep = 0.0;
         double coarseStrikeDot = 1.0;
+        double coarseWindStep = 0.0;
         double fineMesoStep = 0.0;
         double fineSiteStep = 0.0;
         double fineReliefStep = 0.0;
         double fineStrikeDot = 1.0;
-        if (!measureMaximumStep(20.0, 40, coarseMesoStep, coarseSiteStep, coarseReliefStep, coarseStrikeDot) ||
-            !measureMaximumStep(2.0, 40, fineMesoStep, fineSiteStep, fineReliefStep, fineStrikeDot)) {
+        double fineWindStep = 0.0;
+        if (!measureMaximumStep(20.0, 40, coarseMesoStep, coarseSiteStep, coarseReliefStep, coarseStrikeDot,
+                                coarseWindStep) ||
+            !measureMaximumStep(2.0, 40, fineMesoStep, fineSiteStep, fineReliefStep, fineStrikeDot, fineWindStep)) {
             std::fprintf(stderr, "[FAIL] MultiscaleFieldTests (%s): non-finite or out-of-range sample\n", label);
             return false;
         }
         if (coarseMesoStep > 0.08 || coarseSiteStep > 0.24 || coarseReliefStep > 8.0 || coarseStrikeDot < 0.995 ||
-            fineMesoStep > 0.012 || fineSiteStep > 0.030 || fineReliefStep > 1.0 || fineStrikeDot < 0.9999) {
+            coarseWindStep > 0.05 || fineMesoStep > 0.012 || fineSiteStep > 0.030 || fineReliefStep > 1.0 ||
+            fineStrikeDot < 0.9999 || fineWindStep > 0.005) {
             std::fprintf(stderr,
                          "[FAIL] MultiscaleFieldTests (%s): discontinuity (coarseMeso=%.4f fineMeso=%.4f "
-                         "coarseSite=%.4f fineSite=%.4f coarseRelief=%.2f fineRelief=%.2f strikeDot=%.5f)\n",
+                         "coarseSite=%.4f fineSite=%.4f coarseRelief=%.2f fineRelief=%.2f strikeDot=%.5f "
+                         "coarseWind=%.4f fineWind=%.4f)\n",
                          label, coarseMesoStep, fineMesoStep, coarseSiteStep, fineSiteStep, coarseReliefStep,
-                         fineReliefStep, fineStrikeDot);
+                         fineReliefStep, fineStrikeDot, coarseWindStep, fineWindStep);
             return false;
         }
     }
@@ -527,7 +587,9 @@ bool checkMultiscaleField() {
     const bool smoothness = verifySmoothnessAcrossSphereSeamsAndPoles();
     const bool conservation = verifyZeroMeanElevationConservationAndDeepWaterZero();
     const bool diversity = verifyUniformHundredKilometerArchetypeDiversity();
-    return determinism && smoothness && conservation && diversity;
+    const bool windBands = verifyPlanetaryCirculationWindBandsAndPoles();
+    const bool impactBasins = verifyRarePreservedImpactBasins();
+    return determinism && smoothness && conservation && diversity && windBands && impactBasins;
 }
 
 } // namespace derivean::engine::test
