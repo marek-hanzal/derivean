@@ -5,6 +5,7 @@
 
 #include "meso-evolution/MesoAeolianReliefPrimitives.slang"
 #include "meso-evolution/MesoCoastalReliefPrimitives.slang"
+#include "meso-evolution/MesoOrogenicReliefPrimitives.slang"
 #include "meso-evolution/MesoStructuralReliefPrimitives.slang"
 #include "meso-evolution/MesoTectonicReliefPrimitives.slang"
 
@@ -62,6 +63,15 @@ float evaluateBedrockStratigraphyHardness(float2 domainHorizontalMeters, float e
             1.0 - smoothstep(channelWidthMeters * 0.42, channelWidthMeters * 0.82,
                              abs(domainHorizontalMeters.x - axisEastMeters));
         hardness = lerp(hardness, 0.14, troughFloorMask * basinSofteningWeight);
+    }
+    // Preserve high bedrock competence on exposed offshore coastal rock spires so wave abrasion carves basal notches
+    // without melting jagged rock pinnacles into smooth blobs.
+    if ((flags & 4u) != 0u) {
+        const float waterDatumMeters = uniforms.duneWavelengthAndWaterDatum.y;
+        const float offshoreSpireMask =
+            smoothstep(1450.0, 1850.0, domainHorizontalMeters.y) *
+            smoothstep(waterDatumMeters + 4.0, waterDatumMeters + 22.0, elevationMeters);
+        hardness = max(hardness, offshoreSpireMask * 0.92);
     }
     // High-competence massive intrusive core when crystalline dome sheeting is active: keeps dome monolith above
     // exfoliation threshold while flanking periglacial shoulders stay moderately fractured for cryoplanation/solifluction.
@@ -144,6 +154,12 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     } else if ((flags & 8u) != 0u) {
         evaluateAridDeflationBasinAndSandSheet(domainHorizontalMeters, tectonicUniforms, elevationMeters,
                                                initialSandMeters, structuralSharpness);
+    } else if ((flags & 16u) != 0u) {
+        evaluateFaultRivenCrestMassifSurface(domainHorizontalMeters, tectonicUniforms, elevationMeters,
+                                             initialAlluvialMeters, structuralSharpness);
+    } else if ((flags & 32u) != 0u) {
+        evaluateRollingFoothillGradientSurface(domainHorizontalMeters, tectonicUniforms, elevationMeters,
+                                               initialAlluvialMeters, structuralSharpness);
     } else if (tectonicUniforms.tectonicBaseSlopeAndAmplitude.w > 1.0 ||
                tectonicUniforms.structuralDomeAndPoljeParameters.x > 1.0 ||
                tectonicUniforms.structuralDomeAndPoljeParameters.y > 0.05) {

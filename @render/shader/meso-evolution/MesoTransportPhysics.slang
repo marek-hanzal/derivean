@@ -107,13 +107,15 @@ void evaluateCoastalAbrasionAndDriftStep(Sampler2D elevationTexture, Sampler2D m
         evaluateCoastalWaveExposure(elevationTexture, centerTexel, gridDimension, waterLevelMeters, waveDirectionUnit);
 
     // 1. Wave-cut abrasion platform & basal cliff undercutting on exposed headlands and soft bay shores.
-    const float platformElevationMeters = waterLevelMeters - platformDepthMeters;
+    //    Plane rocky cliff bases toward a visible low-tide shore bench (+1.8 m) rather than drowning them underwater,
+    //    and protect tall craggy offshore rock spires (high bedrock hardness) from melting into blobs!
+    const float platformElevationMeters = waterLevelMeters + max(platformDepthMeters * 0.55, 1.6);
     const float surfZoneBand =
-        smoothstep(-14.0, -1.5, heightAboveWater) * (1.0 - smoothstep(4.0, 42.0, heightAboveWater));
+        smoothstep(0.5, 4.5, heightAboveWater) * (1.0 - smoothstep(6.0, 28.0, heightAboveWater));
     const float cliffNotchBand =
-        smoothstep(-3.0, 3.0, heightAboveWater) * (1.0 - smoothstep(14.0, 92.0, heightAboveWater)) *
-        smoothstep(0.14, 0.55, localSlopeMagnitude);
-    const float rockErodibility = lerp(1.35, 0.32, bedrockHardness);
+        smoothstep(2.0, 7.0, heightAboveWater) * (1.0 - smoothstep(14.0, 58.0, heightAboveWater)) *
+        smoothstep(0.18, 0.58, localSlopeMagnitude) * (1.0 - smoothstep(0.76, 0.92, bedrockHardness) * 0.72);
+    const float rockErodibility = lerp(1.32, 0.24, bedrockHardness);
 
     float elevationDeltaMeters = 0.0;
     float alluvialDeltaMeters = 0.0;

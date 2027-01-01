@@ -411,7 +411,7 @@ bool MesoSurfaceEvolutionPipeline::recordMaskFinalizePass(SDL_GPUCommandBuffer* 
         {.texture = primaryPhysicalMasksTexture_, .mip_level = 0U, .layer = 0U, .cycle = true},
         {.texture = secondaryPhysicalMasksTexture_, .mip_level = 0U, .layer = 0U, .cycle = true},
         {.texture = legacyMacroMasksTexture_, .mip_level = 0U, .layer = 0U, .cycle = true},
-        {.texture = displaySurfaceElevationTexture_, .mip_level = 0U, .layer = 0U, .cycle = true},
+        {.texture = waterSurfaceElevationTexture_, .mip_level = 0U, .layer = 0U, .cycle = true},
         {.texture = tertiaryPhysicalMasksTexture_, .mip_level = 0U, .layer = 0U, .cycle = true},
     }};
     MesoMaskFinalizeUniforms uniforms = packMaskFinalizeUniforms(recipe, hasExternalSeed);

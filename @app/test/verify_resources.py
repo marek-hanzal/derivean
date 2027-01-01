@@ -232,6 +232,8 @@ def collect_catalog_resources(root: Path) -> dict[str, Path]:
             "CatalogMacroSkyBackdrop.frag",
             "CatalogMacroLandscape.vert",
             "CatalogMacroLandscape.frag",
+            "CatalogMacroWaterSurface.vert",
+            "CatalogMacroWaterSurface.frag",
             "CatalogReferenceGrid.frag",
         )
     }

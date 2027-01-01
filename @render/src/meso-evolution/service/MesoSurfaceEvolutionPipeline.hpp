@@ -102,7 +102,7 @@ class MesoSurfaceEvolutionPipeline final {
     SDL_GPUTexture* elevationFineTextureA_ = nullptr;
     SDL_GPUTexture* elevationFineTextureB_ = nullptr;
     SDL_GPUTexture* seedElevationFineTexture_ = nullptr;
-    SDL_GPUTexture* displaySurfaceElevationTexture_ = nullptr;
+    SDL_GPUTexture* waterSurfaceElevationTexture_ = nullptr;
     SDL_GPUTexture* flowFineTextureA_ = nullptr;
     SDL_GPUTexture* flowFineTextureB_ = nullptr;
     SDL_GPUTexture* surfaceMaterialFineTextureA_ = nullptr;

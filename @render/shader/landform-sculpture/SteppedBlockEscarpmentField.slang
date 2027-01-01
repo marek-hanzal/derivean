@@ -75,7 +75,7 @@ float evaluateSteppedBlockBaseMeters(float2 domainHorizontalMeters, out float up
         evaluateSmoothMaximumZeroPreserving(eastCentralSpurLobe * 0.675, southEastTerraceLobe * 0.450, 0.14),
         0.16)) * eastCorridorRetention;
 
-    // 4. Continuously fused branching trenches: tributaries join main canyon centerlines at full depth (zero septum!).
+    // 4. Continuously fused branching trenches: tributaries join main trench centerlines at full depth (zero septum!).
     const float2 trenchSampleMeters = warpedMeters + float2(
         evaluateSimplexFractalNoise2D(domainHorizontalMeters * 0.00044 + float2(-1.6, 2.9), 2u, 30403u),
         evaluateSimplexFractalNoise2D(domainHorizontalMeters * 0.00044 + float2(4.2, -3.5), 2u, 31121u)) * 240.0;
@@ -129,7 +129,12 @@ float evaluateSteppedBlockBaseMeters(float2 domainHorizontalMeters, out float up
         evaluateSimplexNoiseWithGradient2D(warpedMeters * 0.00132 + float2(4.1, -3.4), 37619u).x * 0.056 +
         mesoFacetJoint * 0.048;
     const float westWallPilasterOffset =
-        evaluateVerticalPilasterJointOffset(warpedMeters, fractureAxisA, fractureAxisB, westBasePotential);
+        evaluateVerticalPilasterJointOffset(warpedMeters, fractureAxisA, fractureAxisB, westBasePotential, 0.14, 0.68);
+    const float eastWallPilasterOffset =
+        evaluateVerticalPilasterJointOffset(warpedMeters, fractureAxisA, fractureAxisB, eastBasePotential, 0.08, 0.86) *
+        0.78 * (1.0 - smoothstep(0.10, 0.45, eastSideTrenchCut));
+    const float strataPhaseShift =
+        evaluateSimplexFractalNoise2D(domainHorizontalMeters * 0.00038 + float2(1.4, -2.7), 2u, 38891u) * 1.35;
     const float talusBurialVariation = saturate(
         evaluateSimplexFractalNoise2D(domainHorizontalMeters * 0.00050 + float2(-3.8, 2.1), 2u, 39113u) * 0.58 + 0.50);
 
@@ -143,19 +148,19 @@ float evaluateSteppedBlockBaseMeters(float2 domainHorizontalMeters, out float up
     const float easternHeadlandFlare =
         saturate(0.55 * smoothstep(-1550.0, 850.0, warpedMeters.y) + 0.45 * smoothstep(1250.0, 3150.0, warpedMeters.x));
 
-    // 6. Distinct differential-resistance strata stacks per structural block.
+    // 6. Distinct differential-resistance strata stacks per structural block with strictly monotonic modeled bedding.
     float westCliffBand = 0.0;
     float westBrowBand = 0.0;
     const float westSteppedMeters = evaluateWestBlockStratifiedStackMeters(
         westBasePotential, benchModulationPrimary, benchModulationSecondary,
         alcoveEmbayments + westWallPilasterOffset, westModulationEnvelope, westernShelfSeparation,
-        talusBurialVariation, westCliffBand, westBrowBand);
+        talusBurialVariation, strataPhaseShift, westCliffBand, westBrowBand);
     float eastCliffBand = 0.0;
     float eastBrowBand = 0.0;
     const float eastSteppedMeters = evaluateEastBlockStratifiedStackMeters(
         eastBasePotential, angularBlockBreak, benchModulationPrimary, benchModulationSecondary,
-        alcoveEmbayments, eastModulationEnvelope, easternHeadlandFlare, talusBurialVariation, eastCliffBand,
-        eastBrowBand);
+        alcoveEmbayments + eastWallPilasterOffset, eastModulationEnvelope, easternHeadlandFlare, talusBurialVariation,
+        strataPhaseShift, eastCliffBand, eastBrowBand);
 
     // 7. Distinct opposing rigid planar block tilts (~3.8 deg NW->SE west vs. ~4.2 deg NE->SW east).
     const float westTiltMeters = clamp(
@@ -225,16 +230,12 @@ void evaluateSteppedBlockEscarpments(float2 domainHorizontalMeters, out float el
     const float curvatureNormalized =
         (eastBaseMeters + westBaseMeters + southBaseMeters + northBaseMeters - 4.0 * baseElevationMeters) /
         probeStepMeters;
-    const float caprockBrowGuard = 1.0 - smoothstep(0.10, 0.44, -curvatureNormalized);
-    const float steepCliffGate = smoothstep(0.68, 1.18, baseSlopeMagnitude) * upperCliffBand *
-                                 smoothstep(180.0, 360.0, baseElevationMeters - 48.0) * caprockBrowGuard;
-    const float rawWallArticulationMeters = evaluateSteepWallJointArticulationMeters(
-        domainHorizontalMeters, baseElevationMeters, baseGradient, steepCliffGate, 37117u) * 0.48;
-    const float wallJointArticulationMeters = min(rawWallArticulationMeters, 4.0 * caprockBrowGuard * steepCliffGate);
+    // All strata ledges & vertical fracture pilasters are evaluated strictly monotonically inside the block & tower
+    // potential fields above (zero subtractive cliff-foot moats, zero black terrace-bend creases, zero crown slits!).
     const float exposedWallMask =
         saturate(smoothstep(0.46, 0.84, baseSlopeMagnitude) * max(upperCliffBand, trenchMask * 0.65));
 
-    elevationMetersOut = max(baseElevationMeters + wallJointArticulationMeters, 48.0);
+    elevationMetersOut = max(baseElevationMeters, 48.0);
     rockExposureOut = exposedWallMask;
     structuralSharpnessOut = saturate(max(
         exposedWallMask, max(browGuardBand * 0.96, smoothstep(0.14, 0.42, -curvatureNormalized) * footprintMask)));

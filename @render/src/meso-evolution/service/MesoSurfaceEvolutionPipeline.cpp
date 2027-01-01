@@ -88,7 +88,7 @@ bool MesoSurfaceEvolutionPipeline::initialize(const device::GraphicsDevice& grap
         createMesoEvolutionStorageTexture(gpuDevice_, SDL_GPU_TEXTUREFORMAT_R32_FLOAT, mesoEvolutionFineDimension);
     seedElevationFineTexture_ =
         createMesoEvolutionStorageTexture(gpuDevice_, SDL_GPU_TEXTUREFORMAT_R32_FLOAT, mesoEvolutionFineDimension);
-    displaySurfaceElevationTexture_ =
+    waterSurfaceElevationTexture_ =
         createMesoEvolutionStorageTexture(gpuDevice_, SDL_GPU_TEXTUREFORMAT_R32_FLOAT, mesoEvolutionFineDimension);
     flowFineTextureA_ = createMesoEvolutionStorageTexture(gpuDevice_, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
                                                           mesoEvolutionFineDimension);
@@ -146,7 +146,7 @@ bool MesoSurfaceEvolutionPipeline::initialize(const device::GraphicsDevice& grap
         elevationFineTextureA_,
         elevationFineTextureB_,
         seedElevationFineTexture_,
-        displaySurfaceElevationTexture_,
+        waterSurfaceElevationTexture_,
         flowFineTextureA_,
         flowFineTextureB_,
         surfaceMaterialFineTextureA_,
@@ -200,7 +200,7 @@ void MesoSurfaceEvolutionPipeline::shutdown() noexcept {
     for (SDL_GPUTexture** slot : {&elevationFineTextureA_,
                                   &elevationFineTextureB_,
                                   &seedElevationFineTexture_,
-                                  &displaySurfaceElevationTexture_,
+                                  &waterSurfaceElevationTexture_,
                                   &flowFineTextureA_,
                                   &flowFineTextureB_,
                                   &surfaceMaterialFineTextureA_,
@@ -351,7 +351,7 @@ bool MesoSurfaceEvolutionPipeline::recordEvolutionBake(SDL_GPUCommandBuffer* com
 MesoEvolutionOutputs MesoSurfaceEvolutionPipeline::outputs() const noexcept {
     return MesoEvolutionOutputs{
         .elevationMetersTexture = lastOutputElevationInTextureB_ ? elevationFineTextureB_ : elevationFineTextureA_,
-        .displaySurfaceElevationTexture = displaySurfaceElevationTexture_,
+        .waterSurfaceElevationTexture = waterSurfaceElevationTexture_,
         .primaryPhysicalMasksTexture = primaryPhysicalMasksTexture_,
         .secondaryPhysicalMasksTexture = secondaryPhysicalMasksTexture_,
         .tertiaryPhysicalMasksTexture = tertiaryPhysicalMasksTexture_,

@@ -92,39 +92,39 @@ namespace derivean::render::meso_evolution {
     };
     recipe.bedrockStratigraphyHardness = {
         .weight = 1.0F,
-        .baseHardness = 0.44F,
-        .strataContrast = 0.34F,
-        .strataThicknessMeters = 48.0F,
-        .dipEastTangent = 0.048F,
-        .dipSouthTangent = 0.028F,
-        .lateralVariationAmplitude = 0.20F,
-        .caprockThresholdElevationMeters = 295.0F,
-        .lateralBandWaveNumber = 0.00055F,
-        .basinFloorSofteningWeight = 0.80F,
+        .baseHardness = 0.46F,
+        .strataContrast = 0.16F,
+        .strataThicknessMeters = 56.0F,
+        .dipEastTangent = 0.035F,
+        .dipSouthTangent = 0.022F,
+        .lateralVariationAmplitude = 0.10F,
+        .caprockThresholdElevationMeters = 320.0F,
+        .lateralBandWaveNumber = 0.00048F,
+        .basinFloorSofteningWeight = 0.76F,
     };
     recipe.hydraulicErosionAndAlluvial = {
-        .weight = 1.0F,
-        .coarseIterationCount = 64U,
-        .fineIterationCount = 15U,
-        .rainfallRate = 0.235F,
-        .incisionCoefficient = 2.85F,
-        .transportCapacityCoefficient = 3.80F,
+        .weight = 0.88F,
+        .coarseIterationCount = 52U,
+        .fineIterationCount = 10U,
+        .rainfallRate = 0.200F,
+        .incisionCoefficient = 2.00F,
+        .transportCapacityCoefficient = 3.35F,
         .alluvialDepositionRate = 0.48F,
         .valleyFlatteningFactor = 0.80F,
         .channelBaseLevelMeters = 116.0F,
-        .maximumStepErosionMeters = 2.85F,
-        .erosionSlopeGateLow = 0.032F,
-        .erosionSlopeGateHigh = 0.20F,
-        .fineHeightScale = 0.24F,
+        .maximumStepErosionMeters = 2.20F,
+        .erosionSlopeGateLow = 0.095F,
+        .erosionSlopeGateHigh = 0.28F,
+        .fineHeightScale = 0.18F,
         .preserveExistingRegimeMode = mesoHydraulicModeGeneralRecipe,
     };
     recipe.thermalTalus = {
-        .weight = 0.78F,
-        .iterationCount = 5U,
-        .reposeSlopeTangent = 0.58F,
-        .diffusionRate = 0.020F,
+        .weight = 0.82F,
+        .iterationCount = 6U,
+        .reposeSlopeTangent = 0.54F,
+        .diffusionRate = 0.024F,
         .competentRockSlopeThreshold = 1.35F,
-        .screeDepositionGain = 0.40F,
+        .screeDepositionGain = 0.38F,
     };
     return recipe;
 }
@@ -169,19 +169,19 @@ namespace derivean::render::meso_evolution {
         .basinFloorSofteningWeight = 0.0F,
     };
     recipe.hydraulicErosionAndAlluvial = {
-        .weight = 0.72F,
-        .coarseIterationCount = 44U,
-        .fineIterationCount = 11U,
-        .rainfallRate = 0.165F,
-        .incisionCoefficient = 1.95F,
-        .transportCapacityCoefficient = 2.85F,
-        .alluvialDepositionRate = 0.40F,
-        .valleyFlatteningFactor = 0.30F,
+        .weight = 0.90F,
+        .coarseIterationCount = 48U,
+        .fineIterationCount = 12U,
+        .rainfallRate = 0.185F,
+        .incisionCoefficient = 2.35F,
+        .transportCapacityCoefficient = 3.15F,
+        .alluvialDepositionRate = 0.36F,
+        .valleyFlatteningFactor = 0.24F,
         .channelBaseLevelMeters = 142.0F,
-        .maximumStepErosionMeters = 2.15F,
-        .erosionSlopeGateLow = 0.045F,
+        .maximumStepErosionMeters = 2.35F,
+        .erosionSlopeGateLow = 0.050F,
         .erosionSlopeGateHigh = 0.22F,
-        .fineHeightScale = 0.16F,
+        .fineHeightScale = 0.19F,
         .preserveExistingRegimeMode = mesoHydraulicModeGeneralRecipe,
     };
     recipe.coastalAbrasionAndDrift = {
@@ -192,8 +192,8 @@ namespace derivean::render::meso_evolution {
         .waveDirectionEast = -0.24F,
         .waveDirectionSouth = -0.9708F,
         .headlandAbrasionRate = 0.88F,
-        .waveCutPlatformDepthMeters = 3.2F,
-        .longshoreDriftRate = 0.92F,
+        .waveCutPlatformDepthMeters = 2.8F,
+        .longshoreDriftRate = 0.90F,
         .embaymentBeachWidthMeters = 360.0F,
     };
     recipe.aeolianTransport = {
@@ -206,13 +206,22 @@ namespace derivean::render::meso_evolution {
         .duneWavelengthMeters = 220.0F,
         .slipFaceSlopeTangent = 0.58F,
     };
+    recipe.massWastingLandslide = {
+        .weight = 1.0F,
+        .iterationCount = 64U,
+        .failureSlopeThresholdTangent = 0.36F,
+        .headscarpDropMeters = 108.0F,
+        .runoutMobilityFactor = 0.82F,
+        .debrisHummockAmplitudeMeters = 18.0F,
+        .triggerSeedOffset = 505U,
+    };
     recipe.thermalTalus = {
-        .weight = 0.68F,
-        .iterationCount = 4U,
-        .reposeSlopeTangent = 0.64F,
-        .diffusionRate = 0.014F,
-        .competentRockSlopeThreshold = 8.50F,
-        .screeDepositionGain = 0.35F,
+        .weight = 0.52F,
+        .iterationCount = 3U,
+        .reposeSlopeTangent = 0.68F,
+        .diffusionRate = 0.011F,
+        .competentRockSlopeThreshold = 9.50F,
+        .screeDepositionGain = 0.34F,
     };
     return recipe;
 }
@@ -299,6 +308,10 @@ namespace derivean::render::meso_evolution {
         return buildSolubleTowersAndPoljeRecipe();
     case 9U:
         return buildExfoliationDomeAndFrostScarpsRecipe();
+    case 10U:
+        return buildFaultGorgeAndLandslideRecipe();
+    case 11U:
+        return buildRollingFoothillsRecipe();
     default:
         return buildDendriticCrestEvolutionRecipe();
     }

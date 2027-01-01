@@ -92,34 +92,37 @@ void evaluateFineLandslideReliefProjection(float2 domainHorizontalMeters, float 
     const float2 runoutUnit = (runoutVectorLength > 1.0e-4) ? (rawRunoutVector / runoutVectorLength) : float2(0.0, 1.0);
     const float2 transverseUnit = float2(-runoutUnit.y, runoutUnit.x);
 
-    // 1. Chaotic hummocky debris-avalanche lobe: strictly 0-continuous proportional ramp (ZERO constant step offset ->
-    // ZERO 1-pixel jagged cutout outlines!), building 15..28 m jumbled toma mounds & arcuate transverse ridges!
+    // 1. Chaotic coarse-hummocky debris-avalanche lobe (broad toma mounds & sweeping lobate transverse pressure ridges
+    //    — zero gravelly static noise or fine contour ripple aliasing!), mounding up into a bold lobate rockslide tongue!
     const float smoothDebrisRamp =
-        smoothstep(1.2, 11.5, depositedDebrisMeters) * (1.0 - smoothstep(3.0, 16.0, excavatedScarMeters));
+        smoothstep(1.0, 10.5, depositedDebrisMeters) * (1.0 - smoothstep(3.5, 18.0, excavatedScarMeters));
     const float alongRunout = dot(domainHorizontalMeters, runoutUnit);
     const float acrossRunout = dot(domainHorizontalMeters, transverseUnit);
     const float ridgeWarp =
-        evaluateSimplexFractalNoise2D(domainHorizontalMeters * 0.0020 + float2(2.7, -1.9), 2u, seedSalt ^ 0x419Du) *
-        95.0;
+        evaluateSimplexFractalNoise2D(domainHorizontalMeters * 0.0014 + float2(2.7, -1.9), 2u, seedSalt ^ 0x419Du) *
+        145.0;
     const float transverseRidgeSignal =
-        evaluateSimplexNoiseWithGradient2D(float2((alongRunout + ridgeWarp) * 0.0082, acrossRunout * 0.0026),
+        evaluateSimplexNoiseWithGradient2D(float2((alongRunout + ridgeWarp) * 0.0038, acrossRunout * 0.0018),
                                            seedSalt ^ 0x7E31u)
             .x;
-    const float blockyHummocks =
-        evaluateSimplexFractalNoise2D(domainHorizontalMeters * 0.0068 + float2(-1.4, 3.3), 3u, seedSalt ^ 0x9B47u);
+    const float tomaMoundField =
+        evaluateSimplexFractalNoise2D(domainHorizontalMeters * 0.0032 + float2(-1.4, 3.3), 3u, seedSalt ^ 0x9B47u);
     const float hummockDeltaMeters =
-        (transverseRidgeSignal * 0.56 + blockyHummocks * 0.44 + 0.24) * hummockAmplitudeMeters * smoothDebrisRamp;
-    const float toeFrontLift = min(depositedDebrisMeters * 0.36, 16.0) * smoothstep(0.8, 9.0, depositedDebrisMeters) *
-                               (1.0 - smoothstep(3.0, 16.0, excavatedScarMeters));
+        (transverseRidgeSignal * 0.50 + tomaMoundField * 0.50 + 0.28) * hummockAmplitudeMeters * smoothDebrisRamp;
+    const float toeFrontLift = min(depositedDebrisMeters * 0.68, 38.0) * smoothstep(0.6, 8.5, depositedDebrisMeters) *
+                               (1.0 - smoothstep(3.5, 18.0, excavatedScarMeters));
 
-    // 2. Crisp beveled headscarp crown & subtle downslope evacuation striations inside the hollowed amphitheater.
+    // 2. Rugged fractured rockfall headscarp & irregular rocky chute relief (kills smooth washboard striations!).
     const float scarMask = smoothstep(4.0, 22.0, excavatedScarMeters);
-    const float scarStriation =
-        evaluateSimplexNoiseWithGradient2D(float2(alongRunout * 0.0018, acrossRunout * 0.014), seedSalt ^ 0xC41Bu).x *
-        2.6 * scarMask;
+    const float craggyHeadwallFractures =
+        evaluateSimplexFractalNoise2D(domainHorizontalMeters * 0.0026 + float2(2.1, -3.4), 3u, seedSalt ^ 0xC41Bu) *
+            14.5 +
+        evaluateSimplexNoiseWithGradient2D(float2(alongRunout * 0.0016, acrossRunout * 0.0044), seedSalt ^ 0xE27Du).x *
+            6.5;
+    const float scarRoughnessMeters = craggyHeadwallFractures * scarMask;
 
     const float totalDeltaMeters =
-        (coarseDeltaMeters + (hummockDeltaMeters + toeFrontLift - scarStriation) * operatorWeight) * edgeGuard;
+        (coarseDeltaMeters + (hummockDeltaMeters + toeFrontLift + scarRoughnessMeters) * operatorWeight) * edgeGuard;
     finalElevationMetersOut = max(baseFineElevationMeters + totalDeltaMeters, 16.0);
     massWastingMaskMetersOut = (excavatedScarMeters + depositedDebrisMeters * 1.15) * operatorWeight * edgeGuard;
 }

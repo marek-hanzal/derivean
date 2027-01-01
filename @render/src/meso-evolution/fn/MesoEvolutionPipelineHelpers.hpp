@@ -67,6 +67,21 @@ template <std::size_t SamplerCount, std::size_t OutputCount, typename UniformStr
     if (recipe.tectonicUpliftAndFault.upwindEscarpmentHeightMeters > 1.0F) {
         flags |= 8U;
     }
+    const bool hasNoExtendedSpecialtySeed = recipe.effusiveFlowAndTephra.weight <= 0.0F &&
+                                            recipe.karstDissolution.weight <= 0.0F &&
+                                            recipe.freezeThawAndExfoliation.weight <= 0.0F;
+    if (!hasExternalSeed && hasNoExtendedSpecialtySeed && (flags & 14U) == 0U) {
+        if (recipe.tectonicUpliftAndFault.basinTroughDepthMeters > 320.0F &&
+            recipe.tectonicUpliftAndFault.upliftAmplitudeMeters > 900.0F) {
+            flags |= 16U;
+        } else if (recipe.tectonicUpliftAndFault.basinTroughDepthMeters <= 10.0F &&
+                   recipe.tectonicUpliftAndFault.upliftAmplitudeMeters > 100.0F &&
+                   recipe.tectonicUpliftAndFault.upliftAmplitudeMeters < 650.0F &&
+                   recipe.tectonicUpliftAndFault.regionalSlopeSouth < -0.020F &&
+                   recipe.standingWaterDatumMeters <= 0.0F && recipe.aeolianTransport.weight <= 0.0F) {
+            flags |= 32U;
+        }
+    }
     const float domainSpanMeters = std::max(recipe.domainSpanMeters, 100.0F);
     return MesoTectonicStratigraphyUniforms{
         .passModeDimensionSeedAndFlags = {passMode, gridDimension, recipe.seedSalt, flags},

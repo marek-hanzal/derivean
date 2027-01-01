@@ -17,8 +17,8 @@ void printCatalogUsage() {
     std::fprintf(
         stdout, "Usage: derivean-catalog [options]\n"
                 "  --specimen <id>        Start with or render only the specified specimen identifier\n"
-                "  --macro-variant <name> Select 10x10 km macro variant (alpine, highlands, tableland, caldera, "
-                "alluvial, coastal, dunes, effusive, karst, exfoliation)\n"
+                "  --macro-variant <name> Select 10x10 km macro variant (alpine, alpine_gorge, highlands, tableland, "
+                "caldera, alluvial, coastal, dunes, effusive, karst, exfoliation, foothills)\n"
                 "  --render-all <dir>     Headless self-verification: render specimens to PNGs and report timings\n"
                 "  --screenshot <png>     Headless capture: render selected specimen directly to a PNG file\n"
                 "  --capture <png>        Alias for --screenshot <png>\n"
@@ -107,10 +107,17 @@ void printCatalogUsage() {
             } else if (variantName == "exfoliation" || variantName == "dome" || variantName == "periglacial" ||
                        variantName == "exfoliation_dome" || variantName == "macro_exfoliation_dome") {
                 optionsOut.singleSpecimenIdentifier = "macro_exfoliation_dome";
+            } else if (variantName == "alpine_gorge" || variantName == "gorge" || variantName == "bergsturz" ||
+                       variantName == "alpine_fault_gorge" || variantName == "fault_gorge" ||
+                       variantName == "macro_alpine_fault_gorge") {
+                optionsOut.singleSpecimenIdentifier = "macro_alpine_fault_gorge";
+            } else if (variantName == "foothills" || variantName == "hills" || variantName == "rolling_foothills" ||
+                       variantName == "macro_rolling_foothills") {
+                optionsOut.singleSpecimenIdentifier = "macro_rolling_foothills";
             } else {
                 std::fprintf(stderr,
-                             "[catalog] Unknown --macro-variant: %s (expected alpine, highlands, tableland, caldera, "
-                             "alluvial, coastal, dunes, effusive, karst, exfoliation)\n",
+                             "[catalog] Unknown --macro-variant: %s (expected alpine, alpine_gorge, highlands, "
+                             "tableland, caldera, alluvial, coastal, dunes, effusive, karst, exfoliation, foothills)\n",
                              argumentValues[index]);
                 return false;
             }

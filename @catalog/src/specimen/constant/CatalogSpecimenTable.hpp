@@ -1,4 +1,4 @@
-// Cohesive canonical catalog specimen descriptor table (423 lines): defines all 21 lookdev
+// Cohesive canonical catalog specimen descriptor table (~465 lines): defines all 23 lookdev
 // turntable and 10x10 km macro landscape presets, default camera framing, and CLI identifier lookup.
 #pragma once
 
@@ -369,6 +369,42 @@ inline constexpr std::array<CatalogSpecimenDescriptor, catalogSpecimenCount> cat
         .isMacroLandscape = true,
         .macroReliefRegimeIndex = 9U,
     },
+    CatalogSpecimenDescriptor{
+        .kind = CatalogSpecimenKind::MacroAlpineFaultGorge,
+        .group = CatalogSpecimenGroup::MacroLandscapes,
+        .identifier = "macro_alpine_fault_gorge",
+        .displayName = "Alpine Fault Gorge & Landslide (10×10 km)",
+        .subtitle = "Twin alpine massifs, deep fault V-gorge & Bergsturz debris lobe",
+        .boundingBoxHalfExtentsMeters = {5000.0f, 1150.0f, 5000.0f},
+        .plinthRadiusMeters = 5000.0f,
+        .plinthGridSpacingMeters = 500.0f,
+        .defaultCameraDistanceMeters = 8200.0f,
+        .defaultCameraAzimuthDegrees = 18.0f,
+        .defaultCameraElevationDegrees = 25.0f,
+        .defaultTargetHeightMeters = 580.0f,
+        .defaultMatterClass = engine::surfaceExplorer::surfaceMatterClassIgneousGranite,
+        .usesVolumeStackLandform = false,
+        .isMacroLandscape = true,
+        .macroReliefRegimeIndex = 10U,
+    },
+    CatalogSpecimenDescriptor{
+        .kind = CatalogSpecimenKind::MacroRollingFoothills,
+        .group = CatalogSpecimenGroup::MacroLandscapes,
+        .identifier = "macro_rolling_foothills",
+        .displayName = "Rolling Foothills (10×10 km)",
+        .subtitle = "Undulating pastoral hills climbing into back-horizon ridges",
+        .boundingBoxHalfExtentsMeters = {5000.0f, 420.0f, 5000.0f},
+        .plinthRadiusMeters = 5000.0f,
+        .plinthGridSpacingMeters = 500.0f,
+        .defaultCameraDistanceMeters = 7800.0f,
+        .defaultCameraAzimuthDegrees = 20.0f,
+        .defaultCameraElevationDegrees = 22.0f,
+        .defaultTargetHeightMeters = 240.0f,
+        .defaultMatterClass = engine::surfaceExplorer::surfaceMatterClassSoilClayLoam,
+        .usesVolumeStackLandform = false,
+        .isMacroLandscape = true,
+        .macroReliefRegimeIndex = 11U,
+    },
 }};
 
 [[nodiscard]] inline const CatalogSpecimenDescriptor& lookupCatalogSpecimen(CatalogSpecimenKind kind) noexcept {
@@ -411,6 +447,13 @@ inline constexpr std::array<CatalogSpecimenDescriptor, catalogSpecimenCount> cat
     if (identifier == "exfoliation" || identifier == "dome" || identifier == "periglacial" ||
         identifier == "exfoliation_dome") {
         return CatalogSpecimenKind::MacroExfoliationDome;
+    }
+    if (identifier == "alpine_gorge" || identifier == "gorge" || identifier == "bergsturz" ||
+        identifier == "alpine_fault_gorge" || identifier == "fault_gorge") {
+        return CatalogSpecimenKind::MacroAlpineFaultGorge;
+    }
+    if (identifier == "foothills" || identifier == "hills" || identifier == "rolling_foothills") {
+        return CatalogSpecimenKind::MacroRollingFoothills;
     }
     for (const CatalogSpecimenDescriptor& descriptor : catalogSpecimenTable) {
         if (descriptor.identifier == identifier) {

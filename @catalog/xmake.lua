@@ -66,6 +66,8 @@ rule("embed-catalog-resources")
             { file = "CatalogMacroSkyBackdrop.frag.slang", stage = "fragment", entry = "fragmentMain", key = "shader/CatalogMacroSkyBackdrop.frag" },
             { file = "CatalogMacroLandscape.vert.slang", stage = "vertex", entry = "vertexMain", key = "shader/CatalogMacroLandscape.vert" },
             { file = "CatalogMacroLandscape.frag.slang", stage = "fragment", entry = "fragmentMain", key = "shader/CatalogMacroLandscape.frag" },
+            { file = "CatalogMacroWaterSurface.vert.slang", stage = "vertex", entry = "vertexMain", key = "shader/CatalogMacroWaterSurface.vert" },
+            { file = "CatalogMacroWaterSurface.frag.slang", stage = "fragment", entry = "fragmentMain", key = "shader/CatalogMacroWaterSurface.frag" },
             { file = "CatalogReferenceGrid.frag.slang", stage = "fragment", entry = "fragmentMain", key = "shader/CatalogReferenceGrid.frag" },
             { file = "CatalogBuildPrismaticColumns.comp.slang", stage = "compute", entry = "computeMain", key = "shader/CatalogBuildPrismaticColumns.comp" },
             { file = "CatalogPrismaticColumnsVisibility.vert.slang", stage = "vertex", entry = "vertexMain", key = "shader/CatalogPrismaticColumnsVisibility.vert" },

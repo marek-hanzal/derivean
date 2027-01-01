@@ -41,19 +41,28 @@ struct CatalogMacroComputePipelineSpecification {
 
 [[nodiscard]] inline SDL_GPUGraphicsPipeline* createMacroLandscapeGraphicsPipeline(
     SDL_GPUDevice* gpuDevice, SDL_GPUTextureFormat colorTargetFormat, std::string_view vertexShaderKey,
-    std::string_view fragmentShaderKey, bool enableDepthAndBackfaceCull, std::uint32_t vertexSamplerCount,
+    std::string_view fragmentShaderKey, bool enableDepthTest, bool enableDepthWrite, bool enableBackfaceCull,
+    bool enableAlphaBlend, SDL_GPUCompareOp depthCompareOperator, std::uint32_t vertexSamplerCount,
     std::uint32_t vertexStorageBufferCount, std::uint32_t vertexUniformCount, std::uint32_t fragmentSamplerCount,
     std::uint32_t fragmentUniformCount, const char* stageLabel, std::string& errorMessageOut) {
     SDL_GPUColorTargetDescription colorTarget{};
     colorTarget.format = colorTargetFormat;
+    if (enableAlphaBlend) {
+        colorTarget.blend_state.enable_blend = true;
+        colorTarget.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+        colorTarget.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+        colorTarget.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+        colorTarget.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        colorTarget.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+        colorTarget.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+    }
     SDL_GPUGraphicsPipelineCreateInfo pipelineDescription{};
     pipelineDescription.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
     // Double-sided skirt indices seal convex cliff T-junctions while hardware backface culling accelerates terrain.
-    pipelineDescription.rasterizer_state.cull_mode =
-        enableDepthAndBackfaceCull ? SDL_GPU_CULLMODE_BACK : SDL_GPU_CULLMODE_NONE;
-    pipelineDescription.depth_stencil_state.enable_depth_test = enableDepthAndBackfaceCull;
-    pipelineDescription.depth_stencil_state.enable_depth_write = enableDepthAndBackfaceCull;
-    pipelineDescription.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_GREATER;
+    pipelineDescription.rasterizer_state.cull_mode = enableBackfaceCull ? SDL_GPU_CULLMODE_BACK : SDL_GPU_CULLMODE_NONE;
+    pipelineDescription.depth_stencil_state.enable_depth_test = enableDepthTest;
+    pipelineDescription.depth_stencil_state.enable_depth_write = enableDepthWrite;
+    pipelineDescription.depth_stencil_state.compare_op = depthCompareOperator;
     pipelineDescription.target_info.color_target_descriptions = &colorTarget;
     pipelineDescription.target_info.num_color_targets = 1U;
     pipelineDescription.target_info.has_depth_stencil_target = true;

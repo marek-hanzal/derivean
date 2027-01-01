@@ -145,11 +145,13 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float maximumSharpness = max(
         max(maskCenter.y, maximumEdgeSharpness), max(max(mask00.y, mask10.y), max(mask01.y, mask11.y)));
 
+    const float waterCeilingMeters = macroUniforms.reservedParameters.x;
+    const float frustumMaximumElevation = max(maximumElevation, waterCeilingMeters);
     const float verticalPaddingMeters = clamp(edgeSpanMeters * 0.75, 45.0, 1200.0);
     const float3 boxMinimumMeters =
         float3(originMeters.x, max(minimumElevation - verticalPaddingMeters, -30.0), originMeters.y);
     const float3 boxMaximumMeters = float3(
-        originMeters.x + edgeSpanMeters, maximumElevation + verticalPaddingMeters, originMeters.y + edgeSpanMeters);
+        originMeters.x + edgeSpanMeters, frustumMaximumElevation + verticalPaddingMeters, originMeters.y + edgeSpanMeters);
 
     if (!testAxisAlignedBoxAgainstFrustum(macroUniforms, boxMinimumMeters, boxMaximumMeters)) {
         return;
@@ -162,7 +164,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float3 surfaceBoxMinimumMeters =
         float3(originMeters.x, max(minimumElevation - surfaceDistancePaddingMeters, -30.0), originMeters.y);
     const float3 surfaceBoxMaximumMeters = float3(
-        originMeters.x + edgeSpanMeters, maximumElevation + surfaceDistancePaddingMeters,
+        originMeters.x + edgeSpanMeters, frustumMaximumElevation + surfaceDistancePaddingMeters,
         originMeters.y + edgeSpanMeters);
     const float3 closestBoxPoint = clamp(cameraOriginMeters, surfaceBoxMinimumMeters, surfaceBoxMaximumMeters);
     const float distanceToCameraMeters = max(length(cameraOriginMeters - closestBoxPoint), 4.0);

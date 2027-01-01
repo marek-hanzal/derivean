@@ -63,6 +63,7 @@ class CatalogMacroLandscapeRenderer {
     SDL_GPUComputePipeline* subdivideQuadtreePipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* skyBackdropPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* landscapePipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* waterSurfacePipeline_ = nullptr;
 
     SDL_GPUTexture* seedElevationTexture_ = nullptr;
     SDL_GPUTexture* seedMasksTexture_ = nullptr;
@@ -86,6 +87,10 @@ class CatalogMacroLandscapeRenderer {
     bool pendingPatchIndexUploadCommit_ = false;
     bool pendingMacroCacheBakeCommit_ = false;
     bool pendingQuadtreeCacheCommit_ = false;
+    bool bakedMacroHasWaterSurface_ = false;
+    bool pendingBakedMacroHasWaterSurface_ = false;
+    float bakedMacroWaterCeilingMeters_ = 0.0f;
+    float pendingBakedMacroWaterCeilingMeters_ = 0.0f;
     std::uint32_t bakedMacroReliefRegimeIndex_ = 0xFFFFFFFFU;
     std::uint32_t pendingBakedMacroReliefRegimeIndex_ = 0xFFFFFFFFU;
     std::uint64_t elevationCacheRevision_ = 0U;

@@ -101,10 +101,11 @@ void commitCellularMassWastingStep(WTexture2D<float> destinationElevationTexture
                                    float incomingDepth, float2 incomingMomentum, float localSlopeMagnitude,
                                    float edgeBorderFade, bool isFinalCoarseStep) {
     const float nextMobileDepth = max(remainingDepth + incomingDepth, 0.0) * edgeBorderFade;
-    // Sweep excavated headscarp chute clean so conserved mass deposits downslope as a dramatic hummocky toe lobe!
+    // Sweep excavated headscarp chute clean so conserved mass fans boldly out across the valley/gorge floor as a thick
+    // hummocky rockslide dam lobe!
     const float outsideScarGate = 1.0 - smoothstep(1.0, 6.0, centerTransient.x);
     const float settleFraction =
-        isFinalCoarseStep ? 1.0 : ((1.0 - smoothstep(0.10, 0.28, localSlopeMagnitude)) * 0.28 * outsideScarGate);
+        isFinalCoarseStep ? 1.0 : ((1.0 - smoothstep(0.12, 0.34, localSlopeMagnitude)) * 0.24 * outsideScarGate);
     const float settledDepth = nextMobileDepth * settleFraction;
     const float2 previousDirection = centerTransient.zw;
     const float2 blendedDirection = previousDirection * 0.82 + incomingMomentum * 0.45;
@@ -142,23 +143,23 @@ void evaluateLandslideSectorExcavation(uint2 pixelCoordinate, uint gridDimension
     const float edgeBorderFade = computeGridEdgeFade(pixelCoordinate, gridDimension, 0.46, 0.495);
 
     const float4 sectorWinners[3] = {sectorWinnerFirst, sectorWinnerSecond, sectorWinnerThird};
+    const float maximumSectorScore = max(sectorWinnerFirst.x, max(sectorWinnerSecond.x, sectorWinnerThird.x));
+    const float headscarpExtentScale = clamp(headscarpDropMeters / 168.0, 0.56, 1.18);
     float totalExcavatedMeters = 0.0;
     float2 selectedRunoutDirection = float2(0.0, 0.0);
     [unroll]
     for (uint sectorIndex = 0u; sectorIndex < 3u; ++sectorIndex) {
         const float4 winner = sectorWinners[sectorIndex];
-        if (winner.x <= 0.15) {
+        if (winner.x <= 0.15 || winner.x < maximumSectorScore * 0.96) {
             continue;
         }
-        if (sectorIndex > 0u && winner.x < sectorWinners[0u].x * 0.98) {
-            continue;
-        }
+        const bool isPrimaryWinner = (winner.x >= maximumSectorScore - 1.0e-4);
         const float2 scarCenterMeters =
             texelCoordinateToDomainHorizontal(uint2(uint(winner.y), uint(winner.z)), gridDimension, domainSpanMeters);
         const float2 downslopeUnit = float2(cos(winner.w), sin(winner.w));
-        const float scaleMultiplier = (sectorIndex == 0u) ? 1.0 : 0.72;
+        const float scaleMultiplier = (isPrimaryWinner ? 1.0 : 0.72) * headscarpExtentScale;
         const float carvedMeters = evaluateArcuateHeadscarpCarveMeters(
-            domainHorizontalMeters, scarCenterMeters, downslopeUnit, headscarpDropMeters * scaleMultiplier,
+            domainHorizontalMeters, scarCenterMeters, downslopeUnit, headscarpDropMeters * (isPrimaryWinner ? 1.0 : 0.72),
             1220.0 * scaleMultiplier, 680.0 * scaleMultiplier, triggerSeed + sectorIndex * 7919u);
         if (carvedMeters > totalExcavatedMeters) {
             totalExcavatedMeters = carvedMeters;

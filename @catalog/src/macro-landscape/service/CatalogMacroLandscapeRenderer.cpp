@@ -8,6 +8,7 @@
 #include "meso-evolution/constant/MesoEvolutionRecipePresets.hpp"
 #include "meso-evolution/fn/MesoEvolutionPipelineHelpers.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <format>
@@ -54,12 +55,17 @@ bool CatalogMacroLandscapeRenderer::initialize(const render::device::GraphicsDev
                                             subdivideSpecification, "SubdivideQuadtree", errorMessageOut);
     skyBackdropPipeline_ = createMacroLandscapeGraphicsPipeline(
         gpuDevice_, colorTargetFormat_, "shader/CatalogTurntable.vert", "shader/CatalogMacroSkyBackdrop.frag", false,
-        0U, 0U, 0U, 0U, 1U, "SkyBackdrop", errorMessageOut);
+        false, false, false, SDL_GPU_COMPAREOP_GREATER, 0U, 0U, 0U, 0U, 1U, "SkyBackdrop", errorMessageOut);
     landscapePipeline_ = createMacroLandscapeGraphicsPipeline(
         gpuDevice_, colorTargetFormat_, "shader/CatalogMacroLandscape.vert", "shader/CatalogMacroLandscape.frag", true,
-        1U, 1U, 1U, 3U, 1U, "TerrainPatches", errorMessageOut);
+        true, true, false, SDL_GPU_COMPAREOP_GREATER, 1U, 1U, 1U, 3U, 1U, "TerrainPatches", errorMessageOut);
+    waterSurfacePipeline_ = createMacroLandscapeGraphicsPipeline(
+        gpuDevice_, colorTargetFormat_, "shader/CatalogMacroWaterSurface.vert", "shader/CatalogMacroWaterSurface.frag",
+        true, false, true, true, SDL_GPU_COMPAREOP_GREATER_OR_EQUAL, 1U, 1U, 1U, 2U, 1U, "WaterSurface",
+        errorMessageOut);
     if (bakeHeightfieldPipeline_ == nullptr || bakeOcclusionPipeline_ == nullptr ||
-        subdivideQuadtreePipeline_ == nullptr || skyBackdropPipeline_ == nullptr || landscapePipeline_ == nullptr) {
+        subdivideQuadtreePipeline_ == nullptr || skyBackdropPipeline_ == nullptr || landscapePipeline_ == nullptr ||
+        waterSurfacePipeline_ == nullptr) {
         shutdown();
         return false;
     }
@@ -117,7 +123,7 @@ void CatalogMacroLandscapeRenderer::shutdown() noexcept {
             *slot = nullptr;
         }
     }
-    for (SDL_GPUGraphicsPipeline** slot : {&skyBackdropPipeline_, &landscapePipeline_}) {
+    for (SDL_GPUGraphicsPipeline** slot : {&skyBackdropPipeline_, &landscapePipeline_, &waterSurfacePipeline_}) {
         if (*slot != nullptr) {
             SDL_ReleaseGPUGraphicsPipeline(gpuDevice_, *slot);
             *slot = nullptr;
@@ -151,6 +157,10 @@ void CatalogMacroLandscapeRenderer::shutdown() noexcept {
     pendingPatchIndexUploadCommit_ = false;
     pendingMacroCacheBakeCommit_ = false;
     pendingQuadtreeCacheCommit_ = false;
+    bakedMacroHasWaterSurface_ = false;
+    pendingBakedMacroHasWaterSurface_ = false;
+    bakedMacroWaterCeilingMeters_ = 0.0f;
+    pendingBakedMacroWaterCeilingMeters_ = 0.0f;
     bakedMacroReliefRegimeIndex_ = 0xFFFFFFFFU;
     pendingBakedMacroReliefRegimeIndex_ = 0xFFFFFFFFU;
     elevationCacheRevision_ = 0U;
@@ -221,6 +231,8 @@ void CatalogMacroLandscapeRenderer::finishFrameSubmission(bool wasSubmitted) noe
         if (pendingMacroCacheBakeCommit_) {
             macroCachesBaked_ = true;
             bakedMacroReliefRegimeIndex_ = pendingBakedMacroReliefRegimeIndex_;
+            bakedMacroHasWaterSurface_ = pendingBakedMacroHasWaterSurface_;
+            bakedMacroWaterCeilingMeters_ = pendingBakedMacroWaterCeilingMeters_;
             ++elevationCacheRevision_;
         }
         if (pendingQuadtreeCacheCommit_) {
@@ -281,7 +293,7 @@ bool CatalogMacroLandscapeRenderer::bakeMacroCachesIfNeeded(SDL_GPUCommandBuffer
         return false;
     }
     std::array<SDL_GPUTextureSamplerBinding, 2U> bakeSamplers{{
-        {.texture = evolutionOutputs.displaySurfaceElevationTexture, .sampler = nearestClampSampler_},
+        {.texture = evolutionOutputs.elevationMetersTexture, .sampler = nearestClampSampler_},
         {.texture = evolutionOutputs.legacyMacroMasksTexture, .sampler = nearestClampSampler_},
     }};
     SDL_BindGPUComputePipeline(occlusionPass, bakeOcclusionPipeline_);
@@ -293,6 +305,11 @@ bool CatalogMacroLandscapeRenderer::bakeMacroCachesIfNeeded(SDL_GPUCommandBuffer
 
     pendingMacroCacheBakeCommit_ = true;
     pendingBakedMacroReliefRegimeIndex_ = requestedRegimeIndex;
+    pendingBakedMacroHasWaterSurface_ = (recipe.standingWaterDatumMeters > 0.5F);
+    pendingBakedMacroWaterCeilingMeters_ =
+        pendingBakedMacroHasWaterSurface_
+            ? (recipe.standingWaterDatumMeters + std::max(recipe.channelWaterGradeSlope, 0.0F) * 8000.0F)
+            : 0.0f;
     quadtreeCacheValid_ = false;
     lastFrameBakedMacroCache_ = true;
     return true;
@@ -312,7 +329,7 @@ bool CatalogMacroLandscapeRenderer::recordAdaptiveQuadtreePasses(SDL_GPUCommandB
 
     const render::meso_evolution::MesoEvolutionOutputs evolutionOutputs = evolutionPipeline_.outputs();
     std::array<SDL_GPUTextureSamplerBinding, 2U> subdivideSamplers{{
-        {.texture = evolutionOutputs.displaySurfaceElevationTexture, .sampler = nearestClampSampler_},
+        {.texture = evolutionOutputs.elevationMetersTexture, .sampler = nearestClampSampler_},
         {.texture = evolutionOutputs.legacyMacroMasksTexture, .sampler = linearClampSampler_},
     }};
 
@@ -375,13 +392,21 @@ bool CatalogMacroLandscapeRenderer::recordFrame(SDL_GPUCommandBuffer* commandBuf
     pendingMacroCacheBakeCommit_ = false;
     pendingQuadtreeCacheCommit_ = false;
     if (gpuDevice_ == nullptr || commandBuffer == nullptr || colorTargetTexture == nullptr ||
-        landscapePipeline_ == nullptr || skyBackdropPipeline_ == nullptr || viewportRectangle.w <= 0 ||
-        viewportRectangle.h <= 0) {
+        landscapePipeline_ == nullptr || skyBackdropPipeline_ == nullptr || waterSurfacePipeline_ == nullptr ||
+        viewportRectangle.w <= 0 || viewportRectangle.h <= 0) {
         return false;
     }
     if (!ensureDepthTargetCapacity(targetWidthPixels, targetHeightPixels) ||
-        !uploadStaticIndexBufferIfNeeded(commandBuffer) || !bakeMacroCachesIfNeeded(commandBuffer, macroUniforms) ||
-        !recordAdaptiveQuadtreePasses(commandBuffer, macroUniforms)) {
+        !uploadStaticIndexBufferIfNeeded(commandBuffer) || !bakeMacroCachesIfNeeded(commandBuffer, macroUniforms)) {
+        return false;
+    }
+    const bool activeHasWaterSurface =
+        pendingMacroCacheBakeCommit_ ? pendingBakedMacroHasWaterSurface_ : bakedMacroHasWaterSurface_;
+    const float activeWaterCeilingMeters =
+        pendingMacroCacheBakeCommit_ ? pendingBakedMacroWaterCeilingMeters_ : bakedMacroWaterCeilingMeters_;
+    CatalogMacroLandscapeUniforms effectiveUniforms = macroUniforms;
+    effectiveUniforms.reservedParameters.x = activeWaterCeilingMeters;
+    if (!recordAdaptiveQuadtreePasses(commandBuffer, effectiveUniforms)) {
         return false;
     }
 
@@ -415,24 +440,41 @@ bool CatalogMacroLandscapeRenderer::recordFrame(SDL_GPUCommandBuffer* commandBuf
     SDL_SetGPUScissor(renderPass, &viewportRectangle);
 
     SDL_BindGPUGraphicsPipeline(renderPass, skyBackdropPipeline_);
-    SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &macroUniforms, sizeof(macroUniforms));
+    SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &effectiveUniforms, sizeof(effectiveUniforms));
     SDL_DrawGPUPrimitives(renderPass, 3U, 1U, 0U, 0U);
 
     const render::meso_evolution::MesoEvolutionOutputs evolutionOutputs = evolutionPipeline_.outputs();
     SDL_BindGPUGraphicsPipeline(renderPass, landscapePipeline_);
     std::array<SDL_GPUTextureSamplerBinding, 3U> terrainSamplers{{
-        {.texture = evolutionOutputs.displaySurfaceElevationTexture, .sampler = nearestClampSampler_},
+        {.texture = evolutionOutputs.elevationMetersTexture, .sampler = nearestClampSampler_},
         {.texture = normalOcclusionTexture_, .sampler = linearClampSampler_},
         {.texture = evolutionOutputs.secondaryPhysicalMasksTexture, .sampler = linearClampSampler_},
     }};
     SDL_BindGPUVertexSamplers(renderPass, 0U, terrainSamplers.data(), 1U);
     SDL_BindGPUVertexStorageBuffers(renderPass, 0U, &leafPatchBuffer_, 1U);
-    SDL_PushGPUVertexUniformData(commandBuffer, 0U, &macroUniforms, sizeof(macroUniforms));
+    SDL_PushGPUVertexUniformData(commandBuffer, 0U, &effectiveUniforms, sizeof(effectiveUniforms));
     SDL_BindGPUFragmentSamplers(renderPass, 0U, terrainSamplers.data(), 3U);
-    SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &macroUniforms, sizeof(macroUniforms));
+    SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &effectiveUniforms, sizeof(effectiveUniforms));
     const SDL_GPUBufferBinding indexBinding{.buffer = patchIndexBuffer_, .offset = 0U};
     SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
     SDL_DrawGPUIndexedPrimitivesIndirect(renderPass, quadtreeCountersBuffer_, 0U, 1U);
+
+    if (activeHasWaterSurface) {
+        SDL_BindGPUGraphicsPipeline(renderPass, waterSurfacePipeline_);
+        const SDL_GPUTextureSamplerBinding waterVertexSampler{.texture = evolutionOutputs.waterSurfaceElevationTexture,
+                                                              .sampler = nearestClampSampler_};
+        std::array<SDL_GPUTextureSamplerBinding, 2U> waterFragmentSamplers{{
+            {.texture = evolutionOutputs.elevationMetersTexture, .sampler = nearestClampSampler_},
+            {.texture = normalOcclusionTexture_, .sampler = linearClampSampler_},
+        }};
+        SDL_BindGPUVertexSamplers(renderPass, 0U, &waterVertexSampler, 1U);
+        SDL_BindGPUVertexStorageBuffers(renderPass, 0U, &leafPatchBuffer_, 1U);
+        SDL_PushGPUVertexUniformData(commandBuffer, 0U, &effectiveUniforms, sizeof(effectiveUniforms));
+        SDL_BindGPUFragmentSamplers(renderPass, 0U, waterFragmentSamplers.data(), 2U);
+        SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &effectiveUniforms, sizeof(effectiveUniforms));
+        SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
+        SDL_DrawGPUIndexedPrimitivesIndirect(renderPass, quadtreeCountersBuffer_, 0U, 1U);
+    }
     SDL_EndGPURenderPass(renderPass);
     return true;
 }

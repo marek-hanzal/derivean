@@ -2,8 +2,8 @@
 // Packs 2048x2048 primaryPhysicalMasksTexture (bedrockExposure, talusDeposit, alluvialSediment, waterFlowAccumulation),
 // secondaryPhysicalMasksTexture (standingWaterDepth, aeolianSand, structuralSharpness, bedrockHardness),
 // tertiaryPhysicalMasksTexture (effusiveDeposit, tephraFallout, dissolutionCavity, massWastingAndWeathering),
-// legacyMacroMasksTexture (compatible 4-channel occlusion/quadtree mask), and exact FP32 displaySurfaceElevationTexture
-// (solid terrain + razor-flat standing water plane). Strictly <= 250 lines.
+// legacyMacroMasksTexture (compatible 4-channel occlusion/quadtree mask), and smooth continuous non-kinked FP32
+// waterSurfaceElevationTexture (water plane/grade everywhere when wet, 0.0 when dry). Strictly <= 250 lines.
 
 #include "meso-evolution/MesoTectonicReliefPrimitives.slang"
 
@@ -17,7 +17,7 @@ Sampler2D finalExtendedStateTexture : register(t5, space0) : register(s5, space0
 WTexture2D<float4> primaryPhysicalMasksTexture : register(u0, space1);
 WTexture2D<float4> secondaryPhysicalMasksTexture : register(u1, space1);
 WTexture2D<float4> legacyMacroMasksTexture : register(u2, space1);
-WTexture2D<float> displaySurfaceElevationTexture : register(u3, space1);
+WTexture2D<float> waterSurfaceElevationTexture : register(u3, space1);
 WTexture2D<float4> tertiaryPhysicalMasksTexture : register(u4, space1);
 ConstantBuffer<MesoMaskFinalizeUniforms> finalizeUniforms : register(b0, space2);
 #else
@@ -31,7 +31,7 @@ Sampler2D finalExtendedStateTexture;
 WTexture2D<float4> primaryPhysicalMasksTexture;
 WTexture2D<float4> secondaryPhysicalMasksTexture;
 WTexture2D<float4> legacyMacroMasksTexture;
-WTexture2D<float> displaySurfaceElevationTexture;
+WTexture2D<float> waterSurfaceElevationTexture;
 WTexture2D<float4> tertiaryPhysicalMasksTexture;
 #endif
 
@@ -73,7 +73,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
             threadIdentifier.xy, float4(0.0, 0.0, updatedSharpness, updatedRockExposure));
         legacyMacroMasksTexture.Store(
             threadIdentifier.xy, float4(updatedRockExposure, updatedSharpness, updatedIncision, seedMasks.w));
-        displaySurfaceElevationTexture.Store(threadIdentifier.xy, elevationMeters);
+        waterSurfaceElevationTexture.Store(threadIdentifier.xy, 0.0);
         tertiaryPhysicalMasksTexture.Store(threadIdentifier.xy, float4(0.0, 0.0, 0.0, 0.0));
         return;
     }
@@ -105,14 +105,12 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         abs(elevationMeters - 0.25 * (eastElevation + westElevation + southElevation + northElevation)) /
         max(cellSpacingMeters, 1.0);
 
-    // Compute exact FP32 standing-water surface elevation (dead-flat marine/basin plane + smooth longitudinal valley grade).
+    // Compute smooth continuous non-kinked FP32 water surface elevation everywhere (never clamped or pulled by cliffs).
     const float waterSurfaceElevationMeters = evaluateSmoothHydraulicGradeMeters(
         domainHorizontalMeters, standingWaterDatumMeters, channelWaterGradeSlope, shelfTransitionSouth,
         channelWidthMeters, meanderAmplitudeMeters, seedSalt);
     const float standingWaterDepthMeters =
         (standingWaterDatumMeters > 0.0) ? max(waterSurfaceElevationMeters - elevationMeters, 0.0) : 0.0;
-    const float displaySurfaceMeters =
-        (standingWaterDepthMeters > 0.005) ? waterSurfaceElevationMeters : elevationMeters;
 
     const float bedrockHardness = saturate(materialState.x);
     const float aeolianSandMask = saturate(materialState.y / sandNormalizationScale);
@@ -161,5 +159,6 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     legacyMacroMasksTexture.Store(
         threadIdentifier.xy,
         float4(bedrockExposure, structuralSharpness, incisionMask, saturate(localSlopeMagnitude * 0.5)));
-    displaySurfaceElevationTexture.Store(threadIdentifier.xy, displaySurfaceMeters);
+    waterSurfaceElevationTexture.Store(threadIdentifier.xy,
+                                       (standingWaterDatumMeters > 0.0) ? waterSurfaceElevationMeters : 0.0);
 }

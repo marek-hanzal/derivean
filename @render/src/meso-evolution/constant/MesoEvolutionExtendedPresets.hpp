@@ -241,4 +241,131 @@ namespace derivean::render::meso_evolution {
     return recipe;
 }
 
+// Preset 10 (macro_alpine_fault_gorge): asymmetric twin jagged high-relief peak massifs bisected through a high
+// bridging saddle by a deep diagonal tectonic fault V-gorge, plus a monumental rockslide (Operator 10) carving a
+// curved horseshoe headscarp high on the steep peak wall and dumping a chaotic hummocky debris lobe across the gorge.
+[[nodiscard]] inline MesoEvolutionRecipe buildFaultGorgeAndLandslideRecipe() noexcept {
+    MesoEvolutionRecipe recipe{};
+    recipe.domainSpanMeters = 10000.0F;
+    recipe.seedSalt = 69010U;
+    recipe.standingWaterDatumMeters = 0.0F;
+    recipe.channelWaterGradeSlope = 0.0F;
+    recipe.tectonicUpliftAndFault = {
+        .weight = 1.0F,
+        .baseElevationMeters = 72.0F,
+        .regionalSlopeEast = 0.0F,
+        .regionalSlopeSouth = 0.0F,
+        .upliftAmplitudeMeters = 1480.0F,
+        .basinTroughDepthMeters = 720.0F,
+        .faultThrowMeters = 62.0F,
+        .faultAzimuthRadians = 1.44F,
+        .faultCurveAmplitudeMeters = 260.0F,
+        .blockTiltDifferential = 0.0F,
+    };
+    recipe.bedrockStratigraphyHardness = {
+        .weight = 1.0F,
+        .baseHardness = 0.54F,
+        .strataContrast = 0.24F,
+        .strataThicknessMeters = 62.0F,
+        .dipEastTangent = 0.095F,
+        .dipSouthTangent = 0.045F,
+        .lateralVariationAmplitude = 0.22F,
+        .caprockThresholdElevationMeters = 960.0F,
+        .lateralBandWaveNumber = 0.00052F,
+    };
+    recipe.hydraulicErosionAndAlluvial = {
+        .weight = 1.0F,
+        .coarseIterationCount = 64U,
+        .fineIterationCount = 15U,
+        .rainfallRate = 0.175F,
+        .incisionCoefficient = 2.45F,
+        .transportCapacityCoefficient = 3.55F,
+        .alluvialDepositionRate = 0.28F,
+        .valleyFlatteningFactor = 0.08F,
+        .channelBaseLevelMeters = 52.0F,
+        .maximumStepErosionMeters = 2.85F,
+        .erosionSlopeGateLow = 0.10F,
+        .erosionSlopeGateHigh = 0.30F,
+        .fineHeightScale = 0.20F,
+        .preserveExistingRegimeMode = mesoHydraulicModeGeneralRecipe,
+    };
+    recipe.massWastingLandslide = {
+        .weight = 1.0F,
+        .iterationCount = 140U,
+        .failureSlopeThresholdTangent = 0.36F,
+        .headscarpDropMeters = 260.0F,
+        .runoutMobilityFactor = 0.96F,
+        .debrisHummockAmplitudeMeters = 42.0F,
+        .triggerSeedOffset = 690U,
+    };
+    recipe.thermalTalus = {
+        .weight = 0.62F,
+        .iterationCount = 4U,
+        .reposeSlopeTangent = 0.72F,
+        .diffusionRate = 0.014F,
+        .competentRockSlopeThreshold = 1.75F,
+        .screeDepositionGain = 0.34F,
+    };
+    return recipe;
+}
+
+// Preset 11 (macro_rolling_foothills): natural undulating gentle-to-moderate rolling foothills (~160-560 m relief)
+// with softly rounded pastoral hills and broad winding valleys in foreground/midground, transitioning progressively
+// into steeper rising upland ridges along the far northern horizon.
+[[nodiscard]] inline MesoEvolutionRecipe buildRollingFoothillsRecipe() noexcept {
+    MesoEvolutionRecipe recipe{};
+    recipe.domainSpanMeters = 10000.0F;
+    recipe.seedSalt = 69011U;
+    recipe.standingWaterDatumMeters = 0.0F;
+    recipe.channelWaterGradeSlope = 0.0F;
+    recipe.tectonicUpliftAndFault = {
+        .weight = 1.0F,
+        .baseElevationMeters = 118.0F,
+        .regionalSlopeEast = 0.0022F,
+        .regionalSlopeSouth = -0.0280F,
+        .upliftAmplitudeMeters = 370.0F,
+        .basinTroughDepthMeters = 0.0F,
+        .faultThrowMeters = 0.0F,
+        .faultAzimuthRadians = 0.0F,
+        .faultCurveAmplitudeMeters = 0.0F,
+        .blockTiltDifferential = 0.0F,
+    };
+    recipe.bedrockStratigraphyHardness = {
+        .weight = 1.0F,
+        .baseHardness = 0.44F,
+        .strataContrast = 0.14F,
+        .strataThicknessMeters = 68.0F,
+        .dipEastTangent = 0.025F,
+        .dipSouthTangent = 0.032F,
+        .lateralVariationAmplitude = 0.12F,
+        .caprockThresholdElevationMeters = 580.0F,
+        .lateralBandWaveNumber = 0.00044F,
+    };
+    recipe.hydraulicErosionAndAlluvial = {
+        .weight = 0.86F,
+        .coarseIterationCount = 48U,
+        .fineIterationCount = 10U,
+        .rainfallRate = 0.155F,
+        .incisionCoefficient = 1.50F,
+        .transportCapacityCoefficient = 2.65F,
+        .alluvialDepositionRate = 0.44F,
+        .valleyFlatteningFactor = 0.34F,
+        .channelBaseLevelMeters = 96.0F,
+        .maximumStepErosionMeters = 1.65F,
+        .erosionSlopeGateLow = 0.065F,
+        .erosionSlopeGateHigh = 0.24F,
+        .fineHeightScale = 0.17F,
+        .preserveExistingRegimeMode = mesoHydraulicModeGeneralRecipe,
+    };
+    recipe.thermalTalus = {
+        .weight = 0.85F,
+        .iterationCount = 8U,
+        .reposeSlopeTangent = 0.44F,
+        .diffusionRate = 0.030F,
+        .competentRockSlopeThreshold = 1.15F,
+        .screeDepositionGain = 0.32F,
+    };
+    return recipe;
+}
+
 } // namespace derivean::render::meso_evolution

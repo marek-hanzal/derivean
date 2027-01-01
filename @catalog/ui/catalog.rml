@@ -16,6 +16,7 @@
             <div class="sectionGroup">
                 <div class="sectionTitle">MESO / MACRO LANDSCAPES</div>
                 <button id="specimen_macro_alpine_massif" class="specimenButton">Alpine Branching Massif</button>
+                <button id="specimen_macro_alpine_fault_gorge" class="specimenButton">Alpine Fault Gorge &amp; Landslide</button>
                 <button id="specimen_macro_eroded_highlands" class="specimenButton">Broad Eroded Highlands</button>
                 <button id="specimen_macro_faulted_tableland" class="specimenButton">Faulted Tableland Massif</button>
                 <button id="specimen_macro_caldera_cone" class="specimenButton">Caldera Cone Massif</button>
@@ -25,6 +26,7 @@
                 <button id="specimen_macro_effusive_fissure" class="specimenButton">Fissure Flows &amp; Landslide</button>
                 <button id="specimen_macro_soluble_towers" class="specimenButton">Dissolution Towers &amp; Sinkholes</button>
                 <button id="specimen_macro_exfoliation_dome" class="specimenButton">Exfoliation Dome &amp; Frost Scarps</button>
+                <button id="specimen_macro_rolling_foothills" class="specimenButton">Rolling Foothills</button>
             </div>
 
             <div class="sectionGroup">
