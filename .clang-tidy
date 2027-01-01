@@ -24,7 +24,7 @@ Checks: >
   readability-misleading-indentation,
   readability-non-const-parameter
 WarningsAsErrors: '*'
-HeaderFilterRegex: '^.*[/\\]@(core|world|simulation|engine|render|app|catalog|sandbox)[/\\](src|test)[/\\].*'
+HeaderFilterRegex: '^.*[/\\]@(core|world|simulation|engine|terrain|render|app|catalog|sandbox)[/\\](src|test)[/\\].*'
 CheckOptions:
   - key: performance-unnecessary-value-param.AllowedTypes
     value: '^std::stop_token$'

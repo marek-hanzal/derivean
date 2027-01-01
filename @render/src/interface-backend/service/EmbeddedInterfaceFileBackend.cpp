@@ -11,7 +11,7 @@ Rml::FileHandle EmbeddedInterfaceFileBackend::Open(const Rml::String& resourcePa
     while (!lookupPath.empty() && lookupPath.front() == '/') {
         lookupPath.remove_prefix(1);
     }
-    EmbeddedResourceView resourceView{};
+    terrain::EmbeddedResourceView resourceView{};
     if (primaryLookup_ != nullptr) {
         resourceView = primaryLookup_(lookupPath);
     }

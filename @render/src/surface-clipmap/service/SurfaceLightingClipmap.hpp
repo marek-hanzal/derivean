@@ -35,7 +35,7 @@ class SurfaceLightingClipmap {
                               const glm::vec4& localSunDirectionAndIrradiance,
                               const glm::vec4& localMoonDirectionAndIrradiance,
                               SDL_GPUBuffer* columnContextClipmapBuffer,
-                              const sparseSdf::SparseSdfGridUniforms* gridUniforms,
+                              const terrain::sparseSdf::SparseSdfGridUniforms* gridUniforms,
                               std::uint32_t dirtyColumnContextRingMask = 0U, bool hasAnyHighEmissionCells = false,
                               const glm::vec4& atmosphericShellParameters = {0.0f, 8400.0f, 0.00465f, 0.0f},
                               const AtmosphericOpticalUniforms& atmosphericOptics = {},

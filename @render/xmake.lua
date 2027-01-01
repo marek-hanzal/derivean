@@ -1,11 +1,9 @@
 -- Pure C++23 SDL_GPU + Slang hardware renderer (`derivean-render`).
 -- Slang compiles native Metal libraries and DXIL at build time. C23 `#embed` embeds shaders & textures.
 
-includes("../@engine")
+includes("../@terrain")
 includes("packages/WebpDecoder.lua")
 
-add_requires("libsdl3 release-3.4.22", {configs = {shared = false}})
-add_requires("glm 1.0.3")
 add_requires("derivean-webp-decoder 1.6.0")
 add_requires("rmlui 6.3", {configs = {shared = false, freetype = true, lua = false, svg = false}})
 
@@ -16,8 +14,8 @@ target("derivean-render")
     set_languages("cxx23")
     add_files("src/**.cpp")
     add_includedirs("src", {public = true})
-    add_deps("derivean-engine", {public = true})
-    add_packages("libsdl3", "glm", "derivean-webp-decoder", "rmlui", {public = true})
+    add_deps("derivean-terrain", {public = true})
+    add_packages("derivean-webp-decoder", "rmlui", {public = true})
     if is_plat("windows") then
         add_syslinks("ws2_32", "advapi32", {public = true})
     end
@@ -35,6 +33,7 @@ target("derivean-render")
         local slangCompiler = os.getenv("SLANGC") or "slangc"
         local renderDirectory = os.scriptdir()
         local shaderIncludeDirectory = path.join(renderDirectory, "shader")
+        local terrainShaderIncludeDirectory = path.join(renderDirectory, "../@terrain/shader")
         local compiledOutputRoot = path.join(renderDirectory, "../.out/shaders")
         local embeddedOutputPath = path.join(renderDirectory, "../.out/embedded/RenderResources.cpp")
 
@@ -63,8 +62,11 @@ target("derivean-render")
             local content = os.isfile(filePath) and io.readfile(filePath) or ""
             for includeRelative in content:gmatch('#include%s+"([^"]+)"') do
                 local includePath = path.join(shaderIncludeDirectory, includeRelative)
+                local terrainIncludePath = path.join(terrainShaderIncludeDirectory, includeRelative)
                 if os.isfile(includePath) then
                     maxMtime = math.max(maxMtime, computeTransitiveShaderMtime(includePath, visiting))
+                elseif os.isfile(terrainIncludePath) then
+                    maxMtime = math.max(maxMtime, computeTransitiveShaderMtime(terrainIncludePath, visiting))
                 end
             end
             visiting[normalizedPath] = nil
@@ -102,6 +104,7 @@ target("derivean-render")
                         local metalArguments = {
                             sourcePath,
                             "-I", shaderIncludeDirectory,
+                            "-I", terrainShaderIncludeDirectory,
                             "-matrix-layout-column-major",
                             "-target", "metal",
                             "-entry", entryPointName,
@@ -121,6 +124,7 @@ target("derivean-render")
                         local arguments = {
                             sourcePath,
                             "-I", shaderIncludeDirectory,
+                            "-I", terrainShaderIncludeDirectory,
                             "-matrix-layout-column-major",
                             "-target", targetFormat,
                             "-entry", entryPointName,
@@ -163,16 +167,16 @@ target("derivean-render")
             table.insert(entries, {key = relativePath, file = path.unix(path.absolute(fontPath))})
         end
 
-        import("EmbedResourceBundle", {rootdir = path.join(renderDirectory, "xmake")})
+        import("EmbedResourceBundle", {rootdir = path.join(renderDirectory, "../@terrain/xmake")})
         EmbedResourceBundle.generateEmbeddedResourceBundle({
             target = target,
             bundleName = "RenderResources",
             namespaceName = "derivean::render",
             headerInclude = "resource/fn/EmbeddedResources.hpp",
             lookupFunctionName = "findEmbeddedRenderResource",
-            lookupReturnType = "EmbeddedResourceView",
+            lookupReturnType = "terrain::EmbeddedResourceView",
             metricsFunctionName = "embeddedRenderResourceBundleMetrics",
-            metricsReturnType = "EmbeddedResourceBundleMetrics",
+            metricsReturnType = "terrain::EmbeddedResourceBundleMetrics",
             generatorLabel = "@render/xmake.lua",
             embeddedOutputPath = embeddedOutputPath,
             compressedOutputPath = path.join(renderDirectory, "../.out/embedded/RenderResources.zst"),

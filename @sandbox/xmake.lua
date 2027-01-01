@@ -1,5 +1,5 @@
 -- Standalone single-binary native C++23 3D Sandbox & Showcase Islands (`derivean-sandbox`).
--- Strictly linear dependency stack: @core <- @world <- @simulation <- @engine <- @render <- @sandbox (zero @app dependency).
+-- Strictly linear dependency stack: @core <- @world <- @simulation <- @engine <- @terrain <- @render <- @sandbox (zero @app dependency).
 set_xmakever("3.1.2")
 set_project("derivean-sandbox")
 set_allowedplats("macosx", "windows")
@@ -54,16 +54,16 @@ rule("embed-sandbox-resources")
             end
         end
 
-        import("EmbedResourceBundle", {rootdir = path.join(sandboxDirectory, "../@render/xmake")})
+        import("EmbedResourceBundle", {rootdir = path.join(sandboxDirectory, "../@terrain/xmake")})
         EmbedResourceBundle.generateEmbeddedResourceBundle({
             target = target,
             bundleName = "SandboxResources",
             namespaceName = "derivean::sandbox",
             headerInclude = "resource/fn/SandboxResources.hpp",
             lookupFunctionName = "findEmbeddedSandboxResource",
-            lookupReturnType = "render::EmbeddedResourceView",
+            lookupReturnType = "terrain::EmbeddedResourceView",
             metricsFunctionName = "embeddedSandboxResourceBundleMetrics",
-            metricsReturnType = "render::EmbeddedResourceBundleMetrics",
+            metricsReturnType = "terrain::EmbeddedResourceBundleMetrics",
             generatorLabel = "@sandbox/xmake.lua",
             embeddedOutputPath = embeddedOutputPath,
             compressedOutputPath = path.join(sandboxDirectory, "../.out/embedded/SandboxResources.zst"),

@@ -117,8 +117,8 @@ bool GpuSurfelRenderer::prepareAndScatterFrame(SDL_GPUCommandBuffer* commandBuff
         synchronizedBrickPoolGeneration_ = brickPoolGeneration;
     }
 
-    const std::span<const sparseSdf::SparseSdfBrickBakeJob> scatterJobs =
-        needsFullScatter ? std::span<const sparseSdf::SparseSdfBrickBakeJob>{scratchFullScatterJobs_}
+    const std::span<const terrain::sparseSdf::SparseSdfBrickBakeJob> scatterJobs =
+        needsFullScatter ? std::span<const terrain::sparseSdf::SparseSdfBrickBakeJob>{scratchFullScatterJobs_}
                          : sparseSdfRenderer.lastBakedBrickJobs();
     if (!scatterJobs.empty()) {
         if (!recordSparseSdfSurfelScatterDispatches(
@@ -178,7 +178,7 @@ bool GpuSurfelRenderer::recordSurfelVisibilityPasses(
     const auto started = std::chrono::steady_clock::now();
     const bool enableHiZ =
         hiZPyramidTexture != nullptr && hiZWidthPixels > 0U && hiZHeightPixels > 0U && hiZMipCount > 0U;
-    const sparseSdf::SparseSdfGridUniforms& gridUniforms = sparseSdfRenderer.activeGridUniforms();
+    const terrain::sparseSdf::SparseSdfGridUniforms& gridUniforms = sparseSdfRenderer.activeGridUniforms();
     const GpuSurfelFrameUniforms frameUniforms{
         .viewProjection = surfaceUniforms.viewProjection,
         .frustumPlanes = gpuMeshlets::extractNormalizedFrustumPlanesZeroToOneDepth(surfaceUniforms.viewProjection),

@@ -27,7 +27,7 @@ namespace derivean::render::gpuMeshlets {
 [[nodiscard]] inline bool recordGpuMeshletSynthesisComputePass(
     SDL_GPUCommandBuffer* commandBuffer, SDL_GPUComputePipeline* buildPipeline, SDL_GPUBuffer* verticesBuffer,
     SDL_GPUBuffer* descriptorsBuffer, SDL_GPUBuffer* columnContextClipmapBuffer,
-    const sparseSdf::SparseSdfGridUniforms& gridUniforms, const void* buildUniformsData,
+    const terrain::sparseSdf::SparseSdfGridUniforms& gridUniforms, const void* buildUniformsData,
     std::uint32_t buildUniformsByteSize, std::uint32_t meshletGroupCount) noexcept {
     // Persistent vertex & descriptor buffers MUST ALWAYS bind cycle = false so clean rings stay intact!
     const std::array<SDL_GPUStorageBufferReadWriteBinding, 2U> writeBindings{{
@@ -47,12 +47,10 @@ namespace derivean::render::gpuMeshlets {
     return true;
 }
 
-[[nodiscard]] inline bool recordGpuTerrainMeshletSynthesisPass(SDL_GPUCommandBuffer* commandBuffer,
-                                                               const GpuTerrainMeshletPipelineSet& pipelines,
-                                                               const GpuTerrainMeshletBufferResources& resources,
-                                                               const sparseSdf::SparseSdfGridUniforms& gridUniforms,
-                                                               const GpuTerrainMeshletBuildUniforms& buildUniforms,
-                                                               SDL_GPUBuffer* columnContextClipmapBuffer) noexcept {
+[[nodiscard]] inline bool recordGpuTerrainMeshletSynthesisPass(
+    SDL_GPUCommandBuffer* commandBuffer, const GpuTerrainMeshletPipelineSet& pipelines,
+    const GpuTerrainMeshletBufferResources& resources, const terrain::sparseSdf::SparseSdfGridUniforms& gridUniforms,
+    const GpuTerrainMeshletBuildUniforms& buildUniforms, SDL_GPUBuffer* columnContextClipmapBuffer) noexcept {
     const std::uint32_t dispatchCount = std::bit_cast<std::uint32_t>(buildUniforms.planetRadiusAndReserved.y);
     if (dispatchCount == 0U) {
         return true;

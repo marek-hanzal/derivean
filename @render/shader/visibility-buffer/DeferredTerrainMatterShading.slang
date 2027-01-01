@@ -4,7 +4,7 @@
 #pragma once
 
 #include "planet-surface/SurfaceDielectricShading.slang"
-#include "planet-surface/SurfaceMatterClassTable.slang"
+#include "surface-matter/SurfaceMatterClassTable.slang"
 #include "planet-surface/SurfaceProceduralWeathering.slang"
 #include "planet-surface/SurfaceVolumetricMatterShading.slang"
 #include "procedural-pbr-cache/ProceduralPbrTriplanarSampling.slang"

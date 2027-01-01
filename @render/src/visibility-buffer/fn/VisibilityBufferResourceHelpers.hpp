@@ -48,13 +48,13 @@ struct VisibilityFallbackTextures {
         fallbackIndirectionTexture3d = SDL_CreateGPUTexture(device, &indirectionTextureDescription);
         const SDL_GPUBufferCreateInfo gridStateBufferDescription{
             .usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
-            .size = static_cast<std::uint32_t>(sizeof(sparseSdf::SparseSdfGridUniforms)),
+            .size = static_cast<std::uint32_t>(sizeof(terrain::sparseSdf::SparseSdfGridUniforms)),
             .props = 0U,
         };
         fallbackSparseSdfGridStateBuffer = SDL_CreateGPUBuffer(device, &gridStateBufferDescription);
         const SDL_GPUTransferBufferCreateInfo uploadTransferDescription{
             .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
-            .size = static_cast<std::uint32_t>(sizeof(sparseSdf::SparseSdfGridUniforms)),
+            .size = static_cast<std::uint32_t>(sizeof(terrain::sparseSdf::SparseSdfGridUniforms)),
             .props = 0U,
         };
         fallbackUploadTransferBuffer = SDL_CreateGPUTransferBuffer(device, &uploadTransferDescription);
@@ -74,7 +74,7 @@ struct VisibilityFallbackTextures {
             return false;
         }
         if (void* mapped = SDL_MapGPUTransferBuffer(device, fallbackUploadTransferBuffer, true); mapped != nullptr) {
-            const sparseSdf::SparseSdfGridUniforms inactiveUniforms{};
+            const terrain::sparseSdf::SparseSdfGridUniforms inactiveUniforms{};
             std::memcpy(mapped, &inactiveUniforms, sizeof(inactiveUniforms));
             SDL_UnmapGPUTransferBuffer(device, fallbackUploadTransferBuffer);
             if (SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer); copyPass != nullptr) {

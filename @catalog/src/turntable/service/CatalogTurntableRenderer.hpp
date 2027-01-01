@@ -36,7 +36,7 @@ class CatalogTurntableRenderer {
     [[nodiscard]] bool recordFrame(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture,
                                    const CatalogTurntableFrameUniforms& frameUniforms,
                                    const CatalogSpecimenGeologicalUniforms& geologicalUniforms,
-                                   const render::sparseSdf::GpuColumnStratigraphyRecord& stratigraphyRecord,
+                                   const terrain::sparseSdf::GpuColumnStratigraphyRecord& stratigraphyRecord,
                                    SDL_Rect turntableViewportRectangle);
 
     void finishFrameSubmission(bool wasSubmitted) noexcept;
@@ -58,7 +58,7 @@ class CatalogTurntableRenderer {
                                                        std::uint32_t viewportWidthPixels,
                                                        std::uint32_t viewportHeightPixels);
     [[nodiscard]] bool uploadStratigraphyIfNeeded(SDL_GPUCommandBuffer* commandBuffer,
-                                                  const render::sparseSdf::GpuColumnStratigraphyRecord& stratigraphy);
+                                                  const terrain::sparseSdf::GpuColumnStratigraphyRecord& stratigraphy);
     [[nodiscard]] bool bakeSpecimenVolumeIfNeeded(SDL_GPUCommandBuffer* commandBuffer,
                                                   const CatalogTurntableFrameUniforms& frameUniforms,
                                                   const CatalogSpecimenGeologicalUniforms& geologicalUniforms);
@@ -83,7 +83,7 @@ class CatalogTurntableRenderer {
     SDL_GPUBuffer* geometrySampleBuffer_ = nullptr;
     std::uint32_t geometrySampleCapacityPixels_ = 0U;
 
-    render::prismaticMeshlets::PrismaticColumnMeshletBufferResources prismaticBuffers_{};
+    terrain::prismaticMeshlets::PrismaticColumnMeshletBufferResources prismaticBuffers_{};
     CatalogPrismaticColumnTargets prismaticTargets_{};
     bool prismaticStaticIndexUploaded_ = false;
     bool pendingPrismaticStaticIndexUpload_ = false;
@@ -92,7 +92,7 @@ class CatalogTurntableRenderer {
 
     render::proceduralPbrCache::ProceduralPbrTextureCache proceduralPbrTextureCache_{};
 
-    render::sparseSdf::GpuColumnStratigraphyRecord uploadedStratigraphy_{};
+    terrain::sparseSdf::GpuColumnStratigraphyRecord uploadedStratigraphy_{};
     bool stratigraphyUploaded_ = false;
     std::uint32_t bakedSpecimenKind_ = 0xFFFFFFFFU;
     std::uint32_t bakedMaterialOverride_ = 0xFFFFFFFFU;

@@ -98,16 +98,17 @@ inline void releaseGpuSurfelBufferResources(SDL_GPUDevice* device, GpuSurfelBuff
 
     constexpr std::uint32_t surfelPoolBytes =
         gpuSurfelPoolCapacity * static_cast<std::uint32_t>(sizeof(GpuSurfelRecord));
-    constexpr std::uint32_t brickSlotOriginBytes =
-        sparseSdf::sparseSdfTotalBrickSlotCapacity * static_cast<std::uint32_t>(gpuSurfelBrickSlotOriginByteSize);
-    constexpr std::uint32_t brickMetadataBytes =
-        sparseSdf::sparseSdfTotalBrickSlotCapacity * static_cast<std::uint32_t>(sizeof(GpuSurfelBrickMetadata));
+    constexpr std::uint32_t brickSlotOriginBytes = terrain::sparseSdf::sparseSdfTotalBrickSlotCapacity *
+                                                   static_cast<std::uint32_t>(gpuSurfelBrickSlotOriginByteSize);
+    constexpr std::uint32_t brickMetadataBytes = terrain::sparseSdf::sparseSdfTotalBrickSlotCapacity *
+                                                 static_cast<std::uint32_t>(sizeof(GpuSurfelBrickMetadata));
     constexpr std::uint32_t brickSummaryBytes =
-        sparseSdf::sparseSdfTotalBrickSlotCapacity * static_cast<std::uint32_t>(sizeof(GpuSurfelBrickSummary));
-    constexpr std::uint32_t scatterJobsBytes = sparseSdf::sparseSdfMaximumBakeJobsPerDispatch *
-                                               static_cast<std::uint32_t>(sizeof(sparseSdf::SparseSdfBrickBakeJob));
+        terrain::sparseSdf::sparseSdfTotalBrickSlotCapacity * static_cast<std::uint32_t>(sizeof(GpuSurfelBrickSummary));
+    constexpr std::uint32_t scatterJobsBytes =
+        terrain::sparseSdf::sparseSdfMaximumBakeJobsPerDispatch *
+        static_cast<std::uint32_t>(sizeof(terrain::sparseSdf::SparseSdfBrickBakeJob));
     constexpr std::uint32_t visibleBricksBytes =
-        sparseSdf::sparseSdfTotalBrickSlotCapacity * static_cast<std::uint32_t>(sizeof(std::uint32_t));
+        terrain::sparseSdf::sparseSdfTotalBrickSlotCapacity * static_cast<std::uint32_t>(sizeof(std::uint32_t));
     constexpr std::uint32_t smallVisibleIndicesBytes =
         gpuSurfelMaximumSmallVisibleCount * static_cast<std::uint32_t>(sizeof(std::uint32_t));
     constexpr std::uint32_t indirectAndCountersBytes =

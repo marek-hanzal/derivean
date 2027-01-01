@@ -1,5 +1,5 @@
 -- Standalone single-binary native C++23 Archetype & Material Lookdev Catalog (`derivean-catalog`).
--- Strictly linear dependency stack: @core <- @world <- @simulation <- @engine <- @render <- @catalog (zero @app dependency).
+-- Strictly linear dependency stack: @core <- @world <- @simulation <- @engine <- @terrain <- @render <- @catalog (zero @app dependency).
 set_xmakever("3.1.2")
 set_project("derivean-catalog")
 set_allowedplats("macosx", "windows")
@@ -43,6 +43,7 @@ rule("embed-catalog-resources")
         local catalogShaderDirectory = path.join(catalogDirectory, "shader")
         local catalogInterfaceDirectory = path.join(catalogDirectory, "ui")
         local renderShaderDirectory = path.join(catalogDirectory, "../@render/shader")
+        local terrainShaderDirectory = path.join(catalogDirectory, "../@terrain/shader")
         local compiledOutputRoot = path.join(catalogDirectory, "../.out/shaders/catalog")
         local embeddedOutputPath = path.join(catalogDirectory, "../.out/embedded/CatalogResources.cpp")
 
@@ -91,10 +92,13 @@ rule("embed-catalog-resources")
             for includeRelative in content:gmatch('#include%s+"([^"]+)"') do
                 local catalogInclude = path.join(catalogShaderDirectory, includeRelative)
                 local renderInclude = path.join(renderShaderDirectory, includeRelative)
+                local terrainInclude = path.join(terrainShaderDirectory, includeRelative)
                 if os.isfile(catalogInclude) then
                     latestTime = math.max(latestTime, computeTransitiveShaderModificationTime(catalogInclude, visiting))
                 elseif os.isfile(renderInclude) then
                     latestTime = math.max(latestTime, computeTransitiveShaderModificationTime(renderInclude, visiting))
+                elseif os.isfile(terrainInclude) then
+                    latestTime = math.max(latestTime, computeTransitiveShaderModificationTime(terrainInclude, visiting))
                 end
             end
             visiting[normalizedPath] = nil
@@ -122,6 +126,7 @@ rule("embed-catalog-resources")
                 local arguments = {
                     sourcePath,
                     "-I", renderShaderDirectory,
+                    "-I", terrainShaderDirectory,
                     "-I", catalogShaderDirectory,
                     "-matrix-layout-column-major",
                     "-target", targetFormat,
@@ -150,16 +155,16 @@ rule("embed-catalog-resources")
             end
         end
 
-        import("EmbedResourceBundle", {rootdir = path.join(catalogDirectory, "../@render/xmake")})
+        import("EmbedResourceBundle", {rootdir = path.join(catalogDirectory, "../@terrain/xmake")})
         EmbedResourceBundle.generateEmbeddedResourceBundle({
             target = target,
             bundleName = "CatalogResources",
             namespaceName = "derivean::catalog",
             headerInclude = "resource/fn/CatalogResources.hpp",
             lookupFunctionName = "findEmbeddedCatalogResource",
-            lookupReturnType = "render::EmbeddedResourceView",
+            lookupReturnType = "terrain::EmbeddedResourceView",
             metricsFunctionName = "embeddedCatalogResourceBundleMetrics",
-            metricsReturnType = "render::EmbeddedResourceBundleMetrics",
+            metricsReturnType = "terrain::EmbeddedResourceBundleMetrics",
             generatorLabel = "@catalog/xmake.lua",
             embeddedOutputPath = embeddedOutputPath,
             compressedOutputPath = path.join(catalogDirectory, "../.out/embedded/CatalogResources.zst"),

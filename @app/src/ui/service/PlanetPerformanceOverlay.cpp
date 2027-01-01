@@ -48,7 +48,7 @@ void DiagnosticHud::applyClayGeometryMode(bool enabled, bool notifyPlanet) {
     performanceOverlay_.needsImmediateDomRefresh = true;
     if (panelVisibility_.performanceOverlayVisible && document_ != nullptr) {
         const render::world::PlanetSurfaceRendererTelemetry fallbackTelemetry{
-            .brickPoolCapacityCount = render::sparseSdf::sparseSdfTotalBrickSlotCapacity,
+            .brickPoolCapacityCount = terrain::sparseSdf::sparseSdfTotalBrickSlotCapacity,
         };
         const PlanetFrame* presentedFrame = planet_ != nullptr ? planet_->presented() : nullptr;
         refreshPerformanceOverlayDom(presentedFrame, fallbackTelemetry, viewportWidthPixels_, viewportHeightPixels_,
@@ -75,7 +75,7 @@ void DiagnosticHud::applyPerformanceOverlayVisibility(bool visible, bool notifyP
     }
     if (document_ != nullptr) {
         const render::world::PlanetSurfaceRendererTelemetry initialTelemetry{
-            .brickPoolCapacityCount = render::sparseSdf::sparseSdfTotalBrickSlotCapacity,
+            .brickPoolCapacityCount = terrain::sparseSdf::sparseSdfTotalBrickSlotCapacity,
         };
         const PlanetFrame* presentedFrame = planet_ != nullptr ? planet_->presented() : nullptr;
         refreshPerformanceOverlayDom(presentedFrame, initialTelemetry, viewportWidthPixels_, viewportHeightPixels_,

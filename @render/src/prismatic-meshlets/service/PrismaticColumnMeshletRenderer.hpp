@@ -33,8 +33,8 @@ class PrismaticColumnMeshletRenderer final {
     void finishSubmission(bool wasSubmitted) noexcept;
 
     [[nodiscard]] bool prepareAndBuildFrame(SDL_GPUCommandBuffer* commandBuffer,
-                                            const sparseSdf::SparseSdfGridUniforms& gridUniforms,
-                                            const sparseSdf::ColumnContextClipmapState& clipmapState,
+                                            const terrain::sparseSdf::SparseSdfGridUniforms& gridUniforms,
+                                            const terrain::sparseSdf::ColumnContextClipmapState& clipmapState,
                                             SDL_GPUBuffer* columnContextClipmapBuffer,
                                             SDL_GPUBuffer* stackRecipesBuffer,
                                             const world::PlanetSurfaceUniforms& surfaceUniforms,
@@ -42,7 +42,7 @@ class PrismaticColumnMeshletRenderer final {
 
     void attachVisibilityChannelBindings(visibilityBuffer::VisibilityChannelBindings& bindingsInOut,
                                          SDL_GPUBuffer* columnContextClipmapBuffer,
-                                         const sparseSdf::SparseSdfGridUniforms& gridUniforms) const noexcept;
+                                         const terrain::sparseSdf::SparseSdfGridUniforms& gridUniforms) const noexcept;
 
     void drawVisibility(SDL_GPURenderPass* visibilityRenderPass, SDL_GPUCommandBuffer* commandBuffer,
                         const world::PlanetSurfaceUniforms& surfaceUniforms) const noexcept;
@@ -65,7 +65,7 @@ class PrismaticColumnMeshletRenderer final {
   private:
     SDL_GPUDevice* device_ = nullptr;
     PrismaticColumnMeshletPipelineSet pipelines_{};
-    PrismaticColumnMeshletBufferResources bufferResources_{};
+    terrain::prismaticMeshlets::PrismaticColumnMeshletBufferResources bufferResources_{};
     bool staticIndexBufferUploaded_ = false;
     bool pendingStaticIndexUpload_ = false;
     bool activeForCurrentFrame_ = false;

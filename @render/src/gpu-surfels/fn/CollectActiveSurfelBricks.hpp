@@ -13,9 +13,9 @@ namespace derivean::render::gpuSurfels {
 
 // Projects the O(1)-maintained dense active Band A Sparse SDF brick list into GPU surfel cull metadata (eliminating
 // full 131k-slot ring scans!), and optionally emits a full set of scatter jobs on cold start or cancelled submission.
-inline void collectActiveSurfelBricks(const sparseSdf::SparseSdfBrickPoolState& brickPoolState,
+inline void collectActiveSurfelBricks(const terrain::sparseSdf::SparseSdfBrickPoolState& brickPoolState,
                                       std::vector<GpuSurfelBrickMetadata>& activeBricksOut,
-                                      std::vector<sparseSdf::SparseSdfBrickBakeJob>* fullScatterJobsOut) {
+                                      std::vector<terrain::sparseSdf::SparseSdfBrickBakeJob>* fullScatterJobsOut) {
     activeBricksOut.clear();
     if (fullScatterJobsOut != nullptr) {
         fullScatterJobsOut->clear();
@@ -28,7 +28,7 @@ inline void collectActiveSurfelBricks(const sparseSdf::SparseSdfBrickPoolState& 
         fullScatterJobsOut->reserve(brickPoolState.activeBricks.size());
     }
 
-    for (const sparseSdf::ActiveSparseSdfBrickRecord& record : brickPoolState.activeBricks) {
+    for (const terrain::sparseSdf::ActiveSparseSdfBrickRecord& record : brickPoolState.activeBricks) {
         const float brickEdgeMeters = record.brickEdgeMeters;
         activeBricksOut.push_back(GpuSurfelBrickMetadata{
             .brickOriginChartAndEdgeMeters = {static_cast<float>(record.brickCoordinate.x) * brickEdgeMeters,
@@ -39,8 +39,8 @@ inline void collectActiveSurfelBricks(const sparseSdf::SparseSdfBrickPoolState& 
         });
         if (fullScatterJobsOut != nullptr) {
             const auto& ring = brickPoolState.rings[record.ringIndex];
-            const std::uint32_t zSliceOffset = record.ringIndex * sparseSdf::sparseSdfIndirectionZSliceStride;
-            fullScatterJobsOut->push_back(sparseSdf::SparseSdfBrickBakeJob{
+            const std::uint32_t zSliceOffset = record.ringIndex * terrain::sparseSdf::sparseSdfIndirectionZSliceStride;
+            fullScatterJobsOut->push_back(terrain::sparseSdf::SparseSdfBrickBakeJob{
                 .brickOriginAndRing = {record.brickCoordinate.x, record.brickCoordinate.y, record.brickCoordinate.z,
                                        static_cast<std::int32_t>(record.ringIndex)},
                 .atlasSlotAndFlags = {record.slotIndex, ring.horizontalDimension, ring.verticalDimension, zSliceOffset},

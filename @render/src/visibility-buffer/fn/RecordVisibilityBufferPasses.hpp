@@ -125,7 +125,7 @@ inline void dispatchActiveVisibilityChannelResolves(
         channelBindings.columnContextClipmapBuffer != nullptr && channelBindings.stackRecipesBuffer != nullptr &&
         channelBindings.stratigraphyRecordsBuffer != nullptr && channelBindings.sparseSdfGridUniforms != nullptr) {
         SDL_PushGPUComputeUniformData(commandBuffer, 2U, channelBindings.sparseSdfGridUniforms,
-                                      sizeof(sparseSdf::SparseSdfGridUniforms));
+                                      sizeof(terrain::sparseSdf::SparseSdfGridUniforms));
         const std::array<SDL_GPUBuffer*, 6U> buffers{
             resources.visibilityDepthBuffer,
             channelBindings.gpuTerrainMeshletVertexBuffer,
@@ -144,7 +144,7 @@ inline void dispatchActiveVisibilityChannelResolves(
         channelBindings.prismaticColumnInstanceBuffer != nullptr &&
         channelBindings.columnContextClipmapBuffer != nullptr && channelBindings.sparseSdfGridUniforms != nullptr) {
         SDL_PushGPUComputeUniformData(commandBuffer, 2U, channelBindings.sparseSdfGridUniforms,
-                                      sizeof(sparseSdf::SparseSdfGridUniforms));
+                                      sizeof(terrain::sparseSdf::SparseSdfGridUniforms));
         const std::array<SDL_GPUBuffer*, 5U> buffers{
             resources.visibilityDepthBuffer,
             channelBindings.prismaticColumnVertexBuffer,

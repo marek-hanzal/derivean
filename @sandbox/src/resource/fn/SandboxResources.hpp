@@ -7,7 +7,7 @@
 
 namespace derivean::sandbox {
 
-[[nodiscard]] render::EmbeddedResourceView findEmbeddedSandboxResource(std::string_view resourcePath) noexcept;
-[[nodiscard]] render::EmbeddedResourceBundleMetrics embeddedSandboxResourceBundleMetrics() noexcept;
+[[nodiscard]] terrain::EmbeddedResourceView findEmbeddedSandboxResource(std::string_view resourcePath) noexcept;
+[[nodiscard]] terrain::EmbeddedResourceBundleMetrics embeddedSandboxResourceBundleMetrics() noexcept;
 
 } // namespace derivean::sandbox

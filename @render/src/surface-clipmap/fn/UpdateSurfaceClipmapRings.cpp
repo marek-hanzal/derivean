@@ -32,7 +32,7 @@ constexpr double ambientSkinRefreshDeltaKelvin = 15.0;
 [[nodiscard]] constexpr std::array<std::uint32_t, surfaceClipmapRingCount>
 computeOverlappingColumnContextRingMasks() noexcept {
     std::array<std::uint32_t, surfaceClipmapRingCount> masks{};
-    constexpr double halfColumnClipmapCells = 0.5 * static_cast<double>(sparseSdf::sparseSdfClipmapRingSide);
+    constexpr double halfColumnClipmapCells = 0.5 * static_cast<double>(terrain::sparseSdf::sparseSdfClipmapRingSide);
     constexpr double coarseBlendInnerCells = halfColumnClipmapCells - 12.0;
     for (std::uint32_t surfaceRingIndex = 0U; surfaceRingIndex < surfaceClipmapRingCount; ++surfaceRingIndex) {
         const double surfaceTexelSpacingMeters = surfaceClipmapTexelSpacingsMeters[surfaceRingIndex];
@@ -40,16 +40,17 @@ computeOverlappingColumnContextRingMasks() noexcept {
             0.5 * static_cast<double>(surfaceClipmapResolution) * surfaceTexelSpacingMeters;
         const double minimumRelevantExtentMeters = (surfaceRingIndex == 0U) ? 0.0 : surfaceTexelSpacingMeters;
         std::uint32_t overlapMask = 0U;
-        for (std::uint32_t columnRingIndex = 0U; columnRingIndex < sparseSdf::sparseSdfClipmapRingCount;
+        for (std::uint32_t columnRingIndex = 0U; columnRingIndex < terrain::sparseSdf::sparseSdfClipmapRingCount;
              ++columnRingIndex) {
             const double columnHalfExtentMeters =
                 halfColumnClipmapCells *
-                static_cast<double>(sparseSdf::sparseSdfClipmapRingCellSpacingsMeters[columnRingIndex]);
+                static_cast<double>(terrain::sparseSdf::sparseSdfClipmapRingCellSpacingsMeters[columnRingIndex]);
             const double previousBlendInnerMeters =
                 (columnRingIndex == 0U)
                     ? 0.0
                     : (coarseBlendInnerCells *
-                       static_cast<double>(sparseSdf::sparseSdfClipmapRingCellSpacingsMeters[columnRingIndex - 1U]));
+                       static_cast<double>(
+                           terrain::sparseSdf::sparseSdfClipmapRingCellSpacingsMeters[columnRingIndex - 1U]));
             const bool overlaps = (columnHalfExtentMeters >= minimumRelevantExtentMeters) &&
                                   (previousBlendInnerMeters <= surfaceHalfExtentMeters + surfaceTexelSpacingMeters);
             if (overlaps) {

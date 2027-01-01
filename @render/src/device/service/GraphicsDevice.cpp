@@ -2,6 +2,7 @@
 
 #include "device/fn/CreateEmbeddedShaders.hpp"
 #include "device/fn/UploadDeviceResources.hpp"
+#include "resource/fn/TerrainComputePipelineLoading.hpp"
 
 #include <cstdio>
 #include <string>
@@ -165,16 +166,28 @@ SDL_GPUShader* GraphicsDevice::createEmbeddedShader(const ShaderLoadSpecificatio
 }
 
 SDL_GPUComputePipeline* GraphicsDevice::createEmbeddedComputePipeline(
-    const ComputePipelineSpecification& specification) const {
+    const terrain::EmbeddedComputePipelineSpecification& specification) const {
     return createEmbeddedGpuComputePipeline(gpuDevice_, specification);
 }
 
 SDL_GPUComputePipeline* GraphicsDevice::acquireCachedComputePipeline(
-    const ComputePipelineSpecification& specification) const {
+    const terrain::EmbeddedComputePipelineSpecification& specification) const {
     return acquireCachedDevicePipeline<SDL_GPUComputePipeline>(
         pipelineCacheMutex_, computePipelineCache_, std::string(specification.resourcePath),
         [&] {
             return createEmbeddedGpuComputePipeline(gpuDevice_, specification);
+        },
+        [&](SDL_GPUComputePipeline* pipeline) {
+            SDL_ReleaseGPUComputePipeline(gpuDevice_, pipeline);
+        });
+}
+
+SDL_GPUComputePipeline* GraphicsDevice::acquireCachedTerrainComputePipeline(
+    const terrain::EmbeddedComputePipelineSpecification& specification) const {
+    return acquireCachedDevicePipeline<SDL_GPUComputePipeline>(
+        pipelineCacheMutex_, computePipelineCache_, "terrain:" + std::string(specification.resourcePath),
+        [&] {
+            return terrain::createEmbeddedTerrainComputePipeline(gpuDevice_, specification);
         },
         [&](SDL_GPUComputePipeline* pipeline) {
             SDL_ReleaseGPUComputePipeline(gpuDevice_, pipeline);

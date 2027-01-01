@@ -19,6 +19,8 @@
 
 namespace derivean::render::sparseSdf {
 
+using namespace terrain::sparseSdf;
+
 SparseSignedDistanceRenderer::~SparseSignedDistanceRenderer() {
     release();
 }
@@ -123,7 +125,8 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(SDL_GPUCommandBuffer* com
 
     const float groundElevation = sampleColumnContextCenterSurfaceElevationMeters(
         clipmapState_, static_cast<float>(explorer.chartMeters.x), static_cast<float>(explorer.chartMeters.y));
-    const glm::vec3 observerChartMeters = detail::reconstructObserverChartMeters(surfaceUniforms.eyeMetersAndRadius);
+    const glm::vec3 observerChartMeters =
+        terrain::sparseSdf::detail::reconstructObserverChartMeters(surfaceUniforms.eyeMetersAndRadius);
 
     const bool planetaryTerrainEligible = engine::surfaceExplorer::isPlanetarySurfaceTerrainEligible(relief);
     const bool bandAEligible = planetaryTerrainEligible &&
@@ -151,11 +154,12 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(SDL_GPUCommandBuffer* com
     const bool ringThreeReady = brickPoolState_.ringThreeWarmedUp || !brickPoolState_.hasPendingRingThreeBricks;
     const bool bandAActive = bandAEligible && ringThreeReady && brickPoolState_.activeAllocatedSlotCount > 0U &&
                              brickPoolState_.minimumDistanceToActiveBrickMeters <= sparseSdfBandAOuterRadiusMeters;
-    activeGridUniforms_ = detail::buildSparseSdfGridUniforms(explorer, *relief, planetRadiusMeters, surfaceUniforms,
-                                                             observerChartMeters, clipmapState_, brickPoolState_,
-                                                             bandAActive, gpuResources_.sharpTileCapacityPerKind);
+    activeGridUniforms_ = terrain::sparseSdf::detail::buildSparseSdfGridUniforms(
+        explorer, *relief, planetRadiusMeters, surfaceUniforms.solarIrradianceAndLightingOptions.y,
+        surfaceUniforms.solarIrradianceAndLightingOptions.z, observerChartMeters, clipmapState_, brickPoolState_,
+        bandAActive, gpuResources_.sharpTileCapacityPerKind);
 
-    if (!detail::uploadDirtyColumnContextSpans(
+    if (!terrain::sparseSdf::detail::uploadDirtyColumnContextSpans(
             device_, commandBuffer, gpuResources_.clipmapTransferBuffer, sparseSdfClipmapTransferBufferBytes,
             gpuResources_.columnContextClipmapBuffer, clipmapState_.cpuCells, scratchDirtySpans_, lastUploadedBytes_)) {
         return false;
@@ -166,29 +170,29 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(SDL_GPUCommandBuffer* com
         const auto recipesBytes = static_cast<std::uint32_t>(recipes.size() * sizeof(GpuGeologicalStackRecipe));
         const auto stratigraphyBytes =
             static_cast<std::uint32_t>(stratigraphyRecords.size() * sizeof(GpuColumnStratigraphyRecord));
-        if (!detail::uploadContiguousBufferViaTransfer(device_, commandBuffer, gpuResources_.tablesTransferBuffer,
-                                                       gpuResources_.stackRecipesBuffer, 0U, recipes.data(),
-                                                       recipesBytes, true) ||
-            !detail::uploadContiguousBufferViaTransfer(device_, commandBuffer, gpuResources_.tablesTransferBuffer,
-                                                       gpuResources_.stratigraphyRecordsBuffer, 0U,
-                                                       stratigraphyRecords.data(), stratigraphyBytes, true)) {
+        if (!terrain::sparseSdf::detail::uploadContiguousBufferViaTransfer(
+                device_, commandBuffer, gpuResources_.tablesTransferBuffer, gpuResources_.stackRecipesBuffer, 0U,
+                recipes.data(), recipesBytes, true) ||
+            !terrain::sparseSdf::detail::uploadContiguousBufferViaTransfer(
+                device_, commandBuffer, gpuResources_.tablesTransferBuffer, gpuResources_.stratigraphyRecordsBuffer, 0U,
+                stratigraphyRecords.data(), stratigraphyBytes, true)) {
             return false;
         }
         lastUploadedBytes_ += recipesBytes + stratigraphyBytes;
     }
-    if (!detail::uploadContiguousBufferViaTransfer(device_, commandBuffer, gpuResources_.gridUniformTransferBuffer,
-                                                   gpuResources_.gridStateStorageBuffer, 0U, &activeGridUniforms_,
-                                                   static_cast<std::uint32_t>(sizeof(activeGridUniforms_)), true)) {
+    if (!terrain::sparseSdf::detail::uploadContiguousBufferViaTransfer(
+            device_, commandBuffer, gpuResources_.gridUniformTransferBuffer, gpuResources_.gridStateStorageBuffer, 0U,
+            &activeGridUniforms_, static_cast<std::uint32_t>(sizeof(activeGridUniforms_)), true)) {
         return false;
     }
 
     hasValidClipmapForCurrentFrame_ = true;
     if (bandAEligible) {
-        if (!detail::recordIndirectionUpdateDispatches(
+        if (!terrain::sparseSdf::detail::recordIndirectionUpdateDispatches(
                 device_, commandBuffer, gpuResources_.updateIndirectionPipeline,
                 gpuResources_.indirectionClipmapTexture, gpuResources_.indirectionUpdatesBuffer,
                 gpuResources_.indirectionTransferBuffer, scratchIndirectionUpdates_) ||
-            !detail::recordBrickBakeDispatches(
+            !terrain::sparseSdf::detail::recordBrickBakeDispatches(
                 device_, commandBuffer, gpuResources_.bakeBricksPipeline, gpuResources_.brickAtlasTexture,
                 gpuResources_.bakeJobsBuffer, gpuResources_.bakeJobsTransferBuffer,
                 gpuResources_.columnContextClipmapBuffer, gpuResources_.stackRecipesBuffer,
@@ -204,9 +208,10 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(SDL_GPUCommandBuffer* com
          explorer.altitudeMeters <= sparseSdfCollisionBubbleFlightWarmupAltitudeMeters);
     if (shouldMaintainCollisionBubble) {
         const auto latestField = collisionBubbleController_.latestCollisionField();
-        const detail::CollisionBubbleRefreshRequest bubbleRequest = detail::planCollisionBubbleRefreshRequest(
-            explorer, relief, observerChartMeters, planetRadiusMeters, nextIdentity.sourceMatterRevision,
-            nextIdentity.liveOverlayRevision, allowProgressiveStreaming, identityChanged, latestField.get());
+        const terrain::sparseSdf::detail::CollisionBubbleRefreshRequest bubbleRequest =
+            terrain::sparseSdf::detail::planCollisionBubbleRefreshRequest(
+                explorer, relief, observerChartMeters, planetRadiusMeters, nextIdentity.sourceMatterRevision,
+                nextIdentity.liveOverlayRevision, allowProgressiveStreaming, identityChanged, latestField.get());
         collisionBubbleController_.requestRefreshIfNeeded(bubbleRequest.centerChartMeters, explorer.up, explorer.east,
                                                           planetRadiusMeters, nextIdentity.sourceMatterRevision,
                                                           bubbleRequest.collisionOverlayRevision,

@@ -20,7 +20,7 @@ namespace derivean::catalog {
 
 struct CatalogSpecimenGeologicalPayload {
     CatalogSpecimenGeologicalUniforms uniforms{};
-    render::sparseSdf::GpuColumnStratigraphyRecord stratigraphy{};
+    terrain::sparseSdf::GpuColumnStratigraphyRecord stratigraphy{};
     engine::terrainArchetypes::ArchetypeGeometryContributions geometryContributions{};
 };
 
@@ -88,7 +88,7 @@ inline void clearSurficialCover(engine::terrainArchetypes::GeologicalStackRecipe
 [[nodiscard]] inline CatalogSpecimenGeologicalPayload buildCatalogSpecimenGeologicalPayload(
     CatalogSpecimenKind kind, const CatalogLightingState& lighting) noexcept {
     using namespace engine::terrainArchetypes;
-    using namespace render::sparseSdf;
+    using namespace terrain::sparseSdf;
 
     const CatalogSpecimenDescriptor& specimen = lookupCatalogSpecimen(kind);
     const std::uint32_t activeMatterClass = specimen.defaultMatterClass;

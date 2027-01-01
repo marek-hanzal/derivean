@@ -81,7 +81,7 @@ bool SurfaceLightingClipmap::update(
     SDL_GPUCommandBuffer* commands, const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
     const engine::surfaceExplorer::SurfaceRelief* relief, const glm::vec4& localSunDirectionAndIrradiance,
     const glm::vec4& localMoonDirectionAndIrradiance, SDL_GPUBuffer* columnContextClipmapBuffer,
-    const sparseSdf::SparseSdfGridUniforms* gridUniforms, std::uint32_t dirtyColumnContextRingMask,
+    const terrain::sparseSdf::SparseSdfGridUniforms* gridUniforms, std::uint32_t dirtyColumnContextRingMask,
     bool hasAnyHighEmissionCells, const glm::vec4& atmosphericShellParameters,
     const AtmosphericOpticalUniforms& atmosphericOptics, bool allowStaggeredReanchorReset) {
     if (device_ == nullptr || heightEmissionTexture_ == nullptr || terrainBakePipeline_ == nullptr ||

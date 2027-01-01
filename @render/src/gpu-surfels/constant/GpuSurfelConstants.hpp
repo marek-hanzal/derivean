@@ -14,7 +14,7 @@ namespace derivean::render::gpuSurfels {
 // Persistent brick-coupled 3D Surfel pool constants (51,200 Band A bricks x 64 surfels x 16 B = 50.00 MiB VRAM).
 inline constexpr std::uint32_t gpuSurfelSlotsPerBrick = 64U;
 inline constexpr std::uint32_t gpuSurfelPoolCapacity =
-    sparseSdf::sparseSdfTotalBrickSlotCapacity * gpuSurfelSlotsPerBrick;
+    terrain::sparseSdf::sparseSdfTotalBrickSlotCapacity * gpuSurfelSlotsPerBrick;
 inline constexpr std::uint32_t gpuSurfelMaximumSmallVisibleCount = 262'144U;
 inline constexpr std::uint32_t gpuSurfelTileSizePixels = 16U;
 inline constexpr std::uint32_t gpuSurfelMaximumEntriesPerTile = 128U;
@@ -35,12 +35,12 @@ inline constexpr std::size_t gpuSurfelMaximumAllowedGpuBytes = 128ULL * 1024ULL 
 inline constexpr std::size_t gpuSurfelFallbackHiZTextureBytes = 4ULL;
 inline constexpr std::size_t gpuSurfelFixedPoolGpuBytes =
     static_cast<std::size_t>(gpuSurfelPoolCapacity) * sizeof(GpuSurfelRecord) +
-    static_cast<std::size_t>(sparseSdf::sparseSdfTotalBrickSlotCapacity) * gpuSurfelBrickSlotOriginByteSize +
-    static_cast<std::size_t>(sparseSdf::sparseSdfTotalBrickSlotCapacity) * sizeof(GpuSurfelBrickMetadata) +
-    static_cast<std::size_t>(sparseSdf::sparseSdfTotalBrickSlotCapacity) * sizeof(GpuSurfelBrickSummary) +
-    static_cast<std::size_t>(sparseSdf::sparseSdfMaximumBakeJobsPerDispatch) *
-        sizeof(sparseSdf::SparseSdfBrickBakeJob) +
-    static_cast<std::size_t>(sparseSdf::sparseSdfTotalBrickSlotCapacity) * sizeof(std::uint32_t) +
+    static_cast<std::size_t>(terrain::sparseSdf::sparseSdfTotalBrickSlotCapacity) * gpuSurfelBrickSlotOriginByteSize +
+    static_cast<std::size_t>(terrain::sparseSdf::sparseSdfTotalBrickSlotCapacity) * sizeof(GpuSurfelBrickMetadata) +
+    static_cast<std::size_t>(terrain::sparseSdf::sparseSdfTotalBrickSlotCapacity) * sizeof(GpuSurfelBrickSummary) +
+    static_cast<std::size_t>(terrain::sparseSdf::sparseSdfMaximumBakeJobsPerDispatch) *
+        sizeof(terrain::sparseSdf::SparseSdfBrickBakeJob) +
+    static_cast<std::size_t>(terrain::sparseSdf::sparseSdfTotalBrickSlotCapacity) * sizeof(std::uint32_t) +
     static_cast<std::size_t>(gpuSurfelMaximumSmallVisibleCount) * sizeof(std::uint32_t) +
     static_cast<std::size_t>(gpuSurfelIndirectAndCounterWordCount) * sizeof(std::uint32_t) +
     gpuSurfelFallbackHiZTextureBytes;

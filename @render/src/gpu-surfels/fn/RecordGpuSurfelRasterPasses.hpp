@@ -47,7 +47,7 @@ namespace derivean::render::gpuSurfels {
     SDL_GPUTexture* indirectionClipmapTexture, const GpuSurfelFrameUniforms& frameUniforms,
     const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrame,
     const world::PlanetSurfaceUniforms& surfaceUniforms,
-    const sparseSdf::SparseSdfGridUniforms& gridUniforms) noexcept {
+    const terrain::sparseSdf::SparseSdfGridUniforms& gridUniforms) noexcept {
     const SDL_GPUTextureSamplerBinding hiZBinding{
         hiZPyramidTexture != nullptr ? hiZPyramidTexture : resources.fallbackHiZTexture, nearestClampSampler};
 

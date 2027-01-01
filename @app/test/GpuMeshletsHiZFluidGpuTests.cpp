@@ -169,7 +169,7 @@ namespace {
         const bool bandAActive = sparseSdfRenderer.isActiveForCurrentFrame();
         const float cutoutRadiusMeters = sparseSdfRenderer.activeBandACutoutRadiusMeters();
         const float expectedCutoutRadiusMeters =
-            bandAActive ? render::sparseSdf::sparseSdfBandACutoutRadiusMeters : 0.0f;
+            bandAActive ? terrain::sparseSdf::sparseSdfBandACutoutRadiusMeters : 0.0f;
         cutoutMatchedActiveStateOnAllFrames &= (cutoutRadiusMeters == expectedCutoutRadiusMeters);
         if (bandAActive) {
             observedBandAActive = true;
@@ -387,13 +387,13 @@ namespace {
             for (int eastOffset = -60; eastOffset <= 60; eastOffset += 4) {
                 const glm::dvec2 candidateChart = gullyPose.chartMeters + glm::dvec2{static_cast<double>(eastOffset),
                                                                                      static_cast<double>(southOffset)};
-                const auto sampled = render::sparseSdf::sampleColumnContextClipmapCell(
+                const auto sampled = terrain::sparseSdf::sampleColumnContextClipmapCell(
                     candidateChart.x, candidateChart.y, 1.0f, baseExplorer, estuaryRelief,
                     gpuMeshletsTestPlanetRadiusMeters, true, nullptr, probeHint, probeCache, {}, true);
                 const std::uint32_t flags = (sampled.cell.packedMetadata >> 24U) & 0xFFU;
                 const bool isActiveTerrestrial =
-                    (flags & render::sparseSdf::sparseSdfColumnFlagHasActiveFluidSurface) != 0U &&
-                    (flags & render::sparseSdf::sparseSdfColumnFlagIsTerrestrialFluid) != 0U;
+                    (flags & terrain::sparseSdf::sparseSdfColumnFlagHasActiveFluidSurface) != 0U &&
+                    (flags & terrain::sparseSdf::sparseSdfColumnFlagIsTerrestrialFluid) != 0U;
                 if (isActiveTerrestrial && sampled.cell.fluidOpticsAndVelocity.w > bestSpeed) {
                     bestSpeed = sampled.cell.fluidOpticsAndVelocity.w;
                     riverPointChart = candidateChart;
@@ -477,14 +477,14 @@ namespace {
                 const glm::dvec2 probeWorldChart =
                     mouthChart + alongStreamUnit * static_cast<double>(alongStep) +
                     glm::dvec2{-alongStreamUnit.y, alongStreamUnit.x} * static_cast<double>(acrossStep);
-                const auto sampled = render::sparseSdf::sampleColumnContextClipmapCell(
+                const auto sampled = terrain::sparseSdf::sampleColumnContextClipmapCell(
                     probeWorldChart.x, probeWorldChart.y, 1.0f, estuaryExplorer, estuaryRelief,
                     gpuMeshletsTestPlanetRadiusMeters, true, nullptr, triangleHint, triangleCache, {}, true);
                 const std::uint32_t flags = (sampled.cell.packedMetadata >> 24U) & 0xFFU;
-                if ((flags & render::sparseSdf::sparseSdfColumnFlagHasActiveFluidSurface) == 0U) {
+                if ((flags & terrain::sparseSdf::sparseSdfColumnFlagHasActiveFluidSurface) == 0U) {
                     continue;
                 }
-                if ((flags & render::sparseSdf::sparseSdfColumnFlagIsTerrestrialFluid) != 0U) {
+                if ((flags & terrain::sparseSdf::sparseSdfColumnFlagIsTerrestrialFluid) != 0U) {
                     ++terrestrialRiverCellCount;
                     maximumTerrestrialFlowSpeed =
                         std::max(maximumTerrestrialFlowSpeed, sampled.cell.fluidOpticsAndVelocity.w);

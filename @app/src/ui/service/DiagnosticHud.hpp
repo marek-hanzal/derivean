@@ -246,10 +246,10 @@ class DiagnosticHud final : public Rml::EventListener {
     void closeBolidePopover();
     void closeAllMapOverlays();
 
-    [[nodiscard]] static render::EmbeddedResourceView lookupApplicationEmbeddedResource(
+    [[nodiscard]] static terrain::EmbeddedResourceView lookupApplicationEmbeddedResource(
         std::string_view resourcePath) noexcept {
         const ApplicationResourceView resourceView = findApplicationResource(resourcePath);
-        return render::EmbeddedResourceView{resourceView.dataPointer, resourceView.byteCount};
+        return terrain::EmbeddedResourceView{resourceView.dataPointer, resourceView.byteCount};
     }
 
     HudPanelVisibilityState panelVisibility_{};

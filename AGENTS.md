@@ -2,7 +2,7 @@
 
 DeRivean is a desktop voxel physics sandbox. The public name is DeRivean and the code namespace is `derivean`. Use the smallest explicit design and keep ownership visible.
 
-- Root directories prefixed with `@` are independently owned modules in a strict linear dependency stack with zero cycles: `@core` ← `@world` ← `@simulation` ← `@engine` ← `@render` ← `@app`. Unprefixed directories hold repository documentation and resources.
+- Root directories prefixed with `@` are independently owned modules in a strict linear dependency stack with zero cycles: `@core` ← `@world` ← `@simulation` ← `@engine` ← `@terrain` ← `@render` ← `@app` / `@catalog` / `@sandbox`. Unprefixed directories hold repository documentation and resources.
 - [Architecture](docs/architecture.md) maps runtime, world, simulation, rendering, and display ownership. Read only the contracts the task touches.
 - C++23 owns gameplay, simulation, rendering, and desktop integration with zero Boost dependencies. See [module ownership](docs/architecture.md#module-ownership) for current capabilities. DeRivean is a game with no separate editor.
 

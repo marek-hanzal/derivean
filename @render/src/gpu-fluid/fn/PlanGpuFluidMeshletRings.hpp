@@ -74,16 +74,17 @@ namespace derivean::render::gpuFluid {
         const double innerHalfExtentMeters =
             ringIndex == 0U ? 0.0 : (0.5 * static_cast<double>(gpuFluidMeshletInnerHoleSide) * edgeMeters);
         std::uint32_t overlappingClipmapRings = 0U;
-        for (std::uint32_t clipmapRing = 0U; clipmapRing < sparseSdf::sparseSdfClipmapRingCount; ++clipmapRing) {
+        for (std::uint32_t clipmapRing = 0U; clipmapRing < terrain::sparseSdf::sparseSdfClipmapRingCount;
+             ++clipmapRing) {
             const double clipmapHalfExtent =
-                0.5 * static_cast<double>(sparseSdf::sparseSdfClipmapRingSide) *
-                static_cast<double>(sparseSdf::sparseSdfClipmapRingCellSpacingsMeters[clipmapRing]);
+                0.5 * static_cast<double>(terrain::sparseSdf::sparseSdfClipmapRingSide) *
+                static_cast<double>(terrain::sparseSdf::sparseSdfClipmapRingCellSpacingsMeters[clipmapRing]);
             const double previousClipmapHalfExtent =
-                clipmapRing == 0U
-                    ? 0.0
-                    : (0.5 * static_cast<double>(sparseSdf::sparseSdfClipmapRingSide) *
-                       static_cast<double>(sparseSdf::sparseSdfClipmapRingCellSpacingsMeters[clipmapRing - 1U]));
-            const bool overlaps = (clipmapRing + 1U == sparseSdf::sparseSdfClipmapRingCount ||
+                clipmapRing == 0U ? 0.0
+                                  : (0.5 * static_cast<double>(terrain::sparseSdf::sparseSdfClipmapRingSide) *
+                                     static_cast<double>(
+                                         terrain::sparseSdf::sparseSdfClipmapRingCellSpacingsMeters[clipmapRing - 1U]));
+            const bool overlaps = (clipmapRing + 1U == terrain::sparseSdf::sparseSdfClipmapRingCount ||
                                    clipmapHalfExtent >= innerHalfExtentMeters) &&
                                   (clipmapRing == 0U || previousClipmapHalfExtent <= outerHalfExtentMeters);
             if (overlaps) {

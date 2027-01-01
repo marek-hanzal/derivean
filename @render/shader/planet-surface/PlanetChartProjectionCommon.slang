@@ -3,8 +3,9 @@
 // and Cascade Shadow Passes.
 #pragma once
 
+#include "chart-projection/PlanetChartGeometry.slang"
 #include "planet-surface/PlanetSurfaceUniforms.slang"
-#include "planet-surface/SurfaceMatterClassTable.slang"
+#include "surface-matter/SurfaceMatterClassTable.slang"
 
 struct TerrainDepthOnlyVertexOutput {
     precise float4 clipPosition : SV_Position;
@@ -20,22 +21,6 @@ float3 decodeOctahedralChartUnitNormal(float2 encodedNormal) {
         normal.z = folded.y;
     }
     return normalize(normal);
-}
-
-// Cancellation-free gnomonic projection from chart (east, south, elevation) to planet-anchor-projected space.
-float3 projectPlanetChartPointToAnchorMeters(float planetRadiusMeters, float2 chartMeters, float elevationMeters,
-                                             out float3 outwardUnitOut) {
-    const float safeRadiusMeters = max(planetRadiusMeters, 1.0);
-    const float2 scaledChart = chartMeters / safeRadiusMeters;
-    const float squaredOffset = dot(scaledChart, scaledChart);
-    const float lengthFactor = sqrt(1.0 + squaredOffset);
-    const float inverseLengthFactor = 1.0 / lengthFactor;
-    const float radialDropFactor = squaredOffset * inverseLengthFactor / (1.0 + lengthFactor);
-    outwardUnitOut = float3(scaledChart.x, 1.0, scaledChart.y) * inverseLengthFactor;
-    return float3(
-        (chartMeters.x + scaledChart.x * elevationMeters) * inverseLengthFactor,
-        elevationMeters - (safeRadiusMeters + elevationMeters) * radialDropFactor,
-        (chartMeters.y + scaledChart.y * elevationMeters) * inverseLengthFactor);
 }
 
 // Cancellation-free gnomonic projection shared bit-for-bit across depth-only, visibility, GPU meshlets, and Sparse SDF.

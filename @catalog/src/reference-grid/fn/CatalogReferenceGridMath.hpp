@@ -30,8 +30,8 @@ namespace derivean::catalog {
     if (!descriptor.isMacroLandscape) {
         return 0.0f;
     }
-    const render::meso_evolution::MesoEvolutionRecipe recipe =
-        render::meso_evolution::resolveMesoEvolutionRecipePreset(descriptor.macroReliefRegimeIndex);
+    const terrain::meso_evolution::MesoEvolutionRecipe recipe =
+        terrain::meso_evolution::resolveMesoEvolutionRecipePreset(descriptor.macroReliefRegimeIndex);
     if (recipe.standingWaterDatumMeters > 1.0f) {
         return recipe.standingWaterDatumMeters;
     }

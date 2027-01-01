@@ -68,7 +68,7 @@ bool CatalogTurntableRenderer::initialize(const render::device::GraphicsDevice& 
     SDL_GPUBufferCreateInfo stratigraphyBufferCreateDescription{};
     stratigraphyBufferCreateDescription.usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ;
     stratigraphyBufferCreateDescription.size =
-        static_cast<Uint32>(sizeof(render::sparseSdf::GpuColumnStratigraphyRecord));
+        static_cast<Uint32>(sizeof(terrain::sparseSdf::GpuColumnStratigraphyRecord));
     stratigraphyBuffer_ = SDL_CreateGPUBuffer(gpuDevice_, &stratigraphyBufferCreateDescription);
 
     SDL_GPUTransferBufferCreateInfo transferCreateDescription{};
@@ -105,7 +105,7 @@ void CatalogTurntableRenderer::shutdown() noexcept {
         }
     }
     releaseCatalogPrismaticColumnTargets(gpuDevice_, prismaticTargets_);
-    render::prismaticMeshlets::releasePrismaticColumnBufferResources(gpuDevice_, prismaticBuffers_);
+    terrain::prismaticMeshlets::releasePrismaticColumnBufferResources(gpuDevice_, prismaticBuffers_);
     if (specimenVolumeTexture_ != nullptr) {
         SDL_ReleaseGPUTexture(gpuDevice_, specimenVolumeTexture_);
         specimenVolumeTexture_ = nullptr;
@@ -185,7 +185,7 @@ bool CatalogTurntableRenderer::bakeSpecimenVolumeIfNeeded(SDL_GPUCommandBuffer* 
 bool CatalogTurntableRenderer::recordFrame(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture,
                                            const CatalogTurntableFrameUniforms& frameUniforms,
                                            const CatalogSpecimenGeologicalUniforms& geologicalUniforms,
-                                           const render::sparseSdf::GpuColumnStratigraphyRecord& stratigraphyRecord,
+                                           const terrain::sparseSdf::GpuColumnStratigraphyRecord& stratigraphyRecord,
                                            SDL_Rect turntableViewportRectangle) {
     if (gpuDevice_ == nullptr || commandBuffer == nullptr || colorTargetTexture == nullptr ||
         raymarchPipeline_ == nullptr || shadePipeline_ == nullptr || turntableViewportRectangle.w <= 0 ||

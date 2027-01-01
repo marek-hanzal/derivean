@@ -8,7 +8,7 @@ import sys
 
 
 MANIFEST_ENTRY_PATTERN = re.compile(
-    r'^    \{"([^"]+)",\s*(\d+)ULL,\s*(\d+)ULL,\s*derivean::render::EmbeddedResourceFilterKind::([A-Za-z0-9_]+)\},$',
+    r'^    \{"([^"]+)",\s*(\d+)ULL,\s*(\d+)ULL,\s*derivean::terrain::EmbeddedResourceFilterKind::([A-Za-z0-9_]+)\},$',
     re.MULTILINE,
 )
 TOTAL_SIZE_PATTERN = re.compile(r"\.totalUncompressedSizeBytes\s*=\s*(\d+)ULL,")
@@ -107,6 +107,25 @@ def verify_bundle(root: Path, binary: bytes, table_filename: str, expected_resou
     )
 
 
+def collect_terrain_resources(root: Path) -> dict[str, Path]:
+    extension = "metallib" if sys.platform == "darwin" else "dxil"
+    shaders = root / ".out" / "shaders" / "terrain" / ("metal" if sys.platform == "darwin" else "dxil")
+    return {
+        "shader/" + name: shaders / f"{name}.{extension}"
+        for name in (
+            "meso-evolution/MesoExtendedOperators.comp",
+            "meso-evolution/MesoHydraulicAndThermal.comp",
+            "meso-evolution/MesoMaskFinalize.comp",
+            "meso-evolution/MesoSurfaceTransportOperators.comp",
+            "meso-evolution/MesoTectonicAndStratigraphy.comp",
+            "prismatic-meshlets/BuildPrismaticColumnMeshlets.comp",
+            "sparse-sdf/BakeSparseSdfBricks.comp",
+            "sparse-sdf/EvaluateCollisionBubbleSdf.comp",
+            "sparse-sdf/UpdateSparseSdfIndirection.comp",
+        )
+    }
+
+
 def collect_render_resources(root: Path) -> dict[str, Path]:
     extension = "metallib" if sys.platform == "darwin" else "dxil"
     shaders = root / ".out" / "shaders" / ("metal" if sys.platform == "darwin" else "dxil")
@@ -141,11 +160,6 @@ def collect_render_resources(root: Path) -> dict[str, Path]:
             "hdr-bloom/HdrBloomDownsample.comp",
             "hdr-bloom/HdrBloomFullscreen.vert",
             "hdr-bloom/HdrBloomUpsample.frag",
-            "meso-evolution/MesoExtendedOperators.comp",
-            "meso-evolution/MesoHydraulicAndThermal.comp",
-            "meso-evolution/MesoMaskFinalize.comp",
-            "meso-evolution/MesoSurfaceTransportOperators.comp",
-            "meso-evolution/MesoTectonicAndStratigraphy.comp",
             "planet-surface/BakeAerialPerspectiveFroxels.comp",
             "planet-surface/BakeAtmosphereTransmittance.comp",
             "planet-surface/BakeClipmapOutgoingRadiance.comp",
@@ -160,7 +174,6 @@ def collect_render_resources(root: Path) -> dict[str, Path]:
             "planet-surface/SurfaceDepthOnly.frag",
             "planet-surface/VolumetricPlume.frag",
             "planet-surface/VolumetricPlume.vert",
-            "prismatic-meshlets/BuildPrismaticColumnMeshlets.comp",
             "prismatic-meshlets/PrismaticColumnMeshletDepthOnly.vert",
             "prismatic-meshlets/PrismaticColumnMeshletVisibility.frag",
             "prismatic-meshlets/PrismaticColumnMeshletVisibility.vert",
@@ -172,15 +185,12 @@ def collect_render_resources(root: Path) -> dict[str, Path]:
             "sdf-global-illumination/FilterSdfGlobalIllumination.comp",
             "sdf-global-illumination/TraceSdfGlobalIllumination.comp",
             "space-sky/BakeComputedMilkyWay.comp",
-            "sparse-sdf/BakeSparseSdfBricks.comp",
-            "sparse-sdf/EvaluateCollisionBubbleSdf.comp",
             "sparse-sdf/PretraceSparseSdfCone.comp",
             "sparse-sdf/RaymarchSparseSdfVisibility.comp",
             "sparse-sdf/RefineColumnarSharpSparseSdf.comp",
             "sparse-sdf/RefineFacetedSharpSparseSdf.comp",
             "sparse-sdf/ResolveSparseSdfVisibility.comp",
             "sparse-sdf/TraceSparseSdfConeLighting.comp",
-            "sparse-sdf/UpdateSparseSdfIndirection.comp",
             "temporal-antialiasing/GenerateTemporalMotionVectors.comp",
             "temporal-antialiasing/ResolveTemporalAntialiasing.comp",
             "thermal-globe/ThermalGlobe.frag",
@@ -286,6 +296,13 @@ if __name__ == "__main__":
             "SandboxResources.cpp",
             collect_sandbox_resources(repository_root),
         )
+
+    verify_bundle(
+        repository_root,
+        executable_bytes,
+        "TerrainResources.cpp",
+        collect_terrain_resources(repository_root),
+    )
 
     verify_bundle(
         repository_root,

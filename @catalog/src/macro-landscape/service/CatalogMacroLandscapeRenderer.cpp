@@ -39,7 +39,7 @@ bool CatalogMacroLandscapeRenderer::initialize(const render::device::GraphicsDev
         return false;
     }
 
-    if (!evolutionPipeline_.initialize(graphicsDevice, errorMessageOut)) {
+    if (!evolutionPipeline_.initialize(gpuDevice_, errorMessageOut)) {
         shutdown();
         return false;
     }
@@ -70,11 +70,11 @@ bool CatalogMacroLandscapeRenderer::initialize(const render::device::GraphicsDev
         return false;
     }
 
-    seedElevationTexture_ = render::meso_evolution::createMesoEvolutionStorageTexture(
+    seedElevationTexture_ = terrain::meso_evolution::createMesoEvolutionStorageTexture(
         gpuDevice_, SDL_GPU_TEXTUREFORMAT_R32_FLOAT, catalogMacroHeightfieldDimension);
-    seedMasksTexture_ = render::meso_evolution::createMesoEvolutionStorageTexture(
+    seedMasksTexture_ = terrain::meso_evolution::createMesoEvolutionStorageTexture(
         gpuDevice_, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, catalogMacroHeightfieldDimension);
-    normalOcclusionTexture_ = render::meso_evolution::createMesoEvolutionStorageTexture(
+    normalOcclusionTexture_ = terrain::meso_evolution::createMesoEvolutionStorageTexture(
         gpuDevice_, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, catalogMacroHeightfieldDimension);
 
     const auto createGpuBuffer = [&](SDL_GPUBufferUsageFlags usage, std::uint32_t byteSize) -> SDL_GPUBuffer* {
@@ -276,15 +276,15 @@ bool CatalogMacroLandscapeRenderer::bakeMacroCachesIfNeeded(SDL_GPUCommandBuffer
         SDL_EndGPUComputePass(heightfieldPass);
     }
 
-    const render::meso_evolution::MesoEvolutionRecipe recipe =
-        render::meso_evolution::resolveMesoEvolutionRecipePreset(requestedRegimeIndex);
+    const terrain::meso_evolution::MesoEvolutionRecipe recipe =
+        terrain::meso_evolution::resolveMesoEvolutionRecipePreset(requestedRegimeIndex);
     if (!evolutionPipeline_.recordEvolutionBake(commandBuffer, recipe,
                                                 usesExternalAnalyticalSeed ? seedElevationTexture_ : nullptr,
                                                 usesExternalAnalyticalSeed ? seedMasksTexture_ : nullptr)) {
         return false;
     }
 
-    const render::meso_evolution::MesoEvolutionOutputs evolutionOutputs = evolutionPipeline_.outputs();
+    const terrain::meso_evolution::MesoEvolutionOutputs evolutionOutputs = evolutionPipeline_.outputs();
     SDL_GPUStorageTextureReadWriteBinding normalOcclusionBinding{
         .texture = normalOcclusionTexture_, .mip_level = 0U, .layer = 0U, .cycle = true};
     SDL_GPUComputePass* occlusionPass =
@@ -327,7 +327,7 @@ bool CatalogMacroLandscapeRenderer::recordAdaptiveQuadtreePasses(SDL_GPUCommandB
         return true;
     }
 
-    const render::meso_evolution::MesoEvolutionOutputs evolutionOutputs = evolutionPipeline_.outputs();
+    const terrain::meso_evolution::MesoEvolutionOutputs evolutionOutputs = evolutionPipeline_.outputs();
     std::array<SDL_GPUTextureSamplerBinding, 2U> subdivideSamplers{{
         {.texture = evolutionOutputs.elevationMetersTexture, .sampler = nearestClampSampler_},
         {.texture = evolutionOutputs.legacyMacroMasksTexture, .sampler = linearClampSampler_},
@@ -443,7 +443,7 @@ bool CatalogMacroLandscapeRenderer::recordFrame(SDL_GPUCommandBuffer* commandBuf
     SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &effectiveUniforms, sizeof(effectiveUniforms));
     SDL_DrawGPUPrimitives(renderPass, 3U, 1U, 0U, 0U);
 
-    const render::meso_evolution::MesoEvolutionOutputs evolutionOutputs = evolutionPipeline_.outputs();
+    const terrain::meso_evolution::MesoEvolutionOutputs evolutionOutputs = evolutionPipeline_.outputs();
     SDL_BindGPUGraphicsPipeline(renderPass, landscapePipeline_);
     std::array<SDL_GPUTextureSamplerBinding, 3U> terrainSamplers{{
         {.texture = evolutionOutputs.elevationMetersTexture, .sampler = nearestClampSampler_},

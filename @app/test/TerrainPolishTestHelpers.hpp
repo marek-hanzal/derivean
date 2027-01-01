@@ -171,7 +171,7 @@ struct BandABHandoffSeamMetrics {
     render::device::GraphicsDevice& graphicsDevice,
     const render::sparseSdf::SparseSignedDistanceRenderer& signedDistanceRenderer,
     const engine::surfaceExplorer::LocalSignedDistanceCollisionField& collisionField) {
-    using namespace render::sparseSdf;
+    using namespace terrain::sparseSdf;
     BrickCollisionParityMetrics metrics{};
     SDL_GPUDevice* device = graphicsDevice.deviceHandle();
     SDL_GPUTexture* brickAtlas = signedDistanceRenderer.brickAtlasTexture();

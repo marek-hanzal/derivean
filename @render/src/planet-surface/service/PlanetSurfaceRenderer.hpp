@@ -169,7 +169,7 @@ class PlanetSurfaceRenderer {
         const bool surfelsActive = surfaceResourcesInitialized_ && gpuSurfelRenderer_.isActiveForCurrentFrame();
         return PlanetSurfaceRendererTelemetry{
             .brickPoolUsedCount = surfaceResourcesInitialized_ ? sparseSignedDistanceRenderer_.activeBrickCount() : 0U,
-            .brickPoolCapacityCount = sparseSdf::sparseSdfTotalBrickSlotCapacity,
+            .brickPoolCapacityCount = terrain::sparseSdf::sparseSdfTotalBrickSlotCapacity,
             .activeMeshletCount = surfaceResourcesInitialized_ ? gpuTerrainMeshletRenderer_.totalMeshletCount() : 0U,
             .activeSurfelBrickCount = surfelsActive ? gpuSurfelRenderer_.activeBrickCount() : 0U,
             .activeSurfelCount = surfelsActive ? gpuSurfelRenderer_.maximumActiveSurfelCapacity() : 0U,

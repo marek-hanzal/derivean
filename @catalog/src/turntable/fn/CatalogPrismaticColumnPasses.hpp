@@ -114,10 +114,10 @@ inline void releaseCatalogPrismaticColumnTargets(SDL_GPUDevice* gpuDevice,
 
 [[nodiscard]] inline bool recordCatalogPrismaticColumnBuildPass(
     SDL_GPUDevice* gpuDevice, SDL_GPUCommandBuffer* commandBuffer, SDL_GPUComputePipeline* buildColumnsPipeline,
-    const render::prismaticMeshlets::PrismaticColumnMeshletBufferResources& buffers,
+    const terrain::prismaticMeshlets::PrismaticColumnMeshletBufferResources& buffers,
     const CatalogTurntableFrameUniforms& frameUniforms, const CatalogSpecimenGeologicalUniforms& geologicalUniforms,
     const CatalogPrismaticColumnsUniforms& prismaticUniforms) noexcept {
-    if (!render::prismaticMeshlets::resetPrismaticColumnIndirectDrawCommand(gpuDevice, commandBuffer, buffers)) {
+    if (!terrain::prismaticMeshlets::resetPrismaticColumnIndirectDrawCommand(gpuDevice, commandBuffer, buffers)) {
         return false;
     }
     const std::array<SDL_GPUStorageBufferReadWriteBinding, 3U> writeBindings{{
@@ -143,7 +143,7 @@ inline void releaseCatalogPrismaticColumnTargets(SDL_GPUDevice* gpuDevice,
 [[nodiscard]] inline bool recordCatalogPrismaticColumnRasterAndResolvePasses(
     SDL_GPUCommandBuffer* commandBuffer, SDL_GPUSampler* nearestClampSampler, SDL_GPUGraphicsPipeline* shadowPipeline,
     SDL_GPUGraphicsPipeline* visibilityPipeline, SDL_GPUComputePipeline* resolveColumnsPipeline,
-    const render::prismaticMeshlets::PrismaticColumnMeshletBufferResources& buffers,
+    const terrain::prismaticMeshlets::PrismaticColumnMeshletBufferResources& buffers,
     const CatalogPrismaticColumnTargets& targets, SDL_GPUBuffer* geometrySampleBuffer,
     const CatalogTurntableFrameUniforms& frameUniforms, const CatalogSpecimenGeologicalUniforms& geologicalUniforms,
     const CatalogPrismaticColumnsUniforms& prismaticUniforms, std::uint32_t viewportWidth,

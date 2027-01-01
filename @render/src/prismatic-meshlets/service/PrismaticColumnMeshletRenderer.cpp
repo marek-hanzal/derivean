@@ -21,12 +21,14 @@
 namespace derivean::render::prismaticMeshlets {
 namespace {
 
+using namespace terrain::prismaticMeshlets;
+
 [[nodiscard]] float positiveFraction(float value) noexcept {
     return value - std::floor(value);
 }
 
 // Matches Slang computeWorldLockedCoolingPlaneUnits(grid, shearedChartXZ, cellSpacingMeters) for CPU grid centering.
-[[nodiscard]] glm::vec2 computeWorldLockedCoolingPlaneUnitsOnHost(const sparseSdf::SparseSdfGridUniforms& grid,
+[[nodiscard]] glm::vec2 computeWorldLockedCoolingPlaneUnitsOnHost(const terrain::sparseSdf::SparseSdfGridUniforms& grid,
                                                                   glm::vec2 shearedChartXZ,
                                                                   float cellSpacingMeters) noexcept {
     const float inverseSpacing = 1.0f / std::max(cellSpacingMeters, 0.20f);
@@ -61,10 +63,10 @@ namespace {
     return {anchorEastCycles + localEastMeters * inverseSpacing, anchorSouthCycles + localSouthMeters * inverseSpacing};
 }
 
-[[nodiscard]] bool findActiveColumnarSpacingMeters(const sparseSdf::ColumnContextClipmapState& clipmapState,
+[[nodiscard]] bool findActiveColumnarSpacingMeters(const terrain::sparseSdf::ColumnContextClipmapState& clipmapState,
                                                    float& spacingMetersOut) noexcept {
     spacingMetersOut = 1.0f;
-    for (const sparseSdf::GpuGeologicalStackRecipe& recipe : clipmapState.gpuRecipes) {
+    for (const terrain::sparseSdf::GpuGeologicalStackRecipe& recipe : clipmapState.gpuRecipes) {
         if (recipe.pass4ColumnarCooling.x > 0.15f) {
             const float cellRadiusMeters = std::clamp(recipe.pass4ColumnarCooling.y, 0.25f, 1.10f);
             spacingMetersOut = cellRadiusMeters * 1.94f;
@@ -74,7 +76,7 @@ namespace {
     return false;
 }
 
-void populateGridOriginAndDimensions(const sparseSdf::SparseSdfGridUniforms& gridUniforms,
+void populateGridOriginAndDimensions(const terrain::sparseSdf::SparseSdfGridUniforms& gridUniforms,
                                      const glm::vec2& observerHorizontalMeters, float referenceSpacingMeters,
                                      float searchRadiusMeters,
                                      PrismaticColumnBuildUniforms& buildUniformsInOut) noexcept {
@@ -134,8 +136,8 @@ void PrismaticColumnMeshletRenderer::finishSubmission(bool wasSubmitted) noexcep
 }
 
 bool PrismaticColumnMeshletRenderer::prepareAndBuildFrame(
-    SDL_GPUCommandBuffer* commandBuffer, const sparseSdf::SparseSdfGridUniforms& gridUniforms,
-    const sparseSdf::ColumnContextClipmapState& clipmapState, SDL_GPUBuffer* columnContextClipmapBuffer,
+    SDL_GPUCommandBuffer* commandBuffer, const terrain::sparseSdf::SparseSdfGridUniforms& gridUniforms,
+    const terrain::sparseSdf::ColumnContextClipmapState& clipmapState, SDL_GPUBuffer* columnContextClipmapBuffer,
     SDL_GPUBuffer* stackRecipesBuffer, const world::PlanetSurfaceUniforms& surfaceUniforms, bool bandAActive) noexcept {
     activeForCurrentFrame_ = false;
     lastBuildEncodeMilliseconds_ = 0.0;
@@ -180,7 +182,7 @@ bool PrismaticColumnMeshletRenderer::prepareAndBuildFrame(
         referenceSpacingMeters, productionPrismaticColumnInnerRadiusMeters,
         productionPrismaticColumnOuterFadeStartMeters, productionPrismaticColumnOuterFadeEndMeters};
     baseUniforms.capacityAndPassFlags = {bufferResources_.capacityColumnCount, 0U, planetSeed, 0U};
-    baseUniforms.planetRadiusAndReserved = {gridUniforms.chartEastWorldAndRadius.w, 0.0f, 0.0f, 0.0f};
+    baseUniforms.eyeMetersAndRadius = surfaceUniforms.eyeMetersAndRadius;
 
     const std::array<SDL_GPUBuffer*, 2U> readOnlyBuffers{columnContextClipmapBuffer, stackRecipesBuffer};
     const auto dispatchBuildBand = [&](std::uint32_t passMode, float searchRadiusMeters, bool cycleOutput) noexcept {
@@ -201,8 +203,7 @@ bool PrismaticColumnMeshletRenderer::prepareAndBuildFrame(
         SDL_BindGPUComputePipeline(buildPass, pipelines_.buildColumnsPipeline);
         SDL_BindGPUComputeStorageBuffers(buildPass, 0U, readOnlyBuffers.data(), 2U);
         SDL_PushGPUComputeUniformData(commandBuffer, 0U, &gridUniforms, sizeof(gridUniforms));
-        SDL_PushGPUComputeUniformData(commandBuffer, 1U, &surfaceUniforms, sizeof(surfaceUniforms));
-        SDL_PushGPUComputeUniformData(commandBuffer, 2U, &passUniforms, sizeof(passUniforms));
+        SDL_PushGPUComputeUniformData(commandBuffer, 1U, &passUniforms, sizeof(passUniforms));
         const auto groupCountX = static_cast<std::uint32_t>((passUniforms.cellGridOriginAndDimensions.z + 7) / 8);
         const auto groupCountY = static_cast<std::uint32_t>((passUniforms.cellGridOriginAndDimensions.w + 7) / 8);
         SDL_DispatchGPUCompute(buildPass, groupCountX, groupCountY, 1U);
@@ -226,7 +227,7 @@ bool PrismaticColumnMeshletRenderer::prepareAndBuildFrame(
 
 void PrismaticColumnMeshletRenderer::attachVisibilityChannelBindings(
     visibilityBuffer::VisibilityChannelBindings& bindingsInOut, SDL_GPUBuffer* columnContextClipmapBuffer,
-    const sparseSdf::SparseSdfGridUniforms& gridUniforms) const noexcept {
+    const terrain::sparseSdf::SparseSdfGridUniforms& gridUniforms) const noexcept {
     if (!activeForCurrentFrame_ || bufferResources_.verticesBuffer == nullptr ||
         bufferResources_.staticIndexBuffer == nullptr || bufferResources_.instancesBuffer == nullptr ||
         columnContextClipmapBuffer == nullptr) {

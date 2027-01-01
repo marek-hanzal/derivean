@@ -32,7 +32,7 @@ struct SurfaceClipmapBakeResources {
     SDL_GPUCommandBuffer* commands, const SurfaceClipmapBakeResources& resources,
     const std::array<SurfaceClipmapRingState, surfaceClipmapRingCount>& rings, const SurfaceClipmapUniforms& uniforms,
     std::uint32_t dirtyRingMask, double radiusMeters, SDL_GPUBuffer* columnContextClipmapBuffer,
-    const sparseSdf::SparseSdfGridUniforms& gridUniforms) noexcept {
+    const terrain::sparseSdf::SparseSdfGridUniforms& gridUniforms) noexcept {
     if (commands == nullptr || resources.terrainBakePipeline == nullptr || resources.heightEmissionTexture == nullptr ||
         resources.albedoTexture == nullptr || columnContextClipmapBuffer == nullptr || dirtyRingMask == 0U) {
         return true;

@@ -10,9 +10,9 @@ namespace derivean::catalog {
 
 // Matches Slang CatalogSpecimenGeologicalUniforms (800 bytes, 50 x 16B std140 aligned).
 struct alignas(16) CatalogSpecimenGeologicalUniforms {
-    render::sparseSdf::SparseSdfGridUniforms grid{};
-    render::sparseSdf::GpuColumnContextCell columnContext{};
-    render::sparseSdf::GpuGeologicalStackRecipe recipe{};
+    terrain::sparseSdf::SparseSdfGridUniforms grid{};
+    terrain::sparseSdf::GpuColumnContextCell columnContext{};
+    terrain::sparseSdf::GpuGeologicalStackRecipe recipe{};
 };
 
 static_assert(sizeof(CatalogSpecimenGeologicalUniforms) == 800U && alignof(CatalogSpecimenGeologicalUniforms) == 16U);

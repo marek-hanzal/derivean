@@ -22,6 +22,8 @@
 
 namespace derivean::render::sparseSdf::detail {
 
+using namespace terrain::sparseSdf;
+
 struct SparseSdfGpuResourceBundle {
     SDL_GPUTexture* brickAtlasTexture = nullptr;
     SDL_GPUTexture* indirectionClipmapTexture = nullptr;
@@ -281,7 +283,7 @@ inline void releaseSparseSdfGpuResources(SDL_GPUDevice* device, SparseSdfGpuReso
         }
     }
 
-    bundle.updateIndirectionPipeline = graphicsDevice.acquireCachedComputePipeline({
+    bundle.updateIndirectionPipeline = graphicsDevice.acquireCachedTerrainComputePipeline({
         .resourcePath = "shader/sparse-sdf/UpdateSparseSdfIndirection.comp",
         .readOnlyStorageBufferCount = 1U,
         .readWriteStorageTextureCount = 1U,
@@ -290,7 +292,7 @@ inline void releaseSparseSdfGpuResources(SDL_GPUDevice* device, SparseSdfGpuReso
         .threadCountY = 1U,
         .threadCountZ = 1U,
     });
-    bundle.bakeBricksPipeline = graphicsDevice.acquireCachedComputePipeline({
+    bundle.bakeBricksPipeline = graphicsDevice.acquireCachedTerrainComputePipeline({
         .resourcePath = "shader/sparse-sdf/BakeSparseSdfBricks.comp",
         .readOnlyStorageBufferCount = 4U,
         .readWriteStorageTextureCount = 1U,
@@ -299,7 +301,7 @@ inline void releaseSparseSdfGpuResources(SDL_GPUDevice* device, SparseSdfGpuReso
         .threadCountY = 9U,
         .threadCountZ = 1U,
     });
-    bundle.evaluateCollisionBubblePipeline = graphicsDevice.acquireCachedComputePipeline({
+    bundle.evaluateCollisionBubblePipeline = graphicsDevice.acquireCachedTerrainComputePipeline({
         .resourcePath = "shader/sparse-sdf/EvaluateCollisionBubbleSdf.comp",
         .readOnlyStorageBufferCount = 3U,
         .readWriteStorageBufferCount = 1U,

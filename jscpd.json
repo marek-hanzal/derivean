@@ -11,6 +11,8 @@
     "@world/src",
     "@simulation/src",
     "@engine/src",
+    "@terrain/src",
+    "@terrain/shader",
     "@render/src",
     "@render/shader",
     "@app/src",

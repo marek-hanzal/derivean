@@ -8,6 +8,6 @@
 namespace derivean::application {
 
 [[nodiscard]] ApplicationResourceView findApplicationResource(std::string_view resourcePath) noexcept;
-[[nodiscard]] render::EmbeddedResourceBundleMetrics applicationResourceBundleMetrics() noexcept;
+[[nodiscard]] terrain::EmbeddedResourceBundleMetrics applicationResourceBundleMetrics() noexcept;
 
 } // namespace derivean::application

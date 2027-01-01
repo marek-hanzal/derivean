@@ -82,7 +82,7 @@ run = [
 description = "Format all C++ sources and tests according to .clang-format"
 dir = "{{ config_root }}"
 run = """
-find @core/src @world/src @simulation/src @simulation/test @engine/src @engine/test @render/src @app/src @app/test @catalog/src @sandbox/src -type f \\( -name '*.cpp' -o -name '*.hpp' \\) -print0 | xargs -0 clang-format --style=file:.clang-format -i
+find @core/src @world/src @simulation/src @simulation/test @engine/src @engine/test @terrain/src @render/src @app/src @app/test @catalog/src @sandbox/src -type f \\( -name '*.cpp' -o -name '*.hpp' \\) -print0 | xargs -0 clang-format --style=file:.clang-format -i
 """
 
 [tasks.format.tools."github:llvm/llvm-project"]
@@ -102,7 +102,7 @@ strip_components = 1
 description = "Verify all C++ sources and tests match .clang-format without modifying files"
 dir = "{{ config_root }}"
 run = """
-find @core/src @world/src @simulation/src @simulation/test @engine/src @engine/test @render/src @app/src @app/test @catalog/src @sandbox/src -type f \\( -name '*.cpp' -o -name '*.hpp' \\) -print0 | xargs -0 clang-format --style=file:.clang-format --dry-run --Werror
+find @core/src @world/src @simulation/src @simulation/test @engine/src @engine/test @terrain/src @render/src @app/src @app/test @catalog/src @sandbox/src -type f \\( -name '*.cpp' -o -name '*.hpp' \\) -print0 | xargs -0 clang-format --style=file:.clang-format --dry-run --Werror
 """
 
 [tasks.format-check.tools."github:llvm/llvm-project"]

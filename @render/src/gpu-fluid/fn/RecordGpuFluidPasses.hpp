@@ -26,7 +26,7 @@ namespace derivean::render::gpuFluid {
 [[nodiscard]] inline bool recordGpuFluidSynthesisPass(SDL_GPUCommandBuffer* commandBuffer,
                                                       const GpuFluidPipelineSet& pipelines,
                                                       const GpuFluidBufferResources& resources,
-                                                      const sparseSdf::SparseSdfGridUniforms& gridUniforms,
+                                                      const terrain::sparseSdf::SparseSdfGridUniforms& gridUniforms,
                                                       const GpuFluidMeshletBuildUniforms& buildUniforms,
                                                       SDL_GPUBuffer* columnContextClipmapBuffer) noexcept {
     const std::uint32_t dispatchCount = std::bit_cast<std::uint32_t>(buildUniforms.planetRadiusAndReserved.y);

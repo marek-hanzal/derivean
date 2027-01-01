@@ -1,7 +1,7 @@
 #pragma once
 
-#include "device/schema/ComputePipelineSpecification.hpp"
 #include "device/schema/ShaderLoadSpecification.hpp"
+#include "resource/schema/EmbeddedComputePipelineSpecification.hpp"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_gpu.h>
@@ -32,8 +32,12 @@ class GraphicsDevice {
         decltype(&SDL_CreateGPUTexture) createTexture = SDL_CreateGPUTexture);
 
     SDL_GPUShader* createEmbeddedShader(const ShaderLoadSpecification& specification) const;
-    SDL_GPUComputePipeline* createEmbeddedComputePipeline(const ComputePipelineSpecification& specification) const;
-    SDL_GPUComputePipeline* acquireCachedComputePipeline(const ComputePipelineSpecification& specification) const;
+    SDL_GPUComputePipeline* createEmbeddedComputePipeline(
+        const terrain::EmbeddedComputePipelineSpecification& specification) const;
+    SDL_GPUComputePipeline* acquireCachedComputePipeline(
+        const terrain::EmbeddedComputePipelineSpecification& specification) const;
+    SDL_GPUComputePipeline* acquireCachedTerrainComputePipeline(
+        const terrain::EmbeddedComputePipelineSpecification& specification) const;
 
     SDL_GPUGraphicsPipeline* acquireCachedGraphicsPipeline(
         std::string_view cacheName, SDL_GPUTextureFormat colorFormat,

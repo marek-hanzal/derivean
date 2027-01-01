@@ -54,7 +54,7 @@ rule("embed-application-resources")
             end
         end
 
-        import("EmbedResourceBundle", {rootdir = path.join(applicationDirectory, "../@render/xmake")})
+        import("EmbedResourceBundle", {rootdir = path.join(applicationDirectory, "../@terrain/xmake")})
         EmbedResourceBundle.generateEmbeddedResourceBundle({
             target = target,
             bundleName = "ApplicationResources",
@@ -63,7 +63,7 @@ rule("embed-application-resources")
             lookupFunctionName = "findApplicationResource",
             lookupReturnType = "ApplicationResourceView",
             metricsFunctionName = "applicationResourceBundleMetrics",
-            metricsReturnType = "render::EmbeddedResourceBundleMetrics",
+            metricsReturnType = "terrain::EmbeddedResourceBundleMetrics",
             generatorLabel = "@app/xmake.lua",
             embeddedOutputPath = embeddedOutputPath,
             compressedOutputPath = path.join(applicationDirectory, "../.out/embedded/ApplicationResources.zst"),

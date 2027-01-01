@@ -264,7 +264,7 @@ struct CollisionFieldReliefMetrics {
 
 [[nodiscard]] inline CollisionFieldReliefMetrics analyzeCollisionFieldReliefAndProtrusion(
     const engine::surfaceExplorer::LocalSignedDistanceCollisionField& field,
-    const render::sparseSdf::ColumnContextClipmapState& clipmapState) {
+    const terrain::sparseSdf::ColumnContextClipmapState& clipmapState) {
     CollisionFieldReliefMetrics metrics{};
     if (!field.isReady() || clipmapState.cpuCells.empty() || !clipmapState.rings[0].initialized) {
         return metrics;

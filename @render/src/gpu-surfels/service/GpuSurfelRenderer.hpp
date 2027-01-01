@@ -112,7 +112,7 @@ class GpuSurfelRenderer final {
     double lastRasterEncodeMilliseconds_ = 0.0;
 
     std::vector<GpuSurfelBrickMetadata> scratchActiveBricks_;
-    std::vector<sparseSdf::SparseSdfBrickBakeJob> scratchFullScatterJobs_;
+    std::vector<terrain::sparseSdf::SparseSdfBrickBakeJob> scratchFullScatterJobs_;
 };
 
 } // namespace gpuSurfels

@@ -24,9 +24,9 @@ namespace derivean::render::gpuSurfels {
         return true;
     }
     const auto clampedCount = static_cast<std::uint32_t>(
-        std::min<std::size_t>(activeBricks.size(), sparseSdf::sparseSdfTotalBrickSlotCapacity));
+        std::min<std::size_t>(activeBricks.size(), terrain::sparseSdf::sparseSdfTotalBrickSlotCapacity));
     const std::uint32_t byteCount = clampedCount * static_cast<std::uint32_t>(sizeof(GpuSurfelBrickMetadata));
-    return sparseSdf::detail::uploadContiguousBufferViaTransfer(
+    return terrain::sparseSdf::detail::uploadContiguousBufferViaTransfer(
         device, commandBuffer, resources.brickMetadataTransferBuffer, resources.brickMetadataBuffer, 0U,
         activeBricks.data(), byteCount, true);
 }
@@ -36,8 +36,8 @@ namespace derivean::render::gpuSurfels {
     const GpuSurfelBufferResources& resources, SDL_GPUSampler* linearClampSampler, SDL_GPUTexture* brickAtlasTexture,
     SDL_GPUTexture* indirectionClipmapTexture, SDL_GPUBuffer* columnContextClipmapBuffer,
     SDL_GPUBuffer* stackRecipesBuffer, SDL_GPUBuffer* stratigraphyRecordsBuffer,
-    const sparseSdf::SparseSdfGridUniforms& gridUniforms,
-    std::span<const sparseSdf::SparseSdfBrickBakeJob> scatterJobs) noexcept {
+    const terrain::sparseSdf::SparseSdfGridUniforms& gridUniforms,
+    std::span<const terrain::sparseSdf::SparseSdfBrickBakeJob> scatterJobs) noexcept {
     if (scatterJobs.empty()) {
         return true;
     }
@@ -49,11 +49,11 @@ namespace derivean::render::gpuSurfels {
 
     std::size_t jobOffset = 0U;
     while (jobOffset < scatterJobs.size()) {
-        const auto batchCount = static_cast<std::uint32_t>(
-            std::min<std::size_t>(scatterJobs.size() - jobOffset, sparseSdf::sparseSdfMaximumBakeJobsPerDispatch));
+        const auto batchCount = static_cast<std::uint32_t>(std::min<std::size_t>(
+            scatterJobs.size() - jobOffset, terrain::sparseSdf::sparseSdfMaximumBakeJobsPerDispatch));
         const std::uint32_t byteCount =
-            batchCount * static_cast<std::uint32_t>(sizeof(sparseSdf::SparseSdfBrickBakeJob));
-        if (!sparseSdf::detail::uploadContiguousBufferViaTransfer(
+            batchCount * static_cast<std::uint32_t>(sizeof(terrain::sparseSdf::SparseSdfBrickBakeJob));
+        if (!terrain::sparseSdf::detail::uploadContiguousBufferViaTransfer(
                 device, commandBuffer, resources.scatterJobsTransferBuffer, resources.scatterJobsBuffer, 0U,
                 scatterJobs.data() + jobOffset, byteCount, true)) {
             return false;

@@ -67,17 +67,18 @@ namespace derivean::render::gpuMeshlets {
         const double ringHalfExtent = static_cast<double>(halfGrid) * meshletEdge;
         bool clipmapOverlapDirty = false;
         if (dirtyClipmapRingMask != 0U) {
-            for (std::uint32_t clipmapRing = 0U; clipmapRing < sparseSdf::sparseSdfClipmapRingCount; ++clipmapRing) {
+            for (std::uint32_t clipmapRing = 0U; clipmapRing < terrain::sparseSdf::sparseSdfClipmapRingCount;
+                 ++clipmapRing) {
                 if ((dirtyClipmapRingMask & (1U << clipmapRing)) == 0U) {
                     continue;
                 }
                 const double clipmapHalfExtent =
-                    0.5 * static_cast<double>(sparseSdf::sparseSdfClipmapRingSide) *
-                    static_cast<double>(sparseSdf::sparseSdfClipmapRingCellSpacingsMeters[clipmapRing]);
+                    0.5 * static_cast<double>(terrain::sparseSdf::sparseSdfClipmapRingSide) *
+                    static_cast<double>(terrain::sparseSdf::sparseSdfClipmapRingCellSpacingsMeters[clipmapRing]);
                 const double innerHalfExtent = ringIndex > 0U ? (0.5 * ringHalfExtent) : 0.0;
                 if (clipmapHalfExtent >= innerHalfExtent * 0.85 &&
-                    (clipmapRing + 1U == sparseSdf::sparseSdfClipmapRingCount ||
-                     static_cast<double>(sparseSdf::sparseSdfClipmapRingCellSpacingsMeters[clipmapRing]) <=
+                    (clipmapRing + 1U == terrain::sparseSdf::sparseSdfClipmapRingCount ||
+                     static_cast<double>(terrain::sparseSdf::sparseSdfClipmapRingCellSpacingsMeters[clipmapRing]) <=
                          ringHalfExtent)) {
                     clipmapOverlapDirty = true;
                     break;

@@ -14,7 +14,7 @@ namespace derivean::render::interfaceBackend {
 // Rml::FileInterface reading from a primary embedded resource table with fallback to render resources (fonts).
 class EmbeddedInterfaceFileBackend final : public Rml::FileInterface {
   public:
-    using ResourceLookupFunction = EmbeddedResourceView (*)(std::string_view) noexcept;
+    using ResourceLookupFunction = terrain::EmbeddedResourceView (*)(std::string_view) noexcept;
 
     explicit EmbeddedInterfaceFileBackend(ResourceLookupFunction primaryLookup = findEmbeddedRenderResource,
                                           ResourceLookupFunction fallbackLookup = findEmbeddedRenderResource) noexcept

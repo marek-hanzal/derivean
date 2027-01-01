@@ -3,6 +3,7 @@
 #include "resource/fn/ApplicationResources.hpp"
 #include "resource/fn/DecodeSixteenBitDeltaFilter.hpp"
 #include "resource/fn/EmbeddedResources.hpp"
+#include "resource/fn/EmbeddedTerrainResources.hpp"
 #include "resource/service/EmbeddedResourceBundle.hpp"
 
 #include <array>
@@ -63,7 +64,7 @@ constexpr std::size_t expectedCoronaVolumeByteCount = 6'291'456U;
 
     const std::vector<std::uint8_t> encodedBytes = encodeSecondOrderSixteenBitDeltaByteSplitForTest(samples);
     std::vector<std::uint8_t> decodedBytes(expectedRawBytes.size(), 0U);
-    if (!render::decodeSecondOrderSixteenBitDeltaByteSplit(encodedBytes, decodedBytes) ||
+    if (!terrain::decodeSecondOrderSixteenBitDeltaByteSplit(encodedBytes, decodedBytes) ||
         decodedBytes != expectedRawBytes) {
         std::fprintf(stderr, "[embedded-resources] Sixteen-bit delta byte-split round-trip failed.\n");
         return false;
@@ -71,7 +72,7 @@ constexpr std::size_t expectedCoronaVolumeByteCount = 6'291'456U;
 
     const std::array<std::uint8_t, 3U> oddInput{1U, 2U, 3U};
     std::array<std::uint8_t, 3U> oddOutput{};
-    if (render::decodeSecondOrderSixteenBitDeltaByteSplit(oddInput, oddOutput)) {
+    if (terrain::decodeSecondOrderSixteenBitDeltaByteSplit(oddInput, oddOutput)) {
         std::fprintf(stderr, "[embedded-resources] Odd byte size was unexpectedly accepted.\n");
         return false;
     }
@@ -80,17 +81,17 @@ constexpr std::size_t expectedCoronaVolumeByteCount = 6'291'456U;
 
 [[nodiscard]] bool verifyCorruptedBundleRejection() {
     static constexpr std::array<std::uint8_t, 4U> invalidFrameBytes{0xDEU, 0xADU, 0xBEU, 0xEFU};
-    static constexpr std::array<render::EmbeddedResourceManifestEntry, 1U> manifestEntries{{
-        {"broken/entry.bin", 0U, 16U, render::EmbeddedResourceFilterKind::None},
+    static constexpr std::array<terrain::EmbeddedResourceManifestEntry, 1U> manifestEntries{{
+        {"broken/entry.bin", 0U, 16U, terrain::EmbeddedResourceFilterKind::None},
     }};
-    const render::EmbeddedResourceBundle corruptedBundle(render::EmbeddedResourceBundleDescriptor{
+    const terrain::EmbeddedResourceBundle corruptedBundle(terrain::EmbeddedResourceBundleDescriptor{
         .bundleName = "CorruptedTestBundle",
         .compressedBytes = invalidFrameBytes,
         .totalUncompressedSizeBytes = 16U,
         .manifestEntries = manifestEntries,
     });
-    const render::EmbeddedResourceBundleMetrics bundleMetrics = corruptedBundle.metrics();
-    const render::EmbeddedResourceView missingView = corruptedBundle.findResource("broken/entry.bin");
+    const terrain::EmbeddedResourceBundleMetrics bundleMetrics = corruptedBundle.metrics();
+    const terrain::EmbeddedResourceView missingView = corruptedBundle.findResource("broken/entry.bin");
     return !bundleMetrics.decompressionSucceeded && missingView.isEmpty();
 }
 
@@ -119,11 +120,11 @@ constexpr std::size_t expectedCoronaVolumeByteCount = 6'291'456U;
     compressedBytes.insert(compressedBytes.end(), secondCompressedFrame.begin(),
                            secondCompressedFrame.begin() + static_cast<std::ptrdiff_t>(secondCompressedSize));
 
-    const std::array<render::EmbeddedResourceManifestEntry, 2U> manifestEntries{{
-        {"alpha.bin", 0U, firstPayload.size(), render::EmbeddedResourceFilterKind::None},
-        {"beta.bin", secondOffset, secondPayload.size(), render::EmbeddedResourceFilterKind::None},
+    const std::array<terrain::EmbeddedResourceManifestEntry, 2U> manifestEntries{{
+        {"alpha.bin", 0U, firstPayload.size(), terrain::EmbeddedResourceFilterKind::None},
+        {"beta.bin", secondOffset, secondPayload.size(), terrain::EmbeddedResourceFilterKind::None},
     }};
-    const render::EmbeddedResourceBundle concurrentBundle(render::EmbeddedResourceBundleDescriptor{
+    const terrain::EmbeddedResourceBundle concurrentBundle(terrain::EmbeddedResourceBundleDescriptor{
         .bundleName = "ConcurrentTestBundle",
         .compressedBytes = compressedBytes,
         .totalUncompressedSizeBytes = solidPayload.size(),
@@ -138,7 +139,7 @@ constexpr std::size_t expectedCoronaVolumeByteCount = 6'291'456U;
     for (std::size_t workerIndex = 0U; workerIndex < workerCount; ++workerIndex) {
         workers.emplace_back([&]() {
             startGate.arrive_and_wait();
-            const render::EmbeddedResourceView alphaView = concurrentBundle.findResource("alpha.bin");
+            const terrain::EmbeddedResourceView alphaView = concurrentBundle.findResource("alpha.bin");
             const std::span<const std::byte> betaBytes = concurrentBundle.findResourceBytes("beta.bin");
             const bool alphaOk = !alphaView.isEmpty() && isSixteenByteAligned(alphaView.dataPointer) &&
                                  alphaView.byteCount == firstPayload.size() &&
@@ -159,19 +160,25 @@ constexpr std::size_t expectedCoronaVolumeByteCount = 6'291'456U;
 } // namespace
 
 bool verifyEmbeddedResourceBundles(render::device::GraphicsDevice&) {
-    const render::EmbeddedResourceBundleMetrics renderMetrics = render::embeddedRenderResourceBundleMetrics();
-    const render::EmbeddedResourceBundleMetrics applicationMetrics = application::applicationResourceBundleMetrics();
-    const double totalDecompressionMilliseconds =
-        renderMetrics.decompressionMilliseconds + applicationMetrics.decompressionMilliseconds;
+    const terrain::EmbeddedResourceBundleMetrics terrainMetrics = terrain::embeddedTerrainResourceBundleMetrics();
+    const terrain::EmbeddedResourceBundleMetrics renderMetrics = render::embeddedRenderResourceBundleMetrics();
+    const terrain::EmbeddedResourceBundleMetrics applicationMetrics = application::applicationResourceBundleMetrics();
+    const double totalDecompressionMilliseconds = terrainMetrics.decompressionMilliseconds +
+                                                  renderMetrics.decompressionMilliseconds +
+                                                  applicationMetrics.decompressionMilliseconds;
 
-    std::printf("[embedded-resources] RenderResources: entries=%zu compressed=%zu uncompressed=%zu decomp=%.3f ms | "
+    std::printf("[embedded-resources] TerrainResources: entries=%zu compressed=%zu uncompressed=%zu decomp=%.3f ms | "
+                "RenderResources: entries=%zu compressed=%zu uncompressed=%zu decomp=%.3f ms | "
                 "ApplicationResources: entries=%zu compressed=%zu uncompressed=%zu decomp=%.3f ms | total=%.3f ms\n",
-                renderMetrics.entryCount, renderMetrics.compressedByteCount, renderMetrics.uncompressedByteCount,
-                renderMetrics.decompressionMilliseconds, applicationMetrics.entryCount,
-                applicationMetrics.compressedByteCount, applicationMetrics.uncompressedByteCount,
-                applicationMetrics.decompressionMilliseconds, totalDecompressionMilliseconds);
+                terrainMetrics.entryCount, terrainMetrics.compressedByteCount, terrainMetrics.uncompressedByteCount,
+                terrainMetrics.decompressionMilliseconds, renderMetrics.entryCount, renderMetrics.compressedByteCount,
+                renderMetrics.uncompressedByteCount, renderMetrics.decompressionMilliseconds,
+                applicationMetrics.entryCount, applicationMetrics.compressedByteCount,
+                applicationMetrics.uncompressedByteCount, applicationMetrics.decompressionMilliseconds,
+                totalDecompressionMilliseconds);
 
-    if (!renderMetrics.decompressionSucceeded || !applicationMetrics.decompressionSucceeded) {
+    if (!terrainMetrics.decompressionSucceeded || !renderMetrics.decompressionSucceeded ||
+        !applicationMetrics.decompressionSucceeded) {
         std::fprintf(stderr, "[embedded-resources] Bundle decompression failed.\n");
         return false;
     }
@@ -181,16 +188,19 @@ bool verifyEmbeddedResourceBundles(render::device::GraphicsDevice&) {
         return false;
     }
 
-    const render::EmbeddedResourceView overlayVertexShader =
+    const terrain::EmbeddedResourceView terrainBakeShader =
+        terrain::findEmbeddedTerrainResource("shader/sparse-sdf/BakeSparseSdfBricks.comp");
+    const terrain::EmbeddedResourceView overlayVertexShader =
         render::findEmbeddedRenderResource("shader/ui/InterfaceOverlay.vert");
-    const render::EmbeddedResourceView interFont = render::findEmbeddedRenderResource("fonts/Inter.ttf");
-    const render::EmbeddedResourceView moonTexture = render::findEmbeddedRenderResource("image/space/moon.webp");
-    const render::EmbeddedResourceView coronaVolume =
+    const terrain::EmbeddedResourceView interFont = render::findEmbeddedRenderResource("fonts/Inter.ttf");
+    const terrain::EmbeddedResourceView moonTexture = render::findEmbeddedRenderResource("image/space/moon.webp");
+    const terrain::EmbeddedResourceView coronaVolume =
         render::findEmbeddedRenderResource("volume/corona/psi-2020-electron-density.r16f");
     const ApplicationResourceView desktopMarkup = findApplicationResource("ui/desktop.rml");
     const ApplicationResourceView desktopStylesheet = findApplicationResource("ui/desktop.rcss");
 
-    if (overlayVertexShader.isEmpty() || !isSixteenByteAligned(overlayVertexShader.dataPointer) ||
+    if (terrainBakeShader.isEmpty() || !isSixteenByteAligned(terrainBakeShader.dataPointer) ||
+        overlayVertexShader.isEmpty() || !isSixteenByteAligned(overlayVertexShader.dataPointer) ||
         interFont.isEmpty() || !isSixteenByteAligned(interFont.dataPointer) || moonTexture.isEmpty() ||
         !isSixteenByteAligned(moonTexture.dataPointer) || coronaVolume.isEmpty() ||
         !isSixteenByteAligned(coronaVolume.dataPointer) || coronaVolume.byteCount != expectedCoronaVolumeByteCount ||
@@ -202,16 +212,19 @@ bool verifyEmbeddedResourceBundles(render::device::GraphicsDevice&) {
 
 #if defined(__APPLE__)
     const bool shaderHeaderValid =
-        overlayVertexShader.byteCount >= 4U && std::memcmp(overlayVertexShader.dataPointer, "MTLB", 4U) == 0;
+        overlayVertexShader.byteCount >= 4U && std::memcmp(overlayVertexShader.dataPointer, "MTLB", 4U) == 0 &&
+        terrainBakeShader.byteCount >= 4U && std::memcmp(terrainBakeShader.dataPointer, "MTLB", 4U) == 0;
 #else
     const bool shaderHeaderValid =
-        overlayVertexShader.byteCount >= 4U && std::memcmp(overlayVertexShader.dataPointer, "DXBC", 4U) == 0;
+        overlayVertexShader.byteCount >= 4U && std::memcmp(overlayVertexShader.dataPointer, "DXBC", 4U) == 0 &&
+        terrainBakeShader.byteCount >= 4U && std::memcmp(terrainBakeShader.dataPointer, "DXBC", 4U) == 0;
 #endif
     const bool webpHeaderValid = moonTexture.byteCount >= 12U &&
                                  std::memcmp(moonTexture.dataPointer, "RIFF", 4U) == 0 &&
                                  std::memcmp(moonTexture.dataPointer + 8U, "WEBP", 4U) == 0;
     const bool coronaPrefixValid = coronaVolume.dataPointer[0] == 0x52U && coronaVolume.dataPointer[1] == 0x47U;
-    const bool missingRejected = render::findEmbeddedRenderResource("shader/does-not-exist.vert").isEmpty() &&
+    const bool missingRejected = terrain::findEmbeddedTerrainResource("shader/does-not-exist.comp").isEmpty() &&
+                                 render::findEmbeddedRenderResource("shader/does-not-exist.vert").isEmpty() &&
                                  findApplicationResource("ui/does-not-exist.rml").isEmpty();
 
     if (!shaderHeaderValid || !webpHeaderValid || !coronaPrefixValid || !missingRejected) {

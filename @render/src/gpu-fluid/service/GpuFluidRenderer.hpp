@@ -44,9 +44,9 @@ class GpuFluidRenderer final {
 
     [[nodiscard]] bool synthesizeDirtyRings(SDL_GPUCommandBuffer* commandBuffer, glm::dvec2 observerChartMeters,
                                             double planetRadiusMeters,
-                                            const sparseSdf::SparseSdfGridUniforms& gridUniforms,
+                                            const terrain::sparseSdf::SparseSdfGridUniforms& gridUniforms,
                                             SDL_GPUBuffer* columnContextClipmapBuffer,
-                                            const sparseSdf::ColumnContextClipmapState& clipmapState,
+                                            const terrain::sparseSdf::ColumnContextClipmapState& clipmapState,
                                             const world::SurfaceFrameIdentity& frameIdentity,
                                             std::uint32_t dirtyClipmapRingMask) noexcept;
 

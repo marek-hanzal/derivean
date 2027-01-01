@@ -26,24 +26,23 @@ namespace derivean::render::world {
 
 // Evaluates C-infinity circularly windowed soft-minimum basin floor and soft-maximum ridge elevation directly from
 // the unified 9-ring ColumnContextClipmapState (zero popping as the observer translates across valleys and plateaus).
-inline bool evaluateSmoothLocalClipmapReliefBounds(const sparseSdf::ColumnContextClipmapState& columnContextClipmap,
-                                                   double& floorElevationMetersOut, double& reliefSpanMetersOut,
-                                                   CachedSurfaceWeatheringReliefBounds* cachedBounds = nullptr,
-                                                   std::uint64_t sourceRunIdentity = 0U,
-                                                   std::uint64_t reliefBaseRevision = 0U,
-                                                   std::uint32_t mutatedSolidRingMask = 0xFFFFFFFFU) noexcept {
+inline bool evaluateSmoothLocalClipmapReliefBounds(
+    const terrain::sparseSdf::ColumnContextClipmapState& columnContextClipmap, double& floorElevationMetersOut,
+    double& reliefSpanMetersOut, CachedSurfaceWeatheringReliefBounds* cachedBounds = nullptr,
+    std::uint64_t sourceRunIdentity = 0U, std::uint64_t reliefBaseRevision = 0U,
+    std::uint32_t mutatedSolidRingMask = 0xFFFFFFFFU) noexcept {
     // Prefer Ring 5 (96 m cells, +-6.1 km) for valley-scale relief, falling back to Ring 4 (32 m, +-2 km) or Ring 6.
     constexpr std::array<std::uint32_t, 3U> preferredRingOrder{5U, 4U, 6U};
-    std::uint32_t selectedRingIndex = sparseSdf::sparseSdfClipmapRingCount;
+    std::uint32_t selectedRingIndex = terrain::sparseSdf::sparseSdfClipmapRingCount;
     for (const std::uint32_t candidateRingIndex : preferredRingOrder) {
-        if (candidateRingIndex < sparseSdf::sparseSdfClipmapRingCount &&
+        if (candidateRingIndex < terrain::sparseSdf::sparseSdfClipmapRingCount &&
             columnContextClipmap.rings[candidateRingIndex].initialized) {
             selectedRingIndex = candidateRingIndex;
             break;
         }
     }
-    if (selectedRingIndex >= sparseSdf::sparseSdfClipmapRingCount ||
-        columnContextClipmap.cpuCells.size() < sparseSdf::sparseSdfClipmapTotalCellCount) {
+    if (selectedRingIndex >= terrain::sparseSdf::sparseSdfClipmapRingCount ||
+        columnContextClipmap.cpuCells.size() < terrain::sparseSdf::sparseSdfClipmapTotalCellCount) {
         return false;
     }
 
@@ -59,7 +58,7 @@ inline bool evaluateSmoothLocalClipmapReliefBounds(const sparseSdf::ColumnContex
         return true;
     }
 
-    constexpr std::uint32_t sideCells = sparseSdf::sparseSdfClipmapRingSide;
+    constexpr std::uint32_t sideCells = terrain::sparseSdf::sparseSdfClipmapRingSide;
     constexpr std::uint32_t sideMask = sideCells - 1U;
     constexpr std::uint32_t sampleStrideCells = 4U;
     constexpr std::uint32_t samplesPerAxis = sideCells / sampleStrideCells;
@@ -67,7 +66,7 @@ inline bool evaluateSmoothLocalClipmapReliefBounds(const sparseSdf::ColumnContex
     constexpr double halfSide = 0.5 * static_cast<double>(sideCells);
 
     const std::size_t ringCellOffset =
-        static_cast<std::size_t>(selectedRingIndex) * sparseSdf::sparseSdfClipmapCellsPerRing;
+        static_cast<std::size_t>(selectedRingIndex) * terrain::sparseSdf::sparseSdfClipmapCellsPerRing;
 
     std::array<double, maximumSampleCount> sampledElevationsMeters{};
     std::array<double, maximumSampleCount> sampledWeights{};
@@ -168,7 +167,7 @@ sampleObserverWorldArchetypeContext(const engine::surfaceExplorer::SurfaceExplor
 [[nodiscard]] inline glm::vec4 evaluateSurfaceWeatheringAndValleyHazeParameters(
     const engine::surfaceExplorer::SurfaceExplorer& explorer, double planetRadiusMeters,
     const engine::surfaceExplorer::SurfaceRelief* relief, float atmospherePressureScale,
-    const sparseSdf::ColumnContextClipmapState* columnContextClipmap,
+    const terrain::sparseSdf::ColumnContextClipmapState* columnContextClipmap,
     CachedSurfaceWeatheringReliefBounds* cachedReliefBounds = nullptr,
     std::uint32_t mutatedSolidRingMask = 0xFFFFFFFFU) noexcept {
     const std::optional<engine::terrainArchetypes::WorldArchetypeContext> archetypeContextOptional =

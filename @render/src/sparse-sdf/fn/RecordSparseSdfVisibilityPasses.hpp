@@ -13,6 +13,8 @@
 
 namespace derivean::render::sparseSdf::detail {
 
+using namespace terrain::sparseSdf;
+
 [[nodiscard]] inline bool recordSparseSdfVisibilityPasses(
     SDL_GPUDevice* device, SDL_GPUCommandBuffer* commandBuffer, SparseSdfGpuResourceBundle& resources,
     SDL_GPUSampler* linearClampSampler, const visibilityBuffer::VisibilityBufferResources& visibilityResources,

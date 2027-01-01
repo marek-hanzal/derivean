@@ -56,7 +56,7 @@ class CatalogMacroLandscapeRenderer {
     SDL_GPUSampler* nearestClampSampler_ = nullptr;
     SDL_GPUTextureFormat colorTargetFormat_ = SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
 
-    render::meso_evolution::MesoSurfaceEvolutionPipeline evolutionPipeline_;
+    terrain::meso_evolution::MesoSurfaceEvolutionPipeline evolutionPipeline_;
 
     SDL_GPUComputePipeline* bakeHeightfieldPipeline_ = nullptr;
     SDL_GPUComputePipeline* bakeOcclusionPipeline_ = nullptr;

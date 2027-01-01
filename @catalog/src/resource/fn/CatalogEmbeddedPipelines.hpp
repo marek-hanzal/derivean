@@ -35,7 +35,7 @@ struct CatalogEmbeddedGraphicsShaderBindings {
 [[nodiscard]] inline SDL_GPUComputePipeline* createCatalogEmbeddedComputePipeline(
     SDL_GPUDevice* gpuDevice, std::string_view shaderKey, CatalogEmbeddedComputeSpecification specification,
     const char* stageLabel, std::string& errorMessageOut) {
-    const render::EmbeddedResourceView shaderView = requireEmbeddedCatalogResource(shaderKey, errorMessageOut);
+    const terrain::EmbeddedResourceView shaderView = requireEmbeddedCatalogResource(shaderKey, errorMessageOut);
     if (shaderView.isEmpty()) {
         return nullptr;
     }
@@ -64,9 +64,9 @@ struct CatalogEmbeddedGraphicsShaderBindings {
     SDL_GPUDevice* gpuDevice, std::string_view vertexShaderKey, std::string_view fragmentShaderKey,
     CatalogEmbeddedGraphicsShaderBindings bindings, SDL_GPUGraphicsPipelineCreateInfo pipelineDescription,
     const char* stageLabel, std::string& errorMessageOut) {
-    const render::EmbeddedResourceView vertexView = requireEmbeddedCatalogResource(vertexShaderKey, errorMessageOut);
-    const render::EmbeddedResourceView fragmentView =
-        vertexView.isEmpty() ? render::EmbeddedResourceView{}
+    const terrain::EmbeddedResourceView vertexView = requireEmbeddedCatalogResource(vertexShaderKey, errorMessageOut);
+    const terrain::EmbeddedResourceView fragmentView =
+        vertexView.isEmpty() ? terrain::EmbeddedResourceView{}
                              : requireEmbeddedCatalogResource(fragmentShaderKey, errorMessageOut);
     if (vertexView.isEmpty() || fragmentView.isEmpty()) {
         return nullptr;

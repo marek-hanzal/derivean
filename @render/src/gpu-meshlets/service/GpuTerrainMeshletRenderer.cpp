@@ -71,7 +71,7 @@ bool GpuTerrainMeshletRenderer::ensureStaticResourcesUploaded(SDL_GPUCommandBuff
 
 bool GpuTerrainMeshletRenderer::synthesizeDirtyRings(SDL_GPUCommandBuffer* commandBuffer,
                                                      glm::dvec2 observerChartMeters, double planetRadiusMeters,
-                                                     const sparseSdf::SparseSdfGridUniforms& gridUniforms,
+                                                     const terrain::sparseSdf::SparseSdfGridUniforms& gridUniforms,
                                                      SDL_GPUBuffer* columnContextClipmapBuffer,
                                                      const world::SurfaceFrameIdentity& frameIdentity,
                                                      std::uint32_t dirtyClipmapRingMask) noexcept {
@@ -214,7 +214,7 @@ void GpuTerrainMeshletRenderer::drawShadowCascade(SDL_GPURenderPass* renderPass,
 void GpuTerrainMeshletRenderer::attachVisibilityChannelBindings(
     visibilityBuffer::VisibilityChannelBindings& channelBindingsInOut, SDL_GPUBuffer* columnContextClipmapBuffer,
     SDL_GPUBuffer* stackRecipesBuffer, SDL_GPUBuffer* stratigraphyRecordsBuffer,
-    const sparseSdf::SparseSdfGridUniforms& gridUniforms) const noexcept {
+    const terrain::sparseSdf::SparseSdfGridUniforms& gridUniforms) const noexcept {
     if (!readyForCurrentFrame_ || columnContextClipmapBuffer == nullptr || stackRecipesBuffer == nullptr ||
         stratigraphyRecordsBuffer == nullptr) {
         return;

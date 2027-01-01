@@ -79,7 +79,7 @@ class SparseSignedDistanceRenderer final {
     }
 
     [[nodiscard]] float activeBandACutoutRadiusMeters() const noexcept {
-        return activeForCurrentFrame_ ? sparseSdfBandACutoutRadiusMeters : 0.0f;
+        return activeForCurrentFrame_ ? terrain::sparseSdf::sparseSdfBandACutoutRadiusMeters : 0.0f;
     }
 
     [[nodiscard]] bool hasPendingProgressiveBricks() const noexcept {
@@ -114,11 +114,11 @@ class SparseSignedDistanceRenderer final {
         return gpuResources_.gridStateStorageBuffer;
     }
 
-    [[nodiscard]] const SparseSdfGridUniforms& activeGridUniforms() const noexcept {
+    [[nodiscard]] const terrain::sparseSdf::SparseSdfGridUniforms& activeGridUniforms() const noexcept {
         return activeGridUniforms_;
     }
 
-    [[nodiscard]] const ColumnContextClipmapState& columnContextClipmapState() const noexcept {
+    [[nodiscard]] const terrain::sparseSdf::ColumnContextClipmapState& columnContextClipmapState() const noexcept {
         return clipmapState_;
     }
 
@@ -147,11 +147,11 @@ class SparseSignedDistanceRenderer final {
         return collisionBubbleController_.latestCollisionField();
     }
 
-    [[nodiscard]] const SparseSdfBrickPoolState& brickPoolState() const noexcept {
+    [[nodiscard]] const terrain::sparseSdf::SparseSdfBrickPoolState& brickPoolState() const noexcept {
         return brickPoolState_;
     }
 
-    [[nodiscard]] std::span<const SparseSdfBrickBakeJob> lastBakedBrickJobs() const noexcept {
+    [[nodiscard]] std::span<const terrain::sparseSdf::SparseSdfBrickBakeJob> lastBakedBrickJobs() const noexcept {
         return scratchBakeJobs_;
     }
 
@@ -193,15 +193,15 @@ class SparseSignedDistanceRenderer final {
     bool hasPendingGpuSubmission_ = false;
 
     detail::SparseSdfGpuResourceBundle gpuResources_{};
-    ColumnContextClipmapState clipmapState_{};
-    SparseSdfBrickPoolState brickPoolState_{};
-    CollisionBubbleReadbackController collisionBubbleController_{};
+    terrain::sparseSdf::ColumnContextClipmapState clipmapState_{};
+    terrain::sparseSdf::SparseSdfBrickPoolState brickPoolState_{};
+    terrain::sparseSdf::CollisionBubbleReadbackController collisionBubbleController_{};
     world::SurfaceFrameIdentity activeFrameIdentity_{};
-    SparseSdfGridUniforms activeGridUniforms_{};
+    terrain::sparseSdf::SparseSdfGridUniforms activeGridUniforms_{};
 
-    std::vector<DirtyClipmapBufferSpan> scratchDirtySpans_;
-    std::vector<SparseSdfIndirectionUpdate> scratchIndirectionUpdates_;
-    std::vector<SparseSdfBrickBakeJob> scratchBakeJobs_;
+    std::vector<terrain::sparseSdf::DirtyClipmapBufferSpan> scratchDirtySpans_;
+    std::vector<terrain::sparseSdf::SparseSdfIndirectionUpdate> scratchIndirectionUpdates_;
+    std::vector<terrain::sparseSdf::SparseSdfBrickBakeJob> scratchBakeJobs_;
 
     std::uint64_t frameCounter_ = 0U;
     std::uint64_t brickPoolGeneration_ = 0U;

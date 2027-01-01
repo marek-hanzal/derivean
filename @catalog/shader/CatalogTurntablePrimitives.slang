@@ -2,7 +2,7 @@
 // plus the lightweight conjugate-joint cache shared by Pass 1 192^3 volume baking and Pass 2 hit-pixel refinement.
 #pragma once
 
-#include "planet-surface/SurfaceMatterClassTable.slang"
+#include "surface-matter/SurfaceMatterClassTable.slang"
 #include "sparse-sdf/VolumeStackFacetedCliffBlocks.slang"
 #include "sparse-sdf/VolumeStackFracture.slang"
 #include "CatalogTurntableGeologicalSchema.slang"

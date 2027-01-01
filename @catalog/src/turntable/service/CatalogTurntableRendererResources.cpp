@@ -15,12 +15,12 @@ constexpr CatalogComputePipelineLayout resolveLandformLayout{0U, 0U, 1U, 0U, 1U,
 constexpr CatalogComputePipelineLayout resolveColumnsLayout{2U, 1U, 3U, 0U, 1U, 3U};
 constexpr CatalogComputePipelineLayout buildPrismaticColumnsLayout{0U, 0U, 0U, 0U, 3U, 3U};
 
-[[nodiscard]] bool areStratigraphyRecordsEqual(const render::sparseSdf::GpuColumnStratigraphyRecord& left,
-                                               const render::sparseSdf::GpuColumnStratigraphyRecord& right) noexcept {
+[[nodiscard]] bool areStratigraphyRecordsEqual(const terrain::sparseSdf::GpuColumnStratigraphyRecord& left,
+                                               const terrain::sparseSdf::GpuColumnStratigraphyRecord& right) noexcept {
     if (left.header != right.header) {
         return false;
     }
-    const std::uint32_t activeCount = std::min(left.header.x, render::sparseSdf::sparseSdfMaximumHorizons);
+    const std::uint32_t activeCount = std::min(left.header.x, terrain::sparseSdf::sparseSdfMaximumHorizons);
     for (std::uint32_t horizonIndex = 0U; horizonIndex < activeCount; ++horizonIndex) {
         const auto& leftHorizon = left.horizons[horizonIndex];
         const auto& rightHorizon = right.horizons[horizonIndex];
@@ -65,16 +65,16 @@ bool CatalogTurntableRenderer::ensurePrismaticMeshletResources(SDL_GPUCommandBuf
                                                                std::uint32_t viewportWidthPixels,
                                                                std::uint32_t viewportHeightPixels) {
     if (prismaticBuffers_.capacityColumnCount == 0U) {
-        if (!render::prismaticMeshlets::createPrismaticColumnBufferResources(
-                gpuDevice_, render::prismaticMeshlets::catalogPrismaticColumnMaximumCapacity, prismaticBuffers_)) {
+        if (!terrain::prismaticMeshlets::createPrismaticColumnBufferResources(
+                gpuDevice_, terrain::prismaticMeshlets::catalogPrismaticColumnMaximumCapacity, prismaticBuffers_)) {
             return false;
         }
         prismaticStaticIndexUploaded_ = false;
         prismaticColumnsBuilt_ = false;
     }
     if (!prismaticStaticIndexUploaded_) {
-        if (!render::prismaticMeshlets::uploadStaticPrismaticColumnIndexTable(gpuDevice_, commandBuffer,
-                                                                              prismaticBuffers_)) {
+        if (!terrain::prismaticMeshlets::uploadStaticPrismaticColumnIndexTable(gpuDevice_, commandBuffer,
+                                                                               prismaticBuffers_)) {
             return false;
         }
         pendingPrismaticStaticIndexUpload_ = true;
@@ -84,7 +84,7 @@ bool CatalogTurntableRenderer::ensurePrismaticMeshletResources(SDL_GPUCommandBuf
 }
 
 bool CatalogTurntableRenderer::uploadStratigraphyIfNeeded(
-    SDL_GPUCommandBuffer* commandBuffer, const render::sparseSdf::GpuColumnStratigraphyRecord& stratigraphy) {
+    SDL_GPUCommandBuffer* commandBuffer, const terrain::sparseSdf::GpuColumnStratigraphyRecord& stratigraphy) {
     if (stratigraphyUploaded_ && areStratigraphyRecordsEqual(uploadedStratigraphy_, stratigraphy)) {
         return true;
     }

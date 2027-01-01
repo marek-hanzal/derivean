@@ -7,7 +7,7 @@
 
 namespace derivean::render {
 
-[[nodiscard]] EmbeddedResourceView findEmbeddedRenderResource(std::string_view resourcePath) noexcept;
-[[nodiscard]] EmbeddedResourceBundleMetrics embeddedRenderResourceBundleMetrics() noexcept;
+[[nodiscard]] terrain::EmbeddedResourceView findEmbeddedRenderResource(std::string_view resourcePath) noexcept;
+[[nodiscard]] terrain::EmbeddedResourceBundleMetrics embeddedRenderResourceBundleMetrics() noexcept;
 
 } // namespace derivean::render

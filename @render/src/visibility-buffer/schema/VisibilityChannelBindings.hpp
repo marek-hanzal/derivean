@@ -19,7 +19,7 @@ struct VisibilityChannelBindings {
     SDL_GPUBuffer* columnContextClipmapBuffer = nullptr;
     SDL_GPUBuffer* stackRecipesBuffer = nullptr;
     SDL_GPUBuffer* stratigraphyRecordsBuffer = nullptr;
-    const sparseSdf::SparseSdfGridUniforms* sparseSdfGridUniforms = nullptr;
+    const terrain::sparseSdf::SparseSdfGridUniforms* sparseSdfGridUniforms = nullptr;
     SDL_GPUBuffer* opaqueFluidVertexBuffer = nullptr;
     SDL_GPUBuffer* opaqueFluidIndexBuffer = nullptr;
     SDL_GPUBuffer* dynamicVoxelRecordBuffer = nullptr;

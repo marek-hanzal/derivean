@@ -23,11 +23,11 @@ struct PrismaticColumnMeshletPipelineSet {
 [[nodiscard]] inline PrismaticColumnMeshletPipelineSet acquirePrismaticColumnMeshletPipelineSet(
     const device::GraphicsDevice& graphicsDevice) {
     PrismaticColumnMeshletPipelineSet pipelines{};
-    pipelines.buildColumnsPipeline = graphicsDevice.acquireCachedComputePipeline({
+    pipelines.buildColumnsPipeline = graphicsDevice.acquireCachedTerrainComputePipeline({
         .resourcePath = "shader/prismatic-meshlets/BuildPrismaticColumnMeshlets.comp",
         .readOnlyStorageBufferCount = 2U,
         .readWriteStorageBufferCount = 3U,
-        .uniformBufferCount = 3U,
+        .uniformBufferCount = 2U,
         .threadCountX = 8U,
         .threadCountY = 8U,
         .threadCountZ = 1U,

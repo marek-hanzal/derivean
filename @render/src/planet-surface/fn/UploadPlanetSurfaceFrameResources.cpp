@@ -33,7 +33,7 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
             terrainMeshletDirtyRingMask | sdfRenderer.lastDirtyFluidClipmapRingMask();
         const SurfaceFrameIdentity& frameIdentity = sdfRenderer.activeFrameIdentity();
         SDL_GPUBuffer* columnContextBuffer = sdfRenderer.columnContextClipmapBuffer();
-        const sparseSdf::SparseSdfGridUniforms& gridUniforms = sdfRenderer.activeGridUniforms();
+        const terrain::sparseSdf::SparseSdfGridUniforms& gridUniforms = sdfRenderer.activeGridUniforms();
         accumulatedGpuUploadMilliseconds += sdfRenderer.lastBakeEncodeMilliseconds();
 
         if (inputs.gpuTerrainMeshletRenderer != nullptr) {

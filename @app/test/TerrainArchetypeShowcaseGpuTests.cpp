@@ -185,7 +185,7 @@ bool runTerrainArchetypeShowcaseGpu(render::device::GraphicsDevice& graphicsDevi
                                                    visibilityRenderer.hiZAllocatedGpuBytes() +
                                                    fluidRenderer.allocatedGpuBytes();
         const bool sdfVramWithinBudget =
-            sparseSdfRenderer.allocatedGpuBytes() <= render::sparseSdf::sparseSdfMaximumAllowedGpuBytes;
+            sparseSdfRenderer.allocatedGpuBytes() <= terrain::sparseSdf::sparseSdfMaximumAllowedGpuBytes;
         const bool bandBCVramWithinBudget = bandBCAndFluidGpuBytes <= (128ULL * 1024ULL * 1024ULL);
         const bool surfelVramWithinBudget =
             surfelRenderer.allocatedGpuBytes() <= render::gpuSurfels::gpuSurfelMaximumAllowedGpuBytes;

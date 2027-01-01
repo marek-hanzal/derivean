@@ -86,7 +86,7 @@ namespace derivean::render::sdfGlobalIllumination::detail {
     SDL_GPUSampler* clipmapSampler, SDL_GPUBuffer* visibilityDepthBuffer, SDL_GPUBuffer* resolvedSurfaceBuffer,
     SDL_GPUTexture* rawRadianceAndSkyOutput, SDL_GPUTexture* currentGuideOutput,
     const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,
-    const world::PlanetSurfaceUniforms& surfaceUniforms, const sparseSdf::SparseSdfGridUniforms& gridUniforms,
+    const world::PlanetSurfaceUniforms& surfaceUniforms, const terrain::sparseSdf::SparseSdfGridUniforms& gridUniforms,
     const SdfGlobalIlluminationUniforms& globalIlluminationUniforms, double& encodeMillisecondsOut) noexcept {
     const auto started = std::chrono::steady_clock::now();
     const std::array<SDL_GPUStorageTextureReadWriteBinding, 2U> outputBindings{{
