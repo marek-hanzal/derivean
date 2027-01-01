@@ -178,19 +178,20 @@ float3 computeSparseSdfAtlasTextureCoordinates(uint slotIndex, float3 localCellC
         computeSparseSdfBrickOriginTextureCoordinate(slotIndex), localCellCoordinate);
 }
 
-// Smoothly attenuates non-monotonic 3D overhangs/undercuts to 0.0 across horizontal [100..130 m] (strictly BEFORE the
-// 135 m cylindrical Band B cutout!) so tall spires evaluate the exact same heightfield across all elevations at the
-// Band A <-> Band B handoff with zero vertical slicing or seam.
+// Smoothly attenuates non-monotonic 3D overhangs/undercuts to 0.0 across 3D distance [68..104 m] (strictly BEFORE
+// both the 135 m cylindrical Band B cutout AND the +-128 m vertical Ring 3 brick boundary!) so high-altitude views
+// never show a localized Band A detail window or bottom-of-brick-box seam cracks.
 float computeBandACarvingEnvelope(SparseSdfGridUniforms grid, float3 chartPointMeters) {
     const float cutoutRadius = grid.chartUpWorldAndBandACutout.w;
     if (cutoutRadius <= 1.0) {
         return 0.0;
     }
-    const float2 horizontalDeltaObserver = chartPointMeters.xz - grid.observerChartAndElapsedSeconds.xz;
-    const float observerHorizontalDistanceMeters = length(horizontalDeltaObserver);
-    const float fadeStart = max(cutoutRadius - 35.0, 40.0);
-    const float fadeEnd = max(cutoutRadius - 5.0, fadeStart + 8.0);
-    return 1.0 - smoothstep(fadeStart, fadeEnd, observerHorizontalDistanceMeters);
+    const float3 deltaObserver = chartPointMeters - grid.observerChartAndElapsedSeconds.xyz;
+    const float observerThreeDimensionalDistanceMeters = length(deltaObserver);
+    const float horizontalFadeEnd = max(cutoutRadius - 5.0, 48.0);
+    const float fadeEnd = min(horizontalFadeEnd, 104.0);
+    const float fadeStart = max(fadeEnd - 36.0, 40.0);
+    return 1.0 - smoothstep(fadeStart, fadeEnd, observerThreeDimensionalDistanceMeters);
 }
 
 // Polynomial smooth minimum / maximum (Quilez 2013; docs/credits.md).

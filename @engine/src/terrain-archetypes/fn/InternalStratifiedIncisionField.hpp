@@ -119,7 +119,9 @@ struct StratifiedIncisionMacroSample {
     const double bedUndulation =
         0.5 + 0.5 * evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 85.0, seed ^ 0x524956424544ULL);
     const double thalwegDepthMeters = 2.35 + 1.55 * trunkNarrowingFactor + 0.45 * bedUndulation;
-    const double nyquistRiverbed = evaluateWavelengthNyquistWeight(64.0, horizontalFilterWidthMeters);
+    // Keep the axial riverbed trough active across Rings 0..5 (up to 6.1 km) so the terrain floor never rises above
+    // the river surface at mid-distance and causes the river to visibly grow forward in front of the camera.
+    const double nyquistRiverbed = evaluateWavelengthNyquistWeight(280.0, horizontalFilterWidthMeters);
     const double riverbedTroughMeters =
         thalwegDepthMeters * nyquistRiverbed * (1.0 - evaluateHermiteSmoothStep(0.008, 0.043, trunkWall));
     const double heroMesaReliefMeters = evaluateStratifiedHeroMesaReliefMeters(

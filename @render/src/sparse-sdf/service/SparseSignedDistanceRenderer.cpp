@@ -126,8 +126,9 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(
         if (identityChanged) {
             liveMesoSurfaceTilePool->invalidateAllTiles();
         }
-        // Defer progressive Meso tile baking by 1 frame on chart reanchor so reanchor frames stay well under budget!
-        const bool deferMesoBakeThisFrame = samePlanetChartReanchor && allowProgressiveStreaming;
+        // Keep active Live Meso quadrants populated immediately across chart reanchors so the terrain never flashes
+        // to zero Meso delta for 1-4 frames while flying at high speed.
+        const bool deferMesoBakeThisFrame = false;
         mesoPoolResult =
             liveMesoSurfaceTilePool->updateAndBakeFrame(commandBuffer, explorer, *relief, planetRadiusMeters,
                                                         allowProgressiveStreaming, workQueue, deferMesoBakeThisFrame);
@@ -187,8 +188,9 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(
     }
 
     const bool planetaryTerrainEligible = engine::surfaceExplorer::isPlanetarySurfaceTerrainEligible(relief);
-    const bool bandAEligible = planetaryTerrainEligible &&
-                               explorer.altitudeMeters <= sparseSdfBandAOuterRadiusMeters + 120.0 &&
+    // Cap Band A eligibility at 108 m altitude (safely inside Ring 3's +-128 m vertical brick window and strictly above
+    // the 104 m 3D carving fade-out) so slopes never clip the bottom of the 3D brick grid or show a localized patch.
+    const bool bandAEligible = planetaryTerrainEligible && explorer.altitudeMeters <= 108.0 &&
                                (clipmapState_.pendingFullRebuildRingMask & 3U) == 0U;
     const bool forceBrickReset = identityChanged || mesoPoolResult.localObserverTileBakedThisFrame;
     scratchIndirectionUpdates_.clear();

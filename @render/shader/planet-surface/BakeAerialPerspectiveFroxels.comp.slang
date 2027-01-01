@@ -21,7 +21,7 @@ RWTexture3D<float4> aerialOpticalDepthOutput;
 #endif
 
 static const uint froxelWidthCount = 64u;
-static const uint froxelHeightCount = 36u;
+static const uint froxelHeightCount = 96u;
 static const uint froxelDepthCount = 32u;
 static const float maximumFroxelRadiance = 65000.0;
 static const float maximumFroxelOpticalDepth = 32.0;

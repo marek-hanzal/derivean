@@ -217,11 +217,13 @@ EvaluatedColumnContextSample sampleColumnContextClipmapCell(
             .opticalAbsorptionRgb = pureLiquidWaterOpticalAbsorptionRgb,
             .isFallback = false,
         };
-    } else if (!fluidSample.hasFluid && !context.hasWater && cellSpacingMeters <= 32.0f &&
+    } else if (!fluidSample.hasFluid && !context.hasWater && cellSpacingMeters <= 96.0f &&
                regionalWeightsMayCarryTerrestrialChannelFluid(weights)) {
-        const auto approximateTileEdge = static_cast<std::int32_t>(std::max(32.0f, cellSpacingMeters * 32.0f));
+        // Keep terrestrial canyon rivers active out to Ring 5 (6.1 km) with a constant tile-edge budget so rivers
+        // never terminate at 320-1,000 m and visibly grow forward in front of the camera during flight.
+        constexpr std::int32_t constantRiverTileEdgeMeters = 256;
         fluidSample = evaluateTerrestrialArchetypeFluidFromCachedPoint(context.worldPositionMeters, context, weights,
-                                                                       0.25, approximateTileEdge,
+                                                                       0.25, constantRiverTileEdgeMeters,
                                                                        cachedPoint.valid ? &cachedPoint : nullptr);
     }
 

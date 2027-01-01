@@ -8,7 +8,7 @@
 namespace derivean::render::world {
 
 inline constexpr std::uint32_t aerialPerspectiveFroxelWidthTexels = 64U;
-inline constexpr std::uint32_t aerialPerspectiveFroxelHeightTexels = 36U;
+inline constexpr std::uint32_t aerialPerspectiveFroxelHeightTexels = 96U;
 inline constexpr std::uint32_t aerialPerspectiveFroxelDepthSlices = 32U;
 inline constexpr std::uint32_t aerialPerspectiveFroxelThreadGroupSize = 8U;
 

@@ -438,7 +438,11 @@ LiveMesoTilePoolFrameResult LiveMesoSurfaceTilePool::updateAndBakeFrame(
 
     const auto observerTileEast = static_cast<std::int32_t>(std::floor(explorer.chartMeters.x / innerSpan));
     const auto observerTileSouth = static_cast<std::int32_t>(std::floor(explorer.chartMeters.y / innerSpan));
-    const std::uint32_t bakeBudget = deferTileBakeThisFrame ? 0U : (allowProgressiveStreaming ? 1U : missingCount);
+    // When a 10 km tile split or 16.4 km chart reanchor shifts the active 2x2 window, bake all newly required
+    // quadrants on the same frame so distant terrain never flickers to zero Meso delta for 1-4 frames.
+    const bool immediateFullWindowBake = splitChanged || (missingCount >= 4U);
+    const std::uint32_t bakeBudget =
+        deferTileBakeThisFrame ? 0U : ((allowProgressiveStreaming && !immediateFullWindowBake) ? 1U : missingCount);
     const auto* stratigraphyState = (relief.planetaryCells->processFields.sourceColumns != nullptr)
                                         ? &relief.planetaryCells->processFields.sourceColumns->stratigraphy
                                         : nullptr;
