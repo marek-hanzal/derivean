@@ -92,7 +92,7 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
     AllMemoryBarrierWithGroupSync();
 
     // Pass 3: Write 32 watertight downward perimeter skirt vertices sealing arbitrary quadtree depth transitions.
-    const float skirtDropMeters = clamp(patchEdgeMeters * 0.14, 0.35, 350.0);
+    const float skirtDropMeters = clamp(patchEdgeMeters * 0.08, 0.25, 180.0);
     if (linearThread < gpuTerrainMeshletSkirtVertexCount) {
         const uint topVertexSlot = resolveTerrainMeshletSkirtTopVertex(linearThread);
         GpuTerrainMeshletVertex skirtVertex = patchVertices[baseVertexOffset + topVertexSlot];

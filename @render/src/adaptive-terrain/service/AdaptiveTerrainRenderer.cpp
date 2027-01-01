@@ -56,15 +56,18 @@ bool AdaptiveTerrainRenderer::initialize(const device::GraphicsDevice& graphicsD
 }
 
 void AdaptiveTerrainRenderer::release() noexcept {
-    releaseBufferIfValid(device_, resources_.nodeQueueBufferA);
-    releaseBufferIfValid(device_, resources_.nodeQueueBufferB);
-    releaseBufferIfValid(device_, resources_.leafPatchNodesBuffer);
-    releaseBufferIfValid(device_, resources_.quadtreeCountersBuffer);
-    releaseBufferIfValid(device_, resources_.patchVerticesBuffer);
+    for (AdaptiveTerrainFrameSlot& slot : resources_.frameSlots) {
+        releaseBufferIfValid(device_, slot.nodeQueueBufferA);
+        releaseBufferIfValid(device_, slot.nodeQueueBufferB);
+        releaseBufferIfValid(device_, slot.leafPatchNodesBuffer);
+        releaseBufferIfValid(device_, slot.quadtreeCountersBuffer);
+        releaseBufferIfValid(device_, slot.patchVerticesBuffer);
+    }
     releaseBufferIfValid(device_, resources_.staticPatchIndexBuffer);
     resources_ = {};
     pipelines_ = {};
     device_ = nullptr;
+    activeFrameSlotIndex_ = 0U;
     staticResourcesUploaded_ = false;
     pendingStaticUpload_ = false;
     readyForCurrentFrame_ = false;
@@ -100,16 +103,17 @@ bool AdaptiveTerrainRenderer::ensureResourcesUploaded(SDL_GPUCommandBuffer* comm
 
     const SDL_GPUBufferUsageFlags queueUsage =
         SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
-    resources_.nodeQueueBufferA = createStorageBuffer(device_, queueUsage, queueBytes);
-    resources_.nodeQueueBufferB = createStorageBuffer(device_, queueUsage, queueBytes);
-    resources_.leafPatchNodesBuffer = createStorageBuffer(device_, queueUsage, leafBytes);
-    resources_.quadtreeCountersBuffer = createStorageBuffer(
-        device_, SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_BUFFERUSAGE_INDIRECT, counterBytes);
-    resources_.patchVerticesBuffer =
-        createStorageBuffer(device_,
-                            SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ |
-                                SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
-                            vertexBytes);
+    const SDL_GPUBufferUsageFlags vertexUsage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE |
+                                                SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ |
+                                                SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
+    for (AdaptiveTerrainFrameSlot& slot : resources_.frameSlots) {
+        slot.nodeQueueBufferA = createStorageBuffer(device_, queueUsage, queueBytes);
+        slot.nodeQueueBufferB = createStorageBuffer(device_, queueUsage, queueBytes);
+        slot.leafPatchNodesBuffer = createStorageBuffer(device_, queueUsage, leafBytes);
+        slot.quadtreeCountersBuffer = createStorageBuffer(
+            device_, SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_BUFFERUSAGE_INDIRECT, counterBytes);
+        slot.patchVerticesBuffer = createStorageBuffer(device_, vertexUsage, vertexBytes);
+    }
 
     const std::array<std::uint16_t, gpuMeshlets::gpuTerrainMeshletTotalIndexCount> indices16 =
         gpuMeshlets::buildStaticMeshletIndexTable();
@@ -126,8 +130,8 @@ bool AdaptiveTerrainRenderer::ensureResourcesUploaded(SDL_GPUCommandBuffer* comm
         release();
         return false;
     }
-    resources_.allocatedGpuBytes =
-        static_cast<std::size_t>(queueBytes) * 2U + leafBytes + counterBytes + vertexBytes + index16Bytes;
+    const std::size_t bytesPerSlot = static_cast<std::size_t>(queueBytes) * 2U + leafBytes + counterBytes + vertexBytes;
+    resources_.allocatedGpuBytes = bytesPerSlot * adaptiveTerrainFrameSlotCount + index16Bytes;
     pendingStaticUpload_ = true;
     return true;
 }
@@ -136,7 +140,7 @@ bool AdaptiveTerrainRenderer::prepareAndBuildFrame(
     SDL_GPUCommandBuffer* commandBuffer, const world::PlanetSurfaceUniforms& surfaceUniforms,
     const terrain::sparseSdf::SparseSdfGridUniforms& gridUniforms, SDL_GPUBuffer* columnContextClipmapBuffer,
     const terrain::meso_evolution::LiveMesoSurfaceTilePoolBindings& liveMesoBindings, double planetRadiusMeters,
-    float verticalFieldOfViewRadians, std::uint32_t viewportHeightPixels, float observerAltitudeMeters) noexcept {
+    float verticalFieldOfViewRadians, std::uint32_t /*viewportHeightPixels*/, float observerAltitudeMeters) noexcept {
     readyForCurrentFrame_ = false;
     lastBuildEncodeMilliseconds_ = 0.0;
     if (device_ == nullptr || commandBuffer == nullptr || columnContextClipmapBuffer == nullptr ||
@@ -147,11 +151,13 @@ bool AdaptiveTerrainRenderer::prepareAndBuildFrame(
     if (!ensureResourcesUploaded(commandBuffer)) {
         return false;
     }
+    activeFrameSlotIndex_ = (activeFrameSlotIndex_ + 1U) % adaptiveTerrainFrameSlotCount;
+    const AdaptiveTerrainFrameSlot& frameSlot = resources_.frameSlots[activeFrameSlotIndex_];
+
     const auto started = std::chrono::steady_clock::now();
-    if (!recordAdaptiveTerrainSubdivideAndBuildPasses(commandBuffer, pipelines_, resources_, surfaceUniforms,
-                                                      gridUniforms, columnContextClipmapBuffer, liveMesoBindings,
-                                                      planetRadiusMeters, verticalFieldOfViewRadians,
-                                                      viewportHeightPixels, observerAltitudeMeters)) {
+    if (!recordAdaptiveTerrainSubdivideAndBuildPasses(
+            commandBuffer, pipelines_, frameSlot, surfaceUniforms, gridUniforms, columnContextClipmapBuffer,
+            liveMesoBindings, planetRadiusMeters, verticalFieldOfViewRadians, observerAltitudeMeters)) {
         return false;
     }
     readyForCurrentFrame_ = true;
@@ -166,7 +172,8 @@ void AdaptiveTerrainRenderer::drawVisibility(SDL_GPURenderPass* renderPass, SDL_
         pipelines_.visibilityPipeline == nullptr) {
         return;
     }
-    recordAdaptiveTerrainIndirectDraw(renderPass, commandBuffer, pipelines_.visibilityPipeline, resources_,
+    recordAdaptiveTerrainIndirectDraw(renderPass, commandBuffer, pipelines_.visibilityPipeline,
+                                      resources_.frameSlots[activeFrameSlotIndex_], resources_.staticPatchIndexBuffer,
                                       surfaceUniforms);
 }
 
@@ -176,7 +183,8 @@ void AdaptiveTerrainRenderer::drawShadowCascade(SDL_GPURenderPass* renderPass, S
         pipelines_.shadowDepthPipeline == nullptr) {
         return;
     }
-    recordAdaptiveTerrainIndirectDraw(renderPass, commandBuffer, pipelines_.shadowDepthPipeline, resources_,
+    recordAdaptiveTerrainIndirectDraw(renderPass, commandBuffer, pipelines_.shadowDepthPipeline,
+                                      resources_.frameSlots[activeFrameSlotIndex_], resources_.staticPatchIndexBuffer,
                                       cascadeUniforms);
 }
 
@@ -188,9 +196,10 @@ void AdaptiveTerrainRenderer::attachVisibilityChannelBindings(
         stratigraphyRecordsBuffer == nullptr) {
         return;
     }
+    const AdaptiveTerrainFrameSlot& frameSlot = resources_.frameSlots[activeFrameSlotIndex_];
     channelBindingsInOut.activeChannelMask |=
         visibilityBuffer::visibilityChannelBitMask(visibilityBuffer::VisibilityChannelIdentifier::GpuTerrainMeshlet);
-    channelBindingsInOut.gpuTerrainMeshletVertexBuffer = resources_.patchVerticesBuffer;
+    channelBindingsInOut.gpuTerrainMeshletVertexBuffer = frameSlot.patchVerticesBuffer;
     channelBindingsInOut.gpuTerrainMeshletIndexBuffer = resources_.staticPatchIndexBuffer;
     channelBindingsInOut.columnContextClipmapBuffer = columnContextClipmapBuffer;
     channelBindingsInOut.stackRecipesBuffer = stackRecipesBuffer;

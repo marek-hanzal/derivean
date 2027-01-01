@@ -145,36 +145,41 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float3 centerEyeRelative = projectedCenter - subdivideUniforms.eyeProjectedAndPlanetRadius.xyz;
     // Conservative bounding sphere accounts for planetary curvature sagitta (edge^2 / 8R), relief span, and skirts.
     const float curvatureSagittaMeters = (edgeMeters * edgeMeters) / max(8.0 * planetRadiusMeters, 1.0);
-    const float skirtMarginMeters = clamp(edgeMeters * 0.14, 0.35, 350.0);
-    const float reliefPaddingMeters = max(elevationRangeMeters * 0.65, min(edgeMeters * 0.35, 1800.0));
+    const float skirtMarginMeters = clamp(edgeMeters * 0.08, 0.25, 180.0);
+    const float reliefPaddingMeters = max(elevationRangeMeters * 0.60, min(edgeMeters * 0.12, 240.0));
     const float sphereRadiusMeters =
-        halfEdgeMeters * 1.42 + reliefPaddingMeters + curvatureSagittaMeters + skirtMarginMeters + 40.0;
+        halfEdgeMeters * 1.42 + reliefPaddingMeters + curvatureSagittaMeters + skirtMarginMeters + 16.0;
 
     const float2 horizontalDeltaObserver = centerMeters - subdivideUniforms.observerChartAndAltitude.xy;
     const float horizontalDistanceMeters = length(horizontalDeltaObserver);
+    const bool containsObserver =
+        abs(horizontalDeltaObserver.x) <= halfEdgeMeters * 1.5 && abs(horizontalDeltaObserver.y) <= halfEdgeMeters * 1.5;
     const bool keepForShadowCaster =
         horizontalDistanceMeters < (subdivideUniforms.projectionAndErrorThresholds.z + halfEdgeMeters * 1.42);
     const bool insideCameraFrustum =
+        containsObserver ||
         isAdaptiveTerrainSphereInsideFrustum(subdivideUniforms.frustumPlanes, centerEyeRelative, sphereRadiusMeters);
     if (!insideCameraFrustum && !keepForShadowCaster) {
         return;
     }
 
-    const float centerDistanceMeters = max(length(centerEyeRelative) - halfEdgeMeters * 1.10, 1.0);
+    const float centerDistanceMeters = max(length(centerEyeRelative) - halfEdgeMeters * 1.15, 1.0);
     const float focalLengthPixels = max(subdivideUniforms.projectionAndErrorThresholds.x, 100.0);
     const float targetPatchPixels = max(subdivideUniforms.projectionAndErrorThresholds.y, 8.0);
     const float projectedEdgePixels = (edgeMeters * focalLengthPixels) / centerDistanceMeters;
 
-    // Adaptive relief & silhouette weighting: steep walls and curved ridges receive up to 3x finer triangulation
-    // while flat plains and distant low-relief horizons collapse cleanly to coarse triangles.
+    // Adaptive relief & silhouette weighting: steep walls and curved ridges receive up to 1.8x finer triangulation
+    // while flat plains collapse to 0.65x (minimum triangles). Bounded so no level saturates its queue capacity
+    // (eliminating warp-order atomic-race flicker across frames). Behind-camera shadow casters stop at Level 7.
     const float slopeRatio = elevationRangeMeters / max(edgeMeters, 4.0);
     const float curvatureRatio = midpointDeviationMeters / max(edgeMeters, 4.0);
-    const float reliefPriorityFactor =
-        insideCameraFrustum ? clamp(0.48 + 0.85 * slopeRatio + 2.40 * curvatureRatio, 0.48, 3.00) : 0.35;
+    const float reliefPriorityFactor = clamp(0.65 + 0.55 * slopeRatio + 1.25 * curvatureRatio, 0.65, 1.80);
 
     const bool wantsSplit =
-        (currentLevel < maximumLevel) &&
-        ((projectedEdgePixels * reliefPriorityFactor > targetPatchPixels) || (currentLevel < 2u));
+        insideCameraFrustum
+            ? ((currentLevel < maximumLevel) &&
+               (containsObserver || (projectedEdgePixels * reliefPriorityFactor > targetPatchPixels)))
+            : (keepForShadowCaster && currentLevel < 7u && currentLevel < maximumLevel);
 
     if (wantsSplit && nextLevelCapacity >= 4u) {
         uint childBaseSlot = 0u;

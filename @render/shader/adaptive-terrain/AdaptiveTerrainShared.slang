@@ -7,8 +7,8 @@
 static const uint adaptiveTerrainRootGridSide = 8u;
 static const uint adaptiveTerrainRootNodeCount = adaptiveTerrainRootGridSide * adaptiveTerrainRootGridSide;
 static const uint adaptiveTerrainMaximumLevel = 15u;
-static const uint adaptiveTerrainMaximumQueueNodes = 16384u;
-static const uint adaptiveTerrainMaximumLeafPatches = 16384u;
+static const uint adaptiveTerrainMaximumQueueNodes = 4096u;
+static const uint adaptiveTerrainMaximumLeafPatches = 6144u;
 static const float adaptiveTerrainDomainHalfExtentMeters = 524288.0;
 static const float adaptiveTerrainDomainSpanMeters = adaptiveTerrainDomainHalfExtentMeters * 2.0;
 

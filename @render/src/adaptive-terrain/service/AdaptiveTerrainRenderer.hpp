@@ -70,6 +70,7 @@ class AdaptiveTerrainRenderer {
     SDL_GPUDevice* device_ = nullptr;
     AdaptiveTerrainResources resources_{};
     AdaptiveTerrainPipelineSet pipelines_{};
+    std::uint32_t activeFrameSlotIndex_ = 0U;
     bool staticResourcesUploaded_ = false;
     bool pendingStaticUpload_ = false;
     bool readyForCurrentFrame_ = false;
