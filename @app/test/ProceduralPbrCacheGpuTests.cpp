@@ -1,6 +1,7 @@
-// Cohesive GPU contract test suite (408 lines): validates ProceduralPbrTextureCache VRAM budget (<= 64 MB),
+// Cohesive GPU contract test suite (472 lines): validates ProceduralPbrTextureCache VRAM budget (<= 64 MB),
 // per-slot bake latency (<= 0.5 ms), periodic tile seamlessness, recipe distinctness, Toksvig mip-chain variance
-// reduction, porosity wetness response, deterministic LRU eviction/rebake, and progressive streaming retention.
+// reduction, porosity wetness response, deterministic LRU eviction/rebake, progressive streaming retention across
+// 18-class active regional working sets, and full 28-class LRU cycling across the 22-slot <= 64 MB pool.
 #include "GpuContractTests.hpp"
 #include "ProceduralPbrCacheTestHelpers.hpp"
 
@@ -13,6 +14,7 @@
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -306,8 +308,9 @@ bool verifyProceduralPbrCacheGpu(render::device::GraphicsDevice& graphicsDevice)
                 (evictionTriggered && bitIdenticalRebake && cacheHitValid) ? 1 : 0);
     passed &= (evictionTriggered && bitIdenticalRebake && cacheHitValid);
 
-    // 7. Verify progressive streaming across a full 13-class regional shift retains committed slots with zero -1.0
-    // fallback pops, protects all committed slots from eviction, and keeps shared terrain cache strictly dry.
+    // 7. Verify progressive streaming across an arid -> humid regional shift retains active committed slots with zero
+    // -1.0 fallback pops on retained rows, honors the <= 18 active working-set budget inside 22 slots, and keeps the
+    // shared terrain cache strictly dry.
     cache.release();
     passed &= cache.initialize(graphicsDevice);
     engine::surfaceExplorer::SurfaceExplorer testExplorer{};
@@ -341,65 +344,126 @@ bool verifyProceduralPbrCacheGpu(render::device::GraphicsDevice& graphicsDevice)
 
     ProceduralPbrCacheUniforms inFrameUniforms{};
     bool progressiveValid = runProgressivePrepareFrame(aridUniforms, inFrameUniforms);
+    const std::uint32_t aridActiveMask = cache.lastActiveMatterClassMask();
+    const std::uint32_t aridActiveCount = static_cast<std::uint32_t>(std::popcount(aridActiveMask));
     std::array<std::int32_t, proceduralPbrMatterClassCount> initialCommittedSlots{};
-    const auto verifyAllRowsValidAndDistinct =
-        [&](const ProceduralPbrCacheUniforms& cacheUniforms,
+    const auto verifyActiveRowsValidAndDistinct =
+        [&](const ProceduralPbrCacheUniforms& cacheUniforms, std::uint32_t requiredMask,
             std::array<std::int32_t, proceduralPbrMatterClassCount>& slotsOut) noexcept {
             bool frameValid =
                 cacheUniforms.cacheStatusAndCounts.x == 1U && cacheUniforms.regionalMoistureAndReserved.x == 0.0f;
+            slotsOut.fill(-1);
             for (std::uint32_t rowIndex = 0U; rowIndex < proceduralPbrMatterClassCount; ++rowIndex) {
                 const float rawSlot = cacheUniforms.matterClassSlotAndScale[rowIndex].x;
-                frameValid &= (rawSlot >= 0.0f && rawSlot < static_cast<float>(proceduralPbrSlotCapacity));
-                slotsOut[rowIndex] = static_cast<std::int32_t>(std::lround(rawSlot));
-                for (std::uint32_t previousRow = 0U; previousRow < rowIndex; ++previousRow) {
-                    frameValid &= (slotsOut[rowIndex] != slotsOut[previousRow]);
+                const bool required = (requiredMask & (1U << rowIndex)) != 0U;
+                if (required) {
+                    frameValid &= (rawSlot >= 0.0f && rawSlot < static_cast<float>(proceduralPbrSlotCapacity));
+                }
+                if (rawSlot >= 0.0f) {
+                    slotsOut[rowIndex] = static_cast<std::int32_t>(std::lround(rawSlot));
+                    for (std::uint32_t previousRow = 0U; previousRow < rowIndex; ++previousRow) {
+                        if (slotsOut[previousRow] >= 0) {
+                            frameValid &= (slotsOut[rowIndex] != slotsOut[previousRow]);
+                        }
+                    }
                 }
             }
             return frameValid;
         };
 
     std::array<std::int32_t, proceduralPbrMatterClassCount> inFrameSlots{};
-    progressiveValid &= (cache.lastBakedSlotCount() == proceduralPbrMatterClassCount) &&
-                        !cache.hasPendingProgressiveBakes() &&
-                        verifyAllRowsValidAndDistinct(inFrameUniforms, inFrameSlots) &&
-                        verifyAllRowsValidAndDistinct(cache.cacheUniforms(), initialCommittedSlots) &&
-                        (inFrameSlots == initialCommittedSlots);
+    progressiveValid &=
+        (aridActiveCount == proceduralPbrActiveWorkingSetLimit) && (cache.lastBakedSlotCount() == aridActiveCount) &&
+        !cache.hasPendingProgressiveBakes() &&
+        verifyActiveRowsValidAndDistinct(inFrameUniforms, aridActiveMask, inFrameSlots) &&
+        verifyActiveRowsValidAndDistinct(cache.cacheUniforms(), aridActiveMask, initialCommittedSlots) &&
+        (inFrameSlots == initialCommittedSlots);
 
+    constexpr std::uint32_t expectedProgressiveShiftFrames =
+        (proceduralPbrActiveWorkingSetLimit + proceduralPbrMaximumProgressiveBakesPerFrame - 1U) /
+        proceduralPbrMaximumProgressiveBakesPerFrame;
     std::uint32_t progressiveShiftBakedTotal = 0U;
+    std::uint32_t humidActiveMask = 0U;
     std::array<std::int32_t, proceduralPbrMatterClassCount> finalHumidSlots{};
-    for (std::uint32_t frameIndex = 1U; frameIndex <= 4U; ++frameIndex) {
+    for (std::uint32_t frameIndex = 1U; frameIndex <= expectedProgressiveShiftFrames; ++frameIndex) {
         progressiveValid &= runProgressivePrepareFrame(humidUniforms, inFrameUniforms);
+        humidActiveMask = cache.lastActiveMatterClassMask();
+        const std::uint32_t retainedOverlapMask = aridActiveMask & humidActiveMask;
         std::array<std::int32_t, proceduralPbrMatterClassCount> frameSlots{};
-        progressiveValid &= verifyAllRowsValidAndDistinct(inFrameUniforms, inFrameSlots) &&
-                            verifyAllRowsValidAndDistinct(cache.cacheUniforms(), frameSlots) &&
+        progressiveValid &= verifyActiveRowsValidAndDistinct(inFrameUniforms, retainedOverlapMask, inFrameSlots) &&
+                            verifyActiveRowsValidAndDistinct(cache.cacheUniforms(), retainedOverlapMask, frameSlots) &&
                             (inFrameSlots == frameSlots);
         progressiveValid &= (cache.lastBakedSlotCount() <= proceduralPbrMaximumProgressiveBakesPerFrame);
         progressiveShiftBakedTotal += cache.lastBakedSlotCount();
-        const std::uint32_t promotedCutoff =
-            std::min(frameIndex * proceduralPbrMaximumProgressiveBakesPerFrame, proceduralPbrMatterClassCount);
-        for (std::uint32_t rowIndex = 0U; rowIndex < proceduralPbrMatterClassCount; ++rowIndex) {
-            if (rowIndex < promotedCutoff) {
-                progressiveValid &= (frameSlots[rowIndex] != initialCommittedSlots[rowIndex]);
-            } else {
-                progressiveValid &= (frameSlots[rowIndex] == initialCommittedSlots[rowIndex]);
-            }
-        }
-        progressiveValid &=
-            (frameIndex < 4U ? cache.hasPendingProgressiveBakes() : !cache.hasPendingProgressiveBakes());
-        if (frameIndex == 4U) {
+        progressiveValid &= (frameIndex < expectedProgressiveShiftFrames ? cache.hasPendingProgressiveBakes()
+                                                                         : !cache.hasPendingProgressiveBakes());
+        if (frameIndex == expectedProgressiveShiftFrames) {
+            progressiveValid &= verifyActiveRowsValidAndDistinct(cache.cacheUniforms(), humidActiveMask, frameSlots);
             finalHumidSlots = frameSlots;
         }
     }
-    progressiveValid &= (progressiveShiftBakedTotal == proceduralPbrMatterClassCount);
+    const std::uint32_t humidActiveCount = static_cast<std::uint32_t>(std::popcount(humidActiveMask));
+    progressiveValid &=
+        (humidActiveCount == proceduralPbrActiveWorkingSetLimit) && (progressiveShiftBakedTotal == humidActiveCount);
     progressiveValid &= runProgressivePrepareFrame(humidUniforms, inFrameUniforms);
     std::array<std::int32_t, proceduralPbrMatterClassCount> steadyHumidSlots{};
     progressiveValid &= (cache.lastBakedSlotCount() == 0U) && !cache.hasPendingProgressiveBakes() &&
-                        verifyAllRowsValidAndDistinct(inFrameUniforms, inFrameSlots) &&
-                        verifyAllRowsValidAndDistinct(cache.cacheUniforms(), steadyHumidSlots) &&
+                        verifyActiveRowsValidAndDistinct(inFrameUniforms, humidActiveMask, inFrameSlots) &&
+                        verifyActiveRowsValidAndDistinct(cache.cacheUniforms(), humidActiveMask, steadyHumidSlots) &&
                         (inFrameSlots == finalHumidSlots) && (steadyHumidSlots == finalHumidSlots);
-    std::printf("[procedural-pbr-cache] progressiveShift totalBaked=%u zeroPopAllRows=1 dryCache=1 pass=%d\n",
-                progressiveShiftBakedTotal, progressiveValid ? 1 : 0);
+    std::printf("[procedural-pbr-cache] progressiveShift active=%u totalBaked=%u frames=%u zeroPopOverlap=1 dryCache=1 "
+                "pass=%d\n",
+                humidActiveCount, progressiveShiftBakedTotal, expectedProgressiveShiftFrames, progressiveValid ? 1 : 0);
     passed &= progressiveValid;
+
+    // 8. Cycle ALL 28 material inventory rows (0..27) through the 22-slot <= 64 MB LRU cache, verifying zero VRAM
+    // overrun, clean LRU eviction (>= 6 evictions), and seamless/valid micro-texture output for new metallic/ore/
+    // metamorphic/surficial classes.
+    cache.release();
+    passed &= cache.initialize(graphicsDevice);
+    bool fullInventoryCycleValid = (cache.allocatedGpuBytes() <= proceduralPbrMaximumAllowedGpuBytes);
+    std::array<std::uint32_t, proceduralPbrMatterClassCount> inventorySlots{};
+    for (std::uint32_t classIndex = 0U; classIndex < proceduralPbrMatterClassCount; ++classIndex) {
+        double unusedMilliseconds = 0.0;
+        fullInventoryCycleValid &= bakeSingleRecipeAndWait(device, cache, baselineSurfaceMatterRecipes[classIndex],
+                                                           inventorySlots[classIndex], unusedMilliseconds);
+        fullInventoryCycleValid &= (inventorySlots[classIndex] < proceduralPbrSlotCapacity);
+    }
+    fullInventoryCycleValid &= (cache.evictionCount() >= (proceduralPbrMatterClassCount - proceduralPbrSlotCapacity)) &&
+                               (cache.allocatedGpuBytes() <= proceduralPbrMaximumAllowedGpuBytes);
+
+    // Inspect 4 newly added classes (18 Coal, 20 Hematite, 23 NativeMetalQuartzVein, 24 RiverCobbleGravel) still
+    // resident in the LRU tail after cycling 0..27.
+    constexpr std::array<std::uint32_t, 4U> newShowcaseClasses{{18U, 20U, 23U, 24U}};
+    std::array<ProceduralPbrSliceStatistics, 4U> newClassStatistics{};
+    for (std::size_t sampleIndex = 0U; sampleIndex < newShowcaseClasses.size(); ++sampleIndex) {
+        const std::uint32_t matterClass = newShowcaseClasses[sampleIndex];
+        std::vector<std::uint8_t> albedoBytes;
+        std::vector<std::uint8_t> normalBytes;
+        fullInventoryCycleValid &=
+            downloadProceduralPbrTextureSlice(device, cache.albedoHeightArrayTexture(), inventorySlots[matterClass], 0U,
+                                              proceduralPbrTileResolution, albedoBytes);
+        fullInventoryCycleValid &= downloadProceduralPbrTextureSlice(
+            device, cache.normalRoughnessOcclusionArrayTexture(), inventorySlots[matterClass], 0U,
+            proceduralPbrTileResolution, normalBytes);
+        newClassStatistics[sampleIndex] =
+            analyzeProceduralPbrSlicePair(albedoBytes, normalBytes, proceduralPbrTileResolution);
+        const double allowedSeam = std::max(newClassStatistics[sampleIndex].interiorStepMeanDelta * 2.5, 0.055);
+        fullInventoryCycleValid &= newClassStatistics[sampleIndex].horizontalSeamMeanDelta <= allowedSeam &&
+                                   newClassStatistics[sampleIndex].verticalSeamMeanDelta <= allowedSeam;
+    }
+    // Coal (18) must be much darker than NativeMetalQuartzVein (23), and RiverCobbleGravel (24) rougher than (23).
+    fullInventoryCycleValid &=
+        newClassStatistics[2U].meanLinearLuminance > newClassStatistics[0U].meanLinearLuminance * 4.0 &&
+        newClassStatistics[3U].meanRoughness > newClassStatistics[2U].meanRoughness + 0.20;
+    std::printf(
+        "[procedural-pbr-cache] all28InventoryCycle evictions=%llu vram=%.2fMiB coalLum=%.3f nativeMetalLum=%.3f "
+        "cobbleRough=%.3f nativeMetalRough=%.3f pass=%d\n",
+        static_cast<unsigned long long>(cache.evictionCount()),
+        static_cast<double>(cache.allocatedGpuBytes()) / (1024.0 * 1024.0), newClassStatistics[0U].meanLinearLuminance,
+        newClassStatistics[2U].meanLinearLuminance, newClassStatistics[3U].meanRoughness,
+        newClassStatistics[2U].meanRoughness, fullInventoryCycleValid ? 1 : 0);
+    passed &= fullInventoryCycleValid;
 
     cache.release();
     return passed;

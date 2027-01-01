@@ -1,8 +1,8 @@
-// Energy-conserving dielectric GGX/Smith microfacet shading for solid planetary surfaces with Jimenez et al. (2016)
-// multi-bounce colored ambient occlusion, Lagarde & de Rousiers (2014) specular occlusion, Chan (2018) analytical
+// Energy-conserving metallic/dielectric GGX/Smith microfacet shading for solid planetary surfaces with Jimenez et al.
+// (2016) multi-bounce colored AO, Lagarde & de Rousiers (2014) specular occlusion, Chan (2018) analytical
 // micro-shadowing, and Kulla-Conty (2017) / Turquin (2019) multi-scatter GGX energy compensation.
-// References: Fresnel (1823); Schlick (1994); Toksvig (2005); Walter et al. (2007); Lagarde & de Rousiers (2014);
-// Jimenez et al. (2016); Kulla & Conty (2017); Chan (2018); Turquin (2019) (docs/credits.md).
+// References: Fresnel (1823); Schlick (1994); Toksvig (2005); Walter et al. (2007); Burley (2012); Karis (2013);
+// Lagarde & de Rousiers (2014); Jimenez et al. (2016); Kulla & Conty (2017); Chan (2018); Turquin (2019).
 #pragma once
 
 #include "planet-surface/SurfaceFlashlight.slang"
@@ -43,11 +43,11 @@ float evaluateDielectricDirectionalAlbedo(float normalDotView, float perceptualR
     return clamp(1.0 - roughnessSquared * (0.28 + 0.42 * grazingCurve), 0.28, 1.0);
 }
 
-void accumulateDielectricSolidDirectLight(
+void accumulateSurfaceSolidDirectLight(
     float3 shadingNormalUnit, float3 geometricNormalUnit, float3 viewDirectionUnit, float3 lightDirectionUnit,
     float3 incidentIrradianceOverPiRgb, float microfacetAlpha, float minimumLightMicrofacetAlpha,
-    float dielectricNormalReflectance, float specularCoherence, float cavityAmbientOcclusion,
-    float externalHeightMicroShadow, float multiScatterSpecularGain, inout float3 diffuseIrradianceInOut,
+    float3 specularReflectanceF0, float specularCoherence, float cavityAmbientOcclusion,
+    float externalHeightMicroShadow, float3 multiScatterSpecularGainRgb, inout float3 diffuseIrradianceInOut,
     inout float3 specularRadianceInOut
 ) {
     const float peakIrradiance = max(incidentIrradianceOverPiRgb.x,
@@ -64,18 +64,17 @@ void accumulateDielectricSolidDirectLight(
     const float normalDotLight = rawNormalDotLight * geometricHorizonGate;
     const float analyticalMicroShadow = evaluateChanAnalyticalMicroShadow(rawNormalDotLight, cavityAmbientOcclusion);
     const float combinedMicroShadow = min(analyticalMicroShadow, externalHeightMicroShadow);
-    const float fresnelLight =
-        evaluateDielectricSchlickFresnel(normalDotLight, dielectricNormalReflectance) * specularCoherence;
+    const float3 fresnelLightRgb =
+        evaluateConductorAndDielectricSchlickFresnel(normalDotLight, specularReflectanceF0) * specularCoherence;
     diffuseIrradianceInOut +=
-        incidentIrradianceOverPiRgb * ((1.0 - fresnelLight) * normalDotLight * combinedMicroShadow);
+        incidentIrradianceOverPiRgb * ((float3(1.0, 1.0, 1.0) - fresnelLightRgb) * (normalDotLight * combinedMicroShadow));
     if (specularCoherence > 1.0e-4 && normalDotLight > 0.0) {
         const float effectiveLightMicrofacetAlpha = max(microfacetAlpha, minimumLightMicrofacetAlpha);
-        const float specularFactor = evaluateDielectricMicrofacetSpecularFactor(
+        const float3 specularFactorRgb = evaluateConductorAndDielectricMicrofacetSpecularFactor(
             shadingNormalUnit, viewDirectionUnit, lightDirectionUnit, effectiveLightMicrofacetAlpha,
-            dielectricNormalReflectance);
-        specularRadianceInOut += incidentIrradianceOverPiRgb *
-                                 ((specularCoherence * atmosphericPi * multiScatterSpecularGain * combinedMicroShadow) *
-                                  specularFactor * geometricHorizonGate);
+            specularReflectanceF0);
+        specularRadianceInOut += incidentIrradianceOverPiRgb * multiScatterSpecularGainRgb * specularFactorRgb *
+                                 (specularCoherence * atmosphericPi * combinedMicroShadow * geometricHorizonGate);
     }
 }
 
@@ -85,12 +84,14 @@ float3 evaluateDielectricSolidSurfaceRadiance(
     float3 diffuseSkyAndBounceIrradianceRgb, float3 sunDirectionUnit, float3 directSolarIrradianceOverPiRgb,
     float3 moonDirectionUnit, float3 directMoonIrradianceOverPiRgb, SurfaceFlashlightLightSample flashlightSample,
     float cavityAmbientOcclusion = 1.0, float ambientOcclusionVisibility = 1.0, float directHeightMicroShadow = 1.0,
-    bool usePreResolvedRoughness = false, float vegetationVelvetWeight = 0.0
+    bool usePreResolvedRoughness = false, float vegetationVelvetWeight = 0.0, float metallic = 0.0
 ) {
     const float baseRoughness = clamp(surfaceOpticalChannels.x, 0.08, 0.98);
     const float wetness = saturate(surfaceOpticalChannels.y);
     const float exposedBedrockStrata = saturate(surfaceOpticalChannels.z);
     const float snowIceCover = saturate(surfaceOpticalChannels.w);
+    const float clampedMetallic = saturate(metallic);
+    const float3 boundedAlbedoRgb = clamp(surfaceAlbedoRgb, float3(0.0, 0.0, 0.0), float3(0.98, 0.98, 0.98));
 
     // Pre-resolved layered roughness preserves crisp micro-puddles (0.10) vs damp raised pebbles (0.46..0.56).
     float resolvedBaseRoughness = baseRoughness;
@@ -103,40 +104,47 @@ float3 evaluateDielectricSolidSurfaceRadiance(
         0.08, 0.98);
     const float microfacetAlpha = clamp(perceptualRoughness * perceptualRoughness, 0.015, 0.96);
 
-    // Physical dielectric normal reflectance: dry rock [0.025..0.035], ice 0.0179 (n=1.309), water film 0.02037 (n=1.333).
+    // Physical dielectric normal reflectance: dry rock [0.025..0.035], ice 0.0179 (n=1.309), water film 0.02037.
+    // Metallic conductors interpolate F0 linearly toward surfaceAlbedoRgb with zero diffuse body reflection (Burley 2012).
     const float baseRockNormalReflectance = lerp(0.025, 0.035, exposedBedrockStrata);
     const float iceBlendedNormalReflectance = lerp(baseRockNormalReflectance, 0.0179, snowIceCover);
     const float dielectricNormalReflectance =
         lerp(iceBlendedNormalReflectance, liquidWaterNormalFresnelReflectance, wetness);
+    const float3 specularReflectanceF0 =
+        lerp(float3(dielectricNormalReflectance), boundedAlbedoRgb, clampedMetallic);
+    const float3 diffuseAlbedoRgb = boundedAlbedoRgb * (1.0 - clampedMetallic);
 
-    // Micro-porosity coherence suppresses unphysical mirror glare on dusty matte rock/turf while keeping wet/ice/puddle GGX.
-    const float specularCoherence = 1.0 - smoothstep(0.22, 0.85, perceptualRoughness);
+    // Micro-porosity suppresses unphysical glare on matte dielectrics while metallic conductors retain full Fresnel F0.
+    const float dielectricSpecularCoherence = 1.0 - smoothstep(0.22, 0.85, perceptualRoughness);
+    const float effectiveSpecularCoherence = max(dielectricSpecularCoherence, clampedMetallic);
     const float normalDotView = saturate(dot(shadingNormalUnit, viewDirectionUnit));
     const float directionalAlbedo = evaluateDielectricDirectionalAlbedo(normalDotView, perceptualRoughness);
-    const float multiScatterSpecularGain = 1.0 + dielectricNormalReflectance * (1.0 / directionalAlbedo - 1.0);
+    const float3 multiScatterSpecularGainRgb =
+        float3(1.0, 1.0, 1.0) + specularReflectanceF0 * (1.0 / directionalAlbedo - 1.0);
     const float clampedCavityOcclusion = clamp(cavityAmbientOcclusion, 0.15, 1.0);
     const float clampedHeightMicroShadow = clamp(directHeightMicroShadow, 0.18, 1.0);
 
     float3 directDiffuseIrradiance = float3(0.0, 0.0, 0.0);
     float3 directSpecularRadiance = float3(0.0, 0.0, 0.0);
-    accumulateDielectricSolidDirectLight(
+    accumulateSurfaceSolidDirectLight(
         shadingNormalUnit, geometricNormalUnit, viewDirectionUnit, sunDirectionUnit, directSolarIrradianceOverPiRgb,
-        microfacetAlpha, 0.0, dielectricNormalReflectance, specularCoherence, clampedCavityOcclusion,
-        clampedHeightMicroShadow, multiScatterSpecularGain, directDiffuseIrradiance, directSpecularRadiance);
-    accumulateDielectricSolidDirectLight(
+        microfacetAlpha, 0.0, specularReflectanceF0, effectiveSpecularCoherence, clampedCavityOcclusion,
+        clampedHeightMicroShadow, multiScatterSpecularGainRgb, directDiffuseIrradiance, directSpecularRadiance);
+    accumulateSurfaceSolidDirectLight(
         shadingNormalUnit, geometricNormalUnit, viewDirectionUnit, moonDirectionUnit, directMoonIrradianceOverPiRgb,
-        microfacetAlpha, 0.0, dielectricNormalReflectance, specularCoherence, clampedCavityOcclusion, 1.0,
-        multiScatterSpecularGain, directDiffuseIrradiance, directSpecularRadiance);
+        microfacetAlpha, 0.0, specularReflectanceF0, effectiveSpecularCoherence, clampedCavityOcclusion, 1.0,
+        multiScatterSpecularGainRgb, directDiffuseIrradiance, directSpecularRadiance);
     if (flashlightSample.valid > 0.0) {
-        accumulateDielectricSolidDirectLight(
+        accumulateSurfaceSolidDirectLight(
             shadingNormalUnit, geometricNormalUnit, viewDirectionUnit, flashlightSample.directionToLightUnit,
-            flashlightSample.incidentIrradianceRgb, microfacetAlpha, 0.06, dielectricNormalReflectance,
-            specularCoherence, clampedCavityOcclusion, 1.0, multiScatterSpecularGain, directDiffuseIrradiance,
-            directSpecularRadiance);
+            flashlightSample.incidentIrradianceRgb, microfacetAlpha, 0.06, specularReflectanceF0,
+            effectiveSpecularCoherence, clampedCavityOcclusion, 1.0, multiScatterSpecularGainRgb,
+            directDiffuseIrradiance, directSpecularRadiance);
     }
 
-    // Physically-clamped microfacet sparkle glint on cold snow and glossy wet rock (wetness > 0.35) under direct sun.
-    if ((snowIceCover > 0.01 || wetness > 0.35) && snowCrystalSparkle > 1.0e-4) {
+    // Physically-clamped microfacet sparkle glint on snow, glossy wet rock, crystalline quartz, and metallic veins.
+    if ((snowIceCover > 0.01 || wetness > 0.35 || clampedMetallic > 0.05 || usePreResolvedRoughness) &&
+        snowCrystalSparkle > 1.0e-4) {
         const float sunGeometricGate = smoothstep(0.0, 0.08, dot(geometricNormalUnit, sunDirectionUnit));
         const float3 sunHalfVector = viewDirectionUnit + sunDirectionUnit;
         const float halfLengthSquared = dot(sunHalfVector, sunHalfVector);
@@ -145,25 +153,28 @@ float3 evaluateDielectricSolidSurfaceRadiance(
             const float glintEnvelope = usePreResolvedRoughness ? 1.0 : pow(normalDotHalf, 20.0);
             const float glintGain = usePreResolvedRoughness
                 ? min(0.68 * snowCrystalSparkle, 0.85)
-                : (0.32 * snowIceCover * snowCrystalSparkle * glintEnvelope);
-            directSpecularRadiance +=
-                directSolarIrradianceOverPiRgb * (glintGain * sunGeometricGate * clampedHeightMicroShadow);
+                : (0.32 * max(snowIceCover, clampedMetallic) * snowCrystalSparkle * glintEnvelope);
+            const float3 glintTintRgb = lerp(float3(1.0, 1.0, 1.0), max(boundedAlbedoRgb, float3(0.25)), clampedMetallic);
+            directSpecularRadiance += directSolarIrradianceOverPiRgb * glintTintRgb *
+                                      (glintGain * sunGeometricGate * clampedHeightMicroShadow);
         }
     }
 
     // Jimenez multi-bounce colored AO on sky/GI irradiance + Lagarde specular occlusion on sky-hemisphere Fresnel sheen.
     const float3 multiBounceAmbientOcclusion =
-        evaluateMultiBounceAmbientOcclusion(ambientOcclusionVisibility, surfaceAlbedoRgb);
+        evaluateMultiBounceAmbientOcclusion(ambientOcclusionVisibility, boundedAlbedoRgb);
     const float specularOcclusion =
-        (ambientOcclusionVisibility < 0.999 && (specularCoherence > 1.0e-4 || vegetationVelvetWeight > 1.0e-4))
+        (ambientOcclusionVisibility < 0.999 && (effectiveSpecularCoherence > 1.0e-4 || vegetationVelvetWeight > 1.0e-4))
             ? evaluateSpecularAmbientOcclusion(normalDotView, ambientOcclusionVisibility, perceptualRoughness)
             : 1.0;
-    const float roughFresnelView =
-        evaluateDielectricRoughFresnel(normalDotView, perceptualRoughness, dielectricNormalReflectance);
+    const float3 roughFresnelViewRgb =
+        evaluateConductorAndDielectricRoughFresnel(normalDotView, perceptualRoughness, specularReflectanceF0);
     const float smoothnessSquared = (1.0 - perceptualRoughness) * (1.0 - perceptualRoughness);
-    const float skySheenWeight = roughFresnelView * smoothnessSquared *
-                                 (0.20 + 0.80 * max(wetness, 0.45 * snowIceCover)) * specularCoherence *
-                                 specularOcclusion;
+    const float dielectricSkyScale =
+        smoothnessSquared * (0.20 + 0.80 * max(wetness, 0.45 * snowIceCover)) * dielectricSpecularCoherence;
+    const float conductorSkyScale = 0.35 + 0.65 * smoothnessSquared;
+    const float3 skySheenWeightRgb =
+        roughFresnelViewRgb * (lerp(dielectricSkyScale, conductorSkyScale, clampedMetallic) * specularOcclusion);
     const float horizonGrazing = (1.0 - normalDotView) * (1.0 - normalDotView);
     const float3 skyReflectionRadiance = diffuseSkyAndBounceIrradianceRgb * (1.0 + 1.25 * horizonGrazing);
     const float3 snowAmbientTintRgb = lerp(float3(1.0, 1.0, 1.0), float3(0.88, 0.95, 1.08), snowIceCover * 0.60);
@@ -173,10 +184,12 @@ float3 evaluateDielectricSolidSurfaceRadiance(
         usePreResolvedRoughness ? (1.0 + 0.06 * perceptualRoughness * (1.0 - directionalAlbedo)) : 1.0;
     const float foliageVelvetBoost =
         saturate(vegetationVelvetWeight) * (1.0 - normalDotView) * horizonGrazing * 0.14 * specularOcclusion;
-    const float3 occludedSkyIrradiance = diffuseSkyAndBounceIrradianceRgb * multiBounceAmbientOcclusion * snowAmbientTintRgb;
-    const float3 diffuseRadiance = (1.0 - skySheenWeight) * surfaceAlbedoRgb * (roughDiffuseRecovery + foliageVelvetBoost) *
+    const float3 occludedSkyIrradiance =
+        diffuseSkyAndBounceIrradianceRgb * multiBounceAmbientOcclusion * snowAmbientTintRgb;
+    const float3 diffuseRadiance = (float3(1.0, 1.0, 1.0) - skySheenWeightRgb) * diffuseAlbedoRgb *
+                                   (roughDiffuseRecovery + foliageVelvetBoost) *
                                    (occludedSkyIrradiance + directDiffuseIrradiance);
-    return diffuseRadiance + directSpecularRadiance + skySheenWeight * skyReflectionRadiance;
+    return diffuseRadiance + directSpecularRadiance + skySheenWeightRgb * skyReflectionRadiance;
 }
 
 static const float3 clayGeometryLinearAlbedoRgb = float3(0.42, 0.42, 0.42);
@@ -193,5 +206,5 @@ float3 evaluateClayGeometrySolidSurfaceRadiance(
         clayGeometryLinearAlbedoRgb, geometricNormalUnit, geometricNormalUnit, viewDirectionUnit,
         float4(clayGeometryDielectricRoughness, 0.0, 0.0, 0.0), 0.0, 0.0, diffuseSkyAndBounceIrradianceRgb,
         sunDirectionUnit, directSolarIrradianceOverPiRgb, moonDirectionUnit, directMoonIrradianceOverPiRgb,
-        flashlightSample, 1.0, saturate(ambientOcclusionVisibility), 1.0, true, 0.0);
+        flashlightSample, 1.0, saturate(ambientOcclusionVisibility), 1.0, true, 0.0, 0.0);
 }

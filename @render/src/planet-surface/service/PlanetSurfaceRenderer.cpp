@@ -1,5 +1,5 @@
 // Cohesive RAII lifecycle, lazy GPU sub-renderer initialization, and frame submission coordinator for the planetary
-// surface renderer (254 lines; single owner orchestrating LiveMesoSurfaceTilePool, SparseSignedDistanceRenderer,
+// surface renderer (255 lines; single owner orchestrating LiveMesoSurfaceTilePool, SparseSignedDistanceRenderer,
 // GpuTerrainMeshletRenderer, fluid, visibility, GI, TAA, and HDR bloom passes in strict dependency order).
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 
@@ -143,9 +143,10 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     }
 
     // 2b. On-demand LRU procedural PBR texture cache bake (<= 0.5 ms per dirty slot, <= 64 MB VRAM).
-    if (!proceduralPbrTextureCache_.prepareFrame(commands, explorer, radiusMeters, relief,
-                                                 preparedFrame.surfaceUniforms,
-                                                 options.allowProgressiveChunkStreaming)) {
+    if (!proceduralPbrTextureCache_.prepareFrame(
+            commands, explorer, radiusMeters, relief, preparedFrame.surfaceUniforms,
+            options.allowProgressiveChunkStreaming,
+            sparseSignedDistanceRenderer_.columnContextClipmapState().activeMatterClassMask)) {
         finishSubmission(false);
         return false;
     }

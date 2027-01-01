@@ -3,6 +3,7 @@
 #include "camera/CameraEngineTests.hpp"
 #include "jolt/JoltLifecycleTests.hpp"
 #include "jolt/LocalSignedDistanceCollisionTests.hpp"
+#include "material-inventory/MaterialInventoryTests.hpp"
 #include "mesoscale-incision/MesoscaleIncisionTests.hpp"
 #include "multiscale-field/MultiscaleFieldTests.hpp"
 #include "planet-persistence/PlanetPersistenceTests.hpp"
@@ -93,6 +94,9 @@ int main(int argumentCount, char** argumentValues) try {
     const bool runSurfaceAnchorSlot =
         shouldRunSuite("surfaceAnchorSlot") || selectedSuites.contains("surface-anchor-slot");
     const bool surfaceAnchorSlot = !runSurfaceAnchorSlot || derivean::engine::test::checkSurfaceAnchorSlots();
+    const bool runMaterialInventory =
+        shouldRunSuite("materialInventory") || selectedSuites.contains("material-inventory");
+    const bool materialInventory = !runMaterialInventory || derivean::engine::test::checkMaterialInventory();
     const bool planetaryAutopsy =
         !selectedSuites.contains("planetaryAutopsy") || derivean::engine::test::checkPlanetaryAutopsy();
     std::printf(
@@ -101,7 +105,7 @@ int main(int argumentCount, char** argumentValues) try {
         "movement=%s surfaceAimTeleport=%s causalAttribution=%s "
         "regionalLandscape=%s stratifiedContinuum=%s stratifiedDaytimeCoupling=%s surfaceSession=%s "
         "brittleDiscontinuity=%s mesoscaleIncision=%s multiscaleField=%s stratigraphicSubgrid=%s "
-        "terrainArchetypes=%s sandboxPlanet=%s surfaceAnchorSlot=%s planetaryAutopsy=%s\n",
+        "terrainArchetypes=%s sandboxPlanet=%s surfaceAnchorSlot=%s materialInventory=%s planetaryAutopsy=%s\n",
         camera ? "PASS" : "FAIL", registration ? "PASS" : "FAIL", queue ? "PASS" : "FAIL",
         planetEngine ? "PASS" : "FAIL", planetPersistence ? "PASS" : "FAIL", unifiedRelief ? "PASS" : "FAIL",
         shorelineSwash ? "PASS" : "FAIL", pointsOfInterest ? "PASS" : "FAIL", movement ? "PASS" : "FAIL",
@@ -109,12 +113,13 @@ int main(int argumentCount, char** argumentValues) try {
         stratifiedContinuum ? "PASS" : "FAIL", stratifiedDaytimeCoupling ? "PASS" : "FAIL",
         surfaceSession ? "PASS" : "FAIL", brittleDiscontinuity ? "PASS" : "FAIL", mesoscaleIncision ? "PASS" : "FAIL",
         multiscaleField ? "PASS" : "FAIL", stratigraphicSubgrid ? "PASS" : "FAIL", terrainArchetypes ? "PASS" : "FAIL",
-        sandboxPlanet ? "PASS" : "FAIL", surfaceAnchorSlot ? "PASS" : "FAIL", planetaryAutopsy ? "PASS" : "FAIL");
+        sandboxPlanet ? "PASS" : "FAIL", surfaceAnchorSlot ? "PASS" : "FAIL", materialInventory ? "PASS" : "FAIL",
+        planetaryAutopsy ? "PASS" : "FAIL");
     return (camera && registration && queue && planetEngine && planetPersistence && unifiedRelief && shorelineSwash &&
             pointsOfInterest && movement && surfaceAimTeleport && causalAttribution && regionalLandscape &&
             stratifiedContinuum && stratifiedDaytimeCoupling && surfaceSession && brittleDiscontinuity &&
             mesoscaleIncision && multiscaleField && stratigraphicSubgrid && terrainArchetypes && sandboxPlanet &&
-            surfaceAnchorSlot && planetaryAutopsy)
+            surfaceAnchorSlot && materialInventory && planetaryAutopsy)
                ? 0
                : 1;
 } catch (...) {

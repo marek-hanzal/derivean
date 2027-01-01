@@ -8,11 +8,13 @@ namespace derivean::render::proceduralPbrCache {
 inline constexpr std::uint32_t proceduralPbrTileResolution = 512U;
 inline constexpr std::uint32_t proceduralPbrMipLevelCount = 10U;
 // 22 full-mip 512x512 RGBA8_UNORM pairs (Albedo+Height and Normal+Roughness+AO) = 58.67 MiB + 0.50 MiB mip scratch
-// buffers = 59.17 MiB (62.04 MB), strictly <= 64 MB under both binary MiB and SI MB accounting while holding all 13
-// continuous surface matter classes plus 9 active regional/weathering variants before LRU eviction.
+// buffers = 59.17 MiB (62.04 MB), strictly <= 64 MB under both binary MiB and SI MB accounting while dynamically
+// mapping all 28 continuous surface matter classes (up to 18 active per region + 4 progressive streaming headroom
+// slots).
 inline constexpr std::uint32_t proceduralPbrSlotCapacity = 22U;
-inline constexpr std::uint32_t proceduralPbrMatterClassCount = 13U;
-inline constexpr std::uint32_t proceduralPbrUniformRowCapacity = 16U;
+inline constexpr std::uint32_t proceduralPbrMatterClassCount = 28U;
+inline constexpr std::uint32_t proceduralPbrUniformRowCapacity = 32U;
+inline constexpr std::uint32_t proceduralPbrActiveWorkingSetLimit = 18U;
 inline constexpr std::uint32_t proceduralPbrBakeThreadGroupSize = 8U;
 inline constexpr std::uint32_t proceduralPbrDownsampleThreadGroupSize = 16U;
 inline constexpr std::uint32_t proceduralPbrMaximumProgressiveBakesPerFrame = 4U;

@@ -141,7 +141,8 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     PrismaticColumnGeometryInputs geometryInputs = initializePrismaticColumnGeometryInputs(
         cellCoordinate, planetSeed, cellRadiusMeters, stepSpacingMeters, recipe.pass4And5Talus.y, centerCoolingUnits,
         columnCrownChartXZ, crownElevationMeters, solidBedElevationMeters, fanWarpCache, solidBedElevationMeters - 4.2,
-        activeColumnarWeight, (columnContext.packedMetadata >> 20u) & 0xFu, columnContext.fallbackOptics.xyz,
+        activeColumnarWeight, unpackColumnFallbackMatterClass(columnContext.packedMetadata),
+        columnContext.fallbackOptics.xyz,
         columnContext.fallbackOptics.w);
 
     [loop]

@@ -184,7 +184,8 @@ float4 fragmentMain(CatalogTurntableFragmentInput input) : SV_Target {
                     matterShading.snowCrystalSparkle, diffuseSkyAndBounceIrradiance, sunDirectionUnit,
                     directSolarIrradianceOverPi, float3(0.0, 1.0, 0.0), float3(0.0, 0.0, 0.0), disabledFlashlight,
                     matterShading.cavityAmbientOcclusion, combinedIndirectOcclusion,
-                    matterShading.directHeightMicroShadow, true, matterShading.vegetationVelvetWeight);
+                    matterShading.directHeightMicroShadow, true, matterShading.vegetationVelvetWeight,
+                    matterShading.metallic);
             }
         }
     }

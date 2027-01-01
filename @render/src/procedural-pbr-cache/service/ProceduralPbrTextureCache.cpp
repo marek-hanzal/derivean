@@ -28,6 +28,7 @@ bool ProceduralPbrTextureCache::initialize(const device::GraphicsDevice& graphic
     activeUniforms_ = buildProceduralPbrCacheUniforms(state_);
     lastBakeEncodeMilliseconds_ = 0.0;
     lastBakedSlotCount_ = 0U;
+    lastActiveMatterClassMask_ = 0U;
     return true;
 }
 
@@ -38,6 +39,7 @@ void ProceduralPbrTextureCache::release() noexcept {
     device_ = nullptr;
     lastBakeEncodeMilliseconds_ = 0.0;
     lastBakedSlotCount_ = 0U;
+    lastActiveMatterClassMask_ = 0U;
 }
 
 bool ProceduralPbrTextureCache::drainDirtySlotQueue(SDL_GPUCommandBuffer* commandBuffer,
@@ -86,7 +88,8 @@ bool ProceduralPbrTextureCache::prepareFrame(SDL_GPUCommandBuffer* commandBuffer
                                              double planetRadiusMeters,
                                              const engine::surfaceExplorer::SurfaceRelief* relief,
                                              const world::PlanetSurfaceUniforms& surfaceUniforms,
-                                             bool allowProgressiveStreaming) noexcept {
+                                             bool allowProgressiveStreaming,
+                                             std::uint32_t prioritizedMatterClassMask) noexcept {
     if (device_ == nullptr || commandBuffer == nullptr) {
         return false;
     }
@@ -94,19 +97,27 @@ bool ProceduralPbrTextureCache::prepareFrame(SDL_GPUCommandBuffer* commandBuffer
         sampleRegionalSurfaceModulationContext(explorer, planetRadiusMeters, relief, surfaceUniforms);
     const std::array<MaterialSurfaceRecipe, proceduralPbrMatterClassCount> recipes =
         deriveRegionalMaterialSurfaceRecipes(region);
+    const std::uint32_t activeMatterClassMask =
+        resolveActiveProceduralPbrClassMask(region, prioritizedMatterClassMask, proceduralPbrActiveWorkingSetLimit);
+    lastActiveMatterClassMask_ = activeMatterClassMask;
 
     state_.pendingPromotionSlots.fill(proceduralPbrInvalidSlotIndex);
     state_.pendingProgressiveRowCount = 0U;
 
-    // Warm all 13 canonical matter classes on the first cold frame (~3 ms once) so frame 1 is 100% converged;
-    // cap subsequent regional shifts during progressive streaming while retaining already-baked committed slots.
-    const bool coldCacheInitialization = !hasAllCommittedProceduralPbrMatterClasses(state_);
+    // Warm the active regional working set (<= 18 classes within the 22-slot <= 64 MB pool) on the first cold frame so
+    // frame 1 is 100% converged; cap subsequent regional shifts during progressive streaming while retaining active
+    // slots.
+    const bool coldCacheInitialization = (state_.totalBakeCount == 0U);
     const std::uint32_t bakeBudget = (!allowProgressiveStreaming || coldCacheInitialization)
                                          ? proceduralPbrSlotCapacity
                                          : proceduralPbrMaximumProgressiveBakesPerFrame;
 
     std::array<bool, proceduralPbrMatterClassCount> rowResolved{};
     for (std::uint32_t rowIndex = 0U; rowIndex < proceduralPbrMatterClassCount; ++rowIndex) {
+        if ((activeMatterClassMask & (1U << rowIndex)) == 0U) {
+            rowResolved[rowIndex] = true;
+            continue;
+        }
         const MaterialSurfaceRecipeKey desiredKey = quantizeMaterialSurfaceRecipeKey(recipes[rowIndex]);
         const std::uint32_t existingSlot = findOccupiedProceduralPbrSlot(state_, desiredKey);
         if (existingSlot < proceduralPbrSlotCapacity && state_.slots[existingSlot].bakedOnGpu) {
@@ -128,7 +139,7 @@ bool ProceduralPbrTextureCache::prepareFrame(SDL_GPUCommandBuffer* commandBuffer
                                      state_.slots[committedSlot].occupied && state_.slots[committedSlot].bakedOnGpu;
         if (scheduledBakeCount < bakeBudget) {
             const ProceduralPbrSlotAllocationResult allocation =
-                touchOrAllocateProceduralPbrSlot(state_, recipes[rowIndex]);
+                touchOrAllocateProceduralPbrSlot(state_, recipes[rowIndex], activeMatterClassMask);
             state_.pendingPromotionSlots[rowIndex] = allocation.slotIndex;
             state_.pendingPromotionRecipes[rowIndex] = recipes[rowIndex];
             if (allocation.needsBake) {

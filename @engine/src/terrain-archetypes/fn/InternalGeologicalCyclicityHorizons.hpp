@@ -75,7 +75,7 @@ inline void populateConservedCyclicFallbackHorizons(const WorldArchetypeContext&
             const double layerCementation = std::clamp(lithification * (1.0 - 0.45 * fineFraction), 0.12, 0.98);
             PreparedGeologicalHorizon horizon = evaluateHorizonFromConstituentMasses(
                 masses, currentDepthMeters, layerThicknessMeters, basePorosity, layerCementation, damage,
-                syntheticIndex, row.unconformitySharpness);
+                syntheticIndex, row.unconformitySharpness, &worldContext);
             // Hematite/goethite aridity oxidation tinting on subaerial siliciclastic/carbonate horizons (Rye & Holland
             // 1998; Kokaly et al. 2017): warm sunlit buff caprock -> oxidized redbed terracotta -> crimson precipice.
             if (row.oxidationTintWeight > 1.0e-3f) {
@@ -127,9 +127,10 @@ inline void populateConservedCyclicFallbackHorizons(const WorldArchetypeContext&
             masses[constituentIndex] =
                 thicknessMeters *
                 geologicalConstituentPropertyTable[constituentIndex].grainDensityKilogramsPerCubicMeter;
-            appendPreparedHorizonBounded(profileOut, evaluateHorizonFromConstituentMasses(
-                                                         masses, currentDepthMeters, thicknessMeters, porosityFraction,
-                                                         cementationFraction, damage, syntheticIndex, 0.25f));
+            appendPreparedHorizonBounded(
+                profileOut, evaluateHorizonFromConstituentMasses(masses, currentDepthMeters, thicknessMeters,
+                                                                 porosityFraction, cementationFraction, damage,
+                                                                 syntheticIndex, 0.25f, &worldContext));
             currentDepthMeters += thicknessMeters;
             ++syntheticIndex;
         };
@@ -176,9 +177,9 @@ inline void populateConservedCyclicFallbackHorizons(const WorldArchetypeContext&
             bandMasses[geologicalConstituentIndexCrystallineFelsic] =
                 bandFelsic * (1.0 - bandCarbonate) * bandThicknessMeters[bandIndex];
             bandMasses[geologicalConstituentIndexCarbonate] = bandCarbonate * bandThicknessMeters[bandIndex];
-            PreparedGeologicalHorizon bandHorizon =
-                evaluateHorizonFromConstituentMasses(bandMasses, currentDepthMeters, bandThicknessMeters[bandIndex],
-                                                     porosityValues[bandIndex], 1.0, damage, syntheticIndex, 0.78f);
+            PreparedGeologicalHorizon bandHorizon = evaluateHorizonFromConstituentMasses(
+                bandMasses, currentDepthMeters, bandThicknessMeters[bandIndex], porosityValues[bandIndex], 1.0, damage,
+                syntheticIndex, 0.78f, &worldContext);
             // Alternate darker fractured biotite-gneiss/schist shear bands against pale crystalline dolomitic slabs.
             if ((bandIndex & 1U) == 0U && carbonateBasementShare <= 0.35) {
                 bandHorizon.linearAlbedoRgb = sanitizeLinearAlbedoRgb(
@@ -201,15 +202,16 @@ inline void populateConservedCyclicFallbackHorizons(const WorldArchetypeContext&
         deepBasementMasses[geologicalConstituentIndexCrystallineFelsic] = normalizedFelsic * remainingBasementMeters;
         appendPreparedHorizonBounded(profileOut, evaluateHorizonFromConstituentMasses(
                                                      deepBasementMasses, currentDepthMeters, remainingBasementMeters,
-                                                     0.02, 1.0, damage, syntheticIndex, 0.80f));
+                                                     0.02, 1.0, damage, syntheticIndex, 0.80f, &worldContext));
         return;
     }
 
     GeologicalConstituentMassArray basementMasses{};
     basementMasses[geologicalConstituentIndexCrystallineMafic] = normalizedMafic * basementThicknessMeters;
     basementMasses[geologicalConstituentIndexCrystallineFelsic] = normalizedFelsic * basementThicknessMeters;
-    PreparedGeologicalHorizon basementHorizon = evaluateHorizonFromConstituentMasses(
-        basementMasses, currentDepthMeters, basementThicknessMeters, 0.02, 1.0, damage, syntheticIndex, 0.80f);
+    PreparedGeologicalHorizon basementHorizon =
+        evaluateHorizonFromConstituentMasses(basementMasses, currentDepthMeters, basementThicknessMeters, 0.02, 1.0,
+                                             damage, syntheticIndex, 0.80f, &worldContext);
     if (useMixedCyclicStratigraphy) {
         basementHorizon.linearAlbedoRgb = sanitizeLinearAlbedoRgb(
             glm::mix(basementHorizon.linearAlbedoRgb, surfaceExplorer::darkFracturedGneissAlbedoRgb * 0.72f, 0.55f));

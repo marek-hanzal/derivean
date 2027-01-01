@@ -39,6 +39,7 @@ struct WorldArchetypeContext {
     double felsicFraction = 0.0;
     double carbonateFraction = 0.0;
     double biogenicCarbonateFraction = 0.0;
+    double surfaceIronFraction = 0.0;
     double brittleDamage = 0.0;
     double strainRatePerSecond = 0.0;
     double localSlopeGradient = 0.0;
@@ -99,7 +100,8 @@ struct WorldArchetypeContext {
                crustalTotalThicknessMeters == other.crustalTotalThicknessMeters &&
                basaltFraction == other.basaltFraction && felsicFraction == other.felsicFraction &&
                carbonateFraction == other.carbonateFraction &&
-               biogenicCarbonateFraction == other.biogenicCarbonateFraction && brittleDamage == other.brittleDamage &&
+               biogenicCarbonateFraction == other.biogenicCarbonateFraction &&
+               surfaceIronFraction == other.surfaceIronFraction && brittleDamage == other.brittleDamage &&
                strainRatePerSecond == other.strainRatePerSecond && localSlopeGradient == other.localSlopeGradient &&
                coarseSiliciclasticThicknessMeters == other.coarseSiliciclasticThicknessMeters &&
                fineSiliciclasticThicknessMeters == other.fineSiliciclasticThicknessMeters &&

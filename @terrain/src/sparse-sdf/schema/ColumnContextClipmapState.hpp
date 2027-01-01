@@ -27,6 +27,8 @@ struct ColumnContextClipmapState {
     std::array<std::uint32_t, sparseSdfClipmapRingCount> ringTranslucentFluidCellCounts{};
     std::array<std::uint32_t, sparseSdfClipmapRingCount> ringOpaqueFluidCellCounts{};
     std::array<std::uint32_t, sparseSdfClipmapRingCount> ringHighEmissionCellCounts{};
+    std::array<std::uint32_t, sparseSdfClipmapRingCount> ringMatterClassMasks{};
+    std::uint32_t activeMatterClassMask = 0U;
     std::vector<GpuColumnContextCell> cpuCells;
     std::vector<float> cpuUpwardMarginsMeters;
     std::vector<float> cpuDownwardMarginsMeters;

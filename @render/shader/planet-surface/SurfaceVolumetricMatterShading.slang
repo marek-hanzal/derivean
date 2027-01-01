@@ -42,6 +42,7 @@ struct VolumetricMatterShadingResult {
     float cavityAmbientOcclusion;
     float directHeightMicroShadow;
     float vegetationVelvetWeight;
+    float metallic;
 };
 
 VolumetricMatterShadingResult evaluateVolumetricMatterShading(
@@ -174,5 +175,6 @@ VolumetricMatterShadingResult evaluateVolumetricMatterShading(
     result.cavityAmbientOcclusion = microstructure.cavityAmbientOcclusion;
     result.directHeightMicroShadow = microstructure.directHeightMicroShadow;
     result.vegetationVelvetWeight = organicVelvetFraction;
+    result.metallic = 0.0;
     return result;
 }

@@ -137,9 +137,7 @@ struct ResolvedColumnContextFluidState {
     if (isTerrestrialFluid) {
         state.columnFlags |= sparseSdfColumnFlagIsTerrestrialFluid;
     }
-    if (state.clipmapSkinTemperatureKelvin >= clipmapThermalEmissionThresholdKelvin) {
-        state.columnFlags |= sparseSdfColumnFlagHasHighEmission;
-    }
+    state.columnFlags &= sparseSdfColumnFlagsBitMask;
 
     const float fluidIceCover =
         emitActiveFluidSurface

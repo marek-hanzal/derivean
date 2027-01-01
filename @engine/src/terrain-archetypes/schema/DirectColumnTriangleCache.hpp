@@ -33,6 +33,7 @@ struct DirectColumnTriangleCache {
         double felsicFraction = 0.0;
         double carbonateFraction = 0.0;
         double biogenicCarbonateFraction = 0.0;
+        double surfaceIronFraction = 0.0;
         double coarseSiliciclasticThicknessMeters = 0.0;
         double fineSiliciclasticThicknessMeters = 0.0;
         double carbonateThicknessMeters = 0.0;

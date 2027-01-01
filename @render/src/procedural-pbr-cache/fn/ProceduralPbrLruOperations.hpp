@@ -1,3 +1,5 @@
+// Cohesive ProceduralPbrTextureCache LRU allocation and uniform packing helpers (256 lines): manages 22-slot
+// tiered-protection eviction across 28 matter classes with zero-pop progressive streaming promotion.
 #pragma once
 
 #include "procedural-pbr-cache/constant/ProceduralPbrCacheConstants.hpp"
@@ -23,8 +25,13 @@ inline void resetProceduralPbrCacheState(ProceduralPbrCacheState& state) noexcep
     state.pendingPromotionSlots.fill(proceduralPbrInvalidSlotIndex);
 }
 
-[[nodiscard]] inline bool hasAllCommittedProceduralPbrMatterClasses(const ProceduralPbrCacheState& state) noexcept {
+[[nodiscard]] inline bool hasAllCommittedProceduralPbrMatterClasses(
+    const ProceduralPbrCacheState& state,
+    std::uint32_t activeMatterClassMask = (1U << proceduralPbrMatterClassCount) - 1U) noexcept {
     for (std::uint32_t rowIndex = 0U; rowIndex < proceduralPbrMatterClassCount; ++rowIndex) {
+        if ((activeMatterClassMask & (1U << rowIndex)) == 0U) {
+            continue;
+        }
         const std::uint32_t slotIndex = state.committedMatterClassSlots[rowIndex];
         if (slotIndex >= proceduralPbrSlotCapacity || !state.slots[slotIndex].occupied ||
             !state.slots[slotIndex].bakedOnGpu) {
@@ -50,8 +57,9 @@ inline void resetProceduralPbrCacheState(ProceduralPbrCacheState& state) noexcep
 //       replacement);
 //   1 = soft protected (previously committed slot that already has a pending replacement in the current frame);
 //   0 = freely evictable LRU candidate.
-[[nodiscard]] inline std::uint32_t evaluateProceduralPbrSlotEvictionProtectionTier(const ProceduralPbrCacheState& state,
-                                                                                   std::uint32_t slotIndex) noexcept {
+[[nodiscard]] inline std::uint32_t evaluateProceduralPbrSlotEvictionProtectionTier(
+    const ProceduralPbrCacheState& state, std::uint32_t slotIndex,
+    std::uint32_t activeMatterClassMask = (1U << proceduralPbrMatterClassCount) - 1U) noexcept {
     if (slotIndex >= proceduralPbrSlotCapacity) {
         return 2U;
     }
@@ -62,6 +70,9 @@ inline void resetProceduralPbrCacheState(ProceduralPbrCacheState& state) noexcep
     for (std::uint32_t rowIndex = 0U; rowIndex < proceduralPbrMatterClassCount; ++rowIndex) {
         if (state.pendingPromotionSlots[rowIndex] == slotIndex) {
             return 2U;
+        }
+        if ((activeMatterClassMask & (1U << rowIndex)) == 0U) {
+            continue;
         }
         if (state.committedMatterClassSlots[rowIndex] == slotIndex) {
             const bool hasPendingReplacement = state.pendingPromotionSlots[rowIndex] < proceduralPbrSlotCapacity;
@@ -86,7 +97,8 @@ inline void enqueueProceduralPbrDirtySlot(ProceduralPbrCacheState& state, std::u
 }
 
 [[nodiscard]] inline ProceduralPbrSlotAllocationResult touchOrAllocateProceduralPbrSlot(
-    ProceduralPbrCacheState& state, const MaterialSurfaceRecipe& rawRecipe) noexcept {
+    ProceduralPbrCacheState& state, const MaterialSurfaceRecipe& rawRecipe,
+    std::uint32_t activeMatterClassMask = (1U << proceduralPbrMatterClassCount) - 1U) noexcept {
     const MaterialSurfaceRecipe recipe = sanitizeMaterialSurfaceRecipe(rawRecipe);
     const MaterialSurfaceRecipeKey key = quantizeMaterialSurfaceRecipeKey(recipe);
     ++state.accessSequence;
@@ -122,7 +134,8 @@ inline void enqueueProceduralPbrDirtySlot(ProceduralPbrCacheState& state, std::u
         std::uint32_t lowestProtectionTier = 3U;
         std::uint64_t oldestSequence = ~0ULL;
         for (std::uint32_t slotIndex = 0U; slotIndex < proceduralPbrSlotCapacity; ++slotIndex) {
-            const std::uint32_t protectionTier = evaluateProceduralPbrSlotEvictionProtectionTier(state, slotIndex);
+            const std::uint32_t protectionTier =
+                evaluateProceduralPbrSlotEvictionProtectionTier(state, slotIndex, activeMatterClassMask);
             const std::uint64_t candidateSequence = state.slots[slotIndex].lastUsedSequence;
             if (protectionTier < lowestProtectionTier ||
                 (protectionTier == lowestProtectionTier && candidateSequence < oldestSequence)) {

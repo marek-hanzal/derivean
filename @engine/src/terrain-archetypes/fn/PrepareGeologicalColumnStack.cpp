@@ -25,9 +25,9 @@ namespace {
 constexpr std::uint32_t minimumAuthoritativeMultiHorizonUnits = 3U;
 
 void populateHorizonsFromStratigraphyState(
-    const simulation::columnStratigraphy::ColumnStratigraphyState& stratigraphyState, std::uint32_t columnIndex,
-    SharedColumnHorizonProfile& profileOut) noexcept {
-    const std::size_t index = static_cast<std::size_t>(columnIndex);
+    const simulation::columnStratigraphy::ColumnStratigraphyState& stratigraphyState,
+    const WorldArchetypeContext& worldContext, SharedColumnHorizonProfile& profileOut) noexcept {
+    const std::size_t index = static_cast<std::size_t>(worldContext.columnIndex);
     if (index >= stratigraphyState.activeUnitCount.size() || stratigraphyState.layers.empty()) {
         return;
     }
@@ -60,7 +60,7 @@ void populateHorizonsFromStratigraphyState(
             detail::evaluateHorizonFromConstituentMasses(
                 masses, currentDepthMeters, massSummary.bulkThicknessMeters, static_cast<double>(unit.porosityFraction),
                 static_cast<double>(unit.cementationFraction), static_cast<double>(unit.brittleDamageFraction),
-                static_cast<std::uint8_t>(unitIndexFromMoho), unit.basalUnconformitySharpness));
+                static_cast<std::uint8_t>(unitIndexFromMoho), unit.basalUnconformitySharpness, &worldContext));
         currentDepthMeters += massSummary.bulkThicknessMeters;
     }
 }
@@ -72,7 +72,7 @@ SharedColumnHorizonProfile prepareColumnHorizonProfile(
     const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState) noexcept {
     SharedColumnHorizonProfile profile{};
     if (stratigraphyState != nullptr) {
-        populateHorizonsFromStratigraphyState(*stratigraphyState, worldContext.columnIndex, profile);
+        populateHorizonsFromStratigraphyState(*stratigraphyState, worldContext, profile);
     }
     if (profile.horizonCount == 0U) {
         detail::populateConservedCyclicFallbackHorizons(worldContext, profile);

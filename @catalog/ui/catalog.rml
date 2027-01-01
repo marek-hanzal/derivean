@@ -50,6 +50,12 @@
                 <button id="specimen_material_sphere" class="specimenButton">Material Sphere</button>
                 <button id="specimen_material_slab" class="specimenButton">Flat Material Slab</button>
                 <button id="specimen_fractured_material_block" class="specimenButton">Fractured Material Block</button>
+                <button id="specimen_material_metamorphic_gneiss" class="specimenButton">Metamorphic Gneiss Block</button>
+                <button id="specimen_material_carbonaceous_coal" class="specimenButton">Carbonaceous Coal Seam</button>
+                <button id="specimen_material_iron_hematite" class="specimenButton">Iron Oxide Hematite Ore</button>
+                <button id="specimen_material_copper_sulfide" class="specimenButton">Copper Sulfide Ore</button>
+                <button id="specimen_material_native_metal_vein" class="specimenButton">Native Metal Quartz Vein</button>
+                <button id="specimen_material_river_cobble" class="specimenButton">River Cobble &amp; Gravel Slab</button>
             </div>
         </div>
 

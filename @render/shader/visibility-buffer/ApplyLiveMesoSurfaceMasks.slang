@@ -4,7 +4,7 @@
 #pragma once
 
 #include "meso-evolution/SampleLiveMesoTilePool.slang"
-#include "sparse-sdf/EvaluateSurfaceAnchorSlotCommon.slang"
+#include "sparse-sdf/EvaluateVolumetricGeochemicalVeins.slang"
 #include "sparse-sdf/VolumeStackMantle.slang"
 
 // Upgrades Band B/C macro normal & curvature directly from the authoritative 2048x2048 R32_FLOAT Meso heightfield
@@ -117,34 +117,41 @@ void applyLiveMesoPhysicalMasksToMantle(LiveMesoPhysicalMasksSample physicalMask
                                                    mantleResultInOut.secondaryMatterBlend);
     }
 
-    // 2. Alluvial fine sediment & valley floor deposits.
+    // 2. Alluvial fine sediment & high-energy river cobble/gravel channel bars.
     const float alluvialWeight = saturate(alluvialSediment * 0.72) * bareGroundGate * (1.0 - sandWeight * 0.65);
     if (alluvialWeight > 0.04) {
-        const SurfaceMatterOpticalRow soilRow = lookupSurfaceMatterOpticalRow(surfaceMatterClassSoilClayLoam);
+        const uint alluvialMatterClass =
+            waterFlowAccumulation > 0.32 ? surfaceMatterClassRiverCobbleGravel : surfaceMatterClassSoilClayLoam;
+        const SurfaceMatterOpticalRow alluvialRow = lookupSurfaceMatterOpticalRow(alluvialMatterClass);
         mantleResultInOut.linearAlbedoRgb =
-            lerp(mantleResultInOut.linearAlbedoRgb, soilRow.primaryLinearAlbedoRgb, alluvialWeight * 0.80);
-        mantleResultInOut.roughness = lerp(mantleResultInOut.roughness, soilRow.primaryRoughness, alluvialWeight * 0.75);
-        applySurficialOverlayMatterClassTransition(alluvialWeight, surfaceMatterClassSoilClayLoam,
+            lerp(mantleResultInOut.linearAlbedoRgb, alluvialRow.primaryLinearAlbedoRgb, alluvialWeight * 0.80);
+        mantleResultInOut.roughness =
+            lerp(mantleResultInOut.roughness, alluvialRow.primaryRoughness, alluvialWeight * 0.75);
+        applySurficialOverlayMatterClassTransition(alluvialWeight, alluvialMatterClass,
                                                    mantleResultInOut.primaryMatterClass,
                                                    mantleResultInOut.secondaryMatterClass,
                                                    mantleResultInOut.secondaryMatterBlend);
     }
 
-    // 3. Gravitational talus scree, tephra blanket, and mass-wasting debris aprons.
+    // 3. Gravitational talus scree, volcanic pyroclastic tephra, and mass-wasting debris aprons.
     const float debrisWeight =
         saturate(max(talusDeposit * 0.82, max(massWastingAndWeathering * 0.78, tephraFallout * 0.74))) * bareGroundGate;
     if (debrisWeight > 0.04) {
-        const SurfaceMatterOpticalRow debrisRow = lookupSurfaceMatterOpticalRow(surfaceMatterClassTalusScree);
+        const uint debrisMatterClass =
+            tephraFallout > max(talusDeposit, massWastingAndWeathering)
+                ? surfaceMatterClassVolcanicTuffScoria
+                : surfaceMatterClassTalusScree;
+        const SurfaceMatterOpticalRow debrisRow = lookupSurfaceMatterOpticalRow(debrisMatterClass);
         mantleResultInOut.linearAlbedoRgb =
             lerp(mantleResultInOut.linearAlbedoRgb, debrisRow.primaryLinearAlbedoRgb, debrisWeight * 0.78);
         mantleResultInOut.roughness = lerp(mantleResultInOut.roughness, debrisRow.primaryRoughness, debrisWeight * 0.75);
-        applySurficialOverlayMatterClassTransition(debrisWeight, surfaceMatterClassTalusScree,
+        applySurficialOverlayMatterClassTransition(debrisWeight, debrisMatterClass,
                                                    mantleResultInOut.primaryMatterClass,
                                                    mantleResultInOut.secondaryMatterClass,
                                                    mantleResultInOut.secondaryMatterBlend);
     }
 
-    // 4. Fresh solidified effusive flow sheets & soluble carbonate dissolution cavities.
+    // 4. Fresh solidified effusive flow sheets & soluble carbonate chalk/travertine precipitates.
     const float effusiveWeight = saturate(effusiveDeposit * 0.88) * bareGroundGate;
     if (effusiveWeight > 0.04) {
         const SurfaceMatterOpticalRow maficRow = lookupSurfaceMatterOpticalRow(surfaceMatterClassMaficCrystalline);
@@ -160,10 +167,10 @@ void applyLiveMesoPhysicalMasksToMantle(LiveMesoPhysicalMasksSample physicalMask
     const float dissolutionWeight = saturate(dissolutionCavity * 0.76) * bareGroundGate;
     if (dissolutionWeight > 0.04) {
         const SurfaceMatterOpticalRow carbonateRow =
-            lookupSurfaceMatterOpticalRow(surfaceMatterClassCarbonateLimestone);
+            lookupSurfaceMatterOpticalRow(surfaceMatterClassChalkTravertine);
         mantleResultInOut.linearAlbedoRgb =
             lerp(mantleResultInOut.linearAlbedoRgb, carbonateRow.primaryLinearAlbedoRgb, dissolutionWeight * 0.65);
-        applySurficialOverlayMatterClassTransition(dissolutionWeight, surfaceMatterClassCarbonateLimestone,
+        applySurficialOverlayMatterClassTransition(dissolutionWeight, surfaceMatterClassChalkTravertine,
                                                    mantleResultInOut.primaryMatterClass,
                                                    mantleResultInOut.secondaryMatterClass,
                                                    mantleResultInOut.secondaryMatterBlend);
@@ -186,27 +193,15 @@ void applyLiveMesoPhysicalMasksToMantle(LiveMesoPhysicalMasksSample physicalMask
     }
 }
 
-// Micro-scale (0.1..2 m) fissure/vein anchor contrast for near-Band-B exposed fractured bedrock (Phase 4 #662 hook),
-// Nyquist-gated strictly to close footprints so distant Band B/C ridges stay completely alias-free.
-void applyBandBMicroFissureVeinAnchorOptics(SparseSdfGridUniforms gridUniforms, float3 hitChartPointMeters,
-                                            float3 hitChartNormalUnit, float bedrockHardness, float vegetationCover,
-                                            float pixelConeRadiusMeters, inout float fractureProximityInOut,
-                                            inout SurficialMantleResult mantleResultInOut) {
-    const float nyquistGate = 1.0 - smoothstep(0.10, 0.42, pixelConeRadiusMeters);
-    if (nyquistGate <= 1.0e-3) {
-        return;
-    }
+// 3D volumetric geochemical veins, tilted stratigraphic seams, and micro-fissure contrast for Band B/C bedrock
+// (exact 1:1 parity with Band A, Nyquist-gated cleanly against pixelConeRadiusMeters).
+void applyBandBVolumetricGeochemicalVeinsOptics(SparseSdfGridUniforms gridUniforms, float3 hitChartPointMeters,
+                                                float stratigraphicDepthMeters, GpuColumnContextCell columnContext,
+                                                StratigraphicHorizonSample horizonSample, float3 hitChartNormalUnit,
+                                                float pixelConeRadiusMeters, inout float fractureProximityInOut,
+                                                inout SurficialMantleResult mantleResultInOut) {
     const float naturalRestWeight = evaluateSurfaceAnchorNaturalRestWeight(gridUniforms, hitChartPointMeters);
-    const float microFissureWeight =
-        evaluateMicroFissureVeinAnchorWeight(gridUniforms, hitChartPointMeters, hitChartNormalUnit, bedrockHardness,
-                                             fractureProximityInOut, naturalRestWeight) *
-        nyquistGate;
-    const float exposedMask = microFissureWeight * (1.0 - saturate(mantleResultInOut.snowIceCover)) *
-                              (1.0 - smoothstep(0.12, 0.45, vegetationCover));
-    if (exposedMask > 1.0e-3) {
-        fractureProximityInOut = max(fractureProximityInOut, exposedMask * 0.55);
-        mantleResultInOut.linearAlbedoRgb *= lerp(float3(1.0, 1.0, 1.0), float3(0.88, 0.89, 0.91), exposedMask * 0.45);
-        mantleResultInOut.roughness =
-            lerp(mantleResultInOut.roughness, max(mantleResultInOut.roughness - 0.08, 0.24), exposedMask * 0.42);
-    }
+    applyVolumetricGeochemicalVeinsAndFissures3D(
+        gridUniforms, hitChartPointMeters, stratigraphicDepthMeters, columnContext, horizonSample, hitChartNormalUnit,
+        pixelConeRadiusMeters, naturalRestWeight, 1.0, fractureProximityInOut, mantleResultInOut);
 }

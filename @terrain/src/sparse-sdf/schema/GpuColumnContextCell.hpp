@@ -27,7 +27,8 @@ struct alignas(16) GpuColumnContextCell {
     float fluidTemperatureKelvin = 288.15f;
     // unorm8x4(fluidMeltFraction, fluidIceCoverFraction, coolingCrustOrAeration, fluidPresence).
     std::uint32_t packedFluidChannels = 0U;
-    // bits 0..9: recipeIndex, 10..19: stratigraphyIndex, 20..23: fallbackMatterClass, 24..31: columnFlags.
+    // bits 0..9: recipeIndex, 10..19: stratigraphyIndex, 20..23: fallbackMatterClass[0..3],
+    // bits 24..30: columnFlags (7 bits), bit 31: fallbackMatterClass[4] (5-bit class 0..31).
     std::uint32_t packedMetadata = 0U;
     float clipmapSurfaceElevationMeters = 0.0f;
     float clipmapSkinTemperatureKelvin = 288.15f;

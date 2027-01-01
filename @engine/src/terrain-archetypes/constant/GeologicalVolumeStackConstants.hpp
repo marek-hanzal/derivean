@@ -103,15 +103,15 @@ inline constexpr std::array<GeologicalConstituentPropertyRow, geologicalConstitu
             .roughness = surfaceExplorer::evaporiteSaltPolygonMaximumRoughness,
             .volumetricMatterClass = surfaceExplorer::surfaceMatterClassEvaporiteSalt,
         },
-        // 6: Surface metallic iron / iron-oxide rich lag.
+        // 6: Surface metallic iron / iron-oxide rich lag & banded iron formation.
         {
             .grainDensityKilogramsPerCubicMeter =
                 simulation::columnStratigraphy::surfaceIronGrainDensityKilogramsPerCubicMeter,
             .intrinsicHardness = 0.90f,
             .intrinsicBrittleness = 0.56f,
-            .linearAlbedoRgb = surfaceExplorer::metallicIronCrustAlbedoRgb,
-            .roughness = surfaceExplorer::deflationIronLagRoughness,
-            .volumetricMatterClass = surfaceExplorer::surfaceMatterClassMaficCrystalline,
+            .linearAlbedoRgb = glm::vec3{0.245f, 0.155f, 0.145f},
+            .roughness = 0.42f,
+            .volumetricMatterClass = surfaceExplorer::surfaceMatterClassIronOxideHematite,
         },
     }};
 

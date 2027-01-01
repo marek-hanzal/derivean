@@ -7,10 +7,12 @@
 #include "procedural-pbr-cache/fn/QuantizeMaterialSurfaceRecipeKey.hpp"
 #include "procedural-pbr-cache/schema/MaterialSurfaceRecipe.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
+#include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <optional>
 
@@ -74,6 +76,109 @@ deriveRegionalMaterialSurfaceRecipes(const RegionalSurfaceModulationContext& reg
         recipe = sanitizeMaterialSurfaceRecipe(recipe);
     }
     return recipes;
+}
+
+// Resolves a deterministic active working-set bitmask (<= proceduralPbrActiveWorkingSetLimit = 18 classes) from
+// explicitly observed clipmap/specimen classes plus regional climate & geochemical priority order so the 22-slot
+// <= 64 MB LRU cache always preserves >= 4 free progressive-streaming headroom slots with zero frame-to-frame
+// thrashing.
+[[nodiscard]] inline std::uint32_t resolveActiveProceduralPbrClassMask(
+    const RegionalSurfaceModulationContext& region, std::uint32_t explicitPriorityMask,
+    std::uint32_t maximumActiveClasses = proceduralPbrActiveWorkingSetLimit) noexcept {
+    using namespace engine::surfaceExplorer;
+    constexpr std::uint32_t validClassMask = (1U << proceduralPbrMatterClassCount) - 1U;
+    const std::uint32_t cappedLimit = std::min(maximumActiveClasses, proceduralPbrSlotCapacity);
+    std::uint32_t resolvedMask = 0U;
+    std::uint32_t selectedCount = 0U;
+
+    const auto tryInsertClass = [&](std::uint32_t matterClass) noexcept {
+        if (matterClass >= proceduralPbrMatterClassCount || selectedCount >= cappedLimit) {
+            return;
+        }
+        const std::uint32_t bit = 1U << matterClass;
+        if ((resolvedMask & bit) == 0U) {
+            resolvedMask |= bit;
+            ++selectedCount;
+        }
+    };
+
+    const std::uint32_t sanitizedExplicit = explicitPriorityMask & validClassMask;
+    for (std::uint32_t matterClass = 0U; matterClass < proceduralPbrMatterClassCount; ++matterClass) {
+        if ((sanitizedExplicit & (1U << matterClass)) != 0U) {
+            tryInsertClass(matterClass);
+        }
+    }
+
+    // Core baseline planetary classes + climate-relevant regional breakup and 3D volumetric vein/seam classes.
+    const std::array<std::uint32_t, 12U> corePriorityOrder{{
+        surfaceMatterClassIgneousGranite,
+        surfaceMatterClassSandstoneSedimentary,
+        surfaceMatterClassMaficCrystalline,
+        surfaceMatterClassCarbonateLimestone,
+        surfaceMatterClassShaleFine,
+        surfaceMatterClassTalusScree,
+        surfaceMatterClassSoilClayLoam,
+        surfaceMatterClassSandAeolian,
+        surfaceMatterClassOrganicTurfMoss,
+        surfaceMatterClassSnowFirn,
+        surfaceMatterClassGlacialBlueIce,
+        surfaceMatterClassCrystallineQuartzVein,
+    }};
+    for (const std::uint32_t matterClass : corePriorityOrder) {
+        tryInsertClass(matterClass);
+    }
+
+    if (region.climaticAridity >= region.climaticMoisture + 0.15f) {
+        const std::array<std::uint32_t, 8U> aridPriorityOrder{{
+            surfaceMatterClassEvaporiteSalt,
+            surfaceMatterClassFerruginousLaterite,
+            surfaceMatterClassDesiccatedClayCrust,
+            surfaceMatterClassIronOxideHematite,
+            surfaceMatterClassCarbonaceousCoalSeam,
+            surfaceMatterClassNativeMetalQuartzVein,
+            surfaceMatterClassVolcanicTuffScoria,
+            surfaceMatterClassMetamorphicGneiss,
+        }};
+        for (const std::uint32_t matterClass : aridPriorityOrder) {
+            tryInsertClass(matterClass);
+        }
+    } else if (region.climaticMoisture >= region.climaticAridity + 0.15f) {
+        const std::array<std::uint32_t, 8U> humidPriorityOrder{{
+            surfaceMatterClassRiverCobbleGravel,
+            surfaceMatterClassPeatHumus,
+            surfaceMatterClassChalkTravertine,
+            surfaceMatterClassMetamorphicGneiss,
+            surfaceMatterClassDarkSlate,
+            surfaceMatterClassIronOxideHematite,
+            surfaceMatterClassNativeMetalQuartzVein,
+            surfaceMatterClassCopperSulfideOre,
+        }};
+        for (const std::uint32_t matterClass : humidPriorityOrder) {
+            tryInsertClass(matterClass);
+        }
+    } else {
+        const std::array<std::uint32_t, 10U> balancedPriorityOrder{{
+            surfaceMatterClassMetamorphicGneiss,
+            surfaceMatterClassRiverCobbleGravel,
+            surfaceMatterClassIronOxideHematite,
+            surfaceMatterClassNativeMetalQuartzVein,
+            surfaceMatterClassCarbonaceousCoalSeam,
+            surfaceMatterClassCopperSulfideOre,
+            surfaceMatterClassChalkTravertine,
+            surfaceMatterClassEvaporiteSalt,
+            surfaceMatterClassMoltenSilicateCrust,
+            surfaceMatterClassVolcanicTuffScoria,
+        }};
+        for (const std::uint32_t matterClass : balancedPriorityOrder) {
+            tryInsertClass(matterClass);
+        }
+    }
+
+    for (std::uint32_t matterClass = 0U; matterClass < proceduralPbrMatterClassCount && selectedCount < cappedLimit;
+         ++matterClass) {
+        tryInsertClass(matterClass);
+    }
+    return resolvedMask;
 }
 
 } // namespace derivean::render::proceduralPbrCache

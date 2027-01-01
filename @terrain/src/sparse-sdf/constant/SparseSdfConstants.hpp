@@ -120,7 +120,17 @@ inline constexpr std::uint32_t sparseSdfColumnFlagLiveDepositedOverride = 8U;
 inline constexpr std::uint32_t sparseSdfColumnFlagHasActiveFluidSurface = 16U;
 inline constexpr std::uint32_t sparseSdfColumnFlagIsOpaqueFluid = 32U;
 inline constexpr std::uint32_t sparseSdfColumnFlagIsTerrestrialFluid = 64U;
-inline constexpr std::uint32_t sparseSdfColumnFlagHasHighEmission = 128U;
+inline constexpr std::uint32_t sparseSdfColumnFlagsBitMask = 0x7FU;
+inline constexpr std::uint32_t sparseSdfColumnMetadataPreservedLowMask = 0x80FFFFFFU;
+
+// Packs a 5-bit fallback matter class (0..31) into packedMetadata bits [20..23] (low 4 bits) and bit 31 (high bit).
+[[nodiscard]] constexpr std::uint32_t packColumnFallbackMatterClassBits(std::uint32_t matterClass) noexcept {
+    return ((matterClass & 0x0FU) << 20U) | (((matterClass >> 4U) & 1U) << 31U);
+}
+
+[[nodiscard]] constexpr std::uint32_t unpackColumnFallbackMatterClass(std::uint32_t packedMetadata) noexcept {
+    return ((packedMetadata >> 20U) & 0x0FU) | ((packedMetadata >> 27U) & 0x10U);
+}
 
 inline constexpr float sparseSdfGridFlagBandAActiveBit = 1.0f;
 inline constexpr std::uint32_t sparseSdfGridFlagBandAActive = 1U;

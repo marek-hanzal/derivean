@@ -36,8 +36,12 @@ class ProceduralPbrTextureCache final {
     [[nodiscard]] bool prepareFrame(SDL_GPUCommandBuffer* commandBuffer,
                                     const engine::surfaceExplorer::SurfaceExplorer& explorer, double planetRadiusMeters,
                                     const engine::surfaceExplorer::SurfaceRelief* relief,
-                                    const world::PlanetSurfaceUniforms& surfaceUniforms,
-                                    bool allowProgressiveStreaming) noexcept;
+                                    const world::PlanetSurfaceUniforms& surfaceUniforms, bool allowProgressiveStreaming,
+                                    std::uint32_t prioritizedMatterClassMask = 0U) noexcept;
+
+    [[nodiscard]] std::uint32_t lastActiveMatterClassMask() const noexcept {
+        return lastActiveMatterClassMask_;
+    }
 
     // Allocates or touches an LRU slot for an arbitrary continuous recipe and bakes it immediately if dirty.
     [[nodiscard]] bool requestAndBakeRecipeSlot(SDL_GPUCommandBuffer* commandBuffer,
@@ -110,6 +114,7 @@ class ProceduralPbrTextureCache final {
     ProceduralPbrCacheUniforms activeUniforms_{};
     double lastBakeEncodeMilliseconds_ = 0.0;
     std::uint32_t lastBakedSlotCount_ = 0U;
+    std::uint32_t lastActiveMatterClassMask_ = 0U;
 };
 
 } // namespace proceduralPbrCache

@@ -81,7 +81,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     PrismaticColumnGeometryInputs geometryInputs = initializePrismaticColumnGeometryInputs(
         cellCoordinate, planetSeed, cellRadiusMeters, stepSpacingMeters, recipe.pass4And5Talus.y, centerCoolingUnits,
         columnCrownChartXZ, crownElevationMeters, macroSample.solidBedElevationMeters, fanWarpCache, -0.18, 1.0,
-        (geologicalUniforms.columnContext.packedMetadata >> 20u) & 0xFu,
+        unpackColumnFallbackMatterClass(geologicalUniforms.columnContext.packedMetadata),
         geologicalUniforms.columnContext.fallbackOptics.xyz, geologicalUniforms.columnContext.fallbackOptics.w);
 
     [loop]

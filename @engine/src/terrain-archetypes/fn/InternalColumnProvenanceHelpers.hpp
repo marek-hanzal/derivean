@@ -30,6 +30,7 @@ struct ColumnLithologyProvenance {
     double felsicFraction = 0.0;
     double carbonateFraction = 0.0;
     double biogenicCarbonateFraction = 0.0;
+    double surfaceIronFraction = 0.0;
     double coarseSiliciclasticThicknessMeters = 0.0;
     double fineSiliciclasticThicknessMeters = 0.0;
     double carbonateThicknessMeters = 0.0;
@@ -57,6 +58,11 @@ struct ColumnLithologyProvenance {
     const double biogenicShareOfCarbonate =
         carbonateMass > 1.0e-12 ? std::clamp(biogenicCarbonateMass / carbonateMass, 0.0, 1.0) : 0.0;
 
+    const double surfaceIronMass =
+        sanitizeNonNegativeDouble(readColumnScalarOrDefault(columns.surfaceIronMassKilograms, columnIndex, 0.0));
+    const double totalSolidCrustMass = basaltMass + felsicMass + carbonateMass + surfaceIronMass;
+    provenance.surfaceIronFraction =
+        totalSolidCrustMass > 1.0e-12 ? std::clamp(surfaceIronMass / totalSolidCrustMass, 0.0, 1.0) : 0.0;
     const double coarseMass = sanitizeNonNegativeDouble(
         readColumnScalarOrDefault(columns.coarseSiliciclasticMassKilograms, columnIndex, 0.0));
     const double fineMass =

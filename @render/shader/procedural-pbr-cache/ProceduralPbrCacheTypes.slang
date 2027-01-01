@@ -3,8 +3,8 @@
 // References: Toksvig (2005) (docs/credits.md).
 #pragma once
 
-static const uint proceduralPbrUniformRowCapacity = 16u;
-static const uint proceduralPbrMatterClassCount = 13u;
+static const uint proceduralPbrUniformRowCapacity = 32u;
+static const uint proceduralPbrMatterClassCount = 28u;
 
 // Matches C++ ProceduralPbrBakeUniforms (80 bytes, std140).
 struct ProceduralPbrBakeUniforms {
@@ -28,7 +28,7 @@ struct ProceduralPbrDownsampleUniforms {
     uint4 destinationExtents;
 };
 
-// Matches C++ ProceduralPbrCacheUniforms (800 bytes, std140) bound at fragment uniform slot 3.
+// Matches C++ ProceduralPbrCacheUniforms (1568 bytes, std140) bound at fragment uniform slot 3.
 struct ProceduralPbrCacheUniforms {
     // x = activeFlag, y = slotCapacity, z = tileResolution, w = mipLevelCount.
     uint4 cacheStatusAndCounts;

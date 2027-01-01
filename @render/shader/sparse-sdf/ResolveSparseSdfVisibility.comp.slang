@@ -3,6 +3,7 @@
 // optical scalars on close-range sharp features (or verified smooth close turf), and resolves all other Band A pixels
 // via fast 4-tap hardware trilinear brick-atlas normals + single-point optics.
 #include "sparse-sdf/EvaluateSurfaceAnchorSlotSdf.slang"
+#include "sparse-sdf/EvaluateVolumetricGeochemicalVeins.slang"
 #include "sparse-sdf/SparseSdfClipmapSampling.slang"
 #include "sparse-sdf/SparseSdfRaymarchCommon.slang"
 #include "sparse-sdf/VolumeStackCornerHorizonBlend.slang"
@@ -216,23 +217,10 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         gridUniforms, hitChartPointMeters, fractureResult.signedDistanceMeters, baseSignedDistanceMeters, columnContext,
         recipe, centerHorizonSample, erosionResult, fractureResult, hitBandACarvingEnvelope, true,
         float4(-1.0, 0.0, 0.0, 0.0), hitChartNormalUnit, continuousWaterFlagWeight);
-    const float microFissureNyquist = (1.0 - smoothstep(0.10, 0.42, pixelConeRadiusMeters)) * hitBandACarvingEnvelope;
-    const float microFissureAnchorWeight =
-        microFissureNyquist > 1.0e-3
-            ? evaluateMicroFissureVeinAnchorWeight(gridUniforms, hitChartPointMeters, hitChartNormalUnit,
-                                                   centerHorizonSample.hardness, fractureResult.fractureProximity,
-                                                   anchorSlotResult.naturalRestWeight) *
-                  microFissureNyquist
-            : 0.0;
-    const float exposedRockFissureMask =
-        microFissureAnchorWeight * (1.0 - saturate(mantleResult.snowIceCover)) *
-        (1.0 - smoothstep(0.12, 0.45, columnContext.surficialThicknesses.z));
-    if (exposedRockFissureMask > 1.0e-3) {
-        fractureResult.fractureProximity = max(fractureResult.fractureProximity, exposedRockFissureMask * 0.55);
-        mantleResult.linearAlbedoRgb *= lerp(float3(1.0, 1.0, 1.0), float3(0.88, 0.89, 0.91), exposedRockFissureMask * 0.45);
-        mantleResult.roughness = lerp(mantleResult.roughness, max(mantleResult.roughness - 0.08, 0.24),
-                                      exposedRockFissureMask * 0.42);
-    }
+    applyVolumetricGeochemicalVeinsAndFissures3D(
+        gridUniforms, hitChartPointMeters, centerWarpSample.stratigraphicDepthBelowReferenceMeters, columnContext,
+        centerHorizonSample, hitChartNormalUnit, pixelConeRadiusMeters, anchorSlotResult.naturalRestWeight,
+        hitBandACarvingEnvelope, fractureResult.fractureProximity, mantleResult);
 
     resolvedSurfaceBuffer[pixelLinearIndex] = packResolvedVolumeStackSurfaceSample(
         gridUniforms, hitChartPointMeters, hitChartNormalUnit, hitOutwardUnit, pixelConeRadiusMeters,

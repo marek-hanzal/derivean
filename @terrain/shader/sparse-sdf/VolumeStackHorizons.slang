@@ -1,125 +1,8 @@
-// Cohesive VolumeStack Pass 2 (335 lines): conserved 16-horizon ColumnStratigraphyState lookup with C^1
-// unconformity-gated contact blending, cached center-horizon bracket reuse across Band A tetrahedron normal taps,
-// and deterministic bimodal uneven sub-bedding resistance and parting-seam darkening.
+// VolumeStack Pass 2: conserved 16-horizon ColumnStratigraphyState lookup with C^1 unconformity-gated contact
+// blending, cached center-horizon bracket reuse across Band A tetrahedron normal taps, and 5-bit fallback classes.
 #pragma once
 
-#include "sparse-sdf/SparseSdfSharedTypes.slang"
-
-struct StratigraphicHorizonSample {
-    float hardness;
-    float brittleness;
-    float3 linearAlbedoRgb;
-    float roughness;
-    uint primaryMatterClass;
-    uint secondaryMatterClass;
-    float secondaryMatterBlend;
-    float stratigraphicBandPhase;
-    float partingSeamIntensity;
-};
-
-void unpackHorizonMetadata(uint packedBits, out float roughnessOut, out float unconformitySharpnessOut,
-                           out uint matterClassOut) {
-    roughnessOut = float(packedBits & 0xFFu) * (1.0 / 255.0);
-    unconformitySharpnessOut = float((packedBits >> 8u) & 0xFFu) * (1.0 / 255.0);
-    matterClassOut = (packedBits >> 16u) & 0xFFu;
-}
-
-// Deterministic uneven bimodal sub-bedding curve matching physical alternating sandstone/shale or gneiss bands.
-void evaluateUnevenSubBedProfile(float stratigraphicDepthMeters, float subStrataScaleMeters,
-                                 float thicknessVariance, float phaseSeedRadians, bool evaluateOptics,
-                                 out float resistanceOffsetOut, out float bandPhaseOut, out float partingSeamOut) {
-    const float safeScale = max(subStrataScaleMeters, 0.35);
-    const float scaledDepth = stratigraphicDepthMeters / safeScale;
-    const float thicknessWarp =
-        thicknessVariance * (0.42 * sin(scaledDepth * 0.47 + phaseSeedRadians) +
-                             0.26 * sin(scaledDepth * 1.19 - phaseSeedRadians * 1.37));
-    const float warpedCycle = scaledDepth + thicknessWarp;
-    const int bedIndexInteger = int(floor(warpedCycle));
-    const float bedFraction = frac(warpedCycle);
-    const uint currentBedHash = hashSparseSdfInteger(uint(bedIndexInteger) ^ 0x61B293u);
-    const uint nextBedHash = hashSparseSdfInteger(uint(bedIndexInteger + 1) ^ 0x61B293u);
-    const float currentCompetence = float(currentBedHash & 0xFFFFu) * (1.0 / 65535.0);
-    const float nextCompetence = float(nextBedHash & 0xFFFFu) * (1.0 / 65535.0);
-    const float currentPreference = smoothstep(0.28, 0.72, currentCompetence);
-    const float nextPreference = smoothstep(0.28, 0.72, nextCompetence);
-    // Crisp C^1 Hermite transition between consecutive strata beds (zero double-spike notches between adjacent hard
-    // beds; 30% transition preserves sharp caprock shelves while keeping |d(erosion)/dy| <= 0.52 on sheer walls).
-    const float transitionWidth = 0.30;
-    const float transitionBlend = smoothstep(1.0 - transitionWidth, 1.0, bedFraction);
-    const float bimodalPreference = lerp(currentPreference, nextPreference, transitionBlend);
-    resistanceOffsetOut = bimodalPreference * 2.0 - 1.0;
-    if (evaluateOptics) {
-        bandPhaseOut = saturate(0.15 + 0.70 * bimodalPreference + 0.15 * sin(warpedCycle * 6.28318530718));
-        partingSeamOut = 1.0 - smoothstep(0.0, 0.11, min(bedFraction, 1.0 - bedFraction));
-    } else {
-        bandPhaseOut = 0.5;
-        partingSeamOut = 0.0;
-    }
-}
-
-#ifdef DERIVEAN_DXIL
-typedef ByteAddressBuffer VolumeStackStratigraphyBuffer;
-#else
-typedef StructuredBuffer<GpuColumnStratigraphyRecord> VolumeStackStratigraphyBuffer;
-#endif
-
-uint loadStratigraphyHorizonCount(VolumeStackStratigraphyBuffer stratigraphyRecords, uint stratigraphyIndex) {
-#ifdef DERIVEAN_DXIL
-    return stratigraphyRecords.Load(stratigraphyIndex * 528u);
-#else
-    return stratigraphyRecords[stratigraphyIndex].header.x;
-#endif
-}
-
-float2 loadStratigraphyHorizonDepthAndThickness(VolumeStackStratigraphyBuffer stratigraphyRecords,
-                                                uint stratigraphyIndex, uint horizonIndex) {
-#ifdef DERIVEAN_DXIL
-    return asfloat(stratigraphyRecords.Load2(stratigraphyIndex * 528u + 16u + horizonIndex * 32u));
-#else
-    return stratigraphyRecords[stratigraphyIndex].horizons[horizonIndex].depthThicknessHardnessBrittleness.xy;
-#endif
-}
-
-GpuGeologicalHorizon loadStratigraphyHorizon(VolumeStackStratigraphyBuffer stratigraphyRecords, uint stratigraphyIndex,
-                                             uint horizonIndex) {
-#ifdef DERIVEAN_DXIL
-    return stratigraphyRecords.Load<GpuGeologicalHorizon>(stratigraphyIndex * 528u + 16u + horizonIndex * 32u);
-#else
-    return stratigraphyRecords[stratigraphyIndex].horizons[horizonIndex];
-#endif
-}
-
-struct StratigraphicHorizonBracket {
-    bool valid;
-    float activeTopMeters;
-    float activeBottomMeters;
-    float activeHardness;
-    float activeBrittleness;
-    float contactWidthMeters;
-    bool hasUpperNeighbor;
-    float upperHardness;
-    float upperBrittleness;
-    bool hasLowerNeighbor;
-    float lowerHardness;
-    float lowerBrittleness;
-};
-
-StratigraphicHorizonBracket makeEmptyStratigraphicHorizonBracket() {
-    StratigraphicHorizonBracket bracket;
-    bracket.valid = false;
-    bracket.activeTopMeters = 0.0;
-    bracket.activeBottomMeters = 0.0;
-    bracket.activeHardness = 0.55;
-    bracket.activeBrittleness = 0.50;
-    bracket.contactWidthMeters = 0.14;
-    bracket.hasUpperNeighbor = false;
-    bracket.upperHardness = 0.55;
-    bracket.upperBrittleness = 0.50;
-    bracket.hasLowerNeighbor = false;
-    bracket.lowerHardness = 0.55;
-    bracket.lowerBrittleness = 0.50;
-    return bracket;
-}
+#include "sparse-sdf/VolumeStackHorizonHelpers.slang"
 
 StratigraphicHorizonSample evaluateStratigraphicHorizonsAndBracket3D(
     VolumeStackStratigraphyBuffer stratigraphyRecords, uint stratigraphyIndex, GpuColumnContextCell columnContext,
@@ -131,7 +14,7 @@ StratigraphicHorizonSample evaluateStratigraphicHorizonsAndBracket3D(
     result.brittleness = 0.50;
     result.linearAlbedoRgb = columnContext.fallbackOptics.xyz;
     result.roughness = columnContext.fallbackOptics.w;
-    result.primaryMatterClass = (columnContext.packedMetadata >> 20u) & 0xFu;
+    result.primaryMatterClass = unpackColumnFallbackMatterClass(columnContext.packedMetadata);
     result.secondaryMatterClass = result.primaryMatterClass;
     result.secondaryMatterBlend = 0.0;
     result.stratigraphicBandPhase = 0.5;
@@ -172,7 +55,6 @@ StratigraphicHorizonSample evaluateStratigraphicHorizonsAndBracket3D(
     uint secondaryMatterClass = activeMatterClass;
     float secondaryBlend = 0.0;
 
-    // C^1 contact smoothing against the adjacent horizon across unconformity- and Nyquist-filter-scaled thickness.
     const float activeTop = activeHorizon.depthThicknessHardnessBrittleness.x;
     const float activeThickness = max(activeHorizon.depthThicknessHardnessBrittleness.y, 0.10);
     const float contactWidth =
@@ -256,9 +138,7 @@ StratigraphicHorizonSample evaluateStratigraphicHorizonsAndBracket3D(
     result.brittleness = saturate(brittleness + subResistance * 0.20 * brittlenessContrast);
     if (evaluateOptics) {
         const float bedLuminanceModulation = lerp(1.0, lerp(0.95, 1.05, bandPhase), subStrataNyquist);
-        const float partingDarkening = 1.0;
-        result.linearAlbedoRgb =
-            clamp(albedoRgb * (bedLuminanceModulation * partingDarkening), float3(0.008), float3(0.95));
+        result.linearAlbedoRgb = clamp(albedoRgb * bedLuminanceModulation, float3(0.008), float3(0.95));
         result.roughness = saturate(roughness);
         result.primaryMatterClass = activeMatterClass;
         result.secondaryMatterClass = secondaryMatterClass;

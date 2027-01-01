@@ -35,6 +35,7 @@ inline void populateDirectColumnScalarsFromCachedEntry(const DirectColumnTriangl
         double felsicSum = 0.0;
         double carbonateSum = 0.0;
         double biogenicCarbonateSum = 0.0;
+        double surfaceIronSum = 0.0;
         double coarseSiliciclasticSum = 0.0;
         double fineSiliciclasticSum = 0.0;
         double carbonateThicknessSum = 0.0;
@@ -62,6 +63,7 @@ inline void populateDirectColumnScalarsFromCachedEntry(const DirectColumnTriangl
             felsicSum += weight * scalars.felsicFraction;
             carbonateSum += weight * scalars.carbonateFraction;
             biogenicCarbonateSum += weight * scalars.biogenicCarbonateFraction;
+            surfaceIronSum += weight * scalars.surfaceIronFraction;
             coarseSiliciclasticSum += weight * scalars.coarseSiliciclasticThicknessMeters;
             fineSiliciclasticSum += weight * scalars.fineSiliciclasticThicknessMeters;
             carbonateThicknessSum += weight * scalars.carbonateThicknessMeters;
@@ -87,6 +89,7 @@ inline void populateDirectColumnScalarsFromCachedEntry(const DirectColumnTriangl
         contextInOut.felsicFraction = std::clamp(felsicSum, 0.0, 1.0);
         contextInOut.carbonateFraction = std::clamp(carbonateSum, 0.0, 1.0);
         contextInOut.biogenicCarbonateFraction = std::clamp(biogenicCarbonateSum, 0.0, 1.0);
+        contextInOut.surfaceIronFraction = std::clamp(surfaceIronSum, 0.0, 1.0);
         contextInOut.coarseSiliciclasticThicknessMeters = std::max(0.0, coarseSiliciclasticSum);
         contextInOut.fineSiliciclasticThicknessMeters = std::max(0.0, fineSiliciclasticSum);
         contextInOut.carbonateThicknessMeters = std::max(0.0, carbonateThicknessSum);

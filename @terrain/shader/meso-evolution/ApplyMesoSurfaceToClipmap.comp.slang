@@ -80,7 +80,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     }
 
     GpuColumnContextCell cell = columnContextClipmap[cellIndex];
-    const uint columnFlags = (cell.packedMetadata >> 24u) & 0xFFu;
+    const uint columnFlags = (cell.packedMetadata >> 24u) & sparseSdfColumnFlagsBitMask;
     if ((columnFlags & sparseSdfColumnFlagLiveDepositedOverride) != 0u) {
         return;
     }
@@ -153,7 +153,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
                 cell.clipmapSurfaceElevationMeters = updatedSolidBedMeters;
                 cell.packedFluidChannels = (cell.packedFluidChannels & 0x00FFFFFFu);
             }
-            cell.packedMetadata = (cell.packedMetadata & 0x00FFFFFFu) | (updatedFlags << 24u);
+            cell.packedMetadata = (cell.packedMetadata & 0x80FFFFFFu) | ((updatedFlags & sparseSdfColumnFlagsBitMask) << 24u);
         } else {
             cell.clipmapSurfaceElevationMeters = updatedSolidBedMeters;
         }

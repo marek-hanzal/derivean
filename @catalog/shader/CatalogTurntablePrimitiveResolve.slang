@@ -171,7 +171,7 @@ ResolvedSurfaceSample buildCatalogPrimitiveResolvedSurfaceSample(CatalogTurntabl
     const float verticalFootprintMeters =
         clamp(safeConeRadius / max(length(surfaceNormalUnit.xz), 0.18), 1.0e-3, 64.0);
     const float bakedOcclusion = clamp(1.0 - 0.16 * primitiveEvaluation.fractureProximity, 0.78, 1.0);
-    const uint packedMatterClasses = (matterClass & 0xFu) | ((matterClass & 0xFu) << 4u);
+    const uint packedMatterClasses = packResolvedMatterClassesAndBlend(matterClass, matterClass, 0.0);
 
     ResolvedSurfaceSample sample;
     sample.word0 = uint4(

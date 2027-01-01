@@ -72,8 +72,10 @@ buildStratifiedSedimentaryProfile() noexcept {
     std::uint32_t matterClass, float hardness, float brittleness) noexcept {
     const CatalogMatterOpticalDefaults optics = lookupCatalogMatterOpticalDefaults(matterClass);
     engine::terrainArchetypes::SharedColumnHorizonProfile profile{};
+    const std::uint32_t clampedMatterClass =
+        std::min<std::uint32_t>(matterClass, engine::surfaceExplorer::surfaceMatterClassCount - 1U);
     appendStratigraphyHorizon(profile, 0.0, 48.0, hardness, brittleness, optics.primaryLinearAlbedoRgb,
-                              optics.primaryRoughness, static_cast<std::uint8_t>(std::min(matterClass, 12U)), 0.50f);
+                              optics.primaryRoughness, static_cast<std::uint8_t>(clampedMatterClass), 0.50f);
     return profile;
 }
 
@@ -111,7 +113,7 @@ inline void clearSurficialCover(engine::terrainArchetypes::GeologicalStackRecipe
     columnContext.fallbackOptics = {activeOptics.primaryLinearAlbedoRgb, activeOptics.primaryRoughness};
     columnContext.fluidWetness = clampedWetness;
     columnContext.strataPhasePrimary = 0.42f;
-    columnContext.packedMetadata = (activeMatterClass & 0xFU) << 20U;
+    columnContext.packedMetadata = packColumnFallbackMatterClassBits(activeMatterClass);
 
     GeologicalStackRecipe recipe = jointedBlockyBedrockRecipe;
     SharedColumnHorizonProfile profile = detail::buildUniformMatterProfile(activeMatterClass, 0.72f, 0.68f);
@@ -195,6 +197,8 @@ inline void clearSurficialCover(engine::terrainArchetypes::GeologicalStackRecipe
         profile = detail::buildStratifiedSedimentaryProfile();
         break;
     case CatalogSpecimenKind::FracturedMaterialBlock:
+    case CatalogSpecimenKind::MaterialMetamorphicGneiss:
+    case CatalogSpecimenKind::MaterialCarbonaceousCoal:
         recipe = jointedBlockyBedrockRecipe;
         recipe.stratigraphicReferenceTopOffsetMeters = 4.4;
         recipe.beddingTiltDegrees = 6.0;

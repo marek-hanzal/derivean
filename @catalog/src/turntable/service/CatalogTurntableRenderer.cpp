@@ -1,4 +1,4 @@
-// Cohesive CatalogTurntableRenderer lifecycle and hybrid frame dispatch (296 lines): owns SDL_GPU pipelines,
+// Cohesive CatalogTurntableRenderer lifecycle and hybrid frame dispatch (306 lines): owns SDL_GPU pipelines,
 // the 192^3 baked specimen volume, hybrid sharp prismatic column meshlet resources, ProceduralPbrTextureCache,
 // and the unified deferred PBR/Clay shading pass.
 
@@ -203,8 +203,18 @@ bool CatalogTurntableRenderer::recordFrame(SDL_GPUCommandBuffer* commandBuffer, 
     const engine::surfaceExplorer::SurfaceExplorer neutralExplorer{};
     render::world::PlanetSurfaceUniforms neutralSurfaceUniforms{};
     neutralSurfaceUniforms.surfaceWeatheringAndValleyHazeParameters = {0.0f, 0.0f, 0.0f, 0.0f};
+    const std::uint32_t activeMatterClass = frameUniforms.specimenConfiguration.y;
+    std::uint32_t catalogPriorityClassMask = (activeMatterClass < 32U) ? (1U << activeMatterClass) : 0U;
+    const std::uint32_t horizonCount =
+        std::min(stratigraphyRecord.header.x, terrain::sparseSdf::sparseSdfMaximumHorizons);
+    for (std::uint32_t horizonIndex = 0U; horizonIndex < horizonCount; ++horizonIndex) {
+        const std::uint32_t horizonClass = (stratigraphyRecord.horizons[horizonIndex].packedMetadata >> 16U) & 0xFFU;
+        if (horizonClass < 32U) {
+            catalogPriorityClassMask |= (1U << horizonClass);
+        }
+    }
     if (!proceduralPbrTextureCache_.prepareFrame(commandBuffer, neutralExplorer, 6'371'000.0, nullptr,
-                                                 neutralSurfaceUniforms, false) ||
+                                                 neutralSurfaceUniforms, false, catalogPriorityClassMask) ||
         !bakeSpecimenVolumeIfNeeded(commandBuffer, frameUniforms, geologicalUniforms)) {
         return false;
     }

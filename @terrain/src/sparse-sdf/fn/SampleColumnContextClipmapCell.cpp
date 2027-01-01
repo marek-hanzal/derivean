@@ -1,4 +1,4 @@
-// Cohesive ColumnContextClipmap cell sampler (352 lines): evaluates planetary/synthetic elevation, archetypes,
+// Cohesive ColumnContextClipmap cell sampler (364 lines): evaluates planetary/synthetic elevation, archetypes,
 // geological stack recipe, stratigraphy horizons, surficial cover, and fluid state into one 176-byte GPU cell.
 #include "sparse-sdf/fn/SampleColumnContextClipmapCell.hpp"
 
@@ -10,6 +10,7 @@
 #include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/ApplyLiveSurficialArchetypeModifiers.hpp"
+#include "terrain-archetypes/fn/ClassifyGeochemicalSurfaceMaterial.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeFluidFast.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalDetail.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
@@ -24,6 +25,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <glm/common.hpp>
 #include <glm/geometric.hpp>
 
 namespace derivean::terrain::sparseSdf {
@@ -50,12 +52,12 @@ EvaluatedColumnContextSample sampleColumnContextClipmapCell(
             : sampleWorldArchetypeContextDirect(relief, unitDirection, planetRadiusMeters, triangleHintInOut,
                                                 liveEvents, &triangleCache);
     RegionalArchetypeWeights weights{.isFallback = true};
+    engine::multiscaleField::MultiscaleFieldContext multiscaleContext{};
     ArchetypeCachedPointSample cachedPoint{};
     double solidBedMeters = context.solidSeabedElevationMeters;
     ResolvedGeologicalStackRecipe resolvedRecipe{};
     if (hasValidPlanetary) {
-        const engine::multiscaleField::MultiscaleFieldContext multiscaleContext =
-            evaluateWorldArchetypeMultiscaleField(context);
+        multiscaleContext = evaluateWorldArchetypeMultiscaleField(context);
         weights = evaluateRegionalArchetype(context, multiscaleContext, solidSettings, false);
         const ArchetypeLandCornerElevationSample elevationSample = evaluateArchetypeLandCornerElevationSample(
             context.unitDirection, context, weights, 1.0, static_cast<double>(cellSpacingMeters), &cachedPoint, nullptr,
@@ -168,6 +170,16 @@ EvaluatedColumnContextSample sampleColumnContextClipmapCell(
         fallbackAlbedo = volumeSample.linearAlbedoRgb;
         fallbackRoughness = volumeSample.roughness;
         fallbackMatterClass = volumeSample.primaryMatterClass;
+        if (!context.hasLiveDepositedMaterialOverride && !context.hasExplicitSurfaceOpticalOverride &&
+            volumeSample.snowIceCoverFraction < 0.35f) {
+            const GeochemicalMaterialClassificationResult surficialClassification =
+                classifySurficialCoverMaterial(context, multiscaleContext, fallbackMatterClass);
+            if (surficialClassification.overriddenFromBaseline) {
+                fallbackMatterClass = surficialClassification.primaryMatterClass;
+                fallbackAlbedo = glm::mix(fallbackAlbedo, surficialClassification.linearAlbedoRgb, 0.55f);
+                fallbackRoughness = std::lerp(fallbackRoughness, surficialClassification.roughness, 0.55f);
+            }
+        }
     } else if (context.hasLiveDepositedMaterialOverride) {
         fallbackAlbedo = context.liveDepositedLinearAlbedoRgb;
         fallbackRoughness = context.liveDepositedRoughness;
@@ -240,8 +252,8 @@ EvaluatedColumnContextSample sampleColumnContextClipmapCell(
         .strataPhasePrimary = static_cast<float>(stack.strataPhasePrimary),
         .fluidTemperatureKelvin = fluidState.fluidTemperatureKelvin,
         .packedFluidChannels = fluidState.packedFluidChannels,
-        .packedMetadata =
-            (static_cast<std::uint32_t>(fallbackMatterClass & 0x0FU) << 20U) | (fluidState.columnFlags << 24U),
+        .packedMetadata = packColumnFallbackMatterClassBits(fallbackMatterClass) |
+                          ((fluidState.columnFlags & sparseSdfColumnFlagsBitMask) << 24U),
         .clipmapSurfaceElevationMeters = fluidState.clipmapSurfaceElevationMeters,
         .clipmapSkinTemperatureKelvin = fluidState.clipmapSkinTemperatureKelvin,
     };

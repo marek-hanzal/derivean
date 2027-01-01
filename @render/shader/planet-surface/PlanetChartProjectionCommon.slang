@@ -41,42 +41,38 @@ TerrainDepthOnlyVertexOutput buildTerrainDepthOnlyVertexOutput(PlanetSurfaceUnif
     return output;
 }
 
-// Decomposes a discrete 4-bit surface matter class (0..12) into continuous partition-of-unity surface weights.
+// Uniform 11-lane partition-of-unity microstructure basis table indexed by SurfaceMatterOpticalRow.fallbackMicrostructureLane.
+struct SurfaceMicrostructureLaneWeights {
+    float4 primarySurface;
+    float4 cryosphereAndSand;
+    float4 bedrockLithology;
+};
+
+static const SurfaceMicrostructureLaneWeights surfaceMicrostructureLaneWeightTable[11] = {
+    { float4(1.0, 0.0, 0.0, 0.0), float4(0.0, 0.0, 0.0, 0.0), float4(1.0, 0.0, 0.0, 0.0) }, // 0: felsic crystalline
+    { float4(1.0, 0.0, 0.0, 0.0), float4(0.0, 0.0, 0.0, 0.0), float4(0.0, 1.0, 0.0, 0.0) }, // 1: clastic stratified
+    { float4(1.0, 0.0, 0.0, 0.0), float4(0.0, 0.0, 0.0, 0.0), float4(0.0, 0.0, 1.0, 0.0) }, // 2: mafic/metallic fractured
+    { float4(1.0, 0.0, 0.0, 0.0), float4(0.0, 0.0, 0.0, 0.0), float4(0.0, 0.0, 0.0, 1.0) }, // 3: carbonate layered
+    { float4(1.0, 0.0, 0.0, 0.0), float4(0.0, 0.0, 0.0, 1.0), float4(0.0, 0.0, 0.0, 0.0) }, // 4: evaporite crust
+    { float4(0.0, 1.0, 0.0, 0.0), float4(0.0, 0.0, 0.0, 0.0), float4(0.0, 0.0, 0.0, 0.0) }, // 5: clastic scree/cobble
+    { float4(0.0, 0.0, 1.0, 0.0), float4(0.0, 0.0, 0.0, 0.0), float4(0.0, 0.0, 0.0, 0.0) }, // 6: soil/clay/laterite
+    { float4(0.0, 0.0, 0.0, 0.0), float4(0.0, 0.0, 1.0, 0.0), float4(0.0, 0.0, 0.0, 0.0) }, // 7: aeolian sand
+    { float4(0.0, 0.0, 0.0, 1.0), float4(0.0, 0.0, 0.0, 0.0), float4(0.0, 0.0, 0.0, 0.0) }, // 8: organic turf/peat
+    { float4(0.0, 0.0, 0.0, 0.0), float4(1.0, 0.0, 0.0, 0.0), float4(0.0, 0.0, 0.0, 0.0) }, // 9: snow/firn
+    { float4(0.0, 0.0, 0.0, 0.0), float4(0.0, 1.0, 0.0, 0.0), float4(0.0, 0.0, 0.0, 0.0) }, // 10: glacial blue ice
+};
+
+// Decomposes a discrete 5-bit surface matter class (0..27) uniformly via data table (zero per-material branches).
 void accumulateSurfaceMatterClassWeights(uint matterClass, float weight, inout float4 primarySurfaceWeights,
                                          inout float4 cryosphereAndSandWeights,
                                          inout float4 bedrockLithologyWeights) {
     if (weight <= 0.0) {
         return;
     }
-    if (matterClass == surfaceMatterClassIgneousGranite) {
-        primarySurfaceWeights.x += weight;
-        bedrockLithologyWeights.x += weight;
-    } else if (matterClass == surfaceMatterClassSandstoneSedimentary || matterClass == surfaceMatterClassShaleFine) {
-        primarySurfaceWeights.x += weight;
-        bedrockLithologyWeights.y += weight;
-    } else if (matterClass == surfaceMatterClassMaficCrystalline) {
-        primarySurfaceWeights.x += weight;
-        bedrockLithologyWeights.z += weight;
-    } else if (matterClass == surfaceMatterClassCarbonateLimestone) {
-        primarySurfaceWeights.x += weight;
-        bedrockLithologyWeights.w += weight;
-    } else if (matterClass == surfaceMatterClassEvaporiteSalt) {
-        primarySurfaceWeights.x += weight;
-        cryosphereAndSandWeights.w += weight;
-    } else if (matterClass == surfaceMatterClassTalusScree) {
-        primarySurfaceWeights.y += weight;
-    } else if (matterClass == surfaceMatterClassSoilClayLoam) {
-        primarySurfaceWeights.z += weight;
-    } else if (matterClass == surfaceMatterClassSandAeolian) {
-        cryosphereAndSandWeights.z += weight;
-    } else if (matterClass == surfaceMatterClassOrganicTurfMoss) {
-        primarySurfaceWeights.w += weight;
-    } else if (matterClass == surfaceMatterClassSnowFirn) {
-        cryosphereAndSandWeights.x += weight;
-    } else if (matterClass == surfaceMatterClassGlacialBlueIce) {
-        cryosphereAndSandWeights.y += weight;
-    } else {
-        primarySurfaceWeights.x += weight;
-        bedrockLithologyWeights.z += weight;
-    }
+    const SurfaceMatterOpticalRow opticalRow = lookupSurfaceMatterOpticalRow(matterClass);
+    const SurfaceMicrostructureLaneWeights lane =
+        surfaceMicrostructureLaneWeightTable[min(opticalRow.fallbackMicrostructureLane, 10u)];
+    primarySurfaceWeights += lane.primarySurface * weight;
+    cryosphereAndSandWeights += lane.cryosphereAndSand * weight;
+    bedrockLithologyWeights += lane.bedrockLithology * weight;
 }

@@ -56,6 +56,7 @@ void populateColumnLithologyProvenance(const simulation::planetColumns::PlanetCo
     contextOut.felsicFraction = provenance.felsicFraction;
     contextOut.carbonateFraction = provenance.carbonateFraction;
     contextOut.biogenicCarbonateFraction = provenance.biogenicCarbonateFraction;
+    contextOut.surfaceIronFraction = provenance.surfaceIronFraction;
     contextOut.coarseSiliciclasticThicknessMeters = provenance.coarseSiliciclasticThicknessMeters;
     contextOut.fineSiliciclasticThicknessMeters = provenance.fineSiliciclasticThicknessMeters;
     contextOut.carbonateThicknessMeters = provenance.carbonateThicknessMeters;

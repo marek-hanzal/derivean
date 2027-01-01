@@ -105,10 +105,10 @@ namespace derivean::application::test {
         if (channel != 6U && channel != 1U) {
             continue;
         }
-        const std::uint32_t primaryClass = pixel.word1[2] & 0xFU;
-        const std::uint32_t secondaryClass = (pixel.word1[2] >> 4U) & 0xFU;
-        const std::uint32_t secondaryBlend = (pixel.word1[2] >> 8U) & 0xFFU;
-        if (primaryClass != secondaryClass && secondaryBlend >= 12U && secondaryBlend <= 243U) {
+        const std::uint32_t primaryClass = pixel.word1[2] & 0x1FU;
+        const std::uint32_t secondaryClass = (pixel.word1[2] >> 5U) & 0x1FU;
+        const std::uint32_t secondaryBlend = (pixel.word1[2] >> 10U) & 0x3FU;
+        if (primaryClass != secondaryClass && secondaryBlend >= 3U && secondaryBlend <= 60U) {
             ++metrics.activeHeightBlendPixelCount;
         }
         const float curvature = engine::surfaceExplorer::decodeBinary16ToFloat(

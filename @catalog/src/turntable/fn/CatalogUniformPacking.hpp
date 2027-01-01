@@ -44,6 +44,22 @@ namespace derivean::catalog {
         return 0U;
     }();
 
+    const std::uint32_t gpuSpecimenShapeKind = [&]() noexcept -> std::uint32_t {
+        switch (specimenKind) {
+        case CatalogSpecimenKind::MaterialMetamorphicGneiss:
+        case CatalogSpecimenKind::MaterialCarbonaceousCoal:
+            return static_cast<std::uint32_t>(CatalogSpecimenKind::FracturedMaterialBlock);
+        case CatalogSpecimenKind::MaterialIronHematite:
+        case CatalogSpecimenKind::MaterialCopperSulfide:
+        case CatalogSpecimenKind::MaterialNativeMetalVein:
+            return static_cast<std::uint32_t>(CatalogSpecimenKind::MaterialSphere);
+        case CatalogSpecimenKind::MaterialRiverCobble:
+            return static_cast<std::uint32_t>(CatalogSpecimenKind::MaterialSlab);
+        default:
+            return static_cast<std::uint32_t>(specimenKind);
+        }
+    }();
+
     return CatalogTurntableFrameUniforms{
         .cameraOriginAndVerticalHalfTangent = {cameraBasis.originMeters, verticalHalfTangent},
         .cameraForwardAndExposureScale = {cameraBasis.forwardUnit, lighting.cameraExposureScale},
@@ -62,7 +78,7 @@ namespace derivean::catalog {
         .overrideLinearAlbedoAndRoughness = {activeOptics.primaryLinearAlbedoRgb, activeOptics.primaryRoughness},
         .specimenConfiguration =
             {
-                static_cast<std::uint32_t>(specimenKind),
+                gpuSpecimenShapeKind,
                 activeMatterClass,
                 0U,
                 volumeMode,

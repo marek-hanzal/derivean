@@ -1,4 +1,4 @@
-// Cohesive fluid-only ColumnContextClipmap cell updater (302 lines): patches live shallow-water and molten fluid
+// Cohesive fluid-only ColumnContextClipmap cell updater (296 lines): patches live shallow-water and molten fluid
 // channels onto cached column cells without re-evaluating static planetary solid terrain or stratigraphy.
 #include "sparse-sdf/fn/SampleColumnContextClipmapCell.hpp"
 
@@ -43,7 +43,7 @@ void restoreBaselineCellFields(GpuColumnContextCell& cellInOut, const BaselineCo
     cellInOut.waterDepthMeters = baseline.waterDepthMeters;
     cellInOut.fluidTemperatureKelvin = baseline.fluidTemperatureKelvin;
     cellInOut.packedFluidChannels = baseline.packedFluidChannels;
-    cellInOut.packedMetadata = preservedLowMetadata | (baseline.baseColumnFlags << 24U);
+    cellInOut.packedMetadata = preservedLowMetadata | ((baseline.baseColumnFlags & sparseSdfColumnFlagsBitMask) << 24U);
     cellInOut.clipmapSurfaceElevationMeters = baseline.clipmapSurfaceElevationMeters;
     cellInOut.clipmapSkinTemperatureKelvin = baseline.clipmapSkinTemperatureKelvin;
 }
@@ -64,7 +64,7 @@ bool updateColumnContextCellFluidOnly(GpuColumnContextCell& cellInOut, const Bas
     const float previousSolidBed = cellInOut.elevationAndWater.x;
     const float previousClipmapSurface = cellInOut.clipmapSurfaceElevationMeters;
     const float previousClipmapSkin = cellInOut.clipmapSkinTemperatureKelvin;
-    const std::uint32_t preservedLowMetadata = cellInOut.packedMetadata & 0x00FFFFFFU;
+    const std::uint32_t preservedLowMetadata = cellInOut.packedMetadata & sparseSdfColumnMetadataPreservedLowMask;
 
     restoreBaselineCellFields(cellInOut, baseline, preservedLowMetadata);
     if (localFlow == nullptr || !hasValidLocalSurfaceFlowSnapshot(*localFlow)) {
@@ -138,10 +138,10 @@ bool updateColumnContextCellFluidOnly(GpuColumnContextCell& cellInOut, const Bas
     const float flowSpeed = std::max(baseline.fluidFlowVelocityMetersPerSecond,
                                      static_cast<float>(std::hypot(velocityEast, velocitySouth)));
 
-    std::uint32_t columnFlags =
-        baseline.baseColumnFlags & ~(sparseSdfColumnFlagHasWater | sparseSdfColumnFlagConsolidatedSeaIce |
-                                     sparseSdfColumnFlagHasActiveFluidSurface | sparseSdfColumnFlagIsOpaqueFluid |
-                                     sparseSdfColumnFlagHasHighEmission);
+    std::uint32_t columnFlags = baseline.baseColumnFlags &
+                                ~(sparseSdfColumnFlagHasWater | sparseSdfColumnFlagConsolidatedSeaIce |
+                                  sparseSdfColumnFlagHasActiveFluidSurface | sparseSdfColumnFlagIsOpaqueFluid) &
+                                sparseSdfColumnFlagsBitMask;
 
     if (localFlow->fluidKind == SurfaceFlowFluidKind::Water) {
         const bool isDrainedWaterPatch =
@@ -201,9 +201,6 @@ bool updateColumnContextCellFluidOnly(GpuColumnContextCell& cellInOut, const Bas
         const float clipmapSurface = hasConsolidatedIce ? static_cast<float>(std::max(solidBed, storedFluidElevation))
                                                         : baseline.solidBedElevationMeters;
         const float clipmapSkin = std::max(surfaceTemperatureKelvin, emitFluid ? surfaceTemperatureKelvin : 0.0f);
-        if (clipmapSkin >= detail::clipmapThermalEmissionThresholdKelvin) {
-            columnFlags |= sparseSdfColumnFlagHasHighEmission;
-        }
 
         cellInOut.elevationAndWater.z = static_cast<float>(storedFluidElevation);
         cellInOut.tectonicAndClimate.z = surfaceTemperatureKelvin;
@@ -215,7 +212,7 @@ bool updateColumnContextCellFluidOnly(GpuColumnContextCell& cellInOut, const Bas
         cellInOut.fluidTemperatureKelvin = surfaceTemperatureKelvin;
         cellInOut.packedFluidChannels = detail::packUnorm8x4FluidChannels(
             0.0f, emitFluid ? iceFraction : 0.0f, emitFluid ? breakingFoam : 0.0f, emitFluid ? 1.0f : 0.0f);
-        cellInOut.packedMetadata = preservedLowMetadata | (columnFlags << 24U);
+        cellInOut.packedMetadata = preservedLowMetadata | ((columnFlags & sparseSdfColumnFlagsBitMask) << 24U);
         cellInOut.clipmapSurfaceElevationMeters = clipmapSurface;
         cellInOut.clipmapSkinTemperatureKelvin = clipmapSkin;
         return std::abs(cellInOut.clipmapSurfaceElevationMeters - previousClipmapSurface) > 1.0e-3f;
@@ -276,9 +273,6 @@ bool updateColumnContextCellFluidOnly(GpuColumnContextCell& cellInOut, const Bas
     const float clipmapSurface = (emitMeltFluid && isOpaqueMelt)
                                      ? static_cast<float>(std::max(resolvedSolidBedMeters, updatedMacroElevation))
                                      : static_cast<float>(resolvedSolidBedMeters);
-    if (surfaceTemperatureKelvin >= detail::clipmapThermalEmissionThresholdKelvin) {
-        columnFlags |= sparseSdfColumnFlagHasHighEmission;
-    }
 
     cellInOut.elevationAndWater.x = static_cast<float>(resolvedSolidBedMeters);
     cellInOut.elevationAndWater.y = static_cast<float>(updatedMacroElevation);
@@ -292,7 +286,7 @@ bool updateColumnContextCellFluidOnly(GpuColumnContextCell& cellInOut, const Bas
     cellInOut.packedFluidChannels =
         detail::packUnorm8x4FluidChannels(emitMeltFluid ? static_cast<float>(effectiveMeltFraction) : 0.0f, 0.0f,
                                           emitMeltFluid ? coolingCrustSkin : 0.0f, emitMeltFluid ? 1.0f : 0.0f);
-    cellInOut.packedMetadata = preservedLowMetadata | (columnFlags << 24U);
+    cellInOut.packedMetadata = preservedLowMetadata | ((columnFlags & sparseSdfColumnFlagsBitMask) << 24U);
     cellInOut.clipmapSurfaceElevationMeters = clipmapSurface;
     cellInOut.clipmapSkinTemperatureKelvin = surfaceTemperatureKelvin;
     return didFluidPatchMutateSolidOrThermalState(cellInOut, previousSolidBed, previousClipmapSurface,

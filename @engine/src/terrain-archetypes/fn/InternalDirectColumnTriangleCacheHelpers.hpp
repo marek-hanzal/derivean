@@ -57,6 +57,7 @@ namespace derivean::engine::terrainArchetypes::detail {
     corner.felsicFraction = provenance.felsicFraction;
     corner.carbonateFraction = provenance.carbonateFraction;
     corner.biogenicCarbonateFraction = provenance.biogenicCarbonateFraction;
+    corner.surfaceIronFraction = provenance.surfaceIronFraction;
     corner.coarseSiliciclasticThicknessMeters = provenance.coarseSiliciclasticThicknessMeters;
     corner.fineSiliciclasticThicknessMeters = provenance.fineSiliciclasticThicknessMeters;
     corner.carbonateThicknessMeters = provenance.carbonateThicknessMeters;

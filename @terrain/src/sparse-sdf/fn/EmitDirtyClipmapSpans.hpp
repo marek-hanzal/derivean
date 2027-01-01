@@ -1,6 +1,7 @@
 #pragma once
 
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
+#include "sparse-sdf/fn/PackColumnContextFluidChannels.hpp"
 #include "sparse-sdf/schema/ClipmapDirtyChartRectangle.hpp"
 #include "sparse-sdf/schema/ColumnContextClipmapState.hpp"
 #include "sparse-sdf/schema/DirtyClipmapBufferSpan.hpp"
@@ -131,8 +132,14 @@ inline void refreshRingFluidAndEmissionCounts(ColumnContextClipmapState& clipmap
     std::uint32_t translucentCount = 0U;
     std::uint32_t opaqueCount = 0U;
     std::uint32_t emissionCount = 0U;
+    std::uint32_t ringMatterMask = 0U;
     for (std::uint32_t slot = ring.bufferBaseCellOffset; slot < ringEnd; ++slot) {
-        const std::uint32_t flags = (clipmapState.cpuCells[slot].packedMetadata >> 24U) & 0xFFU;
+        const std::uint32_t metadata = clipmapState.cpuCells[slot].packedMetadata;
+        const std::uint32_t fallbackClass = unpackColumnFallbackMatterClass(metadata);
+        if (fallbackClass < 32U) {
+            ringMatterMask |= (1U << fallbackClass);
+        }
+        const std::uint32_t flags = (metadata >> 24U) & sparseSdfColumnFlagsBitMask;
         if ((flags & sparseSdfColumnFlagHasActiveFluidSurface) != 0U) {
             if ((flags & sparseSdfColumnFlagIsOpaqueFluid) != 0U) {
                 ++opaqueCount;
@@ -140,13 +147,33 @@ inline void refreshRingFluidAndEmissionCounts(ColumnContextClipmapState& clipmap
                 ++translucentCount;
             }
         }
-        if ((flags & sparseSdfColumnFlagHasHighEmission) != 0U) {
+        if (clipmapState.cpuCells[slot].clipmapSkinTemperatureKelvin >= clipmapThermalEmissionThresholdKelvin) {
             ++emissionCount;
         }
     }
     clipmapState.ringTranslucentFluidCellCounts[ringIndex] = translucentCount;
     clipmapState.ringOpaqueFluidCellCounts[ringIndex] = opaqueCount;
     clipmapState.ringHighEmissionCellCounts[ringIndex] = emissionCount;
+    clipmapState.ringMatterClassMasks[ringIndex] = ringMatterMask;
+    std::uint32_t combinedMatterMask = 0U;
+    for (const std::uint32_t mask : clipmapState.ringMatterClassMasks) {
+        combinedMatterMask |= mask;
+    }
+    const std::uint32_t recordEnd =
+        std::min<std::uint32_t>(static_cast<std::uint32_t>(clipmapState.gpuStratigraphyRecords.size()),
+                                clipmapState.stratigraphyEpochWriteCursor);
+    const std::uint32_t recordStart = clipmapState.activeTableEpoch == 0U ? 0U : sparseSdfStratigraphyRecordsPerEpoch;
+    for (std::uint32_t recordIndex = recordStart; recordIndex < recordEnd; ++recordIndex) {
+        const GpuColumnStratigraphyRecord& record = clipmapState.gpuStratigraphyRecords[recordIndex];
+        const std::uint32_t horizonCount = std::min(record.header.x, sparseSdfMaximumHorizons);
+        for (std::uint32_t horizonIndex = 0U; horizonIndex < horizonCount; ++horizonIndex) {
+            const std::uint32_t matterClass = (record.horizons[horizonIndex].packedMetadata >> 16U) & 0xFFU;
+            if (matterClass < 32U) {
+                combinedMatterMask |= (1U << matterClass);
+            }
+        }
+    }
+    clipmapState.activeMatterClassMask = combinedMatterMask;
 }
 
 } // namespace derivean::terrain::sparseSdf::detail

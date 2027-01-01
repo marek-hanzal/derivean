@@ -45,6 +45,7 @@ constexpr GpuContractSuite suites[]{
     {"terrain-polish", "terrainPolish", runDeviceContract<verifyTerrainPolishGpu>},
     {"live-meso-integration", "liveMesoIntegration", runDeviceContract<verifyLiveMesoPlanetIntegrationGpu>},
     {"surface-anchor-slots", "surfaceAnchorSlots", runDeviceContract<verifySurfaceAnchorSlotsGpu>},
+    {"material-inventory", "materialInventory", runDeviceContract<verifyMaterialInventoryGpu>},
 };
 
 } // namespace

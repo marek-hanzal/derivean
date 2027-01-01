@@ -166,7 +166,7 @@ FractureBreakupResult evaluateFastDistantFractureOptics(SparseSdfGridUniforms gr
         const float protrusionMask =
             smoothstep(soilCapThickness + 0.04, soilCapThickness + 0.22, baseSignedDistanceMeters);
         const float flankMask =
-            smoothstep(0.86, 0.62, hitChartNormalUnit.y) * smoothstep(0.02, 0.14, baseSignedDistanceMeters);
+            (1.0 - smoothstep(0.62, 0.86, hitChartNormalUnit.y)) * smoothstep(0.02, 0.14, baseSignedDistanceMeters);
         const float blockDominance = max(protrusionMask, flankMask) * smoothstep(0.02, 0.34, megablockGate);
         result.signedDistanceMeters = min(result.signedDistanceMeters, lerp(result.signedDistanceMeters, 0.0, blockDominance));
         result.exposedBlockRockMask = max(result.exposedBlockRockMask, blockDominance);
@@ -216,9 +216,8 @@ ResolvedSurfaceSample packResolvedVolumeStackSurfaceSample(
         clamp(1.0 - 0.08 * fractureResult.fractureProximity - 0.06 * erosionResult.undercutRecessWeight -
                   0.05 * erosionResult.archWallWeight,
               0.86, 1.0);
-    const uint packedMatterClasses =
-        (mantleResult.primaryMatterClass & 0xFu) | ((mantleResult.secondaryMatterClass & 0xFu) << 4u) |
-        ((uint(round(saturate(mantleResult.secondaryMatterBlend) * 255.0)) & 0xFFu) << 8u);
+    const uint packedMatterClasses = packResolvedMatterClassesAndBlend(
+        mantleResult.primaryMatterClass, mantleResult.secondaryMatterClass, mantleResult.secondaryMatterBlend);
 
     ResolvedSurfaceSample sample;
     sample.word0 = uint4(

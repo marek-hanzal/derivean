@@ -47,7 +47,7 @@ ResolvedSurfaceSample packPrismaticColumnResolvedSurfaceSample(
     float3 hitOutwardUnit, float creviceMask, float pixelConeRadiusMeters, float wetness, float temperatureKelvin,
     uint planetSeed, uint outputChannelIdentifier) {
     const int2 cellCoordinate = instanceRecord.cellCoordinateAndMatterClass.xy;
-    const uint matterClass = uint(max(instanceRecord.cellCoordinateAndMatterClass.z, 0)) & 0xFu;
+    const uint matterClass = uint(max(instanceRecord.cellCoordinateAndMatterClass.z, 0)) & 0x1Fu;
     const float perColumnTone = instanceRecord.opticalVariationParameters.x;
     const float baseMineralTint = instanceRecord.opticalVariationParameters.y;
     const float freshness = instanceRecord.opticalVariationParameters.z;
@@ -93,7 +93,7 @@ ResolvedSurfaceSample packPrismaticColumnResolvedSurfaceSample(
     const float bakedOcclusion = clamp(1.0 - 0.56 * creviceMask, 0.36, 1.0);
     const float fractureProximity = saturate(creviceMask * 0.95);
     const float analyticalScaledCurvature = clamp(0.18 * (1.0 - creviceMask) - 0.65 * creviceMask, -1.2, 1.2);
-    const uint packedMatterClasses = matterClass | (matterClass << 4u);
+    const uint packedMatterClasses = packResolvedMatterClassesAndBlend(matterClass, matterClass, 0.0);
 
     ResolvedSurfaceSample surfaceSample;
     surfaceSample.word0 = uint4(

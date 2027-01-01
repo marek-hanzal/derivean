@@ -53,7 +53,8 @@ struct ResolvedSurfaceSample {
     uint4 word0;
     // Terrain (Ch 1 & 6): x = f16x2(horizontalFootprint, verticalFootprint),
     //   y = f16x2(stratigraphicHeightOffset, analyticalScaledCurvature),
-    //   z = primaryMatterClass(4b) | (secondaryMatterClass(4b) << 4) | (unorm8 secondaryMatterBlend << 8),
+    //   z = primaryMatterClass(5b) | (secondaryMatterClass(5b) << 5) | (unorm6 secondaryMatterBlend << 10) |
+    //       (coneShadow(8b) << 16) | (coneOcclusion(8b) << 24),
     //   w = snorm8x3 stratigraphicGradientChart + unorm8 dipExposure.
     // OpaqueFluid (Ch 4): x = f16x2(horizontalFootprint, minorFootprint),
     //   y = f16x2(materialDerivativeX.xz), z = f16x2(materialDerivativeY.xz), w = 0.
@@ -92,6 +93,19 @@ uint packResolvedSampleTemperatureAndChannel(float temperatureKelvin, float frac
 
 uint unpackResolvedSampleChannelIdentifier(uint packedTemperatureAndChannelWord) {
     return (packedTemperatureAndChannelWord >> 25u) & 0x7u;
+}
+
+// Zero-overhead 5-bit/5-bit/6-bit matter-class packer in word1.z[0..15] (preserves word1.z[16..31] cone lighting).
+uint packResolvedMatterClassesAndBlend(uint primaryMatterClass, uint secondaryMatterClass, float secondaryMatterBlend) {
+    const uint quantizedBlend = uint(round(saturate(secondaryMatterBlend) * 63.0)) & 0x3Fu;
+    return (primaryMatterClass & 0x1Fu) | ((secondaryMatterClass & 0x1Fu) << 5u) | (quantizedBlend << 10u);
+}
+
+void unpackResolvedMatterClassesAndBlend(uint packedWord, out uint primaryMatterClassOut,
+                                         out uint secondaryMatterClassOut, out float secondaryMatterBlendOut) {
+    primaryMatterClassOut = packedWord & 0x1Fu;
+    secondaryMatterClassOut = (packedWord >> 5u) & 0x1Fu;
+    secondaryMatterBlendOut = float((packedWord >> 10u) & 0x3Fu) * (1.0 / 63.0);
 }
 
 uint packHalf2Words(float2 values) {

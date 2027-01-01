@@ -2,6 +2,7 @@
 // (VolumeStackSignedDistance.slang) with @render visibility-buffer optical packing (VolumeStackFastResolveOptics.slang).
 #pragma once
 
+#include "sparse-sdf/EvaluateVolumetricGeochemicalVeins.slang"
 #include "sparse-sdf/VolumeStackFastResolveOptics.slang"
 #include "sparse-sdf/VolumeStackSignedDistance.slang"
 
@@ -32,14 +33,19 @@ ResolvedSurfaceSample evaluateVolumeStackSurfaceSampleFromCenterCache(
         max(erosionResult.undercutRecessWeight,
             max(anchorSlotResult.overhangAlcoveWeight, anchorSlotResult.dissolutionCavityWeight));
     erosionResult.archWallWeight = max(erosionResult.archWallWeight, anchorSlotResult.naturalArchWeight);
-    const FractureBreakupResult fractureResult = evaluateFractureBreakupFromCache3D(
+    FractureBreakupResult fractureResult = evaluateFractureBreakupFromCache3D(
         grid, hitChartPointMeters, erosionResult.signedDistanceMeters, columnContext, recipe,
         centerCache.centerWarpSample, centerHorizonSample, bandACarvingEnvelope, centerCache.fractureCache,
         float3(0.0, 0.0, 0.0), terrainGradientXZ);
-    const SurficialMantleResult mantleResult = evaluateSurficialMantleWithSlowModulators3D(
+    SurficialMantleResult mantleResult = evaluateSurficialMantleWithSlowModulators3D(
         grid, hitChartPointMeters, fractureResult.signedDistanceMeters, baseSignedDistanceMeters, columnContext, recipe,
         centerHorizonSample, erosionResult, fractureResult, bandACarvingEnvelope, centerCache.mantleSlowModulators,
         float3(0.0, 0.0, 0.0), true, float4(-1.0, 0.0, 0.0, 0.0), hitChartNormalUnit);
+    applyVolumetricGeochemicalVeinsAndFissures3D(
+        grid, hitChartPointMeters, centerCache.centerWarpSample.stratigraphicDepthBelowReferenceMeters, columnContext,
+        centerHorizonSample, hitChartNormalUnit, pixelConeRadiusMeters, anchorSlotResult.naturalRestWeight,
+        max(bandACarvingEnvelope, 1.0 - smoothstep(0.45, 1.85, pixelConeRadiusMeters)),
+        fractureResult.fractureProximity, mantleResult);
     centerSignedDistanceMetersOut =
         lerp(baseSignedDistanceMeters, mantleResult.signedDistanceMeters, saturate(columnContext.gatesAndExposure.z));
     return packResolvedVolumeStackSurfaceSample(

@@ -1,124 +1,10 @@
-// Cohesive VolumeStack Pass 5 surficial mantle & optical projection (485 lines): repose-bounded talus scree with
-// basal gravitational contact skirts, root-bound soil cap with overhanging turf lip, glacial blue-ice & tensile
-// crevasses, wind-drifted snow, and full [0.05..0.95] symmetric Height-Blend class propagation across Band A <-> B.
+// VolumeStack Pass 5 surficial mantle SDF evaluation: repose-bounded talus scree with basal contact skirts,
+// root-bound soil cap with overhanging turf lip, glacial blue-ice & tensile crevasses, and wind-drifted snow.
 #pragma once
 
-#include "surface-matter/SurfaceMatterClassTable.slang"
-#include "sparse-sdf/VolumeStackErosion.slang"
-#include "sparse-sdf/VolumeStackFracture.slang"
+#include "sparse-sdf/VolumeStackMantleModulators.slang"
+#include "sparse-sdf/VolumeStackMantleOptics.slang"
 #include "sparse-sdf/VolumeStackTerrainContacts.slang"
-
-struct SurficialMantleResult {
-    float signedDistanceMeters;
-    float3 linearAlbedoRgb;
-    float roughness;
-    float wetness;
-    float snowIceCover;
-    uint primaryMatterClass;
-    uint secondaryMatterClass;
-    float secondaryMatterBlend;
-};
-
-// Propagates continuous surficial overlay coverage (0.05..1.0) into primary/secondary matter classes so deferred
-// Height-Blend fills joints and crevices at low overlay coverage and protrudes sharp rock ridges at high coverage.
-void applySurficialOverlayMatterClassTransition(float overlayWeight, uint overlayMatterClass,
-                                                inout uint primaryClassInOut, inout uint secondaryClassInOut,
-                                                inout float secondaryBlendInOut) {
-    const float clampedWeight = saturate(overlayWeight);
-    if (clampedWeight <= 0.05) {
-        return;
-    }
-    if (clampedWeight >= 0.50) {
-        if (overlayMatterClass != primaryClassInOut) {
-            secondaryClassInOut = primaryClassInOut;
-            primaryClassInOut = overlayMatterClass;
-        }
-        secondaryBlendInOut = 1.0 - clampedWeight;
-    } else if (overlayMatterClass != primaryClassInOut) {
-        secondaryClassInOut = overlayMatterClass;
-        secondaryBlendInOut = clampedWeight;
-    }
-}
-
-// Lekner & Dorf (1988) physically based internal-reflection wet rock darkening (docs/credits.md).
-float3 evaluateWetSurfaceAlbedoRgb(float3 dryAlbedoRgb, float wetnessFraction) {
-    const float clampedWetness = saturate(wetnessFraction);
-    if (clampedWetness <= 1.0e-4) {
-        return dryAlbedoRgb;
-    }
-    const float3 darkened = dryAlbedoRgb * lerp(float3(0.42, 0.40, 0.38), float3(0.72, 0.70, 0.68), dryAlbedoRgb);
-    return lerp(dryAlbedoRgb, darkened, clampedWetness);
-}
-
-struct SurficialMantleSlowModulators {
-    float4 screeRoughValueAndGradient;
-    float4 iceWarpValueAndGradient;
-    float4 icePatchValueAndGradient;
-    float4 snowDriftValueAndGradient;
-};
-
-SurficialMantleSlowModulators evaluateSurficialMantleSlowModulators3D(SparseSdfGridUniforms grid,
-                                                                      float3 chartPointMeters,
-                                                                      GpuColumnContextCell columnContext,
-                                                                      GpuGeologicalStackRecipe recipe,
-                                                                      float bandACarvingEnvelope,
-                                                                      bool computeGradients) {
-    SurficialMantleSlowModulators modulators;
-    modulators.screeRoughValueAndGradient = float4(0.70, 0.0, 0.0, 0.0);
-    modulators.iceWarpValueAndGradient = float4(0.0, 0.0, 0.0, 0.0);
-    modulators.icePatchValueAndGradient = float4(-1.0, 0.0, 0.0, 0.0);
-    modulators.snowDriftValueAndGradient = float4(0.70, 0.0, 0.0, 0.0);
-
-    const float stackWeight = saturate(columnContext.gatesAndExposure.z);
-    const float talusThickness =
-        max(recipe.pass4And5Talus.w, 0.0) * (1.0 - 0.85 * saturate(recipe.pass4ColumnarCooling.x));
-    if (talusThickness > 0.05 && stackWeight > 1.0e-3) {
-        if (computeGradients) {
-            const float4 screeRaw =
-                evaluateExactWorldLockedNoiseValueAndGradientChart(grid, chartPointMeters, 3.4, 0xE5D6B7u);
-            modulators.screeRoughValueAndGradient = float4(0.76 + 0.24 * screeRaw.x, 0.24 * screeRaw.yzw);
-        } else {
-            modulators.screeRoughValueAndGradient = float4(
-                0.76 + 0.24 * evaluateExactWorldLockedNoiseSigned(grid, chartPointMeters, 3.4, 0xE5D6B7u), 0.0, 0.0,
-                0.0);
-        }
-    }
-
-    const float temperatureKelvin = columnContext.tectonicAndClimate.z;
-    const float iceMask = saturate(columnContext.macroCoupling.z);
-    const float crevasseStrain = saturate(columnContext.macroCoupling.w);
-    const float iceThickness = max(recipe.pass5Cryosphere.y, 0.0) * iceMask;
-    const float crevasseAperture = max(recipe.pass5Cryosphere.z, 0.0) * crevasseStrain * bandACarvingEnvelope;
-    if (iceThickness > 0.05 && temperatureKelvin < 276.0 && stackWeight > 1.0e-3 && crevasseAperture > 0.05) {
-        if (computeGradients) {
-            modulators.iceWarpValueAndGradient =
-                evaluateExactWorldLockedNoiseValueAndGradientChart(grid, chartPointMeters, 24.0, 0xC4E5A1u) * 3.2;
-            modulators.icePatchValueAndGradient =
-                evaluateExactWorldLockedNoiseValueAndGradientChart(grid, chartPointMeters, 34.0, 0xD5F6B2u);
-        } else {
-            modulators.iceWarpValueAndGradient = float4(
-                3.2 * evaluateExactWorldLockedNoiseSigned(grid, chartPointMeters, 24.0, 0xC4E5A1u), 0.0, 0.0, 0.0);
-            modulators.icePatchValueAndGradient = float4(
-                evaluateExactWorldLockedNoiseSigned(grid, chartPointMeters, 34.0, 0xD5F6B2u), 0.0, 0.0, 0.0);
-        }
-    }
-
-    const float snowThickness =
-        min(max(recipe.pass5Cryosphere.x, 0.0), max(columnContext.surficialThicknesses.y, 0.0) + 0.35);
-    const float snowColdGate = 1.0 - smoothstep(268.0, 276.0, temperatureKelvin);
-    if (snowThickness > 0.02 && snowColdGate > 0.02) {
-        if (computeGradients) {
-            const float4 snowRaw =
-                evaluateExactWorldLockedNoiseValueAndGradientChart(grid, chartPointMeters, 6.5, 0xF6E7C8u);
-            modulators.snowDriftValueAndGradient = float4(0.70 + 0.30 * snowRaw.x, 0.30 * snowRaw.yzw);
-        } else {
-            modulators.snowDriftValueAndGradient = float4(
-                0.70 + 0.30 * evaluateExactWorldLockedNoiseSigned(grid, chartPointMeters, 6.5, 0xF6E7C8u), 0.0, 0.0,
-                0.0);
-        }
-    }
-    return modulators;
-}
 
 SurficialMantleResult evaluateSurficialMantleWithSlowModulators3D(
     SparseSdfGridUniforms grid, float3 chartPointMeters, float bedrockSignedDistanceMeters,
@@ -156,8 +42,6 @@ SurficialMantleResult evaluateSurficialMantleWithSlowModulators3D(
     float glacialIceWeight = 0.0;
 
     // 1. Repose-bounded 3D talus / scree accumulation wedge at cliff foot slopes.
-    // Geometric SDF protrusion attenuates cleanly over bandACarvingEnvelope [125..148 m], while optical talus coverage
-    // remains continuous across Band A and Band B so distant slopes match near-field scree seamlessly.
     const float talusThickness =
         max(recipe.pass4And5Talus.w, 0.0) * (1.0 - 0.85 * saturate(recipe.pass4ColumnarCooling.x));
     const float talusReposeTangent = max(recipe.pass4And5Talus.z, 0.35);
@@ -177,10 +61,6 @@ SurficialMantleResult evaluateSurficialMantleWithSlowModulators3D(
             const float surfaceProximity = smoothstep(-4.5, -0.5, baseHeightfieldDistanceMeters);
             const float geometricDepositMeters =
                 min(nominalDepositMeters, 0.60) * bandACarvingEnvelope * surfaceProximity;
-            // Strictly 1-Lipschitz C^1 union with exposed blocks (never gate SDF talusBlend by 9 cm exposedBlockRockMask
-            // transitions, which would create non-Lipschitz trenches around embedded boulders; mask optics instead).
-            // Clamp talusSdf to finalSdf so deep overhangs/undercuts are never sealed and underground solid rock is
-            // never pulled deeper across slopeBand transitions.
             const float talusBlend = smoothstep(0.02, 0.72, talusActivity) * smoothstep(0.05, 0.18, talusThickness);
             const float talusSdf = max(baseHeightfieldDistanceMeters, finalSdf) - geometricDepositMeters;
             const float talusFilletRadius =
@@ -194,8 +74,6 @@ SurficialMantleResult evaluateSurficialMantleWithSlowModulators3D(
             talusWeight =
                 saturate(talusActivity * opticalProximity * smoothstep(0.04, 0.25, nominalDepositMeters) *
                          (1.0 - 0.85 * exposedRockAboveTalus));
-            // Pure 1-Lipschitz C^1 union without outer lerp product-rule gradient amplification (both
-            // geometricDepositMeters and talusFilletRadius smoothly approach 0 as talusActivity -> 0).
             finalSdf = merged;
             groundMantleSdf = min(groundMantleSdf, talusSdf);
         }
@@ -220,8 +98,6 @@ SurficialMantleResult evaluateSurficialMantleWithSlowModulators3D(
             smoothedSlopeGateProfile.x >= 0.0
                 ? smoothedSlopeGateProfile.z
                 : (smoothstep(0.35, 0.65, slopeGradient) * (1.0 - smoothstep(0.75, 0.98, slopeGradient)));
-        // Use 1-Lipschitz baseHeightfieldDistanceMeters (not raw y - h) with gentle 0.90 Gaussian width so steep
-        // cliff rims never amplify vertical/horizontal turf-lip gradients beyond 1.65.
         const float lipExtension =
             min(maximumTurfLip, 0.22) * exp(-baseHeightfieldDistanceMeters * baseHeightfieldDistanceMeters * 0.90) *
             cutBankLipSlopeBand * bandACarvingEnvelope;
@@ -284,7 +160,7 @@ SurficialMantleResult evaluateSurficialMantleWithSlowModulators3D(
         finalSdf = merged;
     }
 
-    // 4. Wind-drifted leeward & ledge snow accumulation (optical snow cover preserved continuously into Band B/C!).
+    // 4. Wind-drifted leeward & ledge snow accumulation.
     const float snowThickness = min(max(recipe.pass5Cryosphere.x, 0.0), max(columnContext.surficialThicknesses.y, 0.0) + 0.35);
     const float snowColdGate = 1.0 - smoothstep(268.0, 276.0, temperatureKelvin);
     if (snowThickness > 0.02 && snowColdGate > 0.02) {
@@ -304,166 +180,12 @@ SurficialMantleResult evaluateSurficialMantleWithSlowModulators3D(
     }
 
     result.signedDistanceMeters = finalSdf;
-    if (!evaluateOptics) {
-        return result;
+    if (evaluateOptics) {
+        projectSurficialMantleOptics(chartPointMeters, columnContext, horizonSample, erosionResult, fractureResult,
+                                     surfaceNormalChartUnit, continuousWaterFlagWeight, talusWeight, soilWeight,
+                                     glacialIceWeight, snowWeight, result);
     }
-
-    // Slope-aware 3D surficial mantle retention (strictly data-driven from surface normal slope & exposed block
-    // rock mask): steep cliff walls and vertical megablock flanks shed soil, grass, talus, and snow so bare
-    // stratified mineral bedrock is exposed cleanly without vertical 2D XZ turf stripes or green block sides.
-    const float surfaceUpwardCosine = saturate(surfaceNormalChartUnit.y);
-    const float trueSurfaceSlopeTangent =
-        surfaceUpwardCosine > 0.08
-            ? (sqrt(max(1.0 - surfaceUpwardCosine * surfaceUpwardCosine, 0.0)) / surfaceUpwardCosine)
-            : 12.0;
-    const float opticalSlopeGradient = max(slopeGradient, trueSurfaceSlopeTangent);
-    const float cliffWallSoilRetention = 1.0 - smoothstep(0.38, 0.78, trueSurfaceSlopeTangent);
-    const float exposedBlockCapAllowance = smoothstep(0.84, 0.97, surfaceUpwardCosine) * 0.22;
-    const float exposedBlockWallSuppression =
-        1.0 - saturate(fractureResult.exposedBlockRockMask) * (0.98 - exposedBlockCapAllowance);
-    soilWeight *= cliffWallSoilRetention * exposedBlockWallSuppression;
-    talusWeight *= (1.0 - smoothstep(0.88, 1.55, trueSurfaceSlopeTangent)) *
-                   (1.0 - 0.92 * saturate(fractureResult.exposedBlockRockMask));
-    snowWeight *= (1.0 - smoothstep(0.76, 1.48, trueSurfaceSlopeTangent));
-
-    // Unified data-driven optical material projection (100% identical across Band A SDF and Band B/C GPU Meshlets!).
-    float3 albedo = lerp(columnContext.fallbackOptics.xyz, horizonSample.linearAlbedoRgb, stackWeight);
-    float roughness = lerp(columnContext.fallbackOptics.w, horizonSample.roughness, stackWeight);
-    uint primaryClass = stackWeight > 0.35 ? horizonSample.primaryMatterClass
-                                           : ((columnContext.packedMetadata >> 20u) & 0xFu);
-    uint secondaryClass = horizonSample.secondaryMatterClass;
-    float secondaryBlend = stackWeight > 0.35 ? horizonSample.secondaryMatterBlend : 0.0;
-    const SurfaceMatterOpticalRow baseMatterRow = lookupSurfaceMatterOpticalRow(primaryClass);
-    if (stackWeight <= 0.35 && baseMatterRow.cryosphereCoverFlag > 0.5) {
-        result.snowIceCover = 1.0;
-    }
-
-    // Calm crevice shading inside carved Band A fissures and undercuts (fades cleanly to 1.0 by 130 m), plus
-    // data-driven per-column/per-block mineral variation (cool slate vertical facets vs lighter weathered crowns).
-    const float creviceShade = lerp(1.0, 0.86, saturate(fractureResult.fractureProximity * 0.70 +
-                                                        erosionResult.undercutRecessWeight * 0.30));
-    const float3 mineralTintRgb = lerp(float3(0.92, 0.96, 1.06), float3(1.08, 1.03, 0.93),
-                                       saturate(0.5 + 0.5 * fractureResult.blockMineralTintBias));
-    albedo *= creviceShade * mineralTintRgb * clamp(fractureResult.blockAlbedoModulation, 0.78, 1.55);
-    roughness = lerp(roughness, saturate(roughness - 0.06), saturate(fractureResult.exposedBlockRockMask * 0.55));
-
-    if (talusWeight > 0.05) {
-        const SurfaceMatterOpticalRow talusRow = lookupSurfaceMatterOpticalRow(surfaceMatterClassTalusScree);
-        const float3 screeAlbedo = lerp(albedo * 0.88, talusRow.primaryLinearAlbedoRgb, 0.35);
-        albedo = lerp(albedo, screeAlbedo, talusWeight);
-        roughness = lerp(roughness, talusRow.primaryRoughness, talusWeight);
-        applySurficialOverlayMatterClassTransition(
-            talusWeight, surfaceMatterClassTalusScree, primaryClass, secondaryClass, secondaryBlend);
-    }
-    if (soilWeight > 0.05) {
-        const float vegetationSlopeRetention = 1.0 - smoothstep(0.32, 0.68, opticalSlopeGradient);
-        const float vegetationCover = saturate(columnContext.surficialThicknesses.z) * vegetationSlopeRetention;
-        const SurfaceMatterOpticalRow soilRow = lookupSurfaceMatterOpticalRow(surfaceMatterClassSoilClayLoam);
-        const SurfaceMatterOpticalRow turfRow = lookupSurfaceMatterOpticalRow(surfaceMatterClassOrganicTurfMoss);
-        const float3 mantleAlbedo =
-            lerp(soilRow.primaryLinearAlbedoRgb, turfRow.primaryLinearAlbedoRgb, vegetationCover * 0.85);
-        albedo = lerp(albedo, mantleAlbedo, soilWeight);
-        roughness = lerp(roughness, lerp(soilRow.primaryRoughness, turfRow.primaryRoughness, vegetationCover),
-                         soilWeight);
-        const uint soilOverlayClass =
-            vegetationCover > 0.55 ? surfaceMatterClassOrganicTurfMoss : surfaceMatterClassSoilClayLoam;
-        applySurficialOverlayMatterClassTransition(
-            soilWeight, soilOverlayClass, primaryClass, secondaryClass, secondaryBlend);
-    }
-    if (glacialIceWeight > 0.05) {
-        const SurfaceMatterOpticalRow glacialRow = lookupSurfaceMatterOpticalRow(surfaceMatterClassGlacialBlueIce);
-        const float crevasseBlue = saturate(crevasseStrain * 0.85 + fractureResult.fractureProximity * 0.45);
-        const float3 glacialAlbedo =
-            lerp(glacialRow.primaryLinearAlbedoRgb, glacialRow.secondaryLinearAlbedoRgb, crevasseBlue);
-        albedo = lerp(albedo, glacialAlbedo, glacialIceWeight);
-        roughness =
-            lerp(roughness, lerp(glacialRow.primaryRoughness, glacialRow.secondaryRoughness, crevasseBlue),
-                 glacialIceWeight);
-        result.snowIceCover = max(result.snowIceCover, glacialIceWeight);
-        applySurficialOverlayMatterClassTransition(
-            glacialIceWeight, surfaceMatterClassGlacialBlueIce, primaryClass, secondaryClass, secondaryBlend);
-    }
-    if (snowWeight > 0.05) {
-        const SurfaceMatterOpticalRow snowRow = lookupSurfaceMatterOpticalRow(surfaceMatterClassSnowFirn);
-        albedo = lerp(albedo, snowRow.primaryLinearAlbedoRgb, snowWeight);
-        roughness = lerp(roughness, snowRow.primaryRoughness, snowWeight);
-        result.snowIceCover = max(result.snowIceCover, snowWeight);
-        applySurficialOverlayMatterClassTransition(
-            snowWeight, surfaceMatterClassSnowFirn, primaryClass, secondaryClass, secondaryBlend);
-    }
-
-    // Wetness & aquatic bed darkening (capillary contact band within 6 m of liquid water).
-    // Uses continuous bilinear + cross-ring water flag weight so shallow submerged beds and shoreline rims
-    // never exhibit 0.5 m nearest-neighbor brightness squares.
-    const uint columnFlags = (columnContext.packedMetadata >> 24u) & 0xFFu;
-    const float discreteWaterFlag = ((columnFlags & sparseSdfColumnFlagHasWater) != 0u) ? 1.0 : 0.0;
-    const float waterCoverageWeight =
-        max(continuousWaterFlagWeight >= 0.0 ? saturate(continuousWaterFlagWeight) : discreteWaterFlag,
-            smoothstep(0.01, 0.14, max(columnContext.waterDepthMeters, fluidMask * 0.20)));
-    float capillaryWetness = 0.0;
-    if (waterCoverageWeight > 1.0e-3 && temperatureKelvin >= 272.5 && result.snowIceCover < 0.65) {
-        const float heightAboveWater = max(chartPointMeters.y - columnContext.elevationAndWater.z, 0.0);
-        capillaryWetness = saturate(1.0 - heightAboveWater / 6.0) * smoothstep(0.0, 1.0, waterCoverageWeight);
-    }
-    const float totalWetness = saturate(max(result.wetness, capillaryWetness));
-    albedo = evaluateWetSurfaceAlbedoRgb(albedo, totalWetness * (1.0 - result.snowIceCover * 0.85));
-    roughness = lerp(roughness, 0.22, totalWetness * 0.65 * (1.0 - result.snowIceCover));
-
-    result.linearAlbedoRgb = clamp(albedo, float3(0.008, 0.008, 0.008), float3(0.95, 0.95, 0.95));
-    result.roughness = saturate(roughness);
-    result.wetness = totalWetness;
-    result.primaryMatterClass = primaryClass;
-    result.secondaryMatterClass = secondaryClass;
-    result.secondaryMatterBlend = saturate(secondaryBlend);
     return result;
-}
-
-// Value-only slow surficial mantle modulators (zero analytical noise-gradient code linked into fast resolve shaders).
-SurficialMantleSlowModulators evaluateSurficialMantleSlowValues3D(SparseSdfGridUniforms grid, float3 chartPointMeters,
-                                                                  GpuColumnContextCell columnContext,
-                                                                  GpuGeologicalStackRecipe recipe,
-                                                                  float bandACarvingEnvelope) {
-    SurficialMantleSlowModulators modulators;
-    modulators.screeRoughValueAndGradient = float4(0.70, 0.0, 0.0, 0.0);
-    modulators.iceWarpValueAndGradient = float4(0.0, 0.0, 0.0, 0.0);
-    modulators.icePatchValueAndGradient = float4(-1.0, 0.0, 0.0, 0.0);
-    modulators.snowDriftValueAndGradient = float4(0.70, 0.0, 0.0, 0.0);
-
-    const float stackWeight = saturate(columnContext.gatesAndExposure.z);
-    const float slopeGradient = max(columnContext.elevationAndWater.w, 0.0);
-    const float fluidMask = saturate(columnContext.macroCoupling.x);
-    const float talusThickness =
-        max(recipe.pass4And5Talus.w, 0.0) * (1.0 - 0.85 * saturate(recipe.pass4ColumnarCooling.x));
-    const float talusReposeTangent = max(recipe.pass4And5Talus.z, 0.35);
-    const float talusActivity =
-        max(smoothstep(0.16, 0.44, slopeGradient) *
-                (1.0 - smoothstep(talusReposeTangent * 0.65, talusReposeTangent * 1.35, slopeGradient)) * 0.85,
-            saturate(columnContext.macroCoupling.y)) *
-        (1.0 - fluidMask);
-    if (talusThickness > 0.05 && talusActivity > 0.02 && stackWeight > 1.0e-3) {
-        modulators.screeRoughValueAndGradient.x =
-            0.76 + 0.24 * evaluateExactWorldLockedNoiseSignedFixedTenths(grid, chartPointMeters, 34, 0xE5D6B7u);
-    }
-
-    const float temperatureKelvin = columnContext.tectonicAndClimate.z;
-    const float iceThickness = max(recipe.pass5Cryosphere.y, 0.0) * saturate(columnContext.macroCoupling.z);
-    const float crevasseAperture =
-        max(recipe.pass5Cryosphere.z, 0.0) * saturate(columnContext.macroCoupling.w) * bandACarvingEnvelope;
-    if (iceThickness > 0.05 && temperatureKelvin < 276.0 && stackWeight > 1.0e-3 && crevasseAperture > 0.05) {
-        modulators.iceWarpValueAndGradient.x =
-            3.2 * evaluateExactWorldLockedNoiseSignedFixedTenths(grid, chartPointMeters, 240, 0xC4E5A1u);
-        modulators.icePatchValueAndGradient.x =
-            evaluateExactWorldLockedNoiseSignedFixedTenths(grid, chartPointMeters, 340, 0xD5F6B2u);
-    }
-
-    const float snowThickness =
-        min(max(recipe.pass5Cryosphere.x, 0.0), max(columnContext.surficialThicknesses.y, 0.0) + 0.35);
-    const float snowColdGate = 1.0 - smoothstep(268.0, 276.0, temperatureKelvin);
-    if (snowThickness > 0.02 && snowColdGate > 0.02) {
-        modulators.snowDriftValueAndGradient.x =
-            0.70 + 0.30 * evaluateExactWorldLockedNoiseSignedFixedTenths(grid, chartPointMeters, 65, 0xF6E7C8u);
-    }
-    return modulators;
 }
 
 SurficialMantleResult evaluateSurficialMantle3D(SparseSdfGridUniforms grid, float3 chartPointMeters,
