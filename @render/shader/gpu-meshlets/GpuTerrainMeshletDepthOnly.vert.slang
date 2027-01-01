@@ -24,7 +24,7 @@ uint loadShadowVisibleMeshletIndex(uint slotIndex) {
 
 GpuTerrainMeshletVertex loadShadowMeshletVertex(uint linearVertexIndex) {
 #ifdef DERIVEAN_DXIL
-    return meshletVertices.Load<GpuTerrainMeshletVertex>(linearVertexIndex * 32u);
+    return meshletVertices.Load<GpuTerrainMeshletVertex>(linearVertexIndex * gpuTerrainMeshletVertexByteStride);
 #else
     return meshletVertices[linearVertexIndex];
 #endif
@@ -35,8 +35,9 @@ TerrainDepthOnlyVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID,
                                         uint instanceIdentifier : SV_InstanceID) {
     const uint meshletIndex =
         loadShadowVisibleMeshletIndex(drawUniforms.drawOffsetsAndFlags.x + instanceIdentifier);
-    const GpuTerrainMeshletVertex vertex =
-        loadShadowMeshletVertex(meshletIndex * gpuTerrainMeshletTotalVertexCount + vertexIdentifier);
+    const GpuTerrainMeshletVertex vertex = applyTerrainMeshletCdlodGeomorphing(
+        loadShadowMeshletVertex(meshletIndex * gpuTerrainMeshletTotalVertexCount + vertexIdentifier),
+        drawUniforms.observerChartAndBandACutout.xz);
     return buildTerrainDepthOnlyVertexOutput(
         uniforms, vertex.chartPositionAndSkirt.xz, vertex.chartPositionAndSkirt.y);
 }

@@ -6,6 +6,7 @@
 #include "meso-evolution/MesoAeolianReliefPrimitives.slang"
 #include "meso-evolution/MesoCoastalReliefPrimitives.slang"
 #include "meso-evolution/MesoOrogenicReliefPrimitives.slang"
+#include "meso-evolution/MesoPlanetaryWorldLockedHelpers.slang"
 #include "meso-evolution/MesoStructuralReliefPrimitives.slang"
 #include "meso-evolution/MesoTectonicReliefPrimitives.slang"
 
@@ -38,9 +39,12 @@ float evaluateBedrockStratigraphyHardness(float2 domainHorizontalMeters, float e
     const float caprockThresholdMeters = uniforms.stratigraphyDipLateralAndCaprock.z;
     const float bandWaveNumber = uniforms.stratigraphyDipLateralAndCaprock.w;
     const float basinSofteningWeight = uniforms.basinFloorAndSandSupply.x;
+    const bool isPlanetarySeed = (uniforms.worldOriginAndPlanetaryFlags.z > 0.5);
+    const float elevationBiasMeters = uniforms.worldOriginAndPlanetaryFlags.w;
+    const float signedElevationMeters = isPlanetarySeed ? (elevationMeters - elevationBiasMeters) : elevationMeters;
 
     const float stratigraphicHeightMeters =
-        elevationMeters - domainHorizontalMeters.x * dipEastTangent - domainHorizontalMeters.y * dipSouthTangent;
+        signedElevationMeters - domainHorizontalMeters.x * dipEastTangent - domainHorizontalMeters.y * dipSouthTangent;
     const float strataSignal =
         evaluateSimplexNoiseWithGradient2D(float2(stratigraphicHeightMeters / strataThicknessMeters,
                                                   (domainHorizontalMeters.x + domainHorizontalMeters.y) * 0.00018),
@@ -75,14 +79,14 @@ float evaluateBedrockStratigraphyHardness(float2 domainHorizontalMeters, float e
     }
     // High-competence massive intrusive core when crystalline dome sheeting is active: keeps the towering granite
     // monolith strictly above exfoliation threshold while distant flanking shoulders host subtle frost-scarp benches.
-    if (uniforms.structuralDomeAndPoljeParameters.y > 0.05) {
+    if (!isPlanetarySeed && uniforms.structuralDomeAndPoljeParameters.y > 0.05) {
         const float2 domeOffset = domainHorizontalMeters - float2(-260.0, -720.0);
         const float domeCoreMask = 1.0 - smoothstep(1380.0, 2040.0, length(domeOffset));
         hardness = lerp(hardness * 0.62, max(hardness, 0.94), domeCoreMask);
     }
     // Competent upland carbonate plateau caprock bench on West/Southwest (aligned exactly with plateau relief
     // boundary!) when soluble-rock dissolution is active; keeps standalone fenglin towers firm yet distinct from plateau.
-    if (uniforms.structuralDomeAndPoljeParameters.x > 1.0) {
+    if (!isPlanetarySeed && uniforms.structuralDomeAndPoljeParameters.x > 1.0) {
         const float plateauSigned = evaluateWesternCarbonatePlateauSignedMeters(domainHorizontalMeters, seedSalt);
         const float plateauCapMask = smoothstep(-105.0, 125.0, plateauSigned);
         hardness = lerp(clamp(hardness * 0.96, 0.64, 0.77), max(hardness, 0.90), plateauCapMask);
@@ -100,9 +104,10 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     }
     const int2 texelCoordinate = int2(threadIdentifier.xy);
     const float domainSpanMeters = tectonicUniforms.domainSpanHalfExtentAndWeights.x;
-    const float2 domainHorizontalMeters =
-        texelCoordinateToDomainHorizontal(threadIdentifier.xy, gridDimension, domainSpanMeters);
+    const float2 domainHorizontalMeters = texelCoordinateToWorldHorizontal(
+        threadIdentifier.xy, gridDimension, domainSpanMeters, tectonicUniforms.worldOriginAndPlanetaryFlags.xy);
     const uint flags = tectonicUniforms.passModeDimensionSeedAndFlags.w;
+    const bool isPlanetarySeed = (tectonicUniforms.worldOriginAndPlanetaryFlags.z > 0.5);
 
     if (passMode == 1u) {
         const float elevationMeters = sampleGridTexelNearest(seedElevationTexture, texelCoordinate, gridDimension).x;
@@ -131,7 +136,15 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         destinationElevationTexture.Store(
             threadIdentifier.xy,
             max(seedElevationMeters + (faultDeltaMeters + regionalSlopeMeters) * tectonicWeight, 8.0));
-        destinationSurfaceMaterialTexture.Store(threadIdentifier.xy, float4(0.5, 0.0, 0.0, 0.0));
+        if (isPlanetarySeed) {
+            const float4 seedMasks = sampleGridTexelNearest(seedSecondaryTexture, texelCoordinate, gridDimension);
+            destinationSurfaceMaterialTexture.Store(
+                threadIdentifier.xy,
+                evaluatePlanetarySeedInitialMaterial(domainHorizontalMeters, seedElevationMeters, seedMasks,
+                                                     tectonicUniforms));
+        } else {
+            destinationSurfaceMaterialTexture.Store(threadIdentifier.xy, float4(0.5, 0.0, 0.0, 0.0));
+        }
         return;
     }
 

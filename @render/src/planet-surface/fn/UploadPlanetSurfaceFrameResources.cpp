@@ -39,7 +39,7 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
         if (inputs.gpuTerrainMeshletRenderer != nullptr) {
             if (!inputs.gpuTerrainMeshletRenderer->synthesizeDirtyRings(
                     inputs.commandBuffer, inputs.explorer->chartMeters, inputs.radiusMeters, gridUniforms,
-                    columnContextBuffer, frameIdentity, terrainMeshletDirtyRingMask)) {
+                    columnContextBuffer, frameIdentity, terrainMeshletDirtyRingMask, inputs.liveMesoTilePoolBindings)) {
                 return false;
             }
             accumulatedGpuUploadMilliseconds += inputs.gpuTerrainMeshletRenderer->lastSynthesisEncodeMilliseconds();

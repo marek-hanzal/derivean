@@ -1,5 +1,6 @@
 #pragma once
 
+#include "meso-evolution/constant/PlanetaryMesoTileConstants.hpp"
 #include "meso-evolution/schema/MesoEvolutionRecipe.hpp"
 #include "meso-evolution/schema/MesoEvolutionUniforms.hpp"
 
@@ -49,6 +50,15 @@ template <std::size_t SamplerCount, std::size_t OutputCount, typename UniformStr
     const float safeSpan = std::max(domainSpanMeters, 100.0F);
     const float safeIntervals = static_cast<float>(std::max(gridDimension, 2U) - 1U);
     return safeSpan / safeIntervals;
+}
+
+[[nodiscard]] inline glm::vec4 packMesoWorldOriginAndPlanetaryFlags(const MesoEvolutionRecipe& recipe) noexcept {
+    return glm::vec4{
+        recipe.worldOriginEastMeters,
+        recipe.worldOriginSouthMeters,
+        recipe.preserveSignedPlanetarySeed ? 1.0F : 0.0F,
+        recipe.preserveSignedPlanetarySeed ? planetaryMesoElevationBiasMeters : 0.0F,
+    };
 }
 
 [[nodiscard]] inline MesoTectonicStratigraphyUniforms packTectonicAndStratigraphyUniforms(
@@ -126,6 +136,7 @@ template <std::size_t SamplerCount, std::size_t OutputCount, typename UniformStr
                                                            : 0.0F,
              recipe.effusiveFlowAndTephra.weight > 0.0F ? recipe.effusiveFlowAndTephra.primarySourceEastMeters : 0.0F,
              recipe.effusiveFlowAndTephra.weight > 0.0F ? recipe.effusiveFlowAndTephra.primarySourceSouthMeters : 0.0F},
+        .worldOriginAndPlanetaryFlags = packMesoWorldOriginAndPlanetaryFlags(recipe),
     };
 }
 
@@ -156,6 +167,7 @@ template <std::size_t SamplerCount, std::size_t OutputCount, typename UniformStr
         .troughAxisAndSeed = {recipe.tectonicUpliftAndFault.axialTroughMeanderAmplitudeMeters,
                               recipe.tectonicUpliftAndFault.axialTroughChannelWidthMeters,
                               recipe.tectonicUpliftAndFault.regionalSlopeSouth, static_cast<float>(recipe.seedSalt)},
+        .worldOriginAndPlanetaryFlags = packMesoWorldOriginAndPlanetaryFlags(recipe),
     };
 }
 
@@ -186,6 +198,7 @@ template <std::size_t SamplerCount, std::size_t OutputCount, typename UniformStr
                                     recipe.coastalAbrasionAndDrift.waveCutPlatformDepthMeters,
                                     recipe.coastalAbrasionAndDrift.longshoreDriftRate,
                                     std::max(recipe.coastalAbrasionAndDrift.embaymentBeachWidthMeters, 30.0F)},
+        .worldOriginAndPlanetaryFlags = packMesoWorldOriginAndPlanetaryFlags(recipe),
     };
 }
 
@@ -218,6 +231,7 @@ template <std::size_t SamplerCount, std::size_t OutputCount, typename UniformStr
                                         std::max(recipe.effusiveFlowAndTephra.tephraFalloutDepthMeters, 12.0F),
                                         std::max(recipe.karstDissolution.dolineCollapseDepthMeters, 32.0F),
                                         std::max(recipe.massWastingLandslide.headscarpDropMeters, 24.0F)},
+        .worldOriginAndPlanetaryFlags = packMesoWorldOriginAndPlanetaryFlags(recipe),
     };
 }
 

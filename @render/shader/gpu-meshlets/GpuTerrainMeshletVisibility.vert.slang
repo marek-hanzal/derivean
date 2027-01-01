@@ -31,7 +31,7 @@ uint loadVisibleMeshletIndex(uint slotIndex) {
 
 GpuTerrainMeshletVertex loadMeshletVertex(uint linearVertexIndex) {
 #ifdef DERIVEAN_DXIL
-    return meshletVertices.Load<GpuTerrainMeshletVertex>(linearVertexIndex * 32u);
+    return meshletVertices.Load<GpuTerrainMeshletVertex>(linearVertexIndex * gpuTerrainMeshletVertexByteStride);
 #else
     return meshletVertices[linearVertexIndex];
 #endif
@@ -42,8 +42,9 @@ GpuTerrainMeshletVisibilityVertexOutput vertexMain(uint vertexIdentifier : SV_Ve
                                                    uint instanceIdentifier : SV_InstanceID) {
     const uint meshletIndex =
         loadVisibleMeshletIndex(drawUniforms.drawOffsetsAndFlags.x + instanceIdentifier);
-    const GpuTerrainMeshletVertex vertex =
-        loadMeshletVertex(meshletIndex * gpuTerrainMeshletTotalVertexCount + vertexIdentifier);
+    const GpuTerrainMeshletVertex vertex = applyTerrainMeshletCdlodGeomorphing(
+        loadMeshletVertex(meshletIndex * gpuTerrainMeshletTotalVertexCount + vertexIdentifier),
+        drawUniforms.observerChartAndBandACutout.xz);
 
     float3 unusedOutwardUnit;
     const float3 eyeRelativePointMeters = projectPlanetChartPointToEyeRelativeMeters(

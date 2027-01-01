@@ -8,6 +8,7 @@
 
 #include "landform-sculpture/FoldedSlabNoiseCommon.slang"
 #include "meso-evolution/MesoEvolutionTypes.slang"
+#include "meso-evolution/MesoPlanetaryWorldLockedHelpers.slang"
 
 // Evaluates ONE large, smooth, bold curved granite exfoliation arch shell (Royal Arches / Half Dome plate) with a
 // silky vaulted surface and crisp cleanly beveled curved arch termination lip (zero high-frequency sandpaper!).
@@ -45,6 +46,12 @@ void evaluateExfoliationSheetingTargetOffset(float2 domainHorizontalMeters, floa
 
     targetOffsetMetersOut = 0.0;
     spallMaskOut = 0.0;
+    if (uniforms.worldOriginAndPlanetaryFlags.z > 0.5) {
+        evaluateWorldLockedPlanetaryExfoliationAndCryogenic(domainHorizontalMeters, baselineElevationMeters,
+                                                            bedrockHardness, smoothDomeField, uniforms,
+                                                            targetOffsetMetersOut, spallMaskOut);
+        return;
+    }
     if (sheetingStrength <= 0.01) {
         return;
     }
@@ -103,7 +110,7 @@ void evaluateCryogenicTerraceAndLobeTargetOffset(float2 domainHorizontalMeters, 
 
     targetOffsetMetersOut = 0.0;
     weatheringMaskOut = 0.0;
-    if (cryogenicScarpStrength <= 0.01) {
+    if (uniforms.worldOriginAndPlanetaryFlags.z > 0.5 || cryogenicScarpStrength <= 0.01) {
         return;
     }
     const float coldZoneMask =

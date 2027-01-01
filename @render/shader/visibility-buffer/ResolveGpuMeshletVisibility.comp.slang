@@ -1,30 +1,41 @@
 // Analytical Visibility Buffer Channel 1 compute resolve for Band B/C GPU Terrain Meshlets (6 readonly storage
-// buffers <= 8, ZERO screen-space ddx/ddy): reconstructs exact barycentric chart coordinates, per-pixel analytical
-// clipmap macro normal & curvature across the full horizon, Nyquist-gated distant bedrock relief (cleavage facets,
-// bedding ledges, crag ribs), and invokes the EXACT SAME VolumeStack surficial mantle projection as Band A!
+// buffers <= 8, 4 Meso samplers, ZERO screen-space ddx/ddy): applies exact Strugar (2009) CDLOD geomorphing matching
+// rasterization bit-for-bit, upgrades macro normal & curvature from the live 2048x2048 R32_FLOAT Meso heightfield,
+// and couples all 12 physical masks into VolumeStack surficial mantle projection. Strictly <= 250 lines.
 #include "gpu-meshlets/GpuTerrainMeshletShared.slang"
 #include "planet-surface/PlanetChartProjectionCommon.slang"
 #include "sparse-sdf/SparseSdfClipmapSampling.slang"
 #include "sparse-sdf/VolumeStackCornerHorizonBlend.slang"
 #include "sparse-sdf/VolumeStackDistantBedrockRelief.slang"
+#include "visibility-buffer/ApplyLiveMesoSurfaceMasks.slang"
 #include "visibility-buffer/VisibilityBarycentricCommon.slang"
 
 #ifdef DERIVEAN_DXIL
-Texture2D<uint2> visibilityPayloadTexture : register(t0, space0);
-ByteAddressBuffer visibilityDepthBuffer : register(t1, space0);
-ByteAddressBuffer meshletVertices : register(t2, space0);
-ByteAddressBuffer meshletLocalIndices : register(t3, space0);
-ByteAddressBuffer columnContextClipmap : register(t4, space0);
-ByteAddressBuffer stackRecipes : register(t5, space0);
-ByteAddressBuffer stratigraphyRecords : register(t6, space0);
+Sampler2DArray mesoElevationArray : register(t0, space0) : register(s0, space0);
+Sampler2DArray mesoPrimaryMasksArray : register(t1, space0) : register(s1, space0);
+Sampler2DArray mesoSecondaryMasksArray : register(t2, space0) : register(s2, space0);
+Sampler2DArray mesoTertiaryMasksArray : register(t3, space0) : register(s3, space0);
+Texture2D<uint2> visibilityPayloadTexture : register(t4, space0);
+ByteAddressBuffer visibilityDepthBuffer : register(t5, space0);
+ByteAddressBuffer meshletVertices : register(t6, space0);
+ByteAddressBuffer meshletLocalIndices : register(t7, space0);
+ByteAddressBuffer columnContextClipmap : register(t8, space0);
+ByteAddressBuffer stackRecipes : register(t9, space0);
+ByteAddressBuffer stratigraphyRecords : register(t10, space0);
 RWStructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer : register(u0, space1);
 ConstantBuffer<VisibilityCameraFrameUniforms> cameraFrame : register(b0, space2);
 ConstantBuffer<PlanetSurfaceUniforms> surfaceUniforms : register(b1, space2);
 ConstantBuffer<SparseSdfGridUniforms> gridUniforms : register(b2, space2);
+ConstantBuffer<MesoTilePoolUniforms> mesoTilePoolUniforms : register(b3, space2);
 #else
 ConstantBuffer<VisibilityCameraFrameUniforms> cameraFrame;
 ConstantBuffer<PlanetSurfaceUniforms> surfaceUniforms;
 ConstantBuffer<SparseSdfGridUniforms> gridUniforms;
+ConstantBuffer<MesoTilePoolUniforms> mesoTilePoolUniforms;
+Sampler2DArray mesoElevationArray;
+Sampler2DArray mesoPrimaryMasksArray;
+Sampler2DArray mesoSecondaryMasksArray;
+Sampler2DArray mesoTertiaryMasksArray;
 StructuredBuffer<uint> visibilityDepthBuffer;
 StructuredBuffer<GpuTerrainMeshletVertex> meshletVertices;
 StructuredBuffer<uint> meshletLocalIndices;
@@ -45,7 +56,7 @@ uint loadMeshletDepthBits(uint pixelLinearIndex) {
 
 GpuTerrainMeshletVertex loadMeshletResolveVertex(uint linearVertexIndex) {
 #ifdef DERIVEAN_DXIL
-    return meshletVertices.Load<GpuTerrainMeshletVertex>(linearVertexIndex * 32u);
+    return meshletVertices.Load<GpuTerrainMeshletVertex>(linearVertexIndex * gpuTerrainMeshletVertexByteStride);
 #else
     return meshletVertices[linearVertexIndex];
 #endif
@@ -85,9 +96,13 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const uint localIndex2 = loadMeshletLocalIndex(baseIndex + 2u);
 
     const uint baseVertex = meshletIndex * gpuTerrainMeshletTotalVertexCount;
-    const GpuTerrainMeshletVertex vertex0 = loadMeshletResolveVertex(baseVertex + localIndex0);
-    const GpuTerrainMeshletVertex vertex1 = loadMeshletResolveVertex(baseVertex + localIndex1);
-    const GpuTerrainMeshletVertex vertex2 = loadMeshletResolveVertex(baseVertex + localIndex2);
+    const float2 observerChartEastSouth = gridUniforms.observerChartAndElapsedSeconds.xz;
+    const GpuTerrainMeshletVertex vertex0 = applyTerrainMeshletCdlodGeomorphing(
+        loadMeshletResolveVertex(baseVertex + localIndex0), observerChartEastSouth);
+    const GpuTerrainMeshletVertex vertex1 = applyTerrainMeshletCdlodGeomorphing(
+        loadMeshletResolveVertex(baseVertex + localIndex1), observerChartEastSouth);
+    const GpuTerrainMeshletVertex vertex2 = applyTerrainMeshletCdlodGeomorphing(
+        loadMeshletResolveVertex(baseVertex + localIndex2), observerChartEastSouth);
 
     float3 outward0;
     float3 outward1;
@@ -122,12 +137,10 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     ColumnContextMetadataCorners metadataCorners;
     GpuGeologicalStackRecipe recipe;
     uint stratigraphyIndex = 0u;
-    const GpuColumnContextCell columnContext = resolveVisibilityColumnContextAndConeRadius(
+    GpuColumnContextCell columnContext = resolveVisibilityColumnContextAndConeRadius(
         gridUniforms, columnContextClipmap, stackRecipes, rayFrame, eyeDistanceMeters, hitChartPointMeters.xz,
         pixelConeRadiusMeters, metadataCorners, recipe, stratigraphyIndex);
 
-    // Evaluate per-pixel ring-aware analytical clipmap macro normal & curvature across the entire Band B/C horizon
-    // (shared identically with Band A's 100..135 m collar) to eliminate flat low-poly triangle normal faceting.
     float analyticalScaledCurvature = 0.0;
     if ((gridUniforms.clipmapDimensionsAndCounts.w & 2u) != 0u) {
         const float macroNormalStepMeters = computeSharedMacroTerrainNormalStepMeters(
@@ -140,6 +153,12 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         hitChartNormalUnit = sharedMacroNormalUnit;
         analyticalScaledCurvature = sharedMacroCurvature;
     }
+
+    LiveMesoPhysicalMasksSample mesoPhysicalMasks;
+    applyLiveMesoElevationAndColumnContext(
+        mesoElevationArray, mesoPrimaryMasksArray, mesoSecondaryMasksArray, mesoTertiaryMasksArray,
+        mesoTilePoolUniforms, hitChartPointMeters.xz, pixelConeRadiusMeters, columnContext, hitChartNormalUnit,
+        analyticalScaledCurvature, mesoPhysicalMasks);
 
     const StratigraphicWarpSample centerWarpSample =
         evaluateStratigraphicWarp3D(gridUniforms, hitChartPointMeters, columnContext, recipe, pixelConeRadiusMeters);
@@ -172,10 +191,12 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
 
     const float continuousWaterFlagWeight =
         evaluateBilinearColumnFlagWeight(metadataCorners, sparseSdfColumnFlagHasWater);
-    const SurficialMantleResult mantleResult = evaluateSurficialMantle3D(
+    SurficialMantleResult mantleResult = evaluateSurficialMantle3D(
         gridUniforms, hitChartPointMeters, fractureResult.signedDistanceMeters, 0.0, columnContext, recipe,
         horizonSample, erosionResult, fractureResult, 0.0, true, float4(-1.0, 0.0, 0.0, 0.0), hitChartNormalUnit,
         continuousWaterFlagWeight);
+    applyLiveMesoPhysicalMasksToMantle(mesoPhysicalMasks, columnContext.surficialThicknesses.z, pixelConeRadiusMeters,
+                                       mantleResult);
 
     resolvedSurfaceBuffer[pixelLinearIndex] = packResolvedVolumeStackSurfaceSample(
         gridUniforms, hitChartPointMeters, hitChartNormalUnit, hitOutwardUnit, pixelConeRadiusMeters,

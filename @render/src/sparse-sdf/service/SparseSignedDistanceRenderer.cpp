@@ -61,13 +61,11 @@ void SparseSignedDistanceRenderer::release() noexcept {
     lastBakeEncodeMilliseconds_ = lastRaymarchEncodeMilliseconds_ = 0.0;
 }
 
-bool SparseSignedDistanceRenderer::prepareAndBakeFrame(SDL_GPUCommandBuffer* commandBuffer,
-                                                       const engine::surfaceExplorer::SurfaceExplorer& explorer,
-                                                       const engine::surfaceExplorer::SurfaceRelief* relief,
-                                                       double planetRadiusMeters,
-                                                       const world::PlanetSurfaceUniforms& surfaceUniforms,
-                                                       core::WorkQueue* workQueue, bool allowProgressiveStreaming,
-                                                       std::uint64_t landingGeneration) {
+bool SparseSignedDistanceRenderer::prepareAndBakeFrame(
+    SDL_GPUCommandBuffer* commandBuffer, const engine::surfaceExplorer::SurfaceExplorer& explorer,
+    const engine::surfaceExplorer::SurfaceRelief* relief, double planetRadiusMeters,
+    const world::PlanetSurfaceUniforms& surfaceUniforms, core::WorkQueue* workQueue, bool allowProgressiveStreaming,
+    std::uint64_t landingGeneration, terrain::meso_evolution::LiveMesoSurfaceTilePool* liveMesoSurfaceTilePool) {
     activeForCurrentFrame_ = false;
     hasValidClipmapForCurrentFrame_ = false;
     frameIdentityChangedThisFrame_ = false;
@@ -123,25 +121,87 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(SDL_GPUCommandBuffer* com
                                           identityChanged, scratchDirtySpans_, tablesChanged, localFlowPatchChanged,
                                           allowProgressiveStreaming, samePlanetChartReanchor, previousChartBasis);
 
-    const float groundElevation = sampleColumnContextCenterSurfaceElevationMeters(
+    terrain::meso_evolution::LiveMesoTilePoolFrameResult mesoPoolResult{};
+    if (liveMesoSurfaceTilePool != nullptr) {
+        if (identityChanged) {
+            liveMesoSurfaceTilePool->invalidateAllTiles();
+        }
+        // Defer progressive Meso tile baking by 1 frame on chart reanchor so reanchor frames stay well under budget!
+        const bool deferMesoBakeThisFrame = samePlanetChartReanchor && allowProgressiveStreaming;
+        mesoPoolResult =
+            liveMesoSurfaceTilePool->updateAndBakeFrame(commandBuffer, explorer, *relief, planetRadiusMeters,
+                                                        allowProgressiveStreaming, workQueue, deferMesoBakeThisFrame);
+    }
+
+    float groundElevation = sampleColumnContextCenterSurfaceElevationMeters(
         clipmapState_, static_cast<float>(explorer.chartMeters.x), static_cast<float>(explorer.chartMeters.y));
+    if (liveMesoSurfaceTilePool != nullptr && mesoPoolResult.active) {
+        double mesoDeltaMeters = 0.0;
+        if (liveMesoSurfaceTilePool->sampleGroundElevationDeltaMeters(explorer.chartMeters.x, explorer.chartMeters.y,
+                                                                      mesoDeltaMeters)) {
+            groundElevation += static_cast<float>(mesoDeltaMeters);
+        }
+    }
     const glm::vec3 observerChartMeters =
         terrain::sparseSdf::detail::reconstructObserverChartMeters(surfaceUniforms.eyeMetersAndRadius);
+
+    // Build idempotent 14.3 KiB dirty-cell bitmask for Rings 0..6 so GPU ApplyMesoSurfaceToClipmap composites each
+    // newly uploaded cell exactly once (zero double-blending in the 1,024 m outer pool fade band).
+    scratchMesoDirtyBitmask_.fill(0U);
+    if (liveMesoSurfaceTilePool != nullptr && mesoPoolResult.active) {
+        constexpr std::uint32_t affectedCellLimit =
+            terrain::meso_evolution::liveMesoClipmapAffectedRingCount * sparseSdfClipmapCellsPerRing;
+        if (mesoPoolResult.poolChangedThisFrame) {
+            const std::uint32_t ringLimit = std::min(terrain::meso_evolution::liveMesoClipmapAffectedRingCount,
+                                                     clipmapState_.maximumValidRingCount);
+            std::uint32_t affectedRingMask = 0U;
+            for (std::uint32_t ringIndex = 0U; ringIndex < ringLimit; ++ringIndex) {
+                if ((clipmapState_.pendingFullRebuildRingMask & (1U << ringIndex)) != 0U) {
+                    continue;
+                }
+                const std::uint32_t firstCell = ringIndex * sparseSdfClipmapCellsPerRing;
+                scratchDirtySpans_.push_back(DirtyClipmapBufferSpan{firstCell, sparseSdfClipmapCellsPerRing});
+                const std::uint32_t firstWord = firstCell >> 5U;
+                const std::uint32_t wordCount = sparseSdfClipmapCellsPerRing >> 5U;
+                std::fill(scratchMesoDirtyBitmask_.begin() + firstWord,
+                          scratchMesoDirtyBitmask_.begin() + firstWord + wordCount, 0xFFFFFFFFU);
+                affectedRingMask |= (1U << ringIndex);
+            }
+            clipmapState_.lastMutatedSolidRingMask |= affectedRingMask;
+            clipmapState_.lastDirtyRingMask |= affectedRingMask;
+            clipmapState_.lastDirtyFluidRingMask |= affectedRingMask;
+        } else {
+            for (const DirtyClipmapBufferSpan& span : scratchDirtySpans_) {
+                if (span.firstCellIndex >= affectedCellLimit) {
+                    continue;
+                }
+                const std::uint32_t spanEnd = std::min(span.firstCellIndex + span.cellCount, affectedCellLimit);
+                for (std::uint32_t cellIndex = span.firstCellIndex; cellIndex < spanEnd; ++cellIndex) {
+                    scratchMesoDirtyBitmask_[cellIndex >> 5U] |= (1U << (cellIndex & 31U));
+                }
+            }
+        }
+        if (mesoPoolResult.localObserverTileBakedThisFrame) {
+            collisionBubbleController_.invalidate(true);
+        }
+    }
 
     const bool planetaryTerrainEligible = engine::surfaceExplorer::isPlanetarySurfaceTerrainEligible(relief);
     const bool bandAEligible = planetaryTerrainEligible &&
                                explorer.altitudeMeters <= sparseSdfBandAOuterRadiusMeters + 120.0 &&
                                (clipmapState_.pendingFullRebuildRingMask & 3U) == 0U;
+    const bool forceBrickReset = identityChanged || mesoPoolResult.localObserverTileBakedThisFrame;
     scratchIndirectionUpdates_.clear();
     scratchBakeJobs_.clear();
     if (bandAEligible) {
         planSparseSdfFrameBrickStreaming(brickPoolState_, observerChartMeters, groundElevation, clipmapState_,
-                                         frameCounter_, identityChanged, allowProgressiveStreaming,
-                                         scratchIndirectionUpdates_, scratchBakeJobs_);
-        if (identityChanged || !scratchIndirectionUpdates_.empty() || !scratchBakeJobs_.empty()) {
+                                         frameCounter_, forceBrickReset, allowProgressiveStreaming,
+                                         scratchIndirectionUpdates_, scratchBakeJobs_,
+                                         mesoPoolResult.active ? liveMesoSurfaceTilePool : nullptr);
+        if (forceBrickReset || !scratchIndirectionUpdates_.empty() || !scratchBakeJobs_.empty()) {
             ++brickPoolGeneration_;
         }
-    } else if (identityChanged) {
+    } else if (forceBrickReset) {
         // Evict with 3-frame slot quarantine so in-flight GPU atlas slots are never overwritten on chart reanchor.
         if (brickPoolState_.initialized) {
             evictAllSparseSdfRingSlots(brickPoolState_, frameCounter_);
@@ -163,6 +223,15 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(SDL_GPUCommandBuffer* com
             device_, commandBuffer, gpuResources_.clipmapTransferBuffer, sparseSdfClipmapTransferBufferBytes,
             gpuResources_.columnContextClipmapBuffer, clipmapState_.cpuCells, scratchDirtySpans_, lastUploadedBytes_)) {
         return false;
+    }
+    // Composite live 2x2 Meso surface into ColumnContextClipmap BEFORE Band A SDF baking, collision bubble evaluation,
+    // SurfaceLightingClipmap, GPU terrain meshlets, and GPU fluid so all 5 subsystems share ONE exact Meso truth!
+    if (liveMesoSurfaceTilePool != nullptr && mesoPoolResult.active) {
+        if (!liveMesoSurfaceTilePool->recordApplyToClipmap(commandBuffer, activeGridUniforms_,
+                                                           gpuResources_.columnContextClipmapBuffer,
+                                                           scratchMesoDirtyBitmask_)) {
+            return false;
+        }
     }
     if (tablesChanged) {
         const auto& recipes = clipmapState_.gpuRecipes;
@@ -208,10 +277,18 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(SDL_GPUCommandBuffer* com
          explorer.altitudeMeters <= sparseSdfCollisionBubbleFlightWarmupAltitudeMeters);
     if (shouldMaintainCollisionBubble) {
         const auto latestField = collisionBubbleController_.latestCollisionField();
-        const terrain::sparseSdf::detail::CollisionBubbleRefreshRequest bubbleRequest =
+        terrain::sparseSdf::detail::CollisionBubbleRefreshRequest bubbleRequest =
             terrain::sparseSdf::detail::planCollisionBubbleRefreshRequest(
                 explorer, relief, observerChartMeters, planetRadiusMeters, nextIdentity.sourceMatterRevision,
-                nextIdentity.liveOverlayRevision, allowProgressiveStreaming, identityChanged, latestField.get());
+                nextIdentity.liveOverlayRevision, allowProgressiveStreaming,
+                identityChanged || mesoPoolResult.localObserverTileBakedThisFrame, latestField.get());
+        if (liveMesoSurfaceTilePool != nullptr && mesoPoolResult.active) {
+            double mesoDeltaMeters = 0.0;
+            if (liveMesoSurfaceTilePool->sampleGroundElevationDeltaMeters(explorer.chartMeters.x,
+                                                                          explorer.chartMeters.y, mesoDeltaMeters)) {
+                bubbleRequest.centerChartMeters.y += static_cast<float>(mesoDeltaMeters);
+            }
+        }
         collisionBubbleController_.requestRefreshIfNeeded(bubbleRequest.centerChartMeters, explorer.up, explorer.east,
                                                           planetRadiusMeters, nextIdentity.sourceMatterRevision,
                                                           bubbleRequest.collisionOverlayRevision,

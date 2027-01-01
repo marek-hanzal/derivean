@@ -3,6 +3,7 @@
 // brick bounds/proximity update.
 #include "sparse-sdf/fn/SparseSdfBrickPoolOperations.hpp"
 
+#include "meso-evolution/service/LiveMesoSurfaceTilePool.hpp"
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
 #include "sparse-sdf/fn/QueryColumnContextClipmapEnvelope.hpp"
 
@@ -152,7 +153,8 @@ void planSparseSdfFrameBrickStreaming(SparseSdfBrickPoolState& poolState, glm::v
                                       const ColumnContextClipmapState& clipmapState, std::uint64_t currentFrameNumber,
                                       bool forceFullRebuild, bool allowProgressiveStreaming,
                                       std::vector<SparseSdfIndirectionUpdate>& indirectionUpdatesOut,
-                                      std::vector<SparseSdfBrickBakeJob>& bakeJobsOut) {
+                                      std::vector<SparseSdfBrickBakeJob>& bakeJobsOut,
+                                      const meso_evolution::LiveMesoSurfaceTilePool* liveMesoSurfaceTilePool) {
     if (!poolState.initialized) {
         resetSparseSdfBrickPool(poolState);
     }
@@ -252,6 +254,18 @@ void planSparseSdfFrameBrickStreaming(SparseSdfBrickPoolState& poolState, glm::v
                         queryColumnContextElevationEnvelopeMeters(clipmapState, minimumEast, maximumEast, minimumSouth,
                                                                   maximumSouth, minimumElevationMeters,
                                                                   maximumElevationMeters, upwardMargin, downwardMargin);
+                        if (liveMesoSurfaceTilePool != nullptr) {
+                            double mesoMinimumDeltaMeters = 0.0;
+                            double mesoMaximumDeltaMeters = 0.0;
+                            if (liveMesoSurfaceTilePool->queryGroundElevationDeltaEnvelopeMeters(
+                                    minimumEast, maximumEast, minimumSouth, maximumSouth, mesoMinimumDeltaMeters,
+                                    mesoMaximumDeltaMeters)) {
+                                // Shift the Band A column envelope onto H_clipmap + [minDelta, maxDelta] without
+                                // inflating vertically when the whole cell shifted uniformly!
+                                minimumElevationMeters += static_cast<float>(mesoMinimumDeltaMeters);
+                                maximumElevationMeters += static_cast<float>(mesoMaximumDeltaMeters);
+                            }
+                        }
                         columnEnvelopeEvaluated = true;
                     }
                     const float brickMinimumY = static_cast<float>(brickIndexY) * brickEdge;

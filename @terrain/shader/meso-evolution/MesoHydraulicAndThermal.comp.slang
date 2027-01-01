@@ -219,8 +219,12 @@ void computeMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID,
             max(tileSedimentDepthMeters[centerShared] - tileOutflowSedimentMeters[centerInner] + incomingSediment, 0.0);
         const float rainLowEdge = (preserveMode == mesoHydraulicModeGeneralRecipe && parameters.channelBaseLevelMeters > 1.0)
                                       ? (parameters.channelBaseLevelMeters - 2.0) : 54.0;
+        const float orographicHeightMeters =
+            (hydraulicUniforms.worldOriginAndPlanetaryFlags.z > 0.5)
+                ? (centerHeight - hydraulicUniforms.worldOriginAndPlanetaryFlags.w)
+                : centerHeight;
         nextWater = (max(centerWater - outgoingWater + incomingWater, 0.0) * (1.0 - parameters.evaporationFraction) +
-                     parameters.rainfallMeters * (1.0 + 0.45 * smoothstep(280.0, 1500.0, centerHeight)) *
+                     parameters.rainfallMeters * (1.0 + 0.45 * smoothstep(280.0, 1500.0, orographicHeightMeters)) *
                          smoothstep(rainLowEdge, rainLowEdge + 76.0, centerHeight)) * edgeBorderFade;
         computeMesoErosionAndDepositionMeters(parameters, preserveMode, cellSpacingMeters, hydraulicWeight,
                                               0.5 * (outgoingWater + incomingWater), localSlopeMagnitude,

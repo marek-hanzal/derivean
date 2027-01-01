@@ -32,10 +32,11 @@ struct GpuTerrainMeshletPipelineSet {
         .resourcePath = "shader/gpu-meshlets/BuildGpuTerrainMeshlets.comp",
         .readOnlyStorageBufferCount = 1U,
         .readWriteStorageBufferCount = 2U,
-        .uniformBufferCount = 2U,
+        .uniformBufferCount = 3U,
         .threadCountX = 8U,
         .threadCountY = 8U,
         .threadCountZ = 1U,
+        .samplerCount = 1U,
     });
     pipelines.resetIndirectPipeline = graphicsDevice.acquireCachedComputePipeline({
         .resourcePath = "shader/gpu-meshlets/ResetGpuIndirectCommands.comp",

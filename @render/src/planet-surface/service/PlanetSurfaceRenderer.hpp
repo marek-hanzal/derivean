@@ -7,6 +7,7 @@
 #include "gpu-meshlets/service/GpuTerrainMeshletRenderer.hpp"
 #include "gpu-surfels/service/GpuSurfelRenderer.hpp"
 #include "hdr-bloom/service/HdrBloomPostProcess.hpp"
+#include "meso-evolution/service/LiveMesoSurfaceTilePool.hpp"
 #include "planet-surface/schema/PlanetSurfaceClockAndExposureState.hpp"
 #include "planet-surface/schema/PlanetSurfaceDrawOptions.hpp"
 #include "planet-surface/schema/PlanetSurfaceRendererTelemetry.hpp"
@@ -85,6 +86,15 @@ class PlanetSurfaceRenderer {
 
     [[nodiscard]] const sparseSdf::SparseSignedDistanceRenderer& sparseSignedDistanceRenderer() const noexcept {
         return sparseSignedDistanceRenderer_;
+    }
+
+    [[nodiscard]] const terrain::meso_evolution::LiveMesoSurfaceTilePool& liveMesoSurfaceTilePool() const noexcept {
+        return liveMesoSurfaceTilePool_;
+    }
+
+    [[nodiscard]] terrain::meso_evolution::LiveMesoSurfaceTilePoolBindings liveMesoSurfaceTilePoolBindings()
+        const noexcept {
+        return liveMesoSurfaceTilePool_.bindings();
     }
 
     [[nodiscard]] const gpuSurfels::GpuSurfelRenderer& gpuSurfelRenderer() const noexcept {
@@ -248,10 +258,11 @@ class PlanetSurfaceRenderer {
     }
 
     [[nodiscard]] bool hasPendingProgressiveChunks() const noexcept {
-        return surfaceResourcesInitialized_ && (surfaceClipmap_.hasPendingStaggeredReset() ||
-                                                sparseSignedDistanceRenderer_.hasPendingProgressiveBricks() ||
-                                                sparseSignedDistanceRenderer_.hasPendingProgressiveClipmapRings() ||
-                                                proceduralPbrTextureCache_.hasPendingProgressiveBakes());
+        return surfaceResourcesInitialized_ &&
+               (surfaceClipmap_.hasPendingStaggeredReset() || liveMesoSurfaceTilePool_.hasPendingProgressiveTiles() ||
+                sparseSignedDistanceRenderer_.hasPendingProgressiveBricks() ||
+                sparseSignedDistanceRenderer_.hasPendingProgressiveClipmapRings() ||
+                proceduralPbrTextureCache_.hasPendingProgressiveBakes());
     }
 
   private:
@@ -269,6 +280,7 @@ class PlanetSurfaceRenderer {
     visibilityBuffer::VisibilityBufferRenderer visibilityBufferRenderer_{};
     temporalAntialiasing::TemporalAntialiasingRenderer temporalAntialiasingRenderer_{};
     sdfGlobalIllumination::SdfGlobalIlluminationRenderer sdfGlobalIlluminationRenderer_{};
+    terrain::meso_evolution::LiveMesoSurfaceTilePool liveMesoSurfaceTilePool_{};
     sparseSdf::SparseSignedDistanceRenderer sparseSignedDistanceRenderer_{};
     gpuMeshlets::GpuTerrainMeshletRenderer gpuTerrainMeshletRenderer_{};
     prismaticMeshlets::PrismaticColumnMeshletRenderer prismaticColumnMeshletRenderer_{};

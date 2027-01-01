@@ -115,17 +115,36 @@ inline void dispatchResolveChannel(SDL_GPUComputePass* computePass, SDL_GPUCompu
 
 inline void dispatchActiveVisibilityChannelResolves(
     SDL_GPUCommandBuffer* commandBuffer, SDL_GPUComputePass* computePass, const VisibilityBufferPipelineSet& pipelines,
-    const VisibilityBufferResources& resources, SDL_GPUBuffer* drawRecordStorageBuffer,
-    std::uint32_t uploadedDrawRecordCount, const VisibilityChannelBindings& channelBindings, std::uint32_t groupCountX,
-    std::uint32_t groupCountY) noexcept {
+    const VisibilityBufferResources& resources, const VisibilityFallbackTextures& fallbacks,
+    SDL_GPUSampler* linearClampSampler, SDL_GPUBuffer* drawRecordStorageBuffer, std::uint32_t uploadedDrawRecordCount,
+    const VisibilityChannelBindings& channelBindings, std::uint32_t groupCountX, std::uint32_t groupCountY) noexcept {
     if ((channelBindings.activeChannelMask &
          visibilityChannelBitMask(VisibilityChannelIdentifier::GpuTerrainMeshlet)) != 0U &&
         channelBindings.gpuTerrainMeshletVertexBuffer != nullptr &&
         channelBindings.gpuTerrainMeshletIndexBuffer != nullptr &&
         channelBindings.columnContextClipmapBuffer != nullptr && channelBindings.stackRecipesBuffer != nullptr &&
         channelBindings.stratigraphyRecordsBuffer != nullptr && channelBindings.sparseSdfGridUniforms != nullptr) {
+        const auto& mesoBindings = channelBindings.liveMesoTilePoolBindings;
+        SDL_GPUSampler* mesoSampler =
+            mesoBindings.linearClampSampler != nullptr ? mesoBindings.linearClampSampler : linearClampSampler;
+        const std::array<SDL_GPUTextureSamplerBinding, 4U> mesoSamplers{{
+            {mesoBindings.elevationMetersArray != nullptr ? mesoBindings.elevationMetersArray
+                                                          : fallbacks.fallbackTexture2dArray,
+             mesoSampler},
+            {mesoBindings.primaryPhysicalMasksArray != nullptr ? mesoBindings.primaryPhysicalMasksArray
+                                                               : fallbacks.fallbackTexture2dArray,
+             mesoSampler},
+            {mesoBindings.secondaryPhysicalMasksArray != nullptr ? mesoBindings.secondaryPhysicalMasksArray
+                                                                 : fallbacks.fallbackTexture2dArray,
+             mesoSampler},
+            {mesoBindings.tertiaryPhysicalMasksArray != nullptr ? mesoBindings.tertiaryPhysicalMasksArray
+                                                                : fallbacks.fallbackTexture2dArray,
+             mesoSampler},
+        }};
+        SDL_BindGPUComputeSamplers(computePass, 0U, mesoSamplers.data(), static_cast<Uint32>(mesoSamplers.size()));
         SDL_PushGPUComputeUniformData(commandBuffer, 2U, channelBindings.sparseSdfGridUniforms,
                                       sizeof(terrain::sparseSdf::SparseSdfGridUniforms));
+        SDL_PushGPUComputeUniformData(commandBuffer, 3U, &mesoBindings.uniforms, sizeof(mesoBindings.uniforms));
         const std::array<SDL_GPUBuffer*, 6U> buffers{
             resources.visibilityDepthBuffer,
             channelBindings.gpuTerrainMeshletVertexBuffer,

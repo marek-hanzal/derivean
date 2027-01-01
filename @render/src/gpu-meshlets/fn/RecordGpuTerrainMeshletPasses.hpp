@@ -9,6 +9,7 @@
 #include "gpu-meshlets/schema/GpuTerrainMeshletCullUniforms.hpp"
 #include "gpu-meshlets/schema/GpuTerrainMeshletDrawUniforms.hpp"
 #include "gpu-meshlets/schema/ResetGpuIndirectUniforms.hpp"
+#include "meso-evolution/schema/LiveMesoSurfaceTilePoolBindings.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
 #include "sparse-sdf/schema/SparseSdfGridUniforms.hpp"
 
@@ -50,15 +51,33 @@ namespace derivean::render::gpuMeshlets {
 [[nodiscard]] inline bool recordGpuTerrainMeshletSynthesisPass(
     SDL_GPUCommandBuffer* commandBuffer, const GpuTerrainMeshletPipelineSet& pipelines,
     const GpuTerrainMeshletBufferResources& resources, const terrain::sparseSdf::SparseSdfGridUniforms& gridUniforms,
-    const GpuTerrainMeshletBuildUniforms& buildUniforms, SDL_GPUBuffer* columnContextClipmapBuffer) noexcept {
+    const GpuTerrainMeshletBuildUniforms& buildUniforms, SDL_GPUBuffer* columnContextClipmapBuffer,
+    const terrain::meso_evolution::LiveMesoSurfaceTilePoolBindings& liveMesoBindings) noexcept {
     const std::uint32_t dispatchCount = std::bit_cast<std::uint32_t>(buildUniforms.planetRadiusAndReserved.y);
     if (dispatchCount == 0U) {
         return true;
     }
-    return recordGpuMeshletSynthesisComputePass(commandBuffer, pipelines.buildMeshletsPipeline,
-                                                resources.meshletVerticesBuffer, resources.meshletDescriptorsBuffer,
-                                                columnContextClipmapBuffer, gridUniforms, &buildUniforms,
-                                                static_cast<std::uint32_t>(sizeof(buildUniforms)), dispatchCount);
+    const std::array<SDL_GPUStorageBufferReadWriteBinding, 2U> writeBindings{{
+        {.buffer = resources.meshletVerticesBuffer, .cycle = false},
+        {.buffer = resources.meshletDescriptorsBuffer, .cycle = false},
+    }};
+    SDL_GPUComputePass* computePass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, writeBindings.data(), 2U);
+    if (computePass == nullptr) {
+        return false;
+    }
+    SDL_BindGPUComputePipeline(computePass, pipelines.buildMeshletsPipeline);
+    const SDL_GPUTextureSamplerBinding mesoElevationBinding{
+        .texture = liveMesoBindings.elevationMetersArray,
+        .sampler = liveMesoBindings.linearClampSampler,
+    };
+    SDL_BindGPUComputeSamplers(computePass, 0U, &mesoElevationBinding, 1U);
+    SDL_BindGPUComputeStorageBuffers(computePass, 0U, &columnContextClipmapBuffer, 1U);
+    SDL_PushGPUComputeUniformData(commandBuffer, 0U, &gridUniforms, sizeof(gridUniforms));
+    SDL_PushGPUComputeUniformData(commandBuffer, 1U, &buildUniforms, sizeof(buildUniforms));
+    SDL_PushGPUComputeUniformData(commandBuffer, 2U, &liveMesoBindings.uniforms, sizeof(liveMesoBindings.uniforms));
+    SDL_DispatchGPUCompute(computePass, dispatchCount, 1U, 1U);
+    SDL_EndGPUComputePass(computePass);
+    return true;
 }
 
 [[nodiscard]] inline bool recordGpuIndirectCommandsResetPass(SDL_GPUCommandBuffer* commandBuffer,

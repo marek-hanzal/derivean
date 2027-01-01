@@ -1,5 +1,7 @@
 #pragma once
 
+#include "meso-evolution/constant/PlanetaryMesoTileConstants.hpp"
+#include "meso-evolution/service/LiveMesoSurfaceTilePool.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
 #include "planet-surface/schema/SurfaceFrameIdentity.hpp"
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
@@ -46,13 +48,12 @@ class SparseSignedDistanceRenderer final {
     [[nodiscard]] bool initialize(const device::GraphicsDevice& graphicsDevice);
     void release() noexcept;
 
-    [[nodiscard]] bool prepareAndBakeFrame(SDL_GPUCommandBuffer* commandBuffer,
-                                           const engine::surfaceExplorer::SurfaceExplorer& explorer,
-                                           const engine::surfaceExplorer::SurfaceRelief* relief,
-                                           double planetRadiusMeters,
-                                           const world::PlanetSurfaceUniforms& surfaceUniforms,
-                                           core::WorkQueue* workQueue, bool allowProgressiveStreaming,
-                                           std::uint64_t landingGeneration);
+    [[nodiscard]] bool prepareAndBakeFrame(
+        SDL_GPUCommandBuffer* commandBuffer, const engine::surfaceExplorer::SurfaceExplorer& explorer,
+        const engine::surfaceExplorer::SurfaceRelief* relief, double planetRadiusMeters,
+        const world::PlanetSurfaceUniforms& surfaceUniforms, core::WorkQueue* workQueue, bool allowProgressiveStreaming,
+        std::uint64_t landingGeneration,
+        terrain::meso_evolution::LiveMesoSurfaceTilePool* liveMesoSurfaceTilePool = nullptr);
 
     [[nodiscard]] bool recordRaymarchVisibilityPass(
         SDL_GPUCommandBuffer* commandBuffer, const visibilityBuffer::VisibilityBufferResources& visibilityResources,
@@ -200,6 +201,7 @@ class SparseSignedDistanceRenderer final {
     terrain::sparseSdf::SparseSdfGridUniforms activeGridUniforms_{};
 
     std::vector<terrain::sparseSdf::DirtyClipmapBufferSpan> scratchDirtySpans_;
+    std::array<std::uint32_t, terrain::meso_evolution::liveMesoClipmapDirtyBitmaskWordCount> scratchMesoDirtyBitmask_{};
     std::vector<terrain::sparseSdf::SparseSdfIndirectionUpdate> scratchIndirectionUpdates_;
     std::vector<terrain::sparseSdf::SparseSdfBrickBakeJob> scratchBakeJobs_;
 

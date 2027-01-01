@@ -1,5 +1,7 @@
 #pragma once
 
+#include "meso-evolution/schema/LiveMesoSurfaceTilePoolBindings.hpp"
+
 #include <SDL3/SDL_gpu.h>
 
 namespace derivean::engine::surfaceExplorer {
@@ -83,6 +85,7 @@ struct PlanetSurfacePassInputs {
     gpuFluid::GpuFluidRenderer* gpuFluidRenderer = nullptr;
     gpuSurfels::GpuSurfelRenderer* gpuSurfelRenderer = nullptr;
     sparseSdf::SparseSignedDistanceRenderer* sparseSignedDistanceRenderer = nullptr;
+    terrain::meso_evolution::LiveMesoSurfaceTilePoolBindings liveMesoTilePoolBindings{};
     const proceduralPbrCache::ProceduralPbrTextureCache* proceduralPbrTextureCache = nullptr;
     sdfGlobalIllumination::SdfGlobalIlluminationRenderer* sdfGlobalIlluminationRenderer = nullptr;
     const VolumetricPlumeRenderer* volumetricPlumeRenderer = nullptr;

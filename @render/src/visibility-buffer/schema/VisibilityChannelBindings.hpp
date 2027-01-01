@@ -1,5 +1,6 @@
 #pragma once
 
+#include "meso-evolution/schema/LiveMesoSurfaceTilePoolBindings.hpp"
 #include "sparse-sdf/schema/SparseSdfGridUniforms.hpp"
 
 #include <SDL3/SDL_gpu.h>
@@ -20,6 +21,7 @@ struct VisibilityChannelBindings {
     SDL_GPUBuffer* stackRecipesBuffer = nullptr;
     SDL_GPUBuffer* stratigraphyRecordsBuffer = nullptr;
     const terrain::sparseSdf::SparseSdfGridUniforms* sparseSdfGridUniforms = nullptr;
+    terrain::meso_evolution::LiveMesoSurfaceTilePoolBindings liveMesoTilePoolBindings{};
     SDL_GPUBuffer* opaqueFluidVertexBuffer = nullptr;
     SDL_GPUBuffer* opaqueFluidIndexBuffer = nullptr;
     SDL_GPUBuffer* dynamicVoxelRecordBuffer = nullptr;

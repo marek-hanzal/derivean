@@ -1,5 +1,6 @@
 #pragma once
 
+#include "meso-evolution/schema/LiveMesoSurfaceTilePoolBindings.hpp"
 #include "planet-surface/schema/PlanetSurfaceDrawOptions.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
@@ -46,6 +47,7 @@ struct PlanetSurfaceUploadInputs {
     SDL_GPUCommandBuffer* commandBuffer = nullptr;
     std::uint64_t landingGeneration = 0U;
     bool allowProgressiveChunkStreaming = false;
+    terrain::meso_evolution::LiveMesoSurfaceTilePoolBindings liveMesoTilePoolBindings{};
     sparseSdf::SparseSignedDistanceRenderer* sparseSignedDistanceRenderer = nullptr;
     gpuMeshlets::GpuTerrainMeshletRenderer* gpuTerrainMeshletRenderer = nullptr;
     prismaticMeshlets::PrismaticColumnMeshletRenderer* prismaticColumnMeshletRenderer = nullptr;

@@ -69,18 +69,18 @@ bool GpuTerrainMeshletRenderer::ensureStaticResourcesUploaded(SDL_GPUCommandBuff
     return true;
 }
 
-bool GpuTerrainMeshletRenderer::synthesizeDirtyRings(SDL_GPUCommandBuffer* commandBuffer,
-                                                     glm::dvec2 observerChartMeters, double planetRadiusMeters,
-                                                     const terrain::sparseSdf::SparseSdfGridUniforms& gridUniforms,
-                                                     SDL_GPUBuffer* columnContextClipmapBuffer,
-                                                     const world::SurfaceFrameIdentity& frameIdentity,
-                                                     std::uint32_t dirtyClipmapRingMask) noexcept {
+bool GpuTerrainMeshletRenderer::synthesizeDirtyRings(
+    SDL_GPUCommandBuffer* commandBuffer, glm::dvec2 observerChartMeters, double planetRadiusMeters,
+    const terrain::sparseSdf::SparseSdfGridUniforms& gridUniforms, SDL_GPUBuffer* columnContextClipmapBuffer,
+    const world::SurfaceFrameIdentity& frameIdentity, std::uint32_t dirtyClipmapRingMask,
+    const terrain::meso_evolution::LiveMesoSurfaceTilePoolBindings& liveMesoBindings) noexcept {
     readyForCurrentFrame_ = false;
     lastSynthesisEncodeMilliseconds_ = 0.0;
     lastCullEncodeMilliseconds_ = 0.0;
     lastDrawEncodeMilliseconds_ = 0.0;
     if (device_ == nullptr || commandBuffer == nullptr || columnContextClipmapBuffer == nullptr ||
-        pipelines_.buildMeshletsPipeline == nullptr) {
+        pipelines_.buildMeshletsPipeline == nullptr || liveMesoBindings.elevationMetersArray == nullptr ||
+        liveMesoBindings.linearClampSampler == nullptr) {
         return true;
     }
     if (!ensureStaticResourcesUploaded(commandBuffer)) {
@@ -98,7 +98,7 @@ bool GpuTerrainMeshletRenderer::synthesizeDirtyRings(SDL_GPUCommandBuffer* comma
 
     if (buildUniforms.dirtyRingMaskAndCounts.x != 0U &&
         !recordGpuTerrainMeshletSynthesisPass(commandBuffer, pipelines_, resources_, gridUniforms, buildUniforms,
-                                              columnContextClipmapBuffer)) {
+                                              columnContextClipmapBuffer, liveMesoBindings)) {
         return false;
     }
 
@@ -201,6 +201,7 @@ void GpuTerrainMeshletRenderer::drawVisibilityPassTwo(SDL_GPURenderPass* renderP
 
 void GpuTerrainMeshletRenderer::drawShadowCascade(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
                                                   const world::PlanetSurfaceUniforms& cascadeUniforms,
+                                                  const glm::vec3& observerChartMeters,
                                                   std::uint32_t cascadeIndex) const noexcept {
     if (!readyForCurrentFrame_ || renderPass == nullptr || commandBuffer == nullptr ||
         cascadeIndex >= gpuTerrainShadowCascadeCount) {
@@ -208,7 +209,7 @@ void GpuTerrainMeshletRenderer::drawShadowCascade(SDL_GPURenderPass* renderPass,
     }
     recordGpuTerrainMeshletIndexedIndirectDraw(renderPass, commandBuffer, pipelines_.shadowDepthPipeline, resources_,
                                                cascadeUniforms, gpuTerrainIndirectSlotShadowCascadeBase + cascadeIndex,
-                                               glm::vec3{0.0f}, 0.0f);
+                                               observerChartMeters, 0.0f);
 }
 
 void GpuTerrainMeshletRenderer::attachVisibilityChannelBindings(

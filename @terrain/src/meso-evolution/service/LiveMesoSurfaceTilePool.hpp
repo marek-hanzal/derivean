@@ -1,0 +1,163 @@
+#pragma once
+
+#include "meso-evolution/constant/PlanetaryMesoTileConstants.hpp"
+#include "meso-evolution/schema/LiveMesoSurfaceTilePoolBindings.hpp"
+#include "meso-evolution/schema/PlanetaryMesoSeedGrid.hpp"
+#include "meso-evolution/schema/PlanetaryMesoTileKey.hpp"
+#include "meso-evolution/service/MesoSurfaceEvolutionPipeline.hpp"
+#include "sparse-sdf/schema/SparseSdfGridUniforms.hpp"
+#include "surface-explorer/schema/SurfaceExplorer.hpp"
+#include "surface-relief/schema/SurfaceRelief.hpp"
+#include "work-queue/service/WorkQueue.hpp"
+
+#include <SDL3/SDL_gpu.h>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace derivean::terrain::meso_evolution {
+
+struct LiveMesoTilePoolFrameResult {
+    bool active = false;
+    bool poolChangedThisFrame = false;
+    bool localObserverTileBakedThisFrame = false;
+    std::uint32_t bakedTileCountThisFrame = 0U;
+};
+
+// Lazily initialized 2x2 (4-layer) world-locked GPU Texture2DArray tile cache running the 11-operator
+// MesoSurfaceEvolutionPipeline over the live planetary surface (20 km x 20 km active window, 10 km inner tiles with
+// 1,024 m overlap halos, 512 m C^1 cross-tile blend, progressive 1-tile/frame streaming, async 64x64 CPU height
+// readback, and GPU ColumnContextClipmap in-place compositing).
+class LiveMesoSurfaceTilePool final {
+  public:
+    LiveMesoSurfaceTilePool() = default;
+    ~LiveMesoSurfaceTilePool();
+
+    LiveMesoSurfaceTilePool(const LiveMesoSurfaceTilePool&) = delete;
+    LiveMesoSurfaceTilePool& operator=(const LiveMesoSurfaceTilePool&) = delete;
+
+    [[nodiscard]] bool initialize(SDL_GPUDevice* gpuDevice, std::string& errorMessageOut);
+    void shutdown() noexcept;
+    void invalidateAllTiles() noexcept;
+
+    [[nodiscard]] LiveMesoTilePoolFrameResult updateAndBakeFrame(
+        SDL_GPUCommandBuffer* commandBuffer, const engine::surfaceExplorer::SurfaceExplorer& explorer,
+        const engine::surfaceExplorer::SurfaceRelief& relief, double planetRadiusMeters, bool allowProgressiveStreaming,
+        core::WorkQueue* workQueue = nullptr, bool deferTileBakeThisFrame = false);
+
+    [[nodiscard]] bool recordApplyToClipmap(SDL_GPUCommandBuffer* commandBuffer,
+                                            const sparseSdf::SparseSdfGridUniforms& gridUniforms,
+                                            SDL_GPUBuffer* columnContextClipmapBuffer,
+                                            std::span<const std::uint32_t> dirtyCellBitmaskWords);
+
+    void finishSubmission(bool wasSubmitted) noexcept;
+
+    [[nodiscard]] LiveMesoSurfaceTilePoolBindings bindings() const noexcept;
+
+    [[nodiscard]] bool hasPendingProgressiveTiles() const noexcept {
+        return active_ && pendingTileCount_ > 0U;
+    }
+
+    [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
+        return allocatedGpuBytes_;
+    }
+
+    // Queries the harvested 64x64 signed Meso ground heightfield & pure evolution delta (evolved - seed) for Band A
+    // brick vertical envelopes and Jolt collision bubble centering.
+    [[nodiscard]] bool sampleGroundElevationMeters(double chartEastMeters, double chartSouthMeters,
+                                                   double& elevationMetersOut) const noexcept;
+    [[nodiscard]] bool sampleGroundElevationDeltaMeters(double chartEastMeters, double chartSouthMeters,
+                                                        double& elevationDeltaMetersOut) const noexcept;
+    [[nodiscard]] bool queryGroundElevationDeltaEnvelopeMeters(double minimumEastMeters, double maximumEastMeters,
+                                                               double minimumSouthMeters, double maximumSouthMeters,
+                                                               double& minimumDeltaMetersOut,
+                                                               double& maximumDeltaMetersOut) const noexcept;
+
+  private:
+    struct CachedTileSlot {
+        PlanetaryMesoTileKey tileKey{};
+        std::uint64_t lastUsedFrame = 0U;
+        std::uint64_t activeGeneration = 0U;
+        std::uint64_t inFlightReadbackGeneration = 0U;
+        SDL_GPUBuffer* readbackGpuBuffer = nullptr;
+        SDL_GPUTransferBuffer* readbackDownloadBuffer = nullptr;
+        SDL_GPUFence* readbackFence = nullptr;
+        // Per 64x64 cell conservative envelope: x = minimumDeltaMeters, y = centerDeltaMeters,
+        // z = maximumDeltaMeters, w = centerSignedElevationMeters.
+        std::array<glm::vec4, liveMesoReadbackDimension * liveMesoReadbackDimension> cpuElevationEnvelope64x64{};
+        bool valid = false;
+        bool hasSubaerialEvolution = false;
+        bool hasCpuElevation = false;
+        bool hasGpuReadback = false;
+        bool pendingDownload = false;
+        bool downloadInFlight = false;
+    };
+
+    [[nodiscard]] bool ensurePlanetaryGpuResourcesInitialized() noexcept;
+    void pollCompletedReadbacks() noexcept;
+    void harvestReadbackSlot(CachedTileSlot& slot) noexcept;
+    void seedCpuElevationCacheFromGrid(CachedTileSlot& slot, const PlanetaryMesoSeedGrid& seedGrid) const noexcept;
+    [[nodiscard]] bool sampleCpuEnvelopeChannel(double chartEastMeters, double chartSouthMeters, int channelIndex,
+                                                double& valueOut) const noexcept;
+    [[nodiscard]] bool uploadAndBakeTileIntoSlot(SDL_GPUCommandBuffer* commandBuffer, std::uint32_t slotIndex,
+                                                 const PlanetaryMesoSeedGrid& seedGrid,
+                                                 const MesoEvolutionRecipe& recipe);
+    [[nodiscard]] std::uint32_t selectEvictionSlot(
+        const std::array<PlanetaryMesoTileKey, 4U>& desiredKeys) const noexcept;
+    void refreshUniforms() noexcept;
+
+    SDL_GPUDevice* gpuDevice_ = nullptr;
+    SDL_GPUSampler* linearClampSampler_ = nullptr;
+    SDL_GPUSampler* nearestClampSampler_ = nullptr;
+
+    // Tiny 1x1x4 fallback arrays so bindings are never null even before planetary resources allocate.
+    SDL_GPUTexture* fallbackElevationArray_ = nullptr;
+    SDL_GPUTexture* fallbackElevationDeltaArray_ = nullptr;
+    SDL_GPUTexture* fallbackWaterArray_ = nullptr;
+    SDL_GPUTexture* fallbackPrimaryMasksArray_ = nullptr;
+    SDL_GPUTexture* fallbackSecondaryMasksArray_ = nullptr;
+    SDL_GPUTexture* fallbackTertiaryMasksArray_ = nullptr;
+
+    // Lazily allocated planetary GPU compute pipelines and 2x2 tile cache arrays.
+    MesoSurfaceEvolutionPipeline evolutionPipeline_{};
+    SDL_GPUComputePipeline* upsampleSeedPipeline_ = nullptr;
+    SDL_GPUComputePipeline* finalizeSlotPipeline_ = nullptr;
+    SDL_GPUComputePipeline* applyToClipmapPipeline_ = nullptr;
+
+    SDL_GPUTexture* elevationMetersArray_ = nullptr;
+    SDL_GPUTexture* elevationDeltaMetersArray_ = nullptr;
+    SDL_GPUTexture* waterSurfaceElevationArray_ = nullptr;
+    SDL_GPUTexture* primaryPhysicalMasksArray_ = nullptr;
+    SDL_GPUTexture* secondaryPhysicalMasksArray_ = nullptr;
+    SDL_GPUTexture* tertiaryPhysicalMasksArray_ = nullptr;
+
+    SDL_GPUTexture* seedElevation128Texture_ = nullptr;
+    SDL_GPUTexture* seedMasks128Texture_ = nullptr;
+    SDL_GPUTexture* upsampledSeedElevationTexture_ = nullptr;
+    SDL_GPUTexture* upsampledSeedMasksTexture_ = nullptr;
+    SDL_GPUTransferBuffer* seedUploadTransferBuffer_ = nullptr;
+
+    SDL_GPUBuffer* dirtyClipmapBitmaskGpuBuffer_ = nullptr;
+    SDL_GPUTransferBuffer* dirtyClipmapBitmaskTransferBuffer_ = nullptr;
+
+    std::array<CachedTileSlot, liveMesoTileSlotCount> slots_{};
+    std::array<std::uint32_t, liveMesoTileSlotCount> activeQuadrantSlotIndices_{0xFFFFFFFFU, 0xFFFFFFFFU, 0xFFFFFFFFU,
+                                                                                0xFFFFFFFFU};
+    std::int32_t activeSplitEastIndex_ = 0;
+    std::int32_t activeSplitSouthIndex_ = 0;
+    std::uint64_t frameCounter_ = 0U;
+    std::size_t allocatedGpuBytes_ = 0U;
+    std::uint32_t pendingTileCount_ = 0U;
+    std::uint32_t bakedTileCountThisFrame_ = 0U;
+    double lastBakeMilliseconds_ = 0.0;
+    MesoTilePoolUniforms cachedUniforms_{};
+    bool initialized_ = false;
+    bool planetaryResourcesAllocated_ = false;
+    bool active_ = false;
+    bool queuedBlockingReadbackSync_ = false;
+};
+
+} // namespace derivean::terrain::meso_evolution

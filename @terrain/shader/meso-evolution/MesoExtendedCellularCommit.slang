@@ -135,8 +135,8 @@ void evaluateLandslideSectorExcavation(uint2 pixelCoordinate, uint gridDimension
                                        WTexture2D<float4> destinationExtendedStateTexture,
                                        WTexture2D<float4> destinationTransientFlowTexture) {
     const float domainSpanMeters = uniforms.cellSpacingDomainWeightAndFlags.y;
-    const float2 domainHorizontalMeters =
-        texelCoordinateToDomainHorizontal(pixelCoordinate, gridDimension, domainSpanMeters);
+    const float2 domainHorizontalMeters = texelCoordinateToWorldHorizontal(
+        pixelCoordinate, gridDimension, domainSpanMeters, uniforms.worldOriginAndPlanetaryFlags.xy);
     const float headscarpDropMeters = uniforms.landslideThresholdsAndRunout.y;
     const float operatorWeight = uniforms.cellSpacingDomainWeightAndFlags.z;
     const uint triggerSeed = uniforms.passModeDimensionIterationAndSeed.w ^ uniforms.landslideSeedAndCounts.x;
@@ -154,8 +154,9 @@ void evaluateLandslideSectorExcavation(uint2 pixelCoordinate, uint gridDimension
             continue;
         }
         const bool isPrimaryWinner = (winner.x >= maximumSectorScore - 1.0e-4);
-        const float2 scarCenterMeters =
-            texelCoordinateToDomainHorizontal(uint2(uint(winner.y), uint(winner.z)), gridDimension, domainSpanMeters);
+        const float2 scarCenterMeters = texelCoordinateToWorldHorizontal(
+            uint2(uint(winner.y), uint(winner.z)), gridDimension, domainSpanMeters,
+            uniforms.worldOriginAndPlanetaryFlags.xy);
         const float2 downslopeUnit = float2(cos(winner.w), sin(winner.w));
         const float scaleMultiplier = (isPrimaryWinner ? 1.0 : 0.72) * headscarpExtentScale;
         const float carvedMeters = evaluateArcuateHeadscarpCarveMeters(

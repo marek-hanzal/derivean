@@ -1,5 +1,7 @@
-// Shared GPU-Driven Band B/C Terrain Meshlet structs, constants, and ring-slot bijection matching
-// @render/src/gpu-meshlets/{constant/GpuTerrainMeshletConstants,schema/*}.hpp byte-for-byte.
+// Shared GPU-Driven Band B/C Terrain Meshlet structs, constants, ring-slot bijection, and Strugar (2009) CDLOD
+// continuous vertex geomorphing matching @render/src/gpu-meshlets/{constant/GpuTerrainMeshletConstants,schema/*}.hpp.
+// Reference: Filip Strugar (2009), "Continuous Distance-Dependent Level of Detail for Rendering Heightmaps",
+// Journal of Graphics, GPU, and Game Tools 14(4), 57-74. Strictly <= 250 lines.
 #pragma once
 
 static const uint gpuTerrainMeshletQuadsPerSide = 8u;
@@ -10,6 +12,7 @@ static const uint gpuTerrainMeshletTotalVertexCount = 113u;
 static const uint gpuTerrainMeshletTotalTriangleCount = 192u;
 static const uint gpuTerrainMeshletSurfaceIndexCount = 384u;
 static const uint gpuTerrainMeshletTotalIndexCount = 576u;
+static const uint gpuTerrainMeshletVertexByteStride = 48u;
 
 static const uint gpuTerrainMeshletRingGridSide = 32u;
 static const uint gpuTerrainMeshletInnerHoleSide = 16u;
@@ -30,10 +33,11 @@ static const uint gpuTerrainDescriptorFlagOuterNorth = 8u;
 static const uint gpuTerrainDescriptorFlagOuterSouth = 16u;
 static const uint gpuTerrainDescriptorFlagHasMoltenPlate = 32u;
 
-// Matches C++ GpuTerrainMeshletVertex (32 bytes, 2 x 16B std140).
+// Matches C++ GpuTerrainMeshletVertex (48 bytes, 3 x 16B std140).
 struct GpuTerrainMeshletVertex {
     float4 chartPositionAndSkirt;
     float4 chartNormalAndSlope;
+    float4 morphDeltaAndRingRange;
 };
 
 // Matches C++ GpuTerrainMeshletDescriptor (64 bytes, 4 x 16B std140).
@@ -81,6 +85,44 @@ struct GpuTerrainMeshletDrawUniforms {
 struct ResetGpuIndirectUniforms {
     uint4 countsAndIndices;
 };
+
+// Relief-importance CDLOD morph start modulation (Strugar 2009): flat plains and open ocean morph earlier (0.65x ring
+// extent, strictly above the 0.625x maximum snapped inner-hole edge distance) to suppress geometric shimmer, while
+// steep high-relief mountain silhouettes retain crisp fine vertices up to 0.76x ring extent before morphing smoothly
+// into Ring r+1 by 0.85x (strictly below the 0.875x minimum snapped outer-border distance -> mathematically crack-free
+// on both inner and outer ring borders!). Strictly vertex-local so adjacent meshlets agree bit-for-bit on shared edges.
+float computeTerrainMeshletCdlodMorphStartMeters(float ringHalfExtentMeters, float coarseElevationDeltaMeters,
+                                                 float slopeGradient, float vertexSpacingMeters) {
+    const float normalizedDelta = abs(coarseElevationDeltaMeters) / max(vertexSpacingMeters * 0.14, 0.35);
+    const float reliefImportance =
+        saturate(max(smoothstep(0.08, 0.85, normalizedDelta), smoothstep(0.14, 0.55, slopeGradient)));
+    return ringHalfExtentMeters * lerp(0.65, 0.76, reliefImportance);
+}
+
+// Canonical Chebyshev L_inf CDLOD morph factor in [0.0, 1.0] matching concentric square meshlet rings.
+float computeTerrainMeshletCdlodMorphFactor(float2 vertexChartEastSouthMeters, float2 observerChartEastSouthMeters,
+                                            float morphStartMeters, float morphEndMeters) {
+    const float2 deltaMeters = abs(vertexChartEastSouthMeters - observerChartEastSouthMeters);
+    const float chebyshevDistanceMeters = max(deltaMeters.x, deltaMeters.y);
+    const float safeSpan = max(morphEndMeters - morphStartMeters, 1.0e-3);
+    const float linearFactor = saturate((chebyshevDistanceMeters - morphStartMeters) / safeSpan);
+    return linearFactor * linearFactor * (3.0 - 2.0 * linearFactor);
+}
+
+// Shared Strugar (2009) CDLOD vertical geomorphing called identically by Visibility Vertex, Shadow Depth Vertex, and
+// ResolveGpuMeshletVisibility analytical ray-triangle intersection (bit-for-bit triangle parity!).
+GpuTerrainMeshletVertex applyTerrainMeshletCdlodGeomorphing(GpuTerrainMeshletVertex vertex,
+                                                            float2 observerChartEastSouthMeters) {
+    const float coarseElevationDeltaMeters = vertex.morphDeltaAndRingRange.x;
+    if (abs(coarseElevationDeltaMeters) <= 1.0e-5) {
+        return vertex;
+    }
+    const float morphFactor = computeTerrainMeshletCdlodMorphFactor(
+        vertex.chartPositionAndSkirt.xz, observerChartEastSouthMeters, vertex.morphDeltaAndRingRange.y,
+        vertex.morphDeltaAndRingRange.z);
+    vertex.chartPositionAndSkirt.y += coarseElevationDeltaMeters * morphFactor;
+    return vertex;
+}
 
 // Shared concentric hollow-ring slot decoder reused across Band B/C Terrain Meshlets and GPU Fluid Meshlets.
 void decodeConcentricRingMeshletCoordinate(uint ringIndex, uint slotInRing, uint ringGridSide, uint innerHoleSide,

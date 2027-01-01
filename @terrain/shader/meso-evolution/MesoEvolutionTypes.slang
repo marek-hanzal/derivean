@@ -12,7 +12,7 @@ static const uint mesoHydraulicModeDiffusiveUpland = 2u;
 static const uint mesoHydraulicModeSteppedBlock = 3u;
 static const uint mesoHydraulicModeConcentricRimCone = 4u;
 
-// Matches C++ MesoTectonicStratigraphyUniforms (176 bytes, 11 x 16B std140).
+// Matches C++ MesoTectonicStratigraphyUniforms (192 bytes, 12 x 16B std140).
 struct MesoTectonicStratigraphyUniforms {
     uint4 passModeDimensionSeedAndFlags;
     float4 domainSpanHalfExtentAndWeights;
@@ -25,9 +25,10 @@ struct MesoTectonicStratigraphyUniforms {
     float4 basinFloorAndSandSupply;
     float4 duneWavelengthAndWaterDatum;
     float4 structuralDomeAndPoljeParameters;
+    float4 worldOriginAndPlanetaryFlags;
 };
 
-// Matches C++ MesoHydraulicThermalUniforms (112 bytes, 7 x 16B std140).
+// Matches C++ MesoHydraulicThermalUniforms (128 bytes, 8 x 16B std140).
 struct MesoHydraulicThermalUniforms {
     uint4 passModeDimensionRegimeAndIteration;
     float4 cellSpacingAndOperatorWeights;
@@ -36,9 +37,10 @@ struct MesoHydraulicThermalUniforms {
     float4 hydraulicSlopeGatesAndWaterGrade;
     float4 thermalParameters;
     float4 troughAxisAndSeed;
+    float4 worldOriginAndPlanetaryFlags;
 };
 
-// Matches C++ MesoTransportOperatorUniforms (112 bytes, 7 x 16B std140).
+// Matches C++ MesoTransportOperatorUniforms (128 bytes, 8 x 16B std140).
 struct MesoTransportOperatorUniforms {
     uint4 passModeDimensionIterationAndSeed;
     float4 cellSpacingDomainAndWeights;
@@ -47,9 +49,10 @@ struct MesoTransportOperatorUniforms {
     float4 aeolianDuneAndSlipFace;
     float4 coastalWaterAndWaves;
     float4 coastalAbrasionAndDrift;
+    float4 worldOriginAndPlanetaryFlags;
 };
 
-// Matches C++ MesoExtendedOperatorUniforms (176 bytes, 11 x 16B std140).
+// Matches C++ MesoExtendedOperatorUniforms (192 bytes, 12 x 16B std140).
 struct MesoExtendedOperatorUniforms {
     uint4 passModeDimensionIterationAndSeed;
     float4 cellSpacingDomainWeightAndFlags;
@@ -62,15 +65,17 @@ struct MesoExtendedOperatorUniforms {
     uint4 landslideSeedAndCounts;
     float4 cryogenicElevationAndStrengths;
     float4 exfoliationStrengthSpacingAndHardness;
+    float4 worldOriginAndPlanetaryFlags;
 };
 
-// Matches C++ MesoMaskFinalizeUniforms (80 bytes, 5 x 16B std140).
+// Matches C++ MesoMaskFinalizeUniforms (96 bytes, 6 x 16B std140).
 struct MesoMaskFinalizeUniforms {
     uint4 gridDimensionRegimeSeedAndFlags;
     float4 domainAndWaterSurface;
     float4 troughAndShelfGeometry;
     float4 materialNormalizationScales;
     float4 extendedNormalizationScales;
+    float4 worldOriginAndPlanetaryFlags;
 };
 
 float2 domainHorizontalToGridNormalized(float2 domainHorizontalMeters, float domainSpanMeters) {
@@ -88,6 +93,14 @@ float2 gridNormalizedToDomainHorizontal(float2 normalizedCoordinates, float doma
 float2 texelCoordinateToDomainHorizontal(uint2 pixelCoordinate, uint gridDimension, float domainSpanMeters) {
     const float inverseSpanIndex = 1.0 / max(float(gridDimension - 1u), 1.0);
     return gridNormalizedToDomainHorizontal(float2(pixelCoordinate) * inverseSpanIndex, domainSpanMeters);
+}
+
+float2 texelCoordinateToWorldHorizontal(uint2 pixelCoordinate, uint gridDimension, float domainSpanMeters,
+                                        float2 worldOriginEastSouthMeters) {
+    const float2 domainHorizontalMeters =
+        texelCoordinateToDomainHorizontal(pixelCoordinate, gridDimension, domainSpanMeters);
+    const bool hasWorldOriginOffset = (worldOriginEastSouthMeters.x != 0.0) || (worldOriginEastSouthMeters.y != 0.0);
+    return hasWorldOriginOffset ? (worldOriginEastSouthMeters + domainHorizontalMeters) : domainHorizontalMeters;
 }
 
 float4 sampleGridTexelNearest(Sampler2D targetTexture, int2 texelCoordinate, uint gridDimension) {

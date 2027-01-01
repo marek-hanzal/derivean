@@ -56,8 +56,8 @@ void executeMesoExtendedUpsample(Sampler2D sourceElevationTexture, Sampler2D sou
     const float2 normalizedCoordinates = float2(pixelCoordinate) * inverseSpan;
     const int2 fineTexel = int2(pixelCoordinate);
     const float domainSpanMeters = uniforms.cellSpacingDomainWeightAndFlags.y;
-    const float2 domainHorizontalMeters =
-        texelCoordinateToDomainHorizontal(pixelCoordinate, gridDimension, domainSpanMeters);
+    const float2 domainHorizontalMeters = texelCoordinateToWorldHorizontal(
+        pixelCoordinate, gridDimension, domainSpanMeters, uniforms.worldOriginAndPlanetaryFlags.xy);
     const float edgeGuard = computeGridEdgeFade(pixelCoordinate, gridDimension, 0.474, 0.498);
 
     const float baseFineElevation =

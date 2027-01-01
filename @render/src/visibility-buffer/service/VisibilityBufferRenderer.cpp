@@ -255,9 +255,9 @@ bool VisibilityBufferRenderer::recordResolveVisibilitySurfacePass(
         detail::computeVisibilityGroupCount(cameraFrameUniforms.viewportExtentAndReserved.x);
     const std::uint32_t groupCountY =
         detail::computeVisibilityGroupCount(cameraFrameUniforms.viewportExtentAndReserved.y);
-    detail::dispatchActiveVisibilityChannelResolves(commandBuffer, computePass, pipelines_, resources_,
-                                                    drawRecordStorageBuffer_, uploadedDrawRecordCount_, channelBindings,
-                                                    groupCountX, groupCountY);
+    detail::dispatchActiveVisibilityChannelResolves(
+        commandBuffer, computePass, pipelines_, resources_, fallbackTextures_, linearClampSampler_,
+        drawRecordStorageBuffer_, uploadedDrawRecordCount_, channelBindings, groupCountX, groupCountY);
     SDL_EndGPUComputePass(computePass);
     lastResolvePassEncodeMilliseconds_ =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();

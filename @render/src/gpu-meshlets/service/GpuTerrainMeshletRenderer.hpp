@@ -5,6 +5,7 @@
 #include "gpu-meshlets/fn/AcquireGpuTerrainMeshletPipelines.hpp"
 #include "gpu-meshlets/fn/GpuTerrainMeshletBufferResources.hpp"
 #include "gpu-meshlets/schema/CachedMeshletRingPlacement.hpp"
+#include "meso-evolution/schema/LiveMesoSurfaceTilePoolBindings.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
 #include "planet-surface/schema/SurfaceFrameIdentity.hpp"
 #include "sparse-sdf/schema/SparseSdfGridUniforms.hpp"
@@ -43,12 +44,11 @@ class GpuTerrainMeshletRenderer final {
     void release() noexcept;
     void finishSubmission(bool wasSubmitted) noexcept;
 
-    [[nodiscard]] bool synthesizeDirtyRings(SDL_GPUCommandBuffer* commandBuffer, glm::dvec2 observerChartMeters,
-                                            double planetRadiusMeters,
-                                            const terrain::sparseSdf::SparseSdfGridUniforms& gridUniforms,
-                                            SDL_GPUBuffer* columnContextClipmapBuffer,
-                                            const world::SurfaceFrameIdentity& frameIdentity,
-                                            std::uint32_t dirtyClipmapRingMask) noexcept;
+    [[nodiscard]] bool synthesizeDirtyRings(
+        SDL_GPUCommandBuffer* commandBuffer, glm::dvec2 observerChartMeters, double planetRadiusMeters,
+        const terrain::sparseSdf::SparseSdfGridUniforms& gridUniforms, SDL_GPUBuffer* columnContextClipmapBuffer,
+        const world::SurfaceFrameIdentity& frameIdentity, std::uint32_t dirtyClipmapRingMask,
+        const terrain::meso_evolution::LiveMesoSurfaceTilePoolBindings& liveMesoBindings) noexcept;
 
     [[nodiscard]] bool cullCameraPassOneAndShadows(
         SDL_GPUCommandBuffer* commandBuffer, const world::PlanetSurfaceUniforms& surfaceUniforms,
@@ -73,7 +73,7 @@ class GpuTerrainMeshletRenderer final {
                                const glm::vec3& observerChartMeters, float bandACutoutRadiusMeters) const noexcept;
 
     void drawShadowCascade(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
-                           const world::PlanetSurfaceUniforms& cascadeUniforms,
+                           const world::PlanetSurfaceUniforms& cascadeUniforms, const glm::vec3& observerChartMeters,
                            std::uint32_t cascadeIndex) const noexcept;
 
     void attachVisibilityChannelBindings(visibilityBuffer::VisibilityChannelBindings& channelBindingsInOut,

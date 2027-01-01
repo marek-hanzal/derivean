@@ -36,9 +36,11 @@ namespace derivean::render::world {
 inline void recordOpaqueSurfaceShadowGeometry(SDL_GPURenderPass* depthRenderPass, SDL_GPUCommandBuffer* commandBuffer,
                                               const PlanetSurfacePassInputs& inputs,
                                               const PlanetSurfaceUniforms& passUniforms,
-                                              SurfaceDepthPassMode depthPassMode, std::uint32_t cascadeIndex) noexcept {
+                                              const glm::vec3& observerChartMeters, SurfaceDepthPassMode depthPassMode,
+                                              std::uint32_t cascadeIndex) noexcept {
     if (inputs.gpuTerrainMeshletRenderer != nullptr && inputs.gpuTerrainMeshletRenderer->isReadyForCurrentFrame()) {
-        inputs.gpuTerrainMeshletRenderer->drawShadowCascade(depthRenderPass, commandBuffer, passUniforms, cascadeIndex);
+        inputs.gpuTerrainMeshletRenderer->drawShadowCascade(depthRenderPass, commandBuffer, passUniforms,
+                                                            observerChartMeters, cascadeIndex);
         if (inputs.gpuFluidRenderer != nullptr && inputs.gpuFluidRenderer->hasDrawableOpaqueFluid()) {
             inputs.gpuFluidRenderer->drawOpaqueShadowCascade(
                 depthRenderPass, commandBuffer, passUniforms,
@@ -132,7 +134,8 @@ inline void recordOpaqueSurfaceShadowGeometry(SDL_GPURenderPass* depthRenderPass
     const auto recordShadowGeometry = [&](SDL_GPURenderPass* depthPass, SDL_GPUCommandBuffer* commands,
                                           const PlanetSurfaceUniforms& passUniforms, SurfaceDepthPassMode depthPassMode,
                                           std::uint32_t cascadeIndex) noexcept {
-        recordOpaqueSurfaceShadowGeometry(depthPass, commands, inputs, passUniforms, depthPassMode, cascadeIndex);
+        recordOpaqueSurfaceShadowGeometry(depthPass, commands, inputs, passUniforms, observerChartMeters, depthPassMode,
+                                          cascadeIndex);
     };
     if (inputs.cascadeShadowRenderer != nullptr &&
         !inputs.cascadeShadowRenderer->renderShadowCascades(inputs.commandBuffer, shadowPlan, surfaceUniforms,
@@ -145,6 +148,7 @@ inline void recordOpaqueSurfaceShadowGeometry(SDL_GPURenderPass* depthRenderPass
         auto& drawRecords = visibilityRenderer.scratchDrawRecords();
         drawRecords.clear();
         visibilityBuffer::VisibilityChannelBindings channelBindings{};
+        channelBindings.liveMesoTilePoolBindings = inputs.liveMesoTilePoolBindings;
 
         if (hasOpaqueTerrain && inputs.gpuTerrainMeshletRenderer != nullptr &&
             inputs.sparseSignedDistanceRenderer != nullptr) {

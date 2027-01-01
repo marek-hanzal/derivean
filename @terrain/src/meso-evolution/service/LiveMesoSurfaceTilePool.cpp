@@ -1,0 +1,684 @@
+// Cohesive RAII lifecycle, lazy allocation, 2x2 world-locked slot scheduling, and CPU 64x64 heightfield queries
+// (684 lines; cohesive single owner for LiveMesoSurfaceTilePool slot state, generation tracking, and queries).
+// GPU compute pass recording and async readback harvesting live in LiveMesoSurfaceTilePoolPasses.cpp.
+#include "meso-evolution/service/LiveMesoSurfaceTilePool.hpp"
+
+#include "meso-evolution/fn/CompilePlanetaryMesoTileRecipe.hpp"
+#include "meso-evolution/fn/LiveMesoTilePoolGpuHelpers.hpp"
+#include "meso-evolution/fn/SamplePlanetaryMesoSeedGrid.hpp"
+#include "planet-columns/schema/PlanetColumns.hpp"
+#include "resource/fn/TerrainComputePipelineLoading.hpp"
+#include "surface-relief/schema/SurfaceTerrainCacheRevision.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <format>
+#include <limits>
+
+namespace derivean::terrain::meso_evolution {
+
+LiveMesoSurfaceTilePool::~LiveMesoSurfaceTilePool() {
+    shutdown();
+}
+
+bool LiveMesoSurfaceTilePool::initialize(SDL_GPUDevice* gpuDevice, std::string& errorMessageOut) {
+    if (initialized_) {
+        return true;
+    }
+    gpuDevice_ = gpuDevice;
+    if (gpuDevice_ == nullptr) {
+        errorMessageOut = "SDL_GPUDevice handle is null for LiveMesoSurfaceTilePool.";
+        return false;
+    }
+
+    SDL_GPUSamplerCreateInfo linearSamplerInfo{};
+    linearSamplerInfo.min_filter = SDL_GPU_FILTER_LINEAR;
+    linearSamplerInfo.mag_filter = SDL_GPU_FILTER_LINEAR;
+    linearSamplerInfo.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+    linearSamplerInfo.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    linearSamplerInfo.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    linearSamplerInfo.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    linearSamplerInfo.max_lod = 0.0f;
+    linearClampSampler_ = SDL_CreateGPUSampler(gpuDevice_, &linearSamplerInfo);
+
+    SDL_GPUSamplerCreateInfo nearestSamplerInfo = linearSamplerInfo;
+    nearestSamplerInfo.min_filter = SDL_GPU_FILTER_NEAREST;
+    nearestSamplerInfo.mag_filter = SDL_GPU_FILTER_NEAREST;
+    nearestClampSampler_ = SDL_CreateGPUSampler(gpuDevice_, &nearestSamplerInfo);
+
+    constexpr SDL_GPUTextureUsageFlags fallbackUsage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    fallbackElevationArray_ = detail::createTexture2dArray(gpuDevice_, SDL_GPU_TEXTUREFORMAT_R32_FLOAT, 1U,
+                                                           liveMesoTileSlotCount, fallbackUsage);
+    fallbackElevationDeltaArray_ = detail::createTexture2dArray(gpuDevice_, SDL_GPU_TEXTUREFORMAT_R16_FLOAT, 1U,
+                                                                liveMesoTileSlotCount, fallbackUsage);
+    fallbackWaterArray_ = detail::createTexture2dArray(gpuDevice_, SDL_GPU_TEXTUREFORMAT_R32_FLOAT, 1U,
+                                                       liveMesoTileSlotCount, fallbackUsage);
+    fallbackPrimaryMasksArray_ = detail::createTexture2dArray(gpuDevice_, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, 1U,
+                                                              liveMesoTileSlotCount, fallbackUsage);
+    fallbackSecondaryMasksArray_ = detail::createTexture2dArray(gpuDevice_, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
+                                                                1U, liveMesoTileSlotCount, fallbackUsage);
+    fallbackTertiaryMasksArray_ = detail::createTexture2dArray(gpuDevice_, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, 1U,
+                                                               liveMesoTileSlotCount, fallbackUsage);
+
+    if (linearClampSampler_ == nullptr || nearestClampSampler_ == nullptr || fallbackElevationArray_ == nullptr ||
+        fallbackElevationDeltaArray_ == nullptr || fallbackWaterArray_ == nullptr ||
+        fallbackPrimaryMasksArray_ == nullptr || fallbackSecondaryMasksArray_ == nullptr ||
+        fallbackTertiaryMasksArray_ == nullptr) {
+        errorMessageOut =
+            std::format("Failed to create LiveMesoSurfaceTilePool fallback resources: {}", SDL_GetError());
+        shutdown();
+        return false;
+    }
+
+    initialized_ = true;
+    refreshUniforms();
+    return true;
+}
+
+bool LiveMesoSurfaceTilePool::ensurePlanetaryGpuResourcesInitialized() noexcept {
+    if (planetaryResourcesAllocated_) {
+        return true;
+    }
+    if (!initialized_ || gpuDevice_ == nullptr) {
+        return false;
+    }
+
+    std::string pipelineError;
+    if (!evolutionPipeline_.initialize(gpuDevice_, pipelineError)) {
+        std::fprintf(stderr, "[live-meso] Evolution pipeline init failed: %s\n", pipelineError.c_str());
+        return false;
+    }
+
+    upsampleSeedPipeline_ = createEmbeddedTerrainComputePipeline(
+        gpuDevice_, EmbeddedComputePipelineSpecification{
+                        .resourcePath = "shader/meso-evolution/UpsampleMesoSeedGrid.comp",
+                        .readWriteStorageTextureCount = 2U,
+                        .uniformBufferCount = 1U,
+                        .threadCountX = 8U,
+                        .threadCountY = 8U,
+                        .threadCountZ = 1U,
+                        .samplerCount = 2U,
+                    });
+    finalizeSlotPipeline_ = createEmbeddedTerrainComputePipeline(
+        gpuDevice_, EmbeddedComputePipelineSpecification{
+                        .resourcePath = "shader/meso-evolution/FinalizeLiveMesoTileSlot.comp",
+                        .readWriteStorageBufferCount = 1U,
+                        .readWriteStorageTextureCount = 6U,
+                        .uniformBufferCount = 1U,
+                        .threadCountX = 8U,
+                        .threadCountY = 8U,
+                        .threadCountZ = 1U,
+                        .samplerCount = 6U,
+                    });
+    applyToClipmapPipeline_ = createEmbeddedTerrainComputePipeline(
+        gpuDevice_, EmbeddedComputePipelineSpecification{
+                        .resourcePath = "shader/meso-evolution/ApplyMesoSurfaceToClipmap.comp",
+                        .readOnlyStorageBufferCount = 1U,
+                        .readWriteStorageBufferCount = 1U,
+                        .uniformBufferCount = 2U,
+                        .threadCountX = 64U,
+                        .threadCountY = 1U,
+                        .threadCountZ = 1U,
+                        .samplerCount = 5U,
+                    });
+
+    constexpr SDL_GPUTextureUsageFlags arrayUsage =
+        SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
+    elevationMetersArray_ = detail::createTexture2dArray(gpuDevice_, SDL_GPU_TEXTUREFORMAT_R32_FLOAT,
+                                                         liveMesoElevationDimension, liveMesoTileSlotCount, arrayUsage);
+    elevationDeltaMetersArray_ = detail::createTexture2dArray(
+        gpuDevice_, SDL_GPU_TEXTUREFORMAT_R16_FLOAT, liveMesoElevationDimension, liveMesoTileSlotCount, arrayUsage);
+    waterSurfaceElevationArray_ = detail::createTexture2dArray(
+        gpuDevice_, SDL_GPU_TEXTUREFORMAT_R32_FLOAT, liveMesoMaskDimension, liveMesoTileSlotCount, arrayUsage);
+    primaryPhysicalMasksArray_ = detail::createTexture2dArray(gpuDevice_, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+                                                              liveMesoMaskDimension, liveMesoTileSlotCount, arrayUsage);
+    secondaryPhysicalMasksArray_ = detail::createTexture2dArray(
+        gpuDevice_, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, liveMesoMaskDimension, liveMesoTileSlotCount, arrayUsage);
+    tertiaryPhysicalMasksArray_ = detail::createTexture2dArray(
+        gpuDevice_, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, liveMesoMaskDimension, liveMesoTileSlotCount, arrayUsage);
+
+    seedElevation128Texture_ = detail::createTexture2d(gpuDevice_, SDL_GPU_TEXTUREFORMAT_R32_FLOAT,
+                                                       liveMesoSeedGridDimension, SDL_GPU_TEXTUREUSAGE_SAMPLER);
+    seedMasks128Texture_ = detail::createTexture2d(gpuDevice_, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+                                                   liveMesoSeedGridDimension, SDL_GPU_TEXTUREUSAGE_SAMPLER);
+    upsampledSeedElevationTexture_ =
+        detail::createTexture2d(gpuDevice_, SDL_GPU_TEXTUREFORMAT_R32_FLOAT, liveMesoElevationDimension,
+                                SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE);
+    upsampledSeedMasksTexture_ =
+        detail::createTexture2d(gpuDevice_, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, liveMesoElevationDimension,
+                                SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE);
+
+    const SDL_GPUTransferBufferCreateInfo seedTransferInfo{
+        .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
+        .size = liveMesoSeedElevationUploadBytes + liveMesoSeedMasksUploadBytes,
+        .props = 0U,
+    };
+    seedUploadTransferBuffer_ = SDL_CreateGPUTransferBuffer(gpuDevice_, &seedTransferInfo);
+
+    const SDL_GPUBufferCreateInfo bitmaskGpuInfo{
+        .usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ,
+        .size = liveMesoDirtyBitmaskBufferBytes,
+        .props = 0U,
+    };
+    dirtyClipmapBitmaskGpuBuffer_ = SDL_CreateGPUBuffer(gpuDevice_, &bitmaskGpuInfo);
+
+    const SDL_GPUTransferBufferCreateInfo bitmaskTransferInfo{
+        .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
+        .size = liveMesoDirtyBitmaskBufferBytes,
+        .props = 0U,
+    };
+    dirtyClipmapBitmaskTransferBuffer_ = SDL_CreateGPUTransferBuffer(gpuDevice_, &bitmaskTransferInfo);
+
+    bool slotBuffersOk = true;
+    for (CachedTileSlot& slot : slots_) {
+        const SDL_GPUBufferCreateInfo readbackGpuInfo{
+            .usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE,
+            .size = liveMesoReadbackBufferBytes,
+            .props = 0U,
+        };
+        const SDL_GPUTransferBufferCreateInfo readbackTransferInfo{
+            .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,
+            .size = liveMesoReadbackBufferBytes,
+            .props = 0U,
+        };
+        slot.readbackGpuBuffer = SDL_CreateGPUBuffer(gpuDevice_, &readbackGpuInfo);
+        slot.readbackDownloadBuffer = SDL_CreateGPUTransferBuffer(gpuDevice_, &readbackTransferInfo);
+        slotBuffersOk = slotBuffersOk && (slot.readbackGpuBuffer != nullptr && slot.readbackDownloadBuffer != nullptr);
+    }
+
+    if (upsampleSeedPipeline_ == nullptr || finalizeSlotPipeline_ == nullptr || applyToClipmapPipeline_ == nullptr ||
+        elevationMetersArray_ == nullptr || elevationDeltaMetersArray_ == nullptr ||
+        waterSurfaceElevationArray_ == nullptr || primaryPhysicalMasksArray_ == nullptr ||
+        secondaryPhysicalMasksArray_ == nullptr || tertiaryPhysicalMasksArray_ == nullptr ||
+        seedElevation128Texture_ == nullptr || seedMasks128Texture_ == nullptr ||
+        upsampledSeedElevationTexture_ == nullptr || upsampledSeedMasksTexture_ == nullptr ||
+        seedUploadTransferBuffer_ == nullptr || dirtyClipmapBitmaskGpuBuffer_ == nullptr ||
+        dirtyClipmapBitmaskTransferBuffer_ == nullptr || !slotBuffersOk) {
+        std::fprintf(stderr, "[live-meso] Failed to allocate planetary tile pool GPU resources: %s\n", SDL_GetError());
+        return false;
+    }
+
+    // Track exact resident cache array + staging VRAM (176 MiB arrays + 32 MiB upsample seeds + tiny staging buffers).
+    const std::size_t elevationArrayBytes = static_cast<std::size_t>(liveMesoElevationDimension) *
+                                            liveMesoElevationDimension * liveMesoTileSlotCount * 4ULL;
+    const std::size_t elevationDeltaArrayBytes = static_cast<std::size_t>(liveMesoElevationDimension) *
+                                                 liveMesoElevationDimension * liveMesoTileSlotCount * 2ULL;
+    const std::size_t waterArrayBytes =
+        static_cast<std::size_t>(liveMesoMaskDimension) * liveMesoMaskDimension * liveMesoTileSlotCount * 4ULL;
+    const std::size_t primaryArrayBytes = waterArrayBytes;
+    const std::size_t secondaryArrayBytes = waterArrayBytes * 2ULL;
+    const std::size_t tertiaryArrayBytes = waterArrayBytes;
+    const std::size_t upsampleSeedBytes =
+        static_cast<std::size_t>(liveMesoElevationDimension) * liveMesoElevationDimension * 8ULL;
+    allocatedGpuBytes_ = elevationArrayBytes + elevationDeltaArrayBytes + waterArrayBytes + primaryArrayBytes +
+                         secondaryArrayBytes + tertiaryArrayBytes + upsampleSeedBytes +
+                         static_cast<std::size_t>(liveMesoTileSlotCount) * liveMesoReadbackBufferBytes * 2ULL +
+                         static_cast<std::size_t>(liveMesoDirtyBitmaskBufferBytes) * 2ULL;
+    planetaryResourcesAllocated_ = true;
+    return true;
+}
+
+void LiveMesoSurfaceTilePool::shutdown() noexcept {
+    if (gpuDevice_ != nullptr) {
+        for (CachedTileSlot& slot : slots_) {
+            if (slot.readbackFence != nullptr) {
+                SDL_WaitForGPUFences(gpuDevice_, true, &slot.readbackFence, 1U);
+                SDL_ReleaseGPUFence(gpuDevice_, slot.readbackFence);
+                slot.readbackFence = nullptr;
+            }
+            detail::releaseGpuBuffer(gpuDevice_, slot.readbackGpuBuffer);
+            detail::releaseGpuTransferBuffer(gpuDevice_, slot.readbackDownloadBuffer);
+            slot.valid = false;
+            slot.hasSubaerialEvolution = false;
+            slot.hasCpuElevation = false;
+            slot.hasGpuReadback = false;
+            slot.pendingDownload = false;
+            slot.downloadInFlight = false;
+            ++slot.activeGeneration;
+            slot.inFlightReadbackGeneration = 0U;
+        }
+        detail::releaseGpuTexture(gpuDevice_, elevationMetersArray_);
+        detail::releaseGpuTexture(gpuDevice_, elevationDeltaMetersArray_);
+        detail::releaseGpuTexture(gpuDevice_, waterSurfaceElevationArray_);
+        detail::releaseGpuTexture(gpuDevice_, primaryPhysicalMasksArray_);
+        detail::releaseGpuTexture(gpuDevice_, secondaryPhysicalMasksArray_);
+        detail::releaseGpuTexture(gpuDevice_, tertiaryPhysicalMasksArray_);
+        detail::releaseGpuTexture(gpuDevice_, seedElevation128Texture_);
+        detail::releaseGpuTexture(gpuDevice_, seedMasks128Texture_);
+        detail::releaseGpuTexture(gpuDevice_, upsampledSeedElevationTexture_);
+        detail::releaseGpuTexture(gpuDevice_, upsampledSeedMasksTexture_);
+        detail::releaseGpuTransferBuffer(gpuDevice_, seedUploadTransferBuffer_);
+        detail::releaseGpuBuffer(gpuDevice_, dirtyClipmapBitmaskGpuBuffer_);
+        detail::releaseGpuTransferBuffer(gpuDevice_, dirtyClipmapBitmaskTransferBuffer_);
+        detail::releaseGpuComputePipeline(gpuDevice_, upsampleSeedPipeline_);
+        detail::releaseGpuComputePipeline(gpuDevice_, finalizeSlotPipeline_);
+        detail::releaseGpuComputePipeline(gpuDevice_, applyToClipmapPipeline_);
+        detail::releaseGpuTexture(gpuDevice_, fallbackElevationArray_);
+        detail::releaseGpuTexture(gpuDevice_, fallbackElevationDeltaArray_);
+        detail::releaseGpuTexture(gpuDevice_, fallbackWaterArray_);
+        detail::releaseGpuTexture(gpuDevice_, fallbackPrimaryMasksArray_);
+        detail::releaseGpuTexture(gpuDevice_, fallbackSecondaryMasksArray_);
+        detail::releaseGpuTexture(gpuDevice_, fallbackTertiaryMasksArray_);
+        detail::releaseGpuSampler(gpuDevice_, linearClampSampler_);
+        detail::releaseGpuSampler(gpuDevice_, nearestClampSampler_);
+    }
+    evolutionPipeline_.shutdown();
+    gpuDevice_ = nullptr;
+    activeQuadrantSlotIndices_.fill(0xFFFFFFFFU);
+    allocatedGpuBytes_ = 0U;
+    pendingTileCount_ = 0U;
+    bakedTileCountThisFrame_ = 0U;
+    lastBakeMilliseconds_ = 0.0;
+    initialized_ = false;
+    planetaryResourcesAllocated_ = false;
+    active_ = false;
+    queuedBlockingReadbackSync_ = false;
+}
+
+void LiveMesoSurfaceTilePool::invalidateAllTiles() noexcept {
+    for (CachedTileSlot& slot : slots_) {
+        slot.valid = false;
+        slot.hasSubaerialEvolution = false;
+        slot.hasCpuElevation = false;
+        slot.hasGpuReadback = false;
+        slot.pendingDownload = false;
+        ++slot.activeGeneration;
+    }
+    activeQuadrantSlotIndices_.fill(0xFFFFFFFFU);
+    pendingTileCount_ = 0U;
+    active_ = false;
+    refreshUniforms();
+}
+
+std::uint32_t LiveMesoSurfaceTilePool::selectEvictionSlot(
+    const std::array<PlanetaryMesoTileKey, 4U>& desiredKeys) const noexcept {
+    for (std::uint32_t slotIndex = 0U; slotIndex < liveMesoTileSlotCount; ++slotIndex) {
+        if (!slots_[slotIndex].valid) {
+            return slotIndex;
+        }
+    }
+    std::uint32_t victimSlot = 0U;
+    std::uint64_t oldestFrame = std::numeric_limits<std::uint64_t>::max();
+    for (std::uint32_t slotIndex = 0U; slotIndex < liveMesoTileSlotCount; ++slotIndex) {
+        const bool neededNow =
+            std::any_of(desiredKeys.begin(), desiredKeys.end(), [&](const PlanetaryMesoTileKey& key) {
+                return slots_[slotIndex].tileKey == key;
+            });
+        if (neededNow) {
+            continue;
+        }
+        if (slots_[slotIndex].lastUsedFrame < oldestFrame) {
+            oldestFrame = slots_[slotIndex].lastUsedFrame;
+            victimSlot = slotIndex;
+        }
+    }
+    return victimSlot;
+}
+
+void LiveMesoSurfaceTilePool::seedCpuElevationCacheFromGrid(CachedTileSlot& slot,
+                                                            const PlanetaryMesoSeedGrid& seedGrid) const noexcept {
+    constexpr std::uint32_t destinationDimension = liveMesoReadbackDimension;
+    constexpr std::uint32_t sourceDimension = liveMesoSeedGridDimension;
+    const double halfTotalSpan = 0.5 * static_cast<double>(liveMesoTileTotalSpanMeters);
+    const double halfSeedSpan = 0.5 * static_cast<double>(liveMesoSeedGridSpanMeters);
+    const double seedSpacing = static_cast<double>(liveMesoSeedGridSpacingMeters);
+    const bool hasSubaerialEvolution = (seedGrid.summary.subaerialAreaFraction > 0.02F);
+    const float fallbackMinimumDeltaMeters = hasSubaerialEvolution ? -14.0F : 0.0F;
+    const float fallbackMaximumDeltaMeters = hasSubaerialEvolution ? 8.0F : 0.0F;
+    for (std::uint32_t rowIndex = 0U; rowIndex < destinationDimension; ++rowIndex) {
+        const double offsetSouth =
+            (static_cast<double>(rowIndex) / static_cast<double>(destinationDimension - 1U) - 0.5) * 2.0 *
+            halfTotalSpan;
+        const double seedRow =
+            std::clamp((offsetSouth + halfSeedSpan) / seedSpacing, 0.0, static_cast<double>(sourceDimension - 1U));
+        const auto sourceRowIndex = static_cast<std::uint32_t>(std::lround(seedRow));
+        for (std::uint32_t columnIndex = 0U; columnIndex < destinationDimension; ++columnIndex) {
+            const double offsetEast =
+                (static_cast<double>(columnIndex) / static_cast<double>(destinationDimension - 1U) - 0.5) * 2.0 *
+                halfTotalSpan;
+            const double seedColumn =
+                std::clamp((offsetEast + halfSeedSpan) / seedSpacing, 0.0, static_cast<double>(sourceDimension - 1U));
+            const auto sourceColumnIndex = static_cast<std::uint32_t>(std::lround(seedColumn));
+            const float centerMeters =
+                seedGrid.biasedElevationMeters[sourceRowIndex * sourceDimension + sourceColumnIndex] -
+                planetaryMesoElevationBiasMeters;
+            slot.cpuElevationEnvelope64x64[rowIndex * destinationDimension + columnIndex] =
+                glm::vec4{fallbackMinimumDeltaMeters, 0.0F, fallbackMaximumDeltaMeters, centerMeters};
+        }
+    }
+    slot.hasCpuElevation = true;
+    slot.hasGpuReadback = false;
+}
+
+LiveMesoTilePoolFrameResult LiveMesoSurfaceTilePool::updateAndBakeFrame(
+    SDL_GPUCommandBuffer* commandBuffer, const engine::surfaceExplorer::SurfaceExplorer& explorer,
+    const engine::surfaceExplorer::SurfaceRelief& relief, double planetRadiusMeters, bool allowProgressiveStreaming,
+    core::WorkQueue* workQueue, bool deferTileBakeThisFrame) {
+    LiveMesoTilePoolFrameResult result{};
+    bakedTileCountThisFrame_ = 0U;
+    if (!initialized_ || commandBuffer == nullptr) {
+        return result;
+    }
+
+    // Gate on full geological process fields (matching StratifiedContinuum & AuthoritativeColumnHorizonStack) so
+    // synthetic uniform optical calibration slabs run pure optical laws while all live planets run full Meso evolution.
+    if (!engine::surfaceExplorer::isPlanetarySurfaceTerrainEligible(&relief) ||
+        !relief.planetaryCells->processFields.valid) {
+        if (active_) {
+            active_ = false;
+            pendingTileCount_ = 0U;
+            refreshUniforms();
+            result.poolChangedThisFrame = true;
+        }
+        return result;
+    }
+
+    if (!ensurePlanetaryGpuResourcesInitialized()) {
+        return result;
+    }
+
+    pollCompletedReadbacks();
+    ++frameCounter_;
+
+    const double innerSpan = static_cast<double>(liveMesoTileInnerSpanMeters);
+    const auto splitEast = static_cast<std::int32_t>(std::llround(explorer.chartMeters.x / innerSpan));
+    const auto splitSouth = static_cast<std::int32_t>(std::llround(explorer.chartMeters.y / innerSpan));
+    const std::uint64_t frameHash =
+        hashPlanetaryChartFrame(explorer.up, explorer.east, explorer.south, planetRadiusMeters);
+    const std::uint64_t planetSeed = relief.planetaryCells->planetSeed;
+    const std::uint64_t matterRevision = relief.planetaryCells->sourceMatterRevision;
+
+    const std::array<PlanetaryMesoTileKey, 4U> desiredKeys{{
+        {splitEast - 1, splitSouth - 1, planetSeed, matterRevision, frameHash}, // NW
+        {splitEast, splitSouth - 1, planetSeed, matterRevision, frameHash},     // NE
+        {splitEast - 1, splitSouth, planetSeed, matterRevision, frameHash},     // SW
+        {splitEast, splitSouth, planetSeed, matterRevision, frameHash},         // SE
+    }};
+
+    const bool splitChanged = (!active_ || splitEast != activeSplitEastIndex_ || splitSouth != activeSplitSouthIndex_);
+    activeSplitEastIndex_ = splitEast;
+    activeSplitSouthIndex_ = splitSouth;
+
+    std::array<std::uint32_t, 4U> previousQuadrantSlots = activeQuadrantSlotIndices_;
+    std::array<std::uint32_t, 4U> missingQuadrants{};
+    std::uint32_t missingCount = 0U;
+    for (std::uint32_t quadrantIndex = 0U; quadrantIndex < 4U; ++quadrantIndex) {
+        std::uint32_t foundSlot = 0xFFFFFFFFU;
+        for (std::uint32_t slotIndex = 0U; slotIndex < liveMesoTileSlotCount; ++slotIndex) {
+            if (slots_[slotIndex].valid && slots_[slotIndex].tileKey == desiredKeys[quadrantIndex]) {
+                foundSlot = slotIndex;
+                slots_[slotIndex].lastUsedFrame = frameCounter_;
+                break;
+            }
+        }
+        activeQuadrantSlotIndices_[quadrantIndex] = foundSlot;
+        if (foundSlot == 0xFFFFFFFFU) {
+            missingQuadrants[missingCount++] = quadrantIndex;
+        }
+    }
+
+    // Prioritize the tile directly underneath/closest to the observer first so Frame 0 always has local Meso detail!
+    const auto quadrantDistanceSquared = [&](std::uint32_t quadrantIndex) noexcept -> double {
+        const glm::dvec2 center = computePlanetaryMesoTileCenterChartMeters(desiredKeys[quadrantIndex].tileEastIndex,
+                                                                            desiredKeys[quadrantIndex].tileSouthIndex);
+        const double deltaEast = center.x - explorer.chartMeters.x;
+        const double deltaSouth = center.y - explorer.chartMeters.y;
+        return deltaEast * deltaEast + deltaSouth * deltaSouth;
+    };
+    std::sort(missingQuadrants.begin(), missingQuadrants.begin() + missingCount,
+              [&](std::uint32_t first, std::uint32_t second) noexcept {
+                  return quadrantDistanceSquared(first) < quadrantDistanceSquared(second);
+              });
+
+    const auto observerTileEast = static_cast<std::int32_t>(std::floor(explorer.chartMeters.x / innerSpan));
+    const auto observerTileSouth = static_cast<std::int32_t>(std::floor(explorer.chartMeters.y / innerSpan));
+    const std::uint32_t bakeBudget = deferTileBakeThisFrame ? 0U : (allowProgressiveStreaming ? 1U : missingCount);
+    const auto* stratigraphyState = (relief.planetaryCells->processFields.sourceColumns != nullptr)
+                                        ? &relief.planetaryCells->processFields.sourceColumns->stratigraphy
+                                        : nullptr;
+
+    bool anySubaerialTileBakedThisFrame = false;
+    for (std::uint32_t itemIndex = 0U; itemIndex < std::min(bakeBudget, missingCount); ++itemIndex) {
+        const std::uint32_t quadrantIndex = missingQuadrants[itemIndex];
+        const PlanetaryMesoTileKey& tileKey = desiredKeys[quadrantIndex];
+        const std::uint32_t targetSlot = selectEvictionSlot(desiredKeys);
+        const auto startClock = std::chrono::steady_clock::now();
+        const PlanetaryMesoSeedGrid seedGrid =
+            samplePlanetaryMesoSeedGrid(tileKey, explorer, relief, planetRadiusMeters, stratigraphyState, workQueue);
+        const MesoEvolutionRecipe recipe = compilePlanetaryMesoTileRecipe(seedGrid.summary, tileKey);
+        const bool hasSubaerialEvolution =
+            recipe.hydraulicErosionAndAlluvial.weight > 0.0F || recipe.thermalTalus.weight > 0.0F ||
+            recipe.glacialTrough.weight > 0.0F || recipe.aeolianTransport.weight > 0.0F ||
+            recipe.coastalAbrasionAndDrift.weight > 0.0F || recipe.effusiveFlowAndTephra.weight > 0.0F ||
+            recipe.karstDissolution.weight > 0.0F || recipe.massWastingLandslide.weight > 0.0F ||
+            recipe.freezeThawAndExfoliation.weight > 0.0F;
+
+        CachedTileSlot& slot = slots_[targetSlot];
+        if (hasSubaerialEvolution) {
+            if (!uploadAndBakeTileIntoSlot(commandBuffer, targetSlot, seedGrid, recipe)) {
+                continue;
+            }
+            slot.pendingDownload = true;
+            anySubaerialTileBakedThisFrame = true;
+        } else {
+            // Pure submerged abyssal tile: zero subaerial Meso operators active -> zero GPU bake & zero clipmap churn!
+            slot.pendingDownload = false;
+        }
+        const auto endClock = std::chrono::steady_clock::now();
+        lastBakeMilliseconds_ = std::chrono::duration<double, std::milli>(endClock - startClock).count();
+
+        slot.tileKey = tileKey;
+        slot.lastUsedFrame = frameCounter_;
+        slot.valid = true;
+        slot.hasSubaerialEvolution = hasSubaerialEvolution;
+        ++slot.activeGeneration;
+        seedCpuElevationCacheFromGrid(slot, seedGrid);
+        activeQuadrantSlotIndices_[quadrantIndex] = targetSlot;
+        ++bakedTileCountThisFrame_;
+
+        if (hasSubaerialEvolution && tileKey.tileEastIndex == observerTileEast &&
+            tileKey.tileSouthIndex == observerTileSouth) {
+            result.localObserverTileBakedThisFrame = true;
+        }
+    }
+
+    pendingTileCount_ = (missingCount > bakedTileCountThisFrame_) ? (missingCount - bakedTileCountThisFrame_) : 0U;
+    queuedBlockingReadbackSync_ = (!allowProgressiveStreaming && anySubaerialTileBakedThisFrame);
+    active_ = true;
+    const std::uint32_t previousValidMask = cachedUniforms_.poolFlagsAndDimensions.x;
+    refreshUniforms();
+    const std::uint32_t currentValidMask = cachedUniforms_.poolFlagsAndDimensions.x;
+
+    result.active = (currentValidMask != 0U);
+    result.bakedTileCountThisFrame = bakedTileCountThisFrame_;
+    result.poolChangedThisFrame =
+        anySubaerialTileBakedThisFrame || ((currentValidMask != 0U || previousValidMask != 0U) &&
+                                           (splitChanged || currentValidMask != previousValidMask ||
+                                            previousQuadrantSlots != activeQuadrantSlotIndices_));
+    return result;
+}
+
+void LiveMesoSurfaceTilePool::refreshUniforms() noexcept {
+    std::uint32_t validMask = 0U;
+    glm::uvec4 layerIndices{0U, 0U, 0U, 0U};
+    for (std::uint32_t quadrantIndex = 0U; quadrantIndex < 4U; ++quadrantIndex) {
+        const std::uint32_t slotIndex = activeQuadrantSlotIndices_[quadrantIndex];
+        if (active_ && planetaryResourcesAllocated_ && slotIndex < liveMesoTileSlotCount && slots_[slotIndex].valid &&
+            slots_[slotIndex].hasSubaerialEvolution) {
+            validMask |= (1U << quadrantIndex);
+            layerIndices[static_cast<int>(quadrantIndex)] = slotIndex;
+        }
+    }
+
+    cachedUniforms_ = MesoTilePoolUniforms{
+        .splitOriginAndSpans =
+            {
+                static_cast<float>(activeSplitEastIndex_) * liveMesoTileInnerSpanMeters,
+                static_cast<float>(activeSplitSouthIndex_) * liveMesoTileInnerSpanMeters,
+                liveMesoTileInnerSpanMeters,
+                liveMesoTileTotalSpanMeters,
+            },
+        .blendWidthsSpacingAndActive =
+            {
+                liveMesoTileCrossBlendHalfWidthMeters,
+                liveMesoPoolOuterFadeWidthMeters,
+                liveMesoTileTotalSpanMeters / static_cast<float>(liveMesoElevationDimension - 1U),
+                (validMask != 0U) ? 1.0F : 0.0F,
+            },
+        .quadrantLayerIndices = layerIndices,
+        .poolFlagsAndDimensions =
+            {
+                validMask,
+                0U,
+                liveMesoElevationDimension,
+                liveMesoMaskDimension,
+            },
+    };
+}
+
+LiveMesoSurfaceTilePoolBindings LiveMesoSurfaceTilePool::bindings() const noexcept {
+    const bool useLiveArrays =
+        active_ && planetaryResourcesAllocated_ && (cachedUniforms_.poolFlagsAndDimensions.x != 0U);
+    std::uint32_t validSlotCount = 0U;
+    for (const CachedTileSlot& slot : slots_) {
+        if (slot.valid) {
+            ++validSlotCount;
+        }
+    }
+    return LiveMesoSurfaceTilePoolBindings{
+        .elevationMetersArray = useLiveArrays ? elevationMetersArray_ : fallbackElevationArray_,
+        .elevationDeltaMetersArray = useLiveArrays ? elevationDeltaMetersArray_ : fallbackElevationDeltaArray_,
+        .waterSurfaceElevationArray = useLiveArrays ? waterSurfaceElevationArray_ : fallbackWaterArray_,
+        .primaryPhysicalMasksArray = useLiveArrays ? primaryPhysicalMasksArray_ : fallbackPrimaryMasksArray_,
+        .secondaryPhysicalMasksArray = useLiveArrays ? secondaryPhysicalMasksArray_ : fallbackSecondaryMasksArray_,
+        .tertiaryPhysicalMasksArray = useLiveArrays ? tertiaryPhysicalMasksArray_ : fallbackTertiaryMasksArray_,
+        .linearClampSampler = linearClampSampler_,
+        .uniforms = cachedUniforms_,
+        .allocatedGpuBytes = allocatedGpuBytes_,
+        .cachedValidTileCount = validSlotCount,
+        .bakedTileCountThisFrame = bakedTileCountThisFrame_,
+        .lastBakeMilliseconds = lastBakeMilliseconds_,
+        .active = useLiveArrays,
+    };
+}
+
+bool LiveMesoSurfaceTilePool::sampleCpuEnvelopeChannel(double chartEastMeters, double chartSouthMeters,
+                                                       int channelIndex, double& valueOut) const noexcept {
+    if (!active_ || !planetaryResourcesAllocated_) {
+        return false;
+    }
+    const double innerSpan = static_cast<double>(liveMesoTileInnerSpanMeters);
+    const double totalSpan = static_cast<double>(liveMesoTileTotalSpanMeters);
+    const auto tileEast = static_cast<std::int32_t>(std::floor(chartEastMeters / innerSpan));
+    const auto tileSouth = static_cast<std::int32_t>(std::floor(chartSouthMeters / innerSpan));
+    for (std::uint32_t quadrantIndex = 0U; quadrantIndex < 4U; ++quadrantIndex) {
+        const std::uint32_t slotIndex = activeQuadrantSlotIndices_[quadrantIndex];
+        if (slotIndex >= liveMesoTileSlotCount || !slots_[slotIndex].valid || !slots_[slotIndex].hasCpuElevation) {
+            continue;
+        }
+        const CachedTileSlot& slot = slots_[slotIndex];
+        if (slot.tileKey.tileEastIndex != tileEast || slot.tileKey.tileSouthIndex != tileSouth) {
+            continue;
+        }
+        const glm::dvec2 center = computePlanetaryMesoTileCenterChartMeters(tileEast, tileSouth);
+        const double normalizedEast = std::clamp((chartEastMeters - center.x) / totalSpan + 0.5, 0.0, 1.0);
+        const double normalizedSouth = std::clamp((chartSouthMeters - center.y) / totalSpan + 0.5, 0.0, 1.0);
+        const double continuousEast = normalizedEast * static_cast<double>(liveMesoReadbackDimension - 1U);
+        const double continuousSouth = normalizedSouth * static_cast<double>(liveMesoReadbackDimension - 1U);
+        const auto eastIndexLow = static_cast<std::uint32_t>(std::floor(continuousEast));
+        const auto southIndexLow = static_cast<std::uint32_t>(std::floor(continuousSouth));
+        const std::uint32_t eastIndexHigh = std::min(eastIndexLow + 1U, liveMesoReadbackDimension - 1U);
+        const std::uint32_t southIndexHigh = std::min(southIndexLow + 1U, liveMesoReadbackDimension - 1U);
+        const double eastFraction = continuousEast - static_cast<double>(eastIndexLow);
+        const double southFraction = continuousSouth - static_cast<double>(southIndexLow);
+        const auto sampleAt = [&](std::uint32_t columnIndex, std::uint32_t rowIndex) noexcept -> double {
+            return static_cast<double>(
+                slot.cpuElevationEnvelope64x64[rowIndex * liveMesoReadbackDimension + columnIndex][channelIndex]);
+        };
+        const double northBlend = sampleAt(eastIndexLow, southIndexLow) * (1.0 - eastFraction) +
+                                  sampleAt(eastIndexHigh, southIndexLow) * eastFraction;
+        const double southBlend = sampleAt(eastIndexLow, southIndexHigh) * (1.0 - eastFraction) +
+                                  sampleAt(eastIndexHigh, southIndexHigh) * eastFraction;
+        valueOut = northBlend * (1.0 - southFraction) + southBlend * southFraction;
+        return std::isfinite(valueOut);
+    }
+    return false;
+}
+
+bool LiveMesoSurfaceTilePool::sampleGroundElevationMeters(double chartEastMeters, double chartSouthMeters,
+                                                          double& elevationMetersOut) const noexcept {
+    return sampleCpuEnvelopeChannel(chartEastMeters, chartSouthMeters, 3, elevationMetersOut);
+}
+
+bool LiveMesoSurfaceTilePool::sampleGroundElevationDeltaMeters(double chartEastMeters, double chartSouthMeters,
+                                                               double& elevationDeltaMetersOut) const noexcept {
+    return sampleCpuEnvelopeChannel(chartEastMeters, chartSouthMeters, 1, elevationDeltaMetersOut);
+}
+
+bool LiveMesoSurfaceTilePool::queryGroundElevationDeltaEnvelopeMeters(
+    double minimumEastMeters, double maximumEastMeters, double minimumSouthMeters, double maximumSouthMeters,
+    double& minimumDeltaMetersOut, double& maximumDeltaMetersOut) const noexcept {
+    if (!active_ || !planetaryResourcesAllocated_) {
+        return false;
+    }
+    const double totalSpan = static_cast<double>(liveMesoTileTotalSpanMeters);
+    const double halfTotalSpan = 0.5 * totalSpan;
+    double minimumDelta = std::numeric_limits<double>::max();
+    double maximumDelta = std::numeric_limits<double>::lowest();
+    bool foundAny = false;
+
+    for (std::uint32_t quadrantIndex = 0U; quadrantIndex < 4U; ++quadrantIndex) {
+        const std::uint32_t slotIndex = activeQuadrantSlotIndices_[quadrantIndex];
+        if (slotIndex >= liveMesoTileSlotCount || !slots_[slotIndex].valid ||
+            !slots_[slotIndex].hasSubaerialEvolution || !slots_[slotIndex].hasCpuElevation) {
+            continue;
+        }
+        const CachedTileSlot& slot = slots_[slotIndex];
+        const glm::dvec2 center =
+            computePlanetaryMesoTileCenterChartMeters(slot.tileKey.tileEastIndex, slot.tileKey.tileSouthIndex);
+        if (maximumEastMeters < center.x - halfTotalSpan || minimumEastMeters > center.x + halfTotalSpan ||
+            maximumSouthMeters < center.y - halfTotalSpan || minimumSouthMeters > center.y + halfTotalSpan) {
+            continue;
+        }
+        const double normalizedMinimumEast = std::clamp((minimumEastMeters - center.x) / totalSpan + 0.5, 0.0, 1.0);
+        const double normalizedMaximumEast = std::clamp((maximumEastMeters - center.x) / totalSpan + 0.5, 0.0, 1.0);
+        const double normalizedMinimumSouth = std::clamp((minimumSouthMeters - center.y) / totalSpan + 0.5, 0.0, 1.0);
+        const double normalizedMaximumSouth = std::clamp((maximumSouthMeters - center.y) / totalSpan + 0.5, 0.0, 1.0);
+        const double maximumGridIndex = static_cast<double>(liveMesoReadbackDimension - 1U);
+        const auto minimumColumnIndex = static_cast<std::uint32_t>(
+            std::clamp<std::int32_t>(static_cast<std::int32_t>(std::floor(normalizedMinimumEast * maximumGridIndex)), 0,
+                                     static_cast<std::int32_t>(liveMesoReadbackDimension - 1U)));
+        const auto maximumColumnIndex = static_cast<std::uint32_t>(
+            std::clamp<std::int32_t>(static_cast<std::int32_t>(std::ceil(normalizedMaximumEast * maximumGridIndex)), 0,
+                                     static_cast<std::int32_t>(liveMesoReadbackDimension - 1U)));
+        const auto minimumRowIndex = static_cast<std::uint32_t>(
+            std::clamp<std::int32_t>(static_cast<std::int32_t>(std::floor(normalizedMinimumSouth * maximumGridIndex)),
+                                     0, static_cast<std::int32_t>(liveMesoReadbackDimension - 1U)));
+        const auto maximumRowIndex = static_cast<std::uint32_t>(
+            std::clamp<std::int32_t>(static_cast<std::int32_t>(std::ceil(normalizedMaximumSouth * maximumGridIndex)), 0,
+                                     static_cast<std::int32_t>(liveMesoReadbackDimension - 1U)));
+        const double paddingMeters = slot.hasGpuReadback ? 2.5 : 0.0;
+        for (std::uint32_t rowIndex = minimumRowIndex; rowIndex <= maximumRowIndex; ++rowIndex) {
+            for (std::uint32_t columnIndex = minimumColumnIndex; columnIndex <= maximumColumnIndex; ++columnIndex) {
+                const glm::vec4 envelope =
+                    slot.cpuElevationEnvelope64x64[rowIndex * liveMesoReadbackDimension + columnIndex];
+                if (std::isfinite(envelope.x) && std::isfinite(envelope.z)) {
+                    minimumDelta = std::min(minimumDelta, static_cast<double>(envelope.x) - paddingMeters);
+                    maximumDelta = std::max(maximumDelta, static_cast<double>(envelope.z) + paddingMeters);
+                    foundAny = true;
+                }
+            }
+        }
+    }
+    if (!foundAny) {
+        return false;
+    }
+    minimumDeltaMetersOut = minimumDelta;
+    maximumDeltaMetersOut = maximumDelta;
+    return true;
+}
+
+} // namespace derivean::terrain::meso_evolution

@@ -110,10 +110,11 @@ struct VisibilityBufferPipelineSet {
         .readOnlyStorageBufferCount = 6U,
         .readWriteStorageBufferCount = 1U,
         .readOnlyStorageTextureCount = 1U,
-        .uniformBufferCount = 3U,
+        .uniformBufferCount = 4U,
         .threadCountX = visibilityComputeThreadGroupSize,
         .threadCountY = visibilityComputeThreadGroupSize,
         .threadCountZ = 1U,
+        .samplerCount = 4U,
     });
     pipelines.resolveProceduralArchetypeMeshletPipeline = graphicsDevice.acquireCachedComputePipeline({
         .resourcePath = "shader/prismatic-meshlets/ResolvePrismaticColumnVisibility.comp",

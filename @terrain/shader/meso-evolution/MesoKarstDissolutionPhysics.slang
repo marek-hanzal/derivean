@@ -7,6 +7,7 @@
 
 #include "landform-sculpture/FoldedSlabNoiseCommon.slang"
 #include "meso-evolution/MesoEvolutionTypes.slang"
+#include "meso-evolution/MesoPlanetaryWorldLockedHelpers.slang"
 
 // Evaluates one organic irregular terraced collapse amphitheater + its sinuous incised blind dry inlet valley
 // draining uphill bedrock directly into the swallow-hole mouth (ZERO uniform golf-ball dimples!).
@@ -124,11 +125,17 @@ void evaluateKarstDissolutionStep(float2 domainHorizontalMeters, float centerEle
     // Plateau caprock bench (West/SW: material.x >= 0.85) hosts the 5 monumental collapse dolines & blind dry valleys;
     // standalone Guilin fenglin towers (East/Center) stay crisp & self-contained with gentle basal polje planation
     // and subtle horizontal limestone bedding facets (ZERO vertical organ-pipe chutes, ZERO chewed ridge mass!).
-    const float plateauBenchZone = smoothstep(0.80, 0.87, centerMaterial.x);
+    const bool isPlanetarySeed = (uniforms.worldOriginAndPlanetaryFlags.z > 0.5);
+    const float plateauBenchZone = isPlanetarySeed ? 1.0 : smoothstep(0.80, 0.87, centerMaterial.x);
     const float elevatedRockGate = smoothstep(32.0, 96.0, heightAbovePoljeMeters);
-    const float monumentalDolines = evaluateMonumentalPlateauCollapseDolinesMeters(
-        domainHorizontalMeters, fractureSpacingMeters, dolineCollapseDepthMeters, fractureAzimuthRadians,
-        seedSalt ^ 0x1A2Bu);
+    const float monumentalDolines =
+        isPlanetarySeed
+            ? evaluateWorldLockedPlanetaryKarstDolineMeters(domainHorizontalMeters, fractureSpacingMeters,
+                                                            dolineCollapseDepthMeters, fractureAzimuthRadians,
+                                                            seedSalt ^ 0x1A2Bu)
+            : evaluateMonumentalPlateauCollapseDolinesMeters(domainHorizontalMeters, fractureSpacingMeters,
+                                                             dolineCollapseDepthMeters, fractureAzimuthRadians,
+                                                             seedSalt ^ 0x1A2Bu);
     const float targetDolineDepth = monumentalDolines * elevatedRockGate * plateauBenchZone;
     const float dolineCarveStep = max(targetDolineDepth - centerExtended.z * 0.34, 0.0) * 0.34;
 

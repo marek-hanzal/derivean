@@ -254,7 +254,8 @@ inline void releaseSparseSdfGpuResources(SDL_GPUDevice* device, SparseSdfGpuReso
         const SDL_GPUTransferBufferCreateInfo transferDescription{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, bytes, 0U};
         return SDL_CreateGPUTransferBuffer(device, &transferDescription);
     };
-    bundle.columnContextClipmapBuffer = makeBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, clipmapBytes);
+    bundle.columnContextClipmapBuffer =
+        makeBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE, clipmapBytes);
     bundle.stackRecipesBuffer = makeBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, recipesBytes);
     bundle.stratigraphyRecordsBuffer = makeBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, stratigraphyBytes);
     bundle.gridStateStorageBuffer = makeBuffer(SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, gridStateBytes);

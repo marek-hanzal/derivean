@@ -1,3 +1,6 @@
+// Cohesive RAII lifecycle, lazy GPU sub-renderer initialization, and frame submission coordinator for the planetary
+// surface renderer (254 lines; single owner orchestrating LiveMesoSurfaceTilePool, SparseSignedDistanceRenderer,
+// GpuTerrainMeshletRenderer, fluid, visibility, GI, TAA, and HDR bloom passes in strict dependency order).
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
@@ -29,6 +32,7 @@ void PlanetSurfaceRenderer::releaseSurfaceResources() noexcept {
     prismaticColumnMeshletRenderer_.release();
     gpuTerrainMeshletRenderer_.release();
     sparseSignedDistanceRenderer_.release();
+    liveMesoSurfaceTilePool_.shutdown();
     sdfGlobalIlluminationRenderer_.release();
     temporalAntialiasingRenderer_.release();
     visibilityBufferRenderer_.release();
@@ -80,11 +84,13 @@ bool PlanetSurfaceRenderer::ensureSurfaceResourcesInitialized() {
     }
     core::WorkQueue* const activeWorkQueue = sharedWorkQueue_ ? sharedWorkQueue_.get() : workQueue_.get();
     const device::GraphicsDevice& graphicsDevice = *graphicsDevice_;
+    std::string liveMesoErrorMessage;
     if (!skyRenderer_.initialize(graphicsDevice) || !surfaceClipmap_.initialize(graphicsDevice) ||
         !cascadeShadowRenderer_.initialize(graphicsDevice) || !screenSpaceOcclusion_.initialize(graphicsDevice) ||
         !visibilityBufferRenderer_.initialize(graphicsDevice) ||
         !temporalAntialiasingRenderer_.initialize(graphicsDevice) ||
         !sdfGlobalIlluminationRenderer_.initialize(graphicsDevice) ||
+        !liveMesoSurfaceTilePool_.initialize(device_, liveMesoErrorMessage) ||
         !sparseSignedDistanceRenderer_.initialize(graphicsDevice) ||
         !gpuTerrainMeshletRenderer_.initialize(graphicsDevice) ||
         !prismaticColumnMeshletRenderer_.initialize(graphicsDevice) || !gpuFluidRenderer_.initialize(graphicsDevice) ||
@@ -122,7 +128,8 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     // so GPU SurfaceLightingClipmap bake, Band B/C GPU Meshlets, GPU Fluid, and 3D Surfels share ONE truth!
     if (!sparseSignedDistanceRenderer_.prepareAndBakeFrame(
             commands, explorer, relief, radiusMeters, preparedFrame.surfaceUniforms, activeWorkQueue,
-            options.allowProgressiveChunkStreaming, clockAndExposure_.currentLandingGeneration)) {
+            options.allowProgressiveChunkStreaming, clockAndExposure_.currentLandingGeneration,
+            &liveMesoSurfaceTilePool_)) {
         finishSubmission(false);
         return false;
     }
@@ -144,12 +151,15 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     }
 
     // 3. Synthesize dirty Band B/C GPU Terrain Meshlets, GPU Fluid Meshlets, Band A 3D Surfels, voxels & plumes.
+    const terrain::meso_evolution::LiveMesoSurfaceTilePoolBindings liveMesoBindings =
+        liveMesoSurfaceTilePool_.bindings();
     clockAndExposure_.lastUploadedGeometryBytes = 0U;
     const PlanetSurfaceUploadInputs uploadInputs{
         .device = device_,
         .commandBuffer = commands,
         .landingGeneration = clockAndExposure_.currentLandingGeneration,
         .allowProgressiveChunkStreaming = options.allowProgressiveChunkStreaming,
+        .liveMesoTilePoolBindings = liveMesoBindings,
         .sparseSignedDistanceRenderer = &sparseSignedDistanceRenderer_,
         .gpuTerrainMeshletRenderer = &gpuTerrainMeshletRenderer_,
         .prismaticColumnMeshletRenderer = &prismaticColumnMeshletRenderer_,
@@ -190,6 +200,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .gpuFluidRenderer = &gpuFluidRenderer_,
         .gpuSurfelRenderer = &gpuSurfelRenderer_,
         .sparseSignedDistanceRenderer = &sparseSignedDistanceRenderer_,
+        .liveMesoTilePoolBindings = liveMesoBindings,
         .proceduralPbrTextureCache = &proceduralPbrTextureCache_,
         .sdfGlobalIlluminationRenderer = &sdfGlobalIlluminationRenderer_,
         .volumetricPlumeRenderer = &volumetricPlumeRenderer_,
@@ -228,6 +239,7 @@ void PlanetSurfaceRenderer::finishSubmission(bool wasSubmitted) noexcept {
     gpuFluidRenderer_.finishSubmission(wasSubmitted);
     gpuSurfelRenderer_.finishSubmission(wasSubmitted);
     proceduralPbrTextureCache_.finishSubmission(wasSubmitted);
+    liveMesoSurfaceTilePool_.finishSubmission(wasSubmitted);
     sparseSignedDistanceRenderer_.finishSubmission(wasSubmitted);
     surfaceClipmap_.finishSubmission(wasSubmitted);
     oceanWaveFieldTextures_.finishSubmission(wasSubmitted);

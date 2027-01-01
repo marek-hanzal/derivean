@@ -113,11 +113,14 @@ def collect_terrain_resources(root: Path) -> dict[str, Path]:
     return {
         "shader/" + name: shaders / f"{name}.{extension}"
         for name in (
+            "meso-evolution/ApplyMesoSurfaceToClipmap.comp",
+            "meso-evolution/FinalizeLiveMesoTileSlot.comp",
             "meso-evolution/MesoExtendedOperators.comp",
             "meso-evolution/MesoHydraulicAndThermal.comp",
             "meso-evolution/MesoMaskFinalize.comp",
             "meso-evolution/MesoSurfaceTransportOperators.comp",
             "meso-evolution/MesoTectonicAndStratigraphy.comp",
+            "meso-evolution/UpsampleMesoSeedGrid.comp",
             "prismatic-meshlets/BuildPrismaticColumnMeshlets.comp",
             "sparse-sdf/BakeSparseSdfBricks.comp",
             "sparse-sdf/EvaluateCollisionBubbleSdf.comp",

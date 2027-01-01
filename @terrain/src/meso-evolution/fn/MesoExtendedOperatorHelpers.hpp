@@ -64,6 +64,7 @@ namespace derivean::terrain::meso_evolution {
             {std::max(recipe.freezeThawAndExfoliation.exfoliationSheetingStrength, 0.0F),
              std::max(recipe.freezeThawAndExfoliation.exfoliationShellSpacingMeters, 8.0F),
              recipe.freezeThawAndExfoliation.exfoliationHardnessThreshold, 0.0F},
+        .worldOriginAndPlanetaryFlags = packMesoWorldOriginAndPlanetaryFlags(recipe),
     };
 }
 

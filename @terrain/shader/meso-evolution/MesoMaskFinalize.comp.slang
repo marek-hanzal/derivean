@@ -89,8 +89,8 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float alluvialNormalizationScale = max(finalizeUniforms.materialNormalizationScales.y, 1.0);
     const float talusNormalizationScale = max(finalizeUniforms.materialNormalizationScales.z, 1.0);
 
-    const float2 domainHorizontalMeters =
-        texelCoordinateToDomainHorizontal(threadIdentifier.xy, gridDimension, domainSpanMeters);
+    const float2 domainHorizontalMeters = texelCoordinateToWorldHorizontal(
+        threadIdentifier.xy, gridDimension, domainSpanMeters, finalizeUniforms.worldOriginAndPlanetaryFlags.xy);
     const float4 materialState = sampleGridTexelNearest(finalSurfaceMaterialTexture, texelCoordinate, gridDimension);
     const float seedElevationMeters = sampleGridTexelNearest(seedElevationTexture, texelCoordinate, gridDimension).x;
 

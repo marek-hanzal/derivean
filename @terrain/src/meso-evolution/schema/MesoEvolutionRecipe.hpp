@@ -175,6 +175,9 @@ struct MesoEvolutionRecipe {
     std::uint32_t seedSalt = 68301U;
     float standingWaterDatumMeters = 0.0F;
     float channelWaterGradeSlope = 0.0F;
+    float worldOriginEastMeters = 0.0F;
+    float worldOriginSouthMeters = 0.0F;
+    bool preserveSignedPlanetarySeed = false;
 
     TectonicUpliftAndFaultParameters tectonicUpliftAndFault{};
     BedrockStratigraphyHardnessParameters bedrockStratigraphyHardness{};

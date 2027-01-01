@@ -152,7 +152,14 @@ struct OrogenicMacroEvaluationSample {
         evaluateHermiteSmoothStep(0.32, 0.84, mesoValleyFloor) * (1.0 - 0.65 * mesoRidgeSpine);
     const double massifRidgeGain =
         (0.86 + 0.28 * mesoRidgeSpine + 0.12 * siteOutcrop) * (1.0 - 0.66 * valleyFloorOpening);
-    const double mesoEnvelopeOffsetMeters = 0.26 * signedMesoReliefMeters * nyquistPrimary;
+    const double mesoEnvelopeOffsetMeters = 0.26 * signedMesoReliefMeters;
+    // Preserve full positive macro mountain silhouette height across coarse horizon clipmap rings (Rings 7..8,
+    // 25..786 km) by relaxing unresolved fold/ridge octaves toward their mesoscale ridge-spine macro mean instead of
+    // zero, eliminating -500..-1,400 m horizon pancake collapse while keeping fine-ring relief bit-identical.
+    const double resolvedFoldSpine =
+        (0.42 + 0.30 * mesoRidgeSpine) + (foldSpineFraction - (0.42 + 0.30 * mesoRidgeSpine)) * nyquistPrimary;
+    const double resolvedRidgeOne =
+        (0.42 + 0.25 * mesoRidgeSpine) + (ridgeOne - (0.42 + 0.25 * mesoRidgeSpine)) * nyquistRidgeOne;
 
     const double heroSpireReliefMeters =
         (1.0 - 0.85 * valleyFloorOpening) * evaluateOrogenicHeroThrustSpireMeters(warpedSurfaceMeters, massifSkeleton,
@@ -160,13 +167,12 @@ struct OrogenicMacroEvaluationSample {
                                                                                   frames, seed);
     const double rawBedrockReliefMeters =
         regionalEnvelopeMeters + mesoEnvelopeOffsetMeters +
-        vigor * (-600.0 +
-                 massifRidgeGain * (960.0 * nyquistPrimary * foldSpineFraction + 840.0 * nyquistRidgeOne * ridgeOne +
-                                    470.0 * nyquistRidgeTwo * hierarchyOne * (ridgeTwo - 0.22) +
-                                    230.0 * nyquistRidgeThree * hierarchyTwo * (ridgeThree - 0.26) +
-                                    94.0 * nyquistRidgeFour * hierarchyThree * (ridgeFour - 0.30) +
-                                    42.0 * nyquistRidgeFive * hierarchyThree * (ridgeFive - 0.34) +
-                                    15.0 * nyquistRidgeSix * hierarchyThree * (ridgeSix - 0.36))) +
+        vigor * (-600.0 + massifRidgeGain * (960.0 * resolvedFoldSpine + 840.0 * resolvedRidgeOne +
+                                             470.0 * nyquistRidgeTwo * hierarchyOne * (ridgeTwo - 0.22) +
+                                             230.0 * nyquistRidgeThree * hierarchyTwo * (ridgeThree - 0.26) +
+                                             94.0 * nyquistRidgeFour * hierarchyThree * (ridgeFour - 0.30) +
+                                             42.0 * nyquistRidgeFive * hierarchyThree * (ridgeFive - 0.34) +
+                                             15.0 * nyquistRidgeSix * hierarchyThree * (ridgeSix - 0.36))) +
         cirqueExcavationMeters * (1.0 - 0.65 * valleyFloorOpening) + heroSpireReliefMeters;
 
     // 4. Broad winding valley trough rounding, fall-line dendritic gullies/buttresses & footslope scree fans.

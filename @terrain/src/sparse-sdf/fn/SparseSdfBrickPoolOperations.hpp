@@ -10,7 +10,12 @@
 #include <glm/vec3.hpp>
 #include <vector>
 
-namespace derivean::terrain::sparseSdf {
+namespace derivean::terrain {
+namespace meso_evolution {
+class LiveMesoSurfaceTilePool;
+} // namespace meso_evolution
+
+namespace sparseSdf {
 
 void resetSparseSdfBrickPool(SparseSdfBrickPoolState& poolState);
 
@@ -23,6 +28,8 @@ void planSparseSdfFrameBrickStreaming(SparseSdfBrickPoolState& poolState, glm::v
                                       const ColumnContextClipmapState& clipmapState, std::uint64_t currentFrameNumber,
                                       bool forceFullRebuild, bool allowProgressiveStreaming,
                                       std::vector<SparseSdfIndirectionUpdate>& indirectionUpdatesOut,
-                                      std::vector<SparseSdfBrickBakeJob>& bakeJobsOut);
+                                      std::vector<SparseSdfBrickBakeJob>& bakeJobsOut,
+                                      const meso_evolution::LiveMesoSurfaceTilePool* liveMesoSurfaceTilePool = nullptr);
 
-} // namespace derivean::terrain::sparseSdf
+} // namespace sparseSdf
+} // namespace derivean::terrain

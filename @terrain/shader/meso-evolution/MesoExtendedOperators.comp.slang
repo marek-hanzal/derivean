@@ -174,8 +174,8 @@ void computeMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID,
     const float4 centerMaterial = sampleGridTexelNearest(sourceSurfaceMaterialTexture, centerTexel, gridDimension);
     const float4 centerExtended = sampleGridTexelNearest(sourceExtendedStateTexture, centerTexel, gridDimension);
     const float4 centerTransient = sampleGridTexelNearest(sourceTransientFlowTexture, centerTexel, gridDimension);
-    const float2 domainHorizontalMeters =
-        texelCoordinateToDomainHorizontal(dispatchThreadIdentifier.xy, gridDimension, domainSpanMeters);
+    const float2 domainHorizontalMeters = texelCoordinateToWorldHorizontal(
+        dispatchThreadIdentifier.xy, gridDimension, domainSpanMeters, extendedUniforms.worldOriginAndPlanetaryFlags.xy);
     const float edgeBorderFade = computeGridEdgeFade(dispatchThreadIdentifier.xy, gridDimension, 0.465, 0.496);
     const float eastElevation = tileExtendedElevation[resolveExtendedTileIndex(centerX + 1, centerY)];
     const float westElevation = tileExtendedElevation[resolveExtendedTileIndex(centerX - 1, centerY)];

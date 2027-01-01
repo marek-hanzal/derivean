@@ -43,6 +43,7 @@ constexpr GpuContractSuite suites[]{
     {"procedural-pbr-cache", "proceduralPbrCache", runDeviceContract<verifyProceduralPbrCacheGpu>},
     {"sdf-global-illumination", "sdfGlobalIllumination", runDeviceContract<verifySdfGlobalIlluminationGpu>},
     {"terrain-polish", "terrainPolish", runDeviceContract<verifyTerrainPolishGpu>},
+    {"live-meso-integration", "liveMesoIntegration", runDeviceContract<verifyLiveMesoPlanetIntegrationGpu>},
 };
 
 } // namespace
@@ -51,7 +52,7 @@ bool runSelectedGpuContract(const char* selector, const GpuContractContext& cont
     const auto start = std::chrono::steady_clock::now();
     const std::string_view name(selector);
     const auto suite = std::find_if(std::begin(suites), std::end(suites), [&](const GpuContractSuite& entry) {
-        return !name.empty() && name == entry.selector;
+        return !name.empty() && (name == entry.selector || name == entry.timingLabel);
     });
     bool passed = false;
     if (name == "terrain-visual-audit") {
