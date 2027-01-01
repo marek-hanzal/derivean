@@ -1,6 +1,7 @@
 #include "interface/service/SandboxUserInterface.hpp"
 
 #include "geography/fn/GeographicCoordinates.hpp"
+#include "interface-backend/fn/SurfaceInspectorOverlayUi.hpp"
 #include "interface/fn/SandboxInterfaceDispatch.hpp"
 #include "planet-surface/fn/SurfaceFlashlightSettings.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
@@ -158,6 +159,34 @@ bool SandboxUserInterface::isPointInsideDrawer(float logicalCoordinateX, bool hi
     const int drawerPixels = computeDrawerPixels(host_.viewportWidthPixels());
     return logicalCoordinateX >= 0.0f &&
            logicalCoordinateX < static_cast<float>(drawerPixels) / std::max(host_.displayDensityScale(), 1.0e-3f);
+}
+
+bool SandboxUserInterface::isPointInsideSurfaceInspector(float logicalCoordinateX, float logicalCoordinateY,
+                                                         bool hideUserInterface) const {
+    if (hideUserInterface) {
+        return false;
+    }
+    return render::interfaceBackend::isPointInsideSurfaceInspectorOverlay(host_.document(), logicalCoordinateX,
+                                                                          logicalCoordinateY);
+}
+
+void SandboxUserInterface::updateSurfaceInspector(const engine::surfaceInspection::SurfacePointInspectionReport* report,
+                                                  bool visible, const SandboxWorldController& world,
+                                                  bool hideUserInterface) {
+    Rml::ElementDocument* document = host_.document();
+    if (document == nullptr || !world.isInitialized()) {
+        return;
+    }
+    const SDL_Rect stageViewport =
+        computeSurfaceViewportPixels(host_.viewportWidthPixels(), host_.viewportHeightPixels(), hideUserInterface);
+    const double density = std::max(static_cast<double>(host_.displayDensityScale()), 1.0e-3);
+    const double stageWidthLogical = static_cast<double>(stageViewport.w) / density;
+    const double stageHeightLogical = static_cast<double>(stageViewport.h) / density;
+    const double aspectRatio =
+        stageViewport.h > 0 ? (static_cast<double>(stageViewport.w) / static_cast<double>(stageViewport.h)) : 1.6;
+    render::interfaceBackend::updateSurfaceInspectorOverlayDocument(
+        *document, report, visible && !hideUserInterface, world.explorer(), world.planetRadiusMeters(),
+        world.relief().get(), stageWidthLogical, stageHeightLogical, aspectRatio);
 }
 
 void SandboxUserInterface::ProcessEvent(Rml::Event& event) {

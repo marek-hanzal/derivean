@@ -7,6 +7,7 @@
 #include "interface/schema/SandboxToastState.hpp"
 #include "resource/fn/SandboxResources.hpp"
 #include "scene/service/SandboxWorldController.hpp"
+#include "surface-inspection/schema/SurfacePointInspectionReport.hpp"
 
 #include <RmlUi/Core/EventListener.h>
 #include <SDL3/SDL.h>
@@ -40,11 +41,19 @@ class SandboxUserInterface final : public Rml::EventListener {
     void updatePerformanceMetrics(double framesPerSecond, double frameMilliseconds,
                                   const SandboxRenderStatistics& renderStatistics);
     void updateToast(const SandboxToastState& toastState);
+    void updateSurfaceInspector(const engine::surfaceInspection::SurfacePointInspectionReport* report, bool visible,
+                                const SandboxWorldController& world, bool hideUserInterface);
 
     [[nodiscard]] SDL_Rect computeSurfaceViewportPixels(std::uint32_t targetWidthPixels,
                                                         std::uint32_t targetHeightPixels,
                                                         bool hideUserInterface) const noexcept;
     [[nodiscard]] bool isPointInsideDrawer(float logicalCoordinateX, bool hideUserInterface) const noexcept;
+    [[nodiscard]] bool isPointInsideSurfaceInspector(float logicalCoordinateX, float logicalCoordinateY,
+                                                     bool hideUserInterface) const;
+
+    [[nodiscard]] float displayDensityScale() const noexcept {
+        return host_.displayDensityScale();
+    }
 
     void processPointerMotion(float logicalCoordinateX, float logicalCoordinateY) {
         host_.processPointerMotion(logicalCoordinateX, logicalCoordinateY);

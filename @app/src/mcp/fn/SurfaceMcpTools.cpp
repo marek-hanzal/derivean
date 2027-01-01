@@ -2,6 +2,9 @@
 
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "planet-surface/fn/SurfaceFlashlightSettings.hpp"
+#include "surface-inspection/constant/SurfaceInspectionConstants.hpp"
+#include "surface-inspection/fn/FormatSurfacePointInspectionReport.hpp"
+#include "surface-inspection/fn/ParseSurfaceInspectionMcpArguments.hpp"
 
 #include <cmath>
 #include <optional>
@@ -173,6 +176,26 @@ PlanetControl::Result handleMoveSurfaceMcp(PlanetControl& planet, const nlohmann
         }
     }
     return {};
+}
+
+std::expected<nlohmann::json, std::string> handleInspectSurfacePointMcp(PlanetControl& planet,
+                                                                        const nlohmann::json& arguments) {
+    auto request = engine::surfaceInspection::parseSurfaceInspectionMcpArguments(arguments);
+    if (!request) {
+        return std::unexpected(std::move(request.error()));
+    }
+    auto report = request->geographicMode
+                      ? planet.inspectSurfaceGeographicPoint(request->firstCoordinate, request->secondCoordinate,
+                                                             request->maximumDistanceMeters, request->showOverlay)
+                      : planet.inspectSurfaceScreenPoint(request->firstCoordinate, request->secondCoordinate,
+                                                         request->maximumDistanceMeters, request->showOverlay);
+    if (!report) {
+        return std::unexpected(std::move(report.error()));
+    }
+    nlohmann::json payload =
+        nlohmann::json::parse(engine::surfaceInspection::formatSurfacePointInspectionJson(*report));
+    payload["overlayVisible"] = planet.surfaceInspectorVisible();
+    return payload;
 }
 
 } // namespace derivean::application

@@ -20,6 +20,7 @@ EXPECTED_TOOLS = {
     "sandbox_select_scene",
     "sandbox_move_surface",
     "sandbox_screenshot",
+    "game_inspect_surface_point",
 }
 
 
@@ -131,6 +132,17 @@ def verify_sandbox(executable_path, refinements):
         assert first_shot["width"] == 960 and first_shot["height"] == 540, first_shot
         assert first_shot["nonBlank"] is True, first_shot
         assert first_shot["activeScene"]["identifier"] == "jointed-arenite-pillars", first_shot
+
+        # 3b. Exercise game_inspect_surface_point with live Meso & 4-section provenance + overlay toggle.
+        inspected = client.call_tool("game_inspect_surface_point", {"showOverlay": True})
+        assert inspected["hit"] is True and inspected["overlayVisible"] is True, inspected
+        assert inspected["isolationKeys"]["sandboxSceneIdentifier"] == "jointed-arenite-pillars", inspected
+        assert len(inspected["geologyAndMeso"]["archetypeWeights"]) >= 1, inspected
+        overlay_shot = client.call_tool("sandbox_screenshot")
+        overlay_png = Path(overlay_shot["path"]).read_bytes()
+        assert overlay_png.startswith(b"\x89PNG") and overlay_png != first_png, overlay_shot
+        closed_inspector = client.call_tool("game_inspect_surface_point", {"showOverlay": False})
+        assert closed_inspector["overlayVisible"] is False, closed_inspector
 
         # 4. Instantly switch to Carbonate Cascade Terrace, move/adjust lighting, and capture a second non-blank PNG.
         switched = client.call_tool(

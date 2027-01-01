@@ -47,7 +47,19 @@ void DiagnosticHud::activate(const std::string& action) {
         return;
     }
     if (action == "inspect") {
-        showInspector(!inspectorVisible());
+        if (panelVisibility_.surfaceModeActive && !panelVisibility_.surfaceMapOverlayOpen) {
+            toggleSurfaceInspector();
+        } else {
+            showInspector(!inspectorVisible());
+        }
+        return;
+    }
+    if (action == "surfaceInspectorClose") {
+        closeSurfaceInspector();
+        return;
+    }
+    if (action == "surfaceInspectorCopy") {
+        copySurfaceInspectionReport();
         return;
     }
     if (action == "newPlanet" || action == "menuNewPlanet") {

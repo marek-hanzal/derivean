@@ -1,4 +1,4 @@
-// Cohesive RAII orchestrator header (290 lines): owns all planetary surface sub-renderers (sky, clipmap, shadows,
+// Cohesive RAII orchestrator header (307 lines): owns all planetary surface sub-renderers (sky, clipmap, shadows,
 // GTAO, Visibility Buffer, TAA, Band A Sparse SDF, 1-bounce SDF GI, PBR cache, meshlets, fluid, surfels, bloom).
 #pragma once
 
@@ -90,6 +90,11 @@ class PlanetSurfaceRenderer {
 
     [[nodiscard]] const terrain::meso_evolution::LiveMesoSurfaceTilePool& liveMesoSurfaceTilePool() const noexcept {
         return liveMesoSurfaceTilePool_;
+    }
+
+    [[nodiscard]] engine::surfaceInspection::LiveMesoInspectionSampler liveMesoInspectionSampler() const noexcept {
+        return surfaceResourcesInitialized_ ? liveMesoSurfaceTilePool_.makeInspectionSampler()
+                                            : engine::surfaceInspection::LiveMesoInspectionSampler{};
     }
 
     [[nodiscard]] terrain::meso_evolution::LiveMesoSurfaceTilePoolBindings liveMesoSurfaceTilePoolBindings()

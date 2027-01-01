@@ -1,6 +1,7 @@
-// Cohesive desktop planet-presentation sync unit (254 lines): updates 3D surface status bar, timeline, landing
+// Cohesive desktop planet-presentation sync unit (266 lines): updates 3D surface status bar, timeline, landing
 // controls, inspector, and visibility/overlay synchronization from immutable PlanetFrame snapshots.
 #include "geography/fn/GeographicCoordinates.hpp"
+#include "interface-backend/fn/SurfaceInspectorOverlayUi.hpp"
 #include "planet-surface/fn/SurfaceFlashlightSettings.hpp"
 #include "planet/fn/SurfaceDayTimeJumpPresets.hpp"
 #include "planet/service/PlanetControl.hpp"
@@ -124,8 +125,8 @@ void DiagnosticHud::updateSurfaceStatus(const PlanetFrame& frame) {
     }
 
     label(document, "localTerrainStatus",
-          std::format("{}  |  {}  |  Alt {} · R {}  |  {} m/s  |  {} {}  |  {} · {}{}{}  |  {}", liveSegment,
-                      flying ? "FLY" : "WALK", formatDistance(explorer.altitudeMeters),
+          std::format("{}  |  {}  |  Alt {} · R {}  |  {} m/s  |  {} {}  |  {} · {}{}{}  |  {}  |  [I] Inspect",
+                      liveSegment, flying ? "FLY" : "WALK", formatDistance(explorer.altitudeMeters),
                       formatRadialDistanceKilometers(radialDistanceFromCenterMeters),
                       static_cast<int>(std::lround(frame.surface.cruiseMetersPerSecond)),
                       formatLatitude(geographic.latitudeDegrees), formatLongitude(geographic.longitudeDegrees),
@@ -176,10 +177,11 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
     const bool requested = planet_ && visibility.helpVisible ? planet_->inspectorVisible() : frame.inspectorVisible;
     const bool surfaceChanged = visibility.surfaceModeActive != frame.surface.active ||
                                 visibility.surfaceMapOverlayOpen != frame.surface.mapOverlayOpen;
+    const bool surfaceInspectorChanged = visibility.surfaceInspectorVisible != frame.surface.surfaceInspectorVisible;
     const bool performanceOverlayChanged = visibility.performanceOverlayVisible != frame.performanceOverlayVisible;
     const bool clayGeometryModeChanged = visibility.clayGeometryMode != frame.clayGeometryMode;
     if (visibility.inspectorVisible != requested || visibility.globeAvailable != available || surfaceChanged ||
-        performanceOverlayChanged || clayGeometryModeChanged || runChanged || !available) {
+        surfaceInspectorChanged || performanceOverlayChanged || clayGeometryModeChanged || runChanged || !available) {
         if (surfaceChanged) {
             cancelPointerInteractions(true);
             if (frame.surface.active && !frame.surface.mapOverlayOpen) {
@@ -194,6 +196,7 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
             applyClayGeometryMode(frame.clayGeometryMode, false);
         }
         visibility.inspectorVisible = requested;
+        visibility.surfaceInspectorVisible = frame.surface.surfaceInspectorVisible;
         visibility.globeAvailable = available;
         visibility.surfaceModeActive = frame.surface.active;
         visibility.surfaceMapOverlayOpen = frame.surface.mapOverlayOpen;
@@ -246,7 +249,16 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
         displayScale(document, frame);
     }
     updateMapOverlays(frame);
-    if (visibility.inspectorVisible) {
+    const double stageWidthLogical =
+        static_cast<double>(frame.viewport.w) / std::max(static_cast<double>(frame.pixelDensity), 1.0e-3);
+    const double stageHeightLogical =
+        static_cast<double>(frame.viewport.h) / std::max(static_cast<double>(frame.pixelDensity), 1.0e-3);
+    render::interfaceBackend::updateSurfaceInspectorOverlayDocument(
+        document, frame.surface.surfaceInspectionReport.get(),
+        inThreeDimensionalSurface && !visibility.setupVisible && frame.surface.surfaceInspectorVisible,
+        frame.surface.explorer, status.snapshot->reference.meanSurfaceRadiusMeters, frame.surface.relief.get(),
+        stageWidthLogical, stageHeightLogical, frame.aspectRatio);
+    if (visibility.inspectorVisible && !inThreeDimensionalSurface) {
         displayInspector(document, frame, visibility.interactive);
     }
 }

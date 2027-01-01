@@ -1,7 +1,14 @@
+// Cohesive 3D surface input router (285 lines): owns pointer lock, mouse look, aim-teleport, Surface Inspector
+// click-to-pick and clipboard actions, and surface keyboard movement controls for DiagnosticHud.
 #include "input/keyboard/fn/DesktopKeys.hpp"
+#include "interface-backend/fn/SurfaceInspectorOverlayUi.hpp"
 #include "planet/service/PlanetControl.hpp"
+#include "surface-inspection/constant/SurfaceInspectionConstants.hpp"
+#include "surface-inspection/fn/FormatSurfacePointInspectionReport.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
+#include <SDL3/SDL_clipboard.h>
+#include <algorithm>
 #include <utility>
 
 namespace derivean::application::ui {
@@ -9,8 +16,8 @@ namespace derivean::application::ui {
 void DiagnosticHud::acquireSurfacePointerLock(bool allowWithInspector) noexcept {
     if (!panelVisibility_.interactive || !panelVisibility_.surfaceModeActive ||
         panelVisibility_.surfaceMapOverlayOpen || panelVisibility_.setupVisible || panelVisibility_.helpVisible ||
-        panelVisibility_.homeMenuVisible || (!allowWithInspector && inspectorVisible()) ||
-        pointerInput_.surfaceLookCaptured || window_ == nullptr) {
+        panelVisibility_.homeMenuVisible || panelVisibility_.surfaceInspectorVisible ||
+        (!allowWithInspector && inspectorVisible()) || pointerInput_.surfaceLookCaptured || window_ == nullptr) {
         return;
     }
     const bool hiddenWindow = (SDL_GetWindowFlags(window_) & SDL_WINDOW_HIDDEN) != 0U;
@@ -99,7 +106,21 @@ void DiagnosticHud::handleSurfacePointer(const SDL_Event& event) {
         const SDL_FPoint point{event.button.x, event.button.y};
         movePointer(point.x, point.y);
         if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
-            if (isPointerOverPlanetCanvas(point.x, point.y)) {
+            if (panelVisibility_.surfaceInspectorVisible) {
+                if (shiftHeld && planet_ != nullptr && isPointerOverPlanetCanvas(point.x, point.y)) {
+                    if (const auto outcome = planet_->teleportSurfaceAim(); !outcome) {
+                        setFeedback(outcome.error());
+                    }
+                } else if (render::interfaceBackend::isPointInsideSurfaceInspectorOverlay(document_, point.x,
+                                                                                          point.y)) {
+                    handleInterfaceLeftButtonDown(event.button);
+                } else if (isPointerOverPlanetCanvas(point.x, point.y)) {
+                    document_->Focus();
+                    inspectSurfaceAtLogicalPoint(point.x, point.y);
+                } else {
+                    handleInterfaceLeftButtonDown(event.button);
+                }
+            } else if (isPointerOverPlanetCanvas(point.x, point.y)) {
                 document_->Focus();
                 if (shiftHeld && planet_ != nullptr) {
                     if (const auto outcome = planet_->teleportSurfaceAim(); !outcome) {
@@ -191,6 +212,73 @@ void DiagnosticHud::handleSurfaceKeyboard(const SDL_KeyboardEvent& event) {
         break;
     default:
         break;
+    }
+}
+
+void DiagnosticHud::toggleSurfaceInspector() {
+    if (!planet_ || !panelVisibility_.surfaceModeActive || panelVisibility_.surfaceMapOverlayOpen) {
+        return;
+    }
+    if (panelVisibility_.surfaceInspectorVisible) {
+        closeSurfaceInspector();
+        return;
+    }
+    releaseSurfacePointerLock();
+    const auto inspected = planet_->inspectSurfaceScreenPoint(
+        0.5, 0.5, engine::surfaceInspection::defaultSurfaceInspectionMaximumDistanceMeters, true);
+    if (!inspected) {
+        setFeedback(inspected.error());
+        return;
+    }
+    panelVisibility_.surfaceInspectorVisible = true;
+    updateLayout();
+}
+
+void DiagnosticHud::closeSurfaceInspector() {
+    if (!panelVisibility_.surfaceInspectorVisible && (!planet_ || !planet_->surfaceInspectorVisible())) {
+        return;
+    }
+    panelVisibility_.surfaceInspectorVisible = false;
+    if (planet_) {
+        planet_->setSurfaceInspectorVisible(false);
+    }
+    updateLayout();
+}
+
+void DiagnosticHud::copySurfaceInspectionReport() {
+    if (!planet_) {
+        return;
+    }
+    const auto report = planet_->surfaceInspectionReport();
+    if (!report) {
+        return;
+    }
+    const std::string summary = engine::surfaceInspection::formatSurfacePointInspectionClipboardSummary(*report);
+    if (SDL_SetClipboardText(summary.c_str())) {
+        setFeedback("Copied surface inspection report to clipboard.");
+    } else {
+        setFeedback("Could not copy surface inspection report to clipboard.");
+    }
+}
+
+void DiagnosticHud::inspectSurfaceAtLogicalPoint(float horizontalLogical, float verticalLogical) {
+    if (!planet_) {
+        return;
+    }
+    const SDL_Rect viewport = planetViewport();
+    if (viewport.w <= 0 || viewport.h <= 0) {
+        return;
+    }
+    const double pixelX = static_cast<double>(horizontalLogical) * static_cast<double>(displayDensityScale_);
+    const double pixelY = static_cast<double>(verticalLogical) * static_cast<double>(displayDensityScale_);
+    const double normalizedX =
+        std::clamp((pixelX - static_cast<double>(viewport.x)) / static_cast<double>(viewport.w), 0.0, 1.0);
+    const double normalizedY =
+        std::clamp((pixelY - static_cast<double>(viewport.y)) / static_cast<double>(viewport.h), 0.0, 1.0);
+    const auto inspected = planet_->inspectSurfaceScreenPoint(
+        normalizedX, normalizedY, engine::surfaceInspection::defaultSurfaceInspectionMaximumDistanceMeters, true);
+    if (!inspected) {
+        setFeedback(inspected.error());
     }
 }
 

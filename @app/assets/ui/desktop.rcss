@@ -60,7 +60,7 @@ button.bannerClose {
 }
 #storageNotice.error button.bannerClose, #feedback button.bannerClose { color: #ffd3b3; }
 #stage { position: absolute; left: 0; z-index: 0; }
-#atlasLabelLayer, #poiLayer, #archetypePinLayer, #bolideOverlayLayer, #inspectionPinLayer {
+#atlasLabelLayer, #poiLayer, #archetypePinLayer, #bolideOverlayLayer, #inspectionPinLayer, #surfaceInspectionPinLayer {
     position: absolute; top: 0; left: 0; right: 0; bottom: 0;
     pointer-events: none; overflow: hidden;
 }
@@ -69,6 +69,71 @@ button.bannerClose {
 #archetypePinLayer { z-index: 2; }
 #bolideOverlayLayer { z-index: 2; }
 #inspectionPinLayer { z-index: 2; }
+#surfaceInspectionPinLayer { z-index: 4; display: none; }
+#surfaceInspectionPin { position: absolute; pointer-events: none; width: 0; height: 0; }
+.surfaceInspectionPinRing {
+    position: absolute; left: -9dp; top: -9dp; width: 18dp; height: 18dp;
+    transform: rotate(45deg);
+    border: 2dp #ffba83; background-color: #0b0f1666;
+}
+.surfaceInspectionPinTickHorizontal {
+    position: absolute; left: -14dp; top: -1dp; width: 28dp; height: 2dp;
+    background-color: #88e0ced8;
+}
+.surfaceInspectionPinTickVertical {
+    position: absolute; left: -1dp; top: -14dp; width: 2dp; height: 28dp;
+    background-color: #88e0ced8;
+}
+.surfaceInspectionPinCenter {
+    position: absolute; left: -3dp; top: -3dp; width: 6dp; height: 6dp;
+    border-radius: 3dp; background-color: #ffffff; border: 1dp #0b0f16;
+}
+.surfaceInspectionPinTag {
+    position: absolute; display: inline-block; white-space: nowrap;
+    padding: 2dp 7dp; border-radius: 4dp;
+    background-color: #0b0f16eb; border: 1dp #ffba83d8;
+    font-family: "JetBrains Mono"; font-size: 10.5dp; font-weight: bold; line-height: 14dp;
+    color: #ffe2c6; pointer-events: none;
+}
+#surfaceInspectorOverlay {
+    display: none; position: absolute; left: 2.5%; right: 2.5%; bottom: 48dp; z-index: 5;
+    padding: 7dp 10dp 8dp 10dp;
+    background-color: #0b0f16eb; border: 1dp #354c5e; border-radius: 6dp;
+    color: #e6edf2; pointer-events: auto;
+}
+#surfaceInspectorHeader {
+    margin-bottom: 6dp; padding-bottom: 4dp; border-bottom: 1dp #223240; gap: 8dp;
+}
+#surfaceInspectorHeaderSummary {
+    font-size: 11dp; color: #b9ccd9; white-space: nowrap; overflow: hidden;
+}
+#surfaceInspectorActions { gap: 4dp; flex-shrink: 0; }
+#surfaceInspectorGrid { display: flex; align-items: stretch; gap: 9dp; }
+.surfaceInspectorColumn {
+    flex: 1 1 0; min-width: 0; padding-right: 9dp; border-right: 1dp #1e2e3b;
+}
+.surfaceInspectorColumn.surfaceInspectorColumnLast { padding-right: 0; border-right-width: 0; }
+.surfaceInspectorColumnTitle {
+    font-family: "JetBrains Mono"; font-size: 10dp; font-weight: bold; letter-spacing: 1.0dp;
+    color: #88e0ce; margin-bottom: 4dp; white-space: nowrap;
+}
+.surfaceInspectorRow {
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 6dp;
+    margin-bottom: 2dp; font-family: "JetBrains Mono"; font-size: 10dp; line-height: 13.5dp;
+}
+.surfaceInspectorKey { color: #879fae; flex-shrink: 0; white-space: nowrap; }
+.surfaceInspectorValue {
+    color: #e4eef5; text-align: right; min-width: 0; overflow: hidden; white-space: nowrap;
+}
+.surfaceInspectorValue.surfaceInspectorValueWrap {
+    white-space: normal; word-break: break-word;
+}
+.surfaceInspectorValue.surfaceInspectorAccent { color: #ffcf9e; font-weight: bold; }
+#surfaceInspectorFooter {
+    margin-top: 5dp; padding-top: 4dp; border-top: 1dp #1e2e3b;
+    font-family: "JetBrains Mono"; font-size: 9.5dp; line-height: 13dp;
+    color: #9ec5d8; white-space: nowrap; overflow: hidden;
+}
 .atlasLabel {
     position: absolute; font-family: Inter; font-size: 11dp; font-weight: bold;
     letter-spacing: 1.4dp; line-height: 15dp; white-space: nowrap;

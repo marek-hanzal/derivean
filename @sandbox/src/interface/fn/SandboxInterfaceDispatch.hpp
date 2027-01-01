@@ -68,6 +68,10 @@ inline void routeSandboxInterfaceClick(Rml::Event& event, const SandboxInterface
         callbacks.onResetPose();
     } else if (identifier == "action_captureScreenshot" && callbacks.onCaptureScreenshot) {
         callbacks.onCaptureScreenshot();
+    } else if (identifier == "surfaceInspectorClose" && callbacks.onCloseSurfaceInspector) {
+        callbacks.onCloseSurfaceInspector();
+    } else if (identifier == "surfaceInspectorCopy" && callbacks.onCopySurfaceInspector) {
+        callbacks.onCopySurfaceInspector();
     }
 }
 

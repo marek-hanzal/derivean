@@ -1,4 +1,4 @@
-// Cohesive desktop keyboard input router (256 lines): handles global overlays (Esc, Tab, F1, F3, F4, F5/F9, I),
+// Cohesive desktop keyboard input router (263 lines): handles global overlays (Esc, Tab, F1, F3, F4, F5/F9, I),
 // form field entry, 3D surface delegation, and orbital/flat-map navigation shortcuts.
 #include "input/keyboard/fn/DesktopKeys.hpp"
 #include "planet/service/PlanetControl.hpp"
@@ -49,6 +49,9 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
             panelVisibility_.mapLayersPanelVisible = false;
             panelVisibility_.archetypesPanelVisible = false;
             refreshMapOverlays();
+        } else if (panelVisibility_.surfaceInspectorVisible && panelVisibility_.surfaceModeActive &&
+                   !panelVisibility_.surfaceMapOverlayOpen) {
+            closeSurfaceInspector();
         } else if (inspectorVisible() && !panelVisibility_.surfaceModeActive) {
             showInspector(false);
         } else if (panelVisibility_.displayedRun != 0U) {
@@ -130,7 +133,11 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
     if (key == SDLK_I && !panelVisibility_.homeMenuVisible && !panelVisibility_.setupVisible &&
         panelVisibility_.globeAvailable) {
         if (!event.repeat) {
-            showInspector(!inspectorVisible());
+            if (panelVisibility_.surfaceModeActive && !panelVisibility_.surfaceMapOverlayOpen) {
+                toggleSurfaceInspector();
+            } else {
+                showInspector(!inspectorVisible());
+            }
         }
         return;
     }

@@ -1,4 +1,4 @@
-// Cohesive application-layer PlanetControl facade (280 lines): owns PlanetRun plus viewport, map-cache, surface,
+// Cohesive application-layer PlanetControl facade (308 lines): owns PlanetRun plus viewport, map-cache, surface,
 // flow, hazard, storage, and presentation states behind one synchronized command boundary.
 #pragma once
 
@@ -17,10 +17,14 @@
 #include "planet/schema/PlanetViewportState.hpp"
 #include "surface-bolides/fn/AdvanceLiveSurfaceBolides.hpp"
 #include "surface-explorer/schema/SurfaceMotion.hpp"
+#include "surface-inspection/constant/SurfaceInspectionConstants.hpp"
+#include "surface-inspection/schema/LiveMesoInspectionSampler.hpp"
+#include "surface-inspection/schema/SurfacePointInspectionReport.hpp"
 
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -147,6 +151,29 @@ class PlanetControl final {
     [[nodiscard]] Result jumpSurfaceDayTime();
     [[nodiscard]] Result stepSurfaceMotion(const engine::surfaceExplorer::SurfaceMotion& motion, double deltaSeconds);
 
+    void setLiveMesoInspectionSamplerProvider(
+        std::function<engine::surfaceInspection::LiveMesoInspectionSampler()> provider) noexcept;
+    [[nodiscard]] std::expected<engine::surfaceInspection::SurfacePointInspectionReport, std::string>
+    inspectSurfaceScreenPoint(
+        double screenNormalizedX, double screenNormalizedY,
+        double maximumDistanceMeters = engine::surfaceInspection::defaultSurfaceInspectionMaximumDistanceMeters,
+        std::optional<bool> showOverlay = std::nullopt);
+    [[nodiscard]] std::expected<engine::surfaceInspection::SurfacePointInspectionReport, std::string>
+    inspectSurfaceGeographicPoint(
+        double latitudeDegrees, double longitudeDegrees,
+        double maximumDistanceMeters = engine::surfaceInspection::defaultSurfaceInspectionMaximumDistanceMeters,
+        std::optional<bool> showOverlay = std::nullopt);
+    void setSurfaceInspectorVisible(bool visible);
+
+    [[nodiscard]] bool surfaceInspectorVisible() const noexcept {
+        return surfaceSession_.surface.surfaceInspectorVisible;
+    }
+
+    [[nodiscard]] std::shared_ptr<const engine::surfaceInspection::SurfacePointInspectionReport>
+    surfaceInspectionReport() const noexcept {
+        return surfaceSession_.surface.surfaceInspectionReport;
+    }
+
     [[nodiscard]] bool hasPendingSurfaceTimeTransition() const noexcept;
     [[nodiscard]] std::optional<std::string> takePendingSurfaceTimeTransitionError();
     [[nodiscard]] std::shared_ptr<core::WorkQueue> sharedInteractiveWorkQueue();
@@ -183,6 +210,7 @@ class PlanetControl final {
         std::shared_ptr<const engine::surfaceExplorer::LocalSignedDistanceCollisionField> field) noexcept {
         const bool validAuthoritativeGpuField =
             field != nullptr && field->isReady() && field->authoritativeGpuVolumetricField;
+        surfaceSession_.latestBandASignedDistanceField = field;
         if (surfaceSession_.surfaceCollision != nullptr) {
             surfaceSession_.surfaceCollision->setLocalSignedDistanceField(std::move(field));
         }

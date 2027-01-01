@@ -1,6 +1,7 @@
 #pragma once
 
 #include "surface-chart/constant/SurfaceChartResolution.hpp"
+#include "surface-explorer/schema/FarFieldSupportColumnSample.hpp"
 #include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
@@ -39,27 +40,30 @@ inline constexpr double farFieldAimSeaIceFreeboardThreshold = 0.05;
                       farFieldAimBandBBaseFilterWidthMeters, farFieldAimBandBMaximumFilterWidthMeters);
 }
 
-// Evaluates authoritative analytical archetype solid + fluid support elevation at any range (0.5 m .. 250 km) with zero
-// micro-clutter allocation, falling back to legacy continuous relief only for non-planetary reference surfaces.
-[[nodiscard]] inline double sampleFarFieldAimSupportElevationMeters(const SurfaceRelief* relief,
-                                                                    glm::dvec3 unitDirection, double radiusMeters,
-                                                                    double rayDistanceMeters,
-                                                                    std::uint32_t& hintTriangleIndexInOut) noexcept {
+// Evaluates authoritative analytical archetype solid-bed and liquid-surface support elevations at any range
+// (0.5 m .. 250 km) with zero micro-clutter allocation, falling back to legacy continuous relief only for
+// non-planetary reference surfaces.
+[[nodiscard]] inline FarFieldSupportColumnSample sampleFarFieldAimSupportColumn(
+    const SurfaceRelief* relief, glm::dvec3 unitDirection, double radiusMeters, double rayDistanceMeters,
+    std::uint32_t& hintTriangleIndexInOut) noexcept {
+    FarFieldSupportColumnSample column{};
     if (relief == nullptr) {
-        return 0.0;
+        return column;
     }
     if (!isPlanetarySurfaceTerrainEligible(relief)) {
         double continuousElevationMeters = 0.0;
         const SurfaceMaterialSample sample = sampleSurfaceReliefWithHint(
             *relief, unitDirection, hintTriangleIndexInOut, &continuousElevationMeters, nullptr, nullptr, true);
         const auto& ocean = sample.oceanSurfaceDecomposition;
-        double supportMeters = continuousElevationMeters;
+        column.solidElevationMeters = continuousElevationMeters;
         if (ocean.hasWater && std::isfinite(ocean.waterSurfaceReferenceElevationMeters)) {
-            supportMeters = std::max(supportMeters, ocean.waterSurfaceReferenceElevationMeters);
+            column.hasFluidSurface = true;
+            column.fluidSurfaceElevationMeters = ocean.waterSurfaceReferenceElevationMeters;
         }
-        return std::isfinite(supportMeters) ? supportMeters : 0.0;
+        return column;
     }
 
+    column.planetaryArchetypeSurface = true;
     const core::Vector3Double unitDirectionCore{unitDirection.x, unitDirection.y, unitDirection.z};
     const terrainArchetypes::WorldArchetypeContext archetypeContext =
         terrainArchetypes::sampleWorldArchetypeContextFromPlanetaryReliefDirect(
@@ -89,8 +93,8 @@ inline constexpr double farFieldAimSeaIceFreeboardThreshold = 0.05;
             solidElevationMeters = landSample.solidBedElevationMeters;
         }
     }
+    column.solidElevationMeters = solidElevationMeters;
 
-    double supportElevationMeters = solidElevationMeters;
     if (archetypeContext.hasWater && std::isfinite(archetypeContext.waterSurfaceReferenceElevationMeters)) {
         double fluidSurfaceElevationMeters = archetypeContext.waterSurfaceReferenceElevationMeters;
         const bool hasSeaIceFreeboard = archetypeContext.seaIceBlendWeight >= surfaceConsolidatedSeaIceThreshold ||
@@ -98,8 +102,45 @@ inline constexpr double farFieldAimSeaIceFreeboardThreshold = 0.05;
         if (hasSeaIceFreeboard && std::isfinite(archetypeContext.seaIceFreeboardDeltaMeters)) {
             fluidSurfaceElevationMeters += std::max(0.0, archetypeContext.seaIceFreeboardDeltaMeters);
         }
-        supportElevationMeters = std::max(supportElevationMeters, fluidSurfaceElevationMeters);
+        column.hasFluidSurface = true;
+        column.fluidSurfaceElevationMeters = fluidSurfaceElevationMeters;
     }
+    return column;
+}
+
+// Intersects a planetary ray with the outer relief bounding sphere at radiusMeters + outerReliefMeters.
+[[nodiscard]] inline bool intersectOuterReliefSphere(double radiusMeters, double originElevationMeters,
+                                                     double outerReliefMeters, double radialProjection,
+                                                     double minimumRayDistanceMeters, double& nearDistanceMetersOut,
+                                                     double& farDistanceMetersOut) noexcept {
+    const double linearCoefficient = (radiusMeters + originElevationMeters) * radialProjection;
+    const double constantTerm =
+        (originElevationMeters - outerReliefMeters) * (2.0 * radiusMeters + originElevationMeters + outerReliefMeters);
+    const double discriminant = linearCoefficient * linearCoefficient - constantTerm;
+    if (!std::isfinite(discriminant) || discriminant < 0.0) {
+        return false;
+    }
+    const double squareRootDiscriminant = std::sqrt(discriminant);
+    if (linearCoefficient >= 0.0) {
+        nearDistanceMetersOut = -linearCoefficient - squareRootDiscriminant;
+        const double denominator = linearCoefficient + squareRootDiscriminant;
+        farDistanceMetersOut = denominator > 0.0 ? (-constantTerm / denominator) : 0.0;
+    } else {
+        farDistanceMetersOut = -linearCoefficient + squareRootDiscriminant;
+        nearDistanceMetersOut = constantTerm / farDistanceMetersOut;
+    }
+    return std::isfinite(nearDistanceMetersOut) && std::isfinite(farDistanceMetersOut) &&
+           farDistanceMetersOut > minimumRayDistanceMeters;
+}
+
+// Combined solid + fluid support elevation (the higher interface) used by aim-teleport landing.
+[[nodiscard]] inline double sampleFarFieldAimSupportElevationMeters(const SurfaceRelief* relief,
+                                                                    glm::dvec3 unitDirection, double radiusMeters,
+                                                                    double rayDistanceMeters,
+                                                                    std::uint32_t& hintTriangleIndexInOut) noexcept {
+    const double supportElevationMeters =
+        sampleFarFieldAimSupportColumn(relief, unitDirection, radiusMeters, rayDistanceMeters, hintTriangleIndexInOut)
+            .supportElevationMeters();
     return std::isfinite(supportElevationMeters) ? supportElevationMeters : 0.0;
 }
 

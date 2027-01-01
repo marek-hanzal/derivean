@@ -119,6 +119,34 @@ nlohmann::json invokeSandboxMcpTool(const nlohmann::json& parameters, const Sand
         }
         return detail::makeSandboxToolSuccess(std::move(captureResult));
     }
+    if (toolName == "game_inspect_surface_point") {
+        static const std::set<std::string_view> allowedKeys{
+            "screenNormalizedX", "screenNormalizedY",     "latitudeDegrees",
+            "longitudeDegrees",  "maximumDistanceMeters", "showOverlay",
+        };
+        if (!detail::validateSandboxAllowedKeys(arguments, allowedKeys, errorMessage)) {
+            return detail::makeSandboxToolError(errorMessage);
+        }
+        for (const char* numericKey : {"screenNormalizedX", "screenNormalizedY", "latitudeDegrees", "longitudeDegrees",
+                                       "maximumDistanceMeters"}) {
+            static_cast<void>(detail::readSandboxFiniteNumber(arguments, numericKey, errorMessage));
+            if (!errorMessage.empty()) {
+                return detail::makeSandboxToolError(errorMessage);
+            }
+        }
+        static_cast<void>(detail::readSandboxBoolean(arguments, "showOverlay", errorMessage));
+        if (!errorMessage.empty()) {
+            return detail::makeSandboxToolError(errorMessage);
+        }
+        if (!tools.inspectSurfacePoint) {
+            return detail::makeSandboxToolError("Surface inspection is unavailable.");
+        }
+        auto inspected = tools.inspectSurfacePoint(arguments);
+        if (!inspected) {
+            return detail::makeSandboxToolError(inspected.error());
+        }
+        return detail::makeSandboxToolSuccess(std::move(*inspected));
+    }
     return nullptr;
 }
 

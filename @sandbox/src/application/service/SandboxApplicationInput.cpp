@@ -1,3 +1,5 @@
+// Cohesive sandbox SDL input handler (253 lines): owns pointer lock, keyboard hotkeys, Surface Inspector
+// click-to-pick routing, mouse wheel cruise scaling, and camera look deltas for SandboxApplication.
 #include "application/service/SandboxApplication.hpp"
 
 #include "device/fn/WindowViewportMetrics.hpp"
@@ -7,7 +9,7 @@
 namespace derivean::sandbox {
 
 void SandboxApplication::acquirePointerLock(SDL_Window* window) noexcept {
-    if (pointerLocked_ || window == nullptr) {
+    if (pointerLocked_ || surfaceInspectorVisible_ || window == nullptr) {
         return;
     }
     if (!SDL_SetWindowRelativeMouseMode(window, true)) {
@@ -50,7 +52,9 @@ void SandboxApplication::handleInteractiveKeyDown(const SDL_KeyboardEvent& keyEv
                                                   bool hideUserInterface, bool& runningInOut) {
     const SDL_Keycode key = keyEvent.key;
     if (key == SDLK_ESCAPE) {
-        if (pointerLocked_) {
+        if (surfaceInspectorVisible_) {
+            closeSurfaceInspector();
+        } else if (pointerLocked_) {
             releasePointerLock(window);
         } else {
             runningInOut = false;
@@ -85,6 +89,8 @@ void SandboxApplication::handleInteractiveKeyDown(const SDL_KeyboardEvent& keyEv
     if (key >= SDLK_1 && key <= SDLK_9) {
         const auto sceneIndex = static_cast<std::size_t>(key - SDLK_1);
         if (sceneIndex < sandboxSceneCount && world_.selectScene(sceneIndex)) {
+            surfaceInspectorVisible_ = false;
+            surfaceInspectionReport_.reset();
             synchronizeInterface();
             showToast("Teleported to " + std::string(world_.activeSceneDescriptor().displayName));
         }
@@ -92,6 +98,8 @@ void SandboxApplication::handleInteractiveKeyDown(const SDL_KeyboardEvent& keyEv
     }
     if (key == SDLK_0 && sandboxSceneCount >= 10U) {
         if (world_.selectScene(9U)) {
+            surfaceInspectorVisible_ = false;
+            surfaceInspectionReport_.reset();
             synchronizeInterface();
             showToast("Teleported to " + std::string(world_.activeSceneDescriptor().displayName));
         }
@@ -99,6 +107,9 @@ void SandboxApplication::handleInteractiveKeyDown(const SDL_KeyboardEvent& keyEv
     }
 
     switch (key) {
+    case SDLK_I:
+        toggleSurfaceInspector(window);
+        break;
     case SDLK_TAB:
         if (!hideUserInterface && userInterfaceInitialized_) {
             userInterface_.setDrawerVisible(!userInterface_.drawerVisible());
@@ -203,10 +214,17 @@ void SandboxApplication::handleInteractiveEvent(const SDL_Event& event, SDL_Wind
         if (pointerLocked_) {
             return;
         }
-        if (userInterfaceInitialized_ && userInterface_.isPointInsideDrawer(event.button.x, hideUserInterface)) {
+        const bool insideInteractiveUi =
+            userInterfaceInitialized_ &&
+            (userInterface_.isPointInsideDrawer(event.button.x, hideUserInterface) ||
+             (surfaceInspectorVisible_ &&
+              userInterface_.isPointInsideSurfaceInspector(event.button.x, event.button.y, hideUserInterface)));
+        if (insideInteractiveUi) {
             drawerCapturedPointer_ = true;
             userInterface_.processPointerMotion(event.button.x, event.button.y);
             userInterface_.processMouseButton(0, true);
+        } else if (surfaceInspectorVisible_) {
+            inspectSurfaceAtLogicalPoint(event.button.x, event.button.y, hideUserInterface);
         } else {
             acquirePointerLock(window);
         }

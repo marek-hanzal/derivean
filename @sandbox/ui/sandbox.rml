@@ -84,7 +84,41 @@
             <div id="notificationBannerText"></div>
         </div>
 
-        <div id="controlsHintBar">Click 3D Look · WASD Move · 2×Space Fly · [ ] Speed · 1–0 Islands · F4 Clay · Tab Panel · F12 Shot · Esc Unlock</div>
+        <div id="surfaceInspectionPinLayer"></div>
+
+        <div id="surfaceInspectorOverlay">
+            <div id="surfaceInspectorHeader">
+                <div id="surfaceInspectorTitleRow">
+                    <div class="eyebrowLabel">SURFACE INSPECTOR</div>
+                    <div id="surfaceInspectorHeaderSummary" class="telemetryMono"></div>
+                </div>
+                <div id="surfaceInspectorActions">
+                    <button id="surfaceInspectorCopy" class="surfaceInspectorChip">Copy</button>
+                    <button id="surfaceInspectorClose" class="surfaceInspectorClose">×</button>
+                </div>
+            </div>
+            <div id="surfaceInspectorGrid">
+                <div class="surfaceInspectorColumn">
+                    <div class="surfaceInspectorColumnTitle">1. LOCATION &amp; MESH</div>
+                    <div id="surfaceInspectorColumnLocation"></div>
+                </div>
+                <div class="surfaceInspectorColumn">
+                    <div class="surfaceInspectorColumnTitle">2. MESO &amp; ARCHETYPE</div>
+                    <div id="surfaceInspectorColumnGeology"></div>
+                </div>
+                <div class="surfaceInspectorColumn">
+                    <div class="surfaceInspectorColumnTitle">3. MATERIAL &amp; STATE</div>
+                    <div id="surfaceInspectorColumnMaterial"></div>
+                </div>
+                <div class="surfaceInspectorColumn surfaceInspectorColumnLast">
+                    <div class="surfaceInspectorColumnTitle">4. CATALOG / REPRO</div>
+                    <div id="surfaceInspectorColumnIsolation"></div>
+                </div>
+            </div>
+            <div id="surfaceInspectorFooter" class="telemetryMono"></div>
+        </div>
+
+        <div id="controlsHintBar">Click 3D Look · WASD Move · 2×Space Fly · [ ] Speed · I Inspect · 1–0 Islands · F4 Clay · Tab Panel · F12 Shot · Esc Unlock</div>
     </div>
 </body>
 </rml>

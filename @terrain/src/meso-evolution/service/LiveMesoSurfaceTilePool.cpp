@@ -1,9 +1,10 @@
 // Cohesive RAII lifecycle, lazy allocation, 2x2 world-locked slot scheduling, and CPU 64x64 heightfield queries
-// (684 lines; cohesive single owner for LiveMesoSurfaceTilePool slot state, generation tracking, and queries).
+// (757 lines; cohesive single owner for LiveMesoSurfaceTilePool slot state, generation tracking, and queries).
 // GPU compute pass recording and async readback harvesting live in LiveMesoSurfaceTilePoolPasses.cpp.
 #include "meso-evolution/service/LiveMesoSurfaceTilePool.hpp"
 
 #include "meso-evolution/fn/CompilePlanetaryMesoTileRecipe.hpp"
+#include "meso-evolution/fn/InspectLiveMesoRecipe.hpp"
 #include "meso-evolution/fn/LiveMesoTilePoolGpuHelpers.hpp"
 #include "meso-evolution/fn/SamplePlanetaryMesoSeedGrid.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
@@ -232,6 +233,7 @@ void LiveMesoSurfaceTilePool::shutdown() noexcept {
             detail::releaseGpuBuffer(gpuDevice_, slot.readbackGpuBuffer);
             detail::releaseGpuTransferBuffer(gpuDevice_, slot.readbackDownloadBuffer);
             slot.valid = false;
+            slot.hasCompiledRecipe = false;
             slot.hasSubaerialEvolution = false;
             slot.hasCpuElevation = false;
             slot.hasGpuReadback = false;
@@ -281,6 +283,7 @@ void LiveMesoSurfaceTilePool::shutdown() noexcept {
 void LiveMesoSurfaceTilePool::invalidateAllTiles() noexcept {
     for (CachedTileSlot& slot : slots_) {
         slot.valid = false;
+        slot.hasCompiledRecipe = false;
         slot.hasSubaerialEvolution = false;
         slot.hasCpuElevation = false;
         slot.hasGpuReadback = false;
@@ -471,6 +474,8 @@ LiveMesoTilePoolFrameResult LiveMesoSurfaceTilePool::updateAndBakeFrame(
         lastBakeMilliseconds_ = std::chrono::duration<double, std::milli>(endClock - startClock).count();
 
         slot.tileKey = tileKey;
+        slot.compiledRecipe = recipe;
+        slot.hasCompiledRecipe = true;
         slot.lastUsedFrame = frameCounter_;
         slot.valid = true;
         slot.hasSubaerialEvolution = hasSubaerialEvolution;
@@ -679,6 +684,74 @@ bool LiveMesoSurfaceTilePool::queryGroundElevationDeltaEnvelopeMeters(
     minimumDeltaMetersOut = minimumDelta;
     maximumDeltaMetersOut = maximumDelta;
     return true;
+}
+
+bool LiveMesoSurfaceTilePool::inspectPoint(double chartEastMeters, double chartSouthMeters,
+                                           engine::surfaceInspection::LiveMesoInspectionSample& sampleOut) const {
+    sampleOut = {};
+    const double innerSpan = static_cast<double>(liveMesoTileInnerSpanMeters);
+    const auto tileEast = static_cast<std::int32_t>(std::floor(chartEastMeters / innerSpan));
+    const auto tileSouth = static_cast<std::int32_t>(std::floor(chartSouthMeters / innerSpan));
+    sampleOut.tileEastIndex = tileEast;
+    sampleOut.tileSouthIndex = tileSouth;
+    sampleOut.status = engine::surfaceInspection::MesoTileInspectionStatus::OutsideActivePool;
+    if (!active_ || !planetaryResourcesAllocated_) {
+        return false;
+    }
+
+    for (std::uint32_t quadrantIndex = 0U; quadrantIndex < 4U; ++quadrantIndex) {
+        const std::uint32_t slotIndex = activeQuadrantSlotIndices_[quadrantIndex];
+        if (slotIndex >= liveMesoTileSlotCount || !slots_[slotIndex].valid || !slots_[slotIndex].hasCpuElevation) {
+            continue;
+        }
+        const CachedTileSlot& slot = slots_[slotIndex];
+        if (slot.tileKey.tileEastIndex != tileEast || slot.tileKey.tileSouthIndex != tileSouth) {
+            continue;
+        }
+
+        double evolvedElevationMeters = 0.0;
+        double elevationDeltaMeters = 0.0;
+        if (!sampleCpuEnvelopeChannel(chartEastMeters, chartSouthMeters, 3, evolvedElevationMeters)) {
+            return false;
+        }
+        static_cast<void>(sampleCpuEnvelopeChannel(chartEastMeters, chartSouthMeters, 1, elevationDeltaMeters));
+        sampleOut.status = (slot.hasSubaerialEvolution && slot.hasGpuReadback)
+                               ? engine::surfaceInspection::MesoTileInspectionStatus::LiveBaked
+                               : engine::surfaceInspection::MesoTileInspectionStatus::SeedOnly;
+        sampleOut.evolvedElevationMeters = evolvedElevationMeters;
+        sampleOut.elevationDeltaMeters = elevationDeltaMeters;
+        sampleOut.seedElevationMeters = evolvedElevationMeters - elevationDeltaMeters;
+        if (slot.hasCompiledRecipe) {
+            sampleOut.activeOperators = summarizeActiveMesoOperators(slot.compiledRecipe);
+            const MatchedCatalogMesoRecipe matched =
+                matchNearestCatalogMesoRecipe(slot.compiledRecipe, slot.hasSubaerialEvolution);
+            sampleOut.recipeLabel = matched.recipeLabel;
+            sampleOut.nearestCatalogRecipeName = matched.nearestCatalogRecipeName;
+            sampleOut.catalogSpecimenIdentifier = matched.catalogSpecimenIdentifier;
+            sampleOut.nearestCatalogRecipeSimilarity = matched.similarity;
+        }
+        return true;
+    }
+    return false;
+}
+
+engine::surfaceInspection::LiveMesoInspectionSampler LiveMesoSurfaceTilePool::makeInspectionSampler() const noexcept {
+    if (!active_ || !planetaryResourcesAllocated_) {
+        return {};
+    }
+    return engine::surfaceInspection::LiveMesoInspectionSampler{
+        .context = this,
+        .sampleElevationDeltaMeters = [](const void* context, double chartEastMeters, double chartSouthMeters,
+                                         double& elevationDeltaMetersOut) noexcept -> bool {
+            return static_cast<const LiveMesoSurfaceTilePool*>(context)->sampleGroundElevationDeltaMeters(
+                chartEastMeters, chartSouthMeters, elevationDeltaMetersOut);
+        },
+        .inspectPoint = [](const void* context, double chartEastMeters, double chartSouthMeters,
+                           engine::surfaceInspection::LiveMesoInspectionSample& sampleOut) -> bool {
+            return static_cast<const LiveMesoSurfaceTilePool*>(context)->inspectPoint(chartEastMeters, chartSouthMeters,
+                                                                                      sampleOut);
+        },
+    };
 }
 
 } // namespace derivean::terrain::meso_evolution

@@ -77,6 +77,8 @@ bool SandboxApplication::initializeGraphicsAndSubsystems(SDL_Window* window, std
         if (auto outcome = world_.selectScene(sceneIndex); !outcome) {
             showToast(outcome.error(), true);
         } else {
+            surfaceInspectorVisible_ = false;
+            surfaceInspectionReport_.reset();
             synchronizeInterface();
             showToast("Teleported to " + std::string(world_.activeSceneDescriptor().displayName));
         }
@@ -119,6 +121,12 @@ bool SandboxApplication::initializeGraphicsAndSubsystems(SDL_Window* window, std
     };
     callbacks.onCaptureScreenshot = [this]() {
         triggerInteractiveScreenshot(activeOptions_.hideUserInterface);
+    };
+    callbacks.onCloseSurfaceInspector = [this]() {
+        closeSurfaceInspector();
+    };
+    callbacks.onCopySurfaceInspector = [this]() {
+        copySurfaceInspectionReport();
     };
 
     if (!hideUserInterface) {
@@ -164,6 +172,10 @@ SandboxMcpTools SandboxApplication::buildMcpTools(bool headlessMode) {
             [this](bool hideUserInterface) {
                 return captureMcpScreenshot(hideUserInterface || activeOptions_.hideUserInterface);
             },
+        .inspectSurfacePoint =
+            [this](const nlohmann::json& arguments) {
+                return handleInspectSurfacePointMcp(arguments);
+            },
     };
 }
 
@@ -185,6 +197,8 @@ int SandboxApplication::runHeadlessMcp(const SandboxRuntimeOptions& /*options*/)
 void SandboxApplication::synchronizeInterface() {
     if (userInterfaceInitialized_) {
         userInterface_.synchronizeWorldState(world_);
+        userInterface_.updateSurfaceInspector(surfaceInspectionReport_ ? &*surfaceInspectionReport_ : nullptr,
+                                              surfaceInspectorVisible_, world_, activeOptions_.hideUserInterface);
     }
 }
 

@@ -40,7 +40,8 @@ namespace derivean::application::ui {
         if (identifier == "details" || identifier == "timeline" || identifier == "setup" || identifier == "guide" ||
             identifier == "pauseMenu" || identifier == "storageNotice" || identifier == "feedback" ||
             identifier == "legendPanel" || identifier == "mapLayersPanel" || identifier == "archetypesPanel" ||
-            identifier == "poiPopover" || identifier == "bolidePopover" || identifier == "archetypePopover") {
+            identifier == "poiPopover" || identifier == "bolidePopover" || identifier == "archetypePopover" ||
+            identifier == "surfaceInspectorOverlay") {
             return true;
         }
     }

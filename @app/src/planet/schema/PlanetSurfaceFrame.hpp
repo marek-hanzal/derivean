@@ -8,6 +8,7 @@
 #include "surface-bolides/schema/DynamicSurfaceVoxelInstance.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
+#include "surface-inspection/schema/SurfacePointInspectionReport.hpp"
 #include "surface-location-marker/schema/SurfaceLocationMarker.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 
@@ -52,6 +53,8 @@ struct PlanetSurfaceFrame {
     std::size_t activeVolumetricPlumeCount = 0U;
     std::optional<engine::surfaceBolides::ActiveInboundBolideWarning> activeInboundBolide{};
     std::optional<engine::seismicMechanics::ActiveFaultForecast> nearestActiveFault{};
+    bool surfaceInspectorVisible = false;
+    std::shared_ptr<const engine::surfaceInspection::SurfacePointInspectionReport> surfaceInspectionReport;
 };
 
 } // namespace derivean::application

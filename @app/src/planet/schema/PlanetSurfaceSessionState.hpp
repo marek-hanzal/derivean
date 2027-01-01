@@ -1,12 +1,15 @@
 #pragma once
 
 #include "planet/schema/PlanetSurfaceFrame.hpp"
+#include "surface-inspection/schema/LiveMesoInspectionSampler.hpp"
+#include "surface-player-collision/schema/LocalSignedDistanceCollisionField.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 #include "surface-session/schema/SurfaceTimeTransitionState.hpp"
 
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -40,6 +43,8 @@ struct PlanetSurfaceSessionState {
     bool hasHorizontalMotionTimestamp = false;
     engine::surfaceSession::SurfaceTimeTransitionRequest pendingTimeTransition{};
     std::optional<std::string> pendingTimeTransitionError{};
+    std::function<engine::surfaceInspection::LiveMesoInspectionSampler()> liveMesoSamplerProvider;
+    std::shared_ptr<const engine::surfaceExplorer::LocalSignedDistanceCollisionField> latestBandASignedDistanceField;
 };
 
 } // namespace derivean::application

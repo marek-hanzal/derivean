@@ -10,14 +10,17 @@
 #include "scene/schema/SandboxRuntimeOptions.hpp"
 #include "scene/service/SandboxWorldController.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
+#include "surface-inspection/schema/SurfacePointInspectionReport.hpp"
 
 #include <SDL3/SDL.h>
 #include <bitset>
 #include <chrono>
 #include <cstdint>
 #include <deque>
+#include <expected>
 #include <filesystem>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <string>
 
 namespace derivean::sandbox {
@@ -61,6 +64,15 @@ class SandboxApplication final {
 
     void acquirePointerLock(SDL_Window* window) noexcept;
     void releasePointerLock(SDL_Window* window) noexcept;
+    void toggleSurfaceInspector(SDL_Window* window);
+    void closeSurfaceInspector();
+    void copySurfaceInspectionReport();
+    void inspectSurfaceAtLogicalPoint(float logicalCoordinateX, float logicalCoordinateY, bool hideUserInterface);
+    [[nodiscard]] std::expected<engine::surfaceInspection::SurfacePointInspectionReport, std::string>
+    inspectSurfacePoint(bool geographicMode, double firstCoordinate, double secondCoordinate,
+                        double maximumDistanceMeters, std::optional<bool> showOverlay);
+    [[nodiscard]] std::expected<nlohmann::json, std::string> handleInspectSurfacePointMcp(
+        const nlohmann::json& arguments);
     [[nodiscard]] engine::surfaceExplorer::SurfaceMotion buildActiveSurfaceMotion() const noexcept;
     void handleInteractiveEvent(const SDL_Event& event, SDL_Window* window, bool hideUserInterface, bool& runningInOut);
     void handleInteractiveKeyDown(const SDL_KeyboardEvent& keyEvent, SDL_Window* window, bool hideUserInterface,
@@ -81,6 +93,8 @@ class SandboxApplication final {
     bool userInterfaceInitialized_ = false;
     bool pointerLocked_ = false;
     bool drawerCapturedPointer_ = false;
+    bool surfaceInspectorVisible_ = false;
+    std::optional<engine::surfaceInspection::SurfacePointInspectionReport> surfaceInspectionReport_{};
     bool pendingSurfaceJump_ = false;
     std::uint64_t lastSpacePressNanoseconds_ = 0U;
     std::bitset<SDL_SCANCODE_COUNT> heldScancodes_{};

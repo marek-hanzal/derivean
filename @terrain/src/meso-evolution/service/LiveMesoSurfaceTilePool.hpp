@@ -2,11 +2,14 @@
 
 #include "meso-evolution/constant/PlanetaryMesoTileConstants.hpp"
 #include "meso-evolution/schema/LiveMesoSurfaceTilePoolBindings.hpp"
+#include "meso-evolution/schema/MesoEvolutionRecipe.hpp"
 #include "meso-evolution/schema/PlanetaryMesoSeedGrid.hpp"
 #include "meso-evolution/schema/PlanetaryMesoTileKey.hpp"
 #include "meso-evolution/service/MesoSurfaceEvolutionPipeline.hpp"
 #include "sparse-sdf/schema/SparseSdfGridUniforms.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
+#include "surface-inspection/schema/LiveMesoInspectionSample.hpp"
+#include "surface-inspection/schema/LiveMesoInspectionSampler.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -58,7 +61,18 @@ class LiveMesoSurfaceTilePool final {
     [[nodiscard]] LiveMesoSurfaceTilePoolBindings bindings() const noexcept;
 
     [[nodiscard]] bool hasPendingProgressiveTiles() const noexcept {
-        return active_ && pendingTileCount_ > 0U;
+        if (!active_) {
+            return false;
+        }
+        if (pendingTileCount_ > 0U) {
+            return true;
+        }
+        for (const CachedTileSlot& slot : slots_) {
+            if (slot.valid && (slot.pendingDownload || slot.downloadInFlight)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
@@ -76,9 +90,15 @@ class LiveMesoSurfaceTilePool final {
                                                                double& minimumDeltaMetersOut,
                                                                double& maximumDeltaMetersOut) const noexcept;
 
+    // Pure read-only surface inspection query over the resident 2x2 tile cache (zero GPU mutation).
+    [[nodiscard]] bool inspectPoint(double chartEastMeters, double chartSouthMeters,
+                                    engine::surfaceInspection::LiveMesoInspectionSample& sampleOut) const;
+    [[nodiscard]] engine::surfaceInspection::LiveMesoInspectionSampler makeInspectionSampler() const noexcept;
+
   private:
     struct CachedTileSlot {
         PlanetaryMesoTileKey tileKey{};
+        MesoEvolutionRecipe compiledRecipe{};
         std::uint64_t lastUsedFrame = 0U;
         std::uint64_t activeGeneration = 0U;
         std::uint64_t inFlightReadbackGeneration = 0U;
@@ -89,6 +109,7 @@ class LiveMesoSurfaceTilePool final {
         // z = maximumDeltaMeters, w = centerSignedElevationMeters.
         std::array<glm::vec4, liveMesoReadbackDimension * liveMesoReadbackDimension> cpuElevationEnvelope64x64{};
         bool valid = false;
+        bool hasCompiledRecipe = false;
         bool hasSubaerialEvolution = false;
         bool hasCpuElevation = false;
         bool hasGpuReadback = false;

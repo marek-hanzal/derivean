@@ -19,6 +19,7 @@ struct HudPanelVisibilityState {
     bool archetypesPanelVisible = false;
     bool atlasLabelsVisible = false;
     bool inspectorVisible = false;
+    bool surfaceInspectorVisible = false;
     bool performanceOverlayVisible = false;
     bool clayGeometryMode = false;
     std::uint64_t displayedRun = 0U;

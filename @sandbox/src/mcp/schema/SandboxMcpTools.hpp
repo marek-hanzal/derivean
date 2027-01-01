@@ -2,8 +2,10 @@
 
 #include "scene/service/SandboxWorldController.hpp"
 
+#include <expected>
 #include <functional>
 #include <nlohmann/json.hpp>
+#include <string>
 
 namespace derivean::sandbox {
 
@@ -13,6 +15,7 @@ struct SandboxMcpTools {
     std::function<bool()> isSidebarVisible;
     std::function<void(bool)> setSidebarVisible;
     std::function<nlohmann::json(bool hideUserInterface)> captureScreenshot;
+    std::function<std::expected<nlohmann::json, std::string>(const nlohmann::json&)> inspectSurfacePoint;
 };
 
 } // namespace derivean::sandbox

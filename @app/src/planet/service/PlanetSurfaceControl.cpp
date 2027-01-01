@@ -160,6 +160,8 @@ PlanetControl::Result PlanetControl::leaveLocalSurface() {
     surface.active = false;
     surface.mapOverlayOpen = false;
     surface.flatMap = false;
+    surface.surfaceInspectorVisible = false;
+    surface.surfaceInspectionReport.reset();
     ++surfaceSession_.surfaceRevision;
     presentation_.prepared.reset();
     return {};
@@ -189,6 +191,8 @@ PlanetControl::Result PlanetControl::setSurfaceMapOverlay(bool open) {
             viewport_.view = engine::planetView::clampFlatMapView(viewport_.view, currentViewportAspectRatio());
         }
         surface.flatMap = viewport_.view.flatMap;
+        surface.surfaceInspectorVisible = false;
+        surface.surfaceInspectionReport.reset();
     } else {
         surface.flatMap = false;
     }

@@ -13,9 +13,9 @@ void DiagnosticHud::updateLayout() {
     const bool home = visibility.setupVisible && !visibility.customSetup;
     const bool inThreeDimensionalSurface = visibility.surfaceModeActive && !visibility.surfaceMapOverlayOpen;
     const bool hideChromeForSurface = inThreeDimensionalSurface && !visibility.setupVisible;
-    const auto viewport =
-        computePlanetViewport(viewportWidthPixels_, viewportHeightPixels_, displayDensityScale_,
-                              visibility.inspectorVisible || visibility.helpVisible, hideChromeForSurface);
+    const auto viewport = computePlanetViewport(
+        viewportWidthPixels_, viewportHeightPixels_, displayDensityScale_,
+        (!inThreeDimensionalSurface && visibility.inspectorVisible) || visibility.helpVisible, hideChromeForSurface);
     document.SetClass("home", home);
     const float width = static_cast<float>(viewportWidthPixels_) / displayDensityScale_;
     document.SetClass("narrow", width < 768.0f);
@@ -64,7 +64,8 @@ void DiagnosticHud::updateLayout() {
     show(document, "toggleArchetypesPanel", !inThreeDimensionalSurface);
     show(document, "crosshair",
          inThreeDimensionalSurface && visibility.globeAvailable && !visibility.setupVisible &&
-             !visibility.helpVisible && !visibility.homeMenuVisible && !archiveBrowser_.visible);
+             !visibility.helpVisible && !visibility.homeMenuVisible && !archiveBrowser_.visible &&
+             !visibility.surfaceInspectorVisible);
     show(document, "localTerrainStatus",
          inThreeDimensionalSurface && visibility.globeAvailable && !visibility.setupVisible);
     const bool showNavigation = visibility.globeAvailable && visibility.interactive && !hideChromeForSurface;
@@ -88,7 +89,11 @@ void DiagnosticHud::updateLayout() {
     show(document, "shortcutStrip", showNavigation);
     show(document, "timeline", !visibility.setupVisible && visibility.displayedRun != 0U && !hideChromeForSurface);
     show(document, "transport", visibility.interactive);
-    show(document, "details", inspectorVisible() && !visibility.setupVisible);
+    show(document, "details", inspectorVisible() && !visibility.setupVisible && !inThreeDimensionalSurface);
+    if (!inThreeDimensionalSurface || visibility.setupVisible || !visibility.surfaceInspectorVisible) {
+        show(document, "surfaceInspectorOverlay", false);
+        show(document, "surfaceInspectionPinLayer", false);
+    }
     element(document, "guide").SetClass("setupDetails", visibility.setupVisible);
     element(document, "guide").SetClass("fullHeight", hideChromeForSurface);
     show(document, "inspection", visibility.globeAvailable);
@@ -100,7 +105,8 @@ void DiagnosticHud::updateLayout() {
     }
     refreshMapOverlays(false);
     if (!inThreeDimensionalSurface || visibility.setupVisible || visibility.helpVisible || visibility.homeMenuVisible ||
-        archiveBrowser_.visible || inspectorVisible()) {
+        archiveBrowser_.visible || visibility.surfaceInspectorVisible ||
+        (!inThreeDimensionalSurface && inspectorVisible())) {
         releaseSurfacePointerLock();
     } else if (visibility.globeAvailable) {
         acquireSurfacePointerLock();

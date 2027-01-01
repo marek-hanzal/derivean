@@ -2,6 +2,8 @@
 
 #include "surface-chart/constant/SurfaceChartResolution.hpp"
 
+#include <numbers>
+
 namespace derivean::engine::surfaceExplorer {
 
 inline constexpr double walkMetersPerSecond = 4.6;
@@ -13,6 +15,9 @@ inline constexpr double flightStopSpeedMetersPerSecond = 0.05;
 inline constexpr double flightMinimumGroundClearanceMeters = 2.0;
 inline constexpr double maximumFlightSubstepSeconds = 0.05;
 inline constexpr double eyeHeightMeters = 1.65;
+// Single owner of the 3D surface camera vertical field of view shared by the renderer projection, screen-ray
+// unprojection, and projected inspection pins.
+inline constexpr double surfaceCameraVerticalFieldOfViewRadians = 62.0 * std::numbers::pi / 180.0;
 // Physical maximum stair climb height [meters]. Derives layer count from surfaceCellsPerMeter so 0.25 m voxels
 // climb 1 layer (0.25 m) and 0.125 m voxels climb 3 layers (0.375 m) while taller ledges drop under gravity.
 inline constexpr double maximumWalkingStepHeightMeters = 0.375;

@@ -11,7 +11,17 @@ namespace derivean::application {
 struct DesktopScene {
     DesktopScene() {
         surfaceRenderer.setSharedWorkQueue(planet.sharedInteractiveWorkQueue());
+        planet.setLiveMesoInspectionSamplerProvider([this]() noexcept {
+            return surfaceRenderer.liveMesoInspectionSampler();
+        });
     }
+
+    ~DesktopScene() {
+        planet.setLiveMesoInspectionSamplerProvider({});
+    }
+
+    DesktopScene(const DesktopScene&) = delete;
+    DesktopScene& operator=(const DesktopScene&) = delete;
 
     PlanetControl planet;
     PlanetControl::Frame prepared;
@@ -21,6 +31,7 @@ struct DesktopScene {
     bool renderResourcesInitialized = false;
 
     void releaseRenderResources() noexcept {
+        planet.setLiveMesoInspectionSamplerProvider({});
         surfaceRenderer.release();
         globeBuffers.release();
         skyTextures.release();

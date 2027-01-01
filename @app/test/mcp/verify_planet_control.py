@@ -36,6 +36,7 @@ NATIVE_TOOLS = {
     "game_enter_surface",
     "game_leave_surface",
     "game_move_surface",
+    "game_inspect_surface_point",
 }
 # Use a 10 s interval for the socket checks with fast subdivision level 1 (42 Voronoi columns).
 START = {"seed": "0", "surfaceRefinements": 1, "stepCount": "14415511680000000", "targetStep": "0"}
@@ -309,6 +310,12 @@ def verify_surface_landing_unlock_contract(client, previous_run):
     entered = client.call("game_enter_surface", {"flying": False, "yawRadians": 0.5, "pitchRadians": -0.1})
     assert entered["surface"]["active"] is True and entered["surface"]["flying"] is False, entered["surface"]
     assert entered["surface"]["streamedChunkCount"] > 50, entered["surface"]
+    inspected = client.call("game_inspect_surface_point", {"showOverlay": True})
+    assert inspected["hit"] is True and inspected["overlayVisible"] is True, inspected
+    assert "locationAndMesh" in inspected and "geologyAndMeso" in inspected, inspected
+    assert "materialAndState" in inspected and "isolationKeys" in inspected, inspected
+    closed_overlay = client.call("game_inspect_surface_point", {"showOverlay": False})
+    assert closed_overlay["overlayVisible"] is False, closed_overlay
     moved = client.call("game_move_surface", {"forward": 1.0, "durationSeconds": 0.5})
     assert moved["surface"]["active"] is True, moved["surface"]
     # Grounded walkers straddling a 1-voxel (0.25 m) stair edge sit up to maximumWalkingStepHeightMeters (0.375 m) above center support.
@@ -317,6 +324,7 @@ def verify_surface_landing_unlock_contract(client, previous_run):
     assert flat["surface"]["flatMap"] is True, flat["surface"]
     left = client.call("game_leave_surface")
     assert left["surface"]["active"] is False and left["surface"]["flatMap"] is False, left["surface"]
+    client.call("game_inspect_surface_point", {}, expect_error=True)
 
     final_entered = client.call("game_enter_surface", {"flying": True, "altitudeMeters": 10.0})
     assert final_entered["surface"]["active"] is True and final_entered["surface"]["flying"] is True, final_entered["surface"]

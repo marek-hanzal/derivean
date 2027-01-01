@@ -17,6 +17,8 @@ struct SandboxInterfaceCallbacks {
     std::function<void()> onToggleClayGeometryMode;
     std::function<void()> onResetPose;
     std::function<void()> onCaptureScreenshot;
+    std::function<void()> onCloseSurfaceInspector;
+    std::function<void()> onCopySurfaceInspector;
 };
 
 } // namespace derivean::sandbox

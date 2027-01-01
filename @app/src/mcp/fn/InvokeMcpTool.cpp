@@ -143,6 +143,10 @@ nlohmann::json invokeMcpTool(const nlohmann::json& parameters, const McpTools& t
         auto data = queryPlanet(tools.planet, *arguments);
         return data ? success(std::move(*data)) : error(data.error());
     }
+    if (name == "game_inspect_surface_point") {
+        auto data = handleInspectSurfacePointMcp(tools.planet, *arguments);
+        return data ? success(std::move(*data)) : error(data.error());
+    }
     if (name == "game_save_planet" || name == "game_load_planet") {
         PlanetStorageTarget target{};
         if (arguments->contains("slot")) {

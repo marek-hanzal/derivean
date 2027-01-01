@@ -18,6 +18,7 @@
 #include "stratigraphic-subgrid/StratigraphicSubgridTests.hpp"
 #include "surface-anchor-slot/SurfaceAnchorSlotTests.hpp"
 #include "surface-explorer/SurfaceAimTeleportTests.hpp"
+#include "surface-inspection/SurfaceInspectionTests.hpp"
 #include "surface-relief/MovementAndChartHysteresisTests.hpp"
 #include "surface-relief/ShorelineSwashOverlayTests.hpp"
 #include "surface-relief/UnifiedSurfaceReliefTests.hpp"
@@ -68,6 +69,9 @@ int main(int argumentCount, char** argumentValues) try {
     const bool runSurfaceAimTeleport =
         shouldRunSuite("surface-aim-teleport") || selectedSuites.contains("surfaceAimTeleport");
     const bool surfaceAimTeleport = !runSurfaceAimTeleport || derivean::engine::test::checkSurfaceAimTeleport();
+    const bool runSurfaceInspection =
+        shouldRunSuite("surfaceInspection") || selectedSuites.contains("surface-inspection");
+    const bool surfaceInspection = !runSurfaceInspection || derivean::engine::test::checkSurfaceInspection();
     const bool causalAttribution =
         !shouldRunSuite("causalAttribution") || derivean::engine::test::checkCausalAttributionAndReliefSharing();
     const bool regionalLandscape =
@@ -102,24 +106,24 @@ int main(int argumentCount, char** argumentValues) try {
     std::printf(
         "Engine tests | camera=%s jolt=%s queue=%s planet=%s planetPersistence=%s unifiedRelief=%s "
         "shorelineSwash=%s poi=%s "
-        "movement=%s surfaceAimTeleport=%s causalAttribution=%s "
+        "movement=%s surfaceAimTeleport=%s surfaceInspection=%s causalAttribution=%s "
         "regionalLandscape=%s stratifiedContinuum=%s stratifiedDaytimeCoupling=%s surfaceSession=%s "
         "brittleDiscontinuity=%s mesoscaleIncision=%s multiscaleField=%s stratigraphicSubgrid=%s "
         "terrainArchetypes=%s sandboxPlanet=%s surfaceAnchorSlot=%s materialInventory=%s planetaryAutopsy=%s\n",
         camera ? "PASS" : "FAIL", registration ? "PASS" : "FAIL", queue ? "PASS" : "FAIL",
         planetEngine ? "PASS" : "FAIL", planetPersistence ? "PASS" : "FAIL", unifiedRelief ? "PASS" : "FAIL",
         shorelineSwash ? "PASS" : "FAIL", pointsOfInterest ? "PASS" : "FAIL", movement ? "PASS" : "FAIL",
-        surfaceAimTeleport ? "PASS" : "FAIL", causalAttribution ? "PASS" : "FAIL", regionalLandscape ? "PASS" : "FAIL",
-        stratifiedContinuum ? "PASS" : "FAIL", stratifiedDaytimeCoupling ? "PASS" : "FAIL",
-        surfaceSession ? "PASS" : "FAIL", brittleDiscontinuity ? "PASS" : "FAIL", mesoscaleIncision ? "PASS" : "FAIL",
-        multiscaleField ? "PASS" : "FAIL", stratigraphicSubgrid ? "PASS" : "FAIL", terrainArchetypes ? "PASS" : "FAIL",
-        sandboxPlanet ? "PASS" : "FAIL", surfaceAnchorSlot ? "PASS" : "FAIL", materialInventory ? "PASS" : "FAIL",
-        planetaryAutopsy ? "PASS" : "FAIL");
+        surfaceAimTeleport ? "PASS" : "FAIL", surfaceInspection ? "PASS" : "FAIL", causalAttribution ? "PASS" : "FAIL",
+        regionalLandscape ? "PASS" : "FAIL", stratifiedContinuum ? "PASS" : "FAIL",
+        stratifiedDaytimeCoupling ? "PASS" : "FAIL", surfaceSession ? "PASS" : "FAIL",
+        brittleDiscontinuity ? "PASS" : "FAIL", mesoscaleIncision ? "PASS" : "FAIL", multiscaleField ? "PASS" : "FAIL",
+        stratigraphicSubgrid ? "PASS" : "FAIL", terrainArchetypes ? "PASS" : "FAIL", sandboxPlanet ? "PASS" : "FAIL",
+        surfaceAnchorSlot ? "PASS" : "FAIL", materialInventory ? "PASS" : "FAIL", planetaryAutopsy ? "PASS" : "FAIL");
     return (camera && registration && queue && planetEngine && planetPersistence && unifiedRelief && shorelineSwash &&
-            pointsOfInterest && movement && surfaceAimTeleport && causalAttribution && regionalLandscape &&
-            stratifiedContinuum && stratifiedDaytimeCoupling && surfaceSession && brittleDiscontinuity &&
-            mesoscaleIncision && multiscaleField && stratigraphicSubgrid && terrainArchetypes && sandboxPlanet &&
-            surfaceAnchorSlot && materialInventory && planetaryAutopsy)
+            pointsOfInterest && movement && surfaceAimTeleport && surfaceInspection && causalAttribution &&
+            regionalLandscape && stratifiedContinuum && stratifiedDaytimeCoupling && surfaceSession &&
+            brittleDiscontinuity && mesoscaleIncision && multiscaleField && stratigraphicSubgrid && terrainArchetypes &&
+            sandboxPlanet && surfaceAnchorSlot && materialInventory && planetaryAutopsy)
                ? 0
                : 1;
 } catch (...) {

@@ -15,6 +15,38 @@
         <div id="archetypePinLayer"></div>
         <div id="bolideOverlayLayer"></div>
         <div id="inspectionPinLayer"></div>
+        <div id="surfaceInspectionPinLayer"></div>
+        <div id="surfaceInspectorOverlay">
+            <div id="surfaceInspectorHeader" class="split">
+                <div class="line">
+                    <div class="eyebrow">SURFACE INSPECTOR</div>
+                    <div id="surfaceInspectorHeaderSummary" class="number"></div>
+                </div>
+                <div id="surfaceInspectorActions" class="line">
+                    <button id="surfaceInspectorCopy" class="quiet smallChip">Copy</button>
+                    <button id="surfaceInspectorClose" class="quiet bannerClose">×</button>
+                </div>
+            </div>
+            <div id="surfaceInspectorGrid">
+                <div class="surfaceInspectorColumn">
+                    <div class="surfaceInspectorColumnTitle">1. LOCATION &amp; MESH</div>
+                    <div id="surfaceInspectorColumnLocation"></div>
+                </div>
+                <div class="surfaceInspectorColumn">
+                    <div class="surfaceInspectorColumnTitle">2. MESO &amp; ARCHETYPE</div>
+                    <div id="surfaceInspectorColumnGeology"></div>
+                </div>
+                <div class="surfaceInspectorColumn">
+                    <div class="surfaceInspectorColumnTitle">3. MATERIAL &amp; STATE</div>
+                    <div id="surfaceInspectorColumnMaterial"></div>
+                </div>
+                <div class="surfaceInspectorColumn surfaceInspectorColumnLast">
+                    <div class="surfaceInspectorColumnTitle">4. CATALOG / REPRO</div>
+                    <div id="surfaceInspectorColumnIsolation"></div>
+                </div>
+            </div>
+            <div id="surfaceInspectorFooter" class="number"></div>
+        </div>
         <div id="navigation" class="line">
             <button id="toggleContours" class="quiet">Contours [C]</button>
             <button id="toggleLegendPanel" class="quiet">Legend [L]</button>
@@ -303,6 +335,7 @@
             <div class="split"><div>Descend (fly)</div><span>Ctrl</span></div>
             <div class="split"><div>Flight cruise speed</div><span>[  ]</span></div>
             <div class="split"><div>Flashlight (4 modes)</div><span>F</span></div>
+            <div class="split"><div>Surface Inspector (Click to pick)</div><span>I</span></div>
             <div class="split"><div>Pause / resume live time</div><span>P</span></div>
             <div class="split"><div>Time jump step (1m–6h)</div><span>,  .</span></div>
             <div class="split"><div>Jump Day Time by step</div><span>T</span></div>

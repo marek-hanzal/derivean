@@ -2,6 +2,7 @@
 
 #include "scene/constant/SandboxSceneCatalog.hpp"
 #include "surface-flight-speed/fn/SurfaceFlightSpeed.hpp"
+#include "surface-inspection/constant/SurfaceInspectionConstants.hpp"
 
 #include <utility>
 
@@ -88,6 +89,23 @@ nlohmann::json buildSandboxToolDefinitions() {
         "Render a converged 3D Sandbox frame to PNG and return its local path, dimensions, pixel metrics, and state.",
         json{
             {"hideUserInterface", {{"type", "boolean"}, {"default", false}}},
+        });
+    registerTool(
+        "game_inspect_surface_point",
+        "Read-only 3D surface raycast and full 4-section provenance inspection (location/mesh/LOD, GPU Meso tile & "
+        "operators, archetypes/fields/SurfaceAnchorSlot, 28-row material/chemistry, and @catalog/@sandbox isolation "
+        "keys). Defaults to center crosshair (0.5, 0.5) when no coordinates are provided.",
+        json{
+            {"screenNormalizedX", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}},
+            {"screenNormalizedY", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}},
+            {"latitudeDegrees", {{"type", "number"}, {"minimum", -90}, {"maximum", 90}}},
+            {"longitudeDegrees", {{"type", "number"}}},
+            {"maximumDistanceMeters",
+             {{"type", "number"},
+              {"exclusiveMinimum", 0},
+              {"maximum", engine::surfaceInspection::absoluteSurfaceInspectionMaximumDistanceMeters},
+              {"default", engine::surfaceInspection::defaultSurfaceInspectionMaximumDistanceMeters}}},
+            {"showOverlay", {{"type", "boolean"}}},
         });
 
     return {{"tools", std::move(toolList)}};

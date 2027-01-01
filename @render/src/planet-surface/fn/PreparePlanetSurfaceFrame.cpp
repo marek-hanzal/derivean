@@ -4,6 +4,7 @@
 #include "planet-surface/fn/BuildPlanetSurfaceUniforms.hpp"
 #include "planet-surface/fn/EvaluatePlanetSurfaceExposure.hpp"
 #include "planet-surface/fn/EvaluateSurfaceWeatheringUniforms.hpp"
+#include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
@@ -44,7 +45,8 @@ bool preparePlanetSurfaceFrame(
     float aspectRatio, const SpaceSkyLayout& skyLayout, const engine::surfaceExplorer::SurfaceRelief* relief,
     const PlanetSurfaceDrawOptions& options, core::WorkQueue* workQueue, OceanWaveFieldTextures& oceanWaveFieldTextures,
     PlanetSurfaceClockAndExposureState& clockAndExposure, PlanetSurfacePreparedFrame& preparedFrameOut) {
-    constexpr float verticalFieldOfView = 62.0f * std::numbers::pi_v<float> / 180.0f;
+    constexpr auto verticalFieldOfView =
+        static_cast<float>(engine::surfaceExplorer::surfaceCameraVerticalFieldOfViewRadians);
     const float tangentHalfAngle = std::tan(0.5f * verticalFieldOfView);
     const auto frameTimestamp = std::chrono::steady_clock::now();
     if (!clockAndExposure.hasDisplayClockOrigin) {

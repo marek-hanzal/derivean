@@ -86,6 +86,9 @@ bool SandboxApplication::recordSurfaceAndOverlayCommands(SDL_GPUCommandBuffer* c
     });
 
     if (!hideUserInterface && userInterfaceInitialized_) {
+        if (surfaceInspectorVisible_ && surfaceInspectionReport_.has_value()) {
+            userInterface_.updateSurfaceInspector(&*surfaceInspectionReport_, true, world_, hideUserInterface);
+        }
         return userInterface_.renderOverlay(commandBuffer, colorTarget);
     }
     return true;

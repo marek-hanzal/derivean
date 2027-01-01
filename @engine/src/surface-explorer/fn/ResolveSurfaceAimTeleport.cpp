@@ -38,29 +38,6 @@ struct RayMarchSample {
     double surfaceElevationMeters = 0.0;
 };
 
-[[nodiscard]] bool intersectOuterReliefSphere(double radiusMeters, double eyeElevationMeters, double outerReliefMeters,
-                                              double radialProjection, double& nearDistanceMetersOut,
-                                              double& farDistanceMetersOut) noexcept {
-    const double linearCoefficient = (radiusMeters + eyeElevationMeters) * radialProjection;
-    const double constantTerm =
-        (eyeElevationMeters - outerReliefMeters) * (2.0 * radiusMeters + eyeElevationMeters + outerReliefMeters);
-    const double discriminant = linearCoefficient * linearCoefficient - constantTerm;
-    if (!std::isfinite(discriminant) || discriminant < 0.0) {
-        return false;
-    }
-    const double squareRootDiscriminant = std::sqrt(discriminant);
-    if (linearCoefficient >= 0.0) {
-        nearDistanceMetersOut = -linearCoefficient - squareRootDiscriminant;
-        const double denominator = linearCoefficient + squareRootDiscriminant;
-        farDistanceMetersOut = denominator > 0.0 ? (-constantTerm / denominator) : 0.0;
-    } else {
-        farDistanceMetersOut = -linearCoefficient + squareRootDiscriminant;
-        nearDistanceMetersOut = constantTerm / farDistanceMetersOut;
-    }
-    return std::isfinite(nearDistanceMetersOut) && std::isfinite(farDistanceMetersOut) &&
-           farDistanceMetersOut > minimumRayDistanceMeters;
-}
-
 } // namespace
 
 std::optional<SurfaceAimTeleportDestination> resolveSurfaceAimTeleport(const SurfaceExplorer& explorer,
@@ -81,8 +58,8 @@ std::optional<SurfaceAimTeleportDestination> resolveSurfaceAimTeleport(const Sur
     const double outerReliefMeters = std::max(outerReliefEnvelopeFloorMeters,
                                               maximumReliefElevationMeters(relief) + archetypePeakEnvelopeMarginMeters);
     if (!std::isfinite(eyeRadialMeters) || !(eyeRadialMeters > 0.0) ||
-        !intersectOuterReliefSphere(radiusMeters, eyeElevationMeters, outerReliefMeters, radialProjection,
-                                    nearDistanceMeters, farDistanceMeters)) {
+        !detail::intersectOuterReliefSphere(radiusMeters, eyeElevationMeters, outerReliefMeters, radialProjection,
+                                            minimumRayDistanceMeters, nearDistanceMeters, farDistanceMeters)) {
         return std::nullopt;
     }
 
