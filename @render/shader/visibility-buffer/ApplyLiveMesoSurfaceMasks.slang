@@ -6,10 +6,15 @@
 #include "meso-evolution/SampleLiveMesoTilePool.slang"
 #include "sparse-sdf/EvaluateVolumetricGeochemicalVeins.slang"
 #include "sparse-sdf/VolumeStackMantle.slang"
+#include "visibility-buffer/TwoScaleMesoNormalSampling.slang"
 
-// Upgrades Band B/C macro normal & curvature directly from the authoritative 2048x2048 R32_FLOAT Meso heightfield
+// Upgrades Band B/C macro normal & curvature directly from the authoritative 2048x2048 Meso heightfield delta across
+// ALL mid-to-far rings (320 m .. 10 km, BOTH Clay Mode & PBR Mode) while keeping 0.0000 m Band A<->B parity (< 320 m),
 // and feeds live Meso physical masks into GpuColumnContextCell prior to VolumeStack surficial mantle projection.
-void applyLiveMesoElevationAndColumnContext(Sampler2DArray mesoElevationArray, Sampler2DArray mesoPrimaryMasksArray,
+void applyLiveMesoElevationAndColumnContext(SparseSdfGridUniforms gridUniforms,
+                                            ColumnContextClipmapBuffer columnContextClipmap,
+                                            Sampler2DArray mesoElevationDeltaArray,
+                                            Sampler2DArray mesoPrimaryMasksArray,
                                             Sampler2DArray mesoSecondaryMasksArray,
                                             Sampler2DArray mesoTertiaryMasksArray,
                                             MesoTilePoolUniforms mesoTilePoolUniforms, float2 chartPositionMeters,
@@ -28,23 +33,16 @@ void applyLiveMesoElevationAndColumnContext(Sampler2DArray mesoElevationArray, S
         return;
     }
 
-    const float normalStepMeters =
-        max(pixelConeRadiusMeters * 1.45, max(mesoTilePoolUniforms.blendWidthsSpacingAndActive.z, 5.5));
-    const LiveMesoElevationSample elevationSample = sampleLiveMesoElevationAndNormal(
-        mesoElevationArray, mesoTilePoolUniforms, chartPositionMeters, normalStepMeters);
-    if (elevationSample.blendWeight <= 1.0e-5) {
+    float blendWeight = 0.0;
+    float resolvedSlopeMagnitude = 0.0;
+    if (tryEvaluateTwoScaleLiveMesoNormalAndCurvature(
+            gridUniforms, columnContextClipmap, mesoElevationDeltaArray, mesoTilePoolUniforms, chartPositionMeters,
+            pixelConeRadiusMeters, hitChartNormalUnitInOut, analyticalScaledCurvatureInOut, blendWeight,
+            resolvedSlopeMagnitude)) {
+        columnContextInOut.elevationAndWater.w = max(columnContextInOut.elevationAndWater.w, resolvedSlopeMagnitude);
+    } else if (blendWeight <= 1.0e-5) {
         return;
     }
-
-    const float blendWeight = elevationSample.blendWeight;
-    // Match GpuTerrainMeshletSampling: preserve exact Band A<->B clipmap normal parity at 150 m (pixelConeRadius ~0.15 m),
-    // then transition smoothly to the crisp 2048x2048 R32_FLOAT Meso heightfield normal & curvature on mid-to-far relief!
-    const float farMesoNormalGate = smoothstep(0.55, 2.0, pixelConeRadiusMeters);
-    const float normalBlendWeight = blendWeight * farMesoNormalGate;
-    hitChartNormalUnitInOut = normalize(lerp(hitChartNormalUnitInOut, elevationSample.normalChartUnit, normalBlendWeight));
-    analyticalScaledCurvatureInOut =
-        lerp(analyticalScaledCurvatureInOut, clamp(elevationSample.curvatureNormalized * 2.4, -1.0, 1.0),
-             normalBlendWeight);
 
     physicalMasksOut = sampleLiveMesoPhysicalMasks(mesoPrimaryMasksArray, mesoSecondaryMasksArray,
                                                    mesoTertiaryMasksArray, mesoTilePoolUniforms, chartPositionMeters);
@@ -120,20 +118,34 @@ void applyLiveMesoPhysicalMasksToMantle(LiveMesoPhysicalMasksSample physicalMask
                                                    mantleResultInOut.secondaryMatterBlend);
     }
 
-    // 2. Alluvial fine sediment & high-energy river cobble/gravel channel bars.
+    // 2. Alluvial fine sediment & high-energy river cobble/gravel channel bars (smooth cobble/loam transition).
     const float alluvialWeight = saturate(alluvialSediment * 0.72) * bareGroundGate * (1.0 - sandWeight * 0.65);
     if (alluvialWeight > 0.04) {
-        const uint alluvialMatterClass =
-            waterFlowAccumulation > 0.32 ? surfaceMatterClassRiverCobbleGravel : surfaceMatterClassSoilClayLoam;
-        const SurfaceMatterOpticalRow alluvialRow = lookupSurfaceMatterOpticalRow(alluvialMatterClass);
+        const float cobbleChannelFraction = smoothstep(0.18, 0.52, waterFlowAccumulation);
+        const SurfaceMatterOpticalRow loamRow = lookupSurfaceMatterOpticalRow(surfaceMatterClassSoilClayLoam);
+        const SurfaceMatterOpticalRow cobbleRow = lookupSurfaceMatterOpticalRow(surfaceMatterClassRiverCobbleGravel);
+        const float3 alluvialAlbedo =
+            lerp(loamRow.primaryLinearAlbedoRgb, cobbleRow.primaryLinearAlbedoRgb, cobbleChannelFraction);
+        const float alluvialRoughness =
+            lerp(loamRow.primaryRoughness, cobbleRow.primaryRoughness, cobbleChannelFraction);
         mantleResultInOut.linearAlbedoRgb =
-            lerp(mantleResultInOut.linearAlbedoRgb, alluvialRow.primaryLinearAlbedoRgb, alluvialWeight * 0.80);
+            lerp(mantleResultInOut.linearAlbedoRgb, alluvialAlbedo, alluvialWeight * 0.80);
         mantleResultInOut.roughness =
-            lerp(mantleResultInOut.roughness, alluvialRow.primaryRoughness, alluvialWeight * 0.75);
-        applySurficialOverlayMatterClassTransition(alluvialWeight, alluvialMatterClass,
-                                                   mantleResultInOut.primaryMatterClass,
-                                                   mantleResultInOut.secondaryMatterClass,
-                                                   mantleResultInOut.secondaryMatterBlend);
+            lerp(mantleResultInOut.roughness, alluvialRoughness, alluvialWeight * 0.75);
+        const float loamWeight = alluvialWeight * (1.0 - cobbleChannelFraction);
+        const float cobbleWeight = alluvialWeight * cobbleChannelFraction;
+        if (loamWeight > 0.05) {
+            applySurficialOverlayMatterClassTransition(loamWeight, surfaceMatterClassSoilClayLoam,
+                                                       mantleResultInOut.primaryMatterClass,
+                                                       mantleResultInOut.secondaryMatterClass,
+                                                       mantleResultInOut.secondaryMatterBlend);
+        }
+        if (cobbleWeight > 0.05) {
+            applySurficialOverlayMatterClassTransition(cobbleWeight, surfaceMatterClassRiverCobbleGravel,
+                                                       mantleResultInOut.primaryMatterClass,
+                                                       mantleResultInOut.secondaryMatterClass,
+                                                       mantleResultInOut.secondaryMatterBlend);
+        }
     }
 
     // 3. Gravitational talus scree, volcanic pyroclastic tephra, and mass-wasting debris aprons.

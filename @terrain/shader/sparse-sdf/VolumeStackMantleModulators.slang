@@ -9,7 +9,20 @@ struct SurficialMantleSlowModulators {
     float4 iceWarpValueAndGradient;
     float4 icePatchValueAndGradient;
     float4 snowDriftValueAndGradient;
+    float4 soilMicroReliefValueAndGradient;
+    float mantleEdgeWarpSigned;
 };
+
+SurficialMantleSlowModulators makeDefaultSurficialMantleSlowModulators() {
+    SurficialMantleSlowModulators modulators;
+    modulators.screeRoughValueAndGradient = float4(0.70, 0.0, 0.0, 0.0);
+    modulators.iceWarpValueAndGradient = float4(0.0, 0.0, 0.0, 0.0);
+    modulators.icePatchValueAndGradient = float4(-1.0, 0.0, 0.0, 0.0);
+    modulators.snowDriftValueAndGradient = float4(0.70, 0.0, 0.0, 0.0);
+    modulators.soilMicroReliefValueAndGradient = float4(0.0, 0.0, 0.0, 0.0);
+    modulators.mantleEdgeWarpSigned = 0.0;
+    return modulators;
+}
 
 SurficialMantleSlowModulators evaluateSurficialMantleSlowModulators3D(SparseSdfGridUniforms grid,
                                                                       float3 chartPointMeters,
@@ -17,11 +30,7 @@ SurficialMantleSlowModulators evaluateSurficialMantleSlowModulators3D(SparseSdfG
                                                                       GpuGeologicalStackRecipe recipe,
                                                                       float bandACarvingEnvelope,
                                                                       bool computeGradients) {
-    SurficialMantleSlowModulators modulators;
-    modulators.screeRoughValueAndGradient = float4(0.70, 0.0, 0.0, 0.0);
-    modulators.iceWarpValueAndGradient = float4(0.0, 0.0, 0.0, 0.0);
-    modulators.icePatchValueAndGradient = float4(-1.0, 0.0, 0.0, 0.0);
-    modulators.snowDriftValueAndGradient = float4(0.70, 0.0, 0.0, 0.0);
+    SurficialMantleSlowModulators modulators = makeDefaultSurficialMantleSlowModulators();
 
     const float stackWeight = saturate(columnContext.gatesAndExposure.z);
     const float talusThickness =
@@ -71,6 +80,27 @@ SurficialMantleSlowModulators evaluateSurficialMantleSlowModulators3D(SparseSdfG
                 0.0);
         }
     }
+    const float soilCapThickness =
+        min(max(recipe.pass5Soil.y, 0.0), max(columnContext.surficialThicknesses.x, 0.0) + 0.25);
+    if (soilCapThickness > 0.01 && stackWeight > 1.0e-3) {
+        if (bandACarvingEnvelope > 1.0e-3) {
+            if (computeGradients) {
+                const float4 microPrimary =
+                    evaluateExactWorldLockedNoiseValueAndGradientChart(grid, chartPointMeters, 4.2, 0xA9C1D3u);
+                const float4 microBroad =
+                    evaluateExactWorldLockedNoiseValueAndGradientChart(grid, chartPointMeters, 11.5, 0xB8D2E4u);
+                modulators.soilMicroReliefValueAndGradient = microPrimary * 0.055 + microBroad * 0.065;
+            } else {
+                const float microPrimary = evaluateExactWorldLockedNoiseSigned(grid, chartPointMeters, 4.2, 0xA9C1D3u);
+                const float microBroad = evaluateExactWorldLockedNoiseSigned(grid, chartPointMeters, 11.5, 0xB8D2E4u);
+                modulators.soilMicroReliefValueAndGradient =
+                    float4(microPrimary * 0.055 + microBroad * 0.065, 0.0, 0.0, 0.0);
+            }
+        }
+        modulators.mantleEdgeWarpSigned =
+            evaluateExactWorldLockedNoiseSigned(grid, chartPointMeters, 19.0, 0xC7E3F5u) * 0.65 +
+            evaluateExactWorldLockedNoiseSigned(grid, chartPointMeters, 5.5, 0xD6F406u) * 0.35;
+    }
     return modulators;
 }
 
@@ -79,11 +109,7 @@ SurficialMantleSlowModulators evaluateSurficialMantleSlowValues3D(SparseSdfGridU
                                                                   GpuColumnContextCell columnContext,
                                                                   GpuGeologicalStackRecipe recipe,
                                                                   float bandACarvingEnvelope) {
-    SurficialMantleSlowModulators modulators;
-    modulators.screeRoughValueAndGradient = float4(0.70, 0.0, 0.0, 0.0);
-    modulators.iceWarpValueAndGradient = float4(0.0, 0.0, 0.0, 0.0);
-    modulators.icePatchValueAndGradient = float4(-1.0, 0.0, 0.0, 0.0);
-    modulators.snowDriftValueAndGradient = float4(0.70, 0.0, 0.0, 0.0);
+    SurficialMantleSlowModulators modulators = makeDefaultSurficialMantleSlowModulators();
 
     const float stackWeight = saturate(columnContext.gatesAndExposure.z);
     const float slopeGradient = max(columnContext.elevationAndWater.w, 0.0);
@@ -118,6 +144,21 @@ SurficialMantleSlowModulators evaluateSurficialMantleSlowValues3D(SparseSdfGridU
     if (snowThickness > 0.02 && snowColdGate > 0.02) {
         modulators.snowDriftValueAndGradient.x =
             0.70 + 0.30 * evaluateExactWorldLockedNoiseSignedFixedTenths(grid, chartPointMeters, 65, 0xF6E7C8u);
+    }
+
+    const float soilCapThickness =
+        min(max(recipe.pass5Soil.y, 0.0), max(columnContext.surficialThicknesses.x, 0.0) + 0.25);
+    if (soilCapThickness > 0.01 && stackWeight > 1.0e-3) {
+        if (bandACarvingEnvelope > 1.0e-3) {
+            const float microPrimary =
+                evaluateExactWorldLockedNoiseSignedFixedTenths(grid, chartPointMeters, 42, 0xA9C1D3u);
+            const float microBroad =
+                evaluateExactWorldLockedNoiseSignedFixedTenths(grid, chartPointMeters, 115, 0xB8D2E4u);
+            modulators.soilMicroReliefValueAndGradient.x = microPrimary * 0.055 + microBroad * 0.065;
+        }
+        modulators.mantleEdgeWarpSigned =
+            evaluateExactWorldLockedNoiseSignedFixedTenths(grid, chartPointMeters, 190, 0xC7E3F5u) * 0.65 +
+            evaluateExactWorldLockedNoiseSignedFixedTenths(grid, chartPointMeters, 55, 0xD6F406u) * 0.35;
     }
     return modulators;
 }

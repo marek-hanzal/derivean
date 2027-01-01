@@ -46,6 +46,61 @@ float4 evaluatePlanetarySeedInitialMaterial(float2 worldHorizontalMeters, float 
     return float4(initialHardness, initialSandMeters, initialAlluvialMeters, initialTalusMeters);
 }
 
+// World-locked zero-mean sub-100 m micro-drainage & steep-scarp strata seed detail (strictly gated by local slope
+// and dry subaerial elevation so flat plains/valleys/oceans stay dead-flat while slopes nucleate sharp branching
+// dendritic hydraulic gullies identical across adjacent 2,048 m tile halos).
+float evaluatePlanetarySeedStructuralReliefMeters(float2 worldHorizontalMeters, float seedElevationMeters,
+                                                  float localSeedSlope, float4 seedMasks,
+                                                  MesoTectonicStratigraphyUniforms uniforms) {
+    const float waterDatumMeters = uniforms.duneWavelengthAndWaterDatum.y;
+    const float dryLandGate =
+        (waterDatumMeters > 1.0)
+            ? smoothstep(waterDatumMeters + 6.0, waterDatumMeters + 38.0, seedElevationMeters)
+            : 1.0;
+    const float slopeGate = smoothstep(0.16, 0.46, localSeedSlope);
+    if (dryLandGate * slopeGate <= 1.0e-4) {
+        return 0.0;
+    }
+    const uint seedSalt = uniforms.passModeDimensionSeedAndFlags.z;
+    const float signedElevationMeters = seedElevationMeters - uniforms.worldOriginAndPlanetaryFlags.w;
+    const float hardness = clamp(seedMasks.w, 0.15, 0.95);
+
+    // Isotropic domain-warped multi-scale drainage nucleation (zero periodic parallel ripples on gentle slopes!).
+    const float2 warpMeters = float2(
+        evaluateSimplexNoiseWithGradient2D(worldHorizontalMeters * 0.0055 + float2(1.7, -2.3), seedSalt ^ 0x3191u).x,
+        evaluateSimplexNoiseWithGradient2D(worldHorizontalMeters * 0.0055 + float2(-2.9, 1.4), seedSalt ^ 0x52A7u).x) *
+                              34.0;
+    const float2 warpedWorld = worldHorizontalMeters + warpMeters;
+    const float mediumNoise =
+        evaluateSimplexNoiseWithGradient2D(warpedWorld * 0.017, seedSalt ^ 0x63B3u).x;
+    const float fineNoise =
+        evaluateSimplexNoiseWithGradient2D(warpedWorld * 0.041, seedSalt ^ 0x74C9u).x;
+    const float rillSeedMeters = (mediumNoise * 0.42 + fineNoise * 0.25) * slopeGate;
+
+    // Irregular domain-warped differential bedding ledges strictly on genuinely steep rock escarpments (> 24 deg).
+    const float steepEscarpmentGate = smoothstep(0.45, 0.85, localSeedSlope);
+    float strataLedge = 0.0;
+    if (steepEscarpmentGate > 1.0e-4) {
+        const float strataThicknessMeters = max(uniforms.stratigraphyHardnessAndThickness.z, 20.0);
+        const float strataContrast = saturate(uniforms.stratigraphyHardnessAndThickness.y);
+        const float strikeWarpMeters =
+            evaluateSimplexNoiseWithGradient2D(worldHorizontalMeters * 0.0038 + float2(4.1, -1.9), seedSalt ^ 0x85DFu).x *
+            14.0;
+        const float stratigraphicHeight = signedElevationMeters + strikeWarpMeters -
+                                          worldHorizontalMeters.x * uniforms.stratigraphyHardnessAndThickness.w -
+                                          worldHorizontalMeters.y * uniforms.stratigraphyDipLateralAndCaprock.x;
+        const float strataSignal =
+            evaluateSimplexNoiseWithGradient2D(
+                float2(stratigraphicHeight / strataThicknessMeters, (warpedWorld.x - warpedWorld.y) * 0.00055),
+                seedSalt ^ 0x96E5u)
+                .x;
+        strataLedge = strataSignal * (1.4 * strataContrast) * steepEscarpmentGate;
+    }
+
+    const float competenceGain = lerp(0.75, 1.25, hardness);
+    return (rillSeedMeters + strataLedge) * competenceGain * dryLandGate;
+}
+
 // World-locked conjugate-fracture soluble dissolution depth field for planetary karst regimes (zero hardcoded coords).
 float evaluateWorldLockedPlanetaryKarstDolineMeters(float2 worldHorizontalMeters, float fractureSpacingMeters,
                                                     float maximumDepthMeters, float azimuthRadians, uint seedSalt) {

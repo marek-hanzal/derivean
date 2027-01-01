@@ -133,11 +133,23 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         const float regionalSlopeMeters =
             domainHorizontalMeters.x * tectonicUniforms.tectonicBaseSlopeAndAmplitude.y +
             domainHorizontalMeters.y * tectonicUniforms.tectonicBaseSlopeAndAmplitude.z;
-        destinationElevationTexture.Store(
-            threadIdentifier.xy,
-            max(seedElevationMeters + (faultDeltaMeters + regionalSlopeMeters) * tectonicWeight, 8.0));
+        float structuralReliefMeters = 0.0;
         if (isPlanetarySeed) {
             const float4 seedMasks = sampleGridTexelNearest(seedSecondaryTexture, texelCoordinate, gridDimension);
+            const float cellSpacingMeters = domainSpanMeters / max(float(gridDimension - 1u), 1.0);
+            const float eastElevation =
+                sampleGridTexelNearest(seedElevationTexture, texelCoordinate + int2(2, 0), gridDimension).x;
+            const float westElevation =
+                sampleGridTexelNearest(seedElevationTexture, texelCoordinate + int2(-2, 0), gridDimension).x;
+            const float southElevation =
+                sampleGridTexelNearest(seedElevationTexture, texelCoordinate + int2(0, 2), gridDimension).x;
+            const float northElevation =
+                sampleGridTexelNearest(seedElevationTexture, texelCoordinate + int2(0, -2), gridDimension).x;
+            const float localSeedSlope =
+                length(float2(eastElevation - westElevation, southElevation - northElevation)) /
+                max(4.0 * cellSpacingMeters, 1.0);
+            structuralReliefMeters = evaluatePlanetarySeedStructuralReliefMeters(
+                domainHorizontalMeters, seedElevationMeters, localSeedSlope, seedMasks, tectonicUniforms);
             destinationSurfaceMaterialTexture.Store(
                 threadIdentifier.xy,
                 evaluatePlanetarySeedInitialMaterial(domainHorizontalMeters, seedElevationMeters, seedMasks,
@@ -145,6 +157,10 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         } else {
             destinationSurfaceMaterialTexture.Store(threadIdentifier.xy, float4(0.5, 0.0, 0.0, 0.0));
         }
+        destinationElevationTexture.Store(
+            threadIdentifier.xy,
+            max(seedElevationMeters + (faultDeltaMeters + regionalSlopeMeters + structuralReliefMeters) * tectonicWeight,
+                8.0));
         return;
     }
 

@@ -8,7 +8,7 @@
 
 namespace derivean::render::gpuMeshlets {
 
-// Matches Slang GpuTerrainMeshletBuildUniforms (448 bytes, 28 x 16B std140).
+// Matches Slang GpuTerrainMeshletBuildUniforms (480 bytes, 30 x 16B std140).
 struct alignas(16) GpuTerrainMeshletBuildUniforms {
     std::array<GpuTerrainMeshletRingConfiguration, gpuTerrainMeshletRingCount> rings{};
     // x = dirtyRingBitmask, y = totalMeshletCount, z = ringCount, w = reservedFlags.
@@ -17,6 +17,6 @@ struct alignas(16) GpuTerrainMeshletBuildUniforms {
     glm::vec4 planetRadiusAndReserved{6'371'000.0f, 0.0f, 0.0f, 0.0f};
 };
 
-static_assert(sizeof(GpuTerrainMeshletBuildUniforms) == 448U && alignof(GpuTerrainMeshletBuildUniforms) == 16U);
+static_assert(sizeof(GpuTerrainMeshletBuildUniforms) == 480U && alignof(GpuTerrainMeshletBuildUniforms) == 16U);
 
 } // namespace derivean::render::gpuMeshlets

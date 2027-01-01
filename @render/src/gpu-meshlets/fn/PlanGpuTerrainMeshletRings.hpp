@@ -13,7 +13,7 @@
 
 namespace derivean::render::gpuMeshlets {
 
-// Plans 13 concentric world-snapped nested meshlet rings with exact integer parent-ring hole alignment (zero overlap,
+// Plans 14 concentric world-snapped nested meshlet rings with exact integer parent-ring hole alignment (zero overlap,
 // zero cracks, zero vertex swimming) and computes the minimal dirtyRingBitmask of rings needing GPU re-synthesis.
 [[nodiscard]] inline GpuTerrainMeshletBuildUniforms planGpuTerrainMeshletRings(
     glm::dvec2 observerChartMeters, double planetRadiusMeters, bool forceFullRebuild,

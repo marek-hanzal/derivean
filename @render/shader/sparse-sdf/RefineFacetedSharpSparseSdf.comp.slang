@@ -1,4 +1,4 @@
-// Cohesive Band A Pass 1c-B Dedicated Zero-Spill Indirect Embedded Megablock Sharp Refiner (< 28 m, 260 lines):
+// Cohesive Band A Pass 1c-B Dedicated Zero-Spill Indirect Embedded Megablock Sharp Refiner (< 28 m, 263 lines):
 // sharpens millimeter-crisp analytical polyhedral normals & bounded planar Newton polish on gentle-terrain embedded
 // megablocks (where baseSignedDistance matches BakeSparseSdfBricks identically), while cleanly delegating steep cliff
 // walls to watertight 0.125 m Ring-0 baked brick-atlas normals so zero cell-edge moire or depth-step seams can form.
@@ -92,10 +92,9 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
     const uint fallbackPrecomputeTag =
         hasCliffFacetOrFractureOptics ? 0u : sparseSdfSharpPrecomputeSmoothTurfTag;
     // Delegate steep cliff walls cleanly via smoothedSlopeGateProfile.y (zero unsmoothed slope step!) while preserving
-    // Pass 4a/4b fast resolve optics on any faceted or fractured rock pixel via fallbackPrecomputeTag = 0u.
+    // Pass 4a/4b fast resolve optics on active precipitate corridors (gatesAndExposure.y > 0.05) and faceted cliffs.
     if (dryActiveWeight <= 1.0e-3 || megablockWeight <= 1.0e-3 ||
-        (recipe.pass3ArchAndPrecipitate.z > 0.05 &&
-         (slopeGradient > 0.10 || saturate(columnContext.gatesAndExposure.y) > 0.05))) {
+        (recipe.pass3ArchAndPrecipitate.z > 0.05 && saturate(columnContext.gatesAndExposure.y) > 0.05)) {
         resolvedSurfaceBuffer[pixel.pixelLinearIndex].word0.w = fallbackPrecomputeTag;
         return;
     }
@@ -171,7 +170,11 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
             smoothstep(0.0, 0.25, megablockGate);
         const float unioned =
             polynomialSmoothMin(pass4BSignedDistanceMeters, gatedMegablockDistance, max(centerApronRadiusMeters, 1.0e-4));
-        const float blockDominance = smoothstep(0.01, 0.10, pass4BSignedDistanceMeters - unioned);
+        // Only pixels actually on the protruding boulder surface (gatedMegablockDistance <= ~0.08 m) become exposed
+        // rock; pixels sitting on the +0.55 m soil cap above a buried boulder shoulder remain untouched green turf!
+        const float boulderSurfaceContact = 1.0 - smoothstep(0.01, 0.09, gatedMegablockDistance);
+        const float blockDominance =
+            smoothstep(0.01, 0.10, pass4BSignedDistanceMeters - unioned) * boulderSurfaceContact;
         exposedBlockRockMask = max(exposedBlockRockMask, blockDominance);
         blockAlbedoModulation = lerp(blockAlbedoModulation, 1.08, blockDominance);
         blockMineralTintBias = lerp(blockMineralTintBias, -0.14, blockDominance);

@@ -156,9 +156,9 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
 
     LiveMesoPhysicalMasksSample mesoPhysicalMasks;
     applyLiveMesoElevationAndColumnContext(
-        mesoElevationArray, mesoPrimaryMasksArray, mesoSecondaryMasksArray, mesoTertiaryMasksArray,
-        mesoTilePoolUniforms, hitChartPointMeters.xz, pixelConeRadiusMeters, columnContext, hitChartNormalUnit,
-        analyticalScaledCurvature, mesoPhysicalMasks);
+        gridUniforms, columnContextClipmap, mesoElevationArray, mesoPrimaryMasksArray, mesoSecondaryMasksArray,
+        mesoTertiaryMasksArray, mesoTilePoolUniforms, hitChartPointMeters.xz, pixelConeRadiusMeters, columnContext,
+        hitChartNormalUnit, analyticalScaledCurvature, mesoPhysicalMasks);
 
     const StratigraphicWarpSample centerWarpSample =
         evaluateStratigraphicWarp3D(gridUniforms, hitChartPointMeters, columnContext, recipe, pixelConeRadiusMeters);
@@ -182,6 +182,9 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     fractureResult.blockAlbedoModulation = 1.0;
     fractureResult.blockMineralTintBias = 0.0;
 
+    // Evaluate surficial mantle slope retention against the real macro/Meso topographic normal BEFORE analytical
+    // distant rock-cleavage normal perturbation so procedural cleavage facets never punch boxy holes into turf cover.
+    const float3 macroTopographicNormalUnit = hitChartNormalUnit;
     if (surfaceUniforms.regionalGeometry.w == 0u) {
         applyDistantBedrockRelief3D(
             gridUniforms, hitChartPointMeters, pixelConeRadiusMeters, columnContext, recipe, centerWarpSample,
@@ -193,8 +196,8 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         evaluateBilinearColumnFlagWeight(metadataCorners, sparseSdfColumnFlagHasWater);
     SurficialMantleResult mantleResult = evaluateSurficialMantle3D(
         gridUniforms, hitChartPointMeters, fractureResult.signedDistanceMeters, 0.0, columnContext, recipe,
-        horizonSample, erosionResult, fractureResult, 0.0, true, float4(-1.0, 0.0, 0.0, 0.0), hitChartNormalUnit,
-        continuousWaterFlagWeight);
+        horizonSample, erosionResult, fractureResult, 0.0, true, float4(-1.0, 0.0, 0.0, 0.0),
+        macroTopographicNormalUnit, continuousWaterFlagWeight);
     applyLiveMesoPhysicalMasksToMantle(mesoPhysicalMasks, columnContext.surficialThicknesses.z, pixelConeRadiusMeters,
                                        mantleResult);
     applyBandBVolumetricGeochemicalVeinsOptics(

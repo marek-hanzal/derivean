@@ -159,14 +159,27 @@ FractureBreakupResult evaluateFastDistantFractureOptics(SparseSdfGridUniforms gr
         megablockWeight * (1.0 - smoothstep(0.52, 1.05, slopeGradient)) * (1.0 - 0.85 * activeGlacialIceMask) *
         dryActiveWeight;
     if (megablockGate > 1.0e-3) {
-        // At any baked surface hit (SDF == 0), a protruding embedded megablock sits above soilCapThickness or presents
-        // steep rock flanks relative to the underlying gentle slope -> 100% loop-free distant rock/turf classification!
-        const float soilCapThickness =
-            min(max(recipe.pass5Soil.y, 0.0), max(columnContext.surficialThicknesses.x, 0.0) + 0.25);
-        const float protrusionMask =
-            smoothstep(soilCapThickness + 0.04, soilCapThickness + 0.22, baseSignedDistanceMeters);
-        const float flankMask =
-            (1.0 - smoothstep(0.62, 0.86, hitChartNormalUnit.y)) * smoothstep(0.02, 0.14, baseSignedDistanceMeters);
+        // Bound smooth surficial mantle ceiling (soil + talus + snow + smooth-min fillet) so sloped hillsides are
+        // never misclassified as protruding megablocks (zero voxel-grid sawtooth zippers or smears).
+        const float soilCap = min(max(recipe.pass5Soil.y, 0.0), max(columnContext.surficialThicknesses.x, 0.0) + 0.25);
+        const float expectedSoil = soilCap * (1.0 - smoothstep(0.42, 0.88, slopeGradient)) *
+                                   saturate(columnContext.gatesAndExposure.x);
+        const float talusRepose = max(recipe.pass4And5Talus.z, 0.35);
+        const float talusActivity = max(
+            smoothstep(0.16, 0.44, slopeGradient) *
+                (1.0 - smoothstep(talusRepose * 0.65, talusRepose * 1.35, slopeGradient)) * 0.85,
+            saturate(columnContext.macroCoupling.y));
+        const float expectedTalus = min(max(recipe.pass4And5Talus.w, 0.0) * (1.0 - 0.85 * columnarWeight) * talusActivity, 0.60);
+        const float expectedSnow =
+            min(max(recipe.pass5Cryosphere.x, 0.0), max(columnContext.surficialThicknesses.y, 0.0) + 0.35) *
+            (1.0 - smoothstep(268.0, 276.0, columnContext.tectonicAndClimate.z)) *
+            (1.0 - smoothstep(0.65, 1.22, slopeGradient)) * 0.45;
+        const float filletSlack = (expectedSoil > 0.01 && expectedTalus > 0.01) ? 0.34 : 0.22;
+        const float mantleCeiling = (max(expectedSoil, expectedTalus) + expectedSnow + filletSlack) * bandACarvingEnvelope;
+        const float protrusionMask = smoothstep(mantleCeiling + 0.18, mantleCeiling + 0.48, baseSignedDistanceMeters);
+        const float terrainUpCosine = rsqrt(1.0 + slopeGradient * slopeGradient);
+        const float flankMask = smoothstep(0.18, 0.38, terrainUpCosine - hitChartNormalUnit.y) *
+                                smoothstep(mantleCeiling + 0.04, mantleCeiling + 0.24, baseSignedDistanceMeters);
         const float blockDominance = max(protrusionMask, flankMask) * smoothstep(0.02, 0.34, megablockGate);
         result.signedDistanceMeters = min(result.signedDistanceMeters, lerp(result.signedDistanceMeters, 0.0, blockDominance));
         result.exposedBlockRockMask = max(result.exposedBlockRockMask, blockDominance);

@@ -1,4 +1,4 @@
-// Cohesive unified 9-ring toroidal 2D ColumnContextClipmap bilinear sampler (486 lines) with 8-cell C^1 cross-ring
+// Cohesive unified 9-ring toroidal 2D ColumnContextClipmap bilinear sampler (488 lines) with 8-cell C^1 cross-ring
 // boundary blending, slim field-by-field loads, shared Band A<->B macro-normal/curvature sampling, and terrace step
 // profile lookup shared across Band A/B/C, collision bubble, fluid, and surfels.
 #pragma once
@@ -18,6 +18,7 @@ struct SparseSdfToroidalCornerQuery {
     uint index10;
     uint index01;
     uint index11;
+    int2 baseCell;
     float2 bilinearFraction;
     uint ringIndex;
     float coarseRingBlendWeight;
@@ -49,6 +50,7 @@ SparseSdfToroidalCornerQuery resolveToroidalClipmapCornersForExactRing(SparseSdf
     query.index10 = ringBase + wrapped10.y * ringSide + wrapped10.x;
     query.index01 = ringBase + wrapped01.y * ringSide + wrapped01.x;
     query.index11 = ringBase + wrapped11.y * ringSide + wrapped11.x;
+    query.baseCell = baseCell;
     query.bilinearFraction = saturate(clampedLocal - float2(baseCell));
     query.ringIndex = clampedRingIndex;
     query.coarseRingBlendWeight = 0.0;

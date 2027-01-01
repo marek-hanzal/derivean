@@ -27,15 +27,15 @@ void applyGrazingAntialiasedNormalPerturbation(
 
     const float viewCosineMagnitude = abs(dot(surfaceNormalUnit, viewDirectionUnit));
     const float solarCosinePositive = saturate(dot(surfaceNormalUnit, sunDirectionUnit));
-    const float grazingViewRetention = smoothstep(0.14, 0.88, viewCosineMagnitude);
-    const float grazingSolarRetention = smoothstep(0.08, 0.62, solarCosinePositive);
-    const float subPixelFootprintWeight = smoothstep(0.004, 0.014, isotropicFootprintMeters);
+    const float grazingViewRetention = smoothstep(0.06, 0.42, viewCosineMagnitude);
+    const float grazingSolarRetention = smoothstep(0.05, 0.45, solarCosinePositive);
+    const float subPixelFootprintWeight = smoothstep(0.012, 0.045, isotropicFootprintMeters);
     const float angularRetention =
-        grazingViewRetention * lerp(1.0, lerp(0.45, 1.0, grazingSolarRetention), subPixelFootprintWeight);
+        grazingViewRetention * lerp(1.0, lerp(0.65, 1.0, grazingSolarRetention), subPixelFootprintWeight);
     const float grazingNormalScale =
-        lerp(lerp(0.60, 0.20, subPixelFootprintWeight), lerp(1.00, 0.96, subPixelFootprintWeight), angularRetention);
+        lerp(lerp(0.76, 0.56, subPixelFootprintWeight), lerp(1.00, 0.98, subPixelFootprintWeight), angularRetention);
     const float maximumTangentSlope =
-        lerp(lerp(0.26, 0.14, subPixelFootprintWeight), lerp(0.62, 0.72, subPixelFootprintWeight), angularRetention);
+        lerp(lerp(0.46, 0.38, subPixelFootprintWeight), lerp(0.74, 0.80, subPixelFootprintWeight), angularRetention);
     const float clampedTangentMagnitude = min(rawTangentMagnitude * grazingNormalScale, maximumTangentSlope);
     const float suppressedSlopeDelta = max(rawTangentMagnitude - clampedTangentMagnitude, 0.0);
     grazingNormalVarianceOut = saturate(suppressedSlopeDelta * suppressedSlopeDelta * 0.40);

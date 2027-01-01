@@ -128,8 +128,8 @@ inline void dispatchActiveVisibilityChannelResolves(
         SDL_GPUSampler* mesoSampler =
             mesoBindings.linearClampSampler != nullptr ? mesoBindings.linearClampSampler : linearClampSampler;
         const std::array<SDL_GPUTextureSamplerBinding, 4U> mesoSamplers{{
-            {mesoBindings.elevationMetersArray != nullptr ? mesoBindings.elevationMetersArray
-                                                          : fallbacks.fallbackTexture2dArray,
+            {mesoBindings.elevationDeltaMetersArray != nullptr ? mesoBindings.elevationDeltaMetersArray
+                                                               : fallbacks.fallbackTexture2dArray,
              mesoSampler},
             {mesoBindings.primaryPhysicalMasksArray != nullptr ? mesoBindings.primaryPhysicalMasksArray
                                                                : fallbacks.fallbackTexture2dArray,

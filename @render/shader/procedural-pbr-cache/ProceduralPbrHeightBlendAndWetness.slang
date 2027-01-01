@@ -157,11 +157,11 @@ void applyPorosityDrivenSurfaceWetness(
         lerp(perceptualRoughnessInOut, max(perceptualRoughnessInOut * 0.90, 0.78), dampBlend);
     const float dampCrestRoughness = lerp(dampMineralRoughness, dampOrganicRoughness, clampedOrganic);
 
-    const float localBasinWetness = saturate(dryGroundWetness + 0.26 * microBasinMask - 0.16);
-    const float poolingFilm = smoothstep(0.46, 0.86, localBasinWetness) *
-                              (1.0 - smoothstep(0.16, 0.44, slopeGradient)) * (1.0 - 0.90 * clampedOrganic);
-    perceptualRoughnessInOut = clamp(min(dampCrestRoughness, lerp(dampCrestRoughness, 0.12, poolingFilm)), 0.10, 0.97);
-    const float rockSheetFilm = smoothstep(0.38, 0.88, dryGroundWetness) * lerp(0.55, 0.08, clampedPorosity);
+    const float localBasinWetness = saturate(dryGroundWetness + 0.22 * microBasinMask - 0.16);
+    const float poolingFilm = smoothstep(0.56, 0.92, localBasinWetness) *
+                              (1.0 - smoothstep(0.16, 0.40, slopeGradient)) * (1.0 - 0.90 * clampedOrganic);
+    perceptualRoughnessInOut = clamp(min(dampCrestRoughness, lerp(dampCrestRoughness, 0.14, poolingFilm)), 0.10, 0.97);
+    const float rockSheetFilm = smoothstep(0.46, 0.90, dryGroundWetness) * lerp(0.52, 0.08, clampedPorosity);
     effectiveFilmWetnessOut = lerp(rockSheetFilm, 1.0, poolingFilm) * (1.0 - 0.85 * clampedOrganic);
-    wetNormalFlatteningOut = 1.0 - 0.86 * poolingFilm;
+    wetNormalFlatteningOut = 1.0 - 0.52 * poolingFilm;
 }

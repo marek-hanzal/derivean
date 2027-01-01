@@ -67,7 +67,7 @@ namespace derivean::render::gpuMeshlets {
     }
     SDL_BindGPUComputePipeline(computePass, pipelines.buildMeshletsPipeline);
     const SDL_GPUTextureSamplerBinding mesoElevationBinding{
-        .texture = liveMesoBindings.elevationMetersArray,
+        .texture = liveMesoBindings.elevationDeltaMetersArray,
         .sampler = liveMesoBindings.linearClampSampler,
     };
     SDL_BindGPUComputeSamplers(computePass, 0U, &mesoElevationBinding, 1U);

@@ -102,8 +102,15 @@ SurficialMantleResult evaluateSurficialMantleWithSlowModulators3D(
             min(maximumTurfLip, 0.22) * exp(-baseHeightfieldDistanceMeters * baseHeightfieldDistanceMeters * 0.90) *
             cutBankLipSlopeBand * bandACarvingEnvelope;
         const float soilSurfaceProximity = smoothstep(-4.5, -0.5, baseHeightfieldDistanceMeters);
+        const float microReliefFlatnessGate = 1.0 - smoothstep(0.18, 0.42, slopeGradient);
+        const float soilMicroUndulationMeters = clamp(
+            slowModulators.soilMicroReliefValueAndGradient.x +
+                dot(slowModulators.soilMicroReliefValueAndGradient.yzw, offsetFromCenterMeters),
+            -0.11, 0.11);
+        const float modulatedSoilCapMeters =
+            max(soilCapThickness + soilMicroUndulationMeters * bareRockSuppression * microReliefFlatnessGate, 0.0);
         const float effectiveSoilMeters =
-            (soilCapThickness * gentleSlopeGate * bandACarvingEnvelope + lipExtension) * soilRetention *
+            (modulatedSoilCapMeters * gentleSlopeGate * bandACarvingEnvelope + lipExtension) * soilRetention *
             thermalSoilGate * (1.0 - fluidMask) * soilSurfaceProximity;
         if (effectiveSoilMeters > 1.0e-4) {
             const float bridgedGroundSdf = max(groundMantleSdf, finalSdf);
@@ -117,8 +124,16 @@ SurficialMantleResult evaluateSurficialMantleWithSlowModulators3D(
             soilCapThickness * gentleSlopeGate * soilRetention * thermalSoilGate * (1.0 - fluidMask);
         const float soilPresenceSignal = max(nominalSoilMeters, lipExtension);
         if (soilPresenceSignal > 1.0e-4) {
-            const float soilFadeGate = smoothstep(0.005, 0.04, soilPresenceSignal);
-            soilWeight = saturate(soilRetention * thermalSoilGate * (1.0 - fluidMask) *
+            // Smooth gradual soil fade (0.02..0.22 m) + subtle organic edge warp prevents hard blocky turf cutoffs
+            // where adjacent archetype recipes transition from bare bedrock to thin regolith cover.
+            const float organicSoilPresence =
+                max(soilPresenceSignal + slowModulators.mantleEdgeWarpSigned * 0.045, 0.0);
+            const float soilFadeGate = smoothstep(0.02, 0.22, organicSoilPresence);
+            const float organicSoilRetention =
+                saturate(soilRetention + slowModulators.mantleEdgeWarpSigned * 0.14 *
+                                             smoothstep(0.02, 0.18, soilRetention) *
+                                             smoothstep(0.02, 0.18, 1.0 - soilRetention));
+            soilWeight = saturate(organicSoilRetention * thermalSoilGate * (1.0 - fluidMask) *
                                   max(gentleSlopeGate, lipExtension * 4.0) * bareRockSuppression * soilFadeGate);
         }
     }

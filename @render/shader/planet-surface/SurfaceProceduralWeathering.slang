@@ -118,7 +118,10 @@ SurfaceProceduralWeatheringResult applyProceduralSurfaceWeathering(
     // (16 m, 32 m, and 128 m physical wavelengths at 4 cells/m, locked dynamically to surfaceGrid.z) activating smoothly
     // at mid-to-far footprints (> ~35 m) across Band A/B/C so distant valleys show organic breakup without flat quads.
     const float macroFootprintMeters = wallFootprintMeters;
-    const float macroRangeActivation = smoothstep(0.075, 0.20, macroFootprintMeters) * exposedRockMask;
+    const float macroRangeActivation =
+        smoothstep(lerp(0.075, 0.014, saturate(organicVelvetFraction)),
+                   lerp(0.20, 0.085, saturate(organicVelvetFraction)), macroFootprintMeters) *
+        exposedRockMask;
     const float cellsPerMeter = float(max(surfaceGrid.z, 1u));
     const float fineLandscapeWavelengthMeters = float(1u << 6u) / cellsPerMeter;
     const float mesoLandscapeWavelengthMeters = float(1u << 7u) / cellsPerMeter;

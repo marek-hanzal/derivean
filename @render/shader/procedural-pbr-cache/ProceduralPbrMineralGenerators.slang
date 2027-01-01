@@ -138,23 +138,44 @@ void accumulateVesicularPoresAndOrganicCrumbs(
         accumulatorInOut.cavityAmbientOcclusion *= 1.0 - poreDimple * (0.08 * openPoreFactor);
     }
 
-    // 2b. Matte fibrous organic litter, humus crumbs, and bryophyte cushion tufts (strictly zero-mean green chroma).
+    // 2b. Matte fibrous organic litter, humus crumbs, and two-scale cellular bryophyte/turf cushion tufts (strictly
+    // zero-mean luminance & chroma so close-up turf reads with crisp natural grain and depth instead of flat paint).
     if (organicLitterFraction > 0.04) {
-        const float tuftDeviation = 0.34 * octaveFine.x + 0.28 * octaveGrain.x;
-        const float tuftHeight = 0.5 + tuftDeviation;
+        const PeriodicCellularSample cushionCell =
+            evaluatePeriodicCellularTwoDimensional(warpedCoordinates, uint2(16u, 16u), 0.88, seed + 1453u);
+        const PeriodicCellularSample bladeCluster =
+            evaluatePeriodicCellularTwoDimensional(warpedCoordinates, uint2(64u, 64u), 0.90, seed + 1523u);
+        const float cushionCrown = 1.0 - smoothstep(0.06, 0.82, cushionCell.nearestDistance);
+        const float cushionEdgeCrevice = 1.0 - smoothstep(0.02, 0.18, cushionCell.edgeBisectorDistance);
+        const float bladeCrown = 1.0 - smoothstep(0.08, 0.80, bladeCluster.nearestDistance);
+        const float tuftDeviation =
+            (cushionCrown - 0.50) * 0.44 + (bladeCrown - 0.50) * 0.34 + 0.22 * octaveFine.x + 0.18 * octaveGrain.x;
+        const float tuftHeight = saturate(0.50 + tuftDeviation);
         const float creviceBias = saturate(1.10 - accumulatorInOut.heightScalar);
         const float organicMask =
-            saturate(organicLitterFraction * (0.68 + 0.32 * creviceBias) * (0.74 + 0.42 * tuftHeight));
+            saturate(organicLitterFraction * (0.72 + 0.28 * creviceBias) * (0.78 + 0.38 * tuftHeight));
+        const float2 cushionSlope =
+            (cushionCell.edgeTextureGradient * (1.0 / 16.0)) * (cushionEdgeCrevice * 0.30) +
+            cushionCell.cellFacetTilt * (0.14 * cushionCrown);
+        const float2 bladeSlope =
+            (bladeCluster.nearestTextureGradient * (1.0 / 64.0)) * (-0.22) + bladeCluster.cellFacetTilt * 0.16;
+        const float2 fibrousSlope =
+            cushionSlope + bladeSlope + octaveFine.yz * (0.20 / 32.0) + octaveGrain.yz * (0.18 / 64.0);
         accumulatorInOut.heightScalar =
-            lerp(accumulatorInOut.heightScalar, saturate(0.50 + tuftDeviation * 0.52), organicMask * 0.72);
-        accumulatorInOut.heightTextureGradient = lerp(
-            accumulatorInOut.heightTextureGradient,
-            octaveFine.yz * (0.14 / 32.0) + octaveGrain.yz * (0.10 / 64.0), organicMask * 0.68);
-        accumulatorInOut.cavityAmbientOcclusion *= 1.0 - (1.0 - tuftHeight) * organicMask * 0.22;
+            lerp(accumulatorInOut.heightScalar, saturate(0.50 + tuftDeviation * 0.72 - cushionEdgeCrevice * 0.14),
+                 organicMask * 0.82);
+        accumulatorInOut.heightTextureGradient =
+            lerp(accumulatorInOut.heightTextureGradient, fibrousSlope, organicMask * 0.84);
+        accumulatorInOut.cavityAmbientOcclusion *=
+            1.0 - saturate((1.0 - tuftHeight) * 0.34 + cushionEdgeCrevice * 0.28) * organicMask;
+        const float organicToneVariation =
+            (cushionCell.cellRandomTone - 0.50) * 0.78 + (bladeCluster.cellRandomTone - 0.50) * 0.54 +
+            octaveFine.x * 0.34 + octaveGrain.x * 0.26 - cushionEdgeCrevice * 0.36;
         accumulatorInOut.mineralToneSignal =
-            lerp(accumulatorInOut.mineralToneSignal, octaveFine.x * 0.52 + octaveGrain.x * 0.48, organicMask * 0.72);
-        accumulatorInOut.mineralChromaticBias *= (1.0 - organicMask * 0.85);
+            lerp(accumulatorInOut.mineralToneSignal, organicToneVariation, organicMask * 0.86);
+        accumulatorInOut.mineralChromaticBias = lerp(
+            accumulatorInOut.mineralChromaticBias, (cushionCell.cellSecondaryRandom - 0.50) * 0.48, organicMask * 0.82);
         accumulatorInOut.organicTuftZeroMean = tuftDeviation * organicMask;
-        accumulatorInOut.roughnessOffset += organicMask * 0.08;
+        accumulatorInOut.roughnessOffset += (0.06 + cushionEdgeCrevice * 0.04) * organicMask;
     }
 }

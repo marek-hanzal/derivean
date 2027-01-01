@@ -1,4 +1,4 @@
-// Cohesive analytical Nyquist-bandlimited distant bedrock relief library (287 lines) shared across Band B/C GPU
+// Cohesive analytical Nyquist-bandlimited distant bedrock relief library (290 lines) shared across Band B/C GPU
 // Terrain Meshlets (weight 1.0) and Band A Sparse SDF outer crossfade (weight 1.0 - bandACarvingEnvelope over
 // 100..130 m): evaluates organically warped non-periodic rock fracture planes, strike-modulated stratigraphic bedding
 // ledges, and multi-scale vertical folded crag-rib buttresses purely from VolumeStack recipe & clipmap state.
@@ -63,11 +63,11 @@ void accumulateOrganicCleavageFractureScale(
     const float3 smoothFacetTilt =
         evaluateWorldLockedNoiseSignedTriple(grid, warpedPointChart, blockScaleMeters * 1.45, scaleSalt ^ 0x41u,
                                              scaleSalt ^ 0x42u, scaleSalt ^ 0x43u, true) *
-        0.24;
+        0.15;
     normalSlopeChartInOut +=
-        (normalZeroChart * (smoothFacetTilt.x + bevelBand.x * edgeSign.x * 0.30) +
-         normalOneChart * (smoothFacetTilt.y + bevelBand.y * edgeSign.y * 0.26) +
-         normalTwoChart * (smoothFacetTilt.z + bevelBand.z * edgeSign.z * 0.24)) *
+        (normalZeroChart * (smoothFacetTilt.x + bevelBand.x * edgeSign.x * 0.19) +
+         normalOneChart * (smoothFacetTilt.y + bevelBand.y * edgeSign.y * 0.17) +
+         normalTwoChart * (smoothFacetTilt.z + bevelBand.z * edgeSign.z * 0.15)) *
         nyquistWeight;
 
     const float maximumGroove = max(grooveProfile.x, max(grooveProfile.y, grooveProfile.z));
@@ -148,9 +148,12 @@ void applyDistantBedrockRelief3D(
     const float clampedActivation = saturate(reliefActivationWeight);
     const float stackWeight = saturate(columnContext.gatesAndExposure.z);
     const float slopeGradient = max(columnContext.elevationAndWater.w, 0.0);
+    // Gate distant analytical bedrock cleavage & crag ribs strictly to steep exposed bare slopes (attenuated by
+    // soil/vegetation cover) so rolling hills never pick up artificial 20 m boxy waffle facets over real Meso relief.
+    const float vegetationCover = saturate(columnContext.surficialThicknesses.z) * (1.0 - smoothstep(0.42, 0.82, slopeGradient));
     const float drySlopeGate =
         clampedActivation * stackWeight * (1.0 - saturate(columnContext.macroCoupling.x)) *
-        smoothstep(0.20, 0.62, slopeGradient);
+        smoothstep(0.40, 0.92, slopeGradient) * (1.0 - 0.85 * vegetationCover);
     if (drySlopeGate <= 1.0e-3) {
         return;
     }
@@ -258,7 +261,7 @@ void applyDistantBedrockRelief3D(
     const float3 baseNormalUnit = hitChartNormalUnitInOut;
     const float3 tangentPerturbation = normalSlopeChart - baseNormalUnit * dot(normalSlopeChart, baseNormalUnit);
     const float perturbationMagnitude = length(tangentPerturbation);
-    const float maximumDeflection = 0.64 * exposedBedrockGate;
+    const float maximumDeflection = 0.44 * exposedBedrockGate;
     if (perturbationMagnitude > 1.0e-4) {
         const float clampedDeflection = min(perturbationMagnitude, maximumDeflection);
         hitChartNormalUnitInOut =

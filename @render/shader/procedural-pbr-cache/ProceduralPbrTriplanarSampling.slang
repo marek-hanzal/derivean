@@ -1,7 +1,6 @@
-// Dual-scale Deliot & Heitz (2019) variance-preserving stochastic triplanar PBR sampling library (<= 225 lines):
-// pairs crisp tight high-frequency close-up grain (Mip 0 Toksvig) with non-harmonic macro/broad stochastic rock
-// structure across Band A, Band B, and Band C with zero visible tiling, zero screen-space ddx/ddy quad seams,
-// strata-aligned cliff orientation, and exact Band A <-> Band B continuity.
+// Dual-scale Deliot & Heitz (2019) variance-preserving stochastic triplanar PBR sampling library (<= 250 lines):
+// pairs crisp close-up grain (Mip 0 Toksvig) with non-harmonic macro/broad rock structure across Band A/B/C with zero
+// visible tiling, zero screen-space ddx/ddy seams, strata-aligned cliff orientation, and Band A <-> B continuity.
 // References: Deliot & Heitz (2019); Heitz & Neyret (2018); Toksvig (2005); Mikkelsen (2020) (docs/credits.md).
 #pragma once
 
@@ -88,13 +87,15 @@ void accumulateSingleScaleTriplanarPbrLayer(
                    -groundSine * tapY.tangentSlope.x + groundCosine * tapY.tangentSlope.y) *
             (min(slopeGain, 1.05) * horizontalReliefRetention);
         const float weightY = prunedWeights.y * tierWeight;
-        // Flat plateau caps expose a single horizontal bedding plane rather than cross-cutting vertical cliff strata.
+        // Horizontal plateau caps retain crisp weathered mineral grain and micro-texture while tempering vertical-band
+        // contrast on strongly bedded strata (keeping flat strata mean luminance unbiased vs unbedded bedrock).
         const float3 groundLinearAlbedo =
-            lerp(tapY.linearAlbedo, referenceMeanLinearAlbedo, 0.74 * saturate(beddingOrientationStrength));
+            lerp(tapY.linearAlbedo, referenceMeanLinearAlbedo, 0.56 * saturate(beddingOrientationStrength));
         accumulatedLinearAlbedoInOut += groundLinearAlbedo * weightY;
         accumulatedHeightInOut += tapY.microHeight * weightY;
         accumulatedRoughnessInOut += tapY.perceptualRoughness * weightY;
-        accumulatedOcclusionInOut += lerp(1.0, tapY.cavityAmbientOcclusion, 0.48) * weightY;
+        accumulatedOcclusionInOut +=
+            lerp(1.0, tapY.cavityAmbientOcclusion, lerp(0.76, 0.38, saturate(beddingOrientationStrength))) * weightY;
         accumulatedChartGradientInOut += float3(slopeTextureY.x, 0.0, slopeTextureY.y) * weightY;
         accumulatedWeightInOut += weightY;
     }
@@ -148,15 +149,16 @@ TriplanarProceduralPbrSample sampleCachedProceduralPbrTriplanar(
 
     const float beddingOrientationStrength = saturate(samplingControls.x);
     const float fineDetailFrequencyScale = clamp(samplingControls.y, 1.0, 2.2);
-    const float horizontalReliefRetention = clamp(samplingControls.z, 0.42, 0.96);
+    const float horizontalReliefRetention = clamp(samplingControls.z, 0.62, 0.96);
     const float stochasticBlendContrast = clamp(samplingControls.w, 0.65, 1.0);
 
     const float horizontalTextureFootprint = max(horizontalFootprintMeters * inverseTileSpanPerMeter, 1.0e-4);
     const float verticalTextureFootprint = max(verticalFootprintMeters * inverseTileSpanPerMeter, 1.0e-4);
     const float isotropicTextureFootprint = max(isotropicFootprintMeters * inverseTileSpanPerMeter, 1.0e-4);
     const float boundedGrazingScale = clamp(grazingAnisotropyScale, 1.0, 4.0);
-    const float pixelDiameterFilterScale = 1.85;
-    const float grazingMinorLift = lerp(1.0, 1.75, smoothstep(1.10, 2.6, boundedGrazingScale)) * pixelDiameterFilterScale;
+    // pixelConeRadiusMeters is full 1.0x pixel width; keep minor-axis filter tight for crisp 8x anisotropic Mip 0/1.
+    const float pixelDiameterFilterScale = 1.06;
+    const float grazingMinorLift = lerp(1.0, 1.18, smoothstep(1.20, 3.0, boundedGrazingScale)) * pixelDiameterFilterScale;
     const float2 cliffFootprintPair = float2(
         min(isotropicTextureFootprint * boundedGrazingScale * pixelDiameterFilterScale, isotropicTextureFootprint * 6.0),
         min(max(verticalTextureFootprint * pixelDiameterFilterScale, isotropicTextureFootprint * grazingMinorLift),
@@ -174,13 +176,13 @@ TriplanarProceduralPbrSample sampleCachedProceduralPbrTriplanar(
         float3(materialCoordinatesMeters.x, strataAlignedVerticalMeters, materialCoordinatesMeters.z) *
         inverseTileSpanPerMeter;
 
-    // Dual-scale close-up pairing: crisp Mip-0 fine grain + gentle macro tonal variation at < 6 m, smoothly handing
-    // off into mid-range macro cleavage/strata blocks (~12 m, Mip 2-3) & broad stochastic tiers across Band B/C.
-    const float rawFineWeight = 1.0 - smoothstep(0.014, 0.056, isotropicTextureFootprint);
-    const float midRangeRise = smoothstep(0.010, 0.046, isotropicTextureFootprint);
+    // Dual-scale close-up pairing: crisp Mip-0 fine grain + gentle macro tonal variation across close/near terrain
+    // (0..70 m), smoothly handing off into mid-range macro cleavage/strata & broad stochastic tiers across Band B/C.
+    const float rawFineWeight = 1.0 - smoothstep(0.030, 0.105, isotropicTextureFootprint);
+    const float midRangeRise = smoothstep(0.022, 0.088, isotropicTextureFootprint);
     const float rawMacroWeight =
-        lerp(0.18, 1.00, midRangeRise) * lerp(1.0, 0.30, smoothstep(0.24, 0.68, isotropicTextureFootprint));
-    const float rawBroadWeight = smoothstep(0.055, 0.30, isotropicTextureFootprint) * 0.76;
+        lerp(0.18, 1.00, midRangeRise) * lerp(1.0, 0.34, smoothstep(0.28, 0.78, isotropicTextureFootprint));
+    const float rawBroadWeight = smoothstep(0.065, 0.34, isotropicTextureFootprint) * 0.76;
     const float inverseTierWeightSum = 1.0 / max(rawFineWeight + rawMacroWeight + rawBroadWeight, 1.0e-4);
     const float fineTierWeight = rawFineWeight * inverseTierWeightSum;
     const float macroTierWeight = rawMacroWeight * inverseTierWeightSum;

@@ -1,4 +1,4 @@
-// Elevation, slope, molten flag, and live 2048x2048 R32_FLOAT Meso heightfield sampling helpers for
+// Elevation, slope, molten flag, and exact two-scale 2048x2048 Meso heightfield delta sampling helpers for
 // BuildGpuTerrainMeshlets.comp.slang. Keeps both shader files strictly <= 250 lines with zero abbreviations.
 #pragma once
 
@@ -25,7 +25,22 @@ void loadTerrainClipmapElevationSlopeAndFlags(ColumnContextClipmapBuffer columnC
 #endif
 }
 
+float sampleWeightedMesoDeltaForMeshletPoint(Sampler2DArray mesoElevationDeltaArray,
+                                             MesoTilePoolUniforms mesoTilePoolUniforms, float2 chartPositionMeters,
+                                             out float blendWeightOut) {
+    const LiveMesoPoolQuadrantWeights weights =
+        evaluateLiveMesoPoolQuadrantWeights(mesoTilePoolUniforms, chartPositionMeters);
+    blendWeightOut = weights.blendWeight;
+    if (weights.blendWeight <= 1.0e-5) {
+        return 0.0;
+    }
+    return sampleLiveMesoSingleHeight(mesoElevationDeltaArray, mesoTilePoolUniforms, weights, chartPositionMeters) *
+           weights.blendWeight;
+}
+
 float sampleClipmapSolidElevationForCorners(ColumnContextClipmapBuffer columnContextClipmap,
+                                            SparseSdfGridUniforms gridUniforms, Sampler2DArray mesoElevationDeltaArray,
+                                            MesoTilePoolUniforms mesoTilePoolUniforms, float2 chartPositionMeters,
                                             SparseSdfToroidalCornerQuery corners, out float slopeOut,
                                             out uint moltenFlagOut, out uint liveOverrideFlagOut) {
     float elevation00, slope00, elevation10, slope10, elevation01, slope01, elevation11, slope11;
@@ -34,31 +49,74 @@ float sampleClipmapSolidElevationForCorners(ColumnContextClipmapBuffer columnCon
     loadTerrainClipmapElevationSlopeAndFlags(columnContextClipmap, corners.index10, elevation10, slope10, metadata10);
     loadTerrainClipmapElevationSlopeAndFlags(columnContextClipmap, corners.index01, elevation01, slope01, metadata01);
     loadTerrainClipmapElevationSlopeAndFlags(columnContextClipmap, corners.index11, elevation11, slope11, metadata11);
+
+    const uint combinedFlags = ((metadata00 | metadata10 | metadata01 | metadata11) >> 24u) & 0xFFu;
+    moltenFlagOut = (combinedFlags & sparseSdfColumnFlagMoltenPlate) != 0u ? 1u : 0u;
+    liveOverrideFlagOut = (combinedFlags & sparseSdfColumnFlagLiveDepositedOverride) != 0u ? 1u : 0u;
+
+    // Two-scale high-resolution Meso reconstruction on coarse Clipmap Rings 3..8 (>= 14 m spacing): subtract the
+    // exact cell-center Meso delta baked by ApplyMesoSurfaceToClipmap on affected rings (3..6) to recover exact raw
+    // clipmap height, then add full 2048x2048 (5.88 m/texel) Meso delta at chartPositionMeters! Eliminates both
+    // 32 m/96 m clipmap downsampling blur AND Ring 4->5 100 m seed popping while preserving 0.0000 m Band A parity
+    // on Rings 0..2 (<= 5.0 m spacing) and bit-identical Ring r / Ring r+1 border heights!
+    const bool applyHighResolutionMesoResidual =
+        (corners.ringIndex >= 3u) && (liveOverrideFlagOut == 0u) &&
+        (mesoTilePoolUniforms.blendWidthsSpacingAndActive.w > 0.5);
+    float fineMesoDeltaMeters = 0.0;
+    if (applyHighResolutionMesoResidual) {
+        float centerBlendWeight = 0.0;
+        fineMesoDeltaMeters = sampleWeightedMesoDeltaForMeshletPoint(
+            mesoElevationDeltaArray, mesoTilePoolUniforms, chartPositionMeters, centerBlendWeight);
+        if (corners.ringIndex < 7u) {
+            const float4 ringDescriptor = gridUniforms.clipmapRingOriginsAndSpacing[corners.ringIndex];
+            const float spacingMeters = max(ringDescriptor.z, 0.5);
+            const float2 corner00Meters = ringDescriptor.xy + float2(corners.baseCell) * spacingMeters;
+            float unusedWeight = 0.0;
+            if ((((metadata00 >> 24u) & sparseSdfColumnFlagLiveDepositedOverride) == 0u)) {
+                elevation00 -= sampleWeightedMesoDeltaForMeshletPoint(
+                    mesoElevationDeltaArray, mesoTilePoolUniforms, corner00Meters, unusedWeight);
+            }
+            if ((((metadata10 >> 24u) & sparseSdfColumnFlagLiveDepositedOverride) == 0u)) {
+                elevation10 -= sampleWeightedMesoDeltaForMeshletPoint(
+                    mesoElevationDeltaArray, mesoTilePoolUniforms, corner00Meters + float2(spacingMeters, 0.0),
+                    unusedWeight);
+            }
+            if ((((metadata01 >> 24u) & sparseSdfColumnFlagLiveDepositedOverride) == 0u)) {
+                elevation01 -= sampleWeightedMesoDeltaForMeshletPoint(
+                    mesoElevationDeltaArray, mesoTilePoolUniforms, corner00Meters + float2(0.0, spacingMeters),
+                    unusedWeight);
+            }
+            if ((((metadata11 >> 24u) & sparseSdfColumnFlagLiveDepositedOverride) == 0u)) {
+                elevation11 -= sampleWeightedMesoDeltaForMeshletPoint(
+                    mesoElevationDeltaArray, mesoTilePoolUniforms,
+                    corner00Meters + float2(spacingMeters, spacingMeters), unusedWeight);
+            }
+        }
+    }
+
     const float weight00 = (1.0 - corners.bilinearFraction.x) * (1.0 - corners.bilinearFraction.y);
     const float weight10 = corners.bilinearFraction.x * (1.0 - corners.bilinearFraction.y);
     const float weight01 = (1.0 - corners.bilinearFraction.x) * corners.bilinearFraction.y;
     const float weight11 = corners.bilinearFraction.x * corners.bilinearFraction.y;
     slopeOut = slope00 * weight00 + slope10 * weight10 + slope01 * weight01 + slope11 * weight11;
-    const uint combinedFlags = ((metadata00 | metadata10 | metadata01 | metadata11) >> 24u) & 0xFFu;
-    moltenFlagOut = (combinedFlags & sparseSdfColumnFlagMoltenPlate) != 0u ? 1u : 0u;
-    liveOverrideFlagOut = (combinedFlags & sparseSdfColumnFlagLiveDepositedOverride) != 0u ? 1u : 0u;
-    return elevation00 * weight00 + elevation10 * weight10 + elevation01 * weight01 + elevation11 * weight11;
+    return elevation00 * weight00 + elevation10 * weight10 + elevation01 * weight01 + elevation11 * weight11 +
+           fineMesoDeltaMeters;
 }
 
 float sampleTerrainMeshletSolidElevationMeters(ColumnContextClipmapBuffer columnContextClipmap,
-                                               SparseSdfGridUniforms gridUniforms, Sampler2DArray mesoElevationArray,
+                                               SparseSdfGridUniforms gridUniforms,
+                                               Sampler2DArray mesoElevationDeltaArray,
                                                MesoTilePoolUniforms mesoTilePoolUniforms, float2 chartPositionMeters,
                                                float vertexSpacingMeters, out float slopeOut, out uint moltenFlagOut) {
     const SparseSdfToroidalCornerQuery fineCorners = resolveToroidalClipmapCorners(gridUniforms, chartPositionMeters);
     float fineSlope = 0.0;
     uint fineMolten = 0u;
     uint fineLiveOverride = 0u;
-    float resolvedElevation =
-        sampleClipmapSolidElevationForCorners(columnContextClipmap, fineCorners, fineSlope, fineMolten,
-                                              fineLiveOverride);
+    float resolvedElevation = sampleClipmapSolidElevationForCorners(
+        columnContextClipmap, gridUniforms, mesoElevationDeltaArray, mesoTilePoolUniforms, chartPositionMeters,
+        fineCorners, fineSlope, fineMolten, fineLiveOverride);
     float resolvedSlope = fineSlope;
     uint resolvedMolten = fineMolten;
-    uint resolvedLiveOverride = fineLiveOverride;
 
     if (fineCorners.coarseRingBlendWeight > 1.0e-4) {
         const SparseSdfToroidalCornerQuery coarseCorners = resolveToroidalClipmapCornersForExactRing(
@@ -67,30 +125,11 @@ float sampleTerrainMeshletSolidElevationMeters(ColumnContextClipmapBuffer column
         uint coarseMolten = 0u;
         uint coarseLiveOverride = 0u;
         const float coarseElevation = sampleClipmapSolidElevationForCorners(
-            columnContextClipmap, coarseCorners, coarseSlope, coarseMolten, coarseLiveOverride);
+            columnContextClipmap, gridUniforms, mesoElevationDeltaArray, mesoTilePoolUniforms, chartPositionMeters,
+            coarseCorners, coarseSlope, coarseMolten, coarseLiveOverride);
         resolvedElevation = lerp(resolvedElevation, coarseElevation, fineCorners.coarseRingBlendWeight);
         resolvedSlope = lerp(resolvedSlope, coarseSlope, fineCorners.coarseRingBlendWeight);
         resolvedMolten = (resolvedMolten | coarseMolten);
-        resolvedLiveOverride = (resolvedLiveOverride | coarseLiveOverride);
-    }
-
-    // Near-field Clipmap Rings 0..4 (< 2 km) read ColumnContextClipmap (already composited with Meso delta in place,
-    // keeping 0.000 m Band A<->B parity and preserving crisp sub-100m pillars/cliffs). Across Clipmap Ring 4->5
-    // (continuousClipmapRing 4.1..4.9), smoothly transition to direct 2048x2048 R32_FLOAT (5.88 m/texel) Meso elevation
-    // for crisp distant silhouettes! Strictly independent of meshlet vertexSpacingMeters so Ring r and Ring r+1
-    // evaluate bit-identical elevations on every shared ring boundary vertex (zero cracks!).
-    if (resolvedLiveOverride == 0u && mesoTilePoolUniforms.blendWidthsSpacingAndActive.w > 0.5) {
-        const float continuousClipmapRing = float(fineCorners.ringIndex) + fineCorners.coarseRingBlendWeight;
-        const float farMesoDetailGate = smoothstep(4.1, 4.9, continuousClipmapRing);
-        if (farMesoDetailGate > 1.0e-4) {
-            const LiveMesoElevationSample mesoSample = sampleLiveMesoElevationAndNormal(
-                mesoElevationArray, mesoTilePoolUniforms, chartPositionMeters, 6.0);
-            const float directWeight = mesoSample.blendWeight * farMesoDetailGate;
-            if (directWeight > 1.0e-5) {
-                resolvedElevation = lerp(resolvedElevation, mesoSample.elevationMeters, directWeight);
-                resolvedSlope = lerp(resolvedSlope, max(resolvedSlope, mesoSample.slopeMagnitude), directWeight);
-            }
-        }
     }
 
     slopeOut = resolvedSlope;

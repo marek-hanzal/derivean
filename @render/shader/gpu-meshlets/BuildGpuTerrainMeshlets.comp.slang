@@ -51,9 +51,8 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
     const float meshletEdgeMeters = ringConfiguration.originChartEdgeAndFirstMeshlet.z;
     const float vertexSpacingMeters = meshletEdgeMeters * (1.0 / float(gpuTerrainMeshletQuadsPerSide));
     const float ringHalfExtentMeters = meshletEdgeMeters * float(gpuTerrainMeshletRingGridSide / 2u);
-    // Ring origin snaps to 2 * meshletEdgeMeters (<= 0.125 * ringHalfExtentMeters off-center), so morphStart >= 0.65*R
-    // (> 0.625*R max inner hole) and morphEnd = 0.85*R (< 0.875*R min outer border) guarantee crack-free borders!
-    const float ringMorphEndMeters = ringHalfExtentMeters * 0.85;
+    // Ring 0 (+-160 m, min outer 150 m) morphs outside Band A (143..148.5 m); Rings 1..13 morph over [0.65..0.85]*R.
+    const float ringMorphEndMeters = (ringIndex == 0u) ? 148.5 : (ringHalfExtentMeters * 0.85);
     const float meshletWestMeters =
         ringConfiguration.originChartEdgeAndFirstMeshlet.x + float(localMeshletX) * meshletEdgeMeters;
     const float meshletNorthMeters =
@@ -151,10 +150,12 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
                                         length(float2(heightEast - heightWest, heightSouth - heightNorth)) /
                                             max(2.0 * vertexSpacingMeters, 1.0e-3));
         const float coarseElevationDeltaMeters = computeCoarseParentElevationDeltaMeters(
-            centerElevation, eastIndex, southIndex, hasOuterRing && (ringIndex > 0u), heightWest, heightEast,
+            centerElevation, eastIndex, southIndex, hasOuterRing, heightWest, heightEast,
             heightNorth, heightSouth, diagonalNorthEast, diagonalSouthWest);
-        const float morphStartMeters = computeTerrainMeshletCdlodMorphStartMeters(
-            ringHalfExtentMeters, coarseElevationDeltaMeters, sharedSlopes[vertexSlot], vertexSpacingMeters);
+        const float morphStartMeters = clamp(
+            computeTerrainMeshletCdlodMorphStartMeters(
+                ringHalfExtentMeters, coarseElevationDeltaMeters, sharedSlopes[vertexSlot], vertexSpacingMeters),
+            (ringIndex == 0u) ? 143.0 : 0.0, (ringIndex == 0u) ? 146.5 : ringMorphEndMeters);
         sharedAbsMorphDeltas[vertexSlot] = abs(coarseElevationDeltaMeters);
 
         float3 unusedOutwardUnit;
@@ -188,7 +189,7 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
     }
 
     // Pass 4b: Write 32 watertight downward perimeter skirt vertices (preserving top vertex morph delta & range).
-    const float skirtDropMeters = clamp(meshletEdgeMeters * 0.045, 0.45, 450.0);
+    const float skirtDropMeters = clamp(meshletEdgeMeters * 0.065, 0.75, 450.0);
     if (linearThread < gpuTerrainMeshletSkirtVertexCount) {
         const uint topVertexSlot = resolveTerrainMeshletSkirtTopVertex(linearThread);
         GpuTerrainMeshletVertex skirtVertex = meshletVertices[baseVertexOffset + topVertexSlot];

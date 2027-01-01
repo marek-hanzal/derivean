@@ -238,7 +238,7 @@ inline void finalizeProceduralPbrPendingSubmissions(ProceduralPbrCacheState& sta
                                   (1.0f - 0.75f * macroFeatureRetention) * (1.0f - 0.55f * beddingOrientationStrength),
                        1.0f, 1.48f);
         const float horizontalReliefRetention =
-            std::clamp(0.80f - 0.34f * beddingOrientationStrength + 0.16f * macroFeatureRetention, 0.44f, 0.96f);
+            std::clamp(0.86f - 0.20f * beddingOrientationStrength + 0.14f * macroFeatureRetention, 0.64f, 0.96f);
         const float stochasticBlendContrast =
             std::clamp(0.78f + 0.18f * std::max(macroFeatureRetention, recipe.crystallineMosaicStrength), 0.75f, 0.98f);
         uniforms.matterClassSlotAndScale[rowIndex] = {

@@ -79,7 +79,7 @@ bool GpuTerrainMeshletRenderer::synthesizeDirtyRings(
     lastCullEncodeMilliseconds_ = 0.0;
     lastDrawEncodeMilliseconds_ = 0.0;
     if (device_ == nullptr || commandBuffer == nullptr || columnContextClipmapBuffer == nullptr ||
-        pipelines_.buildMeshletsPipeline == nullptr || liveMesoBindings.elevationMetersArray == nullptr ||
+        pipelines_.buildMeshletsPipeline == nullptr || liveMesoBindings.elevationDeltaMetersArray == nullptr ||
         liveMesoBindings.linearClampSampler == nullptr) {
         return true;
     }

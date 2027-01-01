@@ -1,4 +1,4 @@
-// Cohesive 100% data-driven 11-operator planetary-to-Meso recipe compiler (333 lines; single mapping table owner
+// Cohesive 100% data-driven 11-operator planetary-to-Meso recipe compiler (335 lines; single mapping table owner
 // sharing derived subaerial, hydrological, climatic, and tectonic drivers across all 11 MesoEvolutionRecipe parameter
 // structs with bounded live GPU iteration budgets and zero-work skip when inactive).
 #include "meso-evolution/fn/CompilePlanetaryMesoTileRecipe.hpp"
@@ -92,14 +92,14 @@ MesoEvolutionRecipe compilePlanetaryMesoTileRecipe(const PlanetaryTilePhysicalSu
         .weight = 1.0F,
         .baseHardness = baseHardness,
         .strataContrast =
-            std::clamp(0.14F + 0.28F * sedimentaryCover + 0.14F * summary.meanCarbonateFraction, 0.10F, 0.48F),
-        .strataThicknessMeters = lerpFloat(76.0F, 34.0F, sedimentaryCover),
+            std::clamp(0.18F + 0.30F * sedimentaryCover + 0.16F * summary.meanCarbonateFraction, 0.14F, 0.56F),
+        .strataThicknessMeters = lerpFloat(68.0F, 28.0F, sedimentaryCover),
         .dipEastTangent = dipPerpendicularEast * dipMagnitude,
         .dipSouthTangent = dipPerpendicularSouth * dipMagnitude,
-        .lateralVariationAmplitude = std::clamp(0.14F + 0.22F * summary.meanLithosphereFabricStrength, 0.10F, 0.42F),
+        .lateralVariationAmplitude = std::clamp(0.18F + 0.24F * summary.meanLithosphereFabricStrength, 0.14F, 0.46F),
         .caprockThresholdElevationMeters = summary.meanElevationMeters + 0.35F * summary.elevationReliefMeters,
-        .lateralBandWaveNumber = 0.00052F,
-        .basinFloorSofteningWeight = smoothstepFloat(0.35F, 0.85F, summary.meanWatershedConvergence) * 0.35F,
+        .lateralBandWaveNumber = 0.00058F,
+        .basinFloorSofteningWeight = smoothstepFloat(0.35F, 0.85F, summary.meanWatershedConvergence) * 0.38F,
     };
 
     // Pure submerged abyssal tile fast path: skip all subaerial sculpting operators (zero extra GPU work!).
@@ -121,24 +121,26 @@ MesoEvolutionRecipe compilePlanetaryMesoTileRecipe(const PlanetaryTilePhysicalSu
         0.0F, 1.0F);
     const float hydraulicDrive = subaerialActivity * reliefActivity * hydrologicalAvailability;
     if (hydraulicDrive >= 0.12F) {
-        const auto coarseIterations = static_cast<std::uint32_t>(std::lround(lerpFloat(14.0F, 24.0F, hydraulicDrive)));
-        const auto fineIterations = static_cast<std::uint32_t>(std::lround(lerpFloat(3.0F, 6.0F, hydraulicDrive)));
+        // Keep coarse iteration count <= 34 so the 512x512 (~23.5 m/cell) hydraulic causal reach (<= 800 m) stays
+        // strictly inside the 1,024 m cross-tile overlap halo (guaranteeing < 0.05 m cross-tile seam continuity!).
+        const auto coarseIterations = static_cast<std::uint32_t>(std::lround(lerpFloat(24.0F, 32.0F, hydraulicDrive)));
+        const auto fineIterations = static_cast<std::uint32_t>(std::lround(lerpFloat(6.0F, 9.0F, hydraulicDrive)));
         recipe.hydraulicErosionAndAlluvial = {
-            .weight = std::clamp(hydraulicDrive * 0.90F, 0.0F, 0.90F),
+            .weight = std::clamp(hydraulicDrive * 0.96F, 0.0F, 0.96F),
             .coarseIterationCount = coarseIterations,
             .fineIterationCount = fineIterations,
             .rainfallRate =
-                lerpFloat(0.080F, 0.155F, std::clamp(humidityFactor * 0.75F + runoffFactor * 0.25F, 0.0F, 1.0F)),
-            .incisionCoefficient = lerpFloat(0.62F, 1.25F, reliefActivity),
-            .transportCapacityCoefficient = lerpFloat(2.05F, 2.85F, hydraulicDrive),
-            .alluvialDepositionRate = lerpFloat(0.18F, 0.34F, summary.meanWatershedConvergence),
+                lerpFloat(0.125F, 0.185F, std::clamp(humidityFactor * 0.75F + runoffFactor * 0.25F, 0.0F, 1.0F)),
+            .incisionCoefficient = lerpFloat(1.35F, 2.00F, reliefActivity),
+            .transportCapacityCoefficient = lerpFloat(2.45F, 3.25F, hydraulicDrive),
+            .alluvialDepositionRate = lerpFloat(0.24F, 0.38F, summary.meanWatershedConvergence),
             .valleyFlatteningFactor =
-                lerpFloat(0.04F, 0.22F, summary.meanWatershedConvergence * (1.0F - steepnessActivity)),
+                lerpFloat(0.06F, 0.26F, summary.meanWatershedConvergence * (1.0F - steepnessActivity)),
             .channelBaseLevelMeters = biasedSeaLevelMeters,
-            .maximumStepErosionMeters = lerpFloat(0.36F, 0.70F, hydraulicDrive),
-            .erosionSlopeGateLow = 0.090F,
-            .erosionSlopeGateHigh = 0.30F,
-            .fineHeightScale = 0.16F,
+            .maximumStepErosionMeters = lerpFloat(1.10F, 1.70F, hydraulicDrive),
+            .erosionSlopeGateLow = 0.065F,
+            .erosionSlopeGateHigh = 0.23F,
+            .fineHeightScale = 0.22F,
             .preserveExistingRegimeMode = mesoHydraulicModeGeneralRecipe,
         };
     }
@@ -148,12 +150,12 @@ MesoEvolutionRecipe compilePlanetaryMesoTileRecipe(const PlanetaryTilePhysicalSu
         subaerialActivity * std::clamp(steepnessActivity * 0.85F + reliefActivity * 0.30F, 0.0F, 1.0F);
     if (talusDrive >= 0.18F) {
         recipe.thermalTalus = {
-            .weight = std::clamp(talusDrive * 0.65F, 0.0F, 0.65F),
-            .iterationCount = static_cast<std::uint32_t>(std::lround(lerpFloat(2.0F, 3.0F, talusDrive))),
-            .reposeSlopeTangent = lerpFloat(0.64F, 0.76F, crystallineShare),
-            .diffusionRate = lerpFloat(0.005F, 0.010F, 1.0F - baseHardness * 0.5F),
-            .competentRockSlopeThreshold = lerpFloat(1.55F, 2.65F, baseHardness),
-            .screeDepositionGain = 0.28F,
+            .weight = std::clamp(talusDrive * 0.72F, 0.0F, 0.72F),
+            .iterationCount = static_cast<std::uint32_t>(std::lround(lerpFloat(3.0F, 5.0F, talusDrive))),
+            .reposeSlopeTangent = lerpFloat(0.64F, 0.78F, crystallineShare),
+            .diffusionRate = lerpFloat(0.008F, 0.015F, 1.0F - baseHardness * 0.5F),
+            .competentRockSlopeThreshold = lerpFloat(1.75F, 3.10F, baseHardness),
+            .screeDepositionGain = 0.34F,
         };
     }
 
@@ -293,12 +295,12 @@ MesoEvolutionRecipe compilePlanetaryMesoTileRecipe(const PlanetaryTilePhysicalSu
         std::clamp(0.40F + 0.45F * summary.meanBrittleDamage + 0.30F * humidityFactor, 0.0F, 1.0F);
     if (failureSusceptibility >= 0.40F) {
         recipe.massWastingLandslide = {
-            .weight = std::clamp(failureSusceptibility * 0.62F, 0.0F, 0.62F),
-            .iterationCount = static_cast<std::uint32_t>(std::lround(lerpFloat(4.0F, 8.0F, failureSusceptibility))),
-            .failureSlopeThresholdTangent = lerpFloat(0.56F, 0.42F, summary.meanBrittleDamage),
-            .headscarpDropMeters = lerpFloat(8.0F, 20.0F, failureSusceptibility),
-            .runoutMobilityFactor = lerpFloat(0.48F, 0.68F, humidityFactor),
-            .debrisHummockAmplitudeMeters = lerpFloat(2.5F, 6.0F, failureSusceptibility),
+            .weight = std::clamp(failureSusceptibility * 0.74F, 0.0F, 0.74F),
+            .iterationCount = static_cast<std::uint32_t>(std::lround(lerpFloat(6.0F, 12.0F, failureSusceptibility))),
+            .failureSlopeThresholdTangent = lerpFloat(0.54F, 0.40F, summary.meanBrittleDamage),
+            .headscarpDropMeters = lerpFloat(14.0F, 34.0F, failureSusceptibility),
+            .runoutMobilityFactor = lerpFloat(0.52F, 0.72F, humidityFactor),
+            .debrisHummockAmplitudeMeters = lerpFloat(3.5F, 8.0F, failureSusceptibility),
             .triggerSeedOffset = recipe.seedSalt ^ 0x41B9U,
         };
     }

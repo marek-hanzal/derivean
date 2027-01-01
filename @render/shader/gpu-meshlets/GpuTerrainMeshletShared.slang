@@ -18,8 +18,8 @@ static const uint gpuTerrainMeshletRingGridSide = 32u;
 static const uint gpuTerrainMeshletInnerHoleSide = 16u;
 static const uint gpuTerrainMeshletRingZeroCount = 1024u;
 static const uint gpuTerrainMeshletOuterRingCount = 768u;
-static const uint gpuTerrainMeshletRingCount = 13u;
-static const uint gpuTerrainMeshletTotalCount = 10240u;
+static const uint gpuTerrainMeshletRingCount = 14u;
+static const uint gpuTerrainMeshletTotalCount = 11008u;
 
 static const uint gpuTerrainCullModeFrustumOnly = 0u;
 static const uint gpuTerrainCullModeCameraPassOnePreviousHiZ = 1u;
@@ -54,9 +54,9 @@ struct GpuTerrainMeshletRingConfiguration {
     uint4 holeBoundsMeshlets;
 };
 
-// Matches C++ GpuTerrainMeshletBuildUniforms (448 bytes, 28 x 16B std140).
+// Matches C++ GpuTerrainMeshletBuildUniforms (480 bytes, 30 x 16B std140).
 struct GpuTerrainMeshletBuildUniforms {
-    GpuTerrainMeshletRingConfiguration rings[13];
+    GpuTerrainMeshletRingConfiguration rings[14];
     uint4 dirtyRingMaskAndCounts;
     float4 planetRadiusAndReserved;
 };

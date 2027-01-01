@@ -21,18 +21,18 @@ inline constexpr std::uint32_t gpuTerrainMeshletTotalTriangleCount =
     gpuTerrainMeshletSurfaceTriangleCount + gpuTerrainMeshletSkirtTriangleCount;
 inline constexpr std::uint32_t gpuTerrainMeshletTotalIndexCount = gpuTerrainMeshletTotalTriangleCount * 3U;
 
-// 13 concentric world-snapped nested meshlet rings (32x32 meshlets per ring with exact 16x16 inner hole aligned to
-// Ring r-1): M_0 = 12 m (1.5 m vertex spacing, +-192 m) -> M_12 = 49,152 m (+-786 km planetary horizon).
+// 14 concentric world-snapped nested meshlet rings (32x32 meshlets per ring with exact 16x16 inner hole aligned to
+// Ring r-1): M_0 = 10 m (1.25 m vertex spacing, +-160 m) -> M_13 = 81,920 m (+-1,310 km planetary horizon).
 inline constexpr std::uint32_t gpuTerrainMeshletRingGridSide = 32U;
 inline constexpr std::uint32_t gpuTerrainMeshletInnerHoleSide = 16U;
 inline constexpr std::uint32_t gpuTerrainMeshletRingZeroCount =
     gpuTerrainMeshletRingGridSide * gpuTerrainMeshletRingGridSide;
 inline constexpr std::uint32_t gpuTerrainMeshletOuterRingCount =
     gpuTerrainMeshletRingZeroCount - gpuTerrainMeshletInnerHoleSide * gpuTerrainMeshletInnerHoleSide;
-inline constexpr std::uint32_t gpuTerrainMeshletRingCount = 13U;
+inline constexpr std::uint32_t gpuTerrainMeshletRingCount = 14U;
 inline constexpr std::uint32_t gpuTerrainMeshletTotalCount =
     gpuTerrainMeshletRingZeroCount + (gpuTerrainMeshletRingCount - 1U) * gpuTerrainMeshletOuterRingCount;
-inline constexpr float gpuTerrainMeshletBaseEdgeMeters = 12.0f;
+inline constexpr float gpuTerrainMeshletBaseEdgeMeters = 10.0f;
 
 // Indirect draw slots: 0 = camera Pass 1, 1 = camera Pass 2 (disoccluded), 2..5 = 4 shadow cascades.
 inline constexpr std::uint32_t gpuTerrainIndirectSlotCameraPassOne = 0U;
@@ -61,6 +61,6 @@ static_assert(gpuTerrainMeshletTotalTriangleCount == 192U);
 static_assert(gpuTerrainMeshletTotalIndexCount == 576U);
 static_assert(gpuTerrainMeshletRingZeroCount == 1024U);
 static_assert(gpuTerrainMeshletOuterRingCount == 768U);
-static_assert(gpuTerrainMeshletTotalCount == 10240U);
+static_assert(gpuTerrainMeshletTotalCount == 11008U);
 
 } // namespace derivean::render::gpuMeshlets

@@ -77,10 +77,19 @@ void projectSurficialMantleOptics(float3 chartPointMeters, GpuColumnContextCell 
 
     float3 albedo = lerp(columnContext.fallbackOptics.xyz, horizonSample.linearAlbedoRgb, stackWeight);
     float roughness = lerp(columnContext.fallbackOptics.w, horizonSample.roughness, stackWeight);
-    uint primaryClass = stackWeight > 0.35 ? horizonSample.primaryMatterClass
-                                           : unpackColumnFallbackMatterClass(columnContext.packedMetadata);
-    uint secondaryClass = horizonSample.secondaryMatterClass;
-    float secondaryBlend = stackWeight > 0.35 ? horizonSample.secondaryMatterBlend : 0.0;
+    const uint fallbackMatterClass = unpackColumnFallbackMatterClass(columnContext.packedMetadata);
+    uint primaryClass = stackWeight >= 0.50 ? horizonSample.primaryMatterClass : fallbackMatterClass;
+    uint secondaryClass = stackWeight >= 0.50 ? horizonSample.secondaryMatterClass : horizonSample.primaryMatterClass;
+    float secondaryBlend = stackWeight >= 0.50 ? horizonSample.secondaryMatterBlend : 0.0;
+    if (stackWeight > 0.05 && stackWeight < 0.95 && fallbackMatterClass != horizonSample.primaryMatterClass) {
+        if (stackWeight >= 0.50) {
+            secondaryClass = fallbackMatterClass;
+            secondaryBlend = max(secondaryBlend, 1.0 - stackWeight);
+        } else {
+            secondaryClass = horizonSample.primaryMatterClass;
+            secondaryBlend = stackWeight;
+        }
+    }
     const SurfaceMatterOpticalRow baseMatterRow = lookupSurfaceMatterOpticalRow(primaryClass);
     if (stackWeight <= 0.35 && baseMatterRow.cryosphereCoverFlag > 0.5) {
         resultInOut.snowIceCover = 1.0;
@@ -118,11 +127,18 @@ void projectSurficialMantleOptics(float3 chartPointMeters, GpuColumnContextCell 
         albedo = lerp(albedo, mantleAlbedo, soilWeight);
         roughness = lerp(roughness, lerp(soilRow.primaryRoughness, turfRow.primaryRoughness, vegetationCover),
                          soilWeight);
-        const uint soilOverlayClass =
-            (vegetationCover > 0.55 && wetOrganicDepressionWeight <= 0.55) ? surfaceMatterClassOrganicTurfMoss
-                                                                           : soilBaseClass;
-        applySurficialOverlayMatterClassTransition(
-            soilWeight, soilOverlayClass, primaryClass, secondaryClass, secondaryBlend);
+        const float turfFraction =
+            smoothstep(0.24, 0.72, vegetationCover) * (1.0 - smoothstep(0.35, 0.70, wetOrganicDepressionWeight));
+        const float soilOnlyWeight = soilWeight * (1.0 - turfFraction);
+        const float turfOverlayWeight = soilWeight * turfFraction;
+        if (soilOnlyWeight > 0.05) {
+            applySurficialOverlayMatterClassTransition(
+                soilOnlyWeight, soilBaseClass, primaryClass, secondaryClass, secondaryBlend);
+        }
+        if (turfOverlayWeight > 0.05) {
+            applySurficialOverlayMatterClassTransition(
+                turfOverlayWeight, surfaceMatterClassOrganicTurfMoss, primaryClass, secondaryClass, secondaryBlend);
+        }
     }
     if (glacialIceWeight > 0.05) {
         const SurfaceMatterOpticalRow glacialRow = lookupSurfaceMatterOpticalRow(surfaceMatterClassGlacialBlueIce);
@@ -157,17 +173,25 @@ void projectSurficialMantleOptics(float3 chartPointMeters, GpuColumnContextCell 
         capillaryWetness = saturate(1.0 - heightAboveWater / 6.0) * smoothstep(0.0, 1.0, waterCoverageWeight);
     }
     const float resolvedOrganicVelvet = lookupSurfaceMatterOpticalRow(primaryClass).organicCoverAffinity;
+    // Subsurface humus moisture (surficialThicknesses.w <= 0.36) applies strictly to soil-mantled turf/loam and
+    // never turns dry exposed bedrock, protruding megablocks, or steep canyon walls into glossy wet plastic; active
+    // rainfall (> 0.40), active liquid fluid, and shoreline capillary rise remain unobstructed on all surfaces.
+    const float passiveSoilMoisture = min(saturate(columnContext.surficialThicknesses.w), 0.36) * saturate(soilWeight);
+    const float activePrecipitationWetness =
+        smoothstep(0.38, 0.55, saturate(columnContext.surficialThicknesses.w)) * saturate(columnContext.surficialThicknesses.w);
     const float steepDryRockMask =
         smoothstep(0.28, 0.58, trueSurfaceSlopeTangent) * (1.0 - saturate(soilWeight * 1.4));
+    const float localFluidSurfaceWetness = saturate(columnContext.fluidWetness) * (1.0 - 0.65 * steepDryRockMask);
     const float effectiveSurfaceWetness =
-        lerp(resultInOut.wetness, min(resultInOut.wetness, saturate(columnContext.fluidWetness)), steepDryRockMask);
+        max(max(passiveSoilMoisture, activePrecipitationWetness), localFluidSurfaceWetness);
     const float totalWetness = saturate(max(effectiveSurfaceWetness, capillaryWetness));
     const float nonOrganicGlossEligibility = (1.0 - saturate(resolvedOrganicVelvet * 1.8)) * (1.0 - resultInOut.snowIceCover);
     const float saturatedFilm =
-        smoothstep(0.42, 0.92, max(capillaryWetness, effectiveSurfaceWetness * (1.0 - saturate(soilWeight * 0.65)))) *
+        smoothstep(0.56, 0.94, max(capillaryWetness, max(activePrecipitationWetness, localFluidSurfaceWetness) *
+                                                         (1.0 - saturate(soilWeight * 0.65)))) *
         nonOrganicGlossEligibility;
     albedo = evaluateWetSurfaceAlbedoRgb(albedo, totalWetness * (1.0 - resultInOut.snowIceCover * 0.85));
-    roughness = lerp(roughness, min(roughness, 0.28), saturatedFilm * 0.45);
+    roughness = lerp(roughness, min(roughness, 0.34), saturatedFilm * 0.42);
 
     resultInOut.linearAlbedoRgb = clamp(albedo, float3(0.008, 0.008, 0.008), float3(0.95, 0.95, 0.95));
     resultInOut.roughness = saturate(roughness);
