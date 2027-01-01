@@ -58,3 +58,9 @@ mise run release           # Single-binary static-link verification across @app,
 - [Thermodynamics](docs/thermodynamics.md)
 - [Scientific & Library Credits](docs/credits.md)
 - [Issues & Roadmap](https://github.com/marek-hanzal/derivean/issues)
+
+## License
+
+Copyright (c) Marek Hanzal.
+
+DeRivean is **Source Available** under the [PolyForm Noncommercial License 1.0.0](LICENSE) (`PolyForm-Noncommercial-1.0.0`): free to read, build, modify, and share for noncommercial purposes; commercial use requires a separate license from the copyright holder. Third-party libraries and scientific references retain their respective licenses and attributions in [docs/credits.md](docs/credits.md).
