@@ -6,7 +6,7 @@
 static const uint proceduralPbrUniformRowCapacity = 32u;
 static const uint proceduralPbrMatterClassCount = 28u;
 
-// Matches C++ ProceduralPbrBakeUniforms (80 bytes, std140).
+// Matches C++ ProceduralPbrBakeUniforms (96 bytes, 6 x 16B std140).
 struct ProceduralPbrBakeUniforms {
     // x = grainSizeMeters, y = beddingFrequencyPerMeter, z = fractureDensity, w = surfaceRoughnessBase.
     float4 grainBeddingFractureRoughness;
@@ -16,6 +16,8 @@ struct ProceduralPbrBakeUniforms {
     float4 mineralogyTintAndRelief;
     // x = albedoContrastAmplitude, y = tileWorldSpanMeters, z = moistureFraction, w = crystalSparkleStrength.
     float4 contrastSpanMoistureSparkle;
+    // x = crystallineMosaicStrength, y = clastPackingStrength, z = polygonalShrinkageStrength, w = vesicularPoreStrength.
+    float4 microstructureGeneratorWeights;
     // x = patternSeed, y = tileResolution, z = mipTwoExtent, w = reserved.
     uint4 seedAndDimensions;
 };
@@ -28,7 +30,7 @@ struct ProceduralPbrDownsampleUniforms {
     uint4 destinationExtents;
 };
 
-// Matches C++ ProceduralPbrCacheUniforms (1568 bytes, std140) bound at fragment uniform slot 3.
+// Matches C++ ProceduralPbrCacheUniforms (2080 bytes, std140) bound at fragment uniform slot 3.
 struct ProceduralPbrCacheUniforms {
     // x = activeFlag, y = slotCapacity, z = tileResolution, w = mipLevelCount.
     uint4 cacheStatusAndCounts;
@@ -38,6 +40,8 @@ struct ProceduralPbrCacheUniforms {
     float4 matterClassOpticalModulation[proceduralPbrUniformRowCapacity];
     // xyz = mineralogyReferenceTint (linear RGB), w = surfaceRoughnessBase.
     float4 matterClassMineralogyReferenceTint[proceduralPbrUniformRowCapacity];
+    // x = beddingOrientationStrength, y = fineDetailFrequencyScale, z = horizontalReliefRetention, w = stochasticBlendContrast.
+    float4 matterClassSamplingControls[proceduralPbrUniformRowCapacity];
     // x = regionalBakedMoistureFraction, yzw = reserved.
     float4 regionalMoistureAndReserved;
 };
@@ -89,7 +93,8 @@ ProceduralPbrScratchTexel reduceFourProceduralPbrTexelsToksvig(
     const float meanRoughnessSquared = 0.25 * (
         roughness00 * roughness00 + roughness10 * roughness10 +
         roughness01 * roughness01 + roughness11 * roughness11);
-    const float toksvigVariance = clamp((1.0 - meanNormalLength) / max(meanNormalLength, 0.05), 0.0, 0.50);
+    // Exact Toksvig (2005) slope variance: for unit normals n_z ~ 1 - 0.5*(sx^2 + sy^2), Var(s) = 2*(1 - |n|) / |n|.
+    const float toksvigVariance = clamp(2.0 * (1.0 - meanNormalLength) / max(meanNormalLength, 0.05), 0.0, 0.50);
     const float filteredRoughness = clamp(sqrt(meanRoughnessSquared + toksvigVariance), 0.08, 0.98);
 
     const float averageOcclusion = 0.25 * (

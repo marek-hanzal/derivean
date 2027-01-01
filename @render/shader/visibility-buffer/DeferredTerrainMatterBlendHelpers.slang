@@ -33,9 +33,9 @@ void applyGrazingAntialiasedNormalPerturbation(
     const float angularRetention =
         grazingViewRetention * lerp(1.0, lerp(0.45, 1.0, grazingSolarRetention), subPixelFootprintWeight);
     const float grazingNormalScale =
-        lerp(lerp(0.68, 0.22, subPixelFootprintWeight), lerp(1.0, 0.82, subPixelFootprintWeight), angularRetention);
+        lerp(lerp(0.60, 0.20, subPixelFootprintWeight), lerp(1.00, 0.96, subPixelFootprintWeight), angularRetention);
     const float maximumTangentSlope =
-        lerp(lerp(0.36, 0.16, subPixelFootprintWeight), lerp(0.50, 0.40, subPixelFootprintWeight), angularRetention);
+        lerp(lerp(0.26, 0.14, subPixelFootprintWeight), lerp(0.62, 0.72, subPixelFootprintWeight), angularRetention);
     const float clampedTangentMagnitude = min(rawTangentMagnitude * grazingNormalScale, maximumTangentSlope);
     const float suppressedSlopeDelta = max(rawTangentMagnitude - clampedTangentMagnitude, 0.0);
     grazingNormalVarianceOut = saturate(suppressedSlopeDelta * suppressedSlopeDelta * 0.40);
@@ -76,11 +76,14 @@ void blendCachedProceduralSecondaryMatterSample(
         proceduralPbrCacheUniforms.matterClassOpticalModulation[clampedSecondaryClass];
     const float4 secondaryTintMetadata =
         proceduralPbrCacheUniforms.matterClassMineralogyReferenceTint[clampedSecondaryClass];
+    const float4 secondarySamplingControls =
+        proceduralPbrCacheUniforms.matterClassSamplingControls[clampedSecondaryClass];
     const TriplanarProceduralPbrSample secondarySample = sampleCachedProceduralPbrTriplanar(
         proceduralPbrAlbedoHeightArray, proceduralPbrNormalRoughnessOcclusionArray, secondarySlotMetadata.x,
         secondarySlotMetadata.y, secondarySlotMetadata.w, secondaryOpticsMetadata.x, secondaryTintMetadata.rgb,
-        materialCoordinatesMeters, stratigraphicHeightMeters, stratigraphicDipExposure, surfaceNormalChartUnit,
-        horizontalFootprintMeters, verticalFootprintMeters, isotropicFootprintMeters, grazingAnisotropyScale);
+        secondarySamplingControls, materialCoordinatesMeters, stratigraphicHeightMeters, stratigraphicDipExposure,
+        surfaceNormalChartUnit, horizontalFootprintMeters, verticalFootprintMeters, isotropicFootprintMeters,
+        grazingAnisotropyScale);
     const float heightBlendContrast = lerp(primaryOpticsMetadata.y, secondaryOpticsMetadata.y, 0.5);
     const float secondaryWeight = computeHeightBlendSecondaryWeight(
         primaryMicroHeight, secondarySample.microHeight, secondaryMatterBlend, heightBlendContrast,

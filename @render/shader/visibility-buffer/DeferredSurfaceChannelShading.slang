@@ -146,10 +146,10 @@ float3 evaluateDeferredDynamicVoxelRadiance(
     float unusedOcclusion = 1.0;
     unpackGamma2AlbedoAndOcclusionUnorm8x4(sample.word0.y, rockAlbedo, unusedOcclusion);
     const float4 voxelParameters = unpackUnorm8x4Words(sample.word0.z);
-    const float rockPerceptualRoughness = clamp(voxelParameters.x, 0.58, 0.90);
+    const float rockPerceptualRoughness = clamp(voxelParameters.x, 0.78, 0.94);
     const float rockMicrofacetAlpha = rockPerceptualRoughness * rockPerceptualRoughness;
-    const float rockNormalReflectance = 0.032;
-    const float rockSpecularCoherence = (1.0 - smoothstep(0.45, 0.92, rockPerceptualRoughness)) * 0.45;
+    const float rockNormalReflectance = 0.028;
+    const float rockSpecularCoherence = (1.0 - smoothstep(0.40, 0.80, rockPerceptualRoughness)) * 0.32;
 
     float3 directDiffuseIrradiance = float3(0.0, 0.0, 0.0);
     float3 directSpecularRadiance = float3(0.0, 0.0, 0.0);

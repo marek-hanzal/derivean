@@ -93,11 +93,10 @@ float3 evaluateDielectricSolidSurfaceRadiance(
     const float clampedMetallic = saturate(metallic);
     const float3 boundedAlbedoRgb = clamp(surfaceAlbedoRgb, float3(0.0, 0.0, 0.0), float3(0.98, 0.98, 0.98));
 
-    // Pre-resolved layered roughness preserves crisp micro-puddles (0.10) vs damp raised pebbles (0.46..0.56).
+    // Pre-resolved layered roughness preserves crisp micro-puddles (0.10) vs matte dry bedrock (0.82..0.94).
     float resolvedBaseRoughness = baseRoughness;
     if (!usePreResolvedRoughness) {
-        const float strataRoughness = lerp(baseRoughness, min(baseRoughness, 0.62), exposedBedrockStrata * 0.40);
-        resolvedBaseRoughness = clamp(lerp(strataRoughness, 0.14, wetness), 0.08, 0.98);
+        resolvedBaseRoughness = clamp(lerp(baseRoughness, 0.14, wetness), 0.08, 0.98);
     }
     const float perceptualRoughness = clamp(
         sqrt(resolvedBaseRoughness * resolvedBaseRoughness + unresolvedMicroNormalVariance * (1.0 - 0.65 * wetness)),
@@ -114,8 +113,9 @@ float3 evaluateDielectricSolidSurfaceRadiance(
         lerp(float3(dielectricNormalReflectance), boundedAlbedoRgb, clampedMetallic);
     const float3 diffuseAlbedoRgb = boundedAlbedoRgb * (1.0 - clampedMetallic);
 
-    // Micro-porosity suppresses unphysical glare on matte dielectrics while metallic conductors retain full Fresnel F0.
-    const float dielectricSpecularCoherence = 1.0 - smoothstep(0.22, 0.85, perceptualRoughness);
+    // Micro-porosity eliminates unphysical wet-plastic glare on matte dry rocks & soils (roughness >= 0.78) while
+    // wet films, glacial ice, vitreous minerals, and metallic conductors retain crisp Fresnel specular response.
+    const float dielectricSpecularCoherence = 1.0 - smoothstep(0.18, 0.78, perceptualRoughness);
     const float effectiveSpecularCoherence = max(dielectricSpecularCoherence, clampedMetallic);
     const float normalDotView = saturate(dot(shadingNormalUnit, viewDirectionUnit));
     const float directionalAlbedo = evaluateDielectricDirectionalAlbedo(normalDotView, perceptualRoughness);
@@ -171,7 +171,7 @@ float3 evaluateDielectricSolidSurfaceRadiance(
         evaluateConductorAndDielectricRoughFresnel(normalDotView, perceptualRoughness, specularReflectanceF0);
     const float smoothnessSquared = (1.0 - perceptualRoughness) * (1.0 - perceptualRoughness);
     const float dielectricSkyScale =
-        smoothnessSquared * (0.20 + 0.80 * max(wetness, 0.45 * snowIceCover)) * dielectricSpecularCoherence;
+        smoothnessSquared * (0.12 + 0.88 * max(wetness, 0.45 * snowIceCover)) * dielectricSpecularCoherence;
     const float conductorSkyScale = 0.35 + 0.65 * smoothnessSquared;
     const float3 skySheenWeightRgb =
         roughFresnelViewRgb * (lerp(dielectricSkyScale, conductorSkyScale, clampedMetallic) * specularOcclusion);

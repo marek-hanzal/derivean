@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <glm/vec3.hpp>
+#include <optional>
 
 namespace derivean::catalog {
 
@@ -88,12 +89,16 @@ inline void clearSurficialCover(engine::terrainArchetypes::GeologicalStackRecipe
 } // namespace detail
 
 [[nodiscard]] inline CatalogSpecimenGeologicalPayload buildCatalogSpecimenGeologicalPayload(
-    CatalogSpecimenKind kind, const CatalogLightingState& lighting) noexcept {
+    CatalogSpecimenKind kind, const CatalogLightingState& lighting,
+    std::optional<std::uint32_t> matterClassOverride = std::nullopt) noexcept {
     using namespace engine::terrainArchetypes;
     using namespace terrain::sparseSdf;
 
     const CatalogSpecimenDescriptor& specimen = lookupCatalogSpecimen(kind);
-    const std::uint32_t activeMatterClass = specimen.defaultMatterClass;
+    const std::uint32_t activeMatterClass =
+        matterClassOverride
+            ? std::min<std::uint32_t>(*matterClassOverride, engine::surfaceExplorer::surfaceMatterClassCount - 1U)
+            : specimen.defaultMatterClass;
     const CatalogMatterOpticalDefaults activeOptics = lookupCatalogMatterOpticalDefaults(activeMatterClass);
 
     SparseSdfGridUniforms grid{};

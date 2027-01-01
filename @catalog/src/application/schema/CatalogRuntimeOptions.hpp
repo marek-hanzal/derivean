@@ -21,6 +21,7 @@ struct CatalogRuntimeOptions {
     std::optional<float> cameraTargetZOverrideMeters{};
     std::optional<float> sunAzimuthOverrideDegrees{};
     std::optional<float> sunElevationOverrideDegrees{};
+    std::optional<std::uint32_t> matterClassOverride{};
     CatalogSidebarTabKind initialSidebarTab = CatalogSidebarTabKind::Catalogue;
     bool hideSidebarPanel = false;
     bool hideUserInterface = false;

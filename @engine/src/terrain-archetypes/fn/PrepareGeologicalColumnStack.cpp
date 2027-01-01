@@ -153,8 +153,6 @@ PreparedGeologicalColumnStack prepareGeologicalColumnStackWithHorizons(
     const double precipitationWetness = detail::evaluateHermiteSmoothStep(
         0.0, livePrecipitationFullWetnessRateMetersPerSecond,
         detail::sanitizeNonNegativeDouble(worldContext.livePrecipitationRateMetersPerSecond));
-    prepared.liveWetnessFraction =
-        static_cast<float>(std::clamp(std::max(precipitationWetness, poreMoisture), 0.0, 1.0));
 
     const double snowFromMassMeters = detail::sanitizeNonNegativeDouble(worldContext.snowMassKilogramsPerSquareMeter) /
                                       snowPackBulkDensityKilogramsPerCubicMeter;
@@ -171,6 +169,15 @@ PreparedGeologicalColumnStack prepareGeologicalColumnStackWithHorizons(
     prepared.vegetationCoverFactor = static_cast<float>(detail::evaluateHermiteSmoothStep(
         0.05, geologicalStackVegetationFullCarbonKilogramsPerSquareMeter,
         detail::sanitizeNonNegativeDouble(worldContext.vegetationCarbonKilogramsPerSquareMeter)));
+    // Deep crustal groundwater (poreMoisture) belongs strictly to flat/gently rolling soil-mantled vegetated humus
+    // meadows (never coating dry mountain peaks, bare cliffs, or steep rock slopes in a glossy water film).
+    const double flatHumicDepressionMask =
+        (1.0 - detail::evaluateHermiteSmoothStep(0.22, 0.42, slopeGradient)) *
+        detail::evaluateHermiteSmoothStep(0.04, 0.20, static_cast<double>(prepared.soilThicknessMeters)) *
+        detail::evaluateHermiteSmoothStep(0.14, 0.38, static_cast<double>(prepared.vegetationCoverFactor));
+    const double humicSoilMoisture = poreMoisture * flatHumicDepressionMask;
+    prepared.liveWetnessFraction =
+        static_cast<float>(std::clamp(std::max(precipitationWetness, humicSoilMoisture), 0.0, 1.0));
     const double rawTemperatureKelvin =
         detail::sanitizeFiniteDouble(worldContext.surfaceTemperatureKelvin, defaultSurfaceTemperatureKelvin);
     prepared.surfaceTemperatureKelvin =

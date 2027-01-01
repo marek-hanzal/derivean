@@ -23,6 +23,10 @@ struct MaterialSurfaceRecipe {
     float moistureFraction = 0.0f;
     float crystalSparkleStrength = 0.0f;
     float heightBlendContrast = 0.18f;
+    float crystallineMosaicStrength = 0.0f;
+    float clastPackingStrength = 0.0f;
+    float polygonalShrinkageStrength = 0.0f;
+    float vesicularPoreStrength = 0.0f;
     std::uint32_t patternSeed = 1U;
 };
 

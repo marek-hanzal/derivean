@@ -1,5 +1,6 @@
-// Cohesive GPU contract test suite (472 lines): validates ProceduralPbrTextureCache VRAM budget (<= 64 MB),
-// per-slot bake latency (<= 0.5 ms), periodic tile seamlessness, recipe distinctness, Toksvig mip-chain variance
+// Cohesive GPU contract test suite (491 lines): validates ProceduralPbrTextureCache VRAM budget (<= 64 MB),
+// per-slot bake latency (<= 0.5 ms), periodic tile seamlessness, restrained micro-relief normal slopes, recipe
+// distinctness across granite/sandstone/cobble/desiccated-clay/scoria/metallic-ore, Toksvig mip-chain variance
 // reduction, porosity wetness response, deterministic LRU eviction/rebake, progressive streaming retention across
 // 18-class active regional working sets, and full 28-class LRU cycling across the 22-slot <= 64 MB pool.
 #include "GpuContractTests.hpp"
@@ -175,7 +176,8 @@ bool verifyProceduralPbrCacheGpu(render::device::GraphicsDevice& graphicsDevice)
         passed &= seamlessValid;
     }
 
-    // 3. Distinct recipes produce measurably distinct roughness, bedding anisotropy, luminance, and height range.
+    // 3. Distinct recipes produce measurably distinct roughness, bedding anisotropy, luminance, height range, and
+    //    physically restrained micro-relief normal dispersion (eliminating overbaked melted-rubber pillow normals).
     const bool roughnessDistinct = mip0Statistics[3U].meanRoughness + 0.35 < mip0Statistics[2U].meanRoughness;
     const double beddingAnisotropyBedded =
         mip0Statistics[1U].meanAbsoluteNormalY / std::max(mip0Statistics[1U].meanAbsoluteNormalX, 1.0e-4);
@@ -185,12 +187,19 @@ bool verifyProceduralPbrCacheGpu(render::device::GraphicsDevice& graphicsDevice)
     const bool luminanceDistinct =
         mip0Statistics[3U].meanLinearLuminance > mip0Statistics[2U].meanLinearLuminance * 3.0;
     const bool heightDynamicRangeValid =
-        mip0Statistics[0U].heightStandardDeviation > 0.04 && mip0Statistics[1U].heightStandardDeviation > 0.04;
+        mip0Statistics[0U].heightStandardDeviation > 0.035 && mip0Statistics[1U].heightStandardDeviation > 0.035;
+    const bool normalsRestrained = mip0Statistics[0U].normalDispersionRootMeanSquare <= 0.34 &&
+                                   mip0Statistics[1U].normalDispersionRootMeanSquare <= 0.34 &&
+                                   mip0Statistics[2U].normalDispersionRootMeanSquare <= 0.34 &&
+                                   mip0Statistics[3U].normalDispersionRootMeanSquare <= 0.34;
     std::printf("[procedural-pbr-cache] distinctness roughnessDistinct=%d beddingAnisotropy=(%.2f vs %.2f,passed=%d) "
-                "luminancePassed=%d heightPassed=%d\n",
+                "luminancePassed=%d heightPassed=%d normalsRestrained=%d (rms=%.3f/%.3f/%.3f/%.3f)\n",
                 roughnessDistinct ? 1 : 0, beddingAnisotropyBedded, beddingAnisotropyIsotropic, beddingDistinct ? 1 : 0,
-                luminanceDistinct ? 1 : 0, heightDynamicRangeValid ? 1 : 0);
-    passed &= (roughnessDistinct && beddingDistinct && luminanceDistinct && heightDynamicRangeValid);
+                luminanceDistinct ? 1 : 0, heightDynamicRangeValid ? 1 : 0, normalsRestrained ? 1 : 0,
+                mip0Statistics[0U].normalDispersionRootMeanSquare, mip0Statistics[1U].normalDispersionRootMeanSquare,
+                mip0Statistics[2U].normalDispersionRootMeanSquare, mip0Statistics[3U].normalDispersionRootMeanSquare);
+    passed &=
+        (roughnessDistinct && beddingDistinct && luminanceDistinct && heightDynamicRangeValid && normalsRestrained);
 
     // 4. Verify Toksvig mip-chain normal variance decay and roughness widening from Mip 0 -> Mip 4 -> Mip 9.
     std::vector<std::uint8_t> mip4Albedo;
@@ -432,10 +441,10 @@ bool verifyProceduralPbrCacheGpu(render::device::GraphicsDevice& graphicsDevice)
     fullInventoryCycleValid &= (cache.evictionCount() >= (proceduralPbrMatterClassCount - proceduralPbrSlotCapacity)) &&
                                (cache.allocatedGpuBytes() <= proceduralPbrMaximumAllowedGpuBytes);
 
-    // Inspect 4 newly added classes (18 Coal, 20 Hematite, 23 NativeMetalQuartzVein, 24 RiverCobbleGravel) still
-    // resident in the LRU tail after cycling 0..27.
-    constexpr std::array<std::uint32_t, 4U> newShowcaseClasses{{18U, 20U, 23U, 24U}};
-    std::array<ProceduralPbrSliceStatistics, 4U> newClassStatistics{};
+    // Inspect 6 showcase classes (18 Coal, 20 Hematite, 23 NativeMetalQuartzVein, 24 RiverCobbleGravel,
+    // 26 VolcanicTuffScoria, 27 DesiccatedClayCrust) still resident in the LRU tail after cycling 0..27.
+    constexpr std::array<std::uint32_t, 6U> newShowcaseClasses{{18U, 20U, 23U, 24U, 26U, 27U}};
+    std::array<ProceduralPbrSliceStatistics, 6U> newClassStatistics{};
     for (std::size_t sampleIndex = 0U; sampleIndex < newShowcaseClasses.size(); ++sampleIndex) {
         const std::uint32_t matterClass = newShowcaseClasses[sampleIndex];
         std::vector<std::uint8_t> albedoBytes;
@@ -450,19 +459,29 @@ bool verifyProceduralPbrCacheGpu(render::device::GraphicsDevice& graphicsDevice)
             analyzeProceduralPbrSlicePair(albedoBytes, normalBytes, proceduralPbrTileResolution);
         const double allowedSeam = std::max(newClassStatistics[sampleIndex].interiorStepMeanDelta * 2.5, 0.055);
         fullInventoryCycleValid &= newClassStatistics[sampleIndex].horizontalSeamMeanDelta <= allowedSeam &&
-                                   newClassStatistics[sampleIndex].verticalSeamMeanDelta <= allowedSeam;
+                                   newClassStatistics[sampleIndex].verticalSeamMeanDelta <= allowedSeam &&
+                                   newClassStatistics[sampleIndex].normalDispersionRootMeanSquare <= 0.34;
     }
-    // Coal (18) must be much darker than NativeMetalQuartzVein (23), and RiverCobbleGravel (24) rougher than (23).
+    // Coal (18) must be much darker than NativeMetalQuartzVein (23); RiverCobbleGravel (24), Scoria (26), and
+    // DesiccatedClayCrust (27) must be authentically matte and carry crisp height micro-relief.
     fullInventoryCycleValid &=
         newClassStatistics[2U].meanLinearLuminance > newClassStatistics[0U].meanLinearLuminance * 4.0 &&
-        newClassStatistics[3U].meanRoughness > newClassStatistics[2U].meanRoughness + 0.20;
+        newClassStatistics[3U].meanRoughness > newClassStatistics[2U].meanRoughness + 0.35 &&
+        newClassStatistics[3U].heightStandardDeviation > 0.06 && newClassStatistics[4U].meanRoughness >= 0.84 &&
+        newClassStatistics[5U].meanRoughness >= 0.84 && newClassStatistics[5U].heightStandardDeviation > 0.04;
     std::printf(
-        "[procedural-pbr-cache] all28InventoryCycle evictions=%llu vram=%.2fMiB coalLum=%.3f nativeMetalLum=%.3f "
-        "cobbleRough=%.3f nativeMetalRough=%.3f pass=%d\n",
+        "[procedural-pbr-cache] all28InventoryCycle evictions=%llu vram=%.2fMiB coal=(lum=%.3f,rms=%.3f) "
+        "hematiteRms=%.3f nativeMetal=(lum=%.3f,rough=%.3f,rms=%.3f) cobble=(rough=%.3f,heightStd=%.3f,rms=%.3f) "
+        "scoria=(rough=%.3f,rms=%.3f) clay=(rough=%.3f,heightStd=%.3f,rms=%.3f) pass=%d\n",
         static_cast<unsigned long long>(cache.evictionCount()),
         static_cast<double>(cache.allocatedGpuBytes()) / (1024.0 * 1024.0), newClassStatistics[0U].meanLinearLuminance,
-        newClassStatistics[2U].meanLinearLuminance, newClassStatistics[3U].meanRoughness,
-        newClassStatistics[2U].meanRoughness, fullInventoryCycleValid ? 1 : 0);
+        newClassStatistics[0U].normalDispersionRootMeanSquare, newClassStatistics[1U].normalDispersionRootMeanSquare,
+        newClassStatistics[2U].meanLinearLuminance, newClassStatistics[2U].meanRoughness,
+        newClassStatistics[2U].normalDispersionRootMeanSquare, newClassStatistics[3U].meanRoughness,
+        newClassStatistics[3U].heightStandardDeviation, newClassStatistics[3U].normalDispersionRootMeanSquare,
+        newClassStatistics[4U].meanRoughness, newClassStatistics[4U].normalDispersionRootMeanSquare,
+        newClassStatistics[5U].meanRoughness, newClassStatistics[5U].heightStandardDeviation,
+        newClassStatistics[5U].normalDispersionRootMeanSquare, fullInventoryCycleValid ? 1 : 0);
     passed &= fullInventoryCycleValid;
 
     cache.release();

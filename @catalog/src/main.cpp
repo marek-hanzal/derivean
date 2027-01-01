@@ -39,6 +39,7 @@ void printCatalogUsage() {
                 "  --camera-target-z <m>  Override default camera target south Z in meters\n"
                 "  --sun-azimuth <deg>    Override default sun azimuth in degrees\n"
                 "  --sun-elevation <deg>  Override default sun elevation in degrees\n"
+                "  --matter-class <0..27> Override active material class index on turntable specimens\n"
                 "  --help                 Print this usage summary\n");
 }
 
@@ -146,6 +147,9 @@ void printCatalogUsage() {
             optionsOut.sunAzimuthOverrideDegrees = std::strtof(argumentValues[++index], nullptr);
         } else if (argument == "--sun-elevation" && index + 1 < argumentCount) {
             optionsOut.sunElevationOverrideDegrees = std::strtof(argumentValues[++index], nullptr);
+        } else if (argument == "--matter-class" && index + 1 < argumentCount) {
+            const long parsedClass = std::strtol(argumentValues[++index], nullptr, 10);
+            optionsOut.matterClassOverride = static_cast<std::uint32_t>(std::clamp(parsedClass, 0L, 27L));
         } else {
             std::fprintf(stderr, "[catalog] Unknown or incomplete argument: %s\n", argumentValues[index]);
             return false;

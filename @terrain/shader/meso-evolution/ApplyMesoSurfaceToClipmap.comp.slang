@@ -119,9 +119,11 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     cell.macroCoupling.y = lerp(
         cell.macroCoupling.y,
         saturate(max(cell.macroCoupling.y, (talusDeposit * 0.72 + massWasting * 0.42) * steepDebrisMask)), blendWeight);
+    const float valleyFloorChannelMask =
+        bareGroundMask * (1.0 - smoothstep(0.06, 0.22, updatedSlopeGradient)) * smoothstep(0.24, 0.64, alluvialSediment);
+    const float incisedChannelWetness = smoothstep(0.66, 0.94, flowAccumulation) * valleyFloorChannelMask * 0.48;
     cell.fluidWetness =
-        lerp(cell.fluidWetness, saturate(max(cell.fluidWetness, flowAccumulation * 0.72 * gentleDepositMask)),
-             blendWeight);
+        lerp(cell.fluidWetness, saturate(max(cell.fluidWetness, incisedChannelWetness)), blendWeight);
     cell.surficialThicknesses.x = lerp(
         cell.surficialThicknesses.x,
         max(cell.surficialThicknesses.x, (alluvialSediment * 1.1 + aeolianSand * 0.95) * gentleDepositMask * openNonStackMask),

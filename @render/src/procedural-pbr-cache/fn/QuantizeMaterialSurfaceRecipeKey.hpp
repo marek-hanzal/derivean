@@ -63,6 +63,12 @@ namespace detail {
     sanitized.moistureFraction = detail::sanitizeRecipeFloat(rawRecipe.moistureFraction, 0.0f, 1.0f, 0.0f);
     sanitized.crystalSparkleStrength = detail::sanitizeRecipeFloat(rawRecipe.crystalSparkleStrength, 0.0f, 1.0f, 0.0f);
     sanitized.heightBlendContrast = detail::sanitizeRecipeFloat(rawRecipe.heightBlendContrast, 0.04f, 0.45f, 0.18f);
+    sanitized.crystallineMosaicStrength =
+        detail::sanitizeRecipeFloat(rawRecipe.crystallineMosaicStrength, 0.0f, 1.0f, 0.0f);
+    sanitized.clastPackingStrength = detail::sanitizeRecipeFloat(rawRecipe.clastPackingStrength, 0.0f, 1.0f, 0.0f);
+    sanitized.polygonalShrinkageStrength =
+        detail::sanitizeRecipeFloat(rawRecipe.polygonalShrinkageStrength, 0.0f, 1.0f, 0.0f);
+    sanitized.vesicularPoreStrength = detail::sanitizeRecipeFloat(rawRecipe.vesicularPoreStrength, 0.0f, 1.0f, 0.0f);
     sanitized.patternSeed = rawRecipe.patternSeed == 0U ? 1U : rawRecipe.patternSeed;
     return sanitized;
 }
@@ -94,9 +100,17 @@ namespace detail {
     const std::uint64_t tileSpanBits = detail::quantizeNormalizedBits(recipe.tileWorldSpanMeters, 0.5f, 16.0f, 6U);
     const std::uint64_t sparkleBits = detail::quantizeNormalizedBits(recipe.crystalSparkleStrength, 0.0f, 1.0f, 5U);
     const std::uint64_t heightBlendBits = detail::quantizeNormalizedBits(recipe.heightBlendContrast, 0.04f, 0.45f, 5U);
+    const std::uint64_t crystallineBits =
+        detail::quantizeNormalizedBits(recipe.crystallineMosaicStrength, 0.0f, 1.0f, 6U);
+    const std::uint64_t clastBits = detail::quantizeNormalizedBits(recipe.clastPackingStrength, 0.0f, 1.0f, 6U);
+    const std::uint64_t polygonalBits =
+        detail::quantizeNormalizedBits(recipe.polygonalShrinkageStrength, 0.0f, 1.0f, 6U);
+    const std::uint64_t vesicularBits = detail::quantizeNormalizedBits(recipe.vesicularPoreStrength, 0.0f, 1.0f, 6U);
 
     const std::uint64_t highPacked = tintRedBits | (tintGreenBits << 8U) | (tintBlueBits << 16U) |
-                                     (tileSpanBits << 24U) | (sparkleBits << 30U) | (heightBlendBits << 35U);
+                                     (tileSpanBits << 24U) | (sparkleBits << 30U) | (heightBlendBits << 35U) |
+                                     (crystallineBits << 40U) | (clastBits << 46U) | (polygonalBits << 52U) |
+                                     (vesicularBits << 58U);
 
     const std::uint64_t combinedHash = detail::mixSplitMix64(
         lowPacked ^ detail::mixSplitMix64(highPacked ^ (static_cast<std::uint64_t>(recipe.patternSeed) << 17U)));
@@ -140,6 +154,13 @@ namespace detail {
                 recipe.tileWorldSpanMeters,
                 recipe.moistureFraction,
                 recipe.crystalSparkleStrength,
+            },
+        .microstructureGeneratorWeights =
+            {
+                recipe.crystallineMosaicStrength,
+                recipe.clastPackingStrength,
+                recipe.polygonalShrinkageStrength,
+                recipe.vesicularPoreStrength,
             },
         .seedAndDimensions =
             {

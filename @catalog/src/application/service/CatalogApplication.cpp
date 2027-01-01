@@ -137,6 +137,9 @@ void CatalogApplication::applyRuntimeCameraAndLightingOverrides(const CatalogRun
     if (options.clayGeometryMode) {
         lightingState_.clayGeometryMode = true;
     }
+    if (options.matterClassOverride) {
+        matterClassOverride_ = options.matterClassOverride;
+    }
     userInterface_.synchronizeControls(activeSpecimen_, lightingState_, referenceGridEnabled_);
 }
 
@@ -175,11 +178,11 @@ bool CatalogApplication::recordTurntableAndOverlay(SDL_GPUCommandBuffer* command
                                                        targetHeightPixels, macroUniforms, turntableRectangle);
     } else {
         const CatalogSpecimenGeologicalPayload geologicalPayload =
-            buildCatalogSpecimenGeologicalPayload(activeSpecimen_, lightingState_);
+            buildCatalogSpecimenGeologicalPayload(activeSpecimen_, lightingState_, matterClassOverride_);
         const CatalogTurntableFrameUniforms frameUniforms = packCatalogTurntableFrameUniforms(
             activeSpecimen_, cameraState_, lightingState_, static_cast<float>(turntableRectangle.x),
             static_cast<float>(turntableRectangle.y), static_cast<float>(turntableRectangle.w),
-            static_cast<float>(turntableRectangle.h), &geologicalPayload.geometryContributions);
+            static_cast<float>(turntableRectangle.h), &geologicalPayload.geometryContributions, matterClassOverride_);
         recorded = turntableRenderer_.recordFrame(commandBuffer, colorTarget, frameUniforms, geologicalPayload.uniforms,
                                                   geologicalPayload.stratigraphy, turntableRectangle);
     }

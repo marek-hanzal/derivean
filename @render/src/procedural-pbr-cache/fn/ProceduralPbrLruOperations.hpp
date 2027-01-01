@@ -1,4 +1,4 @@
-// Cohesive ProceduralPbrTextureCache LRU allocation and uniform packing helpers (256 lines): manages 22-slot
+// Cohesive ProceduralPbrTextureCache LRU allocation and uniform packing helpers (274 lines): manages 22-slot
 // tiered-protection eviction across 28 matter classes with zero-pop progressive streaming promotion.
 #pragma once
 
@@ -211,9 +211,10 @@ inline void finalizeProceduralPbrPendingSubmissions(ProceduralPbrCacheState& sta
     std::uint32_t bakedMatterClassCount = 0U;
     for (std::uint32_t rowIndex = 0U; rowIndex < proceduralPbrUniformRowCapacity; ++rowIndex) {
         if (rowIndex >= proceduralPbrMatterClassCount) {
-            uniforms.matterClassSlotAndScale[rowIndex] = {-1.0f, 0.25f, 0.25f, 0.50f};
+            uniforms.matterClassSlotAndScale[rowIndex] = {-1.0f, 0.25f, 0.25f, 0.36f};
             uniforms.matterClassOpticalModulation[rowIndex] = {0.14f, 0.18f, 0.0f, 0.0f};
-            uniforms.matterClassMineralogyReferenceTint[rowIndex] = {0.25f, 0.25f, 0.25f, 0.0f};
+            uniforms.matterClassMineralogyReferenceTint[rowIndex] = {0.25f, 0.25f, 0.25f, 0.84f};
+            uniforms.matterClassSamplingControls[rowIndex] = {0.0f, 1.5f, 0.78f, 0.85f};
             continue;
         }
         const std::uint32_t pendingSlot = state.pendingPromotionSlots[rowIndex];
@@ -229,6 +230,17 @@ inline void finalizeProceduralPbrPendingSubmissions(ProceduralPbrCacheState& sta
             ++bakedMatterClassCount;
         }
         const float inverseTileSpan = 1.0f / std::max(recipe.tileWorldSpanMeters, 0.5f);
+        const float beddingOrientationStrength = std::clamp(recipe.beddingFrequencyPerMeter * 0.55f, 0.0f, 1.0f);
+        const float grainFineness = std::clamp(1.0f - (recipe.grainSizeMeters - 0.008f) / 0.11f, 0.0f, 1.0f);
+        const float macroFeatureRetention = std::max(recipe.clastPackingStrength, recipe.polygonalShrinkageStrength);
+        const float fineDetailFrequencyScale =
+            std::clamp(1.0f + (0.36f * grainFineness + 0.18f * recipe.crystallineMosaicStrength) *
+                                  (1.0f - 0.75f * macroFeatureRetention) * (1.0f - 0.55f * beddingOrientationStrength),
+                       1.0f, 1.48f);
+        const float horizontalReliefRetention =
+            std::clamp(0.80f - 0.34f * beddingOrientationStrength + 0.16f * macroFeatureRetention, 0.44f, 0.96f);
+        const float stochasticBlendContrast =
+            std::clamp(0.78f + 0.18f * std::max(macroFeatureRetention, recipe.crystallineMosaicStrength), 0.75f, 0.98f);
         uniforms.matterClassSlotAndScale[rowIndex] = {
             slotReady ? static_cast<float>(boundSlot) : -1.0f,
             inverseTileSpan,
@@ -246,6 +258,12 @@ inline void finalizeProceduralPbrPendingSubmissions(ProceduralPbrCacheState& sta
             recipe.mineralogyTint.g,
             recipe.mineralogyTint.b,
             recipe.surfaceRoughnessBase,
+        };
+        uniforms.matterClassSamplingControls[rowIndex] = {
+            beddingOrientationStrength,
+            fineDetailFrequencyScale,
+            horizontalReliefRetention,
+            stochasticBlendContrast,
         };
     }
 

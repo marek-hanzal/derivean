@@ -65,9 +65,12 @@ void applyLiveMesoElevationAndColumnContext(Sampler2DArray mesoElevationArray, S
         columnContextInOut.macroCoupling.y,
         saturate(max(columnContextInOut.macroCoupling.y, (talusDeposit * 0.72 + massWasting * 0.42) * steepDebrisMask)),
         blendWeight);
+    const float valleyFloorChannelMask =
+        bareGroundMask * (1.0 - smoothstep(0.06, 0.22, columnContextInOut.elevationAndWater.w)) *
+        smoothstep(0.24, 0.64, alluvialSediment);
+    const float channelWetness = smoothstep(0.66, 0.94, waterFlowAccumulation) * valleyFloorChannelMask * 0.48;
     columnContextInOut.fluidWetness = lerp(
-        columnContextInOut.fluidWetness,
-        saturate(max(columnContextInOut.fluidWetness, waterFlowAccumulation * 0.72 * gentleDepositMask)), blendWeight);
+        columnContextInOut.fluidWetness, saturate(max(columnContextInOut.fluidWetness, channelWetness)), blendWeight);
     columnContextInOut.surficialThicknesses.x = lerp(
         columnContextInOut.surficialThicknesses.x,
         max(columnContextInOut.surficialThicknesses.x, (alluvialSediment * 1.1 + aeolianSand * 0.95) * gentleDepositMask),
@@ -182,13 +185,17 @@ void applyLiveMesoPhysicalMasksToMantle(LiveMesoPhysicalMasksSample physicalMask
         lerp(1.0, 1.04, saturate(bedrockExposure));
     mantleResultInOut.linearAlbedoRgb = saturate(mantleResultInOut.linearAlbedoRgb * lerp(1.0, competenceContrast, blendWeight));
 
+    // Gate liquid surface wetness strictly to real standing-water shorelines or concentrated flat alluvial channels
+    // so ancient hydraulic flow accumulation on dry mountain flanks NEVER varnishes dry stone into glossy plastic.
     const float shorelineWetness = smoothstep(0.01, 0.35, standingWaterDepthMeters) * 0.85;
-    const float mesoWetness = saturate(max(waterFlowAccumulation * 0.78, shorelineWetness)) * blendWeight;
+    const float incisedChannelWetness =
+        smoothstep(0.66, 0.94, waterFlowAccumulation) * smoothstep(0.25, 0.65, alluvialSediment) *
+        (1.0 - smoothstep(0.20, 0.55, bedrockExposure)) * 0.45;
+    const float mesoWetness = saturate(max(incisedChannelWetness, shorelineWetness)) * blendWeight;
     if (mesoWetness > mantleResultInOut.wetness) {
         const float additionalWetness = mesoWetness - mantleResultInOut.wetness;
         mantleResultInOut.linearAlbedoRgb =
-            evaluateWetSurfaceAlbedoRgb(mantleResultInOut.linearAlbedoRgb, additionalWetness);
-        mantleResultInOut.roughness = lerp(mantleResultInOut.roughness, 0.14, additionalWetness * 0.78);
+            evaluateWetSurfaceAlbedoRgb(mantleResultInOut.linearAlbedoRgb, additionalWetness * 0.65);
         mantleResultInOut.wetness = mesoWetness;
     }
 }

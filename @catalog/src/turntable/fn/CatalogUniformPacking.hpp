@@ -10,13 +10,15 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 
 namespace derivean::catalog {
 
 [[nodiscard]] inline CatalogTurntableFrameUniforms packCatalogTurntableFrameUniforms(
     CatalogSpecimenKind specimenKind, const CatalogCameraState& camera, const CatalogLightingState& lighting,
     float viewportOriginX, float viewportOriginY, float viewportWidthPixels, float viewportHeightPixels,
-    const engine::terrainArchetypes::ArchetypeGeometryContributions* geometryContributions = nullptr) noexcept {
+    const engine::terrainArchetypes::ArchetypeGeometryContributions* geometryContributions = nullptr,
+    std::optional<std::uint32_t> matterClassOverride = std::nullopt) noexcept {
     const CatalogSpecimenDescriptor& specimen = lookupCatalogSpecimen(specimenKind);
     const CatalogCameraBasis cameraBasis = computeCatalogCameraBasis(camera);
     const CatalogStudioLightingRig lightingRig = evaluateCatalogStudioLightingRig(lighting);
@@ -26,7 +28,10 @@ namespace derivean::catalog {
     const float aspectRatio = safeWidth / safeHeight;
     const float verticalHalfTangent = std::tan(0.5f * camera.verticalFieldOfViewRadians);
 
-    const std::uint32_t activeMatterClass = specimen.defaultMatterClass;
+    const std::uint32_t activeMatterClass =
+        matterClassOverride
+            ? std::min<std::uint32_t>(*matterClassOverride, engine::surfaceExplorer::surfaceMatterClassCount - 1U)
+            : specimen.defaultMatterClass;
     const CatalogMatterOpticalDefaults activeOptics = lookupCatalogMatterOpticalDefaults(activeMatterClass);
 
     const std::uint32_t volumeMode = [&]() noexcept -> std::uint32_t {

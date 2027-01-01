@@ -20,6 +20,7 @@ VolumetricMatterShadingResult evaluateCachedProceduralTerrainMatterShading(
     const float4 primarySlotMetadata = proceduralPbrCacheUniforms.matterClassSlotAndScale[clampedPrimaryClass];
     const float4 primaryOpticsMetadata = proceduralPbrCacheUniforms.matterClassOpticalModulation[clampedPrimaryClass];
     const float4 primaryTintMetadata = proceduralPbrCacheUniforms.matterClassMineralogyReferenceTint[clampedPrimaryClass];
+    const float4 primarySamplingControls = proceduralPbrCacheUniforms.matterClassSamplingControls[clampedPrimaryClass];
     const SurfaceMatterOpticalRow primaryOpticalRow = lookupSurfaceMatterOpticalRow(clampedPrimaryClass);
     const SurfaceMatterOpticalRow secondaryOpticalRow = lookupSurfaceMatterOpticalRow(clampedSecondaryClass);
 
@@ -39,9 +40,9 @@ VolumetricMatterShadingResult evaluateCachedProceduralTerrainMatterShading(
     const TriplanarProceduralPbrSample primarySample = sampleCachedProceduralPbrTriplanar(
         proceduralPbrAlbedoHeightArray, proceduralPbrNormalRoughnessOcclusionArray, primarySlotMetadata.x,
         primarySlotMetadata.y, primarySlotMetadata.w, primaryOpticsMetadata.x, primaryTintMetadata.rgb,
-        input.materialCoordinatesMeters, input.stratigraphicHeightMeters, input.stratigraphicDipExposure,
-        surfaceNormalChartUnit, horizontalFootprintMeters, verticalFootprintMeters, isotropicFootprintMeters,
-        grazingAnisotropyScale);
+        primarySamplingControls, input.materialCoordinatesMeters, input.stratigraphicHeightMeters,
+        input.stratigraphicDipExposure, surfaceNormalChartUnit, horizontalFootprintMeters, verticalFootprintMeters,
+        isotropicFootprintMeters, grazingAnisotropyScale);
 
     float3 baseLinearAlbedoRgb = input.linearAlbedoRgb;
     float baseInputRoughness = input.roughness;
@@ -78,10 +79,10 @@ VolumetricMatterShadingResult evaluateCachedProceduralTerrainMatterShading(
         lerp(float3(1.0, 1.0, 1.0), relativeAlbedoScale, clamp(restAreaDetailActivity, 0.38, 1.15));
     float3 shadedAlbedo = clamp(baseLinearAlbedoRgb * modulatedRelativeAlbedoScale, float3(0.0015), float3(0.96));
     const float toksvigAndGrainRoughnessDelta =
-        clamp((bakedRoughness - recipeBaseRoughness) * lerp(0.65, 1.05, saturate(restAreaDetailActivity)), -0.14, 0.35);
-    const float restAreaCalmSmoothing = (1.0 - saturate(restAreaDetailActivity)) * 0.032 * (1.0 - snowIceCover);
-    float resolvedRoughness =
-        clamp(baseInputRoughness + toksvigAndGrainRoughnessDelta - restAreaCalmSmoothing, 0.10, 0.97);
+        clamp((bakedRoughness - recipeBaseRoughness) * lerp(0.65, 1.05, saturate(restAreaDetailActivity)), -0.08, 0.35);
+    const float matteDryFloor =
+        (baseInputRoughness >= 0.78 && resolvedMetallic < 0.15) ? max(baseInputRoughness - 0.04, 0.78) : 0.10;
+    float resolvedRoughness = clamp(baseInputRoughness + toksvigAndGrainRoughnessDelta, matteDryFloor, 0.97);
 
     const float slopeGradient = rawUpwardCosine <= 0.05
         ? 10.0

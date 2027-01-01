@@ -153,7 +153,7 @@ inline constexpr double deepSubmergedNoiseSkipDepthMeters = 45.0;
 
 inline constexpr double riparianReferenceRunoffDischargeCubicMetersPerSecond = 250.0;
 inline constexpr double riparianMaximumGroundWetness = 0.40;
-inline constexpr double riparianDampSoilRoughness = 0.48;
+inline constexpr double riparianDampSoilRoughness = 0.82;
 
 inline constexpr double snowSheddingSlopeLowerGradient = 0.67; // ~34 deg avalanche shedding onset
 inline constexpr double snowSheddingSlopeUpperGradient = 1.19; // ~50 deg bare alpine rock face

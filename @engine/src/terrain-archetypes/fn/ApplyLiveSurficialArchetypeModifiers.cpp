@@ -52,10 +52,8 @@ void applyLiveSurficialArchetypeModifiers(const WorldArchetypeContext& worldCont
     const double precipitationWetness = detail::evaluateHermiteSmoothStep(
         0.0, livePrecipitationFullWetnessRateMetersPerSecond,
         detail::sanitizeNonNegativeDouble(worldContext.livePrecipitationRateMetersPerSecond));
-    const double rawMoistureWetness =
-        hasSelfManagedLandArchetypeOptics
-            ? precipitationWetness
-            : std::max(detail::sanitizeClampedUnitDouble(worldContext.poreMoistureFraction), precipitationWetness);
+    // Only live rainfall wets dry upland bedrock/slopes; deep crustal aquifer poreMoisture stays subsurface.
+    const double rawMoistureWetness = precipitationWetness;
     const double effectiveSurfaceTemperatureKelvin =
         std::min(temperatureKelvin, static_cast<double>(volumeInOut.temperatureKelvin));
     const double moistureWetness =

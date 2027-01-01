@@ -1,6 +1,6 @@
 // Fast exact 2-torus power-of-two periodic 2D gradient noise, single-pass F1+F2 cellular grain/fracture bisector
-// distance, and integer-matrix rotated anisotropic drift primitives with exact analytical UV derivatives.
-// Zero integer modulo divisions and zero transcendental sin/cos calls in the inner lattice loops (<= 0.35 ms/slot).
+// distance with planar facet orientation, and periodic asymmetric wind-ripple primitives with analytical UV gradients.
+// Zero integer modulo divisions and zero transcendental calls in the inner cellular loops (<= 0.35 ms/slot).
 // References: Perlin (2002); Worley (1996); Quilez (2013); Jarzynski & Olano (2020) (docs/credits.md).
 #pragma once
 
@@ -74,11 +74,13 @@ struct PeriodicCellularSample {
     float nearestDistance;
     float edgeBisectorDistance;
     float cellRandomTone;
+    float cellSecondaryRandom;
+    float2 cellFacetTilt;
     float2 nearestTextureGradient;
     float2 edgeTextureGradient;
 };
 
-// Single-pass 3x3 power-of-two periodic Voronoi/Worley F1 + F2 bisector estimator (1 hash/cell, zero integer modulo).
+// Single-pass 3x3 power-of-two periodic Voronoi/Worley F1 + F2 bisector estimator with per-cell planar facet tilt.
 PeriodicCellularSample evaluatePeriodicCellularTwoDimensional(
     float2 unitTextureCoordinates, uint2 powerOfTwoPeriod, float jitterAmount, uint seedSalt
 ) {
@@ -125,27 +127,39 @@ PeriodicCellularSample evaluatePeriodicCellularTwoDimensional(
     const float differenceLength = max(length(difference), 1.0e-5);
     const float2 unitBisector = difference / differenceLength;
     const float bisectorDistance = saturate(dot(0.5 * (nearestVector + secondVector), unitBisector));
+    const uint facetHashBits = proceduralPbrHashBits(uint3(nearestHashBits & 0xFFFFu, nearestHashBits >> 16u, seedSalt ^ 0x51F3u));
+    const float facetAngle = float(facetHashBits & 0xFFu) * (6.28318530718 / 256.0);
+    const float facetMagnitude = 0.42 + 0.58 * float((facetHashBits >> 8u) & 0xFFu) * (1.0 / 255.0);
+    const float2 rawTilt = float2(cos(facetAngle), sin(facetAngle)) * facetMagnitude;
 
     PeriodicCellularSample sample;
     sample.nearestDistance = nearestDistance;
     sample.edgeBisectorDistance = bisectorDistance;
-    sample.cellRandomTone = float((nearestHashBits >> 16u) & 0xFFFFu) * (1.0 / 65535.0);
+    sample.cellRandomTone = float((nearestHashBits >> 16u) & 0xFFu) * (1.0 / 255.0);
+    sample.cellSecondaryRandom = float((nearestHashBits >> 24u) & 0xFFu) * (1.0 / 255.0);
+    sample.cellFacetTilt = rawTilt;
     sample.nearestTextureGradient = nearestGradientCell * periodFloat;
     sample.edgeTextureGradient = (-unitBisector) * periodFloat;
     return sample;
 }
 
-// Integer-torus-rotated periodic anisotropic ripple field (matrix [2, 1; -1, 2] preserves exact periodicity on [0, 1)^2
-// while orienting wind/flow ripples at an oblique 26.565 degree angle with exact chain-rule texture derivatives).
-float3 evaluatePeriodicObliqueDriftField(float2 unitTextureCoordinates, float2 warpTextureOffset,
-                                         uint2 powerOfTwoPeriod, uint seedSalt) {
-    const float2 warpedTextureCoordinates = unitTextureCoordinates + warpTextureOffset;
-    const float2 rotatedTextureCoordinates =
-        float2(2.0 * warpedTextureCoordinates.x + warpedTextureCoordinates.y,
-               -warpedTextureCoordinates.x + 2.0 * warpedTextureCoordinates.y);
-    const float3 rawSample =
-        evaluatePeriodicGradientNoiseTwoDimensional(rotatedTextureCoordinates, powerOfTwoPeriod, seedSalt);
-    const float derivativeU = 2.0 * rawSample.y - rawSample.z;
-    const float derivativeV = rawSample.y + 2.0 * rawSample.z;
-    return float3(rawSample.x, derivativeU, derivativeV);
+// Periodic bifurcating asymmetric wind/drift ripple field: gentle stoss windward ramp and steeper leeward slip-face
+// modulated smoothly along crest length so ripples taper organically without rigid linear corduroy stripes.
+float3 evaluatePeriodicAsymmetricWindRipples(float2 unitTextureCoordinates, float3 broadWarp, float3 mediumWarp,
+                                             uint rippleCount, uint seedSalt) {
+    const float2 crestEnvelopeSample = evaluatePeriodicGradientNoiseTwoDimensional(
+        unitTextureCoordinates, uint2(4u, 8u), seedSalt + 31u).xy;
+    const float crestEnvelope = 0.52 + 0.48 * smoothstep(-0.55, 0.65, crestEnvelopeSample.x);
+    const float phaseWarp = broadWarp.x * 0.042 + mediumWarp.x * 0.016;
+    const float2 phaseWarpGradient = broadWarp.yz * 0.042 + mediumWarp.yz * 0.016;
+    const float cycleScale = 6.28318530718 * float(rippleCount);
+    const float phase = (unitTextureCoordinates.y + phaseWarp) * cycleScale;
+
+    // Skewed sawtooth-sine superposition: smooth gentle stoss slope, crisp asymmetric leeward crest (0.34 second harmonic).
+    const float skewedPhase = phase + 0.36 * sin(phase);
+    const float rippleWave = sin(skewedPhase) + 0.18 * sin(2.0 * skewedPhase + 0.4);
+    const float skewedDerivative = 1.0 + 0.36 * cos(phase);
+    const float rippleDerivative = (cos(skewedPhase) + 0.36 * cos(2.0 * skewedPhase + 0.4)) * skewedDerivative;
+    const float2 waveGradient = (float2(0.0, 1.0) + phaseWarpGradient) * (rippleDerivative * float(rippleCount) * 0.85);
+    return float3(rippleWave * 0.62 * crestEnvelope, waveGradient * crestEnvelope);
 }

@@ -91,7 +91,9 @@ void projectSurficialMantleOptics(float3 chartPointMeters, GpuColumnContextCell 
     const float3 mineralTintRgb = lerp(float3(0.92, 0.96, 1.06), float3(1.08, 1.03, 0.93),
                                        saturate(0.5 + 0.5 * fractureResult.blockMineralTintBias));
     albedo *= creviceShade * mineralTintRgb * clamp(fractureResult.blockAlbedoModulation, 0.78, 1.55);
-    roughness = lerp(roughness, saturate(roughness - 0.06), saturate(fractureResult.exposedBlockRockMask * 0.55));
+    const float blockRoughnessFloor = roughness >= 0.78 ? 0.78 : 0.25;
+    roughness =
+        lerp(roughness, max(roughness - 0.03, blockRoughnessFloor), saturate(fractureResult.exposedBlockRockMask * 0.50));
 
     if (talusWeight > 0.05) {
         const SurfaceMatterOpticalRow talusRow = lookupSurfaceMatterOpticalRow(surfaceMatterClassTalusScree);
@@ -105,7 +107,7 @@ void projectSurficialMantleOptics(float3 chartPointMeters, GpuColumnContextCell 
         const float vegetationSlopeRetention = 1.0 - smoothstep(0.32, 0.68, opticalSlopeGradient);
         const float vegetationCover = saturate(columnContext.surficialThicknesses.z) * vegetationSlopeRetention;
         const float wetOrganicDepressionWeight =
-            smoothstep(0.45, 0.80, saturate(columnContext.surficialThicknesses.w)) *
+            smoothstep(0.45, 0.80, max(saturate(columnContext.surficialThicknesses.w), saturate(columnContext.fluidWetness))) *
             smoothstep(0.28, 0.65, vegetationCover) * (1.0 - smoothstep(0.08, 0.22, opticalSlopeGradient));
         const uint soilBaseClass =
             wetOrganicDepressionWeight > 0.45 ? surfaceMatterClassPeatHumus : surfaceMatterClassSoilClayLoam;
@@ -154,9 +156,18 @@ void projectSurficialMantleOptics(float3 chartPointMeters, GpuColumnContextCell 
         const float heightAboveWater = max(chartPointMeters.y - columnContext.elevationAndWater.z, 0.0);
         capillaryWetness = saturate(1.0 - heightAboveWater / 6.0) * smoothstep(0.0, 1.0, waterCoverageWeight);
     }
-    const float totalWetness = saturate(max(resultInOut.wetness, capillaryWetness));
+    const float resolvedOrganicVelvet = lookupSurfaceMatterOpticalRow(primaryClass).organicCoverAffinity;
+    const float steepDryRockMask =
+        smoothstep(0.28, 0.58, trueSurfaceSlopeTangent) * (1.0 - saturate(soilWeight * 1.4));
+    const float effectiveSurfaceWetness =
+        lerp(resultInOut.wetness, min(resultInOut.wetness, saturate(columnContext.fluidWetness)), steepDryRockMask);
+    const float totalWetness = saturate(max(effectiveSurfaceWetness, capillaryWetness));
+    const float nonOrganicGlossEligibility = (1.0 - saturate(resolvedOrganicVelvet * 1.8)) * (1.0 - resultInOut.snowIceCover);
+    const float saturatedFilm =
+        smoothstep(0.42, 0.92, max(capillaryWetness, effectiveSurfaceWetness * (1.0 - saturate(soilWeight * 0.65)))) *
+        nonOrganicGlossEligibility;
     albedo = evaluateWetSurfaceAlbedoRgb(albedo, totalWetness * (1.0 - resultInOut.snowIceCover * 0.85));
-    roughness = lerp(roughness, 0.22, totalWetness * 0.65 * (1.0 - resultInOut.snowIceCover));
+    roughness = lerp(roughness, min(roughness, 0.28), saturatedFilm * 0.45);
 
     resultInOut.linearAlbedoRgb = clamp(albedo, float3(0.008, 0.008, 0.008), float3(0.95, 0.95, 0.95));
     resultInOut.roughness = saturate(roughness);

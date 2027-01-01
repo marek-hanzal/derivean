@@ -15,6 +15,7 @@
 #include <SDL3/SDL.h>
 #include <chrono>
 #include <cstdint>
+#include <optional>
 #include <string_view>
 
 namespace derivean::catalog {
@@ -67,6 +68,7 @@ class CatalogApplication {
     CatalogUserInterface userInterface_{};
 
     CatalogSpecimenKind activeSpecimen_ = CatalogSpecimenKind::RockBoulder;
+    std::optional<std::uint32_t> matterClassOverride_{};
     CatalogCameraState cameraState_{};
     CatalogLightingState lightingState_{};
     CatalogToastState toastState_{};

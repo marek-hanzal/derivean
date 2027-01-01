@@ -70,8 +70,9 @@ SurfaceProceduralWeatheringResult applyProceduralSurfaceWeathering(
         if (convexEdgeMask > 1.0e-3) {
             const float3 abrasionLift = lerp(float3(1.0, 1.0, 1.0), float3(1.13, 1.11, 1.08), convexEdgeMask);
             resolvedAlbedoRgb *= abrasionLift;
+            const float bevelRoughnessFloor = resolvedRoughness >= 0.78 ? 0.78 : 0.30;
             resolvedRoughness =
-                lerp(resolvedRoughness, max(resolvedRoughness - 0.045, 0.28), convexEdgeMask * 0.55);
+                lerp(resolvedRoughness, max(resolvedRoughness - 0.025, bevelRoughnessFloor), convexEdgeMask * 0.50);
             edgeBevelNormalSoftening = lerp(1.0, 0.76, convexEdgeMask);
         }
 
@@ -108,7 +109,9 @@ SurfaceProceduralWeatheringResult applyProceduralSurfaceWeathering(
             drainageEligibility * (0.35 + 0.40 * climaticMoisture + 0.25 * saturate(waterContactProximity));
         const float streakChannel = smoothstep(0.08, 0.72, streakNoise.x) * drainageActivity;
         resolvedAlbedoRgb *= lerp(float3(1.0, 1.0, 1.0), float3(0.93, 0.94, 0.96), streakChannel);
-        resolvedRoughness = lerp(resolvedRoughness, max(resolvedRoughness - 0.055, 0.24), streakChannel * 0.75);
+        const float streakRoughnessFloor = existingWetness > 0.28 ? 0.28 : (resolvedRoughness >= 0.78 ? 0.78 : 0.32);
+        resolvedRoughness =
+            lerp(resolvedRoughness, max(resolvedRoughness - 0.035, streakRoughnessFloor), streakChannel * 0.65);
     }
 
     // 2b. Rebase-invariant Nyquist-gated macro landscape tonal, roughness, & subtle micro-topography breakup
@@ -172,7 +175,8 @@ SurfaceProceduralWeatheringResult applyProceduralSurfaceWeathering(
         resolvedAlbedoRgb *= luminanceScale * lerp(float3(1.0, 1.0, 1.0), dryWarmTint, tintStrength);
         const float dryRoughnessModulation =
             combinedWave * (0.055 * exposedRockMask * (1.0 - saturate(resolvedFilmWetness)) * macroRangeActivation);
-        resolvedRoughness = clamp(resolvedRoughness - dryRoughnessModulation, 0.10, 0.97);
+        const float macroRoughnessFloor = resolvedRoughness >= 0.78 ? 0.78 : 0.10;
+        resolvedRoughness = clamp(resolvedRoughness - dryRoughnessModulation, macroRoughnessFloor, 0.97);
         const float normalUndulationGain =
             lerp(0.12, 0.65, organicAndSoilWeight) * upwardSlopeEligibility * macroRangeActivation *
             resolvedWetNormalFlattening;

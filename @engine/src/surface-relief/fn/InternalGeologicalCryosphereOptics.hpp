@@ -35,8 +35,8 @@ inline void applyRiparianAndTerrestrialCryosphereOptics(
             ? simulation::math::evaluateSmoothStep(0.5, 3.5, query.heightAboveWaterlineMeters)
             : 1.0;
     const double baseRiparianWetness =
-        hasActiveRainfall ? std::clamp(riparianMaximumGroundWetness * humidFactor * (0.20 + 0.80 * runoffNormalized) *
-                                           (0.35 + 0.65 * flatness) * (1.0 - evaporiteWeight) * shoreSwashAvoidance,
+        hasActiveRainfall ? std::clamp(riparianMaximumGroundWetness * humidFactor * (0.18 + 0.82 * runoffNormalized) *
+                                           flatness * flatness * (1.0 - evaporiteWeight) * shoreSwashAvoidance,
                                        0.0, riparianMaximumGroundWetness)
                           : 0.0;
     const double streamBedWetness = 0.65 * riparianBoost * (1.0 - evaporiteWeight) * shoreSwashAvoidance;
