@@ -89,15 +89,23 @@ namespace derivean::render::adaptiveTerrain {
         SDL_EndGPUComputePass(seedPass);
     }
 
-    // Passes 1..16: Ping-pong GPU quadtree subdivision across levels 0..15.
-    for (std::uint32_t level = 0U; level <= adaptiveTerrainMaximumLevel; ++level) {
+    // Altitude-aware maximum subdivision depth eliminates redundant sub-meter compute passes during high-altitude
+    // flight.
+    const std::uint32_t activeMaximumLevel =
+        observerAltitudeMeters > 400.0f
+            ? 12U
+            : (observerAltitudeMeters > 100.0f ? 13U
+                                               : (observerAltitudeMeters > 25.0f ? 14U : adaptiveTerrainMaximumLevel));
+
+    // Passes 1..activeMaximumLevel+1: Ping-pong GPU quadtree subdivision.
+    for (std::uint32_t level = 0U; level <= activeMaximumLevel; ++level) {
         const bool readFromA = (level & 1U) == 0U;
         SDL_GPUBuffer* inputQueue = readFromA ? resources.nodeQueueBufferA : resources.nodeQueueBufferB;
         SDL_GPUBuffer* outputQueue = readFromA ? resources.nodeQueueBufferB : resources.nodeQueueBufferA;
         const std::uint32_t currentCapacity =
             (level == 0U) ? adaptiveTerrainRootNodeCount : adaptiveTerrainChildCapacityPerLevel[level - 1U];
         const std::uint32_t nextCapacity =
-            (level < adaptiveTerrainMaximumLevel) ? adaptiveTerrainChildCapacityPerLevel[level] : 0U;
+            (level < activeMaximumLevel) ? adaptiveTerrainChildCapacityPerLevel[level] : 0U;
         const std::uint32_t dispatchGroups = (currentCapacity + 63U) / 64U;
 
         const std::array<SDL_GPUStorageBufferReadWriteBinding, 3U> writeBindings{{
@@ -116,7 +124,7 @@ namespace derivean::render::adaptiveTerrain {
         SDL_BindGPUComputeStorageBuffers(levelPass, 0U, readBuffers.data(),
                                          static_cast<std::uint32_t>(readBuffers.size()));
         uniforms.projectionAndErrorThresholds.w = static_cast<float>(currentCapacity);
-        uniforms.passModeLevelAndLimits = {1U, level, adaptiveTerrainMaximumLevel, nextCapacity};
+        uniforms.passModeLevelAndLimits = {1U, level, activeMaximumLevel, nextCapacity};
         SDL_PushGPUComputeUniformData(commandBuffer, 0U, &gridUniforms, sizeof(gridUniforms));
         SDL_PushGPUComputeUniformData(commandBuffer, 1U, &liveMesoBindings.uniforms, sizeof(liveMesoBindings.uniforms));
         SDL_PushGPUComputeUniformData(commandBuffer, 2U, &uniforms, sizeof(uniforms));

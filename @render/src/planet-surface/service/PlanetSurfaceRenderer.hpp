@@ -148,30 +148,31 @@ class PlanetSurfaceRenderer {
     }
 
     [[nodiscard]] std::size_t visibleChunkCount() const noexcept {
-        return gpuTerrainMeshletRenderer_.totalMeshletCount();
+        return adaptiveTerrainRenderer_.isReadyForCurrentFrame() ? adaptiveTerrain::adaptiveTerrainMaximumLeafPatches
+                                                                 : 0U;
     }
 
     [[nodiscard]] std::size_t culledVisibleLeafCount() const noexcept {
-        return gpuTerrainMeshletRenderer_.totalMeshletCount();
+        return visibleChunkCount();
     }
 
     [[nodiscard]] std::uint32_t heightfieldChunkCount() const noexcept {
-        return gpuTerrainMeshletRenderer_.totalMeshletCount();
+        return static_cast<std::uint32_t>(visibleChunkCount());
     }
 
     [[nodiscard]] std::size_t activeTerrainTriangleCount() const noexcept {
-        return gpuTerrainMeshletRenderer_.maximumActiveTriangleCount();
+        return visibleChunkCount() * gpuMeshlets::gpuTerrainMeshletTotalTriangleCount;
     }
 
     [[nodiscard]] std::size_t activeTerrainDrawCallCount() const noexcept {
-        return gpuTerrainMeshletRenderer_.activeDrawCallCount() +
+        return (adaptiveTerrainRenderer_.isReadyForCurrentFrame() ? 1U : 0U) +
                (gpuFluidRenderer_.hasDrawableOpaqueFluid() ? 1U : 0U) +
                (gpuFluidRenderer_.hasDrawableTranslucentFluid() ? 1U : 0U);
     }
 
     [[nodiscard]] double lastTileBakeMilliseconds() const noexcept {
-        return gpuTerrainMeshletRenderer_.lastSynthesisEncodeMilliseconds() +
-               gpuFluidRenderer_.lastSynthesisEncodeMilliseconds() + gpuSurfelRenderer_.lastScatterEncodeMilliseconds();
+        return adaptiveTerrainRenderer_.lastBuildEncodeMilliseconds() +
+               gpuFluidRenderer_.lastSynthesisEncodeMilliseconds();
     }
 
     [[nodiscard]] std::size_t lastUploadedGeometryBytes() const noexcept {
@@ -183,13 +184,12 @@ class PlanetSurfaceRenderer {
     }
 
     [[nodiscard]] PlanetSurfaceRendererTelemetry telemetry() const noexcept {
-        const bool surfelsActive = surfaceResourcesInitialized_ && gpuSurfelRenderer_.isActiveForCurrentFrame();
         return PlanetSurfaceRendererTelemetry{
-            .brickPoolUsedCount = surfaceResourcesInitialized_ ? sparseSignedDistanceRenderer_.activeBrickCount() : 0U,
-            .brickPoolCapacityCount = terrain::sparseSdf::sparseSdfTotalBrickSlotCapacity,
-            .activeMeshletCount = surfaceResourcesInitialized_ ? gpuTerrainMeshletRenderer_.totalMeshletCount() : 0U,
-            .activeSurfelBrickCount = surfelsActive ? gpuSurfelRenderer_.activeBrickCount() : 0U,
-            .activeSurfelCount = surfelsActive ? gpuSurfelRenderer_.maximumActiveSurfelCapacity() : 0U,
+            .brickPoolUsedCount = 0U,
+            .brickPoolCapacityCount = 0U,
+            .activeMeshletCount = surfaceResourcesInitialized_ ? heightfieldChunkCount() : 0U,
+            .activeSurfelBrickCount = 0U,
+            .activeSurfelCount = 0U,
             .lastGpuEncodeMilliseconds =
                 surfaceResourcesInitialized_ ? clockAndExposure_.lastGpuEncodeMilliseconds : 0.0,
         };

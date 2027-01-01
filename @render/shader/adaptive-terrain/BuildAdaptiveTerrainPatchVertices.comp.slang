@@ -62,7 +62,7 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
     }
     GroupMemoryBarrierWithGroupSync();
 
-    // Pass 2: Compute cross-patch smooth normals and write all 81 surface vertices (zero CDLOD morph needed!).
+    // Pass 2: Compute in-patch finite-difference normals (zero extra border texture fetches!) and write all 81 vertices.
     const uint baseVertexOffset = leafIndex * gpuTerrainMeshletTotalVertexCount;
     for (uint vertexSlot = linearThread; vertexSlot < gpuTerrainMeshletSurfaceVertexCount; vertexSlot += 64u) {
         const uint eastIndex = vertexSlot % gpuTerrainMeshletGridPointsPerSide;
@@ -71,38 +71,17 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         const float southMeters = patchNorthMeters + float(southIndex) * vertexSpacingMeters;
         const float centerElevation = sharedElevations[vertexSlot];
 
-        float unusedSlope = 0.0;
-        uint unusedMolten = 0u;
-        const float heightWest =
-            eastIndex > 0u ? sharedElevations[vertexSlot - 1u]
-                           : sampleTerrainMeshletSolidElevationMeters(
-                                 columnContextClipmap, gridUniforms, mesoElevationDeltaArray, mesoTilePoolUniforms,
-                                 float2(eastMeters - vertexSpacingMeters, southMeters), vertexSpacingMeters,
-                                 unusedSlope, unusedMolten);
-        const float heightEast =
-            eastIndex < 8u ? sharedElevations[vertexSlot + 1u]
-                           : sampleTerrainMeshletSolidElevationMeters(
-                                 columnContextClipmap, gridUniforms, mesoElevationDeltaArray, mesoTilePoolUniforms,
-                                 float2(eastMeters + vertexSpacingMeters, southMeters), vertexSpacingMeters,
-                                 unusedSlope, unusedMolten);
-        const float heightNorth =
-            southIndex > 0u ? sharedElevations[vertexSlot - 9u]
-                            : sampleTerrainMeshletSolidElevationMeters(
-                                  columnContextClipmap, gridUniforms, mesoElevationDeltaArray, mesoTilePoolUniforms,
-                                  float2(eastMeters, southMeters - vertexSpacingMeters), vertexSpacingMeters,
-                                  unusedSlope, unusedMolten);
-        const float heightSouth =
-            southIndex < 8u ? sharedElevations[vertexSlot + 9u]
-                            : sampleTerrainMeshletSolidElevationMeters(
-                                  columnContextClipmap, gridUniforms, mesoElevationDeltaArray, mesoTilePoolUniforms,
-                                  float2(eastMeters, southMeters + vertexSpacingMeters), vertexSpacingMeters,
-                                  unusedSlope, unusedMolten);
+        const float heightWest = sharedElevations[eastIndex > 0u ? (vertexSlot - 1u) : vertexSlot];
+        const float heightEast = sharedElevations[eastIndex < 8u ? (vertexSlot + 1u) : vertexSlot];
+        const float heightNorth = sharedElevations[southIndex > 0u ? (vertexSlot - 9u) : vertexSlot];
+        const float heightSouth = sharedElevations[southIndex < 8u ? (vertexSlot + 9u) : vertexSlot];
+        const float spanEastMeters = ((eastIndex > 0u && eastIndex < 8u) ? 2.0 : 1.0) * vertexSpacingMeters;
+        const float spanSouthMeters = ((southIndex > 0u && southIndex < 8u) ? 2.0 : 1.0) * vertexSpacingMeters;
 
-        const float3 chartNormalUnit =
-            normalize(float3(heightWest - heightEast, 2.0 * vertexSpacingMeters, heightNorth - heightSouth));
-        const float resolvedSlope = max(sharedSlopes[vertexSlot],
-                                        length(float2(heightEast - heightWest, heightSouth - heightNorth)) /
-                                            max(2.0 * vertexSpacingMeters, 1.0e-3));
+        const float slopeEast = (heightEast - heightWest) / max(spanEastMeters, 1.0e-3);
+        const float slopeSouth = (heightSouth - heightNorth) / max(spanSouthMeters, 1.0e-3);
+        const float3 chartNormalUnit = normalize(float3(-slopeEast, 1.0, -slopeSouth));
+        const float resolvedSlope = max(sharedSlopes[vertexSlot], length(float2(slopeEast, slopeSouth)));
 
         GpuTerrainMeshletVertex vertex;
         vertex.chartPositionAndSkirt = float4(eastMeters, centerElevation, southMeters, 0.0);
