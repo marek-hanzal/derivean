@@ -3,6 +3,7 @@
 #include "device/service/GraphicsDevice.hpp"
 #include "macro-landscape/schema/CatalogMacroLandscapeUniforms.hpp"
 #include "macro-landscape/schema/CatalogMacroQuadtreeSignature.hpp"
+#include "meso-evolution/service/MesoSurfaceEvolutionPipeline.hpp"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_gpu.h>
@@ -11,10 +12,11 @@
 
 namespace derivean::catalog {
 
-// RAII GPU-driven adaptive quadtree macro landscape renderer for the 10x10 km folded-slab lookdev showcase:
-// 1. One-time 2048x2048 R32_FLOAT elevation + RGBA8 mask + RGBA16F FP32-normal/horizon-occlusion cache bake,
+// RAII GPU-driven adaptive quadtree macro landscape renderer for the 10x10 km lookdev showcase:
+// 1. One-time 2048x2048 MesoSurfaceEvolutionPipeline bake (shared @render layered physical operators + optional
+//    analytical seed for Regimes 0..3) and RGBA16F FP32-normal/horizon-occlusion bake,
 // 2. 10-pass zero-hole guaranteed GPU adaptive quadtree subdivision & frustum culling -> 1 indirect indexed draw,
-// 3. Reverse-Z D32_FLOAT studio sky backdrop + pure-geometry adaptive terrain rasterization with Clay Mode & AgX.
+// 3. Reverse-Z D32_FLOAT studio sky backdrop + pure-geometry adaptive terrain & standing-water rasterization.
 class CatalogMacroLandscapeRenderer {
   public:
     CatalogMacroLandscapeRenderer() = default;
@@ -46,7 +48,6 @@ class CatalogMacroLandscapeRenderer {
     [[nodiscard]] bool uploadStaticIndexBufferIfNeeded(SDL_GPUCommandBuffer* commandBuffer);
     [[nodiscard]] bool bakeMacroCachesIfNeeded(SDL_GPUCommandBuffer* commandBuffer,
                                                const CatalogMacroLandscapeUniforms& macroUniforms);
-    [[nodiscard]] bool recordErosionPasses(SDL_GPUCommandBuffer* commandBuffer, std::uint32_t reliefRegimeIndex);
     [[nodiscard]] bool recordAdaptiveQuadtreePasses(SDL_GPUCommandBuffer* commandBuffer,
                                                     const CatalogMacroLandscapeUniforms& macroUniforms);
 
@@ -55,26 +56,16 @@ class CatalogMacroLandscapeRenderer {
     SDL_GPUSampler* nearestClampSampler_ = nullptr;
     SDL_GPUTextureFormat colorTargetFormat_ = SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
 
+    render::meso_evolution::MesoSurfaceEvolutionPipeline evolutionPipeline_;
+
     SDL_GPUComputePipeline* bakeHeightfieldPipeline_ = nullptr;
-    SDL_GPUComputePipeline* erodeHeightfieldPipeline_ = nullptr;
     SDL_GPUComputePipeline* bakeOcclusionPipeline_ = nullptr;
     SDL_GPUComputePipeline* subdivideQuadtreePipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* skyBackdropPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* landscapePipeline_ = nullptr;
 
-    SDL_GPUTexture* elevationCacheTexture_ = nullptr;
-    SDL_GPUTexture* elevationScratchTexture_ = nullptr;
-    SDL_GPUTexture* masksCacheTexture_ = nullptr;
-    SDL_GPUTexture* masksBaseTexture_ = nullptr;
-    SDL_GPUTexture* erosionFlowFineTextureA_ = nullptr;
-    SDL_GPUTexture* erosionFlowFineTextureB_ = nullptr;
-    SDL_GPUTexture* erosionElevationCoarseTextureA_ = nullptr;
-    SDL_GPUTexture* erosionElevationCoarseTextureB_ = nullptr;
-    SDL_GPUTexture* erosionBaseElevationCoarseTexture_ = nullptr;
-    SDL_GPUTexture* erosionFlowCoarseTextureA_ = nullptr;
-    SDL_GPUTexture* erosionFlowCoarseTextureB_ = nullptr;
-    SDL_GPUTexture* erosionMasksCoarseTexture_ = nullptr;
-    SDL_GPUTexture* erosionDummyMasksTexture_ = nullptr;
+    SDL_GPUTexture* seedElevationTexture_ = nullptr;
+    SDL_GPUTexture* seedMasksTexture_ = nullptr;
     SDL_GPUTexture* normalOcclusionTexture_ = nullptr;
     SDL_GPUTexture* depthTargetTexture_ = nullptr;
     std::uint32_t depthTargetWidthPixels_ = 0U;

@@ -1,4 +1,4 @@
-// Cohesive canonical catalog specimen and material-choice descriptor table (314 lines): defines all 15 lookdev
+// Cohesive canonical catalog specimen and material-choice descriptor table (372 lines): defines all 18 lookdev
 // turntable and 10x10 km macro landscape presets, default camera framing, and CLI identifier lookup.
 #pragma once
 
@@ -261,6 +261,60 @@ inline constexpr std::array<CatalogSpecimenDescriptor, catalogSpecimenCount> cat
         .isMacroLandscape = true,
         .macroReliefRegimeIndex = 3U,
     },
+    CatalogSpecimenDescriptor{
+        .kind = CatalogSpecimenKind::MacroAlluvialBasin,
+        .group = CatalogSpecimenGroup::MacroLandscapes,
+        .identifier = "macro_alluvial_basin",
+        .displayName = "Alluvial Valley & Delta (10×10 km)",
+        .subtitle = "Meandering terraced river floodplain, tributaries & delta",
+        .boundingBoxHalfExtentsMeters = {5000.0f, 480.0f, 5000.0f},
+        .plinthRadiusMeters = 5000.0f,
+        .plinthGridSpacingMeters = 500.0f,
+        .defaultCameraDistanceMeters = 7900.0f,
+        .defaultCameraAzimuthDegrees = 20.0f,
+        .defaultCameraElevationDegrees = 28.0f,
+        .defaultTargetHeightMeters = 175.0f,
+        .defaultMatterClass = engine::surfaceExplorer::surfaceMatterClassSoilClayLoam,
+        .usesVolumeStackLandform = false,
+        .isMacroLandscape = true,
+        .macroReliefRegimeIndex = 4U,
+    },
+    CatalogSpecimenDescriptor{
+        .kind = CatalogSpecimenKind::MacroCoastalHeadland,
+        .group = CatalogSpecimenGroup::MacroLandscapes,
+        .identifier = "macro_coastal_headland",
+        .displayName = "Coastal Cliffs & Embayments (10×10 km)",
+        .subtitle = "Wave-cut headland cliffs, sandy bays, spits & dunes",
+        .boundingBoxHalfExtentsMeters = {5000.0f, 440.0f, 5000.0f},
+        .plinthRadiusMeters = 5000.0f,
+        .plinthGridSpacingMeters = 500.0f,
+        .defaultCameraDistanceMeters = 7600.0f,
+        .defaultCameraAzimuthDegrees = 18.0f,
+        .defaultCameraElevationDegrees = 26.0f,
+        .defaultTargetHeightMeters = 175.0f,
+        .defaultMatterClass = engine::surfaceExplorer::surfaceMatterClassSandstoneSedimentary,
+        .usesVolumeStackLandform = false,
+        .isMacroLandscape = true,
+        .macroReliefRegimeIndex = 5U,
+    },
+    CatalogSpecimenDescriptor{
+        .kind = CatalogSpecimenKind::MacroAeolianDunes,
+        .group = CatalogSpecimenGroup::MacroLandscapes,
+        .identifier = "macro_aeolian_dunes",
+        .displayName = "Aeolian Dune Field (10×10 km)",
+        .subtitle = "Barchan & transverse dune chains, slip-faces & yardangs",
+        .boundingBoxHalfExtentsMeters = {5000.0f, 380.0f, 5000.0f},
+        .plinthRadiusMeters = 5000.0f,
+        .plinthGridSpacingMeters = 500.0f,
+        .defaultCameraDistanceMeters = 7500.0f,
+        .defaultCameraAzimuthDegrees = 32.0f,
+        .defaultCameraElevationDegrees = 23.0f,
+        .defaultTargetHeightMeters = 175.0f,
+        .defaultMatterClass = engine::surfaceExplorer::surfaceMatterClassSandAeolian,
+        .usesVolumeStackLandform = false,
+        .isMacroLandscape = true,
+        .macroReliefRegimeIndex = 6U,
+    },
 }};
 
 struct CatalogMaterialChoiceDescriptor {
@@ -302,6 +356,17 @@ inline constexpr std::array<CatalogMaterialChoiceDescriptor, 12U> catalogMateria
     }
     if (identifier == "caldera" || identifier == "caldera_cone" || identifier == "stratocone") {
         return CatalogSpecimenKind::MacroCalderaCone;
+    }
+    if (identifier == "alluvial" || identifier == "fluvial" || identifier == "alluvial_basin" ||
+        identifier == "delta") {
+        return CatalogSpecimenKind::MacroAlluvialBasin;
+    }
+    if (identifier == "coastal" || identifier == "headland" || identifier == "coastal_headland" ||
+        identifier == "cliffs") {
+        return CatalogSpecimenKind::MacroCoastalHeadland;
+    }
+    if (identifier == "dunes" || identifier == "aeolian" || identifier == "aeolian_dunes" || identifier == "erg") {
+        return CatalogSpecimenKind::MacroAeolianDunes;
     }
     for (const CatalogSpecimenDescriptor& descriptor : catalogSpecimenTable) {
         if (descriptor.identifier == identifier) {

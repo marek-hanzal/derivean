@@ -1,0 +1,33 @@
+#pragma once
+
+#include <SDL3/SDL_gpu.h>
+#include <cstdint>
+
+namespace derivean::render::meso_evolution {
+
+// Baked 2048x2048 GPU textures produced by MesoSurfaceEvolutionPipeline for SiteField, Slots, Materials, and PBR:
+// - elevationMetersTexture (R32_FLOAT): authoritative solid terrain and bathymetry elevation in meters.
+// - displaySurfaceElevationTexture (R32_FLOAT): exact FP32 terrain + calm standing-water plane elevation in meters.
+// - primaryPhysicalMasksTexture (RGBA16F):
+//     .r = bedrockExposure, .g = talusDeposit, .b = alluvialSediment, .a = waterFlowAccumulation
+// - secondaryPhysicalMasksTexture (RGBA16F):
+//     .r = standingWaterDepth (meters), .g = aeolianSand, .b = structuralSharpness, .a = bedrockHardness
+//   (channels cleanly extensible for future Issue #684 effusive/tephra masks via companion texture or packing).
+// - legacyMacroMasksTexture (RGBA8_UNORM):
+//     .r = rockExposure, .g = structuralSharpness, .b = incisionMask, .a = slopeOrDipAttribute
+struct MesoEvolutionOutputs {
+    SDL_GPUTexture* elevationMetersTexture = nullptr;
+    SDL_GPUTexture* displaySurfaceElevationTexture = nullptr;
+    SDL_GPUTexture* primaryPhysicalMasksTexture = nullptr;
+    SDL_GPUTexture* secondaryPhysicalMasksTexture = nullptr;
+    SDL_GPUTexture* legacyMacroMasksTexture = nullptr;
+    std::uint32_t gridDimension = 2048U;
+
+    [[nodiscard]] bool isValid() const noexcept {
+        return elevationMetersTexture != nullptr && displaySurfaceElevationTexture != nullptr &&
+               primaryPhysicalMasksTexture != nullptr && secondaryPhysicalMasksTexture != nullptr &&
+               legacyMacroMasksTexture != nullptr && gridDimension > 0U;
+    }
+};
+
+} // namespace derivean::render::meso_evolution

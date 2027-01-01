@@ -3,6 +3,7 @@
 #pragma once
 
 #include "landform-sculpture/FoldedSlabReliefField.slang"
+#include "meso-evolution/MesoEvolutionTypes.slang"
 
 static const uint catalogMacroHeightfieldDimension = 2048u;
 static const uint catalogMacroPatchQuadsPerSide = 16u;
@@ -57,13 +58,6 @@ float2 cacheNormalizedToDomainHorizontal(float2 normalizedCoordinates) {
            float2(foldedSlabDomainHalfExtentMeters, foldedSlabDomainHalfExtentMeters);
 }
 
-float4 sampleGridTexelNearest(Sampler2D targetTexture, int2 texelCoordinate, uint gridDimension) {
-    const int maximumIndex = int(gridDimension - 1u);
-    const int2 clamped = clamp(texelCoordinate, int2(0, 0), int2(maximumIndex, maximumIndex));
-    const float inverseDimension = 1.0 / float(gridDimension);
-    return targetTexture.SampleLevel((float2(clamped) + float2(0.5, 0.5)) * inverseDimension, 0.0);
-}
-
 float4 sampleMacroTexelNearest(Sampler2D targetTexture, int2 texelCoordinate) {
     return sampleGridTexelNearest(targetTexture, texelCoordinate, catalogMacroHeightfieldDimension);
 }
@@ -89,44 +83,6 @@ float sampleMacroElevationFp32Nearest(Sampler2D elevationTexture, float2 domainH
     const float maxTexelFloat = float(catalogMacroHeightfieldDimension - 1u);
     const float2 texelCoordinate = saturate(domainHorizontalToCacheNormalized(domainHorizontalMeters)) * maxTexelFloat;
     return sampleMacroTexelNearest(elevationTexture, int2(round(texelCoordinate))).x;
-}
-
-void computeCubicBSplineWeights(float2 fraction, out float2 weight0Out, out float2 weight1Out, out float2 weight2Out,
-                                out float2 weight3Out) {
-    const float2 fractionSquared = fraction * fraction;
-    const float2 fractionCubed = fractionSquared * fraction;
-    const float2 oneMinus = float2(1.0, 1.0) - fraction;
-
-    weight0Out = (1.0 / 6.0) * oneMinus * oneMinus * oneMinus;
-    weight1Out = (1.0 / 6.0) * (3.0 * fractionCubed - 6.0 * fractionSquared + float2(4.0, 4.0));
-    weight2Out = (1.0 / 6.0) * (-3.0 * fractionCubed + 3.0 * fractionSquared + 3.0 * fraction + float2(1.0, 1.0));
-    weight3Out = (1.0 / 6.0) * fractionCubed;
-}
-
-// Exact 16-tap FP32 Cubic B-Spline sampling from any square R32_FLOAT grid (C2-smooth, zero overshoot).
-float sampleGridFp32Cubic(Sampler2D targetTexture, float2 normalizedCoordinates, uint gridDimension) {
-    const float maximumTexelFloat = float(gridDimension - 1u);
-    const float2 texelCoordinate = saturate(normalizedCoordinates) * maximumTexelFloat;
-    const int2 baseTexel = int2(floor(texelCoordinate));
-    float2 weight0 = float2(0.0, 0.0);
-    float2 weight1 = float2(0.0, 0.0);
-    float2 weight2 = float2(0.0, 0.0);
-    float2 weight3 = float2(0.0, 0.0);
-    computeCubicBSplineWeights(texelCoordinate - float2(baseTexel), weight0, weight1, weight2, weight3);
-    const float weightsEast[4] = {weight0.x, weight1.x, weight2.x, weight3.x};
-    const float weightsSouth[4] = {weight0.y, weight1.y, weight2.y, weight3.y};
-    float weightedElevation = 0.0;
-    [unroll]
-    for (int rowOffset = -1; rowOffset <= 2; ++rowOffset) {
-        float rowElevation = 0.0;
-        [unroll]
-        for (int columnOffset = -1; columnOffset <= 2; ++columnOffset) {
-            rowElevation += sampleGridTexelNearest(targetTexture, baseTexel + int2(columnOffset, rowOffset), gridDimension).x *
-                            weightsEast[columnOffset + 1];
-        }
-        weightedElevation += rowElevation * weightsSouth[rowOffset + 1];
-    }
-    return weightedElevation;
 }
 
 float sampleMacroElevationFp32Cubic(Sampler2D elevationTexture, float2 domainHorizontalMeters) {

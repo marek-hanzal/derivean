@@ -1,0 +1,178 @@
+#pragma once
+
+#include "meso-evolution/schema/MesoEvolutionRecipe.hpp"
+#include "meso-evolution/schema/MesoEvolutionUniforms.hpp"
+
+#include <SDL3/SDL_gpu.h>
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+namespace derivean::render::meso_evolution {
+
+[[nodiscard]] inline SDL_GPUTexture* createMesoEvolutionStorageTexture(SDL_GPUDevice* gpuDevice,
+                                                                       SDL_GPUTextureFormat format,
+                                                                       std::uint32_t dimension) noexcept {
+    SDL_GPUTextureCreateInfo description{};
+    description.type = SDL_GPU_TEXTURETYPE_2D;
+    description.format = format;
+    description.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
+    description.width = dimension;
+    description.height = dimension;
+    description.layer_count_or_depth = 1U;
+    description.num_levels = 1U;
+    description.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    return SDL_CreateGPUTexture(gpuDevice, &description);
+}
+
+[[nodiscard]] inline float computeMesoGridSpacingMeters(float domainSpanMeters, std::uint32_t gridDimension) noexcept {
+    const float safeSpan = std::max(domainSpanMeters, 100.0F);
+    const float safeIntervals = static_cast<float>(std::max(gridDimension, 2U) - 1U);
+    return safeSpan / safeIntervals;
+}
+
+[[nodiscard]] inline MesoTectonicStratigraphyUniforms packTectonicAndStratigraphyUniforms(
+    const MesoEvolutionRecipe& recipe, std::uint32_t passMode, std::uint32_t gridDimension,
+    bool hasExternalSeed) noexcept {
+    std::uint32_t flags = 0U;
+    if (hasExternalSeed) {
+        flags |= 1U;
+    }
+    if (recipe.tectonicUpliftAndFault.axialTroughChannelWidthMeters > 1.0F) {
+        flags |= 2U;
+    }
+    if (recipe.tectonicUpliftAndFault.shelfDropDepthMeters > 1.0F) {
+        flags |= 4U;
+    }
+    if (recipe.tectonicUpliftAndFault.upwindEscarpmentHeightMeters > 1.0F) {
+        flags |= 8U;
+    }
+    const float domainSpanMeters = std::max(recipe.domainSpanMeters, 100.0F);
+    return MesoTectonicStratigraphyUniforms{
+        .passModeDimensionSeedAndFlags = {passMode, gridDimension, recipe.seedSalt, flags},
+        .domainSpanHalfExtentAndWeights = {domainSpanMeters, domainSpanMeters * 0.5F,
+                                           std::max(recipe.tectonicUpliftAndFault.weight, 0.0F),
+                                           std::max(recipe.bedrockStratigraphyHardness.weight, 0.0F)},
+        .tectonicBaseSlopeAndAmplitude = {recipe.tectonicUpliftAndFault.baseElevationMeters,
+                                          recipe.tectonicUpliftAndFault.regionalSlopeEast,
+                                          recipe.tectonicUpliftAndFault.regionalSlopeSouth,
+                                          recipe.tectonicUpliftAndFault.upliftAmplitudeMeters},
+        .tectonicBasinAndFault = {recipe.tectonicUpliftAndFault.basinTroughDepthMeters,
+                                  recipe.tectonicUpliftAndFault.faultThrowMeters,
+                                  recipe.tectonicUpliftAndFault.faultAzimuthRadians,
+                                  recipe.tectonicUpliftAndFault.faultCurveAmplitudeMeters},
+        .tectonicTiltAndTrough = {recipe.tectonicUpliftAndFault.blockTiltDifferential,
+                                  recipe.tectonicUpliftAndFault.axialTroughChannelWidthMeters,
+                                  recipe.tectonicUpliftAndFault.axialTroughMeanderAmplitudeMeters,
+                                  recipe.tectonicUpliftAndFault.upwindEscarpmentHeightMeters},
+        .coastalShelfAndPromontory = {recipe.tectonicUpliftAndFault.shelfTransitionNorthSouthMeters,
+                                      recipe.tectonicUpliftAndFault.shelfDropDepthMeters,
+                                      recipe.tectonicUpliftAndFault.lateralPromontoryModulationMeters,
+                                      recipe.coastalAbrasionAndDrift.waterSurfaceElevationMeters},
+        .stratigraphyHardnessAndThickness = {recipe.bedrockStratigraphyHardness.baseHardness,
+                                             recipe.bedrockStratigraphyHardness.strataContrast,
+                                             std::max(recipe.bedrockStratigraphyHardness.strataThicknessMeters, 4.0F),
+                                             recipe.bedrockStratigraphyHardness.dipEastTangent},
+        .stratigraphyDipLateralAndCaprock = {recipe.bedrockStratigraphyHardness.dipSouthTangent,
+                                             recipe.bedrockStratigraphyHardness.lateralVariationAmplitude,
+                                             recipe.bedrockStratigraphyHardness.caprockThresholdElevationMeters,
+                                             recipe.bedrockStratigraphyHardness.lateralBandWaveNumber},
+        .basinFloorAndSandSupply = {recipe.bedrockStratigraphyHardness.basinFloorSofteningWeight,
+                                    recipe.aeolianTransport.weight > 0.0F ? recipe.aeolianTransport.sandSupplyMeters
+                                                                          : 0.0F,
+                                    recipe.aeolianTransport.windDirectionEast,
+                                    recipe.aeolianTransport.windDirectionSouth},
+        .duneWavelengthAndWaterDatum = {std::max(recipe.aeolianTransport.duneWavelengthMeters, 60.0F),
+                                        recipe.standingWaterDatumMeters, recipe.channelWaterGradeSlope, 0.0F},
+    };
+}
+
+[[nodiscard]] inline MesoHydraulicThermalUniforms packHydraulicAndThermalUniforms(
+    const MesoEvolutionRecipe& recipe, std::uint32_t passMode, std::uint32_t gridDimension,
+    std::uint32_t iterationIndex) noexcept {
+    const float cellSpacingMeters = computeMesoGridSpacingMeters(recipe.domainSpanMeters, gridDimension);
+    return MesoHydraulicThermalUniforms{
+        .passModeDimensionRegimeAndIteration = {passMode, gridDimension,
+                                                recipe.hydraulicErosionAndAlluvial.preserveExistingRegimeMode,
+                                                iterationIndex},
+        .cellSpacingAndOperatorWeights = {cellSpacingMeters, std::max(recipe.hydraulicErosionAndAlluvial.weight, 0.0F),
+                                          std::max(recipe.thermalTalus.weight, 0.0F),
+                                          std::max(recipe.domainSpanMeters, 100.0F)},
+        .hydraulicRatesAndDeposition = {recipe.hydraulicErosionAndAlluvial.rainfallRate,
+                                        recipe.hydraulicErosionAndAlluvial.incisionCoefficient,
+                                        recipe.hydraulicErosionAndAlluvial.transportCapacityCoefficient,
+                                        recipe.hydraulicErosionAndAlluvial.alluvialDepositionRate},
+        .hydraulicChannelAndLimits = {recipe.hydraulicErosionAndAlluvial.valleyFlatteningFactor,
+                                      recipe.hydraulicErosionAndAlluvial.channelBaseLevelMeters,
+                                      recipe.hydraulicErosionAndAlluvial.maximumStepErosionMeters,
+                                      recipe.hydraulicErosionAndAlluvial.fineHeightScale},
+        .hydraulicSlopeGatesAndWaterGrade = {recipe.hydraulicErosionAndAlluvial.erosionSlopeGateLow,
+                                             recipe.hydraulicErosionAndAlluvial.erosionSlopeGateHigh,
+                                             recipe.standingWaterDatumMeters, recipe.channelWaterGradeSlope},
+        .thermalParameters = {recipe.thermalTalus.reposeSlopeTangent, recipe.thermalTalus.diffusionRate,
+                              recipe.thermalTalus.competentRockSlopeThreshold, recipe.thermalTalus.screeDepositionGain},
+        .troughAxisAndSeed = {recipe.tectonicUpliftAndFault.axialTroughMeanderAmplitudeMeters,
+                              recipe.tectonicUpliftAndFault.axialTroughChannelWidthMeters,
+                              recipe.tectonicUpliftAndFault.regionalSlopeSouth, static_cast<float>(recipe.seedSalt)},
+    };
+}
+
+[[nodiscard]] inline MesoTransportOperatorUniforms packTransportOperatorUniforms(const MesoEvolutionRecipe& recipe,
+                                                                                 std::uint32_t passMode,
+                                                                                 std::uint32_t gridDimension,
+                                                                                 std::uint32_t iterationIndex,
+                                                                                 float activeOperatorWeight) noexcept {
+    const float cellSpacingMeters = computeMesoGridSpacingMeters(recipe.domainSpanMeters, gridDimension);
+    const float fineLevelFlag = (gridDimension >= mesoEvolutionFineDimension) ? 1.0F : 0.0F;
+    return MesoTransportOperatorUniforms{
+        .passModeDimensionIterationAndSeed = {passMode, gridDimension, iterationIndex, recipe.seedSalt},
+        .cellSpacingDomainAndWeights = {cellSpacingMeters, std::max(recipe.domainSpanMeters, 100.0F),
+                                        std::max(activeOperatorWeight, 0.0F), fineLevelFlag},
+        .glacialParameters = {recipe.glacialTrough.equilibriumElevationMeters, recipe.glacialTrough.scourStrength,
+                              recipe.glacialTrough.troughWideningFactor, recipe.glacialTrough.cirqueHeadwallSteepening},
+        .aeolianWindAndSupply = {recipe.aeolianTransport.windDirectionEast, recipe.aeolianTransport.windDirectionSouth,
+                                 recipe.aeolianTransport.sandSupplyMeters,
+                                 recipe.aeolianTransport.saltationTransportRate},
+        .aeolianDuneAndSlipFace = {std::max(recipe.aeolianTransport.duneWavelengthMeters, 60.0F),
+                                   recipe.aeolianTransport.slipFaceSlopeTangent, recipe.thermalTalus.reposeSlopeTangent,
+                                   recipe.standingWaterDatumMeters},
+        .coastalWaterAndWaves = {recipe.coastalAbrasionAndDrift.waterSurfaceElevationMeters,
+                                 recipe.coastalAbrasionAndDrift.waveEnergy,
+                                 recipe.coastalAbrasionAndDrift.waveDirectionEast,
+                                 recipe.coastalAbrasionAndDrift.waveDirectionSouth},
+        .coastalAbrasionAndDrift = {recipe.coastalAbrasionAndDrift.headlandAbrasionRate,
+                                    recipe.coastalAbrasionAndDrift.waveCutPlatformDepthMeters,
+                                    recipe.coastalAbrasionAndDrift.longshoreDriftRate,
+                                    std::max(recipe.coastalAbrasionAndDrift.embaymentBeachWidthMeters, 30.0F)},
+    };
+}
+
+[[nodiscard]] inline MesoMaskFinalizeUniforms packMaskFinalizeUniforms(const MesoEvolutionRecipe& recipe,
+                                                                       bool hasExternalSeed) noexcept {
+    std::uint32_t flags = 0U;
+    if (hasExternalSeed) {
+        flags |= 1U;
+    }
+    if (recipe.tectonicUpliftAndFault.axialTroughChannelWidthMeters > 1.0F) {
+        flags |= 2U;
+    }
+    if (recipe.coastalAbrasionAndDrift.weight > 0.0F) {
+        flags |= 4U;
+    }
+    return MesoMaskFinalizeUniforms{
+        .gridDimensionRegimeSeedAndFlags = {mesoEvolutionFineDimension,
+                                            recipe.hydraulicErosionAndAlluvial.preserveExistingRegimeMode,
+                                            recipe.seedSalt, flags},
+        .domainAndWaterSurface = {std::max(recipe.domainSpanMeters, 100.0F), recipe.standingWaterDatumMeters,
+                                  recipe.channelWaterGradeSlope,
+                                  recipe.tectonicUpliftAndFault.axialTroughMeanderAmplitudeMeters},
+        .troughAndShelfGeometry = {recipe.tectonicUpliftAndFault.axialTroughChannelWidthMeters,
+                                   recipe.tectonicUpliftAndFault.shelfTransitionNorthSouthMeters,
+                                   recipe.tectonicUpliftAndFault.regionalSlopeSouth,
+                                   recipe.tectonicUpliftAndFault.baseElevationMeters},
+        .materialNormalizationScales = {std::max(recipe.aeolianTransport.sandSupplyMeters * 0.65F, 12.0F), 18.0F, 14.0F,
+                                        0.0F},
+    };
+}
+
+} // namespace derivean::render::meso_evolution

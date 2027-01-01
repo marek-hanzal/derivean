@@ -1,10 +1,12 @@
-// Cohesive CatalogMacroLandscapeRenderer GPU resource ownership, FP32 cache bake with two-level hydraulic-thermal
-// erosion handoff, zero-hole adaptive quadtree subdivision with stationary-camera dirty caching, and single-command
-// Reverse-Z indirect rasterization (466 lines).
+// Cohesive CatalogMacroLandscapeRenderer GPU resource ownership, shared @render MesoSurfaceEvolutionPipeline bake
+// handoff, zero-hole adaptive quadtree subdivision with stationary-camera dirty caching, and single-command Reverse-Z
+// indirect terrain + standing-water rasterization (420 lines).
 #include "macro-landscape/service/CatalogMacroLandscapeRenderer.hpp"
 
 #include "macro-landscape/fn/CatalogMacroLandscapeMath.hpp"
 #include "macro-landscape/fn/CatalogMacroLandscapePipelines.hpp"
+#include "meso-evolution/constant/MesoEvolutionRecipePresets.hpp"
+#include "meso-evolution/fn/MesoEvolutionPipelineHelpers.hpp"
 
 #include <array>
 #include <cstring>
@@ -14,9 +16,10 @@ namespace derivean::catalog {
 namespace {
 
 constexpr CatalogMacroComputePipelineSpecification bakeHeightfieldSpecification{0U, 0U, 2U, 0U, 1U, 8U, 8U, 1U};
-constexpr CatalogMacroComputePipelineSpecification erodeHeightfieldSpecification{4U, 0U, 3U, 0U, 1U, 16U, 16U, 1U};
 constexpr CatalogMacroComputePipelineSpecification bakeOcclusionSpecification{2U, 0U, 1U, 0U, 1U, 8U, 8U, 1U};
 constexpr CatalogMacroComputePipelineSpecification subdivideSpecification{2U, 1U, 0U, 3U, 2U, 64U, 1U, 1U};
+
+constexpr std::uint32_t catalogExternalAnalyticalSeedRegimeCount = 4U;
 
 } // namespace
 
@@ -35,12 +38,14 @@ bool CatalogMacroLandscapeRenderer::initialize(const render::device::GraphicsDev
         return false;
     }
 
+    if (!evolutionPipeline_.initialize(graphicsDevice, errorMessageOut)) {
+        shutdown();
+        return false;
+    }
+
     bakeHeightfieldPipeline_ =
         createMacroLandscapeComputePipeline(gpuDevice_, "shader/CatalogMacroBakeHeightfield.comp",
                                             bakeHeightfieldSpecification, "BakeHeightfield", errorMessageOut);
-    erodeHeightfieldPipeline_ =
-        createMacroLandscapeComputePipeline(gpuDevice_, "shader/CatalogMacroErodeHeightfield.comp",
-                                            erodeHeightfieldSpecification, "ErodeHeightfield", errorMessageOut);
     bakeOcclusionPipeline_ =
         createMacroLandscapeComputePipeline(gpuDevice_, "shader/CatalogMacroBakeOcclusion.comp",
                                             bakeOcclusionSpecification, "BakeOcclusion", errorMessageOut);
@@ -52,54 +57,19 @@ bool CatalogMacroLandscapeRenderer::initialize(const render::device::GraphicsDev
         0U, 0U, 0U, 0U, 1U, "SkyBackdrop", errorMessageOut);
     landscapePipeline_ = createMacroLandscapeGraphicsPipeline(
         gpuDevice_, colorTargetFormat_, "shader/CatalogMacroLandscape.vert", "shader/CatalogMacroLandscape.frag", true,
-        1U, 1U, 1U, 2U, 1U, "TerrainPatches", errorMessageOut);
-    if (bakeHeightfieldPipeline_ == nullptr || erodeHeightfieldPipeline_ == nullptr ||
-        bakeOcclusionPipeline_ == nullptr || subdivideQuadtreePipeline_ == nullptr || skyBackdropPipeline_ == nullptr ||
-        landscapePipeline_ == nullptr) {
+        1U, 1U, 1U, 3U, 1U, "TerrainPatches", errorMessageOut);
+    if (bakeHeightfieldPipeline_ == nullptr || bakeOcclusionPipeline_ == nullptr ||
+        subdivideQuadtreePipeline_ == nullptr || skyBackdropPipeline_ == nullptr || landscapePipeline_ == nullptr) {
         shutdown();
         return false;
     }
 
-    const auto createStorageSampledTexture = [&](SDL_GPUTextureFormat format,
-                                                 std::uint32_t dimension) -> SDL_GPUTexture* {
-        SDL_GPUTextureCreateInfo description{};
-        description.type = SDL_GPU_TEXTURETYPE_2D;
-        description.format = format;
-        description.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
-        description.width = dimension;
-        description.height = dimension;
-        description.layer_count_or_depth = 1U;
-        description.num_levels = 1U;
-        description.sample_count = SDL_GPU_SAMPLECOUNT_1;
-        return SDL_CreateGPUTexture(gpuDevice_, &description);
-    };
-    elevationCacheTexture_ =
-        createStorageSampledTexture(SDL_GPU_TEXTUREFORMAT_R32_FLOAT, catalogMacroHeightfieldDimension);
-    elevationScratchTexture_ =
-        createStorageSampledTexture(SDL_GPU_TEXTUREFORMAT_R32_FLOAT, catalogMacroHeightfieldDimension);
-    masksCacheTexture_ =
-        createStorageSampledTexture(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, catalogMacroHeightfieldDimension);
-    masksBaseTexture_ =
-        createStorageSampledTexture(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, catalogMacroHeightfieldDimension);
-    erosionFlowFineTextureA_ =
-        createStorageSampledTexture(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, catalogMacroHeightfieldDimension);
-    erosionFlowFineTextureB_ =
-        createStorageSampledTexture(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, catalogMacroHeightfieldDimension);
-    erosionElevationCoarseTextureA_ =
-        createStorageSampledTexture(SDL_GPU_TEXTUREFORMAT_R32_FLOAT, catalogMacroErosionCoarseDimension);
-    erosionElevationCoarseTextureB_ =
-        createStorageSampledTexture(SDL_GPU_TEXTUREFORMAT_R32_FLOAT, catalogMacroErosionCoarseDimension);
-    erosionBaseElevationCoarseTexture_ =
-        createStorageSampledTexture(SDL_GPU_TEXTUREFORMAT_R32_FLOAT, catalogMacroErosionCoarseDimension);
-    erosionFlowCoarseTextureA_ =
-        createStorageSampledTexture(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, catalogMacroErosionCoarseDimension);
-    erosionFlowCoarseTextureB_ =
-        createStorageSampledTexture(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, catalogMacroErosionCoarseDimension);
-    erosionMasksCoarseTexture_ =
-        createStorageSampledTexture(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, catalogMacroErosionCoarseDimension);
-    erosionDummyMasksTexture_ = createStorageSampledTexture(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, 16U);
-    normalOcclusionTexture_ =
-        createStorageSampledTexture(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, catalogMacroHeightfieldDimension);
+    seedElevationTexture_ = render::meso_evolution::createMesoEvolutionStorageTexture(
+        gpuDevice_, SDL_GPU_TEXTUREFORMAT_R32_FLOAT, catalogMacroHeightfieldDimension);
+    seedMasksTexture_ = render::meso_evolution::createMesoEvolutionStorageTexture(
+        gpuDevice_, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, catalogMacroHeightfieldDimension);
+    normalOcclusionTexture_ = render::meso_evolution::createMesoEvolutionStorageTexture(
+        gpuDevice_, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, catalogMacroHeightfieldDimension);
 
     const auto createGpuBuffer = [&](SDL_GPUBufferUsageFlags usage, std::uint32_t byteSize) -> SDL_GPUBuffer* {
         const SDL_GPUBufferCreateInfo description{usage, byteSize, 0U};
@@ -124,14 +94,9 @@ bool CatalogMacroLandscapeRenderer::initialize(const render::device::GraphicsDev
     const SDL_GPUTransferBufferCreateInfo indexTransferDescription{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, indexBytes, 0U};
     patchIndexTransferBuffer_ = SDL_CreateGPUTransferBuffer(gpuDevice_, &indexTransferDescription);
 
-    if (elevationCacheTexture_ == nullptr || elevationScratchTexture_ == nullptr || masksCacheTexture_ == nullptr ||
-        masksBaseTexture_ == nullptr || erosionFlowFineTextureA_ == nullptr || erosionFlowFineTextureB_ == nullptr ||
-        erosionElevationCoarseTextureA_ == nullptr || erosionElevationCoarseTextureB_ == nullptr ||
-        erosionBaseElevationCoarseTexture_ == nullptr || erosionFlowCoarseTextureA_ == nullptr ||
-        erosionFlowCoarseTextureB_ == nullptr || erosionMasksCoarseTexture_ == nullptr ||
-        erosionDummyMasksTexture_ == nullptr || normalOcclusionTexture_ == nullptr || patchIndexBuffer_ == nullptr ||
-        quadtreeQueueBufferA_ == nullptr || quadtreeQueueBufferB_ == nullptr || leafPatchBuffer_ == nullptr ||
-        quadtreeCountersBuffer_ == nullptr || patchIndexTransferBuffer_ == nullptr) {
+    if (seedElevationTexture_ == nullptr || seedMasksTexture_ == nullptr || normalOcclusionTexture_ == nullptr ||
+        patchIndexBuffer_ == nullptr || quadtreeQueueBufferA_ == nullptr || quadtreeQueueBufferB_ == nullptr ||
+        leafPatchBuffer_ == nullptr || quadtreeCountersBuffer_ == nullptr || patchIndexTransferBuffer_ == nullptr) {
         errorMessageOut = std::format("Failed to allocate macro landscape GPU resources: {}", SDL_GetError());
         shutdown();
         return false;
@@ -144,8 +109,9 @@ void CatalogMacroLandscapeRenderer::shutdown() noexcept {
         return;
     }
     SDL_WaitForGPUIdle(gpuDevice_);
-    for (SDL_GPUComputePipeline** slot : {&bakeHeightfieldPipeline_, &erodeHeightfieldPipeline_,
-                                          &bakeOcclusionPipeline_, &subdivideQuadtreePipeline_}) {
+    evolutionPipeline_.shutdown();
+    for (SDL_GPUComputePipeline** slot :
+         {&bakeHeightfieldPipeline_, &bakeOcclusionPipeline_, &subdivideQuadtreePipeline_}) {
         if (*slot != nullptr) {
             SDL_ReleaseGPUComputePipeline(gpuDevice_, *slot);
             *slot = nullptr;
@@ -158,11 +124,7 @@ void CatalogMacroLandscapeRenderer::shutdown() noexcept {
         }
     }
     for (SDL_GPUTexture** slot :
-         {&elevationCacheTexture_, &elevationScratchTexture_, &masksCacheTexture_, &masksBaseTexture_,
-          &erosionFlowFineTextureA_, &erosionFlowFineTextureB_, &erosionElevationCoarseTextureA_,
-          &erosionElevationCoarseTextureB_, &erosionBaseElevationCoarseTexture_, &erosionFlowCoarseTextureA_,
-          &erosionFlowCoarseTextureB_, &erosionMasksCoarseTexture_, &erosionDummyMasksTexture_,
-          &normalOcclusionTexture_, &depthTargetTexture_}) {
+         {&seedElevationTexture_, &seedMasksTexture_, &normalOcclusionTexture_, &depthTargetTexture_}) {
         if (*slot != nullptr) {
             SDL_ReleaseGPUTexture(gpuDevice_, *slot);
             *slot = nullptr;
@@ -284,24 +246,33 @@ bool CatalogMacroLandscapeRenderer::bakeMacroCachesIfNeeded(SDL_GPUCommandBuffer
         return true;
     }
 
-    std::array<SDL_GPUStorageTextureReadWriteBinding, 2U> bakeTargets{{
-        {.texture = elevationCacheTexture_, .mip_level = 0U, .layer = 0U, .cycle = true},
-        {.texture = masksBaseTexture_, .mip_level = 0U, .layer = 0U, .cycle = true},
-    }};
-    SDL_GPUComputePass* heightfieldPass = SDL_BeginGPUComputePass(commandBuffer, bakeTargets.data(), 2U, nullptr, 0U);
-    if (heightfieldPass == nullptr) {
+    const bool usesExternalAnalyticalSeed = (requestedRegimeIndex < catalogExternalAnalyticalSeedRegimeCount);
+    if (usesExternalAnalyticalSeed) {
+        std::array<SDL_GPUStorageTextureReadWriteBinding, 2U> bakeTargets{{
+            {.texture = seedElevationTexture_, .mip_level = 0U, .layer = 0U, .cycle = true},
+            {.texture = seedMasksTexture_, .mip_level = 0U, .layer = 0U, .cycle = true},
+        }};
+        SDL_GPUComputePass* heightfieldPass =
+            SDL_BeginGPUComputePass(commandBuffer, bakeTargets.data(), 2U, nullptr, 0U);
+        if (heightfieldPass == nullptr) {
+            return false;
+        }
+        SDL_BindGPUComputePipeline(heightfieldPass, bakeHeightfieldPipeline_);
+        SDL_PushGPUComputeUniformData(commandBuffer, 0U, &macroUniforms, sizeof(macroUniforms));
+        SDL_DispatchGPUCompute(heightfieldPass, catalogMacroHeightfieldDimension / 8U,
+                               catalogMacroHeightfieldDimension / 8U, 1U);
+        SDL_EndGPUComputePass(heightfieldPass);
+    }
+
+    const render::meso_evolution::MesoEvolutionRecipe recipe =
+        render::meso_evolution::resolveMesoEvolutionRecipePreset(requestedRegimeIndex);
+    if (!evolutionPipeline_.recordEvolutionBake(commandBuffer, recipe,
+                                                usesExternalAnalyticalSeed ? seedElevationTexture_ : nullptr,
+                                                usesExternalAnalyticalSeed ? seedMasksTexture_ : nullptr)) {
         return false;
     }
-    SDL_BindGPUComputePipeline(heightfieldPass, bakeHeightfieldPipeline_);
-    SDL_PushGPUComputeUniformData(commandBuffer, 0U, &macroUniforms, sizeof(macroUniforms));
-    SDL_DispatchGPUCompute(heightfieldPass, catalogMacroHeightfieldDimension / 8U,
-                           catalogMacroHeightfieldDimension / 8U, 1U);
-    SDL_EndGPUComputePass(heightfieldPass);
 
-    if (!recordErosionPasses(commandBuffer, requestedRegimeIndex)) {
-        return false;
-    }
-
+    const render::meso_evolution::MesoEvolutionOutputs evolutionOutputs = evolutionPipeline_.outputs();
     SDL_GPUStorageTextureReadWriteBinding normalOcclusionBinding{
         .texture = normalOcclusionTexture_, .mip_level = 0U, .layer = 0U, .cycle = true};
     SDL_GPUComputePass* occlusionPass =
@@ -310,8 +281,8 @@ bool CatalogMacroLandscapeRenderer::bakeMacroCachesIfNeeded(SDL_GPUCommandBuffer
         return false;
     }
     std::array<SDL_GPUTextureSamplerBinding, 2U> bakeSamplers{{
-        {.texture = elevationCacheTexture_, .sampler = nearestClampSampler_},
-        {.texture = masksCacheTexture_, .sampler = nearestClampSampler_},
+        {.texture = evolutionOutputs.displaySurfaceElevationTexture, .sampler = nearestClampSampler_},
+        {.texture = evolutionOutputs.legacyMacroMasksTexture, .sampler = nearestClampSampler_},
     }};
     SDL_BindGPUComputePipeline(occlusionPass, bakeOcclusionPipeline_);
     SDL_BindGPUComputeSamplers(occlusionPass, 0U, bakeSamplers.data(), 2U);
@@ -339,9 +310,10 @@ bool CatalogMacroLandscapeRenderer::recordAdaptiveQuadtreePasses(SDL_GPUCommandB
         return true;
     }
 
+    const render::meso_evolution::MesoEvolutionOutputs evolutionOutputs = evolutionPipeline_.outputs();
     std::array<SDL_GPUTextureSamplerBinding, 2U> subdivideSamplers{{
-        {.texture = elevationCacheTexture_, .sampler = nearestClampSampler_},
-        {.texture = masksCacheTexture_, .sampler = linearClampSampler_},
+        {.texture = evolutionOutputs.displaySurfaceElevationTexture, .sampler = nearestClampSampler_},
+        {.texture = evolutionOutputs.legacyMacroMasksTexture, .sampler = linearClampSampler_},
     }};
 
     {
@@ -446,15 +418,17 @@ bool CatalogMacroLandscapeRenderer::recordFrame(SDL_GPUCommandBuffer* commandBuf
     SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &macroUniforms, sizeof(macroUniforms));
     SDL_DrawGPUPrimitives(renderPass, 3U, 1U, 0U, 0U);
 
+    const render::meso_evolution::MesoEvolutionOutputs evolutionOutputs = evolutionPipeline_.outputs();
     SDL_BindGPUGraphicsPipeline(renderPass, landscapePipeline_);
-    std::array<SDL_GPUTextureSamplerBinding, 2U> terrainSamplers{{
-        {.texture = elevationCacheTexture_, .sampler = nearestClampSampler_},
+    std::array<SDL_GPUTextureSamplerBinding, 3U> terrainSamplers{{
+        {.texture = evolutionOutputs.displaySurfaceElevationTexture, .sampler = nearestClampSampler_},
         {.texture = normalOcclusionTexture_, .sampler = linearClampSampler_},
+        {.texture = evolutionOutputs.secondaryPhysicalMasksTexture, .sampler = linearClampSampler_},
     }};
     SDL_BindGPUVertexSamplers(renderPass, 0U, terrainSamplers.data(), 1U);
     SDL_BindGPUVertexStorageBuffers(renderPass, 0U, &leafPatchBuffer_, 1U);
     SDL_PushGPUVertexUniformData(commandBuffer, 0U, &macroUniforms, sizeof(macroUniforms));
-    SDL_BindGPUFragmentSamplers(renderPass, 0U, terrainSamplers.data(), 2U);
+    SDL_BindGPUFragmentSamplers(renderPass, 0U, terrainSamplers.data(), 3U);
     SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &macroUniforms, sizeof(macroUniforms));
     const SDL_GPUBufferBinding indexBinding{.buffer = patchIndexBuffer_, .offset = 0U};
     SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);

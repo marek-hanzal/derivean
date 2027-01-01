@@ -8,9 +8,6 @@
 namespace derivean::catalog {
 
 inline constexpr std::uint32_t catalogMacroHeightfieldDimension = 2048U;
-inline constexpr std::uint32_t catalogMacroErosionCoarseDimension = 512U;
-inline constexpr std::uint32_t catalogMacroErosionCoarseIterations = 64U;
-inline constexpr std::uint32_t catalogMacroErosionFineIterations = 15U;
 inline constexpr float catalogMacroDomainSpanMeters = 10000.0f;
 inline constexpr std::uint32_t catalogMacroPatchQuadsPerSide = 16U;
 inline constexpr std::uint32_t catalogMacroPatchGridPointsPerSide = 17U;
@@ -80,17 +77,9 @@ struct alignas(16) CatalogMacroSubdivideUniforms {
     glm::uvec4 passModeLevelAndLimits{0U, 0U, catalogMacroMaximumSubdivideLevel, 0U};
 };
 
-// Matches Slang CatalogMacroErosionUniforms (32 bytes, 2 x 16B std140).
-struct alignas(16) CatalogMacroErosionUniforms {
-    glm::uvec4 passModeDimensionRegimeAndIteration{0U, catalogMacroErosionCoarseDimension, 0U, 0U};
-    glm::vec4 cellSpacingAndRateScales{
-        catalogMacroDomainSpanMeters / static_cast<float>(catalogMacroErosionCoarseDimension - 1U), 1.0f, 1.0f, 1.0f};
-};
-
 static_assert(sizeof(CatalogMacroLandscapeUniforms) == 320U && alignof(CatalogMacroLandscapeUniforms) == 16U);
 static_assert(offsetof(CatalogMacroLandscapeUniforms, frustumPlanes) == 160U);
 static_assert(offsetof(CatalogMacroLandscapeUniforms, shadingAndBudgetFlags) == 256U);
 static_assert(sizeof(CatalogMacroSubdivideUniforms) == 16U && alignof(CatalogMacroSubdivideUniforms) == 16U);
-static_assert(sizeof(CatalogMacroErosionUniforms) == 32U && alignof(CatalogMacroErosionUniforms) == 16U);
 
 } // namespace derivean::catalog

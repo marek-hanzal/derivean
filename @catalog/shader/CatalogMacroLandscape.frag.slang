@@ -15,6 +15,7 @@ ConstantBuffer<CatalogMacroLandscapeUniforms> macroUniforms;
 
 [[vk::binding(0, 2)]] Sampler2D macroElevationTexture : register(t0, space2) : register(s0, space2);
 [[vk::binding(1, 2)]] Sampler2D macroNormalOcclusionTexture : register(t1, space2) : register(s1, space2);
+[[vk::binding(2, 2)]] Sampler2D macroSecondaryPhysicalMasksTexture : register(t2, space2) : register(s2, space2);
 
 struct CatalogMacroLandscapeFragmentInput {
     float4 clipPosition : SV_Position;
@@ -149,10 +150,17 @@ float4 fragmentMain(CatalogMacroLandscapeFragmentInput input) : SV_Target {
     const float macroSlopeEast = -normalAndOcclusion.x / macroNormalY;
     const float macroSlopeSouth = -normalAndOcclusion.y / macroNormalY;
 
-    const float3 geometricNormalUnit = normalize(float3(-macroSlopeEast, 1.0, -macroSlopeSouth));
+    const float4 secondaryPhysicalMasks = macroSecondaryPhysicalMasksTexture.SampleLevel(texelCenteredCoordinates, 0.0);
+    const float standingWaterDepthMeters = max(secondaryPhysicalMasks.r, 0.0);
+    const float aeolianSandMask = saturate(secondaryPhysicalMasks.g);
+    const float waterSurfaceMask = smoothstep(0.05, 0.38, standingWaterDepthMeters);
+
+    const float3 terrainNormalUnit = normalize(float3(-macroSlopeEast, 1.0, -macroSlopeSouth));
+    const float3 geometricNormalUnit = normalize(lerp(terrainNormalUnit, float3(0.0, 1.0, 0.0), waterSurfaceMask));
     const float centerElevationMeters = max(input.macroElevationMeters, 8.0);
     const float shadowVisibility = evaluateMacroDirectionalShadowVisibility(
-        input.domainHorizontalMeters, centerElevationMeters, float2(macroSlopeEast, macroSlopeSouth),
+        input.domainHorizontalMeters, centerElevationMeters,
+        lerp(float2(macroSlopeEast, macroSlopeSouth), float2(0.0, 0.0), waterSurfaceMask),
         geometricNormalUnit, pixelFootprintMeters);
     const float combinedAmbientOcclusion = clamp(macroAmbientOcclusion, 0.24, 1.0);
 
@@ -168,10 +176,19 @@ float4 fragmentMain(CatalogMacroLandscapeFragmentInput input) : SV_Target {
         const float3 rockSlabAlbedo = lerp(float3(0.25, 0.24, 0.23), float3(0.34, 0.32, 0.295), strataPhase);
         const float3 talusApronAlbedo = float3(0.31, 0.295, 0.275);
         linearAlbedo = lerp(talusApronAlbedo, rockSlabAlbedo, rockExposure);
+        linearAlbedo = lerp(linearAlbedo, float3(0.56, 0.48, 0.36), aeolianSandMask * 0.82);
         const float highFlatFrost =
             smoothstep(1680.0, 2040.0, centerElevationMeters) * smoothstep(0.62, 0.84, geometricNormalUnit.y);
         linearAlbedo = lerp(linearAlbedo, float3(0.66, 0.68, 0.72), highFlatFrost * 0.65);
         surfaceRoughness = lerp(0.88, 0.80, rockExposure);
+    }
+    if (waterSurfaceMask > 0.001) {
+        const float depthToneFactor = smoothstep(0.35, 16.0, standingWaterDepthMeters);
+        const float3 waterAlbedo = clayModeEnabled
+                                       ? lerp(float3(0.17, 0.21, 0.26), float3(0.095, 0.125, 0.175), depthToneFactor)
+                                       : lerp(float3(0.14, 0.24, 0.28), float3(0.05, 0.11, 0.17), depthToneFactor);
+        linearAlbedo = lerp(linearAlbedo, waterAlbedo, waterSurfaceMask);
+        surfaceRoughness = lerp(surfaceRoughness, clayModeEnabled ? 0.44 : 0.20, waterSurfaceMask);
     }
 
     const float3 sunDirectionUnit = macroUniforms.sunDirectionAndElevationSine.xyz;
@@ -188,7 +205,8 @@ float4 fragmentMain(CatalogMacroLandscapeFragmentInput input) : SV_Target {
 
     const float3 directSolarIrradianceOverPi = keySunIrradiance * shadowVisibility;
     const float specularFactor = evaluateDielectricMicrofacetSpecularFactor(
-        geometricNormalUnit, viewDirectionUnit, sunDirectionUnit, surfaceRoughness * surfaceRoughness, 0.04);
+        geometricNormalUnit, viewDirectionUnit, sunDirectionUnit, surfaceRoughness * surfaceRoughness, 0.04) *
+        lerp(1.0, clayModeEnabled ? 0.22 : 0.65, waterSurfaceMask);
     const float3 directRadiance =
         directSolarIrradianceOverPi *
         (linearAlbedo * normalDotSun + float3(specularFactor, specularFactor, specularFactor) * atmosphericPi);

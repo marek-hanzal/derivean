@@ -61,7 +61,6 @@ rule("embed-catalog-resources")
             { file = "CatalogTurntableResolveColumns.comp.slang", stage = "compute", entry = "computeMain", key = "shader/CatalogTurntableResolveColumns.comp" },
             { file = "CatalogTurntableShade.frag.slang", stage = "fragment", entry = "fragmentMain", key = "shader/CatalogTurntableShade.frag" },
             { file = "CatalogMacroBakeHeightfield.comp.slang", stage = "compute", entry = "computeMain", key = "shader/CatalogMacroBakeHeightfield.comp" },
-            { file = "CatalogMacroErodeHeightfield.comp.slang", stage = "compute", entry = "computeMain", key = "shader/CatalogMacroErodeHeightfield.comp" },
             { file = "CatalogMacroBakeOcclusion.comp.slang", stage = "compute", entry = "computeMain", key = "shader/CatalogMacroBakeOcclusion.comp" },
             { file = "CatalogMacroSubdivideQuadtree.comp.slang", stage = "compute", entry = "computeMain", key = "shader/CatalogMacroSubdivideQuadtree.comp" },
             { file = "CatalogMacroSkyBackdrop.frag.slang", stage = "fragment", entry = "fragmentMain", key = "shader/CatalogMacroSkyBackdrop.frag" },

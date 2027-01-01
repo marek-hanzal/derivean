@@ -17,7 +17,8 @@ void printCatalogUsage() {
     std::fprintf(
         stdout, "Usage: derivean-catalog [options]\n"
                 "  --specimen <id>        Start with or render only the specified specimen identifier\n"
-                "  --macro-variant <name> Select 10x10 km macro variant (alpine, highlands, tableland, caldera)\n"
+                "  --macro-variant <name> Select 10x10 km macro variant (alpine, highlands, tableland, caldera, "
+                "alluvial, coastal, dunes)\n"
                 "  --render-all <dir>     Headless self-verification: render specimens to PNGs and report timings\n"
                 "  --screenshot <png>     Headless capture: render selected specimen directly to a PNG file\n"
                 "  --capture <png>        Alias for --screenshot <png>\n"
@@ -67,9 +68,19 @@ void printCatalogUsage() {
             } else if (variantName == "caldera" || variantName == "caldera_cone" || variantName == "stratocone" ||
                        variantName == "macro_caldera_cone") {
                 optionsOut.singleSpecimenIdentifier = "macro_caldera_cone";
+            } else if (variantName == "alluvial" || variantName == "fluvial" || variantName == "alluvial_basin" ||
+                       variantName == "macro_alluvial_basin") {
+                optionsOut.singleSpecimenIdentifier = "macro_alluvial_basin";
+            } else if (variantName == "coastal" || variantName == "headland" || variantName == "coastal_headland" ||
+                       variantName == "macro_coastal_headland") {
+                optionsOut.singleSpecimenIdentifier = "macro_coastal_headland";
+            } else if (variantName == "dunes" || variantName == "aeolian" || variantName == "aeolian_dunes" ||
+                       variantName == "macro_aeolian_dunes") {
+                optionsOut.singleSpecimenIdentifier = "macro_aeolian_dunes";
             } else {
                 std::fprintf(stderr,
-                             "[catalog] Unknown --macro-variant: %s (expected alpine, highlands, tableland, caldera)\n",
+                             "[catalog] Unknown --macro-variant: %s (expected alpine, highlands, tableland, caldera, "
+                             "alluvial, coastal, dunes)\n",
                              argumentValues[index]);
                 return false;
             }

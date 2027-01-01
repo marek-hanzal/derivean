@@ -1,0 +1,144 @@
+// Operator 1 (TectonicUpliftAndFaultPass, Mode 0) & Operator 2 (BedrockStratigraphyHardnessPass, Mode 1):
+// Evaluates parametric tectonic structural relief (sinuous basin trough, tilted shelf margin, arid deflation basin
+// with upwind stratified yardang outcrops, curved fault throw, and block tilt) and dipping layered bedrock erodibility
+// / hardness maps at 2048x2048. Strictly <= 250 lines.
+
+#include "meso-evolution/MesoAeolianReliefPrimitives.slang"
+#include "meso-evolution/MesoCoastalReliefPrimitives.slang"
+#include "meso-evolution/MesoTectonicReliefPrimitives.slang"
+
+#ifdef DERIVEAN_DXIL
+Sampler2D seedElevationTexture : register(t0, space0) : register(s0, space0);
+Sampler2D seedSecondaryTexture : register(t1, space0) : register(s1, space0);
+WTexture2D<float> destinationElevationTexture : register(u0, space1);
+WTexture2D<float4> destinationSurfaceMaterialTexture : register(u1, space1);
+WTexture2D<float4> destinationSeedMasksTexture : register(u2, space1);
+ConstantBuffer<MesoTectonicStratigraphyUniforms> tectonicUniforms : register(b0, space2);
+#else
+ConstantBuffer<MesoTectonicStratigraphyUniforms> tectonicUniforms;
+Sampler2D seedElevationTexture;
+Sampler2D seedSecondaryTexture;
+WTexture2D<float> destinationElevationTexture;
+WTexture2D<float4> destinationSurfaceMaterialTexture;
+WTexture2D<float4> destinationSeedMasksTexture;
+#endif
+
+float evaluateBedrockStratigraphyHardness(float2 domainHorizontalMeters, float elevationMeters,
+                                          MesoTectonicStratigraphyUniforms uniforms) {
+    const uint seedSalt = uniforms.passModeDimensionSeedAndFlags.z;
+    const uint flags = uniforms.passModeDimensionSeedAndFlags.w;
+    const float baseHardness = uniforms.stratigraphyHardnessAndThickness.x;
+    const float strataContrast = uniforms.stratigraphyHardnessAndThickness.y;
+    const float strataThicknessMeters = max(uniforms.stratigraphyHardnessAndThickness.z, 4.0);
+    const float dipEastTangent = uniforms.stratigraphyHardnessAndThickness.w;
+    const float dipSouthTangent = uniforms.stratigraphyDipLateralAndCaprock.x;
+    const float lateralVariationAmplitude = uniforms.stratigraphyDipLateralAndCaprock.y;
+    const float caprockThresholdMeters = uniforms.stratigraphyDipLateralAndCaprock.z;
+    const float bandWaveNumber = uniforms.stratigraphyDipLateralAndCaprock.w;
+    const float basinSofteningWeight = uniforms.basinFloorAndSandSupply.x;
+
+    const float stratigraphicHeightMeters =
+        elevationMeters - domainHorizontalMeters.x * dipEastTangent - domainHorizontalMeters.y * dipSouthTangent;
+    const float strataSignal =
+        evaluateSimplexNoiseWithGradient2D(float2(stratigraphicHeightMeters / strataThicknessMeters,
+                                                  (domainHorizontalMeters.x + domainHorizontalMeters.y) * 0.00018),
+                                           seedSalt ^ 0x51A3u)
+            .x;
+    const float lateralBand =
+        evaluateObliqueStrikeHardnessBand(domainHorizontalMeters, bandWaveNumber, seedSalt) - 0.5;
+    const float caprockBoost =
+        smoothstep(caprockThresholdMeters - 35.0, caprockThresholdMeters + 45.0, elevationMeters) * 0.22;
+
+    float hardness =
+        baseHardness + strataSignal * strataContrast + lateralBand * lateralVariationAmplitude * 1.45 + caprockBoost;
+
+    if ((flags & 2u) != 0u && basinSofteningWeight > 0.01) {
+        const float channelWidthMeters = max(uniforms.tectonicTiltAndTrough.y, 400.0);
+        const float meanderAmplitudeMeters = uniforms.tectonicTiltAndTrough.z;
+        const float axisEastMeters =
+            evaluateSinuousTroughAxisEastMeters(domainHorizontalMeters.y, meanderAmplitudeMeters, seedSalt);
+        const float troughFloorMask =
+            1.0 - smoothstep(channelWidthMeters * 0.42, channelWidthMeters * 0.82,
+                             abs(domainHorizontalMeters.x - axisEastMeters));
+        hardness = lerp(hardness, 0.14, troughFloorMask * basinSofteningWeight);
+    }
+    return clamp(hardness, 0.05, 0.98);
+}
+
+[numthreads(8, 8, 1)]
+[shader("compute")]
+void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
+    const uint passMode = tectonicUniforms.passModeDimensionSeedAndFlags.x;
+    const uint gridDimension = tectonicUniforms.passModeDimensionSeedAndFlags.y;
+    if (threadIdentifier.x >= gridDimension || threadIdentifier.y >= gridDimension) {
+        return;
+    }
+    const int2 texelCoordinate = int2(threadIdentifier.xy);
+    const float domainSpanMeters = tectonicUniforms.domainSpanHalfExtentAndWeights.x;
+    const float2 domainHorizontalMeters =
+        texelCoordinateToDomainHorizontal(threadIdentifier.xy, gridDimension, domainSpanMeters);
+    const uint flags = tectonicUniforms.passModeDimensionSeedAndFlags.w;
+
+    if (passMode == 1u) {
+        const float elevationMeters = sampleGridTexelNearest(seedElevationTexture, texelCoordinate, gridDimension).x;
+        const float4 existingMaterial = sampleGridTexelNearest(seedSecondaryTexture, texelCoordinate, gridDimension);
+        const float stratigraphyWeight = tectonicUniforms.domainSpanHalfExtentAndWeights.w;
+        const float computedHardness =
+            evaluateBedrockStratigraphyHardness(domainHorizontalMeters, elevationMeters, tectonicUniforms);
+        const float blendedHardness = lerp(existingMaterial.x, computedHardness, saturate(stratigraphyWeight));
+        destinationSurfaceMaterialTexture.Store(
+            threadIdentifier.xy,
+            float4(blendedHardness, existingMaterial.y, existingMaterial.z, existingMaterial.w));
+        return;
+    }
+
+    const float tectonicWeight = tectonicUniforms.domainSpanHalfExtentAndWeights.z;
+    const float faultDeltaMeters = evaluateTectonicFaultAndTiltMeters(
+        domainHorizontalMeters, tectonicUniforms.tectonicBasinAndFault.y, tectonicUniforms.tectonicBasinAndFault.z,
+        tectonicUniforms.tectonicBasinAndFault.w, tectonicUniforms.tectonicTiltAndTrough.x,
+        tectonicUniforms.passModeDimensionSeedAndFlags.z);
+
+    if ((flags & 1u) != 0u) {
+        const float seedElevationMeters = sampleGridTexelNearest(seedElevationTexture, texelCoordinate, gridDimension).x;
+        const float regionalSlopeMeters =
+            domainHorizontalMeters.x * tectonicUniforms.tectonicBaseSlopeAndAmplitude.y +
+            domainHorizontalMeters.y * tectonicUniforms.tectonicBaseSlopeAndAmplitude.z;
+        destinationElevationTexture.Store(
+            threadIdentifier.xy,
+            max(seedElevationMeters + (faultDeltaMeters + regionalSlopeMeters) * tectonicWeight, 8.0));
+        destinationSurfaceMaterialTexture.Store(threadIdentifier.xy, float4(0.5, 0.0, 0.0, 0.0));
+        return;
+    }
+
+    float elevationMeters = tectonicUniforms.tectonicBaseSlopeAndAmplitude.x;
+    float initialSandMeters = 0.0;
+    float initialAlluvialMeters = 0.0;
+    float structuralSharpness = 0.0;
+
+    if ((flags & 2u) != 0u) {
+        evaluateSinuousBasinTroughSurface(domainHorizontalMeters, tectonicUniforms, elevationMeters,
+                                          initialAlluvialMeters, structuralSharpness);
+    } else if ((flags & 4u) != 0u) {
+        evaluateTiltedCoastalMarginSurface(domainHorizontalMeters, tectonicUniforms, elevationMeters,
+                                           initialAlluvialMeters, initialSandMeters, structuralSharpness);
+    } else if ((flags & 8u) != 0u) {
+        evaluateAridDeflationBasinAndSandSheet(domainHorizontalMeters, tectonicUniforms, elevationMeters,
+                                               initialSandMeters, structuralSharpness);
+    } else {
+        elevationMeters += domainHorizontalMeters.x * tectonicUniforms.tectonicBaseSlopeAndAmplitude.y +
+                           domainHorizontalMeters.y * tectonicUniforms.tectonicBaseSlopeAndAmplitude.z;
+    }
+
+    // Apply tectonic fault throw strictly to dry uplifted bedrock (never lifting a flat marine floor above water datum
+    // or breaking smooth active channel hydraulic grade!).
+    const float waterDatumMeters = tectonicUniforms.duneWavelengthAndWaterDatum.y;
+    const float dryLandFaultGate =
+        (waterDatumMeters > 1.0) ? smoothstep(waterDatumMeters + 10.0, waterDatumMeters + 46.0, elevationMeters) : 1.0;
+    const float faultModulation = (((flags & 2u) != 0u) ? saturate(structuralSharpness * 1.15) : 1.0) * dryLandFaultGate;
+    const float finalElevationMeters = max(elevationMeters + faultDeltaMeters * tectonicWeight * faultModulation, 16.0);
+    destinationElevationTexture.Store(threadIdentifier.xy, finalElevationMeters);
+    destinationSurfaceMaterialTexture.Store(
+        threadIdentifier.xy, float4(0.5, initialSandMeters, initialAlluvialMeters, 0.0));
+    destinationSeedMasksTexture.Store(
+        threadIdentifier.xy, float4(structuralSharpness, structuralSharpness, 0.0, 0.25));
+}
