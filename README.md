@@ -1,8 +1,36 @@
 # DeRivean
 
-**DeRivean** is a native C++23 desktop voxel & planetary physics sandbox. Every planet evolves from a molten protoplanet across 4.568 Gyr of Deep Time (plate tectonics, isostasy, volcanism, atmosphere, oceans, and erosion) on a spherical Voronoi grid, then renders seamlessly from orbit down to first-person surface exploration via a hybrid GPU Visibility Buffer (`Sparse 3D SDF` + procedural `GPU Meshlets` + `3D Surfels`).
+**DeRivean** is a native C++23 desktop voxel & planetary physics sandbox. Every planet evolves from a molten protoplanet across 4.568 Gyr of Deep Time on a spherical Voronoi grid, then renders seamlessly from orbit down to first-person surface exploration via a hybrid GPU Visibility Buffer (`Sparse 3D SDF` + procedural `GPU Meshlets` + `3D Surfels`).
 
 All shipping targets compile into **single self-contained native binaries** (macOS arm64 Metal 3.0 & Windows x64 DXIL) with statically linked dependencies, build-time compiled Slang shaders, and `zstd`-compressed C23 `#embed` assets — zero external runtime libraries or loose asset files.
+
+## What DeRivean Can Do
+
+### Available Today
+- **4.568 Gyr Planetary Deep-Time Simulation:** Deterministic CPU evolution of plate tectonics, mantle convection, isostasy, volcanism, atmosphere, oceans, and continental erosion with bitwise replay parity.
+- **Portable Planet Archives & Checkpoints:** `zstd`-compressed `.drvplanet` archives with configurable Deep-Time checkpoints (default `250 Myr`), `< 20 ms` warm loads, separate player-session layer, and a built-in headless `--generate-planet` CLI inside the main binary.
+- **Multi-Scale Spatial Projection (`RegionalField → MesoField → SiteField`):** Pure-function decomposition turning coarse planetary Voronoi cells into natural mountain ridges, valleys, foothills, and local outcrops with zero save-file overhead.
+- **11-Operator GPU Meso-Scale Surface Evolution Pipeline:** One general-purpose physical GPU engine (`~18–31 ms` one-time bake, `100–275 FPS` Retina render) simulating tectonic uplift & faults, layered bedrock hardness, hydraulic erosion & alluvial deltas, thermal talus, glacial troughs, aeolian megadunes, coastal abrasion & spits, effusive lava flows & tephra, karst dissolution & sinkholes, mass-wasting landslides, and granite exfoliation.
+- **Hybrid GPU Visibility Buffer Renderer:** `Sparse 3D SDF` (3D overhangs, caves, arches), sharp procedural `GPU Meshlets` + Hi-Z (zero voxel stairstepping on hexagonal basalt columns and sharp cliffs), `3D Surfels`, 1-bounce SDF GI, TAA + AgX display transform, and exact Jolt physics collision parity.
+- **Dedicated Standalone Lookdev Tools:** `@catalog` (`~8.8 MB`, 23 Meso & local specimens, Clay Mode, adaptive scale grid) and `@sandbox` (`~14 MB`, deterministic 3D showcase islands) — keeping the main game binary clean.
+
+### Planned
+- `[Planned]` **Dedicated `@terrain` module & live-world Meso wiring:** Extract GPU terrain generation out of `@render` into `@terrain` (`#688`) and stream seamless halo-blended 10×10 km Meso tiles with CDLOD geomorphing and Jolt collisions directly onto the live planet (`#704`, `#703`).
+- `[Planned]` **Scale-invariant `SurfaceAnchorSlot`:** Deterministic spatial sockets (from 10 cm rock fractures to 500 m valleys) placing clutter, talus, 3D overhangs/arches, waterfalls, veins, and natural negative space without blind noise guessing (`#666`).
+- `[Planned]` **Extended Data-Driven Matter & Photoreference PBR:** 24–32 physical/optical material rows (`metallic`, coal seams, ore & quartz veins) paired with histogram-preserving stochastic PBR tiling (`#662`, `#658`).
+- `[Planned]` **Atmospheric & Optical VFX:** Volumetric valley fog, interactive 3D clouds, god-rays, subsurface scattering, hybrid reflections, and water caustics (`#623`).
+- `[Planned]` **Interactive 3D Matter Manipulation:** Digging (void), material layering/stacking, timed dynamite, and player sandbox UI/UX (`#642`).
+
+## Why This Exists (A Slightly Unreasonable Flex)
+
+*What started as a perfectly reasonable idea for a voxel sandbox quietly escalated into a 17.6 MB native C++23 planetary simulator, GPU geomorphology engine, and hybrid Visibility Buffer renderer — built from scratch with zero third-party game engines, zero Boost, and zero loose asset files.*
+
+- **17.6 MB for an entire planet:** The full desktop game — C++23 simulation, Jolt physics, RmlUi, compiled Metal 3.0 / DXIL Slang shaders, headless planet generator CLI, and `zstd`-compressed `#embed` assets — ships as **one self-contained native executable** (`@catalog` weighs in at **8.8 MB**). No 40 GB installs, no Electron, no runtime DLL soup.
+- **Actual 4.568-billion-year physics, not Perlin-noise wallpaper:** Instead of slapping three octaves of FBM onto a sphere and calling it a continent, DeRivean genuinely evolves planetary interiors, crust isostasy, atmospheres, and oceans from a molten protoplanet — and insists on bitwise-identical replay determinism.
+- **A mini GPU terrain studio baked straight into the engine:** Eleven coupled physical GPU operators (hydraulic/thermal erosion, faults, glacial troughs, coastal drift, lava flows, karst sinkholes, landslides, megadunes) bake 10×10 km domains in ~25 ms and render at **120–275 FPS on Retina** — outputting physical masks for bedrock, talus, alluvium, water flow, and sand for free.
+- **Procedural Nanite-like hybrid geometry:** Organic `Sparse 3D SDF` overhangs, razor-sharp procedural `GPU Meshlets` (hexagonal basalt columns pushing **986 FPS** with zero voxel jaggies), and `3D Surfels` all write into one Unified Visibility Buffer, share one deferred shading pass, and match Jolt collisions down to the millimeter.
+- **Merciless Clay-Mode sculpting:** Every mountain massif, stratovolcano, coastal headland, and karst tower is audited in bare neutral grey clay before a single texture is allowed to hide bad geometry.
+- **100 % data-driven, zero `if (isLava)` hacks:** Conserved matter state and uniform physical laws all the way down — no hardcoded per-material solver branches and no named biome structs polluting physics code.
 
 ## Architecture
 
