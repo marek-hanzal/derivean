@@ -170,10 +170,12 @@ StratigraphicHorizonSample blendFourMetadataCornersStratigraphicHorizon(
     float blendedHardness = 0.0;
     float blendedBrittleness = 0.0;
     float blendedBandPhase = 0.0;
-    uint dominantClass = centerSample.primaryMatterClass;
-    float dominantWeight = 0.0;
-    uint runnerUpClass = centerSample.secondaryMatterClass;
-    float runnerUpWeight = 0.0;
+    uint cornerPrimaryClasses[4] = {
+        centerSample.primaryMatterClass,
+        centerSample.primaryMatterClass,
+        centerSample.primaryMatterClass,
+        centerSample.primaryMatterClass,
+    };
     [unroll]
     for (uint cornerIndex = 0u; cornerIndex < 4u; ++cornerIndex) {
         const float cornerWeight = cornerWeights[cornerIndex];
@@ -191,9 +193,15 @@ StratigraphicHorizonSample blendFourMetadataCornersStratigraphicHorizon(
         blendedHardness += cornerSample.hardness * cornerWeight;
         blendedBrittleness += cornerSample.brittleness * cornerWeight;
         blendedBandPhase += cornerSample.stratigraphicBandPhase * cornerWeight;
-        accumulateCornerMatterClassWeight(cornerSample.primaryMatterClass, cornerWeight, dominantClass, dominantWeight,
-                                          runnerUpClass, runnerUpWeight);
+        cornerPrimaryClasses[cornerIndex] = cornerSample.primaryMatterClass;
     }
+
+    uint dominantClass = centerSample.primaryMatterClass;
+    float dominantWeight = 0.0;
+    uint runnerUpClass = centerSample.secondaryMatterClass;
+    float runnerUpWeight = 0.0;
+    resolveFourCornerTopTwoMatterClasses(cornerPrimaryClasses, cornerWeights, dominantClass, dominantWeight,
+                                         runnerUpClass, runnerUpWeight);
 
     StratigraphicHorizonSample blended = centerSample;
     blended.linearAlbedoRgb = blendedAlbedoRgb;
@@ -201,11 +209,13 @@ StratigraphicHorizonSample blendFourMetadataCornersStratigraphicHorizon(
     blended.hardness = blendedHardness;
     blended.brittleness = blendedBrittleness;
     blended.stratigraphicBandPhase = blendedBandPhase;
-    if (runnerUpWeight > 0.01 && runnerUpClass != dominantClass) {
+    if (dominantWeight > 1.0e-4) {
         blended.primaryMatterClass = dominantClass;
-        blended.secondaryMatterClass = runnerUpClass;
-        blended.secondaryMatterBlend =
-            saturate(runnerUpWeight / max(dominantWeight + runnerUpWeight, 1.0e-4));
+        if (runnerUpWeight > 0.01 && runnerUpClass != dominantClass) {
+            blended.secondaryMatterClass = runnerUpClass;
+            blended.secondaryMatterBlend =
+                saturate(runnerUpWeight / max(dominantWeight + runnerUpWeight, 1.0e-4));
+        }
     }
     return blended;
 }

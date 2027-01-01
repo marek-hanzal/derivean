@@ -1,5 +1,5 @@
 // Cohesive GPU meshlet visibility, Hi-Z occlusion, volumetric collision settle, and translucent fluid contract suite
-// (1094 lines): verifies compute culling, sparse SDF settle parity, and multi-pass fluid rendering invariants.
+// (1151 lines): verifies compute culling, sparse SDF settle parity, and multi-pass fluid rendering invariants.
 #include "GpuContractTests.hpp"
 
 #include "GpuMeshletsHiZFluidTestHelpers.hpp"

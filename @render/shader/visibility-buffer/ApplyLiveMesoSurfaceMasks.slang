@@ -132,20 +132,11 @@ void applyLiveMesoPhysicalMasksToMantle(LiveMesoPhysicalMasksSample physicalMask
             lerp(mantleResultInOut.linearAlbedoRgb, alluvialAlbedo, alluvialWeight * 0.80);
         mantleResultInOut.roughness =
             lerp(mantleResultInOut.roughness, alluvialRoughness, alluvialWeight * 0.75);
-        const float loamWeight = alluvialWeight * (1.0 - cobbleChannelFraction);
-        const float cobbleWeight = alluvialWeight * cobbleChannelFraction;
-        if (loamWeight > 0.05) {
-            applySurficialOverlayMatterClassTransition(loamWeight, surfaceMatterClassSoilClayLoam,
-                                                       mantleResultInOut.primaryMatterClass,
-                                                       mantleResultInOut.secondaryMatterClass,
-                                                       mantleResultInOut.secondaryMatterBlend);
-        }
-        if (cobbleWeight > 0.05) {
-            applySurficialOverlayMatterClassTransition(cobbleWeight, surfaceMatterClassRiverCobbleGravel,
-                                                       mantleResultInOut.primaryMatterClass,
-                                                       mantleResultInOut.secondaryMatterClass,
-                                                       mantleResultInOut.secondaryMatterBlend);
-        }
+        applyDualSurficialOverlayMatterClassTransition(
+            alluvialWeight * (1.0 - cobbleChannelFraction), surfaceMatterClassSoilClayLoam,
+            alluvialWeight * cobbleChannelFraction, surfaceMatterClassRiverCobbleGravel,
+            mantleResultInOut.primaryMatterClass, mantleResultInOut.secondaryMatterClass,
+            mantleResultInOut.secondaryMatterBlend);
     }
 
     // 3. Gravitational talus scree, volcanic pyroclastic tephra, and mass-wasting debris aprons.

@@ -6,7 +6,7 @@
 #include "planet-surface/PlanetChartProjectionCommon.slang"
 
 #ifdef DERIVEAN_DXIL
-Sampler2DArray mesoElevationArray : register(t0, space0) : register(s0, space0);
+Sampler2DArray mesoElevationDeltaArray : register(t0, space0) : register(s0, space0);
 ByteAddressBuffer columnContextClipmap : register(t1, space0);
 RWStructuredBuffer<GpuTerrainMeshletVertex> meshletVertices : register(u0, space1);
 RWStructuredBuffer<GpuTerrainMeshletDescriptor> meshletDescriptors : register(u1, space1);
@@ -17,7 +17,7 @@ ConstantBuffer<MesoTilePoolUniforms> mesoTilePoolUniforms : register(b2, space2)
 ConstantBuffer<SparseSdfGridUniforms> gridUniforms;
 ConstantBuffer<GpuTerrainMeshletBuildUniforms> buildUniforms;
 ConstantBuffer<MesoTilePoolUniforms> mesoTilePoolUniforms;
-Sampler2DArray mesoElevationArray;
+Sampler2DArray mesoElevationDeltaArray;
 StructuredBuffer<GpuColumnContextCell> columnContextClipmap;
 RWStructuredBuffer<GpuTerrainMeshletVertex> meshletVertices;
 RWStructuredBuffer<GpuTerrainMeshletDescriptor> meshletDescriptors;
@@ -75,7 +75,7 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         float slope = 0.0;
         uint moltenFlag = 0u;
         sharedElevations[vertexSlot] = sampleTerrainMeshletSolidElevationMeters(
-            columnContextClipmap, gridUniforms, mesoElevationArray, mesoTilePoolUniforms, chartPositionMeters,
+            columnContextClipmap, gridUniforms, mesoElevationDeltaArray, mesoTilePoolUniforms, chartPositionMeters,
             vertexSpacingMeters, slope, moltenFlag);
         sharedSlopes[vertexSlot] = slope;
         sharedMoltenFlags[vertexSlot] = moltenFlag;
@@ -115,25 +115,25 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         const float heightWest =
             eastIndex > 0u ? sharedElevations[vertexSlot - 1u]
                            : sampleTerrainMeshletSolidElevationMeters(
-                                 columnContextClipmap, gridUniforms, mesoElevationArray, mesoTilePoolUniforms,
+                                 columnContextClipmap, gridUniforms, mesoElevationDeltaArray, mesoTilePoolUniforms,
                                  float2(eastMeters - vertexSpacingMeters, southMeters), vertexSpacingMeters,
                                  unusedSlope, unusedMolten);
         const float heightEast =
             eastIndex < 8u ? sharedElevations[vertexSlot + 1u]
                            : sampleTerrainMeshletSolidElevationMeters(
-                                 columnContextClipmap, gridUniforms, mesoElevationArray, mesoTilePoolUniforms,
+                                 columnContextClipmap, gridUniforms, mesoElevationDeltaArray, mesoTilePoolUniforms,
                                  float2(eastMeters + vertexSpacingMeters, southMeters), vertexSpacingMeters,
                                  unusedSlope, unusedMolten);
         const float heightNorth =
             southIndex > 0u ? sharedElevations[vertexSlot - 9u]
                             : sampleTerrainMeshletSolidElevationMeters(
-                                  columnContextClipmap, gridUniforms, mesoElevationArray, mesoTilePoolUniforms,
+                                  columnContextClipmap, gridUniforms, mesoElevationDeltaArray, mesoTilePoolUniforms,
                                   float2(eastMeters, southMeters - vertexSpacingMeters), vertexSpacingMeters,
                                   unusedSlope, unusedMolten);
         const float heightSouth =
             southIndex < 8u ? sharedElevations[vertexSlot + 9u]
                             : sampleTerrainMeshletSolidElevationMeters(
-                                  columnContextClipmap, gridUniforms, mesoElevationArray, mesoTilePoolUniforms,
+                                  columnContextClipmap, gridUniforms, mesoElevationDeltaArray, mesoTilePoolUniforms,
                                   float2(eastMeters, southMeters + vertexSpacingMeters), vertexSpacingMeters,
                                   unusedSlope, unusedMolten);
 

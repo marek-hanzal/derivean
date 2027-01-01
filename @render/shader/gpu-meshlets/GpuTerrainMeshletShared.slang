@@ -153,7 +153,7 @@ void decodeConcentricRingMeshletCoordinate(uint ringIndex, uint slotInRing, uint
     }
 }
 
-// Maps flat meshletIndex [0..10239] to (ringIndex, localMeshletX, localMeshletZ) in O(1).
+// Maps flat meshletIndex [0..11007] to (ringIndex, localMeshletX, localMeshletZ) in O(1).
 void decodeTerrainMeshletRingSlot(uint meshletIndex, GpuTerrainMeshletBuildUniforms buildUniforms,
                                   out uint ringIndexOut, out uint localMeshletXOut, out uint localMeshletZOut) {
     const uint slotInRing =

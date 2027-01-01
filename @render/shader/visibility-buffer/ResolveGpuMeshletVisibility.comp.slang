@@ -1,6 +1,6 @@
 // Analytical Visibility Buffer Channel 1 compute resolve for Band B/C GPU Terrain Meshlets (6 readonly storage
 // buffers <= 8, 4 Meso samplers, ZERO screen-space ddx/ddy): applies exact Strugar (2009) CDLOD geomorphing matching
-// rasterization bit-for-bit, upgrades macro normal & curvature from the live 2048x2048 R32_FLOAT Meso heightfield,
+// rasterization bit-for-bit, upgrades macro normal & curvature via two-scale raw clipmap + 2048x2048 Meso delta,
 // and couples all 12 physical masks into VolumeStack surficial mantle projection. Strictly <= 250 lines.
 #include "gpu-meshlets/GpuTerrainMeshletShared.slang"
 #include "planet-surface/PlanetChartProjectionCommon.slang"
@@ -11,7 +11,7 @@
 #include "visibility-buffer/VisibilityBarycentricCommon.slang"
 
 #ifdef DERIVEAN_DXIL
-Sampler2DArray mesoElevationArray : register(t0, space0) : register(s0, space0);
+Sampler2DArray mesoElevationDeltaArray : register(t0, space0) : register(s0, space0);
 Sampler2DArray mesoPrimaryMasksArray : register(t1, space0) : register(s1, space0);
 Sampler2DArray mesoSecondaryMasksArray : register(t2, space0) : register(s2, space0);
 Sampler2DArray mesoTertiaryMasksArray : register(t3, space0) : register(s3, space0);
@@ -32,7 +32,7 @@ ConstantBuffer<VisibilityCameraFrameUniforms> cameraFrame;
 ConstantBuffer<PlanetSurfaceUniforms> surfaceUniforms;
 ConstantBuffer<SparseSdfGridUniforms> gridUniforms;
 ConstantBuffer<MesoTilePoolUniforms> mesoTilePoolUniforms;
-Sampler2DArray mesoElevationArray;
+Sampler2DArray mesoElevationDeltaArray;
 Sampler2DArray mesoPrimaryMasksArray;
 Sampler2DArray mesoSecondaryMasksArray;
 Sampler2DArray mesoTertiaryMasksArray;
@@ -156,7 +156,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
 
     LiveMesoPhysicalMasksSample mesoPhysicalMasks;
     applyLiveMesoElevationAndColumnContext(
-        gridUniforms, columnContextClipmap, mesoElevationArray, mesoPrimaryMasksArray, mesoSecondaryMasksArray,
+        gridUniforms, columnContextClipmap, mesoElevationDeltaArray, mesoPrimaryMasksArray, mesoSecondaryMasksArray,
         mesoTertiaryMasksArray, mesoTilePoolUniforms, hitChartPointMeters.xz, pixelConeRadiusMeters, columnContext,
         hitChartNormalUnit, analyticalScaledCurvature, mesoPhysicalMasks);
 

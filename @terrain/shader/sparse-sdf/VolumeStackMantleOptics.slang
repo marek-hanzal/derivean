@@ -39,6 +39,56 @@ void applySurficialOverlayMatterClassTransition(float overlayWeight, uint overla
     }
 }
 
+// Exact 3-class top-2 transition between underlying primary class (1 - totalOverlay) and a split two-component overlay.
+void applyDualSurficialOverlayMatterClassTransition(float firstOverlayWeight, uint firstOverlayClass,
+                                                    float secondOverlayWeight, uint secondOverlayClass,
+                                                    inout uint primaryClassInOut, inout uint secondaryClassInOut,
+                                                    inout float secondaryBlendInOut) {
+    const float firstWeight = max(firstOverlayWeight, 0.0);
+    const float secondWeight = max(secondOverlayWeight, 0.0);
+    const float rawOverlaySum = firstWeight + secondWeight;
+    const float totalOverlayWeight = saturate(rawOverlaySum);
+    if (totalOverlayWeight <= 0.05) {
+        return;
+    }
+    const float scale = (rawOverlaySum > 1.0) ? (1.0 / rawOverlaySum) : 1.0;
+    uint candidateClasses[3] = {primaryClassInOut, firstOverlayClass, secondOverlayClass};
+    float candidateWeights[3] = {max(1.0 - totalOverlayWeight, 0.0), firstWeight * scale, secondWeight * scale};
+    if (candidateClasses[1] == candidateClasses[0]) {
+        candidateWeights[0] += candidateWeights[1];
+        candidateWeights[1] = 0.0;
+    }
+    if (candidateClasses[2] == candidateClasses[0]) {
+        candidateWeights[0] += candidateWeights[2];
+        candidateWeights[2] = 0.0;
+    } else if (candidateClasses[2] == candidateClasses[1]) {
+        candidateWeights[1] += candidateWeights[2];
+        candidateWeights[2] = 0.0;
+    }
+    uint topOneClass = candidateClasses[0];
+    float topOneWeight = candidateWeights[0];
+    uint topTwoClass = candidateClasses[0];
+    float topTwoWeight = 0.0;
+    [unroll]
+    for (uint slotIndex = 1u; slotIndex < 3u; ++slotIndex) {
+        const float slotWeight = candidateWeights[slotIndex];
+        if (slotWeight > topOneWeight) {
+            topTwoClass = topOneClass;
+            topTwoWeight = topOneWeight;
+            topOneClass = candidateClasses[slotIndex];
+            topOneWeight = slotWeight;
+        } else if (slotWeight > topTwoWeight) {
+            topTwoClass = candidateClasses[slotIndex];
+            topTwoWeight = slotWeight;
+        }
+    }
+    primaryClassInOut = topOneClass;
+    secondaryClassInOut = (topTwoWeight > 1.0e-4 && topTwoClass != topOneClass) ? topTwoClass : secondaryClassInOut;
+    secondaryBlendInOut = (topTwoWeight > 1.0e-4 && topTwoClass != topOneClass)
+                              ? saturate(topTwoWeight / max(topOneWeight + topTwoWeight, 1.0e-5))
+                              : 0.0;
+}
+
 // Lekner & Dorf (1988) physically based internal-reflection wet rock darkening (docs/credits.md).
 float3 evaluateWetSurfaceAlbedoRgb(float3 dryAlbedoRgb, float wetnessFraction) {
     const float clampedWetness = saturate(wetnessFraction);
@@ -83,8 +133,10 @@ void projectSurficialMantleOptics(float3 chartPointMeters, GpuColumnContextCell 
     float secondaryBlend = stackWeight >= 0.50 ? horizonSample.secondaryMatterBlend : 0.0;
     if (stackWeight > 0.05 && stackWeight < 0.95 && fallbackMatterClass != horizonSample.primaryMatterClass) {
         if (stackWeight >= 0.50) {
-            secondaryClass = fallbackMatterClass;
-            secondaryBlend = max(secondaryBlend, 1.0 - stackWeight);
+            if ((1.0 - stackWeight) > secondaryBlend) {
+                secondaryClass = fallbackMatterClass;
+                secondaryBlend = 1.0 - stackWeight;
+            }
         } else {
             secondaryClass = horizonSample.primaryMatterClass;
             secondaryBlend = stackWeight;
@@ -129,16 +181,9 @@ void projectSurficialMantleOptics(float3 chartPointMeters, GpuColumnContextCell 
                          soilWeight);
         const float turfFraction =
             smoothstep(0.24, 0.72, vegetationCover) * (1.0 - smoothstep(0.35, 0.70, wetOrganicDepressionWeight));
-        const float soilOnlyWeight = soilWeight * (1.0 - turfFraction);
-        const float turfOverlayWeight = soilWeight * turfFraction;
-        if (soilOnlyWeight > 0.05) {
-            applySurficialOverlayMatterClassTransition(
-                soilOnlyWeight, soilBaseClass, primaryClass, secondaryClass, secondaryBlend);
-        }
-        if (turfOverlayWeight > 0.05) {
-            applySurficialOverlayMatterClassTransition(
-                turfOverlayWeight, surfaceMatterClassOrganicTurfMoss, primaryClass, secondaryClass, secondaryBlend);
-        }
+        applyDualSurficialOverlayMatterClassTransition(soilWeight * (1.0 - turfFraction), soilBaseClass,
+                                                       soilWeight * turfFraction, surfaceMatterClassOrganicTurfMoss,
+                                                       primaryClass, secondaryClass, secondaryBlend);
     }
     if (glacialIceWeight > 0.05) {
         const SurfaceMatterOpticalRow glacialRow = lookupSurfaceMatterOpticalRow(surfaceMatterClassGlacialBlueIce);

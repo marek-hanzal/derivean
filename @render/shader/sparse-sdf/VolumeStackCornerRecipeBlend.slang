@@ -73,30 +73,48 @@ void blendRecipeMantleFieldsAcrossCorners(GeologicalStackRecipeBuffer stackRecip
     recipeInOut.pass4FacetedAndMegablocks = fineFaceted;
 }
 
-// Accumulates top-2 continuous matter-class weights across 4 bilinear corners so material transitions feed smooth
-// [0..1] secondaryMatterBlend into deferred Height-Blend instead of hard nearest-cell class jumps.
-void accumulateCornerMatterClassWeight(uint candidateClass, float candidateWeight, inout uint dominantClassInOut,
-                                       inout float dominantWeightInOut, inout uint runnerUpClassInOut,
-                                       inout float runnerUpWeightInOut) {
-    if (candidateWeight <= 1.0e-5) {
-        return;
-    }
-    if (dominantWeightInOut <= 1.0e-5 || candidateClass == dominantClassInOut) {
-        dominantClassInOut = candidateClass;
-        dominantWeightInOut += candidateWeight;
-    } else if (runnerUpWeightInOut <= 1.0e-5 || candidateClass == runnerUpClassInOut) {
-        runnerUpClassInOut = candidateClass;
-        runnerUpWeightInOut += candidateWeight;
-        if (runnerUpWeightInOut > dominantWeightInOut) {
-            const uint swappedClass = dominantClassInOut;
-            const float swappedWeight = dominantWeightInOut;
-            dominantClassInOut = runnerUpClassInOut;
-            dominantWeightInOut = runnerUpWeightInOut;
-            runnerUpClassInOut = swappedClass;
-            runnerUpWeightInOut = swappedWeight;
+// Exact 4-corner bucket aggregator for continuous matter-class weights: merges identical corner classes first, then
+// selects the true top-2 classes with guaranteed dominantWeight >= runnerUpWeight for all corner permutations.
+void resolveFourCornerTopTwoMatterClasses(uint cornerClasses[4], float cornerWeights[4], out uint dominantClassOut,
+                                          out float dominantWeightOut, out uint runnerUpClassOut,
+                                          out float runnerUpWeightOut) {
+    uint bucketClasses[4] = {cornerClasses[0], cornerClasses[1], cornerClasses[2], cornerClasses[3]};
+    float bucketWeights[4] = {max(cornerWeights[0], 0.0), max(cornerWeights[1], 0.0), max(cornerWeights[2], 0.0),
+                              max(cornerWeights[3], 0.0)};
+    [unroll]
+    for (uint sourceIndex = 1u; sourceIndex < 4u; ++sourceIndex) {
+        if (bucketWeights[sourceIndex] <= 1.0e-5) {
+            continue;
         }
-    } else if (candidateWeight > runnerUpWeightInOut) {
-        runnerUpClassInOut = candidateClass;
-        runnerUpWeightInOut = candidateWeight;
+        [unroll]
+        for (uint targetIndex = 0u; targetIndex < 4u; ++targetIndex) {
+            if (targetIndex < sourceIndex && bucketWeights[targetIndex] > 1.0e-5 &&
+                bucketClasses[targetIndex] == bucketClasses[sourceIndex]) {
+                bucketWeights[targetIndex] += bucketWeights[sourceIndex];
+                bucketWeights[sourceIndex] = 0.0;
+                break;
+            }
+        }
+    }
+
+    dominantClassOut = bucketClasses[0];
+    dominantWeightOut = 0.0;
+    runnerUpClassOut = bucketClasses[0];
+    runnerUpWeightOut = 0.0;
+    [unroll]
+    for (uint bucketIndex = 0u; bucketIndex < 4u; ++bucketIndex) {
+        const float bucketWeight = bucketWeights[bucketIndex];
+        if (bucketWeight <= 1.0e-5) {
+            continue;
+        }
+        if (bucketWeight > dominantWeightOut) {
+            runnerUpClassOut = dominantClassOut;
+            runnerUpWeightOut = dominantWeightOut;
+            dominantClassOut = bucketClasses[bucketIndex];
+            dominantWeightOut = bucketWeight;
+        } else if (bucketWeight > runnerUpWeightOut) {
+            runnerUpClassOut = bucketClasses[bucketIndex];
+            runnerUpWeightOut = bucketWeight;
+        }
     }
 }
