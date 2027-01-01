@@ -81,7 +81,7 @@ DifferentialErosionResult evaluateDifferentialErosion3D(SparseSdfGridUniforms gr
                 : 1.0;
         const float commonGain = exposureGain * gullyVariation * windBoost;
         recessDepthMeters = rawRecessAmplitude * commonGain * narrowCrownCarvingGuard;
-        protrusionMeters = rawProtrusionAmplitude * commonGain;
+        protrusionMeters = rawProtrusionAmplitude * commonGain * narrowCrownCarvingGuard;
     }
 
     // Precipitate terrace lip overhang (independent 3D undercut terrace ledge when step profile is supplied, or

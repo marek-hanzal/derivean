@@ -59,8 +59,11 @@ EvaluatedColumnContextSample sampleColumnContextClipmapCell(
     if (hasValidPlanetary) {
         multiscaleContext = evaluateWorldArchetypeMultiscaleField(context);
         weights = evaluateRegionalArchetype(context, multiscaleContext, solidSettings, false);
+        // Keep base clipmap elevation silhouette-invariant across Rings 0..2 (0 m .. 320 m): fine 5.88 m terrain
+        // detail comes from world-locked Live Meso (never distance-dependent CPU Nyquist pop-in while walking).
+        const double silhouetteInvariantFilterWidthMeters = std::max(static_cast<double>(cellSpacingMeters), 5.0);
         const ArchetypeLandCornerElevationSample elevationSample = evaluateArchetypeLandCornerElevationSample(
-            context.unitDirection, context, weights, 1.0, static_cast<double>(cellSpacingMeters), &cachedPoint, nullptr,
+            context.unitDirection, context, weights, 1.0, silhouetteInvariantFilterWidthMeters, &cachedPoint, nullptr,
             stratigraphyState, false, &multiscaleContext);
         if (elevationSample.valid) {
             solidBedMeters = elevationSample.solidBedElevationMeters;

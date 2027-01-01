@@ -62,10 +62,12 @@ SurficialMantleResult evaluateSurficialMantleWithSlowModulators3D(
             const float geometricDepositMeters =
                 min(nominalDepositMeters, 0.60) * bandACarvingEnvelope * surfaceProximity;
             const float talusBlend = smoothstep(0.02, 0.72, talusActivity) * smoothstep(0.05, 0.18, talusThickness);
-            const float talusSdf = max(baseHeightfieldDistanceMeters, finalSdf) - geometricDepositMeters;
+            const float nonInflatingFloor = min(finalSdf, baseHeightfieldDistanceMeters);
+            const float talusSdf = max(nonInflatingFloor, finalSdf - geometricDepositMeters);
             const float talusFilletRadius =
                 computeBasalMantleContactFilletRadiusMeters(baseHeightfieldDistanceMeters, 0.24, 0.44) * talusBlend;
-            const float merged = polynomialSmoothMin(finalSdf, talusSdf, max(talusFilletRadius, 1.0e-3));
+            const float merged =
+                max(nonInflatingFloor, polynomialSmoothMin(finalSdf, talusSdf, max(talusFilletRadius, 1.0e-3)));
             const float opticalProximity =
                 1.0 - smoothstep(0.0, 0.65, max(baseHeightfieldDistanceMeters - nominalDepositMeters, 0.0));
             const float exposedRockAboveTalus =
@@ -113,12 +115,12 @@ SurficialMantleResult evaluateSurficialMantleWithSlowModulators3D(
             (modulatedSoilCapMeters * gentleSlopeGate * bandACarvingEnvelope + lipExtension) * soilRetention *
             thermalSoilGate * (1.0 - fluidMask) * soilSurfaceProximity;
         if (effectiveSoilMeters > 1.0e-4) {
-            const float bridgedGroundSdf = max(groundMantleSdf, finalSdf);
-            const float soilSdf = bridgedGroundSdf - effectiveSoilMeters;
+            const float nonInflatingFloor = min(finalSdf, baseHeightfieldDistanceMeters);
+            const float soilSdf = max(nonInflatingFloor, finalSdf - effectiveSoilMeters);
             const float soilBasalFilletScale =
                 computeBasalMantleContactFilletRadiusMeters(baseHeightfieldDistanceMeters, 2.0, 3.2);
             const float soilBlendRadius = min(0.38, effectiveSoilMeters * soilBasalFilletScale);
-            finalSdf = polynomialSmoothMin(finalSdf, soilSdf, soilBlendRadius);
+            finalSdf = max(nonInflatingFloor, polynomialSmoothMin(finalSdf, soilSdf, soilBlendRadius));
         }
         const float nominalSoilMeters =
             soilCapThickness * gentleSlopeGate * soilRetention * thermalSoilGate * (1.0 - fluidMask);
@@ -142,7 +144,7 @@ SurficialMantleResult evaluateSurficialMantleWithSlowModulators3D(
     const float iceThickness = max(recipe.pass5Cryosphere.y, 0.0) * iceMask;
     if (iceThickness > 0.05 && temperatureKelvin < 276.0 && stackWeight > 1.0e-3) {
         const float iceColdGate = 1.0 - smoothstep(270.0, 276.0, temperatureKelvin);
-        const float iceSurfaceSdf = baseHeightfieldDistanceMeters - iceThickness * iceColdGate * bandACarvingEnvelope;
+        const float iceSurfaceSdf = baseHeightfieldDistanceMeters;
         float sculptedIceSdf = iceSurfaceSdf;
         const float crevasseAperture = max(recipe.pass5Cryosphere.z, 0.0) * crevasseStrain * bandACarvingEnvelope;
         if (crevasseAperture > 0.05) {
@@ -185,9 +187,10 @@ SurficialMantleResult evaluateSurficialMantleWithSlowModulators3D(
         const float nominalSnowMeters = snowThickness * snowColdGate * snowSlopeRetention * driftNoise * (1.0 - fluidMask);
         const float geometricSnowMeters = nominalSnowMeters * bandACarvingEnvelope;
         if (geometricSnowMeters > 1.0e-4) {
-            const float snowSdf = finalSdf - geometricSnowMeters * 0.45;
+            const float nonInflatingFloor = min(finalSdf, baseHeightfieldDistanceMeters);
+            const float snowSdf = max(nonInflatingFloor, finalSdf - geometricSnowMeters * 0.45);
             const float snowBlendRadius = min(0.18, geometricSnowMeters * 2.0);
-            finalSdf = polynomialSmoothMin(finalSdf, snowSdf, snowBlendRadius);
+            finalSdf = max(nonInflatingFloor, polynomialSmoothMin(finalSdf, snowSdf, snowBlendRadius));
         }
         if (nominalSnowMeters > 1.0e-4) {
             snowWeight = saturate(snowColdGate * snowSlopeRetention * smoothstep(0.01, 0.25, nominalSnowMeters));
