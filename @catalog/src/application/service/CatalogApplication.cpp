@@ -1,6 +1,7 @@
 #include "application/service/CatalogApplication.hpp"
 
 #include "macro-landscape/fn/CatalogMacroLandscapeMath.hpp"
+#include "reference-grid/fn/CatalogReferenceGridMath.hpp"
 #include "specimen/constant/CatalogSpecimenTable.hpp"
 #include "specimen/fn/CatalogSpecimenRecipes.hpp"
 #include "turntable/fn/CatalogCameraMath.hpp"
@@ -27,13 +28,10 @@ bool CatalogApplication::initializeGraphicsAndSubsystems(SDL_Window* window, std
         return false;
     }
     std::string errorMessage;
-    if (!turntableRenderer_.initialize(graphicsDevice_, errorMessage)) {
-        std::fprintf(stderr, "[catalog] Turntable renderer initialization failed: %s\n", errorMessage.c_str());
-        shutdownSubsystems();
-        return false;
-    }
-    if (!macroLandscapeRenderer_.initialize(graphicsDevice_, errorMessage)) {
-        std::fprintf(stderr, "[catalog] Macro landscape renderer initialization failed: %s\n", errorMessage.c_str());
+    if (!turntableRenderer_.initialize(graphicsDevice_, errorMessage) ||
+        !macroLandscapeRenderer_.initialize(graphicsDevice_, errorMessage) ||
+        !referenceGridRenderer_.initialize(graphicsDevice_, errorMessage)) {
+        std::fprintf(stderr, "[catalog] Renderer initialization failed: %s\n", errorMessage.c_str());
         shutdownSubsystems();
         return false;
     }
@@ -46,24 +44,24 @@ bool CatalogApplication::initializeGraphicsAndSubsystems(SDL_Window* window, std
             .onSelectLightingPreset =
                 [this](CatalogLightingPreset preset) {
                     applyCatalogLightingPreset(lightingState_, preset);
-                    userInterface_.synchronizeControls(activeSpecimen_, lightingState_);
+                    userInterface_.synchronizeControls(activeSpecimen_, lightingState_, referenceGridEnabled_);
                 },
             .onChangeSunAzimuthDegrees =
                 [this](float degrees) {
                     lightingState_.sunAzimuthDegrees = std::clamp(degrees, 0.0f, 360.0f);
                     lightingState_.activePreset = CatalogLightingPreset::Custom;
-                    userInterface_.synchronizeControls(activeSpecimen_, lightingState_);
+                    userInterface_.synchronizeControls(activeSpecimen_, lightingState_, referenceGridEnabled_);
                 },
             .onChangeSunElevationDegrees =
                 [this](float degrees) {
                     lightingState_.sunElevationDegrees = std::clamp(degrees, 5.0f, 85.0f);
                     lightingState_.activePreset = CatalogLightingPreset::Custom;
-                    userInterface_.synchronizeControls(activeSpecimen_, lightingState_);
+                    userInterface_.synchronizeControls(activeSpecimen_, lightingState_, referenceGridEnabled_);
                 },
             .onChangeSurfaceWetness =
                 [this](float wetness) {
                     lightingState_.surfaceWetness = std::clamp(wetness, 0.0f, 1.0f);
-                    userInterface_.synchronizeControls(activeSpecimen_, lightingState_);
+                    userInterface_.synchronizeControls(activeSpecimen_, lightingState_, referenceGridEnabled_);
                 },
         };
         if (!userInterface_.initialize(graphicsDevice_, viewportWidthPixels, viewportHeightPixels, displayDensityScale,
@@ -74,7 +72,7 @@ bool CatalogApplication::initializeGraphicsAndSubsystems(SDL_Window* window, std
         }
         userInterface_.setActiveTab(options.initialSidebarTab);
         userInterface_.setSidebarVisible(!options.hideSidebarPanel);
-        userInterface_.synchronizeControls(activeSpecimen_, lightingState_);
+        userInterface_.synchronizeControls(activeSpecimen_, lightingState_, referenceGridEnabled_);
     }
 
     startupMilliseconds_ =
@@ -87,6 +85,7 @@ bool CatalogApplication::initializeGraphicsAndSubsystems(SDL_Window* window, std
 
 void CatalogApplication::shutdownSubsystems() noexcept {
     userInterface_.shutdown();
+    referenceGridRenderer_.shutdown();
     macroLandscapeRenderer_.shutdown();
     turntableRenderer_.shutdown();
     graphicsDevice_.shutdown();
@@ -103,7 +102,7 @@ void CatalogApplication::selectSpecimen(CatalogSpecimenKind kind) {
         lightingState_.activePreset = CatalogLightingPreset::Custom;
         macroLandscapeRenderer_.invalidateQuadtreeCache();
     }
-    userInterface_.synchronizeControls(activeSpecimen_, lightingState_);
+    userInterface_.synchronizeControls(activeSpecimen_, lightingState_, referenceGridEnabled_);
 }
 
 void CatalogApplication::applyRuntimeCameraAndLightingOverrides(const CatalogRuntimeOptions& options) {
@@ -138,13 +137,7 @@ void CatalogApplication::applyRuntimeCameraAndLightingOverrides(const CatalogRun
     if (options.clayGeometryMode) {
         lightingState_.clayGeometryMode = true;
     }
-    userInterface_.synchronizeControls(activeSpecimen_, lightingState_);
-}
-
-void CatalogApplication::toggleClayGeometryMode() {
-    lightingState_.clayGeometryMode = !lightingState_.clayGeometryMode;
-    userInterface_.synchronizeControls(activeSpecimen_, lightingState_);
-    showToast(lightingState_.clayGeometryMode ? "Clay mode: On" : "Clay mode: Off", 2.0);
+    userInterface_.synchronizeControls(activeSpecimen_, lightingState_, referenceGridEnabled_);
 }
 
 void CatalogApplication::showToast(std::string_view message, double durationSeconds) {
@@ -189,6 +182,15 @@ bool CatalogApplication::recordTurntableAndOverlay(SDL_GPUCommandBuffer* command
             static_cast<float>(turntableRectangle.h), &geologicalPayload.geometryContributions);
         recorded = turntableRenderer_.recordFrame(commandBuffer, colorTarget, frameUniforms, geologicalPayload.uniforms,
                                                   geologicalPayload.stratigraphy, turntableRectangle);
+    }
+    if (recorded && referenceGridEnabled_) {
+        const float pixelDensityScale = hideUserInterface ? 1.0f : userInterface_.displayDensityScale();
+        const CatalogReferenceGridUniforms referenceGridUniforms = packCatalogReferenceGridUniforms(
+            activeDescriptor, cameraState_, static_cast<float>(turntableRectangle.x),
+            static_cast<float>(turntableRectangle.y), static_cast<float>(turntableRectangle.w),
+            static_cast<float>(turntableRectangle.h), pixelDensityScale);
+        recorded =
+            referenceGridRenderer_.recordOverlay(commandBuffer, colorTarget, referenceGridUniforms, turntableRectangle);
     }
     if (recorded && !hideUserInterface) {
         recorded = userInterface_.renderOverlay(commandBuffer, colorTarget);

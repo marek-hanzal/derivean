@@ -1,6 +1,7 @@
 #include "interface/service/CatalogUserInterface.hpp"
 
 #include "interface/fn/CatalogInterfaceElements.hpp"
+#include "reference-grid/fn/CatalogReferenceGridMath.hpp"
 #include "specimen/constant/CatalogSpecimenTable.hpp"
 
 #include <RmlUi/Core/Element.h>
@@ -63,7 +64,7 @@ void CatalogUserInterface::setSidebarVisible(bool sidebarVisible) {
 }
 
 void CatalogUserInterface::synchronizeControls(CatalogSpecimenKind activeSpecimen,
-                                               const CatalogLightingState& lightingState) {
+                                               const CatalogLightingState& lightingState, bool referenceGridEnabled) {
     Rml::ElementDocument* document = host_.document();
     if (document == nullptr) {
         return;
@@ -101,14 +102,20 @@ void CatalogUserInterface::synchronizeControls(CatalogSpecimenKind activeSpecime
                                std::format("Domain {:.1f} x {:.1f} x {:.1f} km · {}", fullDimensions.x * 0.001f,
                                            fullDimensions.y * 0.001f, fullDimensions.z * 0.001f,
                                            lightingState.clayGeometryMode ? "CLAY" : "Relief Tint"));
-        detail::setElementText(*document, "shortcutBar", "B Panel · C Clay · F Frame · WASD/QE Fly");
+        detail::setElementText(*document, "shortcutBar", "B Panel · C Clay · F Frame · G Grid · WASD/QE Fly");
     } else {
         const std::string_view claySuffix =
             lightingState.clayGeometryMode ? std::string_view{" · CLAY"} : std::string_view{};
         detail::setElementText(*document, "specimenBadgeDimensions",
                                std::format("Bounds {:.1f} x {:.1f} x {:.1f} m{}", fullDimensions.x, fullDimensions.y,
                                            fullDimensions.z, claySuffix));
-        detail::setElementText(*document, "shortcutBar", "B Panel · C Clay · F Frame");
+        detail::setElementText(*document, "shortcutBar", "B Panel · C Clay · F Frame · G Grid");
+    }
+    detail::setElementClass(*document, "specimenBadgeGridScale", "hidden", !referenceGridEnabled);
+    if (referenceGridEnabled) {
+        const float gridDomainSpanMeters = computeCatalogReferenceGridDomainSpanMeters(activeDescriptor);
+        detail::setElementText(*document, "specimenBadgeGridScale",
+                               formatCatalogReferenceGridScaleSummary(gridDomainSpanMeters));
     }
     suppressingElementEvents_ = false;
 }

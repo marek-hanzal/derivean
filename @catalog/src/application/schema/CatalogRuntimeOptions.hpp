@@ -25,6 +25,7 @@ struct CatalogRuntimeOptions {
     bool hideSidebarPanel = false;
     bool hideUserInterface = false;
     bool clayGeometryMode = false;
+    std::optional<bool> referenceGridEnabledOverride{};
     std::uint32_t viewportWidthPixels = 1440U;
     std::uint32_t viewportHeightPixels = 900U;
     std::uint32_t benchmarkFramesPerSpecimen = 12U;

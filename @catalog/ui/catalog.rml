@@ -89,6 +89,7 @@
             <div id="specimenBadgeTitle">Standalone Rock Boulder</div>
             <div id="specimenBadgeSubtitle" class="caption">2-6 m embedded polyhedral megablock</div>
             <div id="specimenBadgeDimensions" class="monoNote">Bounds 6.4 x 4.8 x 6.4 m</div>
+            <div id="specimenBadgeGridScale" class="monoGridScale hidden">Grid 8 m → 4 · 2 · 1 · 0.5 m</div>
         </div>
 
         <div id="telemetryBadge" class="hudCard">
@@ -100,7 +101,7 @@
             <div id="toastBannerText"></div>
         </div>
 
-        <div id="shortcutBar">B Panel · C Clay · F Frame</div>
+        <div id="shortcutBar">B Panel · C Clay · F Frame · G Grid</div>
     </div>
 </body>
 </rml>

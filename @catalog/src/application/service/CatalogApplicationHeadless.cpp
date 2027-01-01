@@ -19,6 +19,7 @@ int CatalogApplication::runHeadlessCapture(const CatalogRuntimeOptions& options)
         return 1;
     }
     lightingState_.clayGeometryMode = options.clayGeometryMode;
+    referenceGridEnabled_ = options.referenceGridEnabledOverride.value_or(false);
     if (!initializeGraphicsAndSubsystems(nullptr, options.viewportWidthPixels, options.viewportHeightPixels, 1.0f,
                                          options)) {
         return 1;
@@ -42,9 +43,9 @@ int CatalogApplication::runHeadlessCapture(const CatalogRuntimeOptions& options)
         }
     }
 
-    std::fprintf(stdout, "[catalog-headless] Startup: %.1f ms (%ux%u, ui=%s, clay=%s)\n", startupMilliseconds_,
+    std::fprintf(stdout, "[catalog-headless] Startup: %.1f ms (%ux%u, ui=%s, clay=%s, grid=%s)\n", startupMilliseconds_,
                  options.viewportWidthPixels, options.viewportHeightPixels, options.hideUserInterface ? "off" : "on",
-                 options.clayGeometryMode ? "on" : "off");
+                 options.clayGeometryMode ? "on" : "off", referenceGridEnabled_ ? "on" : "off");
 
     bool allPassed = true;
     double cumulativeFrameMilliseconds = 0.0;

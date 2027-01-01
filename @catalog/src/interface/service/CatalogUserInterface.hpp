@@ -44,7 +44,8 @@ class CatalogUserInterface final : public Rml::EventListener {
                         float displayDensityScale);
     void setActiveTab(CatalogSidebarTabKind activeTabKind);
     void setSidebarVisible(bool sidebarVisible);
-    void synchronizeControls(CatalogSpecimenKind activeSpecimen, const CatalogLightingState& lightingState);
+    void synchronizeControls(CatalogSpecimenKind activeSpecimen, const CatalogLightingState& lightingState,
+                             bool referenceGridEnabled);
     void updateTelemetry(double framesPerSecond, double frameMilliseconds, double startupMilliseconds);
     void updateToast(const CatalogToastState& toastState);
 

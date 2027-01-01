@@ -232,6 +232,7 @@ def collect_catalog_resources(root: Path) -> dict[str, Path]:
             "CatalogMacroSkyBackdrop.frag",
             "CatalogMacroLandscape.vert",
             "CatalogMacroLandscape.frag",
+            "CatalogReferenceGrid.frag",
         )
     }
     resources["catalog.rcss"] = interface_directory / "catalog.rcss"

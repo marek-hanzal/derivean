@@ -19,6 +19,18 @@ void CatalogApplication::releasePointerCaptureState() noexcept {
     activeDragButton_ = 0U;
 }
 
+void CatalogApplication::toggleClayGeometryMode() {
+    lightingState_.clayGeometryMode = !lightingState_.clayGeometryMode;
+    userInterface_.synchronizeControls(activeSpecimen_, lightingState_, referenceGridEnabled_);
+    showToast(lightingState_.clayGeometryMode ? "Clay mode: On" : "Clay mode: Off", 2.0);
+}
+
+void CatalogApplication::toggleReferenceGrid() {
+    referenceGridEnabled_ = !referenceGridEnabled_;
+    userInterface_.synchronizeControls(activeSpecimen_, lightingState_, referenceGridEnabled_);
+    showToast(referenceGridEnabled_ ? "Scale grid: On" : "Scale grid: Off", 2.0);
+}
+
 void CatalogApplication::toggleSidebarVisibility() {
     const bool nextSidebarVisible = !userInterface_.sidebarVisible();
     if (!nextSidebarVisible && sidebarCapturedButton_ != 0U) {
@@ -58,6 +70,8 @@ void CatalogApplication::handleInteractiveEvent(const SDL_Event& event, SDL_Wind
             cameraState_ = frameCameraForSpecimen(lookupCatalogSpecimen(activeSpecimen_));
         } else if (event.key.key == SDLK_C && noCommandModifiers) {
             toggleClayGeometryMode();
+        } else if (event.key.key == SDLK_G && noCommandModifiers) {
+            toggleReferenceGrid();
         } else if (event.key.key == SDLK_LEFTBRACKET || event.key.key == SDLK_RIGHTBRACKET) {
             const auto currentIndex = static_cast<std::uint32_t>(activeSpecimen_);
             const std::uint32_t nextIndex = event.key.key == SDLK_RIGHTBRACKET
@@ -156,6 +170,7 @@ int CatalogApplication::runInteractive(const CatalogRuntimeOptions& options) {
     }
 
     lightingState_.clayGeometryMode = options.clayGeometryMode;
+    referenceGridEnabled_ = options.referenceGridEnabledOverride.value_or(true);
     if (options.singleSpecimenIdentifier) {
         if (const auto requested = findCatalogSpecimenByIdentifier(*options.singleSpecimenIdentifier); requested) {
             selectSpecimen(*requested);

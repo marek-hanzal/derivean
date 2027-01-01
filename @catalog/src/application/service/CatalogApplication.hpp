@@ -6,6 +6,7 @@
 #include "interface/schema/CatalogToastState.hpp"
 #include "interface/service/CatalogUserInterface.hpp"
 #include "macro-landscape/service/CatalogMacroLandscapeRenderer.hpp"
+#include "reference-grid/service/CatalogReferenceGridRenderer.hpp"
 #include "specimen/schema/CatalogSpecimenKind.hpp"
 #include "turntable/schema/CatalogCameraState.hpp"
 #include "turntable/schema/CatalogLightingState.hpp"
@@ -39,6 +40,7 @@ class CatalogApplication {
     void shutdownSubsystems() noexcept;
     void selectSpecimen(CatalogSpecimenKind kind);
     void toggleClayGeometryMode();
+    void toggleReferenceGrid();
     void toggleSidebarVisibility();
     void applyRuntimeCameraAndLightingOverrides(const CatalogRuntimeOptions& options);
     void showToast(std::string_view message, double durationSeconds = 2.0);
@@ -61,12 +63,14 @@ class CatalogApplication {
     render::device::GraphicsDevice graphicsDevice_{};
     CatalogTurntableRenderer turntableRenderer_{};
     CatalogMacroLandscapeRenderer macroLandscapeRenderer_{};
+    CatalogReferenceGridRenderer referenceGridRenderer_{};
     CatalogUserInterface userInterface_{};
 
     CatalogSpecimenKind activeSpecimen_ = CatalogSpecimenKind::RockBoulder;
     CatalogCameraState cameraState_{};
     CatalogLightingState lightingState_{};
     CatalogToastState toastState_{};
+    bool referenceGridEnabled_ = true;
 
     DragMode activeDragMode_ = DragMode::None;
     std::uint8_t activeDragButton_ = 0U;

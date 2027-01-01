@@ -87,6 +87,8 @@ scrollbarvertical sliderbar:hover { background-color: #8addca; }
 #telemetryBadge { right: 14dp; top: 14dp; text-align: right; }
 .monoAccent { font-family: "JetBrains Mono"; font-size: 13dp; font-weight: bold; color: #8addca; }
 .monoNote { font-family: "JetBrains Mono"; font-size: 11dp; color: #a5b8c7; margin-top: 2dp; }
+.monoGridScale { font-family: "JetBrains Mono"; font-size: 11dp; color: #7cdbc4; margin-top: 2dp; }
+.monoGridScale.hidden { display: none; }
 #toastBanner {
     position: absolute; left: 22%; right: 22%; top: 14dp; padding: 8dp 12dp; border-radius: 6dp;
     border: 1dp #4ea899; background-color: #102422eb; color: #c8faf0;

@@ -26,6 +26,8 @@ void printCatalogUsage() {
                 "  --ui-tab <tab>         Select initial left sidebar tab (catalogue, lighting)\n"
                 "  --hide-panel           Start with left sidebar panel collapsed while keeping HUD overlays\n"
                 "  --clay                 Enable neutral matte grey Clay Mode shading without textures or normal maps\n"
+                "  --grid                 Enable always-visible flat halving scale-reference grid overlay\n"
+                "  --no-grid              Disable flat halving scale-reference grid overlay at startup\n"
                 "  --width <pixels>       Viewport width in pixels (default: 1440)\n"
                 "  --height <pixels>      Viewport height in pixels (default: 900)\n"
                 "  --frames <count>       Benchmark frames per specimen in headless capture mode (default: 12)\n"
@@ -65,6 +67,10 @@ void printCatalogUsage() {
             }
         } else if (argument == "--clay") {
             optionsOut.clayGeometryMode = true;
+        } else if (argument == "--grid") {
+            optionsOut.referenceGridEnabledOverride = true;
+        } else if (argument == "--no-grid") {
+            optionsOut.referenceGridEnabledOverride = false;
         } else if (argument == "--render-all" && index + 1 < argumentCount) {
             optionsOut.renderAllOutputDirectory = std::filesystem::path(argumentValues[++index]);
         } else if ((argument == "--screenshot" || argument == "--capture") && index + 1 < argumentCount) {
