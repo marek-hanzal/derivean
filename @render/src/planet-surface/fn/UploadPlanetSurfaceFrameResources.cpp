@@ -36,24 +36,7 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
         const terrain::sparseSdf::SparseSdfGridUniforms& gridUniforms = sdfRenderer.activeGridUniforms();
         accumulatedGpuUploadMilliseconds += sdfRenderer.lastBakeEncodeMilliseconds();
 
-        if (inputs.gpuTerrainMeshletRenderer != nullptr) {
-            if (!inputs.gpuTerrainMeshletRenderer->synthesizeDirtyRings(
-                    inputs.commandBuffer, inputs.explorer->chartMeters, inputs.radiusMeters, gridUniforms,
-                    columnContextBuffer, frameIdentity, terrainMeshletDirtyRingMask, inputs.liveMesoTilePoolBindings)) {
-                return false;
-            }
-            accumulatedGpuUploadMilliseconds += inputs.gpuTerrainMeshletRenderer->lastSynthesisEncodeMilliseconds();
-        }
-
-        if (inputs.prismaticColumnMeshletRenderer != nullptr) {
-            if (!inputs.prismaticColumnMeshletRenderer->prepareAndBuildFrame(
-                    inputs.commandBuffer, gridUniforms, sdfRenderer.columnContextClipmapState(), columnContextBuffer,
-                    sdfRenderer.stackRecipesBuffer(), *inputs.surfaceUniforms, sdfRenderer.isActiveForCurrentFrame())) {
-                return false;
-            }
-            accumulatedGpuUploadMilliseconds += inputs.prismaticColumnMeshletRenderer->lastBuildEncodeMilliseconds();
-        }
-
+        // Legacy 14-ring Band B/C CDLOD meshlets, prismatic columns, and 3D surfels gutted (#816 Commit 1).
         if (inputs.gpuFluidRenderer != nullptr) {
             if (!inputs.gpuFluidRenderer->synthesizeDirtyRings(
                     inputs.commandBuffer, inputs.explorer->chartMeters, inputs.radiusMeters, gridUniforms,
@@ -61,17 +44,6 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
                 return false;
             }
             accumulatedGpuUploadMilliseconds += inputs.gpuFluidRenderer->lastSynthesisEncodeMilliseconds();
-        }
-
-        if (inputs.gpuSurfelRenderer != nullptr) {
-            if (inputs.drawOptions->enableThreeDimensionalSurfels) {
-                if (!inputs.gpuSurfelRenderer->prepareAndScatterFrame(inputs.commandBuffer, sdfRenderer)) {
-                    return false;
-                }
-                accumulatedGpuUploadMilliseconds += inputs.gpuSurfelRenderer->lastScatterEncodeMilliseconds();
-            } else {
-                inputs.gpuSurfelRenderer->setInactiveForCurrentFrame();
-            }
         }
     }
 

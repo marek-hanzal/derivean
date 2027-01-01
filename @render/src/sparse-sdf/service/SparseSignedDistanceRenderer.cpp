@@ -188,11 +188,9 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(
     }
 
     const bool planetaryTerrainEligible = engine::surfaceExplorer::isPlanetarySurfaceTerrainEligible(relief);
-    // Cap Band A eligibility at 108 m altitude (safely inside Ring 3's +-128 m vertical brick window and strictly above
-    // the 104 m 3D carving fade-out) so slopes never clip the bottom of the 3D brick grid or show a localized patch.
-    const bool bandAEligible = planetaryTerrainEligible && explorer.altitudeMeters <= 108.0 &&
-                               (clipmapState_.pendingFullRebuildRingMask & 3U) == 0U;
-    const bool forceBrickReset = identityChanged || mesoPoolResult.localObserverTileBakedThisFrame;
+    // Legacy Band A 3D Sparse SDF visual raymarching/cutout gutted for clean-slate unified adaptive GPU terrain (#816).
+    const bool bandAEligible = false;
+    const bool forceBrickReset = identityChanged;
     scratchIndirectionUpdates_.clear();
     scratchBakeJobs_.clear();
     if (bandAEligible) {
