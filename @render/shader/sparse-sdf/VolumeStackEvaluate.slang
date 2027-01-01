@@ -21,9 +21,17 @@ ResolvedSurfaceSample evaluateVolumeStackSurfaceSampleFromCenterCache(
             ? ((hitChartPointMeters.y - solidBedElevationMeters) * inverseSlopeMagnitude)
             : 0.0;
 
-    const DifferentialErosionResult erosionResult = evaluateDifferentialErosion3D(
+    DifferentialErosionResult erosionResult = evaluateDifferentialErosion3D(
         grid, hitChartPointMeters, baseSignedDistanceMeters, columnContext, recipe, centerCache.centerWarpSample,
         centerHorizonSample, bandACarvingEnvelope, terraceStepProfile);
+    const SurfaceAnchorSlotSdfResult anchorSlotResult = evaluateSurfaceAnchorSlotSdf3D(
+        grid, hitChartPointMeters, erosionResult.signedDistanceMeters, baseSignedDistanceMeters, columnContext, recipe,
+        centerCache.centerWarpSample, centerHorizonSample, bandACarvingEnvelope);
+    erosionResult.signedDistanceMeters = anchorSlotResult.signedDistanceMeters;
+    erosionResult.undercutRecessWeight =
+        max(erosionResult.undercutRecessWeight,
+            max(anchorSlotResult.overhangAlcoveWeight, anchorSlotResult.dissolutionCavityWeight));
+    erosionResult.archWallWeight = max(erosionResult.archWallWeight, anchorSlotResult.naturalArchWeight);
     const FractureBreakupResult fractureResult = evaluateFractureBreakupFromCache3D(
         grid, hitChartPointMeters, erosionResult.signedDistanceMeters, columnContext, recipe,
         centerCache.centerWarpSample, centerHorizonSample, bandACarvingEnvelope, centerCache.fractureCache,

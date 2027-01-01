@@ -2,6 +2,7 @@
 // 288 KiB Jolt collision bubble evaluation, and @render/@catalog surface resolution (zero @render dependencies).
 #pragma once
 
+#include "sparse-sdf/EvaluateSurfaceAnchorSlotSdf.slang"
 #include "sparse-sdf/VolumeStackMantle.slang"
 
 bool tryComputeVolumeStackBaseDistanceAndGate(float3 chartPointMeters, GpuColumnContextCell columnContext,
@@ -22,10 +23,10 @@ bool tryComputeVolumeStackBaseDistanceAndGate(float3 chartPointMeters, GpuColumn
         return false;
     }
     const float overhangEnvelope =
-        max(recipe.pass3OverhangAndArch.x, 12.0) + max(recipe.pass4And5Talus.w, 0.0) +
+        max(recipe.pass3OverhangAndArch.x, 14.0) + max(recipe.pass4And5Talus.w, 0.0) +
         max(recipe.pass5Cryosphere.y, 0.0) +
         max(recipe.pass4FacetedAndMegablocks.w, 0.0) * saturate(recipe.pass4FacetedAndMegablocks.z) +
-        max(recipe.pass4ColumnarCooling.w, 0.0) * saturate(recipe.pass4ColumnarCooling.x) + 6.0;
+        max(recipe.pass4ColumnarCooling.w, 0.0) * saturate(recipe.pass4ColumnarCooling.x) + 8.0;
     return abs(baseSignedDistanceMetersOut) <= overhangEnvelope;
 }
 
@@ -56,9 +57,17 @@ float evaluateVolumeStackSignedDistanceMeters(SparseSdfGridUniforms grid, float3
     const StratigraphicHorizonSample horizonSample = evaluateStratigraphicHorizons3D(
         stratigraphyRecords, stratigraphyIndex, columnContext, recipe,
         warpSample.stratigraphicDepthBelowReferenceMeters, filterWidthMeters, false);
-    const DifferentialErosionResult erosionResult = evaluateDifferentialErosion3D(
+    DifferentialErosionResult erosionResult = evaluateDifferentialErosion3D(
         grid, chartPointMeters, baseSignedDistanceMeters, columnContext, recipe, warpSample, horizonSample,
         bandACarvingEnvelope, terraceStepProfile, smoothedSlopeGateProfile);
+    const SurfaceAnchorSlotSdfResult anchorSlotResult = evaluateSurfaceAnchorSlotSdf3D(
+        grid, chartPointMeters, erosionResult.signedDistanceMeters, baseSignedDistanceMeters, columnContext, recipe,
+        warpSample, horizonSample, bandACarvingEnvelope, smoothedSlopeGateProfile);
+    erosionResult.signedDistanceMeters = anchorSlotResult.signedDistanceMeters;
+    erosionResult.undercutRecessWeight =
+        max(erosionResult.undercutRecessWeight,
+            max(anchorSlotResult.overhangAlcoveWeight, anchorSlotResult.dissolutionCavityWeight));
+    erosionResult.archWallWeight = max(erosionResult.archWallWeight, anchorSlotResult.naturalArchWeight);
     const FractureBreakupResult fractureResult = evaluateFractureBreakup3D(
         grid, chartPointMeters, erosionResult.signedDistanceMeters, columnContext, recipe, warpSample, horizonSample,
         bandACarvingEnvelope, terrainGradientXZ, baseSignedDistanceMeters, smoothedSlopeGateProfile,
@@ -115,9 +124,17 @@ float evaluateVolumeStackSignedDistanceFromCenterCache(
     const StratigraphicHorizonSample horizonSample = evaluateStratigraphicHorizonFromBracket3D(
         stratigraphyRecords, stratigraphyIndex, columnContext, recipe,
         warpSample.stratigraphicDepthBelowReferenceMeters, filterWidthMeters, centerCache.centerHorizonBracket);
-    const DifferentialErosionResult erosionResult = evaluateDifferentialErosion3D(
+    DifferentialErosionResult erosionResult = evaluateDifferentialErosion3D(
         grid, chartPointMeters, baseSignedDistanceMeters, columnContext, recipe, warpSample, horizonSample, 1.0,
         terraceStepProfile);
+    const SurfaceAnchorSlotSdfResult anchorSlotResult = evaluateSurfaceAnchorSlotSdf3D(
+        grid, chartPointMeters, erosionResult.signedDistanceMeters, baseSignedDistanceMeters, columnContext, recipe,
+        warpSample, horizonSample, 1.0);
+    erosionResult.signedDistanceMeters = anchorSlotResult.signedDistanceMeters;
+    erosionResult.undercutRecessWeight =
+        max(erosionResult.undercutRecessWeight,
+            max(anchorSlotResult.overhangAlcoveWeight, anchorSlotResult.dissolutionCavityWeight));
+    erosionResult.archWallWeight = max(erosionResult.archWallWeight, anchorSlotResult.naturalArchWeight);
     const FractureBreakupResult fractureResult = evaluateFractureBreakupFromCache3D(
         grid, chartPointMeters, erosionResult.signedDistanceMeters, columnContext, recipe, warpSample, horizonSample,
         1.0, centerCache.fractureCache, offsetFromCenterMeters, terrainGradientXZ);

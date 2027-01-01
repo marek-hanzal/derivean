@@ -1,5 +1,5 @@
-// Cohesive ColumnContextClipmap cell sampler (348 lines): evaluates planetary/synthetic elevation, archetypes,
-// geological stack recipe, stratigraphy horizons, surficial cover, and fluid state into one 64-byte GPU cell.
+// Cohesive ColumnContextClipmap cell sampler (352 lines): evaluates planetary/synthetic elevation, archetypes,
+// geological stack recipe, stratigraphy horizons, surficial cover, and fluid state into one 176-byte GPU cell.
 #include "sparse-sdf/fn/SampleColumnContextClipmapCell.hpp"
 
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
@@ -315,11 +315,15 @@ EvaluatedColumnContextSample sampleColumnContextClipmapCell(
                 slopeGate * boundedErosionSlopeScale +
             columnarWeight * (columnarStepMeters * 1.15f + 0.60f) + facetedBlockReach;
         const float protrusion = std::max(cliffProtrusion + effectiveTalusMantle, megablockVerticalProtrusion + 0.8f);
+        // Paris (2019) SurfaceAnchorSlot 3D alcove/arch carving reaches up to 3.2 m normal depth on steep cliffs;
+        // reserve conservative downward margin so bricks beneath overhanging caprocks are never culled.
+        const float anchorSlotRecessAllowanceMeters = 3.2f * slopeGate * boundedErosionSlopeScale;
         const float recess = static_cast<float>(std::max(0.0, output.recipe.softLayerRecessDepthMeters)) * 1.35f *
                                  slopeGate * boundedErosionSlopeScale +
                              static_cast<float>(std::max(0.0, output.recipe.fractureApertureMeters)) * slopeGate *
                                  boundedFractureSlopeScale +
-                             columnarWeight * (columnarStepMeters * 0.65f + 0.85f) + facetedBlockReach * 0.55f;
+                             columnarWeight * (columnarStepMeters * 0.65f + 0.85f) + facetedBlockReach * 0.55f +
+                             anchorSlotRecessAllowanceMeters;
         const float archFloorMeters = static_cast<float>(stack.baseMacroElevationMeters +
                                                          std::max(0.0, output.recipe.basalArchFloorClearanceMeters));
         const float archApertureHeightMeters =

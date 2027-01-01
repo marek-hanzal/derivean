@@ -200,11 +200,20 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
             const GpuGeologicalStackRecipe stackRecipe =
                 loadGeologicalStackRecipeFromBuffer(stackRecipes, packedMetadata & 0x3FFu);
             const uint stratigraphyIndex = (packedMetadata >> 10u) & 0x3FFu;
+            float localConvexityMeters = 0.0;
+            float maximumNeighborSlope = 0.0;
+            sampleSurfelLocalConvexityAndNeighborSlope(gridUniforms, columnContextClipmap, projectedPointMeters.xz,
+                                                       columnContext.elevationAndWater.x, localConvexityMeters,
+                                                       maximumNeighborSlope);
+            const bool underOverhangRoof =
+                sampleSeamlessBrickSdfMeters(projectedPointMeters + float3(0.0, 1.5, 0.0), ringIndex, slotIndex,
+                                             brickOriginChartMeters, inverseVoxelSize) < -0.05;
 
             UnpackedGpuSurfel synthesizedSurfel;
             if (synthesizeDataDrivenSurfelAtSurface(gridUniforms, projectedPointMeters, surfaceChartNormalUnit, ringIndex,
                                                     columnSeed, columnContext, stackRecipe, stratigraphyRecords,
-                                                    stratigraphyIndex, synthesizedSurfel)) {
+                                                    stratigraphyIndex, localConvexityMeters, maximumNeighborSlope,
+                                                    underOverhangRoof, synthesizedSurfel)) {
                 outputRecord = packGpuSurfelRecordLocal(synthesizedSurfel, brickOriginChartMeters, brickEdgeMeters);
                 uint previousActiveCount = 0u;
                 InterlockedAdd(sharedActiveSurfelCount, 1u, previousActiveCount);

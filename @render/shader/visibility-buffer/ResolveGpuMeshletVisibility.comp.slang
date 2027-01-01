@@ -197,6 +197,9 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         continuousWaterFlagWeight);
     applyLiveMesoPhysicalMasksToMantle(mesoPhysicalMasks, columnContext.surficialThicknesses.z, pixelConeRadiusMeters,
                                        mantleResult);
+    applyBandBMicroFissureVeinAnchorOptics(gridUniforms, hitChartPointMeters, hitChartNormalUnit,
+                                           horizonSample.hardness, columnContext.surficialThicknesses.z,
+                                           pixelConeRadiusMeters, fractureResult.fractureProximity, mantleResult);
 
     resolvedSurfaceBuffer[pixelLinearIndex] = packResolvedVolumeStackSurfaceSample(
         gridUniforms, hitChartPointMeters, hitChartNormalUnit, hitOutwardUnit, pixelConeRadiusMeters,

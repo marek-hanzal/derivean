@@ -44,6 +44,7 @@ constexpr GpuContractSuite suites[]{
     {"sdf-global-illumination", "sdfGlobalIllumination", runDeviceContract<verifySdfGlobalIlluminationGpu>},
     {"terrain-polish", "terrainPolish", runDeviceContract<verifyTerrainPolishGpu>},
     {"live-meso-integration", "liveMesoIntegration", runDeviceContract<verifyLiveMesoPlanetIntegrationGpu>},
+    {"surface-anchor-slots", "surfaceAnchorSlots", runDeviceContract<verifySurfaceAnchorSlotsGpu>},
 };
 
 } // namespace

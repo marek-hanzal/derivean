@@ -4,6 +4,7 @@
 #pragma once
 
 #include "meso-evolution/SampleLiveMesoTilePool.slang"
+#include "sparse-sdf/EvaluateSurfaceAnchorSlotCommon.slang"
 #include "sparse-sdf/VolumeStackMantle.slang"
 
 // Upgrades Band B/C macro normal & curvature directly from the authoritative 2048x2048 R32_FLOAT Meso heightfield
@@ -182,5 +183,30 @@ void applyLiveMesoPhysicalMasksToMantle(LiveMesoPhysicalMasksSample physicalMask
             evaluateWetSurfaceAlbedoRgb(mantleResultInOut.linearAlbedoRgb, additionalWetness);
         mantleResultInOut.roughness = lerp(mantleResultInOut.roughness, 0.14, additionalWetness * 0.78);
         mantleResultInOut.wetness = mesoWetness;
+    }
+}
+
+// Micro-scale (0.1..2 m) fissure/vein anchor contrast for near-Band-B exposed fractured bedrock (Phase 4 #662 hook),
+// Nyquist-gated strictly to close footprints so distant Band B/C ridges stay completely alias-free.
+void applyBandBMicroFissureVeinAnchorOptics(SparseSdfGridUniforms gridUniforms, float3 hitChartPointMeters,
+                                            float3 hitChartNormalUnit, float bedrockHardness, float vegetationCover,
+                                            float pixelConeRadiusMeters, inout float fractureProximityInOut,
+                                            inout SurficialMantleResult mantleResultInOut) {
+    const float nyquistGate = 1.0 - smoothstep(0.10, 0.42, pixelConeRadiusMeters);
+    if (nyquistGate <= 1.0e-3) {
+        return;
+    }
+    const float naturalRestWeight = evaluateSurfaceAnchorNaturalRestWeight(gridUniforms, hitChartPointMeters);
+    const float microFissureWeight =
+        evaluateMicroFissureVeinAnchorWeight(gridUniforms, hitChartPointMeters, hitChartNormalUnit, bedrockHardness,
+                                             fractureProximityInOut, naturalRestWeight) *
+        nyquistGate;
+    const float exposedMask = microFissureWeight * (1.0 - saturate(mantleResultInOut.snowIceCover)) *
+                              (1.0 - smoothstep(0.12, 0.45, vegetationCover));
+    if (exposedMask > 1.0e-3) {
+        fractureProximityInOut = max(fractureProximityInOut, exposedMask * 0.55);
+        mantleResultInOut.linearAlbedoRgb *= lerp(float3(1.0, 1.0, 1.0), float3(0.88, 0.89, 0.91), exposedMask * 0.45);
+        mantleResultInOut.roughness =
+            lerp(mantleResultInOut.roughness, max(mantleResultInOut.roughness - 0.08, 0.24), exposedMask * 0.42);
     }
 }
