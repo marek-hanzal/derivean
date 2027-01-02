@@ -100,6 +100,7 @@ namespace derivean::application::test {
         constexpr std::uint32_t heightPixels = 200U;
         render::world::PlanetSurfaceDrawOptions options{};
         options.exposureAdaptationDeltaSeconds = 0.0f;
+        options.blueNoiseDitherFrameIndexOverride = 0U;
         options.surfaceAtmosphericPressureScale = 1.0f;
         options.atmosphericScaleHeightMeters = static_cast<float>(earthOneBarState.scaleHeightMeters);
         options.atmosphericOptics = clearEarthOptics;
@@ -547,6 +548,7 @@ namespace derivean::application::test {
         constexpr std::uint32_t heightPixels = 200U;
         render::world::PlanetSurfaceDrawOptions options{};
         options.exposureAdaptationDeltaSeconds = 0.0f;
+        options.blueNoiseDitherFrameIndexOverride = 0U;
         options.flashlightMode = flashlightMode;
         options.surfaceAtmosphericPressureScale =
             static_cast<float>(earlySteamAtmosphereState.surfacePressurePascals / standardAtmospherePascals);

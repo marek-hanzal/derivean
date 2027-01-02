@@ -146,7 +146,7 @@ class InterfaceRenderBackend final : public Rml::RenderInterface {
                                                      std::uint32_t& vertexOffsetOut, std::uint32_t& indexOffsetOut);
     [[nodiscard]] bool rebuildResidentSlabs(std::uint32_t minimumVertexCapacityBytes,
                                             std::uint32_t minimumIndexCapacityBytes);
-    [[nodiscard]] bool ensureBatchedFrameBuffers(std::uint32_t requiredVertexBytes, std::uint32_t requiredIndexBytes);
+    [[nodiscard]] bool ensureBatchedGeometryBuffer(std::uint32_t requiredCombinedBytes);
     [[nodiscard]] bool recordFrameUploads(SDL_GPUCommandBuffer* commandBuffer, bool& batchedUploadSucceededOut);
     void clearPendingUploads() noexcept;
     void releaseDeferredResources() noexcept;
@@ -171,13 +171,19 @@ class InterfaceRenderBackend final : public Rml::RenderInterface {
     std::vector<FreeByteRange> freeResidentIndexRanges_;
     std::vector<DeferredResidentRangeRelease> deferredFreeResidentRanges_;
 
-    SDL_GPUBuffer* batchedVertexBuffer_ = nullptr;
-    SDL_GPUBuffer* batchedIndexBuffer_ = nullptr;
-    std::uint32_t batchedVertexCapacityBytes_ = 0U;
-    std::uint32_t batchedIndexCapacityBytes_ = 0U;
+    SDL_GPUBuffer* batchedGeometryBuffer_ = nullptr;
+    std::uint32_t batchedGeometryCapacityBytes_ = 0U;
+    std::uint32_t batchedGeometryIndexByteOffset_ = 0U;
+    bool batchedGeometryUploadedValid_ = false;
+    bool batchedGeometryUploadedThisFrame_ = false;
     std::vector<Rml::Vertex> batchedVertices_;
     std::vector<std::uint32_t> batchedIndices_;
+    std::vector<Rml::Vertex> lastUploadedBatchedVertices_;
+    std::vector<std::uint32_t> lastUploadedBatchedIndices_;
     std::vector<BatchedDrawCommand> batchedDrawCommands_;
+    std::vector<std::size_t> scratchSortedBufferUploadIndices_;
+    std::vector<std::vector<Rml::Vertex>> recycledVertexVectors_;
+    std::vector<std::vector<std::uint32_t>> recycledIndexVectors_;
 
     bool uploadBatchRecorded_ = false;
     bool textureGenerationFailed_ = false;

@@ -66,18 +66,24 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         descriptor.projectedBoundingSphere.xyz - cullUniforms.eyeProjectedMetersAndRadius.xyz;
     const float boundingRadiusMeters = descriptor.projectedBoundingSphere.w;
 
-    // 1. Band A horizontal cylindrical inner cutout cull.
+    // 1. Band A horizontal cylindrical inner cutout cull + exact cutout-rim classification so 100% of Rings 1..13
+    //    and non-straddling outer Ring 0 meshlets route to the zero-discard Early-Z indirect draw slot.
+    bool straddlesBandACutout = false;
     const float bandACutoutRadiusMeters = cullUniforms.hiZEyeDeltaAndBandACutout.w;
     if (bandACutoutRadiusMeters > 1.0) {
         const float2 meshletCenterChart =
             descriptor.chartOriginEdgeAndRing.xy + float2(descriptor.chartOriginEdgeAndRing.z * 0.5);
         const float2 halfExtent = float2(descriptor.chartOriginEdgeAndRing.z * 0.5);
         const float2 observerChartXZ = cullUniforms.observerChartAndReserved.xz;
-        const float2 farthestDelta = abs(observerChartXZ - meshletCenterChart) + halfExtent;
+        const float2 horizontalDeltaAbsolute = abs(observerChartXZ - meshletCenterChart);
+        const float2 farthestDelta = horizontalDeltaAbsolute + halfExtent;
         const float maximumHorizontalChartDistanceMeters = length(farthestDelta);
         if (maximumHorizontalChartDistanceMeters < bandACutoutRadiusMeters - 2.0) {
             return;
         }
+        const float2 nearestDelta = max(horizontalDeltaAbsolute - halfExtent, float2(0.0, 0.0));
+        const float minimumHorizontalChartDistanceMeters = length(nearestDelta);
+        straddlesBandACutout = (minimumHorizontalChartDistanceMeters < bandACutoutRadiusMeters + 1.0);
     }
 
     // 2. Perspective camera frustum culling.
@@ -121,11 +127,14 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         }
     }
 
-    // Emit into compacted visible list & increment num_instances in the SINGLE indirect draw command!
-    const uint indirectCommandBase = cullUniforms.bufferOffsetsAndCounts.z * 5u;
+    // Emit into compacted visible list (slot + 0 = NoCutout Early-Z, slot + 1 = Band A cutout rim) & increment
+    // num_instances in the matching single-command indirect draw slot.
+    const uint targetSlotIndex = cullUniforms.bufferOffsetsAndCounts.z + (straddlesBandACutout ? 1u : 0u);
+    const uint indirectCommandBase = targetSlotIndex * 5u;
+    const uint visibleListBase = targetSlotIndex * cullUniforms.bufferOffsetsAndCounts.x;
     uint visibleSlot = 0u;
     InterlockedAdd(indirectDrawCommands[indirectCommandBase + 1u], 1u, visibleSlot);
     if (visibleSlot < cullUniforms.bufferOffsetsAndCounts.x) {
-        visibleMeshletIndices[cullUniforms.bufferOffsetsAndCounts.y + visibleSlot] = meshletIndex;
+        visibleMeshletIndices[visibleListBase + visibleSlot] = meshletIndex;
     }
 }

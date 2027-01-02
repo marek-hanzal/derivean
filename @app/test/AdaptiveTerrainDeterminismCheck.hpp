@@ -65,6 +65,7 @@ namespace derivean::application::test {
 
     render::world::PlanetSurfaceDrawOptions drawOptions = makeClearDaylightDrawOptions();
     drawOptions.allowProgressiveChunkStreaming = false;
+    drawOptions.blueNoiseDitherFrameIndexOverride = 0U;
     const render::world::SpaceSkyLayout skyLayout = makeDirectionalSunSkyLayout({0.55, 0.65, 0.52});
 
     const auto frameColdOne = renderSurfaceAtResolution(graphicsDevice, rendererOne, skyTextures, steepExplorer,
@@ -142,12 +143,13 @@ namespace derivean::application::test {
                         bitwisePixelsEqual && saturationClampingExercised && snapshotColdOne.activeLeafCount >= 1024U;
     std::printf("  [live-meso] adaptive-determinism+base-invariance ringDrift=%.6fm coldLeaves=%u warmLeaves=%u "
                 "warmHiZCulled=%u splits=%u saturatedRejected=%u countersEq=%d leavesEq=%d coldDiff=%.4f warmDiff=%.4f "
-                "pass=%d\n",
+                "warmRepeatDiff=%.4f warmRepeatDivPx=%zu pass=%d\n",
                 maximumClipmapRingDriftMeters, snapshotColdOne.activeLeafCount, snapshotWarmOne.activeLeafCount,
                 warmHiZCulledNodes, snapshotColdOne.counters[27U], saturatedRejectedSplits,
                 bitwiseCountersEqual ? 1 : 0, bitwiseLeavesEqual ? 1 : 0,
                 coldPixelComparison.meanAbsoluteChannelDifference, warmPixelComparison.meanAbsoluteChannelDifference,
-                passed ? 1 : 0);
+                warmRepeatPixelComparison.meanAbsoluteChannelDifference,
+                warmRepeatPixelComparison.largeDivergencePixelCount, passed ? 1 : 0);
     return passed;
 }
 

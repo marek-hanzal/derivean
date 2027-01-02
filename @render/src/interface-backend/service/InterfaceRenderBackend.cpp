@@ -43,12 +43,19 @@ void InterfaceRenderBackend::shutdown() noexcept {
     recordedDrawCommands_.clear();
     batchedVertices_.clear();
     batchedIndices_.clear();
+    lastUploadedBatchedVertices_.clear();
+    lastUploadedBatchedIndices_.clear();
     batchedDrawCommands_.clear();
+    scratchSortedBufferUploadIndices_.clear();
+    recycledVertexVectors_.clear();
+    recycledIndexVectors_.clear();
     freeResidentVertexRanges_.clear();
     freeResidentIndexRanges_.clear();
     deferredFreeResidentRanges_.clear();
     releaseDeferredResources();
     uploadBatchRecorded_ = false;
+    batchedGeometryUploadedValid_ = false;
+    batchedGeometryUploadedThisFrame_ = false;
     textureGenerationFailed_ = false;
     geometryCompilationFailed_ = false;
     releasedGeometrySinceSubmission_ = false;
@@ -60,13 +67,9 @@ void InterfaceRenderBackend::shutdown() noexcept {
         SDL_ReleaseGPUBuffer(gpuDevice_, residentIndexBuffer_);
         residentIndexBuffer_ = nullptr;
     }
-    if (batchedVertexBuffer_ != nullptr) {
-        SDL_ReleaseGPUBuffer(gpuDevice_, batchedVertexBuffer_);
-        batchedVertexBuffer_ = nullptr;
-    }
-    if (batchedIndexBuffer_ != nullptr) {
-        SDL_ReleaseGPUBuffer(gpuDevice_, batchedIndexBuffer_);
-        batchedIndexBuffer_ = nullptr;
+    if (batchedGeometryBuffer_ != nullptr) {
+        SDL_ReleaseGPUBuffer(gpuDevice_, batchedGeometryBuffer_);
+        batchedGeometryBuffer_ = nullptr;
     }
     if (stagingTransferBuffer_ != nullptr) {
         SDL_ReleaseGPUTransferBuffer(gpuDevice_, stagingTransferBuffer_);
@@ -81,7 +84,7 @@ void InterfaceRenderBackend::shutdown() noexcept {
     cachedInterfacePipelineFormat_ = SDL_GPU_TEXTUREFORMAT_INVALID;
     stagingCapacityBytes_ = 0U;
     residentVertexCapacityBytes_ = residentIndexCapacityBytes_ = 0U;
-    batchedVertexCapacityBytes_ = batchedIndexCapacityBytes_ = 0U;
+    batchedGeometryCapacityBytes_ = batchedGeometryIndexByteOffset_ = 0U;
     residentSlabGeneration_ = 0U;
     uploadRing_ = nullptr;
     graphicsDevice_ = nullptr;

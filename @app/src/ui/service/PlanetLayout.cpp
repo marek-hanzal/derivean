@@ -14,6 +14,9 @@ void DiagnosticHud::updateLayout() {
     surfaceStatusCache_.hasCachedClockBarVisible = false;
     surfaceStatusCache_.hasCachedLegendVisible = false;
     surfaceStatusCache_.hasCachedTerrainStatusText = false;
+    surfaceStatusCache_.hasCachedTerrainStatusDiscreteKey = false;
+    surfaceStatusCache_.lastTerrainStatusRefreshNanoseconds = 0U;
+    surfaceStatusCache_.lastBolideStatusRefreshNanoseconds = 0U;
     surfaceStatusCache_.hasCachedBolideSummaryText = false;
     surfaceStatusCache_.hasCachedClockPillText = false;
     const auto& visibility = panelVisibility_;

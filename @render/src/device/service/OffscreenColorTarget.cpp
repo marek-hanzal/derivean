@@ -11,9 +11,16 @@ OffscreenColorTarget::~OffscreenColorTarget() {
 }
 
 void OffscreenColorTarget::release() noexcept {
-    if (texture_ != nullptr && gpuDevice_ != nullptr) {
-        SDL_ReleaseGPUTexture(gpuDevice_, texture_);
+    if (gpuDevice_ != nullptr) {
+        if (downloadTransferBuffer_ != nullptr) {
+            SDL_ReleaseGPUTransferBuffer(gpuDevice_, downloadTransferBuffer_);
+        }
+        if (texture_ != nullptr) {
+            SDL_ReleaseGPUTexture(gpuDevice_, texture_);
+        }
     }
+    downloadTransferBuffer_ = nullptr;
+    downloadTransferBufferCapacityBytes_ = 0U;
     texture_ = nullptr;
     gpuDevice_ = nullptr;
     widthPixels_ = 0U;
@@ -82,18 +89,22 @@ OffscreenColorTarget::Surface OffscreenColorTarget::downloadRgb24() const {
         heightPixels_ > std::numeric_limits<std::uint32_t>::max() / (rowPixels * bytesPerPixel_)) {
         return surface;
     }
-    const SDL_GPUTransferBufferCreateInfo information{
-        .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,
-        .size = static_cast<std::uint32_t>(rowPixels * heightPixels_ * bytesPerPixel_),
-        .props = 0,
-    };
-    const auto releaseTransfer = [this](SDL_GPUTransferBuffer* transferBuffer) {
-        SDL_ReleaseGPUTransferBuffer(gpuDevice_, transferBuffer);
-    };
-    const std::unique_ptr<SDL_GPUTransferBuffer, decltype(releaseTransfer)> transfer(
-        SDL_CreateGPUTransferBuffer(gpuDevice_, &information), releaseTransfer);
-    if (!transfer) {
-        return surface;
+    const auto requiredTransferBytes = static_cast<std::uint32_t>(rowPixels * heightPixels_ * bytesPerPixel_);
+    if (downloadTransferBuffer_ == nullptr || downloadTransferBufferCapacityBytes_ < requiredTransferBytes) {
+        const SDL_GPUTransferBufferCreateInfo information{
+            .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,
+            .size = requiredTransferBytes,
+            .props = 0,
+        };
+        SDL_GPUTransferBuffer* replacementTransfer = SDL_CreateGPUTransferBuffer(gpuDevice_, &information);
+        if (replacementTransfer == nullptr) {
+            return surface;
+        }
+        if (downloadTransferBuffer_ != nullptr) {
+            SDL_ReleaseGPUTransferBuffer(gpuDevice_, downloadTransferBuffer_);
+        }
+        downloadTransferBuffer_ = replacementTransfer;
+        downloadTransferBufferCapacityBytes_ = requiredTransferBytes;
     }
     auto* commands = SDL_AcquireGPUCommandBuffer(gpuDevice_);
     if (commands == nullptr) {
@@ -109,7 +120,7 @@ OffscreenColorTarget::Surface OffscreenColorTarget::downloadRgb24() const {
     source.w = widthPixels_;
     source.h = heightPixels_;
     source.d = 1;
-    const SDL_GPUTextureTransferInfo destination{.transfer_buffer = transfer.get(),
+    const SDL_GPUTextureTransferInfo destination{.transfer_buffer = downloadTransferBuffer_,
                                                  .offset = 0,
                                                  .pixels_per_row = static_cast<std::uint32_t>(rowPixels),
                                                  .rows_per_layer = heightPixels_};
@@ -122,7 +133,7 @@ OffscreenColorTarget::Surface OffscreenColorTarget::downloadRgb24() const {
     const bool ready = SDL_WaitForGPUFences(gpuDevice_, true, &fence, 1);
     SDL_ReleaseGPUFence(gpuDevice_, fence);
     if (ready) {
-        if (auto* pixels = SDL_MapGPUTransferBuffer(gpuDevice_, transfer.get(), false)) {
+        if (auto* pixels = SDL_MapGPUTransferBuffer(gpuDevice_, downloadTransferBuffer_, false)) {
             if (textureFormat_ == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT) {
                 surface = convertRgba16FloatBufferToRgb24Surface(pixels, widthPixels_, heightPixels_, rowPixels);
             } else if (textureFormat_ == SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM) {
@@ -136,7 +147,7 @@ OffscreenColorTarget::Surface OffscreenColorTarget::downloadRgb24() const {
                     surface.reset(SDL_ConvertSurface(mapped.get(), SDL_PIXELFORMAT_RGB24));
                 }
             }
-            SDL_UnmapGPUTransferBuffer(gpuDevice_, transfer.get());
+            SDL_UnmapGPUTransferBuffer(gpuDevice_, downloadTransferBuffer_);
         }
     }
     return surface;

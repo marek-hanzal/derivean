@@ -30,6 +30,8 @@ bool DiagnosticHud::initialize(const render::device::GraphicsDevice& graphicsDev
     constexpr auto documentPath = "ui/desktop.rml";
     surfaceStatusCache_ = {};
     surfaceInspectorOverlayCache_ = {};
+    performanceOverlay_.hasCachedResolutionModeControls = false;
+    performanceOverlay_.hasCachedFramePacingControls = false;
     viewportWidthPixels_ = viewportWidthPixels;
     viewportHeightPixels_ = viewportHeightPixels;
     displayDensityScale_ = (displayDensityScale > 0.0f) ? displayDensityScale : 1.0f;
@@ -134,6 +136,8 @@ void DiagnosticHud::bindPlanet(PlanetControl& planet) {
         applyClayGeometryMode(true, false);
     }
     if (document_ != nullptr) {
+        performanceOverlay_.hasCachedResolutionModeControls = false;
+        performanceOverlay_.hasCachedFramePacingControls = false;
         updateStorageButtons();
         refreshResolutionModeControls();
         refreshFramePacingControls();
@@ -147,6 +151,8 @@ void DiagnosticHud::shutdown() noexcept {
     releaseSurfacePointerLock();
     surfaceStatusCache_ = {};
     surfaceInspectorOverlayCache_ = {};
+    performanceOverlay_.hasCachedResolutionModeControls = false;
+    performanceOverlay_.hasCachedFramePacingControls = false;
     window_ = nullptr;
     if (document_ != nullptr) {
         document_->Close();

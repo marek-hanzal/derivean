@@ -1,4 +1,4 @@
-// Cohesive F3 performance overlay, TSR mode, frame-pacing, HDR display output, and profiler HUD sync unit (303 lines).
+// Cohesive F3 performance overlay, TSR mode, frame-pacing, HDR display output, and profiler HUD sync unit (323 lines).
 #include "planet/schema/PlanetFrame.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "resource/fn/ApplicationBuildMetadata.hpp"
@@ -49,6 +49,14 @@ void DiagnosticHud::refreshResolutionModeControls() {
     }
     const auto activeMode = planet_->temporalResolutionMode();
     const int fixedScalePercent = static_cast<int>(std::lround(planet_->temporalFixedRenderScale() * 100.0f));
+    if (performanceOverlay_.hasCachedResolutionModeControls &&
+        performanceOverlay_.cachedControlTemporalResolutionMode == activeMode &&
+        performanceOverlay_.cachedControlFixedScalePercent == fixedScalePercent) {
+        return;
+    }
+    performanceOverlay_.hasCachedResolutionModeControls = true;
+    performanceOverlay_.cachedControlTemporalResolutionMode = activeMode;
+    performanceOverlay_.cachedControlFixedScalePercent = fixedScalePercent;
     const auto markButton = [&](std::string_view identifier, bool chosen) {
         if (auto* buttonElement = document_->GetElementById(std::string{identifier}); buttonElement != nullptr) {
             buttonElement->SetClass("chosen", chosen);
@@ -71,11 +79,23 @@ void DiagnosticHud::refreshFramePacingControls() {
     if (document_ == nullptr || planet_ == nullptr) {
         return;
     }
-    syncPauseMenuFramePacingButtons(*document_, planet_->framePacingPolicy(), planet_->quietLaptopModeSetting(),
-                                    planet_->highDynamicRangePreference());
-    performanceOverlay_.framePacingTelemetry.policy = planet_->framePacingPolicy();
-    performanceOverlay_.framePacingTelemetry.quietLaptopModeSetting = planet_->quietLaptopModeSetting();
-    performanceOverlay_.displayOutputTelemetry.preference = planet_->highDynamicRangePreference();
+    const auto activePolicy = planet_->framePacingPolicy();
+    const auto activeQuietSetting = planet_->quietLaptopModeSetting();
+    const auto activeHdrPreference = planet_->highDynamicRangePreference();
+    if (performanceOverlay_.hasCachedFramePacingControls &&
+        performanceOverlay_.cachedControlFramePacingPolicy == activePolicy &&
+        performanceOverlay_.cachedControlQuietLaptopModeSetting == activeQuietSetting &&
+        performanceOverlay_.cachedControlHighDynamicRangePreference == activeHdrPreference) {
+        return;
+    }
+    performanceOverlay_.hasCachedFramePacingControls = true;
+    performanceOverlay_.cachedControlFramePacingPolicy = activePolicy;
+    performanceOverlay_.cachedControlQuietLaptopModeSetting = activeQuietSetting;
+    performanceOverlay_.cachedControlHighDynamicRangePreference = activeHdrPreference;
+    syncPauseMenuFramePacingButtons(*document_, activePolicy, activeQuietSetting, activeHdrPreference);
+    performanceOverlay_.framePacingTelemetry.policy = activePolicy;
+    performanceOverlay_.framePacingTelemetry.quietLaptopModeSetting = activeQuietSetting;
+    performanceOverlay_.displayOutputTelemetry.preference = activeHdrPreference;
     performanceOverlay_.needsImmediateDomRefresh = true;
 }
 

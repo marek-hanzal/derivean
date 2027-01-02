@@ -143,8 +143,8 @@ namespace derivean::render::gpuMeshlets {
                                  enableHiZ ? gpuTerrainCullModeCameraPassOnePreviousHiZ
                                            : gpuTerrainCullModeFrustumOnly},
         .bufferOffsetsAndCounts = {gpuTerrainMeshletTotalCount,
-                                   gpuTerrainIndirectSlotCameraPassOne * gpuTerrainMeshletTotalCount,
-                                   gpuTerrainIndirectSlotCameraPassOne, gpuTerrainMeshletTotalIndexCount},
+                                   gpuTerrainIndirectSlotCameraPassOneNoCutout * gpuTerrainMeshletTotalCount,
+                                   gpuTerrainIndirectSlotCameraPassOneNoCutout, gpuTerrainMeshletTotalIndexCount},
         .hiZViewportOriginAndScaleNormalized =
             computeHiZViewportNormalizedOriginAndScale(viewport, hiZWidthPixels, hiZHeightPixels),
         .hiZNearFarAndOptions = {nearPlaneMeters, farPlaneMeters, 1.0f, 0.0f},
@@ -189,8 +189,8 @@ namespace derivean::render::gpuMeshlets {
         .hiZDimensionsAndMode = {std::max(hiZWidthPixels, 1U), std::max(hiZHeightPixels, 1U), std::max(hiZMipCount, 1U),
                                  gpuTerrainCullModeCameraPassTwoCurrentHiZ},
         .bufferOffsetsAndCounts = {gpuTerrainMeshletTotalCount,
-                                   gpuTerrainIndirectSlotCameraPassTwo * gpuTerrainMeshletTotalCount,
-                                   gpuTerrainIndirectSlotCameraPassTwo, gpuTerrainMeshletTotalIndexCount},
+                                   gpuTerrainIndirectSlotCameraPassTwoNoCutout * gpuTerrainMeshletTotalCount,
+                                   gpuTerrainIndirectSlotCameraPassTwoNoCutout, gpuTerrainMeshletTotalIndexCount},
         .hiZViewportOriginAndScaleNormalized =
             computeHiZViewportNormalizedOriginAndScale(viewport, hiZWidthPixels, hiZHeightPixels),
         .hiZNearFarAndOptions = {nearPlaneMeters, farPlaneMeters, 1.0f, 0.0f},

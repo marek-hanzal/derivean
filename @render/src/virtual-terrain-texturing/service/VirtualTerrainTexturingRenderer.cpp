@@ -212,7 +212,7 @@ bool VirtualTerrainTexturingRenderer::prepareAndRecordPasses(
     const std::uint32_t queuedUploadCount = resources_.compressedAtlasEnabled ? readyUploadCount_ : 0U;
     const VirtualTerrainUniformBuildResult buildResult = buildVirtualTerrainTexturingUniforms(
         committedEpoch_, surfaceUniforms, currentFrameIdentity, liveMesoBindings.uniforms,
-        proceduralPbrTextureCache.totalBakeCount(), allowProgressiveStreaming, resources_.compressedAtlasEnabled,
+        proceduralPbrTextureCache.effectiveBakeCount(), allowProgressiveStreaming, resources_.compressedAtlasEnabled,
         queuedUploadCount, forceFullInvalidation_, pendingSpan, streamingMotion);
     currentUniforms_ = buildResult.uniforms;
 

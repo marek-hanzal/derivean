@@ -1,4 +1,4 @@
-// Cohesive pass-recording unit (706 lines): sequences TSR/DRS frame planning, HDR target preparation, sky/atmosphere
+// Cohesive pass-recording unit (707 lines): sequences TSR/DRS frame planning, HDR target preparation, sky/atmosphere
 // lookup updates, horizon panorama slice updates, internal-resolution visibility/Hi-Z passes, Virtual Shadow Maps,
 // contact shadows/bent normals, Visibility Bitmask AO + micro-bounce, deferred shading, sky, horizon panorama
 // composite, translucent fluid, volumetric plumes, Yusov epipolar god rays, native-resolution TSR resolve + RCAS
@@ -694,6 +694,7 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
             .lookPreset = options.agxLookPreset,
             .autoExposureEnabled = options.enableGpuHistogramAutoExposure,
             .snapExposureImmediately = inputs.snapPostProcessExposure,
+            .blueNoiseDitherFrameIndexOverride = options.blueNoiseDitherFrameIndexOverride,
         };
         if (!inputs.filmicPostProcess->applyAndResolve(inputs.commandBuffer, inputs.colorTarget, inputs.swapchainFormat,
                                                        options.viewport, postProcessParameters)) {

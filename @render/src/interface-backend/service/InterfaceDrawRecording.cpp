@@ -126,11 +126,10 @@ bool InterfaceRenderBackend::uploadAndDrawFrame(
         }
         SDL_BindGPUGraphicsPipeline(renderPass, interfacePipeline_);
 
-        if (batchedUploadSucceeded && !batchedDrawCommands_.empty() && batchedVertexBuffer_ != nullptr &&
-            batchedIndexBuffer_ != nullptr) {
-            const SDL_GPUBufferBinding vertexBinding{batchedVertexBuffer_, 0U};
+        if (batchedUploadSucceeded && !batchedDrawCommands_.empty() && batchedGeometryBuffer_ != nullptr) {
+            const SDL_GPUBufferBinding vertexBinding{batchedGeometryBuffer_, 0U};
             SDL_BindGPUVertexBuffers(renderPass, 0U, &vertexBinding, 1U);
-            const SDL_GPUBufferBinding indexBinding{batchedIndexBuffer_, 0U};
+            const SDL_GPUBufferBinding indexBinding{batchedGeometryBuffer_, batchedGeometryIndexByteOffset_};
             SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
 
             bool hasBoundState = false;

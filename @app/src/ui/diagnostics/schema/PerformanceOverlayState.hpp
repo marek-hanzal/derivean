@@ -41,6 +41,17 @@ struct PerformanceOverlayState {
     double lastContextDetectedRefreshHertz = 60.0;
     double lastContextActiveTargetHertz = 60.0;
     bool lastContextQuietLaptopModeActive = false;
+    bool hasCachedResolutionModeControls = false;
+    render::temporalSuperResolution::TemporalResolutionMode cachedControlTemporalResolutionMode =
+        render::temporalSuperResolution::TemporalResolutionMode::Native;
+    int cachedControlFixedScalePercent = 100;
+    bool hasCachedFramePacingControls = false;
+    render::device::FramePacingPolicy cachedControlFramePacingPolicy =
+        render::device::FramePacingPolicy::AdaptiveDisplayRefresh;
+    render::device::QuietLaptopModeSetting cachedControlQuietLaptopModeSetting =
+        render::device::QuietLaptopModeSetting::Automatic;
+    render::device::HighDynamicRangePreference cachedControlHighDynamicRangePreference =
+        render::device::HighDynamicRangePreference::Automatic;
     PerformanceOverlayLines displayedLines{};
 };
 

@@ -1216,6 +1216,7 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
         render::world::PlanetSurfaceDrawOptions drawOptions{};
         drawOptions.flashlightMode = flashlightMode;
         drawOptions.exposureAdaptationDeltaSeconds = 0.0f;
+        drawOptions.blueNoiseDitherFrameIndexOverride = 0U;
         drawOptions.surfaceAtmosphericPressureScale =
             static_cast<float>(earthAtmosphere.surfacePressurePascals / standardAtmospherePascals);
         drawOptions.atmosphericScaleHeightMeters = static_cast<float>(earthAtmosphere.scaleHeightMeters);

@@ -1,3 +1,5 @@
+// Cohesive RAII GPU service (253 lines): owns lazy-initialized 3D surfel scatter/tile-bin/raster compute pipelines,
+// persistent brick/surfel/tile-list GPU buffers, and readback synchronization for Band A volumetric surfels.
 #include "gpu-surfels/service/GpuSurfelRenderer.hpp"
 
 #include "device/fn/GpuFallbackTextureHelpers.hpp"
@@ -24,6 +26,7 @@ bool GpuSurfelRenderer::initialize(const device::GraphicsDevice& graphicsDevice)
     if (device_ != nullptr) {
         return supported_;
     }
+    graphicsDevice_ = &graphicsDevice;
     device_ = graphicsDevice.deviceHandle();
     linearClampSampler_ = graphicsDevice.linearClampSampler();
     nearestClampSampler_ = graphicsDevice.nearestClampSampler();
@@ -32,23 +35,40 @@ bool GpuSurfelRenderer::initialize(const device::GraphicsDevice& graphicsDevice)
         return false;
     }
 
-    pipelines_ = acquireGpuSurfelPipelineSet(graphicsDevice);
-    if (!pipelines_.isComplete()) {
-        std::fprintf(stderr, "[gpu-surfels] failed initializing compute pipelines.\n");
-        release();
-        return false;
-    }
+    // Lazily acquire compute pipelines and allocate GPU buffers on first active surfel pass so landings with surfels
+    // disabled or zero active bricks incur zero surfel PSO acquisition or buffer overhead.
+    pipelinesInitialized_ = false;
     supported_ = true;
     needsFullActiveRescatter_ = true;
     return true;
 }
 
+bool GpuSurfelRenderer::ensurePipelinesInitialized() noexcept {
+    if (pipelinesInitialized_) {
+        return true;
+    }
+    if (graphicsDevice_ == nullptr || !supported_) {
+        return false;
+    }
+    pipelines_ = acquireGpuSurfelPipelineSet(*graphicsDevice_);
+    if (!pipelines_.isComplete()) {
+        std::fprintf(stderr, "[gpu-surfels] failed initializing compute pipelines.\n");
+        pipelines_ = {};
+        supported_ = false;
+        return false;
+    }
+    pipelinesInitialized_ = true;
+    return true;
+}
+
 void GpuSurfelRenderer::release() noexcept {
     releaseGpuSurfelBufferResources(device_, resources_);
+    graphicsDevice_ = nullptr;
     device_ = nullptr;
     linearClampSampler_ = nearestClampSampler_ = nullptr;
     pipelines_ = {};
-    supported_ = resourcesAllocated_ = activeForCurrentFrame_ = hasPendingGpuSubmission_ = false;
+    supported_ = pipelinesInitialized_ = resourcesAllocated_ = activeForCurrentFrame_ = hasPendingGpuSubmission_ =
+        false;
     needsFullActiveRescatter_ = true;
     synchronizedBrickPoolGeneration_ = 0U;
     activeBrickCount_ = lastScatteredBrickCount_ = 0U;
@@ -83,6 +103,9 @@ bool GpuSurfelRenderer::prepareAndScatterFrame(SDL_GPUCommandBuffer* commandBuff
         return true;
     }
 
+    if (!ensurePipelinesInitialized()) {
+        return false;
+    }
     if (!resourcesAllocated_) {
         if (!createGpuSurfelBufferResources(device_, resources_)) {
             return false;
@@ -146,8 +169,8 @@ bool GpuSurfelRenderer::recordSurfelVisibilityPasses(
     std::uint32_t hiZWidthPixels, std::uint32_t hiZHeightPixels, std::uint32_t hiZMipCount, float nearPlaneMeters,
     float farPlaneMeters, const std::optional<SDL_Rect>& viewport) noexcept {
     lastRasterEncodeMilliseconds_ = 0.0;
-    if (!activeForCurrentFrame_ || !resourcesAllocated_ || activeBrickCount_ == 0U || commandBuffer == nullptr ||
-        visibilityResources.visibilityPayloadTexture == nullptr ||
+    if (!activeForCurrentFrame_ || !pipelinesInitialized_ || !resourcesAllocated_ || activeBrickCount_ == 0U ||
+        commandBuffer == nullptr || visibilityResources.visibilityPayloadTexture == nullptr ||
         visibilityResources.visibilityDepthBuffer == nullptr || visibilityResources.resolvedSurfaceBuffer == nullptr ||
         visibilityResources.visibilitySurfelWinnerBuffer == nullptr ||
         sparseSdfRenderer.indirectionClipmapTexture() == nullptr) {

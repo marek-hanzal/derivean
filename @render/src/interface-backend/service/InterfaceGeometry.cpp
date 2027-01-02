@@ -9,6 +9,8 @@
 namespace derivean::render::interfaceBackend {
 namespace {
 
+constexpr std::size_t maximumRecycledGeometryVectorPoolSize = 64U;
+
 [[nodiscard]] bool sameScissorRectangle(const SDL_Rect& left, const SDL_Rect& right) noexcept {
     return left.x == right.x && left.y == right.y && left.w == right.w && left.h == right.h;
 }
@@ -43,6 +45,14 @@ Rml::CompiledGeometryHandle InterfaceRenderBackend::CompileGeometry(Rml::Span<co
     const std::size_t requiredUploadCount = pendingBufferUploads_.size() + 2U;
 
     CompiledGpuGeometry storedGeometry{};
+    if (!recycledVertexVectors_.empty()) {
+        storedGeometry.vertices = std::move(recycledVertexVectors_.back());
+        recycledVertexVectors_.pop_back();
+    }
+    if (!recycledIndexVectors_.empty()) {
+        storedGeometry.indices = std::move(recycledIndexVectors_.back());
+        recycledIndexVectors_.pop_back();
+    }
     storedGeometry.vertices.assign(vertices.begin(), vertices.end());
     storedGeometry.indices.resize(indices.size());
     for (std::size_t elementIndex = 0U; elementIndex < indices.size(); ++elementIndex) {
@@ -193,7 +203,7 @@ void InterfaceRenderBackend::RenderGeometry(Rml::CompiledGeometryHandle geometry
 void InterfaceRenderBackend::ReleaseGeometry(Rml::CompiledGeometryHandle geometryHandle) {
     const CompiledGpuGeometryHandle slotHandle =
         CompiledGpuGeometryHandle::fromPackedUnsigned64(static_cast<std::uint64_t>(geometryHandle));
-    const CompiledGpuGeometry* geometry = geometries_.find(slotHandle);
+    CompiledGpuGeometry* geometry = geometries_.find(slotHandle);
     if (geometry == nullptr) {
         return;
     }
@@ -206,6 +216,14 @@ void InterfaceRenderBackend::ReleaseGeometry(Rml::CompiledGeometryHandle geometr
         .indexOffset = geometry->residentIndexByteOffset,
         .indexSize = geometry->residentIndexByteCount,
     });
+    if (recycledVertexVectors_.size() < maximumRecycledGeometryVectorPoolSize && geometry->vertices.capacity() > 0U) {
+        geometry->vertices.clear();
+        recycledVertexVectors_.push_back(std::move(geometry->vertices));
+    }
+    if (recycledIndexVectors_.size() < maximumRecycledGeometryVectorPoolSize && geometry->indices.capacity() > 0U) {
+        geometry->indices.clear();
+        recycledIndexVectors_.push_back(std::move(geometry->indices));
+    }
     releasedGeometrySinceSubmission_ = true;
     static_cast<void>(geometries_.erase(slotHandle));
 }

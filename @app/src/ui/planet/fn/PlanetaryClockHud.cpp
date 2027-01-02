@@ -71,16 +71,20 @@ void appendPlanetaryCalendarDate(std::string& destination, const simulation::chr
     return std::format("{:02}:{:02}:{:02}", clampedSeconds / 3600, (clampedSeconds % 3600) / 60, clampedSeconds % 60);
 }
 
-[[nodiscard]] std::string formatPlanetaryAgeYearsFromClock(const simulation::time::SimulationClock& confirmedClock) {
+[[nodiscard]] std::int64_t computePlanetaryAgeWholeYears(
+    const simulation::time::SimulationClock& confirmedClock) noexcept {
     const auto normalized = simulation::time::normalizeSimulationClock(confirmedClock);
     const double totalSeconds = std::max(0.0, normalized.epochSeconds + normalized.localSeconds);
     const double wholeYearsDouble =
         std::floor(totalSeconds / static_cast<double>(simulation::chronology::secondsPerJulianYear));
     constexpr double maximumExactYearsDouble = 9.0e18;
-    const std::int64_t wholeYears = (std::isfinite(wholeYearsDouble) && wholeYearsDouble >= 0.0)
-                                        ? static_cast<std::int64_t>(std::min(wholeYearsDouble, maximumExactYearsDouble))
-                                        : 0LL;
-    return ageLabel(engine::planetRun::ExactYears{wholeYears});
+    return (std::isfinite(wholeYearsDouble) && wholeYearsDouble >= 0.0)
+               ? static_cast<std::int64_t>(std::min(wholeYearsDouble, maximumExactYearsDouble))
+               : 0LL;
+}
+
+[[nodiscard]] std::string formatPlanetaryAgeYearsFromClock(const simulation::time::SimulationClock& confirmedClock) {
+    return ageLabel(engine::planetRun::ExactYears{computePlanetaryAgeWholeYears(confirmedClock)});
 }
 
 } // namespace
@@ -176,7 +180,9 @@ PlanetaryClockHudReading evaluatePlanetaryClockHud(const PlanetFrame& frame) {
                                       resolveClockObserverLongitudeDegrees(frame));
 }
 
-void formatPlanetaryClockPillLabelIntoBuffer(const PlanetFrame& frame, std::string& bufferOut) {
+void formatPlanetaryClockPillLabelIntoBuffer(const PlanetFrame& frame, std::string& bufferOut,
+                                             bool* hasCachedWholeYearsInOut, std::int64_t* cachedWholeYearsInOut,
+                                             std::string* cachedAgeLabelInOut) {
     bufferOut.clear();
     const simulation::time::SimulationClock confirmedClock = resolveEffectiveSimulationClock(frame);
     const double observerLongitudeDegrees = resolveClockObserverLongitudeDegrees(frame);
@@ -196,7 +202,17 @@ void formatPlanetaryClockPillLabelIntoBuffer(const PlanetFrame& frame, std::stri
     const double zoneMeridianLongitudeDegrees = static_cast<double>(utcOffsetHours) * 15.0;
     const auto solarReading = simulation::astronomy::computeMeanSolarCalendar(astronomyState.elapsedMeanSolarDays,
                                                                               zoneMeridianLongitudeDegrees);
-    bufferOut.append(formatPlanetaryAgeYearsFromClock(confirmedClock));
+    if (hasCachedWholeYearsInOut != nullptr && cachedWholeYearsInOut != nullptr && cachedAgeLabelInOut != nullptr) {
+        const std::int64_t wholeYears = computePlanetaryAgeWholeYears(confirmedClock);
+        if (!(*hasCachedWholeYearsInOut) || *cachedWholeYearsInOut != wholeYears) {
+            *cachedAgeLabelInOut = ageLabel(engine::planetRun::ExactYears{wholeYears});
+            *cachedWholeYearsInOut = wholeYears;
+            *hasCachedWholeYearsInOut = true;
+        }
+        bufferOut.append(*cachedAgeLabelInOut);
+    } else {
+        bufferOut.append(formatPlanetaryAgeYearsFromClock(confirmedClock));
+    }
     bufferOut.append(" · ");
     appendClockHoursMinutes(bufferOut, solarReading.secondOfDay);
     bufferOut.push_back(' ');

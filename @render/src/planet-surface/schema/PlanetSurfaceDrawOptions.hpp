@@ -74,6 +74,9 @@ struct PlanetSurfaceDrawOptions {
     bool enableVariableRateShading = true;
     // Selects the AgX display look baked into the 32x32x32 filmic lookup texture.
     filmicPostProcess::AgxLookPreset agxLookPreset = filmicPostProcess::AgxLookPreset::Punchy;
+    // Optional explicit spatiotemporal blue-noise dither frame index override for deterministic exact-repeat A/B
+    // comparisons; std::nullopt (production default) advances FilmicPostProcess's rolling blue-noise frame counter.
+    std::optional<std::uint32_t> blueNoiseDitherFrameIndexOverride = std::nullopt;
     // Temporal Super-Resolution (TSR), Dynamic Resolution Scaling (60-100%), and live FPS governor configuration.
     temporalSuperResolution::TemporalSuperResolutionSettings temporalSuperResolution{};
     // Optional caller-observed GPU frame time [ms] fed into the 10-frame DRS governor (negative disables injection).

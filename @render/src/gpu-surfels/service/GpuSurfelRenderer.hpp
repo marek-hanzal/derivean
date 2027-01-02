@@ -93,10 +93,14 @@ class GpuSurfelRenderer final {
     }
 
   private:
+    [[nodiscard]] bool ensurePipelinesInitialized() noexcept;
+
+    const device::GraphicsDevice* graphicsDevice_ = nullptr;
     SDL_GPUDevice* device_ = nullptr;
     SDL_GPUSampler* linearClampSampler_ = nullptr;
     SDL_GPUSampler* nearestClampSampler_ = nullptr;
     bool supported_ = false;
+    bool pipelinesInitialized_ = false;
     bool resourcesAllocated_ = false;
     bool activeForCurrentFrame_ = false;
     bool needsFullActiveRescatter_ = true;

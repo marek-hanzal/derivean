@@ -92,6 +92,18 @@ class ProceduralPbrTextureCache final {
         return state_.totalBakeCount;
     }
 
+    // Effective bake generation visible on GPU in the current command buffer (committed bakes plus slots staged for
+    // submission earlier in this frame), preventing downstream caches from spuriously invalidating one frame late.
+    [[nodiscard]] std::uint64_t effectiveBakeCount() const noexcept {
+        std::uint64_t pendingBakeCount = 0U;
+        for (const ProceduralPbrSlotEntry& entry : state_.slots) {
+            if (entry.pendingSubmission) {
+                ++pendingBakeCount;
+            }
+        }
+        return state_.totalBakeCount + pendingBakeCount;
+    }
+
     [[nodiscard]] std::uint64_t cacheHitCount() const noexcept {
         return state_.cacheHitCount;
     }

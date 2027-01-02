@@ -51,6 +51,8 @@ class OffscreenColorTarget {
   private:
     SDL_GPUDevice* gpuDevice_ = nullptr;
     SDL_GPUTexture* texture_ = nullptr;
+    mutable SDL_GPUTransferBuffer* downloadTransferBuffer_ = nullptr;
+    mutable std::uint32_t downloadTransferBufferCapacityBytes_ = 0U;
     std::uint32_t widthPixels_ = 0U;
     std::uint32_t heightPixels_ = 0U;
     std::uint32_t bytesPerPixel_ = 4U;

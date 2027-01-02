@@ -20,8 +20,11 @@ namespace derivean::application::ui {
 [[nodiscard]] PlanetaryClockHudReading buildPlanetaryClockReading(
     const simulation::time::SimulationClock& confirmedClock, double observerLongitudeDegrees);
 [[nodiscard]] PlanetaryClockHudReading evaluatePlanetaryClockHud(const PlanetFrame& frame);
-// Formats only the compact HH:MM clock pill label directly into bufferOut with zero intermediate string allocations.
-void formatPlanetaryClockPillLabelIntoBuffer(const PlanetFrame& frame, std::string& bufferOut);
+// Formats only the compact HH:MM clock pill label directly into bufferOut with zero steady-state heap allocations.
+void formatPlanetaryClockPillLabelIntoBuffer(const PlanetFrame& frame, std::string& bufferOut,
+                                             bool* hasCachedWholeYearsInOut = nullptr,
+                                             std::int64_t* cachedWholeYearsInOut = nullptr,
+                                             std::string* cachedAgeLabelInOut = nullptr);
 void updatePlanetaryClockPill(Rml::ElementDocument& document, const PlanetFrame& frame, bool visible);
 
 } // namespace derivean::application::ui

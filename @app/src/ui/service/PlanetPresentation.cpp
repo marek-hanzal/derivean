@@ -1,6 +1,7 @@
-// Cohesive desktop planet-presentation sync unit (363 lines): updates 3D surface status bar, timeline, landing
-// controls, inspector, and visibility/overlay synchronization from immutable PlanetFrame snapshots with cached RmlUi
-// handles and zero per-frame string allocations.
+// Cohesive desktop planet-presentation sync unit (418 lines): updates 3D surface status bar (10 Hz throttled for
+// continuous flight telemetry with immediate flush on mode/action changes), timeline, landing controls, inspector, and
+// visibility/overlay synchronization from immutable PlanetFrame snapshots with cached RmlUi handles and direct
+// ElementText updates.
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "interface-backend/fn/SurfaceInspectorOverlayUi.hpp"
 #include "live-surface-time/fn/DayNightTimeScaleOperations.hpp"
@@ -26,6 +27,8 @@
 
 namespace derivean::application::ui {
 namespace {
+
+constexpr std::uint64_t surfaceStatusTelemetryRefreshIntervalNanoseconds = 100'000'000ULL;
 
 void appendFormattedDistance(std::string& destination, double meters) {
     if (std::abs(meters) >= 1000.0) {
@@ -53,7 +56,6 @@ void ensureSurfaceStatusElementsResolved(Rml::ElementDocument& document, HudSurf
     cache.lastTerrainStatusText.reserve(256U);
     cache.formattedClockPillBuffer.reserve(64U);
     cache.lastClockPillText.reserve(64U);
-    cache.encodedMarkupBuffer.reserve(256U);
     cache.elementsResolved = true;
 }
 
@@ -74,25 +76,38 @@ void DiagnosticHud::updateSurfaceStatus(const PlanetFrame& frame) {
     auto& cache = surfaceStatusCache_;
     if (!frame.surface.active || frame.surface.mapOverlayOpen || !frame.status.snapshot) {
         labelCachedElement(*cache.localTerrainStatusElement, "", cache.lastTerrainStatusText,
-                           cache.hasCachedTerrainStatusText, cache.encodedMarkupBuffer);
+                           cache.hasCachedTerrainStatusText);
         updateCachedVisibility(*cache.bolideCountdownPillElement, false, cache.hasCachedBolideVisible,
                                cache.cachedBolideVisible);
         labelCachedElement(*cache.bolideCountdownPillElement, "", cache.lastBolideSummaryText,
-                           cache.hasCachedBolideSummaryText, cache.encodedMarkupBuffer);
+                           cache.hasCachedBolideSummaryText);
+        cache.hasCachedTerrainStatusDiscreteKey = false;
+        cache.lastTerrainStatusRefreshNanoseconds = 0U;
+        cache.lastBolideStatusRefreshNanoseconds = 0U;
         return;
     }
 
+    const std::uint64_t nowNanoseconds = SDL_GetTicksNS();
     if (frame.surface.activeInboundBolide.has_value() && !panelVisibility_.setupVisible) {
-        const std::string bolideSummary = formatInboundBolideHudSummary(*frame.surface.activeInboundBolide);
-        labelCachedElement(*cache.bolideCountdownPillElement, bolideSummary, cache.lastBolideSummaryText,
-                           cache.hasCachedBolideSummaryText, cache.encodedMarkupBuffer);
+        const bool bolideBecameVisible = !cache.hasCachedBolideVisible || !cache.cachedBolideVisible;
+        const bool bolideRefreshElapsed = cache.lastBolideStatusRefreshNanoseconds == 0U ||
+                                          (nowNanoseconds >= cache.lastBolideStatusRefreshNanoseconds &&
+                                           (nowNanoseconds - cache.lastBolideStatusRefreshNanoseconds) >=
+                                               surfaceStatusTelemetryRefreshIntervalNanoseconds);
+        if (bolideBecameVisible || !cache.hasCachedBolideSummaryText || bolideRefreshElapsed) {
+            const std::string bolideSummary = formatInboundBolideHudSummary(*frame.surface.activeInboundBolide);
+            labelCachedElement(*cache.bolideCountdownPillElement, bolideSummary, cache.lastBolideSummaryText,
+                               cache.hasCachedBolideSummaryText);
+            cache.lastBolideStatusRefreshNanoseconds = nowNanoseconds;
+        }
         updateCachedVisibility(*cache.bolideCountdownPillElement, true, cache.hasCachedBolideVisible,
                                cache.cachedBolideVisible);
     } else {
         updateCachedVisibility(*cache.bolideCountdownPillElement, false, cache.hasCachedBolideVisible,
                                cache.cachedBolideVisible);
         labelCachedElement(*cache.bolideCountdownPillElement, "", cache.lastBolideSummaryText,
-                           cache.hasCachedBolideSummaryText, cache.encodedMarkupBuffer);
+                           cache.hasCachedBolideSummaryText);
+        cache.lastBolideStatusRefreshNanoseconds = 0U;
     }
 
     if (!cache.hasCachedTimeScalePreset || cache.cachedTimeScalePreset != frame.surface.dayNightTimeScalePreset) {
@@ -107,6 +122,46 @@ void DiagnosticHud::updateSurfaceStatus(const PlanetFrame& frame) {
 
     const auto& explorer = frame.surface.explorer;
     const bool flying = explorer.flying;
+    const int cruiseMetersPerSecondRounded = static_cast<int>(std::lround(frame.surface.cruiseMetersPerSecond));
+    const bool hasWater = frame.surface.surfaceWaterDepthMeters >= 0.05;
+    const bool hasSeaIce = hasWater && frame.surface.surfaceSeaIceFraction >= 0.005;
+    const bool discreteStateChanged =
+        !cache.hasCachedTerrainStatusDiscreteKey || !cache.hasCachedTerrainStatusText ||
+        cache.cachedStatusRunIdentity != frame.status.runIdentity ||
+        cache.cachedStatusLandingGeneration != frame.surface.surfaceLandingGeneration ||
+        cache.cachedStatusReliefPointer != frame.surface.relief.get() ||
+        cache.cachedStatusExplorerUpUnit != explorer.up ||
+        cache.cachedStatusLiveTimePlaying != frame.surface.liveTimePlaying ||
+        cache.cachedStatusTimeScalePreset != frame.surface.dayNightTimeScalePreset ||
+        cache.cachedStatusDayTimeJumpPresetIndex != frame.surface.dayTimeJumpPresetIndex ||
+        cache.cachedStatusFlying != flying ||
+        cache.cachedStatusCruiseMetersPerSecondRounded != cruiseMetersPerSecondRounded ||
+        cache.cachedStatusFlashlightMode != frame.surface.flashlightMode ||
+        cache.cachedStatusClayGeometryMode != frame.clayGeometryMode || cache.cachedStatusHasWater != hasWater ||
+        cache.cachedStatusHasSeaIce != hasSeaIce;
+    const bool telemetryRefreshElapsed = cache.lastTerrainStatusRefreshNanoseconds == 0U ||
+                                         (nowNanoseconds >= cache.lastTerrainStatusRefreshNanoseconds &&
+                                          (nowNanoseconds - cache.lastTerrainStatusRefreshNanoseconds) >=
+                                              surfaceStatusTelemetryRefreshIntervalNanoseconds);
+    if (!discreteStateChanged && !telemetryRefreshElapsed) {
+        return;
+    }
+
+    cache.hasCachedTerrainStatusDiscreteKey = true;
+    cache.lastTerrainStatusRefreshNanoseconds = nowNanoseconds;
+    cache.cachedStatusRunIdentity = frame.status.runIdentity;
+    cache.cachedStatusLandingGeneration = frame.surface.surfaceLandingGeneration;
+    cache.cachedStatusReliefPointer = frame.surface.relief.get();
+    cache.cachedStatusExplorerUpUnit = explorer.up;
+    cache.cachedStatusLiveTimePlaying = frame.surface.liveTimePlaying;
+    cache.cachedStatusTimeScalePreset = frame.surface.dayNightTimeScalePreset;
+    cache.cachedStatusDayTimeJumpPresetIndex = frame.surface.dayTimeJumpPresetIndex;
+    cache.cachedStatusFlying = flying;
+    cache.cachedStatusCruiseMetersPerSecondRounded = cruiseMetersPerSecondRounded;
+    cache.cachedStatusFlashlightMode = frame.surface.flashlightMode;
+    cache.cachedStatusClayGeometryMode = frame.clayGeometryMode;
+    cache.cachedStatusHasWater = hasWater;
+    cache.cachedStatusHasSeaIce = hasSeaIce;
     const double radiusMeters = frame.status.snapshot->reference.meanSurfaceRadiusMeters;
     const auto direction = engine::surfaceExplorer::surfaceExplorerDirection(explorer, radiusMeters);
     const auto geographic =
@@ -200,7 +255,7 @@ void DiagnosticHud::updateSurfaceStatus(const PlanetFrame& frame) {
     std::format_to(std::back_inserter(statusBuffer), "  |  {} tiles  |  [I] Inspect", activeTileCount);
 
     labelCachedElement(*cache.localTerrainStatusElement, statusBuffer, cache.lastTerrainStatusText,
-                       cache.hasCachedTerrainStatusText, cache.encodedMarkupBuffer);
+                       cache.hasCachedTerrainStatusText);
 }
 
 void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
@@ -317,8 +372,7 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
     if (!available) {
         updateCachedVisibility(*cache.planetaryClockBarElement, false, cache.hasCachedClockBarVisible,
                                cache.cachedClockBarVisible);
-        labelCachedElement(*cache.planetaryClockPillElement, "", cache.lastClockPillText, cache.hasCachedClockPillText,
-                           cache.encodedMarkupBuffer);
+        labelCachedElement(*cache.planetaryClockPillElement, "", cache.lastClockPillText, cache.hasCachedClockPillText);
         label(document, "status", phaseLabel(status));
         label(document, "reason", "Building Voronoi planet…");
         return;
@@ -326,16 +380,17 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
 
     const bool clockVisible = inThreeDimensionalSurface && !visibility.setupVisible;
     if (inThreeDimensionalSurface) {
-        formatPlanetaryClockPillLabelIntoBuffer(frame, cache.formattedClockPillBuffer);
+        formatPlanetaryClockPillLabelIntoBuffer(
+            frame, cache.formattedClockPillBuffer, &cache.hasCachedPlanetaryClockAge,
+            &cache.cachedPlanetaryClockWholeYears, &cache.cachedPlanetaryClockAgeLabel);
         labelCachedElement(*cache.planetaryClockPillElement, cache.formattedClockPillBuffer, cache.lastClockPillText,
-                           cache.hasCachedClockPillText, cache.encodedMarkupBuffer);
+                           cache.hasCachedClockPillText);
         updateCachedVisibility(*cache.planetaryClockBarElement, clockVisible, cache.hasCachedClockBarVisible,
                                cache.cachedClockBarVisible);
     } else {
         updateCachedVisibility(*cache.planetaryClockBarElement, false, cache.hasCachedClockBarVisible,
                                cache.cachedClockBarVisible);
-        labelCachedElement(*cache.planetaryClockPillElement, "", cache.lastClockPillText, cache.hasCachedClockPillText,
-                           cache.encodedMarkupBuffer);
+        labelCachedElement(*cache.planetaryClockPillElement, "", cache.lastClockPillText, cache.hasCachedClockPillText);
     }
     updateSurfaceStatus(frame);
     if (inThreeDimensionalSurface) {

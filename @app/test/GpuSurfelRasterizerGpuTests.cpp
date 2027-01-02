@@ -158,6 +158,7 @@ bool verifyGpuSurfelRasterizerGpu(render::device::GraphicsDevice& graphicsDevice
     constexpr std::uint32_t heightPixels = 720U;
     auto options = makeClearDaylightDrawOptions();
     options.allowProgressiveChunkStreaming = false;
+    options.blueNoiseDitherFrameIndexOverride = 0U;
     options.enableThreeDimensionalSurfels = true;
     options.depthTargetWidthPixels = widthPixels;
     options.depthTargetHeightPixels = heightPixels;

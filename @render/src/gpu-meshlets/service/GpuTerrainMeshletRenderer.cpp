@@ -173,11 +173,15 @@ void GpuTerrainMeshletRenderer::drawVisibilityPassOne(SDL_GPURenderPass* renderP
         return;
     }
     const auto started = std::chrono::steady_clock::now();
-    SDL_GPUGraphicsPipeline* const activePipeline =
-        bandACutoutRadiusMeters > 1.0f ? pipelines_.visibilityPipeline : pipelines_.visibilityNoCutoutPipeline;
-    recordGpuTerrainMeshletIndexedIndirectDraw(renderPass, commandBuffer, activePipeline, resources_, surfaceUniforms,
-                                               gpuTerrainIndirectSlotCameraPassOne, observerChartMeters,
-                                               bandACutoutRadiusMeters);
+    // Draw all non-straddling meshlets (Rings 1..13 + outer Ring 0) FIRST with zero-discard Hardware Early-Z.
+    recordGpuTerrainMeshletIndexedIndirectDraw(renderPass, commandBuffer, pipelines_.visibilityNoCutoutPipeline,
+                                               resources_, surfaceUniforms, gpuTerrainIndirectSlotCameraPassOneNoCutout,
+                                               observerChartMeters, 0.0f);
+    if (bandACutoutRadiusMeters > 1.0f) {
+        recordGpuTerrainMeshletIndexedIndirectDraw(renderPass, commandBuffer, pipelines_.visibilityPipeline, resources_,
+                                                   surfaceUniforms, gpuTerrainIndirectSlotCameraPassOneCutout,
+                                                   observerChartMeters, bandACutoutRadiusMeters);
+    }
     lastDrawEncodeMilliseconds_ +=
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
 }
@@ -191,11 +195,14 @@ void GpuTerrainMeshletRenderer::drawVisibilityPassTwo(SDL_GPURenderPass* renderP
         return;
     }
     const auto started = std::chrono::steady_clock::now();
-    SDL_GPUGraphicsPipeline* const activePipeline =
-        bandACutoutRadiusMeters > 1.0f ? pipelines_.visibilityPipeline : pipelines_.visibilityNoCutoutPipeline;
-    recordGpuTerrainMeshletIndexedIndirectDraw(renderPass, commandBuffer, activePipeline, resources_, surfaceUniforms,
-                                               gpuTerrainIndirectSlotCameraPassTwo, observerChartMeters,
-                                               bandACutoutRadiusMeters);
+    recordGpuTerrainMeshletIndexedIndirectDraw(renderPass, commandBuffer, pipelines_.visibilityNoCutoutPipeline,
+                                               resources_, surfaceUniforms, gpuTerrainIndirectSlotCameraPassTwoNoCutout,
+                                               observerChartMeters, 0.0f);
+    if (bandACutoutRadiusMeters > 1.0f) {
+        recordGpuTerrainMeshletIndexedIndirectDraw(renderPass, commandBuffer, pipelines_.visibilityPipeline, resources_,
+                                                   surfaceUniforms, gpuTerrainIndirectSlotCameraPassTwoCutout,
+                                                   observerChartMeters, bandACutoutRadiusMeters);
+    }
     lastDrawEncodeMilliseconds_ +=
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
 }
