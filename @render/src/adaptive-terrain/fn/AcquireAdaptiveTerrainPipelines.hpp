@@ -20,12 +20,12 @@ namespace derivean::render::adaptiveTerrain {
         .threadCountX = 64U,
         .threadCountY = 1U,
         .threadCountZ = 1U,
-        .samplerCount = 1U,
+        .samplerCount = 2U,
     });
     pipelines.compactQuadtreeLevelPipeline = graphicsDevice.acquireCachedComputePipeline({
         .resourcePath = "shader/adaptive-terrain/CompactAdaptiveTerrainQuadtreeLevel.comp",
         .readOnlyStorageBufferCount = 2U,
-        .readWriteStorageBufferCount = 3U,
+        .readWriteStorageBufferCount = 5U,
         .uniformBufferCount = 1U,
         .threadCountX = 256U,
         .threadCountY = 1U,

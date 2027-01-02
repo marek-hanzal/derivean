@@ -109,8 +109,8 @@ inline void dispatchResolveChannel(SDL_GPUComputePass* computePass, SDL_GPUCompu
 inline void dispatchActiveVisibilityChannelResolves(
     SDL_GPUCommandBuffer* commandBuffer, SDL_GPUComputePass* computePass, const VisibilityBufferPipelineSet& pipelines,
     const VisibilityBufferResources& resources, const VisibilityFallbackTextures& fallbacks,
-    SDL_GPUSampler* linearClampSampler, SDL_GPUBuffer* drawRecordStorageBuffer, std::uint32_t uploadedDrawRecordCount,
-    const VisibilityChannelBindings& channelBindings, std::uint32_t groupCountX, std::uint32_t groupCountY) noexcept {
+    SDL_GPUSampler* linearClampSampler, const VisibilityChannelBindings& channelBindings, std::uint32_t groupCountX,
+    std::uint32_t groupCountY) noexcept {
     if ((channelBindings.activeChannelMask &
          visibilityChannelBitMask(VisibilityChannelIdentifier::GpuTerrainMeshlet)) != 0U &&
         channelBindings.gpuTerrainMeshletVertexBuffer != nullptr &&
@@ -178,11 +178,10 @@ inline void dispatchActiveVisibilityChannelResolves(
     }
     if ((channelBindings.activeChannelMask &
          visibilityChannelBitMask(VisibilityChannelIdentifier::DynamicSurfaceVoxel)) != 0U &&
-        drawRecordStorageBuffer != nullptr && uploadedDrawRecordCount > 0U &&
         channelBindings.dynamicVoxelRecordBuffer != nullptr && channelBindings.dynamicVoxelVertexBuffer != nullptr &&
         channelBindings.dynamicVoxelIndexBuffer != nullptr) {
-        const std::array<SDL_GPUBuffer*, 5U> buffers{
-            resources.visibilityDepthBuffer, drawRecordStorageBuffer, channelBindings.dynamicVoxelRecordBuffer,
+        const std::array<SDL_GPUBuffer*, 4U> buffers{
+            resources.visibilityDepthBuffer, channelBindings.dynamicVoxelRecordBuffer,
             channelBindings.dynamicVoxelVertexBuffer, channelBindings.dynamicVoxelIndexBuffer};
         dispatchResolveChannel(computePass, pipelines.resolveDynamicVoxelPipeline, resources.visibilityPayloadTexture,
                                buffers, groupCountX, groupCountY);

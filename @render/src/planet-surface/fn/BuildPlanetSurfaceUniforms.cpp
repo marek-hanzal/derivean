@@ -142,11 +142,13 @@ PlanetSurfaceSkyUniforms buildPlanetSurfaceSkyUniforms(
     const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceExplorerView& view,
     const glm::dvec3& viewUp, double radiusMeters, float tangentHalfAngle, float aspectRatio,
     const SpaceSkyLayout& skyLayout, const PlanetSurfaceDrawOptions& options, float cameraExposureScale,
-    const engine::surfaceExplorer::SurfaceRelief* relief) noexcept {
+    const engine::surfaceExplorer::SurfaceRelief* relief,
+    const PlanetaryReliefElevationBounds* precomputedReliefBounds) noexcept {
     const glm::dvec3 localObserverFromCenter = view.eyeMeters + glm::dvec3{0.0, radiusMeters, 0.0};
     // Track the lowest authoritative terrain elevation so sub-datum ocean basins and craters on the horizon never
     // trigger premature mean-radius sky clipping above the actual terrain silhouette.
-    const PlanetaryReliefElevationBounds reliefBounds = evaluatePlanetaryReliefElevationBounds(relief);
+    const PlanetaryReliefElevationBounds reliefBounds =
+        precomputedReliefBounds != nullptr ? *precomputedReliefBounds : evaluatePlanetaryReliefElevationBounds(relief);
     const double minimumTerrainElevationMeters = std::min(0.0, reliefBounds.lowestElevationMeters);
     const double safeRadiusMeters = std::max(radiusMeters, 1.0);
     const double minimumSurfaceOccluderRadiusMeters = std::clamp(
@@ -178,19 +180,41 @@ PlanetSurfaceSkyUniforms buildPlanetSurfaceSkyUniforms(
 }
 
 PlanetSurfaceUniforms withAmbientMoltenSkinUniforms(PlanetSurfaceUniforms uniforms,
-                                                    const engine::surfaceExplorer::SurfaceRelief* relief) noexcept {
+                                                    const engine::surfaceExplorer::SurfaceRelief* relief,
+                                                    CachedAmbientMoltenSkinScan* scanCache) noexcept {
     if (relief != nullptr && relief->localFlow && relief->localFlow->useUniformAmbientShaderCooling &&
         engine::surfaceExplorer::hasValidAmbientMoltenSkinParameters(*relief->localFlow)) {
         const auto& localFlow = *relief->localFlow;
         if (localFlow.ambientOnly && relief->planetaryCells &&
             !relief->planetaryCells->cellSurfaceTemperaturesKelvin.empty()) {
             const double solidusTemperatureKelvin = localFlow.ambientSkinSolidusKelvin;
-            const bool anyMoltenPlanetaryCell =
-                relief->planetaryCells->hasAuthoritativeMoltenSurface ||
-                std::ranges::any_of(relief->planetaryCells->cellSurfaceTemperaturesKelvin,
-                                    [solidusTemperatureKelvin](float cellTemperatureKelvin) noexcept {
-                                        return static_cast<double>(cellTemperatureKelvin) > solidusTemperatureKelvin;
-                                    });
+            const std::size_t cellCount = relief->planetaryCells->cellSurfaceTemperaturesKelvin.size();
+            bool anyMoltenPlanetaryCell = relief->planetaryCells->hasAuthoritativeMoltenSurface;
+            if (!anyMoltenPlanetaryCell) {
+                if (scanCache != nullptr && scanCache->valid &&
+                    scanCache->sourceRunIdentity == relief->sourceRunIdentity &&
+                    scanCache->sourceMatterRevision == relief->sourceMatterRevision &&
+                    scanCache->cellCount == cellCount &&
+                    scanCache->solidusTemperatureKelvin == solidusTemperatureKelvin) {
+                    anyMoltenPlanetaryCell = scanCache->anyMoltenPlanetaryCell;
+                } else {
+                    anyMoltenPlanetaryCell = std::ranges::any_of(
+                        relief->planetaryCells->cellSurfaceTemperaturesKelvin,
+                        [solidusTemperatureKelvin](float cellTemperatureKelvin) noexcept {
+                            return static_cast<double>(cellTemperatureKelvin) > solidusTemperatureKelvin;
+                        });
+                    if (scanCache != nullptr) {
+                        *scanCache = CachedAmbientMoltenSkinScan{
+                            .sourceRunIdentity = relief->sourceRunIdentity,
+                            .sourceMatterRevision = relief->sourceMatterRevision,
+                            .cellCount = cellCount,
+                            .solidusTemperatureKelvin = solidusTemperatureKelvin,
+                            .anyMoltenPlanetaryCell = anyMoltenPlanetaryCell,
+                            .valid = true,
+                        };
+                    }
+                }
+            }
             if (!anyMoltenPlanetaryCell) {
                 return uniforms;
             }

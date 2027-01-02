@@ -6,9 +6,9 @@ RWStructuredBuffer<uint> indirectDrawCommands : register(u0, space1);
 RWStructuredBuffer<uint> cullCounters : register(u1, space1);
 ConstantBuffer<ResetGpuIndirectUniforms> resetUniforms : register(b0, space2);
 #else
-ConstantBuffer<ResetGpuIndirectUniforms> resetUniforms;
-RWStructuredBuffer<uint> indirectDrawCommands;
-RWStructuredBuffer<uint> cullCounters;
+[[vk::binding(0, 2)]] ConstantBuffer<ResetGpuIndirectUniforms> resetUniforms;
+[[vk::binding(0, 1)]] RWStructuredBuffer<uint> indirectDrawCommands;
+[[vk::binding(1, 1)]] RWStructuredBuffer<uint> cullCounters;
 #endif
 
 [numthreads(64, 1, 1)]
@@ -24,7 +24,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         indirectDrawCommands[baseWord + 3u] = 0u;
         indirectDrawCommands[baseWord + 4u] = 0u;
     }
-    if (slotIndex == 0u && resetUniforms.countsAndIndices.z != 0u) {
-        cullCounters[0u] = 0u;
+    if (slotIndex < 4u && resetUniforms.countsAndIndices.z != 0u) {
+        cullCounters[slotIndex] = 0u;
     }
 }

@@ -41,12 +41,13 @@ struct VisibilityBufferPipelineSet {
 [[nodiscard]] inline SDL_GPUGraphicsPipeline* acquireVisibilityRasterPipeline(
     const device::GraphicsDevice& graphicsDevice, engine::stringIdentifier::CompileTimeStringIdentifier cacheIdentifier,
     engine::stringIdentifier::CompileTimeStringIdentifier vertexResourcePath, std::uint32_t vertexStorageBufferCount,
-    engine::stringIdentifier::CompileTimeStringIdentifier fragmentResourcePath, SDL_GPUCullMode cullMode) {
+    std::uint32_t vertexUniformBufferCount, engine::stringIdentifier::CompileTimeStringIdentifier fragmentResourcePath,
+    SDL_GPUCullMode cullMode) {
     const device::ShaderLoadSpecification vertexSpecification{
         .resourcePath = vertexResourcePath,
         .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
         .storageBufferCount = vertexStorageBufferCount,
-        .uniformBufferCount = 2U,
+        .uniformBufferCount = vertexUniformBufferCount,
     };
     const device::ShaderLoadSpecification fragmentSpecification{
         .resourcePath = fragmentResourcePath,
@@ -87,7 +88,7 @@ struct VisibilityBufferPipelineSet {
     VisibilityBufferPipelineSet pipelines{};
     pipelines.dynamicVoxelVisibilityPipeline = acquireVisibilityRasterPipeline(
         graphicsDevice, "visibility-buffer-dynamic-voxel",
-        "shader/visibility-buffer/DynamicSurfaceVoxelVisibility.vert", 2U,
+        "shader/visibility-buffer/DynamicSurfaceVoxelVisibility.vert", 3U, 1U,
         "shader/visibility-buffer/VisibilityWriteInstanced.frag", SDL_GPU_CULLMODE_BACK);
 
     pipelines.syncVisibilityDepthPipeline = graphicsDevice.acquireCachedComputePipeline({
@@ -142,7 +143,7 @@ struct VisibilityBufferPipelineSet {
     });
     pipelines.resolveDynamicVoxelPipeline = graphicsDevice.acquireCachedComputePipeline({
         .resourcePath = "shader/visibility-buffer/ResolveDynamicVoxelVisibility.comp",
-        .readOnlyStorageBufferCount = 5U,
+        .readOnlyStorageBufferCount = 4U,
         .readWriteStorageBufferCount = 1U,
         .readOnlyStorageTextureCount = 1U,
         .uniformBufferCount = 2U,

@@ -8,7 +8,7 @@
 
 namespace derivean::render::gpuFluid {
 
-// Matches Slang GpuFluidMeshletCullUniforms (304 bytes = 19 x 16B std140).
+// Matches Slang GpuFluidMeshletCullUniforms (320 bytes = 20 x 16B std140).
 struct alignas(16) GpuFluidMeshletCullUniforms {
     glm::mat4 cullViewProjection{1.0f};
     glm::mat4 hiZViewProjection{1.0f};
@@ -17,9 +17,12 @@ struct alignas(16) GpuFluidMeshletCullUniforms {
     glm::uvec4 hiZDimensionsAndTargetKind{1U, 1U, 1U, gpuFluidKindTranslucent};
     glm::uvec4 bufferOffsetsAndCounts{gpuFluidMeshletTotalCount, 0U, 0U, 0U};
     glm::vec4 hiZViewportOriginAndScaleNormalized{0.0f, 0.0f, 1.0f, 1.0f};
-    glm::vec4 hiZNearFarAndOptions{0.1f, 100000.0f, 0.0f, 0.0f};
+    // x = nearPlaneMeters, y = farPlaneMeters, z = hiZEnabled (0 or 1), w = depthBias.
+    glm::vec4 hiZNearFarAndOptions{0.1f, 100000.0f, 0.0f, 2.0e-5f};
+    // xyz = currentEyeProjectedMeters - hiZReferenceEyeProjectedMeters, w = guardBandPixels.
+    glm::vec4 hiZEyeDeltaAndGuardBandPixels{0.0f, 0.0f, 0.0f, 0.0f};
 };
 
-static_assert(sizeof(GpuFluidMeshletCullUniforms) == 304U && alignof(GpuFluidMeshletCullUniforms) == 16U);
+static_assert(sizeof(GpuFluidMeshletCullUniforms) == 320U && alignof(GpuFluidMeshletCullUniforms) == 16U);
 
 } // namespace derivean::render::gpuFluid

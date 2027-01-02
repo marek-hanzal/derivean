@@ -6,23 +6,21 @@
 #ifdef DERIVEAN_DXIL
 Texture2D<uint2> visibilityPayloadTexture : register(t0, space0);
 ByteAddressBuffer visibilityDepthBuffer : register(t1, space0);
-ByteAddressBuffer visibilityDrawRecords : register(t2, space0);
-ByteAddressBuffer dynamicVoxels : register(t3, space0);
-ByteAddressBuffer boulderVertices : register(t4, space0);
-ByteAddressBuffer boulderIndices : register(t5, space0);
+ByteAddressBuffer dynamicVoxels : register(t2, space0);
+ByteAddressBuffer boulderVertices : register(t3, space0);
+ByteAddressBuffer boulderIndices : register(t4, space0);
 RWStructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer : register(u0, space1);
 ConstantBuffer<VisibilityCameraFrameUniforms> cameraFrame : register(b0, space2);
 ConstantBuffer<PlanetSurfaceUniforms> uniforms : register(b1, space2);
 #else
-ConstantBuffer<VisibilityCameraFrameUniforms> cameraFrame;
-ConstantBuffer<PlanetSurfaceUniforms> uniforms;
-StructuredBuffer<uint> visibilityDepthBuffer;
-StructuredBuffer<VisibilityDrawRecord> visibilityDrawRecords;
-StructuredBuffer<float4> dynamicVoxels;
-StructuredBuffer<float4> boulderVertices;
-StructuredBuffer<uint> boulderIndices;
-RWStructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer;
-Texture2D<uint2> visibilityPayloadTexture;
+[[vk::binding(0, 2)]] ConstantBuffer<VisibilityCameraFrameUniforms> cameraFrame;
+[[vk::binding(1, 2)]] ConstantBuffer<PlanetSurfaceUniforms> uniforms;
+[[vk::binding(0, 0)]] Texture2D<uint2> visibilityPayloadTexture;
+[[vk::binding(1, 0)]] StructuredBuffer<uint> visibilityDepthBuffer;
+[[vk::binding(2, 0)]] StructuredBuffer<float4> dynamicVoxels;
+[[vk::binding(3, 0)]] StructuredBuffer<float4> boulderVertices;
+[[vk::binding(4, 0)]] StructuredBuffer<uint> boulderIndices;
+[[vk::binding(0, 1)]] RWStructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer;
 #endif
 
 uint loadDynamicVoxelDepthBits(uint pixelLinearIndex) {
@@ -30,14 +28,6 @@ uint loadDynamicVoxelDepthBits(uint pixelLinearIndex) {
     return visibilityDepthBuffer.Load(pixelLinearIndex * 4u);
 #else
     return visibilityDepthBuffer[pixelLinearIndex];
-#endif
-}
-
-VisibilityDrawRecord loadDynamicVoxelDrawRecord(uint drawIdentifier) {
-#ifdef DERIVEAN_DXIL
-    return visibilityDrawRecords.Load<VisibilityDrawRecord>(drawIdentifier * 16u);
-#else
-    return visibilityDrawRecords[drawIdentifier];
 #endif
 }
 
@@ -83,7 +73,6 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float linearViewDepthMeters = convertVisibilityDepthToLinearMeters(
         asfloat(depthBits), cameraFrame.viewLookAndNearPlaneMeters.w, cameraFrame.viewRightScaledAndFarPlaneMeters.w);
 
-    const VisibilityDrawRecord drawRecord = loadDynamicVoxelDrawRecord(dispatch.payload.x & visibilityDrawIdentifierMask);
     const uint primitiveMask = (1u << dynamicVoxelPrimitiveBitCount) - 1u;
     const uint primitiveIdentifier = dispatch.payload.y & primitiveMask;
     const uint instanceIndex = dispatch.payload.y >> dynamicVoxelPrimitiveBitCount;
@@ -94,7 +83,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float4 recordWord2 = loadDynamicVoxelRecordWord(recordWordBase + 2u);
     const float4 recordWord3 = loadDynamicVoxelRecordWord(recordWordBase + 3u);
 
-    const uint baseIndex = drawRecord.firstIndexOffset + 3u * primitiveIdentifier;
+    const uint baseIndex = asuint(recordWord3.y) + 3u * primitiveIdentifier;
     const uint indexZero = loadDynamicBoulderIndex(baseIndex);
     const uint indexOne = loadDynamicBoulderIndex(baseIndex + 1u);
     const uint indexTwo = loadDynamicBoulderIndex(baseIndex + 2u);

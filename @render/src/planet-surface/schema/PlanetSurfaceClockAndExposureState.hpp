@@ -21,6 +21,16 @@ struct CachedSurfaceWeatheringReliefBounds {
     bool valid = false;
 };
 
+// Cached planetary molten-cell presence scan keyed on run identity, matter revision, cell count, and solidus threshold.
+struct CachedAmbientMoltenSkinScan {
+    std::uint64_t sourceRunIdentity = 0U;
+    std::uint64_t sourceMatterRevision = 0U;
+    std::size_t cellCount = 0U;
+    double solidusTemperatureKelvin = 0.0;
+    bool anyMoltenPlanetaryCell = false;
+    bool valid = false;
+};
+
 // Per-renderer frame timing, landing generation commitment, and physical exposure adaptation clock state.
 struct PlanetSurfaceClockAndExposureState {
     std::uint64_t currentLandingGeneration = 0U;
@@ -34,6 +44,7 @@ struct PlanetSurfaceClockAndExposureState {
     CameraExposureAdaptationState exposureAdaptation{};
     detail::CachedSurfaceExposureMetering cachedExposureMetering{};
     CachedSurfaceWeatheringReliefBounds cachedWeatheringReliefBounds{};
+    CachedAmbientMoltenSkinScan cachedAmbientMoltenSkinScan{};
     std::chrono::steady_clock::time_point displayClockOrigin{};
     bool hasDisplayClockOrigin = false;
     std::chrono::steady_clock::time_point lastExposureFrameTimestamp{};

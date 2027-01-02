@@ -32,6 +32,7 @@ constexpr GpuContractSuite suites[]{
     {"surface-flow-stress", "surfaceFlowStress", runDeviceContract<verifySurfaceFlowStress>},
     {"flight-2000ms", "flight2000MetersPerSecond", runDeviceContract<verifyHighSpeedFlight2000MetersPerSecond>},
     {"gpu-meshlets-hiz-fluid", "gpuMeshletsHiZFluid", runDeviceContract<verifyGpuMeshletsHiZFluidGpu>},
+    {"gpu-driven-indirect", "gpuDrivenIndirect", runDeviceContract<verifyGpuDrivenIndirectGpu>},
     {"renderer-performance", "rendererPerformance", runDeviceContract<verifyRendererPerformance>},
     {"solar-optics", "solarOptics", runDeviceContract<verifySolarOptics>},
     {"self-healing-cache", "selfHealingCache", runDeviceContract<verifySelfHealingChunkCacheAndCullingBounds>},

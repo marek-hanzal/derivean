@@ -16,21 +16,28 @@ struct AdaptiveTerrainFrameSlot {
     SDL_GPUBuffer* nodeDecisionsBuffer = nullptr;
     SDL_GPUBuffer* leafPatchNodesBuffer = nullptr;
     SDL_GPUBuffer* quadtreeCountersBuffer = nullptr;
+    SDL_GPUBuffer* indirectDispatchBufferEven = nullptr;
+    SDL_GPUBuffer* indirectDispatchBufferOdd = nullptr;
     SDL_GPUBuffer* patchVerticesBuffer = nullptr;
 
     [[nodiscard]] bool isComplete() const noexcept {
         return nodeQueueBufferA != nullptr && nodeQueueBufferB != nullptr && nodeDecisionsBuffer != nullptr &&
-               leafPatchNodesBuffer != nullptr && quadtreeCountersBuffer != nullptr && patchVerticesBuffer != nullptr;
+               leafPatchNodesBuffer != nullptr && quadtreeCountersBuffer != nullptr &&
+               indirectDispatchBufferEven != nullptr && indirectDispatchBufferOdd != nullptr &&
+               patchVerticesBuffer != nullptr;
     }
 };
 
 struct AdaptiveTerrainResources {
     std::array<AdaptiveTerrainFrameSlot, adaptiveTerrainFrameSlotCount> frameSlots{};
     SDL_GPUBuffer* staticPatchIndexBuffer = nullptr;
+    SDL_GPUBuffer* dummyIndirectDispatchBuffer = nullptr;
+    SDL_GPUTexture* fallbackHiZTexture = nullptr;
     std::size_t allocatedGpuBytes = 0U;
 
     [[nodiscard]] bool isComplete() const noexcept {
-        if (staticPatchIndexBuffer == nullptr) {
+        if (staticPatchIndexBuffer == nullptr || dummyIndirectDispatchBuffer == nullptr ||
+            fallbackHiZTexture == nullptr) {
             return false;
         }
         for (const AdaptiveTerrainFrameSlot& slot : frameSlots) {

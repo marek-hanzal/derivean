@@ -112,7 +112,7 @@ struct GpuFluidPipelineSet {
     pipelines.cullMeshletsPipeline = graphicsDevice.acquireCachedComputePipeline({
         .resourcePath = "shader/gpu-fluid/CullGpuFluidMeshlets.comp",
         .readOnlyStorageBufferCount = 1U,
-        .readWriteStorageBufferCount = 2U,
+        .readWriteStorageBufferCount = 3U,
         .uniformBufferCount = 1U,
         .threadCountX = 64U,
         .threadCountY = 1U,

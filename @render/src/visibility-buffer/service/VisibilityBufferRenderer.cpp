@@ -1,5 +1,5 @@
-// Cohesive RAII GPU service (332 lines): owns portable 32-bit Visibility Buffer targets, shared Reversed-Z Hi-Z
-// occlusion pyramid, draw-metadata upload, analytical compute resolve dispatch, and deferred fullscreen shading.
+// Cohesive RAII GPU service (287 lines): owns portable 32-bit Visibility Buffer targets, shared Reversed-Z Hi-Z
+// occlusion pyramid, analytical compute resolve dispatch, and deferred fullscreen shading.
 #include "visibility-buffer/service/VisibilityBufferRenderer.hpp"
 
 #include "device/fn/GpuCommandCounters.hpp"
@@ -33,7 +33,6 @@ bool VisibilityBufferRenderer::initialize(const device::GraphicsDevice& graphics
         release();
         return false;
     }
-    scratchDrawRecords_.reserve(initialVisibilityDrawRecordCapacity);
     return true;
 }
 
@@ -41,21 +40,9 @@ void VisibilityBufferRenderer::release() noexcept {
     detail::releaseVisibilityBufferResources(device_, resources_);
     detail::releaseHiZPyramidResources(device_, hiZResources_);
     fallbackTextures_.release(device_);
-    if (device_ != nullptr) {
-        if (drawRecordTransferBuffer_ != nullptr) {
-            SDL_ReleaseGPUTransferBuffer(device_, drawRecordTransferBuffer_);
-        }
-        if (drawRecordStorageBuffer_ != nullptr) {
-            SDL_ReleaseGPUBuffer(device_, drawRecordStorageBuffer_);
-        }
-    }
     device_ = nullptr;
     linearClampSampler_ = nearestClampSampler_ = nullptr;
     pipelines_ = {};
-    drawRecordStorageBuffer_ = nullptr;
-    drawRecordTransferBuffer_ = nullptr;
-    drawRecordCapacityCount_ = uploadedDrawRecordCount_ = 0U;
-    scratchDrawRecords_.clear();
     lastVisibilityPassEncodeMilliseconds_ = lastResolvePassEncodeMilliseconds_ =
         lastDeferredShadingEncodeMilliseconds_ = 0.0;
 }
@@ -88,43 +75,11 @@ bool VisibilityBufferRenderer::ensureSurfelWinnerBuffer() noexcept {
     return detail::ensureVisibilitySurfelWinnerBufferAllocated(device_, resources_);
 }
 
-bool VisibilityBufferRenderer::uploadDrawRecords(SDL_GPUCommandBuffer* commandBuffer,
-                                                 std::span<const VisibilityDrawRecord> drawRecords) noexcept {
-    uploadedDrawRecordCount_ = 0U;
+bool VisibilityBufferRenderer::initializeFallbackTexturesOnce(SDL_GPUCommandBuffer* commandBuffer) noexcept {
     if (device_ == nullptr || commandBuffer == nullptr) {
         return false;
     }
-    if (!fallbackTextures_.initializeOnce(device_, commandBuffer)) {
-        return false;
-    }
-    const std::uint32_t recordCount =
-        static_cast<std::uint32_t>(std::min<std::size_t>(drawRecords.size(), maximumVisibilityDrawRecordCapacity));
-    if (recordCount == 0U) {
-        return true;
-    }
-    if (!detail::ensureVisibilityDrawRecordBufferCapacity(device_, recordCount, drawRecordStorageBuffer_,
-                                                          drawRecordTransferBuffer_, drawRecordCapacityCount_)) {
-        return false;
-    }
-    const std::uint32_t byteCount = recordCount * static_cast<std::uint32_t>(sizeof(VisibilityDrawRecord));
-    void* mappedPointer = SDL_MapGPUTransferBuffer(device_, drawRecordTransferBuffer_, true);
-    if (mappedPointer == nullptr) {
-        return false;
-    }
-    std::memcpy(mappedPointer, drawRecords.data(), byteCount);
-    SDL_UnmapGPUTransferBuffer(device_, drawRecordTransferBuffer_);
-
-    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
-    if (copyPass == nullptr) {
-        return false;
-    }
-    const SDL_GPUTransferBufferLocation sourceLocation{drawRecordTransferBuffer_, 0U};
-    const SDL_GPUBufferRegion destinationRegion{drawRecordStorageBuffer_, 0U, byteCount};
-    SDL_UploadToGPUBuffer(copyPass, &sourceLocation, &destinationRegion, true);
-    SDL_EndGPUCopyPass(copyPass);
-
-    uploadedDrawRecordCount_ = recordCount;
-    return true;
+    return fallbackTextures_.initializeOnce(device_, commandBuffer);
 }
 
 SDL_GPURenderPass* VisibilityBufferRenderer::beginVisibilityPassWithLoadOp(SDL_GPUCommandBuffer* commandBuffer,
@@ -256,9 +211,9 @@ bool VisibilityBufferRenderer::recordResolveVisibilitySurfacePass(
         detail::computeVisibilityGroupCount(cameraFrameUniforms.viewportExtentAndReserved.x);
     const std::uint32_t groupCountY =
         detail::computeVisibilityGroupCount(cameraFrameUniforms.viewportExtentAndReserved.y);
-    detail::dispatchActiveVisibilityChannelResolves(
-        commandBuffer, computePass, pipelines_, resources_, fallbackTextures_, linearClampSampler_,
-        drawRecordStorageBuffer_, uploadedDrawRecordCount_, channelBindings, groupCountX, groupCountY);
+    detail::dispatchActiveVisibilityChannelResolves(commandBuffer, computePass, pipelines_, resources_,
+                                                    fallbackTextures_, linearClampSampler_, channelBindings,
+                                                    groupCountX, groupCountY);
     SDL_EndGPUComputePass(computePass);
     lastResolvePassEncodeMilliseconds_ =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();

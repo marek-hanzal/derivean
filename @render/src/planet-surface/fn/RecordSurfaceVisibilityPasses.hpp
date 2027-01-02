@@ -8,6 +8,7 @@
 #include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"
 #include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
 #include "surface-chart/constant/SurfaceChartResolution.hpp"
+#include "visibility-buffer/fn/HierarchicalDepthPyramidHelpers.hpp"
 #include "visibility-buffer/schema/VisibilityChannelBindings.hpp"
 #include "visibility-buffer/schema/VisibilityFrameUniforms.hpp"
 #include "visibility-buffer/service/VisibilityBufferRenderer.hpp"
@@ -19,9 +20,9 @@
 
 namespace derivean::render::world {
 
-// Encodes GPU fluid culling, unified Adaptive GPU Terrain + Opaque Fluid + Dynamic Voxel Reversed-Z hardware
-// Visibility Buffer rasterization, Reversed-Z Hi-Z pyramid build, translucent fluid Hi-Z cull, and analytical
-// per-channel compute surface resolve.
+// Encodes GPU fluid culling (previous-frame Hi-Z for opaque fluid + current-frame Hi-Z for translucent fluid), unified
+// Adaptive GPU Terrain + Opaque Fluid + Dynamic Voxel single-indirect-draw Reversed-Z Visibility Buffer rasterization,
+// Reversed-Z Hi-Z pyramid build, and analytical per-channel compute surface resolve.
 [[nodiscard]] inline bool recordSurfaceVisibilityPasses(
     const PlanetSurfacePassInputs& inputs, const PlanetSurfaceUniforms& surfaceUniforms,
     const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms, std::uint32_t resolvedDepthWidthPixels,
@@ -48,14 +49,31 @@ namespace derivean::render::world {
     }
     if (inputs.gpuFluidRenderer != nullptr &&
         (hasOpaqueFluid || inputs.gpuFluidRenderer->hasDrawableTranslucentFluid())) {
-        if (!inputs.gpuFluidRenderer->cullOpaqueFluid(inputs.commandBuffer, surfaceUniforms,
-                                                      planetSurfaceCameraNearPlaneMeters, farPlaneMeters)) {
+        const bool previousHiZValid = visibilityRenderer.hasValidPreviousHiZ(
+            currentFrameIdentity, currentEyeProjectedMeters, currentCameraLookUnit, activeRenderViewport,
+            resolvedDepthWidthPixels, resolvedDepthHeightPixels);
+        float opaqueHiZGuardBandPixels = 6.0f;
+        if (previousHiZValid) {
+            const std::uint32_t activeViewportHeightPixels = (activeRenderViewport && activeRenderViewport->h > 0)
+                                                                 ? static_cast<std::uint32_t>(activeRenderViewport->h)
+                                                                 : resolvedDepthHeightPixels;
+            float unusedEyeDisplacementMeters = 0.0f;
+            opaqueHiZGuardBandPixels = visibilityBuffer::detail::computeTemporalHiZGuardBandPixels(
+                currentEyeProjectedMeters, visibilityRenderer.hiZPreviousEyeProjectedMeters(), currentCameraLookUnit,
+                visibilityRenderer.hiZPreviousCameraLookUnit(), activeViewportHeightPixels,
+                unusedEyeDisplacementMeters);
+        }
+        if (!inputs.gpuFluidRenderer->cullOpaqueFluid(
+                inputs.commandBuffer, surfaceUniforms, planetSurfaceCameraNearPlaneMeters, farPlaneMeters,
+                previousHiZValid, visibilityRenderer.hiZPyramidTexture(), visibilityRenderer.hiZWidthPixels(),
+                visibilityRenderer.hiZHeightPixels(), visibilityRenderer.hiZPyramidMipCount(),
+                visibilityRenderer.hiZPreviousViewProjectionMatrix(),
+                visibilityRenderer.hiZPreviousEyeProjectedMeters(), opaqueHiZGuardBandPixels,
+                visibilityRenderer.hiZPreviousViewport())) {
             return false;
         }
     }
 
-    auto& drawRecords = visibilityRenderer.scratchDrawRecords();
-    drawRecords.clear();
     visibilityBuffer::VisibilityChannelBindings channelBindings{};
     channelBindings.liveMesoTilePoolBindings = inputs.liveMesoTilePoolBindings;
 
@@ -72,16 +90,14 @@ namespace derivean::render::world {
         inputs.gpuFluidRenderer->attachOpaqueVisibilityChannelBindings(
             channelBindings, inputs.adaptiveTerrainRenderer->staticPatchIndexBuffer());
     }
-    std::uint32_t dynamicVoxelFirstDrawIdentifier = 0U;
     if (hasDynamicVoxels && inputs.dynamicVoxelRenderer != nullptr) {
-        dynamicVoxelFirstDrawIdentifier =
-            inputs.dynamicVoxelRenderer->collectVisibilityDraws(drawRecords, channelBindings);
+        inputs.dynamicVoxelRenderer->attachVisibilityChannelBindings(channelBindings);
     }
     if (channelBindings.activeChannelMask == 0U) {
         return true;
     }
 
-    if (!visibilityRenderer.uploadDrawRecords(inputs.commandBuffer, drawRecords)) {
+    if (!visibilityRenderer.initializeFallbackTexturesOnce(inputs.commandBuffer)) {
         return false;
     }
     const auto visibilityStarted = std::chrono::steady_clock::now();
@@ -100,8 +116,7 @@ namespace derivean::render::world {
     }
     if (hasDynamicVoxels && inputs.dynamicVoxelRenderer != nullptr) {
         inputs.dynamicVoxelRenderer->drawVisibility(visibilityPass, inputs.commandBuffer, surfaceUniforms,
-                                                    visibilityRenderer.pipelines().dynamicVoxelVisibilityPipeline,
-                                                    dynamicVoxelFirstDrawIdentifier);
+                                                    visibilityRenderer.pipelines().dynamicVoxelVisibilityPipeline);
     }
     SDL_EndGPURenderPass(visibilityPass);
 

@@ -14,7 +14,8 @@
 
 namespace derivean::render::interfaceBackend {
 
-// RAII SDL_GPU backend implementing Rml::RenderInterface with batched pre-pass uploads.
+// RAII SDL_GPU backend implementing Rml::RenderInterface with persistent resident geometry slabs and per-frame
+// coalesced draw batching (eliminates per-frame buffer allocation churn and collapses consecutive compatible UI draws).
 class InterfaceRenderBackend final : public Rml::RenderInterface {
   public:
     explicit InterfaceRenderBackend(InterfaceResourceFunctions resources = {}) noexcept : resources_(resources) {
@@ -63,10 +64,27 @@ class InterfaceRenderBackend final : public Rml::RenderInterface {
     static_assert(sizeof(Rml::CompiledGeometryHandle) == sizeof(std::uint64_t));
     static_assert(sizeof(Rml::TextureHandle) == sizeof(std::uint64_t));
 
+    struct FreeByteRange {
+        std::uint32_t offset = 0U;
+        std::uint32_t size = 0U;
+    };
+
+    struct DeferredResidentRangeRelease {
+        std::uint64_t slabGeneration = 0U;
+        std::uint32_t vertexOffset = 0U;
+        std::uint32_t vertexSize = 0U;
+        std::uint32_t indexOffset = 0U;
+        std::uint32_t indexSize = 0U;
+    };
+
     struct CompiledGpuGeometry {
-        SDL_GPUBuffer* vertexBuffer = nullptr;
-        SDL_GPUBuffer* indexBuffer = nullptr;
-        std::uint32_t indexCount = 0;
+        std::vector<Rml::Vertex> vertices;
+        std::vector<std::uint32_t> indices;
+        std::uint64_t slabGeneration = 0U;
+        std::uint32_t residentVertexByteOffset = 0U;
+        std::uint32_t residentVertexByteCount = 0U;
+        std::uint32_t residentIndexByteOffset = 0U;
+        std::uint32_t residentIndexByteCount = 0U;
         bool isUploaded = false;
     };
 
@@ -78,23 +96,26 @@ class InterfaceRenderBackend final : public Rml::RenderInterface {
     struct PendingBufferUpload {
         SDL_GPUBuffer* destinationBuffer = nullptr;
         CompiledGpuGeometryHandle resourceHandle{};
-        std::uint32_t sourceByteOffset = 0;
-        std::uint32_t byteCount = 0;
+        std::uint32_t sourceByteOffset = 0U;
+        std::uint32_t destinationByteOffset = 0U;
+        std::uint32_t byteCount = 0U;
     };
 
     struct PendingTextureUpload {
         SDL_GPUTexture* destinationTexture = nullptr;
         CompiledGpuTextureHandle resourceHandle{};
-        std::uint32_t sourceByteOffset = 0;
-        std::uint32_t byteCount = 0;
-        std::uint32_t widthPixels = 0;
-        std::uint32_t heightPixels = 0;
+        std::uint32_t sourceByteOffset = 0U;
+        std::uint32_t byteCount = 0U;
+        std::uint32_t widthPixels = 0U;
+        std::uint32_t heightPixels = 0U;
     };
 
     struct RecordedDrawCommand {
         SDL_GPUBuffer* vertexBuffer = nullptr;
         SDL_GPUBuffer* indexBuffer = nullptr;
-        std::uint32_t indexCount = 0;
+        std::uint32_t vertexByteOffset = 0U;
+        std::uint32_t indexByteOffset = 0U;
+        std::uint32_t indexCount = 0U;
         SDL_GPUTexture* textureHandle = nullptr;
         float hasTextureFlag = 0.0f;
         float translationX = 0.0f;
@@ -104,8 +125,24 @@ class InterfaceRenderBackend final : public Rml::RenderInterface {
         bool requiresPendingUploads = false;
     };
 
-    bool canQueueUpload(std::size_t byteCount) const noexcept;
-    bool recordPendingUploads(SDL_GPUCommandBuffer* commandBuffer);
+    struct BatchedDrawCommand {
+        std::uint32_t firstIndex = 0U;
+        std::uint32_t indexCount = 0U;
+        SDL_GPUTexture* textureHandle = nullptr;
+        float hasTextureFlag = 0.0f;
+        float translationX = 0.0f;
+        float translationY = 0.0f;
+        glm::mat4 projectionMatrix{1.0f};
+        SDL_Rect scissorRectangle{};
+    };
+
+    [[nodiscard]] bool canQueueUpload(std::size_t byteCount) const noexcept;
+    [[nodiscard]] bool allocateResidentGeometrySlots(std::uint32_t vertexByteCount, std::uint32_t indexByteCount,
+                                                     std::uint32_t& vertexOffsetOut, std::uint32_t& indexOffsetOut);
+    [[nodiscard]] bool rebuildResidentSlabs(std::uint32_t minimumVertexCapacityBytes,
+                                            std::uint32_t minimumIndexCapacityBytes);
+    [[nodiscard]] bool ensureBatchedFrameBuffers(std::uint32_t requiredVertexBytes, std::uint32_t requiredIndexBytes);
+    [[nodiscard]] bool recordFrameUploads(SDL_GPUCommandBuffer* commandBuffer, bool& batchedUploadSucceededOut);
     void clearPendingUploads() noexcept;
     void releaseDeferredResources() noexcept;
 
@@ -115,10 +152,29 @@ class InterfaceRenderBackend final : public Rml::RenderInterface {
     SDL_GPUSampler* linearSampler_ = nullptr;
     SDL_GPUTexture* fallbackWhiteTexture_ = nullptr;
     SDL_GPUTransferBuffer* stagingTransferBuffer_ = nullptr;
-    std::uint32_t stagingCapacityBytes_ = 0;
+    std::uint32_t stagingCapacityBytes_ = 0U;
+
+    SDL_GPUBuffer* residentVertexBuffer_ = nullptr;
+    SDL_GPUBuffer* residentIndexBuffer_ = nullptr;
+    std::uint32_t residentVertexCapacityBytes_ = 0U;
+    std::uint32_t residentIndexCapacityBytes_ = 0U;
+    std::uint64_t residentSlabGeneration_ = 0U;
+    std::vector<FreeByteRange> freeResidentVertexRanges_;
+    std::vector<FreeByteRange> freeResidentIndexRanges_;
+    std::vector<DeferredResidentRangeRelease> deferredFreeResidentRanges_;
+
+    SDL_GPUBuffer* batchedVertexBuffer_ = nullptr;
+    SDL_GPUBuffer* batchedIndexBuffer_ = nullptr;
+    std::uint32_t batchedVertexCapacityBytes_ = 0U;
+    std::uint32_t batchedIndexCapacityBytes_ = 0U;
+    std::vector<Rml::Vertex> batchedVertices_;
+    std::vector<std::uint32_t> batchedIndices_;
+    std::vector<BatchedDrawCommand> batchedDrawCommands_;
+
     bool uploadBatchRecorded_ = false;
     bool textureGenerationFailed_ = false;
     bool geometryCompilationFailed_ = false;
+    bool releasedGeometrySinceSubmission_ = false;
 
     std::vector<std::uint8_t> pendingBufferBytes_;
     std::vector<PendingBufferUpload> pendingBufferUploads_;
@@ -128,10 +184,13 @@ class InterfaceRenderBackend final : public Rml::RenderInterface {
     std::vector<SDL_GPUBuffer*> deferredReleaseBuffers_;
     std::vector<SDL_GPUTexture*> deferredReleaseTextures_;
 
-    std::uint32_t viewportWidthPixels_ = 1;
-    std::uint32_t viewportHeightPixels_ = 1;
+    std::uint32_t viewportWidthPixels_ = 1U;
+    std::uint32_t viewportHeightPixels_ = 1U;
     glm::mat4 projectionMatrix_{1.0f};
+    glm::mat4 elementTransform_{1.0f};
     glm::mat4 activeProjectionMatrix_{1.0f};
+    bool hasCustomTransform_ = false;
+    bool hasAffineTransform_ = true;
     bool scissorEnabled_ = false;
     SDL_Rect activeScissorRectangle_{};
 

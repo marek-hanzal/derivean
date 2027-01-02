@@ -1,6 +1,7 @@
 #pragma once
 
 #include "adaptive-terrain/constant/AdaptiveTerrainConstants.hpp"
+#include "adaptive-terrain/schema/AdaptiveTerrainHiZCullingInputs.hpp"
 #include "adaptive-terrain/schema/AdaptiveTerrainPipelineSet.hpp"
 #include "adaptive-terrain/schema/AdaptiveTerrainResources.hpp"
 #include "meso-evolution/schema/LiveMesoSurfaceTilePoolBindings.hpp"
@@ -34,7 +35,8 @@ class AdaptiveTerrainRenderer {
     [[nodiscard]] bool prepareAndBuildFrame(
         SDL_GPUCommandBuffer* commandBuffer, const world::PlanetSurfaceUniforms& surfaceUniforms,
         const terrain::sparseSdf::SparseSdfGridUniforms& gridUniforms, SDL_GPUBuffer* columnContextClipmapBuffer,
-        const terrain::meso_evolution::LiveMesoSurfaceTilePoolBindings& liveMesoBindings, double planetRadiusMeters,
+        const terrain::meso_evolution::LiveMesoSurfaceTilePoolBindings& liveMesoBindings,
+        const AdaptiveTerrainHiZCullingInputs& hiZCullingInputs, double planetRadiusMeters,
         float verticalFieldOfViewRadians, std::uint32_t viewportHeightPixels, float observerAltitudeMeters) noexcept;
 
     void drawVisibility(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
@@ -73,17 +75,23 @@ class AdaptiveTerrainRenderer {
         return lastBuildEncodeMilliseconds_;
     }
 
+    [[nodiscard]] bool usedPreviousFrameHiZThisFrame() const noexcept {
+        return usedPreviousFrameHiZThisFrame_;
+    }
+
   private:
     [[nodiscard]] bool ensureResourcesUploaded(SDL_GPUCommandBuffer* commandBuffer) noexcept;
     void releaseBufferResources() noexcept;
 
     SDL_GPUDevice* device_ = nullptr;
+    SDL_GPUSampler* nearestClampSampler_ = nullptr;
     AdaptiveTerrainResources resources_{};
     AdaptiveTerrainPipelineSet pipelines_{};
     std::uint32_t activeFrameSlotIndex_ = 0U;
     bool staticResourcesUploaded_ = false;
     bool pendingStaticUpload_ = false;
     bool readyForCurrentFrame_ = false;
+    bool usedPreviousFrameHiZThisFrame_ = false;
     double lastBuildEncodeMilliseconds_ = 0.0;
 };
 

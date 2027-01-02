@@ -8,7 +8,9 @@
 #include "surface-relief/schema/SurfaceRelief.hpp"
 
 #include <SDL3/SDL_gpu.h>
+#include <SDL3/SDL_rect.h>
 #include <cstdint>
+#include <optional>
 
 namespace derivean::core {
 class WorkQueue;
@@ -39,6 +41,10 @@ namespace sparseSdf {
 class SparseSignedDistanceRenderer;
 }
 
+namespace visibilityBuffer {
+class VisibilityBufferRenderer;
+}
+
 namespace world {
 
 class DynamicSurfaceVoxelRenderer;
@@ -60,6 +66,7 @@ struct PlanetSurfaceUploadInputs {
     gpuSurfels::GpuSurfelRenderer* gpuSurfelRenderer = nullptr;
     DynamicSurfaceVoxelRenderer* dynamicVoxelRenderer = nullptr;
     VolumetricPlumeRenderer* volumetricPlumeRenderer = nullptr;
+    const visibilityBuffer::VisibilityBufferRenderer* visibilityBufferRenderer = nullptr;
     const engine::surfaceExplorer::SurfaceExplorer* explorer = nullptr;
     const engine::surfaceExplorer::SurfaceExplorerView* explorerView = nullptr;
     const engine::surfaceExplorer::SurfaceRelief* relief = nullptr;
@@ -68,6 +75,9 @@ struct PlanetSurfaceUploadInputs {
     double radiusMeters = 0.0;
     float verticalFieldOfViewRadians = 1.04719755f;
     std::uint32_t viewportHeightPixels = 720U;
+    std::uint32_t depthTargetWidthPixels = 0U;
+    std::uint32_t depthTargetHeightPixels = 0U;
+    std::optional<SDL_Rect> activeSceneViewport{};
     const PlanetSurfaceDrawOptions* drawOptions = nullptr;
 };
 

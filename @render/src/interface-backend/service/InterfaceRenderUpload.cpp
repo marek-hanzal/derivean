@@ -1,6 +1,9 @@
+// Cohesive HUD GPU upload and deferred resource lifecycle unit (258 lines): combines resident slab, texture, and
+// coalesced frame batch uploads into one staging map/copy pass and reclaims deferred slab byte ranges cleanly.
 #include "interface-backend/service/InterfaceRenderBackend.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <limits>
 
@@ -8,6 +11,8 @@ namespace derivean::render::interfaceBackend {
 namespace {
 
 constexpr std::size_t maximumTransferBytes = std::numeric_limits<std::uint32_t>::max();
+constexpr std::uint32_t initialBatchedVertexBufferBytes = 128U * 1024U;
+constexpr std::uint32_t initialBatchedIndexBufferBytes = 64U * 1024U;
 
 template <typename Upload, typename Resources>
 void discardReleasedUploads(std::vector<std::uint8_t>& bytes, std::vector<Upload>& uploads,
@@ -15,7 +20,7 @@ void discardReleasedUploads(std::vector<std::uint8_t>& bytes, std::vector<Upload
     std::erase_if(uploads, [&](const Upload& upload) noexcept {
         return !liveResources.contains(upload.resourceHandle);
     });
-    std::uint32_t nextOffset = 0;
+    std::uint32_t nextOffset = 0U;
     for (Upload& upload : uploads) {
         if (upload.sourceByteOffset != nextOffset) {
             std::memmove(bytes.data() + nextOffset, bytes.data() + upload.sourceByteOffset, upload.byteCount);
@@ -28,25 +33,100 @@ void discardReleasedUploads(std::vector<std::uint8_t>& bytes, std::vector<Upload
     }
 }
 
+template <typename RangeVector>
+bool tryReturnCoalescedFreeByteRange(RangeVector& freeRanges, std::uint32_t offset, std::uint32_t size) noexcept {
+    if (size == 0U) {
+        return true;
+    }
+    auto insertPosition = std::lower_bound(freeRanges.begin(), freeRanges.end(), offset,
+                                           [](const auto& range, std::uint32_t targetOffset) noexcept {
+                                               return range.offset < targetOffset;
+                                           });
+    if (insertPosition != freeRanges.begin()) {
+        auto previous = std::prev(insertPosition);
+        if (previous->offset + previous->size == offset) {
+            previous->size += size;
+            if (insertPosition != freeRanges.end() && previous->offset + previous->size == insertPosition->offset) {
+                previous->size += insertPosition->size;
+                freeRanges.erase(insertPosition);
+            }
+            return true;
+        }
+    }
+    if (insertPosition != freeRanges.end() && offset + size == insertPosition->offset) {
+        insertPosition->offset = offset;
+        insertPosition->size += size;
+        return true;
+    }
+    try {
+        freeRanges.insert(insertPosition, {offset, size});
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
 } // namespace
 
 bool InterfaceRenderBackend::canQueueUpload(std::size_t byteCount) const noexcept {
     return byteCount <= maximumTransferBytes - pendingBufferBytes_.size() - pendingTextureBytes_.size();
 }
 
-bool InterfaceRenderBackend::recordPendingUploads(SDL_GPUCommandBuffer* commandBuffer) {
+bool InterfaceRenderBackend::ensureBatchedFrameBuffers(std::uint32_t requiredVertexBytes,
+                                                       std::uint32_t requiredIndexBytes) {
+    if (requiredVertexBytes > batchedVertexCapacityBytes_) {
+        const std::uint32_t nextCapacity =
+            std::bit_ceil(std::max(requiredVertexBytes, initialBatchedVertexBufferBytes));
+        SDL_GPUBufferCreateInfo vertexCreateDescription{SDL_GPU_BUFFERUSAGE_VERTEX, nextCapacity, 0U};
+        SDL_GPUBuffer* replacement = resources_.createBuffer(gpuDevice_, &vertexCreateDescription);
+        if (replacement == nullptr) {
+            return false;
+        }
+        if (batchedVertexBuffer_ != nullptr) {
+            deferredReleaseBuffers_.push_back(batchedVertexBuffer_);
+        }
+        batchedVertexBuffer_ = replacement;
+        batchedVertexCapacityBytes_ = nextCapacity;
+    }
+    if (requiredIndexBytes > batchedIndexCapacityBytes_) {
+        const std::uint32_t nextCapacity = std::bit_ceil(std::max(requiredIndexBytes, initialBatchedIndexBufferBytes));
+        SDL_GPUBufferCreateInfo indexCreateDescription{SDL_GPU_BUFFERUSAGE_INDEX, nextCapacity, 0U};
+        SDL_GPUBuffer* replacement = resources_.createBuffer(gpuDevice_, &indexCreateDescription);
+        if (replacement == nullptr) {
+            return false;
+        }
+        if (batchedIndexBuffer_ != nullptr) {
+            deferredReleaseBuffers_.push_back(batchedIndexBuffer_);
+        }
+        batchedIndexBuffer_ = replacement;
+        batchedIndexCapacityBytes_ = nextCapacity;
+    }
+    return true;
+}
+
+bool InterfaceRenderBackend::recordFrameUploads(SDL_GPUCommandBuffer* commandBuffer, bool& batchedUploadSucceededOut) {
+    batchedUploadSucceededOut = false;
     const std::size_t bufferBytes = pendingBufferBytes_.size();
     const std::size_t textureBytes = pendingTextureBytes_.size();
-    const std::size_t totalUploadBytes = bufferBytes + textureBytes;
+    const std::size_t batchedVertexBytes = batchedVertices_.size() * sizeof(Rml::Vertex);
+    const std::size_t batchedIndexBytes = batchedIndices_.size() * sizeof(std::uint32_t);
+    const std::size_t totalUploadBytes = bufferBytes + textureBytes + batchedVertexBytes + batchedIndexBytes;
     if (totalUploadBytes == 0U) {
+        batchedUploadSucceededOut = true;
         return false;
+    }
+    if (batchedVertexBytes > 0U && batchedIndexBytes > 0U) {
+        if (!ensureBatchedFrameBuffers(static_cast<std::uint32_t>(batchedVertexBytes),
+                                       static_cast<std::uint32_t>(batchedIndexBytes))) {
+            return false;
+        }
     }
 
     if (totalUploadBytes > stagingCapacityBytes_) {
         const auto allocatedBytes = static_cast<std::uint32_t>(
             std::clamp(totalUploadBytes * 2U, std::size_t{256U * 1024U}, maximumTransferBytes));
         SDL_GPUTransferBufferCreateInfo transferCreateDescription{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, allocatedBytes,
-                                                                  0};
+                                                                  0U};
         SDL_GPUTransferBuffer* replacement = SDL_CreateGPUTransferBuffer(gpuDevice_, &transferCreateDescription);
         if (replacement == nullptr) {
             return false;
@@ -67,6 +147,14 @@ bool InterfaceRenderBackend::recordPendingUploads(SDL_GPUCommandBuffer* commandB
     if (textureBytes > 0U) {
         std::memcpy(mappedBytes + bufferBytes, pendingTextureBytes_.data(), textureBytes);
     }
+    const std::size_t batchedVertexStagingOffset = bufferBytes + textureBytes;
+    const std::size_t batchedIndexStagingOffset = batchedVertexStagingOffset + batchedVertexBytes;
+    if (batchedVertexBytes > 0U) {
+        std::memcpy(mappedBytes + batchedVertexStagingOffset, batchedVertices_.data(), batchedVertexBytes);
+    }
+    if (batchedIndexBytes > 0U) {
+        std::memcpy(mappedBytes + batchedIndexStagingOffset, batchedIndices_.data(), batchedIndexBytes);
+    }
     SDL_UnmapGPUTransferBuffer(gpuDevice_, stagingTransferBuffer_);
 
     SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
@@ -75,7 +163,7 @@ bool InterfaceRenderBackend::recordPendingUploads(SDL_GPUCommandBuffer* commandB
     }
     for (const PendingBufferUpload& upload : pendingBufferUploads_) {
         SDL_GPUTransferBufferLocation source{stagingTransferBuffer_, upload.sourceByteOffset};
-        SDL_GPUBufferRegion destination{upload.destinationBuffer, 0U, upload.byteCount};
+        SDL_GPUBufferRegion destination{upload.destinationBuffer, upload.destinationByteOffset, upload.byteCount};
         SDL_UploadToGPUBuffer(copyPass, &source, &destination, false);
     }
     for (const PendingTextureUpload& upload : pendingTextureUploads_) {
@@ -91,8 +179,20 @@ bool InterfaceRenderBackend::recordPendingUploads(SDL_GPUCommandBuffer* commandB
         destination.d = 1U;
         SDL_UploadToGPUTexture(copyPass, &source, &destination, false);
     }
+    if (batchedVertexBytes > 0U && batchedIndexBytes > 0U) {
+        SDL_GPUTransferBufferLocation vertexSource{stagingTransferBuffer_,
+                                                   static_cast<std::uint32_t>(batchedVertexStagingOffset)};
+        SDL_GPUBufferRegion vertexDestination{batchedVertexBuffer_, 0U, static_cast<std::uint32_t>(batchedVertexBytes)};
+        SDL_UploadToGPUBuffer(copyPass, &vertexSource, &vertexDestination, true);
+
+        SDL_GPUTransferBufferLocation indexSource{stagingTransferBuffer_,
+                                                  static_cast<std::uint32_t>(batchedIndexStagingOffset)};
+        SDL_GPUBufferRegion indexDestination{batchedIndexBuffer_, 0U, static_cast<std::uint32_t>(batchedIndexBytes)};
+        SDL_UploadToGPUBuffer(copyPass, &indexSource, &indexDestination, true);
+    }
     SDL_EndGPUCopyPass(copyPass);
-    return true;
+    batchedUploadSucceededOut = true;
+    return (bufferBytes + textureBytes) > 0U;
 }
 
 void InterfaceRenderBackend::finishFrameSubmission(bool wasSubmitted) noexcept {
@@ -109,8 +209,7 @@ void InterfaceRenderBackend::finishFrameSubmission(bool wasSubmitted) noexcept {
         }
         clearPendingUploads();
     } else {
-        // Remove the upload records and their bytes before releasing their GPU destinations.
-        if (!deferredReleaseBuffers_.empty()) {
+        if (releasedGeometrySinceSubmission_) {
             discardReleasedUploads(pendingBufferBytes_, pendingBufferUploads_, geometries_);
         }
         if (!deferredReleaseTextures_.empty()) {
@@ -121,7 +220,11 @@ void InterfaceRenderBackend::finishFrameSubmission(bool wasSubmitted) noexcept {
     uploadBatchRecorded_ = false;
     textureGenerationFailed_ = false;
     geometryCompilationFailed_ = false;
+    releasedGeometrySinceSubmission_ = false;
     recordedDrawCommands_.clear();
+    batchedVertices_.clear();
+    batchedIndices_.clear();
+    batchedDrawCommands_.clear();
     releaseDeferredResources();
 }
 
@@ -133,7 +236,15 @@ void InterfaceRenderBackend::clearPendingUploads() noexcept {
 }
 
 void InterfaceRenderBackend::releaseDeferredResources() noexcept {
-    // At this point the frame was submitted or cancelled. SDL tracks references in submitted commands.
+    for (const DeferredResidentRangeRelease& range : deferredFreeResidentRanges_) {
+        if (range.slabGeneration == residentSlabGeneration_) {
+            static_cast<void>(
+                tryReturnCoalescedFreeByteRange(freeResidentVertexRanges_, range.vertexOffset, range.vertexSize));
+            static_cast<void>(
+                tryReturnCoalescedFreeByteRange(freeResidentIndexRanges_, range.indexOffset, range.indexSize));
+        }
+    }
+    deferredFreeResidentRanges_.clear();
     for (SDL_GPUBuffer* buffer : deferredReleaseBuffers_) {
         SDL_ReleaseGPUBuffer(gpuDevice_, buffer);
     }

@@ -27,20 +27,6 @@ std::unique_ptr<core::WorkQueue> createPlanetSurfaceWorkQueue() {
                                              core::threading::ThreadQualityOfService::PerformanceCore);
 }
 
-namespace {
-
-[[nodiscard]] float resolveAuthoritativeMaximumPlanetaryReliefMeters(
-    const engine::surfaceExplorer::SurfaceRelief* relief) noexcept {
-    if (relief == nullptr) {
-        return 32000.0f;
-    }
-    const PlanetaryReliefElevationBounds bounds = evaluatePlanetaryReliefElevationBounds(relief);
-    return std::clamp(static_cast<float>(bounds.highestElevationMeters - bounds.lowestElevationMeters + 250.0), 1500.0f,
-                      32000.0f);
-}
-
-} // namespace
-
 bool preparePlanetSurfaceFrame(
     SDL_GPUCommandBuffer* commandBuffer, const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
     float aspectRatio, const SpaceSkyLayout& skyLayout, const engine::surfaceExplorer::SurfaceRelief* relief,
@@ -74,10 +60,17 @@ bool preparePlanetSurfaceFrame(
         radiusMeters, tangentHalfAngle, aspectRatio, skyLayout, relief, options, exposureDeltaSeconds,
         clockAndExposure.lastTargetCameraExposureScale, workQueue);
 
+    const PlanetaryReliefElevationBounds reliefBounds = evaluatePlanetaryReliefElevationBounds(relief);
     PlanetSurfaceUniforms surfaceUniforms =
         buildPlanetSurfaceUniforms(explorer, explorerView, viewUp, radiusMeters, aspectRatio, verticalFieldOfView,
                                    skyLayout, options, clockAndExposure.lastCameraExposureScale);
-    surfaceUniforms.maximumPlanetaryReliefMeters = resolveAuthoritativeMaximumPlanetaryReliefMeters(relief);
+    surfaceUniforms.maximumPlanetaryReliefMeters =
+        relief == nullptr ? 32000.0f
+                          : std::clamp(static_cast<float>(reliefBounds.highestElevationMeters -
+                                                          reliefBounds.lowestElevationMeters + 250.0),
+                                       1500.0f, 32000.0f);
+    surfaceUniforms =
+        withAmbientMoltenSkinUniforms(surfaceUniforms, relief, &clockAndExposure.cachedAmbientMoltenSkinScan);
 
     OceanWaveFieldFrameData oceanWaveFieldData =
         buildOceanWaveFieldFrameData(explorer, explorerView, radiusMeters, relief, &oceanWaveFieldTextures);
@@ -110,10 +103,9 @@ bool preparePlanetSurfaceFrame(
     preparedFrameOut.aspectRatio = aspectRatio;
     preparedFrameOut.exposureFrameDeltaSeconds = static_cast<float>(std::clamp(exposureDeltaSeconds, 0.0, 2.0));
     preparedFrameOut.surfaceUniforms = surfaceUniforms;
-    preparedFrameOut.skyUniforms =
-        buildPlanetSurfaceSkyUniforms(explorer, explorerView, viewUp, radiusMeters, tangentHalfAngle, aspectRatio,
-                                      skyLayout, options, clockAndExposure.lastCameraExposureScale, relief);
-    preparedFrameOut.oceanWaveFieldSnapshot = oceanWaveFieldData.snapshot;
+    preparedFrameOut.skyUniforms = buildPlanetSurfaceSkyUniforms(
+        explorer, explorerView, viewUp, radiusMeters, tangentHalfAngle, aspectRatio, skyLayout, options,
+        clockAndExposure.lastCameraExposureScale, relief, &reliefBounds);
     return true;
 }
 

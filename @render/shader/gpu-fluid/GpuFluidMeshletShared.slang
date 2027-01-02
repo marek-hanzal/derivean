@@ -103,7 +103,7 @@ struct GpuFluidMeshletBuildUniforms {
     float4 planetRadiusAndReserved;
 };
 
-// Matches C++ GpuFluidMeshletCullUniforms (304 bytes = 19 x 16B std140).
+// Matches C++ GpuFluidMeshletCullUniforms (320 bytes = 20 x 16B std140).
 struct GpuFluidMeshletCullUniforms {
     float4x4 cullViewProjection;
     float4x4 hiZViewProjection;
@@ -112,7 +112,10 @@ struct GpuFluidMeshletCullUniforms {
     uint4 hiZDimensionsAndTargetKind;
     uint4 bufferOffsetsAndCounts;
     float4 hiZViewportOriginAndScaleNormalized;
+    // x = nearPlaneMeters, y = farPlaneMeters, z = hiZEnabled (0 or 1), w = depthBias.
     float4 hiZNearFarAndOptions;
+    // xyz = currentEyeProjectedMeters - hiZReferenceEyeProjectedMeters, w = guardBandPixels.
+    float4 hiZEyeDeltaAndGuardBandPixels;
 };
 
 // Matches C++ GpuFluidIndirectDrawUniforms (16 bytes, std140).

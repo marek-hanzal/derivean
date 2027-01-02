@@ -95,14 +95,6 @@ void InterfaceRenderBackend::shutdown() noexcept {
         return;
     }
     SDL_WaitForGPUIdle(gpuDevice_);
-    for (const CompiledGpuGeometry& geometry : geometries_.values()) {
-        if (geometry.vertexBuffer != nullptr) {
-            SDL_ReleaseGPUBuffer(gpuDevice_, geometry.vertexBuffer);
-        }
-        if (geometry.indexBuffer != nullptr) {
-            SDL_ReleaseGPUBuffer(gpuDevice_, geometry.indexBuffer);
-        }
-    }
     geometries_.clear();
     for (const CompiledGpuTexture& texture : textures_.values()) {
         SDL_ReleaseGPUTexture(gpuDevice_, texture.texture);
@@ -110,10 +102,33 @@ void InterfaceRenderBackend::shutdown() noexcept {
     textures_.clear();
     clearPendingUploads();
     recordedDrawCommands_.clear();
+    batchedVertices_.clear();
+    batchedIndices_.clear();
+    batchedDrawCommands_.clear();
+    freeResidentVertexRanges_.clear();
+    freeResidentIndexRanges_.clear();
+    deferredFreeResidentRanges_.clear();
     releaseDeferredResources();
     uploadBatchRecorded_ = false;
     textureGenerationFailed_ = false;
     geometryCompilationFailed_ = false;
+    releasedGeometrySinceSubmission_ = false;
+    if (residentVertexBuffer_ != nullptr) {
+        SDL_ReleaseGPUBuffer(gpuDevice_, residentVertexBuffer_);
+        residentVertexBuffer_ = nullptr;
+    }
+    if (residentIndexBuffer_ != nullptr) {
+        SDL_ReleaseGPUBuffer(gpuDevice_, residentIndexBuffer_);
+        residentIndexBuffer_ = nullptr;
+    }
+    if (batchedVertexBuffer_ != nullptr) {
+        SDL_ReleaseGPUBuffer(gpuDevice_, batchedVertexBuffer_);
+        batchedVertexBuffer_ = nullptr;
+    }
+    if (batchedIndexBuffer_ != nullptr) {
+        SDL_ReleaseGPUBuffer(gpuDevice_, batchedIndexBuffer_);
+        batchedIndexBuffer_ = nullptr;
+    }
     if (stagingTransferBuffer_ != nullptr) {
         SDL_ReleaseGPUTransferBuffer(gpuDevice_, stagingTransferBuffer_);
         stagingTransferBuffer_ = nullptr;
@@ -124,7 +139,10 @@ void InterfaceRenderBackend::shutdown() noexcept {
     }
     // Pipeline handle is owned by GraphicsDevice's pipeline cache.
     interfacePipeline_ = nullptr;
-    stagingCapacityBytes_ = 0;
+    stagingCapacityBytes_ = 0U;
+    residentVertexCapacityBytes_ = residentIndexCapacityBytes_ = 0U;
+    batchedVertexCapacityBytes_ = batchedIndexCapacityBytes_ = 0U;
+    residentSlabGeneration_ = 0U;
     gpuDevice_ = nullptr;
 }
 

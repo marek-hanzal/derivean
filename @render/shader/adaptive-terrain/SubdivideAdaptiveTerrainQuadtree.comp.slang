@@ -1,15 +1,18 @@
 // Parallel per-node evaluation kernel for the Unified Adaptive GPU Terrain Quadtree: computes 9-point Ulrich (2002)
-// screen-space geometric error, frustum culling, and observer priority with zero atomics; deterministic prefix-sum
-// compaction and scatter execute in CompactAdaptiveTerrainQuadtreeLevel.comp.slang.
+// screen-space geometric error, frustum culling, conservative previous-frame Reversed-Z Hi-Z occlusion culling
+// (Uludag 2014; Karis, Stubbe & Wihlidal 2021; docs/credits.md), and observer priority with zero atomics;
+// deterministic prefix-sum compaction and scatter execute in CompactAdaptiveTerrainQuadtreeLevel.comp.slang.
 #include "adaptive-terrain/AdaptiveTerrainShared.slang"
 #include "gpu-meshlets/GpuTerrainMeshletSampling.slang"
 #include "planet-surface/PlanetChartProjectionCommon.slang"
+#include "visibility-buffer/HiZOcclusionCullCommon.slang"
 
 #ifdef DERIVEAN_DXIL
 Sampler2DArray mesoElevationDeltaArray : register(t0, space0) : register(s0, space0);
-ByteAddressBuffer columnContextClipmap : register(t1, space0);
-ByteAddressBuffer inputQuadtreeNodes : register(t2, space0);
-ByteAddressBuffer quadtreeCounters : register(t3, space0);
+Sampler2D hiZPyramidTexture : register(t1, space0) : register(s1, space0);
+ByteAddressBuffer columnContextClipmap : register(t2, space0);
+ByteAddressBuffer inputQuadtreeNodes : register(t3, space0);
+ByteAddressBuffer quadtreeCounters : register(t4, space0);
 RWStructuredBuffer<uint> nodeDecisions : register(u0, space1);
 ConstantBuffer<SparseSdfGridUniforms> gridUniforms : register(b0, space2);
 ConstantBuffer<MesoTilePoolUniforms> mesoTilePoolUniforms : register(b1, space2);
@@ -19,9 +22,10 @@ ConstantBuffer<AdaptiveTerrainSubdivideUniforms> subdivideUniforms : register(b2
 [[vk::binding(1, 2)]] ConstantBuffer<MesoTilePoolUniforms> mesoTilePoolUniforms;
 [[vk::binding(2, 2)]] ConstantBuffer<AdaptiveTerrainSubdivideUniforms> subdivideUniforms;
 [[vk::binding(0, 0)]] Sampler2DArray mesoElevationDeltaArray;
-[[vk::binding(1, 0)]] StructuredBuffer<GpuColumnContextCell> columnContextClipmap;
-[[vk::binding(2, 0)]] StructuredBuffer<AdaptiveTerrainQuadtreeNode> inputQuadtreeNodes;
-[[vk::binding(3, 0)]] StructuredBuffer<uint> quadtreeCounters;
+[[vk::binding(1, 0)]] Sampler2D hiZPyramidTexture;
+[[vk::binding(2, 0)]] StructuredBuffer<GpuColumnContextCell> columnContextClipmap;
+[[vk::binding(3, 0)]] StructuredBuffer<AdaptiveTerrainQuadtreeNode> inputQuadtreeNodes;
+[[vk::binding(4, 0)]] StructuredBuffer<uint> quadtreeCounters;
 [[vk::binding(0, 1)]] RWStructuredBuffer<uint> nodeDecisions;
 #endif
 
@@ -85,8 +89,10 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     // saddle notches inside every patch for true Ulrich (2002) screen-space geometric error subdivision.
     const float elevationCenter = sampleAdaptiveElevationPoint(centerMeters, spacingHintMeters);
     const float elevation00 = sampleAdaptiveElevationPoint(originMeters, spacingHintMeters);
-    const float elevation10 = sampleAdaptiveElevationPoint(originMeters + float2(edgeMeters, 0.0), spacingHintMeters);
-    const float elevation01 = sampleAdaptiveElevationPoint(originMeters + float2(0.0, edgeMeters), spacingHintMeters);
+    const float elevation10 =
+        sampleAdaptiveElevationPoint(originMeters + float2(edgeMeters, 0.0), spacingHintMeters);
+    const float elevation01 =
+        sampleAdaptiveElevationPoint(originMeters + float2(0.0, edgeMeters), spacingHintMeters);
     const float elevation11 =
         sampleAdaptiveElevationPoint(originMeters + float2(edgeMeters, edgeMeters), spacingHintMeters);
     const float elevationNorth =
@@ -116,12 +122,10 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
                                        max(westDeviationMeters, eastDeviationMeters)));
     const float midElevationMeters = 0.5 * (minimumElevation + maximumElevation);
 
-    float3 unusedOutwardUnit;
+    float3 centerOutwardUnit;
     const float3 projectedCenter = projectPlanetChartPointToAnchorMeters(
-        planetRadiusMeters, centerMeters, midElevationMeters, unusedOutwardUnit);
+        planetRadiusMeters, centerMeters, midElevationMeters, centerOutwardUnit);
     const float3 centerEyeRelative = projectedCenter - subdivideUniforms.eyeProjectedAndPlanetRadius.xyz;
-    // Conservative bounding sphere accounts for planetary curvature sagitta (edge^2 / 8R), steep alpine relief span,
-    // and skirts so steep cliff edges near the camera never get falsely frustum-culled while looking up or sideways.
     const float curvatureSagittaMeters = (edgeMeters * edgeMeters) / max(8.0 * planetRadiusMeters, 1.0);
     const float skirtMarginMeters = clamp(edgeMeters * 0.08, 0.25, 180.0);
     const float reliefPaddingMeters = max(elevationRangeMeters * 0.75, min(edgeMeters * 0.28, 420.0));
@@ -130,8 +134,6 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
 
     const float2 horizontalDeltaObserver = centerMeters - subdivideUniforms.observerChartAndAltitude.xy;
     const float horizontalDistanceMeters = length(horizontalDeltaObserver);
-    // Keep only the immediate patches touching the player's feet force-refined (4..9 patches at Level 15) instead of
-    // forcing hundreds of behind-camera micro-patches that compete for leaf capacity in tight canyon ditches.
     const bool containsObserver =
         abs(horizontalDeltaObserver.x) <= (halfEdgeMeters * 1.15 + 4.0) &&
         abs(horizontalDeltaObserver.y) <= (halfEdgeMeters * 1.15 + 4.0);
@@ -145,18 +147,43 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         return;
     }
 
+    const bool eligibleForHiZCulling =
+        (subdivideUniforms.hiZDimensionsAndEnabled.w != 0u) && insideCameraFrustum && !containsObserver &&
+        (currentLevel >= 5u) && (horizontalDistanceMeters > max(40.0, edgeMeters * 0.85));
+    if (eligibleForHiZCulling) {
+        const float halfRangeMeters = 0.5 * elevationRangeMeters;
+        const float upwardConservativeMarginMeters = max(elevationRangeMeters * 0.45, edgeMeters * 0.35) +
+                                                     curvatureSagittaMeters * 2.0 +
+                                                     subdivideUniforms.hiZGuardBandAndMotionMargin.y + 6.0;
+        const float downwardConservativeMarginMeters =
+            skirtMarginMeters + curvatureSagittaMeters * 2.0 + max(elevationRangeMeters * 0.25, 4.0);
+        const float3 eastTangentUnit = normalize(float3(1.0, 0.0, 0.0) - centerOutwardUnit * centerOutwardUnit.x);
+        const float3 southTangentUnit = normalize(cross(eastTangentUnit, centerOutwardUnit));
+        const float conservativeHalfEdgeMeters = halfEdgeMeters * 1.04;
+        const float3 centerHiZEyeRelative =
+            centerEyeRelative + subdivideUniforms.hiZEyeDeltaAndNearPlaneMeters.xyz;
+        if (isOrientedBoxOccludedByHiZ(
+                hiZPyramidTexture, subdivideUniforms.hiZViewProjection,
+                subdivideUniforms.hiZViewportOriginAndScaleNormalized, subdivideUniforms.hiZDimensionsAndEnabled.xyz,
+                subdivideUniforms.hiZEyeDeltaAndNearPlaneMeters.w, centerHiZEyeRelative,
+                eastTangentUnit * conservativeHalfEdgeMeters, southTangentUnit * conservativeHalfEdgeMeters,
+                centerOutwardUnit, -(halfRangeMeters + downwardConservativeMarginMeters),
+                halfRangeMeters + upwardConservativeMarginMeters, subdivideUniforms.hiZGuardBandAndMotionMargin.x,
+                subdivideUniforms.hiZGuardBandAndMotionMargin.z)) {
+            nodeDecisions[threadIdentifier.x] = adaptiveTerrainDecisionHiZCulled;
+            return;
+        }
+    }
+
     const float deterministicPressureScale =
         (maximumSafeSplitsThisLevel == 0u)
             ? 1.0e6
             : max(1.0, float(activeInputCount) / max(float(maximumSafeSplitsThisLevel) * 0.72, 1.0));
-
     const float centerDistanceMeters = max(length(centerEyeRelative) - halfEdgeMeters * 1.15, 1.0);
     const float focalLengthPixels = max(subdivideUniforms.projectionAndErrorThresholds.x, 100.0);
     const float targetPatchPixels = max(subdivideUniforms.projectionAndErrorThresholds.y, 8.0) * deterministicPressureScale;
     const float projectedEdgePixels = (edgeMeters * focalLengthPixels) / centerDistanceMeters;
 
-    // Adaptive screen-space geometric error (Ulrich 2002) + angular patch size: steep ridges and curved peaks subdivide
-    // until projected silhouette chord error <= 1.2 px while flat valleys stay coarse.
     const float slopeRatio = elevationRangeMeters / max(edgeMeters, 4.0);
     const float curvatureRatio = midpointDeviationMeters / max(edgeMeters, 4.0);
     const float reliefPriorityFactor = clamp(0.60 + 0.65 * slopeRatio + 1.45 * curvatureRatio, 0.60, 2.20);

@@ -1,11 +1,13 @@
 #pragma once
 
 #include "adaptive-terrain/constant/AdaptiveTerrainConstants.hpp"
+#include "adaptive-terrain/schema/AdaptiveTerrainHiZCullingInputs.hpp"
 #include "adaptive-terrain/schema/AdaptiveTerrainPipelineSet.hpp"
 #include "adaptive-terrain/schema/AdaptiveTerrainResources.hpp"
 #include "adaptive-terrain/schema/AdaptiveTerrainSubdivideUniforms.hpp"
 #include "device/fn/GpuCommandCounters.hpp"
 #include "gpu-meshlets/fn/ExtractFrustumPlanes.hpp"
+#include "gpu-meshlets/fn/RecordGpuTerrainMeshletPasses.hpp"
 #include "meso-evolution/schema/LiveMesoSurfaceTilePoolBindings.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
 #include "sparse-sdf/schema/SparseSdfGridUniforms.hpp"
@@ -21,17 +23,29 @@ namespace derivean::render::adaptiveTerrain {
 
 [[nodiscard]] inline bool recordAdaptiveTerrainSubdivideAndBuildPasses(
     SDL_GPUCommandBuffer* commandBuffer, const AdaptiveTerrainPipelineSet& pipelines,
-    const AdaptiveTerrainFrameSlot& frameSlot, const world::PlanetSurfaceUniforms& surfaceUniforms,
-    const terrain::sparseSdf::SparseSdfGridUniforms& gridUniforms, SDL_GPUBuffer* columnContextClipmapBuffer,
-    const terrain::meso_evolution::LiveMesoSurfaceTilePoolBindings& liveMesoBindings, double planetRadiusMeters,
-    float verticalFieldOfViewRadians, float observerAltitudeMeters) noexcept {
-    // Use canonical 1080p reference height so macOS Retina / 4K displays keep exact bounded angular patch budgets.
+    const AdaptiveTerrainFrameSlot& frameSlot, SDL_GPUBuffer* dummyIndirectDispatchBuffer,
+    SDL_GPUTexture* fallbackHiZTexture, SDL_GPUSampler* nearestClampSampler,
+    const world::PlanetSurfaceUniforms& surfaceUniforms, const terrain::sparseSdf::SparseSdfGridUniforms& gridUniforms,
+    SDL_GPUBuffer* columnContextClipmapBuffer,
+    const terrain::meso_evolution::LiveMesoSurfaceTilePoolBindings& liveMesoBindings,
+    const AdaptiveTerrainHiZCullingInputs& hiZCullingInputs, double planetRadiusMeters,
+    float verticalFieldOfViewRadians, float observerAltitudeMeters, bool& usedPreviousFrameHiZOut) noexcept {
     const float halfFieldOfViewTangent = std::max(std::tan(0.5f * std::max(verticalFieldOfViewRadians, 0.2f)), 0.1f);
     const float canonicalFocalLengthPixels =
         0.5f * adaptiveTerrainCanonicalReferenceHeightPixels / halfFieldOfViewTangent;
 
+    const bool enableHiZ = hiZCullingInputs.enabled && hiZCullingInputs.previousHiZPyramidTexture != nullptr &&
+                           hiZCullingInputs.hiZWidthPixels > 0U && hiZCullingInputs.hiZHeightPixels > 0U &&
+                           hiZCullingInputs.hiZMipCount > 0U;
+    usedPreviousFrameHiZOut = enableHiZ;
+
+    const glm::vec3 currentEyeProjectedMeters{surfaceUniforms.eyeMetersAndRadius};
+    const glm::vec3 hiZEyeDeltaMeters =
+        enableHiZ ? (currentEyeProjectedMeters - hiZCullingInputs.previousEyeProjectedMeters) : glm::vec3(0.0f);
+
     AdaptiveTerrainSubdivideUniforms uniforms{};
     uniforms.frustumPlanes = gpuMeshlets::extractNormalizedFrustumPlanesZeroToOneDepth(surfaceUniforms.viewProjection);
+    uniforms.hiZViewProjection = enableHiZ ? hiZCullingInputs.previousViewProjection : surfaceUniforms.viewProjection;
     uniforms.eyeProjectedAndPlanetRadius = {
         surfaceUniforms.eyeMetersAndRadius.x,
         surfaceUniforms.eyeMetersAndRadius.y,
@@ -50,11 +64,36 @@ namespace derivean::render::adaptiveTerrain {
         observerAltitudeMeters,
         0.0f,
     };
-
-    const SDL_GPUTextureSamplerBinding mesoBinding{
-        .texture = liveMesoBindings.elevationDeltaMetersArray,
-        .sampler = liveMesoBindings.linearClampSampler,
+    uniforms.hiZEyeDeltaAndNearPlaneMeters = {
+        hiZEyeDeltaMeters.x,
+        hiZEyeDeltaMeters.y,
+        hiZEyeDeltaMeters.z,
+        std::max(hiZCullingInputs.nearPlaneMeters, 0.02f),
     };
+    uniforms.hiZViewportOriginAndScaleNormalized =
+        enableHiZ ? gpuMeshlets::computeHiZViewportNormalizedOriginAndScale(hiZCullingInputs.previousViewport,
+                                                                            hiZCullingInputs.hiZWidthPixels,
+                                                                            hiZCullingInputs.hiZHeightPixels)
+                  : glm::vec4{0.0f, 0.0f, 1.0f, 1.0f};
+    uniforms.hiZDimensionsAndEnabled = {
+        std::max(hiZCullingInputs.hiZWidthPixels, 1U),
+        std::max(hiZCullingInputs.hiZHeightPixels, 1U),
+        std::max(hiZCullingInputs.hiZMipCount, 1U),
+        enableHiZ ? 1U : 0U,
+    };
+    uniforms.hiZGuardBandAndMotionMargin = {
+        std::max(hiZCullingInputs.guardBandPixels, 0.0f),
+        std::max(hiZCullingInputs.verticalMotionMarginMeters, 0.0f),
+        1.0e-4f,
+        0.0f,
+    };
+
+    const std::array<SDL_GPUTextureSamplerBinding, 2U> evaluateSamplers{{
+        {.texture = liveMesoBindings.elevationDeltaMetersArray, .sampler = liveMesoBindings.linearClampSampler},
+        {.texture = enableHiZ ? hiZCullingInputs.previousHiZPyramidTexture : fallbackHiZTexture,
+         .sampler = nearestClampSampler},
+    }};
+    const SDL_GPUTextureSamplerBinding mesoBinding = evaluateSamplers[0U];
 
     const auto makeWriteBinding = [](SDL_GPUBuffer* buffer) noexcept {
         return SDL_GPUStorageBufferReadWriteBinding{
@@ -66,12 +105,14 @@ namespace derivean::render::adaptiveTerrain {
         };
     };
 
-    // Pass 0: Seed 8x8 root quadtree nodes into nodeQueueBufferA and reset counters.
+    // Pass 0: Seed 8x8 root quadtree nodes into nodeQueueBufferA, reset counters, and initialize indirect dispatches.
     {
-        const std::array<SDL_GPUStorageBufferReadWriteBinding, 3U> writeBindings{{
+        const std::array<SDL_GPUStorageBufferReadWriteBinding, 5U> writeBindings{{
             makeWriteBinding(frameSlot.nodeQueueBufferA),
             makeWriteBinding(frameSlot.leafPatchNodesBuffer),
             makeWriteBinding(frameSlot.quadtreeCountersBuffer),
+            makeWriteBinding(frameSlot.indirectDispatchBufferEven),
+            makeWriteBinding(frameSlot.indirectDispatchBufferOdd),
         }};
         SDL_GPUComputePass* seedPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, writeBindings.data(),
                                                                static_cast<std::uint32_t>(writeBindings.size()));
@@ -88,24 +129,26 @@ namespace derivean::render::adaptiveTerrain {
         SDL_EndGPUComputePass(seedPass);
     }
 
-    // Altitude-aware maximum subdivision depth eliminates redundant sub-meter compute passes during high-altitude
-    // flight while keeping low-to-mid flight silhouettes ultra-crisp.
     const std::uint32_t activeMaximumLevel =
         observerAltitudeMeters > 1200.0f
             ? 12U
             : (observerAltitudeMeters > 450.0f ? 13U
                                                : (observerAltitudeMeters > 120.0f ? 14U : adaptiveTerrainMaximumLevel));
 
-    // Per-level deterministic evaluate -> prefix-sum compact/scatter ping-pong (zero atomics, 100% warp-independent).
+    // Per-level 100% GPU-driven indirect evaluate -> indirect prefix-sum compact/scatter ping-pong (zero atomics).
     for (std::uint32_t level = 0U; level <= activeMaximumLevel; ++level) {
-        const bool readFromA = (level & 1U) == 0U;
-        SDL_GPUBuffer* inputQueue = readFromA ? frameSlot.nodeQueueBufferA : frameSlot.nodeQueueBufferB;
-        SDL_GPUBuffer* outputQueue = readFromA ? frameSlot.nodeQueueBufferB : frameSlot.nodeQueueBufferA;
+        const bool evenLevel = (level & 1U) == 0U;
+        SDL_GPUBuffer* inputQueue = evenLevel ? frameSlot.nodeQueueBufferA : frameSlot.nodeQueueBufferB;
+        SDL_GPUBuffer* outputQueue = evenLevel ? frameSlot.nodeQueueBufferB : frameSlot.nodeQueueBufferA;
+        SDL_GPUBuffer* inputIndirectBuffer =
+            evenLevel ? frameSlot.indirectDispatchBufferEven : frameSlot.indirectDispatchBufferOdd;
+        SDL_GPUBuffer* outputIndirectBuffer =
+            evenLevel ? frameSlot.indirectDispatchBufferOdd : frameSlot.indirectDispatchBufferEven;
+        const std::uint32_t paritySlotByteOffset = (level >> 1U) * adaptiveTerrainIndirectDispatchSlotByteStride;
         const std::uint32_t currentCapacity =
             (level == 0U) ? adaptiveTerrainRootNodeCount : adaptiveTerrainChildCapacityPerLevel[level - 1U];
         const std::uint32_t nextCapacity =
             (level < activeMaximumLevel) ? adaptiveTerrainChildCapacityPerLevel[level] : 0U;
-        const std::uint32_t dispatchGroups = (currentCapacity + 63U) / 64U;
         uniforms.projectionAndErrorThresholds.w = static_cast<float>(currentCapacity);
         uniforms.passModeLevelAndLimits = {1U, level, activeMaximumLevel, nextCapacity};
 
@@ -118,7 +161,8 @@ namespace derivean::render::adaptiveTerrain {
                 return false;
             }
             SDL_BindGPUComputePipeline(evaluatePass, pipelines.subdivideQuadtreePipeline);
-            SDL_BindGPUComputeSamplers(evaluatePass, 0U, &mesoBinding, 1U);
+            SDL_BindGPUComputeSamplers(evaluatePass, 0U, evaluateSamplers.data(),
+                                       static_cast<std::uint32_t>(evaluateSamplers.size()));
             const std::array<SDL_GPUBuffer*, 3U> readBuffers{{
                 columnContextClipmapBuffer,
                 inputQueue,
@@ -130,15 +174,17 @@ namespace derivean::render::adaptiveTerrain {
             SDL_PushGPUComputeUniformData(commandBuffer, 1U, &liveMesoBindings.uniforms,
                                           sizeof(liveMesoBindings.uniforms));
             SDL_PushGPUComputeUniformData(commandBuffer, 2U, &uniforms, sizeof(uniforms));
-            SDL_DispatchGPUCompute(evaluatePass, dispatchGroups, 1U, 1U);
+            device::dispatchGpuComputeIndirect(evaluatePass, inputIndirectBuffer, paritySlotByteOffset);
             SDL_EndGPUComputePass(evaluatePass);
         }
 
         {
-            const std::array<SDL_GPUStorageBufferReadWriteBinding, 3U> writeBindings{{
+            const std::array<SDL_GPUStorageBufferReadWriteBinding, 5U> writeBindings{{
                 makeWriteBinding(outputQueue),
                 makeWriteBinding(frameSlot.leafPatchNodesBuffer),
                 makeWriteBinding(frameSlot.quadtreeCountersBuffer),
+                makeWriteBinding(outputIndirectBuffer),
+                makeWriteBinding(dummyIndirectDispatchBuffer),
             }};
             SDL_GPUComputePass* compactPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, writeBindings.data(),
                                                                       static_cast<std::uint32_t>(writeBindings.size()));
@@ -150,7 +196,9 @@ namespace derivean::render::adaptiveTerrain {
             SDL_BindGPUComputeStorageBuffers(compactPass, 0U, readBuffers.data(),
                                              static_cast<std::uint32_t>(readBuffers.size()));
             SDL_PushGPUComputeUniformData(commandBuffer, 0U, &uniforms, sizeof(uniforms));
-            SDL_DispatchGPUCompute(compactPass, 1U, 1U, 1U);
+            device::dispatchGpuComputeIndirect(compactPass, inputIndirectBuffer,
+                                               paritySlotByteOffset +
+                                                   adaptiveTerrainIndirectCompactCommandByteOffsetInSlot);
             SDL_EndGPUComputePass(compactPass);
         }
     }
@@ -164,13 +212,16 @@ namespace derivean::render::adaptiveTerrain {
         }
         SDL_BindGPUComputePipeline(buildPass, pipelines.buildPatchVerticesPipeline);
         SDL_BindGPUComputeSamplers(buildPass, 0U, &mesoBinding, 1U);
-        const std::array<SDL_GPUBuffer*, 2U> readBuffers{{columnContextClipmapBuffer, frameSlot.leafPatchNodesBuffer}};
+        const std::array<SDL_GPUBuffer*, 2U> readBuffers{{
+            columnContextClipmapBuffer,
+            frameSlot.leafPatchNodesBuffer,
+        }};
         SDL_BindGPUComputeStorageBuffers(buildPass, 0U, readBuffers.data(),
                                          static_cast<std::uint32_t>(readBuffers.size()));
         SDL_PushGPUComputeUniformData(commandBuffer, 0U, &gridUniforms, sizeof(gridUniforms));
         SDL_PushGPUComputeUniformData(commandBuffer, 1U, &liveMesoBindings.uniforms, sizeof(liveMesoBindings.uniforms));
-        SDL_DispatchGPUComputeIndirect(buildPass, frameSlot.quadtreeCountersBuffer,
-                                       adaptiveTerrainIndirectDispatchByteOffset);
+        device::dispatchGpuComputeIndirect(buildPass, frameSlot.quadtreeCountersBuffer,
+                                           adaptiveTerrainIndirectDispatchByteOffset);
         SDL_EndGPUComputePass(buildPass);
     }
     return true;

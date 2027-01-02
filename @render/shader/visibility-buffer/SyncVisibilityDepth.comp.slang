@@ -22,9 +22,23 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     if (threadIdentifier.x >= targetWidthPixels || threadIdentifier.y >= targetHeightPixels) {
         return;
     }
+    const uint viewportOriginX = cameraFrame.targetAndViewportDimensions.z;
+    const uint viewportOriginY = cameraFrame.targetAndViewportDimensions.w;
+    const uint viewportWidthPixels = cameraFrame.viewportExtentAndReserved.x;
+    const uint viewportHeightPixels = cameraFrame.viewportExtentAndReserved.y;
+    const uint pixelLinearIndex = threadIdentifier.y * targetWidthPixels + threadIdentifier.x;
+    const bool insideActiveViewport =
+        threadIdentifier.x >= viewportOriginX && threadIdentifier.y >= viewportOriginY &&
+        threadIdentifier.x < (viewportOriginX + viewportWidthPixels) &&
+        threadIdentifier.y < (viewportOriginY + viewportHeightPixels);
+    if (!insideActiveViewport) {
+        // Explicitly clear pixels outside the active DRS internal viewport to 0.0 (Reversed-Z far plane) so
+        // downstream Hi-Z reduction mips straddling the DRS boundary remain 100% conservative with zero stale depth.
+        visibilityDepthBuffer[pixelLinearIndex] = 0u;
+        return;
+    }
     const float2 sampleTextureCoordinates =
         (float2(threadIdentifier.xy) + float2(0.5, 0.5)) / float2(float(targetWidthPixels), float(targetHeightPixels));
     const float hardwareDepth = max(hardwareVisibilityDepthTexture.SampleLevel(sampleTextureCoordinates, 0.0).r, 0.0);
-    const uint pixelLinearIndex = threadIdentifier.y * targetWidthPixels + threadIdentifier.x;
     visibilityDepthBuffer[pixelLinearIndex] = hardwareDepth > 0.0 ? asuint(hardwareDepth) : 0u;
 }

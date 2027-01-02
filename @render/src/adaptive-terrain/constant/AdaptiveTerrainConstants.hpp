@@ -15,6 +15,15 @@ inline constexpr std::uint32_t adaptiveTerrainMaximumLeafPatches = 12288U;
 inline constexpr std::uint32_t adaptiveTerrainCounterWordCount = 64U;
 inline constexpr std::uint32_t adaptiveTerrainIndirectDrawByteOffset = 0U;
 inline constexpr std::uint32_t adaptiveTerrainIndirectDispatchByteOffset = 24U * sizeof(std::uint32_t);
+inline constexpr std::uint32_t adaptiveTerrainHiZCulledCountWordOffset = 29U;
+inline constexpr std::uint32_t adaptiveTerrainFrustumCulledCountWordOffset = 30U;
+inline constexpr std::uint32_t adaptiveTerrainIndirectDispatchParitySlotCount = (adaptiveTerrainMaximumLevel + 2U) / 2U;
+inline constexpr std::uint32_t adaptiveTerrainIndirectDispatchSlotWordStride = 8U;
+inline constexpr std::uint32_t adaptiveTerrainIndirectDispatchBufferWordCount =
+    adaptiveTerrainIndirectDispatchParitySlotCount * adaptiveTerrainIndirectDispatchSlotWordStride;
+inline constexpr std::uint32_t adaptiveTerrainIndirectDispatchSlotByteStride =
+    adaptiveTerrainIndirectDispatchSlotWordStride * sizeof(std::uint32_t);
+inline constexpr std::uint32_t adaptiveTerrainIndirectCompactCommandByteOffsetInSlot = 4U * sizeof(std::uint32_t);
 inline constexpr std::uint32_t adaptiveTerrainQuadtreeNodeByteSize = 16U;
 
 // Resolution-independent angular error reference height [pixels] so 720p, 1080p, 1440p, 4K, and Retina displays

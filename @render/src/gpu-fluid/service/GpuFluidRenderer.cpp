@@ -46,7 +46,8 @@ void GpuFluidRenderer::release() noexcept {
     cachedRingPlacements_ = {};
     activeFrameIdentity_ = {};
     resourcesAllocated_ = fallbacksInitialized_ = pendingFallbacksInitialization_ = readyForCurrentFrame_ =
-        hasOpaqueFluid_ = hasTranslucentFluid_ = false;
+        hasOpaqueFluid_ = hasTranslucentFluid_ = usedPreviousFrameHiZForOpaqueThisFrame_ =
+            usedCurrentFrameHiZForTranslucentThisFrame_ = false;
     lastSynthesisEncodeMilliseconds_ = lastCullEncodeMilliseconds_ = lastDrawEncodeMilliseconds_ = 0.0;
 }
 
@@ -97,6 +98,8 @@ bool GpuFluidRenderer::synthesizeDirtyRings(SDL_GPUCommandBuffer* commandBuffer,
     readyForCurrentFrame_ = false;
     hasOpaqueFluid_ = clipmapState.hasAnyOpaqueFluidCells;
     hasTranslucentFluid_ = clipmapState.hasAnyTranslucentFluidCells;
+    usedPreviousFrameHiZForOpaqueThisFrame_ = false;
+    usedCurrentFrameHiZForTranslucentThisFrame_ = false;
     lastSynthesisEncodeMilliseconds_ = 0.0;
     lastCullEncodeMilliseconds_ = 0.0;
     lastDrawEncodeMilliseconds_ = 0.0;
@@ -130,7 +133,13 @@ bool GpuFluidRenderer::synthesizeDirtyRings(SDL_GPUCommandBuffer* commandBuffer,
 
 bool GpuFluidRenderer::cullOpaqueFluid(SDL_GPUCommandBuffer* commandBuffer,
                                        const world::PlanetSurfaceUniforms& surfaceUniforms, float nearPlaneMeters,
-                                       float farPlaneMeters) noexcept {
+                                       float farPlaneMeters, bool enablePreviousHiZ,
+                                       SDL_GPUTexture* previousHiZPyramidTexture, std::uint32_t hiZWidthPixels,
+                                       std::uint32_t hiZHeightPixels, std::uint32_t hiZMipCount,
+                                       const glm::mat4& previousHiZViewProjection,
+                                       const glm::vec3& previousHiZEyeProjectedMeters, float guardBandPixels,
+                                       const std::optional<SDL_Rect>& previousViewport) noexcept {
+    usedPreviousFrameHiZForOpaqueThisFrame_ = false;
     if (!readyForCurrentFrame_ || commandBuffer == nullptr) {
         return true;
     }
@@ -140,9 +149,15 @@ bool GpuFluidRenderer::cullOpaqueFluid(SDL_GPUCommandBuffer* commandBuffer,
                                                          resources_.cullCountersBuffer, gpuFluidIndirectSlotCount)) {
         return false;
     }
-    if (hasOpaqueFluid_ && !recordGpuFluidOpaqueCull(commandBuffer, pipelines_, resources_, nearestClampSampler_,
-                                                     surfaceUniforms, nearPlaneMeters, farPlaneMeters)) {
-        return false;
+    if (hasOpaqueFluid_) {
+        if (!recordGpuFluidOpaqueCull(commandBuffer, pipelines_, resources_, nearestClampSampler_, surfaceUniforms,
+                                      nearPlaneMeters, farPlaneMeters, enablePreviousHiZ, previousHiZPyramidTexture,
+                                      hiZWidthPixels, hiZHeightPixels, hiZMipCount, previousHiZViewProjection,
+                                      previousHiZEyeProjectedMeters, guardBandPixels, previousViewport)) {
+            return false;
+        }
+        usedPreviousFrameHiZForOpaqueThisFrame_ = enablePreviousHiZ && previousHiZPyramidTexture != nullptr &&
+                                                  hiZWidthPixels > 0U && hiZHeightPixels > 0U && hiZMipCount > 0U;
     }
 
     lastCullEncodeMilliseconds_ +=
@@ -154,6 +169,7 @@ bool GpuFluidRenderer::cullTranslucentFluidAgainstHiZ(
     SDL_GPUCommandBuffer* commandBuffer, const world::PlanetSurfaceUniforms& surfaceUniforms, float nearPlaneMeters,
     float farPlaneMeters, SDL_GPUTexture* currentHiZPyramidTexture, std::uint32_t hiZWidthPixels,
     std::uint32_t hiZHeightPixels, std::uint32_t hiZMipCount, const std::optional<SDL_Rect>& viewport) noexcept {
+    usedCurrentFrameHiZForTranslucentThisFrame_ = false;
     if (!readyForCurrentFrame_ || !hasTranslucentFluid_ || commandBuffer == nullptr) {
         return true;
     }
@@ -163,6 +179,8 @@ bool GpuFluidRenderer::cullTranslucentFluidAgainstHiZ(
                                           hiZHeightPixels, hiZMipCount, viewport)) {
         return false;
     }
+    usedCurrentFrameHiZForTranslucentThisFrame_ =
+        currentHiZPyramidTexture != nullptr && hiZWidthPixels > 0U && hiZHeightPixels > 0U && hiZMipCount > 0U;
 
     lastCullEncodeMilliseconds_ +=
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();

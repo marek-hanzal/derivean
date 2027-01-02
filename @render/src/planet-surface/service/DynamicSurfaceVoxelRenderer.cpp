@@ -1,5 +1,5 @@
-// RAII GPU service owning dynamic boulder atlas buffers, per-frame instance ring upload, and Unified Visibility Buffer
-// submission for dynamic surface voxels.
+// RAII GPU service owning dynamic boulder atlas buffers, single-pass instance + indirect-command staging upload, and
+// zero-CPU-loop single indirect Visibility Buffer submission for dynamic surface voxels.
 #include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"
 
 #include "device/fn/GpuCommandCounters.hpp"
@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cstring>
 #include <glm/vec4.hpp>
 
 namespace derivean::render::world {
@@ -36,6 +37,9 @@ void DynamicSurfaceVoxelRenderer::release() noexcept {
         if (storageBuffer_ != nullptr) {
             SDL_ReleaseGPUBuffer(device_, storageBuffer_);
         }
+        if (indirectCommandBuffer_ != nullptr) {
+            SDL_ReleaseGPUBuffer(device_, indirectCommandBuffer_);
+        }
         if (boulderVertexBuffer_ != nullptr) {
             SDL_ReleaseGPUBuffer(device_, boulderVertexBuffer_);
         }
@@ -44,16 +48,24 @@ void DynamicSurfaceVoxelRenderer::release() noexcept {
         }
     }
     device_ = nullptr;
-    storageBuffer_ = boulderVertexBuffer_ = boulderIndexBuffer_ = nullptr;
+    storageBuffer_ = indirectCommandBuffer_ = boulderVertexBuffer_ = boulderIndexBuffer_ = nullptr;
     transferBuffer_ = nullptr;
     archetypeRanges_ = {};
-    archetypeBuckets_ = {};
+    maximumArchetypeIndexCount_ = 0U;
     capacityBytes_ = uploadedInstanceCount_ = 0U;
     boulderAtlasGpuBytes_ = 0U;
     hasPendingBoulderAtlasUpload_ = false;
 }
 
 bool DynamicSurfaceVoxelRenderer::ensureBufferCapacity(std::uint32_t requiredBytes) {
+    if (indirectCommandBuffer_ == nullptr) {
+        const SDL_GPUBufferCreateInfo indirectInformation{
+            SDL_GPU_BUFFERUSAGE_INDIRECT, static_cast<std::uint32_t>(sizeof(SDL_GPUIndirectDrawCommand)), 0U};
+        indirectCommandBuffer_ = SDL_CreateGPUBuffer(device_, &indirectInformation);
+        if (indirectCommandBuffer_ == nullptr) {
+            return false;
+        }
+    }
     if (capacityBytes_ >= requiredBytes) {
         return true;
     }
@@ -87,7 +99,7 @@ bool DynamicSurfaceVoxelRenderer::ensureBoulderAtlasUploaded(SDL_GPUCopyPass* co
         return true;
     }
     const DynamicBoulderAtlasData& atlas = acquireSharedDynamicBoulderAtlas();
-    if (atlas.packedVertexWords.empty() || atlas.triangleIndices.empty()) {
+    if (atlas.packedVertexWords.empty() || atlas.triangleIndices.empty() || atlas.maximumArchetypeIndexCount == 0U) {
         return false;
     }
 
@@ -97,9 +109,9 @@ bool DynamicSurfaceVoxelRenderer::ensureBoulderAtlasUploaded(SDL_GPUCopyPass* co
     if (vertexBuffer == nullptr) {
         return false;
     }
-    SDL_GPUBuffer* indexBuffer =
-        device::uploadGpuBuffer(device_, SDL_GPU_BUFFERUSAGE_INDEX | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ,
-                                std::as_bytes(std::span{atlas.triangleIndices}), copyPass);
+    SDL_GPUBuffer* indexBuffer = device::uploadGpuBuffer(
+        device_, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ,
+        std::as_bytes(std::span{atlas.triangleIndices}), copyPass);
     if (indexBuffer == nullptr) {
         SDL_ReleaseGPUBuffer(device_, vertexBuffer);
         return false;
@@ -109,6 +121,7 @@ bool DynamicSurfaceVoxelRenderer::ensureBoulderAtlasUploaded(SDL_GPUCopyPass* co
     boulderAtlasGpuBytes_ = std::as_bytes(std::span{atlas.packedVertexWords}).size() +
                             std::as_bytes(std::span{atlas.triangleIndices}).size();
     archetypeRanges_ = atlas.archetypeRanges;
+    maximumArchetypeIndexCount_ = atlas.maximumArchetypeIndexCount;
     hasPendingBoulderAtlasUpload_ = true;
     return true;
 }
@@ -118,15 +131,19 @@ bool DynamicSurfaceVoxelRenderer::uploadInstances(
     const engine::surfaceExplorer::SurfaceExplorerView& view, double radiusMeters,
     std::span<const engine::surfaceBolides::DynamicSurfaceVoxelInstance> instances) {
     uploadedInstanceCount_ = 0U;
-    archetypeBuckets_ = {};
     if (device_ == nullptr || commands == nullptr || instances.empty()) {
         return true;
     }
 
+    const DynamicBoulderAtlasData& atlas = acquireSharedDynamicBoulderAtlas();
+    if (atlas.packedVertexWords.empty() || atlas.triangleIndices.empty() || atlas.maximumArchetypeIndexCount == 0U) {
+        return false;
+    }
     const std::uint32_t instanceCount = static_cast<std::uint32_t>(instances.size());
-    const std::uint32_t byteCount =
+    const std::uint32_t instanceBytes =
         instanceCount * wordsPerDynamicBoulderInstance * static_cast<std::uint32_t>(sizeof(glm::vec4));
-    if (!ensureBufferCapacity(byteCount)) {
+    const std::uint32_t indirectBytes = static_cast<std::uint32_t>(sizeof(SDL_GPUIndirectDrawCommand));
+    if (!ensureBufferCapacity(instanceBytes + indirectBytes)) {
         return false;
     }
 
@@ -134,8 +151,15 @@ bool DynamicSurfaceVoxelRenderer::uploadInstances(
     if (mappedMemory == nullptr) {
         return false;
     }
-    const auto stagedBuckets = packBucketedDynamicBoulderInstances(explorer, view, radiusMeters, instances,
-                                                                   static_cast<glm::vec4*>(mappedMemory));
+    packDynamicBoulderInstances(explorer, view, radiusMeters, atlas.archetypeRanges, instances,
+                                static_cast<glm::vec4*>(mappedMemory));
+    const SDL_GPUIndirectDrawCommand indirectCommand{
+        .num_vertices = atlas.maximumArchetypeIndexCount,
+        .num_instances = instanceCount,
+        .first_vertex = 0U,
+        .first_instance = 0U,
+    };
+    std::memcpy(static_cast<std::byte*>(mappedMemory) + instanceBytes, &indirectCommand, indirectBytes);
     SDL_UnmapGPUTransferBuffer(device_, transferBuffer_);
 
     auto* copyPass = SDL_BeginGPUCopyPass(commands);
@@ -146,85 +170,51 @@ bool DynamicSurfaceVoxelRenderer::uploadInstances(
         SDL_EndGPUCopyPass(copyPass);
         return false;
     }
-    const SDL_GPUTransferBufferLocation source{transferBuffer_, 0U};
-    const SDL_GPUBufferRegion destination{storageBuffer_, 0U, byteCount};
-    SDL_UploadToGPUBuffer(copyPass, &source, &destination, true);
+    const SDL_GPUTransferBufferLocation instanceSource{transferBuffer_, 0U};
+    const SDL_GPUBufferRegion instanceDestination{storageBuffer_, 0U, instanceBytes};
+    SDL_UploadToGPUBuffer(copyPass, &instanceSource, &instanceDestination, true);
+    const SDL_GPUTransferBufferLocation indirectSource{transferBuffer_, instanceBytes};
+    const SDL_GPUBufferRegion indirectDestination{indirectCommandBuffer_, 0U, indirectBytes};
+    SDL_UploadToGPUBuffer(copyPass, &indirectSource, &indirectDestination, true);
     SDL_EndGPUCopyPass(copyPass);
 
-    archetypeBuckets_ = stagedBuckets;
     uploadedInstanceCount_ = instanceCount;
     return true;
 }
 
-std::uint32_t DynamicSurfaceVoxelRenderer::collectVisibilityDraws(
-    std::vector<visibilityBuffer::VisibilityDrawRecord>& drawRecordsInOut,
-    visibilityBuffer::VisibilityChannelBindings& channelBindingsInOut) const {
-    const auto firstDrawIdentifier = static_cast<std::uint32_t>(drawRecordsInOut.size());
+void DynamicSurfaceVoxelRenderer::attachVisibilityChannelBindings(
+    visibilityBuffer::VisibilityChannelBindings& channelBindingsInOut) const noexcept {
     if (uploadedInstanceCount_ == 0U || storageBuffer_ == nullptr || boulderVertexBuffer_ == nullptr ||
-        boulderIndexBuffer_ == nullptr) {
-        return firstDrawIdentifier;
+        boulderIndexBuffer_ == nullptr || indirectCommandBuffer_ == nullptr) {
+        return;
     }
-    for (std::uint32_t archetypeIndex = 0U; archetypeIndex < dynamicBoulderArchetypeCount; ++archetypeIndex) {
-        const DynamicBoulderInstanceBucket& bucket = archetypeBuckets_[archetypeIndex];
-        const DynamicBoulderArchetypeRange& range = archetypeRanges_[archetypeIndex];
-        if (bucket.instanceCount == 0U || range.indexCount == 0U) {
-            continue;
-        }
-        drawRecordsInOut.push_back(visibilityBuffer::VisibilityDrawRecord{
-            .firstVertexOrInstanceOffset = bucket.firstInstance,
-            .firstIndexOffset = range.firstIndex,
-            .channelAndCategoryCode =
-                static_cast<std::uint32_t>(visibilityBuffer::VisibilityChannelIdentifier::DynamicSurfaceVoxel),
-        });
-    }
-    if (drawRecordsInOut.size() > firstDrawIdentifier) {
-        channelBindingsInOut.activeChannelMask |= visibilityBuffer::visibilityChannelBitMask(
-            visibilityBuffer::VisibilityChannelIdentifier::DynamicSurfaceVoxel);
-        channelBindingsInOut.dynamicVoxelRecordBuffer = storageBuffer_;
-        channelBindingsInOut.dynamicVoxelVertexBuffer = boulderVertexBuffer_;
-        channelBindingsInOut.dynamicVoxelIndexBuffer = boulderIndexBuffer_;
-    }
-    return firstDrawIdentifier;
+    channelBindingsInOut.activeChannelMask |=
+        visibilityBuffer::visibilityChannelBitMask(visibilityBuffer::VisibilityChannelIdentifier::DynamicSurfaceVoxel);
+    channelBindingsInOut.dynamicVoxelRecordBuffer = storageBuffer_;
+    channelBindingsInOut.dynamicVoxelVertexBuffer = boulderVertexBuffer_;
+    channelBindingsInOut.dynamicVoxelIndexBuffer = boulderIndexBuffer_;
 }
 
 void DynamicSurfaceVoxelRenderer::drawVisibility(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commands,
                                                  const PlanetSurfaceUniforms& uniforms,
-                                                 SDL_GPUGraphicsPipeline* visibilityPipeline,
-                                                 std::uint32_t firstDrawIdentifier) const noexcept {
+                                                 SDL_GPUGraphicsPipeline* visibilityPipeline) const noexcept {
     if (renderPass == nullptr || commands == nullptr || visibilityPipeline == nullptr || uploadedInstanceCount_ == 0U ||
-        storageBuffer_ == nullptr || boulderVertexBuffer_ == nullptr || boulderIndexBuffer_ == nullptr) {
+        storageBuffer_ == nullptr || boulderVertexBuffer_ == nullptr || boulderIndexBuffer_ == nullptr ||
+        indirectCommandBuffer_ == nullptr) {
         return;
     }
     SDL_BindGPUGraphicsPipeline(renderPass, visibilityPipeline);
-    const std::array<SDL_GPUBuffer*, 2U> vertexStorageBuffers{storageBuffer_, boulderVertexBuffer_};
+    const std::array<SDL_GPUBuffer*, 3U> vertexStorageBuffers{storageBuffer_, boulderVertexBuffer_,
+                                                              boulderIndexBuffer_};
     SDL_BindGPUVertexStorageBuffers(renderPass, 0U, vertexStorageBuffers.data(),
                                     static_cast<std::uint32_t>(vertexStorageBuffers.size()));
-    const SDL_GPUBufferBinding indexBinding{boulderIndexBuffer_, 0U};
-    SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
     SDL_PushGPUVertexUniformData(commands, 0U, &uniforms, sizeof(uniforms));
-
-    std::uint32_t drawIdentifier = firstDrawIdentifier;
-    for (std::uint32_t archetypeIndex = 0U; archetypeIndex < dynamicBoulderArchetypeCount; ++archetypeIndex) {
-        const DynamicBoulderInstanceBucket& bucket = archetypeBuckets_[archetypeIndex];
-        const DynamicBoulderArchetypeRange& range = archetypeRanges_[archetypeIndex];
-        if (bucket.instanceCount == 0U || range.indexCount == 0U) {
-            continue;
-        }
-        const visibilityBuffer::VisibilityDrawPushUniforms pushUniforms{
-            .packedChannelAndDrawHeader = visibilityBuffer::packVisibilityChannelHeader(
-                visibilityBuffer::VisibilityChannelIdentifier::DynamicSurfaceVoxel, drawIdentifier++),
-            .firstVertexOrInstanceOffset = bucket.firstInstance,
-            .categoryCodeOrPrimitiveBits = visibilityBuffer::dynamicVoxelPrimitiveBitCount,
-        };
-        SDL_PushGPUVertexUniformData(commands, 1U, &pushUniforms, sizeof(pushUniforms));
-        device::drawGpuIndexedPrimitives(renderPass, range.indexCount, bucket.instanceCount, range.firstIndex, 0, 0U);
-    }
+    device::drawGpuPrimitivesIndirect(renderPass, indirectCommandBuffer_, 0U, 1U);
 }
 
 void DynamicSurfaceVoxelRenderer::finishSubmission(bool wasSubmitted) noexcept {
     if (!wasSubmitted) {
         uploadedInstanceCount_ = 0U;
-        archetypeBuckets_ = {};
         if (hasPendingBoulderAtlasUpload_ && device_ != nullptr) {
             if (boulderVertexBuffer_ != nullptr) {
                 SDL_ReleaseGPUBuffer(device_, boulderVertexBuffer_);
@@ -235,6 +225,7 @@ void DynamicSurfaceVoxelRenderer::finishSubmission(bool wasSubmitted) noexcept {
             boulderVertexBuffer_ = boulderIndexBuffer_ = nullptr;
             boulderAtlasGpuBytes_ = 0U;
             archetypeRanges_ = {};
+            maximumArchetypeIndexCount_ = 0U;
         }
     }
     hasPendingBoulderAtlasUpload_ = false;

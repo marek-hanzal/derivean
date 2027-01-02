@@ -19,6 +19,8 @@
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <glm/mat4x4.hpp>
+#include <glm/vec3.hpp>
 #include <optional>
 
 namespace derivean::render::gpuFluid {
@@ -39,42 +41,67 @@ namespace derivean::render::gpuFluid {
         static_cast<std::uint32_t>(sizeof(buildUniforms)), dispatchCount);
 }
 
-[[nodiscard]] inline bool recordGpuFluidOpaqueCull(SDL_GPUCommandBuffer* commandBuffer,
-                                                   const GpuFluidPipelineSet& pipelines,
-                                                   const GpuFluidBufferResources& resources,
-                                                   SDL_GPUSampler* nearestClampSampler,
-                                                   const world::PlanetSurfaceUniforms& surfaceUniforms,
-                                                   float nearPlaneMeters, float farPlaneMeters) noexcept {
-    const std::array<SDL_GPUStorageBufferReadWriteBinding, 2U> cullWriteBindings{{
+[[nodiscard]] inline bool recordGpuFluidMeshletCullPass(
+    SDL_GPUCommandBuffer* commandBuffer, const GpuFluidPipelineSet& pipelines, const GpuFluidBufferResources& resources,
+    SDL_GPUSampler* nearestClampSampler, const world::PlanetSurfaceUniforms& surfaceUniforms,
+    std::uint32_t targetFluidKind, std::uint32_t indirectSlotIndex, float nearPlaneMeters, float farPlaneMeters,
+    bool enableHiZ, SDL_GPUTexture* hiZPyramidTexture, std::uint32_t hiZWidthPixels, std::uint32_t hiZHeightPixels,
+    std::uint32_t hiZMipCount, const glm::mat4& hiZViewProjection, const glm::vec3& hiZEyeDeltaMeters,
+    float guardBandPixels, float depthBias, const std::optional<SDL_Rect>& hiZViewport) noexcept {
+    const std::array<SDL_GPUStorageBufferReadWriteBinding, 3U> cullWriteBindings{{
         {.buffer = resources.visibleFluidIndicesBuffer, .cycle = false},
         {.buffer = resources.indirectCommandsBuffer, .cycle = false},
+        {.buffer = resources.cullCountersBuffer, .cycle = false},
     }};
-    SDL_GPUComputePass* cullPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, cullWriteBindings.data(), 2U);
+    SDL_GPUComputePass* cullPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, cullWriteBindings.data(), 3U);
     if (cullPass == nullptr) {
         return false;
     }
     SDL_BindGPUComputePipeline(cullPass, pipelines.cullMeshletsPipeline);
-    const SDL_GPUTextureSamplerBinding hiZBinding{resources.fallbackHiZTexture, nearestClampSampler};
+    const bool useHiZ =
+        enableHiZ && hiZPyramidTexture != nullptr && hiZWidthPixels > 0U && hiZHeightPixels > 0U && hiZMipCount > 0U;
+    const SDL_GPUTextureSamplerBinding hiZBinding{useHiZ ? hiZPyramidTexture : resources.fallbackHiZTexture,
+                                                  nearestClampSampler};
     SDL_BindGPUComputeSamplers(cullPass, 0U, &hiZBinding, 1U);
     SDL_BindGPUComputeStorageBuffers(cullPass, 0U, &resources.fluidMeshletDescriptorsBuffer, 1U);
 
-    const std::uint32_t dispatchGroups = (gpuFluidMeshletTotalCount + 63U) / 64U;
-    const GpuFluidMeshletCullUniforms cameraUniforms{
+    const GpuFluidMeshletCullUniforms cullUniforms{
         .cullViewProjection = surfaceUniforms.viewProjection,
-        .hiZViewProjection = surfaceUniforms.viewProjection,
+        .hiZViewProjection = useHiZ ? hiZViewProjection : surfaceUniforms.viewProjection,
         .frustumPlanes = gpuMeshlets::extractNormalizedFrustumPlanesZeroToOneDepth(surfaceUniforms.viewProjection),
         .eyeProjectedMetersAndRadius = surfaceUniforms.eyeMetersAndRadius,
-        .hiZDimensionsAndTargetKind = {1U, 1U, 1U, gpuFluidKindOpaque},
-        .bufferOffsetsAndCounts = {gpuFluidMeshletTotalCount,
-                                   gpuFluidIndirectSlotOpaqueCamera * gpuFluidMeshletTotalCount,
-                                   gpuFluidIndirectSlotOpaqueCamera, 0U},
-        .hiZViewportOriginAndScaleNormalized = {0.0f, 0.0f, 1.0f, 1.0f},
-        .hiZNearFarAndOptions = {nearPlaneMeters, farPlaneMeters, 0.0f, 0.0f},
+        .hiZDimensionsAndTargetKind = {std::max(hiZWidthPixels, 1U), std::max(hiZHeightPixels, 1U),
+                                       std::max(hiZMipCount, 1U), targetFluidKind},
+        .bufferOffsetsAndCounts = {gpuFluidMeshletTotalCount, indirectSlotIndex * gpuFluidMeshletTotalCount,
+                                   indirectSlotIndex, 0U},
+        .hiZViewportOriginAndScaleNormalized = useHiZ ? gpuMeshlets::computeHiZViewportNormalizedOriginAndScale(
+                                                            hiZViewport, hiZWidthPixels, hiZHeightPixels)
+                                                      : glm::vec4{0.0f, 0.0f, 1.0f, 1.0f},
+        .hiZNearFarAndOptions = {nearPlaneMeters, farPlaneMeters, useHiZ ? 1.0f : 0.0f, depthBias},
+        .hiZEyeDeltaAndGuardBandPixels = {hiZEyeDeltaMeters.x, hiZEyeDeltaMeters.y, hiZEyeDeltaMeters.z,
+                                          std::max(guardBandPixels, 0.0f)},
     };
-    SDL_PushGPUComputeUniformData(commandBuffer, 0U, &cameraUniforms, sizeof(cameraUniforms));
-    SDL_DispatchGPUCompute(cullPass, dispatchGroups, 1U, 1U);
+    SDL_PushGPUComputeUniformData(commandBuffer, 0U, &cullUniforms, sizeof(cullUniforms));
+    SDL_DispatchGPUCompute(cullPass, (gpuFluidMeshletTotalCount + 63U) / 64U, 1U, 1U);
     SDL_EndGPUComputePass(cullPass);
     return true;
+}
+
+[[nodiscard]] inline bool recordGpuFluidOpaqueCull(
+    SDL_GPUCommandBuffer* commandBuffer, const GpuFluidPipelineSet& pipelines, const GpuFluidBufferResources& resources,
+    SDL_GPUSampler* nearestClampSampler, const world::PlanetSurfaceUniforms& surfaceUniforms, float nearPlaneMeters,
+    float farPlaneMeters, bool enablePreviousHiZ, SDL_GPUTexture* previousHiZPyramidTexture,
+    std::uint32_t hiZWidthPixels, std::uint32_t hiZHeightPixels, std::uint32_t hiZMipCount,
+    const glm::mat4& previousHiZViewProjection, const glm::vec3& previousHiZEyeProjectedMeters, float guardBandPixels,
+    const std::optional<SDL_Rect>& previousViewport) noexcept {
+    const glm::vec3 currentEyeProjected{surfaceUniforms.eyeMetersAndRadius};
+    const glm::vec3 eyeDeltaMeters =
+        enablePreviousHiZ ? (currentEyeProjected - previousHiZEyeProjectedMeters) : glm::vec3(0.0f);
+    return recordGpuFluidMeshletCullPass(commandBuffer, pipelines, resources, nearestClampSampler, surfaceUniforms,
+                                         gpuFluidKindOpaque, gpuFluidIndirectSlotOpaqueCamera, nearPlaneMeters,
+                                         farPlaneMeters, enablePreviousHiZ, previousHiZPyramidTexture, hiZWidthPixels,
+                                         hiZHeightPixels, hiZMipCount, previousHiZViewProjection, eyeDeltaMeters,
+                                         guardBandPixels, 1.0e-4f, previousViewport);
 }
 
 [[nodiscard]] inline bool recordGpuFluidTranslucentHiZCull(
@@ -82,40 +109,11 @@ namespace derivean::render::gpuFluid {
     SDL_GPUSampler* nearestClampSampler, const world::PlanetSurfaceUniforms& surfaceUniforms, float nearPlaneMeters,
     float farPlaneMeters, SDL_GPUTexture* currentHiZPyramidTexture, std::uint32_t hiZWidthPixels,
     std::uint32_t hiZHeightPixels, std::uint32_t hiZMipCount, const std::optional<SDL_Rect>& viewport) noexcept {
-    const std::array<SDL_GPUStorageBufferReadWriteBinding, 2U> cullWriteBindings{{
-        {.buffer = resources.visibleFluidIndicesBuffer, .cycle = false},
-        {.buffer = resources.indirectCommandsBuffer, .cycle = false},
-    }};
-    SDL_GPUComputePass* cullPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, cullWriteBindings.data(), 2U);
-    if (cullPass == nullptr) {
-        return false;
-    }
-    SDL_BindGPUComputePipeline(cullPass, pipelines.cullMeshletsPipeline);
-    const bool enableHiZ =
-        currentHiZPyramidTexture != nullptr && hiZWidthPixels > 0U && hiZHeightPixels > 0U && hiZMipCount > 0U;
-    const SDL_GPUTextureSamplerBinding hiZBinding{enableHiZ ? currentHiZPyramidTexture : resources.fallbackHiZTexture,
-                                                  nearestClampSampler};
-    SDL_BindGPUComputeSamplers(cullPass, 0U, &hiZBinding, 1U);
-    SDL_BindGPUComputeStorageBuffers(cullPass, 0U, &resources.fluidMeshletDescriptorsBuffer, 1U);
-
-    const GpuFluidMeshletCullUniforms translucentUniforms{
-        .cullViewProjection = surfaceUniforms.viewProjection,
-        .hiZViewProjection = surfaceUniforms.viewProjection,
-        .frustumPlanes = gpuMeshlets::extractNormalizedFrustumPlanesZeroToOneDepth(surfaceUniforms.viewProjection),
-        .eyeProjectedMetersAndRadius = surfaceUniforms.eyeMetersAndRadius,
-        .hiZDimensionsAndTargetKind = {std::max(hiZWidthPixels, 1U), std::max(hiZHeightPixels, 1U),
-                                       std::max(hiZMipCount, 1U), gpuFluidKindTranslucent},
-        .bufferOffsetsAndCounts = {gpuFluidMeshletTotalCount,
-                                   gpuFluidIndirectSlotTranslucentCamera * gpuFluidMeshletTotalCount,
-                                   gpuFluidIndirectSlotTranslucentCamera, 0U},
-        .hiZViewportOriginAndScaleNormalized =
-            gpuMeshlets::computeHiZViewportNormalizedOriginAndScale(viewport, hiZWidthPixels, hiZHeightPixels),
-        .hiZNearFarAndOptions = {nearPlaneMeters, farPlaneMeters, enableHiZ ? 1.0f : 0.0f, 0.0f},
-    };
-    SDL_PushGPUComputeUniformData(commandBuffer, 0U, &translucentUniforms, sizeof(translucentUniforms));
-    SDL_DispatchGPUCompute(cullPass, (gpuFluidMeshletTotalCount + 63U) / 64U, 1U, 1U);
-    SDL_EndGPUComputePass(cullPass);
-    return true;
+    return recordGpuFluidMeshletCullPass(commandBuffer, pipelines, resources, nearestClampSampler, surfaceUniforms,
+                                         gpuFluidKindTranslucent, gpuFluidIndirectSlotTranslucentCamera,
+                                         nearPlaneMeters, farPlaneMeters, true, currentHiZPyramidTexture,
+                                         hiZWidthPixels, hiZHeightPixels, hiZMipCount, surfaceUniforms.viewProjection,
+                                         glm::vec3(0.0f), 0.0f, 2.0e-5f, viewport);
 }
 
 inline void recordGpuFluidOpaqueIndexedIndirectDraw(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,

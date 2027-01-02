@@ -14,6 +14,7 @@ bool verifySurfaceLighting(render::device::GraphicsDevice& graphicsDevice);
 bool verifySurfaceFlowStress(render::device::GraphicsDevice& graphicsDevice);
 bool verifyHighSpeedFlight2000MetersPerSecond(render::device::GraphicsDevice& graphicsDevice);
 bool verifyGpuMeshletsHiZFluidGpu(render::device::GraphicsDevice& graphicsDevice);
+bool verifyGpuDrivenIndirectGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyRendererPerformance(render::device::GraphicsDevice& graphicsDevice);
 bool verifySolarOptics(render::device::GraphicsDevice& graphicsDevice);
 bool verifyHudUploadRecovery(const render::device::GraphicsDevice& graphicsDevice);

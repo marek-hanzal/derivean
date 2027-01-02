@@ -1,6 +1,6 @@
 // Shared Frustum + Conservative Reversed-Z Hierarchical-Z (Hi-Z) Occlusion Culling helpers
-// (Greene, Kass & Miller 1993; Haar & Aaltonen 2015; docs/credits.md).
-// Shared across #617 Band B/C GPU Terrain Meshlets, GPU Fluid Meshlets, and #616 3D Surfels.
+// (Greene, Kass & Miller 1993; Uludag 2014; Haar & Aaltonen 2015; Karis et al. 2021; docs/credits.md).
+// Shared across Adaptive GPU Terrain, GPU Fluid Meshlets, Band B/C GPU Terrain Meshlets, and 3D Surfels.
 #pragma once
 
 bool isBoundingSphereInsideFrustum(float4 frustumPlanes[6], float3 centerEyeRelative, float radiusMeters) {
@@ -14,55 +14,49 @@ bool isBoundingSphereInsideFrustum(float4 frustumPlanes[6], float3 centerEyeRela
     return true;
 }
 
-// Conservative reversed-Z Hi-Z test against the 8 corners of the bounding cube [center - R, center + R] in Hi-Z camera
-// eye-relative space: returns true ONLY when the nearest corner depth is strictly behind the farthest Hi-Z occluder.
-bool isBoundingSphereOccludedByHiZ(Sampler2D hiZPyramidTexture, float4x4 hiZViewProjection,
-                                   float4 hiZViewportOriginAndScaleNormalized, uint3 hiZDimensionsAndMipCount,
-                                   float nearPlaneMeters, float3 centerHiZEyeRelative, float radiusMeters) {
-    const float safeNearPlaneMeters = max(nearPlaneMeters, 0.02);
-    float2 minimumNormalizedCoordinates = float2(1.0, 1.0);
-    float2 maximumNormalizedCoordinates = float2(0.0, 0.0);
-    float nearestReversedDepth = 0.0;
-
-    [unroll]
-    for (uint cornerIndex = 0u; cornerIndex < 8u; ++cornerIndex) {
-        const float3 cornerOffset = float3(
-            (cornerIndex & 1u) != 0u ? radiusMeters : -radiusMeters,
-            (cornerIndex & 2u) != 0u ? radiusMeters : -radiusMeters,
-            (cornerIndex & 4u) != 0u ? radiusMeters : -radiusMeters);
-        const float4 clipPosition = mul(hiZViewProjection, float4(centerHiZEyeRelative + cornerOffset, 1.0));
-        if (clipPosition.w <= safeNearPlaneMeters) {
-            return false;
-        }
-        const float3 normalizedDevice = clipPosition.xyz / clipPosition.w;
-        const float2 screenNormalizedCoordinates =
-            float2(normalizedDevice.x * 0.5 + 0.5, 0.5 - normalizedDevice.y * 0.5);
-        minimumNormalizedCoordinates = min(minimumNormalizedCoordinates, screenNormalizedCoordinates);
-        maximumNormalizedCoordinates = max(maximumNormalizedCoordinates, screenNormalizedCoordinates);
-        nearestReversedDepth = max(nearestReversedDepth, normalizedDevice.z);
+// Conservative Reversed-Z MIN Hi-Z test against projected normalized screen bounds [minimumNormalized, maximumNormalized]
+// and closest corner depth nearestReversedDepth (Reversed-Z: 1.0 = near, 0.0 = far; conservative occluder = MIN).
+// Expands the screen footprint by guardBandPixels and biases depth toward the camera by depthBias to prevent false
+// popping when peeking over ridges or rotating during temporal previous-frame Hi-Z reuse.
+bool isProjectedBoundsOccludedByHiZ(Sampler2D hiZPyramidTexture, float4 hiZViewportOriginAndScaleNormalized,
+                                    uint3 hiZDimensionsAndMipCount, float2 minimumNormalizedCoordinates,
+                                    float2 maximumNormalizedCoordinates, float nearestReversedDepth,
+                                    float guardBandPixels, float depthBias) {
+    const uint2 hiZDimensions = max(hiZDimensionsAndMipCount.xy, uint2(1u, 1u));
+    const float2 hiZExtent = float2(hiZDimensions);
+    const float2 viewportOriginNormalized =
+        clamp(hiZViewportOriginAndScaleNormalized.xy, float2(0.0, 0.0), float2(1.0, 1.0));
+    const float2 viewportScaleNormalized = clamp(hiZViewportOriginAndScaleNormalized.zw, float2(0.0, 0.0),
+                                                 float2(1.0, 1.0) - viewportOriginNormalized);
+    if (viewportScaleNormalized.x <= 0.0 || viewportScaleNormalized.y <= 0.0) {
+        return false;
     }
+    const float2 activeViewportExtent = max(hiZExtent * viewportScaleNormalized, float2(1.0, 1.0));
+    const float2 normalizedGuardBand = max(guardBandPixels, 0.0) / activeViewportExtent;
+    const float2 expandedMinimum = minimumNormalizedCoordinates - normalizedGuardBand;
+    const float2 expandedMaximum = maximumNormalizedCoordinates + normalizedGuardBand;
 
-    // If the bounding box falls outside the previous frame's viewport bounds, conservatively keep it visible.
-    if (minimumNormalizedCoordinates.x < 0.0 || minimumNormalizedCoordinates.y < 0.0 ||
-        maximumNormalizedCoordinates.x > 1.0 || maximumNormalizedCoordinates.y > 1.0) {
+    // If the conservative footprint touches or extends outside the Hi-Z active viewport bounds, keep it visible.
+    if (expandedMinimum.x < 0.0 || expandedMinimum.y < 0.0 || expandedMaximum.x > 1.0 || expandedMaximum.y > 1.0) {
         return false;
     }
 
-    const float2 clampedMinimumCoordinates = clamp(
-        hiZViewportOriginAndScaleNormalized.xy +
-            minimumNormalizedCoordinates * hiZViewportOriginAndScaleNormalized.zw,
-        float2(0.0, 0.0), float2(1.0, 1.0));
-    const float2 clampedMaximumCoordinates = clamp(
-        hiZViewportOriginAndScaleNormalized.xy +
-            maximumNormalizedCoordinates * hiZViewportOriginAndScaleNormalized.zw,
-        float2(0.0, 0.0), float2(1.0, 1.0));
+    const float2 clampedMinimumCoordinates = viewportOriginNormalized + expandedMinimum * viewportScaleNormalized;
+    const float2 clampedMaximumCoordinates = viewportOriginNormalized + expandedMaximum * viewportScaleNormalized;
+
+    // Clamp strictly inside the active DRS internal viewport pixel bounds [viewportMinimumPixel, viewportMaximumPixel]
+    // so Hi-Z occlusion sampling never steps into unrendered padding texels when renderScale < 1.0.
+    const uint2 viewportMinimumPixel = min(uint2(round(viewportOriginNormalized * hiZExtent)), hiZDimensions - 1u);
+    const uint2 viewportMaximumExclusive =
+        max(uint2(round((viewportOriginNormalized + viewportScaleNormalized) * hiZExtent)), viewportMinimumPixel + 1u);
+    const uint2 viewportMaximumPixel = min(viewportMaximumExclusive - 1u, hiZDimensions - 1u);
 
     // Exact integer-halving NPOT mip footprint mapping (W_m = max(1, W_0 >> m)): base pixel p maps to
     // min(p >> m, W_m - 1) across every odd-dimension downsample edge with zero NPOT coordinate drift.
-    const uint2 hiZDimensions = max(hiZDimensionsAndMipCount.xy, uint2(1u, 1u));
-    const float2 hiZExtent = float2(hiZDimensions);
-    const uint2 minimumPixel = min(uint2(floor(clampedMinimumCoordinates * hiZExtent)), hiZDimensions - 1u);
-    const uint2 maximumPixel = min(uint2(floor(clampedMaximumCoordinates * hiZExtent)), hiZDimensions - 1u);
+    const uint2 minimumPixel =
+        clamp(uint2(floor(clampedMinimumCoordinates * hiZExtent)), viewportMinimumPixel, viewportMaximumPixel);
+    const uint2 maximumPixel =
+        clamp(uint2(floor(clampedMaximumCoordinates * hiZExtent)), viewportMinimumPixel, viewportMaximumPixel);
 
     const uint maximumMip = max(hiZDimensionsAndMipCount.z, 1u) - 1u;
     const float spanPixels =
@@ -90,5 +84,66 @@ bool isBoundingSphereOccludedByHiZ(Sampler2D hiZPyramidTexture, float4x4 hiZView
     const float depth11 =
         hiZPyramidTexture.SampleLevel((float2(texelX1, texelY1) + 0.5) * inverseMipExtent, mipLevelFloat).r;
     const float farthestOccluderDepth = min(min(depth00, depth10), min(depth01, depth11));
-    return (nearestReversedDepth + 2.0e-5) < farthestOccluderDepth;
+    if (farthestOccluderDepth <= 0.0) {
+        return false;
+    }
+    return (nearestReversedDepth + depthBias) < farthestOccluderDepth;
+}
+
+// Conservative reversed-Z Hi-Z test against the 8 corners of an oriented bounding box in Hi-Z eye-relative space.
+bool isOrientedBoxOccludedByHiZ(Sampler2D hiZPyramidTexture, float4x4 hiZViewProjection,
+                                float4 hiZViewportOriginAndScaleNormalized, uint3 hiZDimensionsAndMipCount,
+                                float nearPlaneMeters, float3 centerHiZEyeRelative, float3 halfAxisEast,
+                                float3 halfAxisSouth, float3 axisUp, float bottomOffsetMeters, float topOffsetMeters,
+                                float guardBandPixels, float depthBias) {
+    const float safeNearPlaneMeters = max(nearPlaneMeters, 0.02);
+    float2 minimumNormalizedCoordinates = float2(1.0, 1.0);
+    float2 maximumNormalizedCoordinates = float2(0.0, 0.0);
+    float nearestReversedDepth = 0.0;
+
+    [unroll]
+    for (uint cornerIndex = 0u; cornerIndex < 8u; ++cornerIndex) {
+        const float eastSign = (cornerIndex & 1u) != 0u ? 1.0 : -1.0;
+        const float southSign = (cornerIndex & 2u) != 0u ? 1.0 : -1.0;
+        const float verticalOffset = (cornerIndex & 4u) != 0u ? topOffsetMeters : bottomOffsetMeters;
+        const float3 cornerPosition =
+            centerHiZEyeRelative + halfAxisEast * eastSign + halfAxisSouth * southSign + axisUp * verticalOffset;
+        const float4 clipPosition = mul(hiZViewProjection, float4(cornerPosition, 1.0));
+        if (clipPosition.w <= safeNearPlaneMeters) {
+            return false;
+        }
+        const float3 normalizedDevice = clipPosition.xyz / clipPosition.w;
+        const float2 screenNormalizedCoordinates =
+            float2(normalizedDevice.x * 0.5 + 0.5, 0.5 - normalizedDevice.y * 0.5);
+        minimumNormalizedCoordinates = min(minimumNormalizedCoordinates, screenNormalizedCoordinates);
+        maximumNormalizedCoordinates = max(maximumNormalizedCoordinates, screenNormalizedCoordinates);
+        nearestReversedDepth = max(nearestReversedDepth, normalizedDevice.z);
+    }
+
+    return isProjectedBoundsOccludedByHiZ(hiZPyramidTexture, hiZViewportOriginAndScaleNormalized,
+                                          hiZDimensionsAndMipCount, minimumNormalizedCoordinates,
+                                          maximumNormalizedCoordinates, nearestReversedDepth, guardBandPixels,
+                                          depthBias);
+}
+
+// Conservative reversed-Z Hi-Z test against the 8 corners of the bounding cube [center - R, center + R] with guard band.
+bool isBoundingSphereOccludedByHiZWithGuardBand(Sampler2D hiZPyramidTexture, float4x4 hiZViewProjection,
+                                                float4 hiZViewportOriginAndScaleNormalized,
+                                                uint3 hiZDimensionsAndMipCount, float nearPlaneMeters,
+                                                float3 centerHiZEyeRelative, float radiusMeters,
+                                                float guardBandPixels, float depthBias) {
+    return isOrientedBoxOccludedByHiZ(hiZPyramidTexture, hiZViewProjection, hiZViewportOriginAndScaleNormalized,
+                                      hiZDimensionsAndMipCount, nearPlaneMeters, centerHiZEyeRelative,
+                                      float3(radiusMeters, 0.0, 0.0), float3(0.0, 0.0, radiusMeters),
+                                      float3(0.0, 1.0, 0.0), -radiusMeters, radiusMeters, guardBandPixels, depthBias);
+}
+
+// Conservative reversed-Z Hi-Z test against the 8 corners of the bounding cube [center - R, center + R] in Hi-Z camera
+// eye-relative space: returns true ONLY when the nearest corner depth is strictly behind the farthest Hi-Z occluder.
+bool isBoundingSphereOccludedByHiZ(Sampler2D hiZPyramidTexture, float4x4 hiZViewProjection,
+                                   float4 hiZViewportOriginAndScaleNormalized, uint3 hiZDimensionsAndMipCount,
+                                   float nearPlaneMeters, float3 centerHiZEyeRelative, float radiusMeters) {
+    return isBoundingSphereOccludedByHiZWithGuardBand(hiZPyramidTexture, hiZViewProjection,
+                                                      hiZViewportOriginAndScaleNormalized, hiZDimensionsAndMipCount,
+                                                      nearPlaneMeters, centerHiZEyeRelative, radiusMeters, 0.0, 2.0e-5);
 }

@@ -1,6 +1,6 @@
-// Cohesive RAII orchestrator header (391 lines): owns all planetary surface sub-renderers (sky, horizon panorama,
+// Cohesive RAII orchestrator header (399 lines): owns all planetary surface sub-renderers (sky, horizon panorama,
 // clipmap, Visibility Buffer, Virtual Shadow Maps, Band A Sparse SDF, PBR cache, adaptive terrain, meshlets, fluid,
-// surfels, contact shadows, TSR/DRS, and filmic post-processing).
+// surfels, contact shadows, TSR/DRS, GPU-driven telemetry, and filmic post-processing).
 #pragma once
 
 #include "adaptive-terrain/service/AdaptiveTerrainRenderer.hpp"
@@ -11,6 +11,7 @@
 #include "gpu-surfels/service/GpuSurfelRenderer.hpp"
 #include "horizon-panorama/service/HorizonPanoramaRenderer.hpp"
 #include "meso-evolution/service/LiveMesoSurfaceTilePool.hpp"
+#include "planet-surface/schema/GpuDrivenSceneTelemetry.hpp"
 #include "planet-surface/schema/PlanetSurfaceClockAndExposureState.hpp"
 #include "planet-surface/schema/PlanetSurfaceDrawOptions.hpp"
 #include "planet-surface/schema/PlanetSurfaceGpuMemoryBreakdown.hpp"
@@ -207,6 +208,12 @@ class PlanetSurfaceRenderer {
         return clockAndExposure_.lastGpuEncodeMilliseconds;
     }
 
+    [[nodiscard]] const GpuDrivenSceneTelemetry& gpuDrivenTelemetry() const noexcept {
+        return gpuDrivenTelemetry_;
+    }
+
+    [[nodiscard]] bool synchronizeGpuDrivenTelemetry() noexcept;
+
     [[nodiscard]] PlanetSurfaceRendererTelemetry telemetry() const noexcept {
         const horizonPanorama::HorizonPanoramaTelemetry horizonTelemetry =
             surfaceResourcesInitialized_ ? horizonPanoramaRenderer_.telemetry()
@@ -385,6 +392,7 @@ class PlanetSurfaceRenderer {
     std::unique_ptr<core::WorkQueue> workQueue_;
     SurfaceLightingClipmap surfaceClipmap_{};
     PlanetSurfaceClockAndExposureState clockAndExposure_{};
+    GpuDrivenSceneTelemetry gpuDrivenTelemetry_{};
 };
 
 } // namespace world

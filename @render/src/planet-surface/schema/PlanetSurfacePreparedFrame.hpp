@@ -1,6 +1,5 @@
 #pragma once
 
-#include "column-hydrosphere/schema/OceanWaveGpuFieldSnapshot.hpp"
 #include "planet-surface/schema/PlanetSurfaceSkyUniforms.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
 #include "surface-explorer/schema/SurfaceExplorerView.hpp"
@@ -30,7 +29,6 @@ struct PlanetSurfacePreparedFrame {
     float exposureFrameDeltaSeconds = 0.0f;
     PlanetSurfaceUniforms surfaceUniforms{};
     PlanetSurfaceSkyUniforms skyUniforms{};
-    simulation::columnHydrosphere::OceanWaveGpuFieldSnapshot oceanWaveFieldSnapshot{};
 };
 
 } // namespace derivean::render::world

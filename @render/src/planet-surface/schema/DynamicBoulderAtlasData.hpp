@@ -16,6 +16,7 @@ struct DynamicBoulderAtlasData {
     std::array<DynamicBoulderArchetypeRange, dynamicBoulderArchetypeCount> archetypeRanges{};
     std::uint32_t totalVertexCount = 0U;
     std::uint32_t totalTriangleCount = 0U;
+    std::uint32_t maximumArchetypeIndexCount = 0U;
 };
 
 } // namespace derivean::render::world

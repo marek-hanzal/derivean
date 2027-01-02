@@ -8,7 +8,6 @@
 #include "visibility-buffer/schema/HierarchicalDepthPyramidResources.hpp"
 #include "visibility-buffer/schema/VisibilityBufferResources.hpp"
 #include "visibility-buffer/schema/VisibilityChannelBindings.hpp"
-#include "visibility-buffer/schema/VisibilityDrawRecord.hpp"
 #include "visibility-buffer/schema/VisibilityFrameUniforms.hpp"
 
 #include <SDL3/SDL_gpu.h>
@@ -18,8 +17,6 @@
 #include <glm/mat4x4.hpp>
 #include <glm/vec3.hpp>
 #include <optional>
-#include <span>
-#include <vector>
 
 namespace derivean::render {
 namespace device {
@@ -79,12 +76,7 @@ class VisibilityBufferRenderer final {
     [[nodiscard]] bool ensureResources(std::uint32_t widthPixels, std::uint32_t heightPixels) noexcept;
     [[nodiscard]] bool ensureSurfelWinnerBuffer() noexcept;
 
-    [[nodiscard]] std::vector<VisibilityDrawRecord>& scratchDrawRecords() noexcept {
-        return scratchDrawRecords_;
-    }
-
-    [[nodiscard]] bool uploadDrawRecords(SDL_GPUCommandBuffer* commandBuffer,
-                                         std::span<const VisibilityDrawRecord> drawRecords) noexcept;
+    [[nodiscard]] bool initializeFallbackTexturesOnce(SDL_GPUCommandBuffer* commandBuffer) noexcept;
 
     [[nodiscard]] SDL_GPURenderPass* beginVisibilityRenderPass(SDL_GPUCommandBuffer* commandBuffer,
                                                                const std::optional<SDL_Rect>& viewport) noexcept;
@@ -165,6 +157,14 @@ class VisibilityBufferRenderer final {
         return hiZResources_.previousEyeProjectedMeters;
     }
 
+    [[nodiscard]] const glm::vec3& hiZPreviousCameraLookUnit() const noexcept {
+        return hiZResources_.previousCameraLookUnit;
+    }
+
+    [[nodiscard]] const std::optional<SDL_Rect>& hiZPreviousViewport() const noexcept {
+        return hiZResources_.previousViewport;
+    }
+
     [[nodiscard]] std::size_t hiZAllocatedGpuBytes() const noexcept {
         return hiZResources_.allocatedGpuBytes();
     }
@@ -174,8 +174,7 @@ class VisibilityBufferRenderer final {
     }
 
     [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
-        return resources_.allocatedGpuBytes() + hiZResources_.allocatedGpuBytes() +
-               static_cast<std::size_t>(drawRecordCapacityCount_) * sizeof(VisibilityDrawRecord);
+        return resources_.allocatedGpuBytes() + hiZResources_.allocatedGpuBytes();
     }
 
     [[nodiscard]] double lastVisibilityPassEncodeMilliseconds() const noexcept {
@@ -206,12 +205,6 @@ class VisibilityBufferRenderer final {
     VisibilityBufferResources resources_{};
     HierarchicalDepthPyramidResources hiZResources_{};
     detail::VisibilityFallbackTextures fallbackTextures_{};
-
-    SDL_GPUBuffer* drawRecordStorageBuffer_ = nullptr;
-    SDL_GPUTransferBuffer* drawRecordTransferBuffer_ = nullptr;
-    std::uint32_t drawRecordCapacityCount_ = 0U;
-    std::uint32_t uploadedDrawRecordCount_ = 0U;
-    std::vector<VisibilityDrawRecord> scratchDrawRecords_;
 
     double lastVisibilityPassEncodeMilliseconds_ = 0.0;
     double lastResolvePassEncodeMilliseconds_ = 0.0;

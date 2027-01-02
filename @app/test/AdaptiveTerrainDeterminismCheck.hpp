@@ -38,7 +38,8 @@ namespace derivean::application::test {
     const bool clipmapRingsInvariant = maximumClipmapRingDriftMeters <= 1.0e-3;
 
     // 2. Drive high-pressure adaptive quadtree subdivision on steep multi-frequency synthetic spires so split queues
-    //    saturate, and verify 100% bitwise counter, leaf-node, and pixel equality across independent renderers/slots.
+    //    saturate, and verify 100% bitwise counter, leaf-node, and pixel equality across independent renderers/slots
+    //    for BOTH cold (no previous Hi-Z) and warm (previous-frame Hi-Z enabled) passes.
     render::world::SpaceSkyTextures skyTextures;
     render::world::PlanetSurfaceRenderer rendererOne;
     render::world::PlanetSurfaceRenderer rendererTwo;
@@ -66,50 +67,87 @@ namespace derivean::application::test {
     drawOptions.allowProgressiveChunkStreaming = false;
     const render::world::SpaceSkyLayout skyLayout = makeDirectionalSunSkyLayout({0.55, 0.65, 0.52});
 
-    const auto frameOne = renderSurfaceAtResolution(graphicsDevice, rendererOne, skyTextures, steepExplorer,
-                                                    steepRelief, skyLayout, drawOptions, 640U, 360U);
-    const AdaptiveTerrainReadbackSnapshot snapshotOne =
+    const auto frameColdOne = renderSurfaceAtResolution(graphicsDevice, rendererOne, skyTextures, steepExplorer,
+                                                        steepRelief, skyLayout, drawOptions, 640U, 360U);
+    const AdaptiveTerrainReadbackSnapshot snapshotColdOne =
         downloadAdaptiveTerrainQuadtreeSnapshot(graphicsDevice, rendererOne.adaptiveTerrainRenderer());
-    const auto frameRepeat = renderSurfaceAtResolution(graphicsDevice, rendererOne, skyTextures, steepExplorer,
-                                                       steepRelief, skyLayout, drawOptions, 640U, 360U);
-    const AdaptiveTerrainReadbackSnapshot snapshotRepeat =
+
+    const auto frameWarmOne = renderSurfaceAtResolution(graphicsDevice, rendererOne, skyTextures, steepExplorer,
+                                                        steepRelief, skyLayout, drawOptions, 640U, 360U);
+    const AdaptiveTerrainReadbackSnapshot snapshotWarmOne =
         downloadAdaptiveTerrainQuadtreeSnapshot(graphicsDevice, rendererOne.adaptiveTerrainRenderer());
-    const auto frameTwo = renderSurfaceAtResolution(graphicsDevice, rendererTwo, skyTextures, steepExplorer,
-                                                    steepRelief, skyLayout, drawOptions, 640U, 360U);
-    const AdaptiveTerrainReadbackSnapshot snapshotTwo =
+
+    const auto frameWarmRepeat = renderSurfaceAtResolution(graphicsDevice, rendererOne, skyTextures, steepExplorer,
+                                                           steepRelief, skyLayout, drawOptions, 640U, 360U);
+    const AdaptiveTerrainReadbackSnapshot snapshotWarmRepeat =
+        downloadAdaptiveTerrainQuadtreeSnapshot(graphicsDevice, rendererOne.adaptiveTerrainRenderer());
+
+    const auto frameColdTwo = renderSurfaceAtResolution(graphicsDevice, rendererTwo, skyTextures, steepExplorer,
+                                                        steepRelief, skyLayout, drawOptions, 640U, 360U);
+    const AdaptiveTerrainReadbackSnapshot snapshotColdTwo =
         downloadAdaptiveTerrainQuadtreeSnapshot(graphicsDevice, rendererTwo.adaptiveTerrainRenderer());
 
+    const auto frameWarmTwo = renderSurfaceAtResolution(graphicsDevice, rendererTwo, skyTextures, steepExplorer,
+                                                        steepRelief, skyLayout, drawOptions, 640U, 360U);
+    const AdaptiveTerrainReadbackSnapshot snapshotWarmTwo =
+        downloadAdaptiveTerrainQuadtreeSnapshot(graphicsDevice, rendererTwo.adaptiveTerrainRenderer());
+
+    const auto leavesBitwiseEqual = [](const AdaptiveTerrainReadbackSnapshot& left,
+                                       const AdaptiveTerrainReadbackSnapshot& right) noexcept {
+        return left.leafPatchNodes.size() == right.leafPatchNodes.size() &&
+               std::memcmp(left.leafPatchNodes.data(), right.leafPatchNodes.data(),
+                           left.leafPatchNodes.size() * sizeof(glm::vec4)) == 0;
+    };
+
     const bool snapshotsValid =
-        snapshotOne.valid && snapshotRepeat.valid && snapshotTwo.valid &&
-        snapshotOne.activeLeafCount <= render::adaptiveTerrain::adaptiveTerrainMaximumLeafPatches;
-    const bool bitwiseCountersEqual = snapshotsValid && (snapshotOne.counters == snapshotTwo.counters) &&
-                                      (snapshotOne.counters == snapshotRepeat.counters);
-    const bool bitwiseLeavesEqual =
-        snapshotsValid && (snapshotOne.leafPatchNodes.size() == snapshotTwo.leafPatchNodes.size()) &&
-        (snapshotOne.leafPatchNodes.size() == snapshotRepeat.leafPatchNodes.size()) &&
-        (std::memcmp(snapshotOne.leafPatchNodes.data(), snapshotTwo.leafPatchNodes.data(),
-                     snapshotOne.leafPatchNodes.size() * sizeof(glm::vec4)) == 0) &&
-        (std::memcmp(snapshotOne.leafPatchNodes.data(), snapshotRepeat.leafPatchNodes.data(),
-                     snapshotOne.leafPatchNodes.size() * sizeof(glm::vec4)) == 0);
-    const SurfaceFrameComparison pixelComparison =
-        (frameOne && frameTwo) ? compareSurfaceFrames(*frameOne, *frameTwo, 1.0) : SurfaceFrameComparison{};
-    const bool bitwisePixelsEqual = frameOne != nullptr && frameTwo != nullptr && frameRepeat != nullptr &&
-                                    pixelComparison.meanAbsoluteChannelDifference == 0.0 &&
-                                    pixelComparison.largeDivergencePixelCount == 0U;
+        snapshotColdOne.valid && snapshotColdTwo.valid && snapshotWarmOne.valid && snapshotWarmRepeat.valid &&
+        snapshotWarmTwo.valid &&
+        snapshotColdOne.activeLeafCount <= render::adaptiveTerrain::adaptiveTerrainMaximumLeafPatches &&
+        snapshotWarmOne.activeLeafCount <= render::adaptiveTerrain::adaptiveTerrainMaximumLeafPatches;
+    const bool coldCountersEqual = snapshotsValid && (snapshotColdOne.counters == snapshotColdTwo.counters);
+    const bool warmCountersEqual = snapshotsValid && (snapshotWarmOne.counters == snapshotWarmRepeat.counters) &&
+                                   (snapshotWarmOne.counters == snapshotWarmTwo.counters);
+    const bool bitwiseCountersEqual = coldCountersEqual && warmCountersEqual;
+    const bool bitwiseLeavesEqual = snapshotsValid && leavesBitwiseEqual(snapshotColdOne, snapshotColdTwo) &&
+                                    leavesBitwiseEqual(snapshotWarmOne, snapshotWarmRepeat) &&
+                                    leavesBitwiseEqual(snapshotWarmOne, snapshotWarmTwo);
+
+    const SurfaceFrameComparison coldPixelComparison = (frameColdOne && frameColdTwo)
+                                                           ? compareSurfaceFrames(*frameColdOne, *frameColdTwo, 1.0)
+                                                           : SurfaceFrameComparison{};
+    const SurfaceFrameComparison warmPixelComparison = (frameWarmOne && frameWarmTwo)
+                                                           ? compareSurfaceFrames(*frameWarmOne, *frameWarmTwo, 1.0)
+                                                           : SurfaceFrameComparison{};
+    const SurfaceFrameComparison warmRepeatPixelComparison =
+        (frameWarmOne && frameWarmRepeat) ? compareSurfaceFrames(*frameWarmOne, *frameWarmRepeat, 1.0)
+                                          : SurfaceFrameComparison{};
+    const bool bitwisePixelsEqual = frameColdOne != nullptr && frameColdTwo != nullptr && frameWarmOne != nullptr &&
+                                    frameWarmRepeat != nullptr && frameWarmTwo != nullptr &&
+                                    coldPixelComparison.meanAbsoluteChannelDifference == 0.0 &&
+                                    coldPixelComparison.largeDivergencePixelCount == 0U &&
+                                    warmPixelComparison.meanAbsoluteChannelDifference == 0.0 &&
+                                    warmPixelComparison.largeDivergencePixelCount == 0U &&
+                                    warmRepeatPixelComparison.meanAbsoluteChannelDifference == 0.0 &&
+                                    warmRepeatPixelComparison.largeDivergencePixelCount == 0U;
 
     rendererOne.release();
     rendererTwo.release();
     skyTextures.release();
 
-    const std::uint32_t saturatedRejectedSplits = snapshotOne.counters[28U];
+    const std::uint32_t saturatedRejectedSplits = snapshotColdOne.counters[28U];
+    const std::uint32_t warmHiZCulledNodes =
+        snapshotWarmOne.counters[render::adaptiveTerrain::adaptiveTerrainHiZCulledCountWordOffset];
     const bool saturationClampingExercised = saturatedRejectedSplits > 0U;
     const bool passed = clipmapRingsInvariant && snapshotsValid && bitwiseCountersEqual && bitwiseLeavesEqual &&
-                        bitwisePixelsEqual && saturationClampingExercised && snapshotOne.activeLeafCount >= 1024U;
-    std::printf("  [live-meso] adaptive-determinism+base-invariance ringDrift=%.6fm leaves=%u splits=%u "
-                "saturatedRejected=%u countersEq=%d leavesEq=%d pixelDiff=%.4f pass=%d\n",
-                maximumClipmapRingDriftMeters, snapshotOne.activeLeafCount, snapshotOne.counters[27U],
-                saturatedRejectedSplits, bitwiseCountersEqual ? 1 : 0, bitwiseLeavesEqual ? 1 : 0,
-                pixelComparison.meanAbsoluteChannelDifference, passed ? 1 : 0);
+                        bitwisePixelsEqual && saturationClampingExercised && snapshotColdOne.activeLeafCount >= 1024U;
+    std::printf("  [live-meso] adaptive-determinism+base-invariance ringDrift=%.6fm coldLeaves=%u warmLeaves=%u "
+                "warmHiZCulled=%u splits=%u saturatedRejected=%u countersEq=%d leavesEq=%d coldDiff=%.4f warmDiff=%.4f "
+                "pass=%d\n",
+                maximumClipmapRingDriftMeters, snapshotColdOne.activeLeafCount, snapshotWarmOne.activeLeafCount,
+                warmHiZCulledNodes, snapshotColdOne.counters[27U], saturatedRejectedSplits,
+                bitwiseCountersEqual ? 1 : 0, bitwiseLeavesEqual ? 1 : 0,
+                coldPixelComparison.meanAbsoluteChannelDifference, warmPixelComparison.meanAbsoluteChannelDifference,
+                passed ? 1 : 0);
     return passed;
 }
 

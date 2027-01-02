@@ -72,6 +72,7 @@ class DynamicSurfaceVoxelRenderer;
 class OceanWaveFieldTextures;
 class PlanetSurfaceSkyRenderer;
 struct PlanetSurfaceDrawOptions;
+struct PlanetSurfaceFrameTargetPlan;
 struct PlanetSurfacePreparedFrame;
 class SpaceSkyTextures;
 class SurfaceLightingClipmap;
@@ -110,6 +111,7 @@ struct PlanetSurfacePassInputs {
     temporalSuperResolution::TemporalSuperResolutionPass* temporalSuperResolutionPass = nullptr;
     filmicPostProcess::FilmicPostProcess* filmicPostProcess = nullptr;
     const PlanetSurfacePreparedFrame* preparedFrame = nullptr;
+    const PlanetSurfaceFrameTargetPlan* frameTargetPlan = nullptr;
     const engine::surfaceExplorer::SurfaceRelief* relief = nullptr;
     const PlanetSurfaceDrawOptions* drawOptions = nullptr;
     bool snapPostProcessExposure = false;

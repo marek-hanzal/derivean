@@ -28,12 +28,14 @@ struct PlanetaryReliefElevationBounds {
                                                                float cameraExposureScale = 0.94f) noexcept;
 
 [[nodiscard]] PlanetSurfaceUniforms withAmbientMoltenSkinUniforms(
-    PlanetSurfaceUniforms uniforms, const engine::surfaceExplorer::SurfaceRelief* relief) noexcept;
+    PlanetSurfaceUniforms uniforms, const engine::surfaceExplorer::SurfaceRelief* relief,
+    CachedAmbientMoltenSkinScan* scanCache = nullptr) noexcept;
 
 [[nodiscard]] PlanetSurfaceSkyUniforms buildPlanetSurfaceSkyUniforms(
     const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceExplorerView& view,
     const glm::dvec3& viewUp, double radiusMeters, float tangentHalfAngle, float aspectRatio,
     const SpaceSkyLayout& skyLayout, const PlanetSurfaceDrawOptions& options, float cameraExposureScale = 0.94f,
-    const engine::surfaceExplorer::SurfaceRelief* relief = nullptr) noexcept;
+    const engine::surfaceExplorer::SurfaceRelief* relief = nullptr,
+    const PlanetaryReliefElevationBounds* precomputedReliefBounds = nullptr) noexcept;
 
 } // namespace derivean::render::world

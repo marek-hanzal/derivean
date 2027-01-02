@@ -12,7 +12,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <glm/vec3.hpp>
-#include <vector>
 
 namespace derivean::render::world {
 
@@ -39,7 +38,8 @@ struct SurfaceClipmapTrackingState {
 
 struct SurfaceClipmapUpdateResult {
     SurfaceClipmapUniforms uniforms{};
-    std::vector<SurfaceClipmapDirtyRectangle> dirtyRectangles;
+    std::array<SurfaceClipmapDirtyRectangle, surfaceClipmapRingCount> dirtyRectangles{};
+    std::uint32_t dirtyRectangleCount = 0U;
     std::uint32_t dirtyRingMask = 0U;
     std::uint32_t highestDirtyRing = 0U;
     std::size_t updatedTexelCount = 0U;

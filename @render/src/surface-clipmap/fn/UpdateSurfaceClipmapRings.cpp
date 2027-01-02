@@ -190,7 +190,8 @@ SurfaceClipmapUpdateResult updateSurfaceClipmapRings(
             ring.hasEmission = hasAnyHighEmissionCells;
             result.dirtyRingMask |= (1U << ringIndex);
             result.highestDirtyRing = std::max(result.highestDirtyRing, ringIndex);
-            result.dirtyRectangles.push_back({ringIndex, 0U, 0U, surfaceClipmapResolution, surfaceClipmapResolution});
+            result.dirtyRectangles[result.dirtyRectangleCount++] =
+                SurfaceClipmapDirtyRectangle{ringIndex, 0U, 0U, surfaceClipmapResolution, surfaceClipmapResolution};
             result.updatedTexelCount += texelsPerRing;
         } else {
             ring.hasEmission = hasAnyHighEmissionCells;

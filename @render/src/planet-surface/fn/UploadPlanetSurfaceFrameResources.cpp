@@ -1,15 +1,20 @@
 #include "planet-surface/fn/RecordPlanetSurfaceRenderPass.hpp"
 
+#include "adaptive-terrain/schema/AdaptiveTerrainHiZCullingInputs.hpp"
 #include "adaptive-terrain/service/AdaptiveTerrainRenderer.hpp"
 #include "gpu-fluid/service/GpuFluidRenderer.hpp"
 #include "gpu-meshlets/service/GpuTerrainMeshletRenderer.hpp"
 #include "gpu-surfels/service/GpuSurfelRenderer.hpp"
+#include "planet-surface/constant/PlanetSurfaceCameraConstants.hpp"
 #include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"
 #include "planet-surface/service/VolumetricPlumeRenderer.hpp"
 #include "prismatic-meshlets/service/PrismaticColumnMeshletRenderer.hpp"
 #include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
+#include "visibility-buffer/fn/HierarchicalDepthPyramidHelpers.hpp"
+#include "visibility-buffer/service/VisibilityBufferRenderer.hpp"
 
 #include <chrono>
+#include <glm/vec3.hpp>
 
 namespace derivean::render::world {
 
@@ -41,12 +46,47 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
         const terrain::sparseSdf::SparseSdfGridUniforms& gridUniforms = sdfRenderer.activeGridUniforms();
         accumulatedGpuUploadMilliseconds += sdfRenderer.lastBakeEncodeMilliseconds();
 
-        // Unified single-tree GPU adaptive quadtree terrain (0.5 m .. 524 km, zero rings, zero Band A/B/C cutouts).
+        // Unified single-tree GPU adaptive quadtree terrain (0.5 m .. 524 km) with previous-frame conservative Hi-Z.
         if (inputs.adaptiveTerrainRenderer != nullptr && inputs.surfaceUniforms != nullptr) {
+            adaptiveTerrain::AdaptiveTerrainHiZCullingInputs hiZCullingInputs{};
+            if (inputs.visibilityBufferRenderer != nullptr && inputs.depthTargetWidthPixels > 0U &&
+                inputs.depthTargetHeightPixels > 0U &&
+                inputs.visibilityBufferRenderer->hiZPyramidTexture() != nullptr) {
+                const glm::vec3 currentEyeProjectedMeters{inputs.surfaceUniforms->eyeMetersAndRadius};
+                const glm::vec3 currentCameraLookUnit{inputs.explorerView->look};
+                const std::uint32_t activeViewportHeightPixels =
+                    (inputs.activeSceneViewport && inputs.activeSceneViewport->h > 0)
+                        ? static_cast<std::uint32_t>(inputs.activeSceneViewport->h)
+                        : inputs.depthTargetHeightPixels;
+                if (inputs.visibilityBufferRenderer->hasValidPreviousHiZ(
+                        frameIdentity, currentEyeProjectedMeters, currentCameraLookUnit, inputs.activeSceneViewport,
+                        inputs.depthTargetWidthPixels, inputs.depthTargetHeightPixels)) {
+                    float eyeDisplacementMeters = 0.0f;
+                    const float guardBandPixels = visibilityBuffer::detail::computeTemporalHiZGuardBandPixels(
+                        currentEyeProjectedMeters, inputs.visibilityBufferRenderer->hiZPreviousEyeProjectedMeters(),
+                        currentCameraLookUnit, inputs.visibilityBufferRenderer->hiZPreviousCameraLookUnit(),
+                        activeViewportHeightPixels, eyeDisplacementMeters);
+                    hiZCullingInputs = adaptiveTerrain::AdaptiveTerrainHiZCullingInputs{
+                        .previousHiZPyramidTexture = inputs.visibilityBufferRenderer->hiZPyramidTexture(),
+                        .previousViewProjection = inputs.visibilityBufferRenderer->hiZPreviousViewProjectionMatrix(),
+                        .previousEyeProjectedMeters = inputs.visibilityBufferRenderer->hiZPreviousEyeProjectedMeters(),
+                        .previousCameraLookUnit = inputs.visibilityBufferRenderer->hiZPreviousCameraLookUnit(),
+                        .previousViewport = inputs.visibilityBufferRenderer->hiZPreviousViewport(),
+                        .hiZWidthPixels = inputs.visibilityBufferRenderer->hiZWidthPixels(),
+                        .hiZHeightPixels = inputs.visibilityBufferRenderer->hiZHeightPixels(),
+                        .hiZMipCount = inputs.visibilityBufferRenderer->hiZPyramidMipCount(),
+                        .nearPlaneMeters = planetSurfaceCameraNearPlaneMeters,
+                        .guardBandPixels = guardBandPixels,
+                        .verticalMotionMarginMeters = eyeDisplacementMeters * 2.5f,
+                        .enabled = true,
+                    };
+                }
+            }
             if (!inputs.adaptiveTerrainRenderer->prepareAndBuildFrame(
                     inputs.commandBuffer, *inputs.surfaceUniforms, gridUniforms, columnContextBuffer,
-                    inputs.liveMesoTilePoolBindings, inputs.radiusMeters, inputs.verticalFieldOfViewRadians,
-                    inputs.viewportHeightPixels, static_cast<float>(inputs.explorer->altitudeMeters))) {
+                    inputs.liveMesoTilePoolBindings, hiZCullingInputs, inputs.radiusMeters,
+                    inputs.verticalFieldOfViewRadians, inputs.viewportHeightPixels,
+                    static_cast<float>(inputs.explorer->altitudeMeters))) {
                 return false;
             }
             accumulatedGpuUploadMilliseconds += inputs.adaptiveTerrainRenderer->lastBuildEncodeMilliseconds();

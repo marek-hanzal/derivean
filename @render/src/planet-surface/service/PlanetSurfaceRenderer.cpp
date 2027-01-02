@@ -1,11 +1,13 @@
 // Cohesive RAII lifecycle, lazy GPU sub-renderer initialization, and frame submission coordinator for the planetary
-// surface renderer (275 lines; single owner orchestrating LiveMesoSurfaceTilePool, SparseSignedDistanceRenderer,
+// surface renderer (320 lines; single owner orchestrating LiveMesoSurfaceTilePool, SparseSignedDistanceRenderer,
 // AdaptiveTerrainRenderer, HorizonPanoramaRenderer, VirtualShadowMapRenderer, fluid, visibility, contact shadows,
-// Temporal Super-Resolution, and filmic post-process passes in dependency order).
+// Temporal Super-Resolution, GPU-driven telemetry, and filmic post-process passes in dependency order).
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 
+#include "device/fn/GpuCommandCounters.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "planet-surface/fn/PreparePlanetSurfaceFrame.hpp"
+#include "planet-surface/fn/ReadGpuDrivenSceneCounters.hpp"
 #include "planet-surface/fn/RecordPlanetSurfaceRenderPass.hpp"
 #include "world/fn/PhysicalCameraExposure.hpp"
 
@@ -50,8 +52,16 @@ void PlanetSurfaceRenderer::release() noexcept {
     graphicsDevice_ = nullptr;
     device_ = nullptr;
     clockAndExposure_ = {};
+    gpuDrivenTelemetry_ = {};
     clockAndExposure_.lastTargetCameraExposureScale = clockAndExposure_.lastCameraExposureScale =
         nominalCameraExposureScale;
+}
+
+bool PlanetSurfaceRenderer::synchronizeGpuDrivenTelemetry() noexcept {
+    if (!surfaceResourcesInitialized_ || device_ == nullptr) {
+        return false;
+    }
+    return readGpuDrivenSceneCounters(device_, adaptiveTerrainRenderer_, gpuFluidRenderer_, gpuDrivenTelemetry_);
 }
 
 bool PlanetSurfaceRenderer::initialize(const device::GraphicsDevice& graphicsDevice) {
@@ -158,6 +168,15 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         return false;
     }
 
+    // 2c. Resolve backing depth extent, linear HDR target, and active internal TSR/DRS viewport BEFORE GPU terrain
+    // and fluid culling so previous-frame Hi-Z validation uses the exact active DRS internal viewport.
+    PlanetSurfaceFrameTargetPlan frameTargetPlan{};
+    if (!preparePlanetSurfaceFrameTargetPlan(graphicsDevice_, &filmicPostProcess_, &temporalSuperResolutionPass_,
+                                             &sparseSignedDistanceRenderer_, preparedFrame, options, frameTargetPlan)) {
+        finishSubmission(false);
+        return false;
+    }
+
     // 3. Synthesize dirty Band B/C GPU Terrain Meshlets, GPU Fluid Meshlets, Band A 3D Surfels, voxels & plumes.
     const terrain::meso_evolution::LiveMesoSurfaceTilePoolBindings liveMesoBindings =
         liveMesoSurfaceTilePool_.bindings();
@@ -176,6 +195,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .gpuSurfelRenderer = &gpuSurfelRenderer_,
         .dynamicVoxelRenderer = &dynamicVoxelRenderer_,
         .volumetricPlumeRenderer = &volumetricPlumeRenderer_,
+        .visibilityBufferRenderer = &visibilityBufferRenderer_,
         .explorer = &explorer,
         .explorerView = &preparedFrame.explorerView,
         .relief = relief,
@@ -183,11 +203,17 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .workQueue = activeWorkQueue,
         .radiusMeters = radiusMeters,
         .verticalFieldOfViewRadians = preparedFrame.verticalFieldOfViewRadians,
-        .viewportHeightPixels = options.viewport
-                                    ? static_cast<std::uint32_t>(std::max(options.viewport->h, 1))
-                                    : (options.depthTargetHeightPixels > 0U ? options.depthTargetHeightPixels : 720U),
+        .viewportHeightPixels =
+            options.viewport
+                ? static_cast<std::uint32_t>(std::max(options.viewport->h, 1))
+                : (frameTargetPlan.depthTargetHeightPixels > 0U ? frameTargetPlan.depthTargetHeightPixels : 720U),
+        .depthTargetWidthPixels = frameTargetPlan.depthTargetWidthPixels,
+        .depthTargetHeightPixels = frameTargetPlan.depthTargetHeightPixels,
+        .activeSceneViewport = frameTargetPlan.activeSceneViewport,
         .drawOptions = &options,
     };
+    const auto drawEncodeStarted = std::chrono::steady_clock::now();
+    const device::GpuCommandCounters countersBeforeDrawPasses = device::readCurrentThreadGpuCommandCounters();
     if (!uploadPlanetSurfaceFrameResources(uploadInputs, clockAndExposure_.lastUploadedGeometryBytes,
                                            &clockAndExposure_.lastGpuUploadMilliseconds)) {
         finishSubmission(false);
@@ -228,6 +254,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .temporalSuperResolutionPass = &temporalSuperResolutionPass_,
         .filmicPostProcess = &filmicPostProcess_,
         .preparedFrame = &preparedFrame,
+        .frameTargetPlan = &frameTargetPlan,
         .relief = relief,
         .drawOptions = &options,
         .snapPostProcessExposure = snapPostProcessExposure,
@@ -236,6 +263,24 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         finishSubmission(false);
         return false;
     }
+    const device::GpuCommandCounters countersAfterDrawPasses = device::readCurrentThreadGpuCommandCounters();
+    gpuDrivenTelemetry_ = GpuDrivenSceneTelemetry{
+        .cpuDrawEncodeMilliseconds =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - drawEncodeStarted).count(),
+        .totalIndirectDrawCalls =
+            countersAfterDrawPasses.indirectDrawCallCount - countersBeforeDrawPasses.indirectDrawCallCount,
+        .totalDirectDrawCalls =
+            countersAfterDrawPasses.directDrawCallCount - countersBeforeDrawPasses.directDrawCallCount,
+        .totalIndirectComputeDispatches = countersAfterDrawPasses.indirectComputeDispatchCount -
+                                          countersBeforeDrawPasses.indirectComputeDispatchCount,
+        .activeTerrainLeafCount = gpuDrivenTelemetry_.activeTerrainLeafCount,
+        .hizCulledTerrainLeafCount = gpuDrivenTelemetry_.hizCulledTerrainLeafCount,
+        .hizCulledFluidMeshletCount = gpuDrivenTelemetry_.hizCulledFluidMeshletCount,
+        .usedPreviousFrameHiZForTerrain = adaptiveTerrainRenderer_.usedPreviousFrameHiZThisFrame(),
+        .usedPreviousFrameHiZForOpaqueFluid = gpuFluidRenderer_.usedPreviousFrameHiZForOpaqueThisFrame(),
+        .usedCurrentFrameHiZForTranslucentFluid = gpuFluidRenderer_.usedCurrentFrameHiZForTranslucentThisFrame(),
+        .gpuCountersSynchronized = false,
+    };
 
     clockAndExposure_.pendingLandingGeneration = clockAndExposure_.currentLandingGeneration;
     clockAndExposure_.hasPendingLandingGeneration = true;

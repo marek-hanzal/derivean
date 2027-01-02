@@ -9,6 +9,7 @@
 #include <array>
 #include <bit>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <glm/geometric.hpp>
 
@@ -217,16 +218,32 @@ inline void releaseHiZPyramidResources(SDL_GPUDevice* device, HierarchicalDepthP
     const bool sameViewport =
         (resources.previousViewport.has_value() == currentViewport.has_value()) &&
         (!currentViewport.has_value() ||
-         (resources.previousViewport->x == currentViewport->x && resources.previousViewport->y == currentViewport->y &&
-          resources.previousViewport->w == currentViewport->w && resources.previousViewport->h == currentViewport->h));
+         (currentViewport->w > 0 && currentViewport->h > 0 && resources.previousViewport->x == currentViewport->x &&
+          resources.previousViewport->y == currentViewport->y && resources.previousViewport->w == currentViewport->w &&
+          resources.previousViewport->h == currentViewport->h));
     if (!sameViewport) {
         return false;
     }
-    // Disable temporal Hi-Z reuse cleanly on teleports (> 250 m jump) or rapid camera snaps (< 0.70 look alignment).
+    // Disable temporal Hi-Z reuse cleanly on teleports (> 80 m jump) or rapid camera snaps (< 0.88 look alignment, ~28
+    // deg) so camera cuts never suffer false occlusion popping.
     const float eyeJumpMeters = glm::length(currentEyeProjectedMeters - resources.previousEyeProjectedMeters);
     const float lookAlignment =
         glm::dot(glm::normalize(currentCameraLookUnit), glm::normalize(resources.previousCameraLookUnit));
-    return eyeJumpMeters <= 250.0f && lookAlignment >= 0.70f;
+    return eyeJumpMeters <= 80.0f && lookAlignment >= 0.88f;
+}
+
+[[nodiscard]] inline float computeTemporalHiZGuardBandPixels(const glm::vec3& currentEyeProjectedMeters,
+                                                             const glm::vec3& previousEyeProjectedMeters,
+                                                             const glm::vec3& currentCameraLookUnit,
+                                                             const glm::vec3& previousCameraLookUnit,
+                                                             std::uint32_t viewportHeightPixels,
+                                                             float& eyeDisplacementMetersOut) noexcept {
+    eyeDisplacementMetersOut = glm::length(currentEyeProjectedMeters - previousEyeProjectedMeters);
+    const float lookAlignment = std::clamp(glm::dot(currentCameraLookUnit, previousCameraLookUnit), -1.0f, 1.0f);
+    const float rotationRadians = std::acos(lookAlignment);
+    return std::clamp(6.0f + eyeDisplacementMetersOut * 4.0f +
+                          rotationRadians * static_cast<float>(viewportHeightPixels) * 1.15f,
+                      6.0f, 96.0f);
 }
 
 } // namespace derivean::render::visibilityBuffer::detail

@@ -1,6 +1,6 @@
-// Deterministic single-workgroup quadtree root seeder and 2-tier Hillis-Steele prefix-sum compaction/scatter pass
-// (100% warp-order-independent split allocation, child ordering, and leaf emission even at full budget saturation;
-// zero InterlockedAdd atomics anywhere in the quadtree pipeline).
+// Cohesive deterministic single-workgroup quadtree root seeder and 2-tier Hillis-Steele prefix-sum compaction/scatter
+// kernel (273 lines): warp-order-independent split allocation, child ordering, Hi-Z cull telemetry, per-level indirect
+// dispatch command generation, and leaf emission with zero InterlockedAdd atomics (Karis, Stubbe & Wihlidal 2021).
 #include "adaptive-terrain/AdaptiveTerrainShared.slang"
 
 #ifdef DERIVEAN_DXIL
@@ -9,6 +9,8 @@ ByteAddressBuffer nodeDecisions : register(t1, space0);
 RWStructuredBuffer<AdaptiveTerrainQuadtreeNode> outputQuadtreeNodes : register(u0, space1);
 RWStructuredBuffer<AdaptiveTerrainQuadtreeNode> leafPatchNodes : register(u1, space1);
 RWStructuredBuffer<uint> quadtreeCounters : register(u2, space1);
+RWStructuredBuffer<uint> outputIndirectDispatch : register(u3, space1);
+RWStructuredBuffer<uint> secondaryIndirectDispatch : register(u4, space1);
 ConstantBuffer<AdaptiveTerrainSubdivideUniforms> subdivideUniforms : register(b0, space2);
 #else
 [[vk::binding(0, 2)]] ConstantBuffer<AdaptiveTerrainSubdivideUniforms> subdivideUniforms;
@@ -17,6 +19,8 @@ ConstantBuffer<AdaptiveTerrainSubdivideUniforms> subdivideUniforms : register(b0
 [[vk::binding(0, 1)]] RWStructuredBuffer<AdaptiveTerrainQuadtreeNode> outputQuadtreeNodes;
 [[vk::binding(1, 1)]] RWStructuredBuffer<AdaptiveTerrainQuadtreeNode> leafPatchNodes;
 [[vk::binding(2, 1)]] RWStructuredBuffer<uint> quadtreeCounters;
+[[vk::binding(3, 1)]] RWStructuredBuffer<uint> outputIndirectDispatch;
+[[vk::binding(4, 1)]] RWStructuredBuffer<uint> secondaryIndirectDispatch;
 #endif
 
 static const uint compactWorkgroupThreadCount = 256u;
@@ -45,35 +49,35 @@ uint2 performWorkgroupExclusiveScanPair(uint threadIndex, uint2 localCounts, out
     sharedScanBufferA[threadIndex] = localCounts;
     GroupMemoryBarrierWithGroupSync();
 
-    sharedScanBufferB[threadIndex] =
-        sharedScanBufferA[threadIndex] + ((threadIndex >= 1u) ? sharedScanBufferA[threadIndex - 1u] : uint2(0u, 0u));
-    GroupMemoryBarrierWithGroupSync();
-    sharedScanBufferA[threadIndex] =
-        sharedScanBufferB[threadIndex] + ((threadIndex >= 2u) ? sharedScanBufferB[threadIndex - 2u] : uint2(0u, 0u));
-    GroupMemoryBarrierWithGroupSync();
-    sharedScanBufferB[threadIndex] =
-        sharedScanBufferA[threadIndex] + ((threadIndex >= 4u) ? sharedScanBufferA[threadIndex - 4u] : uint2(0u, 0u));
-    GroupMemoryBarrierWithGroupSync();
-    sharedScanBufferA[threadIndex] =
-        sharedScanBufferB[threadIndex] + ((threadIndex >= 8u) ? sharedScanBufferB[threadIndex - 8u] : uint2(0u, 0u));
-    GroupMemoryBarrierWithGroupSync();
-    sharedScanBufferB[threadIndex] =
-        sharedScanBufferA[threadIndex] + ((threadIndex >= 16u) ? sharedScanBufferA[threadIndex - 16u] : uint2(0u, 0u));
-    GroupMemoryBarrierWithGroupSync();
-    sharedScanBufferA[threadIndex] =
-        sharedScanBufferB[threadIndex] + ((threadIndex >= 32u) ? sharedScanBufferB[threadIndex - 32u] : uint2(0u, 0u));
-    GroupMemoryBarrierWithGroupSync();
-    sharedScanBufferB[threadIndex] =
-        sharedScanBufferA[threadIndex] + ((threadIndex >= 64u) ? sharedScanBufferA[threadIndex - 64u] : uint2(0u, 0u));
-    GroupMemoryBarrierWithGroupSync();
-    sharedScanBufferA[threadIndex] =
-        sharedScanBufferB[threadIndex] + ((threadIndex >= 128u) ? sharedScanBufferB[threadIndex - 128u] : uint2(0u, 0u));
-    GroupMemoryBarrierWithGroupSync();
+    [unroll]
+    for (uint shift = 0u; shift < 8u; shift += 2u) {
+        const uint strideA = 1u << shift;
+        sharedScanBufferB[threadIndex] =
+            sharedScanBufferA[threadIndex] + ((threadIndex >= strideA) ? sharedScanBufferA[threadIndex - strideA] : uint2(0u, 0u));
+        GroupMemoryBarrierWithGroupSync();
+        const uint strideB = 2u << shift;
+        sharedScanBufferA[threadIndex] =
+            sharedScanBufferB[threadIndex] + ((threadIndex >= strideB) ? sharedScanBufferB[threadIndex - strideB] : uint2(0u, 0u));
+        GroupMemoryBarrierWithGroupSync();
+    }
 
     totalCountsOut = sharedScanBufferA[compactWorkgroupThreadCount - 1u];
     const uint2 exclusivePrefix = (threadIndex > 0u) ? sharedScanBufferA[threadIndex - 1u] : uint2(0u, 0u);
     GroupMemoryBarrierWithGroupSync();
     return exclusivePrefix;
+}
+
+void writeIndirectDispatchSlot(RWStructuredBuffer<uint> dispatchBuffer, uint paritySlotIndex, uint evaluateGroupCountX,
+                               uint compactGroupCountX) {
+    const uint baseWord = paritySlotIndex * adaptiveTerrainIndirectDispatchSlotWordStride;
+    dispatchBuffer[baseWord + 0u] = evaluateGroupCountX;
+    dispatchBuffer[baseWord + 1u] = 1u;
+    dispatchBuffer[baseWord + 2u] = 1u;
+    dispatchBuffer[baseWord + 3u] = 0u;
+    dispatchBuffer[baseWord + 4u] = compactGroupCountX;
+    dispatchBuffer[baseWord + 5u] = 1u;
+    dispatchBuffer[baseWord + 6u] = 1u;
+    dispatchBuffer[baseWord + 7u] = 0u;
 }
 
 [numthreads(256, 1, 1)]
@@ -89,13 +93,19 @@ void computeMain(uint3 groupThreadIdentifier : SV_GroupThreadID) {
             quadtreeCounters[3u] = 0u;
             quadtreeCounters[4u] = 0u;
             quadtreeCounters[5u] = adaptiveTerrainRootNodeCount;
-            [unroll]
-            for (uint slotIndex = 6u; slotIndex < 64u; ++slotIndex) {
+            for (uint slotIndex = 6u; slotIndex < adaptiveTerrainCounterWordCount; ++slotIndex) {
                 quadtreeCounters[slotIndex] = 0u;
             }
             quadtreeCounters[adaptiveTerrainPerLevelWrittenCapacityWordOffset] = adaptiveTerrainRootNodeCount;
             quadtreeCounters[adaptiveTerrainIndirectDispatchWordOffset + 1u] = 1u;
             quadtreeCounters[adaptiveTerrainIndirectDispatchWordOffset + 2u] = 1u;
+            for (uint paritySlot = 0u; paritySlot < adaptiveTerrainIndirectDispatchParitySlotCount; ++paritySlot) {
+                const uint rootEvaluateGroups =
+                    (paritySlot == 0u) ? ((adaptiveTerrainRootNodeCount + 63u) / 64u) : 0u;
+                writeIndirectDispatchSlot(outputIndirectDispatch, paritySlot, rootEvaluateGroups,
+                                          paritySlot == 0u ? 1u : 0u);
+                writeIndirectDispatchSlot(secondaryIndirectDispatch, paritySlot, 0u, 0u);
+            }
         }
         if (threadIndex < adaptiveTerrainRootNodeCount) {
             const uint cellEast = threadIndex % adaptiveTerrainRootGridSide;
@@ -128,21 +138,30 @@ void computeMain(uint3 groupThreadIdentifier : SV_GroupThreadID) {
         computeAdaptiveTerrainMaximumSafeSplits(activeInputCount, previousEmittedLeaves, nextLevelCapacity);
     const uint effectiveNextLevelChildCapacity = maximumSafeSplitsThisLevel * 4u;
 
-    // Stage 1: Load 16 decisions per thread into one packed 32-bit word and count priority vs normal split requests.
+    // Stage 1: Load 16 decisions per thread into one packed 32-bit word and count splits + Hi-Z/frustum culls.
     uint packedLocalDecisions = 0u;
     uint localPrioritySplitCount = 0u;
     uint localNormalSplitCount = 0u;
+    uint localHiZCulledCount = 0u;
+    uint localFrustumCulledCount = 0u;
     const uint sliceStart = threadIndex * maximumItemsPerCompactThread;
     for (uint localOffset = 0u; localOffset < maximumItemsPerCompactThread; ++localOffset) {
         const uint nodeIndex = sliceStart + localOffset;
-        uint decision = adaptiveTerrainDecisionCulled;
+        uint packedDecision = adaptiveTerrainDecisionCulled;
         if (nodeIndex < activeInputCount) {
-            decision = loadCompactNodeDecision(nodeIndex) & 3u;
+            const uint rawDecision = loadCompactNodeDecision(nodeIndex);
+            if (rawDecision == adaptiveTerrainDecisionHiZCulled) {
+                ++localHiZCulledCount;
+            } else if (rawDecision == adaptiveTerrainDecisionCulled) {
+                ++localFrustumCulledCount;
+            } else {
+                packedDecision = rawDecision & 3u;
+            }
         }
-        packedLocalDecisions |= (decision << (localOffset * 2u));
-        if (decision == adaptiveTerrainDecisionPrioritySplit) {
+        packedLocalDecisions |= (packedDecision << (localOffset * 2u));
+        if (packedDecision == adaptiveTerrainDecisionPrioritySplit) {
             ++localPrioritySplitCount;
-        } else if (decision == adaptiveTerrainDecisionNormalSplit) {
+        } else if (packedDecision == adaptiveTerrainDecisionNormalSplit) {
             ++localNormalSplitCount;
         }
     }
@@ -184,10 +203,13 @@ void computeMain(uint3 groupThreadIdentifier : SV_GroupThreadID) {
         }
     }
 
-    // Stage 3: Compute deterministic index-ordered output offsets for accepted children and final leaves.
+    // Stage 3: Compute deterministic index-ordered output offsets for accepted children, final leaves, and cull counts.
     uint2 totalEmittedCounts = uint2(0u, 0u);
     const uint2 exclusiveOutputOffsets = performWorkgroupExclusiveScanPair(
         threadIndex, uint2(localAcceptedSplitCount, localFinalLeafCount), totalEmittedCounts);
+    uint2 totalCulledCounts = uint2(0u, 0u);
+    performWorkgroupExclusiveScanPair(threadIndex, uint2(localHiZCulledCount, localFrustumCulledCount),
+                                      totalCulledCounts);
 
     uint runningSplitOutputIndex = exclusiveOutputOffsets.x;
     uint runningLeafOutputIndex = previousEmittedLeaves + exclusiveOutputOffsets.y;
@@ -200,15 +222,12 @@ void computeMain(uint3 groupThreadIdentifier : SV_GroupThreadID) {
             const float nextLevelFloat = float(currentLevel + 1u);
             const uint childBaseSlot = runningSplitOutputIndex * 4u;
             if (childBaseSlot + 4u <= effectiveNextLevelChildCapacity) {
-                AdaptiveTerrainQuadtreeNode child00;
+                AdaptiveTerrainQuadtreeNode child00, child10, child01, child11;
                 child00.originEdgeAndLevel = float4(originMeters.x, originMeters.y, halfEdgeMeters, nextLevelFloat);
-                AdaptiveTerrainQuadtreeNode child10;
                 child10.originEdgeAndLevel =
                     float4(originMeters.x + halfEdgeMeters, originMeters.y, halfEdgeMeters, nextLevelFloat);
-                AdaptiveTerrainQuadtreeNode child01;
                 child01.originEdgeAndLevel =
                     float4(originMeters.x, originMeters.y + halfEdgeMeters, halfEdgeMeters, nextLevelFloat);
-                AdaptiveTerrainQuadtreeNode child11;
                 child11.originEdgeAndLevel = float4(
                     originMeters.x + halfEdgeMeters, originMeters.y + halfEdgeMeters, halfEdgeMeters, nextLevelFloat);
                 outputQuadtreeNodes[childBaseSlot + 0u] = child00;
@@ -233,8 +252,11 @@ void computeMain(uint3 groupThreadIdentifier : SV_GroupThreadID) {
         const uint rejectedSplits = (requestedSplits > totalAcceptedSplits) ? (requestedSplits - totalAcceptedSplits) : 0u;
         const uint nextLevelNodeCount = totalAcceptedSplits * 4u;
         if (currentLevel < maximumLevel) {
-            quadtreeCounters[5u + currentLevel + 1u] = nextLevelNodeCount;
-            quadtreeCounters[adaptiveTerrainPerLevelWrittenCapacityWordOffset + currentLevel + 1u] = nextLevelNodeCount;
+            const uint nextLevel = currentLevel + 1u;
+            quadtreeCounters[5u + nextLevel] = nextLevelNodeCount;
+            quadtreeCounters[adaptiveTerrainPerLevelWrittenCapacityWordOffset + nextLevel] = nextLevelNodeCount;
+            writeIndirectDispatchSlot(outputIndirectDispatch, nextLevel >> 1u, (nextLevelNodeCount + 63u) / 64u,
+                                      nextLevelNodeCount > 0u ? 1u : 0u);
         }
         quadtreeCounters[adaptiveTerrainPerLevelLeafCountWordOffset + currentLevel] = totalFinalLeaves;
         const uint clampedTotalLeafCount =
@@ -245,5 +267,7 @@ void computeMain(uint3 groupThreadIdentifier : SV_GroupThreadID) {
         quadtreeCounters[adaptiveTerrainIndirectDispatchWordOffset + 2u] = 1u;
         quadtreeCounters[adaptiveTerrainTotalAcceptedSplitsWordOffset] += totalAcceptedSplits;
         quadtreeCounters[adaptiveTerrainSaturatedSplitRejectionsWordOffset] += rejectedSplits;
+        quadtreeCounters[adaptiveTerrainHiZCulledCountWordOffset] += totalCulledCounts.x;
+        quadtreeCounters[adaptiveTerrainFrustumCulledCountWordOffset] += totalCulledCounts.y;
     }
 }

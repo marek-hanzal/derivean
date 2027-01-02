@@ -16,7 +16,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <glm/mat4x4.hpp>
 #include <glm/vec2.hpp>
+#include <glm/vec3.hpp>
 #include <optional>
 
 namespace derivean::render {
@@ -49,9 +51,13 @@ class GpuFluidRenderer final {
                                             const world::SurfaceFrameIdentity& frameIdentity,
                                             std::uint32_t dirtyClipmapRingMask) noexcept;
 
-    [[nodiscard]] bool cullOpaqueFluid(SDL_GPUCommandBuffer* commandBuffer,
-                                       const world::PlanetSurfaceUniforms& surfaceUniforms, float nearPlaneMeters,
-                                       float farPlaneMeters) noexcept;
+    [[nodiscard]] bool cullOpaqueFluid(
+        SDL_GPUCommandBuffer* commandBuffer, const world::PlanetSurfaceUniforms& surfaceUniforms, float nearPlaneMeters,
+        float farPlaneMeters, bool enablePreviousHiZ = false, SDL_GPUTexture* previousHiZPyramidTexture = nullptr,
+        std::uint32_t hiZWidthPixels = 0U, std::uint32_t hiZHeightPixels = 0U, std::uint32_t hiZMipCount = 0U,
+        const glm::mat4& previousHiZViewProjection = glm::mat4{1.0f},
+        const glm::vec3& previousHiZEyeProjectedMeters = glm::vec3{0.0f}, float guardBandPixels = 6.0f,
+        const std::optional<SDL_Rect>& previousViewport = std::nullopt) noexcept;
 
     [[nodiscard]] bool cullTranslucentFluidAgainstHiZ(
         SDL_GPUCommandBuffer* commandBuffer, const world::PlanetSurfaceUniforms& surfaceUniforms, float nearPlaneMeters,
@@ -91,6 +97,22 @@ class GpuFluidRenderer final {
         return lastDrawEncodeMilliseconds_;
     }
 
+    [[nodiscard]] SDL_GPUBuffer* cullCountersBuffer() const noexcept {
+        return readyForCurrentFrame_ ? resources_.cullCountersBuffer : nullptr;
+    }
+
+    [[nodiscard]] SDL_GPUBuffer* indirectCommandsBuffer() const noexcept {
+        return readyForCurrentFrame_ ? resources_.indirectCommandsBuffer : nullptr;
+    }
+
+    [[nodiscard]] bool usedPreviousFrameHiZForOpaqueThisFrame() const noexcept {
+        return usedPreviousFrameHiZForOpaqueThisFrame_;
+    }
+
+    [[nodiscard]] bool usedCurrentFrameHiZForTranslucentThisFrame() const noexcept {
+        return usedCurrentFrameHiZForTranslucentThisFrame_;
+    }
+
   private:
     [[nodiscard]] bool ensureResourcesAllocated() noexcept;
     [[nodiscard]] bool ensureFallbacksInitialized(SDL_GPUCommandBuffer* commandBuffer) noexcept;
@@ -113,6 +135,8 @@ class GpuFluidRenderer final {
     bool readyForCurrentFrame_ = false;
     bool hasOpaqueFluid_ = false;
     bool hasTranslucentFluid_ = false;
+    bool usedPreviousFrameHiZForOpaqueThisFrame_ = false;
+    bool usedCurrentFrameHiZForTranslucentThisFrame_ = false;
 
     double lastSynthesisEncodeMilliseconds_ = 0.0;
     double lastCullEncodeMilliseconds_ = 0.0;
