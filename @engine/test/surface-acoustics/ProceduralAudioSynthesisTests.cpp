@@ -1,6 +1,6 @@
 // Cohesive CPU verification and reference WAV export suite for #721 composite procedural physical audio: Radix-2 FFT
 // spectral gates, Minnaert bubble physics, modal impacts, footsteps, rolling shock waves, Auto-RT60 FDN, vacuum
-// silence, and bitwise replay determinism (792 lines).
+// silence, and bitwise replay determinism (866 lines).
 #include "surface-acoustics/SurfaceAcousticsAndAudioTests.hpp"
 
 #include "procedural-audio/constant/ProceduralAudioConstants.hpp"
@@ -20,6 +20,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <numbers>
 #include <span>
 #include <string>
@@ -566,6 +567,79 @@ bool checkProceduralPhysicalAudio() {
             std::fprintf(stderr, "[FAIL] ProceduralAudio burst coalescing gate (coalesced=%llu peak=%.3f)\n",
                          static_cast<unsigned long long>(burstState.modalImpactsAndSteps.coalescedImpactCount),
                          burstMetrics.peakAmplitude);
+            return false;
+        }
+
+        // Regression checks for P1/P2 review findings:
+        // (a) Toe-roll footstep with porosity=0.011770345 at 48 kHz where float sin(pi_v) rounds negative must stay
+        //     strictly finite and never latch master audio to NaN/silence.
+        // (b) Small dry chip preceding a heavy wet boulder by 5 ms at identical pan must not swallow the boulder tail.
+        // (c) Non-finite event fields (NaN stereoPan/porosity) must never cause UB or NaN output.
+        CompositeProceduralAudioState edgeState{};
+        initializeCompositeProceduralAudioState(edgeState, sampleRateHertz, 342U);
+        triggerCompositeSolidImpactEvent(edgeState,
+                                         SolidImpactEvent{
+                                             .impactImpulseNewtonSeconds = 10.0,
+                                             .objectMassKilograms = 2.5,
+                                             .objectRadiusMeters = 0.11,
+                                             .densityKilogramsPerCubicMeter = 2'900.0,
+                                             .yieldStrengthPascals = 1.6e8,
+                                             .porosityFraction = 0.011770345,
+                                             .distanceMeters = 1.65,
+                                             .isFootstepContact = true,
+                                             .eventSeed = 342U,
+                                         },
+                                         1.0);
+        std::vector<float> edgeBuffer((sampleRateHertz / 4U) * audioStereoChannelCount, 0.0f);
+        renderCompositeProceduralAudioBlock(edgeState, quietScene, edgeBuffer, sampleRateHertz / 4U);
+        SolidImpactEvent nonFiniteEvent = primaryBoulder;
+        nonFiniteEvent.stereoPan = std::numeric_limits<double>::quiet_NaN();
+        nonFiniteEvent.porosityFraction = std::numeric_limits<double>::quiet_NaN();
+        std::array<ScheduledSolidImpactEvent, 12U> nonFiniteSchedule{};
+        const std::size_t nonFiniteScheduleCount =
+            generateBallisticSubDebrisImpactSchedule(nonFiniteEvent, 9.81, nonFiniteSchedule);
+        triggerCompositeSolidImpactEvent(edgeState, nonFiniteEvent, 1.0);
+        renderCompositeProceduralAudioBlock(edgeState, quietScene, edgeBuffer, sampleRateHertz / 4U);
+        const SignalQualityMetrics postEdgeMetrics =
+            analyzeStereoSignalQuality(edgeBuffer, sampleRateHertz, 0U, 4'096U);
+        if (!postEdgeMetrics.allFinite || postEdgeMetrics.rootMeanSquare < 1.0e-4 || nonFiniteScheduleCount == 0U ||
+            !std::isfinite(nonFiniteSchedule[0U].arrivalTimeOffsetSeconds)) {
+            std::fprintf(
+                stderr, "[FAIL] ProceduralAudio non-finite/sin(pi_v) finiteness regression gate (finite=%d rms=%.5f)\n",
+                postEdgeMetrics.allFinite ? 1 : 0, postEdgeMetrics.rootMeanSquare);
+            return false;
+        }
+
+        CompositeProceduralAudioState scaleGuardState{};
+        initializeCompositeProceduralAudioState(scaleGuardState, sampleRateHertz, 343U);
+        SolidImpactEvent dryChip = primaryBoulder;
+        dryChip.impactImpulseNewtonSeconds = 1.2;
+        dryChip.objectMassKilograms = 0.12;
+        dryChip.objectRadiusMeters = 0.04;
+        dryChip.eventSeed = 343U;
+        SolidImpactEvent wetBoulder = primaryBoulder;
+        wetBoulder.moistureFraction = 0.95;
+        wetBoulder.shallowFluidDepthMeters = 0.18;
+        wetBoulder.eventSeed = 344U;
+        triggerCompositeSolidImpactEvent(scaleGuardState, dryChip, 1.0);
+        const std::size_t fiveMillisecondsFrames = sampleRateHertz / 200U;
+        std::vector<float> scaleGuardBuffer((sampleRateHertz / 2U) * audioStereoChannelCount, 0.0f);
+        renderCompositeProceduralAudioBlock(scaleGuardState, quietScene,
+                                            std::span<float>{scaleGuardBuffer}.subspan(0U, fiveMillisecondsFrames * 2U),
+                                            fiveMillisecondsFrames);
+        triggerCompositeSolidImpactEvent(scaleGuardState, wetBoulder, 1.0);
+        renderCompositeProceduralAudioBlock(
+            scaleGuardState, quietScene,
+            std::span<float>{scaleGuardBuffer}.subspan(fiveMillisecondsFrames * 2U,
+                                                       (sampleRateHertz / 2U - fiveMillisecondsFrames) * 2U),
+            sampleRateHertz / 2U - fiveMillisecondsFrames);
+        const double wetBoulderTailRootMeanSquare = computeRootMeanSquareSlice(
+            scaleGuardBuffer, (sampleRateHertz * 12U) / 100U, (sampleRateHertz * 22U) / 100U);
+        if (scaleGuardState.modalImpactsAndSteps.coalescedImpactCount != 0U || wetBoulderTailRootMeanSquare < 0.005) {
+            std::fprintf(
+                stderr, "[FAIL] ProceduralAudio small-chip/heavy-boulder coalescing guard (coalesced=%llu tail=%.5f)\n",
+                static_cast<unsigned long long>(scaleGuardState.modalImpactsAndSteps.coalescedImpactCount),
+                wetBoulderTailRootMeanSquare);
             return false;
         }
     }

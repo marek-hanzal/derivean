@@ -1,7 +1,7 @@
 // Cohesive purely event-driven procedural footstep and solid-impact synthesizer (#721): cushioned material-dominant
 // human rolling gait, critically damped broadband contact weight, heavily radiation-damped mineral micro-modes,
 // Cook (1997) PhISM substrate friction/crunch, shallow-fluid splash slosh, and energy-preserving voice coalescing
-// under burst contact loads (559 lines; single owner of ModalImpactAndFootstepState).
+// under burst contact loads (619 lines; single owner of ModalImpactAndFootstepState).
 #include "procedural-audio/fn/SynthesizeModalImpactsAndSteps.hpp"
 
 #include "procedural-audio/constant/ProceduralAudioConstants.hpp"
@@ -30,12 +30,17 @@ constexpr std::array<double, maximumModalResonatorsPerImpact> elasticModalRelati
     0.85, 0.92, 0.78, 0.64, 0.50, 0.36, 0.24, 0.16,
 };
 
+[[nodiscard]] double sanitizeFiniteClamped(double value, double fallbackValue, double minimumValue,
+                                           double maximumValue) noexcept {
+    return std::isfinite(value) ? std::clamp(value, minimumValue, maximumValue) : fallbackValue;
+}
+
 [[nodiscard]] double computeSolidCharacteristicWaveSpeedMetersPerSecond(double densityKilogramsPerCubicMeter,
                                                                         double yieldStrengthPascals,
                                                                         double porosityFraction) noexcept {
-    const double safeDensity = std::clamp(densityKilogramsPerCubicMeter, 250.0, 9'000.0);
-    const double safeYieldStrength = std::clamp(yieldStrengthPascals, 1.0e4, 1.0e9);
-    const double safePorosity = std::clamp(porosityFraction, 0.0, 0.95);
+    const double safeDensity = sanitizeFiniteClamped(densityKilogramsPerCubicMeter, 2'600.0, 250.0, 9'000.0);
+    const double safeYieldStrength = sanitizeFiniteClamped(yieldStrengthPascals, 5.0e7, 1.0e4, 1.0e9);
+    const double safePorosity = sanitizeFiniteClamped(porosityFraction, 0.10, 0.0, 0.95);
     const double effectiveModulusPascals = safeYieldStrength * 160.0 * std::pow(1.0 - 0.88 * safePorosity, 1.8);
     return std::clamp(std::sqrt(effectiveModulusPascals / safeDensity), 65.0, 6'200.0);
 }
@@ -65,25 +70,41 @@ constexpr std::array<double, maximumModalResonatorsPerImpact> elasticModalRelati
 
 [[nodiscard]] float combineRootMeanSquareEnergy(float existingAmplitude, float incomingAmplitude,
                                                 float ceilingAmplitude) noexcept {
-    const float combined = std::hypot(std::max(existingAmplitude, 0.0f), std::max(incomingAmplitude, 0.0f));
+    const float safeExisting = std::isfinite(existingAmplitude) ? std::max(existingAmplitude, 0.0f) : 0.0f;
+    const float safeIncoming = std::isfinite(incomingAmplitude) ? std::max(incomingAmplitude, 0.0f) : 0.0f;
+    const float combined = std::hypot(safeExisting, safeIncoming);
     return std::min(combined, ceilingAmplitude);
 }
 
-// Coalesces near-simultaneous same-direction contact bursts (e.g., dense rockslides or ejecta showers) into an
-// existing active voice using power-conserving RMS energy addition so voice count and CPU cost stay strictly bounded.
-[[nodiscard]] bool tryCoalesceIntoActiveVoice(ModalImpactAndFootstepState& state, const SolidImpactEvent& event,
-                                              float incomingLowEnvelope, float incomingMidEnvelope,
-                                              float incomingUpperEnvelope, float incomingGranularBase,
-                                              float incomingGranularHigh, float incomingSplashGain) noexcept {
-    if (event.isFootstepContact) {
-        return false;
-    }
-    const float clampedPan = static_cast<float>(std::clamp(event.stereoPan, -1.0, 1.0));
+struct CoalescedImpactContribution {
+    bool isSmallFragment = false;
+    float stereoPan = 0.0f;
+    float lowThumpEnvelope = 0.0f;
+    float midStrikeEnvelope = 0.0f;
+    float upperCrackEnvelope = 0.0f;
+    float granularBaseGain = 0.0f;
+    float granularHighGain = 0.0f;
+    float granularDurationSeconds = 0.0f;
+    float splashGain = 0.0f;
+    float splashDurationSeconds = 0.0f;
+    float splashStartCutoffHertz = 320.0f;
+    float splashEndCutoffHertz = 1'750.0f;
+    float remainingSeconds = 0.0f;
+};
+
+// Coalesces near-simultaneous same-scale, same-direction contact bursts (e.g., dense rockslides or ejecta showers)
+// into an existing active voice using power-conserving RMS energy addition so voice count and CPU cost stay bounded
+// without letting small dry fragments swallow or truncate heavy wet boulder impacts.
+[[nodiscard]] bool tryCoalesceIntoActiveVoice(ModalImpactAndFootstepState& state,
+                                              const CoalescedImpactContribution& contribution) noexcept {
+    const float clampedPan =
+        std::isfinite(contribution.stereoPan) ? std::clamp(contribution.stereoPan, -1.0f, 1.0f) : 0.0f;
     std::size_t bestIndex = state.impactVoices.size();
     float smallestPanDelta = impactCoalescingMaximumPanDelta + 1.0f;
     for (std::size_t voiceIndex = 0U; voiceIndex < state.impactVoices.size(); ++voiceIndex) {
         const ModalImpactVoice& candidate = state.impactVoices[voiceIndex];
         if (!candidate.active || candidate.isFootstepContact ||
+            candidate.isSmallFragment != contribution.isSmallFragment ||
             candidate.elapsedSeconds > impactCoalescingWindowSeconds) {
             continue;
         }
@@ -97,12 +118,29 @@ constexpr std::array<double, maximumModalResonatorsPerImpact> elasticModalRelati
         return false;
     }
     ModalImpactVoice& target = state.impactVoices[bestIndex];
-    target.lowThumpEnvelope = combineRootMeanSquareEnergy(target.lowThumpEnvelope, incomingLowEnvelope, 2.4f);
-    target.midStrikeEnvelope = combineRootMeanSquareEnergy(target.midStrikeEnvelope, incomingMidEnvelope, 2.2f);
-    target.upperCrackEnvelope = combineRootMeanSquareEnergy(target.upperCrackEnvelope, incomingUpperEnvelope, 2.0f);
-    target.granularBaseGain = combineRootMeanSquareEnergy(target.granularBaseGain, incomingGranularBase, 1.8f);
-    target.granularHighGain = combineRootMeanSquareEnergy(target.granularHighGain, incomingGranularHigh, 1.8f);
-    target.splashGain = combineRootMeanSquareEnergy(target.splashGain, incomingSplashGain, 1.8f);
+    target.lowThumpEnvelope = combineRootMeanSquareEnergy(target.lowThumpEnvelope, contribution.lowThumpEnvelope, 2.4f);
+    target.midStrikeEnvelope =
+        combineRootMeanSquareEnergy(target.midStrikeEnvelope, contribution.midStrikeEnvelope, 2.2f);
+    target.upperCrackEnvelope =
+        combineRootMeanSquareEnergy(target.upperCrackEnvelope, contribution.upperCrackEnvelope, 2.0f);
+    target.granularBaseGain = combineRootMeanSquareEnergy(target.granularBaseGain, contribution.granularBaseGain, 1.8f);
+    target.granularHighGain = combineRootMeanSquareEnergy(target.granularHighGain, contribution.granularHighGain, 1.8f);
+    if ((contribution.granularBaseGain > 0.0f || contribution.granularHighGain > 0.0f) &&
+        contribution.granularDurationSeconds > 0.0f) {
+        target.granularDurationSeconds = std::max(target.granularDurationSeconds, contribution.granularDurationSeconds);
+        target.granularRemainingSeconds =
+            std::max(target.granularRemainingSeconds, contribution.granularDurationSeconds);
+    }
+    target.splashGain = combineRootMeanSquareEnergy(target.splashGain, contribution.splashGain, 1.8f);
+    if (contribution.splashGain > 0.0f && contribution.splashDurationSeconds > 0.0f) {
+        if (target.splashDurationSeconds <= 0.0f) {
+            target.splashStartCutoffHertz = contribution.splashStartCutoffHertz;
+            target.splashEndCutoffHertz = contribution.splashEndCutoffHertz;
+        }
+        target.splashDurationSeconds = std::max(target.splashDurationSeconds, contribution.splashDurationSeconds);
+        target.splashRemainingSeconds = std::max(target.splashRemainingSeconds, contribution.splashDurationSeconds);
+    }
+    target.remainingSeconds = std::max(target.remainingSeconds, contribution.remainingSeconds);
     ++state.coalescedImpactCount;
     return true;
 }
@@ -119,29 +157,33 @@ void initializeModalImpactAndFootstepState(ModalImpactAndFootstepState& state, s
 void triggerModalSolidImpact(ModalImpactAndFootstepState& state, TurbulentFluidState* optionalFluidState,
                              const SolidImpactEvent& event, double atmosphericPressureScale,
                              float sampleRateHertz) noexcept {
-    const float safeSampleRate = std::max(sampleRateHertz, 8'000.0f);
-    const double atmosphericGain =
-        surfaceAcoustics::computeAtmosphericAcousticTransmissionGain(atmosphericPressureScale);
-    if (atmosphericGain <= 1.0e-5 || !(event.impactImpulseNewtonSeconds > 0.0)) {
+    const float safeSampleRate = std::isfinite(sampleRateHertz) ? std::max(sampleRateHertz, 8'000.0f) : 48'000.0f;
+    const double safePressureScale = std::isfinite(atmosphericPressureScale) ? atmosphericPressureScale : 0.0;
+    const double atmosphericGain = surfaceAcoustics::computeAtmosphericAcousticTransmissionGain(safePressureScale);
+    if (atmosphericGain <= 1.0e-5 || !std::isfinite(event.impactImpulseNewtonSeconds) ||
+        !(event.impactImpulseNewtonSeconds > 0.0)) {
         return;
     }
 
-    const double porosity = std::clamp(event.porosityFraction, 0.0, 0.95);
-    const double moisture = std::clamp(event.moistureFraction, 0.0, 1.0);
-    const double stiffnessIndex =
-        std::clamp((std::log10(std::clamp(event.yieldStrengthPascals, 1.0e4, 1.0e9)) - 4.0) / 5.0, 0.0, 1.0);
+    const double porosity = sanitizeFiniteClamped(event.porosityFraction, 0.10, 0.0, 0.95);
+    const double moisture = sanitizeFiniteClamped(event.moistureFraction, 0.0, 0.0, 1.0);
+    const double safeYieldStrength = sanitizeFiniteClamped(event.yieldStrengthPascals, 5.0e7, 1.0e4, 1.0e9);
+    const double safeDensity = sanitizeFiniteClamped(event.densityKilogramsPerCubicMeter, 2'600.0, 250.0, 9'000.0);
+    const double stiffnessIndex = std::clamp((std::log10(safeYieldStrength) - 4.0) / 5.0, 0.0, 1.0);
     const double compactnessIndex = std::clamp((1.0 - porosity) * (0.45 + 0.55 * stiffnessIndex), 0.0, 1.0);
-    const double waveSpeedMetersPerSecond = computeSolidCharacteristicWaveSpeedMetersPerSecond(
-        event.densityKilogramsPerCubicMeter, event.yieldStrengthPascals, porosity);
-    const double safeRadiusMeters = std::clamp(event.objectRadiusMeters, 0.012, 6.0);
-    const double safeMassKilograms = std::clamp(event.objectMassKilograms, 0.03, 5'000.0);
-    const double safeDoppler = std::clamp(event.dopplerPitchRatio, 0.25, 4.0);
-    const double distanceMeters = std::max(event.distanceMeters, 0.35);
+    const double waveSpeedMetersPerSecond =
+        computeSolidCharacteristicWaveSpeedMetersPerSecond(safeDensity, safeYieldStrength, porosity);
+    const double safeRadiusMeters = sanitizeFiniteClamped(event.objectRadiusMeters, 0.25, 0.012, 6.0);
+    const double safeMassKilograms = sanitizeFiniteClamped(event.objectMassKilograms, 10.0, 0.03, 5'000.0);
+    const double safeDoppler = sanitizeFiniteClamped(event.dopplerPitchRatio, 1.0, 0.25, 4.0);
+    const double distanceMeters = sanitizeFiniteClamped(event.distanceMeters, 2.0, 0.35, 1.0e5);
+    const double safeShallowFluidDepth = sanitizeFiniteClamped(event.shallowFluidDepthMeters, 0.0, 0.0, 10.0);
+    const double safeStereoPan = sanitizeFiniteClamped(event.stereoPan, 0.0, -1.0, 1.0);
     const bool isToeRoll = event.isFootstepContact && safeRadiusMeters < 0.16;
     const bool isSmallFragment = !event.isFootstepContact && safeRadiusMeters < 0.09;
 
     const double highAirAbsorption = surfaceAcoustics::computeAtmosphericIntensityAbsorptionPerMeter(
-        surfaceAcoustics::atmosphericIntensityAbsorptionHighFrequencyPerMeter, atmosphericPressureScale);
+        surfaceAcoustics::atmosphericIntensityAbsorptionHighFrequencyPerMeter, safePressureScale);
     const double airHighTransmission =
         surfaceAcoustics::computeAirAmplitudeTransmission(distanceMeters, highAirAbsorption);
 
@@ -150,30 +192,44 @@ void triggerModalSolidImpact(ModalImpactAndFootstepState& state, TurbulentFluidS
         std::clamp(std::sqrt(event.impactImpulseNewtonSeconds / 14.0), 0.04, 1.65) * distanceGain * atmosphericGain;
     const double massScale = std::clamp(std::pow(safeMassKilograms / 10.0, 0.24), 0.28, 2.10);
     const double splashStrength =
-        std::clamp(event.shallowFluidDepthMeters * 5.2 + moisture * (event.isFootstepContact ? 0.26 : 0.16), 0.0, 1.0);
+        std::clamp(safeShallowFluidDepth * 5.2 + moisture * (event.isFootstepContact ? 0.26 : 0.16), 0.0, 1.0);
 
     // Pre-compute non-footstep impact envelopes so burst collisions coalesce cleanly before consuming another voice.
     if (!event.isFootstepContact) {
-        const float previewLow = static_cast<float>(
-            impulseEnergyGain * (isSmallFragment ? (0.18 * massScale) : (1.35 * std::min(massScale, 1.55))) *
-            (1.10 + 0.45 * porosity));
-        const float previewMid = static_cast<float>(impulseEnergyGain * (isSmallFragment ? 1.15 : 1.50) *
-                                                    (0.40 + 0.90 * compactnessIndex) * airHighTransmission);
-        const float previewUpper =
-            static_cast<float>(impulseEnergyGain * (isSmallFragment ? 1.35 : 1.20) * (0.08 + 0.98 * compactnessIndex) *
-                               (1.0 - 0.35 * moisture) * airHighTransmission);
-        const float previewGranularBase =
-            isSmallFragment ? 0.0f
-                            : static_cast<float>(impulseEnergyGain * (0.28 + 0.45 * porosity) * airHighTransmission);
-        const float previewGranularHigh =
-            isSmallFragment ? 0.0f
-                            : static_cast<float>(impulseEnergyGain * (0.22 + 0.32 * porosity) * airHighTransmission);
-        const float previewSplash =
-            (splashStrength > 0.08 && !isSmallFragment)
-                ? static_cast<float>(impulseEnergyGain * splashStrength * 1.15 * airHighTransmission)
-                : 0.0f;
-        if (tryCoalesceIntoActiveVoice(state, event, previewLow, previewMid, previewUpper, previewGranularBase,
-                                       previewGranularHigh, previewSplash)) {
+        const float previewGranularDuration = isSmallFragment ? 0.0f : static_cast<float>(0.065 + 0.065 * porosity);
+        const bool hasPreviewSplash = splashStrength > 0.08 && !isSmallFragment;
+        const float previewSplashDuration = hasPreviewSplash ? 0.22f : 0.0f;
+        const double previewThumpTail = isSmallFragment ? 0.07 : (4.4 / (18.0 + 12.0 * compactnessIndex));
+        const double previewTotalDuration =
+            std::max({previewThumpTail, static_cast<double>(previewGranularDuration) + 0.06,
+                      static_cast<double>(previewSplashDuration) + 0.06});
+        const CoalescedImpactContribution contribution{
+            .isSmallFragment = isSmallFragment,
+            .stereoPan = static_cast<float>(safeStereoPan),
+            .lowThumpEnvelope = static_cast<float>(
+                impulseEnergyGain * (isSmallFragment ? (0.18 * massScale) : (1.35 * std::min(massScale, 1.55))) *
+                (1.10 + 0.45 * porosity)),
+            .midStrikeEnvelope = static_cast<float>(impulseEnergyGain * (isSmallFragment ? 1.15 : 1.50) *
+                                                    (0.40 + 0.90 * compactnessIndex) * airHighTransmission),
+            .upperCrackEnvelope =
+                static_cast<float>(impulseEnergyGain * (isSmallFragment ? 1.35 : 1.20) *
+                                   (0.08 + 0.98 * compactnessIndex) * (1.0 - 0.35 * moisture) * airHighTransmission),
+            .granularBaseGain = isSmallFragment ? 0.0f
+                                                : static_cast<float>(impulseEnergyGain * (0.28 + 0.45 * porosity) *
+                                                                     airHighTransmission),
+            .granularHighGain = isSmallFragment ? 0.0f
+                                                : static_cast<float>(impulseEnergyGain * (0.22 + 0.32 * porosity) *
+                                                                     airHighTransmission),
+            .granularDurationSeconds = previewGranularDuration,
+            .splashGain = hasPreviewSplash
+                              ? static_cast<float>(impulseEnergyGain * splashStrength * 1.15 * airHighTransmission)
+                              : 0.0f,
+            .splashDurationSeconds = previewSplashDuration,
+            .splashStartCutoffHertz = static_cast<float>(320.0 * safeDoppler),
+            .splashEndCutoffHertz = static_cast<float>(std::clamp(1'750.0 * safeDoppler, 800.0, 4'800.0)),
+            .remainingSeconds = static_cast<float>(std::clamp(previewTotalDuration, 0.06, 0.65)),
+        };
+        if (tryCoalesceIntoActiveVoice(state, contribution)) {
             return;
         }
     }
@@ -199,9 +255,10 @@ void triggerModalSolidImpact(ModalImpactAndFootstepState& state, TurbulentFluidS
     ModalImpactVoice& voice = state.impactVoices[chosenSlot];
     voice = {};
     voice.isFootstepContact = event.isFootstepContact;
-    voice.stereoPan = static_cast<float>(std::clamp(event.stereoPan, -1.0, 1.0));
+    voice.isSmallFragment = isSmallFragment;
+    voice.stereoPan = static_cast<float>(safeStereoPan);
     voice.voiceNoise.randomState = event.eventSeed * 0x9E3779B97F4A7C15ULL + 0x517CC1B727220A95ULL;
-    const auto [leftPanGain, rightPanGain] = computeConstantPowerStereoGains(event.stereoPan);
+    const auto [leftPanGain, rightPanGain] = computeConstantPowerStereoGains(safeStereoPan);
     const double randomTimbreJitter = 0.91 + 0.18 * nextUniformRandomUnit(voice.voiceNoise);
     voice.useSmoothCosineAttack = event.isFootstepContact;
 
@@ -359,15 +416,15 @@ void triggerModalSolidImpact(ModalImpactAndFootstepState& state, TurbulentFluidS
         if (optionalFluidState != nullptr && !isToeRoll) {
             const std::uint32_t splashBubbleCount = static_cast<std::uint32_t>(2.0 + 4.0 * splashStrength);
             const double ambientPressurePascals =
-                std::max(atmosphericPressureScale, 0.01) * standardAtmosphericPressurePascals;
+                std::max(safePressureScale, 0.01) * standardAtmosphericPressurePascals;
             for (std::uint32_t bubbleIndex = 0U; bubbleIndex < splashBubbleCount; ++bubbleIndex) {
                 const double radiusMeters =
                     minimumBubbleRadiusMeters +
                     (0.0040 - minimumBubbleRadiusMeters) * std::pow(nextUniformRandomUnit(voice.voiceNoise), 1.7);
                 const double splashAmplitude =
                     impulseEnergyGain * splashStrength * (0.038 + 0.045 * nextUniformRandomUnit(voice.voiceNoise));
-                const double bubblePan = std::clamp(
-                    event.stereoPan + (nextUniformRandomUnit(voice.voiceNoise) * 2.0 - 1.0) * 0.30, -1.0, 1.0);
+                const double bubblePan =
+                    std::clamp(safeStereoPan + (nextUniformRandomUnit(voice.voiceNoise) * 2.0 - 1.0) * 0.30, -1.0, 1.0);
                 spawnMinnaertBubbleVoice(*optionalFluidState, radiusMeters, ambientPressurePascals,
                                          referenceLiquidDensityKilogramsPerCubicMeter, splashAmplitude, bubblePan,
                                          safeSampleRate);
@@ -390,12 +447,13 @@ StereoAudioSample synthesizeModalImpactsAndStepsSample(ModalImpactAndFootstepSta
                                                        TurbulentFluidState* optionalFluidState,
                                                        const ProceduralAudioSceneParameters& parameters,
                                                        float sampleRateHertz) noexcept {
-    const float safeSampleRate = std::max(sampleRateHertz, 8'000.0f);
+    const float safeSampleRate = std::isfinite(sampleRateHertz) ? std::max(sampleRateHertz, 8'000.0f) : 48'000.0f;
     const float sampleDeltaSeconds = 1.0f / safeSampleRate;
 
     // Relaxed, swaying adult bipedal walking cadence (~1.25 Hz slow stroll, ~1.65 Hz standard exploration walk,
     // ~2.55 Hz sprint) with smooth continuous weight transfer and soft toe push-off material friction.
     if (parameters.listenerGrounded && !parameters.listenerFlying &&
+        std::isfinite(parameters.groundedStrideSpeedMetersPerSecond) &&
         parameters.groundedStrideSpeedMetersPerSecond >= minimumStrideSpeedMetersPerSecond) {
         const double strideSpeed = std::min(parameters.groundedStrideSpeedMetersPerSecond, 12.0);
         const double stepsPerSecond = std::clamp(0.95 + 0.155 * strideSpeed, 1.05, 2.75);
@@ -496,7 +554,8 @@ StereoAudioSample synthesizeModalImpactsAndStepsSample(ModalImpactAndFootstepSta
             const float progress =
                 1.0f - (voice.granularRemainingSeconds / std::max(voice.granularDurationSeconds, 1.0e-4f));
             const float clampedProgress = std::clamp(progress, 0.0f, 1.0f);
-            const float sineArch = std::sin(std::numbers::pi_v<float> * clampedProgress);
+            // Clamp sin(pi_v * progress) >= 0 because IEEE-754 float pi_v slightly exceeds pi, making sin(pi_v) < 0.
+            const float sineArch = std::max(std::sin(std::numbers::pi_v<float> * clampedProgress), 0.0f);
             const float archEnvelope = voice.useSmoothCosineAttack ? (sineArch * std::sqrt(sineArch)) : sineArch;
             voice.grainImpulseAccumulator += voice.grainImpulseRatePerSecond * sampleDeltaSeconds;
 
@@ -527,8 +586,9 @@ StereoAudioSample synthesizeModalImpactsAndStepsSample(ModalImpactAndFootstepSta
             const float progress =
                 1.0f - (voice.splashRemainingSeconds / std::max(voice.splashDurationSeconds, 1.0e-4f));
             const float clampedProgress = std::clamp(progress, 0.0f, 1.0f);
-            const float splashEnvelope = std::sin(std::numbers::pi_v<float> * std::pow(clampedProgress, 0.78f)) *
-                                         (1.0f - 0.25f * clampedProgress);
+            const float splashEnvelope =
+                std::max(std::sin(std::numbers::pi_v<float> * std::pow(clampedProgress, 0.78f)), 0.0f) *
+                (1.0f - 0.25f * clampedProgress);
             const float sweepCutoff = voice.splashStartCutoffHertz +
                                       (voice.splashEndCutoffHertz - voice.splashStartCutoffHertz) * clampedProgress;
             const float sloshDrive = (pink * 0.58f + white * 0.42f) * splashEnvelope * voice.splashGain;

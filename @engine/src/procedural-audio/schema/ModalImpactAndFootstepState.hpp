@@ -21,6 +21,7 @@ struct DampedModalResonator {
 struct ModalImpactVoice {
     bool active = false;
     bool isFootstepContact = false;
+    bool isSmallFragment = false;
     float remainingSeconds = 0.0f;
     float elapsedSeconds = 0.0f;
     float stereoPan = 0.0f;
