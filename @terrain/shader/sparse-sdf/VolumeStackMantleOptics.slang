@@ -125,25 +125,34 @@ void projectSurficialMantleOptics(float3 chartPointMeters, GpuColumnContextCell 
                               (1.0 - 0.92 * saturate(fractureResult.exposedBlockRockMask));
     const float snowWeight = snowWeightIn * (1.0 - smoothstep(0.76, 1.48, trueSurfaceSlopeTangent));
 
-    float3 albedo = lerp(columnContext.fallbackOptics.xyz, horizonSample.linearAlbedoRgb, stackWeight);
-    float roughness = lerp(columnContext.fallbackOptics.w, horizonSample.roughness, stackWeight);
     const uint fallbackMatterClass = unpackColumnFallbackMatterClass(columnContext.packedMetadata);
-    uint primaryClass = stackWeight >= 0.50 ? horizonSample.primaryMatterClass : fallbackMatterClass;
-    uint secondaryClass = stackWeight >= 0.50 ? horizonSample.secondaryMatterClass : horizonSample.primaryMatterClass;
-    float secondaryBlend = stackWeight >= 0.50 ? horizonSample.secondaryMatterBlend : 0.0;
-    if (stackWeight > 0.05 && stackWeight < 0.95 && fallbackMatterClass != horizonSample.primaryMatterClass) {
-        if (stackWeight >= 0.50) {
-            if ((1.0 - stackWeight) > secondaryBlend) {
+    const SurfaceMatterOpticalRow fallbackMatterRow = lookupSurfaceMatterOpticalRow(fallbackMatterClass);
+    // Unconsolidated organic humus/turf fallback cover from adjacent valley-floor cells cannot cling to sheer bedrock
+    // cliff faces; shed it smoothly into the underlying stratigraphic bedrock horizon above repose slope!
+    const float organicFallbackCliffShed =
+        (1.0 - cliffWallSoilRetention) * smoothstep(0.05, 0.15, fallbackMatterRow.organicCoverAffinity);
+    const float effectiveStackWeight = lerp(stackWeight, 1.0, organicFallbackCliffShed);
+
+    float3 albedo = lerp(columnContext.fallbackOptics.xyz, horizonSample.linearAlbedoRgb, effectiveStackWeight);
+    float roughness = lerp(columnContext.fallbackOptics.w, horizonSample.roughness, effectiveStackWeight);
+    uint primaryClass = effectiveStackWeight >= 0.50 ? horizonSample.primaryMatterClass : fallbackMatterClass;
+    uint secondaryClass =
+        effectiveStackWeight >= 0.50 ? horizonSample.secondaryMatterClass : horizonSample.primaryMatterClass;
+    float secondaryBlend = effectiveStackWeight >= 0.50 ? horizonSample.secondaryMatterBlend : 0.0;
+    if (effectiveStackWeight > 0.05 && effectiveStackWeight < 0.95 &&
+        fallbackMatterClass != horizonSample.primaryMatterClass) {
+        if (effectiveStackWeight >= 0.50) {
+            if ((1.0 - effectiveStackWeight) > secondaryBlend) {
                 secondaryClass = fallbackMatterClass;
-                secondaryBlend = 1.0 - stackWeight;
+                secondaryBlend = 1.0 - effectiveStackWeight;
             }
         } else {
             secondaryClass = horizonSample.primaryMatterClass;
-            secondaryBlend = stackWeight;
+            secondaryBlend = effectiveStackWeight;
         }
     }
     const SurfaceMatterOpticalRow baseMatterRow = lookupSurfaceMatterOpticalRow(primaryClass);
-    if (stackWeight <= 0.35 && baseMatterRow.cryosphereCoverFlag > 0.5) {
+    if (effectiveStackWeight <= 0.35 && baseMatterRow.cryosphereCoverFlag > 0.5) {
         resultInOut.snowIceCover = 1.0;
     }
 

@@ -96,7 +96,7 @@ struct JointedAreniteMacroSample {
                                         (1.0 - 0.55 * evaluateHermiteSmoothStep(0.45, 0.85, mesoValleyFloor));
 
     // 2. Mesoscale organic coalesced rock-city clusters (~280 m) parted by domain-warped meandering glade corridors.
-    const double nyquistBastion = evaluateWavelengthNyquistWeight(220.0, safeFilterWidthMeters);
+    const double nyquistBastion = evaluateMacroSilhouetteNyquistWeight(380.0, safeFilterWidthMeters);
 
     double bastionMask = macroTablelandMask;
     double bastionVariation = 0.0;
@@ -127,9 +127,9 @@ struct JointedAreniteMacroSample {
     const double tablelandBastionHeightMeters =
         68.0 * vigor * bastionMask * std::clamp(0.88 + 0.18 * nyquistBastion * bastionVariation, 0.65, 1.14);
 
-    // 3. Individual polygonal sandstone monoliths, winding chasms, and isolated clearing spires: constant 1.0 across
-    //    ALL Band A LODs (0.25..16 m) AND Band B inner edge (16 m) -> ZERO floating LOD roofs or Band A/B seam drop!
-    const double nyquistSubPillars = evaluateWavelengthNyquistWeight(96.0, safeFilterWidthMeters);
+    // 3. Individual polygonal sandstone monoliths, winding chasms, and isolated clearing spires: silhouette-invariant
+    //    across clipmap Rings 0..5 (0..6.1 km) so sandstone towers never grow out of flat ground during flight!
+    const double nyquistSubPillars = evaluateMacroSilhouetteNyquistWeight(260.0, safeFilterWidthMeters);
     double detailedHeightMeters = tablelandBastionHeightMeters;
     double detailedWallMask =
         evaluateHermiteSmoothStep(0.10, 0.78, bastionMask) * (1.0 - evaluateHermiteSmoothStep(0.84, 0.98, bastionMask));

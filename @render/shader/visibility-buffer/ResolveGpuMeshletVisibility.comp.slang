@@ -227,12 +227,21 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
 
     const StratigraphicWarpSample centerWarpSample =
         evaluateStratigraphicWarp3D(gridUniforms, hitChartPointMeters, columnContext, recipe, pixelConeRadiusMeters);
+    // On sheer vertical cliffs protruding above a lowland-blended referenceTopMeters, erode past the thin dark
+    // surficial Horizon 0 soil/cap layer so sheer cliff triangles expose underlying competent bedrock strata cleanly.
+    const float cliffNormalUp = max(abs(hitChartNormalUnit.y), 0.05);
+    const float cliffSlopeTangent = sqrt(max(1.0 - cliffNormalUp * cliffNormalUp, 0.0)) / cliffNormalUp;
+    const float sheerCliffStrataExposure = smoothstep(0.55, 1.35, cliffSlopeTangent);
+    const float rawStrataDepthMeters = centerWarpSample.stratigraphicDepthBelowReferenceMeters;
+    const float resolvedStrataDepthMeters =
+        rawStrataDepthMeters +
+        ((rawStrataDepthMeters < 24.0) ? ((24.0 - rawStrataDepthMeters) * sheerCliffStrataExposure) : 0.0);
     StratigraphicHorizonSample horizonSample = evaluateStratigraphicHorizons3D(
-        stratigraphyRecords, stratigraphyIndex, columnContext, recipe,
-        centerWarpSample.stratigraphicDepthBelowReferenceMeters, pixelConeRadiusMeters, true);
+        stratigraphyRecords, stratigraphyIndex, columnContext, recipe, resolvedStrataDepthMeters,
+        pixelConeRadiusMeters, true);
     horizonSample = blendStratigraphicHorizonSampleAcrossMetadataCorners(
-        stratigraphyRecords, columnContext, recipe, centerWarpSample.stratigraphicDepthBelowReferenceMeters,
-        pixelConeRadiusMeters, metadataCorners, horizonSample);
+        stratigraphyRecords, columnContext, recipe, resolvedStrataDepthMeters, pixelConeRadiusMeters, metadataCorners,
+        horizonSample);
 
     DifferentialErosionResult erosionResult;
     erosionResult.signedDistanceMeters = 0.0;

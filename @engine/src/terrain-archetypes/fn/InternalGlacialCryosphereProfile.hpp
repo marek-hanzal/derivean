@@ -117,7 +117,7 @@ struct GlacialTroughFaceSample {
 
     // Band-A/B watertight wide sinuous medial moraines (filter-aware half-width -> zero dotted aliasing across Band B).
     const double safeFilterWidthMeters = sanitizeNonNegativeDouble(horizontalFilterWidthMeters);
-    const double nyquistMoraineMacro = evaluateWavelengthNyquistWeight(180.0, safeFilterWidthMeters);
+    const double nyquistMoraineMacro = evaluateMacroSilhouetteNyquistWeight(280.0, safeFilterWidthMeters);
     const double trunkTongueGate = 1.0 - evaluateHermiteSmoothStep(0.66, 0.76, trunkWallCoordinate);
     const double centerTargetOne =
         0.04 + 0.078 * std::sin(twoPi * (axisTwoMeters / 4'500.0) + phaseOne) + 0.036 * warpMediumOne;

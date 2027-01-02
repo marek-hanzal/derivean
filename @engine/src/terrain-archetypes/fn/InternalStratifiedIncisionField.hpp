@@ -93,7 +93,7 @@ struct StratifiedIncisionMacroSample {
     const double flutedWallCoordinate = std::clamp(combinedWall + wallSculpt.wallCoordinateDelta, 0.0, 1.5);
 
     const double totalIncisionDepthMeters = 585.0 * vigor;
-    const double stepCrispness = evaluateWavelengthNyquistWeight(150.0, horizontalFilterWidthMeters);
+    const double stepCrispness = evaluateMacroSilhouetteNyquistWeight(320.0, horizontalFilterWidthMeters);
     const double incisionDepthMeters =
         evaluateStratifiedDifferentialErosionDepthMeters(flutedWallCoordinate, stepCrispness, totalIncisionDepthMeters);
 

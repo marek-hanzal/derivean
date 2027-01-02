@@ -98,13 +98,13 @@ struct GlacialCryosphereMacroSample {
     const double rawWallFraction = std::max(0.0, (combinedWall - 0.16) / 1.12);
     const double smoothWallFraction =
         std::clamp(1.0 - evaluatePolynomialSmoothMaximum(0.0, 1.0 - rawWallFraction, 0.16), 0.0, 1.0);
-    const double nyquistWallButtress = evaluateWavelengthNyquistWeight(260.0, horizontalFilterWidthMeters);
+    const double nyquistWallButtress = evaluateMacroSilhouetteNyquistWeight(300.0, horizontalFilterWidthMeters);
     const double wallFluteMask = evaluateHermiteSmoothStep(0.84, 0.98, combinedWall) *
                                  (1.0 - evaluateHermiteSmoothStep(1.18, 1.38, combinedWall));
     double wallScourMeters = 0.0;
     if (wallFluteMask > 1.0e-4 && nyquistWallButtress > 1.0e-4) {
         const double spurRidge =
-            evaluateSharpRidgedOctave(sphereSurfaceMeters, frames[3U], 300.0, 1.60, seed ^ 0x5557414C31ULL) - 0.35;
+            evaluateSharpRidgedOctave(sphereSurfaceMeters, frames[3U], 300.0, 1.60, seed ^ 0x5557414C31ULL) - 0.42;
         wallScourMeters = 24.0 * wallFluteMask * nyquistWallButtress * spurRidge;
     }
     const double troughWallRiseMeters = (325.0 * std::pow(smoothWallFraction, 3.6) + wallScourMeters) * vigor;
@@ -134,7 +134,7 @@ struct GlacialCryosphereMacroSample {
             evaluateSharpRidgedOctave(sphereSurfaceMeters, frames[0U], 2'350.0, 1.65, seed ^ 0x4E554E4131ULL);
         const double hornSpireCore =
             evaluateSharpRidgedOctave(sphereSurfaceMeters, frames[2U], 1'050.0, 1.90, seed ^ 0x4E554E4132ULL);
-        const double nyquistMediumFacet = evaluateWavelengthNyquistWeight(340.0, horizontalFilterWidthMeters);
+        const double nyquistMediumFacet = evaluateMacroSilhouetteNyquistWeight(340.0, horizontalFilterWidthMeters);
         const double nyquistFineFacet = evaluateWavelengthNyquistWeight(145.0, horizontalFilterWidthMeters);
         const double mediumFacet =
             nyquistMediumFacet > 1.0e-4
@@ -144,10 +144,11 @@ struct GlacialCryosphereMacroSample {
             nyquistFineFacet > 1.0e-4
                 ? evaluateSharpRidgedOctave(sphereSurfaceMeters, frames[1U], 145.0, 1.85, seed ^ 0x4E554E4134ULL)
                 : 0.42;
+        const double resolvedMediumFacet = 0.42 + (mediumFacet - 0.42) * nyquistMediumFacet;
+        const double resolvedFineFacet = 0.42 + (fineFacet - 0.42) * nyquistFineFacet;
         const double massifFootprint = evaluateHermiteSmoothStep(
             0.36, 0.84, (0.50 * massifEnvelope + 0.50 * hornSpireCore) * (0.28 + 0.72 * provinceGate));
-        const double sculptedSpire =
-            0.48 * hornSpireCore + 0.32 * nyquistMediumFacet * mediumFacet + 0.20 * nyquistFineFacet * fineFacet;
+        const double sculptedSpire = 0.62 * hornSpireCore + 0.30 * resolvedMediumFacet + 0.08 * resolvedFineFacet;
         const double smoothBaseApron = std::pow(massifFootprint, 1.45);
         nunatakHeightMeters =
             520.0 * vigor * clampedNunatakGate * smoothBaseApron * (0.34 + 1.15 * std::pow(sculptedSpire, 1.38));

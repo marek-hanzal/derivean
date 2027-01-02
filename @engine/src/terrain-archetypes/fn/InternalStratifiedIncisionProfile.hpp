@@ -158,7 +158,7 @@ struct StratifiedFaceIncisionSample {
 
     // Secondary crisp re-entrant dendritic side gorges scalloping the upper rim plateau into jagged promontories and
     // amphitheaters instead of straight parallel walls (Nyquist-gated cleanly).
-    const double nyquistAlcove = evaluateWavelengthNyquistWeight(340.0, horizontalFilterWidthMeters);
+    const double nyquistAlcove = evaluateMacroSilhouetteNyquistWeight(340.0, horizontalFilterWidthMeters);
     if (nyquistAlcove > 1.0e-4) {
         const double primarySideGorgeCoordinateMeters =
             0.78 * axisOneMeters - 0.625 * axisTwoMeters + 185.0 * warpMediumTwo + 88.0 * warpFineTwo;
@@ -184,7 +184,7 @@ struct StratifiedFaceIncisionSample {
 
     // Shallow sinuous rim-draining dry-wash gullies (strictly within ~450 m of the rim -> zero far-plateau X-trenches)
     // plus broad gently-dipping stepped limestone caprock cuesta shelves (2..5 m relief -> zero closed potholes).
-    const double nyquistRimWash = evaluateWavelengthNyquistWeight(260.0, horizontalFilterWidthMeters);
+    const double nyquistRimWash = evaluateMacroSilhouetteNyquistWeight(260.0, horizontalFilterWidthMeters);
     if (nyquistRimWash > 1.0e-4 && combinedWall > 0.78) {
         const double plateauProximityGate = evaluateHermiteSmoothStep(0.80, 0.92, combinedWall);
         constexpr double rimWashSpacingMeters = 430.0;

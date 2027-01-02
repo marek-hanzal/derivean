@@ -6,9 +6,9 @@
 
 void accumulateFourCornerRecipeMantleFields(GeologicalStackRecipeBuffer stackRecipes, uint4 packedMetadataCorners,
                                             float4 bilinearWeights, uint centerRecipeIndex,
-                                            GpuGeologicalStackRecipe centerRecipe, out float4 pass4And5TalusOut,
-                                            out float4 pass5SoilOut, out float4 pass5CryosphereOut,
-                                            out float4 pass4FacetedAndMegablocksOut) {
+                                            GpuGeologicalStackRecipe centerRecipe, out float4 pass2HorizonsOut,
+                                            out float4 pass4And5TalusOut, out float4 pass5SoilOut,
+                                            out float4 pass5CryosphereOut, out float4 pass4FacetedAndMegablocksOut) {
     const uint cornerRecipeIndices[4] = {
         packedMetadataCorners.x & 0x3FFu,
         packedMetadataCorners.y & 0x3FFu,
@@ -21,6 +21,7 @@ void accumulateFourCornerRecipeMantleFields(GeologicalStackRecipeBuffer stackRec
         bilinearWeights.z,
         bilinearWeights.w,
     };
+    pass2HorizonsOut = float4(0.0, 0.0, 0.0, 0.0);
     pass4And5TalusOut = float4(0.0, 0.0, 0.0, 0.0);
     pass5SoilOut = float4(0.0, 0.0, 0.0, 0.0);
     pass5CryosphereOut = float4(0.0, 0.0, 0.0, 0.0);
@@ -36,6 +37,7 @@ void accumulateFourCornerRecipeMantleFields(GeologicalStackRecipeBuffer stackRec
             cornerRecipeIndex == centerRecipeIndex
                 ? centerRecipe
                 : loadGeologicalStackRecipeFromBuffer(stackRecipes, cornerRecipeIndex);
+        pass2HorizonsOut += cornerRecipe.pass2Horizons * cornerWeight;
         pass4And5TalusOut += cornerRecipe.pass4And5Talus * cornerWeight;
         pass5SoilOut += cornerRecipe.pass5Soil * cornerWeight;
         pass5CryosphereOut += cornerRecipe.pass5Cryosphere * cornerWeight;
@@ -47,26 +49,30 @@ void blendRecipeMantleFieldsAcrossCorners(GeologicalStackRecipeBuffer stackRecip
                                           float4 fineBilinearWeights, uint4 coarsePackedMetadata,
                                           float4 coarseBilinearWeights, float coarseRingBlendWeight,
                                           uint centerRecipeIndex, inout GpuGeologicalStackRecipe recipeInOut) {
+    float4 fineHorizons;
     float4 fineTalus;
     float4 fineSoil;
     float4 fineCryosphere;
     float4 fineFaceted;
     accumulateFourCornerRecipeMantleFields(stackRecipes, finePackedMetadata, fineBilinearWeights, centerRecipeIndex,
-                                           recipeInOut, fineTalus, fineSoil, fineCryosphere, fineFaceted);
+                                           recipeInOut, fineHorizons, fineTalus, fineSoil, fineCryosphere, fineFaceted);
     if (coarseRingBlendWeight > 1.0e-4) {
+        float4 coarseHorizons;
         float4 coarseTalus;
         float4 coarseSoil;
         float4 coarseCryosphere;
         float4 coarseFaceted;
         accumulateFourCornerRecipeMantleFields(stackRecipes, coarsePackedMetadata, coarseBilinearWeights,
-                                               centerRecipeIndex, recipeInOut, coarseTalus, coarseSoil,
+                                               centerRecipeIndex, recipeInOut, coarseHorizons, coarseTalus, coarseSoil,
                                                coarseCryosphere, coarseFaceted);
         const float coarseWeight = saturate(coarseRingBlendWeight);
+        fineHorizons = lerp(fineHorizons, coarseHorizons, coarseWeight);
         fineTalus = lerp(fineTalus, coarseTalus, coarseWeight);
         fineSoil = lerp(fineSoil, coarseSoil, coarseWeight);
         fineCryosphere = lerp(fineCryosphere, coarseCryosphere, coarseWeight);
         fineFaceted = lerp(fineFaceted, coarseFaceted, coarseWeight);
     }
+    recipeInOut.pass2Horizons = fineHorizons;
     recipeInOut.pass4And5Talus = fineTalus;
     recipeInOut.pass5Soil = fineSoil;
     recipeInOut.pass5Cryosphere = fineCryosphere;
