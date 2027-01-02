@@ -14,7 +14,6 @@ struct ImpactFootprintScratch {
     std::vector<std::uint32_t> footprintCells;
     std::vector<double> accretionWeights;
     std::vector<double> meltWeights;
-    std::vector<double> thermalWeights;
 
     [[nodiscard]] std::uint32_t beginVisitedGeneration(std::uint32_t cellCount) {
         if (visitedGenerationByCell.size() != cellCount) {

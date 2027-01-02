@@ -104,7 +104,7 @@ CellRadiativeSkinOutcome advanceSingleCellRadiativeSurfaceSkin(
         if (configuration.coolDryBedSurface || cellInOut.accretedBedThicknessMeters > 0.0) {
             const double drySkinMeters = configuration.minimumSurfaceThermalSkinMeters > 0.0
                                              ? configuration.minimumSurfaceThermalSkinMeters
-                                             : defaultSolidBedThermalSkinMeters;
+                                             : defaultSurfaceThermalSkinMeters;
             const double drySkinMass = cellInOut.densityKilogramsPerCubicMeter * drySkinMeters * cellAreaSquareMeters;
             const double initialDryEnergy =
                 drySkinMass * computeCellSpecificInternalEnergyInline(cellInOut, cellInOut.temperatureKelvin);

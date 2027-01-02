@@ -8,7 +8,7 @@ namespace derivean::simulation::astronomy {
 
 [[nodiscard]] SolarCoronaState evaluateSolarCorona(
     const time::SimulationClock& confirmedClock, double wrappedEarthSpinPhaseRadians,
-    SolarCoronaDensityModel densityModel = SolarCoronaDensityModel::PredictiveScienceEclipse2020,
+    SolarCoronaDensityModel densityModel = SolarCoronaDensityModel::AnalyticalCoronalDensity,
     double initialEpochAgeSeconds = 0.0) noexcept;
 
 } // namespace derivean::simulation::astronomy

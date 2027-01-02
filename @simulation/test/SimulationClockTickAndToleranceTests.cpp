@@ -3,7 +3,6 @@
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
-#include "planet-chronology/fn/ClassifyGeologicalEon.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "time/schema/SimulationClock.hpp"
 
@@ -149,9 +148,7 @@ int runSimulationClockTickAndToleranceTests() {
         time::compareSimulationClocks(generationEnd, quarterSecondAfterEnd) < 0 &&
         std::abs(time::computeSimulationClockDifferenceSeconds(generationEnd, oneSecondBeforeEnd) - 1.0) == 0.0 &&
         std::abs(time::computeSimulationClockDifferenceSeconds(halfSecondBeforeEnd, quarterSecondAfterEnd) + 0.75) ==
-            0.0 &&
-        chronology::computePlanetGenerationProgressFraction(oneSecondBeforeEnd) < 1.0 &&
-        chronology::computePlanetGenerationProgressFraction(generationEnd) == 1.0;
+            0.0;
     const double doubleMaximum = std::numeric_limits<double>::max();
     const double quietNan = std::numeric_limits<double>::quiet_NaN();
     const double positiveInfinity = std::numeric_limits<double>::infinity();

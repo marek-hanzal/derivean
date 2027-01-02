@@ -1,7 +1,6 @@
 #pragma once
 
 #include "brittle-discontinuity/schema/ShearDiscontinuityPlane.hpp"
-#include "regional-landscape/schema/MesoscaleFocusDomain.hpp"
 #include "surface-relief/schema/SurfaceHydrosphereReliefFields.hpp"
 #include "surface-relief/schema/SurfaceProcessReliefFields.hpp"
 
@@ -24,7 +23,6 @@ struct RegionalLandscapeQueryContext {
     double filterWidthMeters = 0.0;
     double mesoscaleFilterWidthMeters = -1.0;
     core::WorkQueue* workQueue = nullptr;
-    MesoscaleFocusDomain mesoscaleFocusDomain{};
     std::span<const brittleDiscontinuity::ShearDiscontinuityPlane> explicitDiscontinuityPlanes{};
     bool enableMesoscaleStratifiedRefinement = true;
 };

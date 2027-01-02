@@ -107,18 +107,4 @@ void populatePreallocatedColumnStratigraphyFromBulkArealDensities(
     double sedimentLithificationFraction = 0.0, float brittleDamageFraction = 0.0F,
     float depositionTimeGigayears = 0.0F) noexcept;
 
-// Populates a column's stratigraphic stack cleanly from bulk areal mass densities [kg/m^2] into ordered horizons:
-//   unit 0: basal crystalline mafic silicate + surface iron
-//   unit 1: crystalline felsic crust (when present)
-//   unit 2: surficial sediments / carbonate / evaporite / pore fluid (when present)
-// Ensures deterministic synthetic test fixtures and planetary initialization share one canonical horizon layout.
-void populateColumnStratigraphyFromBulkArealDensities(
-    ColumnStratigraphyState& state, std::size_t columnIndex, double maficMassPerAreaKilogramsPerSquareMeter,
-    double felsicMassPerAreaKilogramsPerSquareMeter, double coarseClasticMassPerAreaKilogramsPerSquareMeter,
-    double fineClasticMassPerAreaKilogramsPerSquareMeter,
-    double carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter, double evaporiteMassPerAreaKilogramsPerSquareMeter,
-    double surfaceIronMassPerAreaKilogramsPerSquareMeter, double poreFluidMassPerAreaKilogramsPerSquareMeter,
-    double sedimentLithificationFraction = 0.0, float brittleDamageFraction = 0.0F,
-    float depositionTimeGigayears = 0.0F);
-
 } // namespace derivean::simulation::columnStratigraphy

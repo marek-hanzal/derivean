@@ -82,9 +82,7 @@ struct SurfaceFlowWorkspace {
     std::vector<std::uint8_t> chunkFlags;
 
     std::vector<double> initialSpecificEnergiesJoulesPerKilogram;
-    std::vector<double> cellInflowVolumesCubicMeters;
     std::vector<double> cellInflowMassesKilograms;
-    std::vector<double> cellInflowEnergiesJoules;
     std::vector<double> cellOutflowVolumesCubicMeters;
     std::vector<double> nextMobileVolumesCubicMeters;
     std::vector<double> nextMobileMassesKilograms;

@@ -143,17 +143,4 @@ std::expected<void, std::string> rebuildTangentBlockMultigridHierarchy(
     return {};
 }
 
-std::expected<TangentBlockMultigridHierarchy, std::string> buildTangentBlockMultigridHierarchy(
-    const TangentBlockMatrixView& finestMatrix, std::uint32_t finestSubdivisionLevel, std::uint32_t coarseCycleCount,
-    core::WorkQueue* workQueue) {
-    TangentBlockMultigridHierarchy hierarchy{};
-    TangentBlockMultigridBuildScratch scratch{};
-    auto rebuilt = rebuildTangentBlockMultigridHierarchy(finestMatrix, finestSubdivisionLevel, coarseCycleCount, 0.55F,
-                                                         hierarchy, scratch, workQueue);
-    if (!rebuilt) {
-        return std::unexpected(std::move(rebuilt.error()));
-    }
-    return hierarchy;
-}
-
 } // namespace derivean::simulation::sphericalMultigrid

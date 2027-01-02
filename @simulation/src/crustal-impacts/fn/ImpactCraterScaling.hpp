@@ -141,13 +141,6 @@ struct PiGroupCraterDiameterScaling {
     return planetFocusingNumerator / earthFocusingDenominator;
 }
 
-// Evaluates unified broken power-law projectile differential flux d(N_dot)/dL [m^-1 s^-1] combining exact Brown et al.
-// (2002) scaling (< 100 m) with Stuart & Binzel (2004) / Neukum, Ivanov & Hartmann (2001) km-scale scaling (> 100 m),
-// scaled by planetary surface area and Safronov gravitational focusing relative to Earth.
-[[nodiscard]] double evaluateProjectileDifferentialFluxPerMeterPerSecond(
-    double projectileDiameterMeters, double planetAgeSeconds, double planetRadiusMeters,
-    double escapeVelocityMetersPerSecond = earthReferenceEscapeVelocityMetersPerSecond) noexcept;
-
 // Integrates expected planetary impact count for any projectile band [minimumDiameter, maximumDiameter] over
 // [beginSeconds, endSeconds] from the unified broken power-law population (exact integral of differential flux).
 [[nodiscard]] double integrateExpectedProjectileImpactCount(

@@ -56,11 +56,6 @@ void preparePingPongStratigraphyBuffers(const ColumnStratigraphyState& active, C
 void swapActiveStratigraphyLayersWithPingPong(ColumnStratigraphyState& active,
                                               ColumnStratigraphyState& pingPong) noexcept;
 
-// Copies only active horizons for an unmutated column from snapshot into destination and clears any stale slots above.
-void copyUnmutatedColumnStratigraphyFromSnapshot(const ColumnStratigraphyState& snapshot,
-                                                 ColumnStratigraphyState& destination,
-                                                 std::size_t columnIndex) noexcept;
-
 // Chunk-hoisted pointer variant avoiding per-column layer vector indirection during advection commits.
 void copyUnmutatedColumnStratigraphyWithPointers(
     const ColumnStratigraphyState& snapshot, const detail::StratigraphicLayerAdvectionReadPointers* snapshotLayers,
@@ -75,9 +70,6 @@ void prepareActiveStratigraphySnapshotCapacity(const ColumnStratigraphyState& so
 // Copies active horizon layers contiguously for columns in [beginColumnIndex, endColumnIndex).
 void copyActiveStratigraphySnapshotRange(const ColumnStratigraphyState& source, ColumnStratigraphyState& destination,
                                          std::size_t beginColumnIndex, std::size_t endColumnIndex) noexcept;
-
-// Copies only active horizon units into a reusable workspace snapshot without reallocating existing layer capacities.
-void copyActiveStratigraphySnapshot(const ColumnStratigraphyState& source, ColumnStratigraphyState& destination);
 
 // Applies exact mass-conserving layered horizontal plate advection, offscraped accretionary wedge emplacement, and
 // local subduction volatile/carbonate recycling for one receiver column from an immutable pre-commit snapshot.

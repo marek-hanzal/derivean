@@ -60,20 +60,6 @@ struct PreparedMoistureTransportFields {
     bool hasActiveStomatalRecycling = false;
 };
 
-[[nodiscard]] inline double evaluateHadleyFerrelOverturningFactor(double absoluteLatitudeDegrees,
-                                                                  double subtropicalSubsidenceGate) noexcept {
-    // Mild background overturning modulation paired with convergence/ascent subsidence relief (Gill 1982).
-    const double intertropicalOffset = absoluteLatitudeDegrees / 12.0;
-    const double stormTrackOffset = (absoluteLatitudeDegrees - 50.0) / 12.0;
-    const double subtropicalOffset = (absoluteLatitudeDegrees - 27.0) / 7.5;
-    const double ascent = 0.68 + 0.32 * std::exp(-0.5 * intertropicalOffset * intertropicalOffset) +
-                          0.28 * std::exp(-0.5 * stormTrackOffset * stormTrackOffset);
-    const double subsidence =
-        1.0 - 0.34 * subtropicalSubsidenceGate * std::exp(-0.5 * subtropicalOffset * subtropicalOffset);
-    const double polarTaper = 0.42 + 0.58 * (1.0 - math::evaluateSmoothStep(66.0, 86.0, absoluteLatitudeDegrees));
-    return ascent * subsidence * polarTaper;
-}
-
 inline void evaluateHyperbolicTangentTileHighway(const double* input, double* output, std::size_t count) noexcept {
     namespace highway = hwy::HWY_NAMESPACE;
     const highway::ScalableTag<double> doubleTag;

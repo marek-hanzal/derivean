@@ -232,14 +232,4 @@ inline void recordCachedOceanCirculationMetadata(StepClimateTransferCache& stepC
     stepClimateCache.hasOceanCirculationField = pairedWithCachedWind && (stepClimateCache.windGeneration > 0U);
 }
 
-inline void recordCachedOceanCirculation(StepClimateTransferCache& stepClimateCache,
-                                         const PlanetaryOceanCirculationField& oceanField,
-                                         const ActiveOceanMaskSignature& oceanSignature,
-                                         double meanSurfaceTemperatureKelvin, double surfacePressurePascals,
-                                         bool pairedWithCachedWind) {
-    stepClimateCache.oceanCirculationField = oceanField;
-    recordCachedOceanCirculationMetadata(stepClimateCache, oceanSignature, meanSurfaceTemperatureKelvin,
-                                         surfacePressurePascals, pairedWithCachedWind);
-}
-
 } // namespace derivean::simulation::columnClimate

@@ -19,12 +19,6 @@ namespace derivean::simulation::columnAtmosphere {
 [[nodiscard]] GlobalColumnSurfaceSummary summarizeGlobalSurfaceColumns(const planetColumns::PlanetColumns& columns,
                                                                        core::WorkQueue* workQueue);
 
-// Conservatively deposits or withdraws global basalt mass [kg] (positive = silicate rain onto crust; negative =
-// silicate vaporization from crust) and returns the exact signed mass actually applied across all columns.
-double transferGlobalCrustBasaltMass(planetColumns::PlanetColumns& columns, double signedBasaltMassDeltaKilograms,
-                                     double totalSolidAngle, double totalBasaltMassKilograms,
-                                     core::WorkQueue* workQueue);
-
 // Conservatively deposits or withdraws per-column basalt mass [kg] weighted by columnWeights (positive = silicate rain
 // onto cooler sub-saturation columns; negative = silicate vaporization strictly from hot/molten basalt columns, capped
 // per column by optional perColumnMaximumRemovalKilograms in addition to maximumSilicateVaporCrustMassFraction).

@@ -32,26 +32,6 @@ double computeHighPressureCreepLogMultiplier(double pressurePascals, double tran
 
 } // namespace detail
 
-double computeArrheniusScaledViscosityPascalSeconds(double referenceViscosityPascalSeconds, double temperatureKelvin,
-                                                    double referenceTemperatureKelvin, double activationRatio,
-                                                    double minimumExponent, double maximumExponent) noexcept {
-    if (!std::isfinite(referenceViscosityPascalSeconds) || !(referenceViscosityPascalSeconds > 0.0)) {
-        return 0.0;
-    }
-    if (!std::isfinite(temperatureKelvin) || !std::isfinite(referenceTemperatureKelvin) ||
-        !(referenceTemperatureKelvin > 0.0)) {
-        return std::min(referenceViscosityPascalSeconds, maximumShearViscosityPascalSeconds);
-    }
-    const double safeTemperature = std::max(temperatureKelvin, minimumArrheniusTemperatureKelvin);
-    const double rawExponent = activationRatio * ((referenceTemperatureKelvin / safeTemperature) - 1.0);
-    const double clampedExponent = std::clamp(rawExponent, minimumExponent, maximumExponent);
-    const double scaled = referenceViscosityPascalSeconds * std::exp(clampedExponent);
-    if (!std::isfinite(scaled)) {
-        return maximumShearViscosityPascalSeconds;
-    }
-    return std::min(scaled, maximumShearViscosityPascalSeconds);
-}
-
 double computePressureTemperatureCreepViscosityPascalSeconds(double referenceViscosityPascalSeconds,
                                                              double pressurePascals, double temperatureKelvin,
                                                              double activationEnergyJoulesPerMole,
@@ -83,38 +63,6 @@ double computePressureTemperatureCreepViscosityPascalSeconds(double referenceVis
         return maximumShearViscosityPascalSeconds;
     }
     return std::min(scaled, maximumShearViscosityPascalSeconds);
-}
-
-double computeSolidCreepViscosityFromEquationOfState(const thermodynamics::MaterialEquationOfState& equation,
-                                                     double pressurePascals, double temperatureKelvin) noexcept {
-    const double clampedPressure = std::max(0.0, pressurePascals);
-    const double solidusTemperature = thermodynamics::solidusTemperatureKelvin(equation, clampedPressure);
-    double baseViscosity = 0.0;
-    if (equation.solidActivationEnergyJoulesPerMole > 0.0) {
-        const double referenceTemperature = equation.solidReferenceTemperatureKelvin > 0.0
-                                                ? equation.solidReferenceTemperatureKelvin
-                                                : solidusTemperature;
-        baseViscosity = computePressureTemperatureCreepViscosityPascalSeconds(
-            equation.solidReferenceViscosityPascalSeconds, clampedPressure, temperatureKelvin,
-            equation.solidActivationEnergyJoulesPerMole, equation.activationVolumeCubicMetersPerMole,
-            referenceTemperature, equation.solidReferencePressurePascals);
-    } else {
-        baseViscosity = computeArrheniusScaledViscosityPascalSeconds(
-            equation.solidReferenceViscosityPascalSeconds, temperatureKelvin, solidusTemperature,
-            defaultSolidArrheniusActivationRatio, minimumSolidArrheniusExponent, maximumSolidArrheniusExponent);
-    }
-    if (!(baseViscosity > 0.0)) {
-        return 0.0;
-    }
-    const double logJump = detail::computeHighPressureCreepLogMultiplier(
-        clampedPressure, equation.highPressureCreepTransitionPressurePascals,
-        equation.highPressureCreepTransitionWidthPascals, equation.highPressureCreepViscosityMultiplier);
-    if (!(logJump > 0.0)) {
-        return baseViscosity;
-    }
-    const double stiffened = baseViscosity * std::exp(logJump);
-    return std::isfinite(stiffened) ? std::min(stiffened, maximumShearViscosityPascalSeconds)
-                                    : maximumShearViscosityPascalSeconds;
 }
 
 } // namespace derivean::simulation::rheology

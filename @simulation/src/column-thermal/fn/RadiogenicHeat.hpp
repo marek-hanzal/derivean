@@ -33,16 +33,4 @@ namespace derivean::simulation::columnThermal {
     return totalJoulesPerKilogram;
 }
 
-// Exact closed-form analytical radiogenic heat integral over [beginSeconds, endSeconds] [J/kg]
-// for an arbitrary isotope array (Turcotte & Schubert 2014 Table 4.2, docs/credits.md).
-[[nodiscard]] inline double integrateRadiogenicSpecificEnergyJoulesPerKilogram(
-    std::span<const thermodynamics::RadiogenicIsotope> isotopes, double referenceAgeSeconds, double beginSeconds,
-    double endSeconds) noexcept {
-    if (!(endSeconds > beginSeconds)) {
-        return 0.0;
-    }
-    return integrateRadiogenicSpecificEnergyOverDurationJoulesPerKilogram(isotopes, referenceAgeSeconds, beginSeconds,
-                                                                          endSeconds - beginSeconds);
-}
-
 } // namespace derivean::simulation::columnThermal

@@ -12,7 +12,7 @@ inline constexpr double minimumSubgridWindowSpanMeters = 4'000.0;
 inline constexpr std::uint32_t minimumSubgridSideCells = 2U;
 inline constexpr std::uint32_t maximumSubgridSideCells = 128U;
 
-// Matches simulation::columnStratigraphy::maximumStratigraphicUnitsPerColumn and mesoscaleIncision.
+// Matches simulation::columnStratigraphy::maximumStratigraphicUnitsPerColumn.
 inline constexpr std::uint32_t maximumSubgridHorizonsPerCell = 16U;
 inline constexpr std::size_t conservedSolidConstituentCount = 7U;
 

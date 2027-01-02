@@ -1,7 +1,6 @@
 #pragma once
 
 #include "column-climate/schema/TwoDimensionalSurfaceWindField.hpp"
-#include "column-hydrosphere/fn/EvaluatePlanetaryOceanSurfaceWind.hpp"
 #include "column-hydrosphere/schema/PlanetarySurfaceWindField.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"

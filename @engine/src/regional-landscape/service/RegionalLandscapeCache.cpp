@@ -1,17 +1,11 @@
 #include "regional-landscape/service/RegionalLandscapeCache.hpp"
 
 #include "regional-landscape/constant/RegionalLandscapeConstants.hpp"
-#include "regional-landscape/fn/EvaluateMesoscaleFocusHandoff.hpp"
 #include "regional-landscape/fn/EvaluateRegionalMultiscaleField.hpp"
-#include "regional-landscape/fn/InternalSampleAuthoritativeProfile.hpp"
-#include "regional-landscape/fn/MesoscaleTileBlendSet.hpp"
 #include "regional-landscape/fn/RegionalCubeProjection.hpp"
 #include "regional-landscape/fn/RegionalTileBlendSet.hpp"
-#include "regional-landscape/fn/SampleMesoscaleStratifiedTile.hpp"
 #include "regional-landscape/fn/SampleRegionalLandscapeTile.hpp"
-#include "regional-landscape/fn/SolveMesoscaleStratifiedTile.hpp"
 #include "regional-landscape/fn/SolveRegionalLandscapeTile.hpp"
-#include "regional-landscape/schema/MesoscaleStratifiedTileData.hpp"
 #include "regional-landscape/schema/RegionalLandscapeTileData.hpp"
 #include "regional-landscape/service/InternalMesoscaleTileCacheStore.hpp"
 #include "stratigraphic-subgrid/constant/StratigraphicSubgridConstants.hpp"
@@ -34,10 +28,8 @@ struct RegionalLandscapeCache::Implementation {
     bool isValid = false;
     bool hasColumnStratigraphy = false;
     std::uint32_t tilesPerCubeFace = referenceEarthTilesPerCubeFace;
-    std::uint32_t mesoscaleTilesPerCubeFace = referenceEarthTilesPerCubeFace * mesoscaleSubdivisionsPerRegionalTile;
     double approximateNodeSpacingMeters = 0.0;
     detail::SingleFlightLruTileStore<RegionalLandscapeTileData> regionalStore;
-    detail::SingleFlightLruTileStore<MesoscaleStratifiedTileData> mesoscaleStore;
     mutable std::mutex columnNormalizationMutex;
     mutable std::deque<stratigraphicSubgrid::ParentColumnNormalizationScaleTable> columnNormalizationPool;
     mutable std::vector<const stratigraphicSubgrid::ParentColumnNormalizationScaleTable*>
@@ -49,12 +41,7 @@ struct RegionalLandscapeCache::Implementation {
                         RegionalLandscapeTileData{.uniformZero = true,
                                                   .gridSide = regionalTileGridSide,
                                                   .coreOffset = regionalTileApronCells,
-                                                  .coreCells = regionalTileCoreCells}),
-          mesoscaleStore(defaultMaximumCachedMesoscaleTiles,
-                         MesoscaleStratifiedTileData{.uniformZero = true,
-                                                     .gridSide = mesoscaleTileGridSide,
-                                                     .coreOffset = mesoscaleTileApronCells,
-                                                     .coreCells = mesoscaleTileCoreCells}) {
+                                                  .coreCells = regionalTileCoreCells}) {
         isValid = configuration.grid != nullptr && configuration.sourceColumns != nullptr &&
                   configuration.grid->totalCellCount > 0U &&
                   configuration.sourceColumns->columnCount() == configuration.grid->totalCellCount &&
@@ -67,7 +54,6 @@ struct RegionalLandscapeCache::Implementation {
         }
         const double radiusMeters = isValid ? configuration.planetRadiusMeters : referenceEarthRadiusMeters;
         tilesPerCubeFace = computeRegionalTilesPerCubeFace(radiusMeters);
-        mesoscaleTilesPerCubeFace = computeMesoscaleTilesPerCubeFace(tilesPerCubeFace);
         approximateNodeSpacingMeters = computeApproximateRegionalNodeSpacingMeters(radiusMeters, tilesPerCubeFace);
     }
 };
@@ -91,47 +77,6 @@ std::uint32_t RegionalLandscapeCache::tilesPerCubeFace() const noexcept {
 double RegionalLandscapeCache::approximateNodeSpacingMeters() const noexcept {
     const Implementation* const implementationPointer = implementation_.get();
     return implementationPointer != nullptr ? implementationPointer->approximateNodeSpacingMeters : 0.0;
-}
-
-MesoscaleStratifiedSample RegionalLandscapeCache::sampleMesoscaleStratified(
-    const glm::dvec3& unitDirection, const RegionalLandscapeQueryContext& context) const {
-    if (!isValid() || !implementation_->hasColumnStratigraphy || context.processFields == nullptr ||
-        !context.processFields->valid) {
-        return {};
-    }
-    const double effectiveMesoscaleFilterWidthMeters =
-        context.mesoscaleFilterWidthMeters >= 0.0 ? context.mesoscaleFilterWidthMeters : context.filterWidthMeters;
-    const double filterHandoff = computeMesoscaleFilterWidthHandoffWeight(effectiveMesoscaleFilterWidthMeters);
-    const MesoscaleFocusHandoffEvaluation focusHandoff = evaluateMesoscaleFocusHandoffWeightAndGradient(
-        context.mesoscaleFocusDomain, unitDirection, implementation_->configuration.planetRadiusMeters);
-    const double handoffWeight = filterHandoff * focusHandoff.weight;
-    const glm::dvec2 handoffGradientEastNorth = filterHandoff * focusHandoff.gradientEastNorth;
-    if (!(handoffWeight > 0.0)) {
-        return {};
-    }
-    const RegionalTileBlendSet blendSet = evaluateMesoscaleTileBlendSet(
-        unitDirection, implementation_->configuration.planetRadiusMeters, implementation_->mesoscaleTilesPerCubeFace);
-    if (blendSet.count == 0U) {
-        return {};
-    }
-    const MesoscaleTileSolveInputs solveInputs{
-        .grid = implementation_->configuration.grid.get(),
-        .sourceColumns = implementation_->configuration.sourceColumns.get(),
-        .regionalCache = this,
-        .queryContext = &context,
-        .planetRadiusMeters = implementation_->configuration.planetRadiusMeters,
-        .planetSeed = implementation_->configuration.planetSeed,
-        .mesoscaleTilesPerCubeFace = implementation_->mesoscaleTilesPerCubeFace,
-    };
-    return implementation_->mesoscaleStore.sampleBatch(
-        blendSet,
-        [&](const RegionalLandscapeTileKey& tileKey) {
-            return solveMesoscaleStratifiedTile(tileKey, solveInputs);
-        },
-        [&](const std::array<const MesoscaleStratifiedTileData*, maximumRegionalBlendTiles>& tilePointers) noexcept {
-            return combineMesoscaleStratifiedTileSamples(blendSet, tilePointers, handoffWeight,
-                                                         handoffGradientEastNorth);
-        });
 }
 
 RegionalLandscapeSample RegionalLandscapeCache::sample(const glm::dvec3& unitDirection,
@@ -180,15 +125,6 @@ RegionalLandscapeSample RegionalLandscapeCache::sample(const glm::dvec3& unitDir
         regionalSample.preservedImpactBasinRadialNormalized = regionalField.preservedImpactBasinRadialNormalized;
         regionalSample.preservedImpactBasinOffsetTangent = regionalField.preservedImpactBasinOffsetTangent;
     }
-    if (regionalSample.applied && context.enableMesoscaleStratifiedRefinement &&
-        implementation_->hasColumnStratigraphy) {
-        const MesoscaleStratifiedSample mesoscale = sampleMesoscaleStratified(unitDirection, context);
-        if (mesoscale.applied) {
-            regionalSample.elevationDeltaMeters += mesoscale.elevationDeltaMeters;
-            regionalSample.gradientEastNorth += mesoscale.gradientEastNorth;
-            regionalSample.mesoscaleStratified = mesoscale;
-        }
-    }
     return regionalSample;
 }
 
@@ -224,23 +160,7 @@ RegionalLandscapeCacheStatistics RegionalLandscapeCache::statistics() const noex
 }
 
 RegionalLandscapeCacheStatistics RegionalLandscapeCache::mesoscaleStatistics() const noexcept {
-    const Implementation* const implementationPointer = implementation_.get();
-    return implementationPointer != nullptr ? implementationPointer->mesoscaleStore.statistics()
-                                            : RegionalLandscapeCacheStatistics{};
-}
-
-bool RegionalLandscapeCache::sampleAuthoritativeHorizonProfile(const glm::dvec3& unitDirection,
-                                                               mesoscaleIncision::StratifiedHorizonProfile& profileOut,
-                                                               double& macroReferenceElevationMetersOut) const {
-    if (!isValid() || !implementation_->hasColumnStratigraphy) {
-        profileOut = {};
-        macroReferenceElevationMetersOut = 0.0;
-        return false;
-    }
-    return detail::evaluatePlanetAnchoredHorizonProfile(
-        *implementation_->configuration.grid, *implementation_->configuration.sourceColumns, *this,
-        implementation_->configuration.planetRadiusMeters, implementation_->configuration.planetSeed, unitDirection,
-        profileOut, macroReferenceElevationMetersOut);
+    return {};
 }
 
 } // namespace derivean::engine::regionalLandscape

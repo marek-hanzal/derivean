@@ -29,17 +29,6 @@ void updateConjugateGradientSearchDirection(std::span<const double> precondition
                                             std::span<double> searchDirectionInOut,
                                             core::WorkQueue* workQueue = nullptr);
 
-// Counts active non-zero edge signs and differences against previous and hierarchy-build snapshots in parallel.
-struct ActiveSetSignTransitionCounts {
-    std::size_t activeEdgeCount = 0U;
-    std::size_t changedFromPreviousCount = 0U;
-    std::size_t changedFromHierarchyCount = 0U;
-};
-
-[[nodiscard]] ActiveSetSignTransitionCounts summarizeActiveSetSignTransition(
-    std::span<const std::int8_t> currentSigns, std::span<const std::int8_t> previousSigns,
-    std::span<const std::int8_t> hierarchyBuiltSigns, core::WorkQueue* workQueue = nullptr);
-
 // Solves A * x = b for an SPD scalar CSR matrix using spherical geometric multigrid V-cycle PCG with fixed-chunk
 // Highway SIMD dot products and 1T == NT bitwise determinism. When rebuildHierarchy is false and a cached hierarchy
 // already matches matrixView.cellCount, refreshes finest inverse diagonals in-place (preserving strict SPD) and reuses

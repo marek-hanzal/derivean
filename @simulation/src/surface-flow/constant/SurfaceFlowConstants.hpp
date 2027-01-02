@@ -19,21 +19,13 @@ inline constexpr double defaultTurbulentDragCoefficient = 2.5e-3;
 // Turcotte & Schubert 2014, Chapter 4). Prevents unphysical single-step thermal collapse as h -> 0.
 inline constexpr double defaultSurfaceThermalSkinMeters = 0.025;
 
-// Backwards-compatible alias for exposed solid bed thermal skin thickness [m].
-inline constexpr double defaultSolidBedThermalSkinMeters = defaultSurfaceThermalSkinMeters;
-
 // Cosmic microwave background radiative sink temperature [K] (Fixsen 2009).
 inline constexpr double defaultSpaceSinkTemperatureKelvin = 2.72548;
 
 inline constexpr double defaultConjugateGradientRelativeTolerance = 1.0e-12;
 inline constexpr std::uint32_t defaultMaximumConjugateGradientIterations = 4096U;
 inline constexpr double defaultVolumeConservationRelativeTolerance = 1.0e-12;
-inline constexpr double defaultSpeciesMassConservationRelativeTolerance = 1.0e-13;
 inline constexpr double defaultPlanetEnergyBalanceRelativeTolerance = 1.0e-10;
-
-// Maximum fraction of a planetary Voronoi surface cell volume allowed to transfer laterally in one step,
-// ensuring strictly positive remaining column mass and volume for EOS recovery.
-inline constexpr double defaultMaximumPlanetarySurfaceTransferFraction = 0.85;
 
 // Fixed deterministic chunk size for parallel WorkQueue reductions (guarantees bitwise 1T == NT equality).
 inline constexpr std::size_t parallelCellChunkSize = 256U;

@@ -21,10 +21,9 @@ inline constexpr double peakRingTransitionStartDiameterMeters = 60'000.0;
 inline constexpr double peakRingTransitionEndDiameterMeters = 120'000.0;
 inline constexpr double peakRingNormalizedRadius = 0.28;
 
-// Continuous ejecta outer cutoff multiples and radial power-law exponent (Melosh 1989, Ch. 6).
+// Continuous ejecta outer cutoff multiples (Melosh 1989, Ch. 6).
 inline constexpr double simpleEjectaOuterRadiusMultiple = 3.5;
 inline constexpr double complexEjectaOuterRadiusMultiple = 3.0;
-inline constexpr double ejectaThicknessPowerLawExponent = 3.0;
 
 // Oblique impact ellipticity and asymmetric ejecta thresholds (Gault & Wedekind 1978; Bottke et al. 2000;
 // Collins et al. 2011).
@@ -60,10 +59,6 @@ inline constexpr double ejectedBoulderMaximumRimRadiusFraction = 0.18;
 inline constexpr double gardenedRegolithSaturationFluencePerSquareKilometer = 0.0008;
 inline constexpr double gardenedRegolithBurialAttenuationDepthMeters = 15.0;
 
-// Authoritative diameter bounds spanning eye-level mesoscale bowls to giant orbital basins.
-inline constexpr double minimumMesoscaleCraterDiameterMeters = 40.0;
-inline constexpr double maximumMesoscaleCraterDiameterMeters = 4000.0;
-inline constexpr double minimumMacroCraterDiameterMeters = 4000.0;
 // Physical upper bound on resolved planetary impact basin rim diameter relative to planetary radius (0.45 * R_planet,
 // ~2,867 km on Earth: unlocks resolved L5/L6 giant basins without artificial 300 km censoring while keeping continuous
 // 3 * R_rim ejecta blankets strictly within one hemisphere). Sub-resolution analytical catalog records stay capped at
@@ -94,7 +89,6 @@ inline constexpr double earthReferenceRadiusMeters = 6.371e6;
 inline constexpr double earthReferenceEscapeVelocityMetersPerSecond = 11'186.0;
 inline constexpr double referenceBolideApproachSpeedMetersPerSecond = 12'400.0;
 inline constexpr double nominalOneKilometerCraterProjectileDiameterMeters = 37.3;
-inline constexpr double differentialSizeFrequencyExponent = 3.0;
 
 // Explicit macro bolide stream [2.2 km, 30 km] (~30..300 km craters on Earth); live local bolides span [0.5 m, 2.2 km]
 // seamlessly from the exact same differential flux density with zero discontinuity at 12 m, 220 m, or 2.2 km.

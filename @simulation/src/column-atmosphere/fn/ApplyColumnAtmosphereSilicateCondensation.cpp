@@ -17,10 +17,6 @@
 namespace derivean::simulation::columnAtmosphere {
 namespace detail {
 
-double removeCondensedBasaltAndTrackSurfaceExchange(
-    planetColumns::PlanetColumns& columns, std::size_t columnIndex, double cellArea, double takeKilograms,
-    planetColumns::CompensatedSurfaceFluidAndSoluteExchange& localExchange) noexcept;
-
 double removeWeightedHotColumnBasaltForVaporization(planetColumns::PlanetColumns& columns, double requestedRemoval,
                                                     std::span<const double> columnWeights, core::WorkQueue* workQueue,
                                                     std::vector<double>* appliedMassDeltaPerColumnOut,
@@ -42,67 +38,6 @@ void depositCondensedBasaltOnColumn(planetColumns::PlanetColumns& columns, std::
 }
 
 } // namespace
-
-double transferGlobalCrustBasaltMass(planetColumns::PlanetColumns& columns, double signedBasaltMassDeltaKilograms,
-                                     double totalSolidAngle, double totalBasaltMassKilograms,
-                                     core::WorkQueue* workQueue) {
-    if (std::abs(signedBasaltMassDeltaKilograms) <= 0.0) {
-        return 0.0;
-    }
-    const std::uint32_t cellCount = columns.columnCount();
-    const auto& grid = *columns.grid;
-    const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
-    const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
-    planetColumns::DeterministicChunkBuffer<double> chunkAppliedMassBuffer(chunkCount, 0.0);
-    double* chunkAppliedMass = chunkAppliedMassBuffer.data();
-
-    if (signedBasaltMassDeltaKilograms > 0.0) {
-        columnStratigraphy::reserveAdditionalStratigraphySlots(columns.stratigraphy, 1U);
-        planetColumns::dispatchDeterministicChunks(
-            cellCount, chunkSize, workQueue,
-            [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
-                world::CompensatedSum applied{};
-                for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
-                    const double share = grid.cellSolidAnglesSteradians[columnIndex] / totalSolidAngle;
-                    const double deposit = signedBasaltMassDeltaKilograms * share;
-                    const double cellArea = std::max(grid.cellAreasSquareMeters[columnIndex], 1.0);
-                    depositCondensedBasaltOnColumn(columns, columnIndex, cellArea, deposit);
-                    world::accumulate(applied, deposit);
-                }
-                chunkAppliedMass[chunkIndex] = world::combined(applied);
-            });
-        return planetColumns::sumDeterministicChunkTotals(chunkAppliedMassBuffer.span());
-    }
-
-    const double requestedRemoval = -signedBasaltMassDeltaKilograms;
-    if (!(totalBasaltMassKilograms > 0.0)) {
-        return 0.0;
-    }
-    const double removalFraction = std::clamp(requestedRemoval / totalBasaltMassKilograms, 0.0, 0.50);
-    planetColumns::DeterministicChunkBuffer<planetColumns::SurfaceFluidAndSoluteExchange> chunkSurfaceExchanges(
-        chunkCount);
-    auto* chunkSurfacePointer = chunkSurfaceExchanges.data();
-    planetColumns::dispatchDeterministicChunks(
-        cellCount, chunkSize, workQueue,
-        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            world::CompensatedSum removed{};
-            planetColumns::CompensatedSurfaceFluidAndSoluteExchange localExchange{};
-            for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
-                const double take = columns.basaltMassKilograms[columnIndex] * removalFraction;
-                if (take > 0.0) {
-                    const double cellArea = std::max(grid.cellAreasSquareMeters[columnIndex], 1.0);
-                    const double actualTaken = detail::removeCondensedBasaltAndTrackSurfaceExchange(
-                        columns, columnIndex, cellArea, take, localExchange);
-                    world::accumulate(removed, actualTaken);
-                }
-            }
-            chunkAppliedMass[chunkIndex] = world::combined(removed);
-            chunkSurfacePointer[chunkIndex] = localExchange.combined();
-        });
-    planetColumns::commitSurfaceFluidAndSoluteExchangeToAtmosphere(
-        columns, planetColumns::sumDeterministicSurfaceExchangeChunks(chunkSurfaceExchanges.span()));
-    return -planetColumns::sumDeterministicChunkTotals(chunkAppliedMassBuffer.span());
-}
 
 double transferWeightedCrustBasaltMass(planetColumns::PlanetColumns& columns, double signedBasaltMassDeltaKilograms,
                                        std::span<const double> columnWeights, core::WorkQueue* workQueue,

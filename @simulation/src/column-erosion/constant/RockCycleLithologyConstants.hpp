@@ -34,12 +34,7 @@ inline constexpr double glacialCoarseSortingEnergyFactor = 0.45;
 inline constexpr double coastalDeltaCoarseAdjacentShelfSplitFraction = 0.08;
 inline constexpr double coastalDeltaFineAdjacentShelfSplitFraction = 0.20;
 
-// Walderhaug (1996) AAPG Bull. 80:731-745 semigroup exponential burial/thermal diagenesis and smooth amphibolite /
-// magmatic recrystallization reset back to crystalline basement.
-inline constexpr double referenceSedimentDiagenesisTimescaleSeconds = 60.0e6 * chronology::secondsPerJulianYear;
-inline constexpr double diagenesisBurialDepthScaleMeters = 600.0;
-inline constexpr double diagenesisReferenceTemperatureKelvin = 300.0;
-inline constexpr double diagenesisThermalAccelerationScaleKelvin = 120.0;
+// Smooth amphibolite and magmatic recrystallization reset back to crystalline basement.
 inline constexpr double metamorphicRecrystallizationLowerTemperatureKelvin = 773.0;
 inline constexpr double metamorphicRecrystallizationUpperTemperatureKelvin = 973.0;
 inline constexpr double metamorphicRecrystallizationTimescaleSeconds = 2.0e6 * chronology::secondsPerJulianYear;

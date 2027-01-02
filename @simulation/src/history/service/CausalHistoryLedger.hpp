@@ -94,11 +94,6 @@ class CausalHistoryLedger final {
                                             });
     }
 
-    template <typename Callback>
-    std::size_t consumePublishedEvents(HistoryConsumerCursor& cursor, Callback&& callback) const {
-        return consumePublishedEventsUpTo(cursor, events_.publishedCount(), std::forward<Callback>(callback));
-    }
-
   private:
     PagedHistoryChannel<HistoryEventRecord> events_;
     std::uint64_t nextEventIdentifier_ = 1U;

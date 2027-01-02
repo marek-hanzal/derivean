@@ -37,13 +37,6 @@ struct SiliciclasticDetachmentSplit {
     return std::max(0.0, crustCarbonateCarbonDioxideMassKilograms) * stoichiometricCarbonateMassPerCarbonDioxideMass;
 }
 
-[[nodiscard]] inline double computeColumnSedimentMassKilograms(const PlanetColumns& columns,
-                                                               std::size_t columnIndex) noexcept {
-    return std::max(0.0, columns.coarseSiliciclasticMassKilograms[columnIndex]) +
-           std::max(0.0, columns.fineSiliciclasticMassKilograms[columnIndex]) +
-           computeStoichiometricCarbonateMassKilograms(columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex]);
-}
-
 [[nodiscard]] inline double computeColumnSedimentThicknessMeters(const PlanetColumns& columns, std::size_t columnIndex,
                                                                  double cellAreaSquareMeters) noexcept {
     const double clampedArea = std::max(cellAreaSquareMeters, 1.0);

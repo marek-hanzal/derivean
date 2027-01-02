@@ -62,12 +62,6 @@ void accumulateMacroCratersAndFloodConstraints(
     const std::array<std::uint32_t, 3U>* preLocatedVertices = nullptr,
     const std::array<double, 3U>* preLocatedWeights = nullptr) noexcept;
 
-// Evaluates explicit macro craters plus Band 0 (4-30 km) mesoscale craters for far Base LOD (>64 km).
-[[nodiscard]] ImpactCraterSample evaluateMacroAndBandZeroImpactCratersAtDirection(
-    const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, const ImpactCraterCatalog& catalog,
-    const ImpactCraterSpatialIndex& spatialIndex, const core::Vector3Double& unitDirection,
-    std::uint32_t nearestCellIndex, bool computeTangentSlopes = true, bool elevationOnly = false) noexcept;
-
 // Evaluates the COMPLETE authoritative impact crater field (explicit macro craters + all 5 material-bound mesoscale
 // bands 40 m - 30 km + fluence-gated gardened regolith) with C^0 continuity across Delaunay edges, remelt boundaries,
 // and cube faces, flooding older topography jointly with basin flood fills while preserving younger post-flood impacts.

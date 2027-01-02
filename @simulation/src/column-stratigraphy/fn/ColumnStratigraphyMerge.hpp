@@ -170,41 +170,4 @@ inline void mergeDeepestCompatibleHorizonPair(ColumnStratigraphyState& state, st
     state.activeUnitCount[columnIndex] = static_cast<std::uint8_t>(activeCount - 1U);
 }
 
-// Scales all 8 conserved areal mass fields of one stratigraphic horizon unit for conservative advection transfers.
-[[nodiscard]] inline StratigraphicHorizonUnit scaleStratigraphicUnitForTransfer(const StratigraphicHorizonUnit& source,
-                                                                                double basaltScale, double felsicScale,
-                                                                                double ironScale,
-                                                                                double volatileScale) noexcept {
-    StratigraphicHorizonUnit scaled = source;
-    const double sourceSilicate = source.maficSilicateMassPerAreaKilogramsPerSquareMeter +
-                                  source.felsicSilicateMassPerAreaKilogramsPerSquareMeter;
-    scaled.maficSilicateMassPerAreaKilogramsPerSquareMeter =
-        std::max(0.0, source.maficSilicateMassPerAreaKilogramsPerSquareMeter * basaltScale);
-    scaled.felsicSilicateMassPerAreaKilogramsPerSquareMeter =
-        std::max(0.0, source.felsicSilicateMassPerAreaKilogramsPerSquareMeter * felsicScale);
-    const double scaledSilicate = scaled.maficSilicateMassPerAreaKilogramsPerSquareMeter +
-                                  scaled.felsicSilicateMassPerAreaKilogramsPerSquareMeter;
-    const double clasticScale = sourceSilicate > 0.0 ? std::max(0.0, scaledSilicate / sourceSilicate) : 0.0;
-    scaled.coarseClasticMassPerAreaKilogramsPerSquareMeter =
-        std::max(0.0, source.coarseClasticMassPerAreaKilogramsPerSquareMeter * clasticScale);
-    scaled.fineClasticMassPerAreaKilogramsPerSquareMeter =
-        std::max(0.0, source.fineClasticMassPerAreaKilogramsPerSquareMeter * clasticScale);
-    scaled.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter =
-        std::max(0.0, source.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter * volatileScale);
-    scaled.evaporiteMassPerAreaKilogramsPerSquareMeter =
-        std::max(0.0, source.evaporiteMassPerAreaKilogramsPerSquareMeter * volatileScale);
-    scaled.surfaceIronMassPerAreaKilogramsPerSquareMeter =
-        std::max(0.0, source.surfaceIronMassPerAreaKilogramsPerSquareMeter * ironScale);
-    scaled.poreFluidMassPerAreaKilogramsPerSquareMeter =
-        std::max(0.0, source.poreFluidMassPerAreaKilogramsPerSquareMeter * volatileScale);
-    scaled.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter =
-        std::max(0.0, source.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter * volatileScale);
-    scaled.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter =
-        std::max(0.0, source.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter * volatileScale);
-    scaled.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter =
-        std::max(0.0, source.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter * volatileScale);
-    clampStratigraphicHorizonUnitInPlace(scaled);
-    return scaled;
-}
-
 } // namespace derivean::simulation::columnStratigraphy

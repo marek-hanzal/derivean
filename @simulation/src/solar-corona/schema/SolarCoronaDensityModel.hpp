@@ -2,6 +2,6 @@
 
 namespace derivean::simulation::astronomy {
 
-enum class SolarCoronaDensityModel { Unavailable, SaitoQuietSun, PredictiveScienceEclipse2020 };
+enum class SolarCoronaDensityModel { Unavailable, AnalyticalCoronalDensity };
 
 } // namespace derivean::simulation::astronomy

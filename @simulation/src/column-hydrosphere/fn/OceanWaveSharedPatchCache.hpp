@@ -13,7 +13,4 @@ namespace derivean::simulation::columnHydrosphere::detail {
 [[nodiscard]] std::shared_ptr<const OceanWaveSynthesizedPatch> acquireSharedOceanWaveSynthesizedPatch(
     const OceanWavePatchCacheKey& key) noexcept;
 
-// Returns the monotonic count of unique patch syntheses executed by the shared cache (for cache-deduplication checks).
-[[nodiscard]] std::uint64_t readSharedOceanWavePatchSynthesisCount() noexcept;
-
 } // namespace derivean::simulation::columnHydrosphere::detail

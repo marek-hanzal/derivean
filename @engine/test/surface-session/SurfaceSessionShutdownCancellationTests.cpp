@@ -106,8 +106,7 @@ bool verifySurfaceFlowCancellationAndMesoscaleFilterContract() {
         return false;
     }
 
-    // 4. MultiscaleLandformReliefInputs::mesoscaleFilterWidthMeters defaults to -1.0 (inheriting filterWidthMeters),
-    //    and enableMesoscaleStratifiedRefinement == false guarantees zero 16 m mesoscale solves on orbital globe tiles.
+    // 4. Regional landscape queries incur zero retired 16 m mesoscale tile solves at any filter width.
     Configuration sandboxConfiguration{};
     sandboxConfiguration.seed = 597U;
     sandboxConfiguration.surfaceRefinements = 2U;
@@ -156,11 +155,11 @@ bool verifySurfaceFlowCancellationAndMesoscaleFilterContract() {
     const std::uint64_t afterFineMisses = regionalCache.mesoscaleStatistics().cacheMisses;
     if (coarseInherited.mesoscaleStratified.applied || afterCoarseMisses != initialMisses ||
         fineOrbitalDisabled.mesoscaleStratified.applied || afterDisabledMisses != initialMisses ||
-        !fineSurfaceEnabled.mesoscaleStratified.applied || !(afterFineMisses > initialMisses)) {
-        std::fprintf(stderr, "[FAIL] MultiscaleFilterContract: mesoscale gating failed (%llu->%llu->%llu->%llu)\n",
-                     static_cast<unsigned long long>(initialMisses), static_cast<unsigned long long>(afterCoarseMisses),
-                     static_cast<unsigned long long>(afterDisabledMisses),
-                     static_cast<unsigned long long>(afterFineMisses));
+        fineSurfaceEnabled.mesoscaleStratified.applied || afterFineMisses != initialMisses) {
+        std::fprintf(
+            stderr, "[FAIL] MultiscaleFilterContract: unexpected mesoscale activity (%llu->%llu->%llu->%llu)\n",
+            static_cast<unsigned long long>(initialMisses), static_cast<unsigned long long>(afterCoarseMisses),
+            static_cast<unsigned long long>(afterDisabledMisses), static_cast<unsigned long long>(afterFineMisses));
         return false;
     }
     std::printf(

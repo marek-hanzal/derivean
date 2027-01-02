@@ -178,41 +178,4 @@ void updateConjugateGradientSearchDirection(std::span<const double> precondition
         });
 }
 
-ActiveSetSignTransitionCounts summarizeActiveSetSignTransition(std::span<const std::int8_t> currentSigns,
-                                                               std::span<const std::int8_t> previousSigns,
-                                                               std::span<const std::int8_t> hierarchyBuiltSigns,
-                                                               core::WorkQueue* workQueue) {
-    const std::size_t edgeCount = currentSigns.size();
-    const std::size_t chunkSize = detail::chooseConjugateGradientChunkSize(edgeCount);
-    const std::size_t chunkCount = std::max<std::size_t>(1U, (edgeCount + chunkSize - 1U) / chunkSize);
-    std::vector<ActiveSetSignTransitionCounts> chunkCounts(chunkCount);
-    const std::int8_t* currentData = currentSigns.data();
-    const std::int8_t* previousData = previousSigns.data();
-    const std::int8_t* hierarchyData = hierarchyBuiltSigns.data();
-    detail::dispatchConjugateGradientChunks(edgeCount, workQueue,
-                                            [&](std::size_t chunkIndex, std::size_t begin, std::size_t end) noexcept {
-                                                ActiveSetSignTransitionCounts local{};
-                                                for (std::size_t edgeIndex = begin; edgeIndex < end; ++edgeIndex) {
-                                                    const std::int8_t sign = currentData[edgeIndex];
-                                                    if (sign != 0) {
-                                                        ++local.activeEdgeCount;
-                                                    }
-                                                    if (sign != previousData[edgeIndex]) {
-                                                        ++local.changedFromPreviousCount;
-                                                    }
-                                                    if (sign != hierarchyData[edgeIndex]) {
-                                                        ++local.changedFromHierarchyCount;
-                                                    }
-                                                }
-                                                chunkCounts[chunkIndex] = local;
-                                            });
-    ActiveSetSignTransitionCounts totals{};
-    for (const auto& local : chunkCounts) {
-        totals.activeEdgeCount += local.activeEdgeCount;
-        totals.changedFromPreviousCount += local.changedFromPreviousCount;
-        totals.changedFromHierarchyCount += local.changedFromHierarchyCount;
-    }
-    return totals;
-}
-
 } // namespace derivean::simulation::sphericalMultigrid

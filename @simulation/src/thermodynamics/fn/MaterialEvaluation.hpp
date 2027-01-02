@@ -98,12 +98,6 @@ namespace derivean::simulation::thermodynamics {
     return pressurePascals;
 }
 
-[[nodiscard]] inline double specificVolumeTemperatureDerivativeCubicMetersPerKilogramKelvin(
-    const MaterialEquationOfState& equation, double pressurePascals) noexcept {
-    return (equation.thermalExpansionCoefficientPerKelvin / equation.referenceDensityKilogramsPerCubicMeter) *
-           thermalExpansionPressureFactor(equation, pressurePascals);
-}
-
 // Effective melting volume expansion factor at cold compression c(P): positive melting expansion applies uniformly,
 // while anomalous negative low-pressure melting contraction (e.g. open-lattice Ice Ih -> liquid H2O, delta_m = -0.083)
 // attenuates with compression as delta_m * c(P)^2 so 1 bar ice contracts by -8.3% on melting while high-pressure

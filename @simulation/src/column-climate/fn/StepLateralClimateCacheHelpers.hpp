@@ -85,22 +85,4 @@ inline void recordCachedLateralClimateForcingMetadata(
     stepClimateCache.hasLateralClimateForcing = true;
 }
 
-inline void recordCachedLateralClimateForcing(
-    StepClimateTransferCache& stepClimateCache, const planetColumns::PlanetColumns& columns,
-    const LateralClimateThermalForcing& forcing, bool atmosphereActive, bool hasAnyMoltenSurfaceColumn,
-    bool hasOceanCirculation, const ActiveOceanMaskSignature& oceanSignature, double meanSurfaceTemperatureKelvin,
-    double greenhouseFactor, double solarConstantWattsPerSquareMeter, double bareBondAlbedo,
-    double substepDurationSeconds, double surfacePressurePascals, double totalSpatialSurfaceWaterMassKilograms,
-    bool hasAnySnowCover, std::uint32_t substepsSinceRefresh) {
-    if (stepClimateCache.windGeneration == 0U) {
-        return;
-    }
-    stepClimateCache.lateralClimateForcing = forcing;
-    recordCachedLateralClimateForcingMetadata(
-        stepClimateCache, columns, atmosphereActive, hasAnyMoltenSurfaceColumn, hasOceanCirculation, oceanSignature,
-        meanSurfaceTemperatureKelvin, greenhouseFactor, solarConstantWattsPerSquareMeter, bareBondAlbedo,
-        substepDurationSeconds, surfacePressurePascals, totalSpatialSurfaceWaterMassKilograms, hasAnySnowCover,
-        substepsSinceRefresh);
-}
-
 } // namespace derivean::simulation::columnClimate

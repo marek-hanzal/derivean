@@ -14,8 +14,6 @@ class WorkQueue;
 
 namespace derivean::simulation::surfaceFlow::detail {
 
-void sortCompressedRowEntries(std::uint32_t* neighborCells, double* neighborWeights, std::size_t count) noexcept;
-
 void ensureCachedCompressedTopology(const SurfaceFlowGraph& graph, SurfaceFlowWorkspace& workspace,
                                     core::WorkQueue* workQueue);
 

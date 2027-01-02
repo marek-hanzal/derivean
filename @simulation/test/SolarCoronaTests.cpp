@@ -45,9 +45,9 @@ bool verifyFrameAndClock() {
                                       scaleVector(expectedLongitude, std::sin(solarRotationPerDay)));
     const auto configuration = makeInitialOrbitConfiguration();
     const auto sky = evaluatePlanetSkyAstronomy(configuration, j2000Anchor);
-    const auto matching = evaluateSolarCorona(j2000Anchor, sky.planet.wrappedSpinPhaseRadians,
-                                              SolarCoronaDensityModel::PredictiveScienceEclipse2020,
-                                              configuration.initialEpochAgeSeconds);
+    const auto matching =
+        evaluateSolarCorona(j2000Anchor, sky.planet.wrappedSpinPhaseRadians,
+                            SolarCoronaDensityModel::AnalyticalCoronalDensity, configuration.initialEpochAgeSeconds);
     // Verify non-zero initialEpochAgeSeconds shifts Carrington rotation consistently with geological age.
     auto shiftedConfiguration = configuration;
     shiftedConfiguration.initialEpochAgeSeconds = 10'000.0;

@@ -42,12 +42,6 @@ void ensureTurbulentConvectiveBasePrefactors(const ImplicitTwoNodeParameters& pa
     double mantleMeltMobility, double referenceCrustTemperatureKelvin, double referenceMantleTemperatureKelvin,
     double totalDownwellingFluxWattsPerSquareMeter) noexcept;
 
-[[nodiscard]] CoupledColumnConductances evaluateCoupledColumnThermalConductances(
-    const ImplicitTwoNodeParameters& parameters, double crustMeltMobility, double mantleMeltMobility,
-    double referenceCrustTemperatureKelvin, double referenceMantleTemperatureKelvin,
-    double crustSpecificHeatCapacityJoulesPerKilogramKelvin, double mantleSpecificHeatCapacityJoulesPerKilogramKelvin,
-    double effectiveEmissivity, double totalDownwellingFluxWattsPerSquareMeter) noexcept;
-
 [[nodiscard]] ImplicitTwoNodeResult solveImplicitTwoNodeFixedMobilityPrepared(
     double initialMantleEnergyJoules, double initialCrustEnergyJoules, double initialMantleTemperatureKelvin,
     double initialCrustTemperatureKelvin, double crustMeltMobility, double mantleMeltMobility,
@@ -60,10 +54,5 @@ void ensureTurbulentConvectiveBasePrefactors(const ImplicitTwoNodeParameters& pa
     double startMantleMobility, double startMantleLiquidFraction, double startCrustTemperatureKelvin,
     double startMantleTemperatureKelvin, const ImplicitTwoNodeResult& trialResult, double trialEndCrustMobility,
     const ImplicitTwoNodeParameters& parameters, PreparedImplicitTwoNodeContext& contextInOut) noexcept;
-
-[[nodiscard]] ImplicitTwoNodeResult solveImplicitTwoNodeFixedMobility(
-    double initialMantleEnergyJoules, double initialCrustEnergyJoules, double crustMeltMobility,
-    double mantleMeltMobility, double referenceCrustTemperatureKelvin, double referenceMantleTemperatureKelvin,
-    const ImplicitTwoNodeParameters& parameters) noexcept;
 
 } // namespace derivean::simulation::columnThermal::detail

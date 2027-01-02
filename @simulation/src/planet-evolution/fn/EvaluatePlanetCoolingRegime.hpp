@@ -38,11 +38,6 @@ inline constexpr double maximumRapidAtmosphereCoupledStepSeconds = 1.0e6 * chron
 [[nodiscard]] PlanetCoolingRegimeSummary evaluatePlanetCoolingRegimeSummary(const planetColumns::PlanetColumns& columns,
                                                                             core::WorkQueue* workQueue = nullptr);
 
-[[nodiscard]] CrustCoolingTimescales estimateCrustCoolingTimescales(const planetColumns::PlanetColumns& columns,
-                                                                    core::WorkQueue* workQueue = nullptr);
-
-[[nodiscard]] ZeroCompetenceMoltenStatus inspectZeroCompetenceMagmaOcean(const planetColumns::PlanetColumns& columns);
-
 [[nodiscard]] bool hasActiveFluidLidSolidification(const planetColumns::PlanetColumns& columns) noexcept;
 
 [[nodiscard]] bool requiresThinLithosphereSubwindowing(const planetColumns::PlanetColumns& columns) noexcept;
@@ -52,11 +47,6 @@ inline constexpr double maximumRapidAtmosphereCoupledStepSeconds = 1.0e6 * chron
 [[nodiscard]] time::ExactSeconds computeNextCoupledSubstepEndFromSummary(
     const planetColumns::PlanetColumns& columns, const PlanetCoolingRegimeSummary& regimeSummary,
     const time::ExactSeconds& substepCursor, const time::ExactSeconds& intervalEnd) noexcept;
-
-[[nodiscard]] time::ExactSeconds computeNextCoupledSubstepEnd(const planetColumns::PlanetColumns& columns,
-                                                              const time::ExactSeconds& substepCursor,
-                                                              const time::ExactSeconds& intervalEnd,
-                                                              bool atmospherePathActiveAtStart) noexcept;
 
 [[nodiscard]] bool shouldUseSubwindowedThermalBolidePathFromSummary(
     const planetColumns::PlanetColumns& columns, const PlanetCoolingRegimeSummary& regimeSummary,

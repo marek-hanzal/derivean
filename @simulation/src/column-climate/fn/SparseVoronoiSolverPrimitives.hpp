@@ -336,55 +336,6 @@ inline void applyPreconditionedActionAndOmegaDots(const SparseVoronoiLinearSyste
     omegaDenominatorOut = planetColumns::sumDeterministicChunkTotals(workspace.chunkSecondarySums);
 }
 
-// Verifies finite multigrid preconditioner output via parallel Highway SIMD hn::IsFinite; on any non-finite entry
-// overwrites with diagonal Jacobi and returns false so the caller disables multigrid permanently for the solve.
-[[nodiscard]] inline bool verifyFinitePreconditionerOrFallbackJacobi(std::span<const double> inputVector,
-                                                                     std::span<const double> inverseDiagonal,
-                                                                     std::span<double> outputVector,
-                                                                     std::size_t chunkSize = 0U,
-                                                                     core::WorkQueue* activeWorkQueue = nullptr) {
-    const std::size_t cellCount = outputVector.size();
-    const double* outputPointer = outputVector.data();
-    const std::size_t effectiveChunkSize =
-        chunkSize > 0U ? chunkSize : planetColumns::chooseDeterministicColumnChunkSize(cellCount);
-    const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, effectiveChunkSize);
-    planetColumns::DeterministicChunkBuffer<std::uint8_t> chunkFiniteBuffer(chunkCount, 1U);
-    std::uint8_t* chunkFinite = chunkFiniteBuffer.data();
-    core::WorkQueue* dispatchQueue = (cellCount >= 16384U) ? activeWorkQueue : nullptr;
-
-    planetColumns::dispatchDeterministicChunks(
-        cellCount, effectiveChunkSize, dispatchQueue,
-        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            namespace highway = hwy::HWY_NAMESPACE;
-            const highway::ScalableTag<double> doubleTag;
-            const std::size_t laneCount = highway::Lanes(doubleTag);
-            std::size_t cellIndex = beginIndex;
-            for (; cellIndex + laneCount <= endIndex; cellIndex += laneCount) {
-                const auto values = highway::LoadU(doubleTag, outputPointer + cellIndex);
-                if (!highway::AllTrue(doubleTag, highway::IsFinite(values))) {
-                    chunkFinite[chunkIndex] = 0U;
-                    return;
-                }
-            }
-            for (; cellIndex < endIndex; ++cellIndex) {
-                if (!std::isfinite(outputPointer[cellIndex])) {
-                    chunkFinite[chunkIndex] = 0U;
-                    return;
-                }
-            }
-        });
-
-    for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
-        if (chunkFinite[chunkIndex] == 0U) {
-            for (std::size_t fillIndex = 0U; fillIndex < cellCount; ++fillIndex) {
-                outputVector[fillIndex] = inverseDiagonal[fillIndex] * inputVector[fillIndex];
-            }
-            return false;
-        }
-    }
-    return true;
-}
-
 [[nodiscard]] inline double runPostSolveJacobiRecovery(const SparseVoronoiLinearSystem& linearSystem,
                                                        std::vector<double>& solution,
                                                        SparseVoronoiSolverWorkspace& workspace,

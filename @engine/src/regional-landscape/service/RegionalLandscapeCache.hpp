@@ -1,8 +1,6 @@
 #pragma once
 
-#include "mesoscale-incision/schema/StratifiedHorizonProfile.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
-#include "regional-landscape/schema/MesoscaleStratifiedSample.hpp"
 #include "regional-landscape/schema/RegionalLandscapeQueryContext.hpp"
 #include "regional-landscape/schema/RegionalLandscapeSample.hpp"
 #include "stratigraphic-subgrid/schema/ParentColumnNormalizationScaleTable.hpp"
@@ -52,19 +50,10 @@ class RegionalLandscapeCache {
     [[nodiscard]] RegionalLandscapeSample sample(const glm::dvec3& unitDirection,
                                                  const RegionalLandscapeQueryContext& context) const;
 
-    [[nodiscard]] MesoscaleStratifiedSample sampleMesoscaleStratified(
-        const glm::dvec3& unitDirection, const RegionalLandscapeQueryContext& context) const;
-
     // Returns a pointer-stable cached parent-column normalization table owned by this RegionalLandscapeCache instance
     // for its entire lifetime (zero std::shared_ptr refcount traffic on hot sampling paths).
     [[nodiscard]] const stratigraphicSubgrid::ParentColumnNormalizationScaleTable* acquireColumnNormalizationScaleTable(
         std::uint32_t parentColumnIndex) const;
-
-    // Evaluates the planet-anchored #572/#573 stratigraphic horizon stack at unitDirection without triggering a
-    // mesoscale tile solve (used by Band B shell compilation to match Band A horizon elevations across tile seams).
-    [[nodiscard]] bool sampleAuthoritativeHorizonProfile(const glm::dvec3& unitDirection,
-                                                         mesoscaleIncision::StratifiedHorizonProfile& profileOut,
-                                                         double& macroReferenceElevationMetersOut) const;
 
     [[nodiscard]] RegionalLandscapeCacheStatistics statistics() const noexcept;
     [[nodiscard]] RegionalLandscapeCacheStatistics mesoscaleStatistics() const noexcept;

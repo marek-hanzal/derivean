@@ -113,23 +113,4 @@ void populatePreallocatedColumnStratigraphyFromBulkArealDensities(
     writeExposedSurfaceSummaryForColumn(state, columnIndex, summary);
 }
 
-void populateColumnStratigraphyFromBulkArealDensities(
-    ColumnStratigraphyState& state, std::size_t columnIndex, double maficMassPerAreaKilogramsPerSquareMeter,
-    double felsicMassPerAreaKilogramsPerSquareMeter, double coarseClasticMassPerAreaKilogramsPerSquareMeter,
-    double fineClasticMassPerAreaKilogramsPerSquareMeter,
-    double carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter, double evaporiteMassPerAreaKilogramsPerSquareMeter,
-    double surfaceIronMassPerAreaKilogramsPerSquareMeter, double poreFluidMassPerAreaKilogramsPerSquareMeter,
-    double sedimentLithificationFraction, float brittleDamageFraction, float depositionTimeGigayears) {
-    if (columnIndex >= state.activeUnitCount.size()) {
-        return;
-    }
-    ensureStratigraphySlotCapacity(state, 3U);
-    populatePreallocatedColumnStratigraphyFromBulkArealDensities(
-        state, columnIndex, maficMassPerAreaKilogramsPerSquareMeter, felsicMassPerAreaKilogramsPerSquareMeter,
-        coarseClasticMassPerAreaKilogramsPerSquareMeter, fineClasticMassPerAreaKilogramsPerSquareMeter,
-        carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter, evaporiteMassPerAreaKilogramsPerSquareMeter,
-        surfaceIronMassPerAreaKilogramsPerSquareMeter, poreFluidMassPerAreaKilogramsPerSquareMeter,
-        sedimentLithificationFraction, brittleDamageFraction, depositionTimeGigayears);
-}
-
 } // namespace derivean::simulation::columnStratigraphy

@@ -256,15 +256,6 @@ inline void scanLateralClimateSurfaceStateInto(const planetColumns::PlanetColumn
     scan.hasMeanCommittedPrecipitableWater = true;
 }
 
-[[nodiscard]] inline LateralClimateSurfaceScan scanLateralClimateSurfaceState(
-    const planetColumns::PlanetColumns& columns, bool atmosphereActive, double meanSurfaceTemperatureKelvin,
-    double totalSpatialSurfaceWaterMassKilograms, core::WorkQueue* workQueue) {
-    LateralClimateSurfaceScan scan{};
-    scanLateralClimateSurfaceStateInto(columns, atmosphereActive, meanSurfaceTemperatureKelvin,
-                                       totalSpatialSurfaceWaterMassKilograms, scan, workQueue);
-    return scan;
-}
-
 [[nodiscard]] inline double computeReferenceOceanPrecipitationRateMetersPerSecond(
     const LateralClimateSurfaceScan& surfaceScan, double surfacePressurePascals,
     double referenceSaturationPressure) noexcept {

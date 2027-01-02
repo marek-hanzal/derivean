@@ -166,13 +166,4 @@ struct HorizonMassAndThicknessSummary {
            std::max(0.0, unit.surfaceIronMassPerAreaKilogramsPerSquareMeter);
 }
 
-[[nodiscard]] inline double computeUnitSedimentMassPerAreaKilogramsPerSquareMeter(
-    const StratigraphicHorizonUnit& unit) noexcept {
-    return std::max(0.0, unit.coarseClasticMassPerAreaKilogramsPerSquareMeter) +
-           std::max(0.0, unit.fineClasticMassPerAreaKilogramsPerSquareMeter) +
-           std::max(0.0, unit.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter) *
-               stoichiometricCarbonateMassPerCarbonDioxideMass +
-           std::max(0.0, unit.evaporiteMassPerAreaKilogramsPerSquareMeter);
-}
-
 } // namespace derivean::simulation::columnStratigraphy

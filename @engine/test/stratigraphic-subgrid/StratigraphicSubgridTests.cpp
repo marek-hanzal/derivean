@@ -2,10 +2,8 @@
 
 #include "arithmetic/fn/ExactSum.hpp"
 #include "column-stratigraphy/fn/ColumnStratigraphyAccess.hpp"
-#include "mesoscale-incision/fn/EvaluateHorizonMaterialProperties.hpp"
 #include "stratigraphic-subgrid/StratigraphicSubgridTestFixture.hpp"
 #include "stratigraphic-subgrid/fn/BuildStratigraphicInventorySubgrid.hpp"
-#include "stratigraphic-subgrid/fn/ConvertStratigraphicSubgridToMesoscale.hpp"
 #include "stratigraphic-subgrid/fn/DisaggregateColumnStratigraphyWeights.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -22,9 +20,7 @@
 
 namespace derivean::engine::test {
 
-[[nodiscard]] bool verifyMesoscaleEndToEndStratifiedCoupling();
 [[nodiscard]] bool verifyStratigraphicWindowInvarianceAndMultiLevelCoverage();
-[[nodiscard]] bool verifyMesoscaleReviewRegressions();
 
 namespace {
 
@@ -166,25 +162,15 @@ using namespace derivean::simulation::planetColumns;
     const glm::dvec3 mappedProbe = computeLagrangianSubcellDirection(rotatedColumns, testColumn, originalProbe);
     const double lagrangianTransportError = glm::length(mappedProbe - translateAlongGeodesic(originalProbe));
 
-    // Zero silicate double-counting check between subgrid -> mesoscale profile conversion and ColumnStratigraphy.
-    const auto profile = convertSubgridCellToHorizonProfile(singleThreadPartition.cells[0U], 600.0);
-    double convertedThicknessMeters = 0.0;
-    for (std::uint32_t unitIndex = 0U; unitIndex < profile.horizonCount; ++unitIndex) {
-        convertedThicknessMeters +=
-            mesoscaleIncision::computeStratifiedHorizonThicknessMeters(profile.horizons[unitIndex]);
-    }
-    const double profileTopErrorMeters = std::abs((profile.baseElevationMeters + convertedThicknessMeters) - 600.0);
-
     if (!(independentMaximumError < 1.0e-13 && maximumCoarseRatio > 1.25 && bitwiseIdentical &&
-          lagrangianTransportError < 1.0e-6 && profileTopErrorMeters < 1.0e-9 &&
+          lagrangianTransportError < 1.0e-6 &&
           regionalOneThread.conservationReport.maximumSolidConstituentRelativeError < 1.0e-13)) {
-        std::printf("[StratigraphicSubgrid] FAIL: indepErr=%.3e ratio=%.2f bitwise=%d lagrErr=%.3e topErr=%.3e\n",
-                    independentMaximumError, maximumCoarseRatio, bitwiseIdentical ? 1 : 0, lagrangianTransportError,
-                    profileTopErrorMeters);
+        std::printf("[StratigraphicSubgrid] FAIL: indepErr=%.3e ratio=%.2f bitwise=%d lagrErr=%.3e\n",
+                    independentMaximumError, maximumCoarseRatio, bitwiseIdentical ? 1 : 0, lagrangianTransportError);
         return false;
     }
-    std::printf("[stratigraphic-subgrid] indepErr=%.3e coarseRatio=%.2fx 1T==4T=1 lagrErr=%.3e topErr=%.3e PASS\n",
-                independentMaximumError, maximumCoarseRatio, lagrangianTransportError, profileTopErrorMeters);
+    std::printf("[stratigraphic-subgrid] indepErr=%.3e coarseRatio=%.2fx 1T==4T=1 lagrErr=%.3e PASS\n",
+                independentMaximumError, maximumCoarseRatio, lagrangianTransportError);
     return true;
 }
 
@@ -192,8 +178,7 @@ using namespace derivean::simulation::planetColumns;
 
 bool checkStratigraphicSubgrid() {
     return verifyClosedPartitionConservationAndDeterminism() &&
-           verifyStratigraphicWindowInvarianceAndMultiLevelCoverage() && verifyMesoscaleEndToEndStratifiedCoupling() &&
-           verifyMesoscaleReviewRegressions();
+           verifyStratigraphicWindowInvarianceAndMultiLevelCoverage();
 }
 
 } // namespace derivean::engine::test

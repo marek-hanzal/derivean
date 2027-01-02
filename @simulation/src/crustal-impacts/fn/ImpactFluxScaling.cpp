@@ -34,27 +34,6 @@ double integrateBombardmentChronologySeconds(double beginSeconds, double endSeco
     return linearSeconds + exponentialSeconds;
 }
 
-double evaluateProjectileDifferentialFluxPerMeterPerSecond(double projectileDiameterMeters, double planetAgeSeconds,
-                                                           double planetRadiusMeters,
-                                                           double escapeVelocityMetersPerSecond) noexcept {
-    if (!(projectileDiameterMeters > 0.0) || !(planetRadiusMeters > 0.0) || !std::isfinite(projectileDiameterMeters) ||
-        !std::isfinite(planetRadiusMeters)) {
-        return 0.0;
-    }
-    const double areaRatio =
-        (4.0 * std::numbers::pi * planetRadiusMeters * planetRadiusMeters) / earthReferenceSurfaceAreaSquareMeters;
-    const double gravitationalFocusingFactor =
-        computeGravitationalFocusingFactorRelativeToEarth(escapeVelocityMetersPerSecond);
-    const double slope = projectileDiameterMeters <= bolideSizeFrequencyBreakDiameterMeters
-                             ? bolideDiameterCumulativeSlope
-                             : largeBolideDiameterCumulativeSlope;
-    const double modernDifferentialRate = modernEarthCumulativeRateCoefficientPerSecond() * slope *
-                                          evaluateModernEarthNormalizedCumulativeRate(projectileDiameterMeters) /
-                                          projectileDiameterMeters;
-    return modernDifferentialRate * areaRatio * gravitationalFocusingFactor *
-           computeBombardmentChronologyFactor(planetAgeSeconds);
-}
-
 double integrateExpectedProjectileImpactCount(double minimumProjectileDiameterMeters,
                                               double maximumProjectileDiameterMeters, double beginSeconds,
                                               double endSeconds, double planetRadiusMeters,

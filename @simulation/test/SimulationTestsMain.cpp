@@ -60,7 +60,6 @@ int runOceanWindWaveIntegrationTests();
 int runOperatorSplittingAndFlexureLifecycleCoreTests();
 int runOperatorSplittingAndFlexureLifecycleIntegrationTests();
 int runPlanetBalanceAndScreeningTests();
-int runPlanetChronologyTests();
 int runPlanetColumnsCoreTests();
 int runPlanetColumnsSecularTests();
 int runRockCycleAndGlacialCoreTests();
@@ -149,7 +148,6 @@ constexpr SimulationTestSuite simulationTestSuites[]{
      .core = runOperatorSplittingAndFlexureLifecycleCoreTests,
      .integration = runOperatorSplittingAndFlexureLifecycleIntegrationTests},
     {.name = "planetBalanceAndScreening", .core = runPlanetBalanceAndScreeningTests},
-    {.name = "planetChronology", .core = runPlanetChronologyTests},
     {.name = "planetColumns", .core = runPlanetColumnsCoreTests},
     {.name = "planetColumnsSecular", .integration = runPlanetColumnsSecularTests, .explicitOnly = true},
     {.name = "rockCycleAndGlacial",

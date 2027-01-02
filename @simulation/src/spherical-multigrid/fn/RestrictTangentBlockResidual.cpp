@@ -11,29 +11,6 @@
 
 namespace derivean::simulation::sphericalMultigrid {
 
-void computeBlockResidual(const ScaledFloatTangentBlockMatrix& matrix, std::span<const float> rightHandSide,
-                          std::span<const float> solution, std::span<float> residualOut, core::WorkQueue* workQueue) {
-    const auto* diagonals = matrix.diagonalBlocks.data();
-    const auto* rowOffsets = matrix.rowOffsets.data();
-    const auto* neighbors = matrix.neighborCells.data();
-    const auto* offDiagonals = matrix.offDiagonalBlocks.data();
-    const auto* rightHandSideData = rightHandSide.data();
-    const auto* solutionData = solution.data();
-    auto* residualData = residualOut.data();
-
-    detail::dispatchBlockSmootherChunks(
-        matrix.cellCount, workQueue, [&](std::size_t, std::size_t beginCell, std::size_t endCell) noexcept {
-            for (std::size_t cell = beginCell; cell < endCell; ++cell) {
-                float productEast = 0.0F;
-                float productNorth = 0.0F;
-                detail::computeBlockRowProduct(cell, diagonals, rowOffsets, neighbors, offDiagonals, solutionData,
-                                               productEast, productNorth);
-                residualData[cell * 2U] = rightHandSideData[cell * 2U] - productEast;
-                residualData[cell * 2U + 1U] = rightHandSideData[cell * 2U + 1U] - productNorth;
-            }
-        });
-}
-
 void computeResidualRestrictAndPreSmooth(const ScaledFloatTangentBlockMatrix& fineMatrix,
                                          std::span<const float> fineRightHandSide, std::span<const float> fineSolution,
                                          const SphericalHierarchyTransfer& transfer,

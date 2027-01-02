@@ -120,17 +120,6 @@ void rebuildGeometricScalarHelmholtzHierarchyInto(const ScalarMatrixView& finest
     factorCoarsestScalarHierarchyCholesky(hierarchy);
 }
 
-ScalarMultigridHierarchy buildGeometricScalarHelmholtzHierarchy(const ScalarMatrixView& finestMatrix,
-                                                                std::uint32_t finestSubdivisionLevel,
-                                                                double lengthSquared,
-                                                                std::span<const double> finestCellMassWeights,
-                                                                core::WorkQueue* workQueue) {
-    ScalarMultigridHierarchy hierarchy{};
-    rebuildGeometricScalarHelmholtzHierarchyInto(finestMatrix, finestSubdivisionLevel, lengthSquared,
-                                                 finestCellMassWeights, hierarchy, workQueue);
-    return hierarchy;
-}
-
 void factorCoarsestScalarHierarchyCholesky(ScalarMultigridHierarchy& hierarchy) {
     if (hierarchy.coarseLevels.empty()) {
         hierarchy.hasCoarsestCholesky = false;

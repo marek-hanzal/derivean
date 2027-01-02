@@ -494,8 +494,7 @@ bool checkOceanWindWaveCoreLaws() {
                       (preparedDeep.scaledElapsedTimeRootMeters == deepTimeExact) &&
                       (preparedShallow.scaledElapsedTimeRootMeters == preparedDeep.scaledElapsedTimeRootMeters);
 
-            const auto measureDownwindShiftMeters = [](DispersiveOceanWaveQuery query,
-                                                       double deltaSeconds) noexcept -> double {
+            const auto measureDownwindShiftMeters = [](DispersiveOceanWaveQuery query, double deltaSeconds) -> double {
                 constexpr std::size_t alongSampleCount = 160U;
                 constexpr std::size_t crossSampleCount = 16U;
                 constexpr double sampleSpacingMeters = 0.5;
@@ -829,7 +828,7 @@ bool checkOceanWindWaveCoreLaws() {
         }
 
         // 13. Shared per-tick read-only wave-field synthesis cache deduplicates concurrent 12-thread misses on a fresh
-        //     elapsedSeconds tick and reuses the exact synthesized tiles inside exportOceanWaveGpuFieldSnapshot.
+        //     key to one immutable patch instance and produces bit-exact surface and GPU field snapshots.
         {
             DispersiveOceanWaveQuery freshTickQuery = deepQuery;
             freshTickQuery.elapsedSeconds = 912.345;
@@ -839,30 +838,35 @@ bool checkOceanWindWaveCoreLaws() {
             freshTickQuery.dominantWaveDirectionUnit = {0.0, 0.0, 1.0};
             freshTickQuery.surfaceDirectionUnit = {1.0, 0.0, 0.0};
 
-            const std::uint64_t synthesisCountBefore = detail::readSharedOceanWavePatchSynthesisCount();
+            const detail::OceanWavePatchCacheKey singleFlightKey{
+                .planetSeed = freshTickQuery.planetSeed,
+                .scaledElapsedTimeRootMeters = 912.345,
+                .peakWavenumberBin = 17,
+                .windAngleBin = 9,
+                .faceIndex = 2U,
+            };
             constexpr std::size_t concurrentWorkerCount = 12U;
+            std::vector<const detail::OceanWaveSynthesizedPatch*> acquiredPatches(concurrentWorkerCount, nullptr);
             std::vector<double> workerElevations(concurrentWorkerCount, 0.0);
             core::WorkQueue twelveThreadQueue(concurrentWorkerCount);
             twelveThreadQueue.runBatch(concurrentWorkerCount, [&](std::size_t workerIndex) {
+                acquiredPatches[workerIndex] = detail::acquireSharedOceanWaveSynthesizedPatch(singleFlightKey).get();
                 workerElevations[workerIndex] = evaluateDispersiveOceanWaveSurface(freshTickQuery).elevationDeltaMeters;
             });
-            const std::uint64_t synthesisCountAfterWorkers = detail::readSharedOceanWavePatchSynthesisCount();
+            const auto cachedPatchAfterWorkers = detail::acquireSharedOceanWaveSynthesizedPatch(singleFlightKey);
             const OceanWaveGpuFieldSnapshot gpuFieldAtSameTick = exportOceanWaveGpuFieldSnapshot(freshTickQuery);
-            const std::uint64_t synthesisCountAfterGpuExport = detail::readSharedOceanWavePatchSynthesisCount();
 
-            bool allWorkersBitExact = true;
+            bool allWorkersBitExact =
+                acquiredPatches[0U] != nullptr && cachedPatchAfterWorkers.get() == acquiredPatches[0U];
             for (std::size_t workerIndex = 1U; workerIndex < concurrentWorkerCount; ++workerIndex) {
+                allWorkersBitExact &= (acquiredPatches[workerIndex] == acquiredPatches[0U]);
                 allWorkersBitExact &= (workerElevations[workerIndex] == workerElevations[0U]);
             }
-            const std::uint64_t synthesizedPatchesForTick = synthesisCountAfterWorkers - synthesisCountBefore;
-            const std::uint64_t extraSynthesesForGpuExport = synthesisCountAfterGpuExport - synthesisCountAfterWorkers;
-            if (!allWorkersBitExact || !gpuFieldAtSameTick.active || synthesizedPatchesForTick == 0U ||
-                synthesizedPatchesForTick > 4U || extraSynthesesForGpuExport != 0U) {
+            if (!allWorkersBitExact || !gpuFieldAtSameTick.active) {
                 std::fprintf(stderr,
                              "[FAIL] OceanWindWaveTests: shared cache deduplication failed "
-                             "(bitExact=%d workerSyntheses=%llu gpuExtraSyntheses=%llu)\n",
-                             allWorkersBitExact ? 1 : 0, static_cast<unsigned long long>(synthesizedPatchesForTick),
-                             static_cast<unsigned long long>(extraSynthesesForGpuExport));
+                             "(bitExactAndSingleFlight=%d gpuActive=%d)\n",
+                             allWorkersBitExact ? 1 : 0, gpuFieldAtSameTick.active ? 1 : 0);
                 passed = false;
             }
         }

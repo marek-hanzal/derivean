@@ -3,7 +3,6 @@
 namespace derivean::simulation::columnTectonics {
 
 struct ColumnLowerCrustSpreadingProperties {
-    double denudationExcessMeters = 0.0;
     double denudationDiffusivitySquareMetersPerSecond = 0.0;
     double lowerCrustExcessMeters = 0.0;
     double lowerCrustDiffusivitySquareMetersPerSecond = 0.0;

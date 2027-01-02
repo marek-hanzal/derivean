@@ -261,29 +261,4 @@ ImplicitTwoNodeResult solveImplicitTwoNodeFixedMobilityPrepared(
     };
 }
 
-ImplicitTwoNodeResult solveImplicitTwoNodeFixedMobility(double initialMantleEnergyJoules,
-                                                        double initialCrustEnergyJoules, double crustMeltMobility,
-                                                        double mantleMeltMobility,
-                                                        double referenceCrustTemperatureKelvin,
-                                                        double referenceMantleTemperatureKelvin,
-                                                        const ImplicitTwoNodeParameters& parameters) noexcept {
-    PreparedImplicitTwoNodeContext context =
-        prepareImplicitTwoNodeContext(parameters, crustMeltMobility > minimumTurbulentMagmaConvectionMobility);
-    const double initialMantleTemperature =
-        parameters.mantleMassKilograms > 0.0
-            ? planetColumns::invertMantleSpecificEnthalpy(initialMantleEnergyJoules / parameters.mantleMassKilograms)
-                  .temperatureKelvin
-            : referenceMantleTemperatureKelvin;
-    const double initialCrustTemperature =
-        parameters.crustMassKilograms > 0.0
-            ? planetColumns::invertCrustSpecificEnthalpyWithProperties(
-                  initialCrustEnergyJoules / parameters.crustMassKilograms, context.crustPhase)
-                  .temperatureKelvin
-            : initialMantleTemperature;
-    return solveImplicitTwoNodeFixedMobilityPrepared(
-        initialMantleEnergyJoules, initialCrustEnergyJoules, initialMantleTemperature, initialCrustTemperature,
-        crustMeltMobility, mantleMeltMobility, referenceCrustTemperatureKelvin, referenceMantleTemperatureKelvin,
-        initialCrustTemperature, parameters, context);
-}
-
 } // namespace derivean::simulation::columnThermal::detail

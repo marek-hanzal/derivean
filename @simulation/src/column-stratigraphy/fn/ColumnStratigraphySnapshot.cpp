@@ -118,24 +118,6 @@ void swapActiveStratigraphyLayersWithPingPong(ColumnStratigraphyState& active,
     active.layers.swap(pingPong.layers);
 }
 
-void copyUnmutatedColumnStratigraphyFromSnapshot(const ColumnStratigraphyState& snapshot,
-                                                 ColumnStratigraphyState& destination,
-                                                 std::size_t columnIndex) noexcept {
-    const std::uint32_t sourceActiveCount = std::min(static_cast<std::uint32_t>(snapshot.activeUnitCount[columnIndex]),
-                                                     static_cast<std::uint32_t>(snapshot.layers.size()));
-    const std::uint32_t previousDestinationActive =
-        std::min(static_cast<std::uint32_t>(destination.activeUnitCount[columnIndex]),
-                 static_cast<std::uint32_t>(destination.layers.size()));
-    for (std::uint32_t unitIndex = 0U; unitIndex < sourceActiveCount; ++unitIndex) {
-        writeStratigraphicHorizonUnit(destination, columnIndex, unitIndex,
-                                      readStratigraphicHorizonUnit(snapshot, columnIndex, unitIndex));
-    }
-    for (std::uint32_t clearIndex = sourceActiveCount; clearIndex < previousDestinationActive; ++clearIndex) {
-        clearStratigraphicHorizonSlot(destination, columnIndex, clearIndex);
-    }
-    destination.activeUnitCount[columnIndex] = snapshot.activeUnitCount[columnIndex];
-}
-
 void prepareActiveStratigraphySnapshotCapacity(const ColumnStratigraphyState& source,
                                                ColumnStratigraphyState& destination) {
     const std::uint32_t activeLayerCount = std::max(1U, computeMaximumActiveUnitCount(source));
@@ -186,11 +168,6 @@ void copyActiveStratigraphySnapshotRange(const ColumnStratigraphyState& source, 
         copyStratigraphicHorizonLayerRange(source.layers[layerIndex], destination.layers[layerIndex], beginColumnIndex,
                                            elementCount);
     }
-}
-
-void copyActiveStratigraphySnapshot(const ColumnStratigraphyState& source, ColumnStratigraphyState& destination) {
-    prepareActiveStratigraphySnapshotCapacity(source, destination);
-    copyActiveStratigraphySnapshotRange(source, destination, 0U, source.activeUnitCount.size());
 }
 
 void imprintTectonicDamageAndFabricOnColumnStratigraphy(ColumnStratigraphyState& state, std::size_t columnIndex,

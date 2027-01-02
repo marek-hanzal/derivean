@@ -156,7 +156,7 @@ SurfaceFlowThermalOutcome evolveSurfaceFlowThermalsAndPhase(const SurfaceFlowGra
                                                          ? cell.accretedBedThicknessMeters
                                                          : (configuration.minimumSurfaceThermalSkinMeters > 0.0
                                                                 ? configuration.minimumSurfaceThermalSkinMeters
-                                                                : defaultSolidBedThermalSkinMeters);
+                                                                : defaultSurfaceThermalSkinMeters);
                 const double thermalLayerMass = cell.densityKilogramsPerCubicMeter * thermalLayerThickness * area;
                 const double initialLayerEnergy =
                     thermalLayerMass *

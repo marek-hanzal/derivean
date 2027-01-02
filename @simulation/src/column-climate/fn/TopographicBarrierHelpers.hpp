@@ -1,16 +1,9 @@
 #pragma once
 
 #include "column-climate/constant/ColumnClimateConstants.hpp"
-#include "matter/fn/MaterialTotals.hpp"
-#include "planet-columns/constant/PlanetColumnConstants.hpp"
-#include "planet-columns/fn/DeterministicColumnChunks.hpp"
-#include "planet-columns/schema/PlanetColumns.hpp"
 
 #include <algorithm>
 #include <cmath>
-#include <cstddef>
-#include <cstdint>
-#include <span>
 
 namespace derivean::simulation::columnClimate::detail {
 
@@ -58,53 +51,6 @@ namespace derivean::simulation::columnClimate::detail {
            evaluateTopographicBarrierAttenuation(firstElevationMeters, secondElevationMeters, seaLevelReferenceMeters,
                                                  thermalTopographicBarrierHeightScaleMeters,
                                                  thermalTopographicBarrierMinimumAttenuation);
-}
-
-// Deterministic solid-angle-weighted deep-ocean sea-level datum [m] over sub-boiling columns (bitwise 1T == NT).
-[[nodiscard]] inline double computeSubBoilingOceanSeaLevelReferenceMeters(
-    const planetColumns::PlanetColumns& columns, std::span<const double> airSurfaceElevationMeters,
-    std::span<const std::uint8_t> subBoilingMask, core::WorkQueue* workQueue) {
-    if (!columns.grid || columns.columnCount() == 0U || airSurfaceElevationMeters.size() != columns.columnCount()) {
-        return 0.0;
-    }
-    const auto& grid = *columns.grid;
-    const std::size_t cellCount = columns.columnCount();
-    const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
-    const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
-    planetColumns::DeterministicChunkBuffer<double> chunkSolidAngle(chunkCount, 0.0);
-    planetColumns::DeterministicChunkBuffer<double> chunkWeightedElevation(chunkCount, 0.0);
-    double* solidAnglePointer = chunkSolidAngle.data();
-    double* weightedElevationPointer = chunkWeightedElevation.data();
-
-    const bool useFullMask = subBoilingMask.empty();
-    constexpr double waterDensity = planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
-    planetColumns::dispatchDeterministicChunks(
-        cellCount, chunkSize, workQueue,
-        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            world::CompensatedSum localSolidAngle{};
-            world::CompensatedSum localWeightedElevation{};
-            for (std::size_t index = beginIndex; index < endIndex; ++index) {
-                if (!useFullMask && subBoilingMask[index] == 0U) {
-                    continue;
-                }
-                const double cellArea = std::max(grid.cellAreasSquareMeters[index], 0.0);
-                const double waterDepthMeters = (cellArea > 0.0 && columns.waterMassKilograms[index] > 0.0)
-                                                    ? (columns.waterMassKilograms[index] / (cellArea * waterDensity))
-                                                    : 0.0;
-                if (waterDepthMeters > minimumActiveOceanDepthMeters) {
-                    const double solidAngle = grid.cellSolidAnglesSteradians[index];
-                    world::accumulate(localSolidAngle, solidAngle);
-                    world::accumulate(localWeightedElevation, solidAngle * airSurfaceElevationMeters[index]);
-                }
-            }
-            solidAnglePointer[chunkIndex] = world::combined(localSolidAngle);
-            weightedElevationPointer[chunkIndex] = world::combined(localWeightedElevation);
-        });
-
-    const double totalSolidAngle = planetColumns::sumDeterministicChunkTotals(chunkSolidAngle.span());
-    const double totalWeightedElevation = planetColumns::sumDeterministicChunkTotals(chunkWeightedElevation.span());
-    return (totalSolidAngle > 0.0 && std::isfinite(totalWeightedElevation)) ? (totalWeightedElevation / totalSolidAngle)
-                                                                            : 0.0;
 }
 
 } // namespace derivean::simulation::columnClimate::detail

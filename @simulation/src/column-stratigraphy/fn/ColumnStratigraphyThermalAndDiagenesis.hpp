@@ -44,15 +44,6 @@ struct SingleColumnDecarbonationOutput {
     std::array<HorizonPhysicalProperties, maximumStratigraphicUnitsPerColumn>& initialPropertiesOut,
     double mantleTemperatureKelvin = 0.0, double lithosphereThicknessMeters = 0.0) noexcept;
 
-// Evaluates the 2-node-consistent serial thermal resistance geotherm and overburden pressure at every active horizon's
-// midpoint (Moho 0 -> exposed surface activeUnitCount - 1), accounting for porous thermal blanketing and local molten
-// crust contact.
-[[nodiscard]] HorizonThermalProfileSample evaluateColumnHorizonThermalProfile(
-    const ColumnStratigraphyState& state, std::size_t columnIndex, double surfaceTemperatureKelvin,
-    double crustTemperatureKelvin, double surfaceLiquidFraction, double basalHeatFluxWattsPerSquareMeter,
-    double surfaceGravityMetersPerSecondSquared, double mantleTemperatureKelvin = 0.0,
-    double lithosphereThicknessMeters = 0.0) noexcept;
-
 // Evolves Sclater & Christie (1980) mechanical burial compaction dewatering (expelling excess pore fluid upward across
 // horizons and out the free surface), Walderhaug (1996) + Steefel & Lasaga (1994) reactive-solute cementation, and
 // greenschist-facies metamorphic recrystallization (shrinking clastic sub-partitions back to crystalline basement).

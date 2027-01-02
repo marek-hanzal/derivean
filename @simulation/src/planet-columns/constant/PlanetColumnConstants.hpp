@@ -44,13 +44,10 @@ inline constexpr double basaltSpecificHeatCapacityJoulesPerKilogramKelvin =
     thermodynamics::basaltEquationOfState.specificHeatCapacityJoulesPerKilogramKelvin;
 inline constexpr double felsicSpecificHeatCapacityJoulesPerKilogramKelvin =
     thermodynamics::felsicEquationOfState.specificHeatCapacityJoulesPerKilogramKelvin;
-inline constexpr double crustSpecificHeatCapacityJoulesPerKilogramKelvin =
-    basaltSpecificHeatCapacityJoulesPerKilogramKelvin;
 inline constexpr double basaltLatentHeatOfFusionJoulesPerKilogram =
     thermodynamics::basaltEquationOfState.latentHeatOfFusionJoulesPerKilogram;
 inline constexpr double felsicLatentHeatOfFusionJoulesPerKilogram =
     thermodynamics::felsicEquationOfState.latentHeatOfFusionJoulesPerKilogram;
-inline constexpr double crustLatentHeatOfFusionJoulesPerKilogram = basaltLatentHeatOfFusionJoulesPerKilogram;
 inline constexpr double basaltSolidusTemperatureKelvin =
     thermodynamics::basaltEquationOfState.solidus.referenceTemperatureKelvin;
 inline constexpr double basaltLiquidusTemperatureKelvin =
@@ -59,11 +56,7 @@ inline constexpr double felsicSolidusTemperatureKelvin =
     thermodynamics::felsicEquationOfState.solidus.referenceTemperatureKelvin;
 inline constexpr double felsicLiquidusTemperatureKelvin =
     thermodynamics::felsicEquationOfState.liquidus->referenceTemperatureKelvin;
-inline constexpr double crustSolidusTemperatureKelvin = basaltSolidusTemperatureKelvin;
-inline constexpr double crustLiquidusTemperatureKelvin = basaltLiquidusTemperatureKelvin;
 inline constexpr double crustMeltPercolationThreshold = thermodynamics::basaltEquationOfState.meltPercolationThreshold;
-inline constexpr double crustThermalConductivityWattsPerMeterKelvin =
-    thermodynamics::basaltEquationOfState.thermalConductivityWattsPerMeterKelvin;
 inline constexpr double mantleThermalConductivityWattsPerMeterKelvin =
     thermodynamics::forsteriteEquationOfState.thermalConductivityWattsPerMeterKelvin;
 inline constexpr double mantleThermalExpansionCoefficientPerKelvin =

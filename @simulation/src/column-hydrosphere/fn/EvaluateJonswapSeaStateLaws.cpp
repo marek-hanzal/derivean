@@ -208,16 +208,6 @@ double evaluateJonswapSpectralShape(double angularFrequencyRadiansPerSecond,
     return piersonMoskowitzCore * std::exp(naturalLogarithmGamma * peakExponent);
 }
 
-double evaluateStokesSecondOrderFactor(double dimensionlessDepth) noexcept {
-    if (dimensionlessDepth >= 12.0) {
-        return 1.0;
-    }
-    // Exact hyperbolic identity: cosh(kd) * (2 + cosh(2kd)) / (2 * sinh^3(kd)) == (3 - tanh^2(kd)) / (2 * tanh^3(kd)).
-    const double hyperbolicTangent = std::tanh(std::max(dimensionlessDepth, 0.25));
-    const double tangentSquared = hyperbolicTangent * hyperbolicTangent;
-    return std::min((3.0 - tangentSquared) / std::max(2.0 * tangentSquared * hyperbolicTangent, 1.0e-9), 12.0);
-}
-
 void evaluateShallowBandShoalingAndStokes(double localWavenumberRadiansPerMeter, double waterDepthMeters,
                                           double& shoalingGainOut, double& stokesFactorOut) noexcept {
     const double dimensionlessDepth = localWavenumberRadiansPerMeter * waterDepthMeters;

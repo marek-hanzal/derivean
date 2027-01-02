@@ -72,8 +72,4 @@ void rebuildGeometricScalarHelmholtzHierarchyInto(const ScalarMatrixView& finest
                                                   ScalarMultigridHierarchy& hierarchyInOut,
                                                   core::WorkQueue* workQueue = nullptr);
 
-[[nodiscard]] ScalarMultigridHierarchy buildGeometricScalarHelmholtzHierarchy(
-    const ScalarMatrixView& finestMatrix, std::uint32_t finestSubdivisionLevel, double lengthSquared,
-    std::span<const double> finestCellMassWeights, core::WorkQueue* workQueue = nullptr);
-
 } // namespace derivean::simulation::sphericalMultigrid::detail

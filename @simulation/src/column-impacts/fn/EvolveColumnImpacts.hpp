@@ -22,17 +22,12 @@ namespace derivean::simulation::columnImpacts {
 
 // Initializes ImpactCraterCatalog arrays on PlanetColumns to match the carrier VoronoiSphereGrid and initial thermal
 // competence (even generation for solid crust, odd generation for super-solidus magma ocean).
-void initializeColumnImpactCatalog(planetColumns::PlanetColumns& columns) noexcept;
+void initializeColumnImpactCatalog(planetColumns::PlanetColumns& columns);
 
 // Generates the sorted deterministic stream of incoming bolide events inside exact [begin, end) once per coupled step
 // so sub-windowed magma-ocean evolution can slice contiguous arrival spans without regenerating 25 kyr stream buckets.
 [[nodiscard]] std::vector<crustalImpacts::PhysicalBolideImpactEvent> generateColumnBolideEventsInInterval(
     const planetColumns::PlanetColumns& columns, const time::PhysicalInterval& interval);
-
-// Enumerates sorted unique whole-second arrival timestamps of incoming bolides inside exact [begin, end) so rapid
-// fluid-lid solidification sub-windows can advance thermal state cleanly to each phase-crossing impact's arrival time.
-[[nodiscard]] std::vector<std::int64_t> listExactBolideArrivalWholeSeconds(const planetColumns::PlanetColumns& columns,
-                                                                           const time::PhysicalInterval& interval);
 
 // Phase 1 (Transactional impulse): Delivers exact dt-invariant physical bolides over [begin, end), conserving
 // constituent mass (metallic iron vs silicate), incoming enthalpy, shock heating, linear/angular momentum, basin
@@ -40,13 +35,6 @@ void initializeColumnImpactCatalog(planetColumns::PlanetColumns& columns) noexce
 // and cancellation so neither columns nor newlyCreatedOut are partially mutated on error.
 [[nodiscard]] std::expected<ColumnImpactStepSummary, std::string> applyIncomingColumnBolides(
     planetColumns::PlanetColumns& columns, const time::PhysicalInterval& interval,
-    NewlyCreatedMacroCraters* newlyCreatedOut = nullptr, std::stop_token cancellation = {},
-    core::WorkQueue* workQueue = nullptr);
-
-// Candidate-owned fast path for orchestrators (such as AdvancePlanetColumns) that already own a disposable candidate
-// PlanetColumns copy and discard it entirely on error or cancellation, avoiding redundant candidate cloning.
-[[nodiscard]] std::expected<ColumnImpactStepSummary, std::string> applyIncomingColumnBolidesToCandidate(
-    planetColumns::PlanetColumns& candidateColumns, const time::PhysicalInterval& interval,
     NewlyCreatedMacroCraters* newlyCreatedOut = nullptr, std::stop_token cancellation = {},
     core::WorkQueue* workQueue = nullptr);
 

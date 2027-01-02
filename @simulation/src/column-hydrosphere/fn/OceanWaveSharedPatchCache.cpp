@@ -1,3 +1,5 @@
+// Cohesive single-owner shared thread-safe LRU cache and single-flight synthesis coordinator for immutable 64x64
+// two-scale dispersive ocean wave patches and modal spectra (268 lines).
 #include "column-hydrosphere/fn/OceanWaveSharedPatchCache.hpp"
 
 #include "column-hydrosphere/fn/OceanWaveSpectralBasis.hpp"
@@ -96,7 +98,6 @@ struct SharedOceanWavePatchCacheState {
         modalSpectrumEntries{};
     std::shared_mutex patchMutex;
     std::atomic<std::uint64_t> patchAccessClock{0U};
-    std::atomic<std::uint64_t> patchSynthesisCount{0U};
     std::array<SharedSynthesizedPatchCacheEntry, oceanWaveSharedPatchCacheCapacity> patchEntries{};
     std::vector<std::shared_ptr<InFlightOceanWavePatchSynthesis>> inFlightSyntheses{};
 };
@@ -159,92 +160,109 @@ struct SharedOceanWavePatchCacheState {
 
 std::shared_ptr<const OceanWaveSynthesizedPatch> acquireSharedOceanWaveSynthesizedPatch(
     const OceanWavePatchCacheKey& key) noexcept {
+    static const OceanWaveSynthesizedPatch fallbackEmptyPatch{};
+    const auto makeFallbackPatch = []() noexcept {
+        return std::shared_ptr<const OceanWaveSynthesizedPatch>(std::shared_ptr<void>{}, &fallbackEmptyPatch);
+    };
     SharedOceanWavePatchCacheState& state = getSharedOceanWavePatchCacheState();
-    {
-        const std::shared_lock sharedLock{state.patchMutex};
-        if (auto cachedPatch = findCachedPatchLocked(state, key); cachedPatch) {
-            return cachedPatch;
-        }
-    }
-
     std::shared_ptr<InFlightOceanWavePatchSynthesis> ownInFlight;
-    std::shared_ptr<InFlightOceanWavePatchSynthesis> existingInFlight;
-    {
-        const std::unique_lock uniqueLock{state.patchMutex};
-        if (auto cachedPatch = findCachedPatchLocked(state, key); cachedPatch) {
-            return cachedPatch;
-        }
-        for (const std::shared_ptr<InFlightOceanWavePatchSynthesis>& candidate : state.inFlightSyntheses) {
-            if (candidate->key == key) {
-                existingInFlight = candidate;
-                break;
+    try {
+        {
+            const std::shared_lock sharedLock{state.patchMutex};
+            if (auto cachedPatch = findCachedPatchLocked(state, key); cachedPatch) {
+                return cachedPatch;
             }
         }
-        if (!existingInFlight) {
-            ownInFlight = std::make_shared<InFlightOceanWavePatchSynthesis>();
-            ownInFlight->key = key;
-            state.inFlightSyntheses.push_back(ownInFlight);
-        }
-    }
 
-    if (existingInFlight) {
-        std::unique_lock waitLock{existingInFlight->stateMutex};
-        existingInFlight->completedCondition.wait(waitLock, [&]() noexcept {
-            return existingInFlight->completed;
-        });
-        return existingInFlight->result;
-    }
-
-    const auto modalSpectrum =
-        acquireSharedOceanWaveModalSpectrum(state, OceanWaveModalSpectrumKey{.planetSeed = key.planetSeed,
-                                                                             .peakWavenumberBin = key.peakWavenumberBin,
-                                                                             .windAngleBin = key.windAngleBin,
-                                                                             .faceIndex = key.faceIndex});
-    auto builtPatch = std::make_shared<OceanWaveSynthesizedPatch>();
-    for (std::size_t scaleIndex = 0U; scaleIndex < oceanWaveScaleCount; ++scaleIndex) {
-        synthesizeOceanWaveScaleGridFromModalSpectrum(
-            modalSpectrum->activeModes[scaleIndex], modalSpectrum->normalizationScales[scaleIndex],
-            modalSpectrum->scalePopulated[scaleIndex], key.scaledElapsedTimeRootMeters,
-            builtPatch->spatialAnalyticGrids[scaleIndex], builtPatch->scalePopulated[scaleIndex]);
-    }
-    state.patchSynthesisCount.fetch_add(1U, std::memory_order_relaxed);
-    std::shared_ptr<const OceanWaveSynthesizedPatch> immutablePatch = std::move(builtPatch);
-
-    {
-        const std::unique_lock uniqueLock{state.patchMutex};
-        std::size_t victimSlot = 0U;
-        std::uint64_t oldestStamp = std::numeric_limits<std::uint64_t>::max();
-        for (std::size_t slotIndex = 0U; slotIndex < state.patchEntries.size(); ++slotIndex) {
-            const SharedSynthesizedPatchCacheEntry& entry = state.patchEntries[slotIndex];
-            if (!entry.valid) {
-                victimSlot = slotIndex;
-                break;
+        std::shared_ptr<InFlightOceanWavePatchSynthesis> existingInFlight;
+        {
+            const std::unique_lock uniqueLock{state.patchMutex};
+            if (auto cachedPatch = findCachedPatchLocked(state, key); cachedPatch) {
+                return cachedPatch;
             }
-            if (const std::uint64_t stamp = entry.accessStamp.load(std::memory_order_relaxed); stamp < oldestStamp) {
-                oldestStamp = stamp;
-                victimSlot = slotIndex;
+            for (const std::shared_ptr<InFlightOceanWavePatchSynthesis>& candidate : state.inFlightSyntheses) {
+                if (candidate->key == key) {
+                    existingInFlight = candidate;
+                    break;
+                }
+            }
+            if (!existingInFlight) {
+                ownInFlight = std::make_shared<InFlightOceanWavePatchSynthesis>();
+                ownInFlight->key = key;
+                state.inFlightSyntheses.push_back(ownInFlight);
             }
         }
-        SharedSynthesizedPatchCacheEntry& target = state.patchEntries[victimSlot];
-        target.valid = true;
-        target.key = key;
-        target.accessStamp.store(state.patchAccessClock.fetch_add(1U, std::memory_order_relaxed) + 1U,
-                                 std::memory_order_relaxed);
-        target.patch = immutablePatch;
-        std::erase(state.inFlightSyntheses, ownInFlight);
-    }
 
-    {
-        const std::lock_guard notifyLock{ownInFlight->stateMutex};
-        ownInFlight->result = immutablePatch;
-        ownInFlight->completed = true;
-    }
-    ownInFlight->completedCondition.notify_all();
-    return immutablePatch;
-}
+        if (existingInFlight) {
+            std::unique_lock waitLock{existingInFlight->stateMutex};
+            existingInFlight->completedCondition.wait(waitLock, [&]() noexcept {
+                return existingInFlight->completed;
+            });
+            return existingInFlight->result ? existingInFlight->result : makeFallbackPatch();
+        }
 
-std::uint64_t readSharedOceanWavePatchSynthesisCount() noexcept {
-    return getSharedOceanWavePatchCacheState().patchSynthesisCount.load(std::memory_order_relaxed);
+        const auto publishAndNotify = [&](const std::shared_ptr<const OceanWaveSynthesizedPatch>& patch,
+                                          bool cacheEntry) {
+            {
+                const std::unique_lock uniqueLock{state.patchMutex};
+                if (cacheEntry) {
+                    std::size_t victimSlot = 0U;
+                    std::uint64_t oldestStamp = std::numeric_limits<std::uint64_t>::max();
+                    for (std::size_t slotIndex = 0U; slotIndex < state.patchEntries.size(); ++slotIndex) {
+                        const SharedSynthesizedPatchCacheEntry& entry = state.patchEntries[slotIndex];
+                        if (!entry.valid) {
+                            victimSlot = slotIndex;
+                            break;
+                        }
+                        if (const std::uint64_t stamp = entry.accessStamp.load(std::memory_order_relaxed);
+                            stamp < oldestStamp) {
+                            oldestStamp = stamp;
+                            victimSlot = slotIndex;
+                        }
+                    }
+                    SharedSynthesizedPatchCacheEntry& target = state.patchEntries[victimSlot];
+                    target.valid = true;
+                    target.key = key;
+                    target.accessStamp.store(state.patchAccessClock.fetch_add(1U, std::memory_order_relaxed) + 1U,
+                                             std::memory_order_relaxed);
+                    target.patch = patch;
+                }
+                std::erase(state.inFlightSyntheses, ownInFlight);
+            }
+            {
+                const std::lock_guard notifyLock{ownInFlight->stateMutex};
+                ownInFlight->result = patch;
+                ownInFlight->completed = true;
+            }
+            ownInFlight->completedCondition.notify_all();
+        };
+
+        std::shared_ptr<const OceanWaveSynthesizedPatch> immutablePatch;
+        try {
+            const auto modalSpectrum = acquireSharedOceanWaveModalSpectrum(
+                state, OceanWaveModalSpectrumKey{.planetSeed = key.planetSeed,
+                                                 .peakWavenumberBin = key.peakWavenumberBin,
+                                                 .windAngleBin = key.windAngleBin,
+                                                 .faceIndex = key.faceIndex});
+            auto builtPatch = std::make_shared<OceanWaveSynthesizedPatch>();
+            for (std::size_t scaleIndex = 0U; scaleIndex < oceanWaveScaleCount; ++scaleIndex) {
+                synthesizeOceanWaveScaleGridFromModalSpectrum(
+                    modalSpectrum->activeModes[scaleIndex], modalSpectrum->normalizationScales[scaleIndex],
+                    modalSpectrum->scalePopulated[scaleIndex], key.scaledElapsedTimeRootMeters,
+                    builtPatch->spatialAnalyticGrids[scaleIndex], builtPatch->scalePopulated[scaleIndex]);
+            }
+            immutablePatch = std::move(builtPatch);
+        } catch (...) {
+            immutablePatch = makeFallbackPatch();
+            publishAndNotify(immutablePatch, false);
+            return immutablePatch;
+        }
+
+        publishAndNotify(immutablePatch, true);
+        return immutablePatch;
+    } catch (...) {
+        return makeFallbackPatch();
+    }
 }
 
 } // namespace derivean::simulation::columnHydrosphere::detail

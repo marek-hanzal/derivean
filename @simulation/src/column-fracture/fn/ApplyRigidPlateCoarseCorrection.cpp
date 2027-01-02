@@ -80,48 +80,6 @@ double finalizeCoarseRigidPlateCorrectionFromChunks(RigidPlateCoarseSpace& coars
     return std::max(0.0, world::combined(coarseRho));
 }
 
-double solveCoarseRigidPlateCorrection(const world::voronoiSphere::VoronoiSphereGrid& grid,
-                                       std::span<const TangentVector2D> residual, RigidPlateCoarseSpace& coarseSpace,
-                                       std::size_t chunkSize, core::WorkQueue* workQueue) {
-    const std::uint32_t cellCount = grid.totalCellCount;
-    const std::size_t dimension = static_cast<std::size_t>(coarseSpace.plateCount) * 3U;
-    const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
-    if (coarseSpace.chunkPlateTorqueBuffer.size() != chunkCount * dimension) {
-        coarseSpace.chunkPlateTorqueBuffer.assign(chunkCount * dimension, 0.0);
-    }
-
-    const std::int32_t* platePointer = coarseSpace.cellPlateIndices.data();
-    const TangentVector2D* residualPointer = residual.data();
-    const core::Vector3Double* eastPointer = grid.cellEastTangents.data();
-    const core::Vector3Double* northPointer = grid.cellNorthTangents.data();
-    double* chunkBufferPointer = coarseSpace.chunkPlateTorqueBuffer.data();
-
-    planetColumns::dispatchDeterministicChunks(
-        cellCount, chunkSize, workQueue,
-        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            double* localTorque = chunkBufferPointer + chunkIndex * dimension;
-            std::fill(localTorque, localTorque + dimension, 0.0);
-            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
-                const std::int32_t plateIndex = platePointer[cellIndex];
-                if (plateIndex < 0) {
-                    continue;
-                }
-                const auto residualVector = residualPointer[cellIndex];
-                const auto& east = eastPointer[cellIndex];
-                const auto& north = northPointer[cellIndex];
-                const std::size_t offset = static_cast<std::size_t>(plateIndex) * 3U;
-                localTorque[offset + 0U] +=
-                    residualVector.east * north.coordinateX - residualVector.north * east.coordinateX;
-                localTorque[offset + 1U] +=
-                    residualVector.east * north.coordinateY - residualVector.north * east.coordinateY;
-                localTorque[offset + 2U] +=
-                    residualVector.east * north.coordinateZ - residualVector.north * east.coordinateZ;
-            }
-        });
-
-    return finalizeCoarseRigidPlateCorrectionFromChunks(coarseSpace, chunkCount);
-}
-
 void addCoarseRigidPlateProlongation(const world::voronoiSphere::VoronoiSphereGrid& grid,
                                      const RigidPlateCoarseSpace& coarseSpace, std::span<TangentVector2D> targetField,
                                      std::size_t chunkSize, core::WorkQueue* workQueue) {

@@ -36,13 +36,6 @@ void buildRigidPlateCoarseSpace(const world::voronoiSphere::VoronoiSphereGrid& g
 [[nodiscard]] double finalizeCoarseRigidPlateCorrectionFromChunks(RigidPlateCoarseSpace& coarseSpace,
                                                                   std::size_t chunkCount) noexcept;
 
-// Solves y = A_c^-1 (Z^T residual) deterministically across thread counts, stores y in coarseSpace.coarseEulerVector,
-// and returns the exact coarse inner product <Z^T residual, y> >= 0 for two-level PCG rho accumulation.
-[[nodiscard]] double solveCoarseRigidPlateCorrection(const world::voronoiSphere::VoronoiSphereGrid& grid,
-                                                     std::span<const TangentVector2D> residual,
-                                                     RigidPlateCoarseSpace& coarseSpace, std::size_t chunkSize,
-                                                     core::WorkQueue* workQueue);
-
 // Adds the coarse rigid-body field Z * y onto targetField (east += y.north, north -= y.east) in deterministic chunks.
 void addCoarseRigidPlateProlongation(const world::voronoiSphere::VoronoiSphereGrid& grid,
                                      const RigidPlateCoarseSpace& coarseSpace, std::span<TangentVector2D> targetField,

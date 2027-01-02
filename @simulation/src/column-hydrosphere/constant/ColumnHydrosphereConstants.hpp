@@ -42,9 +42,6 @@ inline constexpr double deepOceanTurnoverScaleDepthMeters = 300.0;
 // while conserving 100% of precipitable water mass into humid surplus catchments.
 inline constexpr double budykoAridityEvaporativeDemandWeight = 0.85;
 
-// Characteristic topographic slope scale for windward orographic uplift and leeward rain shadow (Roe 2005).
-inline constexpr double orographicSlopeReferenceGradient = 0.008;
-
 // Steady-state Budyko (1974) aridity index bounds, closed-basin evaporite geometry scales, and diagnostic terrestrial
 // cryosphere mass-balance constants (Jennings et al. 2018 rain-snow transition; Hock 2003 degree-day melt factor).
 inline constexpr double maximumBudykoAridityIndex = 100.0;

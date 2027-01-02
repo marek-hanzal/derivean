@@ -47,14 +47,4 @@ inline void evaluateCompactSmoothMaximum(double valueA, double derivativeA, doub
     double surfaceGravityMetersPerSecondSquared = earthReferenceSurfaceGravityMetersPerSecondSquared,
     bool computeTangentSlopes = true, bool elevationOnly = false) noexcept;
 
-[[nodiscard]] CraterProfileEvaluation evaluateObliqueImpactCraterProfile(
-    const ImpactCraterRecord& crater, double downrangeMeters, double crossrangeMeters,
-    double surfaceGravityMetersPerSecondSquared = earthReferenceSurfaceGravityMetersPerSecondSquared) noexcept;
-
-// Evaluates crater profile along the downrange axis (radialDistanceMeters, 0); exact circular profile for theta >= 45
-// deg.
-[[nodiscard]] CraterProfileEvaluation evaluateImpactCraterProfile(
-    const ImpactCraterRecord& crater, double radialDistanceMeters,
-    double surfaceGravityMetersPerSecondSquared = earthReferenceSurfaceGravityMetersPerSecondSquared) noexcept;
-
 } // namespace derivean::simulation::crustalImpacts

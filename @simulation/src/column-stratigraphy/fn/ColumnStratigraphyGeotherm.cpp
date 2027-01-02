@@ -133,17 +133,4 @@ HorizonThermalProfileSample evaluateColumnHorizonThermalProfileWithUnits(
     return sample;
 }
 
-HorizonThermalProfileSample evaluateColumnHorizonThermalProfile(
-    const ColumnStratigraphyState& state, std::size_t columnIndex, double surfaceTemperatureKelvin,
-    double crustTemperatureKelvin, double surfaceLiquidFraction, double basalHeatFluxWattsPerSquareMeter,
-    double surfaceGravityMetersPerSecondSquared, double mantleTemperatureKelvin,
-    double lithosphereThicknessMeters) noexcept {
-    std::array<StratigraphicHorizonUnit, maximumStratigraphicUnitsPerColumn> unusedUnits{};
-    std::array<HorizonPhysicalProperties, maximumStratigraphicUnitsPerColumn> unusedProperties{};
-    return evaluateColumnHorizonThermalProfileWithUnits(
-        state, columnIndex, surfaceTemperatureKelvin, crustTemperatureKelvin, surfaceLiquidFraction,
-        basalHeatFluxWattsPerSquareMeter, surfaceGravityMetersPerSecondSquared, unusedUnits, unusedProperties,
-        mantleTemperatureKelvin, lithosphereThicknessMeters);
-}
-
 } // namespace derivean::simulation::columnStratigraphy

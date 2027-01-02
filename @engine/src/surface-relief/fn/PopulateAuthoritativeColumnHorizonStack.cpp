@@ -1,7 +1,7 @@
 #include "surface-relief/fn/SampleStratifiedContinuumColumnInput.hpp"
 
 #include "brittle-discontinuity/fn/EvaluateBrittleDiscontinuityField.hpp"
-#include "mesoscale-incision/constant/MesoscaleIncisionConstants.hpp"
+#include "column-stratigraphy/constant/ColumnStratigraphyConstants.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "regional-landscape/service/RegionalLandscapeCache.hpp"
 #include "stratified-continuum/fn/EvaluateSolidMixtureProperties.hpp"
@@ -62,7 +62,7 @@ void unpackDisaggregatedHorizonsIntoInput(const stratigraphicSubgrid::Stratigrap
             coarseClastic,
             fineClastic,
             std::max(0.0, source.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter) *
-                mesoscaleIncision::carbonateMineralMassPerCarbonDioxideMass,
+                simulation::columnStratigraphy::stoichiometricCarbonateMassPerCarbonDioxideMass,
             std::max(0.0, source.evaporiteMassPerAreaKilogramsPerSquareMeter),
             ironMass,
         };

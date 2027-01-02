@@ -33,9 +33,6 @@ void applyBlockPostSmoothAndUnscaleToDouble(const ScaledFloatTangentBlockMatrix&
                                             std::span<const double> residualForInnerProduct = {},
                                             std::vector<double>* chunkInnerProductSumsOut = nullptr);
 
-void computeBlockResidual(const ScaledFloatTangentBlockMatrix& matrix, std::span<const float> rightHandSide,
-                          std::span<const float> solution, std::span<float> residualOut, core::WorkQueue* workQueue);
-
 // Fused fine residual + SO(2)-rotated restriction + optional coarse parallel pre-smooth (zero-init) in a single
 // WorkQueue barrier, eliminating intermediate residual buffers and 1-2 extra barriers per multigrid level.
 void computeResidualRestrictAndPreSmooth(const ScaledFloatTangentBlockMatrix& fineMatrix,

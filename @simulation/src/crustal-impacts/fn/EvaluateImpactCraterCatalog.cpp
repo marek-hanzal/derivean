@@ -161,14 +161,6 @@ ImpactCraterSample evaluateImpactCraterBandsAtDirection(
     return sample;
 }
 
-ImpactCraterSample evaluateMacroAndBandZeroImpactCratersAtDirection(
-    const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, const ImpactCraterCatalog& catalog,
-    const ImpactCraterSpatialIndex& spatialIndex, const core::Vector3Double& unitDirection,
-    std::uint32_t nearestCellIndex, bool computeTangentSlopes, bool elevationOnly) noexcept {
-    return evaluateImpactCraterBandsAtDirection(surfaceGrid, catalog, spatialIndex, unitDirection, nearestCellIndex, 1U,
-                                                false, computeTangentSlopes, elevationOnly);
-}
-
 ImpactCraterSample evaluateImpactCraterCatalogAtDirection(
     const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, const ImpactCraterCatalog& catalog,
     const ImpactCraterSpatialIndex& spatialIndex, const core::Vector3Double& unitDirection,

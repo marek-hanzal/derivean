@@ -201,18 +201,4 @@ CraterProfileEvaluation evaluateObliqueImpactCraterProfileWithGeometry(const Imp
     return evaluation;
 }
 
-CraterProfileEvaluation evaluateObliqueImpactCraterProfile(const ImpactCraterRecord& crater, double downrangeMeters,
-                                                           double crossrangeMeters,
-                                                           double surfaceGravityMetersPerSecondSquared) noexcept {
-    const PreparedObliqueCraterGeometry geometry =
-        prepareObliqueCraterGeometry(crater, surfaceGravityMetersPerSecondSquared);
-    return evaluateObliqueImpactCraterProfileWithGeometry(crater, geometry, downrangeMeters, crossrangeMeters,
-                                                          surfaceGravityMetersPerSecondSquared);
-}
-
-CraterProfileEvaluation evaluateImpactCraterProfile(const ImpactCraterRecord& crater, double radialDistanceMeters,
-                                                    double surfaceGravityMetersPerSecondSquared) noexcept {
-    return evaluateObliqueImpactCraterProfile(crater, radialDistanceMeters, 0.0, surfaceGravityMetersPerSecondSquared);
-}
-
 } // namespace derivean::simulation::crustalImpacts

@@ -42,9 +42,6 @@ void evaluateJonswapSeaState(double equivalentWindSpeedMetersPerSecond, double f
                                                   double peakAngularFrequencyRadiansPerSecond,
                                                   double peakEnhancementGamma) noexcept;
 
-// Finite-depth Stokes (1847) 2nd-order harmonic factor chi(kd) = cosh(kd) * (2 + cosh(2*kd)) / (2 * sinh(kd)^3).
-[[nodiscard]] double evaluateStokesSecondOrderFactor(double dimensionlessDepth) noexcept;
-
 void evaluateShallowBandShoalingAndStokes(double localWavenumberRadiansPerMeter, double waterDepthMeters,
                                           double& shoalingGainOut, double& stokesFactorOut) noexcept;
 

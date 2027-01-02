@@ -13,21 +13,6 @@
 
 namespace derivean::simulation::surfaceFlow::detail {
 
-void sortCompressedRowEntries(std::uint32_t* neighborCells, double* neighborWeights, std::size_t count) noexcept {
-    for (std::size_t index = 1U; index < count; ++index) {
-        const std::uint32_t keyCell = neighborCells[index];
-        const double keyWeight = neighborWeights[index];
-        std::size_t position = index;
-        while (position > 0U && neighborCells[position - 1U] > keyCell) {
-            neighborCells[position] = neighborCells[position - 1U];
-            neighborWeights[position] = neighborWeights[position - 1U];
-            --position;
-        }
-        neighborCells[position] = keyCell;
-        neighborWeights[position] = keyWeight;
-    }
-}
-
 double sumSurfaceFlowChunkPartials(std::span<const double> chunkPartials) noexcept {
     // Strict ordered reduction across fixed chunks guarantees bitwise 1T == NT equality.
     world::CompensatedSum total{};

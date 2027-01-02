@@ -178,13 +178,6 @@ std::expected<ColumnImpactStepSummary, std::string> applyIncomingColumnBolides(
     return applyIncomingColumnBolidesInternal(columns, interval, newlyCreatedOut, cancellation, workQueue, true);
 }
 
-std::expected<ColumnImpactStepSummary, std::string> applyIncomingColumnBolidesToCandidate(
-    planetColumns::PlanetColumns& candidateColumns, const time::PhysicalInterval& interval,
-    NewlyCreatedMacroCraters* newlyCreatedOut, std::stop_token cancellation, core::WorkQueue* workQueue) {
-    return applyIncomingColumnBolidesInternal(candidateColumns, interval, newlyCreatedOut, cancellation, workQueue,
-                                              false);
-}
-
 std::expected<ColumnImpactStepSummary, std::string> applyBolideImpactEventsToCandidate(
     planetColumns::PlanetColumns& candidateColumns, std::span<const crustalImpacts::PhysicalBolideImpactEvent> events,
     NewlyCreatedMacroCraters* newlyCreatedOut, std::stop_token cancellation, core::WorkQueue* workQueue) {

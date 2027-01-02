@@ -102,28 +102,6 @@ namespace {
 
 } // namespace
 
-double computeTurbulentMagmaConvectivePrefactor(double thermalConductivityWattsPerMeterKelvin,
-                                                double densityKilogramsPerCubicMeter,
-                                                double specificHeatCapacityJoulesPerKilogramKelvin,
-                                                double thermalExpansionCoefficientPerKelvin,
-                                                double surfaceGravityMetersPerSecondSquared,
-                                                double temperatureKelvin) noexcept {
-    const double basePrefactor = detail::computeTurbulentMagmaConvectiveBasePrefactor(
-        thermalConductivityWattsPerMeterKelvin, densityKilogramsPerCubicMeter,
-        specificHeatCapacityJoulesPerKilogramKelvin, thermalExpansionCoefficientPerKelvin,
-        surfaceGravityMetersPerSecondSquared);
-    return evaluateTurbulentMagmaConvectivePrefactorFromBase(basePrefactor, temperatureKelvin);
-}
-
-double solveTurbulentMagmaBoundaryTemperatureDropKelvin(double interiorTemperatureKelvin,
-                                                        double turbulentConvectivePrefactor, double effectiveEmissivity,
-                                                        double downwellingFluxWattsPerSquareMeter) noexcept {
-    const double cubeRootDrop =
-        solveTurbulentMagmaBoundaryCubeRootDrop(interiorTemperatureKelvin, turbulentConvectivePrefactor,
-                                                effectiveEmissivity, downwellingFluxWattsPerSquareMeter);
-    return std::max(minimumTurbulentBoundaryTemperatureDropKelvin, cubeRootDrop * cubeRootDrop * cubeRootDrop);
-}
-
 namespace detail {
 
 CoupledColumnConductances evaluateCoupledColumnThermalConductancesPrepared(
@@ -181,31 +159,6 @@ CoupledColumnConductances evaluateCoupledColumnThermalConductancesPrepared(
         .surfaceConductanceWattsPerSquareMeterKelvin = surfaceConductance,
         .mantleCrustConductanceWattsPerSquareMeterKelvin = mantleCrustConductancePerArea,
     };
-}
-
-CoupledColumnConductances evaluateCoupledColumnThermalConductances(
-    const ImplicitTwoNodeParameters& parameters, double crustMeltMobility, double mantleMeltMobility,
-    double referenceCrustTemperatureKelvin, double referenceMantleTemperatureKelvin,
-    double crustSpecificHeatCapacityJoulesPerKilogramKelvin, double mantleSpecificHeatCapacityJoulesPerKilogramKelvin,
-    double effectiveEmissivity, double totalDownwellingFluxWattsPerSquareMeter) noexcept {
-    PreparedImplicitTwoNodeContext context = prepareImplicitTwoNodeContext(parameters, false);
-    context.effectiveEmissivity = effectiveEmissivity;
-    if (crustMeltMobility > minimumTurbulentMagmaConvectionMobility) {
-        context.crustTurbulentConvectiveBasePrefactor = computeTurbulentMagmaConvectiveBasePrefactor(
-            parameters.crustConductivityWattsPerMeterKelvin,
-            planetColumns::referenceBasaltDensityKilogramsPerCubicMeter,
-            crustSpecificHeatCapacityJoulesPerKilogramKelvin, planetColumns::mantleThermalExpansionCoefficientPerKelvin,
-            parameters.surfaceGravityMetersPerSecondSquared);
-        context.mantleTurbulentConvectiveBasePrefactor = computeTurbulentMagmaConvectiveBasePrefactor(
-            planetColumns::mantleThermalConductivityWattsPerMeterKelvin,
-            planetColumns::referenceMantleDensityKilogramsPerCubicMeter,
-            mantleSpecificHeatCapacityJoulesPerKilogramKelvin,
-            planetColumns::mantleThermalExpansionCoefficientPerKelvin, parameters.surfaceGravityMetersPerSecondSquared);
-        context.hasTurbulentPrefactors = true;
-    }
-    return evaluateCoupledColumnThermalConductancesPrepared(
-        parameters, context, crustMeltMobility, mantleMeltMobility, referenceCrustTemperatureKelvin,
-        referenceMantleTemperatureKelvin, totalDownwellingFluxWattsPerSquareMeter);
 }
 
 } // namespace detail

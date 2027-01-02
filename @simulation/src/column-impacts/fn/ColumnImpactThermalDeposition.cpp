@@ -18,33 +18,6 @@
 #include <vector>
 
 namespace derivean::simulation::columnImpacts {
-namespace {
-
-void depositWeightedColumnShockHeat(planetColumns::PlanetColumns& columns, std::uint32_t hostCell,
-                                    double transientCraterDiameterMeters, double totalThermalEnergyJoules,
-                                    std::span<const std::uint32_t> targetCells, std::span<const double> targetWeights,
-                                    double totalWeightSum) noexcept {
-    if (!(totalThermalEnergyJoules > 0.0)) {
-        return;
-    }
-    if (targetCells.empty() || !(totalWeightSum > 0.0)) {
-        depositShockHeatConservativelyOnCell(columns, hostCell, totalThermalEnergyJoules,
-                                             transientCraterDiameterMeters);
-        return;
-    }
-    double remainingHeat = totalThermalEnergyJoules;
-    const std::size_t lastIndex = targetCells.size() - 1U;
-    for (std::size_t slot = 0U; slot <= lastIndex; ++slot) {
-        const std::uint32_t cellIndex = targetCells[slot];
-        const double share = targetWeights[slot] / totalWeightSum;
-        const double heatShare =
-            (slot == lastIndex) ? remainingHeat : std::min(remainingHeat, totalThermalEnergyJoules * share);
-        remainingHeat -= heatShare;
-        depositShockHeatConservativelyOnCell(columns, cellIndex, heatShare, transientCraterDiameterMeters);
-    }
-}
-
-} // namespace
 
 void refreshColumnThermalStateAfterImpact(planetColumns::PlanetColumns& columns, std::uint32_t cellIndex,
                                           double crustShockHeatAddedJoules,
@@ -221,24 +194,6 @@ void depositResolvedBasinCombinedThermalEnergy(planetColumns::PlanetColumns& col
         depositShockHeatConservativelyOnCell(columns, targetCell, combinedEnergyJoules,
                                              response.transientCraterDiameterMeters);
     }
-}
-
-void depositResolvedBasinShockHeat(planetColumns::PlanetColumns& columns, std::uint32_t hostCell,
-                                   const crustalImpacts::BolideImpactSurfaceResponse& response,
-                                   double shockThermalEnergyJoules, const ColumnImpactApplicationWorkspace& workspace,
-                                   double meltWeightSum) noexcept {
-    depositWeightedColumnShockHeat(columns, hostCell, response.transientCraterDiameterMeters, shockThermalEnergyJoules,
-                                   workspace.meltCells, workspace.meltWeights, meltWeightSum);
-}
-
-void depositResolvedBasinFallbackHeat(planetColumns::PlanetColumns& columns, std::uint32_t hostCell,
-                                      const crustalImpacts::BolideImpactSurfaceResponse& response,
-                                      double fallbackThermalEnergyJoules,
-                                      const ColumnImpactApplicationWorkspace& workspace,
-                                      double accretionWeightSum) noexcept {
-    depositWeightedColumnShockHeat(columns, hostCell, response.transientCraterDiameterMeters,
-                                   fallbackThermalEnergyJoules, workspace.accretionCells, workspace.accretionWeights,
-                                   accretionWeightSum);
 }
 
 } // namespace derivean::simulation::columnImpacts

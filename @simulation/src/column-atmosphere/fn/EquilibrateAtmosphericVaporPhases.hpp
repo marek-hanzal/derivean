@@ -21,11 +21,6 @@ struct WaterVaporEquilibriumResult {
     double condensedWaterMassChangeKilograms = 0.0;
 };
 
-struct SilicateVaporEquilibriumResult {
-    double targetSilicateVaporMassKilograms = 0.0;
-    double requestedCrustBasaltMassDeltaKilograms = 0.0;
-};
-
 struct CoupledRadiativeVaporCeilingResult {
     double effectiveWaterVaporMassKilograms = 0.0;
     double effectiveSilicateVaporMassKilograms = 0.0;
@@ -121,60 +116,6 @@ struct CoupledRadiativeVaporCeilingResult {
                 -evaporatedMass};
     }
     return {currentWaterVaporMassKilograms, currentCondensedWaterMassKilograms, 0.0};
-}
-
-// Evaluates Dalton silicate rock-vapor <-> basalt crust coexistence target and requested signed basalt mass delta
-// (positive = silicate rain onto crust; negative = vaporization from crust above 2200 K).
-[[nodiscard]] inline SilicateVaporEquilibriumResult computeDaltonSilicateVaporEquilibrium(
-    double currentSilicateVaporMassKilograms, double availableCrustBasaltMassKilograms, double waterVaporMassKilograms,
-    double carbonDioxideMassKilograms, double nitrogenMassKilograms, double temperatureKelvin,
-    double surfaceAreaSquareMeters, double surfaceGravityMetersPerSecondSquared,
-    double oxygenMassKilograms = 0.0) noexcept {
-    const double silicateSaturationPressure = computeSilicateSaturationVaporPressurePascals(temperatureKelvin);
-    const double desiredSilicateVaporMass = computeDaltonSaturatedSilicateVaporMassKilograms(
-        waterVaporMassKilograms, carbonDioxideMassKilograms, nitrogenMassKilograms, silicateSaturationPressure,
-        surfaceAreaSquareMeters, surfaceGravityMetersPerSecondSquared, oxygenMassKilograms);
-    const double targetSilicateVaporMass =
-        std::min(desiredSilicateVaporMass, maximumSilicateVaporCrustMassFraction *
-                                               (availableCrustBasaltMassKilograms + currentSilicateVaporMassKilograms));
-    if (currentSilicateVaporMassKilograms > targetSilicateVaporMass) {
-        return {targetSilicateVaporMass, currentSilicateVaporMassKilograms - targetSilicateVaporMass};
-    }
-    if (targetSilicateVaporMass > currentSilicateVaporMassKilograms && temperatureKelvin > 2200.0 &&
-        availableCrustBasaltMassKilograms > 0.0) {
-        const double actualVaporized =
-            std::min(targetSilicateVaporMass - currentSilicateVaporMassKilograms,
-                     maximumSilicateVaporCrustMassFraction * availableCrustBasaltMassKilograms);
-        return {currentSilicateVaporMassKilograms + actualVaporized, -actualVaporized};
-    }
-    return {currentSilicateVaporMassKilograms, 0.0};
-}
-
-// Equilibrates H2O and silicate vapor phases on a trial PlanetAtmosphereState without mutating column arrays.
-// Places the combined post-equilibrium condensed H2O reserve (buffer + spatialSurfaceWaterMassKilograms) into
-// trialAtmosphere.condensedSurfaceWaterMassKilograms so callers evaluate trial enthalpy with zero double-counting.
-[[nodiscard]] inline double equilibrateTrialAtmosphereVaporPhases(
-    PlanetAtmosphereState& trialAtmosphere, double availableCrustBasaltMassKilograms, double temperatureKelvin,
-    double surfaceAreaSquareMeters, double surfaceGravityMetersPerSecondSquared,
-    double spatialSurfaceWaterMassKilograms = 0.0) noexcept {
-    const GasColumnInventory dryGasInventory = computeDryGasColumnInventory(
-        trialAtmosphere.atmosphericCarbonDioxideMassKilograms, trialAtmosphere.atmosphericNitrogenMassKilograms,
-        trialAtmosphere.atmosphericSilicateVaporMassKilograms, trialAtmosphere.atmosphericOxygenMassKilograms);
-    const double totalInitialCondensedWater = std::max(0.0, trialAtmosphere.condensedSurfaceWaterMassKilograms) +
-                                              std::max(0.0, spatialSurfaceWaterMassKilograms);
-    const WaterVaporEquilibriumResult waterEquilibrium =
-        equilibrateDaltonWaterVaporPhase(trialAtmosphere.atmosphericWaterVaporMassKilograms, totalInitialCondensedWater,
-                                         dryGasInventory, computeWaterSaturationVaporPressurePascals(temperatureKelvin),
-                                         surfaceAreaSquareMeters, surfaceGravityMetersPerSecondSquared);
-    trialAtmosphere.atmosphericWaterVaporMassKilograms = waterEquilibrium.atmosphericWaterVaporMassKilograms;
-    trialAtmosphere.condensedSurfaceWaterMassKilograms = waterEquilibrium.condensedSurfaceWaterMassKilograms;
-    const SilicateVaporEquilibriumResult silicateEquilibrium = computeDaltonSilicateVaporEquilibrium(
-        trialAtmosphere.atmosphericSilicateVaporMassKilograms, availableCrustBasaltMassKilograms,
-        trialAtmosphere.atmosphericWaterVaporMassKilograms, trialAtmosphere.atmosphericCarbonDioxideMassKilograms,
-        trialAtmosphere.atmosphericNitrogenMassKilograms, temperatureKelvin, surfaceAreaSquareMeters,
-        surfaceGravityMetersPerSecondSquared, trialAtmosphere.atmosphericOxygenMassKilograms);
-    trialAtmosphere.atmosphericSilicateVaporMassKilograms = silicateEquilibrium.targetSilicateVaporMassKilograms;
-    return silicateEquilibrium.requestedCrustBasaltMassDeltaKilograms;
 }
 
 // Evaluates instantaneous coupled Dalton Clausius-Clapeyron vapor ceilings for radiative transfer (1 pass when no

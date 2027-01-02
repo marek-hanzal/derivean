@@ -19,17 +19,6 @@ inline constexpr double waterBulkPartitionCoefficient = 0.01;
 inline constexpr double referenceHydrousPartialMeltFraction = 0.15;
 inline constexpr double maximumHydrousSolidusDepressionKelvin = 380.0;
 
-// Computes bulk water concentration in weight percent: 100 * m_water / m_rock.
-// Returns exact 0.0 whenever waterMassKilograms <= 0 or rockMassKilograms <= 0.
-[[nodiscard]] inline double computeBulkWaterWeightPercent(double waterMassKilograms,
-                                                          double rockMassKilograms) noexcept {
-    if (!std::isfinite(waterMassKilograms) || !std::isfinite(rockMassKilograms) || !(waterMassKilograms > 0.0) ||
-        !(rockMassKilograms > 0.0)) {
-        return 0.0;
-    }
-    return 100.0 * (waterMassKilograms / rockMassKilograms);
-}
-
 // Evaluates Katz, Spiegelman & Langmuir (2003, Eq. 17) silicate-melt H2O saturation concentration [wt%] at pressure
 // P > 0 [GPa]: X_sat(P) = 12 * P^0.60 + P. Returns 0.0 whenever pressureGigaPascals <= 0.0.
 [[nodiscard]] inline double computeMeltWaterSaturationWeightPercent(double pressureGigaPascals) noexcept {

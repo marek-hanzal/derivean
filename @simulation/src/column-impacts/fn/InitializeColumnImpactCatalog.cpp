@@ -7,7 +7,7 @@
 
 namespace derivean::simulation::columnImpacts {
 
-void initializeColumnImpactCatalog(planetColumns::PlanetColumns& columns) noexcept {
+void initializeColumnImpactCatalog(planetColumns::PlanetColumns& columns) {
     if (!columns.grid || columns.columnCount() == 0U) {
         return;
     }
@@ -35,19 +35,6 @@ void initializeColumnImpactCatalog(planetColumns::PlanetColumns& columns) noexce
         catalog.cellMaterialOriginY[cellIndex] = static_cast<float>(direction.coordinateY);
         catalog.cellMaterialOriginZ[cellIndex] = static_cast<float>(direction.coordinateZ);
     }
-}
-
-std::vector<std::int64_t> listExactBolideArrivalWholeSeconds(const planetColumns::PlanetColumns& columns,
-                                                             const time::PhysicalInterval& interval) {
-    const auto events = generateColumnBolideEventsInInterval(columns, interval);
-    std::vector<std::int64_t> arrivalWholeSeconds;
-    arrivalWholeSeconds.reserve(events.size());
-    for (const auto& event : events) {
-        if (arrivalWholeSeconds.empty() || arrivalWholeSeconds.back() != event.impactWholeSeconds) {
-            arrivalWholeSeconds.push_back(event.impactWholeSeconds);
-        }
-    }
-    return arrivalWholeSeconds;
 }
 
 } // namespace derivean::simulation::columnImpacts
