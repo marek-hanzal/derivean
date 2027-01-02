@@ -2,15 +2,23 @@
 #include "runner/fn/RunGpuSmokeBenchmark.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
+#include "pipeline-cache/fn/PipelineCacheHashing.hpp"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
+#include <exception>
+#include <filesystem>
+#include <string>
+#include <system_error>
 
-int main(int argumentCount, char** argumentValues) {
+namespace {
+
+int runGpuSmokeTestProcess(int argumentCount, char** argumentValues) {
     using namespace derivean;
     std::array<const char*, 32U> onlySuites{};
     std::size_t onlySuiteCount = 0U;
@@ -47,6 +55,27 @@ int main(int argumentCount, char** argumentValues) {
         return 1;
     }
 
+    const auto uniqueTestToken =
+        static_cast<unsigned long long>(std::chrono::steady_clock::now().time_since_epoch().count());
+    const std::filesystem::path isolatedPipelineCacheDirectory =
+        std::filesystem::temp_directory_path() /
+        ("derivean-gpu-tests-pipeline-cache-" + std::to_string(uniqueTestToken));
+
+    struct ScopedIsolatedPipelineCacheDirectory {
+        std::filesystem::path directoryPath;
+
+        explicit ScopedIsolatedPipelineCacheDirectory(std::filesystem::path directory)
+            : directoryPath(std::move(directory)) {
+            derivean::render::pipelineCache::setProcessDefaultPipelineCacheDirectoryOverride(directoryPath);
+        }
+
+        ~ScopedIsolatedPipelineCacheDirectory() {
+            derivean::render::pipelineCache::setProcessDefaultPipelineCacheDirectoryOverride(std::nullopt);
+            std::error_code removeError;
+            std::filesystem::remove_all(directoryPath, removeError);
+        }
+    } isolatedCacheGuard(isolatedPipelineCacheDirectory);
+
     render::device::GraphicsDevice graphicsDevice;
     if (!graphicsDevice.initialize(hiddenWindow)) {
         if (hiddenWindow) {
@@ -70,4 +99,18 @@ int main(int argumentCount, char** argumentValues) {
     }
     SDL_Quit();
     return passed ? 0 : 1;
+}
+
+} // namespace
+
+int main(int argumentCount, char** argumentValues) {
+    try {
+        return runGpuSmokeTestProcess(argumentCount, argumentValues);
+    } catch (const std::exception& failure) {
+        std::fprintf(stderr, "[test-gpu] Unhandled exception: %s\n", failure.what());
+        return 1;
+    } catch (...) {
+        std::fprintf(stderr, "[test-gpu] Unhandled unknown exception.\n");
+        return 1;
+    }
 }

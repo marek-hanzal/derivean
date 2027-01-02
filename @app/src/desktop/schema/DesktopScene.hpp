@@ -1,5 +1,6 @@
 #pragma once
 
+#include "pipeline-cache/service/PipelinePrewarmScheduler.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
@@ -30,11 +31,13 @@ struct DesktopScene {
     render::world::SpaceSkyTextures skyTextures;
     render::world::ThermalGlobeStorageBuffers globeBuffers;
     render::world::PlanetSurfaceRenderer surfaceRenderer;
+    render::pipelineCache::PipelinePrewarmScheduler pipelinePrewarmScheduler;
     bool renderResourcesInitialized = false;
     bool hasLastSurfaceSubmissionClock = false;
     std::chrono::steady_clock::time_point lastSurfaceSubmissionClock{};
 
     void releaseRenderResources() noexcept {
+        pipelinePrewarmScheduler.cancelAndWait();
         planet.setLiveMesoInspectionSamplerProvider({});
         surfaceRenderer.release();
         globeBuffers.release();

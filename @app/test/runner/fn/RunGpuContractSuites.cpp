@@ -51,6 +51,7 @@ constexpr GpuContractSuite suites[]{
     {"virtual-shadow-maps", "virtualShadowMaps", runDeviceContract<verifyVirtualShadowMapsGpu>},
     {"filmic-post-process", "filmicPostProcess", runDeviceContract<verifyFilmicPostProcessGpu>},
     {"temporal-super-resolution", "temporalSuperResolution", runDeviceContract<verifyTemporalSuperResolutionGpu>},
+    {"pipeline-cache-prewarm", "pipelineCachePrewarm", runDeviceContract<verifyPipelineCacheAndPrewarmGpu>},
 };
 
 } // namespace

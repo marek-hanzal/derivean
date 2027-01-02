@@ -1,6 +1,10 @@
 #pragma once
 
+#include "device/fn/CachedPipelineRegistryHelpers.hpp"
 #include "device/schema/ShaderLoadSpecification.hpp"
+#include "pipeline-cache/schema/BinaryPipelineCacheLoadStatus.hpp"
+#include "pipeline-cache/schema/PipelineCacheTelemetry.hpp"
+#include "pipeline-cache/service/BinaryPipelineCache.hpp"
 #include "resource/schema/EmbeddedComputePipelineSpecification.hpp"
 #include "string-identifier/schema/CompileTimeStringIdentifier.hpp"
 #include "string-identifier/schema/StringIdentifier.hpp"
@@ -8,16 +12,18 @@
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_gpu.h>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <mutex>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace derivean::render::device {
 
 // RAII owner for the native SDL_GPUDevice, window claim, depth render target, samplers,
-// and device-lifetime graphics pipeline cache.
+// thread-safe single-flight pipeline cache, and persistent binary pipeline cache state.
 class GraphicsDevice {
   public:
     GraphicsDevice() = default;
@@ -26,7 +32,8 @@ class GraphicsDevice {
     GraphicsDevice(const GraphicsDevice&) = delete;
     GraphicsDevice& operator=(const GraphicsDevice&) = delete;
 
-    bool initialize(SDL_Window* window, bool enableGpuValidation = false);
+    bool initialize(SDL_Window* window, bool enableGpuValidation = false,
+                    const pipelineCache::BinaryPipelineCacheConfiguration& cacheConfiguration = {});
     void shutdown() noexcept;
     void releaseMismatchedDepth(std::uint32_t widthPixels, std::uint32_t heightPixels) noexcept;
     [[nodiscard]] SDL_GPUTexture* prepareDepthTarget(
@@ -51,6 +58,24 @@ class GraphicsDevice {
 
     SDL_GPUTexture* createTextureRgba8(const std::uint8_t* pixelData, std::uint32_t widthPixels,
                                        std::uint32_t heightPixels) const;
+
+    void registerPreShutdownHook(void (*preShutdownCallback)(void*) noexcept, void* preShutdownContext) const noexcept;
+    void clearPreShutdownHook() const noexcept;
+    bool flushBinaryPipelineCacheToDisk() const;
+    void recordFirstSurfaceFrameCompilation(std::uint64_t compiledPipelineCount,
+                                            double compileStutterMilliseconds) const noexcept;
+
+    [[nodiscard]] pipelineCache::PipelineCompilationSnapshot pipelineCompilationSnapshot() const noexcept {
+        return binaryPipelineCache_.compilationSnapshot();
+    }
+
+    [[nodiscard]] pipelineCache::PipelineCacheTelemetry pipelineCacheTelemetry() const noexcept {
+        return binaryPipelineCache_.snapshotTelemetry();
+    }
+
+    [[nodiscard]] const pipelineCache::BinaryPipelineCache& binaryPipelineCache() const noexcept {
+        return binaryPipelineCache_;
+    }
 
     SDL_GPUDevice* deviceHandle() const noexcept {
         return gpuDevice_;
@@ -95,6 +120,9 @@ class GraphicsDevice {
     }
 
   private:
+    [[nodiscard]] SDL_GPUComputePipeline* acquireCachedComputePipelineInternal(
+        const terrain::EmbeddedComputePipelineSpecification& specification, bool isTerrainBundle) const;
+
     SDL_Window* window_ = nullptr;
     SDL_GPUDevice* gpuDevice_ = nullptr;
     SDL_GPUTextureFormat swapchainFormat_ = SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
@@ -105,13 +133,31 @@ class GraphicsDevice {
     std::uint32_t depthHeightPixels_ = 0;
     bool gpuValidationEnabled_ = false;
 
+    mutable std::mutex preShutdownHookMutex_;
+    mutable void (*preShutdownCallback_)(void*) noexcept = nullptr;
+    mutable void* preShutdownContext_ = nullptr;
+
+    mutable pipelineCache::BinaryPipelineCache binaryPipelineCache_;
+
+    mutable std::mutex shaderDigestCacheMutex_;
+    mutable std::unordered_map<engine::stringIdentifier::StringIdentifier, detail::EmbeddedShaderDigestRecord,
+                               engine::stringIdentifier::StringIdentifierHash>
+        shaderDigestCache_;
+
     mutable std::mutex pipelineCacheMutex_;
+    mutable std::condition_variable pipelineCacheCondition_;
     mutable std::unordered_map<engine::stringIdentifier::StringIdentifier, SDL_GPUGraphicsPipeline*,
                                engine::stringIdentifier::StringIdentifierHash>
         graphicsPipelineCache_;
+    mutable std::unordered_set<engine::stringIdentifier::StringIdentifier,
+                               engine::stringIdentifier::StringIdentifierHash>
+        inFlightGraphicsPipelineKeys_;
     mutable std::unordered_map<engine::stringIdentifier::StringIdentifier, SDL_GPUComputePipeline*,
                                engine::stringIdentifier::StringIdentifierHash>
         computePipelineCache_;
+    mutable std::unordered_set<engine::stringIdentifier::StringIdentifier,
+                               engine::stringIdentifier::StringIdentifierHash>
+        inFlightComputePipelineKeys_;
 };
 
 } // namespace derivean::render::device

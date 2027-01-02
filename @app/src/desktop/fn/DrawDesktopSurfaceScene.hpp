@@ -54,10 +54,21 @@ namespace derivean::application {
                                                          frame.surface.thermalCycleActive);
     const double surfaceRadiusMeters = frame.status.snapshot ? frame.status.snapshot->reference.meanSurfaceRadiusMeters
                                                              : frame.surfaceMap->meanSurfaceRadiusMeters;
+    const render::pipelineCache::PipelineCompilationSnapshot compilationBeforeDraw =
+        graphicsDevice.pipelineCompilationSnapshot();
     const bool drawn = scene.surfaceRenderer.draw(
         commands, screen, depthTarget, scene.skyTextures, frame.surface.explorer, surfaceRadiusMeters,
         static_cast<float>(frame.aspectRatio), frame.spaceSky, frame.surface.relief.get(), options);
     if (drawn) {
+        const render::pipelineCache::PipelineCompilationSnapshot compilationAfterDraw =
+            graphicsDevice.pipelineCompilationSnapshot();
+        const std::uint64_t compiledPipelineDelta =
+            compilationAfterDraw.totalCompiledPipelineCount - compilationBeforeDraw.totalCompiledPipelineCount;
+        const double compileStutterMilliseconds =
+            static_cast<double>(compilationAfterDraw.totalCompilationNanoseconds -
+                                compilationBeforeDraw.totalCompilationNanoseconds) *
+            1.0e-6;
+        graphicsDevice.recordFirstSurfaceFrameCompilation(compiledPipelineDelta, compileStutterMilliseconds);
         const auto surfaceTelemetry = scene.surfaceRenderer.telemetry();
         const auto& fluidRenderer = scene.surfaceRenderer.gpuFluidRenderer();
         scene.planet.recordSurfaceRenderStatistics(SurfaceRenderStatistics{

@@ -1,48 +1,27 @@
+// Cohesive RAII lifecycle & thread-safe single-flight pipeline registry for SDL_GPUDevice (351 lines).
 #include "device/service/GraphicsDevice.hpp"
 
 #include "device/fn/CreateEmbeddedShaders.hpp"
 #include "device/fn/UploadDeviceResources.hpp"
+#include "pipeline-cache/fn/PipelineCacheHashing.hpp"
+#include "resource/fn/EmbeddedResources.hpp"
+#include "resource/fn/EmbeddedTerrainResources.hpp"
 #include "resource/fn/TerrainComputePipelineLoading.hpp"
 #include "string-identifier/fn/DebugStringIdentifierRegistry.hpp"
 #include "string-identifier/fn/StringIdentifierOperations.hpp"
 
 #include <cstdio>
+#include <utility>
 
 namespace derivean::render::device {
-
 namespace {
 
 inline constexpr engine::stringIdentifier::StringIdentifier terrainComputePipelineNamespaceIdentifier =
     engine::stringIdentifier::makeCompileTimeStringIdentifier("terrain:");
-
-template <typename PipelineType, typename BuilderCallback, typename ReleaserCallback>
-[[nodiscard]] PipelineType* acquireCachedDevicePipeline(
-    std::mutex& cacheMutex,
-    std::unordered_map<engine::stringIdentifier::StringIdentifier, PipelineType*,
-                       engine::stringIdentifier::StringIdentifierHash>& cache,
-    engine::stringIdentifier::StringIdentifier cacheKey, BuilderCallback&& buildPipeline,
-    ReleaserCallback&& releasePipeline) {
-    {
-        std::scoped_lock lock(cacheMutex);
-        const auto existing = cache.find(cacheKey);
-        if (existing != cache.end()) {
-            return existing->second;
-        }
-    }
-
-    PipelineType* compiledPipeline = buildPipeline();
-    if (compiledPipeline == nullptr) {
-        return nullptr;
-    }
-
-    std::scoped_lock lock(cacheMutex);
-    const auto [iterator, inserted] = cache.emplace(cacheKey, compiledPipeline);
-    if (!inserted) {
-        releasePipeline(compiledPipeline);
-        return iterator->second;
-    }
-    return compiledPipeline;
-}
+inline constexpr engine::stringIdentifier::StringIdentifier renderShaderDigestNamespaceIdentifier =
+    engine::stringIdentifier::makeCompileTimeStringIdentifier("render-digest:");
+inline constexpr engine::stringIdentifier::StringIdentifier terrainShaderDigestNamespaceIdentifier =
+    engine::stringIdentifier::makeCompileTimeStringIdentifier("terrain-digest:");
 
 } // namespace
 
@@ -50,7 +29,8 @@ GraphicsDevice::~GraphicsDevice() {
     shutdown();
 }
 
-bool GraphicsDevice::initialize(SDL_Window* window, bool enableGpuValidation) {
+bool GraphicsDevice::initialize(SDL_Window* window, bool enableGpuValidation,
+                                const pipelineCache::BinaryPipelineCacheConfiguration& cacheConfiguration) {
     window_ = window;
     gpuValidationEnabled_ = false;
     gpuDevice_ = SDL_CreateGPUDevice(embeddedGpuShaderFormat, enableGpuValidation, nullptr);
@@ -88,28 +68,71 @@ bool GraphicsDevice::initialize(SDL_Window* window, bool enableGpuValidation) {
         return false;
     }
 
+    binaryPipelineCache_.initialize(gpuDevice_, embeddedGpuShaderFormat, cacheConfiguration);
     return true;
 }
 
+void GraphicsDevice::registerPreShutdownHook(void (*preShutdownCallback)(void*) noexcept,
+                                             void* preShutdownContext) const noexcept {
+    const std::scoped_lock lock(preShutdownHookMutex_);
+    preShutdownCallback_ = preShutdownCallback;
+    preShutdownContext_ = preShutdownContext;
+}
+
+void GraphicsDevice::clearPreShutdownHook() const noexcept {
+    const std::scoped_lock lock(preShutdownHookMutex_);
+    preShutdownCallback_ = nullptr;
+    preShutdownContext_ = nullptr;
+}
+
+bool GraphicsDevice::flushBinaryPipelineCacheToDisk() const {
+    return binaryPipelineCache_.flushToDisk();
+}
+
+void GraphicsDevice::recordFirstSurfaceFrameCompilation(std::uint64_t compiledPipelineCount,
+                                                        double compileStutterMilliseconds) const noexcept {
+    binaryPipelineCache_.recordFirstSurfaceFrameCompilation(compiledPipelineCount, compileStutterMilliseconds);
+}
+
 void GraphicsDevice::shutdown() noexcept {
+    void (*shutdownCallback)(void*) noexcept = nullptr;
+    void* shutdownContext = nullptr;
+    {
+        const std::scoped_lock lock(preShutdownHookMutex_);
+        shutdownCallback = std::exchange(preShutdownCallback_, nullptr);
+        shutdownContext = std::exchange(preShutdownContext_, nullptr);
+    }
+    if (shutdownCallback != nullptr) {
+        shutdownCallback(shutdownContext);
+    }
+
     if (gpuDevice_ == nullptr) {
         return;
     }
+    binaryPipelineCache_.shutdownAndFlush();
     SDL_WaitForGPUIdle(gpuDevice_);
     {
-        std::scoped_lock lock(pipelineCacheMutex_);
+        const std::scoped_lock lock(pipelineCacheMutex_);
         for (const auto& [cacheKey, graphicsPipeline] : graphicsPipelineCache_) {
+            static_cast<void>(cacheKey);
             if (graphicsPipeline != nullptr) {
                 SDL_ReleaseGPUGraphicsPipeline(gpuDevice_, graphicsPipeline);
             }
         }
         graphicsPipelineCache_.clear();
+        inFlightGraphicsPipelineKeys_.clear();
         for (const auto& [cacheKey, computePipeline] : computePipelineCache_) {
+            static_cast<void>(cacheKey);
             if (computePipeline != nullptr) {
                 SDL_ReleaseGPUComputePipeline(gpuDevice_, computePipeline);
             }
         }
         computePipelineCache_.clear();
+        inFlightComputePipelineKeys_.clear();
+    }
+    {
+        const std::scoped_lock lock(shaderDigestCacheMutex_);
+        shaderDigestCache_.clear();
     }
     if (depthTexture_ != nullptr) {
         SDL_ReleaseGPUTexture(gpuDevice_, depthTexture_);
@@ -171,7 +194,33 @@ SDL_GPUTexture* GraphicsDevice::prepareDepthTarget(std::uint32_t widthPixels, st
 }
 
 SDL_GPUShader* GraphicsDevice::createEmbeddedShader(const ShaderLoadSpecification& specification) const {
-    return createEmbeddedGraphicsShader(gpuDevice_, specification);
+    SDL_GPUShader* shaderHandle = createEmbeddedGraphicsShader(gpuDevice_, specification);
+    if (shaderHandle != nullptr) {
+        if (auto* const activeCapture = detail::currentThreadGraphicsHashCapture(); activeCapture != nullptr) {
+            const engine::stringIdentifier::StringIdentifier digestKey =
+                engine::stringIdentifier::combineStringIdentifiers(renderShaderDigestNamespaceIdentifier,
+                                                                   specification.resourcePath.identifier);
+            const detail::EmbeddedShaderDigestRecord digest = detail::resolveMemoizedEmbeddedShaderDigest(
+                shaderDigestCacheMutex_, shaderDigestCache_, digestKey,
+                findEmbeddedRenderResourceByIdentifier(specification.resourcePath.identifier));
+            const std::uint64_t stageLayoutHash = pipelineCache::computeGraphicsShaderStageLayoutHash64(
+                specification.resourcePath.identifier.value, specification.shaderStage, specification.samplerCount,
+                specification.storageTextureCount, specification.storageBufferCount, specification.uniformBufferCount);
+            if (specification.shaderStage == SDL_GPU_SHADERSTAGE_VERTEX) {
+                activeCapture->vertexContentHash64 =
+                    pipelineCache::combinePipelineCacheHashes(activeCapture->vertexContentHash64, digest.contentHash64);
+                activeCapture->vertexLayoutHash64 =
+                    pipelineCache::combinePipelineCacheHashes(activeCapture->vertexLayoutHash64, stageLayoutHash);
+            } else {
+                activeCapture->fragmentContentHash64 = pipelineCache::combinePipelineCacheHashes(
+                    activeCapture->fragmentContentHash64, digest.contentHash64);
+                activeCapture->fragmentLayoutHash64 =
+                    pipelineCache::combinePipelineCacheHashes(activeCapture->fragmentLayoutHash64, stageLayoutHash);
+            }
+            activeCapture->totalShaderByteCount += digest.byteCount;
+        }
+    }
+    return shaderHandle;
 }
 
 SDL_GPUComputePipeline* GraphicsDevice::createEmbeddedComputePipeline(
@@ -179,34 +228,67 @@ SDL_GPUComputePipeline* GraphicsDevice::createEmbeddedComputePipeline(
     return createEmbeddedGpuComputePipeline(gpuDevice_, specification);
 }
 
-SDL_GPUComputePipeline* GraphicsDevice::acquireCachedComputePipeline(
-    const terrain::EmbeddedComputePipelineSpecification& specification) const {
-    const engine::stringIdentifier::StringIdentifier cacheKey =
+SDL_GPUComputePipeline* GraphicsDevice::acquireCachedComputePipelineInternal(
+    const terrain::EmbeddedComputePipelineSpecification& specification, bool isTerrainBundle) const {
+    if (gpuDevice_ == nullptr) {
+        return nullptr;
+    }
+    const engine::stringIdentifier::StringIdentifier resourceIdentifier =
         engine::stringIdentifier::registerDebugStringIdentifier(specification.resourcePath);
-    return acquireCachedDevicePipeline<SDL_GPUComputePipeline>(
-        pipelineCacheMutex_, computePipelineCache_, cacheKey,
+    const engine::stringIdentifier::StringIdentifier cacheKey =
+        isTerrainBundle ? engine::stringIdentifier::combineStringIdentifiers(terrainComputePipelineNamespaceIdentifier,
+                                                                             resourceIdentifier)
+                        : resourceIdentifier;
+    return detail::acquireSingleFlightCachedPipeline<SDL_GPUComputePipeline>(
+        pipelineCacheMutex_, pipelineCacheCondition_, computePipelineCache_, inFlightComputePipelineKeys_,
+        binaryPipelineCache_, cacheKey,
         [&] {
-            return createEmbeddedGpuComputePipeline(gpuDevice_, specification);
+            return isTerrainBundle ? terrain::createEmbeddedTerrainComputePipeline(gpuDevice_, specification)
+                                   : createEmbeddedGpuComputePipeline(gpuDevice_, specification);
+        },
+        [&](const detail::CompiledPipelineTimingResult& timingResult) {
+            const engine::stringIdentifier::StringIdentifier digestKey =
+                engine::stringIdentifier::combineStringIdentifiers(
+                    isTerrainBundle ? terrainShaderDigestNamespaceIdentifier : renderShaderDigestNamespaceIdentifier,
+                    resourceIdentifier);
+            const terrain::EmbeddedResourceView resourceView =
+                isTerrainBundle ? terrain::findEmbeddedTerrainResourceByIdentifier(resourceIdentifier)
+                                : findEmbeddedRenderResourceByIdentifier(resourceIdentifier);
+            const detail::EmbeddedShaderDigestRecord digest = detail::resolveMemoizedEmbeddedShaderDigest(
+                shaderDigestCacheMutex_, shaderDigestCache_, digestKey, resourceView);
+            const std::uint64_t layoutHash64 =
+                pipelineCache::computeComputePipelineLayoutHash64(specification, isTerrainBundle);
+            const std::uint64_t cacheKey64 = pipelineCache::computeBinaryPipelineCacheKey64(
+                binaryPipelineCache_.environmentFingerprint().fingerprintHash64, resourceIdentifier.value,
+                digest.contentHash64, layoutHash64);
+            const pipelineCache::BinaryPipelineCacheEntryRecord entryRecord{
+                .cacheKey64 = cacheKey64,
+                .pipelineIdentifierHash64 = resourceIdentifier.value,
+                .shaderContentHash64 = digest.contentHash64,
+                .pipelineLayoutHash64 = layoutHash64,
+                .shaderBinaryByteCount = digest.byteCount,
+                .compiledDurationMicroseconds = timingResult.compileMicroseconds,
+                .pipelineKind =
+                    static_cast<std::uint32_t>(isTerrainBundle ? pipelineCache::CachedPipelineKind::TerrainCompute
+                                                               : pipelineCache::CachedPipelineKind::RenderCompute),
+                .colorTargetFormat = 0U,
+            };
+            static_cast<void>(
+                binaryPipelineCache_.recordCompiledPipeline(entryRecord, timingResult.compileNanoseconds));
         },
         [&](SDL_GPUComputePipeline* pipeline) {
             SDL_ReleaseGPUComputePipeline(gpuDevice_, pipeline);
         });
 }
 
+SDL_GPUComputePipeline* GraphicsDevice::acquireCachedComputePipeline(
+    const terrain::EmbeddedComputePipelineSpecification& specification) const {
+    return acquireCachedComputePipelineInternal(specification, false);
+}
+
 SDL_GPUComputePipeline* GraphicsDevice::acquireCachedTerrainComputePipeline(
     const terrain::EmbeddedComputePipelineSpecification& specification) const {
-    const engine::stringIdentifier::StringIdentifier resourceIdentifier =
-        engine::stringIdentifier::registerDebugStringIdentifier(specification.resourcePath);
-    const engine::stringIdentifier::StringIdentifier cacheKey = engine::stringIdentifier::combineStringIdentifiers(
-        terrainComputePipelineNamespaceIdentifier, resourceIdentifier);
-    return acquireCachedDevicePipeline<SDL_GPUComputePipeline>(
-        pipelineCacheMutex_, computePipelineCache_, cacheKey,
-        [&] {
-            return terrain::createEmbeddedTerrainComputePipeline(gpuDevice_, specification);
-        },
-        [&](SDL_GPUComputePipeline* pipeline) {
-            SDL_ReleaseGPUComputePipeline(gpuDevice_, pipeline);
-        });
+    return acquireCachedComputePipelineInternal(specification, true);
 }
 
 SDL_GPUGraphicsPipeline* GraphicsDevice::acquireCachedGraphicsPipeline(
@@ -218,10 +300,36 @@ SDL_GPUGraphicsPipeline* GraphicsDevice::acquireCachedGraphicsPipeline(
     const engine::stringIdentifier::StringIdentifier cacheKey =
         engine::stringIdentifier::combineStringIdentifierWithInteger(cacheIdentifier,
                                                                      static_cast<std::uint64_t>(colorFormat));
-    return acquireCachedDevicePipeline(
-        pipelineCacheMutex_, graphicsPipelineCache_, cacheKey,
+    detail::ActiveGraphicsPipelineHashCapture hashCapture{};
+    return detail::acquireSingleFlightCachedPipeline<SDL_GPUGraphicsPipeline>(
+        pipelineCacheMutex_, pipelineCacheCondition_, graphicsPipelineCache_, inFlightGraphicsPipelineKeys_,
+        binaryPipelineCache_, cacheKey,
         [&] {
+            const detail::ScopedGraphicsPipelineHashCapture captureGuard(hashCapture);
             return pipelineBuilder(gpuDevice_);
+        },
+        [&](const detail::CompiledPipelineTimingResult& timingResult) {
+            const std::uint64_t shaderContentHash64 = pipelineCache::combinePipelineCacheHashes(
+                hashCapture.vertexContentHash64, hashCapture.fragmentContentHash64);
+            const std::uint64_t stageLayoutHash64 = pipelineCache::combinePipelineCacheHashes(
+                hashCapture.vertexLayoutHash64, hashCapture.fragmentLayoutHash64);
+            const std::uint64_t layoutHash64 =
+                pipelineCache::combinePipelineCacheHashes(stageLayoutHash64, static_cast<std::uint64_t>(colorFormat));
+            const std::uint64_t cacheKey64 = pipelineCache::computeBinaryPipelineCacheKey64(
+                binaryPipelineCache_.environmentFingerprint().fingerprintHash64, cacheIdentifier.value,
+                shaderContentHash64, layoutHash64);
+            const pipelineCache::BinaryPipelineCacheEntryRecord entryRecord{
+                .cacheKey64 = cacheKey64,
+                .pipelineIdentifierHash64 = cacheIdentifier.value,
+                .shaderContentHash64 = shaderContentHash64,
+                .pipelineLayoutHash64 = layoutHash64,
+                .shaderBinaryByteCount = hashCapture.totalShaderByteCount,
+                .compiledDurationMicroseconds = timingResult.compileMicroseconds,
+                .pipelineKind = static_cast<std::uint32_t>(pipelineCache::CachedPipelineKind::Graphics),
+                .colorTargetFormat = static_cast<std::uint32_t>(colorFormat),
+            };
+            static_cast<void>(
+                binaryPipelineCache_.recordCompiledPipeline(entryRecord, timingResult.compileNanoseconds));
         },
         [&](SDL_GPUGraphicsPipeline* pipeline) {
             SDL_ReleaseGPUGraphicsPipeline(gpuDevice_, pipeline);

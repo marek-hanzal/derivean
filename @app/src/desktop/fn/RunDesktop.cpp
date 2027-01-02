@@ -1,3 +1,4 @@
+// Cohesive desktop window, input, MCP, background pipeline pre-warm, and frame presentation loop (253 lines).
 #include "desktop/fn/RunDesktop.hpp"
 
 #include "desktop/fn/DesktopFramePacing.hpp"
@@ -73,6 +74,7 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
             return false;
         }
         desktop->bindPlanet(scene.planet);
+        static_cast<void>(scene.pipelinePrewarmScheduler.start(*graphics));
         return true;
     };
     if (window && !initializeGraphics()) {
