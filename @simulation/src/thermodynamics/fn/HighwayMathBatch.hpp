@@ -23,8 +23,10 @@ inline void evaluateExponentialBatchHighway(const double* inputs, double* output
         const auto argument = highway::LoadU(doubleTag, inputs + index);
         highway::StoreU(highway::Exp(doubleTag, argument), doubleTag, outputs + index);
     }
-    for (; index < count; ++index) {
-        outputs[index] = std::exp(inputs[index]);
+    if (index < count) {
+        const std::size_t remainingCount = count - index;
+        const auto argument = highway::LoadN(doubleTag, inputs + index, remainingCount);
+        highway::StoreN(highway::Exp(doubleTag, argument), doubleTag, outputs + index, remainingCount);
     }
 }
 
@@ -40,12 +42,17 @@ inline void evaluateOneMinusNegativeExpBatchHighway(const double* positiveArgume
         const auto value = highway::Neg(highway::Expm1(doubleTag, highway::Neg(argument)));
         highway::StoreU(value, doubleTag, outputs + index);
     }
-    for (; index < count; ++index) {
-        outputs[index] = -std::expm1(-positiveArguments[index]);
+    if (index < count) {
+        const std::size_t remainingCount = count - index;
+        const auto argument = highway::LoadN(doubleTag, positiveArguments + index, remainingCount);
+        const auto value = highway::Neg(highway::Expm1(doubleTag, highway::Neg(argument)));
+        highway::StoreN(value, doubleTag, outputs + index, remainingCount);
     }
 }
 
 // Evaluates Simon-Glatzel melting temperatures T_ref * exp(exponent * log1p(P / P_scale)) in Highway SIMD batches.
+// Uses identical Highway SIMD lanes for both full vectors and partial tails (LoadN/StoreN) so chunk boundaries never
+// introduce 1-2 ULP slice differences.
 inline void evaluateSimonGlatzelBatchHighway(const SimonGlatzelCurve& curve, const double* pressuresPascals,
                                              double* temperaturesKelvinOut, std::size_t count) noexcept {
     if (!(curve.pressureScalePascals > 0.0) || !(curve.exponent > 0.0)) {
@@ -62,23 +69,23 @@ inline void evaluateSimonGlatzelBatchHighway(const SimonGlatzelCurve& curve, con
     const auto inverseScaleVector = highway::Set(doubleTag, inversePressureScale);
     const auto exponentVector = highway::Set(doubleTag, curve.exponent);
     const auto referenceTemperatureVector = highway::Set(doubleTag, curve.referenceTemperatureKelvin);
+    const auto evaluateVector = [&](const auto pressureVector) noexcept {
+        const auto nonNegativePressure = highway::Max(pressureVector, zeroVector);
+        const auto scaledPressure = highway::Mul(nonNegativePressure, inverseScaleVector);
+        const auto logPressureFactor = highway::Log1p(doubleTag, scaledPressure);
+        return highway::Mul(referenceTemperatureVector,
+                            highway::Exp(doubleTag, highway::Mul(exponentVector, logPressureFactor)));
+    };
     std::size_t index = 0U;
     for (; index + laneCount <= count; index += laneCount) {
-        const auto pressureVector = highway::Max(highway::LoadU(doubleTag, pressuresPascals + index), zeroVector);
-        const auto scaledPressure = highway::Mul(pressureVector, inverseScaleVector);
-        const auto logPressureFactor = highway::Log1p(doubleTag, scaledPressure);
-        const auto temperatureVector = highway::Mul(
-            referenceTemperatureVector, highway::Exp(doubleTag, highway::Mul(exponentVector, logPressureFactor)));
+        const auto temperatureVector = evaluateVector(highway::LoadU(doubleTag, pressuresPascals + index));
         highway::StoreU(temperatureVector, doubleTag, temperaturesKelvinOut + index);
     }
-    for (; index < count; ++index) {
-        const double pressurePascals = pressuresPascals[index];
-        temperaturesKelvinOut[index] =
-            pressurePascals > 0.0
-                ? (curve.referenceTemperatureKelvin *
-                   evaluateChebyshevExponential(
-                       curve.exponent * evaluateChebyshevLogarithmOnePlus(pressurePascals * inversePressureScale)))
-                : curve.referenceTemperatureKelvin;
+    if (index < count) {
+        const std::size_t remainingCount = count - index;
+        const auto temperatureVector =
+            evaluateVector(highway::LoadN(doubleTag, pressuresPascals + index, remainingCount));
+        highway::StoreN(temperatureVector, doubleTag, temperaturesKelvinOut + index, remainingCount);
     }
 }
 

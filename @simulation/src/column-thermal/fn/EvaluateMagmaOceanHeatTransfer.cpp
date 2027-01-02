@@ -2,13 +2,14 @@
 
 #include "column-thermal/fn/ColumnThermalSolverInternal.hpp"
 #include "column-thermal/fn/FastErrorFunction.hpp"
-#include "column-thermal/fn/MagmaOceanBoundaryChebyshevTable.hpp"
+#include "column-thermal/fn/TurbulentMeltBoundaryChebyshevTable.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "thermodynamics/fn/ChebyshevElementaryFunctions.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace derivean::simulation::columnThermal {
 
@@ -53,36 +54,52 @@ namespace detail {
 
 // Solves R*(T_int - u^3)^4 - F_down - P_turb*u^4 = 0 directly in u = (T_int - T_skin)^(1/3) >= 0 using a 1,024-byte
 // zero-cbrt consteval 2D bicubic Chebyshev seed + safeguarded FMA Newton (converges in 1-2 steps, max 32 fallback).
-double solveTurbulentMagmaBoundaryCubeRootDrop(double interiorTemperatureKelvin, double turbulentConvectivePrefactor,
-                                               double effectiveEmissivity,
-                                               double downwellingFluxWattsPerSquareMeter) noexcept {
+double solveTurbulentMeltBoundaryCubeRootDrop(double interiorTemperatureKelvin, double turbulentConvectivePrefactor,
+                                              double effectiveEmissivity,
+                                              double downwellingFluxWattsPerSquareMeter) noexcept {
+    if (!std::isfinite(interiorTemperatureKelvin) || !std::isfinite(turbulentConvectivePrefactor) ||
+        !std::isfinite(effectiveEmissivity) || !std::isfinite(downwellingFluxWattsPerSquareMeter) ||
+        !(turbulentConvectivePrefactor > 0.0)) {
+        return 0.0;
+    }
     constexpr double stefanBoltzmann = material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth;
     const double clampedInterior = std::max(interiorTemperatureKelvin, cosmicMicrowaveBackgroundTemperatureKelvin);
+    const double maximumTemperatureDrop = std::max(0.0, clampedInterior - cosmicMicrowaveBackgroundTemperatureKelvin);
     const double radiationFactor = std::max(effectiveEmissivity, 1.0e-6) * stefanBoltzmann;
     const double interiorSquared = clampedInterior * clampedInterior;
     const double interiorRadiativeFlux = radiationFactor * (interiorSquared * interiorSquared);
     const double excessInteriorRadiativeFlux = interiorRadiativeFlux - downwellingFluxWattsPerSquareMeter;
-    if (!(excessInteriorRadiativeFlux > 0.0) || !(turbulentConvectivePrefactor > 0.0)) {
+    if (!std::isfinite(interiorRadiativeFlux) || !std::isfinite(excessInteriorRadiativeFlux)) {
+        return (clampedInterior > cosmicMicrowaveBackgroundTemperatureKelvin) ? std::cbrt(maximumTemperatureDrop) : 0.0;
+    }
+    if (!(excessInteriorRadiativeFlux > 0.0)) {
         return 0.0;
     }
 
-    const double maximumTemperatureDrop = std::max(0.0, clampedInterior - cosmicMicrowaveBackgroundTemperatureKelvin);
-    const double analyticUpperCubeRoot =
-        std::sqrt(std::sqrt(excessInteriorRadiativeFlux / turbulentConvectivePrefactor));
-    const double analyticUpperCube = analyticUpperCubeRoot * analyticUpperCubeRoot * analyticUpperCubeRoot;
+    const double fluxOverPrefactor = excessInteriorRadiativeFlux / turbulentConvectivePrefactor;
+    const double analyticUpperCubeRoot = std::isfinite(fluxOverPrefactor) ? std::sqrt(std::sqrt(fluxOverPrefactor))
+                                                                          : std::numeric_limits<double>::infinity();
+    const double analyticUpperCube = std::isfinite(analyticUpperCubeRoot)
+                                         ? (analyticUpperCubeRoot * analyticUpperCubeRoot * analyticUpperCubeRoot)
+                                         : std::numeric_limits<double>::infinity();
     double highCubeRoot = analyticUpperCubeRoot;
-    if (analyticUpperCube >= maximumTemperatureDrop) {
+    if (!std::isfinite(analyticUpperCube) || analyticUpperCube >= maximumTemperatureDrop) {
         highCubeRoot = std::cbrt(maximumTemperatureDrop);
     }
     double lowCubeRoot = 0.0;
     double cubeRootDrop = highCubeRoot;
-    if (downwellingFluxWattsPerSquareMeter >= 0.0 && downwellingFluxWattsPerSquareMeter < interiorRadiativeFlux) {
+    if (downwellingFluxWattsPerSquareMeter >= 0.0 && downwellingFluxWattsPerSquareMeter < interiorRadiativeFlux &&
+        std::isfinite(analyticUpperCube)) {
         const double fluxFraction = downwellingFluxWattsPerSquareMeter / interiorRadiativeFlux;
-        const double compactLambda = analyticUpperCube / (clampedInterior + analyticUpperCube);
+        const double lambdaDenominator = clampedInterior + analyticUpperCube;
+        const double compactLambda = (std::isfinite(lambdaDenominator) && lambdaDenominator > 0.0)
+                                         ? (analyticUpperCube / lambdaDenominator)
+                                         : 1.0;
         const double seedScale = (analyticUpperCube < clampedInterior) ? analyticUpperCubeRoot : highCubeRoot;
-        const double seededCubeRoot = seedScale * thermodynamics::evaluateTiledBicubicChebyshevTensor(
-                                                      magmaOceanBoundaryMultiplierTensor, fluxFraction, compactLambda);
-        if (seededCubeRoot > lowCubeRoot && seededCubeRoot < highCubeRoot) {
+        const double seededCubeRoot =
+            seedScale * thermodynamics::evaluateTiledBicubicChebyshevTensor(turbulentMeltBoundaryMultiplierTensor,
+                                                                            fluxFraction, compactLambda);
+        if (std::isfinite(seededCubeRoot) && seededCubeRoot > lowCubeRoot && seededCubeRoot < highCubeRoot) {
             cubeRootDrop = seededCubeRoot;
         }
     }
@@ -103,15 +120,19 @@ double solveTurbulentMagmaBoundaryCubeRootDrop(double interiorTemperatureKelvin,
         const double negativeDerivative =
             4.0 * cubeRootSquared *
             std::fma(3.0 * radiationFactor, skinThirdPower, turbulentConvectivePrefactor * cubeRootDrop);
-        const double step = residual / std::max(negativeDerivative, 1.0e-30);
+        const double step = (std::isfinite(residual) && std::isfinite(negativeDerivative))
+                                ? (residual / std::max(negativeDerivative, 1.0e-30))
+                                : std::numeric_limits<double>::quiet_NaN();
         const double scale = std::max(1.0, cubeRootDrop);
         double candidate = cubeRootDrop + step;
-        const bool candidateInsideBracket = (candidate > lowCubeRoot && candidate < highCubeRoot);
-        if (std::abs(step) <= 1.0e-11 * scale || (highCubeRoot - lowCubeRoot) <= 1.0e-11 * scale) {
+        const bool candidateInsideBracket =
+            std::isfinite(candidate) && candidate > lowCubeRoot && candidate < highCubeRoot;
+        if ((std::isfinite(step) && std::abs(step) <= 1.0e-11 * scale) ||
+            (highCubeRoot - lowCubeRoot) <= 1.0e-11 * scale) {
             return candidateInsideBracket ? candidate : cubeRootDrop;
         }
-        if (candidateInsideBracket && std::abs(step) <= 1.0e-6 * cubeRootDrop &&
-            skinTemperature > 0.01 * clampedInterior) {
+        if (candidateInsideBracket && std::abs(step) <= 1.0e-7 * cubeRootDrop &&
+            skinTemperature > 0.1 * clampedInterior) {
             return candidate;
         }
         if (!candidateInsideBracket) {
@@ -135,7 +156,7 @@ CoupledColumnConductances evaluateCoupledColumnThermalConductancesPrepared(
                                                       0.0, 1.0);
         const double surfaceTurbulentPrefactor = evaluateTurbulentMagmaConvectivePrefactorFromBase(
             contextInOut.crustTurbulentConvectiveBasePrefactor, referenceCrustTemperatureKelvin);
-        const double rawSurfaceCubeRootDrop = solveTurbulentMagmaBoundaryCubeRootDrop(
+        const double rawSurfaceCubeRootDrop = solveTurbulentMeltBoundaryCubeRootDrop(
             referenceCrustTemperatureKelvin, surfaceTurbulentPrefactor, contextInOut.effectiveEmissivity,
             totalDownwellingFluxWattsPerSquareMeter);
         const double rawSurfaceDropKelvin = rawSurfaceCubeRootDrop * rawSurfaceCubeRootDrop * rawSurfaceCubeRootDrop;

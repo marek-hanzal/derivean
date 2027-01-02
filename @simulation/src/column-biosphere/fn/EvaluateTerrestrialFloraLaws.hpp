@@ -1,3 +1,4 @@
+// Cohesive terrestrial flora, pedogenesis, wildfire, UV-shielding, and Lambert W0 equilibrium laws (~258 lines).
 #pragma once
 
 #include "column-biosphere/constant/ColumnBiosphereConstants.hpp"
@@ -18,10 +19,11 @@ namespace derivean::simulation::columnBiosphere {
         return 0.0;
     }
     double estimate = 0.0;
+    double logArgument = 0.0;
     if (argument <= 1.0) {
         estimate = argument * thermodynamics::evaluateChebyshevPolynomial(detail::lambertUnitRatioChebyshev, argument);
     } else {
-        const double logArgument = thermodynamics::evaluateChebyshevNaturalLogarithm(argument);
+        logArgument = thermodynamics::evaluateChebyshevNaturalLogarithm(argument);
         if (logArgument <= detail::lambertMediumUpperLogArgument) {
             estimate = thermodynamics::evaluateChebyshevPolynomial(detail::lambertMediumLogChebyshev, logArgument);
         } else if (logArgument <= detail::lambertLargeUpperLogArgument) {
@@ -42,6 +44,24 @@ namespace derivean::simulation::columnBiosphere {
         const double residual = currentEstimate * exponential - argument;
         const double denominator = exponential * (currentEstimate + 1.0) -
                                    ((currentEstimate + 2.0) * residual) / (2.0 * currentEstimate + 2.0);
+        if (!std::isfinite(residual) || !std::isfinite(denominator)) {
+            if (!(currentEstimate > 0.0) || !(argument > 1.0) || !std::isfinite(logArgument)) {
+                stepOut = 0.0;
+                return currentEstimate;
+            }
+            // Overflow-free log-space Halley step on g(w) = w + ln(w) - ln(x) near DBL_MAX where w * exp(w) overflows.
+            const double logResidual =
+                currentEstimate + thermodynamics::evaluateChebyshevNaturalLogarithm(currentEstimate) - logArgument;
+            const double logDerivative = 1.0 + 1.0 / currentEstimate;
+            const double logDenominator =
+                logDerivative + logResidual / (2.0 * currentEstimate * (currentEstimate + 1.0));
+            if (!std::isfinite(logDenominator) || !(std::abs(logDenominator) > 1.0e-30)) {
+                stepOut = 0.0;
+                return currentEstimate;
+            }
+            stepOut = logResidual / logDenominator;
+            return std::max(0.0, currentEstimate - stepOut);
+        }
         if (!(std::abs(denominator) > 1.0e-30)) {
             stepOut = 0.0;
             return currentEstimate;

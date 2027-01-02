@@ -142,8 +142,8 @@ SurfaceFlowFluxSummary applyLimitedSurfaceFlowFluxes(const SurfaceFlowGraph& gra
                 const double initialVolume = (useCellStructureOfArrays ? cachedMobileDepths[cellIndex]
                                                                        : state.cells[cellIndex].mobileDepthMeters) *
                                              area;
-                workspace.nextMobileVolumesCubicMeters[cellIndex] = detail::snapDrainedVolumeRoundoffDust(
-                    initialVolume - netFluxOut + boundaryFlux, initialVolume, std::max(0.0, netFluxOut));
+                workspace.nextMobileVolumesCubicMeters[cellIndex] =
+                    std::max(0.0, initialVolume - netFluxOut + boundaryFlux);
             }
             workspace.chunkPartialSums[chunkIndex] = world::combined(chunkBoundaryFlux);
         });

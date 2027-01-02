@@ -18,6 +18,7 @@ namespace derivean::simulation::test {
 
 surfaceFlow::SurfaceFlowCellState makeSilicateLikeSurfaceFlowCell(double bedElevationMeters, double mobileDepthMeters,
                                                                   double temperatureKelvin);
+void runSurfaceFlowLimiterConservationChecks(int& failures);
 
 namespace {
 
@@ -243,6 +244,7 @@ void runSurfaceFlowConservationAndMultigridChecks(int& failures) {
     checkSurfaceFlowAtomicRollbackOnConservationFailure(failures);
     checkWettingFrontAndAccretedBedThermalEnergyClosure(failures);
     checkSphericalVoronoiMultigridActivation(failures);
+    runSurfaceFlowLimiterConservationChecks(failures);
 }
 
 } // namespace derivean::simulation::test

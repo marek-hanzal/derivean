@@ -49,6 +49,8 @@ struct SurfaceFlowWorkspace {
     std::vector<double> edgeViscousHeatingJoules;
 
     std::vector<double> cellOutflowLimiterScales;
+    std::vector<std::uint32_t> drainedDonorEdgeIndices;
+    std::vector<double> drainedDonorAdjustedEdgeFluxesCubicMeters;
     std::vector<double> diagonalEntriesSquareMeters;
     std::vector<double> rightHandSideCubicMeters;
     std::vector<double> deltaDepthMeters;

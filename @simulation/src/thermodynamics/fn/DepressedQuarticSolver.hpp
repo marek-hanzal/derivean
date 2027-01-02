@@ -54,24 +54,45 @@ static_assert(depressedQuarticChebyshevTableBytes == 288U, "Depressed quartic ta
 [[nodiscard]] inline double solveDepressedQuarticPositiveRoot(double radiationFactor, double linearConductance,
                                                               double rightHandSide, double minimumRootValue,
                                                               double initialGuess = 0.0) noexcept {
-    if (!(rightHandSide > 0.0) || !(radiationFactor > 0.0)) {
-        return minimumRootValue;
+    const double safeMinimumRoot = std::isfinite(minimumRootValue) ? minimumRootValue : 0.0;
+    if (!std::isfinite(rightHandSide) || !std::isfinite(radiationFactor) || !(rightHandSide > 0.0) ||
+        !(radiationFactor > 0.0) || std::isnan(linearConductance)) {
+        return safeMinimumRoot;
     }
-    if (!(linearConductance > 0.0)) {
-        return std::max(minimumRootValue, std::sqrt(std::sqrt(rightHandSide / radiationFactor)));
+    if (!std::isfinite(linearConductance) && linearConductance > 0.0) {
+        return safeMinimumRoot;
     }
 
-    if (initialGuess > minimumRootValue && initialGuess <= 1.0e5) {
+    const auto computeRadiativeUpperBound = [&]() noexcept {
+        const double quotient = rightHandSide / radiationFactor;
+        if (std::isfinite(quotient) && quotient > 0.0) {
+            return std::sqrt(std::sqrt(quotient));
+        }
+        return std::exp(0.25 * (std::log(rightHandSide) - std::log(radiationFactor)));
+    };
+
+    if (!(linearConductance > 0.0)) {
+        const double radiativeBound = computeRadiativeUpperBound();
+        return std::isfinite(radiativeBound) ? std::max(safeMinimumRoot, radiativeBound) : safeMinimumRoot;
+    }
+
+    if (std::isfinite(initialGuess) && initialGuess > safeMinimumRoot && initialGuess <= 1.0e5) {
         double warmRoot = initialGuess;
         for (int warmIteration = 0; warmIteration < 2; ++warmIteration) {
             const double rootSquared = warmRoot * warmRoot;
-            const double rootCubed = rootSquared * warmRoot;
+            const double scaledRootCubed = (radiationFactor * rootSquared) * warmRoot;
             const double residual =
-                std::fma(radiationFactor * rootCubed, warmRoot, std::fma(linearConductance, warmRoot, -rightHandSide));
-            const double derivative = std::fma(4.0 * radiationFactor, rootCubed, linearConductance);
+                std::fma(scaledRootCubed, warmRoot, std::fma(linearConductance, warmRoot, -rightHandSide));
+            const double derivative = std::fma(4.0, scaledRootCubed, linearConductance);
+            if (!std::isfinite(residual) || !std::isfinite(derivative) || !(derivative > 0.0)) {
+                break;
+            }
             const double step = residual / derivative;
+            if (!std::isfinite(step)) {
+                break;
+            }
             const double nextRoot = warmRoot - step;
-            if (!(nextRoot > minimumRootValue)) {
+            if (!(nextRoot > safeMinimumRoot)) {
                 break;
             }
             const double stepMagnitude = std::abs(step);
@@ -86,27 +107,53 @@ static_assert(depressedQuarticChebyshevTableBytes == 288U, "Depressed quartic ta
         }
     }
 
-    const double radiativeUpperBound = std::sqrt(std::sqrt(rightHandSide / radiationFactor));
-    const double dimensionlessRatio = (linearConductance * radiativeUpperBound) / rightHandSide;
-    const double inverseOnePlusRatio = 1.0 / (1.0 + dimensionlessRatio);
-    const double compactCoordinate = dimensionlessRatio * inverseOnePlusRatio;
-    const double seedMultiplier =
-        evaluatePiecewiseChebyshevTable(detail::depressedQuarticMultiplierTable, compactCoordinate);
-    double rootValue = std::max(minimumRootValue, (radiativeUpperBound * seedMultiplier) * inverseOnePlusRatio);
+    const double radiativeUpperBound = computeRadiativeUpperBound();
+    if (!std::isfinite(radiativeUpperBound) || !(radiativeUpperBound > 0.0)) {
+        return safeMinimumRoot;
+    }
+    const double linearUpperBound = rightHandSide / linearConductance;
+    double rootValue = safeMinimumRoot;
+    if (!std::isfinite(linearUpperBound)) {
+        rootValue = std::max(safeMinimumRoot, radiativeUpperBound);
+    } else if (!(linearUpperBound > 0.0)) {
+        return safeMinimumRoot;
+    } else {
+        const double dimensionlessRatio = radiativeUpperBound / linearUpperBound;
+        if (!std::isfinite(dimensionlessRatio)) {
+            rootValue = std::max(safeMinimumRoot, linearUpperBound);
+        } else if (dimensionlessRatio <= 1.0) {
+            const double inverseOnePlusRatio = 1.0 / (1.0 + dimensionlessRatio);
+            const double compactCoordinate = dimensionlessRatio * inverseOnePlusRatio;
+            const double seedMultiplier =
+                evaluatePiecewiseChebyshevTable(detail::depressedQuarticMultiplierTable, compactCoordinate);
+            rootValue = std::max(safeMinimumRoot, (radiativeUpperBound * seedMultiplier) * inverseOnePlusRatio);
+        } else {
+            const double inverseRatio = 1.0 / dimensionlessRatio;
+            const double inverseOnePlusInverseRatio = 1.0 / (1.0 + inverseRatio);
+            const double seedMultiplier =
+                evaluatePiecewiseChebyshevTable(detail::depressedQuarticMultiplierTable, inverseOnePlusInverseRatio);
+            rootValue = std::max(safeMinimumRoot, (linearUpperBound * seedMultiplier) * inverseOnePlusInverseRatio);
+        }
+    }
 
     // Unrolled single exact FMA Newton step brings the 288-byte Chebyshev seed to < 4e-15 (< 5e-16 on second polish
     // whenever |step| > 1e-7 * rootValue, avoiding an inner loop on the hot path).
     const auto applyNewtonStep = [&](double currentRoot, double& stepMagnitudeOut) noexcept -> double {
         const double rootSquared = currentRoot * currentRoot;
-        const double rootCubed = rootSquared * currentRoot;
-        const double residual = std::fma(radiationFactor * rootCubed, currentRoot,
-                                         std::fma(linearConductance, currentRoot, -rightHandSide));
-        const double derivative = std::fma(4.0 * radiationFactor, rootCubed, linearConductance);
-        if (!(derivative > 0.0)) {
+        const double scaledRootCubed = (radiationFactor * rootSquared) * currentRoot;
+        const double residual =
+            std::fma(scaledRootCubed, currentRoot, std::fma(linearConductance, currentRoot, -rightHandSide));
+        const double derivative = std::fma(4.0, scaledRootCubed, linearConductance);
+        if (!std::isfinite(residual) || !std::isfinite(derivative) || !(derivative > 0.0)) {
             stepMagnitudeOut = 0.0;
             return currentRoot;
         }
-        const double nextRoot = std::max({minimumRootValue, 0.5 * currentRoot, currentRoot - residual / derivative});
+        const double step = residual / derivative;
+        if (!std::isfinite(step)) {
+            stepMagnitudeOut = 0.0;
+            return currentRoot;
+        }
+        const double nextRoot = std::max({safeMinimumRoot, 0.5 * currentRoot, currentRoot - step});
         stepMagnitudeOut = std::abs(nextRoot - currentRoot);
         return nextRoot;
     };

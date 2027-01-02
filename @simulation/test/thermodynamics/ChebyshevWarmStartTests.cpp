@@ -4,8 +4,8 @@
 #include "column-atmosphere/fn/VolatileSaturationChebyshevTables.hpp"
 #include "column-biosphere/fn/LambertWChebyshevTable.hpp"
 #include "column-stratigraphy/fn/AthyPorosityChebyshevTable.hpp"
-#include "column-thermal/fn/MagmaOceanBoundaryChebyshevTable.hpp"
 #include "column-thermal/fn/RadiativeEquilibrium.hpp"
+#include "column-thermal/fn/TurbulentMeltBoundaryChebyshevTable.hpp"
 #include "planet-columns/fn/DecompressionSolidusChebyshevTable.hpp"
 #include "surface-flow/fn/CellSurfaceThermodynamics.hpp"
 #include "thermodynamics/fn/ChebyshevElementaryFunctions.hpp"
@@ -30,7 +30,8 @@ inline constexpr std::size_t totalChebyshevLookupTableBytes =
     columnAtmosphere::detail::waterLatentHeatChebyshevTableBytes +
     columnStratigraphy::detail::athyPorosityChebyshevTableBytes +
     planetColumns::detail::decompressionSolidusChebyshevTableBytes +
-    columnThermal::detail::magmaOceanBoundaryChebyshevTableBytes + columnBiosphere::detail::lambertWChebyshevTableBytes;
+    columnThermal::detail::turbulentMeltBoundaryChebyshevTableBytes +
+    columnBiosphere::detail::lambertWChebyshevTableBytes;
 
 static_assert(totalChebyshevLookupTableBytes < 32U * 1024U,
               "Combined consteval Chebyshev/Tensor lookup tables must stay strictly L1D-resident (< 32 KB)");
@@ -178,7 +179,7 @@ int runChebyshevWarmStartTests() {
     if (currentTest.verbose) {
         std::printf("  [Chebyshev Footprint] total=%zu B (< 32768 B): quartic=%zu B, elementary=%zu B (erf=%zu B, "
                     "exp=%zu B, log=%zu B, pow06=%zu B), boiling=%zu B, latent=%zu B, athy=%zu B, solidus=%zu B, "
-                    "magma=%zu B, lambert=%zu B\n",
+                    "turbulentMelt=%zu B, lambert=%zu B\n",
                     totalChebyshevLookupTableBytes, thermodynamics::depressedQuarticChebyshevTableBytes,
                     thermodynamics::elementaryChebyshevTableBytes, thermodynamics::errorFunctionChebyshevTableBytes,
                     thermodynamics::exponentialChebyshevTableBytes, thermodynamics::logarithmChebyshevTableBytes,
@@ -187,7 +188,7 @@ int runChebyshevWarmStartTests() {
                     columnAtmosphere::detail::waterLatentHeatChebyshevTableBytes,
                     columnStratigraphy::detail::athyPorosityChebyshevTableBytes,
                     planetColumns::detail::decompressionSolidusChebyshevTableBytes,
-                    columnThermal::detail::magmaOceanBoundaryChebyshevTableBytes,
+                    columnThermal::detail::turbulentMeltBoundaryChebyshevTableBytes,
                     columnBiosphere::detail::lambertWChebyshevTableBytes);
     }
     checkDepressedQuarticAndSurfaceCell(failures);

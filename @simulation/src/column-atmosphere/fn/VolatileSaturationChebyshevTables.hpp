@@ -1,6 +1,6 @@
 // Compile-time Chebyshev tables for H2O boiling-point inversion T_boil(ln P) (256 B) and regularized Watson latent
-// heat of vaporization (240 B). See Clenshaw (1955), Mason & Handscomb (2003), Wagner & Pruss (2002), and Murphy &
-// Koop (2005) in docs/credits.md.
+// heat of vaporization (4-panel degree-11, 384 B). See Clenshaw (1955), Mason & Handscomb (2003), Wagner & Pruss
+// (2002), and Murphy & Koop (2005) in docs/credits.md.
 #pragma once
 
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"

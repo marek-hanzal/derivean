@@ -99,8 +99,9 @@ struct WaterLogSaturationPressureAndDerivative {
 // Continuous regularized Watson (1943) / IAPWS-95 latent heat of vaporization L_v(T) [J/kg]: exact 2.2564 MJ/kg at
 // 373.15 K, vanishes continuously at T_c = 647.096 K with bounded critical-point derivative so condensed specific heat
 // dh_cond/dT = c_p,vap - dL_v/dT remains strictly finite and positive up to T_c.
-// Evaluates (reducedDistance + 0.03)^0.38 via 2-panel consteval Chebyshev on s = (reducedDistance + 0.03)^0.25 (240 B,
-// < 1e-14 relative accuracy across [0, 647.096] K) with exact std::pow fallback outside table bounds.
+// Evaluates (reducedDistance + 0.03)^0.38 via 4-panel degree-11 consteval Chebyshev on s = (reducedDistance +
+// 0.03)^0.25 (384 B, < 1e-14 relative accuracy across [0, 647.096] K) with exact std::pow fallback outside table
+// bounds.
 [[nodiscard]] inline double computeWaterLatentHeatOfVaporizationJoulesPerKilogram(double temperatureKelvin) noexcept {
     if (!std::isfinite(temperatureKelvin) || temperatureKelvin >= waterCriticalPointTemperatureKelvin) {
         return 0.0;

@@ -1,4 +1,4 @@
-// Unified consteval Chebyshev wrappers for column-thermal melt mobility and VFT magma-ocean viscosity prefactors.
+// Unified consteval Chebyshev wrappers for column-thermal melt mobility and VFT liquid silicate viscosity prefactors.
 // Replaces 26.6 KB of runtime-initialized static tables with shared < 1 KB consteval .rodata tables in
 // thermodynamics/fn/ChebyshevElementaryFunctions.hpp (Clenshaw 1955; Mason & Handscomb 2003; docs/credits.md).
 #pragma once
@@ -19,7 +19,7 @@ inline constexpr double fastMobilityAtZeroLiquidFraction =
     0.5 * (1.0 + thermodynamics::compileTimeErrorFunction(-planetColumns::crustMeltPercolationThreshold *
                                                           fastMobilityInverseWidth));
 
-// Evaluates 0.5 * (1 + erf((liquidFraction - 0.40) / 0.08)) using the shared 728-byte consteval piecewise Chebyshev
+// Evaluates 0.5 * (1 + erf((liquidFraction - 0.40) / 0.08)) using the shared 944-byte consteval piecewise Chebyshev
 // error function (< 1e-15 across the entire real line, zero runtime static initialization).
 [[nodiscard]] inline double evaluateFastColumnSmoothMeltMobility(double liquidFraction) noexcept {
     if (liquidFraction == 0.0) {
@@ -37,7 +37,7 @@ inline constexpr double fastMobilityAtZeroLiquidFraction =
 }
 
 // Evaluates exp(exponent) to < 2 ULP via the shared 88-byte consteval Chebyshev exponential (exact std::exp fallback
-// outside [-700, 700]). Used for VFT liquid silicate magma-ocean viscosity prefactors.
+// outside [-700, 700]). Used for VFT liquid silicate viscosity prefactors.
 [[nodiscard]] inline double evaluateFastNegativeExponential(double exponent) noexcept {
     return thermodynamics::evaluateChebyshevExponential(exponent);
 }

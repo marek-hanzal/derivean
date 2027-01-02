@@ -125,10 +125,15 @@ template <std::size_t FirstTileCount, std::size_t SecondTileCount>
 [[nodiscard]] inline double evaluateTiledBicubicChebyshevTensor(
     const TiledBicubicChebyshevTensor<FirstTileCount, SecondTileCount>& tensor, double firstValue,
     double secondValue) noexcept {
-    const double firstClamped = std::clamp(firstValue, tensor.firstLowerBound, tensor.firstUpperBound);
-    const double secondClamped = std::clamp(secondValue, tensor.secondLowerBound, tensor.secondUpperBound);
-    const double firstScaled = (firstClamped - tensor.firstLowerBound) * tensor.firstInverseTileWidth;
-    const double secondScaled = (secondClamped - tensor.secondLowerBound) * tensor.secondInverseTileWidth;
+    const double firstClamped = clampToDomainNotANumberSafe(firstValue, tensor.firstLowerBound, tensor.firstUpperBound);
+    const double secondClamped =
+        clampToDomainNotANumberSafe(secondValue, tensor.secondLowerBound, tensor.secondUpperBound);
+    const double firstScaled =
+        clampToDomainNotANumberSafe((firstClamped - tensor.firstLowerBound) * tensor.firstInverseTileWidth, 0.0,
+                                    static_cast<double>(FirstTileCount));
+    const double secondScaled =
+        clampToDomainNotANumberSafe((secondClamped - tensor.secondLowerBound) * tensor.secondInverseTileWidth, 0.0,
+                                    static_cast<double>(SecondTileCount));
     const std::size_t firstIndex = std::min<std::size_t>(static_cast<std::size_t>(firstScaled), FirstTileCount - 1U);
     const std::size_t secondIndex = std::min<std::size_t>(static_cast<std::size_t>(secondScaled), SecondTileCount - 1U);
     const float firstCoordinate =

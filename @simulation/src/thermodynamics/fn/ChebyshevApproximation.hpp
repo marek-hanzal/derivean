@@ -1,5 +1,6 @@
-// Compile-time 1D Chebyshev polynomial and piecewise-panel toolkit with scalar FMA Clenshaw, parallel Estrin,
-// and Google Highway SIMD evaluation (Clenshaw 1955; Mason & Handscomb 2003; docs/credits.md).
+// Cohesive 1D Chebyshev polynomial and piecewise-panel toolkit (~253 lines): compile-time DCT-II/monomial builders,
+// scalar FMA Clenshaw, parallel Estrin, NaN-safe uniform panel locator, and Google Highway SIMD Estrin evaluation
+// (Clenshaw 1955; Mason & Handscomb 2003; docs/credits.md).
 #pragma once
 
 #include "thermodynamics/fn/CompileTimeElementaryMath.hpp"
@@ -189,11 +190,16 @@ struct UniformPanelLocation {
     double normalizedCoordinate = 0.0;
 };
 
+[[nodiscard]] inline double clampToDomainNotANumberSafe(double value, double lowerBound, double upperBound) noexcept {
+    return !(value >= lowerBound) ? lowerBound : (!(value <= upperBound) ? upperBound : value);
+}
+
 template <std::size_t PanelCount, std::size_t PolynomialDegree>
 [[nodiscard]] inline UniformPanelLocation locateUniformChebyshevPanel(
     const PiecewiseChebyshevTable<PanelCount, PolynomialDegree>& table, double value) noexcept {
-    const double clampedValue = std::clamp(value, table.lowerBound, table.upperBound);
-    const double scaledCoordinate = (clampedValue - table.lowerBound) * table.inversePanelWidth;
+    const double clampedValue = clampToDomainNotANumberSafe(value, table.lowerBound, table.upperBound);
+    const double scaledCoordinate = clampToDomainNotANumberSafe(
+        (clampedValue - table.lowerBound) * table.inversePanelWidth, 0.0, static_cast<double>(PanelCount));
     const std::size_t panelIndex = std::min<std::size_t>(static_cast<std::size_t>(scaledCoordinate), PanelCount - 1U);
     return {panelIndex, std::fma(2.0, scaledCoordinate - static_cast<double>(panelIndex), -1.0)};
 }

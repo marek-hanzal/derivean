@@ -27,7 +27,7 @@
 namespace derivean::simulation::test {
 namespace {
 
-void checkDecompressionSolidusAndMagmaOceanBoundary(int& failures) {
+void checkDecompressionSolidusAndTurbulentMeltBoundary(int& failures) {
     const auto& mantleEquation = thermodynamics::forsteriteEquationOfState;
     const double gravity = 9.81;
     const double adiabatExponent = (mantleEquation.thermalExpansionCoefficientPerKelvin * gravity) /
@@ -96,7 +96,7 @@ void checkDecompressionSolidusAndMagmaOceanBoundary(int& failures) {
         previousConductance = conductances.surfaceConductanceWattsPerSquareMeterKelvin;
     }
     requireSimulationCondition(failures, conductancesMonotonicAndFinite,
-                               "Turbulent magma-ocean Chebyshev-seeded boundary solver stays finite and monotonic");
+                               "Turbulent melt boundary Chebyshev-seeded solver stays finite and monotonic");
 }
 
 void checkSeaIceFusionAndMechanicalEnergyDeterminism(int& failures) {
@@ -192,7 +192,7 @@ void checkEquationOfStateViscosityAndOutOfRangeSafeguards(int& failures) {
 } // namespace
 
 void runChebyshevWarmStartCoupledAndEdgeChecks(int& failures) {
-    checkDecompressionSolidusAndMagmaOceanBoundary(failures);
+    checkDecompressionSolidusAndTurbulentMeltBoundary(failures);
     checkSeaIceFusionAndMechanicalEnergyDeterminism(failures);
     checkEquationOfStateViscosityAndOutOfRangeSafeguards(failures);
 }

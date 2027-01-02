@@ -231,7 +231,7 @@ void runChebyshevWarmStartCoupledBenchmarks(std::size_t sampleCount) {
     const double magmaAfter = medianBenchmarkMilliseconds(7, [&]() {
         double sum = 0.0;
         for (const double interior : magmaTemperatures) {
-            sum += columnThermal::detail::solveTurbulentMagmaBoundaryCubeRootDrop(interior, 450.0, 0.92, 350.0);
+            sum += columnThermal::detail::solveTurbulentMeltBoundaryCubeRootDrop(interior, 450.0, 0.92, 350.0);
         }
         return sum;
     });
