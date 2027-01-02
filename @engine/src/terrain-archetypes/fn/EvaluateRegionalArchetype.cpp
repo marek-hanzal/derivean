@@ -1,5 +1,6 @@
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
 
+#include "branchless-math/fn/BranchlessClassification.hpp"
 #include "multiscale-field/fn/BuildPlanetaryTruthSample.hpp"
 #include "multiscale-field/fn/EvaluateMultiscaleFieldContext.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
@@ -166,15 +167,14 @@ RegionalArchetypeWeights evaluateRegionalArchetype(const WorldArchetypeContext& 
         result.weights[slotIndex] = static_cast<float>(sharpenedWeights[slotIndex]);
     }
 
-    ArchetypeIdentifier bestIdentifier = ArchetypeIdentifier::Fallback;
+    std::uint8_t bestIdentifierByte = static_cast<std::uint8_t>(ArchetypeIdentifier::Fallback);
     float bestWeight = result.weights[archetypeIdentifierIndex(ArchetypeIdentifier::Fallback)];
     for (const ArchetypeIdentifier candidate : orderedArchetypeIdentifiers) {
         const float candidateWeight = result.weights[archetypeIdentifierIndex(candidate)];
-        if (candidateWeight > bestWeight) {
-            bestWeight = candidateWeight;
-            bestIdentifier = candidate;
-        }
+        branchlessMath::updateMaximumCandidateBranchlessUint8Float(static_cast<std::uint8_t>(candidate),
+                                                                   candidateWeight, bestIdentifierByte, bestWeight);
     }
+    const auto bestIdentifier = static_cast<ArchetypeIdentifier>(bestIdentifierByte);
 
     result.primaryIdentifier = bestIdentifier;
     result.isFallback = (bestIdentifier == ArchetypeIdentifier::Fallback);

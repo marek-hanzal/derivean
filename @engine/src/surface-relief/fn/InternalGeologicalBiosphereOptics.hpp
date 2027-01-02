@@ -1,5 +1,6 @@
 #pragma once
 
+#include "branchless-math/fn/BranchlessSelection.hpp"
 #include "column-biosphere/fn/EvaluateColumnVegetationTraits.hpp"
 #include "math/fn/Smoothstep.hpp"
 #include "surface-relief/constant/GeologicalMaterialOpticsConstants.hpp"
@@ -124,17 +125,17 @@ struct GeologicalBiosphereOpticsResult {
             mixDouble(surfaceGrainScaleInOut, vegetationGroundcoverGrainScale, vegetationCoverWeight);
         exposedBedrockStrataInOut *= (1.0 - 0.55 * vegetationCoverWeight);
         result.vegetationCoverFraction = vegetationCoverWeight;
-        if (vegetationCoverWeight >= 0.02) {
-            if (traits.woodyFraction >= 0.50) {
-                result.vegetationRegime = borealColdFactor >= 0.50 ? surfaceVegetationRegimeBorealConiferFloor
-                                                                   : surfaceVegetationRegimeTemperateWoodlandFloor;
-            } else if (tundraToMeadowBlend < 0.50) {
-                result.vegetationRegime = surfaceVegetationRegimeTundraMossLichen;
-            } else {
-                result.vegetationRegime = drySteppeFactor >= 0.50 ? surfaceVegetationRegimeDrySteppeGrass
-                                                                  : surfaceVegetationRegimeHumidMeadowGrass;
-            }
-        }
+        const std::uint8_t woodyRegime =
+            branchlessMath::selectBranchlessUint8(borealColdFactor >= 0.50, surfaceVegetationRegimeBorealConiferFloor,
+                                                  surfaceVegetationRegimeTemperateWoodlandFloor);
+        const std::uint8_t herbaceousRegime = branchlessMath::selectBranchlessUint8(
+            drySteppeFactor >= 0.50, surfaceVegetationRegimeDrySteppeGrass, surfaceVegetationRegimeHumidMeadowGrass);
+        const std::uint8_t openRegime = branchlessMath::selectBranchlessUint8(
+            tundraToMeadowBlend < 0.50, surfaceVegetationRegimeTundraMossLichen, herbaceousRegime);
+        const std::uint8_t activeRegime =
+            branchlessMath::selectBranchlessUint8(traits.woodyFraction >= 0.50, woodyRegime, openRegime);
+        result.vegetationRegime =
+            branchlessMath::selectBranchlessUint8(vegetationCoverWeight >= 0.02, activeRegime, result.vegetationRegime);
     }
 
     result.borealCanopySnowMaskFraction =

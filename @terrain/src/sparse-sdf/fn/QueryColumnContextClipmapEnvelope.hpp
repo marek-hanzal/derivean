@@ -1,5 +1,6 @@
 #pragma once
 
+#include "branchless-math/fn/BranchlessBitMath.hpp"
 #include "sparse-sdf/schema/ColumnContextClipmapState.hpp"
 #include "spatial-layout/fn/MortonCode2D.hpp"
 #include "spatial-layout/fn/TiledLayout2D.hpp"
@@ -55,19 +56,14 @@ inline void queryColumnContextElevationEnvelopeMeters(const ColumnContextClipmap
         const std::uint32_t tileCoordinateMask = (ring.gridSide >> spatialLayout::tiledGrid2DTileDimensionShift) - 1U;
         const ColumnContextSpatialEnvelopeTile* const ringTiles =
             clipmapState.mortonEnvelopeTiles.data() + ringTileOffset;
-        const auto floorDivideByEight = [](std::int32_t coordinate) noexcept -> std::int32_t {
-            const std::int32_t quotient = coordinate / 8;
-            const std::int32_t remainder = coordinate % 8;
-            return (remainder < 0) ? (quotient - 1) : quotient;
-        };
         const std::int32_t worldStartX = ring.originCellX + minimumGridX;
         const std::int32_t worldEndX = ring.originCellX + maximumGridX;
         const std::int32_t worldStartZ = ring.originCellZ + minimumGridZ;
         const std::int32_t worldEndZ = ring.originCellZ + maximumGridZ;
-        const std::int32_t startTileX = floorDivideByEight(worldStartX);
-        const std::int32_t endTileX = floorDivideByEight(worldEndX);
-        const std::int32_t startTileZ = floorDivideByEight(worldStartZ);
-        const std::int32_t endTileZ = floorDivideByEight(worldEndZ);
+        const std::int32_t startTileX = engine::branchlessMath::floorDivideSignedByPowerOfTwo(worldStartX, 3U);
+        const std::int32_t endTileX = engine::branchlessMath::floorDivideSignedByPowerOfTwo(worldEndX, 3U);
+        const std::int32_t startTileZ = engine::branchlessMath::floorDivideSignedByPowerOfTwo(worldStartZ, 3U);
+        const std::int32_t endTileZ = engine::branchlessMath::floorDivideSignedByPowerOfTwo(worldEndZ, 3U);
 
         float minimumElevation = std::numeric_limits<float>::infinity();
         float maximumElevation = -std::numeric_limits<float>::infinity();

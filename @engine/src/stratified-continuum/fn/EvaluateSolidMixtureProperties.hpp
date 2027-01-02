@@ -1,5 +1,7 @@
 #pragma once
 
+#include "branchless-math/fn/BranchlessClassification.hpp"
+#include "branchless-math/fn/BranchlessSelection.hpp"
 #include "stratified-continuum/constant/StratifiedContinuumConstants.hpp"
 #include "stratified-continuum/fn/EvaluatePoreContinuumLaws.hpp"
 #include "stratified-continuum/schema/SolidMatrixPropertyRow.hpp"
@@ -31,7 +33,7 @@ using ConstituentMassFractionArray = std::array<double, solidConstituentEndMembe
     ConstituentMassFractionArray normalized{};
     double weightSum = 0.0;
     for (std::size_t index = 0U; index < solidConstituentEndMemberCount; ++index) {
-        const double bounded = (std::isfinite(rawWeights[index]) && rawWeights[index] > 0.0) ? rawWeights[index] : 0.0;
+        const double bounded = branchlessMath::sanitizeNonNegativeBranchlessDouble(rawWeights[index]);
         normalized[index] = bounded;
         weightSum += bounded;
     }
@@ -46,10 +48,8 @@ using ConstituentMassFractionArray = std::array<double, solidConstituentEndMembe
     double maximumWeight = -1.0;
     for (std::size_t index = 0U; index < solidConstituentEndMemberCount; ++index) {
         normalized[index] *= inverseSum;
-        if (normalized[index] > maximumWeight) {
-            maximumWeight = normalized[index];
-            dominantIndex = static_cast<std::uint32_t>(index);
-        }
+        branchlessMath::updateMaximumCandidateBranchlessUint32Double(static_cast<std::uint32_t>(index),
+                                                                     normalized[index], dominantIndex, maximumWeight);
     }
     dominantRowIndexOut = dominantIndex;
     return normalized;

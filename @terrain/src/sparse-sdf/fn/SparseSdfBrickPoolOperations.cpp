@@ -3,6 +3,7 @@
 // brick bounds/proximity update.
 #include "sparse-sdf/fn/SparseSdfBrickPoolOperations.hpp"
 
+#include "branchless-math/fn/BranchlessSelection.hpp"
 #include "meso-evolution/service/LiveMesoSurfaceTilePool.hpp"
 #include "predictive-streaming/fn/PredictStreamingFocus.hpp"
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
@@ -54,9 +55,7 @@ inline constexpr std::uint32_t sparseSdfRingThreeStreamingHeadroomSlots = 2048U;
                                                     std::uint32_t targetRingIndex) noexcept {
     std::uint32_t activeCount = 0U;
     for (const ActiveSparseSdfBrickRecord& record : poolState.activeBricks) {
-        if (record.ringIndex == targetRingIndex) {
-            ++activeCount;
-        }
+        activeCount += static_cast<std::uint32_t>(record.ringIndex == targetRingIndex);
     }
     return activeCount;
 }
@@ -402,10 +401,11 @@ void planSparseSdfFrameBrickStreaming(SparseSdfBrickPoolState& poolState, glm::v
                         // Coarse pre-pass surface cull: strictly above terrain -> EmptyAir, strictly below ->
                         // SolidInterior, otherwise outside Band A reach -> UnbakedHeightfield (never fake SolidInterior
                         // on tall ridges or EmptyAir on out-of-reach terrain!).
-                        const std::uint32_t culledSentinel =
-                            strictlyAboveTerrain ? sparseSdfBrickEmptyAirSentinel
-                                                 : (strictlyBelowTerrain ? sparseSdfBrickSolidInteriorSentinel
-                                                                         : sparseSdfBrickUnbakedHeightfieldSentinel);
+                        const std::uint32_t culledSentinel = engine::branchlessMath::selectBranchlessUint32(
+                            strictlyAboveTerrain, sparseSdfBrickEmptyAirSentinel,
+                            engine::branchlessMath::selectBranchlessUint32(strictlyBelowTerrain,
+                                                                           sparseSdfBrickSolidInteriorSentinel,
+                                                                           sparseSdfBrickUnbakedHeightfieldSentinel));
                         if (previousSlot < sparseSdfTotalBrickSlotCapacity) {
                             quarantineSparseSdfBrickSlot(poolState, previousSlot, currentFrameNumber);
                         }

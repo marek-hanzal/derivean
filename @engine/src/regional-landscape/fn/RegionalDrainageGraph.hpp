@@ -1,5 +1,6 @@
 #pragma once
 
+#include "branchless-math/fn/BranchlessSelection.hpp"
 #include "regional-landscape/constant/RegionalLandscapeConstants.hpp"
 #include "regional-landscape/schema/RegionalSolverWorkspace.hpp"
 
@@ -20,7 +21,8 @@ inline constexpr std::array<bool, 8U> drainageIsDiagonalDirection{true, false, t
 }
 
 [[nodiscard]] inline float evaluateDrainageSmoothStep(float edgeZero, float edgeOne, float value) noexcept {
-    const float clamped = std::clamp((value - edgeZero) / std::max(edgeOne - edgeZero, 1.0e-12f), 0.0f, 1.0f);
+    const float clamped = branchlessMath::clampBranchlessFloat(
+        (value - edgeZero) / branchlessMath::maximumBranchlessFloat(edgeOne - edgeZero, 1.0e-12f), 0.0f, 1.0f);
     return clamped * clamped * (3.0f - 2.0f * clamped);
 }
 
@@ -35,6 +37,11 @@ inline void buildEightDirectionReceiverGraphAndTopologicalStack(std::uint32_t gr
     const float diagonalSpacing = cardinalSpacing * 1.4142135623730951f;
     const float inverseCardinal = 1.0f / cardinalSpacing;
     const float inverseDiagonal = 1.0f / diagonalSpacing;
+    const std::array<float, 8U> inverseDirectionSpacing{inverseDiagonal, inverseCardinal, inverseDiagonal,
+                                                        inverseCardinal, inverseCardinal, inverseDiagonal,
+                                                        inverseCardinal, inverseDiagonal};
+    const std::array<float, 8U> directionSpacing{diagonalSpacing, cardinalSpacing, diagonalSpacing, cardinalSpacing,
+                                                 cardinalSpacing, diagonalSpacing, cardinalSpacing, diagonalSpacing};
     const auto neighborOffsets = detail::buildDrainageNeighborOffsets(gridSide);
 
     auto& receivers = workspace.receiverNodeIndices;
@@ -68,18 +75,12 @@ inline void buildEightDirectionReceiverGraphAndTopologicalStack(std::uint32_t gr
                 const auto neighborIndex =
                     static_cast<std::uint32_t>(static_cast<std::int32_t>(nodeIndex) + neighborOffsets[directionIndex]);
                 const float dropMeters = centerRoutedElevation - routedElevation[neighborIndex];
-                if (!(dropMeters > 0.0f)) {
-                    continue;
-                }
-                const float slope =
-                    dropMeters *
-                    (detail::drainageIsDiagonalDirection[directionIndex] ? inverseDiagonal : inverseCardinal);
-                if (slope > bestSlope) {
-                    bestSlope = slope;
-                    bestReceiver = neighborIndex;
-                    bestDistance =
-                        detail::drainageIsDiagonalDirection[directionIndex] ? diagonalSpacing : cardinalSpacing;
-                }
+                const float slope = dropMeters * inverseDirectionSpacing[directionIndex];
+                const bool beatsBestSlope = slope > bestSlope;
+                bestSlope = branchlessMath::selectBranchlessFloat(beatsBestSlope, slope, bestSlope);
+                bestReceiver = branchlessMath::selectBranchlessUint32(beatsBestSlope, neighborIndex, bestReceiver);
+                bestDistance = branchlessMath::selectBranchlessFloat(beatsBestSlope, directionSpacing[directionIndex],
+                                                                     bestDistance);
             }
             receivers[nodeIndex] = bestReceiver;
             receiverDistances[nodeIndex] = bestDistance;

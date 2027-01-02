@@ -1,7 +1,9 @@
-// Cohesive fluid-only ColumnContextClipmap cell updater (296 lines): patches live shallow-water and molten fluid
+// Cohesive fluid-only ColumnContextClipmap cell updater (302 lines): patches live shallow-water and molten fluid
 // channels onto cached column cells without re-evaluating static planetary solid terrain or stratigraphy.
 #include "sparse-sdf/fn/SampleColumnContextClipmapCell.hpp"
 
+#include "branchless-math/fn/BranchlessBitMath.hpp"
+#include "branchless-math/fn/BranchlessSelection.hpp"
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
 #include "sparse-sdf/fn/PackColumnContextFluidChannels.hpp"
 #include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
@@ -181,26 +183,30 @@ bool updateColumnContextCellFluidOnly(GpuColumnContextCell& cellInOut, const Bas
             freeboardDelta = 0.0f;
         }
 
-        const bool emitFluid = hasWater && waterDepth >= liquidWaterMinimumDepthMeters;
-        const bool hasConsolidatedIce = emitFluid && iceFraction >= surfaceConsolidatedSeaIceThreshold;
-        const double storedFluidElevation = emitFluid
-                                                ? (hasConsolidatedIce ? (fluidSurface + freeboardDelta) : fluidSurface)
-                                                : (hasNearbyWater ? fluidSurface : solidBed);
-        if (hasWater || hasNearbyWater || emitFluid) {
-            columnFlags |= sparseSdfColumnFlagHasWater;
-        }
-        if (hasConsolidatedIce) {
-            columnFlags |= sparseSdfColumnFlagConsolidatedSeaIce;
-        }
-        if (emitFluid) {
-            columnFlags |= sparseSdfColumnFlagHasActiveFluidSurface;
-            if (hasConsolidatedIce) {
-                columnFlags |= sparseSdfColumnFlagIsOpaqueFluid;
-            }
-        }
-        const float clipmapSurface = hasConsolidatedIce ? static_cast<float>(std::max(solidBed, storedFluidElevation))
-                                                        : baseline.solidBedElevationMeters;
-        const float clipmapSkin = std::max(surfaceTemperatureKelvin, emitFluid ? surfaceTemperatureKelvin : 0.0f);
+        const bool emitFluid = hasWater & (waterDepth >= liquidWaterMinimumDepthMeters);
+        const bool hasConsolidatedIce = emitFluid & (iceFraction >= surfaceConsolidatedSeaIceThreshold);
+        const double activeFluidElevation = engine::branchlessMath::selectBranchlessDouble(
+            hasConsolidatedIce, fluidSurface + freeboardDelta, fluidSurface);
+        const double inactiveFluidElevation =
+            engine::branchlessMath::selectBranchlessDouble(hasNearbyWater, fluidSurface, solidBed);
+        const double storedFluidElevation =
+            engine::branchlessMath::selectBranchlessDouble(emitFluid, activeFluidElevation, inactiveFluidElevation);
+        columnFlags = engine::branchlessMath::conditionalBitOrUint32(
+            columnFlags, engine::branchlessMath::anyConditionBranchless(hasWater, hasNearbyWater, emitFluid),
+            sparseSdfColumnFlagHasWater);
+        columnFlags = engine::branchlessMath::conditionalBitOrUint32(columnFlags, hasConsolidatedIce,
+                                                                     sparseSdfColumnFlagConsolidatedSeaIce);
+        columnFlags = engine::branchlessMath::conditionalBitOrUint32(columnFlags, emitFluid,
+                                                                     sparseSdfColumnFlagHasActiveFluidSurface);
+        columnFlags = engine::branchlessMath::conditionalBitOrUint32(columnFlags, emitFluid & hasConsolidatedIce,
+                                                                     sparseSdfColumnFlagIsOpaqueFluid);
+        const float clipmapSurface = engine::branchlessMath::selectBranchlessFloat(
+            hasConsolidatedIce,
+            static_cast<float>(engine::branchlessMath::maximumBranchlessDouble(solidBed, storedFluidElevation)),
+            baseline.solidBedElevationMeters);
+        const float clipmapSkin = engine::branchlessMath::maximumBranchlessFloat(
+            surfaceTemperatureKelvin,
+            engine::branchlessMath::selectBranchlessFloat(emitFluid, surfaceTemperatureKelvin, 0.0f));
 
         cellInOut.elevationAndWater.z = static_cast<float>(storedFluidElevation);
         cellInOut.tectonicAndClimate.z = surfaceTemperatureKelvin;
@@ -264,15 +270,15 @@ bool updateColumnContextCellFluidOnly(GpuColumnContextCell& cellInOut, const Bas
         emitMeltFluid ? std::max(moltenMinimumFluidDepthMeters, effectiveMeltFraction * referenceCrustDepth) : 0.0;
     const float coolingCrustSkin = static_cast<float>((baseline.packedFluidChannels >> 16U) & 0xFFU) * (1.0f / 255.0f);
 
-    if (emitMeltFluid) {
-        columnFlags |= sparseSdfColumnFlagHasActiveFluidSurface;
-        if (isOpaqueMelt) {
-            columnFlags |= sparseSdfColumnFlagIsOpaqueFluid;
-        }
-    }
-    const float clipmapSurface = (emitMeltFluid && isOpaqueMelt)
-                                     ? static_cast<float>(std::max(resolvedSolidBedMeters, updatedMacroElevation))
-                                     : static_cast<float>(resolvedSolidBedMeters);
+    columnFlags = engine::branchlessMath::conditionalBitOrUint32(columnFlags, emitMeltFluid,
+                                                                 sparseSdfColumnFlagHasActiveFluidSurface);
+    columnFlags = engine::branchlessMath::conditionalBitOrUint32(columnFlags, emitMeltFluid & isOpaqueMelt,
+                                                                 sparseSdfColumnFlagIsOpaqueFluid);
+    const float clipmapSurface = engine::branchlessMath::selectBranchlessFloat(
+        emitMeltFluid & isOpaqueMelt,
+        static_cast<float>(
+            engine::branchlessMath::maximumBranchlessDouble(resolvedSolidBedMeters, updatedMacroElevation)),
+        static_cast<float>(resolvedSolidBedMeters));
 
     cellInOut.elevationAndWater.x = static_cast<float>(resolvedSolidBedMeters);
     cellInOut.elevationAndWater.y = static_cast<float>(updatedMacroElevation);

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "branchless-math/fn/BranchlessBitMath.hpp"
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -34,47 +36,13 @@ static_assert(localCollisionFieldSamplesX % 2U == 0U);
 static_assert(localCollisionFieldTotalSampleCount == 147'456U);
 static_assert(localCollisionFieldByteSize == 294'912U);
 
-// Exact IEEE-754 binary16 <-> binary32 conversion (zero hardware F16C assumption, 100% portable C++23).
+// Exact IEEE-754 binary16 <-> binary32 conversion (zero hardware F16C assumption, 100% portable branchless C++23).
 [[nodiscard]] inline float decodeBinary16ToFloat(std::uint16_t halfBits) noexcept {
-    const std::uint32_t rawBits = static_cast<std::uint32_t>(halfBits);
-    const std::uint32_t signBit = (rawBits & 0x8000U) << 16U;
-    const std::uint32_t exponent = (rawBits >> 10U) & 0x1FU;
-    const std::uint32_t mantissa = rawBits & 0x03FFU;
-    if (exponent == 0U) {
-        if (mantissa == 0U) {
-            return std::bit_cast<float>(signBit);
-        }
-        float normalized = std::ldexp(static_cast<float>(mantissa), -24);
-        return (signBit != 0U) ? -normalized : normalized;
-    }
-    if (exponent == 31U) {
-        const std::uint32_t infinityOrNan = signBit | 0x7F800000U | (mantissa << 13U);
-        return std::bit_cast<float>(infinityOrNan);
-    }
-    const std::uint32_t floatBits = signBit | ((exponent + 112U) << 23U) | (mantissa << 13U);
-    return std::bit_cast<float>(floatBits);
+    return branchlessMath::decodeBinary16ToFloatBranchless(halfBits);
 }
 
 [[nodiscard]] inline std::uint16_t encodeFloatToBinary16(float value) noexcept {
-    const std::uint32_t bits = std::bit_cast<std::uint32_t>(value);
-    const std::uint16_t signBit = static_cast<std::uint16_t>((bits >> 16U) & 0x8000U);
-    const std::int32_t exponent = static_cast<std::int32_t>((bits >> 23U) & 0xFFU) - 127 + 15;
-    const std::uint32_t mantissa = bits & 0x007FFFFFU;
-    if (exponent <= 0) {
-        if (exponent < -10) {
-            return signBit;
-        }
-        const std::uint32_t shifted = (mantissa | 0x00800000U) >> static_cast<std::uint32_t>(14 - exponent);
-        return static_cast<std::uint16_t>(signBit | ((shifted + 1U) >> 1U));
-    }
-    if (exponent >= 31) {
-        return static_cast<std::uint16_t>(signBit | 0x7BFFU);
-    }
-    const std::uint32_t rounded = ((mantissa + 0x00001000U) >> 13U);
-    if (rounded == 0x0400U) {
-        return static_cast<std::uint16_t>(signBit | (static_cast<std::uint32_t>(exponent + 1) << 10U));
-    }
-    return static_cast<std::uint16_t>(signBit | (static_cast<std::uint32_t>(exponent) << 10U) | rounded);
+    return branchlessMath::encodeFloatToBinary16Branchless(value);
 }
 
 struct SignedDistanceGradientSample {
@@ -166,9 +134,10 @@ struct LocalSignedDistanceCollisionField {
         const double maximumEast = static_cast<double>(samplesX - 1U) * voxelSpacingMeters;
         const double maximumElevation = static_cast<double>(samplesY - 1U) * voxelSpacingMeters;
         const double maximumSouth = static_cast<double>(samplesZ - 1U) * voxelSpacingMeters;
-        return local.x >= marginMeters && local.x <= maximumEast - marginMeters && local.y >= marginMeters &&
-               local.y <= maximumElevation - marginMeters && local.z >= marginMeters &&
-               local.z <= maximumSouth - marginMeters;
+        return branchlessMath::allConditionsBranchless(local.x >= marginMeters, local.x <= maximumEast - marginMeters,
+                                                       local.y >= marginMeters,
+                                                       local.y <= maximumElevation - marginMeters,
+                                                       local.z >= marginMeters, local.z <= maximumSouth - marginMeters);
     }
 
     [[nodiscard]] SignedDistanceGradientSample sampleSignedDistanceAndGradientMeters(

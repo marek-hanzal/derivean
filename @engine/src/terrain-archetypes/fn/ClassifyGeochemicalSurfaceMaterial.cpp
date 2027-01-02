@@ -1,7 +1,9 @@
-// Cohesive geochemical surface material classifier (255 lines): pure continuous suitability scoring projecting
+// Cohesive geochemical surface material classifier (260 lines): pure continuous suitability scoring projecting
 // conserved mineralogical shares, burial P-T grade, strain/damage, and #661 multiscale fields into classes 0..27.
 #include "terrain-archetypes/fn/ClassifyGeochemicalSurfaceMaterial.hpp"
 
+#include "branchless-math/fn/BranchlessClassification.hpp"
+#include "branchless-math/fn/BranchlessSelection.hpp"
 #include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 #include "surface-relief/constant/SurfaceMatterOpticalTable.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
@@ -34,25 +36,20 @@ struct CandidateMatterScore {
     double runnerUpScore = 0.0;
 
     for (std::size_t index = 0U; index < candidateCount; ++index) {
-        const double score =
-            std::isfinite(candidates[index].suitabilityScore) ? std::max(candidates[index].suitabilityScore, 0.0) : 0.0;
-        if (score > winningScore) {
-            runnerUpClass = winningClass;
-            runnerUpScore = winningScore;
-            winningClass = candidates[index].matterClass;
-            winningScore = score;
-        } else if (score > runnerUpScore && candidates[index].matterClass != winningClass) {
-            runnerUpClass = candidates[index].matterClass;
-            runnerUpScore = score;
-        }
+        const double score = branchlessMath::sanitizeNonNegativeBranchlessDouble(candidates[index].suitabilityScore);
+        branchlessMath::updateTopTwoCandidatesBranchlessUint8Double(candidates[index].matterClass, score, winningClass,
+                                                                    winningScore, runnerUpClass, runnerUpScore);
     }
 
     const SurfaceMatterOpticalPropertyRow& primaryRow = lookupSurfaceMatterOpticalPropertyRow(winningClass);
     const SurfaceMatterOpticalPropertyRow& secondaryRow = lookupSurfaceMatterOpticalPropertyRow(runnerUpClass);
-    const double scoreMargin = std::max(winningScore - runnerUpScore, 0.0);
-    const float secondaryBlend = (runnerUpClass != winningClass && runnerUpScore > 0.35 && scoreMargin < 0.25)
-                                     ? static_cast<float>(std::clamp(0.45 * (1.0 - scoreMargin / 0.25), 0.0, 0.45))
-                                     : 0.0f;
+    const double scoreMargin = branchlessMath::maximumBranchlessDouble(winningScore - runnerUpScore, 0.0);
+    const bool applySecondaryBlend = branchlessMath::allConditionsBranchless(runnerUpClass != winningClass,
+                                                                             runnerUpScore > 0.35, scoreMargin < 0.25);
+    const float candidateSecondaryBlend =
+        static_cast<float>(branchlessMath::clampBranchlessDouble(0.45 * (1.0 - scoreMargin / 0.25), 0.0, 0.45));
+    const float secondaryBlend =
+        branchlessMath::selectBranchlessFloat(applySecondaryBlend, candidateSecondaryBlend, 0.0f);
 
     return GeochemicalMaterialClassificationResult{
         .primaryMatterClass = winningClass,
@@ -60,8 +57,9 @@ struct CandidateMatterScore {
         .secondaryMatterBlend = secondaryBlend,
         .linearAlbedoRgb =
             glm::mix(primaryRow.primaryLinearAlbedoRgb, secondaryRow.primaryLinearAlbedoRgb, secondaryBlend),
-        .roughness = std::lerp(primaryRow.primaryRoughness, secondaryRow.primaryRoughness, secondaryBlend),
-        .metallic = std::lerp(primaryRow.metallic, secondaryRow.metallic, secondaryBlend),
+        .roughness = primaryRow.primaryRoughness +
+                     secondaryBlend * (secondaryRow.primaryRoughness - primaryRow.primaryRoughness),
+        .metallic = primaryRow.metallic + secondaryBlend * (secondaryRow.metallic - primaryRow.metallic),
         .overriddenFromBaseline = (winningClass != baselineMatterClass),
     };
 }
@@ -103,8 +101,15 @@ GeochemicalMaterialClassificationResult classifyStratigraphicHorizonMaterial(
     const double metamorphicGrade = std::clamp(std::max(burialPressureProxy, tectonicMetamorphicProxy), 0.0, 1.0);
 
     const double crystallineTotal = mafic + felsic;
-    const double bandedContrast =
-        crystallineTotal > 1.0e-4 ? std::clamp(std::min(mafic, felsic) / crystallineTotal, 0.0, 0.5) * 2.0 : 0.0;
+    const bool hasCrystallineTotal = crystallineTotal > 1.0e-4;
+    const double safeCrystallineTotal =
+        branchlessMath::selectBranchlessDouble(hasCrystallineTotal, crystallineTotal, 1.0);
+    const double bandedContrast = branchlessMath::selectBranchlessDouble(
+        hasCrystallineTotal,
+        branchlessMath::clampBranchlessDouble(
+            branchlessMath::minimumBranchlessDouble(mafic, felsic) / safeCrystallineTotal, 0.0, 0.5) *
+            2.0,
+        0.0);
 
     // Evaluate continuous physical suitability scores across all specialized bedrock/ore/metamorphic classes.
     const double gneissScore = evaluateHermiteSmoothStep(0.50, 0.85, crystallineTotal) *

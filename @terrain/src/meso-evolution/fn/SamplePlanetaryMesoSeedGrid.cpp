@@ -1,9 +1,11 @@
-// Cohesive planetary Meso seed grid sampler (456 lines): evaluates a 128x128 world-locked haloed seed grid
+// Cohesive planetary Meso seed grid sampler (459 lines): evaluates a 128x128 world-locked haloed seed grid
 // deterministically on core::WorkQueue (bitwise 1T == NT), consuming authoritative planetary relief, #661 Regional/Meso
 // multiscale fields, and #687 prevailing wind + preserved impact basin fields while matching ColumnContextClipmap
 // macro elevation silhouette.
 #include "meso-evolution/fn/SamplePlanetaryMesoSeedGrid.hpp"
 
+#include "branchless-math/fn/BranchlessBitMath.hpp"
+#include "branchless-math/fn/BranchlessSelection.hpp"
 #include "meso-evolution/constant/PlanetaryMesoTileConstants.hpp"
 #include "sparse-sdf/fn/PackColumnContextFluidChannels.hpp"
 #include "spatial-layout/fn/SpatialGridOperations.hpp"
@@ -25,11 +27,7 @@ namespace derivean::terrain::meso_evolution {
 namespace {
 
 [[nodiscard]] double smoothstepDouble(double edgeLow, double edgeHigh, double value) noexcept {
-    if (edgeHigh <= edgeLow) {
-        return value >= edgeHigh ? 1.0 : 0.0;
-    }
-    const double normalized = std::clamp((value - edgeLow) / (edgeHigh - edgeLow), 0.0, 1.0);
-    return normalized * normalized * (3.0 - 2.0 * normalized);
+    return engine::branchlessMath::evaluateHermiteSmoothStepBranchless(edgeLow, edgeHigh, value);
 }
 
 // Smooth complex-crater bowl, raised rim, and central uplift profile (Pike 1977; Melosh 1989) driven by #687
@@ -273,10 +271,9 @@ PlanetaryMesoSeedGrid samplePlanetaryMesoSeedGrid(
                                                                 context.tectonicStrikeWorldUnit.coordinateZ};
                 double strikeEast = glm::dot(strikeWorld, explorer.east);
                 double strikeSouth = glm::dot(strikeWorld, explorer.south);
-                if (strikeEast < 0.0) {
-                    strikeEast = -strikeEast;
-                    strikeSouth = -strikeSouth;
-                }
+                const bool flipStrikeHemisphere = strikeEast < 0.0;
+                strikeEast = engine::branchlessMath::negateIfBranchlessDouble(flipStrikeHemisphere, strikeEast);
+                strikeSouth = engine::branchlessMath::negateIfBranchlessDouble(flipStrikeHemisphere, strikeSouth);
                 rowStats.strikeEastSum += strikeEast;
                 rowStats.strikeSouthSum += strikeSouth;
                 rowStats.orogenicEnvelopeSum += regional.orogenicBeltEnvelope;
@@ -392,10 +389,8 @@ PlanetaryMesoSeedGrid samplePlanetaryMesoSeedGrid(
             const double gradientSouth = (southElevation - northElevation) * inverseDoubleSpacing;
             const double slopeMagnitude = std::hypot(gradientEast, gradientSouth);
             slopeSum += slopeMagnitude;
-            if (slopeMagnitude >= 0.24) {
-                steepCount += 1.0;
-            }
-            maximumSlope = std::max(maximumSlope, slopeMagnitude);
+            steepCount += engine::branchlessMath::stepThresholdBranchless(0.24, slopeMagnitude);
+            maximumSlope = engine::branchlessMath::maximumBranchlessDouble(maximumSlope, slopeMagnitude);
 
             const std::size_t cellIndex =
                 static_cast<std::size_t>(rowIndex) * static_cast<std::size_t>(dimension) + columnIndex;

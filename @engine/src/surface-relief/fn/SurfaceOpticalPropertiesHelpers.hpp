@@ -1,5 +1,6 @@
 #pragma once
 
+#include "branchless-math/fn/BranchlessSelection.hpp"
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
 #include "surface-relief/schema/SurfaceOpticalProperties.hpp"
 
@@ -19,24 +20,21 @@ inline constexpr float volcanicOverlayMineralGrainScale = 0.67f;
 inline constexpr float hotVolcanicDrySurfaceThresholdKelvin = 450.0f;
 
 [[nodiscard]] inline float sanitizeOpticalUnitFraction(float value) noexcept {
-    return std::isfinite(value) ? std::clamp(value, 0.0f, 1.0f) : 0.0f;
+    return branchlessMath::clampFiniteBranchless(value, 0.0f, 1.0f, 0.0f);
 }
 
 [[nodiscard]] inline SurfaceOpticalProperties sanitizeSurfaceOpticalProperties(
     SurfaceOpticalProperties properties, float surfaceTemperatureKelvin = 0.0f) noexcept {
-    properties.roughness =
-        std::isfinite(properties.roughness)
-            ? std::clamp(properties.roughness, minimumSurfaceOpticalRoughness, maximumSurfaceOpticalRoughness)
-            : 0.88f;
+    properties.roughness = branchlessMath::clampFiniteBranchless(properties.roughness, minimumSurfaceOpticalRoughness,
+                                                                 maximumSurfaceOpticalRoughness, 0.88f);
     properties.wetness = sanitizeOpticalUnitFraction(properties.wetness);
     properties.exposedBedrockStrata = sanitizeOpticalUnitFraction(properties.exposedBedrockStrata);
     properties.snowIceCover = sanitizeOpticalUnitFraction(properties.snowIceCover);
     properties.mineralGrainScale = sanitizeOpticalUnitFraction(properties.mineralGrainScale);
-    if (std::isfinite(surfaceTemperatureKelvin) &&
-        surfaceTemperatureKelvin > incandescentDrySurfaceTemperatureThresholdKelvin) {
-        properties.wetness = 0.0f;
-        properties.snowIceCover = 0.0f;
-    }
+    const bool incandescentDry = branchlessMath::isFiniteFloatBranchless(surfaceTemperatureKelvin) &
+                                 (surfaceTemperatureKelvin > incandescentDrySurfaceTemperatureThresholdKelvin);
+    properties.wetness = branchlessMath::selectBranchlessFloat(incandescentDry, 0.0f, properties.wetness);
+    properties.snowIceCover = branchlessMath::selectBranchlessFloat(incandescentDry, 0.0f, properties.snowIceCover);
     return properties;
 }
 
@@ -125,16 +123,18 @@ inline void applySeaIceSurfaceOpticalProperties(SurfaceOpticalProperties& optica
 [[nodiscard]] inline SurfaceOpticalProperties applyVolcanicOverlaySurfaceOpticalProperties(
     SurfaceOpticalProperties baseProperties, float overlayCoverageWeight, float surfaceTemperatureKelvin) noexcept {
     const float coverage = sanitizeOpticalUnitFraction(overlayCoverageWeight);
-    const bool thermallyDry =
-        std::isfinite(surfaceTemperatureKelvin) && surfaceTemperatureKelvin >= hotVolcanicDrySurfaceThresholdKelvin;
+    const bool thermallyDry = branchlessMath::isFiniteFloatBranchless(surfaceTemperatureKelvin) &
+                              (surfaceTemperatureKelvin >= hotVolcanicDrySurfaceThresholdKelvin);
     const float retainBase = 1.0f - coverage;
     baseProperties.roughness =
         baseProperties.roughness + coverage * (volcanicOverlayRoughness - baseProperties.roughness);
     baseProperties.mineralGrainScale = baseProperties.mineralGrainScale +
                                        coverage * (volcanicOverlayMineralGrainScale - baseProperties.mineralGrainScale);
     baseProperties.exposedBedrockStrata *= retainBase;
-    baseProperties.wetness = thermallyDry ? 0.0f : (baseProperties.wetness * retainBase);
-    baseProperties.snowIceCover = thermallyDry ? 0.0f : (baseProperties.snowIceCover * retainBase);
+    baseProperties.wetness =
+        branchlessMath::selectBranchlessFloat(thermallyDry, 0.0f, baseProperties.wetness * retainBase);
+    baseProperties.snowIceCover =
+        branchlessMath::selectBranchlessFloat(thermallyDry, 0.0f, baseProperties.snowIceCover * retainBase);
     return sanitizeSurfaceOpticalProperties(baseProperties, surfaceTemperatureKelvin);
 }
 

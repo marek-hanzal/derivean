@@ -1,5 +1,6 @@
 #pragma once
 
+#include "branchless-math/fn/BranchlessSelection.hpp"
 #include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
@@ -46,22 +47,18 @@ inline constexpr double standardAtmosphericLapseRateKelvinPerMeter = 0.0065;
         }
     }
 
-    std::uint8_t dominantClass = tieBreakDominantClass;
-    if (tieBreakDominantClass == surfaceMatterClassMaficCrystalline) {
-        if (normalizedCarbonate >= normalizedFelsic && normalizedCarbonate >= normalizedMafic) {
-            dominantClass = surfaceMatterClassCarbonateLimestone;
-        } else if (normalizedFelsic >= normalizedMafic && normalizedFelsic >= normalizedCarbonate) {
-            dominantClass = surfaceMatterClassIgneousGranite;
-        }
-    } else {
-        if (normalizedCarbonate >= normalizedFelsic && normalizedCarbonate >= normalizedMafic) {
-            dominantClass = surfaceMatterClassCarbonateLimestone;
-        } else if (normalizedMafic >= normalizedFelsic && normalizedMafic >= normalizedCarbonate) {
-            dominantClass = surfaceMatterClassMaficCrystalline;
-        } else {
-            dominantClass = surfaceMatterClassIgneousGranite;
-        }
-    }
+    const bool carbonateDominant = (normalizedCarbonate >= normalizedFelsic) & (normalizedCarbonate >= normalizedMafic);
+    const bool felsicDominant = (normalizedFelsic >= normalizedMafic) & (normalizedFelsic >= normalizedCarbonate);
+    const bool maficDominant = (normalizedMafic >= normalizedFelsic) & (normalizedMafic >= normalizedCarbonate);
+    const std::uint8_t maficTieBreakClass = branchlessMath::selectBranchlessUint8(
+        carbonateDominant, surfaceMatterClassCarbonateLimestone,
+        branchlessMath::selectBranchlessUint8(felsicDominant, surfaceMatterClassIgneousGranite, tieBreakDominantClass));
+    const std::uint8_t defaultTieBreakClass = branchlessMath::selectBranchlessUint8(
+        carbonateDominant, surfaceMatterClassCarbonateLimestone,
+        branchlessMath::selectBranchlessUint8(maficDominant, surfaceMatterClassMaficCrystalline,
+                                              surfaceMatterClassIgneousGranite));
+    const std::uint8_t dominantClass = branchlessMath::selectBranchlessUint8(
+        tieBreakDominantClass == surfaceMatterClassMaficCrystalline, maficTieBreakClass, defaultTieBreakClass);
 
     return BedrockMineralogyShares{
         .normalizedFelsic = normalizedFelsic,

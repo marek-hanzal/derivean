@@ -1,5 +1,8 @@
 #pragma once
 
+#include "branchless-math/fn/BranchlessBitMath.hpp"
+#include "branchless-math/fn/BranchlessClassification.hpp"
+#include "branchless-math/fn/BranchlessSelection.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/schema/ArchetypeLodContext.hpp"
 #include "terrain-archetypes/schema/ScaledLatticeCellCoordinates.hpp"
@@ -28,34 +31,25 @@ namespace derivean::engine::terrainArchetypes::detail {
 }
 
 [[nodiscard]] inline double sanitizeFiniteDouble(double value, double fallbackValue = 0.0) noexcept {
-    return std::isfinite(value) ? value : fallbackValue;
+    return branchlessMath::sanitizeFiniteBranchlessDouble(value, fallbackValue);
 }
 
 [[nodiscard]] inline double sanitizeNonNegativeDouble(double value) noexcept {
-    return (std::isfinite(value) && value > 0.0) ? value : 0.0;
+    return branchlessMath::sanitizeNonNegativeBranchlessDouble(value);
 }
 
 [[nodiscard]] inline double sanitizeClampedUnitDouble(double value) noexcept {
-    return std::isfinite(value) ? std::clamp(value, 0.0, 1.0) : 0.0;
+    return branchlessMath::clampFiniteBranchless(value, 0.0, 1.0, 0.0);
 }
 
 [[nodiscard]] inline glm::vec3 sanitizeLinearAlbedoRgb(const glm::vec3& albedoRgb) noexcept {
-    const auto sanitizeChannel = [](float channelValue) noexcept -> float {
-        return std::isfinite(channelValue) ? std::clamp(channelValue, 0.0f, 1.0f) : 0.0f;
-    };
-    return glm::vec3{sanitizeChannel(albedoRgb.r), sanitizeChannel(albedoRgb.g), sanitizeChannel(albedoRgb.b)};
+    return glm::vec3{branchlessMath::clampFiniteBranchless(albedoRgb.r, 0.0f, 1.0f, 0.0f),
+                     branchlessMath::clampFiniteBranchless(albedoRgb.g, 0.0f, 1.0f, 0.0f),
+                     branchlessMath::clampFiniteBranchless(albedoRgb.b, 0.0f, 1.0f, 0.0f)};
 }
 
 [[nodiscard]] inline double evaluateHermiteSmoothStep(double edgeStart, double edgeEnd, double value) noexcept {
-    if (!std::isfinite(value)) {
-        return 0.0;
-    }
-    const double span = edgeEnd - edgeStart;
-    if (!(span > 0.0)) {
-        return value >= edgeEnd ? 1.0 : 0.0;
-    }
-    const double normalized = std::clamp((value - edgeStart) / span, 0.0, 1.0);
-    return normalized * normalized * (3.0 - 2.0 * normalized);
+    return branchlessMath::evaluateHermiteSmoothStepBranchless(edgeStart, edgeEnd, value);
 }
 
 [[nodiscard]] inline double evaluateWavelengthNyquistWeight(double featureWavelengthMeters,
@@ -112,15 +106,13 @@ namespace derivean::engine::terrainArchetypes::detail {
 
 [[nodiscard]] inline std::uint64_t combineSignatureHashDouble(std::uint64_t accumulatorHash,
                                                               double numericValue) noexcept {
-    const double canonicalValue = (std::isfinite(numericValue) && numericValue != 0.0) ? numericValue : 0.0;
-    return combineSignatureHashWord(accumulatorHash, std::bit_cast<std::uint64_t>(canonicalValue));
+    return combineSignatureHashWord(accumulatorHash, branchlessMath::canonicalizeFiniteNonZeroDoubleBits(numericValue));
 }
 
 [[nodiscard]] inline std::uint64_t combineSignatureHashFloat(std::uint64_t accumulatorHash,
                                                              float numericValue) noexcept {
-    const float canonicalValue = (std::isfinite(numericValue) && numericValue != 0.0f) ? numericValue : 0.0f;
-    return combineSignatureHashWord(accumulatorHash,
-                                    static_cast<std::uint64_t>(std::bit_cast<std::uint32_t>(canonicalValue)));
+    return combineSignatureHashWord(
+        accumulatorHash, static_cast<std::uint64_t>(branchlessMath::canonicalizeFiniteNonZeroFloatBits(numericValue)));
 }
 
 [[nodiscard]] inline std::uint64_t hashLatticeCoordinates(std::int64_t latticeX, std::int64_t latticeY,
@@ -173,12 +165,8 @@ namespace derivean::engine::terrainArchetypes::detail {
                 const double deltaZ =
                     static_cast<double>(offsetZ) + 0.15 + 0.70 * convertBitsToUnitDouble(hashZ) - cell.fractionZ;
                 const double squaredDistance = deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ;
-                if (squaredDistance < nearestSquaredDistance) {
-                    secondNearestSquaredDistance = nearestSquaredDistance;
-                    nearestSquaredDistance = squaredDistance;
-                } else if (squaredDistance < secondNearestSquaredDistance) {
-                    secondNearestSquaredDistance = squaredDistance;
-                }
+                branchlessMath::updateMinimumTwoDoublesBranchless(squaredDistance, nearestSquaredDistance,
+                                                                  secondNearestSquaredDistance);
             }
         }
     }

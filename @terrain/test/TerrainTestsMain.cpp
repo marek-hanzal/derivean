@@ -1,3 +1,4 @@
+#include "branchless-math/TerrainBranchlessMathTests.hpp"
 #include "predictive-streaming/TerrainPredictiveStreamingTests.hpp"
 #include "spatial-layout/SpatialLayoutTests.hpp"
 
@@ -30,12 +31,14 @@ int main(int argumentCount, char** argumentValues) try {
     const bool predictiveStreaming =
         (!shouldRunSuite("predictiveStreaming") && !selectedSuites.contains("predictive-streaming")) ||
         derivean::terrain::test::checkTerrainPredictiveStreamingContracts();
+    const bool branchlessMath = (!shouldRunSuite("branchlessMath") && !selectedSuites.contains("branchless-math")) ||
+                                derivean::terrain::test::checkTerrainBranchlessMath();
 
     std::printf("Terrain tests | spatialLayoutBijection=%s terrainGridParity=%s spatialLayoutBenchmark=%s "
-                "predictiveStreaming=%s\n",
+                "predictiveStreaming=%s branchlessMath=%s\n",
                 bijection ? "PASS" : "FAIL", parity ? "PASS" : "FAIL", benchmarks ? "PASS" : "FAIL",
-                predictiveStreaming ? "PASS" : "FAIL");
-    return (bijection && parity && benchmarks && predictiveStreaming) ? 0 : 1;
+                predictiveStreaming ? "PASS" : "FAIL", branchlessMath ? "PASS" : "FAIL");
+    return (bijection && parity && benchmarks && predictiveStreaming && branchlessMath) ? 0 : 1;
 } catch (...) {
     return 1;
 }

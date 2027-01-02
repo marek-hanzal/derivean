@@ -1,5 +1,6 @@
 #pragma once
 
+#include "branchless-math/fn/BranchlessSelection.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-player-collision/constant/SurfacePlayerCollisionSettings.hpp"
 #include "surface-player-collision/schema/SurfacePlayerCollisionResult.hpp"
@@ -37,12 +38,14 @@ namespace derivean::engine::surfaceExplorer {
 }
 
 [[nodiscard]] inline bool hitJoltSurfaceCeiling(const JPH::CharacterVirtual& character) noexcept {
+    bool ceilingContactDetected = false;
     for (const auto& contact : character.GetActiveContacts()) {
-        if (contact.mHadCollision && !contact.mWasDiscarded && contact.mSurfaceNormal.GetY() < 0.0f) {
-            return true;
-        }
+        ceilingContactDetected = branchlessMath::anyConditionBranchless(
+            ceilingContactDetected,
+            branchlessMath::allConditionsBranchless(contact.mHadCollision, !contact.mWasDiscarded,
+                                                    contact.mSurfaceNormal.GetY() < 0.0f));
     }
-    return false;
+    return ceilingContactDetected;
 }
 
 [[nodiscard]] inline SurfacePlayerCollisionResult stepJoltSurfaceCharacter(

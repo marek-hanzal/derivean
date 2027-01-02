@@ -1,5 +1,7 @@
 #pragma once
 
+#include "branchless-math/fn/BranchlessClassification.hpp"
+#include "branchless-math/fn/BranchlessSelection.hpp"
 #include "terrain-archetypes/constant/RegionalArchetypeCompositionTable.hpp"
 #include "terrain-archetypes/fn/ResolveArchetypeGeologicalStackRecipe.hpp"
 #include "terrain-archetypes/schema/ArchetypeIdentifier.hpp"
@@ -28,30 +30,25 @@ namespace derivean::terrain::sparseSdf::detail {
     }
 
     double totalLandWeight = 0.0;
-    ArchetypeIdentifier firstIdentifier = ArchetypeIdentifier::Fallback;
+    std::uint8_t firstIdentifierByte = static_cast<std::uint8_t>(ArchetypeIdentifier::Fallback);
     double firstWeight = 0.0;
-    ArchetypeIdentifier secondIdentifier = ArchetypeIdentifier::Fallback;
+    std::uint8_t secondIdentifierByte = static_cast<std::uint8_t>(ArchetypeIdentifier::Fallback);
     double secondWeight = 0.0;
     for (const RegionalArchetypeComposition& composition : regionalArchetypeCompositionTable) {
         if (!composition.isLandVolumeStackArchetype) {
             continue;
         }
         const float rawWeight = regionalWeights.weights[archetypeIdentifierIndex(composition.identifier)];
-        if (!std::isfinite(rawWeight) || !(rawWeight > 1.0e-5f)) {
-            continue;
-        }
-        const double candidateWeight = static_cast<double>(rawWeight);
+        const bool weightIsActive = engine::branchlessMath::isFiniteFloatBranchless(rawWeight) & (rawWeight > 1.0e-5f);
+        const double candidateWeight =
+            engine::branchlessMath::selectBranchlessDouble(weightIsActive, static_cast<double>(rawWeight), 0.0);
         totalLandWeight += candidateWeight;
-        if (candidateWeight > firstWeight) {
-            secondIdentifier = firstIdentifier;
-            secondWeight = firstWeight;
-            firstIdentifier = composition.identifier;
-            firstWeight = candidateWeight;
-        } else if (candidateWeight > secondWeight) {
-            secondIdentifier = composition.identifier;
-            secondWeight = candidateWeight;
-        }
+        engine::branchlessMath::updateTopTwoCandidatesBranchlessUint8Double(
+            static_cast<std::uint8_t>(composition.identifier), candidateWeight, firstIdentifierByte, firstWeight,
+            secondIdentifierByte, secondWeight);
     }
+    const auto firstIdentifier = static_cast<ArchetypeIdentifier>(firstIdentifierByte);
+    const auto secondIdentifier = static_cast<ArchetypeIdentifier>(secondIdentifierByte);
     if (!(totalLandWeight > 1.0e-5) || firstIdentifier == ArchetypeIdentifier::Fallback) {
         return ResolvedGeologicalStackRecipe{};
     }
@@ -88,14 +85,15 @@ namespace derivean::terrain::sparseSdf::detail {
     }
 
     const double rawTopOffsetMeters = resolved.recipe.stratigraphicReferenceTopOffsetMeters;
-    if (!std::isfinite(rawTopOffsetMeters) || !(rawTopOffsetMeters > 0.0)) {
-        resolved.recipe.stratigraphicReferenceTopOffsetMeters = 0.0;
-    } else if (rawTopOffsetMeters < 128.0) {
-        resolved.recipe.stratigraphicReferenceTopOffsetMeters =
-            std::max(32.0, std::round(rawTopOffsetMeters / 32.0) * 32.0);
-    } else {
-        resolved.recipe.stratigraphicReferenceTopOffsetMeters = std::round(rawTopOffsetMeters / 64.0) * 64.0;
-    }
+    const double positiveTopOffsetMeters =
+        engine::branchlessMath::sanitizeNonNegativeBranchlessDouble(rawTopOffsetMeters);
+    const double fineBucketOffsetMeters =
+        engine::branchlessMath::maximumBranchlessDouble(32.0, std::round(positiveTopOffsetMeters / 32.0) * 32.0);
+    const double coarseBucketOffsetMeters = std::round(positiveTopOffsetMeters / 64.0) * 64.0;
+    const double activeBucketOffsetMeters = engine::branchlessMath::selectBranchlessDouble(
+        positiveTopOffsetMeters < 128.0, fineBucketOffsetMeters, coarseBucketOffsetMeters);
+    resolved.recipe.stratigraphicReferenceTopOffsetMeters =
+        engine::branchlessMath::selectBranchlessDouble(positiveTopOffsetMeters > 0.0, activeBucketOffsetMeters, 0.0);
 
     if (resolved.recipe.columnarCoolingJointWeight > 0.0) {
         resolved.recipe.columnarCoolingJointWeight =

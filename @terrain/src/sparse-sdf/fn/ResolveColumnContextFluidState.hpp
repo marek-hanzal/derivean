@@ -1,5 +1,7 @@
 #pragma once
 
+#include "branchless-math/fn/BranchlessBitMath.hpp"
+#include "branchless-math/fn/BranchlessSelection.hpp"
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
 #include "sparse-sdf/fn/PackColumnContextFluidChannels.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
@@ -40,41 +42,55 @@ struct ResolvedColumnContextFluidState {
     const engine::terrainArchetypes::ArchetypeFluidSample& fluidSample, double solidBedMeters, bool isMolten) noexcept {
     using namespace engine::terrainArchetypes;
     const bool isOpaqueMeltFluid = fluidSample.fluidMeltFraction > opaqueMeltFractionThreshold;
-    const bool hasConsolidatedSeaIce =
-        !isOpaqueMeltFluid && context.hasWater &&
-        std::max(fluidSample.surfaceIceCoverFraction, static_cast<float>(context.surfaceIceFraction)) >=
-            engine::surfaceExplorer::surfaceConsolidatedSeaIceThreshold;
-    const double resolvedFluidElevationMeters =
-        (!isOpaqueMeltFluid && context.hasWater && std::isfinite(context.waterSurfaceReferenceElevationMeters))
-            ? (hasConsolidatedSeaIce
-                   ? (context.waterSurfaceReferenceElevationMeters + std::max(0.0, context.seaIceFreeboardDeltaMeters))
-                   : context.waterSurfaceReferenceElevationMeters)
-            : (std::isfinite(fluidSample.fluidSurfaceElevationMeters) ? fluidSample.fluidSurfaceElevationMeters
-                                                                      : solidBedMeters);
-    const double resolvedFluidDepthMeters = (!isOpaqueMeltFluid && context.hasWater && context.waterDepthMeters > 0.0)
-                                                ? context.waterDepthMeters
-                                                : std::max(0.0, fluidSample.fluidDepthMeters);
+    const bool hasConsolidatedSeaIce = engine::branchlessMath::allConditionsBranchless(
+        !isOpaqueMeltFluid, context.hasWater,
+        engine::branchlessMath::maximumBranchlessFloat(fluidSample.surfaceIceCoverFraction,
+                                                       static_cast<float>(context.surfaceIceFraction)) >=
+            engine::surfaceExplorer::surfaceConsolidatedSeaIceThreshold);
+    const double waterSurfaceWithIceMeters = engine::branchlessMath::selectBranchlessDouble(
+        hasConsolidatedSeaIce,
+        context.waterSurfaceReferenceElevationMeters +
+            engine::branchlessMath::maximumBranchlessDouble(0.0, context.seaIceFreeboardDeltaMeters),
+        context.waterSurfaceReferenceElevationMeters);
+    const double fallbackFluidElevationMeters = engine::branchlessMath::selectBranchlessDouble(
+        engine::branchlessMath::isFiniteDoubleBranchless(fluidSample.fluidSurfaceElevationMeters),
+        fluidSample.fluidSurfaceElevationMeters, solidBedMeters);
+    const double resolvedFluidElevationMeters = engine::branchlessMath::selectBranchlessDouble(
+        engine::branchlessMath::allConditionsBranchless(
+            !isOpaqueMeltFluid, context.hasWater,
+            engine::branchlessMath::isFiniteDoubleBranchless(context.waterSurfaceReferenceElevationMeters)),
+        waterSurfaceWithIceMeters, fallbackFluidElevationMeters);
+    const double resolvedFluidDepthMeters = engine::branchlessMath::selectBranchlessDouble(
+        engine::branchlessMath::allConditionsBranchless(!isOpaqueMeltFluid, context.hasWater,
+                                                        context.waterDepthMeters > 0.0),
+        context.waterDepthMeters, engine::branchlessMath::maximumBranchlessDouble(0.0, fluidSample.fluidDepthMeters));
     // Ambient MoltenSilicateOcean columns are shaded continuously across 0..524 km on Band A SDF + Band B/C GPU
     // Terrain Meshlets via UnifiedArchetypeMagmaShading, so never emit overlapping Channel 4 GpuOpaqueFluid for them.
-    const bool emitActiveFluidSurface = fluidSample.hasFluid && !isMolten && !isOpaqueMeltFluid;
-    const bool isOpaqueFluid = emitActiveFluidSurface && hasConsolidatedSeaIce;
-    const bool isTerrestrialFluid =
-        !isOpaqueMeltFluid && !context.hasWater &&
-        (emitActiveFluidSurface || (fluidSample.opticalAbsorptionRgb.r + fluidSample.opticalAbsorptionRgb.g +
-                                    fluidSample.opticalAbsorptionRgb.b) > 1.0e-5f);
+    const bool emitActiveFluidSurface =
+        engine::branchlessMath::allConditionsBranchless(fluidSample.hasFluid, !isMolten, !isOpaqueMeltFluid);
+    const bool isOpaqueFluid = emitActiveFluidSurface & hasConsolidatedSeaIce;
+    const bool isTerrestrialFluid = engine::branchlessMath::allConditionsBranchless(
+        !isOpaqueMeltFluid, !context.hasWater,
+        engine::branchlessMath::anyConditionBranchless(
+            emitActiveFluidSurface, (fluidSample.opticalAbsorptionRgb.r + fluidSample.opticalAbsorptionRgb.g +
+                                     fluidSample.opticalAbsorptionRgb.b) > 1.0e-5f));
 
     ResolvedColumnContextFluidState state{};
     state.emitActiveFluidSurface = emitActiveFluidSurface;
     state.resolvedFluidDepthMeters = resolvedFluidDepthMeters;
-    state.fluidFlowSpeed = std::max(0.0f, fluidSample.flowVelocityMetersPerSecond);
-    state.fluidTemperatureKelvin =
-        fluidSample.fluidTemperatureKelvin > 1.0f ? fluidSample.fluidTemperatureKelvin : stack.surfaceTemperatureKelvin;
-    state.storedFluidSurfaceElevationMeters =
-        (context.hasNearbyWaterSurface && std::isfinite(context.waterSurfaceReferenceElevationMeters))
-            ? context.waterSurfaceReferenceElevationMeters
-            : ((fluidSample.hasFluid && isMolten && std::isfinite(resolvedFluidElevationMeters))
-                   ? resolvedFluidElevationMeters
-                   : solidBedMeters);
+    state.fluidFlowSpeed =
+        engine::branchlessMath::maximumBranchlessFloat(0.0f, fluidSample.flowVelocityMetersPerSecond);
+    state.fluidTemperatureKelvin = engine::branchlessMath::selectBranchlessFloat(
+        fluidSample.fluidTemperatureKelvin > 1.0f, fluidSample.fluidTemperatureKelvin, stack.surfaceTemperatureKelvin);
+    const double moltenOrBedElevationMeters = engine::branchlessMath::selectBranchlessDouble(
+        engine::branchlessMath::allConditionsBranchless(
+            fluidSample.hasFluid, isMolten,
+            engine::branchlessMath::isFiniteDoubleBranchless(resolvedFluidElevationMeters)),
+        resolvedFluidElevationMeters, solidBedMeters);
+    state.storedFluidSurfaceElevationMeters = engine::branchlessMath::selectBranchlessDouble(
+        context.hasNearbyWaterSurface &
+            engine::branchlessMath::isFiniteDoubleBranchless(context.waterSurfaceReferenceElevationMeters),
+        context.waterSurfaceReferenceElevationMeters, moltenOrBedElevationMeters);
 
     float fluidCoolingOrAeration = 0.0f;
     if (emitActiveFluidSurface) {
@@ -110,43 +126,46 @@ struct ResolvedColumnContextFluidState {
 
     // Translucent water is optically transparent to sunlight and must never be baked as an opaque horizon-shadow
     // occluder above submerged seabeds; only opaque fluid surfaces (molten crust / consolidated ice) raise the lid.
-    state.clipmapSurfaceElevationMeters =
-        isOpaqueFluid ? static_cast<float>(std::max(solidBedMeters, resolvedFluidElevationMeters))
-                      : static_cast<float>(solidBedMeters);
-    state.clipmapSkinTemperatureKelvin =
-        std::max(stack.surfaceTemperatureKelvin, emitActiveFluidSurface ? state.fluidTemperatureKelvin : 0.0f);
+    state.clipmapSurfaceElevationMeters = engine::branchlessMath::selectBranchlessFloat(
+        isOpaqueFluid,
+        static_cast<float>(
+            engine::branchlessMath::maximumBranchlessDouble(solidBedMeters, resolvedFluidElevationMeters)),
+        static_cast<float>(solidBedMeters));
+    state.clipmapSkinTemperatureKelvin = engine::branchlessMath::maximumBranchlessFloat(
+        stack.surfaceTemperatureKelvin,
+        engine::branchlessMath::selectBranchlessFloat(emitActiveFluidSurface, state.fluidTemperatureKelvin, 0.0f));
 
-    if (context.hasWater || context.hasNearbyWaterSurface || (emitActiveFluidSurface && !isOpaqueMeltFluid)) {
-        state.columnFlags |= sparseSdfColumnFlagHasWater;
-    }
-    if (isMolten) {
-        state.columnFlags |= sparseSdfColumnFlagMoltenPlate;
-    }
-    if (hasConsolidatedSeaIce) {
-        state.columnFlags |= sparseSdfColumnFlagConsolidatedSeaIce;
-    }
-    if (context.hasLiveDepositedMaterialOverride) {
-        state.columnFlags |= sparseSdfColumnFlagLiveDepositedOverride;
-    }
-    if (emitActiveFluidSurface) {
-        state.columnFlags |= sparseSdfColumnFlagHasActiveFluidSurface;
-    }
-    if (isOpaqueFluid) {
-        state.columnFlags |= sparseSdfColumnFlagIsOpaqueFluid;
-    }
-    if (isTerrestrialFluid) {
-        state.columnFlags |= sparseSdfColumnFlagIsTerrestrialFluid;
-    }
-    state.columnFlags &= sparseSdfColumnFlagsBitMask;
+    std::uint32_t assembledColumnFlags = 0U;
+    assembledColumnFlags = engine::branchlessMath::conditionalBitOrUint32(
+        assembledColumnFlags,
+        engine::branchlessMath::anyConditionBranchless(context.hasWater, context.hasNearbyWaterSurface,
+                                                       emitActiveFluidSurface & (!isOpaqueMeltFluid)),
+        sparseSdfColumnFlagHasWater);
+    assembledColumnFlags =
+        engine::branchlessMath::conditionalBitOrUint32(assembledColumnFlags, isMolten, sparseSdfColumnFlagMoltenPlate);
+    assembledColumnFlags = engine::branchlessMath::conditionalBitOrUint32(assembledColumnFlags, hasConsolidatedSeaIce,
+                                                                          sparseSdfColumnFlagConsolidatedSeaIce);
+    assembledColumnFlags = engine::branchlessMath::conditionalBitOrUint32(
+        assembledColumnFlags, context.hasLiveDepositedMaterialOverride, sparseSdfColumnFlagLiveDepositedOverride);
+    assembledColumnFlags = engine::branchlessMath::conditionalBitOrUint32(assembledColumnFlags, emitActiveFluidSurface,
+                                                                          sparseSdfColumnFlagHasActiveFluidSurface);
+    assembledColumnFlags = engine::branchlessMath::conditionalBitOrUint32(assembledColumnFlags, isOpaqueFluid,
+                                                                          sparseSdfColumnFlagIsOpaqueFluid);
+    assembledColumnFlags = engine::branchlessMath::conditionalBitOrUint32(assembledColumnFlags, isTerrestrialFluid,
+                                                                          sparseSdfColumnFlagIsTerrestrialFluid);
+    state.columnFlags = assembledColumnFlags & sparseSdfColumnFlagsBitMask;
 
-    const float fluidIceCover =
-        emitActiveFluidSurface
-            ? std::clamp(std::max(fluidSample.surfaceIceCoverFraction, static_cast<float>(context.surfaceIceFraction)),
-                         0.0f, 1.0f)
-            : 0.0f;
-    state.packedFluidChannels =
-        packUnorm8x4FluidChannels(emitActiveFluidSurface ? fluidSample.fluidMeltFraction : 0.0f, fluidIceCover,
-                                  fluidCoolingOrAeration, emitActiveFluidSurface ? 1.0f : 0.0f);
+    const float fluidIceCover = engine::branchlessMath::selectBranchlessFloat(
+        emitActiveFluidSurface,
+        engine::branchlessMath::clampBranchlessFloat(
+            engine::branchlessMath::maximumBranchlessFloat(fluidSample.surfaceIceCoverFraction,
+                                                           static_cast<float>(context.surfaceIceFraction)),
+            0.0f, 1.0f),
+        0.0f);
+    state.packedFluidChannels = packUnorm8x4FluidChannels(
+        engine::branchlessMath::selectBranchlessFloat(emitActiveFluidSurface, fluidSample.fluidMeltFraction, 0.0f),
+        fluidIceCover, fluidCoolingOrAeration,
+        engine::branchlessMath::selectBranchlessFloat(emitActiveFluidSurface, 1.0f, 0.0f));
     return state;
 }
 

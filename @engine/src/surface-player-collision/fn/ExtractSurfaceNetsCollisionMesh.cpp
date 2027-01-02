@@ -1,7 +1,9 @@
-// Cohesive Surface Nets isosurface extractor & Jolt MeshShape builder (353 lines): decodes binary16 SDF volumes and
+// Cohesive Surface Nets isosurface extractor & Jolt MeshShape builder (405 lines): decodes binary16 SDF volumes and
 // extracts cell vertices and quads with bit-identical 1T == NT core::WorkQueue Z-slice parallelism.
 #include "surface-player-collision/fn/ExtractSurfaceNetsCollisionMesh.hpp"
 
+#include "branchless-math/fn/BranchlessBitMath.hpp"
+#include "branchless-math/fn/BranchlessSelection.hpp"
 #include "cache-hints/fn/NonTemporalStreamingCopy.hpp"
 #include "concurrency/schema/CacheLineAlignedSlot.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -10,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -50,6 +53,50 @@ constexpr std::array<std::array<std::uint32_t, 2U>, 12U> cubeEdgeCornerPairs{{
     {3U, 7U},
 }};
 
+struct CubeEdgeFloatEndpoints {
+    float originX = 0.0f;
+    float originY = 0.0f;
+    float originZ = 0.0f;
+    float deltaX = 0.0f;
+    float deltaY = 0.0f;
+    float deltaZ = 0.0f;
+};
+
+consteval std::array<CubeEdgeFloatEndpoints, 12U> buildCubeEdgeFloatEndpoints() noexcept {
+    std::array<CubeEdgeFloatEndpoints, 12U> endpoints{};
+    for (std::size_t edgeIndex = 0U; edgeIndex < 12U; ++edgeIndex) {
+        const auto& firstOffset = cubeCornerOffsets[cubeEdgeCornerPairs[edgeIndex][0U]];
+        const auto& secondOffset = cubeCornerOffsets[cubeEdgeCornerPairs[edgeIndex][1U]];
+        endpoints[edgeIndex] = CubeEdgeFloatEndpoints{
+            .originX = static_cast<float>(firstOffset[0U]),
+            .originY = static_cast<float>(firstOffset[1U]),
+            .originZ = static_cast<float>(firstOffset[2U]),
+            .deltaX = static_cast<float>(secondOffset[0U] - firstOffset[0U]),
+            .deltaY = static_cast<float>(secondOffset[1U] - firstOffset[1U]),
+            .deltaZ = static_cast<float>(secondOffset[2U] - firstOffset[2U]),
+        };
+    }
+    return endpoints;
+}
+
+consteval std::array<std::uint16_t, 256U> buildSurfaceNetsEdgeCrossingMaskTable() noexcept {
+    std::array<std::uint16_t, 256U> table{};
+    for (std::uint32_t solidMask = 0U; solidMask < 256U; ++solidMask) {
+        std::uint16_t activeEdgeMask = 0U;
+        for (std::uint32_t edgeIndex = 0U; edgeIndex < 12U; ++edgeIndex) {
+            const std::uint32_t firstSolid = (solidMask >> cubeEdgeCornerPairs[edgeIndex][0U]) & 1U;
+            const std::uint32_t secondSolid = (solidMask >> cubeEdgeCornerPairs[edgeIndex][1U]) & 1U;
+            activeEdgeMask |= static_cast<std::uint16_t>((firstSolid ^ secondSolid) << edgeIndex);
+        }
+        table[solidMask] = activeEdgeMask;
+    }
+    return table;
+}
+
+constexpr std::array<CubeEdgeFloatEndpoints, 12U> cubeEdgeFloatEndpoints = buildCubeEdgeFloatEndpoints();
+constexpr std::array<std::uint16_t, 256U> surfaceNetsEdgeCrossingMaskBySolidMask =
+    buildSurfaceNetsEdgeCrossingMaskTable();
+
 [[nodiscard]] inline float readCornerDistance(std::span<const float> decodedDistances, std::uint32_t samplesX,
                                               std::uint32_t samplesY, std::uint32_t indexX, std::uint32_t indexY,
                                               std::uint32_t indexZ) noexcept {
@@ -85,71 +132,75 @@ void appendCollisionQuad(const JPH::VertexList& vertices, std::uint32_t indexZer
         return deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ;
     };
     const bool splitZeroTwo = distanceSquared(vertexZero, vertexTwo) <= distanceSquared(vertexOne, vertexThree);
-    if (!flipWinding) {
-        if (splitZeroTwo) {
-            trianglesOut.emplace_back(indexZero, indexOne, indexTwo);
-            trianglesOut.emplace_back(indexZero, indexTwo, indexThree);
-        } else {
-            trianglesOut.emplace_back(indexZero, indexOne, indexThree);
-            trianglesOut.emplace_back(indexOne, indexTwo, indexThree);
-        }
-    } else {
-        if (splitZeroTwo) {
-            trianglesOut.emplace_back(indexZero, indexTwo, indexOne);
-            trianglesOut.emplace_back(indexZero, indexThree, indexTwo);
-        } else {
-            trianglesOut.emplace_back(indexZero, indexThree, indexOne);
-            trianglesOut.emplace_back(indexOne, indexThree, indexTwo);
-        }
-    }
+    const std::uint32_t firstTriangleThirdUnflipped =
+        branchlessMath::selectBranchlessUint32(splitZeroTwo, indexTwo, indexThree);
+    const std::uint32_t firstTriangleSecond =
+        branchlessMath::selectBranchlessUint32(flipWinding, firstTriangleThirdUnflipped, indexOne);
+    const std::uint32_t firstTriangleThird =
+        branchlessMath::selectBranchlessUint32(flipWinding, indexOne, firstTriangleThirdUnflipped);
+    const std::uint32_t secondTriangleFirst = branchlessMath::selectBranchlessUint32(splitZeroTwo, indexZero, indexOne);
+    const std::uint32_t secondTriangleSecond =
+        branchlessMath::selectBranchlessUint32(flipWinding, indexThree, indexTwo);
+    const std::uint32_t secondTriangleThird = branchlessMath::selectBranchlessUint32(flipWinding, indexTwo, indexThree);
+    trianglesOut.emplace_back(indexZero, firstTriangleSecond, firstTriangleThird);
+    trianglesOut.emplace_back(secondTriangleFirst, secondTriangleSecond, secondTriangleThird);
 }
 
 void extractCellVerticesForSlice(std::span<const float> decodedDistances, std::uint32_t samplesX,
                                  std::uint32_t samplesY, std::uint32_t cellsX, std::uint32_t cellsY,
                                  std::uint32_t cellZ, float spacingMeters,
                                  std::vector<std::uint32_t>& cellVertexIndices, JPH::VertexList& sliceVerticesOut) {
+    const std::size_t rowStride = static_cast<std::size_t>(samplesX);
+    const std::size_t sliceStride = rowStride * static_cast<std::size_t>(samplesY);
+    const std::size_t sliceBaseOffset = static_cast<std::size_t>(cellZ) * sliceStride;
     for (std::uint32_t cellY = 0U; cellY < cellsY; ++cellY) {
+        const std::size_t rowBaseOffset = sliceBaseOffset + static_cast<std::size_t>(cellY) * rowStride;
         for (std::uint32_t cellX = 0U; cellX < cellsX; ++cellX) {
-            std::array<float, 8U> cornerValues{};
-            std::uint32_t solidMask = 0U;
-            for (std::uint32_t cornerIndex = 0U; cornerIndex < 8U; ++cornerIndex) {
-                const auto& offset = cubeCornerOffsets[cornerIndex];
-                const float value = readCornerDistance(decodedDistances, samplesX, samplesY, cellX + offset[0U],
-                                                       cellY + offset[1U], cellZ + offset[2U]);
-                cornerValues[cornerIndex] = value;
-                if (value <= 0.0f) {
-                    solidMask |= (1U << cornerIndex);
-                }
-            }
-            if (solidMask == 0U || solidMask == 255U) {
+            const std::size_t corner000Offset = rowBaseOffset + static_cast<std::size_t>(cellX);
+            const std::size_t corner010Offset = corner000Offset + rowStride;
+            const std::size_t corner001Offset = corner000Offset + sliceStride;
+            const std::size_t corner011Offset = corner001Offset + rowStride;
+            const std::array<float, 8U> cornerValues{
+                decodedDistances[corner000Offset], decodedDistances[corner000Offset + 1U],
+                decodedDistances[corner010Offset], decodedDistances[corner010Offset + 1U],
+                decodedDistances[corner001Offset], decodedDistances[corner001Offset + 1U],
+                decodedDistances[corner011Offset], decodedDistances[corner011Offset + 1U],
+            };
+            const std::uint32_t solidMask = (static_cast<std::uint32_t>(cornerValues[0U] <= 0.0f) << 0U) |
+                                            (static_cast<std::uint32_t>(cornerValues[1U] <= 0.0f) << 1U) |
+                                            (static_cast<std::uint32_t>(cornerValues[2U] <= 0.0f) << 2U) |
+                                            (static_cast<std::uint32_t>(cornerValues[3U] <= 0.0f) << 3U) |
+                                            (static_cast<std::uint32_t>(cornerValues[4U] <= 0.0f) << 4U) |
+                                            (static_cast<std::uint32_t>(cornerValues[5U] <= 0.0f) << 5U) |
+                                            (static_cast<std::uint32_t>(cornerValues[6U] <= 0.0f) << 6U) |
+                                            (static_cast<std::uint32_t>(cornerValues[7U] <= 0.0f) << 7U);
+            std::uint32_t activeEdgeMask =
+                static_cast<std::uint32_t>(surfaceNetsEdgeCrossingMaskBySolidMask[solidMask]);
+            if (activeEdgeMask == 0U) {
                 continue;
             }
 
             float sumLocalX = 0.0f;
             float sumLocalY = 0.0f;
             float sumLocalZ = 0.0f;
-            std::uint32_t crossingCount = 0U;
-            for (const auto& edge : cubeEdgeCornerPairs) {
+            const std::uint32_t crossingCount = static_cast<std::uint32_t>(std::popcount(activeEdgeMask));
+            while (activeEdgeMask != 0U) {
+                const auto edgeIndex = static_cast<std::uint32_t>(std::countr_zero(activeEdgeMask));
+                activeEdgeMask &= (activeEdgeMask - 1U);
+                const auto& edge = cubeEdgeCornerPairs[edgeIndex];
                 const float firstValue = cornerValues[edge[0U]];
                 const float secondValue = cornerValues[edge[1U]];
-                if ((firstValue <= 0.0f) == (secondValue <= 0.0f)) {
-                    continue;
-                }
                 const float denominator = firstValue - secondValue;
-                const float fraction =
-                    std::abs(denominator) > 1.0e-7f ? std::clamp(firstValue / denominator, 0.0f, 1.0f) : 0.5f;
-                const auto& firstOffset = cubeCornerOffsets[edge[0U]];
-                const auto& secondOffset = cubeCornerOffsets[edge[1U]];
-                sumLocalX += static_cast<float>(firstOffset[0U]) +
-                             fraction * static_cast<float>(secondOffset[0U] - firstOffset[0U]);
-                sumLocalY += static_cast<float>(firstOffset[1U]) +
-                             fraction * static_cast<float>(secondOffset[1U] - firstOffset[1U]);
-                sumLocalZ += static_cast<float>(firstOffset[2U]) +
-                             fraction * static_cast<float>(secondOffset[2U] - firstOffset[2U]);
-                ++crossingCount;
-            }
-            if (crossingCount == 0U) {
-                continue;
+                const bool safeDenominatorValid = branchlessMath::clearSignBitFloat(denominator) > 1.0e-7f;
+                const float safeDenominator =
+                    branchlessMath::selectBranchlessFloat(safeDenominatorValid, denominator, 1.0f);
+                const float fraction = branchlessMath::selectBranchlessFloat(
+                    safeDenominatorValid,
+                    branchlessMath::clampBranchlessFloat(firstValue / safeDenominator, 0.0f, 1.0f), 0.5f);
+                const CubeEdgeFloatEndpoints& endpoints = cubeEdgeFloatEndpoints[edgeIndex];
+                sumLocalX += endpoints.originX + fraction * endpoints.deltaX;
+                sumLocalY += endpoints.originY + fraction * endpoints.deltaY;
+                sumLocalZ += endpoints.originZ + fraction * endpoints.deltaZ;
             }
             const float inverseCount = 1.0f / static_cast<float>(crossingCount);
             cellVertexIndices[computeCellFlatIndex(cellsX, cellsY, cellX, cellY, cellZ)] =
@@ -282,9 +333,10 @@ ExtractedCollisionShapeSummary buildSurfaceNetsCollisionShape(const LocalSignedD
             const std::size_t sliceStart = sliceZ * sliceCellStride;
             const std::size_t sliceEnd = sliceStart + sliceCellStride;
             for (std::size_t cellIndex = sliceStart; cellIndex < sliceEnd; ++cellIndex) {
-                if (cellVertexIndices[cellIndex] != invalidCellVertexIndex) {
-                    cellVertexIndices[cellIndex] += vertexOffset;
-                }
+                const std::uint32_t existingVertexIndex = cellVertexIndices[cellIndex];
+                cellVertexIndices[cellIndex] =
+                    existingVertexIndex + branchlessMath::selectBranchlessUint32(
+                                              existingVertexIndex != invalidCellVertexIndex, vertexOffset, 0U);
             }
         });
     } else {

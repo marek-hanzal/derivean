@@ -1,5 +1,6 @@
 #pragma once
 
+#include "branchless-math/fn/BranchlessClassification.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "vector/schema/Vector3Double.hpp"
@@ -37,10 +38,10 @@ inline void projectWorldDirectionToChart(const glm::dvec3& worldDirection,
 
 [[nodiscard]] inline std::uint32_t packUnorm8x4FluidChannels(float channel0, float channel1, float channel2,
                                                              float channel3) noexcept {
-    const auto quantize = [](float value) noexcept -> std::uint32_t {
-        return static_cast<std::uint32_t>(std::lround(std::clamp(value, 0.0f, 1.0f) * 255.0f)) & 0xFFU;
-    };
-    return quantize(channel0) | (quantize(channel1) << 8U) | (quantize(channel2) << 16U) | (quantize(channel3) << 24U);
+    return engine::branchlessMath::quantizeUnorm8Branchless(channel0) |
+           (engine::branchlessMath::quantizeUnorm8Branchless(channel1) << 8U) |
+           (engine::branchlessMath::quantizeUnorm8Branchless(channel2) << 16U) |
+           (engine::branchlessMath::quantizeUnorm8Branchless(channel3) << 24U);
 }
 
 } // namespace derivean::terrain::sparseSdf::detail

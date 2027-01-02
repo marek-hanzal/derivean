@@ -1,5 +1,6 @@
 #pragma once
 
+#include "branchless-math/fn/BranchlessSelection.hpp"
 #include "multiscale-field/schema/MultiscaleFieldContext.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
@@ -21,9 +22,8 @@ namespace derivean::engine::terrainArchetypes::detail {
            identifier != ArchetypeIdentifier::LiquidWaterOcean;
 }
 
-[[nodiscard]] inline double evaluateTerrestrialTopographicAffinityBias(
-    ArchetypeIdentifier identifier, const multiscaleField::MultiscaleFieldContext& multiscaleContext,
-    double steepSlopeFraction) noexcept {
+[[nodiscard]] inline std::array<double, archetypeIdentifierCount> evaluateAllTerrestrialTopographicAffinityBiases(
+    const multiscaleField::MultiscaleFieldContext& multiscaleContext, double steepSlopeFraction) noexcept {
     const double ridgeSpine = sanitizeClampedUnitDouble(multiscaleContext.meso.ridgeSpineFactor);
     const double valleyFloor = sanitizeClampedUnitDouble(multiscaleContext.meso.valleyFloorWeight);
     const double plateauEscarpment = sanitizeClampedUnitDouble(multiscaleContext.meso.plateauEscarpmentWeight);
@@ -33,25 +33,31 @@ namespace derivean::engine::terrainArchetypes::detail {
     const double channelBench = sanitizeClampedUnitDouble(multiscaleContext.site.channelBenchWeight);
     const double signedRidgeContrast = ridgeSpine - valleyFloor;
 
-    switch (identifier) {
-    case ArchetypeIdentifier::OrogenicFoldBelt:
-        return 0.135 * signedRidgeContrast + 0.045 * outcropExposure + 0.030 * steepSlopeFraction;
-    case ArchetypeIdentifier::JointedArenitePillarField:
-        return 0.125 *
-                   (std::max(0.60 * plateauEscarpment + 0.40 * escarpmentRim, 0.75 * ridgeSpine) - 0.85 * valleyFloor) +
-               0.035 * outcropExposure + 0.020 * steepSlopeFraction;
-    case ArchetypeIdentifier::GlacialCryosphereTrough:
-        return 0.065 * signedRidgeContrast;
-    case ArchetypeIdentifier::StratifiedFluvialIncision:
-        return 0.075 * drainageProximity - 0.085 * signedRidgeContrast;
-    case ArchetypeIdentifier::CarbonateCascadeTerrace:
-        return -0.095 * signedRidgeContrast + 0.030 * channelBench;
-    case ArchetypeIdentifier::HumusCanopyFloor:
-        return 0.125 * valleyFloor + 0.045 * channelBench - 0.115 * ridgeSpine - 0.055 * plateauEscarpment -
-               0.035 * steepSlopeFraction;
-    default:
-        return 0.0;
-    }
+    std::array<double, archetypeIdentifierCount> biases{};
+    biases[archetypeIdentifierIndex(ArchetypeIdentifier::OrogenicFoldBelt)] =
+        0.135 * signedRidgeContrast + 0.045 * outcropExposure + 0.030 * steepSlopeFraction;
+    biases[archetypeIdentifierIndex(ArchetypeIdentifier::JointedArenitePillarField)] =
+        0.125 * (branchlessMath::maximumBranchlessDouble(0.60 * plateauEscarpment + 0.40 * escarpmentRim,
+                                                         0.75 * ridgeSpine) -
+                 0.85 * valleyFloor) +
+        0.035 * outcropExposure + 0.020 * steepSlopeFraction;
+    biases[archetypeIdentifierIndex(ArchetypeIdentifier::GlacialCryosphereTrough)] = 0.065 * signedRidgeContrast;
+    biases[archetypeIdentifierIndex(ArchetypeIdentifier::StratifiedFluvialIncision)] =
+        0.075 * drainageProximity - 0.085 * signedRidgeContrast;
+    biases[archetypeIdentifierIndex(ArchetypeIdentifier::CarbonateCascadeTerrace)] =
+        -0.095 * signedRidgeContrast + 0.030 * channelBench;
+    biases[archetypeIdentifierIndex(ArchetypeIdentifier::HumusCanopyFloor)] =
+        0.125 * valleyFloor + 0.045 * channelBench - 0.115 * ridgeSpine - 0.055 * plateauEscarpment -
+        0.035 * steepSlopeFraction;
+    return biases;
+}
+
+[[nodiscard]] inline double evaluateTerrestrialTopographicAffinityBias(
+    ArchetypeIdentifier identifier, const multiscaleField::MultiscaleFieldContext& multiscaleContext,
+    double steepSlopeFraction) noexcept {
+    const std::array<double, archetypeIdentifierCount> biases =
+        evaluateAllTerrestrialTopographicAffinityBiases(multiscaleContext, steepSlopeFraction);
+    return biases[archetypeIdentifierIndex(identifier)];
 }
 
 // Sharp height-, slope-, and multiscale-field-guided C1 partition-of-unity geological contact competition
@@ -77,15 +83,13 @@ namespace derivean::engine::terrainArchetypes::detail {
     double terrestrialShareSum = 0.0;
     for (const ArchetypeIdentifier identifier : orderedArchetypeIdentifiers) {
         const std::size_t slotIndex = archetypeIdentifierIndex(identifier);
-        const double share = std::max(0.0, sanitizeFiniteDouble(rawAffinities[slotIndex], 0.0)) * inverseTotal;
+        const double share = sanitizeNonNegativeDouble(rawAffinities[slotIndex]) * inverseTotal;
         linearShares[slotIndex] = share;
-        if (share > 1.0e-5) {
-            ++activeSlotCount;
-            if (isCompetingTerrestrialArchetype(identifier)) {
-                ++activeTerrestrialCount;
-                terrestrialShareSum += share;
-            }
-        }
+        const bool isActiveSlot = share > 1.0e-5;
+        const bool isActiveTerrestrial = isActiveSlot & isCompetingTerrestrialArchetype(identifier);
+        activeSlotCount += static_cast<std::size_t>(isActiveSlot);
+        activeTerrestrialCount += static_cast<std::size_t>(isActiveTerrestrial);
+        terrestrialShareSum += branchlessMath::selectBranchlessDouble(isActiveTerrestrial, share, 0.0);
     }
     if (activeSlotCount <= 1U) {
         return linearShares;
@@ -137,6 +141,8 @@ namespace derivean::engine::terrainArchetypes::detail {
 
     const double steepSlopeFraction =
         evaluateHermiteSmoothStep(0.02, 0.14, sanitizeNonNegativeDouble(worldContext.localSlopeGradient));
+    const std::array<double, archetypeIdentifierCount> topographicBiases =
+        evaluateAllTerrestrialTopographicAffinityBiases(multiscaleContext, steepSlopeFraction);
 
     std::array<double, archetypeIdentifierCount> relativeShares{};
     std::array<double, archetypeIdentifierCount> competitiveScores{};
@@ -164,8 +170,7 @@ namespace derivean::engine::terrainArchetypes::detail {
         const double fineContactDetail =
             evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 210.0, slotSalt ^ 0x434F4E5433ULL);
         const double organicContactPerturbation = 0.085 * lobeNoise + 0.065 * contactWarp + 0.030 * fineContactDetail;
-        const double topographicBias =
-            evaluateTerrestrialTopographicAffinityBias(identifier, multiscaleContext, steepSlopeFraction);
+        const double topographicBias = topographicBiases[slotIndex];
         const double score = relativeShare + competitionEnvelope * (organicContactPerturbation + topographicBias);
         competitiveScores[slotIndex] = score;
         maximumScore = std::max(maximumScore, score);

@@ -1,4 +1,5 @@
 #include "TerrainArchetypeTests.hpp"
+#include "branchless-math/BranchlessMathTests.hpp"
 #include "brittle-discontinuity/BrittleDiscontinuityTests.hpp"
 #include "cache-hints/CacheHintsTests.hpp"
 #include "camera/CameraEngineTests.hpp"
@@ -126,6 +127,8 @@ int main(int argumentCount, char** argumentValues) try {
     const bool materialInventory = !runMaterialInventory || derivean::engine::test::checkMaterialInventory();
     const bool runFastMathematics = shouldRunSuite("fastMathematics") || selectedSuites.contains("fast-mathematics");
     const bool fastMathematics = !runFastMathematics || derivean::engine::test::checkFastMathematics();
+    const bool runBranchlessMath = shouldRunSuite("branchlessMath") || selectedSuites.contains("branchless-math");
+    const bool branchlessMath = !runBranchlessMath || derivean::engine::test::checkBranchlessMath();
     const bool runStringIdentifier = shouldRunSuite("stringIdentifier") || selectedSuites.contains("string-identifier");
     const bool stringIdentifier = !runStringIdentifier || derivean::engine::test::checkStringIdentifiers();
     const bool runSlotMap = shouldRunSuite("slotMap") || selectedSuites.contains("slot-map");
@@ -135,38 +138,39 @@ int main(int argumentCount, char** argumentValues) try {
     const bool predictiveStreaming = !runPredictiveStreaming || derivean::engine::test::checkPredictiveStreaming();
     const bool planetaryAutopsy =
         !selectedSuites.contains("planetaryAutopsy") || derivean::engine::test::checkPlanetaryAutopsy();
-    std::printf(
-        "Engine tests | camera=%s cacheHints=%s jolt=%s queue=%s concurrency=%s frameArena=%s frameProfiler=%s "
-        "planet=%s "
-        "planetPersistence=%s "
-        "unifiedRelief=%s "
-        "shorelineSwash=%s poi=%s "
-        "movement=%s surfaceAimTeleport=%s surfaceInspection=%s causalAttribution=%s "
-        "regionalLandscape=%s stratifiedContinuum=%s stratifiedDaytimeCoupling=%s surfaceSession=%s "
-        "surfaceThermalCycle=%s "
-        "brittleDiscontinuity=%s mesoscaleIncision=%s multiscaleField=%s stratigraphicSubgrid=%s "
-        "terrainArchetypes=%s sandboxPlanet=%s surfaceAnchorSlot=%s materialInventory=%s fastMathematics=%s "
-        "stringIdentifier=%s slotMap=%s predictiveStreaming=%s "
-        "planetaryAutopsy=%s\n",
-        camera ? "PASS" : "FAIL", cacheHints ? "PASS" : "FAIL", registration ? "PASS" : "FAIL", queue ? "PASS" : "FAIL",
-        concurrencySuite ? "PASS" : "FAIL", frameArena ? "PASS" : "FAIL", frameProfiler ? "PASS" : "FAIL",
-        planetEngine ? "PASS" : "FAIL", planetPersistence ? "PASS" : "FAIL", unifiedRelief ? "PASS" : "FAIL",
-        shorelineSwash ? "PASS" : "FAIL", pointsOfInterest ? "PASS" : "FAIL", movement ? "PASS" : "FAIL",
-        surfaceAimTeleport ? "PASS" : "FAIL", surfaceInspection ? "PASS" : "FAIL", causalAttribution ? "PASS" : "FAIL",
-        regionalLandscape ? "PASS" : "FAIL", stratifiedContinuum ? "PASS" : "FAIL",
-        stratifiedDaytimeCoupling ? "PASS" : "FAIL", surfaceSession ? "PASS" : "FAIL",
-        surfaceThermalCycle ? "PASS" : "FAIL", brittleDiscontinuity ? "PASS" : "FAIL",
-        mesoscaleIncision ? "PASS" : "FAIL", multiscaleField ? "PASS" : "FAIL", stratigraphicSubgrid ? "PASS" : "FAIL",
-        terrainArchetypes ? "PASS" : "FAIL", sandboxPlanet ? "PASS" : "FAIL", surfaceAnchorSlot ? "PASS" : "FAIL",
-        materialInventory ? "PASS" : "FAIL", fastMathematics ? "PASS" : "FAIL", stringIdentifier ? "PASS" : "FAIL",
-        slotMap ? "PASS" : "FAIL", predictiveStreaming ? "PASS" : "FAIL", planetaryAutopsy ? "PASS" : "FAIL");
+    std::printf("Engine tests | camera=%s cacheHints=%s jolt=%s queue=%s concurrency=%s frameArena=%s frameProfiler=%s "
+                "planet=%s "
+                "planetPersistence=%s "
+                "unifiedRelief=%s "
+                "shorelineSwash=%s poi=%s "
+                "movement=%s surfaceAimTeleport=%s surfaceInspection=%s causalAttribution=%s "
+                "regionalLandscape=%s stratifiedContinuum=%s stratifiedDaytimeCoupling=%s surfaceSession=%s "
+                "surfaceThermalCycle=%s "
+                "brittleDiscontinuity=%s mesoscaleIncision=%s multiscaleField=%s stratigraphicSubgrid=%s "
+                "terrainArchetypes=%s sandboxPlanet=%s surfaceAnchorSlot=%s materialInventory=%s fastMathematics=%s "
+                "branchlessMath=%s stringIdentifier=%s slotMap=%s predictiveStreaming=%s "
+                "planetaryAutopsy=%s\n",
+                camera ? "PASS" : "FAIL", cacheHints ? "PASS" : "FAIL", registration ? "PASS" : "FAIL",
+                queue ? "PASS" : "FAIL", concurrencySuite ? "PASS" : "FAIL", frameArena ? "PASS" : "FAIL",
+                frameProfiler ? "PASS" : "FAIL", planetEngine ? "PASS" : "FAIL", planetPersistence ? "PASS" : "FAIL",
+                unifiedRelief ? "PASS" : "FAIL", shorelineSwash ? "PASS" : "FAIL", pointsOfInterest ? "PASS" : "FAIL",
+                movement ? "PASS" : "FAIL", surfaceAimTeleport ? "PASS" : "FAIL", surfaceInspection ? "PASS" : "FAIL",
+                causalAttribution ? "PASS" : "FAIL", regionalLandscape ? "PASS" : "FAIL",
+                stratifiedContinuum ? "PASS" : "FAIL", stratifiedDaytimeCoupling ? "PASS" : "FAIL",
+                surfaceSession ? "PASS" : "FAIL", surfaceThermalCycle ? "PASS" : "FAIL",
+                brittleDiscontinuity ? "PASS" : "FAIL", mesoscaleIncision ? "PASS" : "FAIL",
+                multiscaleField ? "PASS" : "FAIL", stratigraphicSubgrid ? "PASS" : "FAIL",
+                terrainArchetypes ? "PASS" : "FAIL", sandboxPlanet ? "PASS" : "FAIL",
+                surfaceAnchorSlot ? "PASS" : "FAIL", materialInventory ? "PASS" : "FAIL",
+                fastMathematics ? "PASS" : "FAIL", branchlessMath ? "PASS" : "FAIL", stringIdentifier ? "PASS" : "FAIL",
+                slotMap ? "PASS" : "FAIL", predictiveStreaming ? "PASS" : "FAIL", planetaryAutopsy ? "PASS" : "FAIL");
     return (camera && cacheHints && registration && queue && concurrencySuite && frameArena && frameProfiler &&
             planetEngine && planetPersistence && unifiedRelief && shorelineSwash && pointsOfInterest && movement &&
             surfaceAimTeleport && surfaceInspection && causalAttribution && regionalLandscape && stratifiedContinuum &&
             stratifiedDaytimeCoupling && surfaceSession && surfaceThermalCycle && brittleDiscontinuity &&
             mesoscaleIncision && multiscaleField && stratigraphicSubgrid && terrainArchetypes && sandboxPlanet &&
-            surfaceAnchorSlot && materialInventory && fastMathematics && stringIdentifier && slotMap &&
-            predictiveStreaming && planetaryAutopsy)
+            surfaceAnchorSlot && materialInventory && fastMathematics && branchlessMath && stringIdentifier &&
+            slotMap && predictiveStreaming && planetaryAutopsy)
                ? 0
                : 1;
 } catch (...) {

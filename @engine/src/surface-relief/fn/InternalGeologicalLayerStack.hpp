@@ -1,5 +1,7 @@
 #pragma once
 
+#include "branchless-math/fn/BranchlessClassification.hpp"
+#include "branchless-math/fn/BranchlessSelection.hpp"
 #include "surface-relief/constant/GeologicalMaterialOpticsConstants.hpp"
 #include "surface-relief/schema/SurfaceMaterialLayerStack.hpp"
 
@@ -13,29 +15,25 @@
 namespace derivean::engine::surfaceExplorer {
 
 [[nodiscard]] inline float clampLayerUnitFraction(float value) noexcept {
-    return std::isfinite(value) ? std::clamp(value, 0.0f, 1.0f) : 0.0f;
+    return branchlessMath::clampFiniteBranchless(value, 0.0f, 1.0f, 0.0f);
 }
 
 [[nodiscard]] inline SurfaceMaterialLayerStack sanitizeSurfaceMaterialLayerStack(
     SurfaceMaterialLayerStack stack) noexcept {
-    const auto sanitizeChannel = [](float channel) noexcept -> float {
-        return std::isfinite(channel) ? std::clamp(channel, 0.015f, 0.95f) : 0.16f;
-    };
-    stack.mineralSubstrateAlbedoRgb = glm::vec3{sanitizeChannel(stack.mineralSubstrateAlbedoRgb.r),
-                                                sanitizeChannel(stack.mineralSubstrateAlbedoRgb.g),
-                                                sanitizeChannel(stack.mineralSubstrateAlbedoRgb.b)};
+    stack.mineralSubstrateAlbedoRgb =
+        glm::vec3{branchlessMath::clampFiniteBranchless(stack.mineralSubstrateAlbedoRgb.r, 0.015f, 0.95f, 0.16f),
+                  branchlessMath::clampFiniteBranchless(stack.mineralSubstrateAlbedoRgb.g, 0.015f, 0.95f, 0.16f),
+                  branchlessMath::clampFiniteBranchless(stack.mineralSubstrateAlbedoRgb.b, 0.015f, 0.95f, 0.16f)};
     stack.soilCoverFraction = clampLayerUnitFraction(stack.soilCoverFraction);
     stack.vegetationCoverFraction = clampLayerUnitFraction(stack.vegetationCoverFraction);
     stack.talusScreeCoverFraction = clampLayerUnitFraction(stack.talusScreeCoverFraction);
     stack.snowBlanketFraction = clampLayerUnitFraction(stack.snowBlanketFraction);
-    stack.glacialBlueIceFraction =
-        stack.snowBlanketFraction > 1.0e-4f ? clampLayerUnitFraction(stack.glacialBlueIceFraction) : 0.0f;
-    if (stack.soilCoverFraction < 0.02f) {
-        stack.soilRegime = surfaceSoilRegimeNone;
-    }
-    if (stack.vegetationCoverFraction < 0.02f) {
-        stack.vegetationRegime = surfaceVegetationRegimeNone;
-    }
+    stack.glacialBlueIceFraction = branchlessMath::selectBranchlessFloat(
+        stack.snowBlanketFraction > 1.0e-4f, clampLayerUnitFraction(stack.glacialBlueIceFraction), 0.0f);
+    stack.soilRegime =
+        branchlessMath::selectBranchlessUint8(stack.soilCoverFraction < 0.02f, surfaceSoilRegimeNone, stack.soilRegime);
+    stack.vegetationRegime = branchlessMath::selectBranchlessUint8(stack.vegetationCoverFraction < 0.02f,
+                                                                   surfaceVegetationRegimeNone, stack.vegetationRegime);
     return stack;
 }
 
@@ -50,7 +48,8 @@ namespace derivean::engine::surfaceExplorer {
     blended.talusScreeCoverFraction = evaluatedStack.talusScreeCoverFraction * weight;
     blended.snowBlanketFraction = evaluatedStack.snowBlanketFraction * weight;
     blended.glacialBlueIceFraction = evaluatedStack.glacialBlueIceFraction;
-    blended.lithologyFamily = weight >= 0.5f ? evaluatedStack.lithologyFamily : rawLithologyFamily;
+    blended.lithologyFamily =
+        branchlessMath::selectBranchlessUint8(weight >= 0.5f, evaluatedStack.lithologyFamily, rawLithologyFamily);
     blended.soilRegime = evaluatedStack.soilRegime;
     blended.vegetationRegime = evaluatedStack.vegetationRegime;
     return sanitizeSurfaceMaterialLayerStack(blended);
@@ -61,15 +60,17 @@ namespace derivean::engine::surfaceExplorer {
     float surfaceTemperatureKelvin) noexcept {
     const float coverage = clampLayerUnitFraction(overlayCoverageWeight);
     const float retainBase = 1.0f - coverage;
-    const bool thermallyDry = std::isfinite(surfaceTemperatureKelvin) && surfaceTemperatureKelvin >= 450.0f;
+    const bool thermallyDry =
+        branchlessMath::isFiniteFloatBranchless(surfaceTemperatureKelvin) & (surfaceTemperatureKelvin >= 450.0f);
     baseStack.mineralSubstrateAlbedoRgb = glm::mix(baseStack.mineralSubstrateAlbedoRgb, overlayAlbedoRgb, coverage);
     baseStack.soilCoverFraction *= retainBase;
-    baseStack.vegetationCoverFraction = thermallyDry ? 0.0f : (baseStack.vegetationCoverFraction * retainBase);
+    baseStack.vegetationCoverFraction =
+        branchlessMath::selectBranchlessFloat(thermallyDry, 0.0f, baseStack.vegetationCoverFraction * retainBase);
     baseStack.talusScreeCoverFraction *= retainBase;
-    baseStack.snowBlanketFraction = thermallyDry ? 0.0f : (baseStack.snowBlanketFraction * retainBase);
-    if (coverage >= 0.5f) {
-        baseStack.lithologyFamily = surfaceLithologyFamilyBasaltMafic;
-    }
+    baseStack.snowBlanketFraction =
+        branchlessMath::selectBranchlessFloat(thermallyDry, 0.0f, baseStack.snowBlanketFraction * retainBase);
+    baseStack.lithologyFamily = branchlessMath::selectBranchlessUint8(
+        coverage >= 0.5f, surfaceLithologyFamilyBasaltMafic, baseStack.lithologyFamily);
     return sanitizeSurfaceMaterialLayerStack(baseStack);
 }
 
@@ -79,31 +80,32 @@ namespace detail {
     double felsicOpticalWeight, double sedimentaryCoverWeight, double sandstoneShare, double shaleShare,
     double carbonateShare, double evaporiteWeight, double volcanicMask, double felsicVolcanicShare,
     double sedimentaryBedResistance, bool prioritizeStratigraphicContrast) noexcept {
-    if (evaporiteWeight >= 0.35) {
-        return surfaceLithologyFamilyEvaporite;
-    }
-    if (sedimentaryCoverWeight >= 0.35 && volcanicMask < 0.55) {
-        double effectiveCarbonate = carbonateShare;
-        double effectiveSandstone = sandstoneShare;
-        double effectiveShale = shaleShare;
-        if (prioritizeStratigraphicContrast) {
-            const double clampedResistance = std::clamp(sedimentaryBedResistance, 0.0, 1.0);
-            effectiveCarbonate *= (0.50 + clampedResistance);
-            effectiveSandstone *= (0.50 + clampedResistance);
-            effectiveShale *= (1.50 - clampedResistance);
-        }
-        if (effectiveCarbonate >= effectiveSandstone && effectiveCarbonate >= effectiveShale) {
-            return surfaceLithologyFamilyLimestoneCarbonate;
-        }
-        if (effectiveShale > effectiveSandstone) {
-            return surfaceLithologyFamilyShaleFine;
-        }
-        return surfaceLithologyFamilySandstoneSedimentary;
-    }
-    if (volcanicMask >= 0.45) {
-        return felsicVolcanicShare >= 0.50 ? surfaceLithologyFamilyGraniteFelsic : surfaceLithologyFamilyBasaltMafic;
-    }
-    return felsicOpticalWeight >= 0.40 ? surfaceLithologyFamilyGraniteFelsic : surfaceLithologyFamilyBasaltMafic;
+    const double clampedResistance = branchlessMath::clampBranchlessDouble(sedimentaryBedResistance, 0.0, 1.0);
+    const double resistantScale =
+        branchlessMath::selectBranchlessDouble(prioritizeStratigraphicContrast, 0.50 + clampedResistance, 1.0);
+    const double shaleScale =
+        branchlessMath::selectBranchlessDouble(prioritizeStratigraphicContrast, 1.50 - clampedResistance, 1.0);
+    const double effectiveCarbonate = carbonateShare * resistantScale;
+    const double effectiveSandstone = sandstoneShare * resistantScale;
+    const double effectiveShale = shaleShare * shaleScale;
+
+    const std::uint8_t clasticFamily =
+        branchlessMath::selectBranchlessUint8(effectiveShale > effectiveSandstone, surfaceLithologyFamilyShaleFine,
+                                              surfaceLithologyFamilySandstoneSedimentary);
+    const std::uint8_t sedimentaryFamily = branchlessMath::selectBranchlessUint8(
+        (effectiveCarbonate >= effectiveSandstone) & (effectiveCarbonate >= effectiveShale),
+        surfaceLithologyFamilyLimestoneCarbonate, clasticFamily);
+    const std::uint8_t volcanicFamily = branchlessMath::selectBranchlessUint8(
+        felsicVolcanicShare >= 0.50, surfaceLithologyFamilyGraniteFelsic, surfaceLithologyFamilyBasaltMafic);
+    const std::uint8_t crystallineFamily = branchlessMath::selectBranchlessUint8(
+        felsicOpticalWeight >= 0.40, surfaceLithologyFamilyGraniteFelsic, surfaceLithologyFamilyBasaltMafic);
+
+    const std::uint8_t nonSedimentaryFamily =
+        branchlessMath::selectBranchlessUint8(volcanicMask >= 0.45, volcanicFamily, crystallineFamily);
+    const std::uint8_t nonEvaporiteFamily = branchlessMath::selectBranchlessUint8(
+        (sedimentaryCoverWeight >= 0.35) & (volcanicMask < 0.55), sedimentaryFamily, nonSedimentaryFamily);
+    return branchlessMath::selectBranchlessUint8(evaporiteWeight >= 0.35, surfaceLithologyFamilyEvaporite,
+                                                 nonEvaporiteFamily);
 }
 
 struct SubaerialSurfaceLayerWeights {
@@ -160,10 +162,8 @@ struct SubaerialSurfaceLayerWeights {
     double maximumSoilFraction = 0.0;
     std::uint8_t winningSoilRegime = surfaceSoilRegimeNone;
     for (std::size_t index = 0U; index < regimeFractions.size(); ++index) {
-        if (regimeFractions[index] > maximumSoilFraction) {
-            maximumSoilFraction = regimeFractions[index];
-            winningSoilRegime = static_cast<std::uint8_t>(index + 1U);
-        }
+        branchlessMath::updateMaximumCandidateBranchlessUint8Double(
+            static_cast<std::uint8_t>(index + 1U), regimeFractions[index], winningSoilRegime, maximumSoilFraction);
     }
 
     const double rawTalusScreeFraction =

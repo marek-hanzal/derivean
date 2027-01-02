@@ -1,5 +1,6 @@
 #include "surface-relief/fn/EvaluateGeologicalSurfaceOptics.hpp"
 
+#include "branchless-math/fn/BranchlessSelection.hpp"
 #include "math/fn/Smoothstep.hpp"
 #include "surface-relief/constant/GeologicalMaterialOpticsConstants.hpp"
 #include "surface-relief/fn/InternalGeologicalBiosphereOptics.hpp"
@@ -43,37 +44,46 @@ GeologicalSurfaceOpticsSample evaluateGeologicalSurfaceOptics(const GeologicalSu
     }
 
     const SurfaceProcessPointSample& process = query.process;
-    const double effectiveSlope =
-        (query.localSlopeMagnitudeOverride >= 0.0 && std::isfinite(query.localSlopeMagnitudeOverride))
-            ? std::max(0.0, query.localSlopeMagnitudeOverride)
-            : std::max(0.0, static_cast<double>(process.macroSlopeMagnitude));
-    const double felsicFraction = std::clamp(static_cast<double>(process.felsicSilicateFraction), 0.0, 1.0);
+    const bool useSlopeOverride = (query.localSlopeMagnitudeOverride >= 0.0) &
+                                  branchlessMath::isFiniteDoubleBranchless(query.localSlopeMagnitudeOverride);
+    const double effectiveSlope = branchlessMath::selectBranchlessDouble(
+        useSlopeOverride, branchlessMath::maximumBranchlessDouble(0.0, query.localSlopeMagnitudeOverride),
+        branchlessMath::maximumBranchlessDouble(0.0, static_cast<double>(process.macroSlopeMagnitude)));
+    const double felsicFraction =
+        branchlessMath::clampBranchlessDouble(static_cast<double>(process.felsicSilicateFraction), 0.0, 1.0);
     const double felsicOpticalWeight = std::pow(felsicFraction, 1.35);
     const double felsicSedimentFraction = simulation::math::evaluateSmoothStep(0.15, 0.70, felsicFraction);
-    const double ironFraction = std::clamp(static_cast<double>(process.surfaceIronMassFraction), 0.0, 1.0);
+    const double ironFraction =
+        branchlessMath::clampBranchlessDouble(static_cast<double>(process.surfaceIronMassFraction), 0.0, 1.0);
     const detail::BandLimitedMineralNoiseSample mineralNoiseSample = detail::evaluateBandLimitedMineralNoise(query);
 
-    const double precipitation = query.hasSurfaceHydrosphere
-                                     ? std::max(0.0, static_cast<double>(process.grossPrecipitationMetersPerSecond))
-                                     : 0.0;
+    const double precipitation = branchlessMath::selectBranchlessDouble(
+        query.hasSurfaceHydrosphere,
+        branchlessMath::maximumBranchlessDouble(0.0, static_cast<double>(process.grossPrecipitationMetersPerSecond)),
+        0.0);
     const bool hasActiveRainfall = precipitation > 1.0e-12;
-    const double aridity =
-        hasActiveRainfall ? std::clamp(static_cast<double>(process.budykoAridityIndex), 0.0, 100.0) : 100.0;
+    const double aridity = branchlessMath::selectBranchlessDouble(
+        hasActiveRainfall,
+        branchlessMath::clampBranchlessDouble(static_cast<double>(process.budykoAridityIndex), 0.0, 100.0), 100.0);
     const double precipitationSupply = simulation::math::evaluateSmoothStep(
         snowPrecipitationSupplyLowerMetersPerSecond, snowPrecipitationSupplyUpperMetersPerSecond, precipitation);
-    const double humidFactor =
-        hasActiveRainfall ? (1.0 - simulation::math::evaluateSmoothStep(0.7, 2.5, aridity)) * precipitationSupply : 0.0;
-    const double aridFactor = query.hasAtmosphere ? simulation::math::evaluateSmoothStep(1.2, 4.0, aridity) : 0.0;
-    const double runoffDischarge = query.hasSurfaceHydrosphere
-                                       ? std::max(0.0, static_cast<double>(process.runoffDischargeCubicMetersPerSecond))
-                                       : 0.0;
-    const double runoffNormalized = std::clamp(
+    const double humidFactor = branchlessMath::selectBranchlessDouble(
+        hasActiveRainfall, (1.0 - simulation::math::evaluateSmoothStep(0.7, 2.5, aridity)) * precipitationSupply, 0.0);
+    const double aridFactor = branchlessMath::selectBranchlessDouble(
+        query.hasAtmosphere, simulation::math::evaluateSmoothStep(1.2, 4.0, aridity), 0.0);
+    const double runoffDischarge = branchlessMath::selectBranchlessDouble(
+        query.hasSurfaceHydrosphere,
+        branchlessMath::maximumBranchlessDouble(0.0, static_cast<double>(process.runoffDischargeCubicMetersPerSecond)),
+        0.0);
+    const double runoffNormalized = branchlessMath::clampBranchlessDouble(
         std::log1p(runoffDischarge / riparianReferenceRunoffDischargeCubicMetersPerSecond) / std::log1p(200.0), 0.0,
         1.0);
-    const double sandPotential =
-        query.hasAtmosphere ? std::clamp(static_cast<double>(process.sandAccumulationPotential), 0.0, 1.0) : 0.0;
-    const double deflationPotential =
-        query.hasAtmosphere ? std::clamp(static_cast<double>(process.deflationLagPotential), 0.0, 1.0) : 0.0;
+    const double sandPotential = branchlessMath::selectBranchlessDouble(
+        query.hasAtmosphere,
+        branchlessMath::clampBranchlessDouble(static_cast<double>(process.sandAccumulationPotential), 0.0, 1.0), 0.0);
+    const double deflationPotential = branchlessMath::selectBranchlessDouble(
+        query.hasAtmosphere,
+        branchlessMath::clampBranchlessDouble(static_cast<double>(process.deflationLagPotential), 0.0, 1.0), 0.0);
 
     const double flatness = 1.0 - simulation::math::evaluateSmoothStep(0.12, 0.42, effectiveSlope);
     const double slopeExposure = simulation::math::evaluateSmoothStep(
@@ -164,8 +174,8 @@ GeologicalSurfaceOpticsSample evaluateGeologicalSurfaceOptics(const GeologicalSu
         .surfaceWetness = surfaceWetness,
         .snowIceCover = snowIceCover,
         .glacialBlueIceFraction = glacialBlueIceFraction,
-        .lithologyFamily =
-            mantle.evaporiteWeight >= 0.35 ? surfaceLithologyFamilyEvaporite : lithology.dominantLithologyFamily,
+        .lithologyFamily = branchlessMath::selectBranchlessUint8(
+            mantle.evaporiteWeight >= 0.35, surfaceLithologyFamilyEvaporite, lithology.dominantLithologyFamily),
         .vegetationRegime = biosphere.vegetationRegime,
     });
     output.blendWeight = static_cast<float>(solidGeologyWeight);

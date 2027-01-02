@@ -1,7 +1,8 @@
-// Cohesive ColumnContextClipmap cell sampler (373 lines): evaluates planetary/synthetic elevation, archetypes,
+// Cohesive ColumnContextClipmap cell sampler (376 lines): evaluates planetary/synthetic elevation, archetypes,
 // geological stack recipe, stratigraphy horizons, surficial cover, and fluid state into one 192-byte GPU cell.
 #include "sparse-sdf/fn/SampleColumnContextClipmapCell.hpp"
 
+#include "branchless-math/fn/BranchlessSelection.hpp"
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
 #include "sparse-sdf/fn/PackColumnContextFluidChannels.hpp"
 #include "sparse-sdf/fn/ResolveClipmapGeologicalStackRecipe.hpp"
@@ -195,17 +196,16 @@ EvaluatedColumnContextSample sampleColumnContextClipmapCell(
         const auto& explicitOptics = context.explicitSurfaceOpticalProperties;
         fallbackRoughness = std::clamp(explicitOptics.roughness, 0.08f, 0.98f);
         stack.liveWetnessFraction = std::max(stack.liveWetnessFraction, std::clamp(explicitOptics.wetness, 0.0f, 1.0f));
-        if (explicitOptics.snowIceCover >= 0.5f) {
-            fallbackMatterClass = engine::surfaceExplorer::surfaceMatterClassSnowFirn;
-        } else if (explicitOptics.exposedBedrockStrata >= 0.5f) {
-            fallbackMatterClass = (explicitOptics.mineralGrainScale >= 0.5f)
-                                      ? engine::surfaceExplorer::surfaceMatterClassMaficCrystalline
-                                      : engine::surfaceExplorer::surfaceMatterClassSandstoneSedimentary;
-        } else if (explicitOptics.mineralGrainScale < 0.15f) {
-            fallbackMatterClass = engine::surfaceExplorer::surfaceMatterClassSandAeolian;
-        } else {
-            fallbackMatterClass = engine::surfaceExplorer::surfaceMatterClassIgneousGranite;
-        }
+        const std::uint8_t exposedBedrockClass = engine::branchlessMath::selectBranchlessUint8(
+            explicitOptics.mineralGrainScale >= 0.5f, engine::surfaceExplorer::surfaceMatterClassMaficCrystalline,
+            engine::surfaceExplorer::surfaceMatterClassSandstoneSedimentary);
+        const std::uint8_t nonBedrockClass = engine::branchlessMath::selectBranchlessUint8(
+            explicitOptics.mineralGrainScale < 0.15f, engine::surfaceExplorer::surfaceMatterClassSandAeolian,
+            engine::surfaceExplorer::surfaceMatterClassIgneousGranite);
+        const std::uint8_t snowFreeClass = engine::branchlessMath::selectBranchlessUint8(
+            explicitOptics.exposedBedrockStrata >= 0.5f, exposedBedrockClass, nonBedrockClass);
+        fallbackMatterClass = engine::branchlessMath::selectBranchlessUint8(
+            explicitOptics.snowIceCover >= 0.5f, engine::surfaceExplorer::surfaceMatterClassSnowFirn, snowFreeClass);
     }
 
     if (!fluidSample.hasFluid && context.hasWater && context.waterDepthMeters >= liquidWaterMinimumDepthMeters) {
@@ -349,20 +349,23 @@ EvaluatedColumnContextSample sampleColumnContextClipmapCell(
                                                          std::max(0.0, output.recipe.basalArchFloorClearanceMeters));
         const float archApertureHeightMeters =
             static_cast<float>(std::max(0.0, output.recipe.basalArchApertureHeightMeters));
-        const bool columnArchEligible =
-            archApertureHeightMeters > 0.5f && output.recipe.basalArchSpanWidthMeters > 0.5 &&
-            output.recipe.basalArchCellSpacingMeters > 2.0 && slopeGate > 0.15f &&
-            (static_cast<float>(solidBedMeters) - 4.0f) > (archFloorMeters + archApertureHeightMeters + 8.0f);
-        const float archAllowance =
-            columnArchEligible ? std::max(static_cast<float>(solidBedMeters) - archFloorMeters, 0.0f) : 0.0f;
-        const float terraceUndercutMarginMeters =
-            output.recipe.precipitateTerraceLipOverhangMeters > 0.25
-                ? static_cast<float>(output.recipe.precipitateTerraceLipOverhangMeters) * 2.5f
-                : 0.0f;
-        const float maximumDownwardMarginMeters = columnArchEligible ? 36.0f : 24.0f;
-        output.upwardMarginMeters = std::clamp(protrusion + terraceUndercutMarginMeters + 2.0f, 2.0f, 18.0f);
-        output.downwardMarginMeters =
-            std::clamp(recess + archAllowance + terraceUndercutMarginMeters + 2.0f, 2.0f, maximumDownwardMarginMeters);
+        const bool columnArchEligible = engine::branchlessMath::allConditionsBranchless(
+            archApertureHeightMeters > 0.5f, output.recipe.basalArchSpanWidthMeters > 0.5,
+            output.recipe.basalArchCellSpacingMeters > 2.0, slopeGate > 0.15f,
+            (static_cast<float>(solidBedMeters) - 4.0f) > (archFloorMeters + archApertureHeightMeters + 8.0f));
+        const float archAllowance = engine::branchlessMath::selectBranchlessFloat(
+            columnArchEligible,
+            engine::branchlessMath::maximumBranchlessFloat(static_cast<float>(solidBedMeters) - archFloorMeters, 0.0f),
+            0.0f);
+        const float terraceUndercutMarginMeters = engine::branchlessMath::selectBranchlessFloat(
+            output.recipe.precipitateTerraceLipOverhangMeters > 0.25,
+            static_cast<float>(output.recipe.precipitateTerraceLipOverhangMeters) * 2.5f, 0.0f);
+        const float maximumDownwardMarginMeters =
+            engine::branchlessMath::selectBranchlessFloat(columnArchEligible, 36.0f, 24.0f);
+        output.upwardMarginMeters =
+            engine::branchlessMath::clampBranchlessFloat(protrusion + terraceUndercutMarginMeters + 2.0f, 2.0f, 18.0f);
+        output.downwardMarginMeters = engine::branchlessMath::clampBranchlessFloat(
+            recess + archAllowance + terraceUndercutMarginMeters + 2.0f, 2.0f, maximumDownwardMarginMeters);
     } else {
         output.upwardMarginMeters = 0.50f;
         output.downwardMarginMeters = 0.50f;

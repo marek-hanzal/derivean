@@ -1,5 +1,7 @@
 #pragma once
 
+#include "branchless-math/fn/BranchlessClassification.hpp"
+#include "branchless-math/fn/BranchlessSelection.hpp"
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
 #include "sparse-sdf/schema/GpuColumnStratigraphyRecord.hpp"
 #include "sparse-sdf/schema/GpuGeologicalStackRecipe.hpp"
@@ -17,7 +19,8 @@ namespace derivean::terrain::sparseSdf {
     const engine::terrainArchetypes::GeologicalStackRecipe& recipe) noexcept {
     constexpr double degreesToRadians = std::numbers::pi / 180.0;
     const auto toFiniteFloat = [](double value) noexcept {
-        return std::isfinite(value) ? static_cast<float>(value) : 0.0f;
+        return engine::branchlessMath::selectBranchlessFloat(engine::branchlessMath::isFiniteDoubleBranchless(value),
+                                                             static_cast<float>(value), 0.0f);
     };
     const double reposeRadians = std::clamp(recipe.talusReposeAngleDegrees, 15.0, 65.0) * degreesToRadians;
     return GpuGeologicalStackRecipe{
@@ -85,11 +88,9 @@ namespace derivean::terrain::sparseSdf {
     record.header = glm::uvec4{count, 0U, 0U, 0U};
     for (std::uint32_t index = 0U; index < count; ++index) {
         const auto& horizon = profile.horizons[index];
-        const auto roughnessByte =
-            static_cast<std::uint32_t>(std::lround(std::clamp(horizon.roughness, 0.0f, 1.0f) * 255.0f)) & 0xFFU;
-        const auto unconformityByte = static_cast<std::uint32_t>(std::lround(
-                                          std::clamp(horizon.basalUnconformitySharpness, 0.0f, 1.0f) * 255.0f)) &
-                                      0xFFU;
+        const auto roughnessByte = engine::branchlessMath::quantizeUnorm8Branchless(horizon.roughness);
+        const auto unconformityByte =
+            engine::branchlessMath::quantizeUnorm8Branchless(horizon.basalUnconformitySharpness);
         const std::uint32_t packedMetadata = roughnessByte | (unconformityByte << 8U) |
                                              (static_cast<std::uint32_t>(horizon.matterClass) << 16U) |
                                              (static_cast<std::uint32_t>(horizon.sourceHorizonIndex) << 24U);
@@ -115,17 +116,20 @@ namespace derivean::terrain::sparseSdf {
         return std::round(std::clamp(value, 0.0f, 1.0f) * stepCount) / stepCount;
     };
     const auto quantizePositiveAlbedoChannel = [](float value) noexcept {
-        const float clamped = std::clamp(value, 0.0f, 1.0f);
-        if (!(clamped > 0.0f)) {
-            return 0.0f;
-        }
-        return std::max(std::round(clamped * 64.0f) / 64.0f, 0.008f);
+        const float clamped = engine::branchlessMath::clampBranchlessFloat(value, 0.0f, 1.0f);
+        const float quantizedPositive =
+            engine::branchlessMath::maximumBranchlessFloat(std::round(clamped * 64.0f) / 64.0f, 0.008f);
+        return engine::branchlessMath::selectBranchlessFloat(clamped > 0.0f, quantizedPositive, 0.0f);
     };
     const auto quantizeThicknessMeters = [](double rawMeters) noexcept {
-        const double positiveMeters = std::isfinite(rawMeters) ? std::max(rawMeters, 0.0) : 0.0;
-        const double stepMeters =
-            positiveMeters < 20.0 ? 0.5 : (positiveMeters < 100.0 ? 5.0 : (positiveMeters < 500.0 ? 25.0 : 125.0));
-        return static_cast<float>(std::max(stepMeters, std::round(positiveMeters / stepMeters) * stepMeters));
+        const double positiveMeters = engine::branchlessMath::sanitizeNonNegativeBranchlessDouble(rawMeters);
+        const double stepMeters = engine::branchlessMath::selectBranchlessDouble(
+            positiveMeters < 20.0, 0.5,
+            engine::branchlessMath::selectBranchlessDouble(
+                positiveMeters < 100.0, 5.0,
+                engine::branchlessMath::selectBranchlessDouble(positiveMeters < 500.0, 25.0, 125.0)));
+        return static_cast<float>(engine::branchlessMath::maximumBranchlessDouble(
+            stepMeters, std::round(positiveMeters / stepMeters) * stepMeters));
     };
 
     GpuColumnStratigraphyRecord record{};
@@ -135,11 +139,9 @@ namespace derivean::terrain::sparseSdf {
     for (std::uint32_t index = 0U; index < count; ++index) {
         const auto& horizon = profile.horizons[index];
         const float quantizedThicknessMeters = quantizeThicknessMeters(horizon.thicknessMeters);
-        const auto roughnessByte =
-            static_cast<std::uint32_t>(std::lround(std::clamp(horizon.roughness, 0.0f, 1.0f) * 255.0f)) & 0xF0U;
-        const auto unconformityByte = static_cast<std::uint32_t>(std::lround(
-                                          std::clamp(horizon.basalUnconformitySharpness, 0.0f, 1.0f) * 255.0f)) &
-                                      0xF0U;
+        const auto roughnessByte = engine::branchlessMath::quantizeUnorm8Branchless(horizon.roughness) & 0xF0U;
+        const auto unconformityByte =
+            engine::branchlessMath::quantizeUnorm8Branchless(horizon.basalUnconformitySharpness) & 0xF0U;
         const std::uint32_t packedMetadata = roughnessByte | (unconformityByte << 8U) |
                                              (static_cast<std::uint32_t>(horizon.matterClass) << 16U) |
                                              (static_cast<std::uint32_t>(horizon.sourceHorizonIndex) << 24U);

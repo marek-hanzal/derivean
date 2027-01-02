@@ -1,5 +1,6 @@
 #pragma once
 
+#include "branchless-math/fn/BranchlessSelection.hpp"
 #include "sparse-sdf/fn/ColumnContextSpatialEnvelopeHelpers.hpp"
 #include "sparse-sdf/schema/ColumnContextClipmapState.hpp"
 #include "spatial-layout/fn/MortonCode2D.hpp"
@@ -119,8 +120,8 @@ inline void refineColumnContextRingSlopes(
                         continue;
                     }
                 }
-                const float spanX =
-                    (localX == 0U || localX + 1U == side) ? ring.cellSpacingMeters : doubleSpacingMeters;
+                const float spanX = engine::branchlessMath::selectBranchlessFloat(
+                    (localX == 0U) | (localX + 1U == side), ring.cellSpacingMeters, doubleSpacingMeters);
                 const float elevationWest = paddedElevationRow[intraX];
                 const float elevationEast = paddedElevationRow[intraX + 2U];
                 const float elevationNorth = northElevationRow[intraX];
@@ -133,17 +134,20 @@ inline void refineColumnContextRingSlopes(
                     uploadDirtyRowColumnMasksInOut[wrapZ][wrapX >> 6U] |= (1ULL << (wrapX & 63U));
                 }
                 if (gradientMagnitude > 0.25f) {
-                    const float slopeBoost = std::clamp((gradientMagnitude - 0.25f) / 0.60f, 0.0f, 1.0f);
+                    const float slopeBoost =
+                        engine::branchlessMath::clampBranchlessFloat((gradientMagnitude - 0.25f) / 0.60f, 0.0f, 1.0f);
                     const float targetUpward = 2.0f + 4.5f * slopeBoost;
                     const float targetDownward = 2.0f + 7.5f * slopeBoost;
-                    if (targetUpward > upwardMarginRow[intraX]) {
-                        upwardMarginRow[intraX] = targetUpward;
-                        tileMarginsMutated = true;
-                    }
-                    if (targetDownward > downwardMarginRow[intraX]) {
-                        downwardMarginRow[intraX] = targetDownward;
-                        tileMarginsMutated = true;
-                    }
+                    const float currentUpward = upwardMarginRow[intraX];
+                    const float currentDownward = downwardMarginRow[intraX];
+                    const bool upwardIncreased = targetUpward > currentUpward;
+                    const bool downwardIncreased = targetDownward > currentDownward;
+                    upwardMarginRow[intraX] =
+                        engine::branchlessMath::selectBranchlessFloat(upwardIncreased, targetUpward, currentUpward);
+                    downwardMarginRow[intraX] = engine::branchlessMath::selectBranchlessFloat(
+                        downwardIncreased, targetDownward, currentDownward);
+                    tileMarginsMutated = engine::branchlessMath::anyConditionBranchless(
+                        tileMarginsMutated, upwardIncreased, downwardIncreased);
                 }
             }
             if (tileMarginsMutated) {

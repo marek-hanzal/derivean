@@ -1,7 +1,8 @@
-// Cohesive clipmap dirty-cell evaluator (334 lines): evaluates dirty ring cells in parallel via core::WorkQueue,
+// Cohesive clipmap dirty-cell evaluator (344 lines): evaluates dirty ring cells in parallel via core::WorkQueue,
 // interns deduplicated geological recipes/stratigraphy tables, updates margins/counters, and emits GPU upload spans.
 #include "sparse-sdf/fn/EvaluateClipmapRingDirtyCells.hpp"
 
+#include "branchless-math/fn/BranchlessBitMath.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
 #include "sparse-sdf/fn/ColumnContextSpatialEnvelopeHelpers.hpp"
@@ -128,12 +129,11 @@ void evaluateRingDirtyCells(ColumnContextClipmapState& clipmapState, std::uint32
             });
             const std::uint64_t columnBit = 1ULL << (wrapX & 63U);
             clipmapState.scratchDirtyRowColumnMasks[wrapZ][wrapX >> 6U] |= columnBit;
-            if (!fluidOnlyPatch) {
-                clipmapState.scratchSlopeRowColumnMasks[wrapZ][wrapX >> 6U] |= columnBit;
-                hasAnyFullCellWork = true;
-            } else {
-                hasAnyFluidOnlyWork = true;
-            }
+            clipmapState.scratchSlopeRowColumnMasks[wrapZ][wrapX >> 6U] =
+                engine::branchlessMath::conditionalBitOrUint64(
+                    clipmapState.scratchSlopeRowColumnMasks[wrapZ][wrapX >> 6U], !fluidOnlyPatch, columnBit);
+            hasAnyFullCellWork |= !fluidOnlyPatch;
+            hasAnyFluidOnlyWork |= fluidOnlyPatch;
         }
     }
     if (dirtyCoordinates.empty()) {

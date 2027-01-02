@@ -1,5 +1,7 @@
 #pragma once
 
+#include "branchless-math/fn/BranchlessBitMath.hpp"
+#include "branchless-math/fn/BranchlessSelection.hpp"
 #include "regional-landscape/constant/RegionalLandscapeConstants.hpp"
 #include "regional-landscape/schema/RegionalSolverWorkspace.hpp"
 
@@ -43,27 +45,27 @@ inline void accumulateNonlinearHillslopeEdgeFlux(std::uint32_t firstNodeIndex, s
 
     const float dryMassWastingWeight = 0.5f * (firstInputs.dryMassWastingWeight + secondInputs.dryMassWastingWeight);
     const bool triggersDryMassWasting =
-        dryMassWastingWeight > 0.01f && slopeMagnitude > static_cast<float>(dryMassWastingCriticalSlopeGradient);
-    if (triggersDryMassWasting) {
-        const float excessSlope = slopeMagnitude - static_cast<float>(dryMassWastingCriticalSlopeGradient);
-        effectiveDiffusivity += dryMassWastingWeight *
-                                static_cast<float>(dryMassWastingDiffusivitySquareMetersPerYear) *
-                                (1.0f + 4.0f * excessSlope);
-    }
+        (dryMassWastingWeight > 0.01f) & (slopeMagnitude > static_cast<float>(dryMassWastingCriticalSlopeGradient));
+    const float excessSlope = slopeMagnitude - static_cast<float>(dryMassWastingCriticalSlopeGradient);
+    const float dryMassWastingAddition = dryMassWastingWeight *
+                                         static_cast<float>(dryMassWastingDiffusivitySquareMetersPerYear) *
+                                         (1.0f + 4.0f * excessSlope);
+    effectiveDiffusivity += branchlessMath::selectBranchlessFloat(triggersDryMassWasting, dryMassWastingAddition, 0.0f);
 
-    const float transferWeight = std::min(effectiveDiffusivity * edgeSolidMask * substepOverSpacingSquared,
-                                          static_cast<float>(maximumStableExplicitDiffusionNumber));
+    const float transferWeight =
+        branchlessMath::minimumBranchlessFloat(effectiveDiffusivity * edgeSolidMask * substepOverSpacingSquared,
+                                               static_cast<float>(maximumStableExplicitDiffusionNumber));
     const float fluxMeters = transferWeight * elevationDifference;
     workspace.diffusionDeltaBuffer[firstNodeIndex] += fluxMeters;
     workspace.diffusionDeltaBuffer[secondNodeIndex] -= fluxMeters;
 
     const bool producesTalus =
-        triggersDryMassWasting ||
-        slopeMagnitude > static_cast<float>(talusProductionCriticalSlopeFraction) * criticalSlope;
-    if (producesTalus) {
-        const std::uint32_t downhillNodeIndex = elevationDifference > 0.0f ? firstNodeIndex : secondNodeIndex;
-        workspace.diffusionTalusBuffer[downhillNodeIndex] += std::abs(fluxMeters);
-    }
+        triggersDryMassWasting |
+        (slopeMagnitude > static_cast<float>(talusProductionCriticalSlopeFraction) * criticalSlope);
+    const std::uint32_t downhillNodeIndex =
+        branchlessMath::selectBranchlessUint32(elevationDifference > 0.0f, firstNodeIndex, secondNodeIndex);
+    workspace.diffusionTalusBuffer[downhillNodeIndex] +=
+        branchlessMath::selectBranchlessFloat(producesTalus, branchlessMath::clearSignBitFloat(fluxMeters), 0.0f);
 }
 
 } // namespace detail
@@ -99,19 +101,21 @@ inline void applyNonlinearHillslopeDiffusionAndTalus(std::uint32_t gridSide, dou
         }
 
         for (std::uint32_t nodeIndex = 0U; nodeIndex < nodeCount; ++nodeIndex) {
+            const float currentElevation = workspace.elevationMeters[nodeIndex];
             const float deltaMeters = workspace.diffusionDeltaBuffer[nodeIndex];
-            if (deltaMeters != 0.0f) {
-                const RegionalNodePhysicalInputs& nodeInputs = workspace.physicalInputs[nodeIndex];
-                const float updatedElevation = workspace.elevationMeters[nodeIndex] + deltaMeters;
-                const float minimumAllowedElevation =
-                    std::min(workspace.elevationMeters[nodeIndex], nodeInputs.effectiveBaseLevelMeters);
-                workspace.elevationMeters[nodeIndex] = std::max(updatedElevation, minimumAllowedElevation);
-            }
+            const float minimumAllowedElevation = branchlessMath::minimumBranchlessFloat(
+                currentElevation, workspace.physicalInputs[nodeIndex].effectiveBaseLevelMeters);
+            const float clampedElevation =
+                branchlessMath::maximumBranchlessFloat(currentElevation + deltaMeters, minimumAllowedElevation);
+            workspace.elevationMeters[nodeIndex] =
+                branchlessMath::selectBranchlessFloat(deltaMeters != 0.0f, clampedElevation, currentElevation);
+
             const float talusAdditionMeters = workspace.diffusionTalusBuffer[nodeIndex];
-            if (talusAdditionMeters > 0.0f) {
-                workspace.talusDepthMeters[nodeIndex] =
-                    std::min(workspace.talusDepthMeters[nodeIndex] + talusAdditionMeters, 120.0f);
-            }
+            const float currentTalus = workspace.talusDepthMeters[nodeIndex];
+            const float updatedTalus =
+                branchlessMath::minimumBranchlessFloat(currentTalus + talusAdditionMeters, 120.0f);
+            workspace.talusDepthMeters[nodeIndex] =
+                branchlessMath::selectBranchlessFloat(talusAdditionMeters > 0.0f, updatedTalus, currentTalus);
         }
     }
 }
