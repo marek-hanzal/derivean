@@ -221,6 +221,7 @@ def collect_render_resources(root: Path) -> dict[str, Path]:
             "virtual-shadow-maps/VirtualShadowDepthOnly.frag",
             "virtual-terrain-texturing/AllocateVirtualTerrainPages.comp",
             "virtual-terrain-texturing/BakeVirtualTerrainPages.comp",
+            "virtual-terrain-texturing/CompressVirtualTerrainPagesBc7.comp",
             "virtual-terrain-texturing/MarkVirtualTerrainPages.comp",
             "virtual-terrain-texturing/PrepareVirtualTerrainPages.comp",
             "visibility-bitmask-occlusion/ComputeVisibilityBitmaskOcclusion.comp",

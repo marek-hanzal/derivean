@@ -1,11 +1,14 @@
-// Cohesive RAII GPU service (394 lines): owns persistent 3584x2048 RGBA8_UNORM Sparse Virtual Terrain Texture atlases
-// (448 x 128x128 border-padded pages, 56.05 MiB <= 64 MiB), toroidal clipmap epoch state, live surface mutation
-// tracking, steady-frame zero-work warm reuse, and triple-buffered async DMA telemetry readback.
+// Cohesive RAII GPU service (585 lines): owns persistent 3584x2048 hardware BC7_RGBA_UNORM Sparse Virtual Terrain
+// Texture atlases (448 x 128x128 border-padded pages, 14.00 MiB physical atlases / ~16.80 MiB total including 8-page
+// RGBA8 scratch & staging ring, with automatic RGBA8_UNORM fallback), velocity-predictive toroidal clipmap epoch state,
+// live surface mutation tracking, steady-frame zero-work reuse, and triple-buffered async BC7 download/upload
+// streaming.
 #include "virtual-terrain-texturing/service/VirtualTerrainTexturingRenderer.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
 #include "unified-memory/fn/UnifiedMemoryAlignmentHelpers.hpp"
 #include "virtual-terrain-texturing/fn/AcquireVirtualTerrainTexturingPipelines.hpp"
+#include "virtual-terrain-texturing/fn/DrainVirtualTerrainCompressedBatches.hpp"
 #include "virtual-terrain-texturing/fn/RecordVirtualTerrainTexturingPasses.hpp"
 #include "virtual-terrain-texturing/fn/VirtualTerrainTexturingResourceHelpers.hpp"
 
@@ -55,6 +58,10 @@ void VirtualTerrainTexturingRenderer::release() noexcept {
     stagedConsumedRegionCount_ = 0U;
     mutationCursor_ = {};
     nextTelemetrySlotIndex_ = 0U;
+    readyUploadCount_ = 0U;
+    stagedConsumedUploadCount_ = 0U;
+    invalidationEpoch_ = 1U;
+    stagedColdDrainSnapshot_ = {};
     committedViewProjection_ = glm::mat4{0.0f};
     committedObserverAnchor_ = glm::vec3{0.0f, 0.0f, 0.0f};
     committedViewportExtent_ = glm::uvec2{0U, 0U};
@@ -74,6 +81,7 @@ void VirtualTerrainTexturingRenderer::release() noexcept {
     hasPendingStateStorageUpload_ = false;
     forceFullInvalidation_ = false;
     stagedFullInvalidation_ = false;
+    stagedAllowProgressiveStreaming_ = true;
     stagedSkippedSteadyPasses_ = false;
     hasPendingSubmission_ = false;
     activeForCurrentFrame_ = false;
@@ -101,6 +109,50 @@ void VirtualTerrainTexturingRenderer::invalidateAllPages() noexcept {
     pendingRegionCount_ = 0U;
 }
 
+void VirtualTerrainTexturingRenderer::setForceUncompressedAtlas(bool forceUncompressed) noexcept {
+    if (forceUncompressedAtlas_ == forceUncompressed) {
+        return;
+    }
+    forceUncompressedAtlas_ = forceUncompressed;
+    if (device_ != nullptr && resources_.isReady()) {
+        SDL_WaitForGPUIdle(device_);
+        flushPendingCompressedReadbacksSynchronously();
+        detail::releaseVirtualTerrainResources(device_, resources_);
+    }
+    readyUploadCount_ = 0U;
+    committedEpoch_ = {};
+    hasCommittedPose_ = false;
+    hasCommittedStateStorageUniforms_ = false;
+    forceFullInvalidation_ = true;
+    ++invalidationEpoch_;
+}
+
+bool VirtualTerrainTexturingRenderer::recordStandaloneBc7ScratchCompressionPass(
+    SDL_GPUCommandBuffer* commandBuffer, std::uint32_t pageCount) const noexcept {
+    if (commandBuffer == nullptr || !resources_.isReady() || !resources_.compressedAtlasEnabled ||
+        pipelines_.compressDirtyPagesBc7Pipeline == nullptr || pageCount == 0U) {
+        return false;
+    }
+    const std::uint32_t clampedPages = std::min(pageCount, virtualTerrainCompressedBatchPageCapacity);
+    const SDL_GPUStorageBufferReadWriteBinding compressedWriteBinding =
+        detail::makePersistentBufferBinding(resources_.compressedBlocksBuffer);
+    SDL_GPUComputePass* compressPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &compressedWriteBinding, 1U);
+    if (compressPass == nullptr) {
+        return false;
+    }
+    SDL_BindGPUComputePipeline(compressPass, pipelines_.compressDirtyPagesBc7Pipeline);
+    const std::array<SDL_GPUTexture*, 2U> scratchReadTextures{{
+        resources_.scratchAlbedoRoughnessTexture,
+        resources_.scratchNormalDetailTexture,
+    }};
+    SDL_BindGPUComputeStorageTextures(compressPass, 0U, scratchReadTextures.data(),
+                                      static_cast<Uint32>(scratchReadTextures.size()));
+    const std::uint32_t blockGroupsPerSide = virtualTerrainPageBlocksPerSide / virtualTerrainCompressThreadGroupSize;
+    SDL_DispatchGPUCompute(compressPass, blockGroupsPerSide, blockGroupsPerSide, clampedPages * 2U);
+    SDL_EndGPUComputePass(compressPass);
+    return true;
+}
+
 bool VirtualTerrainTexturingRenderer::prepareAndRecordPasses(
     SDL_GPUCommandBuffer* commandBuffer, const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,
     const world::PlanetSurfaceUniforms& surfaceUniforms, const world::SurfaceFrameIdentity& currentFrameIdentity,
@@ -114,6 +166,7 @@ bool VirtualTerrainTexturingRenderer::prepareAndRecordPasses(
     hasPendingSubmission_ = false;
     telemetry_.active = false;
     telemetry_.svtPassMilliseconds = 0.0;
+    stagedColdDrainSnapshot_.valid = false;
 
     const bool requiredInputsReady = device_ != nullptr && commandBuffer != nullptr && pipelines_.isComplete() &&
                                      visibilityDepthBuffer != nullptr && resolvedSurfaceBuffer != nullptr &&
@@ -134,7 +187,11 @@ bool VirtualTerrainTexturingRenderer::prepareAndRecordPasses(
         return true;
     }
 
-    pollCompletedReadbacks();
+    if (!allowProgressiveStreaming && resources_.compressedAtlasEnabled) {
+        flushPendingCompressedReadbacksSynchronously();
+    } else {
+        pollCompletedReadbacks();
+    }
     detail::synchronizeLiveSurfaceLedgerInvalidations(
         mutationCursor_, surfaceUniforms, relief,
         [this](const glm::vec3& centerAnchorMeters, float radiusMeters) noexcept {
@@ -144,16 +201,20 @@ bool VirtualTerrainTexturingRenderer::prepareAndRecordPasses(
             invalidateAllPages();
         });
 
-    const std::span<const VirtualTerrainInvalidationRegion> pendingSpan(pendingRegions_.data(), pendingRegionCount_);
-    const VirtualTerrainUniformBuildResult buildResult = buildVirtualTerrainTexturingUniforms(
-        committedEpoch_, surfaceUniforms, currentFrameIdentity, liveMesoBindings.uniforms,
-        proceduralPbrTextureCache.totalBakeCount(), allowProgressiveStreaming, forceFullInvalidation_, pendingSpan,
-        streamingMotion);
-    currentUniforms_ = buildResult.uniforms;
-    if (!detail::ensureVirtualTerrainResourcesAllocated(device_, resources_, externalDirtyPageWorkListBuffer)) {
+    if (!detail::ensureVirtualTerrainResourcesAllocated(device_, resources_, forceUncompressedAtlas_,
+                                                        externalDirtyPageWorkListBuffer)) {
         currentUniforms_ = {};
         return false;
     }
+    refreshResourceTelemetryFields();
+
+    const std::span<const VirtualTerrainInvalidationRegion> pendingSpan(pendingRegions_.data(), pendingRegionCount_);
+    const std::uint32_t queuedUploadCount = resources_.compressedAtlasEnabled ? readyUploadCount_ : 0U;
+    const VirtualTerrainUniformBuildResult buildResult = buildVirtualTerrainTexturingUniforms(
+        committedEpoch_, surfaceUniforms, currentFrameIdentity, liveMesoBindings.uniforms,
+        proceduralPbrTextureCache.totalBakeCount(), allowProgressiveStreaming, resources_.compressedAtlasEnabled,
+        queuedUploadCount, forceFullInvalidation_, pendingSpan, streamingMotion);
+    currentUniforms_ = buildResult.uniforms;
 
     const glm::vec3 currentObserverAnchor(surfaceUniforms.eyeMetersAndRadius);
     const glm::uvec2 currentViewportExtent{cameraFrameUniforms.viewportExtentAndReserved.x,
@@ -166,13 +227,13 @@ bool VirtualTerrainTexturingRenderer::prepareAndRecordPasses(
                                      committedClipmapMinimumPages_ == currentUniforms_.clipmapMinimumPageAndReserved;
     const bool sceneOrCameraChanged = buildResult.triggeredFullInvalidation ||
                                       buildResult.consumedInvalidationRegionCount > 0U || !cameraPoseUnchanged;
+    const bool hasPendingCompressedWork =
+        resources_.compressedAtlasEnabled && (readyUploadCount_ > 0U || hasPendingCompressedReadbacks());
     const bool steadyWarmCacheReuse = committedEpoch_.initialized && !sceneOrCameraChanged &&
-                                      lastHarvestedFrameIndex_ >= lastChangeFrameIndex_ &&
+                                      !hasPendingCompressedWork && lastHarvestedFrameIndex_ >= lastChangeFrameIndex_ &&
                                       lastHarvestedDirtyOrDeferredCount_ == 0U;
 
     if (steadyWarmCacheReuse) {
-        // Static converged frame: stateStorageBuffer, virtualPageTableBuffer, and both physical atlases already hold
-        // every visible terrain page at 100% cache hit rate, avoiding redundant copy/compute passes and CPU encoding.
         telemetry_.bakedDirtyPageCount = 0U;
         telemetry_.evictedPhysicalPages = 0U;
         telemetry_.pendingBudgetDeferredPages = 0U;
@@ -182,6 +243,8 @@ bool VirtualTerrainTexturingRenderer::prepareAndRecordPasses(
         stagedEpoch_ = committedEpoch_;
         stagedFullInvalidation_ = false;
         stagedConsumedRegionCount_ = 0U;
+        stagedConsumedUploadCount_ = 0U;
+        stagedAllowProgressiveStreaming_ = allowProgressiveStreaming;
         stagedSkippedSteadyPasses_ = true;
         stagedViewProjection_ = committedViewProjection_;
         stagedObserverAnchor_ = committedObserverAnchor_;
@@ -203,22 +266,19 @@ bool VirtualTerrainTexturingRenderer::prepareAndRecordPasses(
     stagedStateStorageUniforms_ = currentUniforms_;
     hasPendingStateStorageUpload_ = !skipStateUpload;
 
+    const std::uint32_t uploadCountForThisFrame =
+        (!buildResult.triggeredFullInvalidation && resources_.compressedAtlasEnabled) ? readyUploadCount_ : 0U;
+    const std::span<const VirtualTerrainPendingCompressedPageDescriptor> uploadSpan(readyUploadDescriptors_.data(),
+                                                                                    uploadCountForThisFrame);
+
     const auto started = std::chrono::steady_clock::now();
-    const detail::VirtualTerrainPassRecordInputs passInputs{
-        .device = device_,
-        .uploadRing = uploadRing_,
-        .commandBuffer = commandBuffer,
-        .skipStateStorageBufferUpload = skipStateUpload,
+    const detail::VirtualTerrainBakeAndCompressInputs bakeAndCompressInputs{
         .pipelines = &pipelines_,
         .resources = &resources_,
-        .virtualTerrainUniforms = &currentUniforms_,
-        .cameraFrameUniforms = &cameraFrameUniforms,
         .surfaceUniforms = &surfaceUniforms,
         .sparseSdfGridUniforms = &sparseSignedDistanceRenderer.activeGridUniforms(),
         .proceduralPbrCacheUniforms = &proceduralPbrTextureCache.cacheUniforms(),
         .liveMesoBindings = liveMesoBindings,
-        .visibilityDepthBuffer = visibilityDepthBuffer,
-        .resolvedSurfaceBuffer = resolvedSurfaceBuffer,
         .columnContextClipmapBuffer = sparseSignedDistanceRenderer.columnContextClipmapBuffer(),
         .stackRecipesBuffer = sparseSignedDistanceRenderer.stackRecipesBuffer(),
         .stratigraphyRecordsBuffer = sparseSignedDistanceRenderer.stratigraphyRecordsBuffer(),
@@ -227,6 +287,20 @@ bool VirtualTerrainTexturingRenderer::prepareAndRecordPasses(
         .proceduralPbrAnisotropicSampler = proceduralPbrTextureCache.trilinearAnisotropicSampler(),
         .linearClampSampler = linearClampSampler_,
     };
+    const detail::VirtualTerrainPassRecordInputs passInputs{
+        .device = device_,
+        .uploadRing = uploadRing_,
+        .commandBuffer = commandBuffer,
+        .skipStateStorageBufferUpload = skipStateUpload,
+        .virtualTerrainUniforms = &currentUniforms_,
+        .cameraFrameUniforms = &cameraFrameUniforms,
+        .visibilityDepthBuffer = visibilityDepthBuffer,
+        .resolvedSurfaceBuffer = resolvedSurfaceBuffer,
+        .bakeAndCompress = bakeAndCompressInputs,
+        .pendingCompressedUploads = uploadSpan,
+        .pendingCompressedBlocksBytes =
+            resources_.compressedAtlasEnabled ? resources_.compressedCpuUploadStagingBytes.get() : nullptr,
+    };
     if (!detail::recordVirtualTerrainTexturingGpuPasses(passInputs)) {
         currentUniforms_ = {};
         return false;
@@ -234,9 +308,28 @@ bool VirtualTerrainTexturingRenderer::prepareAndRecordPasses(
     telemetry_.svtPassMilliseconds =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
 
+    if (!allowProgressiveStreaming && resources_.compressedAtlasEnabled) {
+        stagedColdDrainSnapshot_ = StagedColdDrainSnapshot{
+            .surfaceUniforms = surfaceUniforms,
+            .sparseSdfGridUniforms = sparseSignedDistanceRenderer.activeGridUniforms(),
+            .proceduralPbrCacheUniforms = proceduralPbrTextureCache.cacheUniforms(),
+            .liveMesoBindings = liveMesoBindings,
+            .columnContextClipmapBuffer = sparseSignedDistanceRenderer.columnContextClipmapBuffer(),
+            .stackRecipesBuffer = sparseSignedDistanceRenderer.stackRecipesBuffer(),
+            .stratigraphyRecordsBuffer = sparseSignedDistanceRenderer.stratigraphyRecordsBuffer(),
+            .proceduralPbrAlbedoHeightArray = proceduralPbrTextureCache.albedoHeightArrayTexture(),
+            .proceduralPbrNormalRoughnessOcclusionArray =
+                proceduralPbrTextureCache.normalRoughnessOcclusionArrayTexture(),
+            .proceduralPbrAnisotropicSampler = proceduralPbrTextureCache.trilinearAnisotropicSampler(),
+            .valid = true,
+        };
+    }
+
     stagedEpoch_ = buildResult.nextEpochState;
     stagedFullInvalidation_ = buildResult.triggeredFullInvalidation;
     stagedConsumedRegionCount_ = buildResult.consumedInvalidationRegionCount;
+    stagedConsumedUploadCount_ = uploadCountForThisFrame;
+    stagedAllowProgressiveStreaming_ = allowProgressiveStreaming;
     stagedSkippedSteadyPasses_ = false;
     stagedViewProjection_ = surfaceUniforms.viewProjection;
     stagedObserverAnchor_ = currentObserverAnchor;
@@ -267,17 +360,63 @@ void VirtualTerrainTexturingRenderer::finishSubmission(bool wasSubmitted) noexce
             hasCommittedPose_ = true;
             if (stagedFullInvalidation_) {
                 ++telemetry_.fullInvalidationCount;
+                ++invalidationEpoch_;
                 forceFullInvalidation_ = false;
                 pendingRegionCount_ = 0U;
-            } else if (stagedConsumedRegionCount_ > 0U) {
-                const std::uint32_t removeCount = std::min(stagedConsumedRegionCount_, pendingRegionCount_);
-                const std::uint32_t remainingCount = pendingRegionCount_ - removeCount;
-                for (std::uint32_t index = 0U; index < remainingCount; ++index) {
-                    pendingRegions_[index] = pendingRegions_[index + removeCount];
+                readyUploadCount_ = 0U;
+            } else {
+                if (stagedConsumedRegionCount_ > 0U) {
+                    const std::uint32_t removeCount = std::min(stagedConsumedRegionCount_, pendingRegionCount_);
+                    const std::uint32_t remainingCount = pendingRegionCount_ - removeCount;
+                    for (std::uint32_t index = 0U; index < remainingCount; ++index) {
+                        pendingRegions_[index] = pendingRegions_[index + removeCount];
+                    }
+                    pendingRegionCount_ = remainingCount;
                 }
-                pendingRegionCount_ = remainingCount;
+                if (stagedConsumedUploadCount_ > 0U) {
+                    telemetry_.compressedPageUploadCount += stagedConsumedUploadCount_;
+                    readyUploadCount_ = 0U;
+                }
             }
-            enqueueTelemetryReadback();
+
+            if (!stagedAllowProgressiveStreaming_ && resources_.compressedAtlasEnabled &&
+                stagedColdDrainSnapshot_.valid) {
+                flushPendingCompressedReadbacksSynchronously();
+                const detail::VirtualTerrainBakeAndCompressInputs drainInputs{
+                    .pipelines = &pipelines_,
+                    .resources = &resources_,
+                    .surfaceUniforms = &stagedColdDrainSnapshot_.surfaceUniforms,
+                    .sparseSdfGridUniforms = &stagedColdDrainSnapshot_.sparseSdfGridUniforms,
+                    .proceduralPbrCacheUniforms = &stagedColdDrainSnapshot_.proceduralPbrCacheUniforms,
+                    .liveMesoBindings = stagedColdDrainSnapshot_.liveMesoBindings,
+                    .columnContextClipmapBuffer = stagedColdDrainSnapshot_.columnContextClipmapBuffer,
+                    .stackRecipesBuffer = stagedColdDrainSnapshot_.stackRecipesBuffer,
+                    .stratigraphyRecordsBuffer = stagedColdDrainSnapshot_.stratigraphyRecordsBuffer,
+                    .proceduralPbrAlbedoHeightArray = stagedColdDrainSnapshot_.proceduralPbrAlbedoHeightArray,
+                    .proceduralPbrNormalRoughnessOcclusionArray =
+                        stagedColdDrainSnapshot_.proceduralPbrNormalRoughnessOcclusionArray,
+                    .proceduralPbrAnisotropicSampler = stagedColdDrainSnapshot_.proceduralPbrAnisotropicSampler,
+                    .linearClampSampler = linearClampSampler_,
+                };
+                const detail::VirtualTerrainColdDrainSummary summary = detail::drainColdCompressedBatchesSynchronously(
+                    device_, pipelines_, resources_, currentUniforms_, drainInputs);
+                if (summary.succeeded) {
+                    std::array<std::uint32_t, virtualTerrainCounterWordCount> aggregatedWords{};
+                    aggregatedWords[0U] = summary.requestedPageCount;
+                    aggregatedWords[1U] = summary.cachedHitPageCount;
+                    aggregatedWords[2U] = summary.bakedDirtyPageCount;
+                    aggregatedWords[3U] = summary.allocatedPhysicalPages;
+                    aggregatedWords[4U] = summary.evictedPhysicalPages;
+                    aggregatedWords[5U] = summary.pendingBudgetDeferredPages;
+                    aggregatedWords[6U] = summary.frameIndex;
+                    applyCounterWords(aggregatedWords);
+                    // Cold drain already uploaded and committed every drained page to Resident.
+                    lastHarvestedDirtyOrDeferredCount_ = summary.pendingBudgetDeferredPages;
+                    telemetry_.compressedPageUploadCount += summary.uploadedPageCount;
+                }
+            } else {
+                enqueueTelemetryReadback();
+            }
         }
     } else if (!wasSubmitted) {
         if (hasPendingStateStorageUpload_) {
@@ -286,12 +425,29 @@ void VirtualTerrainTexturingRenderer::finishSubmission(bool wasSubmitted) noexce
         activeForCurrentFrame_ = false;
         telemetry_.active = false;
     }
+    stagedColdDrainSnapshot_.valid = false;
     hasPendingStateStorageUpload_ = false;
     hasPendingSubmission_ = false;
     stagedFullInvalidation_ = false;
     stagedSkippedSteadyPasses_ = false;
     stagedConsumedRegionCount_ = 0U;
+    stagedConsumedUploadCount_ = 0U;
     pollCompletedReadbacks();
+}
+
+bool VirtualTerrainTexturingRenderer::hasPendingCompressedReadbacks() const noexcept {
+    for (const VirtualTerrainTelemetrySlot& slot : resources_.telemetrySlots) {
+        if (slot.pendingHarvest && slot.includesCompressedBatch) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void VirtualTerrainTexturingRenderer::refreshResourceTelemetryFields() noexcept {
+    telemetry_.compressedAtlasEnabled = resources_.compressedAtlasEnabled;
+    telemetry_.physicalAtlasBytes = resources_.physicalAtlasGpuBytes;
+    telemetry_.totalAllocatedGpuBytes = resources_.allocatedGpuBytes;
 }
 
 void VirtualTerrainTexturingRenderer::applyCounterWords(
@@ -308,18 +464,49 @@ void VirtualTerrainTexturingRenderer::applyCounterWords(
         (telemetry_.requestedPageCount > 0U)
             ? (static_cast<double>(telemetry_.cachedHitPageCount) / static_cast<double>(telemetry_.requestedPageCount))
             : 1.0;
+    refreshResourceTelemetryFields();
 }
 
 void VirtualTerrainTexturingRenderer::harvestTelemetrySlot(VirtualTerrainTelemetrySlot& slot) noexcept {
     if (device_ == nullptr || slot.downloadTransferBuffer == nullptr) {
         return;
     }
-    if (const void* mappedPointer = SDL_MapGPUTransferBuffer(device_, slot.downloadTransferBuffer, false);
-        mappedPointer != nullptr) {
+    if (const auto* mappedBytes =
+            static_cast<const std::uint8_t*>(SDL_MapGPUTransferBuffer(device_, slot.downloadTransferBuffer, false));
+        mappedBytes != nullptr) {
         std::array<std::uint32_t, virtualTerrainCounterWordCount> counterWords{};
-        std::memcpy(counterWords.data(), mappedPointer, sizeof(counterWords));
+        std::memcpy(counterWords.data(), mappedBytes + virtualTerrainDownloadCountersByteOffset, sizeof(counterWords));
+        if (slot.includesCompressedBatch && resources_.compressedAtlasEnabled &&
+            slot.invalidationEpoch == invalidationEpoch_) {
+            const std::uint32_t batchCount = std::min(counterWords[2U], virtualTerrainCompressedBatchPageCapacity);
+            const std::uint32_t frameIndex = counterWords[6U];
+            if (batchCount > 0U && readyUploadCount_ + batchCount <= virtualTerrainMaximumCompressedUploadCommits) {
+                for (std::uint32_t pageIndex = 0U; pageIndex < batchCount; ++pageIndex) {
+                    const std::uint32_t packedTileAndSlot =
+                        counterWords[virtualTerrainCompressedJobMetadataWordOffset + pageIndex];
+                    const std::uint32_t physicalPageIndex = packedTileAndSlot & 0xFFFFU;
+                    const std::uint32_t virtualSlotIndex = packedTileAndSlot >> 16U;
+                    readyUploadDescriptors_[readyUploadCount_ + pageIndex] =
+                        VirtualTerrainPendingCompressedPageDescriptor{
+                            .physicalTileColumn = physicalPageIndex % virtualTerrainPhysicalAtlasColumns,
+                            .physicalTileRow = physicalPageIndex / virtualTerrainPhysicalAtlasColumns,
+                            .virtualSlotIndex = virtualSlotIndex,
+                            .jobFrameIndex = frameIndex,
+                    };
+                }
+                const std::size_t destinationOffset = static_cast<std::size_t>(readyUploadCount_) * 2ULL *
+                                                      static_cast<std::size_t>(virtualTerrainCompressedPageBytes);
+                const std::size_t payloadBytes = static_cast<std::size_t>(batchCount) * 2ULL *
+                                                 static_cast<std::size_t>(virtualTerrainCompressedPageBytes);
+                std::memcpy(resources_.compressedCpuUploadStagingBytes.get() + destinationOffset,
+                            mappedBytes + virtualTerrainDownloadBlocksByteOffset, payloadBytes);
+                readyUploadCount_ += batchCount;
+            }
+        }
         SDL_UnmapGPUTransferBuffer(device_, slot.downloadTransferBuffer);
-        applyCounterWords(counterWords);
+        if (slot.invalidationEpoch == invalidationEpoch_) {
+            applyCounterWords(counterWords);
+        }
     }
     if (slot.completionFence != nullptr) {
         SDL_ReleaseGPUFence(device_, slot.completionFence);
@@ -340,6 +527,18 @@ void VirtualTerrainTexturingRenderer::pollCompletedReadbacks() noexcept {
     }
 }
 
+void VirtualTerrainTexturingRenderer::flushPendingCompressedReadbacksSynchronously() noexcept {
+    if (device_ == nullptr || !resources_.isReady()) {
+        return;
+    }
+    for (VirtualTerrainTelemetrySlot& slot : resources_.telemetrySlots) {
+        if (slot.pendingHarvest && slot.completionFence != nullptr) {
+            SDL_WaitForGPUFences(device_, true, &slot.completionFence, 1U);
+            harvestTelemetrySlot(slot);
+        }
+    }
+}
+
 void VirtualTerrainTexturingRenderer::enqueueTelemetryReadback() noexcept {
     if (device_ == nullptr || !resources_.isReady()) {
         return;
@@ -347,6 +546,10 @@ void VirtualTerrainTexturingRenderer::enqueueTelemetryReadback() noexcept {
     VirtualTerrainTelemetrySlot& slot = resources_.telemetrySlots[nextTelemetrySlotIndex_];
     if (slot.pendingHarvest) {
         if (slot.completionFence != nullptr && SDL_QueryGPUFence(device_, slot.completionFence)) {
+            harvestTelemetrySlot(slot);
+        } else if (resources_.compressedAtlasEnabled && slot.completionFence != nullptr) {
+            // Never drop an in-flight compressed batch whose physical slots hold PendingUpload guards.
+            SDL_WaitForGPUFences(device_, true, &slot.completionFence, 1U);
             harvestTelemetrySlot(slot);
         } else {
             return;
@@ -356,23 +559,15 @@ void VirtualTerrainTexturingRenderer::enqueueTelemetryReadback() noexcept {
     if (downloadCommands == nullptr) {
         return;
     }
-    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(downloadCommands);
-    if (copyPass == nullptr) {
+    if (!detail::recordBatchDownloadCopyPass(downloadCommands, resources_, slot.downloadTransferBuffer,
+                                             resources_.compressedAtlasEnabled)) {
         SDL_CancelGPUCommandBuffer(downloadCommands);
         return;
     }
-    const SDL_GPUBufferRegion sourceRegion{
-        .buffer = resources_.indirectDispatchAndCountersBuffer,
-        .offset = 0U,
-        .size = virtualTerrainCounterWordCount * sizeof(std::uint32_t),
-    };
-    const SDL_GPUTransferBufferLocation destinationLocation{
-        .transfer_buffer = slot.downloadTransferBuffer,
-        .offset = 0U,
-    };
-    SDL_DownloadFromGPUBuffer(copyPass, &sourceRegion, &destinationLocation);
-    SDL_EndGPUCopyPass(copyPass);
     slot.completionFence = SDL_SubmitGPUCommandBufferAndAcquireFence(downloadCommands);
+    slot.invalidationEpoch = invalidationEpoch_;
+    slot.submittedFrameIndex = committedEpoch_.frameCounter;
+    slot.includesCompressedBatch = resources_.compressedAtlasEnabled;
     slot.pendingHarvest = (slot.completionFence != nullptr);
     if (slot.pendingHarvest) {
         nextTelemetrySlotIndex_ = (nextTelemetrySlotIndex_ + 1U) % virtualTerrainTelemetryRingSlotCount;
@@ -383,12 +578,7 @@ VirtualTerrainTexturingTelemetry VirtualTerrainTexturingRenderer::readbackTeleme
     if (device_ == nullptr || !resources_.isReady()) {
         return telemetry_;
     }
-    for (VirtualTerrainTelemetrySlot& slot : resources_.telemetrySlots) {
-        if (slot.pendingHarvest && slot.completionFence != nullptr) {
-            SDL_WaitForGPUFences(device_, true, &slot.completionFence, 1U);
-            harvestTelemetrySlot(slot);
-        }
-    }
+    flushPendingCompressedReadbacksSynchronously();
     return telemetry_;
 }
 

@@ -32,6 +32,21 @@ struct VirtualTerrainDirtyPageJob {
 
 static_assert(sizeof(VirtualTerrainDirtyPageJob) == 32U);
 
+// Matches VirtualTerrainCompressedUploadCommits (384 bytes, std140) consumed by PrepareVirtualTerrainPages.comp.slang.
+struct VirtualTerrainCompressedUploadCommits {
+    std::array<glm::uvec4, virtualTerrainMaximumCompressedUploadCommits> committedPages{};
+};
+
+static_assert(sizeof(VirtualTerrainCompressedUploadCommits) == 384U);
+
+// Metadata describing one GPU-compressed BC7 page pair awaiting SDL_UploadToGPUTexture into the physical BC7 atlases.
+struct VirtualTerrainPendingCompressedPageDescriptor {
+    std::uint32_t physicalTileColumn = 0U;
+    std::uint32_t physicalTileRow = 0U;
+    std::uint32_t virtualSlotIndex = 0U;
+    std::uint32_t jobFrameIndex = 0U;
+};
+
 // Pending world-space regional dirty invalidation sphere in anchor-relative meters.
 struct VirtualTerrainInvalidationRegion {
     glm::vec3 centerAnchorMeters{0.0f, 0.0f, 0.0f};

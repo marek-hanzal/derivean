@@ -13,7 +13,7 @@ namespace derivean::render::virtualTerrainTexturing {
         .resourcePath = "shader/virtual-terrain-texturing/PrepareVirtualTerrainPages.comp",
         .readOnlyStorageBufferCount = 0U,
         .readWriteStorageBufferCount = 4U,
-        .uniformBufferCount = 1U,
+        .uniformBufferCount = 2U,
         .threadCountX = virtualTerrainPrepareThreadGroupSize,
         .threadCountY = 1U,
         .threadCountZ = 1U,
@@ -45,6 +45,18 @@ namespace derivean::render::virtualTerrainTexturing {
         .threadCountY = virtualTerrainBakeThreadGroupSize,
         .threadCountZ = 1U,
         .samplerCount = 6U,
+    });
+    pipelines.compressDirtyPagesBc7Pipeline = graphicsDevice.acquireCachedComputePipeline({
+        .resourcePath = "shader/virtual-terrain-texturing/CompressVirtualTerrainPagesBc7.comp",
+        .readOnlyStorageBufferCount = 0U,
+        .readWriteStorageBufferCount = 1U,
+        .readOnlyStorageTextureCount = 2U,
+        .readWriteStorageTextureCount = 0U,
+        .uniformBufferCount = 0U,
+        .threadCountX = virtualTerrainCompressThreadGroupSize,
+        .threadCountY = virtualTerrainCompressThreadGroupSize,
+        .threadCountZ = 1U,
+        .samplerCount = 0U,
     });
     return pipelines;
 }

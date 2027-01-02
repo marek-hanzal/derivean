@@ -1,3 +1,5 @@
+// Cohesive SVT GPU resource allocator & release owner (256 lines): manages BC7/RGBA8 physical atlases, 8-page scratch
+// textures, triple-buffered async download/upload staging, and non-owning #822 render-graph aliased work-list binding.
 #pragma once
 
 #include "virtual-terrain-texturing/constant/VirtualTerrainTexturingConstants.hpp"
@@ -9,6 +11,7 @@
 #include <cstdint>
 #include <glm/vec2.hpp>
 #include <glm/vec4.hpp>
+#include <new>
 
 namespace derivean::render::virtualTerrainTexturing::detail {
 
@@ -26,13 +29,46 @@ inline void releaseGpuTextureChecked(SDL_GPUDevice* device, SDL_GPUTexture*& tex
     textureHandle = nullptr;
 }
 
-[[nodiscard]] inline SDL_GPUTexture* createPhysicalAtlasTexture(SDL_GPUDevice* device) noexcept {
+inline void releaseGpuTransferBufferChecked(SDL_GPUDevice* device,
+                                            SDL_GPUTransferBuffer*& transferBufferHandle) noexcept {
+    if (device != nullptr && transferBufferHandle != nullptr) {
+        SDL_ReleaseGPUTransferBuffer(device, transferBufferHandle);
+    }
+    transferBufferHandle = nullptr;
+}
+
+[[nodiscard]] inline bool supportsHardwareBc7PhysicalAtlas(SDL_GPUDevice* device) noexcept {
+    if (device == nullptr) {
+        return false;
+    }
+    return SDL_GPUTextureSupportsFormat(device, SDL_GPU_TEXTUREFORMAT_BC7_RGBA_UNORM, SDL_GPU_TEXTURETYPE_2D,
+                                        SDL_GPU_TEXTUREUSAGE_SAMPLER);
+}
+
+[[nodiscard]] inline SDL_GPUTexture* createPhysicalAtlasTexture(SDL_GPUDevice* device,
+                                                                bool compressedBc7Enabled) noexcept {
+    const SDL_GPUTextureCreateInfo createInfo{
+        .type = SDL_GPU_TEXTURETYPE_2D,
+        .format = compressedBc7Enabled ? SDL_GPU_TEXTUREFORMAT_BC7_RGBA_UNORM : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+        .usage = compressedBc7Enabled ? SDL_GPU_TEXTUREUSAGE_SAMPLER
+                                      : (SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE),
+        .width = virtualTerrainPhysicalAtlasWidthTexels,
+        .height = virtualTerrainPhysicalAtlasHeightTexels,
+        .layer_count_or_depth = 1U,
+        .num_levels = 1U,
+        .sample_count = SDL_GPU_SAMPLECOUNT_1,
+        .props = 0U,
+    };
+    return SDL_CreateGPUTexture(device, &createInfo);
+}
+
+[[nodiscard]] inline SDL_GPUTexture* createScratchAtlasTexture(SDL_GPUDevice* device) noexcept {
     const SDL_GPUTextureCreateInfo createInfo{
         .type = SDL_GPU_TEXTURETYPE_2D,
         .format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
-        .usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE,
-        .width = virtualTerrainPhysicalAtlasWidthTexels,
-        .height = virtualTerrainPhysicalAtlasHeightTexels,
+        .usage = SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE,
+        .width = virtualTerrainScratchAtlasWidthTexels,
+        .height = virtualTerrainScratchAtlasHeightTexels,
         .layer_count_or_depth = 1U,
         .num_levels = 1U,
         .sample_count = SDL_GPU_SAMPLECOUNT_1,
@@ -53,21 +89,26 @@ inline void releaseGpuTextureChecked(SDL_GPUDevice* device, SDL_GPUTexture*& tex
 
 inline void releaseVirtualTerrainResources(SDL_GPUDevice* device,
                                            VirtualTerrainTexturingResources& resources) noexcept {
+    const std::uint64_t preservedAllocationCount = resources.allocationCount;
     if (device != nullptr) {
         for (VirtualTerrainTelemetrySlot& slot : resources.telemetrySlots) {
             if (slot.completionFence != nullptr) {
                 SDL_ReleaseGPUFence(device, slot.completionFence);
                 slot.completionFence = nullptr;
             }
-            if (slot.downloadTransferBuffer != nullptr) {
-                SDL_ReleaseGPUTransferBuffer(device, slot.downloadTransferBuffer);
-                slot.downloadTransferBuffer = nullptr;
-            }
+            releaseGpuTransferBufferChecked(device, slot.downloadTransferBuffer);
+            slot.invalidationEpoch = 0U;
+            slot.submittedFrameIndex = 0U;
+            slot.includesCompressedBatch = false;
             slot.pendingHarvest = false;
         }
     }
     releaseGpuTextureChecked(device, resources.albedoRoughnessAtlasTexture);
     releaseGpuTextureChecked(device, resources.normalDetailAtlasTexture);
+    releaseGpuTextureChecked(device, resources.scratchAlbedoRoughnessTexture);
+    releaseGpuTextureChecked(device, resources.scratchNormalDetailTexture);
+    releaseGpuBufferChecked(device, resources.compressedBlocksBuffer);
+    releaseGpuTransferBufferChecked(device, resources.compressedUploadTransferBuffer);
     releaseGpuBufferChecked(device, resources.virtualPageTableBuffer);
     releaseGpuBufferChecked(device, resources.virtualPageGlobalCoordinatesBuffer);
     releaseGpuBufferChecked(device, resources.physicalPageMetadataBuffer);
@@ -79,20 +120,22 @@ inline void releaseVirtualTerrainResources(SDL_GPUDevice* device,
     releaseGpuBufferChecked(device, resources.indirectDispatchAndCountersBuffer);
     releaseGpuBufferChecked(device, resources.stateStorageBuffer);
     resources = {};
+    resources.allocationCount = preservedAllocationCount;
 }
 
 [[nodiscard]] inline bool ensureVirtualTerrainResourcesAllocated(
-    SDL_GPUDevice* device, VirtualTerrainTexturingResources& resources,
+    SDL_GPUDevice* device, VirtualTerrainTexturingResources& resources, bool forceUncompressedAtlas,
     SDL_GPUBuffer* externalDirtyPageWorkListBuffer = nullptr) noexcept {
     if (device == nullptr) {
         return false;
     }
+    const bool desiredCompressed = !forceUncompressedAtlas && supportsHardwareBc7PhysicalAtlas(device);
     const bool dirtyListMatches =
         externalDirtyPageWorkListBuffer != nullptr
             ? (!resources.ownsDirtyPageWorkListBuffer &&
                resources.dirtyPageWorkListBuffer == externalDirtyPageWorkListBuffer)
             : (resources.ownsDirtyPageWorkListBuffer && resources.dirtyPageWorkListBuffer != nullptr);
-    if (resources.isReady() && dirtyListMatches) {
+    if (resources.isReady() && resources.compressedAtlasEnabled == desiredCompressed && dirtyListMatches) {
         return true;
     }
 
@@ -103,14 +146,20 @@ inline void releaseVirtualTerrainResources(SDL_GPUDevice* device,
         virtualTerrainMaximumDirtyPagesPerFrame * static_cast<std::uint32_t>(sizeof(VirtualTerrainDirtyPageJob));
     const std::uint32_t countersBytes = virtualTerrainCounterWordCount * sizeof(std::uint32_t);
     const std::uint32_t stateUniformBytes = static_cast<std::uint32_t>(sizeof(VirtualTerrainTexturingUniforms));
+    const std::uint32_t downloadSlotBytes =
+        desiredCompressed ? virtualTerrainCompressedDownloadTransferBytes : countersBytes;
 
     constexpr SDL_GPUBufferUsageFlags computeReadWriteFlags =
         SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
-    if (!resources.hasPersistentResourcesReady()) {
+
+    if (!resources.hasPersistentResourcesReady() || resources.compressedAtlasEnabled != desiredCompressed) {
         releaseVirtualTerrainResources(device, resources);
 
-        resources.albedoRoughnessAtlasTexture = createPhysicalAtlasTexture(device);
-        resources.normalDetailAtlasTexture = createPhysicalAtlasTexture(device);
+        resources.compressedAtlasEnabled = desiredCompressed;
+        resources.physicalAtlasFormat =
+            desiredCompressed ? SDL_GPU_TEXTUREFORMAT_BC7_RGBA_UNORM : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        resources.albedoRoughnessAtlasTexture = createPhysicalAtlasTexture(device, desiredCompressed);
+        resources.normalDetailAtlasTexture = createPhysicalAtlasTexture(device, desiredCompressed);
 
         constexpr SDL_GPUBufferUsageFlags pageTableFlags = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ |
                                                            SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE |
@@ -129,23 +178,51 @@ inline void releaseVirtualTerrainResources(SDL_GPUDevice* device,
             device, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ,
             stateUniformBytes);
 
+        std::size_t scratchAndStagingBytes = 0U;
+        if (desiredCompressed) {
+            resources.scratchAlbedoRoughnessTexture = createScratchAtlasTexture(device);
+            resources.scratchNormalDetailTexture = createScratchAtlasTexture(device);
+            resources.compressedBlocksBuffer =
+                createStorageBuffer(device, computeReadWriteFlags, virtualTerrainCompressedBatchBlocksBytes);
+            const SDL_GPUTransferBufferCreateInfo uploadInfo{
+                .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
+                .size = virtualTerrainCompressedUploadTransferBytes,
+                .props = 0U,
+            };
+            resources.compressedUploadTransferBuffer = SDL_CreateGPUTransferBuffer(device, &uploadInfo);
+            resources.compressedCpuUploadStagingBytes.reset(
+                new (std::nothrow) std::uint8_t[virtualTerrainCompressedUploadTransferBytes]());
+            const std::size_t singleScratchBytes = static_cast<std::size_t>(virtualTerrainScratchAtlasWidthTexels) *
+                                                   static_cast<std::size_t>(virtualTerrainScratchAtlasHeightTexels) *
+                                                   4ULL;
+            scratchAndStagingBytes = 2ULL * singleScratchBytes + virtualTerrainCompressedBatchBlocksBytes +
+                                     virtualTerrainCompressedUploadTransferBytes;
+        }
+
         const SDL_GPUTransferBufferCreateInfo downloadInfo{
             .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,
-            .size = countersBytes,
+            .size = downloadSlotBytes,
             .props = 0U,
         };
         bool telemetryBuffersReady = true;
         for (VirtualTerrainTelemetrySlot& slot : resources.telemetrySlots) {
             slot.downloadTransferBuffer = SDL_CreateGPUTransferBuffer(device, &downloadInfo);
             slot.completionFence = nullptr;
+            slot.invalidationEpoch = 0U;
+            slot.submittedFrameIndex = 0U;
+            slot.includesCompressedBatch = desiredCompressed;
             slot.pendingHarvest = false;
             telemetryBuffersReady &= (slot.downloadTransferBuffer != nullptr);
         }
+        scratchAndStagingBytes += static_cast<std::size_t>(virtualTerrainTelemetryRingSlotCount) *
+                                  static_cast<std::size_t>(downloadSlotBytes);
+        resources.scratchAndStagingGpuBytes = scratchAndStagingBytes;
 
         if (!resources.hasPersistentResourcesReady() || !telemetryBuffersReady) {
             releaseVirtualTerrainResources(device, resources);
             return false;
         }
+        ++resources.allocationCount;
     }
 
     if (externalDirtyPageWorkListBuffer != nullptr) {
@@ -164,12 +241,15 @@ inline void releaseVirtualTerrainResources(SDL_GPUDevice* device,
         return false;
     }
 
+    const std::size_t bytesPerPhysicalTexel = desiredCompressed ? 1ULL : 4ULL;
     const std::size_t singleAtlasBytes = static_cast<std::size_t>(virtualTerrainPhysicalAtlasWidthTexels) *
-                                         static_cast<std::size_t>(virtualTerrainPhysicalAtlasHeightTexels) * 4ULL;
+                                         static_cast<std::size_t>(virtualTerrainPhysicalAtlasHeightTexels) *
+                                         bytesPerPhysicalTexel;
+    resources.physicalAtlasGpuBytes = 2ULL * singleAtlasBytes;
     resources.allocatedGpuBytes =
-        2ULL * singleAtlasBytes + pageTableBytes + pageCoordinatesBytes + physicalMetadataBytes +
+        resources.physicalAtlasGpuBytes + pageTableBytes + pageCoordinatesBytes + physicalMetadataBytes +
         (resources.ownsDirtyPageWorkListBuffer ? static_cast<std::size_t>(dirtyJobsBytes) : 0ULL) + countersBytes +
-        stateUniformBytes;
+        stateUniformBytes + resources.scratchAndStagingGpuBytes;
     return true;
 }
 

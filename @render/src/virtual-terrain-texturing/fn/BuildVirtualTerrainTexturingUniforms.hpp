@@ -65,8 +65,8 @@ struct VirtualTerrainUniformBuildResult {
     const VirtualTerrainCacheEpochState& currentEpoch, const world::PlanetSurfaceUniforms& surfaceUniforms,
     const world::SurfaceFrameIdentity& currentFrameIdentity,
     const terrain::meso_evolution::MesoTilePoolUniforms& mesoUniforms, std::uint64_t proceduralPbrBakeCount,
-    bool allowProgressiveStreaming, bool forceFullInvalidation,
-    std::span<const VirtualTerrainInvalidationRegion> pendingRegions,
+    bool allowProgressiveStreaming, bool compressedAtlasEnabled, std::uint32_t pendingCompressedCommitCount,
+    bool forceFullInvalidation, std::span<const VirtualTerrainInvalidationRegion> pendingRegions,
     const engine::predictiveStreaming::PredictiveStreamingMotion& streamingMotion = {}) noexcept {
     const glm::vec2 currentMoistureAridity{surfaceUniforms.surfaceWeatheringAndValleyHazeParameters.x,
                                            surfaceUniforms.surfaceWeatheringAndValleyHazeParameters.y};
@@ -212,13 +212,22 @@ struct VirtualTerrainUniformBuildResult {
         consumedRegions = static_cast<std::uint32_t>(pendingRegions.size());
     }
 
-    const std::uint32_t dirtyPageBudget =
-        allowProgressiveStreaming ? virtualTerrainProgressiveDirtyPageBudget : virtualTerrainMaximumDirtyPagesPerFrame;
+    const std::uint32_t dirtyPageBudget = compressedAtlasEnabled
+                                              ? virtualTerrainCompressedBatchPageCapacity
+                                              : (allowProgressiveStreaming ? virtualTerrainProgressiveDirtyPageBudget
+                                                                           : virtualTerrainMaximumDirtyPagesPerFrame);
+    const std::uint32_t controlFlags = (fullInvalidate ? virtualTerrainControlFlagFullReset : 0U) |
+                                       (compressedAtlasEnabled ? virtualTerrainControlFlagCompressedAtlas : 0U);
+    const std::uint32_t activeCommitCount =
+        fullInvalidate ? 0U : std::min(pendingCompressedCommitCount, virtualTerrainMaximumCompressedUploadCommits);
+    const std::uint32_t packedRegionAndCommitCounts =
+        (fullInvalidate ? 0U : consumedRegions) | (activeCommitCount << 8U);
+
     uniforms.frameAndBudgetParameters = {
         nextEpoch.frameCounter,
         dirtyPageBudget,
-        fullInvalidate ? 1U : 0U,
-        fullInvalidate ? 0U : consumedRegions,
+        controlFlags,
+        packedRegionAndCommitCounts,
     };
 
     return VirtualTerrainUniformBuildResult{

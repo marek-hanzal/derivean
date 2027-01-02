@@ -10,6 +10,7 @@
 #include "virtual-terrain-texturing/constant/VirtualTerrainTexturingConstants.hpp"
 #include "virtual-terrain-texturing/fn/BuildVirtualTerrainTexturingUniforms.hpp"
 #include "virtual-terrain-texturing/fn/TrackVirtualTerrainSurfaceMutations.hpp"
+#include "virtual-terrain-texturing/fn/VirtualTerrainCompressedBatchHelpers.hpp"
 #include "virtual-terrain-texturing/schema/VirtualTerrainTexturingPipelineSet.hpp"
 #include "virtual-terrain-texturing/schema/VirtualTerrainTexturingResources.hpp"
 #include "virtual-terrain-texturing/schema/VirtualTerrainTexturingTelemetry.hpp"
@@ -36,10 +37,11 @@ class UnifiedMemoryUploadRing;
 
 namespace virtualTerrainTexturing {
 
-// RAII owner for Sparse Virtual Terrain Texturing (SVT) with two persistent 3584x2048 RGBA8_UNORM physical page
-// atlases (448 x 128x128 pages with 4-texel bilinear border = 56.00 MiB <= 64 MiB), 12 toroidal chart clipmap levels
-// (0.02 m .. 40.96 m/texel, covering 0 m .. 39.3 km), GPU 4x4 depth/surface page marking, deterministic LRU allocator,
-// indirect dirty-only compute page baking, steady-frame zero-work reuse, and triple-buffered async telemetry readback.
+// RAII owner for Sparse Virtual Terrain Texturing (SVT) with two persistent 3584x2048 physical page atlases
+// (448 x 128x128 border-padded pages): hardware BC7_RGBA_UNORM (14.00 MiB, ~16.56 MiB total including scratch/staging)
+// with 1-pass runtime GPU BC7 Mode 6 + Mode 5 compute compression and clean automatic RGBA8_UNORM fallback, 12 toroidal
+// chart clipmap levels (0.02 m .. 40.96 m/texel, 0 m .. 39.3 km), deterministic LRU allocation, steady-frame zero-work
+// reuse, and triple-buffered async readback/upload streaming.
 class VirtualTerrainTexturingRenderer final {
   public:
     VirtualTerrainTexturingRenderer() = default;
@@ -55,6 +57,13 @@ class VirtualTerrainTexturingRenderer final {
     // Invalidates only virtual terrain pages whose border-padded bounds overlap the anchor-space sphere.
     void invalidateWorldRegion(const glm::vec3& centerAnchorMeters, float radiusMeters) noexcept;
     void invalidateAllPages() noexcept;
+
+    // Forces uncompressed RGBA8_UNORM physical atlases (used by automated BC7 vs RGBA8 parity/PSNR contract tests).
+    void setForceUncompressedAtlas(bool forceUncompressed) noexcept;
+
+    // Dispatches isolated BC7 compute compression on baked scratch pages (for exact GPU ms/page contract benchmarks).
+    [[nodiscard]] bool recordStandaloneBc7ScratchCompressionPass(SDL_GPUCommandBuffer* commandBuffer,
+                                                                 std::uint32_t pageCount) const noexcept;
 
     void resetFrameInactive() noexcept {
         activeForCurrentFrame_ = false;
@@ -75,7 +84,7 @@ class VirtualTerrainTexturingRenderer final {
         const engine::predictiveStreaming::PredictiveStreamingMotion& streamingMotion = {},
         SDL_GPUBuffer* externalDirtyPageWorkListBuffer = nullptr) noexcept;
 
-    // Synchronously harvests in-flight GPU counter readbacks (for deterministic GPU contract tests & benchmarks).
+    // Synchronously harvests in-flight GPU counter/BC7 readbacks (for deterministic GPU contract tests & benchmarks).
     [[nodiscard]] VirtualTerrainTexturingTelemetry readbackTelemetrySynchronously() noexcept;
 
     [[nodiscard]] bool isActiveForCurrentFrame() const noexcept {
@@ -83,7 +92,8 @@ class VirtualTerrainTexturingRenderer final {
     }
 
     [[nodiscard]] bool hasPendingProgressivePages() const noexcept {
-        return activeForCurrentFrame_ && telemetry_.pendingBudgetDeferredPages > 0U;
+        return activeForCurrentFrame_ && (telemetry_.pendingBudgetDeferredPages > 0U || readyUploadCount_ > 0U ||
+                                          hasPendingCompressedReadbacks());
     }
 
     [[nodiscard]] SDL_GPUTexture* albedoRoughnessAtlasTexture() const noexcept {
@@ -106,8 +116,24 @@ class VirtualTerrainTexturingRenderer final {
         return telemetry_;
     }
 
+    [[nodiscard]] bool compressedAtlasEnabled() const noexcept {
+        return resources_.compressedAtlasEnabled;
+    }
+
+    [[nodiscard]] SDL_GPUTextureFormat physicalAtlasFormat() const noexcept {
+        return resources_.physicalAtlasFormat;
+    }
+
+    [[nodiscard]] std::size_t physicalAtlasGpuBytes() const noexcept {
+        return resources_.physicalAtlasGpuBytes;
+    }
+
     [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
         return resources_.allocatedGpuBytes;
+    }
+
+    [[nodiscard]] std::uint64_t resourceAllocationCount() const noexcept {
+        return resources_.allocationCount;
     }
 
     [[nodiscard]] double lastEncodeMilliseconds() const noexcept {
@@ -115,9 +141,26 @@ class VirtualTerrainTexturingRenderer final {
     }
 
   private:
+    struct StagedColdDrainSnapshot {
+        world::PlanetSurfaceUniforms surfaceUniforms{};
+        terrain::sparseSdf::SparseSdfGridUniforms sparseSdfGridUniforms{};
+        proceduralPbrCache::ProceduralPbrCacheUniforms proceduralPbrCacheUniforms{};
+        terrain::meso_evolution::LiveMesoSurfaceTilePoolBindings liveMesoBindings{};
+        SDL_GPUBuffer* columnContextClipmapBuffer = nullptr;
+        SDL_GPUBuffer* stackRecipesBuffer = nullptr;
+        SDL_GPUBuffer* stratigraphyRecordsBuffer = nullptr;
+        SDL_GPUTexture* proceduralPbrAlbedoHeightArray = nullptr;
+        SDL_GPUTexture* proceduralPbrNormalRoughnessOcclusionArray = nullptr;
+        SDL_GPUSampler* proceduralPbrAnisotropicSampler = nullptr;
+        bool valid = false;
+    };
+
+    [[nodiscard]] bool hasPendingCompressedReadbacks() const noexcept;
     void applyCounterWords(const std::array<std::uint32_t, virtualTerrainCounterWordCount>& words) noexcept;
     void harvestTelemetrySlot(VirtualTerrainTelemetrySlot& slot) noexcept;
     void enqueueTelemetryReadback() noexcept;
+    void flushPendingCompressedReadbacksSynchronously() noexcept;
+    void refreshResourceTelemetryFields() noexcept;
 
     SDL_GPUDevice* device_ = nullptr;
     unifiedMemory::UnifiedMemoryUploadRing* uploadRing_ = nullptr;
@@ -137,6 +180,13 @@ class VirtualTerrainTexturingRenderer final {
     detail::VirtualTerrainSurfaceMutationCursor mutationCursor_{};
     std::uint32_t nextTelemetrySlotIndex_ = 0U;
 
+    std::array<VirtualTerrainPendingCompressedPageDescriptor, virtualTerrainMaximumCompressedUploadCommits>
+        readyUploadDescriptors_{};
+    std::uint32_t readyUploadCount_ = 0U;
+    std::uint32_t stagedConsumedUploadCount_ = 0U;
+    std::uint64_t invalidationEpoch_ = 1U;
+    StagedColdDrainSnapshot stagedColdDrainSnapshot_{};
+
     glm::mat4 committedViewProjection_{0.0f};
     glm::vec3 committedObserverAnchor_{0.0f, 0.0f, 0.0f};
     glm::uvec2 committedViewportExtent_{0U, 0U};
@@ -151,11 +201,13 @@ class VirtualTerrainTexturingRenderer final {
     std::uint32_t stagedChangeFrameIndex_ = 0U;
     std::uint32_t lastHarvestedFrameIndex_ = 0U;
     std::uint32_t lastHarvestedDirtyOrDeferredCount_ = 1U;
+    bool forceUncompressedAtlas_ = false;
     bool hasCommittedPose_ = false;
     bool hasCommittedStateStorageUniforms_ = false;
     bool hasPendingStateStorageUpload_ = false;
     bool forceFullInvalidation_ = false;
     bool stagedFullInvalidation_ = false;
+    bool stagedAllowProgressiveStreaming_ = true;
     bool stagedSkippedSteadyPasses_ = false;
     bool hasPendingSubmission_ = false;
     bool activeForCurrentFrame_ = false;

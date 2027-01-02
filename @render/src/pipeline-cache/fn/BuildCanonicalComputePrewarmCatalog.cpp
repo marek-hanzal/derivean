@@ -1,4 +1,4 @@
-// Cohesive canonical compute pipeline pre-warm catalog (285 lines): single declarative table enumerating all 75
+// Cohesive canonical compute pipeline pre-warm catalog (289 lines): single declarative table enumerating all 76
 // @render and @terrain compute pipelines so background startup pre-warming eliminates first-frame stutter completely.
 #include "pipeline-cache/fn/BuildCanonicalComputePrewarmCatalog.hpp"
 
@@ -59,13 +59,14 @@ constexpr std::uint32_t terrainPrepareGroupSize = virtualTerrainTexturing::virtu
 constexpr std::uint32_t terrainMarkGroupSize = virtualTerrainTexturing::virtualTerrainMarkThreadGroupSize;
 constexpr std::uint32_t terrainAllocateGroupSize = virtualTerrainTexturing::virtualTerrainAllocateThreadGroupSize;
 constexpr std::uint32_t terrainBakeGroupSize = virtualTerrainTexturing::virtualTerrainBakeThreadGroupSize;
+constexpr std::uint32_t terrainCompressGroupSize = virtualTerrainTexturing::virtualTerrainCompressThreadGroupSize;
 constexpr std::uint32_t visibilityBitmaskGroupSize =
     visibilityBitmaskOcclusion::visibilityBitmaskComputeThreadGroupSize;
 
-// Canonical table of all @render and @terrain compute pipelines (75 unique shaders).
+// Canonical table of all @render and @terrain compute pipelines (76 unique shaders).
 // Fields: {resourcePath, readOnlyStorageBuffers, readWriteStorageBuffers, readOnlyStorageTextures,
 // readWriteStorageTextures, uniformBuffers, threadCountX, threadCountY, threadCountZ, samplers}.
-constexpr std::array<ComputePrewarmRow, 75U> canonicalComputePrewarmTable{{
+constexpr std::array<ComputePrewarmRow, 76U> canonicalComputePrewarmTable{{
     // Tier 0: Space Sky & Filmic Post-Process (menu / orbital / shared).
     {{"shader/space-sky/BakeComputedMilkyWay.comp", 0U, 0U, 0U, 1U, 0U, 8U, 8U, 1U, 0U}, false, 0U},
     {{"shader/filmic-post-process/BuildLuminanceHistogram.comp", 0U, 1U, 0U, 0U, 1U, luminanceHistogramGroupSize,
@@ -144,7 +145,7 @@ constexpr std::array<ComputePrewarmRow, 75U> canonicalComputePrewarmTable{{
       shadowCullGroupSize, 1U, 1U, 0U},
      false,
      1U},
-    {{"shader/virtual-terrain-texturing/PrepareVirtualTerrainPages.comp", 0U, 4U, 0U, 0U, 1U, terrainPrepareGroupSize,
+    {{"shader/virtual-terrain-texturing/PrepareVirtualTerrainPages.comp", 0U, 4U, 0U, 0U, 2U, terrainPrepareGroupSize,
       1U, 1U, 0U},
      false,
      1U},
@@ -158,6 +159,10 @@ constexpr std::array<ComputePrewarmRow, 75U> canonicalComputePrewarmTable{{
      1U},
     {{"shader/virtual-terrain-texturing/BakeVirtualTerrainPages.comp", 4U, 0U, 0U, 2U, 4U, terrainBakeGroupSize,
       terrainBakeGroupSize, 1U, 6U},
+     false,
+     1U},
+    {{"shader/virtual-terrain-texturing/CompressVirtualTerrainPagesBc7.comp", 0U, 1U, 2U, 0U, 0U,
+      terrainCompressGroupSize, terrainCompressGroupSize, 1U, 0U},
      false,
      1U},
     {{"shader/planet-surface/BakeSurfaceClipmapTerrain.comp", 1U, 0U, 0U, 2U, 2U, surfaceClipmapGroupSize,

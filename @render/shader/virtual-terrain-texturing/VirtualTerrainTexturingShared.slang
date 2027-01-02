@@ -11,12 +11,19 @@ static const uint virtualTerrainTotalVirtualPageCount = 3072u;
 static const uint virtualTerrainPageResolutionTexels = 128u;
 static const uint virtualTerrainPageBorderTexels = 4u;
 static const uint virtualTerrainPageInnerTexels = 120u;
+static const uint virtualTerrainPageBlocksPerSide = 32u;
+static const uint virtualTerrainPageBlockCount = 1024u;
 
 static const uint virtualTerrainPhysicalAtlasColumns = 28u;
 static const uint virtualTerrainPhysicalAtlasRows = 16u;
 static const uint virtualTerrainPhysicalPoolPageCount = 448u;
 static const uint virtualTerrainPhysicalAtlasWidthTexels = 3584u;
 static const uint virtualTerrainPhysicalAtlasHeightTexels = 2048u;
+
+static const uint virtualTerrainCompressedBatchPageCapacity = 8u;
+static const uint virtualTerrainMaximumCompressedUploadCommits = 24u;
+static const uint virtualTerrainScratchAtlasColumns = 4u;
+static const uint virtualTerrainScratchAtlasRows = 2u;
 
 static const uint virtualTerrainMaximumDirtyPagesPerFrame = 256u;
 static const uint virtualTerrainMaximumInvalidationRegions = 8u;
@@ -27,11 +34,19 @@ static const uint virtualTerrainFlagAllocated = 1u << 10u;
 static const uint virtualTerrainFlagDirty = 1u << 11u;
 static const uint virtualTerrainFlagRequested = 1u << 12u;
 static const uint virtualTerrainFlagResident = 1u << 13u;
+static const uint virtualTerrainFlagPendingUpload = 1u << 14u;
 static const uint virtualTerrainInvalidVirtualSlot = 0xFFFFFFFFu;
+static const uint virtualTerrainOrphanPendingSlot = 0xFFFFFFFEu;
+static const uint virtualTerrainJobFlagCompressedScratch = 1u << 16u;
+
+static const uint virtualTerrainControlFlagFullReset = 1u << 0u;
+static const uint virtualTerrainControlFlagCompressedAtlas = 1u << 1u;
+static const uint virtualTerrainControlFlagCommitUploadsOnly = 1u << 2u;
 
 // Telemetry and indirect compute dispatch buffer layout (16 uint32 words = 64 bytes):
 // [0..6]  : requested, cachedHit, bakedDirty, allocatedPhysical, evictedPhysical, deferredBudget, frameIndex
 // [8..10] : SDL_GPUIndirectDispatchCommand {bakeGroupsX, bakeGroupsY, bakeGroupsZ} (byte offset 32)
+// [12..14]: SDL_GPUIndirectDispatchCommand {compressGroupsX, compressGroupsY, compressGroupsZ} (byte offset 48)
 static const uint virtualTerrainCounterRequestedWord = 0u;
 static const uint virtualTerrainCounterCachedHitWord = 1u;
 static const uint virtualTerrainCounterBakedDirtyWord = 2u;
@@ -40,6 +55,9 @@ static const uint virtualTerrainCounterEvictedPhysicalWord = 4u;
 static const uint virtualTerrainCounterDeferredBudgetWord = 5u;
 static const uint virtualTerrainCounterFrameIndexWord = 6u;
 static const uint virtualTerrainBakeIndirectDispatchWordOffset = 8u;
+static const uint virtualTerrainCompressIndirectDispatchWordOffset = 12u;
+static const uint virtualTerrainCompressedJobMetadataWordOffset = 16u;
+static const uint virtualTerrainCounterWordCount = 24u;
 
 static const float virtualTerrainMinimumUpwardCosine = 0.45;
 static const float virtualTerrainFullBlendUpwardCosine = 0.55;
@@ -69,8 +87,14 @@ struct VirtualTerrainTexturingUniforms {
 struct VirtualTerrainDirtyPageJob {
     // xy = minimum chart (east, south) meters of usable inner 120x120 region, z = texelWorldSizeMeters, w = pageWorldSizeMeters.
     float4 pageChartOriginAndTexelMeters;
-    // x = physicalTileColumn, y = physicalTileRow, z = virtualSlotIndex, w = clipmapLevel.
+    // x = physicalTileColumn, y = physicalTileRow, z = virtualSlotIndex, w = clipmapLevel | jobFlags.
     uint4 physicalTileAndVirtualSlot;
+};
+
+// Matches C++ VirtualTerrainCompressedUploadCommits (384 bytes, 24 x 16B std140):
+// x = virtualSlotIndex, y = physicalPageIndex, z = jobFrameIndex, w = reserved.
+struct VirtualTerrainCompressedUploadCommits {
+    uint4 committedPages[virtualTerrainMaximumCompressedUploadCommits];
 };
 
 #ifdef DERIVEAN_DXIL

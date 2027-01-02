@@ -4,8 +4,8 @@
 
 namespace derivean::render::virtualTerrainTexturing {
 
-// Live per-frame occupancy, cache hit ratio, invalidation counts, and timing telemetry for Sparse Virtual Terrain
-// Texturing.
+// Live per-frame occupancy, cache hit ratio, invalidation counts, BC7 compression status, VRAM footprint, and timing
+// telemetry for Sparse Virtual Terrain Texturing.
 struct VirtualTerrainTexturingTelemetry {
     std::uint32_t requestedPageCount = 0U;
     std::uint32_t cachedHitPageCount = 0U;
@@ -17,6 +17,10 @@ struct VirtualTerrainTexturingTelemetry {
     double svtPassMilliseconds = 0.0;
     std::uint64_t fullInvalidationCount = 0U;
     std::uint64_t regionalInvalidationCount = 0U;
+    std::uint64_t compressedPageUploadCount = 0U;
+    std::uint64_t physicalAtlasBytes = 0U;
+    std::uint64_t totalAllocatedGpuBytes = 0U;
+    bool compressedAtlasEnabled = false;
     bool active = false;
 };
 

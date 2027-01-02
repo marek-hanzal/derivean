@@ -1,7 +1,8 @@
 // Pass 3 of Sparse Virtual Terrain Texturing: deterministic single-workgroup persistent predictive-LRU page allocator.
-// Refreshes cache-hit MRU timestamps, allocates free or trailing-first LRU physical pages coarse-to-fine prioritizing
-// safety-bubble and velocity+view forward pages when progressive budget is contested, and emits indirect bake dispatch
-// arguments (0 workgroups on steady warm frames). Cohesive single-pass allocator (321 lines).
+// Refreshes cache-hit MRU timestamps, guards pending BC7 upload slots against premature eviction, allocates free or
+// trailing-first LRU physical pages coarse-to-fine prioritizing safety-bubble and velocity+view forward pages when
+// progressive budget is contested, and emits indirect Bake + BC7 Compression dispatch arguments (0 workgroups on warm
+// frames). Cohesive single-pass allocator (350 lines).
 #include "virtual-terrain-texturing/VirtualTerrainPredictivePriority.slang"
 #include "virtual-terrain-texturing/VirtualTerrainTexturingShared.slang"
 
@@ -28,7 +29,7 @@ static const uint wordsPerClipmapLevel = virtualTerrainPagesPerClipmapLevel / 32
 groupshared uint sharedPendingRebakeMask[virtualBitmaskWords];
 groupshared uint sharedPendingAllocationMask[virtualBitmaskWords];
 groupshared uint sharedUnusedPhysicalMask[physicalBitmaskWords];
-groupshared uint sharedTelemetryCounters[3];
+groupshared uint sharedTelemetryCounters[4];
 
 bool acquireFreeOrPredictiveLeastRecentlyUsedPhysicalPage(
     uint currentFrameIndex, VirtualTerrainPredictiveEllipsoid predictiveEllipsoid, float2 observerChartEastSouthMeters,
@@ -51,7 +52,8 @@ bool acquireFreeOrPredictiveLeastRecentlyUsedPhysicalPage(
     [loop]
     for (uint candidateIndex = 0u; candidateIndex < virtualTerrainPhysicalPoolPageCount; ++candidateIndex) {
         const uint4 metadata = physicalPageMetadata[candidateIndex];
-        if (metadata.x == virtualTerrainInvalidVirtualSlot || metadata.y >= currentFrameIndex) {
+        if (metadata.x == virtualTerrainInvalidVirtualSlot || metadata.x == virtualTerrainOrphanPendingSlot ||
+            (metadata.z & virtualTerrainFlagPendingUpload) != 0u || metadata.y >= currentFrameIndex) {
             continue;
         }
         const uint ownerSlotIndex = min(metadata.x, virtualTerrainTotalVirtualPageCount - 1u);
@@ -78,7 +80,8 @@ bool acquireFreeOrPredictiveLeastRecentlyUsedPhysicalPage(
     const uint evictedOwnerSlot = physicalPageMetadata[victimPageIndex].x;
     if (evictedOwnerSlot < virtualTerrainTotalVirtualPageCount) {
         virtualPageTable[evictedOwnerSlot] &=
-            ~(virtualTerrainFlagAllocated | virtualTerrainFlagDirty | virtualTerrainFlagResident);
+            ~(virtualTerrainFlagAllocated | virtualTerrainFlagDirty | virtualTerrainFlagResident |
+              virtualTerrainFlagPendingUpload);
     }
     physicalPageMetadata[victimPageIndex] = uint4(virtualTerrainInvalidVirtualSlot, 0u, 0u, 0u);
     ++evictedPhysicalCountInOut;
@@ -87,18 +90,23 @@ bool acquireFreeOrPredictiveLeastRecentlyUsedPhysicalPage(
 }
 
 void enqueueVirtualTerrainBakeJob(uint jobSlot, uint virtualSlotIndex, uint physicalPageIndex, int2 globalPage,
-                                  uint clipmapLevel) {
+                                  uint clipmapLevel, bool compressedScratchMode) {
     const float4 levelMetrics = virtualTerrainUniforms.clipmapLevelMetrics[clipmapLevel];
     const uint physicalColumn = physicalPageIndex % virtualTerrainPhysicalAtlasColumns;
     const uint physicalRow = physicalPageIndex / virtualTerrainPhysicalAtlasColumns;
+    const uint packedLevelAndFlags = clipmapLevel | (compressedScratchMode ? virtualTerrainJobFlagCompressedScratch : 0u);
     VirtualTerrainDirtyPageJob job;
     job.pageChartOriginAndTexelMeters = float4(
         float(globalPage.x) * levelMetrics.x,
         float(globalPage.y) * levelMetrics.x,
         levelMetrics.y,
         levelMetrics.x);
-    job.physicalTileAndVirtualSlot = uint4(physicalColumn, physicalRow, virtualSlotIndex, clipmapLevel);
+    job.physicalTileAndVirtualSlot = uint4(physicalColumn, physicalRow, virtualSlotIndex, packedLevelAndFlags);
     dirtyPageWorkList[jobSlot] = job;
+    if (compressedScratchMode && jobSlot < virtualTerrainCompressedBatchPageCapacity) {
+        indirectDispatchAndCounters[virtualTerrainCompressedJobMetadataWordOffset + jobSlot] =
+            (physicalPageIndex & 0xFFFFu) | (virtualSlotIndex << 16u);
+    }
 }
 
 int2 resolvePendingSlotGlobalPageCoordinate(uint phase, uint slotIndex, uint clipmapLevel, int2 minimumWindowPage) {
@@ -112,17 +120,24 @@ int2 resolvePendingSlotGlobalPageCoordinate(uint phase, uint slotIndex, uint cli
 }
 
 bool schedulePendingVirtualTerrainSlot(uint phase, uint slotIndex, uint clipmapLevel, int2 minimumWindowPage,
-                                       uint frameIndex, VirtualTerrainPredictiveEllipsoid predictiveEllipsoid,
+                                       uint frameIndex, bool compressedMode,
+                                       VirtualTerrainPredictiveEllipsoid predictiveEllipsoid,
                                        float2 observerChartEastSouthMeters, inout uint bakedDirtyCountInOut,
                                        inout uint allocatedPhysicalCountInOut, inout uint evictedPhysicalCountInOut) {
     if (phase == 0u) {
         const uint existingWord = virtualPageTable[slotIndex];
         const uint physicalIndex = existingWord & virtualTerrainPhysicalPageIndexMask;
         const int2 globalPage = virtualPageGlobalCoordinates[slotIndex];
-        enqueueVirtualTerrainBakeJob(bakedDirtyCountInOut++, slotIndex, physicalIndex, globalPage, clipmapLevel);
-        virtualPageTable[slotIndex] = (existingWord & ~virtualTerrainFlagDirty) | virtualTerrainFlagResident;
-        physicalPageMetadata[physicalIndex] =
-            uint4(slotIndex, frameIndex, virtualTerrainFlagAllocated | virtualTerrainFlagResident, 0u);
+        enqueueVirtualTerrainBakeJob(bakedDirtyCountInOut++, slotIndex, physicalIndex, globalPage, clipmapLevel,
+                                     compressedMode);
+        const uint nextFlags =
+            (existingWord & ~virtualTerrainFlagDirty) |
+            (compressedMode ? virtualTerrainFlagPendingUpload : virtualTerrainFlagResident);
+        virtualPageTable[slotIndex] = nextFlags;
+        physicalPageMetadata[physicalIndex] = uint4(
+            slotIndex, frameIndex,
+            virtualTerrainFlagAllocated | (nextFlags & (virtualTerrainFlagResident | virtualTerrainFlagPendingUpload)),
+            frameIndex);
         return true;
     }
 
@@ -134,11 +149,13 @@ bool schedulePendingVirtualTerrainSlot(uint phase, uint slotIndex, uint clipmapL
     }
     const int2 globalPage = resolvePendingSlotGlobalPageCoordinate(phase, slotIndex, clipmapLevel, minimumWindowPage);
     virtualPageGlobalCoordinates[slotIndex] = globalPage;
+    const uint residencyFlag = compressedMode ? virtualTerrainFlagPendingUpload : virtualTerrainFlagResident;
     virtualPageTable[slotIndex] = (physicalIndex & virtualTerrainPhysicalPageIndexMask) | virtualTerrainFlagAllocated |
-                                  virtualTerrainFlagRequested | virtualTerrainFlagResident;
+                                  virtualTerrainFlagRequested | residencyFlag;
     physicalPageMetadata[physicalIndex] =
-        uint4(slotIndex, frameIndex, virtualTerrainFlagAllocated | virtualTerrainFlagResident, 0u);
-    enqueueVirtualTerrainBakeJob(bakedDirtyCountInOut++, slotIndex, physicalIndex, globalPage, clipmapLevel);
+        uint4(slotIndex, frameIndex, virtualTerrainFlagAllocated | residencyFlag, frameIndex);
+    enqueueVirtualTerrainBakeJob(bakedDirtyCountInOut++, slotIndex, physicalIndex, globalPage, clipmapLevel,
+                                 compressedMode);
     return true;
 }
 
@@ -147,8 +164,11 @@ bool schedulePendingVirtualTerrainSlot(uint phase, uint slotIndex, uint clipmapL
 void computeMain(uint3 localThread : SV_GroupThreadID) {
     const uint lane = localThread.x;
     const uint frameIndex = virtualTerrainUniforms.frameAndBudgetParameters.x;
-    const uint bakeBudget =
-        min(virtualTerrainUniforms.frameAndBudgetParameters.y, virtualTerrainMaximumDirtyPagesPerFrame);
+    const bool compressedMode =
+        (virtualTerrainUniforms.frameAndBudgetParameters.z & virtualTerrainControlFlagCompressedAtlas) != 0u;
+    const uint maximumBatchPages =
+        compressedMode ? virtualTerrainCompressedBatchPageCapacity : virtualTerrainMaximumDirtyPagesPerFrame;
+    const uint bakeBudget = min(virtualTerrainUniforms.frameAndBudgetParameters.y, maximumBatchPages);
 
     if (lane < virtualBitmaskWords) {
         sharedPendingRebakeMask[lane] = 0u;
@@ -157,7 +177,7 @@ void computeMain(uint3 localThread : SV_GroupThreadID) {
     if (lane < physicalBitmaskWords) {
         sharedUnusedPhysicalMask[lane] = 0u;
     }
-    if (lane < 3u) {
+    if (lane < 4u) {
         sharedTelemetryCounters[lane] = 0u;
     }
     GroupMemoryBarrierWithGroupSync();
@@ -176,9 +196,11 @@ void computeMain(uint3 localThread : SV_GroupThreadID) {
         if ((pageWord & virtualTerrainFlagAllocated) != 0u) {
             const uint physicalIndex = pageWord & virtualTerrainPhysicalPageIndexMask;
             physicalPageMetadata[physicalIndex].y = frameIndex;
-            const bool needsRebake =
-                (pageWord & virtualTerrainFlagDirty) != 0u || (pageWord & virtualTerrainFlagResident) == 0u;
-            if (needsRebake) {
+            const bool isPendingUpload = (pageWord & virtualTerrainFlagPendingUpload) != 0u;
+            const bool isResident = (pageWord & virtualTerrainFlagResident) != 0u;
+            if (isPendingUpload) {
+                InterlockedAdd(sharedTelemetryCounters[isResident ? 1u : 3u], 1u);
+            } else if ((pageWord & virtualTerrainFlagDirty) != 0u || !isResident) {
                 InterlockedOr(sharedPendingRebakeMask[bitWordIndex], bitMask);
             } else {
                 InterlockedAdd(sharedTelemetryCounters[1], 1u);
@@ -214,7 +236,7 @@ void computeMain(uint3 localThread : SV_GroupThreadID) {
     uint bakedDirtyCount = 0u;
     uint allocatedPhysicalCount = sharedTelemetryCounters[2];
     uint evictedPhysicalCount = 0u;
-    uint deferredBudgetCount = 0u;
+    uint deferredBudgetCount = sharedTelemetryCounters[3];
 
     // Prioritize dirty already-allocated pages coarse-to-fine, then allocate newly requested pages coarse-to-fine.
     for (uint phase = 0u; phase < 2u; ++phase) {
@@ -247,9 +269,9 @@ void computeMain(uint3 localThread : SV_GroupThreadID) {
                         pendingBits &= (pendingBits - 1u);
                         const uint slotIndex = (firstWord + offsetWord) * 32u + bitIndex;
                         if (!schedulePendingVirtualTerrainSlot(
-                                phase, slotIndex, clipmapLevel, minimumWindowPage, frameIndex, predictiveEllipsoid,
-                                observerChartEastSouthMeters, bakedDirtyCount, allocatedPhysicalCount,
-                                evictedPhysicalCount)) {
+                                phase, slotIndex, clipmapLevel, minimumWindowPage, frameIndex, compressedMode,
+                                predictiveEllipsoid, observerChartEastSouthMeters, bakedDirtyCount,
+                                allocatedPhysicalCount, evictedPhysicalCount)) {
                             ++deferredBudgetCount;
                         }
                     }
@@ -291,8 +313,8 @@ void computeMain(uint3 localThread : SV_GroupThreadID) {
                     --remainingInLevel;
                     const uint selectedSlotIndex = (firstWord + bestWordOffset) * 32u + bestBitIndex;
                     if (!schedulePendingVirtualTerrainSlot(
-                            phase, selectedSlotIndex, clipmapLevel, minimumWindowPage, frameIndex, predictiveEllipsoid,
-                            observerChartEastSouthMeters, bakedDirtyCount, allocatedPhysicalCount,
+                            phase, selectedSlotIndex, clipmapLevel, minimumWindowPage, frameIndex, compressedMode,
+                            predictiveEllipsoid, observerChartEastSouthMeters, bakedDirtyCount, allocatedPhysicalCount,
                             evictedPhysicalCount)) {
                         ++deferredBudgetCount;
                     }
@@ -310,12 +332,19 @@ void computeMain(uint3 localThread : SV_GroupThreadID) {
     indirectDispatchAndCounters[virtualTerrainCounterDeferredBudgetWord] = deferredBudgetCount;
     indirectDispatchAndCounters[virtualTerrainCounterFrameIndexWord] = frameIndex;
 
-    // Emit indirect compute dispatch arguments for BakeVirtualTerrainPages: (16, 16, bakedDirtyCount) when dirty,
-    // strictly (0, 1, 1) when warm -> 0.00 ms GPU baking cost on steady frames!
+    // Emit indirect compute dispatch arguments for Bake (16, 16, bakedDirtyCount) and BC7 Compress (4, 4, 2*bakedDirtyCount).
     indirectDispatchAndCounters[virtualTerrainBakeIndirectDispatchWordOffset + 0u] =
         (bakedDirtyCount > 0u) ? (virtualTerrainPageResolutionTexels / 8u) : 0u;
     indirectDispatchAndCounters[virtualTerrainBakeIndirectDispatchWordOffset + 1u] =
         (bakedDirtyCount > 0u) ? (virtualTerrainPageResolutionTexels / 8u) : 1u;
     indirectDispatchAndCounters[virtualTerrainBakeIndirectDispatchWordOffset + 2u] =
         (bakedDirtyCount > 0u) ? bakedDirtyCount : 1u;
+
+    const bool dispatchCompress = compressedMode && (bakedDirtyCount > 0u);
+    indirectDispatchAndCounters[virtualTerrainCompressIndirectDispatchWordOffset + 0u] =
+        dispatchCompress ? (virtualTerrainPageBlocksPerSide / 8u) : 0u;
+    indirectDispatchAndCounters[virtualTerrainCompressIndirectDispatchWordOffset + 1u] =
+        dispatchCompress ? (virtualTerrainPageBlocksPerSide / 8u) : 1u;
+    indirectDispatchAndCounters[virtualTerrainCompressIndirectDispatchWordOffset + 2u] =
+        dispatchCompress ? (bakedDirtyCount * 2u) : 1u;
 }

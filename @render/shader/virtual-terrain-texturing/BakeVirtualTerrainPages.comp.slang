@@ -112,11 +112,7 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
             gridUniforms, columnContextClipmap, chartEastSouthMeters, columnContext.elevationAndWater.x,
             macroStepMeters, chartNormalUnit, scaledCurvature);
     }
-    LiveMesoPhysicalMasksSample mesoMasks;
-    mesoMasks.blendWeight = 0.0;
-    mesoMasks.primaryMasks = float4(0.0, 0.0, 0.0, 0.0);
-    mesoMasks.secondaryMasks = float4(0.0, 0.0, 0.0, 0.5);
-    mesoMasks.tertiaryMasks = float4(0.0, 0.0, 0.0, 0.0);
+    LiveMesoPhysicalMasksSample mesoMasks = { 0.0, float4(0.0), float4(0.0, 0.0, 0.0, 0.5), float4(0.0) };
     if (allowLiveMeso && mesoBlendPreview > 1.0e-5) {
         applyLiveMesoElevationAndColumnContext(
             gridUniforms, columnContextClipmap, mesoElevationDeltaArray, mesoPrimaryMasksArray,
@@ -240,9 +236,13 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         encodedOctahedralTangentNormal = encodeOctahedralNormalUnorm2(tangentPerturbedNormalUnit);
     }
 
-    const uint2 atlasTexelCoordinate = uint2(
-        pageJob.physicalTileAndVirtualSlot.x * virtualTerrainPageResolutionTexels + localTexelX,
-        pageJob.physicalTileAndVirtualSlot.y * virtualTerrainPageResolutionTexels + localTexelY);
+    const uint2 destinationTile =
+        (pageJob.physicalTileAndVirtualSlot.w & virtualTerrainJobFlagCompressedScratch) != 0u
+            ? uint2(groupIdentifier.z % virtualTerrainScratchAtlasColumns,
+                    groupIdentifier.z / virtualTerrainScratchAtlasColumns)
+            : pageJob.physicalTileAndVirtualSlot.xy;
+    const uint2 atlasTexelCoordinate = destinationTile * virtualTerrainPageResolutionTexels +
+                                       uint2(localTexelX, localTexelY);
     virtualTerrainAlbedoRoughnessAtlas[atlasTexelCoordinate] =
         float4(sqrt(saturate(bakedAlbedoRgb)), saturate(bakedRoughness));
     virtualTerrainNormalDetailAtlas[atlasTexelCoordinate] = float4(
