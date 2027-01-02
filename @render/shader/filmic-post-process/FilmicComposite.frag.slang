@@ -1,23 +1,26 @@
 #include "filmic-post-process/FilmicPostProcessCommon.slang"
+#include "filmic-post-process/TriangularBlueNoiseDither.slang"
 #include "world/CameraDisplayTransform.slang"
 
 // Final filmic display resolve: combines GPU histogram-adapted exposure, energy-conserving Dual-Kawase bloom,
 // wide-angle Spencer (1995) physical veiling glare, hardware-trilinear 32^3 AgX display lookup, and
-// Interleaved Gradient Noise sub-bit sRGB dithering (see docs/credits.md).
+// spatiotemporal Triangular-PDF blue-noise sRGB dithering (Gjol & Svendsen 2016; Ulichney 1993; see docs/credits.md).
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<FilmicCompositeUniforms> uniforms : register(b0, space3);
 Sampler2D<half4> hdrSceneTexture : register(t0, space2) : register(s0, space2);
 Sampler2D<half4> bloomMipZeroTexture : register(t1, space2) : register(s1, space2);
 Sampler2D<half4> veilingGlareMipTexture : register(t2, space2) : register(s2, space2);
 Sampler3D<half4> agxDisplayLookupTexture : register(t3, space2) : register(s3, space2);
-ByteAddressBuffer eyeAdaptationStateBuffer : register(t4, space2);
+Sampler2D<half4> blueNoiseDitherTexture : register(t4, space2) : register(s4, space2);
+ByteAddressBuffer eyeAdaptationStateBuffer : register(t5, space2);
 #else
 [[vk::binding(0, 3)]] ConstantBuffer<FilmicCompositeUniforms> uniforms;
 [[vk::binding(0, 2)]] Sampler2D<half4> hdrSceneTexture : register(t0, space2) : register(s0, space2);
 [[vk::binding(1, 2)]] Sampler2D<half4> bloomMipZeroTexture : register(t1, space2) : register(s1, space2);
 [[vk::binding(2, 2)]] Sampler2D<half4> veilingGlareMipTexture : register(t2, space2) : register(s2, space2);
 [[vk::binding(3, 2)]] Sampler3D<half4> agxDisplayLookupTexture : register(t3, space2) : register(s3, space2);
-[[vk::binding(4, 2)]] StructuredBuffer<EyeAdaptationStateRecord> eyeAdaptationStateBuffer;
+[[vk::binding(4, 2)]] Sampler2D<half4> blueNoiseDitherTexture : register(t4, space2) : register(s4, space2);
+[[vk::binding(5, 2)]] StructuredBuffer<EyeAdaptationStateRecord> eyeAdaptationStateBuffer;
 #endif
 
 float resolveCompositeExposureScale() {
@@ -36,7 +39,7 @@ float resolveCompositeExposureScale() {
 }
 
 [shader("fragment")]
-half4 fragmentMain(FullscreenTriangleVertexOutput input) : SV_Target {
+float4 fragmentMain(FullscreenTriangleVertexOutput input) : SV_Target {
     const float2 coordinate = clamp(input.textureCoordinate, uniforms.activeViewportCoordinateBounds.xy,
                                     uniforms.activeViewportCoordinateBounds.zw);
     const float exposureScale = resolveCompositeExposureScale();
@@ -72,9 +75,11 @@ half4 fragmentMain(FullscreenTriangleVertexOutput input) : SV_Target {
     const float3 normalizedLogInsetCoordinate = evaluateAgxLogInsetCoordinate(float3(combinedLinearRadianceHalf));
     const float3 lookupSampleCoordinate =
         normalizedLogInsetCoordinate * ((lookupDimension - 1.0) / lookupDimension) + (0.5 / lookupDimension);
-    const half3 encodedSrgbHalf = saturate(agxDisplayLookupTexture.SampleLevel(lookupSampleCoordinate, 0.0).rgb);
-    const half centeredDitherOffset = half((evaluateInterleavedGradientNoise(input.clipPosition.xy) - 0.5) / 255.0);
-    const half3 ditheredSrgbHalf =
-        saturate(encodedSrgbHalf + half3(centeredDitherOffset, centeredDitherOffset, centeredDitherOffset));
-    return half4(ditheredSrgbHalf, half(1.0h));
+    const float3 encodedSrgb = saturate(float3(agxDisplayLookupTexture.SampleLevel(lookupSampleCoordinate, 0.0).rgb));
+    const bool blueNoiseDitherEnabled = uniforms.normalizationAndFlags.w >= 0.0;
+    const uint blueNoiseDitherFrameIndex =
+        blueNoiseDitherEnabled ? uint(uniforms.normalizationAndFlags.w + 0.5) : 0u;
+    const float3 ditheredSrgb = applyTriangularBlueNoiseDitherToSrgb(
+        encodedSrgb, input.clipPosition.xy, blueNoiseDitherTexture, blueNoiseDitherFrameIndex, blueNoiseDitherEnabled);
+    return float4(ditheredSrgb, 1.0);
 }

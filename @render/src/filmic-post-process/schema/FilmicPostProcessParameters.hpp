@@ -3,6 +3,7 @@
 #include "filmic-post-process/constant/FilmicPostProcessSettings.hpp"
 
 #include <cstdint>
+#include <optional>
 
 namespace derivean::render::filmicPostProcess {
 
@@ -28,6 +29,9 @@ struct FilmicPostProcessParameters {
     AgxLookPreset lookPreset = AgxLookPreset::Punchy;
     bool autoExposureEnabled = false;
     bool snapExposureImmediately = false;
+    bool blueNoiseDitherEnabled = true;
+    // Optional explicit spatiotemporal blue-noise frame index override; unset uses FilmicPostProcess's rolling counter.
+    std::optional<std::uint32_t> blueNoiseDitherFrameIndexOverride = std::nullopt;
 };
 
 } // namespace derivean::render::filmicPostProcess

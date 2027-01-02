@@ -50,10 +50,12 @@ class FilmicPostProcess final {
     [[nodiscard]] bool downloadEyeAdaptationState(EyeAdaptationStateRecord& stateOut) const noexcept;
 
     [[nodiscard]] bool isInitialized() const noexcept {
-        return graphicsDevice_ != nullptr && device_ != nullptr && histogramBuildPipeline_ != nullptr &&
+        return graphicsDevice_ != nullptr && device_ != nullptr && linearClampSampler_ != nullptr &&
+               nearestClampSampler_ != nullptr && histogramBuildPipeline_ != nullptr &&
                eyeAdaptationResolvePipeline_ != nullptr && bakeAgxLookupPipeline_ != nullptr &&
                downsamplePipeline_ != nullptr && upsamplePipeline_ != nullptr && agxDisplayLookupTexture_ != nullptr &&
-               luminanceHistogramBuffer_ != nullptr && eyeAdaptationStateBuffer_ != nullptr;
+               blueNoiseDitherTexture_ != nullptr && luminanceHistogramBuffer_ != nullptr &&
+               eyeAdaptationStateBuffer_ != nullptr;
     }
 
     [[nodiscard]] SDL_GPUTexture* hdrSceneTexture() const noexcept {
@@ -113,6 +115,10 @@ class FilmicPostProcess final {
                           static_cast<std::size_t>(agxDisplayLookupDimension) *
                           static_cast<std::size_t>(agxDisplayLookupDimension) * hdrSceneTextureBytesPerTexel;
         }
+        if (blueNoiseDitherTexture_ != nullptr) {
+            totalBytes += static_cast<std::size_t>(blueNoiseDitherDimension) *
+                          static_cast<std::size_t>(blueNoiseDitherDimension) * blueNoiseDitherTextureBytesPerTexel;
+        }
         if (luminanceHistogramBuffer_ != nullptr) {
             totalBytes += static_cast<std::size_t>(luminanceHistogramBinCount) * sizeof(std::uint32_t);
         }
@@ -131,6 +137,7 @@ class FilmicPostProcess final {
     const device::GraphicsDevice* graphicsDevice_ = nullptr;
     SDL_GPUDevice* device_ = nullptr;
     SDL_GPUSampler* linearClampSampler_ = nullptr;
+    SDL_GPUSampler* nearestClampSampler_ = nullptr;
     SDL_GPUComputePipeline* histogramBuildPipeline_ = nullptr;
     SDL_GPUComputePipeline* eyeAdaptationResolvePipeline_ = nullptr;
     SDL_GPUComputePipeline* bakeAgxLookupPipeline_ = nullptr;
@@ -140,17 +147,20 @@ class FilmicPostProcess final {
     SDL_GPUTextureFormat cachedCompositeFormat_ = SDL_GPU_TEXTUREFORMAT_INVALID;
     SDL_GPUTexture* hdrSceneTexture_ = nullptr;
     SDL_GPUTexture* agxDisplayLookupTexture_ = nullptr;
+    SDL_GPUTexture* blueNoiseDitherTexture_ = nullptr;
     SDL_GPUBuffer* luminanceHistogramBuffer_ = nullptr;
     SDL_GPUBuffer* eyeAdaptationStateBuffer_ = nullptr;
     SDL_GPUTransferBuffer* initializationTransferBuffer_ = nullptr;
     std::uint32_t sceneWidthPixels_ = 0U;
     std::uint32_t sceneHeightPixels_ = 0U;
+    std::uint32_t blueNoiseDitherFrameIndex_ = 0U;
     std::array<detail::BloomMipTarget, dualKawaseBloomMipCount> bloomMips_{};
     bool persistentBuffersInitialized_ = false;
     bool initializedPersistentBuffersThisSubmission_ = false;
     bool forceSnapNextFrame_ = true;
     bool clearedForceSnapThisSubmission_ = false;
     bool bakedAgxLookupThisSubmission_ = false;
+    bool appliedCompositeThisSubmission_ = false;
     std::optional<AgxLookPreset> bakedAgxLookPreset_{};
     std::optional<AgxLookPreset> previousBakedAgxLookPreset_{};
 };

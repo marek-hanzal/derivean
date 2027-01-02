@@ -62,7 +62,7 @@ namespace derivean::render::filmicPostProcess {
         graphicsDevice.createEmbeddedShader({
             .resourcePath = "shader/filmic-post-process/FilmicComposite.frag",
             .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
-            .samplerCount = 4U,
+            .samplerCount = 5U,
             .storageBufferCount = 1U,
             .uniformBufferCount = 1U,
         }),

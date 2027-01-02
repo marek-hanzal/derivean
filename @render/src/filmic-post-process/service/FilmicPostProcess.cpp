@@ -1,9 +1,10 @@
-// Cohesion note (416 lines): owns FilmicPostProcess RAII lifecycle (pipelines, RGBA16F target, 32^3 AgX lookup,
-// histogram/adaptation buffers, composite resolve, and synchronous readback helper for GPU verification).
+// Cohesion note (438 lines): owns FilmicPostProcess RAII lifecycle (pipelines, RGBA16F target, 32^3 AgX lookup,
+// 64x64 blue-noise dither lookup, histogram/adaptation buffers, composite resolve, and synchronous readback helper).
 #include "filmic-post-process/service/FilmicPostProcess.hpp"
 
 #include "device/fn/GpuCommandCounters.hpp"
 #include "device/service/GraphicsDevice.hpp"
+#include "filmic-post-process/constant/BlueNoiseDitherTable.hpp"
 #include "filmic-post-process/fn/CreateFilmicPostProcessResources.hpp"
 #include "filmic-post-process/fn/RecordFilmicPostProcessPasses.hpp"
 
@@ -40,6 +41,9 @@ void FilmicPostProcess::release() noexcept {
         if (agxDisplayLookupTexture_ != nullptr) {
             SDL_ReleaseGPUTexture(device_, agxDisplayLookupTexture_);
         }
+        if (blueNoiseDitherTexture_ != nullptr) {
+            SDL_ReleaseGPUTexture(device_, blueNoiseDitherTexture_);
+        }
         if (luminanceHistogramBuffer_ != nullptr) {
             SDL_ReleaseGPUBuffer(device_, luminanceHistogramBuffer_);
         }
@@ -53,6 +57,7 @@ void FilmicPostProcess::release() noexcept {
     graphicsDevice_ = nullptr;
     device_ = nullptr;
     linearClampSampler_ = nullptr;
+    nearestClampSampler_ = nullptr;
     histogramBuildPipeline_ = nullptr;
     eyeAdaptationResolvePipeline_ = nullptr;
     bakeAgxLookupPipeline_ = nullptr;
@@ -61,14 +66,17 @@ void FilmicPostProcess::release() noexcept {
     cachedCompositePipeline_ = nullptr;
     cachedCompositeFormat_ = SDL_GPU_TEXTUREFORMAT_INVALID;
     agxDisplayLookupTexture_ = nullptr;
+    blueNoiseDitherTexture_ = nullptr;
     luminanceHistogramBuffer_ = nullptr;
     eyeAdaptationStateBuffer_ = nullptr;
     initializationTransferBuffer_ = nullptr;
+    blueNoiseDitherFrameIndex_ = 0U;
     persistentBuffersInitialized_ = false;
     initializedPersistentBuffersThisSubmission_ = false;
     forceSnapNextFrame_ = true;
     clearedForceSnapThisSubmission_ = false;
     bakedAgxLookupThisSubmission_ = false;
+    appliedCompositeThisSubmission_ = false;
     bakedAgxLookPreset_.reset();
     previousBakedAgxLookPreset_.reset();
 }
@@ -84,10 +92,13 @@ void FilmicPostProcess::finishSubmission(bool wasSubmitted) noexcept {
         if (clearedForceSnapThisSubmission_) {
             forceSnapNextFrame_ = true;
         }
+    } else if (appliedCompositeThisSubmission_) {
+        blueNoiseDitherFrameIndex_ = (blueNoiseDitherFrameIndex_ + 1U) & blueNoiseDitherFrameIndexMask;
     }
     initializedPersistentBuffersThisSubmission_ = false;
     bakedAgxLookupThisSubmission_ = false;
     clearedForceSnapThisSubmission_ = false;
+    appliedCompositeThisSubmission_ = false;
     previousBakedAgxLookPreset_.reset();
 }
 
@@ -98,7 +109,8 @@ bool FilmicPostProcess::initialize(const device::GraphicsDevice& graphicsDevice)
     graphicsDevice_ = &graphicsDevice;
     device_ = graphicsDevice.deviceHandle();
     linearClampSampler_ = graphicsDevice.linearClampSampler();
-    if (device_ == nullptr || linearClampSampler_ == nullptr) {
+    nearestClampSampler_ = graphicsDevice.nearestClampSampler();
+    if (device_ == nullptr || linearClampSampler_ == nullptr || nearestClampSampler_ == nullptr) {
         release();
         return false;
     }
@@ -144,6 +156,9 @@ bool FilmicPostProcess::initialize(const device::GraphicsDevice& graphicsDevice)
         });
 
     agxDisplayLookupTexture_ = createAgxDisplayLookupTexture3d(device_);
+    const auto blueNoisePixels = buildBlueNoiseDitherRgba8Pixels();
+    blueNoiseDitherTexture_ =
+        graphicsDevice.createTextureRgba8(blueNoisePixels.data(), blueNoiseDitherDimension, blueNoiseDitherDimension);
     luminanceHistogramBuffer_ = createFilmicStorageBuffer(
         device_, static_cast<std::uint32_t>(luminanceHistogramBinCount * sizeof(std::uint32_t)),
         SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE);
@@ -320,6 +335,11 @@ bool FilmicPostProcess::applyAndResolve(SDL_GPUCommandBuffer* commands, SDL_GPUT
     if (partialViewport) {
         SDL_SetGPUScissor(resolvePass, &*viewport);
     }
+    const std::uint32_t effectiveBlueNoiseFrameIndex =
+        parameters.blueNoiseDitherFrameIndexOverride.value_or(blueNoiseDitherFrameIndex_) &
+        blueNoiseDitherFrameIndexMask;
+    const float packedBlueNoiseDitherControl =
+        parameters.blueNoiseDitherEnabled ? static_cast<float>(effectiveBlueNoiseFrameIndex) : -1.0f;
     const FilmicCompositeUniforms compositeUniforms{
         .bloomAndGlareParameters =
             {
@@ -340,16 +360,17 @@ bool FilmicPostProcess::applyAndResolve(SDL_GPUCommandBuffer* commands, SDL_GPUT
                 defaultVeilingGlareNormalizationGain,
                 static_cast<float>(agxDisplayLookupDimension),
                 parameters.autoExposureEnabled ? 1.0f : 0.0f,
-                0.0f,
+                packedBlueNoiseDitherControl,
             },
         .activeViewportCoordinateBounds =
             computeFilmicActiveViewportCoordinateBounds(sceneWidthPixels_, sceneHeightPixels_, viewport),
     };
-    const std::array<SDL_GPUTextureSamplerBinding, 4U> textureBindings{{
+    const std::array<SDL_GPUTextureSamplerBinding, 5U> textureBindings{{
         {hdrSceneTexture_, linearClampSampler_},
         {bloomMips_[0U].texture, linearClampSampler_},
         {bloomMips_[defaultVeilingGlareMipIndex].texture, linearClampSampler_},
         {agxDisplayLookupTexture_, linearClampSampler_},
+        {blueNoiseDitherTexture_, nearestClampSampler_},
     }};
     SDL_BindGPUGraphicsPipeline(resolvePass, compositePipeline);
     SDL_BindGPUFragmentSamplers(resolvePass, 0U, textureBindings.data(),
@@ -358,6 +379,7 @@ bool FilmicPostProcess::applyAndResolve(SDL_GPUCommandBuffer* commands, SDL_GPUT
     SDL_PushGPUFragmentUniformData(commands, 0U, &compositeUniforms, sizeof(compositeUniforms));
     device::drawGpuPrimitives(resolvePass, 3U, 1U, 0U, 0U);
     SDL_EndGPURenderPass(resolvePass);
+    appliedCompositeThisSubmission_ = true;
     return true;
 }
 

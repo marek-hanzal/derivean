@@ -68,7 +68,8 @@ struct FilmicCompositeUniforms {
     float4 bloomAndGlareParameters;
     // x: threshold, y: threshold - softKnee, z: 2.0 * softKnee, w: 0.25 / softKnee.
     float4 thresholdAndKnee;
-    // x: veilingGlareNormalizationGain, y: lookupDimension, z: autoExposureEnabled (>0.5), w: reserved.
+    // x: veilingGlareNormalizationGain, y: lookupDimension, z: autoExposureEnabled (>0.5),
+    // w: triangular blue-noise dither state (< 0.0 disabled; >= 0.0 enabled with wrapped frame index).
     float4 normalizationAndFlags;
     // xy: minimum active viewport texel-center coordinate, zw: maximum active viewport texel-center coordinate.
     float4 activeViewportCoordinateBounds;

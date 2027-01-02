@@ -1,7 +1,9 @@
-// Cohesion note (794 lines): comprehensive headless GPU contract verification suite for Issues #706 + #731 covering
-// embedded shader registration, 256-bin GPU luminance histogram + percentile trimming + asymmetric temporal eye
-// adaptation, AgX 32^3 lookup monotonicity/hue stability, Dual-Kawase bloom + physical veiling glare + Karis firefly
-// suppression, Reverse-Z Screen-Space Contact Shadows + Bent Normals, and < 1.0 ms combined GPU pass timing.
+// Cohesion note (1175 lines): comprehensive headless GPU contract verification suite for Issues #706 + #731 + #860
+// covering embedded shader registration, 256-bin GPU luminance histogram + percentile trimming + asymmetric temporal
+// eye adaptation, AgX 32^3 lookup monotonicity/hue stability, Dual-Kawase bloom + physical veiling glare + Karis
+// firefly suppression, spatiotemporal Triangular-PDF blue-noise anti-banding dithering, Reverse-Z Screen-Space Contact
+// Shadows
+// + Bent Normals, and < 1.0 ms combined GPU pass timing.
 #include "GpuContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -701,8 +703,360 @@ struct RgbSample {
     return geometryContractPassed;
 }
 
+[[nodiscard]] bool downloadRgba16FloatTexturePixels(SDL_GPUDevice* gpuDevice, SDL_GPUTexture* sourceTexture,
+                                                    std::uint32_t widthPixels, std::uint32_t heightPixels,
+                                                    std::vector<glm::vec4>& pixelsOut) {
+    constexpr std::uint32_t rowAlignmentPixels = 32U;
+    const std::uint32_t alignedRowPixels = (widthPixels + rowAlignmentPixels - 1U) & ~(rowAlignmentPixels - 1U);
+    const std::uint32_t rowStrideBytes = alignedRowPixels * 8U;
+    const SDL_GPUTransferBufferCreateInfo transferInformation{
+        .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,
+        .size = rowStrideBytes * heightPixels,
+        .props = 0U,
+    };
+    SDL_GPUTransferBuffer* transferBuffer = SDL_CreateGPUTransferBuffer(gpuDevice, &transferInformation);
+    if (transferBuffer == nullptr) {
+        return false;
+    }
+    SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(gpuDevice);
+    SDL_GPUCopyPass* copyPass = commandBuffer != nullptr ? SDL_BeginGPUCopyPass(commandBuffer) : nullptr;
+    if (copyPass == nullptr) {
+        if (commandBuffer != nullptr) {
+            SDL_CancelGPUCommandBuffer(commandBuffer);
+        }
+        SDL_ReleaseGPUTransferBuffer(gpuDevice, transferBuffer);
+        return false;
+    }
+    const SDL_GPUTextureRegion sourceRegion{.texture = sourceTexture, .w = widthPixels, .h = heightPixels, .d = 1U};
+    const SDL_GPUTextureTransferInfo destinationTransfer{
+        .transfer_buffer = transferBuffer,
+        .offset = 0U,
+        .pixels_per_row = alignedRowPixels,
+        .rows_per_layer = heightPixels,
+    };
+    SDL_DownloadFromGPUTexture(copyPass, &sourceRegion, &destinationTransfer);
+    SDL_EndGPUCopyPass(copyPass);
+    SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+    const bool waited = fence != nullptr && SDL_WaitForGPUFences(gpuDevice, true, &fence, 1U);
+    if (fence != nullptr) {
+        SDL_ReleaseGPUFence(gpuDevice, fence);
+    }
+    if (!waited) {
+        SDL_ReleaseGPUTransferBuffer(gpuDevice, transferBuffer);
+        return false;
+    }
+    const auto* mappedBytes =
+        static_cast<const std::uint8_t*>(SDL_MapGPUTransferBuffer(gpuDevice, transferBuffer, false));
+    if (mappedBytes == nullptr) {
+        SDL_ReleaseGPUTransferBuffer(gpuDevice, transferBuffer);
+        return false;
+    }
+    pixelsOut.resize(static_cast<std::size_t>(widthPixels) * static_cast<std::size_t>(heightPixels));
+    for (std::uint32_t row = 0U; row < heightPixels; ++row) {
+        const auto* rowHalfWords = reinterpret_cast<const std::uint16_t*>(mappedBytes + row * rowStrideBytes);
+        for (std::uint32_t column = 0U; column < widthPixels; ++column) {
+            const std::size_t halfOffset = static_cast<std::size_t>(column) * 4U;
+            pixelsOut[static_cast<std::size_t>(row) * widthPixels + column] = {
+                engine::surfaceExplorer::decodeBinary16ToFloat(rowHalfWords[halfOffset + 0U]),
+                engine::surfaceExplorer::decodeBinary16ToFloat(rowHalfWords[halfOffset + 1U]),
+                engine::surfaceExplorer::decodeBinary16ToFloat(rowHalfWords[halfOffset + 2U]),
+                engine::surfaceExplorer::decodeBinary16ToFloat(rowHalfWords[halfOffset + 3U]),
+            };
+        }
+    }
+    SDL_UnmapGPUTransferBuffer(gpuDevice, transferBuffer);
+    SDL_ReleaseGPUTransferBuffer(gpuDevice, transferBuffer);
+    return true;
+}
+
+[[nodiscard]] bool verifyAntiBandingTriangularBlueNoiseDither(render::device::GraphicsDevice& graphicsDevice,
+                                                              FilmicPostProcess& postProcess) {
+    SDL_GPUDevice* gpuDevice = graphicsDevice.deviceHandle();
+    constexpr std::uint32_t widthPixels = 256U;
+    constexpr std::uint32_t heightPixels = 64U;
+    SDL_GPUTexture* sceneTexture = postProcess.prepareSceneTarget(widthPixels, heightPixels);
+    if (sceneTexture == nullptr) {
+        return false;
+    }
+
+    // Build a 256x64 shallow HDR ramp spanning 0.0005..0.04 linear HDR:
+    // - Rows  0..27: cool night-sky gradient
+    // - Rows 28..31: strict pure black (0.0, 0.0, 0.0) verifying zero black-level lift
+    // - Rows 32..59: deep underwater blue gradient (red near zero on left, verifying per-channel safety)
+    // - Rows 60..63: saturated HDR white strip verifying finite white endpoint preservation
+    std::vector<glm::vec4> rampScenePixels(static_cast<std::size_t>(widthPixels) * heightPixels,
+                                           {0.0f, 0.0f, 0.0f, 1.0f});
+    for (std::uint32_t row = 0U; row < heightPixels; ++row) {
+        for (std::uint32_t column = 0U; column < widthPixels; ++column) {
+            const float horizontalFraction = static_cast<float>(column) / static_cast<float>(widthPixels - 1U);
+            const float linearRadiance = 0.0005f + (0.0400f - 0.0005f) * horizontalFraction;
+            glm::vec4 pixel{0.0f, 0.0f, 0.0f, 1.0f};
+            if (row < 28U) {
+                pixel = {linearRadiance * 0.75f, linearRadiance * 0.85f, linearRadiance, 1.0f};
+            } else if (row >= 32U && row < 60U) {
+                pixel = {linearRadiance * 0.15f, linearRadiance * 0.55f, linearRadiance, 1.0f};
+            } else if (row >= 60U) {
+                pixel = {120.0f, 120.0f, 120.0f, 1.0f};
+            }
+            rampScenePixels[static_cast<std::size_t>(row) * widthPixels + column] = pixel;
+        }
+    }
+    if (!uploadRgba16FloatSceneTexture(gpuDevice, sceneTexture, widthPixels, heightPixels, rampScenePixels)) {
+        return false;
+    }
+
+    FilmicPostProcessParameters baseParameters{};
+    baseParameters.autoExposureEnabled = false;
+    baseParameters.manualExposureScale = 1.0f;
+    baseParameters.bloomIntensity = 0.0f;
+    baseParameters.veilingGlareIntensity = 0.0f;
+
+    // 1. Capture exact pre-quantization continuous sRGB reference into RGBA16F with dither disabled.
+    const SDL_GPUTextureCreateInfo referenceTextureInformation{
+        .type = SDL_GPU_TEXTURETYPE_2D,
+        .format = hdrSceneTextureFormat,
+        .usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER,
+        .width = widthPixels,
+        .height = heightPixels,
+        .layer_count_or_depth = 1U,
+        .num_levels = 1U,
+        .sample_count = SDL_GPU_SAMPLECOUNT_1,
+        .props = 0U,
+    };
+    SDL_GPUTexture* continuousReferenceTexture = SDL_CreateGPUTexture(gpuDevice, &referenceTextureInformation);
+    if (continuousReferenceTexture == nullptr) {
+        return false;
+    }
+    FilmicPostProcessParameters unditheredParameters = baseParameters;
+    unditheredParameters.blueNoiseDitherEnabled = false;
+    SDL_GPUCommandBuffer* referenceCommands = SDL_AcquireGPUCommandBuffer(gpuDevice);
+    const bool referenceRecorded =
+        referenceCommands != nullptr &&
+        postProcess.applyAndResolve(referenceCommands, continuousReferenceTexture, hdrSceneTextureFormat, std::nullopt,
+                                    unditheredParameters);
+    const bool referenceSubmitted = referenceRecorded && SDL_SubmitGPUCommandBuffer(referenceCommands);
+    if (!referenceRecorded && referenceCommands != nullptr) {
+        SDL_CancelGPUCommandBuffer(referenceCommands);
+    }
+    const auto referenceAudit = planetTour::downloadAndAuditHighDynamicRangeTexture(
+        gpuDevice, continuousReferenceTexture, hdrSceneTextureFormat, widthPixels, heightPixels,
+        "AntiBandingContinuousSrgb");
+    std::vector<glm::vec4> referenceSrgbPixels;
+    const bool referenceDownloaded = referenceSubmitted && referenceAudit.isZeroNotANumberAndInfinity() &&
+                                     downloadRgba16FloatTexturePixels(gpuDevice, continuousReferenceTexture,
+                                                                      widthPixels, heightPixels, referenceSrgbPixels);
+    SDL_ReleaseGPUTexture(gpuDevice, continuousReferenceTexture);
+    if (!referenceDownloaded) {
+        return false;
+    }
+
+    // 2. Capture undithered 8-bit swapchain output and 4 spatiotemporal Triangular Blue-Noise dithered frames.
+    const auto renderEightBitSurface = [&](const FilmicPostProcessParameters& parameters) {
+        return readGpuImage(graphicsDevice, widthPixels, heightPixels, {0.0f, 0.0f, 0.0f, 1.0f},
+                            [&](SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget) {
+                                return postProcess.applyAndResolve(
+                                    commands, colorTarget, graphicsDevice.swapchainFormat(), std::nullopt, parameters);
+                            });
+    };
+    const auto unditheredImage = renderEightBitSurface(unditheredParameters);
+    if (!unditheredImage) {
+        return false;
+    }
+    constexpr std::uint32_t temporalFrameCount = 4U;
+    std::vector<PresentedFrame::Surface> ditheredFrames;
+    ditheredFrames.reserve(temporalFrameCount);
+    for (std::uint32_t frameIndex = 0U; frameIndex < temporalFrameCount; ++frameIndex) {
+        FilmicPostProcessParameters ditheredParameters = baseParameters;
+        ditheredParameters.blueNoiseDitherEnabled = true;
+        ditheredParameters.blueNoiseDitherFrameIndexOverride = frameIndex;
+        auto frameSurface = renderEightBitSurface(ditheredParameters);
+        if (!frameSurface) {
+            return false;
+        }
+        ditheredFrames.push_back(std::move(frameSurface));
+    }
+
+    const auto readByte = [](const SDL_Surface& surface, std::uint32_t column, std::uint32_t row,
+                             std::uint32_t channel) noexcept -> std::uint8_t {
+        const auto* rowPixels = static_cast<const std::uint8_t*>(surface.pixels) + row * surface.pitch;
+        return rowPixels[column * 3U + channel];
+    };
+
+    // 3. Measure constant-radiance vertical column quantization error & variance across night sky + underwater bands.
+    double unditheredColumnErrorSum = 0.0;
+    double unditheredColumnErrorMaximum = 0.0;
+    double unditheredVerticalVarianceMaximum = 0.0;
+    double ditheredColumnErrorSum = 0.0;
+    double fourFrameColumnErrorSum = 0.0;
+    double ditheredVerticalVarianceSum = 0.0;
+    double ditheredVerticalVarianceMinimum = 999.0;
+    std::size_t measuredColumnChannels = 0U;
+
+    const std::array<std::pair<std::uint32_t, std::uint32_t>, 2U> gradientBands{{{2U, 26U}, {34U, 58U}}};
+    for (const auto& [rowBegin, rowEnd] : gradientBands) {
+        const double rowCount = static_cast<double>(rowEnd - rowBegin);
+        for (std::uint32_t column = 0U; column < widthPixels; ++column) {
+            const glm::vec4& referenceColor =
+                referenceSrgbPixels[static_cast<std::size_t>(rowBegin) * widthPixels + column];
+            const std::array<double, 3U> targetLevels{
+                static_cast<double>(referenceColor.r) * 255.0,
+                static_cast<double>(referenceColor.g) * 255.0,
+                static_cast<double>(referenceColor.b) * 255.0,
+            };
+            for (std::uint32_t channel = 0U; channel < 3U; ++channel) {
+                const double targetLevel = targetLevels[channel];
+                if (targetLevel < 1.0 || targetLevel > 250.0) {
+                    continue;
+                }
+                double unditheredMean = 0.0;
+                double ditheredMean = 0.0;
+                double fourFrameMean = 0.0;
+                for (std::uint32_t row = rowBegin; row < rowEnd; ++row) {
+                    unditheredMean += static_cast<double>(readByte(*unditheredImage, column, row, channel));
+                    ditheredMean += static_cast<double>(readByte(*ditheredFrames[0U], column, row, channel));
+                    for (std::uint32_t frameIndex = 0U; frameIndex < temporalFrameCount; ++frameIndex) {
+                        fourFrameMean +=
+                            static_cast<double>(readByte(*ditheredFrames[frameIndex], column, row, channel));
+                    }
+                }
+                unditheredMean /= rowCount;
+                ditheredMean /= rowCount;
+                fourFrameMean /= (rowCount * static_cast<double>(temporalFrameCount));
+
+                double unditheredVariance = 0.0;
+                double ditheredVariance = 0.0;
+                for (std::uint32_t row = rowBegin; row < rowEnd; ++row) {
+                    const double unditheredDelta =
+                        static_cast<double>(readByte(*unditheredImage, column, row, channel)) - unditheredMean;
+                    const double ditheredDelta =
+                        static_cast<double>(readByte(*ditheredFrames[0U], column, row, channel)) - ditheredMean;
+                    unditheredVariance += unditheredDelta * unditheredDelta;
+                    ditheredVariance += ditheredDelta * ditheredDelta;
+                }
+                unditheredVariance /= rowCount;
+                ditheredVariance /= rowCount;
+
+                const double unditheredError = std::abs(unditheredMean - targetLevel);
+                unditheredColumnErrorSum += unditheredError;
+                unditheredColumnErrorMaximum = std::max(unditheredColumnErrorMaximum, unditheredError);
+                unditheredVerticalVarianceMaximum = std::max(unditheredVerticalVarianceMaximum, unditheredVariance);
+                ditheredColumnErrorSum += std::abs(ditheredMean - targetLevel);
+                fourFrameColumnErrorSum += std::abs(fourFrameMean - targetLevel);
+                ditheredVerticalVarianceSum += ditheredVariance;
+                ditheredVerticalVarianceMinimum = std::min(ditheredVerticalVarianceMinimum, ditheredVariance);
+                ++measuredColumnChannels;
+            }
+        }
+    }
+
+    // 4. Measure 8x8 local patch mean error across both shallow gradient bands (night sky + deep underwater).
+    double unditheredPatchErrorSum = 0.0;
+    double ditheredPatchErrorSum = 0.0;
+    std::size_t measuredPatchCount = 0U;
+    for (const std::uint32_t bandStartRow : std::array<std::uint32_t, 2U>{0U, 32U}) {
+        for (std::uint32_t patchRow = bandStartRow; patchRow + 8U <= bandStartRow + 24U; patchRow += 8U) {
+            for (std::uint32_t patchColumn = 0U; patchColumn + 8U <= widthPixels; patchColumn += 8U) {
+                for (std::uint32_t channel = 0U; channel < 3U; ++channel) {
+                    double referenceSum = 0.0;
+                    double unditheredSum = 0.0;
+                    double ditheredSum = 0.0;
+                    for (std::uint32_t row = patchRow; row < patchRow + 8U; ++row) {
+                        for (std::uint32_t column = patchColumn; column < patchColumn + 8U; ++column) {
+                            const glm::vec4& referenceColor =
+                                referenceSrgbPixels[static_cast<std::size_t>(row) * widthPixels + column];
+                            const float referenceChannel = channel == 0U
+                                                               ? referenceColor.r
+                                                               : (channel == 1U ? referenceColor.g : referenceColor.b);
+                            referenceSum += static_cast<double>(referenceChannel) * 255.0;
+                            unditheredSum += static_cast<double>(readByte(*unditheredImage, column, row, channel));
+                            ditheredSum += static_cast<double>(readByte(*ditheredFrames[0U], column, row, channel));
+                        }
+                    }
+                    unditheredPatchErrorSum += std::abs(unditheredSum - referenceSum) / 64.0;
+                    ditheredPatchErrorSum += std::abs(ditheredSum - referenceSum) / 64.0;
+                    ++measuredPatchCount;
+                }
+            }
+        }
+    }
+
+    // 5. Verify strict zero black-level lift (rows 28..31), bright white endpoint (rows 60..63), and temporal
+    // decorrelation.
+    std::uint8_t maximumBlackChannelByte = 0U;
+    std::uint8_t minimumWhiteChannelByte = 255U;
+    for (std::uint32_t frameIndex = 0U; frameIndex < temporalFrameCount; ++frameIndex) {
+        for (std::uint32_t row = 28U; row < 32U; ++row) {
+            for (std::uint32_t column = 0U; column < widthPixels; ++column) {
+                for (std::uint32_t channel = 0U; channel < 3U; ++channel) {
+                    maximumBlackChannelByte =
+                        std::max(maximumBlackChannelByte, readByte(*ditheredFrames[frameIndex], column, row, channel));
+                }
+            }
+        }
+        for (std::uint32_t row = 60U; row < 64U; ++row) {
+            for (std::uint32_t column = 0U; column < widthPixels; ++column) {
+                for (std::uint32_t channel = 0U; channel < 3U; ++channel) {
+                    minimumWhiteChannelByte =
+                        std::min(minimumWhiteChannelByte, readByte(*ditheredFrames[frameIndex], column, row, channel));
+                }
+            }
+        }
+    }
+
+    std::size_t temporalChangedPixels = 0U;
+    std::size_t temporalCandidatePixels = 0U;
+    for (std::uint32_t row = 2U; row < 26U; ++row) {
+        for (std::uint32_t column = 64U; column < widthPixels; ++column) {
+            const bool pixelChanged =
+                readByte(*ditheredFrames[0U], column, row, 2U) != readByte(*ditheredFrames[1U], column, row, 2U);
+            temporalChangedPixels += pixelChanged ? 1U : 0U;
+            ++temporalCandidatePixels;
+        }
+    }
+
+    const double unditheredMeanColumnError =
+        measuredColumnChannels > 0U ? unditheredColumnErrorSum / static_cast<double>(measuredColumnChannels) : 999.0;
+    const double ditheredMeanColumnError =
+        measuredColumnChannels > 0U ? ditheredColumnErrorSum / static_cast<double>(measuredColumnChannels) : 999.0;
+    const double fourFrameMeanColumnError =
+        measuredColumnChannels > 0U ? fourFrameColumnErrorSum / static_cast<double>(measuredColumnChannels) : 999.0;
+    const double ditheredMeanVerticalVariance =
+        measuredColumnChannels > 0U ? ditheredVerticalVarianceSum / static_cast<double>(measuredColumnChannels) : 0.0;
+    const double unditheredMeanPatchError =
+        measuredPatchCount > 0U ? unditheredPatchErrorSum / static_cast<double>(measuredPatchCount) : 999.0;
+    const double ditheredMeanPatchError =
+        measuredPatchCount > 0U ? ditheredPatchErrorSum / static_cast<double>(measuredPatchCount) : 999.0;
+    const double temporalChangedFraction =
+        temporalCandidatePixels > 0U
+            ? static_cast<double>(temporalChangedPixels) / static_cast<double>(temporalCandidatePixels)
+            : 0.0;
+
+    const bool unditheredBandingConfirmed = measuredColumnChannels >= 400U &&
+                                            unditheredVerticalVarianceMaximum < 1.0e-6 &&
+                                            unditheredMeanColumnError > 0.18 && unditheredColumnErrorMaximum > 0.40;
+    const bool ditherEliminatesBanding = ditheredMeanColumnError < 0.08 && ditheredMeanPatchError < 0.15 &&
+                                         ditheredMeanColumnError < unditheredMeanColumnError * 0.35 &&
+                                         fourFrameMeanColumnError < ditheredMeanColumnError &&
+                                         ditheredMeanVerticalVariance > 0.18 && ditheredMeanVerticalVariance < 0.34 &&
+                                         ditheredVerticalVarianceMinimum > 0.04;
+    const bool endpointsAndTemporalValid =
+        maximumBlackChannelByte == 0U && minimumWhiteChannelByte >= 245U && temporalChangedFraction > 0.25;
+
+    std::printf("[filmic-post-process] anti-banding-tpdf colErr(off=%.4f max=%.4f -> on=%.4f 4f=%.4f LSB) | "
+                "patch8x8(off=%.4f -> on=%.4f LSB) | colVar(offMax=%.4f onMean=%.4f onMin=%.4f) | "
+                "blackMax=%u whiteMin=%u tempDiff=%.2f -> %s\n",
+                unditheredMeanColumnError, unditheredColumnErrorMaximum, ditheredMeanColumnError,
+                fourFrameMeanColumnError, unditheredMeanPatchError, ditheredMeanPatchError,
+                unditheredVerticalVarianceMaximum, ditheredMeanVerticalVariance, ditheredVerticalVarianceMinimum,
+                static_cast<unsigned>(maximumBlackChannelByte), static_cast<unsigned>(minimumWhiteChannelByte),
+                temporalChangedFraction,
+                (unditheredBandingConfirmed && ditherEliminatesBanding && endpointsAndTemporalValid) ? "PASS" : "FAIL");
+    return unditheredBandingConfirmed && ditherEliminatesBanding && endpointsAndTemporalValid;
+}
+
 [[nodiscard]] double measureFilmicPostProcessMilliseconds(render::device::GraphicsDevice& graphicsDevice,
-                                                          FilmicPostProcess& postProcess) {
+                                                          FilmicPostProcess& postProcess,
+                                                          double& blueNoiseDitherDeltaMillisecondsOut) {
     SDL_GPUDevice* gpuDevice = graphicsDevice.deviceHandle();
     constexpr std::uint32_t widthPixels = 1280U;
     constexpr std::uint32_t heightPixels = 720U;
@@ -719,6 +1073,7 @@ struct RgbSample {
         .props = 0U,
     };
     SDL_GPUTexture* destinationTexture = SDL_CreateGPUTexture(gpuDevice, &destinationInformation);
+    blueNoiseDitherDeltaMillisecondsOut = 999.0;
     if (sceneTexture == nullptr || destinationTexture == nullptr) {
         if (destinationTexture != nullptr) {
             SDL_ReleaseGPUTexture(gpuDevice, destinationTexture);
@@ -738,22 +1093,43 @@ struct RgbSample {
         SDL_WaitForGPUIdle(gpuDevice);
     }
 
-    constexpr int iterationCount = 20;
-    SDL_GPUCommandBuffer* benchmarkCommands = SDL_AcquireGPUCommandBuffer(gpuDevice);
-    for (int iteration = 0; iteration < iterationCount; ++iteration) {
-        static_cast<void>(postProcess.applyAndResolve(benchmarkCommands, destinationTexture,
-                                                      graphicsDevice.swapchainFormat(), std::nullopt, parameters));
-    }
-    const auto start = std::chrono::steady_clock::now();
-    SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(benchmarkCommands);
-    double averageMilliseconds = 999.0;
-    if (fence != nullptr) {
+    const auto timeBatch = [&](const FilmicPostProcessParameters& batchParameters, int iterationCount) -> double {
+        SDL_GPUCommandBuffer* batchCommands = SDL_AcquireGPUCommandBuffer(gpuDevice);
+        for (int iteration = 0; iteration < iterationCount; ++iteration) {
+            static_cast<void>(postProcess.applyAndResolve(
+                batchCommands, destinationTexture, graphicsDevice.swapchainFormat(), std::nullopt, batchParameters));
+        }
+        const auto start = std::chrono::steady_clock::now();
+        SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(batchCommands);
+        if (fence == nullptr) {
+            return 999.0;
+        }
         static_cast<void>(SDL_WaitForGPUFences(gpuDevice, true, &fence, 1U));
         SDL_ReleaseGPUFence(gpuDevice, fence);
-        averageMilliseconds =
-            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() /
-            static_cast<double>(iterationCount);
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() /
+               static_cast<double>(iterationCount);
+    };
+
+    const double averageMilliseconds = timeBatch(parameters, 20);
+
+    // Measure isolated triangular blue-noise dither cost delta across interleaved A/B pairs at 1280x720.
+    FilmicPostProcessParameters ditherOffParameters = parameters;
+    ditherOffParameters.autoExposureEnabled = false;
+    ditherOffParameters.blueNoiseDitherEnabled = false;
+    FilmicPostProcessParameters ditherOnParameters = ditherOffParameters;
+    ditherOnParameters.blueNoiseDitherEnabled = true;
+    constexpr std::size_t pairCount = 5U;
+    std::array<double, pairCount> deltaSamples{};
+    for (std::size_t pairIndex = 0U; pairIndex < pairCount; ++pairIndex) {
+        const bool measureOnFirst = (pairIndex % 2U) != 0U;
+        const double firstMilliseconds = timeBatch(measureOnFirst ? ditherOnParameters : ditherOffParameters, 25);
+        const double secondMilliseconds = timeBatch(measureOnFirst ? ditherOffParameters : ditherOnParameters, 25);
+        deltaSamples[pairIndex] =
+            measureOnFirst ? (firstMilliseconds - secondMilliseconds) : (secondMilliseconds - firstMilliseconds);
     }
+    std::sort(deltaSamples.begin(), deltaSamples.end());
+    blueNoiseDitherDeltaMillisecondsOut = deltaSamples[deltaSamples.size() / 2U];
+
     SDL_ReleaseGPUTexture(gpuDevice, destinationTexture);
     return averageMilliseconds;
 }
@@ -775,20 +1151,25 @@ bool verifyFilmicPostProcessGpu(render::device::GraphicsDevice& graphicsDevice) 
 
     const bool histogramOk = verifyHistogramAndAsymmetricAdaptation(graphicsDevice, postProcess);
     const bool agxBloomOk = verifyAgxBloomAndVeilingGlare(graphicsDevice, postProcess);
+    const bool antiBandingOk = verifyAntiBandingTriangularBlueNoiseDither(graphicsDevice, postProcess);
     double contactShadowsMilliseconds = 999.0;
     const bool contactShadowsOk =
         verifyContactShadowsAndBentNormals(graphicsDevice, contactShadowsRenderer, contactShadowsMilliseconds);
-    const double filmicMilliseconds = measureFilmicPostProcessMilliseconds(graphicsDevice, postProcess);
+    double blueNoiseDitherDeltaMilliseconds = 999.0;
+    const double filmicMilliseconds =
+        measureFilmicPostProcessMilliseconds(graphicsDevice, postProcess, blueNoiseDitherDeltaMilliseconds);
     const double totalMilliseconds = contactShadowsMilliseconds + filmicMilliseconds;
-    const bool withinOneMillisecondBudget = totalMilliseconds < 1.0;
+    const bool withinOneMillisecondBudget = totalMilliseconds < 1.0 && blueNoiseDitherDeltaMilliseconds <= 0.02;
 
     std::printf("[filmic-post-process] 1280x720 GPU timing: contactShadows+bentNormals=%.3f ms | "
-                "filmic(histogram+adapt+DualKawase+glare+AgX32LUT)=%.3f ms | total=%.3f ms (<1.0ms=%d)\n",
-                contactShadowsMilliseconds, filmicMilliseconds, totalMilliseconds, withinOneMillisecondBudget ? 1 : 0);
+                "filmic(histogram+adapt+DualKawase+glare+AgX32LUT+TPDF)=%.3f ms (ditherDelta=%+.4f ms <=0.02ms) | "
+                "total=%.3f ms (<1.0ms=%d)\n",
+                contactShadowsMilliseconds, filmicMilliseconds, blueNoiseDitherDeltaMilliseconds, totalMilliseconds,
+                withinOneMillisecondBudget ? 1 : 0);
 
     contactShadowsRenderer.release();
     postProcess.release();
-    return histogramOk && agxBloomOk && contactShadowsOk && withinOneMillisecondBudget;
+    return histogramOk && agxBloomOk && antiBandingOk && contactShadowsOk && withinOneMillisecondBudget;
 }
 
 } // namespace derivean::application::test

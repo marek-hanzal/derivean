@@ -22,6 +22,9 @@ inline constexpr std::uint32_t luminanceHistogramThreadGroupSize = 16U;
 inline constexpr std::uint32_t luminanceHistogramBinCount = 256U;
 inline constexpr std::uint32_t agxDisplayLookupDimension = 32U;
 inline constexpr std::uint32_t agxDisplayLookupThreadGroupSize = 8U;
+inline constexpr std::uint32_t blueNoiseDitherDimension = 64U;
+inline constexpr std::size_t blueNoiseDitherTextureBytesPerTexel = 4ULL;
+inline constexpr std::uint32_t blueNoiseDitherFrameIndexMask = 4095U;
 
 // 20 EV log2 luminance histogram span covering dark night caves (~0.001) through solar/magma peaks (1024.0).
 inline constexpr float histogramMinimumLog2Luminance = -10.0f;
@@ -71,6 +74,8 @@ static_assert(dualKawaseBloomMipCount == 6U);
 static_assert(defaultVeilingGlareMipIndex < dualKawaseBloomMipCount);
 static_assert(luminanceHistogramBinCount == 256U);
 static_assert(agxDisplayLookupDimension == 32U);
+static_assert(blueNoiseDitherDimension == 64U);
+static_assert(blueNoiseDitherTextureBytesPerTexel == 4ULL);
 static_assert(histogramLog2LuminanceSpan > 1.0f);
 static_assert(defaultDualKawaseBloomThresholdRadiance > defaultDualKawaseBloomSoftKneeRadiance);
 static_assert(defaultDualKawaseBloomSoftKneeRadiance > 0.0f);
