@@ -13,6 +13,7 @@
 #include "string-identifier/schema/CompileTimeStringIdentifier.hpp"
 #include "string-identifier/schema/StringIdentifier.hpp"
 #include "string-identifier/schema/StringIdentifierHash.hpp"
+#include "unified-memory/service/UnifiedMemoryUploadRing.hpp"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_gpu.h>
@@ -81,6 +82,30 @@ class GraphicsDevice {
 
     [[nodiscard]] const pipelineCache::BinaryPipelineCache& binaryPipelineCache() const noexcept {
         return binaryPipelineCache_;
+    }
+
+    [[nodiscard]] unifiedMemory::UnifiedMemoryUploadRing& unifiedMemoryUploadRing() const noexcept {
+        return unifiedMemoryUploadRing_;
+    }
+
+    [[nodiscard]] const unifiedMemory::UnifiedMemoryCapabilities& unifiedMemoryCapabilities() const noexcept {
+        return unifiedMemoryUploadRing_.capabilities();
+    }
+
+    [[nodiscard]] unifiedMemory::UnifiedMemoryUploadTelemetry unifiedMemoryTelemetry() const noexcept {
+        return unifiedMemoryUploadRing_.lastCompletedFrameTelemetry();
+    }
+
+    void setUnifiedMemoryPathOverride(unifiedMemory::UnifiedMemoryPathOverride pathOverride) const noexcept {
+        unifiedMemoryUploadRing_.setPathOverride(pathOverride);
+    }
+
+    void beginFrameUploadEpoch() const noexcept {
+        unifiedMemoryUploadRing_.beginFrameUploadEpoch();
+    }
+
+    void finishFrameUploadSubmission(bool wasSubmitted, SDL_GPUFence* ownedCompletionFence = nullptr) const noexcept {
+        unifiedMemoryUploadRing_.finishFrameUploadSubmission(wasSubmitted, ownedCompletionFence);
     }
 
     SDL_GPUDevice* deviceHandle() const noexcept {
@@ -160,6 +185,7 @@ class GraphicsDevice {
     mutable void* preShutdownContext_ = nullptr;
 
     mutable pipelineCache::BinaryPipelineCache binaryPipelineCache_;
+    mutable unifiedMemory::UnifiedMemoryUploadRing unifiedMemoryUploadRing_;
 
     mutable std::mutex shaderDigestCacheMutex_;
     mutable std::unordered_map<engine::stringIdentifier::StringIdentifier, detail::EmbeddedShaderDigestRecord,

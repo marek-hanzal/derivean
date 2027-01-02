@@ -18,6 +18,11 @@ namespace device {
 class GraphicsDevice;
 }
 
+namespace unifiedMemory {
+class UnifiedMemoryUploadBatch;
+class UnifiedMemoryUploadRing;
+} // namespace unifiedMemory
+
 namespace world {
 
 // Single-indirect-draw instanced 3D faceted rock boulder renderer drawing incoming bolide clusters and ballistic ejecta
@@ -52,18 +57,17 @@ class DynamicSurfaceVoxelRenderer {
 
     [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
         return (storageBuffer_ != nullptr ? static_cast<std::size_t>(capacityBytes_) : 0U) +
-               (transferBuffer_ != nullptr ? static_cast<std::size_t>(capacityBytes_) : 0U) +
                (indirectCommandBuffer_ != nullptr ? sizeof(SDL_GPUIndirectDrawCommand) : 0U) + boulderAtlasGpuBytes_;
     }
 
   private:
     [[nodiscard]] bool ensureBufferCapacity(std::uint32_t requiredBytes);
-    [[nodiscard]] bool ensureBoulderAtlasUploaded(SDL_GPUCopyPass* copyPass);
+    [[nodiscard]] bool ensureBoulderAtlasStaged(unifiedMemory::UnifiedMemoryUploadBatch& uploadBatch);
 
     SDL_GPUDevice* device_ = nullptr;
+    unifiedMemory::UnifiedMemoryUploadRing* uploadRing_ = nullptr;
     SDL_GPUBuffer* storageBuffer_ = nullptr;
     SDL_GPUBuffer* indirectCommandBuffer_ = nullptr;
-    SDL_GPUTransferBuffer* transferBuffer_ = nullptr;
     SDL_GPUBuffer* boulderVertexBuffer_ = nullptr;
     SDL_GPUBuffer* boulderIndexBuffer_ = nullptr;
     std::array<DynamicBoulderArchetypeRange, dynamicBoulderArchetypeCount> archetypeRanges_{};

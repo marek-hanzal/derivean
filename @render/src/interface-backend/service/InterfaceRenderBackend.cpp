@@ -10,8 +10,9 @@ InterfaceRenderBackend::~InterfaceRenderBackend() {
 
 bool InterfaceRenderBackend::initialize(const device::GraphicsDevice& graphicsDevice) {
     gpuDevice_ = graphicsDevice.deviceHandle();
+    uploadRing_ = &graphicsDevice.unifiedMemoryUploadRing();
     linearSampler_ = graphicsDevice.linearClampSampler();
-    if (gpuDevice_ == nullptr || linearSampler_ == nullptr) {
+    if (gpuDevice_ == nullptr || uploadRing_ == nullptr || linearSampler_ == nullptr) {
         return false;
     }
 
@@ -143,6 +144,7 @@ void InterfaceRenderBackend::shutdown() noexcept {
     residentVertexCapacityBytes_ = residentIndexCapacityBytes_ = 0U;
     batchedVertexCapacityBytes_ = batchedIndexCapacityBytes_ = 0U;
     residentSlabGeneration_ = 0U;
+    uploadRing_ = nullptr;
     gpuDevice_ = nullptr;
 }
 

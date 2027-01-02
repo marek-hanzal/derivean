@@ -6,7 +6,12 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace derivean::render::world {
+namespace derivean::render {
+namespace unifiedMemory {
+class UnifiedMemoryUploadRing;
+}
+
+namespace world {
 
 // Owns the persistent two-scale 64x64 RGBA16F ocean wave field textures (swell and short chop), reusable staging
 // transfer buffer, and linear repeat sampler bound to PlanetSurface fragment slots 5 and 6.
@@ -36,8 +41,7 @@ class OceanWaveFieldTextures {
             static_cast<std::size_t>(simulation::columnHydrosphere::OceanWaveGpuFieldSnapshot::gridResolution) *
             static_cast<std::size_t>(simulation::columnHydrosphere::OceanWaveGpuFieldSnapshot::gridResolution) * 8ULL;
         return (swellFieldTexture_ != nullptr ? waveTileBytes : 0U) +
-               (chopFieldTexture_ != nullptr ? waveTileBytes : 0U) +
-               (stagingTransferBuffer_ != nullptr ? (2ULL * waveTileBytes) : 0U);
+               (chopFieldTexture_ != nullptr ? waveTileBytes : 0U);
     }
 
   private:
@@ -56,9 +60,9 @@ class OceanWaveFieldTextures {
         const simulation::columnHydrosphere::OceanWaveGpuFieldSnapshot& snapshot) noexcept;
 
     SDL_GPUDevice* gpuDevice_ = nullptr;
+    unifiedMemory::UnifiedMemoryUploadRing* uploadRing_ = nullptr;
     SDL_GPUTexture* swellFieldTexture_ = nullptr;
     SDL_GPUTexture* chopFieldTexture_ = nullptr;
-    SDL_GPUTransferBuffer* stagingTransferBuffer_ = nullptr;
     SDL_GPUSampler* waveFieldSampler_ = nullptr;
     UploadedWaveFieldKey uploadedKey_{};
     bool hasUploadedState_ = false;
@@ -66,4 +70,5 @@ class OceanWaveFieldTextures {
     std::uint64_t uploadCount_ = 0U;
 };
 
-} // namespace derivean::render::world
+} // namespace world
+} // namespace derivean::render

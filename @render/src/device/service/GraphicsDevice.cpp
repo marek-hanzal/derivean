@@ -1,5 +1,5 @@
-// Cohesive RAII lifecycle, swapchain pacing negotiation, and thread-safe single-flight pipeline registry for
-// SDL_GPUDevice (422 lines).
+// Cohesive RAII lifecycle, swapchain pacing negotiation, unified-memory upload ring ownership, and thread-safe
+// single-flight pipeline registry for SDL_GPUDevice (426 lines).
 #include "device/service/GraphicsDevice.hpp"
 
 #include "device/fn/CreateEmbeddedShaders.hpp"
@@ -83,6 +83,7 @@ bool GraphicsDevice::initialize(SDL_Window* window, bool enableGpuValidation,
     }
 
     binaryPipelineCache_.initialize(gpuDevice_, embeddedGpuShaderFormat, cacheConfiguration);
+    static_cast<void>(unifiedMemoryUploadRing_.initialize(gpuDevice_, window_ != nullptr));
     return true;
 }
 
@@ -178,6 +179,7 @@ void GraphicsDevice::shutdown() noexcept {
     }
     binaryPipelineCache_.shutdownAndFlush();
     SDL_WaitForGPUIdle(gpuDevice_);
+    unifiedMemoryUploadRing_.shutdown();
     {
         const std::scoped_lock lock(pipelineCacheMutex_);
         for (const auto& [cacheKey, graphicsPipeline] : graphicsPipelineCache_) {

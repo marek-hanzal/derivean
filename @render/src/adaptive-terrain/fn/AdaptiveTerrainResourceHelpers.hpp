@@ -6,6 +6,7 @@
 #include "gpu-meshlets/fn/BuildStaticMeshletIndexTable.hpp"
 #include "gpu-meshlets/schema/GpuTerrainMeshletQuantizationBounds.hpp"
 #include "gpu-meshlets/schema/GpuTerrainMeshletVertex.hpp"
+#include "unified-memory/fn/UploadUnifiedResourcesHelpers.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <array>
@@ -128,37 +129,10 @@ inline void releaseAdaptiveTerrainResources(SDL_GPUDevice* device, AdaptiveTerra
     const std::uint32_t index16Bytes = gpuMeshlets::gpuTerrainMeshletTotalIndexCount * sizeof(std::uint16_t);
     const std::array<std::uint16_t, gpuMeshlets::gpuTerrainMeshletTotalIndexCount> indices16 =
         gpuMeshlets::buildStaticMeshletIndexTable();
-    const SDL_GPUTransferBufferCreateInfo transferInfo{
-        .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
-        .size = index16Bytes,
-        .props = 0U,
-    };
-    SDL_GPUTransferBuffer* stagingBuffer = SDL_CreateGPUTransferBuffer(device, &transferInfo);
-    if (stagingBuffer == nullptr) {
+    if (!unifiedMemory::uploadBufferViaUnifiedRingOrStaged(device, commandBuffer, resources.staticPatchIndexBuffer, 0U,
+                                                           indices16.data(), index16Bytes, false)) {
         return false;
     }
-    void* mappedPointer = SDL_MapGPUTransferBuffer(device, stagingBuffer, false);
-    if (mappedPointer == nullptr) {
-        SDL_ReleaseGPUTransferBuffer(device, stagingBuffer);
-        return false;
-    }
-    std::memcpy(mappedPointer, indices16.data(), index16Bytes);
-    SDL_UnmapGPUTransferBuffer(device, stagingBuffer);
-
-    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
-    if (copyPass == nullptr) {
-        SDL_ReleaseGPUTransferBuffer(device, stagingBuffer);
-        return false;
-    }
-    const SDL_GPUTransferBufferLocation sourceLocation{.transfer_buffer = stagingBuffer, .offset = 0U};
-    const SDL_GPUBufferRegion destinationRegion{
-        .buffer = resources.staticPatchIndexBuffer,
-        .offset = 0U,
-        .size = index16Bytes,
-    };
-    SDL_UploadToGPUBuffer(copyPass, &sourceLocation, &destinationRegion, false);
-    SDL_EndGPUCopyPass(copyPass);
-    SDL_ReleaseGPUTransferBuffer(device, stagingBuffer);
 
     // Clear 1x1 fallback Hi-Z texture once to 0.0 (Reversed-Z far plane = never occludes).
     const SDL_GPUColorTargetInfo clearHiZTarget{

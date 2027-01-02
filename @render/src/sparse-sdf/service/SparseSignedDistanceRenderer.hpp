@@ -35,6 +35,10 @@ namespace device {
 class GraphicsDevice;
 } // namespace device
 
+namespace unifiedMemory {
+class UnifiedMemoryUploadRing;
+} // namespace unifiedMemory
+
 namespace sparseSdf {
 
 // RAII owner for the unified 9-ring toroidal 2D ColumnContextClipmap (0.5 m .. 1,048 km, 24.75 MiB VRAM) shared across
@@ -201,12 +205,15 @@ class SparseSignedDistanceRenderer final {
 
   private:
     SDL_GPUDevice* device_ = nullptr;
+    unifiedMemory::UnifiedMemoryUploadRing* uploadRing_ = nullptr;
     SDL_GPUSampler* linearClampSampler_ = nullptr;
     bool supported_ = false;
     bool activeForCurrentFrame_ = false;
     bool hasValidClipmapForCurrentFrame_ = false;
     bool frameIdentityChangedThisFrame_ = false;
     bool hasPendingGpuSubmission_ = false;
+    bool hasCommittedGridUniforms_ = false;
+    bool hasPendingGridUniformUpload_ = false;
 
     detail::SparseSdfGpuResourceBundle gpuResources_{};
     terrain::sparseSdf::ColumnContextClipmapState clipmapState_{};
@@ -214,6 +221,8 @@ class SparseSignedDistanceRenderer final {
     terrain::sparseSdf::CollisionBubbleReadbackController collisionBubbleController_{};
     world::SurfaceFrameIdentity activeFrameIdentity_{};
     terrain::sparseSdf::SparseSdfGridUniforms activeGridUniforms_{};
+    terrain::sparseSdf::SparseSdfGridUniforms committedGridUniforms_{};
+    terrain::sparseSdf::SparseSdfGridUniforms stagedGridUniforms_{};
 
     std::vector<terrain::sparseSdf::DirtyClipmapBufferSpan> scratchDirtySpans_;
     std::array<std::uint32_t, terrain::meso_evolution::liveMesoClipmapDirtyBitmaskWordCount> scratchMesoDirtyBitmask_{};

@@ -1,5 +1,6 @@
-// Cohesive GPU Sparse 3D SDF renderer service (361 lines): coordinates toroidal ColumnContextClipmap updates,
-// 4-ring brick atlas baking, raymarch visibility dispatch, and 288 KiB collision bubble readback lifecycle.
+// Cohesive GPU Sparse 3D SDF renderer service (445 lines): coordinates toroidal ColumnContextClipmap updates via
+// coalesced UnifiedMemoryUploadRing batches, identical-state upload elision, 4-ring brick atlas baking, raymarch
+// visibility dispatch, and 288 KiB collision bubble readback lifecycle.
 #include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
@@ -11,14 +12,93 @@
 #include "sparse-sdf/fn/SparseSdfGpuTransfer.hpp"
 #include "sparse-sdf/fn/UpdateColumnContextClipmap.hpp"
 #include "surface-relief/schema/SurfaceTerrainCacheRevision.hpp"
+#include "unified-memory/fn/UnifiedMemoryAlignmentHelpers.hpp"
+#include "unified-memory/service/UnifiedMemoryUploadRing.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <glm/geometric.hpp>
 #include <limits>
 
 namespace derivean::render::sparseSdf {
+namespace {
+
+[[nodiscard]] bool uploadSparseSdfFramePayloadViaRing(
+    unifiedMemory::UnifiedMemoryUploadRing& uploadRing, SDL_GPUCommandBuffer* commandBuffer,
+    const detail::SparseSdfGpuResourceBundle& gpuResources,
+    std::span<const terrain::sparseSdf::GpuColumnContextCell> cpuCells,
+    std::span<const terrain::sparseSdf::DirtyClipmapBufferSpan> dirtySpans, bool tablesChanged,
+    std::span<const terrain::sparseSdf::GpuGeologicalStackRecipe> recipes,
+    std::span<const terrain::sparseSdf::GpuColumnStratigraphyRecord> stratigraphyRecords, bool uploadGridUniforms,
+    const terrain::sparseSdf::SparseSdfGridUniforms& activeGridUniforms, std::size_t& uploadedBytesOut) noexcept {
+    constexpr std::uint32_t cellByteStride =
+        static_cast<std::uint32_t>(sizeof(terrain::sparseSdf::GpuColumnContextCell));
+    constexpr std::uint32_t chunkBudgetBytes = 1536U * 1024U;
+    constexpr std::uint32_t maximumCellsPerBatch = chunkBudgetBytes / cellByteStride;
+
+    std::size_t spanCursor = 0U;
+    std::uint32_t cellOffsetInSpan = 0U;
+    bool pendingTablesAndUniforms = tablesChanged || uploadGridUniforms;
+    while (spanCursor < dirtySpans.size() || pendingTablesAndUniforms) {
+        unifiedMemory::UnifiedMemoryUploadBatch batch = uploadRing.beginBatch();
+        if (!batch.isActive()) {
+            return false;
+        }
+        std::uint32_t chunkCellsUsed = 0U;
+        while (spanCursor < dirtySpans.size() && chunkCellsUsed < maximumCellsPerBatch) {
+            const terrain::sparseSdf::DirtyClipmapBufferSpan& span = dirtySpans[spanCursor];
+            const std::uint32_t remainingInSpan = span.cellCount - cellOffsetInSpan;
+            const std::uint32_t copyCells = std::min(remainingInSpan, maximumCellsPerBatch - chunkCellsUsed);
+            if (copyCells > 0U) {
+                const std::uint32_t copyBytes = copyCells * cellByteStride;
+                const std::uint32_t destinationOffsetBytes = (span.firstCellIndex + cellOffsetInSpan) * cellByteStride;
+                if (!batch.queueBufferUploadCopy(gpuResources.columnContextClipmapBuffer, destinationOffsetBytes,
+                                                 cpuCells.data() + span.firstCellIndex + cellOffsetInSpan, copyBytes,
+                                                 false)) {
+                    return false;
+                }
+                chunkCellsUsed += copyCells;
+                cellOffsetInSpan += copyCells;
+                uploadedBytesOut += static_cast<std::size_t>(copyBytes);
+            }
+            if (cellOffsetInSpan >= span.cellCount) {
+                ++spanCursor;
+                cellOffsetInSpan = 0U;
+            }
+        }
+        if (spanCursor >= dirtySpans.size() && pendingTablesAndUniforms) {
+            if (tablesChanged) {
+                const auto recipesBytes =
+                    static_cast<std::uint32_t>(recipes.size() * sizeof(terrain::sparseSdf::GpuGeologicalStackRecipe));
+                const auto stratigraphyBytes = static_cast<std::uint32_t>(
+                    stratigraphyRecords.size() * sizeof(terrain::sparseSdf::GpuColumnStratigraphyRecord));
+                if (!batch.queueBufferUploadCopy(gpuResources.stackRecipesBuffer, 0U, recipes.data(), recipesBytes,
+                                                 true) ||
+                    !batch.queueBufferUploadCopy(gpuResources.stratigraphyRecordsBuffer, 0U, stratigraphyRecords.data(),
+                                                 stratigraphyBytes, true)) {
+                    return false;
+                }
+                uploadedBytesOut +=
+                    static_cast<std::size_t>(recipesBytes) + static_cast<std::size_t>(stratigraphyBytes);
+            }
+            if (uploadGridUniforms) {
+                if (!batch.queueBufferUploadCopy(gpuResources.gridStateStorageBuffer, 0U, &activeGridUniforms,
+                                                 static_cast<std::uint32_t>(sizeof(activeGridUniforms)), true)) {
+                    return false;
+                }
+            }
+            pendingTablesAndUniforms = false;
+        }
+        if (!batch.flush(commandBuffer)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
 
 using namespace terrain::sparseSdf;
 
@@ -31,8 +111,9 @@ bool SparseSignedDistanceRenderer::initialize(const device::GraphicsDevice& grap
         return supported_;
     }
     device_ = graphicsDevice.deviceHandle();
+    uploadRing_ = &graphicsDevice.unifiedMemoryUploadRing();
     linearClampSampler_ = graphicsDevice.linearClampSampler();
-    if (device_ == nullptr || linearClampSampler_ == nullptr) {
+    if (device_ == nullptr || uploadRing_ == nullptr || linearClampSampler_ == nullptr) {
         release();
         return false;
     }
@@ -51,10 +132,13 @@ void SparseSignedDistanceRenderer::release() noexcept {
     collisionBubbleController_.release();
     detail::releaseSparseSdfGpuResources(device_, gpuResources_);
     device_ = nullptr;
+    uploadRing_ = nullptr;
     linearClampSampler_ = nullptr;
     supported_ = activeForCurrentFrame_ = hasValidClipmapForCurrentFrame_ = frameIdentityChangedThisFrame_ =
-        hasPendingGpuSubmission_ = false;
+        hasPendingGpuSubmission_ = hasCommittedGridUniforms_ = hasPendingGridUniformUpload_ = false;
     activeFrameIdentity_ = {};
+    committedGridUniforms_ = {};
+    stagedGridUniforms_ = {};
     clipmapState_ = {};
     brickPoolState_ = {};
     frameCounter_ = brickPoolGeneration_ = lastUploadedBytes_ = lastBakedBrickCount_ = 0U;
@@ -201,9 +285,22 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(
         surfaceUniforms.solarIrradianceAndLightingOptions.z, observerChartMeters, clipmapState_, brickPoolState_,
         bandAActive, gpuResources_.sharpTileCapacityPerKind);
 
-    if (!terrain::sparseSdf::detail::uploadDirtyColumnContextSpans(
-            device_, commandBuffer, gpuResources_.clipmapTransferBuffer, sparseSdfClipmapTransferBufferBytes,
-            gpuResources_.columnContextClipmapBuffer, clipmapState_.cpuCells, scratchDirtySpans_, lastUploadedBytes_)) {
+    const bool gridUniformsIdentical = hasCommittedGridUniforms_ && unifiedMemory::areGpuUniformWordsBitwiseIdentical(
+                                                                        activeGridUniforms_, committedGridUniforms_);
+    const bool elideGridUniformUpload =
+        uploadRing_ != nullptr && uploadRing_->isUnifiedFastPathActive() && gridUniformsIdentical;
+    if (elideGridUniformUpload) {
+        uploadRing_->recordElidedIdenticalBufferUpload(static_cast<std::uint32_t>(sizeof(activeGridUniforms_)));
+        hasPendingGridUniformUpload_ = false;
+    } else {
+        stagedGridUniforms_ = activeGridUniforms_;
+        hasPendingGridUniformUpload_ = true;
+    }
+    if (uploadRing_ == nullptr ||
+        !uploadSparseSdfFramePayloadViaRing(*uploadRing_, commandBuffer, gpuResources_, clipmapState_.cpuCells,
+                                            scratchDirtySpans_, tablesChanged, clipmapState_.gpuRecipes,
+                                            clipmapState_.gpuStratigraphyRecords, !elideGridUniformUpload,
+                                            activeGridUniforms_, lastUploadedBytes_)) {
         return false;
     }
     // Composite live 2x2 Meso surface into ColumnContextClipmap BEFORE Band A SDF baking, collision bubble evaluation,
@@ -214,27 +311,6 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(
                                                            scratchMesoDirtyBitmask_)) {
             return false;
         }
-    }
-    if (tablesChanged) {
-        const auto& recipes = clipmapState_.gpuRecipes;
-        const auto& stratigraphyRecords = clipmapState_.gpuStratigraphyRecords;
-        const auto recipesBytes = static_cast<std::uint32_t>(recipes.size() * sizeof(GpuGeologicalStackRecipe));
-        const auto stratigraphyBytes =
-            static_cast<std::uint32_t>(stratigraphyRecords.size() * sizeof(GpuColumnStratigraphyRecord));
-        if (!terrain::sparseSdf::detail::uploadContiguousBufferViaTransfer(
-                device_, commandBuffer, gpuResources_.tablesTransferBuffer, gpuResources_.stackRecipesBuffer, 0U,
-                recipes.data(), recipesBytes, true) ||
-            !terrain::sparseSdf::detail::uploadContiguousBufferViaTransfer(
-                device_, commandBuffer, gpuResources_.tablesTransferBuffer, gpuResources_.stratigraphyRecordsBuffer, 0U,
-                stratigraphyRecords.data(), stratigraphyBytes, true)) {
-            return false;
-        }
-        lastUploadedBytes_ += recipesBytes + stratigraphyBytes;
-    }
-    if (!terrain::sparseSdf::detail::uploadContiguousBufferViaTransfer(
-            device_, commandBuffer, gpuResources_.gridUniformTransferBuffer, gpuResources_.gridStateStorageBuffer, 0U,
-            &activeGridUniforms_, static_cast<std::uint32_t>(sizeof(activeGridUniforms_)), true)) {
-        return false;
     }
 
     hasValidClipmapForCurrentFrame_ = true;
@@ -338,6 +414,10 @@ bool SparseSignedDistanceRenderer::recordConeLightingPass(
 
 void SparseSignedDistanceRenderer::finishSubmission(bool wasSubmitted) noexcept {
     if (wasSubmitted) {
+        if (hasPendingGridUniformUpload_) {
+            committedGridUniforms_ = stagedGridUniforms_;
+            hasCommittedGridUniforms_ = true;
+        }
         collisionBubbleController_.pollCompletedReadbacks();
     }
     if (wasSubmitted && hasValidClipmapForCurrentFrame_) {
@@ -345,6 +425,9 @@ void SparseSignedDistanceRenderer::finishSubmission(bool wasSubmitted) noexcept 
             activeGridUniforms_, gpuResources_.columnContextClipmapBuffer, gpuResources_.stackRecipesBuffer,
             gpuResources_.stratigraphyRecordsBuffer);
     } else if (!wasSubmitted) {
+        if (hasPendingGridUniformUpload_) {
+            hasCommittedGridUniforms_ = false;
+        }
         if (hasPendingGpuSubmission_) {
             activeFrameIdentity_ = {};
             clipmapState_.initialized = false;
@@ -355,6 +438,7 @@ void SparseSignedDistanceRenderer::finishSubmission(bool wasSubmitted) noexcept 
         activeForCurrentFrame_ = false;
         hasValidClipmapForCurrentFrame_ = false;
     }
+    hasPendingGridUniformUpload_ = false;
     hasPendingGpuSubmission_ = false;
 }
 

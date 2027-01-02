@@ -1,6 +1,10 @@
+// Cohesive GPU texture upload helpers (269 lines): routes 2D RGBA8, 4-channel float, and 3D mipmapped volume texture
+// uploads through UnifiedMemoryUploadRing with 512-byte placement alignment and staged fallback for unregistered
+// devices.
 #include "device/fn/UploadDeviceResources.hpp"
 
 #include "device/fn/StageDeviceUpload.hpp"
+#include "unified-memory/service/UnifiedMemoryUploadRing.hpp"
 
 #include <algorithm>
 #include <array>
@@ -9,6 +13,23 @@
 
 namespace derivean::render::device {
 namespace {
+
+[[nodiscard]] bool submitUnifiedBatch(SDL_GPUDevice* gpuDevice, unifiedMemory::UnifiedMemoryUploadBatch& batch,
+                                      SDL_GPUCopyPass* copies) noexcept {
+    if (copies != nullptr) {
+        return batch.flushIntoCopyPass(copies);
+    }
+    SDL_GPUCommandBuffer* const commandBuffer = SDL_AcquireGPUCommandBuffer(gpuDevice);
+    if (commandBuffer == nullptr) {
+        batch.abort();
+        return false;
+    }
+    if (!batch.flush(commandBuffer)) {
+        SDL_CancelGPUCommandBuffer(commandBuffer);
+        return false;
+    }
+    return SDL_SubmitGPUCommandBuffer(commandBuffer);
+}
 
 SDL_GPUTexture* uploadSampledTexture(SDL_GPUDevice* gpuDevice, const void* pixelData, std::uint32_t widthPixels,
                                      std::uint32_t heightPixels, SDL_GPUTextureFormat format,
@@ -36,20 +57,32 @@ SDL_GPUTexture* uploadSampledTexture(SDL_GPUDevice* gpuDevice, const void* pixel
     }
 
     const std::uint32_t byteCount = widthPixels * heightPixels * bytesPerPixel;
-    const bool uploaded =
-        stageDeviceUpload(gpuDevice, pixelData, byteCount, copies,
-                          [&](SDL_GPUCopyPass* copyPass, SDL_GPUTransferBuffer* stagingBuffer) noexcept {
-                              SDL_GPUTextureTransferInfo transferSource{};
-                              transferSource.transfer_buffer = stagingBuffer;
-                              transferSource.pixels_per_row = widthPixels;
-                              transferSource.rows_per_layer = heightPixels;
-                              SDL_GPUTextureRegion textureRegion{};
-                              textureRegion.texture = textureHandle;
-                              textureRegion.w = widthPixels;
-                              textureRegion.h = heightPixels;
-                              textureRegion.d = 1U;
-                              SDL_UploadToGPUTexture(copyPass, &transferSource, &textureRegion, false);
-                          });
+    bool uploaded = false;
+    if (auto* const uploadRing = unifiedMemory::findUnifiedMemoryUploadRingForDevice(gpuDevice);
+        uploadRing != nullptr) {
+        unifiedMemory::UnifiedMemoryUploadBatch batch = uploadRing->beginBatch();
+        if (void* const writePointer =
+                batch.reserveTextureUpload(textureHandle, widthPixels, heightPixels, 1U, byteCount);
+            writePointer != nullptr) {
+            std::memcpy(writePointer, pixelData, byteCount);
+            uploaded = submitUnifiedBatch(gpuDevice, batch, copies);
+        }
+    }
+    if (!uploaded) {
+        uploaded = stageDeviceUpload(gpuDevice, pixelData, byteCount, copies,
+                                     [&](SDL_GPUCopyPass* copyPass, SDL_GPUTransferBuffer* stagingBuffer) noexcept {
+                                         SDL_GPUTextureTransferInfo transferSource{};
+                                         transferSource.transfer_buffer = stagingBuffer;
+                                         transferSource.pixels_per_row = widthPixels;
+                                         transferSource.rows_per_layer = heightPixels;
+                                         SDL_GPUTextureRegion textureRegion{};
+                                         textureRegion.texture = textureHandle;
+                                         textureRegion.w = widthPixels;
+                                         textureRegion.h = heightPixels;
+                                         textureRegion.d = 1U;
+                                         SDL_UploadToGPUTexture(copyPass, &transferSource, &textureRegion, false);
+                                     });
+    }
     if (!uploaded) {
         SDL_ReleaseGPUTexture(gpuDevice, textureHandle);
         return nullptr;
@@ -147,50 +180,73 @@ SDL_GPUTexture* uploadTexture3dRgba8Mipmapped(SDL_GPUDevice* gpuDevice,
         return nullptr;
     }
 
-    const SDL_GPUTransferBufferCreateInfo transferInformation{
-        SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
-        totalStagedBytes,
-        0U,
-    };
-    SDL_GPUTransferBuffer* stagingBuffer = SDL_CreateGPUTransferBuffer(gpuDevice, &transferInformation);
-    if (stagingBuffer == nullptr) {
-        SDL_ReleaseGPUTexture(gpuDevice, textureHandle);
-        return nullptr;
+    bool uploaded = false;
+    if (auto* const uploadRing = unifiedMemory::findUnifiedMemoryUploadRingForDevice(gpuDevice);
+        uploadRing != nullptr) {
+        unifiedMemory::UnifiedMemoryUploadBatch batch = uploadRing->beginBatch();
+        bool allLevelsReserved = batch.isActive();
+        for (std::size_t mipLevel = 0U; allLevelsReserved && mipLevel < mipLevelBytes.size(); ++mipLevel) {
+            const std::uint32_t levelWidth = std::max(widthPixels >> mipLevel, 1U);
+            const std::uint32_t levelHeight = std::max(heightPixels >> mipLevel, 1U);
+            const std::uint32_t levelDepth = std::max(depthPixels >> mipLevel, 1U);
+            const auto levelByteCount = static_cast<std::uint32_t>(mipLevelBytes[mipLevel].size());
+            void* const writePointer =
+                batch.reserveTextureUpload(textureHandle, levelWidth, levelHeight, levelDepth, levelByteCount,
+                                           static_cast<std::uint32_t>(mipLevel), 0U, levelWidth, levelHeight, false);
+            if (writePointer == nullptr) {
+                allLevelsReserved = false;
+                break;
+            }
+            std::memcpy(writePointer, mipLevelBytes[mipLevel].data(), levelByteCount);
+        }
+        if (allLevelsReserved) {
+            uploaded = submitUnifiedBatch(gpuDevice, batch, copies);
+        } else {
+            batch.abort();
+        }
     }
 
-    auto* mappedBytes = static_cast<std::uint8_t*>(SDL_MapGPUTransferBuffer(gpuDevice, stagingBuffer, false));
-    if (mappedBytes == nullptr) {
-        SDL_ReleaseGPUTransferBuffer(gpuDevice, stagingBuffer);
-        SDL_ReleaseGPUTexture(gpuDevice, textureHandle);
-        return nullptr;
+    if (!uploaded) {
+        const SDL_GPUTransferBufferCreateInfo transferInformation{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, totalStagedBytes,
+                                                                  0U};
+        SDL_GPUTransferBuffer* stagingBuffer = SDL_CreateGPUTransferBuffer(gpuDevice, &transferInformation);
+        if (stagingBuffer == nullptr) {
+            SDL_ReleaseGPUTexture(gpuDevice, textureHandle);
+            return nullptr;
+        }
+        auto* mappedBytes = static_cast<std::uint8_t*>(SDL_MapGPUTransferBuffer(gpuDevice, stagingBuffer, false));
+        if (mappedBytes == nullptr) {
+            SDL_ReleaseGPUTransferBuffer(gpuDevice, stagingBuffer);
+            SDL_ReleaseGPUTexture(gpuDevice, textureHandle);
+            return nullptr;
+        }
+        for (std::size_t mipLevel = 0U; mipLevel < mipLevelBytes.size(); ++mipLevel) {
+            std::memcpy(mappedBytes + mipStageOffsets[mipLevel], mipLevelBytes[mipLevel].data(),
+                        mipLevelBytes[mipLevel].size());
+        }
+        SDL_UnmapGPUTransferBuffer(gpuDevice, stagingBuffer);
+        uploaded =
+            submitStagedCopyPass(gpuDevice, stagingBuffer, copies,
+                                 [&](SDL_GPUCopyPass* copyPass, SDL_GPUTransferBuffer* transferBuffer) noexcept {
+                                     for (std::size_t mipLevel = 0U; mipLevel < mipLevelBytes.size(); ++mipLevel) {
+                                         const std::uint32_t levelWidth = std::max(widthPixels >> mipLevel, 1U);
+                                         const std::uint32_t levelHeight = std::max(heightPixels >> mipLevel, 1U);
+                                         const std::uint32_t levelDepth = std::max(depthPixels >> mipLevel, 1U);
+                                         SDL_GPUTextureTransferInfo transferSource{};
+                                         transferSource.transfer_buffer = transferBuffer;
+                                         transferSource.offset = mipStageOffsets[mipLevel];
+                                         transferSource.pixels_per_row = levelWidth;
+                                         transferSource.rows_per_layer = levelHeight;
+                                         SDL_GPUTextureRegion textureRegion{};
+                                         textureRegion.texture = textureHandle;
+                                         textureRegion.mip_level = static_cast<std::uint32_t>(mipLevel);
+                                         textureRegion.w = levelWidth;
+                                         textureRegion.h = levelHeight;
+                                         textureRegion.d = levelDepth;
+                                         SDL_UploadToGPUTexture(copyPass, &transferSource, &textureRegion, false);
+                                     }
+                                 });
     }
-    for (std::size_t mipLevel = 0U; mipLevel < mipLevelBytes.size(); ++mipLevel) {
-        std::memcpy(mappedBytes + mipStageOffsets[mipLevel], mipLevelBytes[mipLevel].data(),
-                    mipLevelBytes[mipLevel].size());
-    }
-    SDL_UnmapGPUTransferBuffer(gpuDevice, stagingBuffer);
-
-    const bool uploaded =
-        submitStagedCopyPass(gpuDevice, stagingBuffer, copies,
-                             [&](SDL_GPUCopyPass* copyPass, SDL_GPUTransferBuffer* transferBuffer) noexcept {
-                                 for (std::size_t mipLevel = 0U; mipLevel < mipLevelBytes.size(); ++mipLevel) {
-                                     const std::uint32_t levelWidth = std::max(widthPixels >> mipLevel, 1U);
-                                     const std::uint32_t levelHeight = std::max(heightPixels >> mipLevel, 1U);
-                                     const std::uint32_t levelDepth = std::max(depthPixels >> mipLevel, 1U);
-                                     SDL_GPUTextureTransferInfo transferSource{};
-                                     transferSource.transfer_buffer = transferBuffer;
-                                     transferSource.offset = mipStageOffsets[mipLevel];
-                                     transferSource.pixels_per_row = levelWidth;
-                                     transferSource.rows_per_layer = levelHeight;
-                                     SDL_GPUTextureRegion textureRegion{};
-                                     textureRegion.texture = textureHandle;
-                                     textureRegion.mip_level = static_cast<std::uint32_t>(mipLevel);
-                                     textureRegion.w = levelWidth;
-                                     textureRegion.h = levelHeight;
-                                     textureRegion.d = levelDepth;
-                                     SDL_UploadToGPUTexture(copyPass, &transferSource, &textureRegion, false);
-                                 }
-                             });
     if (!uploaded) {
         SDL_ReleaseGPUTexture(gpuDevice, textureHandle);
         return nullptr;

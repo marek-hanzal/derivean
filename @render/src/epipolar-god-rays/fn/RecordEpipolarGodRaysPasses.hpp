@@ -5,6 +5,7 @@
 #include "epipolar-god-rays/schema/EpipolarGodRaysPassInputs.hpp"
 #include "epipolar-god-rays/schema/EpipolarGodRaysResources.hpp"
 #include "epipolar-god-rays/schema/EpipolarGodRaysUniforms.hpp"
+#include "unified-memory/service/UnifiedMemoryUploadRing.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <array>
@@ -12,30 +13,28 @@
 
 namespace derivean::render::epipolarGodRays::detail {
 
-[[nodiscard]] inline bool recordEpipolarGodRaysGpuPasses(const EpipolarGodRaysPassInputs& inputs,
+[[nodiscard]] inline bool recordEpipolarGodRaysGpuPasses(unifiedMemory::UnifiedMemoryUploadRing* uploadRing,
+                                                         const EpipolarGodRaysPassInputs& inputs,
                                                          const EpipolarGodRaysPipelineSet& pipelines,
                                                          const EpipolarGodRaysResources& resources,
                                                          const EpipolarGodRaysUniforms& epipolarUniforms,
                                                          SDL_GPUSampler* linearClampSampler,
                                                          SDL_GPUSampler* nearestClampSampler) noexcept {
-    if (inputs.commandBuffer == nullptr || inputs.activeSceneColorTarget == nullptr ||
+    if (uploadRing == nullptr || inputs.commandBuffer == nullptr || inputs.activeSceneColorTarget == nullptr ||
         inputs.visibilityDepthBuffer == nullptr || inputs.cameraFrameUniforms == nullptr ||
         inputs.surfaceUniforms == nullptr || linearClampSampler == nullptr || nearestClampSampler == nullptr ||
         !pipelines.isComplete() || !resources.isComplete()) {
         return false;
     }
 
-    // 0. Reset indirect dispatch command {0, 1, 1} and worklist counters via cycled 32-byte transfer copy.
+    // 0. Reset indirect dispatch command {0, 1, 1} and worklist counters via persistent UnifiedMemoryUploadRing.
     {
-        SDL_GPUCopyPass* resetPass = SDL_BeginGPUCopyPass(inputs.commandBuffer);
-        if (resetPass == nullptr) {
+        constexpr std::array<std::uint32_t, epipolarCounterWordCount> initialWords{
+            0U, 0U, epipolarTotalSampleCount, 0U, 0U, 1U, 1U, 0U};
+        if (!uploadRing->uploadBuffer(inputs.commandBuffer, resources.epipolarIndirectDispatchAndCountersBuffer, 0U,
+                                      initialWords.data(), epipolarIndirectDispatchAndCountersBytes, true)) {
             return false;
         }
-        const SDL_GPUTransferBufferLocation resetSource{resources.indirectResetTransferBuffer, 0U};
-        const SDL_GPUBufferRegion resetDestination{resources.epipolarIndirectDispatchAndCountersBuffer, 0U,
-                                                   epipolarIndirectDispatchAndCountersBytes};
-        SDL_UploadToGPUBuffer(resetPass, &resetSource, &resetDestination, true);
-        SDL_EndGPUCopyPass(resetPass);
     }
 
     // 1. Pass 1: Build 512x256 epipolar depth/discontinuity map, O(log N) source scan, and compacted raymarch list.

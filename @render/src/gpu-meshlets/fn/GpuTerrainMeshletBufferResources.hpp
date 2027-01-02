@@ -6,6 +6,7 @@
 #include "gpu-meshlets/schema/GpuTerrainMeshletDescriptor.hpp"
 #include "gpu-meshlets/schema/GpuTerrainMeshletQuantizationBounds.hpp"
 #include "gpu-meshlets/schema/GpuTerrainMeshletVertex.hpp"
+#include "unified-memory/fn/UploadUnifiedResourcesHelpers.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <SDL3/SDL_rect.h>
@@ -29,7 +30,6 @@ struct GpuTerrainMeshletBufferResources {
     SDL_GPUBuffer* passTwoDummySinkBuffer = nullptr;
     SDL_GPUBuffer* indirectCommandsBuffer = nullptr;
     SDL_GPUBuffer* cullCountersBuffer = nullptr;
-    SDL_GPUTransferBuffer* staticIndexTransferBuffer = nullptr;
     std::size_t allocatedGpuBytes = 0U;
 };
 
@@ -59,9 +59,6 @@ inline void releaseGpuBufferIfValid(SDL_GPUDevice* device, SDL_GPUBuffer*& buffe
 inline void releaseGpuTerrainMeshletBufferResources(SDL_GPUDevice* device,
                                                     GpuTerrainMeshletBufferResources& resources) noexcept {
     if (device != nullptr) {
-        if (resources.staticIndexTransferBuffer != nullptr) {
-            SDL_ReleaseGPUTransferBuffer(device, resources.staticIndexTransferBuffer);
-        }
         releaseGpuBufferIfValid(device, resources.staticIndexBuffer);
         releaseGpuBufferIfValid(device, resources.meshletVerticesBuffer);
         releaseGpuBufferIfValid(device, resources.meshletDescriptorsBuffer);
@@ -125,8 +122,6 @@ inline void releaseGpuTerrainMeshletBufferResources(SDL_GPUDevice* device,
     resourcesOut.cullCountersBuffer = createBuffer(
         SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, countersBytes);
 
-    const SDL_GPUTransferBufferCreateInfo indexTransferDescription{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, indexBytes, 0U};
-    resourcesOut.staticIndexTransferBuffer = SDL_CreateGPUTransferBuffer(device, &indexTransferDescription);
     resourcesOut.fallbackHiZTexture =
         device::createTexture2d(device, 1U, 1U, SDL_GPU_TEXTUREFORMAT_R32_FLOAT,
                                 SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER, 1U);
@@ -136,8 +131,7 @@ inline void releaseGpuTerrainMeshletBufferResources(SDL_GPUDevice* device,
         resourcesOut.meshletDescriptorsBuffer != nullptr && resourcesOut.meshletQuantizationBoundsBuffer != nullptr &&
         resourcesOut.visibleMeshletIndicesBuffer != nullptr && resourcesOut.occludedCandidateBuffer != nullptr &&
         resourcesOut.passTwoDummySinkBuffer != nullptr && resourcesOut.indirectCommandsBuffer != nullptr &&
-        resourcesOut.cullCountersBuffer != nullptr && resourcesOut.staticIndexTransferBuffer != nullptr &&
-        resourcesOut.fallbackHiZTexture != nullptr;
+        resourcesOut.cullCountersBuffer != nullptr && resourcesOut.fallbackHiZTexture != nullptr;
     if (!allAllocated) {
         releaseGpuTerrainMeshletBufferResources(device, resourcesOut);
         return false;
@@ -157,22 +151,8 @@ inline void releaseGpuTerrainMeshletBufferResources(SDL_GPUDevice* device,
     }
     const auto indexTable = buildStaticMeshletIndexTable();
     const auto byteCount = static_cast<std::uint32_t>(indexTable.size() * sizeof(std::uint16_t));
-    void* mappedPointer = SDL_MapGPUTransferBuffer(device, resources.staticIndexTransferBuffer, true);
-    if (mappedPointer == nullptr) {
-        return false;
-    }
-    std::memcpy(mappedPointer, indexTable.data(), byteCount);
-    SDL_UnmapGPUTransferBuffer(device, resources.staticIndexTransferBuffer);
-
-    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
-    if (copyPass == nullptr) {
-        return false;
-    }
-    const SDL_GPUTransferBufferLocation sourceLocation{resources.staticIndexTransferBuffer, 0U};
-    const SDL_GPUBufferRegion destinationRegion{resources.staticIndexBuffer, 0U, byteCount};
-    SDL_UploadToGPUBuffer(copyPass, &sourceLocation, &destinationRegion, false);
-    SDL_EndGPUCopyPass(copyPass);
-    return true;
+    return unifiedMemory::uploadBufferViaUnifiedRingOrStaged(device, commandBuffer, resources.staticIndexBuffer, 0U,
+                                                             indexTable.data(), byteCount, false);
 }
 
 } // namespace derivean::render::gpuMeshlets

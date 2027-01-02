@@ -3,6 +3,7 @@
 #include "device/fn/GpuFallbackTextureHelpers.hpp"
 #include "epipolar-god-rays/constant/EpipolarGodRaysConstants.hpp"
 #include "epipolar-god-rays/schema/EpipolarGodRaysResources.hpp"
+#include "unified-memory/service/UnifiedMemoryUploadRing.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <array>
@@ -31,9 +32,6 @@ inline void releaseEpipolarGodRaysResources(SDL_GPUDevice* device, EpipolarGodRa
         }
         if (resources.fallbackPageTableBuffer != nullptr) {
             SDL_ReleaseGPUBuffer(device, resources.fallbackPageTableBuffer);
-        }
-        if (resources.indirectResetTransferBuffer != nullptr) {
-            SDL_ReleaseGPUTransferBuffer(device, resources.indirectResetTransferBuffer);
         }
         for (EpipolarTelemetryReadbackSlot& slot : resources.telemetryRingSlots) {
             if (slot.pendingFence != nullptr) {
@@ -120,25 +118,6 @@ inline void releaseEpipolarGodRaysResources(SDL_GPUDevice* device, EpipolarGodRa
     resourcesOut.epipolarIndirectDispatchAndCountersBuffer = SDL_CreateGPUBuffer(device, &indirectCountersInformation);
     resourcesOut.fallbackPageTableBuffer = SDL_CreateGPUBuffer(device, &fallbackPageTableInformation);
 
-    const SDL_GPUTransferBufferCreateInfo resetTransferInformation{
-        .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
-        .size = epipolarIndirectDispatchAndCountersBytes,
-        .props = 0U,
-    };
-    resourcesOut.indirectResetTransferBuffer = SDL_CreateGPUTransferBuffer(device, &resetTransferInformation);
-    if (resourcesOut.indirectResetTransferBuffer != nullptr) {
-        void* mapped = SDL_MapGPUTransferBuffer(device, resourcesOut.indirectResetTransferBuffer, false);
-        if (mapped == nullptr) {
-            releaseEpipolarGodRaysResources(device, resourcesOut);
-            return false;
-        }
-        // Words [0..3]: counters (0, 0, totalSamples, 0); words [4..6]: indirect dispatch {groupCountX=0, 1, 1}.
-        const std::array<std::uint32_t, epipolarCounterWordCount> initialWords{
-            0U, 0U, epipolarTotalSampleCount, 0U, 0U, 1U, 1U, 0U};
-        std::memcpy(mapped, initialWords.data(), epipolarIndirectDispatchAndCountersBytes);
-        SDL_UnmapGPUTransferBuffer(device, resourcesOut.indirectResetTransferBuffer);
-    }
-
     const SDL_GPUTransferBufferCreateInfo downloadTransferInformation{
         .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,
         .size = epipolarIndirectDispatchAndCountersBytes,
@@ -171,9 +150,10 @@ inline void releaseEpipolarGodRaysResources(SDL_GPUDevice* device, EpipolarGodRa
     return true;
 }
 
-[[nodiscard]] inline bool initializeFallbackResourcesOnGpu(SDL_GPUCommandBuffer* commandBuffer,
+[[nodiscard]] inline bool initializeFallbackResourcesOnGpu(unifiedMemory::UnifiedMemoryUploadRing* uploadRing,
+                                                           SDL_GPUCommandBuffer* commandBuffer,
                                                            const EpipolarGodRaysResources& resources) noexcept {
-    if (commandBuffer == nullptr || !resources.isComplete()) {
+    if (uploadRing == nullptr || commandBuffer == nullptr || !resources.isComplete()) {
         return false;
     }
     if (!device::clearSinglePixelFallbackTexture(commandBuffer, resources.fallbackShadowTexture2d, 1.0f) ||
@@ -194,15 +174,9 @@ inline void releaseEpipolarGodRaysResources(SDL_GPUDevice* device, EpipolarGodRa
     }
     SDL_EndGPURenderPass(clipmapClearPass);
 
-    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
-    if (copyPass == nullptr) {
-        return false;
-    }
-    const SDL_GPUTransferBufferLocation zeroSource{resources.indirectResetTransferBuffer, 0U};
-    const SDL_GPUBufferRegion pageTableDestination{resources.fallbackPageTableBuffer, 0U, sizeof(std::uint32_t)};
-    SDL_UploadToGPUBuffer(copyPass, &zeroSource, &pageTableDestination, false);
-    SDL_EndGPUCopyPass(copyPass);
-    return true;
+    constexpr std::uint32_t zeroPageEntry = 0U;
+    return uploadRing->uploadBuffer(commandBuffer, resources.fallbackPageTableBuffer, 0U, &zeroPageEntry,
+                                    sizeof(zeroPageEntry), false);
 }
 
 } // namespace derivean::render::epipolarGodRays::detail

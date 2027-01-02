@@ -42,6 +42,7 @@ bool verifyQuantizedMeshletVerticesGpu(render::device::GraphicsDevice& graphicsD
 bool verifyFramePacingAndQuietModeGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyEpipolarGodRaysGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyWaveTileClassificationGpu(render::device::GraphicsDevice& graphicsDevice);
+bool verifyUnifiedMemoryFastPathGpu(render::device::GraphicsDevice& graphicsDevice);
 bool runTerrainVisualAuditGpu(render::device::GraphicsDevice& graphicsDevice);
 bool runTerrainFoundationAuditGpu(render::device::GraphicsDevice& graphicsDevice);
 bool runTerrainArchetypeShowcaseGpu(render::device::GraphicsDevice& graphicsDevice);

@@ -16,6 +16,10 @@ namespace device {
 class GraphicsDevice;
 } // namespace device
 
+namespace unifiedMemory {
+class UnifiedMemoryUploadRing;
+} // namespace unifiedMemory
+
 namespace epipolarGodRays {
 
 // RAII GPU service owning Yusov (SIGGRAPH 2013) 4-pass Epipolar Sampling Volumetric God Rays:
@@ -81,6 +85,7 @@ class EpipolarGodRaysRenderer final {
     void enqueueAsyncTelemetryReadback() noexcept;
 
     SDL_GPUDevice* device_ = nullptr;
+    unifiedMemory::UnifiedMemoryUploadRing* uploadRing_ = nullptr;
     SDL_GPUSampler* linearClampSampler_ = nullptr;
     SDL_GPUSampler* nearestClampSampler_ = nullptr;
     EpipolarGodRaysPipelineSet pipelines_{};

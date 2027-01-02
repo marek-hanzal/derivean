@@ -59,6 +59,7 @@ constexpr GpuContractSuite suites[]{
     {"frame-pacing-quiet-mode", "framePacingQuietMode", runDeviceContract<verifyFramePacingAndQuietModeGpu>},
     {"epipolar-god-rays", "epipolarGodRays", runDeviceContract<verifyEpipolarGodRaysGpu>},
     {"wave-tile-classification", "waveTileClassification", runDeviceContract<verifyWaveTileClassificationGpu>},
+    {"unified-memory-fast-path", "unifiedMemoryFastPath", runDeviceContract<verifyUnifiedMemoryFastPathGpu>},
 };
 
 } // namespace

@@ -148,6 +148,7 @@ class InterfaceRenderBackend final : public Rml::RenderInterface {
 
     InterfaceResourceFunctions resources_;
     SDL_GPUDevice* gpuDevice_ = nullptr;
+    unifiedMemory::UnifiedMemoryUploadRing* uploadRing_ = nullptr;
     SDL_GPUGraphicsPipeline* interfacePipeline_ = nullptr;
     SDL_GPUSampler* linearSampler_ = nullptr;
     SDL_GPUTexture* fallbackWhiteTexture_ = nullptr;

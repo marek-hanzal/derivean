@@ -40,9 +40,6 @@ struct SparseSdfGpuResourceBundle {
     SDL_GPUBuffer* sharpTileRecordsBuffer = nullptr;
     std::uint32_t sharpTileCapacityPerKind = 0U;
 
-    SDL_GPUTransferBuffer* clipmapTransferBuffer = nullptr;
-    SDL_GPUTransferBuffer* tablesTransferBuffer = nullptr;
-    SDL_GPUTransferBuffer* gridUniformTransferBuffer = nullptr;
     SDL_GPUTransferBuffer* indirectionTransferBuffer = nullptr;
     SDL_GPUTransferBuffer* bakeJobsTransferBuffer = nullptr;
     SDL_GPUTransferBuffer* sharpTileIndirectResetTransferBuffer = nullptr;
@@ -95,9 +92,6 @@ inline void releaseSparseSdfGpuResources(SDL_GPUDevice* device, SparseSdfGpuReso
     releaseGpuBufferSlot(device, bundle.sharpTileIndirectDispatchBuffer);
     releaseGpuBufferSlot(device, bundle.sharpTileRecordsBuffer);
     bundle.sharpTileCapacityPerKind = 0U;
-    releaseGpuTransferSlot(device, bundle.clipmapTransferBuffer);
-    releaseGpuTransferSlot(device, bundle.tablesTransferBuffer);
-    releaseGpuTransferSlot(device, bundle.gridUniformTransferBuffer);
     releaseGpuTransferSlot(device, bundle.indirectionTransferBuffer);
     releaseGpuTransferSlot(device, bundle.bakeJobsTransferBuffer);
     releaseGpuTransferSlot(device, bundle.sharpTileIndirectResetTransferBuffer);
@@ -305,25 +299,16 @@ inline void releaseSparseSdfGpuResources(SDL_GPUDevice* device, SparseSdfGpuReso
     constexpr std::uint32_t stratigraphyBytes =
         sparseSdfMaximumStratigraphyRecords * static_cast<std::uint32_t>(sizeof(GpuColumnStratigraphyRecord));
     constexpr std::uint32_t gridStateBytes = static_cast<std::uint32_t>(sizeof(SparseSdfGridUniforms));
-    constexpr std::uint32_t tablesTransferBytes = std::max({recipesBytes, stratigraphyBytes, gridStateBytes});
 
     const auto makeBuffer = [&](SDL_GPUBufferUsageFlags usage, std::uint32_t bytes) noexcept {
         const SDL_GPUBufferCreateInfo bufferDescription{usage, bytes, 0U};
         return SDL_CreateGPUBuffer(device, &bufferDescription);
-    };
-    const auto makeUpload = [&](std::uint32_t bytes) noexcept {
-        const SDL_GPUTransferBufferCreateInfo transferDescription{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, bytes, 0U};
-        return SDL_CreateGPUTransferBuffer(device, &transferDescription);
     };
     bundle.columnContextClipmapBuffer =
         makeBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE, clipmapBytes);
     bundle.stackRecipesBuffer = makeBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, recipesBytes);
     bundle.stratigraphyRecordsBuffer = makeBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, stratigraphyBytes);
     bundle.gridStateStorageBuffer = makeBuffer(SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, gridStateBytes);
-
-    bundle.clipmapTransferBuffer = makeUpload(sparseSdfClipmapTransferBufferBytes);
-    bundle.tablesTransferBuffer = makeUpload(tablesTransferBytes);
-    bundle.gridUniformTransferBuffer = makeUpload(sparseSdfGridUniformTransferBufferBytes);
 
     bundle.updateIndirectionPipeline = graphicsDevice.acquireCachedTerrainComputePipeline({
         .resourcePath = "shader/sparse-sdf/UpdateSparseSdfIndirection.comp",
@@ -420,12 +405,11 @@ inline void releaseSparseSdfGpuResources(SDL_GPUDevice* device, SparseSdfGpuReso
     const bool allAllocated =
         bundle.columnContextClipmapBuffer != nullptr && bundle.stackRecipesBuffer != nullptr &&
         bundle.stratigraphyRecordsBuffer != nullptr && bundle.gridStateStorageBuffer != nullptr &&
-        bundle.clipmapTransferBuffer != nullptr && bundle.tablesTransferBuffer != nullptr &&
-        bundle.gridUniformTransferBuffer != nullptr && bundle.updateIndirectionPipeline != nullptr &&
-        bundle.bakeBricksPipeline != nullptr && bundle.evaluateCollisionBubblePipeline != nullptr &&
-        bundle.pretraceConePipeline != nullptr && bundle.raymarchVisibilityPipeline != nullptr &&
-        bundle.refineColumnarSharpPipeline != nullptr && bundle.refineFacetedSharpPipeline != nullptr &&
-        bundle.resolveVisibilityPipeline != nullptr && bundle.traceConeLightingPipeline != nullptr;
+        bundle.updateIndirectionPipeline != nullptr && bundle.bakeBricksPipeline != nullptr &&
+        bundle.evaluateCollisionBubblePipeline != nullptr && bundle.pretraceConePipeline != nullptr &&
+        bundle.raymarchVisibilityPipeline != nullptr && bundle.refineColumnarSharpPipeline != nullptr &&
+        bundle.refineFacetedSharpPipeline != nullptr && bundle.resolveVisibilityPipeline != nullptr &&
+        bundle.traceConeLightingPipeline != nullptr;
     if (!allAllocated) {
         releaseSparseSdfGpuResources(device, bundle);
         return false;

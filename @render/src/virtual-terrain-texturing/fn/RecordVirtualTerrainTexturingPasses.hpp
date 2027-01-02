@@ -5,6 +5,7 @@
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
 #include "procedural-pbr-cache/schema/ProceduralPbrCacheUniforms.hpp"
 #include "sparse-sdf/schema/SparseSdfGridUniforms.hpp"
+#include "unified-memory/fn/UploadUnifiedResourcesHelpers.hpp"
 #include "virtual-terrain-texturing/constant/VirtualTerrainTexturingConstants.hpp"
 #include "virtual-terrain-texturing/schema/VirtualTerrainTexturingPipelineSet.hpp"
 #include "virtual-terrain-texturing/schema/VirtualTerrainTexturingResources.hpp"
@@ -20,7 +21,9 @@ namespace derivean::render::virtualTerrainTexturing::detail {
 
 struct VirtualTerrainPassRecordInputs {
     SDL_GPUDevice* device = nullptr;
+    unifiedMemory::UnifiedMemoryUploadRing* uploadRing = nullptr;
     SDL_GPUCommandBuffer* commandBuffer = nullptr;
+    bool skipStateStorageBufferUpload = false;
     const VirtualTerrainTexturingPipelineSet* pipelines = nullptr;
     const VirtualTerrainTexturingResources* resources = nullptr;
     const VirtualTerrainTexturingUniforms* virtualTerrainUniforms = nullptr;
@@ -40,32 +43,21 @@ struct VirtualTerrainPassRecordInputs {
     SDL_GPUSampler* linearClampSampler = nullptr;
 };
 
-[[nodiscard]] inline bool uploadVirtualTerrainStateStorageBuffer(
-    SDL_GPUDevice* device, SDL_GPUCommandBuffer* commandBuffer, const VirtualTerrainTexturingResources& resources,
-    const VirtualTerrainTexturingUniforms& uniforms) noexcept {
-    void* mappedPointer = SDL_MapGPUTransferBuffer(device, resources.stateUploadTransferBuffer, true);
-    if (mappedPointer == nullptr) {
-        return false;
+[[nodiscard]] inline bool uploadVirtualTerrainStateStorageBuffer(SDL_GPUDevice* device,
+                                                                 unifiedMemory::UnifiedMemoryUploadRing* uploadRing,
+                                                                 SDL_GPUCommandBuffer* commandBuffer,
+                                                                 const VirtualTerrainTexturingResources& resources,
+                                                                 const VirtualTerrainTexturingUniforms& uniforms,
+                                                                 bool skipUpload) noexcept {
+    if (skipUpload) {
+        if (uploadRing != nullptr) {
+            uploadRing->recordElidedIdenticalBufferUpload(static_cast<std::uint32_t>(sizeof(uniforms)));
+        }
+        return true;
     }
-    std::memcpy(mappedPointer, &uniforms, sizeof(uniforms));
-    SDL_UnmapGPUTransferBuffer(device, resources.stateUploadTransferBuffer);
-
-    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
-    if (copyPass == nullptr) {
-        return false;
-    }
-    const SDL_GPUTransferBufferLocation sourceLocation{
-        .transfer_buffer = resources.stateUploadTransferBuffer,
-        .offset = 0U,
-    };
-    const SDL_GPUBufferRegion destinationRegion{
-        .buffer = resources.stateStorageBuffer,
-        .offset = 0U,
-        .size = static_cast<std::uint32_t>(sizeof(uniforms)),
-    };
-    SDL_UploadToGPUBuffer(copyPass, &sourceLocation, &destinationRegion, true);
-    SDL_EndGPUCopyPass(copyPass);
-    return true;
+    return unifiedMemory::uploadBufferViaUnifiedRingOrStaged(device, commandBuffer, resources.stateStorageBuffer, 0U,
+                                                             &uniforms, static_cast<std::uint32_t>(sizeof(uniforms)),
+                                                             true, uploadRing);
 }
 
 [[nodiscard]] inline bool recordVirtualTerrainTexturingGpuPasses(
@@ -88,8 +80,8 @@ struct VirtualTerrainPassRecordInputs {
 
     const VirtualTerrainTexturingPipelineSet& pipelines = *inputs.pipelines;
     const VirtualTerrainTexturingResources& resources = *inputs.resources;
-    if (!uploadVirtualTerrainStateStorageBuffer(inputs.device, inputs.commandBuffer, resources,
-                                                *inputs.virtualTerrainUniforms)) {
+    if (!uploadVirtualTerrainStateStorageBuffer(inputs.device, inputs.uploadRing, inputs.commandBuffer, resources,
+                                                *inputs.virtualTerrainUniforms, inputs.skipStateStorageBufferUpload)) {
         return false;
     }
 

@@ -1,5 +1,6 @@
-// Cohesive HUD GPU upload and deferred resource lifecycle unit (258 lines): combines resident slab, texture, and
-// coalesced frame batch uploads into one staging map/copy pass and reclaims deferred slab byte ranges cleanly.
+// Cohesive HUD GPU upload and deferred resource lifecycle unit (297 lines): routes production resident slab, texture,
+// and coalesced frame batch uploads through UnifiedMemoryUploadRing with zero staging buffer reallocation churn while
+// preserving injected-hook failure-recovery testing and clean slab byte-range reclamation.
 #include "interface-backend/service/InterfaceRenderBackend.hpp"
 
 #include <algorithm>
@@ -120,6 +121,44 @@ bool InterfaceRenderBackend::recordFrameUploads(SDL_GPUCommandBuffer* commandBuf
                                        static_cast<std::uint32_t>(batchedIndexBytes))) {
             return false;
         }
+    }
+
+    const bool useUnifiedUploadRing =
+        uploadRing_ != nullptr && (&resources_.mapTransferBuffer == &SDL_MapGPUTransferBuffer);
+    if (useUnifiedUploadRing) {
+        unifiedMemory::UnifiedMemoryUploadBatch batch = uploadRing_->beginBatch();
+        if (!batch.isActive()) {
+            return false;
+        }
+        for (const PendingBufferUpload& upload : pendingBufferUploads_) {
+            if (!batch.queueBufferUploadCopy(upload.destinationBuffer, upload.destinationByteOffset,
+                                             pendingBufferBytes_.data() + upload.sourceByteOffset, upload.byteCount,
+                                             false)) {
+                return false;
+            }
+        }
+        for (const PendingTextureUpload& upload : pendingTextureUploads_) {
+            void* const textureWritePointer =
+                batch.reserveTextureUpload(upload.destinationTexture, upload.widthPixels, upload.heightPixels, 1U,
+                                           upload.byteCount, 0U, 0U, upload.widthPixels, upload.heightPixels, false);
+            if (textureWritePointer == nullptr) {
+                return false;
+            }
+            std::memcpy(textureWritePointer, pendingTextureBytes_.data() + upload.sourceByteOffset, upload.byteCount);
+        }
+        if (batchedVertexBytes > 0U && batchedIndexBytes > 0U) {
+            if (!batch.queueBufferUploadCopy(batchedVertexBuffer_, 0U, batchedVertices_.data(),
+                                             static_cast<std::uint32_t>(batchedVertexBytes), true) ||
+                !batch.queueBufferUploadCopy(batchedIndexBuffer_, 0U, batchedIndices_.data(),
+                                             static_cast<std::uint32_t>(batchedIndexBytes), true)) {
+                return false;
+            }
+        }
+        if (!batch.flush(commandBuffer)) {
+            return false;
+        }
+        batchedUploadSucceededOut = true;
+        return (bufferBytes + textureBytes) > 0U;
     }
 
     if (totalUploadBytes > stagingCapacityBytes_) {

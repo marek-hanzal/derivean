@@ -51,6 +51,10 @@ void PlanetSurfaceRenderer::releaseSurfaceResources() noexcept {
 }
 
 void PlanetSurfaceRenderer::release() noexcept {
+    if (frameUploadEpochOpen_ && graphicsDevice_ != nullptr) {
+        graphicsDevice_->finishFrameUploadSubmission(false);
+        frameUploadEpochOpen_ = false;
+    }
     releaseSurfaceResources();
     filmicPostProcess_.release();
     graphicsDevice_ = nullptr;
@@ -136,10 +140,15 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     if (!ensureSurfaceResourcesInitialized()) {
         return false;
     }
+    if (graphicsDevice_ != nullptr && !frameUploadEpochOpen_) {
+        graphicsDevice_->beginFrameUploadEpoch();
+        frameUploadEpochOpen_ = true;
+    }
     core::WorkQueue* const activeWorkQueue = sharedWorkQueue_ ? sharedWorkQueue_.get() : workQueue_.get();
     PlanetSurfacePreparedFrame preparedFrame{};
     if (!preparePlanetSurfaceFrame(commands, explorer, radiusMeters, aspectRatio, skyLayout, relief, options,
                                    activeWorkQueue, oceanWaveFieldTextures_, clockAndExposure_, preparedFrame)) {
+        finishSubmission(false);
         return false;
     }
 
@@ -335,6 +344,10 @@ void PlanetSurfaceRenderer::finishSubmission(bool wasSubmitted) noexcept {
     epipolarGodRaysRenderer_.finishSubmission(wasSubmitted);
     temporalSuperResolutionPass_.finishSubmission(wasSubmitted);
     filmicPostProcess_.finishSubmission(wasSubmitted);
+    if (frameUploadEpochOpen_ && graphicsDevice_ != nullptr) {
+        graphicsDevice_->finishFrameUploadSubmission(wasSubmitted);
+        frameUploadEpochOpen_ = false;
+    }
 }
 
 } // namespace derivean::render::world

@@ -65,11 +65,7 @@ inline void releaseVirtualTerrainResources(SDL_GPUDevice* device,
             }
             slot.pendingHarvest = false;
         }
-        if (resources.stateUploadTransferBuffer != nullptr) {
-            SDL_ReleaseGPUTransferBuffer(device, resources.stateUploadTransferBuffer);
-        }
     }
-    resources.stateUploadTransferBuffer = nullptr;
     releaseGpuTextureChecked(device, resources.albedoRoughnessAtlasTexture);
     releaseGpuTextureChecked(device, resources.normalDetailAtlasTexture);
     releaseGpuBufferChecked(device, resources.virtualPageTableBuffer);
@@ -120,13 +116,6 @@ inline void releaseVirtualTerrainResources(SDL_GPUDevice* device,
     resources.stateStorageBuffer = createStorageBuffer(
         device, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ,
         stateUniformBytes);
-
-    const SDL_GPUTransferBufferCreateInfo uploadInfo{
-        .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
-        .size = stateUniformBytes,
-        .props = 0U,
-    };
-    resources.stateUploadTransferBuffer = SDL_CreateGPUTransferBuffer(device, &uploadInfo);
 
     const SDL_GPUTransferBufferCreateInfo downloadInfo{
         .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,

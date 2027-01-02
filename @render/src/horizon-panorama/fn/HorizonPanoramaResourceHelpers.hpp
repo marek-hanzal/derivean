@@ -2,9 +2,11 @@
 
 #include "horizon-panorama/constant/HorizonPanoramaConstants.hpp"
 #include "horizon-panorama/schema/HorizonPanoramaResources.hpp"
+#include "unified-memory/fn/UploadUnifiedResourcesHelpers.hpp"
 
 #include <SDL3/SDL_gpu.h>
-#include <cstring>
+#include <array>
+#include <utility>
 
 namespace derivean::render::horizonPanorama::detail {
 
@@ -155,37 +157,11 @@ inline void releaseHorizonPanoramaResources(SDL_GPUDevice* device, HorizonPanora
     }
     SDL_EndGPURenderPass(clearPass);
 
-    const SDL_GPUTransferBufferCreateInfo uploadDescription{
-        .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
-        .size = columnActiveCountsByteSize,
-        .props = 0U,
-    };
-    SDL_GPUTransferBuffer* stagingBuffer = SDL_CreateGPUTransferBuffer(device, &uploadDescription);
-    if (stagingBuffer == nullptr) {
-        return false;
-    }
-    void* mappedPointer = SDL_MapGPUTransferBuffer(device, stagingBuffer, false);
-    if (mappedPointer == nullptr) {
-        SDL_ReleaseGPUTransferBuffer(device, stagingBuffer);
-        return false;
-    }
-    std::memset(mappedPointer, 0, columnActiveCountsByteSize);
-    SDL_UnmapGPUTransferBuffer(device, stagingBuffer);
-
-    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
-    if (copyPass == nullptr) {
-        SDL_ReleaseGPUTransferBuffer(device, stagingBuffer);
-        return false;
-    }
-    const SDL_GPUTransferBufferLocation zeroSource{stagingBuffer, 0U};
-    const SDL_GPUBufferRegion depthDestination{resources.fallbackVisibilityDepthBuffer, 0U, sizeof(std::uint32_t)};
-    const SDL_GPUBufferRegion countsDestination{resources.columnActivePixelCountsBuffer, 0U,
-                                                columnActiveCountsByteSize};
-    SDL_UploadToGPUBuffer(copyPass, &zeroSource, &depthDestination, false);
-    SDL_UploadToGPUBuffer(copyPass, &zeroSource, &countsDestination, false);
-    SDL_EndGPUCopyPass(copyPass);
-    SDL_ReleaseGPUTransferBuffer(device, stagingBuffer);
-    return true;
+    const std::array<std::pair<SDL_GPUBuffer*, std::uint32_t>, 2U> zeroBuffers{{
+        {resources.fallbackVisibilityDepthBuffer, static_cast<std::uint32_t>(sizeof(std::uint32_t))},
+        {resources.columnActivePixelCountsBuffer, columnActiveCountsByteSize},
+    }};
+    return unifiedMemory::zeroFillBuffersViaUnifiedRingOrStaged(device, commandBuffer, zeroBuffers);
 }
 
 } // namespace derivean::render::horizonPanorama::detail

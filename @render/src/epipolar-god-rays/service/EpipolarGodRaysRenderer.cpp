@@ -20,9 +20,11 @@ bool EpipolarGodRaysRenderer::initialize(const device::GraphicsDevice& graphicsD
         return true;
     }
     device_ = graphicsDevice.deviceHandle();
+    uploadRing_ = &graphicsDevice.unifiedMemoryUploadRing();
     linearClampSampler_ = graphicsDevice.linearClampSampler();
     nearestClampSampler_ = graphicsDevice.nearestClampSampler();
-    if (device_ == nullptr || linearClampSampler_ == nullptr || nearestClampSampler_ == nullptr) {
+    if (device_ == nullptr || uploadRing_ == nullptr || linearClampSampler_ == nullptr ||
+        nearestClampSampler_ == nullptr) {
         release();
         return false;
     }
@@ -41,6 +43,7 @@ void EpipolarGodRaysRenderer::release() noexcept {
     detail::releaseEpipolarGodRaysResources(device_, resources_);
     pipelines_ = {};
     device_ = nullptr;
+    uploadRing_ = nullptr;
     linearClampSampler_ = nullptr;
     nearestClampSampler_ = nullptr;
     telemetry_ = {};
@@ -71,15 +74,15 @@ bool EpipolarGodRaysRenderer::recordPassWithUniforms(const EpipolarGodRaysPassIn
     pollCompletedReadbacks();
 
     if (!fallbackResourcesInitialized_ && !fallbackResourcesPendingInitialization_) {
-        if (!detail::initializeFallbackResourcesOnGpu(inputs.commandBuffer, resources_)) {
+        if (!detail::initializeFallbackResourcesOnGpu(uploadRing_, inputs.commandBuffer, resources_)) {
             return false;
         }
         fallbackResourcesPendingInitialization_ = true;
     }
 
     const auto encodeStarted = std::chrono::steady_clock::now();
-    if (!detail::recordEpipolarGodRaysGpuPasses(inputs, pipelines_, resources_, epipolarUniforms, linearClampSampler_,
-                                                nearestClampSampler_)) {
+    if (!detail::recordEpipolarGodRaysGpuPasses(uploadRing_, inputs, pipelines_, resources_, epipolarUniforms,
+                                                linearClampSampler_, nearestClampSampler_)) {
         return false;
     }
 

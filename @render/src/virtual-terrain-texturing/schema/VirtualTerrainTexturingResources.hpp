@@ -25,7 +25,6 @@ struct VirtualTerrainTexturingResources {
     SDL_GPUBuffer* dirtyPageWorkListBuffer = nullptr;
     SDL_GPUBuffer* indirectDispatchAndCountersBuffer = nullptr;
     SDL_GPUBuffer* stateStorageBuffer = nullptr;
-    SDL_GPUTransferBuffer* stateUploadTransferBuffer = nullptr;
 
     std::array<VirtualTerrainTelemetrySlot, virtualTerrainTelemetryRingSlotCount> telemetrySlots{};
     std::size_t allocatedGpuBytes = 0U;
@@ -34,8 +33,7 @@ struct VirtualTerrainTexturingResources {
         return albedoRoughnessAtlasTexture != nullptr && normalDetailAtlasTexture != nullptr &&
                virtualPageTableBuffer != nullptr && virtualPageGlobalCoordinatesBuffer != nullptr &&
                physicalPageMetadataBuffer != nullptr && dirtyPageWorkListBuffer != nullptr &&
-               indirectDispatchAndCountersBuffer != nullptr && stateStorageBuffer != nullptr &&
-               stateUploadTransferBuffer != nullptr;
+               indirectDispatchAndCountersBuffer != nullptr && stateStorageBuffer != nullptr;
     }
 };
 

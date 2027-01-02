@@ -1,6 +1,8 @@
-// Cohesion note (~259 lines): owns the dual-cascade JONSWAP spectrum texture lifecycle, CPU-to-GPU upload, and vertex
-// plus fragment sampler bindings shared by translucent ocean and fluid passes.
+// Dual-cascade JONSWAP spectrum texture lifecycle, coalesced UnifiedMemoryUploadRing upload (512 B texture placement
+// aligned), and vertex/fragment sampler bindings shared by translucent ocean and fluid passes.
 #include "planet-surface/service/OceanWaveFieldTextures.hpp"
+
+#include "unified-memory/fn/UploadUnifiedResourcesHelpers.hpp"
 
 #include <algorithm>
 #include <array>
@@ -17,10 +19,8 @@ constexpr std::uint32_t oceanWaveTileResolution =
 constexpr std::uint32_t oceanWaveBytesPerHalfFloatTexel = 8U;
 constexpr std::uint32_t oceanWaveTileByteCount =
     oceanWaveTileResolution * oceanWaveTileResolution * oceanWaveBytesPerHalfFloatTexel;
-constexpr std::uint32_t oceanWaveTransferBufferByteCount = 2U * oceanWaveTileByteCount;
 
 static_assert(oceanWaveTileByteCount == 32768U);
-static_assert(oceanWaveTransferBufferByteCount == 65536U);
 
 [[nodiscard]] SDL_GPUTexture* createWaveFieldTexture(SDL_GPUDevice* gpuDevice) noexcept {
     SDL_GPUTextureCreateInfo textureInformation{};
@@ -35,23 +35,15 @@ static_assert(oceanWaveTransferBufferByteCount == 65536U);
     return SDL_CreateGPUTexture(gpuDevice, &textureInformation);
 }
 
-[[nodiscard]] bool uploadWaveFieldPair(SDL_GPUCommandBuffer* commandBuffer,
-                                       SDL_GPUTransferBuffer* stagingTransferBuffer, SDL_GPUTexture* swellFieldTexture,
-                                       SDL_GPUTexture* chopFieldTexture, bool cycleDestinationTextures) noexcept {
-    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
-    if (copyPass == nullptr) {
-        return false;
-    }
-    const std::array<SDL_GPUTexture*, 2U> targetTextures{swellFieldTexture, chopFieldTexture};
-    for (std::uint32_t textureIndex = 0U; textureIndex < targetTextures.size(); ++textureIndex) {
-        const SDL_GPUTextureTransferInfo transferSource{stagingTransferBuffer, textureIndex * oceanWaveTileByteCount,
-                                                        oceanWaveTileResolution, oceanWaveTileResolution};
-        const SDL_GPUTextureRegion destinationRegion{
-            targetTextures[textureIndex], 0U, 0U, 0U, 0U, 0U, oceanWaveTileResolution, oceanWaveTileResolution, 1U};
-        SDL_UploadToGPUTexture(copyPass, &transferSource, &destinationRegion, cycleDestinationTextures);
-    }
-    SDL_EndGPUCopyPass(copyPass);
-    return true;
+[[nodiscard]] bool uploadWaveFieldPairViaRing(unifiedMemory::UnifiedMemoryUploadRing* uploadRing,
+                                              SDL_GPUDevice* gpuDevice, SDL_GPUCommandBuffer* commandBuffer,
+                                              SDL_GPUTexture* swellFieldTexture, SDL_GPUTexture* chopFieldTexture,
+                                              const void* swellSourceBytes, const void* chopSourceBytes,
+                                              bool cycleDestinationTextures) noexcept {
+    return unifiedMemory::uploadTexture2dPairViaUnifiedRingOrStaged(
+        uploadRing, gpuDevice, commandBuffer, {swellFieldTexture, chopFieldTexture},
+        {swellSourceBytes, chopSourceBytes}, oceanWaveTileResolution, oceanWaveTileResolution, oceanWaveTileByteCount,
+        cycleDestinationTextures);
 }
 
 [[nodiscard]] std::int64_t quantizeScaledDouble(double value, double scaleFactor) noexcept {
@@ -114,13 +106,10 @@ bool OceanWaveFieldTextures::initialize(SDL_GPUDevice* gpuDevice) {
     }
 
     gpuDevice_ = gpuDevice;
+    uploadRing_ = unifiedMemory::findUnifiedMemoryUploadRingForDevice(gpuDevice_);
     swellFieldTexture_ = createWaveFieldTexture(gpuDevice_);
     chopFieldTexture_ = swellFieldTexture_ != nullptr ? createWaveFieldTexture(gpuDevice_) : nullptr;
-    const SDL_GPUTransferBufferCreateInfo transferInformation{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
-                                                              oceanWaveTransferBufferByteCount, 0U};
-    stagingTransferBuffer_ =
-        chopFieldTexture_ != nullptr ? SDL_CreateGPUTransferBuffer(gpuDevice_, &transferInformation) : nullptr;
-    if (stagingTransferBuffer_ != nullptr) {
+    if (chopFieldTexture_ != nullptr) {
         SDL_GPUSamplerCreateInfo samplerInformation{};
         samplerInformation.min_filter = SDL_GPU_FILTER_LINEAR;
         samplerInformation.mag_filter = SDL_GPU_FILTER_LINEAR;
@@ -135,20 +124,13 @@ bool OceanWaveFieldTextures::initialize(SDL_GPUDevice* gpuDevice) {
         return false;
     }
 
-    void* mappedMemory = SDL_MapGPUTransferBuffer(gpuDevice_, stagingTransferBuffer_, false);
-    if (mappedMemory == nullptr) {
-        release();
-        return false;
-    }
-    std::memset(mappedMemory, 0, oceanWaveTransferBufferByteCount);
-    SDL_UnmapGPUTransferBuffer(gpuDevice_, stagingTransferBuffer_);
-
     SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(gpuDevice_);
     if (commandBuffer == nullptr) {
         release();
         return false;
     }
-    if (!uploadWaveFieldPair(commandBuffer, stagingTransferBuffer_, swellFieldTexture_, chopFieldTexture_, false)) {
+    if (!uploadWaveFieldPairViaRing(uploadRing_, gpuDevice_, commandBuffer, swellFieldTexture_, chopFieldTexture_,
+                                    nullptr, nullptr, false)) {
         SDL_CancelGPUCommandBuffer(commandBuffer);
         release();
         return false;
@@ -168,23 +150,16 @@ bool OceanWaveFieldTextures::initialize(SDL_GPUDevice* gpuDevice) {
 bool OceanWaveFieldTextures::update(SDL_GPUCommandBuffer* commandBuffer,
                                     const simulation::columnHydrosphere::OceanWaveGpuFieldSnapshot& snapshot) noexcept {
     if (gpuDevice_ == nullptr || commandBuffer == nullptr || swellFieldTexture_ == nullptr ||
-        chopFieldTexture_ == nullptr || stagingTransferBuffer_ == nullptr) {
+        chopFieldTexture_ == nullptr) {
         return false;
     }
     const UploadedWaveFieldKey currentKey = buildUploadKey(snapshot);
     if (hasUploadedState_ && currentKey == uploadedKey_) {
         return true;
     }
-    void* mappedMemory = SDL_MapGPUTransferBuffer(gpuDevice_, stagingTransferBuffer_, true);
-    if (mappedMemory == nullptr) {
-        return false;
-    }
-    auto* stagingBytes = static_cast<std::byte*>(mappedMemory);
-    std::memcpy(stagingBytes, snapshot.swellTileHalfFloatRgba.data(), oceanWaveTileByteCount);
-    std::memcpy(stagingBytes + oceanWaveTileByteCount, snapshot.chopTileHalfFloatRgba.data(), oceanWaveTileByteCount);
-    SDL_UnmapGPUTransferBuffer(gpuDevice_, stagingTransferBuffer_);
-
-    if (!uploadWaveFieldPair(commandBuffer, stagingTransferBuffer_, swellFieldTexture_, chopFieldTexture_, true)) {
+    if (!uploadWaveFieldPairViaRing(uploadRing_, gpuDevice_, commandBuffer, swellFieldTexture_, chopFieldTexture_,
+                                    snapshot.swellTileHalfFloatRgba.data(), snapshot.chopTileHalfFloatRgba.data(),
+                                    true)) {
         return false;
     }
     uploadedKey_ = currentKey;
@@ -235,9 +210,6 @@ void OceanWaveFieldTextures::release() noexcept {
         if (waveFieldSampler_ != nullptr) {
             SDL_ReleaseGPUSampler(gpuDevice_, waveFieldSampler_);
         }
-        if (stagingTransferBuffer_ != nullptr) {
-            SDL_ReleaseGPUTransferBuffer(gpuDevice_, stagingTransferBuffer_);
-        }
         if (chopFieldTexture_ != nullptr) {
             SDL_ReleaseGPUTexture(gpuDevice_, chopFieldTexture_);
         }
@@ -246,9 +218,9 @@ void OceanWaveFieldTextures::release() noexcept {
         }
     }
     gpuDevice_ = nullptr;
+    uploadRing_ = nullptr;
     swellFieldTexture_ = nullptr;
     chopFieldTexture_ = nullptr;
-    stagingTransferBuffer_ = nullptr;
     waveFieldSampler_ = nullptr;
     uploadedKey_ = {};
     hasUploadedState_ = false;

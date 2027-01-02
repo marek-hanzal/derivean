@@ -1,9 +1,10 @@
-// Cohesive RAII GPU service (362 lines): owns persistent 3584x2048 RGBA8_UNORM Sparse Virtual Terrain Texture atlases
+// Cohesive RAII GPU service (387 lines): owns persistent 3584x2048 RGBA8_UNORM Sparse Virtual Terrain Texture atlases
 // (448 x 128x128 border-padded pages, 56.05 MiB <= 64 MiB), toroidal clipmap epoch state, live surface mutation
 // tracking, steady-frame zero-work warm reuse, and triple-buffered async DMA telemetry readback.
 #include "virtual-terrain-texturing/service/VirtualTerrainTexturingRenderer.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
+#include "unified-memory/fn/UnifiedMemoryAlignmentHelpers.hpp"
 #include "virtual-terrain-texturing/fn/AcquireVirtualTerrainTexturingPipelines.hpp"
 #include "virtual-terrain-texturing/fn/RecordVirtualTerrainTexturingPasses.hpp"
 #include "virtual-terrain-texturing/fn/VirtualTerrainTexturingResourceHelpers.hpp"
@@ -24,8 +25,9 @@ bool VirtualTerrainTexturingRenderer::initialize(const device::GraphicsDevice& g
         return true;
     }
     device_ = graphicsDevice.deviceHandle();
+    uploadRing_ = &graphicsDevice.unifiedMemoryUploadRing();
     linearClampSampler_ = graphicsDevice.linearClampSampler();
-    if (device_ == nullptr || linearClampSampler_ == nullptr) {
+    if (device_ == nullptr || uploadRing_ == nullptr || linearClampSampler_ == nullptr) {
         release();
         return false;
     }
@@ -41,10 +43,13 @@ void VirtualTerrainTexturingRenderer::release() noexcept {
     detail::releaseVirtualTerrainResources(device_, resources_);
     pipelines_ = {};
     device_ = nullptr;
+    uploadRing_ = nullptr;
     linearClampSampler_ = nullptr;
     committedEpoch_ = {};
     stagedEpoch_ = {};
     currentUniforms_ = {};
+    committedStateStorageUniforms_ = {};
+    stagedStateStorageUniforms_ = {};
     telemetry_ = {};
     pendingRegionCount_ = 0U;
     stagedConsumedRegionCount_ = 0U;
@@ -63,6 +68,8 @@ void VirtualTerrainTexturingRenderer::release() noexcept {
     lastHarvestedFrameIndex_ = 0U;
     lastHarvestedDirtyOrDeferredCount_ = 1U;
     hasCommittedPose_ = false;
+    hasCommittedStateStorageUniforms_ = false;
+    hasPendingStateStorageUpload_ = false;
     forceFullInvalidation_ = false;
     stagedFullInvalidation_ = false;
     stagedSkippedSteadyPasses_ = false;
@@ -182,10 +189,20 @@ bool VirtualTerrainTexturingRenderer::prepareAndRecordPasses(
         return true;
     }
 
+    const bool stateUniformsIdentical =
+        hasCommittedStateStorageUniforms_ &&
+        unifiedMemory::areGpuUniformWordsBitwiseIdentical(currentUniforms_, committedStateStorageUniforms_);
+    const bool skipStateUpload =
+        uploadRing_ != nullptr && uploadRing_->isUnifiedFastPathActive() && stateUniformsIdentical;
+    stagedStateStorageUniforms_ = currentUniforms_;
+    hasPendingStateStorageUpload_ = !skipStateUpload;
+
     const auto started = std::chrono::steady_clock::now();
     const detail::VirtualTerrainPassRecordInputs passInputs{
         .device = device_,
+        .uploadRing = uploadRing_,
         .commandBuffer = commandBuffer,
+        .skipStateStorageBufferUpload = skipStateUpload,
         .pipelines = &pipelines_,
         .resources = &resources_,
         .virtualTerrainUniforms = &currentUniforms_,
@@ -228,6 +245,10 @@ bool VirtualTerrainTexturingRenderer::prepareAndRecordPasses(
 
 void VirtualTerrainTexturingRenderer::finishSubmission(bool wasSubmitted) noexcept {
     if (wasSubmitted && hasPendingSubmission_) {
+        if (hasPendingStateStorageUpload_) {
+            committedStateStorageUniforms_ = stagedStateStorageUniforms_;
+            hasCommittedStateStorageUniforms_ = true;
+        }
         if (!stagedSkippedSteadyPasses_) {
             committedEpoch_ = stagedEpoch_;
             committedViewProjection_ = stagedViewProjection_;
@@ -251,9 +272,13 @@ void VirtualTerrainTexturingRenderer::finishSubmission(bool wasSubmitted) noexce
             enqueueTelemetryReadback();
         }
     } else if (!wasSubmitted) {
+        if (hasPendingStateStorageUpload_) {
+            hasCommittedStateStorageUniforms_ = false;
+        }
         activeForCurrentFrame_ = false;
         telemetry_.active = false;
     }
+    hasPendingStateStorageUpload_ = false;
     hasPendingSubmission_ = false;
     stagedFullInvalidation_ = false;
     stagedSkippedSteadyPasses_ = false;

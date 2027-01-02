@@ -29,6 +29,10 @@ namespace device {
 class GraphicsDevice;
 } // namespace device
 
+namespace unifiedMemory {
+class UnifiedMemoryUploadRing;
+} // namespace unifiedMemory
+
 namespace virtualTerrainTexturing {
 
 // RAII owner for Sparse Virtual Terrain Texturing (SVT) with two persistent 3584x2048 RGBA8_UNORM physical page
@@ -114,12 +118,15 @@ class VirtualTerrainTexturingRenderer final {
     void enqueueTelemetryReadback() noexcept;
 
     SDL_GPUDevice* device_ = nullptr;
+    unifiedMemory::UnifiedMemoryUploadRing* uploadRing_ = nullptr;
     SDL_GPUSampler* linearClampSampler_ = nullptr;
     VirtualTerrainTexturingPipelineSet pipelines_{};
     VirtualTerrainTexturingResources resources_{};
     VirtualTerrainCacheEpochState committedEpoch_{};
     VirtualTerrainCacheEpochState stagedEpoch_{};
     VirtualTerrainTexturingUniforms currentUniforms_{};
+    VirtualTerrainTexturingUniforms committedStateStorageUniforms_{};
+    VirtualTerrainTexturingUniforms stagedStateStorageUniforms_{};
     VirtualTerrainTexturingTelemetry telemetry_{};
 
     std::array<VirtualTerrainInvalidationRegion, virtualTerrainMaximumInvalidationRegions> pendingRegions_{};
@@ -141,6 +148,8 @@ class VirtualTerrainTexturingRenderer final {
     std::uint32_t lastHarvestedFrameIndex_ = 0U;
     std::uint32_t lastHarvestedDirtyOrDeferredCount_ = 1U;
     bool hasCommittedPose_ = false;
+    bool hasCommittedStateStorageUniforms_ = false;
+    bool hasPendingStateStorageUpload_ = false;
     bool forceFullInvalidation_ = false;
     bool stagedFullInvalidation_ = false;
     bool stagedSkippedSteadyPasses_ = false;

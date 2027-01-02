@@ -419,6 +419,7 @@ class PlanetSurfaceRenderer {
     SDL_GPUDevice* device_ = nullptr;
     SDL_GPUTextureFormat swapchainFormat_ = SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
     bool surfaceResourcesInitialized_ = false;
+    bool frameUploadEpochOpen_ = false;
     PlanetSurfaceSkyRenderer skyRenderer_{};
     horizonPanorama::HorizonPanoramaRenderer horizonPanoramaRenderer_{};
     filmicPostProcess::FilmicPostProcess filmicPostProcess_{};
