@@ -1,5 +1,6 @@
-// Cohesive double-buffered async GPU->CPU 288 KiB collision bubble service (284 lines): owns SDL_GPU storage, download
-// transfer, and fence handles, dispatches EvaluateCollisionBubbleSdf.comp, and discards pre-invalidation readbacks.
+// Cohesive triple-buffered fence-free async GPU->CPU 288 KiB collision bubble service (317 lines): owns 3-slot
+// SDL_GPU storage, download transfer, and fence handles, dispatches EvaluateCollisionBubbleSdf.comp with zero
+// main-thread blocking waits, coalesces busy-ring requests, and discards pre-invalidation readbacks.
 #include "sparse-sdf/service/CollisionBubbleReadbackController.hpp"
 
 #include <algorithm>
@@ -56,6 +57,8 @@ bool CollisionBubbleReadbackController::initialize(SDL_GPUDevice* device,
             return false;
         }
     }
+    telemetry_ = {};
+    telemetry_.asyncReadbackRingSlotCapacity = static_cast<std::uint32_t>(slotCount);
     initialized_ = true;
     return true;
 }
@@ -82,7 +85,8 @@ void CollisionBubbleReadbackController::release() noexcept {
     device_ = nullptr;
     evaluateBubblePipeline_ = nullptr;
     latestField_.reset();
-    hasDispatchedAny_ = hasQueuedDispatch_ = queuedBlockingSync_ = initialized_ = false;
+    telemetry_ = {};
+    hasDispatchedAny_ = hasQueuedDispatch_ = initialized_ = false;
     nextSlotIndex_ = 0U;
     nextRevisionNumber_ = 1U;
     minimumValidRevision_ = 0U;
@@ -95,7 +99,27 @@ void CollisionBubbleReadbackController::invalidate(bool preserveLatestField) noe
     }
     hasDispatchedAny_ = false;
     hasQueuedDispatch_ = false;
-    queuedBlockingSync_ = false;
+}
+
+void CollisionBubbleReadbackController::refreshInFlightTelemetry() noexcept {
+    std::uint32_t activeSlots = 0U;
+    for (const ReadbackSlot& slot : slots_) {
+        if (slot.inFlight) {
+            ++activeSlots;
+        }
+    }
+    telemetry_.asyncReadbackRingSlotsInFlight = activeSlots;
+    telemetry_.peakAsyncReadbackRingSlotsInFlight =
+        std::max(telemetry_.peakAsyncReadbackRingSlotsInFlight, activeSlots);
+}
+
+bool CollisionBubbleReadbackController::hasValidInFlightSlot() const noexcept {
+    for (const ReadbackSlot& slot : slots_) {
+        if (slot.inFlight && slot.revision >= minimumValidRevision_) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void CollisionBubbleReadbackController::harvestCompletedSlot(ReadbackSlot& slot) noexcept {
@@ -103,7 +127,7 @@ void CollisionBubbleReadbackController::harvestCompletedSlot(ReadbackSlot& slot)
         return;
     }
     if (slot.revision >= minimumValidRevision_) {
-        void* mapped = SDL_MapGPUTransferBuffer(device_, slot.downloadTransferBuffer, false);
+        const void* mapped = SDL_MapGPUTransferBuffer(device_, slot.downloadTransferBuffer, false);
         if (mapped != nullptr) {
             try {
                 auto field = std::make_shared<LocalSignedDistanceCollisionField>();
@@ -130,10 +154,14 @@ void CollisionBubbleReadbackController::harvestCompletedSlot(ReadbackSlot& slot)
             }
             SDL_UnmapGPUTransferBuffer(device_, slot.downloadTransferBuffer);
         }
+    } else {
+        ++telemetry_.discardedStaleReadbackCount;
     }
     SDL_ReleaseGPUFence(device_, slot.pendingFence);
     slot.pendingFence = nullptr;
     slot.inFlight = false;
+    ++telemetry_.completedAsyncReadbackCount;
+    refreshInFlightTelemetry();
 }
 
 void CollisionBubbleReadbackController::pollCompletedReadbacks() noexcept {
@@ -151,11 +179,12 @@ void CollisionBubbleReadbackController::requestRefreshIfNeeded(glm::vec3 bubbleC
                                                                glm::dvec3 chartEast, double planetRadiusMeters,
                                                                std::uint64_t sourceMatterRevision,
                                                                std::uint64_t liveOverlayRevision,
-                                                               bool requireImmediateBlockingSync) noexcept {
+                                                               bool forceAsynchronousRefresh) noexcept {
     if (!initialized_) {
         return;
     }
-    const bool needsInitial = !hasDispatchedAny_ || !latestField_ || !latestField_->valid;
+    const bool validInFlight = hasValidInFlightSlot();
+    const bool needsInitial = !hasDispatchedAny_ || ((!latestField_ || !latestField_->valid) && !validInFlight);
     const bool chartFrameChanged = glm::dot(chartUp, lastDispatchedChartUp_) < 1.0 - 1.0e-12 ||
                                    glm::dot(chartEast, lastDispatchedChartEast_) < 1.0 - 1.0e-12;
     const bool revisionChanged = sourceMatterRevision != lastDispatchedSourceMatterRevision_ ||
@@ -165,7 +194,9 @@ void CollisionBubbleReadbackController::requestRefreshIfNeeded(glm::vec3 bubbleC
     const float verticalDrift = std::abs(bubbleCenterChartMeters.y - lastDispatchedCenterMeters_.y);
     const bool driftedEnough = horizontalDrift >= sparseSdfCollisionBubbleHorizontalPrefetchMeters ||
                                verticalDrift >= sparseSdfCollisionBubbleVerticalPrefetchMeters;
-    if (needsInitial || chartFrameChanged || revisionChanged || driftedEnough || requireImmediateBlockingSync) {
+    const bool forcedWithoutMatchingInFlight =
+        forceAsynchronousRefresh && (!validInFlight || horizontalDrift >= 0.5f || verticalDrift >= 0.5f);
+    if (needsInitial || chartFrameChanged || revisionChanged || driftedEnough || forcedWithoutMatchingInFlight) {
         hasQueuedDispatch_ = true;
         queuedCenterMeters_ = bubbleCenterChartMeters;
         queuedChartUp_ = chartUp;
@@ -173,29 +204,37 @@ void CollisionBubbleReadbackController::requestRefreshIfNeeded(glm::vec3 bubbleC
         queuedPlanetRadiusMeters_ = planetRadiusMeters;
         queuedSourceMatterRevision_ = sourceMatterRevision;
         queuedLiveOverlayRevision_ = liveOverlayRevision;
-        queuedBlockingSync_ = queuedBlockingSync_ || requireImmediateBlockingSync;
     }
 }
 
 void CollisionBubbleReadbackController::dispatchQueuedReadbackAfterSubmit(
     const SparseSdfGridUniforms& gridUniforms, SDL_GPUBuffer* columnContextClipmapBuffer,
     SDL_GPUBuffer* stackRecipesBuffer, SDL_GPUBuffer* stratigraphyRecordsBuffer) noexcept {
-    if (!initialized_ || !hasQueuedDispatch_ || device_ == nullptr || evaluateBubblePipeline_ == nullptr ||
-        columnContextClipmapBuffer == nullptr || stackRecipesBuffer == nullptr ||
-        stratigraphyRecordsBuffer == nullptr) {
+    if (!initialized_ || device_ == nullptr) {
         return;
     }
 
     pollCompletedReadbacks();
-    ReadbackSlot& slot = slots_[nextSlotIndex_];
-    if (slot.inFlight) {
-        if (!queuedBlockingSync_) {
-            // Double-buffered slot still draining; keep queued for next frame with zero stalls.
-            return;
-        }
-        SDL_WaitForGPUFences(device_, true, &slot.pendingFence, 1U);
-        harvestCompletedSlot(slot);
+    if (!hasQueuedDispatch_ || evaluateBubblePipeline_ == nullptr || columnContextClipmapBuffer == nullptr ||
+        stackRecipesBuffer == nullptr || stratigraphyRecordsBuffer == nullptr) {
+        return;
     }
+
+    std::size_t freeSlotIndex = slotCount;
+    for (std::size_t offset = 0U; offset < slotCount; ++offset) {
+        const std::size_t candidateIndex = (nextSlotIndex_ + offset) % slotCount;
+        if (!slots_[candidateIndex].inFlight) {
+            freeSlotIndex = candidateIndex;
+            break;
+        }
+    }
+    if (freeSlotIndex >= slotCount) {
+        // All 3 triple-buffered ring slots are actively draining on GPU; keep the newest queued request coalesced for
+        // the next frame with zero main-thread stalls.
+        ++telemetry_.coalescedRingBusyRequestCount;
+        return;
+    }
+    ReadbackSlot& slot = slots_[freeSlotIndex];
 
     // Snap bubble origin to 0.5 m grid steps centered around the player.
     constexpr float spacingFloat = static_cast<float>(localCollisionFieldVoxelSpacingMeters);
@@ -263,7 +302,7 @@ void CollisionBubbleReadbackController::dispatchQueuedReadbackAfterSubmit(
     slot.sourceMatterRevision = queuedSourceMatterRevision_;
     slot.liveOverlayRevision = queuedLiveOverlayRevision_;
     slot.inFlight = true;
-    nextSlotIndex_ = (nextSlotIndex_ + 1U) % slotCount;
+    nextSlotIndex_ = (freeSlotIndex + 1U) % slotCount;
 
     lastDispatchedCenterMeters_ = queuedCenterMeters_;
     lastDispatchedChartUp_ = queuedChartUp_;
@@ -271,14 +310,9 @@ void CollisionBubbleReadbackController::dispatchQueuedReadbackAfterSubmit(
     lastDispatchedSourceMatterRevision_ = queuedSourceMatterRevision_;
     lastDispatchedLiveOverlayRevision_ = queuedLiveOverlayRevision_;
     hasDispatchedAny_ = true;
-    const bool waitNow = queuedBlockingSync_;
     hasQueuedDispatch_ = false;
-    queuedBlockingSync_ = false;
-
-    if (waitNow) {
-        SDL_WaitForGPUFences(device_, true, &slot.pendingFence, 1U);
-        harvestCompletedSlot(slot);
-    }
+    ++telemetry_.submittedAsyncReadbackCount;
+    refreshInFlightTelemetry();
 }
 
 } // namespace derivean::terrain::sparseSdf

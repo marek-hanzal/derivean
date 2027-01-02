@@ -1,5 +1,5 @@
 // Cohesive RAII lifecycle, lazy allocation, 2x2 world-locked slot scheduling, and CPU 64x64 heightfield queries
-// (757 lines; cohesive single owner for LiveMesoSurfaceTilePool slot state, generation tracking, and queries).
+// (781 lines; cohesive single owner for LiveMesoSurfaceTilePool slot state, generation tracking, and queries).
 // GPU compute pass recording and async readback harvesting live in LiveMesoSurfaceTilePoolPasses.cpp.
 #include "meso-evolution/service/LiveMesoSurfaceTilePool.hpp"
 
@@ -173,21 +173,29 @@ bool LiveMesoSurfaceTilePool::ensurePlanetaryGpuResourcesInitialized() noexcept 
     };
     dirtyClipmapBitmaskTransferBuffer_ = SDL_CreateGPUTransferBuffer(gpuDevice_, &bitmaskTransferInfo);
 
-    bool slotBuffersOk = true;
+    bool slotBuffersReady = true;
     for (CachedTileSlot& slot : slots_) {
-        const SDL_GPUBufferCreateInfo readbackGpuInfo{
-            .usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE,
-            .size = liveMesoReadbackBufferBytes,
-            .props = 0U,
-        };
-        const SDL_GPUTransferBufferCreateInfo readbackTransferInfo{
-            .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,
-            .size = liveMesoReadbackBufferBytes,
-            .props = 0U,
-        };
-        slot.readbackGpuBuffer = SDL_CreateGPUBuffer(gpuDevice_, &readbackGpuInfo);
-        slot.readbackDownloadBuffer = SDL_CreateGPUTransferBuffer(gpuDevice_, &readbackTransferInfo);
-        slotBuffersOk = slotBuffersOk && (slot.readbackGpuBuffer != nullptr && slot.readbackDownloadBuffer != nullptr);
+        if (slot.readbackGpuBuffer == nullptr) {
+            const SDL_GPUBufferCreateInfo readbackGpuInfo{
+                .usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE,
+                .size = liveMesoReadbackBufferBytes,
+                .props = 0U,
+            };
+            slot.readbackGpuBuffer = SDL_CreateGPUBuffer(gpuDevice_, &readbackGpuInfo);
+        }
+        slotBuffersReady = slotBuffersReady && (slot.readbackGpuBuffer != nullptr);
+    }
+    bool ringBuffersReady = true;
+    for (AsyncReadbackRingSlot& ringSlot : readbackRingSlots_) {
+        if (ringSlot.downloadTransferBuffer == nullptr) {
+            const SDL_GPUTransferBufferCreateInfo readbackTransferInfo{
+                .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,
+                .size = liveMesoAsyncReadbackRingBufferBytes,
+                .props = 0U,
+            };
+            ringSlot.downloadTransferBuffer = SDL_CreateGPUTransferBuffer(gpuDevice_, &readbackTransferInfo);
+        }
+        ringBuffersReady = ringBuffersReady && (ringSlot.downloadTransferBuffer != nullptr);
     }
 
     if (upsampleSeedPipeline_ == nullptr || finalizeSlotPipeline_ == nullptr || applyToClipmapPipeline_ == nullptr ||
@@ -197,12 +205,12 @@ bool LiveMesoSurfaceTilePool::ensurePlanetaryGpuResourcesInitialized() noexcept 
         seedElevation128Texture_ == nullptr || seedMasks128Texture_ == nullptr ||
         upsampledSeedElevationTexture_ == nullptr || upsampledSeedMasksTexture_ == nullptr ||
         seedUploadTransferBuffer_ == nullptr || dirtyClipmapBitmaskGpuBuffer_ == nullptr ||
-        dirtyClipmapBitmaskTransferBuffer_ == nullptr || !slotBuffersOk) {
+        dirtyClipmapBitmaskTransferBuffer_ == nullptr || !slotBuffersReady || !ringBuffersReady) {
         std::fprintf(stderr, "[live-meso] Failed to allocate planetary tile pool GPU resources: %s\n", SDL_GetError());
         return false;
     }
 
-    // Track exact resident cache array + staging VRAM (176 MiB arrays + 32 MiB upsample seeds + tiny staging buffers).
+    // Track exact resident cache array + staging VRAM (176 MiB arrays + 32 MiB upsample seeds + 3-slot DMA ring).
     const std::size_t elevationArrayBytes = static_cast<std::size_t>(liveMesoElevationDimension) *
                                             liveMesoElevationDimension * liveMesoTileSlotCount * 4ULL;
     const std::size_t elevationDeltaArrayBytes = static_cast<std::size_t>(liveMesoElevationDimension) *
@@ -214,33 +222,40 @@ bool LiveMesoSurfaceTilePool::ensurePlanetaryGpuResourcesInitialized() noexcept 
     const std::size_t tertiaryArrayBytes = waterArrayBytes;
     const std::size_t upsampleSeedBytes =
         static_cast<std::size_t>(liveMesoElevationDimension) * liveMesoElevationDimension * 8ULL;
-    allocatedGpuBytes_ = elevationArrayBytes + elevationDeltaArrayBytes + waterArrayBytes + primaryArrayBytes +
-                         secondaryArrayBytes + tertiaryArrayBytes + upsampleSeedBytes +
-                         static_cast<std::size_t>(liveMesoTileSlotCount) * liveMesoReadbackBufferBytes * 2ULL +
-                         static_cast<std::size_t>(liveMesoDirtyBitmaskBufferBytes) * 2ULL;
+    allocatedGpuBytes_ =
+        elevationArrayBytes + elevationDeltaArrayBytes + waterArrayBytes + primaryArrayBytes + secondaryArrayBytes +
+        tertiaryArrayBytes + upsampleSeedBytes +
+        static_cast<std::size_t>(liveMesoTileSlotCount) * liveMesoReadbackBufferBytes +
+        static_cast<std::size_t>(liveMesoAsyncReadbackRingSlotCount) * liveMesoAsyncReadbackRingBufferBytes +
+        static_cast<std::size_t>(liveMesoDirtyBitmaskBufferBytes) * 2ULL;
+    readbackTelemetry_ = {};
+    readbackTelemetry_.asyncReadbackRingSlotCapacity = liveMesoAsyncReadbackRingSlotCount;
     planetaryResourcesAllocated_ = true;
     return true;
 }
 
 void LiveMesoSurfaceTilePool::shutdown() noexcept {
     if (gpuDevice_ != nullptr) {
-        for (CachedTileSlot& slot : slots_) {
-            if (slot.readbackFence != nullptr) {
-                SDL_WaitForGPUFences(gpuDevice_, true, &slot.readbackFence, 1U);
-                SDL_ReleaseGPUFence(gpuDevice_, slot.readbackFence);
-                slot.readbackFence = nullptr;
+        for (AsyncReadbackRingSlot& ringSlot : readbackRingSlots_) {
+            if (ringSlot.pendingFence != nullptr) {
+                SDL_WaitForGPUFences(gpuDevice_, true, &ringSlot.pendingFence, 1U);
+                SDL_ReleaseGPUFence(gpuDevice_, ringSlot.pendingFence);
+                ringSlot.pendingFence = nullptr;
             }
+            detail::releaseGpuTransferBuffer(gpuDevice_, ringSlot.downloadTransferBuffer);
+            ringSlot.entryCount = 0U;
+            ringSlot.inFlight = false;
+        }
+        for (CachedTileSlot& slot : slots_) {
             detail::releaseGpuBuffer(gpuDevice_, slot.readbackGpuBuffer);
-            detail::releaseGpuTransferBuffer(gpuDevice_, slot.readbackDownloadBuffer);
             slot.valid = false;
             slot.hasCompiledRecipe = false;
             slot.hasSubaerialEvolution = false;
             slot.hasCpuElevation = false;
             slot.hasGpuReadback = false;
+            slot.bakedInCurrentUnsubmittedFrame = false;
             slot.pendingDownload = false;
-            slot.downloadInFlight = false;
             ++slot.activeGeneration;
-            slot.inFlightReadbackGeneration = 0U;
         }
         detail::releaseGpuTexture(gpuDevice_, elevationMetersArray_);
         detail::releaseGpuTexture(gpuDevice_, elevationDeltaMetersArray_);
@@ -274,10 +289,11 @@ void LiveMesoSurfaceTilePool::shutdown() noexcept {
     pendingTileCount_ = 0U;
     bakedTileCountThisFrame_ = 0U;
     lastBakeMilliseconds_ = 0.0;
+    nextReadbackRingSlotIndex_ = 0U;
+    readbackTelemetry_ = {};
     initialized_ = false;
     planetaryResourcesAllocated_ = false;
     active_ = false;
-    queuedBlockingReadbackSync_ = false;
 }
 
 void LiveMesoSurfaceTilePool::invalidateAllTiles() noexcept {
@@ -287,6 +303,7 @@ void LiveMesoSurfaceTilePool::invalidateAllTiles() noexcept {
         slot.hasSubaerialEvolution = false;
         slot.hasCpuElevation = false;
         slot.hasGpuReadback = false;
+        slot.bakedInCurrentUnsubmittedFrame = false;
         slot.pendingDownload = false;
         ++slot.activeGeneration;
     }
@@ -468,10 +485,12 @@ LiveMesoTilePoolFrameResult LiveMesoSurfaceTilePool::updateAndBakeFrame(
             if (!uploadAndBakeTileIntoSlot(commandBuffer, targetSlot, seedGrid, recipe)) {
                 continue;
             }
-            slot.pendingDownload = true;
+            slot.bakedInCurrentUnsubmittedFrame = true;
+            slot.pendingDownload = false;
             anySubaerialTileBakedThisFrame = true;
         } else {
             // Pure submerged abyssal tile: zero subaerial Meso operators active -> zero GPU bake & zero clipmap churn!
+            slot.bakedInCurrentUnsubmittedFrame = false;
             slot.pendingDownload = false;
         }
         const auto endClock = std::chrono::steady_clock::now();
@@ -495,7 +514,6 @@ LiveMesoTilePoolFrameResult LiveMesoSurfaceTilePool::updateAndBakeFrame(
     }
 
     pendingTileCount_ = (missingCount > bakedTileCountThisFrame_) ? (missingCount - bakedTileCountThisFrame_) : 0U;
-    queuedBlockingReadbackSync_ = (!allowProgressiveStreaming && anySubaerialTileBakedThisFrame);
     active_ = true;
     const std::uint32_t previousValidMask = cachedUniforms_.poolFlagsAndDimensions.x;
     refreshUniforms();

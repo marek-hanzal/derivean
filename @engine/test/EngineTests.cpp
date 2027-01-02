@@ -2,6 +2,7 @@
 #include "brittle-discontinuity/BrittleDiscontinuityTests.hpp"
 #include "camera/CameraEngineTests.hpp"
 #include "fast-mathematics/FastMathematicsTests.hpp"
+#include "jolt/AsyncCollisionMeshReadbackTests.hpp"
 #include "jolt/JoltLifecycleTests.hpp"
 #include "jolt/LocalSignedDistanceCollisionTests.hpp"
 #include "material-inventory/MaterialInventoryTests.hpp"
@@ -56,9 +57,12 @@ int main(int argumentCount, char** argumentValues) try {
     worker.join();
     const bool camera = !shouldRunSuite("camera") || derivean::engine::test::checkCamera();
     const bool firstJoltCycle = !shouldRunSuite("jolt") || derivean::engine::test::checkJoltLifecycle();
+    const bool runAsyncCollisionMesh = shouldRunSuite("jolt") || shouldRunSuite("asyncCollisionMesh") ||
+                                       selectedSuites.contains("async-collision-mesh");
     const bool registration =
-        !shouldRunSuite("jolt") || (firstJoltCycle && derivean::engine::test::checkJoltLifecycle() &&
-                                    derivean::engine::test::checkLocalSignedDistanceCollisionAndRockMeshes());
+        (!shouldRunSuite("jolt") || (firstJoltCycle && derivean::engine::test::checkJoltLifecycle() &&
+                                     derivean::engine::test::checkLocalSignedDistanceCollisionAndRockMeshes())) &&
+        (!runAsyncCollisionMesh || derivean::engine::test::checkAsyncCollisionMeshReadbackPipeline());
     const bool queue = !shouldRunSuite("queue") || derivean::engine::test::checkWorkQueue();
     const bool planetEngine = !shouldRunSuite("planet") || derivean::engine::test::checkPlanetEngine();
     const bool planetPersistence =

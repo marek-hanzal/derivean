@@ -1,6 +1,7 @@
-// Cohesive GPU compute pass & async 64x64 readback recording (371 lines; single owner for LiveMesoSurfaceTilePool
-// GPU command encoding and generation-checked SDL_GPUFence harvest): 128x128 seed upload, GPU Catmull-Rom upsample,
-// 11-operator MesoSurfaceEvolutionPipeline bake, 2048x2048 / 1024x1024 / 64x64 slot finalization, and clipmap apply.
+// Cohesive GPU compute pass & triple-buffered fence-free async 64x64 readback recording (417 lines; single owner for
+// LiveMesoSurfaceTilePool GPU command encoding and generation-checked SDL_QueryGPUFence harvest): 128x128 seed upload,
+// GPU Catmull-Rom upsample, 11-operator MesoSurfaceEvolutionPipeline bake, 2048x2048 / 1024x1024 / 64x64 slot
+// finalization, clipmap apply, and 3-slot non-blocking DMA ring harvest (0.00 ms main-thread fence wait).
 #include "meso-evolution/service/LiveMesoSurfaceTilePool.hpp"
 
 #include "meso-evolution/constant/PlanetaryMesoTileConstants.hpp"
@@ -228,63 +229,96 @@ bool LiveMesoSurfaceTilePool::recordApplyToClipmap(SDL_GPUCommandBuffer* command
     return true;
 }
 
+void LiveMesoSurfaceTilePool::refreshReadbackInFlightTelemetry() noexcept {
+    std::uint32_t inFlightCount = 0U;
+    for (const AsyncReadbackRingSlot& ringSlot : readbackRingSlots_) {
+        if (ringSlot.inFlight) {
+            ++inFlightCount;
+        }
+    }
+    readbackTelemetry_.asyncReadbackRingSlotsInFlight = inFlightCount;
+    readbackTelemetry_.peakAsyncReadbackRingSlotsInFlight =
+        std::max(readbackTelemetry_.peakAsyncReadbackRingSlotsInFlight, inFlightCount);
+}
+
 void LiveMesoSurfaceTilePool::finishSubmission(bool wasSubmitted) noexcept {
     if (!planetaryResourcesAllocated_ || gpuDevice_ == nullptr) {
-        queuedBlockingReadbackSync_ = false;
         return;
     }
+    pollCompletedReadbacks();
     if (!wasSubmitted) {
+        bool anyRolledBack = false;
         for (CachedTileSlot& slot : slots_) {
+            if (!slot.bakedInCurrentUnsubmittedFrame) {
+                continue;
+            }
+            slot.valid = false;
+            slot.hasCompiledRecipe = false;
+            slot.hasSubaerialEvolution = false;
+            slot.hasCpuElevation = false;
+            slot.hasGpuReadback = false;
+            slot.bakedInCurrentUnsubmittedFrame = false;
             slot.pendingDownload = false;
+            ++slot.activeGeneration;
+            anyRolledBack = true;
         }
-        queuedBlockingReadbackSync_ = false;
+        if (anyRolledBack) {
+            refreshUniforms();
+        }
         return;
     }
 
-    bool anyPendingDownload = false;
-    for (const CachedTileSlot& slot : slots_) {
-        if (slot.pendingDownload) {
-            anyPendingDownload = true;
+    std::uint32_t pendingCount = 0U;
+    for (CachedTileSlot& slot : slots_) {
+        if (slot.bakedInCurrentUnsubmittedFrame) {
+            slot.bakedInCurrentUnsubmittedFrame = false;
+            if (slot.valid && slot.hasSubaerialEvolution) {
+                slot.pendingDownload = true;
+            }
+        }
+        if (slot.pendingDownload && slot.valid && slot.hasSubaerialEvolution) {
+            ++pendingCount;
+        } else {
+            slot.pendingDownload = false;
+        }
+    }
+    if (pendingCount == 0U) {
+        return;
+    }
+
+    // Select any free slot in the 3-slot DMA ring without ever blocking or overwriting an in-flight transfer buffer.
+    std::uint32_t freeRingIndex = liveMesoAsyncReadbackRingSlotCount;
+    for (std::uint32_t offset = 0U; offset < liveMesoAsyncReadbackRingSlotCount; ++offset) {
+        const std::uint32_t candidateIndex = (nextReadbackRingSlotIndex_ + offset) % liveMesoAsyncReadbackRingSlotCount;
+        if (!readbackRingSlots_[candidateIndex].inFlight) {
+            freeRingIndex = candidateIndex;
             break;
         }
     }
-    if (!anyPendingDownload) {
-        queuedBlockingReadbackSync_ = false;
+    if (freeRingIndex >= liveMesoAsyncReadbackRingSlotCount) {
+        // All 3 ring slots are actively in flight on GPU; keep pendingDownload latched so the latest tile generation
+        // dispatches cleanly on the next frame once a fence completes via SDL_QueryGPUFence (0.00 ms stall).
+        ++readbackTelemetry_.coalescedRingBusyRequestCount;
         return;
     }
 
-    // Harvest or wait for any previous in-flight fence on slots we are about to overwrite.
-    for (CachedTileSlot& slot : slots_) {
-        if (slot.pendingDownload && slot.downloadInFlight && slot.readbackFence != nullptr) {
-            SDL_WaitForGPUFences(gpuDevice_, true, &slot.readbackFence, 1U);
-            harvestReadbackSlot(slot);
-        }
-    }
-
+    AsyncReadbackRingSlot& ringSlot = readbackRingSlots_[freeRingIndex];
     SDL_GPUCommandBuffer* downloadCommandBuffer = SDL_AcquireGPUCommandBuffer(gpuDevice_);
     if (downloadCommandBuffer == nullptr) {
-        for (CachedTileSlot& slot : slots_) {
-            slot.pendingDownload = false;
-        }
-        queuedBlockingReadbackSync_ = false;
         return;
     }
 
     SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(downloadCommandBuffer);
     if (copyPass == nullptr) {
         SDL_CancelGPUCommandBuffer(downloadCommandBuffer);
-        for (CachedTileSlot& slot : slots_) {
-            slot.pendingDownload = false;
-        }
-        queuedBlockingReadbackSync_ = false;
         return;
     }
 
-    std::array<std::uint32_t, liveMesoTileSlotCount> downloadedSlots{};
-    std::uint32_t downloadedCount = 0U;
+    std::array<PendingTileReadbackEntry, liveMesoTileSlotCount> stagedEntries{};
+    std::uint32_t stagedCount = 0U;
     for (std::uint32_t slotIndex = 0U; slotIndex < liveMesoTileSlotCount; ++slotIndex) {
-        CachedTileSlot& slot = slots_[slotIndex];
-        if (!slot.pendingDownload) {
+        const CachedTileSlot& slot = slots_[slotIndex];
+        if (!slot.pendingDownload || !slot.valid || !slot.hasSubaerialEvolution) {
             continue;
         }
         const SDL_GPUBufferRegion sourceRegion{
@@ -293,79 +327,91 @@ void LiveMesoSurfaceTilePool::finishSubmission(bool wasSubmitted) noexcept {
             .size = liveMesoReadbackBufferBytes,
         };
         const SDL_GPUTransferBufferLocation destinationLocation{
-            .transfer_buffer = slot.readbackDownloadBuffer,
-            .offset = 0U,
+            .transfer_buffer = ringSlot.downloadTransferBuffer,
+            .offset = stagedCount * liveMesoReadbackBufferBytes,
         };
         SDL_DownloadFromGPUBuffer(copyPass, &sourceRegion, &destinationLocation);
-        slot.pendingDownload = false;
-        downloadedSlots[downloadedCount++] = slotIndex;
+        stagedEntries[stagedCount++] = PendingTileReadbackEntry{
+            .tileSlotIndex = slotIndex,
+            .expectedGeneration = slot.activeGeneration,
+        };
     }
     SDL_EndGPUCopyPass(copyPass);
 
     SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(downloadCommandBuffer);
     if (fence == nullptr) {
-        queuedBlockingReadbackSync_ = false;
         return;
     }
 
-    if (!queuedBlockingReadbackSync_ && downloadedCount == 1U) {
-        // Progressive mode only downloads 1 slot per frame, so attach the fence and active generation to that slot.
-        CachedTileSlot& slot = slots_[downloadedSlots[0U]];
-        slot.readbackFence = fence;
-        slot.inFlightReadbackGeneration = slot.activeGeneration;
-        slot.downloadInFlight = true;
-    } else {
-        SDL_WaitForGPUFences(gpuDevice_, true, &fence, 1U);
-        for (std::uint32_t itemIndex = 0U; itemIndex < downloadedCount; ++itemIndex) {
-            CachedTileSlot& slot = slots_[downloadedSlots[itemIndex]];
-            if (!slot.valid || !slot.hasSubaerialEvolution) {
-                continue;
-            }
-            void* mapped = SDL_MapGPUTransferBuffer(gpuDevice_, slot.readbackDownloadBuffer, false);
-            if (mapped != nullptr) {
-                std::memcpy(slot.cpuElevationEnvelope64x64.data(), mapped, liveMesoReadbackBufferBytes);
-                slot.hasCpuElevation = true;
-                slot.hasGpuReadback = true;
-                SDL_UnmapGPUTransferBuffer(gpuDevice_, slot.readbackDownloadBuffer);
-            }
-        }
-        SDL_ReleaseGPUFence(gpuDevice_, fence);
+    for (std::uint32_t entryIndex = 0U; entryIndex < stagedCount; ++entryIndex) {
+        slots_[stagedEntries[entryIndex].tileSlotIndex].pendingDownload = false;
     }
-    queuedBlockingReadbackSync_ = false;
+    ringSlot.entries = stagedEntries;
+    ringSlot.entryCount = stagedCount;
+    ringSlot.pendingFence = fence;
+    ringSlot.inFlight = true;
+    nextReadbackRingSlotIndex_ = (freeRingIndex + 1U) % liveMesoAsyncReadbackRingSlotCount;
+    ++readbackTelemetry_.submittedAsyncReadbackCount;
+    refreshReadbackInFlightTelemetry();
 }
 
 void LiveMesoSurfaceTilePool::pollCompletedReadbacks() noexcept {
     if (!planetaryResourcesAllocated_ || gpuDevice_ == nullptr) {
         return;
     }
-    for (CachedTileSlot& slot : slots_) {
-        if (slot.downloadInFlight && slot.readbackFence != nullptr &&
-            SDL_QueryGPUFence(gpuDevice_, slot.readbackFence)) {
-            harvestReadbackSlot(slot);
+    for (AsyncReadbackRingSlot& ringSlot : readbackRingSlots_) {
+        if (ringSlot.inFlight && ringSlot.pendingFence != nullptr &&
+            SDL_QueryGPUFence(gpuDevice_, ringSlot.pendingFence)) {
+            harvestReadbackRingSlot(ringSlot);
         }
     }
 }
 
-void LiveMesoSurfaceTilePool::harvestReadbackSlot(CachedTileSlot& slot) noexcept {
-    if (!slot.downloadInFlight || slot.readbackFence == nullptr) {
+void LiveMesoSurfaceTilePool::harvestReadbackRingSlot(AsyncReadbackRingSlot& ringSlot) noexcept {
+    if (!ringSlot.inFlight || ringSlot.pendingFence == nullptr) {
         return;
     }
-    // Only commit downloaded 64x64 envelopes when the fence still belongs to the slot's current active subaerial tile.
-    const bool generationMatchesActiveTile =
-        slot.valid && slot.hasSubaerialEvolution && (slot.inFlightReadbackGeneration == slot.activeGeneration);
-    if (generationMatchesActiveTile) {
-        void* mapped = SDL_MapGPUTransferBuffer(gpuDevice_, slot.readbackDownloadBuffer, false);
-        if (mapped != nullptr) {
-            std::memcpy(slot.cpuElevationEnvelope64x64.data(), mapped, liveMesoReadbackBufferBytes);
-            slot.hasCpuElevation = true;
-            slot.hasGpuReadback = true;
-            SDL_UnmapGPUTransferBuffer(gpuDevice_, slot.readbackDownloadBuffer);
+    bool anyMatchingActiveEntry = false;
+    for (std::uint32_t entryIndex = 0U; entryIndex < ringSlot.entryCount; ++entryIndex) {
+        const PendingTileReadbackEntry& entry = ringSlot.entries[entryIndex];
+        const CachedTileSlot& slot = slots_[entry.tileSlotIndex];
+        if (slot.valid && slot.hasSubaerialEvolution && slot.activeGeneration == entry.expectedGeneration) {
+            anyMatchingActiveEntry = true;
+            break;
         }
     }
-    SDL_ReleaseGPUFence(gpuDevice_, slot.readbackFence);
-    slot.readbackFence = nullptr;
-    slot.downloadInFlight = false;
-    slot.inFlightReadbackGeneration = 0U;
+
+    if (anyMatchingActiveEntry) {
+        const void* mapped = SDL_MapGPUTransferBuffer(gpuDevice_, ringSlot.downloadTransferBuffer, false);
+        if (mapped != nullptr) {
+            const auto* mappedBytes = static_cast<const std::byte*>(mapped);
+            for (std::uint32_t entryIndex = 0U; entryIndex < ringSlot.entryCount; ++entryIndex) {
+                const PendingTileReadbackEntry& entry = ringSlot.entries[entryIndex];
+                CachedTileSlot& slot = slots_[entry.tileSlotIndex];
+                const bool generationMatchesActiveTile =
+                    slot.valid && slot.hasSubaerialEvolution && (slot.activeGeneration == entry.expectedGeneration);
+                if (generationMatchesActiveTile) {
+                    std::memcpy(slot.cpuElevationEnvelope64x64.data(),
+                                mappedBytes + static_cast<std::size_t>(entryIndex) * liveMesoReadbackBufferBytes,
+                                liveMesoReadbackBufferBytes);
+                    slot.hasCpuElevation = true;
+                    slot.hasGpuReadback = true;
+                } else {
+                    ++readbackTelemetry_.discardedStaleReadbackCount;
+                }
+            }
+            SDL_UnmapGPUTransferBuffer(gpuDevice_, ringSlot.downloadTransferBuffer);
+        }
+    } else {
+        readbackTelemetry_.discardedStaleReadbackCount += ringSlot.entryCount;
+    }
+
+    SDL_ReleaseGPUFence(gpuDevice_, ringSlot.pendingFence);
+    ringSlot.pendingFence = nullptr;
+    ringSlot.entryCount = 0U;
+    ringSlot.inFlight = false;
+    ++readbackTelemetry_.completedAsyncReadbackCount;
+    refreshReadbackInFlightTelemetry();
 }
 
 } // namespace derivean::terrain::meso_evolution

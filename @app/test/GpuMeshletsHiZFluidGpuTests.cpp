@@ -629,7 +629,7 @@ namespace {
     const double oddMeanVerticalDelta =
         oddVerticalCount > 0U ? (oddVerticalDeltaSum / static_cast<double>(oddVerticalCount)) : 0.0;
 
-    // 2. Verify near-terrain FLY mode pre-warms a live 3D GPU collision bubble immediately on Frame 1.
+    // 2. Verify near-terrain FLY mode pre-warms a live 3D GPU collision bubble asynchronously with zero blocking wait.
     render::world::PlanetSurfaceRenderer flightRenderer;
     bool flightWarmupReady = false;
     if (flightRenderer.initialize(graphicsDevice)) {
@@ -638,9 +638,20 @@ namespace {
         const auto flightExplorer = makeTestSurfaceExplorer(true, 18.0, 0.5 * std::numbers::pi, -0.20, {68.0, 0.0});
         const auto flightFrame = renderSurfaceAtResolution(graphicsDevice, flightRenderer, skyTextures, flightExplorer,
                                                            ruggedRelief, skyLayout, progressiveOptions, 320U, 200U);
+        const auto initialTelemetry = flightRenderer.collisionBubbleReadbackTelemetry();
+        const auto pollDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        while (std::chrono::steady_clock::now() < pollDeadline &&
+               flightRenderer.sparseSignedDistanceRenderer().latestCollisionField() == nullptr) {
+            flightRenderer.pollCompletedReadbacks();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
         const auto flightBubble = flightRenderer.sparseSignedDistanceRenderer().latestCollisionField();
-        flightWarmupReady = flightFrame != nullptr && flightBubble != nullptr && flightBubble->isReady() &&
-                            flightBubble->authoritativeGpuVolumetricField &&
+        const auto finalTelemetry = flightRenderer.collisionBubbleReadbackTelemetry();
+        flightWarmupReady = flightFrame != nullptr && initialTelemetry.blockingFenceWaitCount == 0U &&
+                            initialTelemetry.mainThreadReadbackWaitMilliseconds == 0.0 &&
+                            finalTelemetry.blockingFenceWaitCount == 0U &&
+                            finalTelemetry.mainThreadReadbackWaitMilliseconds == 0.0 && flightBubble != nullptr &&
+                            flightBubble->isReady() && flightBubble->authoritativeGpuVolumetricField &&
                             flightBubble->samplesY == engine::surfaceExplorer::localCollisionFieldSamplesY;
         flightRenderer.release();
     }

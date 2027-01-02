@@ -8,6 +8,10 @@
 
 #include <cstddef>
 
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
+
 namespace derivean::engine::surfaceExplorer {
 
 struct ExtractedCollisionShapeSummary {
@@ -16,10 +20,10 @@ struct ExtractedCollisionShapeSummary {
     std::size_t triangleCount = 0U;
 };
 
-// Lightweight Surface Nets isosurface extractor (Gibson 1998; docs/credits.md) turning a 144 KiB GPU-evaluated
+// Lightweight Surface Nets isosurface extractor (Gibson 1998; docs/credits.md) turning a 288 KiB GPU-evaluated
 // LocalSignedDistanceCollisionField directly into a static JPH::MeshShape for Jolt CharacterVirtual traversal
-// across overhangs, ceilings, arches, and crevasses with zero C++ VolumeStack mirror.
+// across overhangs, ceilings, arches, and crevasses with bit-identical 1T == NT WorkQueue parallelism.
 [[nodiscard]] ExtractedCollisionShapeSummary buildSurfaceNetsCollisionShape(
-    const LocalSignedDistanceCollisionField& field);
+    const LocalSignedDistanceCollisionField& field, core::WorkQueue* workQueue = nullptr);
 
 } // namespace derivean::engine::surfaceExplorer

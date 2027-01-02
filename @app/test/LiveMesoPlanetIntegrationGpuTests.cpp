@@ -846,6 +846,7 @@ bool verifyLiveMesoPlanetIntegrationGpu(render::device::GraphicsDevice& graphics
     passed &= verifyMultiTileSeamContinuityOnGpu(graphicsDevice, planetaryRelief, centerExplorer);
     passed &= verifyLivePlanetRendererCollisionAndFlyover(graphicsDevice, planetaryRelief);
     passed &= verifyAdaptiveQuadtreeSaturationDeterminismAndClipmapInvariance(graphicsDevice, planetaryRelief);
+    passed &= verifyAsyncJoltDmaReadbackGpu(graphicsDevice);
     return passed;
 }
 

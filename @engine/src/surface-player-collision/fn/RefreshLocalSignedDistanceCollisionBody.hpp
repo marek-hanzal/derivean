@@ -86,7 +86,7 @@ inline void deactivateLocalSignedDistanceCollisionBody(LocalSignedDistanceCollis
     jolt::JoltBodyHandle& terrainBodyHandle, bool& invalidated,
     const std::shared_ptr<const LocalSignedDistanceCollisionField>& field,
     const LocalSignedDistanceFieldChartTransform& chartTransform, bool preserveVolumetricOwnershipWhenEmpty,
-    bool& rebuiltOut) {
+    bool& rebuiltOut, const ExtractedCollisionShapeSummary* prebuiltShape = nullptr) {
     rebuiltOut = false;
     if (!field || !field->isReady() || !chartTransform.valid) {
         return false;
@@ -117,7 +117,11 @@ inline void deactivateLocalSignedDistanceCollisionBody(LocalSignedDistanceCollis
         return true;
     }
 
-    const ExtractedCollisionShapeSummary extracted = buildSurfaceNetsCollisionShape(*field);
+    ExtractedCollisionShapeSummary fallbackExtracted{};
+    if (prebuiltShape == nullptr) {
+        fallbackExtracted = buildSurfaceNetsCollisionShape(*field);
+    }
+    const ExtractedCollisionShapeSummary& extracted = prebuiltShape != nullptr ? *prebuiltShape : fallbackExtracted;
     if (!extracted.shape) {
         if (!preserveVolumetricOwnershipWhenEmpty) {
             deactivateLocalSignedDistanceCollisionBody(state, world, bodyPool, terrainBodyHandle, invalidated);

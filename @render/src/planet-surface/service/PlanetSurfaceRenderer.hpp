@@ -1,4 +1,4 @@
-// Cohesive RAII orchestrator header (352 lines): owns all planetary surface sub-renderers (sky, clipmap, shadows,
+// Cohesive RAII orchestrator header (372 lines): owns all planetary surface sub-renderers (sky, clipmap, shadows,
 // GTAO, Visibility Buffer, TAA, Band A Sparse SDF, 1-bounce SDF GI, PBR cache, meshlets, fluid, surfels, bloom).
 #pragma once
 
@@ -68,6 +68,25 @@ class PlanetSurfaceRenderer {
                             const engine::surfaceExplorer::SurfaceRelief* relief = nullptr,
                             const PlanetSurfaceDrawOptions& options = {});
     void finishSubmission(bool wasSubmitted) noexcept;
+
+    void pollCompletedReadbacks() noexcept {
+        if (!surfaceResourcesInitialized_) {
+            return;
+        }
+        liveMesoSurfaceTilePool_.pollCompletedReadbacks();
+        sparseSignedDistanceRenderer_.pollCompletedReadbacks();
+    }
+
+    [[nodiscard]] terrain::asyncReadback::AsyncGpuReadbackRingTelemetry mesoReadbackTelemetry() const noexcept {
+        return surfaceResourcesInitialized_ ? liveMesoSurfaceTilePool_.readbackTelemetry()
+                                            : terrain::asyncReadback::AsyncGpuReadbackRingTelemetry{};
+    }
+
+    [[nodiscard]] terrain::asyncReadback::AsyncGpuReadbackRingTelemetry collisionBubbleReadbackTelemetry()
+        const noexcept {
+        return surfaceResourcesInitialized_ ? sparseSignedDistanceRenderer_.collisionReadbackTelemetry()
+                                            : terrain::asyncReadback::AsyncGpuReadbackRingTelemetry{};
+    }
 
     [[nodiscard]] const adaptiveTerrain::AdaptiveTerrainRenderer& adaptiveTerrainRenderer() const noexcept {
         return adaptiveTerrainRenderer_;
@@ -311,6 +330,7 @@ class PlanetSurfaceRenderer {
                (surfaceClipmap_.hasPendingStaggeredReset() || liveMesoSurfaceTilePool_.hasPendingProgressiveTiles() ||
                 sparseSignedDistanceRenderer_.hasPendingProgressiveBricks() ||
                 sparseSignedDistanceRenderer_.hasPendingProgressiveClipmapRings() ||
+                sparseSignedDistanceRenderer_.hasPendingCollisionReadback() ||
                 proceduralPbrTextureCache_.hasPendingProgressiveBakes());
     }
 

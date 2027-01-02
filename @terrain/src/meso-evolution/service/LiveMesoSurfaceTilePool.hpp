@@ -1,5 +1,6 @@
 #pragma once
 
+#include "async-readback/schema/AsyncGpuReadbackRingTelemetry.hpp"
 #include "meso-evolution/constant/PlanetaryMesoTileConstants.hpp"
 #include "meso-evolution/schema/LiveMesoSurfaceTilePoolBindings.hpp"
 #include "meso-evolution/schema/MesoEvolutionRecipe.hpp"
@@ -60,18 +61,32 @@ class LiveMesoSurfaceTilePool final {
                                             std::span<const std::uint32_t> dirtyCellBitmaskWords);
 
     void finishSubmission(bool wasSubmitted) noexcept;
+    void pollCompletedReadbacks() noexcept;
 
     [[nodiscard]] LiveMesoSurfaceTilePoolBindings bindings() const noexcept;
+
+    [[nodiscard]] bool hasInFlightReadbacks() const noexcept {
+        for (const AsyncReadbackRingSlot& ringSlot : readbackRingSlots_) {
+            if (ringSlot.inFlight) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    [[nodiscard]] asyncReadback::AsyncGpuReadbackRingTelemetry readbackTelemetry() const noexcept {
+        return readbackTelemetry_;
+    }
 
     [[nodiscard]] bool hasPendingProgressiveTiles() const noexcept {
         if (!active_) {
             return false;
         }
-        if (pendingTileCount_ > 0U) {
+        if (pendingTileCount_ > 0U || hasInFlightReadbacks()) {
             return true;
         }
         for (const CachedTileSlot& slot : slots_) {
-            if (slot.valid && (slot.pendingDownload || slot.downloadInFlight)) {
+            if (slot.valid && (slot.pendingDownload || slot.bakedInCurrentUnsubmittedFrame)) {
                 return true;
             }
         }
@@ -104,10 +119,7 @@ class LiveMesoSurfaceTilePool final {
         MesoEvolutionRecipe compiledRecipe{};
         std::uint64_t lastUsedFrame = 0U;
         std::uint64_t activeGeneration = 0U;
-        std::uint64_t inFlightReadbackGeneration = 0U;
         SDL_GPUBuffer* readbackGpuBuffer = nullptr;
-        SDL_GPUTransferBuffer* readbackDownloadBuffer = nullptr;
-        SDL_GPUFence* readbackFence = nullptr;
         // Per 64x64 cell conservative envelope: x = minimumDeltaMeters, y = centerDeltaMeters,
         // z = maximumDeltaMeters, w = centerSignedElevationMeters.
         std::array<glm::vec4, liveMesoReadbackDimension * liveMesoReadbackDimension> cpuElevationEnvelope64x64{};
@@ -116,13 +128,26 @@ class LiveMesoSurfaceTilePool final {
         bool hasSubaerialEvolution = false;
         bool hasCpuElevation = false;
         bool hasGpuReadback = false;
+        bool bakedInCurrentUnsubmittedFrame = false;
         bool pendingDownload = false;
-        bool downloadInFlight = false;
+    };
+
+    struct PendingTileReadbackEntry {
+        std::uint32_t tileSlotIndex = 0U;
+        std::uint64_t expectedGeneration = 0U;
+    };
+
+    struct AsyncReadbackRingSlot {
+        SDL_GPUTransferBuffer* downloadTransferBuffer = nullptr;
+        SDL_GPUFence* pendingFence = nullptr;
+        std::array<PendingTileReadbackEntry, liveMesoTileSlotCount> entries{};
+        std::uint32_t entryCount = 0U;
+        bool inFlight = false;
     };
 
     [[nodiscard]] bool ensurePlanetaryGpuResourcesInitialized() noexcept;
-    void pollCompletedReadbacks() noexcept;
-    void harvestReadbackSlot(CachedTileSlot& slot) noexcept;
+    void harvestReadbackRingSlot(AsyncReadbackRingSlot& ringSlot) noexcept;
+    void refreshReadbackInFlightTelemetry() noexcept;
     void seedCpuElevationCacheFromGrid(CachedTileSlot& slot, const PlanetaryMesoSeedGrid& seedGrid) const noexcept;
     [[nodiscard]] bool sampleCpuEnvelopeChannel(double chartEastMeters, double chartSouthMeters, int channelIndex,
                                                 double& valueOut) const noexcept;
@@ -168,6 +193,9 @@ class LiveMesoSurfaceTilePool final {
     SDL_GPUTransferBuffer* dirtyClipmapBitmaskTransferBuffer_ = nullptr;
 
     std::array<CachedTileSlot, liveMesoTileSlotCount> slots_{};
+    std::array<AsyncReadbackRingSlot, liveMesoAsyncReadbackRingSlotCount> readbackRingSlots_{};
+    std::uint32_t nextReadbackRingSlotIndex_ = 0U;
+    asyncReadback::AsyncGpuReadbackRingTelemetry readbackTelemetry_{};
     std::array<std::uint32_t, liveMesoTileSlotCount> activeQuadrantSlotIndices_{0xFFFFFFFFU, 0xFFFFFFFFU, 0xFFFFFFFFU,
                                                                                 0xFFFFFFFFU};
     std::int32_t activeSplitEastIndex_ = 0;
@@ -181,7 +209,6 @@ class LiveMesoSurfaceTilePool final {
     bool initialized_ = false;
     bool planetaryResourcesAllocated_ = false;
     bool active_ = false;
-    bool queuedBlockingReadbackSync_ = false;
 };
 
 } // namespace derivean::terrain::meso_evolution

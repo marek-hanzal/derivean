@@ -70,6 +70,10 @@ class SparseSignedDistanceRenderer final {
 
     void finishSubmission(bool wasSubmitted) noexcept;
 
+    void pollCompletedReadbacks() noexcept {
+        collisionBubbleController_.pollCompletedReadbacks();
+    }
+
     [[nodiscard]] bool isSupported() const noexcept {
         return supported_ && device_ != nullptr;
     }
@@ -149,6 +153,14 @@ class SparseSignedDistanceRenderer final {
     [[nodiscard]] std::shared_ptr<const engine::surfaceExplorer::LocalSignedDistanceCollisionField>
     latestCollisionField() const noexcept {
         return collisionBubbleController_.latestCollisionField();
+    }
+
+    [[nodiscard]] bool hasPendingCollisionReadback() const noexcept {
+        return collisionBubbleController_.hasInFlightReadback();
+    }
+
+    [[nodiscard]] terrain::asyncReadback::AsyncGpuReadbackRingTelemetry collisionReadbackTelemetry() const noexcept {
+        return collisionBubbleController_.readbackTelemetry();
     }
 
     [[nodiscard]] const terrain::sparseSdf::SparseSdfBrickPoolState& brickPoolState() const noexcept {

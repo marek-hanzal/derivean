@@ -45,6 +45,7 @@ constexpr GpuContractSuite suites[]{
     {"sdf-global-illumination", "sdfGlobalIllumination", runDeviceContract<verifySdfGlobalIlluminationGpu>},
     {"terrain-polish", "terrainPolish", runDeviceContract<verifyTerrainPolishGpu>},
     {"live-meso-integration", "liveMesoIntegration", runDeviceContract<verifyLiveMesoPlanetIntegrationGpu>},
+    {"async-jolt-dma", "asyncJoltDma", runDeviceContract<verifyAsyncJoltDmaReadbackGpu>},
     {"surface-anchor-slots", "surfaceAnchorSlots", runDeviceContract<verifySurfaceAnchorSlotsGpu>},
     {"material-inventory", "materialInventory", runDeviceContract<verifyMaterialInventoryGpu>},
     {"performance-benchmark-gate", "performanceBenchmarkGate", runDeviceContract<verifyPerformanceBenchmarkGate>},

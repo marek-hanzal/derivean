@@ -34,6 +34,9 @@ inline constexpr std::uint32_t liveMesoClipmapDirtyBitmaskWordCount =
     (liveMesoClipmapAffectedRingCount * 128U * 128U + 31U) / 32U;
 inline constexpr std::uint32_t liveMesoReadbackBufferBytes =
     liveMesoReadbackDimension * liveMesoReadbackDimension * 16U;
+inline constexpr std::uint32_t liveMesoAsyncReadbackRingSlotCount = 3U;
+inline constexpr std::uint32_t liveMesoAsyncReadbackRingBufferBytes =
+    liveMesoTileSlotCount * liveMesoReadbackBufferBytes;
 inline constexpr std::uint32_t liveMesoDirtyBitmaskBufferBytes = liveMesoClipmapDirtyBitmaskWordCount * 4U;
 inline constexpr std::uint32_t liveMesoSeedElevationUploadBytes =
     liveMesoSeedGridDimension * liveMesoSeedGridDimension * 4U;

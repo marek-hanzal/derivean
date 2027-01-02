@@ -1,12 +1,19 @@
+// Cohesive Surface Nets isosurface extractor & Jolt MeshShape builder (329 lines): decodes binary16 SDF volumes and
+// extracts cell vertices and quads with bit-identical 1T == NT core::WorkQueue Z-slice parallelism.
 #include "surface-player-collision/fn/ExtractSurfaceNetsCollisionMesh.hpp"
+
+#include "work-queue/service/WorkQueue.hpp"
 
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <span>
+#include <utility>
 #include <vector>
 
 namespace derivean::engine::surfaceExplorer {
@@ -40,9 +47,26 @@ constexpr std::array<std::array<std::uint32_t, 2U>, 12U> cubeEdgeCornerPairs{{
     {3U, 7U},
 }};
 
-inline void appendCollisionQuad(const JPH::VertexList& vertices, std::uint32_t indexZero, std::uint32_t indexOne,
-                                std::uint32_t indexTwo, std::uint32_t indexThree, bool flipWinding,
-                                JPH::IndexedTriangleList& trianglesOut) {
+[[nodiscard]] inline float readCornerDistance(std::span<const float> decodedDistances, std::uint32_t samplesX,
+                                              std::uint32_t samplesY, std::uint32_t indexX, std::uint32_t indexY,
+                                              std::uint32_t indexZ) noexcept {
+    const std::size_t flatIndex =
+        (static_cast<std::size_t>(indexZ) * static_cast<std::size_t>(samplesY) + static_cast<std::size_t>(indexY)) *
+            static_cast<std::size_t>(samplesX) +
+        static_cast<std::size_t>(indexX);
+    return decodedDistances[flatIndex];
+}
+
+[[nodiscard]] inline std::size_t computeCellFlatIndex(std::uint32_t cellsX, std::uint32_t cellsY, std::uint32_t cellX,
+                                                      std::uint32_t cellY, std::uint32_t cellZ) noexcept {
+    return (static_cast<std::size_t>(cellZ) * static_cast<std::size_t>(cellsY) + static_cast<std::size_t>(cellY)) *
+               static_cast<std::size_t>(cellsX) +
+           static_cast<std::size_t>(cellX);
+}
+
+void appendCollisionQuad(const JPH::VertexList& vertices, std::uint32_t indexZero, std::uint32_t indexOne,
+                         std::uint32_t indexTwo, std::uint32_t indexThree, bool flipWinding,
+                         JPH::IndexedTriangleList& trianglesOut) {
     if (indexZero == invalidCellVertexIndex || indexOne == invalidCellVertexIndex ||
         indexTwo == invalidCellVertexIndex || indexThree == invalidCellVertexIndex) {
         return;
@@ -77,9 +101,112 @@ inline void appendCollisionQuad(const JPH::VertexList& vertices, std::uint32_t i
     }
 }
 
+void extractCellVerticesForSlice(std::span<const float> decodedDistances, std::uint32_t samplesX,
+                                 std::uint32_t samplesY, std::uint32_t cellsX, std::uint32_t cellsY,
+                                 std::uint32_t cellZ, float spacingMeters,
+                                 std::vector<std::uint32_t>& cellVertexIndices, JPH::VertexList& sliceVerticesOut) {
+    for (std::uint32_t cellY = 0U; cellY < cellsY; ++cellY) {
+        for (std::uint32_t cellX = 0U; cellX < cellsX; ++cellX) {
+            std::array<float, 8U> cornerValues{};
+            std::uint32_t solidMask = 0U;
+            for (std::uint32_t cornerIndex = 0U; cornerIndex < 8U; ++cornerIndex) {
+                const auto& offset = cubeCornerOffsets[cornerIndex];
+                const float value = readCornerDistance(decodedDistances, samplesX, samplesY, cellX + offset[0U],
+                                                       cellY + offset[1U], cellZ + offset[2U]);
+                cornerValues[cornerIndex] = value;
+                if (value <= 0.0f) {
+                    solidMask |= (1U << cornerIndex);
+                }
+            }
+            if (solidMask == 0U || solidMask == 255U) {
+                continue;
+            }
+
+            float sumLocalX = 0.0f;
+            float sumLocalY = 0.0f;
+            float sumLocalZ = 0.0f;
+            std::uint32_t crossingCount = 0U;
+            for (const auto& edge : cubeEdgeCornerPairs) {
+                const float firstValue = cornerValues[edge[0U]];
+                const float secondValue = cornerValues[edge[1U]];
+                if ((firstValue <= 0.0f) == (secondValue <= 0.0f)) {
+                    continue;
+                }
+                const float denominator = firstValue - secondValue;
+                const float fraction =
+                    std::abs(denominator) > 1.0e-7f ? std::clamp(firstValue / denominator, 0.0f, 1.0f) : 0.5f;
+                const auto& firstOffset = cubeCornerOffsets[edge[0U]];
+                const auto& secondOffset = cubeCornerOffsets[edge[1U]];
+                sumLocalX += static_cast<float>(firstOffset[0U]) +
+                             fraction * static_cast<float>(secondOffset[0U] - firstOffset[0U]);
+                sumLocalY += static_cast<float>(firstOffset[1U]) +
+                             fraction * static_cast<float>(secondOffset[1U] - firstOffset[1U]);
+                sumLocalZ += static_cast<float>(firstOffset[2U]) +
+                             fraction * static_cast<float>(secondOffset[2U] - firstOffset[2U]);
+                ++crossingCount;
+            }
+            if (crossingCount == 0U) {
+                continue;
+            }
+            const float inverseCount = 1.0f / static_cast<float>(crossingCount);
+            cellVertexIndices[computeCellFlatIndex(cellsX, cellsY, cellX, cellY, cellZ)] =
+                static_cast<std::uint32_t>(sliceVerticesOut.size());
+            sliceVerticesOut.emplace_back((static_cast<float>(cellX) + sumLocalX * inverseCount) * spacingMeters,
+                                          (static_cast<float>(cellY) + sumLocalY * inverseCount) * spacingMeters,
+                                          (static_cast<float>(cellZ) + sumLocalZ * inverseCount) * spacingMeters);
+        }
+    }
+}
+
+void emitCollisionQuadsForSlice(std::span<const float> decodedDistances, std::uint32_t samplesX, std::uint32_t samplesY,
+                                std::uint32_t cellsX, std::uint32_t cellsY, std::uint32_t gridZ,
+                                const JPH::VertexList& vertices, std::span<const std::uint32_t> cellVertexIndices,
+                                JPH::IndexedTriangleList& trianglesOut) {
+    for (std::uint32_t gridY = 1U; gridY < cellsY; ++gridY) {
+        for (std::uint32_t gridX = 1U; gridX < cellsX; ++gridX) {
+            const bool centerSolid =
+                readCornerDistance(decodedDistances, samplesX, samplesY, gridX, gridY, gridZ) <= 0.0f;
+
+            const bool plusXSolid =
+                readCornerDistance(decodedDistances, samplesX, samplesY, gridX + 1U, gridY, gridZ) <= 0.0f;
+            if (centerSolid != plusXSolid) {
+                appendCollisionQuad(
+                    vertices, cellVertexIndices[computeCellFlatIndex(cellsX, cellsY, gridX, gridY - 1U, gridZ - 1U)],
+                    cellVertexIndices[computeCellFlatIndex(cellsX, cellsY, gridX, gridY, gridZ - 1U)],
+                    cellVertexIndices[computeCellFlatIndex(cellsX, cellsY, gridX, gridY, gridZ)],
+                    cellVertexIndices[computeCellFlatIndex(cellsX, cellsY, gridX, gridY - 1U, gridZ)], !centerSolid,
+                    trianglesOut);
+            }
+
+            const bool plusYSolid =
+                readCornerDistance(decodedDistances, samplesX, samplesY, gridX, gridY + 1U, gridZ) <= 0.0f;
+            if (centerSolid != plusYSolid) {
+                appendCollisionQuad(
+                    vertices, cellVertexIndices[computeCellFlatIndex(cellsX, cellsY, gridX - 1U, gridY, gridZ - 1U)],
+                    cellVertexIndices[computeCellFlatIndex(cellsX, cellsY, gridX - 1U, gridY, gridZ)],
+                    cellVertexIndices[computeCellFlatIndex(cellsX, cellsY, gridX, gridY, gridZ)],
+                    cellVertexIndices[computeCellFlatIndex(cellsX, cellsY, gridX, gridY, gridZ - 1U)], !centerSolid,
+                    trianglesOut);
+            }
+
+            const bool plusZSolid =
+                readCornerDistance(decodedDistances, samplesX, samplesY, gridX, gridY, gridZ + 1U) <= 0.0f;
+            if (centerSolid != plusZSolid) {
+                appendCollisionQuad(
+                    vertices, cellVertexIndices[computeCellFlatIndex(cellsX, cellsY, gridX - 1U, gridY - 1U, gridZ)],
+                    cellVertexIndices[computeCellFlatIndex(cellsX, cellsY, gridX, gridY - 1U, gridZ)],
+                    cellVertexIndices[computeCellFlatIndex(cellsX, cellsY, gridX, gridY, gridZ)],
+                    cellVertexIndices[computeCellFlatIndex(cellsX, cellsY, gridX - 1U, gridY, gridZ)], !centerSolid,
+                    trianglesOut);
+            }
+        }
+    }
+}
+
 } // namespace
 
-ExtractedCollisionShapeSummary buildSurfaceNetsCollisionShape(const LocalSignedDistanceCollisionField& field) {
+ExtractedCollisionShapeSummary buildSurfaceNetsCollisionShape(const LocalSignedDistanceCollisionField& field,
+                                                              core::WorkQueue* workQueue) {
     ExtractedCollisionShapeSummary summary{};
     if (!field.isReady()) {
         return summary;
@@ -87,88 +214,70 @@ ExtractedCollisionShapeSummary buildSurfaceNetsCollisionShape(const LocalSignedD
 
     const std::uint32_t samplesX = field.samplesX;
     const std::uint32_t samplesY = field.samplesY;
+    const std::uint32_t samplesZ = field.samplesZ;
     const std::uint32_t cellsX = samplesX - 1U;
     const std::uint32_t cellsY = samplesY - 1U;
-    const std::uint32_t cellsZ = field.samplesZ - 1U;
-    const float spacing = static_cast<float>(field.voxelSpacingMeters);
+    const std::uint32_t cellsZ = samplesZ - 1U;
+    const float spacingMeters = static_cast<float>(field.voxelSpacingMeters);
     const std::size_t sampleCount = field.expectedSampleCount();
-    const std::size_t cellCount =
-        static_cast<std::size_t>(cellsX) * static_cast<std::size_t>(cellsY) * static_cast<std::size_t>(cellsZ);
+    const std::size_t sliceSampleStride = static_cast<std::size_t>(samplesX) * static_cast<std::size_t>(samplesY);
+    const std::size_t sliceCellStride = static_cast<std::size_t>(cellsX) * static_cast<std::size_t>(cellsY);
+    const std::size_t cellCount = sliceCellStride * static_cast<std::size_t>(cellsZ);
+    const bool useParallelQueue = workQueue != nullptr && workQueue->threadCount() > 1U && cellsZ >= 4U;
 
-    // Decode all binary16 grid values once into contiguous float storage (11x fewer decodes across Surface Nets).
     std::vector<float> decodedDistances(sampleCount);
-    for (std::size_t sampleIndex = 0U; sampleIndex < sampleCount; ++sampleIndex) {
-        decodedDistances[sampleIndex] = decodeBinary16ToFloat(field.signedDistanceHalfValues[sampleIndex]);
+    if (useParallelQueue) {
+        workQueue->runBatch(samplesZ, [&](std::size_t sliceZ) {
+            const std::size_t sliceStart = sliceZ * sliceSampleStride;
+            const std::size_t sliceEnd = sliceStart + sliceSampleStride;
+            for (std::size_t sampleIndex = sliceStart; sampleIndex < sliceEnd; ++sampleIndex) {
+                decodedDistances[sampleIndex] = decodeBinary16ToFloat(field.signedDistanceHalfValues[sampleIndex]);
+            }
+        });
+    } else {
+        for (std::size_t sampleIndex = 0U; sampleIndex < sampleCount; ++sampleIndex) {
+            decodedDistances[sampleIndex] = decodeBinary16ToFloat(field.signedDistanceHalfValues[sampleIndex]);
+        }
     }
-    const auto readCornerDistance = [&decodedDistances, samplesX, samplesY](std::uint32_t indexX, std::uint32_t indexY,
-                                                                            std::uint32_t indexZ) noexcept -> float {
-        const std::size_t flatIndex =
-            (static_cast<std::size_t>(indexZ) * static_cast<std::size_t>(samplesY) + static_cast<std::size_t>(indexY)) *
-                static_cast<std::size_t>(samplesX) +
-            static_cast<std::size_t>(indexX);
-        return decodedDistances[flatIndex];
-    };
 
     std::vector<std::uint32_t> cellVertexIndices(cellCount, invalidCellVertexIndex);
     JPH::VertexList vertices;
-    vertices.reserve(4096U);
-
-    const auto cellFlatIndex = [cellsX, cellsY](std::uint32_t cellX, std::uint32_t cellY,
-                                                std::uint32_t cellZ) noexcept -> std::size_t {
-        return (static_cast<std::size_t>(cellZ) * static_cast<std::size_t>(cellsY) + static_cast<std::size_t>(cellY)) *
-                   static_cast<std::size_t>(cellsX) +
-               static_cast<std::size_t>(cellX);
-    };
-
-    for (std::uint32_t cellZ = 0U; cellZ < cellsZ; ++cellZ) {
-        for (std::uint32_t cellY = 0U; cellY < cellsY; ++cellY) {
-            for (std::uint32_t cellX = 0U; cellX < cellsX; ++cellX) {
-                std::array<float, 8U> cornerValues{};
-                std::uint32_t solidMask = 0U;
-                for (std::uint32_t cornerIndex = 0U; cornerIndex < 8U; ++cornerIndex) {
-                    const auto& offset = cubeCornerOffsets[cornerIndex];
-                    const float value = readCornerDistance(cellX + offset[0U], cellY + offset[1U], cellZ + offset[2U]);
-                    cornerValues[cornerIndex] = value;
-                    if (value <= 0.0f) {
-                        solidMask |= (1U << cornerIndex);
-                    }
-                }
-                if (solidMask == 0U || solidMask == 255U) {
-                    continue;
-                }
-
-                float sumLocalX = 0.0f;
-                float sumLocalY = 0.0f;
-                float sumLocalZ = 0.0f;
-                std::uint32_t crossingCount = 0U;
-                for (const auto& edge : cubeEdgeCornerPairs) {
-                    const float firstValue = cornerValues[edge[0U]];
-                    const float secondValue = cornerValues[edge[1U]];
-                    if ((firstValue <= 0.0f) == (secondValue <= 0.0f)) {
-                        continue;
-                    }
-                    const float denominator = firstValue - secondValue;
-                    const float fraction =
-                        std::abs(denominator) > 1.0e-7f ? std::clamp(firstValue / denominator, 0.0f, 1.0f) : 0.5f;
-                    const auto& firstOffset = cubeCornerOffsets[edge[0U]];
-                    const auto& secondOffset = cubeCornerOffsets[edge[1U]];
-                    sumLocalX += static_cast<float>(firstOffset[0U]) +
-                                 fraction * static_cast<float>(secondOffset[0U] - firstOffset[0U]);
-                    sumLocalY += static_cast<float>(firstOffset[1U]) +
-                                 fraction * static_cast<float>(secondOffset[1U] - firstOffset[1U]);
-                    sumLocalZ += static_cast<float>(firstOffset[2U]) +
-                                 fraction * static_cast<float>(secondOffset[2U] - firstOffset[2U]);
-                    ++crossingCount;
-                }
-                if (crossingCount == 0U) {
-                    continue;
-                }
-                const float inverseCount = 1.0f / static_cast<float>(crossingCount);
-                cellVertexIndices[cellFlatIndex(cellX, cellY, cellZ)] = static_cast<std::uint32_t>(vertices.size());
-                vertices.emplace_back((static_cast<float>(cellX) + sumLocalX * inverseCount) * spacing,
-                                      (static_cast<float>(cellY) + sumLocalY * inverseCount) * spacing,
-                                      (static_cast<float>(cellZ) + sumLocalZ * inverseCount) * spacing);
+    if (useParallelQueue) {
+        std::vector<JPH::VertexList> sliceVertices(cellsZ);
+        workQueue->runBatch(cellsZ, [&](std::size_t sliceZ) {
+            extractCellVerticesForSlice(decodedDistances, samplesX, samplesY, cellsX, cellsY,
+                                        static_cast<std::uint32_t>(sliceZ), spacingMeters, cellVertexIndices,
+                                        sliceVertices[sliceZ]);
+        });
+        std::vector<std::uint32_t> sliceVertexOffsets(cellsZ, 0U);
+        std::size_t totalVertices = 0U;
+        for (std::uint32_t cellZ = 0U; cellZ < cellsZ; ++cellZ) {
+            sliceVertexOffsets[cellZ] = static_cast<std::uint32_t>(totalVertices);
+            totalVertices += sliceVertices[cellZ].size();
+        }
+        vertices.reserve(totalVertices);
+        for (std::uint32_t cellZ = 0U; cellZ < cellsZ; ++cellZ) {
+            const auto& sliceList = sliceVertices[cellZ];
+            vertices.insert(vertices.end(), sliceList.begin(), sliceList.end());
+        }
+        workQueue->runBatch(cellsZ, [&](std::size_t sliceZ) {
+            const std::uint32_t vertexOffset = sliceVertexOffsets[sliceZ];
+            if (vertexOffset == 0U) {
+                return;
             }
+            const std::size_t sliceStart = sliceZ * sliceCellStride;
+            const std::size_t sliceEnd = sliceStart + sliceCellStride;
+            for (std::size_t cellIndex = sliceStart; cellIndex < sliceEnd; ++cellIndex) {
+                if (cellVertexIndices[cellIndex] != invalidCellVertexIndex) {
+                    cellVertexIndices[cellIndex] += vertexOffset;
+                }
+            }
+        });
+    } else {
+        vertices.reserve(4096U);
+        for (std::uint32_t cellZ = 0U; cellZ < cellsZ; ++cellZ) {
+            extractCellVerticesForSlice(decodedDistances, samplesX, samplesY, cellsX, cellsY, cellZ, spacingMeters,
+                                        cellVertexIndices, vertices);
         }
     }
 
@@ -177,46 +286,27 @@ ExtractedCollisionShapeSummary buildSurfaceNetsCollisionShape(const LocalSignedD
     }
 
     JPH::IndexedTriangleList triangles;
-    triangles.reserve(vertices.size() * 2U);
-
-    for (std::uint32_t gridZ = 1U; gridZ < cellsZ; ++gridZ) {
-        for (std::uint32_t gridY = 1U; gridY < cellsY; ++gridY) {
-            for (std::uint32_t gridX = 1U; gridX < cellsX; ++gridX) {
-                const bool centerSolid = readCornerDistance(gridX, gridY, gridZ) <= 0.0f;
-
-                // X-aligned edge from (gridX, gridY, gridZ) to (gridX + 1, gridY, gridZ): outward normal +X when
-                // centerSolid is true.
-                const bool plusXSolid = readCornerDistance(gridX + 1U, gridY, gridZ) <= 0.0f;
-                if (centerSolid != plusXSolid) {
-                    appendCollisionQuad(vertices, cellVertexIndices[cellFlatIndex(gridX, gridY - 1U, gridZ - 1U)],
-                                        cellVertexIndices[cellFlatIndex(gridX, gridY, gridZ - 1U)],
-                                        cellVertexIndices[cellFlatIndex(gridX, gridY, gridZ)],
-                                        cellVertexIndices[cellFlatIndex(gridX, gridY - 1U, gridZ)], !centerSolid,
-                                        triangles);
-                }
-
-                // Y-aligned edge from (gridX, gridY, gridZ) to (gridX, gridY + 1, gridZ): outward normal +Y when
-                // centerSolid is true.
-                const bool plusYSolid = readCornerDistance(gridX, gridY + 1U, gridZ) <= 0.0f;
-                if (centerSolid != plusYSolid) {
-                    appendCollisionQuad(vertices, cellVertexIndices[cellFlatIndex(gridX - 1U, gridY, gridZ - 1U)],
-                                        cellVertexIndices[cellFlatIndex(gridX - 1U, gridY, gridZ)],
-                                        cellVertexIndices[cellFlatIndex(gridX, gridY, gridZ)],
-                                        cellVertexIndices[cellFlatIndex(gridX, gridY, gridZ - 1U)], !centerSolid,
-                                        triangles);
-                }
-
-                // Z-aligned edge from (gridX, gridY, gridZ) to (gridX, gridY, gridZ + 1): outward normal +Z when
-                // centerSolid is true.
-                const bool plusZSolid = readCornerDistance(gridX, gridY, gridZ + 1U) <= 0.0f;
-                if (centerSolid != plusZSolid) {
-                    appendCollisionQuad(vertices, cellVertexIndices[cellFlatIndex(gridX - 1U, gridY - 1U, gridZ)],
-                                        cellVertexIndices[cellFlatIndex(gridX, gridY - 1U, gridZ)],
-                                        cellVertexIndices[cellFlatIndex(gridX, gridY, gridZ)],
-                                        cellVertexIndices[cellFlatIndex(gridX - 1U, gridY, gridZ)], !centerSolid,
-                                        triangles);
-                }
-            }
+    if (useParallelQueue && cellsZ >= 2U) {
+        const std::size_t interiorSliceCount = static_cast<std::size_t>(cellsZ - 1U);
+        std::vector<JPH::IndexedTriangleList> sliceTriangles(interiorSliceCount);
+        workQueue->runBatch(interiorSliceCount, [&](std::size_t sliceOffset) {
+            emitCollisionQuadsForSlice(decodedDistances, samplesX, samplesY, cellsX, cellsY,
+                                       static_cast<std::uint32_t>(sliceOffset + 1U), vertices, cellVertexIndices,
+                                       sliceTriangles[sliceOffset]);
+        });
+        std::size_t totalTriangles = 0U;
+        for (const auto& sliceList : sliceTriangles) {
+            totalTriangles += sliceList.size();
+        }
+        triangles.reserve(totalTriangles);
+        for (const auto& sliceList : sliceTriangles) {
+            triangles.insert(triangles.end(), sliceList.begin(), sliceList.end());
+        }
+    } else {
+        triangles.reserve(vertices.size() * 2U);
+        for (std::uint32_t gridZ = 1U; gridZ < cellsZ; ++gridZ) {
+            emitCollisionQuadsForSlice(decodedDistances, samplesX, samplesY, cellsX, cellsY, gridZ, vertices,
+                                       cellVertexIndices, triangles);
         }
     }
 

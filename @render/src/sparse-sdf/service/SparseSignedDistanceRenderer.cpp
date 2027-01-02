@@ -1,4 +1,4 @@
-// Cohesive GPU Sparse 3D SDF renderer service (358 lines): coordinates toroidal ColumnContextClipmap updates,
+// Cohesive GPU Sparse 3D SDF renderer service (361 lines): coordinates toroidal ColumnContextClipmap updates,
 // 4-ring brick atlas baking, raymarch visibility dispatch, and 288 KiB collision bubble readback lifecycle.
 #include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
 
@@ -291,7 +291,7 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(
         collisionBubbleController_.requestRefreshIfNeeded(bubbleRequest.centerChartMeters, explorer.up, explorer.east,
                                                           planetRadiusMeters, nextIdentity.sourceMatterRevision,
                                                           bubbleRequest.collisionOverlayRevision,
-                                                          bubbleRequest.requireImmediateSync);
+                                                          bubbleRequest.forceAsynchronousRefresh);
     }
 
     lastBakeEncodeMilliseconds_ =
@@ -337,6 +337,9 @@ bool SparseSignedDistanceRenderer::recordConeLightingPass(
 }
 
 void SparseSignedDistanceRenderer::finishSubmission(bool wasSubmitted) noexcept {
+    if (wasSubmitted) {
+        collisionBubbleController_.pollCompletedReadbacks();
+    }
     if (wasSubmitted && hasValidClipmapForCurrentFrame_) {
         collisionBubbleController_.dispatchQueuedReadbackAfterSubmit(
             activeGridUniforms_, gpuResources_.columnContextClipmapBuffer, gpuResources_.stackRecipesBuffer,

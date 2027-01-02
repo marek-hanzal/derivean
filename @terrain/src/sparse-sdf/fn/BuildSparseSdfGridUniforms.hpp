@@ -166,7 +166,7 @@ namespace derivean::terrain::sparseSdf::detail {
 struct CollisionBubbleRefreshRequest {
     glm::vec3 centerChartMeters{0.0f, 0.0f, 0.0f};
     std::uint64_t collisionOverlayRevision = 0U;
-    bool requireImmediateSync = false;
+    bool forceAsynchronousRefresh = false;
 };
 
 [[nodiscard]] inline CollisionBubbleRefreshRequest planCollisionBubbleRefreshRequest(
@@ -223,9 +223,9 @@ struct CollisionBubbleRefreshRequest {
     return CollisionBubbleRefreshRequest{
         .centerChartMeters = collisionBubbleCenterMeters,
         .collisionOverlayRevision = collisionOverlayRevision,
-        .requireImmediateSync = !allowProgressiveStreaming ||
-                                (!explorer.flying && (identityChanged || !latestFieldCoversPlayer)) ||
-                                needsInitialFlightBubble,
+        .forceAsynchronousRefresh = !allowProgressiveStreaming ||
+                                    (!explorer.flying && (identityChanged || !latestFieldCoversPlayer)) ||
+                                    needsInitialFlightBubble,
     };
 }
 

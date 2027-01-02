@@ -1,5 +1,6 @@
 #pragma once
 
+#include "surface-player-collision/schema/AsyncCollisionMeshTelemetry.hpp"
 #include "surface-player-collision/schema/LocalSignedDistanceCollisionField.hpp"
 #include "surface-player-collision/schema/SurfacePlayerCollisionResult.hpp"
 
@@ -15,11 +16,12 @@ namespace derivean::engine::surfaceExplorer {
 struct SurfaceExplorer;
 struct SurfaceRelief;
 
-// Owns the Jolt CharacterVirtual cylinder and either the GPU-downloaded 288 KiB local signed-distance Surface Nets
-// collision mesh or the 2.5D SurfaceRelief fallback collision patch (headless/non-GPU runs only).
+// Owns the Jolt CharacterVirtual cylinder, an off-thread AsyncCollisionMeshShapeBuilder, and either the
+// GPU-downloaded 288 KiB local signed-distance Surface Nets collision mesh (swapped O(1) into JoltBodyPool) or the
+// 2.5D SurfaceRelief fallback collision patch (headless/non-GPU runs only).
 class SurfacePlayerCollision {
   public:
-    SurfacePlayerCollision();
+    explicit SurfacePlayerCollision(core::WorkQueue* dedicatedAsyncWorkQueue = nullptr);
     ~SurfacePlayerCollision();
     SurfacePlayerCollision(const SurfacePlayerCollision&) = delete;
     SurfacePlayerCollision& operator=(const SurfacePlayerCollision&) = delete;
@@ -29,6 +31,8 @@ class SurfacePlayerCollision {
     [[nodiscard]] bool authoritativeGpuCollisionMode() const noexcept;
     void setLocalSignedDistanceField(std::shared_ptr<const LocalSignedDistanceCollisionField> field) noexcept;
     [[nodiscard]] std::shared_ptr<const LocalSignedDistanceCollisionField> localSignedDistanceField() const noexcept;
+    void pollCompletedAsyncMeshShapes() noexcept;
+    [[nodiscard]] AsyncCollisionMeshTelemetry asyncCollisionMeshTelemetry() const noexcept;
     void deactivateVolumetricTerrainCollision() noexcept;
     [[nodiscard]] bool hasActiveVolumetricTerrainCollision() const noexcept;
     [[nodiscard]] std::uint64_t terrainRebuildCount() const noexcept;

@@ -69,6 +69,12 @@ struct SurfaceFrameComparison {
                                                        &relief, options);
                               });
     renderer.finishSubmission(static_cast<bool>(frame));
+    if (frame && !options.allowProgressiveChunkStreaming &&
+        (renderer.liveMesoSurfaceTilePool().hasInFlightReadbacks() ||
+         renderer.sparseSignedDistanceRenderer().hasPendingCollisionReadback())) {
+        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        renderer.pollCompletedReadbacks();
+    }
     return frame;
 }
 
