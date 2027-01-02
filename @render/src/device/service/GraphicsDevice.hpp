@@ -2,6 +2,9 @@
 
 #include "device/schema/ShaderLoadSpecification.hpp"
 #include "resource/schema/EmbeddedComputePipelineSpecification.hpp"
+#include "string-identifier/schema/CompileTimeStringIdentifier.hpp"
+#include "string-identifier/schema/StringIdentifier.hpp"
+#include "string-identifier/schema/StringIdentifierHash.hpp"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_gpu.h>
@@ -9,8 +12,6 @@
 #include <cstdint>
 #include <functional>
 #include <mutex>
-#include <string>
-#include <string_view>
 #include <unordered_map>
 
 namespace derivean::render::device {
@@ -41,7 +42,11 @@ class GraphicsDevice {
         const terrain::EmbeddedComputePipelineSpecification& specification) const;
 
     SDL_GPUGraphicsPipeline* acquireCachedGraphicsPipeline(
-        std::string_view cacheName, SDL_GPUTextureFormat colorFormat,
+        engine::stringIdentifier::StringIdentifier cacheIdentifier, SDL_GPUTextureFormat colorFormat,
+        const std::function<SDL_GPUGraphicsPipeline*(SDL_GPUDevice*)>& pipelineBuilder) const;
+
+    SDL_GPUGraphicsPipeline* acquireCachedGraphicsPipeline(
+        engine::stringIdentifier::CompileTimeStringIdentifier cacheIdentifier, SDL_GPUTextureFormat colorFormat,
         const std::function<SDL_GPUGraphicsPipeline*(SDL_GPUDevice*)>& pipelineBuilder) const;
 
     SDL_GPUTexture* createTextureRgba8(const std::uint8_t* pixelData, std::uint32_t widthPixels,
@@ -96,8 +101,12 @@ class GraphicsDevice {
     std::uint32_t depthHeightPixels_ = 0;
 
     mutable std::mutex pipelineCacheMutex_;
-    mutable std::unordered_map<std::string, SDL_GPUGraphicsPipeline*> graphicsPipelineCache_;
-    mutable std::unordered_map<std::string, SDL_GPUComputePipeline*> computePipelineCache_;
+    mutable std::unordered_map<engine::stringIdentifier::StringIdentifier, SDL_GPUGraphicsPipeline*,
+                               engine::stringIdentifier::StringIdentifierHash>
+        graphicsPipelineCache_;
+    mutable std::unordered_map<engine::stringIdentifier::StringIdentifier, SDL_GPUComputePipeline*,
+                               engine::stringIdentifier::StringIdentifierHash>
+        computePipelineCache_;
 };
 
 } // namespace derivean::render::device

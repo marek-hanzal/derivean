@@ -1,11 +1,11 @@
 #include "planet-poi/fn/ProjectPointsOfInterest.hpp"
 
 #include "planet-view/fn/ProjectPlanetMapMarker.hpp"
+#include "string-identifier/fn/StringIdentifierOperations.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <string>
 #include <vector>
 
 namespace derivean::engine::planetPointOfInterest {
@@ -105,9 +105,14 @@ std::vector<PointOfInterestCluster> clusterProjectedPointsOfInterest(
         const double memberCount = static_cast<double>(cluster.memberIndices.size());
         cluster.screenHorizontalPixels = sumHorizontal / memberCount;
         cluster.screenVerticalPixels = sumVertical / memberCount;
-        const std::string& anchorIdentifier = catalog.pointsOfInterest[cluster.memberIndices.front()].stableIdentifier;
+        constexpr stringIdentifier::StringIdentifier clusterIdentifierPrefix =
+            stringIdentifier::makeCompileTimeStringIdentifier("cluster-");
+        const stringIdentifier::StringIdentifier anchorIdentifier =
+            catalog.pointsOfInterest[cluster.memberIndices.front()].stableIdentifier;
         cluster.stableIdentifier =
-            cluster.memberIndices.size() > 1U ? ("cluster-" + anchorIdentifier) : anchorIdentifier;
+            cluster.memberIndices.size() > 1U
+                ? stringIdentifier::combineStringIdentifiers(clusterIdentifierPrefix, anchorIdentifier)
+                : anchorIdentifier;
         clusters.push_back(std::move(cluster));
     }
 

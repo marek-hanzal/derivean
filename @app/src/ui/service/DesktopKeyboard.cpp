@@ -40,9 +40,9 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
             document_->Focus();
         } else if (mapOverlay_.bolidePopoverOpen) {
             closeBolidePopover();
-        } else if (!mapOverlay_.openPopoverPointIdentifier.empty()) {
+        } else if (mapOverlay_.openPopoverPointIdentifier.isValid()) {
             closePointOfInterestPopover();
-        } else if (!mapOverlay_.openArchetypePopoverPinIdentifier.empty()) {
+        } else if (mapOverlay_.openArchetypePopoverPinIdentifier.isValid()) {
             closeArchetypePopover();
         } else if (panelVisibility_.legendPanelVisible || panelVisibility_.mapLayersPanelVisible ||
                    panelVisibility_.archetypesPanelVisible) {

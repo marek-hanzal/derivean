@@ -1,8 +1,10 @@
-// Cohesive canonical catalog specimen descriptor table (562 lines): defines all 29 lookdev
+// Cohesive canonical catalog specimen descriptor table (619 lines): defines all 29 lookdev
 // turntable, material inventory showcase, and 10x10 km macro landscape presets, camera framing, and CLI lookup.
 #pragma once
 
 #include "specimen/schema/CatalogSpecimenDescriptor.hpp"
+#include "string-identifier/fn/StringIdentifierOperations.hpp"
+#include "string-identifier/schema/StringIdentifier.hpp"
 #include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 
 #include <array>
@@ -508,52 +510,107 @@ inline constexpr std::array<CatalogSpecimenDescriptor, catalogSpecimenCount> cat
     return catalogSpecimenTable[index < catalogSpecimenTable.size() ? index : 0U];
 }
 
+[[nodiscard]] constexpr std::optional<CatalogSpecimenKind> findCatalogSpecimenAliasByStringIdentifier(
+    engine::stringIdentifier::StringIdentifier identifier) noexcept {
+    using engine::stringIdentifier::makeCompileTimeStringIdentifier;
+    switch (identifier.value) {
+    case makeCompileTimeStringIdentifier("macro_mountain_range").value:
+    case makeCompileTimeStringIdentifier("alpine").value:
+        return CatalogSpecimenKind::MacroAlpineMassif;
+    case makeCompileTimeStringIdentifier("highlands").value:
+        return CatalogSpecimenKind::MacroErodedHighlands;
+    case makeCompileTimeStringIdentifier("tableland").value:
+        return CatalogSpecimenKind::MacroFaultedTableland;
+    case makeCompileTimeStringIdentifier("caldera").value:
+    case makeCompileTimeStringIdentifier("caldera_cone").value:
+    case makeCompileTimeStringIdentifier("stratocone").value:
+        return CatalogSpecimenKind::MacroCalderaCone;
+    case makeCompileTimeStringIdentifier("alluvial").value:
+    case makeCompileTimeStringIdentifier("fluvial").value:
+    case makeCompileTimeStringIdentifier("alluvial_basin").value:
+    case makeCompileTimeStringIdentifier("delta").value:
+        return CatalogSpecimenKind::MacroAlluvialBasin;
+    case makeCompileTimeStringIdentifier("coastal").value:
+    case makeCompileTimeStringIdentifier("headland").value:
+    case makeCompileTimeStringIdentifier("coastal_headland").value:
+    case makeCompileTimeStringIdentifier("cliffs").value:
+        return CatalogSpecimenKind::MacroCoastalHeadland;
+    case makeCompileTimeStringIdentifier("dunes").value:
+    case makeCompileTimeStringIdentifier("aeolian").value:
+    case makeCompileTimeStringIdentifier("aeolian_dunes").value:
+    case makeCompileTimeStringIdentifier("erg").value:
+        return CatalogSpecimenKind::MacroAeolianDunes;
+    case makeCompileTimeStringIdentifier("effusive").value:
+    case makeCompileTimeStringIdentifier("fissure").value:
+    case makeCompileTimeStringIdentifier("effusive_fissure").value:
+        return CatalogSpecimenKind::MacroEffusiveFissure;
+    case makeCompileTimeStringIdentifier("karst").value:
+    case makeCompileTimeStringIdentifier("dissolution").value:
+    case makeCompileTimeStringIdentifier("towers").value:
+    case makeCompileTimeStringIdentifier("soluble_towers").value:
+        return CatalogSpecimenKind::MacroSolubleTowers;
+    case makeCompileTimeStringIdentifier("exfoliation").value:
+    case makeCompileTimeStringIdentifier("dome").value:
+    case makeCompileTimeStringIdentifier("periglacial").value:
+    case makeCompileTimeStringIdentifier("exfoliation_dome").value:
+        return CatalogSpecimenKind::MacroExfoliationDome;
+    case makeCompileTimeStringIdentifier("alpine_gorge").value:
+    case makeCompileTimeStringIdentifier("gorge").value:
+    case makeCompileTimeStringIdentifier("bergsturz").value:
+    case makeCompileTimeStringIdentifier("alpine_fault_gorge").value:
+    case makeCompileTimeStringIdentifier("fault_gorge").value:
+        return CatalogSpecimenKind::MacroAlpineFaultGorge;
+    case makeCompileTimeStringIdentifier("foothills").value:
+    case makeCompileTimeStringIdentifier("hills").value:
+    case makeCompileTimeStringIdentifier("rolling_foothills").value:
+        return CatalogSpecimenKind::MacroRollingFoothills;
+    default:
+        return std::nullopt;
+    }
+}
+
+inline constexpr std::array<engine::stringIdentifier::StringIdentifier, catalogSpecimenCount>
+    catalogSpecimenStringIdentifiers = []() constexpr {
+        std::array<engine::stringIdentifier::StringIdentifier, catalogSpecimenCount> identifiers{};
+        for (std::size_t index = 0U; index < catalogSpecimenCount; ++index) {
+            identifiers[index] = engine::stringIdentifier::hashStringIdentifier(catalogSpecimenTable[index].identifier);
+        }
+        return identifiers;
+    }();
+
+static_assert(engine::stringIdentifier::verifyUniqueStringIdentifierTable(
+    catalogSpecimenTable,
+    [](const CatalogSpecimenDescriptor& descriptor) noexcept {
+        return engine::stringIdentifier::hashStringIdentifier(descriptor.identifier);
+    },
+    [](const CatalogSpecimenDescriptor& descriptor) noexcept {
+        return descriptor.identifier;
+    }));
+
+[[nodiscard]] constexpr std::optional<CatalogSpecimenKind> findCatalogSpecimenByStringIdentifier(
+    engine::stringIdentifier::StringIdentifier identifier) noexcept {
+    if (const auto aliasKind = findCatalogSpecimenAliasByStringIdentifier(identifier); aliasKind.has_value()) {
+        return aliasKind;
+    }
+    for (std::size_t index = 0U; index < catalogSpecimenCount; ++index) {
+        if (catalogSpecimenStringIdentifiers[index] == identifier) {
+            return catalogSpecimenTable[index].kind;
+        }
+    }
+    return std::nullopt;
+}
+
 [[nodiscard]] inline std::optional<CatalogSpecimenKind> findCatalogSpecimenByIdentifier(
     std::string_view identifier) noexcept {
-    if (identifier == "macro_mountain_range" || identifier == "alpine") {
-        return CatalogSpecimenKind::MacroAlpineMassif;
+    const engine::stringIdentifier::StringIdentifier targetIdentifier =
+        engine::stringIdentifier::hashStringIdentifier(identifier);
+    if (const auto aliasKind = findCatalogSpecimenAliasByStringIdentifier(targetIdentifier); aliasKind.has_value()) {
+        return aliasKind;
     }
-    if (identifier == "highlands") {
-        return CatalogSpecimenKind::MacroErodedHighlands;
-    }
-    if (identifier == "tableland") {
-        return CatalogSpecimenKind::MacroFaultedTableland;
-    }
-    if (identifier == "caldera" || identifier == "caldera_cone" || identifier == "stratocone") {
-        return CatalogSpecimenKind::MacroCalderaCone;
-    }
-    if (identifier == "alluvial" || identifier == "fluvial" || identifier == "alluvial_basin" ||
-        identifier == "delta") {
-        return CatalogSpecimenKind::MacroAlluvialBasin;
-    }
-    if (identifier == "coastal" || identifier == "headland" || identifier == "coastal_headland" ||
-        identifier == "cliffs") {
-        return CatalogSpecimenKind::MacroCoastalHeadland;
-    }
-    if (identifier == "dunes" || identifier == "aeolian" || identifier == "aeolian_dunes" || identifier == "erg") {
-        return CatalogSpecimenKind::MacroAeolianDunes;
-    }
-    if (identifier == "effusive" || identifier == "fissure" || identifier == "effusive_fissure") {
-        return CatalogSpecimenKind::MacroEffusiveFissure;
-    }
-    if (identifier == "karst" || identifier == "dissolution" || identifier == "towers" ||
-        identifier == "soluble_towers") {
-        return CatalogSpecimenKind::MacroSolubleTowers;
-    }
-    if (identifier == "exfoliation" || identifier == "dome" || identifier == "periglacial" ||
-        identifier == "exfoliation_dome") {
-        return CatalogSpecimenKind::MacroExfoliationDome;
-    }
-    if (identifier == "alpine_gorge" || identifier == "gorge" || identifier == "bergsturz" ||
-        identifier == "alpine_fault_gorge" || identifier == "fault_gorge") {
-        return CatalogSpecimenKind::MacroAlpineFaultGorge;
-    }
-    if (identifier == "foothills" || identifier == "hills" || identifier == "rolling_foothills") {
-        return CatalogSpecimenKind::MacroRollingFoothills;
-    }
-    for (const CatalogSpecimenDescriptor& descriptor : catalogSpecimenTable) {
-        if (descriptor.identifier == identifier) {
-            return descriptor.kind;
+    for (std::size_t index = 0U; index < catalogSpecimenCount; ++index) {
+        if (catalogSpecimenStringIdentifiers[index] == targetIdentifier &&
+            catalogSpecimenTable[index].identifier == identifier) {
+            return catalogSpecimenTable[index].kind;
         }
     }
     return std::nullopt;

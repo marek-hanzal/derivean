@@ -1,21 +1,26 @@
 #include "space-sky/fn/LoadEmbeddedSkyTexture.hpp"
 
 #include "resource/fn/EmbeddedResources.hpp"
+#include "string-identifier/fn/DebugStringIdentifierRegistry.hpp"
 
 #include <algorithm>
 #include <memory>
+#include <string>
 #include <webp/decode.h>
 
 namespace derivean::render::world {
 
-SDL_GPUTexture* loadEmbeddedSkyTexture(const device::GraphicsDevice& graphicsDevice, std::string_view resourcePath,
+SDL_GPUTexture* loadEmbeddedSkyTexture(const device::GraphicsDevice& graphicsDevice,
+                                       engine::stringIdentifier::CompileTimeStringIdentifier resourcePath,
                                        int maximumWidthPixels, std::size_t* allocatedByteCountOut) {
-    const auto resource = findEmbeddedRenderResource(resourcePath);
+    static_cast<void>(engine::stringIdentifier::registerDebugStringIdentifier(resourcePath));
+    const auto resource = findEmbeddedRenderResourceByIdentifier(resourcePath.identifier);
     WebPDecoderConfig configuration{};
     if (resource.isEmpty() || !WebPInitDecoderConfig(&configuration) ||
         WebPGetFeatures(resource.dataPointer, resource.byteCount, &configuration.input) != VP8_STATUS_OK) {
-        SDL_SetError("Invalid embedded WebP sky texture: %.*s", static_cast<int>(resourcePath.size()),
-                     resourcePath.data());
+        const std::string identifierText =
+            engine::stringIdentifier::formatDebugStringIdentifier(resourcePath.identifier);
+        SDL_SetError("Invalid embedded WebP sky texture: %s", identifierText.c_str());
         return nullptr;
     }
     const std::unique_ptr<WebPDecBuffer, decltype(&WebPFreeDecBuffer)> pixels(&configuration.output, WebPFreeDecBuffer);
@@ -27,8 +32,9 @@ SDL_GPUTexture* loadEmbeddedSkyTexture(const device::GraphicsDevice& graphicsDev
     }
     configuration.output.colorspace = MODE_RGBA;
     if (WebPDecode(resource.dataPointer, resource.byteCount, &configuration) != VP8_STATUS_OK) {
-        SDL_SetError("Could not decode embedded sky texture: %.*s", static_cast<int>(resourcePath.size()),
-                     resourcePath.data());
+        const std::string identifierText =
+            engine::stringIdentifier::formatDebugStringIdentifier(resourcePath.identifier);
+        SDL_SetError("Could not decode embedded sky texture: %s", identifierText.c_str());
         return nullptr;
     }
     SDL_GPUTexture* texture = graphicsDevice.createTextureRgba8(

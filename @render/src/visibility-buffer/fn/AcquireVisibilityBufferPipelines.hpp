@@ -3,10 +3,10 @@
 #include "device/service/GraphicsDevice.hpp"
 #include "hdr-bloom/constant/HdrBloomSettings.hpp"
 #include "planet-surface/fn/AcquireSurfaceDepthGraphicsPipeline.hpp"
+#include "string-identifier/schema/CompileTimeStringIdentifier.hpp"
 #include "visibility-buffer/constant/VisibilityBufferConstants.hpp"
 
 #include <SDL3/SDL_gpu.h>
-#include <string_view>
 
 namespace derivean::render::visibilityBuffer {
 
@@ -39,8 +39,9 @@ struct VisibilityBufferPipelineSet {
 };
 
 [[nodiscard]] inline SDL_GPUGraphicsPipeline* acquireVisibilityRasterPipeline(
-    const device::GraphicsDevice& graphicsDevice, std::string_view cacheIdentifier, std::string_view vertexResourcePath,
-    std::uint32_t vertexStorageBufferCount, std::string_view fragmentResourcePath, SDL_GPUCullMode cullMode) {
+    const device::GraphicsDevice& graphicsDevice, engine::stringIdentifier::CompileTimeStringIdentifier cacheIdentifier,
+    engine::stringIdentifier::CompileTimeStringIdentifier vertexResourcePath, std::uint32_t vertexStorageBufferCount,
+    engine::stringIdentifier::CompileTimeStringIdentifier fragmentResourcePath, SDL_GPUCullMode cullMode) {
     const device::ShaderLoadSpecification vertexSpecification{
         .resourcePath = vertexResourcePath,
         .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
@@ -57,8 +58,8 @@ struct VisibilityBufferPipelineSet {
 }
 
 [[nodiscard]] inline SDL_GPUGraphicsPipeline* acquireDeferredSurfaceShadingPipeline(
-    const device::GraphicsDevice& graphicsDevice, std::string_view cacheIdentifier,
-    SDL_GPUTextureFormat colorTargetFormat, std::string_view fragmentResourcePath,
+    const device::GraphicsDevice& graphicsDevice, engine::stringIdentifier::CompileTimeStringIdentifier cacheIdentifier,
+    SDL_GPUTextureFormat colorTargetFormat, engine::stringIdentifier::CompileTimeStringIdentifier fragmentResourcePath,
     std::uint32_t fragmentUniformBufferCount) {
     const device::ShaderLoadSpecification vertexSpecification{
         .resourcePath = "shader/visibility-buffer/DeferredFullscreen.vert",

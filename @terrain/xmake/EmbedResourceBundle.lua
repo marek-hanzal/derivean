@@ -5,7 +5,7 @@
 import("core.base.bytes")
 import("lib.detect.find_tool")
 
-local kBundleFormatVersion = "derivean-zstd-bundle-v2-level19-multiframe"
+local kBundleFormatVersion = "derivean-zstd-bundle-v3-level19-multiframe-string-id"
 local kCompressionLevel = 19
 local kEntryAlignmentBytes = 16
 local kMultiFrameThresholdBytes = 2 * 1024 * 1024
@@ -483,6 +483,7 @@ function generateEmbeddedResourceBundle(options)
         "// bundle-compressed-sha256=" .. newCompressedSha256,
         string.format("#include \"%s\"", options.headerInclude),
         "#include \"resource/service/EmbeddedResourceBundle.hpp\"",
+        "#include \"string-identifier/fn/StringIdentifierOperations.hpp\"",
         "#if defined(__clang__)",
         "#pragma clang diagnostic push",
         "#pragma clang diagnostic ignored \"-Wc23-extensions\"",
@@ -494,8 +495,8 @@ function generateEmbeddedResourceBundle(options)
     }
     for _, entry in ipairs(manifestEntries) do
         table.insert(lines, string.format(
-            "    {\"%s\", %dULL, %dULL, derivean::terrain::EmbeddedResourceFilterKind::%s},",
-            entry.key, entry.offset, entry.size, entry.filterKind))
+            "    {\"%s\", %dULL, %dULL, derivean::terrain::EmbeddedResourceFilterKind::%s, derivean::engine::stringIdentifier::makeCompileTimeStringIdentifier(\"%s\")},",
+            entry.key, entry.offset, entry.size, entry.filterKind, entry.key))
     end
     table.insert(lines, "};")
     table.insert(lines, "const derivean::terrain::EmbeddedResourceBundle& embeddedResourceBundle() noexcept {")
@@ -513,9 +514,16 @@ function generateEmbeddedResourceBundle(options)
         table.insert(lines, "    const derivean::terrain::EmbeddedResourceView resourceView = embeddedResourceBundle().findResource(resourcePath);")
         table.insert(lines, "    return ApplicationResourceView{resourceView.dataPointer, resourceView.byteCount};")
         table.insert(lines, "}")
+        table.insert(lines, string.format("%s %sByIdentifier(derivean::engine::stringIdentifier::StringIdentifier resourceIdentifier) noexcept {", options.lookupReturnType, options.lookupFunctionName))
+        table.insert(lines, "    const derivean::terrain::EmbeddedResourceView resourceView = embeddedResourceBundle().findResourceByIdentifier(resourceIdentifier);")
+        table.insert(lines, "    return ApplicationResourceView{resourceView.dataPointer, resourceView.byteCount};")
+        table.insert(lines, "}")
     else
         table.insert(lines, string.format("%s %s(std::string_view resourcePath) noexcept {", options.lookupReturnType, options.lookupFunctionName))
         table.insert(lines, "    return embeddedResourceBundle().findResource(resourcePath);")
+        table.insert(lines, "}")
+        table.insert(lines, string.format("%s %sByIdentifier(derivean::engine::stringIdentifier::StringIdentifier resourceIdentifier) noexcept {", options.lookupReturnType, options.lookupFunctionName))
+        table.insert(lines, "    return embeddedResourceBundle().findResourceByIdentifier(resourceIdentifier);")
         table.insert(lines, "}")
     end
     table.insert(lines, string.format("%s %s() noexcept {", options.metricsReturnType, options.metricsFunctionName))

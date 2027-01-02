@@ -82,9 +82,9 @@ bool DiagnosticHud::handleMapOverlayAction(const std::string& action) {
                 triggerWatchUpcomingBolide();
             } else {
                 overlay.lastBolidePinClickNanoseconds = nowNanoseconds;
-                overlay.openPopoverPointIdentifier.clear();
+                overlay.openPopoverPointIdentifier = {};
                 overlay.lastFocusedPopoverCatalogIndex.reset();
-                overlay.openArchetypePopoverPinIdentifier.clear();
+                overlay.openArchetypePopoverPinIdentifier = {};
                 overlay.lastActivatedArchetypePinCatalogIndex.reset();
                 overlay.bolidePopoverOpen = !overlay.bolidePopoverOpen;
                 refreshMapOverlays();
@@ -152,10 +152,10 @@ bool DiagnosticHud::handleMapOverlayAction(const std::string& action) {
                 const auto& primaryPoint =
                     overlay.lastPointOfInterestCatalog->pointsOfInterest[cluster.memberIndices.front()];
                 if (overlay.openPopoverPointIdentifier == primaryPoint.stableIdentifier) {
-                    overlay.openPopoverPointIdentifier.clear();
+                    overlay.openPopoverPointIdentifier = {};
                 } else {
                     overlay.openPopoverPointIdentifier = primaryPoint.stableIdentifier;
-                    overlay.openArchetypePopoverPinIdentifier.clear();
+                    overlay.openArchetypePopoverPinIdentifier = {};
                     overlay.lastActivatedArchetypePinCatalogIndex.reset();
                     overlay.bolidePopoverOpen = false;
                 }

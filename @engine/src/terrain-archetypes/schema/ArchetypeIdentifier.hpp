@@ -1,5 +1,8 @@
 #pragma once
 
+#include "string-identifier/fn/StringIdentifierOperations.hpp"
+#include "string-identifier/schema/StringIdentifier.hpp"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -109,13 +112,71 @@ inline constexpr std::uint32_t allArchetypesEnabledBitmask =
     return "Fallback";
 }
 
+[[nodiscard]] constexpr stringIdentifier::StringIdentifier archetypeIdentifierStringIdentifier(
+    ArchetypeIdentifier identifier) noexcept {
+    switch (identifier) {
+    case ArchetypeIdentifier::Fallback:
+        return stringIdentifier::makeCompileTimeStringIdentifier("fallback");
+    case ArchetypeIdentifier::MoltenSilicateOcean:
+        return stringIdentifier::makeCompileTimeStringIdentifier("molten-silicate-ocean");
+    case ArchetypeIdentifier::LiquidWaterOcean:
+        return stringIdentifier::makeCompileTimeStringIdentifier("liquid-water-ocean");
+    case ArchetypeIdentifier::OrogenicFoldBelt:
+        return stringIdentifier::makeCompileTimeStringIdentifier("orogenic-fold-belt");
+    case ArchetypeIdentifier::StratifiedFluvialIncision:
+        return stringIdentifier::makeCompileTimeStringIdentifier("stratified-fluvial-incision");
+    case ArchetypeIdentifier::GlacialCryosphereTrough:
+        return stringIdentifier::makeCompileTimeStringIdentifier("glacial-cryosphere-trough");
+    case ArchetypeIdentifier::JointedArenitePillarField:
+        return stringIdentifier::makeCompileTimeStringIdentifier("jointed-arenite-pillar-field");
+    case ArchetypeIdentifier::CarbonateCascadeTerrace:
+        return stringIdentifier::makeCompileTimeStringIdentifier("carbonate-cascade-terrace");
+    case ArchetypeIdentifier::HumusCanopyFloor:
+        return stringIdentifier::makeCompileTimeStringIdentifier("humus-canopy-floor");
+    case ArchetypeIdentifier::BolideImpactField:
+        return stringIdentifier::makeCompileTimeStringIdentifier("bolide-impact-field");
+    }
+    return stringIdentifier::makeCompileTimeStringIdentifier("fallback");
+}
+
+[[nodiscard]] constexpr std::optional<ArchetypeIdentifier> archetypeIdentifierFromStringIdentifier(
+    stringIdentifier::StringIdentifier identifier) noexcept {
+    switch (identifier.value) {
+    case stringIdentifier::makeCompileTimeStringIdentifier("fallback").value:
+        return ArchetypeIdentifier::Fallback;
+    case stringIdentifier::makeCompileTimeStringIdentifier("molten-silicate-ocean").value:
+        return ArchetypeIdentifier::MoltenSilicateOcean;
+    case stringIdentifier::makeCompileTimeStringIdentifier("liquid-water-ocean").value:
+        return ArchetypeIdentifier::LiquidWaterOcean;
+    case stringIdentifier::makeCompileTimeStringIdentifier("orogenic-fold-belt").value:
+        return ArchetypeIdentifier::OrogenicFoldBelt;
+    case stringIdentifier::makeCompileTimeStringIdentifier("stratified-fluvial-incision").value:
+        return ArchetypeIdentifier::StratifiedFluvialIncision;
+    case stringIdentifier::makeCompileTimeStringIdentifier("glacial-cryosphere-trough").value:
+        return ArchetypeIdentifier::GlacialCryosphereTrough;
+    case stringIdentifier::makeCompileTimeStringIdentifier("jointed-arenite-pillar-field").value:
+        return ArchetypeIdentifier::JointedArenitePillarField;
+    case stringIdentifier::makeCompileTimeStringIdentifier("carbonate-cascade-terrace").value:
+        return ArchetypeIdentifier::CarbonateCascadeTerrace;
+    case stringIdentifier::makeCompileTimeStringIdentifier("humus-canopy-floor").value:
+        return ArchetypeIdentifier::HumusCanopyFloor;
+    case stringIdentifier::makeCompileTimeStringIdentifier("bolide-impact-field").value:
+        return ArchetypeIdentifier::BolideImpactField;
+    default:
+        return std::nullopt;
+    }
+}
+
 [[nodiscard]] constexpr std::optional<ArchetypeIdentifier> archetypeIdentifierFromKey(std::string_view key) noexcept {
-    for (const ArchetypeIdentifier identifier : orderedArchetypeIdentifiers) {
-        if (archetypeIdentifierStableKey(identifier) == key) {
-            return identifier;
-        }
+    const auto matched = archetypeIdentifierFromStringIdentifier(stringIdentifier::hashStringIdentifier(key));
+    if (matched.has_value() && archetypeIdentifierStableKey(*matched) == key) {
+        return matched;
     }
     return std::nullopt;
 }
+
+static_assert(stringIdentifier::verifyUniqueStringIdentifierTable(orderedArchetypeIdentifiers,
+                                                                  archetypeIdentifierStringIdentifier,
+                                                                  archetypeIdentifierStableKey));
 
 } // namespace derivean::engine::terrainArchetypes

@@ -1,5 +1,8 @@
 #pragma once
 
+#include "string-identifier/fn/StringIdentifierOperations.hpp"
+#include "string-identifier/schema/StringIdentifier.hpp"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -37,5 +40,7 @@ inline constexpr std::uint64_t checkpointEntryFlagDayTimeMode = 1ULL << 1U;
 inline constexpr std::string_view planetArchiveFileExtension = ".drvplanet";
 inline constexpr std::string_view playerSessionFileExtension = ".drvsession";
 inline constexpr std::string_view defaultPlanetStorageSlotName = "quicksave";
+inline constexpr stringIdentifier::StringIdentifier defaultPlanetStorageSlotIdentifier =
+    stringIdentifier::makeCompileTimeStringIdentifier(defaultPlanetStorageSlotName);
 
 } // namespace derivean::engine::planetPersistence

@@ -3,19 +3,25 @@
 #include "device/fn/CreateEmbeddedShaders.hpp"
 #include "device/fn/UploadDeviceResources.hpp"
 #include "resource/fn/TerrainComputePipelineLoading.hpp"
+#include "string-identifier/fn/DebugStringIdentifierRegistry.hpp"
+#include "string-identifier/fn/StringIdentifierOperations.hpp"
 
 #include <cstdio>
-#include <string>
 
 namespace derivean::render::device {
 
 namespace {
 
+inline constexpr engine::stringIdentifier::StringIdentifier terrainComputePipelineNamespaceIdentifier =
+    engine::stringIdentifier::makeCompileTimeStringIdentifier("terrain:");
+
 template <typename PipelineType, typename BuilderCallback, typename ReleaserCallback>
-[[nodiscard]] PipelineType* acquireCachedDevicePipeline(std::mutex& cacheMutex,
-                                                        std::unordered_map<std::string, PipelineType*>& cache,
-                                                        std::string cacheKey, BuilderCallback&& buildPipeline,
-                                                        ReleaserCallback&& releasePipeline) {
+[[nodiscard]] PipelineType* acquireCachedDevicePipeline(
+    std::mutex& cacheMutex,
+    std::unordered_map<engine::stringIdentifier::StringIdentifier, PipelineType*,
+                       engine::stringIdentifier::StringIdentifierHash>& cache,
+    engine::stringIdentifier::StringIdentifier cacheKey, BuilderCallback&& buildPipeline,
+    ReleaserCallback&& releasePipeline) {
     {
         std::scoped_lock lock(cacheMutex);
         const auto existing = cache.find(cacheKey);
@@ -30,7 +36,7 @@ template <typename PipelineType, typename BuilderCallback, typename ReleaserCall
     }
 
     std::scoped_lock lock(cacheMutex);
-    const auto [iterator, inserted] = cache.emplace(std::move(cacheKey), compiledPipeline);
+    const auto [iterator, inserted] = cache.emplace(cacheKey, compiledPipeline);
     if (!inserted) {
         releasePipeline(compiledPipeline);
         return iterator->second;
@@ -172,8 +178,10 @@ SDL_GPUComputePipeline* GraphicsDevice::createEmbeddedComputePipeline(
 
 SDL_GPUComputePipeline* GraphicsDevice::acquireCachedComputePipeline(
     const terrain::EmbeddedComputePipelineSpecification& specification) const {
+    const engine::stringIdentifier::StringIdentifier cacheKey =
+        engine::stringIdentifier::registerDebugStringIdentifier(specification.resourcePath);
     return acquireCachedDevicePipeline<SDL_GPUComputePipeline>(
-        pipelineCacheMutex_, computePipelineCache_, std::string(specification.resourcePath),
+        pipelineCacheMutex_, computePipelineCache_, cacheKey,
         [&] {
             return createEmbeddedGpuComputePipeline(gpuDevice_, specification);
         },
@@ -184,8 +192,12 @@ SDL_GPUComputePipeline* GraphicsDevice::acquireCachedComputePipeline(
 
 SDL_GPUComputePipeline* GraphicsDevice::acquireCachedTerrainComputePipeline(
     const terrain::EmbeddedComputePipelineSpecification& specification) const {
+    const engine::stringIdentifier::StringIdentifier resourceIdentifier =
+        engine::stringIdentifier::registerDebugStringIdentifier(specification.resourcePath);
+    const engine::stringIdentifier::StringIdentifier cacheKey = engine::stringIdentifier::combineStringIdentifiers(
+        terrainComputePipelineNamespaceIdentifier, resourceIdentifier);
     return acquireCachedDevicePipeline<SDL_GPUComputePipeline>(
-        pipelineCacheMutex_, computePipelineCache_, "terrain:" + std::string(specification.resourcePath),
+        pipelineCacheMutex_, computePipelineCache_, cacheKey,
         [&] {
             return terrain::createEmbeddedTerrainComputePipeline(gpuDevice_, specification);
         },
@@ -195,12 +207,14 @@ SDL_GPUComputePipeline* GraphicsDevice::acquireCachedTerrainComputePipeline(
 }
 
 SDL_GPUGraphicsPipeline* GraphicsDevice::acquireCachedGraphicsPipeline(
-    std::string_view cacheName, SDL_GPUTextureFormat colorFormat,
+    engine::stringIdentifier::StringIdentifier cacheIdentifier, SDL_GPUTextureFormat colorFormat,
     const std::function<SDL_GPUGraphicsPipeline*(SDL_GPUDevice*)>& pipelineBuilder) const {
     if (gpuDevice_ == nullptr) {
         return nullptr;
     }
-    const std::string cacheKey = std::string(cacheName) + "|" + std::to_string(static_cast<int>(colorFormat));
+    const engine::stringIdentifier::StringIdentifier cacheKey =
+        engine::stringIdentifier::combineStringIdentifierWithInteger(cacheIdentifier,
+                                                                     static_cast<std::uint64_t>(colorFormat));
     return acquireCachedDevicePipeline(
         pipelineCacheMutex_, graphicsPipelineCache_, cacheKey,
         [&] {
@@ -209,6 +223,13 @@ SDL_GPUGraphicsPipeline* GraphicsDevice::acquireCachedGraphicsPipeline(
         [&](SDL_GPUGraphicsPipeline* pipeline) {
             SDL_ReleaseGPUGraphicsPipeline(gpuDevice_, pipeline);
         });
+}
+
+SDL_GPUGraphicsPipeline* GraphicsDevice::acquireCachedGraphicsPipeline(
+    engine::stringIdentifier::CompileTimeStringIdentifier cacheIdentifier, SDL_GPUTextureFormat colorFormat,
+    const std::function<SDL_GPUGraphicsPipeline*(SDL_GPUDevice*)>& pipelineBuilder) const {
+    return acquireCachedGraphicsPipeline(engine::stringIdentifier::registerDebugStringIdentifier(cacheIdentifier),
+                                         colorFormat, pipelineBuilder);
 }
 
 SDL_GPUTexture* GraphicsDevice::createTextureRgba8(const std::uint8_t* pixelData, std::uint32_t widthPixels,

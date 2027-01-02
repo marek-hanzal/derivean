@@ -7,9 +7,9 @@
 #include "planet-poi/schema/PointOfInterestFilter.hpp"
 #include "planet-run/schema/SurfaceLandingAvailability.hpp"
 #include "planet-view/schema/Layer.hpp"
+#include "string-identifier/schema/StringIdentifier.hpp"
 
 #include <span>
-#include <string_view>
 
 namespace Rml {
 class ElementDocument;
@@ -22,7 +22,7 @@ void renderAtlasLabelLayer(Rml::ElementDocument& document,
 
 void renderPointOfInterestLayer(Rml::ElementDocument& document,
                                 std::span<const engine::planetPointOfInterest::PointOfInterestCluster> clusters,
-                                std::string_view activeClusterIdentifier, bool visible);
+                                engine::stringIdentifier::StringIdentifier activeClusterIdentifier, bool visible);
 
 void renderPointOfInterestPopover(Rml::ElementDocument& document,
                                   const engine::planetPointOfInterest::PlanetPointOfInterestCatalog* catalog,

@@ -3,6 +3,7 @@
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "planet-poi/fn/AssignLandmarkNames.hpp"
 #include "planet-poi/fn/InternalPointOfInterestScoring.hpp"
+#include "string-identifier/fn/StringIdentifierOperations.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -61,7 +62,8 @@ PlanetPointOfInterestCatalog extractPlanetPointsOfInterest(const planetRun::Snap
     std::vector<LandmarkNamingMetadata> namingMetadata;
     const auto addEntry = [&](PointOfInterestCategory category, std::uint32_t columnIndex, std::string detailSummary,
                               double primaryMetric, double prominenceScore, LandmarkNamingMetadata hint) {
-        const std::string identifier = std::format("{}-{}", pointOfInterestCategoryKey(category), columnIndex);
+        const stringIdentifier::StringIdentifier identifier = stringIdentifier::combineStringIdentifierWithInteger(
+            pointOfInterestCategoryStringIdentifier(category), columnIndex);
         for (const auto& existing : catalog.pointsOfInterest) {
             if (existing.stableIdentifier == identifier) {
                 return;

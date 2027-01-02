@@ -153,7 +153,7 @@ class DiagnosticHud final : public Rml::EventListener {
     }
 
     [[nodiscard]] bool archetypePopoverVisible() const noexcept {
-        return !mapOverlay_.openArchetypePopoverPinIdentifier.empty();
+        return mapOverlay_.openArchetypePopoverPinIdentifier.isValid();
     }
 
     [[nodiscard]] bool atlasLabelsVisible() const noexcept {
@@ -161,7 +161,7 @@ class DiagnosticHud final : public Rml::EventListener {
     }
 
     [[nodiscard]] bool pointOfInterestPopoverVisible() const noexcept {
-        return !mapOverlay_.openPopoverPointIdentifier.empty();
+        return mapOverlay_.openPopoverPointIdentifier.isValid();
     }
 
     [[nodiscard]] bool bolidePopoverVisible() const noexcept {

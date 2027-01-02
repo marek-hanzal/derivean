@@ -16,8 +16,8 @@ namespace derivean::application::ui {
 using namespace engine::terrainArchetypes;
 
 void renderArchetypePinLayer(Rml::ElementDocument& document, const PlanetArchetypeCatalog* catalog,
-                             std::span<const ProjectedArchetypePin> projectedPins, std::string_view activePinIdentifier,
-                             bool visible) {
+                             std::span<const ProjectedArchetypePin> projectedPins,
+                             engine::stringIdentifier::StringIdentifier activePinIdentifier, bool visible) {
     const bool hasVisiblePins = visible && catalog != nullptr && !projectedPins.empty();
     show(document, "archetypePinLayer", hasVisiblePins);
     if (!hasVisiblePins) {
@@ -33,7 +33,7 @@ void renderArchetypePinLayer(Rml::ElementDocument& document, const PlanetArchety
             continue;
         }
         const PlanetArchetypePin& pin = catalog->pins[projected.catalogIndex];
-        const bool isSelected = !activePinIdentifier.empty() && pin.stableIdentifier == activePinIdentifier;
+        const bool isSelected = activePinIdentifier.isValid() && pin.stableIdentifier == activePinIdentifier;
         content +=
             std::format("<button id='archetypePin_{}' class='archetypePin {}{}' "
                         "style='left:{:.1f}dp;top:{:.1f}dp;'>{}</button>",

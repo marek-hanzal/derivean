@@ -1,11 +1,11 @@
 #pragma once
 
 #include "resource/fn/CatalogEmbeddedPipelines.hpp"
+#include "string-identifier/schema/CompileTimeStringIdentifier.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <cstdint>
 #include <string>
-#include <string_view>
 
 namespace derivean::catalog {
 
@@ -21,8 +21,8 @@ struct CatalogMacroComputePipelineSpecification {
 };
 
 [[nodiscard]] inline SDL_GPUComputePipeline* createMacroLandscapeComputePipeline(
-    SDL_GPUDevice* gpuDevice, std::string_view shaderKey, CatalogMacroComputePipelineSpecification specification,
-    const char* stageLabel, std::string& errorMessageOut) {
+    SDL_GPUDevice* gpuDevice, engine::stringIdentifier::CompileTimeStringIdentifier shaderKey,
+    CatalogMacroComputePipelineSpecification specification, const char* stageLabel, std::string& errorMessageOut) {
     return createCatalogEmbeddedComputePipeline(
         gpuDevice, shaderKey,
         CatalogEmbeddedComputeSpecification{
@@ -40,11 +40,13 @@ struct CatalogMacroComputePipelineSpecification {
 }
 
 [[nodiscard]] inline SDL_GPUGraphicsPipeline* createMacroLandscapeGraphicsPipeline(
-    SDL_GPUDevice* gpuDevice, SDL_GPUTextureFormat colorTargetFormat, std::string_view vertexShaderKey,
-    std::string_view fragmentShaderKey, bool enableDepthTest, bool enableDepthWrite, bool enableBackfaceCull,
-    bool enableAlphaBlend, SDL_GPUCompareOp depthCompareOperator, std::uint32_t vertexSamplerCount,
-    std::uint32_t vertexStorageBufferCount, std::uint32_t vertexUniformCount, std::uint32_t fragmentSamplerCount,
-    std::uint32_t fragmentUniformCount, const char* stageLabel, std::string& errorMessageOut) {
+    SDL_GPUDevice* gpuDevice, SDL_GPUTextureFormat colorTargetFormat,
+    engine::stringIdentifier::CompileTimeStringIdentifier vertexShaderKey,
+    engine::stringIdentifier::CompileTimeStringIdentifier fragmentShaderKey, bool enableDepthTest,
+    bool enableDepthWrite, bool enableBackfaceCull, bool enableAlphaBlend, SDL_GPUCompareOp depthCompareOperator,
+    std::uint32_t vertexSamplerCount, std::uint32_t vertexStorageBufferCount, std::uint32_t vertexUniformCount,
+    std::uint32_t fragmentSamplerCount, std::uint32_t fragmentUniformCount, const char* stageLabel,
+    std::string& errorMessageOut) {
     SDL_GPUColorTargetDescription colorTarget{};
     colorTarget.format = colorTargetFormat;
     if (enableAlphaBlend) {

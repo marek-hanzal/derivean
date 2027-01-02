@@ -6,6 +6,7 @@
 #include "planet-poi/schema/PointOfInterestFilter.hpp"
 #include "planet-run/schema/SurfaceLandingAvailability.hpp"
 #include "planet-view/schema/View.hpp"
+#include "string-identifier/schema/StringIdentifier.hpp"
 #include "surface-bolides/schema/ExactBolideTimestamp.hpp"
 #include "surface-bolides/schema/UpcomingBolideForecast.hpp"
 #include "terrain-archetypes/schema/ArchetypeIdentifier.hpp"
@@ -18,7 +19,6 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
-#include <string>
 #include <vector>
 
 namespace derivean::application::ui {
@@ -38,8 +38,8 @@ struct HudMapOverlayState {
         return defaults;
     }();
     std::vector<ProjectedArchetypePin> visibleArchetypePins;
-    std::string openPopoverPointIdentifier;
-    std::string openArchetypePopoverPinIdentifier;
+    engine::stringIdentifier::StringIdentifier openPopoverPointIdentifier{};
+    engine::stringIdentifier::StringIdentifier openArchetypePopoverPinIdentifier{};
     std::optional<std::size_t> lastFocusedPopoverCatalogIndex;
     std::uint64_t lastFocusedPopoverNanoseconds = 0U;
     std::optional<std::size_t> lastActivatedArchetypePinCatalogIndex;

@@ -2,12 +2,12 @@
 
 #include "device/fn/CreateEmbeddedShaders.hpp"
 #include "resource/fn/CatalogResources.hpp"
+#include "string-identifier/schema/CompileTimeStringIdentifier.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <cstdint>
 #include <format>
 #include <string>
-#include <string_view>
 
 namespace derivean::catalog {
 
@@ -33,8 +33,8 @@ struct CatalogEmbeddedGraphicsShaderBindings {
 };
 
 [[nodiscard]] inline SDL_GPUComputePipeline* createCatalogEmbeddedComputePipeline(
-    SDL_GPUDevice* gpuDevice, std::string_view shaderKey, CatalogEmbeddedComputeSpecification specification,
-    const char* stageLabel, std::string& errorMessageOut) {
+    SDL_GPUDevice* gpuDevice, engine::stringIdentifier::CompileTimeStringIdentifier shaderKey,
+    CatalogEmbeddedComputeSpecification specification, const char* stageLabel, std::string& errorMessageOut) {
     const terrain::EmbeddedResourceView shaderView = requireEmbeddedCatalogResource(shaderKey, errorMessageOut);
     if (shaderView.isEmpty()) {
         return nullptr;
@@ -61,7 +61,8 @@ struct CatalogEmbeddedGraphicsShaderBindings {
 }
 
 [[nodiscard]] inline SDL_GPUGraphicsPipeline* createCatalogEmbeddedGraphicsPipeline(
-    SDL_GPUDevice* gpuDevice, std::string_view vertexShaderKey, std::string_view fragmentShaderKey,
+    SDL_GPUDevice* gpuDevice, engine::stringIdentifier::CompileTimeStringIdentifier vertexShaderKey,
+    engine::stringIdentifier::CompileTimeStringIdentifier fragmentShaderKey,
     CatalogEmbeddedGraphicsShaderBindings bindings, SDL_GPUGraphicsPipelineCreateInfo pipelineDescription,
     const char* stageLabel, std::string& errorMessageOut) {
     const terrain::EmbeddedResourceView vertexView = requireEmbeddedCatalogResource(vertexShaderKey, errorMessageOut);

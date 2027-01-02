@@ -1,5 +1,7 @@
 #pragma once
 
+#include "string-identifier/fn/StringIdentifierOperations.hpp"
+#include "string-identifier/schema/StringIdentifier.hpp"
 #include "surface-anchor-slot/schema/SurfaceAnchorAvailabilityMask.hpp"
 #include "surface-anchor-slot/schema/SurfaceAnchorSlotScaleBand.hpp"
 #include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
@@ -16,42 +18,63 @@ namespace derivean::engine::surfaceInspection {
 // Observer-layer metadata for the canonical 28-row surface matter inventory (synced 1:1 with
 // SurfaceMatterClassConstants.hpp and SurfaceMatterOpticalTable.hpp; never used by physics branches).
 struct SurfaceMatterClassDescriptor {
+    stringIdentifier::StringIdentifier stableKeyIdentifier{};
     std::string_view stableKey;
     std::string_view displayName;
     double nominalPorosity = 0.05;
 };
 
+[[nodiscard]] consteval SurfaceMatterClassDescriptor makeSurfaceMatterClassDescriptor(std::string_view stableKey,
+                                                                                      std::string_view displayName,
+                                                                                      double nominalPorosity) noexcept {
+    return SurfaceMatterClassDescriptor{
+        .stableKeyIdentifier = stringIdentifier::makeCompileTimeStringIdentifier(stableKey),
+        .stableKey = stableKey,
+        .displayName = displayName,
+        .nominalPorosity = nominalPorosity,
+    };
+}
+
 inline constexpr std::array<SurfaceMatterClassDescriptor, surfaceExplorer::surfaceMatterClassCount>
     surfaceMatterClassDescriptors{{
-        {"igneous-granite", "Igneous Granite", 0.02},
-        {"sandstone-sedimentary", "Sandstone Sedimentary", 0.16},
-        {"mafic-crystalline", "Mafic Crystalline", 0.03},
-        {"carbonate-limestone", "Carbonate Limestone", 0.10},
-        {"shale-fine", "Fine Shale", 0.08},
-        {"evaporite-salt", "Evaporite Salt", 0.05},
-        {"talus-scree", "Talus Scree", 0.34},
-        {"soil-clay-loam", "Soil Clay Loam", 0.42},
-        {"sand-aeolian", "Aeolian Sand", 0.38},
-        {"organic-turf-moss", "Organic Turf Moss", 0.48},
-        {"snow-firn", "Snow Firn", 0.55},
-        {"glacial-blue-ice", "Glacial Blue Ice", 0.04},
-        {"molten-silicate-crust", "Molten Silicate Crust", 0.06},
-        {"metamorphic-gneiss", "Metamorphic Gneiss", 0.02},
-        {"metamorphic-marble", "Metamorphic Marble", 0.01},
-        {"metamorphic-quartzite", "Metamorphic Quartzite", 0.01},
-        {"dark-slate", "Dark Slate", 0.03},
-        {"peat-humus", "Peat Humus", 0.56},
-        {"carbonaceous-coal-seam", "Carbonaceous Coal Seam", 0.05},
-        {"ferruginous-laterite", "Ferruginous Laterite", 0.28},
-        {"iron-oxide-hematite", "Iron Oxide Hematite", 0.04},
-        {"crystalline-quartz-vein", "Crystalline Quartz Vein", 0.01},
-        {"copper-sulfide-ore", "Copper Sulfide Ore", 0.03},
-        {"native-metal-quartz-vein", "Native Metal Quartz Vein", 0.02},
-        {"river-cobble-gravel", "River Cobble Gravel", 0.32},
-        {"chalk-travertine", "Chalk Travertine", 0.26},
-        {"volcanic-tuff-scoria", "Volcanic Tuff Scoria", 0.30},
-        {"desiccated-clay-crust", "Desiccated Clay Crust", 0.22},
+        makeSurfaceMatterClassDescriptor("igneous-granite", "Igneous Granite", 0.02),
+        makeSurfaceMatterClassDescriptor("sandstone-sedimentary", "Sandstone Sedimentary", 0.16),
+        makeSurfaceMatterClassDescriptor("mafic-crystalline", "Mafic Crystalline", 0.03),
+        makeSurfaceMatterClassDescriptor("carbonate-limestone", "Carbonate Limestone", 0.10),
+        makeSurfaceMatterClassDescriptor("shale-fine", "Fine Shale", 0.08),
+        makeSurfaceMatterClassDescriptor("evaporite-salt", "Evaporite Salt", 0.05),
+        makeSurfaceMatterClassDescriptor("talus-scree", "Talus Scree", 0.34),
+        makeSurfaceMatterClassDescriptor("soil-clay-loam", "Soil Clay Loam", 0.42),
+        makeSurfaceMatterClassDescriptor("sand-aeolian", "Aeolian Sand", 0.38),
+        makeSurfaceMatterClassDescriptor("organic-turf-moss", "Organic Turf Moss", 0.48),
+        makeSurfaceMatterClassDescriptor("snow-firn", "Snow Firn", 0.55),
+        makeSurfaceMatterClassDescriptor("glacial-blue-ice", "Glacial Blue Ice", 0.04),
+        makeSurfaceMatterClassDescriptor("molten-silicate-crust", "Molten Silicate Crust", 0.06),
+        makeSurfaceMatterClassDescriptor("metamorphic-gneiss", "Metamorphic Gneiss", 0.02),
+        makeSurfaceMatterClassDescriptor("metamorphic-marble", "Metamorphic Marble", 0.01),
+        makeSurfaceMatterClassDescriptor("metamorphic-quartzite", "Metamorphic Quartzite", 0.01),
+        makeSurfaceMatterClassDescriptor("dark-slate", "Dark Slate", 0.03),
+        makeSurfaceMatterClassDescriptor("peat-humus", "Peat Humus", 0.56),
+        makeSurfaceMatterClassDescriptor("carbonaceous-coal-seam", "Carbonaceous Coal Seam", 0.05),
+        makeSurfaceMatterClassDescriptor("ferruginous-laterite", "Ferruginous Laterite", 0.28),
+        makeSurfaceMatterClassDescriptor("iron-oxide-hematite", "Iron Oxide Hematite", 0.04),
+        makeSurfaceMatterClassDescriptor("crystalline-quartz-vein", "Crystalline Quartz Vein", 0.01),
+        makeSurfaceMatterClassDescriptor("copper-sulfide-ore", "Copper Sulfide Ore", 0.03),
+        makeSurfaceMatterClassDescriptor("native-metal-quartz-vein", "Native Metal Quartz Vein", 0.02),
+        makeSurfaceMatterClassDescriptor("river-cobble-gravel", "River Cobble Gravel", 0.32),
+        makeSurfaceMatterClassDescriptor("chalk-travertine", "Chalk Travertine", 0.26),
+        makeSurfaceMatterClassDescriptor("volcanic-tuff-scoria", "Volcanic Tuff Scoria", 0.30),
+        makeSurfaceMatterClassDescriptor("desiccated-clay-crust", "Desiccated Clay Crust", 0.22),
     }};
+
+static_assert(stringIdentifier::verifyUniqueStringIdentifierTable(
+    surfaceMatterClassDescriptors,
+    [](const SurfaceMatterClassDescriptor& descriptor) noexcept {
+        return descriptor.stableKeyIdentifier;
+    },
+    [](const SurfaceMatterClassDescriptor& descriptor) noexcept {
+        return descriptor.stableKey;
+    }));
 
 [[nodiscard]] constexpr const SurfaceMatterClassDescriptor& lookupSurfaceMatterClassDescriptor(
     std::uint8_t materialRowIndex) noexcept {

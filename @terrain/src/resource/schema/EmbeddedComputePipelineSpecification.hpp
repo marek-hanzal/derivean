@@ -1,12 +1,13 @@
 #pragma once
 
+#include "string-identifier/schema/CompileTimeStringIdentifier.hpp"
+
 #include <cstdint>
-#include <string_view>
 
 namespace derivean::terrain {
 
 struct EmbeddedComputePipelineSpecification {
-    std::string_view resourcePath;
+    engine::stringIdentifier::CompileTimeStringIdentifier resourcePath{};
     std::uint32_t readOnlyStorageBufferCount = 0U;
     std::uint32_t readWriteStorageBufferCount = 0U;
     std::uint32_t readOnlyStorageTextureCount = 0U;

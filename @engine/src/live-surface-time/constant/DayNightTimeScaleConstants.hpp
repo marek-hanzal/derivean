@@ -2,6 +2,7 @@
 
 #include "live-surface-time/schema/DayNightTimeScaleDescriptor.hpp"
 #include "live-surface-time/schema/DayNightTimeScalePreset.hpp"
+#include "string-identifier/fn/StringIdentifierOperations.hpp"
 
 #include <array>
 #include <cstddef>
@@ -14,6 +15,7 @@ inline constexpr std::array<DayNightTimeScaleDescriptor, 5U> dayNightTimeScaleDe
     {
         .preset = DayNightTimeScalePreset::Paused,
         .multiplier = 0U,
+        .stableKeyIdentifier = stringIdentifier::makeCompileTimeStringIdentifier("paused"),
         .identifier = "paused",
         .shortLabel = "PAUSED",
         .buttonLabel = "Pause",
@@ -22,6 +24,7 @@ inline constexpr std::array<DayNightTimeScaleDescriptor, 5U> dayNightTimeScaleDe
     {
         .preset = DayNightTimeScalePreset::RealTime,
         .multiplier = 1U,
+        .stableKeyIdentifier = stringIdentifier::makeCompileTimeStringIdentifier("1x"),
         .identifier = "1x",
         .shortLabel = "1×",
         .buttonLabel = "1×",
@@ -30,6 +33,7 @@ inline constexpr std::array<DayNightTimeScaleDescriptor, 5U> dayNightTimeScaleDe
     {
         .preset = DayNightTimeScalePreset::DefaultAccelerated,
         .multiplier = 30U,
+        .stableKeyIdentifier = stringIdentifier::makeCompileTimeStringIdentifier("30x"),
         .identifier = "30x",
         .shortLabel = "30×",
         .buttonLabel = "30×",
@@ -38,6 +42,7 @@ inline constexpr std::array<DayNightTimeScaleDescriptor, 5U> dayNightTimeScaleDe
     {
         .preset = DayNightTimeScalePreset::Fast,
         .multiplier = 120U,
+        .stableKeyIdentifier = stringIdentifier::makeCompileTimeStringIdentifier("120x"),
         .identifier = "120x",
         .shortLabel = "120×",
         .buttonLabel = "120×",
@@ -46,12 +51,22 @@ inline constexpr std::array<DayNightTimeScaleDescriptor, 5U> dayNightTimeScaleDe
     {
         .preset = DayNightTimeScalePreset::TimeLapse,
         .multiplier = 600U,
+        .stableKeyIdentifier = stringIdentifier::makeCompileTimeStringIdentifier("600x"),
         .identifier = "600x",
         .shortLabel = "600×",
         .buttonLabel = "600×",
         .description = "Time-Lapse (2.4 min/day)",
     },
 }};
+
+static_assert(stringIdentifier::verifyUniqueStringIdentifierTable(
+    dayNightTimeScaleDescriptors,
+    [](const DayNightTimeScaleDescriptor& descriptor) noexcept {
+        return descriptor.stableKeyIdentifier;
+    },
+    [](const DayNightTimeScaleDescriptor& descriptor) noexcept {
+        return descriptor.identifier;
+    }));
 
 inline constexpr DayNightTimeScalePreset defaultDayNightTimeScalePreset = DayNightTimeScalePreset::DefaultAccelerated;
 inline constexpr std::size_t dayNightTimeScalePresetCount = dayNightTimeScaleDescriptors.size();

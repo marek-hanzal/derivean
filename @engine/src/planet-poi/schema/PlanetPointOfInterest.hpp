@@ -1,6 +1,7 @@
 #pragma once
 
 #include "planet-poi/schema/PointOfInterestCategory.hpp"
+#include "string-identifier/schema/StringIdentifier.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
 #include <cstdint>
@@ -9,7 +10,7 @@
 namespace derivean::engine::planetPointOfInterest {
 
 struct PlanetPointOfInterest {
-    std::string stableIdentifier;
+    stringIdentifier::StringIdentifier stableIdentifier{};
     PointOfInterestCategory category = PointOfInterestCategory::Peak;
     std::string title;
     std::string detailSummary;

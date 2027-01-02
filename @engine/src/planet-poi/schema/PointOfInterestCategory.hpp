@@ -1,5 +1,8 @@
 #pragma once
 
+#include "string-identifier/fn/StringIdentifierOperations.hpp"
+#include "string-identifier/schema/StringIdentifier.hpp"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -99,14 +102,52 @@ inline constexpr std::array<PointOfInterestCategory, pointOfInterestCategoryCoun
     return "P";
 }
 
+[[nodiscard]] constexpr stringIdentifier::StringIdentifier pointOfInterestCategoryStringIdentifier(
+    PointOfInterestCategory category) noexcept {
+    switch (category) {
+    case PointOfInterestCategory::Volcano:
+        return stringIdentifier::makeCompileTimeStringIdentifier("volcano");
+    case PointOfInterestCategory::Fault:
+        return stringIdentifier::makeCompileTimeStringIdentifier("fault");
+    case PointOfInterestCategory::Peak:
+        return stringIdentifier::makeCompileTimeStringIdentifier("peak");
+    case PointOfInterestCategory::Basin:
+        return stringIdentifier::makeCompileTimeStringIdentifier("basin");
+    case PointOfInterestCategory::Anomaly:
+        return stringIdentifier::makeCompileTimeStringIdentifier("anomaly");
+    }
+    return stringIdentifier::makeCompileTimeStringIdentifier("peak");
+}
+
+[[nodiscard]] constexpr std::optional<PointOfInterestCategory> pointOfInterestCategoryFromStringIdentifier(
+    stringIdentifier::StringIdentifier identifier) noexcept {
+    switch (identifier.value) {
+    case stringIdentifier::makeCompileTimeStringIdentifier("volcano").value:
+        return PointOfInterestCategory::Volcano;
+    case stringIdentifier::makeCompileTimeStringIdentifier("fault").value:
+        return PointOfInterestCategory::Fault;
+    case stringIdentifier::makeCompileTimeStringIdentifier("peak").value:
+        return PointOfInterestCategory::Peak;
+    case stringIdentifier::makeCompileTimeStringIdentifier("basin").value:
+        return PointOfInterestCategory::Basin;
+    case stringIdentifier::makeCompileTimeStringIdentifier("anomaly").value:
+        return PointOfInterestCategory::Anomaly;
+    default:
+        return std::nullopt;
+    }
+}
+
 [[nodiscard]] constexpr std::optional<PointOfInterestCategory> pointOfInterestCategoryFromKey(
     std::string_view key) noexcept {
-    for (const PointOfInterestCategory category : orderedPointOfInterestCategories) {
-        if (pointOfInterestCategoryKey(category) == key) {
-            return category;
-        }
+    const auto matched = pointOfInterestCategoryFromStringIdentifier(stringIdentifier::hashStringIdentifier(key));
+    if (matched.has_value() && pointOfInterestCategoryKey(*matched) == key) {
+        return matched;
     }
     return std::nullopt;
 }
+
+static_assert(stringIdentifier::verifyUniqueStringIdentifierTable(orderedPointOfInterestCategories,
+                                                                  pointOfInterestCategoryStringIdentifier,
+                                                                  pointOfInterestCategoryKey));
 
 } // namespace derivean::engine::planetPointOfInterest

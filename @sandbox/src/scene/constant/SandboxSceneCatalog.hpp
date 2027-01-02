@@ -1,6 +1,8 @@
 #pragma once
 
 #include "scene/schema/SandboxSceneDescriptor.hpp"
+#include "string-identifier/fn/StringIdentifierOperations.hpp"
+#include "string-identifier/schema/StringIdentifier.hpp"
 
 #include <array>
 #include <cstddef>
@@ -159,14 +161,52 @@ inline constexpr std::array<SandboxSceneDescriptor, sandboxSceneCount> sandboxSc
     return sandboxSceneCatalog[sceneIndex < sandboxSceneCount ? sceneIndex : 0U];
 }
 
+[[nodiscard]] constexpr std::optional<std::size_t> findSandboxSceneIndexByStringIdentifier(
+    engine::stringIdentifier::StringIdentifier identifier) noexcept {
+    using engine::stringIdentifier::makeCompileTimeStringIdentifier;
+    switch (identifier.value) {
+    case makeCompileTimeStringIdentifier("jointed-arenite-pillars").value:
+        return 0U;
+    case makeCompileTimeStringIdentifier("carbonate-cascade-terrace").value:
+        return 1U;
+    case makeCompileTimeStringIdentifier("stratified-fluvial-canyon").value:
+        return 2U;
+    case makeCompileTimeStringIdentifier("prismatic-basalt-outcrop").value:
+        return 3U;
+    case makeCompileTimeStringIdentifier("orogenic-fold-belt").value:
+        return 4U;
+    case makeCompileTimeStringIdentifier("glacial-cryosphere-trough").value:
+        return 5U;
+    case makeCompileTimeStringIdentifier("bolide-impact-field").value:
+        return 6U;
+    case makeCompileTimeStringIdentifier("humus-canopy-floor").value:
+        return 7U;
+    case makeCompileTimeStringIdentifier("equatorial-transition-island").value:
+        return 8U;
+    case makeCompileTimeStringIdentifier("coral-shoal-lagoon").value:
+        return 9U;
+    default:
+        return std::nullopt;
+    }
+}
+
 [[nodiscard]] constexpr std::optional<std::size_t> findSandboxSceneIndexByIdentifier(
     std::string_view identifier) noexcept {
-    for (std::size_t index = 0U; index < sandboxSceneCount; ++index) {
-        if (sandboxSceneCatalog[index].identifier == identifier) {
-            return index;
-        }
+    const auto matched =
+        findSandboxSceneIndexByStringIdentifier(engine::stringIdentifier::hashStringIdentifier(identifier));
+    if (matched.has_value() && sandboxSceneCatalog[*matched].identifier == identifier) {
+        return matched;
     }
     return std::nullopt;
 }
+
+static_assert(engine::stringIdentifier::verifyUniqueStringIdentifierTable(
+    sandboxSceneCatalog,
+    [](const SandboxSceneDescriptor& descriptor) noexcept {
+        return engine::stringIdentifier::hashStringIdentifier(descriptor.identifier);
+    },
+    [](const SandboxSceneDescriptor& descriptor) noexcept {
+        return descriptor.identifier;
+    }));
 
 } // namespace derivean::sandbox

@@ -1,16 +1,16 @@
 #pragma once
 
+#include "string-identifier/schema/StringIdentifier.hpp"
 #include "terrain-archetypes/schema/ArchetypeIdentifier.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
 #include <cstdint>
-#include <string>
 
 namespace derivean::engine::terrainArchetypes {
 
 // Representative planetary pin locating an active archetype (including Fallback patches) on the globe and flat map.
 struct PlanetArchetypePin {
-    std::string stableIdentifier;
+    stringIdentifier::StringIdentifier stableIdentifier{};
     ArchetypeIdentifier identifier = ArchetypeIdentifier::Fallback;
     std::uint32_t columnIndex = 0U;
     core::Vector3Double unitDirection{0.0, 1.0, 0.0};

@@ -1,13 +1,13 @@
 #pragma once
 
 #include "planet-run/schema/SurfaceLandingAvailability.hpp"
+#include "string-identifier/schema/StringIdentifier.hpp"
 #include "terrain-archetypes/schema/ArchetypeIdentifier.hpp"
 #include "terrain-archetypes/schema/PlanetArchetypeCatalog.hpp"
 #include "ui/schema/ProjectedArchetypePin.hpp"
 
 #include <array>
 #include <span>
-#include <string_view>
 
 namespace Rml {
 class ElementDocument;
@@ -17,8 +17,8 @@ namespace derivean::application::ui {
 
 void renderArchetypePinLayer(Rml::ElementDocument& document,
                              const engine::terrainArchetypes::PlanetArchetypeCatalog* catalog,
-                             std::span<const ProjectedArchetypePin> projectedPins, std::string_view activePinIdentifier,
-                             bool visible);
+                             std::span<const ProjectedArchetypePin> projectedPins,
+                             engine::stringIdentifier::StringIdentifier activePinIdentifier, bool visible);
 
 void renderArchetypePopover(Rml::ElementDocument& document,
                             const engine::terrainArchetypes::PlanetArchetypeCatalog* catalog,

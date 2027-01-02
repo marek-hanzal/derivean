@@ -2,6 +2,8 @@
 
 #include "camera/schema/VectorOverlayMode.hpp"
 #include "planet-view/schema/Layer.hpp"
+#include "string-identifier/fn/StringIdentifierOperations.hpp"
+#include "string-identifier/schema/StringIdentifier.hpp"
 
 #include <array>
 #include <optional>
@@ -75,20 +77,112 @@ inline constexpr std::array<PlanetVectorOverlayName, 5> planetVectorOverlays{{
     {engine::camera::VectorOverlayMode::RidgePush, "ridgePush"},
 }};
 
+[[nodiscard]] constexpr std::optional<engine::planetView::Layer> findPlanetLayerByStringIdentifier(
+    engine::stringIdentifier::StringIdentifier identifier) noexcept {
+    using engine::planetView::Layer;
+    using engine::stringIdentifier::makeCompileTimeStringIdentifier;
+    switch (identifier.value) {
+    case makeCompileTimeStringIdentifier("natural").value:
+        return Layer::natural;
+    case makeCompileTimeStringIdentifier("elevation").value:
+        return Layer::elevation;
+    case makeCompileTimeStringIdentifier("waterDepth").value:
+        return Layer::waterDepth;
+    case makeCompileTimeStringIdentifier("seaIce").value:
+        return Layer::seaIce;
+    case makeCompileTimeStringIdentifier("precipitation").value:
+        return Layer::precipitation;
+    case makeCompileTimeStringIdentifier("aridity").value:
+        return Layer::aridity;
+    case makeCompileTimeStringIdentifier("sedimentCover").value:
+        return Layer::sedimentCover;
+    case makeCompileTimeStringIdentifier("volcanicEdifices").value:
+        return Layer::volcanicEdifices;
+    case makeCompileTimeStringIdentifier("glacialErosion").value:
+        return Layer::glacialErosion;
+    case makeCompileTimeStringIdentifier("soilThickness").value:
+        return Layer::soilThickness;
+    case makeCompileTimeStringIdentifier("vegetationBiomass").value:
+        return Layer::vegetationBiomass;
+    case makeCompileTimeStringIdentifier("biogenicCarbonate").value:
+        return Layer::biogenicCarbonate;
+    case makeCompileTimeStringIdentifier("temperature").value:
+        return Layer::temperature;
+    case makeCompileTimeStringIdentifier("heatFlux").value:
+        return Layer::heatFlux;
+    case makeCompileTimeStringIdentifier("mantleFlow").value:
+        return Layer::mantleFlow;
+    case makeCompileTimeStringIdentifier("crustalMotion").value:
+        return Layer::crustalMotion;
+    case makeCompileTimeStringIdentifier("crustalStrain").value:
+        return Layer::crustalStrain;
+    case makeCompileTimeStringIdentifier("plasticDamage").value:
+        return Layer::plasticDamage;
+    case makeCompileTimeStringIdentifier("thermalLithosphere").value:
+        return Layer::thermalLithosphere;
+    case makeCompileTimeStringIdentifier("lowerCrustBasalt").value:
+        return Layer::lowerCrustBasalt;
+    case makeCompileTimeStringIdentifier("upperCrustFelsic").value:
+        return Layer::upperCrustFelsic;
+    case makeCompileTimeStringIdentifier("cratonicKeel").value:
+        return Layer::cratonicKeel;
+    case makeCompileTimeStringIdentifier("slabPull").value:
+        return Layer::slabPull;
+    case makeCompileTimeStringIdentifier("iron").value:
+        return Layer::iron;
+    case makeCompileTimeStringIdentifier("pressure").value:
+        return Layer::pressure;
+    case makeCompileTimeStringIdentifier("density").value:
+        return Layer::density;
+    case makeCompileTimeStringIdentifier("liquid").value:
+        return Layer::liquid;
+    case makeCompileTimeStringIdentifier("gravity").value:
+        return Layer::gravity;
+    default:
+        return std::nullopt;
+    }
+}
+
 [[nodiscard]] constexpr std::optional<engine::planetView::Layer> findPlanetLayerByKey(std::string_view key) noexcept {
-    for (const auto& [layer, name] : planetLayers) {
-        if (name == key) {
-            return layer;
+    const auto matched = findPlanetLayerByStringIdentifier(engine::stringIdentifier::hashStringIdentifier(key));
+    if (matched.has_value()) {
+        for (const auto& [layer, name] : planetLayers) {
+            if (layer == *matched && name == key) {
+                return matched;
+            }
         }
     }
     return std::nullopt;
 }
 
+[[nodiscard]] constexpr std::optional<engine::camera::VectorOverlayMode> findPlanetVectorOverlayByStringIdentifier(
+    engine::stringIdentifier::StringIdentifier identifier) noexcept {
+    using engine::camera::VectorOverlayMode;
+    using engine::stringIdentifier::makeCompileTimeStringIdentifier;
+    switch (identifier.value) {
+    case makeCompileTimeStringIdentifier("none").value:
+        return VectorOverlayMode::None;
+    case makeCompileTimeStringIdentifier("mantleVelocity").value:
+        return VectorOverlayMode::MantleVelocity;
+    case makeCompileTimeStringIdentifier("plateVelocity").value:
+        return VectorOverlayMode::PlateVelocity;
+    case makeCompileTimeStringIdentifier("slabPull").value:
+        return VectorOverlayMode::SlabPull;
+    case makeCompileTimeStringIdentifier("ridgePush").value:
+        return VectorOverlayMode::RidgePush;
+    default:
+        return std::nullopt;
+    }
+}
+
 [[nodiscard]] constexpr std::optional<engine::camera::VectorOverlayMode> findPlanetVectorOverlayByKey(
     std::string_view key) noexcept {
-    for (const auto& [mode, name] : planetVectorOverlays) {
-        if (name == key) {
-            return mode;
+    const auto matched = findPlanetVectorOverlayByStringIdentifier(engine::stringIdentifier::hashStringIdentifier(key));
+    if (matched.has_value()) {
+        for (const auto& [mode, name] : planetVectorOverlays) {
+            if (mode == *matched && name == key) {
+                return matched;
+            }
         }
     }
     return std::nullopt;

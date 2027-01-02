@@ -1,6 +1,7 @@
 #include "terrain-archetypes/fn/BuildPlanetArchetypeCatalog.hpp"
 
 #include "geography/fn/GeographicCoordinates.hpp"
+#include "string-identifier/fn/StringIdentifierOperations.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/BuildWorldArchetypeContext.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
@@ -16,7 +17,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <format>
 #include <numbers>
 #include <vector>
 
@@ -168,7 +168,8 @@ PlanetArchetypeCatalog buildPlanetArchetypeCatalog(const simulation::planetColum
             const auto geographic = simulation::sphere::computeGeographicCoordinatesDegrees(
                 {unitDirection.coordinateX, unitDirection.coordinateY, unitDirection.coordinateZ});
             catalog.pins.push_back(PlanetArchetypePin{
-                .stableIdentifier = std::format("{}-{}", archetypeIdentifierStableKey(identifier), columnIndex),
+                .stableIdentifier = stringIdentifier::combineStringIdentifierWithInteger(
+                    archetypeIdentifierStringIdentifier(identifier), columnIndex),
                 .identifier = identifier,
                 .columnIndex = columnIndex,
                 .unitDirection = unitDirection,

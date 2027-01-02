@@ -1,10 +1,10 @@
 #pragma once
 
 #include "device/service/GraphicsDevice.hpp"
+#include "string-identifier/schema/CompileTimeStringIdentifier.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <memory>
-#include <string_view>
 
 namespace derivean::render::world {
 
@@ -30,7 +30,7 @@ namespace derivean::render::world {
 }
 
 [[nodiscard]] inline SDL_GPUGraphicsPipeline* acquireSurfaceDepthGraphicsPipeline(
-    const device::GraphicsDevice& graphicsDevice, std::string_view cacheIdentifier,
+    const device::GraphicsDevice& graphicsDevice, engine::stringIdentifier::CompileTimeStringIdentifier cacheIdentifier,
     SDL_GPUTextureFormat requestedColorFormat, const device::ShaderLoadSpecification& vertexShaderSpecification,
     const device::ShaderLoadSpecification& fragmentShaderSpecification, bool enableDepthWrite,
     SDL_GPUCompareOp depthCompareOperation, SDL_GPUCullMode cullMode = SDL_GPU_CULLMODE_NONE) {

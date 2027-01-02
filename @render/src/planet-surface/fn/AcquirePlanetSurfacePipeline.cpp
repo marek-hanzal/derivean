@@ -18,9 +18,13 @@ SDL_GPUGraphicsPipeline* acquirePlanetSurfacePipeline(const device::GraphicsDevi
         .storageBufferCount = 0U,
         .uniformBufferCount = 1U,
     };
-    const char* const fragmentResourcePath = isVacuumSkyPipeline ? "shader/planet-surface/PlanetSurfaceVacuumSky.frag"
-                                                                 : "shader/planet-surface/PlanetSurfaceSky.frag";
-    const char* const pipelineLabel = isVacuumSkyPipeline ? "planet-surface-vacuum-sky" : "planet-surface-sky";
+    const engine::stringIdentifier::CompileTimeStringIdentifier fragmentResourcePath =
+        isVacuumSkyPipeline
+            ? engine::stringIdentifier::CompileTimeStringIdentifier{"shader/planet-surface/PlanetSurfaceVacuumSky.frag"}
+            : engine::stringIdentifier::CompileTimeStringIdentifier{"shader/planet-surface/PlanetSurfaceSky.frag"};
+    const engine::stringIdentifier::CompileTimeStringIdentifier pipelineLabel =
+        isVacuumSkyPipeline ? engine::stringIdentifier::CompileTimeStringIdentifier{"planet-surface-vacuum-sky"}
+                            : engine::stringIdentifier::CompileTimeStringIdentifier{"planet-surface-sky"};
     const std::uint32_t fragmentSamplerCount = isVacuumSkyPipeline ? 2U : 4U;
     const device::ShaderLoadSpecification fragmentShaderSpecification{
         .resourcePath = fragmentResourcePath,

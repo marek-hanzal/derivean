@@ -1,5 +1,7 @@
 #pragma once
 
+#include "string-identifier/fn/StringIdentifierOperations.hpp"
+
 #include <RmlUi/Core/Element.h>
 #include <SDL3/SDL_rect.h>
 #include <cmath>
@@ -30,19 +32,51 @@ namespace derivean::application::ui {
     return nullptr;
 }
 
+[[nodiscard]] inline bool isInteractiveTagName(std::string_view tagName) noexcept {
+    using engine::stringIdentifier::hashStringIdentifier;
+    using engine::stringIdentifier::makeCompileTimeStringIdentifier;
+    switch (hashStringIdentifier(tagName).value) {
+    case makeCompileTimeStringIdentifier("button").value:
+    case makeCompileTimeStringIdentifier("input").value:
+    case makeCompileTimeStringIdentifier("select").value:
+    case makeCompileTimeStringIdentifier("label").value:
+    case makeCompileTimeStringIdentifier("a").value:
+        return true;
+    default:
+        return false;
+    }
+}
+
+[[nodiscard]] inline bool isInteractiveContainerIdentifier(std::string_view identifier) noexcept {
+    using engine::stringIdentifier::hashStringIdentifier;
+    using engine::stringIdentifier::makeCompileTimeStringIdentifier;
+    switch (hashStringIdentifier(identifier).value) {
+    case makeCompileTimeStringIdentifier("details").value:
+    case makeCompileTimeStringIdentifier("timeline").value:
+    case makeCompileTimeStringIdentifier("setup").value:
+    case makeCompileTimeStringIdentifier("guide").value:
+    case makeCompileTimeStringIdentifier("pauseMenu").value:
+    case makeCompileTimeStringIdentifier("archiveBrowser").value:
+    case makeCompileTimeStringIdentifier("shade").value:
+    case makeCompileTimeStringIdentifier("storageNotice").value:
+    case makeCompileTimeStringIdentifier("feedback").value:
+    case makeCompileTimeStringIdentifier("legendPanel").value:
+    case makeCompileTimeStringIdentifier("mapLayersPanel").value:
+    case makeCompileTimeStringIdentifier("archetypesPanel").value:
+    case makeCompileTimeStringIdentifier("poiPopover").value:
+    case makeCompileTimeStringIdentifier("bolidePopover").value:
+    case makeCompileTimeStringIdentifier("archetypePopover").value:
+    case makeCompileTimeStringIdentifier("surfaceInspectorOverlay").value:
+    case makeCompileTimeStringIdentifier("surfaceTimeScaleControls").value:
+        return true;
+    default:
+        return false;
+    }
+}
+
 [[nodiscard]] inline bool isOverInteractiveControl(const Rml::Element* hovered) noexcept {
     for (const Rml::Element* current = hovered; current != nullptr; current = current->GetParentNode()) {
-        const std::string_view tag = current->GetTagName();
-        if (tag == "button" || tag == "input" || tag == "select" || tag == "label" || tag == "a") {
-            return true;
-        }
-        const std::string_view identifier = current->GetId();
-        if (identifier == "details" || identifier == "timeline" || identifier == "setup" || identifier == "guide" ||
-            identifier == "pauseMenu" || identifier == "archiveBrowser" || identifier == "shade" ||
-            identifier == "storageNotice" || identifier == "feedback" || identifier == "legendPanel" ||
-            identifier == "mapLayersPanel" || identifier == "archetypesPanel" || identifier == "poiPopover" ||
-            identifier == "bolidePopover" || identifier == "archetypePopover" ||
-            identifier == "surfaceInspectorOverlay" || identifier == "surfaceTimeScaleControls") {
+        if (isInteractiveTagName(current->GetTagName()) || isInteractiveContainerIdentifier(current->GetId())) {
             return true;
         }
     }

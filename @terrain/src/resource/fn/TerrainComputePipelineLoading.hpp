@@ -3,6 +3,7 @@
 #include "resource/fn/EmbeddedTerrainResources.hpp"
 #include "resource/schema/EmbeddedComputePipelineSpecification.hpp"
 #include "resource/schema/EmbeddedResourceView.hpp"
+#include "string-identifier/fn/DebugStringIdentifierRegistry.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <cstdio>
@@ -22,8 +23,14 @@ inline constexpr SDL_GPUShaderFormat embeddedTerrainGpuShaderFormat = SDL_GPU_SH
         return nullptr;
     }
     if (resourceView.isEmpty()) {
-        std::fprintf(stderr, "[%s] Missing embedded compute shader: %.*s\n", moduleLabel,
-                     static_cast<int>(specification.resourcePath.size()), specification.resourcePath.data());
+        const std::string_view debugPath = specification.resourcePath.debugTextView();
+        if (!debugPath.empty()) {
+            std::fprintf(stderr, "[%s] Missing embedded compute shader: %.*s\n", moduleLabel,
+                         static_cast<int>(debugPath.size()), debugPath.data());
+        } else {
+            std::fprintf(stderr, "[%s] Missing embedded compute shader: 0x%016llX\n", moduleLabel,
+                         static_cast<unsigned long long>(specification.resourcePath.identifier.value));
+        }
         return nullptr;
     }
 
@@ -44,17 +51,24 @@ inline constexpr SDL_GPUShaderFormat embeddedTerrainGpuShaderFormat = SDL_GPU_SH
 
     SDL_GPUComputePipeline* pipelineHandle = SDL_CreateGPUComputePipeline(gpuDevice, &pipelineInformation);
     if (pipelineHandle == nullptr) {
-        std::fprintf(stderr, "[%s] SDL_CreateGPUComputePipeline failed (%.*s): %s\n", moduleLabel,
-                     static_cast<int>(specification.resourcePath.size()), specification.resourcePath.data(),
-                     SDL_GetError());
+        const std::string_view debugPath = specification.resourcePath.debugTextView();
+        if (!debugPath.empty()) {
+            std::fprintf(stderr, "[%s] SDL_CreateGPUComputePipeline failed (%.*s): %s\n", moduleLabel,
+                         static_cast<int>(debugPath.size()), debugPath.data(), SDL_GetError());
+        } else {
+            std::fprintf(stderr, "[%s] SDL_CreateGPUComputePipeline failed (0x%016llX): %s\n", moduleLabel,
+                         static_cast<unsigned long long>(specification.resourcePath.identifier.value), SDL_GetError());
+        }
     }
     return pipelineHandle;
 }
 
 [[nodiscard]] inline SDL_GPUComputePipeline* createEmbeddedTerrainComputePipeline(
     SDL_GPUDevice* gpuDevice, const EmbeddedComputePipelineSpecification& specification) noexcept {
-    return createComputePipelineFromEmbeddedView(gpuDevice, findEmbeddedTerrainResource(specification.resourcePath),
-                                                 specification, "terrain");
+    static_cast<void>(engine::stringIdentifier::registerDebugStringIdentifier(specification.resourcePath));
+    return createComputePipelineFromEmbeddedView(
+        gpuDevice, findEmbeddedTerrainResourceByIdentifier(specification.resourcePath.identifier), specification,
+        "terrain");
 }
 
 } // namespace derivean::terrain

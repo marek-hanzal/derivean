@@ -10,7 +10,6 @@
 #include "ui/service/DiagnosticHud.hpp"
 
 #include <RmlUi/Core/Context.h>
-#include <string_view>
 
 namespace derivean::application::ui {
 namespace {
@@ -20,8 +19,8 @@ using engine::planetPointOfInterest::PointOfInterestCluster;
 
 [[nodiscard]] const PointOfInterestCluster* findClusterContainingPoint(
     const std::vector<PointOfInterestCluster>& clusters, const PlanetPointOfInterestCatalog* catalog,
-    std::string_view stableIdentifier) {
-    if (catalog == nullptr || stableIdentifier.empty()) {
+    engine::stringIdentifier::StringIdentifier stableIdentifier) noexcept {
+    if (catalog == nullptr || stableIdentifier.isEmpty()) {
         return nullptr;
     }
     for (const auto& cluster : clusters) {
@@ -38,8 +37,8 @@ using engine::planetPointOfInterest::PointOfInterestCluster;
 } // namespace
 
 void DiagnosticHud::closePointOfInterestPopover() {
-    if (!mapOverlay_.openPopoverPointIdentifier.empty()) {
-        mapOverlay_.openPopoverPointIdentifier.clear();
+    if (mapOverlay_.openPopoverPointIdentifier.isValid()) {
+        mapOverlay_.openPopoverPointIdentifier = {};
         mapOverlay_.lastFocusedPopoverCatalogIndex.reset();
         refreshMapOverlays();
     }
@@ -56,9 +55,9 @@ void DiagnosticHud::closeAllMapOverlays() {
     panelVisibility_.legendPanelVisible = false;
     panelVisibility_.mapLayersPanelVisible = false;
     panelVisibility_.archetypesPanelVisible = false;
-    mapOverlay_.openPopoverPointIdentifier.clear();
+    mapOverlay_.openPopoverPointIdentifier = {};
     mapOverlay_.lastFocusedPopoverCatalogIndex.reset();
-    mapOverlay_.openArchetypePopoverPinIdentifier.clear();
+    mapOverlay_.openArchetypePopoverPinIdentifier = {};
     mapOverlay_.lastActivatedArchetypePinCatalogIndex.reset();
     mapOverlay_.bolidePopoverOpen = false;
     mapOverlay_.hasRenderedSignature = false;
@@ -195,7 +194,7 @@ void DiagnosticHud::refreshMapOverlays(bool updateContext) {
     const PointOfInterestCluster* activeCluster = findClusterContainingPoint(
         overlay.visibleClusters, overlay.lastPointOfInterestCatalog.get(), overlay.openPopoverPointIdentifier);
     if (activeCluster == nullptr) {
-        overlay.openPopoverPointIdentifier.clear();
+        overlay.openPopoverPointIdentifier = {};
     }
 
     element(*document_, "toggleLegendPanel").SetClass("chosen", visibility.legendPanelVisible);
@@ -203,7 +202,9 @@ void DiagnosticHud::refreshMapOverlays(bool updateContext) {
 
     renderAtlasLabelLayer(*document_, overlay.visibleAtlasLabels, visibility.atlasLabelsVisible);
     renderPointOfInterestLayer(*document_, overlay.visibleClusters,
-                               activeCluster != nullptr ? activeCluster->stableIdentifier : std::string_view{}, true);
+                               activeCluster != nullptr ? activeCluster->stableIdentifier
+                                                        : engine::stringIdentifier::StringIdentifier{},
+                               true);
     renderPointOfInterestPopover(*document_, overlay.lastPointOfInterestCatalog.get(), activeCluster, stageWidthLogical,
                                  stageHeightLogical, visibility.surfaceModeActive, overlay.lastSurfaceLanding);
 

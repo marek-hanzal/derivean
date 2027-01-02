@@ -1,11 +1,11 @@
 #pragma once
 
 #include "resource/fn/CatalogEmbeddedPipelines.hpp"
+#include "string-identifier/schema/CompileTimeStringIdentifier.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <cstdint>
 #include <string>
-#include <string_view>
 
 namespace derivean::catalog {
 
@@ -18,11 +18,9 @@ struct CatalogComputePipelineLayout {
     std::uint32_t uniformBufferCount = 0U;
 };
 
-[[nodiscard]] inline SDL_GPUComputePipeline* createCatalogComputePipeline(SDL_GPUDevice* gpuDevice,
-                                                                          std::string_view shaderKey,
-                                                                          CatalogComputePipelineLayout layout,
-                                                                          const char* stageLabel,
-                                                                          std::string& errorMessageOut) {
+[[nodiscard]] inline SDL_GPUComputePipeline* createCatalogComputePipeline(
+    SDL_GPUDevice* gpuDevice, engine::stringIdentifier::CompileTimeStringIdentifier shaderKey,
+    CatalogComputePipelineLayout layout, const char* stageLabel, std::string& errorMessageOut) {
     return createCatalogEmbeddedComputePipeline(gpuDevice, shaderKey,
                                                 CatalogEmbeddedComputeSpecification{
                                                     .samplerCount = layout.samplerCount,
@@ -38,11 +36,10 @@ struct CatalogComputePipelineLayout {
                                                 stageLabel, errorMessageOut);
 }
 
-[[nodiscard]] inline SDL_GPUGraphicsPipeline* createCatalogShadeGraphicsPipeline(SDL_GPUDevice* gpuDevice,
-                                                                                 SDL_GPUTextureFormat colorTargetFormat,
-                                                                                 std::string_view vertexShaderKey,
-                                                                                 std::string_view fragmentShaderKey,
-                                                                                 std::string& errorMessageOut) {
+[[nodiscard]] inline SDL_GPUGraphicsPipeline* createCatalogShadeGraphicsPipeline(
+    SDL_GPUDevice* gpuDevice, SDL_GPUTextureFormat colorTargetFormat,
+    engine::stringIdentifier::CompileTimeStringIdentifier vertexShaderKey,
+    engine::stringIdentifier::CompileTimeStringIdentifier fragmentShaderKey, std::string& errorMessageOut) {
     SDL_GPUColorTargetDescription colorTarget{};
     colorTarget.format = colorTargetFormat;
     SDL_GPUGraphicsPipelineCreateInfo pipelineDescription{};
@@ -63,8 +60,8 @@ struct CatalogComputePipelineLayout {
 }
 
 [[nodiscard]] inline SDL_GPUGraphicsPipeline* createCatalogPrismaticVisibilityGraphicsPipeline(
-    SDL_GPUDevice* gpuDevice, std::string_view vertexShaderKey, std::string_view fragmentShaderKey,
-    std::string& errorMessageOut) {
+    SDL_GPUDevice* gpuDevice, engine::stringIdentifier::CompileTimeStringIdentifier vertexShaderKey,
+    engine::stringIdentifier::CompileTimeStringIdentifier fragmentShaderKey, std::string& errorMessageOut) {
     SDL_GPUColorTargetDescription colorTarget{};
     colorTarget.format = SDL_GPU_TEXTUREFORMAT_R32G32_UINT;
     SDL_GPUGraphicsPipelineCreateInfo pipelineDescription{};
@@ -91,8 +88,8 @@ struct CatalogComputePipelineLayout {
 }
 
 [[nodiscard]] inline SDL_GPUGraphicsPipeline* createCatalogPrismaticShadowGraphicsPipeline(
-    SDL_GPUDevice* gpuDevice, std::string_view vertexShaderKey, std::string_view fragmentShaderKey,
-    std::string& errorMessageOut) {
+    SDL_GPUDevice* gpuDevice, engine::stringIdentifier::CompileTimeStringIdentifier vertexShaderKey,
+    engine::stringIdentifier::CompileTimeStringIdentifier fragmentShaderKey, std::string& errorMessageOut) {
     SDL_GPUGraphicsPipelineCreateInfo pipelineDescription{};
     pipelineDescription.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
     pipelineDescription.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_BACK;

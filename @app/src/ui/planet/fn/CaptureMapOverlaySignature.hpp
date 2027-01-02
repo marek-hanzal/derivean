@@ -20,8 +20,8 @@ namespace derivean::application::ui {
     }
     const bool hasBolide = overlay.lastUpcomingBolide.has_value();
     const bool trackBolideTimestamp = hasBolide && overlay.bolideMarkersVisible;
-    const bool hasOpenLandingPopover = !overlay.openPopoverPointIdentifier.empty() ||
-                                       !overlay.openArchetypePopoverPinIdentifier.empty() || overlay.bolidePopoverOpen;
+    const bool hasOpenLandingPopover = overlay.openPopoverPointIdentifier.isValid() ||
+                                       overlay.openArchetypePopoverPinIdentifier.isValid() || overlay.bolidePopoverOpen;
     const std::uint32_t lockedPopoverProgressTenths =
         (!overlay.lastSurfaceLanding.unlocked && hasOpenLandingPopover)
             ? engine::planetRun::surfaceLandingProgressTenthsPercent(overlay.lastSurfaceLanding)

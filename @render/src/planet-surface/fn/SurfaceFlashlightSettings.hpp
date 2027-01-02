@@ -2,6 +2,8 @@
 
 #include "planet-surface/schema/SurfaceFlashlightBeam.hpp"
 #include "planet-surface/schema/SurfaceFlashlightMode.hpp"
+#include "string-identifier/fn/StringIdentifierOperations.hpp"
+#include "string-identifier/schema/StringIdentifier.hpp"
 
 #include <optional>
 #include <string_view>
@@ -76,19 +78,43 @@ namespace derivean::render::world {
     return "off";
 }
 
+[[nodiscard]] constexpr engine::stringIdentifier::StringIdentifier surfaceFlashlightModeStringIdentifier(
+    SurfaceFlashlightMode mode) noexcept {
+    switch (mode) {
+    case SurfaceFlashlightMode::Off:
+        return engine::stringIdentifier::makeCompileTimeStringIdentifier("off");
+    case SurfaceFlashlightMode::Pocket:
+        return engine::stringIdentifier::makeCompileTimeStringIdentifier("pocket");
+    case SurfaceFlashlightMode::Searchlight:
+        return engine::stringIdentifier::makeCompileTimeStringIdentifier("searchlight");
+    case SurfaceFlashlightMode::Flood:
+        return engine::stringIdentifier::makeCompileTimeStringIdentifier("flood");
+    }
+    return engine::stringIdentifier::makeCompileTimeStringIdentifier("off");
+}
+
+[[nodiscard]] constexpr std::optional<SurfaceFlashlightMode> parseSurfaceFlashlightModeByStringIdentifier(
+    engine::stringIdentifier::StringIdentifier identifier) noexcept {
+    switch (identifier.value) {
+    case engine::stringIdentifier::makeCompileTimeStringIdentifier("off").value:
+        return SurfaceFlashlightMode::Off;
+    case engine::stringIdentifier::makeCompileTimeStringIdentifier("pocket").value:
+        return SurfaceFlashlightMode::Pocket;
+    case engine::stringIdentifier::makeCompileTimeStringIdentifier("searchlight").value:
+        return SurfaceFlashlightMode::Searchlight;
+    case engine::stringIdentifier::makeCompileTimeStringIdentifier("flood").value:
+        return SurfaceFlashlightMode::Flood;
+    default:
+        return std::nullopt;
+    }
+}
+
 [[nodiscard]] constexpr std::optional<SurfaceFlashlightMode> parseSurfaceFlashlightMode(
     std::string_view identifier) noexcept {
-    if (identifier == "off") {
-        return SurfaceFlashlightMode::Off;
-    }
-    if (identifier == "pocket") {
-        return SurfaceFlashlightMode::Pocket;
-    }
-    if (identifier == "searchlight") {
-        return SurfaceFlashlightMode::Searchlight;
-    }
-    if (identifier == "flood") {
-        return SurfaceFlashlightMode::Flood;
+    const auto matched =
+        parseSurfaceFlashlightModeByStringIdentifier(engine::stringIdentifier::hashStringIdentifier(identifier));
+    if (matched.has_value() && surfaceFlashlightModeIdentifier(*matched) == identifier) {
+        return matched;
     }
     return std::nullopt;
 }

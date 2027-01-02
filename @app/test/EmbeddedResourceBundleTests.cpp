@@ -1,3 +1,6 @@
+// Cohesive embedded resource bundle verification suite (260 lines): verifies decompression latency,
+// alignment, payload headers, StringIdentifier/path lookup parity, filter round-trip, corruption rejection, and
+// concurrency.
 #include "GpuContractTests.hpp"
 
 #include "resource/fn/ApplicationResources.hpp"
@@ -5,6 +8,7 @@
 #include "resource/fn/EmbeddedResources.hpp"
 #include "resource/fn/EmbeddedTerrainResources.hpp"
 #include "resource/service/EmbeddedResourceBundle.hpp"
+#include "string-identifier/fn/StringIdentifierOperations.hpp"
 
 #include <array>
 #include <atomic>
@@ -189,17 +193,31 @@ bool verifyEmbeddedResourceBundles(render::device::GraphicsDevice&) {
 
     const terrain::EmbeddedResourceView terrainBakeShader =
         terrain::findEmbeddedTerrainResource("shader/sparse-sdf/BakeSparseSdfBricks.comp");
+    const terrain::EmbeddedResourceView terrainBakeShaderByIdentifier =
+        terrain::findEmbeddedTerrainResourceByIdentifier(
+            engine::stringIdentifier::makeCompileTimeStringIdentifier("shader/sparse-sdf/BakeSparseSdfBricks.comp"));
     const terrain::EmbeddedResourceView overlayVertexShader =
         render::findEmbeddedRenderResource("shader/ui/InterfaceOverlay.vert");
+    const terrain::EmbeddedResourceView overlayVertexShaderByIdentifier =
+        render::findEmbeddedRenderResourceByIdentifier(
+            engine::stringIdentifier::makeCompileTimeStringIdentifier("shader/ui/InterfaceOverlay.vert"));
     const terrain::EmbeddedResourceView interFont = render::findEmbeddedRenderResource("fonts/Inter.ttf");
     const terrain::EmbeddedResourceView moonTexture = render::findEmbeddedRenderResource("image/space/moon.webp");
     const ApplicationResourceView desktopMarkup = findApplicationResource("ui/desktop.rml");
+    const ApplicationResourceView desktopMarkupByIdentifier = findApplicationResourceByIdentifier(
+        engine::stringIdentifier::makeCompileTimeStringIdentifier("ui/desktop.rml"));
     const ApplicationResourceView desktopStylesheet = findApplicationResource("ui/desktop.rcss");
 
-    if (terrainBakeShader.isEmpty() || !isSixteenByteAligned(terrainBakeShader.dataPointer) ||
-        overlayVertexShader.isEmpty() || !isSixteenByteAligned(overlayVertexShader.dataPointer) ||
-        interFont.isEmpty() || !isSixteenByteAligned(interFont.dataPointer) || moonTexture.isEmpty() ||
+    if (terrainBakeShader.isEmpty() || terrainBakeShaderByIdentifier.dataPointer != terrainBakeShader.dataPointer ||
+        terrainBakeShaderByIdentifier.byteCount != terrainBakeShader.byteCount ||
+        !isSixteenByteAligned(terrainBakeShader.dataPointer) || overlayVertexShader.isEmpty() ||
+        overlayVertexShaderByIdentifier.dataPointer != overlayVertexShader.dataPointer ||
+        overlayVertexShaderByIdentifier.byteCount != overlayVertexShader.byteCount ||
+        !isSixteenByteAligned(overlayVertexShader.dataPointer) || interFont.isEmpty() ||
+        !isSixteenByteAligned(interFont.dataPointer) || moonTexture.isEmpty() ||
         !isSixteenByteAligned(moonTexture.dataPointer) || desktopMarkup.isEmpty() ||
+        desktopMarkupByIdentifier.dataPointer != desktopMarkup.dataPointer ||
+        desktopMarkupByIdentifier.byteCount != desktopMarkup.byteCount ||
         !isSixteenByteAligned(desktopMarkup.dataPointer) || desktopStylesheet.isEmpty() ||
         !isSixteenByteAligned(desktopStylesheet.dataPointer)) {
         std::fprintf(stderr, "[embedded-resources] Expected embedded resource missing, wrong size, or unaligned.\n");
@@ -218,9 +236,19 @@ bool verifyEmbeddedResourceBundles(render::device::GraphicsDevice&) {
     const bool webpHeaderValid = moonTexture.byteCount >= 12U &&
                                  std::memcmp(moonTexture.dataPointer, "RIFF", 4U) == 0 &&
                                  std::memcmp(moonTexture.dataPointer + 8U, "WEBP", 4U) == 0;
-    const bool missingRejected = terrain::findEmbeddedTerrainResource("shader/does-not-exist.comp").isEmpty() &&
-                                 render::findEmbeddedRenderResource("shader/does-not-exist.vert").isEmpty() &&
-                                 findApplicationResource("ui/does-not-exist.rml").isEmpty();
+    const bool missingRejected =
+        terrain::findEmbeddedTerrainResource("shader/does-not-exist.comp").isEmpty() &&
+        terrain::findEmbeddedTerrainResourceByIdentifier(
+            engine::stringIdentifier::makeCompileTimeStringIdentifier("shader/does-not-exist.comp"))
+            .isEmpty() &&
+        render::findEmbeddedRenderResource("shader/does-not-exist.vert").isEmpty() &&
+        render::findEmbeddedRenderResourceByIdentifier(
+            engine::stringIdentifier::makeCompileTimeStringIdentifier("shader/does-not-exist.vert"))
+            .isEmpty() &&
+        findApplicationResource("ui/does-not-exist.rml").isEmpty() &&
+        findApplicationResourceByIdentifier(
+            engine::stringIdentifier::makeCompileTimeStringIdentifier("ui/does-not-exist.rml"))
+            .isEmpty();
 
     if (!shaderHeaderValid || !webpHeaderValid || !missingRejected) {
         std::fprintf(stderr, "[embedded-resources] Payload header or missing-entry contract check failed.\n");

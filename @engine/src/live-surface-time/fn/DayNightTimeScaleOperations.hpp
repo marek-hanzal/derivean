@@ -4,6 +4,8 @@
 #include "live-surface-time/schema/DayNightTimeScaleDescriptor.hpp"
 #include "live-surface-time/schema/DayNightTimeScalePreset.hpp"
 #include "live-surface-time/schema/LiveSurfaceWallClockStepSchedule.hpp"
+#include "string-identifier/fn/StringIdentifierOperations.hpp"
+#include "string-identifier/schema/StringIdentifier.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -30,6 +32,11 @@ namespace derivean::engine::liveSurfaceTime {
 
 [[nodiscard]] constexpr std::uint32_t dayNightTimeScaleMultiplier(DayNightTimeScalePreset preset) noexcept {
     return describeDayNightTimeScalePreset(preset).multiplier;
+}
+
+[[nodiscard]] constexpr stringIdentifier::StringIdentifier dayNightTimeScaleStringIdentifier(
+    DayNightTimeScalePreset preset) noexcept {
+    return describeDayNightTimeScalePreset(preset).stableKeyIdentifier;
 }
 
 [[nodiscard]] constexpr std::string_view dayNightTimeScaleIdentifier(DayNightTimeScalePreset preset) noexcept {
@@ -59,17 +66,36 @@ namespace derivean::engine::liveSurfaceTime {
     return dayNightTimeScaleDescriptors[static_cast<std::size_t>(clampedIndex)].preset;
 }
 
+[[nodiscard]] constexpr std::optional<DayNightTimeScalePreset> findDayNightTimeScalePresetByStringIdentifier(
+    stringIdentifier::StringIdentifier identifier) noexcept {
+    switch (identifier.value) {
+    case stringIdentifier::makeCompileTimeStringIdentifier("0x").value:
+    case stringIdentifier::makeCompileTimeStringIdentifier("paused").value:
+        return DayNightTimeScalePreset::Paused;
+    case stringIdentifier::makeCompileTimeStringIdentifier("1x").value:
+        return DayNightTimeScalePreset::RealTime;
+    case stringIdentifier::makeCompileTimeStringIdentifier("30x").value:
+        return DayNightTimeScalePreset::DefaultAccelerated;
+    case stringIdentifier::makeCompileTimeStringIdentifier("120x").value:
+        return DayNightTimeScalePreset::Fast;
+    case stringIdentifier::makeCompileTimeStringIdentifier("600x").value:
+        return DayNightTimeScalePreset::TimeLapse;
+    default:
+        return std::nullopt;
+    }
+}
+
 [[nodiscard]] constexpr std::optional<DayNightTimeScalePreset> parseDayNightTimeScalePreset(
     std::string_view identifier) noexcept {
-    if (identifier == "0x") {
-        return DayNightTimeScalePreset::Paused;
+    const auto matched =
+        findDayNightTimeScalePresetByStringIdentifier(stringIdentifier::hashStringIdentifier(identifier));
+    if (!matched.has_value()) {
+        return std::nullopt;
     }
-    for (const auto& descriptor : dayNightTimeScaleDescriptors) {
-        if (descriptor.identifier == identifier) {
-            return descriptor.preset;
-        }
+    if (*matched == DayNightTimeScalePreset::Paused && identifier == "0x") {
+        return matched;
     }
-    return std::nullopt;
+    return dayNightTimeScaleIdentifier(*matched) == identifier ? matched : std::nullopt;
 }
 
 [[nodiscard]] constexpr std::optional<DayNightTimeScalePreset> findDayNightTimeScalePresetByMultiplier(

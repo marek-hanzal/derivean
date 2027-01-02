@@ -18,8 +18,8 @@ using engine::terrainArchetypes::PlanetArchetypeCatalog;
 
 [[nodiscard]] const ProjectedArchetypePin* findProjectedPinByStableIdentifier(
     const std::vector<ProjectedArchetypePin>& projectedPins, const PlanetArchetypeCatalog* catalog,
-    std::string_view stableIdentifier) noexcept {
-    if (catalog == nullptr || stableIdentifier.empty()) {
+    engine::stringIdentifier::StringIdentifier stableIdentifier) noexcept {
+    if (catalog == nullptr || stableIdentifier.isEmpty()) {
         return nullptr;
     }
     for (const ProjectedArchetypePin& projected : projectedPins) {
@@ -34,8 +34,8 @@ using engine::terrainArchetypes::PlanetArchetypeCatalog;
 } // namespace
 
 void DiagnosticHud::closeArchetypePopover() {
-    if (!mapOverlay_.openArchetypePopoverPinIdentifier.empty()) {
-        mapOverlay_.openArchetypePopoverPinIdentifier.clear();
+    if (mapOverlay_.openArchetypePopoverPinIdentifier.isValid()) {
+        mapOverlay_.openArchetypePopoverPinIdentifier = {};
         mapOverlay_.lastActivatedArchetypePinCatalogIndex.reset();
         refreshMapOverlays();
     }
@@ -78,12 +78,13 @@ void DiagnosticHud::refreshArchetypeMapOverlays(double stageWidthLogical, double
     const ProjectedArchetypePin* activePin = findProjectedPinByStableIdentifier(
         overlay.visibleArchetypePins, overlay.lastArchetypeCatalog.get(), overlay.openArchetypePopoverPinIdentifier);
     if (activePin == nullptr) {
-        overlay.openArchetypePopoverPinIdentifier.clear();
+        overlay.openArchetypePopoverPinIdentifier = {};
     }
 
     element(*document_, "toggleArchetypesPanel").SetClass("chosen", visibility.archetypesPanelVisible);
     renderArchetypePinLayer(*document_, overlay.lastArchetypeCatalog.get(), overlay.visibleArchetypePins,
-                            activePin != nullptr ? overlay.openArchetypePopoverPinIdentifier : std::string_view{},
+                            activePin != nullptr ? overlay.openArchetypePopoverPinIdentifier
+                                                 : engine::stringIdentifier::StringIdentifier{},
                             pinsVisibleNow);
     renderArchetypePopover(*document_, overlay.lastArchetypeCatalog.get(), activePin, stageWidthLogical,
                            stageHeightLogical, visibility.surfaceModeActive, overlay.lastSurfaceLanding,
@@ -113,7 +114,7 @@ bool DiagnosticHud::handleArchetypeMapOverlayAction(const std::string& action) {
         if (enableAll) {
             overlay.archetypePinsMutedInPanel = false;
         } else {
-            overlay.openArchetypePopoverPinIdentifier.clear();
+            overlay.openArchetypePopoverPinIdentifier = {};
             overlay.lastActivatedArchetypePinCatalogIndex.reset();
         }
         refreshMapOverlays();
@@ -123,7 +124,7 @@ bool DiagnosticHud::handleArchetypeMapOverlayAction(const std::string& action) {
         if (archetypePinsVisible()) {
             overlay.archetypePinsVisible = false;
             overlay.archetypePinsMutedInPanel = true;
-            overlay.openArchetypePopoverPinIdentifier.clear();
+            overlay.openArchetypePopoverPinIdentifier = {};
             overlay.lastActivatedArchetypePinCatalogIndex.reset();
         } else {
             overlay.archetypePinsVisible = true;
@@ -180,11 +181,11 @@ bool DiagnosticHud::handleArchetypeMapOverlayAction(const std::string& action) {
                 } else {
                     overlay.lastActivatedArchetypePinCatalogIndex = catalogIndex;
                     overlay.lastActivatedArchetypePinNanoseconds = nowNanoseconds;
-                    overlay.openPopoverPointIdentifier.clear();
+                    overlay.openPopoverPointIdentifier = {};
                     overlay.lastFocusedPopoverCatalogIndex.reset();
                     overlay.bolidePopoverOpen = false;
                     if (overlay.openArchetypePopoverPinIdentifier == pin.stableIdentifier) {
-                        overlay.openArchetypePopoverPinIdentifier.clear();
+                        overlay.openArchetypePopoverPinIdentifier = {};
                     } else {
                         overlay.openArchetypePopoverPinIdentifier = pin.stableIdentifier;
                     }

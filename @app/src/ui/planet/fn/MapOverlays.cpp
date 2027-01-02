@@ -73,7 +73,7 @@ void renderAtlasLabelLayer(Rml::ElementDocument& document, std::span<const Place
 }
 
 void renderPointOfInterestLayer(Rml::ElementDocument& document, std::span<const PointOfInterestCluster> clusters,
-                                std::string_view activeClusterIdentifier, bool visible) {
+                                engine::stringIdentifier::StringIdentifier activeClusterIdentifier, bool visible) {
     const bool hasPins = visible && !clusters.empty();
     show(document, "poiLayer", hasPins);
     if (!hasPins) {
@@ -85,7 +85,8 @@ void renderPointOfInterestLayer(Rml::ElementDocument& document, std::span<const 
     for (std::size_t index = 0U; index < clusters.size(); ++index) {
         const auto& cluster = clusters[index];
         const bool isCluster = cluster.memberIndices.size() > 1U;
-        const bool isSelected = !activeClusterIdentifier.empty() && cluster.stableIdentifier == activeClusterIdentifier;
+        const bool isSelected =
+            activeClusterIdentifier.isValid() && cluster.stableIdentifier == activeClusterIdentifier;
         const std::string badgeText = isCluster
                                           ? std::to_string(cluster.memberIndices.size())
                                           : std::string{pointOfInterestCategoryBadgeGlyph(cluster.primaryCategory)};

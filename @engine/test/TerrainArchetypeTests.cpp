@@ -166,7 +166,7 @@ namespace {
     bool sawFallbackPin = false;
     for (const PlanetArchetypePin& pin : mixedSingleThread.pins) {
         const double directionLength = core::computeVectorLength(pin.unitDirection);
-        if (pin.stableIdentifier.empty() || std::abs(directionLength - 1.0) > 1.0e-6 ||
+        if (pin.stableIdentifier.isEmpty() || std::abs(directionLength - 1.0) > 1.0e-6 ||
             !std::isfinite(pin.latitudeDegrees) || !std::isfinite(pin.longitudeDegrees) ||
             pin.isFallback != (pin.identifier == ArchetypeIdentifier::Fallback)) {
             allPinsValid = false;

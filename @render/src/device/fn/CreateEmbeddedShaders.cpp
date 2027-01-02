@@ -2,6 +2,7 @@
 
 #include "resource/fn/EmbeddedResources.hpp"
 #include "resource/fn/TerrainComputePipelineLoading.hpp"
+#include "string-identifier/fn/DebugStringIdentifierRegistry.hpp"
 
 #include <cstdio>
 
@@ -12,10 +13,18 @@ SDL_GPUShader* createEmbeddedGraphicsShader(SDL_GPUDevice* gpuDevice,
     if (gpuDevice == nullptr) {
         return nullptr;
     }
-    const terrain::EmbeddedResourceView resourceView = findEmbeddedRenderResource(specification.resourcePath);
+    static_cast<void>(engine::stringIdentifier::registerDebugStringIdentifier(specification.resourcePath));
+    const terrain::EmbeddedResourceView resourceView =
+        findEmbeddedRenderResourceByIdentifier(specification.resourcePath.identifier);
     if (resourceView.isEmpty()) {
-        std::fprintf(stderr, "[render] Missing embedded shader: %.*s\n",
-                     static_cast<int>(specification.resourcePath.size()), specification.resourcePath.data());
+        const std::string_view debugPath = specification.resourcePath.debugTextView();
+        if (!debugPath.empty()) {
+            std::fprintf(stderr, "[render] Missing embedded shader: %.*s\n", static_cast<int>(debugPath.size()),
+                         debugPath.data());
+        } else {
+            std::fprintf(stderr, "[render] Missing embedded shader: 0x%016llX\n",
+                         static_cast<unsigned long long>(specification.resourcePath.identifier.value));
+        }
         return nullptr;
     }
 
@@ -33,17 +42,24 @@ SDL_GPUShader* createEmbeddedGraphicsShader(SDL_GPUDevice* gpuDevice,
 
     SDL_GPUShader* shaderHandle = SDL_CreateGPUShader(gpuDevice, &shaderInformation);
     if (shaderHandle == nullptr) {
-        std::fprintf(stderr, "[render] SDL_CreateGPUShader failed (%.*s): %s\n",
-                     static_cast<int>(specification.resourcePath.size()), specification.resourcePath.data(),
-                     SDL_GetError());
+        const std::string_view debugPath = specification.resourcePath.debugTextView();
+        if (!debugPath.empty()) {
+            std::fprintf(stderr, "[render] SDL_CreateGPUShader failed (%.*s): %s\n", static_cast<int>(debugPath.size()),
+                         debugPath.data(), SDL_GetError());
+        } else {
+            std::fprintf(stderr, "[render] SDL_CreateGPUShader failed (0x%016llX): %s\n",
+                         static_cast<unsigned long long>(specification.resourcePath.identifier.value), SDL_GetError());
+        }
     }
     return shaderHandle;
 }
 
 SDL_GPUComputePipeline* createEmbeddedGpuComputePipeline(
     SDL_GPUDevice* gpuDevice, const terrain::EmbeddedComputePipelineSpecification& specification) noexcept {
+    static_cast<void>(engine::stringIdentifier::registerDebugStringIdentifier(specification.resourcePath));
     return terrain::createComputePipelineFromEmbeddedView(
-        gpuDevice, findEmbeddedRenderResource(specification.resourcePath), specification, "render");
+        gpuDevice, findEmbeddedRenderResourceByIdentifier(specification.resourcePath.identifier), specification,
+        "render");
 }
 
 } // namespace derivean::render::device

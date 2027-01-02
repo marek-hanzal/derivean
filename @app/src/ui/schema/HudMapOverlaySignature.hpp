@@ -2,12 +2,12 @@
 
 #include "planet-poi/schema/PointOfInterestFilter.hpp"
 #include "planet-view/schema/View.hpp"
+#include "string-identifier/schema/StringIdentifier.hpp"
 #include "surface-bolides/schema/ExactBolideTimestamp.hpp"
 #include "terrain-archetypes/schema/ArchetypeIdentifier.hpp"
 
 #include <array>
 #include <cstdint>
-#include <string>
 
 namespace derivean::application::ui {
 
@@ -37,8 +37,8 @@ struct HudMapOverlaySignature {
     std::array<bool, engine::planetPointOfInterest::pointOfInterestCategoryCount> enabledCategories{};
     std::array<bool, engine::terrainArchetypes::archetypeIdentifierCount> enabledArchetypes{};
     engine::planetView::View view{};
-    std::string openPopoverPointIdentifier;
-    std::string openArchetypePopoverPinIdentifier;
+    engine::stringIdentifier::StringIdentifier openPopoverPointIdentifier{};
+    engine::stringIdentifier::StringIdentifier openArchetypePopoverPinIdentifier{};
     bool hasUpcomingBolide = false;
     std::uint64_t upcomingBolideEventIdentifier = 0U;
     engine::surfaceBolides::ExactBolideTimestamp effectiveBolideTimestamp{};

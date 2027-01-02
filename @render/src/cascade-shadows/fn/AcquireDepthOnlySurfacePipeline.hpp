@@ -2,11 +2,12 @@
 
 #include "cascade-shadows/schema/SurfaceDepthPassMode.hpp"
 #include "device/service/GraphicsDevice.hpp"
+#include "string-identifier/fn/DebugStringIdentifierRegistry.hpp"
+#include "string-identifier/fn/StringIdentifierOperations.hpp"
+#include "string-identifier/schema/CompileTimeStringIdentifier.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <memory>
-#include <string>
-#include <string_view>
 
 namespace derivean::render::world {
 
@@ -14,14 +15,22 @@ namespace derivean::render::world {
 // for either standard [0, 1] shadow cascade rasterization (LESS) or reversed-Z camera depth prepass (GREATER).
 // Shared across GpuTerrainMeshlet, GpuFluid, and DynamicSurfaceVoxel shadow cascade passes.
 [[nodiscard]] inline SDL_GPUGraphicsPipeline* acquireDepthOnlySurfacePipeline(
-    const device::GraphicsDevice& graphicsDevice, std::string_view cacheBaseIdentifier,
+    const device::GraphicsDevice& graphicsDevice,
+    engine::stringIdentifier::CompileTimeStringIdentifier cacheBaseIdentifier,
     const device::ShaderLoadSpecification& vertexShaderSpecification, SurfaceDepthPassMode depthPassMode,
     SDL_GPUCullMode cullMode = SDL_GPU_CULLMODE_BACK,
-    std::string_view fragmentResourcePath = "shader/planet-surface/SurfaceDepthOnly.frag") {
+    engine::stringIdentifier::CompileTimeStringIdentifier fragmentResourcePath =
+        "shader/planet-surface/SurfaceDepthOnly.frag") {
     const bool isShadowCascade = depthPassMode == SurfaceDepthPassMode::ShadowCascade;
     const SDL_GPUCompareOp depthCompareOperation = isShadowCascade ? SDL_GPU_COMPAREOP_LESS : SDL_GPU_COMPAREOP_GREATER;
-    const std::string cacheKey =
-        std::string(cacheBaseIdentifier) + (isShadowCascade ? "-shadow-depth" : "-prepass-depth");
+    constexpr engine::stringIdentifier::StringIdentifier shadowDepthSuffixIdentifier =
+        engine::stringIdentifier::makeCompileTimeStringIdentifier("-shadow-depth");
+    constexpr engine::stringIdentifier::StringIdentifier prepassDepthSuffixIdentifier =
+        engine::stringIdentifier::makeCompileTimeStringIdentifier("-prepass-depth");
+    const engine::stringIdentifier::StringIdentifier baseIdentifier =
+        engine::stringIdentifier::registerDebugStringIdentifier(cacheBaseIdentifier);
+    const engine::stringIdentifier::StringIdentifier cacheKey = engine::stringIdentifier::combineStringIdentifiers(
+        baseIdentifier, isShadowCascade ? shadowDepthSuffixIdentifier : prepassDepthSuffixIdentifier);
     return graphicsDevice.acquireCachedGraphicsPipeline(
         cacheKey, SDL_GPU_TEXTUREFORMAT_D32_FLOAT,
         [&, depthCompareOperation, cullMode, fragmentResourcePath](SDL_GPUDevice* deviceHandle) {
