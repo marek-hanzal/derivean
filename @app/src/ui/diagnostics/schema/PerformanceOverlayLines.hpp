@@ -8,6 +8,7 @@ struct PerformanceOverlayLines {
     std::string performanceLine;
     std::string rendererLine;
     std::string contextLine;
+    std::string pacingLine;
 
     bool operator==(const PerformanceOverlayLines&) const = default;
 };

@@ -1,4 +1,5 @@
 #include "camera/fn/OrbitalGlobeConstants.hpp"
+#include "device/fn/FramePacingPolicyMetadata.hpp"
 #include "mcp/fn/PlanetViewTools.hpp"
 #include "mcp/fn/SelectPlanetSite.hpp"
 #include "planet-view/fn/PlanetView.hpp"
@@ -136,6 +137,22 @@ PlanetControl::Result editPlanetView(PlanetControl& planet, const nlohmann::json
             return std::unexpected("temporalFixedRenderScale must be finite and within [0.60, 1.00].");
         }
         planet.setTemporalFixedRenderScale(static_cast<float>(requestedScale));
+    }
+    if (arguments.contains("framePacingPolicy")) {
+        const auto parsedPolicy =
+            render::device::parseFramePacingPolicy(arguments.at("framePacingPolicy").get_ref<const std::string&>());
+        if (!parsedPolicy) {
+            return std::unexpected("Unknown framePacingPolicy; expected adaptive, cap60, cap120, or quietLaptop.");
+        }
+        planet.setFramePacingPolicy(*parsedPolicy);
+    }
+    if (arguments.contains("quietLaptopMode")) {
+        const auto parsedSetting =
+            render::device::parseQuietLaptopModeSetting(arguments.at("quietLaptopMode").get_ref<const std::string&>());
+        if (!parsedSetting) {
+            return std::unexpected("Unknown quietLaptopMode; expected auto, on, or off.");
+        }
+        planet.setQuietLaptopModeSetting(*parsedSetting);
     }
     return planet.applyView(next);
 }

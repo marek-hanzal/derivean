@@ -129,7 +129,8 @@ bool TemporalSuperResolutionPass::prepareFrame(const TemporalSuperResolutionFram
     const auto displayHeightPixels = static_cast<std::uint32_t>(displayViewport.h);
 
     synchronizeTemporalGovernorConfiguration(governorState_, request.settings.mode, request.settings.fixedRenderScale,
-                                             displayWidthPixels, displayHeightPixels);
+                                             displayWidthPixels, displayHeightPixels,
+                                             request.settings.activeTargetFrameRateHertz);
     if (request.observedGpuFrameMilliseconds > 0.0) {
         recordTemporalGovernorSample(governorState_, request.observedGpuFrameMilliseconds);
     }

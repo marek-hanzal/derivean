@@ -1,5 +1,6 @@
 #pragma once
 
+#include "device/schema/FramePacingPolicy.hpp"
 #include "planet-poi/schema/PlanetPointOfInterestCatalog.hpp"
 #include "planet-run/schema/SurfaceLandingAvailability.hpp"
 #include "planet-run/service/PlanetRun.hpp"
@@ -35,6 +36,8 @@ struct PlanetFrame {
     render::temporalSuperResolution::TemporalResolutionMode temporalResolutionMode =
         render::temporalSuperResolution::TemporalResolutionMode::Auto60FramesPerSecond;
     float temporalFixedRenderScale = render::temporalSuperResolution::defaultFixedTemporalRenderScale;
+    render::device::FramePacingPolicy framePacingPolicy = render::device::FramePacingPolicy::AdaptiveDisplayRefresh;
+    render::device::QuietLaptopModeSetting quietLaptopModeSetting = render::device::QuietLaptopModeSetting::Automatic;
     engine::planetRun::SurfaceLandingAvailability surfaceLanding{};
     std::shared_ptr<const render::world::PlanetSurfaceMap> surfaceMap;
     std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog> pointOfInterestCatalog;

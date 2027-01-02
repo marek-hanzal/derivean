@@ -1,5 +1,5 @@
-// Cohesive application-layer PlanetControl facade (332 lines): owns PlanetRun plus viewport, map-cache, surface,
-// flow, hazard, storage, and presentation states behind one synchronized command boundary.
+// Cohesive application-layer PlanetControl facade (338 lines): owns PlanetRun plus viewport, map-cache, surface,
+// flow, hazard, storage, frame-pacing, and presentation states behind one synchronized command boundary.
 #pragma once
 
 #include "live-surface-time/schema/DayNightTimeScalePreset.hpp"
@@ -83,6 +83,12 @@ class PlanetControl final {
     void setTemporalFixedRenderScale(float renderScale);
     [[nodiscard]] float temporalFixedRenderScale() const noexcept;
     void cycleTemporalResolutionMode();
+    void setFramePacingPolicy(render::device::FramePacingPolicy policy);
+    [[nodiscard]] render::device::FramePacingPolicy framePacingPolicy() const noexcept;
+    void setQuietLaptopModeSetting(render::device::QuietLaptopModeSetting setting);
+    [[nodiscard]] render::device::QuietLaptopModeSetting quietLaptopModeSetting() const noexcept;
+    void updateDesktopFramePacingTelemetry(const DesktopFramePacingTelemetry& telemetry) noexcept;
+    [[nodiscard]] DesktopFramePacingTelemetry desktopFramePacingTelemetry() const noexcept;
 
     [[nodiscard]] bool fastGenerationMode() const noexcept {
         return viewport_.fastGenerationMode;

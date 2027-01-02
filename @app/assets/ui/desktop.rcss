@@ -415,6 +415,7 @@ button.bolideWatchButton.inactive {
 #performanceOverlay.belowTopChrome { top: 42dp; }
 .performanceOverlayLine { white-space: nowrap; pointer-events: none; }
 #performanceOverlayRendererLine { color: #c7d6e2; }
+#performanceOverlayPacingLine { color: #9cd4c9; }
 #performanceOverlayContextLine { color: #9eb1c0; }
 #bolideCountdownPill {
     position: absolute; left: 50%; top: 46dp; margin-left: -210dp; width: 420dp;
@@ -583,24 +584,26 @@ button.stageChip { height: 30dp; line-height: 28dp; padding: 0 10dp; font-size: 
 #stage #storageNotice { top: 46dp; }
 #pauseMenu {
     position: absolute; left: 50%; top: 50%; right: auto; bottom: auto;
-    width: 344dp; margin-left: -172dp; margin-top: -235dp;
-    padding: 22dp 24dp; text-align: center;
+    width: 344dp; max-height: 92%; overflow-y: auto;
+    margin-left: -172dp; margin-top: -275dp;
+    padding: 20dp 24dp; text-align: center;
     background-color: #111922f2; border: 1dp #2f4252; border-radius: 8dp;
     z-index: 5;
 }
-#pauseTitle { font-size: 28dp; font-weight: bold; letter-spacing: -0.8dp; margin: 6dp 0 16dp; }
+#pauseTitle { font-size: 28dp; font-weight: bold; letter-spacing: -0.8dp; margin: 6dp 0 14dp; }
 #pauseActions button {
-    display: block; width: 100%; height: 38dp; line-height: 36dp;
-    margin-top: 7dp; font-size: 14dp;
+    display: block; width: 100%; height: 36dp; line-height: 34dp;
+    margin-top: 6dp; font-size: 14dp;
 }
-#pauseResolutionSection {
-    margin-top: 14dp; padding-top: 12dp; border-top: 1dp #22303c; text-align: center;
+#pauseResolutionSection, #pausePacingSection {
+    margin-top: 12dp; padding-top: 10dp; border-top: 1dp #22303c; text-align: center;
 }
-#pauseResolutionModes, #pauseFixedScaleRow {
-    justify-content: center; gap: 4dp; margin-top: 7dp;
+#pauseResolutionModes, #pauseFixedScaleRow, #pauseFramePacingPolicies, #pauseQuietLaptopRow {
+    justify-content: center; gap: 4dp; margin-top: 6dp;
 }
-#pauseResolutionModes button, #pauseFixedScaleRow button {
-    flex: 1 1 0; height: 28dp; line-height: 26dp; padding: 0 6dp; font-size: 11.5dp;
+#pauseResolutionModes button, #pauseFixedScaleRow button,
+#pauseFramePacingPolicies button, #pauseQuietLaptopRow button {
+    flex: 1 1 0; height: 26dp; line-height: 24dp; padding: 0 5dp; font-size: 11dp;
 }
 #archiveBrowser {
     position: absolute; left: 50%; top: 50%; right: auto; bottom: auto;
@@ -726,3 +729,15 @@ button.archiveRow.chosen, button.checkpointRow.chosen {
 .compact #choices #play { height: 40dp; line-height: 38dp; margin-top: 0; font-size: 15dp; }
 .compact #homeDivider { margin: 10dp 0 6dp; }
 .compact #choices #help, .compact #choices #quit { height: 30dp; line-height: 28dp; margin-top: 4dp; font-size: 12dp; }
+.compact #pauseMenu {
+    top: 6dp; margin-top: 0; max-height: 96%; padding: 8dp 12dp;
+}
+.compact #pauseTitle { font-size: 16dp; margin: 1dp 0 5dp; }
+.compact #pauseActions button { height: 22dp; line-height: 20dp; margin-top: 3dp; font-size: 11dp; }
+.compact #pauseResolutionSection, .compact #pausePacingSection { margin-top: 5dp; padding-top: 5dp; }
+.compact #pauseResolutionModes, .compact #pauseFixedScaleRow,
+.compact #pauseFramePacingPolicies, .compact #pauseQuietLaptopRow { margin-top: 4dp; }
+.compact #pauseResolutionModes button, .compact #pauseFixedScaleRow button,
+.compact #pauseFramePacingPolicies button, .compact #pauseQuietLaptopRow button {
+    height: 20dp; line-height: 18dp; font-size: 10dp;
+}

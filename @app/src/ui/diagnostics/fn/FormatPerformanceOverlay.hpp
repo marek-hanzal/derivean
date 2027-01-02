@@ -1,5 +1,6 @@
 #pragma once
 
+#include "device/fn/FramePacingPolicyMetadata.hpp"
 #include "temporal-super-resolution/fn/TemporalResolutionModeMetadata.hpp"
 #include "ui/diagnostics/schema/PerformanceOverlayContext.hpp"
 #include "ui/diagnostics/schema/PerformanceOverlayLines.hpp"
@@ -62,6 +63,41 @@ namespace derivean::application::ui {
     }
     if (context.clayGeometryMode) {
         lines.contextLine += " · CLAY";
+    }
+
+    const auto& pacing = context.framePacing;
+    const int detectedHertz = static_cast<int>(std::lround(pacing.detectedDisplayRefreshHertz));
+    const int targetHertz = static_cast<int>(std::lround(pacing.activeTargetFrameRateHertz));
+    const std::string_view presentBadge = render::device::swapchainPresentModeBadge(pacing.presentMode);
+    std::string_view modeBadge{};
+    switch (pacing.throttleState) {
+    case render::device::QuietThrottleState::MinimizedSuspended:
+        modeBadge = "QUIET (Minimized)";
+        break;
+    case render::device::QuietThrottleState::UnfocusedQuiet:
+        modeBadge = "QUIET (Background)";
+        break;
+    case render::device::QuietThrottleState::ModalQuiet:
+        modeBadge = "QUIET (Menu)";
+        break;
+    case render::device::QuietThrottleState::BatteryCapped:
+        modeBadge = (pacing.powerSupplyState == DesktopPowerSupplyState::OnBattery) ? "QUIET (Battery)" : "QUIET";
+        break;
+    case render::device::QuietThrottleState::InstantInputWake:
+        modeBadge = "WAKE";
+        break;
+    case render::device::QuietThrottleState::Active:
+        modeBadge = (pacing.policy == render::device::FramePacingPolicy::AdaptiveDisplayRefresh &&
+                     pacing.detectedDisplayRefreshHertz >= 90.0)
+                        ? std::string_view{"VRR"}
+                        : render::device::framePacingPolicyDisplayLabel(pacing.policy);
+        break;
+    }
+    if (pacing.jitterSampleCount > 0U) {
+        lines.pacingLine = std::format("{}/{} Hz {} · {} · jitter {:.1f} ms", targetHertz, detectedHertz, presentBadge,
+                                       modeBadge, pacing.frameTimeJitterMilliseconds);
+    } else {
+        lines.pacingLine = std::format("{}/{} Hz {} · {}", targetHertz, detectedHertz, presentBadge, modeBadge);
     }
     return lines;
 }

@@ -1,3 +1,4 @@
+// Cohesive PlanetControl core command and presentation-setting facade (279 lines).
 #include "planet/service/PlanetControl.hpp"
 
 #include "planet/fn/PlanetMapCacheOperations.hpp"
@@ -228,6 +229,40 @@ float PlanetControl::temporalFixedRenderScale() const noexcept {
 void PlanetControl::cycleTemporalResolutionMode() {
     setTemporalResolutionMode(
         render::temporalSuperResolution::nextTemporalResolutionMode(viewport_.temporalResolutionMode));
+}
+
+void PlanetControl::setFramePacingPolicy(render::device::FramePacingPolicy policy) {
+    if (viewport_.framePacingPolicy != policy) {
+        viewport_.framePacingPolicy = policy;
+        viewport_.framePacingTelemetry.policy = policy;
+        invalidatePreparedFrame();
+    }
+}
+
+render::device::FramePacingPolicy PlanetControl::framePacingPolicy() const noexcept {
+    return viewport_.framePacingPolicy;
+}
+
+void PlanetControl::setQuietLaptopModeSetting(render::device::QuietLaptopModeSetting setting) {
+    if (viewport_.quietLaptopModeSetting != setting) {
+        viewport_.quietLaptopModeSetting = setting;
+        viewport_.framePacingTelemetry.quietLaptopModeSetting = setting;
+        invalidatePreparedFrame();
+    }
+}
+
+render::device::QuietLaptopModeSetting PlanetControl::quietLaptopModeSetting() const noexcept {
+    return viewport_.quietLaptopModeSetting;
+}
+
+void PlanetControl::updateDesktopFramePacingTelemetry(const DesktopFramePacingTelemetry& telemetry) noexcept {
+    viewport_.framePacingTelemetry = telemetry;
+    viewport_.framePacingTelemetry.policy = viewport_.framePacingPolicy;
+    viewport_.framePacingTelemetry.quietLaptopModeSetting = viewport_.quietLaptopModeSetting;
+}
+
+DesktopFramePacingTelemetry PlanetControl::desktopFramePacingTelemetry() const noexcept {
+    return viewport_.framePacingTelemetry;
 }
 
 SDL_Rect PlanetControl::currentPlanetViewport() const noexcept {

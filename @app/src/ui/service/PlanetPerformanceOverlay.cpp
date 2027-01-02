@@ -1,3 +1,4 @@
+// Cohesive F3 performance overlay, TSR mode, and frame-pacing Pause Menu synchronization unit (276 lines).
 #include "planet/schema/PlanetFrame.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "resource/fn/ApplicationBuildMetadata.hpp"
@@ -7,6 +8,7 @@
 #include "ui/diagnostics/fn/EvaluatePerformanceMetrics.hpp"
 #include "ui/diagnostics/fn/FormatPerformanceOverlay.hpp"
 #include "ui/diagnostics/fn/ResolveCameraDominantArchetypeLabel.hpp"
+#include "ui/diagnostics/fn/SyncFramePacingControls.hpp"
 #include "ui/planet/fn/Elements.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
@@ -63,6 +65,20 @@ void DiagnosticHud::refreshResolutionModeControls() {
     markButton("temporalScale_100", fixedScalePercent > 92);
     show(*document_, "pauseFixedScaleRow", activeMode == TemporalResolutionMode::FixedScale);
     performanceOverlay_.needsImmediateDomRefresh = true;
+}
+
+void DiagnosticHud::refreshFramePacingControls() {
+    if (document_ == nullptr || planet_ == nullptr) {
+        return;
+    }
+    syncPauseMenuFramePacingButtons(*document_, planet_->framePacingPolicy(), planet_->quietLaptopModeSetting());
+    performanceOverlay_.framePacingTelemetry.policy = planet_->framePacingPolicy();
+    performanceOverlay_.framePacingTelemetry.quietLaptopModeSetting = planet_->quietLaptopModeSetting();
+    performanceOverlay_.needsImmediateDomRefresh = true;
+}
+
+void DiagnosticHud::setFramePacingTelemetry(const DesktopFramePacingTelemetry& telemetry) noexcept {
+    performanceOverlay_.framePacingTelemetry = telemetry;
 }
 
 void DiagnosticHud::applyClayGeometryMode(bool enabled, bool notifyPlanet) {
@@ -168,6 +184,11 @@ void DiagnosticHud::refreshPerformanceOverlayDom(const PlanetFrame* frame,
         surfaceModeActive ? temporalTelemetry.mode
                           : (planet_ != nullptr ? planet_->temporalResolutionMode()
                                                 : render::temporalSuperResolution::TemporalResolutionMode::Native);
+    DesktopFramePacingTelemetry pacingTelemetry = performanceOverlay_.framePacingTelemetry;
+    if (planet_ != nullptr) {
+        pacingTelemetry.policy = planet_->framePacingPolicy();
+        pacingTelemetry.quietLaptopModeSetting = planet_->quietLaptopModeSetting();
+    }
     const bool contextChanged =
         performanceOverlay_.lastContextSurfaceModeActive != surfaceModeActive ||
         performanceOverlay_.lastContextHasPlanet != hasPlanet ||
@@ -177,7 +198,12 @@ void DiagnosticHud::refreshPerformanceOverlayDom(const PlanetFrame* frame,
         performanceOverlay_.lastContextRenderHeightPixels != renderHeightPixels ||
         performanceOverlay_.lastContextInternalRenderWidthPixels != internalRenderWidthPixels ||
         performanceOverlay_.lastContextInternalRenderHeightPixels != internalRenderHeightPixels ||
-        performanceOverlay_.lastContextTemporalResolutionMode != temporalMode;
+        performanceOverlay_.lastContextTemporalResolutionMode != temporalMode ||
+        performanceOverlay_.lastContextFramePacingPolicy != pacingTelemetry.policy ||
+        performanceOverlay_.lastContextQuietThrottleState != pacingTelemetry.throttleState ||
+        performanceOverlay_.lastContextDetectedRefreshHertz != pacingTelemetry.detectedDisplayRefreshHertz ||
+        performanceOverlay_.lastContextActiveTargetHertz != pacingTelemetry.activeTargetFrameRateHertz ||
+        performanceOverlay_.lastContextQuietLaptopModeActive != pacingTelemetry.quietLaptopModeActive;
 
     const std::uint64_t nowNanoseconds = SDL_GetTicksNS();
     const bool refreshIntervalElapsed = performanceOverlay_.lastDomRefreshNanoseconds == 0U ||
@@ -201,6 +227,11 @@ void DiagnosticHud::refreshPerformanceOverlayDom(const PlanetFrame* frame,
     performanceOverlay_.lastContextInternalRenderWidthPixels = internalRenderWidthPixels;
     performanceOverlay_.lastContextInternalRenderHeightPixels = internalRenderHeightPixels;
     performanceOverlay_.lastContextTemporalResolutionMode = temporalMode;
+    performanceOverlay_.lastContextFramePacingPolicy = pacingTelemetry.policy;
+    performanceOverlay_.lastContextQuietThrottleState = pacingTelemetry.throttleState;
+    performanceOverlay_.lastContextDetectedRefreshHertz = pacingTelemetry.detectedDisplayRefreshHertz;
+    performanceOverlay_.lastContextActiveTargetHertz = pacingTelemetry.activeTargetFrameRateHertz;
+    performanceOverlay_.lastContextQuietLaptopModeActive = pacingTelemetry.quietLaptopModeActive;
 
     const std::string_view dominantArchetypeLabel =
         (surfaceModeActive && frame != nullptr)
@@ -223,6 +254,7 @@ void DiagnosticHud::refreshPerformanceOverlayDom(const PlanetFrame* frame,
         .activeSurfelCount = surfaceTelemetry.activeSurfelCount,
         .dominantArchetypeLabel = dominantArchetypeLabel,
         .buildCommitShortHash = applicationBuildCommitShortHash(),
+        .framePacing = pacingTelemetry,
     };
 
     const PerformanceOverlayLines nextLines = formatPerformanceOverlay(summary, context);
@@ -231,6 +263,9 @@ void DiagnosticHud::refreshPerformanceOverlayDom(const PlanetFrame* frame,
     }
     if (nextLines.rendererLine != performanceOverlay_.displayedLines.rendererLine) {
         label(*document_, "performanceOverlayRendererLine", nextLines.rendererLine);
+    }
+    if (nextLines.pacingLine != performanceOverlay_.displayedLines.pacingLine) {
+        label(*document_, "performanceOverlayPacingLine", nextLines.pacingLine);
     }
     if (nextLines.contextLine != performanceOverlay_.displayedLines.contextLine) {
         label(*document_, "performanceOverlayContextLine", nextLines.contextLine);

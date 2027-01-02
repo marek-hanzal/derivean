@@ -1,10 +1,13 @@
-// Cohesive desktop window, input, MCP, background pipeline pre-warm, and frame presentation loop (253 lines).
+// Cohesive desktop window, input, MCP, background pipeline pre-warm, VRR/ProMotion pacing, Quiet Laptop Mode, and
+// frame presentation loop (320 lines).
 #include "desktop/fn/RunDesktop.hpp"
 
 #include "desktop/fn/DesktopFramePacing.hpp"
+#include "desktop/fn/DesktopFramePacingController.hpp"
 #include "desktop/fn/DrawDesktop.hpp"
 #include "desktop/fn/HandleDesktopEvents.hpp"
 #include "desktop/fn/StepDesktopSurfaceMotion.hpp"
+#include "desktop/schema/DesktopFramePacingControllerState.hpp"
 #include "desktop/schema/DesktopScene.hpp"
 #include "frame-arena/service/ThreadLocalFrameArena.hpp"
 #include "input/service/DesktopEventQueue.hpp"
@@ -88,6 +91,7 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
     auto lastMotionClock = std::chrono::steady_clock::now();
     std::chrono::steady_clock::time_point lastRunningSnapshotRedrawClock{};
     bool hasLastRunningSnapshotRedraw = false;
+    DesktopFramePacingControllerState framePacingController{};
 
     const auto synchronizeRun = [&](std::uint64_t runIdentity) {
         if (sceneRunIdentity != runIdentity) {
@@ -157,8 +161,10 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
         const engine::frameArena::ScopedFrameArenaReset frameArenaResetGuard;
         synchronizeRun(scene.planet.pollBackgroundState());
 
+        DesktopEventDrainSummary eventSummary{};
         if (window) {
-            if (handleDesktopEvents(events, *desktop)) {
+            eventSummary = drainDesktopEvents(events, *desktop);
+            if (eventSummary.handledAnyEvent) {
                 redraw = true;
             }
             if (desktop->pollNotices()) {
@@ -167,12 +173,41 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
         }
 
         const auto nowClock = std::chrono::steady_clock::now();
-        const double elapsedSeconds =
-            std::clamp(std::chrono::duration<double>(nowClock - lastMotionClock).count(), 0.0, 0.05);
-        lastMotionClock = nowClock;
-        const bool activeSurfaceMotion = window && desktop && stepDesktopSurfaceMotion(scene, *desktop, elapsedSeconds);
-        if (activeSurfaceMotion) {
-            redraw = true;
+        DesktopQuietPacingPlan quietPlan{};
+        bool quietDrawReady = true;
+        int quietDeferredWaitMilliseconds = 0;
+        if (window) {
+            const std::uint64_t nowNanoseconds = SDL_GetTicksNS();
+            quietPlan = synchronizeDesktopFramePacing(framePacingController, *graphics, window, scene, *desktop,
+                                                      eventSummary, nowNanoseconds, connection != nullptr);
+            if (quietPlan.suspendGpuDrawing) {
+                lastMotionClock = nowClock;
+                redraw = true;
+                if (connection) {
+                    connection->poll(tools);
+                    synchronizeRun(scene.planet.read().runIdentity);
+                }
+                const int concealedWaitMilliseconds =
+                    desktop->noticeWaitTimeoutMilliseconds(quietPlan.idleWaitTimeoutMilliseconds);
+                SDL_WaitEventTimeout(nullptr, concealedWaitMilliseconds);
+                continue;
+            }
+            if (quietPlan.useEventDrivenThrottleWait) {
+                quietDrawReady =
+                    eventSummary.receivedInteractiveInput || eventSummary.windowAttentionChanged ||
+                    isQuietDrawDeadlineReady(framePacingController, nowNanoseconds, quietDeferredWaitMilliseconds);
+            }
+        }
+
+        bool activeSurfaceMotion = false;
+        if (!quietPlan.useEventDrivenThrottleWait || quietDrawReady) {
+            const double elapsedSeconds =
+                std::clamp(std::chrono::duration<double>(nowClock - lastMotionClock).count(), 0.0, 0.075);
+            lastMotionClock = nowClock;
+            activeSurfaceMotion = window && desktop && stepDesktopSurfaceMotion(scene, *desktop, elapsedSeconds);
+            if (activeSurfaceMotion) {
+                redraw = true;
+            }
         }
 
         const bool completedMapReady = scene.planet.hasCompletedMapPreparation();
@@ -186,7 +221,8 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
                     hasPendingSurfaceStreaming(), hasPendingGlobeTileStreaming(), nowClock,
                     lastRunningSnapshotRedrawClock, hasLastRunningSnapshotRedraw,
                     scene.planet.performanceOverlayVisible(), scene.planet.clayGeometryMode(),
-                    scene.planet.temporalResolutionMode(), scene.planet.temporalFixedRenderScale());
+                    scene.planet.temporalResolutionMode(), scene.planet.temporalFixedRenderScale(),
+                    scene.planet.framePacingPolicy(), scene.planet.quietLaptopModeSetting());
                 if (pacing.shouldRedraw) {
                     redraw = true;
                 }
@@ -197,25 +233,44 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
             }
         }
 
+        bool deferredForQuietThrottle = false;
+        bool interruptedForMcpWait = false;
         if (window && redraw && !(SDL_GetWindowFlags(window) & concealedWindow)) {
-            const auto outcome = drawDesktop(*graphics, *desktop, nullptr, &scene);
-            if (outcome == DesktopFrameResult::Failed) {
-                std::fprintf(stderr, "[desktop] Frame failed: %s\n", SDL_GetError());
-                scene.releaseRenderResources();
-                return 1;
-            }
-            if (scene.prepared && scene.prepared->status.phase == engine::planetRun::Phase::running) {
-                lastRunningSnapshotRedrawClock = std::chrono::steady_clock::now();
-                hasLastRunningSnapshotRedraw = true;
+            if (quietPlan.useEventDrivenThrottleWait && !quietDrawReady && !completedMapReady) {
+                deferredForQuietThrottle = true;
             } else {
-                hasLastRunningSnapshotRedraw = false;
+                if (quietPlan.usePrecisionSoftwarePacer && quietPlan.targetFrameIntervalNanoseconds > 0ULL) {
+                    const auto waitOutcome = waitUntilDesktopPrecisionFrameDeadline(
+                        framePacingController.precisionPacer, quietPlan.targetFrameIntervalNanoseconds,
+                        connection != nullptr);
+                    interruptedForMcpWait = waitOutcome.interruptedForMcp;
+                }
+                if (!interruptedForMcpWait) {
+                    const auto outcome = drawDesktop(*graphics, *desktop, nullptr, &scene);
+                    if (outcome == DesktopFrameResult::Failed) {
+                        std::fprintf(stderr, "[desktop] Frame failed: %s\n", SDL_GetError());
+                        scene.releaseRenderResources();
+                        return 1;
+                    }
+                    if (outcome == DesktopFrameResult::Complete) {
+                        recordDesktopPresentedFramePacing(framePacingController, *graphics, scene, *desktop, quietPlan,
+                                                          SDL_GetTicksNS());
+                    }
+                    if (scene.prepared && scene.prepared->status.phase == engine::planetRun::Phase::running) {
+                        lastRunningSnapshotRedrawClock = std::chrono::steady_clock::now();
+                        hasLastRunningSnapshotRedraw = true;
+                    } else {
+                        hasLastRunningSnapshotRedraw = false;
+                    }
+                    const bool incomplete = outcome == DesktopFrameResult::Retry;
+                    redraw =
+                        incomplete || hasPendingSurfaceStreaming() || (SDL_GetWindowFlags(window) & concealedWindow);
+                    if (incomplete && !retryPending) {
+                        std::fprintf(stderr, "[desktop] Frame incomplete. Retrying before publishing a capture.\n");
+                    }
+                    retryPending = incomplete;
+                }
             }
-            const bool incomplete = outcome == DesktopFrameResult::Retry;
-            redraw = incomplete || hasPendingSurfaceStreaming() || (SDL_GetWindowFlags(window) & concealedWindow);
-            if (incomplete && !retryPending) {
-                std::fprintf(stderr, "[desktop] Frame incomplete. Retrying before publishing a capture.\n");
-            }
-            retryPending = incomplete;
         }
 
         if (connection) {
@@ -225,13 +280,25 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
 
         if (window) {
             const bool windowConcealed = (SDL_GetWindowFlags(window) & concealedWindow) != 0U;
-            if ((activeSurfaceMotion || redraw) && !windowConcealed) {
+            if (interruptedForMcpWait) {
+                SDL_PumpEvents();
+            } else if (deferredForQuietThrottle && !windowConcealed) {
+                int waitMilliseconds = connection
+                                           ? std::min(quietDeferredWaitMilliseconds, mcpMaximumEventWaitMilliseconds)
+                                           : quietDeferredWaitMilliseconds;
+                if (desktop) {
+                    waitMilliseconds = desktop->noticeWaitTimeoutMilliseconds(waitMilliseconds);
+                }
+                SDL_WaitEventTimeout(nullptr, waitMilliseconds);
+            } else if ((activeSurfaceMotion || redraw) && !windowConcealed) {
                 SDL_PumpEvents();
             } else {
                 const bool backgroundWorkInFlight =
                     scene.planet.hasMapPreparationInFlight() || scene.planet.hasPendingSurfaceTimeTransition() ||
                     scene.planet.surfaceFlowCatchUpPending() || (!windowConcealed && hasPendingGlobeTileStreaming());
-                int waitMilliseconds = connection ? 2 : (backgroundWorkInFlight ? 4 : 16);
+                int waitMilliseconds = connection
+                                           ? mcpMaximumEventWaitMilliseconds
+                                           : (backgroundWorkInFlight ? 4 : quietPlan.idleWaitTimeoutMilliseconds);
                 if (pacing.runningSnapshotDeferred) {
                     waitMilliseconds = std::min(waitMilliseconds, pacing.deferredWaitMilliseconds);
                 }

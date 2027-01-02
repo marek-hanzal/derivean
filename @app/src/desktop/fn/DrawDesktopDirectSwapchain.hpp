@@ -57,8 +57,14 @@ template <typename DrawBackgroundFn, typename ClearTargetFn>
         scene->globeBuffers.finishSubmission(submitted);
         scene->surfaceRenderer.finishSubmission(submitted);
         scene->planet.updateLocalSignedDistanceCollisionField(scene->surfaceRenderer.latestCollisionField());
-        const bool activeSurfaceFrame = submitted && visible && scene->prepared != nullptr &&
-                                        scene->prepared->surface.active && !scene->prepared->surface.mapOverlayOpen;
+        const auto activeThrottleState = scene->framePacingTelemetry.throttleState;
+        const bool quietThrottledForGovernor =
+            desktop.hasBlockingModalOpen() || activeThrottleState == render::device::QuietThrottleState::ModalQuiet ||
+            activeThrottleState == render::device::QuietThrottleState::UnfocusedQuiet ||
+            activeThrottleState == render::device::QuietThrottleState::MinimizedSuspended;
+        const bool activeSurfaceFrame = submitted && visible && !quietThrottledForGovernor &&
+                                        scene->prepared != nullptr && scene->prepared->surface.active &&
+                                        !scene->prepared->surface.mapOverlayOpen;
         if (activeSurfaceFrame) {
             const auto submissionClock = std::chrono::steady_clock::now();
             if (scene->hasLastSurfaceSubmissionClock) {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "desktop/schema/DesktopFramePacingTelemetry.hpp"
 #include "temporal-super-resolution/schema/TemporalResolutionMode.hpp"
 
 #include <cstdint>
@@ -25,6 +26,7 @@ struct PerformanceOverlayContext {
     std::uint32_t activeSurfelCount = 0U;
     std::string_view dominantArchetypeLabel{};
     std::string_view buildCommitShortHash{};
+    DesktopFramePacingTelemetry framePacing{};
 };
 
 } // namespace derivean::application::ui

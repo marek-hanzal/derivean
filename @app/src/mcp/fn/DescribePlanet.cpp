@@ -1,5 +1,7 @@
 #include "mcp/fn/DescribePlanet.hpp"
 
+#include "desktop/schema/DesktopPowerSupplyState.hpp"
+#include "device/fn/FramePacingPolicyMetadata.hpp"
 #include "mcp/fn/DescribePlanetBoundary.hpp"
 #include "mcp/fn/DescribeReading.hpp"
 #include "mcp/fn/SurfaceMcpTools.hpp"
@@ -156,6 +158,23 @@ nlohmann::json describePlanetState(const McpTools& tools) {
     data["temporalResolutionMode"] = std::string{
         render::temporalSuperResolution::temporalResolutionModeIdentifier(tools.planet.temporalResolutionMode())};
     data["temporalFixedRenderScale"] = static_cast<double>(tools.planet.temporalFixedRenderScale());
+    const auto pacing = tools.planet.desktopFramePacingTelemetry();
+    data["framePacing"] = json{
+        {"policy", std::string{render::device::framePacingPolicyIdentifier(tools.planet.framePacingPolicy())}},
+        {"quietLaptopMode",
+         std::string{render::device::quietLaptopModeSettingIdentifier(tools.planet.quietLaptopModeSetting())}},
+        {"throttleState", std::string{render::device::quietThrottleStateIdentifier(pacing.throttleState)}},
+        {"presentMode", std::string{render::device::swapchainPresentModeIdentifier(pacing.presentMode)}},
+        {"allowedFramesInFlight", pacing.allowedFramesInFlight},
+        {"powerSupplyState", std::string{desktopPowerSupplyStateIdentifier(pacing.powerSupplyState)}},
+        {"detectedDisplayRefreshHertz", pacing.detectedDisplayRefreshHertz},
+        {"activeTargetFrameRateHertz", pacing.activeTargetFrameRateHertz},
+        {"frameTimeJitterMilliseconds", pacing.frameTimeJitterMilliseconds},
+        {"ninetyFifthPercentileJitterMilliseconds", pacing.ninetyFifthPercentileJitterMilliseconds},
+        {"ninetyNinthPercentileJitterMilliseconds", pacing.ninetyNinthPercentileJitterMilliseconds},
+        {"jitterSampleCount", pacing.jitterSampleCount},
+        {"quietLaptopModeActive", pacing.quietLaptopModeActive},
+    };
     if (status.snapshot) {
         data["surface"] = describeSurfaceStateMcp(tools.planet, status.snapshot);
     }

@@ -1,7 +1,9 @@
-// Cohesive RAII lifecycle & thread-safe single-flight pipeline registry for SDL_GPUDevice (351 lines).
+// Cohesive RAII lifecycle, swapchain pacing negotiation, and thread-safe single-flight pipeline registry for
+// SDL_GPUDevice (422 lines).
 #include "device/service/GraphicsDevice.hpp"
 
 #include "device/fn/CreateEmbeddedShaders.hpp"
+#include "device/fn/SwapchainPresentModeNegotiation.hpp"
 #include "device/fn/UploadDeviceResources.hpp"
 #include "pipeline-cache/fn/PipelineCacheHashing.hpp"
 #include "resource/fn/EmbeddedResources.hpp"
@@ -46,8 +48,20 @@ bool GraphicsDevice::initialize(SDL_Window* window, bool enableGpuValidation,
             shutdown();
             return false;
         }
-        SDL_SetGPUSwapchainParameters(gpuDevice_, window_, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, SDL_GPU_PRESENTMODE_VSYNC);
-        swapchainFormat_ = SDL_GetGPUSwapchainTextureFormat(gpuDevice_, window_);
+        swapchainPresentCapabilities_ = querySwapchainPresentCapabilities(gpuDevice_, window_);
+        displayRefreshMetrics_ = queryWindowDisplayRefreshMetrics(window_);
+        swapchainParametersApplied_ = false;
+        if (!configureSwapchainPacing(FramePacingPolicy::AdaptiveDisplayRefresh)) {
+            std::fprintf(stderr, "[render] Initial swapchain pacing negotiation failed: %s\n", SDL_GetError());
+            shutdown();
+            return false;
+        }
+    } else {
+        swapchainPresentCapabilities_ = querySwapchainPresentCapabilities(gpuDevice_, nullptr);
+        displayRefreshMetrics_ = {};
+        swapchainPacingConfiguration_ = selectSwapchainPacingConfiguration(FramePacingPolicy::AdaptiveDisplayRefresh,
+                                                                           swapchainPresentCapabilities_);
+        swapchainParametersApplied_ = false;
     }
 
     SDL_GPUSamplerCreateInfo samplerInformation{};
@@ -70,6 +84,59 @@ bool GraphicsDevice::initialize(SDL_Window* window, bool enableGpuValidation,
 
     binaryPipelineCache_.initialize(gpuDevice_, embeddedGpuShaderFormat, cacheConfiguration);
     return true;
+}
+
+bool GraphicsDevice::configureSwapchainPacing(FramePacingPolicy policy) noexcept {
+    if (gpuDevice_ == nullptr) {
+        return false;
+    }
+    SwapchainPacingConfiguration targetConfiguration =
+        selectSwapchainPacingConfiguration(policy, swapchainPresentCapabilities_);
+    if (window_ == nullptr) {
+        swapchainPacingConfiguration_ = targetConfiguration;
+        return true;
+    }
+    if (swapchainParametersApplied_ && swapchainPacingConfiguration_.presentMode == targetConfiguration.presentMode &&
+        swapchainPacingConfiguration_.allowedFramesInFlight == targetConfiguration.allowedFramesInFlight) {
+        swapchainPacingConfiguration_.policy = policy;
+        return true;
+    }
+
+    const bool presentModeNeedsUpdate =
+        !swapchainParametersApplied_ || swapchainPacingConfiguration_.presentMode != targetConfiguration.presentMode;
+    if (presentModeNeedsUpdate) {
+        if (!SDL_SetGPUSwapchainParameters(gpuDevice_, window_, SDL_GPU_SWAPCHAINCOMPOSITION_SDR,
+                                           targetConfiguration.presentMode)) {
+            if (targetConfiguration.presentMode != SDL_GPU_PRESENTMODE_VSYNC) {
+                targetConfiguration.presentMode = SDL_GPU_PRESENTMODE_VSYNC;
+                targetConfiguration.tearFree = true;
+                if (!SDL_SetGPUSwapchainParameters(gpuDevice_, window_, SDL_GPU_SWAPCHAINCOMPOSITION_SDR,
+                                                   SDL_GPU_PRESENTMODE_VSYNC)) {
+                    return false;
+                }
+            } else {
+                return false;
+            }
+        }
+        swapchainFormat_ = SDL_GetGPUSwapchainTextureFormat(gpuDevice_, window_);
+    }
+
+    const bool framesInFlightNeedsUpdate =
+        !swapchainParametersApplied_ ||
+        swapchainPacingConfiguration_.allowedFramesInFlight != targetConfiguration.allowedFramesInFlight;
+    if (framesInFlightNeedsUpdate &&
+        !SDL_SetGPUAllowedFramesInFlight(gpuDevice_, targetConfiguration.allowedFramesInFlight)) {
+        return false;
+    }
+
+    swapchainPacingConfiguration_ = targetConfiguration;
+    swapchainParametersApplied_ = true;
+    return true;
+}
+
+DisplayRefreshMetrics GraphicsDevice::refreshDisplayMetrics() noexcept {
+    displayRefreshMetrics_ = queryWindowDisplayRefreshMetrics(window_);
+    return displayRefreshMetrics_;
 }
 
 void GraphicsDevice::registerPreShutdownHook(void (*preShutdownCallback)(void*) noexcept,
@@ -152,6 +219,10 @@ void GraphicsDevice::shutdown() noexcept {
     }
     SDL_DestroyGPUDevice(gpuDevice_);
     gpuDevice_ = nullptr;
+    displayRefreshMetrics_ = {};
+    swapchainPresentCapabilities_ = {};
+    swapchainPacingConfiguration_ = {};
+    swapchainParametersApplied_ = false;
     depthWidthPixels_ = 0U;
     depthHeightPixels_ = 0U;
     gpuValidationEnabled_ = false;

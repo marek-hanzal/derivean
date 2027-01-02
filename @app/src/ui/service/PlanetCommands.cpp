@@ -1,5 +1,7 @@
-// Cohesive UI command dispatcher (255 lines): maps RmlUi button identifiers for navigation, simulation playback,
-// map layers/overlays, Day-Night time scales, and Temporal Super-Resolution / DRS settings onto PlanetControl.
+// Cohesive UI command dispatcher (272 lines): maps RmlUi button identifiers for navigation, simulation playback,
+// map layers/overlays, Day-Night time scales, Temporal Super-Resolution / DRS, and frame pacing / Quiet Laptop Mode
+// settings onto PlanetControl.
+#include "device/fn/FramePacingPolicyMetadata.hpp"
 #include "live-surface-time/fn/DayNightTimeScaleOperations.hpp"
 #include "planet/constant/PlanetLayers.hpp"
 #include "planet/service/PlanetControl.hpp"
@@ -231,6 +233,21 @@ void DiagnosticHud::activate(const std::string& action) {
         planet_->setTemporalResolutionMode(render::temporalSuperResolution::TemporalResolutionMode::FixedScale);
         planet_->setTemporalFixedRenderScale(requestedScale);
         refreshResolutionModeControls();
+        return;
+    } else if (action.starts_with("framePacingPolicy_")) {
+        if (const auto parsedPolicy = render::device::parseFramePacingPolicy(std::string_view{action}.substr(18U));
+            parsedPolicy) {
+            planet_->setFramePacingPolicy(*parsedPolicy);
+            refreshFramePacingControls();
+        }
+        return;
+    } else if (action.starts_with("quietLaptopMode_")) {
+        if (const auto parsedSetting =
+                render::device::parseQuietLaptopModeSetting(std::string_view{action}.substr(16U));
+            parsedSetting) {
+            planet_->setQuietLaptopModeSetting(*parsedSetting);
+            refreshFramePacingControls();
+        }
         return;
     } else if (action.starts_with("surfaceTimeScale_")) {
         if (const auto preset =

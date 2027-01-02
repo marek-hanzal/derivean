@@ -302,6 +302,20 @@
                 <button id="temporalScale_100" class="quiet smallChip number">100%</button>
             </div>
         </div>
+        <div id="pausePacingSection">
+            <div class="eyebrow">FRAME PACING &amp; QUIET LAPTOP</div>
+            <div id="pauseFramePacingPolicies" class="line">
+                <button id="framePacingPolicy_adaptive" class="quiet smallChip chosen">VRR Auto</button>
+                <button id="framePacingPolicy_cap60" class="quiet smallChip">60 Hz</button>
+                <button id="framePacingPolicy_cap120" class="quiet smallChip">120 Hz</button>
+                <button id="framePacingPolicy_quietLaptop" class="quiet smallChip">Quiet</button>
+            </div>
+            <div id="pauseQuietLaptopRow" class="line">
+                <button id="quietLaptopMode_auto" class="quiet smallChip chosen">Quiet: Auto</button>
+                <button id="quietLaptopMode_on" class="quiet smallChip">Quiet: On</button>
+                <button id="quietLaptopMode_off" class="quiet smallChip">Quiet: Off</button>
+            </div>
+        </div>
     </div>
     <div id="archiveBrowser" class="panel">
         <div class="split panelHeader">
@@ -384,6 +398,7 @@
     <div id="performanceOverlay" class="number">
         <div id="performanceOverlayFrameLine" class="performanceOverlayLine"></div>
         <div id="performanceOverlayRendererLine" class="performanceOverlayLine"></div>
+        <div id="performanceOverlayPacingLine" class="performanceOverlayLine"></div>
         <div id="performanceOverlayContextLine" class="performanceOverlayLine"></div>
     </div>
 </body>

@@ -56,6 +56,7 @@ constexpr GpuContractSuite suites[]{
     {"visibility-bitmask-ao", "visibilityBitmaskOcclusion", runDeviceContract<verifyVisibilityBitmaskOcclusionGpu>},
     {"octahedral-fp16", "octahedralFp16", runDeviceContract<verifyOctahedralNormalsAndFp16Gpu>},
     {"quantized-meshlet-vertices", "quantizedMeshletVertices", runDeviceContract<verifyQuantizedMeshletVerticesGpu>},
+    {"frame-pacing-quiet-mode", "framePacingQuietMode", runDeviceContract<verifyFramePacingAndQuietModeGpu>},
 };
 
 } // namespace

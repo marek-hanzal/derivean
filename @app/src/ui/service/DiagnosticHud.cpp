@@ -45,6 +45,14 @@ bool DiagnosticHud::initialize(const render::device::GraphicsDevice& graphicsDev
     }
 
     window_ = graphicsDevice.windowHandle();
+    const auto displayMetrics = graphicsDevice.displayRefreshMetrics();
+    const auto swapchainConfiguration = graphicsDevice.swapchainPacingConfiguration();
+    performanceOverlay_.framePacingTelemetry.presentMode = swapchainConfiguration.presentMode;
+    performanceOverlay_.framePacingTelemetry.allowedFramesInFlight = swapchainConfiguration.allowedFramesInFlight;
+    performanceOverlay_.framePacingTelemetry.detectedDisplayRefreshHertz = displayMetrics.refreshRateHertz;
+    performanceOverlay_.framePacingTelemetry.activeTargetFrameRateHertz = displayMetrics.refreshRateHertz;
+    performanceOverlay_.framePacingTelemetry.displayRefreshDetectedFromOperatingSystem =
+        displayMetrics.detectedFromOperatingSystem;
     panelVisibility_.interactive = window_ != nullptr;
     systemBackend_.setWindow(window_);
     Rml::SetSystemInterface(&systemBackend_);
@@ -114,6 +122,7 @@ void DiagnosticHud::bindPlanet(PlanetControl& planet) {
     if (document_ != nullptr) {
         updateStorageButtons();
         refreshResolutionModeControls();
+        refreshFramePacingControls();
         if (context_ != nullptr) {
             context_->Update();
         }

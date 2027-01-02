@@ -48,6 +48,7 @@ namespace derivean::application {
             {
                 .mode = frame.temporalResolutionMode,
                 .fixedRenderScale = frame.temporalFixedRenderScale,
+                .activeTargetFrameRateHertz = scene.unthrottledActiveTargetFrameRateHertz,
             },
     };
     render::world::applySurfaceThermalCycleToDrawOptions(options, frame.surface.thermalCycle,

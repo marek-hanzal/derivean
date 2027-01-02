@@ -1,3 +1,5 @@
+// Cohesive 10-frame sliding-window TSR/DRS GPU frame-time governor with deadband, asymmetric hysteresis, and
+// display refresh-rate ceiling awareness (255 lines).
 #pragma once
 
 #include "temporal-super-resolution/constant/TemporalSuperResolutionConstants.hpp"
@@ -21,6 +23,7 @@ enum class TemporalGovernorAdjustmentDirection : std::int8_t {
 // 10-frame sliding-window GPU frame-time governor state with deadband and asymmetric hysteresis.
 struct TemporalSuperResolutionGovernorState {
     TemporalResolutionMode activeMode = TemporalResolutionMode::Native;
+    double activeTargetFrameRateHertz = 0.0;
     std::uint32_t lastDisplayWidthPixels = 0U;
     std::uint32_t lastDisplayHeightPixels = 0U;
     float activeRenderScale = maximumTemporalRenderScale;
@@ -55,6 +58,22 @@ struct TemporalSuperResolutionGovernorState {
     return 0.0;
 }
 
+// Clamps Auto TSR frame budgets cleanly to the active display/battery pacing ceiling when provided, preventing
+// the governor from dropping render scale when VSync or battery quiet pacing intentionally caps frame rate.
+[[nodiscard]] inline double resolveEffectiveTargetFrameMilliseconds(TemporalResolutionMode mode,
+                                                                    double activeTargetFrameRateHertz) noexcept {
+    const double baseTargetMilliseconds = targetFrameMillisecondsForMode(mode);
+    if (baseTargetMilliseconds <= 0.0) {
+        return 0.0;
+    }
+    if (!std::isfinite(activeTargetFrameRateHertz) || activeTargetFrameRateHertz < 24.0) {
+        return baseTargetMilliseconds;
+    }
+    const double modeTargetHertz = 1000.0 / baseTargetMilliseconds;
+    const double effectiveTargetHertz = std::min(modeTargetHertz, activeTargetFrameRateHertz);
+    return 1000.0 / std::max(effectiveTargetHertz, 24.0);
+}
+
 [[nodiscard]] constexpr float computeInitialRenderScaleForMode(TemporalResolutionMode mode, float fixedRenderScale,
                                                                std::uint32_t displayWidthPixels,
                                                                std::uint32_t displayHeightPixels) noexcept {
@@ -86,7 +105,9 @@ inline void resetTemporalGovernorWindow(TemporalSuperResolutionGovernorState& st
 inline void synchronizeTemporalGovernorConfiguration(TemporalSuperResolutionGovernorState& stateInOut,
                                                      TemporalResolutionMode mode, float fixedRenderScale,
                                                      std::uint32_t displayWidthPixels,
-                                                     std::uint32_t displayHeightPixels) noexcept {
+                                                     std::uint32_t displayHeightPixels,
+                                                     double activeTargetFrameRateHertz = 0.0) noexcept {
+    stateInOut.activeTargetFrameRateHertz = activeTargetFrameRateHertz;
     const bool modeChanged = !stateInOut.initialized || stateInOut.activeMode != mode;
     const bool displaySizeChanged = stateInOut.lastDisplayWidthPixels != displayWidthPixels ||
                                     stateInOut.lastDisplayHeightPixels != displayHeightPixels;
@@ -140,7 +161,8 @@ inline void recordTemporalGovernorSample(TemporalSuperResolutionGovernorState& s
     stateInOut.slidingAverageGpuMilliseconds =
         stateInOut.validSampleCount > 0U ? (sumMilliseconds / static_cast<double>(stateInOut.validSampleCount)) : 0.0;
 
-    const double targetMilliseconds = targetFrameMillisecondsForMode(stateInOut.activeMode);
+    const double targetMilliseconds =
+        resolveEffectiveTargetFrameMilliseconds(stateInOut.activeMode, stateInOut.activeTargetFrameRateHertz);
     if (targetMilliseconds <= 0.0 || stateInOut.validSampleCount < temporalGovernorSlidingWindowSampleCount) {
         return;
     }

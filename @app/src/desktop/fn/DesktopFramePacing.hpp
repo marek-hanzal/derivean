@@ -1,6 +1,7 @@
 #pragma once
 
 #include "desktop/schema/DesktopFramePacingDecision.hpp"
+#include "device/schema/FramePacingPolicy.hpp"
 #include "planet/schema/PlanetFrame.hpp"
 
 #include <algorithm>
@@ -22,7 +23,11 @@ inline constexpr auto runningSnapshotRedrawInterval = std::chrono::milliseconds(
     bool currentClayGeometryMode = false,
     render::temporalSuperResolution::TemporalResolutionMode currentTemporalResolutionMode =
         render::temporalSuperResolution::TemporalResolutionMode::Auto60FramesPerSecond,
-    float currentTemporalFixedRenderScale = render::temporalSuperResolution::defaultFixedTemporalRenderScale) noexcept {
+    float currentTemporalFixedRenderScale = render::temporalSuperResolution::defaultFixedTemporalRenderScale,
+    render::device::FramePacingPolicy currentFramePacingPolicy =
+        render::device::FramePacingPolicy::AdaptiveDisplayRefresh,
+    render::device::QuietLaptopModeSetting currentQuietLaptopModeSetting =
+        render::device::QuietLaptopModeSetting::Automatic) noexcept {
     const bool immediateStateChange =
         completedMapReady || prepared == nullptr || prepared->status.runIdentity != currentStatus.runIdentity ||
         prepared->status.phase != currentStatus.phase || prepared->status.targetStep != currentStatus.targetStep ||
@@ -33,7 +38,9 @@ inline constexpr auto runningSnapshotRedrawInterval = std::chrono::milliseconds(
         prepared->performanceOverlayVisible != currentPerformanceOverlayVisible ||
         prepared->clayGeometryMode != currentClayGeometryMode ||
         prepared->temporalResolutionMode != currentTemporalResolutionMode ||
-        prepared->temporalFixedRenderScale != currentTemporalFixedRenderScale || pendingSurfaceStreaming ||
+        prepared->temporalFixedRenderScale != currentTemporalFixedRenderScale ||
+        prepared->framePacingPolicy != currentFramePacingPolicy ||
+        prepared->quietLaptopModeSetting != currentQuietLaptopModeSetting || pendingSurfaceStreaming ||
         pendingGlobeTileStreaming;
     if (immediateStateChange) {
         return {.shouldRedraw = true, .runningSnapshotDeferred = false, .deferredWaitMilliseconds = 0};

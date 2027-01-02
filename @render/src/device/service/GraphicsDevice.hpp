@@ -1,7 +1,11 @@
 #pragma once
 
 #include "device/fn/CachedPipelineRegistryHelpers.hpp"
+#include "device/schema/DisplayRefreshMetrics.hpp"
+#include "device/schema/FramePacingPolicy.hpp"
 #include "device/schema/ShaderLoadSpecification.hpp"
+#include "device/schema/SwapchainPacingConfiguration.hpp"
+#include "device/schema/SwapchainPresentCapabilities.hpp"
 #include "pipeline-cache/schema/BinaryPipelineCacheLoadStatus.hpp"
 #include "pipeline-cache/schema/PipelineCacheTelemetry.hpp"
 #include "pipeline-cache/service/BinaryPipelineCache.hpp"
@@ -35,6 +39,8 @@ class GraphicsDevice {
     bool initialize(SDL_Window* window, bool enableGpuValidation = false,
                     const pipelineCache::BinaryPipelineCacheConfiguration& cacheConfiguration = {});
     void shutdown() noexcept;
+    bool configureSwapchainPacing(FramePacingPolicy policy) noexcept;
+    DisplayRefreshMetrics refreshDisplayMetrics() noexcept;
     void releaseMismatchedDepth(std::uint32_t widthPixels, std::uint32_t heightPixels) noexcept;
     [[nodiscard]] SDL_GPUTexture* prepareDepthTarget(
         std::uint32_t widthPixels, std::uint32_t heightPixels,
@@ -89,6 +95,18 @@ class GraphicsDevice {
         return swapchainFormat_;
     }
 
+    [[nodiscard]] DisplayRefreshMetrics displayRefreshMetrics() const noexcept {
+        return displayRefreshMetrics_;
+    }
+
+    [[nodiscard]] SwapchainPresentCapabilities swapchainPresentCapabilities() const noexcept {
+        return swapchainPresentCapabilities_;
+    }
+
+    [[nodiscard]] SwapchainPacingConfiguration swapchainPacingConfiguration() const noexcept {
+        return swapchainPacingConfiguration_;
+    }
+
     SDL_GPUTexture* depthTexture() const noexcept {
         return depthTexture_;
     }
@@ -126,6 +144,10 @@ class GraphicsDevice {
     SDL_Window* window_ = nullptr;
     SDL_GPUDevice* gpuDevice_ = nullptr;
     SDL_GPUTextureFormat swapchainFormat_ = SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
+    DisplayRefreshMetrics displayRefreshMetrics_{};
+    SwapchainPresentCapabilities swapchainPresentCapabilities_{};
+    SwapchainPacingConfiguration swapchainPacingConfiguration_{};
+    bool swapchainParametersApplied_ = false;
     SDL_GPUTexture* depthTexture_ = nullptr;
     SDL_GPUSampler* linearClampSampler_ = nullptr;
     SDL_GPUSampler* nearestClampSampler_ = nullptr;

@@ -10,6 +10,7 @@ struct TemporalSuperResolutionSettings {
     TemporalResolutionMode mode = TemporalResolutionMode::Native;
     float fixedRenderScale = defaultFixedTemporalRenderScale;
     float sharpeningStrength = defaultTemporalSharpeningStrength;
+    double activeTargetFrameRateHertz = 0.0;
     bool resetHistoryRequested = false;
 };
 

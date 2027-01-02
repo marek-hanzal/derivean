@@ -1,4 +1,4 @@
-// Cohesive desktop planet-presentation sync unit (362 lines): updates 3D surface status bar, timeline, landing
+// Cohesive desktop planet-presentation sync unit (363 lines): updates 3D surface status bar, timeline, landing
 // controls, inspector, and visibility/overlay synchronization from immutable PlanetFrame snapshots with cached RmlUi
 // handles and zero per-frame string allocations.
 #include "geography/fn/GeographicCoordinates.hpp"
@@ -274,6 +274,7 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
     }
     if (visibility.interactive) {
         refreshResolutionModeControls();
+        refreshFramePacingControls();
         if (runChanged || surfaceChanged || visibility.homeMenuVisible || visibility.setupVisible ||
             !archiveBrowser_.archiveAvailabilityLoaded ||
             (planet_ != nullptr && planet_->storageGeneration() != archiveBrowser_.lastObservedStorageGeneration)) {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "desktop/schema/DesktopFramePacingTelemetry.hpp"
 #include "temporal-super-resolution/schema/TemporalResolutionMode.hpp"
 #include "ui/diagnostics/schema/PerformanceFrameRingBuffer.hpp"
 #include "ui/diagnostics/schema/PerformanceOverlayLines.hpp"
@@ -27,6 +28,13 @@ struct PerformanceOverlayState {
     std::uint32_t lastContextInternalRenderHeightPixels = 0U;
     render::temporalSuperResolution::TemporalResolutionMode lastContextTemporalResolutionMode =
         render::temporalSuperResolution::TemporalResolutionMode::Native;
+    DesktopFramePacingTelemetry framePacingTelemetry{};
+    render::device::FramePacingPolicy lastContextFramePacingPolicy =
+        render::device::FramePacingPolicy::AdaptiveDisplayRefresh;
+    render::device::QuietThrottleState lastContextQuietThrottleState = render::device::QuietThrottleState::Active;
+    double lastContextDetectedRefreshHertz = 60.0;
+    double lastContextActiveTargetHertz = 60.0;
+    bool lastContextQuietLaptopModeActive = false;
     PerformanceOverlayLines displayedLines{};
 };
 

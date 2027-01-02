@@ -1,5 +1,7 @@
 #pragma once
 
+#include "desktop/schema/DesktopFramePacingTelemetry.hpp"
+#include "device/schema/FramePacingPolicy.hpp"
 #include "planet-view/schema/View.hpp"
 #include "temporal-super-resolution/constant/TemporalSuperResolutionConstants.hpp"
 #include "temporal-super-resolution/schema/TemporalResolutionMode.hpp"
@@ -19,6 +21,9 @@ struct PlanetViewportState {
     render::temporalSuperResolution::TemporalResolutionMode temporalResolutionMode =
         render::temporalSuperResolution::TemporalResolutionMode::Auto60FramesPerSecond;
     float temporalFixedRenderScale = render::temporalSuperResolution::defaultFixedTemporalRenderScale;
+    render::device::FramePacingPolicy framePacingPolicy = render::device::FramePacingPolicy::AdaptiveDisplayRefresh;
+    render::device::QuietLaptopModeSetting quietLaptopModeSetting = render::device::QuietLaptopModeSetting::Automatic;
+    DesktopFramePacingTelemetry framePacingTelemetry{};
     std::uint32_t widthPixels = 1440U;
     std::uint32_t heightPixels = 900U;
     float pixelDensity = 1.0f;
