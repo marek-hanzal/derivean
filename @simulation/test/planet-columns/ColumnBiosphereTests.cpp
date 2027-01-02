@@ -215,9 +215,8 @@ void checkExactConservationAbioticParityAndDeterminism(int& failures) {
                                std::max(beforeBalance.totalConservedRedoxOxygenMassKilograms, 1.0);
     const double massDrift = std::abs(afterBiosphereBalance.totalMassKilograms - beforeBalance.totalMassKilograms) /
                              std::max(beforeBalance.totalMassKilograms, 1.0);
-    const double energyDrift =
-        std::abs(afterBiosphereBalance.totalInternalEnergyJoules - beforeBalance.totalInternalEnergyJoules) /
-        std::max(beforeBalance.totalInternalEnergyJoules, 1.0);
+    const double energyDrift = std::abs(afterBiosphereBalance.totalEnergyJoules - beforeBalance.totalEnergyJoules) /
+                               std::max(beforeBalance.totalEnergyJoules, 1.0);
     auto stepVerified = planetColumns::verifyPlanetColumnStep(*fixture, singleThreadState);
     requireSimulationCondition(failures,
                                stepVerified.has_value() && carbonDrift < 1.0e-13 && oxygenDrift < 1.0e-13 &&
@@ -663,9 +662,8 @@ void checkEmergentGreatOxidationEventAndStabilization(int& failures, std::uint32
                 (afterBalance.cumulativeEscapedAtmosphericEnergyJoules -
                  beforeBalance.cumulativeEscapedAtmosphericEnergyJoules);
             const double energyDrift =
-                std::abs((afterBalance.totalInternalEnergyJoules - beforeBalance.totalInternalEnergyJoules) -
-                         energyExchange) /
-                std::max(beforeBalance.totalInternalEnergyJoules, 1.0);
+                std::abs((afterBalance.totalEnergyJoules - beforeBalance.totalEnergyJoules) - energyExchange) /
+                std::max(beforeBalance.totalEnergyJoules, 1.0);
             maximumCarbonDrift = std::max(maximumCarbonDrift, carbonDrift);
             maximumOxygenDrift = std::max(maximumOxygenDrift, oxygenDrift);
             maximumMassDrift = std::max(maximumMassDrift, massDrift);

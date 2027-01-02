@@ -1,3 +1,4 @@
+// Cohesive planetary column array-shape, scalar parameter, and conservation-ledger validator (252 lines).
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 
 #include "column-stratigraphy/constant/ColumnStratigraphyConstants.hpp"
@@ -126,13 +127,24 @@ std::expected<void, std::string> validatePlanetColumnsScalarsAndLedgers(const Pl
         !(columns.core.specificHeatCapacityJoulesPerKilogramKelvin > 0.0) ||
         !std::isfinite(columns.core.temperatureKelvin) || !(columns.core.temperatureKelvin > 0.0) ||
         !std::isfinite(columns.core.internalEnergyJoules) || !(columns.core.internalEnergyJoules >= 0.0) ||
-        !std::isfinite(columns.core.internalEnergyCompensationJoules) ||
+        !std::isfinite(columns.core.internalEnergyCompensationJoules) || !std::isfinite(columns.elapsedSeconds) ||
+        columns.elapsedSeconds < 0.0 || !std::isfinite(columns.mantleMechanicalDissipationRemainderJoules) ||
         !std::isfinite(columns.cumulativeRadiatedEnergyJoules) ||
         !std::isfinite(columns.cumulativeRadiatedEnergyCompensationJoules) ||
         !std::isfinite(columns.cumulativeSolarInputEnergyJoules) ||
         !std::isfinite(columns.cumulativeSolarInputEnergyCompensationJoules) ||
         !std::isfinite(columns.cumulativeRadiogenicHeatJoules) ||
         !std::isfinite(columns.cumulativeRadiogenicHeatCompensationJoules) ||
+        !std::isfinite(columns.cumulativeMechanicalToInternalWorkJoules) ||
+        !std::isfinite(columns.cumulativeMechanicalToInternalWorkCompensationJoules) ||
+        !isValidNonNegativeCompensatedScalar(columns.cumulativeViscousMechanicalDissipationJoules,
+                                             columns.cumulativeViscousMechanicalDissipationCompensationJoules,
+                                             columns.cumulativeViscousMechanicalDissipationJoules +
+                                                 columns.cumulativeViscousMechanicalDissipationCompensationJoules) ||
+        !isValidNonNegativeCompensatedScalar(columns.cumulativeBuoyancyMechanicalWorkJoules,
+                                             columns.cumulativeBuoyancyMechanicalWorkCompensationJoules,
+                                             columns.cumulativeBuoyancyMechanicalWorkJoules +
+                                                 columns.cumulativeBuoyancyMechanicalWorkCompensationJoules) ||
         !isValidNonNegativeCompensatedScalar(columns.cumulativeSegregatedCoreIronMassKilograms,
                                              columns.cumulativeSegregatedCoreIronMassCompensationKilograms,
                                              columns.cumulativeSegregatedCoreIronMassKilograms +

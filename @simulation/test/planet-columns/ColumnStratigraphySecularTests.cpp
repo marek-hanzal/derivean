@@ -94,9 +94,8 @@ void checkSeedFortyTwoLevelFiveEarlyEvolutionEliminatesCarbonateNeedles(int& fai
                 (afterBalance.cumulativeEscapedAtmosphericEnergyJoules -
                  beforeBalance.cumulativeEscapedAtmosphericEnergyJoules);
             const double energyDrift =
-                std::abs((afterBalance.totalInternalEnergyJoules - beforeBalance.totalInternalEnergyJoules) -
-                         energyExchange) /
-                std::max(beforeBalance.totalInternalEnergyJoules, 1.0);
+                std::abs((afterBalance.totalEnergyJoules - beforeBalance.totalEnergyJoules) - energyExchange) /
+                std::max(beforeBalance.totalEnergyJoules, 1.0);
             maximumMassDrift = std::max(maximumMassDrift, massDrift);
             maximumEnergyDrift = std::max(maximumEnergyDrift, energyDrift);
 

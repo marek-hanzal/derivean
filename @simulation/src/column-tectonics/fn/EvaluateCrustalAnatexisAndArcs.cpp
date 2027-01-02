@@ -4,6 +4,7 @@
 
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "column-tectonics/fn/ColumnDecompressionMelting.hpp"
+#include "column-tectonics/fn/OverridingCrustArcDifferentiation.hpp"
 #include "math/fn/Smoothstep.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
@@ -282,17 +283,16 @@ void routeCellSubductionArcMagma(const planetColumns::PlanetColumns& columns,
     auto& rawShares = workspace.cellArcRawShares[cellIndex];
     for (std::size_t slot = 0U; slot < selectedCount; ++slot) {
         const std::uint32_t targetCell = candidates[slot].cellIndex;
-        // Hildreth & Moorbath (1988) MASH zone & Jagoutz & Kelemen (2015): intra-oceanic island arcs yield ~25% net
-        // buoyant felsic crust (75% mafic lower-arc cumulate stays in the mantle), whereas continental-margin
-        // Cordilleran arcs (>= 12 km felsic) differentiate and assimilate 100% into buoyant granitoid crust.
-        const double mashFelsicEfficiency =
-            intraOceanicArcFelsicFraction + (1.0 - intraOceanicArcFelsicFraction) *
-                                                math::evaluateSmoothStep(continentalMashArcOnsetFelsicThicknessMeters,
-                                                                         continentalMashArcFullFelsicThicknessMeters,
-                                                                         columns.felsicThicknessMeters[targetCell]);
+        // Pressure- and composition-controlled overriding-crust magmatic arc differentiation (Jagoutz & Schmidt 2013;
+        // Kelemen & Behn 2016; Alonso-Perez et al. 2009; Chiaradia 2015; Farner & Lee 2017; Annen et al. 2006; Hildreth
+        // & Moorbath 1988): shallow or pure-mafic intra-oceanic arcs retain 33% buoyant felsic/intermediate crust (67%
+        // dense mafic/ultramafic cumulate stays in the mantle), rising smoothly across [0.40, 0.80] GPa Moho pressure
+        // and [0.02, 0.15] fertile felsic mass fraction to 100% on mature continental-margin Deep Crustal Hot Zones.
+        const double arcDifferentiationEfficiency =
+            computeColumnOverridingCrustArcDifferentiationEfficiency(columns, targetCell);
         targetCells[slot] = targetCell;
         rawShares[slot] =
-            delta.arcFelsicMassKilograms * (candidates[slot].weight / selectedWeightSum) * mashFelsicEfficiency;
+            delta.arcFelsicMassKilograms * (candidates[slot].weight / selectedWeightSum) * arcDifferentiationEfficiency;
     }
     workspace.cellArcTargetCount[cellIndex] = static_cast<std::uint8_t>(selectedCount);
     workspace.cellHasOverridingArc[cellIndex] = 1U;

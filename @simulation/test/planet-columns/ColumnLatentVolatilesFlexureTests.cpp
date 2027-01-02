@@ -50,7 +50,6 @@ namespace {
 constexpr double referenceWaterDensity = planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
 constexpr double referenceMantleDensity = planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
 constexpr double referenceBasaltDensity = planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
-constexpr double referenceFelsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
 
 void synchronizeVolatileEnergyAndAtmosphere(planetColumns::PlanetColumns& columns, core::WorkQueue* workQueue) {
     const auto surfaceSummary = columnAtmosphere::summarizeGlobalSurfaceColumns(columns, workQueue);
@@ -108,8 +107,8 @@ void checkLocalizedSeaIceAndVaporLatentHeat(int& failures, core::WorkQueue& work
     const auto freezeBalanceBefore = planetColumns::computePlanetColumnBalance(beforeFreeze, &workQueue);
     const auto freezeBalanceAfter = planetColumns::computePlanetColumnBalance(columns, &workQueue);
     const double freezeEnergyRelativeDrift =
-        std::abs(freezeBalanceAfter.totalInternalEnergyJoules - freezeBalanceBefore.totalInternalEnergyJoules) /
-        std::max(freezeBalanceBefore.totalInternalEnergyJoules, 1.0);
+        std::abs(freezeBalanceAfter.totalEnergyJoules - freezeBalanceBefore.totalEnergyJoules) /
+        std::max(freezeBalanceBefore.totalEnergyJoules, 1.0);
 
     double maximumDryContinentEnergyLeakFreeze = 0.0;
     double maximumDryContinentTemperatureLeakFreeze = 0.0;
@@ -834,13 +833,17 @@ void checkCarbonateAndContinentalIceIsostasyAndFlexure(int& failures, core::Work
     //     - Continental ice (rho_ice = 916.7 kg/m^3) sits ABOVE elevationMeters so subglacial bedrock depresses by
     //       Delta z = -(rho_ice / rho_m) * h_ice.
     auto airyBase = *built;
+    airyBase.elapsedSeconds = chronology::planetGenerationEnd.epochSeconds;
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        rockCycle::configureColumnCrustAndThermalState(airyBase, cellIndex, 7'000.0, 20'000.0, 900.0, 800.0);
+        // Non-radiogenic basalt basement isolates exact analytical Airy density buoyancy without radiogenic
+        // sedimentary thermal-blanketing cross-terms; radiogenic blanketing on felsic basement is verified below.
+        rockCycle::configureColumnCrustAndThermalState(airyBase, cellIndex, 27'000.0, 0.0, 900.0, 800.0);
         airyBase.mantleTemperatureKelvin[cellIndex] = 1'600.0;
+        airyBase.mantleInternalEnergyJoules[cellIndex] =
+            airyBase.mantleMassKilograms[cellIndex] * planetColumns::mantleSpecificEnthalpyJoulesPerKilogram(1'600.0);
         airyBase.surfaceLiquidFraction[cellIndex] = 0.85; // Forces T_e == 0 exact Airy limit.
         airyBase.waterMassKilograms[cellIndex] = 0.0;
-        airyBase.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[cellIndex] =
-            7'000.0 * referenceBasaltDensity + 20'000.0 * referenceFelsicDensity;
+        airyBase.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[cellIndex] = 27'000.0 * referenceBasaltDensity;
     }
     planetColumns::computeColumnIsostasy(airyBase, &workQueue);
 
@@ -1281,6 +1284,9 @@ void checkSubmarineFlexureTrenchGuardsAndSolverRejection(int& failures, core::Wo
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
             rockCycle::configureColumnCrustAndThermalState(pipelinePlanet, cellIndex, 7'000.0, 0.0, 360.0, 285.0);
             pipelinePlanet.mantleTemperatureKelvin[cellIndex] = 1'600.0;
+            pipelinePlanet.mantleInternalEnergyJoules[cellIndex] =
+                pipelinePlanet.mantleMassKilograms[cellIndex] *
+                planetColumns::mantleSpecificEnthalpyJoulesPerKilogram(1'600.0);
             pipelinePlanet.lithosphereThicknessMeters[cellIndex] = 90'000.0;
             pipelinePlanet.waterMassKilograms[cellIndex] =
                 4'000.0 * grid.cellAreasSquareMeters[cellIndex] * referenceWaterDensity;

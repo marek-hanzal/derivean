@@ -4189,9 +4189,19 @@ void checkBatchCImpactsEnergyVolatileBasinsPerBandAdvectionAndRheology(int& fail
             }
             const auto airburstVerified = planetColumns::verifyPlanetColumnStep(*basePlanet, airburstState);
             const auto groundVerified = planetColumns::verifyPlanetColumnStep(*basePlanet, groundState);
-            // Measure kinetic heating directly from crust + mantle + core + atmosphere deltas rather than subtracting
-            // ~1.6e31 J total planet energy (whose IEEE-754 double ULP is 2^51 = 2.25e15 J, drowning 2.4e16 J impacts).
-            const auto computeLocalInternalEnergyDelta = [&](const planetColumns::PlanetColumns& afterState) noexcept {
+            // Measure kinetic heating directly from crust + mantle + core + atmosphere + mechanical energy deltas
+            // rather than subtracting ~1.6e31 J total planet energy (whose IEEE-754 double ULP is 2.25e15 J).
+            const auto baseBalance = planetColumns::computePlanetColumnBalance(*basePlanet);
+            const auto computeLocalTotalEnergyDelta = [&](const planetColumns::PlanetColumns& afterState) noexcept {
+                const auto afterBalance = planetColumns::computePlanetColumnBalance(afterState);
+                const double mechanicalDelta =
+                    planetColumns::computeCompensatedScalarDelta(
+                        baseBalance.lithosphericGravitationalPotentialEnergyJoules,
+                        baseBalance.lithosphericGravitationalPotentialEnergyCompensationJoules,
+                        afterBalance.lithosphericGravitationalPotentialEnergyJoules,
+                        afterBalance.lithosphericGravitationalPotentialEnergyCompensationJoules) +
+                    (afterBalance.lithosphericKineticEnergyJoules - baseBalance.lithosphericKineticEnergyJoules) +
+                    (afterBalance.mantleKineticEnergyJoules - baseBalance.mantleKineticEnergyJoules);
                 double crustDelta = 0.0;
                 double mantleDelta = 0.0;
                 for (std::uint32_t cell = 0U; cell < afterState.columnCount(); ++cell) {
@@ -4203,11 +4213,13 @@ void checkBatchCImpactsEnergyVolatileBasinsPerBandAdvectionAndRheology(int& fail
                 const double coreDelta = afterState.core.internalEnergyJoules - basePlanet->core.internalEnergyJoules;
                 const double atmosphereDelta = afterState.atmosphere.volatileAndAtmosphereInternalEnergyJoules -
                                                basePlanet->atmosphere.volatileAndAtmosphereInternalEnergyJoules;
-                return crustDelta + mantleDelta + coreDelta + atmosphereDelta;
+                const double remainderDelta = afterState.mantleMechanicalDissipationRemainderJoules -
+                                              basePlanet->mantleMechanicalDissipationRemainderJoules;
+                return crustDelta + mantleDelta + remainderDelta + coreDelta + atmosphereDelta + mechanicalDelta;
             };
             const double airburstKineticHeating =
-                computeLocalInternalEnergyDelta(airburstState) - airburstSummary.incomingEnthalpyJoules;
-            const double groundKineticHeating = computeLocalInternalEnergyDelta(groundState) -
+                computeLocalTotalEnergyDelta(airburstState) - airburstSummary.incomingEnthalpyJoules;
+            const double groundKineticHeating = computeLocalTotalEnergyDelta(groundState) -
                                                 groundSummary.incomingEnthalpyJoules +
                                                 (groundState.atmosphere.cumulativeEscapedAtmosphericEnergyJoules -
                                                  basePlanet->atmosphere.cumulativeEscapedAtmosphericEnergyJoules);

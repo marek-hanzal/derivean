@@ -1,3 +1,4 @@
+// Cohesive chunk-parallel PlanetColumns state copier preserving SoA buffers, stratigraphy, and ledgers (255 lines).
 #include "planet-columns/fn/CopyPlanetColumns.hpp"
 
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
@@ -174,12 +175,23 @@ void copyPlanetColumnsInto(const PlanetColumns& source, PlanetColumns& destinati
     destination.parameters = source.parameters;
     destination.core = source.core;
     destination.atmosphere = source.atmosphere;
+    destination.elapsedSeconds = source.elapsedSeconds;
+    destination.mantleMechanicalDissipationRemainderJoules = source.mantleMechanicalDissipationRemainderJoules;
     destination.cumulativeRadiatedEnergyJoules = source.cumulativeRadiatedEnergyJoules;
     destination.cumulativeRadiatedEnergyCompensationJoules = source.cumulativeRadiatedEnergyCompensationJoules;
     destination.cumulativeSolarInputEnergyJoules = source.cumulativeSolarInputEnergyJoules;
     destination.cumulativeSolarInputEnergyCompensationJoules = source.cumulativeSolarInputEnergyCompensationJoules;
     destination.cumulativeRadiogenicHeatJoules = source.cumulativeRadiogenicHeatJoules;
     destination.cumulativeRadiogenicHeatCompensationJoules = source.cumulativeRadiogenicHeatCompensationJoules;
+    destination.cumulativeMechanicalToInternalWorkJoules = source.cumulativeMechanicalToInternalWorkJoules;
+    destination.cumulativeMechanicalToInternalWorkCompensationJoules =
+        source.cumulativeMechanicalToInternalWorkCompensationJoules;
+    destination.cumulativeViscousMechanicalDissipationJoules = source.cumulativeViscousMechanicalDissipationJoules;
+    destination.cumulativeViscousMechanicalDissipationCompensationJoules =
+        source.cumulativeViscousMechanicalDissipationCompensationJoules;
+    destination.cumulativeBuoyancyMechanicalWorkJoules = source.cumulativeBuoyancyMechanicalWorkJoules;
+    destination.cumulativeBuoyancyMechanicalWorkCompensationJoules =
+        source.cumulativeBuoyancyMechanicalWorkCompensationJoules;
     destination.cumulativeSegregatedCoreIronMassKilograms = source.cumulativeSegregatedCoreIronMassKilograms;
     destination.cumulativeSegregatedCoreIronMassCompensationKilograms =
         source.cumulativeSegregatedCoreIronMassCompensationKilograms;

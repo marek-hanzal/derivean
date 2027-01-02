@@ -1045,9 +1045,8 @@ void checkSedimentProvenanceCoastalPeninsulaAndFluvialSpillover(int& failures) {
                                    std::max(beforeBalance.basaltMassKilograms, 1.0);
         const double felsicDrift = std::abs(afterBalance.felsicMassKilograms - beforeBalance.felsicMassKilograms) /
                                    std::max(beforeBalance.felsicMassKilograms, 1.0);
-        const double energyDrift =
-            std::abs(afterBalance.totalInternalEnergyJoules - beforeBalance.totalInternalEnergyJoules) /
-            std::max(beforeBalance.totalInternalEnergyJoules, 1.0);
+        const double energyDrift = std::abs(afterBalance.totalEnergyJoules - beforeBalance.totalEnergyJoules) /
+                                   std::max(beforeBalance.totalEnergyJoules, 1.0);
         if (currentTest.verbose) {
             std::printf("  [Provenance] fLost=%.3e (of %.3e) bLost=%.3e subPart=%d dB=%.2e dF=%.2e dE=%.2e\n",
                         felsicLostHost, felsicBeforeHost, basaltLostHost, allSubPartitionsValid ? 1 : 0, basaltDrift,
@@ -1414,9 +1413,8 @@ void checkSedimentProvenanceCoastalPeninsulaAndFluvialSpillover(int& failures) {
                                        std::max(beforeBalance.basaltMassKilograms, 1.0);
             const double felsicDrift = std::abs(afterBalance.felsicMassKilograms - beforeBalance.felsicMassKilograms) /
                                        std::max(beforeBalance.felsicMassKilograms, 1.0);
-            const double energyDrift =
-                std::abs(afterBalance.totalInternalEnergyJoules - beforeBalance.totalInternalEnergyJoules) /
-                std::max(beforeBalance.totalInternalEnergyJoules, 1.0);
+            const double energyDrift = std::abs(afterBalance.totalEnergyJoules - beforeBalance.totalEnergyJoules) /
+                                       std::max(beforeBalance.totalEnergyJoules, 1.0);
             const bool exactParity = singleColumns.basaltMassKilograms == multiColumns.basaltMassKilograms &&
                                      singleColumns.felsicMassKilograms == multiColumns.felsicMassKilograms &&
                                      singleColumns.crustInternalEnergyJoules == multiColumns.crustInternalEnergyJoules;
@@ -1541,9 +1539,8 @@ void checkSedimentProvenanceCoastalPeninsulaAndFluvialSpillover(int& failures) {
                                    std::max(beforeBalance.basaltMassKilograms, 1.0);
         const double felsicDrift = std::abs(afterBalance.felsicMassKilograms - beforeBalance.felsicMassKilograms) /
                                    std::max(beforeBalance.felsicMassKilograms, 1.0);
-        const double energyDrift =
-            std::abs(afterBalance.totalInternalEnergyJoules - beforeBalance.totalInternalEnergyJoules) /
-            std::max(beforeBalance.totalInternalEnergyJoules, 1.0);
+        const double energyDrift = std::abs(afterBalance.totalEnergyJoules - beforeBalance.totalEnergyJoules) /
+                                   std::max(beforeBalance.totalEnergyJoules, 1.0);
         const bool exactParity = singleColumns.basaltMassKilograms == multiColumns.basaltMassKilograms &&
                                  singleColumns.felsicMassKilograms == multiColumns.felsicMassKilograms &&
                                  singleColumns.crustInternalEnergyJoules == multiColumns.crustInternalEnergyJoules;
@@ -1649,9 +1646,8 @@ void checkSedimentProvenanceCoastalPeninsulaAndFluvialSpillover(int& failures) {
                                        std::max(beforeBalance.basaltMassKilograms, 1.0);
             const double felsicDrift = std::abs(afterBalance.felsicMassKilograms - beforeBalance.felsicMassKilograms) /
                                        std::max(beforeBalance.felsicMassKilograms, 1.0);
-            const double energyDrift =
-                std::abs(afterBalance.totalInternalEnergyJoules - beforeBalance.totalInternalEnergyJoules) /
-                std::max(beforeBalance.totalInternalEnergyJoules, 1.0);
+            const double energyDrift = std::abs(afterBalance.totalEnergyJoules - beforeBalance.totalEnergyJoules) /
+                                       std::max(beforeBalance.totalEnergyJoules, 1.0);
             const bool exactParity = singleColumns.basaltMassKilograms == multiColumns.basaltMassKilograms &&
                                      singleColumns.felsicMassKilograms == multiColumns.felsicMassKilograms &&
                                      singleColumns.crustInternalEnergyJoules == multiColumns.crustInternalEnergyJoules;

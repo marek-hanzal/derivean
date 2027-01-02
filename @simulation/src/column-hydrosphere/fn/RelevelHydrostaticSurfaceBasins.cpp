@@ -6,6 +6,7 @@
 #include "column-hydrosphere/fn/RouteBasinFillSpillMerge.hpp"
 #include "column-hydrosphere/fn/SpatialSurfaceWaterBalance.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "planet-columns/fn/ColumnMechanicalEnergy.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
@@ -40,6 +41,7 @@ std::expected<void, std::string> relevelHydrostaticSurfaceBasins(planetColumns::
 
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
+    planetColumns::ColumnMechanicalEnergyCapture mechanicalCapture(columns, workQueue);
 
     // 1. Build routing bedrock elevations (unloading local Airy water depression when coupled Airy isostasy is active
     //    and adding Archimedes flotation height on grounded continental ice sheets).
@@ -115,6 +117,7 @@ std::expected<void, std::string> relevelHydrostaticSurfaceBasins(planetColumns::
     }
     static_cast<void>(
         routeBasinFillSpillMerge(columns, mergeTree, routedColumnWaterMass, applyCoupledWaterLoadIsostasy, workQueue));
+    planetColumns::reconcileColumnMechanicalEnergy(columns, mechanicalCapture, workQueue);
     return {};
 }
 

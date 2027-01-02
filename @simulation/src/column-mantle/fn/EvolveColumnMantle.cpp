@@ -5,6 +5,7 @@
 #include "column-mantle/fn/EvaluatePoloidalMantleFlow.hpp"
 #include "column-mantle/fn/TransportMantleEnergy.hpp"
 #include "column-mantle/schema/MantleEvolutionScratch.hpp"
+#include "planet-columns/fn/ColumnMechanicalEnergy.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
@@ -134,6 +135,7 @@ std::expected<ColumnMantleStepSummary, std::string> evolveColumnMantle(planetCol
     }
 
     const auto compactGeometry = planetColumns::acquireCompactColumnGridGeometry(grid);
+    planetColumns::ColumnMechanicalEnergyCapture mechanicalCapture(columns, workQueue);
 
     thread_local scratchMemory::ManagedThreadLocalScratch<MantleEvolutionScratch> evolutionScratchHolder{};
     MantleEvolutionScratch& evolutionScratch = evolutionScratchHolder.get();
@@ -193,6 +195,7 @@ std::expected<ColumnMantleStepSummary, std::string> evolveColumnMantle(planetCol
     detail::evaluatePoloidalMantleVelocityAndTraction(columns, *compactGeometry, smoothedPotentialKelvin,
                                                       convectionDepthMeters, nullptr, chunkMaximumVelocity,
                                                       chunkMaximumTraction, &summary, workQueue);
+    planetColumns::reconcileColumnMechanicalEnergy(columns, mechanicalCapture, workQueue);
     return summary;
 }
 

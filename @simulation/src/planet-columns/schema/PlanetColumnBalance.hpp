@@ -60,6 +60,12 @@ struct PlanetColumnBalance {
     double volatileAndAtmosphereInternalEnergyJoules = 0.0;
     double cumulativeEscapedAtmosphericEnergyJoules = 0.0;
     double totalInternalEnergyJoules = 0.0;
+    double lithosphericGravitationalPotentialEnergyJoules = 0.0;
+    double lithosphericGravitationalPotentialEnergyCompensationJoules = 0.0;
+    double lithosphericKineticEnergyJoules = 0.0;
+    double mantleKineticEnergyJoules = 0.0;
+    double totalMechanicalEnergyJoules = 0.0;
+    double totalEnergyJoules = 0.0;
 
     double cumulativeRadiatedEnergyJoules = 0.0;
     double cumulativeRadiatedEnergyCompensationJoules = 0.0;
@@ -67,6 +73,12 @@ struct PlanetColumnBalance {
     double cumulativeSolarInputEnergyCompensationJoules = 0.0;
     double cumulativeRadiogenicHeatJoules = 0.0;
     double cumulativeRadiogenicHeatCompensationJoules = 0.0;
+    double cumulativeMechanicalToInternalWorkJoules = 0.0;
+    double cumulativeMechanicalToInternalWorkCompensationJoules = 0.0;
+    double cumulativeViscousMechanicalDissipationJoules = 0.0;
+    double cumulativeViscousMechanicalDissipationCompensationJoules = 0.0;
+    double cumulativeBuoyancyMechanicalWorkJoules = 0.0;
+    double cumulativeBuoyancyMechanicalWorkCompensationJoules = 0.0;
     double cumulativeSegregatedCoreIronMassKilograms = 0.0;
     double cumulativeSegregatedCoreIronMassCompensationKilograms = 0.0;
     BolideConservationLedger bolideLedger{};

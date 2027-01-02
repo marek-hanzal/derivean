@@ -211,8 +211,8 @@ inline void checkHeterogeneousEarthConservationContrastLapseAndParity(int& failu
     const auto verifiedStep = planetColumns::verifyPlanetColumnStep(columns, singleThreadColumns, &workQueue);
     const auto afterBalance = planetColumns::computePlanetColumnBalance(singleThreadColumns, &workQueue);
 
-    // Compute exact step energy residual relative to step exchange to confirm < 1e-13.
-    const double energyChange = afterBalance.totalInternalEnergyJoules - beforeBalance.totalInternalEnergyJoules;
+    // Compute exact step total energy residual (internal + mechanical) relative to step exchange to confirm < 1e-13.
+    const double energyChange = afterBalance.totalEnergyJoules - beforeBalance.totalEnergyJoules;
     const double radiogenicInput =
         (afterBalance.cumulativeRadiogenicHeatJoules - beforeBalance.cumulativeRadiogenicHeatJoules) +
         (afterBalance.cumulativeRadiogenicHeatCompensationJoules -
@@ -226,8 +226,8 @@ inline void checkHeterogeneousEarthConservationContrastLapseAndParity(int& failu
         (afterBalance.cumulativeRadiatedEnergyCompensationJoules -
          beforeBalance.cumulativeRadiatedEnergyCompensationJoules);
     const double expectedEnergyChange = radiogenicInput + solarInput - radiatedOutput;
-    const double energyScale = std::max({std::abs(beforeBalance.totalInternalEnergyJoules),
-                                         std::abs(afterBalance.totalInternalEnergyJoules), std::abs(solarInput), 1.0});
+    const double energyScale = std::max({std::abs(beforeBalance.totalEnergyJoules),
+                                         std::abs(afterBalance.totalEnergyJoules), std::abs(solarInput), 1.0});
     const double relativeStepEnergyError = std::abs(energyChange - expectedEnergyChange) / energyScale;
 
     // Measure same-latitude coastal thermal contrasts:

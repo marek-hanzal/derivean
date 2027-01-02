@@ -65,9 +65,15 @@ namespace derivean::simulation::columnTectonics::detail {
 [[nodiscard]] inline double computeDelaminationThermalLidUpliftMeters(const planetColumns::PlanetColumns& columns,
                                                                       std::uint32_t columnIndex,
                                                                       double totalCrustThickness,
-                                                                      double delaminatedLidMeters) noexcept {
-    const auto beforeProfile =
-        planetColumns::computeColumnSubMohoThermalProfile(columns, columnIndex, totalCrustThickness);
+                                                                      double delaminatedLidMeters,
+                                                                      double elapsedSeconds = -1.0) noexcept {
+    const double resolvedElapsedSeconds = elapsedSeconds < 0.0 ? columns.elapsedSeconds : elapsedSeconds;
+    const double crustalThermalResistance =
+        columnIndex < columns.crustalThermalResistanceSquareMeterKelvinPerWatt.size()
+            ? columns.crustalThermalResistanceSquareMeterKelvinPerWatt[columnIndex]
+            : 0.0;
+    const auto beforeProfile = planetColumns::computeColumnSubMohoThermalProfile(
+        columns, columnIndex, totalCrustThickness, resolvedElapsedSeconds);
     const double updatedLithosphereMeters =
         std::max(planetColumns::minimumLithosphereThicknessMeters,
                  columns.lithosphereThicknessMeters[columnIndex] - delaminatedLidMeters);
@@ -76,7 +82,9 @@ namespace derivean::simulation::columnTectonics::detail {
                                                      std::max(0.0, afterThermalLidMeters - totalCrustThickness));
     const auto afterProfile = planetColumns::computeColumnSubMohoThermalProfileForDimensions(
         columns.surfaceTemperatureKelvin[columnIndex], columns.mantleTemperatureKelvin[columnIndex],
-        totalCrustThickness, afterThermalLidMeters, afterEffectiveKeelMeters);
+        totalCrustThickness, afterThermalLidMeters, afterEffectiveKeelMeters,
+        columns.felsicThicknessMeters[columnIndex], columns.basaltThicknessMeters[columnIndex],
+        crustalThermalResistance, resolvedElapsedSeconds);
     return std::max(0.0, beforeProfile.netTotalThermalSubsidenceMeters - afterProfile.netTotalThermalSubsidenceMeters);
 }
 
@@ -133,7 +141,8 @@ struct EclogiteDelaminationEvaluation {
         double delaminatedLidMeters = std::max(0.0, excessLidMeters - remainingExcessLidMeters);
         evaluation.delaminationDecayFraction = std::clamp(1.0 - decayFactor, 0.0, 1.0);
         const double lidUpliftMeters = computeDelaminationThermalLidUpliftMeters(
-            columns, static_cast<std::uint32_t>(cellIndex), totalCrustThickness, delaminatedLidMeters);
+            columns, static_cast<std::uint32_t>(cellIndex), totalCrustThickness, delaminatedLidMeters,
+            parameters.elapsedSeconds);
         const double eclogitizedBasaltMeters =
             std::clamp((mohoPressurePascals - eclogiteDelaminationPressureThresholdPascals) /
                            std::max(basaltDensity * gravity, 1.0),

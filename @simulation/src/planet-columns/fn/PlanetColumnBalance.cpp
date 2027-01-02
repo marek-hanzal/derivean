@@ -1,9 +1,10 @@
-// Cohesive register-bounded Google Highway SIMD planetary mass/energy balance and validator (333 lines; see
+// Cohesive register-bounded Google Highway SIMD planetary mass/energy balance and validator (344 lines; see
 // docs/credits.md: Google Highway): splits 22 compensated sums into 3 L1-resident passes of <= 8 accumulators each.
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 
 #include "column-stratigraphy/fn/ColumnStratigraphyEvaporiteAndSoluteView.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "planet-columns/fn/ColumnMechanicalEnergy.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/fn/HighwayCompensatedReduction.hpp"
 #include "planet-columns/fn/HighwayPlanetColumnValidation.hpp"
@@ -288,6 +289,14 @@ void accumulatePlanetColumnBalanceChunks(const PlanetColumns& columns, std::size
                 accumulateScalarColumnIntoBalance(columns, solidAngles, cellAreas, evaporiteAndSoluteView, columnIndex,
                                                   accumulator);
             }
+            for (std::size_t mechanicalIndex = beginIndex; mechanicalIndex < endIndex; ++mechanicalIndex) {
+                const auto mechanical =
+                    computeColumnMechanicalEnergyBreakdown(columns, static_cast<std::uint32_t>(mechanicalIndex));
+                world::accumulate(accumulator.lithosphericGravitationalPotentialEnergy,
+                                  mechanical.gravitationalPotentialEnergyJoules);
+                world::accumulate(accumulator.lithosphericKineticEnergy, mechanical.lithosphericKineticEnergyJoules);
+                world::accumulate(accumulator.mantleKineticEnergy, mechanical.mantleKineticEnergyJoules);
+            }
             chunkTotals[chunkIndex] = detail::combineChunkBalanceTotals(accumulator, cellCount);
         });
 }
@@ -301,6 +310,8 @@ PlanetColumnBalance computePlanetColumnBalance(const PlanetColumns& columns, cor
         detail::populatePlanetColumnBalanceGlobalLedgers(columns, balance);
         balance.totalMassKilograms = balance.coreMassKilograms;
         balance.totalInternalEnergyJoules = balance.coreInternalEnergyJoules;
+        balance.totalMechanicalEnergyJoules = 0.0;
+        balance.totalEnergyJoules = balance.totalInternalEnergyJoules;
         return balance;
     }
 

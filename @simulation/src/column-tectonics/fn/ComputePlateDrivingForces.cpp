@@ -141,7 +141,8 @@ PlateDrivingForcePreparation preparePlateDrivingForcesAndWarmStart(const planetC
                     workspace.columnContinentalSupport[columnIndex] =
                         potentialComponents.continentalSupportForceNewtonsPerMeter;
                     workspace.columnGravitationalPotentialEnergyStiffness[columnIndex] =
-                        planetColumns::computeColumnCrustalGpeStiffnessNewtonsPerMeter(columns, columnIndex);
+                        planetColumns::computeColumnCrustalGpeStiffnessNewtonsPerMeter(columns, columnIndex,
+                                                                                       elapsedSeconds);
 
                     workspace.cellDragStiffness[columnIndex] =
                         dragRateBatch[localIndex] * grid.cellAreasSquareMeters[columnIndex];

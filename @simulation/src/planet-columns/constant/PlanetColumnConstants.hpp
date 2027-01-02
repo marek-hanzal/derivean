@@ -9,10 +9,10 @@
 
 namespace derivean::simulation::planetColumns {
 
-// Bumped to 110U after aligning post-magma-ocean primordial mafic crust thickness and core CMB superheat with
-// post-quench decompression-melting and rheological lock-up equilibrium, smooth Moho P-T eclogite stability,
-// Archean mantle viscosity/convection calibration, and total-crust continental freeboard & passive-margin geodynamics.
-inline constexpr std::uint32_t planetColumnsInitializationVersion = 110U;
+// Bumped to 111U after adding authoritative PlanetColumns::elapsedSeconds, radiogenic continental geotherm isostasy
+// and GPE integration, 106-bit total mechanical energy (GPE + KE) and mechanical-to-internal dissipation ledgers,
+// Moho-pressure-driven arc differentiation, and temperature-dependent deep-mantle water storage capacity.
+inline constexpr std::uint32_t planetColumnsInitializationVersion = 111U;
 
 // Intentional simplification (replaces full 1D self-gravitating Murnaghan/Birch-Murnaghan hydrostatic integration of
 // Seager et al. 2007): fixed Earth-PREM self-compressed mean densities (Dziewonski & Anderson 1981; docs/credits.md).

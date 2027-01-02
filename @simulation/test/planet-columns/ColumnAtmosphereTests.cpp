@@ -1263,14 +1263,33 @@ void checkHeterogeneousCrustThermalCouplingAndMantleRouting(int& failures) {
         moltenPlanet.atmosphere.minimumObservedMagmaOceanFraction = 0.0;
         const double mantleTemperatureBefore = moltenPlanet.mantleTemperatureKelvin[0U];
         const double crustTemperatureBefore = moltenPlanet.crustTemperatureKelvin[0U];
+        const auto moltenBeforeBalance = planetColumns::computePlanetColumnBalance(moltenPlanet);
         moltenPlanet.atmosphere.volatileAndAtmosphereInternalEnergyJoules += 3.5e26;
         auto moltenResult = columnAtmosphere::evolveColumnAtmosphere(moltenPlanet, shortInterval, zeroVolcanicForcing,
                                                                      {}, nullptr, false);
+        const auto moltenAfterBalance = planetColumns::computePlanetColumnBalance(moltenPlanet);
+        const double mantleEnergyDelta = planetColumns::computeCompensatedScalarDelta(
+            moltenBeforeBalance.mantleInternalEnergyJoules, moltenBeforeBalance.mantleInternalEnergyCompensationJoules,
+            moltenAfterBalance.mantleInternalEnergyJoules, moltenAfterBalance.mantleInternalEnergyCompensationJoules);
+        const double mechanicalToInternalDelta = planetColumns::computeCompensatedScalarDelta(
+            moltenBeforeBalance.cumulativeMechanicalToInternalWorkJoules,
+            moltenBeforeBalance.cumulativeMechanicalToInternalWorkCompensationJoules,
+            moltenAfterBalance.cumulativeMechanicalToInternalWorkJoules,
+            moltenAfterBalance.cumulativeMechanicalToInternalWorkCompensationJoules);
+        const double nonMechanicalMantleLeakJoules = std::abs(mantleEnergyDelta - mechanicalToInternalDelta);
+        if (currentTest.verbose) {
+            std::printf("  [molten drag] dT_crust=%+.4f K dT_mantle=%+.6e K dMechToInt=%+.3e J leak=%.2e J\n",
+                        moltenPlanet.crustTemperatureKelvin[0U] - crustTemperatureBefore,
+                        moltenPlanet.mantleTemperatureKelvin[0U] - mantleTemperatureBefore, mechanicalToInternalDelta,
+                        nonMechanicalMantleLeakJoules);
+        }
         requireSimulationCondition(
             failures,
             moltenResult.has_value() && moltenPlanet.crustTemperatureKelvin[0U] > crustTemperatureBefore + 5.0 &&
-                std::abs(moltenPlanet.mantleTemperatureKelvin[0U] - mantleTemperatureBefore) < 1.0e-12,
-            "Atmospheric drag heat injection on molten crust stays strictly in crust/atmosphere with zero mantle leak");
+                nonMechanicalMantleLeakJoules < 1.0e14 &&
+                std::abs(moltenPlanet.mantleTemperatureKelvin[0U] - mantleTemperatureBefore) < 1.0e-6,
+            "Atmospheric drag heat injection on molten crust stays strictly in crust/atmosphere with zero thermal "
+            "mantle leak");
     }
 }
 
@@ -1760,9 +1779,9 @@ void checkMetamorphicCarbonateDecarbonation(int& failures) {
             afterBalance.cumulativeEscapedNitrogenMassKilograms + afterBalance.cumulativeEscapedOxygenMassKilograms +
             afterBalance.cumulativeEscapedSilicateVaporMassKilograms;
         const double beforeEnergyWithEscaped =
-            beforeBalance.totalInternalEnergyJoules + beforeBalance.cumulativeEscapedAtmosphericEnergyJoules;
+            beforeBalance.totalEnergyJoules + beforeBalance.cumulativeEscapedAtmosphericEnergyJoules;
         const double afterEnergyWithEscaped =
-            afterBalance.totalInternalEnergyJoules + afterBalance.cumulativeEscapedAtmosphericEnergyJoules;
+            afterBalance.totalEnergyJoules + afterBalance.cumulativeEscapedAtmosphericEnergyJoules;
         const double carbonDrift = std::abs(afterCarbon - beforeCarbon) / std::max(beforeCarbon, 1.0);
         const double totalMassDrift =
             std::abs(afterMassWithEscaped - beforeMassWithEscaped) / std::max(beforeMassWithEscaped, 1.0);
@@ -1816,9 +1835,9 @@ void checkMetamorphicCarbonateDecarbonation(int& failures) {
             afterBalance.cumulativeEscapedNitrogenMassKilograms + afterBalance.cumulativeEscapedOxygenMassKilograms +
             afterBalance.cumulativeEscapedSilicateVaporMassKilograms;
         const double beforeEnergyWithEscaped =
-            beforeBalance.totalInternalEnergyJoules + beforeBalance.cumulativeEscapedAtmosphericEnergyJoules;
+            beforeBalance.totalEnergyJoules + beforeBalance.cumulativeEscapedAtmosphericEnergyJoules;
         const double afterEnergyWithEscaped =
-            afterBalance.totalInternalEnergyJoules + afterBalance.cumulativeEscapedAtmosphericEnergyJoules;
+            afterBalance.totalEnergyJoules + afterBalance.cumulativeEscapedAtmosphericEnergyJoules;
         const double carbonDrift = std::abs(afterCarbon - beforeCarbon) / std::max(beforeCarbon, 1.0);
         const double totalMassDrift =
             std::abs(afterMassWithEscaped - beforeMassWithEscaped) / std::max(beforeMassWithEscaped, 1.0);

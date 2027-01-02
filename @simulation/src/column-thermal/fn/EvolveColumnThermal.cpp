@@ -2,6 +2,7 @@
 
 #include "column-climate/fn/StepClimateCacheHelpers.hpp"
 #include "column-thermal/fn/ColumnThermalEvolutionSteps.hpp"
+#include "planet-columns/fn/ColumnMechanicalEnergy.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
 #include "scratch-memory/service/ThreadLocalVectorPool.hpp"
@@ -49,6 +50,7 @@ std::expected<void, std::string> evolveColumnThermal(planetColumns::PlanetColumn
 
     const std::uint32_t count = columns.columnCount();
     const double beginSeconds = interval.beginSeconds.toDouble();
+    planetColumns::ColumnMechanicalEnergyCapture mechanicalCapture(columns, workQueue);
     scratchMemory::ScopedPooledVector<double> latitudeFactorsScratch(count);
     auto& scratchLatitudeFactors = latitudeFactorsScratch.get();
     thread_local scratchMemory::ManagedThreadLocalScratch<ThermalEvolutionContext> contextScratch{};
@@ -101,6 +103,8 @@ std::expected<void, std::string> evolveColumnThermal(planetColumns::PlanetColumn
             ++hotSubstepIndex;
         }
         commitThermalClimateWarmStarts(context, columns);
+        columns.elapsedSeconds = std::max(columns.elapsedSeconds, beginSeconds + durationSeconds);
+        planetColumns::reconcileColumnMechanicalEnergy(columns, mechanicalCapture, workQueue);
         return {};
     }
 
@@ -116,6 +120,8 @@ std::expected<void, std::string> evolveColumnThermal(planetColumns::PlanetColumn
         }
     }
     commitThermalClimateWarmStarts(context, columns);
+    columns.elapsedSeconds = std::max(columns.elapsedSeconds, beginSeconds + durationSeconds);
+    planetColumns::reconcileColumnMechanicalEnergy(columns, mechanicalCapture, workQueue);
     return {};
 }
 

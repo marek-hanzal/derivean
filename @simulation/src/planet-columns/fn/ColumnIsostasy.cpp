@@ -1,10 +1,11 @@
-// Cohesive loop-fused 2-pass Google Highway SIMD Airy/Pratt column isostasy solver (280 lines; see docs/credits.md:
-// Google Highway): eliminates Pass 1 via anchor mantle temperature, vectorizes cratonic keel softplus in registers,
-// and fuses buoyancy and flexure elevation updates.
+// Cohesive loop-fused 2-pass Google Highway SIMD Airy/Pratt column isostasy solver (353 lines; see docs/credits.md:
+// Google Highway): eliminates Pass 1 via anchor mantle temperature, vectorizes radiogenic continental geotherm and
+// cratonic keel softplus in registers, and fuses buoyancy and flexure elevation updates.
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnMechanicalEnergy.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/fn/HighwayCompensatedReduction.hpp"
 #include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
@@ -55,6 +56,12 @@ void computeColumnIsostasyInternal(PlanetColumns& columns, core::WorkQueue* work
     constexpr double plumeExpansionFactor =
         mantleThermalExpansionCoefficientPerKelvin * isostaticCompensationDepthMeters;
     constexpr double halfThermalExpansion = 0.5 * mantleThermalExpansionCoefficientPerKelvin;
+    constexpr double fallbackFelsicConductivity =
+        thermodynamics::felsicEquationOfState.thermalConductivityWattsPerMeterKelvin;
+    constexpr double basaltConductivity = thermodynamics::basaltEquationOfState.thermalConductivityWattsPerMeterKelvin;
+    constexpr double ironConductivity = thermodynamics::ironEquationOfState.thermalConductivityWattsPerMeterKelvin;
+    const double radiogenicHeatProductionWattsPerCubicMeter =
+        computeFelsicRadiogenicHeatProductionWattsPerCubicMeter(columns.elapsedSeconds);
 
     const double anchorMantleTemperatureKelvin =
         std::isfinite(columns.mantleTemperatureKelvin[0U]) ? columns.mantleTemperatureKelvin[0U] : 1600.0;
@@ -71,7 +78,11 @@ void computeColumnIsostasyInternal(PlanetColumns& columns, core::WorkQueue* work
     const double* waterMassData = columns.waterMassKilograms.data();
     const double* surfaceIceMassData = columns.surfaceIceMassKilograms.data();
     const double* flexuralDeflectionData = columns.flexuralDeflectionMeters.data();
+    const double* basaltThicknessData = columns.basaltThicknessMeters.data();
+    const double* felsicThicknessData = columns.felsicThicknessMeters.data();
     const double* crustThicknessData = columns.crustalTotalThicknessMeters.data();
+    const bool hasThermalResistance = columns.crustalThermalResistanceSquareMeterKelvinPerWatt.size() == count;
+    const double* thermalResistanceData = columns.crustalThermalResistanceSquareMeterKelvinPerWatt.data();
     const double* lithosphereThicknessData = columns.lithosphereThicknessMeters.data();
     const double* cratonicKeelData = columns.cratonicKeelThicknessMeters.data();
     const double* crustalAiryElevationData = columns.crustalAiryElevationMeters.data();
@@ -104,6 +115,16 @@ void computeColumnIsostasyInternal(PlanetColumns& columns, core::WorkQueue* work
                 const auto softplusScaleFactorVector = highway::Set(doubleTag, 0.05);
                 const auto softplusUpperLimitVector = highway::Set(doubleTag, 30.0);
                 const auto softplusLowerLimitVector = highway::Set(doubleTag, -30.0);
+                const auto radiogenicHeatVector = highway::Set(doubleTag, radiogenicHeatProductionWattsPerCubicMeter);
+                const auto twoThirdsVector = highway::Set(doubleTag, 2.0 / 3.0);
+                const auto twoVector = highway::Set(doubleTag, 2.0);
+                const auto fallbackConductivityVector = highway::Set(doubleTag, fallbackFelsicConductivity);
+                const auto inverseFallbackConductivityVector =
+                    highway::Set(doubleTag, 1.0 / fallbackFelsicConductivity);
+                const auto inverseBasaltConductivityVector = highway::Set(doubleTag, 1.0 / basaltConductivity);
+                const auto minimumConductivityVector = highway::Set(doubleTag, 0.25);
+                const auto ironConductivityVector = highway::Set(doubleTag, ironConductivity);
+                const auto minimumResistanceVector = highway::Set(doubleTag, 1.0e-6);
                 HighwayCompensatedAccumulator solidAngleAccumulator(doubleTag);
                 HighwayCompensatedAccumulator weightedElevationAccumulator(doubleTag);
 
@@ -145,16 +166,66 @@ void computeColumnIsostasyInternal(PlanetColumns& columns, core::WorkQueue* work
                                                               zeroVector, subMohoLid);
                     const auto coolingContrast =
                         highway::Max(zeroVector, highway::Sub(mantleTemperatureVector, surfaceTemperatureVector));
+                    const auto basaltVector = highway::LoadU(doubleTag, basaltThicknessData + columnIndex);
+                    const auto felsicVector = highway::LoadU(doubleTag, felsicThicknessData + columnIndex);
+                    const auto effectiveFelsicInLid =
+                        highway::Clamp(felsicVector, zeroVector, highway::Min(clampedCrust, clampedLithosphere));
+                    auto radiogenicTemperatureRise = zeroVector;
+                    const auto hasRadiogenicMask = highway::And(highway::Gt(coolingContrast, zeroVector),
+                                                                highway::Gt(effectiveFelsicInLid, zeroVector));
+                    if (!highway::AllFalse(doubleTag, hasRadiogenicMask)) {
+                        auto effectiveConductivity = fallbackConductivityVector;
+                        if (hasThermalResistance) {
+                            const auto thermalResistance =
+                                highway::LoadU(doubleTag, thermalResistanceData + columnIndex);
+                            const auto validResistanceMask = highway::And(highway::Gt(clampedCrust, zeroVector),
+                                                                          highway::Gt(thermalResistance, zeroVector));
+                            const auto hasSilicateMask = highway::Or(highway::Gt(basaltVector, zeroVector),
+                                                                     highway::Gt(felsicVector, zeroVector));
+                            const auto crystallineReferenceResistance = highway::Add(
+                                highway::Mul(highway::Max(zeroVector, basaltVector), inverseBasaltConductivityVector),
+                                highway::Mul(highway::Max(zeroVector, felsicVector),
+                                             inverseFallbackConductivityVector));
+                            const auto excessBlanketingResistance = highway::Max(
+                                zeroVector, highway::Sub(thermalResistance, crystallineReferenceResistance));
+                            const auto effectiveResistance =
+                                highway::Add(highway::Mul(clampedCrust, inverseFallbackConductivityVector),
+                                             excessBlanketingResistance);
+                            const auto silicateConductivity = highway::Clamp(
+                                highway::Div(clampedCrust, highway::Max(effectiveResistance, minimumResistanceVector)),
+                                minimumConductivityVector, fallbackConductivityVector);
+                            const auto safeThermalResistance =
+                                highway::IfThenElse(validResistanceMask, thermalResistance, oneVector);
+                            const auto bareConductivity =
+                                highway::Clamp(highway::Div(clampedCrust, safeThermalResistance),
+                                               minimumConductivityVector, ironConductivityVector);
+                            const auto resolvedConductivity =
+                                highway::IfThenElse(hasSilicateMask, silicateConductivity, bareConductivity);
+                            effectiveConductivity = highway::IfThenElse(validResistanceMask, resolvedConductivity,
+                                                                        fallbackConductivityVector);
+                        }
+                        const auto rawRadiogenicRise =
+                            highway::Div(highway::Mul(radiogenicHeatVector,
+                                                      highway::Mul(effectiveFelsicInLid, effectiveFelsicInLid)),
+                                         highway::Mul(twoVector, effectiveConductivity));
+                        radiogenicTemperatureRise = highway::IfThenElseZero(
+                            hasRadiogenicMask, highway::Min(coolingContrast, rawRadiogenicRise));
+                    }
 
-                    const auto halfAlphaDeltaT = highway::Mul(halfThermalExpansionVector, coolingContrast);
-                    const auto totalThermalSubsidence = highway::Mul(halfAlphaDeltaT, clampedLithosphere);
+                    const auto totalThermalSubsidence = highway::Mul(
+                        halfThermalExpansionVector,
+                        highway::Sub(highway::Mul(coolingContrast, clampedLithosphere),
+                                     highway::Mul(radiogenicTemperatureRise,
+                                                  highway::Sub(clampedLithosphere,
+                                                               highway::Mul(twoThirdsVector, effectiveFelsicInLid)))));
                     const auto positiveSubMohoMask =
                         highway::And(highway::Gt(clampedLithosphere, zeroVector), highway::Gt(subMohoLid, zeroVector));
                     const auto safeLithosphere =
                         highway::IfThenElse(positiveSubMohoMask, clampedLithosphere, oneVector);
+                    const auto subMohoContrast = highway::Sub(coolingContrast, radiogenicTemperatureRise);
                     const auto subMohoThermalSubsidence = highway::IfThenElseZero(
                         positiveSubMohoMask,
-                        highway::Mul(halfAlphaDeltaT,
+                        highway::Mul(highway::Mul(halfThermalExpansionVector, subMohoContrast),
                                      highway::Div(highway::Mul(subMohoLid, subMohoLid), safeLithosphere)));
                     const auto crustalThermalSubsidence =
                         highway::Max(zeroVector, highway::Sub(totalThermalSubsidence, subMohoThermalSubsidence));
@@ -274,7 +345,9 @@ void refreshColumnIsostasyPreservingFlexure(PlanetColumns& columns, core::WorkQu
 }
 
 void refreshColumnCrustalThicknesses(PlanetColumns& columns, core::WorkQueue* workQueue) {
+    ColumnMechanicalEnergyCapture mechanicalCapture(columns, workQueue);
     refreshAllDerivedColumnAggregatesFromStratigraphy(columns, workQueue);
+    reconcileColumnMechanicalEnergy(columns, mechanicalCapture, workQueue);
 }
 
 } // namespace derivean::simulation::planetColumns

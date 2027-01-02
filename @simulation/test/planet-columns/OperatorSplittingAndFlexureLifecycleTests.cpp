@@ -380,9 +380,8 @@ void checkPreAtmosphereRelevelingAndSnowAwareBareAlbedo(int& failures) {
 
     const double waterMassDrift = std::abs(balanceAfter->waterMassKilograms - balanceBefore->waterMassKilograms) /
                                   std::max(balanceBefore->waterMassKilograms, 1.0);
-    const double energyDrift =
-        std::abs(balanceAfter->totalInternalEnergyJoules - balanceBefore->totalInternalEnergyJoules) /
-        std::max(balanceBefore->totalInternalEnergyJoules, 1.0);
+    const double energyDrift = std::abs(balanceAfter->totalEnergyJoules - balanceBefore->totalEnergyJoules) /
+                               std::max(balanceBefore->totalEnergyJoules, 1.0);
     const bool strandedIceCleared = columns.waterMassKilograms[upliftedIcyCell] == 0.0 &&
                                     columns.surfaceIceMassKilograms[upliftedIcyCell] == 0.0 &&
                                     columns.surfaceIceFraction[upliftedIcyCell] == 0.0;

@@ -119,8 +119,8 @@ void runColumnPoreSoluteAuditChecks(int& failures) {
                 1.0e-12 &&
             computeRelativeClosureDrift(balanceAfter.totalMassKilograms, balanceBeforeDiagenesis.totalMassKilograms) <
                 1.0e-12 &&
-            computeRelativeClosureDrift(balanceAfter.totalInternalEnergyJoules,
-                                        balanceBeforeDiagenesis.totalInternalEnergyJoules) < 1.0e-12 &&
+            computeRelativeClosureDrift(balanceAfter.totalEnergyJoules, balanceBeforeDiagenesis.totalEnergyJoules) <
+                1.0e-12 &&
             bitwiseParity && planetColumns::validatePlanetColumnsState(singleColumns).has_value() &&
             !planetColumns::validatePlanetColumnsState(invalidCap).has_value() &&
             !planetColumns::validatePlanetColumnsState(invalidCombined).has_value() &&

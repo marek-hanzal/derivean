@@ -60,21 +60,26 @@ inline void invokeBedrockElevationRefresh(PlanetColumns& columns, core::WorkQueu
     return transitionScale * std::log1p(std::exp(scaled));
 }
 
-// Shared Jordan (1975, 1978, 1988) & Lee, Luffi & Chin (2011) exact linear-geotherm partition of conductive thermal
-// lid subsidence across the crustal layer [0, H_crust] and sub-Moho mantle lithosphere [H_crust, H_L]:
-//   - totalThermalSubsidence = 0.5 * alpha_m * (T_m - T_s) * H_L
-//   - subMohoThermalSubsidence = 0.5 * alpha_m * (T_m - T_Moho) * H_sub = 0.5 * alpha_m * (T_m - T_s) * H_sub^2 / H_L
+// Shared Jordan (1975, 1978, 1988), Lachenbruch & Morgan (1990), Jaupart & Mareschal (2003), and Lee, Luffi & Chin
+// (2011) exact 1D steady Dirichlet conductive + radiogenic continental geotherm partition across the crustal layer
+// [0, H_crust] and sub-Moho mantle lithosphere [H_crust, H_L] (matching ColumnGeotherm.hpp identically):
+//   - T(z) satisfies -k_eff * T''(z) = A(t) on [0, H_f], T''(z) = 0 on [H_f, H_L], T(0) = T_s, T(H_L) = T_m
+//   - radiogenicTemperatureRise = min(T_m - T_s, A(t) * H_f^2 / (2 * k_eff))  (monotone T(z) <= T_m everywhere)
+//   - totalThermalSubsidence = 0.5 * alpha_m * ((T_m - T_s) * H_L - radiogenicTemperatureRise * (H_L - (2/3) * H_f))
+//   - subMohoThermalSubsidence = 0.5 * alpha_m * (T_m - T_Moho) * H_sub
+//                              = 0.5 * alpha_m * ((T_m - T_s) - radiogenicTemperatureRise) * H_sub^2 / H_L
 //   - crustalThermalSubsidence = totalThermalSubsidence - subMohoThermalSubsidence
-// Because crustal + sub-Moho thermal integrals sum identically to 0.5 * alpha_m * (T_m - T_s) * H_L whenever H_keel ==
-// 0, every Airy/Pratt/flexure/oceanic identity holds to machine precision, while a chemically depleted sub-Moho
-// harzburgite keel (H_keel > 0) neutralizes strictly the sub-Moho mantle contraction without sinking or artificially
-// levitating thick cratons.
+// Reduces identically to the exact linear geotherm when H_f == 0 (oceanic lithosphere) or T_s >= T_m (magma ocean),
+// while capturing radiogenic crustal warming and Moho temperature coupling on differentiated felsic platforms.
 struct ColumnSubMohoThermalProfile {
     double totalCrustThicknessMeters = 0.0;
     double thermalLithosphereThicknessMeters = 0.0;
     double subMohoMantleLidThicknessMeters = 0.0;
     double effectiveSubMohoKeelThicknessMeters = 0.0;
+    double effectiveFelsicInLidThicknessMeters = 0.0;
     double coolingContrastKelvin = 0.0;
+    double radiogenicTemperatureRiseKelvin = 0.0;
+    double mohoTemperatureKelvin = 0.0;
     double totalThermalSubsidenceMeters = 0.0;
     double crustalThermalSubsidenceMeters = 0.0;
     double subMohoThermalSubsidenceMeters = 0.0;
@@ -85,19 +90,43 @@ struct ColumnSubMohoThermalProfile {
 
 [[nodiscard]] inline ColumnSubMohoThermalProfile computeColumnSubMohoThermalProfileForDimensions(
     double surfaceTemperatureKelvin, double mantleTemperatureKelvin, double totalCrustThicknessMeters,
-    double thermalLithosphereThicknessMeters, double effectiveSubMohoKeelThicknessMeters) noexcept {
+    double thermalLithosphereThicknessMeters, double effectiveSubMohoKeelThicknessMeters,
+    double felsicThicknessMeters = 0.0, double basaltThicknessMeters = 0.0,
+    double crustalThermalResistanceSquareMeterKelvinPerWatt = 0.0,
+    double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds) noexcept {
     const double clampedCrustMeters = std::max(0.0, totalCrustThicknessMeters);
     const double clampedLithosphereMeters =
         std::clamp(thermalLithosphereThicknessMeters, 0.0, maximumLithosphereThicknessMeters);
     const double subMohoLidMeters = std::max(0.0, clampedLithosphereMeters - clampedCrustMeters);
     const double effectiveKeelMeters = std::clamp(effectiveSubMohoKeelThicknessMeters, 0.0, subMohoLidMeters);
+    const double effectiveFelsicInLidMeters =
+        std::clamp(felsicThicknessMeters, 0.0, std::min(clampedCrustMeters, clampedLithosphereMeters));
     const double coolingContrastKelvin = std::max(0.0, mantleTemperatureKelvin - surfaceTemperatureKelvin);
 
+    double radiogenicTemperatureRiseKelvin = 0.0;
+    if (coolingContrastKelvin > 0.0 && effectiveFelsicInLidMeters > 0.0) {
+        const double effectiveConductivity = computeStratifiedCrustalConductivityWattsPerMeterKelvin(
+            clampedCrustMeters, crustalThermalResistanceSquareMeterKelvinPerWatt, basaltThicknessMeters,
+            felsicThicknessMeters);
+        const double radiogenicHeatProduction = computeFelsicRadiogenicHeatProductionWattsPerCubicMeter(elapsedSeconds);
+        const double rawRadiogenicTemperatureRiseKelvin =
+            (radiogenicHeatProduction * effectiveFelsicInLidMeters * effectiveFelsicInLidMeters) /
+            (2.0 * effectiveConductivity);
+        radiogenicTemperatureRiseKelvin = std::min(coolingContrastKelvin, rawRadiogenicTemperatureRiseKelvin);
+    }
+
+    const double mohoFraction =
+        clampedLithosphereMeters > 0.0 ? std::clamp(clampedCrustMeters / clampedLithosphereMeters, 0.0, 1.0) : 1.0;
+    const double mohoTemperatureKelvin = surfaceTemperatureKelvin + mohoFraction * coolingContrastKelvin +
+                                         radiogenicTemperatureRiseKelvin * (1.0 - mohoFraction);
     const double totalThermalSubsidenceMeters =
-        0.5 * mantleThermalExpansionCoefficientPerKelvin * coolingContrastKelvin * clampedLithosphereMeters;
+        0.5 * mantleThermalExpansionCoefficientPerKelvin *
+        (coolingContrastKelvin * clampedLithosphereMeters -
+         radiogenicTemperatureRiseKelvin * (clampedLithosphereMeters - (2.0 / 3.0) * effectiveFelsicInLidMeters));
     const double subMohoThermalSubsidenceMeters =
         (clampedLithosphereMeters > 0.0 && subMohoLidMeters > 0.0)
-            ? (0.5 * mantleThermalExpansionCoefficientPerKelvin * coolingContrastKelvin *
+            ? (0.5 * mantleThermalExpansionCoefficientPerKelvin *
+               (coolingContrastKelvin - radiogenicTemperatureRiseKelvin) *
                ((subMohoLidMeters * subMohoLidMeters) / clampedLithosphereMeters))
             : 0.0;
     const double crustalThermalSubsidenceMeters =
@@ -116,7 +145,10 @@ struct ColumnSubMohoThermalProfile {
         .thermalLithosphereThicknessMeters = clampedLithosphereMeters,
         .subMohoMantleLidThicknessMeters = subMohoLidMeters,
         .effectiveSubMohoKeelThicknessMeters = effectiveKeelMeters,
+        .effectiveFelsicInLidThicknessMeters = effectiveFelsicInLidMeters,
         .coolingContrastKelvin = coolingContrastKelvin,
+        .radiogenicTemperatureRiseKelvin = radiogenicTemperatureRiseKelvin,
+        .mohoTemperatureKelvin = mohoTemperatureKelvin,
         .totalThermalSubsidenceMeters = totalThermalSubsidenceMeters,
         .crustalThermalSubsidenceMeters = crustalThermalSubsidenceMeters,
         .subMohoThermalSubsidenceMeters = subMohoThermalSubsidenceMeters,
@@ -127,13 +159,20 @@ struct ColumnSubMohoThermalProfile {
 }
 
 [[nodiscard]] inline ColumnSubMohoThermalProfile computeColumnSubMohoThermalProfile(
-    const PlanetColumns& columns, std::uint32_t columnIndex, double totalCrustThicknessMeters) noexcept {
+    const PlanetColumns& columns, std::uint32_t columnIndex, double totalCrustThicknessMeters,
+    double elapsedSeconds = -1.0) noexcept {
     const auto lithosphereGeometry =
         computeColumnLithosphereGeometryForCrustThickness(columns, columnIndex, totalCrustThicknessMeters);
+    const double resolvedElapsedSeconds = elapsedSeconds < 0.0 ? columns.elapsedSeconds : elapsedSeconds;
+    const double crustalThermalResistance =
+        columnIndex < columns.crustalThermalResistanceSquareMeterKelvinPerWatt.size()
+            ? columns.crustalThermalResistanceSquareMeterKelvinPerWatt[columnIndex]
+            : 0.0;
     return computeColumnSubMohoThermalProfileForDimensions(
         columns.surfaceTemperatureKelvin[columnIndex], columns.mantleTemperatureKelvin[columnIndex],
         lithosphereGeometry.totalCrustThicknessMeters, lithosphereGeometry.thermalLithosphereThicknessMeters,
-        lithosphereGeometry.effectiveSubMohoKeelThicknessMeters);
+        lithosphereGeometry.effectiveSubMohoKeelThicknessMeters, columns.felsicThicknessMeters[columnIndex],
+        columns.basaltThicknessMeters[columnIndex], crustalThermalResistance, resolvedElapsedSeconds);
 }
 
 // Coupled continental conductive + radiogenic brittle upper-crust lid thickness [m] and Anderson (1905) / Byerlee
@@ -181,20 +220,28 @@ struct ColumnLithosphericGpeComponents {
 };
 
 // Pure conservative decomposition U_GPE = plumeGpe + crustAndLidGpe paired with the column's Molnar & Lyon-Caen (1988)
-// integrated lithospheric support force F_lith [N/m].
+// integrated lithospheric support force F_lith [N/m]. Passing elapsedSeconds < 0 resolves columns.elapsedSeconds.
 [[nodiscard]] ColumnLithosphericGpeComponents computeColumnLithosphericGpeComponents(
     const PlanetColumns& columns, std::uint32_t columnIndex, double referenceMantleTemperatureKelvin,
-    double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds,
-    double planetaryHydrationFraction = -1.0) noexcept;
+    double elapsedSeconds = -1.0, double planetaryHydrationFraction = -1.0) noexcept;
 
-[[nodiscard]] double computeColumnLithosphericGpeNewtonsPerMeter(
-    const PlanetColumns& columns, std::uint32_t columnIndex, double referenceMantleTemperatureKelvin,
-    double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds,
-    double planetaryHydrationFraction = -1.0) noexcept;
+[[nodiscard]] double computeColumnLithosphericGpeNewtonsPerMeter(const PlanetColumns& columns,
+                                                                 std::uint32_t columnIndex,
+                                                                 double referenceMantleTemperatureKelvin,
+                                                                 double elapsedSeconds = -1.0,
+                                                                 double planetaryHydrationFraction = -1.0) noexcept;
+
+// Authoritative local lithospheric gravitational potential energy per horizontal area U_GPE [J/m^2] relative to the
+// fixed reference convecting mantle state (forsterite solidReferenceTemperatureKelvin = 1600 K), sharing the exact
+// stratigraphic Airy moment, radiogenic conductive lid deficit, Jordan keel neutralization, and Pratt thermal
+// buoyancy kernel with ColumnLithosphericPotential.cpp.
+[[nodiscard]] double computeColumnLithosphericGravitationalPotentialEnergyPerSquareMeter(
+    const PlanetColumns& columns, std::uint32_t columnIndex, double elapsedSeconds = -1.0) noexcept;
 
 // Consistent crustal thickness stiffness H_b * (dU_GPE/dH_b) + H_f * (dU_GPE/dH_f) [N/m] for Kaus, Muhlhaus & May
 // (2010, PEPI) implicit free-surface/GPE stabilization of the thin-viscous-sheet velocity solve.
 [[nodiscard]] double computeColumnCrustalGpeStiffnessNewtonsPerMeter(const PlanetColumns& columns,
-                                                                     std::uint32_t columnIndex) noexcept;
+                                                                     std::uint32_t columnIndex,
+                                                                     double elapsedSeconds = -1.0) noexcept;
 
 } // namespace derivean::simulation::planetColumns

@@ -1,4 +1,4 @@
-// Cohesive quantitative verification suite for subduction, orogeny, foreland flexure, and magmatism (1,578 lines).
+// Cohesive quantitative verification suite for subduction, orogeny, foreland flexure, and magmatism (1,623 lines).
 #include "SimulationTestSupport.hpp"
 #include "chronology/constant/JulianTime.hpp"
 #include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
@@ -159,9 +159,8 @@ void checkOneSidedEdgeSubductionAndOceanicGuard(int& failures) {
     }
     const double relativeMassDrift = std::abs(balanceAfter.totalMassKilograms - balanceBefore.totalMassKilograms) /
                                      std::max(balanceBefore.totalMassKilograms, 1.0);
-    const double relativeEnergyDrift =
-        std::abs(balanceAfter.totalInternalEnergyJoules - balanceBefore.totalInternalEnergyJoules) /
-        std::max(std::abs(balanceBefore.totalInternalEnergyJoules), 1.0);
+    const double relativeEnergyDrift = std::abs(balanceAfter.totalEnergyJoules - balanceBefore.totalEnergyJoules) /
+                                       std::max(std::abs(balanceBefore.totalEnergyJoules), 1.0);
     if (currentTest.verbose) {
         std::printf("  [Task 1 edge subduction] subductedBasalt=%.3e kg maxOceanBasalt=%.1f m maxContBasalt=%.1f m "
                     "maxTrenchHL=%.1f m massDrift=%.2e energyDrift=%.2e\n",
@@ -478,9 +477,8 @@ void checkBackArcSofteningAndHydrousGeodesicArcs(int& failures) {
         columnTectonics::differentiateCrustalColumnsSubstep(*columns, 0.0, 0.5, workspace, summary, nullptr, nullptr,
                                                             0.0, 0.0);
         const auto balanceAfter = planetColumns::computePlanetColumnBalance(*columns);
-        const double energyDrift =
-            std::abs(balanceAfter.totalInternalEnergyJoules - balanceBefore.totalInternalEnergyJoules) /
-            std::max(std::abs(balanceBefore.totalInternalEnergyJoules), 1.0);
+        const double energyDrift = std::abs(balanceAfter.totalEnergyJoules - balanceBefore.totalEnergyJoules) /
+                                   std::max(std::abs(balanceBefore.totalEnergyJoules), 1.0);
         return {summary.arcFelsicProducedKilograms, energyDrift};
     };
     const auto [dryArcMass, dryEnergyDrift] = runHydrousArcCase(0.0);
@@ -580,7 +578,9 @@ void checkGravityScaledEclogiteRootDelamination(int& failures) {
         parameters.subdivisionLevel = 3U;
         parameters.seed = 0U;
         parameters.mixingAmplitude = 0.0;
+        parameters.enableAtmosphere = false;
         auto columns = planetEvolution::initializePlanetColumns(parameters);
+        columns->elapsedSeconds = chronology::planetGenerationEnd.epochSeconds;
         columns->parameters.surfaceGravityMetersPerSecondSquared = surfaceGravity;
         const std::uint32_t cellCount = columns->columnCount();
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
@@ -591,6 +591,7 @@ void checkGravityScaledEclogiteRootDelamination(int& failures) {
         columns->soilRegolithMassKilograms[0U] = 5.0e14;
         columns->vegetationCarbonMassKilograms[0U] = 2.0e13;
         columns->crustCarbonateCarbonDioxideMassKilograms[0U] = 1.0e15;
+        columns->atmosphere.crustCarbonateCarbonDioxideMassKilograms = 1.0e15;
         planetColumns::seedColumnStratigraphyFromBulkScalars(*columns, 0U);
         planetColumns::computeColumnIsostasy(*columns);
 
@@ -611,6 +612,26 @@ void checkGravityScaledEclogiteRootDelamination(int& failures) {
                                                             nullptr, 0.0, 0.0);
         planetColumns::computeColumnIsostasy(*columns);
         const auto balanceAfter = planetColumns::computePlanetColumnBalance(*columns);
+        const auto stepVerified = planetColumns::verifyPlanetColumnStepFromBalance(balanceBefore, *columns);
+        if (!stepVerified && currentTest.verbose) {
+            std::printf("  [Task 3 verify error g=%.2f felsic=%.0f] %s\n", surfaceGravity, felsicMeters,
+                        stepVerified.error().c_str());
+        }
+        const double gravitationalPotentialDeltaJoules = planetColumns::computeCompensatedScalarDelta(
+            balanceBefore.lithosphericGravitationalPotentialEnergyJoules,
+            balanceBefore.lithosphericGravitationalPotentialEnergyCompensationJoules,
+            balanceAfter.lithosphericGravitationalPotentialEnergyJoules,
+            balanceAfter.lithosphericGravitationalPotentialEnergyCompensationJoules);
+        const double buoyancyMechanicalWorkJoules = planetColumns::computeCompensatedScalarDelta(
+            balanceBefore.cumulativeBuoyancyMechanicalWorkJoules,
+            balanceBefore.cumulativeBuoyancyMechanicalWorkCompensationJoules,
+            balanceAfter.cumulativeBuoyancyMechanicalWorkJoules,
+            balanceAfter.cumulativeBuoyancyMechanicalWorkCompensationJoules);
+        const double viscousMechanicalDissipationJoules = planetColumns::computeCompensatedScalarDelta(
+            balanceBefore.cumulativeViscousMechanicalDissipationJoules,
+            balanceBefore.cumulativeViscousMechanicalDissipationCompensationJoules,
+            balanceAfter.cumulativeViscousMechanicalDissipationJoules,
+            balanceAfter.cumulativeViscousMechanicalDissipationCompensationJoules);
 
         struct DelaminationOutcome {
             double elevationDeltaMeters = 0.0;
@@ -620,6 +641,10 @@ void checkGravityScaledEclogiteRootDelamination(int& failures) {
             double surfaceCoverLossKilograms = 0.0;
             double relativeMassDrift = 0.0;
             double relativeEnergyDrift = 0.0;
+            double gravitationalPotentialDeltaJoules = 0.0;
+            double buoyancyMechanicalWorkJoules = 0.0;
+            double viscousMechanicalDissipationJoules = 0.0;
+            bool stepConservationVerified = false;
         };
         return DelaminationOutcome{
             .elevationDeltaMeters = columns->elevationMeters[0U] - elevationBefore,
@@ -632,9 +657,12 @@ void checkGravityScaledEclogiteRootDelamination(int& failures) {
                 std::abs(columns->crustCarbonateCarbonDioxideMassKilograms[0U] - carbonateBefore),
             .relativeMassDrift = std::abs(balanceAfter.totalMassKilograms - balanceBefore.totalMassKilograms) /
                                  std::max(balanceBefore.totalMassKilograms, 1.0),
-            .relativeEnergyDrift =
-                std::abs(balanceAfter.totalInternalEnergyJoules - balanceBefore.totalInternalEnergyJoules) /
-                std::max(std::abs(balanceBefore.totalInternalEnergyJoules), 1.0),
+            .relativeEnergyDrift = std::abs(balanceAfter.totalEnergyJoules - balanceBefore.totalEnergyJoules) /
+                                   std::max(std::abs(balanceBefore.totalEnergyJoules), 1.0),
+            .gravitationalPotentialDeltaJoules = gravitationalPotentialDeltaJoules,
+            .buoyancyMechanicalWorkJoules = buoyancyMechanicalWorkJoules,
+            .viscousMechanicalDissipationJoules = viscousMechanicalDissipationJoules,
+            .stepConservationVerified = stepVerified.has_value(),
         };
     };
 
@@ -644,11 +672,15 @@ void checkGravityScaledEclogiteRootDelamination(int& failures) {
     const auto superEarthShallowOutcome = runDelaminationGravityCase(19.62, 35'000.0, 8'000.0);
     if (currentTest.verbose) {
         std::printf("  [Task 3 delamination] Mars(62km) dHL=%.1f m | Earth(62km) dElev=%+.1f m dHL=%.1f m "
-                    "coverLoss=%.1e | Earth(35km) dHL=%.1f m | 2g(35km) dElev=%+.1f m dHL=%.1f m\n",
+                    "dGPE=%+.3e J W_buoy=%.3e J Phi=%.3e J verified=%d coverLoss=%.1e | Earth(35km) dHL=%.1f m | "
+                    "2g(35km) dElev=%+.1f m dHL=%.1f m dGPE=%+.3e J\n",
                     marsOutcome.lithosphereLossMeters, earthOutcome.elevationDeltaMeters,
-                    earthOutcome.lithosphereLossMeters, earthOutcome.surfaceCoverLossKilograms,
+                    earthOutcome.lithosphereLossMeters, earthOutcome.gravitationalPotentialDeltaJoules,
+                    earthOutcome.buoyancyMechanicalWorkJoules, earthOutcome.viscousMechanicalDissipationJoules,
+                    earthOutcome.stepConservationVerified ? 1 : 0, earthOutcome.surfaceCoverLossKilograms,
                     earthShallowOutcome.lithosphereLossMeters, superEarthShallowOutcome.elevationDeltaMeters,
-                    superEarthShallowOutcome.lithosphereLossMeters);
+                    superEarthShallowOutcome.lithosphereLossMeters,
+                    superEarthShallowOutcome.gravitationalPotentialDeltaJoules);
     }
     requireSimulationCondition(
         failures,
@@ -656,13 +688,20 @@ void checkGravityScaledEclogiteRootDelamination(int& failures) {
             earthOutcome.lithosphereLossMeters > 20'000.0 && earthOutcome.basaltLossKilograms > 0.0 &&
             earthOutcome.elevationDeltaMeters > 200.0 && earthOutcome.felsicLossKilograms == 0.0 &&
             earthOutcome.surfaceCoverLossKilograms == 0.0 && earthOutcome.relativeMassDrift < 1.0e-13 &&
-            earthOutcome.relativeEnergyDrift < 1.0e-13 && earthShallowOutcome.lithosphereLossMeters == 0.0 &&
+            earthOutcome.relativeEnergyDrift < 1.0e-13 && earthOutcome.stepConservationVerified &&
+            std::abs(earthOutcome.gravitationalPotentialDeltaJoules) > 1.0e22 &&
+            (earthOutcome.buoyancyMechanicalWorkJoules + earthOutcome.viscousMechanicalDissipationJoules) > 1.0e22 &&
+            earthShallowOutcome.lithosphereLossMeters == 0.0 &&
             superEarthShallowOutcome.lithosphereLossMeters > 20'000.0 &&
             superEarthShallowOutcome.elevationDeltaMeters > 200.0 &&
-            superEarthShallowOutcome.surfaceCoverLossKilograms == 0.0,
-        "Gravity-scaled eclogitic root delamination causes strict net uplift, scales inversely with g (Mars vs Earth "
-        "vs 2g), preserves buoyant felsic crust and surface soil/vegetation/carbonate identically, and conserves "
-        "mass/energy");
+            superEarthShallowOutcome.surfaceCoverLossKilograms == 0.0 &&
+            superEarthShallowOutcome.stepConservationVerified &&
+            std::abs(superEarthShallowOutcome.gravitationalPotentialDeltaJoules) > 1.0e22 &&
+            (superEarthShallowOutcome.buoyancyMechanicalWorkJoules +
+             superEarthShallowOutcome.viscousMechanicalDissipationJoules) > 1.0e22,
+        "Gravity-scaled eclogitic root delamination causes strict net uplift, closes lithospheric GPE & mechanical "
+        "work/dissipation through VerifyPlanetColumnStep, scales inversely with g (Mars vs Earth vs 2g), preserves "
+        "buoyant felsic crust and surface soil/vegetation/carbonate identically, and conserves mass/energy");
 }
 
 void checkLowerCrustSpreadingDecouplingAndCfl(int& failures) {
@@ -749,9 +788,8 @@ void checkLowerCrustSpreadingDecouplingAndCfl(int& failures) {
     }
     const double relativeMassDrift = std::abs(balanceAfter.totalMassKilograms - balanceBefore.totalMassKilograms) /
                                      std::max(balanceBefore.totalMassKilograms, 1.0);
-    const double relativeEnergyDrift =
-        std::abs(balanceAfter.totalInternalEnergyJoules - balanceBefore.totalInternalEnergyJoules) /
-        std::max(std::abs(balanceBefore.totalInternalEnergyJoules), 1.0);
+    const double relativeEnergyDrift = std::abs(balanceAfter.totalEnergyJoules - balanceBefore.totalEnergyJoules) /
+                                       std::max(std::abs(balanceBefore.totalEnergyJoules), 1.0);
     if (currentTest.verbose) {
         std::printf(
             "  [Task 4 SpreadLowerCrust] diffRate=%.3e /s substeps=%u maxFelsicMove=%.3e kg coverKeelDrift=%.2e\n",
@@ -833,9 +871,8 @@ void checkMantleMeltingLatentHeatMorbRiftRetentionAndOxicFlora(int& failures) {
         columnTectonics::differentiateCrustalColumnsSubstep(*columns, 0.75, 0.0, workspace, summary, nullptr, nullptr,
                                                             0.0, 0.0, nullptr, {}, extensionalGate);
         const auto balanceAfter = planetColumns::computePlanetColumnBalance(*columns);
-        const double relativeEnergyDrift =
-            std::abs(balanceAfter.totalInternalEnergyJoules - balanceBefore.totalInternalEnergyJoules) /
-            std::max(std::abs(balanceBefore.totalInternalEnergyJoules), 1.0);
+        const double relativeEnergyDrift = std::abs(balanceAfter.totalEnergyJoules - balanceBefore.totalEnergyJoules) /
+                                           std::max(std::abs(balanceBefore.totalEnergyJoules), 1.0);
         const double equilibriumTargetMeters =
             std::min(columnTectonics::maximumRidgeDecompressionBasaltThicknessMeters,
                      columnTectonics::computeAdiabaticDecompressionMeltMeters(
@@ -1324,9 +1361,8 @@ void checkDeAliasedSeedSpectrumArcheanBasaltTtgAndDeterminism(int& failures) {
             .mantleGain = columns->mantleMassKilograms[0U] - mantleBefore,
             .relativeMassDrift = std::abs(balanceAfter.totalMassKilograms - balanceBefore.totalMassKilograms) /
                                  std::max(balanceBefore.totalMassKilograms, 1.0),
-            .relativeEnergyDrift =
-                std::abs(balanceAfter.totalInternalEnergyJoules - balanceBefore.totalInternalEnergyJoules) /
-                std::max(std::abs(balanceBefore.totalInternalEnergyJoules), 1.0),
+            .relativeEnergyDrift = std::abs(balanceAfter.totalEnergyJoules - balanceBefore.totalEnergyJoules) /
+                                   std::max(std::abs(balanceBefore.totalEnergyJoules), 1.0),
         };
     };
     const auto thickBasaltTtg = runBasaltTtgCase(18'000.0);
@@ -1383,6 +1419,11 @@ void checkDeAliasedSeedSpectrumArcheanBasaltTtgAndDeterminism(int& failures) {
     multiThreadInputs.workQueue = &workQueue;
     const auto multiThreadResult =
         planetEvolution::advancePlanetColumns(*coupledColumns, stepInterval, multiThreadInputs);
+    if (currentTest.verbose && (!singleThreadResult || !multiThreadResult)) {
+        std::printf("  [Coupled L4 error] single=%s | multi=%s\n",
+                    singleThreadResult ? "OK" : singleThreadResult.error().c_str(),
+                    multiThreadResult ? "OK" : multiThreadResult.error().c_str());
+    }
     requireSimulationCondition(failures, singleThreadResult.has_value() && multiThreadResult.has_value(),
                                "Coupled L4 wet subduction/orogeny step succeeds on 1T and 4T");
     if (singleThreadResult && multiThreadResult) {
@@ -1514,9 +1555,8 @@ void checkArcheanRidgeProtectionTrenchOffscrapingAndCratonKeelStability(int& fai
                 .overridingFelsicGainKilograms = overridingFelsicAfter - overridingFelsicBefore,
                 .relativeMassDrift = std::abs(balanceAfter.totalMassKilograms - balanceBefore.totalMassKilograms) /
                                      std::max(balanceBefore.totalMassKilograms, 1.0),
-                .relativeEnergyDrift =
-                    std::abs(balanceAfter.totalInternalEnergyJoules - balanceBefore.totalInternalEnergyJoules) /
-                    std::max(std::abs(balanceBefore.totalInternalEnergyJoules), 1.0),
+                .relativeEnergyDrift = std::abs(balanceAfter.totalEnergyJoules - balanceBefore.totalEnergyJoules) /
+                                       std::max(std::abs(balanceBefore.totalEnergyJoules), 1.0),
             };
         };
         const auto continentalOutcome = runOffscrapingCase(true);

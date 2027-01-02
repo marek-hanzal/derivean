@@ -7,6 +7,7 @@
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
+#include "planet-columns/fn/ColumnMechanicalEnergy.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
 #include <algorithm>
@@ -37,6 +38,7 @@ ColumnSeaIceEvaluationResult evaluateColumnSeaIce(planetColumns::PlanetColumns& 
     if (!columns.grid || columns.columnCount() == 0U) {
         return result;
     }
+    planetColumns::ColumnMechanicalEnergyCapture mechanicalCapture(columns, workQueue);
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
@@ -129,6 +131,7 @@ ColumnSeaIceEvaluationResult evaluateColumnSeaIce(planetColumns::PlanetColumns& 
     const double totalArea = world::combined(totalAreaSum);
     result.seaIceAreaFraction =
         totalArea > 0.0 ? std::clamp(world::combined(totalIceAreaSum) / totalArea, 0.0, 1.0) : 0.0;
+    planetColumns::reconcileColumnMechanicalEnergy(columns, mechanicalCapture, workQueue);
     return result;
 }
 

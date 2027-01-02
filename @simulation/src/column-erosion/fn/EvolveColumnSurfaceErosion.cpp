@@ -7,6 +7,7 @@
 #include "column-erosion/fn/EvolveColumnSedimentDiagenesis.hpp"
 #include "column-erosion/schema/ColumnErosionWorkspace.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
+#include "planet-columns/fn/ColumnMechanicalEnergy.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
@@ -70,6 +71,7 @@ std::expected<ColumnErosionStepSummary, std::string> evolveColumnSurfaceErosion(
     if (cancellation.stop_requested()) {
         return std::unexpected("Column surface erosion cancelled");
     }
+    planetColumns::ColumnMechanicalEnergyCapture mechanicalCapture(columns, workQueue);
 
     const bool atmosphereActive =
         columns.parameters.enableAtmosphere && columns.atmosphere.surfacePressurePascals > 0.0;
@@ -82,6 +84,7 @@ std::expected<ColumnErosionStepSummary, std::string> evolveColumnSurfaceErosion(
         if (evolveColumnSedimentDiagenesis(columns, durationSeconds, true, workQueue, &climateContext)) {
             planetColumns::invokeBedrockElevationRefresh(columns, workQueue, bedrockRefreshHook);
         }
+        planetColumns::reconcileColumnMechanicalEnergy(columns, mechanicalCapture, workQueue);
         return summary;
     }
 
@@ -184,6 +187,7 @@ std::expected<ColumnErosionStepSummary, std::string> evolveColumnSurfaceErosion(
     summary.transportedCrustMassKilograms =
         summary.fluvialTransportedCrustMassKilograms + summary.glacialTransportedCrustMassKilograms +
         summary.coastalTransportedCrustMassKilograms + summary.bioturbationTransportedSoilMassKilograms;
+    planetColumns::reconcileColumnMechanicalEnergy(columns, mechanicalCapture, workQueue);
     return summary;
 }
 

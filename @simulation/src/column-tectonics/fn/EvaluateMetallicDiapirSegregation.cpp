@@ -7,6 +7,7 @@
 #include "column-tectonics/fn/PreserveMarineSeaIcePoreFluidReturn.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnMechanicalEnergy.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
 #include "planet-columns/fn/DepositMetallicIronToCore.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
@@ -120,6 +121,7 @@ MetallicDiapirSegregationSummary evolveColumnMetallicDiapirSegregation(planetCol
     if (!hasAnySurfaceIron) {
         return summary;
     }
+    planetColumns::ColumnMechanicalEnergyCapture mechanicalCapture(columns, workQueue);
 
     constexpr double ironDensityKilogramsPerCubicMeter = planetColumns::referenceIronDensityKilogramsPerCubicMeter;
     const double gravityMetersPerSecondSquared = columns.parameters.surfaceGravityMetersPerSecondSquared;
@@ -238,6 +240,7 @@ MetallicDiapirSegregationSummary evolveColumnMetallicDiapirSegregation(planetCol
     summary.segregatedCoreIronMassKilograms = totalSegregatedIronMassKilograms;
     summary.segregatedCoreIronEnergyJoules = totalSegregatedIronEnergyJoules;
     summary.activeSegregatingColumnCount = totalActiveColumns;
+    planetColumns::reconcileColumnMechanicalEnergy(columns, mechanicalCapture, workQueue);
     return summary;
 }
 

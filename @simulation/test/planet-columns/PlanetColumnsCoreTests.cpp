@@ -782,6 +782,7 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
     //        genuinely isopycnic (< 250 m elevation drift across +120 km of keel instead of anti-isopycnic sinking).
     auto isopycnicTest = planetEvolution::initializePlanetColumns(parameters);
     if (isopycnicTest) {
+        isopycnicTest->elapsedSeconds = chronology::planetGenerationEnd.epochSeconds;
         constexpr double basaltDensity = planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
         const double area = isopycnicTest->grid->cellAreasSquareMeters[0U];
         for (std::uint32_t cell = 0U; cell < isopycnicTest->columnCount(); ++cell) {
@@ -823,11 +824,127 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
         planetColumns::computeColumnIsostasy(*isopycnicTest);
         requireSimulationCondition(failures,
                                    shelfStepMeters > 4400.0 && shelfStepMeters < 5200.0 &&
-                                       keelCompensationMeters > 2100.0 && keelCompensationMeters < 2500.0 &&
+                                       keelCompensationMeters > 1900.0 && keelCompensationMeters < 2450.0 &&
                                        isopycnicDriftAcrossKeelGrowthMeters < 250.0,
                                    "Jordan (1978, 1988) cratonic keel neutralizes sub-Moho thermal subsidence "
-                                   "(~2.3 km), stays isopycnic (< 250 m drift over 80->200 km), and gives Earth-like "
-                                   "4.4-5.2 km dry ocean-to-craton relief");
+                                   "(~2.1 km with radiogenic crustal warming), stays isopycnic (< 250 m drift over "
+                                   "80->200 km), and gives Earth-like 4.4-5.2 km dry ocean-to-craton relief");
+
+        // 4a-ii. Independent 200-point Simpson numerical quadrature verification & age/thickness sensitivity of the
+        //        exact 1D steady Dirichlet conductive + radiogenic continental geotherm (Jaupart & Mareschal 2003;
+        //        Lachenbruch & Morgan 1990; Lee et al. 2011) across ColumnIsostasy and ColumnLithosphericPotential.
+        {
+            constexpr double mantleDensity = planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
+            constexpr double thermalExpansion = planetColumns::mantleThermalExpansionCoefficientPerKelvin;
+            constexpr double gravity = 9.81;
+            constexpr double surfaceTemperature = 260.0;
+            constexpr double mantleTemperature = 1660.0;
+            constexpr double conductivity =
+                thermodynamics::felsicEquationOfState.thermalConductivityWattsPerMeterKelvin;
+            constexpr double lithosphereMeters = 175'000.0;
+            constexpr std::uint32_t simpsonIntervals = 200U;
+            bool quadratureMatchesAllAgesAndThicknesses = true;
+            double modernThirtyFiveKilometerRadiogenicUpliftMeters = 0.0;
+            double archeanThirtyFiveKilometerRadiogenicUpliftMeters = 0.0;
+            for (const double ageGigayears : {0.5, 2.0, 4.568}) {
+                const double ageSeconds = ageGigayears * 1.0e9 * chronology::secondsPerJulianYear;
+                const double heatProduction =
+                    planetColumns::computeFelsicRadiogenicHeatProductionWattsPerCubicMeter(ageSeconds);
+                for (const double felsicMeters : {0.0, 20'000.0, 35'000.0, 55'000.0}) {
+                    const double effectiveFelsic = std::min(felsicMeters, lithosphereMeters);
+                    const double coolingContrast = mantleTemperature - surfaceTemperature;
+                    const double radiogenicRise = std::min(
+                        coolingContrast, (heatProduction * effectiveFelsic * effectiveFelsic) / (2.0 * conductivity));
+                    const auto evaluateGeotherm = [&](double depthMeters) noexcept {
+                        if (depthMeters <= effectiveFelsic) {
+                            const double linearTerm =
+                                surfaceTemperature + (depthMeters / lithosphereMeters) * coolingContrast;
+                            const double radiogenicTerm =
+                                (radiogenicRise > 0.0 && effectiveFelsic > 0.0)
+                                    ? (radiogenicRise *
+                                       ((2.0 * depthMeters) / effectiveFelsic -
+                                        (depthMeters * depthMeters) / (effectiveFelsic * effectiveFelsic) -
+                                        depthMeters / lithosphereMeters))
+                                    : 0.0;
+                            return std::min(mantleTemperature, linearTerm + radiogenicTerm);
+                        }
+                        const double linearTerm =
+                            surfaceTemperature + (depthMeters / lithosphereMeters) * coolingContrast;
+                        const double radiogenicTerm = radiogenicRise * (1.0 - depthMeters / lithosphereMeters);
+                        return std::min(mantleTemperature, linearTerm + radiogenicTerm);
+                    };
+                    const auto integrateSimpson = [&](double lower, double upper, auto&& integrand) noexcept {
+                        if (!(upper > lower)) {
+                            return 0.0;
+                        }
+                        const double step = (upper - lower) / static_cast<double>(simpsonIntervals);
+                        double total = integrand(lower) + integrand(upper);
+                        for (std::uint32_t stepIndex = 1U; stepIndex < simpsonIntervals; ++stepIndex) {
+                            const double weight = (stepIndex % 2U == 0U) ? 2.0 : 4.0;
+                            total += weight * integrand(lower + static_cast<double>(stepIndex) * step);
+                        }
+                        return total * (step / 3.0);
+                    };
+                    const double integratedTotalSubsidence =
+                        integrateSimpson(0.0, effectiveFelsic,
+                                         [&](double depth) noexcept {
+                                             return thermalExpansion * (mantleTemperature - evaluateGeotherm(depth));
+                                         }) +
+                        integrateSimpson(effectiveFelsic, lithosphereMeters, [&](double depth) noexcept {
+                            return thermalExpansion * (mantleTemperature - evaluateGeotherm(depth));
+                        });
+                    const double integratedSubMohoSubsidence =
+                        integrateSimpson(effectiveFelsic, lithosphereMeters, [&](double depth) noexcept {
+                            return thermalExpansion * (mantleTemperature - evaluateGeotherm(depth));
+                        });
+                    const double integratedLidGpe =
+                        integrateSimpson(0.0, effectiveFelsic,
+                                         [&](double depth) noexcept {
+                                             return mantleDensity * gravity * thermalExpansion * depth *
+                                                    (mantleTemperature - evaluateGeotherm(depth));
+                                         }) +
+                        integrateSimpson(effectiveFelsic, lithosphereMeters, [&](double depth) noexcept {
+                            return mantleDensity * gravity * thermalExpansion * depth *
+                                   (mantleTemperature - evaluateGeotherm(depth));
+                        });
+                    const auto profile = planetColumns::computeColumnSubMohoThermalProfileForDimensions(
+                        surfaceTemperature, mantleTemperature, felsicMeters, lithosphereMeters, 0.0, felsicMeters, 0.0,
+                        0.0, ageSeconds);
+                    const double linearTotalSubsidence = 0.5 * thermalExpansion * coolingContrast * lithosphereMeters;
+                    const double analyticalLidGpe =
+                        (1.0 / 6.0) * mantleDensity * gravity * thermalExpansion *
+                        (coolingContrast * lithosphereMeters * lithosphereMeters -
+                         profile.radiogenicTemperatureRiseKelvin *
+                             (lithosphereMeters * lithosphereMeters - 0.5 * effectiveFelsic * effectiveFelsic));
+                    if (std::abs(profile.totalThermalSubsidenceMeters - integratedTotalSubsidence) > 1.0e-6 ||
+                        std::abs(profile.subMohoThermalSubsidenceMeters - integratedSubMohoSubsidence) > 1.0e-6 ||
+                        std::abs(analyticalLidGpe - integratedLidGpe) > 1.0e-6 * std::max(integratedLidGpe, 1.0)) {
+                        quadratureMatchesAllAgesAndThicknesses = false;
+                    }
+                    if (std::abs(felsicMeters - 35'000.0) < 1.0) {
+                        const double uplift = linearTotalSubsidence - profile.totalThermalSubsidenceMeters;
+                        if (std::abs(ageGigayears - 4.568) < 1.0e-3) {
+                            modernThirtyFiveKilometerRadiogenicUpliftMeters = uplift;
+                        } else if (std::abs(ageGigayears - 2.0) < 1.0e-3) {
+                            archeanThirtyFiveKilometerRadiogenicUpliftMeters = uplift;
+                        }
+                    }
+                }
+            }
+            if (currentTest.verbose) {
+                std::printf(
+                    "  [radiogenic-geotherm 35km/175km] modern(4.568Gyr)=+%.1f m | Proterozoic(2.0Gyr)=+%.1f m\n",
+                    modernThirtyFiveKilometerRadiogenicUpliftMeters, archeanThirtyFiveKilometerRadiogenicUpliftMeters);
+            }
+            requireSimulationCondition(
+                failures,
+                quadratureMatchesAllAgesAndThicknesses && modernThirtyFiveKilometerRadiogenicUpliftMeters > 200.0 &&
+                    modernThirtyFiveKilometerRadiogenicUpliftMeters < 450.0 &&
+                    archeanThirtyFiveKilometerRadiogenicUpliftMeters >
+                        1.4 * modernThirtyFiveKilometerRadiogenicUpliftMeters,
+                "Radiogenic continental geotherm matches independent 200-point Simpson quadrature for subsidence and "
+                "lid GPE across ages (0.5..4.568 Gyr) and felsic thicknesses (0..55 km)");
+        }
 
         // 4b. Advective cratonic keel durability: plate drift with mild divergence preserves the depleted harzburgite
         //     keel inside H_L >= H_crust + H_keel rather than truncating it to zero via upwind H_L^2 advection lag.
@@ -892,8 +1009,8 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
                 isopycnicTest->mantleTemperatureKelvin[0U] > isopycnicTest->mantleTemperatureKelvin[1U],
             "Continental thermal blanketing warms sub-continental mantle to initiate Wilson-cycle breakup");
         requireSimulationNear(failures, "Continental thermal blanketing exact energy conservation",
-                              afterBlanketing.mantleInternalEnergyJoules, beforeBlanketing.mantleInternalEnergyJoules,
-                              1.0e-12 * beforeBlanketing.mantleInternalEnergyJoules, "J");
+                              afterBlanketing.totalEnergyJoules, beforeBlanketing.totalEnergyJoules,
+                              1.0e-12 * beforeBlanketing.totalEnergyJoules, "J");
     }
 
     // 6. Pure divergence-free rigid rotation advection sharpness & exact conservation on L4 (90 deg drift).
@@ -1092,9 +1209,9 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
             balanceAfter.mantleMassKilograms + balanceAfter.basaltMassKilograms + balanceAfter.felsicMassKilograms;
         requireSimulationNear(failures, "Subduction felsic recycling exact total silicate mass conservation",
                               silicateAfter, silicateBefore, 1.0e-12 * silicateBefore, "kg");
-        requireSimulationNear(failures, "Subduction felsic recycling exact internal energy conservation",
-                              balanceAfter.totalInternalEnergyJoules, balanceBeforeContinent.totalInternalEnergyJoules,
-                              1.0e-12 * balanceBeforeContinent.totalInternalEnergyJoules, "J");
+        requireSimulationNear(failures, "Subduction felsic recycling exact total energy conservation",
+                              balanceAfter.totalEnergyJoules, balanceBeforeContinent.totalEnergyJoules,
+                              1.0e-12 * balanceBeforeContinent.totalEnergyJoules, "J");
         static_cast<void>(balanceBefore);
     }
 
@@ -2707,9 +2824,13 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
     if (delaminationColumns) {
         const auto& grid = *delaminationColumns->grid;
         const std::uint32_t cellCount = delaminationColumns->columnCount();
+        delaminationColumns->elapsedSeconds = chronology::planetGenerationEnd.epochSeconds;
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
             delaminationColumns->surfaceTemperatureKelvin[cellIndex] = 270.0;
             delaminationColumns->mantleTemperatureKelvin[cellIndex] = 1600.0;
+            delaminationColumns->mantleInternalEnergyJoules[cellIndex] =
+                delaminationColumns->mantleMassKilograms[cellIndex] *
+                planetColumns::mantleSpecificEnthalpyJoulesPerKilogram(1600.0);
             delaminationColumns->surfaceLiquidFraction[cellIndex] = 0.0;
             delaminationColumns->lithosphereThicknessMeters[cellIndex] = 90'000.0;
             delaminationColumns->basaltThicknessMeters[cellIndex] = 7'000.0;
@@ -2774,9 +2895,8 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
         const auto balanceAfter = planetColumns::computePlanetColumnBalance(*delaminationColumns);
         const double relativeMassDrift = std::abs(balanceAfter.totalMassKilograms - balanceBefore.totalMassKilograms) /
                                          std::max(balanceBefore.totalMassKilograms, 1.0);
-        const double relativeEnergyDrift =
-            std::abs(balanceAfter.totalInternalEnergyJoules - balanceBefore.totalInternalEnergyJoules) /
-            std::max(std::abs(balanceBefore.totalInternalEnergyJoules), 1.0);
+        const double relativeEnergyDrift = std::abs(balanceAfter.totalEnergyJoules - balanceBefore.totalEnergyJoules) /
+                                           std::max(std::abs(balanceBefore.totalEnergyJoules), 1.0);
         const double mildExcessFractionRemoved =
             (mildLithosphereBefore - delaminationColumns->lithosphereThicknessMeters[2U]) / mildSubMohoExcessMeters;
         const double severeExcessFractionRemoved =
@@ -2850,9 +2970,8 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
         const auto balanceAfter = planetColumns::computePlanetColumnBalance(*columns);
         const double relativeMassDrift = std::abs(balanceAfter.totalMassKilograms - balanceBefore.totalMassKilograms) /
                                          std::max(balanceBefore.totalMassKilograms, 1.0);
-        const double relativeEnergyDrift =
-            std::abs(balanceAfter.totalInternalEnergyJoules - balanceBefore.totalInternalEnergyJoules) /
-            std::max(std::abs(balanceBefore.totalInternalEnergyJoules), 1.0);
+        const double relativeEnergyDrift = std::abs(balanceAfter.totalEnergyJoules - balanceBefore.totalEnergyJoules) /
+                                           std::max(std::abs(balanceBefore.totalEnergyJoules), 1.0);
         return std::tuple<double, double, double, double>{columns->felsicThicknessMeters[0U],
                                                           columns->cratonicKeelThicknessMeters[0U], relativeMassDrift,
                                                           relativeEnergyDrift};
@@ -3075,9 +3194,12 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
     }
 
     // 9. L-stable backward-Euler Kaus, Muhlhaus & May (2010) theta = 1.0 GPE stabilization across a steep damaged
-    //    45 km felsic arc cliff: outward relaxation velocity must remain strictly monotone across consecutive 1 Myr
-    //    and 5 Myr tectonic steps (no period-2 velocity sign flipping or gravity-current overshoot) while conserving
-    //    mass and energy.
+    //    42 km felsic (49 km total crust) arc cliff adjoining a negatively buoyant 65 km oceanic plate: outward
+    //    relaxation velocity must remain strictly monotone across consecutive 1 Myr and 5 Myr tectonic steps (no
+    //    period-2 velocity sign flipping or gravity-current overshoot) while conserving mass and energy. With the
+    //    exact radiogenic continental geotherm in ColumnLithosphericPotential (+0.69e12 N/m at 45 km felsic), a
+    //    42 km felsic (49 km total) cliff tests the pure Kaus relaxation regime right below the D = 0.90 trench
+    //    subduction-ignition threshold.
     auto checkSteepArcMonotoneRelaxation = [&](double stepMillionYears, std::uint32_t subdivisionLevel) {
         planetColumns::PlanetParameters steepParameters = uniformParameters;
         steepParameters.subdivisionLevel = subdivisionLevel;
@@ -3088,6 +3210,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
         }
         const auto& grid = *columns->grid;
         const std::uint32_t cellCount = columns->columnCount();
+        columns->elapsedSeconds = chronology::planetGenerationEnd.epochSeconds;
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
             const double area = grid.cellAreasSquareMeters[cellIndex];
             const bool insideArc = grid.cellDirections[cellIndex].coordinateX > 0.72;
@@ -3098,8 +3221,8 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
             columns->lithosphereThicknessMeters[cellIndex] = insideArc ? 145'000.0 : 65'000.0;
             columns->basaltThicknessMeters[cellIndex] = 7'000.0;
             columns->basaltMassKilograms[cellIndex] = 7'000.0 * basaltDensity * area;
-            columns->felsicThicknessMeters[cellIndex] = insideArc ? 45'000.0 : 0.0;
-            columns->felsicMassKilograms[cellIndex] = insideArc ? (45'000.0 * felsicDensity * area) : 0.0;
+            columns->felsicThicknessMeters[cellIndex] = insideArc ? 42'000.0 : 0.0;
+            columns->felsicMassKilograms[cellIndex] = insideArc ? (42'000.0 * felsicDensity * area) : 0.0;
             columns->cratonicKeelThicknessMeters[cellIndex] = insideArc ? 80'000.0 : 0.0;
             columns->brittleDamage[cellIndex] = 0.90;
             const double crustMass = columns->basaltMassKilograms[cellIndex] + columns->felsicMassKilograms[cellIndex];
@@ -3108,7 +3231,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
                 crustMass * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(550.0, felsicFraction);
             columns->mantleInternalEnergyJoules[cellIndex] =
                 columns->mantleMassKilograms[cellIndex] *
-                planetColumns::mantleSpecificHeatCapacityJoulesPerKilogramKelvin * 1620.0;
+                planetColumns::mantleSpecificEnthalpyJoulesPerKilogram(1620.0);
             planetColumns::seedColumnStratigraphyFromBulkScalars(*columns, cellIndex);
         }
         planetColumns::computeColumnIsostasy(*columns);
@@ -3119,7 +3242,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
         std::vector<double> previousEast(cellCount, 0.0);
         std::vector<double> previousNorth(cellCount, 0.0);
         double minimumVelocityCorrelation = 1.0;
-        double peakFelsicMeters = 45'000.0;
+        double peakFelsicMeters = 42'000.0;
         std::uint32_t staleSlabForceColumns = 0U;
         const std::int64_t presentEpochSeconds =
             static_cast<std::int64_t>(chronology::planetGenerationEnd.epochSeconds);
@@ -3167,9 +3290,8 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
         const auto finalBalance = planetColumns::computePlanetColumnBalance(*columns);
         const double relativeMassDrift = std::abs(finalBalance.totalMassKilograms - initialBalance.totalMassKilograms) /
                                          std::max(initialBalance.totalMassKilograms, 1.0);
-        const double relativeEnergyDrift =
-            std::abs(finalBalance.totalInternalEnergyJoules - initialBalance.totalInternalEnergyJoules) /
-            std::max(std::abs(initialBalance.totalInternalEnergyJoules), 1.0);
+        const double relativeEnergyDrift = std::abs(finalBalance.totalEnergyJoules - initialBalance.totalEnergyJoules) /
+                                           std::max(std::abs(initialBalance.totalEnergyJoules), 1.0);
         const double minimumRequiredCorrelation = (subdivisionLevel >= 5U) ? 0.60 : 0.40;
         if (currentTest.verbose) {
             std::printf("  [steep-arc dt=%.1f Myr L%u] minCorr=%.3f (req>%.2f) peakFelsic=%.1f m staleSlab=%u\n",
@@ -3178,10 +3300,10 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
         }
         requireSimulationCondition(
             failures,
-            minimumVelocityCorrelation > minimumRequiredCorrelation && peakFelsicMeters < 46'000.0 &&
+            minimumVelocityCorrelation > minimumRequiredCorrelation && peakFelsicMeters < 43'000.0 &&
                 staleSlabForceColumns == 0U && relativeMassDrift < 1.0e-13 && relativeEnergyDrift < 1.0e-13,
-            "L-stable Kaus theta=1.0 GPE stabilization relaxes steep damaged 45 km arc monotonically with fresh slab "
-            "forces");
+            "L-stable Kaus theta=1.0 GPE stabilization relaxes steep damaged 42 km felsic (49 km total) arc "
+            "monotonically with fresh slab forces");
     };
     checkSteepArcMonotoneRelaxation(1.0, 3U);
     checkSteepArcMonotoneRelaxation(5.0, 3U);
@@ -3542,8 +3664,8 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
                 afterBalance.mantleMassKilograms + afterBalance.basaltMassKilograms + afterBalance.felsicMassKilograms;
             const double relativeMassDrift = std::abs(silicateAfter - silicateBefore) / std::max(silicateBefore, 1.0);
             const double relativeEnergyDrift =
-                std::abs(afterBalance.totalInternalEnergyJoules - beforeBalance.totalInternalEnergyJoules) /
-                std::max(std::abs(beforeBalance.totalInternalEnergyJoules), 1.0);
+                std::abs(afterBalance.totalEnergyJoules - beforeBalance.totalEnergyJoules) /
+                std::max(std::abs(beforeBalance.totalEnergyJoules), 1.0);
             const double addedMassPerArea =
                 (columns->basaltMassKilograms[0U] / grid.cellAreasSquareMeters[0U]) - initialMassPerArea;
             const double underplateFraction =
@@ -3658,9 +3780,9 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
                 "Joint incoming + local magmatic arc capacity never overshoots 22 km unconfined ceiling");
             requireSimulationNear(failures, "Joint arc ceiling exact total silicate mass conservation", silicateAfter,
                                   silicateBefore, 1.0e-12 * silicateBefore, "kg");
-            requireSimulationNear(failures, "Joint arc ceiling exact total internal energy conservation",
-                                  afterCeiling.totalInternalEnergyJoules, beforeCeiling.totalInternalEnergyJoules,
-                                  1.0e-12 * beforeCeiling.totalInternalEnergyJoules, "J");
+            requireSimulationNear(failures, "Joint arc ceiling exact total energy conservation",
+                                  afterCeiling.totalEnergyJoules, beforeCeiling.totalEnergyJoules,
+                                  1.0e-12 * beforeCeiling.totalEnergyJoules, "J");
         }
 
         // Trapped intra-continental ocean basins, bays, fjords, and thin turbidite aprons (trappedBasinConfinementFloor
@@ -3921,9 +4043,9 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
                 "Simultaneous Archean TTG + incoming trench arc + local anatexis never overshoots unconfined ceiling");
             requireSimulationNear(failures, "Joint TTG+arc ceiling exact silicate mass conservation", silicateAfter,
                                   silicateBefore, 1.0e-12 * silicateBefore, "kg");
-            requireSimulationNear(failures, "Joint TTG+arc ceiling exact total internal energy conservation",
-                                  afterJoint.totalInternalEnergyJoules, beforeJoint.totalInternalEnergyJoules,
-                                  1.0e-12 * beforeJoint.totalInternalEnergyJoules, "J");
+            requireSimulationNear(failures, "Joint TTG+arc ceiling exact total energy conservation",
+                                  afterJoint.totalEnergyJoules, beforeJoint.totalEnergyJoules,
+                                  1.0e-12 * beforeJoint.totalEnergyJoules, "J");
         }
     }
     // Verify Reuss harmonic-mean fault viscosity scales inversely with d_e so fault slip drag eta_eff/d_e is

@@ -67,12 +67,19 @@ void checkJordanKeelInvariantAndImpactBasinShockContinuity(int& failures) {
                 beforeBalance.crustInternalEnergyJoules, beforeBalance.crustInternalEnergyCompensationJoules,
                 afterBalance.crustInternalEnergyJoules, afterBalance.crustInternalEnergyCompensationJoules) +
             (afterBalance.volatileAndAtmosphereInternalEnergyJoules -
-             beforeBalance.volatileAndAtmosphereInternalEnergyJoules);
+             beforeBalance.volatileAndAtmosphereInternalEnergyJoules) +
+            planetColumns::computeCompensatedScalarDelta(
+                beforeBalance.lithosphericGravitationalPotentialEnergyJoules,
+                beforeBalance.lithosphericGravitationalPotentialEnergyCompensationJoules,
+                afterBalance.lithosphericGravitationalPotentialEnergyJoules,
+                afterBalance.lithosphericGravitationalPotentialEnergyCompensationJoules) +
+            (afterBalance.lithosphericKineticEnergyJoules - beforeBalance.lithosphericKineticEnergyJoules) +
+            (afterBalance.mantleKineticEnergyJoules - beforeBalance.mantleKineticEnergyJoules);
         const double expectedEnergyGain = computeBolideLedgerEnergyInputDeltaJoules(beforeBalance, afterBalance) -
                                           (afterBalance.cumulativeEscapedAtmosphericEnergyJoules -
                                            beforeBalance.cumulativeEscapedAtmosphericEnergyJoules);
         energyDriftOut =
-            std::abs(actualEnergyGain - expectedEnergyGain) / std::max(beforeBalance.totalInternalEnergyJoules, 1.0);
+            std::abs(actualEnergyGain - expectedEnergyGain) / std::max(beforeBalance.totalEnergyJoules, 1.0);
         peakTemperatureOut = *std::ranges::max_element(state.crustTemperatureKelvin);
         resolvedCountOut = applied->resolvedBasinCount;
         return verified.has_value();

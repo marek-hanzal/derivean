@@ -229,9 +229,8 @@ void checkMantleLocalConservationAndUnchokedPlumes(int& failures, core::WorkQueu
         const auto result = columnMantle::evolveColumnMantle(*slabIsolationColumns, tenMillionYears, {}, &workQueue);
         requireSimulationCondition(failures, result.has_value(), "Antipodal slab isolation mantle step succeeds");
         const auto afterBalance = planetColumns::computePlanetColumnBalance(*slabIsolationColumns);
-        const double relativeEnergyDrift =
-            std::abs(afterBalance.mantleInternalEnergyJoules - beforeBalance.mantleInternalEnergyJoules) /
-            std::max(beforeBalance.mantleInternalEnergyJoules, 1.0);
+        const double relativeEnergyDrift = std::abs(afterBalance.totalEnergyJoules - beforeBalance.totalEnergyJoules) /
+                                           std::max(beforeBalance.totalEnergyJoules, 1.0);
         double trenchCapMeanDeltaKelvin = 0.0;
         double antipodeMaximumAbsoluteDeltaKelvin = 0.0;
         std::uint32_t trenchCapCount = 0U;
@@ -283,9 +282,8 @@ void checkMantleLocalConservationAndUnchokedPlumes(int& failures, core::WorkQueu
         const auto result =
             columnMantle::evolveColumnMantle(*continentIsolationColumns, tenMillionYears, {}, &workQueue);
         const auto afterBalance = planetColumns::computePlanetColumnBalance(*continentIsolationColumns);
-        const double relativeEnergyDrift =
-            std::abs(afterBalance.mantleInternalEnergyJoules - beforeBalance.mantleInternalEnergyJoules) /
-            std::max(beforeBalance.mantleInternalEnergyJoules, 1.0);
+        const double relativeEnergyDrift = std::abs(afterBalance.totalEnergyJoules - beforeBalance.totalEnergyJoules) /
+                                           std::max(beforeBalance.totalEnergyJoules, 1.0);
         double continentMeanDeltaKelvin = 0.0;
         double antipodeMaximumAbsoluteDeltaKelvin = 0.0;
         std::uint32_t continentCount = 0U;
@@ -348,9 +346,8 @@ void checkMantleLocalConservationAndUnchokedPlumes(int& failures, core::WorkQueu
             }
         }
         const auto finalBalance = planetColumns::computePlanetColumnBalance(*plumeColumns);
-        const double relativeEnergyDrift =
-            std::abs(finalBalance.mantleInternalEnergyJoules - initialBalance.mantleInternalEnergyJoules) /
-            std::max(initialBalance.mantleInternalEnergyJoules, 1.0);
+        const double relativeEnergyDrift = std::abs(finalBalance.totalEnergyJoules - initialBalance.totalEnergyJoules) /
+                                           std::max(initialBalance.totalEnergyJoules, 1.0);
         double weightedMeanTemperature = 0.0;
         double totalSolidAngle = 0.0;
         double maximumTemperature = 0.0;
@@ -541,9 +538,8 @@ void checkMantleLocalConservationAndUnchokedPlumes(int& failures, core::WorkQueu
         const auto stepTwoSingle =
             columnMantle::evolveColumnMantle(ultraColdSingleThread, twentyMillionYears, {}, nullptr);
         const auto finalBalance = planetColumns::computePlanetColumnBalance(*ultraColdColumns);
-        const double relativeDrift =
-            std::abs(finalBalance.mantleInternalEnergyJoules - initialBalance.mantleInternalEnergyJoules) /
-            std::max(initialBalance.mantleInternalEnergyJoules, 1.0);
+        const double relativeDrift = std::abs(finalBalance.totalEnergyJoules - initialBalance.totalEnergyJoules) /
+                                     std::max(initialBalance.totalEnergyJoules, 1.0);
         double minimumMantleEnergy = 1.0e99;
         double maximumParityDiff = 0.0;
         for (std::uint32_t cellIndex = 0U; cellIndex < coldCellCount; ++cellIndex) {

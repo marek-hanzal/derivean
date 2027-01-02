@@ -1,3 +1,4 @@
+// Cohesive deterministic chunk-reduction finalizer for planetary mass, internal, and mechanical balance (281 lines).
 #include "planet-columns/fn/PlanetColumnBalanceInternal.hpp"
 
 #include "atmosphere-state/constant/AtmosphereConstants.hpp"
@@ -29,6 +30,12 @@ void accumulateChunkBalanceTotals(CompensatedBalanceAccumulator& accumulator,
     world::accumulate(accumulator.mantleEnergy, chunk.mantleEnergyCompensation);
     world::accumulate(accumulator.crustEnergy, chunk.crustEnergy);
     world::accumulate(accumulator.crustEnergy, chunk.crustEnergyCompensation);
+    world::accumulate(accumulator.lithosphericGravitationalPotentialEnergy,
+                      chunk.lithosphericGravitationalPotentialEnergy);
+    world::accumulate(accumulator.lithosphericGravitationalPotentialEnergy,
+                      chunk.lithosphericGravitationalPotentialEnergyCompensation);
+    world::accumulate(accumulator.lithosphericKineticEnergy, chunk.lithosphericKineticEnergy);
+    world::accumulate(accumulator.mantleKineticEnergy, chunk.mantleKineticEnergy);
     world::accumulate(accumulator.weightedSurfaceTemperature, chunk.weightedSurfaceTemperature);
     world::accumulate(accumulator.weightedMantleTemperature, chunk.weightedMantleTemperature);
     world::accumulate(accumulator.totalAbsoluteBasalHeatPowerWatts, chunk.totalAbsoluteBasalHeatPowerWatts);
@@ -65,6 +72,11 @@ ChunkBalanceTotals combineChunkBalanceTotals(const CompensatedBalanceAccumulator
         .mantleEnergyCompensation = accumulator.mantleEnergy.remainder,
         .crustEnergy = accumulator.crustEnergy.sum,
         .crustEnergyCompensation = accumulator.crustEnergy.remainder,
+        .lithosphericGravitationalPotentialEnergy = accumulator.lithosphericGravitationalPotentialEnergy.sum,
+        .lithosphericGravitationalPotentialEnergyCompensation =
+            accumulator.lithosphericGravitationalPotentialEnergy.remainder,
+        .lithosphericKineticEnergy = world::combined(accumulator.lithosphericKineticEnergy),
+        .mantleKineticEnergy = world::combined(accumulator.mantleKineticEnergy),
         .weightedSurfaceTemperature = world::combined(accumulator.weightedSurfaceTemperature),
         .weightedMantleTemperature = world::combined(accumulator.weightedMantleTemperature),
         .totalAbsoluteBasalHeatPowerWatts = world::combined(accumulator.totalAbsoluteBasalHeatPowerWatts),
@@ -89,6 +101,15 @@ void populatePlanetColumnBalanceGlobalLedgers(const PlanetColumns& columns, Plan
     balance.cumulativeSolarInputEnergyCompensationJoules = columns.cumulativeSolarInputEnergyCompensationJoules;
     balance.cumulativeRadiogenicHeatJoules = columns.cumulativeRadiogenicHeatJoules;
     balance.cumulativeRadiogenicHeatCompensationJoules = columns.cumulativeRadiogenicHeatCompensationJoules;
+    balance.cumulativeMechanicalToInternalWorkJoules = columns.cumulativeMechanicalToInternalWorkJoules;
+    balance.cumulativeMechanicalToInternalWorkCompensationJoules =
+        columns.cumulativeMechanicalToInternalWorkCompensationJoules;
+    balance.cumulativeViscousMechanicalDissipationJoules = columns.cumulativeViscousMechanicalDissipationJoules;
+    balance.cumulativeViscousMechanicalDissipationCompensationJoules =
+        columns.cumulativeViscousMechanicalDissipationCompensationJoules;
+    balance.cumulativeBuoyancyMechanicalWorkJoules = columns.cumulativeBuoyancyMechanicalWorkJoules;
+    balance.cumulativeBuoyancyMechanicalWorkCompensationJoules =
+        columns.cumulativeBuoyancyMechanicalWorkCompensationJoules;
     balance.cumulativeSegregatedCoreIronMassKilograms = columns.cumulativeSegregatedCoreIronMassKilograms;
     balance.cumulativeSegregatedCoreIronMassCompensationKilograms =
         columns.cumulativeSegregatedCoreIronMassCompensationKilograms;
@@ -207,6 +228,7 @@ PlanetColumnBalance finalizePlanetColumnBalanceFromChunks(const PlanetColumns& c
     world::accumulate(totalMass, balance.totalConservedEvaporiteSaltMassKilograms);
     balance.totalMassKilograms = world::combined(totalMass);
 
+    world::accumulate(totals.mantleEnergy, columns.mantleMechanicalDissipationRemainderJoules);
     balance.mantleInternalEnergyJoules = totals.mantleEnergy.sum;
     balance.mantleInternalEnergyCompensationJoules = totals.mantleEnergy.remainder;
     balance.crustInternalEnergyJoules = totals.crustEnergy.sum;
@@ -221,6 +243,25 @@ PlanetColumnBalance finalizePlanetColumnBalanceFromChunks(const PlanetColumns& c
     world::accumulate(totalEnergy, balance.crustInternalEnergyCompensationJoules);
     world::accumulate(totalEnergy, balance.volatileAndAtmosphereInternalEnergyJoules);
     balance.totalInternalEnergyJoules = world::combined(totalEnergy);
+
+    balance.lithosphericGravitationalPotentialEnergyJoules = totals.lithosphericGravitationalPotentialEnergy.sum;
+    balance.lithosphericGravitationalPotentialEnergyCompensationJoules =
+        totals.lithosphericGravitationalPotentialEnergy.remainder;
+    balance.lithosphericKineticEnergyJoules = world::combined(totals.lithosphericKineticEnergy);
+    balance.mantleKineticEnergyJoules = world::combined(totals.mantleKineticEnergy);
+
+    world::CompensatedSum totalMechanicalEnergy{};
+    world::accumulate(totalMechanicalEnergy, balance.lithosphericGravitationalPotentialEnergyJoules);
+    world::accumulate(totalMechanicalEnergy, balance.lithosphericGravitationalPotentialEnergyCompensationJoules);
+    world::accumulate(totalMechanicalEnergy, balance.lithosphericKineticEnergyJoules);
+    world::accumulate(totalMechanicalEnergy, balance.mantleKineticEnergyJoules);
+    balance.totalMechanicalEnergyJoules = world::combined(totalMechanicalEnergy);
+
+    world::accumulate(totalEnergy, balance.lithosphericGravitationalPotentialEnergyJoules);
+    world::accumulate(totalEnergy, balance.lithosphericGravitationalPotentialEnergyCompensationJoules);
+    world::accumulate(totalEnergy, balance.lithosphericKineticEnergyJoules);
+    world::accumulate(totalEnergy, balance.mantleKineticEnergyJoules);
+    balance.totalEnergyJoules = world::combined(totalEnergy);
 
     const double totalSolidAngle = world::combined(totals.solidAngleSum);
     balance.totalAbsoluteBasalHeatPowerWatts = world::combined(totals.totalAbsoluteBasalHeatPowerWatts);

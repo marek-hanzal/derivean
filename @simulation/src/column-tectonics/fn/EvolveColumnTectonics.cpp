@@ -1,4 +1,4 @@
-// Cohesive coupled thin-viscous-sheet tectonics subcycle driver (322 lines).
+// Cohesive coupled thin-viscous-sheet tectonics subcycle driver (317 lines).
 #include "column-tectonics/fn/EvolveColumnTectonics.hpp"
 
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
@@ -12,6 +12,7 @@
 #include "column-tectonics/fn/UpdatePlateBoundaryDamage.hpp"
 #include "column-tectonics/schema/ColumnTectonicsStepScratch.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
+#include "planet-columns/fn/ColumnMechanicalEnergy.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
@@ -42,6 +43,7 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     const std::size_t edgeCount = columns.edgeCount();
+    planetColumns::ColumnMechanicalEnergyCapture mechanicalCapture(columns, workQueue);
 
     ColumnTectonicsStepSummary summary{};
     if (surfaceResurfacingOut != nullptr) {
@@ -79,6 +81,10 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
         detail::executeQuasiStaticSecularTectonicsStep(
             columns, durationSeconds, *compactGeometry, edgeChunkSize, edgeChunkCount, refreshIsostasy,
             tectonicsScratch, summary, workQueue, surfaceResurfacingOut, intervalBeginSeconds + 0.5 * durationSeconds);
+        planetColumns::reconcileColumnMechanicalEnergy(columns, mechanicalCapture, workQueue);
+        if (refreshIsostasy) {
+            planetColumns::refreshColumnIsostasyPreservingFlexure(columns, workQueue);
+        }
         return summary;
     }
 
@@ -95,10 +101,6 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
     double subcycleBeginSeconds = intervalBeginSeconds;
     double predictedMaximumCellFluxRatePerSecond = 0.0;
     bool subcycleElevationWaterLoaded = false;
-    scratchMemory::ScopedPooledVector<double> savedFinalAuthoritativeElevationScratch(
-        authoritativeWaterVolumeCubicMeters > 0.0 ? cellCount : 0U);
-    auto& savedFinalAuthoritativeElevation = savedFinalAuthoritativeElevationScratch.get();
-    savedFinalAuthoritativeElevation.clear();
     for (std::uint32_t subcycle = 0U; subcycle < maximumCoupledTectonicSubcycles && remainingDurationSeconds > 0.0;
          ++subcycle) {
         // 1. Refresh Archimedes negative-buoyancy slab loads; skip the redundant pre-Picard trench-force pass when a
@@ -285,10 +287,6 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
             planetColumns::computeColumnIsostasy(columns, workQueue);
             subcycleElevationWaterLoaded = false;
             if (authoritativeWaterVolumeCubicMeters > 0.0) {
-                if (remainingDurationSeconds <= 0.0) {
-                    savedFinalAuthoritativeElevation.assign(columns.elevationMeters.begin(),
-                                                            columns.elevationMeters.end());
-                }
                 detail::refreshSubcycleWaterLoadedElevation(columns, authoritativeWaterVolumeCubicMeters,
                                                             tectonicsScratch.subcycleDryElevationMeters, workQueue);
                 subcycleElevationWaterLoaded = true;
@@ -305,15 +303,12 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
     summary.maximumSlabPullLoadKilogramsPerSquareMeter =
         std::max(summary.maximumSlabPullLoadKilogramsPerSquareMeter, finalMaximumSlabLoad);
 
-    // Always restore authoritative isostasy consistent with columns.waterMassKilograms before exit so downstream
-    // hydrosphere re-leveling never sees a transient subcycle water-load mismatch.
-    if (subcycleElevationWaterLoaded) {
-        if (savedFinalAuthoritativeElevation.size() == cellCount) {
-            columns.elevationMeters.assign(savedFinalAuthoritativeElevation.begin(),
-                                           savedFinalAuthoritativeElevation.end());
-        } else {
-            planetColumns::computeColumnIsostasy(columns, workQueue);
-        }
+    planetColumns::reconcileColumnMechanicalEnergy(columns, mechanicalCapture, workQueue);
+
+    // Always restore authoritative isostasy consistent with columns.waterMassKilograms and post-reconciliation mantle
+    // temperatures before exit so downstream hydrosphere re-leveling sees exact water-consistent elevations.
+    if (refreshIsostasy || subcycleElevationWaterLoaded) {
+        planetColumns::computeColumnIsostasy(columns, workQueue);
     }
 
     return summary;

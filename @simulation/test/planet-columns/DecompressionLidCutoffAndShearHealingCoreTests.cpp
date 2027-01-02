@@ -129,9 +129,8 @@ void checkThickLidDecompressionCutoffAndPostClinopyroxeneMelting(int& failures, 
     const auto afterBalance = planetColumns::computePlanetColumnBalance(stateSingle);
     const double massDrift = std::abs(afterBalance.totalMassKilograms - beforeBalance.totalMassKilograms) /
                              std::max(beforeBalance.totalMassKilograms, 1.0);
-    const double energyDrift =
-        std::abs(afterBalance.totalInternalEnergyJoules - beforeBalance.totalInternalEnergyJoules) /
-        std::max(std::abs(beforeBalance.totalInternalEnergyJoules), 1.0);
+    const double energyDrift = std::abs(afterBalance.totalEnergyJoules - beforeBalance.totalEnergyJoules) /
+                               std::max(std::abs(beforeBalance.totalEnergyJoules), 1.0);
     const double plumeAddedBasaltMeters = stateSingle.basaltThicknessMeters[1U] - plumeInitialBasaltMeters;
     const double expectedEdificeMeters =
         plumeAddedBasaltMeters * columnTectonics::decompressionMeltExtrusiveEdificeFraction;

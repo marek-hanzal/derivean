@@ -154,6 +154,51 @@ void checkMultiSubstepPlanetBalancePairBolideAndEscapeVerification(int& failures
     requireSimulationCondition(
         failures, validBolideResult.has_value(),
         "verifyPlanetColumnBalancePair accepts balanced bolide escape and kinetic-energy partition");
+
+    // 6. Mechanical energy balance & dissipation/buoyancy ledger fault injections (scaled strictly to ~1e27 J
+    //    mechanical scale so even 1e16 J unbudgeted GPE/KE faults are rejected rather than drowned in 1e31 J mantle).
+    auto decreasedViscousDissipation = beforeBalance;
+    decreasedViscousDissipation.cumulativeViscousMechanicalDissipationJoules -= 1.0e12;
+    requireSimulationCondition(
+        failures,
+        !planetColumns::verifyPlanetColumnBalancePair(beforeBalance, decreasedViscousDissipation, columns,
+                                                      intervalDurationSeconds)
+             .has_value(),
+        "verifyPlanetColumnBalancePair rejects decreasing viscous mechanical dissipation ledger");
+
+    auto brokenMechanicalPartition = beforeBalance;
+    brokenMechanicalPartition.cumulativeViscousMechanicalDissipationJoules += 1.0e18;
+    brokenMechanicalPartition.cumulativeMechanicalToInternalWorkJoules += 0.5e18;
+    brokenMechanicalPartition.lithosphericGravitationalPotentialEnergyJoules -= 0.5e18;
+    brokenMechanicalPartition.mantleInternalEnergyJoules += 0.5e18;
+    requireSimulationCondition(
+        failures,
+        !planetColumns::verifyPlanetColumnBalancePair(beforeBalance, brokenMechanicalPartition, columns,
+                                                      intervalDurationSeconds)
+             .has_value(),
+        "verifyPlanetColumnBalancePair rejects broken viscous-minus-buoyancy mechanical partition");
+
+    auto unbudgetedGpeFault = beforeBalance;
+    unbudgetedGpeFault.lithosphericGravitationalPotentialEnergyJoules += 1.0e16;
+    requireSimulationCondition(failures,
+                               !planetColumns::verifyPlanetColumnBalancePair(beforeBalance, unbudgetedGpeFault, columns,
+                                                                             intervalDurationSeconds)
+                                    .has_value(),
+                               "verifyPlanetColumnBalancePair rejects unbudgeted 1e16 J lithospheric GPE fault");
+
+    // 7. Live PlanetColumns unreconciled lithosphere/keel/velocity mutations must be rejected by
+    // verifyPlanetColumnStep.
+    auto unbudgetedLidState = columns;
+    unbudgetedLidState.lithosphereThicknessMeters[0U] =
+        std::max(1000.0, unbudgetedLidState.lithosphereThicknessMeters[0U] + 5000.0);
+    unbudgetedLidState.surfaceTemperatureKelvin[0U] = std::min(unbudgetedLidState.surfaceTemperatureKelvin[0U], 500.0);
+    auto unbudgetedVelocityState = columns;
+    unbudgetedVelocityState.plateVelocityEastMetersPerSecond[0U] = 50.0;
+    requireSimulationCondition(
+        failures,
+        !planetColumns::verifyPlanetColumnStep(columns, unbudgetedLidState).has_value() &&
+            !planetColumns::verifyPlanetColumnStep(columns, unbudgetedVelocityState).has_value(),
+        "verifyPlanetColumnStep rejects unreconciled lithosphere thickness and plate kinetic energy mutations");
 }
 
 } // namespace

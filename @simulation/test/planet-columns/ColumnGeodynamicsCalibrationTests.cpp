@@ -1,9 +1,10 @@
-// Cohesive #578 geodynamics calibration unit test suite (437 lines): verifies primordial post-quench equilibrium,
+// Cohesive #578/#596 geodynamics calibration unit test suite (498 lines): verifies primordial post-quench equilibrium,
 // smooth Moho eclogitization/recycling, total-crust ceilings, hydrostatic continental support, water retention,
 // stratigraphy scalar-vs-tiled bitwise parity, and convergent mantle advection headroom conservation.
 #include "SimulationTestSupport.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
+#include "column-atmosphere/fn/DeepMantleWaterStorageCapacity.hpp"
 #include "column-atmosphere/fn/EvolveColumnAtmosphere.hpp"
 #include "column-flexure/fn/EffectiveElasticThickness.hpp"
 #include "column-mantle/fn/MantleEnergyTransportSteps.hpp"
@@ -11,6 +12,7 @@
 #include "column-tectonics/fn/ColumnDecompressionMelting.hpp"
 #include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
 #include "column-tectonics/fn/EvaluateCrustalDifferentiationStages.hpp"
+#include "column-tectonics/fn/OverridingCrustArcDifferentiation.hpp"
 #include "column-tectonics/fn/SpreadLowerCrust.hpp"
 #include "planet-columns/SeedPlanetColumnStratigraphyTestHelper.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
@@ -330,6 +332,51 @@ void checkMantleHeadroomWaterRetentionAndStratigraphyParity(int& failures) {
     requireSimulationCondition(failures, bitwiseMatch,
                                "Scalar single-column stratigraphy refresh matches tiled range evaluation bitwise");
 
+    // Independent petrology verification of pressure- and composition-controlled overriding-crust magmatic arc
+    // differentiation (Jagoutz & Schmidt 2013; Kelemen & Behn 2016; Alonso-Perez et al. 2009; Chiaradia 2015; Farner &
+    // Lee 2017; Annen et al. 2006; Hildreth & Moorbath 1988): verifies low-pressure and thick pure-mafic Kohistan/
+    // Archean intra-oceanic baseline (0.33), smooth 0.40..0.80 GPa Moho pressure & 0.02..0.15 fertile felsic fraction
+    // transition, continental-margin 1.00 MASH saturation, and exact surface-gravity scaling (Mars vs Earth vs 2g).
+    {
+        const double thinOceanicFraction = columnTectonics::computeOverridingCrustArcDifferentiationEfficiency(
+            7'000.0 * planetColumns::referenceBasaltDensityKilogramsPerCubicMeter * 9.81, 0.0);
+        const double thickPureMaficKohistanFraction =
+            columnTectonics::computeOverridingCrustArcDifferentiationEfficiency(
+                32'000.0 * planetColumns::referenceBasaltDensityKilogramsPerCubicMeter * 9.81, 0.0);
+        const double midTransitionFraction = columnTectonics::computeOverridingCrustArcDifferentiationEfficiency(
+            (7'000.0 * planetColumns::referenceBasaltDensityKilogramsPerCubicMeter +
+             15'000.0 * planetColumns::referenceFelsicDensityKilogramsPerCubicMeter) *
+                9.81,
+            0.67);
+        const double matureContinentFraction = columnTectonics::computeOverridingCrustArcDifferentiationEfficiency(
+            (7'000.0 * planetColumns::referenceBasaltDensityKilogramsPerCubicMeter +
+             30'000.0 * planetColumns::referenceFelsicDensityKilogramsPerCubicMeter) *
+                9.81,
+            0.80);
+        const double marsEquivalentCrustFraction = columnTectonics::computeOverridingCrustArcDifferentiationEfficiency(
+            25'000.0 * planetColumns::referenceFelsicDensityKilogramsPerCubicMeter * 3.72, 0.80);
+        const double earthEquivalentCrustFraction = columnTectonics::computeOverridingCrustArcDifferentiationEfficiency(
+            25'000.0 * planetColumns::referenceFelsicDensityKilogramsPerCubicMeter * 9.81, 0.80);
+        const double superEarthThinCrustFraction = columnTectonics::computeOverridingCrustArcDifferentiationEfficiency(
+            (7'000.0 * planetColumns::referenceBasaltDensityKilogramsPerCubicMeter +
+             9'000.0 * planetColumns::referenceFelsicDensityKilogramsPerCubicMeter) *
+                19.62,
+            0.55);
+        requireSimulationCondition(
+            failures,
+            std::abs(thinOceanicFraction - 0.33) < 1.0e-12 &&
+                std::abs(thickPureMaficKohistanFraction - 0.33) < 1.0e-12 && midTransitionFraction > 0.55 &&
+                midTransitionFraction < 0.85 && std::abs(matureContinentFraction - 1.0) < 1.0e-12 &&
+                marsEquivalentCrustFraction < earthEquivalentCrustFraction && superEarthThinCrustFraction > 0.95,
+            "Pressure- and composition-controlled arc differentiation matches Kohistan 0.33 intra-oceanic & pure-mafic "
+            "baseline, 0.40-0.80 GPa Moho pressure ramp, 1.00 continental MASH limit, and exact gravity scaling");
+    }
+
+    // Temperature- and mantle-mass-dependent deep-mantle nominally anhydrous water storage capacity (Dong, Fischer,
+    // Stixrude & Lithgow-Bertelloni 2021; Hirschmann 2018; Bolfan-Casanova 2005; Hirschmann 2006): modern 1600 K mantle
+    // retains ~200 ppm (~0.60 Earth oceans, within Hirschmann 2018's 0.55-0.95 OM budget), hot 1900 K Archean mantle
+    // drops ~3.14x, dry planets cap at 36% of total water, and intense volcanic outgassing strictly honors both the
+    // temperature-dependent storage floor and mass conservation.
     planet->atmosphere.minimumObservedMagmaOceanFraction = 0.0;
     const double totalWaterBefore = planet->atmosphere.mantleWaterMassKilograms +
                                     planet->atmosphere.atmosphericWaterVaporMassKilograms +
@@ -338,26 +385,57 @@ void checkMantleHeadroomWaterRetentionAndStratigraphyParity(int& failures) {
     for (const double mass : planet->mantleMassKilograms) {
         totalMantleMass += mass;
     }
-    columnAtmosphere::VolcanicAtmosphereForcing forcing{};
-    forcing.ridgeBasaltEmplacedKilograms = 0.25 * totalMantleMass;
-    const time::PhysicalInterval interval{
-        .beginSeconds = time::ExactSeconds{0},
-        .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(1.0e6 * chronology::secondsPerJulianYear)},
-    };
-    auto outgassingResult = columnAtmosphere::evolveColumnAtmosphere(*planet, interval, forcing, {}, nullptr, false);
-    requireSimulationCondition(failures, outgassingResult.has_value(), "Intense volcanic outgassing step succeeds");
-    if (outgassingResult) {
+    const double modernStorageMass = columnAtmosphere::computeDeepMantleInaccessibleWaterStorageMassKilograms(
+        totalMantleMass, totalWaterBefore, 1600.0);
+    const double archeanStorageMass = columnAtmosphere::computeDeepMantleInaccessibleWaterStorageMassKilograms(
+        totalMantleMass, totalWaterBefore, 1900.0);
+    const double dryPlanetStorageMass =
+        columnAtmosphere::computeDeepMantleInaccessibleWaterStorageMassKilograms(totalMantleMass, 1.0e19, 1600.0);
+    requireSimulationCondition(
+        failures,
+        modernStorageMass > 2.5 * archeanStorageMass && modernStorageMass < 3.8 * archeanStorageMass &&
+            std::abs(dryPlanetStorageMass - 0.36 * 1.0e19) < 1.0e6,
+        "Deep-mantle water storage capacity decays ~3.17x across 1600->1900 K (Dong et al. 2021) and respects dry "
+        "fractional retention cap");
+
+    auto runOutgassingAtMantleTemperature = [&](double mantleTemperatureKelvin) {
+        auto state = *planet;
+        for (std::uint32_t cellIndex = 0U; cellIndex < state.columnCount(); ++cellIndex) {
+            state.mantleTemperatureKelvin[cellIndex] = mantleTemperatureKelvin;
+            state.mantleInternalEnergyJoules[cellIndex] =
+                state.mantleMassKilograms[cellIndex] *
+                planetColumns::mantleSpecificEnthalpyJoulesPerKilogram(mantleTemperatureKelvin);
+        }
+        columnAtmosphere::VolcanicAtmosphereForcing forcing{};
+        forcing.ridgeBasaltEmplacedKilograms = 1.5 * totalMantleMass;
+        const time::PhysicalInterval interval{
+            .beginSeconds = time::ExactSeconds{0},
+            .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(1.0e6 * chronology::secondsPerJulianYear)},
+        };
+        auto outgassingResult = columnAtmosphere::evolveColumnAtmosphere(state, interval, forcing, {}, nullptr, false);
         double spatialWaterAfter = 0.0;
-        for (const double water : planet->waterMassKilograms) {
+        for (const double water : state.waterMassKilograms) {
             spatialWaterAfter += water;
         }
-        const double totalWaterAfter = planet->atmosphere.mantleWaterMassKilograms +
-                                       planet->atmosphere.atmosphericWaterVaporMassKilograms +
-                                       planet->atmosphere.condensedSurfaceWaterMassKilograms + spatialWaterAfter;
-        requireSimulationCondition(failures, planet->atmosphere.mantleWaterMassKilograms >= 0.199 * totalWaterBefore,
-                                   "Secular volcanic outgassing preserves the 20% lower-mantle water retention floor");
-        requireSimulationNear(failures, "Volcanic water outgassing conserves total water mass", totalWaterAfter,
-                              totalWaterBefore, 1.0e-12 * totalWaterBefore, "kg");
+        const double totalWaterAfter = state.atmosphere.mantleWaterMassKilograms +
+                                       state.atmosphere.atmosphericWaterVaporMassKilograms +
+                                       state.atmosphere.condensedSurfaceWaterMassKilograms + spatialWaterAfter;
+        return std::tuple<bool, double, double>{outgassingResult.has_value(), state.atmosphere.mantleWaterMassKilograms,
+                                                totalWaterAfter};
+    };
+    const auto [modernOutgasOk, modernRetainedWater, modernTotalWaterAfter] = runOutgassingAtMantleTemperature(1600.0);
+    const auto [hotOutgasOk, hotRetainedWater, hotTotalWaterAfter] = runOutgassingAtMantleTemperature(1900.0);
+    requireSimulationCondition(failures, modernOutgasOk && hotOutgasOk, "Intense volcanic outgassing step succeeds");
+    if (modernOutgasOk && hotOutgasOk) {
+        requireSimulationCondition(
+            failures,
+            modernRetainedWater >= 0.99 * modernStorageMass && hotRetainedWater >= 0.99 * archeanStorageMass &&
+                modernRetainedWater > 2.0 * hotRetainedWater,
+            "Secular volcanic outgassing preserves Dong et al. (2021) temperature-dependent deep-mantle water storage");
+        requireSimulationNear(failures, "Volcanic water outgassing conserves total water mass (1600 K)",
+                              modernTotalWaterAfter, totalWaterBefore, 1.0e-12 * totalWaterBefore, "kg");
+        requireSimulationNear(failures, "Volcanic water outgassing conserves total water mass (1900 K)",
+                              hotTotalWaterAfter, totalWaterBefore, 1.0e-12 * totalWaterBefore, "kg");
     }
 
     auto serialMantle = *planet;

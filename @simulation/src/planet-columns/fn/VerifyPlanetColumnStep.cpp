@@ -1,5 +1,5 @@
-// Cohesive planetary step conservation verifier (269 lines): validates constituent mass, bolide momentum/energy
-// partitioning, and compensated activity-aware internal energy conservation with physically derived basal-flux bounds.
+// Cohesive planetary step conservation verifier (356 lines): validates constituent mass, bolide momentum/energy
+// partitioning, mechanical energy (GPE + KE) transfer/dissipation, and total internal + mechanical energy closure.
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 
 #include "matter/fn/MaterialTotals.hpp"
@@ -50,12 +50,89 @@ namespace {
         afterBalance.cumulativeRadiatedEnergyJoules, afterBalance.cumulativeRadiatedEnergyCompensationJoules);
     const double escapedAtmosphericEnergy =
         afterBalance.cumulativeEscapedAtmosphericEnergyJoules - beforeBalance.cumulativeEscapedAtmosphericEnergyJoules;
+    const double stepMechanicalToInternalWork =
+        computeCompensatedScalarDelta(beforeBalance.cumulativeMechanicalToInternalWorkJoules,
+                                      beforeBalance.cumulativeMechanicalToInternalWorkCompensationJoules,
+                                      afterBalance.cumulativeMechanicalToInternalWorkJoules,
+                                      afterBalance.cumulativeMechanicalToInternalWorkCompensationJoules);
+    const double stepViscousMechanicalDissipation =
+        computeCompensatedScalarDelta(beforeBalance.cumulativeViscousMechanicalDissipationJoules,
+                                      beforeBalance.cumulativeViscousMechanicalDissipationCompensationJoules,
+                                      afterBalance.cumulativeViscousMechanicalDissipationJoules,
+                                      afterBalance.cumulativeViscousMechanicalDissipationCompensationJoules);
+    const double stepBuoyancyMechanicalWork =
+        computeCompensatedScalarDelta(beforeBalance.cumulativeBuoyancyMechanicalWorkJoules,
+                                      beforeBalance.cumulativeBuoyancyMechanicalWorkCompensationJoules,
+                                      afterBalance.cumulativeBuoyancyMechanicalWorkJoules,
+                                      afterBalance.cumulativeBuoyancyMechanicalWorkCompensationJoules);
     if (radiogenicInput < -1.0 || solarInput < -1.0 || bolideIncomingEnthalpy < -1.0 ||
         bolideAtmosphericHeating < -1.0 || bolideShockThermal < -1.0 || bolideSeismic < -1.0 ||
         bolideEjectaWork < -1.0 || bolideDeltas.escapedEnergyJoules < -1.0 ||
         bolideDeltas.atmosphericEscapeKineticEnergyJoules < -1.0 || bolideDeliveredKineticEnergy < -1.0 ||
-        radiatedOutput < -1.0 || escapedAtmosphericEnergy < -1.0) {
+        radiatedOutput < -1.0 || escapedAtmosphericEnergy < -1.0 || stepViscousMechanicalDissipation < -1.0 ||
+        stepBuoyancyMechanicalWork < -1.0) {
         return std::unexpected("Cumulative planetary energy ledger decreased across a step");
+    }
+
+    // Verify mechanical dissipation/buoyancy partition identity (Phi - W == mechanical-to-internal transfer) and strict
+    // local mechanical energy closure (Delta E_GPE + Delta E_KE + W_mech->int == 0) scaled strictly to the mechanical
+    // energy budget (~1e27 J) rather than the ~1e31 J mantle thermal reservoir so unbudgeted lithospheric GPE or KE
+    // faults are immediately rejected.
+    const double cumulativeViscousDissipation = afterBalance.cumulativeViscousMechanicalDissipationJoules +
+                                                afterBalance.cumulativeViscousMechanicalDissipationCompensationJoules;
+    const double cumulativeBuoyancyWork = afterBalance.cumulativeBuoyancyMechanicalWorkJoules +
+                                          afterBalance.cumulativeBuoyancyMechanicalWorkCompensationJoules;
+    const double cumulativeMechanicalToInternal = afterBalance.cumulativeMechanicalToInternalWorkJoules +
+                                                  afterBalance.cumulativeMechanicalToInternalWorkCompensationJoules;
+    const double cumulativeMechanicalLedgerScaleJoules =
+        std::max({std::abs(cumulativeViscousDissipation), std::abs(cumulativeBuoyancyWork),
+                  std::abs(cumulativeMechanicalToInternal), 1.0});
+    const double stepMechanicalPartitionScaleJoules = std::max(
+        {stepViscousMechanicalDissipation, stepBuoyancyMechanicalWork, std::abs(stepMechanicalToInternalWork), 1.0});
+    const double cumulativeMechanicalPartitionResidual =
+        std::abs((cumulativeViscousDissipation - cumulativeBuoyancyWork) - cumulativeMechanicalToInternal);
+    const double stepMechanicalPartitionResidual =
+        std::abs((stepViscousMechanicalDissipation - stepBuoyancyMechanicalWork) - stepMechanicalToInternalWork);
+    if (cumulativeMechanicalPartitionResidual > 1.0e-12 * cumulativeMechanicalLedgerScaleJoules + 1.0 ||
+        stepMechanicalPartitionResidual >
+            1.0e-12 * stepMechanicalPartitionScaleJoules + 1.0e-13 * cumulativeMechanicalLedgerScaleJoules + 1.0) {
+        return std::unexpected(std::format(
+            "Mechanical dissipation/buoyancy ledger partition violated: step residual {:.6e} J, cumulative {:.6e} J",
+            stepMechanicalPartitionResidual, cumulativeMechanicalPartitionResidual));
+    }
+
+    const double gravitationalPotentialEnergyChange =
+        computeCompensatedScalarDelta(beforeBalance.lithosphericGravitationalPotentialEnergyJoules,
+                                      beforeBalance.lithosphericGravitationalPotentialEnergyCompensationJoules,
+                                      afterBalance.lithosphericGravitationalPotentialEnergyJoules,
+                                      afterBalance.lithosphericGravitationalPotentialEnergyCompensationJoules);
+    const double lithosphericKineticEnergyChange =
+        afterBalance.lithosphericKineticEnergyJoules - beforeBalance.lithosphericKineticEnergyJoules;
+    const double mantleKineticEnergyChange =
+        afterBalance.mantleKineticEnergyJoules - beforeBalance.mantleKineticEnergyJoules;
+    world::CompensatedSum mechanicalEnergyChangeSum{};
+    world::accumulate(mechanicalEnergyChangeSum, gravitationalPotentialEnergyChange);
+    world::accumulate(mechanicalEnergyChangeSum, lithosphericKineticEnergyChange);
+    world::accumulate(mechanicalEnergyChangeSum, mantleKineticEnergyChange);
+    const double mechanicalEnergyChange = world::combined(mechanicalEnergyChangeSum);
+
+    const double storedMechanicalEnergyScaleJoules =
+        std::max({std::abs(beforeBalance.lithosphericGravitationalPotentialEnergyJoules),
+                  std::abs(afterBalance.lithosphericGravitationalPotentialEnergyJoules), 1.0}) +
+        std::max({beforeBalance.lithosphericKineticEnergyJoules, afterBalance.lithosphericKineticEnergyJoules, 0.0}) +
+        std::max({beforeBalance.mantleKineticEnergyJoules, afterBalance.mantleKineticEnergyJoules, 0.0});
+    const double stepMechanicalWorkScaleJoules =
+        stepViscousMechanicalDissipation + stepBuoyancyMechanicalWork + std::abs(mechanicalEnergyChange);
+    const double mechanicalEnergyResidualJoules = std::abs(mechanicalEnergyChange + stepMechanicalToInternalWork);
+    const double mechanicalEnergyToleranceJoules =
+        std::max(1.0e6, 1.0e-13 * storedMechanicalEnergyScaleJoules + 1.0e-13 * stepMechanicalWorkScaleJoules +
+                            1.0e-14 * cumulativeMechanicalLedgerScaleJoules);
+    if (mechanicalEnergyResidualJoules > mechanicalEnergyToleranceJoules) {
+        return std::unexpected(std::format(
+            "Mechanical energy balance violated: deltaMech {:.6e} J, mechToInternal {:.6e} J, residual {:.6e} J "
+            "(tolerance {:.6e} J)",
+            mechanicalEnergyChange, stepMechanicalToInternalWork, mechanicalEnergyResidualJoules,
+            mechanicalEnergyToleranceJoules));
     }
 
     // Reconcile impact-driven atmospheric escape mass against both constituent escape ledgers (must not exceed total
@@ -150,9 +227,16 @@ namespace {
     world::accumulate(expectedEnergyChangeSum, bolideEjectaWork);
     world::accumulate(expectedEnergyChangeSum, -radiatedOutput);
     world::accumulate(expectedEnergyChangeSum, -escapedAtmosphericEnergy);
-    const double expectedInternalEnergyChange = world::combined(expectedEnergyChangeSum);
+    const double expectedExternalEnergyChange = world::combined(expectedEnergyChangeSum);
 
-    const double energyResidualJoules = std::abs(internalEnergyChange - expectedInternalEnergyChange);
+    world::CompensatedSum totalEnergyChangeSum{};
+    world::accumulate(totalEnergyChangeSum, internalEnergyChange);
+    world::accumulate(totalEnergyChangeSum, mechanicalEnergyChange);
+    const double totalEnergyChange = world::combined(totalEnergyChangeSum);
+
+    const double totalEnergyResidualJoules = std::abs(totalEnergyChange - expectedExternalEnergyChange);
+    const double internalEnergyResidualJoules =
+        std::abs((internalEnergyChange - expectedExternalEnergyChange) - stepMechanicalToInternalWork);
     constexpr double deepTimeMantleStoredEnergyRelativeTolerance = 1.0e-13;
     constexpr double crustAndVolatileStoredEnergyRelativeTolerance = 1.0e-15;
     constexpr double stepEnergyExchangeRelativeTolerance = 2.0e-13;
@@ -167,7 +251,8 @@ namespace {
     const double stepEnergyExchangeScaleJoules =
         std::abs(radiogenicInput) + std::abs(solarInput) + std::abs(bolideIncomingEnthalpy) +
         std::abs(bolideAtmosphericHeating) + std::abs(bolideShockThermal) + std::abs(bolideSeismic) +
-        std::abs(bolideEjectaWork) + std::abs(radiatedOutput) + std::abs(escapedAtmosphericEnergy);
+        std::abs(bolideEjectaWork) + std::abs(radiatedOutput) + std::abs(escapedAtmosphericEnergy) +
+        stepViscousMechanicalDissipation + stepBuoyancyMechanicalWork;
     // Activity-aware IEEE-754 rounding bound across reservoirs derived strictly from physical mantle heat fluxes:
     // - Core is 106-bit compensated (negligible rounding).
     // - Each mantle column update E_i + delta_i incurs float64 rounding error <= min(|delta_i|, 0.5 * ulp(E_i)).
@@ -207,11 +292,13 @@ namespace {
     const double energyToleranceJoules =
         std::max(minimumAbsoluteEnergyToleranceJoules,
                  mantleRoundingToleranceJoules + crustAndVolatileRoundingToleranceJoules + stepExchangeToleranceJoules);
-    if (energyResidualJoules > energyToleranceJoules) {
+    if (totalEnergyResidualJoules > energyToleranceJoules ||
+        internalEnergyResidualJoules > energyToleranceJoules + mechanicalEnergyToleranceJoules) {
         return std::unexpected(std::format(
-            "Energy conservation violated: residual {:.6e} J (tolerance {:.6e} J, mantle scale {:.6e} J, "
-            "step exchange {:.6e} J)",
-            energyResidualJoules, energyToleranceJoules, storedMantleEnergyScaleJoules, stepEnergyExchangeScaleJoules));
+            "Energy conservation violated: total residual {:.6e} J, internal residual {:.6e} J (tolerance {:.6e} J, "
+            "mantle scale {:.6e} J, step exchange {:.6e} J)",
+            totalEnergyResidualJoules, internalEnergyResidualJoules, energyToleranceJoules,
+            storedMantleEnergyScaleJoules, stepEnergyExchangeScaleJoules));
     }
     return {};
 }

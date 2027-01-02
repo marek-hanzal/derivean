@@ -1,5 +1,5 @@
 // Cohesive core unit test suite for Milestone 4A rock-cycle lithology, diagenesis, carbonate closure, extrusive
-// volcanic edifices, hydrologic edifice decay, evaporite playas, and Hallet glacial fjord overdeepening (708 lines).
+// volcanic edifices, hydrologic edifice decay, evaporite playas, and Hallet glacial fjord overdeepening (751 lines).
 #include "RockCycleTestHelpers.hpp"
 #include "SimulationTestSupport.hpp"
 #include "chronology/constant/JulianTime.hpp"
@@ -82,6 +82,7 @@ void checkTemperateGlacialFjordOverdeepening(int& failures) {
         return;
     }
     auto columns = std::move(*built);
+    columns.elapsedSeconds = chronology::planetGenerationEnd.epochSeconds;
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     const std::uint32_t mountainCell = 0U;
@@ -487,6 +488,7 @@ void checkSpatialCarbonateEdificesAndEvaporites(int& failures) {
         return;
     }
     auto columns = std::move(*built);
+    columns.elapsedSeconds = chronology::planetGenerationEnd.epochSeconds;
     const auto& grid = *columns.grid;
     constexpr double waterDensity = planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
     // Cell 0: warm clear shallow shelf (100 m, 292 K); Cell 1: deep cold ocean (3000 m, 273 K).

@@ -12,6 +12,7 @@
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
+#include "planet-columns/fn/ColumnMechanicalEnergy.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/fn/SurfaceSoluteExchangeHelpers.hpp"
 #include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
@@ -31,6 +32,7 @@ bool evolveColumnSedimentDiagenesis(planetColumns::PlanetColumns& columns, doubl
     if (!columns.grid || columns.columnCount() == 0U || !(durationSeconds > 0.0)) {
         return false;
     }
+    planetColumns::ColumnMechanicalEnergyCapture mechanicalCapture(columns, workQueue);
     const auto& grid = *columns.grid;
     const std::size_t cellCount = columns.columnCount();
     const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
@@ -227,6 +229,7 @@ bool evolveColumnSedimentDiagenesis(planetColumns::PlanetColumns& columns, doubl
         columns.atmosphere.volatileAndAtmosphereInternalEnergyJoules =
             std::max(0.0, columns.atmosphere.volatileAndAtmosphereInternalEnergyJoules + totalDeltaEnergy);
     }
+    planetColumns::reconcileColumnMechanicalEnergy(columns, mechanicalCapture, workQueue);
     for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
         if (chunkMutatedPointer[chunkIndex] != 0U) {
             return true;

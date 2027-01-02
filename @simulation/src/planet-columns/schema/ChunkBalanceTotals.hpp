@@ -26,6 +26,10 @@ struct ChunkBalanceTotals {
     double mantleEnergyCompensation = 0.0;
     double crustEnergy = 0.0;
     double crustEnergyCompensation = 0.0;
+    double lithosphericGravitationalPotentialEnergy = 0.0;
+    double lithosphericGravitationalPotentialEnergyCompensation = 0.0;
+    double lithosphericKineticEnergy = 0.0;
+    double mantleKineticEnergy = 0.0;
     double weightedSurfaceTemperature = 0.0;
     double weightedMantleTemperature = 0.0;
     double totalAbsoluteBasalHeatPowerWatts = 0.0;

@@ -2,6 +2,7 @@
 
 #include "column-tectonics/fn/EvaluateCrustalDifferentiationStages.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "planet-columns/fn/ColumnMechanicalEnergy.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "rheology/fn/MeltMobility.hpp"
 
@@ -86,6 +87,7 @@ void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& columns, d
                                         double precomputedPlanetaryHydrationFraction) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
+    planetColumns::ColumnMechanicalEnergyCapture mechanicalCapture(columns, workQueue);
     const std::size_t cellChunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
     const std::size_t cellChunkCount = planetColumns::computeDeterministicChunkCount(cellCount, cellChunkSize);
     workspace.resize(cellCount, cellChunkCount);
@@ -212,6 +214,7 @@ void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& columns, d
     // Pass 3 (Cells): Gather finalized incoming + outgoing arc transfers jointly under one ceiling and commit.
     detail::gatherAndCommitCrustalDifferentiationPass(columns, *compactGeometry, hasAnyActiveArc, workspace, summary,
                                                       workQueue, surfaceResurfacingOut, elapsedSeconds);
+    planetColumns::reconcileColumnMechanicalEnergy(columns, mechanicalCapture, workQueue);
 }
 
 } // namespace derivean::simulation::columnTectonics

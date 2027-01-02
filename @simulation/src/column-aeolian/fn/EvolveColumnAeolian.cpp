@@ -8,6 +8,7 @@
 #include "column-hydrosphere/fn/SpatialSurfaceWaterBalance.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
+#include "planet-columns/fn/ColumnMechanicalEnergy.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
@@ -115,6 +116,7 @@ std::expected<ColumnAeolianStepSummary, std::string> evolveColumnAeolian(
     const std::uint32_t substepCount =
         static_cast<std::uint32_t>(std::clamp(rawSubsteps, 1.0, static_cast<double>(maximumAeolianSubstepCount)));
     const double substepDurationSeconds = durationSeconds / static_cast<double>(substepCount);
+    planetColumns::ColumnMechanicalEnergyCapture mechanicalCapture(columns, workQueue);
 
     world::CompensatedSum totalTransportedMassSum{};
     std::uint32_t executedSubsteps = 0U;
@@ -149,6 +151,7 @@ std::expected<ColumnAeolianStepSummary, std::string> evolveColumnAeolian(
 
     summary.transportSubsteps = executedSubsteps;
     summary.transportedCrustMassKilograms = world::combined(totalTransportedMassSum);
+    planetColumns::reconcileColumnMechanicalEnergy(columns, mechanicalCapture, workQueue);
     return summary;
 }
 

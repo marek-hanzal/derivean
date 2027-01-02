@@ -6,6 +6,7 @@
 #include "column-tectonics/fn/EvaluateMetallicDiapirSegregation.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnHydration.hpp"
+#include "planet-columns/fn/ColumnMechanicalEnergy.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
@@ -70,6 +71,7 @@ void advectAndDifferentiateCrustalColumnsWithWorkspace(
     if (cellCount == 0U || substepCount == 0U) {
         return;
     }
+    planetColumns::ColumnMechanicalEnergyCapture mechanicalCapture(columns, workQueue);
 
     const std::size_t cellChunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
     const std::size_t edgeChunkSize = planetColumns::chooseDeterministicEdgeChunkSize(edgeCount);
@@ -191,6 +193,7 @@ void advectAndDifferentiateCrustalColumnsWithWorkspace(
                                                                                  endIndex);
             });
     }
+    planetColumns::reconcileColumnMechanicalEnergy(columns, mechanicalCapture, workQueue);
 }
 
 void advectAndDifferentiateCrustalColumns(planetColumns::PlanetColumns& columns,

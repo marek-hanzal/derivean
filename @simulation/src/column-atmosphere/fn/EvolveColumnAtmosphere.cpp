@@ -7,6 +7,7 @@
 #include "column-atmosphere/fn/DistributeSpatialCrustCarbonate.hpp"
 #include "column-atmosphere/fn/EvolveColumnAtmosphereInternal.hpp"
 #include "column-hydrosphere/fn/SpatialSurfaceWaterBalance.hpp"
+#include "planet-columns/fn/ColumnMechanicalEnergy.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -31,6 +32,7 @@ std::expected<ColumnAtmosphereStepSummary, std::string> evolveColumnAtmosphere(
     if (!columns.parameters.enableAtmosphere) {
         return summary;
     }
+    planetColumns::ColumnMechanicalEnergyCapture mechanicalCapture(columns, workQueue);
 
     auto& atmosphere = columns.atmosphere;
     GlobalColumnSurfaceSummary workingSurface = summarizeGlobalSurfaceColumns(columns, workQueue);
@@ -91,6 +93,7 @@ std::expected<ColumnAtmosphereStepSummary, std::string> evolveColumnAtmosphere(
                                   workingSurface.totalSurfaceAreaSquareMeters,
                                   workingSurface.meanSurfaceTemperatureKelvin, workingSurface.meanBareBondAlbedo,
                                   workingSurface.totalSpatialSurfaceWaterMassKilograms);
+    planetColumns::reconcileColumnMechanicalEnergy(columns, mechanicalCapture, workQueue);
     return summary;
 }
 
@@ -98,6 +101,7 @@ double closeSurfaceWaterVaporEquilibrium(planetColumns::PlanetColumns& columns, 
     if (!columns.grid || columns.columnCount() == 0U || !columns.parameters.enableAtmosphere) {
         return 0.0;
     }
+    planetColumns::ColumnMechanicalEnergyCapture mechanicalCapture(columns, workQueue);
     GlobalColumnSurfaceSummary workingSurface = summarizeGlobalSurfaceColumns(columns, workQueue);
     const double gravityMetersPerSecondSquared = std::max(columns.parameters.surfaceGravityMetersPerSecondSquared, 0.1);
     ColumnAtmosphereStepSummary phaseSummary{};
@@ -107,6 +111,7 @@ double closeSurfaceWaterVaporEquilibrium(planetColumns::PlanetColumns& columns, 
                                   workingSurface.totalSurfaceAreaSquareMeters,
                                   workingSurface.meanSurfaceTemperatureKelvin, workingSurface.meanBareBondAlbedo,
                                   workingSurface.totalSpatialSurfaceWaterMassKilograms);
+    planetColumns::reconcileColumnMechanicalEnergy(columns, mechanicalCapture, workQueue);
     return std::max(0.0, -phaseSummary.condensedWaterMassChangeKilograms);
 }
 

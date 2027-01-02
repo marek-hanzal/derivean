@@ -25,6 +25,9 @@ struct CompensatedBalanceAccumulator {
     world::CompensatedSum weightedSeaIceSolidAngle{};
     world::CompensatedSum mantleEnergy{};
     world::CompensatedSum crustEnergy{};
+    world::CompensatedSum lithosphericGravitationalPotentialEnergy{};
+    world::CompensatedSum lithosphericKineticEnergy{};
+    world::CompensatedSum mantleKineticEnergy{};
     world::CompensatedSum weightedSurfaceTemperature{};
     world::CompensatedSum weightedMantleTemperature{};
     world::CompensatedSum totalAbsoluteBasalHeatPowerWatts{};

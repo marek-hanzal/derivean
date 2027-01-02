@@ -603,9 +603,8 @@ void checkUpliftedFossilPreservationAndCoupledConservation(int& failures) {
                                      (balanceAfter->cumulativeEscapedAtmosphericEnergyJoules -
                                       balanceBefore->cumulativeEscapedAtmosphericEnergyJoules);
     const double energyDrift =
-        std::abs((balanceAfter->totalInternalEnergyJoules - balanceBefore->totalInternalEnergyJoules) -
-                 energyBudgetDelta) /
-        std::max(balanceBefore->totalInternalEnergyJoules, 1.0);
+        std::abs((balanceAfter->totalEnergyJoules - balanceBefore->totalEnergyJoules) - energyBudgetDelta) /
+        std::max(balanceBefore->totalEnergyJoules, 1.0);
     if (currentTest.verbose) {
         std::printf("  [Coupled Reef Conservation] carbonDrift=%.2e oxygenDrift=%.2e massDrift=%.2e energyDrift=%.2e "
                     "bioSum=%.3e\n",

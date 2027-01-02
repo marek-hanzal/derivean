@@ -89,9 +89,8 @@ void assignMantleLockInColumn(planetColumns::PlanetColumns& columns, std::uint32
                                                 const planetColumns::PlanetColumnBalance& initialBalance,
                                                 double& relativeEnergyDriftOut) {
     const auto finalBalance = planetColumns::computePlanetColumnBalance(parallelColumns);
-    relativeEnergyDriftOut =
-        std::abs(finalBalance.mantleInternalEnergyJoules - initialBalance.mantleInternalEnergyJoules) /
-        std::max(initialBalance.mantleInternalEnergyJoules, 1.0);
+    relativeEnergyDriftOut = std::abs(finalBalance.totalEnergyJoules - initialBalance.totalEnergyJoules) /
+                             std::max(initialBalance.totalEnergyJoules, 1.0);
     return relativeEnergyDriftOut < 1.0e-13 && std::memcmp(parallelColumns.mantleInternalEnergyJoules.data(),
                                                            serialColumns.mantleInternalEnergyJoules.data(),
                                                            parallelColumns.columnCount() * sizeof(double)) == 0;

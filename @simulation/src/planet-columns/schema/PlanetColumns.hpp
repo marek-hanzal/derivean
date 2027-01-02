@@ -115,13 +115,21 @@ struct PlanetColumns {
     // --- Authoritative Conserved Volatile & Atmospheric Gas State ---
     atmosphereState::PlanetAtmosphereState atmosphere{};
 
-    // --- Cumulative External & Radiogenic Mass/Energy/Momentum Ledger (exact step balance closure) ---
+    // --- Cumulative External, Radiogenic & Mechanical-Work Mass/Energy/Momentum Ledger (exact step closure) ---
+    double elapsedSeconds = 0.0;
+    double mantleMechanicalDissipationRemainderJoules = 0.0;
     double cumulativeRadiatedEnergyJoules = 0.0;
     double cumulativeRadiatedEnergyCompensationJoules = 0.0;
     double cumulativeSolarInputEnergyJoules = 0.0;
     double cumulativeSolarInputEnergyCompensationJoules = 0.0;
     double cumulativeRadiogenicHeatJoules = 0.0;
     double cumulativeRadiogenicHeatCompensationJoules = 0.0;
+    double cumulativeMechanicalToInternalWorkJoules = 0.0;
+    double cumulativeMechanicalToInternalWorkCompensationJoules = 0.0;
+    double cumulativeViscousMechanicalDissipationJoules = 0.0;
+    double cumulativeViscousMechanicalDissipationCompensationJoules = 0.0;
+    double cumulativeBuoyancyMechanicalWorkJoules = 0.0;
+    double cumulativeBuoyancyMechanicalWorkCompensationJoules = 0.0;
     double cumulativeSegregatedCoreIronMassKilograms = 0.0;
     double cumulativeSegregatedCoreIronMassCompensationKilograms = 0.0;
     BolideConservationLedger bolideLedger{};

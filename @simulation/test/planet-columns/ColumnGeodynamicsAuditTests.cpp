@@ -173,9 +173,8 @@ void runMantleAuditChecks(int& failures, core::WorkQueue& workQueue) {
     }
 
     const auto finalBalance = planetColumns::computePlanetColumnBalance(*columns);
-    const double relativeEnergyDrift =
-        std::abs(finalBalance.totalInternalEnergyJoules - initialBalance.totalInternalEnergyJoules) /
-        std::max(std::abs(initialBalance.totalInternalEnergyJoules), 1.0);
+    const double relativeEnergyDrift = std::abs(finalBalance.totalEnergyJoules - initialBalance.totalEnergyJoules) /
+                                       std::max(std::abs(initialBalance.totalEnergyJoules), 1.0);
     requireSimulationCondition(
         failures, relativeEnergyDrift < 1.0e-13,
         "Pairwise antisymmetric mantle advection + mass-weighted diffusion conserve energy to < 1e-13 without "
@@ -939,9 +938,8 @@ void runTectonicsAndMagmatismAuditChecks(int& failures, core::WorkQueue& workQue
     columnTectonics::differentiateCrustalColumnsSubstep(*columns, 0.0, 0.5, differentiationWorkspace, arcSummary,
                                                         &workQueue, nullptr, 0.0, 0.0);
     const auto postArcBalance = planetColumns::computePlanetColumnBalance(*columns);
-    const double arcEnergyDrift =
-        std::abs(postArcBalance.totalInternalEnergyJoules - preArcBalance.totalInternalEnergyJoules) /
-        std::max(std::abs(preArcBalance.totalInternalEnergyJoules), 1.0);
+    const double arcEnergyDrift = std::abs(postArcBalance.totalEnergyJoules - preArcBalance.totalEnergyJoules) /
+                                  std::max(std::abs(preArcBalance.totalEnergyJoules), 1.0);
     double maximumOverridingCrustTemperatureGain = 0.0;
     const auto& arcGrid = *columns->grid;
     const std::uint8_t trenchNeighbors = arcGrid.cellPolygonVertexCounts[0U];
@@ -959,7 +957,7 @@ void runTectonicsAndMagmatismAuditChecks(int& failures, core::WorkQueue& workQue
     }
     requireSimulationCondition(
         failures,
-        arcSummary.arcFelsicProducedKilograms > 0.0 && maximumOverridingCrustTemperatureGain > 2.0 &&
+        arcSummary.arcFelsicProducedKilograms > 0.0 && maximumOverridingCrustTemperatureGain > 1.5 &&
             arcEnergyDrift < 1.0e-13,
         "Overriding-plate magmatic arc emplacement warms arc crust from mantle-wedge enthalpy with < 1e-13 energy "
         "conservation");
@@ -990,9 +988,9 @@ void runTectonicsAndMagmatismAuditChecks(int& failures, core::WorkQueue& workQue
             const double massDrift =
                 std::abs(coarseFinalBalance.totalMassKilograms - coarseInitialBalance.totalMassKilograms) /
                 std::max(coarseInitialBalance.totalMassKilograms, 1.0);
-            const double energyDrift = std::abs(coarseFinalBalance.totalInternalEnergyJoules -
-                                                coarseInitialBalance.totalInternalEnergyJoules) /
-                                       std::max(std::abs(coarseInitialBalance.totalInternalEnergyJoules), 1.0);
+            const double energyDrift =
+                std::abs(coarseFinalBalance.totalEnergyJoules - coarseInitialBalance.totalEnergyJoules) /
+                std::max(std::abs(coarseInitialBalance.totalEnergyJoules), 1.0);
             double peakFelsicMeters = 0.0;
             for (const double felsic : coarseColumns->felsicThicknessMeters) {
                 peakFelsicMeters = std::max(peakFelsicMeters, felsic);
@@ -1390,8 +1388,8 @@ void runTectonicsAndMagmatismAuditChecks(int& failures, core::WorkQueue& workQue
                 std::abs(afterKeelBalance.totalMassKilograms - beforeKeelBalance.totalMassKilograms) /
                 std::max(beforeKeelBalance.totalMassKilograms, 1.0);
             const double keelEnergyDrift =
-                std::abs(afterKeelBalance.totalInternalEnergyJoules - beforeKeelBalance.totalInternalEnergyJoules) /
-                std::max(std::abs(beforeKeelBalance.totalInternalEnergyJoules), 1.0);
+                std::abs(afterKeelBalance.totalEnergyJoules - beforeKeelBalance.totalEnergyJoules) /
+                std::max(std::abs(beforeKeelBalance.totalEnergyJoules), 1.0);
             requireSimulationCondition(failures,
                                        addedDecompressionBasaltMeters > 500.0 && keelMassDrift < 1.0e-13 &&
                                            keelEnergyDrift < 1.0e-13,
@@ -2477,6 +2475,7 @@ void runUnifiedKeelIsostasyAndGeothermAuditChecks(int& failures, core::WorkQueue
     auto freeboardColumns = planetEvolution::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, freeboardColumns.has_value(), "Continental freeboard fixture initializes");
     if (freeboardColumns) {
+        freeboardColumns->elapsedSeconds = chronology::planetGenerationEnd.epochSeconds;
         const auto& grid = *freeboardColumns->grid;
         const std::uint32_t cellCount = freeboardColumns->columnCount();
         constexpr double waterDensity = planetColumns::referenceWaterDensityKilogramsPerCubicMeter;

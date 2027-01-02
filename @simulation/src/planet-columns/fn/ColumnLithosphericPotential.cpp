@@ -15,27 +15,35 @@ struct ConductiveLidBalance {
     double realizedKeelNeutralizationNewtonsPerMeter = 0.0;
 };
 
-// Jordan (1975, 1978, 1988) isopycnic sub-Moho keel neutralization of the conductive thermal lid deficit: places the
-// chemically depleted harzburgite keel (60 kg/m^3; Lee, Luffi & Chin 2011) strictly below the Moho inside [H_crust,
-// H_L] with exact depth-integrated buoyancy moment, neutralizing conductive lid deficit smoothly without reversing sign
-// (craton U_GPE varies by < 0.2% across 80..200 km keel growth while preserving full Kaus GPE stiffness). Shared
-// identically by lithospheric GPE and Kaus GPE stiffness.
+// Jordan (1975, 1978, 1988) isopycnic sub-Moho keel neutralization of the conductive + radiogenic thermal lid deficit
+// (Jaupart & Mareschal 2003; Lachenbruch & Morgan 1990; Lee, Luffi & Chin 2011): integrates the exact depth moment
+//   U_lid = (1/6) * rho_m * g * alpha_m * [DeltaT * H_L^2 - DeltaT_rad * (H_L^2 - 0.5 * H_f^2)]
+// matching ColumnGeotherm.hpp and ColumnIsostasy.hpp identically, and places the chemically depleted harzburgite keel
+// (60 kg/m^3) strictly below the Moho inside [H_crust, H_L] without reversing sign. Shared identically by lithospheric
+// GPE, Kaus GPE stiffness, and authoritative total mechanical energy balance.
 [[nodiscard]] ConductiveLidBalance computeConductiveLidBalanceForStratifiedCrust(
     const PlanetColumns& columns, std::uint32_t columnIndex, double totalCrustThicknessMeters,
-    double totalCrustMassPerAreaKilogramsPerSquareMeter) noexcept {
+    double totalCrustMassPerAreaKilogramsPerSquareMeter, double felsicThicknessMeters, double basaltThicknessMeters,
+    double crustalThermalResistanceSquareMeterKelvinPerWatt, double elapsedSeconds) noexcept {
     constexpr double mantleDensity = referenceMantleDensityKilogramsPerCubicMeter;
     constexpr double thermalExpansionCoefficient = mantleThermalExpansionCoefficientPerKelvin;
     const double gravity = columns.parameters.surfaceGravityMetersPerSecondSquared;
-    const double coolingContrast =
-        std::max(0.0, columns.mantleTemperatureKelvin[columnIndex] - columns.surfaceTemperatureKelvin[columnIndex]);
     const double crustThickness = std::max(0.0, totalCrustThicknessMeters);
     const auto lithosphereGeometry =
         computeColumnLithosphereGeometryForCrustThickness(columns, columnIndex, crustThickness);
-    const double lithosphereThickness = lithosphereGeometry.thermalLithosphereThicknessMeters;
+    const auto thermalProfile = computeColumnSubMohoThermalProfileForDimensions(
+        columns.surfaceTemperatureKelvin[columnIndex], columns.mantleTemperatureKelvin[columnIndex], crustThickness,
+        lithosphereGeometry.thermalLithosphereThicknessMeters, lithosphereGeometry.effectiveSubMohoKeelThicknessMeters,
+        felsicThicknessMeters, basaltThicknessMeters, crustalThermalResistanceSquareMeterKelvinPerWatt, elapsedSeconds);
+    const double lithosphereThickness = thermalProfile.thermalLithosphereThicknessMeters;
+    const double effectiveFelsicInLid = thermalProfile.effectiveFelsicInLidThicknessMeters;
+    const double lithosphereSquared = lithosphereThickness * lithosphereThickness;
     const double conductiveLidDeficit = (1.0 / 6.0) * mantleDensity * gravity * thermalExpansionCoefficient *
-                                        coolingContrast * lithosphereThickness * lithosphereThickness;
+                                        (thermalProfile.coolingContrastKelvin * lithosphereSquared -
+                                         thermalProfile.radiogenicTemperatureRiseKelvin *
+                                             (lithosphereSquared - 0.5 * effectiveFelsicInLid * effectiveFelsicInLid));
     const double keelDeficit = cratonicKeelDensityDeficitKilogramsPerCubicMeter;
-    const double effectiveKeelDepthMeters = lithosphereGeometry.effectiveSubMohoKeelThicknessMeters;
+    const double effectiveKeelDepthMeters = thermalProfile.effectiveSubMohoKeelThicknessMeters;
     const double crustRootDepthMeters = std::max(0.0, totalCrustMassPerAreaKilogramsPerSquareMeter) / mantleDensity;
     const double rawKeelNeutralization =
         gravity * keelDeficit * effectiveKeelDepthMeters *
@@ -71,13 +79,15 @@ struct ConductiveLidBalance {
     return -lidBalance.netConductiveLidDeficitNewtonsPerMeter + crustalPotential;
 }
 
-} // namespace
+struct ColumnLithosphericPotentialTerms {
+    double plumePotentialNewtonsPerMeter = 0.0;
+    double plumeThermalPressureSensitivityNewtonsPerMeterKelvin = 0.0;
+    double crustAndLidPotentialNewtonsPerMeter = 0.0;
+};
 
-ColumnLithosphericGpeComponents computeColumnLithosphericGpeComponents(const PlanetColumns& columns,
-                                                                       std::uint32_t columnIndex,
-                                                                       double referenceMantleTemperatureKelvin,
-                                                                       double elapsedSeconds,
-                                                                       double planetaryHydrationFraction) noexcept {
+[[nodiscard]] ColumnLithosphericPotentialTerms computeColumnLithosphericPotentialTerms(
+    const PlanetColumns& columns, std::uint32_t columnIndex, double referenceMantleTemperatureKelvin,
+    double resolvedElapsedSeconds) noexcept {
     constexpr double mantleDensity = referenceMantleDensityKilogramsPerCubicMeter;
     constexpr double thermalExpansionCoefficient = mantleThermalExpansionCoefficientPerKelvin;
     const double gravity = columns.parameters.surfaceGravityMetersPerSecondSquared;
@@ -87,8 +97,13 @@ ColumnLithosphericGpeComponents computeColumnLithosphericGpeComponents(const Pla
     const double totalCrustThickness = columns.crustalTotalThicknessMeters[columnIndex];
     const double totalCrustMassPerArea = columns.crustalTotalMassPerAreaKilogramsPerSquareMeter[columnIndex];
     const double hydrostaticMoment = columns.crustalHydrostaticMomentKilogramsPerMeter[columnIndex];
-    const auto lidBalance =
-        computeConductiveLidBalanceForStratifiedCrust(columns, columnIndex, totalCrustThickness, totalCrustMassPerArea);
+    const double crustalThermalResistance =
+        columnIndex < columns.crustalThermalResistanceSquareMeterKelvinPerWatt.size()
+            ? columns.crustalThermalResistanceSquareMeterKelvinPerWatt[columnIndex]
+            : 0.0;
+    const auto lidBalance = computeConductiveLidBalanceForStratifiedCrust(
+        columns, columnIndex, totalCrustThickness, totalCrustMassPerArea, felsicThickness, basaltThickness,
+        crustalThermalResistance, resolvedElapsedSeconds);
 
     // Exact depth-integrated Pratt lithospheric mantle thermal pressure anomaly Delta P(z) = rho_m g alpha (Z_c - z) *
     // (T_m - T_ref) across the load-bearing lithosphere [0, H_L] (with H_L = min(lithosphereThickness, Z_c)):
@@ -98,19 +113,37 @@ ColumnLithosphericGpeComponents computeColumnLithosphericGpeComponents(const Pla
     const double plumeThermalPressureSensitivity =
         mantleDensity * gravity * thermalExpansionCoefficient *
         (isostaticCompensationDepthMeters * lithosphereThickness - 0.5 * lithosphereThickness * lithosphereThickness);
-    const double plumeLithospherePotential =
-        plumeThermalPressureSensitivity * (mantleTemperature - referenceMantleTemperatureKelvin);
-    const double crustAndLidPotential = computeColumnCrustalAndLidPotentialNewtonsPerMeter(
-        columns, lidBalance, totalCrustMassPerArea, hydrostaticMoment);
+    return ColumnLithosphericPotentialTerms{
+        .plumePotentialNewtonsPerMeter =
+            plumeThermalPressureSensitivity * (mantleTemperature - referenceMantleTemperatureKelvin),
+        .plumeThermalPressureSensitivityNewtonsPerMeterKelvin = plumeThermalPressureSensitivity,
+        .crustAndLidPotentialNewtonsPerMeter = computeColumnCrustalAndLidPotentialNewtonsPerMeter(
+            columns, lidBalance, totalCrustMassPerArea, hydrostaticMoment),
+    };
+}
+
+} // namespace
+
+ColumnLithosphericGpeComponents computeColumnLithosphericGpeComponents(const PlanetColumns& columns,
+                                                                       std::uint32_t columnIndex,
+                                                                       double referenceMantleTemperatureKelvin,
+                                                                       double elapsedSeconds,
+                                                                       double planetaryHydrationFraction) noexcept {
+    const double resolvedElapsedSeconds = elapsedSeconds < 0.0 ? columns.elapsedSeconds : elapsedSeconds;
+    const auto potentialTerms = computeColumnLithosphericPotentialTerms(
+        columns, columnIndex, referenceMantleTemperatureKelvin, resolvedElapsedSeconds);
+    const double basaltThickness = columns.basaltThicknessMeters[columnIndex];
+    const double felsicThickness = columns.felsicThicknessMeters[columnIndex];
     const double supportForce =
         felsicThickness > 1.0
             ? computeContinentalLithosphereSupportForThicknesses(columns, columnIndex, basaltThickness, felsicThickness,
-                                                                 elapsedSeconds, planetaryHydrationFraction)
+                                                                 resolvedElapsedSeconds, planetaryHydrationFraction)
             : 0.0;
     return ColumnLithosphericGpeComponents{
-        .plumeGpeNewtonsPerMeter = plumeLithospherePotential,
-        .plumeThermalPressureSensitivityNewtonsPerMeterKelvin = plumeThermalPressureSensitivity,
-        .crustAndLidGpeNewtonsPerMeter = crustAndLidPotential,
+        .plumeGpeNewtonsPerMeter = potentialTerms.plumePotentialNewtonsPerMeter,
+        .plumeThermalPressureSensitivityNewtonsPerMeterKelvin =
+            potentialTerms.plumeThermalPressureSensitivityNewtonsPerMeterKelvin,
+        .crustAndLidGpeNewtonsPerMeter = potentialTerms.crustAndLidPotentialNewtonsPerMeter,
         .continentalSupportForceNewtonsPerMeter = supportForce,
     };
 }
@@ -123,11 +156,29 @@ double computeColumnLithosphericGpeNewtonsPerMeter(const PlanetColumns& columns,
     return components.plumeGpeNewtonsPerMeter + components.crustAndLidGpeNewtonsPerMeter;
 }
 
-double computeColumnCrustalGpeStiffnessNewtonsPerMeter(const PlanetColumns& columns,
-                                                       std::uint32_t columnIndex) noexcept {
+double computeColumnLithosphericGravitationalPotentialEnergyPerSquareMeter(const PlanetColumns& columns,
+                                                                           std::uint32_t columnIndex,
+                                                                           double elapsedSeconds) noexcept {
+    constexpr double referenceMantleTemperatureKelvin =
+        thermodynamics::forsteriteEquationOfState.solidReferenceTemperatureKelvin;
+    const double resolvedElapsedSeconds = elapsedSeconds < 0.0 ? columns.elapsedSeconds : elapsedSeconds;
+    const auto potentialTerms = computeColumnLithosphericPotentialTerms(
+        columns, columnIndex, referenceMantleTemperatureKelvin, resolvedElapsedSeconds);
+    return potentialTerms.plumePotentialNewtonsPerMeter + potentialTerms.crustAndLidPotentialNewtonsPerMeter;
+}
+
+double computeColumnCrustalGpeStiffnessNewtonsPerMeter(const PlanetColumns& columns, std::uint32_t columnIndex,
+                                                       double elapsedSeconds) noexcept {
+    const double resolvedElapsedSeconds = elapsedSeconds < 0.0 ? columns.elapsedSeconds : elapsedSeconds;
+    const double basaltThickness = columns.basaltThicknessMeters[columnIndex];
+    const double felsicThickness = columns.felsicThicknessMeters[columnIndex];
     const double totalCrustThickness = columns.crustalTotalThicknessMeters[columnIndex];
     const double totalCrustMassPerArea = columns.crustalTotalMassPerAreaKilogramsPerSquareMeter[columnIndex];
     const double hydrostaticMoment = columns.crustalHydrostaticMomentKilogramsPerMeter[columnIndex];
+    const double crustalThermalResistance =
+        columnIndex < columns.crustalThermalResistanceSquareMeterKelvinPerWatt.size()
+            ? columns.crustalThermalResistanceSquareMeterKelvinPerWatt[columnIndex]
+            : 0.0;
     if (!(totalCrustThickness > 0.0) || !(totalCrustMassPerArea > 0.0)) {
         return 0.0;
     }
@@ -135,9 +186,13 @@ double computeColumnCrustalGpeStiffnessNewtonsPerMeter(const PlanetColumns& colu
     const double upperScale = 1.0 + relativePerturbation;
     const double lowerScale = 1.0 - relativePerturbation;
     const auto upperLidBalance = computeConductiveLidBalanceForStratifiedCrust(
-        columns, columnIndex, totalCrustThickness * upperScale, totalCrustMassPerArea * upperScale);
+        columns, columnIndex, totalCrustThickness * upperScale, totalCrustMassPerArea * upperScale,
+        felsicThickness * upperScale, basaltThickness * upperScale, crustalThermalResistance * upperScale,
+        resolvedElapsedSeconds);
     const auto lowerLidBalance = computeConductiveLidBalanceForStratifiedCrust(
-        columns, columnIndex, totalCrustThickness * lowerScale, totalCrustMassPerArea * lowerScale);
+        columns, columnIndex, totalCrustThickness * lowerScale, totalCrustMassPerArea * lowerScale,
+        felsicThickness * lowerScale, basaltThickness * lowerScale, crustalThermalResistance * lowerScale,
+        resolvedElapsedSeconds);
     const double upperPotential = computeColumnCrustalAndLidPotentialNewtonsPerMeter(
         columns, upperLidBalance, totalCrustMassPerArea * upperScale, hydrostaticMoment * upperScale * upperScale);
     const double lowerPotential = computeColumnCrustalAndLidPotentialNewtonsPerMeter(

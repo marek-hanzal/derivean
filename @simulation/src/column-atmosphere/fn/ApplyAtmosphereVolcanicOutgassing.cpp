@@ -1,6 +1,7 @@
 #include "column-atmosphere/fn/EvolveColumnAtmosphereInternal.hpp"
 
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
+#include "column-atmosphere/fn/DeepMantleWaterStorageCapacity.hpp"
 #include "column-atmosphere/fn/MagmaOceanVolatileEquilibrium.hpp"
 
 #include <algorithm>
@@ -98,12 +99,12 @@ AtmosphereOutgassingStepResult applyAtmosphereMagmaOceanAndVolcanicOutgassing(
             atmosphere.condensedSurfaceWaterMassKilograms + workingSurface.totalSpatialSurfaceWaterMassKilograms;
         const double totalWater = atmosphere.mantleWaterMassKilograms + atmosphere.atmosphericWaterVaporMassKilograms +
                                   totalCondensedSurfaceWater + workingSurface.totalCrustalPoreFluidMassKilograms;
-        // Deep lower-mantle / transition-zone hydrous mineral storage inaccessible to shallow upper-mantle MORB/arc
-        // degassing (~24% of bulk accessible H2O, balancing secular surface ocean mass near ~1.0 EO on L4..L6;
-        // Hirschmann 2018; Pearson et al. 2014).
-        constexpr double lowerMantleInaccessibleWaterRetentionFraction = 0.21;
-        const double accessibleUpperMantleWater = std::max(
-            0.0, atmosphere.mantleWaterMassKilograms - totalWater * lowerMantleInaccessibleWaterRetentionFraction);
+        // Temperature- and mantle-mass-dependent deep-mantle / transition-zone nominally anhydrous mineral storage
+        // inaccessible to shallow MORB/arc degassing (Dong et al. 2021; Bolfan-Casanova 2005; Hirschmann 2006, 2018).
+        const double inaccessibleDeepMantleWaterMassKilograms = computeDeepMantleInaccessibleWaterStorageMassKilograms(
+            workingSurface.totalMantleMassKilograms, totalWater, meanMantleTemperatureKelvin);
+        const double accessibleUpperMantleWater =
+            std::max(0.0, atmosphere.mantleWaterMassKilograms - inaccessibleDeepMantleWaterMassKilograms);
         const double outgassedWater =
             accessibleUpperMantleWater *
             (1.0 - std::exp(-meltFractionOfMantle *

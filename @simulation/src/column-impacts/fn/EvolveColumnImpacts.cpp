@@ -8,6 +8,7 @@
 #include "column-impacts/fn/ValidateColumnImpactCatalog.hpp"
 #include "crustal-impacts/fn/BolideImpactPhysics.hpp"
 #include "crustal-impacts/fn/GenerateBolideImpactStream.hpp"
+#include "planet-columns/fn/ColumnMechanicalEnergy.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
@@ -71,6 +72,7 @@ namespace {
         candidateStorage = columns;
     }
     planetColumns::PlanetColumns& targetColumns = needsTransactionalCandidate ? candidateStorage : columns;
+    planetColumns::ColumnMechanicalEnergyCapture mechanicalCapture(targetColumns, workQueue);
     auto& targetCatalog = targetColumns.impactCraters;
     targetCatalog.bombardmentSeed = targetColumns.parameters.seed;
     targetCatalog.referenceGravityMetersPerSecondSquared =
@@ -126,6 +128,7 @@ namespace {
             targetColumns.atmosphere, targetColumns.parameters.surfaceGravityMetersPerSecondSquared,
             std::clamp(finalMeanSurfaceTemperature, 50.0, 6000.0), 0.09, spatialSurfaceWaterMass);
     }
+    planetColumns::reconcileColumnMechanicalEnergy(targetColumns, mechanicalCapture, workQueue);
     if (needsTransactionalCandidate) {
         columns = std::move(candidateStorage);
         if (newlyCreatedOut != nullptr) {

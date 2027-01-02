@@ -15,6 +15,7 @@
 #include "column-hydrosphere/fn/RouteBasinFillSpillMerge.hpp"
 #include "column-hydrosphere/fn/SpatialSurfaceWaterBalance.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnMechanicalEnergy.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
 #include "scratch-memory/service/ThreadLocalVectorPool.hpp"
@@ -67,6 +68,7 @@ std::expected<ColumnHydrosphereStepSummary, std::string> evolveColumnHydrosphere
 
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
+    planetColumns::ColumnMechanicalEnergyCapture mechanicalCapture(columns, workQueue);
 
     // 1. Build routing bedrock elevations (unloading local Airy water depression when coupled Airy isostasy is active
     //    and adding Archimedes flotation height on grounded continental ice sheets).
@@ -130,6 +132,7 @@ std::expected<ColumnHydrosphereStepSummary, std::string> evolveColumnHydrosphere
                 surfaceSummary.totalSpatialSurfaceWaterMassKilograms);
         }
         summary.boiledWaterMassKilograms = forcingResult.boiledWaterMassKilograms;
+        planetColumns::reconcileColumnMechanicalEnergy(columns, mechanicalCapture, workQueue);
         return summary;
     }
 
@@ -239,6 +242,7 @@ std::expected<ColumnHydrosphereStepSummary, std::string> evolveColumnHydrosphere
     summary.evaporatedWaterMassKilograms = forcingResult.evaporatedWaterMassKilograms;
     summary.precipitatedWaterMassKilograms = forcingResult.precipitatedWaterMassKilograms;
     summary.boiledWaterMassKilograms = forcingResult.boiledWaterMassKilograms;
+    planetColumns::reconcileColumnMechanicalEnergy(columns, mechanicalCapture, workQueue);
     return summary;
 }
 

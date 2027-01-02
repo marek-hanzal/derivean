@@ -65,11 +65,27 @@ inline constexpr double subductionRecyclingTimescaleSeconds = 4.0e6 * chronology
 // represents ~12-18% of subducted oceanic basalt flux (~21 km^3/yr) at mature Cordilleran MASH margins.
 inline constexpr double primaryArcMeltToFelsicEfficiency = 0.95;
 inline constexpr double maximumSubductionArcFelsicConversionFraction = 0.20;
-// Hildreth & Moorbath (1988) MASH zone & Jagoutz & Kelemen (2015): intra-oceanic island arcs retain ~35% net buoyant
-// felsic-to-intermediate differentiate while continental-margin Cordilleran arcs (>= 8 km felsic) reach 100% yield.
-inline constexpr double intraOceanicArcFelsicFraction = 0.35;
-inline constexpr double continentalMashArcOnsetFelsicThicknessMeters = 1'500.0;
-inline constexpr double continentalMashArcFullFelsicThicknessMeters = 8'000.0;
+// Pressure-controlled overriding-crust magmatic arc differentiation (Jagoutz & Schmidt 2013, EPSL 371-372:177-190,
+// DOI 10.1016/j.epsl.2013.03.051; Kelemen & Behn 2016, Nature Geoscience 9:197-205, DOI 10.1038/ngeo2662; Alonso-Perez,
+// Muntener & Ulmer 2009, CMP 157:541-558, DOI 10.1007/s00410-008-0351-8; Chiaradia 2015, Sci. Rep. 5:8115; Farner &
+// Lee 2017, EPSL 470:96-107; Annen, Blundy & Sparks 2006, J. Petrol. 47:505-539; Hildreth & Moorbath 1988, CMP 98):
+//   - Low-pressure intra-oceanic island arcs (P_Moho <= 0.40 GPa, < ~14 km crust on Earth) lose ~67-70% of primary
+//     mantle-derived hydrous basaltic melt as dense lower-arc mafic/ultramafic cumulates, retaining ~33% net buoyant
+//     intermediate/felsic differentiate (Kohistan arc: 30% mass balance in Jagoutz & Schmidt 2013; 29% plutons / 36%
+//     lavas buoyant in Kelemen & Behn 2016).
+//   - Across the amphibole-to-garnet deep crustal hot-zone pressure transition [0.40, 0.80] GPa (~14-28 km crust on
+//     Earth, scaling automatically with planetary gravity), high-pressure hydrous fractionation and lower-crustal
+//     anatexis raise buoyant felsic yield smoothly to 100% of the Reymer & Schubert (1984) / Stern (2002) mature
+//     continental-arc addition budget.
+inline constexpr double lowPressureBuoyantArcDifferentiateFraction = 0.33;
+inline constexpr double mohoArcDifferentiationOnsetPressurePascals = 0.40e9;
+inline constexpr double mohoArcDifferentiationFullPressurePascals = 0.80e9;
+// Pre-existing fertile felsic crustal mass fraction required alongside deep-crustal Moho pressure (0.40-0.80 GPa) to
+// sustain an Annen et al. (2006) / Hildreth & Moorbath (1988) continental Deep Crustal Hot Zone (MASH) assimilation
+// regime; thick pure-mafic intra-oceanic arcs (such as 30-40 km Kohistan, Jagoutz & Schmidt 2013; or 25 km Archean
+// basaltic seafloor) carry zero fertile felsic crust and remain at the 0.33 buoyant intra-oceanic differentiate yield.
+inline constexpr double overridingCrustFertileFelsicOnsetMassFraction = 0.02;
+inline constexpr double overridingCrustFertileFelsicFullMassFraction = 0.15;
 inline constexpr double subductionWedgeMeltingPressurePascals = 2.5e9;
 inline constexpr double referenceSubductionWedgeWaterWeightPercent = 0.80;
 inline constexpr double trenchToArcMinimumDistanceMeters = 100'000.0;

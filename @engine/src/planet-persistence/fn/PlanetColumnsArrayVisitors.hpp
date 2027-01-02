@@ -90,9 +90,15 @@ template <typename ScalarVisitor>
     auto apply = [&](auto&... fields) {
         (void)((outcome = visitScalar(fields), outcome.has_value()) && ...);
     };
-    apply(columns.cumulativeRadiatedEnergyJoules, columns.cumulativeRadiatedEnergyCompensationJoules,
+    apply(columns.elapsedSeconds, columns.mantleMechanicalDissipationRemainderJoules,
+          columns.cumulativeRadiatedEnergyJoules, columns.cumulativeRadiatedEnergyCompensationJoules,
           columns.cumulativeSolarInputEnergyJoules, columns.cumulativeSolarInputEnergyCompensationJoules,
           columns.cumulativeRadiogenicHeatJoules, columns.cumulativeRadiogenicHeatCompensationJoules,
+          columns.cumulativeMechanicalToInternalWorkJoules,
+          columns.cumulativeMechanicalToInternalWorkCompensationJoules,
+          columns.cumulativeViscousMechanicalDissipationJoules,
+          columns.cumulativeViscousMechanicalDissipationCompensationJoules,
+          columns.cumulativeBuoyancyMechanicalWorkJoules, columns.cumulativeBuoyancyMechanicalWorkCompensationJoules,
           columns.cumulativeSegregatedCoreIronMassKilograms,
           columns.cumulativeSegregatedCoreIronMassCompensationKilograms);
     return outcome;

@@ -12,6 +12,7 @@
 #include "column-biosphere/fn/InternalTerrestrialBiosphereHelpers.hpp"
 #include "column-biosphere/fn/SampleBiosphereHabitability.hpp"
 #include "column-hydrosphere/schema/HydrosphereErosionClimateContext.hpp"
+#include "planet-columns/fn/ColumnMechanicalEnergy.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -62,6 +63,7 @@ std::expected<ColumnBiosphereStepSummary, std::string> evolveColumnBiosphere(pla
         !(forcing.climateContext != nullptr && forcing.climateContext->valid)) {
         return summary;
     }
+    planetColumns::ColumnMechanicalEnergyCapture mechanicalCapture(columns, workQueue);
 
     const double durationYears = durationSeconds / chronology::secondsPerJulianYear;
     const double gravityMetersPerSecondSquared = std::max(columns.parameters.surfaceGravityMetersPerSecondSquared, 0.1);
@@ -190,6 +192,7 @@ std::expected<ColumnBiosphereStepSummary, std::string> evolveColumnBiosphere(pla
     columnAtmosphere::refreshDerivedAtmosphereState(
         atmosphere, gravityMetersPerSecondSquared, surfaceAreaSquareMeters, workingSurface.meanSurfaceTemperatureKelvin,
         workingSurface.meanBareBondAlbedo, workingSurface.totalSpatialSurfaceWaterMassKilograms);
+    planetColumns::reconcileColumnMechanicalEnergy(columns, mechanicalCapture, workQueue);
     return summary;
 }
 

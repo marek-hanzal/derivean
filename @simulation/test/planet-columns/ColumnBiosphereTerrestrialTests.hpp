@@ -229,9 +229,9 @@ inline void checkHeimsathSoilPioneerBootstrapAndUltravioletGating(int& failures)
         std::abs(afterPostGreatOxidationEventBalance.totalConservedRedoxOxygenMassKilograms -
                  beforePostGreatOxidationEventBalance.totalConservedRedoxOxygenMassKilograms) /
         std::max(beforePostGreatOxidationEventBalance.totalConservedRedoxOxygenMassKilograms, 1.0);
-    const double energyDrift = std::abs(afterPostGreatOxidationEventBalance.totalInternalEnergyJoules -
-                                        beforePostGreatOxidationEventBalance.totalInternalEnergyJoules) /
-                               std::max(beforePostGreatOxidationEventBalance.totalInternalEnergyJoules, 1.0);
+    const double energyDrift = std::abs(afterPostGreatOxidationEventBalance.totalEnergyJoules -
+                                        beforePostGreatOxidationEventBalance.totalEnergyJoules) /
+                               std::max(beforePostGreatOxidationEventBalance.totalEnergyJoules, 1.0);
     requireSimulationCondition(
         failures,
         stepOne.has_value() && stepTwo.has_value() && validated.has_value() &&
@@ -479,9 +479,8 @@ inline void checkTectonicsAndBolideConservativeBiosphereTransfer(int& failures) 
                                        std::max(beforeTectonics.totalConservedRedoxOxygenMassKilograms, 1.0);
     const double tectonicMassDrift = std::abs(afterTectonics.totalMassKilograms - beforeTectonics.totalMassKilograms) /
                                      std::max(beforeTectonics.totalMassKilograms, 1.0);
-    const double tectonicEnergyDrift =
-        std::abs(afterTectonics.totalInternalEnergyJoules - beforeTectonics.totalInternalEnergyJoules) /
-        std::max(beforeTectonics.totalInternalEnergyJoules, 1.0);
+    const double tectonicEnergyDrift = std::abs(afterTectonics.totalEnergyJoules - beforeTectonics.totalEnergyJoules) /
+                                       std::max(beforeTectonics.totalEnergyJoules, 1.0);
     requireSimulationCondition(
         failures,
         tectonicsResult.has_value() && validatedTectonics.has_value() && tectonicCarbonDrift < 1.0e-13 &&

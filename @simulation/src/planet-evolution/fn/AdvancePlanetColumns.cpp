@@ -1,4 +1,4 @@
-// Cohesive root planetary evolution step driver (280 lines): manages recycled in-place buffer advancement, coupled
+// Cohesive root planetary evolution step driver (288 lines): manages recycled in-place buffer advancement, coupled
 // multi-substep orchestration, and full-interval conservation closure with atomic rollback on violation.
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
 
@@ -10,6 +10,7 @@
 #include "column-mantle/fn/EvolveColumnMantle.hpp"
 #include "column-tectonics/fn/EvolveColumnTectonics.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
+#include "planet-columns/fn/ColumnMechanicalEnergy.hpp"
 #include "planet-columns/fn/CopyPlanetColumns.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 #include "planet-evolution/fn/AdvancePlanetColumnsHelpers.hpp"
@@ -228,6 +229,13 @@ std::expected<void, std::string> advancePlanetColumnsInto(const planetColumns::P
                 activeBedrockRetentionFactor, inputs, scratch, result);
             !finalFlexureAndHydrosphere) {
             return std::unexpected(std::move(finalFlexureAndHydrosphere.error()));
+        }
+
+        const double substepEndSeconds = substepEnd.toDouble();
+        if (result.columns.elapsedSeconds < substepEndSeconds) {
+            planetColumns::ColumnMechanicalEnergyCapture elapsedAdvanceCapture(result.columns, inputs.workQueue);
+            result.columns.elapsedSeconds = substepEndSeconds;
+            planetColumns::reconcileColumnMechanicalEnergy(result.columns, elapsedAdvanceCapture, inputs.workQueue);
         }
 
         // Verify each physically distinct sub-interval individually before opposite errors across substeps can cancel.

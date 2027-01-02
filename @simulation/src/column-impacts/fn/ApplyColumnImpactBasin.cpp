@@ -6,6 +6,7 @@
 #include "crustal-impacts/fn/EvaluateAftermathHarmonics.hpp"
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
 #include "crustal-impacts/schema/ImpactCraterRecord.hpp"
+#include "planet-columns/fn/ColumnMechanicalEnergy.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
 #include <algorithm>
@@ -63,6 +64,7 @@ std::expected<void, std::string> applyBolideImpactToColumns(
     if (!(response.deliveredKineticEnergyJoules > 0.0) && !(response.accretedMassKilograms > 0.0)) {
         return {};
     }
+    planetColumns::ColumnMechanicalEnergyCapture mechanicalCapture(columns);
 
     const double planetRadiusMeters = columns.parameters.referenceRadiusMeters;
     const double initialCarbonDioxideMassKilograms = columns.atmosphere.atmosphericCarbonDioxideMassKilograms;
@@ -102,6 +104,7 @@ std::expected<void, std::string> applyBolideImpactToColumns(
                                                 accretion.solidAccretedMassKilograms,
                                                 accretion.solidIncomingEnthalpyJoules);
         }
+        planetColumns::reconcileColumnMechanicalEnergy(columns, mechanicalCapture);
         return {};
     }
 
@@ -119,6 +122,7 @@ std::expected<void, std::string> applyBolideImpactToColumns(
         depositShockHeatConservativelyOnCell(columns, hostCell, groundPartition.totalGroundThermalizedJoules,
                                              response.projectileDiameterMeters * 4.0);
         markAtmosphereMutatedIfRedoxChanged();
+        planetColumns::reconcileColumnMechanicalEnergy(columns, mechanicalCapture);
         return {};
     }
 
@@ -137,6 +141,7 @@ std::expected<void, std::string> applyBolideImpactToColumns(
         depositShockHeatConservativelyOnCell(columns, hostCell, groundPartition.totalGroundThermalizedJoules,
                                              response.projectileDiameterMeters * 4.0);
         markAtmosphereMutatedIfRedoxChanged();
+        planetColumns::reconcileColumnMechanicalEnergy(columns, mechanicalCapture);
         return {};
     }
 
@@ -232,6 +237,7 @@ std::expected<void, std::string> applyBolideImpactToColumns(
     applyGiantImpactPlateCracking(columns, hostCell, bolide, response, characteristicCellSpacingMeters, workspace,
                                   summaryInOut);
     markAtmosphereMutatedIfRedoxChanged();
+    planetColumns::reconcileColumnMechanicalEnergy(columns, mechanicalCapture);
     return {};
 }
 
