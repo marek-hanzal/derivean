@@ -5,7 +5,6 @@
 #include "astronomy/schema/PlanetSkyAstronomyState.hpp"
 #include "astronomy/solar/constant/NominalSolarRadius.hpp"
 #include "chronology/constant/JulianTime.hpp"
-#include "coronal-density-texture/constant/PredictiveScienceCoronaVolume.hpp"
 #include "lighting/fn/AtmosphericOpticalDepth.hpp"
 #include "lunar-eclipse/schema/LunarEclipseKind.hpp"
 #include "lunar-observation/schema/LunarObservation.hpp"
@@ -39,7 +38,7 @@ SpaceSkyLayout buildPlanetSpaceSkyLayout(
     const float irradianceScale = static_cast<float>(
         computeAuthoritativeSolarIrradianceScale(astronomy.referenceSolarIrradianceWattsPerSquareMeter));
     SolarOpticsLayout solarOptics{};
-    solarOptics.maximumCoronaRadiusAndSolarRadiusMeters.y = static_cast<float>(nominalSolarRadiusMeters);
+    solarOptics.coronaPositiveLongitudeAndSolarRadiusMeters.w = static_cast<float>(nominalSolarRadiusMeters);
     // Normalize the linear limb law to the same irradiance reference as the terrain.
     // The projected disk solid angle at one AU gives the center radiance.
     constexpr double limbDarkening = 0.5;
@@ -65,31 +64,16 @@ SpaceSkyLayout buildPlanetSpaceSkyLayout(
                 static_cast<float>(color.blueChannel * radianceScale), static_cast<float>(limbDarkening)};
         }
     }
-    if (sky.solarCorona.densityModel == SolarCoronaDensityModel::PredictiveScienceEclipse2020) {
-        solarOptics.coronaNorthAndMinimumRadius =
-            packDirection(sky.solarCorona.northDirectionUnit, coronalDensityMinimumSolarRadii);
-        solarOptics.maximumCoronaRadiusAndSolarRadiusMeters.x = coronalDensityMaximumSolarRadii;
-        solarOptics.coronaPrimeAndVolumeEnabled = packDirection(sky.solarCorona.primeMeridianDirectionUnit, 1.0);
-        solarOptics.coronaPositiveLongitudeAndDensityScale = packDirection(
-            sky.solarCorona.positiveLongitudeDirectionUnit, coronalDensityReferenceElectronsPerCubicMeter);
-        static const float inverseLogRadialRange =
-            1.0f / std::log((coronalDensityMaximumSolarRadii - 1.0f) / (coronalDensityMinimumSolarRadii - 1.0f));
-        solarOptics.densityVolumeSizeAndInverseLogRadialRange = {
-            static_cast<float>(coronalDensityRadiusSampleCount),
-            static_cast<float>(coronalDensityColatitudeSampleCount),
-            static_cast<float>(coronalDensityLongitudeSampleCount), inverseLogRadialRange};
-    } else if (sky.solarCorona.densityModel == SolarCoronaDensityModel::SaitoQuietSun) {
+    if (sky.solarCorona.densityModel != SolarCoronaDensityModel::Unavailable) {
+        // Pure-analytical 3D physical K-corona (Saito et al. 1977, Banaszkiewicz et al. 1998 DQCS, Cranmer 2009):
+        // zero external volume data and zero 3D texture fetches.
+        constexpr double analyticalCoronaMaximumSolarRadii = 5.4;
         solarOptics.coronaNorthAndMinimumRadius =
             packDirection(sky.solarCorona.northDirectionUnit, saitoMinimumRadiusInSolarRadii);
-        solarOptics.maximumCoronaRadiusAndSolarRadiusMeters.x = static_cast<float>(saitoMaximumRadiusInSolarRadii);
-        static_assert(solarOptics.electronDensityTerms.size() == saitoQuietSunDensityTerms.size());
-        for (std::size_t termIndex = 0; termIndex < saitoQuietSunDensityTerms.size(); ++termIndex) {
-            const auto& term = saitoQuietSunDensityTerms[termIndex];
-            solarOptics.electronDensityTerms[termIndex] = {static_cast<float>(term.equatorialElectronsPerCubicMeter),
-                                                           static_cast<float>(term.inverseRadiusExponent),
-                                                           static_cast<float>(term.latitudeReduction),
-                                                           static_cast<float>(term.latitudeSineExponent)};
-        }
+        solarOptics.coronaPrimeMeridianAndMaximumRadius =
+            packDirection(sky.solarCorona.primeMeridianDirectionUnit, analyticalCoronaMaximumSolarRadii);
+        solarOptics.coronaPositiveLongitudeAndSolarRadiusMeters =
+            packDirection(sky.solarCorona.positiveLongitudeDirectionUnit, nominalSolarRadiusMeters);
     }
     const double cosineSpinPhase = std::cos(astronomy.wrappedSpinPhaseRadians);
     const double sineSpinPhase = std::sin(astronomy.wrappedSpinPhaseRadians);

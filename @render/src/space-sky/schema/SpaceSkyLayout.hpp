@@ -27,10 +27,10 @@ struct alignas(16) SpaceSkyLayout {
     SolarSystemSkyLayout solarSystem{};
 };
 
-static_assert(sizeof(SpaceSkyLayout) == 688U);
+static_assert(sizeof(SpaceSkyLayout) == 608U);
 static_assert(offsetof(SpaceSkyLayout, moonEarthshineColorAndStrength) == 80U);
 static_assert(offsetof(SpaceSkyLayout, galacticAxisCenter) == 96U);
 static_assert(offsetof(SpaceSkyLayout, solarOptics) == 192U);
-static_assert(offsetof(SpaceSkyLayout, solarSystem) == 336U);
+static_assert(offsetof(SpaceSkyLayout, solarSystem) == 256U);
 
 } // namespace derivean::render::world

@@ -222,7 +222,7 @@ void GlobeTileAtlas::bindSamplers(SDL_GPURenderPass* renderPass) const noexcept 
         {gpuHandles_.albedoAtlasTexture, gpuHandles_.linearClampSampler},
         {gpuHandles_.elevationThermalAtlasTexture, gpuHandles_.linearClampSampler},
     };
-    SDL_BindGPUFragmentSamplers(renderPass, 3U, bindings, 2U);
+    SDL_BindGPUFragmentSamplers(renderPass, 2U, bindings, 2U);
 }
 
 bool GlobeTileAtlas::hasPendingTiles() const noexcept {

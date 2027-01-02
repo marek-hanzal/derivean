@@ -2,14 +2,12 @@
 
 #include "eclipse-light/SolarDiscVisibility.slang"
 
+// Matches SolarOpticsLayout.hpp byte-for-byte (64 bytes, std140 aligned).
 struct SolarOpticsLayout {
     float4 coronaNorthAndMinimumRadius;
-    float4 maximumCoronaRadiusAndSolarRadiusMeters;
+    float4 coronaPrimeMeridianAndMaximumRadius;
+    float4 coronaPositiveLongitudeAndSolarRadiusMeters;
     float4 photosphereCenterRadianceAndLimbDarkening;
-    float4 coronaPrimeAndVolumeEnabled;
-    float4 coronaPositiveLongitudeAndDensityScale;
-    float4 densityVolumeSizeAndInverseLogRadialRange;
-    float4 electronDensityTerms[3];
 };
 
 // Matches SolarSystemSkyLayout.hpp byte-for-byte (352 bytes).
@@ -27,7 +25,7 @@ struct SolarSystemSkyLayout {
     float4 zodiacalWarmthAndSupernovaPhase;
 };
 
-// Matches SpaceSkyLayout.hpp byte-for-byte (688 bytes).
+// Matches SpaceSkyLayout.hpp byte-for-byte (608 bytes).
 struct SpaceSkyLayout {
     float4 sunDirectionAndIrradianceScale;
     float4 moonDirectionAndAngularRadius;

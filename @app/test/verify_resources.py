@@ -215,9 +215,6 @@ def collect_render_resources(root: Path) -> dict[str, Path]:
     render_resources["fonts/Inter.ttf"] = render_assets / "fonts" / "Inter.ttf"
     render_resources["fonts/JetBrainsMono-Medium.ttf"] = render_assets / "fonts" / "JetBrainsMono-Medium.ttf"
     render_resources["image/space/moon.webp"] = render_assets / "space" / "moon.webp"
-    render_resources["volume/corona/psi-2020-electron-density.r16f"] = (
-        render_assets / "corona" / "psi-2020-electron-density.r16f"
-    )
     return render_resources
 
 

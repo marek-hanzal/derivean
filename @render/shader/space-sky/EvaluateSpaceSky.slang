@@ -136,7 +136,7 @@ float3 evaluateSolarDiscAndCorona(float3 unnormalizedRay, float3 rightRayStep, f
         const float sunAlignment = dot(direction, layout.sunDirectionAndIrradianceScale.xyz);
         if (sunAlignment > 0.0) {
             const float solarSineRadius = layout.solarDiscAndEclipseModes.x;
-            const float maximumCoronaRadius = layout.solarOptics.maximumCoronaRadiusAndSolarRadiusMeters.x;
+            const float maximumCoronaRadius = layout.solarOptics.coronaPrimeMeridianAndMaximumRadius.w;
             const float maximumSolarAngleRadians =
                 max(0.25, maximumCoronaRadius * max(solarSineRadius, kSolarAngularRadiusRadians) + 0.04 + 0.5 * pixelAngle);
             if (sunAlignment > cos(min(maximumSolarAngleRadians, 1.55))) {

@@ -6,8 +6,8 @@ ConstantBuffer<PlanetSurfaceSkyUniforms> uniforms : register(b0, space3);
 ConstantBuffer<PlanetSurfaceSkyUniforms> uniforms;
 #endif
 
-[[vk::binding(3, 2)]] Sampler2D halfResolutionSkyInscatterTexture : register(t3, space2) : register(s3, space2);
-[[vk::binding(4, 2)]] Sampler2D halfResolutionSkyOpticalDepthTexture : register(t4, space2) : register(s4, space2);
+[[vk::binding(2, 2)]] Sampler2D halfResolutionSkyInscatterTexture : register(t2, space2) : register(s2, space2);
+[[vk::binding(3, 2)]] Sampler2D halfResolutionSkyOpticalDepthTexture : register(t3, space2) : register(s3, space2);
 
 // Full-resolution planet-surface sky composite: bilinearly upsamples the offscreen half-resolution atmospheric
 // shell + volumetric cloud layer (interpolating Beer-Lambert optical depth so transmittance upsamples geometrically)

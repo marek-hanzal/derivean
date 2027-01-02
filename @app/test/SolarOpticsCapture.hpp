@@ -218,7 +218,7 @@ inline void captureSolarOpticsProofImages(render::device::GraphicsDevice& graphi
         }
     }
 
-    // 4. Full totality: zero daytime glare bleed and vivid PSI 2020 solar corona around pitch-black Moon.
+    // 4. Full totality: zero daytime glare bleed and vivid analytical solar K-corona around pitch-black Moon.
     const auto totalityCamera = makeSpaceCameraLookingAt(sunDirection, 14.0f * std::numbers::pi_v<float> / 180.0f);
     if (const auto totalitySurface = renderSpaceSkyImage(graphics, pipeline, skyTextures, storageBuffers,
                                                          totalityCamera, totalityLayout, captureWidth, captureHeight)) {

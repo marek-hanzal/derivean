@@ -1,21 +1,17 @@
 #pragma once
 
-#include <array>
 #include <glm/vec4.hpp>
 
 namespace derivean::render::world {
 
+// Matches SolarOpticsLayout in SpaceSkyLayout.slang byte-for-byte (64 bytes, std140 aligned).
 struct alignas(16) SolarOpticsLayout {
     glm::vec4 coronaNorthAndMinimumRadius{};
-    glm::vec4 maximumCoronaRadiusAndSolarRadiusMeters{};
+    glm::vec4 coronaPrimeMeridianAndMaximumRadius{};
+    glm::vec4 coronaPositiveLongitudeAndSolarRadiusMeters{};
     glm::vec4 photosphereCenterRadianceAndLimbDarkening{};
-    glm::vec4 coronaPrimeAndVolumeEnabled{};
-    glm::vec4 coronaPositiveLongitudeAndDensityScale{};
-    glm::vec4 densityVolumeSizeAndInverseLogRadialRange{};
-    std::array<glm::vec4, 3>
-        electronDensityTerms{}; // Equatorial density in m⁻³, radial exponent, latitude reduction and latitude exponent.
 };
 
-static_assert(sizeof(SolarOpticsLayout) == 144U);
+static_assert(sizeof(SolarOpticsLayout) == 64U);
 
 } // namespace derivean::render::world

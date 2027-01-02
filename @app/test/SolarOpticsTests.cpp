@@ -154,7 +154,7 @@ bool verifySolarOptics(render::device::GraphicsDevice&) {
                 fullSunSky, observeMoon(fullSunSky, {}), observeSolarEclipse(fullSunSky, {}, planetRadiusMeters),
                 evaluateLunarEclipse(fullSunSky, planetRadiusMeters), planetRadiusMeters);
 
-            // Place Moon dead-center at perigee (362,000 km) for clean total solar eclipse + PSI 2020 corona.
+            // Place Moon dead-center at perigee (362,000 km) for clean total solar eclipse + analytical K-corona.
             auto totalitySky = fullSunSky;
             totalitySky.moon.earthCenteredPositionMeters = scaleVector(sunUnit, perigeeLunarDistanceMeters);
             const auto totalityLayout = render::world::buildPlanetSpaceSkyLayout(

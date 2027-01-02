@@ -153,13 +153,6 @@ target("derivean-render")
             table.insert(entries, {key = "image/" .. relativePath, file = path.unix(path.absolute(imagePath))})
         end
 
-        local volumeFiles = os.files(path.join(assetDirectory, "**.r16f"))
-        table.sort(volumeFiles)
-        for _, volumePath in ipairs(volumeFiles) do
-            local relativePath = path.unix(path.relative(volumePath, assetDirectory))
-            table.insert(entries, {key = "volume/" .. relativePath, file = path.unix(path.absolute(volumePath))})
-        end
-
         local fontFiles = os.files(path.join(assetDirectory, "fonts/**.ttf"))
         table.sort(fontFiles)
         for _, fontPath in ipairs(fontFiles) do

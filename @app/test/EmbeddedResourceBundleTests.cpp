@@ -21,7 +21,6 @@ namespace derivean::application::test {
 namespace {
 
 constexpr double maximumAllowedDecompressionMilliseconds = 15.0;
-constexpr std::size_t expectedCoronaVolumeByteCount = 6'291'456U;
 
 [[nodiscard]] bool isSixteenByteAligned(const std::uint8_t* dataPointer) noexcept {
     return dataPointer != nullptr && (reinterpret_cast<std::uintptr_t>(dataPointer) % 16U) == 0U;
@@ -194,17 +193,14 @@ bool verifyEmbeddedResourceBundles(render::device::GraphicsDevice&) {
         render::findEmbeddedRenderResource("shader/ui/InterfaceOverlay.vert");
     const terrain::EmbeddedResourceView interFont = render::findEmbeddedRenderResource("fonts/Inter.ttf");
     const terrain::EmbeddedResourceView moonTexture = render::findEmbeddedRenderResource("image/space/moon.webp");
-    const terrain::EmbeddedResourceView coronaVolume =
-        render::findEmbeddedRenderResource("volume/corona/psi-2020-electron-density.r16f");
     const ApplicationResourceView desktopMarkup = findApplicationResource("ui/desktop.rml");
     const ApplicationResourceView desktopStylesheet = findApplicationResource("ui/desktop.rcss");
 
     if (terrainBakeShader.isEmpty() || !isSixteenByteAligned(terrainBakeShader.dataPointer) ||
         overlayVertexShader.isEmpty() || !isSixteenByteAligned(overlayVertexShader.dataPointer) ||
         interFont.isEmpty() || !isSixteenByteAligned(interFont.dataPointer) || moonTexture.isEmpty() ||
-        !isSixteenByteAligned(moonTexture.dataPointer) || coronaVolume.isEmpty() ||
-        !isSixteenByteAligned(coronaVolume.dataPointer) || coronaVolume.byteCount != expectedCoronaVolumeByteCount ||
-        desktopMarkup.isEmpty() || !isSixteenByteAligned(desktopMarkup.dataPointer) || desktopStylesheet.isEmpty() ||
+        !isSixteenByteAligned(moonTexture.dataPointer) || desktopMarkup.isEmpty() ||
+        !isSixteenByteAligned(desktopMarkup.dataPointer) || desktopStylesheet.isEmpty() ||
         !isSixteenByteAligned(desktopStylesheet.dataPointer)) {
         std::fprintf(stderr, "[embedded-resources] Expected embedded resource missing, wrong size, or unaligned.\n");
         return false;
@@ -222,12 +218,11 @@ bool verifyEmbeddedResourceBundles(render::device::GraphicsDevice&) {
     const bool webpHeaderValid = moonTexture.byteCount >= 12U &&
                                  std::memcmp(moonTexture.dataPointer, "RIFF", 4U) == 0 &&
                                  std::memcmp(moonTexture.dataPointer + 8U, "WEBP", 4U) == 0;
-    const bool coronaPrefixValid = coronaVolume.dataPointer[0] == 0x52U && coronaVolume.dataPointer[1] == 0x47U;
     const bool missingRejected = terrain::findEmbeddedTerrainResource("shader/does-not-exist.comp").isEmpty() &&
                                  render::findEmbeddedRenderResource("shader/does-not-exist.vert").isEmpty() &&
                                  findApplicationResource("ui/does-not-exist.rml").isEmpty();
 
-    if (!shaderHeaderValid || !webpHeaderValid || !coronaPrefixValid || !missingRejected) {
+    if (!shaderHeaderValid || !webpHeaderValid || !missingRejected) {
         std::fprintf(stderr, "[embedded-resources] Payload header or missing-entry contract check failed.\n");
         return false;
     }

@@ -212,7 +212,7 @@ void PlanetSurfaceSkyRenderer::drawComposite(SDL_GPURenderPass* renderPass, SDL_
             {inscatterTexture_, linearClampSampler_},
             {transmittanceTexture_, linearClampSampler_},
         }};
-        SDL_BindGPUFragmentSamplers(renderPass, 3U, atmosphereBindings.data(),
+        SDL_BindGPUFragmentSamplers(renderPass, 2U, atmosphereBindings.data(),
                                     static_cast<std::uint32_t>(atmosphereBindings.size()));
     }
     SDL_PushGPUVertexUniformData(commandBuffer, 0U, &skyUniforms, sizeof(skyUniforms));

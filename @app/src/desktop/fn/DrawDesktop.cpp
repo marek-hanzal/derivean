@@ -112,7 +112,7 @@ bool drawOrbitalScene(render::device::GraphicsDevice& graphicsDevice, SDL_GPUCom
                                         commands, screen, graphicsDevice.swapchainFormat(), frame.viewport);
     }
 
-    // Welcome/setup screen: render full Space Sky (stars, Milky Way, Sun, PSI corona, Moon) behind HUD.
+    // Welcome/setup screen: render full Space Sky (stars, Milky Way, Sun, analytical corona, Moon) behind HUD.
     const float fullAspect = height > 0U ? (static_cast<float>(width) / static_cast<float>(height)) : 1.6f;
     if (!render::world::drawThermalGlobe(
             commands, activeTarget, activePipeline, scene.skyTextures, scene.globeBuffers, cameraState, fullAspect,
