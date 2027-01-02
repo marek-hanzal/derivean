@@ -180,24 +180,22 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     float overheadPrecipitationExposureFraction = 1.0;
     if (surfaceUniforms.surfaceThermalCycleCryosphere.w > 0.5 && !usePureHeightfieldNormal) {
         SparseSdfIndirectionCache shelterCache = makeEmptySparseSdfIndirectionCache();
-        const float3 lowProbePoint = hitChartPointMeters + float3(0.0, 1.6, 0.0);
-        const float3 highProbePoint = hitChartPointMeters + float3(0.0, 4.2, 0.0);
-        const SparseSdfRingQuery lowShelterQuery = sampleSparseSdfBrickPoolFastNoBorderBlend(
-            gridUniforms, sparseSdfBrickAtlas, sparseSdfIndirectionClipmap, lowProbePoint,
-            max(resolveFirstCandidateSparseSdfRing(gridUniforms, lowProbePoint), 1u), shelterCache);
-        const SparseSdfRingQuery highShelterQuery = sampleSparseSdfBrickPoolFastNoBorderBlend(
-            gridUniforms, sparseSdfBrickAtlas, sparseSdfIndirectionClipmap, highProbePoint,
-            max(resolveFirstCandidateSparseSdfRing(gridUniforms, highProbePoint), 2u), shelterCache);
-        const bool lowBlocked = lowShelterQuery.valid &&
-                                lowShelterQuery.slotIndex != sparseSdfBrickEmptyAirSentinel &&
-                                lowShelterQuery.slotIndex != sparseSdfBrickUnbakedHeightfieldSentinel &&
-                                lowShelterQuery.signedDistanceMeters < 0.08;
-        const bool highBlocked = highShelterQuery.valid &&
-                                 highShelterQuery.slotIndex != sparseSdfBrickEmptyAirSentinel &&
-                                 highShelterQuery.slotIndex != sparseSdfBrickUnbakedHeightfieldSentinel &&
-                                 highShelterQuery.signedDistanceMeters < 0.12;
-        if (lowBlocked || highBlocked) {
-            overheadPrecipitationExposureFraction = lowBlocked ? 0.0 : 0.18;
+        const float probeHeightsMeters[3] = {1.6, 4.2, 8.5};
+        const uint minimumRings[3] = {1u, 2u, 2u};
+        const float minimumFloorWeights[3] = {0.0, 0.12, 0.28};
+        [unroll]
+        for (uint probeIndex = 0u; probeIndex < 3u; ++probeIndex) {
+            const float3 probePoint = hitChartPointMeters + float3(0.0, probeHeightsMeters[probeIndex], 0.0);
+            const SparseSdfRingQuery shelterQuery = sampleSparseSdfBrickPoolFastNoBorderBlend(
+                gridUniforms, sparseSdfBrickAtlas, sparseSdfIndirectionClipmap, probePoint,
+                max(resolveFirstCandidateSparseSdfRing(gridUniforms, probePoint), minimumRings[probeIndex]),
+                shelterCache);
+            if (shelterQuery.valid && shelterQuery.slotIndex != sparseSdfBrickEmptyAirSentinel &&
+                shelterQuery.slotIndex != sparseSdfBrickUnbakedHeightfieldSentinel) {
+                const float clearanceFraction = smoothstep(-0.15, 0.45, shelterQuery.signedDistanceMeters);
+                const float probeExposure = lerp(minimumFloorWeights[probeIndex], 1.0, clearanceFraction);
+                overheadPrecipitationExposureFraction = min(overheadPrecipitationExposureFraction, probeExposure);
+            }
         }
     }
     const float liveSurfaceTemperatureKelvin = applyDayTimeThermalCycleToSurficialMantle(

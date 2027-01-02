@@ -1,6 +1,6 @@
 // Cohesive real-time 3D signed-distance acoustic propagation solver (#809): antipodal Fibonacci-sphere Auto-RT60
 // enclosure probing, Allen & Berkley (1979) first-order image-source reflections, and temporal environment smoothing
-// (375 lines; shares orthonormal listener framing, surface reflectivity, and atmospheric absorption helpers).
+// (385 lines; shares orthonormal listener framing, surface reflectivity, and atmospheric absorption helpers).
 #include "surface-acoustics/fn/EvaluateAcousticRayTracing.hpp"
 
 #include "surface-acoustics/constant/AcousticPropagationConstants.hpp"
@@ -311,10 +311,20 @@ std::size_t evaluatePointSourceImageReflections(
         }
 
         const glm::dvec3 listenerRayUnit = listenerToSpecular / listenerLegMeters;
-        const surfaceOcclusion::SignedDistanceRayHit visibilityCheck = surfaceOcclusion::traceSignedDistanceRay(
+        const surfaceOcclusion::SignedDistanceRayHit listenerVisibilityCheck = surfaceOcclusion::traceSignedDistanceRay(
             query, listenerPositionChartMeters, listenerRayUnit, listenerLegMeters + 0.5);
-        if (!visibilityCheck.hit || std::abs(visibilityCheck.distanceMeters - listenerLegMeters) > 2.5) {
+        if (!listenerVisibilityCheck.hit ||
+            std::abs(listenerVisibilityCheck.distanceMeters - listenerLegMeters) > 2.5) {
             continue;
+        }
+        if (sourceLegMeters > minimumEarlyReflectionDistanceMeters) {
+            const glm::dvec3 sourceRayUnit = (specularPoint - sourcePositionChartMeters) / sourceLegMeters;
+            const surfaceOcclusion::SignedDistanceRayHit sourceVisibilityCheck =
+                surfaceOcclusion::traceSignedDistanceRay(query, sourcePositionChartMeters, sourceRayUnit,
+                                                         sourceLegMeters + 0.5);
+            if (!sourceVisibilityCheck.hit || std::abs(sourceVisibilityCheck.distanceMeters - sourceLegMeters) > 2.5) {
+                continue;
+            }
         }
 
         const double geometricGain = 1.0 / (1.0 + 0.25 * totalPathMeters);

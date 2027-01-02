@@ -14,7 +14,6 @@ struct ShockWaveArrivalSegment {
     float segmentEnergy = 0.0f;
     float lowpassCutoffHertz = 300.0f;
     float stereoPan = 0.0f;
-    float polarity = 1.0f;
     bool triggered = false;
 };
 

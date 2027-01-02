@@ -229,16 +229,16 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
         }
         if (window) {
             const bool windowConcealed = (SDL_GetWindowFlags(window) & concealedWindow) != 0U;
-            scene.audioEngine.setPaused(windowConcealed);
-            if (!windowConcealed) {
-                const bool audibleSurface = desktop && !desktop->setupVisible() && !desktop->hasBlockingModalOpen() &&
-                                            scene.planet.surfaceActive() && !scene.planet.surfaceMapOverlayOpen();
-                const auto localSignedDistanceField = scene.planet.latestBandASignedDistanceField();
-                const auto audioUpdate = audio::evaluateDesktopSurfaceAudioUpdate(
-                    scene.prepared.get(), localSignedDistanceField.get(), scene.surfaceAudioTracking,
-                    frameAudioDeltaSeconds > 0.0 ? frameAudioDeltaSeconds : (1.0 / 60.0), audibleSurface);
-                scene.audioEngine.submitFrameUpdate(audioUpdate);
-            }
+            const bool audibleSurface = !windowConcealed && desktop && !desktop->setupVisible() &&
+                                        !desktop->hasBlockingModalOpen() && scene.planet.surfaceActive() &&
+                                        !scene.planet.surfaceMapOverlayOpen();
+            scene.audioEngine.setPaused(!audibleSurface);
+            const auto localSignedDistanceField =
+                audibleSurface ? scene.planet.latestBandASignedDistanceField() : nullptr;
+            const auto audioUpdate = audio::evaluateDesktopSurfaceAudioUpdate(
+                scene.prepared.get(), localSignedDistanceField.get(), scene.surfaceAudioTracking,
+                frameAudioDeltaSeconds > 0.0 ? frameAudioDeltaSeconds : (1.0 / 60.0), audibleSurface);
+            scene.audioEngine.submitFrameUpdate(audioUpdate);
         }
 
         const bool completedMapReady = scene.planet.hasCompletedMapPreparation();

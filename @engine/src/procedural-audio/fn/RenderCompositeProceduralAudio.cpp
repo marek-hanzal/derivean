@@ -26,7 +26,6 @@ void initializeCompositeProceduralAudioState(CompositeProceduralAudioState& stat
     state.directCurrentBlockerPreviousOutputLeft = 0.0f;
     state.directCurrentBlockerPreviousInputRight = 0.0f;
     state.directCurrentBlockerPreviousOutputRight = 0.0f;
-    state.limiterEnvelope = 1.0f;
     state.initialized = true;
 }
 

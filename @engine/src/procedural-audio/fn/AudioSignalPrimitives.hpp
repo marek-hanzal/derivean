@@ -25,7 +25,7 @@ namespace derivean::engine::proceduralAudio {
     return static_cast<float>(nextUniformRandomUnit(state) * 2.0 - 1.0);
 }
 
-// Paul Kellet 7-pole pink-noise shaping filter (-3 dB/octave, accurate within +-0.05 dB over 10 Hz .. 20 kHz).
+// Paul Kellet (1999) 7-pole pink-noise shaping filter (-3 dB/octave, +-0.05 dB over 10 Hz .. 20 kHz; docs/credits.md).
 [[nodiscard]] inline float nextPinkNoiseSample(AudioNoiseGeneratorState& state) noexcept {
     const float white = nextWhiteNoiseSample(state);
     state.pinkStageZero = 0.99886f * state.pinkStageZero + white * 0.0555179f;
@@ -48,8 +48,8 @@ namespace derivean::engine::proceduralAudio {
     return state.brownianAccumulator;
 }
 
-// Cytomic / Zavalishin Topology-Preserving Transform zero-delay-feedback State-Variable Filter.
-// Remains unconditionally stable during continuous real-time cutoff and quality-factor modulation.
+// Simper / Cytomic (2013) & Zavalishin (2018) Topology-Preserving Transform zero-delay-feedback State-Variable Filter
+// (docs/credits.md). Remains unconditionally stable during continuous real-time cutoff and quality-factor modulation.
 [[nodiscard]] inline StateVariableFilterOutputs stepStateVariableFilter(StateVariableFilterState& filterState,
                                                                         float inputSample, float cutoffFrequencyHertz,
                                                                         float qualityFactor,

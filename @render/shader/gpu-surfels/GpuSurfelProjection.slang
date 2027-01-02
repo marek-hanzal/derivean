@@ -1,6 +1,6 @@
 // Cohesive analytical 3D oriented ellipsoid geometry, wind-shadowed sway (#708), orthonormal tangent frames,
 // screen-space projection, and reversed-Z depth conversion shared bit-for-bit across cull, Subpass 1, Subpass 2,
-// 16x16 tiles, and resolve (263 lines).
+// 16x16 tiles, and resolve (268 lines).
 // References: Zwicker et al. (2001); Evans (2015) (docs/credits.md).
 #pragma once
 
@@ -42,10 +42,15 @@ float3 evaluateSurfelWindDisplacementChartMeters(UnpackedGpuSurfel surfel, float
 
     const float alongWindCoordinate = dot(surfel.chartPositionMeters.xz, windDirectionUnit);
     const float crossWindCoordinate = dot(surfel.chartPositionMeters.xz, crossWindDirectionUnit);
-    const float gustPhaseSpeed = 1.45 + 0.22 * min(shelteredWindSpeedMetersPerSecond, 20.0);
-    const float phasePrimary = alongWindCoordinate * 0.44 + crossWindCoordinate * 0.16 - elapsedSeconds * gustPhaseSpeed;
+    // Keep angular sway frequencies constant so time-varying sheltered wind speed never multiplies cumulative
+    // elapsedSeconds (preventing t * d(omega)/dt phase strobing when walking across overhangs or windbreaks).
+    const float wrappedElapsedSeconds = fmod(elapsedSeconds, 628.31853);
+    const float primaryGustAngularSpeed = 2.65;
+    const float secondaryGustAngularSpeed = 3.76;
+    const float phasePrimary =
+        alongWindCoordinate * 0.44 + crossWindCoordinate * 0.16 - wrappedElapsedSeconds * primaryGustAngularSpeed;
     const float phaseSecondary =
-        alongWindCoordinate * -0.21 + crossWindCoordinate * 0.53 - elapsedSeconds * (gustPhaseSpeed * 1.42);
+        alongWindCoordinate * -0.21 + crossWindCoordinate * 0.53 - wrappedElapsedSeconds * secondaryGustAngularSpeed;
     const float gustEnvelope = 0.55 + 0.45 * sin(phaseSecondary * 0.45);
     const float maximumAmplitudeMeters =
         min(surfel.radiusMeters * surfel.aspectRatio * 0.24 * surfel.complianceOrWetness, 0.055);

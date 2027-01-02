@@ -100,14 +100,12 @@ void triggerAtmosphericShockWave(AtmosphericShockWaveState& state, const Atmosph
         const double segmentCutoffHertz = std::clamp(1'600.0 * segmentAirHigh + 210.0, 210.0, 1'850.0);
         const double segmentPan =
             std::clamp(event.stereoPan + (nextUniformRandomUnit(voice.noise) * 2.0 - 1.0) * 0.72, -1.0, 1.0);
-        const float polarity = nextUniformRandomUnit(voice.noise) >= 0.5 ? 1.0f : -1.0f;
 
         voice.segments[segmentIndex] = ShockWaveArrivalSegment{
             .arrivalTimeSeconds = static_cast<float>(arrivalSeconds),
             .segmentEnergy = static_cast<float>(segmentEnergy),
             .lowpassCutoffHertz = static_cast<float>(segmentCutoffHertz),
             .stereoPan = static_cast<float>(segmentPan),
-            .polarity = polarity,
             .triggered = false,
         };
         latestArrivalSeconds = std::max(latestArrivalSeconds, arrivalSeconds);

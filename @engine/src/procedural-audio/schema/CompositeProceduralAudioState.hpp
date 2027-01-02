@@ -27,7 +27,6 @@ struct CompositeProceduralAudioState {
     float directCurrentBlockerPreviousOutputLeft = 0.0f;
     float directCurrentBlockerPreviousInputRight = 0.0f;
     float directCurrentBlockerPreviousOutputRight = 0.0f;
-    float limiterEnvelope = 1.0f;
     bool initialized = false;
 };
 

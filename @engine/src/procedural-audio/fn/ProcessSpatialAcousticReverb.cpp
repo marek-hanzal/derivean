@@ -1,3 +1,6 @@
+// Cohesive real-time spatial acoustic reverberator (#721/#809): 16-tap directional stereo early-reflection delay line
+// and Jot & Chaigne (1991) 8-channel unitary Walsh-Hadamard Feedback Delay Network with cached two-band RT60 damping
+// (272 lines; single owner of SpatialAcousticReverbState).
 #include "procedural-audio/fn/ProcessSpatialAcousticReverb.hpp"
 
 #include "procedural-audio/fn/AudioSignalPrimitives.hpp"
@@ -97,6 +100,9 @@ void initializeSpatialAcousticReverbState(SpatialAcousticReverbState& state, std
         static_cast<float>(surfaceAcoustics::minimumAcousticReverberationTimeSeconds);
     state.smoothedLateWetGain = 0.0f;
     state.smoothedEarlyWetGain = 0.0f;
+    state.cachedLowReverberationSeconds = -1.0f;
+    state.cachedHighReverberationSeconds = -1.0f;
+    state.coefficientUpdateCountdown = 0U;
     state.initialized = true;
 }
 
@@ -150,7 +156,9 @@ StereoAudioSample processSpatialAcousticReverbSample(
     const std::size_t tapCount = std::min<std::size_t>(environment.activeEarlyReflectionCount,
                                                        surfaceAcoustics::maximumAcousticEarlyReflectionTaps);
     if (tapCount > 0U && state.smoothedEarlyWetGain > 1.0e-5f) {
-        const float tapNormalization = 0.48f / std::sqrt(static_cast<float>(tapCount));
+        const float earlyEnvelopeScale =
+            targetEarlyWet > 1.0e-4f ? std::clamp(state.smoothedEarlyWetGain / targetEarlyWet, 0.0f, 1.25f) : 1.0f;
+        const float tapNormalization = (0.48f * earlyEnvelopeScale) / std::sqrt(static_cast<float>(tapCount));
         for (std::size_t tapIndex = 0U; tapIndex < tapCount; ++tapIndex) {
             const auto& tap = environment.earlyReflections[tapIndex];
             if (!tap.valid || !(tap.delaySeconds > 0.0)) {
@@ -190,25 +198,39 @@ StereoAudioSample processSpatialAcousticReverbSample(
     state.preDelayWriteIndex =
         static_cast<std::uint32_t>((static_cast<std::size_t>(state.preDelayWriteIndex) + 1U) % preDelaySize);
 
-    std::array<float, feedbackDelayNetworkChannelCount> dampedOutputs{};
-    const float inverseLowTime = 1.0f / std::max(state.smoothedLowReverberationSeconds, 0.03f);
-    const float inverseHighTime = 1.0f / std::max(state.smoothedHighReverberationSeconds, 0.03f);
+    // Refresh Jot & Chaigne (1991) delay-proportional DC and Nyquist RT60 damping coefficients at control rate
+    // (every 64 samples when RT60 drifts > 1e-4 s), avoiding 768k powf/s in steady-state playback.
+    if (state.coefficientUpdateCountdown == 0U) {
+        state.coefficientUpdateCountdown = 64U;
+        if (std::abs(state.smoothedLowReverberationSeconds - state.cachedLowReverberationSeconds) > 1.0e-4f ||
+            std::abs(state.smoothedHighReverberationSeconds - state.cachedHighReverberationSeconds) > 1.0e-4f) {
+            state.cachedLowReverberationSeconds = state.smoothedLowReverberationSeconds;
+            state.cachedHighReverberationSeconds = state.smoothedHighReverberationSeconds;
+            const float inverseLowTime = 1.0f / std::max(state.smoothedLowReverberationSeconds, 0.03f);
+            const float inverseHighTime = 1.0f / std::max(state.smoothedHighReverberationSeconds, 0.03f);
+            for (std::size_t channelIndex = 0U; channelIndex < feedbackDelayNetworkChannelCount; ++channelIndex) {
+                const float delaySeconds =
+                    static_cast<float>(state.feedbackDelayLines[channelIndex].size()) / sampleRateFloat;
+                const float directCurrentGain =
+                    std::clamp(std::pow(10.0f, -3.0f * delaySeconds * inverseLowTime), 0.0f, 0.996f);
+                const float nyquistGain =
+                    std::clamp(std::pow(10.0f, -3.0f * delaySeconds * inverseHighTime), 0.0f, directCurrentGain);
+                const float gainRatio =
+                    directCurrentGain > 1.0e-5f ? std::clamp(nyquistGain / directCurrentGain, 0.05f, 1.0f) : 1.0f;
+                state.cachedDirectCurrentGains[channelIndex] = directCurrentGain;
+                state.cachedLowpassPoles[channelIndex] = (1.0f - gainRatio) / (1.0f + gainRatio);
+            }
+        }
+    }
+    --state.coefficientUpdateCountdown;
 
+    std::array<float, feedbackDelayNetworkChannelCount> dampedOutputs{};
     for (std::size_t channelIndex = 0U; channelIndex < feedbackDelayNetworkChannelCount; ++channelIndex) {
         const auto& delayLine = state.feedbackDelayLines[channelIndex];
         const std::uint32_t readIndex = state.feedbackWriteIndices[channelIndex];
         const float delayedSample = delayLine[readIndex];
-
-        // Exact Jot (1991) delay-proportional DC and Nyquist RT60 attenuation filter:
-        // g_dc = 10^(-3 * tau / RT60_low), g_nyq = 10^(-3 * tau / RT60_high), pole p = (1 - r)/(1 + r).
-        const float delaySeconds = static_cast<float>(delayLine.size()) / sampleRateFloat;
-        const float directCurrentGain =
-            std::clamp(std::pow(10.0f, -3.0f * delaySeconds * inverseLowTime), 0.0f, 0.996f);
-        const float nyquistGain =
-            std::clamp(std::pow(10.0f, -3.0f * delaySeconds * inverseHighTime), 0.0f, directCurrentGain);
-        const float gainRatio =
-            directCurrentGain > 1.0e-5f ? std::clamp(nyquistGain / directCurrentGain, 0.05f, 1.0f) : 1.0f;
-        const float lowpassPole = (1.0f - gainRatio) / (1.0f + gainRatio);
+        const float directCurrentGain = state.cachedDirectCurrentGains[channelIndex];
+        const float lowpassPole = state.cachedLowpassPoles[channelIndex];
 
         float filtered = (1.0f - lowpassPole) * (directCurrentGain * delayedSample) +
                          lowpassPole * state.channelDampingStates[channelIndex];

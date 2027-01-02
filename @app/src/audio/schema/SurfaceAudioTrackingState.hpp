@@ -12,6 +12,7 @@ namespace derivean::application::audio {
 struct SurfaceAudioTrackingState {
     engine::surfaceOcclusion::SurfaceOcclusionProbeResult latestOcclusion{};
     engine::surfaceAcoustics::AcousticEnvironmentSnapshot latestAcoustics{};
+    bool hasSmoothedOcclusion = false;
     std::uint64_t acousticFrameCounter = 0U;
     std::uint64_t lastSurfaceLandingGeneration = 0U;
     bool hasPreviousExplorerState = false;

@@ -23,13 +23,18 @@ struct SpatialAcousticReverbState {
     std::array<std::vector<float>, feedbackDelayNetworkChannelCount> feedbackDelayLines{};
     std::array<std::uint32_t, feedbackDelayNetworkChannelCount> feedbackWriteIndices{};
     std::array<float, feedbackDelayNetworkChannelCount> channelDampingStates{};
+    std::array<float, feedbackDelayNetworkChannelCount> cachedDirectCurrentGains{};
+    std::array<float, feedbackDelayNetworkChannelCount> cachedLowpassPoles{};
 
     float earlyHighFrequencyFilterLeftState = 0.0f;
     float earlyHighFrequencyFilterRightState = 0.0f;
     float smoothedLowReverberationSeconds = 0.08f;
     float smoothedHighReverberationSeconds = 0.06f;
+    float cachedLowReverberationSeconds = -1.0f;
+    float cachedHighReverberationSeconds = -1.0f;
     float smoothedLateWetGain = 0.0f;
     float smoothedEarlyWetGain = 0.0f;
+    std::uint32_t coefficientUpdateCountdown = 0U;
     bool initialized = false;
 };
 

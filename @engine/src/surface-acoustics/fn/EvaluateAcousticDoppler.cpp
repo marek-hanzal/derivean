@@ -41,6 +41,11 @@ AcousticDopplerSample evaluateAcousticDoppler(
     }
 
     const glm::dvec3 propagationUnit = sourceToListener / distanceMeters;
+    const double windAlongPropagationMetersPerSecond =
+        glm::dot(mediumWindVelocityChartMetersPerSecond, propagationUnit);
+    const double effectivePropagationSpeedMetersPerSecond =
+        std::max(safeSpeedOfSound + windAlongPropagationMetersPerSecond, safeSpeedOfSound * 0.1);
+    sample.propagationDelaySeconds = distanceMeters / effectivePropagationSpeedMetersPerSecond;
     const glm::dvec3 sourceRelativeVelocity =
         sourceVelocityChartMetersPerSecond - mediumWindVelocityChartMetersPerSecond;
     const glm::dvec3 listenerRelativeVelocity =

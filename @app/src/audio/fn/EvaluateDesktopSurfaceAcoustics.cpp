@@ -1,3 +1,6 @@
+// Cohesive desktop per-frame acoustic scene evaluator (#708/#809/#721): couples Band A 3D SDF wind/overhang smoothing,
+// 24-ray Auto-RT60 ray-tracing, nearby fluid sampling, continuous substrate properties, and landing/seismic/bolide
+// transient dispatch into EvaluatedDesktopAudioUpdate (277 lines).
 #include "audio/fn/EvaluateDesktopSurfaceAcoustics.hpp"
 
 #include "audio/fn/SampleNearbySurfaceFluidAcoustics.hpp"
@@ -22,6 +25,7 @@ EvaluatedDesktopAudioUpdate evaluateDesktopSurfaceAudioUpdate(
     if (!audioAudible || frame == nullptr || !frame->surface.active || frame->surface.mapOverlayOpen) {
         update.sceneParameters.masterVolumeGain = 0.0;
         trackingState.hasPreviousExplorerState = false;
+        trackingState.hasSmoothedOcclusion = false;
         return update;
     }
 
@@ -30,6 +34,7 @@ EvaluatedDesktopAudioUpdate evaluateDesktopSurfaceAudioUpdate(
     if (trackingState.lastSurfaceLandingGeneration != surface.surfaceLandingGeneration) {
         trackingState.lastSurfaceLandingGeneration = surface.surfaceLandingGeneration;
         trackingState.latestAcoustics = {};
+        trackingState.hasSmoothedOcclusion = false;
         trackingState.hasPreviousExplorerState = false;
         trackingState.previousActiveSeismicWaveCount = surface.activeSeismicWaveCount;
         trackingState.lastInboundBolideEventIdentifier = 0U;
@@ -77,9 +82,34 @@ EvaluatedDesktopAudioUpdate evaluateDesktopSurfaceAudioUpdate(
     const glm::dvec3 prevailingWindChart = engine::surfaceOcclusion::resolvePrevailingChartWindMetersPerSecond(
         explorer, surface.relief.get(), planetRadiusMeters, atmosphericPressureScale, planetSeed);
 
-    // 1. Evaluate #708 3D signed-distance wind shadowing, dry overhang shelter, and 6-ray enclosure probe.
-    trackingState.latestOcclusion = engine::surfaceOcclusion::evaluateSurfaceOcclusionProbe(
+    // 1. Evaluate #708 3D signed-distance wind shadowing, dry overhang shelter, and 6-ray enclosure probe,
+    //    then exponentially smooth (tau = 0.14 s) so foliage sway and audio transition smoothly across windbreaks.
+    const auto rawOcclusion = engine::surfaceOcclusion::evaluateSurfaceOcclusionProbe(
         signedDistanceQuery, listenerPositionChartMeters, listenerForwardUnit, prevailingWindChart);
+    if (!trackingState.hasSmoothedOcclusion || !(elapsedSeconds > 0.0)) {
+        trackingState.latestOcclusion = rawOcclusion;
+        trackingState.hasSmoothedOcclusion = true;
+    } else {
+        const double blendAlpha = 1.0 - std::exp(-elapsedSeconds / 0.14);
+        const auto blendScalar = [blendAlpha](double previousValue, double targetValue) noexcept {
+            return previousValue + (targetValue - previousValue) * blendAlpha;
+        };
+        const auto previous = trackingState.latestOcclusion;
+        auto smoothed = rawOcclusion;
+        smoothed.shelteredWindVelocityChartMetersPerSecond = previous.shelteredWindVelocityChartMetersPerSecond +
+                                                             (rawOcclusion.shelteredWindVelocityChartMetersPerSecond -
+                                                              previous.shelteredWindVelocityChartMetersPerSecond) *
+                                                                 blendAlpha;
+        smoothed.shelteredWindSpeedMetersPerSecond = glm::length(smoothed.shelteredWindVelocityChartMetersPerSecond);
+        smoothed.upwindWindExposureFraction =
+            blendScalar(previous.upwindWindExposureFraction, rawOcclusion.upwindWindExposureFraction);
+        smoothed.overheadSkyExposureFraction =
+            blendScalar(previous.overheadSkyExposureFraction, rawOcclusion.overheadSkyExposureFraction);
+        smoothed.precipitationExposureFraction =
+            blendScalar(previous.precipitationExposureFraction, rawOcclusion.precipitationExposureFraction);
+        smoothed.enclosureFraction = blendScalar(previous.enclosureFraction, rawOcclusion.enclosureFraction);
+        trackingState.latestOcclusion = smoothed;
+    }
 
     // Continuous substrate physical parameters derived from surface state (zero hardcoded material branches).
     const double freezeFraction =
