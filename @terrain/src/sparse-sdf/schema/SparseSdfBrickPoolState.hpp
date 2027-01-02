@@ -1,6 +1,7 @@
 #pragma once
 
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
+#include "spatial-layout/schema/CompactMorton3DLayoutDescriptor.hpp"
 
 #include <array>
 #include <cstdint>
@@ -14,6 +15,7 @@ struct SparseSdfRingResidentTable {
     std::uint32_t verticalDimension = 24U;
     std::uint32_t wrapHorizontalDimension = 32U;
     std::uint32_t wrapVerticalDimension = 32U;
+    spatialLayout::CompactMorton3DLayoutDescriptor wrappedMicroBrickMortonLayout{};
     float brickEdgeMeters = 1.0f;
     std::vector<std::uint32_t> slotByWrappedIndex;
     std::vector<glm::ivec3> coordinateByWrappedIndex;

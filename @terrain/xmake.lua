@@ -1,6 +1,10 @@
 -- GPU terrain geometry, landform sculpture, meso-scale surface evolution, VolumeStack SDF & procedural meshlets (`derivean-terrain`).
 -- Strictly acyclic layer between headless CPU `@engine` and hardware renderer `@render` (zero `@render` includes).
 
+add_rules("mode.release", "mode.debug")
+set_languages("cxx23")
+set_exceptions("cxx")
+
 includes("../@engine")
 
 add_requires("libsdl3 release-3.4.22", {configs = {shared = false}})
@@ -135,3 +139,19 @@ target("derivean-terrain")
             entries = entries,
         })
     end)
+
+target("derivean-terrain-tests")
+    set_kind("binary")
+    set_default(false)
+    set_warnings("all", "extra")
+    set_languages("cxx23")
+    set_policy("build.ccache", false)
+    set_pcxxheader("xmake/TerrainPrecompiledHeader.hpp")
+    add_files("test/**.cpp")
+    add_includedirs("test")
+    add_deps("derivean-terrain")
+    set_targetdir("../.out/terrain")
+
+    if is_plat("macosx") then
+        add_frameworks("Cocoa", "Metal", "QuartzCore", "IOKit", "CoreVideo")
+    end

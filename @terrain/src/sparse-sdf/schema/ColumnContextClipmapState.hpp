@@ -4,6 +4,7 @@
 #include "sparse-sdf/schema/BaselineColumnFluidState.hpp"
 #include "sparse-sdf/schema/CachedVoronoiColumnStratigraphy.hpp"
 #include "sparse-sdf/schema/ClipmapDirtyChartRectangle.hpp"
+#include "sparse-sdf/schema/ColumnContextSpatialEnvelopeTile.hpp"
 #include "sparse-sdf/schema/DirtyClipmapBufferSpan.hpp"
 #include "sparse-sdf/schema/DirtyClipmapCoordinate.hpp"
 #include "sparse-sdf/schema/EvaluatedClipmapCellScratch.hpp"
@@ -30,8 +31,7 @@ struct ColumnContextClipmapState {
     std::array<std::uint32_t, sparseSdfClipmapRingCount> ringMatterClassMasks{};
     std::uint32_t activeMatterClassMask = 0U;
     std::vector<GpuColumnContextCell> cpuCells;
-    std::vector<float> cpuUpwardMarginsMeters;
-    std::vector<float> cpuDownwardMarginsMeters;
+    std::vector<ColumnContextSpatialEnvelopeTile> mortonEnvelopeTiles;
     std::vector<BaselineColumnFluidState> baselineFluidCells;
     std::vector<GpuGeologicalStackRecipe> gpuRecipes;
     std::array<OpenAddressedInternSlot, sparseSdfInternHashTableCapacity> recipeInternTable{};

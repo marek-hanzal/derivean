@@ -1,4 +1,4 @@
-// Cohesive planetary Meso seed grid sampler (~240 lines): evaluates a 128x128 world-locked haloed seed grid
+// Cohesive planetary Meso seed grid sampler (456 lines): evaluates a 128x128 world-locked haloed seed grid
 // deterministically on core::WorkQueue (bitwise 1T == NT), consuming authoritative planetary relief, #661 Regional/Meso
 // multiscale fields, and #687 prevailing wind + preserved impact basin fields while matching ColumnContextClipmap
 // macro elevation silhouette.
@@ -6,6 +6,9 @@
 
 #include "meso-evolution/constant/PlanetaryMesoTileConstants.hpp"
 #include "sparse-sdf/fn/PackColumnContextFluidChannels.hpp"
+#include "spatial-layout/fn/SpatialGridOperations.hpp"
+#include "spatial-layout/fn/TiledLayout2D.hpp"
+#include "spatial-layout/schema/TiledGrid2D.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
 #include "terrain-archetypes/fn/SampleWorldArchetypeContext.hpp"
@@ -126,174 +129,190 @@ PlanetaryMesoSeedGrid samplePlanetaryMesoSeedGrid(
 
     const bool hasValidPlanetary = (relief.planetaryCells != nullptr && relief.planetaryCells->grid != nullptr &&
                                     !relief.planetaryCells->cellElevationsMeters.empty());
-    std::vector<double> signedElevationsMeters(sampleCount, 0.0);
+    spatialLayout::TiledGrid2D<double> signedElevationsMeters{};
+    spatialLayout::initializeTiledGrid2D(signedElevationsMeters, dimension, dimension, 0.0);
     std::vector<std::array<double, 4U>> rawMaterialHints(sampleCount, {0.0, 0.0, 0.0, 0.55});
     std::array<SeedRowAccumulators, dimension> rowAccumulators{};
 
-    const auto evaluateRow = [&](std::size_t rowIndex) noexcept {
+    constexpr std::uint32_t rowsPerTileBand = spatialLayout::tiledGrid2DTileDimension;
+    constexpr std::uint32_t tileBandCount = dimension / rowsPerTileBand;
+    static_assert(dimension % rowsPerTileBand == 0U);
+
+    const auto evaluateRowBand = [&](std::size_t bandIndex) noexcept {
         constexpr ArchetypeDebugSettings solidSettings{};
         const LiveArchetypeEvents liveEvents{};
-        DirectColumnTriangleCache triangleCache{};
-        std::uint32_t triangleHint = 0U;
-        SeedRowAccumulators rowStats{};
+        const std::size_t firstRowIndex = bandIndex * static_cast<std::size_t>(rowsPerTileBand);
+        const std::size_t endRowIndex = firstRowIndex + static_cast<std::size_t>(rowsPerTileBand);
+        for (std::size_t rowIndex = firstRowIndex; rowIndex < endRowIndex; ++rowIndex) {
+            DirectColumnTriangleCache triangleCache{};
+            std::uint32_t triangleHint = 0U;
+            SeedRowAccumulators rowStats{};
+            const std::uint32_t tiledRowBase = spatialLayout::encodeTiledRowBase2D(static_cast<std::uint32_t>(rowIndex),
+                                                                                   signedElevationsMeters.tileStrideX);
 
-        const double southMeters =
-            seedOriginMeters.y + static_cast<double>(rowIndex) * static_cast<double>(liveMesoSeedGridSpacingMeters);
-        for (std::uint32_t columnIndex = 0U; columnIndex < dimension; ++columnIndex) {
-            const double eastMeters = seedOriginMeters.x + static_cast<double>(columnIndex) *
-                                                               static_cast<double>(liveMesoSeedGridSpacingMeters);
-            const core::Vector3Double unitDirection =
-                sparseSdf::detail::chartToUnitDirection(explorer, planetRadiusMeters, eastMeters, southMeters);
-            const WorldArchetypeContext context =
-                hasValidPlanetary
-                    ? sampleWorldArchetypeContextFromPlanetaryReliefDirect(*relief.planetaryCells, unitDirection,
-                                                                           planetRadiusMeters, triangleHint, nullptr,
-                                                                           nullptr, &relief, liveEvents, &triangleCache)
-                    : sampleWorldArchetypeContextDirect(relief, unitDirection, planetRadiusMeters, triangleHint,
-                                                        liveEvents, &triangleCache);
+            const double southMeters =
+                seedOriginMeters.y + static_cast<double>(rowIndex) * static_cast<double>(liveMesoSeedGridSpacingMeters);
+            for (std::uint32_t columnIndex = 0U; columnIndex < dimension; ++columnIndex) {
+                const double eastMeters = seedOriginMeters.x + static_cast<double>(columnIndex) *
+                                                                   static_cast<double>(liveMesoSeedGridSpacingMeters);
+                const core::Vector3Double unitDirection =
+                    sparseSdf::detail::chartToUnitDirection(explorer, planetRadiusMeters, eastMeters, southMeters);
+                const WorldArchetypeContext context =
+                    hasValidPlanetary ? sampleWorldArchetypeContextFromPlanetaryReliefDirect(
+                                            *relief.planetaryCells, unitDirection, planetRadiusMeters, triangleHint,
+                                            nullptr, nullptr, &relief, liveEvents, &triangleCache)
+                                      : sampleWorldArchetypeContextDirect(relief, unitDirection, planetRadiusMeters,
+                                                                          triangleHint, liveEvents, &triangleCache);
 
-            double solidElevationMeters = context.solidSeabedElevationMeters;
-            engine::multiscaleField::MultiscaleFieldContext multiscaleContext{};
-            const bool isDeepSubmergedOceanCell =
-                hasValidPlanetary && context.hasWater &&
-                (context.solidSeabedElevationMeters < context.seaLevelReferenceMeters - 80.0);
-            const bool evaluatedMultiscaleContext = hasValidPlanetary && !isDeepSubmergedOceanCell;
-            if (evaluatedMultiscaleContext) {
-                multiscaleContext = evaluateWorldArchetypeMultiscaleField(context);
-                const RegionalArchetypeWeights weights =
-                    evaluateRegionalArchetype(context, multiscaleContext, solidSettings, false);
-                ArchetypeCachedPointSample cachedPoint{};
-                const ArchetypeLandCornerElevationSample elevationSample = evaluateArchetypeLandCornerElevationSample(
-                    context.unitDirection, context, weights, 1.0, static_cast<double>(liveMesoSeedGridSpacingMeters),
-                    &cachedPoint, nullptr, stratigraphyState, false, &multiscaleContext);
-                if (elevationSample.valid) {
-                    solidElevationMeters = elevationSample.solidBedElevationMeters;
+                double solidElevationMeters = context.solidSeabedElevationMeters;
+                engine::multiscaleField::MultiscaleFieldContext multiscaleContext{};
+                const bool isDeepSubmergedOceanCell =
+                    hasValidPlanetary && context.hasWater &&
+                    (context.solidSeabedElevationMeters < context.seaLevelReferenceMeters - 80.0);
+                const bool evaluatedMultiscaleContext = hasValidPlanetary && !isDeepSubmergedOceanCell;
+                if (evaluatedMultiscaleContext) {
+                    multiscaleContext = evaluateWorldArchetypeMultiscaleField(context);
+                    const RegionalArchetypeWeights weights =
+                        evaluateRegionalArchetype(context, multiscaleContext, solidSettings, false);
+                    ArchetypeCachedPointSample cachedPoint{};
+                    const ArchetypeLandCornerElevationSample elevationSample =
+                        evaluateArchetypeLandCornerElevationSample(context.unitDirection, context, weights, 1.0,
+                                                                   static_cast<double>(liveMesoSeedGridSpacingMeters),
+                                                                   &cachedPoint, nullptr, stratigraphyState, false,
+                                                                   &multiscaleContext);
+                    if (elevationSample.valid) {
+                        solidElevationMeters = elevationSample.solidBedElevationMeters;
+                    }
+                    const auto& regionalField = multiscaleContext.regional;
+                    solidElevationMeters += evaluatePreservedImpactBasinElevationDeltaMeters(
+                        regionalField.preservedImpactBasinWeight, regionalField.preservedImpactBasinRadiusMeters,
+                        regionalField.preservedImpactBasinRadialNormalized);
                 }
-                const auto& regionalField = multiscaleContext.regional;
-                solidElevationMeters += evaluatePreservedImpactBasinElevationDeltaMeters(
-                    regionalField.preservedImpactBasinWeight, regionalField.preservedImpactBasinRadiusMeters,
-                    regionalField.preservedImpactBasinRadialNormalized);
+
+                const std::size_t cellIndex = rowIndex * static_cast<std::size_t>(dimension) + columnIndex;
+                signedElevationsMeters.cells[spatialLayout::combineTiledRowBaseAndColumn2D(tiledRowBase, columnIndex)] =
+                    solidElevationMeters;
+                output.biasedElevationMeters[cellIndex] = static_cast<float>(std::clamp(
+                    solidElevationMeters + static_cast<double>(planetaryMesoElevationBiasMeters), 64.0, 32000.0));
+
+                const double heightAboveSeaMeters = solidElevationMeters - context.seaLevelReferenceMeters;
+                const bool planetHasStandingWater =
+                    (hasValidPlanetary && relief.planetaryCells->hasAuthoritativeSurfaceWater) || context.hasWater ||
+                    context.hasNearbyWaterSurface;
+                if (planetHasStandingWater) {
+                    rowStats.sawPlanetaryStandingWater = true;
+                }
+                const bool isSubmerged = planetHasStandingWater && (heightAboveSeaMeters < -1.0);
+                const bool isNearShoreline = planetHasStandingWater && (std::abs(heightAboveSeaMeters) <= 65.0);
+                rowStats.minimumElevationMeters = std::min(rowStats.minimumElevationMeters, solidElevationMeters);
+                rowStats.maximumElevationMeters = std::max(rowStats.maximumElevationMeters, solidElevationMeters);
+                rowStats.elevationSum += solidElevationMeters;
+                rowStats.seaLevelReferenceSum += context.seaLevelReferenceMeters;
+                rowStats.submergedCount += isSubmerged ? 1.0 : 0.0;
+                rowStats.shorelineCount += isNearShoreline ? 1.0 : 0.0;
+                rowStats.subaerialCount += isSubmerged ? 0.0 : 1.0;
+
+                rowStats.strainRateSum += std::abs(context.strainRatePerSecond);
+                rowStats.convergenceSum += context.signedConvergencePerSecond;
+                rowStats.crustalThicknessSum += context.crustalTotalThicknessMeters;
+                rowStats.brittleDamageSum += context.brittleDamage;
+                rowStats.fabricStrengthSum += context.lithosphereFabricStrength;
+                rowStats.temperatureSum += context.surfaceTemperatureKelvin;
+                rowStats.minimumTemperatureKelvin =
+                    std::min(rowStats.minimumTemperatureKelvin, context.surfaceTemperatureKelvin);
+                rowStats.ariditySum += context.budykoAridityIndex;
+                rowStats.runoffSum += context.runoffDischargeCubicMetersPerSecond;
+                rowStats.precipitationSum += context.livePrecipitationRateMetersPerSecond;
+                rowStats.snowMassSum += context.snowMassKilogramsPerSquareMeter;
+                rowStats.glacialErosionSum += context.glacialErosionDepthMeters;
+
+                const double carbonateCombined =
+                    std::clamp(context.carbonateFraction + context.biogenicCarbonateFraction, 0.0, 1.0);
+                const double siliciclasticTotal =
+                    context.coarseSiliciclasticThicknessMeters + context.fineSiliciclasticThicknessMeters;
+                rowStats.maficSum += context.basaltFraction;
+                rowStats.felsicSum += context.felsicFraction;
+                rowStats.carbonateSum += carbonateCombined;
+                rowStats.evaporiteSum += context.evaporiteThicknessMeters;
+                rowStats.siliciclasticSum += siliciclasticTotal;
+                rowStats.lithificationSum += context.sedimentLithificationFraction;
+                rowStats.soilThicknessSum += context.soilThicknessMeters;
+                rowStats.extrusiveThicknessSum += context.extrusiveEdificeThicknessMeters;
+                rowStats.maximumThermalFlux =
+                    std::max(rowStats.maximumThermalFlux, context.liveThermalFluxWattsPerSquareMeter);
+                rowStats.waveHeightSum += static_cast<double>(std::max(0.0F, context.oceanSignificantWaveHeightMeters));
+
+                const auto& regional = multiscaleContext.regional;
+                const glm::dvec3 windVectorWorld =
+                    evaluatedMultiscaleContext && regional.prevailingWindSpeedMetersPerSecond > 1.0e-3
+                        ? glm::dvec3{regional.prevailingWindTangent.coordinateX,
+                                     regional.prevailingWindTangent.coordinateY,
+                                     regional.prevailingWindTangent.coordinateZ} *
+                              regional.prevailingWindSpeedMetersPerSecond
+                        : glm::dvec3{context.prevailingWindWorldVectorMetersPerSecond.coordinateX,
+                                     context.prevailingWindWorldVectorMetersPerSecond.coordinateY,
+                                     context.prevailingWindWorldVectorMetersPerSecond.coordinateZ};
+                const double windEast = glm::dot(windVectorWorld, explorer.east);
+                const double windSouth = glm::dot(windVectorWorld, explorer.south);
+                rowStats.windEastSum += windEast;
+                rowStats.windSouthSum += windSouth;
+                rowStats.windSpeedSum += std::hypot(windEast, windSouth);
+                rowStats.maximumImpactWeight =
+                    std::max(rowStats.maximumImpactWeight, regional.preservedImpactBasinWeight);
+                if (regional.preservedImpactBasinWeight > 1.0e-4) {
+                    rowStats.maximumImpactRadius =
+                        std::max(rowStats.maximumImpactRadius, regional.preservedImpactBasinRadiusMeters);
+                }
+
+                const glm::dvec3 strikeWorld = evaluatedMultiscaleContext
+                                                   ? glm::dvec3{regional.strikeDirectionTangent.coordinateX,
+                                                                regional.strikeDirectionTangent.coordinateY,
+                                                                regional.strikeDirectionTangent.coordinateZ}
+                                                   : glm::dvec3{context.tectonicStrikeWorldUnit.coordinateX,
+                                                                context.tectonicStrikeWorldUnit.coordinateY,
+                                                                context.tectonicStrikeWorldUnit.coordinateZ};
+                double strikeEast = glm::dot(strikeWorld, explorer.east);
+                double strikeSouth = glm::dot(strikeWorld, explorer.south);
+                if (strikeEast < 0.0) {
+                    strikeEast = -strikeEast;
+                    strikeSouth = -strikeSouth;
+                }
+                rowStats.strikeEastSum += strikeEast;
+                rowStats.strikeSouthSum += strikeSouth;
+                rowStats.orogenicEnvelopeSum += regional.orogenicBeltEnvelope;
+                rowStats.watershedConvergenceSum += regional.watershedConvergenceFactor;
+                rowStats.macroStructuralSum += regional.macroStructuralIntensity;
+
+                const double aridFraction = smoothstepDouble(1.4, 3.8, context.budykoAridityIndex);
+                const double unconsolidatedSediment = smoothstepDouble(0.3, 14.0, siliciclasticTotal) *
+                                                      (1.0 - 0.72 * context.sedimentLithificationFraction);
+                const double sandPotential =
+                    isSubmerged
+                        ? 0.0
+                        : std::clamp(
+                              aridFraction * (0.38 + 0.62 * unconsolidatedSediment) *
+                                  (1.0 - smoothstepDouble(0.35, 0.75, context.vegetationCarbonKilogramsPerSquareMeter)),
+                              0.0, 1.0);
+                const double alluvialPotential = std::clamp(
+                    multiscaleContext.meso.valleyFloorWeight * 0.62 +
+                        smoothstepDouble(0.5, 18.0, context.soilThicknessMeters + siliciclasticTotal * 0.25) * 0.38,
+                    0.0, 1.0);
+                const double hardnessHint =
+                    std::clamp(0.38 + 0.34 * context.basaltFraction + 0.30 * context.felsicFraction +
+                                   0.20 * context.sedimentLithificationFraction - 0.24 * context.brittleDamage -
+                                   0.18 * unconsolidatedSediment,
+                               0.15, 0.94);
+                rawMaterialHints[cellIndex] = {sandPotential, alluvialPotential, 0.0, hardnessHint};
             }
-
-            const std::size_t cellIndex = rowIndex * static_cast<std::size_t>(dimension) + columnIndex;
-            signedElevationsMeters[cellIndex] = solidElevationMeters;
-            output.biasedElevationMeters[cellIndex] = static_cast<float>(std::clamp(
-                solidElevationMeters + static_cast<double>(planetaryMesoElevationBiasMeters), 64.0, 32000.0));
-
-            const double heightAboveSeaMeters = solidElevationMeters - context.seaLevelReferenceMeters;
-            const bool planetHasStandingWater =
-                (hasValidPlanetary && relief.planetaryCells->hasAuthoritativeSurfaceWater) || context.hasWater ||
-                context.hasNearbyWaterSurface;
-            if (planetHasStandingWater) {
-                rowStats.sawPlanetaryStandingWater = true;
-            }
-            const bool isSubmerged = planetHasStandingWater && (heightAboveSeaMeters < -1.0);
-            const bool isNearShoreline = planetHasStandingWater && (std::abs(heightAboveSeaMeters) <= 65.0);
-            rowStats.minimumElevationMeters = std::min(rowStats.minimumElevationMeters, solidElevationMeters);
-            rowStats.maximumElevationMeters = std::max(rowStats.maximumElevationMeters, solidElevationMeters);
-            rowStats.elevationSum += solidElevationMeters;
-            rowStats.seaLevelReferenceSum += context.seaLevelReferenceMeters;
-            rowStats.submergedCount += isSubmerged ? 1.0 : 0.0;
-            rowStats.shorelineCount += isNearShoreline ? 1.0 : 0.0;
-            rowStats.subaerialCount += isSubmerged ? 0.0 : 1.0;
-
-            rowStats.strainRateSum += std::abs(context.strainRatePerSecond);
-            rowStats.convergenceSum += context.signedConvergencePerSecond;
-            rowStats.crustalThicknessSum += context.crustalTotalThicknessMeters;
-            rowStats.brittleDamageSum += context.brittleDamage;
-            rowStats.fabricStrengthSum += context.lithosphereFabricStrength;
-            rowStats.temperatureSum += context.surfaceTemperatureKelvin;
-            rowStats.minimumTemperatureKelvin =
-                std::min(rowStats.minimumTemperatureKelvin, context.surfaceTemperatureKelvin);
-            rowStats.ariditySum += context.budykoAridityIndex;
-            rowStats.runoffSum += context.runoffDischargeCubicMetersPerSecond;
-            rowStats.precipitationSum += context.livePrecipitationRateMetersPerSecond;
-            rowStats.snowMassSum += context.snowMassKilogramsPerSquareMeter;
-            rowStats.glacialErosionSum += context.glacialErosionDepthMeters;
-
-            const double carbonateCombined =
-                std::clamp(context.carbonateFraction + context.biogenicCarbonateFraction, 0.0, 1.0);
-            const double siliciclasticTotal =
-                context.coarseSiliciclasticThicknessMeters + context.fineSiliciclasticThicknessMeters;
-            rowStats.maficSum += context.basaltFraction;
-            rowStats.felsicSum += context.felsicFraction;
-            rowStats.carbonateSum += carbonateCombined;
-            rowStats.evaporiteSum += context.evaporiteThicknessMeters;
-            rowStats.siliciclasticSum += siliciclasticTotal;
-            rowStats.lithificationSum += context.sedimentLithificationFraction;
-            rowStats.soilThicknessSum += context.soilThicknessMeters;
-            rowStats.extrusiveThicknessSum += context.extrusiveEdificeThicknessMeters;
-            rowStats.maximumThermalFlux =
-                std::max(rowStats.maximumThermalFlux, context.liveThermalFluxWattsPerSquareMeter);
-            rowStats.waveHeightSum += static_cast<double>(std::max(0.0F, context.oceanSignificantWaveHeightMeters));
-
-            const auto& regional = multiscaleContext.regional;
-            const glm::dvec3 windVectorWorld =
-                evaluatedMultiscaleContext && regional.prevailingWindSpeedMetersPerSecond > 1.0e-3
-                    ? glm::dvec3{regional.prevailingWindTangent.coordinateX, regional.prevailingWindTangent.coordinateY,
-                                 regional.prevailingWindTangent.coordinateZ} *
-                          regional.prevailingWindSpeedMetersPerSecond
-                    : glm::dvec3{context.prevailingWindWorldVectorMetersPerSecond.coordinateX,
-                                 context.prevailingWindWorldVectorMetersPerSecond.coordinateY,
-                                 context.prevailingWindWorldVectorMetersPerSecond.coordinateZ};
-            const double windEast = glm::dot(windVectorWorld, explorer.east);
-            const double windSouth = glm::dot(windVectorWorld, explorer.south);
-            rowStats.windEastSum += windEast;
-            rowStats.windSouthSum += windSouth;
-            rowStats.windSpeedSum += std::hypot(windEast, windSouth);
-            rowStats.maximumImpactWeight = std::max(rowStats.maximumImpactWeight, regional.preservedImpactBasinWeight);
-            if (regional.preservedImpactBasinWeight > 1.0e-4) {
-                rowStats.maximumImpactRadius =
-                    std::max(rowStats.maximumImpactRadius, regional.preservedImpactBasinRadiusMeters);
-            }
-
-            const glm::dvec3 strikeWorld = evaluatedMultiscaleContext
-                                               ? glm::dvec3{regional.strikeDirectionTangent.coordinateX,
-                                                            regional.strikeDirectionTangent.coordinateY,
-                                                            regional.strikeDirectionTangent.coordinateZ}
-                                               : glm::dvec3{context.tectonicStrikeWorldUnit.coordinateX,
-                                                            context.tectonicStrikeWorldUnit.coordinateY,
-                                                            context.tectonicStrikeWorldUnit.coordinateZ};
-            double strikeEast = glm::dot(strikeWorld, explorer.east);
-            double strikeSouth = glm::dot(strikeWorld, explorer.south);
-            if (strikeEast < 0.0) {
-                strikeEast = -strikeEast;
-                strikeSouth = -strikeSouth;
-            }
-            rowStats.strikeEastSum += strikeEast;
-            rowStats.strikeSouthSum += strikeSouth;
-            rowStats.orogenicEnvelopeSum += regional.orogenicBeltEnvelope;
-            rowStats.watershedConvergenceSum += regional.watershedConvergenceFactor;
-            rowStats.macroStructuralSum += regional.macroStructuralIntensity;
-
-            const double aridFraction = smoothstepDouble(1.4, 3.8, context.budykoAridityIndex);
-            const double unconsolidatedSediment =
-                smoothstepDouble(0.3, 14.0, siliciclasticTotal) * (1.0 - 0.72 * context.sedimentLithificationFraction);
-            const double sandPotential =
-                isSubmerged ? 0.0
-                            : std::clamp(aridFraction * (0.38 + 0.62 * unconsolidatedSediment) *
-                                             (1.0 - smoothstepDouble(0.35, 0.75,
-                                                                     context.vegetationCarbonKilogramsPerSquareMeter)),
-                                         0.0, 1.0);
-            const double alluvialPotential = std::clamp(
-                multiscaleContext.meso.valleyFloorWeight * 0.62 +
-                    smoothstepDouble(0.5, 18.0, context.soilThicknessMeters + siliciclasticTotal * 0.25) * 0.38,
-                0.0, 1.0);
-            const double hardnessHint =
-                std::clamp(0.38 + 0.34 * context.basaltFraction + 0.30 * context.felsicFraction +
-                               0.20 * context.sedimentLithificationFraction - 0.24 * context.brittleDamage -
-                               0.18 * unconsolidatedSediment,
-                           0.15, 0.94);
-            rawMaterialHints[cellIndex] = {sandPotential, alluvialPotential, 0.0, hardnessHint};
+            rowAccumulators[rowIndex] = rowStats;
         }
-        rowAccumulators[rowIndex] = rowStats;
     };
 
     if (workQueue != nullptr && workQueue->threadCount() > 1U) {
-        workQueue->runBatch(dimension, evaluateRow);
+        workQueue->runBatch(tileBandCount, evaluateRowBand);
     } else {
-        for (std::size_t rowIndex = 0U; rowIndex < dimension; ++rowIndex) {
-            evaluateRow(rowIndex);
+        for (std::size_t bandIndex = 0U; bandIndex < tileBandCount; ++bandIndex) {
+            evaluateRowBand(bandIndex);
         }
     }
 
@@ -347,18 +366,30 @@ PlanetaryMesoSeedGrid samplePlanetaryMesoSeedGrid(
     double steepCount = 0.0;
     double maximumSlope = 0.0;
     const double inverseDoubleSpacing = 1.0 / (2.0 * static_cast<double>(liveMesoSeedGridSpacingMeters));
+    const std::uint32_t tiledElevationStride = signedElevationsMeters.tileStrideX;
     for (std::uint32_t rowIndex = 0U; rowIndex < dimension; ++rowIndex) {
         const std::uint32_t northRow = (rowIndex > 0U) ? (rowIndex - 1U) : 0U;
         const std::uint32_t southRow = (rowIndex + 1U < dimension) ? (rowIndex + 1U) : (dimension - 1U);
+        const std::uint32_t centerTiledRowBase = spatialLayout::encodeTiledRowBase2D(rowIndex, tiledElevationStride);
+        const std::uint32_t northTiledRowBase = spatialLayout::encodeTiledRowBase2D(northRow, tiledElevationStride);
+        const std::uint32_t southTiledRowBase = spatialLayout::encodeTiledRowBase2D(southRow, tiledElevationStride);
         for (std::uint32_t columnIndex = 0U; columnIndex < dimension; ++columnIndex) {
             const std::uint32_t westColumn = (columnIndex > 0U) ? (columnIndex - 1U) : 0U;
             const std::uint32_t eastColumn = (columnIndex + 1U < dimension) ? (columnIndex + 1U) : (dimension - 1U);
-            const double gradientEast = (signedElevationsMeters[rowIndex * dimension + eastColumn] -
-                                         signedElevationsMeters[rowIndex * dimension + westColumn]) *
-                                        inverseDoubleSpacing;
-            const double gradientSouth = (signedElevationsMeters[southRow * dimension + columnIndex] -
-                                          signedElevationsMeters[northRow * dimension + columnIndex]) *
-                                         inverseDoubleSpacing;
+            const double eastElevation =
+                signedElevationsMeters
+                    .cells[spatialLayout::combineTiledRowBaseAndColumn2D(centerTiledRowBase, eastColumn)];
+            const double westElevation =
+                signedElevationsMeters
+                    .cells[spatialLayout::combineTiledRowBaseAndColumn2D(centerTiledRowBase, westColumn)];
+            const double southElevation =
+                signedElevationsMeters
+                    .cells[spatialLayout::combineTiledRowBaseAndColumn2D(southTiledRowBase, columnIndex)];
+            const double northElevation =
+                signedElevationsMeters
+                    .cells[spatialLayout::combineTiledRowBaseAndColumn2D(northTiledRowBase, columnIndex)];
+            const double gradientEast = (eastElevation - westElevation) * inverseDoubleSpacing;
+            const double gradientSouth = (southElevation - northElevation) * inverseDoubleSpacing;
             const double slopeMagnitude = std::hypot(gradientEast, gradientSouth);
             slopeSum += slopeMagnitude;
             if (slopeMagnitude >= 0.24) {

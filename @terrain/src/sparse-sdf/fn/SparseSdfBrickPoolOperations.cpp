@@ -1,4 +1,4 @@
-// Cohesive 4-ring Sparse SDF Brick Pool streaming planner (389 lines): power-of-two indirection wrapping, out-of-window
+// Cohesive 4-ring Sparse SDF Brick Pool streaming planner (417 lines): power-of-two indirection wrapping, out-of-window
 // brick eviction into the 3-frame quarantine, coarse-to-fine allocation with Ring 3 slot reservation, and O(1) active
 // brick bounds/proximity update.
 #include "sparse-sdf/fn/SparseSdfBrickPoolOperations.hpp"
@@ -6,6 +6,7 @@
 #include "meso-evolution/service/LiveMesoSurfaceTilePool.hpp"
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
 #include "sparse-sdf/fn/QueryColumnContextClipmapEnvelope.hpp"
+#include "spatial-layout/fn/CompactMorton3D.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -17,12 +18,6 @@ namespace {
 [[nodiscard]] std::uint32_t wrapRingCoordinatePowerOfTwo(std::int32_t coordinate,
                                                          std::uint32_t powerOfTwoDimension) noexcept {
     return static_cast<std::uint32_t>(coordinate) & (powerOfTwoDimension - 1U);
-}
-
-[[nodiscard]] std::uint32_t computeWrappedFlatIndex(std::uint32_t wrappedX, std::uint32_t wrappedY,
-                                                    std::uint32_t wrappedZ, std::uint32_t wrapHorizontalDimension,
-                                                    std::uint32_t wrapVerticalDimension) noexcept {
-    return (wrappedZ * wrapVerticalDimension + wrappedY) * wrapHorizontalDimension + wrappedX;
 }
 
 void evictOutOfWindowActiveRingBricks(SparseSdfBrickPoolState& poolState, std::uint32_t ringIndex,
@@ -94,12 +89,11 @@ void flushDeduplicatedRingIndirectionUpdates(SparseSdfRingResidentTable& ring, s
     const std::uint32_t zSliceOffset = ringIndex * sparseSdfIndirectionZSliceStride;
     for (const std::uint32_t wrappedFlatIndex : ring.dirtyWrappedIndices) {
         ring.dirtyIndirectionMarks[wrappedFlatIndex] = 0U;
-        const std::uint32_t wrappedX = wrappedFlatIndex % ring.wrapHorizontalDimension;
-        const std::uint32_t sliceIndex = wrappedFlatIndex / ring.wrapHorizontalDimension;
-        const std::uint32_t wrappedY = sliceIndex % ring.wrapVerticalDimension;
-        const std::uint32_t wrappedZ = sliceIndex / ring.wrapVerticalDimension;
+        const spatialLayout::SpatialCoordinates3D wrappedCoordinates =
+            spatialLayout::decodeMortonTiled4x4x4VerticalFirst3D(ring.wrappedMicroBrickMortonLayout, wrappedFlatIndex);
         indirectionUpdatesOut.push_back(SparseSdfIndirectionUpdate{
-            .texelCoordinateAndValue = {wrappedX, wrappedY, wrappedZ + zSliceOffset,
+            .texelCoordinateAndValue = {wrappedCoordinates.coordinateX, wrappedCoordinates.coordinateY,
+                                        wrappedCoordinates.coordinateZ + zSliceOffset,
                                         ring.slotByWrappedIndex[wrappedFlatIndex]},
         });
     }
@@ -126,6 +120,10 @@ void resetSparseSdfBrickPool(SparseSdfBrickPoolState& poolState) {
         ring.verticalDimension = configuration.gridDimensionVertical;
         ring.wrapHorizontalDimension = configuration.wrapDimensionHorizontal;
         ring.wrapVerticalDimension = configuration.wrapDimensionVertical;
+        ring.wrappedMicroBrickMortonLayout = spatialLayout::makeCompactMorton3DLayoutDescriptor(
+            ring.wrapHorizontalDimension >> spatialLayout::mortonBrick4DimensionShift,
+            ring.wrapVerticalDimension >> spatialLayout::mortonBrick4DimensionShift,
+            ring.wrapHorizontalDimension >> spatialLayout::mortonBrick4DimensionShift);
         ring.brickEdgeMeters = configuration.brickEdgeMeters;
         const std::size_t cellCount = static_cast<std::size_t>(ring.wrapHorizontalDimension) *
                                       ring.wrapVerticalDimension * ring.wrapHorizontalDimension;
@@ -220,16 +218,26 @@ void planSparseSdfFrameBrickStreaming(SparseSdfBrickPoolState& poolState, glm::v
         const std::uint32_t deferredFallbackSentinel = ringIndex + 1U < sparseSdfRingCount
                                                            ? sparseSdfBrickFallbackCoarserSentinel
                                                            : sparseSdfBrickUnbakedHeightfieldSentinel;
+        const bool fastSmallVerticalMicroBrickStep =
+            (ring.wrappedMicroBrickMortonLayout.bitsY == ring.wrappedMicroBrickMortonLayout.commonCubeBits) &&
+            ((ring.wrapVerticalDimension >> spatialLayout::mortonBrick4DimensionShift) <= 8U);
         for (std::uint32_t localIndexZ = 0U; localIndexZ < ring.horizontalDimension; ++localIndexZ) {
             const std::int32_t brickIndexZ = targetOrigin.z + static_cast<std::int32_t>(localIndexZ);
             const std::uint32_t wrappedZ = wrapRingCoordinatePowerOfTwo(brickIndexZ, ring.wrapHorizontalDimension);
             const float minimumSouth = static_cast<float>(brickIndexZ) * brickEdge;
             const float maximumSouth = minimumSouth + brickEdge;
+            const std::uint32_t microBrickZ = wrappedZ >> spatialLayout::mortonBrick4DimensionShift;
+            const std::uint32_t intraBrickZBits = (wrappedZ & spatialLayout::mortonBrick4CoordinateMask) << 4U;
             for (std::uint32_t localIndexX = 0U; localIndexX < ring.horizontalDimension; ++localIndexX) {
                 const std::int32_t brickIndexX = targetOrigin.x + static_cast<std::int32_t>(localIndexX);
                 const std::uint32_t wrappedX = wrapRingCoordinatePowerOfTwo(brickIndexX, ring.wrapHorizontalDimension);
                 const float minimumEast = static_cast<float>(brickIndexX) * brickEdge;
                 const float maximumEast = minimumEast + brickEdge;
+                const std::uint32_t columnHorizontalMicroBrickBase = spatialLayout::encodeCompactMorton3D(
+                    ring.wrappedMicroBrickMortonLayout, wrappedX >> spatialLayout::mortonBrick4DimensionShift, 0U,
+                    microBrickZ);
+                const std::uint32_t columnIntraBrickHorizontalBits =
+                    intraBrickZBits | ((wrappedX & spatialLayout::mortonBrick4CoordinateMask) << 2U);
 
                 // Evaluate coarse 2D height + upward/downward overhang envelope ONCE per vertical brick column!
                 float minimumElevationMeters = 0.0f;
@@ -242,8 +250,15 @@ void planSparseSdfFrameBrickStreaming(SparseSdfBrickPoolState& poolState, glm::v
                     const std::int32_t brickIndexY = targetOrigin.y + static_cast<std::int32_t>(localIndexY);
                     const std::uint32_t wrappedY =
                         wrapRingCoordinatePowerOfTwo(brickIndexY, ring.wrapVerticalDimension);
-                    const std::uint32_t wrappedFlatIndex = computeWrappedFlatIndex(
-                        wrappedX, wrappedY, wrappedZ, ring.wrapHorizontalDimension, ring.wrapVerticalDimension);
+                    const std::uint32_t wrappedFlatIndex =
+                        fastSmallVerticalMicroBrickStep
+                            ? (((columnHorizontalMicroBrickBase |
+                                 spatialLayout::morton3DShiftedSmallYTable[wrappedY >>
+                                                                           spatialLayout::mortonBrick4DimensionShift])
+                                << spatialLayout::mortonBrick4CellsPerBrickShift) |
+                               columnIntraBrickHorizontalBits | (wrappedY & spatialLayout::mortonBrick4CoordinateMask))
+                            : spatialLayout::encodeMortonTiled4x4x4VerticalFirst3D(ring.wrappedMicroBrickMortonLayout,
+                                                                                   wrappedX, wrappedY, wrappedZ);
                     const glm::ivec3 brickCoordinate{brickIndexX, brickIndexY, brickIndexZ};
                     if (ring.populatedByWrappedIndex[wrappedFlatIndex] != 0U &&
                         ring.coordinateByWrappedIndex[wrappedFlatIndex] == brickCoordinate) {

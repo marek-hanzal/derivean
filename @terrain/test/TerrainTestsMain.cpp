@@ -1,0 +1,35 @@
+#include "spatial-layout/SpatialLayoutTests.hpp"
+
+#include <cstdio>
+#include <set>
+#include <string>
+#include <string_view>
+
+int main(int argumentCount, char** argumentValues) try {
+    std::set<std::string> selectedSuites;
+    for (int argumentIndex = 1; argumentIndex < argumentCount; ++argumentIndex) {
+        if (std::string_view(argumentValues[argumentIndex]) == "--only" && argumentIndex + 1 < argumentCount) {
+            selectedSuites.emplace(argumentValues[++argumentIndex]);
+        }
+    }
+    const auto shouldRunSuite = [&](std::string_view suiteName) {
+        return selectedSuites.empty() || selectedSuites.contains(std::string(suiteName));
+    };
+
+    const bool bijection =
+        !shouldRunSuite("spatialLayoutBijection") || (derivean::terrain::test::checkSpatialLayout2DBijection() &&
+                                                      derivean::terrain::test::checkSpatialLayout3DBijection());
+    const bool parity =
+        !shouldRunSuite("terrainGridParity") || (derivean::terrain::test::checkClipmapGridBitParity() &&
+                                                 derivean::terrain::test::checkBrickPoolAndMesoGridBitParity());
+    const bool benchmarks =
+        !shouldRunSuite("spatialLayoutBenchmark") || (derivean::terrain::test::runClipmapSpatialBenchmarks() &&
+                                                      derivean::terrain::test::runSpatialLayout2DAndRingBenchmarks() &&
+                                                      derivean::terrain::test::runSpatialLayout3DLaplacianBenchmark());
+
+    std::printf("Terrain tests | spatialLayoutBijection=%s terrainGridParity=%s spatialLayoutBenchmark=%s\n",
+                bijection ? "PASS" : "FAIL", parity ? "PASS" : "FAIL", benchmarks ? "PASS" : "FAIL");
+    return (bijection && parity && benchmarks) ? 0 : 1;
+} catch (...) {
+    return 1;
+}

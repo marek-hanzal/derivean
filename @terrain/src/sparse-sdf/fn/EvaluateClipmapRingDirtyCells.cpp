@@ -1,14 +1,17 @@
-// Cohesive clipmap dirty-cell evaluator (294 lines): evaluates dirty ring cells in parallel via core::WorkQueue,
+// Cohesive clipmap dirty-cell evaluator (334 lines): evaluates dirty ring cells in parallel via core::WorkQueue,
 // interns deduplicated geological recipes/stratigraphy tables, updates margins/counters, and emits GPU upload spans.
 #include "sparse-sdf/fn/EvaluateClipmapRingDirtyCells.hpp"
 
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
+#include "sparse-sdf/fn/ColumnContextSpatialEnvelopeHelpers.hpp"
 #include "sparse-sdf/fn/EmitDirtyClipmapSpans.hpp"
 #include "sparse-sdf/fn/InternColumnContextTables.hpp"
 #include "sparse-sdf/fn/PackSparseSdfGpuSchemas.hpp"
 #include "sparse-sdf/fn/RefineColumnContextClipmapSlope.hpp"
 #include "sparse-sdf/fn/SampleColumnContextClipmapCell.hpp"
+#include "spatial-layout/fn/MortonCode2D.hpp"
+#include "spatial-layout/fn/TiledLayout2D.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "terrain-archetypes/schema/DirectColumnTriangleCache.hpp"
 
@@ -23,6 +26,27 @@ namespace derivean::terrain::sparseSdf::detail {
 namespace {
 
 constexpr float localFlowMaximumRingSpacingMeters = 32.0f;
+
+[[nodiscard]] bool applyFluidOnlyPatchAndSyncEnvelope(
+    ColumnContextClipmapState& clipmapState, std::span<ColumnContextSpatialEnvelopeTile> ringEnvelopeTiles,
+    const DirtyClipmapCoordinate& coordinate, float cellSpacingMeters,
+    const engine::surfaceExplorer::SurfaceExplorer& explorer, double planetRadiusMeters,
+    const engine::surfaceExplorer::LocalSurfaceFlowSnapshot* activeLocalFlowOverlay) noexcept {
+    const float previousSolidElevation = clipmapState.cpuCells[coordinate.storageIndex].elevationAndWater.x;
+    bool solidShift = updateColumnContextCellFluidOnly(clipmapState.cpuCells[coordinate.storageIndex],
+                                                       clipmapState.baselineFluidCells[coordinate.storageIndex],
+                                                       static_cast<double>(coordinate.cellX) * cellSpacingMeters,
+                                                       static_cast<double>(coordinate.cellZ) * cellSpacingMeters,
+                                                       explorer, planetRadiusMeters, activeLocalFlowOverlay);
+    const float updatedSolidElevation = clipmapState.cpuCells[coordinate.storageIndex].elevationAndWater.x;
+    if (updatedSolidElevation != previousSolidElevation) {
+        const std::uint32_t tileIndex = coordinate.mortonStorageIndex >> spatialLayout::tiledGrid2DCellsPerTileShift;
+        const std::uint32_t intraCell = coordinate.mortonStorageIndex & spatialLayout::tiledGrid2DIntraTileCellMask;
+        ringEnvelopeTiles[tileIndex].surfaceElevationsMeters[intraCell] = updatedSolidElevation;
+        solidShift = true;
+    }
+    return solidShift;
+}
 
 } // namespace
 
@@ -75,6 +99,9 @@ void evaluateRingDirtyCells(ColumnContextClipmapState& clipmapState, std::uint32
         const bool rowOld =
             !rebuildAll && worldZ >= previousOriginZ && worldZ < previousOriginZ + static_cast<std::int32_t>(side);
         const std::uint32_t wrapZ = static_cast<std::uint32_t>(worldZ) & mask;
+        const std::uint32_t mortonTileZBits =
+            static_cast<std::uint32_t>(spatialLayout::morton2DDilatedNibbleTable[wrapZ >> 3U]) << 1U;
+        const std::uint32_t intraTileRowOffset = (wrapZ & 7U) << 3U;
         for (std::uint32_t localX = 0U; localX < side; ++localX) {
             const std::int32_t worldX = targetOriginX + static_cast<std::int32_t>(localX);
             const bool insideOldRing =
@@ -86,12 +113,17 @@ void evaluateRingDirtyCells(ColumnContextClipmapState& clipmapState, std::uint32
             }
             const std::uint32_t wrapX = static_cast<std::uint32_t>(worldX) & mask;
             const std::uint32_t storageSlot = ring.bufferBaseCellOffset + wrapZ * side + wrapX;
+            const std::uint32_t mortonTileIndex =
+                mortonTileZBits | spatialLayout::morton2DDilatedNibbleTable[wrapX >> 3U];
+            const std::uint32_t mortonStorageSlot =
+                (mortonTileIndex << spatialLayout::tiledGrid2DCellsPerTileShift) | intraTileRowOffset | (wrapX & 7U);
             const bool fluidOnlyPatch =
                 insideOldRing && hasBaselineStorage && clipmapState.baselineFluidCells[storageSlot].valid;
             dirtyCoordinates.push_back(DirtyClipmapCoordinate{
                 .cellX = worldX,
                 .cellZ = worldZ,
                 .storageIndex = storageSlot,
+                .mortonStorageIndex = mortonStorageSlot,
                 .fluidOnlyPatch = fluidOnlyPatch,
             });
             const std::uint64_t columnBit = 1ULL << (wrapX & 63U);
@@ -118,6 +150,9 @@ void evaluateRingDirtyCells(ColumnContextClipmapState& clipmapState, std::uint32
     const engine::surfaceExplorer::SurfaceRelief& samplingRelief =
         useSeparateBaselineRelief ? reliefWithoutLocalFlow : relief;
 
+    const std::span<ColumnContextSpatialEnvelopeTile> ringEnvelopeTiles{
+        clipmapState.mortonEnvelopeTiles.data() + computeColumnContextEnvelopeRingTileOffset(ringIndex),
+        sparseSdfClipmapEnvelopeTilesPerRing};
     bool solidMutatedInFluidOnlyPatch = false;
     if (!hasAnyFullCellWork) {
         std::atomic<bool> anySolidShift{false};
@@ -128,13 +163,9 @@ void evaluateRingDirtyCells(ColumnContextClipmapState& clipmapState, std::uint32
             const std::size_t startIndex = batchIndex * fluidCellsPerBatch;
             const std::size_t endIndex = std::min(startIndex + fluidCellsPerBatch, dirtyCoordinates.size());
             for (std::size_t index = startIndex; index < endIndex; ++index) {
-                const auto& coordinate = dirtyCoordinates[index];
-                localSolidShift |=
-                    updateColumnContextCellFluidOnly(clipmapState.cpuCells[coordinate.storageIndex],
-                                                     clipmapState.baselineFluidCells[coordinate.storageIndex],
-                                                     static_cast<double>(coordinate.cellX) * ring.cellSpacingMeters,
-                                                     static_cast<double>(coordinate.cellZ) * ring.cellSpacingMeters,
-                                                     explorer, planetRadiusMeters, activeLocalFlowOverlay);
+                localSolidShift |= applyFluidOnlyPatchAndSyncEnvelope(
+                    clipmapState, ringEnvelopeTiles, dirtyCoordinates[index], ring.cellSpacingMeters, explorer,
+                    planetRadiusMeters, activeLocalFlowOverlay);
             }
             if (localSolidShift) {
                 anySolidShift.store(true, std::memory_order_relaxed);
@@ -148,6 +179,14 @@ void evaluateRingDirtyCells(ColumnContextClipmapState& clipmapState, std::uint32
             }
         }
         solidMutatedInFluidOnlyPatch = anySolidShift.load(std::memory_order_relaxed);
+        if (solidMutatedInFluidOnlyPatch) {
+            std::array<std::uint64_t, 4U> dirtyTileMasks{};
+            for (const auto& coordinate : dirtyCoordinates) {
+                markColumnContextEnvelopeTileDirty(dirtyTileMasks, coordinate.mortonStorageIndex >>
+                                                                       spatialLayout::tiledGrid2DCellsPerTileShift);
+            }
+            refreshDirtyColumnContextEnvelopeTileSummaries(ringEnvelopeTiles, dirtyTileMasks);
+        }
     } else {
         auto& evaluated = clipmapState.scratchEvaluatedSamples;
         evaluated.resize(dirtyCoordinates.size());
@@ -169,12 +208,9 @@ void evaluateRingDirtyCells(ColumnContextClipmapState& clipmapState, std::uint32
             for (std::size_t index = startIndex; index < endIndex; ++index) {
                 const auto& coordinate = dirtyCoordinates[index];
                 if (coordinate.fluidOnlyPatch) {
-                    localSolidShift |=
-                        updateColumnContextCellFluidOnly(clipmapState.cpuCells[coordinate.storageIndex],
-                                                         clipmapState.baselineFluidCells[coordinate.storageIndex],
-                                                         static_cast<double>(coordinate.cellX) * ring.cellSpacingMeters,
-                                                         static_cast<double>(coordinate.cellZ) * ring.cellSpacingMeters,
-                                                         explorer, planetRadiusMeters, activeLocalFlowOverlay);
+                    localSolidShift |= applyFluidOnlyPatchAndSyncEnvelope(clipmapState, ringEnvelopeTiles, coordinate,
+                                                                          ring.cellSpacingMeters, explorer,
+                                                                          planetRadiusMeters, activeLocalFlowOverlay);
                     continue;
                 }
                 BaselineColumnFluidState* baselineTarget =
@@ -221,8 +257,14 @@ void evaluateRingDirtyCells(ColumnContextClipmapState& clipmapState, std::uint32
         const std::uint32_t stratigraphyEpochEndLimit = clipmapState.activeTableEpoch == 0U
                                                             ? sparseSdfStratigraphyRecordsPerEpoch
                                                             : sparseSdfMaximumStratigraphyRecords;
+        std::array<std::uint64_t, 4U> dirtyEnvelopeTileMasks{};
         for (std::size_t index = 0U; index < dirtyCoordinates.size(); ++index) {
             if (dirtyCoordinates[index].fluidOnlyPatch) {
+                if (solidMutatedInFluidOnlyPatch) {
+                    markColumnContextEnvelopeTileDirty(dirtyEnvelopeTileMasks,
+                                                       dirtyCoordinates[index].mortonStorageIndex >>
+                                                           spatialLayout::tiledGrid2DCellsPerTileShift);
+                }
                 continue;
             }
             const std::uint32_t storageSlot = dirtyCoordinates[index].storageIndex;
@@ -263,10 +305,17 @@ void evaluateRingDirtyCells(ColumnContextClipmapState& clipmapState, std::uint32
             GpuColumnContextCell cell = entry.cell;
             cell.packedMetadata = (cell.packedMetadata & 0xFFF00000U) | recipeIndex | (stratigraphyIndex << 10U);
             clipmapState.cpuCells[storageSlot] = cell;
-            clipmapState.cpuUpwardMarginsMeters[storageSlot] = entry.upwardMarginMeters;
-            clipmapState.cpuDownwardMarginsMeters[storageSlot] = entry.downwardMarginMeters;
+            const std::uint32_t packedMortonIndex = dirtyCoordinates[index].mortonStorageIndex;
+            const std::uint32_t tileIndex = packedMortonIndex >> spatialLayout::tiledGrid2DCellsPerTileShift;
+            const std::uint32_t intraCell = packedMortonIndex & spatialLayout::tiledGrid2DIntraTileCellMask;
+            ColumnContextSpatialEnvelopeTile& tile = ringEnvelopeTiles[tileIndex];
+            tile.surfaceElevationsMeters[intraCell] = cell.elevationAndWater.x;
+            tile.upwardMarginsMeters[intraCell] = entry.upwardMarginMeters;
+            tile.downwardMarginsMeters[intraCell] = entry.downwardMarginMeters;
+            markColumnContextEnvelopeTileDirty(dirtyEnvelopeTileMasks, tileIndex);
         }
 
+        refreshDirtyColumnContextEnvelopeTileSummaries(ringEnvelopeTiles, dirtyEnvelopeTileMasks);
         refineColumnContextRingSlopes(clipmapState, ring, targetOriginX, targetOriginZ,
                                       clipmapState.scratchSlopeRowColumnMasks, clipmapState.scratchDirtyRowColumnMasks);
     }

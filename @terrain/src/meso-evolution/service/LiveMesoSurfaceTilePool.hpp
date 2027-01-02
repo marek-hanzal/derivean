@@ -120,8 +120,10 @@ class LiveMesoSurfaceTilePool final {
         std::uint64_t lastUsedFrame = 0U;
         std::uint64_t activeGeneration = 0U;
         SDL_GPUBuffer* readbackGpuBuffer = nullptr;
-        // Per 64x64 cell conservative envelope: x = minimumDeltaMeters, y = centerDeltaMeters,
-        // z = maximumDeltaMeters, w = centerSignedElevationMeters.
+        // Per 64x64 cell conservative envelope stored in hybrid 8x8 Morton-tiled layout (8x8 macro-tiles in 2D Morton
+        // order, stride-1 linear intra-tile rows) for L1/L2 locality across 2x2 bilinear queries and rectangular brick
+        // envelope scans: x = minimumDeltaMeters, y = centerDeltaMeters, z = maximumDeltaMeters,
+        // w = centerSignedElevationMeters.
         std::array<glm::vec4, liveMesoReadbackDimension * liveMesoReadbackDimension> cpuElevationEnvelope64x64{};
         bool valid = false;
         bool hasCompiledRecipe = false;

@@ -1,4 +1,4 @@
-// Cohesive GPU compute pass & triple-buffered fence-free async 64x64 readback recording (417 lines; single owner for
+// Cohesive GPU compute pass & triple-buffered fence-free async 64x64 readback recording (418 lines; single owner for
 // LiveMesoSurfaceTilePool GPU command encoding and generation-checked SDL_QueryGPUFence harvest): 128x128 seed upload,
 // GPU Catmull-Rom upsample, 11-operator MesoSurfaceEvolutionPipeline bake, 2048x2048 / 1024x1024 / 64x64 slot
 // finalization, clipmap apply, and 3-slot non-blocking DMA ring harvest (0.00 ms main-thread fence wait).
@@ -6,6 +6,7 @@
 
 #include "meso-evolution/constant/PlanetaryMesoTileConstants.hpp"
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
+#include "spatial-layout/fn/SpatialGridOperations.hpp"
 
 #include <algorithm>
 #include <array>
@@ -391,9 +392,9 @@ void LiveMesoSurfaceTilePool::harvestReadbackRingSlot(AsyncReadbackRingSlot& rin
                 const bool generationMatchesActiveTile =
                     slot.valid && slot.hasSubaerialEvolution && (slot.activeGeneration == entry.expectedGeneration);
                 if (generationMatchesActiveTile) {
-                    std::memcpy(slot.cpuElevationEnvelope64x64.data(),
-                                mappedBytes + static_cast<std::size_t>(entryIndex) * liveMesoReadbackBufferBytes,
-                                liveMesoReadbackBufferBytes);
+                    spatialLayout::swizzleRowMajorBytesToMortonTiled2D<glm::vec4, liveMesoReadbackDimension>(
+                        mappedBytes + static_cast<std::size_t>(entryIndex) * liveMesoReadbackBufferBytes,
+                        slot.cpuElevationEnvelope64x64);
                     slot.hasCpuElevation = true;
                     slot.hasGpuReadback = true;
                 } else {

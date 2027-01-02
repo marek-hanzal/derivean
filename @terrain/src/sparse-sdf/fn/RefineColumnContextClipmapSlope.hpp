@@ -1,24 +1,36 @@
 #pragma once
 
+#include "sparse-sdf/fn/ColumnContextSpatialEnvelopeHelpers.hpp"
 #include "sparse-sdf/schema/ColumnContextClipmapState.hpp"
+#include "spatial-layout/fn/MortonCode2D.hpp"
+#include "spatial-layout/fn/TiledLayout2D.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <span>
 
 namespace derivean::terrain::sparseSdf {
 
 // Refines localSlopeGradient and overhang culling margins from central differences in logical grid coordinates ONLY
 // for solid-dirty cells and their immediate 4-neighbors, clamping at ring boundaries so finite differences never wrap
-// across opposite edges of a toroidal ring and keeping 2D sub-span dirty upload masks tight.
+// across opposite edges of a toroidal ring. Hoists planar 8x8 Morton-tiled elevation pointers and a 10-float padded
+// tile row per 8-cell span so neighbors read branch-free from L1-resident elevation planes (64 KiB/ring vs 3.0 MiB).
 inline void refineColumnContextRingSlopes(
     ColumnContextClipmapState& clipmapState, const ToroidalClipmapRingState& ring, std::int32_t targetOriginX,
     std::int32_t targetOriginZ, std::span<const std::array<std::uint64_t, 2U>> solidDirtyRowColumnMasks,
     std::span<std::array<std::uint64_t, 2U>> uploadDirtyRowColumnMasksInOut) noexcept {
     const std::uint32_t side = ring.gridSide;
     const std::uint32_t mask = side - 1U;
+    const std::uint32_t tileMask = (side >> spatialLayout::tiledGrid2DTileDimensionShift) - 1U;
+    const std::uint32_t ringTileOffset = ring.bufferBaseCellOffset >> spatialLayout::tiledGrid2DCellsPerTileShift;
+    const std::span<ColumnContextSpatialEnvelopeTile> ringTiles{
+        clipmapState.mortonEnvelopeTiles.data() + ringTileOffset, sparseSdfClipmapEnvelopeTilesPerRing};
+    auto* const ringCpuCells = clipmapState.cpuCells.data() + ring.bufferBaseCellOffset;
+    std::array<std::uint64_t, 4U> modifiedEnvelopeTileMasks{};
+
     const auto isCellSolidDirty = [&](std::uint32_t wrappedX, std::uint32_t wrappedZ) noexcept -> bool {
         return ((solidDirtyRowColumnMasks[wrappedZ][wrappedX >> 6U] >> (wrappedX & 63U)) & 1ULL) != 0ULL;
     };
@@ -32,54 +44,114 @@ inline void refineColumnContextRingSlopes(
             static_cast<std::uint32_t>(targetOriginZ + static_cast<std::int32_t>(previousLocalZ)) & mask;
         const std::uint32_t wrappedNextZ =
             static_cast<std::uint32_t>(targetOriginZ + static_cast<std::int32_t>(nextLocalZ)) & mask;
+        const std::uint64_t centerRowDirtyMaskLow = solidDirtyRowColumnMasks[wrapZ][0U];
+        const std::uint64_t centerRowDirtyMaskHigh = solidDirtyRowColumnMasks[wrapZ][1U];
         const bool anyRowDirty =
-            (solidDirtyRowColumnMasks[wrapZ][0U] | solidDirtyRowColumnMasks[wrapZ][1U] |
-             solidDirtyRowColumnMasks[wrappedPreviousZ][0U] | solidDirtyRowColumnMasks[wrappedPreviousZ][1U] |
-             solidDirtyRowColumnMasks[wrappedNextZ][0U] | solidDirtyRowColumnMasks[wrappedNextZ][1U]) != 0ULL;
+            (centerRowDirtyMaskLow | centerRowDirtyMaskHigh | solidDirtyRowColumnMasks[wrappedPreviousZ][0U] |
+             solidDirtyRowColumnMasks[wrappedPreviousZ][1U] | solidDirtyRowColumnMasks[wrappedNextZ][0U] |
+             solidDirtyRowColumnMasks[wrappedNextZ][1U]) != 0ULL;
         if (!anyRowDirty) {
             continue;
         }
+        const bool entireCenterRowDirty = (centerRowDirtyMaskLow & centerRowDirtyMaskHigh) == ~0ULL;
         const float spanZ = static_cast<float>(nextLocalZ - previousLocalZ) * ring.cellSpacingMeters;
-        for (std::uint32_t localX = 0U; localX < side; ++localX) {
-            const std::uint32_t wrapX =
+        const float doubleSpacingMeters = 2.0f * ring.cellSpacingMeters;
+        const std::uint32_t centerTileZBits =
+            static_cast<std::uint32_t>(spatialLayout::morton2DDilatedNibbleTable[wrapZ >> 3U]) << 1U;
+        const std::uint32_t previousTileZBits =
+            static_cast<std::uint32_t>(spatialLayout::morton2DDilatedNibbleTable[wrappedPreviousZ >> 3U]) << 1U;
+        const std::uint32_t nextTileZBits =
+            static_cast<std::uint32_t>(spatialLayout::morton2DDilatedNibbleTable[wrappedNextZ >> 3U]) << 1U;
+        const std::uint32_t centerLocalRowOffset = (wrapZ & 7U) << 3U;
+        const std::uint32_t previousLocalRowOffset = (wrappedPreviousZ & 7U) << 3U;
+        const std::uint32_t nextLocalRowOffset = (wrappedNextZ & 7U) << 3U;
+        auto* const rowCpuCells = ringCpuCells + wrapZ * side;
+
+        std::uint32_t localX = 0U;
+        while (localX < side) {
+            const std::uint32_t firstWrapX =
                 static_cast<std::uint32_t>(targetOriginX + static_cast<std::int32_t>(localX)) & mask;
-            const std::uint32_t previousLocalX = localX > 0U ? (localX - 1U) : 0U;
-            const std::uint32_t nextLocalX = (localX + 1U < side) ? (localX + 1U) : (side - 1U);
-            const std::uint32_t wrappedPreviousX =
-                static_cast<std::uint32_t>(targetOriginX + static_cast<std::int32_t>(previousLocalX)) & mask;
-            const std::uint32_t wrappedNextX =
-                static_cast<std::uint32_t>(targetOriginX + static_cast<std::int32_t>(nextLocalX)) & mask;
-            if (!isCellSolidDirty(wrapX, wrapZ) && !isCellSolidDirty(wrappedPreviousX, wrapZ) &&
-                !isCellSolidDirty(wrappedNextX, wrapZ) && !isCellSolidDirty(wrapX, wrappedPreviousZ) &&
-                !isCellSolidDirty(wrapX, wrappedNextZ)) {
-                continue;
+            const std::uint32_t tileX = firstWrapX >> 3U;
+            const std::uint32_t startIntraX = firstWrapX & 7U;
+            const std::uint32_t spanEndLocalX = std::min(side, localX + (8U - startIntraX));
+
+            const std::uint32_t centerTileXBits = spatialLayout::morton2DDilatedNibbleTable[tileX];
+            const std::uint32_t centerTileIndex = centerTileZBits | centerTileXBits;
+            ColumnContextSpatialEnvelopeTile& centerTile = ringTiles[centerTileIndex];
+            const float* const centerElevationRow = centerTile.surfaceElevationsMeters.data() + centerLocalRowOffset;
+            const float* const northElevationRow =
+                ringTiles[previousTileZBits | centerTileXBits].surfaceElevationsMeters.data() + previousLocalRowOffset;
+            const float* const southElevationRow =
+                ringTiles[nextTileZBits | centerTileXBits].surfaceElevationsMeters.data() + nextLocalRowOffset;
+
+            std::array<float, 10U> paddedElevationRow{};
+            paddedElevationRow[0U] =
+                ringTiles[centerTileZBits | spatialLayout::morton2DDilatedNibbleTable[(tileX - 1U) & tileMask]]
+                    .surfaceElevationsMeters[centerLocalRowOffset | 7U];
+            std::memcpy(paddedElevationRow.data() + 1U, centerElevationRow, 8U * sizeof(float));
+            paddedElevationRow[9U] =
+                ringTiles[centerTileZBits | spatialLayout::morton2DDilatedNibbleTable[(tileX + 1U) & tileMask]]
+                    .surfaceElevationsMeters[centerLocalRowOffset];
+            if (localX == 0U) {
+                paddedElevationRow[startIntraX] = paddedElevationRow[startIntraX + 1U];
             }
-            const float spanX = static_cast<float>(nextLocalX - previousLocalX) * ring.cellSpacingMeters;
-            const float elevationWest =
-                clipmapState.cpuCells[ring.bufferBaseCellOffset + wrapZ * side + wrappedPreviousX].elevationAndWater.x;
-            const float elevationEast =
-                clipmapState.cpuCells[ring.bufferBaseCellOffset + wrapZ * side + wrappedNextX].elevationAndWater.x;
-            const float elevationNorth =
-                clipmapState.cpuCells[ring.bufferBaseCellOffset + wrappedPreviousZ * side + wrapX].elevationAndWater.x;
-            const float elevationSouth =
-                clipmapState.cpuCells[ring.bufferBaseCellOffset + wrappedNextZ * side + wrapX].elevationAndWater.x;
-            const float gradientMagnitude =
-                std::hypot((elevationEast - elevationWest) / spanX, (elevationSouth - elevationNorth) / spanZ);
-            const std::uint32_t slot = ring.bufferBaseCellOffset + wrapZ * side + wrapX;
-            auto& centerSlope = clipmapState.cpuCells[slot].elevationAndWater.w;
-            if (gradientMagnitude > centerSlope) {
-                centerSlope = gradientMagnitude;
-                uploadDirtyRowColumnMasksInOut[wrapZ][wrapX >> 6U] |= (1ULL << (wrapX & 63U));
+            if (spanEndLocalX == side) {
+                const std::uint32_t lastIntraX = startIntraX + (spanEndLocalX - localX) - 1U;
+                paddedElevationRow[lastIntraX + 2U] = paddedElevationRow[lastIntraX + 1U];
             }
-            if (gradientMagnitude > 0.25f) {
-                const float slopeBoost = std::clamp((gradientMagnitude - 0.25f) / 0.60f, 0.0f, 1.0f);
-                clipmapState.cpuUpwardMarginsMeters[slot] =
-                    std::max(clipmapState.cpuUpwardMarginsMeters[slot], 2.0f + 4.5f * slopeBoost);
-                clipmapState.cpuDownwardMarginsMeters[slot] =
-                    std::max(clipmapState.cpuDownwardMarginsMeters[slot], 2.0f + 7.5f * slopeBoost);
+
+            float* const upwardMarginRow = centerTile.upwardMarginsMeters.data() + centerLocalRowOffset;
+            float* const downwardMarginRow = centerTile.downwardMarginsMeters.data() + centerLocalRowOffset;
+            bool tileMarginsMutated = false;
+
+            for (std::uint32_t intraX = startIntraX; localX < spanEndLocalX; ++localX, ++intraX) {
+                const std::uint32_t wrapX = (tileX << 3U) | intraX;
+                if (!entireCenterRowDirty) {
+                    const std::uint32_t previousLocalX = localX > 0U ? (localX - 1U) : 0U;
+                    const std::uint32_t nextLocalX = (localX + 1U < side) ? (localX + 1U) : (side - 1U);
+                    const std::uint32_t wrappedPreviousX =
+                        static_cast<std::uint32_t>(targetOriginX + static_cast<std::int32_t>(previousLocalX)) & mask;
+                    const std::uint32_t wrappedNextX =
+                        static_cast<std::uint32_t>(targetOriginX + static_cast<std::int32_t>(nextLocalX)) & mask;
+                    if (!isCellSolidDirty(wrapX, wrapZ) && !isCellSolidDirty(wrappedPreviousX, wrapZ) &&
+                        !isCellSolidDirty(wrappedNextX, wrapZ) && !isCellSolidDirty(wrapX, wrappedPreviousZ) &&
+                        !isCellSolidDirty(wrapX, wrappedNextZ)) {
+                        continue;
+                    }
+                }
+                const float spanX =
+                    (localX == 0U || localX + 1U == side) ? ring.cellSpacingMeters : doubleSpacingMeters;
+                const float elevationWest = paddedElevationRow[intraX];
+                const float elevationEast = paddedElevationRow[intraX + 2U];
+                const float elevationNorth = northElevationRow[intraX];
+                const float elevationSouth = southElevationRow[intraX];
+                const float gradientMagnitude =
+                    std::hypot((elevationEast - elevationWest) / spanX, (elevationSouth - elevationNorth) / spanZ);
+                auto& centerSlope = rowCpuCells[wrapX].elevationAndWater.w;
+                if (gradientMagnitude > centerSlope) {
+                    centerSlope = gradientMagnitude;
+                    uploadDirtyRowColumnMasksInOut[wrapZ][wrapX >> 6U] |= (1ULL << (wrapX & 63U));
+                }
+                if (gradientMagnitude > 0.25f) {
+                    const float slopeBoost = std::clamp((gradientMagnitude - 0.25f) / 0.60f, 0.0f, 1.0f);
+                    const float targetUpward = 2.0f + 4.5f * slopeBoost;
+                    const float targetDownward = 2.0f + 7.5f * slopeBoost;
+                    if (targetUpward > upwardMarginRow[intraX]) {
+                        upwardMarginRow[intraX] = targetUpward;
+                        tileMarginsMutated = true;
+                    }
+                    if (targetDownward > downwardMarginRow[intraX]) {
+                        downwardMarginRow[intraX] = targetDownward;
+                        tileMarginsMutated = true;
+                    }
+                }
+            }
+            if (tileMarginsMutated) {
+                markColumnContextEnvelopeTileDirty(modifiedEnvelopeTileMasks, centerTileIndex);
             }
         }
     }
+    refreshDirtyColumnContextEnvelopeTileSummaries(ringTiles, modifiedEnvelopeTileMasks);
 }
 
 } // namespace derivean::terrain::sparseSdf

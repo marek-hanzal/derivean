@@ -1,6 +1,7 @@
 #pragma once
 
 #include "sparse-sdf/schema/ColumnContextClipmapState.hpp"
+#include "sparse-sdf/schema/ColumnContextSpatialEnvelopeTile.hpp"
 #include "sparse-sdf/schema/DirtyClipmapBufferSpan.hpp"
 #include "sparse-sdf/schema/GpuColumnContextCell.hpp"
 #include "sparse-sdf/schema/PreviousChartFrameBasis.hpp"
@@ -23,8 +24,7 @@ void reprojectPreservedClipmapRing(ColumnContextClipmapState& clipmapState, std:
                                    const PreviousChartFrameBasis& previousBasis,
                                    const engine::surfaceExplorer::SurfaceExplorer& explorer, double planetRadiusMeters,
                                    std::span<GpuColumnContextCell> previousRingSnapshot,
-                                   std::span<float> previousUpwardMarginSnapshot,
-                                   std::span<float> previousDownwardMarginSnapshot,
+                                   std::span<ColumnContextSpatialEnvelopeTile> previousMortonEnvelopeTileSnapshot,
                                    std::vector<DirtyClipmapBufferSpan>& dirtySpansOut);
 
 } // namespace derivean::terrain::sparseSdf::detail

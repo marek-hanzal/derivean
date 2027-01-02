@@ -7,6 +7,7 @@
 #include "frame-arena/service/ThreadLocalFrameArena.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
+#include "sparse-sdf/fn/ColumnContextSpatialEnvelopeHelpers.hpp"
 #include "sparse-sdf/fn/EmitDirtyClipmapSpans.hpp"
 #include "sparse-sdf/fn/EvaluateClipmapRingDirtyCells.hpp"
 #include "sparse-sdf/fn/InternColumnContextTables.hpp"
@@ -48,8 +49,8 @@ void resetColumnContextClipmap(ColumnContextClipmapState& clipmapState) {
     clipmapState.ringOpaqueFluidCellCounts.fill(0U);
     clipmapState.ringHighEmissionCellCounts.fill(0U);
     clipmapState.cpuCells.resize(sparseSdfClipmapTotalCellCount);
-    clipmapState.cpuUpwardMarginsMeters.assign(sparseSdfClipmapTotalCellCount, 2.0f);
-    clipmapState.cpuDownwardMarginsMeters.assign(sparseSdfClipmapTotalCellCount, 2.0f);
+    clipmapState.mortonEnvelopeTiles.assign(sparseSdfClipmapTotalEnvelopeTileCount,
+                                            makeDefaultColumnContextSpatialEnvelopeTile());
     clipmapState.baselineFluidCells.assign(sparseSdfLocalFlowBaselineCellCount, BaselineColumnFluidState{});
     clipmapState.gpuRecipes.clear();
     clipmapState.recipeInternTable.fill(OpenAddressedInternSlot{});
@@ -154,17 +155,15 @@ void updateColumnContextClipmapForObserver(ColumnContextClipmapState& clipmapSta
                 const engine::frameArena::ScopedFrameArenaCheckpoint reprojectCheckpoint{frameArena};
                 auto previousRingSnapshot = engine::frameArena::makeFilledArenaVector<GpuColumnContextCell>(
                     frameArena, sparseSdfClipmapCellsPerRing);
-                auto previousUpwardMarginSnapshot =
-                    engine::frameArena::makeFilledArenaVector<float>(frameArena, sparseSdfClipmapCellsPerRing);
-                auto previousDownwardMarginSnapshot =
-                    engine::frameArena::makeFilledArenaVector<float>(frameArena, sparseSdfClipmapCellsPerRing);
+                auto previousMortonEnvelopeTileSnapshot =
+                    engine::frameArena::makeFilledArenaVector<ColumnContextSpatialEnvelopeTile>(
+                        frameArena, sparseSdfClipmapEnvelopeTilesPerRing);
                 for (std::uint32_t ringIndex = minimumActiveRing + 1U; ringIndex < sparseSdfClipmapRingCount;
                      ++ringIndex) {
                     const auto [targetOriginX, targetOriginZ] = computeRingOrigin(clipmapState.rings[ringIndex]);
-                    detail::reprojectPreservedClipmapRing(clipmapState, ringIndex, targetOriginX, targetOriginZ,
-                                                          previousChartBasis, explorer, planetRadiusMeters,
-                                                          previousRingSnapshot, previousUpwardMarginSnapshot,
-                                                          previousDownwardMarginSnapshot, dirtySpansOut);
+                    detail::reprojectPreservedClipmapRing(
+                        clipmapState, ringIndex, targetOriginX, targetOriginZ, previousChartBasis, explorer,
+                        planetRadiusMeters, previousRingSnapshot, previousMortonEnvelopeTileSnapshot, dirtySpansOut);
                 }
                 preservedStaggeredReanchor = true;
             }

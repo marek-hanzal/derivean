@@ -72,6 +72,13 @@ inline constexpr std::uint32_t sparseSdfClipmapRingSide = 128U;
 inline constexpr std::uint32_t sparseSdfClipmapCellsPerRing = sparseSdfClipmapRingSide * sparseSdfClipmapRingSide;
 inline constexpr std::uint32_t sparseSdfClipmapTotalCellCount =
     sparseSdfClipmapRingCount * sparseSdfClipmapCellsPerRing;
+inline constexpr std::uint32_t sparseSdfClipmapEnvelopeTileDimension = 8U;
+inline constexpr std::uint32_t sparseSdfClipmapEnvelopeTilesPerSide =
+    sparseSdfClipmapRingSide / sparseSdfClipmapEnvelopeTileDimension;
+inline constexpr std::uint32_t sparseSdfClipmapEnvelopeTilesPerRing =
+    sparseSdfClipmapEnvelopeTilesPerSide * sparseSdfClipmapEnvelopeTilesPerSide;
+inline constexpr std::uint32_t sparseSdfClipmapTotalEnvelopeTileCount =
+    sparseSdfClipmapRingCount * sparseSdfClipmapEnvelopeTilesPerRing;
 // Bounded 3.0 MiB chunked staging buffer for ColumnContextClipmap uploads (saves 21.75 MiB UMA vs 24.75 MiB full-size
 // transfer buffer and eliminates 60-frame Metal staging-pool stall during continuous scrolling).
 inline constexpr std::uint32_t sparseSdfClipmapTransferBufferBytes = 3U * 1024U * 1024U;

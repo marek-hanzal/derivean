@@ -1,5 +1,5 @@
 // Cohesive RAII lifecycle, lazy allocation, 2x2 world-locked slot scheduling, and CPU 64x64 heightfield queries
-// (781 lines; cohesive single owner for LiveMesoSurfaceTilePool slot state, generation tracking, and queries).
+// (806 lines; cohesive single owner for LiveMesoSurfaceTilePool slot state, generation tracking, and queries).
 // GPU compute pass recording and async readback harvesting live in LiveMesoSurfaceTilePoolPasses.cpp.
 #include "meso-evolution/service/LiveMesoSurfaceTilePool.hpp"
 
@@ -9,6 +9,8 @@
 #include "meso-evolution/fn/SamplePlanetaryMesoSeedGrid.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "resource/fn/TerrainComputePipelineLoading.hpp"
+#include "spatial-layout/fn/MortonCode2D.hpp"
+#include "spatial-layout/fn/TiledLayout2D.hpp"
 #include "surface-relief/schema/SurfaceTerrainCacheRevision.hpp"
 
 #include <algorithm>
@@ -355,6 +357,9 @@ void LiveMesoSurfaceTilePool::seedCpuElevationCacheFromGrid(CachedTileSlot& slot
         const double seedRow =
             std::clamp((offsetSouth + halfSeedSpan) / seedSpacing, 0.0, static_cast<double>(sourceDimension - 1U));
         const auto sourceRowIndex = static_cast<std::uint32_t>(std::lround(seedRow));
+        const std::uint32_t mortonTileRowBits =
+            static_cast<std::uint32_t>(spatialLayout::morton2DDilatedNibbleTable[rowIndex >> 3U]) << 1U;
+        const std::uint32_t intraTileRowOffset = (rowIndex & 7U) << 3U;
         for (std::uint32_t columnIndex = 0U; columnIndex < destinationDimension; ++columnIndex) {
             const double offsetEast =
                 (static_cast<double>(columnIndex) / static_cast<double>(destinationDimension - 1U) - 0.5) * 2.0 *
@@ -365,7 +370,10 @@ void LiveMesoSurfaceTilePool::seedCpuElevationCacheFromGrid(CachedTileSlot& slot
             const float centerMeters =
                 seedGrid.biasedElevationMeters[sourceRowIndex * sourceDimension + sourceColumnIndex] -
                 planetaryMesoElevationBiasMeters;
-            slot.cpuElevationEnvelope64x64[rowIndex * destinationDimension + columnIndex] =
+            const std::uint32_t mortonTiledIndex =
+                ((mortonTileRowBits | spatialLayout::morton2DDilatedNibbleTable[columnIndex >> 3U]) << 6U) |
+                intraTileRowOffset | (columnIndex & 7U);
+            slot.cpuElevationEnvelope64x64[mortonTiledIndex] =
                 glm::vec4{fallbackMinimumDeltaMeters, 0.0F, fallbackMaximumDeltaMeters, centerMeters};
         }
     }
@@ -622,8 +630,10 @@ bool LiveMesoSurfaceTilePool::sampleCpuEnvelopeChannel(double chartEastMeters, d
         const double eastFraction = continuousEast - static_cast<double>(eastIndexLow);
         const double southFraction = continuousSouth - static_cast<double>(southIndexLow);
         const auto sampleAt = [&](std::uint32_t columnIndex, std::uint32_t rowIndex) noexcept -> double {
-            return static_cast<double>(
-                slot.cpuElevationEnvelope64x64[rowIndex * liveMesoReadbackDimension + columnIndex][channelIndex]);
+            const std::uint32_t mortonTileIndex =
+                spatialLayout::encodeMorton2DNibble(columnIndex >> 3U, rowIndex >> 3U);
+            const std::uint32_t tiledSlot = (mortonTileIndex << 6U) | ((rowIndex & 7U) << 3U) | (columnIndex & 7U);
+            return static_cast<double>(slot.cpuElevationEnvelope64x64[tiledSlot][channelIndex]);
         };
         const double northBlend = sampleAt(eastIndexLow, southIndexLow) * (1.0 - eastFraction) +
                                   sampleAt(eastIndexHigh, southIndexLow) * eastFraction;
@@ -688,14 +698,30 @@ bool LiveMesoSurfaceTilePool::queryGroundElevationDeltaEnvelopeMeters(
             std::clamp<std::int32_t>(static_cast<std::int32_t>(std::ceil(normalizedMaximumSouth * maximumGridIndex)), 0,
                                      static_cast<std::int32_t>(liveMesoReadbackDimension - 1U)));
         const double paddingMeters = slot.hasGpuReadback ? 2.5 : 0.0;
-        for (std::uint32_t rowIndex = minimumRowIndex; rowIndex <= maximumRowIndex; ++rowIndex) {
-            for (std::uint32_t columnIndex = minimumColumnIndex; columnIndex <= maximumColumnIndex; ++columnIndex) {
-                const glm::vec4 envelope =
-                    slot.cpuElevationEnvelope64x64[rowIndex * liveMesoReadbackDimension + columnIndex];
-                if (std::isfinite(envelope.x) && std::isfinite(envelope.z)) {
-                    minimumDelta = std::min(minimumDelta, static_cast<double>(envelope.x) - paddingMeters);
-                    maximumDelta = std::max(maximumDelta, static_cast<double>(envelope.z) + paddingMeters);
-                    foundAny = true;
+        const std::uint32_t startTileRow = minimumRowIndex >> 3U;
+        const std::uint32_t endTileRow = maximumRowIndex >> 3U;
+        const std::uint32_t startTileColumn = minimumColumnIndex >> 3U;
+        const std::uint32_t endTileColumn = maximumColumnIndex >> 3U;
+        for (std::uint32_t tileRow = startTileRow; tileRow <= endTileRow; ++tileRow) {
+            const std::uint32_t mortonTileRowBits =
+                static_cast<std::uint32_t>(spatialLayout::morton2DDilatedNibbleTable[tileRow]) << 1U;
+            const std::uint32_t localStartRow = (tileRow == startTileRow) ? (minimumRowIndex & 7U) : 0U;
+            const std::uint32_t localEndRow = (tileRow == endTileRow) ? (maximumRowIndex & 7U) : 7U;
+            for (std::uint32_t tileColumn = startTileColumn; tileColumn <= endTileColumn; ++tileColumn) {
+                const std::uint32_t tileBaseOffset =
+                    (mortonTileRowBits | spatialLayout::morton2DDilatedNibbleTable[tileColumn]) << 6U;
+                const std::uint32_t localStartColumn = (tileColumn == startTileColumn) ? (minimumColumnIndex & 7U) : 0U;
+                const std::uint32_t localEndColumn = (tileColumn == endTileColumn) ? (maximumColumnIndex & 7U) : 7U;
+                for (std::uint32_t localRow = localStartRow; localRow <= localEndRow; ++localRow) {
+                    const std::uint32_t rowBaseOffset = tileBaseOffset | (localRow << 3U);
+                    for (std::uint32_t localColumn = localStartColumn; localColumn <= localEndColumn; ++localColumn) {
+                        const glm::vec4 envelope = slot.cpuElevationEnvelope64x64[rowBaseOffset | localColumn];
+                        if (std::isfinite(envelope.x) && std::isfinite(envelope.z)) {
+                            minimumDelta = std::min(minimumDelta, static_cast<double>(envelope.x) - paddingMeters);
+                            maximumDelta = std::max(maximumDelta, static_cast<double>(envelope.z) + paddingMeters);
+                            foundAny = true;
+                        }
+                    }
                 }
             }
         }
