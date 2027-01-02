@@ -1,13 +1,15 @@
 // Cohesive RAII lifecycle, lazy allocation, 2x2 world-locked slot scheduling, and CPU 64x64 heightfield queries
-// (806 lines; cohesive single owner for LiveMesoSurfaceTilePool slot state, generation tracking, and queries).
+// (782 lines; cohesive single owner for LiveMesoSurfaceTilePool slot state, generation tracking, and queries).
 // GPU compute pass recording and async readback harvesting live in LiveMesoSurfaceTilePoolPasses.cpp.
 #include "meso-evolution/service/LiveMesoSurfaceTilePool.hpp"
 
 #include "meso-evolution/fn/CompilePlanetaryMesoTileRecipe.hpp"
 #include "meso-evolution/fn/InspectLiveMesoRecipe.hpp"
 #include "meso-evolution/fn/LiveMesoTilePoolGpuHelpers.hpp"
+#include "meso-evolution/fn/PlanLiveMesoTileStreaming.hpp"
 #include "meso-evolution/fn/SamplePlanetaryMesoSeedGrid.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
+#include "predictive-streaming/fn/ResolveSurfaceExplorerStreamingMotion.hpp"
 #include "resource/fn/TerrainComputePipelineLoading.hpp"
 #include "spatial-layout/fn/MortonCode2D.hpp"
 #include "spatial-layout/fn/TiledLayout2D.hpp"
@@ -315,29 +317,16 @@ void LiveMesoSurfaceTilePool::invalidateAllTiles() noexcept {
     refreshUniforms();
 }
 
-std::uint32_t LiveMesoSurfaceTilePool::selectEvictionSlot(
-    const std::array<PlanetaryMesoTileKey, 4U>& desiredKeys) const noexcept {
+std::uint32_t LiveMesoSurfaceTilePool::selectEvictionSlot(const LiveMesoTileWindowPlan& windowPlan) const noexcept {
+    std::array<PlanetaryMesoTileKey, liveMesoTileSlotCount> slotKeys{};
+    std::array<bool, liveMesoTileSlotCount> slotValidFlags{};
+    std::array<std::uint64_t, liveMesoTileSlotCount> slotLastUsedFrames{};
     for (std::uint32_t slotIndex = 0U; slotIndex < liveMesoTileSlotCount; ++slotIndex) {
-        if (!slots_[slotIndex].valid) {
-            return slotIndex;
-        }
+        slotKeys[slotIndex] = slots_[slotIndex].tileKey;
+        slotValidFlags[slotIndex] = slots_[slotIndex].valid;
+        slotLastUsedFrames[slotIndex] = slots_[slotIndex].lastUsedFrame;
     }
-    std::uint32_t victimSlot = 0U;
-    std::uint64_t oldestFrame = std::numeric_limits<std::uint64_t>::max();
-    for (std::uint32_t slotIndex = 0U; slotIndex < liveMesoTileSlotCount; ++slotIndex) {
-        const bool neededNow =
-            std::any_of(desiredKeys.begin(), desiredKeys.end(), [&](const PlanetaryMesoTileKey& key) {
-                return slots_[slotIndex].tileKey == key;
-            });
-        if (neededNow) {
-            continue;
-        }
-        if (slots_[slotIndex].lastUsedFrame < oldestFrame) {
-            oldestFrame = slots_[slotIndex].lastUsedFrame;
-            victimSlot = slotIndex;
-        }
-    }
-    return victimSlot;
+    return selectPredictiveMesoEvictionSlot(slotKeys, slotValidFlags, slotLastUsedFrames, windowPlan);
 }
 
 void LiveMesoSurfaceTilePool::seedCpuElevationCacheFromGrid(CachedTileSlot& slot,
@@ -411,20 +400,17 @@ LiveMesoTilePoolFrameResult LiveMesoSurfaceTilePool::updateAndBakeFrame(
     pollCompletedReadbacks();
     ++frameCounter_;
 
-    const double innerSpan = static_cast<double>(liveMesoTileInnerSpanMeters);
-    const auto splitEast = static_cast<std::int32_t>(std::llround(explorer.chartMeters.x / innerSpan));
-    const auto splitSouth = static_cast<std::int32_t>(std::llround(explorer.chartMeters.y / innerSpan));
     const std::uint64_t frameHash =
         hashPlanetaryChartFrame(explorer.up, explorer.east, explorer.south, planetRadiusMeters);
     const std::uint64_t planetSeed = relief.planetaryCells->planetSeed;
     const std::uint64_t matterRevision = relief.planetaryCells->sourceMatterRevision;
-
-    const std::array<PlanetaryMesoTileKey, 4U> desiredKeys{{
-        {splitEast - 1, splitSouth - 1, planetSeed, matterRevision, frameHash}, // NW
-        {splitEast, splitSouth - 1, planetSeed, matterRevision, frameHash},     // NE
-        {splitEast - 1, splitSouth, planetSeed, matterRevision, frameHash},     // SW
-        {splitEast, splitSouth, planetSeed, matterRevision, frameHash},         // SE
-    }};
+    const engine::predictiveStreaming::PredictiveStreamingMotion streamingMotion =
+        engine::predictiveStreaming::resolveSurfaceExplorerStreamingMotion(explorer);
+    const LiveMesoTileWindowPlan windowPlan =
+        planLiveMesoTileWindow(explorer.chartMeters, streamingMotion, planetSeed, matterRevision, frameHash);
+    const std::int32_t splitEast = windowPlan.splitEastIndex;
+    const std::int32_t splitSouth = windowPlan.splitSouthIndex;
+    const std::array<PlanetaryMesoTileKey, 4U>& desiredKeys = windowPlan.desiredKeys;
 
     const bool splitChanged = (!active_ || splitEast != activeSplitEastIndex_ || splitSouth != activeSplitSouthIndex_);
     activeSplitEastIndex_ = splitEast;
@@ -448,21 +434,12 @@ LiveMesoTilePoolFrameResult LiveMesoSurfaceTilePool::updateAndBakeFrame(
         }
     }
 
-    // Prioritize the tile directly underneath/closest to the observer first so Frame 0 always has local Meso detail!
-    const auto quadrantDistanceSquared = [&](std::uint32_t quadrantIndex) noexcept -> double {
-        const glm::dvec2 center = computePlanetaryMesoTileCenterChartMeters(desiredKeys[quadrantIndex].tileEastIndex,
-                                                                            desiredKeys[quadrantIndex].tileSouthIndex);
-        const double deltaEast = center.x - explorer.chartMeters.x;
-        const double deltaSouth = center.y - explorer.chartMeters.y;
-        return deltaEast * deltaEast + deltaSouth * deltaSouth;
-    };
-    std::sort(missingQuadrants.begin(), missingQuadrants.begin() + missingCount,
-              [&](std::uint32_t first, std::uint32_t second) noexcept {
-                  return quadrantDistanceSquared(first) < quadrantDistanceSquared(second);
-              });
+    // Prioritize the observer's tile first, then forward-path quadrants along the asymmetric velocity+view ellipsoid.
+    sortMissingMesoQuadrantsByPredictivePriority(std::span<std::uint32_t>(missingQuadrants.data(), missingCount),
+                                                 windowPlan);
 
-    const auto observerTileEast = static_cast<std::int32_t>(std::floor(explorer.chartMeters.x / innerSpan));
-    const auto observerTileSouth = static_cast<std::int32_t>(std::floor(explorer.chartMeters.y / innerSpan));
+    const std::int32_t observerTileEast = windowPlan.observerTileEastIndex;
+    const std::int32_t observerTileSouth = windowPlan.observerTileSouthIndex;
     // When a 10 km tile split or 16.4 km chart reanchor shifts the active 2x2 window, bake all newly required
     // quadrants on the same frame so distant terrain never flickers to zero Meso delta for 1-4 frames.
     const bool immediateFullWindowBake = splitChanged || (missingCount >= 4U);
@@ -476,7 +453,7 @@ LiveMesoTilePoolFrameResult LiveMesoSurfaceTilePool::updateAndBakeFrame(
     for (std::uint32_t itemIndex = 0U; itemIndex < std::min(bakeBudget, missingCount); ++itemIndex) {
         const std::uint32_t quadrantIndex = missingQuadrants[itemIndex];
         const PlanetaryMesoTileKey& tileKey = desiredKeys[quadrantIndex];
-        const std::uint32_t targetSlot = selectEvictionSlot(desiredKeys);
+        const std::uint32_t targetSlot = selectEvictionSlot(windowPlan);
         const auto startClock = std::chrono::steady_clock::now();
         const PlanetaryMesoSeedGrid seedGrid =
             samplePlanetaryMesoSeedGrid(tileKey, explorer, relief, planetRadiusMeters, stratigraphyState, workQueue);

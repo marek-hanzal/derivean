@@ -2,6 +2,7 @@
 
 #include "planet-surface/schema/PlanetSurfaceSkyUniforms.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
+#include "predictive-streaming/schema/PredictiveStreamingMotion.hpp"
 #include "surface-explorer/schema/SurfaceExplorerView.hpp"
 
 #include <cstdint>
@@ -23,6 +24,7 @@ struct PlanetSurfacePreparedFrame {
     glm::dvec3 chartSouthAxis{0.0, 0.0, 1.0};
     glm::dvec3 sunDirectionWorldUnit{0.0, 1.0, 0.0};
     engine::surfaceExplorer::SurfaceExplorerView explorerView{};
+    engine::predictiveStreaming::PredictiveStreamingMotion observerStreamingMotion{};
     glm::dvec3 cameraViewUp{0.0, 1.0, 0.0};
     float verticalFieldOfViewRadians = 0.0f;
     float aspectRatio = 1.0f;

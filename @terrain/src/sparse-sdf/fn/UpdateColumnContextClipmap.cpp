@@ -1,4 +1,4 @@
-// Cohesive 9-ring toroidal ColumnContextClipmap orchestrator (275 lines): coordinates chart re-anchor reprojection,
+// Cohesive 9-ring toroidal ColumnContextClipmap orchestrator (300 lines): coordinates chart re-anchor reprojection,
 // progressive/full ring dirty scheduling, live-flow patching, and GPU span emission.
 #include "sparse-sdf/fn/UpdateColumnContextClipmap.hpp"
 
@@ -6,6 +6,8 @@
 #include "frame-arena/service/ScopedFrameArenaCheckpoint.hpp"
 #include "frame-arena/service/ThreadLocalFrameArena.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
+#include "predictive-streaming/fn/PredictStreamingFocus.hpp"
+#include "predictive-streaming/fn/ResolveSurfaceExplorerStreamingMotion.hpp"
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
 #include "sparse-sdf/fn/ColumnContextSpatialEnvelopeHelpers.hpp"
 #include "sparse-sdf/fn/EmitDirtyClipmapSpans.hpp"
@@ -123,10 +125,34 @@ void updateColumnContextClipmapForObserver(ColumnContextClipmapState& clipmapSta
         }
     }
 
+    const engine::predictiveStreaming::PredictiveStreamingMotion streamingMotion =
+        engine::predictiveStreaming::resolveSurfaceExplorerStreamingMotion(explorer);
+    const glm::dvec2 horizontalVelocityMetersPerSecond{streamingMotion.velocityMetersPerSecond.x,
+                                                       streamingMotion.velocityMetersPerSecond.z};
+    const glm::dvec2 horizontalForwardDirection =
+        streamingMotion.hasForwardDirection
+            ? glm::dvec2{streamingMotion.forwardDirectionUnit.x, streamingMotion.forwardDirectionUnit.z}
+            : glm::dvec2{0.0, 0.0};
+
     const auto computeRingOrigin = [&](const ToroidalClipmapRingState& ring) noexcept {
         const auto halfSide = static_cast<std::int32_t>(ring.gridSide / 2U);
-        const auto centerCellX = static_cast<std::int32_t>(std::floor(explorer.chartMeters.x / ring.cellSpacingMeters));
-        const auto centerCellZ = static_cast<std::int32_t>(std::floor(explorer.chartMeters.y / ring.cellSpacingMeters));
+        const double ringHalfExtentMeters = 0.5 * static_cast<double>(ring.gridSide) * ring.cellSpacingMeters;
+        // Shift each ring forward along flight velocity by up to 35% of its half-extent (keeping >= 65% behind so
+        // the 9.5-cell cross-ring blend zone and Jolt collision bubble always stay deeply inside Ring 0..2).
+        engine::predictiveStreaming::PredictiveStreamingParameters ringFocusParameters{};
+        ringFocusParameters.baseRadiusMeters = ringHalfExtentMeters;
+        ringFocusParameters.safetyBubbleRadiusMeters = 0.35 * ringHalfExtentMeters;
+        ringFocusParameters.lookaheadSeconds = 1.5;
+        ringFocusParameters.maximumLeadOffsetMeters = 0.35 * ringHalfExtentMeters;
+        ringFocusParameters.stationaryViewBiasFraction = 0.0;
+        const engine::predictiveStreaming::PredictiveStreamingFocus ringFocus =
+            engine::predictiveStreaming::predictStreamingFocusHorizontal(
+                explorer.chartMeters, horizontalVelocityMetersPerSecond, horizontalForwardDirection,
+                ringFocusParameters);
+        const auto centerCellX =
+            static_cast<std::int32_t>(std::floor(ringFocus.focusCenterMeters.x / ring.cellSpacingMeters));
+        const auto centerCellZ =
+            static_cast<std::int32_t>(std::floor(ringFocus.focusCenterMeters.z / ring.cellSpacingMeters));
         return std::pair<std::int32_t, std::int32_t>{centerCellX - halfSide, centerCellZ - halfSide};
     };
 

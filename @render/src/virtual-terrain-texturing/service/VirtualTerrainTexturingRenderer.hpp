@@ -3,6 +3,7 @@
 #include "meso-evolution/schema/LiveMesoSurfaceTilePoolBindings.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
 #include "planet-surface/schema/SurfaceFrameIdentity.hpp"
+#include "predictive-streaming/schema/PredictiveStreamingMotion.hpp"
 #include "procedural-pbr-cache/service/ProceduralPbrTextureCache.hpp"
 #include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
@@ -70,8 +71,8 @@ class VirtualTerrainTexturingRenderer final {
         SDL_GPUBuffer* resolvedSurfaceBuffer,
         const sparseSdf::SparseSignedDistanceRenderer& sparseSignedDistanceRenderer,
         const terrain::meso_evolution::LiveMesoSurfaceTilePoolBindings& liveMesoBindings,
-        const proceduralPbrCache::ProceduralPbrTextureCache& proceduralPbrTextureCache,
-        bool allowProgressiveStreaming) noexcept;
+        const proceduralPbrCache::ProceduralPbrTextureCache& proceduralPbrTextureCache, bool allowProgressiveStreaming,
+        const engine::predictiveStreaming::PredictiveStreamingMotion& streamingMotion = {}) noexcept;
 
     // Synchronously harvests in-flight GPU counter readbacks (for deterministic GPU contract tests & benchmarks).
     [[nodiscard]] VirtualTerrainTexturingTelemetry readbackTelemetrySynchronously() noexcept;
@@ -139,10 +140,12 @@ class VirtualTerrainTexturingRenderer final {
     glm::vec3 committedObserverAnchor_{0.0f, 0.0f, 0.0f};
     glm::uvec2 committedViewportExtent_{0U, 0U};
     glm::uvec4 committedViewportTargetAndOrigin_{0U, 0U, 0U, 0U};
+    std::array<glm::ivec4, virtualTerrainClipmapLevelCount> committedClipmapMinimumPages_{};
     glm::mat4 stagedViewProjection_{0.0f};
     glm::vec3 stagedObserverAnchor_{0.0f, 0.0f, 0.0f};
     glm::uvec2 stagedViewportExtent_{0U, 0U};
     glm::uvec4 stagedViewportTargetAndOrigin_{0U, 0U, 0U, 0U};
+    std::array<glm::ivec4, virtualTerrainClipmapLevelCount> stagedClipmapMinimumPages_{};
     std::uint32_t lastChangeFrameIndex_ = 0U;
     std::uint32_t stagedChangeFrameIndex_ = 0U;
     std::uint32_t lastHarvestedFrameIndex_ = 0U;

@@ -1,5 +1,8 @@
+// Cohesive Sparse SDF grid uniform builder & predictive collision-bubble request planner (254 lines).
 #pragma once
 
+#include "predictive-streaming/fn/PredictStreamingFocus.hpp"
+#include "predictive-streaming/fn/ResolveSurfaceExplorerStreamingMotion.hpp"
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
 #include "sparse-sdf/fn/QueryColumnContextClipmapEnvelope.hpp"
 #include "sparse-sdf/schema/ColumnContextClipmapState.hpp"
@@ -177,24 +180,43 @@ struct CollisionBubbleRefreshRequest {
     const float playerFeetElevationMeters =
         observerChartMeters.y - static_cast<float>(engine::surfaceExplorer::eyeHeightMeters);
     const float verticalLookaheadMeters =
-        explorer.flying ? 0.0f
+        explorer.flying ? std::clamp(0.20f * static_cast<float>(explorer.radialVelocityMetersPerSecond), -6.0f, 3.0f)
                         : std::clamp(0.35f * static_cast<float>(explorer.radialVelocityMetersPerSecond), -9.0f, 3.0f);
-    const glm::dvec2 velocityReferenceMetersPerSecond = explorer.flying
-                                                            ? explorer.lastObservedFlightVelocityMetersPerSecond
-                                                            : explorer.horizontalVelocityMetersPerSecond;
-    const double horizontalSpeedMetersPerSecond =
-        std::hypot(velocityReferenceMetersPerSecond.x, velocityReferenceMetersPerSecond.y);
-    const double maximumHorizontalLookaheadMeters = explorer.flying ? 3.5 : 2.5;
-    const double rawHorizontalLookaheadMeters = 0.15 * horizontalSpeedMetersPerSecond;
-    const double horizontalLookaheadScale =
-        horizontalSpeedMetersPerSecond > 1.0e-4
-            ? (std::min(rawHorizontalLookaheadMeters, maximumHorizontalLookaheadMeters) /
-               horizontalSpeedMetersPerSecond)
-            : 0.0;
+    const float halfBubbleHeightMeters =
+        0.5f * static_cast<float>(engine::surfaceExplorer::localCollisionFieldExtentElevationMeters);
+    const float minimumSafeVerticalCenterMeters =
+        playerFeetElevationMeters + static_cast<float>(engine::surfaceExplorer::surfacePlayerClearanceMeters) + 2.0f -
+        halfBubbleHeightMeters;
+    const float maximumSafeVerticalCenterMeters = playerFeetElevationMeters - 2.5f + halfBubbleHeightMeters;
+    const float safeVerticalCenterMeters = std::clamp(playerFeetElevationMeters + 0.85f + verticalLookaheadMeters,
+                                                      minimumSafeVerticalCenterMeters, maximumSafeVerticalCenterMeters);
+
+    const engine::predictiveStreaming::PredictiveStreamingMotion streamingMotion =
+        engine::predictiveStreaming::resolveSurfaceExplorerStreamingMotion(explorer);
+    const glm::dvec2 horizontalVelocityMetersPerSecond{streamingMotion.velocityMetersPerSecond.x,
+                                                       streamingMotion.velocityMetersPerSecond.z};
+    const glm::dvec2 horizontalForwardDirection =
+        streamingMotion.hasForwardDirection
+            ? glm::dvec2{streamingMotion.forwardDirectionUnit.x, streamingMotion.forwardDirectionUnit.z}
+            : glm::dvec2{0.0, 0.0};
+
+    // Shift the 23.5 m x 23.5 m Jolt collision bubble up to 7.25 m ahead during fast flight (19.0 m forward reach,
+    // 4.5 m trailing safety > 1.5 m containsChartPoint + 0.5 m snap + 2.0 m collision tile margin) and 0.0 m at rest.
+    engine::predictiveStreaming::PredictiveStreamingParameters bubbleParameters{};
+    bubbleParameters.baseRadiusMeters = 0.5 * engine::surfaceExplorer::localCollisionFieldExtentEastMeters;
+    bubbleParameters.safetyBubbleRadiusMeters = 4.25;
+    bubbleParameters.lookaheadSeconds = explorer.flying ? 0.25 : 0.30;
+    bubbleParameters.maximumLeadOffsetMeters = explorer.flying ? 7.25 : 4.5;
+    bubbleParameters.stationaryViewBiasFraction = 0.0;
+    const engine::predictiveStreaming::PredictiveStreamingFocus bubbleFocus =
+        engine::predictiveStreaming::predictStreamingFocusHorizontal(
+            {static_cast<double>(observerChartMeters.x), static_cast<double>(observerChartMeters.z)},
+            horizontalVelocityMetersPerSecond, horizontalForwardDirection, bubbleParameters);
+
     const glm::vec3 collisionBubbleCenterMeters{
-        observerChartMeters.x + static_cast<float>(velocityReferenceMetersPerSecond.x * horizontalLookaheadScale),
-        playerFeetElevationMeters + 0.85f + verticalLookaheadMeters,
-        observerChartMeters.z + static_cast<float>(velocityReferenceMetersPerSecond.y * horizontalLookaheadScale),
+        static_cast<float>(bubbleFocus.focusCenterMeters.x),
+        safeVerticalCenterMeters,
+        static_cast<float>(bubbleFocus.focusCenterMeters.z),
     };
     const glm::dvec3 playerFeetChartMeters{static_cast<double>(observerChartMeters.x),
                                            static_cast<double>(playerFeetElevationMeters),

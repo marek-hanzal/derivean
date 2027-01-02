@@ -53,7 +53,8 @@ struct VirtualTerrainTexturingUniforms {
     // x = inverseAtlasWidthTexels (1/3584), y = inverseAtlasHeightTexels (1/2048),
     // z = farFadeStartMeters (32000 m), w = activeFlag (> 0.5 active).
     float4 atlasMetricsAndActiveFlag;
-    // Per clipmap level: xy = minimum global integer page coordinate (minimumPageX, minimumPageY), zw = reserved.
+    // Per clipmap level: xy = minimum global integer page coordinate (minimumPageX, minimumPageY),
+    // zw = packed predictive streaming ellipsoid floats on levels 0..2 (0 on levels 3..11).
     int4 clipmapMinimumPageAndReserved[virtualTerrainClipmapLevelCount];
     // Per clipmap level: x = pageWorldSizeMeters, y = texelWorldSizeMeters,
     // z = inversePageWorldSizeMeters, w = levelUpperFootprintMeters.

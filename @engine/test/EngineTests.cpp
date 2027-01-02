@@ -16,6 +16,7 @@
 #include "planet-run/PlanetEngineTests.hpp"
 #include "planet-view/CausalAttributionAndReliefSharingTests.hpp"
 #include "planetary-autopsy/PlanetaryAutopsyTests.hpp"
+#include "predictive-streaming/PredictiveStreamingTests.hpp"
 #include "regional-landscape/RegionalLandscapeTests.hpp"
 #include "sandbox-planet/SandboxPlanetTests.hpp"
 #include "slot-map/SlotMapTests.hpp"
@@ -126,6 +127,9 @@ int main(int argumentCount, char** argumentValues) try {
     const bool stringIdentifier = !runStringIdentifier || derivean::engine::test::checkStringIdentifiers();
     const bool runSlotMap = shouldRunSuite("slotMap") || selectedSuites.contains("slot-map");
     const bool slotMap = !runSlotMap || derivean::engine::test::checkSlotMap();
+    const bool runPredictiveStreaming =
+        shouldRunSuite("predictiveStreaming") || selectedSuites.contains("predictive-streaming");
+    const bool predictiveStreaming = !runPredictiveStreaming || derivean::engine::test::checkPredictiveStreaming();
     const bool planetaryAutopsy =
         !selectedSuites.contains("planetaryAutopsy") || derivean::engine::test::checkPlanetaryAutopsy();
     std::printf(
@@ -138,7 +142,7 @@ int main(int argumentCount, char** argumentValues) try {
         "surfaceThermalCycle=%s "
         "brittleDiscontinuity=%s mesoscaleIncision=%s multiscaleField=%s stratigraphicSubgrid=%s "
         "terrainArchetypes=%s sandboxPlanet=%s surfaceAnchorSlot=%s materialInventory=%s fastMathematics=%s "
-        "stringIdentifier=%s slotMap=%s "
+        "stringIdentifier=%s slotMap=%s predictiveStreaming=%s "
         "planetaryAutopsy=%s\n",
         camera ? "PASS" : "FAIL", registration ? "PASS" : "FAIL", queue ? "PASS" : "FAIL",
         concurrencySuite ? "PASS" : "FAIL", frameArena ? "PASS" : "FAIL", frameProfiler ? "PASS" : "FAIL",
@@ -151,14 +155,14 @@ int main(int argumentCount, char** argumentValues) try {
         mesoscaleIncision ? "PASS" : "FAIL", multiscaleField ? "PASS" : "FAIL", stratigraphicSubgrid ? "PASS" : "FAIL",
         terrainArchetypes ? "PASS" : "FAIL", sandboxPlanet ? "PASS" : "FAIL", surfaceAnchorSlot ? "PASS" : "FAIL",
         materialInventory ? "PASS" : "FAIL", fastMathematics ? "PASS" : "FAIL", stringIdentifier ? "PASS" : "FAIL",
-        slotMap ? "PASS" : "FAIL", planetaryAutopsy ? "PASS" : "FAIL");
+        slotMap ? "PASS" : "FAIL", predictiveStreaming ? "PASS" : "FAIL", planetaryAutopsy ? "PASS" : "FAIL");
     return (camera && registration && queue && concurrencySuite && frameArena && frameProfiler && planetEngine &&
             planetPersistence && unifiedRelief && shorelineSwash && pointsOfInterest && movement &&
             surfaceAimTeleport && surfaceInspection && causalAttribution && regionalLandscape && stratifiedContinuum &&
             stratifiedDaytimeCoupling && surfaceSession && surfaceThermalCycle && brittleDiscontinuity &&
             mesoscaleIncision && multiscaleField && stratigraphicSubgrid && terrainArchetypes && sandboxPlanet &&
             surfaceAnchorSlot && materialInventory && fastMathematics && stringIdentifier && slotMap &&
-            planetaryAutopsy)
+            predictiveStreaming && planetaryAutopsy)
                ? 0
                : 1;
 } catch (...) {

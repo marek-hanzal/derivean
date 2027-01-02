@@ -156,8 +156,7 @@ class LiveMesoSurfaceTilePool final {
     [[nodiscard]] bool uploadAndBakeTileIntoSlot(SDL_GPUCommandBuffer* commandBuffer, std::uint32_t slotIndex,
                                                  const PlanetaryMesoSeedGrid& seedGrid,
                                                  const MesoEvolutionRecipe& recipe);
-    [[nodiscard]] std::uint32_t selectEvictionSlot(
-        const std::array<PlanetaryMesoTileKey, 4U>& desiredKeys) const noexcept;
+    [[nodiscard]] std::uint32_t selectEvictionSlot(const struct LiveMesoTileWindowPlan& windowPlan) const noexcept;
     void refreshUniforms() noexcept;
 
     SDL_GPUDevice* gpuDevice_ = nullptr;

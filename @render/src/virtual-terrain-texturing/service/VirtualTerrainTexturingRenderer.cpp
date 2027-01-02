@@ -1,4 +1,4 @@
-// Cohesive RAII GPU service (387 lines): owns persistent 3584x2048 RGBA8_UNORM Sparse Virtual Terrain Texture atlases
+// Cohesive RAII GPU service (394 lines): owns persistent 3584x2048 RGBA8_UNORM Sparse Virtual Terrain Texture atlases
 // (448 x 128x128 border-padded pages, 56.05 MiB <= 64 MiB), toroidal clipmap epoch state, live surface mutation
 // tracking, steady-frame zero-work warm reuse, and triple-buffered async DMA telemetry readback.
 #include "virtual-terrain-texturing/service/VirtualTerrainTexturingRenderer.hpp"
@@ -59,10 +59,12 @@ void VirtualTerrainTexturingRenderer::release() noexcept {
     committedObserverAnchor_ = glm::vec3{0.0f, 0.0f, 0.0f};
     committedViewportExtent_ = glm::uvec2{0U, 0U};
     committedViewportTargetAndOrigin_ = glm::uvec4{0U, 0U, 0U, 0U};
+    committedClipmapMinimumPages_.fill(glm::ivec4{0, 0, 0, 0});
     stagedViewProjection_ = glm::mat4{0.0f};
     stagedObserverAnchor_ = glm::vec3{0.0f, 0.0f, 0.0f};
     stagedViewportExtent_ = glm::uvec2{0U, 0U};
     stagedViewportTargetAndOrigin_ = glm::uvec4{0U, 0U, 0U, 0U};
+    stagedClipmapMinimumPages_.fill(glm::ivec4{0, 0, 0, 0});
     lastChangeFrameIndex_ = 0U;
     stagedChangeFrameIndex_ = 0U;
     lastHarvestedFrameIndex_ = 0U;
@@ -105,8 +107,8 @@ bool VirtualTerrainTexturingRenderer::prepareAndRecordPasses(
     const engine::surfaceExplorer::SurfaceRelief* relief, SDL_GPUBuffer* visibilityDepthBuffer,
     SDL_GPUBuffer* resolvedSurfaceBuffer, const sparseSdf::SparseSignedDistanceRenderer& sparseSignedDistanceRenderer,
     const terrain::meso_evolution::LiveMesoSurfaceTilePoolBindings& liveMesoBindings,
-    const proceduralPbrCache::ProceduralPbrTextureCache& proceduralPbrTextureCache,
-    bool allowProgressiveStreaming) noexcept {
+    const proceduralPbrCache::ProceduralPbrTextureCache& proceduralPbrTextureCache, bool allowProgressiveStreaming,
+    const engine::predictiveStreaming::PredictiveStreamingMotion& streamingMotion) noexcept {
     activeForCurrentFrame_ = false;
     hasPendingSubmission_ = false;
     telemetry_.active = false;
@@ -144,7 +146,8 @@ bool VirtualTerrainTexturingRenderer::prepareAndRecordPasses(
     const std::span<const VirtualTerrainInvalidationRegion> pendingSpan(pendingRegions_.data(), pendingRegionCount_);
     const VirtualTerrainUniformBuildResult buildResult = buildVirtualTerrainTexturingUniforms(
         committedEpoch_, surfaceUniforms, currentFrameIdentity, liveMesoBindings.uniforms,
-        proceduralPbrTextureCache.totalBakeCount(), allowProgressiveStreaming, forceFullInvalidation_, pendingSpan);
+        proceduralPbrTextureCache.totalBakeCount(), allowProgressiveStreaming, forceFullInvalidation_, pendingSpan,
+        streamingMotion);
     currentUniforms_ = buildResult.uniforms;
     if (!detail::ensureVirtualTerrainResourcesAllocated(device_, resources_)) {
         currentUniforms_ = {};
@@ -158,7 +161,8 @@ bool VirtualTerrainTexturingRenderer::prepareAndRecordPasses(
     const bool cameraPoseUnchanged = hasCommittedPose_ && committedViewProjection_ == surfaceUniforms.viewProjection &&
                                      committedObserverAnchor_ == currentObserverAnchor &&
                                      committedViewportExtent_ == currentViewportExtent &&
-                                     committedViewportTargetAndOrigin_ == currentViewportTargetAndOrigin;
+                                     committedViewportTargetAndOrigin_ == currentViewportTargetAndOrigin &&
+                                     committedClipmapMinimumPages_ == currentUniforms_.clipmapMinimumPageAndReserved;
     const bool sceneOrCameraChanged = buildResult.triggeredFullInvalidation ||
                                       buildResult.consumedInvalidationRegionCount > 0U || !cameraPoseUnchanged;
     const bool steadyWarmCacheReuse = committedEpoch_.initialized && !sceneOrCameraChanged &&
@@ -182,6 +186,7 @@ bool VirtualTerrainTexturingRenderer::prepareAndRecordPasses(
         stagedObserverAnchor_ = committedObserverAnchor_;
         stagedViewportExtent_ = committedViewportExtent_;
         stagedViewportTargetAndOrigin_ = committedViewportTargetAndOrigin_;
+        stagedClipmapMinimumPages_ = committedClipmapMinimumPages_;
         stagedChangeFrameIndex_ = lastChangeFrameIndex_;
         hasPendingSubmission_ = true;
         activeForCurrentFrame_ = true;
@@ -236,6 +241,7 @@ bool VirtualTerrainTexturingRenderer::prepareAndRecordPasses(
     stagedObserverAnchor_ = currentObserverAnchor;
     stagedViewportExtent_ = currentViewportExtent;
     stagedViewportTargetAndOrigin_ = currentViewportTargetAndOrigin;
+    stagedClipmapMinimumPages_ = currentUniforms_.clipmapMinimumPageAndReserved;
     stagedChangeFrameIndex_ = sceneOrCameraChanged ? buildResult.nextEpochState.frameCounter : lastChangeFrameIndex_;
     hasPendingSubmission_ = true;
     activeForCurrentFrame_ = true;
@@ -255,6 +261,7 @@ void VirtualTerrainTexturingRenderer::finishSubmission(bool wasSubmitted) noexce
             committedObserverAnchor_ = stagedObserverAnchor_;
             committedViewportExtent_ = stagedViewportExtent_;
             committedViewportTargetAndOrigin_ = stagedViewportTargetAndOrigin_;
+            committedClipmapMinimumPages_ = stagedClipmapMinimumPages_;
             lastChangeFrameIndex_ = stagedChangeFrameIndex_;
             hasCommittedPose_ = true;
             if (stagedFullInvalidation_) {

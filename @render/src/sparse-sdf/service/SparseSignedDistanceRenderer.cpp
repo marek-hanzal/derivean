@@ -5,6 +5,7 @@
 
 #include "device/service/GraphicsDevice.hpp"
 #include "planet-surface/fn/HashSurfaceChunkKeys.hpp"
+#include "predictive-streaming/fn/ResolveSurfaceExplorerStreamingMotion.hpp"
 #include "sparse-sdf/fn/BuildSparseSdfGridUniforms.hpp"
 #include "sparse-sdf/fn/QueryColumnContextClipmapEnvelope.hpp"
 #include "sparse-sdf/fn/RecordSparseSdfVisibilityPasses.hpp"
@@ -364,10 +365,12 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(
                                minimumSafeCenterMeters, maximumSafeCenterMeters);
             }
         }
-        collisionBubbleController_.requestRefreshIfNeeded(bubbleRequest.centerChartMeters, explorer.up, explorer.east,
-                                                          planetRadiusMeters, nextIdentity.sourceMatterRevision,
-                                                          bubbleRequest.collisionOverlayRevision,
-                                                          bubbleRequest.forceAsynchronousRefresh);
+        const engine::predictiveStreaming::PredictiveStreamingMotion bubbleStreamingMotion =
+            engine::predictiveStreaming::resolveSurfaceExplorerStreamingMotion(explorer);
+        collisionBubbleController_.requestRefreshIfNeeded(
+            bubbleRequest.centerChartMeters, explorer.up, explorer.east, planetRadiusMeters,
+            nextIdentity.sourceMatterRevision, bubbleRequest.collisionOverlayRevision,
+            bubbleRequest.forceAsynchronousRefresh, bubbleStreamingMotion);
     }
 
     lastBakeEncodeMilliseconds_ =

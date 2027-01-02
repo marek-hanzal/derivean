@@ -1,6 +1,7 @@
 #pragma once
 
 #include "async-readback/schema/AsyncGpuReadbackRingTelemetry.hpp"
+#include "predictive-streaming/schema/PredictiveStreamingMotion.hpp"
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
 #include "sparse-sdf/schema/CollisionBubbleUniforms.hpp"
 #include "sparse-sdf/schema/SparseSdfGridUniforms.hpp"
@@ -34,9 +35,10 @@ class CollisionBubbleReadbackController final {
     void pollCompletedReadbacks() noexcept;
 
     // Records desire to refresh collision bubble once the current main frame's ColumnContextClipmap upload submits.
-    void requestRefreshIfNeeded(glm::vec3 bubbleCenterChartMeters, glm::dvec3 chartUp, glm::dvec3 chartEast,
-                                double planetRadiusMeters, std::uint64_t sourceMatterRevision,
-                                std::uint64_t liveOverlayRevision, bool forceAsynchronousRefresh = false) noexcept;
+    void requestRefreshIfNeeded(
+        glm::vec3 bubbleCenterChartMeters, glm::dvec3 chartUp, glm::dvec3 chartEast, double planetRadiusMeters,
+        std::uint64_t sourceMatterRevision, std::uint64_t liveOverlayRevision, bool forceAsynchronousRefresh = false,
+        const engine::predictiveStreaming::PredictiveStreamingMotion& streamingMotion = {}) noexcept;
 
     // Executes queued 288 KiB compute + SDL_DownloadFromGPUBuffer on a dedicated command buffer right after the main
     // frame submits so ColumnContextClipmap is already resident on the GPU queue (zero main-thread fence waits!).

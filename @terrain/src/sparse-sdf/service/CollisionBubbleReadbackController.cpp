@@ -1,7 +1,9 @@
-// Cohesive triple-buffered fence-free async GPU->CPU 288 KiB collision bubble service (317 lines): owns 3-slot
+// Cohesive triple-buffered fence-free async GPU->CPU 288 KiB collision bubble service (362 lines): owns 3-slot
 // SDL_GPU storage, download transfer, and fence handles, dispatches EvaluateCollisionBubbleSdf.comp with zero
 // main-thread blocking waits, coalesces busy-ring requests, and discards pre-invalidation readbacks.
 #include "sparse-sdf/service/CollisionBubbleReadbackController.hpp"
+
+#include "predictive-streaming/fn/PredictStreamingFocus.hpp"
 
 #include <algorithm>
 #include <array>
@@ -175,11 +177,10 @@ void CollisionBubbleReadbackController::pollCompletedReadbacks() noexcept {
     }
 }
 
-void CollisionBubbleReadbackController::requestRefreshIfNeeded(glm::vec3 bubbleCenterChartMeters, glm::dvec3 chartUp,
-                                                               glm::dvec3 chartEast, double planetRadiusMeters,
-                                                               std::uint64_t sourceMatterRevision,
-                                                               std::uint64_t liveOverlayRevision,
-                                                               bool forceAsynchronousRefresh) noexcept {
+void CollisionBubbleReadbackController::requestRefreshIfNeeded(
+    glm::vec3 bubbleCenterChartMeters, glm::dvec3 chartUp, glm::dvec3 chartEast, double planetRadiusMeters,
+    std::uint64_t sourceMatterRevision, std::uint64_t liveOverlayRevision, bool forceAsynchronousRefresh,
+    const engine::predictiveStreaming::PredictiveStreamingMotion& streamingMotion) noexcept {
     if (!initialized_) {
         return;
     }
@@ -189,13 +190,56 @@ void CollisionBubbleReadbackController::requestRefreshIfNeeded(glm::vec3 bubbleC
                                    glm::dot(chartEast, lastDispatchedChartEast_) < 1.0 - 1.0e-12;
     const bool revisionChanged = sourceMatterRevision != lastDispatchedSourceMatterRevision_ ||
                                  liveOverlayRevision != lastDispatchedLiveOverlayRevision_;
-    const float horizontalDrift = std::hypot(bubbleCenterChartMeters.x - lastDispatchedCenterMeters_.x,
-                                             bubbleCenterChartMeters.z - lastDispatchedCenterMeters_.z);
+    const glm::dvec2 driftEastSouthMeters{
+        static_cast<double>(bubbleCenterChartMeters.x - lastDispatchedCenterMeters_.x),
+        static_cast<double>(bubbleCenterChartMeters.z - lastDispatchedCenterMeters_.z),
+    };
+    const double horizontalDrift = std::hypot(driftEastSouthMeters.x, driftEastSouthMeters.y);
     const float verticalDrift = std::abs(bubbleCenterChartMeters.y - lastDispatchedCenterMeters_.y);
-    const bool driftedEnough = horizontalDrift >= sparseSdfCollisionBubbleHorizontalPrefetchMeters ||
-                               verticalDrift >= sparseSdfCollisionBubbleVerticalPrefetchMeters;
+
+    // Tighten the forward-axis async DMA prefetch threshold smoothly from 4.5 m (stationary) down to 2.5 m at 120 m/s
+    // so rapid flight triggers the 3-slot async readback before approaching the leading edge of the collision bubble.
+    bool horizontalDriftedEnough =
+        horizontalDrift >= static_cast<double>(sparseSdfCollisionBubbleHorizontalPrefetchMeters);
+    if (!horizontalDriftedEnough) {
+        const glm::dvec2 horizontalVelocity{streamingMotion.velocityMetersPerSecond.x,
+                                            streamingMotion.velocityMetersPerSecond.z};
+        const glm::dvec2 horizontalForward =
+            streamingMotion.hasForwardDirection
+                ? glm::dvec2{streamingMotion.forwardDirectionUnit.x, streamingMotion.forwardDirectionUnit.z}
+                : glm::dvec2{0.0, 0.0};
+        engine::predictiveStreaming::PredictiveStreamingParameters triggerParameters{};
+        triggerParameters.baseRadiusMeters = static_cast<double>(sparseSdfCollisionBubbleHorizontalPrefetchMeters);
+        triggerParameters.safetyBubbleRadiusMeters = 0.0;
+        triggerParameters.lookaheadSeconds = 0.0;
+        triggerParameters.maximumLeadOffsetMeters = 0.0;
+        triggerParameters.stationaryViewBiasFraction = 0.0;
+        const engine::predictiveStreaming::PredictiveStreamingFocus triggerFocus =
+            engine::predictiveStreaming::predictStreamingFocusHorizontal(
+                {static_cast<double>(lastDispatchedCenterMeters_.x),
+                 static_cast<double>(lastDispatchedCenterMeters_.z)},
+                horizontalVelocity, horizontalForward, triggerParameters);
+        if (triggerFocus.directionalActive && triggerFocus.speedStretchFactor > 0.0) {
+            const double forwardTriggerMeters = static_cast<double>(sparseSdfCollisionBubbleHorizontalPrefetchMeters) -
+                                                2.0 * triggerFocus.speedStretchFactor;
+            const double lateralTriggerMeters = static_cast<double>(sparseSdfCollisionBubbleHorizontalPrefetchMeters);
+            const double longitudinalDriftMeters = driftEastSouthMeters.x * triggerFocus.travelAxisUnit.x +
+                                                   driftEastSouthMeters.y * triggerFocus.travelAxisUnit.z;
+            const double lateralDriftSquaredMeters =
+                std::max(horizontalDrift * horizontalDrift - longitudinalDriftMeters * longitudinalDriftMeters, 0.0);
+            const double activeLongitudinalTriggerMeters =
+                longitudinalDriftMeters >= 0.0 ? std::max(forwardTriggerMeters, 2.0) : lateralTriggerMeters;
+            const double normalizedDriftSquared =
+                (longitudinalDriftMeters / activeLongitudinalTriggerMeters) *
+                    (longitudinalDriftMeters / activeLongitudinalTriggerMeters) +
+                lateralDriftSquaredMeters / (lateralTriggerMeters * lateralTriggerMeters);
+            horizontalDriftedEnough = normalizedDriftSquared >= 1.0;
+        }
+    }
+    const bool driftedEnough =
+        horizontalDriftedEnough || verticalDrift >= sparseSdfCollisionBubbleVerticalPrefetchMeters;
     const bool forcedWithoutMatchingInFlight =
-        forceAsynchronousRefresh && (!validInFlight || horizontalDrift >= 0.5f || verticalDrift >= 0.5f);
+        forceAsynchronousRefresh && (!validInFlight || horizontalDrift >= 0.5 || verticalDrift >= 0.5f);
     if (needsInitial || chartFrameChanged || revisionChanged || driftedEnough || forcedWithoutMatchingInFlight) {
         hasQueuedDispatch_ = true;
         queuedCenterMeters_ = bubbleCenterChartMeters;

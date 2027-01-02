@@ -1,3 +1,4 @@
+#include "predictive-streaming/TerrainPredictiveStreamingTests.hpp"
 #include "spatial-layout/SpatialLayoutTests.hpp"
 
 #include <cstdio>
@@ -26,10 +27,15 @@ int main(int argumentCount, char** argumentValues) try {
         !shouldRunSuite("spatialLayoutBenchmark") || (derivean::terrain::test::runClipmapSpatialBenchmarks() &&
                                                       derivean::terrain::test::runSpatialLayout2DAndRingBenchmarks() &&
                                                       derivean::terrain::test::runSpatialLayout3DLaplacianBenchmark());
+    const bool predictiveStreaming =
+        (!shouldRunSuite("predictiveStreaming") && !selectedSuites.contains("predictive-streaming")) ||
+        derivean::terrain::test::checkTerrainPredictiveStreamingContracts();
 
-    std::printf("Terrain tests | spatialLayoutBijection=%s terrainGridParity=%s spatialLayoutBenchmark=%s\n",
-                bijection ? "PASS" : "FAIL", parity ? "PASS" : "FAIL", benchmarks ? "PASS" : "FAIL");
-    return (bijection && parity && benchmarks) ? 0 : 1;
+    std::printf("Terrain tests | spatialLayoutBijection=%s terrainGridParity=%s spatialLayoutBenchmark=%s "
+                "predictiveStreaming=%s\n",
+                bijection ? "PASS" : "FAIL", parity ? "PASS" : "FAIL", benchmarks ? "PASS" : "FAIL",
+                predictiveStreaming ? "PASS" : "FAIL");
+    return (bijection && parity && benchmarks && predictiveStreaming) ? 0 : 1;
 } catch (...) {
     return 1;
 }

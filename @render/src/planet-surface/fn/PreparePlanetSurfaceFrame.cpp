@@ -4,6 +4,7 @@
 #include "planet-surface/fn/BuildPlanetSurfaceUniforms.hpp"
 #include "planet-surface/fn/EvaluatePlanetSurfaceExposure.hpp"
 #include "planet-surface/fn/EvaluateSurfaceWeatheringUniforms.hpp"
+#include "predictive-streaming/fn/ResolveSurfaceExplorerStreamingMotion.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
@@ -98,6 +99,8 @@ bool preparePlanetSurfaceFrame(
     preparedFrameOut.sunDirectionWorldUnit =
         sunDirectionLength > 1.0e-8 ? (rawSunDirection / sunDirectionLength) : glm::dvec3{0.0, 1.0, 0.0};
     preparedFrameOut.explorerView = explorerView;
+    preparedFrameOut.observerStreamingMotion =
+        engine::predictiveStreaming::resolveSurfaceExplorerStreamingMotion(explorer);
     preparedFrameOut.cameraViewUp = viewUp;
     preparedFrameOut.verticalFieldOfViewRadians = verticalFieldOfView;
     preparedFrameOut.aspectRatio = aspectRatio;

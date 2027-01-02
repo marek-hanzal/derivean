@@ -321,7 +321,8 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
                     inputs.relief, inputs.visibilityBufferRenderer->visibilityDepthBuffer(),
                     inputs.visibilityBufferRenderer->resources().resolvedSurfaceBuffer,
                     *inputs.sparseSignedDistanceRenderer, inputs.liveMesoTilePoolBindings,
-                    *inputs.proceduralPbrTextureCache, options.allowProgressiveChunkStreaming)) {
+                    *inputs.proceduralPbrTextureCache, options.allowProgressiveChunkStreaming,
+                    preparedFrame.observerStreamingMotion)) {
                 return false;
             }
         } else {

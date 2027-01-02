@@ -3,10 +3,13 @@
 #include "meso-evolution/schema/MesoTilePoolUniforms.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
 #include "planet-surface/schema/SurfaceFrameIdentity.hpp"
+#include "predictive-streaming/fn/PredictStreamingFocus.hpp"
+#include "predictive-streaming/schema/PredictiveStreamingMotion.hpp"
 #include "virtual-terrain-texturing/constant/VirtualTerrainTexturingConstants.hpp"
 #include "virtual-terrain-texturing/schema/VirtualTerrainTexturingUniforms.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <glm/vec2.hpp>
@@ -63,7 +66,8 @@ struct VirtualTerrainUniformBuildResult {
     const world::SurfaceFrameIdentity& currentFrameIdentity,
     const terrain::meso_evolution::MesoTilePoolUniforms& mesoUniforms, std::uint64_t proceduralPbrBakeCount,
     bool allowProgressiveStreaming, bool forceFullInvalidation,
-    std::span<const VirtualTerrainInvalidationRegion> pendingRegions) noexcept {
+    std::span<const VirtualTerrainInvalidationRegion> pendingRegions,
+    const engine::predictiveStreaming::PredictiveStreamingMotion& streamingMotion = {}) noexcept {
     const glm::vec2 currentMoistureAridity{surfaceUniforms.surfaceWeatheringAndValleyHazeParameters.x,
                                            surfaceUniforms.surfaceWeatheringAndValleyHazeParameters.y};
     const bool frameIdentityChanged =
@@ -119,15 +123,38 @@ struct VirtualTerrainUniformBuildResult {
         1.0f,
     };
 
+    const glm::dvec2 observerChartDouble{static_cast<double>(observerChartEastSouth.x),
+                                         static_cast<double>(observerChartEastSouth.y)};
+    const glm::dvec2 horizontalVelocityMetersPerSecond{streamingMotion.velocityMetersPerSecond.x,
+                                                       streamingMotion.velocityMetersPerSecond.z};
+    const glm::dvec2 horizontalForwardDirection =
+        streamingMotion.hasForwardDirection
+            ? glm::dvec2{streamingMotion.forwardDirectionUnit.x, streamingMotion.forwardDirectionUnit.z}
+            : glm::dvec2{0.0, 0.0};
+
     for (std::uint32_t level = 0U; level < virtualTerrainClipmapLevelCount; ++level) {
         const float scaleMultiplier = std::ldexp(1.0f, static_cast<int>(level));
         const float texelWorldSizeMeters = virtualTerrainLevelZeroTexelSizeMeters * scaleMultiplier;
         const float pageWorldSizeMeters = virtualTerrainLevelZeroPageSizeMeters * scaleMultiplier;
         const float inversePageWorldSizeMeters = 1.0f / pageWorldSizeMeters;
-        const auto centerPageEast =
-            static_cast<std::int32_t>(std::floor(observerChartEastSouth.x * inversePageWorldSizeMeters));
-        const auto centerPageSouth =
-            static_cast<std::int32_t>(std::floor(observerChartEastSouth.y * inversePageWorldSizeMeters));
+        const double levelHalfSpanMeters =
+            static_cast<double>(halfWindowPages) * static_cast<double>(pageWorldSizeMeters);
+        // Shift toroidal clipmap windows up to 3 pages ahead along flight velocity (11 pages ahead, 5 behind) while
+        // keeping stationary windows 100% symmetric (0 page shift at rest) for warm steady-frame zero-work reuse.
+        engine::predictiveStreaming::PredictiveStreamingParameters levelWindowParameters{};
+        levelWindowParameters.baseRadiusMeters = levelHalfSpanMeters;
+        levelWindowParameters.safetyBubbleRadiusMeters = 3.0 * static_cast<double>(pageWorldSizeMeters);
+        levelWindowParameters.lookaheadSeconds = 1.5;
+        levelWindowParameters.maximumLeadOffsetMeters = 3.0 * static_cast<double>(pageWorldSizeMeters);
+        levelWindowParameters.stationaryViewBiasFraction = 0.0;
+        const engine::predictiveStreaming::PredictiveStreamingFocus levelFocus =
+            engine::predictiveStreaming::predictStreamingFocusHorizontal(
+                observerChartDouble, horizontalVelocityMetersPerSecond, horizontalForwardDirection,
+                levelWindowParameters);
+        const auto centerPageEast = static_cast<std::int32_t>(
+            std::floor(static_cast<float>(levelFocus.focusCenterMeters.x) * inversePageWorldSizeMeters));
+        const auto centerPageSouth = static_cast<std::int32_t>(
+            std::floor(static_cast<float>(levelFocus.focusCenterMeters.z) * inversePageWorldSizeMeters));
         uniforms.clipmapMinimumPageAndReserved[level] = {
             centerPageEast - halfWindowPages,
             centerPageSouth - halfWindowPages,
@@ -141,6 +168,30 @@ struct VirtualTerrainUniformBuildResult {
             texelWorldSizeMeters * 2.0f,
         };
     }
+
+    // Pack normalized predictive ellipsoid priority parameters into unused .zw words on levels 0..2 (preserves exact
+    // 560-byte std140 layout for AllocateVirtualTerrainPages.comp.slang with zero visibility-buffer shader churn).
+    engine::predictiveStreaming::PredictiveStreamingParameters normalizedPriorityParameters{};
+    normalizedPriorityParameters.baseRadiusMeters = 1.0;
+    normalizedPriorityParameters.safetyBubbleRadiusMeters = 0.25;
+    normalizedPriorityParameters.lookaheadSeconds = 1.5;
+    normalizedPriorityParameters.maximumLeadOffsetMeters = 0.375;
+    normalizedPriorityParameters.stationaryViewBiasFraction = streamingMotion.hasForwardDirection ? 0.15 : 0.0;
+    const engine::predictiveStreaming::PredictiveStreamingFocus normalizedPriorityFocus =
+        engine::predictiveStreaming::predictStreamingFocusHorizontal(
+            {0.0, 0.0}, horizontalVelocityMetersPerSecond, horizontalForwardDirection, normalizedPriorityParameters);
+    uniforms.clipmapMinimumPageAndReserved[0U].z =
+        std::bit_cast<std::int32_t>(static_cast<float>(normalizedPriorityFocus.travelAxisUnit.x));
+    uniforms.clipmapMinimumPageAndReserved[0U].w =
+        std::bit_cast<std::int32_t>(static_cast<float>(normalizedPriorityFocus.travelAxisUnit.z));
+    uniforms.clipmapMinimumPageAndReserved[1U].z =
+        std::bit_cast<std::int32_t>(static_cast<float>(normalizedPriorityFocus.forwardSemiAxisMeters));
+    uniforms.clipmapMinimumPageAndReserved[1U].w =
+        std::bit_cast<std::int32_t>(static_cast<float>(normalizedPriorityFocus.trailingSemiAxisMeters));
+    uniforms.clipmapMinimumPageAndReserved[2U].z =
+        std::bit_cast<std::int32_t>(static_cast<float>(normalizedPriorityFocus.lateralSemiAxisMeters));
+    uniforms.clipmapMinimumPageAndReserved[2U].w =
+        std::bit_cast<std::int32_t>(static_cast<float>(normalizedPriorityFocus.safetyBubbleRadiusMeters));
 
     std::uint32_t consumedRegions = 0U;
     if (!fullInvalidate) {
