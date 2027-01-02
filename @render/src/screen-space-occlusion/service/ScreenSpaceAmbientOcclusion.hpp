@@ -71,8 +71,7 @@ class ScreenSpaceAmbientOcclusion {
             totalBytes += halfResolutionTexels * rawBytesPerTexel;
         }
         if (filteredOcclusionTexture_ != nullptr) {
-            const std::size_t filteredBytesPerTexel =
-                filteredFormat_ == SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM ? 4ULL : 1ULL;
+            const std::size_t filteredBytesPerTexel = filteredFormat_ == SDL_GPU_TEXTUREFORMAT_R8_UNORM ? 1ULL : 4ULL;
             totalBytes += halfResolutionTexels * filteredBytesPerTexel;
         }
         return totalBytes;

@@ -46,8 +46,8 @@ class HdrBloomPostProcess final {
     [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
         std::size_t totalBytes = 0U;
         if (hdrSceneTexture_ != nullptr) {
-            totalBytes +=
-                static_cast<std::size_t>(sceneWidthPixels_) * static_cast<std::size_t>(sceneHeightPixels_) * 8ULL;
+            totalBytes += static_cast<std::size_t>(sceneWidthPixels_) * static_cast<std::size_t>(sceneHeightPixels_) *
+                          hdrSceneTextureBytesPerTexel;
         }
         const std::size_t mipBytesPerTexel = bloomMipFormat_ == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT ? 8ULL : 4ULL;
         for (const BloomMipTarget& mipTarget : bloomMips_) {

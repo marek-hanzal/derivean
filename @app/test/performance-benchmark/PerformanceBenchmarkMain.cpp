@@ -9,7 +9,9 @@
 #include <SDL3/SDL_main.h>
 #include <cstdio>
 #include <exception>
+#include <fstream>
 #include <iostream>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -115,7 +117,16 @@ int runBenchmarkCommandLine(int argumentCount, char** argumentValues) {
     if (configuration.updateBaselineFile) {
         const std::filesystem::path targetBaselinePath = configuration.baselinePath.value_or(
             std::filesystem::path("@app/test/performance-benchmark/baseline_seed42.json"));
-        const nlohmann::json baselineDocument = buildRegressionBaselineJsonFromReport(report);
+        std::optional<nlohmann::json> existingBaselineDocument;
+        if (std::ifstream existingStream(targetBaselinePath); existingStream) {
+            try {
+                existingBaselineDocument = nlohmann::json::parse(existingStream);
+            } catch (...) {
+                existingBaselineDocument.reset();
+            }
+        }
+        const nlohmann::json baselineDocument = buildRegressionBaselineJsonFromReport(
+            report, existingBaselineDocument ? &(*existingBaselineDocument) : nullptr);
         if (auto writeBaseline = writeJsonDocumentToFile(targetBaselinePath, baselineDocument); !writeBaseline) {
             std::fprintf(stderr, "[bench] Failed writing baseline: %s\n", writeBaseline.error().c_str());
             return 1;

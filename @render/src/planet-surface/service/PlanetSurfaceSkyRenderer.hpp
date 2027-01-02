@@ -1,5 +1,6 @@
 #pragma once
 
+#include "hdr-bloom/constant/HdrBloomSettings.hpp"
 #include "planet-surface/schema/PlanetSurfaceSkyUniforms.hpp"
 
 #include <SDL3/SDL_gpu.h>
@@ -39,8 +40,8 @@ class PlanetSurfaceSkyRenderer final {
                        bool useLinearHdrPipeline) const noexcept;
 
     [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
-        const std::size_t targetBytes =
-            static_cast<std::size_t>(layerWidthPixels_) * static_cast<std::size_t>(layerHeightPixels_) * 8ULL;
+        const std::size_t targetBytes = static_cast<std::size_t>(layerWidthPixels_) *
+                                        static_cast<std::size_t>(layerHeightPixels_) * hdrSceneTextureBytesPerTexel;
         return (inscatterTexture_ != nullptr ? targetBytes : 0U) +
                (transmittanceTexture_ != nullptr ? targetBytes : 0U);
     }

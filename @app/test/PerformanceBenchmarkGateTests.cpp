@@ -62,6 +62,7 @@ bool verifyArgumentParsing() {
 
 bool verifyDrawCallCounterIsolation() {
     render::device::resetCurrentThreadGpuCommandCounters();
+    render::device::recordGpuDrawCall(0U);
     render::device::recordGpuDrawCall(3U);
     render::device::recordGpuDrawCall(2U);
     const auto afterRecord = render::device::readCurrentThreadGpuCommandCounters();
@@ -102,9 +103,16 @@ bool verifyRegressionGateAndJsonContract() {
     }
     benchmark::summarizeSamplesIntoReport(samples, report);
 
-    const nlohmann::json baselineDocument = benchmark::buildRegressionBaselineJsonFromReport(report);
+    const nlohmann::json existingDocument{
+        {"platforms", {{"windows-x64", {{"recordedGitRevision", "winrev"}, {"gpuDriver", "direct3d12"}}}}},
+    };
+    const nlohmann::json baselineDocument = benchmark::buildRegressionBaselineJsonFromReport(report, &existingDocument);
+    if (!baselineDocument["platforms"].contains("windows-x64") ||
+        baselineDocument["platforms"]["windows-x64"]["gpuDriver"] != "direct3d12") {
+        return false;
+    }
     const auto parsedBaseline = benchmark::parseRegressionBaselineJson(baselineDocument, "macosx-arm64");
-    const auto fallbackBaseline = benchmark::parseRegressionBaselineJson(baselineDocument, "windows-x64");
+    const auto fallbackBaseline = benchmark::parseRegressionBaselineJson(baselineDocument, "linux-x64");
     if (!parsedBaseline || !fallbackBaseline || fallbackBaseline->matchedPlatformProfile != "default") {
         return false;
     }

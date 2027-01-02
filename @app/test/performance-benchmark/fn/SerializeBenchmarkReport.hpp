@@ -156,8 +156,10 @@ namespace detail {
     };
 }
 
-// Builds a checked-in baseline JSON document from a freshly calibrated benchmark run.
-[[nodiscard]] inline nlohmann::json buildRegressionBaselineJsonFromReport(const BenchmarkReport& report) {
+// Builds a checked-in baseline JSON document from a freshly calibrated benchmark run, preserving any sibling
+// platform profiles already present in existingDocument.
+[[nodiscard]] inline nlohmann::json buildRegressionBaselineJsonFromReport(
+    const BenchmarkReport& report, const nlohmann::json* existingDocument = nullptr) {
     const double videoMemoryMegabytes = static_cast<double>(report.peakVideoMemoryBytes) / bytesPerMegabyteBinary;
     const nlohmann::json platformProfile{
         {"recordedGitRevision", report.gitRevision},
@@ -189,16 +191,20 @@ namespace detail {
          }},
     };
 
+    nlohmann::json platforms = nlohmann::json::object();
+    if (existingDocument != nullptr && existingDocument->is_object() && existingDocument->contains("platforms") &&
+        (*existingDocument)["platforms"].is_object()) {
+        platforms = (*existingDocument)["platforms"];
+    }
+    platforms[report.platformKey] = platformProfile;
+    platforms["default"] = platformProfile;
+
     return nlohmann::json{
         {"schemaVersion", benchmarkReportSchemaVersion},
         {"benchmarkName", report.benchmarkName},
         {"notes", "Calibrated Seed 42 headless 5s fixed-route regression gate baseline. Refresh intentionally after "
                   "verified performance sprints via: mise run bench -- --update-baseline"},
-        {"platforms",
-         {
-             {report.platformKey, platformProfile},
-             {"default", platformProfile},
-         }},
+        {"platforms", std::move(platforms)},
     };
 }
 

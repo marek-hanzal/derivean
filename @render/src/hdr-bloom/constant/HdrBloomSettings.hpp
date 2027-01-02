@@ -9,6 +9,8 @@ namespace derivean::render::world {
 // Linear HDR offscreen scene format and physical optical veiling glare settings
 // (Jimenez 2014, SIGGRAPH Advances in Real-Time Rendering, see docs/credits.md).
 inline constexpr SDL_GPUTextureFormat hdrSceneTextureFormat = SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT;
+inline constexpr std::size_t hdrSceneTextureBytesPerTexel =
+    hdrSceneTextureFormat == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT ? 8ULL : 4ULL;
 inline constexpr std::size_t hdrBloomMipCount = 6U;
 inline constexpr std::uint32_t hdrBloomComputeThreadGroupSize = 8U;
 

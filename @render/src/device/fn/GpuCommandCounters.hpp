@@ -26,7 +26,7 @@ inline void drawGpuIndexedPrimitives(SDL_GPURenderPass* renderPass, std::uint32_
 
 inline void drawGpuIndexedPrimitivesIndirect(SDL_GPURenderPass* renderPass, SDL_GPUBuffer* buffer,
                                              std::uint32_t offsetBytes, std::uint32_t drawCount) noexcept {
-    recordGpuDrawCall(drawCount > 0U ? drawCount : 1U);
+    recordGpuDrawCall(drawCount);
     SDL_DrawGPUIndexedPrimitivesIndirect(renderPass, buffer, offsetBytes, drawCount);
 }
 

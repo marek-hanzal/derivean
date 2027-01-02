@@ -31,22 +31,22 @@
         },
         "mallocsPerFrameP50": {
           "absoluteFloor": 10.0,
-          "baseline": 1131.0,
+          "baseline": 1005.0,
           "relativeMargin": 0.1
         },
         "mallocsPerFrameP99": {
           "absoluteFloor": 10.0,
-          "baseline": 2038.0,
+          "baseline": 1975.0,
           "relativeMargin": 0.1
         },
         "vramMB": {
           "absoluteFloor": 2.0,
-          "baseline": 663.753,
+          "baseline": 652.48,
           "relativeMargin": 0.05
         }
       },
       "gpuDriver": "metal",
-      "recordedGitRevision": "22f1c393"
+      "recordedGitRevision": "3cf9356b"
     },
     "macosx-arm64": {
       "budgets": {
@@ -77,22 +77,22 @@
         },
         "mallocsPerFrameP50": {
           "absoluteFloor": 10.0,
-          "baseline": 1131.0,
+          "baseline": 1005.0,
           "relativeMargin": 0.1
         },
         "mallocsPerFrameP99": {
           "absoluteFloor": 10.0,
-          "baseline": 2038.0,
+          "baseline": 1975.0,
           "relativeMargin": 0.1
         },
         "vramMB": {
           "absoluteFloor": 2.0,
-          "baseline": 663.753,
+          "baseline": 652.48,
           "relativeMargin": 0.05
         }
       },
       "gpuDriver": "metal",
-      "recordedGitRevision": "22f1c393"
+      "recordedGitRevision": "3cf9356b"
     }
   },
   "schemaVersion": 1
