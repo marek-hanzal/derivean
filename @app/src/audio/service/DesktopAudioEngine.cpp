@@ -36,6 +36,7 @@ bool DesktopAudioEngine::initialize() noexcept {
     activeParameters_.masterVolumeGain = 0.0;
     stagedSolidImpactCount_ = 0U;
     stagedShockWaveCount_ = 0U;
+    pendingSynthesizerSilence_.store(false, std::memory_order_relaxed);
 
     const SDL_AudioSpec audioSpecification{
         .format = SDL_AUDIO_F32,
@@ -94,7 +95,15 @@ void DesktopAudioEngine::setPaused(bool paused) noexcept {
     }
     paused_ = paused;
     if (paused_) {
+        {
+            std::lock_guard<std::mutex> lockGuard(bridgeMutex_);
+            stagedParameters_.masterVolumeGain = 0.0;
+            stagedSolidImpactCount_ = 0U;
+            stagedShockWaveCount_ = 0U;
+        }
+        pendingSynthesizerSilence_.store(true, std::memory_order_release);
         static_cast<void>(SDL_PauseAudioStreamDevice(audioStream_));
+        static_cast<void>(SDL_ClearAudioStream(audioStream_));
     } else {
         static_cast<void>(SDL_ResumeAudioStreamDevice(audioStream_));
     }
@@ -109,6 +118,10 @@ void SDLCALL DesktopAudioEngine::audioStreamCallback(void* userData, SDL_AudioSt
 }
 
 void DesktopAudioEngine::pullAudioFrames(SDL_AudioStream* stream, int additionalAmountBytes) noexcept {
+    if (pendingSynthesizerSilence_.exchange(false, std::memory_order_acq_rel)) {
+        engine::proceduralAudio::silenceCompositeProceduralAudioState(synthesizerState_);
+        activeParameters_.masterVolumeGain = 0.0;
+    }
     // Non-blocking try_to_lock keeps the real-time audio callback jitter-free even during frame updates.
     if (std::unique_lock<std::mutex> tryLock(bridgeMutex_, std::try_to_lock); tryLock.owns_lock()) {
         activeParameters_ = stagedParameters_;

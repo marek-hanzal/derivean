@@ -587,7 +587,7 @@ button.stageChip { height: 30dp; line-height: 28dp; padding: 0 10dp; font-size: 
 #pauseMenu {
     position: absolute; left: 50%; top: 50%; right: auto; bottom: auto;
     width: 344dp; max-height: 92%; overflow-y: auto;
-    margin-left: -172dp; margin-top: -275dp;
+    margin-left: -172dp; margin-top: -290dp;
     padding: 20dp 24dp; text-align: center;
     background-color: #111922f2; border: 1dp #2f4252; border-radius: 8dp;
     z-index: 5;
@@ -600,11 +600,13 @@ button.stageChip { height: 30dp; line-height: 28dp; padding: 0 10dp; font-size: 
 #pauseResolutionSection, #pausePacingSection {
     margin-top: 12dp; padding-top: 10dp; border-top: 1dp #22303c; text-align: center;
 }
-#pauseResolutionModes, #pauseFixedScaleRow, #pauseFramePacingPolicies, #pauseQuietLaptopRow, #pauseDisplayOutputRow {
+#pauseResolutionModes, #pauseFixedScaleRow, #pauseFramePacingPolicies, #pauseQuietLaptopRow, #pauseDisplayOutputRow,
+#pauseAudioRow {
     justify-content: center; gap: 4dp; margin-top: 6dp;
 }
 #pauseResolutionModes button, #pauseFixedScaleRow button,
-#pauseFramePacingPolicies button, #pauseQuietLaptopRow button, #pauseDisplayOutputRow button {
+#pauseFramePacingPolicies button, #pauseQuietLaptopRow button, #pauseDisplayOutputRow button,
+#pauseAudioRow button {
     flex: 1 1 0; height: 26dp; line-height: 24dp; padding: 0 5dp; font-size: 11dp;
 }
 #archiveBrowser {
@@ -738,9 +740,10 @@ button.archiveRow.chosen, button.checkpointRow.chosen {
 .compact #pauseActions button { height: 22dp; line-height: 20dp; margin-top: 3dp; font-size: 11dp; }
 .compact #pauseResolutionSection, .compact #pausePacingSection { margin-top: 5dp; padding-top: 5dp; }
 .compact #pauseResolutionModes, .compact #pauseFixedScaleRow,
-.compact #pauseFramePacingPolicies, .compact #pauseQuietLaptopRow, .compact #pauseDisplayOutputRow { margin-top: 4dp; }
+.compact #pauseFramePacingPolicies, .compact #pauseQuietLaptopRow, .compact #pauseDisplayOutputRow,
+.compact #pauseAudioRow { margin-top: 4dp; }
 .compact #pauseResolutionModes button, .compact #pauseFixedScaleRow button,
 .compact #pauseFramePacingPolicies button, .compact #pauseQuietLaptopRow button,
-.compact #pauseDisplayOutputRow button {
+.compact #pauseDisplayOutputRow button, .compact #pauseAudioRow button {
     height: 20dp; line-height: 18dp; font-size: 10dp;
 }

@@ -1,4 +1,4 @@
-// Cohesive application-layer PlanetControl facade (348 lines): owns PlanetRun plus viewport, map-cache, surface,
+// Cohesive application-layer PlanetControl facade (351 lines): owns PlanetRun plus viewport, map-cache, surface,
 // flow, hazard, storage, frame-pacing, display output, and presentation states behind one synchronized boundary.
 #pragma once
 
@@ -89,6 +89,9 @@ class PlanetControl final {
     [[nodiscard]] render::device::QuietLaptopModeSetting quietLaptopModeSetting() const noexcept;
     void setHighDynamicRangePreference(render::device::HighDynamicRangePreference preference);
     [[nodiscard]] render::device::HighDynamicRangePreference highDynamicRangePreference() const noexcept;
+    void setAudioEnabled(bool enabled);
+    [[nodiscard]] bool audioEnabled() const noexcept;
+    [[nodiscard]] const PlanetPresentationPreferences& presentationPreferences() const noexcept;
     void updateDesktopFramePacingTelemetry(const DesktopFramePacingTelemetry& telemetry) noexcept;
     [[nodiscard]] DesktopFramePacingTelemetry desktopFramePacingTelemetry() const noexcept;
     void updateDesktopDisplayOutputTelemetry(const DesktopDisplayOutputTelemetry& telemetry) noexcept;

@@ -163,6 +163,9 @@ PlanetControl::Result editPlanetView(PlanetControl& planet, const nlohmann::json
         }
         planet.setHighDynamicRangePreference(*parsedPreference);
     }
+    if (arguments.contains("audioEnabled")) {
+        planet.setAudioEnabled(arguments.at("audioEnabled").get<bool>());
+    }
     return planet.applyView(next);
 }
 

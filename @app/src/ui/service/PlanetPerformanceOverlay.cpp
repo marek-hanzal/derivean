@@ -1,4 +1,5 @@
-// Cohesive F3 performance overlay, TSR mode, frame-pacing, HDR display output, and profiler HUD sync unit (323 lines).
+// Cohesive F3 performance overlay, TSR mode, frame-pacing, HDR display output, audio, and profiler HUD sync unit
+// (328 lines).
 #include "planet/schema/PlanetFrame.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "resource/fn/ApplicationBuildMetadata.hpp"
@@ -82,17 +83,21 @@ void DiagnosticHud::refreshFramePacingControls() {
     const auto activePolicy = planet_->framePacingPolicy();
     const auto activeQuietSetting = planet_->quietLaptopModeSetting();
     const auto activeHdrPreference = planet_->highDynamicRangePreference();
+    const bool activeAudioEnabled = planet_->audioEnabled();
     if (performanceOverlay_.hasCachedFramePacingControls &&
         performanceOverlay_.cachedControlFramePacingPolicy == activePolicy &&
         performanceOverlay_.cachedControlQuietLaptopModeSetting == activeQuietSetting &&
-        performanceOverlay_.cachedControlHighDynamicRangePreference == activeHdrPreference) {
+        performanceOverlay_.cachedControlHighDynamicRangePreference == activeHdrPreference &&
+        performanceOverlay_.cachedControlAudioEnabled == activeAudioEnabled) {
         return;
     }
     performanceOverlay_.hasCachedFramePacingControls = true;
     performanceOverlay_.cachedControlFramePacingPolicy = activePolicy;
     performanceOverlay_.cachedControlQuietLaptopModeSetting = activeQuietSetting;
     performanceOverlay_.cachedControlHighDynamicRangePreference = activeHdrPreference;
-    syncPauseMenuFramePacingButtons(*document_, activePolicy, activeQuietSetting, activeHdrPreference);
+    performanceOverlay_.cachedControlAudioEnabled = activeAudioEnabled;
+    syncPauseMenuFramePacingButtons(*document_, activePolicy, activeQuietSetting, activeHdrPreference,
+                                    activeAudioEnabled);
     performanceOverlay_.framePacingTelemetry.policy = activePolicy;
     performanceOverlay_.framePacingTelemetry.quietLaptopModeSetting = activeQuietSetting;
     performanceOverlay_.displayOutputTelemetry.preference = activeHdrPreference;

@@ -303,7 +303,7 @@
             </div>
         </div>
         <div id="pausePacingSection">
-            <div class="eyebrow">DISPLAY, PACING &amp; QUIET LAPTOP</div>
+            <div class="eyebrow">DISPLAY, AUDIO &amp; QUIET LAPTOP</div>
             <div id="pauseFramePacingPolicies" class="line">
                 <button id="framePacingPolicy_adaptive" class="quiet smallChip chosen">VRR Auto</button>
                 <button id="framePacingPolicy_cap60" class="quiet smallChip">60 Hz</button>
@@ -318,6 +318,10 @@
             <div id="pauseDisplayOutputRow" class="line">
                 <button id="hdrDisplayOutput_auto" class="quiet smallChip chosen">HDR: Auto</button>
                 <button id="hdrDisplayOutput_off" class="quiet smallChip">HDR: SDR</button>
+            </div>
+            <div id="pauseAudioRow" class="line">
+                <button id="audioEnabled_on" class="quiet smallChip chosen">Sound: On</button>
+                <button id="audioEnabled_off" class="quiet smallChip">Sound: Off</button>
             </div>
         </div>
     </div>

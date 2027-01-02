@@ -20,7 +20,8 @@ inline void syncPauseMenuFramePacingButtons(Rml::ElementDocument& document,
                                             render::device::FramePacingPolicy activePolicy,
                                             render::device::QuietLaptopModeSetting activeQuietSetting,
                                             render::device::HighDynamicRangePreference activeHdrPreference =
-                                                render::device::HighDynamicRangePreference::Automatic) {
+                                                render::device::HighDynamicRangePreference::Automatic,
+                                            bool activeAudioEnabled = true) {
     using render::device::FramePacingPolicy;
     using render::device::HighDynamicRangePreference;
     using render::device::QuietLaptopModeSetting;
@@ -39,6 +40,9 @@ inline void syncPauseMenuFramePacingButtons(Rml::ElementDocument& document,
                             activeHdrPreference == HighDynamicRangePreference::Automatic);
     markPauseMenuChipChosen(document, "hdrDisplayOutput_off",
                             activeHdrPreference == HighDynamicRangePreference::ForceSdr);
+
+    markPauseMenuChipChosen(document, "audioEnabled_on", activeAudioEnabled);
+    markPauseMenuChipChosen(document, "audioEnabled_off", !activeAudioEnabled);
 }
 
 } // namespace derivean::application::ui

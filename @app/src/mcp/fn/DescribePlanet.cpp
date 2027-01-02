@@ -194,6 +194,9 @@ nlohmann::json describePlanetState(const McpTools& tools) {
         {"sdrPaperWhiteNits", static_cast<double>(displayOutput.sdrPaperWhiteNits)},
         {"displayPeakLuminanceNits", static_cast<double>(displayOutput.displayPeakLuminanceNits)},
     };
+    data["audio"] = json{
+        {"enabled", tools.planet.audioEnabled()},
+    };
     const auto storedProfilerSnapshot = tools.planet.frameProfilerSnapshot();
     const auto effectiveProfilerSnapshot = storedProfilerSnapshot.frameSequenceNumber != 0U
                                                ? storedProfilerSnapshot

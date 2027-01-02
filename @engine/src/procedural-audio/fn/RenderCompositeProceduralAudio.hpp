@@ -17,6 +17,9 @@ void initializeCompositeProceduralAudioState(CompositeProceduralAudioState& stat
                                              std::uint32_t sampleRateHertz = defaultAudioSampleRateHertz,
                                              std::uint64_t seed = 0x444552495645414EULL);
 
+// Silences all active voices, filter states, and spatial reverb delay lines in-place with zero heap allocations.
+void silenceCompositeProceduralAudioState(CompositeProceduralAudioState& state) noexcept;
+
 void triggerCompositeSolidImpactEvent(CompositeProceduralAudioState& state, const SolidImpactEvent& event,
                                       double atmosphericPressureScale = 1.0) noexcept;
 

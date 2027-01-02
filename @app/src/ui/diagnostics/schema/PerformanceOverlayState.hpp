@@ -52,6 +52,7 @@ struct PerformanceOverlayState {
         render::device::QuietLaptopModeSetting::Automatic;
     render::device::HighDynamicRangePreference cachedControlHighDynamicRangePreference =
         render::device::HighDynamicRangePreference::Automatic;
+    bool cachedControlAudioEnabled = true;
     PerformanceOverlayLines displayedLines{};
 };
 

@@ -1,6 +1,6 @@
-// Cohesive GPU & live-timing contract suite (272 lines) for Issue #859 (VRR / ProMotion 120 Hz frame pacing,
-// precision hybrid sleep + SDL_DelayPrecise cadence jitter, Quiet Laptop Mode UI/MCP controls, and zero-validation
-// swapchain negotiation).
+// Cohesive GPU & live-timing contract suite (286 lines) for Issue #859 (VRR / ProMotion 120 Hz frame pacing,
+// precision hybrid sleep + SDL_DelayPrecise cadence jitter, Quiet Laptop Mode and audio UI/MCP controls, and
+// zero-validation swapchain negotiation).
 #include "GpuContractTests.hpp"
 
 #include "FramePacingAndQuietModeUnitChecks.hpp"
@@ -171,9 +171,12 @@ namespace {
         sendKeyDown(desktop, SDLK_ESCAPE, SDL_KMOD_NONE, SDL_SCANCODE_ESCAPE);
         auto* quietPolicyButton = desktop.document()->GetElementById("framePacingPolicy_quietLaptop");
         auto* quietOnButton = desktop.document()->GetElementById("quietLaptopMode_on");
-        if (quietPolicyButton == nullptr || quietOnButton == nullptr || !quietPolicyButton->IsVisible(true) ||
-            !quietOnButton->IsVisible(true)) {
-            return cleanupAndFail("Pause Menu frame pacing or Quiet Laptop buttons are missing or hidden.");
+        auto* audioOnButton = desktop.document()->GetElementById("audioEnabled_on");
+        auto* audioOffButton = desktop.document()->GetElementById("audioEnabled_off");
+        if (quietPolicyButton == nullptr || quietOnButton == nullptr || audioOnButton == nullptr ||
+            audioOffButton == nullptr || !quietPolicyButton->IsVisible(true) || !quietOnButton->IsVisible(true) ||
+            !audioOnButton->IsVisible(true) || !audioOffButton->IsVisible(true)) {
+            return cleanupAndFail("Pause Menu frame pacing, Quiet Laptop, or Sound buttons are missing or hidden.");
         }
         const auto clickButtonByIdentifier = [&](const char* elementIdentifier) {
             const auto bounds = readElementBoundsLogical(desktop, elementIdentifier);
@@ -185,11 +188,19 @@ namespace {
         };
         clickButtonByIdentifier("framePacingPolicy_quietLaptop");
         clickButtonByIdentifier("quietLaptopMode_on");
+        clickButtonByIdentifier("audioEnabled_off");
         if (scene.planet.framePacingPolicy() != FramePacingPolicy::QuietLaptop ||
             !quietPolicyButton->IsClassSet("chosen") ||
             scene.planet.quietLaptopModeSetting() != QuietLaptopModeSetting::Enabled ||
-            !quietOnButton->IsClassSet("chosen")) {
-            return cleanupAndFail("Clicking Pause Menu frame pacing / Quiet Laptop buttons did not update state.");
+            !quietOnButton->IsClassSet("chosen") || scene.planet.audioEnabled() ||
+            !audioOffButton->IsClassSet("chosen") || audioOnButton->IsClassSet("chosen")) {
+            return cleanupAndFail(
+                "Clicking Pause Menu frame pacing / Quiet Laptop / Sound buttons did not update state.");
+        }
+        clickButtonByIdentifier("audioEnabled_on");
+        if (!scene.planet.audioEnabled() || !audioOnButton->IsClassSet("chosen") ||
+            audioOffButton->IsClassSet("chosen")) {
+            return cleanupAndFail("Clicking Pause Menu Sound: On button did not re-enable audio.");
         }
 
         // Close Pause Menu, enable F3 overlay, push live pacing telemetry, and verify #performanceOverlayPacingLine.
@@ -225,9 +236,11 @@ namespace {
         // Verify MCP game_set_view + game_get_state exposure for frame pacing and Quiet Laptop Mode.
         const auto snapshot = scene.planet.read().snapshot;
         const auto editOutcome = editPlanetView(
-            scene.planet, nlohmann::json{{"framePacingPolicy", "cap120"}, {"quietLaptopMode", "off"}}, snapshot);
+            scene.planet,
+            nlohmann::json{{"framePacingPolicy", "cap120"}, {"quietLaptopMode", "off"}, {"audioEnabled", false}},
+            snapshot);
         if (!editOutcome.has_value()) {
-            return cleanupAndFail("MCP editPlanetView rejected valid framePacingPolicy/quietLaptopMode arguments.");
+            return cleanupAndFail("MCP editPlanetView rejected valid framePacingPolicy/quietLaptopMode/audioEnabled.");
         }
         const McpTools tools{
             .planet = scene.planet,
@@ -242,6 +255,7 @@ namespace {
                  described["framePacing"].at("detectedDisplayRefreshHertz").get<double>() == 120.0 &&
                  described["framePacing"].at("activeTargetFrameRateHertz").get<double>() == 30.0 &&
                  described["framePacing"].at("quietLaptopModeActive").get<bool>() == true &&
+                 described.contains("audio") && described["audio"].at("enabled").get<bool>() == false &&
                  std::abs(described["framePacing"].at("frameTimeJitterMilliseconds").get<double>() - 0.2) < 1.0e-9;
         if (!passed) {
             std::fprintf(stderr, "[frame-pacing-test] MCP framePacing state mismatch: %s\n", described.dump().c_str());

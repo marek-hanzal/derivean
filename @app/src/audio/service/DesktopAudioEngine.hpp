@@ -9,6 +9,7 @@
 
 #include <SDL3/SDL_audio.h>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <mutex>
 
@@ -43,6 +44,7 @@ class DesktopAudioEngine final {
     SDL_AudioStream* audioStream_ = nullptr;
     bool initializedAudioSubsystem_ = false;
     bool paused_ = false;
+    std::atomic<bool> pendingSynthesizerSilence_{false};
 
     std::mutex bridgeMutex_;
     engine::proceduralAudio::ProceduralAudioSceneParameters stagedParameters_{};

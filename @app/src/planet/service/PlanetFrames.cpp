@@ -1,4 +1,4 @@
-// Cohesive PlanetControl frame-assembly unit (305 lines): synchronizes viewport, map-cache, sky, surface, and
+// Cohesive PlanetControl frame-assembly unit (297 lines): synchronizes viewport, map-cache, sky, surface, and
 // selection state into one immutable PlanetFrame snapshot.
 #include "planet-run/fn/EvaluateSurfaceLandingAvailability.hpp"
 #include "planet/fn/PlanetMapCacheOperations.hpp"
@@ -118,11 +118,7 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
                presentation_.prepared->performanceOverlayVisible == viewport_.performanceOverlayVisible &&
                presentation_.prepared->clayGeometryMode == viewport_.clayGeometryMode &&
                presentation_.prepared->fastGenerationMode == viewport_.fastGenerationMode &&
-               presentation_.prepared->temporalResolutionMode == viewport_.temporalResolutionMode &&
-               presentation_.prepared->temporalFixedRenderScale == viewport_.temporalFixedRenderScale &&
-               presentation_.prepared->framePacingPolicy == viewport_.framePacingPolicy &&
-               presentation_.prepared->quietLaptopModeSetting == viewport_.quietLaptopModeSetting &&
-               presentation_.prepared->highDynamicRangePreference == viewport_.highDynamicRangePreference &&
+               presentation_.prepared->presentation == viewport_.presentation &&
                presentation_.prepared->surfaceLanding == surfaceLanding;
     };
     if (samePrepared()) {
@@ -139,11 +135,7 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
     frame->performanceOverlayVisible = viewport_.performanceOverlayVisible;
     frame->clayGeometryMode = viewport_.clayGeometryMode;
     frame->fastGenerationMode = viewport_.fastGenerationMode;
-    frame->temporalResolutionMode = viewport_.temporalResolutionMode;
-    frame->temporalFixedRenderScale = viewport_.temporalFixedRenderScale;
-    frame->framePacingPolicy = viewport_.framePacingPolicy;
-    frame->quietLaptopModeSetting = viewport_.quietLaptopModeSetting;
-    frame->highDynamicRangePreference = viewport_.highDynamicRangePreference;
+    frame->presentation = viewport_.presentation;
     frame->surfaceLanding = surfaceLanding;
 
     if (hasCommittedSnapshot) {

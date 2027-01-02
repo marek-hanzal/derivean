@@ -1,5 +1,5 @@
 // Cohesive desktop window, input, MCP, background pipeline pre-warm, VRR/ProMotion pacing, Quiet Laptop Mode, and
-// frame presentation loop (358 lines).
+// frame presentation loop (362 lines).
 #include "desktop/fn/RunDesktop.hpp"
 #include "audio/fn/EvaluateDesktopSurfaceAcoustics.hpp"
 
@@ -229,15 +229,21 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
         }
         if (window) {
             const bool windowConcealed = (SDL_GetWindowFlags(window) & concealedWindow) != 0U;
-            const bool audibleSurface = !windowConcealed && desktop && !desktop->setupVisible() &&
+            const bool surfaceVisible = !windowConcealed && desktop && !desktop->setupVisible() &&
                                         !desktop->hasBlockingModalOpen() && scene.planet.surfaceActive() &&
                                         !scene.planet.surfaceMapOverlayOpen();
-            scene.audioEngine.setPaused(!audibleSurface);
+            const bool audioPlaybackActive = surfaceVisible && scene.planet.audioEnabled();
+            scene.audioEngine.setPaused(!audioPlaybackActive);
             const auto localSignedDistanceField =
-                audibleSurface ? scene.planet.latestBandASignedDistanceField() : nullptr;
-            const auto audioUpdate = audio::evaluateDesktopSurfaceAudioUpdate(
+                surfaceVisible ? scene.planet.latestBandASignedDistanceField() : nullptr;
+            auto audioUpdate = audio::evaluateDesktopSurfaceAudioUpdate(
                 scene.prepared.get(), localSignedDistanceField.get(), scene.surfaceAudioTracking,
-                frameAudioDeltaSeconds > 0.0 ? frameAudioDeltaSeconds : (1.0 / 60.0), audibleSurface);
+                frameAudioDeltaSeconds > 0.0 ? frameAudioDeltaSeconds : (1.0 / 60.0), surfaceVisible);
+            if (!audioPlaybackActive) {
+                audioUpdate.sceneParameters.masterVolumeGain = 0.0;
+                audioUpdate.solidImpactCount = 0U;
+                audioUpdate.shockWaveCount = 0U;
+            }
             scene.audioEngine.submitFrameUpdate(audioUpdate);
         }
 
@@ -252,9 +258,7 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
                     hasPendingSurfaceStreaming(), hasPendingGlobeTileStreaming(), nowClock,
                     lastRunningSnapshotRedrawClock, hasLastRunningSnapshotRedraw,
                     scene.planet.performanceOverlayVisible(), scene.planet.clayGeometryMode(),
-                    scene.planet.temporalResolutionMode(), scene.planet.temporalFixedRenderScale(),
-                    scene.planet.framePacingPolicy(), scene.planet.quietLaptopModeSetting(),
-                    scene.planet.highDynamicRangePreference());
+                    scene.planet.presentationPreferences());
                 if (pacing.shouldRedraw) {
                     redraw = true;
                 }

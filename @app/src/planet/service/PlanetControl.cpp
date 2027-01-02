@@ -1,4 +1,4 @@
-// Cohesive PlanetControl core command and presentation-setting facade (307 lines).
+// Cohesive PlanetControl core command and presentation-setting facade (322 lines).
 #include "planet/service/PlanetControl.hpp"
 
 #include "planet/fn/PlanetMapCacheOperations.hpp"
@@ -203,73 +203,88 @@ bool PlanetControl::clayGeometryMode() const {
 }
 
 void PlanetControl::setTemporalResolutionMode(render::temporalSuperResolution::TemporalResolutionMode mode) {
-    if (viewport_.temporalResolutionMode != mode) {
-        viewport_.temporalResolutionMode = mode;
+    if (viewport_.presentation.temporalResolutionMode != mode) {
+        viewport_.presentation.temporalResolutionMode = mode;
         invalidatePreparedFrame();
     }
 }
 
 render::temporalSuperResolution::TemporalResolutionMode PlanetControl::temporalResolutionMode() const noexcept {
-    return viewport_.temporalResolutionMode;
+    return viewport_.presentation.temporalResolutionMode;
 }
 
 void PlanetControl::setTemporalFixedRenderScale(float renderScale) {
     const float clampedScale = render::temporalSuperResolution::clampTemporalRenderScale(renderScale);
-    if (viewport_.temporalFixedRenderScale != clampedScale) {
-        viewport_.temporalFixedRenderScale = clampedScale;
+    if (viewport_.presentation.temporalFixedRenderScale != clampedScale) {
+        viewport_.presentation.temporalFixedRenderScale = clampedScale;
         invalidatePreparedFrame();
     }
 }
 
 float PlanetControl::temporalFixedRenderScale() const noexcept {
-    return viewport_.temporalFixedRenderScale;
+    return viewport_.presentation.temporalFixedRenderScale;
 }
 
 void PlanetControl::cycleTemporalResolutionMode() {
     setTemporalResolutionMode(
-        render::temporalSuperResolution::nextTemporalResolutionMode(viewport_.temporalResolutionMode));
+        render::temporalSuperResolution::nextTemporalResolutionMode(viewport_.presentation.temporalResolutionMode));
 }
 
 void PlanetControl::setFramePacingPolicy(render::device::FramePacingPolicy policy) {
-    if (viewport_.framePacingPolicy != policy) {
-        viewport_.framePacingPolicy = policy;
+    if (viewport_.presentation.framePacingPolicy != policy) {
+        viewport_.presentation.framePacingPolicy = policy;
         viewport_.framePacingTelemetry.policy = policy;
         invalidatePreparedFrame();
     }
 }
 
 render::device::FramePacingPolicy PlanetControl::framePacingPolicy() const noexcept {
-    return viewport_.framePacingPolicy;
+    return viewport_.presentation.framePacingPolicy;
 }
 
 void PlanetControl::setQuietLaptopModeSetting(render::device::QuietLaptopModeSetting setting) {
-    if (viewport_.quietLaptopModeSetting != setting) {
-        viewport_.quietLaptopModeSetting = setting;
+    if (viewport_.presentation.quietLaptopModeSetting != setting) {
+        viewport_.presentation.quietLaptopModeSetting = setting;
         viewport_.framePacingTelemetry.quietLaptopModeSetting = setting;
         invalidatePreparedFrame();
     }
 }
 
 render::device::QuietLaptopModeSetting PlanetControl::quietLaptopModeSetting() const noexcept {
-    return viewport_.quietLaptopModeSetting;
+    return viewport_.presentation.quietLaptopModeSetting;
 }
 
 void PlanetControl::setHighDynamicRangePreference(render::device::HighDynamicRangePreference preference) {
-    if (viewport_.highDynamicRangePreference != preference) {
-        viewport_.highDynamicRangePreference = preference;
+    if (viewport_.presentation.highDynamicRangePreference != preference) {
+        viewport_.presentation.highDynamicRangePreference = preference;
         viewport_.displayOutputTelemetry.preference = preference;
         invalidatePreparedFrame();
     }
 }
 
 render::device::HighDynamicRangePreference PlanetControl::highDynamicRangePreference() const noexcept {
-    return viewport_.highDynamicRangePreference;
+    return viewport_.presentation.highDynamicRangePreference;
+}
+
+void PlanetControl::setAudioEnabled(bool enabled) {
+    if (viewport_.presentation.audioEnabled != enabled) {
+        viewport_.presentation.audioEnabled = enabled;
+        invalidatePreparedFrame();
+    }
+}
+
+bool PlanetControl::audioEnabled() const noexcept {
+    return viewport_.presentation.audioEnabled;
+}
+
+const PlanetPresentationPreferences& PlanetControl::presentationPreferences() const noexcept {
+    return viewport_.presentation;
 }
 
 void PlanetControl::updateDesktopFramePacingTelemetry(const DesktopFramePacingTelemetry& telemetry) noexcept {
     viewport_.framePacingTelemetry = telemetry;
-    viewport_.framePacingTelemetry.policy = viewport_.framePacingPolicy;
-    viewport_.framePacingTelemetry.quietLaptopModeSetting = viewport_.quietLaptopModeSetting;
+    viewport_.framePacingTelemetry.policy = viewport_.presentation.framePacingPolicy;
+    viewport_.framePacingTelemetry.quietLaptopModeSetting = viewport_.presentation.quietLaptopModeSetting;
 }
 
 DesktopFramePacingTelemetry PlanetControl::desktopFramePacingTelemetry() const noexcept {
@@ -278,7 +293,7 @@ DesktopFramePacingTelemetry PlanetControl::desktopFramePacingTelemetry() const n
 
 void PlanetControl::updateDesktopDisplayOutputTelemetry(const DesktopDisplayOutputTelemetry& telemetry) noexcept {
     viewport_.displayOutputTelemetry = telemetry;
-    viewport_.displayOutputTelemetry.preference = viewport_.highDynamicRangePreference;
+    viewport_.displayOutputTelemetry.preference = viewport_.presentation.highDynamicRangePreference;
 }
 
 DesktopDisplayOutputTelemetry PlanetControl::desktopDisplayOutputTelemetry() const noexcept {

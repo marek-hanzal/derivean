@@ -29,6 +29,75 @@ void initializeCompositeProceduralAudioState(CompositeProceduralAudioState& stat
     state.initialized = true;
 }
 
+void silenceCompositeProceduralAudioState(CompositeProceduralAudioState& state) noexcept {
+    if (!state.initialized) {
+        return;
+    }
+
+    auto& wind = state.aerodynamicWind;
+    wind.leftPressureBedFilter = {};
+    wind.rightPressureBedFilter = {};
+    wind.leftLowerShearFilter = {};
+    wind.rightLowerShearFilter = {};
+    wind.leftUpperShearFilter = {};
+    wind.rightUpperShearFilter = {};
+    wind.leftAeolianResonator = {};
+    wind.rightAeolianResonator = {};
+    wind.smoothedWindSpeedMetersPerSecond = 0.0f;
+    wind.smoothedAtmosphericGain = 0.0f;
+
+    auto& fluid = state.turbulentFluid;
+    fluid.leftSubRoarFilter = {};
+    fluid.rightSubRoarFilter = {};
+    fluid.leftMidRushFilter = {};
+    fluid.rightMidRushFilter = {};
+    fluid.leftFoamSprayFilter = {};
+    fluid.rightFoamSprayFilter = {};
+    fluid.bubbleSpawnAccumulator = 0.0f;
+    fluid.smoothedFlowGain = 0.0f;
+    fluid.smoothedFoamFraction = 0.0f;
+    for (auto& bubble : fluid.bubbleVoices) {
+        bubble.active = false;
+    }
+
+    auto& impacts = state.modalImpactsAndSteps;
+    for (auto& voice : impacts.impactVoices) {
+        voice.active = false;
+    }
+    impacts.hasPendingToePushOff = false;
+    impacts.pendingToePushOffDelaySeconds = 0.0;
+    impacts.stridePhaseAccumulator = 0.0;
+
+    for (auto& shockVoice : state.atmosphericShockWaves.voices) {
+        shockVoice.active = false;
+    }
+
+    auto& reverb = state.spatialReverb;
+    std::ranges::fill(reverb.earlyLeftDelayLine, 0.0f);
+    std::ranges::fill(reverb.earlyRightDelayLine, 0.0f);
+    std::ranges::fill(reverb.preDelayLeftLine, 0.0f);
+    std::ranges::fill(reverb.preDelayRightLine, 0.0f);
+    for (auto& line : reverb.leftDiffuserLines) {
+        std::ranges::fill(line, 0.0f);
+    }
+    for (auto& line : reverb.rightDiffuserLines) {
+        std::ranges::fill(line, 0.0f);
+    }
+    for (auto& line : reverb.feedbackDelayLines) {
+        std::ranges::fill(line, 0.0f);
+    }
+    reverb.channelDampingStates.fill(0.0f);
+    reverb.earlyHighFrequencyFilterLeftState = 0.0f;
+    reverb.earlyHighFrequencyFilterRightState = 0.0f;
+    reverb.smoothedLateWetGain = 0.0f;
+    reverb.smoothedEarlyWetGain = 0.0f;
+
+    state.directCurrentBlockerPreviousInputLeft = 0.0f;
+    state.directCurrentBlockerPreviousOutputLeft = 0.0f;
+    state.directCurrentBlockerPreviousInputRight = 0.0f;
+    state.directCurrentBlockerPreviousOutputRight = 0.0f;
+}
+
 void triggerCompositeSolidImpactEvent(CompositeProceduralAudioState& state, const SolidImpactEvent& event,
                                       double atmosphericPressureScale) noexcept {
     if (!state.initialized) {

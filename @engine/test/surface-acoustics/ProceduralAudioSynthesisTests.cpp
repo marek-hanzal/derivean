@@ -1,6 +1,6 @@
 // Cohesive CPU verification and reference WAV export suite for #721 composite procedural physical audio: Radix-2 FFT
 // spectral gates, Minnaert bubble physics, modal impacts, footsteps, rolling shock waves, Auto-RT60 FDN, vacuum
-// silence, and bitwise replay determinism (984 lines).
+// silence, in-place silence reset, and bitwise replay determinism (1043 lines).
 #include "surface-acoustics/SurfaceAcousticsAndAudioTests.hpp"
 
 #include "procedural-audio/constant/ProceduralAudioConstants.hpp"
@@ -948,6 +948,65 @@ bool checkProceduralPhysicalAudio() {
     if (computeRootMeanSquareSlice(vacuumBuffer, 0U, determinismFrames) > 1.0e-6 || replayA != replayB) {
         std::fprintf(stderr, "[FAIL] ProceduralAudio vacuum silence or bitwise determinism check failed\n");
         return false;
+    }
+
+    // Verify in-place zero-allocation silence clears ringing impacts, shock waves, and cavern reverb tails cleanly.
+    {
+        const AcousticRayTracingConfiguration silenceCavityConfiguration{
+            .rayCount = 24U,
+            .maximumRayDistanceMeters = 72.0,
+            .meanSurfacePorosityFraction = 0.14,
+            .meanSurfaceRoughnessFraction = 0.78,
+        };
+        SignedDistanceFieldQuery silenceCavityQuery{};
+        silenceCavityQuery.customSignedDistanceEvaluator = &evaluateSemiEnclosedStoneCavernDistance;
+        const AcousticEnvironmentSnapshot silenceCavityEnvironment =
+            evaluateAcousticRayTracing(silenceCavityQuery, {0.0, 2.0, -1.5}, {1.0, 0.0, 0.0}, {0.0, 1.0, 0.0},
+                                       {0.0, 0.0, -1.0}, silenceCavityConfiguration);
+
+        CompositeProceduralAudioState ringingState{};
+        initializeCompositeProceduralAudioState(ringingState, sampleRateHertz, 503U);
+        ProceduralAudioSceneParameters ringingParameters{};
+        ringingParameters.acousticEnvironment = silenceCavityEnvironment;
+        ringingParameters.shelteredWindSpeedMetersPerSecond = 14.0;
+        ringingParameters.fluidDischargeCubicMetersPerSecond = 3.0;
+        triggerCompositeSolidImpactEvent(ringingState,
+                                         SolidImpactEvent{
+                                             .impactImpulseNewtonSeconds = 20.0,
+                                             .objectMassKilograms = 4.0,
+                                             .objectRadiusMeters = 0.14,
+                                             .densityKilogramsPerCubicMeter = 2'850.0,
+                                             .yieldStrengthPascals = 1.4e8,
+                                             .porosityFraction = 0.04,
+                                             .distanceMeters = 2.0,
+                                             .eventSeed = 51U,
+                                         },
+                                         1.0);
+        triggerCompositeAtmosphericShockWaveEvent(ringingState, AtmosphericShockWaveEvent{
+                                                                    .blastEnergyJoules = 2.0e8,
+                                                                    .propagationDistanceMeters = 180.0,
+                                                                    .channelLengthMeters = 520.0,
+                                                                    .atmosphericPressureScale = 1.0,
+                                                                    .speedOfSoundMetersPerSecond = 340.0,
+                                                                    .stereoPan = 0.0,
+                                                                    .includeSupersonicCrack = true,
+                                                                    .eventSeed = 52U,
+                                                                });
+        std::vector<float> activeBlock(determinismFrames * audioStereoChannelCount, 0.0f);
+        renderCompositeProceduralAudioBlock(ringingState, ringingParameters, activeBlock, determinismFrames);
+        const double activeRootMeanSquare = computeRootMeanSquareSlice(activeBlock, 0U, determinismFrames);
+        silenceCompositeProceduralAudioState(ringingState);
+        ProceduralAudioSceneParameters quietParameters{};
+        quietParameters.acousticEnvironment = silenceCavityEnvironment;
+        std::vector<float> silencedBlock(determinismFrames * audioStereoChannelCount, 1.0f);
+        renderCompositeProceduralAudioBlock(ringingState, quietParameters, silencedBlock, determinismFrames);
+        const double silencedRootMeanSquare = computeRootMeanSquareSlice(silencedBlock, 0U, determinismFrames);
+        if (!(activeRootMeanSquare > 0.01) || silencedRootMeanSquare > 1.0e-7) {
+            std::fprintf(stderr,
+                         "[FAIL] ProceduralAudio in-place silence check failed (activeRms=%.5f silencedRms=%.8f)\n",
+                         activeRootMeanSquare, silencedRootMeanSquare);
+            return false;
+        }
     }
 
     const std::filesystem::path temporaryWavePath =

@@ -1,3 +1,5 @@
+// Cohesive DiagnosticHud command dispatch unit (256 lines): maps RmlUi toolbar, archive, settings, pacing, audio,
+// and surface time-scale button activations onto PlanetControl commands.
 #include "device/fn/DisplayOutputMetadata.hpp"
 #include "device/fn/FramePacingPolicyMetadata.hpp"
 #include "live-surface-time/fn/DayNightTimeScaleOperations.hpp"
@@ -229,6 +231,10 @@ void DiagnosticHud::activate(const std::string& action) {
             planet_->setHighDynamicRangePreference(*parsedPreference);
             refreshFramePacingControls();
         }
+        return;
+    } else if (action == "audioEnabled_on" || action == "audioEnabled_off") {
+        planet_->setAudioEnabled(action == "audioEnabled_on");
+        refreshFramePacingControls();
         return;
     } else if (action.starts_with("surfaceTimeScale_")) {
         if (const auto preset =

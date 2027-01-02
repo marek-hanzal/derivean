@@ -56,8 +56,8 @@ namespace derivean::application {
         .enableScreenSpaceContactShadows = true,
         .temporalSuperResolution =
             {
-                .mode = frame.temporalResolutionMode,
-                .fixedRenderScale = frame.temporalFixedRenderScale,
+                .mode = frame.presentation.temporalResolutionMode,
+                .fixedRenderScale = frame.presentation.temporalFixedRenderScale,
                 .activeTargetFrameRateHertz = scene.unthrottledActiveTargetFrameRateHertz,
             },
     };

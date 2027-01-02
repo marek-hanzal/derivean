@@ -1,9 +1,8 @@
 #pragma once
 
 #include "desktop/schema/DesktopFramePacingDecision.hpp"
-#include "device/schema/DisplayOutputMode.hpp"
-#include "device/schema/FramePacingPolicy.hpp"
 #include "planet/schema/PlanetFrame.hpp"
+#include "planet/schema/PlanetPresentationPreferences.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -21,16 +20,7 @@ inline constexpr auto runningSnapshotRedrawInterval = std::chrono::milliseconds(
     bool currentInspectorVisible, bool completedMapReady, bool pendingSurfaceStreaming, bool pendingGlobeTileStreaming,
     std::chrono::steady_clock::time_point nowClock, std::chrono::steady_clock::time_point lastRunningSnapshotRedraw,
     bool hasLastRunningSnapshotRedraw, bool currentPerformanceOverlayVisible = false,
-    bool currentClayGeometryMode = false,
-    render::temporalSuperResolution::TemporalResolutionMode currentTemporalResolutionMode =
-        render::temporalSuperResolution::TemporalResolutionMode::Auto60FramesPerSecond,
-    float currentTemporalFixedRenderScale = render::temporalSuperResolution::defaultFixedTemporalRenderScale,
-    render::device::FramePacingPolicy currentFramePacingPolicy =
-        render::device::FramePacingPolicy::AdaptiveDisplayRefresh,
-    render::device::QuietLaptopModeSetting currentQuietLaptopModeSetting =
-        render::device::QuietLaptopModeSetting::Automatic,
-    render::device::HighDynamicRangePreference currentHighDynamicRangePreference =
-        render::device::HighDynamicRangePreference::Automatic) noexcept {
+    bool currentClayGeometryMode = false, const PlanetPresentationPreferences& currentPresentation = {}) noexcept {
     const bool immediateStateChange =
         completedMapReady || prepared == nullptr || prepared->status.runIdentity != currentStatus.runIdentity ||
         prepared->status.phase != currentStatus.phase || prepared->status.targetStep != currentStatus.targetStep ||
@@ -39,13 +29,8 @@ inline constexpr auto runningSnapshotRedrawInterval = std::chrono::milliseconds(
         prepared->surface.surfaceRevision != currentSurfaceRevision ||
         prepared->inspectorVisible != currentInspectorVisible ||
         prepared->performanceOverlayVisible != currentPerformanceOverlayVisible ||
-        prepared->clayGeometryMode != currentClayGeometryMode ||
-        prepared->temporalResolutionMode != currentTemporalResolutionMode ||
-        prepared->temporalFixedRenderScale != currentTemporalFixedRenderScale ||
-        prepared->framePacingPolicy != currentFramePacingPolicy ||
-        prepared->quietLaptopModeSetting != currentQuietLaptopModeSetting ||
-        prepared->highDynamicRangePreference != currentHighDynamicRangePreference || pendingSurfaceStreaming ||
-        pendingGlobeTileStreaming;
+        prepared->clayGeometryMode != currentClayGeometryMode || prepared->presentation != currentPresentation ||
+        pendingSurfaceStreaming || pendingGlobeTileStreaming;
     if (immediateStateChange) {
         return {.shouldRedraw = true, .runningSnapshotDeferred = false, .deferredWaitMilliseconds = 0};
     }
