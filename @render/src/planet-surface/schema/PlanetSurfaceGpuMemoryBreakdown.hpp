@@ -22,12 +22,14 @@ struct PlanetSurfaceGpuMemoryBreakdown {
     std::size_t volumetricCloudNoiseBytes = 0U;
     std::size_t oceanWaveFieldBytes = 0U;
     std::size_t dynamicSurfaceVoxelsBytes = 0U;
+    std::size_t virtualShadowMapsBytes = 0U;
 
     [[nodiscard]] constexpr std::size_t totalBytes() const noexcept {
         return visibilityBufferBytes + sparseSignedDistanceBytes + liveMesoSurfaceTilePoolBytes + adaptiveTerrainBytes +
                gpuTerrainMeshletsBytes + prismaticColumnMeshletsBytes + gpuFluidBytes + gpuSurfelsBytes +
                proceduralPbrTextureCacheBytes + hdrBloomBytes + surfaceLightingClipmapBytes + planetSurfaceSkyBytes +
-               atmosphereLookupBytes + volumetricCloudNoiseBytes + oceanWaveFieldBytes + dynamicSurfaceVoxelsBytes;
+               atmosphereLookupBytes + volumetricCloudNoiseBytes + oceanWaveFieldBytes + dynamicSurfaceVoxelsBytes +
+               virtualShadowMapsBytes;
     }
 };
 

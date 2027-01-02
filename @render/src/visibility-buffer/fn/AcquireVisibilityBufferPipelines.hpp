@@ -69,9 +69,9 @@ struct VisibilityBufferPipelineSet {
     const device::ShaderLoadSpecification fragmentSpecification{
         .resourcePath = fragmentResourcePath,
         .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
-        .samplerCount = 10U,
+        .samplerCount = 11U,
         .storageTextureCount = 1U,
-        .storageBufferCount = 3U,
+        .storageBufferCount = 4U,
         .uniformBufferCount = fragmentUniformBufferCount,
     };
     return world::acquireSurfaceDepthGraphicsPipeline(graphicsDevice, cacheIdentifier, colorTargetFormat,
@@ -153,22 +153,22 @@ struct VisibilityBufferPipelineSet {
 
     pipelines.deferredShadingClayHdrPipeline =
         acquireDeferredSurfaceShadingPipeline(graphicsDevice, "visibility-buffer-deferred-clay", hdrFormat,
-                                              "shader/visibility-buffer/DeferredSurfaceShadingClay.frag", 3U);
+                                              "shader/visibility-buffer/DeferredSurfaceShadingClay.frag", 4U);
     pipelines.deferredShadingClaySdrPipeline =
         acquireDeferredSurfaceShadingPipeline(graphicsDevice, "visibility-buffer-deferred-clay", swapchainFormat,
-                                              "shader/visibility-buffer/DeferredSurfaceShadingClay.frag", 3U);
+                                              "shader/visibility-buffer/DeferredSurfaceShadingClay.frag", 4U);
     pipelines.deferredShadingFastFroxelHdrPipeline =
         acquireDeferredSurfaceShadingPipeline(graphicsDevice, "visibility-buffer-deferred-fast-froxel", hdrFormat,
-                                              "shader/visibility-buffer/DeferredSurfaceShadingFastFroxel.frag", 3U);
+                                              "shader/visibility-buffer/DeferredSurfaceShadingFastFroxel.frag", 4U);
     pipelines.deferredShadingFastFroxelSdrPipeline =
         acquireDeferredSurfaceShadingPipeline(graphicsDevice, "visibility-buffer-deferred-fast-froxel", swapchainFormat,
-                                              "shader/visibility-buffer/DeferredSurfaceShadingFastFroxel.frag", 3U);
+                                              "shader/visibility-buffer/DeferredSurfaceShadingFastFroxel.frag", 4U);
     pipelines.deferredShadingFullHdrPipeline =
         acquireDeferredSurfaceShadingPipeline(graphicsDevice, "visibility-buffer-deferred-full", hdrFormat,
-                                              "shader/visibility-buffer/DeferredSurfaceShadingFull.frag", 3U);
+                                              "shader/visibility-buffer/DeferredSurfaceShadingFull.frag", 4U);
     pipelines.deferredShadingFullSdrPipeline =
         acquireDeferredSurfaceShadingPipeline(graphicsDevice, "visibility-buffer-deferred-full", swapchainFormat,
-                                              "shader/visibility-buffer/DeferredSurfaceShadingFull.frag", 3U);
+                                              "shader/visibility-buffer/DeferredSurfaceShadingFull.frag", 4U);
 
     return pipelines;
 }

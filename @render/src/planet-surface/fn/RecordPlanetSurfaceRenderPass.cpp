@@ -1,5 +1,5 @@
-// Cohesive pass-recording unit (254 lines): sequences HDR target preparation, sky/atmosphere lookup updates,
-// visibility/Hi-Z passes, deferred shading, translucent fluid, volumetric plumes, and HDR bloom tone mapping.
+// Cohesive pass-recording unit (274 lines): sequences HDR target preparation, sky/atmosphere lookup updates,
+// visibility/Hi-Z passes, Virtual Shadow Maps, deferred shading, translucent fluid, plumes, and HDR bloom tone mapping.
 #include "planet-surface/fn/RecordPlanetSurfaceRenderPass.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
@@ -19,6 +19,7 @@
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "surface-chart/constant/SurfaceChartResolution.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
+#include "virtual-shadow-maps/service/VirtualShadowMapRenderer.hpp"
 #include "visibility-buffer/fn/BuildVisibilityCameraFrameUniforms.hpp"
 #include "visibility-buffer/service/VisibilityBufferRenderer.hpp"
 
@@ -152,6 +153,24 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         return false;
     }
 
+    if (inputs.virtualShadowMapRenderer != nullptr) {
+        if (visibilityResolved && hasOpaqueTerrain && inputs.visibilityBufferRenderer != nullptr &&
+            inputs.adaptiveTerrainRenderer != nullptr) {
+            const SurfaceFrameIdentity currentFrameIdentity =
+                inputs.sparseSignedDistanceRenderer != nullptr
+                    ? inputs.sparseSignedDistanceRenderer->activeFrameIdentity()
+                    : SurfaceFrameIdentity{};
+            if (!inputs.virtualShadowMapRenderer->prepareAndRecordPasses(
+                    inputs.commandBuffer, cameraFrameUniforms, surfaceUniforms, currentFrameIdentity, inputs.relief,
+                    inputs.visibilityBufferRenderer->visibilityDepthBuffer(), *inputs.adaptiveTerrainRenderer,
+                    options.allowProgressiveChunkStreaming)) {
+                return false;
+            }
+        } else {
+            inputs.virtualShadowMapRenderer->resetFrameInactive();
+        }
+    }
+
     const bool hasVolumetricPlumes = inputs.volumetricPlumeRenderer->uploadedInstanceCount() != 0U;
     SDL_GPUColorTargetInfo colorTargetInformation{
         .texture = useLinearHdrPipeline ? hdrSceneTarget : inputs.colorTarget,
@@ -200,6 +219,7 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
                 .atmosphereLookupTextures = inputs.atmosphereLookupTextures,
                 .sparseSignedDistanceRenderer = inputs.sparseSignedDistanceRenderer,
                 .proceduralPbrTextureCache = inputs.proceduralPbrTextureCache,
+                .virtualShadowMapRenderer = inputs.virtualShadowMapRenderer,
             },
             useLinearHdrPipeline, useFastFroxelPipeline);
     }

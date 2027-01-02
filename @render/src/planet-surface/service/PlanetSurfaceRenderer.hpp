@@ -1,5 +1,5 @@
-// Cohesive RAII orchestrator header (318 lines): owns all planetary surface sub-renderers (sky, clipmap, Visibility
-// Buffer, Band A Sparse SDF, PBR cache, adaptive terrain, meshlets, fluid, surfels, and HDR bloom).
+// Cohesive RAII orchestrator header (334 lines): owns all planetary surface sub-renderers (sky, clipmap, Visibility
+// Buffer, Virtual Shadow Maps, Band A Sparse SDF, PBR cache, adaptive terrain, meshlets, fluid, surfels, HDR bloom).
 #pragma once
 
 #include "adaptive-terrain/service/AdaptiveTerrainRenderer.hpp"
@@ -25,6 +25,7 @@
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
+#include "virtual-shadow-maps/service/VirtualShadowMapRenderer.hpp"
 #include "visibility-buffer/service/VisibilityBufferRenderer.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -71,6 +72,7 @@ class PlanetSurfaceRenderer {
         }
         liveMesoSurfaceTilePool_.pollCompletedReadbacks();
         sparseSignedDistanceRenderer_.pollCompletedReadbacks();
+        virtualShadowMapRenderer_.pollCompletedReadbacks();
     }
 
     [[nodiscard]] terrain::asyncReadback::AsyncGpuReadbackRingTelemetry mesoReadbackTelemetry() const noexcept {
@@ -103,6 +105,18 @@ class PlanetSurfaceRenderer {
 
     [[nodiscard]] const visibilityBuffer::VisibilityBufferRenderer& visibilityBufferRenderer() const noexcept {
         return visibilityBufferRenderer_;
+    }
+
+    [[nodiscard]] const virtualShadowMaps::VirtualShadowMapRenderer& virtualShadowMapRenderer() const noexcept {
+        return virtualShadowMapRenderer_;
+    }
+
+    [[nodiscard]] virtualShadowMaps::VirtualShadowMapRenderer& virtualShadowMapRenderer() noexcept {
+        return virtualShadowMapRenderer_;
+    }
+
+    void invalidateVirtualShadowWorldRegion(const glm::vec3& centerAnchorMeters, float radiusMeters) noexcept {
+        virtualShadowMapRenderer_.invalidateWorldRegion(centerAnchorMeters, radiusMeters);
     }
 
     [[nodiscard]] const sparseSdf::SparseSignedDistanceRenderer& sparseSignedDistanceRenderer() const noexcept {
@@ -235,6 +249,7 @@ class PlanetSurfaceRenderer {
             .volumetricCloudNoiseBytes = volumetricCloudNoise_.allocatedGpuBytes(),
             .oceanWaveFieldBytes = oceanWaveFieldTextures_.allocatedGpuBytes(),
             .dynamicSurfaceVoxelsBytes = dynamicVoxelRenderer_.allocatedGpuBytes(),
+            .virtualShadowMapsBytes = virtualShadowMapRenderer_.allocatedGpuBytes(),
         };
     }
 
@@ -295,6 +310,7 @@ class PlanetSurfaceRenderer {
     PlanetSurfaceSkyRenderer skyRenderer_{};
     HdrBloomPostProcess hdrBloom_{};
     visibilityBuffer::VisibilityBufferRenderer visibilityBufferRenderer_{};
+    virtualShadowMaps::VirtualShadowMapRenderer virtualShadowMapRenderer_{};
     terrain::meso_evolution::LiveMesoSurfaceTilePool liveMesoSurfaceTilePool_{};
     sparseSdf::SparseSignedDistanceRenderer sparseSignedDistanceRenderer_{};
     adaptiveTerrain::AdaptiveTerrainRenderer adaptiveTerrainRenderer_{};

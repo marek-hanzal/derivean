@@ -34,6 +34,10 @@ namespace sparseSdf {
 class SparseSignedDistanceRenderer;
 } // namespace sparseSdf
 
+namespace virtualShadowMaps {
+class VirtualShadowMapRenderer;
+} // namespace virtualShadowMaps
+
 namespace world {
 class AtmosphereLookupTextures;
 class SurfaceLightingClipmap;
@@ -50,6 +54,7 @@ struct DeferredSurfaceShadingBindings {
     const world::AtmosphereLookupTextures* atmosphereLookupTextures = nullptr;
     const sparseSdf::SparseSignedDistanceRenderer* sparseSignedDistanceRenderer = nullptr;
     const proceduralPbrCache::ProceduralPbrTextureCache* proceduralPbrTextureCache = nullptr;
+    const virtualShadowMaps::VirtualShadowMapRenderer* virtualShadowMapRenderer = nullptr;
 };
 
 // RAII owner for the portable Unified Visibility Buffer (R32G32_UINT payload + D32_FLOAT hardware depth +

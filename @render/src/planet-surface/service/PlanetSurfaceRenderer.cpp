@@ -1,6 +1,6 @@
 // Cohesive RAII lifecycle, lazy GPU sub-renderer initialization, and frame submission coordinator for the planetary
-// surface renderer (250 lines; single owner orchestrating LiveMesoSurfaceTilePool, SparseSignedDistanceRenderer,
-// AdaptiveTerrainRenderer, fluid, visibility, and HDR bloom passes in strict dependency order).
+// surface renderer (259 lines; single owner orchestrating LiveMesoSurfaceTilePool, SparseSignedDistanceRenderer,
+// AdaptiveTerrainRenderer, VirtualShadowMapRenderer, fluid, visibility, and HDR bloom passes in dependency order).
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
@@ -34,6 +34,7 @@ void PlanetSurfaceRenderer::releaseSurfaceResources() noexcept {
     adaptiveTerrainRenderer_.release();
     sparseSignedDistanceRenderer_.release();
     liveMesoSurfaceTilePool_.shutdown();
+    virtualShadowMapRenderer_.release();
     visibilityBufferRenderer_.release();
     surfaceClipmap_.release();
     surfaceResourcesInitialized_ = false;
@@ -84,6 +85,7 @@ bool PlanetSurfaceRenderer::ensureSurfaceResourcesInitialized() {
     std::string liveMesoErrorMessage;
     if (!skyRenderer_.initialize(graphicsDevice) || !surfaceClipmap_.initialize(graphicsDevice) ||
         !visibilityBufferRenderer_.initialize(graphicsDevice) ||
+        !virtualShadowMapRenderer_.initialize(graphicsDevice) ||
         !liveMesoSurfaceTilePool_.initialize(device_, liveMesoErrorMessage) ||
         !sparseSignedDistanceRenderer_.initialize(graphicsDevice) ||
         !adaptiveTerrainRenderer_.initialize(graphicsDevice) ||
@@ -127,6 +129,11 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
             &liveMesoSurfaceTilePool_)) {
         finishSubmission(false);
         return false;
+    }
+    if (sparseSignedDistanceRenderer_.lastMutatedSolidClipmapRingMask() != 0U &&
+        !sparseSignedDistanceRenderer_.frameIdentityChangedThisFrame()) {
+        virtualShadowMapRenderer_.invalidateWorldRegion(glm::vec3(preparedFrame.surfaceUniforms.eyeMetersAndRadius),
+                                                        12000.0f);
     }
 
     // 2. Bake dirty SurfaceLightingClipmap rings directly on GPU from ColumnContextClipmap + compute weathering/haze.
@@ -206,6 +213,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .proceduralPbrTextureCache = &proceduralPbrTextureCache_,
         .volumetricPlumeRenderer = &volumetricPlumeRenderer_,
         .visibilityBufferRenderer = &visibilityBufferRenderer_,
+        .virtualShadowMapRenderer = &virtualShadowMapRenderer_,
         .hdrBloomPostProcess = &hdrBloom_,
         .preparedFrame = &preparedFrame,
         .relief = relief,
@@ -244,6 +252,7 @@ void PlanetSurfaceRenderer::finishSubmission(bool wasSubmitted) noexcept {
     oceanWaveFieldTextures_.finishSubmission(wasSubmitted);
     atmosphereLookupTextures_.finishSubmission(wasSubmitted);
     dynamicVoxelRenderer_.finishSubmission(wasSubmitted);
+    virtualShadowMapRenderer_.finishSubmission(wasSubmitted);
     visibilityBufferRenderer_.finishSubmission(wasSubmitted);
 }
 

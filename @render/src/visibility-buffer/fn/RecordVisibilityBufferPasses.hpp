@@ -5,6 +5,7 @@
 #include "procedural-pbr-cache/service/ProceduralPbrTextureCache.hpp"
 #include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
+#include "virtual-shadow-maps/service/VirtualShadowMapRenderer.hpp"
 #include "visibility-buffer/constant/VisibilityBufferConstants.hpp"
 #include "visibility-buffer/fn/AcquireVisibilityBufferPipelines.hpp"
 #include "visibility-buffer/fn/VisibilityBufferResourceHelpers.hpp"
@@ -28,8 +29,9 @@ inline void bindDeferredShadingSamplers(SDL_GPURenderPass* renderPass,
                                         const world::AtmosphereLookupTextures* atmosphereLookupTextures,
                                         const sparseSdf::SparseSignedDistanceRenderer* sparseSignedDistanceRenderer,
                                         const proceduralPbrCache::ProceduralPbrTextureCache* proceduralPbrTextureCache,
-                                        const VisibilityFallbackTextures& fallbacks,
-                                        SDL_GPUSampler* linearClampSampler) noexcept {
+                                        const virtualShadowMaps::VirtualShadowMapRenderer* virtualShadowMapRenderer,
+                                        const VisibilityFallbackTextures& fallbacks, SDL_GPUSampler* linearClampSampler,
+                                        SDL_GPUSampler* nearestClampSampler) noexcept {
     if (surfaceClipmap != nullptr) {
         surfaceClipmap->bind(renderPass);
     } else {
@@ -68,6 +70,13 @@ inline void bindDeferredShadingSamplers(SDL_GPURenderPass* renderPass,
         }};
         SDL_BindGPUFragmentSamplers(renderPass, 8U, fallbackProceduralPbr.data(), 2U);
     }
+    SDL_GPUTexture* virtualShadowAtlasTexture =
+        (virtualShadowMapRenderer != nullptr && virtualShadowMapRenderer->isActiveForCurrentFrame() &&
+         virtualShadowMapRenderer->physicalPagePoolTexture() != nullptr)
+            ? virtualShadowMapRenderer->physicalPagePoolTexture()
+            : fallbacks.fallbackShadowDepthTexture2d;
+    const SDL_GPUTextureSamplerBinding virtualShadowBinding{virtualShadowAtlasTexture, nearestClampSampler};
+    SDL_BindGPUFragmentSamplers(renderPass, 10U, &virtualShadowBinding, 1U);
     const bool hasSparseSdfIndirection = sparseSignedDistanceRenderer != nullptr &&
                                          sparseSignedDistanceRenderer->isActiveForCurrentFrame() &&
                                          sparseSignedDistanceRenderer->indirectionClipmapTexture() != nullptr;

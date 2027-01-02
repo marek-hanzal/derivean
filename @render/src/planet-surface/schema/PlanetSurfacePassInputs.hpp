@@ -41,6 +41,10 @@ namespace sparseSdf {
 class SparseSignedDistanceRenderer;
 }
 
+namespace virtualShadowMaps {
+class VirtualShadowMapRenderer;
+}
+
 namespace visibilityBuffer {
 class VisibilityBufferRenderer;
 }
@@ -84,6 +88,7 @@ struct PlanetSurfacePassInputs {
     const proceduralPbrCache::ProceduralPbrTextureCache* proceduralPbrTextureCache = nullptr;
     const VolumetricPlumeRenderer* volumetricPlumeRenderer = nullptr;
     visibilityBuffer::VisibilityBufferRenderer* visibilityBufferRenderer = nullptr;
+    virtualShadowMaps::VirtualShadowMapRenderer* virtualShadowMapRenderer = nullptr;
     HdrBloomPostProcess* hdrBloomPostProcess = nullptr;
     const PlanetSurfacePreparedFrame* preparedFrame = nullptr;
     const engine::surfaceExplorer::SurfaceRelief* relief = nullptr;

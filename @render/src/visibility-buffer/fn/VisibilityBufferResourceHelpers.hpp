@@ -1,3 +1,5 @@
+// Cohesive Visibility Buffer GPU resource & fallback allocator (271 lines): owns fallback textures/buffers and
+// resize-safe allocation/release for payload, hardware depth, merged uint depth, resolved surface, and surfel buffers.
 #pragma once
 
 #include "device/fn/GpuFallbackTextureHelpers.hpp"
@@ -21,7 +23,9 @@ struct VisibilityFallbackTextures {
     SDL_GPUTexture* fallbackTexture2dArray = nullptr;
     SDL_GPUTexture* fallbackTexture3d = nullptr;
     SDL_GPUTexture* fallbackIndirectionTexture3d = nullptr;
+    SDL_GPUTexture* fallbackShadowDepthTexture2d = nullptr;
     SDL_GPUBuffer* fallbackSparseSdfGridStateBuffer = nullptr;
+    SDL_GPUBuffer* fallbackVirtualShadowPageTableBuffer = nullptr;
     SDL_GPUTransferBuffer* fallbackUploadTransferBuffer = nullptr;
     bool initialized = false;
     bool pendingInitialization = false;
@@ -34,6 +38,18 @@ struct VisibilityFallbackTextures {
         fallbackColorTexture2d = device::createTexture2d(device, 1U, 1U, world::hdrSceneTextureFormat, usage);
         fallbackTexture2dArray = device::createFallbackTexture2dArray(device, world::hdrSceneTextureFormat);
         fallbackTexture3d = device::createFallbackTexture3d(device, world::hdrSceneTextureFormat);
+        const SDL_GPUTextureCreateInfo shadowDepthDescription{
+            .type = SDL_GPU_TEXTURETYPE_2D,
+            .format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT,
+            .usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER,
+            .width = 1U,
+            .height = 1U,
+            .layer_count_or_depth = 1U,
+            .num_levels = 1U,
+            .sample_count = SDL_GPU_SAMPLECOUNT_1,
+            .props = 0U,
+        };
+        fallbackShadowDepthTexture2d = SDL_CreateGPUTexture(device, &shadowDepthDescription);
         const SDL_GPUTextureCreateInfo indirectionTextureDescription{
             .type = SDL_GPU_TEXTURETYPE_3D,
             .format = SDL_GPU_TEXTUREFORMAT_R32_UINT,
@@ -52,6 +68,12 @@ struct VisibilityFallbackTextures {
             .props = 0U,
         };
         fallbackSparseSdfGridStateBuffer = SDL_CreateGPUBuffer(device, &gridStateBufferDescription);
+        const SDL_GPUBufferCreateInfo shadowPageTableDescription{
+            .usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
+            .size = static_cast<std::uint32_t>(sizeof(std::uint32_t)),
+            .props = 0U,
+        };
+        fallbackVirtualShadowPageTableBuffer = SDL_CreateGPUBuffer(device, &shadowPageTableDescription);
         const SDL_GPUTransferBufferCreateInfo uploadTransferDescription{
             .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
             .size = static_cast<std::uint32_t>(sizeof(terrain::sparseSdf::SparseSdfGridUniforms)),
@@ -60,7 +82,8 @@ struct VisibilityFallbackTextures {
         fallbackUploadTransferBuffer = SDL_CreateGPUTransferBuffer(device, &uploadTransferDescription);
         initialized = pendingInitialization = false;
         return fallbackColorTexture2d != nullptr && fallbackTexture2dArray != nullptr && fallbackTexture3d != nullptr &&
-               fallbackIndirectionTexture3d != nullptr && fallbackSparseSdfGridStateBuffer != nullptr &&
+               fallbackShadowDepthTexture2d != nullptr && fallbackIndirectionTexture3d != nullptr &&
+               fallbackSparseSdfGridStateBuffer != nullptr && fallbackVirtualShadowPageTableBuffer != nullptr &&
                fallbackUploadTransferBuffer != nullptr;
     }
 
@@ -73,6 +96,18 @@ struct VisibilityFallbackTextures {
             !device::clearSinglePixelFallbackTexture(commandBuffer, fallbackTexture3d, 0.0f)) {
             return false;
         }
+        const SDL_GPUDepthStencilTargetInfo shadowClearTarget{
+            .texture = fallbackShadowDepthTexture2d,
+            .clear_depth = 1.0f,
+            .load_op = SDL_GPU_LOADOP_CLEAR,
+            .store_op = SDL_GPU_STOREOP_STORE,
+        };
+        if (SDL_GPURenderPass* shadowClearPass = SDL_BeginGPURenderPass(commandBuffer, nullptr, 0U, &shadowClearTarget);
+            shadowClearPass != nullptr) {
+            SDL_EndGPURenderPass(shadowClearPass);
+        } else {
+            return false;
+        }
         if (void* mapped = SDL_MapGPUTransferBuffer(device, fallbackUploadTransferBuffer, true); mapped != nullptr) {
             const terrain::sparseSdf::SparseSdfGridUniforms inactiveUniforms{};
             std::memcpy(mapped, &inactiveUniforms, sizeof(inactiveUniforms));
@@ -82,6 +117,9 @@ struct VisibilityFallbackTextures {
                 const SDL_GPUBufferRegion destinationRegion{fallbackSparseSdfGridStateBuffer, 0U,
                                                             static_cast<std::uint32_t>(sizeof(inactiveUniforms))};
                 SDL_UploadToGPUBuffer(copyPass, &sourceLocation, &destinationRegion, false);
+                const SDL_GPUBufferRegion pageTableRegion{fallbackVirtualShadowPageTableBuffer, 0U,
+                                                          static_cast<std::uint32_t>(sizeof(std::uint32_t))};
+                SDL_UploadToGPUBuffer(copyPass, &sourceLocation, &pageTableRegion, false);
                 SDL_EndGPUCopyPass(copyPass);
             } else {
                 return false;
@@ -98,15 +136,20 @@ struct VisibilityFallbackTextures {
         device::releaseTextureIfValid(device, fallbackTexture2dArray);
         device::releaseTextureIfValid(device, fallbackTexture3d);
         device::releaseTextureIfValid(device, fallbackIndirectionTexture3d);
+        device::releaseTextureIfValid(device, fallbackShadowDepthTexture2d);
         if (device != nullptr) {
             if (fallbackSparseSdfGridStateBuffer != nullptr) {
                 SDL_ReleaseGPUBuffer(device, fallbackSparseSdfGridStateBuffer);
+            }
+            if (fallbackVirtualShadowPageTableBuffer != nullptr) {
+                SDL_ReleaseGPUBuffer(device, fallbackVirtualShadowPageTableBuffer);
             }
             if (fallbackUploadTransferBuffer != nullptr) {
                 SDL_ReleaseGPUTransferBuffer(device, fallbackUploadTransferBuffer);
             }
         }
         fallbackSparseSdfGridStateBuffer = nullptr;
+        fallbackVirtualShadowPageTableBuffer = nullptr;
         fallbackUploadTransferBuffer = nullptr;
         initialized = pendingInitialization = false;
     }

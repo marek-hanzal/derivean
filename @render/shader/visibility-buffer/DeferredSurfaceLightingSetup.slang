@@ -1,9 +1,10 @@
-// Shared deferred surface lighting setup: evaluates solar eclipse visibility, 18-step clipmap horizon + Band A 3D SDF
-// cone soft shadows, direct lunar irradiance, preintegrated clipmap sky/bounce irradiance, atmospheric transmittance +
-// sky-dome irradiance, flashlight illumination, and 3D SDF cone crevice ambient occlusion.
+// Shared deferred surface lighting setup: evaluates solar eclipse visibility, Clipmap Virtual Shadow Maps (0.5 m..50 km)
+// blended with 18-step clipmap horizon + Band A 3D SDF cone soft shadows, direct lunar irradiance, preintegrated clipmap
+// sky/bounce irradiance, atmospheric transmittance + sky-dome irradiance, flashlight illumination, and crevice AO.
 #pragma once
 
 #include "planet-surface/SurfaceFragmentLightingCommon.slang"
+#include "virtual-shadow-maps/SampleVirtualShadowMap.slang"
 #include "visibility-buffer/VisibilityBufferCommon.slang"
 
 struct DeferredSurfaceLightingContext {
@@ -20,11 +21,14 @@ struct DeferredSurfaceLightingContext {
 
 DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
     PlanetSurfaceUniforms uniforms, AtmosphereLookupSamplingUniforms atmosphereLookupUniforms,
-    bool sparseSdfBandAActive, float precomputedSparseSdfConeShadow, float precomputedSparseSdfConeOcclusion,
-    Sampler2D atmosphereDirectTransmittanceTexture, bool isDynamicVoxel, bool isVegetationTuft,
-    float3 surfacePointMeters, float3 surfaceOffsetFromEyeMeters, float surfaceRadiusMeters, float planetRadiusMeters,
-    float3 radialUpUnit, float3 planetCenteredPosition, float3 surfaceNormalUnit, float3 materialCoordinatesMeters,
-    float eyeDistanceMeters
+    VirtualShadowMapUniforms virtualShadowMapUniforms, bool sparseSdfBandAActive,
+    float precomputedSparseSdfConeShadow, float precomputedSparseSdfConeOcclusion,
+    Sampler2D atmosphereDirectTransmittanceTexture, Sampler2D virtualShadowPhysicalAtlasTexture,
+    VirtualShadowPageTableReadBuffer virtualShadowPageTableBuffer, uint channelIdentifier,
+    bool isThreeDimensionalSurfel, bool isDynamicVoxel, bool isVegetationTuft, float2 screenPositionPixels,
+    float3 anchorPointMeters, float3 surfacePointMeters, float3 surfaceOffsetFromEyeMeters, float surfaceRadiusMeters,
+    float planetRadiusMeters, float3 radialUpUnit, float3 planetCenteredPosition, float3 surfaceNormalUnit,
+    float3 materialCoordinatesMeters, float eyeDistanceMeters
 ) {
     const float2 chartPositionMeters = materialCoordinatesMeters.xz;
     const float surfaceElevationMeters = materialCoordinatesMeters.y;
@@ -32,6 +36,10 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
         isDynamicVoxel ? 0.0 : computeClipmapOuterFadeWeight(uniforms.surfaceClipmap, chartPositionMeters);
     const int baseClipmapRingIndex =
         clipmapOuterFadeWeight > 0.0 ? resolveBaseClipmapRing(uniforms.surfaceClipmap, chartPositionMeters) : 4;
+    const bool virtualShadowActive = virtualShadowMapUniforms.lightDirectionAndActiveSelector.w > 0.5 &&
+                                     virtualShadowMapUniforms.sunElevationFadeAndFadeEndMeters.x > 1.0e-4;
+    const float horizonShadowStartDistanceMeters = virtualShadowActive ? 24.0 : 0.0;
+    const float3 shadowEvaluationNormalUnit = isVegetationTuft ? radialUpUnit : surfaceNormalUnit;
     const float atmospherePressureScale = uniforms.solarIrradianceAndLightingOptions.z;
 
     const SurfaceSolarEclipseContext solarContext =
@@ -48,10 +56,24 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
 
     float directSolarVisibility = horizonFraction * solarEclipseVisibility;
     if (directSolarVisibility > 0.0 && (rawSolarFacing > -0.06 || isVegetationTuft)) {
+        const bool isSparseSdfOrSurfelSurface =
+            channelIdentifier == visibilityChannelSparseSignedDistanceField || isThreeDimensionalSurfel;
+        const float sdfConeBiasFade = sparseSdfConeActive ? (1.0 - smoothstep(28.0, 44.0, eyeDistanceMeters)) : 0.0;
+        const float macroShadowBiasMeters = isSparseSdfOrSurfelSurface ? (2.0 * sdfConeBiasFade) : 0.0;
+        const float3 macroShadowAnchorPointMeters =
+            anchorPointMeters + (radialUpUnit + sunDirectionUnit) * macroShadowBiasMeters;
+        const float macroShadowElevationMeters = surfaceElevationMeters + macroShadowBiasMeters;
         float directionalShadowVisibility = evaluateSurfaceDirectionalShadowVisibility(
-            uniforms, chartPositionMeters, surfaceElevationMeters, surfaceElevationMeters, radialUpUnit,
+            uniforms, chartPositionMeters, macroShadowElevationMeters, surfaceElevationMeters, radialUpUnit,
             sunDirectionUnit, planetRadiusMeters, uniforms.localObserverAndSolarRadiusRadians.w,
-            clipmapOuterFadeWeight, baseClipmapRingIndex, atmospherePressureScale);
+            clipmapOuterFadeWeight, baseClipmapRingIndex, atmospherePressureScale, horizonShadowStartDistanceMeters);
+        if (virtualShadowActive && directionalShadowVisibility > 1.0e-3) {
+            const float virtualShadowVisibility = evaluateVirtualShadowMapVisibility(
+                virtualShadowPhysicalAtlasTexture, virtualShadowMapUniforms, virtualShadowPageTableBuffer, 1.0,
+                macroShadowAnchorPointMeters, shadowEvaluationNormalUnit, sunDirectionUnit, screenPositionPixels,
+                eyeDistanceMeters);
+            directionalShadowVisibility = min(directionalShadowVisibility, virtualShadowVisibility);
+        }
         if (sparseSdfConeActive && directionalShadowVisibility > 1.0e-3 && (rawSolarFacing > 0.0 || isVegetationTuft)) {
             directionalShadowVisibility = min(directionalShadowVisibility, precomputedSparseSdfConeShadow);
         }
@@ -71,10 +93,18 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
         moonDirectionUnit = uniforms.localMoonDirectionAndIrradianceScale.xyz / moonDirectionLength;
         float directMoonVisibility = smoothstep(-0.02, 0.04, dot(radialUpUnit, moonDirectionUnit));
         if (directMoonVisibility > 0.0 && dot(surfaceNormalUnit, moonDirectionUnit) > -0.06 && sunlight < 0.05) {
-            directMoonVisibility *= evaluateSurfaceDirectionalShadowVisibility(
+            float moonShadowVisibility = evaluateSurfaceDirectionalShadowVisibility(
                 uniforms, chartPositionMeters, surfaceElevationMeters, surfaceElevationMeters, radialUpUnit,
                 moonDirectionUnit, planetRadiusMeters, 0.0085, clipmapOuterFadeWeight, baseClipmapRingIndex,
-                atmospherePressureScale);
+                atmospherePressureScale, horizonShadowStartDistanceMeters);
+            if (virtualShadowActive && moonShadowVisibility > 1.0e-3) {
+                const float virtualMoonShadowVisibility = evaluateVirtualShadowMapVisibility(
+                    virtualShadowPhysicalAtlasTexture, virtualShadowMapUniforms, virtualShadowPageTableBuffer, 2.0,
+                    anchorPointMeters, shadowEvaluationNormalUnit, moonDirectionUnit, screenPositionPixels,
+                    eyeDistanceMeters);
+                moonShadowVisibility = min(moonShadowVisibility, virtualMoonShadowVisibility);
+            }
+            directMoonVisibility *= moonShadowVisibility;
         }
         if (directMoonVisibility > 0.0) {
             const float3 moonTransmittance = atmospherePressureScale > 0.0
@@ -89,11 +119,22 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
     }
 #else
     float3 unusedDirectMoonTransmittance = float3(-1.0, -1.0, -1.0);
+    float virtualMoonShadowVisibility = 1.0;
+    const float rawMoonDirectionLength = length(uniforms.localMoonDirectionAndIrradianceScale.xyz);
+    if (virtualShadowActive && lunarIrradianceScale > 1.0e-5 && rawMoonDirectionLength > 1.0e-5 && sunlight < 0.05) {
+        const float3 candidateMoonDirectionUnit =
+            uniforms.localMoonDirectionAndIrradianceScale.xyz / rawMoonDirectionLength;
+        virtualMoonShadowVisibility = evaluateVirtualShadowMapVisibility(
+            virtualShadowPhysicalAtlasTexture, virtualShadowMapUniforms, virtualShadowPageTableBuffer, 2.0,
+            anchorPointMeters, shadowEvaluationNormalUnit, candidateMoonDirectionUnit, screenPositionPixels,
+            eyeDistanceMeters);
+    }
     const float3 directMoonIrradianceOverPi = evaluateSurfaceDirectMoonLighting(
         atmosphereDirectTransmittanceTexture, atmosphereLookupUniforms, uniforms, surfacePointMeters,
         chartPositionMeters, surfaceElevationMeters, surfaceElevationMeters, radialUpUnit, surfaceNormalUnit,
         planetRadiusMeters, clipmapOuterFadeWeight, baseClipmapRingIndex, atmospherePressureScale, 1.0, 0.0, sunlight,
-        directLunarLightTint, moonDirectionUnit, unusedDirectMoonTransmittance);
+        directLunarLightTint, moonDirectionUnit, unusedDirectMoonTransmittance, horizonShadowStartDistanceMeters,
+        virtualMoonShadowVisibility);
 #endif
 
     float terrainSkyVisibility = 1.0;

@@ -1,4 +1,4 @@
-// Cohesive RAII GPU service (320 lines): owns portable 32-bit Visibility Buffer targets, shared Reversed-Z Hi-Z
+// Cohesive RAII GPU service (332 lines): owns portable 32-bit Visibility Buffer targets, shared Reversed-Z Hi-Z
 // occlusion pyramid, draw-metadata upload, analytical compute resolve dispatch, and deferred fullscreen shading.
 #include "visibility-buffer/service/VisibilityBufferRenderer.hpp"
 
@@ -291,16 +291,23 @@ void VisibilityBufferRenderer::recordDeferredSurfaceShadingDraw(
     SDL_BindGPUGraphicsPipeline(renderPass, pipeline);
     detail::bindDeferredShadingSamplers(renderPass, bindings.surfaceClipmap, bindings.volumetricCloudNoise,
                                         bindings.atmosphereLookupTextures, bindings.sparseSignedDistanceRenderer,
-                                        bindings.proceduralPbrTextureCache, fallbackTextures_, linearClampSampler_);
+                                        bindings.proceduralPbrTextureCache, bindings.virtualShadowMapRenderer,
+                                        fallbackTextures_, linearClampSampler_, nearestClampSampler_);
     SDL_GPUBuffer* sparseSdfGridStateBuffer =
         (bindings.sparseSignedDistanceRenderer != nullptr &&
          bindings.sparseSignedDistanceRenderer->isActiveForCurrentFrame() &&
          bindings.sparseSignedDistanceRenderer->gridStateStorageBuffer() != nullptr)
             ? bindings.sparseSignedDistanceRenderer->gridStateStorageBuffer()
             : fallbackTextures_.fallbackSparseSdfGridStateBuffer;
-    const std::array<SDL_GPUBuffer*, 3U> fragmentStorageBuffers{
-        resources_.visibilityDepthBuffer, resources_.resolvedSurfaceBuffer, sparseSdfGridStateBuffer};
-    SDL_BindGPUFragmentStorageBuffers(renderPass, 0U, fragmentStorageBuffers.data(), 3U);
+    SDL_GPUBuffer* virtualShadowPageTableBuffer =
+        (bindings.virtualShadowMapRenderer != nullptr && bindings.virtualShadowMapRenderer->isActiveForCurrentFrame() &&
+         bindings.virtualShadowMapRenderer->virtualPageTableBuffer() != nullptr)
+            ? bindings.virtualShadowMapRenderer->virtualPageTableBuffer()
+            : fallbackTextures_.fallbackVirtualShadowPageTableBuffer;
+    const std::array<SDL_GPUBuffer*, 4U> fragmentStorageBuffers{resources_.visibilityDepthBuffer,
+                                                                resources_.resolvedSurfaceBuffer,
+                                                                sparseSdfGridStateBuffer, virtualShadowPageTableBuffer};
+    SDL_BindGPUFragmentStorageBuffers(renderPass, 0U, fragmentStorageBuffers.data(), 4U);
 
     const world::AtmosphereLookupSamplingUniforms resolvedLookup = bindings.atmosphereLookupUniforms != nullptr
                                                                        ? *bindings.atmosphereLookupUniforms
@@ -308,10 +315,15 @@ void VisibilityBufferRenderer::recordDeferredSurfaceShadingDraw(
     const proceduralPbrCache::ProceduralPbrCacheUniforms resolvedProceduralPbr =
         bindings.proceduralPbrTextureCache != nullptr ? bindings.proceduralPbrTextureCache->cacheUniforms()
                                                       : proceduralPbrCache::ProceduralPbrCacheUniforms{};
+    const virtualShadowMaps::VirtualShadowMapUniforms resolvedVirtualShadow =
+        (bindings.virtualShadowMapRenderer != nullptr && bindings.virtualShadowMapRenderer->isActiveForCurrentFrame())
+            ? bindings.virtualShadowMapRenderer->currentUniforms()
+            : virtualShadowMaps::VirtualShadowMapUniforms{};
     SDL_PushGPUVertexUniformData(commandBuffer, 0U, &cameraFrameUniforms, sizeof(cameraFrameUniforms));
     SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &surfaceUniforms, sizeof(surfaceUniforms));
     SDL_PushGPUFragmentUniformData(commandBuffer, 1U, &resolvedLookup, sizeof(resolvedLookup));
     SDL_PushGPUFragmentUniformData(commandBuffer, 2U, &resolvedProceduralPbr, sizeof(resolvedProceduralPbr));
+    SDL_PushGPUFragmentUniformData(commandBuffer, 3U, &resolvedVirtualShadow, sizeof(resolvedVirtualShadow));
     device::drawGpuPrimitives(renderPass, 3U, 1U, 0U, 0U);
     lastDeferredShadingEncodeMilliseconds_ =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();

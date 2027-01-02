@@ -36,12 +36,12 @@ float evaluateSurfaceDirectionalShadowVisibility(
     PlanetSurfaceUniforms uniforms, float2 chartPositionMeters, float shadowOriginElevationMeters,
     float surfaceElevationMeters, float3 radialUpUnit, float3 lightDirectionUnit, float planetRadiusMeters,
     float lightAngularRadiusRadians, float clipmapOuterFadeWeight, int baseClipmapRingIndex,
-    float atmospherePressureScale
+    float atmospherePressureScale, float minimumHorizonStartDistanceMeters = 0.0
 ) {
     float terrainShadow = evaluateSurfaceHorizonShadow(
         uniforms.surfaceClipmap, chartPositionMeters, shadowOriginElevationMeters, radialUpUnit, lightDirectionUnit,
-        planetRadiusMeters, lightAngularRadiusRadians, clipmapOuterFadeWeight, baseClipmapRingIndex, 18, 0.0,
-        uniforms.maximumPlanetaryReliefMeters);
+        planetRadiusMeters, lightAngularRadiusRadians, clipmapOuterFadeWeight, baseClipmapRingIndex, 18,
+        minimumHorizonStartDistanceMeters, uniforms.maximumPlanetaryReliefMeters);
     if (terrainShadow > 1.0e-4 && atmospherePressureScale > 0.0) {
         terrainShadow *= evaluateSurfaceChartCloudShadow(
             radialUpUnit, lightDirectionUnit, uniforms.chartEastWorldAndReserved.xyz,
@@ -57,7 +57,8 @@ float3 evaluateSurfaceDirectMoonLighting(
     float shadowOriginElevationMeters, float surfaceElevationMeters, float3 radialUpUnit, float3 shadingNormalUnit,
     float planetRadiusMeters, float clipmapOuterFadeWeight, int baseClipmapRingIndex, float atmospherePressureScale,
     float roofOcclusionFactor, float waterWeight, float sunlight, float3 directLunarLightTint,
-    out float3 moonDirectionUnitOut, out float3 directMoonTransmittanceOut
+    out float3 moonDirectionUnitOut, out float3 directMoonTransmittanceOut,
+    float minimumHorizonStartDistanceMeters = 0.0, float virtualShadowVisibilityMultiplier = 1.0
 ) {
     moonDirectionUnitOut = float3(0.0, 1.0, 0.0);
     directMoonTransmittanceOut = float3(-1.0, -1.0, -1.0);
@@ -71,10 +72,11 @@ float3 evaluateSurfaceDirectMoonLighting(
         smoothstep(-0.02, 0.04, dot(radialUpUnit, moonDirectionUnitOut)) * roofOcclusionFactor;
     if (directMoonVisibility > 0.0 && (dot(shadingNormalUnit, moonDirectionUnitOut) > -0.06 || waterWeight > 0.0) &&
         sunlight < 0.05) {
-        directMoonVisibility *= evaluateSurfaceDirectionalShadowVisibility(
+        const float horizonMoonShadow = evaluateSurfaceDirectionalShadowVisibility(
             uniforms, chartPositionMeters, shadowOriginElevationMeters, surfaceElevationMeters, radialUpUnit,
             moonDirectionUnitOut, planetRadiusMeters, 0.0085, clipmapOuterFadeWeight, baseClipmapRingIndex,
-            atmospherePressureScale);
+            atmospherePressureScale, minimumHorizonStartDistanceMeters);
+        directMoonVisibility *= min(horizonMoonShadow, virtualShadowVisibilityMultiplier);
     }
     const float3 directMoonIrradianceOverPi = evaluateSurfaceDirectMoonIrradianceOverPiWithLookup(
         atmosphereDirectTransmittanceTexture, atmosphereLookupUniforms, surfacePointMeters, moonDirectionUnitOut,

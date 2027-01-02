@@ -1,7 +1,7 @@
-// Cohesive Fullscreen Deferred Surface Shading Body (238 lines; shared across Clay, FastFroxel, and FullAnalytical
+// Cohesive Fullscreen Deferred Surface Shading Body (246 lines; shared across Clay, FastFroxel, and FullAnalytical
 // PSOs to keep lighting, exposure, and aerial perspective bit-consistent across visibility channels).
-// Evaluates PBR, triplanar microstructure, weathering, capillary wetness, clipmap/SDF shadows, clipmap bounce,
-// and froxel aerial perspective EXACTLY ONCE per visible opaque pixel and exports reversed-Z depth via SV_Depth.
+// Evaluates PBR, triplanar microstructure, weathering, capillary wetness, Virtual Shadow Maps + clipmap/SDF shadows,
+// clipmap bounce, and froxel aerial perspective EXACTLY ONCE per visible opaque pixel and exports reversed-Z depth.
 #pragma once
 
 #include "procedural-pbr-cache/ProceduralPbrCacheTypes.slang"
@@ -17,16 +17,20 @@
 ConstantBuffer<PlanetSurfaceUniforms> uniforms : register(b0, space3);
 ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms : register(b1, space3);
 ConstantBuffer<ProceduralPbrCacheUniforms> proceduralPbrCacheUniforms : register(b2, space3);
-ByteAddressBuffer visibilityDepthBuffer : register(t11, space2);
-ByteAddressBuffer resolvedSurfaceBuffer : register(t12, space2);
-ByteAddressBuffer sparseSdfGridStateBuffer : register(t13, space2);
+ConstantBuffer<VirtualShadowMapUniforms> virtualShadowMapUniforms : register(b3, space3);
+ByteAddressBuffer visibilityDepthBuffer : register(t12, space2);
+ByteAddressBuffer resolvedSurfaceBuffer : register(t13, space2);
+ByteAddressBuffer sparseSdfGridStateBuffer : register(t14, space2);
+ByteAddressBuffer virtualShadowPageTableBuffer : register(t15, space2);
 #else
 [[vk::binding(0, 3)]] ConstantBuffer<PlanetSurfaceUniforms> uniforms;
 [[vk::binding(1, 3)]] ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms;
 [[vk::binding(2, 3)]] ConstantBuffer<ProceduralPbrCacheUniforms> proceduralPbrCacheUniforms;
-[[vk::binding(11, 2)]] StructuredBuffer<uint> visibilityDepthBuffer;
-[[vk::binding(12, 2)]] StructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer;
-[[vk::binding(13, 2)]] StructuredBuffer<SparseSdfGridUniforms> sparseSdfGridStateBuffer;
+[[vk::binding(3, 3)]] ConstantBuffer<VirtualShadowMapUniforms> virtualShadowMapUniforms;
+[[vk::binding(12, 2)]] StructuredBuffer<uint> visibilityDepthBuffer;
+[[vk::binding(13, 2)]] StructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer;
+[[vk::binding(14, 2)]] StructuredBuffer<SparseSdfGridUniforms> sparseSdfGridStateBuffer;
+[[vk::binding(15, 2)]] StructuredBuffer<uint> virtualShadowPageTableBuffer;
 #endif
 
 #ifndef DERIVEAN_DEFERRED_FAST_FROXEL_ONLY
@@ -39,7 +43,8 @@ ByteAddressBuffer sparseSdfGridStateBuffer : register(t13, space2);
 [[vk::binding(7, 2)]] Sampler2D atmosphereDirectTransmittanceTexture : register(t7, space2) : register(s7, space2);
 [[vk::binding(8, 2)]] Sampler2DArray proceduralPbrAlbedoHeightArray : register(t8, space2) : register(s8, space2);
 [[vk::binding(9, 2)]] Sampler2DArray proceduralPbrNormalRoughnessOcclusionArray : register(t9, space2) : register(s9, space2);
-[[vk::binding(10, 2)]] Texture3D<uint> sparseSdfIndirectionClipmap : register(t10, space2);
+[[vk::binding(10, 2)]] Sampler2D virtualShadowPhysicalAtlasTexture : register(t10, space2) : register(s10, space2);
+[[vk::binding(11, 2)]] Texture3D<uint> sparseSdfIndirectionClipmap : register(t11, space2);
 
 #ifndef DERIVEAN_DEFERRED_CLAY_ONLY
 #include "visibility-buffer/DeferredTerrainMatterShading.slang"
@@ -130,11 +135,14 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
         hasPackedConeLighting ? (1.0 - float((sample.word1.z >> 16u) & 0xFFu) * (1.0 / 255.0)) : 1.0;
     const float precomputedConeOcclusion =
         hasPackedConeLighting ? (1.0 - float((sample.word1.z >> 24u) & 0xFFu) * (1.0 / 255.0)) : 1.0;
+    const float3 anchorPointMeters = surfaceOffsetFromEyeMeters + uniforms.eyeMetersAndRadius.xyz;
     const DeferredSurfaceLightingContext lighting = evaluateDeferredSurfaceLightingContext(
-        uniforms, atmosphereLookupUniforms, sparseSdfBandAActive, precomputedConeShadow, precomputedConeOcclusion,
-        atmosphereDirectTransmittanceTexture, isDynamicVoxel, isVegetationTuft, surfacePointMeters,
-        surfaceOffsetFromEyeMeters, surfaceRadiusMeters, planetRadiusMeters, radialUpUnit, planetCenteredPosition,
-        surfaceNormalUnit, materialCoordinatesMeters, eyeDistanceMeters);
+        uniforms, atmosphereLookupUniforms, virtualShadowMapUniforms, sparseSdfBandAActive, precomputedConeShadow,
+        precomputedConeOcclusion, atmosphereDirectTransmittanceTexture, virtualShadowPhysicalAtlasTexture,
+        virtualShadowPageTableBuffer, channelIdentifier, isThreeDimensionalSurfel, isDynamicVoxel, isVegetationTuft,
+        input.clipPosition.xy, anchorPointMeters, surfacePointMeters, surfaceOffsetFromEyeMeters, surfaceRadiusMeters,
+        planetRadiusMeters, radialUpUnit, planetCenteredPosition, surfaceNormalUnit, materialCoordinatesMeters,
+        eyeDistanceMeters);
 
     float3 reflectedRadiance = float3(0.0, 0.0, 0.0);
     float3 directEmissionRadiance = float3(0.0, 0.0, 0.0);
