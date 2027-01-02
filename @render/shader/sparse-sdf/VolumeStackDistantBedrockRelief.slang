@@ -51,8 +51,8 @@ void accumulateOrganicCleavageFractureScale(
     const float4 zoneNoise =
         evaluateExactWorldLockedNoiseValueAndGradientChart(grid, warpedPointChart, blockScaleMeters * 1.65,
                                                            scaleSalt ^ 0x46414335u);
-    const float3 normalizedZoneGrad = clamp(zoneNoise.yzw * (blockScaleMeters * 0.85), float3(-1.0), float3(1.0));
-    const float3 jointPersistence = saturate(float3(0.55, 0.55, 0.55) + normalizedZoneGrad * 0.72);
+    const float3 normalizedZoneGradient = clamp(zoneNoise.yzw * (blockScaleMeters * 0.85), float3(-1.0), float3(1.0));
+    const float3 jointPersistence = saturate(float3(0.55, 0.55, 0.55) + normalizedZoneGradient * 0.72);
     const float bevelWidthMeters = clamp(blockScaleMeters * 0.16, 0.36, 3.6);
     const float3 bevelBand =
         (1.0 - smoothstep(0.0, bevelWidthMeters, distanceToPlaneMeters)) *
@@ -60,7 +60,8 @@ void accumulateOrganicCleavageFractureScale(
     const float3 grooveProfile =
         (1.0 - smoothstep(0.0, bevelWidthMeters * 0.56, distanceToPlaneMeters)) * jointPersistence;
 
-    const float3 smoothFacetTilt = float3(normalizedZoneGrad.y, normalizedZoneGrad.z, normalizedZoneGrad.x) * 0.15;
+    const float3 smoothFacetTilt =
+        float3(normalizedZoneGradient.y, normalizedZoneGradient.z, normalizedZoneGradient.x) * 0.15;
     normalSlopeChartInOut +=
         (normalZeroChart * (smoothFacetTilt.x + bevelBand.x * edgeSign.x * 0.19) +
          normalOneChart * (smoothFacetTilt.y + bevelBand.y * edgeSign.y * 0.17) +

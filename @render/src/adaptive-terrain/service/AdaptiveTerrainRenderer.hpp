@@ -66,6 +66,7 @@ class AdaptiveTerrainRenderer {
 
   private:
     [[nodiscard]] bool ensureResourcesUploaded(SDL_GPUCommandBuffer* commandBuffer) noexcept;
+    void releaseBufferResources() noexcept;
 
     SDL_GPUDevice* device_ = nullptr;
     AdaptiveTerrainResources resources_{};

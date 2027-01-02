@@ -2,7 +2,6 @@
 
 #include "adaptive-terrain/fn/AcquireAdaptiveTerrainPipelines.hpp"
 #include "adaptive-terrain/fn/RecordAdaptiveTerrainPasses.hpp"
-#include "device/fn/UploadDeviceBuffers.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "gpu-meshlets/constant/GpuTerrainMeshletConstants.hpp"
 #include "gpu-meshlets/fn/BuildStaticMeshletIndexTable.hpp"
@@ -11,6 +10,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <cstring>
 
 namespace derivean::render::adaptiveTerrain {
 
@@ -55,7 +55,7 @@ bool AdaptiveTerrainRenderer::initialize(const device::GraphicsDevice& graphicsD
     return true;
 }
 
-void AdaptiveTerrainRenderer::release() noexcept {
+void AdaptiveTerrainRenderer::releaseBufferResources() noexcept {
     for (AdaptiveTerrainFrameSlot& slot : resources_.frameSlots) {
         releaseBufferIfValid(device_, slot.nodeQueueBufferA);
         releaseBufferIfValid(device_, slot.nodeQueueBufferB);
@@ -65,12 +65,16 @@ void AdaptiveTerrainRenderer::release() noexcept {
     }
     releaseBufferIfValid(device_, resources_.staticPatchIndexBuffer);
     resources_ = {};
-    pipelines_ = {};
-    device_ = nullptr;
-    activeFrameSlotIndex_ = 0U;
     staticResourcesUploaded_ = false;
     pendingStaticUpload_ = false;
     readyForCurrentFrame_ = false;
+}
+
+void AdaptiveTerrainRenderer::release() noexcept {
+    releaseBufferResources();
+    pipelines_ = {};
+    device_ = nullptr;
+    activeFrameSlotIndex_ = 0U;
     lastBuildEncodeMilliseconds_ = 0.0;
 }
 
@@ -101,37 +105,68 @@ bool AdaptiveTerrainRenderer::ensureResourcesUploaded(SDL_GPUCommandBuffer* comm
                                       static_cast<std::uint32_t>(sizeof(gpuMeshlets::GpuTerrainMeshletVertex));
     const std::uint32_t index16Bytes = gpuMeshlets::gpuTerrainMeshletTotalIndexCount * sizeof(std::uint16_t);
 
-    const SDL_GPUBufferUsageFlags queueUsage =
-        SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
-    const SDL_GPUBufferUsageFlags vertexUsage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE |
-                                                SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ |
-                                                SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
-    for (AdaptiveTerrainFrameSlot& slot : resources_.frameSlots) {
-        slot.nodeQueueBufferA = createStorageBuffer(device_, queueUsage, queueBytes);
-        slot.nodeQueueBufferB = createStorageBuffer(device_, queueUsage, queueBytes);
-        slot.leafPatchNodesBuffer = createStorageBuffer(device_, queueUsage, leafBytes);
-        slot.quadtreeCountersBuffer = createStorageBuffer(
-            device_, SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_BUFFERUSAGE_INDIRECT, counterBytes);
-        slot.patchVerticesBuffer = createStorageBuffer(device_, vertexUsage, vertexBytes);
+    // Allocate transient GPU buffers once and reuse them across cancelled cold-start retries (zero VRAM leak, and
+    // transient allocation failures preserve initialized device_ and pipelines_ for clean recovery on the next frame).
+    if (!resources_.isComplete()) {
+        releaseBufferResources();
+        const SDL_GPUBufferUsageFlags queueUsage =
+            SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
+        const SDL_GPUBufferUsageFlags vertexUsage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE |
+                                                    SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ |
+                                                    SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
+        for (AdaptiveTerrainFrameSlot& slot : resources_.frameSlots) {
+            slot.nodeQueueBufferA = createStorageBuffer(device_, queueUsage, queueBytes);
+            slot.nodeQueueBufferB = createStorageBuffer(device_, queueUsage, queueBytes);
+            slot.leafPatchNodesBuffer = createStorageBuffer(device_, queueUsage, leafBytes);
+            slot.quadtreeCountersBuffer = createStorageBuffer(
+                device_, SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_BUFFERUSAGE_INDIRECT, counterBytes);
+            slot.patchVerticesBuffer = createStorageBuffer(device_, vertexUsage, vertexBytes);
+        }
+        resources_.staticPatchIndexBuffer = createStorageBuffer(
+            device_, SDL_GPU_BUFFERUSAGE_INDEX | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, index16Bytes);
+        if (!resources_.isComplete()) {
+            releaseBufferResources();
+            return false;
+        }
+        const std::size_t bytesPerSlot =
+            static_cast<std::size_t>(queueBytes) * 2U + leafBytes + counterBytes + vertexBytes;
+        resources_.allocatedGpuBytes = bytesPerSlot * adaptiveTerrainFrameSlotCount + index16Bytes;
     }
 
     const std::array<std::uint16_t, gpuMeshlets::gpuTerrainMeshletTotalIndexCount> indices16 =
         gpuMeshlets::buildStaticMeshletIndexTable();
+    const SDL_GPUTransferBufferCreateInfo transferInfo{
+        .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
+        .size = index16Bytes,
+        .props = 0U,
+    };
+    SDL_GPUTransferBuffer* stagingBuffer = SDL_CreateGPUTransferBuffer(device_, &transferInfo);
+    if (stagingBuffer == nullptr) {
+        return false;
+    }
+    void* mappedPointer = SDL_MapGPUTransferBuffer(device_, stagingBuffer, false);
+    if (mappedPointer == nullptr) {
+        SDL_ReleaseGPUTransferBuffer(device_, stagingBuffer);
+        return false;
+    }
+    std::memcpy(mappedPointer, indices16.data(), index16Bytes);
+    SDL_UnmapGPUTransferBuffer(device_, stagingBuffer);
+
     SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
     if (copyPass == nullptr) {
-        release();
+        SDL_ReleaseGPUTransferBuffer(device_, stagingBuffer);
         return false;
     }
-    resources_.staticPatchIndexBuffer =
-        device::uploadGpuBuffer(device_, SDL_GPU_BUFFERUSAGE_INDEX | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ,
-                                std::as_bytes(std::span{indices16}), copyPass);
+    const SDL_GPUTransferBufferLocation sourceLocation{.transfer_buffer = stagingBuffer, .offset = 0U};
+    const SDL_GPUBufferRegion destinationRegion{
+        .buffer = resources_.staticPatchIndexBuffer,
+        .offset = 0U,
+        .size = index16Bytes,
+    };
+    SDL_UploadToGPUBuffer(copyPass, &sourceLocation, &destinationRegion, false);
     SDL_EndGPUCopyPass(copyPass);
-    if (!resources_.isComplete()) {
-        release();
-        return false;
-    }
-    const std::size_t bytesPerSlot = static_cast<std::size_t>(queueBytes) * 2U + leafBytes + counterBytes + vertexBytes;
-    resources_.allocatedGpuBytes = bytesPerSlot * adaptiveTerrainFrameSlotCount + index16Bytes;
+    SDL_ReleaseGPUTransferBuffer(device_, stagingBuffer);
+
     pendingStaticUpload_ = true;
     return true;
 }

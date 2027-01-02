@@ -1,4 +1,4 @@
-// Cohesive Analytical Visibility Buffer Channel 1 compute resolve for Adaptive GPU Terrain patches (289 lines; single
+// Cohesive Analytical Visibility Buffer Channel 1 compute resolve for Adaptive GPU Terrain patches (288 lines; single
 // compute pass unifying CLAY fast path, two-scale clipmap+Meso normals, corner stratigraphy blend, sheer-cliff Horizon
 // 0 stripping, #747 diurnal/seasonal thermal cycle, and VolumeStack surficial mantle projection).
 #include "gpu-meshlets/GpuTerrainMeshletShared.slang"

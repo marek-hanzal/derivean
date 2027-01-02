@@ -26,8 +26,9 @@ namespace derivean::render::adaptiveTerrain {
     const terrain::meso_evolution::LiveMesoSurfaceTilePoolBindings& liveMesoBindings, double planetRadiusMeters,
     float verticalFieldOfViewRadians, float observerAltitudeMeters) noexcept {
     // Use canonical 1080p reference height so macOS Retina / 4K displays keep exact bounded angular patch budgets.
-    const float halfFovTangent = std::max(std::tan(0.5f * std::max(verticalFieldOfViewRadians, 0.2f)), 0.1f);
-    const float canonicalFocalLengthPixels = 0.5f * adaptiveTerrainCanonicalReferenceHeightPixels / halfFovTangent;
+    const float halfFieldOfViewTangent = std::max(std::tan(0.5f * std::max(verticalFieldOfViewRadians, 0.2f)), 0.1f);
+    const float canonicalFocalLengthPixels =
+        0.5f * adaptiveTerrainCanonicalReferenceHeightPixels / halfFieldOfViewTangent;
 
     AdaptiveTerrainSubdivideUniforms uniforms{};
     uniforms.frustumPlanes = gpuMeshlets::extractNormalizedFrustumPlanesZeroToOneDepth(surfaceUniforms.viewProjection);

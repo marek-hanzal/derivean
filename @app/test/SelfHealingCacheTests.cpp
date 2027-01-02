@@ -139,10 +139,15 @@ constexpr std::uint32_t recoveryHeightPixels = 200U;
         return frame;
     };
 
+    const std::size_t allocatedAfterCancelBytes = recoveringRenderer.adaptiveTerrainRenderer().allocatedGpuBytes();
     const auto recoveredFrame = renderWith(recoveringRenderer);
     const auto referenceFrame = renderWith(cleanRenderer);
+    const bool noBufferLeakOnCancelRetry =
+        recoveringRenderer.adaptiveTerrainRenderer().allocatedGpuBytes() == allocatedAfterCancelBytes &&
+        allocatedAfterCancelBytes > 0U;
     const bool clipmapRecovered = recoveringRenderer.sparseSignedDistanceRenderer().hasValidColumnContextClipmap() &&
-                                  recoveringRenderer.adaptiveTerrainRenderer().isReadyForCurrentFrame();
+                                  recoveringRenderer.adaptiveTerrainRenderer().isReadyForCurrentFrame() &&
+                                  noBufferLeakOnCancelRetry;
     const double groundLuminance =
         recoveredFrame ? measureSurfacePatchColor(*recoveredFrame, 60, 125, 200, 65).meanLuminance : 0.0;
     const double meanDifference = (recoveredFrame && referenceFrame)

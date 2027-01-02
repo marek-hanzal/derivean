@@ -1,4 +1,4 @@
-// Cohesive Unified Adaptive GPU Terrain Quadtree Subdivider (261 lines; single compute kernel owning seed/subdivide/
+// Cohesive Unified Adaptive GPU Terrain Quadtree Subdivider (269 lines; single compute kernel owning seed/subdivide/
 // finalize passes, 9-point Ulrich 2002 screen-space geometric error, frustum culling, and warp-deterministic counters).
 #include "adaptive-terrain/AdaptiveTerrainShared.slang"
 #include "gpu-meshlets/GpuTerrainMeshletSampling.slang"
@@ -32,8 +32,10 @@ RWStructuredBuffer<uint> quadtreeCounters;
 // [24..26] : SDL_GPUIndirectDispatchCommand {leafCount, 1, 1} (byte offset 96, 16-byte aligned)
 // [27]     : total split count (diagnostics)
 // [32..47] : per-level emitted leaf counts for levels 0..15 (READ-ONLY for levels < currentLevel!)
+// [48..63] : per-level exact written child capacity for levels 0..15 (enforces zero leaf overflow & zero holes!)
 static const uint adaptiveTerrainIndirectDispatchWordOffset = 24u;
 static const uint adaptiveTerrainPerLevelLeafCountWordOffset = 32u;
+static const uint adaptiveTerrainPerLevelWrittenCapacityWordOffset = 48u;
 
 AdaptiveTerrainQuadtreeNode loadInputQuadtreeNode(uint nodeIndex) {
 #ifdef DERIVEAN_DXIL
@@ -80,6 +82,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
             for (uint slotIndex = 6u; slotIndex < 64u; ++slotIndex) {
                 quadtreeCounters[slotIndex] = 0u;
             }
+            quadtreeCounters[adaptiveTerrainPerLevelWrittenCapacityWordOffset] = adaptiveTerrainRootNodeCount;
             quadtreeCounters[adaptiveTerrainIndirectDispatchWordOffset + 1u] = 1u;
             quadtreeCounters[adaptiveTerrainIndirectDispatchWordOffset + 2u] = 1u;
         }
@@ -109,14 +112,33 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         return;
     }
 
-    // Clamp activeInputCount to currentLevel's exact capacity (matching CPU dispatch groups) so zero nodes are missed.
-    const uint currentLevelCapacity =
-        (currentLevel == 0u) ? adaptiveTerrainRootNodeCount : subdivideUniforms.projectionAndErrorThresholds.w > 0.5
-                                                                  ? uint(subdivideUniforms.projectionAndErrorThresholds.w)
-                                                                  : adaptiveTerrainMaximumQueueNodes;
-    const uint activeInputCount = min(quadtreeCounters[5u + currentLevel], currentLevelCapacity);
+    // Clamp activeInputCount to the exact written child capacity recorded by the parent pass (prevents reading
+    // uninitialized queue slots when a parent pass hits its leaf-budget split cap).
+    const uint recordedCapacity =
+        (currentLevel == 0u) ? adaptiveTerrainRootNodeCount
+                             : quadtreeCounters[adaptiveTerrainPerLevelWrittenCapacityWordOffset + currentLevel];
+    const uint activeInputCount =
+        min(quadtreeCounters[5u + currentLevel], min(recordedCapacity, adaptiveTerrainMaximumQueueNodes));
     if (threadIdentifier.x >= activeInputCount) {
         return;
+    }
+
+    // 100% WARP-ORDER-INDEPENDENT budget check using ONLY read-only counters from strictly earlier passes!
+    // Compute BEFORE frustum culling so thread 0 unconditionally records exact written child capacity for level+1.
+    uint previousEmittedLeaves = 0u;
+    for (uint completedLevel = 0u; completedLevel < currentLevel; ++completedLevel) {
+        previousEmittedLeaves += quadtreeCounters[adaptiveTerrainPerLevelLeafCountWordOffset + completedLevel];
+    }
+    const uint reservedMinimumLeaves = previousEmittedLeaves + activeInputCount;
+    const uint remainingLeafHeadroom = (adaptiveTerrainMaximumLeafPatches > reservedMinimumLeaves)
+                                           ? (adaptiveTerrainMaximumLeafPatches - reservedMinimumLeaves)
+                                           : 0u;
+    const uint maximumQueueSplits = min(nextLevelCapacity, adaptiveTerrainMaximumQueueNodes) >> 2u;
+    const uint maximumSafeSplitsThisLevel = min(maximumQueueSplits, remainingLeafHeadroom / 3u);
+    const uint effectiveNextLevelChildCapacity = maximumSafeSplitsThisLevel * 4u;
+    if (threadIdentifier.x == 0u && currentLevel < adaptiveTerrainMaximumLevel) {
+        quadtreeCounters[adaptiveTerrainPerLevelWrittenCapacityWordOffset + currentLevel + 1u] =
+            effectiveNextLevelChildCapacity;
     }
 
     const AdaptiveTerrainQuadtreeNode node = loadInputQuadtreeNode(threadIdentifier.x);
@@ -190,19 +212,6 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         return;
     }
 
-    // 100% WARP-ORDER-INDEPENDENT budget check using ONLY read-only counters from strictly earlier passes!
-    // Every thread in pass currentLevel computes the exact same deterministic previousEmittedLeaves & pressureScale,
-    // making GPU warp-order atomic-race oscillation mathematically impossible!
-    uint previousEmittedLeaves = 0u;
-    for (uint completedLevel = 0u; completedLevel < currentLevel; ++completedLevel) {
-        previousEmittedLeaves += quadtreeCounters[adaptiveTerrainPerLevelLeafCountWordOffset + completedLevel];
-    }
-    const uint reservedMinimumLeaves = previousEmittedLeaves + activeInputCount;
-    const uint remainingLeafHeadroom = (adaptiveTerrainMaximumLeafPatches > reservedMinimumLeaves)
-                                           ? (adaptiveTerrainMaximumLeafPatches - reservedMinimumLeaves)
-                                           : 0u;
-    const uint maximumQueueSplits = min(nextLevelCapacity, adaptiveTerrainMaximumQueueNodes) >> 2u;
-    const uint maximumSafeSplitsThisLevel = min(maximumQueueSplits, remainingLeafHeadroom / 3u);
     const float deterministicPressureScale =
         (maximumSafeSplitsThisLevel == 0u)
             ? 1.0e6
@@ -231,10 +240,10 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
                  (projectedGeometricErrorPixels > maximumGeometricErrorPixels)))
              : (keepForShadowCaster && currentLevel < 7u && currentLevel < maximumLevel));
 
-    if (wantsSplit && nextLevelCapacity >= 4u) {
+    if (wantsSplit && effectiveNextLevelChildCapacity >= 4u) {
         uint childBaseSlot = 0u;
         InterlockedAdd(quadtreeCounters[5u + currentLevel + 1u], 4u, childBaseSlot);
-        if (childBaseSlot + 4u <= min(nextLevelCapacity, adaptiveTerrainMaximumQueueNodes)) {
+        if (childBaseSlot + 4u <= effectiveNextLevelChildCapacity) {
             const float nextLevelFloat = float(currentLevel + 1u);
             AdaptiveTerrainQuadtreeNode child00;
             child00.originEdgeAndLevel = float4(originMeters.x, originMeters.y, halfEdgeMeters, nextLevelFloat);

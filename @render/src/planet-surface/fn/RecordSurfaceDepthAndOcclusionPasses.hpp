@@ -1,6 +1,5 @@
-// Cohesive pass-recording header (353 lines): sequences 4-cascade GPU macro shadows, 2-pass Reversed-Z Hi-Z
-// Visibility Buffer opaque rasterization (Band A Sparse SDF + Band A 3D Surfels + Band B/C GPU Meshlets + Opaque
-// Fluid + Dynamic Voxels), analytical Visibility Buffer compute resolve, SSAO, and Band A 1-bounce SDF GI.
+// Cohesive pass-recording header (245 lines): sequences 4-cascade GPU macro shadows, single-tree Adaptive GPU Terrain
+// + Opaque Fluid + Dynamic Voxel Reversed-Z Visibility Buffer rasterization, Hi-Z build, GTAO, and Visibility Resolve.
 #pragma once
 
 #include "adaptive-terrain/service/AdaptiveTerrainRenderer.hpp"
@@ -53,10 +52,9 @@ inline void recordOpaqueSurfaceShadowGeometry(SDL_GPURenderPass* depthRenderPass
     }
 }
 
-// Encodes GPU meshlet + fluid frustum/Hi-Z culling, 4-cascade macro shadow maps (4.8 km), 2-pass Reversed-Z Hi-Z
-// hardware Visibility Buffer rasterization (zero disocclusion popping!), Band A Sparse 3D SDF compute raymarching,
-// Final shared Reversed-Z Hi-Z pyramid build, Phase 3 (#616) 3D Surfel Compute Software Rasterizer + Channel 7 resolve,
-// half-resolution compute GTAO, and analytical per-channel compute surface resolve.
+// Encodes GPU fluid culling, 4-cascade macro shadow maps (4.8 km), unified Adaptive GPU Terrain + Opaque Fluid +
+// Dynamic Voxel Reversed-Z hardware Visibility Buffer rasterization, Reversed-Z Hi-Z pyramid build, half-resolution
+// compute GTAO, analytical per-channel compute surface resolve, and opaque motion vectors.
 [[nodiscard]] inline bool recordSurfaceShadowVisibilityAndOcclusion(
     const PlanetSurfacePassInputs& inputs, const PlanetSurfaceUniforms& surfaceUniforms,
     const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,
