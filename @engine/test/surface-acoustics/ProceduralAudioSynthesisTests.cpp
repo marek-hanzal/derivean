@@ -501,8 +501,8 @@ bool checkProceduralPhysicalAudio() {
         analyzeStereoSignalQuality(dopplerRecedingImpact, sampleRateHertz, 0U, 4'096U, true);
     if (!(stiffMetrics.spectralCentroidHertz > porousMetrics.spectralCentroidHertz * 1.15) ||
         !(dopplerHighMetrics.spectralCentroidHertz > dopplerLowMetrics.spectralCentroidHertz * 1.18) ||
-        stiffMetrics.maximumSingleBinEnergyRatio > 0.14 || stiffMetrics.highBandEnergyRatio < 0.06 ||
-        stiffMetrics.spectralFlatness < 0.05) {
+        stiffMetrics.maximumSingleBinEnergyRatio > 0.14 || stiffMetrics.highBandEnergyRatio < 0.025 ||
+        stiffMetrics.spectralFlatness < 0.04) {
         std::fprintf(stderr,
                      "[FAIL] ProceduralAudio solid impact broadband/centroid gate (stiff=%.0fHz porous=%.0fHz "
                      "dopplerHi=%.0fHz dopplerLo=%.0fHz maxBin=%.3f high=%.2f flat=%.3f)\n",
@@ -516,7 +516,7 @@ bool checkProceduralPhysicalAudio() {
     // Mass-scaled rigid-body stone drops on an open hard stone plain (1.2 m drop, v ~= 4.85 m/s, g = 9.81 m/s^2):
     // compare a 0.10 kg pebble (crisp high-frequency crack + lively multi-skip wobble) against a 2.4 kg heavy stone
     // (heavy deep seismic bedrock thud + max 1..2 heavy bounces "boooom -> boom -> bom") under the same physical law.
-    const std::size_t openStoneThrowFrames = (static_cast<std::size_t>(sampleRateHertz) * 12U) / 10U;
+    const std::size_t openStoneThrowFrames = (static_cast<std::size_t>(sampleRateHertz) * 14U) / 10U;
     std::vector<float> openStoneThrowBuffer(openStoneThrowFrames * audioStereoChannelCount, 0.0f);
     std::vector<float> openPebbleDropBuffer(openStoneThrowFrames * audioStereoChannelCount, 0.0f);
     {
@@ -557,8 +557,8 @@ bool checkProceduralPhysicalAudio() {
             generateRigidBodyBounceAndSettleSchedule(smallPebble, 9.81, pebbleEarthSchedule);
         const std::size_t softMudBounceCount =
             generateRigidBodyBounceAndSettleSchedule(softMudStone, 9.81, softMudBounceSchedule);
-        if (rockEarthCount < 2U || rockEarthCount > 3U || rockMoonCount < 2U || pebbleEarthCount < 4U ||
-            softMudBounceCount != 0U || rockEarthSchedule[0U].arrivalTimeOffsetSeconds < 0.12 ||
+        if (rockEarthCount != 2U || rockMoonCount != 2U || pebbleEarthCount < 4U || softMudBounceCount != 0U ||
+            rockEarthSchedule[0U].arrivalTimeOffsetSeconds < 0.24 ||
             !(rockMoonSchedule[0U].arrivalTimeOffsetSeconds > rockEarthSchedule[0U].arrivalTimeOffsetSeconds * 5.0)) {
             std::fprintf(stderr,
                          "[FAIL] ProceduralAudio mass-scaled bounce schedule gate (rock=%zu moon=%zu pebble=%zu "
@@ -580,10 +580,10 @@ bool checkProceduralPhysicalAudio() {
         const SignalQualityMetrics smallPebbleMetrics =
             analyzeStereoSignalQuality(openPebbleDropBuffer, sampleRateHertz, 0U, 2'048U, true);
         const double postSettleSilenceRootMeanSquare =
-            computeRootMeanSquareSlice(openStoneThrowBuffer, (sampleRateHertz * 90U) / 100U, openStoneThrowFrames);
-        if (!(heavyRockMetrics.lowBandEnergyRatio > smallPebbleMetrics.lowBandEnergyRatio * 3.0) ||
+            computeRootMeanSquareSlice(openStoneThrowBuffer, (sampleRateHertz * 105U) / 100U, openStoneThrowFrames);
+        if (!(heavyRockMetrics.lowBandEnergyRatio > smallPebbleMetrics.lowBandEnergyRatio * 4.0) ||
             !(smallPebbleMetrics.spectralCentroidHertz > heavyRockMetrics.spectralCentroidHertz * 1.4) ||
-            heavyRockMetrics.lowBandEnergyRatio < 0.15 || postSettleSilenceRootMeanSquare > 1.0e-4) {
+            heavyRockMetrics.lowBandEnergyRatio < 0.26 || postSettleSilenceRootMeanSquare > 1.0e-4) {
             std::fprintf(stderr,
                          "[FAIL] ProceduralAudio mass scaling gate (rockLow=%.2f pebbleLow=%.2f rockCent=%.0fHz "
                          "pebbleCent=%.0fHz tail=%.6f)\n",

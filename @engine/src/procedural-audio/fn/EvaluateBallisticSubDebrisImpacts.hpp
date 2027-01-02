@@ -1,5 +1,5 @@
 // Cohesive decoupled Newtonian impact-kinematics scheduler (#721): parabolic sub-debris trajectories and rigid-body
-// multi-bounce + angular facet-wobble settling schedules parameterized by planetary gravity (264 lines).
+// multi-bounce + angular facet-wobble settling schedules parameterized by planetary gravity (275 lines).
 #pragma once
 
 #include "procedural-audio/fn/AudioSignalPrimitives.hpp"
@@ -178,14 +178,17 @@ namespace detail {
 
     const double initialSpeedMetersPerSecond =
         std::clamp(sanitizedPrimary.impactImpulseNewtonSeconds / sanitizedPrimary.objectMassKilograms, 0.45, 22.0);
-    // Heavier solids expend more kinetic energy in local contact micro-crushing and rotational drag than small pebbles,
-    // yielding 3..4 lively skips + rapid chatter for ~100 g pebbles vs 1..2 heavy bounces ("boom -> bom") for >=2 kg
-    // rocks under the same continuous restitution law.
-    const double massBounceEfficiency = 1.0 / (1.0 + 0.42 * std::pow(sanitizedPrimary.objectMassKilograms, 0.55));
+    // Heavier solids lose energy into local micro-crushing and carry rotational tumble momentum, giving 1..2 widely
+    // spaced heavy bounces ("boooom ... boom ... bom") with clear breathing space, whereas ~100 g pebbles skip 4..5
+    // times with light facet-wobble chatter.
+    const double massPower = std::pow(sanitizedPrimary.objectMassKilograms, 0.90);
+    const double massWeightFactor = std::clamp(massPower / (1.10 + massPower), 0.0, 1.0);
+    const double massBounceEfficiency = 1.0 / (1.0 + 0.34 * std::pow(sanitizedPrimary.objectMassKilograms, 0.50));
     const double effectiveRestitution = restitution * massBounceEfficiency;
-    double verticalReboundSpeed = std::clamp(initialSpeedMetersPerSecond * effectiveRestitution *
-                                                 (0.48 + 0.16 * nextUniformRandomUnit(generatorState)),
-                                             0.24, 1.95);
+    const double momentumArcBoost = 1.0 + 0.85 * massWeightFactor;
+    double verticalReboundSpeed = std::clamp(initialSpeedMetersPerSecond * effectiveRestitution * momentumArcBoost *
+                                                 (0.46 + 0.14 * nextUniformRandomUnit(generatorState)),
+                                             0.28, 2.25);
     double runningTimeSeconds = 0.0;
     double runningImpulse = sanitizedPrimary.impactImpulseNewtonSeconds;
     double runningPan = sanitizedPrimary.stereoPan;
@@ -196,24 +199,28 @@ namespace detail {
     std::uint64_t nextSeed = primaryImpactEvent.eventSeed ^ 0x5245424F554E44ULL;
 
     // 1. Discrete parabolic skips / bounces of the tumbling solid across the ground plane.
-    for (std::uint32_t bounceIndex = 0U; bounceIndex < 4U && emittedCount < outputEvents.size(); ++bounceIndex) {
+    const std::uint32_t maximumParabolicBounces = massWeightFactor >= 0.45 ? 2U : 4U;
+    const double minimumBounceFlightSeconds = 0.044 + 0.075 * massWeightFactor;
+    for (std::uint32_t bounceIndex = 0U; bounceIndex < maximumParabolicBounces && emittedCount < outputEvents.size();
+         ++bounceIndex) {
         const double flightSeconds = (2.0 * verticalReboundSpeed) / safeGravity;
         const double bounceSpeedMetersPerSecond = runningImpulse / sanitizedPrimary.objectMassKilograms;
-        if (!(flightSeconds >= 0.044) || !(bounceSpeedMetersPerSecond >= 0.28)) {
+        if (!(flightSeconds >= minimumBounceFlightSeconds) || !(bounceSpeedMetersPerSecond >= 0.28)) {
             break;
         }
         runningTimeSeconds += flightSeconds;
-        const double stepRestitution =
-            std::clamp(effectiveRestitution * (1.12 + 0.20 * nextUniformRandomUnit(generatorState)), 0.24, 0.58);
-        runningImpulse *= (0.32 + 0.28 * stepRestitution);
+        const double stepRestitution = std::clamp(
+            effectiveRestitution * (1.30 + 0.35 * massWeightFactor + 0.18 * nextUniformRandomUnit(generatorState)),
+            0.34, 0.66);
+        runningImpulse *= (0.34 + 0.26 * stepRestitution);
         runningPan = std::clamp(
-            runningPan + lateralDriftDirection * (0.045 + 0.045 * nextUniformRandomUnit(generatorState)), -1.0, 1.0);
-        runningDistance += 0.18 + 0.26 * verticalReboundSpeed;
+            runningPan + lateralDriftDirection * (0.055 + 0.045 * nextUniformRandomUnit(generatorState)), -1.0, 1.0);
+        runningDistance += 0.22 + 0.30 * verticalReboundSpeed;
 
         SolidImpactEvent bounceEvent = sanitizedPrimary;
         bounceEvent.impactImpulseNewtonSeconds = runningImpulse;
         bounceEvent.objectRadiusMeters = std::clamp(
-            sanitizedPrimary.objectRadiusMeters * (0.86 + 0.24 * nextUniformRandomUnit(generatorState)), 0.012, 6.0);
+            sanitizedPrimary.objectRadiusMeters * (0.88 + 0.22 * nextUniformRandomUnit(generatorState)), 0.012, 6.0);
         bounceEvent.distanceMeters = runningDistance;
         bounceEvent.stereoPan = runningPan;
         bounceEvent.dopplerPitchRatio = 1.0;
@@ -225,37 +232,41 @@ namespace detail {
         verticalReboundSpeed *= stepRestitution;
     }
 
-    // 2. Rapid angular facet-wobble contacts as the irregular solid rocks onto a stable face (higher rotational
-    // inertia suppresses light multi-tap chatter on heavy rocks while preserving lively pebble settling).
-    double wobbleIntervalSeconds =
-        std::clamp(0.48 * std::sqrt(sanitizedPrimary.objectRadiusMeters / safeGravity), 0.020, 0.095);
-    double wobbleImpulse = std::min(runningImpulse * 0.48, sanitizedPrimary.impactImpulseNewtonSeconds * 0.12);
-    const double minimumWobbleSpeedMetersPerSecond = 0.16 + 0.22 * (1.0 - massBounceEfficiency);
-    const double wobbleStepDecay = std::clamp(0.56 * massBounceEfficiency, 0.22, 0.52);
-    for (std::uint32_t wobbleIndex = 0U; wobbleIndex < 4U && emittedCount < outputEvents.size(); ++wobbleIndex) {
-        const double wobbleSpeedMetersPerSecond = wobbleImpulse / sanitizedPrimary.objectMassKilograms;
-        if (!(wobbleIntervalSeconds >= 0.010) || !(wobbleSpeedMetersPerSecond >= minimumWobbleSpeedMetersPerSecond)) {
-            break;
-        }
-        runningTimeSeconds += wobbleIntervalSeconds;
-        runningPan = std::clamp(runningPan + lateralDriftDirection * 0.012, -1.0, 1.0);
-        runningDistance += 0.04;
+    // 2. Rapid angular facet-wobble contacts for low-inertia pebbles; heavy stones settle squarely on their final
+    // parabolic landing without jittery high-frequency chatter.
+    if (massWeightFactor < 0.45) {
+        double wobbleIntervalSeconds =
+            std::clamp(0.48 * std::sqrt(sanitizedPrimary.objectRadiusMeters / safeGravity), 0.020, 0.095);
+        double wobbleImpulse = std::min(runningImpulse * 0.48, sanitizedPrimary.impactImpulseNewtonSeconds * 0.12);
+        const double minimumWobbleSpeedMetersPerSecond = 0.16 + 0.22 * (1.0 - massBounceEfficiency);
+        const double wobbleStepDecay = std::clamp(0.56 * massBounceEfficiency, 0.22, 0.52);
+        for (std::uint32_t wobbleIndex = 0U; wobbleIndex < 4U && emittedCount < outputEvents.size(); ++wobbleIndex) {
+            const double wobbleSpeedMetersPerSecond = wobbleImpulse / sanitizedPrimary.objectMassKilograms;
+            if (!(wobbleIntervalSeconds >= 0.010) ||
+                !(wobbleSpeedMetersPerSecond >= minimumWobbleSpeedMetersPerSecond)) {
+                break;
+            }
+            runningTimeSeconds += wobbleIntervalSeconds;
+            runningPan = std::clamp(runningPan + lateralDriftDirection * 0.012, -1.0, 1.0);
+            runningDistance += 0.04;
 
-        SolidImpactEvent wobbleEvent = sanitizedPrimary;
-        wobbleEvent.impactImpulseNewtonSeconds = wobbleImpulse;
-        wobbleEvent.objectMassKilograms = sanitizedPrimary.objectMassKilograms * 0.65;
-        wobbleEvent.objectRadiusMeters = std::clamp(
-            sanitizedPrimary.objectRadiusMeters * (0.72 + 0.20 * nextUniformRandomUnit(generatorState)), 0.012, 6.0);
-        wobbleEvent.distanceMeters = runningDistance;
-        wobbleEvent.stereoPan = runningPan;
-        wobbleEvent.dopplerPitchRatio = 1.0;
-        wobbleEvent.eventSeed = ++nextSeed;
-        outputEvents[emittedCount++] = ScheduledSolidImpactEvent{
-            .arrivalTimeOffsetSeconds = runningTimeSeconds,
-            .impactEvent = wobbleEvent,
-        };
-        wobbleIntervalSeconds *= (0.58 + 0.12 * nextUniformRandomUnit(generatorState));
-        wobbleImpulse *= wobbleStepDecay;
+            SolidImpactEvent wobbleEvent = sanitizedPrimary;
+            wobbleEvent.impactImpulseNewtonSeconds = wobbleImpulse;
+            wobbleEvent.objectMassKilograms = sanitizedPrimary.objectMassKilograms * 0.65;
+            wobbleEvent.objectRadiusMeters =
+                std::clamp(sanitizedPrimary.objectRadiusMeters * (0.72 + 0.20 * nextUniformRandomUnit(generatorState)),
+                           0.012, 6.0);
+            wobbleEvent.distanceMeters = runningDistance;
+            wobbleEvent.stereoPan = runningPan;
+            wobbleEvent.dopplerPitchRatio = 1.0;
+            wobbleEvent.eventSeed = ++nextSeed;
+            outputEvents[emittedCount++] = ScheduledSolidImpactEvent{
+                .arrivalTimeOffsetSeconds = runningTimeSeconds,
+                .impactEvent = wobbleEvent,
+            };
+            wobbleIntervalSeconds *= (0.58 + 0.12 * nextUniformRandomUnit(generatorState));
+            wobbleImpulse *= wobbleStepDecay;
+        }
     }
 
     return emittedCount;
