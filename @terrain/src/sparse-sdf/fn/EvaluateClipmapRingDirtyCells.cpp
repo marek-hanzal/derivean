@@ -1,4 +1,4 @@
-// Cohesive clipmap dirty-cell evaluator (377 lines): evaluates dirty ring cells in parallel via core::WorkQueue,
+// Cohesive clipmap dirty-cell evaluator (400 lines): evaluates dirty ring cells in parallel via core::WorkQueue,
 // interns deduplicated geological recipes/stratigraphy tables using hot/cold split scratch arrays, updates
 // margins/counters, and emits GPU upload spans.
 #include "sparse-sdf/fn/EvaluateClipmapRingDirtyCells.hpp"
@@ -8,6 +8,7 @@
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
 #include "sparse-sdf/fn/ColumnContextSpatialEnvelopeHelpers.hpp"
+#include "sparse-sdf/fn/ColumnContextSubcellElevation.hpp"
 #include "sparse-sdf/fn/EmitDirtyClipmapSpans.hpp"
 #include "sparse-sdf/fn/InternColumnContextTables.hpp"
 #include "sparse-sdf/fn/PackSparseSdfGpuSchemas.hpp"
@@ -207,8 +208,15 @@ void evaluateRingDirtyCells(ColumnContextClipmapState& clipmapState, std::uint32
         fallbackRecords.resize(dirtyCoordinates.size());
         fallbackHashes.resize(dirtyCoordinates.size());
 
+        const bool evaluateSubcells =
+            clipmapRingUsesSubcellElevation(ringIndex) &&
+            clipmapState.ringSubcellRawElevations.size() >= sparseSdfSubcellElevationCellCount;
+        const float effectiveElevationSpacingMeters = clipmapRingEffectiveElevationSpacingMeters(ringIndex);
+        const std::uint32_t subcellRingStorageOffset =
+            evaluateSubcells ? computeSubcellRingStorageOffset(ringIndex) : 0U;
+
         std::atomic<bool> anyFluidOnlySolidShift{false};
-        constexpr std::size_t cellsPerWorkerBatch = 64U;
+        const std::size_t cellsPerWorkerBatch = evaluateSubcells ? 16U : 64U;
         const std::size_t batchCount = (dirtyCoordinates.size() + cellsPerWorkerBatch - 1U) / cellsPerWorkerBatch;
         const auto evaluateColumnBatch = [&](std::size_t batchIndex) {
             thread_local engine::terrainArchetypes::DirectColumnTriangleCache localTriangleCache{};
@@ -225,14 +233,24 @@ void evaluateRingDirtyCells(ColumnContextClipmapState& clipmapState, std::uint32
                                                                           planetRadiusMeters, activeLocalFlowOverlay);
                     continue;
                 }
+                const double eastMeters = static_cast<double>(coordinate.cellX) * ring.cellSpacingMeters;
+                const double southMeters = static_cast<double>(coordinate.cellZ) * ring.cellSpacingMeters;
                 BaselineColumnFluidState* baselineTarget =
                     hasBaselineStorage ? &clipmapState.baselineFluidCells[coordinate.storageIndex] : nullptr;
+                SubcellSamplingContext subcellContext{};
                 const EvaluatedColumnContextSample sampled = sampleColumnContextClipmapCell(
-                    static_cast<double>(coordinate.cellX) * ring.cellSpacingMeters,
-                    static_cast<double>(coordinate.cellZ) * ring.cellSpacingMeters, ring.cellSpacingMeters, explorer,
-                    samplingRelief, planetRadiusMeters, hasValidPlanetary, stratigraphyState, hint, localTriangleCache,
+                    eastMeters, southMeters, ring.cellSpacingMeters, explorer, samplingRelief, planetRadiusMeters,
+                    hasValidPlanetary, stratigraphyState, hint, localTriangleCache,
                     clipmapState.cachedVoronoiStratigraphyHot, skipBandARecipeAndStratigraphy, baselineTarget,
-                    useSeparateBaselineRelief ? activeLocalFlowOverlay : nullptr);
+                    useSeparateBaselineRelief ? activeLocalFlowOverlay : nullptr, effectiveElevationSpacingMeters,
+                    evaluateSubcells ? &subcellContext : nullptr);
+                if (evaluateSubcells) {
+                    const std::uint32_t localRingSlot = coordinate.storageIndex - ring.bufferBaseCellOffset;
+                    const std::uint32_t subcellSlot = subcellRingStorageOffset + localRingSlot;
+                    clipmapState.ringSubcellRawElevations[subcellSlot] = evaluateClipmapCellSubcellRawElevations(
+                        eastMeters, southMeters, ring.cellSpacingMeters, effectiveElevationSpacingMeters, explorer,
+                        planetRadiusMeters, stratigraphyState, subcellContext);
+                }
                 EvaluatedClipmapCellHotScratch& entry = evaluated[index];
                 entry.cell = sampled.cell;
                 entry.upwardMarginMeters = sampled.upwardMarginMeters;
@@ -349,6 +367,11 @@ void evaluateRingDirtyCells(ColumnContextClipmapState& clipmapState, std::uint32
         }
 
         refreshDirtyColumnContextEnvelopeTileSummaries(ringEnvelopeTiles, dirtyEnvelopeTileMasks);
+        if (evaluateSubcells) {
+            packClipmapSubcellResidualsForDirtyRing(clipmapState, ringIndex, targetOriginX, targetOriginZ,
+                                                    clipmapState.scratchSlopeRowColumnMasks,
+                                                    clipmapState.scratchDirtyRowColumnMasks);
+        }
         refineColumnContextRingSlopes(clipmapState, ring, targetOriginX, targetOriginZ,
                                       clipmapState.scratchSlopeRowColumnMasks, clipmapState.scratchDirtyRowColumnMasks);
     }

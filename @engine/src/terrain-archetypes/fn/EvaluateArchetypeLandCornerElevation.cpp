@@ -1,3 +1,6 @@
+// Cohesive macro 2.5D land-corner elevation evaluator (268 lines): dispatches normalized regional archetype weights
+// to each data-driven landform macro-relief kernel, accumulates preserved impact basin relief, and extracts Band A/B
+// geological macro-coupling without redundant recipe synthesis when 3D overhang detail is Nyquist-filtered out.
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
 
 #include "branchless-math/fn/CompilerAssumptions.hpp"
@@ -41,21 +44,23 @@ void storeCachedPointSample(ArchetypeCachedPointSample* cachedPointOut, Archetyp
     ArchetypeCachedPointSample* cachedPointOut,
     const multiscaleField::MultiscaleFieldContext* multiscaleContext) noexcept {
     detailAmplitudeOut = 0.0f;
-    const double planetRadiusMeters = detail::resolveSafePlanetRadiusMeters(worldContext);
-    const core::Vector3Double surfaceMeters = core::scaleVector(unitDirection, planetRadiusMeters);
     const double threeDimensionalGate = detail::evaluateThreeDimensionalFilterGate(safeFilterWidthMeters);
-    const RegionalArchetypeComposition& composition = lookupRegionalArchetypeComposition(identifier);
-    const double landNyquist = composition.threeDimensionalNyquistWavelengthMeters > 0.0
-                                   ? detail::evaluateWavelengthNyquistWeight(
-                                         composition.threeDimensionalNyquistWavelengthMeters, safeFilterWidthMeters)
-                                   : (1.0 - detail::evaluateHermiteSmoothStep(1.2, 5.5, safeFilterWidthMeters));
-    const double landDetailScale =
-        composition.threeDimensionalMacroAmplitudeMeters * landNyquist * threeDimensionalGate;
+    double landDetailScale = 0.0;
+    if (threeDimensionalGate > 0.0) {
+        const RegionalArchetypeComposition& composition = lookupRegionalArchetypeComposition(identifier);
+        const double landNyquist = composition.threeDimensionalNyquistWavelengthMeters > 0.0
+                                       ? detail::evaluateWavelengthNyquistWeight(
+                                             composition.threeDimensionalNyquistWavelengthMeters, safeFilterWidthMeters)
+                                       : (1.0 - detail::evaluateHermiteSmoothStep(1.2, 5.5, safeFilterWidthMeters));
+        landDetailScale = composition.threeDimensionalMacroAmplitudeMeters * landNyquist * threeDimensionalGate;
+    }
     switch (identifier) {
     case ArchetypeIdentifier::Fallback:
     case ArchetypeIdentifier::MoltenSilicateOcean:
         return 0.0;
     case ArchetypeIdentifier::LiquidWaterOcean: {
+        const double planetRadiusMeters = detail::resolveSafePlanetRadiusMeters(worldContext);
+        const core::Vector3Double surfaceMeters = core::scaleVector(unitDirection, planetRadiusMeters);
         const double nyquist = 1.0 - detail::evaluateHermiteSmoothStep(1.25, 6.0, safeFilterWidthMeters);
         const double waterDepth = detail::sanitizeNonNegativeDouble(worldContext.waterDepthMeters);
         const double shallowFade =
@@ -72,10 +77,12 @@ void storeCachedPointSample(ArchetypeCachedPointSample* cachedPointOut, Archetyp
         const auto point = detail::evaluateOrogenicReliefPoint(unitDirection, worldContext, safeFilterWidthMeters,
                                                                frames, axisWeights, multiscaleContext);
         storeCachedPointSample(cachedPointOut, identifier, safeFilterWidthMeters, point);
-        const double baseElevation = detail::sanitizeFiniteDouble(worldContext.elevationMeters, 0.0);
-        const double cliffGate = detail::evaluateHermiteSmoothStep(baseElevation - 56.0, baseElevation + 220.0,
-                                                                   baseElevation + point.reliefMeters);
-        detailAmplitudeOut = static_cast<float>(landDetailScale * cliffGate);
+        if (landDetailScale > 0.0) {
+            const double baseElevation = detail::sanitizeFiniteDouble(worldContext.elevationMeters, 0.0);
+            const double cliffGate = detail::evaluateHermiteSmoothStep(baseElevation - 56.0, baseElevation + 220.0,
+                                                                       baseElevation + point.reliefMeters);
+            detailAmplitudeOut = static_cast<float>(landDetailScale * cliffGate);
+        }
         return point.reliefMeters;
     }
     case ArchetypeIdentifier::StratifiedFluvialIncision: {
@@ -84,10 +91,12 @@ void storeCachedPointSample(ArchetypeCachedPointSample* cachedPointOut, Archetyp
         const auto point =
             detail::evaluateStratifiedIncisionPoint(unitDirection, worldContext, safeFilterWidthMeters, basis, frames);
         storeCachedPointSample(cachedPointOut, identifier, safeFilterWidthMeters, point);
-        const double canyonDepth = std::max(0.0, point.caprockElevationOffsetMeters - point.reliefMeters);
-        const double cliffGate = detail::evaluateHermiteSmoothStep(8.0, 22.0, canyonDepth) *
-                                 (1.0 - detail::evaluateHermiteSmoothStep(530.0, 560.0, canyonDepth));
-        detailAmplitudeOut = static_cast<float>(landDetailScale * cliffGate);
+        if (landDetailScale > 0.0) {
+            const double canyonDepth = std::max(0.0, point.caprockElevationOffsetMeters - point.reliefMeters);
+            const double cliffGate = detail::evaluateHermiteSmoothStep(8.0, 22.0, canyonDepth) *
+                                     (1.0 - detail::evaluateHermiteSmoothStep(530.0, 560.0, canyonDepth));
+            detailAmplitudeOut = static_cast<float>(landDetailScale * cliffGate);
+        }
         return point.reliefMeters;
     }
     case ArchetypeIdentifier::GlacialCryosphereTrough: {
@@ -96,9 +105,12 @@ void storeCachedPointSample(ArchetypeCachedPointSample* cachedPointOut, Archetyp
         const auto point =
             detail::evaluateGlacialCryospherePoint(unitDirection, worldContext, safeFilterWidthMeters, basis, frames);
         storeCachedPointSample(cachedPointOut, identifier, safeFilterWidthMeters, point);
-        const double featureGate = std::max(detail::evaluateHermiteSmoothStep(0.10, 0.42, point.crevasseDepthFraction),
-                                            detail::evaluateHermiteSmoothStep(0.28, 0.68, point.nunatakExposure));
-        detailAmplitudeOut = static_cast<float>(landDetailScale * featureGate);
+        if (landDetailScale > 0.0) {
+            const double featureGate =
+                std::max(detail::evaluateHermiteSmoothStep(0.10, 0.42, point.crevasseDepthFraction),
+                         detail::evaluateHermiteSmoothStep(0.28, 0.68, point.nunatakExposure));
+            detailAmplitudeOut = static_cast<float>(landDetailScale * featureGate);
+        }
         return point.reliefMeters;
     }
     case ArchetypeIdentifier::JointedArenitePillarField: {
@@ -107,9 +119,11 @@ void storeCachedPointSample(ArchetypeCachedPointSample* cachedPointOut, Archetyp
         const auto point = detail::evaluateJointedArenitePoint(unitDirection, worldContext, safeFilterWidthMeters,
                                                                basis, frames, multiscaleContext);
         storeCachedPointSample(cachedPointOut, identifier, safeFilterWidthMeters, point);
-        const double shaftGate = detail::evaluateHermiteSmoothStep(9.0, 18.0, point.heightAboveChasmFloorMeters) *
-                                 (1.0 - 0.90 * point.pillarSummitMask);
-        detailAmplitudeOut = static_cast<float>(landDetailScale * shaftGate);
+        if (landDetailScale > 0.0) {
+            const double shaftGate = detail::evaluateHermiteSmoothStep(9.0, 18.0, point.heightAboveChasmFloorMeters) *
+                                     (1.0 - 0.90 * point.pillarSummitMask);
+            detailAmplitudeOut = static_cast<float>(landDetailScale * shaftGate);
+        }
         return point.reliefMeters;
     }
     case ArchetypeIdentifier::CarbonateCascadeTerrace: {
@@ -118,10 +132,12 @@ void storeCachedPointSample(ArchetypeCachedPointSample* cachedPointOut, Archetyp
         const auto point =
             detail::evaluateCarbonateCascadePoint(unitDirection, worldContext, safeFilterWidthMeters, basis, frames);
         storeCachedPointSample(cachedPointOut, identifier, safeFilterWidthMeters, point);
-        const double curtainGate = detail::evaluateHermiteSmoothStep(0.18, 0.72, point.damCurtainWallMask) *
-                                   point.corridorInteriorMask *
-                                   (1.0 - detail::evaluateHermiteSmoothStep(0.05, 0.30, point.poolWaterMask));
-        detailAmplitudeOut = static_cast<float>(landDetailScale * curtainGate);
+        if (landDetailScale > 0.0) {
+            const double curtainGate = detail::evaluateHermiteSmoothStep(0.18, 0.72, point.damCurtainWallMask) *
+                                       point.corridorInteriorMask *
+                                       (1.0 - detail::evaluateHermiteSmoothStep(0.05, 0.30, point.poolWaterMask));
+            detailAmplitudeOut = static_cast<float>(landDetailScale * curtainGate);
+        }
         return point.reliefMeters;
     }
     case ArchetypeIdentifier::HumusCanopyFloor: {
@@ -132,11 +148,13 @@ void storeCachedPointSample(ArchetypeCachedPointSample* cachedPointOut, Archetyp
         const auto point =
             detail::evaluateHumusCanopyFloorPoint(unitDirection, worldContext, safeFilterWidthMeters, basis, frames);
         storeCachedPointSample(cachedPointOut, identifier, safeFilterWidthMeters, point);
-        const double streamExclusion = 1.0 - detail::evaluateHermiteSmoothStep(0.02, 0.25, point.streamWaterMask);
-        const double bankGate =
-            streamExclusion * std::max(detail::evaluateHermiteSmoothStep(0.14, 0.56, point.cutBankWallMask),
-                                       detail::evaluateHermiteSmoothStep(0.12, 0.56, point.moundSlumpMask));
-        detailAmplitudeOut = static_cast<float>(landDetailScale * bankGate);
+        if (landDetailScale > 0.0) {
+            const double streamExclusion = 1.0 - detail::evaluateHermiteSmoothStep(0.02, 0.25, point.streamWaterMask);
+            const double bankGate =
+                streamExclusion * std::max(detail::evaluateHermiteSmoothStep(0.14, 0.56, point.cutBankWallMask),
+                                           detail::evaluateHermiteSmoothStep(0.12, 0.56, point.moundSlumpMask));
+            detailAmplitudeOut = static_cast<float>(landDetailScale * bankGate);
+        }
         return point.reliefMeters;
     }
     case ArchetypeIdentifier::BolideImpactField: {
@@ -145,12 +163,14 @@ void storeCachedPointSample(ArchetypeCachedPointSample* cachedPointOut, Archetyp
         const auto point =
             detail::evaluateBolideImpactPoint(unitDirection, worldContext, safeFilterWidthMeters, frames);
         storeCachedPointSample(cachedPointOut, identifier, safeFilterWidthMeters, point);
-        const double scarpGate =
-            std::max({detail::evaluateHermiteSmoothStep(0.24, 0.72, point.rimScarpMask),
-                      detail::evaluateHermiteSmoothStep(0.22, 0.68, point.centralUpliftMask),
-                      0.65 * detail::evaluateHermiteSmoothStep(0.45, 0.85, point.radialRidgeCrestMask)}) *
-            (1.0 - 0.85 * point.craterFloorMask);
-        detailAmplitudeOut = static_cast<float>(landDetailScale * scarpGate);
+        if (landDetailScale > 0.0) {
+            const double scarpGate =
+                std::max({detail::evaluateHermiteSmoothStep(0.24, 0.72, point.rimScarpMask),
+                          detail::evaluateHermiteSmoothStep(0.22, 0.68, point.centralUpliftMask),
+                          0.65 * detail::evaluateHermiteSmoothStep(0.45, 0.85, point.radialRidgeCrestMask)}) *
+                (1.0 - 0.85 * point.craterFloorMask);
+            detailAmplitudeOut = static_cast<float>(landDetailScale * scarpGate);
+        }
         return point.reliefMeters;
     }
     }
@@ -178,8 +198,7 @@ ArchetypeLandCornerElevationSample evaluateArchetypeLandCornerElevationSample(
     const double safeFilter = detail::sanitizeNonNegativeDouble(horizontalFilterWidthMeters);
     const double safeBudget = detail::sanitizeClampedUnitDouble(clampedDetailBudget);
     const double baseElevation = detail::sanitizeFiniteDouble(worldContext.elevationMeters, 0.0);
-    ArchetypeCachedPointSample localMacroPointSample{};
-    ArchetypeCachedPointSample* primaryPointSink = cachedPointOut != nullptr ? cachedPointOut : &localMacroPointSample;
+    const double threeDimensionalGate = detail::evaluateThreeDimensionalFilterGate(safeFilter);
     double reliefSum = 0.0;
     float amplitudeSum = 0.0f;
     for (const ArchetypeIdentifier identifier : orderedArchetypeIdentifiers) {
@@ -192,7 +211,7 @@ ArchetypeLandCornerElevationSample evaluateArchetypeLandCornerElevationSample(
         }
         float channelAmplitude = 0.0f;
         ArchetypeCachedPointSample* channelCache =
-            (identifier == regionalWeights.primaryIdentifier) ? primaryPointSink : nullptr;
+            (cachedPointOut != nullptr && identifier == regionalWeights.primaryIdentifier) ? cachedPointOut : nullptr;
         const double channelRelief =
             evaluateSingleArchetypeMacroReliefMeters(identifier, unitDirection, worldContext, safeBudget, safeFilter,
                                                      channelAmplitude, channelCache, multiscaleContext);
@@ -211,22 +230,32 @@ ArchetypeLandCornerElevationSample evaluateArchetypeLandCornerElevationSample(
     const double solidBedElevationMeters =
         baseElevation + reliefSum + depositedMeters + preservedImpactBasinDeltaMeters;
     float threeDimensionalDetailAmplitudeMeters = std::max(0.0f, amplitudeSum);
-    const ResolvedGeologicalStackRecipe resolved =
-        resolveArchetypeGeologicalStackRecipe(regionalWeights.primaryIdentifier, worldContext, regionalWeights);
-    if (resolved.active && resolved.activeWeight > 1.0e-5f) {
-        const GeologicalColumnMacroCoupling macroCoupling =
-            detail::extractGeologicalColumnMacroCoupling(*primaryPointSink, solidBedElevationMeters, baseElevation);
-        const double stackOverhangAmplitudeMeters =
-            (detail::sanitizeNonNegativeDouble(resolved.recipe.hardLedgeProtrusionMeters) +
-             detail::sanitizeNonNegativeDouble(resolved.recipe.softLayerRecessDepthMeters) +
-             detail::sanitizeNonNegativeDouble(resolved.recipe.precipitateTerraceLipOverhangMeters)) *
-            detail::evaluateThreeDimensionalFilterGate(safeFilter) * static_cast<double>(resolved.activeWeight);
-        threeDimensionalDetailAmplitudeMeters = std::max(
-            threeDimensionalDetailAmplitudeMeters, static_cast<float>(std::max(0.0, stackOverhangAmplitudeMeters)));
-        if (cachedPointOut != nullptr) {
+    if (threeDimensionalGate > 0.0) {
+        const ResolvedGeologicalStackRecipe resolved =
+            resolveArchetypeGeologicalStackRecipe(regionalWeights.primaryIdentifier, worldContext, regionalWeights);
+        if (resolved.active && resolved.activeWeight > 1.0e-5f) {
+            const double stackOverhangAmplitudeMeters =
+                (detail::sanitizeNonNegativeDouble(resolved.recipe.hardLedgeProtrusionMeters) +
+                 detail::sanitizeNonNegativeDouble(resolved.recipe.softLayerRecessDepthMeters) +
+                 detail::sanitizeNonNegativeDouble(resolved.recipe.precipitateTerraceLipOverhangMeters)) *
+                threeDimensionalGate * static_cast<double>(resolved.activeWeight);
+            threeDimensionalDetailAmplitudeMeters = std::max(
+                threeDimensionalDetailAmplitudeMeters, static_cast<float>(std::max(0.0, stackOverhangAmplitudeMeters)));
+            if (cachedPointOut != nullptr) {
+                cachedPointOut->hasGeologicalFieldSample = true;
+                cachedPointOut->geologicalStackWeight = resolved.activeWeight;
+                cachedPointOut->geologicalColumnMacroCoupling = detail::extractGeologicalColumnMacroCoupling(
+                    *cachedPointOut, solidBedElevationMeters, baseElevation);
+            }
+        }
+    } else if (cachedPointOut != nullptr) {
+        const float activeWeight = resolveArchetypeGeologicalStackActiveWeight(regionalWeights.primaryIdentifier,
+                                                                               worldContext, regionalWeights);
+        if (activeWeight > 1.0e-5f) {
             cachedPointOut->hasGeologicalFieldSample = true;
-            cachedPointOut->geologicalStackWeight = resolved.activeWeight;
-            cachedPointOut->geologicalColumnMacroCoupling = macroCoupling;
+            cachedPointOut->geologicalStackWeight = activeWeight;
+            cachedPointOut->geologicalColumnMacroCoupling =
+                detail::extractGeologicalColumnMacroCoupling(*cachedPointOut, solidBedElevationMeters, baseElevation);
         }
     }
     return ArchetypeLandCornerElevationSample{

@@ -89,16 +89,16 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     // double-blend and adaptive terrain + visibility resolve recover exact pre-Meso height with ZERO texture fetches!
     const float appliedDeltaMeters = mesoDeltaMeters * blendWeight;
     const float appliedSlopeDelta = mesoDeltaSlopeMagnitude * blendWeight;
-    const float previousAppliedDeltaMeters = cell.mesoElevationAndReserved.x;
-    const float previousAppliedSlopeDelta = cell.mesoElevationAndReserved.y;
+    const float previousAppliedDeltaMeters = cell.mesoElevationAndSlopeDelta.x;
+    const float previousAppliedSlopeDelta = cell.mesoElevationAndSlopeDelta.y;
     const float incrementalDeltaMeters = appliedDeltaMeters - previousAppliedDeltaMeters;
     const float updatedSolidBedMeters = cell.elevationAndWater.x + incrementalDeltaMeters;
     const float updatedSlopeGradient = max(cell.elevationAndWater.w - previousAppliedSlopeDelta, 0.0) + appliedSlopeDelta;
     cell.elevationAndWater.x = updatedSolidBedMeters;
     cell.elevationAndWater.y += incrementalDeltaMeters;
     cell.elevationAndWater.w = updatedSlopeGradient;
-    cell.mesoElevationAndReserved.x = appliedDeltaMeters;
-    cell.mesoElevationAndReserved.y = appliedSlopeDelta;
+    cell.mesoElevationAndSlopeDelta.x = appliedDeltaMeters;
+    cell.mesoElevationAndSlopeDelta.y = appliedSlopeDelta;
 
     const LiveMesoPhysicalMasksSample mesoMasks = sampleLiveMesoPhysicalMasks(
         mesoPrimaryMasksArray, mesoSecondaryMasksArray, mesoTertiaryMasksArray, mesoTilePoolUniforms,

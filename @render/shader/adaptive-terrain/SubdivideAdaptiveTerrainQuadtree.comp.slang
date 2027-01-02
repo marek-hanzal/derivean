@@ -182,10 +182,11 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float deterministicPressureScale =
         (maximumSafeSplitsThisLevel == 0u)
             ? 1.0e6
-            : max(1.0, float(activeInputCount) / max(float(maximumSafeSplitsThisLevel) * 0.72, 1.0));
+            : max(1.0, float(activeInputCount) / max(float(maximumSafeSplitsThisLevel) * 0.90, 1.0));
     const float centerDistanceMeters = max(length(centerEyeRelative) - halfEdgeMeters * 1.15, 1.0);
     const float focalLengthPixels = max(subdivideUniforms.projectionAndErrorThresholds.x, 100.0);
-    const float targetPatchPixels = max(subdivideUniforms.projectionAndErrorThresholds.y, 8.0) * deterministicPressureScale;
+    const float baseTargetPatchPixels = max(subdivideUniforms.projectionAndErrorThresholds.y, 8.0);
+    const float targetPatchPixels = baseTargetPatchPixels * deterministicPressureScale;
     const float projectedEdgePixels = (edgeMeters * focalLengthPixels) / centerDistanceMeters;
 
     const float slopeRatio = elevationRangeMeters / max(edgeMeters, 4.0);
@@ -195,24 +196,47 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float projectedGeometricErrorPixels = (geometricErrorMeters * focalLengthPixels) / centerDistanceMeters;
     const float maximumGeometricErrorPixels = adaptiveTerrainMaximumGeometricErrorPixels * deterministicPressureScale;
 
+    // Prevent coarse horizon rings (Rings 6..8, >= 6.1 km) from burning thousands of leaves over-tessellating bilinear
+    // planes beyond 2x Nyquist, and prevent mid-range Rings 3..5 from wasting L15 0.5 m splits beyond 4x Nyquist of
+    // their underlying clipmap + Live Meso height lattice, while preserving near-field detail and <= 0.5 px sagitta.
+    const float2 closestPointToObserver = clamp(
+        subdivideUniforms.observerChartAndAltitude.xy, originMeters, originMeters + float2(edgeMeters, edgeMeters));
+    const SparseSdfToroidalCornerQuery nearestCorners =
+        resolveToroidalClipmapCorners(gridUniforms, closestPointToObserver);
+    const float rawRingSpacingMeters = max(gridUniforms.clipmapRingOriginsAndSpacing[nearestCorners.ringIndex].z, 0.5);
+    float underlyingDataSpacingMeters =
+        (nearestCorners.ringIndex >= 3u && nearestCorners.ringIndex <= 4u) ? (0.5 * rawRingSpacingMeters)
+                                                                           : rawRingSpacingMeters;
+    if (mesoTilePoolUniforms.blendWidthsSpacingAndActive.w > 0.5 && nearestCorners.ringIndex <= 5u) {
+        underlyingDataSpacingMeters =
+            min(underlyingDataSpacingMeters, max(mesoTilePoolUniforms.blendWidthsSpacingAndActive.z, 2.0));
+    }
+    const float projectedCurvatureSagittaPixels = (curvatureSagittaMeters * focalLengthPixels) / centerDistanceMeters;
+    const float oversampleRatio = (nearestCorners.ringIndex <= 5u) ? 0.25 : 0.5;
+    const bool oversampledFarData =
+        (nearestCorners.ringIndex >= 3u) && (spacingHintMeters <= underlyingDataSpacingMeters * oversampleRatio) &&
+        (projectedCurvatureSagittaPixels <= adaptiveTerrainMaximumGeometricErrorPixels);
+
     // Occluded in-frustum patches within shadow-caster range stay in leafPatchNodes capped at shadow-caster level <= 7
     // (matching out-of-frustum shadow casters) so Virtual Shadow Maps never drop shadows behind foreground ridges.
     const bool wantsSplit =
         (maximumSafeSplitsThisLevel > 0u) &&
         ((insideCameraFrustum && !occludedByHiZ)
              ? ((currentLevel < maximumLevel) &&
-                (containsObserver || (projectedEdgePixels * reliefPriorityFactor > targetPatchPixels) ||
-                 (projectedGeometricErrorPixels > maximumGeometricErrorPixels)))
+                (containsObserver ||
+                 (!oversampledFarData &&
+                  ((projectedEdgePixels * reliefPriorityFactor > targetPatchPixels) ||
+                   (projectedGeometricErrorPixels > maximumGeometricErrorPixels)))))
              : (keepForShadowCaster && currentLevel < 7u && currentLevel < maximumLevel));
 
-    // Continuous parent-grid geomorph weight: 1.0 at the parent split threshold (metric <= 0.50) gliding smoothly to
-    // 0.0 by metric >= 0.76 so every split/merge is C^0 seamless; observer-containing and shadow-only leaves stay 0.0.
-    const float screenSubdivisionRatio = (projectedEdgePixels * reliefPriorityFactor) / max(targetPatchPixels, 1.0);
-    const float geometricErrorRatio = projectedGeometricErrorPixels / max(maximumGeometricErrorPixels, 1.0e-4);
-    const float subdivisionMetric = max(screenSubdivisionRatio, geometricErrorRatio);
+    // Continuous parent-grid geomorph weight evaluated strictly from pressure-free local screen/geometric metrics so
+    // distant frustum/budget fluctuations never pump foreground steep-relief vertices toward their coarse parent grid.
+    const float localScreenSubdivisionRatio = (projectedEdgePixels * reliefPriorityFactor) / baseTargetPatchPixels;
+    const float localGeometricErrorRatio = projectedGeometricErrorPixels / adaptiveTerrainMaximumGeometricErrorPixels;
+    const float localSubdivisionMetric = max(localScreenSubdivisionRatio, localGeometricErrorRatio);
     const float morphToParentFactor = (containsObserver || (currentLevel == 0u) || !insideCameraFrustum || occludedByHiZ)
                                           ? 0.0
-                                          : (1.0 - smoothstep(0.50, 0.76, subdivisionMetric));
+                                          : (1.0 - smoothstep(0.50, 0.76, localSubdivisionMetric));
     const uint quantizedMorph = uint(round(saturate(morphToParentFactor) * 255.0)) & 0xFFu;
     const uint decisionCode =
         wantsSplit ? (containsObserver ? adaptiveTerrainDecisionPrioritySplit : adaptiveTerrainDecisionNormalSplit)

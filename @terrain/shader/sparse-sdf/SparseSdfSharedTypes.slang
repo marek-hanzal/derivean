@@ -82,7 +82,9 @@ struct GpuColumnContextCell {
     uint packedMetadata;
     float clipmapSurfaceElevationMeters;
     float clipmapSkinTemperatureKelvin;
-    float4 mesoElevationAndReserved;
+    float2 mesoElevationAndSlopeDelta;
+    uint packedSubcellResidualsEastSouth;
+    uint packedSubcellResidualCenterAndReserved;
 };
 
 // Matches C++ GpuGeologicalStackRecipe (240 bytes, 15 x 16B std140).

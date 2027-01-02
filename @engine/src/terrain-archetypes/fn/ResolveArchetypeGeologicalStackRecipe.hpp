@@ -65,6 +65,41 @@ namespace detail {
 
 } // namespace detail
 
+// Fast active-weight query matching resolveArchetypeGeologicalStackRecipe(...).activeWeight bit-for-bit without
+// constructing or blending GeologicalStackRecipe payloads when only macro-coupling activation is required.
+[[nodiscard]] inline float resolveArchetypeGeologicalStackActiveWeight(
+    ArchetypeIdentifier primaryIdentifier, const WorldArchetypeContext& worldContext,
+    const RegionalArchetypeWeights& regionalWeights) noexcept {
+    if (worldContext.hasGeologicalStackRecipeOverride && worldContext.geologicalStackRecipeOverride != nullptr) {
+        const float overrideWeight =
+            regionalWeights.isFallback
+                ? 1.0f
+                : std::clamp(regionalWeights.weights[archetypeIdentifierIndex(primaryIdentifier)], 0.0f, 1.0f);
+        return overrideWeight > 1.0e-5f ? overrideWeight : 1.0f;
+    }
+    if (regionalWeights.isFallback) {
+        return 0.0f;
+    }
+    const float primaryWeight =
+        std::clamp(regionalWeights.weights[archetypeIdentifierIndex(primaryIdentifier)], 0.0f, 1.0f);
+    if (primaryWeight >= 0.999f) {
+        const RegionalArchetypeComposition& composition = lookupRegionalArchetypeComposition(primaryIdentifier);
+        return (composition.isLandVolumeStackArchetype && composition.baseGeologicalStackRecipe != nullptr) ? 1.0f
+                                                                                                            : 0.0f;
+    }
+    double totalLandWeight = 0.0;
+    for (const RegionalArchetypeComposition& composition : regionalArchetypeCompositionTable) {
+        if (!composition.isLandVolumeStackArchetype || composition.baseGeologicalStackRecipe == nullptr) {
+            continue;
+        }
+        const float candidateWeight = regionalWeights.weights[archetypeIdentifierIndex(composition.identifier)];
+        if (std::isfinite(candidateWeight) && candidateWeight > 1.0e-5f) {
+            totalLandWeight += static_cast<double>(candidateWeight);
+        }
+    }
+    return totalLandWeight > 1.0e-5 ? static_cast<float>(std::clamp(totalLandWeight, 0.0, 1.0)) : 0.0f;
+}
+
 // Data-driven resolver mapping regional land archetype weights and world column state to a smoothly blended 3D
 // Geological VolumeStack recipe. Keeps activeWeight = totalLandVolumeStackWeight across land-to-land transitions so
 // mixed land boundaries remain 100% VolumeStack with continuous parameter interpolation.

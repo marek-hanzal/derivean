@@ -23,7 +23,7 @@ void loadTerrainClipmapElevationSlopeAndFlags(ColumnContextClipmapBuffer columnC
     solidBedElevationOut = elevationAndWater.x;
     slopeOut = elevationAndWater.w;
     packedMetadataOut = columnContextClipmap[cellIndex].packedMetadata;
-    appliedMesoDeltaOut = columnContextClipmap[cellIndex].mesoElevationAndReserved.x;
+    appliedMesoDeltaOut = columnContextClipmap[cellIndex].mesoElevationAndSlopeDelta.x;
 #endif
 }
 
@@ -76,7 +76,9 @@ float sampleClipmapSolidElevationForCorners(ColumnContextClipmapBuffer columnCon
     // Two-scale high-resolution Meso reconstruction across ALL rings (0..8) with per-corner override decoupling:
     // each non-override corner subtracts its own stored appliedMesoDeltaMeters independently of neighbor corners,
     // and the hardware-bilinear 2048x2048 (5.88 m/texel) zero-mean Meso delta is weighted by (1 - overrideWeight)
-    // and damped smoothly above vertexSpacingMeters so coarse meshes never alias sub-vertex Meso relief.
+    // and damped smoothly as a single-valued function of horizontal distance from the observer (matching the range
+    // where adaptive vertex spacing exceeds 5.88..24 m) so adjacent patches at different quadtree levels or morph
+    // factors evaluate bit-identical elevations on every shared edge (0.000 m Meso seam step).
     float fineMesoDeltaMeters = 0.0;
     if (mesoTilePoolUniforms.blendWidthsSpacingAndActive.w > 0.5) {
         if (override00 < 0.5) {
@@ -91,7 +93,9 @@ float sampleClipmapSolidElevationForCorners(ColumnContextClipmapBuffer columnCon
         if (override11 < 0.5) {
             elevation11 -= mesoDelta11;
         }
-        const float mesoFrequencyWeight = 1.0 - smoothstep(5.88, 24.0, vertexSpacingMeters);
+        const float observerHorizontalDistanceMeters =
+            length(chartPositionMeters - gridUniforms.observerChartAndElapsedSeconds.xz);
+        const float mesoFrequencyWeight = 1.0 - smoothstep(1400.0, 5600.0, observerHorizontalDistanceMeters);
         const float combinedMesoWeight = (1.0 - overrideWeight) * mesoFrequencyWeight;
         if (combinedMesoWeight > 1.0e-5) {
             float centerBlendWeight = 0.0;
@@ -103,8 +107,9 @@ float sampleClipmapSolidElevationForCorners(ColumnContextClipmapBuffer columnCon
     }
 
     slopeOut = slope00 * weight00 + slope10 * weight10 + slope01 * weight01 + slope11 * weight11;
-    return elevation00 * weight00 + elevation10 * weight10 + elevation01 * weight01 + elevation11 * weight11 +
-           fineMesoDeltaMeters;
+    const float reconstructedBaseElevation = evaluateSubcellClipmapElevationMeters(
+        columnContextClipmap, corners, elevation00, elevation10, elevation01, elevation11, 1.0 - overrideWeight);
+    return reconstructedBaseElevation + fineMesoDeltaMeters;
 }
 
 float sampleTerrainMeshletSolidElevationMeters(ColumnContextClipmapBuffer columnContextClipmap,

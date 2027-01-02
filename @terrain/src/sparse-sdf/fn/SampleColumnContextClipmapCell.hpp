@@ -4,6 +4,7 @@
 #include "sparse-sdf/schema/BaselineColumnFluidState.hpp"
 #include "sparse-sdf/schema/CachedVoronoiColumnStratigraphyHot.hpp"
 #include "sparse-sdf/schema/GpuColumnContextCell.hpp"
+#include "sparse-sdf/schema/SubcellSamplingContext.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "terrain-archetypes/schema/DirectColumnTriangleCache.hpp"
@@ -24,6 +25,7 @@ struct EvaluatedColumnContextSample {
     std::int32_t cachedStratigraphyColumnIndex = -1;
     bool skipRecipeAndStratigraphy = false;
     bool hasActiveRecipe = false;
+    bool isPureSubmergedOcean = false;
 };
 
 [[nodiscard]] EvaluatedColumnContextSample sampleColumnContextClipmapCell(
@@ -34,7 +36,8 @@ struct EvaluatedColumnContextSample {
     engine::terrainArchetypes::DirectColumnTriangleCache& triangleCache,
     std::span<const CachedVoronoiColumnStratigraphyHot> cachedStratigraphyByColumn = {},
     bool skipBandARecipeAndStratigraphy = false, BaselineColumnFluidState* baselineFluidOut = nullptr,
-    const engine::surfaceExplorer::LocalSurfaceFlowSnapshot* activeLocalFlowOverlay = nullptr) noexcept;
+    const engine::surfaceExplorer::LocalSurfaceFlowSnapshot* activeLocalFlowOverlay = nullptr,
+    float effectiveElevationSpacingMeters = 0.0f, SubcellSamplingContext* subcellContextOut = nullptr) noexcept;
 
 // Applies the active LocalSurfaceFlowSnapshot (or restores exact pre-localFlow baseline on detach) in-place onto a
 // resident GpuColumnContextCell with zero Delaunay walks, zero archetype evaluations, and zero recipe hashing.

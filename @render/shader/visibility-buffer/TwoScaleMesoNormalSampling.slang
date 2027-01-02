@@ -48,6 +48,25 @@ void sampleLiveMesoWeightedDeltaSlopeAndCurvature(Sampler2DArray elevationDeltaA
     deltaCurvatureOut = clamp((centerDelta - averageNeighbors) / max(stepMeters * stepMeters, 1.0) * 18.0, -1.2, 1.2);
 }
 
+// Evaluates raw pre-Meso sub-cell elevation on a single exact clipmap ring so shading normals and curvature match
+// 2x2 sub-cell geometry identically across Rings 3..4 with zero Ring 2 <-> Ring 3 normal seam.
+float sampleRawSubcellClipmapElevationForExactRing(SparseSdfGridUniforms grid,
+                                                   ColumnContextClipmapBuffer clipmapBuffer,
+                                                   float2 chartEastSouthMeters, uint ringIndex) {
+    const SparseSdfToroidalCornerQuery corners =
+        resolveToroidalClipmapCornersForExactRing(grid, chartEastSouthMeters, ringIndex);
+    const float elevation00 = loadColumnElevationAndSlopeFromBuffer(clipmapBuffer, corners.index00).x -
+                              loadColumnAppliedMesoDeltaMetersFromBuffer(clipmapBuffer, corners.index00);
+    const float elevation10 = loadColumnElevationAndSlopeFromBuffer(clipmapBuffer, corners.index10).x -
+                              loadColumnAppliedMesoDeltaMetersFromBuffer(clipmapBuffer, corners.index10);
+    const float elevation01 = loadColumnElevationAndSlopeFromBuffer(clipmapBuffer, corners.index01).x -
+                              loadColumnAppliedMesoDeltaMetersFromBuffer(clipmapBuffer, corners.index01);
+    const float elevation11 = loadColumnElevationAndSlopeFromBuffer(clipmapBuffer, corners.index11).x -
+                              loadColumnAppliedMesoDeltaMetersFromBuffer(clipmapBuffer, corners.index11);
+    return evaluateSubcellClipmapElevationMeters(
+        clipmapBuffer, corners, elevation00, elevation10, elevation01, elevation11, 1.0);
+}
+
 // Evaluates C^1-continuous quadratic B-spline slope & curvature of raw (pre-Meso) clipmap elevation on one exact ring
 // using each cell's stored appliedMesoDeltaMeters (ZERO Meso texture fetches inside the 3x3 stencil!).
 void sampleRawClipmapQuadraticSlopeAndCurvatureForExactRing(
@@ -57,12 +76,32 @@ void sampleRawClipmapQuadraticSlopeAndCurvatureForExactRing(
     const uint ringSide = max(grid.clipmapDimensionsAndCounts.x, 2u);
     const uint ringCount = clamp(grid.clipmapDimensionsAndCounts.y, 1u, sparseSdfClipmapRingCount);
     const uint clampedRingIndex = min(ringIndex, ringCount - 1u);
+    const float4 ringDescriptor = grid.clipmapRingOriginsAndSpacing[clampedRingIndex];
+    const float cellSpacingMeters = max(ringDescriptor.z, 0.5);
+    if (clampedRingIndex >= 3u && clampedRingIndex <= 4u) {
+        const float stepMeters = 0.5 * cellSpacingMeters;
+        const float centerElevation =
+            sampleRawSubcellClipmapElevationForExactRing(grid, clipmapBuffer, chartEastSouthMeters, clampedRingIndex);
+        const float eastElevation = sampleRawSubcellClipmapElevationForExactRing(
+            grid, clipmapBuffer, chartEastSouthMeters + float2(stepMeters, 0.0), clampedRingIndex);
+        const float westElevation = sampleRawSubcellClipmapElevationForExactRing(
+            grid, clipmapBuffer, chartEastSouthMeters - float2(stepMeters, 0.0), clampedRingIndex);
+        const float southElevation = sampleRawSubcellClipmapElevationForExactRing(
+            grid, clipmapBuffer, chartEastSouthMeters + float2(0.0, stepMeters), clampedRingIndex);
+        const float northElevation = sampleRawSubcellClipmapElevationForExactRing(
+            grid, clipmapBuffer, chartEastSouthMeters - float2(0.0, stepMeters), clampedRingIndex);
+        const float inverseDoubleStep = 0.5 / stepMeters;
+        rawSlopeEastSouthOut = float2((eastElevation - westElevation) * inverseDoubleStep,
+                                      (southElevation - northElevation) * inverseDoubleStep);
+        const float averageNeighbors = 0.25 * (eastElevation + westElevation + southElevation + northElevation);
+        rawCurvatureOut =
+            clamp((centerElevation - averageNeighbors) / max(stepMeters * stepMeters, 1.0) * 2.5, -1.5, 1.5);
+        return;
+    }
     const uint ringCellStride = ringSide * ringSide;
     const uint mask = ringSide - 1u;
     const uint ringBase = clampedRingIndex * ringCellStride;
 
-    const float4 ringDescriptor = grid.clipmapRingOriginsAndSpacing[clampedRingIndex];
-    const float cellSpacingMeters = max(ringDescriptor.z, 0.5);
     const float2 local = (chartEastSouthMeters - ringDescriptor.xy) / cellSpacingMeters;
     const int2 centerCell = clamp(int2(round(local)), int2(1, 1), int2(int(ringSide) - 2, int(ringSide) - 2));
     const float2 fraction = clamp(local - float2(centerCell), float2(-0.5, -0.5), float2(0.5, 0.5));

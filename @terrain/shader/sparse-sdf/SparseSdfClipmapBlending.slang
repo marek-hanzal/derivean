@@ -74,6 +74,11 @@ GpuColumnContextCell blendColumnContextCells(GpuColumnContextCell cell00, GpuCol
     result.clipmapSkinTemperatureKelvin =
         cell00.clipmapSkinTemperatureKelvin * weight00 + cell10.clipmapSkinTemperatureKelvin * weight10 +
         cell01.clipmapSkinTemperatureKelvin * weight01 + cell11.clipmapSkinTemperatureKelvin * weight11;
+    result.mesoElevationAndSlopeDelta =
+        cell00.mesoElevationAndSlopeDelta * weight00 + cell10.mesoElevationAndSlopeDelta * weight10 +
+        cell01.mesoElevationAndSlopeDelta * weight01 + cell11.mesoElevationAndSlopeDelta * weight11;
+    result.packedSubcellResidualsEastSouth = 0u;
+    result.packedSubcellResidualCenterAndReserved = 0u;
     return result;
 }
 
@@ -108,5 +113,9 @@ GpuColumnContextCell lerpColumnContextCells(GpuColumnContextCell fineCell, GpuCo
         lerp(fineCell.clipmapSurfaceElevationMeters, coarseCell.clipmapSurfaceElevationMeters, clampedWeight);
     result.clipmapSkinTemperatureKelvin =
         lerp(fineCell.clipmapSkinTemperatureKelvin, coarseCell.clipmapSkinTemperatureKelvin, clampedWeight);
+    result.mesoElevationAndSlopeDelta =
+        lerp(fineCell.mesoElevationAndSlopeDelta, coarseCell.mesoElevationAndSlopeDelta, clampedWeight);
+    result.packedSubcellResidualsEastSouth = 0u;
+    result.packedSubcellResidualCenterAndReserved = 0u;
     return result;
 }

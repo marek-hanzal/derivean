@@ -1,4 +1,4 @@
-// Cohesive ColumnContextClipmap cell sampler (343 lines): evaluates planetary/synthetic elevation, archetypes,
+// Cohesive ColumnContextClipmap cell sampler (371 lines): evaluates planetary/synthetic elevation, archetypes,
 // geological stack recipe, stratigraphy horizons, surficial cover, fluid state, and tight GPU-matched Band A vertical
 // margins into one 192-byte GPU cell.
 #include "sparse-sdf/fn/SampleColumnContextClipmapCell.hpp"
@@ -23,6 +23,7 @@
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalGeologicalColumnMacroCoupling.hpp"
 #include "terrain-archetypes/fn/InternalLocalFeatureChannels.hpp"
+#include "terrain-archetypes/fn/InternalPreservedImpactBasinRelief.hpp"
 #include "terrain-archetypes/fn/PrepareGeologicalColumnStack.hpp"
 #include "terrain-archetypes/fn/ResolveArchetypeGeologicalStackRecipe.hpp"
 #include "terrain-archetypes/fn/SampleWorldArchetypeContext.hpp"
@@ -44,7 +45,11 @@ EvaluatedColumnContextSample sampleColumnContextClipmapCell(
     engine::terrainArchetypes::DirectColumnTriangleCache& triangleCache,
     std::span<const CachedVoronoiColumnStratigraphyHot> cachedStratigraphyByColumn, bool skipBandARecipeAndStratigraphy,
     BaselineColumnFluidState* baselineFluidOut,
-    const engine::surfaceExplorer::LocalSurfaceFlowSnapshot* activeLocalFlowOverlay) noexcept {
+    const engine::surfaceExplorer::LocalSurfaceFlowSnapshot* activeLocalFlowOverlay,
+    float effectiveElevationSpacingMeters, SubcellSamplingContext* subcellContextOut) noexcept {
+    if (subcellContextOut != nullptr) {
+        *subcellContextOut = SubcellSamplingContext{};
+    }
     using namespace engine::terrainArchetypes;
     constexpr ArchetypeDebugSettings solidSettings{};
     const LiveArchetypeEvents liveEvents{};
@@ -62,17 +67,21 @@ EvaluatedColumnContextSample sampleColumnContextClipmapCell(
     ArchetypeCachedPointSample cachedPoint{};
     double solidBedMeters = context.solidSeabedElevationMeters;
     ResolvedGeologicalStackRecipe resolvedRecipe{};
+    bool pureSubmergedOcean = false;
     if (hasValidPlanetary) {
-        // Sample the mean-preserving band-limited macro envelope at each ring's cell spacing (floored at
-        // canonicalSurfaceBaseElevationFilterWidthMeters = 5.0 m so Rings 0..2 match CPU ground/collision bit-for-bit
-        // while Rings 3..8 eliminate point-sample peak clipping and silhouette growth across approach).
-        const double baseElevationFilterWidthMeters =
-            std::max(canonicalSurfaceBaseElevationFilterWidthMeters, static_cast<double>(cellSpacingMeters));
+        // Sample the mean-preserving band-limited macro envelope at each ring's effective elevation lattice spacing
+        // (floored at canonicalSurfaceBaseElevationFilterWidthMeters = 5.0 m so Rings 0..3 match CPU ground/collision
+        // bit-for-bit while Rings 4..8 eliminate point-sample peak clipping and silhouette growth across approach).
+        const float resolvedElevationSpacingMeters =
+            effectiveElevationSpacingMeters > 0.0f ? effectiveElevationSpacingMeters : cellSpacingMeters;
+        const double baseElevationFilterWidthMeters = std::max(canonicalSurfaceBaseElevationFilterWidthMeters,
+                                                               static_cast<double>(resolvedElevationSpacingMeters));
         const double sanitizedWaterDepthMeters =
             engine::terrainArchetypes::detail::sanitizeNonNegativeDouble(context.waterDepthMeters);
         const double sanitizedBaseElevationMeters =
             engine::terrainArchetypes::detail::sanitizeFiniteDouble(context.elevationMeters, 0.0);
         if (detail::isPureSubmergedLiquidOceanContext(context)) {
+            pureSubmergedOcean = true;
             // Analytically exact LiquidWaterOcean=1.0 state: skips all 14 rotated 3D nonic multiscale potentials,
             // regional scoring, and recipe lookup with 100% bit-exact parity.
             weights.weights.fill(0.0f);
@@ -100,6 +109,24 @@ EvaluatedColumnContextSample sampleColumnContextClipmapCell(
                 stratigraphyState, false, &multiscaleContext);
             if (elevationSample.valid) {
                 solidBedMeters = elevationSample.solidBedElevationMeters;
+                if (subcellContextOut != nullptr) {
+                    const double baseOffsetMeters =
+                        sanitizedBaseElevationMeters +
+                        engine::terrainArchetypes::detail::sanitizeNonNegativeDouble(
+                            context.liveDepositedThicknessMeters) +
+                        engine::terrainArchetypes::detail::evaluatePreservedImpactBasinElevationDeltaMeters(
+                            multiscaleContext.regional.preservedImpactBasinWeight,
+                            multiscaleContext.regional.preservedImpactBasinRadiusMeters,
+                            multiscaleContext.regional.preservedImpactBasinRadialNormalized);
+                    *subcellContextOut = SubcellSamplingContext{
+                        .worldContext = context,
+                        .regionalWeights = weights,
+                        .multiscaleContext = multiscaleContext,
+                        .baseOffsetMeters = baseOffsetMeters,
+                        .cornerReliefMeters = static_cast<float>(solidBedMeters - baseOffsetMeters),
+                        .valid = true,
+                    };
+                }
             }
             if (!skipBandARecipeAndStratigraphy) {
                 resolvedRecipe =
@@ -110,6 +137,7 @@ EvaluatedColumnContextSample sampleColumnContextClipmapCell(
 
     EvaluatedColumnContextSample output{};
     output.skipRecipeAndStratigraphy = skipBandARecipeAndStratigraphy;
+    output.isPureSubmergedOcean = pureSubmergedOcean;
     const SharedColumnHorizonProfile* activeHorizonsPointer = nullptr;
     if (hasValidPlanetary && context.columnIndex < cachedStratigraphyByColumn.size()) {
         if (cachedStratigraphyByColumn[context.columnIndex].valid) {

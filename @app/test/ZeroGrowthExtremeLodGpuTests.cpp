@@ -6,6 +6,7 @@
 #include "GpuContractTests.hpp"
 
 #include "GpuMeshletsHiZFluidTestHelpers.hpp"
+#include "SteepReliefMotionStabilityCheck.hpp"
 #include "SurfaceLightingFixtures.hpp"
 #include "TemporalSuperResolutionTestHelpers.hpp"
 #include "ZeroGrowthExtremeLodProbeHelpers.hpp"
@@ -167,7 +168,28 @@ bool verifyZeroGrowthExtremeLodGpu(render::device::GraphicsDevice& graphicsDevic
     offscreenTarget.release();
     renderer.release();
     skyTextures.release();
-    return passed;
+
+    const SteepReliefStabilitySummary liveVelocity1440 =
+        runSeed597SteepReliefFlightStabilityCheck(graphicsDevice, 1440U, 900U, false, "liveVelocity-1440x900");
+    const SteepReliefStabilitySummary zeroVelocity1440 =
+        runSeed597SteepReliefFlightStabilityCheck(graphicsDevice, 1440U, 900U, true, "zeroVelocity-1440x900");
+    const SteepReliefStabilitySummary liveVelocityRetina =
+        runSeed597SteepReliefFlightStabilityCheck(graphicsDevice, 2560U, 1600U, false, "liveVelocity-2560x1600");
+    const double velocityWhiplashDifferenceMeters =
+        std::abs(liveVelocity1440.maximumNearMidClipmapDriftMeters -
+                 zeroVelocity1440.maximumNearMidClipmapDriftMeters) +
+        std::abs(liveVelocity1440.maximumTriangleSummitDriftMeters - zeroVelocity1440.maximumTriangleSummitDriftMeters);
+    const auto checkRunStable = [](const SteepReliefStabilitySummary& metrics) noexcept -> bool {
+        return metrics.valid && metrics.maximumRingTwoToThreeBoundaryDifferenceMeters <= 0.05 &&
+               metrics.maximumNearMidSummitClipmapDriftMeters <= 0.50 &&
+               metrics.maximumNearMidClipmapDriftMeters <= 2.50 && metrics.maximumTriangleSummitDriftMeters <= 0.80 &&
+               metrics.maximumCrossSectionPeakDriftMeters <= 1.00 &&
+               metrics.maximumCrossSectionWidthDriftMeters <= 1.00 && metrics.maximumSteepWallMorphFactor <= 0.05;
+    };
+    const bool steepReliefStabilityPassed = checkRunStable(liveVelocity1440) && checkRunStable(zeroVelocity1440) &&
+                                            checkRunStable(liveVelocityRetina) &&
+                                            velocityWhiplashDifferenceMeters <= 0.01;
+    return passed && steepReliefStabilityPassed;
 }
 
 } // namespace derivean::application::test

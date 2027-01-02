@@ -84,8 +84,27 @@ inline constexpr std::uint32_t sparseSdfClipmapTotalEnvelopeTileCount =
 inline constexpr std::uint32_t sparseSdfClipmapTransferBufferBytes = 3U * 1024U * 1024U;
 inline constexpr std::uint32_t sparseSdfGridUniformTransferBufferBytes = 512U;
 inline constexpr std::array<float, sparseSdfClipmapRingCount> sparseSdfClipmapRingCellSpacingsMeters{
-    0.5f, 2.0f, 5.0f, 14.0f, 32.0f, 96.0f, 384.0f, 2048.0f, 16384.0f,
+    0.5f, 2.0f, 5.0f, 10.0f, 20.0f, 96.0f, 384.0f, 2048.0f, 16384.0f,
 };
+
+// Mid-range Rings 3..4 (10 m -> 5 m effective, 20 m -> 10 m effective; 0..1,280 m) pack 2x2 sub-cell elevation
+// midpoint residuals into the trailing 8 bytes of each 192-byte GpuColumnContextCell (0 B extra VRAM), making Ring 2
+// (5 m) <-> Ring 3 (5 m effective) a 0.000 m exact lattice handoff and eliminating mid-range steep-cliff pulsing.
+inline constexpr std::uint32_t sparseSdfSubcellElevationFirstRingIndex = 3U;
+inline constexpr std::uint32_t sparseSdfSubcellElevationRingCount = 2U;
+inline constexpr std::uint32_t sparseSdfSubcellElevationCellCount =
+    sparseSdfSubcellElevationRingCount * sparseSdfClipmapCellsPerRing;
+
+[[nodiscard]] constexpr bool clipmapRingUsesSubcellElevation(std::uint32_t ringIndex) noexcept {
+    return ringIndex >= sparseSdfSubcellElevationFirstRingIndex &&
+           ringIndex < sparseSdfSubcellElevationFirstRingIndex + sparseSdfSubcellElevationRingCount;
+}
+
+[[nodiscard]] constexpr float clipmapRingEffectiveElevationSpacingMeters(std::uint32_t ringIndex) noexcept {
+    const float cellSpacingMeters =
+        ringIndex < sparseSdfClipmapRingCount ? sparseSdfClipmapRingCellSpacingsMeters[ringIndex] : 16384.0f;
+    return clipmapRingUsesSubcellElevation(ringIndex) ? (0.5f * cellSpacingMeters) : cellSpacingMeters;
+}
 
 // Dual 512-slot ping-pong epochs fit within the 10-bit (0..1023) packedMetadata indices so preserved outer clipmap
 // rings keep valid table indices across same-planet chart re-anchors while newly rebuilt rings get 512 fresh slots.

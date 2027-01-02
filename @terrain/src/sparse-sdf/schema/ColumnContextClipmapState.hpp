@@ -13,6 +13,7 @@
 #include "sparse-sdf/schema/GpuColumnStratigraphyRecord.hpp"
 #include "sparse-sdf/schema/GpuGeologicalStackRecipe.hpp"
 #include "sparse-sdf/schema/OpenAddressedInternSlot.hpp"
+#include "sparse-sdf/schema/SubcellRawElevationTriple.hpp"
 #include "sparse-sdf/schema/ToroidalClipmapRingState.hpp"
 
 #include <array>
@@ -32,6 +33,7 @@ struct ColumnContextClipmapState {
     std::array<std::uint32_t, sparseSdfClipmapRingCount> ringMatterClassMasks{};
     std::uint32_t activeMatterClassMask = 0U;
     std::vector<GpuColumnContextCell> cpuCells;
+    std::vector<SubcellRawElevationTriple> ringSubcellRawElevations;
     std::vector<ColumnContextSpatialEnvelopeTile> mortonEnvelopeTiles;
     std::vector<BaselineColumnFluidState> baselineFluidCells;
     std::vector<GpuGeologicalStackRecipe> gpuRecipes;

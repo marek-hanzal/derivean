@@ -1,4 +1,4 @@
-// Cohesive unified 9-ring toroidal 2D ColumnContextClipmap bilinear sampler (363 lines) with 8-cell C^1 cross-ring
+// Cohesive unified 9-ring toroidal 2D ColumnContextClipmap bilinear sampler (370 lines) with 8-cell C^1 cross-ring
 // boundary blending, slim field-by-field loads, shared Band A<->B macro-normal/curvature sampling, and terrace step
 // profile lookup shared across Band A/B/C, collision bubble, fluid, and surfels.
 #pragma once
@@ -129,9 +129,11 @@ float loadColumnAppliedMesoDeltaMetersFromBuffer(ColumnContextClipmapBuffer clip
 #ifdef DERIVEAN_DXIL
     return asfloat(clipmapBuffer.Load(cellIndex * sparseSdfColumnContextCellByteStride + 176u));
 #else
-    return clipmapBuffer[cellIndex].mesoElevationAndReserved.x;
+    return clipmapBuffer[cellIndex].mesoElevationAndSlopeDelta.x;
 #endif
 }
+
+#include "sparse-sdf/SparseSdfSubcellElevation.slang"
 
 float4 loadColumnFloat4Field(ColumnContextClipmapBuffer clipmapBuffer, uint cellIndex, uint byteOffset) {
 #ifdef DERIVEAN_DXIL
@@ -251,10 +253,15 @@ float2 blendColumnElevationAndSlopeCorners(ColumnContextClipmapBuffer clipmapBuf
     const float weight10 = corners.bilinearFraction.x * (1.0 - corners.bilinearFraction.y);
     const float weight01 = (1.0 - corners.bilinearFraction.x) * corners.bilinearFraction.y;
     const float weight11 = corners.bilinearFraction.x * corners.bilinearFraction.y;
-    return loadColumnElevationAndSlopeFromBuffer(clipmapBuffer, corners.index00) * weight00 +
-           loadColumnElevationAndSlopeFromBuffer(clipmapBuffer, corners.index10) * weight10 +
-           loadColumnElevationAndSlopeFromBuffer(clipmapBuffer, corners.index01) * weight01 +
-           loadColumnElevationAndSlopeFromBuffer(clipmapBuffer, corners.index11) * weight11;
+    const float2 sample00 = loadColumnElevationAndSlopeFromBuffer(clipmapBuffer, corners.index00);
+    const float2 sample10 = loadColumnElevationAndSlopeFromBuffer(clipmapBuffer, corners.index10);
+    const float2 sample01 = loadColumnElevationAndSlopeFromBuffer(clipmapBuffer, corners.index01);
+    const float2 sample11 = loadColumnElevationAndSlopeFromBuffer(clipmapBuffer, corners.index11);
+    const float elevationMeters = evaluateSubcellClipmapElevationMeters(
+        clipmapBuffer, corners, sample00.x, sample10.x, sample01.x, sample11.x, 1.0);
+    const float slopeGradient =
+        sample00.y * weight00 + sample10.y * weight10 + sample01.y * weight01 + sample11.y * weight11;
+    return float2(elevationMeters, slopeGradient);
 }
 
 float2 sampleColumnElevationAndSlope(SparseSdfGridUniforms grid, ColumnContextClipmapBuffer clipmapBuffer,

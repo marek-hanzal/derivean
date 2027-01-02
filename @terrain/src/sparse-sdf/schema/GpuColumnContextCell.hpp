@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <glm/vec2.hpp>
 #include <glm/vec4.hpp>
 
 namespace derivean::terrain::sparseSdf {
@@ -32,8 +33,12 @@ struct alignas(16) GpuColumnContextCell {
     std::uint32_t packedMetadata = 0U;
     float clipmapSurfaceElevationMeters = 0.0f;
     float clipmapSkinTemperatureKelvin = 288.15f;
-    // x = appliedMesoDeltaMeters baked into elevationAndWater.x/.y, y = appliedMesoSlopeDelta baked into .w, zw = 0.
-    glm::vec4 mesoElevationAndReserved{0.0f, 0.0f, 0.0f, 0.0f};
+    // x = appliedMesoDeltaMeters baked into elevationAndWater.x/.y, y = appliedMesoSlopeDelta baked into .w.
+    glm::vec2 mesoElevationAndSlopeDelta{0.0f, 0.0f};
+    // Packed IEEE-754 binary16 midpoint residuals [m]: low16 = east (+0.5 cell), high16 = south (+0.5 cell).
+    std::uint32_t packedSubcellResidualsEastSouth = 0U;
+    // Packed IEEE-754 binary16 center residual [m]: low16 = center (+0.5, +0.5 cell), high16 = reserved.
+    std::uint32_t packedSubcellResidualCenterAndReserved = 0U;
 };
 
 static_assert(sizeof(GpuColumnContextCell) == 192U && alignof(GpuColumnContextCell) == 16U);
@@ -47,6 +52,8 @@ static_assert(offsetof(GpuColumnContextCell, packedFluidChannels) == 160U);
 static_assert(offsetof(GpuColumnContextCell, packedMetadata) == 164U);
 static_assert(offsetof(GpuColumnContextCell, clipmapSurfaceElevationMeters) == 168U);
 static_assert(offsetof(GpuColumnContextCell, clipmapSkinTemperatureKelvin) == 172U);
-static_assert(offsetof(GpuColumnContextCell, mesoElevationAndReserved) == 176U);
+static_assert(offsetof(GpuColumnContextCell, mesoElevationAndSlopeDelta) == 176U);
+static_assert(offsetof(GpuColumnContextCell, packedSubcellResidualsEastSouth) == 184U);
+static_assert(offsetof(GpuColumnContextCell, packedSubcellResidualCenterAndReserved) == 188U);
 
 } // namespace derivean::terrain::sparseSdf

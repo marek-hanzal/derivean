@@ -155,6 +155,8 @@ void reprojectPreservedClipmapRing(ColumnContextClipmapState& clipmapState, std:
             const float flowSouth = copiedCell.fluidWaveAndFlow.w;
             copiedCell.fluidWaveAndFlow.z = flowEast * rotateEastToNewEast + flowSouth * rotateSouthToNewEast;
             copiedCell.fluidWaveAndFlow.w = flowEast * rotateEastToNewSouth + flowSouth * rotateSouthToNewSouth;
+            copiedCell.packedSubcellResidualsEastSouth = 0U;
+            copiedCell.packedSubcellResidualCenterAndReserved = 0U;
 
             const std::uint32_t destinationSlot = destinationRowBase + newWrapX;
             const std::uint32_t destinationIntraCell = destinationIntraRow | (newWrapX & 7U);
@@ -177,6 +179,14 @@ void reprojectPreservedClipmapRing(ColumnContextClipmapState& clipmapState, std:
         clipmapState.baselineFluidCells.size() >= ringBase + ringCellCount) {
         for (std::uint32_t slot = ringBase; slot < ringBase + ringCellCount; ++slot) {
             clipmapState.baselineFluidCells[slot].valid = false;
+        }
+    }
+    if (clipmapRingUsesSubcellElevation(ringIndex) &&
+        clipmapState.ringSubcellRawElevations.size() >= sparseSdfSubcellElevationCellCount) {
+        const std::uint32_t subcellOffset =
+            (ringIndex - sparseSdfSubcellElevationFirstRingIndex) * sparseSdfClipmapCellsPerRing;
+        for (std::uint32_t localSlot = 0U; localSlot < ringCellCount; ++localSlot) {
+            clipmapState.ringSubcellRawElevations[subcellOffset + localSlot] = SubcellRawElevationTriple{};
         }
     }
 

@@ -52,7 +52,6 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
     const float morphToParentFactor = saturate((packedLevelAndMorph - patchLevel) * (256.0 / 255.0));
     const float inverseQuadsPerSide = 1.0 / float(gpuTerrainMeshletQuadsPerSide);
     const float vertexSpacingMeters = patchEdgeMeters * inverseQuadsPerSide;
-    const float effectiveMesoSpacingMeters = lerp(vertexSpacingMeters, vertexSpacingMeters * 2.0, morphToParentFactor);
     const uint linearThread = groupThreadIdentifier.y * 8u + groupThreadIdentifier.x;
 
     // Pass 1: Sample all 81 (9x9) surface vertex elevations into groupshared memory from ONE unified height truth.
@@ -66,7 +65,7 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         uint unusedMolten = 0u;
         sharedElevations[vertexSlot] = sampleTerrainMeshletSolidElevationMeters(
             columnContextClipmap, gridUniforms, mesoElevationDeltaArray, mesoTilePoolUniforms, chartPositionMeters,
-            effectiveMesoSpacingMeters, unusedSlope, unusedMolten);
+            vertexSpacingMeters, unusedSlope, unusedMolten);
     }
     GroupMemoryBarrierWithGroupSync();
 

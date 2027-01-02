@@ -18,8 +18,8 @@ float applyZeroMeanSoftClampMeters(float rawZeroMeanDeltaMeters) {
         return rawZeroMeanDeltaMeters;
     }
     const float excessMeters = magnitude - linearThresholdMeters;
-    const float compressedMagnitude =
-        linearThresholdMeters + softHeadroomMeters * tanh(excessMeters / softHeadroomMeters);
+    const float normalizedExcess = min(excessMeters / softHeadroomMeters, 20.0);
+    const float compressedMagnitude = linearThresholdMeters + softHeadroomMeters * tanh(normalizedExcess);
     return (rawZeroMeanDeltaMeters >= 0.0) ? compressedMagnitude : -compressedMagnitude;
 }
 
