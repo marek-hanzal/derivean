@@ -13,13 +13,14 @@ namespace derivean::render::adaptiveTerrain {
 struct AdaptiveTerrainFrameSlot {
     SDL_GPUBuffer* nodeQueueBufferA = nullptr;
     SDL_GPUBuffer* nodeQueueBufferB = nullptr;
+    SDL_GPUBuffer* nodeDecisionsBuffer = nullptr;
     SDL_GPUBuffer* leafPatchNodesBuffer = nullptr;
     SDL_GPUBuffer* quadtreeCountersBuffer = nullptr;
     SDL_GPUBuffer* patchVerticesBuffer = nullptr;
 
     [[nodiscard]] bool isComplete() const noexcept {
-        return nodeQueueBufferA != nullptr && nodeQueueBufferB != nullptr && leafPatchNodesBuffer != nullptr &&
-               quadtreeCountersBuffer != nullptr && patchVerticesBuffer != nullptr;
+        return nodeQueueBufferA != nullptr && nodeQueueBufferB != nullptr && nodeDecisionsBuffer != nullptr &&
+               leafPatchNodesBuffer != nullptr && quadtreeCountersBuffer != nullptr && patchVerticesBuffer != nullptr;
     }
 };
 

@@ -11,7 +11,7 @@ ConstantBuffer<PlanetSurfaceUniforms> uniforms : register(b0, space3);
 ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms : register(b1, space3);
 ConstantBuffer<CascadeShadowShaderUniforms> cascadeShadowUniforms : register(b2, space3);
 #else
-ConstantBuffer<PlanetSurfaceUniforms> uniforms;
-ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms;
-ConstantBuffer<CascadeShadowShaderUniforms> cascadeShadowUniforms;
+[[vk::binding(0, 3)]] ConstantBuffer<PlanetSurfaceUniforms> uniforms;
+[[vk::binding(1, 3)]] ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms;
+[[vk::binding(2, 3)]] ConstantBuffer<CascadeShadowShaderUniforms> cascadeShadowUniforms;
 #endif

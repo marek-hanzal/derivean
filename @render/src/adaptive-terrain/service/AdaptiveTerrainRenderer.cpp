@@ -59,6 +59,7 @@ void AdaptiveTerrainRenderer::releaseBufferResources() noexcept {
     for (AdaptiveTerrainFrameSlot& slot : resources_.frameSlots) {
         releaseBufferIfValid(device_, slot.nodeQueueBufferA);
         releaseBufferIfValid(device_, slot.nodeQueueBufferB);
+        releaseBufferIfValid(device_, slot.nodeDecisionsBuffer);
         releaseBufferIfValid(device_, slot.leafPatchNodesBuffer);
         releaseBufferIfValid(device_, slot.quadtreeCountersBuffer);
         releaseBufferIfValid(device_, slot.patchVerticesBuffer);
@@ -98,6 +99,7 @@ bool AdaptiveTerrainRenderer::ensureResourcesUploaded(SDL_GPUCommandBuffer* comm
         return false;
     }
     const std::uint32_t queueBytes = adaptiveTerrainMaximumQueueNodes * adaptiveTerrainQuadtreeNodeByteSize;
+    const std::uint32_t decisionBytes = adaptiveTerrainMaximumQueueNodes * sizeof(std::uint32_t);
     const std::uint32_t leafBytes = adaptiveTerrainMaximumLeafPatches * adaptiveTerrainQuadtreeNodeByteSize;
     const std::uint32_t counterBytes = adaptiveTerrainCounterWordCount * sizeof(std::uint32_t);
     const std::uint32_t vertexBytes = adaptiveTerrainMaximumLeafPatches *
@@ -111,15 +113,18 @@ bool AdaptiveTerrainRenderer::ensureResourcesUploaded(SDL_GPUCommandBuffer* comm
         releaseBufferResources();
         const SDL_GPUBufferUsageFlags queueUsage =
             SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
+        const SDL_GPUBufferUsageFlags counterUsage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ |
+                                                     SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE |
+                                                     SDL_GPU_BUFFERUSAGE_INDIRECT;
         const SDL_GPUBufferUsageFlags vertexUsage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE |
                                                     SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ |
                                                     SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
         for (AdaptiveTerrainFrameSlot& slot : resources_.frameSlots) {
             slot.nodeQueueBufferA = createStorageBuffer(device_, queueUsage, queueBytes);
             slot.nodeQueueBufferB = createStorageBuffer(device_, queueUsage, queueBytes);
+            slot.nodeDecisionsBuffer = createStorageBuffer(device_, queueUsage, decisionBytes);
             slot.leafPatchNodesBuffer = createStorageBuffer(device_, queueUsage, leafBytes);
-            slot.quadtreeCountersBuffer = createStorageBuffer(
-                device_, SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_BUFFERUSAGE_INDIRECT, counterBytes);
+            slot.quadtreeCountersBuffer = createStorageBuffer(device_, counterUsage, counterBytes);
             slot.patchVerticesBuffer = createStorageBuffer(device_, vertexUsage, vertexBytes);
         }
         resources_.staticPatchIndexBuffer = createStorageBuffer(
@@ -129,7 +134,7 @@ bool AdaptiveTerrainRenderer::ensureResourcesUploaded(SDL_GPUCommandBuffer* comm
             return false;
         }
         const std::size_t bytesPerSlot =
-            static_cast<std::size_t>(queueBytes) * 2U + leafBytes + counterBytes + vertexBytes;
+            static_cast<std::size_t>(queueBytes) * 2U + decisionBytes + leafBytes + counterBytes + vertexBytes;
         resources_.allocatedGpuBytes = bytesPerSlot * adaptiveTerrainFrameSlotCount + index16Bytes;
     }
 

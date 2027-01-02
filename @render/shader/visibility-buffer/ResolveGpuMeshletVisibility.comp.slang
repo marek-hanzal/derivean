@@ -28,22 +28,22 @@ ConstantBuffer<PlanetSurfaceUniforms> surfaceUniforms : register(b1, space2);
 ConstantBuffer<SparseSdfGridUniforms> gridUniforms : register(b2, space2);
 ConstantBuffer<MesoTilePoolUniforms> mesoTilePoolUniforms : register(b3, space2);
 #else
-ConstantBuffer<VisibilityCameraFrameUniforms> cameraFrame;
-ConstantBuffer<PlanetSurfaceUniforms> surfaceUniforms;
-ConstantBuffer<SparseSdfGridUniforms> gridUniforms;
-ConstantBuffer<MesoTilePoolUniforms> mesoTilePoolUniforms;
-Sampler2DArray mesoElevationDeltaArray;
-Sampler2DArray mesoPrimaryMasksArray;
-Sampler2DArray mesoSecondaryMasksArray;
-Sampler2DArray mesoTertiaryMasksArray;
-StructuredBuffer<uint> visibilityDepthBuffer;
-StructuredBuffer<GpuTerrainMeshletVertex> meshletVertices;
-StructuredBuffer<uint> meshletLocalIndices;
-StructuredBuffer<GpuColumnContextCell> columnContextClipmap;
-StructuredBuffer<GpuGeologicalStackRecipe> stackRecipes;
-StructuredBuffer<GpuColumnStratigraphyRecord> stratigraphyRecords;
-RWStructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer;
-Texture2D<uint2> visibilityPayloadTexture;
+[[vk::binding(0, 2)]] ConstantBuffer<VisibilityCameraFrameUniforms> cameraFrame;
+[[vk::binding(1, 2)]] ConstantBuffer<PlanetSurfaceUniforms> surfaceUniforms;
+[[vk::binding(2, 2)]] ConstantBuffer<SparseSdfGridUniforms> gridUniforms;
+[[vk::binding(3, 2)]] ConstantBuffer<MesoTilePoolUniforms> mesoTilePoolUniforms;
+[[vk::binding(0, 0)]] Sampler2DArray mesoElevationDeltaArray;
+[[vk::binding(1, 0)]] Sampler2DArray mesoPrimaryMasksArray;
+[[vk::binding(2, 0)]] Sampler2DArray mesoSecondaryMasksArray;
+[[vk::binding(3, 0)]] Sampler2DArray mesoTertiaryMasksArray;
+[[vk::binding(5, 0)]] StructuredBuffer<uint> visibilityDepthBuffer;
+[[vk::binding(6, 0)]] StructuredBuffer<GpuTerrainMeshletVertex> meshletVertices;
+[[vk::binding(7, 0)]] StructuredBuffer<uint> meshletLocalIndices;
+[[vk::binding(8, 0)]] StructuredBuffer<GpuColumnContextCell> columnContextClipmap;
+[[vk::binding(9, 0)]] StructuredBuffer<GpuGeologicalStackRecipe> stackRecipes;
+[[vk::binding(10, 0)]] StructuredBuffer<GpuColumnStratigraphyRecord> stratigraphyRecords;
+[[vk::binding(0, 1)]] RWStructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer;
+[[vk::binding(4, 0)]] Texture2D<uint2> visibilityPayloadTexture;
 #endif
 
 uint loadMeshletDepthBits(uint pixelLinearIndex) {

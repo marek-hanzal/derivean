@@ -8,6 +8,8 @@
 //    and Clay Mode + Normal Mode 60+ FPS steady flyover verification.
 #include "GpuContractTests.hpp"
 
+#include "AdaptiveTerrainDeterminismCheck.hpp"
+#include "AdaptiveTerrainTriangleCollisionParityCheck.hpp"
 #include "GpuMeshletsHiZFluidTestHelpers.hpp"
 #include "TerrainPolishMetrics.hpp"
 #include "gpu-meshlets/constant/GpuTerrainMeshletConstants.hpp"
@@ -762,12 +764,13 @@ using namespace terrain::meso_evolution;
         collisionParityDeltaMeters = std::abs(collisionSurfaceY - gpuClipmapSolidBedMeters);
     }
 
-    // Measure visual Band A SDF vs Jolt CollisionBubble parity BEFORE the 180 m flyover moves Band A bricks away!
-    const bool bandAActiveAtWalkPose = renderer.sparseSignedDistanceRenderer().isActiveForCurrentFrame();
-    const BrickCollisionParityMetrics visualToCollisionParity =
-        collisionField != nullptr ? measureVisualToCollisionBrickParity(
-                                        graphicsDevice, renderer.sparseSignedDistanceRenderer(), *collisionField)
-                                  : BrickCollisionParityMetrics{};
+    // Measure synthesized Adaptive Terrain GPU triangles vs Jolt CollisionBubble SDF parity directly from GPU readback
+    // BEFORE the 180 m flyover moves the observer away from the walking site!
+    const AdaptiveTerrainTriangleCollisionParityMetrics adaptiveTriangleParity =
+        collisionField != nullptr
+            ? measureAdaptiveTerrainTriangleVsCollisionParity(graphicsDevice, renderer.adaptiveTerrainRenderer(),
+                                                              *collisionField, walkExplorer.chartMeters)
+            : AdaptiveTerrainTriangleCollisionParityMetrics{};
 
     // Measure steady-state progressive flyover frame encode time (8 frames after warm-up at 640x360).
     render::world::PlanetSurfaceDrawOptions flyOptions = normalOptions;
@@ -802,23 +805,30 @@ using namespace terrain::meso_evolution;
     renderer.release();
     skyTextures.release();
 
-    // Verify exact GPU clipmap parity (< 0.05 m), exact 0.0000 m visual Band A SDF vs Jolt CollisionBubble parity,
-    // and bounded solid-bed + mantle height agreement (< 1.25 m).
-    const bool brickParityOk = !bandAActiveAtWalkPose || (visualToCollisionParity.comparedNodeCount >= 8U &&
-                                                          visualToCollisionParity.maximumAbsoluteDeltaMeters <= 0.0005);
+    // Verify exact GPU clipmap parity (< 0.05 m), direct GPU readback parity between synthesized Adaptive Terrain
+    // triangles and Jolt CollisionBubble SDF (< 0.15 m across all 49 footprint probes), and bounded bed agreement.
+    const bool adaptiveTriangleParityOk =
+        adaptiveTriangleParity.indirectCountersValid && adaptiveTriangleParity.allVerticesFinite &&
+        adaptiveTriangleParity.overlappingLeafCount > 0U && adaptiveTriangleParity.totalProbeCount == 49U &&
+        adaptiveTriangleParity.coveredProbeCount == adaptiveTriangleParity.totalProbeCount &&
+        adaptiveTriangleParity.observerLeafEdgeMeters <= 4.05 &&
+        adaptiveTriangleParity.maximumElevationDeltaMeters <= 0.15 &&
+        adaptiveTriangleParity.maximumSignedDistanceAtTriangleMeters <= 0.15;
     const bool passed = normalFrame != nullptr && clayFrame != nullptr && mesoBindings.active &&
                         mesoBindings.cachedValidTileCount == 4U && meshletVramOk && physicalMasksPopulatedAndFinite &&
                         collisionField != nullptr && collisionField->isReady() && clipmapMesoDeltaMeters < 0.05 &&
-                        brickParityOk && collisionParityDeltaMeters < 1.25 &&
+                        adaptiveTriangleParityOk && collisionParityDeltaMeters < 1.25 &&
                         clayVsNormal.meanAbsoluteChannelDifference > 1.0 && meanFlyEncodeMilliseconds < 12.0;
     std::printf("  [live-meso] renderer+collision active=%d tiles=%u masksOk=%d meshletVram=%.1fMiB mesoVram=%.1fMiB "
-                "mesoY=%.2fm cpu64Y=%.2fm(ok=%d) clipmapDelta=%.4fm brickCollParity=%.4fm(n=%u) bedCollDelta=%.3fm "
-                "clayDiff=%.2f flyEncode=%.2fms\n",
+                "mesoY=%.2fm cpu64Y=%.2fm(ok=%d) clipmapDelta=%.4fm triCollMax=%.4fm(sdf=%.4fm,cov=%u/%u,edge=%.1fm) "
+                "bedCollDelta=%.3fm clayDiff=%.2f flyEncode=%.2fms\n",
                 mesoBindings.active ? 1 : 0, mesoBindings.cachedValidTileCount, physicalMasksPopulatedAndFinite ? 1 : 0,
                 static_cast<double>(meshletVramBytes) / (1024.0 * 1024.0),
                 static_cast<double>(mesoBindings.allocatedGpuBytes) / (1024.0 * 1024.0), exactMesoElevationMeters,
                 cpuCachedMesoY, hasCpu64 ? 1 : 0, clipmapMesoDeltaMeters,
-                visualToCollisionParity.maximumAbsoluteDeltaMeters, visualToCollisionParity.comparedNodeCount,
+                adaptiveTriangleParity.maximumElevationDeltaMeters,
+                adaptiveTriangleParity.maximumSignedDistanceAtTriangleMeters, adaptiveTriangleParity.coveredProbeCount,
+                adaptiveTriangleParity.totalProbeCount, adaptiveTriangleParity.observerLeafEdgeMeters,
                 collisionParityDeltaMeters, clayVsNormal.meanAbsoluteChannelDifference, meanFlyEncodeMilliseconds);
     return passed;
 }
@@ -835,6 +845,7 @@ bool verifyLiveMesoPlanetIntegrationGpu(render::device::GraphicsDevice& graphics
     passed &= verifyCdlodMorphMonotonicityAndHorizonContinuity();
     passed &= verifyMultiTileSeamContinuityOnGpu(graphicsDevice, planetaryRelief, centerExplorer);
     passed &= verifyLivePlanetRendererCollisionAndFlyover(graphicsDevice, planetaryRelief);
+    passed &= verifyAdaptiveQuadtreeSaturationDeterminismAndClipmapInvariance(graphicsDevice, planetaryRelief);
     return passed;
 }
 

@@ -17,15 +17,15 @@ RWStructuredBuffer<GpuColumnContextCell> columnContextClipmap : register(u0, spa
 ConstantBuffer<SparseSdfGridUniforms> gridUniforms : register(b0, space2);
 ConstantBuffer<MesoTilePoolUniforms> mesoTilePoolUniforms : register(b1, space2);
 #else
-ConstantBuffer<SparseSdfGridUniforms> gridUniforms;
-ConstantBuffer<MesoTilePoolUniforms> mesoTilePoolUniforms;
-Sampler2DArray mesoElevationDeltaArray;
-Sampler2DArray mesoWaterArray;
-Sampler2DArray mesoPrimaryMasksArray;
-Sampler2DArray mesoSecondaryMasksArray;
-Sampler2DArray mesoTertiaryMasksArray;
-StructuredBuffer<uint> dirtyCellBitmaskBuffer;
-RWStructuredBuffer<GpuColumnContextCell> columnContextClipmap;
+[[vk::binding(0, 2)]] ConstantBuffer<SparseSdfGridUniforms> gridUniforms;
+[[vk::binding(1, 2)]] ConstantBuffer<MesoTilePoolUniforms> mesoTilePoolUniforms;
+[[vk::binding(0, 0)]] Sampler2DArray mesoElevationDeltaArray;
+[[vk::binding(1, 0)]] Sampler2DArray mesoWaterArray;
+[[vk::binding(2, 0)]] Sampler2DArray mesoPrimaryMasksArray;
+[[vk::binding(3, 0)]] Sampler2DArray mesoSecondaryMasksArray;
+[[vk::binding(4, 0)]] Sampler2DArray mesoTertiaryMasksArray;
+[[vk::binding(5, 0)]] StructuredBuffer<uint> dirtyCellBitmaskBuffer;
+[[vk::binding(0, 1)]] RWStructuredBuffer<GpuColumnContextCell> columnContextClipmap;
 #endif
 
 static const uint liveMesoAffectedClipmapRingCount = 7u;

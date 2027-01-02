@@ -7,8 +7,8 @@
 ByteAddressBuffer patchVertices : register(t0, space0);
 ConstantBuffer<PlanetSurfaceUniforms> uniforms : register(b0, space1);
 #else
-ConstantBuffer<PlanetSurfaceUniforms> uniforms;
-StructuredBuffer<GpuTerrainMeshletVertex> patchVertices;
+[[vk::binding(0, 1)]] ConstantBuffer<PlanetSurfaceUniforms> uniforms;
+[[vk::binding(0, 0)]] StructuredBuffer<GpuTerrainMeshletVertex> patchVertices;
 #endif
 
 struct AdaptiveTerrainVisibilityVertexOutput {

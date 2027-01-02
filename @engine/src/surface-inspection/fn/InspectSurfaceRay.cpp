@@ -1,4 +1,4 @@
-// Cohesive read-only surface raycast & bisection unit (511 lines): combines Band A 3D SDF raymarch, live Meso
+// Cohesive read-only surface raycast & bisection unit (508 lines): combines Band A 3D SDF raymarch, live Meso
 // elevation delta, analytical far-field/relief support, water surface hits, and finite-difference normal/curvature.
 #include "surface-inspection/fn/InspectSurfaceRay.hpp"
 
@@ -70,11 +70,11 @@ struct BandASdfIntersection {
 
 [[nodiscard]] ColumnSupportEvaluation evaluateColumnSupport(const SurfacePointInspectionQuery& query,
                                                             const surfaceExplorer::SurfaceRelief* relief,
-                                                            glm::dvec3 unitDirection, double distanceMeters,
+                                                            glm::dvec3 unitDirection,
                                                             std::uint32_t& hintTriangleIndexInOut) noexcept {
     const surfaceExplorer::FarFieldSupportColumnSample baseColumn =
         surfaceExplorer::detail::sampleFarFieldAimSupportColumn(relief, unitDirection, query.planetRadiusMeters,
-                                                                distanceMeters, hintTriangleIndexInOut);
+                                                                hintTriangleIndexInOut);
     ColumnSupportEvaluation evaluation{
         .solidElevationMeters = std::isfinite(baseColumn.solidElevationMeters) ? baseColumn.solidElevationMeters : 0.0,
         .fluidSurfaceElevationMeters =
@@ -250,8 +250,7 @@ void computeSurfaceNormalAndCurvature(const SurfacePointInspectionQuery& query,
     surfaceExplorer::detail::computeSphericalEastNorthAxes(unitDirection, eastAxis, northAxis);
 
     const auto sampleSolidAt = [&](glm::dvec3 offsetDirection) noexcept -> double {
-        return evaluateColumnSupport(query, relief, glm::normalize(offsetDirection), hitDistanceMeters,
-                                     hintTriangleIndexInOut)
+        return evaluateColumnSupport(query, relief, glm::normalize(offsetDirection), hintTriangleIndexInOut)
             .solidElevationMeters;
     };
     const double elevationPlusEast = sampleSolidAt(unitDirection + eastAxis * angularOffsetRadians);
@@ -295,8 +294,7 @@ SurfaceRayHit inspectSurfaceRay(const SurfacePointInspectionQuery& query,
             simulation::sphere::computeDirectionFromGeographicDegrees(query.latitudeDegrees, query.longitudeDegrees);
         const glm::dvec3 unitDirection{unitCore.coordinateX, unitCore.coordinateY, unitCore.coordinateZ};
         std::uint32_t hintTriangleIndex = surfaceExplorer::invalidDelaunayTriangleHint;
-        const ColumnSupportEvaluation support =
-            evaluateColumnSupport(query, relief, unitDirection, 0.0, hintTriangleIndex);
+        const ColumnSupportEvaluation support = evaluateColumnSupport(query, relief, unitDirection, hintTriangleIndex);
         const bool hitWater =
             support.hasFluidSurface && support.fluidSurfaceElevationMeters > support.solidElevationMeters;
         const double hitElevationMeters = support.supportElevationMeters();
@@ -392,7 +390,7 @@ SurfaceRayHit inspectSurfaceRay(const SurfacePointInspectionQuery& query,
             return RayPointSample{
                 .unitDirection = unitDirection,
                 .rayElevationMeters = rayElevationMeters,
-                .support = evaluateColumnSupport(query, relief, unitDirection, distanceMeters, hintTriangleIndex),
+                .support = evaluateColumnSupport(query, relief, unitDirection, hintTriangleIndex),
             };
         };
 
@@ -453,8 +451,7 @@ SurfaceRayHit inspectSurfaceRay(const SurfacePointInspectionQuery& query,
     if (bandAHit.hit && !heightfieldWaterBeforeBandA) {
         const glm::dvec3 unitDirection = glm::normalize(bandAHit.hitWorldPositionMeters);
         const double hitElevationMeters = glm::length(bandAHit.hitWorldPositionMeters) - query.planetRadiusMeters;
-        const ColumnSupportEvaluation support =
-            evaluateColumnSupport(query, relief, unitDirection, bandAHit.hitDistanceMeters, hintTriangleIndex);
+        const ColumnSupportEvaluation support = evaluateColumnSupport(query, relief, unitDirection, hintTriangleIndex);
         result.hit = true;
         result.hitSource = SurfaceInspectionHitSource::BandASparseSdf;
         result.hitWorldPositionMeters = bandAHit.hitWorldPositionMeters;

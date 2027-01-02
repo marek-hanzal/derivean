@@ -23,13 +23,13 @@ ByteAddressBuffer visibilityDepthBuffer : register(t14, space2);
 ByteAddressBuffer resolvedSurfaceBuffer : register(t15, space2);
 ByteAddressBuffer sparseSdfGridStateBuffer : register(t16, space2);
 #else
-ConstantBuffer<PlanetSurfaceUniforms> uniforms;
-ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms;
-ConstantBuffer<CascadeShadowShaderUniforms> cascadeShadowUniforms;
-ConstantBuffer<ProceduralPbrCacheUniforms> proceduralPbrCacheUniforms;
-StructuredBuffer<uint> visibilityDepthBuffer;
-StructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer;
-StructuredBuffer<SparseSdfGridUniforms> sparseSdfGridStateBuffer;
+[[vk::binding(0, 3)]] ConstantBuffer<PlanetSurfaceUniforms> uniforms;
+[[vk::binding(1, 3)]] ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms;
+[[vk::binding(2, 3)]] ConstantBuffer<CascadeShadowShaderUniforms> cascadeShadowUniforms;
+[[vk::binding(3, 3)]] ConstantBuffer<ProceduralPbrCacheUniforms> proceduralPbrCacheUniforms;
+[[vk::binding(14, 2)]] StructuredBuffer<uint> visibilityDepthBuffer;
+[[vk::binding(15, 2)]] StructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer;
+[[vk::binding(16, 2)]] StructuredBuffer<SparseSdfGridUniforms> sparseSdfGridStateBuffer;
 #endif
 #else
 #include "planet-surface/SurfaceFragmentUniformBindings.slang"
@@ -43,10 +43,10 @@ ByteAddressBuffer visibilityDepthBuffer : register(t14, space2);
 ByteAddressBuffer resolvedSurfaceBuffer : register(t15, space2);
 ByteAddressBuffer sparseSdfGridStateBuffer : register(t16, space2);
 #else
-ConstantBuffer<ProceduralPbrCacheUniforms> proceduralPbrCacheUniforms;
-StructuredBuffer<uint> visibilityDepthBuffer;
-StructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer;
-StructuredBuffer<SparseSdfGridUniforms> sparseSdfGridStateBuffer;
+[[vk::binding(3, 3)]] ConstantBuffer<ProceduralPbrCacheUniforms> proceduralPbrCacheUniforms;
+[[vk::binding(14, 2)]] StructuredBuffer<uint> visibilityDepthBuffer;
+[[vk::binding(15, 2)]] StructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer;
+[[vk::binding(16, 2)]] StructuredBuffer<SparseSdfGridUniforms> sparseSdfGridStateBuffer;
 #endif
 #endif
 

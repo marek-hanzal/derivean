@@ -1,5 +1,6 @@
-// Cohesive Unified Adaptive GPU Terrain Quadtree Subdivider (269 lines; single compute kernel owning seed/subdivide/
-// finalize passes, 9-point Ulrich 2002 screen-space geometric error, frustum culling, and warp-deterministic counters).
+// Parallel per-node evaluation kernel for the Unified Adaptive GPU Terrain Quadtree: computes 9-point Ulrich (2002)
+// screen-space geometric error, frustum culling, and observer priority with zero atomics; deterministic prefix-sum
+// compaction and scatter execute in CompactAdaptiveTerrainQuadtreeLevel.comp.slang.
 #include "adaptive-terrain/AdaptiveTerrainShared.slang"
 #include "gpu-meshlets/GpuTerrainMeshletSampling.slang"
 #include "planet-surface/PlanetChartProjectionCommon.slang"
@@ -8,34 +9,21 @@
 Sampler2DArray mesoElevationDeltaArray : register(t0, space0) : register(s0, space0);
 ByteAddressBuffer columnContextClipmap : register(t1, space0);
 ByteAddressBuffer inputQuadtreeNodes : register(t2, space0);
-RWStructuredBuffer<AdaptiveTerrainQuadtreeNode> outputQuadtreeNodes : register(u0, space1);
-RWStructuredBuffer<AdaptiveTerrainQuadtreeNode> leafPatchNodes : register(u1, space1);
-RWStructuredBuffer<uint> quadtreeCounters : register(u2, space1);
+ByteAddressBuffer quadtreeCounters : register(t3, space0);
+RWStructuredBuffer<uint> nodeDecisions : register(u0, space1);
 ConstantBuffer<SparseSdfGridUniforms> gridUniforms : register(b0, space2);
 ConstantBuffer<MesoTilePoolUniforms> mesoTilePoolUniforms : register(b1, space2);
 ConstantBuffer<AdaptiveTerrainSubdivideUniforms> subdivideUniforms : register(b2, space2);
 #else
-ConstantBuffer<SparseSdfGridUniforms> gridUniforms;
-ConstantBuffer<MesoTilePoolUniforms> mesoTilePoolUniforms;
-ConstantBuffer<AdaptiveTerrainSubdivideUniforms> subdivideUniforms;
-Sampler2DArray mesoElevationDeltaArray;
-StructuredBuffer<GpuColumnContextCell> columnContextClipmap;
-StructuredBuffer<AdaptiveTerrainQuadtreeNode> inputQuadtreeNodes;
-RWStructuredBuffer<AdaptiveTerrainQuadtreeNode> outputQuadtreeNodes;
-RWStructuredBuffer<AdaptiveTerrainQuadtreeNode> leafPatchNodes;
-RWStructuredBuffer<uint> quadtreeCounters;
+[[vk::binding(0, 2)]] ConstantBuffer<SparseSdfGridUniforms> gridUniforms;
+[[vk::binding(1, 2)]] ConstantBuffer<MesoTilePoolUniforms> mesoTilePoolUniforms;
+[[vk::binding(2, 2)]] ConstantBuffer<AdaptiveTerrainSubdivideUniforms> subdivideUniforms;
+[[vk::binding(0, 0)]] Sampler2DArray mesoElevationDeltaArray;
+[[vk::binding(1, 0)]] StructuredBuffer<GpuColumnContextCell> columnContextClipmap;
+[[vk::binding(2, 0)]] StructuredBuffer<AdaptiveTerrainQuadtreeNode> inputQuadtreeNodes;
+[[vk::binding(3, 0)]] StructuredBuffer<uint> quadtreeCounters;
+[[vk::binding(0, 1)]] RWStructuredBuffer<uint> nodeDecisions;
 #endif
-
-// Counter layout in quadtreeCounters (64 uints = 256 bytes):
-// [0..4]   : SDL_GPUIndexedIndirectDrawCommand {576, leafCount, 0, 0, 0} (byte offset 0)
-// [5..21]  : per-level queue counts for levels 0..16 (READ-ONLY for levels <= currentLevel!)
-// [24..26] : SDL_GPUIndirectDispatchCommand {leafCount, 1, 1} (byte offset 96, 16-byte aligned)
-// [27]     : total split count (diagnostics)
-// [32..47] : per-level emitted leaf counts for levels 0..15 (READ-ONLY for levels < currentLevel!)
-// [48..63] : per-level exact written child capacity for levels 0..15 (enforces zero leaf overflow & zero holes!)
-static const uint adaptiveTerrainIndirectDispatchWordOffset = 24u;
-static const uint adaptiveTerrainPerLevelLeafCountWordOffset = 32u;
-static const uint adaptiveTerrainPerLevelWrittenCapacityWordOffset = 48u;
 
 AdaptiveTerrainQuadtreeNode loadInputQuadtreeNode(uint nodeIndex) {
 #ifdef DERIVEAN_DXIL
@@ -45,13 +33,12 @@ AdaptiveTerrainQuadtreeNode loadInputQuadtreeNode(uint nodeIndex) {
 #endif
 }
 
-void emitLeafPatchSafe(AdaptiveTerrainQuadtreeNode node, uint currentLevel) {
-    uint leafSlot = 0u;
-    InterlockedAdd(quadtreeCounters[1u], 1u, leafSlot);
-    InterlockedAdd(quadtreeCounters[adaptiveTerrainPerLevelLeafCountWordOffset + currentLevel], 1u);
-    if (leafSlot < adaptiveTerrainMaximumLeafPatches) {
-        leafPatchNodes[leafSlot] = node;
-    }
+uint loadQuadtreeCounterWord(uint wordIndex) {
+#ifdef DERIVEAN_DXIL
+    return quadtreeCounters.Load(wordIndex * 4u);
+#else
+    return quadtreeCounters[wordIndex];
+#endif
 }
 
 float sampleAdaptiveElevationPoint(float2 chartPositionMeters, float spacingHintMeters) {
@@ -65,81 +52,26 @@ float sampleAdaptiveElevationPoint(float2 chartPositionMeters, float spacingHint
 [numthreads(64, 1, 1)]
 [shader("compute")]
 void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
-    const uint passMode = subdivideUniforms.passModeLevelAndLimits.x;
     const uint currentLevel = subdivideUniforms.passModeLevelAndLimits.y;
     const uint maximumLevel = subdivideUniforms.passModeLevelAndLimits.z;
     const uint nextLevelCapacity = subdivideUniforms.passModeLevelAndLimits.w;
 
-    if (passMode == 0u) {
-        if (threadIdentifier.x == 0u) {
-            quadtreeCounters[0u] = gpuTerrainMeshletTotalIndexCount;
-            quadtreeCounters[1u] = 0u;
-            quadtreeCounters[2u] = 0u;
-            quadtreeCounters[3u] = 0u;
-            quadtreeCounters[4u] = 0u;
-            quadtreeCounters[5u] = adaptiveTerrainRootNodeCount;
-            [unroll]
-            for (uint slotIndex = 6u; slotIndex < 64u; ++slotIndex) {
-                quadtreeCounters[slotIndex] = 0u;
-            }
-            quadtreeCounters[adaptiveTerrainPerLevelWrittenCapacityWordOffset] = adaptiveTerrainRootNodeCount;
-            quadtreeCounters[adaptiveTerrainIndirectDispatchWordOffset + 1u] = 1u;
-            quadtreeCounters[adaptiveTerrainIndirectDispatchWordOffset + 2u] = 1u;
-        }
-        if (threadIdentifier.x < adaptiveTerrainRootNodeCount) {
-            const uint cellEast = threadIdentifier.x % adaptiveTerrainRootGridSide;
-            const uint cellSouth = threadIdentifier.x / adaptiveTerrainRootGridSide;
-            const float rootEdgeMeters = adaptiveTerrainDomainSpanMeters / float(adaptiveTerrainRootGridSide);
-            AdaptiveTerrainQuadtreeNode rootNode;
-            rootNode.originEdgeAndLevel = float4(
-                -adaptiveTerrainDomainHalfExtentMeters + float(cellEast) * rootEdgeMeters,
-                -adaptiveTerrainDomainHalfExtentMeters + float(cellSouth) * rootEdgeMeters,
-                rootEdgeMeters,
-                0.0);
-            outputQuadtreeNodes[threadIdentifier.x] = rootNode;
-        }
-        return;
-    }
-
-    if (passMode == 2u) {
-        if (threadIdentifier.x == 0u) {
-            const uint clampedLeafCount = min(quadtreeCounters[1u], adaptiveTerrainMaximumLeafPatches);
-            quadtreeCounters[1u] = clampedLeafCount;
-            quadtreeCounters[adaptiveTerrainIndirectDispatchWordOffset] = clampedLeafCount;
-            quadtreeCounters[adaptiveTerrainIndirectDispatchWordOffset + 1u] = 1u;
-            quadtreeCounters[adaptiveTerrainIndirectDispatchWordOffset + 2u] = 1u;
-        }
-        return;
-    }
-
-    // Clamp activeInputCount to the exact written child capacity recorded by the parent pass (prevents reading
-    // uninitialized queue slots when a parent pass hits its leaf-budget split cap).
     const uint recordedCapacity =
-        (currentLevel == 0u) ? adaptiveTerrainRootNodeCount
-                             : quadtreeCounters[adaptiveTerrainPerLevelWrittenCapacityWordOffset + currentLevel];
+        (currentLevel == 0u)
+            ? adaptiveTerrainRootNodeCount
+            : loadQuadtreeCounterWord(adaptiveTerrainPerLevelWrittenCapacityWordOffset + currentLevel);
     const uint activeInputCount =
-        min(quadtreeCounters[5u + currentLevel], min(recordedCapacity, adaptiveTerrainMaximumQueueNodes));
+        min(loadQuadtreeCounterWord(5u + currentLevel), min(recordedCapacity, adaptiveTerrainMaximumQueueNodes));
     if (threadIdentifier.x >= activeInputCount) {
         return;
     }
 
-    // 100% WARP-ORDER-INDEPENDENT budget check using ONLY read-only counters from strictly earlier passes!
-    // Compute BEFORE frustum culling so thread 0 unconditionally records exact written child capacity for level+1.
     uint previousEmittedLeaves = 0u;
     for (uint completedLevel = 0u; completedLevel < currentLevel; ++completedLevel) {
-        previousEmittedLeaves += quadtreeCounters[adaptiveTerrainPerLevelLeafCountWordOffset + completedLevel];
+        previousEmittedLeaves += loadQuadtreeCounterWord(adaptiveTerrainPerLevelLeafCountWordOffset + completedLevel);
     }
-    const uint reservedMinimumLeaves = previousEmittedLeaves + activeInputCount;
-    const uint remainingLeafHeadroom = (adaptiveTerrainMaximumLeafPatches > reservedMinimumLeaves)
-                                           ? (adaptiveTerrainMaximumLeafPatches - reservedMinimumLeaves)
-                                           : 0u;
-    const uint maximumQueueSplits = min(nextLevelCapacity, adaptiveTerrainMaximumQueueNodes) >> 2u;
-    const uint maximumSafeSplitsThisLevel = min(maximumQueueSplits, remainingLeafHeadroom / 3u);
-    const uint effectiveNextLevelChildCapacity = maximumSafeSplitsThisLevel * 4u;
-    if (threadIdentifier.x == 0u && currentLevel < adaptiveTerrainMaximumLevel) {
-        quadtreeCounters[adaptiveTerrainPerLevelWrittenCapacityWordOffset + currentLevel + 1u] =
-            effectiveNextLevelChildCapacity;
-    }
+    const uint maximumSafeSplitsThisLevel =
+        computeAdaptiveTerrainMaximumSafeSplits(activeInputCount, previousEmittedLeaves, nextLevelCapacity);
 
     const AdaptiveTerrainQuadtreeNode node = loadInputQuadtreeNode(threadIdentifier.x);
     const float2 originMeters = node.originEdgeAndLevel.xy;
@@ -209,6 +141,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         containsObserver ||
         isAdaptiveTerrainSphereInsideFrustum(subdivideUniforms.frustumPlanes, centerEyeRelative, sphereRadiusMeters);
     if (!insideCameraFrustum && !keepForShadowCaster) {
+        nodeDecisions[threadIdentifier.x] = adaptiveTerrainDecisionCulled;
         return;
     }
 
@@ -222,9 +155,8 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float targetPatchPixels = max(subdivideUniforms.projectionAndErrorThresholds.y, 8.0) * deterministicPressureScale;
     const float projectedEdgePixels = (edgeMeters * focalLengthPixels) / centerDistanceMeters;
 
-    // Adaptive screen-space geometric error (Ulrich 2002) + angular patch size: steep ridges & curved peaks subdivide
-    // until projected silhouette chord error <= 1.2 px (eliminating visible peak morphing & sawtooth ridge teeth)
-    // while flat valleys stay coarse.
+    // Adaptive screen-space geometric error (Ulrich 2002) + angular patch size: steep ridges and curved peaks subdivide
+    // until projected silhouette chord error <= 1.2 px while flat valleys stay coarse.
     const float slopeRatio = elevationRangeMeters / max(edgeMeters, 4.0);
     const float curvatureRatio = midpointDeviationMeters / max(edgeMeters, 4.0);
     const float reliefPriorityFactor = clamp(0.60 + 0.65 * slopeRatio + 1.45 * curvatureRatio, 0.60, 2.20);
@@ -240,30 +172,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
                  (projectedGeometricErrorPixels > maximumGeometricErrorPixels)))
              : (keepForShadowCaster && currentLevel < 7u && currentLevel < maximumLevel));
 
-    if (wantsSplit && effectiveNextLevelChildCapacity >= 4u) {
-        uint childBaseSlot = 0u;
-        InterlockedAdd(quadtreeCounters[5u + currentLevel + 1u], 4u, childBaseSlot);
-        if (childBaseSlot + 4u <= effectiveNextLevelChildCapacity) {
-            const float nextLevelFloat = float(currentLevel + 1u);
-            AdaptiveTerrainQuadtreeNode child00;
-            child00.originEdgeAndLevel = float4(originMeters.x, originMeters.y, halfEdgeMeters, nextLevelFloat);
-            AdaptiveTerrainQuadtreeNode child10;
-            child10.originEdgeAndLevel =
-                float4(originMeters.x + halfEdgeMeters, originMeters.y, halfEdgeMeters, nextLevelFloat);
-            AdaptiveTerrainQuadtreeNode child01;
-            child01.originEdgeAndLevel =
-                float4(originMeters.x, originMeters.y + halfEdgeMeters, halfEdgeMeters, nextLevelFloat);
-            AdaptiveTerrainQuadtreeNode child11;
-            child11.originEdgeAndLevel = float4(
-                originMeters.x + halfEdgeMeters, originMeters.y + halfEdgeMeters, halfEdgeMeters, nextLevelFloat);
-            outputQuadtreeNodes[childBaseSlot + 0u] = child00;
-            outputQuadtreeNodes[childBaseSlot + 1u] = child10;
-            outputQuadtreeNodes[childBaseSlot + 2u] = child01;
-            outputQuadtreeNodes[childBaseSlot + 3u] = child11;
-            InterlockedAdd(quadtreeCounters[27u], 1u);
-            return;
-        }
-    }
-
-    emitLeafPatchSafe(node, currentLevel);
+    nodeDecisions[threadIdentifier.x] =
+        wantsSplit ? (containsObserver ? adaptiveTerrainDecisionPrioritySplit : adaptiveTerrainDecisionNormalSplit)
+                   : adaptiveTerrainDecisionLeaf;
 }

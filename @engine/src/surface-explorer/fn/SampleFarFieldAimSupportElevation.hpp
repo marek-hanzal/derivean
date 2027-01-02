@@ -1,11 +1,11 @@
 #pragma once
 
-#include "surface-chart/constant/SurfaceChartResolution.hpp"
 #include "surface-explorer/schema/FarFieldSupportColumnSample.hpp"
 #include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "surface-relief/schema/SurfaceTerrainCacheRevision.hpp"
+#include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
 #include "terrain-archetypes/fn/SampleWorldArchetypeContext.hpp"
@@ -18,33 +18,13 @@
 
 namespace derivean::engine::surfaceExplorer::detail {
 
-inline constexpr double farFieldAimBandBBaseFilterWidthMeters = 16.0;
-inline constexpr double farFieldAimBandBMaximumFilterWidthMeters = 240.0;
-inline constexpr double farFieldAimBandBFilterSlopePerMeter = 0.011;
-inline constexpr double farFieldAimMinimumFilterWidthMeters = 0.25;
-inline constexpr double farFieldAimNearFieldFilterRatio = 0.016;
 inline constexpr double farFieldAimSeaIceFreeboardThreshold = 0.05;
 
-// Matches Band A/B/C wavelength-Nyquist filter width progression so long-range aim raymarching intersects the same
-// macro archetype peaks, canyons, troughs, bastions, and horizon silhouettes rendered on screen.
-[[nodiscard]] inline double computeFarFieldAimHorizontalFilterWidthMeters(double rayDistanceMeters) noexcept {
-    const double safeDistanceMeters =
-        (std::isfinite(rayDistanceMeters) && rayDistanceMeters > 0.0) ? rayDistanceMeters : 0.0;
-    if (safeDistanceMeters <= canonicalBandAMaximumDistanceMeters) {
-        return std::clamp(farFieldAimNearFieldFilterRatio * safeDistanceMeters, farFieldAimMinimumFilterWidthMeters,
-                          farFieldAimBandBBaseFilterWidthMeters);
-    }
-    return std::clamp(farFieldAimBandBBaseFilterWidthMeters +
-                          farFieldAimBandBFilterSlopePerMeter *
-                              (safeDistanceMeters - canonicalBandAMaximumDistanceMeters),
-                      farFieldAimBandBBaseFilterWidthMeters, farFieldAimBandBMaximumFilterWidthMeters);
-}
-
-// Evaluates authoritative analytical archetype solid-bed and liquid-surface support elevations at any range
-// (0.5 m .. 250 km) with zero micro-clutter allocation, falling back to legacy continuous relief only for
-// non-planetary reference surfaces.
+// Evaluates authoritative observer-independent analytical archetype solid-bed and liquid-surface support elevations
+// at any range (0.5 m .. 250 km) using canonicalSurfaceBaseElevationFilterWidthMeters so CPU ground elevation, Jolt
+// fallback collision, far-field aim/teleport, point inspection, and ColumnContextClipmap Rings 0..5 agree bit-for-bit.
 [[nodiscard]] inline FarFieldSupportColumnSample sampleFarFieldAimSupportColumn(
-    const SurfaceRelief* relief, glm::dvec3 unitDirection, double radiusMeters, double rayDistanceMeters,
+    const SurfaceRelief* relief, glm::dvec3 unitDirection, double radiusMeters,
     std::uint32_t& hintTriangleIndexInOut) noexcept {
     FarFieldSupportColumnSample column{};
     if (relief == nullptr) {
@@ -84,11 +64,11 @@ inline constexpr double farFieldAimSeaIceFreeboardThreshold = 0.05;
     if (!regionalWeights.isFallback &&
         regionalWeights.primaryIdentifier != terrainArchetypes::ArchetypeIdentifier::LiquidWaterOcean &&
         regionalWeights.primaryIdentifier != terrainArchetypes::ArchetypeIdentifier::MoltenSilicateOcean) {
-        const double filterWidthMeters = computeFarFieldAimHorizontalFilterWidthMeters(rayDistanceMeters);
         const terrainArchetypes::ArchetypeLandCornerElevationSample landSample =
             terrainArchetypes::evaluateArchetypeLandCornerElevationSample(
-                archetypeContext.unitDirection, archetypeContext, regionalWeights, 1.0, filterWidthMeters, nullptr,
-                nullptr, nullptr, false, &multiscaleContext);
+                archetypeContext.unitDirection, archetypeContext, regionalWeights, 1.0,
+                terrainArchetypes::canonicalSurfaceBaseElevationFilterWidthMeters, nullptr, nullptr, nullptr, false,
+                &multiscaleContext);
         if (landSample.valid && std::isfinite(landSample.solidBedElevationMeters)) {
             solidElevationMeters = landSample.solidBedElevationMeters;
         }
@@ -136,10 +116,9 @@ inline constexpr double farFieldAimSeaIceFreeboardThreshold = 0.05;
 // Combined solid + fluid support elevation (the higher interface) used by aim-teleport landing.
 [[nodiscard]] inline double sampleFarFieldAimSupportElevationMeters(const SurfaceRelief* relief,
                                                                     glm::dvec3 unitDirection, double radiusMeters,
-                                                                    double rayDistanceMeters,
                                                                     std::uint32_t& hintTriangleIndexInOut) noexcept {
     const double supportElevationMeters =
-        sampleFarFieldAimSupportColumn(relief, unitDirection, radiusMeters, rayDistanceMeters, hintTriangleIndexInOut)
+        sampleFarFieldAimSupportColumn(relief, unitDirection, radiusMeters, hintTriangleIndexInOut)
             .supportElevationMeters();
     return std::isfinite(supportElevationMeters) ? supportElevationMeters : 0.0;
 }

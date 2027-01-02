@@ -15,7 +15,7 @@ struct alignas(16) AdaptiveTerrainSubdivideUniforms {
     glm::vec4 projectionAndErrorThresholds{1000.0f, 28.0f, 1200.0f, 0.0f};
     // x = observerChartEastMeters, y = observerChartSouthMeters, z = observerAltitudeMeters, w = reserved.
     glm::vec4 observerChartAndAltitude{0.0f, 0.0f, 0.0f, 0.0f};
-    // x = passMode (0=seed, 1=subdivide, 2=finalize), y = currentLevel, z = maximumLevel, w = nextLevelCapacity.
+    // x = passMode (0=seed, 1=subdivide/compact), y = currentLevel, z = maximumLevel, w = nextLevelCapacity.
     glm::uvec4 passModeLevelAndLimits{0U, 0U, 15U, 0U};
 };
 

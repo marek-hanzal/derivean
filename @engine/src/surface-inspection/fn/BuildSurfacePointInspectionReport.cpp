@@ -9,7 +9,6 @@
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "surface-anchor-slot/fn/EvaluateSurfaceAnchorSlots.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
-#include "surface-explorer/fn/SampleFarFieldAimSupportElevation.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-inspection/constant/SurfaceInspectionConstants.hpp"
 #include "surface-inspection/constant/SurfaceMatterClassLabels.hpp"
@@ -20,7 +19,9 @@
 #include "surface-relief/constant/SurfaceMatterOpticalTable.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/SphericalTangentFrame.hpp"
+#include "surface-relief/schema/SurfaceTerrainCacheRevision.hpp"
 #include "surface-thermal-cycle/fn/EvaluateSurfaceThermalCycleFromRelief.hpp"
+#include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/ClassifyGeochemicalSurfaceMaterial.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalDetail.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
@@ -273,8 +274,7 @@ SurfacePointInspectionReport buildSurfacePointInspectionReport(const SurfacePoin
 
     std::uint32_t hintTriangleIndex = surfaceExplorer::invalidDelaunayTriangleHint;
     const bool planetaryEligible = surfaceExplorer::isPlanetarySurfaceTerrainEligible(relief);
-    const double filterWidthMeters =
-        surfaceExplorer::detail::computeFarFieldAimHorizontalFilterWidthMeters(rayHit.hitDistanceMeters);
+    const double filterWidthMeters = terrainArchetypes::canonicalSurfaceBaseElevationFilterWidthMeters;
 
     if (relief != nullptr) {
         materialSample =

@@ -78,15 +78,12 @@ namespace derivean::render::adaptiveTerrain {
         if (seedPass == nullptr) {
             return false;
         }
-        SDL_BindGPUComputePipeline(seedPass, pipelines.subdivideQuadtreePipeline);
-        SDL_BindGPUComputeSamplers(seedPass, 0U, &mesoBinding, 1U);
-        const std::array<SDL_GPUBuffer*, 2U> readBuffers{{columnContextClipmapBuffer, frameSlot.nodeQueueBufferB}};
+        SDL_BindGPUComputePipeline(seedPass, pipelines.compactQuadtreeLevelPipeline);
+        const std::array<SDL_GPUBuffer*, 2U> readBuffers{{frameSlot.nodeQueueBufferB, frameSlot.nodeDecisionsBuffer}};
         SDL_BindGPUComputeStorageBuffers(seedPass, 0U, readBuffers.data(),
                                          static_cast<std::uint32_t>(readBuffers.size()));
         uniforms.passModeLevelAndLimits = {0U, 0U, adaptiveTerrainMaximumLevel, 0U};
-        SDL_PushGPUComputeUniformData(commandBuffer, 0U, &gridUniforms, sizeof(gridUniforms));
-        SDL_PushGPUComputeUniformData(commandBuffer, 1U, &liveMesoBindings.uniforms, sizeof(liveMesoBindings.uniforms));
-        SDL_PushGPUComputeUniformData(commandBuffer, 2U, &uniforms, sizeof(uniforms));
+        SDL_PushGPUComputeUniformData(commandBuffer, 0U, &uniforms, sizeof(uniforms));
         SDL_DispatchGPUCompute(seedPass, 1U, 1U, 1U);
         SDL_EndGPUComputePass(seedPass);
     }
@@ -99,7 +96,7 @@ namespace derivean::render::adaptiveTerrain {
             : (observerAltitudeMeters > 450.0f ? 13U
                                                : (observerAltitudeMeters > 120.0f ? 14U : adaptiveTerrainMaximumLevel));
 
-    // Passes 1..activeMaximumLevel+1: Ping-pong GPU quadtree subdivision.
+    // Per-level deterministic evaluate -> prefix-sum compact/scatter ping-pong (zero atomics, 100% warp-independent).
     for (std::uint32_t level = 0U; level <= activeMaximumLevel; ++level) {
         const bool readFromA = (level & 1U) == 0U;
         SDL_GPUBuffer* inputQueue = readFromA ? frameSlot.nodeQueueBufferA : frameSlot.nodeQueueBufferB;
@@ -109,54 +106,53 @@ namespace derivean::render::adaptiveTerrain {
         const std::uint32_t nextCapacity =
             (level < activeMaximumLevel) ? adaptiveTerrainChildCapacityPerLevel[level] : 0U;
         const std::uint32_t dispatchGroups = (currentCapacity + 63U) / 64U;
-
-        const std::array<SDL_GPUStorageBufferReadWriteBinding, 3U> writeBindings{{
-            makeWriteBinding(outputQueue),
-            makeWriteBinding(frameSlot.leafPatchNodesBuffer),
-            makeWriteBinding(frameSlot.quadtreeCountersBuffer),
-        }};
-        SDL_GPUComputePass* levelPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, writeBindings.data(),
-                                                                static_cast<std::uint32_t>(writeBindings.size()));
-        if (levelPass == nullptr) {
-            return false;
-        }
-        SDL_BindGPUComputePipeline(levelPass, pipelines.subdivideQuadtreePipeline);
-        SDL_BindGPUComputeSamplers(levelPass, 0U, &mesoBinding, 1U);
-        const std::array<SDL_GPUBuffer*, 2U> readBuffers{{columnContextClipmapBuffer, inputQueue}};
-        SDL_BindGPUComputeStorageBuffers(levelPass, 0U, readBuffers.data(),
-                                         static_cast<std::uint32_t>(readBuffers.size()));
         uniforms.projectionAndErrorThresholds.w = static_cast<float>(currentCapacity);
         uniforms.passModeLevelAndLimits = {1U, level, activeMaximumLevel, nextCapacity};
-        SDL_PushGPUComputeUniformData(commandBuffer, 0U, &gridUniforms, sizeof(gridUniforms));
-        SDL_PushGPUComputeUniformData(commandBuffer, 1U, &liveMesoBindings.uniforms, sizeof(liveMesoBindings.uniforms));
-        SDL_PushGPUComputeUniformData(commandBuffer, 2U, &uniforms, sizeof(uniforms));
-        SDL_DispatchGPUCompute(levelPass, dispatchGroups, 1U, 1U);
-        SDL_EndGPUComputePass(levelPass);
-    }
 
-    // Finalize pass: clamp emitted leaf count and populate indirect compute dispatch {leafCount, 1, 1}.
-    {
-        const std::array<SDL_GPUStorageBufferReadWriteBinding, 3U> writeBindings{{
-            makeWriteBinding(frameSlot.nodeQueueBufferA),
-            makeWriteBinding(frameSlot.leafPatchNodesBuffer),
-            makeWriteBinding(frameSlot.quadtreeCountersBuffer),
-        }};
-        SDL_GPUComputePass* finalizePass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, writeBindings.data(),
-                                                                   static_cast<std::uint32_t>(writeBindings.size()));
-        if (finalizePass == nullptr) {
-            return false;
+        {
+            const SDL_GPUStorageBufferReadWriteBinding decisionWriteBinding =
+                makeWriteBinding(frameSlot.nodeDecisionsBuffer);
+            SDL_GPUComputePass* evaluatePass =
+                SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &decisionWriteBinding, 1U);
+            if (evaluatePass == nullptr) {
+                return false;
+            }
+            SDL_BindGPUComputePipeline(evaluatePass, pipelines.subdivideQuadtreePipeline);
+            SDL_BindGPUComputeSamplers(evaluatePass, 0U, &mesoBinding, 1U);
+            const std::array<SDL_GPUBuffer*, 3U> readBuffers{{
+                columnContextClipmapBuffer,
+                inputQueue,
+                frameSlot.quadtreeCountersBuffer,
+            }};
+            SDL_BindGPUComputeStorageBuffers(evaluatePass, 0U, readBuffers.data(),
+                                             static_cast<std::uint32_t>(readBuffers.size()));
+            SDL_PushGPUComputeUniformData(commandBuffer, 0U, &gridUniforms, sizeof(gridUniforms));
+            SDL_PushGPUComputeUniformData(commandBuffer, 1U, &liveMesoBindings.uniforms,
+                                          sizeof(liveMesoBindings.uniforms));
+            SDL_PushGPUComputeUniformData(commandBuffer, 2U, &uniforms, sizeof(uniforms));
+            SDL_DispatchGPUCompute(evaluatePass, dispatchGroups, 1U, 1U);
+            SDL_EndGPUComputePass(evaluatePass);
         }
-        SDL_BindGPUComputePipeline(finalizePass, pipelines.subdivideQuadtreePipeline);
-        SDL_BindGPUComputeSamplers(finalizePass, 0U, &mesoBinding, 1U);
-        const std::array<SDL_GPUBuffer*, 2U> readBuffers{{columnContextClipmapBuffer, frameSlot.nodeQueueBufferB}};
-        SDL_BindGPUComputeStorageBuffers(finalizePass, 0U, readBuffers.data(),
-                                         static_cast<std::uint32_t>(readBuffers.size()));
-        uniforms.passModeLevelAndLimits = {2U, 0U, activeMaximumLevel, 0U};
-        SDL_PushGPUComputeUniformData(commandBuffer, 0U, &gridUniforms, sizeof(gridUniforms));
-        SDL_PushGPUComputeUniformData(commandBuffer, 1U, &liveMesoBindings.uniforms, sizeof(liveMesoBindings.uniforms));
-        SDL_PushGPUComputeUniformData(commandBuffer, 2U, &uniforms, sizeof(uniforms));
-        SDL_DispatchGPUCompute(finalizePass, 1U, 1U, 1U);
-        SDL_EndGPUComputePass(finalizePass);
+
+        {
+            const std::array<SDL_GPUStorageBufferReadWriteBinding, 3U> writeBindings{{
+                makeWriteBinding(outputQueue),
+                makeWriteBinding(frameSlot.leafPatchNodesBuffer),
+                makeWriteBinding(frameSlot.quadtreeCountersBuffer),
+            }};
+            SDL_GPUComputePass* compactPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, writeBindings.data(),
+                                                                      static_cast<std::uint32_t>(writeBindings.size()));
+            if (compactPass == nullptr) {
+                return false;
+            }
+            SDL_BindGPUComputePipeline(compactPass, pipelines.compactQuadtreeLevelPipeline);
+            const std::array<SDL_GPUBuffer*, 2U> readBuffers{{inputQueue, frameSlot.nodeDecisionsBuffer}};
+            SDL_BindGPUComputeStorageBuffers(compactPass, 0U, readBuffers.data(),
+                                             static_cast<std::uint32_t>(readBuffers.size()));
+            SDL_PushGPUComputeUniformData(commandBuffer, 0U, &uniforms, sizeof(uniforms));
+            SDL_DispatchGPUCompute(compactPass, 1U, 1U, 1U);
+            SDL_EndGPUComputePass(compactPass);
+        }
     }
 
     // Indirect vertex synthesis pass: builds 81 surface + 32 skirt vertices ONLY for emitted active leaf patches.

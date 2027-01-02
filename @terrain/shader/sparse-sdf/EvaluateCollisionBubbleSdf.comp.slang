@@ -15,12 +15,12 @@ RWStructuredBuffer<uint> collisionBubblePackedHalfBuffer : register(u0, space1);
 ConstantBuffer<SparseSdfGridUniforms> gridUniforms : register(b0, space2);
 ConstantBuffer<CollisionBubbleUniforms> bubbleUniforms : register(b1, space2);
 #else
-ConstantBuffer<SparseSdfGridUniforms> gridUniforms;
-ConstantBuffer<CollisionBubbleUniforms> bubbleUniforms;
-StructuredBuffer<GpuColumnContextCell> columnContextClipmap;
-StructuredBuffer<GpuGeologicalStackRecipe> stackRecipes;
-StructuredBuffer<GpuColumnStratigraphyRecord> stratigraphyRecords;
-RWStructuredBuffer<uint> collisionBubblePackedHalfBuffer;
+[[vk::binding(0, 2)]] ConstantBuffer<SparseSdfGridUniforms> gridUniforms;
+[[vk::binding(1, 2)]] ConstantBuffer<CollisionBubbleUniforms> bubbleUniforms;
+[[vk::binding(0, 0)]] StructuredBuffer<GpuColumnContextCell> columnContextClipmap;
+[[vk::binding(1, 0)]] StructuredBuffer<GpuGeologicalStackRecipe> stackRecipes;
+[[vk::binding(2, 0)]] StructuredBuffer<GpuColumnStratigraphyRecord> stratigraphyRecords;
+[[vk::binding(0, 1)]] RWStructuredBuffer<uint> collisionBubblePackedHalfBuffer;
 #endif
 
 groupshared uint sharedColumnHalfWords[8][8];

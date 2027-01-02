@@ -8,7 +8,8 @@ import sys
 
 
 MANIFEST_ENTRY_PATTERN = re.compile(
-    r'^    \{"([^"]+)",\s*(\d+)ULL,\s*(\d+)ULL,\s*derivean::terrain::EmbeddedResourceFilterKind::([A-Za-z0-9_]+)\},$',
+    r'^    \{"([^"]+)",\s*(\d+)ULL,\s*(\d+)ULL,\s*derivean::terrain::EmbeddedResourceFilterKind::([A-Za-z0-9_]+),'
+    r'\s*derivean::engine::stringIdentifier::makeCompileTimeStringIdentifier\("\1"\)\},$',
     re.MULTILINE,
 )
 TOTAL_SIZE_PATTERN = re.compile(r"\.totalUncompressedSizeBytes\s*=\s*(\d+)ULL,")
@@ -139,6 +140,7 @@ def collect_render_resources(root: Path) -> dict[str, Path]:
             "adaptive-terrain/AdaptiveTerrainDepthOnly.vert",
             "adaptive-terrain/AdaptiveTerrainVisibility.vert",
             "adaptive-terrain/BuildAdaptiveTerrainPatchVertices.comp",
+            "adaptive-terrain/CompactAdaptiveTerrainQuadtreeLevel.comp",
             "adaptive-terrain/SubdivideAdaptiveTerrainQuadtree.comp",
             "gpu-fluid/BuildGpuFluidMeshlets.comp",
             "gpu-fluid/CullGpuFluidMeshlets.comp",

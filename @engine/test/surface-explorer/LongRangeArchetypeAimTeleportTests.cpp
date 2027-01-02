@@ -6,10 +6,12 @@
 #include "surface-explorer/fn/ApplySurfaceAimTeleport.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-explorer/fn/ResolveSurfaceAimTeleport.hpp"
+#include "surface-explorer/fn/SampleFarFieldAimSupportElevation.hpp"
 #include "surface-explorer/fn/SurfaceExplorerFlightStep.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "surface-relief/fn/SphericalTangentFrame.hpp"
 #include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
@@ -300,6 +302,33 @@ bool checkLongRangeArchetypeSurfaceAimTeleport() {
                               superHighGroundMeters) ||
         !(superHighGroundMeters > 25'100.0)) {
         return false;
+    }
+
+    // 4. Observer-independent CPU base elevation: far-field support elevation must match local ground elevation
+    //    bit-for-bit at the exact same world direction regardless of camera chart anchor or ray distance.
+    {
+        const LocatedArchetypePoint referencePeak =
+            findExtremeArchetypePoint(originExplorer, orogenicRelief, peakBands[0U], true);
+        std::uint32_t hintIndex = invalidDelaunayTriangleHint;
+        const FarFieldSupportColumnSample farSupport = surfaceExplorer::detail::sampleFarFieldAimSupportColumn(
+            &orogenicRelief, referencePeak.unitDirection, testEarthRadiusMeters, hintIndex);
+        SurfaceExplorer remoteObserver = originExplorer;
+        remoteObserver.up = glm::normalize(referencePeak.unitDirection);
+        glm::dvec3 remoteEast{};
+        glm::dvec3 remoteNorth{};
+        surfaceExplorer::detail::computeSphericalEastNorthAxes(remoteObserver.up, remoteEast, remoteNorth);
+        remoteObserver.east = remoteEast;
+        remoteObserver.south = -remoteNorth;
+        remoteObserver.chartMeters = {0.0, 0.0};
+        const double localGroundAtPeakMeters =
+            readSurfaceExplorerGroundElevationMeters(remoteObserver, testEarthRadiusMeters, &orogenicRelief);
+        if (std::abs(farSupport.solidElevationMeters - localGroundAtPeakMeters) > 1.0e-9) {
+            std::fprintf(stderr,
+                         "[FAIL] LongRangeArchetypeAim: observer-independent base elevation mismatch "
+                         "(farSupport=%.6fm localGround=%.6fm)\n",
+                         farSupport.solidElevationMeters, localGroundAtPeakMeters);
+            return false;
+        }
     }
 
     std::printf("[long-range-archetype-aim] PASS peak5km=%.1fm(d=%.1fm) peak30km=%.1fm(d=%.1fm) "

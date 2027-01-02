@@ -73,9 +73,9 @@ std::optional<SurfaceAimTeleportDestination> resolveSurfaceAimTeleport(const Sur
         const double radialLengthMeters = std::sqrt(std::max(0.0, radiusMeters * radiusMeters + deltaRadiusSquared));
         const glm::dvec3 unitDirection =
             glm::normalize(eyeRadialUnit * eyeRadialMeters + lookWorldUnit * distanceMeters);
-        return {unitDirection, deltaRadiusSquared / (radialLengthMeters + radiusMeters),
-                detail::sampleFarFieldAimSupportElevationMeters(relief, unitDirection, radiusMeters, distanceMeters,
-                                                                hintTriangleIndex)};
+        return {
+            unitDirection, deltaRadiusSquared / (radialLengthMeters + radiusMeters),
+            detail::sampleFarFieldAimSupportElevationMeters(relief, unitDirection, radiusMeters, hintTriangleIndex)};
     };
 
     double previousDistanceMeters = startDistanceMeters > minimumRayDistanceMeters ? startDistanceMeters : 0.0;

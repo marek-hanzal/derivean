@@ -11,12 +11,12 @@ RWStructuredBuffer<GpuTerrainMeshletVertex> patchVertices : register(u0, space1)
 ConstantBuffer<SparseSdfGridUniforms> gridUniforms : register(b0, space2);
 ConstantBuffer<MesoTilePoolUniforms> mesoTilePoolUniforms : register(b1, space2);
 #else
-ConstantBuffer<SparseSdfGridUniforms> gridUniforms;
-ConstantBuffer<MesoTilePoolUniforms> mesoTilePoolUniforms;
-Sampler2DArray mesoElevationDeltaArray;
-StructuredBuffer<GpuColumnContextCell> columnContextClipmap;
-StructuredBuffer<AdaptiveTerrainQuadtreeNode> leafPatchNodes;
-RWStructuredBuffer<GpuTerrainMeshletVertex> patchVertices;
+[[vk::binding(0, 2)]] ConstantBuffer<SparseSdfGridUniforms> gridUniforms;
+[[vk::binding(1, 2)]] ConstantBuffer<MesoTilePoolUniforms> mesoTilePoolUniforms;
+[[vk::binding(0, 0)]] Sampler2DArray mesoElevationDeltaArray;
+[[vk::binding(1, 0)]] StructuredBuffer<GpuColumnContextCell> columnContextClipmap;
+[[vk::binding(2, 0)]] StructuredBuffer<AdaptiveTerrainQuadtreeNode> leafPatchNodes;
+[[vk::binding(0, 1)]] RWStructuredBuffer<GpuTerrainMeshletVertex> patchVertices;
 #endif
 
 groupshared float sharedElevations[gpuTerrainMeshletSurfaceVertexCount];

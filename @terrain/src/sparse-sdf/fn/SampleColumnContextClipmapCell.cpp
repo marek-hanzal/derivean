@@ -1,5 +1,5 @@
-// Cohesive ColumnContextClipmap cell sampler (364 lines): evaluates planetary/synthetic elevation, archetypes,
-// geological stack recipe, stratigraphy horizons, surficial cover, and fluid state into one 176-byte GPU cell.
+// Cohesive ColumnContextClipmap cell sampler (373 lines): evaluates planetary/synthetic elevation, archetypes,
+// geological stack recipe, stratigraphy horizons, surficial cover, and fluid state into one 192-byte GPU cell.
 #include "sparse-sdf/fn/SampleColumnContextClipmapCell.hpp"
 
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
@@ -59,11 +59,15 @@ EvaluatedColumnContextSample sampleColumnContextClipmapCell(
     if (hasValidPlanetary) {
         multiscaleContext = evaluateWorldArchetypeMultiscaleField(context);
         weights = evaluateRegionalArchetype(context, multiscaleContext, solidSettings, false);
-        // Keep base clipmap elevation silhouette-invariant across Rings 0..2 (0 m .. 320 m): fine 5.88 m terrain
-        // detail comes from world-locked Live Meso (never distance-dependent CPU Nyquist pop-in while walking).
-        const double silhouetteInvariantFilterWidthMeters = std::max(static_cast<double>(cellSpacingMeters), 5.0);
+        // Keep CPU base elevation strictly observer-independent across Rings 0..5 (0..6.1 km), matching
+        // ContinuousSurfaceElevation, SampleSurfaceCollisionTile, SampleFarFieldAimSupportElevation, and
+        // BuildSurfacePointInspectionReport bit-for-bit. Apply cell-spacing Nyquist anti-aliasing strictly on distant
+        // horizon Rings 6..8 (>= 384 m) where sub-kilometer peaks fall below the grid's Shannon-Nyquist limit.
+        const double baseElevationFilterWidthMeters = (cellSpacingMeters > 96.0f)
+                                                          ? static_cast<double>(cellSpacingMeters)
+                                                          : canonicalSurfaceBaseElevationFilterWidthMeters;
         const ArchetypeLandCornerElevationSample elevationSample = evaluateArchetypeLandCornerElevationSample(
-            context.unitDirection, context, weights, 1.0, silhouetteInvariantFilterWidthMeters, &cachedPoint, nullptr,
+            context.unitDirection, context, weights, 1.0, baseElevationFilterWidthMeters, &cachedPoint, nullptr,
             stratigraphyState, false, &multiscaleContext);
         if (elevationSample.valid) {
             solidBedMeters = elevationSample.solidBedElevationMeters;

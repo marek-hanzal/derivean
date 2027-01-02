@@ -16,13 +16,23 @@ namespace derivean::render::adaptiveTerrain {
     AdaptiveTerrainPipelineSet pipelines{};
     pipelines.subdivideQuadtreePipeline = graphicsDevice.acquireCachedComputePipeline({
         .resourcePath = "shader/adaptive-terrain/SubdivideAdaptiveTerrainQuadtree.comp",
-        .readOnlyStorageBufferCount = 2U,
-        .readWriteStorageBufferCount = 3U,
+        .readOnlyStorageBufferCount = 3U,
+        .readWriteStorageBufferCount = 1U,
         .uniformBufferCount = 3U,
         .threadCountX = 64U,
         .threadCountY = 1U,
         .threadCountZ = 1U,
         .samplerCount = 1U,
+    });
+    pipelines.compactQuadtreeLevelPipeline = graphicsDevice.acquireCachedComputePipeline({
+        .resourcePath = "shader/adaptive-terrain/CompactAdaptiveTerrainQuadtreeLevel.comp",
+        .readOnlyStorageBufferCount = 2U,
+        .readWriteStorageBufferCount = 3U,
+        .uniformBufferCount = 1U,
+        .threadCountX = 256U,
+        .threadCountY = 1U,
+        .threadCountZ = 1U,
+        .samplerCount = 0U,
     });
     pipelines.buildPatchVerticesPipeline = graphicsDevice.acquireCachedComputePipeline({
         .resourcePath = "shader/adaptive-terrain/BuildAdaptiveTerrainPatchVertices.comp",

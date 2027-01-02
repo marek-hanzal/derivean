@@ -1,4 +1,4 @@
-// Shared constants, node layouts, and frustum helpers for the Unified Adaptive GPU Terrain Quadtree
+// Shared constants, node layouts, budget math, and frustum helpers for the Unified Adaptive GPU Terrain Quadtree
 // (zero rings, zero Band A/B/C cutouts, zero T-junctions via watertight perimeter skirts; strictly <= 250 lines).
 #pragma once
 
@@ -12,6 +12,26 @@ static const uint adaptiveTerrainMaximumLeafPatches = 12288u;
 static const float adaptiveTerrainMaximumGeometricErrorPixels = 1.20;
 static const float adaptiveTerrainDomainHalfExtentMeters = 524288.0;
 static const float adaptiveTerrainDomainSpanMeters = adaptiveTerrainDomainHalfExtentMeters * 2.0;
+
+// Counter layout in quadtreeCounters (64 uints = 256 bytes):
+// [0..4]   : SDL_GPUIndexedIndirectDrawCommand {576, leafCount, 0, 0, 0} (byte offset 0)
+// [5..21]  : per-level exact node queue counts for levels 0..16 (written only by prior level's compact pass)
+// [24..26] : SDL_GPUIndirectDispatchCommand {leafCount, 1, 1} (byte offset 96, 16-byte aligned)
+// [27]     : total accepted split count across all levels (diagnostics)
+// [28]     : total split requests clamped by level/leaf budget saturation (diagnostics)
+// [32..47] : per-level emitted leaf counts for levels 0..15 (read-only for levels < currentLevel)
+// [48..63] : per-level exact written child capacity for levels 0..15 (enforces zero leaf overflow and zero holes)
+static const uint adaptiveTerrainIndirectDispatchWordOffset = 24u;
+static const uint adaptiveTerrainTotalAcceptedSplitsWordOffset = 27u;
+static const uint adaptiveTerrainSaturatedSplitRejectionsWordOffset = 28u;
+static const uint adaptiveTerrainPerLevelLeafCountWordOffset = 32u;
+static const uint adaptiveTerrainPerLevelWrittenCapacityWordOffset = 48u;
+
+// Per-node evaluation decisions passed from SubdivideAdaptiveTerrainQuadtree to CompactAdaptiveTerrainQuadtreeLevel.
+static const uint adaptiveTerrainDecisionCulled = 0u;
+static const uint adaptiveTerrainDecisionLeaf = 1u;
+static const uint adaptiveTerrainDecisionNormalSplit = 2u;
+static const uint adaptiveTerrainDecisionPrioritySplit = 3u;
 
 // Matches C++ AdaptiveTerrainQuadtreeNode (16 bytes, std140/std430).
 struct AdaptiveTerrainQuadtreeNode {
@@ -28,9 +48,18 @@ struct AdaptiveTerrainSubdivideUniforms {
     float4 projectionAndErrorThresholds;
     // x = observerChartEastMeters, y = observerChartSouthMeters, z = observerAltitudeMeters, w = reserved.
     float4 observerChartAndAltitude;
-    // x = passMode (0=seed, 1=subdivide, 2=finalize), y = currentLevel, z = maximumLevel, w = nextLevelCapacity.
+    // x = passMode (0=seed, 1=subdivide/compact), y = currentLevel, z = maximumLevel, w = nextLevelCapacity.
     uint4 passModeLevelAndLimits;
 };
+
+uint computeAdaptiveTerrainMaximumSafeSplits(uint activeInputCount, uint previousEmittedLeaves, uint nextLevelCapacity) {
+    const uint reservedMinimumLeaves = previousEmittedLeaves + activeInputCount;
+    const uint remainingLeafHeadroom = (adaptiveTerrainMaximumLeafPatches > reservedMinimumLeaves)
+                                           ? (adaptiveTerrainMaximumLeafPatches - reservedMinimumLeaves)
+                                           : 0u;
+    const uint maximumQueueSplits = min(nextLevelCapacity, adaptiveTerrainMaximumQueueNodes) >> 2u;
+    return min(maximumQueueSplits, remainingLeafHeadroom / 3u);
+}
 
 bool isAdaptiveTerrainSphereInsideFrustum(float4 frustumPlanes[6], float3 sphereCenterEyeRelative,
                                           float sphereRadiusMeters) {

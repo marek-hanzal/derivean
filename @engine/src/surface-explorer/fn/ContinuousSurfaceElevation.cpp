@@ -6,6 +6,7 @@
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/CompositeSurfaceReliefOverlays.hpp"
 #include "surface-relief/schema/SurfaceTerrainCacheRevision.hpp"
+#include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
 #include "terrain-archetypes/fn/SampleWorldArchetypeContext.hpp"
@@ -126,9 +127,9 @@ std::optional<double> evaluatePlanetaryArchetypeGroundElevationMeters(const Surf
     const auto* stratigraphyState = relief.planetaryCells->processFields.sourceColumns
                                         ? &relief.planetaryCells->processFields.sourceColumns->stratigraphy
                                         : nullptr;
-    const ArchetypeLandCornerElevationSample elevationSample =
-        evaluateArchetypeLandCornerElevationSample(context.unitDirection, context, weights, 1.0, 0.5, nullptr, nullptr,
-                                                   stratigraphyState, false, &multiscaleContext);
+    const ArchetypeLandCornerElevationSample elevationSample = evaluateArchetypeLandCornerElevationSample(
+        context.unitDirection, context, weights, 1.0, canonicalSurfaceBaseElevationFilterWidthMeters, nullptr, nullptr,
+        stratigraphyState, false, &multiscaleContext);
     if (!elevationSample.valid) {
         return std::nullopt;
     }

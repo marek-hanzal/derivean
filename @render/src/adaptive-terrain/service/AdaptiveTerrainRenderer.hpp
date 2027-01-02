@@ -56,6 +56,18 @@ class AdaptiveTerrainRenderer {
         return resources_.staticPatchIndexBuffer;
     }
 
+    [[nodiscard]] SDL_GPUBuffer* activePatchVerticesBuffer() const noexcept {
+        return readyForCurrentFrame_ ? resources_.frameSlots[activeFrameSlotIndex_].patchVerticesBuffer : nullptr;
+    }
+
+    [[nodiscard]] SDL_GPUBuffer* activeQuadtreeCountersBuffer() const noexcept {
+        return readyForCurrentFrame_ ? resources_.frameSlots[activeFrameSlotIndex_].quadtreeCountersBuffer : nullptr;
+    }
+
+    [[nodiscard]] SDL_GPUBuffer* activeLeafPatchNodesBuffer() const noexcept {
+        return readyForCurrentFrame_ ? resources_.frameSlots[activeFrameSlotIndex_].leafPatchNodesBuffer : nullptr;
+    }
+
     [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
         return resources_.allocatedGpuBytes;
     }

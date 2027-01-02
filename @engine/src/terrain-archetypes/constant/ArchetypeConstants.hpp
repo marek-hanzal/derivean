@@ -88,6 +88,11 @@ inline constexpr std::uint32_t archetypeThreeDimensionalMaximumLodLevel = 2U;
 inline constexpr double archetypeThreeDimensionalFadeStartFilterMeters = 1.0;
 inline constexpr double archetypeThreeDimensionalCutoffFilterMeters = 2.0;
 
+// Canonical observer-independent horizontal filter width [m] shared across all CPU base-elevation evaluators
+// (ground elevation, Jolt fallback collision tiles, far-field aim/teleport, point inspection, and ColumnContextClipmap
+// Rings 0..5 covering 0..6.1 km). Finer sub-6 m relief comes exclusively from world-locked 5.88 m Live Meso.
+inline constexpr double canonicalSurfaceBaseElevationFilterWidthMeters = 5.0;
+
 // Planet-wide archetype catalog representative pin distribution settings.
 inline constexpr std::size_t maximumPinsPerArchetype = 6U;
 inline constexpr double primaryPinSeparationDegrees = 45.0;

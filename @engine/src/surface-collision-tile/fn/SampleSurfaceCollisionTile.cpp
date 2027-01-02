@@ -10,6 +10,7 @@
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/PrepareChartRegionImpactCraters.hpp"
 #include "surface-relief/schema/SurfaceTerrainCacheRevision.hpp"
+#include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
 #include "terrain-archetypes/fn/InternalLocalFeatureChannels.hpp"
@@ -84,8 +85,8 @@ double sampleSurfaceCollisionCornerElevationMeters(
             const auto* stratigraphyState =
                 planetary.processFields.sourceColumns ? &planetary.processFields.sourceColumns->stratigraphy : nullptr;
             const ArchetypeLandCornerElevationSample elevationSample = evaluateArchetypeLandCornerElevationSample(
-                context.unitDirection, context, weights, 1.0, inverseCellsPerMeter, nullptr, nullptr, stratigraphyState,
-                false, &multiscaleContext);
+                context.unitDirection, context, weights, 1.0, canonicalSurfaceBaseElevationFilterWidthMeters, nullptr,
+                nullptr, stratigraphyState, false, &multiscaleContext);
             if (elevationSample.valid && std::isfinite(elevationSample.solidBedElevationMeters)) {
                 double elevationMeters = elevationSample.solidBedElevationMeters;
                 if (context.hasWater && context.waterDepthMeters > 0.0 &&

@@ -19,6 +19,7 @@
 #include "surface-relief/fn/LocateSurfaceReliefTriangle.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "surface-relief/schema/SurfaceTerrainCacheRevision.hpp"
+#include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
 #include "terrain-archetypes/fn/SampleWorldArchetypeContext.hpp"
@@ -602,9 +603,9 @@ using namespace surfaceExplorer;
     const terrainArchetypes::RegionalArchetypeWeights weights =
         terrainArchetypes::evaluateRegionalArchetype(context, {}, false);
     const terrainArchetypes::ArchetypeLandCornerElevationSample expectedCorner =
-        terrainArchetypes::evaluateArchetypeLandCornerElevationSample(context.unitDirection, context, weights, 1.0,
-                                                                      1.0 / static_cast<double>(surfaceCellsPerMeter),
-                                                                      nullptr, nullptr, nullptr, false);
+        terrainArchetypes::evaluateArchetypeLandCornerElevationSample(
+            context.unitDirection, context, weights, 1.0,
+            terrainArchetypes::canonicalSurfaceBaseElevationFilterWidthMeters, nullptr, nullptr, nullptr, false);
     if (!expectedCorner.valid) {
         std::fprintf(stderr, "[FAIL] LocalSdfCollision: expected sculpted archetype sample to be valid\n");
         return false;
