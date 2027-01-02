@@ -27,12 +27,14 @@ RWStructuredBuffer<AdaptiveTerrainQuadtreeNode> leafPatchNodes;
 RWStructuredBuffer<uint> quadtreeCounters;
 #endif
 
-// Counter layout in quadtreeCounters (32 uints = 128 bytes):
+// Counter layout in quadtreeCounters (64 uints = 256 bytes):
 // [0..4]   : SDL_GPUIndexedIndirectDrawCommand {576, leafCount, 0, 0, 0} (byte offset 0)
-// [5..21]  : per-level queue counts for levels 0..16
+// [5..21]  : per-level queue counts for levels 0..16 (READ-ONLY for levels <= currentLevel!)
 // [24..26] : SDL_GPUIndirectDispatchCommand {leafCount, 1, 1} (byte offset 96, 16-byte aligned)
 // [27]     : total split count (diagnostics)
+// [32..47] : per-level emitted leaf counts for levels 0..15 (READ-ONLY for levels < currentLevel!)
 static const uint adaptiveTerrainIndirectDispatchWordOffset = 24u;
+static const uint adaptiveTerrainPerLevelLeafCountWordOffset = 32u;
 
 AdaptiveTerrainQuadtreeNode loadInputQuadtreeNode(uint nodeIndex) {
 #ifdef DERIVEAN_DXIL
@@ -42,9 +44,10 @@ AdaptiveTerrainQuadtreeNode loadInputQuadtreeNode(uint nodeIndex) {
 #endif
 }
 
-void emitLeafPatchSafe(AdaptiveTerrainQuadtreeNode node) {
+void emitLeafPatchSafe(AdaptiveTerrainQuadtreeNode node, uint currentLevel) {
     uint leafSlot = 0u;
     InterlockedAdd(quadtreeCounters[1u], 1u, leafSlot);
+    InterlockedAdd(quadtreeCounters[adaptiveTerrainPerLevelLeafCountWordOffset + currentLevel], 1u);
     if (leafSlot < adaptiveTerrainMaximumLeafPatches) {
         leafPatchNodes[leafSlot] = node;
     }
@@ -75,7 +78,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
             quadtreeCounters[4u] = 0u;
             quadtreeCounters[5u] = adaptiveTerrainRootNodeCount;
             [unroll]
-            for (uint slotIndex = 6u; slotIndex < 32u; ++slotIndex) {
+            for (uint slotIndex = 6u; slotIndex < 64u; ++slotIndex) {
                 quadtreeCounters[slotIndex] = 0u;
             }
             quadtreeCounters[adaptiveTerrainIndirectDispatchWordOffset + 1u] = 1u;
@@ -153,8 +156,11 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
 
     const float2 horizontalDeltaObserver = centerMeters - subdivideUniforms.observerChartAndAltitude.xy;
     const float horizontalDistanceMeters = length(horizontalDeltaObserver);
+    // Keep only the immediate patches touching the player's feet force-refined (4..9 patches at Level 15) instead of
+    // forcing hundreds of behind-camera micro-patches that compete for leaf capacity in tight canyon ditches.
     const bool containsObserver =
-        horizontalDistanceMeters <= (halfEdgeMeters * 1.5 + 32.0);
+        abs(horizontalDeltaObserver.x) <= (halfEdgeMeters * 1.15 + 4.0) &&
+        abs(horizontalDeltaObserver.y) <= (halfEdgeMeters * 1.15 + 4.0);
     const bool keepForShadowCaster =
         horizontalDistanceMeters < (subdivideUniforms.projectionAndErrorThresholds.z + halfEdgeMeters * 1.42);
     const bool insideCameraFrustum =
@@ -164,31 +170,43 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         return;
     }
 
+    // 100% WARP-ORDER-INDEPENDENT budget check using ONLY read-only counters from strictly earlier passes!
+    // Every thread in pass currentLevel computes the exact same deterministic previousEmittedLeaves & pressureScale,
+    // making GPU warp-order atomic-race oscillation mathematically impossible!
+    uint previousEmittedLeaves = 0u;
+    for (uint completedLevel = 0u; completedLevel < currentLevel; ++completedLevel) {
+        previousEmittedLeaves += quadtreeCounters[adaptiveTerrainPerLevelLeafCountWordOffset + completedLevel];
+    }
+    const uint reservedMinimumLeaves = previousEmittedLeaves + activeInputCount;
+    const uint remainingLeafHeadroom = (adaptiveTerrainMaximumLeafPatches > reservedMinimumLeaves)
+                                           ? (adaptiveTerrainMaximumLeafPatches - reservedMinimumLeaves)
+                                           : 0u;
+    const uint maximumQueueSplits = min(nextLevelCapacity, adaptiveTerrainMaximumQueueNodes) >> 2u;
+    const uint maximumSafeSplitsThisLevel = min(maximumQueueSplits, remainingLeafHeadroom / 3u);
+    const float deterministicPressureScale =
+        (maximumSafeSplitsThisLevel == 0u)
+            ? 1.0e6
+            : max(1.0, float(activeInputCount) / max(float(maximumSafeSplitsThisLevel) * 0.72, 1.0));
+
     const float centerDistanceMeters = max(length(centerEyeRelative) - halfEdgeMeters * 1.15, 1.0);
     const float focalLengthPixels = max(subdivideUniforms.projectionAndErrorThresholds.x, 100.0);
-    const float targetPatchPixels = max(subdivideUniforms.projectionAndErrorThresholds.y, 8.0);
+    const float targetPatchPixels = max(subdivideUniforms.projectionAndErrorThresholds.y, 8.0) * deterministicPressureScale;
     const float projectedEdgePixels = (edgeMeters * focalLengthPixels) / centerDistanceMeters;
 
     // Adaptive relief & silhouette weighting: steep walls and curved ridges receive up to 1.8x finer triangulation
-    // while flat plains collapse to 0.65x (minimum triangles). Bounded so no level saturates its queue capacity
-    // (eliminating warp-order atomic-race flicker across frames). Behind-camera shadow casters stop at Level 7.
+    // while flat plains collapse to 0.65x (minimum triangles).
     const float slopeRatio = elevationRangeMeters / max(edgeMeters, 4.0);
     const float curvatureRatio = midpointDeviationMeters / max(edgeMeters, 4.0);
     const float reliefPriorityFactor = clamp(0.65 + 0.55 * slopeRatio + 1.25 * curvatureRatio, 0.65, 1.80);
 
     const bool wantsSplit =
-        insideCameraFrustum
-            ? ((currentLevel < maximumLevel) &&
-               (containsObserver || (projectedEdgePixels * reliefPriorityFactor > targetPatchPixels)))
-            : (keepForShadowCaster && currentLevel < 7u && currentLevel < maximumLevel);
+        (maximumSafeSplitsThisLevel > 0u) &&
+        (insideCameraFrustum
+             ? ((currentLevel < maximumLevel) &&
+                (containsObserver || (projectedEdgePixels * reliefPriorityFactor > targetPatchPixels)))
+             : (keepForShadowCaster && currentLevel < 7u && currentLevel < maximumLevel));
 
-    // Mathematical zero-hole invariant: never split if active leaves + queued nodes approach maximum leaf capacity;
-    // gracefully emit the intact parent patch instead of ever dropping a leaf or punching a hole into void!
-    const uint reservedLeafSlots =
-        quadtreeCounters[1u] + activeInputCount + quadtreeCounters[5u + currentLevel + 1u];
-    const bool hasLeafBudgetForSplit = (reservedLeafSlots + 64u < adaptiveTerrainMaximumLeafPatches);
-
-    if (wantsSplit && hasLeafBudgetForSplit && nextLevelCapacity >= 4u) {
+    if (wantsSplit && nextLevelCapacity >= 4u) {
         uint childBaseSlot = 0u;
         InterlockedAdd(quadtreeCounters[5u + currentLevel + 1u], 4u, childBaseSlot);
         if (childBaseSlot + 4u <= min(nextLevelCapacity, adaptiveTerrainMaximumQueueNodes)) {
@@ -213,5 +231,5 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         }
     }
 
-    emitLeafPatchSafe(node);
+    emitLeafPatchSafe(node, currentLevel);
 }

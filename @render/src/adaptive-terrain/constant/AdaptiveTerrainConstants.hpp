@@ -11,8 +11,8 @@ inline constexpr std::uint32_t adaptiveTerrainRootGridSide = 8U;
 inline constexpr std::uint32_t adaptiveTerrainRootNodeCount = adaptiveTerrainRootGridSide * adaptiveTerrainRootGridSide;
 inline constexpr std::uint32_t adaptiveTerrainMaximumLevel = 15U;
 inline constexpr std::uint32_t adaptiveTerrainMaximumQueueNodes = 4096U;
-inline constexpr std::uint32_t adaptiveTerrainMaximumLeafPatches = 6144U;
-inline constexpr std::uint32_t adaptiveTerrainCounterWordCount = 32U;
+inline constexpr std::uint32_t adaptiveTerrainMaximumLeafPatches = 8192U;
+inline constexpr std::uint32_t adaptiveTerrainCounterWordCount = 64U;
 inline constexpr std::uint32_t adaptiveTerrainIndirectDrawByteOffset = 0U;
 inline constexpr std::uint32_t adaptiveTerrainIndirectDispatchByteOffset = 24U * sizeof(std::uint32_t);
 inline constexpr std::uint32_t adaptiveTerrainQuadtreeNodeByteSize = 16U;
@@ -23,25 +23,24 @@ inline constexpr float adaptiveTerrainCanonicalReferenceHeightPixels = 1080.0f;
 inline constexpr float adaptiveTerrainTargetPatchPixels = 92.0f;
 inline constexpr float adaptiveTerrainShadowCasterKeepRadiusMeters = 800.0f;
 
-// Uniform generous 2048-child (512-split) capacity across ALL levels 2..14 — including close-up Levels 11..14!
-// Prevents warp-order atomic-race oscillation even when standing inside a narrow steep V-gorge surrounded by
-// 100 m vertical cliff walls filling 90% of the screen.
+// Uniform generous 4096-child (1024-split) capacity across ALL mid/fine levels 2..14 so even narrow steep V-canyon
+// ditches with walls 3 m from the camera never saturate any level's split counter or cause warp-order oscillation!
 inline constexpr std::array<std::uint32_t, adaptiveTerrainMaximumLevel> adaptiveTerrainChildCapacityPerLevel{{
     256U,
     1024U,
-    2048U,
-    2048U,
-    2048U,
-    2048U,
-    2048U,
-    2048U,
-    2048U,
-    2048U,
-    2048U,
-    2048U,
-    2048U,
-    2048U,
-    2048U,
+    4096U,
+    4096U,
+    4096U,
+    4096U,
+    4096U,
+    4096U,
+    4096U,
+    4096U,
+    4096U,
+    4096U,
+    4096U,
+    4096U,
+    4096U,
 }};
 
 } // namespace derivean::render::adaptiveTerrain
