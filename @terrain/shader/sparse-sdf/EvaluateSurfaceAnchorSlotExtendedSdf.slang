@@ -47,7 +47,8 @@ float applyExtendedSurfaceAnchorSlotSdf3D(SparseSdfGridUniforms grid, float3 cha
             const float3 localOffsetWorldMeters = (benchFraction - float3(0.5, 0.5, 0.5)) * 22.0;
             const float overlapWeight =
                 evaluateSurfaceAnchorSmoothOverlapWeight(length(localOffsetWorldMeters), 2.4, 8.8);
-            const float surfaceProximity = smoothstep(-3.2, -0.35, baseSignedDistanceMeters);
+            const float surfaceProximity = smoothstep(-3.2, -0.35, baseSignedDistanceMeters) *
+                                           (1.0 - smoothstep(1.8, 3.8, baseSignedDistanceMeters));
             const float benchProtrusionMeters = 0.38 * overlapWeight * benchActiveGate * surfaceProximity;
             if (benchProtrusionMeters > 1.0e-4) {
                 const float benchSurfaceMeters = max(baseSignedDistanceMeters, sculptedDistance) - benchProtrusionMeters;
@@ -94,7 +95,7 @@ float applyExtendedSurfaceAnchorSlotSdf3D(SparseSdfGridUniforms grid, float3 cha
     const float megablockRadiusCapMeters = clamp(recipe.pass4FacetedAndMegablocks.w, 0.45, 1.35);
     const float boulderActiveGate = environmentGate * talusSlopeBandGate * overhangExclusion * megablockWeight *
                                     (1.0 - smoothstep(0.54, 0.84, naturalRestWeight));
-    if (boulderActiveGate > 1.0e-4 && abs(baseSignedDistanceMeters) < 3.6) {
+    if (boulderActiveGate > 1.0e-4 && abs(baseSignedDistanceMeters) < 4.5) {
         int3 boulderCell;
         float3 boulderFraction;
         computeExactWorldLockedLatticeCoordinatesFixedTenths(grid, chartPointMeters, 160, boulderCell, boulderFraction);
@@ -106,7 +107,7 @@ float applyExtendedSurfaceAnchorSlotSdf3D(SparseSdfGridUniforms grid, float3 cha
                 hashLatticeCornerSigned(boulderCell + int3(0, 0, 13), boulderSeed) * 0.045);
             const float3 localOffsetWorldMeters = (boulderFraction - float3(0.5, 0.5, 0.5) - jitterFraction) * 16.0;
             const float localDistanceMeters = length(localOffsetWorldMeters);
-            if (localDistanceMeters < 6.4) {
+            if (localDistanceMeters < 7.0) {
                 const float3 localOffsetChartMeters = projectWorldGradientToChartSpace(grid, localOffsetWorldMeters);
                 const float boulderRadiusMeters =
                     lerp(0.45, megablockRadiusCapMeters,
@@ -116,8 +117,11 @@ float applyExtendedSurfaceAnchorSlotSdf3D(SparseSdfGridUniforms grid, float3 cha
                 const float aspectSouth =
                     lerp(0.86, 1.22, hashExtendedAnchorCellUnitFloat(boulderCell, boulderSeed ^ 0x55u));
                 const float aspectVertical =
-                    lerp(0.68, 0.92, hashExtendedAnchorCellUnitFloat(boulderCell, boulderSeed ^ 0x67u));
-                // Anchor boulder center 42% buried below terrain surface so it is strictly grounded (zero sky islands).
+                    lerp(0.68, 0.78, hashExtendedAnchorCellUnitFloat(boulderCell, boulderSeed ^ 0x67u));
+                // Anchor boulder center 42% buried below terrain surface so it is strictly grounded (zero sky islands),
+                // and smoothly fade boulderActiveGate to 0 by |base| == 4.2 m (strictly before the 4.5 m cutoff).
+                const float verticalBandFade = 1.0 - smoothstep(2.0, 4.2, abs(baseSignedDistanceMeters));
+                const float effectiveBoulderGate = boulderActiveGate * verticalBandFade;
                 const float verticalRelativeMeters = baseSignedDistanceMeters + boulderRadiusMeters * 0.42;
                 const float rockFacetRipple =
                     0.08 * evaluateExactWorldLockedNoiseSignedFixedTenths(grid, chartPointMeters, 14, 0x424C4452u);
@@ -126,8 +130,8 @@ float applyExtendedSurfaceAnchorSlotSdf3D(SparseSdfGridUniforms grid, float3 cha
                                           verticalRelativeMeters / aspectVertical,
                                           localOffsetChartMeters.z / aspectSouth)) -
                             boulderRadiusMeters) +
-                    rockFacetRipple + (1.0 - boulderActiveGate) * 2.4;
-                const float cellBoundSignedDistance = 1.15 * (localDistanceMeters - 4.6);
+                    rockFacetRipple + (1.0 - effectiveBoulderGate) * 6.0;
+                const float cellBoundSignedDistance = 1.15 * (localDistanceMeters - 2.6);
                 const float boundedBoulderSignedDistance =
                     polynomialSmoothMax(rawBoulderSignedDistance, cellBoundSignedDistance, 0.42);
                 const float groundedFloorSignedDistance = baseSignedDistanceMeters - boulderRadiusMeters * 0.65;
