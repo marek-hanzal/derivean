@@ -1,4 +1,4 @@
-// Cohesive GPU Sparse 3D SDF renderer service (444 lines): coordinates toroidal ColumnContextClipmap updates via
+// Cohesive GPU Sparse 3D SDF renderer service (453 lines): coordinates toroidal ColumnContextClipmap updates via
 // coalesced UnifiedMemoryUploadRing batches, identical-state upload elision, 4-ring brick atlas baking, raymarch
 // visibility dispatch, and 288 KiB collision bubble readback lifecycle.
 #include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
@@ -340,12 +340,21 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(
                     mesoPoolResult.localObserverReadbackHarvestedThisFrame,
                 latestField.get());
         if (liveMesoSurfaceTilePool != nullptr && mesoPoolResult.active) {
+            const bool reliefProvidedLiveMesoChannel =
+                relief != nullptr && relief->liveMesoElevation != nullptr &&
+                relief->liveMesoElevation->acquireSampler().directionElevationAvailable();
+            const bool observerAlreadyIncludesMesoElevation =
+                engine::surfaceExplorer::hasActiveAbsoluteFlightElevation(explorer) ||
+                (reliefProvidedLiveMesoChannel && !mesoPoolResult.localObserverReadbackHarvestedThisFrame &&
+                 !identityChanged);
             double mesoDeltaMeters = 0.0;
-            if (liveMesoSurfaceTilePool->sampleGroundElevationDeltaMeters(explorer.chartMeters.x,
+            if (!observerAlreadyIncludesMesoElevation &&
+                liveMesoSurfaceTilePool->sampleGroundElevationDeltaMeters(explorer.chartMeters.x,
                                                                           explorer.chartMeters.y, mesoDeltaMeters) &&
                 std::isfinite(mesoDeltaMeters)) {
-                // Bias the 31.5 m vertical collision bubble toward meso-sculpted ground while strictly keeping the
-                // player's feet (+2.5 m) and head (+2.0 m) inside the bubble so high-relief peaks never deadlock WALK.
+                // Bias the 31.5 m vertical collision bubble toward meso-sculpted ground only when observerChartMeters
+                // did not already include LiveMesoElevationChannel, while keeping feet (+2.5 m) and head (+2.0 m)
+                // inside the bubble so high-relief peaks never deadlock WALK.
                 static_assert(engine::surfaceExplorer::surfacePlayerClearanceMeters + 4.5 <
                               engine::surfaceExplorer::localCollisionFieldExtentElevationMeters);
                 const float playerFeetElevationMeters =

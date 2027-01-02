@@ -1,6 +1,6 @@
-// Cohesive local SDF collision and procedural rock mesh test suite (1075 lines): verifies binary16 trilinear SDF
+// Cohesive local SDF collision and procedural rock mesh test suite (1226 lines): verifies binary16 trilinear SDF
 // sampling, Surface Nets arch navigation, revision invalidation, live-GPU retention/reprojection, SDF depenetration,
-// grounded step/crest sprint continuity, and rock clasts.
+// deep buried ridge-peak recovery, grounded step/crest sprint continuity, and rock clasts.
 #include "jolt/LocalSignedDistanceCollisionTests.hpp"
 
 #include "jolt/service/JoltLibrary.hpp"
@@ -1064,13 +1064,163 @@ using namespace surfaceExplorer;
     return true;
 }
 
+[[nodiscard]] bool verifyDeepBuriedRidgePeakRecovery() {
+    derivean::engine::jolt::JoltLibrary joltLibrary;
+    constexpr double planetRadiusMeters = 6'371'000.0;
+    SurfaceExplorer explorer = placeSurfaceExplorer({0.0, 1.0, 0.0});
+    static_cast<void>(alignTerrainChart(explorer, planetRadiusMeters));
+    explorer.flying = false;
+    explorer.grounded = false;
+    const SurfaceRelief flatReferenceRelief{};
+    const auto [sourceMatterRevision, liveOverlayRevision] = computeSurfaceCollisionRevisionPair(&flatReferenceRelief);
+
+    const auto buildSlopedRidgeField = [&](std::uint64_t revision, double originElevationMeters,
+                                           double peakElevationMeters, double ridgeSlope) {
+        auto field = std::make_shared<LocalSignedDistanceCollisionField>();
+        field->originChartMeters = {-12.0, originElevationMeters, -12.0};
+        field->chartUp = explorer.up;
+        field->chartEast = explorer.east;
+        field->planetRadiusMeters = planetRadiusMeters;
+        field->voxelSpacingMeters = localCollisionFieldVoxelSpacingMeters;
+        field->samplesX = localCollisionFieldSamplesX;
+        field->samplesY = localCollisionFieldSamplesY;
+        field->samplesZ = localCollisionFieldSamplesZ;
+        field->fieldRevision = revision;
+        field->sourceMatterRevision = sourceMatterRevision;
+        field->liveOverlayRevision = liveOverlayRevision;
+        field->authoritativeGpuVolumetricField = true;
+        field->signedDistanceHalfValues.resize(localCollisionFieldTotalSampleCount);
+        const double inverseSlopeScale = 1.0 / std::hypot(1.0, ridgeSlope);
+        for (std::uint32_t indexZ = 0U; indexZ < field->samplesZ; ++indexZ) {
+            for (std::uint32_t indexY = 0U; indexY < field->samplesY; ++indexY) {
+                const double elevationMeters =
+                    field->originChartMeters.y + static_cast<double>(indexY) * field->voxelSpacingMeters;
+                for (std::uint32_t indexX = 0U; indexX < field->samplesX; ++indexX) {
+                    const double eastMeters =
+                        field->originChartMeters.x + static_cast<double>(indexX) * field->voxelSpacingMeters;
+                    const double surfaceElevationMeters = peakElevationMeters - ridgeSlope * std::abs(eastMeters);
+                    const double signedDistanceMeters = (elevationMeters - surfaceElevationMeters) * inverseSlopeScale;
+                    const std::size_t flatIndex =
+                        (static_cast<std::size_t>(indexZ) * field->samplesY + indexY) * field->samplesX + indexX;
+                    field->signedDistanceHalfValues[flatIndex] =
+                        encodeFloatToBinary16(static_cast<float>(signedDistanceMeters));
+                }
+            }
+        }
+        field->valid = true;
+        return field;
+    };
+
+    // 1. Player starting -7.0 m buried beneath a sloped alpine ridge peak (peak y = 7.0 m, 20-deg flanks) must emerge
+    //    cleanly onto the authoritative SDF surface (sdf >= 0.0) and execute a full unblocked jump afterward.
+    const auto ridgeField = buildSlopedRidgeField(41U, -15.5, 7.0, 0.35);
+    SurfacePlayerCollision ridgeCollision{};
+    ridgeCollision.setLocalSignedDistanceField(ridgeField);
+    glm::dvec3 feetMeters{0.25, 0.0, 0.0};
+    double verticalVelocityMetersPerSecond = 0.0;
+    explorer.grounded = false;
+    for (int stepIndex = 0; stepIndex < 12; ++stepIndex) {
+        explorer.chartMeters = {feetMeters.x, feetMeters.z};
+        const SurfacePlayerCollisionResult step =
+            ridgeCollision.move(explorer, &flatReferenceRelief, planetRadiusMeters, feetMeters, {0.0, 0.0, 0.0}, 0.0,
+                                verticalVelocityMetersPerSecond, false, 9.81, 1.0 / 60.0);
+        feetMeters = step.feetMeters;
+        verticalVelocityMetersPerSecond = step.verticalMetersPerSecond;
+        explorer.grounded = step.onGround;
+        const double currentSignedDistanceMeters = ridgeField->sampleSignedDistanceMeters(feetMeters);
+        if (explorer.grounded && currentSignedDistanceMeters < -0.15) {
+            std::fprintf(stderr,
+                         "[FAIL] LocalSdfCollision: deep ridge burial marked grounded prematurely at step %d "
+                         "(y=%.3fm sdf=%.3fm)\n",
+                         stepIndex, feetMeters.y, currentSignedDistanceMeters);
+            return false;
+        }
+    }
+    const double settledSignedDistanceMeters = ridgeField->sampleSignedDistanceMeters(feetMeters);
+    if (!explorer.grounded || settledSignedDistanceMeters < -0.02 || feetMeters.y < 6.0) {
+        std::fprintf(stderr,
+                     "[FAIL] LocalSdfCollision: -7m buried ridge recovery failed to settle on surface "
+                     "(grounded=%d y=%.3fm sdf=%.3fm)\n",
+                     explorer.grounded ? 1 : 0, feetMeters.y, settledSignedDistanceMeters);
+        return false;
+    }
+
+    const double settledElevationMeters = feetMeters.y;
+    double maximumJumpHeightMeters = 0.0;
+    double minimumJumpSignedDistanceMeters = std::numeric_limits<double>::infinity();
+    for (int stepIndex = 0; stepIndex < 75; ++stepIndex) {
+        explorer.chartMeters = {feetMeters.x, feetMeters.z};
+        const SurfacePlayerCollisionResult step =
+            ridgeCollision.move(explorer, &flatReferenceRelief, planetRadiusMeters, feetMeters, {0.0, 0.0, 0.0}, 0.0,
+                                verticalVelocityMetersPerSecond, stepIndex == 0, 9.81, 1.0 / 60.0);
+        feetMeters = step.feetMeters;
+        verticalVelocityMetersPerSecond = step.verticalMetersPerSecond;
+        explorer.grounded = step.onGround;
+        maximumJumpHeightMeters = std::max(maximumJumpHeightMeters, feetMeters.y - settledElevationMeters);
+        minimumJumpSignedDistanceMeters =
+            std::min(minimumJumpSignedDistanceMeters, ridgeField->sampleSignedDistanceMeters(feetMeters));
+    }
+    if (!explorer.grounded || maximumJumpHeightMeters < 0.60 || minimumJumpSignedDistanceMeters < -0.15) {
+        std::fprintf(stderr,
+                     "[FAIL] LocalSdfCollision: post-recovery ridge jump failed (grounded=%d jumpHeight=%.3fm "
+                     "sdfMin=%.3fm)\n",
+                     explorer.grounded ? 1 : 0, maximumJumpHeightMeters, minimumJumpSignedDistanceMeters);
+        return false;
+    }
+
+    // 2. Extreme burial (-21.0 m below a flat surface inside a 31.5 m bubble) exceeds a single step's Newton budget:
+    //    verify step 0 never sets onGround = true while feet remain buried (sdf < -0.15 m), then converges cleanly.
+    const auto deepBurialField = buildSlopedRidgeField(42U, -16.0, 10.0, 0.0);
+    SurfacePlayerCollision deepBurialCollision{};
+    deepBurialCollision.setLocalSignedDistanceField(deepBurialField);
+    glm::dvec3 deepFeetMeters{0.0, -11.0, 0.0};
+    double deepVerticalVelocity = 0.0;
+    explorer.grounded = false;
+    bool observedUngroundedWhileBuried = false;
+    for (int stepIndex = 0; stepIndex < 6; ++stepIndex) {
+        explorer.chartMeters = {deepFeetMeters.x, deepFeetMeters.z};
+        const SurfacePlayerCollisionResult step =
+            deepBurialCollision.move(explorer, &flatReferenceRelief, planetRadiusMeters, deepFeetMeters,
+                                     {0.0, 0.0, 0.0}, 0.0, deepVerticalVelocity, false, 9.81, 1.0 / 60.0);
+        deepFeetMeters = step.feetMeters;
+        deepVerticalVelocity = step.verticalMetersPerSecond;
+        explorer.grounded = step.onGround;
+        const double currentSignedDistanceMeters = deepBurialField->sampleSignedDistanceMeters(deepFeetMeters);
+        if (currentSignedDistanceMeters < -0.15) {
+            if (explorer.grounded) {
+                std::fprintf(stderr,
+                             "[FAIL] LocalSdfCollision: extreme burial falsely set onGround=true at step %d "
+                             "(y=%.3fm sdf=%.3fm)\n",
+                             stepIndex, deepFeetMeters.y, currentSignedDistanceMeters);
+                return false;
+            }
+            observedUngroundedWhileBuried = true;
+        }
+    }
+    const double deepFinalSignedDistanceMeters = deepBurialField->sampleSignedDistanceMeters(deepFeetMeters);
+    if (!observedUngroundedWhileBuried || !explorer.grounded || deepFinalSignedDistanceMeters < -0.02 ||
+        deepFeetMeters.y < 9.95) {
+        std::fprintf(stderr,
+                     "[FAIL] LocalSdfCollision: extreme -21m burial recovery failed (sawUngrounded=%d grounded=%d "
+                     "y=%.3fm sdf=%.3fm)\n",
+                     observedUngroundedWhileBuried ? 1 : 0, explorer.grounded ? 1 : 0, deepFeetMeters.y,
+                     deepFinalSignedDistanceMeters);
+        return false;
+    }
+
+    std::printf("[local-sdf-collision] PASS deep-ridge-recovery=(settledY=%.3fm sdf=%.3fm jumpH=%.2fm deepY=%.3fm)\n",
+                settledElevationMeters, settledSignedDistanceMeters, maximumJumpHeightMeters, deepFeetMeters.y);
+    return true;
+}
+
 bool checkLocalSignedDistanceCollisionAndRockMeshes() {
     return verifyBinary16AndTrilinearFieldSampling() && verifyArchSurfaceNetsAndJoltNavigation() &&
            verifyInvalidationAndChartFrameIdentityRejection() && verifyLocalFlowCollisionOverlayRevisionCoupling() &&
            verifyZeroCrossingFreeBubbleAndSculptedFallbackParity() &&
            verifyLiveGpuFlyToWalkAndNoTwoPointFiveDFallback() &&
            verifySignedDistanceDepenetrationAndHighSpeedFallCatch() &&
-           verifyContinuousGroundedStepAndBoulderCrestSprint() && verifyProceduralRockBoulderMeshes();
+           verifyContinuousGroundedStepAndBoulderCrestSprint() && verifyDeepBuriedRidgePeakRecovery() &&
+           verifyProceduralRockBoulderMeshes();
 }
 
 } // namespace derivean::engine::test

@@ -30,10 +30,11 @@ inline void applyLocalSignedDistanceSafetyGuard(const LocalSignedDistanceCollisi
 
     constexpr double targetSurfaceClearanceMeters = 0.02;
     constexpr double groundedSagittaToleranceMeters = 0.06;
+    constexpr double minimumGroundedSignedDistanceMeters = -0.15;
     constexpr double upperBodyPenetrationThresholdMeters = -0.02;
     constexpr double walkableNormalMinimumY = 0.45;
     constexpr double ceilingNormalMaximumY = -0.45;
-    constexpr int maximumFeetNewtonIterations = 6;
+    constexpr int maximumFeetNewtonIterations = 24;
     constexpr int maximumUpperBodyNewtonIterations = 4;
 
     const auto sampleInCurrentChart =
@@ -137,20 +138,32 @@ inline void applyLocalSignedDistanceSafetyGuard(const LocalSignedDistanceCollisi
             }
             const glm::dvec3 outwardNormal = resolveOutwardNormal(currentSample->gradient);
             const double stepMeters = std::min(deficitMeters, 1.5 * field.voxelSpacingMeters);
-            resolved.feetMeters += outwardNormal * stepMeters;
+            const glm::dvec3 proposedFeetMeters = resolved.feetMeters + outwardNormal * stepMeters;
+            if (!sampleInCurrentChart(proposedFeetMeters)) {
+                break;
+            }
+            resolved.feetMeters = proposedFeetMeters;
             lastOutwardNormal = outwardNormal;
             pushedFeet = true;
         }
+        const std::optional<SignedDistanceGradientSample> postFeetSample = sampleInCurrentChart(resolved.feetMeters);
+        const bool feetClearedDeepBurial =
+            postFeetSample.has_value() && postFeetSample->signedDistanceMeters >= minimumGroundedSignedDistanceMeters;
+        if (!feetClearedDeepBurial) {
+            resolved.onGround = false;
+        }
         if (pushedFeet) {
             if (lastOutwardNormal.y >= walkableNormalMinimumY) {
-                if (!resolved.startedOnGround && resolved.verticalMetersPerSecond < 0.0) {
-                    resolved.impactSpeedMetersPerSecond =
-                        std::max(resolved.impactSpeedMetersPerSecond, -resolved.verticalMetersPerSecond);
+                if (feetClearedDeepBurial) {
+                    if (!resolved.startedOnGround && resolved.verticalMetersPerSecond < 0.0) {
+                        resolved.impactSpeedMetersPerSecond =
+                            std::max(resolved.impactSpeedMetersPerSecond, -resolved.verticalMetersPerSecond);
+                    }
+                    resolved.onGround = true;
                 }
                 if (resolved.verticalMetersPerSecond < 0.0) {
                     resolved.verticalMetersPerSecond = 0.0;
                 }
-                resolved.onGround = true;
             } else if (lastOutwardNormal.y <= ceilingNormalMaximumY) {
                 resolved.hitCeiling = true;
                 if (resolved.verticalMetersPerSecond > 0.0) {
