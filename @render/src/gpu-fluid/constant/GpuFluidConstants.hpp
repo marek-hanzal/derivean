@@ -1,6 +1,6 @@
 #pragma once
 
-#include "hdr-bloom/constant/HdrBloomSettings.hpp"
+#include "filmic-post-process/constant/FilmicPostProcessSettings.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <cstdint>
@@ -27,7 +27,7 @@ inline constexpr std::uint32_t gpuFluidIndirectSlotOpaqueCamera = 0U;
 inline constexpr std::uint32_t gpuFluidIndirectSlotTranslucentCamera = 1U;
 inline constexpr std::uint32_t gpuFluidIndirectSlotCount = 2U;
 
-inline constexpr SDL_GPUTextureFormat gpuFluidHdrColorFormat = world::hdrSceneTextureFormat;
+inline constexpr SDL_GPUTextureFormat gpuFluidHdrColorFormat = filmicPostProcess::hdrSceneTextureFormat;
 inline constexpr SDL_GPUTextureFormat gpuFluidDepthCopyFormat = SDL_GPU_TEXTUREFORMAT_R32G32_FLOAT;
 
 static_assert(gpuFluidMeshletRingZeroCount == 256U);

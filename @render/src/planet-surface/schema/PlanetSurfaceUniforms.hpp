@@ -18,7 +18,8 @@ struct alignas(16) PlanetSurfaceUniforms {
     glm::vec4 solarIrradianceAndLightingOptions;
     glm::vec4 localObserverAndSolarRadiusRadians;
     glm::uvec4 surfaceGrid;        // xy: origin in cells, z: cells per meter, w: reserved.
-    glm::uvec4 regionalGeometry{}; // x: reserved, y: solar eclipse shadow possible,
+    glm::uvec4 regionalGeometry{}; // x: screenSpaceContactShadowsActive (1 = active),
+                                   // y: solar eclipse shadow possible,
                                    // z: store depth after translucent fluid pass,
                                    // w: clayGeometryMode (1 = neutral matte grey geometry shading).
     EclipseGeometry localEclipseGeometry{};

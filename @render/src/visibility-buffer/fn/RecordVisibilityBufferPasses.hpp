@@ -1,5 +1,6 @@
 #pragma once
 
+#include "contact-shadows/service/ContactShadowsRenderer.hpp"
 #include "planet-surface/service/AtmosphereLookupTextures.hpp"
 #include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
 #include "procedural-pbr-cache/service/ProceduralPbrTextureCache.hpp"
@@ -30,6 +31,7 @@ inline void bindDeferredShadingSamplers(SDL_GPURenderPass* renderPass,
                                         const sparseSdf::SparseSignedDistanceRenderer* sparseSignedDistanceRenderer,
                                         const proceduralPbrCache::ProceduralPbrTextureCache* proceduralPbrTextureCache,
                                         const virtualShadowMaps::VirtualShadowMapRenderer* virtualShadowMapRenderer,
+                                        const contactShadows::ContactShadowsRenderer* contactShadowsRenderer,
                                         const VisibilityFallbackTextures& fallbacks, SDL_GPUSampler* linearClampSampler,
                                         SDL_GPUSampler* nearestClampSampler) noexcept {
     if (surfaceClipmap != nullptr) {
@@ -75,8 +77,15 @@ inline void bindDeferredShadingSamplers(SDL_GPURenderPass* renderPass,
          virtualShadowMapRenderer->physicalPagePoolTexture() != nullptr)
             ? virtualShadowMapRenderer->physicalPagePoolTexture()
             : fallbacks.fallbackShadowDepthTexture2d;
-    const SDL_GPUTextureSamplerBinding virtualShadowBinding{virtualShadowAtlasTexture, nearestClampSampler};
-    SDL_BindGPUFragmentSamplers(renderPass, 10U, &virtualShadowBinding, 1U);
+    SDL_GPUTexture* contactShadowTexture =
+        (contactShadowsRenderer != nullptr && contactShadowsRenderer->outputTexture() != nullptr)
+            ? contactShadowsRenderer->outputTexture()
+            : fallbacks.fallbackColorTexture2d;
+    const std::array<SDL_GPUTextureSamplerBinding, 2U> shadowAndContactBindings{{
+        {virtualShadowAtlasTexture, nearestClampSampler},
+        {contactShadowTexture, linearClampSampler},
+    }};
+    SDL_BindGPUFragmentSamplers(renderPass, 10U, shadowAndContactBindings.data(), 2U);
     const bool hasSparseSdfIndirection = sparseSignedDistanceRenderer != nullptr &&
                                          sparseSignedDistanceRenderer->isActiveForCurrentFrame() &&
                                          sparseSignedDistanceRenderer->indirectionClipmapTexture() != nullptr;

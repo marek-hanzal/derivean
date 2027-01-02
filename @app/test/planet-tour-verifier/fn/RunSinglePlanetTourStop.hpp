@@ -119,16 +119,15 @@ inline void recordStopAuditFailures(TourStopVerificationReport& stopReport) {
         }
 
         if (scenicDrawSucceeded) {
-            const auto& highDynamicRangeBloom = scene.surfaceRenderer.hdrBloomPostProcess();
+            const auto& filmicPostProcess = scene.surfaceRenderer.filmicPostProcess();
             stopReport.sceneHighDynamicRangeAudit = downloadAndAuditHighDynamicRangeTexture(
-                graphicsDevice.deviceHandle(), highDynamicRangeBloom.hdrSceneTexture(),
-                highDynamicRangeBloom.hdrSceneFormat(), highDynamicRangeBloom.hdrSceneWidthPixels(),
-                highDynamicRangeBloom.hdrSceneHeightPixels(), "SceneHDR");
+                graphicsDevice.deviceHandle(), filmicPostProcess.hdrSceneTexture(), filmicPostProcess.hdrSceneFormat(),
+                filmicPostProcess.hdrSceneWidthPixels(), filmicPostProcess.hdrSceneHeightPixels(), "SceneHDR");
 
             stopReport.bloomMipZeroAudit = downloadAndAuditHighDynamicRangeTexture(
-                graphicsDevice.deviceHandle(), highDynamicRangeBloom.bloomMipTexture(0U),
-                highDynamicRangeBloom.bloomMipFormat(), highDynamicRangeBloom.bloomMipWidthPixels(0U),
-                highDynamicRangeBloom.bloomMipHeightPixels(0U), "BloomMip0");
+                graphicsDevice.deviceHandle(), filmicPostProcess.bloomMipTexture(0U),
+                filmicPostProcess.bloomMipFormat(), filmicPostProcess.bloomMipWidthPixels(0U),
+                filmicPostProcess.bloomMipHeightPixels(0U), "BloomMip0");
 
             OwnedRgb24Surface tileSurface = presentedFrame.download();
             if (tileSurface && tileSurface->format == SDL_PIXELFORMAT_RGB24) {

@@ -30,6 +30,7 @@ bool verifyMaterialInventoryGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyPerformanceBenchmarkGate(render::device::GraphicsDevice& graphicsDevice);
 bool verifyPlanetTourVerifierContracts(render::device::GraphicsDevice& graphicsDevice);
 bool verifyVirtualShadowMapsGpu(render::device::GraphicsDevice& graphicsDevice);
+bool verifyFilmicPostProcessGpu(render::device::GraphicsDevice& graphicsDevice);
 bool runTerrainVisualAuditGpu(render::device::GraphicsDevice& graphicsDevice);
 bool runTerrainFoundationAuditGpu(render::device::GraphicsDevice& graphicsDevice);
 bool runTerrainArchetypeShowcaseGpu(render::device::GraphicsDevice& graphicsDevice);

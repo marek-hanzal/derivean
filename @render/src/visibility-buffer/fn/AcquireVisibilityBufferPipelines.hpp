@@ -1,7 +1,7 @@
 #pragma once
 
 #include "device/service/GraphicsDevice.hpp"
-#include "hdr-bloom/constant/HdrBloomSettings.hpp"
+#include "filmic-post-process/constant/FilmicPostProcessSettings.hpp"
 #include "planet-surface/fn/AcquireSurfaceDepthGraphicsPipeline.hpp"
 #include "string-identifier/schema/CompileTimeStringIdentifier.hpp"
 #include "visibility-buffer/constant/VisibilityBufferConstants.hpp"
@@ -69,7 +69,7 @@ struct VisibilityBufferPipelineSet {
     const device::ShaderLoadSpecification fragmentSpecification{
         .resourcePath = fragmentResourcePath,
         .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
-        .samplerCount = 11U,
+        .samplerCount = 12U,
         .storageTextureCount = 1U,
         .storageBufferCount = 4U,
         .uniformBufferCount = fragmentUniformBufferCount,
@@ -82,7 +82,7 @@ struct VisibilityBufferPipelineSet {
 [[nodiscard]] inline VisibilityBufferPipelineSet acquireVisibilityBufferPipelineSet(
     const device::GraphicsDevice& graphicsDevice) {
     const SDL_GPUTextureFormat swapchainFormat = graphicsDevice.swapchainFormat();
-    const SDL_GPUTextureFormat hdrFormat = world::hdrSceneTextureFormat;
+    const SDL_GPUTextureFormat hdrFormat = filmicPostProcess::hdrSceneTextureFormat;
 
     VisibilityBufferPipelineSet pipelines{};
     pipelines.dynamicVoxelVisibilityPipeline = acquireVisibilityRasterPipeline(

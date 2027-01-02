@@ -1,7 +1,8 @@
 #pragma once
 
 #include "device/service/GraphicsDevice.hpp"
-#include "hdr-bloom/constant/HdrBloomSettings.hpp"
+#include "filmic-post-process/constant/FilmicPostProcessSettings.hpp"
+#include "filmic-post-process/schema/FilmicPostProcessUniforms.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <SDL3/SDL_rect.h>
@@ -11,13 +12,14 @@
 #include <memory>
 #include <optional>
 
-namespace derivean::render::world {
+namespace derivean::render::filmicPostProcess {
 
-[[nodiscard]] inline std::uint32_t computeHdrBloomDispatchGroupCount(std::uint32_t extentPixels) noexcept {
-    return (extentPixels + hdrBloomComputeThreadGroupSize - 1U) / hdrBloomComputeThreadGroupSize;
+[[nodiscard]] inline std::uint32_t computeFilmicDispatchGroupCount(std::uint32_t extentPixels,
+                                                                   std::uint32_t groupSize) noexcept {
+    return (extentPixels + groupSize - 1U) / groupSize;
 }
 
-[[nodiscard]] inline glm::vec4 computeHdrBloomActiveViewportCoordinateBounds(
+[[nodiscard]] inline glm::vec4 computeFilmicActiveViewportCoordinateBounds(
     std::uint32_t sceneWidthPixels, std::uint32_t sceneHeightPixels, const std::optional<SDL_Rect>& viewport) noexcept {
     if (sceneWidthPixels == 0U || sceneHeightPixels == 0U) {
         return {0.0f, 0.0f, 1.0f, 1.0f};
@@ -43,23 +45,25 @@ namespace derivean::render::world {
     };
 }
 
-[[nodiscard]] inline SDL_GPUGraphicsPipeline* buildHdrBloomCompositePipeline(
-    const device::GraphicsDevice& graphicsDevice, SDL_GPUDevice* gpuDevice, SDL_GPUTextureFormat targetFormat) {
+[[nodiscard]] inline SDL_GPUGraphicsPipeline* buildFilmicCompositePipeline(const device::GraphicsDevice& graphicsDevice,
+                                                                           SDL_GPUDevice* gpuDevice,
+                                                                           SDL_GPUTextureFormat targetFormat) {
     const auto releaseShader = [gpuDevice](SDL_GPUShader* shader) {
         SDL_ReleaseGPUShader(gpuDevice, shader);
     };
     const std::unique_ptr<SDL_GPUShader, decltype(releaseShader)> vertexShader(
         graphicsDevice.createEmbeddedShader({
-            .resourcePath = "shader/hdr-bloom/HdrBloomFullscreen.vert",
+            .resourcePath = "shader/filmic-post-process/FullscreenTriangle.vert",
             .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
             .uniformBufferCount = 0U,
         }),
         releaseShader);
     const std::unique_ptr<SDL_GPUShader, decltype(releaseShader)> fragmentShader(
         graphicsDevice.createEmbeddedShader({
-            .resourcePath = "shader/hdr-bloom/HdrBloomComposite.frag",
+            .resourcePath = "shader/filmic-post-process/FilmicComposite.frag",
             .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
-            .samplerCount = 2U,
+            .samplerCount = 4U,
+            .storageBufferCount = 1U,
             .uniformBufferCount = 1U,
         }),
         releaseShader);
@@ -82,21 +86,21 @@ namespace derivean::render::world {
     return SDL_CreateGPUGraphicsPipeline(gpuDevice, &pipelineInformation);
 }
 
-[[nodiscard]] inline SDL_GPUGraphicsPipeline* buildHdrBloomUpsamplePipeline(
+[[nodiscard]] inline SDL_GPUGraphicsPipeline* buildDualKawaseUpsamplePipeline(
     const device::GraphicsDevice& graphicsDevice, SDL_GPUDevice* gpuDevice, SDL_GPUTextureFormat mipFormat) {
     const auto releaseShader = [gpuDevice](SDL_GPUShader* shader) {
         SDL_ReleaseGPUShader(gpuDevice, shader);
     };
     const std::unique_ptr<SDL_GPUShader, decltype(releaseShader)> vertexShader(
         graphicsDevice.createEmbeddedShader({
-            .resourcePath = "shader/hdr-bloom/HdrBloomFullscreen.vert",
+            .resourcePath = "shader/filmic-post-process/FullscreenTriangle.vert",
             .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
             .uniformBufferCount = 0U,
         }),
         releaseShader);
     const std::unique_ptr<SDL_GPUShader, decltype(releaseShader)> fragmentShader(
         graphicsDevice.createEmbeddedShader({
-            .resourcePath = "shader/hdr-bloom/HdrBloomUpsample.frag",
+            .resourcePath = "shader/filmic-post-process/DualKawaseUpsample.frag",
             .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
             .samplerCount = 1U,
             .uniformBufferCount = 1U,
@@ -130,15 +134,7 @@ namespace derivean::render::world {
     return SDL_CreateGPUGraphicsPipeline(gpuDevice, &pipelineInformation);
 }
 
-[[nodiscard]] inline SDL_GPUTextureFormat resolveHdrBloomMipFormat(SDL_GPUDevice* gpuDevice) noexcept {
-    constexpr SDL_GPUTextureUsageFlags mipUsageFlags =
-        SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
-    return SDL_GPUTextureSupportsFormat(gpuDevice, hdrSceneTextureFormat, SDL_GPU_TEXTURETYPE_2D, mipUsageFlags)
-               ? hdrSceneTextureFormat
-               : SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-}
-
-[[nodiscard]] inline SDL_GPUTexture* createHdrBloomTexture(SDL_GPUDevice* gpuDevice, std::uint32_t widthPixels,
+[[nodiscard]] inline SDL_GPUTexture* createFilmicTexture2d(SDL_GPUDevice* gpuDevice, std::uint32_t widthPixels,
                                                            std::uint32_t heightPixels, SDL_GPUTextureFormat format,
                                                            SDL_GPUTextureUsageFlags usageFlags) {
     const SDL_GPUTextureCreateInfo textureInformation{
@@ -155,18 +151,53 @@ namespace derivean::render::world {
     return SDL_CreateGPUTexture(gpuDevice, &textureInformation);
 }
 
-[[nodiscard]] inline SDL_GPUTexture* createHdrSceneColorTexture(SDL_GPUDevice* gpuDevice, std::uint32_t widthPixels,
-                                                                std::uint32_t heightPixels) {
-    return createHdrBloomTexture(gpuDevice, widthPixels, heightPixels, hdrSceneTextureFormat,
+[[nodiscard]] inline SDL_GPUTexture* createFilmicSceneColorTexture(SDL_GPUDevice* gpuDevice, std::uint32_t widthPixels,
+                                                                   std::uint32_t heightPixels) {
+    return createFilmicTexture2d(gpuDevice, widthPixels, heightPixels, hdrSceneTextureFormat,
                                  SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
 }
 
-[[nodiscard]] inline SDL_GPUTexture* createHdrBloomMipTexture(SDL_GPUDevice* gpuDevice, std::uint32_t widthPixels,
-                                                              std::uint32_t heightPixels,
-                                                              SDL_GPUTextureFormat mipFormat) {
+[[nodiscard]] inline SDL_GPUTexture* createDualKawaseBloomMipTexture(SDL_GPUDevice* gpuDevice,
+                                                                     std::uint32_t widthPixels,
+                                                                     std::uint32_t heightPixels) {
     constexpr SDL_GPUTextureUsageFlags mipUsageFlags =
         SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
-    return createHdrBloomTexture(gpuDevice, widthPixels, heightPixels, mipFormat, mipUsageFlags);
+    return createFilmicTexture2d(gpuDevice, widthPixels, heightPixels, hdrSceneTextureFormat, mipUsageFlags);
 }
 
-} // namespace derivean::render::world
+[[nodiscard]] inline SDL_GPUTexture* createAgxDisplayLookupTexture3d(SDL_GPUDevice* gpuDevice) {
+    const SDL_GPUTextureCreateInfo textureInformation{
+        .type = SDL_GPU_TEXTURETYPE_3D,
+        .format = hdrSceneTextureFormat,
+        .usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE,
+        .width = agxDisplayLookupDimension,
+        .height = agxDisplayLookupDimension,
+        .layer_count_or_depth = agxDisplayLookupDimension,
+        .num_levels = 1U,
+        .sample_count = SDL_GPU_SAMPLECOUNT_1,
+        .props = 0U,
+    };
+    return SDL_CreateGPUTexture(gpuDevice, &textureInformation);
+}
+
+[[nodiscard]] inline SDL_GPUBuffer* createFilmicStorageBuffer(SDL_GPUDevice* gpuDevice, std::uint32_t byteSize,
+                                                              SDL_GPUBufferUsageFlags usageFlags) {
+    const SDL_GPUBufferCreateInfo bufferInformation{
+        .usage = usageFlags,
+        .size = byteSize,
+        .props = 0U,
+    };
+    return SDL_CreateGPUBuffer(gpuDevice, &bufferInformation);
+}
+
+[[nodiscard]] inline SDL_GPUTransferBuffer* createFilmicInitializationTransferBuffer(SDL_GPUDevice* gpuDevice) {
+    const SDL_GPUTransferBufferCreateInfo transferInformation{
+        .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
+        .size = static_cast<std::uint32_t>(luminanceHistogramBinCount * sizeof(std::uint32_t) +
+                                           sizeof(EyeAdaptationStateRecord)),
+        .props = 0U,
+    };
+    return SDL_CreateGPUTransferBuffer(gpuDevice, &transferInformation);
+}
+
+} // namespace derivean::render::filmicPostProcess

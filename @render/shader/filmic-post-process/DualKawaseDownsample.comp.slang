@@ -1,27 +1,47 @@
-#include "hdr-bloom/HdrBloomCommon.slang"
+#include "filmic-post-process/FilmicPostProcessCommon.slang"
 
 // Shared-memory tiled 13-tap overlapping box downsample pyramid compute pass with Karis partial-average
-// firefly suppression on pass 0 (Jimenez 2014, SIGGRAPH Advances in Real-Time Rendering, see docs/credits.md).
-// Each 8x8 threadgroup cooperatively caches the 10x10 even-offset and 9x9 inner-diagonal bilinear taps
+// firefly suppression on pass 0 (Jiménez 2014; Karis 2013, see docs/credits.md).
+// Each 8x8 workgroup cooperatively caches 10x10 even-offset and 9x9 inner-diagonal bilinear taps
 // (181 taps instead of 832 -> 4.6x fewer texture reads and soft-knee evaluations).
 #ifdef DERIVEAN_DXIL
 Sampler2D sourceTexture : register(t0, space0) : register(s0, space0);
+ByteAddressBuffer eyeAdaptationStateBuffer : register(t1, space0);
 WTexture2D<float4> destinationTexture : register(u0, space1);
-ConstantBuffer<HdrBloomDownsampleUniforms> uniforms : register(b0, space2);
+ConstantBuffer<DualKawaseDownsampleUniforms> uniforms : register(b0, space2);
 #else
-// SDL's Metal compute ABI binds uniforms before buffers and sampled textures before writable storage textures.
-ConstantBuffer<HdrBloomDownsampleUniforms> uniforms;
-Sampler2D sourceTexture;
-WTexture2D<float4> destinationTexture;
+[[vk::binding(0, 2)]] ConstantBuffer<DualKawaseDownsampleUniforms> uniforms;
+[[vk::binding(0, 0)]] Sampler2D sourceTexture;
+[[vk::binding(1, 0)]] StructuredBuffer<EyeAdaptationStateRecord> eyeAdaptationStateBuffer;
+[[vk::binding(0, 1)]] WTexture2D<float4> destinationTexture;
 #endif
 
 groupshared float3 sharedEvenTaps[10][10];
 groupshared float3 sharedOddTaps[9][9];
 
-float3 sampleDownsampleTap(float2 textureCoordinate, bool prefilter) {
-    const float3 rawRadiance = sanitizeHdrBloomRadiance(sourceTexture.SampleLevel(textureCoordinate, 0.0).rgb,
-                                                        uniforms.inverseDestinationAndFlags.w);
-    return prefilter ? applyPhysicalBloomSoftKnee(rawRadiance, uniforms.thresholdAndKnee) : rawRadiance;
+float resolveDownsampleExposureScale() {
+    const float manualExposureScale = uniforms.exposureParameters.x > 0.0 ? uniforms.exposureParameters.x : 1.0;
+    if (uniforms.destinationDimensionsAndFlags.z == 0u) {
+        return manualExposureScale;
+    }
+#ifdef DERIVEAN_DXIL
+    const float adaptedExposureScale = asfloat(eyeAdaptationStateBuffer.Load(0u));
+#else
+    const float adaptedExposureScale = eyeAdaptationStateBuffer[0u].adaptedExposureScale;
+#endif
+    return (isfinite(adaptedExposureScale) && adaptedExposureScale > 1.0e-4) ? adaptedExposureScale
+                                                                             : manualExposureScale;
+}
+
+float3 sampleDownsampleTap(float2 textureCoordinate, bool prefilter, float exposureScale) {
+    const float3 rawRadiance = sanitizeFilmicRadiance(sourceTexture.SampleLevel(textureCoordinate, 0.0).rgb,
+                                                      uniforms.inverseDestinationAndFlags.w);
+    if (!prefilter) {
+        return rawRadiance;
+    }
+    const float3 exposedRadiance =
+        sanitizeFilmicRadiance(rawRadiance * exposureScale, uniforms.inverseDestinationAndFlags.w);
+    return applyPhysicalBloomSoftKnee(exposedRadiance, uniforms.thresholdAndKnee);
 }
 
 [numthreads(8, 8, 1)]
@@ -30,6 +50,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupIdenti
                  uint3 groupThreadIdentifier : SV_GroupThreadID) {
     const float2 inverseDestination = uniforms.inverseDestinationAndFlags.xy;
     const bool prefilter = uniforms.inverseDestinationAndFlags.z > 0.5;
+    const float exposureScale = prefilter ? resolveDownsampleExposureScale() : 1.0;
     const int2 groupOrigin = int2(groupIdentifier.xy * 8u);
     const uint localLinearIndex = groupThreadIdentifier.y * 8u + groupThreadIdentifier.x;
 
@@ -39,21 +60,21 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupIdenti
             const uint tapColumn = sampleIndex - tapRow * 10u;
             const float2 textureCoordinate =
                 (float2(groupOrigin + int2(int(tapColumn) - 1, int(tapRow) - 1)) + 0.5) * inverseDestination;
-            sharedEvenTaps[tapRow][tapColumn] = sampleDownsampleTap(textureCoordinate, prefilter);
+            sharedEvenTaps[tapRow][tapColumn] = sampleDownsampleTap(textureCoordinate, prefilter, exposureScale);
         } else {
             const uint oddSampleIndex = sampleIndex - 100u;
             const uint tapRow = oddSampleIndex / 9u;
             const uint tapColumn = oddSampleIndex - tapRow * 9u;
             const float2 textureCoordinate =
                 float2(groupOrigin + int2(int(tapColumn), int(tapRow))) * inverseDestination;
-            sharedOddTaps[tapRow][tapColumn] = sampleDownsampleTap(textureCoordinate, prefilter);
+            sharedOddTaps[tapRow][tapColumn] = sampleDownsampleTap(textureCoordinate, prefilter, exposureScale);
         }
     }
 
     GroupMemoryBarrierWithGroupSync();
 
-    if (threadIdentifier.x >= uniforms.destinationDimensions.x ||
-        threadIdentifier.y >= uniforms.destinationDimensions.y) {
+    if (threadIdentifier.x >= uniforms.destinationDimensionsAndFlags.x ||
+        threadIdentifier.y >= uniforms.destinationDimensionsAndFlags.y) {
         return;
     }
 
@@ -104,7 +125,6 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupIdenti
                  (tapInnerTopLeft + tapInnerTopRight + tapInnerBottomLeft + tapInnerBottomRight) * 0.125;
     }
 
-    destinationTexture.Store(
-        threadIdentifier.xy,
-        float4(sanitizeHdrBloomRadiance(result, hdrBloomMaximumMipContributionRadiance), 1.0));
+    destinationTexture.Store(threadIdentifier.xy,
+                             float4(sanitizeFilmicRadiance(result, filmicMaximumBloomMipRadiance), 1.0));
 }

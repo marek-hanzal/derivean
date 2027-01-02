@@ -9,9 +9,9 @@
 #include "desktop/fn/DrawDesktop.hpp"
 #include "desktop/schema/DesktopScene.hpp"
 #include "device/fn/UploadDeviceBuffers.hpp"
+#include "filmic-post-process/constant/FilmicPostProcessSettings.hpp"
 #include "frame-capture/service/PresentedFrame.hpp"
 #include "gpu-fluid/fn/AcquireGpuFluidPipelines.hpp"
-#include "hdr-bloom/constant/HdrBloomSettings.hpp"
 #include "planet-surface/fn/BuildAtmosphereLookupUniforms.hpp"
 #include "planet-surface/fn/BuildOceanWaveFieldFrameData.hpp"
 #include "planet-surface/fn/BuildPlanetSurfaceUniforms.hpp"
@@ -953,8 +953,8 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
 
 [[nodiscard]] bool verifyAtmosphereLookupAndWaterInteriorContract(render::device::GraphicsDevice& graphicsDevice) {
     using namespace render::world;
-    SDL_GPUGraphicsPipeline* hdrTranslucentPipeline =
-        render::gpuFluid::acquireTranslucentGpuFluidPipeline(graphicsDevice, hdrSceneTextureFormat);
+    SDL_GPUGraphicsPipeline* hdrTranslucentPipeline = render::gpuFluid::acquireTranslucentGpuFluidPipeline(
+        graphicsDevice, render::filmicPostProcess::hdrSceneTextureFormat);
     SDL_GPUGraphicsPipeline* sdrTranslucentPipeline =
         render::gpuFluid::acquireTranslucentGpuFluidPipeline(graphicsDevice, graphicsDevice.swapchainFormat());
     const bool distinctWaterPipelines = hdrTranslucentPipeline != nullptr && sdrTranslucentPipeline != nullptr &&

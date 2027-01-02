@@ -2,7 +2,7 @@
 
 #include "device/fn/GpuCommandCounters.hpp"
 #include "device/service/GraphicsDevice.hpp"
-#include "hdr-bloom/constant/HdrBloomSettings.hpp"
+#include "filmic-post-process/constant/FilmicPostProcessSettings.hpp"
 #include "planet-surface/fn/AcquireVolumetricPlumePipeline.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 
@@ -29,7 +29,7 @@ bool VolumetricPlumeRenderer::initialize(const device::GraphicsDevice& graphicsD
     if (device_ == nullptr) {
         return false;
     }
-    hdrPipeline_ = acquireVolumetricPlumePipeline(graphicsDevice, hdrSceneTextureFormat);
+    hdrPipeline_ = acquireVolumetricPlumePipeline(graphicsDevice, filmicPostProcess::hdrSceneTextureFormat);
     sdrPipeline_ = acquireVolumetricPlumePipeline(graphicsDevice, graphicsDevice.swapchainFormat());
     SDL_GPUSamplerCreateInfo samplerCreateDescription{};
     samplerCreateDescription.min_filter = SDL_GPU_FILTER_NEAREST;

@@ -1,10 +1,12 @@
-// Cohesive pass-recording unit (274 lines): sequences HDR target preparation, sky/atmosphere lookup updates,
-// visibility/Hi-Z passes, Virtual Shadow Maps, deferred shading, translucent fluid, plumes, and HDR bloom tone mapping.
+// Cohesive pass-recording unit (301 lines): sequences HDR target preparation, sky/atmosphere lookup updates,
+// visibility/Hi-Z passes, Virtual Shadow Maps, contact shadows/bent normals, deferred shading, translucent fluid,
+// plumes, and filmic post-processing.
 #include "planet-surface/fn/RecordPlanetSurfaceRenderPass.hpp"
 
+#include "contact-shadows/service/ContactShadowsRenderer.hpp"
 #include "device/service/GraphicsDevice.hpp"
+#include "filmic-post-process/service/FilmicPostProcess.hpp"
 #include "gpu-fluid/service/GpuFluidRenderer.hpp"
-#include "hdr-bloom/service/HdrBloomPostProcess.hpp"
 #include "planet-surface/constant/PlanetSurfaceCameraConstants.hpp"
 #include "planet-surface/fn/BuildPlanetSurfaceUniforms.hpp"
 #include "planet-surface/fn/RecordSurfaceVisibilityPasses.hpp"
@@ -97,8 +99,8 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
     const bool hdrTargetEligible =
         resolveDepthTargetExtent(inputs.graphicsDevice, options, resolvedDepthWidthPixels, resolvedDepthHeightPixels);
     SDL_GPUTexture* hdrSceneTarget =
-        hdrTargetEligible
-            ? inputs.hdrBloomPostProcess->prepareSceneTarget(resolvedDepthWidthPixels, resolvedDepthHeightPixels)
+        (hdrTargetEligible && inputs.filmicPostProcess != nullptr)
+            ? inputs.filmicPostProcess->prepareSceneTarget(resolvedDepthWidthPixels, resolvedDepthHeightPixels)
             : nullptr;
     const bool useLinearHdrPipeline = hdrSceneTarget != nullptr;
     PlanetSurfaceUniforms surfaceUniforms = withAmbientMoltenSkinUniforms(preparedFrame.surfaceUniforms, inputs.relief);
@@ -171,6 +173,19 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         }
     }
 
+    bool contactShadowsActive = false;
+    if (visibilityResolved && inputs.visibilityBufferRenderer != nullptr && inputs.contactShadowsRenderer != nullptr &&
+        options.enableScreenSpaceContactShadows) {
+        if (!inputs.contactShadowsRenderer->recordPass(
+                inputs.commandBuffer, inputs.visibilityBufferRenderer->visibilityDepthBuffer(),
+                inputs.visibilityBufferRenderer->resources().resolvedSurfaceBuffer, cameraFrameUniforms,
+                surfaceUniforms, true, true)) {
+            return false;
+        }
+        contactShadowsActive = true;
+    }
+    surfaceUniforms.regionalGeometry.x = contactShadowsActive ? 1U : 0U;
+
     const bool hasVolumetricPlumes = inputs.volumetricPlumeRenderer->uploadedInstanceCount() != 0U;
     SDL_GPUColorTargetInfo colorTargetInformation{
         .texture = useLinearHdrPipeline ? hdrSceneTarget : inputs.colorTarget,
@@ -220,6 +235,7 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
                 .sparseSignedDistanceRenderer = inputs.sparseSignedDistanceRenderer,
                 .proceduralPbrTextureCache = inputs.proceduralPbrTextureCache,
                 .virtualShadowMapRenderer = inputs.virtualShadowMapRenderer,
+                .contactShadowsRenderer = contactShadowsActive ? inputs.contactShadowsRenderer : nullptr,
             },
             useLinearHdrPipeline, useFastFroxelPipeline);
     }
@@ -235,7 +251,8 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         !inputs.gpuFluidRenderer->drawTranslucentFluidPass(gpuFluid::GpuFluidTranslucentPassInputs{
             .commandBuffer = inputs.commandBuffer,
             .colorTarget = useLinearHdrPipeline ? hdrSceneTarget : inputs.colorTarget,
-            .colorTargetFormat = useLinearHdrPipeline ? hdrSceneTextureFormat : inputs.swapchainFormat,
+            .colorTargetFormat =
+                useLinearHdrPipeline ? filmicPostProcess::hdrSceneTextureFormat : inputs.swapchainFormat,
             .depthTarget = inputs.depthTarget,
             .depthWidthPixels = resolvedDepthWidthPixels,
             .depthHeightPixels = resolvedDepthHeightPixels,
@@ -263,10 +280,20 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         return false;
     }
 
-    if (useLinearHdrPipeline && !inputs.hdrBloomPostProcess->applyBloomAndResolve(
-                                    inputs.commandBuffer, inputs.colorTarget, inputs.swapchainFormat, options.viewport,
-                                    hdrBloomIntensity, 1.0f)) {
-        return false;
+    if (useLinearHdrPipeline) {
+        const filmicPostProcess::FilmicPostProcessParameters postProcessParameters{
+            .bloomIntensity = filmicPostProcess::defaultDualKawaseBloomIntensity,
+            .veilingGlareIntensity = filmicPostProcess::defaultPhysicalVeilingGlareIntensity,
+            .manualExposureScale = 1.0f,
+            .frameDeltaSeconds = preparedFrame.exposureFrameDeltaSeconds,
+            .lookPreset = options.agxLookPreset,
+            .autoExposureEnabled = options.enableGpuHistogramAutoExposure,
+            .snapExposureImmediately = inputs.snapPostProcessExposure,
+        };
+        if (!inputs.filmicPostProcess->applyAndResolve(inputs.commandBuffer, inputs.colorTarget, inputs.swapchainFormat,
+                                                       options.viewport, postProcessParameters)) {
+            return false;
+        }
     }
     return true;
 }

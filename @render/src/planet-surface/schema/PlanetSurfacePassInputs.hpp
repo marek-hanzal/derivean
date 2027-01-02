@@ -13,6 +13,14 @@ namespace device {
 class GraphicsDevice;
 }
 
+namespace contactShadows {
+class ContactShadowsRenderer;
+}
+
+namespace filmicPostProcess {
+class FilmicPostProcess;
+}
+
 namespace gpuFluid {
 class GpuFluidRenderer;
 }
@@ -53,7 +61,6 @@ namespace world {
 
 class AtmosphereLookupTextures;
 class DynamicSurfaceVoxelRenderer;
-class HdrBloomPostProcess;
 class OceanWaveFieldTextures;
 class PlanetSurfaceSkyRenderer;
 struct PlanetSurfaceDrawOptions;
@@ -64,7 +71,8 @@ class VolumetricCloudNoiseTextures;
 class VolumetricPlumeRenderer;
 
 // Non-owning frame inputs required to record GPU-driven terrain meshlets, Band A Sparse SDF, Band A 3D Surfels,
-// GPU fluid, sky, dynamic voxels, volumetric plumes, Hi-Z occlusion, deferred shading, and HDR bloom passes.
+// GPU fluid, sky, dynamic voxels, volumetric plumes, Hi-Z occlusion, contact shadows, deferred shading, and filmic
+// post-processing passes.
 struct PlanetSurfacePassInputs {
     const device::GraphicsDevice* graphicsDevice = nullptr;
     SDL_GPUCommandBuffer* commandBuffer = nullptr;
@@ -89,10 +97,12 @@ struct PlanetSurfacePassInputs {
     const VolumetricPlumeRenderer* volumetricPlumeRenderer = nullptr;
     visibilityBuffer::VisibilityBufferRenderer* visibilityBufferRenderer = nullptr;
     virtualShadowMaps::VirtualShadowMapRenderer* virtualShadowMapRenderer = nullptr;
-    HdrBloomPostProcess* hdrBloomPostProcess = nullptr;
+    contactShadows::ContactShadowsRenderer* contactShadowsRenderer = nullptr;
+    filmicPostProcess::FilmicPostProcess* filmicPostProcess = nullptr;
     const PlanetSurfacePreparedFrame* preparedFrame = nullptr;
     const engine::surfaceExplorer::SurfaceRelief* relief = nullptr;
     const PlanetSurfaceDrawOptions* drawOptions = nullptr;
+    bool snapPostProcessExposure = false;
 };
 
 } // namespace world

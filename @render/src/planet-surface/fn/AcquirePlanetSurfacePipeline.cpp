@@ -1,6 +1,6 @@
 #include "planet-surface/fn/AcquirePlanetSurfacePipeline.hpp"
 
-#include "hdr-bloom/constant/HdrBloomSettings.hpp"
+#include "filmic-post-process/constant/FilmicPostProcessSettings.hpp"
 #include "planet-surface/fn/AcquireSurfaceDepthGraphicsPipeline.hpp"
 
 #include <array>
@@ -39,7 +39,8 @@ SDL_GPUGraphicsPipeline* acquirePlanetSurfacePipeline(const device::GraphicsDevi
 
 SDL_GPUGraphicsPipeline* acquirePlanetSurfaceSkyAtmospherePipeline(const device::GraphicsDevice& graphicsDevice) {
     return graphicsDevice.acquireCachedGraphicsPipeline(
-        "planet-surface-sky-atmosphere-half-resolution", hdrSceneTextureFormat, [&](SDL_GPUDevice* deviceHandle) {
+        "planet-surface-sky-atmosphere-half-resolution", filmicPostProcess::hdrSceneTextureFormat,
+        [&](SDL_GPUDevice* deviceHandle) {
             const auto releaseShader = [deviceHandle](SDL_GPUShader* shaderHandle) {
                 SDL_ReleaseGPUShader(deviceHandle, shaderHandle);
             };
@@ -62,8 +63,8 @@ SDL_GPUGraphicsPipeline* acquirePlanetSurfaceSkyAtmospherePipeline(const device:
                 return static_cast<SDL_GPUGraphicsPipeline*>(nullptr);
             }
             const std::array<SDL_GPUColorTargetDescription, 2U> colorTargets{{
-                {.format = hdrSceneTextureFormat},
-                {.format = hdrSceneTextureFormat},
+                {.format = filmicPostProcess::hdrSceneTextureFormat},
+                {.format = filmicPostProcess::hdrSceneTextureFormat},
             }};
             SDL_GPUGraphicsPipelineCreateInfo pipelineDescription{};
             pipelineDescription.vertex_shader = vertexShader.get();

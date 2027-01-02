@@ -27,6 +27,7 @@ struct PlanetSurfacePreparedFrame {
     glm::dvec3 cameraViewUp{0.0, 1.0, 0.0};
     float verticalFieldOfViewRadians = 0.0f;
     float aspectRatio = 1.0f;
+    float exposureFrameDeltaSeconds = 0.0f;
     PlanetSurfaceUniforms surfaceUniforms{};
     PlanetSurfaceSkyUniforms skyUniforms{};
     simulation::columnHydrosphere::OceanWaveGpuFieldSnapshot oceanWaveFieldSnapshot{};

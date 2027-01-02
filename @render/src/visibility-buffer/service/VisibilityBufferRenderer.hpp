@@ -26,6 +26,10 @@ namespace device {
 class GraphicsDevice;
 } // namespace device
 
+namespace contactShadows {
+class ContactShadowsRenderer;
+} // namespace contactShadows
+
 namespace proceduralPbrCache {
 class ProceduralPbrTextureCache;
 } // namespace proceduralPbrCache
@@ -55,6 +59,7 @@ struct DeferredSurfaceShadingBindings {
     const sparseSdf::SparseSignedDistanceRenderer* sparseSignedDistanceRenderer = nullptr;
     const proceduralPbrCache::ProceduralPbrTextureCache* proceduralPbrTextureCache = nullptr;
     const virtualShadowMaps::VirtualShadowMapRenderer* virtualShadowMapRenderer = nullptr;
+    const contactShadows::ContactShadowsRenderer* contactShadowsRenderer = nullptr;
 };
 
 // RAII owner for the portable Unified Visibility Buffer (R32G32_UINT payload + D32_FLOAT hardware depth +

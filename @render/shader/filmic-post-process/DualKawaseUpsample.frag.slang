@@ -1,19 +1,19 @@
-#include "hdr-bloom/HdrBloomCommon.slang"
+#include "filmic-post-process/FilmicPostProcessCommon.slang"
 
-// Hardware additive-blended 9-tap 3x3 tent filter upsample fragment pass (Jimenez 2014; docs/credits.md).
-// Eliminates RWTexture2D simultaneous read-write so bloom mips stay natively in 4 B/px R11G11B10_UFLOAT (-50% VRAM/BW).
+// Hardware additive-blended 9-tap 3x3 tent filter upsample pass (Jiménez 2014, docs/credits.md).
 #ifdef DERIVEAN_DXIL
 Sampler2D sourceTexture : register(t0, space2) : register(s0, space2);
-ConstantBuffer<HdrBloomUpsampleUniforms> uniforms : register(b0, space3);
+ConstantBuffer<DualKawaseUpsampleUniforms> uniforms : register(b0, space3);
 #else
-ConstantBuffer<HdrBloomUpsampleUniforms> uniforms;
-Sampler2D sourceTexture;
+[[vk::binding(0, 3)]] ConstantBuffer<DualKawaseUpsampleUniforms> uniforms;
+[[vk::binding(0, 2)]] Sampler2D sourceTexture : register(t0, space2) : register(s0, space2);
 #endif
 
 [shader("fragment")]
-float4 fragmentMain(HdrBloomVertexOutput input) : SV_Target {
+float4 fragmentMain(FullscreenTriangleVertexOutput input) : SV_Target {
     const float2 textureCoordinate = input.textureCoordinate;
-    const float2 texelStep = uniforms.inverseDestinationAndScatterWeight.xy * 2.0;
+    const float filterRadius = max(uniforms.inverseDestinationAndScatterWeight.w, 0.5);
+    const float2 texelStep = uniforms.inverseDestinationAndScatterWeight.xy * (2.0 * filterRadius);
 
     const float3 topLeft =
         sourceTexture.SampleLevel(textureCoordinate + float2(-texelStep.x, -texelStep.y), 0.0).rgb;
@@ -35,11 +35,10 @@ float4 fragmentMain(HdrBloomVertexOutput input) : SV_Target {
         (middleCenter * 4.0 + (topCenter + middleLeft + middleRight + bottomCenter) * 2.0 +
          (topLeft + topRight + bottomLeft + bottomRight)) *
         (1.0 / 16.0);
-    const float3 tentFiltered = sanitizeHdrBloomRadiance(rawTentFiltered, hdrBloomMaximumSafeFloat10Radiance);
+    const float3 tentFiltered = sanitizeFilmicRadiance(rawTentFiltered, filmicMaximumSafeHalfFloatRadiance);
     const float scatterWeight = uniforms.inverseDestinationAndScatterWeight.z;
-    const float3 contribution =
-        min(tentFiltered * scatterWeight,
-            float3(hdrBloomMaximumMipContributionRadiance, hdrBloomMaximumMipContributionRadiance,
-                   hdrBloomMaximumMipContributionRadiance));
+    const float3 contribution = min(
+        tentFiltered * scatterWeight,
+        float3(filmicMaximumBloomMipRadiance, filmicMaximumBloomMipRadiance, filmicMaximumBloomMipRadiance));
     return float4(contribution, 1.0);
 }

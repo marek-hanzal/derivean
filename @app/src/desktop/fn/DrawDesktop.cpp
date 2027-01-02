@@ -4,7 +4,7 @@
 #include "desktop/fn/DrawDesktopSurfaceScene.hpp"
 #include "desktop/fn/RecordDesktopPerformanceOverlay.hpp"
 #include "desktop/schema/DesktopScene.hpp"
-#include "hdr-bloom/constant/HdrBloomSettings.hpp"
+#include "filmic-post-process/constant/FilmicPostProcessSettings.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
 #include "planet-view/fn/PlanetView.hpp"
 #include "thermal-globe/fn/DrawThermalGlobe.hpp"
@@ -81,24 +81,26 @@ bool drawOrbitalScene(render::device::GraphicsDevice& graphicsDevice, SDL_GPUCom
         drawPlanetGlobe ? static_cast<float>(frame.surfaceMap->meanSurfaceTemperatureKelvin) : 0.0f;
     const auto marker = (drawPlanetGlobe && frame.surface.active) ? frame.surface.playerMarker : std::nullopt;
 
-    const bool useOrbitalHdrBloom =
+    const bool useOrbitalFilmicPostProcess =
         !drawPlanetGlobe || (!cameraState.orbitalFlatMapEnabled &&
                              overlayMode == engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface &&
                              !effectiveView.showGrid && vectorOverlayMode == engine::camera::VectorOverlayMode::None);
-    SDL_GPUTexture* hdrSceneTarget =
-        useOrbitalHdrBloom ? scene.surfaceRenderer.hdrBloomPostProcess().prepareSceneTarget(width, height) : nullptr;
-    SDL_GPUGraphicsPipeline* hdrPipeline =
-        hdrSceneTarget != nullptr
-            ? render::world::acquireThermalGlobePipeline(graphicsDevice, render::world::hdrSceneTextureFormat)
-            : nullptr;
-    const bool drawWithHdrBloom = hdrSceneTarget != nullptr && hdrPipeline != nullptr;
+    SDL_GPUTexture* hdrSceneTarget = useOrbitalFilmicPostProcess
+                                         ? scene.surfaceRenderer.filmicPostProcess().prepareSceneTarget(width, height)
+                                         : nullptr;
+    SDL_GPUGraphicsPipeline* hdrPipeline = hdrSceneTarget != nullptr
+                                               ? render::world::acquireThermalGlobePipeline(
+                                                     graphicsDevice, render::filmicPostProcess::hdrSceneTextureFormat)
+                                               : nullptr;
+    const bool drawWithFilmicPostProcess = hdrSceneTarget != nullptr && hdrPipeline != nullptr;
     SDL_GPUGraphicsPipeline* activePipeline =
-        drawWithHdrBloom ? hdrPipeline
-                         : render::world::acquireThermalGlobePipeline(graphicsDevice, graphicsDevice.swapchainFormat());
+        drawWithFilmicPostProcess
+            ? hdrPipeline
+            : render::world::acquireThermalGlobePipeline(graphicsDevice, graphicsDevice.swapchainFormat());
     if (activePipeline == nullptr) {
         return false;
     }
-    SDL_GPUTexture* activeTarget = drawWithHdrBloom ? hdrSceneTarget : screen;
+    SDL_GPUTexture* activeTarget = drawWithFilmicPostProcess ? hdrSceneTarget : screen;
 
     if (drawPlanetGlobe) {
         if (!render::world::drawThermalGlobe(commands, activeTarget, activePipeline, scene.skyTextures,
@@ -106,11 +108,11 @@ bool drawOrbitalScene(render::device::GraphicsDevice& graphicsDevice, SDL_GPUCom
                                              meanTemperature, render::world::referenceSilicateThermalEmissivity,
                                              frame.spaceSky, marker, frame.surfaceMap.get(), overlayMode,
                                              effectiveView.showGrid, vectorOverlayMode, false, frame.viewport,
-                                             drawWithHdrBloom, effectiveView.showContours)) {
+                                             drawWithFilmicPostProcess, effectiveView.showContours)) {
             return false;
         }
-        return !drawWithHdrBloom || scene.surfaceRenderer.hdrBloomPostProcess().applyBloomAndResolve(
-                                        commands, screen, graphicsDevice.swapchainFormat(), frame.viewport);
+        return !drawWithFilmicPostProcess || scene.surfaceRenderer.filmicPostProcess().applyAndResolve(
+                                                 commands, screen, graphicsDevice.swapchainFormat(), frame.viewport);
     }
 
     // Welcome/setup screen: render full Space Sky (stars, Milky Way, Sun, analytical corona, Moon) behind HUD.
@@ -119,11 +121,11 @@ bool drawOrbitalScene(render::device::GraphicsDevice& graphicsDevice, SDL_GPUCom
             commands, activeTarget, activePipeline, scene.skyTextures, scene.globeBuffers, cameraState, fullAspect,
             0.0f, render::world::referenceSilicateThermalEmissivity, frame.spaceSky, std::nullopt, nullptr,
             engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface, false,
-            engine::camera::VectorOverlayMode::None, false, std::nullopt, drawWithHdrBloom, false)) {
+            engine::camera::VectorOverlayMode::None, false, std::nullopt, drawWithFilmicPostProcess, false)) {
         return false;
     }
-    return !drawWithHdrBloom || scene.surfaceRenderer.hdrBloomPostProcess().applyBloomAndResolve(
-                                    commands, screen, graphicsDevice.swapchainFormat());
+    return !drawWithFilmicPostProcess || scene.surfaceRenderer.filmicPostProcess().applyAndResolve(
+                                             commands, screen, graphicsDevice.swapchainFormat());
 }
 
 } // namespace

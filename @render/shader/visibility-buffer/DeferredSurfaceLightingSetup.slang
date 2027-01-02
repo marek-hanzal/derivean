@@ -23,6 +23,7 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
     PlanetSurfaceUniforms uniforms, AtmosphereLookupSamplingUniforms atmosphereLookupUniforms,
     VirtualShadowMapUniforms virtualShadowMapUniforms, bool sparseSdfBandAActive,
     float precomputedSparseSdfConeShadow, float precomputedSparseSdfConeOcclusion,
+    float screenSpaceContactShadow, float3 bentAmbientNormalUnit, float screenSpaceSkyVisibility,
     Sampler2D atmosphereDirectTransmittanceTexture, Sampler2D virtualShadowPhysicalAtlasTexture,
     VirtualShadowPageTableReadBuffer virtualShadowPageTableBuffer, uint channelIdentifier,
     bool isThreeDimensionalSurfel, bool isDynamicVoxel, bool isVegetationTuft, float2 screenPositionPixels,
@@ -76,6 +77,9 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
         }
         if (sparseSdfConeActive && directionalShadowVisibility > 1.0e-3 && (rawSolarFacing > 0.0 || isVegetationTuft)) {
             directionalShadowVisibility = min(directionalShadowVisibility, precomputedSparseSdfConeShadow);
+        }
+        if (rawSolarFacing > 0.0) {
+            directionalShadowVisibility = min(directionalShadowVisibility, screenSpaceContactShadow);
         }
         directSolarVisibility *= directionalShadowVisibility;
     }
@@ -145,7 +149,7 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
             baseClipmapRingIndex, terrainSkyVisibility, unifiedBounceIrradiance);
     }
 
-    const float upwardFacing = 0.5 + 0.5 * dot(surfaceNormalUnit, radialUpUnit);
+    const float upwardFacing = 0.5 + 0.5 * dot(bentAmbientNormalUnit, radialUpUnit);
     const float effectiveAmbientOcclusion = isDynamicVoxel ? 1.0 : lerp(0.18, 1.0, terrainSkyVisibility);
     const float solarZenithCosine = clamp(dot(radialUpUnit, sunDirectionUnit), -1.0, 1.0);
     const float solarElevationFactor = smoothstep(-0.14, 0.22, solarZenithCosine) * solarEclipseVisibility;
@@ -169,7 +173,7 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
             atmosphereDirectTransmittanceTexture, surfaceAltitudeMeters, solarZenithCosine, planetRadiusMeters,
             uniforms.solarIrradianceAndLightingOptions.w);
         const float3 atmosphericSkyDomeTint = evaluateSurfaceAtmosphericSkyDomeTintFromTransmittance(
-            surfacePointMeters, surfaceNormalUnit, sunDirectionUnit, planetRadiusMeters,
+            surfacePointMeters, bentAmbientNormalUnit, sunDirectionUnit, planetRadiusMeters,
             uniforms.solarIrradianceAndLightingOptions.w, uniforms.atmosphericOptics, horizonSkyVisibility,
             directSunTransmittance, atmosphereLookupUniforms.normalizedAfterglowAndReserved.xyz);
         atmosphericSkyDomeBoost =
@@ -180,14 +184,15 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
     }
 #else
     evaluateSurfaceAtmosphericDirectAndSkyIrradianceWithLookup(
-        atmosphereDirectTransmittanceTexture, atmosphereLookupUniforms, surfacePointMeters, surfaceNormalUnit,
+        atmosphereDirectTransmittanceTexture, atmosphereLookupUniforms, surfacePointMeters, bentAmbientNormalUnit,
         sunDirectionUnit, planetRadiusMeters, uniforms.solarIrradianceAndLightingOptions.w, atmospherePressureScale,
         uniforms.localObserverAndSolarRadiusRadians.w, uniforms.solarIrradianceAndLightingOptions.x,
         solarElevationFactor, horizonSkyVisibility, effectiveAmbientOcclusion, uniforms.atmosphericOptics,
         directSunTransmittance, atmosphericSkyDomeBoost);
 #endif
 
-    const float ambientOcclusion = sparseSdfConeActive ? precomputedSparseSdfConeOcclusion : 1.0;
+    const float baseAmbientOcclusion = sparseSdfConeActive ? precomputedSparseSdfConeOcclusion : 1.0;
+    const float ambientOcclusion = min(baseAmbientOcclusion, lerp(0.35, 1.0, screenSpaceSkyVisibility));
 
     DeferredSurfaceLightingContext context;
     context.sunDirectionUnit = sunDirectionUnit;

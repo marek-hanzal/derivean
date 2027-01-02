@@ -108,6 +108,7 @@ bool preparePlanetSurfaceFrame(
     preparedFrameOut.cameraViewUp = viewUp;
     preparedFrameOut.verticalFieldOfViewRadians = verticalFieldOfView;
     preparedFrameOut.aspectRatio = aspectRatio;
+    preparedFrameOut.exposureFrameDeltaSeconds = static_cast<float>(std::clamp(exposureDeltaSeconds, 0.0, 2.0));
     preparedFrameOut.surfaceUniforms = surfaceUniforms;
     preparedFrameOut.skyUniforms =
         buildPlanetSurfaceSkyUniforms(explorer, explorerView, viewUp, radiusMeters, tangentHalfAngle, aspectRatio,

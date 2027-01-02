@@ -60,7 +60,7 @@ struct GpuFluidPipelineSet {
                 SDL_ReleaseGPUShader(deviceHandle, shaderHandle);
             };
             constexpr device::ShaderLoadSpecification vertexSpecification{
-                .resourcePath = "shader/hdr-bloom/HdrBloomFullscreen.vert",
+                .resourcePath = "shader/filmic-post-process/FullscreenTriangle.vert",
                 .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
             };
             constexpr device::ShaderLoadSpecification fragmentSpecification{

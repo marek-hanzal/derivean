@@ -1,10 +1,10 @@
-// Cohesive Visibility Buffer GPU resource & fallback allocator (271 lines): owns fallback textures/buffers and
+// Cohesive Visibility Buffer GPU resource & fallback allocator (272 lines): owns fallback textures/buffers and
 // resize-safe allocation/release for payload, hardware depth, merged uint depth, resolved surface, and surfel buffers.
 #pragma once
 
 #include "device/fn/GpuFallbackTextureHelpers.hpp"
 #include "device/fn/GpuStorageBufferHelpers.hpp"
-#include "hdr-bloom/constant/HdrBloomSettings.hpp"
+#include "filmic-post-process/constant/FilmicPostProcessSettings.hpp"
 #include "sparse-sdf/schema/SparseSdfGridUniforms.hpp"
 #include "visibility-buffer/constant/VisibilityBufferConstants.hpp"
 #include "visibility-buffer/schema/VisibilityBufferResources.hpp"
@@ -35,9 +35,10 @@ struct VisibilityFallbackTextures {
             return false;
         }
         constexpr SDL_GPUTextureUsageFlags usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-        fallbackColorTexture2d = device::createTexture2d(device, 1U, 1U, world::hdrSceneTextureFormat, usage);
-        fallbackTexture2dArray = device::createFallbackTexture2dArray(device, world::hdrSceneTextureFormat);
-        fallbackTexture3d = device::createFallbackTexture3d(device, world::hdrSceneTextureFormat);
+        fallbackColorTexture2d =
+            device::createTexture2d(device, 1U, 1U, filmicPostProcess::hdrSceneTextureFormat, usage);
+        fallbackTexture2dArray = device::createFallbackTexture2dArray(device, filmicPostProcess::hdrSceneTextureFormat);
+        fallbackTexture3d = device::createFallbackTexture3d(device, filmicPostProcess::hdrSceneTextureFormat);
         const SDL_GPUTextureCreateInfo shadowDepthDescription{
             .type = SDL_GPU_TEXTURETYPE_2D,
             .format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT,

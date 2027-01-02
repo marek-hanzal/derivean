@@ -1,5 +1,6 @@
 #pragma once
 
+#include "filmic-post-process/schema/FilmicPostProcessParameters.hpp"
 #include "planet-surface/schema/SurfaceFlashlightMode.hpp"
 #include "seismic-mechanics/schema/VolumetricPlumeInstance.hpp"
 #include "surface-bolides/schema/DynamicSurfaceVoxelInstance.hpp"
@@ -51,6 +52,13 @@ struct PlanetSurfaceDrawOptions {
     // x: seasonalCryosphereMoistureSupply [0..1], y: surfaceFrostPotential [0..1],
     // z: precipitationSolidFraction [0..1], w: thermalCycleActiveFlag (> 0.5 when active).
     glm::vec4 surfaceThermalCycleCryosphere{0.0f, 0.0f, 0.0f, 0.0f};
+    // Enables GPU 256-bin luminance histogram eye adaptation during the filmic post-process resolve.
+    // Defaults to false so isolated headless photometric contract tests preserve fixed camera calibration.
+    bool enableGpuHistogramAutoExposure = false;
+    // Enables full-resolution Reverse-Z Screen-Space Contact Shadows and Bent Normals sky-dome ambient.
+    bool enableScreenSpaceContactShadows = true;
+    // Selects the AgX display look baked into the 32x32x32 filmic lookup texture.
+    filmicPostProcess::AgxLookPreset agxLookPreset = filmicPostProcess::AgxLookPreset::Punchy;
 };
 
 } // namespace derivean::render::world

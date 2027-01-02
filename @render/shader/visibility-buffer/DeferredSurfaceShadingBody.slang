@@ -1,9 +1,11 @@
-// Cohesive Fullscreen Deferred Surface Shading Body (246 lines; shared across Clay, FastFroxel, and FullAnalytical
+// Cohesive Fullscreen Deferred Surface Shading Body (260 lines; shared across Clay, FastFroxel, and FullAnalytical
 // PSOs to keep lighting, exposure, and aerial perspective bit-consistent across visibility channels).
-// Evaluates PBR, triplanar microstructure, weathering, capillary wetness, Virtual Shadow Maps + clipmap/SDF shadows,
-// clipmap bounce, and froxel aerial perspective EXACTLY ONCE per visible opaque pixel and exports reversed-Z depth.
+// Evaluates PBR, triplanar microstructure, weathering, capillary wetness, Virtual Shadow Maps + clipmap/SDF/contact
+// shadows, bent-normal sky ambient, clipmap bounce, and froxel aerial perspective EXACTLY ONCE per visible opaque
+// pixel and exports reversed-Z depth.
 #pragma once
 
+#include "contact-shadows/ContactShadowsCommon.slang"
 #include "procedural-pbr-cache/ProceduralPbrCacheTypes.slang"
 #include "sparse-sdf/SparseSdfSharedTypes.slang"
 #ifdef DERIVEAN_DEFERRED_CLAY_ONLY
@@ -18,19 +20,19 @@ ConstantBuffer<PlanetSurfaceUniforms> uniforms : register(b0, space3);
 ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms : register(b1, space3);
 ConstantBuffer<ProceduralPbrCacheUniforms> proceduralPbrCacheUniforms : register(b2, space3);
 ConstantBuffer<VirtualShadowMapUniforms> virtualShadowMapUniforms : register(b3, space3);
-ByteAddressBuffer visibilityDepthBuffer : register(t12, space2);
-ByteAddressBuffer resolvedSurfaceBuffer : register(t13, space2);
-ByteAddressBuffer sparseSdfGridStateBuffer : register(t14, space2);
-ByteAddressBuffer virtualShadowPageTableBuffer : register(t15, space2);
+ByteAddressBuffer visibilityDepthBuffer : register(t13, space2);
+ByteAddressBuffer resolvedSurfaceBuffer : register(t14, space2);
+ByteAddressBuffer sparseSdfGridStateBuffer : register(t15, space2);
+ByteAddressBuffer virtualShadowPageTableBuffer : register(t16, space2);
 #else
 [[vk::binding(0, 3)]] ConstantBuffer<PlanetSurfaceUniforms> uniforms;
 [[vk::binding(1, 3)]] ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms;
 [[vk::binding(2, 3)]] ConstantBuffer<ProceduralPbrCacheUniforms> proceduralPbrCacheUniforms;
 [[vk::binding(3, 3)]] ConstantBuffer<VirtualShadowMapUniforms> virtualShadowMapUniforms;
-[[vk::binding(12, 2)]] StructuredBuffer<uint> visibilityDepthBuffer;
-[[vk::binding(13, 2)]] StructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer;
-[[vk::binding(14, 2)]] StructuredBuffer<SparseSdfGridUniforms> sparseSdfGridStateBuffer;
-[[vk::binding(15, 2)]] StructuredBuffer<uint> virtualShadowPageTableBuffer;
+[[vk::binding(13, 2)]] StructuredBuffer<uint> visibilityDepthBuffer;
+[[vk::binding(14, 2)]] StructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer;
+[[vk::binding(15, 2)]] StructuredBuffer<SparseSdfGridUniforms> sparseSdfGridStateBuffer;
+[[vk::binding(16, 2)]] StructuredBuffer<uint> virtualShadowPageTableBuffer;
 #endif
 
 #ifndef DERIVEAN_DEFERRED_FAST_FROXEL_ONLY
@@ -44,7 +46,8 @@ ByteAddressBuffer virtualShadowPageTableBuffer : register(t15, space2);
 [[vk::binding(8, 2)]] Sampler2DArray proceduralPbrAlbedoHeightArray : register(t8, space2) : register(s8, space2);
 [[vk::binding(9, 2)]] Sampler2DArray proceduralPbrNormalRoughnessOcclusionArray : register(t9, space2) : register(s9, space2);
 [[vk::binding(10, 2)]] Sampler2D virtualShadowPhysicalAtlasTexture : register(t10, space2) : register(s10, space2);
-[[vk::binding(11, 2)]] Texture3D<uint> sparseSdfIndirectionClipmap : register(t11, space2);
+[[vk::binding(11, 2)]] Sampler2D contactShadowBentNormalTexture : register(t11, space2) : register(s11, space2);
+[[vk::binding(12, 2)]] Texture3D<uint> sparseSdfIndirectionClipmap : register(t12, space2);
 
 #ifndef DERIVEAN_DEFERRED_CLAY_ONLY
 #include "visibility-buffer/DeferredTerrainMatterShading.slang"
@@ -136,13 +139,24 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
     const float precomputedConeOcclusion =
         hasPackedConeLighting ? (1.0 - float((sample.word1.z >> 24u) & 0xFFu) * (1.0 / 255.0)) : 1.0;
     const float3 anchorPointMeters = surfaceOffsetFromEyeMeters + uniforms.eyeMetersAndRadius.xyz;
+    float screenSpaceContactShadow = 1.0;
+    float screenSpaceSkyVisibility = 1.0;
+    float3 bentAmbientNormalUnit = surfaceNormalUnit;
+    if (uniforms.regionalGeometry.x != 0u) {
+        const float2 contactCoordinate =
+            (float2(pixelCoordinate) + float2(0.5, 0.5)) / float2(max(input.targetDimensions, uint2(1u, 1u)));
+        const float4 packedContactAndBent = contactShadowBentNormalTexture.SampleLevel(contactCoordinate, 0.0);
+        bentAmbientNormalUnit = decodeOctahedralNormalUnorm2(packedContactAndBent.xy);
+        screenSpaceSkyVisibility = saturate(packedContactAndBent.z);
+        screenSpaceContactShadow = saturate(packedContactAndBent.w);
+    }
     const DeferredSurfaceLightingContext lighting = evaluateDeferredSurfaceLightingContext(
         uniforms, atmosphereLookupUniforms, virtualShadowMapUniforms, sparseSdfBandAActive, precomputedConeShadow,
-        precomputedConeOcclusion, atmosphereDirectTransmittanceTexture, virtualShadowPhysicalAtlasTexture,
-        virtualShadowPageTableBuffer, channelIdentifier, isThreeDimensionalSurfel, isDynamicVoxel, isVegetationTuft,
-        input.clipPosition.xy, anchorPointMeters, surfacePointMeters, surfaceOffsetFromEyeMeters, surfaceRadiusMeters,
-        planetRadiusMeters, radialUpUnit, planetCenteredPosition, surfaceNormalUnit, materialCoordinatesMeters,
-        eyeDistanceMeters);
+        precomputedConeOcclusion, screenSpaceContactShadow, bentAmbientNormalUnit, screenSpaceSkyVisibility,
+        atmosphereDirectTransmittanceTexture, virtualShadowPhysicalAtlasTexture, virtualShadowPageTableBuffer,
+        channelIdentifier, isThreeDimensionalSurfel, isDynamicVoxel, isVegetationTuft, input.clipPosition.xy,
+        anchorPointMeters, surfacePointMeters, surfaceOffsetFromEyeMeters, surfaceRadiusMeters, planetRadiusMeters,
+        radialUpUnit, planetCenteredPosition, surfaceNormalUnit, materialCoordinatesMeters, eyeDistanceMeters);
 
     float3 reflectedRadiance = float3(0.0, 0.0, 0.0);
     float3 directEmissionRadiance = float3(0.0, 0.0, 0.0);

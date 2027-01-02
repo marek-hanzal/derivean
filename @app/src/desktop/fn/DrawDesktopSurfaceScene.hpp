@@ -42,6 +42,8 @@ namespace derivean::application {
                 : std::span<const engine::seismicMechanics::VolumetricPlumeInstance>{},
         .seismicCameraDisplacementChartMeters = frame.surface.seismicCameraDisplacementChartMeters,
         .liveSurfaceElapsedSeconds = frame.surface.localSurfacePhysicsElapsedSeconds,
+        .enableGpuHistogramAutoExposure = true,
+        .enableScreenSpaceContactShadows = true,
     };
     render::world::applySurfaceThermalCycleToDrawOptions(options, frame.surface.thermalCycle,
                                                          frame.surface.thermalCycleActive);

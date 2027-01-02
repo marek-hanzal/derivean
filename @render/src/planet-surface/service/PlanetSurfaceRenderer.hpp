@@ -1,12 +1,14 @@
-// Cohesive RAII orchestrator header (334 lines): owns all planetary surface sub-renderers (sky, clipmap, Visibility
-// Buffer, Virtual Shadow Maps, Band A Sparse SDF, PBR cache, adaptive terrain, meshlets, fluid, surfels, HDR bloom).
+// Cohesive RAII orchestrator header (342 lines): owns all planetary surface sub-renderers (sky, clipmap, Visibility
+// Buffer, Virtual Shadow Maps, Band A Sparse SDF, PBR cache, adaptive terrain, meshlets, fluid, surfels, contact
+// shadows, and filmic post-processing).
 #pragma once
 
 #include "adaptive-terrain/service/AdaptiveTerrainRenderer.hpp"
+#include "contact-shadows/service/ContactShadowsRenderer.hpp"
+#include "filmic-post-process/service/FilmicPostProcess.hpp"
 #include "gpu-fluid/service/GpuFluidRenderer.hpp"
 #include "gpu-meshlets/service/GpuTerrainMeshletRenderer.hpp"
 #include "gpu-surfels/service/GpuSurfelRenderer.hpp"
-#include "hdr-bloom/service/HdrBloomPostProcess.hpp"
 #include "meso-evolution/service/LiveMesoSurfaceTilePool.hpp"
 #include "planet-surface/schema/PlanetSurfaceClockAndExposureState.hpp"
 #include "planet-surface/schema/PlanetSurfaceDrawOptions.hpp"
@@ -229,7 +231,7 @@ class PlanetSurfaceRenderer {
     [[nodiscard]] PlanetSurfaceGpuMemoryBreakdown allocatedGpuBytesBreakdown() const noexcept {
         if (!surfaceResourcesInitialized_) {
             return PlanetSurfaceGpuMemoryBreakdown{
-                .hdrBloomBytes = hdrBloom_.allocatedGpuBytes(),
+                .filmicPostProcessBytes = filmicPostProcess_.allocatedGpuBytes(),
             };
         }
         return PlanetSurfaceGpuMemoryBreakdown{
@@ -242,7 +244,8 @@ class PlanetSurfaceRenderer {
             .gpuFluidBytes = gpuFluidRenderer_.allocatedGpuBytes(),
             .gpuSurfelsBytes = gpuSurfelRenderer_.allocatedGpuBytes(),
             .proceduralPbrTextureCacheBytes = proceduralPbrTextureCache_.allocatedGpuBytes(),
-            .hdrBloomBytes = hdrBloom_.allocatedGpuBytes(),
+            .filmicPostProcessBytes = filmicPostProcess_.allocatedGpuBytes(),
+            .contactShadowsBytes = contactShadowsRenderer_.allocatedGpuBytes(),
             .surfaceLightingClipmapBytes = surfaceClipmap_.allocatedGpuBytes(),
             .planetSurfaceSkyBytes = skyRenderer_.allocatedGpuBytes(),
             .atmosphereLookupBytes = atmosphereLookupTextures_.allocatedGpuBytes(),
@@ -273,12 +276,16 @@ class PlanetSurfaceRenderer {
         return clockAndExposure_.lastTargetCameraExposureScale;
     }
 
-    [[nodiscard]] HdrBloomPostProcess& hdrBloomPostProcess() noexcept {
-        return hdrBloom_;
+    [[nodiscard]] filmicPostProcess::FilmicPostProcess& filmicPostProcess() noexcept {
+        return filmicPostProcess_;
     }
 
-    [[nodiscard]] const HdrBloomPostProcess& hdrBloomPostProcess() const noexcept {
-        return hdrBloom_;
+    [[nodiscard]] const filmicPostProcess::FilmicPostProcess& filmicPostProcess() const noexcept {
+        return filmicPostProcess_;
+    }
+
+    [[nodiscard]] const contactShadows::ContactShadowsRenderer& contactShadowsRenderer() const noexcept {
+        return contactShadowsRenderer_;
     }
 
     void setSurfaceLandingGeneration(std::uint64_t landingGeneration) noexcept {
@@ -308,7 +315,8 @@ class PlanetSurfaceRenderer {
     SDL_GPUTextureFormat swapchainFormat_ = SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
     bool surfaceResourcesInitialized_ = false;
     PlanetSurfaceSkyRenderer skyRenderer_{};
-    HdrBloomPostProcess hdrBloom_{};
+    filmicPostProcess::FilmicPostProcess filmicPostProcess_{};
+    contactShadows::ContactShadowsRenderer contactShadowsRenderer_{};
     visibilityBuffer::VisibilityBufferRenderer visibilityBufferRenderer_{};
     virtualShadowMaps::VirtualShadowMapRenderer virtualShadowMapRenderer_{};
     terrain::meso_evolution::LiveMesoSurfaceTilePool liveMesoSurfaceTilePool_{};

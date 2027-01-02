@@ -1,6 +1,7 @@
 // Cohesive RAII lifecycle, lazy GPU sub-renderer initialization, and frame submission coordinator for the planetary
-// surface renderer (259 lines; single owner orchestrating LiveMesoSurfaceTilePool, SparseSignedDistanceRenderer,
-// AdaptiveTerrainRenderer, VirtualShadowMapRenderer, fluid, visibility, and HDR bloom passes in dependency order).
+// surface renderer (268 lines; single owner orchestrating LiveMesoSurfaceTilePool, SparseSignedDistanceRenderer,
+// AdaptiveTerrainRenderer, VirtualShadowMapRenderer, fluid, visibility, contact shadows, and filmic post-process passes
+// in dependency order).
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
@@ -36,13 +37,14 @@ void PlanetSurfaceRenderer::releaseSurfaceResources() noexcept {
     liveMesoSurfaceTilePool_.shutdown();
     virtualShadowMapRenderer_.release();
     visibilityBufferRenderer_.release();
+    contactShadowsRenderer_.release();
     surfaceClipmap_.release();
     surfaceResourcesInitialized_ = false;
 }
 
 void PlanetSurfaceRenderer::release() noexcept {
     releaseSurfaceResources();
-    hdrBloom_.release();
+    filmicPostProcess_.release();
     graphicsDevice_ = nullptr;
     device_ = nullptr;
     clockAndExposure_ = {};
@@ -61,9 +63,9 @@ bool PlanetSurfaceRenderer::initialize(const device::GraphicsDevice& graphicsDev
         graphicsDevice_ = nullptr;
         return SDL_SetError("PlanetSurfaceRenderer requires an initialized graphics device");
     }
-    // Initialize only orbital/shared HDR bloom upfront so clicking Play into orbital globe never stalls on 3D surface
-    // PSO compilation or 3D volumetric cloud noise synthesis; 3D surface sub-renderers initialize lazily on landing.
-    if (!hdrBloom_.initialize(graphicsDevice)) {
+    // Initialize only orbital/shared filmic post-process upfront so clicking Play into orbital globe never stalls on
+    // 3D surface PSO compilation or 3D volumetric cloud noise synthesis; 3D surface sub-renderers initialize lazily.
+    if (!filmicPostProcess_.initialize(graphicsDevice)) {
         release();
         return false;
     }
@@ -85,7 +87,7 @@ bool PlanetSurfaceRenderer::ensureSurfaceResourcesInitialized() {
     std::string liveMesoErrorMessage;
     if (!skyRenderer_.initialize(graphicsDevice) || !surfaceClipmap_.initialize(graphicsDevice) ||
         !visibilityBufferRenderer_.initialize(graphicsDevice) ||
-        !virtualShadowMapRenderer_.initialize(graphicsDevice) ||
+        !virtualShadowMapRenderer_.initialize(graphicsDevice) || !contactShadowsRenderer_.initialize(graphicsDevice) ||
         !liveMesoSurfaceTilePool_.initialize(device_, liveMesoErrorMessage) ||
         !sparseSignedDistanceRenderer_.initialize(graphicsDevice) ||
         !adaptiveTerrainRenderer_.initialize(graphicsDevice) ||
@@ -189,7 +191,11 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         return false;
     }
 
-    // 4. Record visibility, Hi-Z build, visibility resolve, deferred surface shading, translucent fluid, and bloom.
+    // 4. Record visibility, Hi-Z build, visibility resolve, contact shadows, deferred shading, fluid, and filmic
+    // resolve.
+    const bool snapPostProcessExposure =
+        (options.exposureAdaptationDeltaSeconds == 0.0f) || !clockAndExposure_.hasCommittedLandingGeneration ||
+        (clockAndExposure_.committedLandingGeneration != clockAndExposure_.currentLandingGeneration);
     const PlanetSurfacePassInputs passInputs{
         .graphicsDevice = graphicsDevice_,
         .commandBuffer = commands,
@@ -214,10 +220,12 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .volumetricPlumeRenderer = &volumetricPlumeRenderer_,
         .visibilityBufferRenderer = &visibilityBufferRenderer_,
         .virtualShadowMapRenderer = &virtualShadowMapRenderer_,
-        .hdrBloomPostProcess = &hdrBloom_,
+        .contactShadowsRenderer = &contactShadowsRenderer_,
+        .filmicPostProcess = &filmicPostProcess_,
         .preparedFrame = &preparedFrame,
         .relief = relief,
         .drawOptions = &options,
+        .snapPostProcessExposure = snapPostProcessExposure,
     };
     if (!recordPlanetSurfaceRenderPasses(passInputs)) {
         finishSubmission(false);
@@ -254,6 +262,7 @@ void PlanetSurfaceRenderer::finishSubmission(bool wasSubmitted) noexcept {
     dynamicVoxelRenderer_.finishSubmission(wasSubmitted);
     virtualShadowMapRenderer_.finishSubmission(wasSubmitted);
     visibilityBufferRenderer_.finishSubmission(wasSubmitted);
+    filmicPostProcess_.finishSubmission(wasSubmitted);
 }
 
 } // namespace derivean::render::world

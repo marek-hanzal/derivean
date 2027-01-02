@@ -1,4 +1,4 @@
-#include "hdr-bloom/HdrBloomCommon.slang"
+#include "filmic-post-process/FilmicPostProcessCommon.slang"
 
 struct OpaqueSceneDownsampleOutput {
     float4 downsampledColor : SV_Target0;
@@ -12,7 +12,7 @@ struct OpaqueSceneDownsampleOutput {
 // .g = 2x2 min positive farthest solid depth) to half resolution in one MRT pass using 1 GatherRed + 1 bilinear
 // tap on solid blocks (>5x less bandwidth) and 0 color taps on void sky blocks, with exact 4-tap fallback on edges.
 [shader("fragment")]
-OpaqueSceneDownsampleOutput fragmentMain(HdrBloomVertexOutput input) {
+OpaqueSceneDownsampleOutput fragmentMain(FullscreenTriangleVertexOutput input) {
     uint sourceDepthWidth = 1u;
     uint sourceDepthHeight = 1u;
     opaqueDepthSourceTexture.GetDimensions(sourceDepthWidth, sourceDepthHeight);

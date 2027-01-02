@@ -2,7 +2,7 @@
 
 #include "device/fn/GpuCommandCounters.hpp"
 #include "device/service/GraphicsDevice.hpp"
-#include "hdr-bloom/constant/HdrBloomSettings.hpp"
+#include "filmic-post-process/constant/FilmicPostProcessSettings.hpp"
 #include "planet-surface/fn/AcquirePlanetSurfacePipeline.hpp"
 #include "planet-surface/fn/ComputeSkyHorizonScissor.hpp"
 #include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
@@ -45,7 +45,7 @@ constexpr std::uint32_t maximumFallbackSkyLayerWidthPixels = 1024U;
                                                                std::uint32_t heightPixels) noexcept {
     const SDL_GPUTextureCreateInfo textureDescription{
         .type = SDL_GPU_TEXTURETYPE_2D,
-        .format = hdrSceneTextureFormat,
+        .format = filmicPostProcess::hdrSceneTextureFormat,
         .usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER,
         .width = widthPixels,
         .height = heightPixels,
@@ -81,12 +81,12 @@ bool PlanetSurfaceSkyRenderer::initialize(const device::GraphicsDevice& graphics
         return false;
     }
     const SDL_GPUTextureFormat swapchainFormat = graphicsDevice.swapchainFormat();
-    hdrAtmosphericSkyPipeline_ =
-        acquirePlanetSurfacePipeline(graphicsDevice, PlanetSurfacePipelineKind::AtmosphericSky, hdrSceneTextureFormat);
+    hdrAtmosphericSkyPipeline_ = acquirePlanetSurfacePipeline(graphicsDevice, PlanetSurfacePipelineKind::AtmosphericSky,
+                                                              filmicPostProcess::hdrSceneTextureFormat);
     sdrAtmosphericSkyPipeline_ =
         acquirePlanetSurfacePipeline(graphicsDevice, PlanetSurfacePipelineKind::AtmosphericSky, swapchainFormat);
-    hdrVacuumSkyPipeline_ =
-        acquirePlanetSurfacePipeline(graphicsDevice, PlanetSurfacePipelineKind::VacuumSky, hdrSceneTextureFormat);
+    hdrVacuumSkyPipeline_ = acquirePlanetSurfacePipeline(graphicsDevice, PlanetSurfacePipelineKind::VacuumSky,
+                                                         filmicPostProcess::hdrSceneTextureFormat);
     sdrVacuumSkyPipeline_ =
         acquirePlanetSurfacePipeline(graphicsDevice, PlanetSurfacePipelineKind::VacuumSky, swapchainFormat);
     atmosphereLayerPipeline_ = acquirePlanetSurfaceSkyAtmospherePipeline(graphicsDevice);

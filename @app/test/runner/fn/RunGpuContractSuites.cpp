@@ -47,6 +47,7 @@ constexpr GpuContractSuite suites[]{
     {"performance-benchmark-gate", "performanceBenchmarkGate", runDeviceContract<verifyPerformanceBenchmarkGate>},
     {"planet-tour-verifier", "planetTourVerifier", runDeviceContract<verifyPlanetTourVerifierContracts>},
     {"virtual-shadow-maps", "virtualShadowMaps", runDeviceContract<verifyVirtualShadowMapsGpu>},
+    {"filmic-post-process", "filmicPostProcess", runDeviceContract<verifyFilmicPostProcessGpu>},
 };
 
 } // namespace
