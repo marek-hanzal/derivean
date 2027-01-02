@@ -57,6 +57,7 @@ constexpr GpuContractSuite suites[]{
     {"octahedral-fp16", "octahedralFp16", runDeviceContract<verifyOctahedralNormalsAndFp16Gpu>},
     {"quantized-meshlet-vertices", "quantizedMeshletVertices", runDeviceContract<verifyQuantizedMeshletVerticesGpu>},
     {"frame-pacing-quiet-mode", "framePacingQuietMode", runDeviceContract<verifyFramePacingAndQuietModeGpu>},
+    {"epipolar-god-rays", "epipolarGodRays", runDeviceContract<verifyEpipolarGodRaysGpu>},
 };
 
 } // namespace

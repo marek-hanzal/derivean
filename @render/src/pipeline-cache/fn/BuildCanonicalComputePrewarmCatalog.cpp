@@ -1,9 +1,10 @@
-// Cohesive canonical compute pipeline pre-warm catalog (266 lines): single declarative table enumerating all 67
+// Cohesive canonical compute pipeline pre-warm catalog (270 lines): single declarative table enumerating all 70
 // @render and @terrain compute pipelines so background startup pre-warming eliminates first-frame stutter completely.
 #include "pipeline-cache/fn/BuildCanonicalComputePrewarmCatalog.hpp"
 
 #include "contact-shadows/constant/ContactShadowsConstants.hpp"
 #include "device/service/GraphicsDevice.hpp"
+#include "epipolar-god-rays/constant/EpipolarGodRaysConstants.hpp"
 #include "filmic-post-process/constant/FilmicPostProcessSettings.hpp"
 #include "gpu-surfels/constant/GpuSurfelConstants.hpp"
 #include "horizon-panorama/constant/HorizonPanoramaConstants.hpp"
@@ -58,10 +59,10 @@ constexpr std::uint32_t terrainBakeGroupSize = virtualTerrainTexturing::virtualT
 constexpr std::uint32_t visibilityBitmaskGroupSize =
     visibilityBitmaskOcclusion::visibilityBitmaskComputeThreadGroupSize;
 
-// Canonical table of all @render and @terrain compute pipelines (67 unique shaders).
+// Canonical table of all @render and @terrain compute pipelines (70 unique shaders).
 // Fields: {resourcePath, readOnlyStorageBuffers, readWriteStorageBuffers, readOnlyStorageTextures,
 // readWriteStorageTextures, uniformBuffers, threadCountX, threadCountY, threadCountZ, samplers}.
-constexpr std::array<ComputePrewarmRow, 67U> canonicalComputePrewarmTable{{
+constexpr std::array<ComputePrewarmRow, 70U> canonicalComputePrewarmTable{{
     // Tier 0: Space Sky & Filmic Post-Process (menu / orbital / shared).
     {{"shader/space-sky/BakeComputedMilkyWay.comp", 0U, 0U, 0U, 1U, 0U, 8U, 8U, 1U, 0U}, false, 0U},
     {{"shader/filmic-post-process/BuildLuminanceHistogram.comp", 0U, 1U, 0U, 0U, 1U, luminanceHistogramGroupSize,
@@ -190,6 +191,9 @@ constexpr std::array<ComputePrewarmRow, 67U> canonicalComputePrewarmTable{{
       visibilityBitmaskGroupSize, visibilityBitmaskGroupSize, 1U, 1U},
      false,
      2U},
+    {epipolarGodRays::epipolarBuildSlicesPipelineSpecification, false, 2U},
+    {epipolarGodRays::epipolarRaymarchScatteringPipelineSpecification, false, 2U},
+    {epipolarGodRays::epipolarInterpolateScatteringPipelineSpecification, false, 2U},
     {{"shader/temporal-super-resolution/GenerateTemporalSuperResolutionMotionVectors.comp", 0U, 0U, 0U, 1U, 1U,
       temporalResolutionGroupSize, temporalResolutionGroupSize, 1U, 2U},
      false,

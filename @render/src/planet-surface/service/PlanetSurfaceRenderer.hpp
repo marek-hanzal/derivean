@@ -1,10 +1,12 @@
-// Cohesive RAII orchestrator header (434 lines): owns all planetary surface sub-renderers (sky, horizon panorama,
+// Cohesive RAII orchestrator header (453 lines): owns all planetary surface sub-renderers (sky, horizon panorama,
 // clipmap, Visibility Buffer, Virtual Shadow Maps, Band A Sparse SDF, PBR cache, adaptive terrain, meshlets, fluid,
-// surfels, contact shadows, visibility bitmask AO, TSR/DRS, GPU-driven telemetry, and filmic post-processing).
+// surfels, contact shadows, visibility bitmask AO, epipolar god rays, TSR/DRS, GPU-driven telemetry, and filmic
+// post-processing).
 #pragma once
 
 #include "adaptive-terrain/service/AdaptiveTerrainRenderer.hpp"
 #include "contact-shadows/service/ContactShadowsRenderer.hpp"
+#include "epipolar-god-rays/service/EpipolarGodRaysRenderer.hpp"
 #include "filmic-post-process/service/FilmicPostProcess.hpp"
 #include "gpu-fluid/service/GpuFluidRenderer.hpp"
 #include "gpu-meshlets/service/GpuTerrainMeshletRenderer.hpp"
@@ -82,6 +84,7 @@ class PlanetSurfaceRenderer {
         virtualShadowMapRenderer_.pollCompletedReadbacks();
         virtualTerrainTexturingRenderer_.pollCompletedReadbacks();
         horizonPanoramaRenderer_.pollCompletedReadbacks();
+        epipolarGodRaysRenderer_.pollCompletedReadbacks();
     }
 
     [[nodiscard]] terrain::asyncReadback::AsyncGpuReadbackRingTelemetry mesoReadbackTelemetry() const noexcept {
@@ -237,6 +240,9 @@ class PlanetSurfaceRenderer {
         const visibilityBitmaskOcclusion::VisibilityBitmaskOcclusionTelemetry bitmaskOcclusionTelemetry =
             surfaceResourcesInitialized_ ? visibilityBitmaskOcclusionRenderer_.telemetry()
                                          : visibilityBitmaskOcclusion::VisibilityBitmaskOcclusionTelemetry{};
+        const epipolarGodRays::EpipolarGodRaysTelemetry epipolarTelemetry =
+            surfaceResourcesInitialized_ ? epipolarGodRaysRenderer_.telemetry()
+                                         : epipolarGodRays::EpipolarGodRaysTelemetry{};
         return PlanetSurfaceRendererTelemetry{
             .brickPoolUsedCount = 0U,
             .brickPoolCapacityCount = 0U,
@@ -252,6 +258,9 @@ class PlanetSurfaceRenderer {
             .visibilityBitmaskOcclusionPassMilliseconds =
                 bitmaskOcclusionTelemetry.visibilityBitmaskOcclusionPassMilliseconds,
             .visibilityBitmaskOcclusionEnabled = bitmaskOcclusionTelemetry.visibilityBitmaskOcclusionEnabled,
+            .epipolarGodRaysPassMilliseconds = epipolarTelemetry.epipolarGodRaysPassMilliseconds,
+            .epipolarRaymarchedSampleFraction = epipolarTelemetry.epipolarRaymarchedSampleFraction,
+            .epipolarGodRaysActive = epipolarTelemetry.epipolarGodRaysActive,
             .temporalSuperResolution = surfaceResourcesInitialized_
                                            ? temporalSuperResolutionPass_.telemetry()
                                            : temporalSuperResolution::TemporalSuperResolutionTelemetry{},
@@ -333,6 +342,7 @@ class PlanetSurfaceRenderer {
             .dynamicSurfaceVoxelsBytes = dynamicVoxelRenderer_.allocatedGpuBytes(),
             .virtualShadowMapsBytes = virtualShadowMapRenderer_.allocatedGpuBytes(),
             .virtualTerrainTexturingBytes = virtualTerrainTexturingRenderer_.allocatedGpuBytes(),
+            .epipolarGodRaysBytes = epipolarGodRaysRenderer_.allocatedGpuBytes(),
         };
     }
 
@@ -373,6 +383,14 @@ class PlanetSurfaceRenderer {
         return visibilityBitmaskOcclusionRenderer_;
     }
 
+    [[nodiscard]] const epipolarGodRays::EpipolarGodRaysRenderer& epipolarGodRaysRenderer() const noexcept {
+        return epipolarGodRaysRenderer_;
+    }
+
+    [[nodiscard]] epipolarGodRays::EpipolarGodRaysRenderer& epipolarGodRaysRenderer() noexcept {
+        return epipolarGodRaysRenderer_;
+    }
+
     void setSurfaceLandingGeneration(std::uint64_t landingGeneration) noexcept {
         clockAndExposure_.currentLandingGeneration = landingGeneration;
     }
@@ -406,6 +424,7 @@ class PlanetSurfaceRenderer {
     filmicPostProcess::FilmicPostProcess filmicPostProcess_{};
     contactShadows::ContactShadowsRenderer contactShadowsRenderer_{};
     visibilityBitmaskOcclusion::VisibilityBitmaskOcclusionRenderer visibilityBitmaskOcclusionRenderer_{};
+    epipolarGodRays::EpipolarGodRaysRenderer epipolarGodRaysRenderer_{};
     temporalSuperResolution::TemporalSuperResolutionPass temporalSuperResolutionPass_{};
     visibilityBuffer::VisibilityBufferRenderer visibilityBufferRenderer_{};
     virtualShadowMaps::VirtualShadowMapRenderer virtualShadowMapRenderer_{};

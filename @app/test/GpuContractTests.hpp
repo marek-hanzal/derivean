@@ -40,6 +40,7 @@ bool verifyVisibilityBitmaskOcclusionGpu(render::device::GraphicsDevice& graphic
 bool verifyOctahedralNormalsAndFp16Gpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyQuantizedMeshletVerticesGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyFramePacingAndQuietModeGpu(render::device::GraphicsDevice& graphicsDevice);
+bool verifyEpipolarGodRaysGpu(render::device::GraphicsDevice& graphicsDevice);
 bool runTerrainVisualAuditGpu(render::device::GraphicsDevice& graphicsDevice);
 bool runTerrainFoundationAuditGpu(render::device::GraphicsDevice& graphicsDevice);
 bool runTerrainArchetypeShowcaseGpu(render::device::GraphicsDevice& graphicsDevice);

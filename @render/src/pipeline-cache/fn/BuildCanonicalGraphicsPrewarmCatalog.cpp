@@ -1,6 +1,10 @@
+// Cohesive canonical graphics pipeline pre-warm catalog (258 lines): registers all shipping surface, sky, fluid,
+// shadow, horizon panorama, epipolar god rays, TSR RCAS, and filmic post-process graphics PSOs for background warm-up.
 #include "pipeline-cache/fn/BuildCanonicalGraphicsPrewarmCatalog.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
+#include "epipolar-god-rays/constant/EpipolarGodRaysConstants.hpp"
+#include "epipolar-god-rays/fn/AcquireEpipolarGodRaysPipelines.hpp"
 #include "filmic-post-process/constant/FilmicPostProcessSettings.hpp"
 #include "filmic-post-process/fn/CreateFilmicPostProcessResources.hpp"
 #include "gpu-fluid/constant/GpuFluidConstants.hpp"
@@ -224,6 +228,12 @@ void appendCanonicalGraphicsPipelinePrewarmTasks(SDL_GPUTextureFormat swapchainF
                          [targetFormat](const device::GraphicsDevice& graphicsDevice) {
                              return horizonPanorama::acquireHorizonPanoramaCompositePipeline(
                                         graphicsDevice, "horizon-panorama-composite", targetFormat) != nullptr;
+                         });
+        pushGraphicsTask(tasksOut, "epipolar-god-rays-composite", targetFormat, 2U,
+                         [targetFormat](const device::GraphicsDevice& graphicsDevice) {
+                             return epipolarGodRays::acquireEpipolarGodRaysCompositePipeline(
+                                        graphicsDevice, epipolarGodRays::epipolarCompositePipelineCacheIdentifier,
+                                        targetFormat) != nullptr;
                          });
         pushGraphicsTask(tasksOut, "temporal-super-resolution-rcas", targetFormat, 2U,
                          [targetFormat](const device::GraphicsDevice& graphicsDevice) {

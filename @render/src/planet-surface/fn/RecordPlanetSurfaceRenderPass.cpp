@@ -1,12 +1,13 @@
-// Cohesive pass-recording unit (507 lines): sequences TSR/DRS frame planning, HDR target preparation, sky/atmosphere
+// Cohesive pass-recording unit (552 lines): sequences TSR/DRS frame planning, HDR target preparation, sky/atmosphere
 // lookup updates, horizon panorama slice updates, internal-resolution visibility/Hi-Z passes, Virtual Shadow Maps,
 // contact shadows/bent normals, Visibility Bitmask AO + micro-bounce, deferred shading, sky, horizon panorama
-// composite, translucent fluid, volumetric plumes, native-resolution TSR resolve + RCAS sharpening, and filmic
-// post-processing.
+// composite, translucent fluid, volumetric plumes, Yusov epipolar god rays, native-resolution TSR resolve + RCAS
+// sharpening, and filmic post-processing.
 #include "planet-surface/fn/RecordPlanetSurfaceRenderPass.hpp"
 
 #include "contact-shadows/service/ContactShadowsRenderer.hpp"
 #include "device/service/GraphicsDevice.hpp"
+#include "epipolar-god-rays/service/EpipolarGodRaysRenderer.hpp"
 #include "filmic-post-process/service/FilmicPostProcess.hpp"
 #include "gpu-fluid/service/GpuFluidRenderer.hpp"
 #include "horizon-panorama/service/HorizonPanoramaRenderer.hpp"
@@ -478,6 +479,50 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
                                                   preparedFrame.explorerView, planetSurfaceCameraNearPlaneMeters,
                                                   farPlaneMeters, useLinearHdrPipeline, activeSceneViewport)) {
         return false;
+    }
+
+    if (inputs.epipolarGodRaysRenderer != nullptr) {
+        if (options.enableEpipolarGodRays && !options.clayGeometryMode && visibilityResolved &&
+            inputs.visibilityBufferRenderer != nullptr) {
+            const bool virtualShadowActive = inputs.virtualShadowMapRenderer != nullptr &&
+                                             inputs.virtualShadowMapRenderer->isActiveForCurrentFrame();
+            const bool surfaceClipmapActive =
+                inputs.surfaceClipmap != nullptr && inputs.surfaceClipmap->heightEmissionTexture() != nullptr;
+            const bool transmittanceLookupActive =
+                inputs.atmosphereLookupTextures != nullptr &&
+                inputs.atmosphereLookupTextures->directTransmittanceTexture() != nullptr &&
+                sharedAtmosphereLookupUniforms.aerialRangeAndLookupFlags.w > 0.5f;
+            const epipolarGodRays::EpipolarGodRaysPassInputs epipolarInputs{
+                .commandBuffer = inputs.commandBuffer,
+                .activeSceneColorTarget = activeSceneColorTarget,
+                .visibilityDepthBuffer = inputs.visibilityBufferRenderer->visibilityDepthBuffer(),
+                .virtualShadowPhysicalAtlasTexture =
+                    virtualShadowActive ? inputs.virtualShadowMapRenderer->physicalPagePoolTexture() : nullptr,
+                .virtualShadowPageTableBuffer =
+                    virtualShadowActive ? inputs.virtualShadowMapRenderer->virtualPageTableBuffer() : nullptr,
+                .virtualShadowMapUniforms =
+                    virtualShadowActive ? &inputs.virtualShadowMapRenderer->currentUniforms() : nullptr,
+                .surfaceLightingClipmapHeightTexture =
+                    surfaceClipmapActive ? inputs.surfaceClipmap->heightEmissionTexture() : nullptr,
+                .surfaceLightingClipmapSampler = surfaceClipmapActive ? inputs.surfaceClipmap->sampler() : nullptr,
+                .atmosphereDirectTransmittanceTexture =
+                    transmittanceLookupActive ? inputs.atmosphereLookupTextures->directTransmittanceTexture() : nullptr,
+                .cameraFrameUniforms = &cameraFrameUniforms,
+                .surfaceUniforms = &surfaceUniforms,
+                .activeSceneViewport = activeSceneViewport,
+                .virtualShadowMapActive = virtualShadowActive,
+                .surfaceClipmapActive = surfaceClipmapActive,
+                .atmosphereTransmittanceLookupActive = transmittanceLookupActive,
+                .useLinearHdrPipeline = useLinearHdrPipeline,
+                .clayGeometryMode = options.clayGeometryMode,
+                .enqueueAsyncTelemetryReadback = true,
+            };
+            if (!inputs.epipolarGodRaysRenderer->recordPass(epipolarInputs)) {
+                return false;
+            }
+        } else {
+            inputs.epipolarGodRaysRenderer->resetFrameInactive();
+        }
     }
 
     if (useTemporalSuperResolution && !inputs.temporalSuperResolutionPass->recordTemporalResolveAndSharpen(

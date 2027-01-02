@@ -62,6 +62,8 @@ struct PlanetSurfaceDrawOptions {
     bool enableVisibilityBitmaskOcclusion = true;
     // Enables Sparse Virtual Terrain Texturing (SVT) paged physical texture cache (falls back to analytic when false).
     bool enableVirtualTerrainTexturing = true;
+    // Enables Yusov (SIGGRAPH 2013) Epipolar Sampling volumetric light shafts composited onto linear scene HDR.
+    bool enableEpipolarGodRays = true;
     // Selects the AgX display look baked into the 32x32x32 filmic lookup texture.
     filmicPostProcess::AgxLookPreset agxLookPreset = filmicPostProcess::AgxLookPreset::Punchy;
     // Temporal Super-Resolution (TSR), Dynamic Resolution Scaling (60-100%), and live FPS governor configuration.

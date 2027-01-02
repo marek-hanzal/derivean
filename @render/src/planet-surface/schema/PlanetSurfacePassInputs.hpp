@@ -17,6 +17,10 @@ namespace contactShadows {
 class ContactShadowsRenderer;
 }
 
+namespace epipolarGodRays {
+class EpipolarGodRaysRenderer;
+}
+
 namespace filmicPostProcess {
 class FilmicPostProcess;
 }
@@ -118,6 +122,7 @@ struct PlanetSurfacePassInputs {
     virtualTerrainTexturing::VirtualTerrainTexturingRenderer* virtualTerrainTexturingRenderer = nullptr;
     contactShadows::ContactShadowsRenderer* contactShadowsRenderer = nullptr;
     visibilityBitmaskOcclusion::VisibilityBitmaskOcclusionRenderer* visibilityBitmaskOcclusionRenderer = nullptr;
+    epipolarGodRays::EpipolarGodRaysRenderer* epipolarGodRaysRenderer = nullptr;
     temporalSuperResolution::TemporalSuperResolutionPass* temporalSuperResolutionPass = nullptr;
     filmicPostProcess::FilmicPostProcess* filmicPostProcess = nullptr;
     const PlanetSurfacePreparedFrame* preparedFrame = nullptr;
