@@ -137,8 +137,12 @@ std::expected<JPH::RefConst<JPH::Shape>, std::string> tryBuildSurfaceCollisionTi
                                                                                    const SurfaceRelief* relief,
                                                                                    double radiusMeters,
                                                                                    glm::ivec2 minimumCell) {
-    return detail::tryBuildSingleSurfaceCollisionTileShape(
-        readSurfaceCollisionTile(explorer, relief, radiusMeters, minimumCell));
+    try {
+        return detail::tryBuildSingleSurfaceCollisionTileShape(
+            readSurfaceCollisionTile(explorer, relief, radiusMeters, minimumCell));
+    } catch (const std::runtime_error& error) {
+        return std::unexpected(std::string(error.what()));
+    }
 }
 
 JPH::RefConst<JPH::Shape> buildSurfaceCollisionTile(const SurfaceExplorer& explorer, const SurfaceRelief* relief,

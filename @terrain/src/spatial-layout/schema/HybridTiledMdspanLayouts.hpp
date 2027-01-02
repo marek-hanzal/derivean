@@ -45,12 +45,13 @@ struct HybridTiledLayout2D {
             const auto tileCountX =
                 (static_cast<std::uint32_t>(this->extents_.extent(1U)) + tileCoordinateMask) >> tileSideShift;
             if constexpr (MortonOrderedMacroTiles) {
-                const std::uint32_t maximumTiles = std::max(tileCountY, tileCountX);
+                const std::uint32_t maximumTiles =
+                    (tileCountY > 0U && tileCountX > 0U) ? std::max(tileCountY, tileCountX) : 0U;
                 tileStrideX_ = maximumTiles > 0U ? std::bit_ceil(maximumTiles) : 0U;
                 tileCountY_ = tileStrideX_;
             } else {
-                tileStrideX_ = tileCountX;
-                tileCountY_ = tileCountY;
+                tileStrideX_ = (tileCountY > 0U && tileCountX > 0U) ? tileCountX : 0U;
+                tileCountY_ = (tileCountY > 0U && tileCountX > 0U) ? tileCountY : 0U;
             }
         }
 
@@ -76,7 +77,8 @@ struct HybridTiledLayout2D {
             }();
             const std::uint32_t intraTileOffset =
                 ((coordinateY & tileCoordinateMask) << tileSideShift) | (coordinateX & tileCoordinateMask);
-            return static_cast<index_type>((macroTileIndex << cellsPerTileShift) | intraTileOffset);
+            return static_cast<index_type>((static_cast<std::size_t>(macroTileIndex) << cellsPerTileShift) |
+                                           static_cast<std::size_t>(intraTileOffset));
         }
 
         [[nodiscard]] constexpr bool is_exhaustive() const noexcept {
@@ -163,7 +165,12 @@ template <std::uint32_t BrickSideLength = mortonBrick4Dimension> struct HybridTi
             const std::uint32_t intraBrickOffset = ((coordinateZ & brickCoordinateMask) << (2U * brickSideShift)) |
                                                    ((coordinateX & brickCoordinateMask) << brickSideShift) |
                                                    (coordinateY & brickCoordinateMask);
-            return static_cast<index_type>((brickCode << cellsPerBrickShift) | intraBrickOffset);
+            return static_cast<index_type>((static_cast<std::size_t>(brickCode) << cellsPerBrickShift) |
+                                           static_cast<std::size_t>(intraBrickOffset));
+        }
+
+        [[nodiscard]] static constexpr bool is_always_unique() noexcept {
+            return false;
         }
 
         [[nodiscard]] constexpr bool is_unique() const noexcept {

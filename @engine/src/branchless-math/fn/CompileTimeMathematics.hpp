@@ -92,10 +92,10 @@ struct UnitCirclePhasor {
 
     const auto quadrant = static_cast<std::uint32_t>(wrappedAngle / halfPi);
     double localAngle = wrappedAngle - static_cast<double>(quadrant) * halfPi;
-    bool swapSinCos = false;
+    bool swapSineCosine = false;
     if (localAngle > quarterPi) {
         localAngle = halfPi - localAngle;
-        swapSinCos = true;
+        swapSineCosine = true;
     }
 
     const double squared = localAngle * localAngle;
@@ -115,8 +115,8 @@ struct UnitCirclePhasor {
         cosineValue += cosineTerm;
     }
 
-    const double firstQuadrantCosine = swapSinCos ? sineValue : cosineValue;
-    const double firstQuadrantSine = swapSinCos ? cosineValue : sineValue;
+    const double firstQuadrantCosine = swapSineCosine ? sineValue : cosineValue;
+    const double firstQuadrantSine = swapSineCosine ? cosineValue : sineValue;
     switch (quadrant & 3U) {
     case 0U:
         return UnitCirclePhasor{.cosineValue = firstQuadrantCosine, .sineValue = firstQuadrantSine};

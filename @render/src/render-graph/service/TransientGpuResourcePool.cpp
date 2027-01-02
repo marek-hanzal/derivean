@@ -1,4 +1,4 @@
-// Cohesive RAII transient GPU memory pool (298 lines): compiles topology-hashed FrameGraph aliasing schedules,
+// Cohesive RAII transient GPU memory pool (301 lines): compiles topology-hashed FrameGraph aliasing schedules,
 // allocates non-imported SDL_GPUTexture and SDL_GPUBuffer slots once per backing resolution (zero per-frame steady
 // allocations), binds imported external frame handles, and reports logical-vs-aliased VRAM telemetry.
 #include "render-graph/service/TransientGpuResourcePool.hpp"
@@ -48,12 +48,15 @@ void rebuildActiveResourceSlotMap(std::span<const BindingType> bindings,
             activeMappings.emplace_back(binding.resourceIdentifier, binding.physicalSlotIndex);
         }
     }
-    std::ranges::sort(activeMappings, {}, &std::pair<std::uint32_t, std::uint32_t>::first);
+    std::ranges::stable_sort(activeMappings, {}, &std::pair<std::uint32_t, std::uint32_t>::first);
     std::vector<std::uint32_t> sortedKeys;
     std::vector<std::uint32_t> sortedSlots;
     sortedKeys.reserve(activeMappings.size());
     sortedSlots.reserve(activeMappings.size());
     for (const auto& [resourceIdentifier, physicalSlotIndex] : activeMappings) {
+        if (!sortedKeys.empty() && sortedKeys.back() == resourceIdentifier) {
+            continue;
+        }
         sortedKeys.push_back(resourceIdentifier);
         sortedSlots.push_back(physicalSlotIndex);
     }
