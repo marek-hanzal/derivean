@@ -1,6 +1,5 @@
 #pragma once
 
-#include "cascade-shadows/fn/AcquireDepthOnlySurfacePipeline.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "gpu-fluid/constant/GpuFluidConstants.hpp"
 #include "planet-surface/fn/AcquireSurfaceDepthGraphicsPipeline.hpp"
@@ -17,7 +16,6 @@ struct GpuFluidPipelineSet {
     SDL_GPUComputePipeline* resetIndirectPipeline = nullptr;
     SDL_GPUComputePipeline* cullMeshletsPipeline = nullptr;
     SDL_GPUGraphicsPipeline* opaqueVisibilityPipeline = nullptr;
-    SDL_GPUGraphicsPipeline* opaqueShadowDepthPipeline = nullptr;
     SDL_GPUGraphicsPipeline* translucentHdrPipeline = nullptr;
     SDL_GPUGraphicsPipeline* translucentSdrPipeline = nullptr;
     SDL_GPUGraphicsPipeline* downsampleHdrPipeline = nullptr;
@@ -25,8 +23,8 @@ struct GpuFluidPipelineSet {
     [[nodiscard]] bool isComplete() const noexcept {
         return buildMeshletsPipeline != nullptr && resetIndirectPipeline != nullptr &&
                cullMeshletsPipeline != nullptr && opaqueVisibilityPipeline != nullptr &&
-               opaqueShadowDepthPipeline != nullptr && translucentHdrPipeline != nullptr &&
-               translucentSdrPipeline != nullptr && downsampleHdrPipeline != nullptr;
+               translucentHdrPipeline != nullptr && translucentSdrPipeline != nullptr &&
+               downsampleHdrPipeline != nullptr;
     }
 };
 
@@ -136,17 +134,6 @@ struct GpuFluidPipelineSet {
         graphicsDevice, "gpu-fluid-opaque-visibility", visibilityBuffer::visibilityPayloadTextureFormat,
         opaqueVisibilityVertexSpecification, opaqueVisibilityFragmentSpecification, true, SDL_GPU_COMPAREOP_GREATER,
         SDL_GPU_CULLMODE_BACK);
-
-    constexpr device::ShaderLoadSpecification opaqueShadowVertexSpecification{
-        .resourcePath = "shader/gpu-fluid/GpuOpaqueFluidDepthOnly.vert",
-        .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
-        .storageBufferCount = 2U,
-        .uniformBufferCount = 2U,
-    };
-    pipelines.opaqueShadowDepthPipeline = world::acquireDepthOnlySurfacePipeline(
-        graphicsDevice, "gpu-fluid-opaque-shadow", opaqueShadowVertexSpecification,
-        world::SurfaceDepthPassMode::ShadowCascade, SDL_GPU_CULLMODE_BACK,
-        "shader/gpu-fluid/GpuOpaqueFluidDepthOnly.frag");
 
     pipelines.translucentHdrPipeline = acquireTranslucentGpuFluidPipeline(graphicsDevice, gpuFluidHdrColorFormat);
     pipelines.translucentSdrPipeline =

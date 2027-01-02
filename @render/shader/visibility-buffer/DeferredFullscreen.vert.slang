@@ -24,10 +24,8 @@ DeferredFullscreenVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID) {
     output.clipPosition = float4(point, 0.0, 1.0);
     output.eyeRelativeRay =
         cameraFrame.viewLookAndNearPlaneMeters.xyz +
-        cameraFrame.viewRightScaledAndFarPlaneMeters.xyz *
-            (point.x - cameraFrame.subPixelJitterNormalizedDeviceAndPixels.x) +
-        cameraFrame.viewUpScaledAndReserved.xyz *
-            (point.y - cameraFrame.subPixelJitterNormalizedDeviceAndPixels.y);
+        cameraFrame.viewRightScaledAndFarPlaneMeters.xyz * point.x +
+        cameraFrame.viewUpScaledAndReserved.xyz * point.y;
     output.nearAndFarPlanesMeters =
         float2(cameraFrame.viewLookAndNearPlaneMeters.w, cameraFrame.viewRightScaledAndFarPlaneMeters.w);
     output.targetDimensions = cameraFrame.targetAndViewportDimensions.xy;

@@ -24,7 +24,6 @@ static const uint gpuTerrainMeshletTotalCount = 11008u;
 static const uint gpuTerrainCullModeFrustumOnly = 0u;
 static const uint gpuTerrainCullModeCameraPassOnePreviousHiZ = 1u;
 static const uint gpuTerrainCullModeCameraPassTwoCurrentHiZ = 2u;
-static const uint gpuTerrainCullModeShadowCascade = 3u;
 
 static const uint gpuTerrainDescriptorFlagActive = 1u;
 static const uint gpuTerrainDescriptorFlagOuterWest = 2u;
@@ -68,7 +67,7 @@ struct GpuTerrainMeshletCullUniforms {
     float4 frustumPlanes[6];
     float4 eyeProjectedMetersAndRadius;
     float4 hiZEyeDeltaAndBandACutout;
-    float4 observerChartAndShadowFlag;
+    float4 observerChartAndReserved;
     uint4 hiZDimensionsAndMode;
     uint4 bufferOffsetsAndCounts;
     float4 hiZViewportOriginAndScaleNormalized;
@@ -109,7 +108,7 @@ float computeTerrainMeshletCdlodMorphFactor(float2 vertexChartEastSouthMeters, f
     return linearFactor * linearFactor * (3.0 - 2.0 * linearFactor);
 }
 
-// Shared Strugar (2009) CDLOD vertical geomorphing called identically by Visibility Vertex, Shadow Depth Vertex, and
+// Shared Strugar (2009) CDLOD vertical geomorphing called identically by Visibility Vertex and
 // ResolveGpuMeshletVisibility analytical ray-triangle intersection (bit-for-bit triangle parity!).
 GpuTerrainMeshletVertex applyTerrainMeshletCdlodGeomorphing(GpuTerrainMeshletVertex vertex,
                                                             float2 observerChartEastSouthMeters) {

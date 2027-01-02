@@ -34,9 +34,7 @@ class HdrBloomPostProcess final {
     [[nodiscard]] bool applyBloomAndResolve(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* destinationTarget,
                                             SDL_GPUTextureFormat destinationFormat,
                                             const std::optional<SDL_Rect>& viewport = std::nullopt,
-                                            float bloomIntensity = hdrBloomIntensity, float exposureScale = 1.0f,
-                                            SDL_GPUTexture* sceneSourceOverride = nullptr,
-                                            float contrastAdaptiveSharpeningStrength = 0.0f);
+                                            float bloomIntensity = hdrBloomIntensity, float exposureScale = 1.0f);
 
     [[nodiscard]] bool isInitialized() const noexcept {
         return graphicsDevice_ != nullptr && device_ != nullptr && downsamplePipeline_ != nullptr &&

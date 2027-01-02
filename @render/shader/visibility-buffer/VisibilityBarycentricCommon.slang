@@ -25,10 +25,8 @@ VisibilityPixelRayFrame computeVisibilityPixelRayFrame(uint2 pixelCoordinate, Vi
     const float2 viewportFraction =
         (float2(pixelCoordinate) + float2(0.5, 0.5) - cameraFrame.viewportOriginAndInverseSize.xy) *
         cameraFrame.viewportOriginAndInverseSize.zw;
-    const float normalizedDeviceX =
-        viewportFraction.x * 2.0 - 1.0 - cameraFrame.subPixelJitterNormalizedDeviceAndPixels.x;
-    const float normalizedDeviceY =
-        1.0 - viewportFraction.y * 2.0 - cameraFrame.subPixelJitterNormalizedDeviceAndPixels.y;
+    const float normalizedDeviceX = viewportFraction.x * 2.0 - 1.0;
+    const float normalizedDeviceY = 1.0 - viewportFraction.y * 2.0;
 
     VisibilityPixelRayFrame rayFrame;
     rayFrame.centerRay = cameraFrame.viewLookAndNearPlaneMeters.xyz +

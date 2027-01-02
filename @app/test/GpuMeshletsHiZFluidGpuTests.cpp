@@ -1,5 +1,5 @@
 // Cohesive GPU meshlet visibility, Hi-Z occlusion, volumetric collision settle, and translucent fluid contract suite
-// (1151 lines): verifies compute culling, sparse SDF settle parity, and multi-pass fluid rendering invariants.
+// (1148 lines): verifies compute culling, sparse SDF settle parity, and multi-pass fluid rendering invariants.
 #include "GpuContractTests.hpp"
 
 #include "GpuMeshletsHiZFluidTestHelpers.hpp"
@@ -930,10 +930,8 @@ struct EnclosedSkyHoleMetrics {
                     glm::normalize(baseExplorer.up * 0.72 + baseExplorer.east * 0.55 + baseExplorer.south * 0.42));
                 render::world::PlanetSurfaceDrawOptions streamOptions = baseOptions;
                 streamOptions.allowProgressiveChunkStreaming = true;
-                streamOptions.temporalAntialiasingEnabled = false;
                 render::world::PlanetSurfaceDrawOptions coldOptions = baseOptions;
                 coldOptions.allowProgressiveChunkStreaming = false;
-                coldOptions.temporalAntialiasingEnabled = false;
 
                 constexpr std::uint32_t widthPixels = 640U;
                 constexpr std::uint32_t heightPixels = 360U;
@@ -1054,7 +1052,7 @@ struct EnclosedSkyHoleMetrics {
         }
     }
 
-    // 2. Regression for Issue #652 Root Cause #2 + odd-resolution Hi-Z with TAA jitter:
+    // 2. Regression for Issue #652 Root Cause #2 + odd-resolution Hi-Z:
     //    synthetic steep knife-edge ridges and vertical spires in Band B at odd viewport (639x359) viewed from
     //    low altitudes looking upward must produce zero enclosed sky holes and preserve 2-pass Hi-Z coverage.
     bool steepMeshletPassed = false;
@@ -1085,8 +1083,7 @@ struct EnclosedSkyHoleMetrics {
         if (oddViewportRenderer.initialize(graphicsDevice)) {
             constexpr std::uint32_t oddWidthPixels = 639U;
             constexpr std::uint32_t oddHeightPixels = 359U;
-            render::world::PlanetSurfaceDrawOptions jitteredOptions = baseOptions;
-            jitteredOptions.temporalAntialiasingEnabled = true;
+            const render::world::PlanetSurfaceDrawOptions oddViewportOptions = baseOptions;
             bool allSyntheticFramesOk = true;
             std::uint32_t syntheticMismatchCount = 0U;
             for (int frameIndex = 0; frameIndex < 6; ++frameIndex) {
@@ -1097,7 +1094,7 @@ struct EnclosedSkyHoleMetrics {
                                                               {static_cast<double>(frameIndex) * 4.0, 0.0});
                 auto frame =
                     renderSurfaceAtResolution(graphicsDevice, oddViewportRenderer, skyTextures, explorer, steepRelief,
-                                              skyLayout, jitteredOptions, oddWidthPixels, oddHeightPixels);
+                                              skyLayout, oddViewportOptions, oddWidthPixels, oddHeightPixels);
                 if (oddViewportRenderer.gpuTerrainMeshletRenderer().usedTwoPassHiZThisFrame()) {
                     ++syntheticTwoPassFrames;
                 }

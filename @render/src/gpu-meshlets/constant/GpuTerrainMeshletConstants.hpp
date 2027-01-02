@@ -34,17 +34,14 @@ inline constexpr std::uint32_t gpuTerrainMeshletTotalCount =
     gpuTerrainMeshletRingZeroCount + (gpuTerrainMeshletRingCount - 1U) * gpuTerrainMeshletOuterRingCount;
 inline constexpr float gpuTerrainMeshletBaseEdgeMeters = 10.0f;
 
-// Indirect draw slots: 0 = camera Pass 1, 1 = camera Pass 2 (disoccluded), 2..5 = 4 shadow cascades.
+// Indirect draw slots: 0 = camera Pass 1, 1 = camera Pass 2 (disoccluded).
 inline constexpr std::uint32_t gpuTerrainIndirectSlotCameraPassOne = 0U;
 inline constexpr std::uint32_t gpuTerrainIndirectSlotCameraPassTwo = 1U;
-inline constexpr std::uint32_t gpuTerrainIndirectSlotShadowCascadeBase = 2U;
-inline constexpr std::uint32_t gpuTerrainIndirectSlotCount = 6U;
-inline constexpr std::uint32_t gpuTerrainShadowCascadeCount = 4U;
+inline constexpr std::uint32_t gpuTerrainIndirectSlotCount = 2U;
 
 inline constexpr std::uint32_t gpuTerrainCullModeFrustumOnly = 0U;
 inline constexpr std::uint32_t gpuTerrainCullModeCameraPassOnePreviousHiZ = 1U;
 inline constexpr std::uint32_t gpuTerrainCullModeCameraPassTwoCurrentHiZ = 2U;
-inline constexpr std::uint32_t gpuTerrainCullModeShadowCascade = 3U;
 
 inline constexpr std::uint32_t gpuTerrainDescriptorFlagActive = 1U;
 inline constexpr std::uint32_t gpuTerrainDescriptorFlagOuterWest = 2U;

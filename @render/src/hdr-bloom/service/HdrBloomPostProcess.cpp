@@ -1,4 +1,4 @@
-// Cohesion note (284 lines): owns the single HDR bloom post-process service lifecycle (HDR render target, R11G11B10
+// Cohesion note (282 lines): owns the single HDR bloom post-process service lifecycle (HDR render target, R11G11B10
 // mip chain, compute downsample, additive fragment upsample, and cached composite pipeline).
 #include "hdr-bloom/service/HdrBloomPostProcess.hpp"
 
@@ -130,10 +130,8 @@ SDL_GPUTexture* HdrBloomPostProcess::prepareSceneTarget(std::uint32_t widthPixel
 bool HdrBloomPostProcess::applyBloomAndResolve(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* destinationTarget,
                                                SDL_GPUTextureFormat destinationFormat,
                                                const std::optional<SDL_Rect>& viewport, float bloomIntensity,
-                                               float exposureScale, SDL_GPUTexture* sceneSourceOverride,
-                                               float contrastAdaptiveSharpeningStrength) {
-    SDL_GPUTexture* const activeSceneTexture = sceneSourceOverride != nullptr ? sceneSourceOverride : hdrSceneTexture_;
-    if (!isInitialized() || commands == nullptr || destinationTarget == nullptr || activeSceneTexture == nullptr) {
+                                               float exposureScale) {
+    if (!isInitialized() || commands == nullptr || destinationTarget == nullptr || hdrSceneTexture_ == nullptr) {
         return false;
     }
     SDL_GPUGraphicsPipeline* compositePipeline = acquireCompositePipeline(destinationFormat);
@@ -150,7 +148,7 @@ bool HdrBloomPostProcess::applyBloomAndResolve(SDL_GPUCommandBuffer* commands, S
     const std::uint32_t activeSceneHeightPixels =
         clampToOriginViewport ? std::min(sceneHeightPixels_, static_cast<std::uint32_t>(viewport->h))
                               : sceneHeightPixels_;
-    SDL_GPUTexture* sourceTexture = activeSceneTexture;
+    SDL_GPUTexture* sourceTexture = hdrSceneTexture_;
     for (std::size_t mipIndex = 0U; mipIndex < hdrBloomMipCount; ++mipIndex) {
         const BloomMipTarget& destinationMip = bloomMips_[mipIndex];
         const SDL_GPUStorageTextureReadWriteBinding outputBinding{destinationMip.texture, 0U, 0U, true, 0U, 0U, 0U};
@@ -258,7 +256,7 @@ bool HdrBloomPostProcess::applyBloomAndResolve(SDL_GPUCommandBuffer* commands, S
         SDL_SetGPUScissor(resolvePass, &*viewport);
     }
     const HdrBloomCompositeUniforms compositeUniforms{
-        .bloomParameters = {bloomIntensity, exposureScale, contrastAdaptiveSharpeningStrength, 0.0f},
+        .bloomParameters = {bloomIntensity, exposureScale, 0.0f, 0.0f},
         .inverseSceneDimensionsAndReserved =
             {
                 sceneWidthPixels_ > 0U ? (1.0f / static_cast<float>(sceneWidthPixels_)) : 0.0f,
@@ -270,7 +268,7 @@ bool HdrBloomPostProcess::applyBloomAndResolve(SDL_GPUCommandBuffer* commands, S
             computeHdrBloomActiveViewportCoordinateBounds(sceneWidthPixels_, sceneHeightPixels_, viewport),
     };
     const std::array<SDL_GPUTextureSamplerBinding, 2U> bindings{{
-        {activeSceneTexture, linearClampSampler_},
+        {hdrSceneTexture_, linearClampSampler_},
         {bloomMips_[0U].texture, linearClampSampler_},
     }};
     SDL_BindGPUGraphicsPipeline(resolvePass, compositePipeline);

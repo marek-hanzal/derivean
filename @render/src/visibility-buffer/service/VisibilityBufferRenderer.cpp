@@ -1,4 +1,4 @@
-// Cohesive RAII GPU service (322 lines): owns portable 32-bit Visibility Buffer targets, shared Reversed-Z Hi-Z
+// Cohesive RAII GPU service (320 lines): owns portable 32-bit Visibility Buffer targets, shared Reversed-Z Hi-Z
 // occlusion pyramid, draw-metadata upload, analytical compute resolve dispatch, and deferred fullscreen shading.
 #include "visibility-buffer/service/VisibilityBufferRenderer.hpp"
 
@@ -290,10 +290,8 @@ void VisibilityBufferRenderer::recordDeferredSurfaceShadingDraw(
     const auto started = std::chrono::steady_clock::now();
     SDL_BindGPUGraphicsPipeline(renderPass, pipeline);
     detail::bindDeferredShadingSamplers(renderPass, bindings.surfaceClipmap, bindings.volumetricCloudNoise,
-                                        bindings.atmosphereLookupTextures, bindings.cascadeShadowRenderer,
-                                        bindings.screenSpaceOcclusion, bindings.sparseSignedDistanceRenderer,
-                                        bindings.sdfGlobalIlluminationRenderer, bindings.proceduralPbrTextureCache,
-                                        fallbackTextures_, linearClampSampler_, nearestClampSampler_);
+                                        bindings.atmosphereLookupTextures, bindings.sparseSignedDistanceRenderer,
+                                        bindings.proceduralPbrTextureCache, fallbackTextures_, linearClampSampler_);
     SDL_GPUBuffer* sparseSdfGridStateBuffer =
         (bindings.sparseSignedDistanceRenderer != nullptr &&
          bindings.sparseSignedDistanceRenderer->isActiveForCurrentFrame() &&
@@ -307,17 +305,13 @@ void VisibilityBufferRenderer::recordDeferredSurfaceShadingDraw(
     const world::AtmosphereLookupSamplingUniforms resolvedLookup = bindings.atmosphereLookupUniforms != nullptr
                                                                        ? *bindings.atmosphereLookupUniforms
                                                                        : world::AtmosphereLookupSamplingUniforms{};
-    const world::CascadeShadowShaderUniforms resolvedShadow = bindings.cascadeShadowUniforms != nullptr
-                                                                  ? *bindings.cascadeShadowUniforms
-                                                                  : world::CascadeShadowShaderUniforms{};
     const proceduralPbrCache::ProceduralPbrCacheUniforms resolvedProceduralPbr =
         bindings.proceduralPbrTextureCache != nullptr ? bindings.proceduralPbrTextureCache->cacheUniforms()
                                                       : proceduralPbrCache::ProceduralPbrCacheUniforms{};
     SDL_PushGPUVertexUniformData(commandBuffer, 0U, &cameraFrameUniforms, sizeof(cameraFrameUniforms));
     SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &surfaceUniforms, sizeof(surfaceUniforms));
     SDL_PushGPUFragmentUniformData(commandBuffer, 1U, &resolvedLookup, sizeof(resolvedLookup));
-    SDL_PushGPUFragmentUniformData(commandBuffer, 2U, &resolvedShadow, sizeof(resolvedShadow));
-    SDL_PushGPUFragmentUniformData(commandBuffer, 3U, &resolvedProceduralPbr, sizeof(resolvedProceduralPbr));
+    SDL_PushGPUFragmentUniformData(commandBuffer, 2U, &resolvedProceduralPbr, sizeof(resolvedProceduralPbr));
     device::drawGpuPrimitives(renderPass, 3U, 1U, 0U, 0U);
     lastDeferredShadingEncodeMilliseconds_ =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();

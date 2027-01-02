@@ -11,8 +11,8 @@ inline constexpr std::uint32_t benchmarkReportSchemaVersion = 1U;
 inline constexpr std::string_view benchmarkCanonicalName = "seed42-fixed-route-5s";
 
 // Fixed deterministic Seed 42 SandboxShowcase world configuration (initializes in < 0.2 s with zero external files
-// while activating atmosphere, ocean waves, coastal shelf, Band A Sparse SDF, Band A 3D Surfels, Band B/C GPU
-// meshlets, 4-cascade shadows, Visibility Buffer, GTAO, SDF GI, TAA, and HDR bloom).
+// while activating atmosphere, ocean waves, coastal shelf, unified Adaptive GPU Terrain, Visibility Buffer, and HDR
+// bloom).
 inline constexpr std::uint64_t benchmarkPlanetSeed = 42U;
 inline constexpr unsigned benchmarkSurfaceRefinements = 4U;
 inline constexpr std::uint64_t benchmarkPlanetStepCount = 4'568U;

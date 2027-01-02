@@ -1,16 +1,13 @@
-// Cohesive pass-recording unit (277 lines): sequences HDR target preparation, Halton temporal jitter, sky/atmosphere
-// lookup updates, shadow/visibility/occlusion passes, deferred shading, translucent fluid, plumes, TAA, and HDR bloom.
+// Cohesive pass-recording unit (254 lines): sequences HDR target preparation, sky/atmosphere lookup updates,
+// visibility/Hi-Z passes, deferred shading, translucent fluid, volumetric plumes, and HDR bloom tone mapping.
 #include "planet-surface/fn/RecordPlanetSurfaceRenderPass.hpp"
 
-#include "cascade-shadows/constant/CascadeShadowSettings.hpp"
-#include "cascade-shadows/service/CascadeShadowRenderer.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "gpu-fluid/service/GpuFluidRenderer.hpp"
-#include "gpu-meshlets/service/GpuTerrainMeshletRenderer.hpp"
 #include "hdr-bloom/service/HdrBloomPostProcess.hpp"
-#include "planet-surface/fn/ApplyPlanetSurfaceTemporalJitter.hpp"
+#include "planet-surface/constant/PlanetSurfaceCameraConstants.hpp"
 #include "planet-surface/fn/BuildPlanetSurfaceUniforms.hpp"
-#include "planet-surface/fn/RecordSurfaceDepthAndOcclusionPasses.hpp"
+#include "planet-surface/fn/RecordSurfaceVisibilityPasses.hpp"
 #include "planet-surface/schema/PlanetSurfacePreparedFrame.hpp"
 #include "planet-surface/service/AtmosphereLookupTextures.hpp"
 #include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"
@@ -19,7 +16,6 @@
 #include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
 #include "planet-surface/service/VolumetricPlumeRenderer.hpp"
 #include "procedural-pbr-cache/service/ProceduralPbrTextureCache.hpp"
-#include "screen-space-occlusion/service/ScreenSpaceAmbientOcclusion.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "surface-chart/constant/SurfaceChartResolution.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
@@ -111,11 +107,6 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         skyUniforms.atmosphericShellParameters.w = 1.0f;
     }
     const float farPlaneMeters = 4.0f * static_cast<float>(engine::surfaceExplorer::outerSurfaceChartExtentMeters);
-    const temporalAntialiasing::TemporalAntialiasingPreparedFrame temporalFrame =
-        prepareAndApplyPlanetSurfaceTemporalJitter(inputs.temporalAntialiasingRenderer, preparedFrame, options,
-                                                   useLinearHdrPipeline, cascadeShadowNearPlaneMeters, farPlaneMeters,
-                                                   resolvedDepthWidthPixels, resolvedDepthHeightPixels, surfaceUniforms,
-                                                   skyUniforms);
 
     const bool hasCustomViewport = options.viewport && options.viewport->w > 0 && options.viewport->h > 0;
     const bool hasResolvedDepthExtent = resolvedDepthWidthPixels > 0U && resolvedDepthHeightPixels > 0U;
@@ -151,16 +142,13 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
     const visibilityBuffer::VisibilityCameraFrameUniforms cameraFrameUniforms =
         visibilityBuffer::buildVisibilityCameraFrameUniforms(
             preparedFrame.explorerView, preparedFrame.cameraViewUp, preparedFrame.verticalFieldOfViewRadians,
-            preparedFrame.aspectRatio, cascadeShadowNearPlaneMeters, farPlaneMeters, resolvedDepthWidthPixels,
-            resolvedDepthHeightPixels, options.viewport, temporalFrame.subPixelJitterNormalizedDevice,
-            temporalFrame.subPixelJitterPixels);
+            preparedFrame.aspectRatio, planetSurfaceCameraNearPlaneMeters, farPlaneMeters, resolvedDepthWidthPixels,
+            resolvedDepthHeightPixels, options.viewport);
 
-    CascadeShadowShaderUniforms cascadeShadowUniforms{};
     bool visibilityResolved = false;
-    if (!recordSurfaceShadowVisibilityAndOcclusion(inputs, surfaceUniforms, cameraFrameUniforms, temporalFrame,
-                                                   resolvedDepthWidthPixels, resolvedDepthHeightPixels,
-                                                   hasOpaqueTerrain, hasOpaqueFluid, hasDynamicVoxels,
-                                                   cascadeShadowUniforms, visibilityResolved)) {
+    if (!recordSurfaceVisibilityPasses(inputs, surfaceUniforms, cameraFrameUniforms, resolvedDepthWidthPixels,
+                                       resolvedDepthHeightPixels, hasOpaqueTerrain, hasOpaqueFluid, hasDynamicVoxels,
+                                       visibilityResolved)) {
         return false;
     }
 
@@ -207,15 +195,11 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
             renderPass, inputs.commandBuffer, cameraFrameUniforms, surfaceUniforms,
             visibilityBuffer::DeferredSurfaceShadingBindings{
                 .atmosphereLookupUniforms = sharedAtmosphereLookupPointer,
-                .cascadeShadowUniforms = &cascadeShadowUniforms,
                 .surfaceClipmap = inputs.surfaceClipmap,
                 .volumetricCloudNoise = inputs.volumetricCloudNoise,
                 .atmosphereLookupTextures = inputs.atmosphereLookupTextures,
-                .cascadeShadowRenderer = inputs.cascadeShadowRenderer,
-                .screenSpaceOcclusion = inputs.screenSpaceOcclusion,
                 .sparseSignedDistanceRenderer = inputs.sparseSignedDistanceRenderer,
                 .proceduralPbrTextureCache = inputs.proceduralPbrTextureCache,
-                .sdfGlobalIlluminationRenderer = inputs.sdfGlobalIlluminationRenderer,
             },
             useLinearHdrPipeline, useFastFroxelPipeline);
     }
@@ -225,8 +209,7 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
     }
     SDL_EndGPURenderPass(renderPass);
 
-    const bool preservePostTranslucentDepth =
-        hasVolumetricPlumes || (hasTranslucentFluid && useLinearHdrPipeline && temporalFrame.active);
+    const bool preservePostTranslucentDepth = hasVolumetricPlumes;
     surfaceUniforms.regionalGeometry.z = preservePostTranslucentDepth ? 1U : 0U;
     if (hasTranslucentFluid &&
         !inputs.gpuFluidRenderer->drawTranslucentFluidPass(gpuFluid::GpuFluidTranslucentPassInputs{
@@ -243,7 +226,7 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
             .surfaceUniforms = &surfaceUniforms,
             .explorerView = &preparedFrame.explorerView,
             .staticMeshletIndexBuffer = inputs.adaptiveTerrainRenderer->staticPatchIndexBuffer(),
-            .nearPlaneMeters = cascadeShadowNearPlaneMeters,
+            .nearPlaneMeters = planetSurfaceCameraNearPlaneMeters,
             .farPlaneMeters = farPlaneMeters,
             .useLinearHdrPipeline = useLinearHdrPipeline,
             .preserveDepthAfterPass = preservePostTranslucentDepth,
@@ -256,31 +239,13 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         !inputs.volumetricPlumeRenderer->drawPass(
             inputs.commandBuffer, useLinearHdrPipeline ? hdrSceneTarget : inputs.colorTarget, inputs.depthTarget,
             resolvedDepthWidthPixels, resolvedDepthHeightPixels, surfaceUniforms, preparedFrame.explorerView,
-            cascadeShadowNearPlaneMeters, farPlaneMeters, useLinearHdrPipeline, options.viewport)) {
+            planetSurfaceCameraNearPlaneMeters, farPlaneMeters, useLinearHdrPipeline, options.viewport)) {
         return false;
     }
 
-    SDL_GPUTexture* bloomSceneSourceOverride = nullptr;
-    float contrastAdaptiveSharpeningStrength = 0.0f;
-    if (useLinearHdrPipeline && temporalFrame.active && inputs.temporalAntialiasingRenderer != nullptr) {
-        SDL_GPUBuffer* const visibilityDepthBuffer = (visibilityResolved && inputs.visibilityBufferRenderer != nullptr)
-                                                         ? inputs.visibilityBufferRenderer->visibilityDepthBuffer()
-                                                         : nullptr;
-        SDL_GPUTexture* const postOpaqueDepthTexture = hasTranslucentFluid ? inputs.depthTarget : nullptr;
-        if (!inputs.temporalAntialiasingRenderer->recordPasses(inputs.commandBuffer, temporalFrame, cameraFrameUniforms,
-                                                               hdrSceneTarget, visibilityDepthBuffer,
-                                                               visibilityResolved, postOpaqueDepthTexture)) {
-            return false;
-        }
-        bloomSceneSourceOverride = inputs.temporalAntialiasingRenderer->currentResolvedColorTexture();
-        contrastAdaptiveSharpeningStrength =
-            inputs.temporalAntialiasingRenderer->activeContrastAdaptiveSharpeningStrength();
-    }
-
-    if (useLinearHdrPipeline &&
-        !inputs.hdrBloomPostProcess->applyBloomAndResolve(
-            inputs.commandBuffer, inputs.colorTarget, inputs.swapchainFormat, options.viewport, hdrBloomIntensity, 1.0f,
-            bloomSceneSourceOverride, contrastAdaptiveSharpeningStrength)) {
+    if (useLinearHdrPipeline && !inputs.hdrBloomPostProcess->applyBloomAndResolve(
+                                    inputs.commandBuffer, inputs.colorTarget, inputs.swapchainFormat, options.viewport,
+                                    hdrBloomIntensity, 1.0f)) {
         return false;
     }
     return true;

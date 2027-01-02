@@ -128,10 +128,9 @@ bool GpuFluidRenderer::synthesizeDirtyRings(SDL_GPUCommandBuffer* commandBuffer,
     return true;
 }
 
-bool GpuFluidRenderer::cullOpaqueAndShadowFluid(SDL_GPUCommandBuffer* commandBuffer,
-                                                const world::PlanetSurfaceUniforms& surfaceUniforms,
-                                                const world::CascadeShadowFramePlan& shadowPlan, float nearPlaneMeters,
-                                                float farPlaneMeters) noexcept {
+bool GpuFluidRenderer::cullOpaqueFluid(SDL_GPUCommandBuffer* commandBuffer,
+                                       const world::PlanetSurfaceUniforms& surfaceUniforms, float nearPlaneMeters,
+                                       float farPlaneMeters) noexcept {
     if (!readyForCurrentFrame_ || commandBuffer == nullptr) {
         return true;
     }
@@ -141,9 +140,8 @@ bool GpuFluidRenderer::cullOpaqueAndShadowFluid(SDL_GPUCommandBuffer* commandBuf
                                                          resources_.cullCountersBuffer, gpuFluidIndirectSlotCount)) {
         return false;
     }
-    if (hasOpaqueFluid_ &&
-        !recordGpuFluidOpaqueAndShadowCulls(commandBuffer, pipelines_, resources_, nearestClampSampler_,
-                                            surfaceUniforms, shadowPlan, nearPlaneMeters, farPlaneMeters)) {
+    if (hasOpaqueFluid_ && !recordGpuFluidOpaqueCull(commandBuffer, pipelines_, resources_, nearestClampSampler_,
+                                                     surfaceUniforms, nearPlaneMeters, farPlaneMeters)) {
         return false;
     }
 
@@ -184,19 +182,6 @@ void GpuFluidRenderer::drawOpaqueVisibility(SDL_GPURenderPass* renderPass, SDL_G
                                             gpuFluidIndirectSlotOpaqueCamera);
     lastDrawEncodeMilliseconds_ +=
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
-}
-
-void GpuFluidRenderer::drawOpaqueShadowCascade(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
-                                               const world::PlanetSurfaceUniforms& cascadeUniforms,
-                                               SDL_GPUBuffer* staticMeshletIndexBuffer,
-                                               std::uint32_t cascadeIndex) const noexcept {
-    if (!readyForCurrentFrame_ || !hasOpaqueFluid_ || renderPass == nullptr || commandBuffer == nullptr ||
-        staticMeshletIndexBuffer == nullptr || cascadeIndex >= gpuFluidShadowCascadeCount) {
-        return;
-    }
-    recordGpuFluidOpaqueIndexedIndirectDraw(renderPass, commandBuffer, pipelines_.opaqueShadowDepthPipeline, resources_,
-                                            cascadeUniforms, staticMeshletIndexBuffer,
-                                            gpuFluidIndirectSlotOpaqueShadowBase + cascadeIndex);
 }
 
 void GpuFluidRenderer::attachOpaqueVisibilityChannelBindings(

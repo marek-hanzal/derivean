@@ -217,17 +217,6 @@ void AdaptiveTerrainRenderer::drawVisibility(SDL_GPURenderPass* renderPass, SDL_
                                       surfaceUniforms);
 }
 
-void AdaptiveTerrainRenderer::drawShadowCascade(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
-                                                const world::PlanetSurfaceUniforms& cascadeUniforms) const noexcept {
-    if (!readyForCurrentFrame_ || renderPass == nullptr || commandBuffer == nullptr ||
-        pipelines_.shadowDepthPipeline == nullptr) {
-        return;
-    }
-    recordAdaptiveTerrainIndirectDraw(renderPass, commandBuffer, pipelines_.shadowDepthPipeline,
-                                      resources_.frameSlots[activeFrameSlotIndex_], resources_.staticPatchIndexBuffer,
-                                      cascadeUniforms);
-}
-
 void AdaptiveTerrainRenderer::attachVisibilityChannelBindings(
     visibilityBuffer::VisibilityChannelBindings& channelBindingsInOut, SDL_GPUBuffer* columnContextClipmapBuffer,
     SDL_GPUBuffer* stackRecipesBuffer, SDL_GPUBuffer* stratigraphyRecordsBuffer,

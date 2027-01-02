@@ -63,7 +63,6 @@ class SandboxWorldController final {
     [[nodiscard]] Result adjustCruiseSpeed(double wheelNotches);
     [[nodiscard]] Result setFlashlightMode(render::world::SurfaceFlashlightMode mode);
     [[nodiscard]] Result cycleFlashlightMode();
-    [[nodiscard]] Result setTemporalAntialiasingEnabled(bool enabled);
     [[nodiscard]] Result setClayGeometryMode(bool enabled);
     [[nodiscard]] Result toggleClayGeometryMode();
     [[nodiscard]] Result setLiveTimePlaying(bool playing);
@@ -126,10 +125,6 @@ class SandboxWorldController final {
 
     [[nodiscard]] render::world::SurfaceFlashlightMode flashlightMode() const noexcept {
         return flashlightMode_;
-    }
-
-    [[nodiscard]] bool temporalAntialiasingEnabled() const noexcept {
-        return temporalAntialiasingEnabled_;
     }
 
     [[nodiscard]] bool clayGeometryMode() const noexcept {
@@ -197,7 +192,6 @@ class SandboxWorldController final {
     bool liveTimePlaying_ = true;
     double cruiseMetersPerSecond_ = engine::surfaceExplorer::flightMetersPerSecond;
     render::world::SurfaceFlashlightMode flashlightMode_ = render::world::SurfaceFlashlightMode::Off;
-    bool temporalAntialiasingEnabled_ = true;
     bool clayGeometryMode_ = false;
     std::uint64_t surfaceLandingGeneration_ = 0U;
     bool pendingInitialVolumetricSettle_ = false;

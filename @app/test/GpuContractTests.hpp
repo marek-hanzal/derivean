@@ -20,11 +20,8 @@ bool verifyHudUploadRecovery(const render::device::GraphicsDevice& graphicsDevic
 bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice& graphicsDevice);
 bool verifyVolumetricPlumeGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice& graphicsDevice);
-bool verifyCascadeShadowsAndOcclusionGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyGpuSurfelRasterizerGpu(render::device::GraphicsDevice& graphicsDevice);
-bool verifyTemporalAntialiasingGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyProceduralPbrCacheGpu(render::device::GraphicsDevice& graphicsDevice);
-bool verifySdfGlobalIlluminationGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyTerrainPolishGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyLiveMesoPlanetIntegrationGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyAsyncJoltDmaReadbackGpu(render::device::GraphicsDevice& graphicsDevice);

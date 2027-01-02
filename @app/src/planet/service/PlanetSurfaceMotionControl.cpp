@@ -179,19 +179,6 @@ PlanetControl::Result PlanetControl::toggleSurfaceLiveTime() {
     return setSurfaceLiveTimePlaying(!surfaceSession_.surface.liveTimePlaying);
 }
 
-PlanetControl::Result PlanetControl::setSurfaceTemporalAntialiasingEnabled(bool enabled) {
-    auto& surface = surfaceSession_.surface;
-    if (!surface.active) {
-        return std::unexpected("Not in 3D surface mode.");
-    }
-    if (surface.temporalAntialiasingEnabled != enabled) {
-        surface.temporalAntialiasingEnabled = enabled;
-        surface.surfaceRevision = ++surfaceSession_.surfaceRevision;
-        invalidatePreparedFrame();
-    }
-    return {};
-}
-
 PlanetControl::Result PlanetControl::stepSurfaceMotion(const SurfaceMotion& motion, double deltaSeconds) {
     auto& surface = surfaceSession_.surface;
     if (!surface.active) {

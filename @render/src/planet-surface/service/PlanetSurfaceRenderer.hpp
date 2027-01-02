@@ -1,9 +1,8 @@
-// Cohesive RAII orchestrator header (372 lines): owns all planetary surface sub-renderers (sky, clipmap, shadows,
-// GTAO, Visibility Buffer, TAA, Band A Sparse SDF, 1-bounce SDF GI, PBR cache, meshlets, fluid, surfels, bloom).
+// Cohesive RAII orchestrator header (318 lines): owns all planetary surface sub-renderers (sky, clipmap, Visibility
+// Buffer, Band A Sparse SDF, PBR cache, adaptive terrain, meshlets, fluid, surfels, and HDR bloom).
 #pragma once
 
 #include "adaptive-terrain/service/AdaptiveTerrainRenderer.hpp"
-#include "cascade-shadows/service/CascadeShadowRenderer.hpp"
 #include "gpu-fluid/service/GpuFluidRenderer.hpp"
 #include "gpu-meshlets/service/GpuTerrainMeshletRenderer.hpp"
 #include "gpu-surfels/service/GpuSurfelRenderer.hpp"
@@ -21,14 +20,11 @@
 #include "planet-surface/service/VolumetricPlumeRenderer.hpp"
 #include "prismatic-meshlets/service/PrismaticColumnMeshletRenderer.hpp"
 #include "procedural-pbr-cache/service/ProceduralPbrTextureCache.hpp"
-#include "screen-space-occlusion/service/ScreenSpaceAmbientOcclusion.hpp"
-#include "sdf-global-illumination/service/SdfGlobalIlluminationRenderer.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
-#include "temporal-antialiasing/service/TemporalAntialiasingRenderer.hpp"
 #include "visibility-buffer/service/VisibilityBufferRenderer.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -131,34 +127,8 @@ class PlanetSurfaceRenderer {
         return gpuSurfelRenderer_;
     }
 
-    [[nodiscard]] const temporalAntialiasing::TemporalAntialiasingRenderer& temporalAntialiasingRenderer()
-        const noexcept {
-        return temporalAntialiasingRenderer_;
-    }
-
-    [[nodiscard]] double lastTemporalAntialiasingEncodeMilliseconds() const noexcept {
-        return temporalAntialiasingRenderer_.lastTotalEncodeMilliseconds();
-    }
-
     [[nodiscard]] const SurfaceLightingClipmap& surfaceLightingClipmap() const noexcept {
         return surfaceClipmap_;
-    }
-
-    [[nodiscard]] const sdfGlobalIllumination::SdfGlobalIlluminationRenderer& sdfGlobalIlluminationRenderer()
-        const noexcept {
-        return sdfGlobalIlluminationRenderer_;
-    }
-
-    [[nodiscard]] double lastSdfGlobalIlluminationEncodeMilliseconds() const noexcept {
-        return sdfGlobalIlluminationRenderer_.lastTotalEncodeMilliseconds();
-    }
-
-    [[nodiscard]] std::size_t sdfGlobalIlluminationAllocatedGpuBytes() const noexcept {
-        return sdfGlobalIlluminationRenderer_.allocatedGpuBytes();
-    }
-
-    [[nodiscard]] std::size_t temporalAntialiasingAllocatedGpuBytes() const noexcept {
-        return temporalAntialiasingRenderer_.allocatedGpuBytes();
     }
 
     [[nodiscard]] const proceduralPbrCache::ProceduralPbrTextureCache& proceduralPbrTextureCache() const noexcept {
@@ -222,10 +192,6 @@ class PlanetSurfaceRenderer {
         return clockAndExposure_.lastGpuUploadMilliseconds;
     }
 
-    [[nodiscard]] double lastShadowPassEncodeMilliseconds() const noexcept {
-        return cascadeShadowRenderer_.lastShadowPassEncodeMilliseconds();
-    }
-
     [[nodiscard]] double lastDepthPrepassEncodeMilliseconds() const noexcept {
         return visibilityBufferRenderer_.lastVisibilityPassEncodeMilliseconds();
     }
@@ -262,10 +228,6 @@ class PlanetSurfaceRenderer {
             .gpuFluidBytes = gpuFluidRenderer_.allocatedGpuBytes(),
             .gpuSurfelsBytes = gpuSurfelRenderer_.allocatedGpuBytes(),
             .proceduralPbrTextureCacheBytes = proceduralPbrTextureCache_.allocatedGpuBytes(),
-            .cascadeShadowsBytes = cascadeShadowRenderer_.allocatedGpuBytes(),
-            .screenSpaceOcclusionBytes = screenSpaceOcclusion_.allocatedGpuBytes(),
-            .sdfGlobalIlluminationBytes = sdfGlobalIlluminationRenderer_.allocatedGpuBytes(),
-            .temporalAntialiasingBytes = temporalAntialiasingRenderer_.allocatedGpuBytes(),
             .hdrBloomBytes = hdrBloom_.allocatedGpuBytes(),
             .surfaceLightingClipmapBytes = surfaceClipmap_.allocatedGpuBytes(),
             .planetSurfaceSkyBytes = skyRenderer_.allocatedGpuBytes(),
@@ -278,18 +240,6 @@ class PlanetSurfaceRenderer {
 
     [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
         return allocatedGpuBytesBreakdown().totalBytes();
-    }
-
-    [[nodiscard]] double lastScreenSpaceOcclusionEncodeMilliseconds() const noexcept {
-        return screenSpaceOcclusion_.lastEncodeMilliseconds();
-    }
-
-    [[nodiscard]] bool lastShadowCascadesActive() const noexcept {
-        return cascadeShadowRenderer_.lastShadowCascadesActive();
-    }
-
-    [[nodiscard]] const ScreenSpaceAmbientOcclusion& screenSpaceAmbientOcclusion() const noexcept {
-        return screenSpaceOcclusion_;
     }
 
     [[nodiscard]] double lastClipmapUpdateMilliseconds() const noexcept {
@@ -344,11 +294,7 @@ class PlanetSurfaceRenderer {
     bool surfaceResourcesInitialized_ = false;
     PlanetSurfaceSkyRenderer skyRenderer_{};
     HdrBloomPostProcess hdrBloom_{};
-    CascadeShadowRenderer cascadeShadowRenderer_{};
-    ScreenSpaceAmbientOcclusion screenSpaceOcclusion_{};
     visibilityBuffer::VisibilityBufferRenderer visibilityBufferRenderer_{};
-    temporalAntialiasing::TemporalAntialiasingRenderer temporalAntialiasingRenderer_{};
-    sdfGlobalIllumination::SdfGlobalIlluminationRenderer sdfGlobalIlluminationRenderer_{};
     terrain::meso_evolution::LiveMesoSurfaceTilePool liveMesoSurfaceTilePool_{};
     sparseSdf::SparseSignedDistanceRenderer sparseSignedDistanceRenderer_{};
     adaptiveTerrain::AdaptiveTerrainRenderer adaptiveTerrainRenderer_{};

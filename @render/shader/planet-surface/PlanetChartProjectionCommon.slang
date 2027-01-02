@@ -1,15 +1,10 @@
-// Shared planetary gnomonic chart projection, octahedral normal decoding (Cigolle et al. 2014), and continuous 13-class
-// surface matter weight decomposition shared bit-for-bit across Band A Sparse SDF, Band B/C GPU Meshlets, GPU Fluid,
-// and Cascade Shadow Passes.
+// Shared planetary gnomonic chart projection, octahedral normal decoding (Cigolle et al. 2014), and continuous
+// surface matter weight decomposition shared bit-for-bit across Band A Sparse SDF, GPU Meshlets, and GPU Fluid.
 #pragma once
 
 #include "chart-projection/PlanetChartGeometry.slang"
 #include "planet-surface/PlanetSurfaceUniforms.slang"
 #include "surface-matter/SurfaceMatterClassTable.slang"
-
-struct TerrainDepthOnlyVertexOutput {
-    precise float4 clipPosition : SV_Position;
-};
 
 // Decodes a 3D chart-space unit normal from its float32 octahedral projection (Cigolle et al. 2014; docs/credits.md).
 float3 decodeOctahedralChartUnitNormal(float2 encodedNormal) {
@@ -23,22 +18,12 @@ float3 decodeOctahedralChartUnitNormal(float2 encodedNormal) {
     return normalize(normal);
 }
 
-// Cancellation-free gnomonic projection shared bit-for-bit across depth-only, visibility, GPU meshlets, and Sparse SDF.
+// Cancellation-free gnomonic projection shared bit-for-bit across visibility, GPU meshlets, and Sparse SDF.
 float3 projectPlanetChartPointToEyeRelativeMeters(PlanetSurfaceUniforms uniforms, float2 chartMeters,
                                                   float elevationMeters, out float3 outwardUnitOut) {
     const float3 anchorPointMeters = projectPlanetChartPointToAnchorMeters(
         uniforms.eyeMetersAndRadius.w, chartMeters, elevationMeters, outwardUnitOut);
     return anchorPointMeters - uniforms.eyeMetersAndRadius.xyz;
-}
-
-TerrainDepthOnlyVertexOutput buildTerrainDepthOnlyVertexOutput(PlanetSurfaceUniforms uniforms, float2 chartMeters,
-                                                               float elevationMeters) {
-    float3 unusedOutwardUnit;
-    const float3 eyeRelativePointMeters =
-        projectPlanetChartPointToEyeRelativeMeters(uniforms, chartMeters, elevationMeters, unusedOutwardUnit);
-    TerrainDepthOnlyVertexOutput output;
-    output.clipPosition = mul(uniforms.viewProjection, float4(eyeRelativePointMeters, 1.0));
-    return output;
 }
 
 // Uniform 11-lane partition-of-unity microstructure basis table indexed by SurfaceMatterOpticalRow.fallbackMicrostructureLane.

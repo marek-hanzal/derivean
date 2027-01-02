@@ -1,6 +1,5 @@
 #pragma once
 
-#include "cascade-shadows/schema/CascadeShadowFramePlan.hpp"
 #include "device/fn/GpuCommandCounters.hpp"
 #include "gpu-fluid/constant/GpuFluidConstants.hpp"
 #include "gpu-fluid/fn/AcquireGpuFluidPipelines.hpp"
@@ -40,10 +39,12 @@ namespace derivean::render::gpuFluid {
         static_cast<std::uint32_t>(sizeof(buildUniforms)), dispatchCount);
 }
 
-[[nodiscard]] inline bool recordGpuFluidOpaqueAndShadowCulls(
-    SDL_GPUCommandBuffer* commandBuffer, const GpuFluidPipelineSet& pipelines, const GpuFluidBufferResources& resources,
-    SDL_GPUSampler* nearestClampSampler, const world::PlanetSurfaceUniforms& surfaceUniforms,
-    const world::CascadeShadowFramePlan& shadowPlan, float nearPlaneMeters, float farPlaneMeters) noexcept {
+[[nodiscard]] inline bool recordGpuFluidOpaqueCull(SDL_GPUCommandBuffer* commandBuffer,
+                                                   const GpuFluidPipelineSet& pipelines,
+                                                   const GpuFluidBufferResources& resources,
+                                                   SDL_GPUSampler* nearestClampSampler,
+                                                   const world::PlanetSurfaceUniforms& surfaceUniforms,
+                                                   float nearPlaneMeters, float farPlaneMeters) noexcept {
     const std::array<SDL_GPUStorageBufferReadWriteBinding, 2U> cullWriteBindings{{
         {.buffer = resources.visibleFluidIndicesBuffer, .cycle = false},
         {.buffer = resources.indirectCommandsBuffer, .cycle = false},
@@ -72,25 +73,6 @@ namespace derivean::render::gpuFluid {
     };
     SDL_PushGPUComputeUniformData(commandBuffer, 0U, &cameraUniforms, sizeof(cameraUniforms));
     SDL_DispatchGPUCompute(cullPass, dispatchGroups, 1U, 1U);
-
-    if (shadowPlan.shadowPassActive) {
-        for (std::uint32_t cascadeIndex = 0U; cascadeIndex < gpuFluidShadowCascadeCount; ++cascadeIndex) {
-            const std::uint32_t slot = gpuFluidIndirectSlotOpaqueShadowBase + cascadeIndex;
-            const glm::mat4& lightViewProjection = shadowPlan.shaderUniforms.lightViewProjectionMatrices[cascadeIndex];
-            const GpuFluidMeshletCullUniforms shadowUniforms{
-                .cullViewProjection = lightViewProjection,
-                .hiZViewProjection = lightViewProjection,
-                .frustumPlanes = gpuMeshlets::extractNormalizedFrustumPlanesZeroToOneDepth(lightViewProjection),
-                .eyeProjectedMetersAndRadius = surfaceUniforms.eyeMetersAndRadius,
-                .hiZDimensionsAndTargetKind = {1U, 1U, 1U, gpuFluidKindOpaque},
-                .bufferOffsetsAndCounts = {gpuFluidMeshletTotalCount, slot * gpuFluidMeshletTotalCount, slot, 0U},
-                .hiZViewportOriginAndScaleNormalized = {0.0f, 0.0f, 1.0f, 1.0f},
-                .hiZNearFarAndOptions = {nearPlaneMeters, farPlaneMeters, 0.0f, 0.0f},
-            };
-            SDL_PushGPUComputeUniformData(commandBuffer, 0U, &shadowUniforms, sizeof(shadowUniforms));
-            SDL_DispatchGPUCompute(cullPass, dispatchGroups, 1U, 1U);
-        }
-    }
     SDL_EndGPUComputePass(cullPass);
     return true;
 }

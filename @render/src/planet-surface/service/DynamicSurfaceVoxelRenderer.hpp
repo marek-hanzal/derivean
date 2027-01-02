@@ -1,6 +1,5 @@
 #pragma once
 
-#include "cascade-shadows/schema/SurfaceDepthPassMode.hpp"
 #include "planet-surface/schema/DynamicBoulderArchetypeRange.hpp"
 #include "planet-surface/schema/DynamicBoulderInstanceBucket.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
@@ -25,7 +24,7 @@ class GraphicsDevice;
 namespace world {
 
 // Instanced 3D dual-contoured faceted rock boulder renderer drawing incoming bolide clusters and ballistic ejecta
-// into directional shadow cascades and the Unified Visibility Buffer (channel 5).
+// into the Unified Visibility Buffer (channel 5).
 class DynamicSurfaceVoxelRenderer {
   public:
     DynamicSurfaceVoxelRenderer() = default;
@@ -40,9 +39,6 @@ class DynamicSurfaceVoxelRenderer {
                                        const engine::surfaceExplorer::SurfaceExplorer& explorer,
                                        const engine::surfaceExplorer::SurfaceExplorerView& view, double radiusMeters,
                                        std::span<const engine::surfaceBolides::DynamicSurfaceVoxelInstance> instances);
-
-    void drawDepthOnly(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commands,
-                       const PlanetSurfaceUniforms& uniforms, SurfaceDepthPassMode depthPassMode) const noexcept;
 
     [[nodiscard]] std::uint32_t collectVisibilityDraws(
         std::vector<visibilityBuffer::VisibilityDrawRecord>& drawRecordsInOut,
@@ -66,12 +62,8 @@ class DynamicSurfaceVoxelRenderer {
   private:
     [[nodiscard]] bool ensureBufferCapacity(std::uint32_t requiredBytes);
     [[nodiscard]] bool ensureBoulderAtlasUploaded(SDL_GPUCopyPass* copyPass);
-    void drawArchetypeBatches(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commands,
-                              const PlanetSurfaceUniforms& uniforms) const noexcept;
 
     SDL_GPUDevice* device_ = nullptr;
-    SDL_GPUGraphicsPipeline* shadowDepthPipeline_ = nullptr;
-    SDL_GPUGraphicsPipeline* prepassDepthPipeline_ = nullptr;
     SDL_GPUBuffer* storageBuffer_ = nullptr;
     SDL_GPUTransferBuffer* transferBuffer_ = nullptr;
     SDL_GPUBuffer* boulderVertexBuffer_ = nullptr;

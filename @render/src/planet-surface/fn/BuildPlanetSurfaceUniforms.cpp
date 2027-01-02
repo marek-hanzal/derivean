@@ -2,6 +2,7 @@
 
 #include "camera/fn/CameraOperations.hpp"
 #include "eclipse-light/fn/ComputePlanetaryUmbralRefraction.hpp"
+#include "planet-surface/constant/PlanetSurfaceCameraConstants.hpp"
 #include "planet-surface/fn/EvaluateLunarIllumination.hpp"
 #include "planet-surface/fn/SurfaceFlashlightSettings.hpp"
 #include "surface-chart/constant/SurfaceChartResolution.hpp"
@@ -33,8 +34,8 @@ PlanetSurfaceUniforms buildPlanetSurfaceUniforms(const engine::surfaceExplorer::
     const glm::vec3 localSun(
         glm::dvec3{glm::dot(sun, explorer.east), glm::dot(sun, explorer.up), glm::dot(sun, explorer.south)});
     const float farPlaneMeters = 4.0f * static_cast<float>(outerSurfaceChartExtentMeters);
-    const auto projection =
-        engine::camera::computeReversedZProjectionMatrix(verticalFieldOfView, aspectRatio, 0.06f, farPlaneMeters);
+    const auto projection = engine::camera::computeReversedZProjectionMatrix(
+        verticalFieldOfView, aspectRatio, planetSurfaceCameraNearPlaneMeters, farPlaneMeters);
     const glm::dvec3 localObserverFromCenter = view.eyeMeters + glm::dvec3{0.0, radiusMeters, 0.0};
     const float solarAngularRadiusRadians = std::asin(std::clamp(skyLayout.solarDiscAndEclipseModes.x, 0.0f, 1.0f));
 

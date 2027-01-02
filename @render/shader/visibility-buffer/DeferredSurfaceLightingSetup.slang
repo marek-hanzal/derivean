@@ -1,6 +1,6 @@
-// Shared deferred surface lighting setup: evaluates solar eclipse visibility, 4-cascade + 18-step clipmap + Band A
-// 3D SDF cone soft shadows, direct lunar irradiance, preintegrated clipmap sky/bounce GI, atmospheric transmittance +
-// sky-dome irradiance, flashlight illumination, and GTAO + 3D SDF cone crevice ambient occlusion.
+// Shared deferred surface lighting setup: evaluates solar eclipse visibility, 18-step clipmap horizon + Band A 3D SDF
+// cone soft shadows, direct lunar irradiance, preintegrated clipmap sky/bounce irradiance, atmospheric transmittance +
+// sky-dome irradiance, flashlight illumination, and 3D SDF cone crevice ambient occlusion.
 #pragma once
 
 #include "planet-surface/SurfaceFragmentLightingCommon.slang"
@@ -13,18 +13,15 @@ struct DeferredSurfaceLightingContext {
     float3 directMoonIrradianceOverPi;
     float3 diffuseSkyAndBounceIrradiance;
     SurfaceFlashlightLightSample flashlightSample;
-    float screenSpaceOcclusion;
+    float ambientOcclusion;
     float lunarIrradianceScale;
     float atmospherePressureScale;
 };
 
 DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
     PlanetSurfaceUniforms uniforms, AtmosphereLookupSamplingUniforms atmosphereLookupUniforms,
-    CascadeShadowShaderUniforms cascadeShadowUniforms, bool sparseSdfBandAActive, float precomputedSparseSdfConeShadow,
-    float precomputedSparseSdfConeOcclusion, Sampler2D atmosphereDirectTransmittanceTexture,
-    Sampler2DArray cascadeShadowDepthArray, Sampler2D screenSpaceAmbientOcclusionTexture,
-    Sampler2D sdfGlobalIlluminationTexture, uint channelIdentifier,
-    bool isThreeDimensionalSurfel, bool isDynamicVoxel, bool isVegetationTuft, float2 screenPositionPixels,
+    bool sparseSdfBandAActive, float precomputedSparseSdfConeShadow, float precomputedSparseSdfConeOcclusion,
+    Sampler2D atmosphereDirectTransmittanceTexture, bool isDynamicVoxel, bool isVegetationTuft,
     float3 surfacePointMeters, float3 surfaceOffsetFromEyeMeters, float surfaceRadiusMeters, float planetRadiusMeters,
     float3 radialUpUnit, float3 planetCenteredPosition, float3 surfaceNormalUnit, float3 materialCoordinatesMeters,
     float eyeDistanceMeters
@@ -35,9 +32,7 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
         isDynamicVoxel ? 0.0 : computeClipmapOuterFadeWeight(uniforms.surfaceClipmap, chartPositionMeters);
     const int baseClipmapRingIndex =
         clipmapOuterFadeWeight > 0.0 ? resolveBaseClipmapRing(uniforms.surfaceClipmap, chartPositionMeters) : 4;
-    const float horizonShadowStartDistanceMeters = cascadeShadowUniforms.activeAndBlendParameters.x > 0.5 ? 24.0 : 0.0;
     const float atmospherePressureScale = uniforms.solarIrradianceAndLightingOptions.z;
-    const float3 shadowEvaluationNormalUnit = isVegetationTuft ? radialUpUnit : surfaceNormalUnit;
 
     const SurfaceSolarEclipseContext solarContext =
         evaluateSurfaceSolarEclipseContext(uniforms, planetCenteredPosition, radialUpUnit);
@@ -53,31 +48,10 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
 
     float directSolarVisibility = horizonFraction * solarEclipseVisibility;
     if (directSolarVisibility > 0.0 && (rawSolarFacing > -0.06 || isVegetationTuft)) {
-        // For Band A Sparse SDF & 3D Surfel pixels, bias the 2.5D macro cascade shadow query slightly outward along
-        // up+sun so coarse heightfield triangles never self-shadow 3D-carved recesses/overhangs/crevasses, while tall
-        // distant ridges (>5 m) still cast full 4.8 km macro shadows and half-res SDF cone tracing supplies 0..44 m shadows!
-        const bool isSparseSdfOrSurfelSurface =
-            channelIdentifier == visibilityChannelSparseSignedDistanceField || isThreeDimensionalSurfel;
-        const float sdfConeBiasFade = sparseSdfConeActive ? (1.0 - smoothstep(28.0, 44.0, eyeDistanceMeters)) : 0.0;
-        const float macroCascadeBiasMeters = isSparseSdfOrSurfelSurface ? (2.5 * sdfConeBiasFade) : 0.0;
-        // On near-vertical cliff faces, coarse Band B meshlet shadow triangles deviate from curved SDF/clipmap rock
-        // faces at grazing light; shift receiver outward along cliff normal ONLY on steep walls (0 on flat ground!).
-        const float steepWallShadowMask =
-            1.0 - smoothstep(0.20, 0.62, abs(dot(shadowEvaluationNormalUnit, radialUpUnit)));
-        const float grazingSolarMask = 1.0 - smoothstep(0.08, 0.52, saturate(rawSolarFacing));
-        const float steepWallShadowOffsetMeters =
-            steepWallShadowMask * (0.45 + 1.25 * grazingSolarMask) * clamp(eyeDistanceMeters * 0.0085, 0.35, 2.4);
-        const float3 macroShadowSurfaceOffset =
-            surfaceOffsetFromEyeMeters + (radialUpUnit + sunDirectionUnit) * macroCascadeBiasMeters +
-            (shadowEvaluationNormalUnit + sunDirectionUnit * 0.35) * steepWallShadowOffsetMeters;
-        const float macroShadowElevationMeters =
-            surfaceElevationMeters + macroCascadeBiasMeters + steepWallShadowOffsetMeters * 0.25;
         float directionalShadowVisibility = evaluateSurfaceDirectionalShadowVisibility(
-            cascadeShadowDepthArray, cascadeShadowUniforms, uniforms, chartPositionMeters, macroShadowElevationMeters,
-            macroShadowElevationMeters, radialUpUnit, macroShadowSurfaceOffset, shadowEvaluationNormalUnit,
-            sunDirectionUnit, screenPositionPixels, planetRadiusMeters, uniforms.localObserverAndSolarRadiusRadians.w,
-            clipmapOuterFadeWeight, baseClipmapRingIndex, horizonShadowStartDistanceMeters, 1.0,
-            atmospherePressureScale);
+            uniforms, chartPositionMeters, surfaceElevationMeters, surfaceElevationMeters, radialUpUnit,
+            sunDirectionUnit, planetRadiusMeters, uniforms.localObserverAndSolarRadiusRadians.w,
+            clipmapOuterFadeWeight, baseClipmapRingIndex, atmospherePressureScale);
         if (sparseSdfConeActive && directionalShadowVisibility > 1.0e-3 && (rawSolarFacing > 0.0 || isVegetationTuft)) {
             directionalShadowVisibility = min(directionalShadowVisibility, precomputedSparseSdfConeShadow);
         }
@@ -98,10 +72,9 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
         float directMoonVisibility = smoothstep(-0.02, 0.04, dot(radialUpUnit, moonDirectionUnit));
         if (directMoonVisibility > 0.0 && dot(surfaceNormalUnit, moonDirectionUnit) > -0.06 && sunlight < 0.05) {
             directMoonVisibility *= evaluateSurfaceDirectionalShadowVisibility(
-                cascadeShadowDepthArray, cascadeShadowUniforms, uniforms, chartPositionMeters, surfaceElevationMeters,
-                surfaceElevationMeters, radialUpUnit, surfaceOffsetFromEyeMeters, surfaceNormalUnit, moonDirectionUnit,
-                screenPositionPixels, planetRadiusMeters, 0.0085, clipmapOuterFadeWeight, baseClipmapRingIndex,
-                horizonShadowStartDistanceMeters, 2.0, atmospherePressureScale);
+                uniforms, chartPositionMeters, surfaceElevationMeters, surfaceElevationMeters, radialUpUnit,
+                moonDirectionUnit, planetRadiusMeters, 0.0085, clipmapOuterFadeWeight, baseClipmapRingIndex,
+                atmospherePressureScale);
         }
         if (directMoonVisibility > 0.0) {
             const float3 moonTransmittance = atmospherePressureScale > 0.0
@@ -117,11 +90,10 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
 #else
     float3 unusedDirectMoonTransmittance = float3(-1.0, -1.0, -1.0);
     const float3 directMoonIrradianceOverPi = evaluateSurfaceDirectMoonLighting(
-        atmosphereDirectTransmittanceTexture, atmosphereLookupUniforms, cascadeShadowDepthArray, cascadeShadowUniforms,
-        uniforms, surfacePointMeters, chartPositionMeters, surfaceElevationMeters, surfaceElevationMeters, radialUpUnit,
-        surfaceOffsetFromEyeMeters, surfaceNormalUnit, screenPositionPixels, planetRadiusMeters,
-        clipmapOuterFadeWeight, baseClipmapRingIndex, horizonShadowStartDistanceMeters, atmospherePressureScale, 1.0,
-        0.0, sunlight, directLunarLightTint, moonDirectionUnit, unusedDirectMoonTransmittance);
+        atmosphereDirectTransmittanceTexture, atmosphereLookupUniforms, uniforms, surfacePointMeters,
+        chartPositionMeters, surfaceElevationMeters, surfaceElevationMeters, radialUpUnit, surfaceNormalUnit,
+        planetRadiusMeters, clipmapOuterFadeWeight, baseClipmapRingIndex, atmospherePressureScale, 1.0, 0.0, sunlight,
+        directLunarLightTint, moonDirectionUnit, unusedDirectMoonTransmittance);
 #endif
 
     float terrainSkyVisibility = 1.0;
@@ -130,30 +102,6 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
         samplePreintegratedTerrainOcclusionAndBounce(
             uniforms.surfaceClipmap, chartPositionMeters, radialUpUnit, surfaceNormalUnit, clipmapOuterFadeWeight,
             baseClipmapRingIndex, terrainSkyVisibility, unifiedBounceIrradiance);
-    }
-
-    // Smooth Band A (0..135 m) handoff from half-resolution 1-bounce 3D SDF cone-traced GI into macro
-    // SurfaceLightingClipmap irradiance & horizon sky occlusion (energy-conserving transmission composition).
-    const float bandAGlobalIlluminationWeight =
-        (cascadeShadowUniforms.screenOcclusionCoordinateScaleAndActive.w > 0.5 && !isDynamicVoxel &&
-         channelIdentifier != visibilityChannelOpaqueFluid)
-            ? (1.0 - smoothstep(110.0, 135.0, eyeDistanceMeters))
-            : 0.0;
-    if (bandAGlobalIlluminationWeight > 1.0e-4) {
-        const float2 globalIlluminationCoordinate =
-            screenPositionPixels * cascadeShadowUniforms.screenOcclusionCoordinateScaleAndActive.xy;
-        const float4 sdfGlobalIlluminationSample =
-            sdfGlobalIlluminationTexture.SampleLevel(globalIlluminationCoordinate, 0.0);
-        const float3 sdfBounceIrradiance = max(sdfGlobalIlluminationSample.rgb, float3(0.0, 0.0, 0.0));
-        const float sdfSkyVisibility = saturate(sdfGlobalIlluminationSample.a);
-        // Preserve multi-bounce sky-interreflection floor (0.18) alongside GTAO + local 3D cone crevice AO so deep
-        // overhangs & arches attenuate sky ambient cleanly (~85% drop) without crushing shadowed dark humus to 0/255.
-        const float flooredSdfSkyVisibility = lerp(0.18, 1.0, sdfSkyVisibility);
-        terrainSkyVisibility = lerp(
-            terrainSkyVisibility, min(terrainSkyVisibility, flooredSdfSkyVisibility), bandAGlobalIlluminationWeight);
-        unifiedBounceIrradiance = lerp(
-            unifiedBounceIrradiance, sdfBounceIrradiance + sdfSkyVisibility * unifiedBounceIrradiance,
-            bandAGlobalIlluminationWeight);
     }
 
     const float upwardFacing = 0.5 + 0.5 * dot(surfaceNormalUnit, radialUpUnit);
@@ -198,11 +146,7 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
         directSunTransmittance, atmosphericSkyDomeBoost);
 #endif
 
-    float screenSpaceOcclusion = sampleScreenSpaceAmbientOcclusion(
-        screenSpaceAmbientOcclusionTexture, cascadeShadowUniforms, screenPositionPixels);
-    if (sparseSdfConeActive) {
-        screenSpaceOcclusion = min(screenSpaceOcclusion, precomputedSparseSdfConeOcclusion);
-    }
+    const float ambientOcclusion = sparseSdfConeActive ? precomputedSparseSdfConeOcclusion : 1.0;
 
     DeferredSurfaceLightingContext context;
     context.sunDirectionUnit = sunDirectionUnit;
@@ -215,7 +159,7 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
     context.flashlightSample = evaluateSurfaceFlashlightLightSample(
         surfaceOffsetFromEyeMeters, uniforms.flashlightOriginOffsetAndRangeMeters, uniforms.flashlightDirectionAndPower,
         uniforms.flashlightConeAndReferenceDistance);
-    context.screenSpaceOcclusion = screenSpaceOcclusion;
+    context.ambientOcclusion = ambientOcclusion;
     context.lunarIrradianceScale = lunarIrradianceScale;
     context.atmospherePressureScale = atmospherePressureScale;
     return context;

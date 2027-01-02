@@ -47,7 +47,7 @@ struct VolumetricMatterShadingResult {
 
 VolumetricMatterShadingResult evaluateVolumetricMatterShading(
     ResolvedTerrainMatterInputs input, float3 surfaceNormalUnit, float3 radialUpUnit, float3 viewDirectionUnit,
-    float3 sunDirectionUnit, float eyeDistanceMeters, float screenSpaceOcclusion, uint4 surfaceGrid,
+    float3 sunDirectionUnit, float eyeDistanceMeters, float ambientOcclusion, uint4 surfaceGrid,
     float4 weatheringAndHazeParameters
 ) {
     const float bedrockWeight = saturate(input.primarySurfaceWeights.x);
@@ -120,7 +120,7 @@ VolumetricMatterShadingResult evaluateVolumetricMatterShading(
 
     // Geometry-driven curvature wear, crevice accumulation, vertical mineral varnish streaks, and wet contact band.
     const float combinedStructuralOcclusion =
-        saturate(microstructure.cavityAmbientOcclusion * min(saturate(input.bakedVolumetricOcclusion), screenSpaceOcclusion));
+        saturate(microstructure.cavityAmbientOcclusion * min(saturate(input.bakedVolumetricOcclusion), ambientOcclusion));
     const SurfaceProceduralWeatheringResult weathering = applyProceduralSurfaceWeathering(
         shadedAlbedo, resolvedRoughness, effectiveFilmWetness, wetNormalFlattening, wetness,
         input.waterContactProximity, input.fractureProximity, microstructure.combinedMicroHeight,

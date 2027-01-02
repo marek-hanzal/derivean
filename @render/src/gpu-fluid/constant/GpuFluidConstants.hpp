@@ -23,12 +23,9 @@ inline constexpr std::uint32_t gpuFluidKindEmpty = 0U;
 inline constexpr std::uint32_t gpuFluidKindTranslucent = 1U;
 inline constexpr std::uint32_t gpuFluidKindOpaque = 2U;
 
-inline constexpr std::uint32_t gpuFluidShadowCascadeCount = 4U;
 inline constexpr std::uint32_t gpuFluidIndirectSlotOpaqueCamera = 0U;
 inline constexpr std::uint32_t gpuFluidIndirectSlotTranslucentCamera = 1U;
-inline constexpr std::uint32_t gpuFluidIndirectSlotOpaqueShadowBase = 2U;
-inline constexpr std::uint32_t gpuFluidIndirectSlotCount =
-    gpuFluidIndirectSlotOpaqueShadowBase + gpuFluidShadowCascadeCount;
+inline constexpr std::uint32_t gpuFluidIndirectSlotCount = 2U;
 
 inline constexpr SDL_GPUTextureFormat gpuFluidHdrColorFormat = world::hdrSceneTextureFormat;
 inline constexpr SDL_GPUTextureFormat gpuFluidDepthCopyFormat = SDL_GPU_TEXTUREFORMAT_R32G32_FLOAT;
@@ -36,6 +33,6 @@ inline constexpr SDL_GPUTextureFormat gpuFluidDepthCopyFormat = SDL_GPU_TEXTUREF
 static_assert(gpuFluidMeshletRingZeroCount == 256U);
 static_assert(gpuFluidMeshletOuterRingCount == 192U);
 static_assert(gpuFluidMeshletTotalCount == 2944U);
-static_assert(gpuFluidIndirectSlotCount == 6U);
+static_assert(gpuFluidIndirectSlotCount == 2U);
 
 } // namespace derivean::render::gpuFluid

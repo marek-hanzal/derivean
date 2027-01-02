@@ -88,8 +88,6 @@ namespace detail {
             {"hdrBuffers",
              {
                  {"sceneHdr", detail::serializeHighDynamicRangeAudit(stopReport.sceneHighDynamicRangeAudit)},
-                 {"temporalAntialiasingHdr",
-                  detail::serializeHighDynamicRangeAudit(stopReport.temporalAntialiasingAudit)},
                  {"bloomMipZero", detail::serializeHighDynamicRangeAudit(stopReport.bloomMipZeroAudit)},
              }},
             {"joltProbe", detail::serializeJoltProbe(stopReport.joltProbe)},

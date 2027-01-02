@@ -26,9 +26,9 @@ struct HdrBloomUpsampleUniforms {
 };
 
 struct HdrBloomCompositeUniforms {
-    // x: bloomIntensity, y: exposureScale, z: contrastAdaptiveSharpeningStrength (0 disables RCAS), w: reserved.
+    // x: bloomIntensity, y: exposureScale, zw: reserved.
     float4 bloomParameters;
-    // xy: inverse scene texture dimensions (1/width, 1/height) for RCAS neighbor taps, zw: reserved.
+    // xy: inverse scene texture dimensions (1/width, 1/height), zw: reserved.
     float4 inverseSceneDimensionsAndReserved;
     // xy: minimum active viewport texel-center UV, zw: maximum active viewport texel-center UV.
     float4 activeViewportCoordinateBounds;

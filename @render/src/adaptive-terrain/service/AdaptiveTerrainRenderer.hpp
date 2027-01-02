@@ -40,9 +40,6 @@ class AdaptiveTerrainRenderer {
     void drawVisibility(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
                         const world::PlanetSurfaceUniforms& surfaceUniforms) const noexcept;
 
-    void drawShadowCascade(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
-                           const world::PlanetSurfaceUniforms& cascadeUniforms) const noexcept;
-
     void attachVisibilityChannelBindings(visibilityBuffer::VisibilityChannelBindings& channelBindingsInOut,
                                          SDL_GPUBuffer* columnContextClipmapBuffer, SDL_GPUBuffer* stackRecipesBuffer,
                                          SDL_GPUBuffer* stratigraphyRecordsBuffer,

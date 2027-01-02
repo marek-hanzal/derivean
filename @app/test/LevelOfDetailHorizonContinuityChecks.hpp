@@ -160,7 +160,6 @@ struct BandBDetailRichnessMetrics {
         makeDirectionalSunSkyLayout(glm::normalize(explorer.up * 0.78 + explorer.east * 0.45 + explorer.south * 0.42));
     auto options = baseOptions;
     options.allowProgressiveChunkStreaming = false;
-    options.temporalAntialiasingEnabled = false;
     std::vector<ResolvedSurfaceReadbackPixel> resolvedSamples;
     std::vector<float> deviceDepths;
 

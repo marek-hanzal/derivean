@@ -13,7 +13,6 @@ namespace derivean::application::planetTour {
 struct TourStopVerificationReport {
     ResolvedTourStopPose pose{};
     HighDynamicRangeBufferAudit sceneHighDynamicRangeAudit{};
-    HighDynamicRangeBufferAudit temporalAntialiasingAudit{};
     HighDynamicRangeBufferAudit bloomMipZeroAudit{};
     JoltCollisionProbeReport joltProbe{};
     std::size_t gpuValidationErrorCount = 0U;

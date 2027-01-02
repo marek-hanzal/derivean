@@ -13,7 +13,7 @@
 VolumetricMatterShadingResult evaluateCachedProceduralTerrainMatterShading(
     ResolvedTerrainMatterInputs input, uint primaryMatterClass, uint secondaryMatterClass, float secondaryMatterBlend,
     float3 surfaceNormalUnit, float3 radialUpUnit, float3 viewDirectionUnit, float3 sunDirectionUnit,
-    float eyeDistanceMeters, float screenSpaceOcclusion, uint4 surfaceGrid, float4 weatheringAndHazeParameters
+    float eyeDistanceMeters, float ambientOcclusion, uint4 surfaceGrid, float4 weatheringAndHazeParameters
 ) {
     const uint clampedPrimaryClass = min(primaryMatterClass, proceduralPbrMatterClassCount - 1u);
     const uint clampedSecondaryClass = min(secondaryMatterClass, proceduralPbrMatterClassCount - 1u);
@@ -97,7 +97,7 @@ VolumetricMatterShadingResult evaluateCachedProceduralTerrainMatterShading(
 
     const float signedMicroHeight = microHeight * 2.0 - 1.0;
     const float combinedStructuralOcclusion =
-        saturate(cavityAmbientOcclusion * min(saturate(input.bakedVolumetricOcclusion), screenSpaceOcclusion));
+        saturate(cavityAmbientOcclusion * min(saturate(input.bakedVolumetricOcclusion), ambientOcclusion));
     const SurfaceProceduralWeatheringResult weathering = applyProceduralSurfaceWeathering(
         shadedAlbedo, resolvedRoughness, effectiveFilmWetness, wetNormalFlattening, saturate(input.wetness),
         input.waterContactProximity, input.fractureProximity, signedMicroHeight, cavityAmbientOcclusion,
@@ -206,7 +206,7 @@ float3 evaluateDeferredTerrainMatterRadiance(
     float3 surfaceNormalUnit, float3 radialUpUnit, float3 viewDirectionUnit, float3 sunDirectionUnit,
     float3 directSolarIrradianceOverPi, float3 moonDirectionUnit, float3 directMoonIrradianceOverPi,
     float3 diffuseSkyAndBounceIrradiance, SurfaceFlashlightLightSample flashlightSample, float eyeDistanceMeters,
-    float screenSpaceOcclusion, bool applyBandBSteepWallRelief, out float emissionTemperatureKelvinOut
+    float ambientOcclusion, bool applyBandBSteepWallRelief, out float emissionTemperatureKelvinOut
 ) {
     ResolvedTerrainMatterInputs terrainInputs =
         unpackResolvedTerrainMatterInputs(sample, materialCoordinatesMeters, surfaceNormalUnit, radialUpUnit);
@@ -235,14 +235,14 @@ float3 evaluateDeferredTerrainMatterRadiance(
 
     const VolumetricMatterShadingResult matterShading = evaluateCachedOrProceduralTerrainMatterShading(
         terrainInputs, sample.word1.z, effectiveSurfaceNormalUnit, radialUpUnit, viewDirectionUnit, sunDirectionUnit,
-        eyeDistanceMeters, screenSpaceOcclusion, uniforms.surfaceGrid, uniforms.surfaceWeatheringAndValleyHazeParameters);
+        eyeDistanceMeters, ambientOcclusion, uniforms.surfaceGrid, uniforms.surfaceWeatheringAndValleyHazeParameters);
 
     const float resolvedCavityAmbientOcclusion = matterShading.cavityAmbientOcclusion * reliefCavityOcclusion;
     const float resolvedDirectHeightMicroShadow = matterShading.directHeightMicroShadow * reliefDirectSelfShadow;
     emissionTemperatureKelvinOut = terrainInputs.surfaceTemperatureKelvin;
 
     const float combinedIndirectOcclusion = saturate(
-        resolvedCavityAmbientOcclusion * min(saturate(terrainInputs.bakedVolumetricOcclusion), screenSpaceOcclusion));
+        resolvedCavityAmbientOcclusion * min(saturate(terrainInputs.bakedVolumetricOcclusion), ambientOcclusion));
     return evaluateDielectricSolidSurfaceRadiance(
         matterShading.albedoRgb, matterShading.perturbedNormalUnit, surfaceNormalUnit, viewDirectionUnit,
         matterShading.resolvedOpticalChannels, matterShading.unresolvedNormalVariance,

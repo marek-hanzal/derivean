@@ -108,11 +108,6 @@ SandboxWorldController::Result SandboxWorldController::cycleFlashlightMode() {
     return {};
 }
 
-SandboxWorldController::Result SandboxWorldController::setTemporalAntialiasingEnabled(bool enabled) {
-    temporalAntialiasingEnabled_ = enabled;
-    return {};
-}
-
 SandboxWorldController::Result SandboxWorldController::setClayGeometryMode(bool enabled) {
     clayGeometryMode_ = enabled;
     return {};

@@ -1,11 +1,8 @@
 #pragma once
 
-#include "cascade-shadows/service/CascadeShadowRenderer.hpp"
 #include "planet-surface/service/AtmosphereLookupTextures.hpp"
 #include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
 #include "procedural-pbr-cache/service/ProceduralPbrTextureCache.hpp"
-#include "screen-space-occlusion/service/ScreenSpaceAmbientOcclusion.hpp"
-#include "sdf-global-illumination/service/SdfGlobalIlluminationRenderer.hpp"
 #include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
 #include "visibility-buffer/constant/VisibilityBufferConstants.hpp"
@@ -25,17 +22,14 @@ namespace derivean::render::visibilityBuffer::detail {
     return (extentPixels + visibilityComputeThreadGroupSize - 1U) / visibilityComputeThreadGroupSize;
 }
 
-inline void bindDeferredShadingSamplers(
-    SDL_GPURenderPass* renderPass, const world::SurfaceLightingClipmap* surfaceClipmap,
-    const world::VolumetricCloudNoiseTextures* volumetricCloudNoise,
-    const world::AtmosphereLookupTextures* atmosphereLookupTextures,
-    const world::CascadeShadowRenderer* cascadeShadowRenderer,
-    const world::ScreenSpaceAmbientOcclusion* screenSpaceOcclusion,
-    const sparseSdf::SparseSignedDistanceRenderer* sparseSignedDistanceRenderer,
-    const sdfGlobalIllumination::SdfGlobalIlluminationRenderer* sdfGlobalIlluminationRenderer,
-    const proceduralPbrCache::ProceduralPbrTextureCache* proceduralPbrTextureCache,
-    const VisibilityFallbackTextures& fallbacks, SDL_GPUSampler* linearClampSampler,
-    SDL_GPUSampler* nearestClampSampler) noexcept {
+inline void bindDeferredShadingSamplers(SDL_GPURenderPass* renderPass,
+                                        const world::SurfaceLightingClipmap* surfaceClipmap,
+                                        const world::VolumetricCloudNoiseTextures* volumetricCloudNoise,
+                                        const world::AtmosphereLookupTextures* atmosphereLookupTextures,
+                                        const sparseSdf::SparseSignedDistanceRenderer* sparseSignedDistanceRenderer,
+                                        const proceduralPbrCache::ProceduralPbrTextureCache* proceduralPbrTextureCache,
+                                        const VisibilityFallbackTextures& fallbacks,
+                                        SDL_GPUSampler* linearClampSampler) noexcept {
     if (surfaceClipmap != nullptr) {
         surfaceClipmap->bind(renderPass);
     } else {
@@ -65,33 +59,14 @@ inline void bindDeferredShadingSamplers(
         }};
         SDL_BindGPUFragmentSamplers(renderPass, 5U, fallbackAtmosphere.data(), 3U);
     }
-    if (cascadeShadowRenderer != nullptr) {
-        cascadeShadowRenderer->bindShadowMap(renderPass, 8U);
-    } else {
-        const SDL_GPUTextureSamplerBinding fallbackShadow{fallbacks.fallbackTexture2dArray, nearestClampSampler};
-        SDL_BindGPUFragmentSamplers(renderPass, 8U, &fallbackShadow, 1U);
-    }
-    if (screenSpaceOcclusion != nullptr) {
-        screenSpaceOcclusion->bind(renderPass, 9U);
-    } else {
-        const SDL_GPUTextureSamplerBinding fallbackOcclusion{fallbacks.fallbackColorTexture2d, linearClampSampler};
-        SDL_BindGPUFragmentSamplers(renderPass, 9U, &fallbackOcclusion, 1U);
-    }
-    const bool hasSdfGlobalIllumination = sdfGlobalIlluminationRenderer != nullptr &&
-                                          sdfGlobalIlluminationRenderer->isActiveThisFrame() &&
-                                          sdfGlobalIlluminationRenderer->resolvedTexture() != nullptr;
-    const SDL_GPUTextureSamplerBinding sdfGlobalIlluminationBinding{
-        hasSdfGlobalIllumination ? sdfGlobalIlluminationRenderer->resolvedTexture() : fallbacks.fallbackColorTexture2d,
-        linearClampSampler};
-    SDL_BindGPUFragmentSamplers(renderPass, 10U, &sdfGlobalIlluminationBinding, 1U);
     if (proceduralPbrTextureCache != nullptr && proceduralPbrTextureCache->isInitialized()) {
-        proceduralPbrTextureCache->bindFragmentSamplers(renderPass, 11U);
+        proceduralPbrTextureCache->bindFragmentSamplers(renderPass, 8U);
     } else {
         const std::array<SDL_GPUTextureSamplerBinding, 2U> fallbackProceduralPbr{{
             {fallbacks.fallbackTexture2dArray, linearClampSampler},
             {fallbacks.fallbackTexture2dArray, linearClampSampler},
         }};
-        SDL_BindGPUFragmentSamplers(renderPass, 11U, fallbackProceduralPbr.data(), 2U);
+        SDL_BindGPUFragmentSamplers(renderPass, 8U, fallbackProceduralPbr.data(), 2U);
     }
     const bool hasSparseSdfIndirection = sparseSignedDistanceRenderer != nullptr &&
                                          sparseSignedDistanceRenderer->isActiveForCurrentFrame() &&

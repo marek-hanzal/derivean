@@ -79,7 +79,6 @@ nlohmann::json buildSandboxToolDefinitions() {
                      {"teleportLongitudeDegrees", {{"type", "number"}}},
                      {"lightingPreset", lightingEnum},
                      {"flashlightMode", flashlightEnum},
-                     {"temporalAntialiasingEnabled", {{"type", "boolean"}}},
                      {"clayGeometryMode", {{"type", "boolean"}}},
                      {"liveTimePlaying", {{"type", "boolean"}}},
                      {"liveTimeStepSeconds", {{"type", "number"}, {"exclusiveMinimum", 0}, {"maximum", 86400}}},

@@ -1,11 +1,10 @@
-// Cohesive RAII GPU service (292 lines): owns dynamic boulder atlas buffers, per-frame instance ring upload,
-// shadow-cascade depth draws, and Unified Visibility Buffer Pass A submission for dynamic surface voxels.
+// RAII GPU service owning dynamic boulder atlas buffers, per-frame instance ring upload, and Unified Visibility Buffer
+// submission for dynamic surface voxels.
 #include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"
 
 #include "device/fn/GpuCommandCounters.hpp"
 #include "device/fn/UploadDeviceBuffers.hpp"
 #include "device/service/GraphicsDevice.hpp"
-#include "planet-surface/fn/AcquireDynamicSurfaceVoxelPipeline.hpp"
 #include "planet-surface/fn/BuildDynamicBoulderAtlas.hpp"
 #include "planet-surface/fn/PackDynamicBoulderInstances.hpp"
 #include "visibility-buffer/constant/VisibilityBufferConstants.hpp"
@@ -26,17 +25,7 @@ bool DynamicSurfaceVoxelRenderer::initialize(const device::GraphicsDevice& graph
         return true;
     }
     device_ = graphicsDevice.deviceHandle();
-    if (device_ == nullptr) {
-        return false;
-    }
-    shadowDepthPipeline_ = acquireDynamicSurfaceVoxelDepthPipeline(graphicsDevice, SurfaceDepthPassMode::ShadowCascade);
-    prepassDepthPipeline_ =
-        acquireDynamicSurfaceVoxelDepthPipeline(graphicsDevice, SurfaceDepthPassMode::CameraDepthPrepass);
-    if (shadowDepthPipeline_ == nullptr || prepassDepthPipeline_ == nullptr) {
-        release();
-        return false;
-    }
-    return true;
+    return device_ != nullptr;
 }
 
 void DynamicSurfaceVoxelRenderer::release() noexcept {
@@ -55,7 +44,6 @@ void DynamicSurfaceVoxelRenderer::release() noexcept {
         }
     }
     device_ = nullptr;
-    shadowDepthPipeline_ = prepassDepthPipeline_ = nullptr;
     storageBuffer_ = boulderVertexBuffer_ = boulderIndexBuffer_ = nullptr;
     transferBuffer_ = nullptr;
     archetypeRanges_ = {};
@@ -166,43 +154,6 @@ bool DynamicSurfaceVoxelRenderer::uploadInstances(
     archetypeBuckets_ = stagedBuckets;
     uploadedInstanceCount_ = instanceCount;
     return true;
-}
-
-void DynamicSurfaceVoxelRenderer::drawArchetypeBatches(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commands,
-                                                       const PlanetSurfaceUniforms& uniforms) const noexcept {
-    const std::array<SDL_GPUBuffer*, 2U> vertexStorageBuffers{storageBuffer_, boulderVertexBuffer_};
-    SDL_BindGPUVertexStorageBuffers(renderPass, 0U, vertexStorageBuffers.data(),
-                                    static_cast<std::uint32_t>(vertexStorageBuffers.size()));
-    const SDL_GPUBufferBinding indexBinding{boulderIndexBuffer_, 0U};
-    SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
-    SDL_PushGPUVertexUniformData(commands, 0U, &uniforms, sizeof(uniforms));
-
-    for (std::uint32_t archetypeIndex = 0U; archetypeIndex < dynamicBoulderArchetypeCount; ++archetypeIndex) {
-        const DynamicBoulderInstanceBucket& bucket = archetypeBuckets_[archetypeIndex];
-        const DynamicBoulderArchetypeRange& range = archetypeRanges_[archetypeIndex];
-        if (bucket.instanceCount == 0U || range.indexCount == 0U) {
-            continue;
-        }
-        const DynamicSurfaceVoxelBatchUniforms batchUniforms{.firstInstanceOffset = bucket.firstInstance};
-        SDL_PushGPUVertexUniformData(commands, 1U, &batchUniforms, sizeof(batchUniforms));
-        device::drawGpuIndexedPrimitives(renderPass, range.indexCount, bucket.instanceCount, range.firstIndex, 0, 0U);
-    }
-}
-
-void DynamicSurfaceVoxelRenderer::drawDepthOnly(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commands,
-                                                const PlanetSurfaceUniforms& uniforms,
-                                                SurfaceDepthPassMode depthPassMode) const noexcept {
-    if (uploadedInstanceCount_ == 0U || storageBuffer_ == nullptr || boulderVertexBuffer_ == nullptr ||
-        boulderIndexBuffer_ == nullptr) {
-        return;
-    }
-    SDL_GPUGraphicsPipeline* pipeline =
-        depthPassMode == SurfaceDepthPassMode::ShadowCascade ? shadowDepthPipeline_ : prepassDepthPipeline_;
-    if (pipeline == nullptr) {
-        return;
-    }
-    SDL_BindGPUGraphicsPipeline(renderPass, pipeline);
-    drawArchetypeBatches(renderPass, commands, uniforms);
 }
 
 std::uint32_t DynamicSurfaceVoxelRenderer::collectVisibilityDraws(

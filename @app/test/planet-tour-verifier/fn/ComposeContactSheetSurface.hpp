@@ -207,10 +207,8 @@ using OwnedRgb24Surface = std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurf
         if (hasStopReport) {
             const TourStopVerificationReport& stopReport = report.stopReports[stopIndex];
             const std::size_t stopNotANumber = stopReport.sceneHighDynamicRangeAudit.notANumberPixelCount +
-                                               stopReport.temporalAntialiasingAudit.notANumberPixelCount +
                                                stopReport.bloomMipZeroAudit.notANumberPixelCount;
             const std::size_t stopInfinity = stopReport.sceneHighDynamicRangeAudit.infinityPixelCount +
-                                             stopReport.temporalAntialiasingAudit.infinityPixelCount +
                                              stopReport.bloomMipZeroAudit.infinityPixelCount;
             const double displayElevationMeters =
                 std::abs(stopReport.pose.groundElevationMeters) < 0.5 ? 0.0 : stopReport.pose.groundElevationMeters;

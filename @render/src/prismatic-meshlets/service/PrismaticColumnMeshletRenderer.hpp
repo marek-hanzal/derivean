@@ -47,9 +47,6 @@ class PrismaticColumnMeshletRenderer final {
     void drawVisibility(SDL_GPURenderPass* visibilityRenderPass, SDL_GPUCommandBuffer* commandBuffer,
                         const world::PlanetSurfaceUniforms& surfaceUniforms) const noexcept;
 
-    void drawShadowCascade(SDL_GPURenderPass* shadowRenderPass, SDL_GPUCommandBuffer* commandBuffer,
-                           const world::PlanetSurfaceUniforms& passUniforms, std::uint32_t cascadeIndex) const noexcept;
-
     [[nodiscard]] bool isActiveForCurrentFrame() const noexcept {
         return activeForCurrentFrame_;
     }

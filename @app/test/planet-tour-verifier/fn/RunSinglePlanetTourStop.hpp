@@ -29,7 +29,7 @@ namespace derivean::application::planetTour {
 
 namespace detail {
 
-inline void recordStopAuditFailures(TourStopVerificationReport& stopReport, bool temporalAntialiasingRequired) {
+inline void recordStopAuditFailures(TourStopVerificationReport& stopReport) {
     const auto checkAudit = [&](const HighDynamicRangeBufferAudit& audit, bool required) {
         if (!audit.present) {
             if (required) {
@@ -48,7 +48,6 @@ inline void recordStopAuditFailures(TourStopVerificationReport& stopReport, bool
     };
 
     checkAudit(stopReport.sceneHighDynamicRangeAudit, true);
-    checkAudit(stopReport.temporalAntialiasingAudit, temporalAntialiasingRequired);
     checkAudit(stopReport.bloomMipZeroAudit, true);
 
     if (!stopReport.screenshotCaptured) {
@@ -67,7 +66,7 @@ inline void recordStopAuditFailures(TourStopVerificationReport& stopReport, bool
 } // namespace detail
 
 // Executes one Planet Tour stop end-to-end: scenic warmup, live-time wave/flow frames, bit-exact HDR readback audits
-// (SceneHDR + TemporalAntialiasingHDR + BloomMip0), SDR tile capture, and live Jolt WALK fall-through verification.
+// (SceneHDR + BloomMip0), SDR tile capture, and live Jolt WALK fall-through verification.
 [[nodiscard]] inline TourStopVerificationReport executeSinglePlanetTourStop(
     render::device::GraphicsDevice& graphicsDevice, PresentedFrame& presentedFrame, DesktopScene& scene,
     const PlanetTourConfiguration& configuration, const ResolvedTourStopPose& pose,
@@ -79,7 +78,6 @@ inline void recordStopAuditFailures(TourStopVerificationReport& stopReport, bool
     TourStopVerificationReport stopReport{};
     stopReport.pose = pose;
     stopReport.sceneHighDynamicRangeAudit.bufferLabel = "SceneHDR";
-    stopReport.temporalAntialiasingAudit.bufferLabel = "TemporalAntialiasingHDR";
     stopReport.bloomMipZeroAudit.bufferLabel = "BloomMip0";
 
     if (auto enterResult =
@@ -127,17 +125,6 @@ inline void recordStopAuditFailures(TourStopVerificationReport& stopReport, bool
                 highDynamicRangeBloom.hdrSceneFormat(), highDynamicRangeBloom.hdrSceneWidthPixels(),
                 highDynamicRangeBloom.hdrSceneHeightPixels(), "SceneHDR");
 
-            const auto& temporalRenderer = scene.surfaceRenderer.temporalAntialiasingRenderer();
-            if (SDL_GPUTexture* const resolvedTemporalTexture = temporalRenderer.currentResolvedColorTexture();
-                resolvedTemporalTexture != nullptr) {
-                stopReport.temporalAntialiasingAudit = downloadAndAuditHighDynamicRangeTexture(
-                    graphicsDevice.deviceHandle(), resolvedTemporalTexture,
-                    temporalRenderer.resources().historyColorFormat, temporalRenderer.resources().widthPixels,
-                    temporalRenderer.resources().heightPixels, "TemporalAntialiasingHDR");
-            } else {
-                stopReport.temporalAntialiasingAudit.present = false;
-            }
-
             stopReport.bloomMipZeroAudit = downloadAndAuditHighDynamicRangeTexture(
                 graphicsDevice.deviceHandle(), highDynamicRangeBloom.bloomMipTexture(0U),
                 highDynamicRangeBloom.bloomMipFormat(), highDynamicRangeBloom.bloomMipWidthPixels(0U),
@@ -169,7 +156,7 @@ inline void recordStopAuditFailures(TourStopVerificationReport& stopReport, bool
     stopReport.gpuValidationErrorCount = validationLogCapture.errorCount() - validationErrorsBeforeStop;
     stopReport.stopWallMilliseconds =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - stopStarted).count();
-    detail::recordStopAuditFailures(stopReport, scene.planet.surfaceState().temporalAntialiasingEnabled);
+    detail::recordStopAuditFailures(stopReport);
     return stopReport;
 }
 

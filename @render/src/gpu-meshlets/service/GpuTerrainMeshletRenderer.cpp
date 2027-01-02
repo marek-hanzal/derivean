@@ -111,12 +111,11 @@ bool GpuTerrainMeshletRenderer::synthesizeDirtyRings(
     return true;
 }
 
-bool GpuTerrainMeshletRenderer::cullCameraPassOneAndShadows(
+bool GpuTerrainMeshletRenderer::cullCameraPassOne(
     SDL_GPUCommandBuffer* commandBuffer, const world::PlanetSurfaceUniforms& surfaceUniforms,
-    const world::CascadeShadowFramePlan& shadowPlan, const glm::vec3& observerChartMeters,
-    float bandACutoutRadiusMeters, float nearPlaneMeters, float farPlaneMeters, bool usePreviousFrameHiZ,
-    SDL_GPUTexture* hiZPyramidTexture, std::uint32_t hiZWidthPixels, std::uint32_t hiZHeightPixels,
-    std::uint32_t hiZMipCount, const glm::mat4& previousHiZViewProjection,
+    const glm::vec3& observerChartMeters, float bandACutoutRadiusMeters, float nearPlaneMeters, float farPlaneMeters,
+    bool usePreviousFrameHiZ, SDL_GPUTexture* hiZPyramidTexture, std::uint32_t hiZWidthPixels,
+    std::uint32_t hiZHeightPixels, std::uint32_t hiZMipCount, const glm::mat4& previousHiZViewProjection,
     const glm::vec3& previousHiZEyeProjectedMeters, const std::optional<SDL_Rect>& viewport) noexcept {
     usedTwoPassHiZThisFrame_ = false;
     if (!readyForCurrentFrame_ || commandBuffer == nullptr) {
@@ -130,11 +129,10 @@ bool GpuTerrainMeshletRenderer::cullCameraPassOneAndShadows(
     }
     const bool enableHiZ = usePreviousFrameHiZ && hiZPyramidTexture != nullptr && hiZWidthPixels > 0U &&
                            hiZHeightPixels > 0U && hiZMipCount > 0U;
-    if (!recordGpuTerrainMeshletPassOneAndShadowCulls(
-            commandBuffer, pipelines_, resources_, nearestClampSampler_, surfaceUniforms, shadowPlan,
-            observerChartMeters, bandACutoutRadiusMeters, nearPlaneMeters, farPlaneMeters, enableHiZ, hiZPyramidTexture,
-            hiZWidthPixels, hiZHeightPixels, hiZMipCount, previousHiZViewProjection, previousHiZEyeProjectedMeters,
-            viewport)) {
+    if (!recordGpuTerrainMeshletPassOneCull(
+            commandBuffer, pipelines_, resources_, nearestClampSampler_, surfaceUniforms, observerChartMeters,
+            bandACutoutRadiusMeters, nearPlaneMeters, farPlaneMeters, enableHiZ, hiZPyramidTexture, hiZWidthPixels,
+            hiZHeightPixels, hiZMipCount, previousHiZViewProjection, previousHiZEyeProjectedMeters, viewport)) {
         return false;
     }
 
@@ -200,19 +198,6 @@ void GpuTerrainMeshletRenderer::drawVisibilityPassTwo(SDL_GPURenderPass* renderP
                                                bandACutoutRadiusMeters);
     lastDrawEncodeMilliseconds_ +=
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
-}
-
-void GpuTerrainMeshletRenderer::drawShadowCascade(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
-                                                  const world::PlanetSurfaceUniforms& cascadeUniforms,
-                                                  const glm::vec3& observerChartMeters,
-                                                  std::uint32_t cascadeIndex) const noexcept {
-    if (!readyForCurrentFrame_ || renderPass == nullptr || commandBuffer == nullptr ||
-        cascadeIndex >= gpuTerrainShadowCascadeCount) {
-        return;
-    }
-    recordGpuTerrainMeshletIndexedIndirectDraw(renderPass, commandBuffer, pipelines_.shadowDepthPipeline, resources_,
-                                               cascadeUniforms, gpuTerrainIndirectSlotShadowCascadeBase + cascadeIndex,
-                                               observerChartMeters, 0.0f);
 }
 
 void GpuTerrainMeshletRenderer::attachVisibilityChannelBindings(

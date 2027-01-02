@@ -42,11 +42,9 @@ void printHumanVerificationSummary(const derivean::application::planetTour::Plan
                  report.passed ? "PASS" : "FAIL");
     for (const TourStopVerificationReport& stopReport : report.stopReports) {
         const std::size_t stopNotANumber = stopReport.sceneHighDynamicRangeAudit.notANumberPixelCount +
-                                           stopReport.temporalAntialiasingAudit.notANumberPixelCount +
                                            stopReport.bloomMipZeroAudit.notANumberPixelCount;
-        const std::size_t stopInfinity = stopReport.sceneHighDynamicRangeAudit.infinityPixelCount +
-                                         stopReport.temporalAntialiasingAudit.infinityPixelCount +
-                                         stopReport.bloomMipZeroAudit.infinityPixelCount;
+        const std::size_t stopInfinity =
+            stopReport.sceneHighDynamicRangeAudit.infinityPixelCount + stopReport.bloomMipZeroAudit.infinityPixelCount;
         const auto cleanZero = [](double value, double threshold) noexcept {
             return (value == 0.0 || std::abs(value) < threshold) ? 0.0 : value;
         };

@@ -5,8 +5,8 @@
 
 namespace derivean::render::visibilityBuffer {
 
-// Shared 112-byte std140 camera ray basis, viewport geometry, and sub-pixel jitter uniform block consumed by
-// SyncVisibilityDepth, all per-channel Compute Visibility Resolve shaders, Band A SDF raymarching, 3D surfels, and
+// Shared 96-byte std140 camera ray basis and viewport geometry uniform block consumed by SyncVisibilityDepth,
+// all per-channel Compute Visibility Resolve shaders, Band A SDF raymarching, 3D surfels, and
 // DeferredFullscreen.vert.slang.
 struct alignas(16) VisibilityCameraFrameUniforms {
     // xyz: unit camera look vector in eye-relative chart coordinates, w: nearPlaneMeters.
@@ -21,11 +21,9 @@ struct alignas(16) VisibilityCameraFrameUniforms {
     glm::uvec4 targetAndViewportDimensions{0U, 0U, 0U, 0U};
     // x: viewportWidthPixels, y: viewportHeightPixels, z: reserved, w: reserved.
     glm::uvec4 viewportExtentAndReserved{0U, 0U, 0U, 0U};
-    // xy: sub-pixel Halton jitter in normalized device coordinates, zw: sub-pixel jitter in viewport pixels.
-    glm::vec4 subPixelJitterNormalizedDeviceAndPixels{0.0f, 0.0f, 0.0f, 0.0f};
 };
 
-static_assert(sizeof(VisibilityCameraFrameUniforms) == 112U);
+static_assert(sizeof(VisibilityCameraFrameUniforms) == 96U);
 static_assert(alignof(VisibilityCameraFrameUniforms) == 16U);
 
 } // namespace derivean::render::visibilityBuffer

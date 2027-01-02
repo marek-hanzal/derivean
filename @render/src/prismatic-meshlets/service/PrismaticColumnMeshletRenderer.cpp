@@ -1,6 +1,6 @@
-// Cohesive PrismaticColumnMeshletRenderer RAII service (280 lines): lazily allocates and dispatches the GPU
-// 5-7-sided procedural cooling column pool, shadow-cascade depth draws, Reverse-Z Visibility Channel 2 rasterization,
-// and analytical visibility compute resolve for Band A outcrops (zero GPU memory allocated on non-columnar worlds).
+// Cohesive PrismaticColumnMeshletRenderer RAII service (262 lines): lazily allocates and dispatches the GPU
+// 5-7-sided procedural cooling column pool, Reverse-Z Visibility Channel 2 rasterization, and analytical visibility
+// compute resolve for Band A outcrops (zero GPU memory allocated on non-columnar worlds).
 #include "prismatic-meshlets/service/PrismaticColumnMeshletRenderer.hpp"
 
 #include "device/fn/GpuCommandCounters.hpp"
@@ -257,24 +257,6 @@ void PrismaticColumnMeshletRenderer::drawVisibility(
     const SDL_GPUBufferBinding indexBinding{.buffer = bufferResources_.staticIndexBuffer, .offset = 0U};
     SDL_BindGPUIndexBuffer(visibilityRenderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
     device::drawGpuIndexedPrimitivesIndirect(visibilityRenderPass, bufferResources_.indirectCommandBuffer, 0U, 1U);
-}
-
-void PrismaticColumnMeshletRenderer::drawShadowCascade(SDL_GPURenderPass* shadowRenderPass,
-                                                       SDL_GPUCommandBuffer* commandBuffer,
-                                                       const world::PlanetSurfaceUniforms& passUniforms,
-                                                       std::uint32_t cascadeIndex) const noexcept {
-    // Cascades 0 & 1 cover close/mid Band A (0..180 m); skip distant cascades 2 & 3 where columns are sub-pixel.
-    if (!activeForCurrentFrame_ || cascadeIndex > 1U || shadowRenderPass == nullptr || commandBuffer == nullptr ||
-        pipelines_.shadowDepthPipeline == nullptr || bufferResources_.verticesBuffer == nullptr ||
-        bufferResources_.staticIndexBuffer == nullptr || bufferResources_.indirectCommandBuffer == nullptr) {
-        return;
-    }
-    SDL_BindGPUGraphicsPipeline(shadowRenderPass, pipelines_.shadowDepthPipeline);
-    SDL_BindGPUVertexStorageBuffers(shadowRenderPass, 0U, &bufferResources_.verticesBuffer, 1U);
-    SDL_PushGPUVertexUniformData(commandBuffer, 0U, &passUniforms, sizeof(passUniforms));
-    const SDL_GPUBufferBinding indexBinding{.buffer = bufferResources_.staticIndexBuffer, .offset = 0U};
-    SDL_BindGPUIndexBuffer(shadowRenderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
-    device::drawGpuIndexedPrimitivesIndirect(shadowRenderPass, bufferResources_.indirectCommandBuffer, 0U, 1U);
 }
 
 } // namespace derivean::render::prismaticMeshlets

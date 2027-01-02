@@ -29,7 +29,6 @@ nlohmann::json handleSandboxMoveSurfaceMcp(const nlohmann::json& arguments, cons
         "teleportLongitudeDegrees",
         "lightingPreset",
         "flashlightMode",
-        "temporalAntialiasingEnabled",
         "clayGeometryMode",
         "liveTimePlaying",
         "liveTimeStepSeconds",
@@ -139,14 +138,6 @@ nlohmann::json handleSandboxMoveSurfaceMcp(const nlohmann::json& arguments, cons
             return makeSandboxToolError("Unknown flashlightMode; expected off, pocket, searchlight, or flood.");
         }
         if (auto outcome = tools.world.setFlashlightMode(*parsed); !outcome) {
-            return makeSandboxToolError(outcome.error());
-        }
-    }
-    if (const auto antialiasing = readSandboxBoolean(arguments, "temporalAntialiasingEnabled", errorMessage);
-        !errorMessage.empty()) {
-        return makeSandboxToolError(errorMessage);
-    } else if (antialiasing) {
-        if (auto outcome = tools.world.setTemporalAntialiasingEnabled(*antialiasing); !outcome) {
             return makeSandboxToolError(outcome.error());
         }
     }

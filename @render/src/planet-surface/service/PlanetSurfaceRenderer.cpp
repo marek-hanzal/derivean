@@ -1,6 +1,6 @@
 // Cohesive RAII lifecycle, lazy GPU sub-renderer initialization, and frame submission coordinator for the planetary
-// surface renderer (255 lines; single owner orchestrating LiveMesoSurfaceTilePool, SparseSignedDistanceRenderer,
-// GpuTerrainMeshletRenderer, fluid, visibility, GI, TAA, and HDR bloom passes in strict dependency order).
+// surface renderer (250 lines; single owner orchestrating LiveMesoSurfaceTilePool, SparseSignedDistanceRenderer,
+// AdaptiveTerrainRenderer, fluid, visibility, and HDR bloom passes in strict dependency order).
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
@@ -34,11 +34,7 @@ void PlanetSurfaceRenderer::releaseSurfaceResources() noexcept {
     adaptiveTerrainRenderer_.release();
     sparseSignedDistanceRenderer_.release();
     liveMesoSurfaceTilePool_.shutdown();
-    sdfGlobalIlluminationRenderer_.release();
-    temporalAntialiasingRenderer_.release();
     visibilityBufferRenderer_.release();
-    screenSpaceOcclusion_.release();
-    cascadeShadowRenderer_.release();
     surfaceClipmap_.release();
     surfaceResourcesInitialized_ = false;
 }
@@ -87,10 +83,7 @@ bool PlanetSurfaceRenderer::ensureSurfaceResourcesInitialized() {
     const device::GraphicsDevice& graphicsDevice = *graphicsDevice_;
     std::string liveMesoErrorMessage;
     if (!skyRenderer_.initialize(graphicsDevice) || !surfaceClipmap_.initialize(graphicsDevice) ||
-        !cascadeShadowRenderer_.initialize(graphicsDevice) || !screenSpaceOcclusion_.initialize(graphicsDevice) ||
         !visibilityBufferRenderer_.initialize(graphicsDevice) ||
-        !temporalAntialiasingRenderer_.initialize(graphicsDevice) ||
-        !sdfGlobalIlluminationRenderer_.initialize(graphicsDevice) ||
         !liveMesoSurfaceTilePool_.initialize(device_, liveMesoErrorMessage) ||
         !sparseSignedDistanceRenderer_.initialize(graphicsDevice) ||
         !adaptiveTerrainRenderer_.initialize(graphicsDevice) ||
@@ -189,7 +182,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         return false;
     }
 
-    // 4. Record shadows, 2-pass Hi-Z visibility, Band A SDF raymarch, Final Hi-Z, GTAO, resolve, deferred & water!
+    // 4. Record visibility, Hi-Z build, visibility resolve, deferred surface shading, translucent fluid, and bloom.
     const PlanetSurfacePassInputs passInputs{
         .graphicsDevice = graphicsDevice_,
         .commandBuffer = commands,
@@ -211,12 +204,8 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .sparseSignedDistanceRenderer = &sparseSignedDistanceRenderer_,
         .liveMesoTilePoolBindings = liveMesoBindings,
         .proceduralPbrTextureCache = &proceduralPbrTextureCache_,
-        .sdfGlobalIlluminationRenderer = &sdfGlobalIlluminationRenderer_,
         .volumetricPlumeRenderer = &volumetricPlumeRenderer_,
-        .cascadeShadowRenderer = &cascadeShadowRenderer_,
-        .screenSpaceOcclusion = &screenSpaceOcclusion_,
         .visibilityBufferRenderer = &visibilityBufferRenderer_,
-        .temporalAntialiasingRenderer = &temporalAntialiasingRenderer_,
         .hdrBloomPostProcess = &hdrBloom_,
         .preparedFrame = &preparedFrame,
         .relief = relief,
@@ -255,10 +244,7 @@ void PlanetSurfaceRenderer::finishSubmission(bool wasSubmitted) noexcept {
     oceanWaveFieldTextures_.finishSubmission(wasSubmitted);
     atmosphereLookupTextures_.finishSubmission(wasSubmitted);
     dynamicVoxelRenderer_.finishSubmission(wasSubmitted);
-    cascadeShadowRenderer_.finishSubmission(wasSubmitted);
     visibilityBufferRenderer_.finishSubmission(wasSubmitted);
-    sdfGlobalIlluminationRenderer_.finishSubmission(wasSubmitted);
-    temporalAntialiasingRenderer_.finishSubmission(wasSubmitted);
 }
 
 } // namespace derivean::render::world

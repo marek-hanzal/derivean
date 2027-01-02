@@ -8,20 +8,18 @@
 #include <cmath>
 #include <cstdint>
 #include <glm/geometric.hpp>
-#include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 #include <optional>
 
 namespace derivean::render::visibilityBuffer {
 
 // Computes the eye-relative perspective ray basis matching glm::lookAt(0, view.look, viewUp) and
-// computeReversedZProjectionMatrix(verticalFieldOfViewRadians, aspectRatio, nearPlaneMeters, farPlaneMeters),
-// optionally carrying exact sub-pixel Halton jitter synchronized with jittered hardware rasterization.
+// computeReversedZProjectionMatrix(verticalFieldOfViewRadians, aspectRatio, nearPlaneMeters, farPlaneMeters).
 [[nodiscard]] inline VisibilityCameraFrameUniforms buildVisibilityCameraFrameUniforms(
     const engine::surfaceExplorer::SurfaceExplorerView& explorerView, const glm::dvec3& cameraViewUp,
     float verticalFieldOfViewRadians, float aspectRatio, float nearPlaneMeters, float farPlaneMeters,
-    std::uint32_t targetWidthPixels, std::uint32_t targetHeightPixels, const std::optional<SDL_Rect>& viewport,
-    glm::vec2 subPixelJitterNormalizedDevice = {0.0f, 0.0f}, glm::vec2 subPixelJitterPixels = {0.0f, 0.0f}) noexcept {
+    std::uint32_t targetWidthPixels, std::uint32_t targetHeightPixels,
+    const std::optional<SDL_Rect>& viewport) noexcept {
     const glm::vec3 viewLookUnit = glm::normalize(glm::vec3(explorerView.look));
     const glm::vec3 viewRightUnit = glm::normalize(glm::cross(viewLookUnit, glm::vec3(cameraViewUp)));
     const glm::vec3 viewTrueUpUnit = glm::cross(viewRightUnit, viewLookUnit);
@@ -63,13 +61,6 @@ namespace derivean::render::visibilityBuffer {
                 viewportHeightPixels,
                 0U,
                 0U,
-            },
-        .subPixelJitterNormalizedDeviceAndPixels =
-            {
-                subPixelJitterNormalizedDevice.x,
-                subPixelJitterNormalizedDevice.y,
-                subPixelJitterPixels.x,
-                subPixelJitterPixels.y,
             },
     };
 }

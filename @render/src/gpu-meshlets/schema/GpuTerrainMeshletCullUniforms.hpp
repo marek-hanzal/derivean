@@ -16,9 +16,9 @@ struct alignas(16) GpuTerrainMeshletCullUniforms {
     glm::vec4 eyeProjectedMetersAndRadius{0.0f, 0.0f, 0.0f, 6'371'000.0f};
     // xyz = currentEyeProjectedMeters - hiZEyeProjectedMeters, w = bandACutoutRadiusMeters.
     glm::vec4 hiZEyeDeltaAndBandACutout{0.0f, 0.0f, 0.0f, 0.0f};
-    // xyz = observerChartMeters, w = isShadowPass (> 0.5).
-    glm::vec4 observerChartAndShadowFlag{0.0f, 0.0f, 0.0f, 0.0f};
-    // x = hiZWidth, y = hiZHeight, z = hiZMipCount, w = cullPassMode (0..3).
+    // xyz = observerChartMeters, w = reserved.
+    glm::vec4 observerChartAndReserved{0.0f, 0.0f, 0.0f, 0.0f};
+    // x = hiZWidth, y = hiZHeight, z = hiZMipCount, w = cullPassMode (0..2).
     glm::uvec4 hiZDimensionsAndMode{1U, 1U, 1U, 0U};
     // x = totalMeshletCount, y = visibleListBaseOffset, z = indirectCommandSlot, w = indicesPerMeshlet.
     glm::uvec4 bufferOffsetsAndCounts{gpuTerrainMeshletTotalCount, 0U, 0U, gpuTerrainMeshletTotalIndexCount};

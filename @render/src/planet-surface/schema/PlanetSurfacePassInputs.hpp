@@ -37,16 +37,8 @@ namespace proceduralPbrCache {
 class ProceduralPbrTextureCache;
 }
 
-namespace sdfGlobalIllumination {
-class SdfGlobalIlluminationRenderer;
-}
-
 namespace sparseSdf {
 class SparseSignedDistanceRenderer;
-}
-
-namespace temporalAntialiasing {
-class TemporalAntialiasingRenderer;
 }
 
 namespace visibilityBuffer {
@@ -56,14 +48,12 @@ class VisibilityBufferRenderer;
 namespace world {
 
 class AtmosphereLookupTextures;
-class CascadeShadowRenderer;
 class DynamicSurfaceVoxelRenderer;
 class HdrBloomPostProcess;
 class OceanWaveFieldTextures;
 class PlanetSurfaceSkyRenderer;
 struct PlanetSurfaceDrawOptions;
 struct PlanetSurfacePreparedFrame;
-class ScreenSpaceAmbientOcclusion;
 class SpaceSkyTextures;
 class SurfaceLightingClipmap;
 class VolumetricCloudNoiseTextures;
@@ -92,12 +82,8 @@ struct PlanetSurfacePassInputs {
     sparseSdf::SparseSignedDistanceRenderer* sparseSignedDistanceRenderer = nullptr;
     terrain::meso_evolution::LiveMesoSurfaceTilePoolBindings liveMesoTilePoolBindings{};
     const proceduralPbrCache::ProceduralPbrTextureCache* proceduralPbrTextureCache = nullptr;
-    sdfGlobalIllumination::SdfGlobalIlluminationRenderer* sdfGlobalIlluminationRenderer = nullptr;
     const VolumetricPlumeRenderer* volumetricPlumeRenderer = nullptr;
-    CascadeShadowRenderer* cascadeShadowRenderer = nullptr;
-    ScreenSpaceAmbientOcclusion* screenSpaceOcclusion = nullptr;
     visibilityBuffer::VisibilityBufferRenderer* visibilityBufferRenderer = nullptr;
-    temporalAntialiasing::TemporalAntialiasingRenderer* temporalAntialiasingRenderer = nullptr;
     HdrBloomPostProcess* hdrBloomPostProcess = nullptr;
     const PlanetSurfacePreparedFrame* preparedFrame = nullptr;
     const engine::surfaceExplorer::SurfaceRelief* relief = nullptr;

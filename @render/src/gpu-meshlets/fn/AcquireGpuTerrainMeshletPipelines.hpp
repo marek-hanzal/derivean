@@ -1,7 +1,5 @@
 #pragma once
 
-#include "cascade-shadows/fn/AcquireDepthOnlySurfacePipeline.hpp"
-#include "cascade-shadows/schema/SurfaceDepthPassMode.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "planet-surface/fn/AcquireSurfaceDepthGraphicsPipeline.hpp"
 #include "visibility-buffer/constant/VisibilityBufferConstants.hpp"
@@ -16,12 +14,11 @@ struct GpuTerrainMeshletPipelineSet {
     SDL_GPUComputePipeline* cullMeshletsPipeline = nullptr;
     SDL_GPUGraphicsPipeline* visibilityPipeline = nullptr;
     SDL_GPUGraphicsPipeline* visibilityNoCutoutPipeline = nullptr;
-    SDL_GPUGraphicsPipeline* shadowDepthPipeline = nullptr;
 
     [[nodiscard]] bool isComplete() const noexcept {
         return buildMeshletsPipeline != nullptr && resetIndirectPipeline != nullptr &&
                cullMeshletsPipeline != nullptr && visibilityPipeline != nullptr &&
-               visibilityNoCutoutPipeline != nullptr && shadowDepthPipeline != nullptr;
+               visibilityNoCutoutPipeline != nullptr;
     }
 };
 
@@ -79,17 +76,6 @@ struct GpuTerrainMeshletPipelineSet {
         graphicsDevice, "gpu-terrain-meshlet-visibility-no-cutout", visibilityBuffer::visibilityPayloadTextureFormat,
         visibilityVertexSpecification, visibilityNoCutoutFragmentSpecification, true, SDL_GPU_COMPAREOP_GREATER,
         SDL_GPU_CULLMODE_BACK);
-
-    constexpr device::ShaderLoadSpecification shadowVertexSpecification{
-        .resourcePath = "shader/gpu-meshlets/GpuTerrainMeshletDepthOnly.vert",
-        .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
-        .storageBufferCount = 2U,
-        .uniformBufferCount = 2U,
-    };
-    pipelines.shadowDepthPipeline =
-        world::acquireDepthOnlySurfacePipeline(graphicsDevice, "gpu-terrain-meshlet-shadow", shadowVertexSpecification,
-                                               world::SurfaceDepthPassMode::ShadowCascade, SDL_GPU_CULLMODE_BACK,
-                                               "shader/planet-surface/SurfaceDepthOnly.frag");
     return pipelines;
 }
 

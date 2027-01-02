@@ -96,7 +96,6 @@ nlohmann::json describeSandboxState(const SandboxMcpTools& tools) {
           astronomy.planet.sunDirectionUnit.coordinateZ}},
         {"solarElevationDegrees", world.solarElevationDegrees()},
         {"flashlightMode", std::string{render::world::surfaceFlashlightModeIdentifier(world.flashlightMode())}},
-        {"temporalAntialiasingEnabled", world.temporalAntialiasingEnabled()},
         {"clayGeometryMode", world.clayGeometryMode()},
         {"liveTimePlaying", world.liveTimePlaying()},
         {"localElapsedSeconds", world.localElapsedSeconds()},

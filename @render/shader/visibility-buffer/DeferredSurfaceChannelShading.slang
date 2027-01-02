@@ -76,7 +76,7 @@ ResolvedTerrainMatterInputs unpackResolvedTerrainMatterInputs(ResolvedSurfaceSam
 float3 evaluateDeferredThreeDimensionalSurfelRadiance(
     ResolvedSurfaceSample sample, float3 surfaceNormalUnit, float3 viewDirectionUnit, float3 sunDirectionUnit,
     float3 directSolarIrradianceOverPi, float3 moonDirectionUnit, float3 directMoonIrradianceOverPi,
-    float3 diffuseSkyAndBounceIrradiance, SurfaceFlashlightLightSample flashlightSample, float screenSpaceOcclusion,
+    float3 diffuseSkyAndBounceIrradiance, SurfaceFlashlightLightSample flashlightSample, float ambientOcclusion,
     out float emissionTemperatureKelvinOut
 ) {
     float3 resolvedAlbedoRgb = float3(0.0, 0.0, 0.0);
@@ -95,10 +95,10 @@ float3 evaluateDeferredThreeDimensionalSurfelRadiance(
     const float vegetationVelvetWeight =
         isVegetationTuft ? lerp(0.18, 0.88, smoothstep(0.12, 0.72, surfelHeightFraction)) : 0.0;
 
-    const float effectiveScreenOcclusion =
-        isVegetationTuft ? lerp(1.0, screenSpaceOcclusion, 0.50) : screenSpaceOcclusion;
+    const float effectiveAmbientOcclusion =
+        isVegetationTuft ? lerp(1.0, ambientOcclusion, 0.50) : ambientOcclusion;
     const float combinedIndirectOcclusion =
-        saturate(localOcclusion * cavityAmbientOcclusion * effectiveScreenOcclusion);
+        saturate(localOcclusion * cavityAmbientOcclusion * effectiveAmbientOcclusion);
     const float4 opticalChannels = float4(resolvedRoughness, surfaceWetness, isVegetationTuft ? 0.0 : 0.72, 0.0);
 
     float3 reflectedRadiance = evaluateDielectricSolidSurfaceRadiance(
@@ -140,7 +140,7 @@ float3 evaluateDeferredDynamicVoxelRadiance(
     ResolvedSurfaceSample sample, float3 surfaceNormalUnit, float3 viewDirectionUnit, float3 sunDirectionUnit,
     float3 directSolarIrradianceOverPi, float3 moonDirectionUnit, float3 directMoonIrradianceOverPi,
     float lunarIrradianceScale, float3 skyDomeIrradiance, SurfaceFlashlightLightSample flashlightSample,
-    float screenSpaceOcclusion, out float3 directEmissionRadianceOut
+    float ambientOcclusion, out float3 directEmissionRadianceOut
 ) {
     float3 rockAlbedo = float3(0.0, 0.0, 0.0);
     float unusedOcclusion = 1.0;
@@ -171,8 +171,8 @@ float3 evaluateDeferredDynamicVoxelRadiance(
     const float normalDotView = saturate(dot(surfaceNormalUnit, viewDirectionUnit));
     const float roughFresnelView =
         evaluateDielectricRoughFresnel(normalDotView, rockPerceptualRoughness, rockNormalReflectance);
-    const float skySheenWeight = roughFresnelView * (1.0 - rockPerceptualRoughness) * 0.25 * screenSpaceOcclusion;
-    const float3 occludedSkyDomeIrradiance = skyDomeIrradiance * screenSpaceOcclusion;
+    const float skySheenWeight = roughFresnelView * (1.0 - rockPerceptualRoughness) * 0.25 * ambientOcclusion;
+    const float3 occludedSkyDomeIrradiance = skyDomeIrradiance * ambientOcclusion;
     const float temperatureKelvin = f16tof32(sample.word0.w & 0xFFFFu);
     directEmissionRadianceOut = computePhysicalBlackbodyLinearColor(temperatureKelvin) * referenceSilicateThermalEmissivity;
     return (1.0 - skySheenWeight) * rockAlbedo * (occludedSkyDomeIrradiance + directDiffuseIrradiance) +

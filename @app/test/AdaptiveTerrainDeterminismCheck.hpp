@@ -64,7 +64,6 @@ namespace derivean::application::test {
 
     render::world::PlanetSurfaceDrawOptions drawOptions = makeClearDaylightDrawOptions();
     drawOptions.allowProgressiveChunkStreaming = false;
-    drawOptions.temporalAntialiasingEnabled = false;
     const render::world::SpaceSkyLayout skyLayout = makeDirectionalSunSkyLayout({0.55, 0.65, 0.52});
 
     const auto frameOne = renderSurfaceAtResolution(graphicsDevice, rendererOne, skyTextures, steepExplorer,

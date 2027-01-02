@@ -1,6 +1,5 @@
 #pragma once
 
-#include "cascade-shadows/schema/CascadeShadowFramePlan.hpp"
 #include "gpu-meshlets/constant/GpuTerrainMeshletConstants.hpp"
 #include "gpu-meshlets/fn/AcquireGpuTerrainMeshletPipelines.hpp"
 #include "gpu-meshlets/fn/GpuTerrainMeshletBufferResources.hpp"
@@ -32,7 +31,7 @@ namespace gpuMeshlets {
 // synthesizes curved vertices, 2:1 outer edge stitching, skirts, bounding spheres, and backface cones strictly on GPU
 // from the shared ColumnContextClipmap, performs 2-pass Reversed-Z Hi-Z + Frustum + Backface Cone + Band A Cutout
 // compute culling, and emits EXACTLY ONE SDL_DrawGPUIndexedPrimitivesIndirect(..., draw_count=1, first_instance=0)
-// per pass into the Unified Visibility Buffer and 4-cascade CascadeShadowRenderer.
+// per pass into the Unified Visibility Buffer.
 class GpuTerrainMeshletRenderer final {
   public:
     GpuTerrainMeshletRenderer() = default;
@@ -50,12 +49,11 @@ class GpuTerrainMeshletRenderer final {
         const world::SurfaceFrameIdentity& frameIdentity, std::uint32_t dirtyClipmapRingMask,
         const terrain::meso_evolution::LiveMesoSurfaceTilePoolBindings& liveMesoBindings) noexcept;
 
-    [[nodiscard]] bool cullCameraPassOneAndShadows(
+    [[nodiscard]] bool cullCameraPassOne(
         SDL_GPUCommandBuffer* commandBuffer, const world::PlanetSurfaceUniforms& surfaceUniforms,
-        const world::CascadeShadowFramePlan& shadowPlan, const glm::vec3& observerChartMeters,
-        float bandACutoutRadiusMeters, float nearPlaneMeters, float farPlaneMeters, bool usePreviousFrameHiZ,
-        SDL_GPUTexture* hiZPyramidTexture, std::uint32_t hiZWidthPixels, std::uint32_t hiZHeightPixels,
-        std::uint32_t hiZMipCount, const glm::mat4& previousHiZViewProjection,
+        const glm::vec3& observerChartMeters, float bandACutoutRadiusMeters, float nearPlaneMeters,
+        float farPlaneMeters, bool usePreviousFrameHiZ, SDL_GPUTexture* hiZPyramidTexture, std::uint32_t hiZWidthPixels,
+        std::uint32_t hiZHeightPixels, std::uint32_t hiZMipCount, const glm::mat4& previousHiZViewProjection,
         const glm::vec3& previousHiZEyeProjectedMeters, const std::optional<SDL_Rect>& viewport) noexcept;
 
     [[nodiscard]] bool cullCameraPassTwoDisoccluded(
@@ -71,10 +69,6 @@ class GpuTerrainMeshletRenderer final {
     void drawVisibilityPassTwo(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
                                const world::PlanetSurfaceUniforms& surfaceUniforms,
                                const glm::vec3& observerChartMeters, float bandACutoutRadiusMeters) const noexcept;
-
-    void drawShadowCascade(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
-                           const world::PlanetSurfaceUniforms& cascadeUniforms, const glm::vec3& observerChartMeters,
-                           std::uint32_t cascadeIndex) const noexcept;
 
     void attachVisibilityChannelBindings(visibilityBuffer::VisibilityChannelBindings& channelBindingsInOut,
                                          SDL_GPUBuffer* columnContextClipmapBuffer, SDL_GPUBuffer* stackRecipesBuffer,

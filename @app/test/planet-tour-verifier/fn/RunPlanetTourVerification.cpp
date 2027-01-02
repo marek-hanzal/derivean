@@ -141,10 +141,8 @@ std::expected<PlanetTourVerificationReport, std::string> runPlanetTourVerificati
             capturedTileSurfaces.push_back(std::move(tileSurface));
 
             report.totalHighDynamicRangeNotANumberPixels += stopReport.sceneHighDynamicRangeAudit.notANumberPixelCount +
-                                                            stopReport.temporalAntialiasingAudit.notANumberPixelCount +
                                                             stopReport.bloomMipZeroAudit.notANumberPixelCount;
             report.totalHighDynamicRangeInfinityPixels += stopReport.sceneHighDynamicRangeAudit.infinityPixelCount +
-                                                          stopReport.temporalAntialiasingAudit.infinityPixelCount +
                                                           stopReport.bloomMipZeroAudit.infinityPixelCount;
             if (!stopReport.joltProbe.passed()) {
                 ++report.totalJoltFallThroughCount;

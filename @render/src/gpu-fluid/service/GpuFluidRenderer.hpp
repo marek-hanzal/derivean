@@ -1,6 +1,5 @@
 #pragma once
 
-#include "cascade-shadows/schema/CascadeShadowFramePlan.hpp"
 #include "gpu-fluid/constant/GpuFluidConstants.hpp"
 #include "gpu-fluid/fn/AcquireGpuFluidPipelines.hpp"
 #include "gpu-fluid/fn/GpuFluidBufferResources.hpp"
@@ -50,10 +49,9 @@ class GpuFluidRenderer final {
                                             const world::SurfaceFrameIdentity& frameIdentity,
                                             std::uint32_t dirtyClipmapRingMask) noexcept;
 
-    [[nodiscard]] bool cullOpaqueAndShadowFluid(SDL_GPUCommandBuffer* commandBuffer,
-                                                const world::PlanetSurfaceUniforms& surfaceUniforms,
-                                                const world::CascadeShadowFramePlan& shadowPlan, float nearPlaneMeters,
-                                                float farPlaneMeters) noexcept;
+    [[nodiscard]] bool cullOpaqueFluid(SDL_GPUCommandBuffer* commandBuffer,
+                                       const world::PlanetSurfaceUniforms& surfaceUniforms, float nearPlaneMeters,
+                                       float farPlaneMeters) noexcept;
 
     [[nodiscard]] bool cullTranslucentFluidAgainstHiZ(
         SDL_GPUCommandBuffer* commandBuffer, const world::PlanetSurfaceUniforms& surfaceUniforms, float nearPlaneMeters,
@@ -63,10 +61,6 @@ class GpuFluidRenderer final {
     void drawOpaqueVisibility(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
                               const world::PlanetSurfaceUniforms& surfaceUniforms,
                               SDL_GPUBuffer* staticMeshletIndexBuffer) const noexcept;
-
-    void drawOpaqueShadowCascade(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
-                                 const world::PlanetSurfaceUniforms& cascadeUniforms,
-                                 SDL_GPUBuffer* staticMeshletIndexBuffer, std::uint32_t cascadeIndex) const noexcept;
 
     void attachOpaqueVisibilityChannelBindings(visibilityBuffer::VisibilityChannelBindings& channelBindingsInOut,
                                                SDL_GPUBuffer* staticMeshletIndexBuffer) const noexcept;

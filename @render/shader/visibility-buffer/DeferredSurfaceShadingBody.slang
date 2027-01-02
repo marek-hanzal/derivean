@@ -1,7 +1,7 @@
-// Cohesive Fullscreen Deferred Surface Shading Body (259 lines; shared across Clay, FastFroxel, and FullAnalytical
+// Cohesive Fullscreen Deferred Surface Shading Body (238 lines; shared across Clay, FastFroxel, and FullAnalytical
 // PSOs to keep lighting, exposure, and aerial perspective bit-consistent across visibility channels).
-// Evaluates PBR, triplanar microstructure, weathering, capillary wetness, macro/SDF shadows, clipmap GI bounce,
-// GTAO, and froxel aerial perspective EXACTLY ONCE per visible opaque pixel and exports reversed-Z depth via SV_Depth.
+// Evaluates PBR, triplanar microstructure, weathering, capillary wetness, clipmap/SDF shadows, clipmap bounce,
+// and froxel aerial perspective EXACTLY ONCE per visible opaque pixel and exports reversed-Z depth via SV_Depth.
 #pragma once
 
 #include "procedural-pbr-cache/ProceduralPbrCacheTypes.slang"
@@ -13,52 +13,33 @@
 #endif
 #include "visibility-buffer/DeferredSurfaceLightingSetup.slang"
 
-#ifdef DERIVEAN_DEFERRED_FAST_FROXEL_ONLY
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<PlanetSurfaceUniforms> uniforms : register(b0, space3);
 ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms : register(b1, space3);
-ConstantBuffer<CascadeShadowShaderUniforms> cascadeShadowUniforms : register(b2, space3);
-ConstantBuffer<ProceduralPbrCacheUniforms> proceduralPbrCacheUniforms : register(b3, space3);
-ByteAddressBuffer visibilityDepthBuffer : register(t14, space2);
-ByteAddressBuffer resolvedSurfaceBuffer : register(t15, space2);
-ByteAddressBuffer sparseSdfGridStateBuffer : register(t16, space2);
+ConstantBuffer<ProceduralPbrCacheUniforms> proceduralPbrCacheUniforms : register(b2, space3);
+ByteAddressBuffer visibilityDepthBuffer : register(t11, space2);
+ByteAddressBuffer resolvedSurfaceBuffer : register(t12, space2);
+ByteAddressBuffer sparseSdfGridStateBuffer : register(t13, space2);
 #else
 [[vk::binding(0, 3)]] ConstantBuffer<PlanetSurfaceUniforms> uniforms;
 [[vk::binding(1, 3)]] ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms;
-[[vk::binding(2, 3)]] ConstantBuffer<CascadeShadowShaderUniforms> cascadeShadowUniforms;
-[[vk::binding(3, 3)]] ConstantBuffer<ProceduralPbrCacheUniforms> proceduralPbrCacheUniforms;
-[[vk::binding(14, 2)]] StructuredBuffer<uint> visibilityDepthBuffer;
-[[vk::binding(15, 2)]] StructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer;
-[[vk::binding(16, 2)]] StructuredBuffer<SparseSdfGridUniforms> sparseSdfGridStateBuffer;
+[[vk::binding(2, 3)]] ConstantBuffer<ProceduralPbrCacheUniforms> proceduralPbrCacheUniforms;
+[[vk::binding(11, 2)]] StructuredBuffer<uint> visibilityDepthBuffer;
+[[vk::binding(12, 2)]] StructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer;
+[[vk::binding(13, 2)]] StructuredBuffer<SparseSdfGridUniforms> sparseSdfGridStateBuffer;
 #endif
-#else
-#include "planet-surface/SurfaceFragmentUniformBindings.slang"
 
+#ifndef DERIVEAN_DEFERRED_FAST_FROXEL_ONLY
 [[vk::binding(3, 2)]] Sampler3D volumetricCloudShapeTexture : register(t3, space2) : register(s3, space2);
 [[vk::binding(4, 2)]] Sampler3D volumetricCloudDetailTexture : register(t4, space2) : register(s4, space2);
-
-#ifdef DERIVEAN_DXIL
-ConstantBuffer<ProceduralPbrCacheUniforms> proceduralPbrCacheUniforms : register(b3, space3);
-ByteAddressBuffer visibilityDepthBuffer : register(t14, space2);
-ByteAddressBuffer resolvedSurfaceBuffer : register(t15, space2);
-ByteAddressBuffer sparseSdfGridStateBuffer : register(t16, space2);
-#else
-[[vk::binding(3, 3)]] ConstantBuffer<ProceduralPbrCacheUniforms> proceduralPbrCacheUniforms;
-[[vk::binding(14, 2)]] StructuredBuffer<uint> visibilityDepthBuffer;
-[[vk::binding(15, 2)]] StructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer;
-[[vk::binding(16, 2)]] StructuredBuffer<SparseSdfGridUniforms> sparseSdfGridStateBuffer;
-#endif
 #endif
 
 [[vk::binding(5, 2)]] Sampler3D aerialPerspectiveInscatterTexture : register(t5, space2) : register(s5, space2);
 [[vk::binding(6, 2)]] Sampler3D aerialPerspectiveOpticalDepthTexture : register(t6, space2) : register(s6, space2);
 [[vk::binding(7, 2)]] Sampler2D atmosphereDirectTransmittanceTexture : register(t7, space2) : register(s7, space2);
-[[vk::binding(8, 2)]] Sampler2DArray cascadeShadowDepthArray : register(t8, space2) : register(s8, space2);
-[[vk::binding(9, 2)]] Sampler2D screenSpaceAmbientOcclusionTexture : register(t9, space2) : register(s9, space2);
-[[vk::binding(10, 2)]] Sampler2D sdfGlobalIlluminationTexture : register(t10, space2) : register(s10, space2);
-[[vk::binding(11, 2)]] Sampler2DArray proceduralPbrAlbedoHeightArray : register(t11, space2) : register(s11, space2);
-[[vk::binding(12, 2)]] Sampler2DArray proceduralPbrNormalRoughnessOcclusionArray : register(t12, space2) : register(s12, space2);
-[[vk::binding(13, 2)]] Texture3D<uint> sparseSdfIndirectionClipmap : register(t13, space2);
+[[vk::binding(8, 2)]] Sampler2DArray proceduralPbrAlbedoHeightArray : register(t8, space2) : register(s8, space2);
+[[vk::binding(9, 2)]] Sampler2DArray proceduralPbrNormalRoughnessOcclusionArray : register(t9, space2) : register(s9, space2);
+[[vk::binding(10, 2)]] Texture3D<uint> sparseSdfIndirectionClipmap : register(t10, space2);
 
 #ifndef DERIVEAN_DEFERRED_CLAY_ONLY
 #include "visibility-buffer/DeferredTerrainMatterShading.slang"
@@ -150,12 +131,10 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
     const float precomputedConeOcclusion =
         hasPackedConeLighting ? (1.0 - float((sample.word1.z >> 24u) & 0xFFu) * (1.0 / 255.0)) : 1.0;
     const DeferredSurfaceLightingContext lighting = evaluateDeferredSurfaceLightingContext(
-        uniforms, atmosphereLookupUniforms, cascadeShadowUniforms, sparseSdfBandAActive, precomputedConeShadow,
-        precomputedConeOcclusion, atmosphereDirectTransmittanceTexture, cascadeShadowDepthArray,
-        screenSpaceAmbientOcclusionTexture, sdfGlobalIlluminationTexture, channelIdentifier, isThreeDimensionalSurfel,
-        isDynamicVoxel, isVegetationTuft, input.clipPosition.xy, surfacePointMeters, surfaceOffsetFromEyeMeters,
-        surfaceRadiusMeters, planetRadiusMeters, radialUpUnit, planetCenteredPosition, surfaceNormalUnit,
-        materialCoordinatesMeters, eyeDistanceMeters);
+        uniforms, atmosphereLookupUniforms, sparseSdfBandAActive, precomputedConeShadow, precomputedConeOcclusion,
+        atmosphereDirectTransmittanceTexture, isDynamicVoxel, isVegetationTuft, surfacePointMeters,
+        surfaceOffsetFromEyeMeters, surfaceRadiusMeters, planetRadiusMeters, radialUpUnit, planetCenteredPosition,
+        surfaceNormalUnit, materialCoordinatesMeters, eyeDistanceMeters);
 
     float3 reflectedRadiance = float3(0.0, 0.0, 0.0);
     float3 directEmissionRadiance = float3(0.0, 0.0, 0.0);
@@ -168,7 +147,7 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
             unpackGamma2AlbedoAndOcclusionUnorm8x4(sample.word0.y, unusedAlbedoRgb, bakedOcclusion);
         }
         const float combinedIndirectOcclusion =
-            saturate(min(saturate(bakedOcclusion), lighting.screenSpaceOcclusion));
+            saturate(min(saturate(bakedOcclusion), lighting.ambientOcclusion));
         reflectedRadiance = evaluateClayGeometrySolidSurfaceRadiance(
             surfaceNormalUnit, viewDirectionUnit, lighting.diffuseSkyAndBounceIrradiance, lighting.sunDirectionUnit,
             lighting.directSolarIrradianceOverPi, lighting.moonDirectionUnit, lighting.directMoonIrradianceOverPi,
@@ -180,14 +159,14 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
         reflectedRadiance = evaluateDeferredThreeDimensionalSurfelRadiance(
             sample, surfaceNormalUnit, viewDirectionUnit, lighting.sunDirectionUnit,
             lighting.directSolarIrradianceOverPi, lighting.moonDirectionUnit, lighting.directMoonIrradianceOverPi,
-            lighting.diffuseSkyAndBounceIrradiance, lighting.flashlightSample, lighting.screenSpaceOcclusion,
+            lighting.diffuseSkyAndBounceIrradiance, lighting.flashlightSample, lighting.ambientOcclusion,
             resolvedEmissionTemperatureKelvin);
     } else if (isDynamicVoxel) {
         reflectedRadiance = evaluateDeferredDynamicVoxelRadiance(
             sample, surfaceNormalUnit, viewDirectionUnit, lighting.sunDirectionUnit,
             lighting.directSolarIrradianceOverPi, lighting.moonDirectionUnit, lighting.directMoonIrradianceOverPi,
             lighting.lunarIrradianceScale, lighting.diffuseSkyAndBounceIrradiance, lighting.flashlightSample,
-            lighting.screenSpaceOcclusion, directEmissionRadiance);
+            lighting.ambientOcclusion, directEmissionRadiance);
         useDirectEmissionRadiance = true;
 #ifndef DERIVEAN_DEFERRED_FAST_FROXEL_ONLY
     } else if (channelIdentifier == visibilityChannelOpaqueFluid) {
@@ -195,7 +174,7 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
             sample, uniforms, materialCoordinatesMeters, surfaceNormalUnit, viewDirectionUnit,
             lighting.sunDirectionUnit, lighting.directSolarIrradianceOverPi, lighting.moonDirectionUnit,
             lighting.directMoonIrradianceOverPi, lighting.diffuseSkyAndBounceIrradiance, lighting.flashlightSample,
-            eyeDistanceMeters, lighting.screenSpaceOcclusion, resolvedEmissionTemperatureKelvin);
+            eyeDistanceMeters, lighting.ambientOcclusion, resolvedEmissionTemperatureKelvin);
 #endif
     } else {
         const bool isBandBGpuMeshlet = channelIdentifier == visibilityChannelGpuTerrainMeshlet;
@@ -203,7 +182,7 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
             sample, uniforms, materialCoordinatesMeters, surfaceNormalUnit, radialUpUnit, viewDirectionUnit,
             lighting.sunDirectionUnit, lighting.directSolarIrradianceOverPi, lighting.moonDirectionUnit,
             lighting.directMoonIrradianceOverPi, lighting.diffuseSkyAndBounceIrradiance, lighting.flashlightSample,
-            eyeDistanceMeters, lighting.screenSpaceOcclusion, isBandBGpuMeshlet, resolvedEmissionTemperatureKelvin);
+            eyeDistanceMeters, lighting.ambientOcclusion, isBandBGpuMeshlet, resolvedEmissionTemperatureKelvin);
     }
 #endif
 

@@ -1,6 +1,5 @@
 #pragma once
 
-#include "cascade-shadows/schema/CascadeShadowShaderUniforms.hpp"
 #include "planet-surface/schema/AtmosphereLookupUniforms.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
 #include "planet-surface/schema/SurfaceFrameIdentity.hpp"
@@ -31,18 +30,12 @@ namespace proceduralPbrCache {
 class ProceduralPbrTextureCache;
 } // namespace proceduralPbrCache
 
-namespace sdfGlobalIllumination {
-class SdfGlobalIlluminationRenderer;
-} // namespace sdfGlobalIllumination
-
 namespace sparseSdf {
 class SparseSignedDistanceRenderer;
 } // namespace sparseSdf
 
 namespace world {
 class AtmosphereLookupTextures;
-class CascadeShadowRenderer;
-class ScreenSpaceAmbientOcclusion;
 class SurfaceLightingClipmap;
 class VolumetricCloudNoiseTextures;
 } // namespace world
@@ -52,15 +45,11 @@ namespace visibilityBuffer {
 // Non-owning read-only shading inputs for the fullscreen deferred surface lighting pass.
 struct DeferredSurfaceShadingBindings {
     const world::AtmosphereLookupSamplingUniforms* atmosphereLookupUniforms = nullptr;
-    const world::CascadeShadowShaderUniforms* cascadeShadowUniforms = nullptr;
     const world::SurfaceLightingClipmap* surfaceClipmap = nullptr;
     const world::VolumetricCloudNoiseTextures* volumetricCloudNoise = nullptr;
     const world::AtmosphereLookupTextures* atmosphereLookupTextures = nullptr;
-    const world::CascadeShadowRenderer* cascadeShadowRenderer = nullptr;
-    const world::ScreenSpaceAmbientOcclusion* screenSpaceOcclusion = nullptr;
     const sparseSdf::SparseSignedDistanceRenderer* sparseSignedDistanceRenderer = nullptr;
     const proceduralPbrCache::ProceduralPbrTextureCache* proceduralPbrTextureCache = nullptr;
-    const sdfGlobalIllumination::SdfGlobalIlluminationRenderer* sdfGlobalIlluminationRenderer = nullptr;
 };
 
 // RAII owner for the portable Unified Visibility Buffer (R32G32_UINT payload + D32_FLOAT hardware depth +

@@ -13,8 +13,8 @@ namespace derivean::render::world {
                                                      std::size_t& uploadedGeometryBytesOut,
                                                      double* uploadedGpuMillisecondsOut = nullptr);
 
-// Records 4-cascade shadows, unified Visibility Buffer + 2-pass Reversed-Z Hi-Z passes, visibility-depth GTAO,
-// single fullscreen deferred shading, translucent GPU fluid, volumetric plumes, and pre-AgX HDR bloom.
+// Records unified Visibility Buffer + Reversed-Z Hi-Z passes, single fullscreen deferred shading, translucent GPU
+// fluid, volumetric plumes, and pre-AgX HDR bloom.
 [[nodiscard]] bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noexcept;
 
 } // namespace derivean::render::world

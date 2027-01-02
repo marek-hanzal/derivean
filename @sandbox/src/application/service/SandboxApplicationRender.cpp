@@ -55,7 +55,6 @@ bool SandboxApplication::recordSurfaceAndOverlayCommands(SDL_GPUCommandBuffer* c
     render::world::PlanetSurfaceDrawOptions drawOptions{
         .allowProgressiveChunkStreaming = allowProgressiveStreaming,
         .allowStaggeredClipmapReset = allowProgressiveStreaming,
-        .temporalAntialiasingEnabled = world_.temporalAntialiasingEnabled(),
         .clayGeometryMode = world_.clayGeometryMode(),
         .flashlightMode = world_.flashlightMode(),
         .surfaceAtmosphericPressureScale = static_cast<float>(atmosphere.surfaceAtmosphericPressureScale),

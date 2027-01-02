@@ -31,7 +31,6 @@ struct PlanetSurfaceFrame {
         engine::liveSurfaceTime::defaultDayNightTimeScalePreset;
     engine::liveSurfaceTime::DayNightTimeScalePreset resumedDayNightTimeScalePreset =
         engine::liveSurfaceTime::defaultDayNightTimeScalePreset;
-    bool temporalAntialiasingEnabled = true;
     bool hasActiveSurfaceFlow = false;
     std::size_t dayTimeJumpPresetIndex = defaultSurfaceDayTimeJumpPresetIndex;
     double localElapsedSeconds = 0.0;

@@ -26,7 +26,6 @@ namespace derivean::application {
     render::world::PlanetSurfaceDrawOptions options{
         .allowProgressiveChunkStreaming = true,
         .allowStaggeredClipmapReset = true,
-        .temporalAntialiasingEnabled = frame.surface.temporalAntialiasingEnabled,
         .clayGeometryMode = frame.clayGeometryMode,
         .flashlightMode = frame.surface.flashlightMode,
         .surfaceAtmosphericPressureScale = static_cast<float>(atmosphere.surfaceAtmosphericPressureScale),
@@ -66,9 +65,6 @@ namespace derivean::application {
             .activeTerrainDrawCallCount = scene.surfaceRenderer.activeTerrainDrawCallCount(),
             .lastTileBakeMilliseconds = scene.surfaceRenderer.lastTileBakeMilliseconds(),
             .lastGpuEncodeMilliseconds = surfaceTelemetry.lastGpuEncodeMilliseconds,
-            .lastTemporalAntialiasingEncodeMilliseconds =
-                scene.surfaceRenderer.lastTemporalAntialiasingEncodeMilliseconds(),
-            .temporalAntialiasingAllocatedGpuBytes = scene.surfaceRenderer.temporalAntialiasingAllocatedGpuBytes(),
         });
     }
     return drawn;

@@ -66,13 +66,13 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         descriptor.projectedBoundingSphere.xyz - cullUniforms.eyeProjectedMetersAndRadius.xyz;
     const float boundingRadiusMeters = descriptor.projectedBoundingSphere.w;
 
-    // 1. Band A horizontal cylindrical inner cutout cull (camera pass ONLY — shadow cascades keep Ring 0 active!).
+    // 1. Band A horizontal cylindrical inner cutout cull.
     const float bandACutoutRadiusMeters = cullUniforms.hiZEyeDeltaAndBandACutout.w;
-    if (cullPassMode != gpuTerrainCullModeShadowCascade && bandACutoutRadiusMeters > 1.0) {
+    if (bandACutoutRadiusMeters > 1.0) {
         const float2 meshletCenterChart =
             descriptor.chartOriginEdgeAndRing.xy + float2(descriptor.chartOriginEdgeAndRing.z * 0.5);
         const float2 halfExtent = float2(descriptor.chartOriginEdgeAndRing.z * 0.5);
-        const float2 observerChartXZ = cullUniforms.observerChartAndShadowFlag.xz;
+        const float2 observerChartXZ = cullUniforms.observerChartAndReserved.xz;
         const float2 farthestDelta = abs(observerChartXZ - meshletCenterChart) + halfExtent;
         const float maximumHorizontalChartDistanceMeters = length(farthestDelta);
         if (maximumHorizontalChartDistanceMeters < bandACutoutRadiusMeters - 2.0) {
@@ -80,13 +80,13 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         }
     }
 
-    // 2. Frustum culling (both perspective camera & orthographic shadow cascades).
+    // 2. Perspective camera frustum culling.
     if (!isBoundingSphereInsideFrustum(cullUniforms.frustumPlanes, sphereCenterEyeRelative, boundingRadiusMeters)) {
         return;
     }
 
-    // 3. Conservative backface normal-cone culling (camera passes only).
-    if (cullPassMode != gpuTerrainCullModeShadowCascade && cullUniforms.hiZNearFarAndOptions.z > 0.5) {
+    // 3. Conservative backface normal-cone culling.
+    if (cullUniforms.hiZNearFarAndOptions.z > 0.5) {
         const float coneCutoff = descriptor.backfaceNormalCone.w;
         const float centerDistance = length(sphereCenterEyeRelative);
         if (coneCutoff < 0.99 && centerDistance > boundingRadiusMeters * 1.15) {

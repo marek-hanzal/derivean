@@ -51,7 +51,7 @@ float3 evaluateDeferredOpaqueFluidRadiance(
     ResolvedSurfaceSample sample, PlanetSurfaceUniforms uniforms, float3 materialCoordinatesMeters,
     float3 macroNormalUnit, float3 viewDirectionUnit, float3 sunDirectionUnit, float3 directSolarIrradianceOverPi,
     float3 moonDirectionUnit, float3 directMoonIrradianceOverPi, float3 diffuseSkyAndBounceIrradiance,
-    SurfaceFlashlightLightSample flashlightSample, float eyeDistanceMeters, float screenSpaceOcclusion,
+    SurfaceFlashlightLightSample flashlightSample, float eyeDistanceMeters, float ambientOcclusion,
     out float emissionTemperatureKelvinOut
 ) {
     const float4 fluidParameters = unpackUnorm8x4Words(sample.word0.z);
@@ -86,6 +86,6 @@ float3 evaluateDeferredOpaqueFluidRadiance(
         float4(baseRoughness, 0.0, 1.0 - iceWeight, iceWeight), 0.0, microRelief.sparkleSignal * iceWeight,
         diffuseSkyAndBounceIrradiance, sunDirectionUnit, directSolarIrradianceOverPi, moonDirectionUnit,
         directMoonIrradianceOverPi, flashlightSample, microRelief.cavityOcclusion,
-        saturate(microRelief.cavityOcclusion * screenSpaceOcclusion), 1.0, true, 0.0, 0.0);
+        saturate(microRelief.cavityOcclusion * ambientOcclusion), 1.0, true, 0.0, 0.0);
 }
 #endif
