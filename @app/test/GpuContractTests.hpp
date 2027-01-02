@@ -27,6 +27,7 @@ bool verifyLiveMesoPlanetIntegrationGpu(render::device::GraphicsDevice& graphics
 bool verifyAsyncJoltDmaReadbackGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifySurfaceAnchorSlotsGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyMaterialInventoryGpu(render::device::GraphicsDevice& graphicsDevice);
+bool verifyHorizonPanoramaGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyPerformanceBenchmarkGate(render::device::GraphicsDevice& graphicsDevice);
 bool verifyPlanetTourVerifierContracts(render::device::GraphicsDevice& graphicsDevice);
 bool verifyVirtualShadowMapsGpu(render::device::GraphicsDevice& graphicsDevice);

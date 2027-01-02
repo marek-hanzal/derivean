@@ -12,6 +12,10 @@ struct PlanetSurfaceRendererTelemetry {
     std::uint32_t activeSurfelBrickCount = 0U;
     std::uint32_t activeSurfelCount = 0U;
     double lastGpuEncodeMilliseconds = 0.0;
+    double horizonPanoramaSlicePassMilliseconds = 0.0;
+    double horizonPanoramaCompositeMilliseconds = 0.0;
+    std::uint32_t horizonPanoramaCompletedSlices = 0U;
+    std::uint32_t horizonPanoramaActivePixelCount = 0U;
 };
 
 } // namespace derivean::render::world

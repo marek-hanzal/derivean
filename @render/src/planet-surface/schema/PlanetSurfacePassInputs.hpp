@@ -37,6 +37,10 @@ namespace gpuSurfels {
 class GpuSurfelRenderer;
 }
 
+namespace horizonPanorama {
+class HorizonPanoramaRenderer;
+}
+
 namespace prismaticMeshlets {
 class PrismaticColumnMeshletRenderer;
 }
@@ -80,6 +84,7 @@ struct PlanetSurfacePassInputs {
     SDL_GPUTexture* depthTarget = nullptr;
     SDL_GPUTextureFormat swapchainFormat = SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
     PlanetSurfaceSkyRenderer* skyRenderer = nullptr;
+    horizonPanorama::HorizonPanoramaRenderer* horizonPanoramaRenderer = nullptr;
     const SurfaceLightingClipmap* surfaceClipmap = nullptr;
     const SpaceSkyTextures* skyTextures = nullptr;
     const VolumetricCloudNoiseTextures* volumetricCloudNoise = nullptr;

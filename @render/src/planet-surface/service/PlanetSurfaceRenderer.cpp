@@ -1,7 +1,7 @@
 // Cohesive RAII lifecycle, lazy GPU sub-renderer initialization, and frame submission coordinator for the planetary
-// surface renderer (268 lines; single owner orchestrating LiveMesoSurfaceTilePool, SparseSignedDistanceRenderer,
-// AdaptiveTerrainRenderer, VirtualShadowMapRenderer, fluid, visibility, contact shadows, and filmic post-process passes
-// in dependency order).
+// surface renderer (272 lines; single owner orchestrating LiveMesoSurfaceTilePool, SparseSignedDistanceRenderer,
+// AdaptiveTerrainRenderer, HorizonPanoramaRenderer, VirtualShadowMapRenderer, fluid, visibility, contact shadows, and
+// filmic post-process passes in dependency order).
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
@@ -21,6 +21,7 @@ PlanetSurfaceRenderer::~PlanetSurfaceRenderer() {
 }
 
 void PlanetSurfaceRenderer::releaseSurfaceResources() noexcept {
+    horizonPanoramaRenderer_.release();
     atmosphereLookupTextures_.release();
     skyRenderer_.release();
     oceanWaveFieldTextures_.release();
@@ -96,7 +97,7 @@ bool PlanetSurfaceRenderer::ensureSurfaceResourcesInitialized() {
         !gpuSurfelRenderer_.initialize(graphicsDevice) || !proceduralPbrTextureCache_.initialize(graphicsDevice) ||
         !dynamicVoxelRenderer_.initialize(graphicsDevice) || !volumetricPlumeRenderer_.initialize(graphicsDevice) ||
         !volumetricCloudNoise_.initialize(device_, activeWorkQueue) || !oceanWaveFieldTextures_.initialize(device_) ||
-        !atmosphereLookupTextures_.initialize(graphicsDevice)) {
+        !atmosphereLookupTextures_.initialize(graphicsDevice) || !horizonPanoramaRenderer_.initialize(graphicsDevice)) {
         releaseSurfaceResources();
         return false;
     }
@@ -203,6 +204,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .depthTarget = depthTarget,
         .swapchainFormat = swapchainFormat_,
         .skyRenderer = &skyRenderer_,
+        .horizonPanoramaRenderer = &horizonPanoramaRenderer_,
         .surfaceClipmap = &surfaceClipmap_,
         .skyTextures = &skyTextures,
         .volumetricCloudNoise = &volumetricCloudNoise_,
@@ -259,6 +261,7 @@ void PlanetSurfaceRenderer::finishSubmission(bool wasSubmitted) noexcept {
     surfaceClipmap_.finishSubmission(wasSubmitted);
     oceanWaveFieldTextures_.finishSubmission(wasSubmitted);
     atmosphereLookupTextures_.finishSubmission(wasSubmitted);
+    horizonPanoramaRenderer_.finishSubmission(wasSubmitted);
     dynamicVoxelRenderer_.finishSubmission(wasSubmitted);
     virtualShadowMapRenderer_.finishSubmission(wasSubmitted);
     visibilityBufferRenderer_.finishSubmission(wasSubmitted);

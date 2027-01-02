@@ -1,12 +1,13 @@
-// Cohesive pass-recording unit (301 lines): sequences HDR target preparation, sky/atmosphere lookup updates,
-// visibility/Hi-Z passes, Virtual Shadow Maps, contact shadows/bent normals, deferred shading, translucent fluid,
-// plumes, and filmic post-processing.
+// Cohesive pass-recording unit (333 lines): sequences HDR target preparation, sky/atmosphere lookup updates,
+// horizon panorama slice updates, visibility/Hi-Z passes, Virtual Shadow Maps, contact shadows/bent normals, deferred
+// shading, sky, horizon panorama composite, translucent fluid, plumes, and filmic post-processing.
 #include "planet-surface/fn/RecordPlanetSurfaceRenderPass.hpp"
 
 #include "contact-shadows/service/ContactShadowsRenderer.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "filmic-post-process/service/FilmicPostProcess.hpp"
 #include "gpu-fluid/service/GpuFluidRenderer.hpp"
+#include "horizon-panorama/service/HorizonPanoramaRenderer.hpp"
 #include "planet-surface/constant/PlanetSurfaceCameraConstants.hpp"
 #include "planet-surface/fn/BuildPlanetSurfaceUniforms.hpp"
 #include "planet-surface/fn/RecordSurfaceVisibilityPasses.hpp"
@@ -142,6 +143,27 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         return false;
     }
 
+    const AtmosphereLookupSamplingUniforms sharedAtmosphereLookupUniforms =
+        inputs.atmosphereLookupTextures != nullptr ? inputs.atmosphereLookupTextures->samplingUniforms()
+                                                   : AtmosphereLookupSamplingUniforms{};
+    if (!options.clayGeometryMode && inputs.horizonPanoramaRenderer != nullptr &&
+        inputs.sparseSignedDistanceRenderer != nullptr &&
+        inputs.sparseSignedDistanceRenderer->hasValidColumnContextClipmap()) {
+        const auto& sparseSdf = *inputs.sparseSignedDistanceRenderer;
+        const std::uint32_t horizonDirtyRingMask = sparseSdf.lastDirtyClipmapRingMask() |
+                                                   sparseSdf.lastMutatedSolidClipmapRingMask() |
+                                                   sparseSdf.lastDirtyFluidClipmapRingMask();
+        SDL_GPUTexture* directTransmittance = inputs.atmosphereLookupTextures != nullptr
+                                                  ? inputs.atmosphereLookupTextures->directTransmittanceTexture()
+                                                  : nullptr;
+        if (!inputs.horizonPanoramaRenderer->prepareAndUpdateSlices(
+                inputs.commandBuffer, surfaceUniforms, sparseSdf.activeGridUniforms(),
+                sparseSdf.columnContextClipmapBuffer(), directTransmittance, sharedAtmosphereLookupUniforms,
+                sparseSdf.activeFrameIdentity(), horizonDirtyRingMask, options.allowProgressiveChunkStreaming)) {
+            return false;
+        }
+    }
+
     const visibilityBuffer::VisibilityCameraFrameUniforms cameraFrameUniforms =
         visibilityBuffer::buildVisibilityCameraFrameUniforms(
             preparedFrame.explorerView, preparedFrame.cameraViewUp, preparedFrame.verticalFieldOfViewRadians,
@@ -217,9 +239,6 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         SDL_SetGPUScissor(renderPass, &viewportRectangle);
     }
 
-    const AtmosphereLookupSamplingUniforms sharedAtmosphereLookupUniforms =
-        inputs.atmosphereLookupTextures != nullptr ? inputs.atmosphereLookupTextures->samplingUniforms()
-                                                   : AtmosphereLookupSamplingUniforms{};
     const AtmosphereLookupSamplingUniforms* const sharedAtmosphereLookupPointer =
         inputs.atmosphereLookupTextures != nullptr ? &sharedAtmosphereLookupUniforms : nullptr;
     if (visibilityResolved && inputs.visibilityBufferRenderer != nullptr) {
@@ -242,6 +261,18 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
     if (inputs.skyRenderer != nullptr) {
         inputs.skyRenderer->drawComposite(renderPass, inputs.commandBuffer, skyUniforms, *inputs.skyTextures,
                                           useLinearHdrPipeline);
+    }
+    if (!options.clayGeometryMode && inputs.horizonPanoramaRenderer != nullptr &&
+        inputs.sparseSignedDistanceRenderer != nullptr &&
+        inputs.sparseSignedDistanceRenderer->hasValidColumnContextClipmap()) {
+        SDL_GPUBuffer* liveVisibilityDepthBuffer =
+            (visibilityResolved && inputs.visibilityBufferRenderer != nullptr)
+                ? inputs.visibilityBufferRenderer->resources().visibilityDepthBuffer
+                : nullptr;
+        inputs.horizonPanoramaRenderer->drawComposite(renderPass, inputs.commandBuffer, cameraFrameUniforms,
+                                                      surfaceUniforms, glm::vec3(preparedFrame.explorerView.look),
+                                                      liveVisibilityDepthBuffer, visibilityResolved,
+                                                      useLinearHdrPipeline);
     }
     SDL_EndGPURenderPass(renderPass);
 

@@ -1,6 +1,6 @@
-// Cohesive RAII orchestrator header (342 lines): owns all planetary surface sub-renderers (sky, clipmap, Visibility
-// Buffer, Virtual Shadow Maps, Band A Sparse SDF, PBR cache, adaptive terrain, meshlets, fluid, surfels, contact
-// shadows, and filmic post-processing).
+// Cohesive RAII orchestrator header (367 lines): owns all planetary surface sub-renderers (sky, horizon panorama,
+// clipmap, Visibility Buffer, Virtual Shadow Maps, Band A Sparse SDF, PBR cache, adaptive terrain, meshlets, fluid,
+// surfels, contact shadows, and filmic post-processing).
 #pragma once
 
 #include "adaptive-terrain/service/AdaptiveTerrainRenderer.hpp"
@@ -9,6 +9,7 @@
 #include "gpu-fluid/service/GpuFluidRenderer.hpp"
 #include "gpu-meshlets/service/GpuTerrainMeshletRenderer.hpp"
 #include "gpu-surfels/service/GpuSurfelRenderer.hpp"
+#include "horizon-panorama/service/HorizonPanoramaRenderer.hpp"
 #include "meso-evolution/service/LiveMesoSurfaceTilePool.hpp"
 #include "planet-surface/schema/PlanetSurfaceClockAndExposureState.hpp"
 #include "planet-surface/schema/PlanetSurfaceDrawOptions.hpp"
@@ -75,6 +76,7 @@ class PlanetSurfaceRenderer {
         liveMesoSurfaceTilePool_.pollCompletedReadbacks();
         sparseSignedDistanceRenderer_.pollCompletedReadbacks();
         virtualShadowMapRenderer_.pollCompletedReadbacks();
+        horizonPanoramaRenderer_.pollCompletedReadbacks();
     }
 
     [[nodiscard]] terrain::asyncReadback::AsyncGpuReadbackRingTelemetry mesoReadbackTelemetry() const noexcept {
@@ -143,8 +145,20 @@ class PlanetSurfaceRenderer {
         return gpuSurfelRenderer_;
     }
 
+    [[nodiscard]] horizonPanorama::HorizonPanoramaRenderer& horizonPanoramaRenderer() noexcept {
+        return horizonPanoramaRenderer_;
+    }
+
+    [[nodiscard]] const horizonPanorama::HorizonPanoramaRenderer& horizonPanoramaRenderer() const noexcept {
+        return horizonPanoramaRenderer_;
+    }
+
     [[nodiscard]] const SurfaceLightingClipmap& surfaceLightingClipmap() const noexcept {
         return surfaceClipmap_;
+    }
+
+    [[nodiscard]] const AtmosphereLookupTextures& atmosphereLookupTextures() const noexcept {
+        return atmosphereLookupTextures_;
     }
 
     [[nodiscard]] const proceduralPbrCache::ProceduralPbrTextureCache& proceduralPbrTextureCache() const noexcept {
@@ -193,6 +207,9 @@ class PlanetSurfaceRenderer {
     }
 
     [[nodiscard]] PlanetSurfaceRendererTelemetry telemetry() const noexcept {
+        const horizonPanorama::HorizonPanoramaTelemetry horizonTelemetry =
+            surfaceResourcesInitialized_ ? horizonPanoramaRenderer_.telemetry()
+                                         : horizonPanorama::HorizonPanoramaTelemetry{};
         return PlanetSurfaceRendererTelemetry{
             .brickPoolUsedCount = 0U,
             .brickPoolCapacityCount = 0U,
@@ -201,6 +218,10 @@ class PlanetSurfaceRenderer {
             .activeSurfelCount = 0U,
             .lastGpuEncodeMilliseconds =
                 surfaceResourcesInitialized_ ? clockAndExposure_.lastGpuEncodeMilliseconds : 0.0,
+            .horizonPanoramaSlicePassMilliseconds = horizonTelemetry.horizonPanoramaSlicePassMilliseconds,
+            .horizonPanoramaCompositeMilliseconds = horizonTelemetry.horizonPanoramaCompositeMilliseconds,
+            .horizonPanoramaCompletedSlices = horizonTelemetry.horizonPanoramaCompletedSlices,
+            .horizonPanoramaActivePixelCount = horizonTelemetry.horizonPanoramaActivePixelCount,
         };
     }
 
@@ -248,6 +269,7 @@ class PlanetSurfaceRenderer {
             .contactShadowsBytes = contactShadowsRenderer_.allocatedGpuBytes(),
             .surfaceLightingClipmapBytes = surfaceClipmap_.allocatedGpuBytes(),
             .planetSurfaceSkyBytes = skyRenderer_.allocatedGpuBytes(),
+            .horizonPanoramaBytes = horizonPanoramaRenderer_.allocatedGpuBytes(),
             .atmosphereLookupBytes = atmosphereLookupTextures_.allocatedGpuBytes(),
             .volumetricCloudNoiseBytes = volumetricCloudNoise_.allocatedGpuBytes(),
             .oceanWaveFieldBytes = oceanWaveFieldTextures_.allocatedGpuBytes(),
@@ -303,7 +325,8 @@ class PlanetSurfaceRenderer {
                 sparseSignedDistanceRenderer_.hasPendingProgressiveBricks() ||
                 sparseSignedDistanceRenderer_.hasPendingProgressiveClipmapRings() ||
                 sparseSignedDistanceRenderer_.hasPendingCollisionReadback() ||
-                proceduralPbrTextureCache_.hasPendingProgressiveBakes());
+                proceduralPbrTextureCache_.hasPendingProgressiveBakes() ||
+                horizonPanoramaRenderer_.hasPendingProgressiveSlices());
     }
 
   private:
@@ -315,6 +338,7 @@ class PlanetSurfaceRenderer {
     SDL_GPUTextureFormat swapchainFormat_ = SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
     bool surfaceResourcesInitialized_ = false;
     PlanetSurfaceSkyRenderer skyRenderer_{};
+    horizonPanorama::HorizonPanoramaRenderer horizonPanoramaRenderer_{};
     filmicPostProcess::FilmicPostProcess filmicPostProcess_{};
     contactShadows::ContactShadowsRenderer contactShadowsRenderer_{};
     visibilityBuffer::VisibilityBufferRenderer visibilityBufferRenderer_{};

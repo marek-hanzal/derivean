@@ -44,6 +44,7 @@ constexpr GpuContractSuite suites[]{
     {"async-jolt-dma", "asyncJoltDma", runDeviceContract<verifyAsyncJoltDmaReadbackGpu>},
     {"surface-anchor-slots", "surfaceAnchorSlots", runDeviceContract<verifySurfaceAnchorSlotsGpu>},
     {"material-inventory", "materialInventory", runDeviceContract<verifyMaterialInventoryGpu>},
+    {"horizon-panorama", "horizonPanorama", runDeviceContract<verifyHorizonPanoramaGpu>},
     {"performance-benchmark-gate", "performanceBenchmarkGate", runDeviceContract<verifyPerformanceBenchmarkGate>},
     {"planet-tour-verifier", "planetTourVerifier", runDeviceContract<verifyPlanetTourVerifierContracts>},
     {"virtual-shadow-maps", "virtualShadowMaps", runDeviceContract<verifyVirtualShadowMapsGpu>},
