@@ -118,23 +118,53 @@ bool AdaptiveTerrainRenderer::prepareAndBuildFrame(
     return true;
 }
 
-bool AdaptiveTerrainRenderer::classifyAndSoftwareRasterizeVisibility(
+bool AdaptiveTerrainRenderer::classifyVisibilityRasterQueues(
     SDL_GPUCommandBuffer* commandBuffer, const world::PlanetSurfaceUniforms& surfaceUniforms,
-    const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms, SDL_GPUBuffer* softwareVisibilityBuffer,
-    bool enableSoftwareRasterizer, float maximumTriangleSpanPixelsOverride,
-    float maximumMeshletExtentPixelsOverride) noexcept {
+    const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms, bool enableSoftwareRasterizer,
+    float maximumTriangleSpanPixelsOverride, float maximumMeshletExtentPixelsOverride) noexcept {
     softwareRasterPreparedThisFrame_ = false;
     if (!readyForCurrentFrame_ || commandBuffer == nullptr || !pipelines_.isComplete()) {
         return true;
     }
     const AdaptiveTerrainFrameSlot& frameSlot = resources_.frameSlots[activeFrameSlotIndex_];
-    if (!recordAdaptiveTerrainClassifyAndSoftwareRasterPasses(
-            commandBuffer, pipelines_, frameSlot, softwareVisibilityBuffer, surfaceUniforms, cameraFrameUniforms,
-            enableSoftwareRasterizer, maximumTriangleSpanPixelsOverride, maximumMeshletExtentPixelsOverride)) {
+    return recordAdaptiveTerrainClassifyRasterQueuesPasses(
+        commandBuffer, pipelines_, frameSlot, surfaceUniforms, cameraFrameUniforms, enableSoftwareRasterizer,
+        maximumTriangleSpanPixelsOverride, maximumMeshletExtentPixelsOverride);
+}
+
+bool AdaptiveTerrainRenderer::recordSoftwareRasterizeVisibility(
+    SDL_GPUCommandBuffer* commandBuffer, const world::PlanetSurfaceUniforms& surfaceUniforms,
+    const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,
+    SDL_GPUBuffer* softwareVisibilityBuffer) noexcept {
+    softwareRasterPreparedThisFrame_ = false;
+    if (!readyForCurrentFrame_ || commandBuffer == nullptr || softwareVisibilityBuffer == nullptr ||
+        !pipelines_.isComplete()) {
+        return true;
+    }
+    const AdaptiveTerrainFrameSlot& frameSlot = resources_.frameSlots[activeFrameSlotIndex_];
+    if (!recordAdaptiveTerrainSoftwareRasterDispatchPasses(
+            commandBuffer, pipelines_, frameSlot, softwareVisibilityBuffer, surfaceUniforms, cameraFrameUniforms)) {
         return false;
     }
-    softwareRasterPreparedThisFrame_ = enableSoftwareRasterizer && softwareVisibilityBuffer != nullptr;
+    softwareRasterPreparedThisFrame_ = true;
     return true;
+}
+
+bool AdaptiveTerrainRenderer::classifyAndSoftwareRasterizeVisibility(
+    SDL_GPUCommandBuffer* commandBuffer, const world::PlanetSurfaceUniforms& surfaceUniforms,
+    const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms, SDL_GPUBuffer* softwareVisibilityBuffer,
+    bool enableSoftwareRasterizer, float maximumTriangleSpanPixelsOverride,
+    float maximumMeshletExtentPixelsOverride) noexcept {
+    const bool runSoftwareRasterizer = enableSoftwareRasterizer && softwareVisibilityBuffer != nullptr;
+    if (!classifyVisibilityRasterQueues(commandBuffer, surfaceUniforms, cameraFrameUniforms, runSoftwareRasterizer,
+                                        maximumTriangleSpanPixelsOverride, maximumMeshletExtentPixelsOverride)) {
+        return false;
+    }
+    if (!runSoftwareRasterizer) {
+        return true;
+    }
+    return recordSoftwareRasterizeVisibility(commandBuffer, surfaceUniforms, cameraFrameUniforms,
+                                             softwareVisibilityBuffer);
 }
 
 void AdaptiveTerrainRenderer::drawVisibility(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,

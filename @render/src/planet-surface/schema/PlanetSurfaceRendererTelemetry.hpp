@@ -32,6 +32,10 @@ struct PlanetSurfaceRendererTelemetry {
     double coarseVrsCoverageFraction = 0.0;
     double vrsPassMilliseconds = 0.0;
     bool variableRateShadingEnabled = false;
+    std::uint32_t asyncComputeOverlappedPassCount = 0U;
+    std::uint32_t eliminatedComputeBarrierCount = 0U;
+    std::uint32_t asyncComputeCommandBufferCount = 0U;
+    bool asyncComputeOverlapEnabled = false;
     temporalSuperResolution::TemporalSuperResolutionTelemetry temporalSuperResolution{};
     virtualTerrainTexturing::VirtualTerrainTexturingTelemetry virtualTerrainTexturing{};
     renderGraph::TransientPoolTelemetry renderGraphTransientPool{};

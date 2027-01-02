@@ -1,4 +1,4 @@
-// Cohesive Visibility Buffer pass-recording helpers (420 lines): sampler bindings, multi-channel compute resolve
+// Cohesive Visibility Buffer pass-recording helpers (447 lines): sampler bindings, multi-channel compute resolve
 // dispatch, 32x32 SIMD wave/subgroup tile classification compute dispatch, and indirect tile-bin draw helpers.
 #pragma once
 
@@ -293,42 +293,22 @@ struct alignas(16) DeferredTileDispatchUniforms {
     return resolvedProceduralPbr.cacheStatusAndCounts.x != 0U;
 }
 
-[[nodiscard]] inline bool recordDeferredTileClassificationComputePass(
-    SDL_GPUCommandBuffer* commandBuffer, const VisibilityBufferPipelineSet& pipelines,
+inline void dispatchResetDeferredTileClassificationIntoComputePass(
+    SDL_GPUComputePass* computePass, const VisibilityBufferPipelineSet& pipelines) noexcept {
+    if (computePass == nullptr || pipelines.resetDeferredTileClassificationPipeline == nullptr) {
+        return;
+    }
+    SDL_BindGPUComputePipeline(computePass, pipelines.resetDeferredTileClassificationPipeline);
+    SDL_DispatchGPUCompute(computePass, 1U, 1U, 1U);
+}
+
+inline void dispatchClassifyDeferredShadingTilesIntoComputePass(
+    SDL_GPUCommandBuffer* commandBuffer, SDL_GPUComputePass* computePass, const VisibilityBufferPipelineSet& pipelines,
     const VisibilityBufferResources& resources, const VisibilityFallbackTextures& fallbacks,
     SDL_GPUSampler* linearClampSampler, const VisibilityCameraFrameUniforms& cameraFrameUniforms,
     const world::PlanetSurfaceUniforms& surfaceUniforms,
     const virtualTerrainTexturing::VirtualTerrainTexturingRenderer* virtualTerrainTexturingRenderer,
     const VariableRateShadingClassificationInputs& variableRateInputs) noexcept {
-    if (commandBuffer == nullptr || pipelines.resetDeferredTileClassificationPipeline == nullptr ||
-        pipelines.classifyDeferredShadingTilesPipeline == nullptr || resources.visibilityDepthBuffer == nullptr ||
-        resources.resolvedSurfaceBuffer == nullptr || resources.deferredTileIndirectDrawBuffer == nullptr ||
-        resources.deferredClassifiedTileRecordsBuffer == nullptr || resources.deferredTileCapacityPerBin == 0U ||
-        fallbacks.fallbackVirtualTerrainStateBuffer == nullptr ||
-        fallbacks.fallbackVirtualTerrainPageTableBuffer == nullptr || fallbacks.fallbackTexture3d == nullptr ||
-        fallbacks.fallbackColorTexture2d == nullptr || linearClampSampler == nullptr) {
-        return false;
-    }
-
-    const SDL_GPUStorageBufferReadWriteBinding resetIndirectBinding{resources.deferredTileIndirectDrawBuffer, false, 0U,
-                                                                    0U, 0U};
-    SDL_GPUComputePass* resetPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &resetIndirectBinding, 1U);
-    if (resetPass == nullptr) {
-        return false;
-    }
-    SDL_BindGPUComputePipeline(resetPass, pipelines.resetDeferredTileClassificationPipeline);
-    SDL_DispatchGPUCompute(resetPass, 1U, 1U, 1U);
-    SDL_EndGPUComputePass(resetPass);
-
-    const std::array<SDL_GPUStorageBufferReadWriteBinding, 2U> classifyWriteBindings{{
-        {resources.deferredTileIndirectDrawBuffer, false, 0U, 0U, 0U},
-        {resources.deferredClassifiedTileRecordsBuffer, false, 0U, 0U, 0U},
-    }};
-    SDL_GPUComputePass* classifyPass =
-        SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, classifyWriteBindings.data(), 2U);
-    if (classifyPass == nullptr) {
-        return false;
-    }
     const std::uint32_t viewportWidthPixels = cameraFrameUniforms.viewportExtentAndReserved.x > 0U
                                                   ? cameraFrameUniforms.viewportExtentAndReserved.x
                                                   : resources.widthPixels;
@@ -379,16 +359,20 @@ struct alignas(16) DeferredTileDispatchUniforms {
         virtualTerrainStateBuffer,
         virtualTerrainPageTableBuffer,
     };
-    SDL_BindGPUComputePipeline(classifyPass, pipelines.classifyDeferredShadingTilesPipeline);
-    SDL_BindGPUComputeSamplers(classifyPass, 0U, classifierSamplers.data(), 2U);
-    SDL_BindGPUComputeStorageBuffers(classifyPass, 0U, readOnlyBuffers.data(), 4U);
+    SDL_BindGPUComputePipeline(computePass, pipelines.classifyDeferredShadingTilesPipeline);
+    SDL_BindGPUComputeSamplers(computePass, 0U, classifierSamplers.data(), 2U);
+    SDL_BindGPUComputeStorageBuffers(computePass, 0U, readOnlyBuffers.data(), 4U);
     SDL_PushGPUComputeUniformData(commandBuffer, 0U, &cameraFrameUniforms, sizeof(cameraFrameUniforms));
     SDL_PushGPUComputeUniformData(commandBuffer, 1U, &surfaceUniforms, sizeof(surfaceUniforms));
     SDL_PushGPUComputeUniformData(commandBuffer, 2U, &classificationUniforms, sizeof(classificationUniforms));
-    SDL_DispatchGPUCompute(classifyPass, tileGridWidth, tileGridHeight, 1U);
-    SDL_EndGPUComputePass(classifyPass);
+    SDL_DispatchGPUCompute(computePass, tileGridWidth, tileGridHeight, 1U);
+}
 
-    if (variableRateInputs.captureTelemetryCounters && resources.vrsTelemetrySnapshotBuffer != nullptr) {
+inline void recordDeferredTileTelemetryCopyPass(SDL_GPUCommandBuffer* commandBuffer,
+                                                const VisibilityBufferResources& resources,
+                                                bool captureTelemetryCounters) noexcept {
+    if (captureTelemetryCounters && resources.vrsTelemetrySnapshotBuffer != nullptr &&
+        resources.deferredTileIndirectDrawBuffer != nullptr) {
         if (SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer); copyPass != nullptr) {
             constexpr std::uint32_t snapshotByteSize = deferredTileBinCount * deferredIndirectDrawCommandByteSize;
             const SDL_GPUBufferLocation sourceLocation{resources.deferredTileIndirectDrawBuffer, 0U};
@@ -397,6 +381,49 @@ struct alignas(16) DeferredTileDispatchUniforms {
             SDL_EndGPUCopyPass(copyPass);
         }
     }
+}
+
+[[nodiscard]] inline bool recordDeferredTileClassificationComputePass(
+    SDL_GPUCommandBuffer* commandBuffer, const VisibilityBufferPipelineSet& pipelines,
+    const VisibilityBufferResources& resources, const VisibilityFallbackTextures& fallbacks,
+    SDL_GPUSampler* linearClampSampler, const VisibilityCameraFrameUniforms& cameraFrameUniforms,
+    const world::PlanetSurfaceUniforms& surfaceUniforms,
+    const virtualTerrainTexturing::VirtualTerrainTexturingRenderer* virtualTerrainTexturingRenderer,
+    const VariableRateShadingClassificationInputs& variableRateInputs) noexcept {
+    if (commandBuffer == nullptr || pipelines.resetDeferredTileClassificationPipeline == nullptr ||
+        pipelines.classifyDeferredShadingTilesPipeline == nullptr || resources.visibilityDepthBuffer == nullptr ||
+        resources.resolvedSurfaceBuffer == nullptr || resources.deferredTileIndirectDrawBuffer == nullptr ||
+        resources.deferredClassifiedTileRecordsBuffer == nullptr || resources.deferredTileCapacityPerBin == 0U ||
+        fallbacks.fallbackVirtualTerrainStateBuffer == nullptr ||
+        fallbacks.fallbackVirtualTerrainPageTableBuffer == nullptr || fallbacks.fallbackTexture3d == nullptr ||
+        fallbacks.fallbackColorTexture2d == nullptr || linearClampSampler == nullptr) {
+        return false;
+    }
+
+    const SDL_GPUStorageBufferReadWriteBinding resetIndirectBinding{resources.deferredTileIndirectDrawBuffer, false, 0U,
+                                                                    0U, 0U};
+    SDL_GPUComputePass* resetPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &resetIndirectBinding, 1U);
+    if (resetPass == nullptr) {
+        return false;
+    }
+    dispatchResetDeferredTileClassificationIntoComputePass(resetPass, pipelines);
+    SDL_EndGPUComputePass(resetPass);
+
+    const std::array<SDL_GPUStorageBufferReadWriteBinding, 2U> classifyWriteBindings{{
+        {resources.deferredTileIndirectDrawBuffer, false, 0U, 0U, 0U},
+        {resources.deferredClassifiedTileRecordsBuffer, false, 0U, 0U, 0U},
+    }};
+    SDL_GPUComputePass* classifyPass =
+        SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, classifyWriteBindings.data(), 2U);
+    if (classifyPass == nullptr) {
+        return false;
+    }
+    dispatchClassifyDeferredShadingTilesIntoComputePass(commandBuffer, classifyPass, pipelines, resources, fallbacks,
+                                                        linearClampSampler, cameraFrameUniforms, surfaceUniforms,
+                                                        virtualTerrainTexturingRenderer, variableRateInputs);
+    SDL_EndGPUComputePass(classifyPass);
+
+    recordDeferredTileTelemetryCopyPass(commandBuffer, resources, variableRateInputs.captureTelemetryCounters);
     return true;
 }
 

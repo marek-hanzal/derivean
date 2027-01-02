@@ -94,6 +94,26 @@ bool ContactShadowsRenderer::ensureResources(std::uint32_t widthPixels, std::uin
     return true;
 }
 
+void ContactShadowsRenderer::dispatchIntoComputePass(
+    SDL_GPUCommandBuffer* commandBuffer, SDL_GPUComputePass* computePass, SDL_GPUBuffer* visibilityDepthBuffer,
+    SDL_GPUBuffer* resolvedSurfaceBuffer, const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,
+    const ContactShadowsUniforms& contactUniforms) const noexcept {
+    if (commandBuffer == nullptr || computePass == nullptr || computePipeline_ == nullptr ||
+        visibilityDepthBuffer == nullptr || resolvedSurfaceBuffer == nullptr) {
+        return;
+    }
+    const std::uint32_t viewportWidthPixels = cameraFrameUniforms.viewportExtentAndReserved.x;
+    const std::uint32_t viewportHeightPixels = cameraFrameUniforms.viewportExtentAndReserved.y;
+    const std::array<SDL_GPUBuffer*, 2U> readOnlyBuffers{visibilityDepthBuffer, resolvedSurfaceBuffer};
+    SDL_BindGPUComputePipeline(computePass, computePipeline_);
+    SDL_BindGPUComputeStorageBuffers(computePass, 0U, readOnlyBuffers.data(),
+                                     static_cast<std::uint32_t>(readOnlyBuffers.size()));
+    SDL_PushGPUComputeUniformData(commandBuffer, 0U, &cameraFrameUniforms, sizeof(cameraFrameUniforms));
+    SDL_PushGPUComputeUniformData(commandBuffer, 1U, &contactUniforms, sizeof(contactUniforms));
+    SDL_DispatchGPUCompute(computePass, computeContactShadowGroupCount(viewportWidthPixels),
+                           computeContactShadowGroupCount(viewportHeightPixels), 1U);
+}
+
 bool ContactShadowsRenderer::recordPassWithUniforms(
     SDL_GPUCommandBuffer* commandBuffer, SDL_GPUBuffer* visibilityDepthBuffer, SDL_GPUBuffer* resolvedSurfaceBuffer,
     const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,
@@ -116,23 +136,27 @@ bool ContactShadowsRenderer::recordPassWithUniforms(
     if (computePass == nullptr) {
         return false;
     }
-    const std::array<SDL_GPUBuffer*, 2U> readOnlyBuffers{visibilityDepthBuffer, resolvedSurfaceBuffer};
-    SDL_BindGPUComputePipeline(computePass, computePipeline_);
-    SDL_BindGPUComputeStorageBuffers(computePass, 0U, readOnlyBuffers.data(),
-                                     static_cast<std::uint32_t>(readOnlyBuffers.size()));
-    SDL_PushGPUComputeUniformData(commandBuffer, 0U, &cameraFrameUniforms, sizeof(cameraFrameUniforms));
-    SDL_PushGPUComputeUniformData(commandBuffer, 1U, &contactUniforms, sizeof(contactUniforms));
-    SDL_DispatchGPUCompute(computePass, computeContactShadowGroupCount(viewportWidthPixels),
-                           computeContactShadowGroupCount(viewportHeightPixels), 1U);
+    dispatchIntoComputePass(commandBuffer, computePass, visibilityDepthBuffer, resolvedSurfaceBuffer,
+                            cameraFrameUniforms, contactUniforms);
     SDL_EndGPUComputePass(computePass);
     return true;
 }
 
-bool ContactShadowsRenderer::recordPass(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUBuffer* visibilityDepthBuffer,
-                                        SDL_GPUBuffer* resolvedSurfaceBuffer,
-                                        const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,
-                                        const world::PlanetSurfaceUniforms& surfaceUniforms, bool enableContactShadows,
-                                        bool enableBentNormals) noexcept {
+bool ContactShadowsRenderer::prepareForComputeDispatch(
+    const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,
+    const world::PlanetSurfaceUniforms& surfaceUniforms, bool enableContactShadows, bool enableBentNormals,
+    ContactShadowsUniforms& contactUniformsOut) noexcept {
+    if (!isInitialized()) {
+        return false;
+    }
+    const std::uint32_t targetWidthPixels = cameraFrameUniforms.targetAndViewportDimensions.x;
+    const std::uint32_t targetHeightPixels = cameraFrameUniforms.targetAndViewportDimensions.y;
+    const std::uint32_t viewportWidthPixels = cameraFrameUniforms.viewportExtentAndReserved.x;
+    const std::uint32_t viewportHeightPixels = cameraFrameUniforms.viewportExtentAndReserved.y;
+    if (viewportWidthPixels == 0U || viewportHeightPixels == 0U ||
+        !ensureResources(targetWidthPixels, targetHeightPixels)) {
+        return false;
+    }
     const glm::vec3 rawSunDirection{surfaceUniforms.localSunAndCellsPerSide.x,
                                     surfaceUniforms.localSunAndCellsPerSide.y,
                                     surfaceUniforms.localSunAndCellsPerSide.z};
@@ -150,7 +174,7 @@ bool ContactShadowsRenderer::recordPass(SDL_GPUCommandBuffer* commandBuffer, SDL
                                        ? evaluateSmoothstep(-0.02f, 0.05f, sunZenithCosine)
                                        : 0.0f;
     const std::uint32_t enabledFlags = (enableContactShadows ? 1U : 0U) | (enableBentNormals ? 2U : 0U);
-    const ContactShadowsUniforms contactUniforms{
+    contactUniformsOut = ContactShadowsUniforms{
         .viewProjection = surfaceUniforms.viewProjection,
         .sunDirectionAndFadeEndMeters = {sunDirectionUnit, defaultContactShadowFadeEndMeters},
         .contactShadowParameters =
@@ -162,6 +186,19 @@ bool ContactShadowsRenderer::recordPass(SDL_GPUCommandBuffer* commandBuffer, SDL
             },
         .radialUpAndSunHorizonFactor = {radialUpUnit, sunHorizonFactor},
     };
+    return true;
+}
+
+bool ContactShadowsRenderer::recordPass(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUBuffer* visibilityDepthBuffer,
+                                        SDL_GPUBuffer* resolvedSurfaceBuffer,
+                                        const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,
+                                        const world::PlanetSurfaceUniforms& surfaceUniforms, bool enableContactShadows,
+                                        bool enableBentNormals) noexcept {
+    ContactShadowsUniforms contactUniforms{};
+    if (!prepareForComputeDispatch(cameraFrameUniforms, surfaceUniforms, enableContactShadows, enableBentNormals,
+                                   contactUniforms)) {
+        return false;
+    }
     return recordPassWithUniforms(commandBuffer, visibilityDepthBuffer, resolvedSurfaceBuffer, cameraFrameUniforms,
                                   contactUniforms);
 }

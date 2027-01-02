@@ -1,4 +1,4 @@
-// Cohesive RAII transient GPU memory pool (301 lines): compiles topology-hashed FrameGraph aliasing schedules,
+// Cohesive RAII transient GPU memory pool (316 lines): compiles topology-hashed FrameGraph aliasing schedules,
 // allocates non-imported SDL_GPUTexture and SDL_GPUBuffer slots once per backing resolution (zero per-frame steady
 // allocations), binds imported external frame handles, and reports logical-vs-aliased VRAM telemetry.
 #include "render-graph/service/TransientGpuResourcePool.hpp"
@@ -111,6 +111,7 @@ void TransientGpuResourcePool::release() noexcept {
     releaseOwnedPhysicalSlots();
     device_ = nullptr;
     cachedAliasingEnabled_ = true;
+    cachedAsyncComputeOverlapEnabled_ = true;
     poolRecompilationCount_ = 0U;
     totalGpuAllocationEvents_ = 0U;
     telemetry_ = {};
@@ -156,6 +157,7 @@ void TransientGpuResourcePool::refreshTelemetry(std::uint32_t frameAllocationCou
         }
     }
 
+    const RenderGraphAsyncSchedule& asyncSchedule = compilationResult_.asyncSchedule;
     telemetry_ = TransientPoolTelemetry{
         .logicalTransientBytes = compilationResult_.logicalTransientBytes,
         .aliasedPhysicalBytes = compilationResult_.aliasedPhysicalBytes,
@@ -170,14 +172,24 @@ void TransientGpuResourcePool::refreshTelemetry(std::uint32_t frameAllocationCou
         .totalGpuAllocationEvents = totalGpuAllocationEvents_,
         .steadyStatePerFrameAllocations = frameAllocationCount,
         .overlapViolationCount = compilationResult_.overlapViolationCount,
+        .waveAliasingViolationCount = compilationResult_.waveAliasingViolationCount,
+        .executionWaveCount = asyncSchedule.executionWaveCount,
+        .overlappedWaveCount = asyncSchedule.overlappedWaveCount,
+        .asyncComputeOverlappedPassCount = asyncSchedule.asyncComputeOverlappedPassCount,
+        .crossQueueSyncPointCount = asyncSchedule.crossQueueSyncPointCount,
+        .eliminatedComputeBarrierCount = asyncSchedule.eliminatedComputeBarrierCount,
+        .asyncComputeCommandBufferCount = asyncSchedule.asyncComputeCommandBufferCount,
+        .unresolvedHazardCount = asyncSchedule.unresolvedHazardCount,
         .aliasingEnabled = compilationResult_.aliasingEnabled,
+        .asyncComputeOverlapEnabled = asyncSchedule.asyncComputeOverlapEnabled,
     };
 }
 
-bool TransientGpuResourcePool::rebindCachedTopology(
-    std::uint64_t topologySignatureHash, bool enableAliasing,
-    const ExternalTransientResourceBindings& externalBindings) noexcept {
-    if (device_ == nullptr || !matchesCachedTopology(topologySignatureHash, enableAliasing)) {
+bool TransientGpuResourcePool::rebindCachedTopology(std::uint64_t topologySignatureHash, bool enableAliasing,
+                                                    const ExternalTransientResourceBindings& externalBindings,
+                                                    bool enableAsyncComputeOverlap) noexcept {
+    if (device_ == nullptr ||
+        !matchesCachedTopology(topologySignatureHash, enableAliasing, enableAsyncComputeOverlap)) {
         return false;
     }
     if (!bindExternalHandles(externalBindings)) {
@@ -193,15 +205,17 @@ bool TransientGpuResourcePool::prepareForGraph(const RenderGraphDefinition& defi
     if (device_ == nullptr) {
         return false;
     }
-    if (matchesCachedTopology(topologySignatureHash, definition.enableAliasing)) {
-        return rebindCachedTopology(topologySignatureHash, definition.enableAliasing, externalBindings);
+    if (matchesCachedTopology(topologySignatureHash, definition.enableAliasing, definition.enableAsyncComputeOverlap)) {
+        return rebindCachedTopology(topologySignatureHash, definition.enableAliasing, externalBindings,
+                                    definition.enableAsyncComputeOverlap);
     }
 
     try {
         releaseOwnedPhysicalSlots();
         compilationResult_ =
             compileRenderGraphTransientAliasing(definition, &checkSdlTextureFormatAndUsageSupport, device_);
-        if (!compilationResult_.valid || compilationResult_.overlapViolationCount != 0U) {
+        if (!compilationResult_.valid || compilationResult_.overlapViolationCount != 0U ||
+            compilationResult_.waveAliasingViolationCount != 0U) {
             compilationResult_ = {};
             return false;
         }
@@ -270,6 +284,7 @@ bool TransientGpuResourcePool::prepareForGraph(const RenderGraphDefinition& defi
         hasCompiledPlan_ = true;
         cachedTopologySignatureHash_ = topologySignatureHash;
         cachedAliasingEnabled_ = definition.enableAliasing;
+        cachedAsyncComputeOverlapEnabled_ = definition.enableAsyncComputeOverlap;
         ++poolRecompilationCount_;
         if (allocatedHandleCount > 0U) {
             ++totalGpuAllocationEvents_;

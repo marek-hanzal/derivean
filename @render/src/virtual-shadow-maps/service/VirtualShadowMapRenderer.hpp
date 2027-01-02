@@ -54,6 +54,18 @@ class VirtualShadowMapRenderer final {
         telemetry_.virtualShadowMapPassMilliseconds = 0.0;
     }
 
+    [[nodiscard]] bool prepareAndRecordComputePasses(
+        SDL_GPUCommandBuffer* commandBuffer, const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,
+        const world::PlanetSurfaceUniforms& surfaceUniforms, const world::SurfaceFrameIdentity& currentFrameIdentity,
+        const engine::surfaceExplorer::SurfaceRelief* relief, SDL_GPUBuffer* visibilityDepthBuffer,
+        const adaptiveTerrain::AdaptiveTerrainRenderer& adaptiveTerrainRenderer, bool allowProgressiveStreaming,
+        SDL_GPUBuffer* externalDirtyPageWorkListBuffer = nullptr,
+        SDL_GPUBuffer* externalPatchPageDrawPairsBuffer = nullptr) noexcept;
+
+    [[nodiscard]] bool recordShadowRenderPass(
+        SDL_GPUCommandBuffer* commandBuffer, const world::PlanetSurfaceUniforms& surfaceUniforms,
+        const adaptiveTerrain::AdaptiveTerrainRenderer& adaptiveTerrainRenderer) noexcept;
+
     [[nodiscard]] bool prepareAndRecordPasses(
         SDL_GPUCommandBuffer* commandBuffer, const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,
         const world::PlanetSurfaceUniforms& surfaceUniforms, const world::SurfaceFrameIdentity& currentFrameIdentity,
@@ -126,6 +138,8 @@ class VirtualShadowMapRenderer final {
     bool physicalAtlasClearedOnce_ = false;
     bool stagedPhysicalAtlasClearedOnce_ = false;
     bool stagedFullInvalidation_ = false;
+    bool stagedSkipEmptyShadowRenderPass_ = false;
+    bool hasPendingShadowRenderPass_ = false;
     bool hasPendingSubmission_ = false;
     bool activeForCurrentFrame_ = false;
 };

@@ -41,22 +41,14 @@ namespace derivean::render::gpuFluid {
         static_cast<std::uint32_t>(sizeof(buildUniforms)), dispatchCount);
 }
 
-[[nodiscard]] inline bool recordGpuFluidMeshletCullPass(
-    SDL_GPUCommandBuffer* commandBuffer, const GpuFluidPipelineSet& pipelines, const GpuFluidBufferResources& resources,
-    SDL_GPUSampler* nearestClampSampler, const world::PlanetSurfaceUniforms& surfaceUniforms,
-    std::uint32_t targetFluidKind, std::uint32_t indirectSlotIndex, float nearPlaneMeters, float farPlaneMeters,
-    bool enableHiZ, SDL_GPUTexture* hiZPyramidTexture, std::uint32_t hiZWidthPixels, std::uint32_t hiZHeightPixels,
-    std::uint32_t hiZMipCount, const glm::mat4& hiZViewProjection, const glm::vec3& hiZEyeDeltaMeters,
-    float guardBandPixels, float depthBias, const std::optional<SDL_Rect>& hiZViewport) noexcept {
-    const std::array<SDL_GPUStorageBufferReadWriteBinding, 3U> cullWriteBindings{{
-        {.buffer = resources.visibleFluidIndicesBuffer, .cycle = false},
-        {.buffer = resources.indirectCommandsBuffer, .cycle = false},
-        {.buffer = resources.cullCountersBuffer, .cycle = false},
-    }};
-    SDL_GPUComputePass* cullPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, cullWriteBindings.data(), 3U);
-    if (cullPass == nullptr) {
-        return false;
-    }
+inline void dispatchGpuFluidMeshletCullIntoComputePass(
+    SDL_GPUCommandBuffer* commandBuffer, SDL_GPUComputePass* cullPass, const GpuFluidPipelineSet& pipelines,
+    const GpuFluidBufferResources& resources, SDL_GPUSampler* nearestClampSampler,
+    const world::PlanetSurfaceUniforms& surfaceUniforms, std::uint32_t targetFluidKind, std::uint32_t indirectSlotIndex,
+    float nearPlaneMeters, float farPlaneMeters, bool enableHiZ, SDL_GPUTexture* hiZPyramidTexture,
+    std::uint32_t hiZWidthPixels, std::uint32_t hiZHeightPixels, std::uint32_t hiZMipCount,
+    const glm::mat4& hiZViewProjection, const glm::vec3& hiZEyeDeltaMeters, float guardBandPixels, float depthBias,
+    const std::optional<SDL_Rect>& hiZViewport) noexcept {
     SDL_BindGPUComputePipeline(cullPass, pipelines.cullMeshletsPipeline);
     const bool useHiZ =
         enableHiZ && hiZPyramidTexture != nullptr && hiZWidthPixels > 0U && hiZHeightPixels > 0U && hiZMipCount > 0U;
@@ -83,6 +75,28 @@ namespace derivean::render::gpuFluid {
     };
     SDL_PushGPUComputeUniformData(commandBuffer, 0U, &cullUniforms, sizeof(cullUniforms));
     SDL_DispatchGPUCompute(cullPass, (gpuFluidMeshletTotalCount + 63U) / 64U, 1U, 1U);
+}
+
+[[nodiscard]] inline bool recordGpuFluidMeshletCullPass(
+    SDL_GPUCommandBuffer* commandBuffer, const GpuFluidPipelineSet& pipelines, const GpuFluidBufferResources& resources,
+    SDL_GPUSampler* nearestClampSampler, const world::PlanetSurfaceUniforms& surfaceUniforms,
+    std::uint32_t targetFluidKind, std::uint32_t indirectSlotIndex, float nearPlaneMeters, float farPlaneMeters,
+    bool enableHiZ, SDL_GPUTexture* hiZPyramidTexture, std::uint32_t hiZWidthPixels, std::uint32_t hiZHeightPixels,
+    std::uint32_t hiZMipCount, const glm::mat4& hiZViewProjection, const glm::vec3& hiZEyeDeltaMeters,
+    float guardBandPixels, float depthBias, const std::optional<SDL_Rect>& hiZViewport) noexcept {
+    const std::array<SDL_GPUStorageBufferReadWriteBinding, 3U> cullWriteBindings{{
+        {.buffer = resources.visibleFluidIndicesBuffer, .cycle = false},
+        {.buffer = resources.indirectCommandsBuffer, .cycle = false},
+        {.buffer = resources.cullCountersBuffer, .cycle = false},
+    }};
+    SDL_GPUComputePass* cullPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, cullWriteBindings.data(), 3U);
+    if (cullPass == nullptr) {
+        return false;
+    }
+    dispatchGpuFluidMeshletCullIntoComputePass(
+        commandBuffer, cullPass, pipelines, resources, nearestClampSampler, surfaceUniforms, targetFluidKind,
+        indirectSlotIndex, nearPlaneMeters, farPlaneMeters, enableHiZ, hiZPyramidTexture, hiZWidthPixels,
+        hiZHeightPixels, hiZMipCount, hiZViewProjection, hiZEyeDeltaMeters, guardBandPixels, depthBias, hiZViewport);
     SDL_EndGPUComputePass(cullPass);
     return true;
 }

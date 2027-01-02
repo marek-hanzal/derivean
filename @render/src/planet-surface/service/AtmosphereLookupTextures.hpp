@@ -39,6 +39,18 @@ class AtmosphereLookupTextures final {
                                     std::uint32_t targetWidthPixels, std::uint32_t targetHeightPixels,
                                     const std::optional<SDL_Rect>& viewport, bool surfaceGeometryVisible) noexcept;
 
+    [[nodiscard]] bool prepareSamplingAndTransmittancePass(SDL_GPUCommandBuffer* commandBuffer,
+                                                           const PlanetSurfacePreparedFrame& preparedFrame,
+                                                           std::uint32_t targetWidthPixels,
+                                                           std::uint32_t targetHeightPixels,
+                                                           const std::optional<SDL_Rect>& viewport,
+                                                           bool surfaceGeometryVisible) noexcept;
+
+    [[nodiscard]] bool recordAerialPerspectiveFroxelPass(SDL_GPUCommandBuffer* commandBuffer,
+                                                         const PlanetSurfacePreparedFrame& preparedFrame,
+                                                         const VolumetricCloudNoiseTextures& volumetricCloudNoise,
+                                                         bool surfaceGeometryVisible) noexcept;
+
     void bind(SDL_GPURenderPass* renderPass, std::uint32_t firstSamplerSlot) const noexcept;
 
     [[nodiscard]] const AtmosphereLookupSamplingUniforms& samplingUniforms() const noexcept {

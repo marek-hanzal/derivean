@@ -21,6 +21,8 @@ struct PlanetSurfaceRenderGraphTopologyInputs {
     bool hdrSceneSupportsComputeStorageWrite = false;
     bool hasResolvedSurfaceBuffer = false;
     bool enableAliasing = true;
+    bool enableAsyncComputeOverlap = true;
+    bool enableAuxiliaryAsyncCommandBuffer = false;
 };
 
 [[nodiscard]] constexpr std::uint32_t toTransientResourceIdentifier(
@@ -30,6 +32,11 @@ struct PlanetSurfaceRenderGraphTopologyInputs {
 
 [[nodiscard]] constexpr std::uint32_t toTransientResourceIdentifier(
     PlanetSurfaceTransientBufferIdentifier identifier) noexcept {
+    return static_cast<std::uint32_t>(identifier);
+}
+
+[[nodiscard]] constexpr std::uint32_t toExternalResourceIdentifier(
+    PlanetSurfaceExternalResourceIdentifier identifier) noexcept {
     return static_cast<std::uint32_t>(identifier);
 }
 

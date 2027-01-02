@@ -17,12 +17,10 @@
 namespace derivean::render::adaptiveTerrain {
 
 // Classifies active adaptive terrain leaves into the Hardware Rasterizer indirect draw queue vs the Software
-// Rasterizer indirect compute queue using the exact jittered camera & viewport, then executes indirect Clear +
-// 64-bit atomicMax Software Rasterization (0 workgroups when softwareLeafCount == 0).
-[[nodiscard]] inline bool recordAdaptiveTerrainClassifyAndSoftwareRasterPasses(
+// Rasterizer indirect compute queue using the exact jittered camera & viewport.
+[[nodiscard]] inline bool recordAdaptiveTerrainClassifyRasterQueuesPasses(
     SDL_GPUCommandBuffer* commandBuffer, const AdaptiveTerrainPipelineSet& pipelines,
-    const AdaptiveTerrainFrameSlot& frameSlot, SDL_GPUBuffer* softwareVisibilityBuffer,
-    const world::PlanetSurfaceUniforms& surfaceUniforms,
+    const AdaptiveTerrainFrameSlot& frameSlot, const world::PlanetSurfaceUniforms& surfaceUniforms,
     const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms, bool enableSoftwareRasterizer,
     float maximumTriangleSpanPixelsOverride, float maximumMeshletExtentPixelsOverride) noexcept {
     if (commandBuffer == nullptr || pipelines.classifyRasterQueuesPipeline == nullptr) {
@@ -37,7 +35,6 @@ namespace derivean::render::adaptiveTerrain {
                                                    : cameraFrameUniforms.targetAndViewportDimensions.y;
     const std::uint32_t clearRowGroupsX = gpuMeshlets::computeClearSoftwareVisibilityRowGroupsX(viewportWidthPixels);
 
-    const bool runSoftwareRasterizer = enableSoftwareRasterizer && softwareVisibilityBuffer != nullptr;
     const float maximumTriangleSpanPixels = maximumTriangleSpanPixelsOverride > 0.0f
                                                 ? maximumTriangleSpanPixelsOverride
                                                 : gpuMeshlets::gpuTerrainSoftwareRasterDefaultMaximumTriangleSpanPixels;
@@ -61,7 +58,7 @@ namespace derivean::render::adaptiveTerrain {
         .modeAndClearGrid =
             {
                 0U,
-                runSoftwareRasterizer ? 1U : 0U,
+                enableSoftwareRasterizer ? 1U : 0U,
                 clearRowGroupsX,
                 std::max(viewportHeightPixels, 1U),
             },
@@ -110,11 +107,19 @@ namespace derivean::render::adaptiveTerrain {
         SDL_DispatchGPUCompute(classifyPass, (adaptiveTerrainMaximumLeafPatches + 63U) / 64U, 1U, 1U);
         SDL_EndGPUComputePass(classifyPass);
     }
+    return true;
+}
 
-    if (!runSoftwareRasterizer) {
-        return true;
+// Executes indirect Clear + 64-bit atomicMax Software Rasterization (0 workgroups when softwareLeafCount == 0).
+// Fully hazard-independent of the Hardware Visibility Render Pass so both overlap concurrently on AsyncCompute.
+[[nodiscard]] inline bool recordAdaptiveTerrainSoftwareRasterDispatchPasses(
+    SDL_GPUCommandBuffer* commandBuffer, const AdaptiveTerrainPipelineSet& pipelines,
+    const AdaptiveTerrainFrameSlot& frameSlot, SDL_GPUBuffer* softwareVisibilityBuffer,
+    const world::PlanetSurfaceUniforms& surfaceUniforms,
+    const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms) noexcept {
+    if (commandBuffer == nullptr || softwareVisibilityBuffer == nullptr) {
+        return false;
     }
-
     return gpuMeshlets::recordGpuMeshletSoftwareRasterPasses(
         commandBuffer, surfaceUniforms, cameraFrameUniforms,
         gpuMeshlets::GpuMeshletSoftwareRasterDispatchInputs{
@@ -132,6 +137,26 @@ namespace derivean::render::adaptiveTerrain {
             .maximumMeshletCount = adaptiveTerrainMaximumLeafPatches,
             .recordClearPass = true,
         });
+}
+
+// Serial convenience wrapper invoking classification followed immediately by indirect software rasterization.
+[[nodiscard]] inline bool recordAdaptiveTerrainClassifyAndSoftwareRasterPasses(
+    SDL_GPUCommandBuffer* commandBuffer, const AdaptiveTerrainPipelineSet& pipelines,
+    const AdaptiveTerrainFrameSlot& frameSlot, SDL_GPUBuffer* softwareVisibilityBuffer,
+    const world::PlanetSurfaceUniforms& surfaceUniforms,
+    const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms, bool enableSoftwareRasterizer,
+    float maximumTriangleSpanPixelsOverride, float maximumMeshletExtentPixelsOverride) noexcept {
+    const bool runSoftwareRasterizer = enableSoftwareRasterizer && softwareVisibilityBuffer != nullptr;
+    if (!recordAdaptiveTerrainClassifyRasterQueuesPasses(
+            commandBuffer, pipelines, frameSlot, surfaceUniforms, cameraFrameUniforms, runSoftwareRasterizer,
+            maximumTriangleSpanPixelsOverride, maximumMeshletExtentPixelsOverride)) {
+        return false;
+    }
+    if (!runSoftwareRasterizer) {
+        return true;
+    }
+    return recordAdaptiveTerrainSoftwareRasterDispatchPasses(
+        commandBuffer, pipelines, frameSlot, softwareVisibilityBuffer, surfaceUniforms, cameraFrameUniforms);
 }
 
 } // namespace derivean::render::adaptiveTerrain

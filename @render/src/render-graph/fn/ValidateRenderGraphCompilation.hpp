@@ -1,6 +1,7 @@
 #pragma once
 
 #include "render-graph/fn/EstimateTransientTextureBytes.hpp"
+#include "render-graph/fn/ValidateRenderGraphAsyncSchedule.hpp"
 #include "render-graph/schema/RenderGraphCompilationResult.hpp"
 #include "render-graph/schema/RenderGraphDefinition.hpp"
 
@@ -10,13 +11,14 @@
 
 namespace derivean::render::renderGraph {
 
-// Exhaustive deterministic verifier for a compiled FrameGraph transient aliasing schedule:
-// asserts zero lifetime interval overlaps per physical slot, usage-flag containment, format/dimension/mip/size
-// compatibility, and exact logical-vs-physical VRAM accounting.
+// Exhaustive deterministic verifier for a compiled FrameGraph async-compute overlap schedule and transient aliasing
+// layout: asserts zero RAW/WAR/WAW schedule hazards, zero execution-wave or pass-interval lifetime overlaps per
+// physical slot, usage-flag containment, format/dimension/mip/size compatibility, and exact VRAM accounting.
 [[nodiscard]] inline bool validateRenderGraphCompilation(const RenderGraphDefinition& definition,
                                                          RenderGraphCompilationResult& compilationInOut) {
     std::uint32_t overlapViolationCount = 0U;
-    bool allInvariantsValid = true;
+    std::uint32_t waveAliasingViolationCount = 0U;
+    bool allInvariantsValid = validateRenderGraphAsyncSchedule(definition, compilationInOut.asyncSchedule);
 
     std::flat_map<std::uint32_t, const TransientTextureDescriptor*> texturesByIdentifier;
     for (const TransientTextureDescriptor& descriptor : definition.textures) {
@@ -28,26 +30,30 @@ namespace derivean::render::renderGraph {
         buffersByIdentifier.emplace(descriptor.resourceIdentifier, &descriptor);
     }
 
-    for (const PhysicalTransientTextureSlot& physicalSlot : compilationInOut.physicalTextureSlots) {
-        const std::size_t intervalCount = physicalSlot.occupiedLifetimes.size();
+    const auto checkSlotLifetimePairs = [&](const std::vector<TransientResourceLifetime>& occupiedLifetimes) noexcept {
+        const std::size_t intervalCount = occupiedLifetimes.size();
         for (std::size_t firstIndex = 0U; firstIndex < intervalCount; ++firstIndex) {
             for (std::size_t secondIndex = firstIndex + 1U; secondIndex < intervalCount; ++secondIndex) {
-                if (physicalSlot.occupiedLifetimes[firstIndex].overlaps(physicalSlot.occupiedLifetimes[secondIndex])) {
+                const TransientResourceLifetime& firstLifetime = occupiedLifetimes[firstIndex];
+                const TransientResourceLifetime& secondLifetime = occupiedLifetimes[secondIndex];
+                const bool waveOverlaps = firstLifetime.overlapsWave(secondLifetime);
+                const bool passOverlaps = firstLifetime.overlaps(secondLifetime);
+                if (waveOverlaps) {
+                    ++waveAliasingViolationCount;
+                }
+                if (waveOverlaps || (!definition.enableAsyncComputeOverlap && passOverlaps)) {
                     ++overlapViolationCount;
                 }
             }
         }
+    };
+
+    for (const PhysicalTransientTextureSlot& physicalSlot : compilationInOut.physicalTextureSlots) {
+        checkSlotLifetimePairs(physicalSlot.occupiedLifetimes);
     }
 
     for (const PhysicalTransientBufferSlot& physicalSlot : compilationInOut.physicalBufferSlots) {
-        const std::size_t intervalCount = physicalSlot.occupiedLifetimes.size();
-        for (std::size_t firstIndex = 0U; firstIndex < intervalCount; ++firstIndex) {
-            for (std::size_t secondIndex = firstIndex + 1U; secondIndex < intervalCount; ++secondIndex) {
-                if (physicalSlot.occupiedLifetimes[firstIndex].overlaps(physicalSlot.occupiedLifetimes[secondIndex])) {
-                    ++overlapViolationCount;
-                }
-            }
-        }
+        checkSlotLifetimePairs(physicalSlot.occupiedLifetimes);
     }
 
     for (const CompiledTransientTextureBinding& binding : compilationInOut.textureBindings) {
@@ -102,7 +108,8 @@ namespace derivean::render::renderGraph {
     }
 
     compilationInOut.overlapViolationCount = overlapViolationCount;
-    compilationInOut.valid = allInvariantsValid && (overlapViolationCount == 0U);
+    compilationInOut.waveAliasingViolationCount = waveAliasingViolationCount;
+    compilationInOut.valid = allInvariantsValid && (overlapViolationCount == 0U) && (waveAliasingViolationCount == 0U);
     return compilationInOut.valid;
 }
 

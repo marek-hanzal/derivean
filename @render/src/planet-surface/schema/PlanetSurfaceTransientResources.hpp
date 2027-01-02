@@ -34,6 +34,28 @@ enum class PlanetSurfaceTransientBufferIdentifier : std::uint32_t {
     SoftwareVisibilityBuffer = 10U,
 };
 
+// Persistent non-transient GPU resources tracked by the FrameGraph async-compute DAG scheduler for exact
+// RAW/WAR/WAW hazard analysis without inflating logical transient VRAM accounting.
+enum class PlanetSurfaceExternalResourceIdentifier : std::uint32_t {
+    ColumnContextClipmap = 0U,
+    DirectTransmittanceLookup = 1U,
+    AerialFroxelLookup = 2U,
+    HorizonPanoramaCache = 3U,
+    AdaptiveTerrainGeometry = 4U,
+    AdaptiveTerrainRasterQueues = 5U,
+    GpuFluidOpaqueCull = 6U,
+    GpuFluidTranslucentCull = 7U,
+    VisibilityPayloadTexture = 8U,
+    VisibilityDepthBuffer = 9U,
+    HierarchicalDepthPyramid = 10U,
+    VirtualShadowPagePool = 11U,
+    VirtualTerrainTextureAtlases = 12U,
+    ContactShadowOutputTexture = 13U,
+    RadianceCascadesIrradiance = 14U,
+    EpipolarScatteringTextures = 15U,
+    ActiveSceneColorTarget = 16U,
+};
+
 // Resolved physical SDL_GPU handles for all transient resources participating in a single planetary surface frame.
 struct PlanetSurfaceTransientHandles {
     SDL_GPUTexture* visibilityHardwareDepthTexture = nullptr;

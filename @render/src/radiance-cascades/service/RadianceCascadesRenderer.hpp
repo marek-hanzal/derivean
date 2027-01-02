@@ -39,6 +39,8 @@ class RadianceCascadesRenderer final {
                                        SDL_GPUTexture* externalSceneRadiancePyramidTexture = nullptr) noexcept;
 
     [[nodiscard]] bool recordPass(const RadianceCascadesPassInputs& inputs) noexcept;
+    [[nodiscard]] bool recordSceneProxyPass(const RadianceCascadesPassInputs& inputs) noexcept;
+    [[nodiscard]] bool recordTraceMergeAndResolvePasses(const RadianceCascadesPassInputs& inputs) noexcept;
 
     [[nodiscard]] bool isInitialized() const noexcept {
         return device_ != nullptr && linearClampSampler_ != nullptr && nearestClampSampler_ != nullptr &&
@@ -95,6 +97,9 @@ class RadianceCascadesRenderer final {
     RadianceCascadesPreviousFrameHistory committedHistory_{};
     RadianceCascadesPreviousFrameHistory pendingHistory_{};
     RadianceCascadesTelemetry latestTelemetry_{};
+    RadianceCascadesFrameUniforms stagedFrameUniforms_{};
+    double stagedProxyEncodeMilliseconds_ = 0.0;
+    bool hasStagedSceneProxyPass_ = false;
 };
 
 } // namespace radianceCascades

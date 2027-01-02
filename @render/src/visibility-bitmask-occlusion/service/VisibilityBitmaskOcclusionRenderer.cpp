@@ -1,4 +1,4 @@
-// Cohesive RAII GPU service (283 lines): owns half-resolution Visibility Bitmask AO + 1-bounce micro-bounce and
+// Cohesive RAII GPU service (414 lines): owns half-resolution Visibility Bitmask AO + 1-bounce micro-bounce and
 // full-resolution 2x2-quad joint bilateral upsample pipelines, native backing targets (zero DRS reallocations),
 // 1x1 fallback textures, and temporal reprojection history commit lifecycle.
 #include "visibility-bitmask-occlusion/service/VisibilityBitmaskOcclusionRenderer.hpp"
@@ -47,6 +47,8 @@ void VisibilityBitmaskOcclusionRenderer::release() noexcept {
     committedHistory_ = {};
     pendingHistory_ = {};
     latestTelemetry_ = {};
+    stagedRawPassEncodeMilliseconds_ = 0.0;
+    stagedRawPassReadyForFilter_ = false;
 }
 
 void VisibilityBitmaskOcclusionRenderer::invalidateHistory() noexcept {
@@ -271,13 +273,65 @@ bool VisibilityBitmaskOcclusionRenderer::recordPassWithUniforms(
     return true;
 }
 
-bool VisibilityBitmaskOcclusionRenderer::recordPass(const VisibilityBitmaskOcclusionPassInputs& inputs) noexcept {
-    if (inputs.cameraFrameUniforms == nullptr) {
+void VisibilityBitmaskOcclusionRenderer::dispatchFilterIntoComputePass(
+    SDL_GPUCommandBuffer* commandBuffer, SDL_GPUComputePass* computePass, SDL_GPUBuffer* visibilityDepthBuffer,
+    const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms) noexcept {
+    if (commandBuffer == nullptr || computePass == nullptr || visibilityDepthBuffer == nullptr ||
+        filterOcclusionPipeline_ == nullptr || rawOcclusionAndBounceTexture_ == nullptr) {
+        return;
+    }
+    const auto encodeStarted = std::chrono::steady_clock::now();
+    const std::uint32_t viewportWidthPixels = cameraFrameUniforms.viewportExtentAndReserved.x;
+    const std::uint32_t viewportHeightPixels = cameraFrameUniforms.viewportExtentAndReserved.y;
+    const std::uint32_t halfGroupCountX = computeVisibilityBitmaskGroupCount((viewportWidthPixels + 1U) / 2U);
+    const std::uint32_t halfGroupCountY = computeVisibilityBitmaskGroupCount((viewportHeightPixels + 1U) / 2U);
+    const VisibilityBitmaskFilterUniforms filterUniforms = buildDefaultVisibilityBitmaskFilterUniforms();
+    const SDL_GPUTextureSamplerBinding rawSamplerBinding{rawOcclusionAndBounceTexture_, nearestClampSampler_};
+    SDL_BindGPUComputePipeline(computePass, filterOcclusionPipeline_);
+    SDL_BindGPUComputeSamplers(computePass, 0U, &rawSamplerBinding, 1U);
+    SDL_BindGPUComputeStorageBuffers(computePass, 0U, &visibilityDepthBuffer, 1U);
+    SDL_PushGPUComputeUniformData(commandBuffer, 0U, &cameraFrameUniforms, sizeof(cameraFrameUniforms));
+    SDL_PushGPUComputeUniformData(commandBuffer, 1U, &filterUniforms, sizeof(filterUniforms));
+    SDL_DispatchGPUCompute(computePass, halfGroupCountX, halfGroupCountY, 1U);
+    const double filterMilliseconds =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - encodeStarted).count();
+    latestTelemetry_.visibilityBitmaskOcclusionPassMilliseconds = stagedRawPassEncodeMilliseconds_ + filterMilliseconds;
+    stagedRawPassReadyForFilter_ = false;
+}
+
+bool VisibilityBitmaskOcclusionRenderer::recordFilterPass(
+    SDL_GPUCommandBuffer* commandBuffer, SDL_GPUBuffer* visibilityDepthBuffer,
+    const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms) noexcept {
+    if (!isInitialized() || commandBuffer == nullptr || visibilityDepthBuffer == nullptr ||
+        filteredOcclusionAndBounceTexture_ == nullptr || rawOcclusionAndBounceTexture_ == nullptr) {
+        return false;
+    }
+    const SDL_GPUStorageTextureReadWriteBinding filteredOutputBinding{
+        filteredOcclusionAndBounceTexture_, 0U, 0U, false, 0U, 0U, 0U};
+    SDL_GPUComputePass* filterPass = SDL_BeginGPUComputePass(commandBuffer, &filteredOutputBinding, 1U, nullptr, 0U);
+    if (filterPass == nullptr) {
+        return false;
+    }
+    dispatchFilterIntoComputePass(commandBuffer, filterPass, visibilityDepthBuffer, cameraFrameUniforms);
+    SDL_EndGPUComputePass(filterPass);
+    return true;
+}
+
+bool VisibilityBitmaskOcclusionRenderer::recordRawPass(const VisibilityBitmaskOcclusionPassInputs& inputs) noexcept {
+    stagedRawPassEncodeMilliseconds_ = 0.0;
+    stagedRawPassReadyForFilter_ = false;
+    if (!isInitialized() || inputs.commandBuffer == nullptr || inputs.visibilityDepthBuffer == nullptr ||
+        inputs.resolvedSurfaceBuffer == nullptr || inputs.cameraFrameUniforms == nullptr) {
         return false;
     }
     const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrame = *inputs.cameraFrameUniforms;
     const std::uint32_t targetWidthPixels = cameraFrame.targetAndViewportDimensions.x;
     const std::uint32_t targetHeightPixels = cameraFrame.targetAndViewportDimensions.y;
+    const std::uint32_t viewportWidthPixels = cameraFrame.viewportExtentAndReserved.x;
+    const std::uint32_t viewportHeightPixels = cameraFrame.viewportExtentAndReserved.y;
+    if (viewportWidthPixels == 0U || viewportHeightPixels == 0U) {
+        return false;
+    }
     const bool previousColorReusable =
         isPreviousSceneColorReusable(committedHistory_, inputs, targetWidthPixels, targetHeightPixels);
     if (!previousColorReusable || !inputs.enableTemporalRotation) {
@@ -285,20 +339,51 @@ bool VisibilityBitmaskOcclusionRenderer::recordPass(const VisibilityBitmaskOcclu
     } else {
         temporalFrameIndex_ = (temporalFrameIndex_ + 1U) & 63U;
     }
-
     const VisibilityBitmaskOcclusionUniforms occlusionUniforms =
         buildVisibilityBitmaskOcclusionUniforms(committedHistory_, inputs, previousColorReusable, temporalFrameIndex_);
-    const VisibilityBitmaskFilterUniforms filterUniforms = buildDefaultVisibilityBitmaskFilterUniforms();
     SDL_GPUTexture* reprojectionSourceTexture = previousColorReusable ? inputs.previousSceneColorTexture : nullptr;
     if (!ensureResources(targetWidthPixels, targetHeightPixels, inputs.externalRawOcclusionAndBounceTexture,
-                         inputs.externalFilteredOcclusionAndBounceTexture)) {
+                         inputs.externalFilteredOcclusionAndBounceTexture) ||
+        !ensureFallbackTexturesInitialized(inputs.commandBuffer)) {
         return false;
     }
-    if (!recordPassWithUniforms(inputs.commandBuffer, inputs.visibilityDepthBuffer, inputs.resolvedSurfaceBuffer,
-                                inputs.hierarchicalDepthPyramidTexture, reprojectionSourceTexture, cameraFrame,
-                                occlusionUniforms, filterUniforms)) {
+
+    const auto encodeStarted = std::chrono::steady_clock::now();
+    const std::uint32_t halfGroupCountX = computeVisibilityBitmaskGroupCount((viewportWidthPixels + 1U) / 2U);
+    const std::uint32_t halfGroupCountY = computeVisibilityBitmaskGroupCount((viewportHeightPixels + 1U) / 2U);
+    const std::array<SDL_GPUBuffer*, 2U> sharedReadBuffers{inputs.visibilityDepthBuffer, inputs.resolvedSurfaceBuffer};
+    const SDL_GPUStorageTextureReadWriteBinding rawOutputBinding{
+        rawOcclusionAndBounceTexture_, 0U, 0U, false, 0U, 0U, 0U};
+    SDL_GPUComputePass* occlusionPass =
+        SDL_BeginGPUComputePass(inputs.commandBuffer, &rawOutputBinding, 1U, nullptr, 0U);
+    if (occlusionPass == nullptr) {
         return false;
     }
+    const std::array<SDL_GPUTextureSamplerBinding, 2U> occlusionSamplers{{
+        {inputs.hierarchicalDepthPyramidTexture != nullptr ? inputs.hierarchicalDepthPyramidTexture
+                                                           : fallbackHierarchicalDepthTexture_,
+         nearestClampSampler_},
+        {reprojectionSourceTexture != nullptr ? reprojectionSourceTexture : fallbackPreviousSceneColorTexture_,
+         linearClampSampler_},
+    }};
+    SDL_BindGPUComputePipeline(occlusionPass, computeOcclusionPipeline_);
+    SDL_BindGPUComputeSamplers(occlusionPass, 0U, occlusionSamplers.data(),
+                               static_cast<std::uint32_t>(occlusionSamplers.size()));
+    SDL_BindGPUComputeStorageBuffers(occlusionPass, 0U, sharedReadBuffers.data(),
+                                     static_cast<std::uint32_t>(sharedReadBuffers.size()));
+    SDL_PushGPUComputeUniformData(inputs.commandBuffer, 0U, &cameraFrame, sizeof(cameraFrame));
+    SDL_PushGPUComputeUniformData(inputs.commandBuffer, 1U, &occlusionUniforms, sizeof(occlusionUniforms));
+    SDL_DispatchGPUCompute(occlusionPass, halfGroupCountX, halfGroupCountY, 1U);
+    SDL_EndGPUComputePass(occlusionPass);
+
+    stagedRawPassEncodeMilliseconds_ =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - encodeStarted).count();
+    stagedRawPassReadyForFilter_ = true;
+    latestTelemetry_.visibilityBitmaskOcclusionPassMilliseconds = stagedRawPassEncodeMilliseconds_;
+    latestTelemetry_.visibilityBitmaskOcclusionEnabled = true;
+    latestTelemetry_.previousSceneColorReprojected =
+        (occlusionUniforms.flagsAndHierarchyInfo.x & visibilityBitmaskFlagPreviousColorValid) != 0U;
+    latestTelemetry_.textureAllocationCount = textureAllocationCount_;
 
     pendingHistory_ = VisibilityBitmaskPreviousFrameHistory{
         .sceneColorTexture = inputs.previousSceneColorTexture,
@@ -317,6 +402,13 @@ bool VisibilityBitmaskOcclusionRenderer::recordPass(const VisibilityBitmaskOcclu
     };
     hasPendingHistoryCommit_ = true;
     return true;
+}
+
+bool VisibilityBitmaskOcclusionRenderer::recordPass(const VisibilityBitmaskOcclusionPassInputs& inputs) noexcept {
+    if (!recordRawPass(inputs)) {
+        return false;
+    }
+    return recordFilterPass(inputs.commandBuffer, inputs.visibilityDepthBuffer, *inputs.cameraFrameUniforms);
 }
 
 } // namespace derivean::render::visibilityBitmaskOcclusion

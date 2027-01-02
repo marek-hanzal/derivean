@@ -1,3 +1,5 @@
+// Cohesive RAII GPU service (261 lines): owns GPU fluid meshlet pipelines, opaque/translucent Hi-Z culling dispatches
+// (including merged compute-pass dispatch for Async Compute Overlap), and translucent fluid refraction draw lifecycle.
 #include "gpu-fluid/service/GpuFluidRenderer.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
@@ -163,6 +165,27 @@ bool GpuFluidRenderer::cullOpaqueFluid(SDL_GPUCommandBuffer* commandBuffer,
     lastCullEncodeMilliseconds_ +=
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     return true;
+}
+
+void GpuFluidRenderer::dispatchCullTranslucentFluidIntoComputePass(
+    SDL_GPUCommandBuffer* commandBuffer, SDL_GPUComputePass* computePass,
+    const world::PlanetSurfaceUniforms& surfaceUniforms, float nearPlaneMeters, float farPlaneMeters,
+    SDL_GPUTexture* currentHiZPyramidTexture, std::uint32_t hiZWidthPixels, std::uint32_t hiZHeightPixels,
+    std::uint32_t hiZMipCount, const std::optional<SDL_Rect>& viewport) noexcept {
+    usedCurrentFrameHiZForTranslucentThisFrame_ = false;
+    if (!readyForCurrentFrame_ || !hasTranslucentFluid_ || commandBuffer == nullptr || computePass == nullptr) {
+        return;
+    }
+    const auto started = std::chrono::steady_clock::now();
+    dispatchGpuFluidMeshletCullIntoComputePass(
+        commandBuffer, computePass, pipelines_, resources_, nearestClampSampler_, surfaceUniforms,
+        gpuFluidKindTranslucent, gpuFluidIndirectSlotTranslucentCamera, nearPlaneMeters, farPlaneMeters, true,
+        currentHiZPyramidTexture, hiZWidthPixels, hiZHeightPixels, hiZMipCount, surfaceUniforms.viewProjection,
+        glm::vec3(0.0f), 0.0f, 2.0e-5f, viewport);
+    usedCurrentFrameHiZForTranslucentThisFrame_ =
+        currentHiZPyramidTexture != nullptr && hiZWidthPixels > 0U && hiZHeightPixels > 0U && hiZMipCount > 0U;
+    lastCullEncodeMilliseconds_ +=
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
 }
 
 bool GpuFluidRenderer::cullTranslucentFluidAgainstHiZ(

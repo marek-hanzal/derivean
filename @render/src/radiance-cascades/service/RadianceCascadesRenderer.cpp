@@ -1,3 +1,5 @@
+// Cohesive RAII GPU service (282 lines): owns 4-level octahedral Radiance Cascades GI resources, split scene-proxy
+// and top-down trace/merge/resolve pass recording for Async Compute Overlap, and temporal history commit lifecycle.
 #include "radiance-cascades/service/RadianceCascadesRenderer.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
@@ -26,6 +28,9 @@ void RadianceCascadesRenderer::release() noexcept {
     committedHistory_ = {};
     pendingHistory_ = {};
     latestTelemetry_ = {};
+    stagedFrameUniforms_ = {};
+    stagedProxyEncodeMilliseconds_ = 0.0;
+    hasStagedSceneProxyPass_ = false;
 }
 
 void RadianceCascadesRenderer::invalidateHistory() noexcept {
@@ -87,7 +92,9 @@ bool RadianceCascadesRenderer::ensureResources(std::uint32_t backingWidthPixels,
     return allocated;
 }
 
-bool RadianceCascadesRenderer::recordPass(const RadianceCascadesPassInputs& inputs) noexcept {
+bool RadianceCascadesRenderer::recordSceneProxyPass(const RadianceCascadesPassInputs& inputs) noexcept {
+    hasStagedSceneProxyPass_ = false;
+    stagedProxyEncodeMilliseconds_ = 0.0;
     if (!isInitialized() || inputs.commandBuffer == nullptr || inputs.visibilityDepthBuffer == nullptr ||
         inputs.resolvedSurfaceBuffer == nullptr || inputs.cameraFrameUniforms == nullptr) {
         return false;
@@ -107,7 +114,7 @@ bool RadianceCascadesRenderer::recordPass(const RadianceCascadesPassInputs& inpu
     const auto encodeStarted = std::chrono::steady_clock::now();
     const bool previousColorReusable =
         isPreviousSceneColorReusable(committedHistory_, inputs, backingWidthPixels, backingHeightPixels);
-    const RadianceCascadesFrameUniforms frameUniforms =
+    stagedFrameUniforms_ =
         buildRadianceCascadesFrameUniforms(resources_.layout, committedHistory_, inputs, previousColorReusable);
     const std::array<SDL_GPUBuffer*, 2U> sharedReadBuffers{inputs.visibilityDepthBuffer, inputs.resolvedSurfaceBuffer};
 
@@ -138,13 +145,35 @@ bool RadianceCascadesRenderer::recordPass(const RadianceCascadesPassInputs& inpu
         SDL_BindGPUComputeStorageBuffers(proxyPass, 0U, sharedReadBuffers.data(),
                                          static_cast<std::uint32_t>(sharedReadBuffers.size()));
         SDL_PushGPUComputeUniformData(inputs.commandBuffer, 0U, &cameraFrame, sizeof(cameraFrame));
-        SDL_PushGPUComputeUniformData(inputs.commandBuffer, 1U, &frameUniforms, sizeof(frameUniforms));
+        SDL_PushGPUComputeUniformData(inputs.commandBuffer, 1U, &stagedFrameUniforms_, sizeof(stagedFrameUniforms_));
         SDL_DispatchGPUCompute(
             proxyPass,
             computeDispatchGroupCount(resources_.layout.sceneProxyWidthPixels, radianceSceneProxyThreadGroupSize),
             computeDispatchGroupCount(resources_.layout.sceneProxyHeightPixels, radianceSceneProxyThreadGroupSize), 1U);
         SDL_EndGPUComputePass(proxyPass);
     }
+
+    stagedProxyEncodeMilliseconds_ =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - encodeStarted).count();
+    hasStagedSceneProxyPass_ = true;
+    return true;
+}
+
+bool RadianceCascadesRenderer::recordTraceMergeAndResolvePasses(const RadianceCascadesPassInputs& inputs) noexcept {
+    if (!hasStagedSceneProxyPass_ || !isInitialized() || inputs.commandBuffer == nullptr ||
+        inputs.visibilityDepthBuffer == nullptr || inputs.resolvedSurfaceBuffer == nullptr ||
+        inputs.cameraFrameUniforms == nullptr) {
+        return false;
+    }
+    hasStagedSceneProxyPass_ = false;
+    const auto encodeStarted = std::chrono::steady_clock::now();
+    const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrame = *inputs.cameraFrameUniforms;
+    const std::uint32_t backingWidthPixels = cameraFrame.targetAndViewportDimensions.x;
+    const std::uint32_t backingHeightPixels = cameraFrame.targetAndViewportDimensions.y;
+    const std::uint32_t viewportWidthPixels = cameraFrame.viewportExtentAndReserved.x;
+    const std::uint32_t viewportHeightPixels = cameraFrame.viewportExtentAndReserved.y;
+    const RadianceCascadesFrameUniforms& frameUniforms = stagedFrameUniforms_;
+    const std::array<SDL_GPUBuffer*, 2U> sharedReadBuffers{inputs.visibilityDepthBuffer, inputs.resolvedSurfaceBuffer};
 
     // Pass 2: Fused top-down Sannikov Radiance Cascades trace + merge (Cascade 3 -> 2 -> 1 -> 0) via ping-pong atlases.
     const std::uint32_t cascadeGroupCountX =
@@ -233,6 +262,7 @@ bool RadianceCascadesRenderer::recordPass(const RadianceCascadesPassInputs& inpu
     hasPendingHistoryCommit_ = true;
 
     latestTelemetry_.radianceCascadesPassMilliseconds =
+        stagedProxyEncodeMilliseconds_ +
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - encodeStarted).count();
     latestTelemetry_.allocatedGpuBytes = allocatedGpuBytes();
     latestTelemetry_.textureAllocationCount = textureAllocationCount_;
@@ -243,6 +273,10 @@ bool RadianceCascadesRenderer::recordPass(const RadianceCascadesPassInputs& inpu
     latestTelemetry_.previousSceneColorReprojected =
         (frameUniforms.featureFlagsAndHierarchyCounts.x & radianceCascadeFlagReprojectPreviousColor) != 0U;
     return true;
+}
+
+bool RadianceCascadesRenderer::recordPass(const RadianceCascadesPassInputs& inputs) noexcept {
+    return recordSceneProxyPass(inputs) && recordTraceMergeAndResolvePasses(inputs);
 }
 
 } // namespace derivean::render::radianceCascades

@@ -1,3 +1,5 @@
+// Cohesive RAII GPU service (326 lines): owns Yusov epipolar god-rays pipelines, transient/owned work buffers,
+// split build/raymarch/interpolate/composite pass recording for Async Compute Overlap, and async telemetry readback.
 #include "epipolar-god-rays/service/EpipolarGodRaysRenderer.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
@@ -49,11 +51,130 @@ void EpipolarGodRaysRenderer::release() noexcept {
     linearClampSampler_ = nullptr;
     nearestClampSampler_ = nullptr;
     telemetry_ = {};
+    stagedUniforms_ = {};
+    stagedEncodeMilliseconds_ = 0.0;
     nextTelemetryRingSlotIndex_ = 0U;
     fallbackResourcesInitialized_ = false;
     fallbackResourcesPendingInitialization_ = false;
+    hasStagedAsyncComputePasses_ = false;
     hasPendingSubmission_ = false;
     hasPendingTelemetryRequest_ = false;
+}
+
+SDL_GPUGraphicsPipeline* EpipolarGodRaysRenderer::resolveActiveCompositePipeline(
+    const EpipolarGodRaysPassInputs& inputs) const noexcept {
+    if (inputs.useLinearHdrPipeline) {
+        return pipelines_.compositeHdrPipeline;
+    }
+    const SDL_GPUTextureFormat resolvedColorFormat =
+        inputs.destinationColorFormat != SDL_GPU_TEXTUREFORMAT_INVALID
+            ? inputs.destinationColorFormat
+            : (graphicsDevice_ != nullptr ? graphicsDevice_->swapchainFormat()
+                                          : pipelines_.compositeFallbackColorFormat);
+    return (resolvedColorFormat == pipelines_.compositeFallbackColorFormat)
+               ? pipelines_.compositeSdrPipeline
+               : ((graphicsDevice_ != nullptr && resolvedColorFormat != SDL_GPU_TEXTUREFORMAT_INVALID)
+                      ? acquireEpipolarGodRaysCompositePipeline(
+                            *graphicsDevice_, epipolarCompositePipelineCacheIdentifier, resolvedColorFormat)
+                      : nullptr);
+}
+
+bool EpipolarGodRaysRenderer::prepareAndRecordBuildSlicesPass(const EpipolarGodRaysPassInputs& inputs,
+                                                              bool& epipolarActiveOut) noexcept {
+    epipolarActiveOut = false;
+    hasStagedAsyncComputePasses_ = false;
+    stagedEncodeMilliseconds_ = 0.0;
+    if (!isInitialized() || inputs.commandBuffer == nullptr) {
+        return false;
+    }
+    if (!tryBuildEpipolarGodRaysUniforms(inputs, stagedUniforms_)) {
+        resetFrameInactive();
+        return true;
+    }
+    pollCompletedReadbacks();
+    if (!detail::ensureEpipolarTransientWorkBuffers(device_, resources_, inputs.externalSliceEndpointsBuffer,
+                                                    inputs.externalRaymarchWorkListBuffer)) {
+        return false;
+    }
+    if (!fallbackResourcesInitialized_ && !fallbackResourcesPendingInitialization_) {
+        if (!detail::initializeFallbackResourcesOnGpu(uploadRing_, inputs.commandBuffer, resources_)) {
+            return false;
+        }
+        fallbackResourcesPendingInitialization_ = true;
+    }
+    const auto encodeStarted = std::chrono::steady_clock::now();
+    if (!detail::recordEpipolarGodRaysBuildSlicesPass(uploadRing_, inputs, pipelines_, resources_, stagedUniforms_)) {
+        return false;
+    }
+    stagedEncodeMilliseconds_ =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - encodeStarted).count();
+    hasStagedAsyncComputePasses_ = true;
+    epipolarActiveOut = true;
+    return true;
+}
+
+void EpipolarGodRaysRenderer::dispatchRaymarchIntoComputePass(SDL_GPUComputePass* computePass,
+                                                              const EpipolarGodRaysPassInputs& inputs) noexcept {
+    if (!hasStagedAsyncComputePasses_ || computePass == nullptr || !isInitialized()) {
+        return;
+    }
+    const auto encodeStarted = std::chrono::steady_clock::now();
+    detail::dispatchEpipolarGodRaysRaymarchIntoComputePass(computePass, inputs, pipelines_, resources_, stagedUniforms_,
+                                                           linearClampSampler_, nearestClampSampler_);
+    stagedEncodeMilliseconds_ +=
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - encodeStarted).count();
+}
+
+bool EpipolarGodRaysRenderer::recordRaymarchPass(const EpipolarGodRaysPassInputs& inputs) noexcept {
+    if (!hasStagedAsyncComputePasses_ || !isInitialized() || inputs.commandBuffer == nullptr) {
+        return false;
+    }
+    const SDL_GPUStorageTextureReadWriteBinding scatteringWriteBinding{
+        resources_.epipolarInitialScatteringTexture, 0U, 0U, false, 0U, 0U, 0U};
+    SDL_GPUComputePass* raymarchPass =
+        SDL_BeginGPUComputePass(inputs.commandBuffer, &scatteringWriteBinding, 1U, nullptr, 0U);
+    if (raymarchPass == nullptr) {
+        return false;
+    }
+    dispatchRaymarchIntoComputePass(raymarchPass, inputs);
+    SDL_EndGPUComputePass(raymarchPass);
+    return true;
+}
+
+bool EpipolarGodRaysRenderer::recordInterpolatePass(const EpipolarGodRaysPassInputs& inputs) noexcept {
+    if (!hasStagedAsyncComputePasses_ || !isInitialized() || inputs.commandBuffer == nullptr) {
+        return false;
+    }
+    const auto encodeStarted = std::chrono::steady_clock::now();
+    if (!detail::recordEpipolarGodRaysInterpolatePass(inputs, pipelines_, resources_, stagedUniforms_,
+                                                      nearestClampSampler_)) {
+        return false;
+    }
+    stagedEncodeMilliseconds_ +=
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - encodeStarted).count();
+    return true;
+}
+
+bool EpipolarGodRaysRenderer::recordCompositePass(const EpipolarGodRaysPassInputs& inputs) noexcept {
+    if (!hasStagedAsyncComputePasses_ || !isInitialized() || inputs.commandBuffer == nullptr) {
+        return false;
+    }
+    hasStagedAsyncComputePasses_ = false;
+    SDL_GPUGraphicsPipeline* activeCompositePipeline = resolveActiveCompositePipeline(inputs);
+    const auto encodeStarted = std::chrono::steady_clock::now();
+    if (!detail::recordEpipolarGodRaysCompositeRenderPass(inputs, activeCompositePipeline, resources_, stagedUniforms_,
+                                                          nearestClampSampler_)) {
+        return false;
+    }
+    telemetry_.epipolarGodRaysPassMilliseconds =
+        stagedEncodeMilliseconds_ +
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - encodeStarted).count();
+    telemetry_.epipolarGodRaysActive = true;
+    telemetry_.textureAllocationCount = resources_.textureAllocationCount;
+    telemetry_.totalEpipolarSampleCount = epipolarTotalSampleCount;
+    hasPendingSubmission_ = true;
+    hasPendingTelemetryRequest_ = inputs.enqueueAsyncTelemetryReadback;
+    return true;
 }
 
 bool EpipolarGodRaysRenderer::recordPass(const EpipolarGodRaysPassInputs& inputs) noexcept {
@@ -87,23 +208,7 @@ bool EpipolarGodRaysRenderer::recordPassWithUniforms(const EpipolarGodRaysPassIn
         fallbackResourcesPendingInitialization_ = true;
     }
 
-    SDL_GPUGraphicsPipeline* activeCompositePipeline = nullptr;
-    if (inputs.useLinearHdrPipeline) {
-        activeCompositePipeline = pipelines_.compositeHdrPipeline;
-    } else {
-        const SDL_GPUTextureFormat resolvedColorFormat =
-            inputs.destinationColorFormat != SDL_GPU_TEXTUREFORMAT_INVALID
-                ? inputs.destinationColorFormat
-                : (graphicsDevice_ != nullptr ? graphicsDevice_->swapchainFormat()
-                                              : pipelines_.compositeFallbackColorFormat);
-        activeCompositePipeline =
-            (resolvedColorFormat == pipelines_.compositeFallbackColorFormat)
-                ? pipelines_.compositeSdrPipeline
-                : ((graphicsDevice_ != nullptr && resolvedColorFormat != SDL_GPU_TEXTUREFORMAT_INVALID)
-                       ? acquireEpipolarGodRaysCompositePipeline(
-                             *graphicsDevice_, epipolarCompositePipelineCacheIdentifier, resolvedColorFormat)
-                       : nullptr);
-    }
+    SDL_GPUGraphicsPipeline* activeCompositePipeline = resolveActiveCompositePipeline(inputs);
 
     const auto encodeStarted = std::chrono::steady_clock::now();
     if (!detail::recordEpipolarGodRaysGpuPasses(uploadRing_, inputs, pipelines_, activeCompositePipeline, resources_,

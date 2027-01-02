@@ -40,6 +40,16 @@ class AdaptiveTerrainRenderer {
         const AdaptiveTerrainHiZCullingInputs& hiZCullingInputs, double planetRadiusMeters,
         float verticalFieldOfViewRadians, std::uint32_t viewportHeightPixels, float observerAltitudeMeters) noexcept;
 
+    [[nodiscard]] bool classifyVisibilityRasterQueues(
+        SDL_GPUCommandBuffer* commandBuffer, const world::PlanetSurfaceUniforms& surfaceUniforms,
+        const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms, bool enableSoftwareRasterizer,
+        float maximumTriangleSpanPixelsOverride = 0.0f, float maximumMeshletExtentPixelsOverride = 0.0f) noexcept;
+
+    [[nodiscard]] bool recordSoftwareRasterizeVisibility(
+        SDL_GPUCommandBuffer* commandBuffer, const world::PlanetSurfaceUniforms& surfaceUniforms,
+        const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,
+        SDL_GPUBuffer* softwareVisibilityBuffer) noexcept;
+
     [[nodiscard]] bool classifyAndSoftwareRasterizeVisibility(
         SDL_GPUCommandBuffer* commandBuffer, const world::PlanetSurfaceUniforms& surfaceUniforms,
         const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,

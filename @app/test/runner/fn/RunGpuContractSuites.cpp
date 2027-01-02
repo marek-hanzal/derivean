@@ -62,6 +62,7 @@ constexpr GpuContractSuite suites[]{
     {"unified-memory-fast-path", "unifiedMemoryFastPath", runDeviceContract<verifyUnifiedMemoryFastPathGpu>},
     {"radiance-cascades", "radianceCascades", runDeviceContract<verifyRadianceCascadesGpu>},
     {"render-graph-aliasing", "renderGraphTransientAliasing", runDeviceContract<verifyRenderGraphTransientAliasingGpu>},
+    {"async-compute-overlap", "asyncComputeOverlap", runDeviceContract<verifyAsyncComputeOverlapGpu>},
     {"hdr-display-output", "hdrDisplayOutput", runDeviceContract<verifyHdrDisplayOutputGpu>},
     {"variable-rate-shading", "variableRateShading", runDeviceContract<verifyVariableRateShadingGpu>},
     {"gpu-software-rasterizer", "gpuSoftwareRasterizer", runDeviceContract<verifyGpuSoftwareRasterizerGpu>},

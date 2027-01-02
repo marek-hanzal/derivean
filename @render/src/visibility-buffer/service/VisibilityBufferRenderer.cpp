@@ -1,4 +1,4 @@
-// Cohesive RAII GPU service (530 lines): owns portable 32-bit Visibility Buffer targets, shared Reversed-Z Hi-Z
+// Cohesive RAII GPU service (575 lines): owns portable 32-bit Visibility Buffer targets, shared Reversed-Z Hi-Z
 // occlusion pyramid, analytical compute resolve dispatch, 32x32 TBDR SIMD tile classification with Motion- & Fog-Guided
 // 2x2 Variable Rate Shading (VRS), half-resolution coarse VRS shading pass, and full-resolution deferred shading.
 #include "visibility-buffer/service/VisibilityBufferRenderer.hpp"
@@ -331,6 +331,51 @@ bool VisibilityBufferRenderer::recordResolveVisibilitySurfacePass(
     lastResolvePassEncodeMilliseconds_ =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     return true;
+}
+
+bool VisibilityBufferRenderer::canClassifyDeferredShadingTiles() const noexcept {
+    return pipelines_.resetDeferredTileClassificationPipeline != nullptr &&
+           pipelines_.classifyDeferredShadingTilesPipeline != nullptr && resources_.visibilityDepthBuffer != nullptr &&
+           resources_.resolvedSurfaceBuffer != nullptr && resources_.deferredTileIndirectDrawBuffer != nullptr &&
+           resources_.deferredClassifiedTileRecordsBuffer != nullptr && resources_.deferredTileCapacityPerBin != 0U &&
+           fallbackTextures_.fallbackVirtualTerrainStateBuffer != nullptr &&
+           fallbackTextures_.fallbackVirtualTerrainPageTableBuffer != nullptr &&
+           fallbackTextures_.fallbackTexture3d != nullptr && fallbackTextures_.fallbackColorTexture2d != nullptr &&
+           linearClampSampler_ != nullptr;
+}
+
+void VisibilityBufferRenderer::dispatchResetDeferredTileClassificationIntoComputePass(
+    SDL_GPUComputePass* computePass) const noexcept {
+    detail::dispatchResetDeferredTileClassificationIntoComputePass(computePass, pipelines_);
+}
+
+bool VisibilityBufferRenderer::dispatchClassifyDeferredShadingTilesIntoComputePass(
+    SDL_GPUCommandBuffer* commandBuffer, SDL_GPUComputePass* computePass,
+    const VisibilityCameraFrameUniforms& cameraFrameUniforms, const world::PlanetSurfaceUniforms& surfaceUniforms,
+    const virtualTerrainTexturing::VirtualTerrainTexturingRenderer* virtualTerrainTexturingRenderer,
+    const VariableRateShadingClassificationInputs& variableRateInputs) noexcept {
+    pollCompletedReadbacks();
+    hasPreparedCoarseVrsPass_ = false;
+    variableRateTelemetry_.variableRateShadingEnabled = variableRateInputs.enableVariableRateShading;
+    variableRateTelemetry_.vrsPassMilliseconds = 0.0;
+    if (commandBuffer == nullptr || computePass == nullptr || !canClassifyDeferredShadingTiles()) {
+        hasValidTileClassification_ = false;
+        hasPendingVariableRateTelemetrySnapshot_ = false;
+        return false;
+    }
+    detail::dispatchClassifyDeferredShadingTilesIntoComputePass(
+        commandBuffer, computePass, pipelines_, resources_, fallbackTextures_, linearClampSampler_, cameraFrameUniforms,
+        surfaceUniforms, virtualTerrainTexturingRenderer, variableRateInputs);
+    hasValidTileClassification_ = true;
+    hasPendingVariableRateTelemetrySnapshot_ = variableRateInputs.captureTelemetryCounters;
+    return true;
+}
+
+void VisibilityBufferRenderer::finishDeferredTileClassificationCopyPass(SDL_GPUCommandBuffer* commandBuffer,
+                                                                        bool captureTelemetryCounters) const noexcept {
+    if (commandBuffer != nullptr && hasValidTileClassification_) {
+        detail::recordDeferredTileTelemetryCopyPass(commandBuffer, resources_, captureTelemetryCounters);
+    }
 }
 
 bool VisibilityBufferRenderer::recordClassifyDeferredShadingTilesPass(

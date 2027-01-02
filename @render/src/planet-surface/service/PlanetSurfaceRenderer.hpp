@@ -1,4 +1,4 @@
-// Cohesive RAII orchestrator header (495 lines): owns all planetary surface sub-renderers (sky, horizon panorama,
+// Cohesive RAII orchestrator header (500 lines): owns all planetary surface sub-renderers (sky, horizon panorama,
 // clipmap, Visibility Buffer, Virtual Shadow Maps, Band A Sparse SDF, PBR cache, adaptive terrain, meshlets, fluid,
 // surfels, contact shadows, visibility bitmask AO, epipolar god rays, TSR/DRS, GPU-driven telemetry, and filmic
 // post-processing).
@@ -259,6 +259,8 @@ class PlanetSurfaceRenderer {
         const visibilityBuffer::VariableRateShadingTelemetry variableRateTelemetry =
             surfaceResourcesInitialized_ ? visibilityBufferRenderer_.variableRateShadingTelemetry()
                                          : visibilityBuffer::VariableRateShadingTelemetry{};
+        const renderGraph::TransientPoolTelemetry transientPoolTelemetrySnapshot =
+            surfaceResourcesInitialized_ ? transientResourcePool_.telemetry() : renderGraph::TransientPoolTelemetry{};
         return PlanetSurfaceRendererTelemetry{
             .brickPoolUsedCount = 0U,
             .brickPoolCapacityCount = 0U,
@@ -284,14 +286,17 @@ class PlanetSurfaceRenderer {
             .coarseVrsCoverageFraction = variableRateTelemetry.coarseVrsCoverageFraction,
             .vrsPassMilliseconds = variableRateTelemetry.vrsPassMilliseconds,
             .variableRateShadingEnabled = variableRateTelemetry.variableRateShadingEnabled,
+            .asyncComputeOverlappedPassCount = transientPoolTelemetrySnapshot.asyncComputeOverlappedPassCount,
+            .eliminatedComputeBarrierCount = transientPoolTelemetrySnapshot.eliminatedComputeBarrierCount,
+            .asyncComputeCommandBufferCount = transientPoolTelemetrySnapshot.asyncComputeCommandBufferCount,
+            .asyncComputeOverlapEnabled = transientPoolTelemetrySnapshot.asyncComputeOverlapEnabled,
             .temporalSuperResolution = surfaceResourcesInitialized_
                                            ? temporalSuperResolutionPass_.telemetry()
                                            : temporalSuperResolution::TemporalSuperResolutionTelemetry{},
             .virtualTerrainTexturing = surfaceResourcesInitialized_
                                            ? virtualTerrainTexturingRenderer_.telemetry()
                                            : virtualTerrainTexturing::VirtualTerrainTexturingTelemetry{},
-            .renderGraphTransientPool = surfaceResourcesInitialized_ ? transientResourcePool_.telemetry()
-                                                                     : renderGraph::TransientPoolTelemetry{},
+            .renderGraphTransientPool = transientPoolTelemetrySnapshot,
         };
     }
 

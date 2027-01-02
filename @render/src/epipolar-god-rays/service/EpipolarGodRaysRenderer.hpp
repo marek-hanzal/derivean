@@ -44,6 +44,18 @@ class EpipolarGodRaysRenderer final {
     [[nodiscard]] bool recordPassWithUniforms(const EpipolarGodRaysPassInputs& inputs,
                                               const EpipolarGodRaysUniforms& epipolarUniforms) noexcept;
 
+    [[nodiscard]] bool prepareAndRecordBuildSlicesPass(const EpipolarGodRaysPassInputs& inputs,
+                                                       bool& epipolarActiveOut) noexcept;
+    void dispatchRaymarchIntoComputePass(SDL_GPUComputePass* computePass,
+                                         const EpipolarGodRaysPassInputs& inputs) noexcept;
+    [[nodiscard]] bool recordRaymarchPass(const EpipolarGodRaysPassInputs& inputs) noexcept;
+    [[nodiscard]] bool recordInterpolatePass(const EpipolarGodRaysPassInputs& inputs) noexcept;
+    [[nodiscard]] bool recordCompositePass(const EpipolarGodRaysPassInputs& inputs) noexcept;
+
+    [[nodiscard]] SDL_GPUTexture* epipolarInitialScatteringTexture() const noexcept {
+        return resources_.epipolarInitialScatteringTexture;
+    }
+
     // Synchronously harvests pending GPU counter readback (used by deterministic GPU contract tests).
     [[nodiscard]] EpipolarGodRaysTelemetry readbackTelemetrySynchronously() noexcept;
 
@@ -80,6 +92,8 @@ class EpipolarGodRaysRenderer final {
     }
 
   private:
+    [[nodiscard]] SDL_GPUGraphicsPipeline* resolveActiveCompositePipeline(
+        const EpipolarGodRaysPassInputs& inputs) const noexcept;
     void applyCounterWordsToTelemetry(const std::array<std::uint32_t, epipolarCounterWordCount>& words) noexcept;
     void harvestTelemetryReadbackSlot(EpipolarTelemetryReadbackSlot& slot) noexcept;
     void enqueueAsyncTelemetryReadback() noexcept;
@@ -92,9 +106,12 @@ class EpipolarGodRaysRenderer final {
     EpipolarGodRaysPipelineSet pipelines_{};
     EpipolarGodRaysResources resources_{};
     EpipolarGodRaysTelemetry telemetry_{};
+    EpipolarGodRaysUniforms stagedUniforms_{};
+    double stagedEncodeMilliseconds_ = 0.0;
     std::uint32_t nextTelemetryRingSlotIndex_ = 0U;
     bool fallbackResourcesInitialized_ = false;
     bool fallbackResourcesPendingInitialization_ = false;
+    bool hasStagedAsyncComputePasses_ = false;
     bool hasPendingSubmission_ = false;
     bool hasPendingTelemetryRequest_ = false;
 };

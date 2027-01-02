@@ -1,3 +1,5 @@
+// Cohesive RAII GPU service header (254 lines): declares Visibility Buffer targets, Hi-Z pyramid, deferred tile
+// classification (including merged compute-pass dispatch hooks), coarse VRS, and deferred surface shading APIs.
 #pragma once
 
 #include "planet-surface/schema/AtmosphereLookupUniforms.hpp"
@@ -93,6 +95,19 @@ class VisibilityBufferRenderer final {
                                                           const world::PlanetSurfaceUniforms& surfaceUniforms,
                                                           const VisibilityChannelBindings& channelBindings,
                                                           bool classifyDeferredTiles = true) noexcept;
+
+    [[nodiscard]] bool canClassifyDeferredShadingTiles() const noexcept;
+
+    void dispatchResetDeferredTileClassificationIntoComputePass(SDL_GPUComputePass* computePass) const noexcept;
+
+    [[nodiscard]] bool dispatchClassifyDeferredShadingTilesIntoComputePass(
+        SDL_GPUCommandBuffer* commandBuffer, SDL_GPUComputePass* computePass,
+        const VisibilityCameraFrameUniforms& cameraFrameUniforms, const world::PlanetSurfaceUniforms& surfaceUniforms,
+        const virtualTerrainTexturing::VirtualTerrainTexturingRenderer* virtualTerrainTexturingRenderer,
+        const VariableRateShadingClassificationInputs& variableRateInputs) noexcept;
+
+    void finishDeferredTileClassificationCopyPass(SDL_GPUCommandBuffer* commandBuffer,
+                                                  bool captureTelemetryCounters) const noexcept;
 
     [[nodiscard]] bool recordClassifyDeferredShadingTilesPass(
         SDL_GPUCommandBuffer* commandBuffer, const VisibilityCameraFrameUniforms& cameraFrameUniforms,

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "render-graph/constant/RenderGraphConstants.hpp"
+#include "render-graph/schema/RenderGraphAsyncSchedule.hpp"
 #include "render-graph/schema/TransientResourceLifetime.hpp"
 
 #include <SDL3/SDL_gpu.h>
@@ -74,6 +75,8 @@ struct RenderGraphCompilationResult {
     std::size_t savedTransientBytes = 0U;
     double transientReductionPercent = 0.0;
     std::uint32_t overlapViolationCount = 0U;
+    std::uint32_t waveAliasingViolationCount = 0U;
+    RenderGraphAsyncSchedule asyncSchedule{};
 };
 
 } // namespace derivean::render::renderGraph

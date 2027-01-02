@@ -33,6 +33,16 @@ class ContactShadowsRenderer final {
 
     [[nodiscard]] bool ensureResources(std::uint32_t widthPixels, std::uint32_t heightPixels) noexcept;
 
+    [[nodiscard]] bool prepareForComputeDispatch(
+        const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,
+        const world::PlanetSurfaceUniforms& surfaceUniforms, bool enableContactShadows, bool enableBentNormals,
+        ContactShadowsUniforms& contactUniformsOut) noexcept;
+
+    void dispatchIntoComputePass(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUComputePass* computePass,
+                                 SDL_GPUBuffer* visibilityDepthBuffer, SDL_GPUBuffer* resolvedSurfaceBuffer,
+                                 const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,
+                                 const ContactShadowsUniforms& contactUniforms) const noexcept;
+
     [[nodiscard]] bool recordPass(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUBuffer* visibilityDepthBuffer,
                                   SDL_GPUBuffer* resolvedSurfaceBuffer,
                                   const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,

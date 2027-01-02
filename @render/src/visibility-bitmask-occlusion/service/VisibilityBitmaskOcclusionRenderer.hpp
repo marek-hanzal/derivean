@@ -37,6 +37,13 @@ class VisibilityBitmaskOcclusionRenderer final {
                                        SDL_GPUTexture* externalFilteredTexture = nullptr) noexcept;
 
     [[nodiscard]] bool recordPass(const VisibilityBitmaskOcclusionPassInputs& inputs) noexcept;
+    [[nodiscard]] bool recordRawPass(const VisibilityBitmaskOcclusionPassInputs& inputs) noexcept;
+    [[nodiscard]] bool recordFilterPass(
+        SDL_GPUCommandBuffer* commandBuffer, SDL_GPUBuffer* visibilityDepthBuffer,
+        const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms) noexcept;
+    void dispatchFilterIntoComputePass(
+        SDL_GPUCommandBuffer* commandBuffer, SDL_GPUComputePass* computePass, SDL_GPUBuffer* visibilityDepthBuffer,
+        const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms) noexcept;
 
     [[nodiscard]] bool recordPassWithUniforms(
         SDL_GPUCommandBuffer* commandBuffer, SDL_GPUBuffer* visibilityDepthBuffer, SDL_GPUBuffer* resolvedSurfaceBuffer,
@@ -119,6 +126,8 @@ class VisibilityBitmaskOcclusionRenderer final {
     VisibilityBitmaskPreviousFrameHistory committedHistory_{};
     VisibilityBitmaskPreviousFrameHistory pendingHistory_{};
     VisibilityBitmaskOcclusionTelemetry latestTelemetry_{};
+    double stagedRawPassEncodeMilliseconds_ = 0.0;
+    bool stagedRawPassReadyForFilter_ = false;
 };
 
 } // namespace visibilityBitmaskOcclusion

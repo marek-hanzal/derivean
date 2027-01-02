@@ -1,7 +1,8 @@
-// Cohesive planetary surface render-graph topology declaration and handle binder (481 lines): maps every intra-frame
-// transient texture and work buffer across Visibility, Hi-Z, VSM, SVT, Deferred Tile Classification, VBAO, Radiance
-// Cascades, Atmospheric Sky, Translucent Fluid, Epipolar God Rays, TSR, and Filmic Bloom into one declarative
-// Frostbite FrameGraph definition (O'Donnell GDC 2017; docs/credits.md).
+// Cohesive planetary surface render-graph topology declaration and handle binder (687 lines): maps every intra-frame
+// transient texture, transient work buffer, persistent external resource hazard edge, and Graphics vs AsyncCompute pass
+// node across Atmosphere Froxels, Horizon Panorama, Visibility, SW Raster, Hi-Z, VSM, SVT, Contact Shadows, VBAO,
+// Radiance Cascades, Deferred Tile Classification, Sky, Translucent Fluid, Epipolar God Rays, TSR, and Filmic Bloom
+// into one declarative Frostbite FrameGraph definition (O'Donnell GDC 2017; docs/credits.md).
 #include "planet-surface/fn/BuildPlanetSurfaceRenderGraph.hpp"
 
 #include "epipolar-god-rays/constant/EpipolarGodRaysConstants.hpp"
@@ -9,6 +10,7 @@
 #include "radiance-cascades/constant/RadianceCascadesConstants.hpp"
 #include "radiance-cascades/fn/RadianceCascadesLayoutHelpers.hpp"
 #include "render-graph/schema/ExternalTransientResourceBindings.hpp"
+#include "render-graph/schema/RenderGraphQueueClass.hpp"
 #include "virtual-shadow-maps/constant/VirtualShadowMapConstants.hpp"
 #include "virtual-shadow-maps/schema/VirtualShadowMapUniforms.hpp"
 #include "virtual-terrain-texturing/constant/VirtualTerrainTexturingConstants.hpp"
@@ -48,6 +50,8 @@ std::uint64_t computePlanetSurfaceRenderGraphTopologyHash(
     mixValue(inputs.hdrSceneSupportsComputeStorageWrite ? 1ULL : 0ULL);
     mixValue(inputs.hasResolvedSurfaceBuffer ? 1ULL : 0ULL);
     mixValue(inputs.enableAliasing ? 1ULL : 0ULL);
+    mixValue(inputs.enableAsyncComputeOverlap ? 1ULL : 0ULL);
+    mixValue(inputs.enableAuxiliaryAsyncCommandBuffer ? 1ULL : 0ULL);
     return hash;
 }
 
@@ -55,6 +59,8 @@ renderGraph::RenderGraphDefinition buildPlanetSurfaceRenderGraphDefinition(
     const PlanetSurfaceRenderGraphTopologyInputs& inputs) {
     renderGraph::RenderGraphDefinition graph{};
     graph.enableAliasing = inputs.enableAliasing;
+    graph.enableAsyncComputeOverlap = inputs.enableAsyncComputeOverlap;
+    graph.enableAuxiliaryAsyncCommandBuffer = inputs.enableAuxiliaryAsyncCommandBuffer;
     if (inputs.backingWidthPixels == 0U || inputs.backingHeightPixels == 0U) {
         return graph;
     }
@@ -100,6 +106,9 @@ renderGraph::RenderGraphDefinition buildPlanetSurfaceRenderGraphDefinition(
     };
     const auto bufferId = [](PlanetSurfaceTransientBufferIdentifier identifier) constexpr noexcept {
         return toTransientResourceIdentifier(identifier);
+    };
+    const auto externalId = [](PlanetSurfaceExternalResourceIdentifier identifier) constexpr noexcept {
+        return toExternalResourceIdentifier(identifier);
     };
 
     graph.textures = {
@@ -191,192 +200,387 @@ renderGraph::RenderGraphDefinition buildPlanetSurfaceRenderGraphDefinition(
          epipolarGodRays::epipolarTotalSampleCount * static_cast<std::uint32_t>(sizeof(std::uint32_t)), false},
     };
     if (inputs.hasResolvedSurfaceBuffer) {
-        // Expose only the leading 8 B/px aliasable window of the 32 B/px imported ResolvedSurfaceBuffer so
-        // SoftwareVisibilityBuffer (passes 4..6) aliases onto it with 0.00 MiB extra VRAM without inflating logical
-        // transient footprint with the un-aliased 24 B/px persistent tail.
         graph.buffers.push_back({bufferId(PlanetSurfaceTransientBufferIdentifier::ResolvedSurfaceBuffer),
                                  "ResolvedSurfaceBuffer", computeAndGraphicsReadBufferUsage,
                                  softwareVisibilityBufferBytes, true});
     }
 
+    const std::vector<std::uint32_t> resolvedSurfaceBufferList =
+        inputs.hasResolvedSurfaceBuffer
+            ? std::vector<std::uint32_t>{bufferId(PlanetSurfaceTransientBufferIdentifier::ResolvedSurfaceBuffer)}
+            : std::vector<std::uint32_t>{};
+
+    using QueueClass = renderGraph::RenderGraphQueueClass;
+    using ExternalResource = PlanetSurfaceExternalResourceIdentifier;
+    using TextureResource = PlanetSurfaceTransientTextureIdentifier;
+    using BufferResource = PlanetSurfaceTransientBufferIdentifier;
+
     graph.passes = {
-        {4U,
-         "SoftwareRasterizeVisibility",
-         {},
-         {},
-         {},
-         {bufferId(PlanetSurfaceTransientBufferIdentifier::SoftwareVisibilityBuffer)}},
-        {5U,
-         "VisibilityRaster",
-         {},
-         {textureId(PlanetSurfaceTransientTextureIdentifier::VisibilityHardwareDepth)},
-         {},
-         {}},
-        {6U,
-         "VisibilitySyncDepth",
-         {textureId(PlanetSurfaceTransientTextureIdentifier::VisibilityHardwareDepth)},
-         {},
-         {bufferId(PlanetSurfaceTransientBufferIdentifier::SoftwareVisibilityBuffer)},
-         {}},
-        {7U,
-         "BuildHierarchicalDepthPyramid",
-         {},
-         {},
-         {bufferId(PlanetSurfaceTransientBufferIdentifier::HierarchicalDepthScratchA),
-          bufferId(PlanetSurfaceTransientBufferIdentifier::HierarchicalDepthScratchB)},
-         {bufferId(PlanetSurfaceTransientBufferIdentifier::HierarchicalDepthScratchA),
-          bufferId(PlanetSurfaceTransientBufferIdentifier::HierarchicalDepthScratchB)}},
-        {8U,
-         "ResolveVisibilitySurface",
-         {},
-         {},
-         {},
-         inputs.hasResolvedSurfaceBuffer
-             ? std::vector<std::uint32_t>{bufferId(PlanetSurfaceTransientBufferIdentifier::ResolvedSurfaceBuffer)}
-             : std::vector<std::uint32_t>{}},
-        {10U,
-         "VirtualShadowMaps",
-         {},
-         {},
-         {bufferId(PlanetSurfaceTransientBufferIdentifier::VirtualShadowDirtyPageWorkList),
-          bufferId(PlanetSurfaceTransientBufferIdentifier::VirtualShadowPatchPageDrawPairs)},
-         {bufferId(PlanetSurfaceTransientBufferIdentifier::VirtualShadowDirtyPageWorkList),
-          bufferId(PlanetSurfaceTransientBufferIdentifier::VirtualShadowPatchPageDrawPairs)}},
-        {11U,
-         "VirtualTerrainTexturing",
-         {},
-         {},
-         {bufferId(PlanetSurfaceTransientBufferIdentifier::VirtualTerrainDirtyPageWorkList)},
-         {bufferId(PlanetSurfaceTransientBufferIdentifier::VirtualTerrainDirtyPageWorkList)}},
-        {12U,
-         "ClassifyDeferredShadingTiles",
-         {},
-         {},
-         {},
-         {bufferId(PlanetSurfaceTransientBufferIdentifier::DeferredTileIndirectDraw),
-          bufferId(PlanetSurfaceTransientBufferIdentifier::DeferredClassifiedTileRecords)}},
-        {14U,
-         "VisibilityBitmaskOcclusionRaw",
-         {},
-         {textureId(PlanetSurfaceTransientTextureIdentifier::VisibilityBitmaskRaw)},
-         {},
-         {}},
-        {15U,
-         "VisibilityBitmaskOcclusionFilter",
-         {textureId(PlanetSurfaceTransientTextureIdentifier::VisibilityBitmaskRaw)},
-         {textureId(PlanetSurfaceTransientTextureIdentifier::VisibilityBitmaskFiltered)},
-         {},
-         {}},
-        {16U,
-         "RadianceCascadesSceneProxy",
-         {},
-         {textureId(PlanetSurfaceTransientTextureIdentifier::RadianceCascadesSceneProxy)},
-         {},
-         {}},
-        {17U,
-         "RadianceCascadesTraceAndMerge",
-         {textureId(PlanetSurfaceTransientTextureIdentifier::RadianceCascadesSceneProxy)},
-         {},
-         {},
-         {}},
+        {
+            .passIndex = 0U,
+            .passName = "BakeAtmosphereTransmittance",
+            .queueClass = QueueClass::AsyncCompute,
+            .writeExternalResourceIdentifiers = {externalId(ExternalResource::DirectTransmittanceLookup)},
+            .allowComputeEncoderBatchMerge = true,
+            .eligibleForAuxiliaryAsyncCommandBuffer = true,
+        },
+        {
+            .passIndex = 1U,
+            .passName = "BakeAerialPerspectiveFroxels",
+            .queueClass = QueueClass::AsyncCompute,
+            .writeExternalResourceIdentifiers = {externalId(ExternalResource::AerialFroxelLookup)},
+            .allowComputeEncoderBatchMerge = true,
+            .eligibleForAuxiliaryAsyncCommandBuffer = true,
+        },
     };
+    if (skyInscatterActive && inputs.enableAsyncComputeOverlap && inputs.enableAuxiliaryAsyncCommandBuffer) {
+        graph.passes.push_back({
+            .passIndex = 2U,
+            .passName = "SkyAtmosphereLayer",
+            .writeTextureIdentifiers = {textureId(TextureResource::SkyAtmosphereInscatter)},
+            .queueClass = QueueClass::Graphics,
+            .eligibleForAuxiliaryAsyncCommandBuffer = true,
+        });
+    }
+
+    graph.passes.push_back({
+        .passIndex = 3U,
+        .passName = "HorizonPanoramaSlices",
+        .queueClass = QueueClass::AsyncCompute,
+        .readExternalResourceIdentifiers = {externalId(ExternalResource::ColumnContextClipmap),
+                                            externalId(ExternalResource::DirectTransmittanceLookup)},
+        .writeExternalResourceIdentifiers = {externalId(ExternalResource::HorizonPanoramaCache)},
+        .allowComputeEncoderBatchMerge = true,
+    });
+    graph.passes.push_back({
+        .passIndex = 4U,
+        .passName = "CullOpaqueFluid",
+        .queueClass = QueueClass::AsyncCompute,
+        .readExternalResourceIdentifiers = {externalId(ExternalResource::HierarchicalDepthPyramid)},
+        .writeExternalResourceIdentifiers = {externalId(ExternalResource::GpuFluidOpaqueCull)},
+        .allowComputeEncoderBatchMerge = true,
+    });
+    graph.passes.push_back({
+        .passIndex = 5U,
+        .passName = "ClassifyAdaptiveTerrainRasterQueues",
+        .queueClass = QueueClass::AsyncCompute,
+        .readExternalResourceIdentifiers = {externalId(ExternalResource::AdaptiveTerrainGeometry)},
+        .writeExternalResourceIdentifiers = {externalId(ExternalResource::AdaptiveTerrainRasterQueues)},
+        .allowComputeEncoderBatchMerge = false,
+    });
+    graph.passes.push_back({
+        .passIndex = 6U,
+        .passName = "VisibilityRaster",
+        .writeTextureIdentifiers = {textureId(TextureResource::VisibilityHardwareDepth)},
+        .queueClass = QueueClass::Graphics,
+        .readExternalResourceIdentifiers = {externalId(ExternalResource::AdaptiveTerrainGeometry),
+                                            externalId(ExternalResource::AdaptiveTerrainRasterQueues),
+                                            externalId(ExternalResource::GpuFluidOpaqueCull)},
+        .writeExternalResourceIdentifiers = {externalId(ExternalResource::VisibilityPayloadTexture)},
+    });
+    graph.passes.push_back({
+        .passIndex = 7U,
+        .passName = "SoftwareRasterizeVisibility",
+        .writeBufferIdentifiers = {bufferId(BufferResource::SoftwareVisibilityBuffer)},
+        .queueClass = QueueClass::AsyncCompute,
+        .readExternalResourceIdentifiers = {externalId(ExternalResource::AdaptiveTerrainGeometry),
+                                            externalId(ExternalResource::AdaptiveTerrainRasterQueues)},
+        .allowComputeEncoderBatchMerge = true,
+    });
+    graph.passes.push_back({
+        .passIndex = 8U,
+        .passName = "VisibilitySyncDepth",
+        .readTextureIdentifiers = {textureId(TextureResource::VisibilityHardwareDepth)},
+        .readBufferIdentifiers = {bufferId(BufferResource::SoftwareVisibilityBuffer)},
+        .queueClass = QueueClass::AsyncCompute,
+        .readExternalResourceIdentifiers = {externalId(ExternalResource::VisibilityPayloadTexture),
+                                            externalId(ExternalResource::AdaptiveTerrainRasterQueues)},
+        .writeExternalResourceIdentifiers = {externalId(ExternalResource::VisibilityPayloadTexture),
+                                             externalId(ExternalResource::VisibilityDepthBuffer)},
+        .allowComputeEncoderBatchMerge = false,
+    });
+    graph.passes.push_back({
+        .passIndex = 9U,
+        .passName = "BuildHierarchicalDepthPyramid",
+        .readBufferIdentifiers = {bufferId(BufferResource::HierarchicalDepthScratchA),
+                                  bufferId(BufferResource::HierarchicalDepthScratchB)},
+        .writeBufferIdentifiers = {bufferId(BufferResource::HierarchicalDepthScratchA),
+                                   bufferId(BufferResource::HierarchicalDepthScratchB)},
+        .queueClass = QueueClass::AsyncCompute,
+        .readExternalResourceIdentifiers = {externalId(ExternalResource::VisibilityDepthBuffer)},
+        .writeExternalResourceIdentifiers = {externalId(ExternalResource::HierarchicalDepthPyramid)},
+        .allowComputeEncoderBatchMerge = true,
+    });
+    graph.passes.push_back({
+        .passIndex = 10U,
+        .passName = "ResolveVisibilitySurface",
+        .writeBufferIdentifiers = resolvedSurfaceBufferList,
+        .queueClass = QueueClass::AsyncCompute,
+        .readExternalResourceIdentifiers = {externalId(ExternalResource::VisibilityPayloadTexture),
+                                            externalId(ExternalResource::VisibilityDepthBuffer)},
+        .allowComputeEncoderBatchMerge = true,
+    });
+    graph.passes.push_back({
+        .passIndex = 11U,
+        .passName = "VirtualShadowPrepareAndCull",
+        .readBufferIdentifiers = {bufferId(BufferResource::VirtualShadowDirtyPageWorkList),
+                                  bufferId(BufferResource::VirtualShadowPatchPageDrawPairs)},
+        .writeBufferIdentifiers = {bufferId(BufferResource::VirtualShadowDirtyPageWorkList),
+                                   bufferId(BufferResource::VirtualShadowPatchPageDrawPairs)},
+        .queueClass = QueueClass::AsyncCompute,
+        .readExternalResourceIdentifiers = {externalId(ExternalResource::VisibilityDepthBuffer),
+                                            externalId(ExternalResource::AdaptiveTerrainGeometry)},
+        .writeExternalResourceIdentifiers = {externalId(ExternalResource::VirtualShadowPagePool)},
+        .allowComputeEncoderBatchMerge = true,
+    });
+    graph.passes.push_back({
+        .passIndex = 12U,
+        .passName = "VirtualShadowRasterize",
+        .readBufferIdentifiers = {bufferId(BufferResource::VirtualShadowDirtyPageWorkList),
+                                  bufferId(BufferResource::VirtualShadowPatchPageDrawPairs)},
+        .queueClass = QueueClass::Graphics,
+        .readExternalResourceIdentifiers = {externalId(ExternalResource::AdaptiveTerrainGeometry),
+                                            externalId(ExternalResource::VirtualShadowPagePool)},
+        .writeExternalResourceIdentifiers = {externalId(ExternalResource::VirtualShadowPagePool)},
+    });
+    graph.passes.push_back({
+        .passIndex = 13U,
+        .passName = "VirtualTerrainTexturing",
+        .readBufferIdentifiers =
+            inputs.hasResolvedSurfaceBuffer
+                ? std::vector<std::uint32_t>{bufferId(BufferResource::ResolvedSurfaceBuffer),
+                                             bufferId(BufferResource::VirtualTerrainDirtyPageWorkList)}
+                : std::vector<std::uint32_t>{bufferId(BufferResource::VirtualTerrainDirtyPageWorkList)},
+        .writeBufferIdentifiers = {bufferId(BufferResource::VirtualTerrainDirtyPageWorkList)},
+        .queueClass = QueueClass::AsyncCompute,
+        .readExternalResourceIdentifiers = {externalId(ExternalResource::VisibilityDepthBuffer),
+                                            externalId(ExternalResource::ColumnContextClipmap)},
+        .writeExternalResourceIdentifiers = {externalId(ExternalResource::VirtualTerrainTextureAtlases)},
+        .allowComputeEncoderBatchMerge = true,
+    });
+    graph.passes.push_back({
+        .passIndex = 14U,
+        .passName = "ContactShadows",
+        .readBufferIdentifiers = resolvedSurfaceBufferList,
+        .queueClass = QueueClass::AsyncCompute,
+        .readExternalResourceIdentifiers = {externalId(ExternalResource::VisibilityDepthBuffer)},
+        .writeExternalResourceIdentifiers = {externalId(ExternalResource::ContactShadowOutputTexture)},
+        .allowComputeEncoderBatchMerge = true,
+    });
+    graph.passes.push_back({
+        .passIndex = 15U,
+        .passName = "VisibilityBitmaskOcclusionRaw",
+        .writeTextureIdentifiers = {textureId(TextureResource::VisibilityBitmaskRaw)},
+        .readBufferIdentifiers = resolvedSurfaceBufferList,
+        .queueClass = QueueClass::AsyncCompute,
+        .readExternalResourceIdentifiers = {externalId(ExternalResource::VisibilityDepthBuffer),
+                                            externalId(ExternalResource::HierarchicalDepthPyramid),
+                                            externalId(ExternalResource::ActiveSceneColorTarget)},
+        .allowComputeEncoderBatchMerge = true,
+    });
+    graph.passes.push_back({
+        .passIndex = 16U,
+        .passName = "VisibilityBitmaskOcclusionFilter",
+        .readTextureIdentifiers = {textureId(TextureResource::VisibilityBitmaskRaw)},
+        .writeTextureIdentifiers = {textureId(TextureResource::VisibilityBitmaskFiltered)},
+        .queueClass = QueueClass::AsyncCompute,
+        .readExternalResourceIdentifiers = {externalId(ExternalResource::VisibilityDepthBuffer)},
+        .allowComputeEncoderBatchMerge = true,
+    });
+    graph.passes.push_back({
+        .passIndex = 17U,
+        .passName = "RadianceCascadesSceneProxy",
+        .writeTextureIdentifiers = {textureId(TextureResource::RadianceCascadesSceneProxy)},
+        .readBufferIdentifiers = resolvedSurfaceBufferList,
+        .queueClass = QueueClass::AsyncCompute,
+        .readExternalResourceIdentifiers = {externalId(ExternalResource::VisibilityDepthBuffer),
+                                            externalId(ExternalResource::HierarchicalDepthPyramid),
+                                            externalId(ExternalResource::ActiveSceneColorTarget)},
+        .allowComputeEncoderBatchMerge = true,
+    });
+    graph.passes.push_back({
+        .passIndex = 18U,
+        .passName = "RadianceCascadesTraceAndMerge",
+        .readTextureIdentifiers = {textureId(TextureResource::RadianceCascadesSceneProxy)},
+        .readBufferIdentifiers = resolvedSurfaceBufferList,
+        .queueClass = QueueClass::AsyncCompute,
+        .readExternalResourceIdentifiers = {externalId(ExternalResource::VisibilityDepthBuffer),
+                                            externalId(ExternalResource::HierarchicalDepthPyramid)},
+        .writeExternalResourceIdentifiers = {externalId(ExternalResource::RadianceCascadesIrradiance)},
+        .allowComputeEncoderBatchMerge = true,
+    });
+    graph.passes.push_back({
+        .passIndex = 19U,
+        .passName = "ClassifyDeferredShadingTiles",
+        .readBufferIdentifiers = resolvedSurfaceBufferList,
+        .writeBufferIdentifiers = {bufferId(BufferResource::DeferredTileIndirectDraw),
+                                   bufferId(BufferResource::DeferredClassifiedTileRecords)},
+        .queueClass = QueueClass::AsyncCompute,
+        .readExternalResourceIdentifiers = {externalId(ExternalResource::VisibilityDepthBuffer),
+                                            externalId(ExternalResource::VirtualTerrainTextureAtlases),
+                                            externalId(ExternalResource::ContactShadowOutputTexture),
+                                            externalId(ExternalResource::AerialFroxelLookup)},
+        .allowComputeEncoderBatchMerge = true,
+    });
+
+    if (skyInscatterActive && !(inputs.enableAsyncComputeOverlap && inputs.enableAuxiliaryAsyncCommandBuffer)) {
+        graph.passes.push_back({
+            .passIndex = 20U,
+            .passName = "SkyAtmosphereLayer",
+            .writeTextureIdentifiers = {textureId(TextureResource::SkyAtmosphereInscatter)},
+            .queueClass = QueueClass::Graphics,
+        });
+    }
 
     if (inputs.useLinearHdrPipeline) {
-        graph.passes.push_back({18U,
-                                "CoarseVariableRateShading",
-                                {textureId(PlanetSurfaceTransientTextureIdentifier::VisibilityBitmaskFiltered)},
-                                {textureId(PlanetSurfaceTransientTextureIdentifier::CoarseVrsRadiance)},
-                                {bufferId(PlanetSurfaceTransientBufferIdentifier::DeferredTileIndirectDraw),
-                                 bufferId(PlanetSurfaceTransientBufferIdentifier::DeferredClassifiedTileRecords)},
-                                {}});
+        renderGraph::RenderGraphPassNode coarseVariableRatePass{
+            .passIndex = 21U,
+            .passName = "CoarseVariableRateShading",
+            .readTextureIdentifiers = {textureId(TextureResource::VisibilityBitmaskFiltered)},
+            .writeTextureIdentifiers = {textureId(TextureResource::CoarseVrsRadiance)},
+            .readBufferIdentifiers = {bufferId(BufferResource::DeferredTileIndirectDraw),
+                                      bufferId(BufferResource::DeferredClassifiedTileRecords)},
+            .queueClass = QueueClass::Graphics,
+            .readExternalResourceIdentifiers = {externalId(ExternalResource::VirtualShadowPagePool),
+                                                externalId(ExternalResource::VirtualTerrainTextureAtlases),
+                                                externalId(ExternalResource::ContactShadowOutputTexture),
+                                                externalId(ExternalResource::RadianceCascadesIrradiance),
+                                                externalId(ExternalResource::AerialFroxelLookup),
+                                                externalId(ExternalResource::DirectTransmittanceLookup)},
+        };
+        if (inputs.hasResolvedSurfaceBuffer) {
+            coarseVariableRatePass.readBufferIdentifiers.push_back(bufferId(BufferResource::ResolvedSurfaceBuffer));
+        }
+        graph.passes.push_back(std::move(coarseVariableRatePass));
     }
 
-    if (skyInscatterActive) {
-        graph.passes.push_back({19U,
-                                "SkyAtmosphereLayer",
-                                {},
-                                {textureId(PlanetSurfaceTransientTextureIdentifier::SkyAtmosphereInscatter)},
-                                {},
-                                {}});
-    }
+    graph.passes.push_back({
+        .passIndex = 22U,
+        .passName = "EpipolarGodRaysBuild",
+        .writeBufferIdentifiers = {bufferId(BufferResource::EpipolarSliceEndpoints),
+                                   bufferId(BufferResource::EpipolarRaymarchWorkList)},
+        .queueClass = QueueClass::AsyncCompute,
+        .readExternalResourceIdentifiers = {externalId(ExternalResource::VisibilityDepthBuffer)},
+        .writeExternalResourceIdentifiers = {externalId(ExternalResource::EpipolarScatteringTextures)},
+        .explicitDependencyPassIndices = {19U},
+        .allowComputeEncoderBatchMerge = true,
+    });
+    graph.passes.push_back({
+        .passIndex = 23U,
+        .passName = "CullTranslucentFluid",
+        .queueClass = QueueClass::AsyncCompute,
+        .readExternalResourceIdentifiers = {externalId(ExternalResource::HierarchicalDepthPyramid)},
+        .writeExternalResourceIdentifiers = {externalId(ExternalResource::GpuFluidTranslucentCull)},
+        .explicitDependencyPassIndices = {22U},
+        .allowComputeEncoderBatchMerge = true,
+    });
+    graph.passes.push_back({
+        .passIndex = 24U,
+        .passName = "EpipolarGodRaysRaymarchAndInterpolate",
+        .readBufferIdentifiers = {bufferId(BufferResource::EpipolarSliceEndpoints),
+                                  bufferId(BufferResource::EpipolarRaymarchWorkList)},
+        .queueClass = QueueClass::AsyncCompute,
+        .readExternalResourceIdentifiers = {externalId(ExternalResource::VirtualShadowPagePool),
+                                            externalId(ExternalResource::DirectTransmittanceLookup),
+                                            externalId(ExternalResource::EpipolarScatteringTextures)},
+        .writeExternalResourceIdentifiers = {externalId(ExternalResource::EpipolarScatteringTextures)},
+        .allowComputeEncoderBatchMerge = true,
+    });
 
     renderGraph::RenderGraphPassNode deferredCompositePass{
-        .passIndex = 20U,
+        .passIndex = 25U,
         .passName = "DeferredSurfaceShadingAndSkyComposite",
-        .readTextureIdentifiers = {textureId(PlanetSurfaceTransientTextureIdentifier::VisibilityBitmaskFiltered)},
-        .writeTextureIdentifiers = {textureId(PlanetSurfaceTransientTextureIdentifier::MainSceneDepthTarget)},
-        .readBufferIdentifiers = {bufferId(PlanetSurfaceTransientBufferIdentifier::DeferredTileIndirectDraw),
-                                  bufferId(PlanetSurfaceTransientBufferIdentifier::DeferredClassifiedTileRecords)},
+        .readTextureIdentifiers = {textureId(TextureResource::VisibilityBitmaskFiltered)},
+        .writeTextureIdentifiers = {textureId(TextureResource::MainSceneDepthTarget)},
+        .readBufferIdentifiers = {bufferId(BufferResource::DeferredTileIndirectDraw),
+                                  bufferId(BufferResource::DeferredClassifiedTileRecords)},
+        .queueClass = QueueClass::Graphics,
+        .readExternalResourceIdentifiers = {externalId(ExternalResource::VirtualShadowPagePool),
+                                            externalId(ExternalResource::VirtualTerrainTextureAtlases),
+                                            externalId(ExternalResource::ContactShadowOutputTexture),
+                                            externalId(ExternalResource::RadianceCascadesIrradiance),
+                                            externalId(ExternalResource::AerialFroxelLookup),
+                                            externalId(ExternalResource::HorizonPanoramaCache),
+                                            externalId(ExternalResource::DirectTransmittanceLookup)},
+        .writeExternalResourceIdentifiers = {externalId(ExternalResource::ActiveSceneColorTarget)},
     };
     if (inputs.hasResolvedSurfaceBuffer) {
-        deferredCompositePass.readBufferIdentifiers.push_back(
-            bufferId(PlanetSurfaceTransientBufferIdentifier::ResolvedSurfaceBuffer));
+        deferredCompositePass.readBufferIdentifiers.push_back(bufferId(BufferResource::ResolvedSurfaceBuffer));
     }
     if (inputs.useLinearHdrPipeline) {
-        deferredCompositePass.readTextureIdentifiers.push_back(
-            textureId(PlanetSurfaceTransientTextureIdentifier::CoarseVrsRadiance));
+        deferredCompositePass.readTextureIdentifiers.push_back(textureId(TextureResource::CoarseVrsRadiance));
     }
     if (skyInscatterActive) {
-        deferredCompositePass.readTextureIdentifiers.push_back(
-            textureId(PlanetSurfaceTransientTextureIdentifier::SkyAtmosphereInscatter));
+        deferredCompositePass.readTextureIdentifiers.push_back(textureId(TextureResource::SkyAtmosphereInscatter));
     }
     graph.passes.push_back(std::move(deferredCompositePass));
 
     if (inputs.useLinearHdrPipeline) {
-        graph.passes.push_back({21U,
-                                "TranslucentFluidOpaqueCopy",
-                                {textureId(PlanetSurfaceTransientTextureIdentifier::MainSceneDepthTarget)},
-                                {textureId(PlanetSurfaceTransientTextureIdentifier::FluidOpaqueColorCopy)},
-                                {},
-                                {}});
-        graph.passes.push_back({22U,
-                                "TranslucentFluidDraw",
-                                {textureId(PlanetSurfaceTransientTextureIdentifier::FluidOpaqueColorCopy),
-                                 textureId(PlanetSurfaceTransientTextureIdentifier::MainSceneDepthTarget)},
-                                {},
-                                {},
-                                {}});
+        graph.passes.push_back({
+            .passIndex = 26U,
+            .passName = "TranslucentFluidOpaqueCopy",
+            .readTextureIdentifiers = {textureId(TextureResource::MainSceneDepthTarget)},
+            .writeTextureIdentifiers = {textureId(TextureResource::FluidOpaqueColorCopy)},
+            .queueClass = QueueClass::Graphics,
+            .readExternalResourceIdentifiers = {externalId(ExternalResource::ActiveSceneColorTarget)},
+        });
+        graph.passes.push_back({
+            .passIndex = 27U,
+            .passName = "TranslucentFluidDraw",
+            .readTextureIdentifiers = {textureId(TextureResource::FluidOpaqueColorCopy),
+                                       textureId(TextureResource::MainSceneDepthTarget)},
+            .writeTextureIdentifiers = {textureId(TextureResource::MainSceneDepthTarget)},
+            .queueClass = QueueClass::Graphics,
+            .readExternalResourceIdentifiers = {externalId(ExternalResource::GpuFluidTranslucentCull),
+                                                externalId(ExternalResource::AerialFroxelLookup),
+                                                externalId(ExternalResource::DirectTransmittanceLookup),
+                                                externalId(ExternalResource::ActiveSceneColorTarget)},
+            .writeExternalResourceIdentifiers = {externalId(ExternalResource::ActiveSceneColorTarget)},
+        });
     }
 
-    graph.passes.push_back({24U,
-                            "EpipolarGodRaysBuild",
-                            {},
-                            {},
-                            {},
-                            {bufferId(PlanetSurfaceTransientBufferIdentifier::EpipolarSliceEndpoints),
-                             bufferId(PlanetSurfaceTransientBufferIdentifier::EpipolarRaymarchWorkList)}});
-    graph.passes.push_back({25U,
-                            "EpipolarGodRaysRaymarch",
-                            {},
-                            {},
-                            {bufferId(PlanetSurfaceTransientBufferIdentifier::EpipolarSliceEndpoints),
-                             bufferId(PlanetSurfaceTransientBufferIdentifier::EpipolarRaymarchWorkList)},
-                            {}});
+    graph.passes.push_back({
+        .passIndex = 28U,
+        .passName = "EpipolarGodRaysComposite",
+        .queueClass = QueueClass::Graphics,
+        .readExternalResourceIdentifiers = {externalId(ExternalResource::EpipolarScatteringTextures),
+                                            externalId(ExternalResource::VisibilityDepthBuffer),
+                                            externalId(ExternalResource::ActiveSceneColorTarget)},
+        .writeExternalResourceIdentifiers = {externalId(ExternalResource::ActiveSceneColorTarget)},
+    });
 
     if (inputs.useLinearHdrPipeline) {
         if (filmicHdrTransientActive) {
-            graph.passes.push_back({28U,
-                                    "TemporalSuperResolutionResolveAndSharpen",
-                                    {textureId(PlanetSurfaceTransientTextureIdentifier::MainSceneDepthTarget)},
-                                    {textureId(PlanetSurfaceTransientTextureIdentifier::FilmicHdrSceneTarget)},
-                                    {},
-                                    {}});
+            graph.passes.push_back({
+                .passIndex = 29U,
+                .passName = "TemporalSuperResolutionResolveAndSharpen",
+                .readTextureIdentifiers = {textureId(TextureResource::MainSceneDepthTarget)},
+                .writeTextureIdentifiers = {textureId(TextureResource::FilmicHdrSceneTarget)},
+                .queueClass = QueueClass::AsyncCompute,
+                .readExternalResourceIdentifiers = {externalId(ExternalResource::ActiveSceneColorTarget)},
+                .allowComputeEncoderBatchMerge = false,
+            });
         }
         renderGraph::RenderGraphPassNode bloomPass{
             .passIndex = 30U,
             .passName = "FilmicDualKawaseBloom",
-            .writeTextureIdentifiers = {textureId(PlanetSurfaceTransientTextureIdentifier::FilmicBloomMipZero)},
+            .writeTextureIdentifiers = {textureId(TextureResource::FilmicBloomMipZero)},
+            .queueClass = QueueClass::AsyncCompute,
+            .allowComputeEncoderBatchMerge = false,
         };
         renderGraph::RenderGraphPassNode filmicCompositePass{
             .passIndex = 31U,
             .passName = "FilmicDisplayComposite",
-            .readTextureIdentifiers = {textureId(PlanetSurfaceTransientTextureIdentifier::FilmicBloomMipZero)},
+            .readTextureIdentifiers = {textureId(TextureResource::FilmicBloomMipZero)},
+            .queueClass = QueueClass::Graphics,
         };
         if (filmicHdrTransientActive) {
-            bloomPass.readTextureIdentifiers.push_back(
-                textureId(PlanetSurfaceTransientTextureIdentifier::FilmicHdrSceneTarget));
-            filmicCompositePass.readTextureIdentifiers.push_back(
-                textureId(PlanetSurfaceTransientTextureIdentifier::FilmicHdrSceneTarget));
+            bloomPass.readTextureIdentifiers.push_back(textureId(TextureResource::FilmicHdrSceneTarget));
+            filmicCompositePass.readTextureIdentifiers.push_back(textureId(TextureResource::FilmicHdrSceneTarget));
+        } else {
+            bloomPass.readExternalResourceIdentifiers.push_back(externalId(ExternalResource::ActiveSceneColorTarget));
+            filmicCompositePass.readExternalResourceIdentifiers.push_back(
+                externalId(ExternalResource::ActiveSceneColorTarget));
         }
         graph.passes.push_back(std::move(bloomPass));
         graph.passes.push_back(std::move(filmicCompositePass));
@@ -421,8 +625,10 @@ bool preparePlanetSurfaceTransientPoolHandles(renderGraph::TransientGpuResourceP
             });
         }
 
-        if (transientPool.matchesCachedTopology(topologyHash, topologyInputs.enableAliasing)) {
-            if (!transientPool.rebindCachedTopology(topologyHash, topologyInputs.enableAliasing, externalBindings)) {
+        if (transientPool.matchesCachedTopology(topologyHash, topologyInputs.enableAliasing,
+                                                topologyInputs.enableAsyncComputeOverlap)) {
+            if (!transientPool.rebindCachedTopology(topologyHash, topologyInputs.enableAliasing, externalBindings,
+                                                    topologyInputs.enableAsyncComputeOverlap)) {
                 return false;
             }
         } else {

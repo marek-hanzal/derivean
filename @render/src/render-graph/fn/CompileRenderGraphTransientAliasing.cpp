@@ -1,9 +1,10 @@
-// Cohesive FrameGraph transient aliasing compiler (334 lines): computes closed intra-frame pass lifetimes
+// Cohesive FrameGraph transient aliasing compiler (363 lines): computes closed intra-frame pass & wave lifetimes
 // [firstPassIndex, lastPassIndex], performs deterministic descending-footprint greedy interval coloring for textures
 // and linear GPU buffers, marks physical-slot ownership-transfer barriers, and validates strictly zero overlaps.
 // Reference: O'Donnell (GDC 2017, FrameGraph: Extensible Rendering Architecture in Frostbite; docs/credits.md).
 #include "render-graph/fn/CompileRenderGraphTransientAliasing.hpp"
 
+#include "render-graph/fn/CompileRenderGraphAsyncSchedule.hpp"
 #include "render-graph/fn/EstimateTransientTextureBytes.hpp"
 #include "render-graph/fn/ValidateRenderGraphCompilation.hpp"
 
@@ -33,9 +34,11 @@ struct ActiveBufferCandidate {
 };
 
 [[nodiscard]] bool slotHasAnyLifetimeOverlap(std::span<const TransientResourceLifetime> occupiedLifetimes,
-                                             const TransientResourceLifetime& candidateLifetime) noexcept {
+                                             const TransientResourceLifetime& candidateLifetime,
+                                             bool requirePassDisjointness) noexcept {
     for (const TransientResourceLifetime& occupied : occupiedLifetimes) {
-        if (occupied.overlaps(candidateLifetime)) {
+        if (occupied.overlapsWave(candidateLifetime) ||
+            (requirePassDisjointness && occupied.overlaps(candidateLifetime))) {
             return true;
         }
     }
@@ -45,6 +48,7 @@ struct ActiveBufferCandidate {
 [[nodiscard]] bool canTextureAliasIntoPhysicalSlot(const PhysicalTransientTextureSlot& physicalSlot,
                                                    const TransientTextureDescriptor& descriptor,
                                                    const TransientResourceLifetime& candidateLifetime,
+                                                   bool requirePassDisjointness,
                                                    TextureFormatUsageSupportChecker formatUsageSupportChecker,
                                                    void* formatUsageSupportContext) noexcept {
     if (descriptor.importedExternal && physicalSlot.backedByImportedExternal) {
@@ -70,13 +74,14 @@ struct ActiveBufferCandidate {
         !formatUsageSupportChecker(formatUsageSupportContext, physicalSlot.format, unionedUsageFlags)) {
         return false;
     }
-    return !slotHasAnyLifetimeOverlap(physicalSlot.occupiedLifetimes, candidateLifetime);
+    return !slotHasAnyLifetimeOverlap(physicalSlot.occupiedLifetimes, candidateLifetime, requirePassDisjointness);
 }
 
 [[nodiscard]] bool canBufferAliasIntoPhysicalSlot(const PhysicalTransientBufferSlot& physicalSlot,
                                                   const TransientBufferDescriptor& descriptor,
                                                   std::uint32_t alignedSizeBytes,
-                                                  const TransientResourceLifetime& candidateLifetime) noexcept {
+                                                  const TransientResourceLifetime& candidateLifetime,
+                                                  bool requirePassDisjointness) noexcept {
     if (descriptor.importedExternal && physicalSlot.backedByImportedExternal) {
         return false;
     }
@@ -86,36 +91,36 @@ struct ActiveBufferCandidate {
     if (physicalSlot.backedByImportedExternal && (descriptor.usageFlags & ~physicalSlot.combinedUsageFlags) != 0U) {
         return false;
     }
-    return !slotHasAnyLifetimeOverlap(physicalSlot.occupiedLifetimes, candidateLifetime);
+    return !slotHasAnyLifetimeOverlap(physicalSlot.occupiedLifetimes, candidateLifetime, requirePassDisjointness);
 }
 
 void markOverwriteDiscardTransitions(RenderGraphCompilationResult& result) noexcept {
     for (const PhysicalTransientTextureSlot& physicalSlot : result.physicalTextureSlots) {
-        std::uint32_t earliestPassIndex = invalidRenderGraphPassIndex;
+        std::uint32_t earliestWaveIndex = invalidRenderGraphPassIndex;
         for (const TransientResourceLifetime& occupied : physicalSlot.occupiedLifetimes) {
-            if (occupied.isActive()) {
-                earliestPassIndex = std::min(earliestPassIndex, occupied.firstPassIndex);
+            if (occupied.isWaveActive()) {
+                earliestWaveIndex = std::min(earliestWaveIndex, occupied.firstWaveIndex);
             }
         }
         for (CompiledTransientTextureBinding& binding : result.textureBindings) {
-            if (binding.physicalSlotIndex == physicalSlot.physicalSlotIndex && binding.lifetime.isActive()) {
+            if (binding.physicalSlotIndex == physicalSlot.physicalSlotIndex && binding.lifetime.isWaveActive()) {
                 binding.requiresOverwriteDiscardBarrier = physicalSlot.assignedResourceIdentifiers.size() > 1U &&
-                                                          binding.lifetime.firstPassIndex > earliestPassIndex;
+                                                          binding.lifetime.firstWaveIndex > earliestWaveIndex;
             }
         }
     }
 
     for (const PhysicalTransientBufferSlot& physicalSlot : result.physicalBufferSlots) {
-        std::uint32_t earliestPassIndex = invalidRenderGraphPassIndex;
+        std::uint32_t earliestWaveIndex = invalidRenderGraphPassIndex;
         for (const TransientResourceLifetime& occupied : physicalSlot.occupiedLifetimes) {
-            if (occupied.isActive()) {
-                earliestPassIndex = std::min(earliestPassIndex, occupied.firstPassIndex);
+            if (occupied.isWaveActive()) {
+                earliestWaveIndex = std::min(earliestWaveIndex, occupied.firstWaveIndex);
             }
         }
         for (CompiledTransientBufferBinding& binding : result.bufferBindings) {
-            if (binding.physicalSlotIndex == physicalSlot.physicalSlotIndex && binding.lifetime.isActive()) {
+            if (binding.physicalSlotIndex == physicalSlot.physicalSlotIndex && binding.lifetime.isWaveActive()) {
                 binding.requiresOverwriteDiscardBarrier = physicalSlot.assignedResourceIdentifiers.size() > 1U &&
-                                                          binding.lifetime.firstPassIndex > earliestPassIndex;
+                                                          binding.lifetime.firstWaveIndex > earliestWaveIndex;
             }
         }
     }
@@ -128,24 +133,47 @@ RenderGraphCompilationResult compileRenderGraphTransientAliasing(
     void* formatUsageSupportContext) {
     RenderGraphCompilationResult result{};
     result.aliasingEnabled = definition.enableAliasing;
+    result.asyncSchedule = compileRenderGraphAsyncSchedule(definition);
+    if (!result.asyncSchedule.valid) {
+        result.valid = false;
+        return result;
+    }
+
+    std::flat_map<std::uint32_t, std::uint32_t> passIndexToWaveIndex;
+    for (const RenderGraphScheduledPass& scheduledPass : result.asyncSchedule.scheduledPasses) {
+        passIndexToWaveIndex.emplace(scheduledPass.passIndex, scheduledPass.executionWaveIndex);
+    }
 
     std::flat_map<std::uint32_t, TransientResourceLifetime> textureLifetimes;
     std::flat_map<std::uint32_t, TransientResourceLifetime> bufferLifetimes;
 
     for (const RenderGraphPassNode& passNode : definition.passes) {
+        const auto waveIterator = passIndexToWaveIndex.find(passNode.passIndex);
+        const std::uint32_t waveIndex =
+            waveIterator != passIndexToWaveIndex.end() ? waveIterator->second : invalidRenderGraphPassIndex;
         for (const std::uint32_t textureIdentifier : passNode.readTextureIdentifiers) {
-            textureLifetimes[textureIdentifier].expandToIncludePass(passNode.passIndex);
+            TransientResourceLifetime& lifetime = textureLifetimes[textureIdentifier];
+            lifetime.expandToIncludePass(passNode.passIndex);
+            lifetime.expandToIncludeWave(waveIndex);
         }
         for (const std::uint32_t textureIdentifier : passNode.writeTextureIdentifiers) {
-            textureLifetimes[textureIdentifier].expandToIncludePass(passNode.passIndex);
+            TransientResourceLifetime& lifetime = textureLifetimes[textureIdentifier];
+            lifetime.expandToIncludePass(passNode.passIndex);
+            lifetime.expandToIncludeWave(waveIndex);
         }
         for (const std::uint32_t bufferIdentifier : passNode.readBufferIdentifiers) {
-            bufferLifetimes[bufferIdentifier].expandToIncludePass(passNode.passIndex);
+            TransientResourceLifetime& lifetime = bufferLifetimes[bufferIdentifier];
+            lifetime.expandToIncludePass(passNode.passIndex);
+            lifetime.expandToIncludeWave(waveIndex);
         }
         for (const std::uint32_t bufferIdentifier : passNode.writeBufferIdentifiers) {
-            bufferLifetimes[bufferIdentifier].expandToIncludePass(passNode.passIndex);
+            TransientResourceLifetime& lifetime = bufferLifetimes[bufferIdentifier];
+            lifetime.expandToIncludePass(passNode.passIndex);
+            lifetime.expandToIncludeWave(waveIndex);
         }
     }
+
+    const bool requirePassDisjointness = !definition.enableAsyncComputeOverlap;
 
     std::vector<ActiveTextureCandidate> activeTextureCandidates;
     activeTextureCandidates.reserve(definition.textures.size());
@@ -225,7 +253,8 @@ RenderGraphCompilationResult compileRenderGraphTransientAliasing(
         if (definition.enableAliasing) {
             for (PhysicalTransientTextureSlot& physicalSlot : result.physicalTextureSlots) {
                 if (canTextureAliasIntoPhysicalSlot(physicalSlot, descriptor, candidate.lifetime,
-                                                    formatUsageSupportChecker, formatUsageSupportContext)) {
+                                                    requirePassDisjointness, formatUsageSupportChecker,
+                                                    formatUsageSupportContext)) {
                     physicalSlot.combinedUsageFlags |= descriptor.usageFlags;
                     physicalSlot.assignedResourceIdentifiers.push_back(descriptor.resourceIdentifier);
                     physicalSlot.occupiedLifetimes.push_back(candidate.lifetime);
@@ -275,7 +304,7 @@ RenderGraphCompilationResult compileRenderGraphTransientAliasing(
         if (definition.enableAliasing) {
             for (PhysicalTransientBufferSlot& physicalSlot : result.physicalBufferSlots) {
                 if (canBufferAliasIntoPhysicalSlot(physicalSlot, descriptor, candidate.alignedSizeBytes,
-                                                   candidate.lifetime)) {
+                                                   candidate.lifetime, requirePassDisjointness)) {
                     physicalSlot.combinedUsageFlags |= descriptor.usageFlags;
                     physicalSlot.assignedResourceIdentifiers.push_back(descriptor.resourceIdentifier);
                     physicalSlot.occupiedLifetimes.push_back(candidate.lifetime);
@@ -326,7 +355,7 @@ RenderGraphCompilationResult compileRenderGraphTransientAliasing(
 
     markOverwriteDiscardTransitions(result);
     const bool compilationValid = validateRenderGraphCompilation(definition, result);
-    assert(compilationValid && result.overlapViolationCount == 0U);
+    assert(compilationValid && result.overlapViolationCount == 0U && result.waveAliasingViolationCount == 0U);
     static_cast<void>(compilationValid);
     return result;
 }

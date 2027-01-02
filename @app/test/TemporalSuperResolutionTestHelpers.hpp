@@ -27,8 +27,45 @@ struct CapturedRgbFrame {
 struct TemporalRenderMeasurement {
     bool succeeded = false;
     double gpuFrameMilliseconds = 0.0;
+    double submitWaitMilliseconds = 0.0;
     CapturedRgbFrame rgbFrame{};
 };
+
+struct ExactPixelParitySummary {
+    std::uint32_t maximumChannelDelta = 0U;
+    std::size_t mismatchedPixelCount = 0U;
+    std::size_t totalPixelCount = 0U;
+};
+
+[[nodiscard]] inline ExactPixelParitySummary compareCapturedRgbExact(const CapturedRgbFrame& firstFrame,
+                                                                     const CapturedRgbFrame& secondFrame) noexcept {
+    ExactPixelParitySummary summary{};
+    if (firstFrame.widthPixels != secondFrame.widthPixels || firstFrame.heightPixels != secondFrame.heightPixels ||
+        firstFrame.rgbPixels.empty() || firstFrame.rgbPixels.size() != secondFrame.rgbPixels.size()) {
+        summary.maximumChannelDelta = 255U;
+        summary.mismatchedPixelCount = 1U;
+        return summary;
+    }
+    summary.totalPixelCount =
+        static_cast<std::size_t>(firstFrame.widthPixels) * static_cast<std::size_t>(firstFrame.heightPixels);
+    for (std::size_t pixelIndex = 0U; pixelIndex < summary.totalPixelCount; ++pixelIndex) {
+        const std::size_t baseOffset = pixelIndex * 3U;
+        std::uint32_t pixelMaximumDelta = 0U;
+        for (std::size_t channel = 0U; channel < 3U; ++channel) {
+            const std::uint8_t leftValue = firstFrame.rgbPixels[baseOffset + channel];
+            const std::uint8_t rightValue = secondFrame.rgbPixels[baseOffset + channel];
+            const std::uint32_t channelDelta = leftValue >= rightValue
+                                                   ? static_cast<std::uint32_t>(leftValue - rightValue)
+                                                   : static_cast<std::uint32_t>(rightValue - leftValue);
+            pixelMaximumDelta = std::max(pixelMaximumDelta, channelDelta);
+        }
+        summary.maximumChannelDelta = std::max(summary.maximumChannelDelta, pixelMaximumDelta);
+        if (pixelMaximumDelta > 0U) {
+            ++summary.mismatchedPixelCount;
+        }
+    }
+    return summary;
+}
 
 [[nodiscard]] inline TemporalRenderMeasurement renderTimedTemporalSurfaceFrame(
     render::device::GraphicsDevice& graphicsDevice, render::world::PlanetSurfaceRenderer& renderer,
@@ -67,6 +104,7 @@ struct TemporalRenderMeasurement {
     if (!completed) {
         return result;
     }
+    result.submitWaitMilliseconds = submitWaitMilliseconds;
     result.gpuFrameMilliseconds =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     if (downloadRgbSurface) {

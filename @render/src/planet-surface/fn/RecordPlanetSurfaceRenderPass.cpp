@@ -1,4 +1,4 @@
-// Cohesive pass-recording unit (730 lines): sequences TSR/DRS frame planning, HDR target preparation, sky/atmosphere
+// Cohesive pass-recording unit (926 lines): sequences TSR/DRS frame planning, HDR target preparation, sky/atmosphere
 // lookup updates, horizon panorama slice updates, internal-resolution visibility/Hi-Z passes, Virtual Shadow Maps,
 // contact shadows/bent normals, Visibility Bitmask AO + micro-bounce, deferred shading, sky, horizon panorama
 // composite, translucent fluid, volumetric plumes, Yusov epipolar god rays, native-resolution TSR resolve + RCAS
@@ -14,6 +14,7 @@
 #include "planet-surface/constant/PlanetSurfaceCameraConstants.hpp"
 #include "planet-surface/fn/BuildPlanetSurfaceRenderGraph.hpp"
 #include "planet-surface/fn/BuildPlanetSurfaceUniforms.hpp"
+#include "planet-surface/fn/RecordAsyncOverlappedSurfacePasses.hpp"
 #include "planet-surface/fn/RecordSurfaceVisibilityPasses.hpp"
 #include "planet-surface/schema/PlanetSurfacePreparedFrame.hpp"
 #include "planet-surface/schema/PlanetSurfaceTransientResources.hpp"
@@ -269,6 +270,11 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         importedResolvedSurfaceBuffer = inputs.visibilityBufferRenderer->resources().resolvedSurfaceBuffer;
     }
 
+    const bool asyncComputeOverlapEnabled = options.asyncComputeOverlapEnabled;
+    const bool useAuxiliaryAsyncCommandBuffer =
+        asyncComputeOverlapEnabled && options.enableAuxiliaryAsyncComputeCommandBuffer &&
+        inputs.graphicsDevice != nullptr && inputs.graphicsDevice->deviceHandle() != nullptr;
+
     // Compile and resolve the DRS-invariant Frostbite FrameGraph transient resource pool once per backing topology
     // (strictly 0 per-frame allocations at steady state and across DRS scale changes).
     PlanetSurfaceTransientHandles transientHandles{};
@@ -285,6 +291,8 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
                 inputs.filmicPostProcess != nullptr && inputs.filmicPostProcess->hdrSceneSupportsComputeStorageWrite(),
             .hasResolvedSurfaceBuffer = importedResolvedSurfaceBuffer != nullptr,
             .enableAliasing = options.enableRenderGraphTransientAliasing,
+            .enableAsyncComputeOverlap = asyncComputeOverlapEnabled,
+            .enableAuxiliaryAsyncCommandBuffer = useAuxiliaryAsyncCommandBuffer,
         };
         if (!preparePlanetSurfaceTransientPoolHandles(*inputs.transientResourcePool, topologyInputs, inputs.depthTarget,
                                                       hdrSceneTarget, importedResolvedSurfaceBuffer,
@@ -297,11 +305,61 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         return false;
     }
 
-    if (inputs.atmosphereLookupTextures != nullptr &&
-        !inputs.atmosphereLookupTextures->prepareFrame(
-            inputs.commandBuffer, preparedFrame, *inputs.volumetricCloudNoise, resolvedDepthWidthPixels,
-            resolvedDepthHeightPixels, activeSceneViewport, hasAnyTerrainGeometry)) {
-        return false;
+    const bool hasOpaqueGeometry = hasOpaqueTerrain || hasOpaqueFluid || hasDynamicVoxels;
+    const bool visibilityPipelineWillRun =
+        hasOpaqueGeometry && hasResolvedDepthExtent && inputs.visibilityBufferRenderer != nullptr;
+    bool aerialFroxelsDeferredToWaveFour = false;
+    bool horizonPanoramaDeferredToVisibilityWave = false;
+    bool skyAtmosphereLayerRecorded = false;
+
+    if (useAuxiliaryAsyncCommandBuffer &&
+        (inputs.atmosphereLookupTextures != nullptr || (inputs.skyRenderer != nullptr && hasAtmosphere))) {
+        SDL_GPUCommandBuffer* auxiliaryComputeCommands =
+            SDL_AcquireGPUCommandBuffer(inputs.graphicsDevice->deviceHandle());
+        if (auxiliaryComputeCommands == nullptr) {
+            return false;
+        }
+        bool auxiliaryRecorded = true;
+        if (inputs.atmosphereLookupTextures != nullptr) {
+            auxiliaryRecorded = inputs.atmosphereLookupTextures->prepareFrame(
+                auxiliaryComputeCommands, preparedFrame, *inputs.volumetricCloudNoise, resolvedDepthWidthPixels,
+                resolvedDepthHeightPixels, activeSceneViewport, hasAnyTerrainGeometry);
+        }
+        if (auxiliaryRecorded && inputs.skyRenderer != nullptr && hasAtmosphere) {
+            auxiliaryRecorded = inputs.skyRenderer->prepareAtmosphereLayer(
+                auxiliaryComputeCommands, skyUniforms, *inputs.volumetricCloudNoise, skyViewportWidthPixels,
+                skyViewportHeightPixels, hasAnyTerrainGeometry, transientHandles.skyAtmosphereInscatterTexture);
+            skyAtmosphereLayerRecorded = auxiliaryRecorded;
+        }
+        if (!auxiliaryRecorded) {
+            SDL_CancelGPUCommandBuffer(auxiliaryComputeCommands);
+            if (inputs.atmosphereLookupTextures != nullptr) {
+                inputs.atmosphereLookupTextures->finishSubmission(false);
+            }
+            return false;
+        }
+        const bool auxiliarySubmitted = SDL_SubmitGPUCommandBuffer(auxiliaryComputeCommands);
+        if (inputs.atmosphereLookupTextures != nullptr) {
+            inputs.atmosphereLookupTextures->finishSubmission(auxiliarySubmitted);
+        }
+        if (!auxiliarySubmitted) {
+            return false;
+        }
+    } else if (inputs.atmosphereLookupTextures != nullptr) {
+        if (asyncComputeOverlapEnabled && visibilityPipelineWillRun) {
+            // Single-command-buffer overlap: bake Transmittance upfront (if dirty) and defer AerialPerspectiveFroxels
+            // to Wave 4 behind VirtualShadowRasterize so it never delays VisibilitySyncDepth on the critical path.
+            if (!inputs.atmosphereLookupTextures->prepareSamplingAndTransmittancePass(
+                    inputs.commandBuffer, preparedFrame, resolvedDepthWidthPixels, resolvedDepthHeightPixels,
+                    activeSceneViewport, hasAnyTerrainGeometry)) {
+                return false;
+            }
+            aerialFroxelsDeferredToWaveFour = true;
+        } else if (!inputs.atmosphereLookupTextures->prepareFrame(
+                       inputs.commandBuffer, preparedFrame, *inputs.volumetricCloudNoise, resolvedDepthWidthPixels,
+                       resolvedDepthHeightPixels, activeSceneViewport, hasAnyTerrainGeometry)) {
+            return false;
+        }
     }
 
     const AtmosphereLookupSamplingUniforms sharedAtmosphereLookupUniforms =
@@ -310,18 +368,22 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
     if (!options.clayGeometryMode && inputs.horizonPanoramaRenderer != nullptr &&
         inputs.sparseSignedDistanceRenderer != nullptr &&
         inputs.sparseSignedDistanceRenderer->hasValidColumnContextClipmap()) {
-        const auto& sparseSdf = *inputs.sparseSignedDistanceRenderer;
-        const std::uint32_t horizonDirtyRingMask = sparseSdf.lastDirtyClipmapRingMask() |
-                                                   sparseSdf.lastMutatedSolidClipmapRingMask() |
-                                                   sparseSdf.lastDirtyFluidClipmapRingMask();
-        SDL_GPUTexture* directTransmittance = inputs.atmosphereLookupTextures != nullptr
-                                                  ? inputs.atmosphereLookupTextures->directTransmittanceTexture()
-                                                  : nullptr;
-        if (!inputs.horizonPanoramaRenderer->prepareAndUpdateSlices(
-                inputs.commandBuffer, unjitteredSurfaceUniforms, sparseSdf.activeGridUniforms(),
-                sparseSdf.columnContextClipmapBuffer(), directTransmittance, sharedAtmosphereLookupUniforms,
-                sparseSdf.activeFrameIdentity(), horizonDirtyRingMask, options.allowProgressiveChunkStreaming)) {
-            return false;
+        if (asyncComputeOverlapEnabled && visibilityPipelineWillRun) {
+            horizonPanoramaDeferredToVisibilityWave = true;
+        } else {
+            const auto& sparseSdf = *inputs.sparseSignedDistanceRenderer;
+            const std::uint32_t horizonDirtyRingMask = sparseSdf.lastDirtyClipmapRingMask() |
+                                                       sparseSdf.lastMutatedSolidClipmapRingMask() |
+                                                       sparseSdf.lastDirtyFluidClipmapRingMask();
+            SDL_GPUTexture* directTransmittance = inputs.atmosphereLookupTextures != nullptr
+                                                      ? inputs.atmosphereLookupTextures->directTransmittanceTexture()
+                                                      : nullptr;
+            if (!inputs.horizonPanoramaRenderer->prepareAndUpdateSlices(
+                    inputs.commandBuffer, unjitteredSurfaceUniforms, sparseSdf.activeGridUniforms(),
+                    sparseSdf.columnContextClipmapBuffer(), directTransmittance, sharedAtmosphereLookupUniforms,
+                    sparseSdf.activeFrameIdentity(), horizonDirtyRingMask, options.allowProgressiveChunkStreaming)) {
+                return false;
+            }
         }
     }
 
@@ -332,31 +394,61 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
             resolvedDepthHeightPixels, activeSceneViewport,
             useTemporalSuperResolution ? temporalFramePlan.jitterNormalizedDeviceCoordinates : glm::vec2{0.0f, 0.0f});
 
+    const bool deferVirtualShadowComputeToWaveThree = asyncComputeOverlapEnabled && visibilityPipelineWillRun &&
+                                                      inputs.virtualShadowMapRenderer != nullptr && hasOpaqueTerrain &&
+                                                      inputs.adaptiveTerrainRenderer != nullptr;
+    const bool deferTranslucentFluidCullToWaveSeven = asyncComputeOverlapEnabled && visibilityPipelineWillRun;
+    const SurfaceVisibilityOverlapHooks visibilityOverlapHooks{
+        .asyncComputeOverlapEnabled = asyncComputeOverlapEnabled,
+        .recordAerialFroxelsAfterVisibilityRaster = false,
+        .recordHorizonPanoramaAfterVisibilityRaster = horizonPanoramaDeferredToVisibilityWave,
+        .recordVirtualShadowComputeInPostVisibilityWave = deferVirtualShadowComputeToWaveThree,
+        .deferTranslucentFluidHiZCull = deferTranslucentFluidCullToWaveSeven,
+        .hasAnyTerrainGeometry = hasAnyTerrainGeometry,
+        .unjitteredSurfaceUniforms = &unjitteredSurfaceUniforms,
+        .sharedAtmosphereLookupUniforms = &sharedAtmosphereLookupUniforms,
+    };
+
     bool visibilityResolved = false;
     if (!recordSurfaceVisibilityPasses(inputs, surfaceUniforms, cameraFrameUniforms, resolvedDepthWidthPixels,
                                        resolvedDepthHeightPixels, activeSceneViewport, hasOpaqueTerrain, hasOpaqueFluid,
-                                       hasDynamicVoxels, transientHandles, visibilityResolved)) {
+                                       hasDynamicVoxels, transientHandles, visibilityResolved,
+                                       visibilityOverlapHooks)) {
         return false;
     }
 
     if (inputs.virtualShadowMapRenderer != nullptr) {
         if (visibilityResolved && hasOpaqueTerrain && inputs.visibilityBufferRenderer != nullptr &&
             inputs.adaptiveTerrainRenderer != nullptr) {
-            const SurfaceFrameIdentity currentFrameIdentity =
-                inputs.sparseSignedDistanceRenderer != nullptr
-                    ? inputs.sparseSignedDistanceRenderer->activeFrameIdentity()
-                    : SurfaceFrameIdentity{};
-            if (!inputs.virtualShadowMapRenderer->prepareAndRecordPasses(
-                    inputs.commandBuffer, cameraFrameUniforms, unjitteredSurfaceUniforms, currentFrameIdentity,
-                    inputs.relief, inputs.visibilityBufferRenderer->visibilityDepthBuffer(),
-                    *inputs.adaptiveTerrainRenderer, options.allowProgressiveChunkStreaming,
-                    transientHandles.virtualShadowDirtyPageWorkListBuffer,
-                    transientHandles.virtualShadowPatchPageDrawPairsBuffer)) {
-                return false;
+            if (deferVirtualShadowComputeToWaveThree) {
+                // Wave 4 (Graphics): 4096x4096 VSM shadow rasterization overlapped by SVT + ContactShadows + VBAO + RC.
+                if (!inputs.virtualShadowMapRenderer->recordShadowRenderPass(
+                        inputs.commandBuffer, unjitteredSurfaceUniforms, *inputs.adaptiveTerrainRenderer)) {
+                    return false;
+                }
+            } else {
+                const SurfaceFrameIdentity currentFrameIdentity =
+                    inputs.sparseSignedDistanceRenderer != nullptr
+                        ? inputs.sparseSignedDistanceRenderer->activeFrameIdentity()
+                        : SurfaceFrameIdentity{};
+                if (!inputs.virtualShadowMapRenderer->prepareAndRecordPasses(
+                        inputs.commandBuffer, cameraFrameUniforms, unjitteredSurfaceUniforms, currentFrameIdentity,
+                        inputs.relief, inputs.visibilityBufferRenderer->visibilityDepthBuffer(),
+                        *inputs.adaptiveTerrainRenderer, options.allowProgressiveChunkStreaming,
+                        transientHandles.virtualShadowDirtyPageWorkListBuffer,
+                        transientHandles.virtualShadowPatchPageDrawPairsBuffer)) {
+                    return false;
+                }
             }
         } else {
             inputs.virtualShadowMapRenderer->resetFrameInactive();
         }
+    }
+
+    if (aerialFroxelsDeferredToWaveFour && inputs.atmosphereLookupTextures != nullptr &&
+        !inputs.atmosphereLookupTextures->recordAerialPerspectiveFroxelPass(
+            inputs.commandBuffer, preparedFrame, *inputs.volumetricCloudNoise, hasAnyTerrainGeometry)) {
+        return false;
     }
 
     if (inputs.virtualTerrainTexturingRenderer != nullptr) {
@@ -379,9 +471,29 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         }
     }
 
+    const bool useFastFroxelPipeline =
+        visibilityResolved &&
+        selectFastFroxelDeferredShadingPipeline(inputs, surfaceUniforms, sharedAtmosphereLookupUniforms);
+    const bool proceduralPbrCacheReady = inputs.proceduralPbrTextureCache != nullptr &&
+                                         inputs.proceduralPbrTextureCache->cacheUniforms().cacheStatusAndCounts.x != 0U;
+    const bool variableRateShadingActive = options.enableVariableRateShading && visibilityResolved &&
+                                           useLinearHdrPipeline && useFastFroxelPipeline && !options.clayGeometryMode &&
+                                           proceduralPbrCacheReady;
+
     bool contactShadowsActive = false;
-    if (visibilityResolved && inputs.visibilityBufferRenderer != nullptr && inputs.contactShadowsRenderer != nullptr &&
-        options.enableScreenSpaceContactShadows) {
+    bool deferredTileResetCompleted = false;
+    if (asyncComputeOverlapEnabled) {
+        // Wave 4 (AsyncCompute overlapped behind VSM raster): Merged ContactShadows + ResetDeferredTileClassification.
+        if (visibilityResolved && inputs.visibilityBufferRenderer != nullptr) {
+            if (!recordMergedContactShadowsAndTileResetWave(inputs.commandBuffer, inputs.visibilityBufferRenderer,
+                                                            inputs.contactShadowsRenderer, cameraFrameUniforms,
+                                                            surfaceUniforms, options.enableScreenSpaceContactShadows,
+                                                            contactShadowsActive, deferredTileResetCompleted)) {
+                return false;
+            }
+        }
+    } else if (visibilityResolved && inputs.visibilityBufferRenderer != nullptr &&
+               inputs.contactShadowsRenderer != nullptr && options.enableScreenSpaceContactShadows) {
         if (!inputs.contactShadowsRenderer->recordPass(
                 inputs.commandBuffer, inputs.visibilityBufferRenderer->visibilityDepthBuffer(),
                 inputs.visibilityBufferRenderer->resources().resolvedSurfaceBuffer, cameraFrameUniforms,
@@ -391,23 +503,18 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         contactShadowsActive = true;
     }
 
-    const bool useFastFroxelPipeline =
-        visibilityResolved &&
-        selectFastFroxelDeferredShadingPipeline(inputs, surfaceUniforms, sharedAtmosphereLookupUniforms);
-    const bool proceduralPbrCacheReady = inputs.proceduralPbrTextureCache != nullptr &&
-                                         inputs.proceduralPbrTextureCache->cacheUniforms().cacheStatusAndCounts.x != 0U;
-    const bool variableRateShadingActive = options.enableVariableRateShading && visibilityResolved &&
-                                           useLinearHdrPipeline && useFastFroxelPipeline && !options.clayGeometryMode &&
-                                           proceduralPbrCacheReady;
-    if (visibilityResolved && inputs.visibilityBufferRenderer != nullptr) {
-        const SurfaceFrameIdentity currentFrameIdentity = resolveTemporalSurfaceFrameIdentity(
-            inputs.sparseSignedDistanceRenderer, preparedFrame, unjitteredSurfaceUniforms);
-        const glm::vec3 currentEyeProjectedMeters{unjitteredSurfaceUniforms.eyeMetersAndRadius};
-        const glm::vec3 currentCameraLookUnit = glm::normalize(glm::vec3(preparedFrame.explorerView.look));
+    const auto buildTileClassificationInputs = [&](SurfaceFrameIdentity& currentFrameIdentityOut,
+                                                   glm::vec3& currentEyeProjectedMetersOut,
+                                                   glm::vec3& currentCameraLookUnitOut) noexcept {
+        currentFrameIdentityOut = resolveTemporalSurfaceFrameIdentity(inputs.sparseSignedDistanceRenderer,
+                                                                      preparedFrame, unjitteredSurfaceUniforms);
+        currentEyeProjectedMetersOut = glm::vec3(unjitteredSurfaceUniforms.eyeMetersAndRadius);
+        currentCameraLookUnitOut = glm::normalize(glm::vec3(preparedFrame.explorerView.look));
         const bool useTemporalMotionHistory = useTemporalSuperResolution && temporalFramePlan.historyValid;
         const bool useVisibilityMotionHistory =
-            !useTemporalMotionHistory && inputs.visibilityBufferRenderer->hasValidPreviousCameraMotion(
-                                             currentFrameIdentity, currentEyeProjectedMeters, currentCameraLookUnit);
+            !useTemporalMotionHistory &&
+            inputs.visibilityBufferRenderer->hasValidPreviousCameraMotion(
+                currentFrameIdentityOut, currentEyeProjectedMetersOut, currentCameraLookUnitOut);
         const glm::mat4 previousUnjitteredViewProjection =
             useTemporalMotionHistory ? temporalFramePlan.previousUnjitteredViewProjection
                                      : (useVisibilityMotionHistory
@@ -416,10 +523,10 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         const glm::vec3 cameraDisplacementProjectedMeters =
             useTemporalMotionHistory
                 ? temporalFramePlan.cameraDisplacementProjectedMeters
-                : (useVisibilityMotionHistory ? (currentEyeProjectedMeters -
+                : (useVisibilityMotionHistory ? (currentEyeProjectedMetersOut -
                                                  inputs.visibilityBufferRenderer->previousCameraEyeProjectedMeters())
                                               : glm::vec3{0.0f, 0.0f, 0.0f});
-        const visibilityBuffer::VariableRateShadingClassificationInputs variableRateInputs{
+        return visibilityBuffer::VariableRateShadingClassificationInputs{
             .enableVariableRateShading = variableRateShadingActive,
             .hasValidPreviousCamera = useTemporalMotionHistory || useVisibilityMotionHistory,
             .captureTelemetryCounters = variableRateShadingActive,
@@ -434,6 +541,14 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
                 contactShadowsActive ? inputs.contactShadowsRenderer->outputTexture() : nullptr,
             .atmosphereLookupUniforms = sharedAtmosphereLookupUniforms,
         };
+    };
+
+    if (!asyncComputeOverlapEnabled && visibilityResolved && inputs.visibilityBufferRenderer != nullptr) {
+        SurfaceFrameIdentity currentFrameIdentity{};
+        glm::vec3 currentEyeProjectedMeters{0.0f, 0.0f, 0.0f};
+        glm::vec3 currentCameraLookUnit{0.0f, 0.0f, -1.0f};
+        const visibilityBuffer::VariableRateShadingClassificationInputs variableRateInputs =
+            buildTileClassificationInputs(currentFrameIdentity, currentEyeProjectedMeters, currentCameraLookUnit);
         if (!inputs.visibilityBufferRenderer->recordClassifyDeferredShadingTilesPass(
                 inputs.commandBuffer, cameraFrameUniforms, surfaceUniforms, inputs.virtualTerrainTexturingRenderer,
                 variableRateInputs)) {
@@ -445,6 +560,7 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
     }
 
     bool visibilityBitmaskOcclusionActive = false;
+    bool visibilityBitmaskFilterPending = false;
     if (inputs.visibilityBitmaskOcclusionRenderer != nullptr) {
         if (visibilityResolved && inputs.visibilityBufferRenderer != nullptr &&
             options.enableVisibilityBitmaskOcclusion) {
@@ -468,7 +584,12 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
                 .externalRawOcclusionAndBounceTexture = transientHandles.visibilityBitmaskRawTexture,
                 .externalFilteredOcclusionAndBounceTexture = transientHandles.visibilityBitmaskFilteredTexture,
             };
-            if (!inputs.visibilityBitmaskOcclusionRenderer->recordPass(bitmaskInputs)) {
+            if (asyncComputeOverlapEnabled) {
+                if (!inputs.visibilityBitmaskOcclusionRenderer->recordRawPass(bitmaskInputs)) {
+                    return false;
+                }
+                visibilityBitmaskFilterPending = true;
+            } else if (!inputs.visibilityBitmaskOcclusionRenderer->recordPass(bitmaskInputs)) {
                 return false;
             }
             visibilityBitmaskOcclusionActive = true;
@@ -476,7 +597,10 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
             inputs.visibilityBitmaskOcclusionRenderer->resetFrameInactive();
         }
     }
+
     bool radianceCascadesActive = false;
+    bool radianceCascadesMergePending = false;
+    radianceCascades::RadianceCascadesPassInputs stagedRadianceCascadeInputs{};
     if (inputs.radianceCascadesRenderer != nullptr) {
         if (visibilityResolved && inputs.visibilityBufferRenderer != nullptr && options.enableRadianceCascades &&
             !options.clayGeometryMode) {
@@ -486,7 +610,7 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
                                              inputs.surfaceClipmap->hasBakedLighting() &&
                                              inputs.surfaceClipmap->heightRadianceTexture() != nullptr &&
                                              inputs.surfaceClipmap->sampler() != nullptr;
-            const radianceCascades::RadianceCascadesPassInputs cascadeInputs{
+            stagedRadianceCascadeInputs = radianceCascades::RadianceCascadesPassInputs{
                 .commandBuffer = inputs.commandBuffer,
                 .visibilityDepthBuffer = inputs.visibilityBufferRenderer->visibilityDepthBuffer(),
                 .resolvedSurfaceBuffer = inputs.visibilityBufferRenderer->resources().resolvedSurfaceBuffer,
@@ -513,7 +637,12 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
                 .indirectGain = radianceCascades::defaultRadianceCascadeIndirectGain,
                 .externalSceneRadiancePyramidTexture = transientHandles.radianceCascadesSceneProxyTexture,
             };
-            if (!inputs.radianceCascadesRenderer->recordPass(cascadeInputs)) {
+            if (asyncComputeOverlapEnabled) {
+                if (!inputs.radianceCascadesRenderer->recordSceneProxyPass(stagedRadianceCascadeInputs)) {
+                    return false;
+                }
+                radianceCascadesMergePending = true;
+            } else if (!inputs.radianceCascadesRenderer->recordPass(stagedRadianceCascadeInputs)) {
                 return false;
             }
             radianceCascadesActive = true;
@@ -521,6 +650,37 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
             inputs.radianceCascadesRenderer->resetFrameInactive();
         }
     }
+
+    // Wave 5 (AsyncCompute Merged(VBAO Filter + ClassifyDeferredShadingTiles) + RadianceCascades Trace/Merge/Resolve).
+    if (asyncComputeOverlapEnabled) {
+        if (!skyAtmosphereLayerRecorded && inputs.skyRenderer != nullptr && hasAtmosphere &&
+            !inputs.skyRenderer->prepareAtmosphereLayer(
+                inputs.commandBuffer, skyUniforms, *inputs.volumetricCloudNoise, skyViewportWidthPixels,
+                skyViewportHeightPixels, hasAnyTerrainGeometry, transientHandles.skyAtmosphereInscatterTexture)) {
+            return false;
+        }
+        if (visibilityResolved && inputs.visibilityBufferRenderer != nullptr) {
+            SurfaceFrameIdentity currentFrameIdentity{};
+            glm::vec3 currentEyeProjectedMeters{0.0f, 0.0f, 0.0f};
+            glm::vec3 currentCameraLookUnit{0.0f, 0.0f, -1.0f};
+            const visibilityBuffer::VariableRateShadingClassificationInputs variableRateInputs =
+                buildTileClassificationInputs(currentFrameIdentity, currentEyeProjectedMeters, currentCameraLookUnit);
+            if (!recordMergedOcclusionFilterAndTileClassifyWave(
+                    inputs.commandBuffer, inputs.visibilityBufferRenderer, inputs.visibilityBitmaskOcclusionRenderer,
+                    inputs.virtualTerrainTexturingRenderer, cameraFrameUniforms, surfaceUniforms, variableRateInputs,
+                    visibilityBitmaskFilterPending, deferredTileResetCompleted)) {
+                return false;
+            }
+            inputs.visibilityBufferRenderer->stageCameraMotionHistory(unjitteredSurfaceUniforms.viewProjection,
+                                                                      currentEyeProjectedMeters, currentCameraLookUnit,
+                                                                      currentFrameIdentity);
+        }
+        if (radianceCascadesMergePending && inputs.radianceCascadesRenderer != nullptr &&
+            !inputs.radianceCascadesRenderer->recordTraceMergeAndResolvePasses(stagedRadianceCascadeInputs)) {
+            return false;
+        }
+    }
+
     surfaceUniforms.regionalGeometry.x = (contactShadowsActive ? 1U : 0U) |
                                          (visibilityBitmaskOcclusionActive ? 2U : 0U) |
                                          (radianceCascadesActive ? 4U : 0U);
@@ -542,8 +702,7 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         .radianceCascadesRenderer = radianceCascadesActive ? inputs.radianceCascadesRenderer : nullptr,
     };
 
-    // Pass 18: Shade 2x2 coarse VRS tiles at half resolution (4x fewer shading evaluations) into the Render-Graph
-    // aliased CoarseVrsRadiance texture before the main deferred + sky render pass.
+    // Wave 6 (Graphics CoarseVariableRateShading || AsyncCompute EpipolarGodRaysBuild).
     if (variableRateShadingActive && inputs.visibilityBufferRenderer != nullptr) {
         if (!inputs.visibilityBufferRenderer->recordCoarseVariableRateShadingPass(
                 inputs.commandBuffer, cameraFrameUniforms, surfaceUniforms, deferredShadingBindings)) {
@@ -551,9 +710,64 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         }
     }
 
-    // Prepare the half-resolution atmospheric sky layer immediately before the deferred composite render pass so its
-    // transient inscatter target aliases cleanly after VisibilityBitmaskRaw and RadianceCascadesSceneProxy complete.
-    if (inputs.skyRenderer != nullptr && hasAtmosphere &&
+    const auto buildEpipolarPassInputs = [&]() noexcept {
+        const bool virtualShadowActive =
+            inputs.virtualShadowMapRenderer != nullptr && inputs.virtualShadowMapRenderer->isActiveForCurrentFrame();
+        const bool surfaceClipmapActive =
+            inputs.surfaceClipmap != nullptr && inputs.surfaceClipmap->heightEmissionTexture() != nullptr;
+        const bool transmittanceLookupActive =
+            inputs.atmosphereLookupTextures != nullptr &&
+            inputs.atmosphereLookupTextures->directTransmittanceTexture() != nullptr &&
+            sharedAtmosphereLookupUniforms.aerialRangeAndLookupFlags.w > 0.5f;
+        return epipolarGodRays::EpipolarGodRaysPassInputs{
+            .commandBuffer = inputs.commandBuffer,
+            .activeSceneColorTarget = activeSceneColorTarget,
+            .visibilityDepthBuffer = inputs.visibilityBufferRenderer->visibilityDepthBuffer(),
+            .virtualShadowPhysicalAtlasTexture =
+                virtualShadowActive ? inputs.virtualShadowMapRenderer->physicalPagePoolTexture() : nullptr,
+            .virtualShadowPageTableBuffer =
+                virtualShadowActive ? inputs.virtualShadowMapRenderer->virtualPageTableBuffer() : nullptr,
+            .virtualShadowMapUniforms =
+                virtualShadowActive ? &inputs.virtualShadowMapRenderer->currentUniforms() : nullptr,
+            .surfaceLightingClipmapHeightTexture =
+                surfaceClipmapActive ? inputs.surfaceClipmap->heightEmissionTexture() : nullptr,
+            .surfaceLightingClipmapSampler = surfaceClipmapActive ? inputs.surfaceClipmap->sampler() : nullptr,
+            .atmosphereDirectTransmittanceTexture =
+                transmittanceLookupActive ? inputs.atmosphereLookupTextures->directTransmittanceTexture() : nullptr,
+            .cameraFrameUniforms = &cameraFrameUniforms,
+            .surfaceUniforms = &surfaceUniforms,
+            .activeSceneViewport = activeSceneViewport,
+            .virtualShadowMapActive = virtualShadowActive,
+            .surfaceClipmapActive = surfaceClipmapActive,
+            .atmosphereTransmittanceLookupActive = transmittanceLookupActive,
+            .useLinearHdrPipeline = useLinearHdrPipeline,
+            .destinationColorFormat =
+                useLinearHdrPipeline ? inputs.filmicPostProcess->hdrSceneFormat() : activeDestinationColorFormat,
+            .clayGeometryMode = options.clayGeometryMode,
+            .enqueueAsyncTelemetryReadback = true,
+            .externalSliceEndpointsBuffer = transientHandles.epipolarSliceEndpointsBuffer,
+            .externalRaymarchWorkListBuffer = transientHandles.epipolarRaymarchWorkListBuffer,
+        };
+    };
+
+    bool epipolarOverlappedComputeActive = false;
+    epipolarGodRays::EpipolarGodRaysPassInputs stagedEpipolarInputs{};
+    if (asyncComputeOverlapEnabled && inputs.epipolarGodRaysRenderer != nullptr) {
+        if (options.enableEpipolarGodRays && !options.clayGeometryMode && visibilityResolved &&
+            inputs.visibilityBufferRenderer != nullptr) {
+            stagedEpipolarInputs = buildEpipolarPassInputs();
+            if (!inputs.epipolarGodRaysRenderer->prepareAndRecordBuildSlicesPass(stagedEpipolarInputs,
+                                                                                 epipolarOverlappedComputeActive)) {
+                return false;
+            }
+        } else {
+            inputs.epipolarGodRaysRenderer->resetFrameInactive();
+        }
+    }
+
+    // Serial mode prepares SkyAtmosphereLayer immediately before DeferredComposite so its transient inscatter target
+    // aliases sequentially after VisibilityBitmaskRaw and RadianceCascadesSceneProxy.
+    if (!asyncComputeOverlapEnabled && inputs.skyRenderer != nullptr && hasAtmosphere &&
         !inputs.skyRenderer->prepareAtmosphereLayer(
             inputs.commandBuffer, skyUniforms, *inputs.volumetricCloudNoise, skyViewportWidthPixels,
             skyViewportHeightPixels, hasAnyTerrainGeometry, transientHandles.skyAtmosphereInscatterTexture)) {
@@ -616,6 +830,18 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
     }
     SDL_EndGPURenderPass(renderPass);
 
+    // Wave 7 (AsyncCompute overlapped directly behind DeferredSurfaceShadingAndSkyComposite):
+    // Merged EpipolarGodRaysRaymarch + CullTranslucentFluidAgainstHiZ, followed by EpipolarGodRaysInterpolate.
+    if (asyncComputeOverlapEnabled) {
+        if (!recordMergedEpipolarRaymarchAndFluidCullWave(inputs.commandBuffer, inputs.epipolarGodRaysRenderer,
+                                                          stagedEpipolarInputs, epipolarOverlappedComputeActive,
+                                                          inputs.gpuFluidRenderer, inputs.visibilityBufferRenderer,
+                                                          surfaceUniforms, farPlaneMeters, activeSceneViewport,
+                                                          deferTranslucentFluidCullToWaveSeven && visibilityResolved)) {
+            return false;
+        }
+    }
+
     const bool preservePostTranslucentDepth = hasVolumetricPlumes || useTemporalSuperResolution;
     surfaceUniforms.regionalGeometry.z = preservePostTranslucentDepth ? 1U : 0U;
     if (hasTranslucentFluid &&
@@ -652,46 +878,16 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         return false;
     }
 
-    if (inputs.epipolarGodRaysRenderer != nullptr) {
+    if (asyncComputeOverlapEnabled) {
+        if (epipolarOverlappedComputeActive && inputs.epipolarGodRaysRenderer != nullptr &&
+            (!inputs.epipolarGodRaysRenderer->recordInterpolatePass(stagedEpipolarInputs) ||
+             !inputs.epipolarGodRaysRenderer->recordCompositePass(stagedEpipolarInputs))) {
+            return false;
+        }
+    } else if (inputs.epipolarGodRaysRenderer != nullptr) {
         if (options.enableEpipolarGodRays && !options.clayGeometryMode && visibilityResolved &&
             inputs.visibilityBufferRenderer != nullptr) {
-            const bool virtualShadowActive = inputs.virtualShadowMapRenderer != nullptr &&
-                                             inputs.virtualShadowMapRenderer->isActiveForCurrentFrame();
-            const bool surfaceClipmapActive =
-                inputs.surfaceClipmap != nullptr && inputs.surfaceClipmap->heightEmissionTexture() != nullptr;
-            const bool transmittanceLookupActive =
-                inputs.atmosphereLookupTextures != nullptr &&
-                inputs.atmosphereLookupTextures->directTransmittanceTexture() != nullptr &&
-                sharedAtmosphereLookupUniforms.aerialRangeAndLookupFlags.w > 0.5f;
-            const epipolarGodRays::EpipolarGodRaysPassInputs epipolarInputs{
-                .commandBuffer = inputs.commandBuffer,
-                .activeSceneColorTarget = activeSceneColorTarget,
-                .visibilityDepthBuffer = inputs.visibilityBufferRenderer->visibilityDepthBuffer(),
-                .virtualShadowPhysicalAtlasTexture =
-                    virtualShadowActive ? inputs.virtualShadowMapRenderer->physicalPagePoolTexture() : nullptr,
-                .virtualShadowPageTableBuffer =
-                    virtualShadowActive ? inputs.virtualShadowMapRenderer->virtualPageTableBuffer() : nullptr,
-                .virtualShadowMapUniforms =
-                    virtualShadowActive ? &inputs.virtualShadowMapRenderer->currentUniforms() : nullptr,
-                .surfaceLightingClipmapHeightTexture =
-                    surfaceClipmapActive ? inputs.surfaceClipmap->heightEmissionTexture() : nullptr,
-                .surfaceLightingClipmapSampler = surfaceClipmapActive ? inputs.surfaceClipmap->sampler() : nullptr,
-                .atmosphereDirectTransmittanceTexture =
-                    transmittanceLookupActive ? inputs.atmosphereLookupTextures->directTransmittanceTexture() : nullptr,
-                .cameraFrameUniforms = &cameraFrameUniforms,
-                .surfaceUniforms = &surfaceUniforms,
-                .activeSceneViewport = activeSceneViewport,
-                .virtualShadowMapActive = virtualShadowActive,
-                .surfaceClipmapActive = surfaceClipmapActive,
-                .atmosphereTransmittanceLookupActive = transmittanceLookupActive,
-                .useLinearHdrPipeline = useLinearHdrPipeline,
-                .destinationColorFormat =
-                    useLinearHdrPipeline ? inputs.filmicPostProcess->hdrSceneFormat() : activeDestinationColorFormat,
-                .clayGeometryMode = options.clayGeometryMode,
-                .enqueueAsyncTelemetryReadback = true,
-                .externalSliceEndpointsBuffer = transientHandles.epipolarSliceEndpointsBuffer,
-                .externalRaymarchWorkListBuffer = transientHandles.epipolarRaymarchWorkListBuffer,
-            };
+            const epipolarGodRays::EpipolarGodRaysPassInputs epipolarInputs = buildEpipolarPassInputs();
             if (!inputs.epipolarGodRaysRenderer->recordPass(epipolarInputs)) {
                 return false;
             }

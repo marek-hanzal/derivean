@@ -70,6 +70,14 @@ struct PlanetSurfaceDrawOptions {
     // Enables Frostbite FrameGraph (O'Donnell GDC 2017) intra-frame transient GPU memory aliasing across
     // non-overlapping surface passes (disable only for forced non-aliased visual parity verification).
     bool enableRenderGraphTransientAliasing = true;
+    // Enables RenderGraph Async Compute Overlap scheduling, wave-safe transient aliasing, merged disjoint-RW compute
+    // encoders, and hardware compute/graphics concurrency (disable only for paired serial A/B verification).
+    bool asyncComputeOverlapEnabled = true;
+    // Enables submitting Wave-0 frame-independent atmospheric froxel compute and volumetric sky work on an early
+    // auxiliary SDL_GPUCommandBuffer when asyncComputeOverlapEnabled is true so the GPU begins executing immediately
+    // while the CPU encodes the remaining visibility, shadow, GI, and deferred passes (toggleable for paired A/B
+    // benchmarking).
+    bool enableAuxiliaryAsyncComputeCommandBuffer = true;
     // Enables Motion- & Fog-Guided 2x2 Variable Rate Shading (VRS) on peripheral fast-moving and deeply fogged
     // non-silhouette terrain tiles while locking the central 45% fovea and all silhouette/edge tiles at 1x1.
     bool enableVariableRateShading = true;

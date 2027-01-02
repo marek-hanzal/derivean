@@ -1,4 +1,4 @@
-// Cohesive RAII GPU service (314 lines): owns persistent 4096x4096 D32_FLOAT Virtual Shadow Map physical page pool,
+// Cohesive RAII GPU service (370 lines): owns persistent 4096x4096 D32_FLOAT Virtual Shadow Map physical page pool,
 // toroidal clipmap epoch state, steady-frame TBDR bypass, live surface ledger invalidation, and async DMA telemetry.
 #include "virtual-shadow-maps/service/VirtualShadowMapRenderer.hpp"
 
@@ -62,6 +62,8 @@ void VirtualShadowMapRenderer::release() noexcept {
     physicalAtlasClearedOnce_ = false;
     stagedPhysicalAtlasClearedOnce_ = false;
     stagedFullInvalidation_ = false;
+    stagedSkipEmptyShadowRenderPass_ = false;
+    hasPendingShadowRenderPass_ = false;
     hasPendingSubmission_ = false;
     activeForCurrentFrame_ = false;
 }
@@ -87,7 +89,7 @@ void VirtualShadowMapRenderer::invalidateAllPages() noexcept {
     pendingInvalidationRegionCount_ = 0U;
 }
 
-bool VirtualShadowMapRenderer::prepareAndRecordPasses(
+bool VirtualShadowMapRenderer::prepareAndRecordComputePasses(
     SDL_GPUCommandBuffer* commandBuffer, const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,
     const world::PlanetSurfaceUniforms& surfaceUniforms, const world::SurfaceFrameIdentity& currentFrameIdentity,
     const engine::surfaceExplorer::SurfaceRelief* relief, SDL_GPUBuffer* visibilityDepthBuffer,
@@ -95,6 +97,8 @@ bool VirtualShadowMapRenderer::prepareAndRecordPasses(
     SDL_GPUBuffer* externalDirtyPageWorkListBuffer, SDL_GPUBuffer* externalPatchPageDrawPairsBuffer) noexcept {
     activeForCurrentFrame_ = false;
     hasPendingSubmission_ = false;
+    hasPendingShadowRenderPass_ = false;
+    stagedSkipEmptyShadowRenderPass_ = false;
     telemetry_.virtualShadowMapPassMilliseconds = 0.0;
     if (device_ == nullptr || commandBuffer == nullptr || !pipelines_.isComplete() ||
         visibilityDepthBuffer == nullptr || !adaptiveTerrainRenderer.isReadyForCurrentFrame() ||
@@ -163,7 +167,7 @@ bool VirtualShadowMapRenderer::prepareAndRecordPasses(
         .clearEntirePhysicalAtlasOnce = !physicalAtlasClearedOnce_,
         .skipEmptyShadowRenderPass = skipEmptyShadowRenderPass,
     };
-    if (!detail::recordVirtualShadowMapGpuPasses(recordInputs)) {
+    if (!detail::recordVirtualShadowMapComputePasses(recordInputs)) {
         currentUniforms_ = {};
         return false;
     }
@@ -174,14 +178,62 @@ bool VirtualShadowMapRenderer::prepareAndRecordPasses(
     stagedFullInvalidation_ = buildResult.triggeredFullInvalidation;
     stagedConsumedInvalidationRegionCount_ = buildResult.consumedInvalidationRegionCount;
     stagedPhysicalAtlasClearedOnce_ = true;
+    stagedSkipEmptyShadowRenderPass_ = skipEmptyShadowRenderPass;
     stagedCameraViewProjection_ = surfaceUniforms.viewProjection;
     stagedCameraObserverAnchor_ = currentObserverAnchor;
     stagedCameraViewportExtent_ = currentViewportExtent;
     stagedLastMutationOrCameraChangeFrame_ =
         sceneOrCameraChanged ? buildResult.nextEpochState.frameCounter : lastMutationOrCameraChangeFrame_;
+    hasPendingShadowRenderPass_ = true;
     hasPendingSubmission_ = true;
     activeForCurrentFrame_ = true;
     return true;
+}
+
+bool VirtualShadowMapRenderer::recordShadowRenderPass(
+    SDL_GPUCommandBuffer* commandBuffer, const world::PlanetSurfaceUniforms& surfaceUniforms,
+    const adaptiveTerrain::AdaptiveTerrainRenderer& adaptiveTerrainRenderer) noexcept {
+    if (!hasPendingShadowRenderPass_) {
+        return true;
+    }
+    hasPendingShadowRenderPass_ = false;
+    const auto started = std::chrono::steady_clock::now();
+    const detail::VirtualShadowPassRecordInputs recordInputs{
+        .commandBuffer = commandBuffer,
+        .pipelines = &pipelines_,
+        .resources = &resources_,
+        .virtualShadowUniforms = &currentUniforms_,
+        .surfaceUniforms = &surfaceUniforms,
+        .adaptiveTerrainPatchVerticesBuffer = adaptiveTerrainRenderer.activePatchVerticesBuffer(),
+        .adaptiveTerrainPatchQuantizationBoundsBuffer = adaptiveTerrainRenderer.activePatchQuantizationBoundsBuffer(),
+        .adaptiveTerrainStaticPatchIndexBuffer = adaptiveTerrainRenderer.staticPatchIndexBuffer(),
+        .clearEntirePhysicalAtlasOnce = !physicalAtlasClearedOnce_,
+        .skipEmptyShadowRenderPass = stagedSkipEmptyShadowRenderPass_,
+    };
+    if (!detail::recordVirtualShadowMapRasterPass(recordInputs)) {
+        activeForCurrentFrame_ = false;
+        hasPendingSubmission_ = false;
+        currentUniforms_ = {};
+        return false;
+    }
+    telemetry_.virtualShadowMapPassMilliseconds +=
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+    return true;
+}
+
+bool VirtualShadowMapRenderer::prepareAndRecordPasses(
+    SDL_GPUCommandBuffer* commandBuffer, const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,
+    const world::PlanetSurfaceUniforms& surfaceUniforms, const world::SurfaceFrameIdentity& currentFrameIdentity,
+    const engine::surfaceExplorer::SurfaceRelief* relief, SDL_GPUBuffer* visibilityDepthBuffer,
+    const adaptiveTerrain::AdaptiveTerrainRenderer& adaptiveTerrainRenderer, bool allowProgressiveStreaming,
+    SDL_GPUBuffer* externalDirtyPageWorkListBuffer, SDL_GPUBuffer* externalPatchPageDrawPairsBuffer) noexcept {
+    if (!prepareAndRecordComputePasses(commandBuffer, cameraFrameUniforms, surfaceUniforms, currentFrameIdentity,
+                                       relief, visibilityDepthBuffer, adaptiveTerrainRenderer,
+                                       allowProgressiveStreaming, externalDirtyPageWorkListBuffer,
+                                       externalPatchPageDrawPairsBuffer)) {
+        return false;
+    }
+    return recordShadowRenderPass(commandBuffer, surfaceUniforms, adaptiveTerrainRenderer);
 }
 
 void VirtualShadowMapRenderer::finishSubmission(bool wasSubmitted) noexcept {
@@ -211,7 +263,9 @@ void VirtualShadowMapRenderer::finishSubmission(bool wasSubmitted) noexcept {
         activeForCurrentFrame_ = false;
     }
     hasPendingSubmission_ = false;
+    hasPendingShadowRenderPass_ = false;
     stagedFullInvalidation_ = false;
+    stagedSkipEmptyShadowRenderPass_ = false;
     stagedConsumedInvalidationRegionCount_ = 0U;
     stagedPhysicalAtlasClearedOnce_ = false;
     pollCompletedReadbacks();

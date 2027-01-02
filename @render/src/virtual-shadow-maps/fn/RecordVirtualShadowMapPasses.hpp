@@ -30,7 +30,7 @@ struct VirtualShadowPassRecordInputs {
     bool skipEmptyShadowRenderPass = false;
 };
 
-[[nodiscard]] inline bool recordVirtualShadowMapGpuPasses(const VirtualShadowPassRecordInputs& inputs) noexcept {
+[[nodiscard]] inline bool recordVirtualShadowMapComputePasses(const VirtualShadowPassRecordInputs& inputs) noexcept {
     if (inputs.commandBuffer == nullptr || inputs.pipelines == nullptr || inputs.resources == nullptr ||
         inputs.virtualShadowUniforms == nullptr || inputs.cameraFrameUniforms == nullptr ||
         inputs.surfaceUniforms == nullptr || inputs.visibilityDepthBuffer == nullptr ||
@@ -155,6 +155,23 @@ struct VirtualShadowPassRecordInputs {
         SDL_EndGPUComputePass(cullPass);
     }
 
+    return true;
+}
+
+[[nodiscard]] inline bool recordVirtualShadowMapRasterPass(const VirtualShadowPassRecordInputs& inputs) noexcept {
+    if (inputs.skipEmptyShadowRenderPass) {
+        return true;
+    }
+    if (inputs.commandBuffer == nullptr || inputs.pipelines == nullptr || inputs.resources == nullptr ||
+        inputs.virtualShadowUniforms == nullptr || inputs.surfaceUniforms == nullptr ||
+        inputs.adaptiveTerrainPatchVerticesBuffer == nullptr ||
+        inputs.adaptiveTerrainPatchQuantizationBoundsBuffer == nullptr ||
+        inputs.adaptiveTerrainStaticPatchIndexBuffer == nullptr) {
+        return false;
+    }
+    const VirtualShadowMapPipelineSet& pipelines = *inputs.pipelines;
+    const VirtualShadowMapResources& resources = *inputs.resources;
+
     // Pass 5: Single depth-only render pass over persistent 4096x4096 D32_FLOAT physical page pool:
     //   5a. Indirect depth clear of ONLY dirty 128x128 tiles (0 instances on warm frames).
     //   5b. Indirect terrain depth rasterization of ONLY culled dirty-page patch pairs (0 instances on warm frames).
@@ -212,6 +229,10 @@ struct VirtualShadowPassRecordInputs {
     }
 
     return true;
+}
+
+[[nodiscard]] inline bool recordVirtualShadowMapGpuPasses(const VirtualShadowPassRecordInputs& inputs) noexcept {
+    return recordVirtualShadowMapComputePasses(inputs) && recordVirtualShadowMapRasterPass(inputs);
 }
 
 } // namespace derivean::render::virtualShadowMaps::detail

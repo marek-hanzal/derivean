@@ -27,13 +27,16 @@ class TransientGpuResourcePool final {
     [[nodiscard]] bool initialize(SDL_GPUDevice* device) noexcept;
     void release() noexcept;
 
-    [[nodiscard]] bool matchesCachedTopology(std::uint64_t topologySignatureHash, bool enableAliasing) const noexcept {
+    [[nodiscard]] bool matchesCachedTopology(std::uint64_t topologySignatureHash, bool enableAliasing,
+                                             bool enableAsyncComputeOverlap = true) const noexcept {
         return hasCompiledPlan_ && cachedTopologySignatureHash_ == topologySignatureHash &&
-               cachedAliasingEnabled_ == enableAliasing;
+               cachedAliasingEnabled_ == enableAliasing &&
+               cachedAsyncComputeOverlapEnabled_ == enableAsyncComputeOverlap;
     }
 
     [[nodiscard]] bool rebindCachedTopology(std::uint64_t topologySignatureHash, bool enableAliasing,
-                                            const ExternalTransientResourceBindings& externalBindings) noexcept;
+                                            const ExternalTransientResourceBindings& externalBindings,
+                                            bool enableAsyncComputeOverlap = true) noexcept;
 
     [[nodiscard]] bool prepareForGraph(const RenderGraphDefinition& definition, std::uint64_t topologySignatureHash,
                                        const ExternalTransientResourceBindings& externalBindings) noexcept;
@@ -72,6 +75,7 @@ class TransientGpuResourcePool final {
     bool hasCompiledPlan_ = false;
     std::uint64_t cachedTopologySignatureHash_ = 0ULL;
     bool cachedAliasingEnabled_ = true;
+    bool cachedAsyncComputeOverlapEnabled_ = true;
     RenderGraphCompilationResult compilationResult_{};
 
     std::vector<SDL_GPUTexture*> physicalTextureHandles_{};

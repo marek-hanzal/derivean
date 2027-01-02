@@ -1,3 +1,5 @@
+// Cohesive RAII GPU service (270 lines): owns 256x64 direct transmittance and 64x36x32 aerial-perspective froxel 3D
+// compute lookup textures, split transmittance/froxel recording passes, and submission commit lifecycle.
 #include "planet-surface/service/AtmosphereLookupTextures.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
@@ -123,12 +125,12 @@ void AtmosphereLookupTextures::finishSubmission(bool wasSubmitted) noexcept {
     hasPendingTransmittanceBake_ = false;
 }
 
-bool AtmosphereLookupTextures::prepareFrame(SDL_GPUCommandBuffer* commandBuffer,
-                                            const PlanetSurfacePreparedFrame& preparedFrame,
-                                            const VolumetricCloudNoiseTextures& volumetricCloudNoise,
-                                            std::uint32_t targetWidthPixels, std::uint32_t targetHeightPixels,
-                                            const std::optional<SDL_Rect>& viewport,
-                                            bool surfaceGeometryVisible) noexcept {
+bool AtmosphereLookupTextures::prepareSamplingAndTransmittancePass(SDL_GPUCommandBuffer* commandBuffer,
+                                                                   const PlanetSurfacePreparedFrame& preparedFrame,
+                                                                   std::uint32_t targetWidthPixels,
+                                                                   std::uint32_t targetHeightPixels,
+                                                                   const std::optional<SDL_Rect>& viewport,
+                                                                   bool surfaceGeometryVisible) noexcept {
     if (device_ == nullptr || commandBuffer == nullptr || froxelBakePipeline_ == nullptr ||
         transmittanceBakePipeline_ == nullptr || aerialInscatterTexture_ == nullptr ||
         aerialOpticalDepthTexture_ == nullptr || directTransmittanceTexture_ == nullptr) {
@@ -195,7 +197,17 @@ bool AtmosphereLookupTextures::prepareFrame(SDL_GPUCommandBuffer* commandBuffer,
         pendingTransmittanceUniforms_ = transmittanceUniforms;
         hasPendingTransmittanceBake_ = true;
     }
+    return true;
+}
 
+bool AtmosphereLookupTextures::recordAerialPerspectiveFroxelPass(
+    SDL_GPUCommandBuffer* commandBuffer, const PlanetSurfacePreparedFrame& preparedFrame,
+    const VolumetricCloudNoiseTextures& volumetricCloudNoise, bool surfaceGeometryVisible) noexcept {
+    if (device_ == nullptr || commandBuffer == nullptr || froxelBakePipeline_ == nullptr ||
+        aerialInscatterTexture_ == nullptr || aerialOpticalDepthTexture_ == nullptr) {
+        return false;
+    }
+    const bool froxelLookupActive = surfaceGeometryVisible && samplingUniforms_.aerialRangeAndLookupFlags.z > 0.5f;
     // 2. Bake the 64x36x32 aerial perspective + foreground volumetric cumulus froxel volume for the active frustum.
     if (!froxelLookupActive && froxelTexturesInitialized_) {
         return true;
@@ -209,6 +221,7 @@ bool AtmosphereLookupTextures::prepareFrame(SDL_GPUCommandBuffer* commandBuffer,
     if (froxelPass == nullptr) {
         return false;
     }
+    const float maximumDistanceMeters = samplingUniforms_.aerialRangeAndLookupFlags.x;
     const AerialPerspectiveFroxelBakeUniforms froxelUniforms =
         buildAerialPerspectiveFroxelBakeUniforms(preparedFrame, maximumDistanceMeters, froxelLookupActive);
     SDL_BindGPUComputePipeline(froxelPass, froxelBakePipeline_);
@@ -224,6 +237,20 @@ bool AtmosphereLookupTextures::prepareFrame(SDL_GPUCommandBuffer* commandBuffer,
     SDL_EndGPUComputePass(froxelPass);
     hasPendingFroxelInitialization_ = true;
     return true;
+}
+
+bool AtmosphereLookupTextures::prepareFrame(SDL_GPUCommandBuffer* commandBuffer,
+                                            const PlanetSurfacePreparedFrame& preparedFrame,
+                                            const VolumetricCloudNoiseTextures& volumetricCloudNoise,
+                                            std::uint32_t targetWidthPixels, std::uint32_t targetHeightPixels,
+                                            const std::optional<SDL_Rect>& viewport,
+                                            bool surfaceGeometryVisible) noexcept {
+    if (!prepareSamplingAndTransmittancePass(commandBuffer, preparedFrame, targetWidthPixels, targetHeightPixels,
+                                             viewport, surfaceGeometryVisible)) {
+        return false;
+    }
+    return recordAerialPerspectiveFroxelPass(commandBuffer, preparedFrame, volumetricCloudNoise,
+                                             surfaceGeometryVisible);
 }
 
 void AtmosphereLookupTextures::bind(SDL_GPURenderPass* renderPass, std::uint32_t firstSamplerSlot) const noexcept {

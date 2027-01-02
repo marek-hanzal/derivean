@@ -5,7 +5,8 @@
 
 namespace derivean::render::renderGraph {
 
-// Read-only VRAM savings and steady-state allocation telemetry reported by TransientGpuResourcePool.
+// Read-only VRAM savings, steady-state allocation, and async-compute overlap telemetry reported by
+// TransientGpuResourcePool.
 struct TransientPoolTelemetry {
     std::size_t logicalTransientBytes = 0U;
     std::size_t aliasedPhysicalBytes = 0U;
@@ -20,7 +21,16 @@ struct TransientPoolTelemetry {
     std::uint32_t totalGpuAllocationEvents = 0U;
     std::uint32_t steadyStatePerFrameAllocations = 0U;
     std::uint32_t overlapViolationCount = 0U;
+    std::uint32_t waveAliasingViolationCount = 0U;
+    std::uint32_t executionWaveCount = 0U;
+    std::uint32_t overlappedWaveCount = 0U;
+    std::uint32_t asyncComputeOverlappedPassCount = 0U;
+    std::uint32_t crossQueueSyncPointCount = 0U;
+    std::uint32_t eliminatedComputeBarrierCount = 0U;
+    std::uint32_t asyncComputeCommandBufferCount = 0U;
+    std::uint32_t unresolvedHazardCount = 0U;
     bool aliasingEnabled = true;
+    bool asyncComputeOverlapEnabled = false;
 };
 
 } // namespace derivean::render::renderGraph

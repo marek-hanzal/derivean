@@ -64,6 +64,20 @@ class GpuFluidRenderer final {
         float farPlaneMeters, SDL_GPUTexture* currentHiZPyramidTexture, std::uint32_t hiZWidthPixels,
         std::uint32_t hiZHeightPixels, std::uint32_t hiZMipCount, const std::optional<SDL_Rect>& viewport) noexcept;
 
+    [[nodiscard]] std::array<SDL_GPUStorageBufferReadWriteBinding, 3U> cullStorageBufferWriteBindings() const noexcept {
+        return {{
+            {.buffer = resources_.visibleFluidIndicesBuffer, .cycle = false},
+            {.buffer = resources_.indirectCommandsBuffer, .cycle = false},
+            {.buffer = resources_.cullCountersBuffer, .cycle = false},
+        }};
+    }
+
+    void dispatchCullTranslucentFluidIntoComputePass(
+        SDL_GPUCommandBuffer* commandBuffer, SDL_GPUComputePass* computePass,
+        const world::PlanetSurfaceUniforms& surfaceUniforms, float nearPlaneMeters, float farPlaneMeters,
+        SDL_GPUTexture* currentHiZPyramidTexture, std::uint32_t hiZWidthPixels, std::uint32_t hiZHeightPixels,
+        std::uint32_t hiZMipCount, const std::optional<SDL_Rect>& viewport) noexcept;
+
     void drawOpaqueVisibility(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
                               const world::PlanetSurfaceUniforms& surfaceUniforms,
                               SDL_GPUBuffer* staticMeshletIndexBuffer) const noexcept;

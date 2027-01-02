@@ -1,4 +1,4 @@
-// Cohesive GPU contract suite (379 lines) verifying Issue #822 Frostbite FrameGraph transient VRAM aliasing:
+// Cohesive GPU contract suite (343 lines) verifying Issue #822 Frostbite FrameGraph transient VRAM aliasing:
 // deterministic greedy interval-coloring compiler proofs, zero lifetime overlap validation, 1280x720 + 2880x1800
 // Retina DRS 100%/75%/60%/85% zero-per-frame-allocation invariance, >= 40% transient VRAM reduction, zero NaN/Inf,
 // and bit-exact 0-delta visual parity comparing aliased mode against forced non-aliased reference mode.
@@ -29,42 +29,6 @@ namespace {
 
 using namespace derivean::render::renderGraph;
 using namespace derivean::render::temporalSuperResolution;
-
-struct ExactPixelParitySummary {
-    std::uint32_t maximumChannelDelta = 0U;
-    std::size_t mismatchedPixelCount = 0U;
-    std::size_t totalPixelCount = 0U;
-};
-
-[[nodiscard]] ExactPixelParitySummary compareCapturedRgbExact(const CapturedRgbFrame& firstFrame,
-                                                              const CapturedRgbFrame& secondFrame) noexcept {
-    ExactPixelParitySummary summary{};
-    if (firstFrame.widthPixels != secondFrame.widthPixels || firstFrame.heightPixels != secondFrame.heightPixels ||
-        firstFrame.rgbPixels.empty() || firstFrame.rgbPixels.size() != secondFrame.rgbPixels.size()) {
-        summary.maximumChannelDelta = 255U;
-        summary.mismatchedPixelCount = 1U;
-        return summary;
-    }
-    summary.totalPixelCount =
-        static_cast<std::size_t>(firstFrame.widthPixels) * static_cast<std::size_t>(firstFrame.heightPixels);
-    for (std::size_t pixelIndex = 0U; pixelIndex < summary.totalPixelCount; ++pixelIndex) {
-        const std::size_t baseOffset = pixelIndex * 3U;
-        std::uint32_t pixelMaximumDelta = 0U;
-        for (std::size_t channel = 0U; channel < 3U; ++channel) {
-            const std::uint8_t leftValue = firstFrame.rgbPixels[baseOffset + channel];
-            const std::uint8_t rightValue = secondFrame.rgbPixels[baseOffset + channel];
-            const std::uint32_t channelDelta = leftValue >= rightValue
-                                                   ? static_cast<std::uint32_t>(leftValue - rightValue)
-                                                   : static_cast<std::uint32_t>(rightValue - leftValue);
-            pixelMaximumDelta = std::max(pixelMaximumDelta, channelDelta);
-        }
-        summary.maximumChannelDelta = std::max(summary.maximumChannelDelta, pixelMaximumDelta);
-        if (pixelMaximumDelta > 0U) {
-            ++summary.mismatchedPixelCount;
-        }
-    }
-    return summary;
-}
 
 [[nodiscard]] double bytesToMegabytes(std::size_t bytes) noexcept {
     return static_cast<double>(bytes) / (1024.0 * 1024.0);
