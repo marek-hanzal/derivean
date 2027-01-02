@@ -1,6 +1,7 @@
-// Cohesive finite-volume crustal advection transfer accumulator (357 lines): couples Pass-1 tectonic rock/surface
-// advection and trench offscraping/core-iron subduction with Pass-2 Bird (1991) lower-crustal Poiseuille flow and
-// intensive relaxed-crust material-derivative advection in one owner so edge conservation signs stay provably matched.
+// Cohesive finite-volume crustal advection transfer accumulator (390 lines): couples Pass-1 tectonic rock/surface
+// advection and trench offscraping/core-iron subduction with Pass-2 Bird (1991) lower-crustal Poiseuille flow,
+// Osher & Sanders (1983) two-level active-set halo flux-matching, and intensive relaxed-crust material-derivative
+// advection in one owner so edge conservation signs stay provably matched.
 #pragma once
 
 #include "column-tectonics/fn/CrustalAdvectionStages.hpp"
@@ -18,13 +19,28 @@ namespace derivean::simulation::columnTectonics::detail {
 inline CellAdvectionTransferTotals gatherCellCrustalAdvectionTransfersInline(
     const world::voronoiSphere::VoronoiSphereGrid& grid, std::uint32_t columnIndex,
     const CrustalAdvectionWorkspace& workspace, const CrustalAdvectionSubstepFlags& substepFlags,
-    std::uint8_t globalActiveLithologyMask, CellStratigraphyBatchState* stratigraphyBatchOut = nullptr) noexcept {
+    std::uint8_t globalActiveLithologyMask, std::span<const double> columnBrittleDamage,
+    std::span<const double> columnLithosphereFabric, CellStratigraphyBatchState* stratigraphyBatchOut = nullptr,
+    const CrustalAdvectionLocalTimeStepSchedule* localTimeStepSchedule = nullptr,
+    bool activeEdgesOnly = false) noexcept {
+    const auto* preparedAdvectionPointer = workspace.preparedAdvectionEdges.data();
     const auto* preparedCommitPointer = workspace.preparedCommitEdges.data();
     const auto* rawTransfersPointer = workspace.edgeRawTransfers.data();
     const auto* edgeSubductionPointer = workspace.edgeSubductionSinks.data();
     const auto* snapshotsPointer = workspace.cellSnapshots.data();
     const auto* lithologySnapshotsPointer = workspace.cellLithologySnapshots.data();
     const auto& selfSnapshot = snapshotsPointer[columnIndex];
+    const bool useLocalTimeStepHaloAdjustment =
+        localTimeStepSchedule != nullptr && localTimeStepSchedule->useActiveSetLocalTimeStepping;
+    const bool selfIsHaloCell = useLocalTimeStepHaloAdjustment && workspace.cellIsFineFlags[columnIndex] == 0U &&
+                                workspace.cellIsActiveOrHaloFlags[columnIndex] != 0U;
+    const double inverseSubstepCount =
+        useLocalTimeStepHaloAdjustment ? localTimeStepSchedule->inverseSubstepCount : 1.0;
+    const std::uint8_t* edgeActivePointer =
+        useLocalTimeStepHaloAdjustment ? workspace.edgeIsActiveFlags.data() : nullptr;
+    const std::uint8_t* cellActiveOrHaloPointer = activeEdgesOnly ? workspace.cellIsActiveOrHaloFlags.data() : nullptr;
+    const double* brittleDamagePointer = columnBrittleDamage.data();
+    const double* lithosphereFabricPointer = columnLithosphereFabric.data();
     const bool hasAnyActiveOrogen = substepFlags.hasAnyActiveOrogen;
     const bool hasAnySurfaceIron = substepFlags.hasAnySurfaceIron;
     const bool hasAnyEdgeSubduction = substepFlags.hasAnyEdgeSubduction;
@@ -88,15 +104,31 @@ inline CellAdvectionTransferTotals gatherCellCrustalAdvectionTransfersInline(
         const auto& commitEdge = preparedCommitPointer[edgeIndex];
         const bool selfIsFirst = (commitEdge.firstCellIndex == columnIndex);
         const std::uint32_t neighborIndex = selfIsFirst ? commitEdge.secondCellIndex : commitEdge.firstCellIndex;
-        const auto& neighborSnapshot = snapshotsPointer[neighborIndex];
-        const double neighborDamage = commitEdge.riftRetention * neighborSnapshot.brittleDamage;
+        const bool edgeIsCoarseInterior = (edgeActivePointer != nullptr && edgeActivePointer[edgeIndex] == 0U);
+        const bool neighborUsesSnapshot = !activeEdgesOnly || (cellActiveOrHaloPointer[neighborIndex] != 0U);
+        const double rawNeighborDamage =
+            neighborUsesSnapshot ? snapshotsPointer[neighborIndex].brittleDamage : brittleDamagePointer[neighborIndex];
+        const double neighborDamage = commitEdge.riftRetention * rawNeighborDamage;
         totals.maximumIncidentRiftOpeningFactor =
             std::max(totals.maximumIncidentRiftOpeningFactor, std::clamp(1.0 - commitEdge.riftRetention, 0.0, 1.0));
         totals.minimumNeighborDamage = std::min(totals.minimumNeighborDamage, neighborDamage);
         totals.maximumNeighborDamage = std::max(totals.maximumNeighborDamage, neighborDamage);
-        const double neighborFabric = neighborSnapshot.lithosphereFabric;
+        const double neighborFabric = neighborUsesSnapshot ? snapshotsPointer[neighborIndex].lithosphereFabric
+                                                           : lithosphereFabricPointer[neighborIndex];
         totals.minimumNeighborFabric = std::min(totals.minimumNeighborFabric, neighborFabric);
         totals.maximumNeighborFabric = std::max(totals.maximumNeighborFabric, neighborFabric);
+
+        if (activeEdgesOnly && edgeIsCoarseInterior) {
+            if (selfIsHaloCell && commitEdge.sweptAreaSquareMeters > 0.0) {
+                const std::int8_t coarseDirectionSign = preparedAdvectionPointer[edgeIndex].directionSign;
+                if (coarseDirectionSign != 0) {
+                    totals.netOutflowAreaSquareMeters += (sign * static_cast<double>(coarseDirectionSign)) *
+                                                         commitEdge.sweptAreaSquareMeters * inverseSubstepCount;
+                }
+            }
+            continue;
+        }
+        const auto& neighborSnapshot = snapshotsPointer[neighborIndex];
 
         const double effectiveSweptArea =
             (hasAnyEdgeSubduction && edgeSubductionPointer[edgeIndex].subductingEndSign != 0)
@@ -125,7 +157,8 @@ inline CellAdvectionTransferTotals gatherCellCrustalAdvectionTransfersInline(
 
             const double signedFlow = sign * static_cast<double>(raw.directionSign);
             const double signedSweptArea = signedFlow * effectiveSweptArea;
-            totals.netOutflowAreaSquareMeters += signedSweptArea;
+            totals.netOutflowAreaSquareMeters +=
+                (selfIsHaloCell && edgeIsCoarseInterior) ? (signedSweptArea * inverseSubstepCount) : signedSweptArea;
             totals.damageAdvectionAreaSumSquareMeters -=
                 signedSweptArea * (raw.faceDamage - selfSnapshot.brittleDamage);
             totals.fabricAdvectionAreaSumSquareMeters -=

@@ -12,16 +12,16 @@
 
 namespace derivean::simulation::columnAeolian::detail {
 
-inline void finalizeAeolianMutatedBlockScalars(planetColumns::PlanetColumns& columns, std::size_t blockBegin,
-                                               std::size_t blockCount, std::uint64_t mutatedMask,
-                                               std::span<const double> blockDeltaSoil,
+inline void finalizeAeolianMutatedBlockScalars(planetColumns::PlanetColumns& columns,
+                                               std::span<const std::uint32_t> tileColumnIndices,
+                                               std::uint64_t mutatedMask, std::span<const double> blockDeltaSoil,
                                                std::span<const double> blockPreviousCarbonate,
                                                std::span<const double> blockErodedRockDepth) noexcept {
-    for (std::size_t offset = 0U; offset < blockCount; ++offset) {
+    for (std::size_t offset = 0U; offset < tileColumnIndices.size(); ++offset) {
         if ((mutatedMask & (1ULL << offset)) == 0ULL) {
             continue;
         }
-        const std::size_t cellIndex = blockBegin + offset;
+        const std::size_t cellIndex = tileColumnIndices[offset];
         if (blockDeltaSoil[offset] != 0.0 && cellIndex < columns.soilRegolithMassKilograms.size()) {
             const double maximumSoil =
                 std::max(0.0, (columns.basaltMassKilograms[cellIndex] + columns.felsicMassKilograms[cellIndex]) -

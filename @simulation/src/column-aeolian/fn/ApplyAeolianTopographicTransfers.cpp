@@ -1,3 +1,5 @@
+// Cohesive aeolian edge transfer finalization and zero-scatter stratigraphy cell gather supporting both full-planet
+// and active subaerial + 1-ring halo subcycling (300 lines).
 #include "column-aeolian/fn/ColumnAeolianTransportSteps.hpp"
 #include "column-aeolian/fn/FinalizeAeolianBlockScalars.hpp"
 
@@ -5,6 +7,8 @@
 #include "column-stratigraphy/fn/ColumnStratigraphyAccess.hpp"
 #include "column-stratigraphy/fn/ColumnStratigraphyDeposition.hpp"
 #include "column-stratigraphy/fn/ColumnStratigraphyExcavation.hpp"
+#include "column-stratigraphy/fn/ColumnStratigraphyLayerPointers.hpp"
+#include "column-stratigraphy/fn/ColumnStratigraphySummary.hpp"
 #include "column-stratigraphy/fn/HorizonPhysicalProperties.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
@@ -33,9 +37,21 @@ inline constexpr double aeolianCoarseSortingEnergyFactor = 0.90;
 double finalizeAeolianEdgeTransfers(const planetColumns::PlanetColumns& columns,
                                     const planetColumns::CompactColumnGridGeometry& compactGeometry,
                                     std::size_t edgeChunkSize, ColumnAeolianWorkspace& workspace,
-                                    core::WorkQueue* workQueue) {
+                                    core::WorkQueue* workQueue, bool activeSubsetOnly) {
     const auto& grid = *columns.grid;
     const std::size_t edgeCount = columns.edgeCount();
+    const std::size_t itemEdgeCount = activeSubsetOnly ? workspace.activeSubaerialEdgeIndices.size() : edgeCount;
+    if (itemEdgeCount == 0U) {
+        return 0.0;
+    }
+    const std::size_t dispatchEdgeChunkSize =
+        activeSubsetOnly ? planetColumns::chooseDeterministicEdgeChunkSize(itemEdgeCount) : edgeChunkSize;
+    const std::size_t dispatchEdgeChunkCount =
+        planetColumns::computeDeterministicChunkCount(itemEdgeCount, dispatchEdgeChunkSize);
+    if (workspace.chunkTransportedMassKilograms.size() < dispatchEdgeChunkCount) {
+        workspace.chunkTransportedMassKilograms.resize(dispatchEdgeChunkCount);
+    }
+    const std::uint32_t* activeEdgesPointer = activeSubsetOnly ? workspace.activeSubaerialEdgeIndices.data() : nullptr;
     const auto* edgeMetricsPointer = compactGeometry.edgeMetrics.data();
     constexpr double inverseBasaltDensity = 1.0 / planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
     constexpr double inverseFelsicDensity = 1.0 / planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
@@ -43,10 +59,12 @@ double finalizeAeolianEdgeTransfers(const planetColumns::PlanetColumns& columns,
     // 3. Finalize unsigned donor->receiver silicate, enthalpy, and rock-cycle transfers per edge.
     //    Dense metallic iron lag remains strictly immobile (surfaceIron change == 0).
     planetColumns::dispatchDeterministicChunks(
-        edgeCount, edgeChunkSize, workQueue,
+        itemEdgeCount, dispatchEdgeChunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginEdge, std::size_t endEdge) noexcept {
             world::CompensatedSum chunkMass{};
-            for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
+            for (std::size_t itemPosition = beginEdge; itemPosition < endEdge; ++itemPosition) {
+                const std::size_t edgeIndex =
+                    activeSubsetOnly ? static_cast<std::size_t>(activeEdgesPointer[itemPosition]) : itemPosition;
                 const double rawSignedMass = workspace.edgeRawSignedMassKilograms[edgeIndex];
                 if (rawSignedMass == 0.0) {
                     workspace.edgeTransfers[edgeIndex] = EdgeAeolianTransfer{};
@@ -102,27 +120,50 @@ double finalizeAeolianEdgeTransfers(const planetColumns::PlanetColumns& columns,
             workspace.chunkTransportedMassKilograms[chunkIndex] = world::combined(chunkMass);
         });
 
-    return planetColumns::sumDeterministicChunkTotals(workspace.chunkTransportedMassKilograms);
+    return planetColumns::sumDeterministicChunkTotals(
+        std::span<const double>(workspace.chunkTransportedMassKilograms.data(), dispatchEdgeChunkCount));
 }
 
 void gatherAeolianCellTransfers(planetColumns::PlanetColumns& columns, std::size_t cellChunkSize,
-                                const ColumnAeolianWorkspace& workspace, core::WorkQueue* workQueue) {
+                                const ColumnAeolianWorkspace& workspace, core::WorkQueue* workQueue,
+                                bool activeSubsetOnly) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
+    const std::size_t itemCellCount =
+        activeSubsetOnly ? workspace.activeSubaerialCellIndices.size() : static_cast<std::size_t>(cellCount);
+    if (itemCellCount == 0U) {
+        return;
+    }
 
     // 4. Zero-scatter parallel cell gather guaranteeing bitwise 1T == NT parity, exact antisymmetric zero-sum
     //    conservation of silicate mass, carbonate mass, pore fluid, and crustal internal energy through stratigraphy.
     columnStratigraphy::reserveAdditionalStratigraphySlots(columns.stratigraphy, 1U);
-    const std::size_t cellChunkCount = planetColumns::computeDeterministicChunkCount(cellCount, cellChunkSize);
+    std::array<columnStratigraphy::detail::StratigraphicLayerReadPointers,
+               columnStratigraphy::maximumStratigraphicUnitsPerColumn>
+        layerReadPointers{};
+    const std::uint32_t allocatedLayerCount = std::min(columnStratigraphy::maximumStratigraphicUnitsPerColumn,
+                                                       static_cast<std::uint32_t>(columns.stratigraphy.layers.size()));
+    for (std::uint32_t layerIndex = 0U; layerIndex < allocatedLayerCount; ++layerIndex) {
+        layerReadPointers[layerIndex] =
+            columnStratigraphy::detail::buildLayerReadPointers(columns.stratigraphy.layers[layerIndex]);
+    }
+    const std::size_t dispatchCellChunkSize =
+        activeSubsetOnly ? planetColumns::chooseDeterministicColumnChunkSize(itemCellCount) : cellChunkSize;
+    const std::size_t dispatchCellChunkCount =
+        planetColumns::computeDeterministicChunkCount(itemCellCount, dispatchCellChunkSize);
+    const std::uint32_t* activeCellsPointer = activeSubsetOnly ? workspace.activeSubaerialCellIndices.data() : nullptr;
+    const std::uint8_t* activeEdgeFlagsPointer =
+        activeSubsetOnly ? workspace.edgeIsActiveSubaerialFlags.data() : nullptr;
     planetColumns::DeterministicChunkBuffer<planetColumns::SurfaceFluidAndSoluteExchange> chunkSurfaceExchanges(
-        cellChunkCount);
+        dispatchCellChunkCount);
     auto* chunkSurfacePointer = chunkSurfaceExchanges.data();
     const auto sharedDerivedOutputs = planetColumns::buildStratigraphyDerivedOutputBuffers(columns);
     planetColumns::dispatchDeterministicChunks(
-        cellCount, cellChunkSize, workQueue,
+        itemCellCount, dispatchCellChunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             planetColumns::CompensatedSurfaceFluidAndSoluteExchange localExchange{};
             constexpr std::size_t tileColumnCount = 64U;
+            std::array<std::uint32_t, tileColumnCount> blockColumnIndices{};
             std::array<double, tileColumnCount> blockDeltaSoil{};
             std::array<double, tileColumnCount> blockPreviousCarbonate{};
             std::array<double, tileColumnCount> blockErodedRockDepth{};
@@ -131,7 +172,10 @@ void gatherAeolianCellTransfers(planetColumns::PlanetColumns& columns, std::size
                 const std::size_t blockCount = blockEnd - blockBegin;
                 std::uint64_t mutatedMask = 0ULL;
                 for (std::size_t offset = 0U; offset < blockCount; ++offset) {
-                    const std::size_t cellIndex = blockBegin + offset;
+                    const std::size_t cellIndex =
+                        activeSubsetOnly ? static_cast<std::size_t>(activeCellsPointer[blockBegin + offset])
+                                         : (blockBegin + offset);
+                    blockColumnIndices[offset] = static_cast<std::uint32_t>(cellIndex);
                     double deltaBasalt = 0.0;
                     double deltaFelsic = 0.0;
                     double deltaEnergy = 0.0;
@@ -143,6 +187,9 @@ void gatherAeolianCellTransfers(planetColumns::PlanetColumns& columns, std::size
                     const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
                     for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
                         const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
+                        if (activeSubsetOnly && activeEdgeFlagsPointer[edgeIndex] == 0U) {
+                            continue;
+                        }
                         const auto& transfer = workspace.edgeTransfers[edgeIndex];
                         if (transfer.directionSign == 0.0) {
                             continue;
@@ -231,9 +278,17 @@ void gatherAeolianCellTransfers(planetColumns::PlanetColumns& columns, std::size
                 if (mutatedMask == 0ULL) {
                     continue;
                 }
-                planetColumns::refreshMutatedColumnStratigraphyMaskInBlock(columns.stratigraphy, blockBegin,
-                                                                           mutatedMask, sharedDerivedOutputs);
-                finalizeAeolianMutatedBlockScalars(columns, blockBegin, blockCount, mutatedMask, blockDeltaSoil,
+                const std::span<const std::uint32_t> tileColumnSpan(blockColumnIndices.data(), blockCount);
+                if (activeSubsetOnly) {
+                    planetColumns::refreshMutatedColumnStratigraphyForTileIndicesWithPointers(
+                        columns.stratigraphy, layerReadPointers.data(), allocatedLayerCount, tileColumnSpan,
+                        mutatedMask, sharedDerivedOutputs);
+                } else {
+                    columnStratigraphy::evaluateAndWriteColumnStratigraphyDerivedMaskWithPointers(
+                        columns.stratigraphy, layerReadPointers.data(), allocatedLayerCount, blockBegin, mutatedMask,
+                        sharedDerivedOutputs);
+                }
+                finalizeAeolianMutatedBlockScalars(columns, tileColumnSpan, mutatedMask, blockDeltaSoil,
                                                    blockPreviousCarbonate, blockErodedRockDepth);
             }
             chunkSurfacePointer[chunkIndex] = localExchange.combined();

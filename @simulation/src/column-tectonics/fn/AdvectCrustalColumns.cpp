@@ -1,3 +1,6 @@
+// Cohesive crustal advection and differentiation driver orchestrating Osher & Sanders (1983) / Berger & Oliger (1984)
+// two-level active-set local time-stepping with automatic >80% dense fallback and batched 16-layer stratigraphy flushes
+// (293 lines).
 #include "column-tectonics/fn/AdvectCrustalColumns.hpp"
 
 #include "column-stratigraphy/fn/ColumnStratigraphySummary.hpp"
@@ -12,11 +15,72 @@
 #include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
 #include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 
 namespace derivean::simulation::columnTectonics {
+namespace {
+
+[[nodiscard]] std::uint32_t chooseDonorSafeStratigraphyBatchSize(const planetColumns::PlanetColumns& columns,
+                                                                 std::uint32_t batchedSubstepCount,
+                                                                 std::size_t cellChunkSize,
+                                                                 CrustalAdvectionWorkspace& workspace,
+                                                                 core::WorkQueue* workQueue, bool activeSubsetOnly) {
+    if (batchedSubstepCount <= 1U) {
+        return 1U;
+    }
+    const double maximumSubstepOutflowFraction = detail::computeMaximumSubstepCellOutflowFraction(
+        columns, cellChunkSize, workspace, workQueue, activeSubsetOnly);
+    constexpr double targetBatchOutflowBudget = 0.86;
+    const std::uint32_t batchSize =
+        std::clamp(static_cast<std::uint32_t>(
+                       std::floor(targetBatchOutflowBudget / std::max(maximumSubstepOutflowFraction, 1.0e-6))),
+                   1U, std::min(batchedSubstepCount, 4U));
+    if (batchSize > 1U && workspace.cellStratigraphyBatchState.size() != columns.columnCount()) {
+        workspace.cellStratigraphyBatchState.resize(columns.columnCount());
+    }
+    return batchSize;
+}
+
+[[nodiscard]] StratigraphyBatchControl makeStratigraphyBatchControl(std::uint32_t substepOffsetInLoop,
+                                                                    std::uint32_t totalSubstepsInLoop,
+                                                                    std::uint32_t stratigraphyBatchSize) noexcept {
+    const std::uint32_t substepInBatch =
+        (stratigraphyBatchSize > 1U) ? (substepOffsetInLoop % stratigraphyBatchSize) : 0U;
+    const bool isSingleSubstepTail = (substepInBatch == 0U) && (substepOffsetInLoop + 1U == totalSubstepsInLoop);
+    const bool useBatchedOnThisSubstep = (stratigraphyBatchSize > 1U) && !isSingleSubstepTail;
+    return StratigraphyBatchControl{
+        .useBatchedStratigraphy = useBatchedOnThisSubstep,
+        .isBatchStartSubstep = useBatchedOnThisSubstep && (substepInBatch == 0U),
+        .isBatchFlushSubstep = !useBatchedOnThisSubstep || (substepInBatch + 1U == stratigraphyBatchSize) ||
+                               (substepOffsetInLoop + 1U == totalSubstepsInLoop),
+    };
+}
+
+} // namespace
+
+void CrustalAdvectionWorkspace::ensureChunkStorageCapacity(std::size_t minimumCellChunkCount,
+                                                           std::size_t minimumEdgeChunkCount) {
+    if (chunkHasActiveOrogen.size() < minimumCellChunkCount) {
+        chunkMaximumSubstepOutflowFraction.resize(minimumCellChunkCount);
+        chunkHasActiveOrogen.resize(minimumCellChunkCount);
+        chunkHasSurfaceIron.resize(minimumCellChunkCount);
+        chunkActiveLithologyMask.resize(minimumCellChunkCount);
+        chunkSubductedVegetationCarbon.resize(minimumCellChunkCount);
+        chunkSubductedCarbonateCarbonDioxide.resize(minimumCellChunkCount);
+        chunkSubductedEvaporiteSalt.resize(minimumCellChunkCount);
+        chunkSubductedPoreFluid.resize(minimumCellChunkCount);
+        chunkSubductedSurfaceExchange.resize(minimumCellChunkCount);
+        chunkSubductedDeltaVolatileEnergy.resize(minimumCellChunkCount);
+        chunkSubductedCoreIronMass.resize(minimumCellChunkCount);
+        chunkSubductedCoreIronEnergy.resize(minimumCellChunkCount);
+    }
+    if (chunkHasEdgeSubduction.size() < minimumEdgeChunkCount) {
+        chunkHasEdgeSubduction.resize(minimumEdgeChunkCount);
+    }
+}
 
 void CrustalAdvectionWorkspace::resize(std::uint32_t cellCount, std::size_t edgeCount, std::size_t cellChunkCount,
                                        std::size_t edgeChunkCount) {
@@ -40,23 +104,7 @@ void CrustalAdvectionWorkspace::resize(std::uint32_t cellCount, std::size_t edge
         cellExtensionalDivergenceGate.resize(cellCount);
         cellLateralDivergenceFraction.resize(cellCount);
     }
-    if (chunkHasActiveOrogen.size() != cellChunkCount) {
-        chunkMaximumSubstepOutflowFraction.resize(cellChunkCount);
-        chunkHasActiveOrogen.resize(cellChunkCount);
-        chunkHasSurfaceIron.resize(cellChunkCount);
-        chunkActiveLithologyMask.resize(cellChunkCount);
-        chunkSubductedVegetationCarbon.resize(cellChunkCount);
-        chunkSubductedCarbonateCarbonDioxide.resize(cellChunkCount);
-        chunkSubductedEvaporiteSalt.resize(cellChunkCount);
-        chunkSubductedPoreFluid.resize(cellChunkCount);
-        chunkSubductedSurfaceExchange.resize(cellChunkCount);
-        chunkSubductedDeltaVolatileEnergy.resize(cellChunkCount);
-        chunkSubductedCoreIronMass.resize(cellChunkCount);
-        chunkSubductedCoreIronEnergy.resize(cellChunkCount);
-    }
-    if (chunkHasEdgeSubduction.size() != edgeChunkCount) {
-        chunkHasEdgeSubduction.resize(edgeChunkCount);
-    }
+    ensureChunkStorageCapacity(cellChunkCount, edgeChunkCount);
 }
 
 void advectAndDifferentiateCrustalColumnsWithWorkspace(
@@ -96,25 +144,20 @@ void advectAndDifferentiateCrustalColumnsWithWorkspace(
     const double precomputedPlanetaryHydrationFraction =
         planetColumns::computePlanetaryMeanSurfaceHydrationFraction(columns, workQueue);
 
+    // Evaluate substep-0 cell MUSCL gradients & Bird (1991) spreading properties once before active-set classification
+    // so the classifier reuses Pass-1 outputs directly with zero duplicate spreading evaluations.
+    const detail::CrustalAdvectionSubstepFlags initialCellFlags = detail::computeCrustalAdvectionCellPropertiesSubstep(
+        columns, *compactGeometry, edgeRiftOpeningFactor, gravity, felsicBuoyancyDensity, felsicPotentialFactor,
+        cellChunkSize, workspace, workQueue, elapsedSeconds, precomputedPlanetaryHydrationFraction, false);
+
+    const CrustalAdvectionLocalTimeStepSchedule localTimeStepSchedule = detail::classifyCrustalAdvectionActiveSet(
+        columns, *compactGeometry, edgeNormalVelocityMetersPerSecond, edgeRiftOpeningFactor,
+        edgeConvergenceMetersPerSecond, edgeYieldFraction, initialCellFlags, durationSeconds, substepCount,
+        cellChunkSize, edgeChunkSize, workspace, workQueue);
+
     detail::prepareCrustalAdvectionEdges(columns, edgeNormalVelocityMetersPerSecond, edgeRiftOpeningFactor,
                                          edgeConvergenceMetersPerSecond, edgeYieldFraction, substepDuration,
-                                         edgeChunkSize, workspace, workQueue);
-
-    // Choose the largest donor-safe stratigraphy advection batch size (up to 4 bulk substeps per 16-layer flush)
-    // whose worst-case cumulative cell outflow stays strictly inside the 0.92 donor batch budget.
-    std::uint32_t stratigraphyBatchSize = 1U;
-    if (substepCount > 1U) {
-        const double maximumSubstepOutflowFraction =
-            detail::computeMaximumSubstepCellOutflowFraction(columns, cellChunkSize, workspace, workQueue);
-        constexpr double targetBatchOutflowBudget = 0.86;
-        stratigraphyBatchSize =
-            std::clamp(static_cast<std::uint32_t>(
-                           std::floor(targetBatchOutflowBudget / std::max(maximumSubstepOutflowFraction, 1.0e-6))),
-                       1U, std::min(substepCount, 4U));
-        if (stratigraphyBatchSize > 1U && workspace.cellStratigraphyBatchState.size() != cellCount) {
-            workspace.cellStratigraphyBatchState.resize(cellCount);
-        }
-    }
+                                         edgeChunkSize, workspace, workQueue, &localTimeStepSchedule);
 
     struct ScopedDeferExposedSurfaceRefresh {
         columnStratigraphy::ColumnStratigraphyState& stratigraphy;
@@ -133,49 +176,87 @@ void advectAndDifferentiateCrustalColumnsWithWorkspace(
     {
         const ScopedDeferExposedSurfaceRefresh deferExposedGuard(columns.stratigraphy);
         std::uint8_t candidateLithologyMask = allActiveOverlayLithologyBits;
-        bool anySubstepHasSurfaceIron = false;
-        for (std::uint32_t substep = 0U; substep < substepCount; ++substep) {
-            const std::uint32_t substepInBatch = (stratigraphyBatchSize > 1U) ? (substep % stratigraphyBatchSize) : 0U;
-            const bool isSingleSubstepTail = (substepInBatch == 0U) && (substep + 1U == substepCount);
-            const bool useBatchedOnThisSubstep = (stratigraphyBatchSize > 1U) && !isSingleSubstepTail;
-            const StratigraphyBatchControl batchControl{
-                .useBatchedStratigraphy = useBatchedOnThisSubstep,
-                .isBatchStartSubstep = useBatchedOnThisSubstep && (substepInBatch == 0U),
-                .isBatchFlushSubstep = !useBatchedOnThisSubstep || (substepInBatch + 1U == stratigraphyBatchSize) ||
-                                       (substep + 1U == substepCount),
-            };
+        bool anySubstepHasSurfaceIron = initialCellFlags.hasAnySurfaceIron;
 
-            const detail::CrustalAdvectionSubstepFlags substepFlags = detail::computeCrustalAdvectionFluxesSubstep(
-                columns, *compactGeometry, edgeRiftOpeningFactor, substepDuration, gravity, felsicBuoyancyDensity,
-                felsicPotentialFactor, cellChunkSize, edgeChunkSize, workspace, workQueue, elapsedSeconds,
-                precomputedPlanetaryHydrationFraction);
-            anySubstepHasSurfaceIron = anySubstepHasSurfaceIron || substepFlags.hasAnySurfaceIron;
-
-            const std::uint8_t globalActiveLithologyMask = detail::computeCrustalAdvectionLimitersSubstep(
-                columns, substepFlags, cellChunkSize, workspace, workQueue, candidateLithologyMask, batchControl);
-
-            detail::commitCrustalAdvectionSubstep(columns, substepFlags, globalActiveLithologyMask, substepDuration,
+        if (localTimeStepSchedule.useActiveSetLocalTimeStepping) {
+            // Substep 0: full-planet mixed coarse/fine pass committing coarse-interior edges once at durationSeconds
+            // and active edges at substepDuration with a single full-planet stratigraphy flush.
+            const detail::CrustalAdvectionSubstepFlags substepZeroFlags =
+                detail::computeCrustalAdvectionEdgeFluxesSubstep(columns, *compactGeometry, initialCellFlags,
+                                                                 substepDuration, edgeChunkSize, workspace, workQueue,
+                                                                 &localTimeStepSchedule, false);
+            const std::uint8_t substepZeroLithologyMask = detail::computeCrustalAdvectionLimitersSubstep(
+                columns, substepZeroFlags, cellChunkSize, workspace, workQueue, candidateLithologyMask,
+                StratigraphyBatchControl{}, false);
+            detail::commitCrustalAdvectionSubstep(columns, substepZeroFlags, substepZeroLithologyMask, substepDuration,
                                                   cellChunkSize, workspace, summary, workQueue, surfaceResurfacingOut,
-                                                  elapsedSeconds, substep > 0U, batchControl);
+                                                  elapsedSeconds, false, StratigraphyBatchControl{},
+                                                  &localTimeStepSchedule, false);
+            candidateLithologyMask = substepZeroLithologyMask;
 
-            // Subsequent advection substeps only re-scan lithology fields present on earlier substeps since magmatic
-            // differentiation runs once after the advection loop completes.
-            candidateLithologyMask = globalActiveLithologyMask;
+            // Substeps 1..substepCount-1: strictly active fine+halo cells and active edges with O(active) stratigraphy
+            // snapshots (leaving quiescent coarse columns untouched in both bulk scalars and 16-layer stratigraphy).
+            const std::uint32_t remainingActiveSubsteps = substepCount - 1U;
+            if (localTimeStepSchedule.activeAndHaloCellCount > 0U && remainingActiveSubsteps > 0U) {
+                const std::uint32_t activeStratigraphyBatchSize = chooseDonorSafeStratigraphyBatchSize(
+                    columns, remainingActiveSubsteps, cellChunkSize, workspace, workQueue, true);
+                for (std::uint32_t activeSubstep = 0U; activeSubstep < remainingActiveSubsteps; ++activeSubstep) {
+                    const StratigraphyBatchControl batchControl = makeStratigraphyBatchControl(
+                        activeSubstep, remainingActiveSubsteps, activeStratigraphyBatchSize);
+                    const detail::CrustalAdvectionSubstepFlags cellFlags =
+                        detail::computeCrustalAdvectionCellPropertiesSubstep(
+                            columns, *compactGeometry, edgeRiftOpeningFactor, gravity, felsicBuoyancyDensity,
+                            felsicPotentialFactor, cellChunkSize, workspace, workQueue, elapsedSeconds,
+                            precomputedPlanetaryHydrationFraction, true);
+                    anySubstepHasSurfaceIron = anySubstepHasSurfaceIron || cellFlags.hasAnySurfaceIron;
+                    const detail::CrustalAdvectionSubstepFlags substepFlags =
+                        detail::computeCrustalAdvectionEdgeFluxesSubstep(columns, *compactGeometry, cellFlags,
+                                                                         substepDuration, edgeChunkSize, workspace,
+                                                                         workQueue, &localTimeStepSchedule, true);
+                    const std::uint8_t activeLithologyMask = detail::computeCrustalAdvectionLimitersSubstep(
+                        columns, substepFlags, cellChunkSize, workspace, workQueue, candidateLithologyMask,
+                        batchControl, true);
+                    detail::commitCrustalAdvectionSubstep(columns, substepFlags, activeLithologyMask, substepDuration,
+                                                          cellChunkSize, workspace, summary, workQueue,
+                                                          surfaceResurfacingOut, elapsedSeconds, true, batchControl,
+                                                          &localTimeStepSchedule, true);
+                    candidateLithologyMask = activeLithologyMask;
+                }
+            }
+        } else {
+            const std::uint32_t stratigraphyBatchSize =
+                chooseDonorSafeStratigraphyBatchSize(columns, substepCount, cellChunkSize, workspace, workQueue, false);
+            for (std::uint32_t substep = 0U; substep < substepCount; ++substep) {
+                const StratigraphyBatchControl batchControl =
+                    makeStratigraphyBatchControl(substep, substepCount, stratigraphyBatchSize);
+                const detail::CrustalAdvectionSubstepFlags cellFlags =
+                    (substep == 0U) ? initialCellFlags
+                                    : detail::computeCrustalAdvectionCellPropertiesSubstep(
+                                          columns, *compactGeometry, edgeRiftOpeningFactor, gravity,
+                                          felsicBuoyancyDensity, felsicPotentialFactor, cellChunkSize, workspace,
+                                          workQueue, elapsedSeconds, precomputedPlanetaryHydrationFraction, false);
+                anySubstepHasSurfaceIron = anySubstepHasSurfaceIron || cellFlags.hasAnySurfaceIron;
+                const detail::CrustalAdvectionSubstepFlags substepFlags =
+                    detail::computeCrustalAdvectionEdgeFluxesSubstep(columns, *compactGeometry, cellFlags,
+                                                                     substepDuration, edgeChunkSize, workspace,
+                                                                     workQueue, nullptr, false);
+                const std::uint8_t globalActiveLithologyMask = detail::computeCrustalAdvectionLimitersSubstep(
+                    columns, substepFlags, cellChunkSize, workspace, workQueue, candidateLithologyMask, batchControl,
+                    false);
+                detail::commitCrustalAdvectionSubstep(columns, substepFlags, globalActiveLithologyMask, substepDuration,
+                                                      cellChunkSize, workspace, summary, workQueue,
+                                                      surfaceResurfacingOut, elapsedSeconds, substep > 0U, batchControl,
+                                                      nullptr, false);
+                candidateLithologyMask = globalActiveLithologyMask;
+            }
         }
 
-        // Evaluate semigroup-invariant sparse crustal differentiation (extensional MORB ridge basalt, adiabatic
-        // decompression melt, Katz 2003 hydrous subduction arcs from accumulated edge-subducted basalt mass,
-        // gravity-scaled eclogitic root delamination, and Archean basalt-melting TTG proto-cratons) once per coupled
-        // subcycle instead of repeating full-planet passes on every CFL advection substep.
         differentiateCrustalColumnsSubstep(
             columns, ridgeRateFactor, subductionRateFactor, workspace.differentiationWorkspace, summary, workQueue,
             compactGeometry.get(), archeanCratonRateFactor, decompressionMeltRateFactor, surfaceResurfacingOut,
             workspace.cellEdgeSubductedBasaltMassKilograms, workspace.cellExtensionalDivergenceGate,
             workspace.cellLateralDivergenceFraction, elapsedSeconds, precomputedPlanetaryHydrationFraction);
 
-        // Secular Rayleigh-Taylor / Stokes diapiric foundering of any excess dense metallic iron above crustal
-        // yield support (Monteux et al. 2009; Golabek et al. 2009; Rubie et al. 2003), exact semigroup invariant
-        // across subcycle duration (skipped in O(1) when Pass 1 confirmed zero surface iron across the planet).
         if (anySubstepHasSurfaceIron) {
             const MetallicDiapirSegregationSummary diapirSummary =
                 evolveColumnMetallicDiapirSegregation(columns, durationSeconds, workQueue);
@@ -183,8 +264,6 @@ void advectAndDifferentiateCrustalColumnsWithWorkspace(
         }
     }
 
-    // Recompute exposed-surface horizon masks once after all advection/differentiation substeps complete, reflecting
-    // the final committed strata and imprinted brittle damage with zero intermediate substep overhead.
     if (!columns.stratigraphy.deferExposedSurfaceRefresh) {
         planetColumns::dispatchDeterministicChunks(
             cellCount, cellChunkSize, workQueue,
@@ -204,7 +283,6 @@ void advectAndDifferentiateCrustalColumns(planetColumns::PlanetColumns& columns,
                                           ColumnSurfaceResurfacingOutput* surfaceResurfacingOut, double elapsedSeconds,
                                           std::span<const double> edgeConvergenceMetersPerSecond,
                                           std::span<const double> edgeYieldFraction) {
-    // Thread-local persistent workspace eliminates ~24 MB heap allocation + page-fault churn on every tectonic step.
     thread_local scratchMemory::ManagedThreadLocalScratch<CrustalAdvectionWorkspace> reusableWorkspaceScratch{};
     advectAndDifferentiateCrustalColumnsWithWorkspace(columns, edgeNormalVelocityMetersPerSecond, durationSeconds,
                                                       substepCount, summary, reusableWorkspaceScratch.get(), workQueue,

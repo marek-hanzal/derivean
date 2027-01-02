@@ -19,10 +19,24 @@ void computeAeolianTopographicFluxesAndLimiters(const planetColumns::PlanetColum
                                                 double localSubaerialMacroDiffusivitySquareMetersPerSecond,
                                                 double substepDurationSeconds, std::size_t cellChunkSize,
                                                 std::size_t edgeChunkSize, ColumnAeolianWorkspace& workspace,
-                                                core::WorkQueue* workQueue) {
+                                                core::WorkQueue* workQueue, bool activeSubsetOnly) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     const std::size_t edgeCount = columns.edgeCount();
+    const std::size_t itemCellCount =
+        activeSubsetOnly ? workspace.activeSubaerialCellIndices.size() : static_cast<std::size_t>(cellCount);
+    const std::size_t itemEdgeCount = activeSubsetOnly ? workspace.activeSubaerialEdgeIndices.size() : edgeCount;
+    if (itemCellCount == 0U || itemEdgeCount == 0U) {
+        return;
+    }
+    const std::size_t dispatchCellChunkSize =
+        activeSubsetOnly ? planetColumns::chooseDeterministicColumnChunkSize(itemCellCount) : cellChunkSize;
+    const std::size_t dispatchEdgeChunkSize =
+        activeSubsetOnly ? planetColumns::chooseDeterministicEdgeChunkSize(itemEdgeCount) : edgeChunkSize;
+    const std::uint32_t* activeCellsPointer = activeSubsetOnly ? workspace.activeSubaerialCellIndices.data() : nullptr;
+    const std::uint32_t* activeEdgesPointer = activeSubsetOnly ? workspace.activeSubaerialEdgeIndices.data() : nullptr;
+    const std::uint8_t* activeEdgeFlagsPointer =
+        activeSubsetOnly ? workspace.edgeIsActiveSubaerialFlags.data() : nullptr;
     const auto* edgeMetricsPointer = compactGeometry.edgeMetrics.data();
     const bool hasInverseAreas = grid.cellInverseAreasPerSquareMeter.size() == cellCount;
     const double* inverseAreasPointer = grid.cellInverseAreasPerSquareMeter.data();
@@ -39,8 +53,11 @@ void computeAeolianTopographicFluxesAndLimiters(const planetColumns::PlanetColum
     //    Driving potential uses crustal Airy relief bounded by actual surface elevation drop so sand never flows
     //    uphill against gravity and deep-mantle Pratt thermal swells cannot strip uniform basalt crust.
     planetColumns::dispatchDeterministicChunks(
-        edgeCount, edgeChunkSize, workQueue, [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
-            for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
+        itemEdgeCount, dispatchEdgeChunkSize, workQueue,
+        [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
+            for (std::size_t itemPosition = beginEdge; itemPosition < endEdge; ++itemPosition) {
+                const std::size_t edgeIndex =
+                    activeSubsetOnly ? static_cast<std::size_t>(activeEdgesPointer[itemPosition]) : itemPosition;
                 const auto& metrics = edgeMetricsPointer[edgeIndex];
                 const std::uint32_t first = metrics.firstCellIndex;
                 const std::uint32_t second = metrics.secondCellIndex;
@@ -107,12 +124,18 @@ void computeAeolianTopographicFluxesAndLimiters(const planetColumns::PlanetColum
     // 2. Per-cell donor silicate positivity limiter (respecting consolidated bedrock floor) and surface-skin
     //    specific enthalpy clamped safely above donor CMB internal energy floor.
     planetColumns::dispatchDeterministicChunks(
-        cellCount, cellChunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+        itemCellCount, dispatchCellChunkSize, workQueue,
+        [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            for (std::size_t itemPosition = beginIndex; itemPosition < endIndex; ++itemPosition) {
+                const std::size_t cellIndex =
+                    activeSubsetOnly ? static_cast<std::size_t>(activeCellsPointer[itemPosition]) : itemPosition;
                 double outgoingSilicateMass = 0.0;
                 const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
                 for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
                     const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
+                    if (activeSubsetOnly && activeEdgeFlagsPointer[edgeIndex] == 0U) {
+                        continue;
+                    }
                     const double signedMass = static_cast<double>(grid.cellIncidentEdgeSigns[cellIndex][slot]) *
                                               workspace.edgeRawSignedMassKilograms[edgeIndex];
                     if (signedMass > 0.0) {

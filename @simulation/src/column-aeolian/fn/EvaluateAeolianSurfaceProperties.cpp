@@ -1,3 +1,4 @@
+// Cohesive aeolian surface property evaluator and active subaerial + 1-ring halo set builder (263 lines).
 #include "column-aeolian/fn/ColumnAeolianTransportSteps.hpp"
 
 #include "column-aeolian/constant/ColumnAeolianConstants.hpp"
@@ -8,6 +9,7 @@
 #include "crustal-impacts/fn/EvaluateImpactGardenedRegolith.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/DeterministicActiveSetCompaction.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
 #include <algorithm>
@@ -38,18 +40,58 @@ void resizeColumnAeolianWorkspace(ColumnAeolianWorkspace& workspace, std::uint32
         workspace.chunkSubaerialSolidAngleSteradians.resize(cellChunkCount);
         workspace.chunkTotalSolidAngleSteradians.resize(cellChunkCount);
     }
-    if (workspace.chunkTransportedMassKilograms.size() != edgeChunkCount) {
+    if (workspace.chunkTransportedMassKilograms.size() < edgeChunkCount) {
         workspace.chunkTransportedMassKilograms.resize(edgeChunkCount);
     }
+}
+
+bool buildAeolianActiveSubaerialIndexSets(const planetColumns::PlanetColumns& columns,
+                                          const planetColumns::CompactColumnGridGeometry& compactGeometry,
+                                          std::size_t cellChunkSize, std::size_t edgeChunkSize,
+                                          ColumnAeolianWorkspace& workspace, core::WorkQueue* workQueue) {
+    const auto& grid = *columns.grid;
+    const std::uint32_t cellCount = columns.columnCount();
+    const std::size_t edgeCount = columns.edgeCount();
+    if (cellCount == 0U || edgeCount == 0U) {
+        workspace.activeSubaerialCellIndices.clear();
+        workspace.activeSubaerialEdgeIndices.clear();
+        return false;
+    }
+
+    workspace.cellIsSubaerialExposedFlags.resize(cellCount);
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, cellChunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                const bool exposedAndSolid = (workspace.cellSubaerialExposure[cellIndex] > 0.0) &&
+                                             (workspace.cellSolidCompetence[cellIndex] > 0.0);
+                workspace.cellIsSubaerialExposedFlags[cellIndex] = exposedAndSolid ? 1U : 0U;
+            }
+        });
+
+    const planetColumns::ActiveSetCompactionSummary compaction = planetColumns::buildActiveEdgesAndHaloIndexSets(
+        grid, &compactGeometry, workspace.cellIsSubaerialExposedFlags, cellChunkSize, edgeChunkSize,
+        workspace.edgeIsActiveSubaerialFlags, workspace.cellIsActiveSubaerialOrHaloFlags,
+        workspace.compactionChunkCounts, workspace.compactionChunkOffsets, workspace.activeSubaerialCellIndices,
+        workspace.activeSubaerialEdgeIndices, workQueue);
+    return compaction.useActiveSet && !workspace.activeSubaerialCellIndices.empty() &&
+           !workspace.activeSubaerialEdgeIndices.empty();
 }
 
 AeolianSurfacePropertiesSummary refreshAeolianSurfacePropertiesAndAbrasionMetrics(
     const planetColumns::PlanetColumns& columns, const planetColumns::CompactColumnGridGeometry& compactGeometry,
     double seaLevelElevationMeters, bool useAuthoritativeSpatialWater,
     double localSubaerialMacroDiffusivitySquareMetersPerSecond, bool computeStabilityAndSolidAngleMetrics,
-    std::size_t cellChunkSize, ColumnAeolianWorkspace& workspace, core::WorkQueue* workQueue) {
+    std::size_t cellChunkSize, ColumnAeolianWorkspace& workspace, core::WorkQueue* workQueue, bool activeSubsetOnly) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
+    const std::size_t itemCount =
+        activeSubsetOnly ? workspace.activeSubaerialCellIndices.size() : static_cast<std::size_t>(cellCount);
+    if (itemCount == 0U) {
+        return {};
+    }
+    const std::size_t dispatchChunkSize =
+        activeSubsetOnly ? planetColumns::chooseDeterministicColumnChunkSize(itemCount) : cellChunkSize;
+    const std::uint32_t* activeCellsPointer = activeSubsetOnly ? workspace.activeSubaerialCellIndices.data() : nullptr;
     const auto* edgeMetricsPointer = compactGeometry.edgeMetrics.data();
     const bool hasImpactFluence = columns.impactCraters.cellImpactFluencePerSquareKilometer.size() == cellCount;
 
@@ -67,13 +109,14 @@ AeolianSurfacePropertiesSummary refreshAeolianSurfacePropertiesAndAbrasionMetric
     // unburied impact-gardened regolith factor, nonnegative elevation sensitivity d(elevation)/d(silicateMass) > 0,
     // and (before substep 0) explicit diffusion stability rate and global subaerial solid-angle totals.
     planetColumns::dispatchDeterministicChunks(
-        cellCount, cellChunkSize, workQueue,
+        itemCount, dispatchChunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             double localMaximumRate = 0.0;
             world::CompensatedSum localSubaerialSolidAngle{};
             world::CompensatedSum localTotalSolidAngle{};
-            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
-                const auto columnIndex = static_cast<std::uint32_t>(cellIndex);
+            for (std::size_t itemPosition = beginIndex; itemPosition < endIndex; ++itemPosition) {
+                const auto columnIndex =
+                    activeSubsetOnly ? activeCellsPointer[itemPosition] : static_cast<std::uint32_t>(itemPosition);
                 double subaerialExposure = 1.0;
                 if (useAuthoritativeSpatialWater) {
                     if (columns.waterMassKilograms[columnIndex] > 0.0) {

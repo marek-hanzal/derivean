@@ -11,6 +11,7 @@
 #include "planet-columns/fn/ColumnMechanicalEnergy.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "planet-columns/fn/RefreshActiveColumnBedrockElevation.hpp"
 #include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
 #include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
@@ -118,6 +119,21 @@ std::expected<ColumnAeolianStepSummary, std::string> evolveColumnAeolian(
     const double substepDurationSeconds = durationSeconds / static_cast<double>(substepCount);
     planetColumns::ColumnMechanicalEnergyCapture mechanicalCapture(columns, workQueue);
 
+    // Restrict explicit aeolian diffusion substeps strictly to subaerial exposed cells + 1-ring halo (with automatic
+    // dense fallback above 80% active), deferring global zero-mean isostasy re-centering to one final pass on exit.
+    const bool useActiveSubaerialSet = detail::buildAeolianActiveSubaerialIndexSets(
+        columns, *compactGeometry, cellChunkSize, edgeChunkSize, workspace, workQueue);
+    const bool useLocalActiveBedrockRefresh =
+        useActiveSubaerialSet && (bedrockRefreshHook == nullptr) && (substepCount > 1U);
+    double anchorMantleTemperatureKelvin = 1600.0;
+    if (useLocalActiveBedrockRefresh) {
+        anchorMantleTemperatureKelvin = planetColumns::resolveIsostasyAnchorMantleTemperatureKelvin(columns);
+        workspace.cellPreviousRawIsostaticElevationMeters.resize(cellCount);
+        planetColumns::captureActiveColumnRawIsostaticElevations(
+            columns, workspace.activeSubaerialCellIndices, anchorMantleTemperatureKelvin,
+            workspace.cellPreviousRawIsostaticElevationMeters, workQueue);
+    }
+
     world::CompensatedSum totalTransportedMassSum{};
     std::uint32_t executedSubsteps = 0U;
     for (std::uint32_t substepIndex = 0U; substepIndex < substepCount; ++substepIndex) {
@@ -130,23 +146,35 @@ std::expected<ColumnAeolianStepSummary, std::string> evolveColumnAeolian(
             }
             static_cast<void>(detail::refreshAeolianSurfacePropertiesAndAbrasionMetrics(
                 columns, *compactGeometry, seaLevelElevationMeters, useAuthoritativeSpatialWater,
-                localSubaerialMacroDiffusivity, false, cellChunkSize, workspace, workQueue));
+                localSubaerialMacroDiffusivity, false, cellChunkSize, workspace, workQueue, useActiveSubaerialSet));
         }
 
         detail::computeAeolianTopographicFluxesAndLimiters(columns, *compactGeometry, localSubaerialMacroDiffusivity,
                                                            substepDurationSeconds, cellChunkSize, edgeChunkSize,
-                                                           workspace, workQueue);
+                                                           workspace, workQueue, useActiveSubaerialSet);
 
-        const double substepTransportedMass =
-            detail::finalizeAeolianEdgeTransfers(columns, *compactGeometry, edgeChunkSize, workspace, workQueue);
+        const double substepTransportedMass = detail::finalizeAeolianEdgeTransfers(
+            columns, *compactGeometry, edgeChunkSize, workspace, workQueue, useActiveSubaerialSet);
         if (!(substepTransportedMass > 0.0)) {
             break;
         }
         world::accumulate(totalTransportedMassSum, substepTransportedMass);
         ++executedSubsteps;
 
-        detail::gatherAeolianCellTransfers(columns, cellChunkSize, workspace, workQueue);
-        planetColumns::invokeBedrockElevationRefresh(columns, workQueue, bedrockRefreshHook);
+        detail::gatherAeolianCellTransfers(columns, cellChunkSize, workspace, workQueue, useActiveSubaerialSet);
+        if (useLocalActiveBedrockRefresh) {
+            if (substepIndex + 1U < substepCount) {
+                planetColumns::refreshActiveColumnBedrockElevationsFromDelta(
+                    columns, workspace.activeSubaerialCellIndices, anchorMantleTemperatureKelvin,
+                    workspace.cellPreviousRawIsostaticElevationMeters, workQueue);
+            }
+        } else {
+            planetColumns::invokeBedrockElevationRefresh(columns, workQueue, bedrockRefreshHook);
+        }
+    }
+
+    if (useLocalActiveBedrockRefresh && executedSubsteps > 0U) {
+        planetColumns::refreshColumnIsostasyPreservingFlexure(columns, workQueue);
     }
 
     summary.transportSubsteps = executedSubsteps;

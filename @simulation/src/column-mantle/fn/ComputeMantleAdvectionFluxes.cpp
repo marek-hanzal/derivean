@@ -1,6 +1,7 @@
 #include "column-mantle/fn/MantleEnergyTransportSteps.hpp"
 
 #include "column-mantle/constant/ColumnMantleConstants.hpp"
+#include "planet-columns/fn/DeterministicActiveSetCompaction.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
@@ -142,10 +143,47 @@ void computeMantleAdvectionAndOverturningMassFluxes(const planetColumns::PlanetC
     const double substepDuration = durationSeconds / static_cast<double>(substepCount);
     context.substepCount = substepCount;
     context.substepDurationSeconds = substepDuration;
+    context.coarseDurationSeconds = durationSeconds;
     context.hasHorizontalAdvection = (maximumAdvectiveRatePerSecond > 0.0);
+    context.useActiveSetLocalTimeStepping = false;
+    context.activeAndHaloCellCount = cellCount;
+    context.activeEdgeCount = static_cast<std::uint32_t>(edgeCount);
 
     if (!context.hasHorizontalAdvection) {
         return;
+    }
+
+    // Two-level Osher & Sanders (1983) / Berger & Oliger (1984) active-set local time-stepping: classify cells whose
+    // local advective Courant number exceeds mantleAdvectionCflNumber on durationSeconds as fine, expand to active
+    // edges and 1-ring halo cells, and fall back automatically to the uniform full-planet loop above 80% active.
+    if (substepCount > 1U) {
+        workspace.cellIsFineFlags.resize(cellCount);
+        planetColumns::dispatchDeterministicChunks(
+            cellCount, context.cellChunkSize, workQueue,
+            [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                    const double coarseCourantNumber =
+                        workspace.cellMaximumAdvectiveRatePerSecond[cellIndex] * durationSeconds;
+                    workspace.cellIsFineFlags[cellIndex] = (coarseCourantNumber > mantleAdvectionCflNumber) ? 1U : 0U;
+                }
+            });
+        const planetColumns::ActiveSetCompactionSummary compaction = planetColumns::buildActiveEdgesAndHaloIndexSets(
+            grid, nullptr, workspace.cellIsFineFlags, context.cellChunkSize, context.edgeChunkSize,
+            workspace.edgeIsActiveFlags, workspace.cellIsActiveOrHaloFlags, workspace.compactionChunkCounts,
+            workspace.compactionChunkOffsets, workspace.activeAndHaloCellIndices, workspace.activeEdgeIndices,
+            workQueue);
+        context.useActiveSetLocalTimeStepping = compaction.useActiveSet;
+        context.activeAndHaloCellCount = compaction.activeAndHaloCellCount;
+        context.activeEdgeCount =
+            compaction.useActiveSet ? compaction.activeEdgeCount : static_cast<std::uint32_t>(edgeCount);
+        if (context.useActiveSetLocalTimeStepping) {
+            context.activeCellChunkSize =
+                planetColumns::chooseDeterministicColumnChunkSize(workspace.activeAndHaloCellIndices.size());
+            context.activeEdgeChunkSize =
+                planetColumns::chooseDeterministicEdgeChunkSize(workspace.activeEdgeIndices.size());
+            context.activeCellChunkCount = planetColumns::computeDeterministicChunkCount(
+                workspace.activeAndHaloCellIndices.size(), context.activeCellChunkSize);
+        }
     }
 
     const bool requiresFluxLimiting =
@@ -166,22 +204,29 @@ void computeMantleAdvectionAndOverturningMassFluxes(const planetColumns::PlanetC
             });
     }
 
+    const bool useActiveSetLocalTimeStepping = context.useActiveSetLocalTimeStepping;
+    const std::uint8_t* edgeActivePointer =
+        useActiveSetLocalTimeStepping ? workspace.edgeIsActiveFlags.data() : nullptr;
+
     workspace.edgeMantleMassExchangeKilograms.resize(edgeCount);
     workspace.edgeAdvectionMassExchangeKilograms.resize(edgeCount);
     planetColumns::dispatchDeterministicChunks(
         edgeCount, context.edgeChunkSize, workQueue,
         [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
             for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
+                const bool edgeUsesCoarseDuration =
+                    useActiveSetLocalTimeStepping && (edgeActivePointer[edgeIndex] == 0U);
+                const double edgeDuration = edgeUsesCoarseDuration ? durationSeconds : substepDuration;
                 double exchangeScale = 1.0;
-                if (requiresFluxLimiting) {
+                if (requiresFluxLimiting && !edgeUsesCoarseDuration) {
                     const auto& edge = grid.edges[edgeIndex];
                     exchangeScale = std::min(workspace.cellAdvectionFluxScale[edge.firstCellIndex],
                                              workspace.cellAdvectionFluxScale[edge.secondCellIndex]);
                 }
                 const double mantleExchange =
-                    workspace.edgeMantleMassRateKilogramsPerSecond[edgeIndex] * substepDuration * exchangeScale;
+                    workspace.edgeMantleMassRateKilogramsPerSecond[edgeIndex] * edgeDuration * exchangeScale;
                 const double plateCouetteExchange =
-                    workspace.edgePlateCouetteMassRateKilogramsPerSecond[edgeIndex] * substepDuration * exchangeScale;
+                    workspace.edgePlateCouetteMassRateKilogramsPerSecond[edgeIndex] * edgeDuration * exchangeScale;
                 workspace.edgeMantleMassExchangeKilograms[edgeIndex] = mantleExchange;
                 workspace.edgeAdvectionMassExchangeKilograms[edgeIndex] = mantleExchange + plateCouetteExchange;
             }

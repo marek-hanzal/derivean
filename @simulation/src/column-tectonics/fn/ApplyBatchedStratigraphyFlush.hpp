@@ -47,7 +47,7 @@ struct ColumnStratigraphyTransferBudget {
     CellAdvectionTransferTotals& totals, world::CompensatedSum& localSubductedCarbonateCarbonDioxide,
     world::CompensatedSum& localSubductedEvaporiteSalt, world::CompensatedSum& localSubductedPoreFluid,
     planetColumns::CompensatedSurfaceFluidAndSoluteExchange& localSubductedSurfaceExchange,
-    world::CompensatedSum& localSubductedDeltaVolatileEnergy) noexcept {
+    world::CompensatedSum& localSubductedDeltaVolatileEnergy, bool columnsAlreadyHoldPreCommitState = false) noexcept {
     const double totalSubductedSilicate = budget.subductedBasaltKilograms + budget.subductedVeneerFelsicKilograms;
     const double totalSubductedMass = totalSubductedSilicate + budget.subductedSurfaceIronKilograms;
     const bool hasStratigraphyLateralExchange =
@@ -91,7 +91,7 @@ struct ColumnStratigraphyTransferBudget {
                                           advectionResult, totals, localSubductedCarbonateCarbonDioxide,
                                           localSubductedEvaporiteSalt, localSubductedPoreFluid,
                                           localSubductedSurfaceExchange, localSubductedDeltaVolatileEnergy);
-    } else {
+    } else if (!columnsAlreadyHoldPreCommitState) {
         columnStratigraphy::copyUnmutatedColumnStratigraphyWithPointers(
             workspace.preCommitStratigraphy, commitPointers.snapshotLayers.data(), commitPointers.snapshotLayerCount,
             columns.stratigraphy, commitPointers.destinationLayers.data(), commitPointers.destinationLayerCount,
@@ -121,7 +121,7 @@ struct ColumnStratigraphyTransferBudget {
     CellAdvectionTransferTotals& totals, world::CompensatedSum& localSubductedCarbonateCarbonDioxide,
     world::CompensatedSum& localSubductedEvaporiteSalt, world::CompensatedSum& localSubductedPoreFluid,
     planetColumns::CompensatedSurfaceFluidAndSoluteExchange& localSubductedSurfaceExchange,
-    world::CompensatedSum& localSubductedDeltaVolatileEnergy) noexcept {
+    world::CompensatedSum& localSubductedDeltaVolatileEnergy, bool columnsAlreadyHoldPreCommitState = false) noexcept {
     const auto* batchStatesPointer = workspace.cellStratigraphyBatchState.data();
     const auto& selfBatch = batchStatesPointer[columnIndex];
     const auto* preparedCommitPointer = workspace.preparedCommitEdges.data();
@@ -204,7 +204,8 @@ struct ColumnStratigraphyTransferBudget {
     return applyColumnStratigraphyAdvectionAndSpreading(
         columns, columnIndex, cellArea, inverseArea, currentTimeGigayears, safeCationEnthalpyPerKilogram, workspace,
         commitPointers, budget, incomingSpan, totals, localSubductedCarbonateCarbonDioxide, localSubductedEvaporiteSalt,
-        localSubductedPoreFluid, localSubductedSurfaceExchange, localSubductedDeltaVolatileEnergy);
+        localSubductedPoreFluid, localSubductedSurfaceExchange, localSubductedDeltaVolatileEnergy,
+        columnsAlreadyHoldPreCommitState);
 }
 
 } // namespace derivean::simulation::columnTectonics::detail

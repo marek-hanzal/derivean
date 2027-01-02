@@ -52,10 +52,22 @@ struct CrustalAdvectionWorkspace {
     std::vector<double> chunkSubductedDeltaVolatileEnergy;
     std::vector<double> chunkSubductedCoreIronMass;
     std::vector<double> chunkSubductedCoreIronEnergy;
+    std::vector<std::uint8_t> edgeForceActiveFlags;
+    std::vector<std::uint8_t> cellIsFineFlags;
+    std::vector<std::uint8_t> edgeIsActiveFlags;
+    std::vector<std::uint8_t> cellIsActiveOrHaloFlags;
+    std::vector<std::uint32_t> activeAndHaloCellIndices;
+    std::vector<std::uint32_t> activeEdgeIndices;
+    std::vector<std::uint32_t> compactionChunkCounts;
+    std::vector<std::uint32_t> compactionChunkOffsets;
+    std::uint32_t lastActiveAndHaloCellCount = 0U;
+    std::uint32_t lastActiveEdgeCount = 0U;
+    bool lastStepUsedActiveSetLocalTimeStepping = false;
     columnStratigraphy::ColumnStratigraphyState preCommitStratigraphy{};
     std::vector<columnStratigraphy::StratigraphicHorizonLayer> spareStratigraphyLayers;
 
     void resize(std::uint32_t cellCount, std::size_t edgeCount, std::size_t cellChunkCount, std::size_t edgeChunkCount);
+    void ensureChunkStorageCapacity(std::size_t minimumCellChunkCount, std::size_t minimumEdgeChunkCount);
 
     void borrowScratchBuffersFromPool(std::size_t minimumColumnCapacity, std::size_t minimumEdgeCapacity) noexcept {
         differentiationWorkspace.borrowScratchBuffersFromPool(minimumColumnCapacity, minimumEdgeCapacity);
@@ -66,6 +78,12 @@ struct CrustalAdvectionWorkspace {
         scratchMemory::borrowPooledVector(cellEdgeSubductedBasaltMassKilograms, minimumColumnCapacity);
         scratchMemory::borrowPooledVector(cellExtensionalDivergenceGate, minimumColumnCapacity);
         scratchMemory::borrowPooledVector(cellLateralDivergenceFraction, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(edgeForceActiveFlags, minimumEdgeCapacity);
+        scratchMemory::borrowPooledVector(cellIsFineFlags, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(edgeIsActiveFlags, minimumEdgeCapacity);
+        scratchMemory::borrowPooledVector(cellIsActiveOrHaloFlags, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(activeAndHaloCellIndices, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(activeEdgeIndices, minimumEdgeCapacity);
     }
 
     void returnScratchBuffersToPool() noexcept {
@@ -77,6 +95,12 @@ struct CrustalAdvectionWorkspace {
         scratchMemory::returnPooledVector(cellEdgeSubductedBasaltMassKilograms);
         scratchMemory::returnPooledVector(cellExtensionalDivergenceGate);
         scratchMemory::returnPooledVector(cellLateralDivergenceFraction);
+        scratchMemory::returnPooledVector(edgeForceActiveFlags);
+        scratchMemory::returnPooledVector(cellIsFineFlags);
+        scratchMemory::returnPooledVector(edgeIsActiveFlags);
+        scratchMemory::returnPooledVector(cellIsActiveOrHaloFlags);
+        scratchMemory::returnPooledVector(activeAndHaloCellIndices);
+        scratchMemory::returnPooledVector(activeEdgeIndices);
     }
 };
 

@@ -7,6 +7,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 
 namespace derivean::core {
 class WorkQueue;
@@ -34,6 +35,52 @@ inline void refreshMutatedColumnStratigraphyMaskInBlock(
         }
         mutatedMask &= (~0ULL) << runEndOffset;
     }
+}
+
+// Iterates contiguous runs of mutated columns within a sorted ascending active tile without touching coarse columns.
+template <typename RefreshRangeCallback>
+inline void forEachMutatedContiguousColumnRun(std::span<const std::uint32_t> tileColumnIndices,
+                                              std::uint64_t mutatedMask, RefreshRangeCallback&& refreshRange) noexcept {
+    while (mutatedMask != 0ULL) {
+        const unsigned int firstOffset = static_cast<unsigned int>(std::countr_zero(mutatedMask));
+        const std::uint32_t firstColumnIndex = tileColumnIndices[firstOffset];
+        unsigned int runEndOffset = firstOffset + 1U;
+        while (runEndOffset < tileColumnIndices.size() && ((mutatedMask & (1ULL << runEndOffset)) != 0ULL) &&
+               tileColumnIndices[runEndOffset] == firstColumnIndex + (runEndOffset - firstOffset)) {
+            ++runEndOffset;
+        }
+        refreshRange(firstColumnIndex, firstColumnIndex + (runEndOffset - firstOffset));
+        if (runEndOffset >= 64U) {
+            break;
+        }
+        mutatedMask &= (~0ULL) << runEndOffset;
+    }
+}
+
+// Refreshes every mutated column from a sorted ascending tile of active column indices, coalescing consecutive runs
+// into L1-tiled evaluateAndWriteColumnStratigraphyDerivedRange calls without touching untouched coarse columns.
+inline void refreshMutatedColumnStratigraphyForTileIndices(
+    columnStratigraphy::ColumnStratigraphyState& stratigraphy, std::span<const std::uint32_t> tileColumnIndices,
+    std::uint64_t mutatedMask, const columnStratigraphy::ColumnStratigraphyDerivedOutputBuffers& outputs) noexcept {
+    forEachMutatedContiguousColumnRun(tileColumnIndices, mutatedMask,
+                                      [&](std::uint32_t beginColumnIndex, std::uint32_t endColumnIndex) noexcept {
+                                          columnStratigraphy::evaluateAndWriteColumnStratigraphyDerivedRange(
+                                              stratigraphy, beginColumnIndex, endColumnIndex, outputs);
+                                      });
+}
+
+// Pointer-hoisted active-tile variant avoiding per-run layer pointer reconstruction during sparse local time-stepping
+// advection flushes.
+inline void refreshMutatedColumnStratigraphyForTileIndicesWithPointers(
+    columnStratigraphy::ColumnStratigraphyState& stratigraphy,
+    const columnStratigraphy::detail::StratigraphicLayerReadPointers* layerPointers, std::uint32_t allocatedLayerCount,
+    std::span<const std::uint32_t> tileColumnIndices, std::uint64_t mutatedMask,
+    const columnStratigraphy::ColumnStratigraphyDerivedOutputBuffers& outputs) noexcept {
+    forEachMutatedContiguousColumnRun(
+        tileColumnIndices, mutatedMask, [&](std::uint32_t beginColumnIndex, std::uint32_t endColumnIndex) noexcept {
+            columnStratigraphy::evaluateAndWriteColumnStratigraphyDerivedRangeWithPointers(
+                stratigraphy, layerPointers, allocatedLayerCount, beginColumnIndex, endColumnIndex, outputs);
+        });
 }
 
 // Authoritative single refresh point synchronizing one column's hot derived 2D aggregate arrays, exposed-surface mask,

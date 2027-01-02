@@ -1,4 +1,4 @@
-// Cohesive CPU test registry and group selector (276 lines): keeps every check assigned to its group exactly once.
+// Cohesive CPU test registry and group selector (279 lines): keeps every check assigned to its group exactly once.
 #include "SimulationTestSupport.hpp"
 
 #include <algorithm>
@@ -50,6 +50,8 @@ int runDecompressionLidCutoffAndShearHealingCoreTests();
 int runEclipseAstronomyTests();
 int runGeographicCoordinatesTests();
 int runHistoryCoreTests();
+int runLocalTimeSteppingActiveSetCoreTests();
+int runLocalTimeSteppingActiveSetIntegrationTests();
 int runLoopFusionStructureOfArraysHighwayBenchmarkTests();
 int runLoopFusionStructureOfArraysHighwayCoreTests();
 int runLunarAstronomyTests();
@@ -136,6 +138,9 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "eclipseAstronomy", .integration = runEclipseAstronomyTests},
     {.name = "geographicCoordinates", .core = runGeographicCoordinatesTests},
     {.name = "historyCore", .core = runHistoryCoreTests},
+    {.name = "localTimeSteppingActiveSet",
+     .core = runLocalTimeSteppingActiveSetCoreTests,
+     .integration = runLocalTimeSteppingActiveSetIntegrationTests},
     {.name = "loopFusionStructureOfArraysHighway", .core = runLoopFusionStructureOfArraysHighwayCoreTests},
     {.name = "loopFusionStructureOfArraysHighwayBenchmark",
      .integration = runLoopFusionStructureOfArraysHighwayBenchmarkTests,

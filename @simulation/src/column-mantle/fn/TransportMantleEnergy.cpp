@@ -184,10 +184,16 @@ void transportMantleThermalEnergy(planetColumns::PlanetColumns& columns,
         modifiedMantleEnergy = true;
     }
 
-    // 2. Substepped strictly local antisymmetric upwind advection + 2-layer superadiabatic poloidal overturning.
+    // 2. Substepped strictly local antisymmetric upwind advection + 2-layer superadiabatic poloidal overturning:
+    //    substep 0 runs full-planet (coarse-interior edges at durationSeconds, active edges at substepDuration);
+    //    substeps 1..substepCount-1 restrict work strictly to active edges and fine+halo cells under active-set LTS.
     if (context.hasHorizontalAdvection) {
-        for (std::uint32_t substep = 0U; substep < context.substepCount; ++substep) {
-            detail::applyMantleAdvectionAndOverturningSubstep(columns, context, transportWorkspace, workQueue);
+        detail::applyMantleAdvectionAndOverturningSubstep(columns, context, transportWorkspace, workQueue, false);
+        if (!context.useActiveSetLocalTimeStepping || !transportWorkspace.activeAndHaloCellIndices.empty()) {
+            for (std::uint32_t substep = 1U; substep < context.substepCount; ++substep) {
+                detail::applyMantleAdvectionAndOverturningSubstep(columns, context, transportWorkspace, workQueue,
+                                                                  context.useActiveSetLocalTimeStepping);
+            }
         }
         modifiedMantleEnergy = true;
     }

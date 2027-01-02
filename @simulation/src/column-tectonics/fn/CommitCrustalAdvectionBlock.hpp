@@ -1,3 +1,5 @@
+// Cohesive 64-column tile scalar commit for crustal advection (262 lines): commits mass/energy/keel/lithology,
+// lithosphere thickness, divergence gate, damage/fabric, relaxed load, crust age, temperatures, and slab pull.
 #pragma once
 
 #include "column-fracture/constant/ColumnFractureConstants.hpp"
@@ -19,12 +21,14 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 
 namespace derivean::simulation::columnTectonics::detail {
 
 inline constexpr std::size_t crustalAdvectionCommitTileColumnCount = 64U;
 
 struct CrustalAdvectionCommitTileScratch {
+    std::array<std::uint32_t, crustalAdvectionCommitTileColumnCount> columnIndices{};
     std::array<CellAdvectionTransferTotals, crustalAdvectionCommitTileColumnCount> totals{};
     std::array<double, crustalAdvectionCommitTileColumnCount> totalEdgeSubductedMass{};
     std::array<double, crustalAdvectionCommitTileColumnCount> preSubductionCrustMass{};
@@ -36,22 +40,30 @@ struct CrustalAdvectionCommitTileScratch {
 // Completes scalar, lithology, lithosphere, damage/fabric, relaxed-crust, temperature, and slab-pull commits for one
 // 64-column L1-resident tile immediately after its stratigraphy derived aggregates have been refreshed in block order.
 inline void finalizeCrustalAdvectionCommitTileScalars(
-    planetColumns::PlanetColumns& columns, std::size_t blockBegin, std::size_t blockCount,
+    planetColumns::PlanetColumns& columns, std::span<const std::uint32_t> tileColumnIndices,
     std::uint8_t globalActiveLithologyMask, double substepDuration, const CrustalAdvectionCommitTileScratch& tile,
     CrustalAdvectionWorkspace& workspace,
     const columnStratigraphy::detail::StratigraphicLayerAdvectionWritePointers* destinationLayers,
     std::uint32_t destinationLayerCount, ColumnSurfaceResurfacingOutput* surfaceResurfacingOut,
     world::CompensatedSum& localSubductedVegetationCarbon, bool accumulateDifferentiationInputs,
-    bool flushStratigraphyOnThisSubstep = true) noexcept {
+    bool flushStratigraphyOnThisSubstep = true,
+    const CrustalAdvectionLocalTimeStepSchedule* localTimeStepSchedule = nullptr,
+    bool activeSubsetOnly = false) noexcept {
     const auto* snapshotsPointer = workspace.cellSnapshots.data();
+    const bool hasCoarseInteriorCellsOnSubstep =
+        !activeSubsetOnly && localTimeStepSchedule != nullptr && localTimeStepSchedule->useActiveSetLocalTimeStepping;
+    const std::uint8_t* activeOrHaloPointer =
+        hasCoarseInteriorCellsOnSubstep ? workspace.cellIsActiveOrHaloFlags.data() : nullptr;
+    const double coarseDurationSeconds =
+        hasCoarseInteriorCellsOnSubstep ? localTimeStepSchedule->coarseDurationSeconds : substepDuration;
     const bool hasSoil = (globalActiveLithologyMask & lithologySoilBit) != 0U;
     const bool hasVegetation = (globalActiveLithologyMask & lithologyVegetationBit) != 0U;
     const bool hasBiogenicCarbonate = (globalActiveLithologyMask & lithologyBiogenicCarbonateBit) != 0U;
     const bool hasEdifice = (globalActiveLithologyMask & lithologyEdificeBit) != 0U;
     const bool hasGlacial = (globalActiveLithologyMask & lithologyGlacialBit) != 0U;
 
-    for (std::size_t offset = 0U; offset < blockCount; ++offset) {
-        const std::uint32_t columnIndex = static_cast<std::uint32_t>(blockBegin + offset);
+    for (std::size_t offset = 0U; offset < tileColumnIndices.size(); ++offset) {
+        const std::uint32_t columnIndex = tileColumnIndices[offset];
         const auto& selfSnapshot = snapshotsPointer[columnIndex];
         const auto& totals = tile.totals[offset];
         const double cellArea = tile.cellAreas[offset];
@@ -182,7 +194,10 @@ inline void finalizeCrustalAdvectionCommitTileScalars(
         const double lateralNetAreaDivergence =
             (totals.netOutflowAreaSquareMeters - totals.edgeSubductedAreaSquareMeters) * inverseArea;
         const double positiveDivergenceFraction = std::max(0.0, lateralNetAreaDivergence);
-        const double positiveDivergenceRate = positiveDivergenceFraction / std::max(substepDuration, 1.0);
+        const double effectiveDivergenceDuration =
+            (hasCoarseInteriorCellsOnSubstep && activeOrHaloPointer[columnIndex] == 0U) ? coarseDurationSeconds
+                                                                                        : substepDuration;
+        const double positiveDivergenceRate = positiveDivergenceFraction / std::max(effectiveDivergenceDuration, 1.0);
         const double localDivergenceReferenceRate = ridgeDivergenceGateVelocityMetersPerSecond / std::sqrt(cellArea);
         const double areaDivergenceGate = math::evaluateSmoothStep(
             0.25 * localDivergenceReferenceRate, 2.0 * localDivergenceReferenceRate, positiveDivergenceRate);

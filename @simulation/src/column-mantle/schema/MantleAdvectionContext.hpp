@@ -24,7 +24,14 @@ struct MantleAdvectionContext {
     double lateralDiffusivitySquareMetersPerSecond = 0.0;
     std::uint32_t substepCount = 1U;
     double substepDurationSeconds = 0.0;
+    double coarseDurationSeconds = 0.0;
     bool hasHorizontalAdvection = false;
+    bool useActiveSetLocalTimeStepping = false;
+    std::size_t activeCellChunkSize = 0U;
+    std::size_t activeEdgeChunkSize = 0U;
+    std::size_t activeCellChunkCount = 0U;
+    std::uint32_t activeAndHaloCellCount = 0U;
+    std::uint32_t activeEdgeCount = 0U;
 };
 
 } // namespace derivean::simulation::columnMantle

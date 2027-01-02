@@ -46,6 +46,13 @@ struct MantleTransportWorkspace {
     std::vector<double> chunkMaximumAbsoluteBoundarySource;
     std::vector<double> chunkMaximumAbsoluteAnomaly;
     std::vector<std::uint8_t> chunkNeedsPositivityLimiting;
+    std::vector<std::uint8_t> cellIsFineFlags;
+    std::vector<std::uint8_t> edgeIsActiveFlags;
+    std::vector<std::uint8_t> cellIsActiveOrHaloFlags;
+    std::vector<std::uint32_t> activeAndHaloCellIndices;
+    std::vector<std::uint32_t> activeEdgeIndices;
+    std::vector<std::uint32_t> compactionChunkCounts;
+    std::vector<std::uint32_t> compactionChunkOffsets;
 
     void borrowScratchBuffersFromPool(std::size_t minimumColumnCapacity, std::size_t minimumEdgeCapacity) noexcept {
         scratchMemory::borrowPooledVector(plateVelocityVectorsMetersPerSecond, minimumColumnCapacity);
@@ -73,6 +80,11 @@ struct MantleTransportWorkspace {
         scratchMemory::borrowPooledVector(cellMassWeightsSquareMeters, minimumColumnCapacity);
         scratchMemory::borrowPooledVector(enthalpyAnomalyInputJoulesPerKilogram, minimumColumnCapacity);
         scratchMemory::borrowPooledVector(diffusedEnthalpyAnomalyJoulesPerKilogram, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellIsFineFlags, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(edgeIsActiveFlags, minimumEdgeCapacity);
+        scratchMemory::borrowPooledVector(cellIsActiveOrHaloFlags, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(activeAndHaloCellIndices, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(activeEdgeIndices, minimumEdgeCapacity);
     }
 
     void returnScratchBuffersToPool() noexcept {
@@ -101,6 +113,11 @@ struct MantleTransportWorkspace {
         scratchMemory::returnPooledVector(cellMassWeightsSquareMeters);
         scratchMemory::returnPooledVector(enthalpyAnomalyInputJoulesPerKilogram);
         scratchMemory::returnPooledVector(diffusedEnthalpyAnomalyJoulesPerKilogram);
+        scratchMemory::returnPooledVector(cellIsFineFlags);
+        scratchMemory::returnPooledVector(edgeIsActiveFlags);
+        scratchMemory::returnPooledVector(cellIsActiveOrHaloFlags);
+        scratchMemory::returnPooledVector(activeAndHaloCellIndices);
+        scratchMemory::returnPooledVector(activeEdgeIndices);
     }
 };
 
