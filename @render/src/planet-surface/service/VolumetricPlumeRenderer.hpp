@@ -39,12 +39,12 @@ class VolumetricPlumeRenderer final {
                                        const engine::surfaceExplorer::SurfaceExplorerView& view, double radiusMeters,
                                        std::span<const engine::seismicMechanics::VolumetricPlumeInstance> plumes);
 
-    [[nodiscard]] bool drawPass(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget,
-                                SDL_GPUTexture* depthTexture, std::uint32_t depthWidthPixels,
-                                std::uint32_t depthHeightPixels, const PlanetSurfaceUniforms& surfaceUniforms,
-                                const engine::surfaceExplorer::SurfaceExplorerView& view, float nearPlaneMeters,
-                                float farPlaneMeters, bool useLinearHdrPipeline,
-                                const std::optional<SDL_Rect>& viewport = std::nullopt) const noexcept;
+    [[nodiscard]] bool drawPass(
+        SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget, SDL_GPUTexture* depthTexture,
+        std::uint32_t depthWidthPixels, std::uint32_t depthHeightPixels, const PlanetSurfaceUniforms& surfaceUniforms,
+        const engine::surfaceExplorer::SurfaceExplorerView& view, float nearPlaneMeters, float farPlaneMeters,
+        bool useLinearHdrPipeline, const std::optional<SDL_Rect>& viewport = std::nullopt,
+        SDL_GPUTextureFormat destinationColorFormat = SDL_GPU_TEXTUREFORMAT_INVALID) const noexcept;
 
     [[nodiscard]] std::uint32_t uploadedInstanceCount() const noexcept {
         return uploadedInstanceCount_;
@@ -53,7 +53,9 @@ class VolumetricPlumeRenderer final {
   private:
     static constexpr std::size_t wordsPerPlumeInstance = 7U;
 
+    const device::GraphicsDevice* graphicsDevice_ = nullptr;
     SDL_GPUDevice* device_ = nullptr;
+    SDL_GPUTextureFormat cachedFallbackColorFormat_ = SDL_GPU_TEXTUREFORMAT_INVALID;
     SDL_GPUGraphicsPipeline* hdrPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* sdrPipeline_ = nullptr;
     SDL_GPUSampler* nearestClampSampler_ = nullptr;

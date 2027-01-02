@@ -83,10 +83,11 @@ namespace derivean::render::horizonPanorama {
         .threadCountZ = 1U,
         .samplerCount = 2U,
     });
+    pipelines.compositeFallbackColorFormat = graphicsDevice.swapchainFormat();
     pipelines.compositeHdrPipeline = acquireHorizonPanoramaCompositePipeline(
         graphicsDevice, "horizon-panorama-composite", filmicPostProcess::hdrSceneTextureFormat);
     pipelines.compositeSdrPipeline = acquireHorizonPanoramaCompositePipeline(
-        graphicsDevice, "horizon-panorama-composite", graphicsDevice.swapchainFormat());
+        graphicsDevice, "horizon-panorama-composite", pipelines.compositeFallbackColorFormat);
     return pipelines;
 }
 

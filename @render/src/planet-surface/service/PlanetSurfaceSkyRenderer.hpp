@@ -62,7 +62,8 @@ class PlanetSurfaceSkyRenderer final {
 
     void drawComposite(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
                        const PlanetSurfaceSkyUniforms& skyUniforms, const SpaceSkyTextures& skyTextures,
-                       bool useLinearHdrPipeline) const noexcept;
+                       bool useLinearHdrPipeline,
+                       SDL_GPUTextureFormat destinationColorFormat = SDL_GPU_TEXTUREFORMAT_INVALID) const noexcept;
 
     [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
         const std::size_t targetBytes = static_cast<std::size_t>(layerWidthPixels_) *
@@ -77,7 +78,9 @@ class PlanetSurfaceSkyRenderer final {
     [[nodiscard]] bool ensureAtmosphereTextures(std::uint32_t widthPixels, std::uint32_t heightPixels,
                                                 SDL_GPUTexture* externalInscatterTexture = nullptr) noexcept;
 
+    const device::GraphicsDevice* graphicsDevice_ = nullptr;
     SDL_GPUDevice* device_ = nullptr;
+    SDL_GPUTextureFormat cachedFallbackColorFormat_ = SDL_GPU_TEXTUREFORMAT_INVALID;
     SDL_GPUSampler* linearClampSampler_ = nullptr;
     SDL_GPUGraphicsPipeline* hdrAtmosphericSkyPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* sdrAtmosphericSkyPipeline_ = nullptr;

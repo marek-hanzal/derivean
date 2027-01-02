@@ -84,6 +84,7 @@ class EpipolarGodRaysRenderer final {
     void harvestTelemetryReadbackSlot(EpipolarTelemetryReadbackSlot& slot) noexcept;
     void enqueueAsyncTelemetryReadback() noexcept;
 
+    const device::GraphicsDevice* graphicsDevice_ = nullptr;
     SDL_GPUDevice* device_ = nullptr;
     unifiedMemory::UnifiedMemoryUploadRing* uploadRing_ = nullptr;
     SDL_GPUSampler* linearClampSampler_ = nullptr;

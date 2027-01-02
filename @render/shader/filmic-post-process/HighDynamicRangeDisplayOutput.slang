@@ -2,7 +2,7 @@
 
 #include "world/CameraDisplayTransform.slang"
 
-// Physically principled HDR display output transforms shared by FilmicComposite and InterfaceOverlay:
+// Physically principled HDR display output transforms shared by FilmicComposite, InterfaceOverlay, and ThermalGlobe:
 // - ITU-R BT.2087 / BT.2100-2 Rec.709 <-> Rec.2020 linear primary conversion (D65 white point)
 // - SMPTE ST 2084:2014 / ITU-R BT.2100-2 Perceptual Quantizer (PQ) OETF (0..10,000 cd/m^2)
 // - IEC 61966-2-1 sRGB EOTF (for SDR paper-white UI compositing onto HDR swapchains)
@@ -39,14 +39,6 @@ static const float agxHdrPunchyAnchorValue = 0.14376299;
 static const float agxHdrPunchyAnchorSlope = 0.80178119;
 static const float agxHdrNeutralAnchorValue = 0.21451909;
 static const float agxHdrNeutralAnchorSlope = 0.94952012;
-
-float3 decodeSrgbToLinear(float3 encodedSrgb) {
-    const float3 clampedSrgb = saturate(encodedSrgb);
-    const float3 lowSegment = clampedSrgb / 12.92;
-    const float3 highSegment =
-        pow(max((clampedSrgb + 0.055) / 1.055, float3(1.0e-6, 1.0e-6, 1.0e-6)), float3(2.4, 2.4, 2.4));
-    return select(clampedSrgb <= 0.04045, lowSegment, highSegment);
-}
 
 // Encodes absolute Rec.2020 linear luminance in cd/m^2 (nits) to normalized SMPTE ST 2084 PQ code values in [0, 1].
 float3 encodeNitsToPqSt2084(float3 linearLuminanceNits) {
@@ -144,4 +136,34 @@ float3 projectRec2020ToExtendedRec709(float3 rec2020Linear, float headroomLinear
     }
     const float3 projected = float3(luminance, luminance, luminance) + gamutScale * (candidateRec709 - luminance);
     return clamp(projected, float3(0.0, 0.0, 0.0), float3(safeHeadroom, safeHeadroom, safeHeadroom));
+}
+
+// Converts a gamma-encoded sRGB color in [0, 1] for direct output onto the active swapchain display transfer function:
+// - StandardDynamicRange: passes gamma sRGB through unchanged
+// - AppleExtendedDynamicRange: decodes sRGB to linear Rec.709 (1.0 = paper white)
+// - Hdr10PqRec2020: converts to Rec.2020 SMPTE ST 2084 PQ anchored at paperWhiteLuminanceNits with endpoint-safe
+//   10-bit Interleaved Gradient Noise dithering to prevent dark-ramp banding without shifting exact 0.0 / 1.0 codes.
+float3 encodeStandardDynamicRangeColorForDisplayOutput(
+    float3 encodedStandardDynamicRangeColor, uint displayOutputMode, float paperWhiteLuminanceNits,
+    float2 pixelCoordinates, bool applyTenBitPerceptualQuantizerDither = true
+) {
+    if (displayOutputMode == displayOutputModeStandardDynamicRange) {
+        return encodedStandardDynamicRangeColor;
+    }
+    const float3 linearRec709Color = decodeSrgbToLinear(encodedStandardDynamicRangeColor);
+    if (displayOutputMode == displayOutputModeAppleExtendedDynamicRange) {
+        return linearRec709Color;
+    }
+    const float clampedPaperWhiteNits = clamp(paperWhiteLuminanceNits, 80.0, 500.0);
+    const float3 linearRec2020Color =
+        max(mul(rec709ToRec2020Matrix, linearRec709Color), float3(0.0, 0.0, 0.0));
+    const float3 encodedPerceptualQuantizer = encodeNitsToPqSt2084(linearRec2020Color * clampedPaperWhiteNits);
+    if (!applyTenBitPerceptualQuantizerDither) {
+        return encodedPerceptualQuantizer;
+    }
+    const float centeredDitherOffset = (evaluateInterleavedGradientNoise(pixelCoordinates) - 0.5) / 1023.0;
+    const float3 endpointDistance = min(encodedPerceptualQuantizer, 1.0 - encodedPerceptualQuantizer);
+    const float3 endpointMask =
+        select(endpointDistance > float3(0.0, 0.0, 0.0), float3(1.0, 1.0, 1.0), float3(0.0, 0.0, 0.0));
+    return saturate(encodedPerceptualQuantizer + centeredDitherOffset * endpointMask);
 }

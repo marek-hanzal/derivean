@@ -1,4 +1,4 @@
-// Cohesive pass-recording unit (707 lines): sequences TSR/DRS frame planning, HDR target preparation, sky/atmosphere
+// Cohesive pass-recording unit (716 lines): sequences TSR/DRS frame planning, HDR target preparation, sky/atmosphere
 // lookup updates, horizon panorama slice updates, internal-resolution visibility/Hi-Z passes, Virtual Shadow Maps,
 // contact shadows/bent normals, Visibility Bitmask AO + micro-bounce, deferred shading, sky, horizon panorama
 // composite, translucent fluid, volumetric plumes, Yusov epipolar god rays, native-resolution TSR resolve + RCAS
@@ -203,6 +203,11 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         targetPlanPointer = &localFrameTargetPlan;
     }
     const PlanetSurfaceFrameTargetPlan& targetPlan = *targetPlanPointer;
+    const SDL_GPUTextureFormat activeDestinationColorFormat =
+        inputs.destinationColorFormat != SDL_GPU_TEXTUREFORMAT_INVALID
+            ? inputs.destinationColorFormat
+            : (inputs.graphicsDevice != nullptr ? inputs.graphicsDevice->swapchainFormat()
+                                                : SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM);
     const std::uint32_t resolvedDepthWidthPixels = targetPlan.depthTargetWidthPixels;
     const std::uint32_t resolvedDepthHeightPixels = targetPlan.depthTargetHeightPixels;
     SDL_GPUTexture* hdrSceneTarget = targetPlan.hdrSceneTarget;
@@ -577,11 +582,11 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
     if (visibilityResolved && inputs.visibilityBufferRenderer != nullptr) {
         inputs.visibilityBufferRenderer->recordDeferredSurfaceShadingDraw(
             renderPass, inputs.commandBuffer, cameraFrameUniforms, surfaceUniforms, deferredShadingBindings,
-            useLinearHdrPipeline, useFastFroxelPipeline);
+            useLinearHdrPipeline, useFastFroxelPipeline, true, activeDestinationColorFormat);
     }
     if (inputs.skyRenderer != nullptr) {
         inputs.skyRenderer->drawComposite(renderPass, inputs.commandBuffer, skyUniforms, *inputs.skyTextures,
-                                          useLinearHdrPipeline);
+                                          useLinearHdrPipeline, activeDestinationColorFormat);
     }
     if (!options.clayGeometryMode && inputs.horizonPanoramaRenderer != nullptr &&
         inputs.sparseSignedDistanceRenderer != nullptr &&
@@ -593,7 +598,7 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         inputs.horizonPanoramaRenderer->drawComposite(renderPass, inputs.commandBuffer, cameraFrameUniforms,
                                                       surfaceUniforms, glm::vec3(preparedFrame.explorerView.look),
                                                       liveVisibilityDepthBuffer, visibilityResolved,
-                                                      useLinearHdrPipeline);
+                                                      useLinearHdrPipeline, activeDestinationColorFormat);
     }
     SDL_EndGPURenderPass(renderPass);
 
@@ -604,7 +609,7 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
             .commandBuffer = inputs.commandBuffer,
             .colorTarget = activeSceneColorTarget,
             .colorTargetFormat =
-                useLinearHdrPipeline ? inputs.filmicPostProcess->hdrSceneFormat() : inputs.swapchainFormat,
+                useLinearHdrPipeline ? inputs.filmicPostProcess->hdrSceneFormat() : activeDestinationColorFormat,
             .depthTarget = inputs.depthTarget,
             .depthWidthPixels = resolvedDepthWidthPixels,
             .depthHeightPixels = resolvedDepthHeightPixels,
@@ -626,10 +631,10 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
     }
 
     if (hasVolumetricPlumes &&
-        !inputs.volumetricPlumeRenderer->drawPass(inputs.commandBuffer, activeSceneColorTarget, inputs.depthTarget,
-                                                  resolvedDepthWidthPixels, resolvedDepthHeightPixels, surfaceUniforms,
-                                                  preparedFrame.explorerView, planetSurfaceCameraNearPlaneMeters,
-                                                  farPlaneMeters, useLinearHdrPipeline, activeSceneViewport)) {
+        !inputs.volumetricPlumeRenderer->drawPass(
+            inputs.commandBuffer, activeSceneColorTarget, inputs.depthTarget, resolvedDepthWidthPixels,
+            resolvedDepthHeightPixels, surfaceUniforms, preparedFrame.explorerView, planetSurfaceCameraNearPlaneMeters,
+            farPlaneMeters, useLinearHdrPipeline, activeSceneViewport, activeDestinationColorFormat)) {
         return false;
     }
 
@@ -666,6 +671,8 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
                 .surfaceClipmapActive = surfaceClipmapActive,
                 .atmosphereTransmittanceLookupActive = transmittanceLookupActive,
                 .useLinearHdrPipeline = useLinearHdrPipeline,
+                .destinationColorFormat =
+                    useLinearHdrPipeline ? inputs.filmicPostProcess->hdrSceneFormat() : activeDestinationColorFormat,
                 .clayGeometryMode = options.clayGeometryMode,
                 .enqueueAsyncTelemetryReadback = true,
                 .externalSliceEndpointsBuffer = transientHandles.epipolarSliceEndpointsBuffer,
@@ -695,9 +702,11 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
             .autoExposureEnabled = options.enableGpuHistogramAutoExposure,
             .snapExposureImmediately = inputs.snapPostProcessExposure,
             .blueNoiseDitherFrameIndexOverride = options.blueNoiseDitherFrameIndexOverride,
+            .displayOutputOverride = options.displayOutputOverride,
         };
-        if (!inputs.filmicPostProcess->applyAndResolve(inputs.commandBuffer, inputs.colorTarget, inputs.swapchainFormat,
-                                                       options.viewport, postProcessParameters)) {
+        if (!inputs.filmicPostProcess->applyAndResolve(inputs.commandBuffer, inputs.colorTarget,
+                                                       activeDestinationColorFormat, options.viewport,
+                                                       postProcessParameters)) {
             return false;
         }
     }

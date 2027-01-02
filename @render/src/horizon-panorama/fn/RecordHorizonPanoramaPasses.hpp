@@ -102,14 +102,12 @@ namespace derivean::render::horizonPanorama::detail {
 }
 
 inline void recordHorizonPanoramaCompositeDraw(
-    SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer, const HorizonPanoramaPipelineSet& pipelines,
+    SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer, SDL_GPUGraphicsPipeline* compositePipeline,
     const HorizonPanoramaResources& resources, const HorizonPanoramaCacheState& activeCacheState,
     const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,
     const world::PlanetSurfaceUniforms& surfaceUniforms, const glm::vec3& cameraLookUnit,
-    SDL_GPUBuffer* visibilityDepthBuffer, bool hasLiveVisibilityDepth, bool useLinearHdrPipeline) noexcept {
-    SDL_GPUGraphicsPipeline* pipeline =
-        useLinearHdrPipeline ? pipelines.compositeHdrPipeline : pipelines.compositeSdrPipeline;
-    if (pipeline == nullptr) {
+    SDL_GPUBuffer* visibilityDepthBuffer, bool hasLiveVisibilityDepth) noexcept {
+    if (compositePipeline == nullptr) {
         return;
     }
     const bool validDepthBuffer = hasLiveVisibilityDepth && visibilityDepthBuffer != nullptr;
@@ -121,7 +119,7 @@ inline void recordHorizonPanoramaCompositeDraw(
         {resources.radianceAndCoverageTexture, resources.panoramaLinearRepeatClampSampler},
         {resources.radialDistanceTexture, resources.panoramaNearestRepeatClampSampler},
     }};
-    SDL_BindGPUGraphicsPipeline(renderPass, pipeline);
+    SDL_BindGPUGraphicsPipeline(renderPass, compositePipeline);
     SDL_BindGPUFragmentSamplers(renderPass, 0U, samplerBindings.data(),
                                 static_cast<std::uint32_t>(samplerBindings.size()));
     SDL_BindGPUFragmentStorageBuffers(renderPass, 0U, &boundDepthBuffer, 1U);

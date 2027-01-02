@@ -14,6 +14,7 @@ struct HorizonPanoramaPipelineSet {
     SDL_GPUComputePipeline* shadeSlicePipeline = nullptr;
     SDL_GPUGraphicsPipeline* compositeHdrPipeline = nullptr;
     SDL_GPUGraphicsPipeline* compositeSdrPipeline = nullptr;
+    SDL_GPUTextureFormat compositeFallbackColorFormat = SDL_GPU_TEXTUREFORMAT_INVALID;
 
     [[nodiscard]] bool isComplete() const noexcept {
         return sweepGeometryPipeline != nullptr && shadeSlicePipeline != nullptr && compositeHdrPipeline != nullptr &&

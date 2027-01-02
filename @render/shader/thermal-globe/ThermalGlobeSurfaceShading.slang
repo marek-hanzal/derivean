@@ -1,8 +1,9 @@
-// Orbital and flat-map natural surface shading, matte Horn hillshading, discrete Voronoi diagnostic surface
-// coloring, cube-face quadtree tile atlas shading + contours, atmospheric solar irradiance, and orbital clouds.
-// References: Horn (1981); Bruneton & Neyret (2008); Putman & Lin (2007); Imhof (1982) (docs/credits.md).
+// Cohesive orbital & flat-map shading header (254 lines): natural surface shading, matte Horn hillshading, discrete
+// Voronoi diagnostic surface coloring, cube-face quadtree tile atlas shading + contours, atmospheric solar irradiance,
+// and orbital clouds. References: Horn (1981); Bruneton & Neyret (2008); Putman & Lin (2007); Imhof (1982) (docs/credits.md).
 #pragma once
 
+#include "filmic-post-process/HighDynamicRangeDisplayOutput.slang"
 #include "space-sky/EvaluateSpaceSky.slang"
 #include "thermal-globe/GlobeTileAtlas.slang"
 #include "thermal-globe/SampleThermalGlobeRegions.slang"
@@ -11,6 +12,17 @@
 #include "world/PhysicalBlackbodyCommon.slang"
 #include "world/SkyAtmosphericShell.slang"
 #include "world/VolumetricCloudShell.slang"
+
+// Encodes linear [0, 1] display color into working gamma sRGB for non-filmic ThermalGlobe passes:
+// applies 8-bit IGN dither only on StandardDynamicRange targets so SDR stays bit-identical while Apple EDR (FP16)
+// and HDR10 (10-bit PQ) avoid baking 8-bit quantization noise before final display transfer encoding.
+float3 encodeThermalGlobeLinearToWorkingSrgb(float3 linearColor, float2 pixelCoordinates) {
+    const uint displayOutputMode = uint(max(uniforms.displayOutputModeAndPaperWhiteNits.x, 0.0) + 0.5);
+    if (displayOutputMode == displayOutputModeStandardDynamicRange) {
+        return encodeLinearToDitheredSrgb(linearColor, pixelCoordinates);
+    }
+    return saturate(encodeLinearToSrgb(max(linearColor, float3(0.0, 0.0, 0.0))));
+}
 
 // Evaluates smooth barycentric matte albedo and Planck blackbody emission across the Voronoi dual triangle.
 // Strictly diffuse Lambertian reflectance (zero plastic specular highlights) + 16-bin Planck blackbody glow.
@@ -77,7 +89,7 @@ float3 evaluateDiagnosticSurfaceColor(
     const float flatReferenceDot = dot(geometricNormal, lightDirection);
     const float hillshadeFactor =
         clamp(1.0 + 0.45 * (dot(shadingNormal, lightDirection) - flatReferenceDot), 0.78, 1.15);
-    return encodeLinearToDitheredSrgb(
+    return encodeThermalGlobeLinearToWorkingSrgb(
         decodeSrgbToLinear(saturate(nearestVisual.colorAndScalar.xyz)) * hillshadeFactor, pixelPosition
     );
 }
@@ -106,7 +118,7 @@ float3 evaluateTileAtlasElevationColor(
             lerp(float3(0.0103, 0.0080, 0.0061), float3(0.035, 0.040, 0.048), isSubmergedBathymetry);
         shadedLinear = lerp(shadedLinear, contourInkLinear, effectiveAlpha);
     }
-    return encodeLinearToDitheredSrgb(shadedLinear, pixelPosition);
+    return encodeThermalGlobeLinearToWorkingSrgb(shadedLinear, pixelPosition);
 }
 
 // Evaluates physical Lambertian solar irradiance + analytic lunar eclipse shadow when daylight is enabled,

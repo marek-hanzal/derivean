@@ -76,10 +76,11 @@ namespace derivean::render::epipolarGodRays {
         graphicsDevice.acquireCachedComputePipeline(epipolarRaymarchScatteringPipelineSpecification);
     pipelines.interpolateScatteringPipeline =
         graphicsDevice.acquireCachedComputePipeline(epipolarInterpolateScatteringPipelineSpecification);
+    pipelines.compositeFallbackColorFormat = graphicsDevice.swapchainFormat();
     pipelines.compositeHdrPipeline = acquireEpipolarGodRaysCompositePipeline(
         graphicsDevice, epipolarCompositePipelineCacheIdentifier, filmicPostProcess::hdrSceneTextureFormat);
     pipelines.compositeSdrPipeline = acquireEpipolarGodRaysCompositePipeline(
-        graphicsDevice, epipolarCompositePipelineCacheIdentifier, graphicsDevice.swapchainFormat());
+        graphicsDevice, epipolarCompositePipelineCacheIdentifier, pipelines.compositeFallbackColorFormat);
     return pipelines;
 }
 

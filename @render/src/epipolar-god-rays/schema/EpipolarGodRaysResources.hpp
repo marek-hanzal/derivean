@@ -15,6 +15,7 @@ struct EpipolarGodRaysPipelineSet {
     SDL_GPUComputePipeline* interpolateScatteringPipeline = nullptr;
     SDL_GPUGraphicsPipeline* compositeHdrPipeline = nullptr;
     SDL_GPUGraphicsPipeline* compositeSdrPipeline = nullptr;
+    SDL_GPUTextureFormat compositeFallbackColorFormat = SDL_GPU_TEXTUREFORMAT_INVALID;
 
     [[nodiscard]] bool isComplete() const noexcept {
         return buildSlicesPipeline != nullptr && raymarchScatteringPipeline != nullptr &&

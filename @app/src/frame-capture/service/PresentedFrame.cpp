@@ -1,5 +1,7 @@
 #include "frame-capture/service/PresentedFrame.hpp"
 
+#include <cmath>
+
 namespace derivean::application {
 
 SDL_GPUTexture* PresentedFrame::prepare(SDL_GPUDevice* device, SDL_GPUTextureFormat format, std::uint32_t width,
@@ -37,11 +39,15 @@ PresentedFrame::Presentation PresentedFrame::present(SDL_GPUCommandBuffer* comma
                                                                                         : Presentation::stretched;
 }
 
-PresentedFrame::Surface PresentedFrame::download() const {
+PresentedFrame::Surface PresentedFrame::download(float paperWhiteLuminanceNitsOverride) const {
     if (!identity_) {
         return Surface(nullptr, SDL_DestroySurface);
     }
-    return colorTarget_.downloadRgb24();
+    const float effectivePaperWhiteNits =
+        (std::isfinite(paperWhiteLuminanceNitsOverride) && paperWhiteLuminanceNitsOverride > 0.0f)
+            ? paperWhiteLuminanceNitsOverride
+            : identity_->paperWhiteLuminanceNits;
+    return colorTarget_.downloadRgb24(effectivePaperWhiteNits);
 }
 
 } // namespace derivean::application

@@ -15,6 +15,7 @@ struct FrameIdentity {
     std::optional<double> frameMilliseconds{};
     std::optional<std::uint64_t> frameNumber{};
     std::optional<std::chrono::steady_clock::time_point> commandBufferSubmittedTimestamp{};
+    float paperWhiteLuminanceNits = 0.0f;
 };
 
 } // namespace derivean::application

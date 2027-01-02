@@ -13,17 +13,15 @@
 
 namespace derivean::render::epipolarGodRays::detail {
 
-[[nodiscard]] inline bool recordEpipolarGodRaysGpuPasses(unifiedMemory::UnifiedMemoryUploadRing* uploadRing,
-                                                         const EpipolarGodRaysPassInputs& inputs,
-                                                         const EpipolarGodRaysPipelineSet& pipelines,
-                                                         const EpipolarGodRaysResources& resources,
-                                                         const EpipolarGodRaysUniforms& epipolarUniforms,
-                                                         SDL_GPUSampler* linearClampSampler,
-                                                         SDL_GPUSampler* nearestClampSampler) noexcept {
+[[nodiscard]] inline bool recordEpipolarGodRaysGpuPasses(
+    unifiedMemory::UnifiedMemoryUploadRing* uploadRing, const EpipolarGodRaysPassInputs& inputs,
+    const EpipolarGodRaysPipelineSet& pipelines, SDL_GPUGraphicsPipeline* activeCompositePipeline,
+    const EpipolarGodRaysResources& resources, const EpipolarGodRaysUniforms& epipolarUniforms,
+    SDL_GPUSampler* linearClampSampler, SDL_GPUSampler* nearestClampSampler) noexcept {
     if (uploadRing == nullptr || inputs.commandBuffer == nullptr || inputs.activeSceneColorTarget == nullptr ||
         inputs.visibilityDepthBuffer == nullptr || inputs.cameraFrameUniforms == nullptr ||
         inputs.surfaceUniforms == nullptr || linearClampSampler == nullptr || nearestClampSampler == nullptr ||
-        !pipelines.isComplete() || !resources.isComplete()) {
+        activeCompositePipeline == nullptr || !pipelines.isComplete() || !resources.isComplete()) {
         return false;
     }
 
@@ -176,13 +174,11 @@ namespace derivean::render::epipolarGodRays::detail {
             SDL_SetGPUViewport(compositePass, &gpuViewport);
             SDL_SetGPUScissor(compositePass, &viewportRectangle);
         }
-        SDL_GPUGraphicsPipeline* compositePipeline =
-            inputs.useLinearHdrPipeline ? pipelines.compositeHdrPipeline : pipelines.compositeSdrPipeline;
         const std::array<SDL_GPUTextureSamplerBinding, 2U> compositeSamplers{{
             {resources.epipolarInterpolatedScatteringTexture, nearestClampSampler},
             {resources.epipolarDepthTexture, nearestClampSampler},
         }};
-        SDL_BindGPUGraphicsPipeline(compositePass, compositePipeline);
+        SDL_BindGPUGraphicsPipeline(compositePass, activeCompositePipeline);
         SDL_BindGPUFragmentSamplers(compositePass, 0U, compositeSamplers.data(),
                                     static_cast<Uint32>(compositeSamplers.size()));
         SDL_BindGPUFragmentStorageBuffers(compositePass, 0U, &inputs.visibilityDepthBuffer, 1U);

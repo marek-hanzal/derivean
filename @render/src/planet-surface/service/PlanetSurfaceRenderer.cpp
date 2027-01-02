@@ -1,5 +1,5 @@
 // Cohesive RAII lifecycle, lazy GPU sub-renderer initialization, and frame submission coordinator for the planetary
-// surface renderer (340 lines; single owner orchestrating LiveMesoSurfaceTilePool, SparseSignedDistanceRenderer,
+// surface renderer (361 lines; single owner orchestrating LiveMesoSurfaceTilePool, SparseSignedDistanceRenderer,
 // AdaptiveTerrainRenderer, HorizonPanoramaRenderer, VirtualShadowMapRenderer, fluid, visibility, contact shadows,
 // visibility bitmask AO, epipolar god rays, Temporal Super-Resolution, GPU-driven telemetry, and filmic post-process
 // passes).
@@ -81,7 +81,6 @@ bool PlanetSurfaceRenderer::initialize(const device::GraphicsDevice& graphicsDev
     }
     graphicsDevice_ = &graphicsDevice;
     device_ = graphicsDevice.deviceHandle();
-    swapchainFormat_ = graphicsDevice.swapchainFormat();
     if (device_ == nullptr) {
         graphicsDevice_ = nullptr;
         return SDL_SetError("PlanetSurfaceRenderer requires an initialized graphics device");
@@ -137,7 +136,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
                                  const SurfaceExplorer& explorer, double radiusMeters, float aspectRatio,
                                  const SpaceSkyLayout& skyLayout, const SurfaceRelief* relief,
                                  const PlanetSurfaceDrawOptions& options) {
-    if (device_ == nullptr || colorTarget == nullptr || depthTarget == nullptr) {
+    if (graphicsDevice_ == nullptr || device_ == nullptr || colorTarget == nullptr || depthTarget == nullptr) {
         return false;
     }
     if (!ensureSurfaceResourcesInitialized()) {
@@ -251,12 +250,15 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     const bool snapPostProcessExposure =
         (options.exposureAdaptationDeltaSeconds == 0.0f) || !clockAndExposure_.hasCommittedLandingGeneration ||
         (clockAndExposure_.committedLandingGeneration != clockAndExposure_.currentLandingGeneration);
+    const SDL_GPUTextureFormat activeDestinationColorFormat =
+        options.colorTargetFormatOverride != SDL_GPU_TEXTUREFORMAT_INVALID ? options.colorTargetFormatOverride
+                                                                           : graphicsDevice_->swapchainFormat();
     const PlanetSurfacePassInputs passInputs{
         .graphicsDevice = graphicsDevice_,
         .commandBuffer = commands,
         .colorTarget = colorTarget,
         .depthTarget = depthTarget,
-        .swapchainFormat = swapchainFormat_,
+        .destinationColorFormat = activeDestinationColorFormat,
         .skyRenderer = &skyRenderer_,
         .horizonPanoramaRenderer = &horizonPanoramaRenderer_,
         .surfaceClipmap = &surfaceClipmap_,

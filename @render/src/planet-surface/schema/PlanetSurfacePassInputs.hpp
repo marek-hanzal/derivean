@@ -107,7 +107,7 @@ struct PlanetSurfacePassInputs {
     SDL_GPUCommandBuffer* commandBuffer = nullptr;
     SDL_GPUTexture* colorTarget = nullptr;
     SDL_GPUTexture* depthTarget = nullptr;
-    SDL_GPUTextureFormat swapchainFormat = SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
+    SDL_GPUTextureFormat destinationColorFormat = SDL_GPU_TEXTUREFORMAT_INVALID;
     PlanetSurfaceSkyRenderer* skyRenderer = nullptr;
     horizonPanorama::HorizonPanoramaRenderer* horizonPanoramaRenderer = nullptr;
     const SurfaceLightingClipmap* surfaceClipmap = nullptr;

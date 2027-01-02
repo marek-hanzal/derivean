@@ -67,6 +67,9 @@ struct ThermalGlobeUniforms {
     float4 cameraForwardAndAltitudeUnits;
     // x: seaLevelReferenceMeters, y: elevationNegativeBoundMeters, z: elevationPositiveBoundMeters, w: reserved.
     float4 tileAtlasDatumAndElevationBounds;
+    // x: active DisplayOutputMode (0 = SDR, 1 = Apple EDR linear, 2 = HDR10 ST.2084 Rec.2020 PQ),
+    // y: paperWhiteLuminanceNits ([80, 500]), z: reserved, w: reserved.
+    float4 displayOutputModeAndPaperWhiteNits;
 };
 
 struct ThermalGlobeVertexOutput {

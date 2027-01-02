@@ -1,3 +1,5 @@
+// Cohesive HDR display test helper header (269 lines): swapchain color-space negotiation unit contracts, RGBA16F
+// texture upload, aligned GPU readback download, and BGRA8 / RGBA16F / R10G10B10A2 / RGB24 pixel samplers.
 #pragma once
 
 #include "device/fn/ConvertHighDynamicRangeReadback.hpp"
@@ -6,6 +8,8 @@
 #include "surface-player-collision/schema/LocalSignedDistanceCollisionField.hpp"
 
 #include <SDL3/SDL_gpu.h>
+#include <SDL3/SDL_surface.h>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -238,6 +242,28 @@ namespace derivean::application::test::hdrDisplay {
         static_cast<float>((packed >> 20U) & 0x3FFU) / 1023.0f,
         static_cast<float>((packed >> 30U) & 0x3U) / 3.0f,
     };
+}
+
+[[nodiscard]] inline glm::vec4 sampleDownloadedBgra8Unorm(const std::vector<std::uint8_t>& rawBytes,
+                                                          std::uint32_t alignedRowPixels, std::uint32_t columnIndex,
+                                                          std::uint32_t rowIndex) noexcept {
+    const std::uint8_t* pixelBytes =
+        rawBytes.data() + (static_cast<std::size_t>(rowIndex) * alignedRowPixels + columnIndex) * 4U;
+    return {
+        static_cast<float>(pixelBytes[2U]) / 255.0f,
+        static_cast<float>(pixelBytes[1U]) / 255.0f,
+        static_cast<float>(pixelBytes[0U]) / 255.0f,
+        static_cast<float>(pixelBytes[3U]) / 255.0f,
+    };
+}
+
+[[nodiscard]] inline std::array<std::uint8_t, 3U> sampleSurfaceRgb24(const SDL_Surface& surface,
+                                                                     std::uint32_t columnIndex,
+                                                                     std::uint32_t rowIndex) noexcept {
+    const auto* rowBytes =
+        static_cast<const std::uint8_t*>(surface.pixels) + static_cast<std::size_t>(rowIndex) * surface.pitch;
+    const std::size_t channelOffset = static_cast<std::size_t>(columnIndex) * 3U;
+    return {rowBytes[channelOffset + 0U], rowBytes[channelOffset + 1U], rowBytes[channelOffset + 2U]};
 }
 
 } // namespace derivean::application::test::hdrDisplay

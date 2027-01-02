@@ -1,4 +1,4 @@
-// Cohesive RAII service implementation for the 50-250 km Horizon Panoramic Cache (300 lines): owns single-writer
+// Cohesive RAII service implementation for the 50-250 km Horizon Panoramic Cache (320 lines): owns single-writer
 // rolling 1/12-azimuth slice scheduling, atomic pending-state commit/rollback, fullscreen composite recording, and
 // triple-buffered single-flight non-blocking async active-pixel telemetry readback.
 #include "horizon-panorama/service/HorizonPanoramaRenderer.hpp"
@@ -56,6 +56,7 @@ bool HorizonPanoramaRenderer::initialize(const device::GraphicsDevice& graphicsD
     if (isInitialized()) {
         return true;
     }
+    graphicsDevice_ = &graphicsDevice;
     device_ = graphicsDevice.deviceHandle();
     linearClampSampler_ = graphicsDevice.linearClampSampler();
     if (device_ == nullptr || linearClampSampler_ == nullptr) {
@@ -72,6 +73,7 @@ bool HorizonPanoramaRenderer::initialize(const device::GraphicsDevice& graphicsD
 
 void HorizonPanoramaRenderer::release() noexcept {
     detail::releaseHorizonPanoramaResources(device_, resources_);
+    graphicsDevice_ = nullptr;
     device_ = nullptr;
     linearClampSampler_ = nullptr;
     pipelines_ = {};
@@ -194,16 +196,34 @@ void HorizonPanoramaRenderer::drawComposite(SDL_GPURenderPass* renderPass, SDL_G
                                             const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,
                                             const world::PlanetSurfaceUniforms& surfaceUniforms,
                                             const glm::vec3& cameraLookUnit, SDL_GPUBuffer* visibilityDepthBuffer,
-                                            bool hasLiveVisibilityDepth, bool useLinearHdrPipeline) const noexcept {
+                                            bool hasLiveVisibilityDepth, bool useLinearHdrPipeline,
+                                            SDL_GPUTextureFormat destinationColorFormat) const noexcept {
     telemetry_.horizonPanoramaCompositeMilliseconds = 0.0;
     const HorizonPanoramaCacheState& activeState = hasPendingSubmission_ ? pendingCacheState_ : cacheState_;
     if (!isInitialized() || activeState.validSliceBitmask == 0U || renderPass == nullptr || commandBuffer == nullptr) {
         return;
     }
+    SDL_GPUGraphicsPipeline* activeCompositePipeline = nullptr;
+    if (useLinearHdrPipeline) {
+        activeCompositePipeline = pipelines_.compositeHdrPipeline;
+    } else {
+        const SDL_GPUTextureFormat resolvedColorFormat =
+            destinationColorFormat != SDL_GPU_TEXTUREFORMAT_INVALID
+                ? destinationColorFormat
+                : (graphicsDevice_ != nullptr ? graphicsDevice_->swapchainFormat()
+                                              : pipelines_.compositeFallbackColorFormat);
+        activeCompositePipeline =
+            (resolvedColorFormat == pipelines_.compositeFallbackColorFormat)
+                ? pipelines_.compositeSdrPipeline
+                : ((graphicsDevice_ != nullptr && resolvedColorFormat != SDL_GPU_TEXTUREFORMAT_INVALID)
+                       ? acquireHorizonPanoramaCompositePipeline(*graphicsDevice_, "horizon-panorama-composite",
+                                                                 resolvedColorFormat)
+                       : nullptr);
+    }
     const auto encodeStarted = std::chrono::steady_clock::now();
-    detail::recordHorizonPanoramaCompositeDraw(renderPass, commandBuffer, pipelines_, resources_, activeState,
-                                               cameraFrameUniforms, surfaceUniforms, cameraLookUnit,
-                                               visibilityDepthBuffer, hasLiveVisibilityDepth, useLinearHdrPipeline);
+    detail::recordHorizonPanoramaCompositeDraw(renderPass, commandBuffer, activeCompositePipeline, resources_,
+                                               activeState, cameraFrameUniforms, surfaceUniforms, cameraLookUnit,
+                                               visibilityDepthBuffer, hasLiveVisibilityDepth);
     telemetry_.horizonPanoramaCompositeMilliseconds =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - encodeStarted).count();
 }

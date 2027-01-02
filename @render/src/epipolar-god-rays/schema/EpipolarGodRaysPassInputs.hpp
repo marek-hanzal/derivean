@@ -29,6 +29,7 @@ struct EpipolarGodRaysPassInputs {
     bool surfaceClipmapActive = false;
     bool atmosphereTransmittanceLookupActive = false;
     bool useLinearHdrPipeline = true;
+    SDL_GPUTextureFormat destinationColorFormat = SDL_GPU_TEXTUREFORMAT_INVALID;
     bool clayGeometryMode = false;
     bool enqueueAsyncTelemetryReadback = true;
     // Optional non-owning transient work buffers provided by the Render-Graph TransientGpuResourcePool.

@@ -47,7 +47,7 @@ class PresentedFrame {
         return identity_;
     }
 
-    [[nodiscard]] Surface download() const;
+    [[nodiscard]] Surface download(float paperWhiteLuminanceNitsOverride = 0.0f) const;
 
     [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
         return colorTarget_.allocatedGpuBytes();

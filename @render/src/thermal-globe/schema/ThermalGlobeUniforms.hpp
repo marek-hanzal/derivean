@@ -35,8 +35,11 @@ struct alignas(16) ThermalGlobeUniforms {
     glm::vec4 cameraForwardAndAltitudeUnits{0.0f, 0.0f, -1.0f, 1.0f};
     // x: seaLevelReferenceMeters, y: elevationNegativeBoundMeters, z: elevationPositiveBoundMeters, w: reserved.
     glm::vec4 tileAtlasDatumAndElevationBounds{0.0f, -10000.0f, 10000.0f, 0.0f};
+    // x: active DisplayOutputMode (0 = StandardDynamicRange, 1 = AppleExtendedDynamicRange, 2 = Hdr10PqRec2020),
+    // y: paperWhiteLuminanceNits ([80, 500]), z: reserved, w: reserved.
+    glm::vec4 displayOutputModeAndPaperWhiteNits{0.0f, 200.0f, 0.0f, 0.0f};
 };
 
-static_assert(sizeof(ThermalGlobeUniforms) == 1216U);
+static_assert(sizeof(ThermalGlobeUniforms) == 1232U);
 
 } // namespace derivean::render::world

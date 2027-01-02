@@ -1,4 +1,4 @@
-// Cohesive RAII orchestrator header (496 lines): owns all planetary surface sub-renderers (sky, horizon panorama,
+// Cohesive RAII orchestrator header (495 lines): owns all planetary surface sub-renderers (sky, horizon panorama,
 // clipmap, Visibility Buffer, Virtual Shadow Maps, Band A Sparse SDF, PBR cache, adaptive terrain, meshlets, fluid,
 // surfels, contact shadows, visibility bitmask AO, epipolar god rays, TSR/DRS, GPU-driven telemetry, and filmic
 // post-processing).
@@ -457,7 +457,6 @@ class PlanetSurfaceRenderer {
 
     const device::GraphicsDevice* graphicsDevice_ = nullptr;
     SDL_GPUDevice* device_ = nullptr;
-    SDL_GPUTextureFormat swapchainFormat_ = SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
     bool surfaceResourcesInitialized_ = false;
     bool frameUploadEpochOpen_ = false;
     PlanetSurfaceSkyRenderer skyRenderer_{};

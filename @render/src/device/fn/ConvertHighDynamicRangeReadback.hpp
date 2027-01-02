@@ -97,11 +97,14 @@ template <typename DecodeLinearRec709Pixel>
 }
 
 // Converts an HDR10 R10G10B10A2_UNORM (Rec.2020 PQ) readback buffer into an sRGB RGB24 SDL_Surface anchored at
-// reference SDR paper white (200 cd/m^2).
+// the active SDR paper-white luminance (defaulting to defaultReferenceSdrPaperWhiteNits when unspecified or <= 0).
 [[nodiscard]] inline std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> convertHdr10PqBufferToRgb24Surface(
-    const void* mappedPixels, std::uint32_t widthPixels, std::uint32_t heightPixels,
-    std::uint64_t rowStridePixels) noexcept {
-    const double inversePaperWhiteNits = 1.0 / static_cast<double>(defaultReferenceSdrPaperWhiteNits);
+    const void* mappedPixels, std::uint32_t widthPixels, std::uint32_t heightPixels, std::uint64_t rowStridePixels,
+    float paperWhiteLuminanceNits = defaultReferenceSdrPaperWhiteNits) noexcept {
+    const double effectivePaperWhiteNits = (std::isfinite(paperWhiteLuminanceNits) && paperWhiteLuminanceNits > 0.0f)
+                                               ? static_cast<double>(paperWhiteLuminanceNits)
+                                               : static_cast<double>(defaultReferenceSdrPaperWhiteNits);
+    const double inversePaperWhiteNits = 1.0 / effectivePaperWhiteNits;
     return convertMappedHdrBufferToRgb24Surface(
         mappedPixels, widthPixels, heightPixels, rowStridePixels, 4ULL,
         [inversePaperWhiteNits](const std::uint8_t* sourceRowBytes,

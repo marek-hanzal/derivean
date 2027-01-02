@@ -1,4 +1,4 @@
-// Cohesion note (509 lines): owns FilmicPostProcess RAII lifecycle (pipelines, RGBA16F target, 32^3 AgX lookup,
+// Cohesion note (510 lines): owns FilmicPostProcess RAII lifecycle (pipelines, RGBA16F target, 32^3 AgX lookup,
 // 64x64 blue-noise dither lookup, histogram/adaptation buffers, SDR/EDR/HDR10 composite resolve, and readback helper).
 #include "filmic-post-process/service/FilmicPostProcess.hpp"
 
@@ -343,7 +343,8 @@ bool FilmicPostProcess::ensureAgxDisplayLookupBaked(SDL_GPUCommandBuffer* comman
 bool FilmicPostProcess::applyAndResolve(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* destinationTarget,
                                         SDL_GPUTextureFormat destinationFormat, const std::optional<SDL_Rect>& viewport,
                                         const FilmicPostProcessParameters& parameters) {
-    if (!isInitialized() || commands == nullptr || destinationTarget == nullptr || hdrSceneTexture_ == nullptr) {
+    if (!isInitialized() || commands == nullptr || destinationTarget == nullptr || hdrSceneTexture_ == nullptr ||
+        destinationFormat == SDL_GPU_TEXTUREFORMAT_INVALID) {
         return false;
     }
     if (bloomMips_[0U].texture == nullptr && !bindExternalBloomMipZeroTexture(nullptr)) {

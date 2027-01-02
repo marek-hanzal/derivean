@@ -49,8 +49,8 @@ class HorizonPanoramaRenderer final {
     void drawComposite(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
                        const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,
                        const world::PlanetSurfaceUniforms& surfaceUniforms, const glm::vec3& cameraLookUnit,
-                       SDL_GPUBuffer* visibilityDepthBuffer, bool hasLiveVisibilityDepth,
-                       bool useLinearHdrPipeline) const noexcept;
+                       SDL_GPUBuffer* visibilityDepthBuffer, bool hasLiveVisibilityDepth, bool useLinearHdrPipeline,
+                       SDL_GPUTextureFormat destinationColorFormat = SDL_GPU_TEXTUREFORMAT_INVALID) const noexcept;
 
     // Marks all 12 slices for an amortized 12-frame rolling sweep while preserving the current observer basis.
     void invalidateForAmortizedSweep() noexcept;
@@ -97,6 +97,7 @@ class HorizonPanoramaRenderer final {
   private:
     void scheduleAsyncActivePixelReadback() noexcept;
 
+    const device::GraphicsDevice* graphicsDevice_ = nullptr;
     SDL_GPUDevice* device_ = nullptr;
     SDL_GPUSampler* linearClampSampler_ = nullptr;
     HorizonPanoramaPipelineSet pipelines_{};

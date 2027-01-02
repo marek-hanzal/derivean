@@ -25,12 +25,15 @@ bool VolumetricPlumeRenderer::initialize(const device::GraphicsDevice& graphicsD
     if (device_ != nullptr) {
         return true;
     }
+    graphicsDevice_ = &graphicsDevice;
     device_ = graphicsDevice.deviceHandle();
     if (device_ == nullptr) {
+        graphicsDevice_ = nullptr;
         return false;
     }
+    cachedFallbackColorFormat_ = graphicsDevice.swapchainFormat();
     hdrPipeline_ = acquireVolumetricPlumePipeline(graphicsDevice, filmicPostProcess::hdrSceneTextureFormat);
-    sdrPipeline_ = acquireVolumetricPlumePipeline(graphicsDevice, graphicsDevice.swapchainFormat());
+    sdrPipeline_ = acquireVolumetricPlumePipeline(graphicsDevice, cachedFallbackColorFormat_);
     SDL_GPUSamplerCreateInfo samplerCreateDescription{};
     samplerCreateDescription.min_filter = SDL_GPU_FILTER_NEAREST;
     samplerCreateDescription.mag_filter = SDL_GPU_FILTER_NEAREST;
@@ -50,7 +53,9 @@ void VolumetricPlumeRenderer::release() noexcept {
     if (device_ != nullptr && nearestClampSampler_ != nullptr) {
         SDL_ReleaseGPUSampler(device_, nearestClampSampler_);
     }
+    graphicsDevice_ = nullptr;
     device_ = nullptr;
+    cachedFallbackColorFormat_ = SDL_GPU_TEXTUREFORMAT_INVALID;
     hdrPipeline_ = nullptr;
     sdrPipeline_ = nullptr;
     nearestClampSampler_ = nullptr;
@@ -115,12 +120,26 @@ bool VolumetricPlumeRenderer::drawPass(SDL_GPUCommandBuffer* commands, SDL_GPUTe
                                        std::uint32_t depthHeightPixels, const PlanetSurfaceUniforms& surfaceUniforms,
                                        const engine::surfaceExplorer::SurfaceExplorerView& view, float nearPlaneMeters,
                                        float farPlaneMeters, bool useLinearHdrPipeline,
-                                       const std::optional<SDL_Rect>& viewport) const noexcept {
+                                       const std::optional<SDL_Rect>& viewport,
+                                       SDL_GPUTextureFormat destinationColorFormat) const noexcept {
     if (uploadedInstanceCount_ == 0U || colorTarget == nullptr || depthTexture == nullptr ||
         nearestClampSampler_ == nullptr || depthWidthPixels == 0U || depthHeightPixels == 0U) {
         return true;
     }
-    SDL_GPUGraphicsPipeline* pipeline = useLinearHdrPipeline ? hdrPipeline_ : sdrPipeline_;
+    SDL_GPUGraphicsPipeline* pipeline = nullptr;
+    if (useLinearHdrPipeline) {
+        pipeline = hdrPipeline_;
+    } else {
+        const SDL_GPUTextureFormat resolvedColorFormat =
+            destinationColorFormat != SDL_GPU_TEXTUREFORMAT_INVALID
+                ? destinationColorFormat
+                : (graphicsDevice_ != nullptr ? graphicsDevice_->swapchainFormat() : cachedFallbackColorFormat_);
+        pipeline = (resolvedColorFormat == cachedFallbackColorFormat_)
+                       ? sdrPipeline_
+                       : ((graphicsDevice_ != nullptr && resolvedColorFormat != SDL_GPU_TEXTUREFORMAT_INVALID)
+                              ? acquireVolumetricPlumePipeline(*graphicsDevice_, resolvedColorFormat)
+                              : nullptr);
+    }
     if (pipeline == nullptr) {
         return false;
     }

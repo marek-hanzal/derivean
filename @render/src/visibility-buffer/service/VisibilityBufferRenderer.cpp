@@ -1,4 +1,4 @@
-// Cohesive RAII GPU service (469 lines): owns portable 32-bit Visibility Buffer targets, shared Reversed-Z Hi-Z
+// Cohesive RAII GPU service (485 lines): owns portable 32-bit Visibility Buffer targets, shared Reversed-Z Hi-Z
 // occlusion pyramid, analytical compute resolve dispatch, 32x32 TBDR SIMD tile classification with Motion- & Fog-Guided
 // 2x2 Variable Rate Shading (VRS), half-resolution coarse VRS shading pass, and full-resolution deferred shading.
 #include "visibility-buffer/service/VisibilityBufferRenderer.hpp"
@@ -23,6 +23,7 @@ bool VisibilityBufferRenderer::initialize(const device::GraphicsDevice& graphics
     if (device_ != nullptr) {
         return true;
     }
+    graphicsDevice_ = &graphicsDevice;
     device_ = graphicsDevice.deviceHandle();
     linearClampSampler_ = graphicsDevice.linearClampSampler();
     nearestClampSampler_ = graphicsDevice.nearestClampSampler();
@@ -45,6 +46,7 @@ void VisibilityBufferRenderer::release() noexcept {
     previousCameraHistory_ = {};
     variableRateTelemetry_ = {};
     nextVariableRateTelemetrySlotIndex_ = 0U;
+    graphicsDevice_ = nullptr;
     device_ = nullptr;
     linearClampSampler_ = nearestClampSampler_ = nullptr;
     pipelines_ = {};
@@ -387,7 +389,7 @@ void VisibilityBufferRenderer::recordDeferredSurfaceShadingDraw(
     SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
     const VisibilityCameraFrameUniforms& cameraFrameUniforms, const world::PlanetSurfaceUniforms& surfaceUniforms,
     const DeferredSurfaceShadingBindings& bindings, bool useLinearHdrPipeline, bool useFastFroxelPipeline,
-    bool useTileClassification) const noexcept {
+    bool useTileClassification, SDL_GPUTextureFormat destinationColorFormat) const noexcept {
     lastDeferredShadingEncodeMilliseconds_ = 0.0;
     if (renderPass == nullptr || commandBuffer == nullptr || resources_.visibilityDepthBuffer == nullptr ||
         resources_.resolvedSurfaceBuffer == nullptr) {
@@ -398,14 +400,28 @@ void VisibilityBufferRenderer::recordDeferredSurfaceShadingDraw(
                                    useFastFroxelPipeline && resources_.deferredTileIndirectDrawBuffer != nullptr &&
                                    resources_.deferredClassifiedTileRecordsBuffer != nullptr &&
                                    resources_.deferredTileCapacityPerBin > 0U;
-    SDL_GPUGraphicsPipeline* fullscreenPipeline =
-        useClayFastPipeline
-            ? (useLinearHdrPipeline ? pipelines_.deferredShadingClayHdrPipeline
-                                    : pipelines_.deferredShadingClaySdrPipeline)
-            : (useFastFroxelPipeline ? (useLinearHdrPipeline ? pipelines_.deferredShadingFastFroxelHdrPipeline
-                                                             : pipelines_.deferredShadingFastFroxelSdrPipeline)
-                                     : (useLinearHdrPipeline ? pipelines_.deferredShadingFullHdrPipeline
-                                                             : pipelines_.deferredShadingFullSdrPipeline));
+    SDL_GPUGraphicsPipeline* fullscreenPipeline = nullptr;
+    if (useLinearHdrPipeline) {
+        fullscreenPipeline = useClayFastPipeline
+                                 ? pipelines_.deferredShadingClayHdrPipeline
+                                 : (useFastFroxelPipeline ? pipelines_.deferredShadingFastFroxelHdrPipeline
+                                                          : pipelines_.deferredShadingFullHdrPipeline);
+    } else {
+        const SDL_GPUTextureFormat resolvedColorFormat =
+            destinationColorFormat != SDL_GPU_TEXTUREFORMAT_INVALID
+                ? destinationColorFormat
+                : (graphicsDevice_ != nullptr ? graphicsDevice_->swapchainFormat()
+                                              : pipelines_.fallbackColorTargetFormat);
+        if (resolvedColorFormat == pipelines_.fallbackColorTargetFormat) {
+            fullscreenPipeline = useClayFastPipeline
+                                     ? pipelines_.deferredShadingClaySdrPipeline
+                                     : (useFastFroxelPipeline ? pipelines_.deferredShadingFastFroxelSdrPipeline
+                                                              : pipelines_.deferredShadingFullSdrPipeline);
+        } else if (graphicsDevice_ != nullptr && resolvedColorFormat != SDL_GPU_TEXTUREFORMAT_INVALID) {
+            fullscreenPipeline = acquireDeferredSurfaceShadingPipelineForMode(
+                *graphicsDevice_, resolvedColorFormat, useClayFastPipeline, useFastFroxelPipeline);
+        }
+    }
     if (!tilePathAvailable && fullscreenPipeline == nullptr) {
         return;
     }

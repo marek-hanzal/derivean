@@ -89,6 +89,15 @@ float3 encodeLinearToSrgb(float3 linearColor) {
     return select(linearColor <= 0.0031308, lowSegment, highSegment);
 }
 
+// IEC 61966-2-1 sRGB EOTF (exact inverse of encodeLinearToSrgb on [0, 1]).
+float3 decodeSrgbToLinear(float3 encodedSrgb) {
+    const float3 clampedSrgb = saturate(encodedSrgb);
+    const float3 lowSegment = clampedSrgb / 12.92;
+    const float3 highSegment =
+        pow(max((clampedSrgb + 0.055) / 1.055, float3(1.0e-6, 1.0e-6, 1.0e-6)), float3(2.4, 2.4, 2.4));
+    return select(clampedSrgb <= 0.04045, lowSegment, highSegment);
+}
+
 // Deterministic screen-space Interleaved Gradient Noise (Jiménez 2014, see docs/credits.md).
 float evaluateInterleavedGradientNoise(float2 pixelCoordinates) {
     const float3 interleavedConstants = float3(0.06711056, 0.00583715, 52.9829189);

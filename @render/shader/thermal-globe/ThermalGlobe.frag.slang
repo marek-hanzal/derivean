@@ -1,6 +1,7 @@
 // Orbital globe, 2:1 flat map, and space-sky fragment entry point: cancellation-free deep-zoom ray-sphere
 // intersection (Haines, Gunther & Akenine-Moller 2019), cubed-sphere quadtree tile atlas + contours, atmospheric
 // shell, orbital cloud deck, linear-HDR output, and Voronoi diagnostic overlays.
+#include "filmic-post-process/HighDynamicRangeDisplayOutput.slang"
 #include "globe-axis/GlobeAxis.slang"
 #include "space-sky/EvaluateSpaceSky.slang"
 #include "thermal-globe/ThermalGlobeDiagnosticOverlay.slang"
@@ -17,12 +18,19 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
     const bool showVectorOverlay = regionalMap && uniforms.regionalGridCountsAndFlags.z != 0u;
     const bool showEdgeOverlay = regionalMap && uniforms.regionalGridCountsAndFlags.w != 0u;
     const bool sampleRegionalDerivatives = showGrid || showVectorOverlay || showEdgeOverlay;
+    const uint displayOutputMode = uint(max(uniforms.displayOutputModeAndPaperWhiteNits.x, 0.0) + 0.5);
+    const float paperWhiteLuminanceNits = uniforms.displayOutputModeAndPaperWhiteNits.y;
 
     // 2:1 Equirectangular Flat Map Mode (Tab).
     if (uniforms.mapScaleAndVisibility.z > 0.5) {
-        return evaluateThermalGlobeFlatMapOutput(
+        const float4 flatMapStandardDynamicRange = evaluateThermalGlobeFlatMapOutput(
             input, exposure, pixelSize, regionalMap, diagnosticMap, showGrid, showVectorOverlay, showEdgeOverlay,
             sampleRegionalDerivatives
+        );
+        return float4(
+            encodeStandardDynamicRangeColorForDisplayOutput(
+                flatMapStandardDynamicRange.rgb, displayOutputMode, paperWhiteLuminanceNits, input.clipPosition.xy),
+            flatMapStandardDynamicRange.a
         );
     }
 
@@ -154,7 +162,13 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
         if (outputLinearHdr) {
             return float4(min(max(limbRadiance * exposure, float3(0.0)), float3(65000.0)), 1.0);
         }
-        return float4(encodeLinearToDitheredSrgb(applyAgxToneMapping(limbRadiance, exposure), input.clipPosition.xy), 1.0);
+        const float3 standardDynamicRangeSky =
+            encodeThermalGlobeLinearToWorkingSrgb(applyAgxToneMapping(limbRadiance, exposure), input.clipPosition.xy);
+        return float4(
+            encodeStandardDynamicRangeColorForDisplayOutput(
+                standardDynamicRangeSky, displayOutputMode, paperWhiteLuminanceNits, input.clipPosition.xy),
+            1.0
+        );
     }
 
     if (outputLinearHdr) {
@@ -170,15 +184,21 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
     if (planetCoverage >= 1.0) {
         shadedColor = (!foregroundMoon && diagnosticMap)
             ? globeColor
-            : encodeLinearToDitheredSrgb(foregroundLinear, input.clipPosition.xy);
+            : encodeThermalGlobeLinearToWorkingSrgb(foregroundLinear, input.clipPosition.xy);
     } else {
         const float3 skyColor = applyAgxToneMapping(limbRadiance, exposure);
-        shadedColor = encodeLinearToDitheredSrgb(lerp(skyColor, foregroundLinear, planetCoverage), input.clipPosition.xy);
+        shadedColor =
+            encodeThermalGlobeLinearToWorkingSrgb(lerp(skyColor, foregroundLinear, planetCoverage), input.clipPosition.xy);
     }
 
-    return applyThermalGlobeSdrOverlays(
+    const float4 standardDynamicRangeOutput = applyThermalGlobeSdrOverlays(
         shadedColor, edgeSample, locatedRegion, input.clipCoordinates, pixelSize, normal, rightDirectionStep,
         downDirectionStep, planetCoverage, surfaceOverlayCoverage, cameraPosition, radius, regionalMap, showGrid,
         showEdgeOverlay, showVectorOverlay
+    );
+    return float4(
+        encodeStandardDynamicRangeColorForDisplayOutput(
+            standardDynamicRangeOutput.rgb, displayOutputMode, paperWhiteLuminanceNits, input.clipPosition.xy),
+        standardDynamicRangeOutput.a
     );
 }

@@ -1,5 +1,5 @@
 // Cohesive desktop frame orchestration, scene preparation, orbital/surface draw dispatch, HUD overlay, and
-// swapchain presentation with scoped frame profiler zones (282 lines).
+// swapchain presentation with scoped frame profiler zones (288 lines).
 #include "desktop/fn/DrawDesktop.hpp"
 
 #include "desktop/fn/DesktopFrameProfilerHooks.hpp"
@@ -104,14 +104,17 @@ bool drawOrbitalScene(render::device::GraphicsDevice& graphicsDevice, SDL_GPUCom
         return false;
     }
     SDL_GPUTexture* activeTarget = drawWithFilmicPostProcess ? hdrSceneTarget : screen;
+    const render::device::SwapchainColorSpaceConfiguration activeThermalGlobeDisplayOutput =
+        drawWithFilmicPostProcess ? render::device::SwapchainColorSpaceConfiguration{}
+                                  : graphicsDevice.swapchainColorSpaceConfiguration();
 
     if (drawPlanetGlobe) {
-        if (!render::world::drawThermalGlobe(commands, activeTarget, activePipeline, scene.skyTextures,
-                                             scene.globeBuffers, cameraState, static_cast<float>(frame.aspectRatio),
-                                             meanTemperature, render::world::referenceSilicateThermalEmissivity,
-                                             frame.spaceSky, marker, frame.surfaceMap.get(), overlayMode,
-                                             effectiveView.showGrid, vectorOverlayMode, false, frame.viewport,
-                                             drawWithFilmicPostProcess, effectiveView.showContours)) {
+        if (!render::world::drawThermalGlobe(
+                commands, activeTarget, activePipeline, scene.skyTextures, scene.globeBuffers, cameraState,
+                static_cast<float>(frame.aspectRatio), meanTemperature,
+                render::world::referenceSilicateThermalEmissivity, frame.spaceSky, marker, frame.surfaceMap.get(),
+                overlayMode, effectiveView.showGrid, vectorOverlayMode, false, frame.viewport,
+                drawWithFilmicPostProcess, effectiveView.showContours, activeThermalGlobeDisplayOutput)) {
             return false;
         }
         if (!drawWithFilmicPostProcess) {
@@ -135,7 +138,8 @@ bool drawOrbitalScene(render::device::GraphicsDevice& graphicsDevice, SDL_GPUCom
             commands, activeTarget, activePipeline, scene.skyTextures, scene.globeBuffers, cameraState, fullAspect,
             0.0f, render::world::referenceSilicateThermalEmissivity, frame.spaceSky, std::nullopt, nullptr,
             engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface, false,
-            engine::camera::VectorOverlayMode::None, false, std::nullopt, drawWithFilmicPostProcess, false)) {
+            engine::camera::VectorOverlayMode::None, false, std::nullopt, drawWithFilmicPostProcess, false,
+            activeThermalGlobeDisplayOutput)) {
         return false;
     }
     return !drawWithFilmicPostProcess || scene.surfaceRenderer.filmicPostProcess().applyAndResolve(
@@ -224,6 +228,7 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
 
             using Presentation = PresentedFrame::Presentation;
             FrameIdentity identity{desktop.inspectorVisible()};
+            identity.paperWhiteLuminanceNits = graphicsDevice.sdrPaperWhiteNits();
             auto presentation = Presentation::unavailable;
             bool submitted = false;
             std::optional<std::chrono::steady_clock::time_point> commandBufferSubmittedTimestamp{};

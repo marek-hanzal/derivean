@@ -134,18 +134,18 @@ namespace detail {
 }
 
 [[nodiscard]] inline bool recordGpuFluidTranslucentRenderPass(
-    const device::GraphicsDevice& graphicsDevice, SDL_GPUDevice* device, SDL_GPUTextureFormat swapchainFormat,
+    const device::GraphicsDevice& graphicsDevice, SDL_GPUDevice* device, SDL_GPUTextureFormat cachedFallbackColorFormat,
     SDL_GPUSampler* linearClampSampler, SDL_GPUSampler* nearestClampSampler, const GpuFluidPipelineSet& pipelines,
     const GpuFluidBufferResources& resources, GpuFluidOpaqueSceneCopyState& opaqueSceneCopyState,
     const GpuFluidTranslucentPassInputs& passInputs) noexcept {
     const SDL_GPUTextureFormat resolvedColorFormat =
         passInputs.colorTargetFormat != SDL_GPU_TEXTUREFORMAT_INVALID
             ? passInputs.colorTargetFormat
-            : (passInputs.useLinearHdrPipeline ? gpuFluidHdrColorFormat : swapchainFormat);
+            : (passInputs.useLinearHdrPipeline ? gpuFluidHdrColorFormat : graphicsDevice.swapchainFormat());
     SDL_GPUGraphicsPipeline* pipeline =
         (passInputs.useLinearHdrPipeline && resolvedColorFormat == gpuFluidHdrColorFormat)
             ? pipelines.translucentHdrPipeline
-            : ((!passInputs.useLinearHdrPipeline && resolvedColorFormat == swapchainFormat)
+            : ((!passInputs.useLinearHdrPipeline && resolvedColorFormat == cachedFallbackColorFormat)
                    ? pipelines.translucentSdrPipeline
                    : acquireTranslucentGpuFluidPipeline(graphicsDevice, resolvedColorFormat));
     if (pipeline == nullptr) {

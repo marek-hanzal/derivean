@@ -7,6 +7,7 @@
 #include "temporal-super-resolution/schema/TemporalSuperResolutionSettings.hpp"
 #include "world/schema/AtmosphericOpticalUniforms.hpp"
 
+#include <SDL3/SDL_gpu.h>
 #include <SDL3/SDL_rect.h>
 #include <cstdint>
 #include <glm/vec3.hpp>
@@ -81,6 +82,10 @@ struct PlanetSurfaceDrawOptions {
     temporalSuperResolution::TemporalSuperResolutionSettings temporalSuperResolution{};
     // Optional caller-observed GPU frame time [ms] fed into the 10-frame DRS governor (negative disables injection).
     double observedGpuFrameMilliseconds = -1.0;
+    // Optional explicit destination color target format when colorTarget differs from live GraphicsDevice swapchain.
+    SDL_GPUTextureFormat colorTargetFormatOverride = SDL_GPU_TEXTUREFORMAT_INVALID;
+    // Optional explicit display output configuration forwarded to FilmicPostProcess::applyAndResolve.
+    std::optional<device::SwapchainColorSpaceConfiguration> displayOutputOverride = std::nullopt;
 };
 
 } // namespace derivean::render::world

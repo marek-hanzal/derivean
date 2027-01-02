@@ -9,6 +9,7 @@
 #include "space-sky/SolarGlare.slang"
 #include "space-sky/SolarSystemPlanets.slang"
 #include "space-sky/ZodiacalLightAndComet.slang"
+#include "world/CameraDisplayTransform.slang"
 #include "world/SiderealStarfield.slang"
 
 [[vk::binding(0, 2)]] Sampler2D computedMilkyWayTexture : register(t0, space2) : register(s0, space2);
@@ -21,13 +22,6 @@ struct BakedMilkyWaySample {
     float dustTransmittance;
     float galacticStarDensityWeight;
 };
-
-float3 decodeSrgbToLinear(float3 encodedColor) {
-    const float3 clampedColor = saturate(encodedColor);
-    return select(
-        clampedColor <= 0.04045, clampedColor / 12.92,
-        pow(max((clampedColor + 0.055) / 1.055, float3(1.0e-6, 1.0e-6, 1.0e-6)), float3(2.4, 2.4, 2.4)));
-}
 
 float3 projectSkyDirectionToGalactic(float3 direction, SpaceSkyLayout layout) {
     return float3(dot(direction, layout.galacticAxisCenter.xyz),

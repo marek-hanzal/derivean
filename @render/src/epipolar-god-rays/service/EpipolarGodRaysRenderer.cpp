@@ -19,6 +19,7 @@ bool EpipolarGodRaysRenderer::initialize(const device::GraphicsDevice& graphicsD
     if (isInitialized()) {
         return true;
     }
+    graphicsDevice_ = &graphicsDevice;
     device_ = graphicsDevice.deviceHandle();
     uploadRing_ = &graphicsDevice.unifiedMemoryUploadRing();
     linearClampSampler_ = graphicsDevice.linearClampSampler();
@@ -42,6 +43,7 @@ bool EpipolarGodRaysRenderer::initialize(const device::GraphicsDevice& graphicsD
 void EpipolarGodRaysRenderer::release() noexcept {
     detail::releaseEpipolarGodRaysResources(device_, resources_);
     pipelines_ = {};
+    graphicsDevice_ = nullptr;
     device_ = nullptr;
     uploadRing_ = nullptr;
     linearClampSampler_ = nullptr;
@@ -85,9 +87,27 @@ bool EpipolarGodRaysRenderer::recordPassWithUniforms(const EpipolarGodRaysPassIn
         fallbackResourcesPendingInitialization_ = true;
     }
 
+    SDL_GPUGraphicsPipeline* activeCompositePipeline = nullptr;
+    if (inputs.useLinearHdrPipeline) {
+        activeCompositePipeline = pipelines_.compositeHdrPipeline;
+    } else {
+        const SDL_GPUTextureFormat resolvedColorFormat =
+            inputs.destinationColorFormat != SDL_GPU_TEXTUREFORMAT_INVALID
+                ? inputs.destinationColorFormat
+                : (graphicsDevice_ != nullptr ? graphicsDevice_->swapchainFormat()
+                                              : pipelines_.compositeFallbackColorFormat);
+        activeCompositePipeline =
+            (resolvedColorFormat == pipelines_.compositeFallbackColorFormat)
+                ? pipelines_.compositeSdrPipeline
+                : ((graphicsDevice_ != nullptr && resolvedColorFormat != SDL_GPU_TEXTUREFORMAT_INVALID)
+                       ? acquireEpipolarGodRaysCompositePipeline(
+                             *graphicsDevice_, epipolarCompositePipelineCacheIdentifier, resolvedColorFormat)
+                       : nullptr);
+    }
+
     const auto encodeStarted = std::chrono::steady_clock::now();
-    if (!detail::recordEpipolarGodRaysGpuPasses(uploadRing_, inputs, pipelines_, resources_, epipolarUniforms,
-                                                linearClampSampler_, nearestClampSampler_)) {
+    if (!detail::recordEpipolarGodRaysGpuPasses(uploadRing_, inputs, pipelines_, activeCompositePipeline, resources_,
+                                                epipolarUniforms, linearClampSampler_, nearestClampSampler_)) {
         return false;
     }
 

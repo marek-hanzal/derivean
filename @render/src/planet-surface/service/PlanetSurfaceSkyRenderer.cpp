@@ -1,4 +1,4 @@
-// Cohesive RAII atmospheric sky and starfield renderer (253 lines): owns half-resolution atmosphere layer pipeline,
+// Cohesive RAII atmospheric sky and starfield renderer (270 lines): owns half-resolution atmosphere layer pipeline,
 // transient/owned inscatter target lifecycle, scissor optimization, and space-sky backdrop compositing.
 #include "planet-surface/service/PlanetSurfaceSkyRenderer.hpp"
 
@@ -74,21 +74,22 @@ bool PlanetSurfaceSkyRenderer::initialize(const device::GraphicsDevice& graphics
     if (device_ != nullptr) {
         return true;
     }
+    graphicsDevice_ = &graphicsDevice;
     device_ = graphicsDevice.deviceHandle();
     linearClampSampler_ = graphicsDevice.linearClampSampler();
     if (device_ == nullptr || linearClampSampler_ == nullptr) {
         release();
         return false;
     }
-    const SDL_GPUTextureFormat swapchainFormat = graphicsDevice.swapchainFormat();
+    cachedFallbackColorFormat_ = graphicsDevice.swapchainFormat();
     hdrAtmosphericSkyPipeline_ = acquirePlanetSurfacePipeline(graphicsDevice, PlanetSurfacePipelineKind::AtmosphericSky,
                                                               filmicPostProcess::hdrSceneTextureFormat);
-    sdrAtmosphericSkyPipeline_ =
-        acquirePlanetSurfacePipeline(graphicsDevice, PlanetSurfacePipelineKind::AtmosphericSky, swapchainFormat);
+    sdrAtmosphericSkyPipeline_ = acquirePlanetSurfacePipeline(graphicsDevice, PlanetSurfacePipelineKind::AtmosphericSky,
+                                                              cachedFallbackColorFormat_);
     hdrVacuumSkyPipeline_ = acquirePlanetSurfacePipeline(graphicsDevice, PlanetSurfacePipelineKind::VacuumSky,
                                                          filmicPostProcess::hdrSceneTextureFormat);
     sdrVacuumSkyPipeline_ =
-        acquirePlanetSurfacePipeline(graphicsDevice, PlanetSurfacePipelineKind::VacuumSky, swapchainFormat);
+        acquirePlanetSurfacePipeline(graphicsDevice, PlanetSurfacePipelineKind::VacuumSky, cachedFallbackColorFormat_);
     atmosphereLayerPipeline_ = acquirePlanetSurfaceSkyAtmospherePipeline(graphicsDevice);
     if (hdrAtmosphericSkyPipeline_ == nullptr || sdrAtmosphericSkyPipeline_ == nullptr ||
         hdrVacuumSkyPipeline_ == nullptr || sdrVacuumSkyPipeline_ == nullptr || atmosphereLayerPipeline_ == nullptr) {
@@ -111,7 +112,9 @@ void PlanetSurfaceSkyRenderer::releaseAtmosphereTextures() noexcept {
 
 void PlanetSurfaceSkyRenderer::release() noexcept {
     releaseAtmosphereTextures();
+    graphicsDevice_ = nullptr;
     device_ = nullptr;
+    cachedFallbackColorFormat_ = SDL_GPU_TEXTUREFORMAT_INVALID;
     linearClampSampler_ = nullptr;
     hdrAtmosphericSkyPipeline_ = sdrAtmosphericSkyPipeline_ = hdrVacuumSkyPipeline_ = sdrVacuumSkyPipeline_ =
         atmosphereLayerPipeline_ = nullptr;
@@ -225,13 +228,27 @@ bool PlanetSurfaceSkyRenderer::prepareAtmosphereLayer(SDL_GPUCommandBuffer* comm
 
 void PlanetSurfaceSkyRenderer::drawComposite(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
                                              const PlanetSurfaceSkyUniforms& skyUniforms,
-                                             const SpaceSkyTextures& skyTextures,
-                                             bool useLinearHdrPipeline) const noexcept {
+                                             const SpaceSkyTextures& skyTextures, bool useLinearHdrPipeline,
+                                             SDL_GPUTextureFormat destinationColorFormat) const noexcept {
     const bool hasAtmosphere = skyUniforms.atmosphericShellParameters.x > 0.0f && inscatterTexture_ != nullptr &&
                                transmittanceTexture_ != nullptr;
-    SDL_GPUGraphicsPipeline* selectedPipeline =
-        hasAtmosphere ? (useLinearHdrPipeline ? hdrAtmosphericSkyPipeline_ : sdrAtmosphericSkyPipeline_)
-                      : (useLinearHdrPipeline ? hdrVacuumSkyPipeline_ : sdrVacuumSkyPipeline_);
+    SDL_GPUGraphicsPipeline* selectedPipeline = nullptr;
+    if (useLinearHdrPipeline) {
+        selectedPipeline = hasAtmosphere ? hdrAtmosphericSkyPipeline_ : hdrVacuumSkyPipeline_;
+    } else {
+        const SDL_GPUTextureFormat resolvedColorFormat =
+            destinationColorFormat != SDL_GPU_TEXTUREFORMAT_INVALID
+                ? destinationColorFormat
+                : (graphicsDevice_ != nullptr ? graphicsDevice_->swapchainFormat() : cachedFallbackColorFormat_);
+        if (resolvedColorFormat == cachedFallbackColorFormat_) {
+            selectedPipeline = hasAtmosphere ? sdrAtmosphericSkyPipeline_ : sdrVacuumSkyPipeline_;
+        } else if (graphicsDevice_ != nullptr && resolvedColorFormat != SDL_GPU_TEXTUREFORMAT_INVALID) {
+            selectedPipeline = acquirePlanetSurfacePipeline(*graphicsDevice_,
+                                                            hasAtmosphere ? PlanetSurfacePipelineKind::AtmosphericSky
+                                                                          : PlanetSurfacePipelineKind::VacuumSky,
+                                                            resolvedColorFormat);
+        }
+    }
     if (selectedPipeline == nullptr) {
         return;
     }

@@ -100,11 +100,12 @@ class VisibilityBufferRenderer final {
                                                            const world::PlanetSurfaceUniforms& surfaceUniforms,
                                                            const DeferredSurfaceShadingBindings& bindings) noexcept;
 
-    void recordDeferredSurfaceShadingDraw(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
-                                          const VisibilityCameraFrameUniforms& cameraFrameUniforms,
-                                          const world::PlanetSurfaceUniforms& surfaceUniforms,
-                                          const DeferredSurfaceShadingBindings& bindings, bool useLinearHdrPipeline,
-                                          bool useFastFroxelPipeline, bool useTileClassification = true) const noexcept;
+    void recordDeferredSurfaceShadingDraw(
+        SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
+        const VisibilityCameraFrameUniforms& cameraFrameUniforms, const world::PlanetSurfaceUniforms& surfaceUniforms,
+        const DeferredSurfaceShadingBindings& bindings, bool useLinearHdrPipeline, bool useFastFroxelPipeline,
+        bool useTileClassification = true,
+        SDL_GPUTextureFormat destinationColorFormat = SDL_GPU_TEXTUREFORMAT_INVALID) const noexcept;
 
     [[nodiscard]] VariableRateShadingTelemetry readbackVariableRateShadingTelemetrySynchronously() noexcept;
 
@@ -205,6 +206,7 @@ class VisibilityBufferRenderer final {
                                                                    const std::optional<SDL_Rect>& viewport,
                                                                    SDL_GPULoadOp loadOperation) noexcept;
 
+    const device::GraphicsDevice* graphicsDevice_ = nullptr;
     SDL_GPUDevice* device_ = nullptr;
     SDL_GPUSampler* linearClampSampler_ = nullptr;
     SDL_GPUSampler* nearestClampSampler_ = nullptr;

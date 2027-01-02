@@ -81,7 +81,7 @@ SDL_GPUTexture* OffscreenColorTarget::prepare(SDL_GPUDevice* gpuDevice, SDL_GPUT
     return texture_;
 }
 
-OffscreenColorTarget::Surface OffscreenColorTarget::downloadRgb24() const {
+OffscreenColorTarget::Surface OffscreenColorTarget::downloadRgb24(float paperWhiteLuminanceNits) const {
     Surface surface(nullptr, SDL_DestroySurface);
     // Align rows for D3D12 as well as Metal, including arbitrary window resizes.
     const auto rowPixels = (static_cast<std::uint64_t>(widthPixels_) + 63U) & ~std::uint64_t{63U};
@@ -137,7 +137,8 @@ OffscreenColorTarget::Surface OffscreenColorTarget::downloadRgb24() const {
             if (textureFormat_ == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT) {
                 surface = convertRgba16FloatBufferToRgb24Surface(pixels, widthPixels_, heightPixels_, rowPixels);
             } else if (textureFormat_ == SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM) {
-                surface = convertHdr10PqBufferToRgb24Surface(pixels, widthPixels_, heightPixels_, rowPixels);
+                surface = convertHdr10PqBufferToRgb24Surface(pixels, widthPixels_, heightPixels_, rowPixels,
+                                                             paperWhiteLuminanceNits);
             } else {
                 const Surface mapped(SDL_CreateSurfaceFrom(static_cast<int>(widthPixels_),
                                                            static_cast<int>(heightPixels_), pixelFormat_, pixels,

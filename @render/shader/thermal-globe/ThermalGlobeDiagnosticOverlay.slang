@@ -92,7 +92,7 @@ float4 evaluateThermalGlobeFlatMapOutput(
                     evaluateFlatMapNadirOceanRayleighAirlight(direction, tileSample.liquidWaterMask);
                 const float3 linearColor = applyAgxToneMapping(radiance, exposure);
                 const float graticule = max(lineWeight.x, lineWeight.y) * 0.12;
-                displayColor = encodeLinearToDitheredSrgb(
+                displayColor = encodeThermalGlobeLinearToWorkingSrgb(
                     lerp(linearColor, float3(0.42, 0.54, 0.68), graticule), input.clipPosition.xy
                 );
             }
@@ -107,7 +107,7 @@ float4 evaluateThermalGlobeFlatMapOutput(
                 : (input.previewEmissionRadiance + float3(0.32, 0.34, 0.38) * reflectedIrradiance);
             const float3 linearColor = applyAgxToneMapping(radiance, exposure);
             const float graticule = max(lineWeight.x, lineWeight.y) * 0.12;
-            displayColor = encodeLinearToDitheredSrgb(
+            displayColor = encodeThermalGlobeLinearToWorkingSrgb(
                 lerp(linearColor, float3(0.42, 0.54, 0.68), graticule), input.clipPosition.xy
             );
         }

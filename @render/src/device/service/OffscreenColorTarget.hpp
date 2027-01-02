@@ -1,5 +1,7 @@
 #pragma once
 
+#include "device/fn/SwapchainColorSpaceNegotiation.hpp"
+
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_gpu.h>
 #include <cstddef>
@@ -46,7 +48,7 @@ class OffscreenColorTarget {
         return textureFormat_;
     }
 
-    [[nodiscard]] Surface downloadRgb24() const;
+    [[nodiscard]] Surface downloadRgb24(float paperWhiteLuminanceNits = defaultReferenceSdrPaperWhiteNits) const;
 
   private:
     SDL_GPUDevice* gpuDevice_ = nullptr;

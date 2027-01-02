@@ -30,6 +30,6 @@ namespace derivean::render::world {
     const PlanetSurfaceMap* regionalMap, engine::camera::OrbitalDiagnosticOverlayMode mapMode, bool showRegionGrid,
     engine::camera::VectorOverlayMode vectorOverlayMode = engine::camera::VectorOverlayMode::None,
     bool showEdgeOverlay = false, std::optional<SDL_Rect> viewport = std::nullopt, bool outputLinearHdr = false,
-    bool showContours = true);
+    bool showContours = true, const device::SwapchainColorSpaceConfiguration& displayOutputConfiguration = {});
 
 } // namespace derivean::render::world

@@ -22,7 +22,7 @@ bool GpuFluidRenderer::initialize(const device::GraphicsDevice& graphicsDevice) 
     device_ = graphicsDevice.deviceHandle();
     linearClampSampler_ = graphicsDevice.linearClampSampler();
     nearestClampSampler_ = graphicsDevice.nearestClampSampler();
-    swapchainFormat_ = graphicsDevice.swapchainFormat();
+    cachedFallbackColorFormat_ = graphicsDevice.swapchainFormat();
     if (device_ == nullptr || linearClampSampler_ == nullptr || nearestClampSampler_ == nullptr) {
         release();
         return false;
@@ -41,7 +41,7 @@ void GpuFluidRenderer::release() noexcept {
     graphicsDevice_ = nullptr;
     device_ = nullptr;
     linearClampSampler_ = nearestClampSampler_ = nullptr;
-    swapchainFormat_ = SDL_GPU_TEXTUREFORMAT_INVALID;
+    cachedFallbackColorFormat_ = SDL_GPU_TEXTUREFORMAT_INVALID;
     pipelines_ = {};
     cachedRingPlacements_ = {};
     activeFrameIdentity_ = {};
@@ -224,8 +224,8 @@ bool GpuFluidRenderer::drawTranslucentFluidPass(const GpuFluidTranslucentPassInp
         return true;
     }
     const auto started = std::chrono::steady_clock::now();
-    if (!detail::recordGpuFluidTranslucentRenderPass(*graphicsDevice_, device_, swapchainFormat_, linearClampSampler_,
-                                                     nearestClampSampler_, pipelines_, resources_,
+    if (!detail::recordGpuFluidTranslucentRenderPass(*graphicsDevice_, device_, cachedFallbackColorFormat_,
+                                                     linearClampSampler_, nearestClampSampler_, pipelines_, resources_,
                                                      opaqueSceneCopyState_, passInputs)) {
         return false;
     }
