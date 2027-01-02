@@ -1,7 +1,8 @@
 // Cohesive purely event-driven procedural footstep and solid-impact synthesizer (#721): cushioned material-dominant
-// human rolling gait, critically damped broadband contact weight, heavily radiation-damped mineral micro-modes,
-// Cook (1997) PhISM substrate friction/crunch, shallow-fluid splash slosh, and energy-preserving voice coalescing
-// under burst contact loads (619 lines; single owner of ModalImpactAndFootstepState).
+// human rolling gait, Hertz (1882) / Akay & Hodgson (1978) acceleration-noise contact transient, constant-Q
+// Hertz-driven mineral modal bank (van den Doel, Kry & Pai 2001), Cook (1997) PhISM substrate shear/crunch,
+// shallow-fluid splash slosh, and scale-aware RMS voice coalescing (745 lines; single owner of
+// ModalImpactAndFootstepState).
 #include "procedural-audio/fn/SynthesizeModalImpactsAndSteps.hpp"
 
 #include "procedural-audio/constant/ProceduralAudioConstants.hpp"
@@ -20,14 +21,25 @@ namespace {
 constexpr float impactCoalescingWindowSeconds = 0.018f;
 constexpr float impactCoalescingMaximumPanDelta = 0.25f;
 
-// Inharmonic flexural/compressional mineral mode ratios (van den Doel, Kry & Pai 2001; docs/credits.md) kept heavily
-// radiation-damped (12..30 ms) so dense stone impacts impart mineral hardness without tonal drum or bell ringing.
-constexpr std::array<double, maximumModalResonatorsPerImpact> elasticModalFrequencyRatios{
-    1.000, 1.372, 1.946, 2.683, 3.519, 4.487, 5.612, 6.940,
+// Dense inharmonic mineral modal ratios (van den Doel, Kry & Pai 2001; docs/credits.md) split into heavily
+// half-space-damped contact-patch modes and higher constant-Q projectile body modes excited by the Hertz contact pulse.
+constexpr std::size_t contactPatchModalCount = 6U;
+constexpr std::size_t solidBodyModalCount = maximumModalResonatorsPerImpact - contactPatchModalCount;
+
+constexpr std::array<double, contactPatchModalCount> contactPatchModalFrequencyRatios{
+    1.000, 1.318, 1.714, 2.192, 2.768, 3.445,
 };
 
-constexpr std::array<double, maximumModalResonatorsPerImpact> elasticModalRelativeAmplitudes{
-    0.85, 0.92, 0.78, 0.64, 0.50, 0.36, 0.24, 0.16,
+constexpr std::array<double, contactPatchModalCount> contactPatchModalRelativeAmplitudes{
+    0.68, 0.84, 0.90, 0.76, 0.58, 0.42,
+};
+
+constexpr std::array<double, solidBodyModalCount> solidBodyModalFrequencyRatios{
+    1.000, 1.243, 1.531, 1.874, 2.286, 2.762, 3.314, 3.948, 4.685, 5.524,
+};
+
+constexpr std::array<double, solidBodyModalCount> solidBodyModalRelativeAmplitudes{
+    0.78, 0.95, 1.00, 0.88, 0.76, 0.64, 0.52, 0.41, 0.31, 0.22,
 };
 
 [[nodiscard]] double sanitizeFiniteClamped(double value, double fallbackValue, double minimumValue,
@@ -35,13 +47,19 @@ constexpr std::array<double, maximumModalResonatorsPerImpact> elasticModalRelati
     return std::isfinite(value) ? std::clamp(value, minimumValue, maximumValue) : fallbackValue;
 }
 
+[[nodiscard]] double computeEffectiveElasticModulusPascals(double yieldStrengthPascals,
+                                                           double porosityFraction) noexcept {
+    const double safeYieldStrength = sanitizeFiniteClamped(yieldStrengthPascals, 5.0e7, 1.0e4, 1.0e9);
+    const double safePorosity = sanitizeFiniteClamped(porosityFraction, 0.10, 0.0, 0.95);
+    return safeYieldStrength * 160.0 * std::pow(1.0 - 0.88 * safePorosity, 1.8);
+}
+
 [[nodiscard]] double computeSolidCharacteristicWaveSpeedMetersPerSecond(double densityKilogramsPerCubicMeter,
                                                                         double yieldStrengthPascals,
                                                                         double porosityFraction) noexcept {
     const double safeDensity = sanitizeFiniteClamped(densityKilogramsPerCubicMeter, 2'600.0, 250.0, 9'000.0);
-    const double safeYieldStrength = sanitizeFiniteClamped(yieldStrengthPascals, 5.0e7, 1.0e4, 1.0e9);
-    const double safePorosity = sanitizeFiniteClamped(porosityFraction, 0.10, 0.0, 0.95);
-    const double effectiveModulusPascals = safeYieldStrength * 160.0 * std::pow(1.0 - 0.88 * safePorosity, 1.8);
+    const double effectiveModulusPascals =
+        computeEffectiveElasticModulusPascals(yieldStrengthPascals, porosityFraction);
     return std::clamp(std::sqrt(effectiveModulusPascals / safeDensity), 65.0, 6'200.0);
 }
 
@@ -180,7 +198,17 @@ void triggerModalSolidImpact(ModalImpactAndFootstepState& state, TurbulentFluidS
     const double safeShallowFluidDepth = sanitizeFiniteClamped(event.shallowFluidDepthMeters, 0.0, 0.0, 10.0);
     const double safeStereoPan = sanitizeFiniteClamped(event.stereoPan, 0.0, -1.0, 1.0);
     const bool isToeRoll = event.isFootstepContact && safeRadiusMeters < 0.16;
-    const bool isSmallFragment = !event.isFootstepContact && safeRadiusMeters < 0.09;
+    const bool isSmallFragment = !event.isFootstepContact && safeRadiusMeters < 0.045;
+    const double effectiveModulusPascals = computeEffectiveElasticModulusPascals(safeYieldStrength, porosity);
+    const double impactSpeedMetersPerSecond =
+        std::clamp(event.impactImpulseNewtonSeconds / safeMassKilograms, 0.18, 45.0);
+    // Hertz (1882) & Akay & Hodgson (1978) elastic contact duration using faceted corner curvature (~0.28 * R):
+    // tau_c ~ 2.94 * R_contact * (rho / E)^0.4 * v^-0.2 [s].
+    const double facetedContactRadiusMeters = std::max(safeRadiusMeters * 0.28, 0.008);
+    const double hertzContactSeconds =
+        std::clamp(2.94 * facetedContactRadiusMeters * std::pow(safeDensity / effectiveModulusPascals, 0.4) *
+                       std::pow(impactSpeedMetersPerSecond, -0.2) / safeDoppler,
+                   0.00016, 0.018);
 
     const double highAirAbsorption = surfaceAcoustics::computeAtmosphericIntensityAbsorptionPerMeter(
         surfaceAcoustics::atmosphericIntensityAbsorptionHighFrequencyPerMeter, safePressureScale);
@@ -196,29 +224,31 @@ void triggerModalSolidImpact(ModalImpactAndFootstepState& state, TurbulentFluidS
 
     // Pre-compute non-footstep impact envelopes so burst collisions coalesce cleanly before consuming another voice.
     if (!event.isFootstepContact) {
-        const float previewGranularDuration = isSmallFragment ? 0.0f : static_cast<float>(0.065 + 0.065 * porosity);
+        const double previewThumpDecayPerSecond =
+            isSmallFragment ? 120.0 : (22.0 + 56.0 * compactnessIndex * (1.0 / std::clamp(massScale, 0.65, 1.85)));
+        const float previewGranularDuration = isSmallFragment ? 0.0f : static_cast<float>(0.038 + 0.068 * porosity);
         const bool hasPreviewSplash = splashStrength > 0.08 && !isSmallFragment;
         const float previewSplashDuration = hasPreviewSplash ? 0.22f : 0.0f;
-        const double previewThumpTail = isSmallFragment ? 0.07 : (4.4 / (18.0 + 12.0 * compactnessIndex));
+        const double previewThumpTail = isSmallFragment ? 0.055 : (3.6 / previewThumpDecayPerSecond);
         const double previewTotalDuration =
-            std::max({previewThumpTail, static_cast<double>(previewGranularDuration) + 0.06,
+            std::max({previewThumpTail, static_cast<double>(previewGranularDuration) + 0.025,
                       static_cast<double>(previewSplashDuration) + 0.06});
+        const double previewThumpWeight =
+            isSmallFragment ? (0.16 * massScale) : (std::min(massScale, 1.55) * (0.58 + 0.72 * porosity));
         const CoalescedImpactContribution contribution{
             .isSmallFragment = isSmallFragment,
             .stereoPan = static_cast<float>(safeStereoPan),
-            .lowThumpEnvelope = static_cast<float>(
-                impulseEnergyGain * (isSmallFragment ? (0.18 * massScale) : (1.35 * std::min(massScale, 1.55))) *
-                (1.10 + 0.45 * porosity)),
-            .midStrikeEnvelope = static_cast<float>(impulseEnergyGain * (isSmallFragment ? 1.15 : 1.50) *
-                                                    (0.40 + 0.90 * compactnessIndex) * airHighTransmission),
+            .lowThumpEnvelope = static_cast<float>(impulseEnergyGain * previewThumpWeight),
+            .midStrikeEnvelope = static_cast<float>(impulseEnergyGain * (isSmallFragment ? 0.90 : 1.25) *
+                                                    (0.35 + 0.85 * compactnessIndex) * airHighTransmission),
             .upperCrackEnvelope =
-                static_cast<float>(impulseEnergyGain * (isSmallFragment ? 1.35 : 1.20) *
-                                   (0.08 + 0.98 * compactnessIndex) * (1.0 - 0.35 * moisture) * airHighTransmission),
+                static_cast<float>(impulseEnergyGain * (isSmallFragment ? 1.05 : 0.95) *
+                                   (0.10 + 0.95 * compactnessIndex) * (1.0 - 0.30 * moisture) * airHighTransmission),
             .granularBaseGain = isSmallFragment ? 0.0f
-                                                : static_cast<float>(impulseEnergyGain * (0.28 + 0.45 * porosity) *
+                                                : static_cast<float>(impulseEnergyGain * (0.52 + 0.48 * porosity) *
                                                                      airHighTransmission),
             .granularHighGain = isSmallFragment ? 0.0f
-                                                : static_cast<float>(impulseEnergyGain * (0.22 + 0.32 * porosity) *
+                                                : static_cast<float>(impulseEnergyGain * (0.36 + 0.34 * porosity) *
                                                                      airHighTransmission),
             .granularDurationSeconds = previewGranularDuration,
             .splashGain = hasPreviewSplash
@@ -227,7 +257,7 @@ void triggerModalSolidImpact(ModalImpactAndFootstepState& state, TurbulentFluidS
             .splashDurationSeconds = previewSplashDuration,
             .splashStartCutoffHertz = static_cast<float>(320.0 * safeDoppler),
             .splashEndCutoffHertz = static_cast<float>(std::clamp(1'750.0 * safeDoppler, 800.0, 4'800.0)),
-            .remainingSeconds = static_cast<float>(std::clamp(previewTotalDuration, 0.06, 0.65)),
+            .remainingSeconds = static_cast<float>(std::clamp(previewTotalDuration, 0.045, 0.55)),
         };
         if (tryCoalesceIntoActiveVoice(state, contribution)) {
             return;
@@ -310,94 +340,152 @@ void triggerModalSolidImpact(ModalImpactAndFootstepState& state, TurbulentFluidS
         voice.voiceWarmthCutoffHertz = static_cast<float>(std::clamp(
             (2'600.0 + 1'600.0 * (0.4 + 0.6 * porosity)) * (0.55 + 0.45 * airHighTransmission), 1'800.0, 4'800.0));
     } else {
-        // Pure single physical solid contact (mass, radius, density, yield strength, porosity, Doppler) — zero fake
-        // secondary debris events invented inside audio; each real physics collision fires its own SolidImpactEvent.
-        const double thumpWeight = isSmallFragment ? (0.18 * massScale) : (1.35 * std::min(massScale, 1.55));
-        const double thumpDecayPerSecond = isSmallFragment ? 95.0 : (18.0 + 12.0 * compactnessIndex);
-        voice.lowThumpAttackSeconds = static_cast<float>(isSmallFragment ? 0.0012 : (0.0020 + 0.0070 * porosity));
-        voice.lowThumpEnvelope = static_cast<float>(impulseEnergyGain * thumpWeight * (1.10 + 0.45 * porosity));
+        // Pure single physical solid contact (Hertz 1882; Akay & Hodgson 1978; van den Doel, Kry & Pai 2001):
+        // sub-millisecond Hertzian acceleration-noise pressure crack, 16 Hertz-driven constant-Q mineral elastic
+        // modes, tight dry substrate weight (no hollow room boom), and instant-decay asperity micro-graze.
+        voice.hertzContactDurationSeconds = static_cast<float>(hertzContactSeconds);
+        const double acousticDiffractionSeconds =
+            (0.42 * 2.0 * std::numbers::pi * safeRadiusMeters) / (343.0 * safeDoppler);
+        voice.accelerationPulseDurationSeconds =
+            static_cast<float>(std::clamp(std::max(hertzContactSeconds, acousticDiffractionSeconds), 0.00045, 0.014));
+        voice.accelerationPulseGain = static_cast<float>(impulseEnergyGain * (0.38 + 0.58 * compactnessIndex) *
+                                                         (1.0 - 0.25 * moisture) * airHighTransmission);
+
+        // Tight, dry substrate coupling: solid mineral mass weight decaying in 35..50 ms on hard bedrock (no 150 ms
+        // hollow room boom), deeper and longer only on heavy boulders or soft/porous substrates.
+        const double thumpWeight =
+            isSmallFragment ? (0.16 * massScale) : (std::min(massScale, 1.55) * (0.58 + 0.72 * porosity));
+        const double thumpDecayPerSecond =
+            isSmallFragment ? 120.0 : (22.0 + 56.0 * compactnessIndex * (1.0 / std::clamp(massScale, 0.65, 1.85)));
+        voice.lowThumpAttackSeconds = static_cast<float>(std::clamp(hertzContactSeconds * 1.4, 0.00035, 0.0085));
+        voice.lowThumpEnvelope = static_cast<float>(impulseEnergyGain * thumpWeight);
         voice.lowThumpDecayPerSample =
             static_cast<float>(std::exp(-thumpDecayPerSecond / static_cast<double>(safeSampleRate)));
         voice.lowThumpStartCutoffHertz = static_cast<float>(std::clamp(
-            (135.0 / std::pow(safeRadiusMeters / 0.30, 0.25)) * randomTimbreJitter * safeDoppler, 58.0, 340.0));
+            (185.0 / std::pow(safeRadiusMeters / 0.14, 0.26)) * randomTimbreJitter * safeDoppler, 68.0, 340.0));
         voice.lowThumpEndCutoffHertz = static_cast<float>(std::clamp(
-            static_cast<double>(voice.lowThumpStartCutoffHertz) * (0.50 + 0.10 * compactnessIndex), 44.0, 180.0));
-        voice.lowThumpSweepRatePerSecond = static_cast<float>(isSmallFragment ? 60.0 : 14.0);
+            static_cast<double>(voice.lowThumpStartCutoffHertz) * (0.62 + 0.12 * compactnessIndex), 52.0, 210.0));
+        voice.lowThumpSweepRatePerSecond =
+            static_cast<float>(isSmallFragment ? 90.0 : (24.0 + 46.0 * compactnessIndex));
 
+        // Fast, crisp broadband contact crack & rocky core strike (decays cleanly within 8..28 ms on hard stone).
         const double midDecayPerSecond =
-            isSmallFragment ? (140.0 + 90.0 * compactnessIndex) : (30.0 + 24.0 * compactnessIndex);
+            isSmallFragment ? (185.0 + 110.0 * compactnessIndex) : (48.0 + 88.0 * compactnessIndex);
         const double upperDecayPerSecond =
-            isSmallFragment ? (190.0 + 120.0 * compactnessIndex) : (52.0 + 48.0 * compactnessIndex);
-        voice.strikeAttackSeconds = static_cast<float>(isSmallFragment ? 0.0004 : (0.0006 + 0.0055 * porosity));
-        voice.midStrikeEnvelope = static_cast<float>(impulseEnergyGain * (isSmallFragment ? 1.15 : 1.50) *
-                                                     (0.40 + 0.90 * compactnessIndex) * airHighTransmission);
+            isSmallFragment ? (250.0 + 150.0 * compactnessIndex) : (85.0 + 165.0 * compactnessIndex);
+        voice.strikeAttackSeconds = static_cast<float>(std::clamp(hertzContactSeconds * 0.65, 0.00014, 0.0055));
+        voice.midStrikeEnvelope = static_cast<float>(impulseEnergyGain * (isSmallFragment ? 0.90 : 1.25) *
+                                                     (0.35 + 0.85 * compactnessIndex) * airHighTransmission);
         voice.midStrikeDecayPerSample =
             static_cast<float>(std::exp(-midDecayPerSecond / static_cast<double>(safeSampleRate)));
         voice.midStrikeCutoffHertz = static_cast<float>(std::clamp(
-            ((isSmallFragment ? 850.0 : 340.0) + 780.0 * compactnessIndex) * randomTimbreJitter * safeDoppler, 210.0,
-            3'400.0));
+            ((isSmallFragment ? 950.0 : 380.0) + 780.0 * compactnessIndex) *
+                std::pow(0.10 / std::clamp(safeRadiusMeters, 0.03, 0.60), 0.16) * randomTimbreJitter * safeDoppler,
+            240.0, 3'400.0));
 
         voice.upperCrackEnvelope =
-            static_cast<float>(impulseEnergyGain * (isSmallFragment ? 1.35 : 1.20) * (0.08 + 0.98 * compactnessIndex) *
-                               (1.0 - 0.35 * moisture) * airHighTransmission);
+            static_cast<float>(impulseEnergyGain * (isSmallFragment ? 1.05 : 0.95) * (0.10 + 0.95 * compactnessIndex) *
+                               (1.0 - 0.30 * moisture) * airHighTransmission);
         voice.upperCrackDecayPerSample =
             static_cast<float>(std::exp(-upperDecayPerSecond / static_cast<double>(safeSampleRate)));
         voice.upperCrackCutoffHertz = static_cast<float>(std::clamp(
-            ((isSmallFragment ? 2'100.0 : 1'150.0) + 1'950.0 * compactnessIndex) * randomTimbreJitter * safeDoppler,
-            650.0, 6'800.0));
+            ((isSmallFragment ? 2'900.0 : 1'850.0) + 2'850.0 * compactnessIndex) * randomTimbreJitter * safeDoppler,
+            1'000.0, 8'800.0));
 
-        // Subtle heavily radiation-damped mineral micro-modes (12..30 ms) giving dense solids crisp stiffness.
+        // 16 Hertz-driven mineral modes: 6 heavily half-space radiation-damped bedrock contact modes (low Q so solid
+        // open bedrock never rings like a hollow woodblock) + 10 faceted projectile body modes (constant-Q rock).
         std::uint32_t resonatorCount = 0U;
-        if (compactnessIndex > 0.35) {
-            const double baseFundamentalHertz =
-                std::clamp((waveSpeedMetersPerSecond / (8.2 * safeRadiusMeters)) * safeDoppler * randomTimbreJitter,
-                           240.0, 2'800.0);
-            const double baseModeDecayPerSecond =
-                (isSmallFragment ? 280.0 : 145.0) + 290.0 * (1.0 - compactnessIndex) + 110.0 * moisture;
-            const double modalMixScale = impulseEnergyGain * (isSmallFragment ? 0.30 : 0.24) *
-                                         std::clamp((compactnessIndex - 0.35) / 0.65, 0.0, 1.0);
-            for (std::size_t modeIndex = 0U; modeIndex < maximumModalResonatorsPerImpact; ++modeIndex) {
-                const double modeDetune = 0.94 + 0.12 * nextUniformRandomUnit(voice.voiceNoise);
+        if (compactnessIndex > 0.25) {
+            const double modalActivation = std::clamp((compactnessIndex - 0.25) / 0.75, 0.0, 1.0);
+            const double patchBaseHertz =
+                std::clamp((waveSpeedMetersPerSecond / (26.0 * std::max(safeRadiusMeters, 0.16))) * safeDoppler *
+                               randomTimbreJitter,
+                           260.0, 920.0);
+            const double patchQualityFactor =
+                std::clamp(2.2 + 2.2 * compactnessIndex * (1.0 - 0.35 * moisture), 1.8, 4.8);
+            const double patchRadiationBasePerSecond = 210.0 + 180.0 * (1.0 - compactnessIndex) + 80.0 * moisture;
+            const double patchMixScale = impulseEnergyGain * 0.36 * modalActivation * (isSmallFragment ? 0.50 : 1.0);
+
+            for (std::size_t modeIndex = 0U; modeIndex < contactPatchModalCount; ++modeIndex) {
+                const double modeDetune = 0.86 + 0.28 * nextUniformRandomUnit(voice.voiceNoise);
                 const double modeFrequencyHertz =
-                    baseFundamentalHertz * elasticModalFrequencyRatios[modeIndex] * modeDetune;
-                if (modeFrequencyHertz > 0.42 * static_cast<double>(safeSampleRate)) {
+                    patchBaseHertz * contactPatchModalFrequencyRatios[modeIndex] * modeDetune;
+                if (modeFrequencyHertz > 0.44 * static_cast<double>(safeSampleRate)) {
                     continue;
                 }
                 const double modeDecayPerSecond =
-                    baseModeDecayPerSecond * (1.0 + 0.38 * static_cast<double>(modeIndex));
+                    (std::numbers::pi * modeFrequencyHertz / patchQualityFactor) + patchRadiationBasePerSecond;
                 const double dampingPerSample = std::exp(-modeDecayPerSecond / static_cast<double>(safeSampleRate));
                 const double angularStep =
                     (2.0 * std::numbers::pi * modeFrequencyHertz) / static_cast<double>(safeSampleRate);
-                const double highRollOff = std::pow(airHighTransmission, 0.25 + 0.20 * static_cast<double>(modeIndex));
+                const double highRollOff = std::pow(airHighTransmission, 0.20 + 0.12 * static_cast<double>(modeIndex));
                 voice.resonators[resonatorCount++] = DampedModalResonator{
                     .realState = 0.0f,
-                    .imaginaryState = 1.0f,
+                    .imaginaryState = 0.0f,
                     .rotationCosineDamped = static_cast<float>(dampingPerSample * std::cos(angularStep)),
                     .rotationSineDamped = static_cast<float>(dampingPerSample * std::sin(angularStep)),
                     .amplitudeGain =
-                        static_cast<float>(modalMixScale * elasticModalRelativeAmplitudes[modeIndex] * highRollOff *
-                                           (0.75 + 0.50 * nextUniformRandomUnit(voice.voiceNoise))),
+                        static_cast<float>(patchMixScale * contactPatchModalRelativeAmplitudes[modeIndex] *
+                                           highRollOff * (0.70 + 0.60 * nextUniformRandomUnit(voice.voiceNoise))),
+                    .excitationPolarity = (modeIndex & 1U) == 0U ? 1.0f : -1.0f,
+                };
+            }
+
+            const double facetOrientationShift = 0.84 + 0.32 * nextUniformRandomUnit(voice.voiceNoise);
+            const double bodyBaseHertz =
+                std::clamp((waveSpeedMetersPerSecond / (28.0 * safeRadiusMeters)) * safeDoppler * facetOrientationShift,
+                           360.0, 2'200.0);
+            const double bodyQualityFactor =
+                std::clamp(9.0 + 13.0 * compactnessIndex * compactnessIndex * (1.0 - 0.45 * moisture), 7.0, 22.0);
+            const double bodyRadiationBasePerSecond = 85.0 + 175.0 * (1.0 - compactnessIndex) + 90.0 * moisture;
+            const double bodyMixScale = impulseEnergyGain * (isSmallFragment ? 0.72 : 0.64) * modalActivation;
+
+            for (std::size_t modeIndex = 0U; modeIndex < solidBodyModalCount; ++modeIndex) {
+                const double modeDetune = 0.90 + 0.20 * nextUniformRandomUnit(voice.voiceNoise);
+                const double modeFrequencyHertz = bodyBaseHertz * solidBodyModalFrequencyRatios[modeIndex] * modeDetune;
+                if (modeFrequencyHertz > 0.44 * static_cast<double>(safeSampleRate)) {
+                    continue;
+                }
+                const double modeDecayPerSecond =
+                    (std::numbers::pi * modeFrequencyHertz / bodyQualityFactor) + bodyRadiationBasePerSecond;
+                const double dampingPerSample = std::exp(-modeDecayPerSecond / static_cast<double>(safeSampleRate));
+                const double angularStep =
+                    (2.0 * std::numbers::pi * modeFrequencyHertz) / static_cast<double>(safeSampleRate);
+                const double highRollOff = std::pow(airHighTransmission, 0.22 + 0.10 * static_cast<double>(modeIndex));
+                voice.resonators[resonatorCount++] = DampedModalResonator{
+                    .realState = 0.0f,
+                    .imaginaryState = 0.0f,
+                    .rotationCosineDamped = static_cast<float>(dampingPerSample * std::cos(angularStep)),
+                    .rotationSineDamped = static_cast<float>(dampingPerSample * std::sin(angularStep)),
+                    .amplitudeGain =
+                        static_cast<float>(bodyMixScale * solidBodyModalRelativeAmplitudes[modeIndex] * highRollOff *
+                                           (0.68 + 0.64 * nextUniformRandomUnit(voice.voiceNoise))),
+                    .excitationPolarity = ((modeIndex + 1U) & 1U) == 0U ? 1.0f : -1.0f,
                 };
             }
         }
         voice.activeResonatorCount = resonatorCount;
 
-        // Brief pulverized contact dust / surface crush immediately at the collision point (0..120 ms).
+        // Instant-onset, exponentially decaying mineral asperity crush & brief oblique contact graze (zero delayed
+        // room-slap puff).
+        voice.useExponentialGranularDecay = true;
         if (!isSmallFragment) {
-            voice.granularDurationSeconds = static_cast<float>(0.065 + 0.065 * porosity);
+            voice.granularDurationSeconds = static_cast<float>(0.038 + 0.068 * porosity);
+            voice.granularDecayPerSecond = static_cast<float>(38.0 + 72.0 * compactnessIndex);
             voice.granularBaseGain =
-                static_cast<float>(impulseEnergyGain * (0.28 + 0.45 * porosity) * airHighTransmission);
+                static_cast<float>(impulseEnergyGain * (0.52 + 0.48 * porosity) * airHighTransmission);
             voice.granularHighGain =
-                static_cast<float>(impulseEnergyGain * (0.22 + 0.32 * porosity) * airHighTransmission);
+                static_cast<float>(impulseEnergyGain * (0.36 + 0.34 * porosity) * airHighTransmission);
             voice.granularLowCutoffHertz = static_cast<float>(
-                std::clamp((420.0 + 480.0 * compactnessIndex) * randomTimbreJitter * safeDoppler, 260.0, 2'000.0));
-            voice.granularHighCutoffHertz = static_cast<float>(
-                std::clamp((1'500.0 + 1'400.0 * compactnessIndex) * randomTimbreJitter * safeDoppler, 900.0, 4'800.0));
-            voice.grainImpulseRatePerSecond = static_cast<float>(160.0 + 280.0 * porosity);
+                std::clamp((850.0 + 1'050.0 * compactnessIndex) * randomTimbreJitter * safeDoppler, 480.0, 3'400.0));
+            voice.granularHighCutoffHertz = static_cast<float>(std::clamp(
+                (2'600.0 + 3'200.0 * compactnessIndex) * randomTimbreJitter * safeDoppler, 1'400.0, 9'200.0));
+            voice.grainImpulseRatePerSecond = static_cast<float>(380.0 + 480.0 * compactnessIndex + 320.0 * porosity);
         }
+        // Open-air high-frequency bandwidth modulated naturally by air absorption rather than a muffled 5 kHz cap.
         voice.voiceWarmthCutoffHertz = static_cast<float>(
-            std::clamp((3'200.0 + 2'100.0 * compactnessIndex) * safeDoppler * (0.55 + 0.45 * airHighTransmission),
-                       1'800.0, 6'800.0));
+            std::clamp((3'400.0 + 12'500.0 * compactnessIndex) * safeDoppler * (0.18 + 0.82 * airHighTransmission),
+                       1'800.0, 17'500.0));
     }
     voice.granularRemainingSeconds = voice.granularDurationSeconds;
 
@@ -434,12 +522,14 @@ void triggerModalSolidImpact(ModalImpactAndFootstepState& state, TurbulentFluidS
 
     voice.leftGain = leftPanGain;
     voice.rightGain = rightPanGain;
+    const double solidThumpDecayPerSecond =
+        isSmallFragment ? 120.0 : (22.0 + 56.0 * compactnessIndex * (1.0 / std::clamp(massScale, 0.65, 1.85)));
     const double thumpTailSeconds =
-        event.isFootstepContact ? 0.28 : (isSmallFragment ? 0.07 : (4.4 / (18.0 + 12.0 * compactnessIndex)));
+        event.isFootstepContact ? 0.28 : (isSmallFragment ? 0.055 : (3.6 / solidThumpDecayPerSecond));
     const double totalDurationSeconds =
-        std::max({thumpTailSeconds, static_cast<double>(voice.granularDurationSeconds) + 0.06,
+        std::max({thumpTailSeconds, static_cast<double>(voice.granularDurationSeconds) + 0.025,
                   static_cast<double>(voice.splashDurationSeconds) + 0.06});
-    voice.remainingSeconds = static_cast<float>(std::clamp(totalDurationSeconds, 0.06, 0.65));
+    voice.remainingSeconds = static_cast<float>(std::clamp(totalDurationSeconds, 0.045, 0.55));
     voice.active = true;
 }
 
@@ -502,6 +592,29 @@ StereoAudioSample synthesizeModalImpactsAndStepsSample(ModalImpactAndFootstepSta
         const float pink = nextPinkNoiseSample(voice.voiceNoise);
         const float white = nextWhiteNoiseSample(voice.voiceNoise);
 
+        // 0. Hertz (1882) elastic contact force pulse & Akay & Hodgson (1978) zero-mean acceleration-noise crack.
+        float hertzForceDrive = 0.0f;
+        float accelerationPulseSample = 0.0f;
+        if (!voice.isFootstepContact) {
+            const float contactMidpointTime = voice.elapsedSeconds + 0.5f * sampleDeltaSeconds;
+            if (contactMidpointTime < voice.hertzContactDurationSeconds) {
+                const float contactPhase = contactMidpointTime / std::max(voice.hertzContactDurationSeconds, 1.0e-5f);
+                const float sineContact = std::max(std::sin(std::numbers::pi_v<float> * contactPhase), 0.0f);
+                const float hertzPulse = sineContact * std::sqrt(sineContact);
+                // Integral_0^1 sin^(3/2)(pi * u) du ~= 0.5560 keeps low-frequency mode drive sample-rate invariant.
+                hertzForceDrive =
+                    (sampleDeltaSeconds / (0.5560f * std::max(voice.hertzContactDurationSeconds, 1.0e-5f))) *
+                    hertzPulse;
+            }
+            if (voice.accelerationPulseGain > 0.0f && contactMidpointTime < voice.accelerationPulseDurationSeconds) {
+                const float pulsePhase =
+                    contactMidpointTime / std::max(voice.accelerationPulseDurationSeconds, 1.0e-5f);
+                const float sinePulse = std::max(std::sin(std::numbers::pi_v<float> * pulsePhase), 0.0f);
+                accelerationPulseSample = std::sqrt(sinePulse) * std::cos(std::numbers::pi_v<float> * pulsePhase) *
+                                          voice.accelerationPulseGain;
+            }
+        }
+
         // 1. Critically damped zero-mean broadband ground weight swell (cosine rise on footsteps for cushioned roll).
         const float rawThumpProgress =
             std::clamp(voice.elapsedSeconds / std::max(voice.lowThumpAttackSeconds, 1.0e-4f), 0.0f, 1.0f);
@@ -535,28 +648,40 @@ StereoAudioSample synthesizeModalImpactsAndStepsSample(ModalImpactAndFootstepSta
         voice.midStrikeEnvelope *= voice.midStrikeDecayPerSample;
         voice.upperCrackEnvelope *= voice.upperCrackDecayPerSample;
 
-        // 3. Heavily radiation-damped mineral micro-modes (solid impacts only, zero ringing on footsteps).
+        // 3. Hertz-driven constant-Q mineral modes (solid impacts only, zero ringing on footsteps).
         float modalSum = 0.0f;
+        const float asperityModulation = 0.78f + 0.36f * white;
         for (std::uint32_t modeIndex = 0U; modeIndex < voice.activeResonatorCount; ++modeIndex) {
             DampedModalResonator& mode = voice.resonators[modeIndex];
             const float nextReal =
                 mode.realState * mode.rotationCosineDamped - mode.imaginaryState * mode.rotationSineDamped;
-            const float nextImaginary =
+            float nextImaginary =
                 mode.realState * mode.rotationSineDamped + mode.imaginaryState * mode.rotationCosineDamped;
+            if (hertzForceDrive > 0.0f) {
+                nextImaginary += hertzForceDrive * mode.excitationPolarity * asperityModulation;
+            }
             mode.realState = nextReal;
             mode.imaginaryState = nextImaginary;
             modalSum += nextReal * mode.amplitudeGain;
         }
 
-        // 4. Cook (1997) PhISM stochastic rolling material crunch / sole shear / contact dust puff.
+        // 4. Cook (1997) PhISM stochastic rolling material crunch (footsteps) or instant-decay asperity graze
+        // (impacts).
         float granularSample = 0.0f;
         if (voice.granularRemainingSeconds > 0.0f) {
             const float progress =
                 1.0f - (voice.granularRemainingSeconds / std::max(voice.granularDurationSeconds, 1.0e-4f));
             const float clampedProgress = std::clamp(progress, 0.0f, 1.0f);
-            // Clamp sin(pi_v * progress) >= 0 because IEEE-754 float pi_v slightly exceeds pi, making sin(pi_v) < 0.
-            const float sineArch = std::max(std::sin(std::numbers::pi_v<float> * clampedProgress), 0.0f);
-            const float archEnvelope = voice.useSmoothCosineAttack ? (sineArch * std::sqrt(sineArch)) : sineArch;
+            float granularEnvelope = 0.0f;
+            if (voice.useExponentialGranularDecay) {
+                granularEnvelope =
+                    std::exp(-voice.elapsedSeconds * voice.granularDecayPerSecond) * (1.0f - clampedProgress);
+            } else {
+                // Clamp sin(pi_v * progress) >= 0 because IEEE-754 float pi_v slightly exceeds pi, making sin(pi_v) <
+                // 0.
+                const float sineArch = std::max(std::sin(std::numbers::pi_v<float> * clampedProgress), 0.0f);
+                granularEnvelope = voice.useSmoothCosineAttack ? (sineArch * std::sqrt(sineArch)) : sineArch;
+            }
             voice.grainImpulseAccumulator += voice.grainImpulseRatePerSecond * sampleDeltaSeconds;
 
             float grainImpulse = 0.0f;
@@ -566,8 +691,8 @@ StereoAudioSample synthesizeModalImpactsAndStepsSample(ModalImpactAndFootstepSta
                     0.35f + 1.35f * static_cast<float>(nextUniformRandomUnit(voice.voiceNoise));
                 grainImpulse = nextWhiteNoiseSample(voice.voiceNoise) * grainAmplitude;
             }
-            const float grainDriveLow = (pink * 0.36f + grainImpulse * 0.90f) * archEnvelope;
-            const float grainDriveHigh = (white * 0.20f + grainImpulse * 1.15f) * archEnvelope;
+            const float grainDriveLow = (pink * 0.36f + grainImpulse * 0.90f) * granularEnvelope;
+            const float grainDriveHigh = (white * 0.20f + grainImpulse * 1.15f) * granularEnvelope;
             const float lowGrit = stepStateVariableFilter(voice.granularLowFilter, grainDriveLow,
                                                           voice.granularLowCutoffHertz, 0.85f, safeSampleRate)
                                       .bandpass *
@@ -598,8 +723,9 @@ StereoAudioSample synthesizeModalImpactsAndStepsSample(ModalImpactAndFootstepSta
             voice.splashRemainingSeconds -= sampleDeltaSeconds;
         }
 
-        const float rawMonoSample =
-            (lowThumpSample + midStrikeSample + upperCrackSample + modalSum + granularSample + splashSample) * 1.55f;
+        const float rawMonoSample = (accelerationPulseSample + lowThumpSample + midStrikeSample + upperCrackSample +
+                                     modalSum + granularSample + splashSample) *
+                                    1.55f;
         const float monoSample = stepStateVariableFilter(voice.voiceWarmthFilter, rawMonoSample,
                                                          voice.voiceWarmthCutoffHertz, 0.707f, safeSampleRate)
                                      .lowpass;

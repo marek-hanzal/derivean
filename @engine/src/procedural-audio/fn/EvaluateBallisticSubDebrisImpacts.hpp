@@ -1,3 +1,5 @@
+// Cohesive decoupled Newtonian impact-kinematics scheduler (#721): parabolic sub-debris trajectories and rigid-body
+// multi-bounce + angular facet-wobble settling schedules parameterized by planetary gravity (255 lines).
 #pragma once
 
 #include "procedural-audio/fn/AudioSignalPrimitives.hpp"
@@ -11,6 +13,54 @@
 #include <span>
 
 namespace derivean::engine::proceduralAudio {
+namespace detail {
+
+[[nodiscard]] inline double clampFiniteImpactField(double value, double fallbackValue, double minimumValue,
+                                                   double maximumValue) noexcept {
+    return std::isfinite(value) ? std::clamp(value, minimumValue, maximumValue) : fallbackValue;
+}
+
+[[nodiscard]] inline double sanitizePlanetaryGravityMetersPerSecondSquared(
+    double surfaceGravityMetersPerSecondSquared) noexcept {
+    if (std::isfinite(surfaceGravityMetersPerSecondSquared) && surfaceGravityMetersPerSecondSquared <= 0.0) {
+        return 0.0;
+    }
+    return std::isfinite(surfaceGravityMetersPerSecondSquared)
+               ? std::clamp(surfaceGravityMetersPerSecondSquared, 0.05, 100.0)
+               : 9.81;
+}
+
+[[nodiscard]] inline double computeImpactCompactnessIndex(double porosityFraction,
+                                                          double yieldStrengthPascals) noexcept {
+    const double stiffnessIndex = std::clamp((std::log10(yieldStrengthPascals) - 4.0) / 5.0, 0.0, 1.0);
+    return std::clamp((1.0 - porosityFraction) * (0.45 + 0.55 * stiffnessIndex), 0.0, 1.0);
+}
+
+[[nodiscard]] inline SolidImpactEvent buildSanitizedPrimaryImpactTemplate(const SolidImpactEvent& rawEvent,
+                                                                          double fallbackRadiusMeters) noexcept {
+    SolidImpactEvent sanitized = rawEvent;
+    sanitized.objectMassKilograms = std::clamp(rawEvent.objectMassKilograms, 0.03, 5'000.0);
+    sanitized.objectRadiusMeters =
+        clampFiniteImpactField(rawEvent.objectRadiusMeters, fallbackRadiusMeters, 0.012, 6.0);
+    sanitized.porosityFraction = clampFiniteImpactField(rawEvent.porosityFraction, 0.10, 0.0, 0.95);
+    sanitized.moistureFraction = clampFiniteImpactField(rawEvent.moistureFraction, 0.0, 0.0, 1.0);
+    sanitized.yieldStrengthPascals = clampFiniteImpactField(rawEvent.yieldStrengthPascals, 5.0e7, 1.0e4, 1.0e9);
+    sanitized.distanceMeters = clampFiniteImpactField(rawEvent.distanceMeters, 3.0, 0.35, 1.0e5);
+    sanitized.stereoPan = clampFiniteImpactField(rawEvent.stereoPan, 0.0, -1.0, 1.0);
+    return sanitized;
+}
+
+[[nodiscard]] inline bool isValidPrimaryImpactForScheduling(const SolidImpactEvent& primaryImpactEvent,
+                                                            double minimumMassKilograms, double safeGravity,
+                                                            std::size_t outputCapacity) noexcept {
+    return outputCapacity > 0U && !primaryImpactEvent.isFootstepContact && safeGravity > 0.0 &&
+           std::isfinite(primaryImpactEvent.impactImpulseNewtonSeconds) &&
+           primaryImpactEvent.impactImpulseNewtonSeconds > 0.0 &&
+           std::isfinite(primaryImpactEvent.objectMassKilograms) &&
+           primaryImpactEvent.objectMassKilograms >= minimumMassKilograms;
+}
+
+} // namespace detail
 
 // Computes deterministic Newtonian parabolic trajectories (t_flight = 2 * v_y / g, v' = e * v) for sub-resolution
 // mineral fragments and boulder settle contacts given actual planetary surface gravity and substrate properties.
@@ -18,37 +68,17 @@ namespace derivean::engine::proceduralAudio {
 [[nodiscard]] inline std::size_t generateBallisticSubDebrisImpactSchedule(
     const SolidImpactEvent& primaryImpactEvent, double surfaceGravityMetersPerSecondSquared,
     std::span<ScheduledSolidImpactEvent> outputEvents) noexcept {
-    if (outputEvents.empty() || primaryImpactEvent.isFootstepContact ||
-        !std::isfinite(primaryImpactEvent.impactImpulseNewtonSeconds) ||
-        !(primaryImpactEvent.impactImpulseNewtonSeconds > 0.0) ||
-        !std::isfinite(primaryImpactEvent.objectMassKilograms) || !(primaryImpactEvent.objectMassKilograms >= 2.0)) {
+    const double safeGravity =
+        detail::sanitizePlanetaryGravityMetersPerSecondSquared(surfaceGravityMetersPerSecondSquared);
+    if (!detail::isValidPrimaryImpactForScheduling(primaryImpactEvent, 2.0, safeGravity, outputEvents.size())) {
         return 0U;
     }
-    if (std::isfinite(surfaceGravityMetersPerSecondSquared) && surfaceGravityMetersPerSecondSquared <= 0.0) {
-        return 0U;
-    }
-    const double safeGravity = std::isfinite(surfaceGravityMetersPerSecondSquared)
-                                   ? std::clamp(surfaceGravityMetersPerSecondSquared, 0.05, 100.0)
-                                   : 9.81;
 
-    const double porosity = std::isfinite(primaryImpactEvent.porosityFraction)
-                                ? std::clamp(primaryImpactEvent.porosityFraction, 0.0, 0.95)
-                                : 0.10;
-    const double moisture = std::isfinite(primaryImpactEvent.moistureFraction)
-                                ? std::clamp(primaryImpactEvent.moistureFraction, 0.0, 1.0)
-                                : 0.0;
-    const double safeYieldStrength = std::isfinite(primaryImpactEvent.yieldStrengthPascals)
-                                         ? std::clamp(primaryImpactEvent.yieldStrengthPascals, 1.0e4, 1.0e9)
-                                         : 5.0e7;
-    const double safePrimaryPan =
-        std::isfinite(primaryImpactEvent.stereoPan) ? std::clamp(primaryImpactEvent.stereoPan, -1.0, 1.0) : 0.0;
-    const double safePrimaryRadius = std::isfinite(primaryImpactEvent.objectRadiusMeters)
-                                         ? std::clamp(primaryImpactEvent.objectRadiusMeters, 0.012, 6.0)
-                                         : 0.30;
-
-    const double stiffnessIndex = std::clamp((std::log10(safeYieldStrength) - 4.0) / 5.0, 0.0, 1.0);
-    const double compactnessIndex = std::clamp((1.0 - porosity) * (0.45 + 0.55 * stiffnessIndex), 0.0, 1.0);
-    const double restitution = std::clamp(0.10 + 0.40 * compactnessIndex * (1.0 - 0.35 * moisture), 0.08, 0.52);
+    const SolidImpactEvent sanitizedPrimary = detail::buildSanitizedPrimaryImpactTemplate(primaryImpactEvent, 0.30);
+    const double compactnessIndex =
+        detail::computeImpactCompactnessIndex(sanitizedPrimary.porosityFraction, sanitizedPrimary.yieldStrengthPascals);
+    const double restitution =
+        std::clamp(0.10 + 0.40 * compactnessIndex * (1.0 - 0.35 * sanitizedPrimary.moistureFraction), 0.08, 0.52);
 
     AudioNoiseGeneratorState generatorState{};
     generatorState.randomState = primaryImpactEvent.eventSeed * 0xBF58476D1CE4E5B9ULL + 0x94D049BB133111EBULL;
@@ -57,19 +87,15 @@ namespace derivean::engine::proceduralAudio {
     std::uint64_t nextSeed = primaryImpactEvent.eventSeed ^ 0x42414C4C495354ULL;
 
     // 1. Secondary heavy body settle/rebound thud when a massive compact solid tips onto its face.
-    if (primaryImpactEvent.objectMassKilograms >= 10.0 && compactnessIndex > 0.30 &&
-        emittedCount < outputEvents.size()) {
+    if (sanitizedPrimary.objectMassKilograms >= 10.0 && compactnessIndex > 0.30 && emittedCount < outputEvents.size()) {
         const double settleVerticalSpeed = 1.35 + 0.55 * nextUniformRandomUnit(generatorState);
         const double settleFlightSeconds = (2.0 * settleVerticalSpeed) / safeGravity;
-        SolidImpactEvent settleEvent = primaryImpactEvent;
-        settleEvent.impactImpulseNewtonSeconds = primaryImpactEvent.impactImpulseNewtonSeconds * 0.22;
-        settleEvent.objectMassKilograms = primaryImpactEvent.objectMassKilograms * 0.55;
-        settleEvent.objectRadiusMeters = safePrimaryRadius * 0.85;
-        settleEvent.porosityFraction = porosity;
-        settleEvent.moistureFraction = moisture;
-        settleEvent.yieldStrengthPascals = safeYieldStrength;
+        SolidImpactEvent settleEvent = sanitizedPrimary;
+        settleEvent.impactImpulseNewtonSeconds = sanitizedPrimary.impactImpulseNewtonSeconds * 0.22;
+        settleEvent.objectMassKilograms = sanitizedPrimary.objectMassKilograms * 0.55;
+        settleEvent.objectRadiusMeters = sanitizedPrimary.objectRadiusMeters * 0.85;
         settleEvent.stereoPan =
-            std::clamp(safePrimaryPan + (nextUniformRandomUnit(generatorState) - 0.5) * 0.18, -1.0, 1.0);
+            std::clamp(sanitizedPrimary.stereoPan + (nextUniformRandomUnit(generatorState) - 0.5) * 0.18, -1.0, 1.0);
         settleEvent.eventSeed = ++nextSeed;
         outputEvents[emittedCount++] = ScheduledSolidImpactEvent{
             .arrivalTimeOffsetSeconds = settleFlightSeconds,
@@ -91,9 +117,9 @@ namespace derivean::engine::proceduralAudio {
         const double chipRestitution =
             std::clamp(restitution * (0.85 + 0.30 * nextUniformRandomUnit(generatorState)), 0.10, 0.54);
         double chipImpulse =
-            primaryImpactEvent.impactImpulseNewtonSeconds * (0.018 + 0.026 * nextUniformRandomUnit(generatorState));
-        const double chipPan =
-            std::clamp(safePrimaryPan + (nextUniformRandomUnit(generatorState) * 2.0 - 1.0) * 0.55, -1.0, 1.0);
+            sanitizedPrimary.impactImpulseNewtonSeconds * (0.018 + 0.026 * nextUniformRandomUnit(generatorState));
+        const double chipPan = std::clamp(
+            sanitizedPrimary.stereoPan + (nextUniformRandomUnit(generatorState) * 2.0 - 1.0) * 0.55, -1.0, 1.0);
         const std::uint32_t maximumBounces = chipRestitution > 0.28 ? (2U + (fragmentIndex & 1U)) : 1U;
 
         double cumulativeTimeSeconds = 0.0;
@@ -104,13 +130,10 @@ namespace derivean::engine::proceduralAudio {
                 break;
             }
             cumulativeTimeSeconds += legFlightSeconds;
-            SolidImpactEvent chipEvent = primaryImpactEvent;
+            SolidImpactEvent chipEvent = sanitizedPrimary;
             chipEvent.impactImpulseNewtonSeconds = chipImpulse;
             chipEvent.objectMassKilograms = chipMass;
             chipEvent.objectRadiusMeters = chipRadius;
-            chipEvent.porosityFraction = porosity;
-            chipEvent.moistureFraction = moisture;
-            chipEvent.yieldStrengthPascals = safeYieldStrength;
             chipEvent.stereoPan = chipPan;
             chipEvent.eventSeed = ++nextSeed;
             outputEvents[emittedCount++] = ScheduledSolidImpactEvent{
@@ -126,6 +149,106 @@ namespace derivean::engine::proceduralAudio {
               [](const ScheduledSolidImpactEvent& left, const ScheduledSolidImpactEvent& right) noexcept {
                   return left.arrivalTimeOffsetSeconds < right.arrivalTimeOffsetSeconds;
               });
+    return emittedCount;
+}
+
+// Computes deterministic Newtonian rigid-body bounce flights (t_flight = 2 * v_y / g) followed by angular facet-wobble
+// settling contacts (period scaling with sqrt(R / g)) for a single irregular solid striking a substrate under planetary
+// gravity. Soft, high-porosity substrates with negligible restitution produce zero rebound events.
+[[nodiscard]] inline std::size_t generateRigidBodyBounceAndSettleSchedule(
+    const SolidImpactEvent& primaryImpactEvent, double surfaceGravityMetersPerSecondSquared,
+    std::span<ScheduledSolidImpactEvent> outputEvents) noexcept {
+    const double safeGravity =
+        detail::sanitizePlanetaryGravityMetersPerSecondSquared(surfaceGravityMetersPerSecondSquared);
+    if (!detail::isValidPrimaryImpactForScheduling(primaryImpactEvent, 0.02, safeGravity, outputEvents.size())) {
+        return 0U;
+    }
+
+    const SolidImpactEvent sanitizedPrimary = detail::buildSanitizedPrimaryImpactTemplate(primaryImpactEvent, 0.08);
+    const double compactnessIndex =
+        detail::computeImpactCompactnessIndex(sanitizedPrimary.porosityFraction, sanitizedPrimary.yieldStrengthPascals);
+    const double restitution =
+        std::clamp(0.06 + 0.48 * compactnessIndex * (1.0 - 0.40 * sanitizedPrimary.moistureFraction), 0.05, 0.56);
+    if (restitution < 0.16) {
+        return 0U;
+    }
+
+    AudioNoiseGeneratorState generatorState{};
+    generatorState.randomState = primaryImpactEvent.eventSeed * 0x94D049BB133111EBULL + 0xBF58476D1CE4E5B9ULL;
+
+    const double initialSpeedMetersPerSecond =
+        std::clamp(sanitizedPrimary.impactImpulseNewtonSeconds / sanitizedPrimary.objectMassKilograms, 0.45, 22.0);
+    // Irregular faceted solids convert part of normal speed into spin, so first vertical rebound sits near
+    // 0.36..0.48*e.
+    double verticalReboundSpeed = std::clamp(
+        initialSpeedMetersPerSecond * restitution * (0.35 + 0.14 * nextUniformRandomUnit(generatorState)), 0.30, 1.95);
+    double runningTimeSeconds = 0.0;
+    double runningImpulse = sanitizedPrimary.impactImpulseNewtonSeconds;
+    double runningPan = sanitizedPrimary.stereoPan;
+    double runningDistance = sanitizedPrimary.distanceMeters;
+    const double lateralDriftDirection = sanitizedPrimary.stereoPan <= 0.1 ? 1.0 : -1.0;
+
+    std::size_t emittedCount = 0U;
+    std::uint64_t nextSeed = primaryImpactEvent.eventSeed ^ 0x5245424F554E44ULL;
+
+    // 1. Discrete parabolic skips / bounces of the tumbling solid across the ground plane.
+    for (std::uint32_t bounceIndex = 0U; bounceIndex < 4U && emittedCount < outputEvents.size(); ++bounceIndex) {
+        const double flightSeconds = (2.0 * verticalReboundSpeed) / safeGravity;
+        if (!(flightSeconds >= 0.042) || !(runningImpulse >= 0.25)) {
+            break;
+        }
+        runningTimeSeconds += flightSeconds;
+        const double stepRestitution =
+            std::clamp(restitution * (0.98 + 0.22 * nextUniformRandomUnit(generatorState)), 0.36, 0.64);
+        runningImpulse *= (0.38 + 0.18 * stepRestitution);
+        runningPan = std::clamp(
+            runningPan + lateralDriftDirection * (0.045 + 0.045 * nextUniformRandomUnit(generatorState)), -1.0, 1.0);
+        runningDistance += 0.22 + 0.26 * verticalReboundSpeed;
+
+        SolidImpactEvent bounceEvent = sanitizedPrimary;
+        bounceEvent.impactImpulseNewtonSeconds = runningImpulse;
+        bounceEvent.objectRadiusMeters = std::clamp(
+            sanitizedPrimary.objectRadiusMeters * (0.86 + 0.24 * nextUniformRandomUnit(generatorState)), 0.012, 6.0);
+        bounceEvent.distanceMeters = runningDistance;
+        bounceEvent.stereoPan = runningPan;
+        bounceEvent.dopplerPitchRatio = 1.0;
+        bounceEvent.eventSeed = ++nextSeed;
+        outputEvents[emittedCount++] = ScheduledSolidImpactEvent{
+            .arrivalTimeOffsetSeconds = runningTimeSeconds,
+            .impactEvent = bounceEvent,
+        };
+        verticalReboundSpeed *= stepRestitution;
+    }
+
+    // 2. Rapid accelerating angular facet-wobble contacts as the irregular solid rocks onto a stable resting face.
+    double wobbleIntervalSeconds =
+        std::clamp(0.48 * std::sqrt(sanitizedPrimary.objectRadiusMeters / safeGravity), 0.022, 0.095);
+    double wobbleImpulse = std::min(runningImpulse * 0.52, sanitizedPrimary.impactImpulseNewtonSeconds * 0.11);
+    for (std::uint32_t wobbleIndex = 0U; wobbleIndex < 4U && emittedCount < outputEvents.size(); ++wobbleIndex) {
+        if (!(wobbleIntervalSeconds >= 0.010) || !(wobbleImpulse >= 0.08)) {
+            break;
+        }
+        runningTimeSeconds += wobbleIntervalSeconds;
+        runningPan = std::clamp(runningPan + lateralDriftDirection * 0.012, -1.0, 1.0);
+        runningDistance += 0.04;
+
+        SolidImpactEvent wobbleEvent = sanitizedPrimary;
+        wobbleEvent.impactImpulseNewtonSeconds = wobbleImpulse;
+        wobbleEvent.objectMassKilograms = sanitizedPrimary.objectMassKilograms * 0.45;
+        wobbleEvent.objectRadiusMeters = std::clamp(
+            sanitizedPrimary.objectRadiusMeters * (0.64 + 0.22 * nextUniformRandomUnit(generatorState)), 0.012, 6.0);
+        wobbleEvent.distanceMeters = runningDistance;
+        wobbleEvent.stereoPan = runningPan;
+        wobbleEvent.dopplerPitchRatio = 1.0;
+        wobbleEvent.eventSeed = ++nextSeed;
+        outputEvents[emittedCount++] = ScheduledSolidImpactEvent{
+            .arrivalTimeOffsetSeconds = runningTimeSeconds,
+            .impactEvent = wobbleEvent,
+        };
+        wobbleIntervalSeconds *= (0.58 + 0.12 * nextUniformRandomUnit(generatorState));
+        wobbleImpulse *= 0.42;
+    }
+
     return emittedCount;
 }
 

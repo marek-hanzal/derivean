@@ -16,6 +16,7 @@ struct DampedModalResonator {
     float rotationCosineDamped = 0.0f;
     float rotationSineDamped = 0.0f;
     float amplitudeGain = 0.0f;
+    float excitationPolarity = 1.0f;
 };
 
 struct ModalImpactVoice {
@@ -26,8 +27,13 @@ struct ModalImpactVoice {
     float elapsedSeconds = 0.0f;
     float stereoPan = 0.0f;
 
-    // Layer 1: Critically damped broadband ground weight swell (cushioned cosine rise for footsteps, crisp for
-    // impacts).
+    // Layer 0: Hertz (1882) elastic contact force pulse & Akay & Hodgson (1978) acceleration-noise pressure crack.
+    float hertzContactDurationSeconds = 0.0005f;
+    float accelerationPulseDurationSeconds = 0.0008f;
+    float accelerationPulseGain = 0.0f;
+
+    // Layer 1: Critically damped broadband ground weight swell (cushioned cosine rise for footsteps, dry/tight for
+    // hard solid impacts).
     float lowThumpAttackSeconds = 0.024f;
     float lowThumpEnvelope = 0.0f;
     float lowThumpDecayPerSample = 0.0f;
@@ -54,7 +60,9 @@ struct ModalImpactVoice {
     float voiceWarmthCutoffHertz = 4200.0f;
     float grainImpulseRatePerSecond = 180.0f;
     float grainImpulseAccumulator = 0.0f;
+    float granularDecayPerSecond = 140.0f;
     bool useSmoothCosineAttack = false;
+    bool useExponentialGranularDecay = false;
 
     // Layer 5: Sweeping shallow-fluid splash slosh & water-parting sound when wading or striking wet substrates.
     float splashDurationSeconds = 0.0f;

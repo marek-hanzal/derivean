@@ -7,8 +7,8 @@
 namespace derivean::engine::proceduralAudio {
 
 // Physical and digital signal processing constants for composite procedural audio synthesis (#721).
-// References: Minnaert (1933); Jot & Chaigne (1991); van den Doel, Kry & Pai (2001); van den Doel (2005);
-// Farnell (2010); Ribner & Roy (1982) (docs/credits.md).
+// References: Minnaert (1933); Akay & Hodgson (1978); Jot & Chaigne (1991); van den Doel, Kry & Pai (2001);
+// van den Doel (2005); Farnell (2010); Ribner & Roy (1982) (docs/credits.md).
 inline constexpr std::uint32_t defaultAudioSampleRateHertz = 48'000U;
 inline constexpr std::uint32_t minimumAudioSampleRateHertz = 16'000U;
 inline constexpr std::uint32_t maximumAudioSampleRateHertz = 96'000U;
@@ -16,7 +16,7 @@ inline constexpr std::size_t audioStereoChannelCount = 2U;
 
 inline constexpr std::size_t maximumActiveBubbleVoices = 28U;
 inline constexpr std::size_t maximumActiveModalImpactVoices = 12U;
-inline constexpr std::size_t maximumModalResonatorsPerImpact = 8U;
+inline constexpr std::size_t maximumModalResonatorsPerImpact = 16U;
 inline constexpr std::size_t maximumActiveShockWaveVoices = 4U;
 inline constexpr std::size_t maximumShockWaveSegments = 16U;
 

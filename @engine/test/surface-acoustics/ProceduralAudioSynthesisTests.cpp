@@ -1,6 +1,6 @@
 // Cohesive CPU verification and reference WAV export suite for #721 composite procedural physical audio: Radix-2 FFT
 // spectral gates, Minnaert bubble physics, modal impacts, footsteps, rolling shock waves, Auto-RT60 FDN, vacuum
-// silence, and bitwise replay determinism (866 lines).
+// silence, and bitwise replay determinism (957 lines).
 #include "surface-acoustics/SurfaceAcousticsAndAudioTests.hpp"
 
 #include "procedural-audio/constant/ProceduralAudioConstants.hpp"
@@ -110,7 +110,8 @@ void computeRadixTwoFourierTransform(std::vector<double>& realParts, std::vector
 [[nodiscard]] SignalQualityMetrics analyzeStereoSignalQuality(std::span<const float> stereoSamples,
                                                               std::uint32_t sampleRateHertz,
                                                               std::size_t analysisStartFrame = 0U,
-                                                              std::size_t analysisWindowFrames = 4'096U) {
+                                                              std::size_t analysisWindowFrames = 4'096U,
+                                                              bool isTransientAtStart = false) {
     SignalQualityMetrics metrics{};
     const std::size_t totalFrames = stereoSamples.size() / audioStereoChannelCount;
     if (totalFrames == 0U) {
@@ -149,9 +150,12 @@ void computeRadixTwoFourierTransform(std::vector<double>& realParts, std::vector
         const std::size_t frameIndex = startFrame + offset;
         const double mono = 0.5 * (static_cast<double>(stereoSamples[frameIndex * 2U]) +
                                    static_cast<double>(stereoSamples[frameIndex * 2U + 1U]));
-        const double hannWindow = 0.5 - 0.5 * std::cos((2.0 * std::numbers::pi * static_cast<double>(offset)) /
-                                                       static_cast<double>(transformSize - 1U));
-        realParts[offset] = mono * hannWindow;
+        const double windowWeight = isTransientAtStart
+                                        ? std::cos((0.5 * std::numbers::pi * static_cast<double>(offset)) /
+                                                   static_cast<double>(transformSize - 1U))
+                                        : (0.5 - 0.5 * std::cos((2.0 * std::numbers::pi * static_cast<double>(offset)) /
+                                                                static_cast<double>(transformSize - 1U)));
+        realParts[offset] = mono * windowWeight;
     }
     computeRadixTwoFourierTransform(realParts, imaginaryParts);
 
@@ -457,25 +461,112 @@ bool checkProceduralPhysicalAudio() {
                                          1.0);
         renderCompositeProceduralAudioBlock(recedingState, quietScene, dopplerRecedingImpact, impactFrames);
     }
-    const SignalQualityMetrics stiffMetrics = analyzeStereoSignalQuality(stiffStoneImpact, sampleRateHertz, 0U, 4'096U);
+    const SignalQualityMetrics stiffMetrics =
+        analyzeStereoSignalQuality(stiffStoneImpact, sampleRateHertz, 0U, 4'096U, true);
     const SignalQualityMetrics porousMetrics =
-        analyzeStereoSignalQuality(porousRegolithImpact, sampleRateHertz, 0U, 4'096U);
+        analyzeStereoSignalQuality(porousRegolithImpact, sampleRateHertz, 0U, 4'096U, true);
     const SignalQualityMetrics dopplerHighMetrics =
-        analyzeStereoSignalQuality(dopplerApproachingImpact, sampleRateHertz, 0U, 4'096U);
+        analyzeStereoSignalQuality(dopplerApproachingImpact, sampleRateHertz, 0U, 4'096U, true);
     const SignalQualityMetrics dopplerLowMetrics =
-        analyzeStereoSignalQuality(dopplerRecedingImpact, sampleRateHertz, 0U, 4'096U);
+        analyzeStereoSignalQuality(dopplerRecedingImpact, sampleRateHertz, 0U, 4'096U, true);
     if (!(stiffMetrics.spectralCentroidHertz > porousMetrics.spectralCentroidHertz * 1.15) ||
         !(dopplerHighMetrics.spectralCentroidHertz > dopplerLowMetrics.spectralCentroidHertz * 1.18) ||
-        stiffMetrics.maximumSingleBinEnergyRatio > 0.14 || stiffMetrics.lowBandEnergyRatio < 0.12 ||
+        stiffMetrics.maximumSingleBinEnergyRatio > 0.14 || stiffMetrics.highBandEnergyRatio < 0.06 ||
         stiffMetrics.spectralFlatness < 0.05) {
         std::fprintf(stderr,
                      "[FAIL] ProceduralAudio solid impact broadband/centroid gate (stiff=%.0fHz porous=%.0fHz "
-                     "dopplerHi=%.0fHz dopplerLo=%.0fHz maxBin=%.3f low=%.2f flat=%.3f)\n",
+                     "dopplerHi=%.0fHz dopplerLo=%.0fHz maxBin=%.3f high=%.2f flat=%.3f)\n",
                      stiffMetrics.spectralCentroidHertz, porousMetrics.spectralCentroidHertz,
                      dopplerHighMetrics.spectralCentroidHertz, dopplerLowMetrics.spectralCentroidHertz,
-                     stiffMetrics.maximumSingleBinEnergyRatio, stiffMetrics.lowBandEnergyRatio,
+                     stiffMetrics.maximumSingleBinEnergyRatio, stiffMetrics.highBandEnergyRatio,
                      stiffMetrics.spectralFlatness);
         return false;
+    }
+
+    // Realistic thrown hard stone on open hard stone plain (2.4 kg, solid basalt r=0.058 m, outdoors at 3 m,
+    // g=9.81 m/s^2): single primary contact + decoupled Newtonian multi-bounce & angular facet-wobble settle.
+    const std::size_t openStoneThrowFrames = (static_cast<std::size_t>(sampleRateHertz) * 12U) / 10U;
+    std::vector<float> openStoneThrowBuffer(openStoneThrowFrames * audioStereoChannelCount, 0.0f);
+    {
+        const SolidImpactEvent thrownStone{
+            .impactImpulseNewtonSeconds = 9.5,
+            .objectMassKilograms = 2.4,
+            .objectRadiusMeters = 0.058,
+            .densityKilogramsPerCubicMeter = 2'900.0,
+            .yieldStrengthPascals = 1.8e8,
+            .porosityFraction = 0.02,
+            .distanceMeters = 3.0,
+            .stereoPan = -0.10,
+            .dopplerPitchRatio = 1.0,
+            .eventSeed = 360U,
+        };
+        std::array<ScheduledSolidImpactEvent, 12U> earthBounceSchedule{};
+        std::array<ScheduledSolidImpactEvent, 12U> moonBounceSchedule{};
+        std::array<ScheduledSolidImpactEvent, 12U> softMudBounceSchedule{};
+        SolidImpactEvent softMudStone = thrownStone;
+        softMudStone.porosityFraction = 0.80;
+        softMudStone.yieldStrengthPascals = 3.0e4;
+        const std::size_t earthBounceCount =
+            generateRigidBodyBounceAndSettleSchedule(thrownStone, 9.81, earthBounceSchedule);
+        const std::size_t moonBounceCount =
+            generateRigidBodyBounceAndSettleSchedule(thrownStone, 1.62, moonBounceSchedule);
+        const std::size_t softMudBounceCount =
+            generateRigidBodyBounceAndSettleSchedule(softMudStone, 9.81, softMudBounceSchedule);
+        if (earthBounceCount < 4U || moonBounceCount < 4U || softMudBounceCount != 0U ||
+            earthBounceSchedule[0U].arrivalTimeOffsetSeconds < 0.14 ||
+            !(moonBounceSchedule[0U].arrivalTimeOffsetSeconds >
+              earthBounceSchedule[0U].arrivalTimeOffsetSeconds * 5.0)) {
+            std::fprintf(
+                stderr,
+                "[FAIL] ProceduralAudio rigid-body bounce schedule gate (earth=%zu moon=%zu mud=%zu t0=%.3fs)\n",
+                earthBounceCount, moonBounceCount, softMudBounceCount,
+                earthBounceSchedule[0U].arrivalTimeOffsetSeconds);
+            return false;
+        }
+
+        CompositeProceduralAudioState stoneThrowState{};
+        initializeCompositeProceduralAudioState(stoneThrowState, sampleRateHertz, 360U);
+        ProceduralAudioSceneParameters openPlainScene{};
+        triggerCompositeSolidImpactEvent(stoneThrowState, thrownStone, 1.0);
+        std::size_t cursorFrame = 0U;
+        for (std::size_t eventIndex = 0U; eventIndex < earthBounceCount; ++eventIndex) {
+            const auto targetFrame = std::min<std::size_t>(
+                static_cast<std::size_t>(earthBounceSchedule[eventIndex].arrivalTimeOffsetSeconds *
+                                         static_cast<double>(sampleRateHertz)),
+                openStoneThrowFrames);
+            if (targetFrame > cursorFrame) {
+                renderCompositeProceduralAudioBlock(
+                    stoneThrowState, openPlainScene,
+                    std::span<float>{openStoneThrowBuffer}.subspan(cursorFrame * 2U, (targetFrame - cursorFrame) * 2U),
+                    targetFrame - cursorFrame);
+                cursorFrame = targetFrame;
+            }
+            triggerCompositeSolidImpactEvent(stoneThrowState, earthBounceSchedule[eventIndex].impactEvent, 1.0);
+        }
+        if (cursorFrame < openStoneThrowFrames) {
+            renderCompositeProceduralAudioBlock(stoneThrowState, openPlainScene,
+                                                std::span<float>{openStoneThrowBuffer}.subspan(
+                                                    cursorFrame * 2U, (openStoneThrowFrames - cursorFrame) * 2U),
+                                                openStoneThrowFrames - cursorFrame);
+        }
+
+        const double crispCrackRootMeanSquare =
+            computeRootMeanSquareSlice(openStoneThrowBuffer, 0U, sampleRateHertz / 200U);
+        const double openFlightGapRootMeanSquare = computeRootMeanSquareSlice(
+            openStoneThrowBuffer, (sampleRateHertz * 7U) / 100U, (sampleRateHertz * 13U) / 100U);
+        const double postSettleSilenceRootMeanSquare =
+            computeRootMeanSquareSlice(openStoneThrowBuffer, (sampleRateHertz * 90U) / 100U, openStoneThrowFrames);
+        const SignalQualityMetrics stoneCrackMetrics =
+            analyzeStereoSignalQuality(openStoneThrowBuffer, sampleRateHertz, 0U, 2'048U, true);
+        if (!(crispCrackRootMeanSquare > openFlightGapRootMeanSquare * 12.0) ||
+            postSettleSilenceRootMeanSquare > 1.0e-4 || stoneCrackMetrics.highBandEnergyRatio < 0.15) {
+            std::fprintf(stderr,
+                         "[FAIL] ProceduralAudio open stone throw crispness gate (crack=%.5f gap=%.5f tail=%.6f "
+                         "high=%.2f)\n",
+                         crispCrackRootMeanSquare, openFlightGapRootMeanSquare, postSettleSilenceRootMeanSquare,
+                         stoneCrackMetrics.highBandEnergyRatio);
+            return false;
+        }
     }
 
     // Verify decoupled approximate ballistic sub-debris schedule scales inversely with planetary gravity (Moon vs
@@ -693,7 +784,7 @@ bool checkProceduralPhysicalAudio() {
     }
     maybeExportReferenceClip(referenceExportDirectory, "05_footsteps_dense_porous_wet.wav", footstepsBuffer,
                              sampleRateHertz);
-    maybeExportReferenceClip(referenceExportDirectory, "06_impact_modal_doppler.wav", dopplerApproachingImpact,
+    maybeExportReferenceClip(referenceExportDirectory, "06_impact_modal_doppler.wav", openStoneThrowBuffer,
                              sampleRateHertz);
 
     // 4. Atmospheric Shock Wave / Thunder (close 80 m crack vs distant 1400 m low-frequency rolling thunder)
