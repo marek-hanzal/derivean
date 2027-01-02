@@ -109,14 +109,21 @@ void solveImplicitPassThroughAdvection(const SurfaceFlowGraph& graph, const Surf
         const std::size_t begin = chunkIndex * parallelCellChunkSize;
         const std::size_t end = std::min(begin + parallelCellChunkSize, cellCount);
         world::CompensatedSum chunkBoundaryMass{};
+        world::CompensatedSum chunkBoundaryEnergy{};
         for (std::size_t cellIndex = begin; cellIndex < end; ++cellIndex) {
             const auto& cell = state.cells[cellIndex];
             const double nextVolume = workspace.nextMobileVolumesCubicMeters[cellIndex];
             const double boundaryVolume = workspace.boundaryVolumeFluxesCubicMeters[cellIndex];
             if (boundaryVolume > 0.0) {
-                world::accumulate(chunkBoundaryMass, cell.densityKilogramsPerCubicMeter * boundaryVolume);
+                const double inflowMass = cell.densityKilogramsPerCubicMeter * boundaryVolume;
+                const double inflowTemperatureKelvin =
+                    cell.boundaryTemperatureKelvin > 0.0 ? cell.boundaryTemperatureKelvin : cell.temperatureKelvin;
+                world::accumulate(chunkBoundaryMass, inflowMass);
+                world::accumulate(chunkBoundaryEnergy, inflowMass * computeCellSpecificInternalEnergyJoulesPerKilogram(
+                                                                        cell, inflowTemperatureKelvin));
             } else if (boundaryVolume < 0.0) {
                 world::accumulate(chunkBoundaryMass, solvedMassDensity[cellIndex] * boundaryVolume);
+                world::accumulate(chunkBoundaryEnergy, solvedEnergyDensity[cellIndex] * boundaryVolume);
             }
             workspace.nextMobileMassesKilograms[cellIndex] =
                 nextVolume > 0.0 ? (nextVolume * solvedMassDensity[cellIndex]) : 0.0;
@@ -124,6 +131,7 @@ void solveImplicitPassThroughAdvection(const SurfaceFlowGraph& graph, const Surf
                 nextVolume > 0.0 ? (nextVolume * solvedEnergyDensity[cellIndex]) : 0.0;
         }
         workspace.chunkPartialSums[chunkIndex] = world::combined(chunkBoundaryMass);
+        workspace.chunkSecondaryPartialSums[chunkIndex] = world::combined(chunkBoundaryEnergy);
     });
 }
 

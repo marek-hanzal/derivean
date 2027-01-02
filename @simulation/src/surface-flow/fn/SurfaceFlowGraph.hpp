@@ -1,6 +1,7 @@
 #pragma once
 
 #include "surface-flow/schema/SurfaceFlowGraph.hpp"
+#include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 
 #include <cstdint>
 #include <expected>
@@ -20,5 +21,9 @@ namespace derivean::simulation::surfaceFlow {
 [[nodiscard]] std::expected<SurfaceFlowGraph, std::string> buildRegularGridSurfaceFlowGraph(std::uint32_t widthCells,
                                                                                             std::uint32_t heightCells,
                                                                                             double cellSpacingMeters);
+
+// Constructs a spherical Voronoi finite-volume graph with prebuilt CSR adjacency and populated subdivision level.
+[[nodiscard]] std::expected<SurfaceFlowGraph, std::string> buildVoronoiSphereSurfaceFlowGraph(
+    const world::voronoiSphere::VoronoiSphereGrid& grid);
 
 } // namespace derivean::simulation::surfaceFlow

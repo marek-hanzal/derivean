@@ -5,7 +5,6 @@
 #include "history/service/CausalHistoryLedger.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
-#include "planet-columns/fn/PlanetColumnBalanceInternal.hpp"
 #include "planet-evolution/fn/QuasiStaticBedrockElevation.hpp"
 #include "planet-evolution/fn/RecordPlanetStepSummaries.hpp"
 #include "planet-evolution/schema/PlanetStepInputs.hpp"
@@ -44,105 +43,6 @@ namespace derivean::simulation::planetEvolution::detail {
         return *inputs.precomputedCommittedBalance;
     }
     return planetColumns::validateAndComputePlanetColumnBalance(committedColumns, inputs.workQueue);
-}
-
-// Verifies full-interval conservation closure directly between two already-validated PlanetColumnBalance snapshots
-// when executedSubstepCount > 1U so multi-substep runs never re-scan all columns and stratigraphy layers a second time.
-[[nodiscard]] inline std::expected<void, std::string> verifyFullIntervalBalanceFromSubstepEnd(
-    const planetColumns::PlanetColumnBalance& beforeBalance, const planetColumns::PlanetColumnBalance& afterBalance,
-    const planetColumns::PlanetColumns& afterColumns, double intervalDurationSeconds) {
-    const double planetRadiusMeters = std::max(afterColumns.parameters.referenceRadiusMeters, 1.0);
-    auto bolideDeltas =
-        planetColumns::detail::verifyBolideMassAndMomentumStep(beforeBalance, afterBalance, planetRadiusMeters);
-    if (!bolideDeltas) {
-        return std::unexpected(std::move(bolideDeltas.error()));
-    }
-    auto stepEscapedGas = planetColumns::detail::verifyConstituentMassStep(beforeBalance, afterBalance, *bolideDeltas);
-    if (!stepEscapedGas) {
-        return std::unexpected(std::move(stepEscapedGas.error()));
-    }
-    const auto deltaScalar = [](double beforeValue, double beforeComp, double afterValue, double afterComp) noexcept {
-        return planetColumns::computeCompensatedScalarDelta(beforeValue, beforeComp, afterValue, afterComp);
-    };
-    const auto& beforeBolide = beforeBalance.bolideLedger;
-    const auto& afterBolide = afterBalance.bolideLedger;
-    const double radiogenic = deltaScalar(
-        beforeBalance.cumulativeRadiogenicHeatJoules, beforeBalance.cumulativeRadiogenicHeatCompensationJoules,
-        afterBalance.cumulativeRadiogenicHeatJoules, afterBalance.cumulativeRadiogenicHeatCompensationJoules);
-    const double solar = deltaScalar(
-        beforeBalance.cumulativeSolarInputEnergyJoules, beforeBalance.cumulativeSolarInputEnergyCompensationJoules,
-        afterBalance.cumulativeSolarInputEnergyJoules, afterBalance.cumulativeSolarInputEnergyCompensationJoules);
-    const double incomingEnthalpy =
-        deltaScalar(beforeBolide.incomingEnthalpyJoules, beforeBolide.incomingEnthalpyCompensationJoules,
-                    afterBolide.incomingEnthalpyJoules, afterBolide.incomingEnthalpyCompensationJoules);
-    const double atmHeat = deltaScalar(
-        beforeBolide.atmosphericHeatingEnergyJoules, beforeBolide.atmosphericHeatingEnergyCompensationJoules,
-        afterBolide.atmosphericHeatingEnergyJoules, afterBolide.atmosphericHeatingEnergyCompensationJoules);
-    const double shockHeat =
-        deltaScalar(beforeBolide.shockThermalEnergyJoules, beforeBolide.shockThermalEnergyCompensationJoules,
-                    afterBolide.shockThermalEnergyJoules, afterBolide.shockThermalEnergyCompensationJoules);
-    const double seismic = deltaScalar(beforeBolide.seismicEnergyJoules, beforeBolide.seismicEnergyCompensationJoules,
-                                       afterBolide.seismicEnergyJoules, afterBolide.seismicEnergyCompensationJoules);
-    const double ejectaWork =
-        deltaScalar(beforeBolide.ejectaWorkEnergyJoules, beforeBolide.ejectaWorkEnergyCompensationJoules,
-                    afterBolide.ejectaWorkEnergyJoules, afterBolide.ejectaWorkEnergyCompensationJoules);
-    const double radiated = deltaScalar(
-        beforeBalance.cumulativeRadiatedEnergyJoules, beforeBalance.cumulativeRadiatedEnergyCompensationJoules,
-        afterBalance.cumulativeRadiatedEnergyJoules, afterBalance.cumulativeRadiatedEnergyCompensationJoules);
-    const double escapedAtmEnergy =
-        afterBalance.cumulativeEscapedAtmosphericEnergyJoules - beforeBalance.cumulativeEscapedAtmosphericEnergyJoules;
-    const double coreDelta =
-        deltaScalar(beforeBalance.coreInternalEnergyJoules, beforeBalance.coreInternalEnergyCompensationJoules,
-                    afterBalance.coreInternalEnergyJoules, afterBalance.coreInternalEnergyCompensationJoules);
-    const double mantleDelta =
-        deltaScalar(beforeBalance.mantleInternalEnergyJoules, beforeBalance.mantleInternalEnergyCompensationJoules,
-                    afterBalance.mantleInternalEnergyJoules, afterBalance.mantleInternalEnergyCompensationJoules);
-    const double crustDelta =
-        deltaScalar(beforeBalance.crustInternalEnergyJoules, beforeBalance.crustInternalEnergyCompensationJoules,
-                    afterBalance.crustInternalEnergyJoules, afterBalance.crustInternalEnergyCompensationJoules);
-    const double volatileDelta = afterBalance.volatileAndAtmosphereInternalEnergyJoules -
-                                 beforeBalance.volatileAndAtmosphereInternalEnergyJoules;
-
-    world::CompensatedSum actualSum{};
-    world::accumulate(actualSum, coreDelta);
-    world::accumulate(actualSum, mantleDelta);
-    world::accumulate(actualSum, crustDelta);
-    world::accumulate(actualSum, volatileDelta);
-    world::CompensatedSum expectedSum{};
-    world::accumulate(expectedSum, radiogenic);
-    world::accumulate(expectedSum, solar);
-    world::accumulate(expectedSum, incomingEnthalpy);
-    world::accumulate(expectedSum, atmHeat);
-    world::accumulate(expectedSum, shockHeat);
-    world::accumulate(expectedSum, seismic);
-    world::accumulate(expectedSum, ejectaWork);
-    world::accumulate(expectedSum, -radiated);
-    world::accumulate(expectedSum, -escapedAtmEnergy);
-    const double residual = std::abs(world::combined(actualSum) - world::combined(expectedSum));
-    const double mantleScale = std::max(
-        {std::abs(beforeBalance.mantleInternalEnergyJoules), std::abs(afterBalance.mantleInternalEnergyJoules), 1.0});
-    const double crustVolatileScale = std::max({std::abs(beforeBalance.crustInternalEnergyJoules),
-                                                std::abs(afterBalance.crustInternalEnergyJoules), 1.0}) +
-                                      std::max({std::abs(beforeBalance.volatileAndAtmosphereInternalEnergyJoules),
-                                                std::abs(afterBalance.volatileAndAtmosphereInternalEnergyJoules), 1.0});
-    const double exchangeScale = std::abs(radiogenic) + std::abs(solar) + std::abs(incomingEnthalpy) +
-                                 std::abs(atmHeat) + std::abs(shockHeat) + std::abs(seismic) + std::abs(ejectaWork) +
-                                 std::abs(radiated) + std::abs(escapedAtmEnergy);
-    const double basalPower =
-        std::max(beforeBalance.totalAbsoluteBasalHeatPowerWatts, afterBalance.totalAbsoluteBasalHeatPowerWatts);
-    const double basalExchange = (intervalDurationSeconds > 0.0) ? (basalPower * intervalDurationSeconds) : 0.0;
-    const double internalTransfer =
-        (crustDelta * mantleDelta < 0.0) ? std::min(std::abs(crustDelta), std::abs(mantleDelta)) : 0.0;
-    const double mantleDriver = std::max(radiogenic + std::max(0.0, -coreDelta) + shockHeat + incomingEnthalpy,
-                                         1.25 * basalExchange + std::max(0.0, coreDelta));
-    const double mantleTolerance =
-        std::max(std::min(1.0e-13 * mantleScale, mantleDriver), std::min(1.0e-15 * mantleScale, internalTransfer));
-    const double energyTolerance =
-        std::max(1.0e12, mantleTolerance + 1.0e-15 * crustVolatileScale + 2.0e-13 * exchangeScale);
-    if (residual > energyTolerance) {
-        return std::unexpected("Full-interval energy conservation violated across multi-substep advance");
-    }
-    return {};
 }
 
 [[nodiscard]] inline std::expected<void, std::string> completeSubstepFinalFlexureAndHydrosphere(

@@ -1,4 +1,4 @@
-// Cohesive paged history directory with copy-on-write sealed pages (347 lines): preserves lock-free atomic page
+// Cohesive paged history directory with copy-on-write sealed pages (354 lines): preserves lock-free atomic page
 // reads, O(1) sealed-page sharing across PlanetColumns snapshots, ASan tail poisoning, and exact detach-on-write.
 #pragma once
 
@@ -131,6 +131,8 @@ template <typename Record, std::size_t RecordsPerPage> class PagedHistoryPageDir
                     // Never poison a COW-shared sealed page still read by another immutable snapshot.
                     continue;
                 }
+                // Synchronize-with prior cross-thread shared_ptr releases before mutating or poisoning in place.
+                std::atomic_thread_fence(std::memory_order_acquire);
             }
             Record* pageRecords = loadPageRecords(pageIndex);
             Record* basePointer = pageRecords + slotBegin;
@@ -275,7 +277,12 @@ template <typename Record, std::size_t RecordsPerPage> class PagedHistoryPageDir
     }
 
     [[nodiscard]] bool detachPageForWrite(std::size_t pageIndex, std::size_t liveRecordCount) noexcept {
-        if (pageIndex >= pageOwners_.size() || pageOwners_[pageIndex].use_count() <= 1) {
+        if (pageIndex >= pageOwners_.size()) {
+            return true;
+        }
+        if (pageOwners_[pageIndex].use_count() <= 1) {
+            // Synchronize-with prior cross-thread shared_ptr releases before reusing or mutating the page in place.
+            std::atomic_thread_fence(std::memory_order_acquire);
             return true;
         }
         void* rawMemory = ::operator new(pageByteCount, std::align_val_t{pageAlignmentBytes}, std::nothrow);
@@ -300,8 +307,8 @@ template <typename Record, std::size_t RecordsPerPage> class PagedHistoryPageDir
         std::size_t offsetInBucket = 0U;
         decodePageDirectoryAddress(pageIndex, bucketIndex, offsetInBucket);
         auto* bucket = pageBuckets_[bucketIndex].load(std::memory_order_relaxed);
+        bucket[offsetInBucket].store(privatePage.get(), std::memory_order_release);
         pageOwners_[pageIndex] = std::move(privatePage);
-        bucket[offsetInBucket].store(pageOwners_[pageIndex].get(), std::memory_order_release);
         return true;
     }
 

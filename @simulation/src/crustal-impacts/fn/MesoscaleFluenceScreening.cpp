@@ -93,7 +93,11 @@ double computeSpeciesAtmosphericTransmissionOnProjectileRange(
     double entryAngleRadians, double projectileDensityKilogramsPerCubicMeter, double minimumDiameterMeters,
     double maximumDiameterMeters, double minimumTargetCraterDiameterMeters, double surfaceGravityMetersPerSecondSquared,
     double targetDensityKilogramsPerCubicMeter) noexcept {
-    if (!(maximumDiameterMeters > minimumDiameterMeters) || !(minimumDiameterMeters > 0.0)) {
+    if (!std::isfinite(maximumDiameterMeters) || !std::isfinite(minimumDiameterMeters) ||
+        !(maximumDiameterMeters > minimumDiameterMeters) || !(minimumDiameterMeters > 0.0) ||
+        !std::isfinite(nominalSpeedMetersPerSecond) ||
+        !(nominalSpeedMetersPerSecond > minimumCrateringSurfaceSpeedMetersPerSecond) ||
+        !std::isfinite(projectileDensityKilogramsPerCubicMeter) || !(projectileDensityKilogramsPerCubicMeter > 0.0)) {
         return 0.0;
     }
     const double totalCumulativeSpan = evaluateModernEarthNormalizedCumulativeRate(minimumDiameterMeters) -

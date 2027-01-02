@@ -13,6 +13,8 @@ namespace derivean::simulation::surfaceFlow::detail {
 struct SurfaceFlowAdvectionSummary {
     bool anyPassThroughCell = false;
     double boundaryMassFluxKilograms = 0.0;
+    double boundaryThermalEnergyFluxJoules = 0.0;
+    double initialTotalThermalEnergyJoules = 0.0;
 };
 
 void solveImplicitPassThroughAdvection(const SurfaceFlowGraph& graph, const SurfaceFlowState& state,

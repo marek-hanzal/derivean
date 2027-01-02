@@ -25,6 +25,11 @@ namespace derivean::simulation::planetColumns {
 [[nodiscard]] std::expected<PlanetColumnBalance, std::string> validateAndComputePlanetColumnBalance(
     const PlanetColumns& columns, core::WorkQueue* workQueue = nullptr);
 
+[[nodiscard]] std::expected<void, std::string> verifyPlanetColumnBalancePair(const PlanetColumnBalance& beforeBalance,
+                                                                             const PlanetColumnBalance& afterBalance,
+                                                                             const PlanetColumns& after,
+                                                                             double stepDurationSeconds = 0.0);
+
 [[nodiscard]] std::expected<void, std::string> verifyPlanetColumnStepFromBalance(
     const PlanetColumnBalance& beforeBalance, const PlanetColumns& after, core::WorkQueue* workQueue = nullptr,
     PlanetColumnBalance* outAfterBalance = nullptr, double stepDurationSeconds = 0.0);

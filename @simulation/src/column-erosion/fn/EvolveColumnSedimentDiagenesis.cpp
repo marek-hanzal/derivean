@@ -49,7 +49,7 @@ bool evolveColumnSedimentDiagenesis(planetColumns::PlanetColumns& columns, doubl
         dissolveSubmergedEvaporites ? std::exp(-std::min(durationSeconds / evaporiteDissolutionTimescaleSeconds, 80.0))
                                     : 1.0;
     const double compactionRelaxation =
-        1.0 - std::exp(-durationSeconds / columnStratigraphy::compactionMechanicalRelaxationTimescaleSeconds);
+        -std::expm1(-durationSeconds / columnStratigraphy::compactionMechanicalRelaxationTimescaleSeconds);
     const double gravity = std::max(columns.parameters.surfaceGravityMetersPerSecondSquared, 0.1);
     const bool hasActiveAtmosphere =
         columns.parameters.enableAtmosphere && columns.atmosphere.surfacePressurePascals > 0.0;

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "surface-flow/schema/SurfaceFlowState.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -30,6 +32,7 @@ struct SurfaceFlowWorkspace {
     std::vector<std::uint32_t> compressedNeighborCells;
     std::vector<double> compressedNeighborWeights;
     bool hasPreparedCompressedMatrix = false;
+    bool usedAlgebraicMultigrid = false;
 
     double initialMobileVolumeCubicMeters = 0.0;
     double initialTotalVolumeCubicMeters = 0.0;
@@ -60,6 +63,8 @@ struct SurfaceFlowWorkspace {
     std::vector<double> advectionMassDensityNext;
     std::vector<double> advectionEnergyDensityCurrent;
     std::vector<double> advectionEnergyDensityNext;
+    std::vector<SurfaceFlowCellState> rollbackCellsSnapshot;
+    std::vector<double> rollbackEdgeUnitDischargesSnapshot;
 };
 
 } // namespace derivean::simulation::surfaceFlow

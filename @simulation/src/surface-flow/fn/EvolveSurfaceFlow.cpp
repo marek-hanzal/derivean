@@ -1,5 +1,7 @@
 #include "surface-flow/fn/EvolveSurfaceFlow.hpp"
 
+#include "matter/fn/MaterialTotals.hpp"
+#include "surface-flow/constant/SurfaceFlowConstants.hpp"
 #include "surface-flow/fn/ApplySurfaceFlowFluxes.hpp"
 #include "surface-flow/fn/AssembleSurfaceFlowSystem.hpp"
 #include "surface-flow/fn/SolveSurfaceFlowLinearSystem.hpp"
@@ -61,6 +63,15 @@ std::expected<SurfaceFlowLedger, std::string> evolveSurfaceFlow(const SurfaceFlo
         return std::unexpected(std::move(linearIterations.error()));
     }
 
+    workspace.rollbackCellsSnapshot.assign(state.cells.begin(), state.cells.end());
+    workspace.rollbackEdgeUnitDischargesSnapshot.assign(state.edgeUnitDischargesSquareMetersPerSecond.begin(),
+                                                        state.edgeUnitDischargesSquareMetersPerSecond.end());
+    const auto restorePreStepState = [&]() noexcept {
+        std::ranges::copy(workspace.rollbackCellsSnapshot, state.cells.begin());
+        std::ranges::copy(workspace.rollbackEdgeUnitDischargesSnapshot,
+                          state.edgeUnitDischargesSquareMetersPerSecond.begin());
+    };
+
     const SurfaceFlowFluxSummary fluxSummary =
         applyLimitedSurfaceFlowFluxes(graph, state, stepDurationSeconds, configuration, workspace, workQueue);
     const SurfaceFlowThermalOutcome thermalOutcome =
@@ -79,7 +90,8 @@ std::expected<SurfaceFlowLedger, std::string> evolveSurfaceFlow(const SurfaceFlo
     const double relativeVolumeError = std::abs(volumeResidual) / volumeScale;
     if (!std::isfinite(relativeVolumeError) ||
         relativeVolumeError > configuration.volumeConservationRelativeTolerance) {
-        return std::unexpected(std::format("Surface-flow violated volume conservation (relError {:.3e} > {:.3e})",
+        restorePreStepState();
+        return std::unexpected(std::format("Surface-flow violated volume conservation (relativeError {:.3e} > {:.3e})",
                                            relativeVolumeError, configuration.volumeConservationRelativeTolerance));
     }
 
@@ -88,8 +100,38 @@ std::expected<SurfaceFlowLedger, std::string> evolveSurfaceFlow(const SurfaceFlo
                                        std::abs(thermalOutcome.boundaryMassFluxKilograms), 1.0});
     const double relativeMassError = std::abs(massResidual) / massScale;
     if (!std::isfinite(relativeMassError) || relativeMassError > configuration.volumeConservationRelativeTolerance) {
-        return std::unexpected(std::format("Surface-flow violated mass conservation (relError {:.3e} > {:.3e})",
+        restorePreStepState();
+        return std::unexpected(std::format("Surface-flow violated mass conservation (relativeError {:.3e} > {:.3e})",
                                            relativeMassError, configuration.volumeConservationRelativeTolerance));
+    }
+
+    world::CompensatedSum expectedThermalEnergyChangeSum{};
+    world::accumulate(expectedThermalEnergyChangeSum, fluxSummary.viscousDissipationEnergyJoules);
+    world::accumulate(expectedThermalEnergyChangeSum, thermalOutcome.absorbedSolarEnergyJoules);
+    world::accumulate(expectedThermalEnergyChangeSum, thermalOutcome.substrateConductionEnergyJoules);
+    world::accumulate(expectedThermalEnergyChangeSum, -thermalOutcome.radiatedEnergyJoules);
+    world::accumulate(expectedThermalEnergyChangeSum, thermalOutcome.boundaryThermalEnergyFluxJoules);
+    const double expectedThermalEnergyChange = world::combined(expectedThermalEnergyChangeSum);
+    const double actualThermalEnergyChange =
+        thermalOutcome.finalTotalThermalEnergyJoules - thermalOutcome.initialTotalThermalEnergyJoules;
+    const double thermalEnergyResidual = actualThermalEnergyChange - expectedThermalEnergyChange;
+    const double thermalEnergyScale = std::max({
+        std::abs(thermalOutcome.initialTotalThermalEnergyJoules),
+        std::abs(thermalOutcome.finalTotalThermalEnergyJoules),
+        std::abs(fluxSummary.viscousDissipationEnergyJoules),
+        std::abs(thermalOutcome.radiatedEnergyJoules),
+        std::abs(thermalOutcome.absorbedSolarEnergyJoules),
+        std::abs(thermalOutcome.substrateConductionEnergyJoules),
+        std::abs(thermalOutcome.boundaryThermalEnergyFluxJoules),
+        1.0,
+    });
+    const double relativeThermalEnergyError = std::abs(thermalEnergyResidual) / thermalEnergyScale;
+    if (!std::isfinite(relativeThermalEnergyError) ||
+        relativeThermalEnergyError > defaultPlanetEnergyBalanceRelativeTolerance) {
+        restorePreStepState();
+        return std::unexpected(
+            std::format("Surface-flow violated thermal energy conservation (relativeError {:.3e} > {:.3e})",
+                        relativeThermalEnergyError, defaultPlanetEnergyBalanceRelativeTolerance));
     }
 
     return SurfaceFlowLedger{

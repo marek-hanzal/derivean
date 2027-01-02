@@ -115,4 +115,29 @@ std::expected<SurfaceFlowGraph, std::string> buildRegularGridSurfaceFlowGraph(st
     return graph;
 }
 
+std::expected<SurfaceFlowGraph, std::string> buildVoronoiSphereSurfaceFlowGraph(
+    const world::voronoiSphere::VoronoiSphereGrid& grid) {
+    if (grid.totalCellCount == 0U || grid.cellAreasSquareMeters.size() != grid.totalCellCount || grid.edges.empty()) {
+        return std::unexpected("Spherical Voronoi surface-flow graph requires non-empty cell areas and dual edges");
+    }
+
+    SurfaceFlowGraph graph{};
+    graph.sphericalSubdivisionLevel = grid.subdivisionLevel;
+    graph.cellAreasSquareMeters = grid.cellAreasSquareMeters;
+    graph.edges.reserve(grid.edges.size());
+    for (const auto& edge : grid.edges) {
+        graph.edges.push_back(SurfaceFlowEdge{
+            .firstCellIndex = edge.firstCellIndex,
+            .secondCellIndex = edge.secondCellIndex,
+            .edgeLengthMeters = edge.edgeLengthMeters,
+            .centerDistanceMeters = edge.centerDistanceMeters,
+        });
+    }
+
+    if (auto built = buildSurfaceFlowAdjacency(graph); !built) {
+        return std::unexpected(std::move(built.error()));
+    }
+    return graph;
+}
+
 } // namespace derivean::simulation::surfaceFlow

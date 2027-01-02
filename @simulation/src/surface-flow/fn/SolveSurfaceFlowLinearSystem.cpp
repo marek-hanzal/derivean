@@ -19,6 +19,7 @@ std::expected<std::uint32_t, std::string> solveSurfaceFlowLinearSystem(
     double relativeTolerance, std::uint32_t maximumIterations, SurfaceFlowWorkspace& workspace,
     std::stop_token cancellation, core::WorkQueue* workQueue) {
     const std::size_t cellCount = graph.cellAreasSquareMeters.size();
+    workspace.usedAlgebraicMultigrid = false;
     if (cellCount == 0U || diagonalEntriesSquareMeters.size() != cellCount ||
         rightHandSideCubicMeters.size() != cellCount || edgeMatrixWeightsSquareMeters.size() != graph.edges.size()) {
         workspace.hasPreparedCompressedMatrix = false;
@@ -75,6 +76,7 @@ std::expected<std::uint32_t, std::string> solveSurfaceFlowLinearSystem(
 
     const bool useAlgebraicMultigrid = (graph.sphericalSubdivisionLevel >= 3U && maximumCouplingDominance > 0.90) ||
                                        (coupledCellCount >= 256U && maximumCouplingDominance > 0.999);
+    workspace.usedAlgebraicMultigrid = useAlgebraicMultigrid;
     if (useAlgebraicMultigrid) {
         return solveStiffSurfaceFlowWithAlgebraicMultigrid(
             diagonalEntriesSquareMeters, workspace.compressedRowOffsets, workspace.compressedNeighborCells,

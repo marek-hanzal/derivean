@@ -7,6 +7,7 @@
 #include "tidal-orbit/schema/TidalSpinRates.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <numeric>
 
 namespace derivean::simulation::astronomy::detail {
@@ -80,7 +81,10 @@ struct UpperSynchronousLock {
 // Solves the unique upper double-synchronous tidal lock root r_lock > r_peak where Omega_free(r) == n_moon(r).
 // Once reached, orbital recession halts (da/dt = 0) so total planar angular momentum stays strictly conserved.
 [[nodiscard]] inline UpperSynchronousLock findUpperSynchronousLock(const TidalSpinRates& rates) noexcept {
-    if (doubleDouble::compareDoubleDouble(rates.orbitalAngularMomentumScaleRadiansPerSecond, zeroDoubleDouble) <= 0 ||
+    if (!std::isfinite(rates.presentSiderealRadiansPerSecond.highPart) ||
+        !std::isfinite(rates.orbitalAngularMomentumScaleRadiansPerSecond.highPart) ||
+        !std::isfinite(rates.presentLunarRadiansPerSecond.highPart) ||
+        doubleDouble::compareDoubleDouble(rates.orbitalAngularMomentumScaleRadiansPerSecond, zeroDoubleDouble) <= 0 ||
         doubleDouble::compareDoubleDouble(rates.presentLunarRadiansPerSecond, zeroDoubleDouble) <= 0) {
         return {};
     }
@@ -88,7 +92,7 @@ struct UpperSynchronousLock {
         doubleDouble::computeSquareRootDoubleDouble(doubleDouble::divideDoubleDouble(
             doubleDouble::multiplyDoubleDouble(doubleDouble::makeDoubleDouble(3.0), rates.presentLunarRadiansPerSecond),
             rates.orbitalAngularMomentumScaleRadiansPerSecond)));
-    if (isSynchronousSpinRegime(rates, peakRoot)) {
+    if (!std::isfinite(peakRoot.highPart) || isSynchronousSpinRegime(rates, peakRoot)) {
         return {};
     }
     const double zeroFreeRoot =
@@ -96,8 +100,15 @@ struct UpperSynchronousLock {
                   doubleDouble::toDoubleValue(rates.orbitalAngularMomentumScaleRadiansPerSecond);
     auto upperBracket =
         doubleDouble::makeDoubleDouble(std::max(doubleDouble::toDoubleValue(peakRoot) * 1.5, zeroFreeRoot + 1.0));
-    while (!isSynchronousSpinRegime(rates, upperBracket)) {
+    constexpr int maximumUpperBracketDoublings = 128;
+    int doublingIteration = 0;
+    while (std::isfinite(upperBracket.highPart) && !isSynchronousSpinRegime(rates, upperBracket) &&
+           doublingIteration < maximumUpperBracketDoublings) {
         upperBracket = doubleDouble::multiplyDoubleDouble(upperBracket, doubleDouble::makeDoubleDouble(2.0));
+        ++doublingIteration;
+    }
+    if (!std::isfinite(upperBracket.highPart) || !isSynchronousSpinRegime(rates, upperBracket)) {
+        return {};
     }
     auto root = findSynchronousTransition(rates, peakRoot, upperBracket, false);
     // Polish to full 106-bit double-word accuracy so split intervals across the lock transition match to < 1e-15.
@@ -115,7 +126,11 @@ struct UpperSynchronousLock {
             doubleDouble::subtractDoubleDouble(root, doubleDouble::divideDoubleDouble(residual, derivative)), peakRoot,
             upperBracket);
     }
-    return {true, root, doubleDouble::computeIntegerPowerThirteenDoubleDouble(root)};
+    const auto lockPower = doubleDouble::computeIntegerPowerThirteenDoubleDouble(root);
+    if (!std::isfinite(root.highPart) || !std::isfinite(lockPower.highPart)) {
+        return {};
+    }
+    return {true, root, lockPower};
 }
 
 [[nodiscard]] inline doubleDouble::DoubleDoubleValue durationBeforeRoot(

@@ -67,6 +67,10 @@ void recoverCellTemperatureAndLiquidFraction(const SurfaceFlowCellState& cell,
                                              double specificInternalEnergyJoulesPerKilogram,
                                              double& temperatureKelvinOut, double& liquidMassFractionOut) noexcept;
 
+// Resolves the canonical temperature [K] of accretedBedThicknessMeters (falling back to substrate or lock temperature
+// when accretedBedTemperatureKelvin <= 0).
+[[nodiscard]] double resolveAccretedBedTemperatureKelvin(const SurfaceFlowCellState& cell) noexcept;
+
 // Safeguarded Newton-Raphson Backward-Euler energy balance for Stefan-Boltzmann radiation, solar absorption,
 // and substrate conduction on one surface-flow cell.
 [[nodiscard]] double solveImplicitCellTemperatureKelvin(const SurfaceFlowCellState& cell, double thermalMassKilograms,

@@ -25,17 +25,34 @@ SurfaceFlowAdvectionSummary advectSurfaceFlowMassAndThermalEnergy(const SurfaceF
     workspace.cellViscousHeatingJoules.resize(cellCount);
     workspace.advectionDiagonalVolumesCubicMeters.resize(cellCount);
     workspace.chunkPartialSums.resize(chunkCount);
+    workspace.chunkSecondaryPartialSums.resize(chunkCount);
+    workspace.chunkTertiaryPartialSums.resize(chunkCount);
     workspace.chunkFlags.resize(chunkCount);
     workspace.chunkMaximumValues.resize(chunkCount);
 
     dispatchSurfaceFlowChunks(cellCount, parallelCellChunkSize, workQueue, [&](std::size_t chunkIndex) {
         const std::size_t begin = chunkIndex * parallelCellChunkSize;
         const std::size_t end = std::min(begin + parallelCellChunkSize, cellCount);
+        world::CompensatedSum chunkInitialEnergy{};
         for (std::size_t cellIndex = begin; cellIndex < end; ++cellIndex) {
             const auto& cell = state.cells[cellIndex];
-            workspace.initialSpecificEnergiesJoulesPerKilogram[cellIndex] =
+            const double specificEnergy =
                 computeCellSpecificInternalEnergyJoulesPerKilogram(cell, cell.temperatureKelvin);
+            workspace.initialSpecificEnergiesJoulesPerKilogram[cellIndex] = specificEnergy;
+            const double area = graph.cellAreasSquareMeters[cellIndex];
+            double cellThermalEnergy = 0.0;
+            if (cell.mobileDepthMeters > 0.0) {
+                cellThermalEnergy +=
+                    cell.mobileDepthMeters * area * cell.densityKilogramsPerCubicMeter * specificEnergy;
+            }
+            if (cell.accretedBedThicknessMeters > 0.0) {
+                const double bedTemperatureKelvin = resolveAccretedBedTemperatureKelvin(cell);
+                cellThermalEnergy += cell.accretedBedThicknessMeters * area * cell.densityKilogramsPerCubicMeter *
+                                     computeCellSpecificInternalEnergyJoulesPerKilogram(cell, bedTemperatureKelvin);
+            }
+            world::accumulate(chunkInitialEnergy, cellThermalEnergy);
         }
+        workspace.chunkTertiaryPartialSums[chunkIndex] = world::combined(chunkInitialEnergy);
     });
 
     // Deterministic parallel cell-gather upwind advection and mass/energy reconstruction (1T == NT bit-exact).
@@ -50,6 +67,7 @@ SurfaceFlowAdvectionSummary advectSurfaceFlowMassAndThermalEnergy(const SurfaceF
         const std::size_t begin = chunkIndex * parallelCellChunkSize;
         const std::size_t end = std::min(begin + parallelCellChunkSize, cellCount);
         world::CompensatedSum chunkBoundaryMass{};
+        world::CompensatedSum chunkBoundaryEnergy{};
         bool chunkHasPassThrough = false;
         for (std::size_t cellIndex = begin; cellIndex < end; ++cellIndex) {
             const auto& cell = state.cells[cellIndex];
@@ -98,9 +116,14 @@ SurfaceFlowAdvectionSummary advectSurfaceFlowMassAndThermalEnergy(const SurfaceF
                 const double inflowMass = cell.densityKilogramsPerCubicMeter * boundaryInflowVolume;
                 const double inflowTemperatureKelvin =
                     cell.boundaryTemperatureKelvin > 0.0 ? cell.boundaryTemperatureKelvin : cell.temperatureKelvin;
-                totalInflowMass += inflowMass;
-                totalInflowEnergy +=
+                const double inflowEnergy =
                     inflowMass * computeCellSpecificInternalEnergyJoulesPerKilogram(cell, inflowTemperatureKelvin);
+                totalInflowMass += inflowMass;
+                totalInflowEnergy += inflowEnergy;
+                world::accumulate(chunkBoundaryEnergy, inflowEnergy);
+            } else if (boundaryOutflowVolume > 0.0) {
+                world::accumulate(chunkBoundaryEnergy, -cell.densityKilogramsPerCubicMeter * boundaryOutflowVolume *
+                                                           initialEnergiesData[cellIndex]);
             }
 
             if (!(nextVolume > 0.0)) {
@@ -115,6 +138,7 @@ SurfaceFlowAdvectionSummary advectSurfaceFlowMassAndThermalEnergy(const SurfaceF
             }
         }
         workspace.chunkPartialSums[chunkIndex] = world::combined(chunkBoundaryMass);
+        workspace.chunkSecondaryPartialSums[chunkIndex] = world::combined(chunkBoundaryEnergy);
         workspace.chunkFlags[chunkIndex] = chunkHasPassThrough ? 1U : 0U;
     });
 
@@ -139,12 +163,18 @@ SurfaceFlowAdvectionSummary advectSurfaceFlowMassAndThermalEnergy(const SurfaceF
     });
 
     world::CompensatedSum boundaryMassSum{};
+    world::CompensatedSum boundaryEnergySum{};
+    world::CompensatedSum initialEnergySum{};
     for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
         world::accumulate(boundaryMassSum, workspace.chunkPartialSums[chunkIndex]);
+        world::accumulate(boundaryEnergySum, workspace.chunkSecondaryPartialSums[chunkIndex]);
+        world::accumulate(initialEnergySum, workspace.chunkTertiaryPartialSums[chunkIndex]);
     }
     return SurfaceFlowAdvectionSummary{
         .anyPassThroughCell = anyPassThroughCell,
         .boundaryMassFluxKilograms = world::combined(boundaryMassSum),
+        .boundaryThermalEnergyFluxJoules = world::combined(boundaryEnergySum),
+        .initialTotalThermalEnergyJoules = world::combined(initialEnergySum),
     };
 }
 

@@ -33,8 +33,8 @@ namespace {
            percolationThreshold * (cell.liquidusTemperatureKelvin - cell.solidusTemperatureKelvin);
 }
 
-[[nodiscard]] double resolveAccretedBedTemperatureKelvin(const SurfaceFlowCellState& cell,
-                                                         double percolationThreshold) noexcept {
+[[nodiscard]] double resolveAccretedBedTemperatureKelvinWithThreshold(const SurfaceFlowCellState& cell,
+                                                                      double percolationThreshold) noexcept {
     if (std::isfinite(cell.accretedBedTemperatureKelvin) && cell.accretedBedTemperatureKelvin > 0.0) {
         return cell.accretedBedTemperatureKelvin;
     }
@@ -46,6 +46,11 @@ namespace {
 }
 
 } // namespace
+
+double resolveAccretedBedTemperatureKelvin(const SurfaceFlowCellState& cell) noexcept {
+    const double percolationThreshold = std::clamp(cell.meltPercolationThreshold, 1.0e-6, 0.999);
+    return resolveAccretedBedTemperatureKelvinWithThreshold(cell, percolationThreshold);
+}
 
 double evaluateCellLiquidFraction(double temperatureKelvin, double solidusKelvin, double liquidusKelvin) noexcept {
     return evaluateCellLiquidFractionInline(temperatureKelvin, solidusKelvin, liquidusKelvin);
@@ -110,7 +115,7 @@ double solveImplicitCellTemperatureKelvin(const SurfaceFlowCellState& cell, doub
     }
 
     double candidate = std::clamp(initialGuessKelvin, lowerTemperature, upperTemperature);
-    for (int iteration = 0; iteration < 32; ++iteration) {
+    for (int iteration = 0; iteration < 64; ++iteration) {
         const double value = residual(candidate);
         if (value < 0.0) {
             lowerTemperature = candidate;
@@ -118,7 +123,7 @@ double solveImplicitCellTemperatureKelvin(const SurfaceFlowCellState& cell, doub
             upperTemperature = candidate;
         }
         const double scale = std::max(std::abs(constantSourceEnergy), 1.0);
-        if (std::abs(value) <= 1.0e-12 * scale || (upperTemperature - lowerTemperature) <= 1.0e-10 * candidate) {
+        if (std::abs(value) <= 1.0e-12 * scale || (upperTemperature - lowerTemperature) <= 1.0e-13 * candidate) {
             break;
         }
         const double slope = derivative(candidate);
@@ -160,7 +165,8 @@ void applyConservativePhaseTransfer(SurfaceFlowCellState& cell, double areaSquar
             const double frozenSpecificEnergy =
                 computeCellSpecificInternalEnergyJoulesPerKilogram(cell, cell.temperatureKelvin);
             if (priorBedThickness > 0.0) {
-                const double priorBedTemperature = resolveAccretedBedTemperatureKelvin(cell, percolationThreshold);
+                const double priorBedTemperature =
+                    resolveAccretedBedTemperatureKelvinWithThreshold(cell, percolationThreshold);
                 const double priorBedSpecificEnergy =
                     computeCellSpecificInternalEnergyJoulesPerKilogram(cell, priorBedTemperature);
                 const double blendedBedSpecificEnergy =
@@ -194,7 +200,8 @@ void applyConservativePhaseTransfer(SurfaceFlowCellState& cell, double areaSquar
             computeCellSpecificInternalEnergyJoulesPerKilogram(cell, lockTemperatureKelvin);
         const double mobileSpecificEnergy =
             computeCellSpecificInternalEnergyJoulesPerKilogram(cell, cell.temperatureKelvin);
-        const double bedTemperatureKelvin = resolveAccretedBedTemperatureKelvin(cell, percolationThreshold);
+        const double bedTemperatureKelvin =
+            resolveAccretedBedTemperatureKelvinWithThreshold(cell, percolationThreshold);
         const double bedSpecificEnergy = computeCellSpecificInternalEnergyJoulesPerKilogram(cell, bedTemperatureKelvin);
 
         // Cap remelted bed thickness strictly by available superheat above percolation lockup so total enthalpy

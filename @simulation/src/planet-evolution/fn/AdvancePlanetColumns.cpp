@@ -225,7 +225,7 @@ std::expected<void, std::string> advancePlanetColumnsInto(const planetColumns::P
     // Enforce exact full-interval constituent mass, bolide KE/momentum partition, and internal energy closure.
     // When multiple substeps ran, the final substep already validated result.columns and computed substepStartBalance.
     if (executedSubstepCount > 1U) {
-        if (auto verified = detail::verifyFullIntervalBalanceFromSubstepEnd(
+        if (auto verified = planetColumns::verifyPlanetColumnBalancePair(
                 committedBalance, substepStartBalance, result.columns, interval.durationSeconds.toDouble());
             !verified) {
             return std::unexpected(std::move(verified.error()));

@@ -20,17 +20,14 @@
 #include <vector>
 
 namespace derivean::simulation::test {
-namespace {
 
-using namespace surfaceFlow;
-
-SurfaceFlowCellState makeSilicateLikeCell(double bedElevationMeters, double mobileDepthMeters,
-                                          double temperatureKelvin) {
+surfaceFlow::SurfaceFlowCellState makeSilicateLikeSurfaceFlowCell(double bedElevationMeters, double mobileDepthMeters,
+                                                                  double temperatureKelvin) {
     const auto& equation = thermodynamics::forsteriteEquationOfState;
     const double solidus = equation.solidus.referenceTemperatureKelvin;
     const double liquidus = equation.liquidus->referenceTemperatureKelvin;
     const double liquidFraction = std::clamp((temperatureKelvin - solidus) / (liquidus - solidus), 0.0, 1.0);
-    return SurfaceFlowCellState{
+    return surfaceFlow::SurfaceFlowCellState{
         .bedElevationMeters = bedElevationMeters,
         .mobileDepthMeters = mobileDepthMeters,
         .accretedBedThicknessMeters = 0.0,
@@ -49,6 +46,15 @@ SurfaceFlowCellState makeSilicateLikeCell(double bedElevationMeters, double mobi
         .surfaceAlbedo = equation.surfaceBondAlbedo,
         .gravityMetersPerSecondSquared = 9.81,
     };
+}
+
+namespace {
+
+using namespace surfaceFlow;
+
+SurfaceFlowCellState makeSilicateLikeCell(double bedElevationMeters, double mobileDepthMeters,
+                                          double temperatureKelvin) {
+    return makeSilicateLikeSurfaceFlowCell(bedElevationMeters, mobileDepthMeters, temperatureKelvin);
 }
 
 void checkGravityWaveSpeed(int& failures) {
@@ -958,6 +964,8 @@ void checkSemiImplicitThetaSchemeWavePreservation(int& failures) {
 
 } // namespace
 
+void runSurfaceFlowConservationAndMultigridChecks(int& failures);
+
 int runSurfaceFlowCoreTests() {
     int failures = 0;
     checkGravityWaveSpeed(failures);
@@ -970,6 +978,7 @@ int runSurfaceFlowCoreTests() {
     checkKnownImpulseAndMultiSubstepLedgerAggregation(failures);
     checkColdBedRemeltingHighCflAndThinFilmConservation(failures);
     checkSemiImplicitThetaSchemeWavePreservation(failures);
+    runSurfaceFlowConservationAndMultigridChecks(failures);
     return failures;
 }
 

@@ -99,6 +99,33 @@ SurfaceFlowFluxSummary applyLimitedSurfaceFlowFluxes(const SurfaceFlowGraph& gra
 
     detail::applySurfaceFlowPositivityLimiter(graph, state, workspace, workQueue);
 
+    workspace.chunkPartialSums.resize(cellChunkCount);
+    dispatchSurfaceFlowChunks(cellCount, parallelCellChunkSize, workQueue, [&](std::size_t chunkIndex) {
+        const std::size_t begin = chunkIndex * parallelCellChunkSize;
+        const std::size_t end = std::min(begin + parallelCellChunkSize, cellCount);
+        world::CompensatedSum chunkBoundaryFlux{};
+        for (std::size_t cellIndex = begin; cellIndex < end; ++cellIndex) {
+            const double area = graph.cellAreasSquareMeters[cellIndex];
+            double netFluxOut = 0.0;
+            const std::uint32_t incidenceBegin = graph.cellEdgeOffsets[cellIndex];
+            const std::uint32_t incidenceEnd = graph.cellEdgeOffsets[cellIndex + 1U];
+            for (std::uint32_t incidence = incidenceBegin; incidence < incidenceEnd; ++incidence) {
+                netFluxOut += static_cast<double>(graph.cellEdgeSigns[incidence]) *
+                              workspace.edgeVolumeFluxesCubicMeters[graph.cellEdgeIndices[incidence]];
+            }
+            const double boundaryFlux = workspace.boundaryVolumeFluxesCubicMeters[cellIndex];
+            world::accumulate(chunkBoundaryFlux, boundaryFlux);
+            workspace.nextMobileVolumesCubicMeters[cellIndex] =
+                std::max(0.0, state.cells[cellIndex].mobileDepthMeters * area - netFluxOut + boundaryFlux);
+        }
+        workspace.chunkPartialSums[chunkIndex] = world::combined(chunkBoundaryFlux);
+    });
+
+    world::CompensatedSum boundaryFluxSum{};
+    for (std::size_t chunkIndex = 0U; chunkIndex < cellChunkCount; ++chunkIndex) {
+        world::accumulate(boundaryFluxSum, workspace.chunkPartialSums[chunkIndex]);
+    }
+
     workspace.chunkPartialSums.resize(edgeChunkCount);
     workspace.chunkMaximumValues.resize(edgeChunkCount);
     const double safeMinimumDepth =
@@ -132,8 +159,10 @@ SurfaceFlowFluxSummary applyLimitedSurfaceFlowFluxes(const SurfaceFlowGraph& gra
             chunkMaximumDischarge = std::max(chunkMaximumDischarge, std::abs(finalDischarge));
 
             double heatingJoules = 0.0;
+            const bool hasRecipientMobileVolume = workspace.nextMobileVolumesCubicMeters[edge.firstCellIndex] > 0.0 ||
+                                                  workspace.nextMobileVolumesCubicMeters[edge.secondCellIndex] > 0.0;
             if (configuration.enableViscousHeating && workspace.edgeWetDepthsMeters[edgeIndex] > 0.0 &&
-                finalDischarge != 0.0) {
+                finalDischarge != 0.0 && hasRecipientMobileVolume) {
                 const double wetDepth = workspace.edgeWetDepthsMeters[edgeIndex];
                 const double effectiveDepth = std::max(wetDepth, safeMinimumDepth);
                 const double edgeDensity = workspace.edgeDensitiesKilogramsPerCubicMeter[edgeIndex];
@@ -173,33 +202,6 @@ SurfaceFlowFluxSummary applyLimitedSurfaceFlowFluxes(const SurfaceFlowGraph& gra
     for (std::size_t chunkIndex = 0U; chunkIndex < edgeChunkCount; ++chunkIndex) {
         maximumUnitDischarge = std::max(maximumUnitDischarge, workspace.chunkMaximumValues[chunkIndex]);
         world::accumulate(viscousEnergySum, workspace.chunkPartialSums[chunkIndex]);
-    }
-
-    workspace.chunkPartialSums.resize(cellChunkCount);
-    dispatchSurfaceFlowChunks(cellCount, parallelCellChunkSize, workQueue, [&](std::size_t chunkIndex) {
-        const std::size_t begin = chunkIndex * parallelCellChunkSize;
-        const std::size_t end = std::min(begin + parallelCellChunkSize, cellCount);
-        world::CompensatedSum chunkBoundaryFlux{};
-        for (std::size_t cellIndex = begin; cellIndex < end; ++cellIndex) {
-            const double area = graph.cellAreasSquareMeters[cellIndex];
-            double netFluxOut = 0.0;
-            const std::uint32_t incidenceBegin = graph.cellEdgeOffsets[cellIndex];
-            const std::uint32_t incidenceEnd = graph.cellEdgeOffsets[cellIndex + 1U];
-            for (std::uint32_t incidence = incidenceBegin; incidence < incidenceEnd; ++incidence) {
-                netFluxOut += static_cast<double>(graph.cellEdgeSigns[incidence]) *
-                              workspace.edgeVolumeFluxesCubicMeters[graph.cellEdgeIndices[incidence]];
-            }
-            const double boundaryFlux = workspace.boundaryVolumeFluxesCubicMeters[cellIndex];
-            world::accumulate(chunkBoundaryFlux, boundaryFlux);
-            workspace.nextMobileVolumesCubicMeters[cellIndex] =
-                std::max(0.0, state.cells[cellIndex].mobileDepthMeters * area - netFluxOut + boundaryFlux);
-        }
-        workspace.chunkPartialSums[chunkIndex] = world::combined(chunkBoundaryFlux);
-    });
-
-    world::CompensatedSum boundaryFluxSum{};
-    for (std::size_t chunkIndex = 0U; chunkIndex < cellChunkCount; ++chunkIndex) {
-        world::accumulate(boundaryFluxSum, workspace.chunkPartialSums[chunkIndex]);
     }
 
     return SurfaceFlowFluxSummary{

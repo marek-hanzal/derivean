@@ -51,9 +51,8 @@ struct HorizonCementationPrecipitationDelta {
     if (!(cementationAdvance > 0.0) || !(remainingUncemented > 1.0e-6)) {
         return delta;
     }
-    const double soluteRetention =
-        std::exp(-cementationSoluteDepletionFraction * (cementationAdvance / remainingUncemented));
-    const double precipitationFraction = std::clamp(1.0 - soluteRetention, 0.0, 1.0);
+    const double precipitationFraction = std::clamp(
+        -std::expm1(-cementationSoluteDepletionFraction * (cementationAdvance / remainingUncemented)), 0.0, 1.0);
     if (!(precipitationFraction > 0.0)) {
         return delta;
     }

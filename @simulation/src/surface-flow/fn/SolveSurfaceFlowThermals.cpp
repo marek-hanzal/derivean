@@ -20,6 +20,23 @@ namespace {
     return squared * squared;
 }
 
+void accumulateCellSurfaceThermalFluxes(const SurfaceFlowCellState& cell, double areaStepSquareMeterSeconds,
+                                        double spaceTemperatureFourthKelvinFourth,
+                                        world::CompensatedSum& radiatedEnergyOut, world::CompensatedSum& solarEnergyOut,
+                                        world::CompensatedSum& conductionEnergyOut) noexcept {
+    constexpr double stefanBoltzmann = material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth;
+    world::accumulate(radiatedEnergyOut,
+                      std::max(0.0, cell.surfaceEmissivity) * stefanBoltzmann *
+                          (fourthPower(cell.temperatureKelvin) - spaceTemperatureFourthKelvinFourth) *
+                          areaStepSquareMeterSeconds);
+    world::accumulate(solarEnergyOut, (1.0 - std::clamp(cell.surfaceAlbedo, 0.0, 1.0)) *
+                                          std::max(0.0, cell.solarIrradianceWattsPerSquareMeter) *
+                                          areaStepSquareMeterSeconds);
+    world::accumulate(conductionEnergyOut, std::max(0.0, cell.substrateConductanceWattsPerSquareMeterKelvin) *
+                                               (cell.substrateTemperatureKelvin - cell.temperatureKelvin) *
+                                               areaStepSquareMeterSeconds);
+}
+
 } // namespace
 
 SurfaceFlowThermalOutcome evolveSurfaceFlowThermalsAndPhase(const SurfaceFlowGraph& graph, SurfaceFlowState& state,
@@ -33,7 +50,6 @@ SurfaceFlowThermalOutcome evolveSurfaceFlowThermalsAndPhase(const SurfaceFlowGra
         detail::advectSurfaceFlowMassAndThermalEnergy(graph, state, workspace, workQueue);
 
     const double spaceTemperatureFourth = fourthPower(configuration.spaceTemperatureKelvin);
-    constexpr double stefanBoltzmann = material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth;
     std::vector<SurfaceFlowThermalOutcome> chunkOutcomes(chunkCount);
     const auto* edgesData = graph.edges.data();
     const auto* offsetsData = graph.cellEdgeOffsets.data();
@@ -54,6 +70,7 @@ SurfaceFlowThermalOutcome evolveSurfaceFlowThermalsAndPhase(const SurfaceFlowGra
         world::CompensatedSum chunkFinalMobileVolume{};
         world::CompensatedSum chunkFinalTotalVolume{};
         world::CompensatedSum chunkFinalTotalMass{};
+        world::CompensatedSum chunkFinalTotalThermalEnergy{};
 
         for (std::size_t cellIndex = begin; cellIndex < end; ++cellIndex) {
             auto& cell = state.cells[cellIndex];
@@ -61,9 +78,15 @@ SurfaceFlowThermalOutcome evolveSurfaceFlowThermalsAndPhase(const SurfaceFlowGra
             const double nextMass = nextMassesData[cellIndex];
             const double nextVolume = nextVolumesData[cellIndex];
 
+            if (cell.accretedBedThicknessMeters > 0.0 && !(cell.accretedBedTemperatureKelvin > 0.0)) {
+                cell.accretedBedTemperatureKelvin = resolveAccretedBedTemperatureKelvin(cell);
+            }
+
             // Mass-weighted viscous dissipation cell-gather over incident edges (reads only immutable pre-phase state).
+            // Weight strictly by positive nextMass so thin wetting fronts below wettingThresholdMeters absorb their
+            // full logged viscous heating without dropping ledger energy or leaving temperature stale.
             double cellViscousHeat = 0.0;
-            const double selfMass = (nextVolume / area) > configuration.wettingThresholdMeters ? nextMass : 0.0;
+            const double selfMass = nextMass > 0.0 ? nextMass : 0.0;
             const std::uint32_t incidenceBegin = offsetsData[cellIndex];
             const std::uint32_t incidenceEnd = offsetsData[cellIndex + 1U];
             for (std::uint32_t incidence = incidenceBegin; incidence < incidenceEnd; ++incidence) {
@@ -76,10 +99,7 @@ SurfaceFlowThermalOutcome evolveSurfaceFlowThermalsAndPhase(const SurfaceFlowGra
                 const std::uint32_t otherCell = edge.firstCellIndex == static_cast<std::uint32_t>(cellIndex)
                                                     ? edge.secondCellIndex
                                                     : edge.firstCellIndex;
-                const double otherMass =
-                    (nextVolumesData[otherCell] / cellAreasData[otherCell]) > configuration.wettingThresholdMeters
-                        ? nextMassesData[otherCell]
-                        : 0.0;
+                const double otherMass = nextMassesData[otherCell] > 0.0 ? nextMassesData[otherCell] : 0.0;
                 const double combinedMass = selfMass + otherMass;
                 if (combinedMass > 0.0) {
                     cellViscousHeat += viscousHeat * (selfMass / combinedMass);
@@ -87,7 +107,7 @@ SurfaceFlowThermalOutcome evolveSurfaceFlowThermalsAndPhase(const SurfaceFlowGra
             }
             workspace.cellViscousHeatingJoules[cellIndex] = cellViscousHeat;
 
-            if (cell.mobileDepthMeters > configuration.wettingThresholdMeters && nextMass > 0.0) {
+            if (nextVolume > 0.0 && nextMass > 0.0) {
                 const bool unchangedThermalParcel =
                     !advectionSummary.anyPassThroughCell && !(workspace.cellInflowMassesKilograms[cellIndex] > 0.0) &&
                     !(workspace.boundaryVolumeFluxesCubicMeters[cellIndex] > 0.0) && !(cellViscousHeat > 0.0);
@@ -109,27 +129,18 @@ SurfaceFlowThermalOutcome evolveSurfaceFlowThermalsAndPhase(const SurfaceFlowGra
                         configuration.spaceTemperatureKelvin, advectedTemperature);
                     cell.liquidMassFraction = evaluateCellLiquidFraction(
                         cell.temperatureKelvin, cell.solidusTemperatureKelvin, cell.liquidusTemperatureKelvin);
-                    const double areaStep = area * stepDurationSeconds;
-                    world::accumulate(chunkRadiated,
-                                      std::max(0.0, cell.surfaceEmissivity) * stefanBoltzmann *
-                                          (fourthPower(cell.temperatureKelvin) - spaceTemperatureFourth) * areaStep);
-                    world::accumulate(chunkSolar, (1.0 - std::clamp(cell.surfaceAlbedo, 0.0, 1.0)) *
-                                                      std::max(0.0, cell.solarIrradianceWattsPerSquareMeter) *
-                                                      areaStep);
-                    world::accumulate(chunkConduction,
-                                      std::max(0.0, cell.substrateConductanceWattsPerSquareMeterKelvin) *
-                                          (cell.substrateTemperatureKelvin - cell.temperatureKelvin) * areaStep);
+                    accumulateCellSurfaceThermalFluxes(cell, area * stepDurationSeconds, spaceTemperatureFourth,
+                                                       chunkRadiated, chunkSolar, chunkConduction);
                 } else {
                     cell.temperatureKelvin = advectedTemperature;
                     cell.liquidMassFraction = advectedLiquid;
                 }
             } else if (configuration.enableThermalEvolution &&
                        (configuration.coolDryBedSurface || cell.accretedBedThicknessMeters > 0.0)) {
+                const bool hasAccretedBed = cell.accretedBedThicknessMeters > 0.0;
                 const double bedStartTemperature =
-                    (cell.accretedBedThicknessMeters > 0.0 && cell.accretedBedTemperatureKelvin > 0.0)
-                        ? cell.accretedBedTemperatureKelvin
-                        : cell.temperatureKelvin;
-                const double thermalLayerThickness = cell.accretedBedThicknessMeters > 0.0
+                    hasAccretedBed ? resolveAccretedBedTemperatureKelvin(cell) : cell.temperatureKelvin;
+                const double thermalLayerThickness = hasAccretedBed
                                                          ? cell.accretedBedThicknessMeters
                                                          : (configuration.minimumSurfaceThermalSkinMeters > 0.0
                                                                 ? configuration.minimumSurfaceThermalSkinMeters
@@ -142,8 +153,10 @@ SurfaceFlowThermalOutcome evolveSurfaceFlowThermalsAndPhase(const SurfaceFlowGra
                     configuration.spaceTemperatureKelvin, bedStartTemperature);
                 cell.liquidMassFraction = evaluateCellLiquidFraction(
                     cell.temperatureKelvin, cell.solidusTemperatureKelvin, cell.liquidusTemperatureKelvin);
-                if (cell.accretedBedThicknessMeters > 0.0) {
+                if (hasAccretedBed) {
                     cell.accretedBedTemperatureKelvin = cell.temperatureKelvin;
+                    accumulateCellSurfaceThermalFluxes(cell, area * stepDurationSeconds, spaceTemperatureFourth,
+                                                       chunkRadiated, chunkSolar, chunkConduction);
                 }
             }
 
@@ -157,6 +170,18 @@ SurfaceFlowThermalOutcome evolveSurfaceFlowThermalsAndPhase(const SurfaceFlowGra
             world::accumulate(chunkFinalMobileVolume, cell.mobileDepthMeters * area);
             world::accumulate(chunkFinalTotalVolume, finalTotalVolume);
             world::accumulate(chunkFinalTotalMass, finalTotalVolume * cell.densityKilogramsPerCubicMeter);
+            double finalCellThermalEnergy = 0.0;
+            if (cell.mobileDepthMeters > 0.0) {
+                finalCellThermalEnergy +=
+                    cell.mobileDepthMeters * area * cell.densityKilogramsPerCubicMeter *
+                    computeCellSpecificInternalEnergyJoulesPerKilogram(cell, cell.temperatureKelvin);
+            }
+            if (cell.accretedBedThicknessMeters > 0.0) {
+                const double finalBedTemperature = resolveAccretedBedTemperatureKelvin(cell);
+                finalCellThermalEnergy += cell.accretedBedThicknessMeters * area * cell.densityKilogramsPerCubicMeter *
+                                          computeCellSpecificInternalEnergyJoulesPerKilogram(cell, finalBedTemperature);
+            }
+            world::accumulate(chunkFinalTotalThermalEnergy, finalCellThermalEnergy);
         }
 
         chunkOutcomes[chunkIndex] = SurfaceFlowThermalOutcome{
@@ -164,6 +189,7 @@ SurfaceFlowThermalOutcome evolveSurfaceFlowThermalsAndPhase(const SurfaceFlowGra
             .absorbedSolarEnergyJoules = world::combined(chunkSolar),
             .substrateConductionEnergyJoules = world::combined(chunkConduction),
             .netSolidifiedVolumeCubicMeters = world::combined(chunkSolidified),
+            .finalTotalThermalEnergyJoules = world::combined(chunkFinalTotalThermalEnergy),
             .finalMobileVolumeCubicMeters = world::combined(chunkFinalMobileVolume),
             .finalTotalVolumeCubicMeters = world::combined(chunkFinalTotalVolume),
             .finalTotalMassKilograms = world::combined(chunkFinalTotalMass),
@@ -172,6 +198,7 @@ SurfaceFlowThermalOutcome evolveSurfaceFlowThermalsAndPhase(const SurfaceFlowGra
 
     world::CompensatedSum totalRadiated{}, totalSolar{}, totalConduction{}, totalSolidified{};
     world::CompensatedSum totalFinalMobileVolume{}, totalFinalTotalVolume{}, totalFinalTotalMass{};
+    world::CompensatedSum totalFinalThermalEnergy{};
     for (const auto& outcome : chunkOutcomes) {
         world::accumulate(totalRadiated, outcome.radiatedEnergyJoules);
         world::accumulate(totalSolar, outcome.absorbedSolarEnergyJoules);
@@ -180,6 +207,7 @@ SurfaceFlowThermalOutcome evolveSurfaceFlowThermalsAndPhase(const SurfaceFlowGra
         world::accumulate(totalFinalMobileVolume, outcome.finalMobileVolumeCubicMeters);
         world::accumulate(totalFinalTotalVolume, outcome.finalTotalVolumeCubicMeters);
         world::accumulate(totalFinalTotalMass, outcome.finalTotalMassKilograms);
+        world::accumulate(totalFinalThermalEnergy, outcome.finalTotalThermalEnergyJoules);
     }
     return SurfaceFlowThermalOutcome{
         .radiatedEnergyJoules = world::combined(totalRadiated),
@@ -187,6 +215,9 @@ SurfaceFlowThermalOutcome evolveSurfaceFlowThermalsAndPhase(const SurfaceFlowGra
         .substrateConductionEnergyJoules = world::combined(totalConduction),
         .netSolidifiedVolumeCubicMeters = world::combined(totalSolidified),
         .boundaryMassFluxKilograms = advectionSummary.boundaryMassFluxKilograms,
+        .boundaryThermalEnergyFluxJoules = advectionSummary.boundaryThermalEnergyFluxJoules,
+        .initialTotalThermalEnergyJoules = advectionSummary.initialTotalThermalEnergyJoules,
+        .finalTotalThermalEnergyJoules = world::combined(totalFinalThermalEnergy),
         .finalMobileVolumeCubicMeters = world::combined(totalFinalMobileVolume),
         .finalTotalVolumeCubicMeters = world::combined(totalFinalTotalVolume),
         .finalTotalMassKilograms = world::combined(totalFinalTotalMass),

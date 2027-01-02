@@ -71,7 +71,7 @@ SingleColumnDiagenesisOutput evolveSingleColumnStratigraphyDiagenesis(
     const double compactionRelaxation =
         precomputedCompactionRelaxation >= 0.0
             ? precomputedCompactionRelaxation
-            : (1.0 - std::exp(-durationSeconds / compactionMechanicalRelaxationTimescaleSeconds));
+            : (-std::expm1(-durationSeconds / compactionMechanicalRelaxationTimescaleSeconds));
 
     // Walk bottom-up (Moho 0 -> surface activeUnitCount - 1) so compaction-expelled pore fluid and dissolved solutes
     // migrate upward through overlying pore space before emerging conservatively into planetary surface reservoirs.
@@ -99,7 +99,7 @@ SingleColumnDiagenesisOutput evolveSingleColumnStratigraphyDiagenesis(
         const double cementationRate = quartzCementationReferenceRatePerSecond * std::exp(arrheniusExponent) *
                                        (1.0 + reactiveSoluteCementationAccelerationGain * soluteActivity);
         const double remainingUncemented = std::max(0.0, 1.0 - cementation);
-        const double cementationAdvance = remainingUncemented * (1.0 - std::exp(-cementationRate * durationSeconds));
+        const double cementationAdvance = remainingUncemented * (-std::expm1(-cementationRate * durationSeconds));
         double updatedCementation = std::clamp(cementation + cementationAdvance, 0.0, 1.0);
         const auto precipitation =
             detail::precipitateReactivePoreSolutesDuringCementation(unit, cementationAdvance, remainingUncemented);
@@ -121,8 +121,8 @@ SingleColumnDiagenesisOutput evolveSingleColumnStratigraphyDiagenesis(
                        0.0, static_cast<double>(maximumStratigraphicPorosityFraction));
         double updatedPorosity = static_cast<double>(unit.porosityFraction);
         if (updatedPorosity > equilibriumPorosity) {
-            updatedPorosity =
-                equilibriumPorosity + (updatedPorosity - equilibriumPorosity) * (1.0 - compactionRelaxation);
+            updatedPorosity = std::max(equilibriumPorosity, updatedPorosity - (updatedPorosity - equilibriumPorosity) *
+                                                                                  compactionRelaxation);
         }
 
         // 3. Greenschist-facies metamorphic recrystallization: shrinks clastic sub-partitions back to crystalline rock

@@ -1,4 +1,4 @@
-// Cohesive CPU test registry and group selector (266 lines): keeps every check assigned to its group exactly once.
+// Cohesive CPU test registry and group selector (268 lines): keeps every check assigned to its group exactly once.
 #include "SimulationTestSupport.hpp"
 
 #include <algorithm>
@@ -57,6 +57,7 @@ int runOceanWindWaveCoreTests();
 int runOceanWindWaveIntegrationTests();
 int runOperatorSplittingAndFlexureLifecycleCoreTests();
 int runOperatorSplittingAndFlexureLifecycleIntegrationTests();
+int runPlanetBalanceAndScreeningTests();
 int runPlanetChronologyTests();
 int runPlanetColumnsCoreTests();
 int runPlanetColumnsSecularTests();
@@ -140,6 +141,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "operatorSplittingAndFlexureLifecycle",
      .core = runOperatorSplittingAndFlexureLifecycleCoreTests,
      .integration = runOperatorSplittingAndFlexureLifecycleIntegrationTests},
+    {.name = "planetBalanceAndScreening", .core = runPlanetBalanceAndScreeningTests},
     {.name = "planetChronology", .core = runPlanetChronologyTests},
     {.name = "planetColumns", .core = runPlanetColumnsCoreTests},
     {.name = "planetColumnsSecular", .integration = runPlanetColumnsSecularTests, .explicitOnly = true},

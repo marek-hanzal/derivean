@@ -1,4 +1,4 @@
-// Cohesive planetary step conservation verifier (264 lines): validates constituent mass, bolide momentum/energy
+// Cohesive planetary step conservation verifier (269 lines): validates constituent mass, bolide momentum/energy
 // partitioning, and compensated activity-aware internal energy conservation with physically derived basal-flux bounds.
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 
@@ -218,16 +218,9 @@ namespace {
 
 } // namespace
 
-std::expected<void, std::string> verifyPlanetColumnStepFromBalance(const PlanetColumnBalance& beforeBalance,
-                                                                   const PlanetColumns& after,
-                                                                   core::WorkQueue* workQueue,
-                                                                   PlanetColumnBalance* outAfterBalance,
-                                                                   double stepDurationSeconds) {
-    auto validatedBalance = validateAndComputePlanetColumnBalance(after, workQueue);
-    if (!validatedBalance) {
-        return std::unexpected(std::move(validatedBalance.error()));
-    }
-    const auto& afterBalance = *validatedBalance;
+std::expected<void, std::string> verifyPlanetColumnBalancePair(const PlanetColumnBalance& beforeBalance,
+                                                               const PlanetColumnBalance& afterBalance,
+                                                               const PlanetColumns& after, double stepDurationSeconds) {
     const double planetRadiusMeters = std::max(after.parameters.referenceRadiusMeters, 1.0);
 
     auto bolideDeltas = detail::verifyBolideMassAndMomentumStep(beforeBalance, afterBalance, planetRadiusMeters);
@@ -238,11 +231,23 @@ std::expected<void, std::string> verifyPlanetColumnStepFromBalance(const PlanetC
     if (!stepEscapedGasConstituents) {
         return std::unexpected(std::move(stepEscapedGasConstituents.error()));
     }
-    if (auto energyVerified =
-            verifyPlanetColumnEnergyBudget(beforeBalance, afterBalance, after, *bolideDeltas,
-                                           *stepEscapedGasConstituents, planetRadiusMeters, stepDurationSeconds);
-        !energyVerified) {
-        return energyVerified;
+    return verifyPlanetColumnEnergyBudget(beforeBalance, afterBalance, after, *bolideDeltas,
+                                          *stepEscapedGasConstituents, planetRadiusMeters, stepDurationSeconds);
+}
+
+std::expected<void, std::string> verifyPlanetColumnStepFromBalance(const PlanetColumnBalance& beforeBalance,
+                                                                   const PlanetColumns& after,
+                                                                   core::WorkQueue* workQueue,
+                                                                   PlanetColumnBalance* outAfterBalance,
+                                                                   double stepDurationSeconds) {
+    auto validatedBalance = validateAndComputePlanetColumnBalance(after, workQueue);
+    if (!validatedBalance) {
+        return std::unexpected(std::move(validatedBalance.error()));
+    }
+    const auto& afterBalance = *validatedBalance;
+    if (auto verified = verifyPlanetColumnBalancePair(beforeBalance, afterBalance, after, stepDurationSeconds);
+        !verified) {
+        return verified;
     }
     if (outAfterBalance != nullptr) {
         *outAfterBalance = afterBalance;

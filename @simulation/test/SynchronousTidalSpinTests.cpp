@@ -5,8 +5,10 @@
 #include "astronomy/schema/PlanetaryOrbitConfiguration.hpp"
 #include "chronology/constant/JulianTime.hpp"
 #include "tidal-orbit/fn/EvaluateTidalDissipation.hpp"
+#include "tidal-orbit/fn/TidalSpinBranchMath.hpp"
 
 #include <cmath>
+#include <limits>
 #include <numbers>
 
 namespace derivean::simulation::test {
@@ -162,6 +164,36 @@ int runSynchronousTidalSpinTests() {
                           floorRate * floorEndAge / 2.0, unclampedExpected * 2.0e-14, "rad");
     requireSimulationNear(failureCount, "After leaving the distance floor", unclampedState.integratedSpinAngleRadians,
                           unclampedExpected, unclampedExpected * 2.0e-14, "rad");
+
+    // 4. Degenerate and extreme TidalSpinRates terminate cleanly without hanging or returning non-finite locks.
+    {
+        const double quietNotANumber = std::numeric_limits<double>::quiet_NaN();
+        const double positiveInfinity = std::numeric_limits<double>::infinity();
+        const astronomy::TidalSpinRates degenerateCases[]{
+            {doubleDouble::makeDoubleDouble(1.0e-4), doubleDouble::makeDoubleDouble(0.0),
+             doubleDouble::makeDoubleDouble(1.0e-6)},
+            {doubleDouble::makeDoubleDouble(1.0e-4), doubleDouble::makeDoubleDouble(1.0e-5),
+             doubleDouble::makeDoubleDouble(0.0)},
+            {doubleDouble::makeDoubleDouble(quietNotANumber), doubleDouble::makeDoubleDouble(1.0e-5),
+             doubleDouble::makeDoubleDouble(1.0e-6)},
+            {doubleDouble::makeDoubleDouble(positiveInfinity), doubleDouble::makeDoubleDouble(1.0e-5),
+             doubleDouble::makeDoubleDouble(1.0e-6)},
+            {doubleDouble::makeDoubleDouble(1.0e305), doubleDouble::makeDoubleDouble(1.0e-20),
+             doubleDouble::makeDoubleDouble(1.0e-5)},
+            {doubleDouble::makeDoubleDouble(1.0e150), doubleDouble::makeDoubleDouble(1.0),
+             doubleDouble::makeDoubleDouble(1.0e-10)},
+        };
+        bool allDegenerateReturnedNoLock = true;
+        for (const auto& rates : degenerateCases) {
+            const auto lock = astronomy::detail::findUpperSynchronousLock(rates);
+            if (lock.exists) {
+                allDegenerateReturnedNoLock = false;
+            }
+        }
+        requireSimulationCondition(
+            failureCount, allDegenerateReturnedNoLock,
+            "findUpperSynchronousLock terminates cleanly and returns empty lock on degenerate or extreme rates");
+    }
 
     return failureCount;
 }

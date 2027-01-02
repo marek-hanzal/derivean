@@ -188,11 +188,60 @@ void checkThermalBlanketingAndBurialCompactionDewatering(int& failures) {
         "dewatering closure (< 1e-15), and accelerates cementation with reactive solutes");
 }
 
+void checkShortStepDiagenesisNoCatastrophicCancellation(int& failures) {
+    columnStratigraphy::ColumnStratigraphyState state{};
+    columnStratigraphy::initializeColumnStratigraphyState(state, 1U, 2U);
+    const double clasticMassPerArea = 2'000.0 * columnStratigraphy::fineClasticGrainDensityKilogramsPerCubicMeter;
+    const double equilibriumSilicaFraction =
+        columnStratigraphy::aqueousPoreSoluteTable[columnStratigraphy::silicaAndIronAqueousSoluteIndex]
+            .equilibriumSolutionMassFractionAt298Kelvin;
+    columnStratigraphy::StratigraphicDepositionRequest request{};
+    request.felsicSilicateMassPerAreaKilogramsPerSquareMeter = clasticMassPerArea;
+    request.fineClasticMassPerAreaKilogramsPerSquareMeter = clasticMassPerArea;
+    request.initialPorosityFraction = 0.50F;
+    request.subaqueousDeposition = true;
+    request.availableUnfrozenSurfaceWaterPerAreaKilogramsPerSquareMeter = 1.0e7;
+    request.availableSurfaceSilicaAndIronSolutePerAreaKilogramsPerSquareMeter =
+        1.0e7 * (equilibriumSilicaFraction / (1.0 - equilibriumSilicaFraction));
+    static_cast<void>(columnStratigraphy::depositOntoColumnStratigraphy(state, 0U, request));
+
+    const double initialSilicaSoluteMass =
+        state.layers[0U].dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter[0U];
+    constexpr double horizonTemperatureKelvin = 300.0;
+    constexpr double shortDurationSeconds = 1.0;
+    const auto output = columnStratigraphy::evolveSingleColumnStratigraphyDiagenesis(
+        state, 0U, horizonTemperatureKelvin, horizonTemperatureKelvin, 0.0, 0.0, 9.81, shortDurationSeconds, 1'600.0,
+        80'000.0);
+
+    const double arrheniusExponent = (-55'000.0 / 8.314462618) * ((1.0 / horizonTemperatureKelvin) - (1.0 / 353.15));
+    const double silicaWeight =
+        columnStratigraphy::aqueousPoreSoluteTable[columnStratigraphy::silicaAndIronAqueousSoluteIndex]
+            .cementationReactivityWeight;
+    const double expectedRatePerSecond =
+        (1.0 / (1.0e7 * chronology::secondsPerJulianYear)) * std::exp(arrheniusExponent) *
+        (1.0 + columnStratigraphy::reactiveSoluteCementationAccelerationGain * silicaWeight);
+    const double expectedCementationAdvance = expectedRatePerSecond * shortDurationSeconds;
+    const double expectedSilicaPrecipitated =
+        initialSilicaSoluteMass * columnStratigraphy::cementationSoluteDepletionFraction * expectedCementationAdvance;
+    const double actualCementation = static_cast<double>(state.layers[0U].cementationFraction[0U]);
+    const double cementationRelativeError =
+        std::abs(actualCementation - expectedCementationAdvance) / expectedCementationAdvance;
+    const double silicaRelativeError =
+        std::abs(output.precipitatedSilicaMassPerAreaKilogramsPerSquareMeter - expectedSilicaPrecipitated) /
+        expectedSilicaPrecipitated;
+    requireSimulationCondition(
+        failures,
+        actualCementation > 0.0 && cementationRelativeError < 1.0e-6 &&
+            output.precipitatedSilicaMassPerAreaKilogramsPerSquareMeter > 0.0 && silicaRelativeError < 1.0e-12,
+        "Short 1.0 s diagenesis step avoids 1 - exp(-x) cancellation and matches analytical rate * dt");
+}
+
 } // namespace
 
 void runColumnStratigraphyIsostasyAndBlanketingChecks(int& failures) {
     checkSymmetricIsostasyAndHorizontalGpeForCarbonateAndStratification(failures);
     checkThermalBlanketingAndBurialCompactionDewatering(failures);
+    checkShortStepDiagenesisNoCatastrophicCancellation(failures);
 }
 
 } // namespace derivean::simulation::test::columnStratigraphySuite

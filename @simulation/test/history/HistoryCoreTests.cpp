@@ -5,6 +5,12 @@
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
 #include "planet-evolution/fn/InitializePlanetEvolution.hpp"
 
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <thread>
+#include <utility>
+
 namespace derivean::simulation::test {
 namespace {
 
@@ -53,12 +59,104 @@ void checkColumnPlanetHistoryCommitAndRollback(int& failures) {
                                "Committing a staged planet step publishes exact IntervalCommit and fracture events");
 }
 
+void checkPagedHistoryCopyOnWriteConcurrentSafety(int& failures) {
+    using namespace derivean::simulation::history;
+
+    struct CopyOnWriteSampleRecord {
+        std::uint64_t sequenceNumber = 0U;
+        double quantity = 0.0;
+        bool operator==(const CopyOnWriteSampleRecord&) const = default;
+    };
+
+    constexpr std::size_t recordsPerPage = 16U;
+    constexpr std::size_t sealedRecordCount = recordsPerPage * 4U;
+    constexpr std::size_t initialRecordCount = sealedRecordCount + 4U;
+
+    PagedHistoryChannel<CopyOnWriteSampleRecord, recordsPerPage> liveChannel;
+    for (std::size_t recordIndex = 0U; recordIndex < initialRecordCount; ++recordIndex) {
+        const auto appended = liveChannel.append(CopyOnWriteSampleRecord{
+            .sequenceNumber = static_cast<std::uint64_t>(recordIndex) + 100U,
+            .quantity = static_cast<double>(recordIndex) * 1.25,
+        });
+        requireSimulationCondition(failures, appended.has_value(), "Copy-on-write safety seed append succeeds");
+    }
+
+    const auto baselineSnapshot = liveChannel;
+    std::atomic<std::size_t> readerMismatchCount{0U};
+
+    constexpr std::size_t iterationCount = 64U;
+    for (std::size_t iterationIndex = 0U; iterationIndex < iterationCount; ++iterationIndex) {
+        auto transientSnapshot = liveChannel;
+        const std::uint64_t expectedBaseValue = liveChannel[0U].sequenceNumber;
+
+        std::thread readerThread(
+            [snapshot = std::move(transientSnapshot), expectedBaseValue, &readerMismatchCount]() noexcept {
+                for (std::size_t passIndex = 0U; passIndex < 8U; ++passIndex) {
+                    for (std::size_t recordIndex = 0U; recordIndex < sealedRecordCount; ++recordIndex) {
+                        const auto& record = snapshot[recordIndex];
+                        const std::uint64_t expectedSequence =
+                            (recordIndex == 0U) ? expectedBaseValue : (static_cast<std::uint64_t>(recordIndex) + 100U);
+                        if (record.sequenceNumber != expectedSequence) {
+                            readerMismatchCount.fetch_add(1U, std::memory_order_relaxed);
+                        }
+                    }
+                }
+            });
+
+        // Concurrently detach sealed page 0 for write while readerThread reads and drops its shared_ptr owner.
+        const std::uint64_t iterationNumber = static_cast<std::uint64_t>(iterationIndex);
+        liveChannel[0U].sequenceNumber = 10'000U + iterationNumber;
+        liveChannel.beginCandidate();
+        for (std::size_t tailIndex = 0U; tailIndex < recordsPerPage; ++tailIndex) {
+            const auto candidateAppended = liveChannel.append(CopyOnWriteSampleRecord{
+                .sequenceNumber = 50'000U + iterationNumber * 100U + static_cast<std::uint64_t>(tailIndex),
+                .quantity = -2.0,
+            });
+            if (!candidateAppended.has_value()) {
+                readerMismatchCount.fetch_add(1U, std::memory_order_relaxed);
+            }
+        }
+        liveChannel.rollbackCandidate();
+        readerThread.join();
+
+        // After readerThread released its shared_ptr, truncate and re-append to exercise sole-owner acquire fence.
+        auto soleOwnerChannel = liveChannel;
+        soleOwnerChannel.clear();
+        const std::uint64_t reappendedSequence = 90'000U + iterationNumber;
+        const auto reappended = soleOwnerChannel.append(CopyOnWriteSampleRecord{
+            .sequenceNumber = reappendedSequence,
+            .quantity = 4.5,
+        });
+        if (!reappended || soleOwnerChannel[0U].sequenceNumber != reappendedSequence) {
+            readerMismatchCount.fetch_add(1U, std::memory_order_relaxed);
+        }
+    }
+
+    bool baselineIntact = baselineSnapshot.size() == initialRecordCount;
+    for (std::size_t recordIndex = 0U; recordIndex < initialRecordCount && baselineIntact; ++recordIndex) {
+        const auto& record = baselineSnapshot[recordIndex];
+        if (record.sequenceNumber != static_cast<std::uint64_t>(recordIndex) + 100U ||
+            record.quantity != static_cast<double>(recordIndex) * 1.25) {
+            baselineIntact = false;
+        }
+        if (isAddressSanitizerActive() && isMemoryAddressPoisoned(&record)) {
+            baselineIntact = false;
+        }
+    }
+
+    requireSimulationCondition(
+        failures, readerMismatchCount.load(std::memory_order_relaxed) == 0U && baselineIntact,
+        "PagedHistoryPageDirectory copy-on-write snapshots remain race-free and intact across concurrent read, detach, "
+        "and truncate");
+}
+
 } // namespace
 
 int runHistoryCoreTests() {
     int failures = 0;
     checkPagedHistoryChannelAndCausalLedger(failures);
     checkColumnPlanetHistoryCommitAndRollback(failures);
+    checkPagedHistoryCopyOnWriteConcurrentSafety(failures);
     return failures;
 }
 
