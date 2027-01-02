@@ -1,7 +1,8 @@
-// Cohesive RAII GPU service (287 lines): owns dynamic boulder atlas buffers, per-frame instance ring upload,
+// Cohesive RAII GPU service (292 lines): owns dynamic boulder atlas buffers, per-frame instance ring upload,
 // shadow-cascade depth draws, and Unified Visibility Buffer Pass A submission for dynamic surface voxels.
 #include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"
 
+#include "device/fn/GpuCommandCounters.hpp"
 #include "device/fn/UploadDeviceBuffers.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "planet-surface/fn/AcquireDynamicSurfaceVoxelPipeline.hpp"
@@ -60,6 +61,7 @@ void DynamicSurfaceVoxelRenderer::release() noexcept {
     archetypeRanges_ = {};
     archetypeBuckets_ = {};
     capacityBytes_ = uploadedInstanceCount_ = 0U;
+    boulderAtlasGpuBytes_ = 0U;
     hasPendingBoulderAtlasUpload_ = false;
 }
 
@@ -116,6 +118,8 @@ bool DynamicSurfaceVoxelRenderer::ensureBoulderAtlasUploaded(SDL_GPUCopyPass* co
     }
     boulderVertexBuffer_ = vertexBuffer;
     boulderIndexBuffer_ = indexBuffer;
+    boulderAtlasGpuBytes_ = std::as_bytes(std::span{atlas.packedVertexWords}).size() +
+                            std::as_bytes(std::span{atlas.triangleIndices}).size();
     archetypeRanges_ = atlas.archetypeRanges;
     hasPendingBoulderAtlasUpload_ = true;
     return true;
@@ -181,7 +185,7 @@ void DynamicSurfaceVoxelRenderer::drawArchetypeBatches(SDL_GPURenderPass* render
         }
         const DynamicSurfaceVoxelBatchUniforms batchUniforms{.firstInstanceOffset = bucket.firstInstance};
         SDL_PushGPUVertexUniformData(commands, 1U, &batchUniforms, sizeof(batchUniforms));
-        SDL_DrawGPUIndexedPrimitives(renderPass, range.indexCount, bucket.instanceCount, range.firstIndex, 0, 0U);
+        device::drawGpuIndexedPrimitives(renderPass, range.indexCount, bucket.instanceCount, range.firstIndex, 0, 0U);
     }
 }
 
@@ -262,7 +266,7 @@ void DynamicSurfaceVoxelRenderer::drawVisibility(SDL_GPURenderPass* renderPass, 
             .categoryCodeOrPrimitiveBits = visibilityBuffer::dynamicVoxelPrimitiveBitCount,
         };
         SDL_PushGPUVertexUniformData(commands, 1U, &pushUniforms, sizeof(pushUniforms));
-        SDL_DrawGPUIndexedPrimitives(renderPass, range.indexCount, bucket.instanceCount, range.firstIndex, 0, 0U);
+        device::drawGpuIndexedPrimitives(renderPass, range.indexCount, bucket.instanceCount, range.firstIndex, 0, 0U);
     }
 }
 
@@ -278,6 +282,7 @@ void DynamicSurfaceVoxelRenderer::finishSubmission(bool wasSubmitted) noexcept {
                 SDL_ReleaseGPUBuffer(device_, boulderIndexBuffer_);
             }
             boulderVertexBuffer_ = boulderIndexBuffer_ = nullptr;
+            boulderAtlasGpuBytes_ = 0U;
             archetypeRanges_ = {};
         }
     }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <SDL3/SDL_gpu.h>
+#include <cstddef>
 #include <cstdint>
 
 namespace derivean::core {
@@ -23,11 +24,16 @@ class VolumetricCloudNoiseTextures {
     void bind(SDL_GPURenderPass* renderPass, std::uint32_t firstSlot = 3U) const noexcept;
     void bindCompute(SDL_GPUComputePass* computePass, std::uint32_t firstSlot = 0U) const noexcept;
 
+    [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
+        return allocatedGpuBytes_;
+    }
+
   private:
     SDL_GPUDevice* gpuDevice_ = nullptr;
     SDL_GPUTexture* shapeVolume_ = nullptr;
     SDL_GPUTexture* detailVolume_ = nullptr;
     SDL_GPUSampler* volumeSampler_ = nullptr;
+    std::size_t allocatedGpuBytes_ = 0U;
 };
 
 } // namespace derivean::render::world

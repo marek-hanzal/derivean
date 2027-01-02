@@ -1,6 +1,7 @@
 #pragma once
 
 #include "cascade-shadows/schema/CascadeShadowFramePlan.hpp"
+#include "device/fn/GpuCommandCounters.hpp"
 #include "gpu-meshlets/constant/GpuTerrainMeshletConstants.hpp"
 #include "gpu-meshlets/fn/AcquireGpuTerrainMeshletPipelines.hpp"
 #include "gpu-meshlets/fn/ExtractFrustumPlanes.hpp"
@@ -239,7 +240,7 @@ inline void recordGpuTerrainMeshletIndexedIndirectDraw(
     SDL_PushGPUVertexUniformData(commandBuffer, 0U, &uniforms, sizeof(uniforms));
     SDL_PushGPUVertexUniformData(commandBuffer, 1U, &drawUniforms, sizeof(drawUniforms));
     // SINGLE-COMMAND INDIRECT DRAW (draw_count = 1, first_instance = 0): zero CPU loop on Metal, 100% DX12 parity!
-    SDL_DrawGPUIndexedPrimitivesIndirect(
+    device::drawGpuIndexedPrimitivesIndirect(
         renderPass, resources.indirectCommandsBuffer,
         indirectCommandSlot * static_cast<std::uint32_t>(sizeof(SDL_GPUIndexedIndirectDrawCommand)), 1U);
 }

@@ -1,7 +1,8 @@
-// Cohesive RAII GPU service (321 lines): owns portable 32-bit Visibility Buffer targets, shared Reversed-Z Hi-Z
+// Cohesive RAII GPU service (322 lines): owns portable 32-bit Visibility Buffer targets, shared Reversed-Z Hi-Z
 // occlusion pyramid, draw-metadata upload, analytical compute resolve dispatch, and deferred fullscreen shading.
 #include "visibility-buffer/service/VisibilityBufferRenderer.hpp"
 
+#include "device/fn/GpuCommandCounters.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "visibility-buffer/fn/HierarchicalDepthPyramidHelpers.hpp"
 #include "visibility-buffer/fn/RecordVisibilityBufferPasses.hpp"
@@ -313,7 +314,7 @@ void VisibilityBufferRenderer::recordDeferredSurfaceShadingDraw(
     SDL_PushGPUFragmentUniformData(commandBuffer, 1U, &resolvedLookup, sizeof(resolvedLookup));
     SDL_PushGPUFragmentUniformData(commandBuffer, 2U, &resolvedShadow, sizeof(resolvedShadow));
     SDL_PushGPUFragmentUniformData(commandBuffer, 3U, &resolvedProceduralPbr, sizeof(resolvedProceduralPbr));
-    SDL_DrawGPUPrimitives(renderPass, 3U, 1U, 0U, 0U);
+    device::drawGpuPrimitives(renderPass, 3U, 1U, 0U, 0U);
     lastDeferredShadingEncodeMilliseconds_ =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
 }

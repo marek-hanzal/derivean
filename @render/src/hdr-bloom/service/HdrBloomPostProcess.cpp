@@ -1,7 +1,8 @@
-// Cohesion note (283 lines): owns the single HDR bloom post-process service lifecycle (HDR render target, R11G11B10
+// Cohesion note (284 lines): owns the single HDR bloom post-process service lifecycle (HDR render target, R11G11B10
 // mip chain, compute downsample, additive fragment upsample, and cached composite pipeline).
 #include "hdr-bloom/service/HdrBloomPostProcess.hpp"
 
+#include "device/fn/GpuCommandCounters.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "hdr-bloom/fn/CreateHdrBloomResources.hpp"
 #include "hdr-bloom/schema/HdrBloomUniforms.hpp"
@@ -234,7 +235,7 @@ bool HdrBloomPostProcess::applyBloomAndResolve(SDL_GPUCommandBuffer* commands, S
         SDL_BindGPUGraphicsPipeline(upsamplePass, upsamplePipeline_);
         SDL_BindGPUFragmentSamplers(upsamplePass, 0U, &coarseBinding, 1U);
         SDL_PushGPUFragmentUniformData(commands, 0U, &upsampleUniforms, sizeof(upsampleUniforms));
-        SDL_DrawGPUPrimitives(upsamplePass, 3U, 1U, 0U, 0U);
+        device::drawGpuPrimitives(upsamplePass, 3U, 1U, 0U, 0U);
         SDL_EndGPURenderPass(upsamplePass);
     }
 
@@ -275,7 +276,7 @@ bool HdrBloomPostProcess::applyBloomAndResolve(SDL_GPUCommandBuffer* commands, S
     SDL_BindGPUGraphicsPipeline(resolvePass, compositePipeline);
     SDL_BindGPUFragmentSamplers(resolvePass, 0U, bindings.data(), static_cast<std::uint32_t>(bindings.size()));
     SDL_PushGPUFragmentUniformData(commands, 0U, &compositeUniforms, sizeof(compositeUniforms));
-    SDL_DrawGPUPrimitives(resolvePass, 3U, 1U, 0U, 0U);
+    device::drawGpuPrimitives(resolvePass, 3U, 1U, 0U, 0U);
     SDL_EndGPURenderPass(resolvePass);
     return true;
 }

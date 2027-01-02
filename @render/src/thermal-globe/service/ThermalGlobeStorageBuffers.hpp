@@ -14,6 +14,7 @@
 #include <SDL3/SDL_gpu.h>
 #include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <glm/vec4.hpp>
 #include <memory>
@@ -52,6 +53,16 @@ class ThermalGlobeStorageBuffers {
 
     [[nodiscard]] const std::array<glm::uvec4, 5U>& rootHierarchyNodeIndices() const noexcept {
         return hasPendingTopologyUpload_ ? pendingRootHierarchyNodeIndices_ : rootHierarchyNodeIndices_;
+    }
+
+    [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
+        const auto storagePairBytes = [](const ResizableStorageBuffer& storage) noexcept -> std::size_t {
+            return (storage.buffer != nullptr ? static_cast<std::size_t>(storage.capacityBytes) : 0U) +
+                   (storage.transfer != nullptr ? static_cast<std::size_t>(storage.capacityBytes) : 0U);
+        };
+        return storagePairBytes(cellTopology_) + storagePairBytes(delaunayTriangles_) +
+               storagePairBytes(hierarchyNodes_) + storagePairBytes(cellVisuals_) + storagePairBytes(edgeOverlays_) +
+               globeTileAtlas_.allocatedGpuBytes();
     }
 
   private:

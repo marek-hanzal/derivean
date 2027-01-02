@@ -3,6 +3,7 @@
 #include "column-hydrosphere/schema/OceanWaveGpuFieldSnapshot.hpp"
 
 #include <SDL3/SDL_gpu.h>
+#include <cstddef>
 #include <cstdint>
 
 namespace derivean::render::world {
@@ -28,6 +29,15 @@ class OceanWaveFieldTextures {
 
     [[nodiscard]] std::uint64_t uploadCount() const noexcept {
         return uploadCount_;
+    }
+
+    [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
+        constexpr std::size_t waveTileBytes =
+            static_cast<std::size_t>(simulation::columnHydrosphere::OceanWaveGpuFieldSnapshot::gridResolution) *
+            static_cast<std::size_t>(simulation::columnHydrosphere::OceanWaveGpuFieldSnapshot::gridResolution) * 8ULL;
+        return (swellFieldTexture_ != nullptr ? waveTileBytes : 0U) +
+               (chopFieldTexture_ != nullptr ? waveTileBytes : 0U) +
+               (stagingTransferBuffer_ != nullptr ? (2ULL * waveTileBytes) : 0U);
     }
 
   private:

@@ -68,6 +68,11 @@ run = "mise -C @simulation run test"
 description = "Run native interface, input and GPU checks"
 run = "mise -C @app run test"
 
+[tasks.bench]
+quiet = true
+description = "Run deterministic 5s headless Seed 42 performance regression gate (JSON report -> .out/bench/latest.json)"
+run = "mise -C @app run bench"
+
 [tasks.clangd]
 description = "Generate compile_commands.json databases for clangd and clang-tidy under .out/clangd"
 dir = "{{ config_root }}"

@@ -2,6 +2,7 @@
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_gpu.h>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 
@@ -32,6 +33,12 @@ class OffscreenColorTarget {
 
     [[nodiscard]] std::uint32_t heightPixels() const noexcept {
         return heightPixels_;
+    }
+
+    [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
+        return texture_ != nullptr
+                   ? static_cast<std::size_t>(widthPixels_) * static_cast<std::size_t>(heightPixels_) * 4ULL
+                   : 0U;
     }
 
     [[nodiscard]] Surface downloadRgb24() const;

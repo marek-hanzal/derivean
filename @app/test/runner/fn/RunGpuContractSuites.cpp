@@ -46,6 +46,7 @@ constexpr GpuContractSuite suites[]{
     {"live-meso-integration", "liveMesoIntegration", runDeviceContract<verifyLiveMesoPlanetIntegrationGpu>},
     {"surface-anchor-slots", "surfaceAnchorSlots", runDeviceContract<verifySurfaceAnchorSlotsGpu>},
     {"material-inventory", "materialInventory", runDeviceContract<verifyMaterialInventoryGpu>},
+    {"performance-benchmark-gate", "performanceBenchmarkGate", runDeviceContract<verifyPerformanceBenchmarkGate>},
 };
 
 } // namespace

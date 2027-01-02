@@ -9,7 +9,7 @@
 namespace derivean::render::world {
 
 SDL_GPUTexture* loadEmbeddedSkyTexture(const device::GraphicsDevice& graphicsDevice, std::string_view resourcePath,
-                                       int maximumWidthPixels) {
+                                       int maximumWidthPixels, std::size_t* allocatedByteCountOut) {
     const auto resource = findEmbeddedRenderResource(resourcePath);
     WebPDecoderConfig configuration{};
     if (resource.isEmpty() || !WebPInitDecoderConfig(&configuration) ||
@@ -31,8 +31,13 @@ SDL_GPUTexture* loadEmbeddedSkyTexture(const device::GraphicsDevice& graphicsDev
                      resourcePath.data());
         return nullptr;
     }
-    return graphicsDevice.createTextureRgba8(pixels->u.RGBA.rgba, static_cast<std::uint32_t>(pixels->width),
-                                             static_cast<std::uint32_t>(pixels->height));
+    SDL_GPUTexture* texture = graphicsDevice.createTextureRgba8(
+        pixels->u.RGBA.rgba, static_cast<std::uint32_t>(pixels->width), static_cast<std::uint32_t>(pixels->height));
+    if (texture != nullptr && allocatedByteCountOut != nullptr) {
+        *allocatedByteCountOut =
+            static_cast<std::size_t>(pixels->width) * static_cast<std::size_t>(pixels->height) * 4ULL;
+    }
+    return texture;
 }
 
 } // namespace derivean::render::world

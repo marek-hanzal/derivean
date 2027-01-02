@@ -1,5 +1,6 @@
 #include "planet-surface/service/VolumetricPlumeRenderer.hpp"
 
+#include "device/fn/GpuCommandCounters.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "hdr-bloom/constant/HdrBloomSettings.hpp"
 #include "planet-surface/fn/AcquireVolumetricPlumePipeline.hpp"
@@ -171,7 +172,7 @@ bool VolumetricPlumeRenderer::drawPass(SDL_GPUCommandBuffer* commands, SDL_GPUTe
     SDL_PushGPUVertexUniformData(commands, 1U, packedInstanceWords_.data(),
                                  static_cast<std::uint32_t>(sizeof(packedInstanceWords_)));
     SDL_PushGPUFragmentUniformData(commands, 0U, &uniforms, sizeof(uniforms));
-    SDL_DrawGPUPrimitives(pass, verticesPerVolumetricBoundingBox, uploadedInstanceCount_, 0U, 0U);
+    device::drawGpuPrimitives(pass, verticesPerVolumetricBoundingBox, uploadedInstanceCount_, 0U, 0U);
     SDL_EndGPURenderPass(pass);
     return true;
 }

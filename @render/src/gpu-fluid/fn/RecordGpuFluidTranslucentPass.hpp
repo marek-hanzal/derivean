@@ -1,5 +1,6 @@
 #pragma once
 
+#include "device/fn/GpuCommandCounters.hpp"
 #include "device/fn/GpuFallbackTextureHelpers.hpp"
 #include "gpu-fluid/constant/GpuFluidConstants.hpp"
 #include "gpu-fluid/fn/AcquireGpuFluidPipelines.hpp"
@@ -66,7 +67,7 @@ namespace detail {
         {depthSource, nearestClampSampler},
     }};
     SDL_BindGPUFragmentSamplers(pass, 0U, sourceBindings.data(), 2U);
-    SDL_DrawGPUPrimitives(pass, 3U, 1U, 0U, 0U);
+    device::drawGpuPrimitives(pass, 3U, 1U, 0U, 0U);
     SDL_EndGPURenderPass(pass);
     return true;
 }
@@ -199,10 +200,10 @@ namespace detail {
     SDL_BindGPUVertexStorageBuffers(renderPass, 0U, vertexBuffers.data(), 2U);
     const SDL_GPUBufferBinding indexBinding{passInputs.staticMeshletIndexBuffer, 0U};
     SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
-    SDL_DrawGPUIndexedPrimitivesIndirect(renderPass, resources.indirectCommandsBuffer,
-                                         gpuFluidIndirectSlotTranslucentCamera *
-                                             static_cast<std::uint32_t>(sizeof(SDL_GPUIndexedIndirectDrawCommand)),
-                                         1U);
+    device::drawGpuIndexedPrimitivesIndirect(renderPass, resources.indirectCommandsBuffer,
+                                             gpuFluidIndirectSlotTranslucentCamera *
+                                                 static_cast<std::uint32_t>(sizeof(SDL_GPUIndexedIndirectDrawCommand)),
+                                             1U);
     SDL_EndGPURenderPass(renderPass);
     return true;
 }

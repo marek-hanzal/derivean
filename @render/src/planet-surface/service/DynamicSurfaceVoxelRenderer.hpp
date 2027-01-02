@@ -12,6 +12,7 @@
 
 #include <SDL3/SDL_gpu.h>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -57,6 +58,11 @@ class DynamicSurfaceVoxelRenderer {
         return uploadedInstanceCount_;
     }
 
+    [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
+        return (storageBuffer_ != nullptr ? static_cast<std::size_t>(capacityBytes_) : 0U) +
+               (transferBuffer_ != nullptr ? static_cast<std::size_t>(capacityBytes_) : 0U) + boulderAtlasGpuBytes_;
+    }
+
   private:
     [[nodiscard]] bool ensureBufferCapacity(std::uint32_t requiredBytes);
     [[nodiscard]] bool ensureBoulderAtlasUploaded(SDL_GPUCopyPass* copyPass);
@@ -74,6 +80,7 @@ class DynamicSurfaceVoxelRenderer {
     std::array<DynamicBoulderInstanceBucket, dynamicBoulderArchetypeCount> archetypeBuckets_{};
     std::uint32_t capacityBytes_ = 0U;
     std::uint32_t uploadedInstanceCount_ = 0U;
+    std::size_t boulderAtlasGpuBytes_ = 0U;
     bool hasPendingBoulderAtlasUpload_ = false;
 };
 

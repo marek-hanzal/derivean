@@ -80,6 +80,29 @@ class SurfaceLightingClipmap {
         return sampler_;
     }
 
+    [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
+        const std::size_t arrayTexelCount = static_cast<std::size_t>(surfaceClipmapResolution) *
+                                            static_cast<std::size_t>(surfaceClipmapResolution) *
+                                            static_cast<std::size_t>(surfaceClipmapRingCount);
+        std::size_t totalBytes = 0U;
+        if (heightEmissionTexture_ != nullptr) {
+            totalBytes += arrayTexelCount * 8ULL;
+        }
+        if (albedoTexture_ != nullptr) {
+            totalBytes += arrayTexelCount * 4ULL;
+        }
+        if (heightRadianceTexture_ != nullptr) {
+            totalBytes += arrayTexelCount * 8ULL;
+        }
+        if (indirectIrradianceTexture_ != nullptr) {
+            totalBytes += arrayTexelCount * 8ULL;
+        }
+        if (lightingDirectionTexture_ != nullptr) {
+            totalBytes += arrayTexelCount * 8ULL;
+        }
+        return totalBytes;
+    }
+
   private:
     SDL_GPUDevice* device_ = nullptr;
     SDL_GPUComputePipeline* terrainBakePipeline_ = nullptr;

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "device/fn/GpuCommandCounters.hpp"
+
 #include <SDL3/SDL_gpu.h>
 #include <array>
 #include <cstdint>
@@ -79,7 +81,7 @@ inline void releaseWaterPassTextureIfValid(SDL_GPUDevice* device, SDL_GPUTexture
     }};
     SDL_BindGPUFragmentSamplers(downsamplePass, 0U, sourceBindings.data(),
                                 static_cast<std::uint32_t>(sourceBindings.size()));
-    SDL_DrawGPUPrimitives(downsamplePass, 3U, 1U, 0U, 0U);
+    device::drawGpuPrimitives(downsamplePass, 3U, 1U, 0U, 0U);
     SDL_EndGPURenderPass(downsamplePass);
     return true;
 }

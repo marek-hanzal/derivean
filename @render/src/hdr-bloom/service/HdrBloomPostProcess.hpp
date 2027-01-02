@@ -5,6 +5,7 @@
 #include <SDL3/SDL_gpu.h>
 #include <SDL3/SDL_rect.h>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 
@@ -40,6 +41,22 @@ class HdrBloomPostProcess final {
     [[nodiscard]] bool isInitialized() const noexcept {
         return graphicsDevice_ != nullptr && device_ != nullptr && downsamplePipeline_ != nullptr &&
                upsamplePipeline_ != nullptr;
+    }
+
+    [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
+        std::size_t totalBytes = 0U;
+        if (hdrSceneTexture_ != nullptr) {
+            totalBytes +=
+                static_cast<std::size_t>(sceneWidthPixels_) * static_cast<std::size_t>(sceneHeightPixels_) * 8ULL;
+        }
+        const std::size_t mipBytesPerTexel = bloomMipFormat_ == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT ? 8ULL : 4ULL;
+        for (const BloomMipTarget& mipTarget : bloomMips_) {
+            if (mipTarget.texture != nullptr) {
+                totalBytes += static_cast<std::size_t>(mipTarget.widthPixels) *
+                              static_cast<std::size_t>(mipTarget.heightPixels) * mipBytesPerTexel;
+            }
+        }
+        return totalBytes;
     }
 
   private:

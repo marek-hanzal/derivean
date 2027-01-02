@@ -5,6 +5,7 @@
 
 #include <SDL3/SDL_gpu.h>
 #include <SDL3/SDL_rect.h>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 
@@ -42,6 +43,18 @@ class AtmosphereLookupTextures final {
 
     [[nodiscard]] const AtmosphereLookupSamplingUniforms& samplingUniforms() const noexcept {
         return samplingUniforms_;
+    }
+
+    [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
+        const std::size_t froxelVolumeBytes = static_cast<std::size_t>(aerialPerspectiveFroxelWidthTexels) *
+                                              static_cast<std::size_t>(aerialPerspectiveFroxelHeightTexels) *
+                                              static_cast<std::size_t>(aerialPerspectiveFroxelDepthSlices) * 8ULL;
+        const std::size_t transmittanceBytes = static_cast<std::size_t>(atmosphereDirectTransmittanceWidthTexels) *
+                                               static_cast<std::size_t>(atmosphereDirectTransmittanceHeightTexels) *
+                                               8ULL;
+        return (aerialInscatterTexture_ != nullptr ? froxelVolumeBytes : 0U) +
+               (aerialOpticalDepthTexture_ != nullptr ? froxelVolumeBytes : 0U) +
+               (directTransmittanceTexture_ != nullptr ? transmittanceBytes : 0U);
     }
 
   private:

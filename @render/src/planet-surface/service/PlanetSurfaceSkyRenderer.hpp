@@ -3,6 +3,7 @@
 #include "planet-surface/schema/PlanetSurfaceSkyUniforms.hpp"
 
 #include <SDL3/SDL_gpu.h>
+#include <cstddef>
 #include <cstdint>
 
 namespace derivean::render {
@@ -36,6 +37,13 @@ class PlanetSurfaceSkyRenderer final {
     void drawComposite(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
                        const PlanetSurfaceSkyUniforms& skyUniforms, const SpaceSkyTextures& skyTextures,
                        bool useLinearHdrPipeline) const noexcept;
+
+    [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
+        const std::size_t targetBytes =
+            static_cast<std::size_t>(layerWidthPixels_) * static_cast<std::size_t>(layerHeightPixels_) * 8ULL;
+        return (inscatterTexture_ != nullptr ? targetBytes : 0U) +
+               (transmittanceTexture_ != nullptr ? targetBytes : 0U);
+    }
 
   private:
     void releaseAtmosphereTextures() noexcept;

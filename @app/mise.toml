@@ -46,3 +46,20 @@ echo "OK: 100% single-binary static link (system frameworks only)."
 [tasks.test-engine]
 description = "Verify CPU planet evolution, work scheduling, camera math and Jolt without a graphics device"
 run = "([ -f .xmake/macosx/arm64/xmake.conf ] || xmake f -m release -y) && xmake build derivean-engine-tests && ../.out/engine/derivean-engine-tests"
+
+[tasks.build-bench]
+hide = true
+quiet = true
+run = """
+{% if os() == 'windows' %}
+(if not exist .xmake\\windows\\x64\\xmake.conf xmake f -m release -y) && xmake build -q derivean-performance-benchmark
+{% else %}
+([ -f .xmake/macosx/arm64/xmake.conf ] || xmake f -m release -y) && xmake build -q derivean-performance-benchmark
+{% endif %}
+"""
+
+[tasks.bench]
+quiet = true
+depends = ["build-bench"]
+description = "Build and run deterministic 5s headless Seed 42 performance regression gate (JSON report + baseline check)"
+run = "{% if os() == 'windows' %}..\\.out\\app\\derivean-performance-benchmark.exe --baseline test\\performance-benchmark\\baseline_seed42.json --output ..\\.out\\bench\\latest.json{% else %}../.out/app/derivean-performance-benchmark --baseline test/performance-benchmark/baseline_seed42.json --output ../.out/bench/latest.json{% endif %}"

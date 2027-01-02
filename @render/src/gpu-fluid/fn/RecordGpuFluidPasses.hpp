@@ -1,6 +1,7 @@
 #pragma once
 
 #include "cascade-shadows/schema/CascadeShadowFramePlan.hpp"
+#include "device/fn/GpuCommandCounters.hpp"
 #include "gpu-fluid/constant/GpuFluidConstants.hpp"
 #include "gpu-fluid/fn/AcquireGpuFluidPipelines.hpp"
 #include "gpu-fluid/fn/GpuFluidBufferResources.hpp"
@@ -152,7 +153,7 @@ inline void recordGpuFluidOpaqueIndexedIndirectDraw(SDL_GPURenderPass* renderPas
     };
     SDL_PushGPUVertexUniformData(commandBuffer, 0U, &uniforms, sizeof(uniforms));
     SDL_PushGPUVertexUniformData(commandBuffer, 1U, &drawUniforms, sizeof(drawUniforms));
-    SDL_DrawGPUIndexedPrimitivesIndirect(
+    device::drawGpuIndexedPrimitivesIndirect(
         renderPass, resources.indirectCommandsBuffer,
         indirectCommandSlot * static_cast<std::uint32_t>(sizeof(SDL_GPUIndexedIndirectDrawCommand)), 1U);
 }

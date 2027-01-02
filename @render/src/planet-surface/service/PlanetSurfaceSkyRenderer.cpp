@@ -1,5 +1,6 @@
 #include "planet-surface/service/PlanetSurfaceSkyRenderer.hpp"
 
+#include "device/fn/GpuCommandCounters.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "hdr-bloom/constant/HdrBloomSettings.hpp"
 #include "planet-surface/fn/AcquirePlanetSurfacePipeline.hpp"
@@ -187,7 +188,7 @@ bool PlanetSurfaceSkyRenderer::prepareAtmosphereLayer(SDL_GPUCommandBuffer* comm
         volumetricCloudNoise.bind(atmospherePass, 0U);
         SDL_PushGPUVertexUniformData(commandBuffer, 0U, &skyUniforms, sizeof(skyUniforms));
         SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &skyUniforms, sizeof(skyUniforms));
-        SDL_DrawGPUPrimitives(atmospherePass, 3U, 1U, 0U, 0U);
+        device::drawGpuPrimitives(atmospherePass, 3U, 1U, 0U, 0U);
     }
     SDL_EndGPURenderPass(atmospherePass);
     return true;
@@ -217,7 +218,7 @@ void PlanetSurfaceSkyRenderer::drawComposite(SDL_GPURenderPass* renderPass, SDL_
     }
     SDL_PushGPUVertexUniformData(commandBuffer, 0U, &skyUniforms, sizeof(skyUniforms));
     SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &skyUniforms, sizeof(skyUniforms));
-    SDL_DrawGPUPrimitives(renderPass, 3U, 1U, 0U, 0U);
+    device::drawGpuPrimitives(renderPass, 3U, 1U, 0U, 0U);
 }
 
 } // namespace derivean::render::world

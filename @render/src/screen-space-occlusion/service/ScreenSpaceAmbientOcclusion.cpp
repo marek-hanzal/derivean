@@ -43,6 +43,7 @@ void ScreenSpaceAmbientOcclusion::release() noexcept {
     computeVisibilityOcclusionPipeline_ = nullptr;
     filterOcclusionPipeline_ = nullptr;
     fallbackWhiteTexture_ = nullptr;
+    rawOcclusionFormat_ = SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT;
     filteredFormat_ = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
     activeThisFrame_ = false;
     lastEncodeMilliseconds_ = 0.0;
@@ -105,6 +106,7 @@ bool ScreenSpaceAmbientOcclusion::ensureHalfResolutionTextures(std::uint32_t hal
                                      rawOcclusionUsage)
             ? SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT
             : SDL_GPU_TEXTUREFORMAT_R32G32_FLOAT;
+    rawOcclusionFormat_ = rawOcclusionFormat;
     rawOcclusionAndDepthTexture_ =
         createScreenSpaceOcclusionTexture2d(device_, halfWidthPixels, halfHeightPixels, rawOcclusionFormat);
     filteredOcclusionTexture_ =

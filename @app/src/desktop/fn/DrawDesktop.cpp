@@ -195,10 +195,12 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
     FrameIdentity identity{desktop.inspectorVisible()};
     auto presentation = Presentation::unavailable;
     bool submitted = false;
+    std::optional<std::chrono::steady_clock::time_point> commandBufferSubmittedTimestamp{};
     const auto submit = [&](bool accepted) {
         if (accepted && drawn) {
             presentation = frame.present(commands, window);
         }
+        commandBufferSubmittedTimestamp = std::chrono::steady_clock::now();
         submitted = SDL_SubmitGPUCommandBuffer(commands);
         return submitted && presentation == Presentation::complete;
     };
@@ -229,6 +231,7 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
         identity.viewport = scene->prepared->viewport;
         identity.frameMilliseconds = std::chrono::duration<double, std::milli>(frameSubmitted - frameStarted).count();
     }
+    identity.commandBufferSubmittedTimestamp = commandBufferSubmittedTimestamp;
     if (auto previousIdentity = frame.publish(std::move(identity)); previousIdentity && scene) {
         scene->planet.retireOffMainThread(std::move(previousIdentity->planet));
     }

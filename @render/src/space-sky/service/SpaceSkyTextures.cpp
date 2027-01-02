@@ -19,9 +19,10 @@ bool SpaceSkyTextures::initialize(const device::GraphicsDevice& graphicsDevice) 
         return SDL_SetError("Space sky textures require a graphics device");
     }
 
+    std::size_t moonAllocatedBytes = 0U;
     computedMilkyWay_ = bakeComputedMilkyWayTexture(graphicsDevice);
     if (computedMilkyWay_ != nullptr) {
-        moon_ = loadEmbeddedSkyTexture(graphicsDevice, "image/space/moon.webp", 2048);
+        moon_ = loadEmbeddedSkyTexture(graphicsDevice, "image/space/moon.webp", 2048, &moonAllocatedBytes);
     }
     if (moon_ != nullptr) {
         SDL_GPUSamplerCreateInfo samplerInformation{};
@@ -36,6 +37,8 @@ bool SpaceSkyTextures::initialize(const device::GraphicsDevice& graphicsDevice) 
         release();
         return false;
     }
+    constexpr std::size_t milkyWayBytes = 2048ULL * 1024ULL * 4ULL;
+    allocatedGpuBytes_ = milkyWayBytes + moonAllocatedBytes;
     return true;
 }
 
@@ -61,6 +64,7 @@ void SpaceSkyTextures::release() noexcept {
         computedMilkyWay_ = nullptr;
     }
     gpuDevice_ = nullptr;
+    allocatedGpuBytes_ = 0U;
 }
 
 } // namespace derivean::render::world

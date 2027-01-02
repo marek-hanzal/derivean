@@ -1,4 +1,4 @@
-// Cohesive RAII orchestrator header (307 lines): owns all planetary surface sub-renderers (sky, clipmap, shadows,
+// Cohesive RAII orchestrator header (341 lines): owns all planetary surface sub-renderers (sky, clipmap, shadows,
 // GTAO, Visibility Buffer, TAA, Band A Sparse SDF, 1-bounce SDF GI, PBR cache, meshlets, fluid, surfels, bloom).
 #pragma once
 
@@ -10,6 +10,7 @@
 #include "meso-evolution/service/LiveMesoSurfaceTilePool.hpp"
 #include "planet-surface/schema/PlanetSurfaceClockAndExposureState.hpp"
 #include "planet-surface/schema/PlanetSurfaceDrawOptions.hpp"
+#include "planet-surface/schema/PlanetSurfaceGpuMemoryBreakdown.hpp"
 #include "planet-surface/schema/PlanetSurfaceRendererTelemetry.hpp"
 #include "planet-surface/service/AtmosphereLookupTextures.hpp"
 #include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"
@@ -219,6 +220,39 @@ class PlanetSurfaceRenderer {
 
     [[nodiscard]] std::size_t visibilityBufferAllocatedGpuBytes() const noexcept {
         return visibilityBufferRenderer_.allocatedGpuBytes();
+    }
+
+    [[nodiscard]] PlanetSurfaceGpuMemoryBreakdown allocatedGpuBytesBreakdown() const noexcept {
+        if (!surfaceResourcesInitialized_) {
+            return PlanetSurfaceGpuMemoryBreakdown{
+                .hdrBloomBytes = hdrBloom_.allocatedGpuBytes(),
+            };
+        }
+        return PlanetSurfaceGpuMemoryBreakdown{
+            .visibilityBufferBytes = visibilityBufferRenderer_.allocatedGpuBytes(),
+            .sparseSignedDistanceBytes = sparseSignedDistanceRenderer_.allocatedGpuBytes(),
+            .liveMesoSurfaceTilePoolBytes = liveMesoSurfaceTilePool_.allocatedGpuBytes(),
+            .gpuTerrainMeshletsBytes = gpuTerrainMeshletRenderer_.allocatedGpuBytes(),
+            .prismaticColumnMeshletsBytes = prismaticColumnMeshletRenderer_.allocatedGpuBytes(),
+            .gpuFluidBytes = gpuFluidRenderer_.allocatedGpuBytes(),
+            .gpuSurfelsBytes = gpuSurfelRenderer_.allocatedGpuBytes(),
+            .proceduralPbrTextureCacheBytes = proceduralPbrTextureCache_.allocatedGpuBytes(),
+            .cascadeShadowsBytes = cascadeShadowRenderer_.allocatedGpuBytes(),
+            .screenSpaceOcclusionBytes = screenSpaceOcclusion_.allocatedGpuBytes(),
+            .sdfGlobalIlluminationBytes = sdfGlobalIlluminationRenderer_.allocatedGpuBytes(),
+            .temporalAntialiasingBytes = temporalAntialiasingRenderer_.allocatedGpuBytes(),
+            .hdrBloomBytes = hdrBloom_.allocatedGpuBytes(),
+            .surfaceLightingClipmapBytes = surfaceClipmap_.allocatedGpuBytes(),
+            .planetSurfaceSkyBytes = skyRenderer_.allocatedGpuBytes(),
+            .atmosphereLookupBytes = atmosphereLookupTextures_.allocatedGpuBytes(),
+            .volumetricCloudNoiseBytes = volumetricCloudNoise_.allocatedGpuBytes(),
+            .oceanWaveFieldBytes = oceanWaveFieldTextures_.allocatedGpuBytes(),
+            .dynamicSurfaceVoxelsBytes = dynamicVoxelRenderer_.allocatedGpuBytes(),
+        };
+    }
+
+    [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
+        return allocatedGpuBytesBreakdown().totalBytes();
     }
 
     [[nodiscard]] double lastScreenSpaceOcclusionEncodeMilliseconds() const noexcept {

@@ -3,6 +3,7 @@
 #include "camera/fn/CameraOperations.hpp"
 #include "camera/fn/OrbitalGlobeConstants.hpp"
 #include "camera/fn/OrbitalOrientationOperations.hpp"
+#include "device/fn/GpuCommandCounters.hpp"
 #include "globe-axis/fn/ProjectGlobeAxis.hpp"
 #include "globe-tiles/fn/BuildGlobeTileSelectionRequest.hpp"
 #include "surface-location-marker/fn/ProjectFlatSurfaceMarker.hpp"
@@ -213,7 +214,7 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
     storageBuffers.bind(pass);
     SDL_PushGPUVertexUniformData(commandBuffer, 0U, &uniforms, sizeof(uniforms));
     SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &uniforms, sizeof(uniforms));
-    SDL_DrawGPUPrimitives(pass, 3U, 1U, 0U, 0U);
+    device::drawGpuPrimitives(pass, 3U, 1U, 0U, 0U);
     SDL_EndGPURenderPass(pass);
     return true;
 }

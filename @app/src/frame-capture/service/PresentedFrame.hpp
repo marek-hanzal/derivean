@@ -4,6 +4,7 @@
 #include "frame-capture/schema/FrameIdentity.hpp"
 
 #include <SDL3/SDL.h>
+#include <cstddef>
 #include <optional>
 #include <utility>
 
@@ -47,6 +48,10 @@ class PresentedFrame {
     }
 
     [[nodiscard]] Surface download() const;
+
+    [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
+        return colorTarget_.allocatedGpuBytes();
+    }
 
   private:
     AcquireTarget acquire_ = nullptr;

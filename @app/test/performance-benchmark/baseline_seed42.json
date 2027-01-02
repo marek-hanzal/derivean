@@ -1,0 +1,99 @@
+{
+  "benchmarkName": "seed42-fixed-route-5s",
+  "notes": "Calibrated Seed 42 headless 5s fixed-route regression gate baseline. Refresh intentionally after verified performance sprints via: mise run bench -- --update-baseline",
+  "platforms": {
+    "default": {
+      "budgets": {
+        "cpuMsP50": {
+          "absoluteFloor": 1.5,
+          "baseline": 2.352,
+          "relativeMargin": 0.25
+        },
+        "cpuMsP99": {
+          "absoluteFloor": 3.0,
+          "baseline": 12.312,
+          "relativeMargin": 0.35
+        },
+        "drawCallsP99": {
+          "absoluteFloor": 2.0,
+          "baseline": 25.0,
+          "relativeMargin": 0.0
+        },
+        "gpuMsP50": {
+          "absoluteFloor": 2.0,
+          "baseline": 7.676,
+          "relativeMargin": 0.25
+        },
+        "gpuMsP99": {
+          "absoluteFloor": 4.0,
+          "baseline": 9.161,
+          "relativeMargin": 0.35
+        },
+        "mallocsPerFrameP50": {
+          "absoluteFloor": 10.0,
+          "baseline": 1131.0,
+          "relativeMargin": 0.1
+        },
+        "mallocsPerFrameP99": {
+          "absoluteFloor": 10.0,
+          "baseline": 2038.0,
+          "relativeMargin": 0.1
+        },
+        "vramMB": {
+          "absoluteFloor": 2.0,
+          "baseline": 663.753,
+          "relativeMargin": 0.05
+        }
+      },
+      "gpuDriver": "metal",
+      "recordedGitRevision": "22f1c393"
+    },
+    "macosx-arm64": {
+      "budgets": {
+        "cpuMsP50": {
+          "absoluteFloor": 1.5,
+          "baseline": 2.352,
+          "relativeMargin": 0.25
+        },
+        "cpuMsP99": {
+          "absoluteFloor": 3.0,
+          "baseline": 12.312,
+          "relativeMargin": 0.35
+        },
+        "drawCallsP99": {
+          "absoluteFloor": 2.0,
+          "baseline": 25.0,
+          "relativeMargin": 0.0
+        },
+        "gpuMsP50": {
+          "absoluteFloor": 2.0,
+          "baseline": 7.676,
+          "relativeMargin": 0.25
+        },
+        "gpuMsP99": {
+          "absoluteFloor": 4.0,
+          "baseline": 9.161,
+          "relativeMargin": 0.35
+        },
+        "mallocsPerFrameP50": {
+          "absoluteFloor": 10.0,
+          "baseline": 1131.0,
+          "relativeMargin": 0.1
+        },
+        "mallocsPerFrameP99": {
+          "absoluteFloor": 10.0,
+          "baseline": 2038.0,
+          "relativeMargin": 0.1
+        },
+        "vramMB": {
+          "absoluteFloor": 2.0,
+          "baseline": 663.753,
+          "relativeMargin": 0.05
+        }
+      },
+      "gpuDriver": "metal",
+      "recordedGitRevision": "22f1c393"
+    }
+  },
+  "schemaVersion": 1
+}

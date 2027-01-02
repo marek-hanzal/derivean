@@ -5,6 +5,7 @@
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_gpu.h>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -76,6 +77,12 @@ class GraphicsDevice {
 
     std::uint32_t depthHeightPixels() const noexcept {
         return depthHeightPixels_;
+    }
+
+    [[nodiscard]] std::size_t depthTargetAllocatedGpuBytes() const noexcept {
+        return depthTexture_ != nullptr
+                   ? static_cast<std::size_t>(depthWidthPixels_) * static_cast<std::size_t>(depthHeightPixels_) * 4ULL
+                   : 0U;
     }
 
   private:

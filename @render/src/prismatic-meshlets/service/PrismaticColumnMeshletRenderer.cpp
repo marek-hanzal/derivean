@@ -1,8 +1,9 @@
-// Cohesive PrismaticColumnMeshletRenderer RAII service (278 lines): lazily allocates and dispatches the GPU
+// Cohesive PrismaticColumnMeshletRenderer RAII service (280 lines): lazily allocates and dispatches the GPU
 // 5-7-sided procedural cooling column pool, shadow-cascade depth draws, Reverse-Z Visibility Channel 2 rasterization,
 // and analytical visibility compute resolve for Band A outcrops (zero GPU memory allocated on non-columnar worlds).
 #include "prismatic-meshlets/service/PrismaticColumnMeshletRenderer.hpp"
 
+#include "device/fn/GpuCommandCounters.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "gpu-meshlets/fn/ExtractFrustumPlanes.hpp"
 #include "prismatic-meshlets/constant/PrismaticColumnMeshletConstants.hpp"
@@ -255,7 +256,7 @@ void PrismaticColumnMeshletRenderer::drawVisibility(
     SDL_PushGPUVertexUniformData(commandBuffer, 0U, &surfaceUniforms, sizeof(surfaceUniforms));
     const SDL_GPUBufferBinding indexBinding{.buffer = bufferResources_.staticIndexBuffer, .offset = 0U};
     SDL_BindGPUIndexBuffer(visibilityRenderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
-    SDL_DrawGPUIndexedPrimitivesIndirect(visibilityRenderPass, bufferResources_.indirectCommandBuffer, 0U, 1U);
+    device::drawGpuIndexedPrimitivesIndirect(visibilityRenderPass, bufferResources_.indirectCommandBuffer, 0U, 1U);
 }
 
 void PrismaticColumnMeshletRenderer::drawShadowCascade(SDL_GPURenderPass* shadowRenderPass,
@@ -273,7 +274,7 @@ void PrismaticColumnMeshletRenderer::drawShadowCascade(SDL_GPURenderPass* shadow
     SDL_PushGPUVertexUniformData(commandBuffer, 0U, &passUniforms, sizeof(passUniforms));
     const SDL_GPUBufferBinding indexBinding{.buffer = bufferResources_.staticIndexBuffer, .offset = 0U};
     SDL_BindGPUIndexBuffer(shadowRenderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
-    SDL_DrawGPUIndexedPrimitivesIndirect(shadowRenderPass, bufferResources_.indirectCommandBuffer, 0U, 1U);
+    device::drawGpuIndexedPrimitivesIndirect(shadowRenderPass, bufferResources_.indirectCommandBuffer, 0U, 1U);
 }
 
 } // namespace derivean::render::prismaticMeshlets

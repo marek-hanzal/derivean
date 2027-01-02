@@ -14,6 +14,7 @@
 
 #include <SDL3/SDL_gpu.h>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <memory>
@@ -61,6 +62,29 @@ class GlobeTileAtlas final {
 
     [[nodiscard]] bool hasPendingTiles() const noexcept;
     void waitForPendingTiles() noexcept;
+
+    [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
+        const std::size_t atlasSliceCount = static_cast<std::size_t>(globeTileAtlasSliceCapacity);
+        const std::size_t sliceTexelCount = static_cast<std::size_t>(globeTileTotalTexelsPerSide) *
+                                            static_cast<std::size_t>(globeTileTotalTexelsPerSide);
+        std::size_t totalBytes = 0U;
+        if (gpuHandles_.albedoAtlasTexture != nullptr) {
+            totalBytes += atlasSliceCount * sliceTexelCount * 4ULL;
+        }
+        if (gpuHandles_.elevationThermalAtlasTexture != nullptr) {
+            totalBytes += atlasSliceCount * sliceTexelCount * 8ULL;
+        }
+        if (gpuHandles_.quadtreeNodeBuffer != nullptr) {
+            totalBytes += static_cast<std::size_t>(globeTileQuadtreeNodeBufferBytes);
+        }
+        if (gpuHandles_.tileTransferBuffer != nullptr) {
+            totalBytes += static_cast<std::size_t>(globeTileStagingBufferBytes);
+        }
+        if (gpuHandles_.nodeTransferBuffer != nullptr) {
+            totalBytes += static_cast<std::size_t>(globeTileQuadtreeNodeBufferBytes);
+        }
+        return totalBytes;
+    }
 
   private:
     void clearResidentState() noexcept;

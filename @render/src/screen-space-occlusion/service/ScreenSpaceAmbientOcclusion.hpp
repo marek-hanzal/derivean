@@ -2,6 +2,7 @@
 
 #include <SDL3/SDL_gpu.h>
 #include <SDL3/SDL_rect.h>
+#include <cstddef>
 #include <cstdint>
 #include <glm/vec4.hpp>
 #include <optional>
@@ -60,6 +61,23 @@ class ScreenSpaceAmbientOcclusion {
         return halfHeightPixels_;
     }
 
+    [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
+        std::size_t totalBytes = fallbackWhiteTexture_ != nullptr ? 4ULL : 0U;
+        const std::size_t halfResolutionTexels =
+            static_cast<std::size_t>(halfWidthPixels_) * static_cast<std::size_t>(halfHeightPixels_);
+        if (rawOcclusionAndDepthTexture_ != nullptr) {
+            const std::size_t rawBytesPerTexel =
+                rawOcclusionFormat_ == SDL_GPU_TEXTUREFORMAT_R32G32_FLOAT ? 8ULL : 4ULL;
+            totalBytes += halfResolutionTexels * rawBytesPerTexel;
+        }
+        if (filteredOcclusionTexture_ != nullptr) {
+            const std::size_t filteredBytesPerTexel =
+                filteredFormat_ == SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM ? 4ULL : 1ULL;
+            totalBytes += halfResolutionTexels * filteredBytesPerTexel;
+        }
+        return totalBytes;
+    }
+
   private:
     void releaseHalfResolutionTextures() noexcept;
     [[nodiscard]] bool ensureHalfResolutionTextures(std::uint32_t halfWidthPixels,
@@ -73,6 +91,7 @@ class ScreenSpaceAmbientOcclusion {
     SDL_GPUTexture* rawOcclusionAndDepthTexture_ = nullptr;
     SDL_GPUTexture* filteredOcclusionTexture_ = nullptr;
     SDL_GPUTexture* fallbackWhiteTexture_ = nullptr;
+    SDL_GPUTextureFormat rawOcclusionFormat_ = SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT;
     SDL_GPUTextureFormat filteredFormat_ = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
     std::uint32_t halfWidthPixels_ = 0U;
     std::uint32_t halfHeightPixels_ = 0U;

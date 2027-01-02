@@ -63,6 +63,14 @@ bool VolumetricCloudNoiseTextures::initialize(SDL_GPUDevice* gpuDevice, core::Wo
         release();
         return false;
     }
+    std::size_t totalTextureBytes = 0U;
+    for (const auto& mipBytes : noiseData.shapeMipLevels) {
+        totalTextureBytes += mipBytes.size();
+    }
+    for (const auto& mipBytes : noiseData.detailMipLevels) {
+        totalTextureBytes += mipBytes.size();
+    }
+    allocatedGpuBytes_ = totalTextureBytes;
     return true;
 }
 
@@ -97,6 +105,7 @@ void VolumetricCloudNoiseTextures::release() noexcept {
         shapeVolume_ = nullptr;
     }
     gpuDevice_ = nullptr;
+    allocatedGpuBytes_ = 0U;
 }
 
 } // namespace derivean::render::world

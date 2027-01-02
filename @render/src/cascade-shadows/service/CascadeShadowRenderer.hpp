@@ -1,5 +1,6 @@
 #pragma once
 
+#include "cascade-shadows/constant/CascadeShadowSettings.hpp"
 #include "cascade-shadows/schema/CascadeShadowFramePlan.hpp"
 #include "cascade-shadows/schema/SurfaceDepthPassMode.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
@@ -9,6 +10,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <glm/geometric.hpp>
 #include <glm/vec2.hpp>
@@ -139,6 +141,13 @@ class CascadeShadowRenderer {
 
     [[nodiscard]] bool lastShadowCascadesActive() const noexcept {
         return lastShadowCascadesActive_;
+    }
+
+    [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
+        return shadowDepthArrayTexture_ != nullptr ? static_cast<std::size_t>(cascadeShadowMapResolution) *
+                                                         static_cast<std::size_t>(cascadeShadowMapResolution) *
+                                                         static_cast<std::size_t>(cascadeShadowLayerCount) * 4ULL
+                                                   : 0U;
     }
 
   private:

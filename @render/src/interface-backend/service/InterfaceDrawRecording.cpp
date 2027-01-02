@@ -1,5 +1,7 @@
 #include "interface-backend/service/InterfaceRenderBackend.hpp"
 
+#include "device/fn/GpuCommandCounters.hpp"
+
 #include <RmlUi/Core/Matrix4.h>
 #include <algorithm>
 #include <glm/gtc/matrix_transform.hpp>
@@ -109,7 +111,7 @@ bool InterfaceRenderBackend::uploadAndDrawFrame(SDL_GPUCommandBuffer* commandBuf
             SDL_BindGPUVertexBuffers(renderPass, 0U, &vertexBinding, 1U);
             SDL_GPUBufferBinding indexBinding{drawCommand.indexBuffer, 0U};
             SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-            SDL_DrawGPUIndexedPrimitives(renderPass, drawCommand.indexCount, 1U, 0U, 0, 0U);
+            device::drawGpuIndexedPrimitives(renderPass, drawCommand.indexCount, 1U, 0U, 0, 0U);
         }
         SDL_EndGPURenderPass(renderPass);
         return uploadBatchRecorded_ || (pendingBufferBytes_.empty() && pendingTextureBytes_.empty());
