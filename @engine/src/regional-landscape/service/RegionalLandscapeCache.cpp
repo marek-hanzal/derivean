@@ -19,17 +19,19 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
+#include <deque>
 #include <memory>
 #include <mutex>
-#include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace derivean::engine::regionalLandscape {
 
 struct RegionalLandscapeCache::Implementation {
     RegionalLandscapeCacheConfiguration configuration{};
-    bool valid = false;
+    bool isValid = false;
     bool hasColumnStratigraphy = false;
     std::uint32_t tilesPerCubeFace = referenceEarthTilesPerCubeFace;
     std::uint32_t mesoscaleTilesPerCubeFace = referenceEarthTilesPerCubeFace * mesoscaleSubdivisionsPerRegionalTile;
@@ -37,37 +39,33 @@ struct RegionalLandscapeCache::Implementation {
     detail::SingleFlightLruTileStore<RegionalLandscapeTileData> regionalStore;
     detail::SingleFlightLruTileStore<MesoscaleStratifiedTileData> mesoscaleStore;
     mutable std::mutex columnNormalizationMutex;
-    mutable std::unordered_map<std::uint32_t,
-                               std::shared_ptr<const stratigraphicSubgrid::ParentColumnNormalizationScaleTable>>
-        columnNormalizationTables;
+    mutable std::deque<stratigraphicSubgrid::ParentColumnNormalizationScaleTable> columnNormalizationPool;
+    mutable std::vector<const stratigraphicSubgrid::ParentColumnNormalizationScaleTable*>
+        columnNormalizationLookupPointers;
 
     explicit Implementation(RegionalLandscapeCacheConfiguration inputConfiguration)
         : configuration(std::move(inputConfiguration)),
           regionalStore(std::max<std::size_t>(configuration.maximumCachedActiveTiles, 1U),
-                        RegionalLandscapeTileData{
-                            .uniformZero = true,
-                            .gridSide = regionalTileGridSide,
-                            .coreOffset = regionalTileApronCells,
-                            .coreCells = regionalTileCoreCells,
-                            .nodeSpacingMeters = 0.0,
-                            .nodes = {},
-                        }),
-          mesoscaleStore(defaultMaximumCachedMesoscaleTiles, MesoscaleStratifiedTileData{
-                                                                 .uniformZero = true,
-                                                                 .gridSide = mesoscaleTileGridSide,
-                                                                 .coreOffset = mesoscaleTileApronCells,
-                                                                 .coreCells = mesoscaleTileCoreCells,
-                                                                 .nodeSpacingMeters = 0.0,
-                                                                 .nodes = {},
-                                                             }) {
-        valid = configuration.grid != nullptr && configuration.sourceColumns != nullptr &&
-                configuration.grid->totalCellCount > 0U &&
-                configuration.sourceColumns->columnCount() == configuration.grid->totalCellCount &&
-                std::isfinite(configuration.planetRadiusMeters) && configuration.planetRadiusMeters > 0.0;
+                        RegionalLandscapeTileData{.uniformZero = true,
+                                                  .gridSide = regionalTileGridSide,
+                                                  .coreOffset = regionalTileApronCells,
+                                                  .coreCells = regionalTileCoreCells}),
+          mesoscaleStore(defaultMaximumCachedMesoscaleTiles,
+                         MesoscaleStratifiedTileData{.uniformZero = true,
+                                                     .gridSide = mesoscaleTileGridSide,
+                                                     .coreOffset = mesoscaleTileApronCells,
+                                                     .coreCells = mesoscaleTileCoreCells}) {
+        isValid = configuration.grid != nullptr && configuration.sourceColumns != nullptr &&
+                  configuration.grid->totalCellCount > 0U &&
+                  configuration.sourceColumns->columnCount() == configuration.grid->totalCellCount &&
+                  std::isfinite(configuration.planetRadiusMeters) && configuration.planetRadiusMeters > 0.0;
         hasColumnStratigraphy =
-            valid && configuration.sourceColumns->stratigraphy.columnCount == configuration.grid->totalCellCount &&
+            isValid && configuration.sourceColumns->stratigraphy.columnCount == configuration.grid->totalCellCount &&
             !configuration.sourceColumns->stratigraphy.layers.empty();
-        const double radiusMeters = valid ? configuration.planetRadiusMeters : referenceEarthRadiusMeters;
+        if (hasColumnStratigraphy) {
+            columnNormalizationLookupPointers.assign(configuration.grid->totalCellCount, nullptr);
+        }
+        const double radiusMeters = isValid ? configuration.planetRadiusMeters : referenceEarthRadiusMeters;
         tilesPerCubeFace = computeRegionalTilesPerCubeFace(radiusMeters);
         mesoscaleTilesPerCubeFace = computeMesoscaleTilesPerCubeFace(tilesPerCubeFace);
         approximateNodeSpacingMeters = computeApproximateRegionalNodeSpacingMeters(radiusMeters, tilesPerCubeFace);
@@ -82,7 +80,7 @@ RegionalLandscapeCache::~RegionalLandscapeCache() = default;
 
 bool RegionalLandscapeCache::isValid() const noexcept {
     const Implementation* const implementationPointer = implementation_.get();
-    return implementationPointer != nullptr && implementationPointer->valid;
+    return implementationPointer != nullptr && implementationPointer->isValid;
 }
 
 std::uint32_t RegionalLandscapeCache::tilesPerCubeFace() const noexcept {
@@ -125,16 +123,15 @@ MesoscaleStratifiedSample RegionalLandscapeCache::sampleMesoscaleStratified(
         .planetSeed = implementation_->configuration.planetSeed,
         .mesoscaleTilesPerCubeFace = implementation_->mesoscaleTilesPerCubeFace,
     };
-    std::array<std::shared_ptr<const MesoscaleStratifiedTileData>, 12U> tileHandles{};
-    std::array<const MesoscaleStratifiedTileData*, 12U> tilePointers{};
-    for (std::uint32_t entryIndex = 0U; entryIndex < blendSet.count; ++entryIndex) {
-        const RegionalLandscapeTileKey& tileKey = blendSet.entries[entryIndex].tileKey;
-        tileHandles[entryIndex] = implementation_->mesoscaleStore.acquireTile(tileKey, [&]() {
+    return implementation_->mesoscaleStore.sampleBatch(
+        blendSet,
+        [&](const RegionalLandscapeTileKey& tileKey) {
             return solveMesoscaleStratifiedTile(tileKey, solveInputs);
+        },
+        [&](const std::array<const MesoscaleStratifiedTileData*, maximumRegionalBlendTiles>& tilePointers) noexcept {
+            return combineMesoscaleStratifiedTileSamples(blendSet, tilePointers, handoffWeight,
+                                                         handoffGradientEastNorth);
         });
-        tilePointers[entryIndex] = tileHandles[entryIndex].get();
-    }
-    return combineMesoscaleStratifiedTileSamples(blendSet, tilePointers, handoffWeight, handoffGradientEastNorth);
 }
 
 RegionalLandscapeSample RegionalLandscapeCache::sample(const glm::dvec3& unitDirection,
@@ -160,17 +157,14 @@ RegionalLandscapeSample RegionalLandscapeCache::sample(const glm::dvec3& unitDir
         .planetSeed = implementation_->configuration.planetSeed,
         .tilesPerCubeFace = implementation_->tilesPerCubeFace,
     };
-    std::array<std::shared_ptr<const RegionalLandscapeTileData>, 12U> tileHandles{};
-    std::array<const RegionalLandscapeTileData*, 12U> tilePointers{};
-    for (std::uint32_t entryIndex = 0U; entryIndex < blendSet.count; ++entryIndex) {
-        const RegionalLandscapeTileKey& tileKey = blendSet.entries[entryIndex].tileKey;
-        tileHandles[entryIndex] = implementation_->regionalStore.acquireTile(tileKey, [&]() {
+    RegionalLandscapeSample regionalSample = implementation_->regionalStore.sampleBatch(
+        blendSet,
+        [&](const RegionalLandscapeTileKey& tileKey) {
             return solveRegionalLandscapeTile(tileKey, regionalInputs);
+        },
+        [&](const std::array<const RegionalLandscapeTileData*, maximumRegionalBlendTiles>& tilePointers) noexcept {
+            return combineRegionalLandscapeTileSamples(blendSet, tilePointers, filterAttenuation);
         });
-        tilePointers[entryIndex] = tileHandles[entryIndex].get();
-    }
-    RegionalLandscapeSample regionalSample =
-        combineRegionalLandscapeTileSamples(blendSet, tilePointers, filterAttenuation);
     if (regionalSample.applied) {
         regionalSample.multiscaleField = detail::evaluateRegionalSampleMultiscaleField(
             *implementation_->configuration.grid, *implementation_->configuration.sourceColumns, context, unitDirection,
@@ -198,28 +192,29 @@ RegionalLandscapeSample RegionalLandscapeCache::sample(const glm::dvec3& unitDir
     return regionalSample;
 }
 
-std::shared_ptr<const stratigraphicSubgrid::ParentColumnNormalizationScaleTable> RegionalLandscapeCache::
+const stratigraphicSubgrid::ParentColumnNormalizationScaleTable* RegionalLandscapeCache::
     acquireColumnNormalizationScaleTable(std::uint32_t parentColumnIndex) const {
     const Implementation* const implementationPointer = implementation_.get();
     if (implementationPointer == nullptr || !implementationPointer->hasColumnStratigraphy ||
-        parentColumnIndex >= implementationPointer->configuration.sourceColumns->columnCount()) {
-        return {};
+        parentColumnIndex >= implementationPointer->columnNormalizationLookupPointers.size()) {
+        return nullptr;
     }
-    {
-        std::scoped_lock lock(implementationPointer->columnNormalizationMutex);
-        const auto iterator = implementationPointer->columnNormalizationTables.find(parentColumnIndex);
-        if (iterator != implementationPointer->columnNormalizationTables.end()) {
-            return iterator->second;
-        }
+    std::atomic_ref<const stratigraphicSubgrid::ParentColumnNormalizationScaleTable*> slotReference(
+        implementationPointer->columnNormalizationLookupPointers[parentColumnIndex]);
+    if (const auto* cachedTable = slotReference.load(std::memory_order_acquire); cachedTable != nullptr) {
+        return cachedTable;
     }
-    auto computed = std::make_shared<stratigraphicSubgrid::ParentColumnNormalizationScaleTable>(
+    stratigraphicSubgrid::ParentColumnNormalizationScaleTable computed =
         stratigraphicSubgrid::computeParentColumnNormalizationScaleTable(
             *implementationPointer->configuration.sourceColumns, parentColumnIndex,
-            stratigraphicSubgrid::defaultSubgridCellSpacingMeters, implementationPointer->configuration.planetSeed));
+            stratigraphicSubgrid::defaultSubgridCellSpacingMeters, implementationPointer->configuration.planetSeed);
     std::scoped_lock lock(implementationPointer->columnNormalizationMutex);
-    const auto [iterator, inserted] =
-        implementationPointer->columnNormalizationTables.emplace(parentColumnIndex, std::move(computed));
-    return iterator->second;
+    if (const auto* existingTable = slotReference.load(std::memory_order_relaxed); existingTable != nullptr) {
+        return existingTable;
+    }
+    const auto* publishedTable = &implementationPointer->columnNormalizationPool.emplace_back(computed);
+    slotReference.store(publishedTable, std::memory_order_release);
+    return publishedTable;
 }
 
 RegionalLandscapeCacheStatistics RegionalLandscapeCache::statistics() const noexcept {

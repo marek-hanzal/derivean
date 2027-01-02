@@ -13,7 +13,6 @@
 #include <glm/geometric.hpp>
 #include <glm/vec3.hpp>
 #include <limits>
-#include <memory>
 
 namespace derivean::engine::regionalLandscape::detail {
 
@@ -38,7 +37,6 @@ namespace derivean::engine::regionalLandscape::detail {
         grid, core::Vector3Double{unitDirection.x, unitDirection.y, unitDirection.z}, hintTriangle);
     double macroElevationMeters = 0.0;
     glm::dvec3 materialOriginSum{0.0, 0.0, 0.0};
-    std::array<std::shared_ptr<const stratigraphicSubgrid::ParentColumnNormalizationScaleTable>, 3U> tableHandles{};
     std::array<const stratigraphicSubgrid::ParentColumnNormalizationScaleTable*, 3U> tablePointers{};
 
     const auto& impactCraters = columns.impactCraters;
@@ -49,8 +47,7 @@ namespace derivean::engine::regionalLandscape::detail {
         const std::uint32_t cellIndex = location.vertexCellIndices[corner];
         const double weight = location.barycentricWeights[corner];
         macroElevationMeters += weight * columns.elevationMeters[cellIndex];
-        tableHandles[corner] = regionalCache.acquireColumnNormalizationScaleTable(cellIndex);
-        tablePointers[corner] = tableHandles[corner].get();
+        tablePointers[corner] = regionalCache.acquireColumnNormalizationScaleTable(cellIndex);
         if (hasMaterialOrigin) {
             materialOriginSum += weight * glm::dvec3{static_cast<double>(impactCraters.cellMaterialOriginX[cellIndex]),
                                                      static_cast<double>(impactCraters.cellMaterialOriginY[cellIndex]),

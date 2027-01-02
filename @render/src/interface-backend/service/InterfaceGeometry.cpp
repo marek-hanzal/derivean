@@ -1,6 +1,8 @@
 #include "interface-backend/service/InterfaceRenderBackend.hpp"
+#include "slot-map/fn/SlotCapacityGrowth.hpp"
 
 #include <cstring>
+#include <limits>
 
 namespace derivean::render::interfaceBackend {
 
@@ -34,49 +36,65 @@ Rml::CompiledGeometryHandle InterfaceRenderBackend::CompileGeometry(Rml::Span<co
         return 0;
     }
 
-    const Rml::CompiledGeometryHandle assignedHandle = nextGeometryHandle_++;
     const std::uint32_t vertexOffset = static_cast<std::uint32_t>(pendingBufferBytes_.size());
-    pendingBufferBytes_.resize(vertexOffset + vertexByteCount);
+    const std::uint32_t indexOffset = vertexOffset + vertexByteCount;
+    const std::size_t requiredBufferBytes = static_cast<std::size_t>(indexOffset) + indexByteCount;
+    const std::size_t requiredUploadCount = pendingBufferUploads_.size() + 2U;
+
+    CompiledGpuGeometryHandle assignedHandle{};
+    try {
+        if (requiredBufferBytes > pendingBufferBytes_.capacity()) {
+            pendingBufferBytes_.reserve(engine::slotMap::computeGeometricSlotCapacity(
+                pendingBufferBytes_.capacity(), requiredBufferBytes, std::numeric_limits<std::uint32_t>::max()));
+        }
+        if (requiredUploadCount > pendingBufferUploads_.capacity()) {
+            pendingBufferUploads_.reserve(engine::slotMap::computeGeometricSlotCapacity(
+                pendingBufferUploads_.capacity(), requiredUploadCount, std::numeric_limits<std::size_t>::max()));
+        }
+        assignedHandle = geometries_.emplace(CompiledGpuGeometry{
+            .vertexBuffer = vertexBuffer,
+            .indexBuffer = indexBuffer,
+            .indexCount = static_cast<std::uint32_t>(indices.size()),
+        });
+    } catch (...) {
+        SDL_ReleaseGPUBuffer(gpuDevice_, vertexBuffer);
+        SDL_ReleaseGPUBuffer(gpuDevice_, indexBuffer);
+        throw;
+    }
+    pendingBufferBytes_.resize(requiredBufferBytes);
     std::memcpy(pendingBufferBytes_.data() + vertexOffset, vertices.data(), vertexByteCount);
-    pendingBufferUploads_.push_back(PendingBufferUpload{vertexBuffer, assignedHandle, vertexOffset, vertexByteCount});
-
-    const std::uint32_t indexOffset = static_cast<std::uint32_t>(pendingBufferBytes_.size());
-    pendingBufferBytes_.resize(indexOffset + indexByteCount);
     std::memcpy(pendingBufferBytes_.data() + indexOffset, indices.data(), indexByteCount);
+    pendingBufferUploads_.push_back(PendingBufferUpload{vertexBuffer, assignedHandle, vertexOffset, vertexByteCount});
     pendingBufferUploads_.push_back(PendingBufferUpload{indexBuffer, assignedHandle, indexOffset, indexByteCount});
-
-    geometries_[assignedHandle] = CompiledGpuGeometry{
-        vertexBuffer,
-        indexBuffer,
-        static_cast<std::uint32_t>(indices.size()),
-    };
-    return assignedHandle;
+    return static_cast<Rml::CompiledGeometryHandle>(assignedHandle.toPackedUnsigned64());
 }
 
 void InterfaceRenderBackend::RenderGeometry(Rml::CompiledGeometryHandle geometryHandle, Rml::Vector2f translationPixels,
                                             Rml::TextureHandle textureHandle) {
-    const auto geometryIterator = geometries_.find(geometryHandle);
-    if (geometryIterator == geometries_.end()) {
+    const CompiledGpuGeometry* geometry =
+        geometries_.find(CompiledGpuGeometryHandle::fromPackedUnsigned64(static_cast<std::uint64_t>(geometryHandle)));
+    if (geometry == nullptr) {
         return;
     }
     SDL_GPUTexture* boundTexture = fallbackWhiteTexture_;
-    bool requiresPendingUploads = !geometryIterator->second.isUploaded;
+    bool requiresPendingUploads = !geometry->isUploaded;
     if (textureHandle != 0) {
-        const auto textureIterator = textures_.find(textureHandle);
-        if (textureIterator == textures_.end()) {
+        const CompiledGpuTexture* texture =
+            textures_.find(CompiledGpuTextureHandle::fromPackedUnsigned64(static_cast<std::uint64_t>(textureHandle)));
+        if (texture == nullptr) {
             return;
         }
-        boundTexture = textureIterator->second.texture;
-        requiresPendingUploads |= !textureIterator->second.isUploaded;
+        boundTexture = texture->texture;
+        requiresPendingUploads |= !texture->isUploaded;
     }
 
     SDL_Rect scissor = scissorEnabled_ ? activeScissorRectangle_
                                        : SDL_Rect{0, 0, static_cast<int>(viewportWidthPixels_),
                                                   static_cast<int>(viewportHeightPixels_)};
     recordedDrawCommands_.push_back(RecordedDrawCommand{
-        geometryIterator->second.vertexBuffer,
-        geometryIterator->second.indexBuffer,
-        geometryIterator->second.indexCount,
+        geometry->vertexBuffer,
+        geometry->indexBuffer,
+        geometry->indexCount,
         boundTexture,
         textureHandle != 0 ? 1.0f : 0.0f,
         translationPixels.x,
@@ -88,17 +106,26 @@ void InterfaceRenderBackend::RenderGeometry(Rml::CompiledGeometryHandle geometry
 }
 
 void InterfaceRenderBackend::ReleaseGeometry(Rml::CompiledGeometryHandle geometryHandle) {
-    const auto geometryIterator = geometries_.find(geometryHandle);
-    if (geometryIterator == geometries_.end()) {
+    const CompiledGpuGeometryHandle slotHandle =
+        CompiledGpuGeometryHandle::fromPackedUnsigned64(static_cast<std::uint64_t>(geometryHandle));
+    const CompiledGpuGeometry* geometry = geometries_.find(slotHandle);
+    if (geometry == nullptr) {
         return;
     }
-    if (geometryIterator->second.vertexBuffer != nullptr) {
-        deferredReleaseBuffers_.push_back(geometryIterator->second.vertexBuffer);
+    const std::size_t requiredDeferredCount = deferredReleaseBuffers_.size() + 2U;
+    if (requiredDeferredCount > deferredReleaseBuffers_.capacity()) {
+        deferredReleaseBuffers_.reserve(engine::slotMap::computeGeometricSlotCapacity(
+            deferredReleaseBuffers_.capacity(), requiredDeferredCount, std::numeric_limits<std::size_t>::max()));
     }
-    if (geometryIterator->second.indexBuffer != nullptr) {
-        deferredReleaseBuffers_.push_back(geometryIterator->second.indexBuffer);
+    SDL_GPUBuffer* vertexBuffer = geometry->vertexBuffer;
+    SDL_GPUBuffer* indexBuffer = geometry->indexBuffer;
+    static_cast<void>(geometries_.erase(slotHandle));
+    if (vertexBuffer != nullptr) {
+        deferredReleaseBuffers_.push_back(vertexBuffer);
     }
-    geometries_.erase(geometryIterator);
+    if (indexBuffer != nullptr) {
+        deferredReleaseBuffers_.push_back(indexBuffer);
+    }
 }
 
 } // namespace derivean::render::interfaceBackend

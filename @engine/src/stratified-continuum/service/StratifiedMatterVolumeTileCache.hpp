@@ -1,5 +1,6 @@
 #pragma once
 
+#include "slot-map/schema/LeastRecentlyUsedSlotMap.hpp"
 #include "stratified-continuum/constant/StratifiedContinuumConstants.hpp"
 #include "stratified-continuum/fn/CompileRegionalStratifiedMatterVolume.hpp"
 #include "stratified-continuum/fn/InternalStratifiedMutationFootprintOverlap.hpp"
@@ -16,7 +17,6 @@
 #include <functional>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
-#include <list>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -31,6 +31,10 @@ namespace derivean::engine::stratifiedContinuum {
 // live-mutated RLE spans and physical catch-up timestamps across distant exploration.
 class StratifiedMatterVolumeTileCache final {
   public:
+    struct ResidentStratifiedTileTag {};
+
+    using ResidentTileHandle = slotMap::SlotHandle<ResidentStratifiedTileTag>;
+
     explicit StratifiedMatterVolumeTileCache(
         std::size_t maximumResidentTiles = 32U, double defaultTileEdgeMeters = 128.0,
         std::size_t maximumArchivedMutatedTiles = defaultMaximumArchivedMutatedTiles);
@@ -74,6 +78,12 @@ class StratifiedMatterVolumeTileCache final {
                                                         glm::dvec2 maximumChartMeters, double minimumElevationMeters,
                                                         double maximumElevationMeters) const noexcept;
 
+    [[nodiscard]] ResidentTileHandle findResidentTileHandleByKey(
+        const StratifiedMatterVolumeTileKey& tileKey) const noexcept;
+
+    [[nodiscard]] std::shared_ptr<const StratifiedMatterVolumeTile> findResidentTileByHandle(
+        ResidentTileHandle handle) const;
+
     [[nodiscard]] std::shared_ptr<const StratifiedMatterVolumeTile> findResidentTileByKey(
         const StratifiedMatterVolumeTileKey& tileKey) const;
 
@@ -116,8 +126,9 @@ class StratifiedMatterVolumeTileCache final {
         std::uint64_t lastAdvancedQuantumIndex = 0U;
     };
 
-    using SlotList = std::list<CacheSlot>;
-    using ArchivedList = std::list<ArchivedStratifiedMatterVolumeTile>;
+    struct ArchivedStratifiedTileTag {};
+
+    using ArchivedTileHandle = slotMap::SlotHandle<ArchivedStratifiedTileTag>;
 
     [[nodiscard]] bool storeTileLocked(
         std::shared_ptr<StratifiedMatterVolumeTile> tile,
@@ -129,7 +140,7 @@ class StratifiedMatterVolumeTileCache final {
     void archiveMutatedSlotLocked(const CacheSlot& slot);
     [[nodiscard]] std::shared_ptr<StratifiedMatterVolumeTile> takeArchivedTileLocked(
         const StratifiedMatterVolumeTileKey& tileKey);
-    void publishMutatedTileLocked(SlotList::iterator slotIterator,
+    void publishMutatedTileLocked(ResidentTileHandle slotHandle,
                                   std::shared_ptr<StratifiedMatterVolumeTile> updatedTile,
                                   const StratifiedTileDirtyBounds& dirtyBounds);
     void refreshAggregateBoundsLocked() noexcept;
@@ -138,11 +149,13 @@ class StratifiedMatterVolumeTileCache final {
     double defaultTileEdgeMeters_ = 128.0;
     std::size_t maximumArchivedMutatedTiles_ = defaultMaximumArchivedMutatedTiles;
     mutable std::mutex mutex_;
-    SlotList recencyList_;
-    std::unordered_map<StratifiedMatterVolumeTileKey, SlotList::iterator, StratifiedMatterVolumeTileKeyHash> indexMap_;
-    ArchivedList archivedMutatedList_;
-    std::unordered_map<StratifiedMatterVolumeTileKey, ArchivedList::iterator, StratifiedMatterVolumeTileKeyHash>
-        archivedMutatedMap_;
+    slotMap::LeastRecentlyUsedSlotMap<CacheSlot, ResidentStratifiedTileTag> residentSlots_{};
+    std::unordered_map<StratifiedMatterVolumeTileKey, ResidentTileHandle, StratifiedMatterVolumeTileKeyHash>
+        indexMap_{};
+    slotMap::LeastRecentlyUsedSlotMap<ArchivedStratifiedMatterVolumeTile, ArchivedStratifiedTileTag>
+        archivedMutatedSlots_{};
+    std::unordered_map<StratifiedMatterVolumeTileKey, ArchivedTileHandle, StratifiedMatterVolumeTileKeyHash>
+        archivedMutatedMap_{};
     StratifiedMutationFootprintHistory mutationFootprintHistory_{};
     std::atomic<std::uint64_t> mutationRevision_{0U};
     std::atomic<bool> hasActiveTile_{false};

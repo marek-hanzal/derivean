@@ -1,5 +1,7 @@
 #pragma once
 
+#include "jolt/schema/JoltBodyHandle.hpp"
+#include "jolt/service/JoltBodyPool.hpp"
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-chart/constant/SurfaceChartResolution.hpp"
@@ -57,7 +59,8 @@ struct SurfaceCollisionPatchState {
 };
 
 inline void refreshSurfaceCollisionPatchBody(SurfaceCollisionPatchState& state, JPH::PhysicsSystem& world,
-                                             JPH::TempAllocator& allocator, JPH::BodyID& terrainBody,
+                                             JPH::TempAllocator& allocator, jolt::JoltBodyPool& bodyPool,
+                                             jolt::JoltBodyHandle& terrainBodyHandle,
                                              std::uint64_t& completedTerrainRebuildCount, bool& invalidated,
                                              const SurfaceExplorer& explorer, const SurfaceRelief* relief,
                                              double radiusMeters, glm::dvec3 feetMeters) {
@@ -174,16 +177,13 @@ inline void refreshSurfaceCollisionPatchBody(SurfaceCollisionPatchState& state, 
     const auto shape = buildSurfaceCollisionPatch(next, allocator);
     const JPH::BodyCreationSettings settings(shape, {minimum.x * tileWidthMeters, 0.0, minimum.y * tileWidthMeters},
                                              JPH::Quat::sIdentity(), JPH::EMotionType::Static, 0);
-    const auto body = world.GetBodyInterface().CreateAndAddBody(settings, JPH::EActivation::DontActivate);
-    if (body.IsInvalid()) {
+    const jolt::JoltBodyHandle nextBodyHandle =
+        bodyPool.createAndAddBody(world, settings, JPH::EActivation::DontActivate);
+    if (!nextBodyHandle.isValid()) {
         throw std::runtime_error("Jolt surface collision body capacity exhausted");
     }
-    if (!terrainBody.IsInvalid()) {
-        auto& bodies = world.GetBodyInterface();
-        bodies.RemoveBody(terrainBody);
-        bodies.DestroyBody(terrainBody);
-    }
-    terrainBody = body;
+    static_cast<void>(bodyPool.destroyBody(world, terrainBodyHandle));
+    terrainBodyHandle = nextBodyHandle;
     state.patch = std::move(next);
     state.firstTile = minimum;
     state.currentBaseRevision = baseRevision;

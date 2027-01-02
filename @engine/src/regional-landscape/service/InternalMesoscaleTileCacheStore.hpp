@@ -1,153 +1,289 @@
+// Cohesive single-flight generational LRU tile cache store (290 lines): coordinates shared-lock batch reads, pinned
+// slow-path tile solves, epoch-filtered LRU eviction, and active-tile statistics for one TileData tier.
 #pragma once
 
 #include "regional-landscape/constant/RegionalLandscapeConstants.hpp"
+#include "regional-landscape/fn/RegionalTileBlendSet.hpp"
 #include "regional-landscape/schema/RegionalLandscapeTileKey.hpp"
+#include "regional-landscape/service/InternalSingleFlightTileStoreHelpers.hpp"
 #include "regional-landscape/service/RegionalLandscapeCache.hpp"
+#include "slot-map/schema/LeastRecentlyUsedSlotMap.hpp"
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
-#include <list>
-#include <memory>
-#include <mutex>
+#include <limits>
+#include <shared_mutex>
+#include <span>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace derivean::engine::regionalLandscape::detail {
 
-// Thread-safe single-flight LRU tile cache shared by both the ~500 m regional solver and the ~16 m mesoscale
-// stratified solver, eliminating lock re-entrancy across tiers and preserving zero code duplication.
+// Thread-safe single-flight LRU tile store backed by contiguous generational SlotMaps instead of std::list +
+// std::shared_ptr control blocks: steady-state multi-threaded batch sampling runs under one shared_lock with zero
+// atomic refcount traffic, zero heap node allocations, and pin-safe eviction immune to dangling pointers.
 template <typename TileData> class SingleFlightLruTileStore {
   public:
     SingleFlightLruTileStore(std::size_t maximumActiveTiles, TileData uniformZeroPrototype)
         : maximumActiveTiles_(std::max<std::size_t>(maximumActiveTiles, 1U)),
-          sharedUniformZeroTile_(std::make_shared<TileData>(std::move(uniformZeroPrototype))) {
+          uniformZeroTile_(std::move(uniformZeroPrototype)) {
+        activeTiles_.reserve(maximumActiveTiles_);
+        activeHandleByKey_.reserve(maximumActiveTiles_);
+        slotTouchEpochs_.reserve(maximumActiveTiles_);
     }
 
-    template <typename SolveCallable>
-    [[nodiscard]] std::shared_ptr<const TileData> acquireTile(const RegionalLandscapeTileKey& tileKey,
-                                                              SolveCallable&& solveTile) const {
-        std::shared_ptr<InFlightSolve> ownedInFlight;
+    template <typename SolveCallable, typename CombineCallable>
+    [[nodiscard]] auto sampleBatch(const RegionalTileBlendSet& blendSet, SolveCallable&& solveTile,
+                                   CombineCallable&& combineTiles) const {
+        std::array<const TileData*, maximumRegionalBlendTiles> tilePointers{};
         {
-            std::unique_lock<std::mutex> lock(cacheMutex_);
-            if (const auto activeIterator = activeTileMap_.find(tileKey); activeIterator != activeTileMap_.end()) {
-                activeCacheList_.splice(activeCacheList_.begin(), activeCacheList_, activeIterator->second);
-                ++statistics_.cacheHits;
-                return activeIterator->second->second;
+            std::shared_lock<std::shared_mutex> sharedLock(cacheMutex_);
+            if (tryResolveBatchFastPathLocked(blendSet, tilePointers)) {
+                fastPathCacheHits_.fetch_add(blendSet.count, std::memory_order_relaxed);
+                return combineTiles(tilePointers);
             }
-            if (const auto zeroIterator = uniformZeroMap_.find(tileKey); zeroIterator != uniformZeroMap_.end()) {
-                uniformZeroKeyList_.splice(uniformZeroKeyList_.begin(), uniformZeroKeyList_, zeroIterator->second);
-                ++statistics_.cacheHits;
-                return sharedUniformZeroTile_;
-            }
-            if (const auto inFlightIterator = inFlightSolves_.find(tileKey);
-                inFlightIterator != inFlightSolves_.end()) {
-                auto sharedInFlight = inFlightIterator->second;
-                ++statistics_.cacheMisses;
-                sharedInFlight->completedCondition.wait(lock, [&]() noexcept {
-                    return sharedInFlight->completed;
-                });
-                if (sharedInFlight->failureException) {
-                    std::rethrow_exception(sharedInFlight->failureException);
-                }
-                return sharedInFlight->solvedTile ? sharedInFlight->solvedTile : sharedUniformZeroTile_;
-            }
-            ++statistics_.cacheMisses;
-            ownedInFlight = std::make_shared<InFlightSolve>();
-            inFlightSolves_.emplace(tileKey, ownedInFlight);
         }
 
-        // Solve tile strictly outside cacheMutex_ so concurrent workers scale linearly without lock contention.
-        std::shared_ptr<const TileData> solvedTilePointer = sharedUniformZeroTile_;
-        double solveMilliseconds = 0.0;
-        bool solvedActive = false;
-        try {
-            const auto solveStart = std::chrono::steady_clock::now();
-            TileData solvedTile = solveTile();
-            const auto solveEnd = std::chrono::steady_clock::now();
-            solveMilliseconds = std::chrono::duration<double, std::milli>(solveEnd - solveStart).count();
-            if (!solvedTile.uniformZero) {
-                solvedActive = true;
-                solvedTilePointer = std::make_shared<const TileData>(std::move(solvedTile));
+        // Slow path: acquire or solve missing tiles outside cacheMutex_ while pinning resolved generational handles.
+        struct PinnedBatchGuard {
+            const SingleFlightLruTileStore* store = nullptr;
+            std::array<ActiveTileHandle, maximumRegionalBlendTiles> pinnedHandles{};
+            std::uint32_t pinnedCount = 0U;
+
+            ~PinnedBatchGuard() {
+                if (store != nullptr && pinnedCount > 0U) {
+                    store->unpinBatchHandles(std::span<const ActiveTileHandle>(pinnedHandles.data(), pinnedCount));
+                }
             }
-        } catch (...) {
-            std::lock_guard<std::mutex> lock(cacheMutex_);
-            inFlightSolves_.erase(tileKey);
-            ownedInFlight->failureException = std::current_exception();
-            ownedInFlight->completed = true;
-            ownedInFlight->completedCondition.notify_all();
-            throw;
+        };
+
+        PinnedBatchGuard pinnedBatch{.store = this};
+        std::array<ActiveTileHandle, maximumRegionalBlendTiles> resolvedHandles{};
+        for (std::uint32_t entryIndex = 0U; entryIndex < blendSet.count; ++entryIndex) {
+            const ActiveTileHandle acquiredHandle =
+                acquirePinnedTileHandle(blendSet.entries[entryIndex].tileKey, solveTile);
+            resolvedHandles[entryIndex] = acquiredHandle;
+            if (acquiredHandle.isValid()) {
+                pinnedBatch.pinnedHandles[pinnedBatch.pinnedCount++] = acquiredHandle;
+            }
         }
 
-        {
-            std::lock_guard<std::mutex> lock(cacheMutex_);
-            inFlightSolves_.erase(tileKey);
-            if (solvedActive) {
-                ++statistics_.activeTilesSolved;
-                statistics_.lastActiveTileSolveMilliseconds = solveMilliseconds;
-                if (const auto existing = activeTileMap_.find(tileKey); existing != activeTileMap_.end()) {
-                    existing->second->second = solvedTilePointer;
-                    activeCacheList_.splice(activeCacheList_.begin(), activeCacheList_, existing->second);
-                } else {
-                    activeCacheList_.emplace_front(tileKey, solvedTilePointer);
-                    activeTileMap_.emplace(tileKey, activeCacheList_.begin());
-                    while (activeCacheList_.size() > maximumActiveTiles_) {
-                        const RegionalLandscapeTileKey evictedKey = activeCacheList_.back().first;
-                        activeTileMap_.erase(evictedKey);
-                        activeCacheList_.pop_back();
-                    }
-                }
-                statistics_.residentActiveTileCount = activeCacheList_.size();
-            } else {
-                ++statistics_.uniformZeroTilesSolved;
-                if (uniformZeroMap_.find(tileKey) == uniformZeroMap_.end()) {
-                    uniformZeroKeyList_.push_front(tileKey);
-                    uniformZeroMap_.emplace(tileKey, uniformZeroKeyList_.begin());
-                    while (uniformZeroKeyList_.size() > maximumCachedUniformZeroTiles) {
-                        const RegionalLandscapeTileKey evictedKey = uniformZeroKeyList_.back();
-                        uniformZeroMap_.erase(evictedKey);
-                        uniformZeroKeyList_.pop_back();
-                    }
-                }
-            }
-            ownedInFlight->solvedTile = solvedTilePointer;
-            ownedInFlight->completed = true;
-            ownedInFlight->completedCondition.notify_all();
+        // sharedLock destroys strictly before pinnedBatch, so unpinBatchHandles safely acquires unique_lock on exit.
+        std::shared_lock<std::shared_mutex> sharedLock(cacheMutex_);
+        for (std::uint32_t entryIndex = 0U; entryIndex < blendSet.count; ++entryIndex) {
+            const ActiveTileHandle handle = resolvedHandles[entryIndex];
+            const ActiveTileEntry* entry = handle.isValid() ? activeTiles_.find(handle) : nullptr;
+            tilePointers[entryIndex] = entry != nullptr ? &entry->tileData : &uniformZeroTile_;
         }
-        return solvedTilePointer;
+        return combineTiles(tilePointers);
     }
 
     [[nodiscard]] RegionalLandscapeCacheStatistics statistics() const noexcept {
-        std::lock_guard<std::mutex> lock(cacheMutex_);
-        return statistics_;
+        std::shared_lock<std::shared_mutex> sharedLock(cacheMutex_);
+        RegionalLandscapeCacheStatistics snapshot = statistics_;
+        snapshot.cacheHits += fastPathCacheHits_.load(std::memory_order_relaxed);
+        return snapshot;
     }
 
   private:
-    struct InFlightSolve {
-        std::condition_variable completedCondition;
-        std::shared_ptr<const TileData> solvedTile;
-        std::exception_ptr failureException;
-        bool completed = false;
+    struct ActiveTileTag {};
+
+    using ActiveTileHandle = slotMap::SlotHandle<ActiveTileTag>;
+    using InFlightRegistry = SingleFlightSolveRegistry<ActiveTileHandle>;
+
+    struct ActiveTileEntry {
+        RegionalLandscapeTileKey tileKey{};
+        TileData tileData{};
+        std::uint32_t activePinCount = 0U;
     };
 
-    using ActiveEntry = std::pair<RegionalLandscapeTileKey, std::shared_ptr<const TileData>>;
-    using ActiveList = std::list<ActiveEntry>;
-    using ZeroList = std::list<RegionalLandscapeTileKey>;
+    void touchSlotEpochRelaxed(std::uint32_t slotIndex, std::uint64_t currentEpoch) const noexcept {
+        std::atomic_ref<std::uint64_t> epochReference(slotTouchEpochs_[slotIndex]);
+        if (epochReference.load(std::memory_order_relaxed) != currentEpoch) {
+            epochReference.store(currentEpoch, std::memory_order_relaxed);
+        }
+    }
+
+    [[nodiscard]] bool tryResolveBatchFastPathLocked(
+        const RegionalTileBlendSet& blendSet,
+        std::array<const TileData*, maximumRegionalBlendTiles>& tilePointersOut) const noexcept {
+        const std::uint64_t currentEpoch = accessEpoch_.load(std::memory_order_relaxed);
+        for (std::uint32_t entryIndex = 0U; entryIndex < blendSet.count; ++entryIndex) {
+            const RegionalLandscapeTileKey& tileKey = blendSet.entries[entryIndex].tileKey;
+            if (const auto activeIterator = activeHandleByKey_.find(tileKey);
+                activeIterator != activeHandleByKey_.end()) {
+                const ActiveTileEntry* entry = activeTiles_.find(activeIterator->second);
+                if (entry == nullptr) {
+                    return false;
+                }
+                touchSlotEpochRelaxed(activeIterator->second.slotIndex, currentEpoch);
+                tilePointersOut[entryIndex] = &entry->tileData;
+                continue;
+            }
+            if (uniformZeroKeys_.contains(tileKey)) {
+                tilePointersOut[entryIndex] = &uniformZeroTile_;
+                continue;
+            }
+            return false;
+        }
+        return true;
+    }
+
+    void evictUnpinnedActiveTilesLocked() const noexcept {
+        while (activeTiles_.size() > maximumActiveTiles_) {
+            ActiveTileHandle victimHandle{};
+            std::uint64_t oldestTouchEpoch = std::numeric_limits<std::uint64_t>::max();
+            activeTiles_.forEachFromLeastRecentlyUsed(
+                [&](ActiveTileHandle candidateHandle, const ActiveTileEntry& candidateEntry) noexcept {
+                    if (candidateEntry.activePinCount > 0U) {
+                        return;
+                    }
+                    const std::uint64_t candidateEpoch =
+                        std::atomic_ref<std::uint64_t>(slotTouchEpochs_[candidateHandle.slotIndex])
+                            .load(std::memory_order_relaxed);
+                    if (!victimHandle.isValid() || candidateEpoch < oldestTouchEpoch) {
+                        victimHandle = candidateHandle;
+                        oldestTouchEpoch = candidateEpoch;
+                    }
+                });
+            if (!victimHandle.isValid()) {
+                break;
+            }
+            if (const ActiveTileEntry* victimEntry = activeTiles_.find(victimHandle); victimEntry != nullptr) {
+                activeHandleByKey_.erase(victimEntry->tileKey);
+            }
+            static_cast<void>(activeTiles_.erase(victimHandle));
+        }
+        statistics_.residentActiveTileCount = activeTiles_.size();
+    }
+
+    void unpinBatchHandles(std::span<const ActiveTileHandle> handles) const noexcept {
+        std::unique_lock<std::shared_mutex> uniqueLock(cacheMutex_);
+        for (const ActiveTileHandle handle : handles) {
+            if (ActiveTileEntry* entry = activeTiles_.find(handle); entry != nullptr && entry->activePinCount > 0U) {
+                --entry->activePinCount;
+            }
+        }
+        if (activeTiles_.size() > maximumActiveTiles_) {
+            evictUnpinnedActiveTilesLocked();
+        }
+    }
+
+    [[nodiscard]] ActiveTileHandle publishSolvedActiveTileLocked(const RegionalLandscapeTileKey& tileKey,
+                                                                 TileData&& solvedTile, double solveMilliseconds,
+                                                                 std::uint32_t totalPinReferences) const {
+        const std::uint64_t nextEpoch = accessEpoch_.fetch_add(1U, std::memory_order_relaxed) + 1U;
+        ActiveTileHandle publishedHandle{};
+        if (const auto existing = activeHandleByKey_.find(tileKey); existing != activeHandleByKey_.end()) {
+            publishedHandle = existing->second;
+            if (ActiveTileEntry* existingEntry = activeTiles_.find(publishedHandle); existingEntry != nullptr) {
+                existingEntry->tileData = std::move(solvedTile);
+                existingEntry->activePinCount += totalPinReferences;
+                static_cast<void>(activeTiles_.touchMostRecentlyUsed(publishedHandle));
+                touchSlotEpochRelaxed(publishedHandle.slotIndex, nextEpoch);
+            }
+        } else {
+            publishedHandle = activeTiles_.emplaceMostRecentlyUsed(ActiveTileEntry{
+                .tileKey = tileKey,
+                .tileData = std::move(solvedTile),
+                .activePinCount = totalPinReferences,
+            });
+            try {
+                if (slotTouchEpochs_.size() < activeTiles_.slotCount()) {
+                    slotTouchEpochs_.resize(activeTiles_.slotCount(), 0U);
+                }
+                touchSlotEpochRelaxed(publishedHandle.slotIndex, nextEpoch);
+                activeHandleByKey_.emplace(tileKey, publishedHandle);
+            } catch (...) {
+                static_cast<void>(activeTiles_.erase(publishedHandle));
+                throw;
+            }
+        }
+        ++statistics_.activeTilesSolved;
+        statistics_.lastActiveTileSolveMilliseconds = solveMilliseconds;
+        evictUnpinnedActiveTilesLocked();
+        return publishedHandle;
+    }
+
+    template <typename SolveCallable>
+    [[nodiscard]] ActiveTileHandle acquirePinnedTileHandle(const RegionalLandscapeTileKey& tileKey,
+                                                           SolveCallable&& solveTile) const {
+        typename InFlightRegistry::InFlightHandle ownedInFlightHandle{};
+        {
+            std::unique_lock<std::shared_mutex> uniqueLock(cacheMutex_);
+            if (const auto activeIterator = activeHandleByKey_.find(tileKey);
+                activeIterator != activeHandleByKey_.end()) {
+                const ActiveTileHandle handle = activeIterator->second;
+                if (ActiveTileEntry* entry = activeTiles_.find(handle); entry != nullptr) {
+                    static_cast<void>(activeTiles_.touchMostRecentlyUsed(handle));
+                    touchSlotEpochRelaxed(handle.slotIndex, accessEpoch_.load(std::memory_order_relaxed));
+                    ++entry->activePinCount;
+                    ++statistics_.cacheHits;
+                    return handle;
+                }
+            }
+            if (uniformZeroKeys_.touchIfPresent(tileKey)) {
+                ++statistics_.cacheHits;
+                return ActiveTileHandle{};
+            }
+            if (const auto waitedHandle = inFlightRegistry_.findInFlight(tileKey); waitedHandle.isValid()) {
+                ++statistics_.cacheMisses;
+                return inFlightRegistry_.waitForCompletion(uniqueLock, waitedHandle);
+            }
+            ++statistics_.cacheMisses;
+            ownedInFlightHandle = inFlightRegistry_.beginSolve(tileKey);
+        }
+
+        // Solve tile strictly outside cacheMutex_ so concurrent workers scale linearly without lock contention.
+        TileData solvedTile{};
+        double solveMilliseconds = 0.0;
+        try {
+            const auto solveStart = std::chrono::steady_clock::now();
+            solvedTile = solveTile(tileKey);
+            const auto solveEnd = std::chrono::steady_clock::now();
+            solveMilliseconds = std::chrono::duration<double, std::milli>(solveEnd - solveStart).count();
+        } catch (...) {
+            std::unique_lock<std::shared_mutex> uniqueLock(cacheMutex_);
+            inFlightRegistry_.completeSolve(tileKey, ownedInFlightHandle, ActiveTileHandle{}, std::current_exception());
+            throw;
+        }
+
+        std::unique_lock<std::shared_mutex> uniqueLock(cacheMutex_);
+        const std::uint32_t totalPinReferences = 1U + inFlightRegistry_.waiterCount(ownedInFlightHandle);
+        ActiveTileHandle publishedHandle{};
+        try {
+            if (!solvedTile.uniformZero) {
+                publishedHandle = publishSolvedActiveTileLocked(tileKey, std::move(solvedTile), solveMilliseconds,
+                                                                totalPinReferences);
+            } else {
+                ++statistics_.uniformZeroTilesSolved;
+                uniformZeroKeys_.insertOrTouch(tileKey);
+            }
+        } catch (...) {
+            inFlightRegistry_.completeSolve(tileKey, ownedInFlightHandle, ActiveTileHandle{}, std::current_exception());
+            throw;
+        }
+        inFlightRegistry_.completeSolve(tileKey, ownedInFlightHandle, publishedHandle, nullptr);
+        return publishedHandle;
+    }
 
     std::size_t maximumActiveTiles_ = 1U;
-    std::shared_ptr<const TileData> sharedUniformZeroTile_;
-    mutable std::mutex cacheMutex_;
-    mutable ActiveList activeCacheList_;
-    mutable std::unordered_map<RegionalLandscapeTileKey, typename ActiveList::iterator, RegionalLandscapeTileKeyHash>
-        activeTileMap_;
-    mutable ZeroList uniformZeroKeyList_;
-    mutable std::unordered_map<RegionalLandscapeTileKey, typename ZeroList::iterator, RegionalLandscapeTileKeyHash>
-        uniformZeroMap_;
-    mutable std::unordered_map<RegionalLandscapeTileKey, std::shared_ptr<InFlightSolve>, RegionalLandscapeTileKeyHash>
-        inFlightSolves_;
+    TileData uniformZeroTile_{};
+    mutable std::shared_mutex cacheMutex_;
+    mutable slotMap::LeastRecentlyUsedSlotMap<ActiveTileEntry, ActiveTileTag> activeTiles_{};
+    mutable std::vector<std::uint64_t> slotTouchEpochs_{};
+    mutable std::unordered_map<RegionalLandscapeTileKey, ActiveTileHandle, RegionalLandscapeTileKeyHash>
+        activeHandleByKey_{};
+    mutable UniformZeroTileKeyCache uniformZeroKeys_{};
+    mutable InFlightRegistry inFlightRegistry_{};
+    mutable std::atomic<std::uint64_t> accessEpoch_{1U};
+    mutable std::atomic<std::uint64_t> fastPathCacheHits_{0U};
     mutable RegionalLandscapeCacheStatistics statistics_{};
 };
 

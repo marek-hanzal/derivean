@@ -21,66 +21,68 @@ Rml::FileHandle EmbeddedInterfaceFileBackend::Open(const Rml::String& resourcePa
     if (resourceView.isEmpty()) {
         return 0;
     }
-    const Rml::FileHandle assignedHandle = nextHandleValue_++;
-    openStreams_[assignedHandle] = OpenEmbeddedStream{
-        resourceView.dataPointer,
-        resourceView.byteCount,
-        0,
-    };
-    return assignedHandle;
+    const EmbeddedInterfaceStreamHandle assignedHandle = openStreams_.emplace(OpenEmbeddedStream{
+        .dataPointer = resourceView.dataPointer,
+        .byteCount = resourceView.byteCount,
+        .readOffset = 0U,
+    });
+    return static_cast<Rml::FileHandle>(assignedHandle.toPackedUnsigned64());
 }
 
 void EmbeddedInterfaceFileBackend::Close(Rml::FileHandle fileHandle) {
-    openStreams_.erase(fileHandle);
+    static_cast<void>(openStreams_.erase(
+        EmbeddedInterfaceStreamHandle::fromPackedUnsigned64(static_cast<std::uint64_t>(fileHandle))));
 }
 
 std::size_t EmbeddedInterfaceFileBackend::Read(void* destinationBuffer, std::size_t requestedBytes,
                                                Rml::FileHandle fileHandle) {
-    const auto streamIterator = openStreams_.find(fileHandle);
-    if (streamIterator == openStreams_.end() || destinationBuffer == nullptr) {
+    OpenEmbeddedStream* stream =
+        openStreams_.find(EmbeddedInterfaceStreamHandle::fromPackedUnsigned64(static_cast<std::uint64_t>(fileHandle)));
+    if (stream == nullptr || destinationBuffer == nullptr) {
         return 0;
     }
-    OpenEmbeddedStream& stream = streamIterator->second;
-    const std::size_t remainingBytes = stream.byteCount - stream.readOffset;
+    const std::size_t remainingBytes = stream->byteCount - stream->readOffset;
     const std::size_t bytesToCopy = std::min(requestedBytes, remainingBytes);
     if (bytesToCopy > 0) {
-        std::memcpy(destinationBuffer, stream.dataPointer + stream.readOffset, bytesToCopy);
-        stream.readOffset += bytesToCopy;
+        std::memcpy(destinationBuffer, stream->dataPointer + stream->readOffset, bytesToCopy);
+        stream->readOffset += bytesToCopy;
     }
     return bytesToCopy;
 }
 
 bool EmbeddedInterfaceFileBackend::Seek(Rml::FileHandle fileHandle, long offsetBytes, int originMode) {
-    const auto streamIterator = openStreams_.find(fileHandle);
-    if (streamIterator == openStreams_.end()) {
+    OpenEmbeddedStream* stream =
+        openStreams_.find(EmbeddedInterfaceStreamHandle::fromPackedUnsigned64(static_cast<std::uint64_t>(fileHandle)));
+    if (stream == nullptr) {
         return false;
     }
-    OpenEmbeddedStream& stream = streamIterator->second;
     long targetOffset = 0;
     if (originMode == SEEK_SET) {
         targetOffset = offsetBytes;
     } else if (originMode == SEEK_CUR) {
-        targetOffset = static_cast<long>(stream.readOffset) + offsetBytes;
+        targetOffset = static_cast<long>(stream->readOffset) + offsetBytes;
     } else if (originMode == SEEK_END) {
-        targetOffset = static_cast<long>(stream.byteCount) + offsetBytes;
+        targetOffset = static_cast<long>(stream->byteCount) + offsetBytes;
     } else {
         return false;
     }
-    if (targetOffset < 0 || static_cast<std::size_t>(targetOffset) > stream.byteCount) {
+    if (targetOffset < 0 || static_cast<std::size_t>(targetOffset) > stream->byteCount) {
         return false;
     }
-    stream.readOffset = static_cast<std::size_t>(targetOffset);
+    stream->readOffset = static_cast<std::size_t>(targetOffset);
     return true;
 }
 
 std::size_t EmbeddedInterfaceFileBackend::Tell(Rml::FileHandle fileHandle) {
-    const auto streamIterator = openStreams_.find(fileHandle);
-    return (streamIterator != openStreams_.end()) ? streamIterator->second.readOffset : 0;
+    const OpenEmbeddedStream* stream =
+        openStreams_.find(EmbeddedInterfaceStreamHandle::fromPackedUnsigned64(static_cast<std::uint64_t>(fileHandle)));
+    return stream != nullptr ? stream->readOffset : 0;
 }
 
 std::size_t EmbeddedInterfaceFileBackend::Length(Rml::FileHandle fileHandle) {
-    const auto streamIterator = openStreams_.find(fileHandle);
-    return (streamIterator != openStreams_.end()) ? streamIterator->second.byteCount : 0;
+    const OpenEmbeddedStream* stream =
+        openStreams_.find(EmbeddedInterfaceStreamHandle::fromPackedUnsigned64(static_cast<std::uint64_t>(fileHandle)));
+    return stream != nullptr ? stream->byteCount : 0;
 }
 
 } // namespace derivean::render::interfaceBackend

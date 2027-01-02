@@ -2,12 +2,12 @@
 
 #include "resource/fn/EmbeddedResources.hpp"
 #include "resource/schema/EmbeddedResourceView.hpp"
+#include "slot-map/schema/SlotMap.hpp"
 
 #include <RmlUi/Core/FileInterface.h>
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
-#include <unordered_map>
 
 namespace derivean::render::interfaceBackend {
 
@@ -29,6 +29,12 @@ class EmbeddedInterfaceFileBackend final : public Rml::FileInterface {
     std::size_t Length(Rml::FileHandle fileHandle) override;
 
   private:
+    struct EmbeddedInterfaceStreamTag {};
+
+    using EmbeddedInterfaceStreamHandle = engine::slotMap::SlotHandle<EmbeddedInterfaceStreamTag>;
+
+    static_assert(sizeof(Rml::FileHandle) == sizeof(std::uint64_t));
+
     struct OpenEmbeddedStream {
         const std::uint8_t* dataPointer = nullptr;
         std::size_t byteCount = 0;
@@ -37,8 +43,7 @@ class EmbeddedInterfaceFileBackend final : public Rml::FileInterface {
 
     ResourceLookupFunction primaryLookup_ = nullptr;
     ResourceLookupFunction fallbackLookup_ = nullptr;
-    Rml::FileHandle nextHandleValue_ = 1;
-    std::unordered_map<Rml::FileHandle, OpenEmbeddedStream> openStreams_;
+    engine::slotMap::SlotMap<OpenEmbeddedStream, EmbeddedInterfaceStreamTag> openStreams_{};
 };
 
 } // namespace derivean::render::interfaceBackend

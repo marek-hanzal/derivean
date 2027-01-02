@@ -9,7 +9,6 @@
 
 #include <cstdint>
 #include <glm/vec3.hpp>
-#include <memory>
 #include <span>
 #include <vector>
 
@@ -20,7 +19,9 @@ namespace derivean::engine::surfaceExplorer {
 struct StratifiedTileAuthoritativeSamplingContext {
     struct CachedParentColumnEntry {
         std::uint32_t cellIndex = 0U;
-        std::shared_ptr<const stratigraphicSubgrid::ParentColumnNormalizationScaleTable> table{};
+        // Borrows pointer-stable table from PlanetarySurfaceRelief::processFields.regionalLandscapeCache during tile
+        // compile.
+        const stratigraphicSubgrid::ParentColumnNormalizationScaleTable* table = nullptr;
         stratigraphicSubgrid::PreparedParentColumnDisaggregationBases preparedBases{};
     };
 

@@ -1,5 +1,7 @@
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 
+#include "jolt/schema/JoltBodyHandle.hpp"
+#include "jolt/service/JoltBodyPool.hpp"
 #include "jolt/service/JoltLibrary.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
@@ -28,7 +30,8 @@ struct SurfacePlayerCollision::Resources {
     JPH::TempAllocatorImplWithMallocFallback allocator{1024 * 1024};
     JPH::PhysicsSystem world;
     JPH::Ref<JPH::CharacterVirtual> character;
-    JPH::BodyID terrainBody;
+    jolt::JoltBodyPool bodyPool;
+    jolt::JoltBodyHandle terrainBodyHandle{};
     SurfaceCollisionPatchState patchState;
     LocalSignedDistanceCollisionBodyState signedDistanceState;
     std::shared_ptr<const LocalSignedDistanceCollisionField> pendingSignedDistanceField;
@@ -46,13 +49,9 @@ struct SurfacePlayerCollision::Resources {
         removeTerrain();
     }
 
-    void removeTerrain() {
-        auto& bodies = world.GetBodyInterface();
-        if (!terrainBody.IsInvalid()) {
-            bodies.RemoveBody(terrainBody);
-            bodies.DestroyBody(terrainBody);
-            terrainBody = JPH::BodyID{};
-        }
+    void removeTerrain() noexcept {
+        bodyPool.destroyAllBodies(world);
+        terrainBodyHandle = jolt::JoltBodyHandle{};
     }
 };
 
@@ -64,8 +63,8 @@ SurfacePlayerCollision::~SurfacePlayerCollision() = default;
 void SurfacePlayerCollision::invalidateTerrain() noexcept {
     resources_->pendingSignedDistanceField.reset();
     resources_->lastValidSignedDistanceField.reset();
-    deactivateLocalSignedDistanceCollisionBody(resources_->signedDistanceState, resources_->world,
-                                               resources_->terrainBody, resources_->invalidated);
+    deactivateLocalSignedDistanceCollisionBody(resources_->signedDistanceState, resources_->world, resources_->bodyPool,
+                                               resources_->terrainBodyHandle, resources_->invalidated);
     resources_->invalidated = true;
     resources_->patchState.valid = false;
 }
@@ -102,8 +101,8 @@ std::shared_ptr<const LocalSignedDistanceCollisionField> SurfacePlayerCollision:
 }
 
 void SurfacePlayerCollision::deactivateVolumetricTerrainCollision() noexcept {
-    deactivateLocalSignedDistanceCollisionBody(resources_->signedDistanceState, resources_->world,
-                                               resources_->terrainBody, resources_->invalidated);
+    deactivateLocalSignedDistanceCollisionBody(resources_->signedDistanceState, resources_->world, resources_->bodyPool,
+                                               resources_->terrainBodyHandle, resources_->invalidated);
 }
 
 bool SurfacePlayerCollision::hasActiveVolumetricTerrainCollision() const noexcept {
@@ -145,9 +144,10 @@ SurfacePlayerCollisionResult SurfacePlayerCollision::move(
     bool usingSignedDistanceCollision = false;
     if (selectedField != nullptr) {
         bool rebuiltSignedDistanceBody = false;
-        if (refreshLocalSignedDistanceCollisionBody(
-                resources.signedDistanceState, resources.world, resources.terrainBody, resources.invalidated,
-                selectedField, selectedTransform, liveGpuVolumetricMode, rebuiltSignedDistanceBody)) {
+        if (refreshLocalSignedDistanceCollisionBody(resources.signedDistanceState, resources.world, resources.bodyPool,
+                                                    resources.terrainBodyHandle, resources.invalidated, selectedField,
+                                                    selectedTransform, liveGpuVolumetricMode,
+                                                    rebuiltSignedDistanceBody)) {
             usingSignedDistanceCollision = true;
             resources.patchState.valid = false;
             if (rebuiltSignedDistanceBody) {
@@ -162,7 +162,8 @@ SurfacePlayerCollisionResult SurfacePlayerCollision::move(
         // during transient FLY -> WALK or re-anchor frames; hold safely for 1 frame until the sync GPU readback lands.
         if (liveGpuVolumetricMode && !explorer.flying && isPlanetarySurfaceTerrainEligible(relief)) {
             deactivateLocalSignedDistanceCollisionBody(resources.signedDistanceState, resources.world,
-                                                       resources.terrainBody, resources.invalidated);
+                                                       resources.bodyPool, resources.terrainBodyHandle,
+                                                       resources.invalidated);
             resources.signedDistanceState.active = true;
             resources.signedDistanceState.hasSurfaceMesh = false;
             resources.patchState.valid = false;
@@ -175,10 +176,10 @@ SurfacePlayerCollisionResult SurfacePlayerCollision::move(
                 .hitCeiling = false,
             };
         }
-        deactivateLocalSignedDistanceCollisionBody(resources.signedDistanceState, resources.world,
-                                                   resources.terrainBody, resources.invalidated);
-        refreshSurfaceCollisionPatchBody(resources.patchState, resources.world, resources.allocator,
-                                         resources.terrainBody, resources.completedTerrainRebuildCount,
+        deactivateLocalSignedDistanceCollisionBody(resources.signedDistanceState, resources.world, resources.bodyPool,
+                                                   resources.terrainBodyHandle, resources.invalidated);
+        refreshSurfaceCollisionPatchBody(resources.patchState, resources.world, resources.allocator, resources.bodyPool,
+                                         resources.terrainBodyHandle, resources.completedTerrainRebuildCount,
                                          resources.invalidated, explorer, relief, radiusMeters, feetMeters);
     }
 

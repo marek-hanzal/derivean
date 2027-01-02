@@ -1,5 +1,6 @@
 #pragma once
 
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 
@@ -14,8 +15,8 @@ struct StratifiedMatterVolumeTileKey {
     std::uint32_t tileIndexEast = 0U;
     std::uint32_t tileIndexNorth = 0U;
 
-    [[nodiscard]] friend bool operator==(const StratifiedMatterVolumeTileKey&,
-                                         const StratifiedMatterVolumeTileKey&) noexcept = default;
+    [[nodiscard]] friend auto operator<=>(const StratifiedMatterVolumeTileKey&,
+                                          const StratifiedMatterVolumeTileKey&) noexcept = default;
 };
 
 struct StratifiedMatterVolumeTileKeyHash {

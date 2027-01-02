@@ -2,6 +2,7 @@
 
 #include "device/service/GraphicsDevice.hpp"
 #include "interface-backend/schema/InterfaceResourceFunctions.hpp"
+#include "slot-map/schema/SlotMap.hpp"
 
 #include <RmlUi/Core/RenderInterface.h>
 #include <SDL3/SDL_gpu.h>
@@ -9,7 +10,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <glm/mat4x4.hpp>
-#include <unordered_map>
 #include <vector>
 
 namespace derivean::render::interfaceBackend {
@@ -53,6 +53,16 @@ class InterfaceRenderBackend final : public Rml::RenderInterface {
     void SetTransform(const Rml::Matrix4f* transform) override;
 
   private:
+    struct CompiledGpuGeometryTag {};
+
+    struct CompiledGpuTextureTag {};
+
+    using CompiledGpuGeometryHandle = engine::slotMap::SlotHandle<CompiledGpuGeometryTag>;
+    using CompiledGpuTextureHandle = engine::slotMap::SlotHandle<CompiledGpuTextureTag>;
+
+    static_assert(sizeof(Rml::CompiledGeometryHandle) == sizeof(std::uint64_t));
+    static_assert(sizeof(Rml::TextureHandle) == sizeof(std::uint64_t));
+
     struct CompiledGpuGeometry {
         SDL_GPUBuffer* vertexBuffer = nullptr;
         SDL_GPUBuffer* indexBuffer = nullptr;
@@ -67,14 +77,14 @@ class InterfaceRenderBackend final : public Rml::RenderInterface {
 
     struct PendingBufferUpload {
         SDL_GPUBuffer* destinationBuffer = nullptr;
-        Rml::CompiledGeometryHandle resourceHandle = 0;
+        CompiledGpuGeometryHandle resourceHandle{};
         std::uint32_t sourceByteOffset = 0;
         std::uint32_t byteCount = 0;
     };
 
     struct PendingTextureUpload {
         SDL_GPUTexture* destinationTexture = nullptr;
-        Rml::TextureHandle resourceHandle = 0;
+        CompiledGpuTextureHandle resourceHandle{};
         std::uint32_t sourceByteOffset = 0;
         std::uint32_t byteCount = 0;
         std::uint32_t widthPixels = 0;
@@ -125,10 +135,8 @@ class InterfaceRenderBackend final : public Rml::RenderInterface {
     bool scissorEnabled_ = false;
     SDL_Rect activeScissorRectangle_{};
 
-    Rml::CompiledGeometryHandle nextGeometryHandle_ = 1;
-    Rml::TextureHandle nextTextureHandle_ = 1;
-    std::unordered_map<Rml::CompiledGeometryHandle, CompiledGpuGeometry> geometries_;
-    std::unordered_map<Rml::TextureHandle, CompiledGpuTexture> textures_;
+    engine::slotMap::SlotMap<CompiledGpuGeometry, CompiledGpuGeometryTag> geometries_{};
+    engine::slotMap::SlotMap<CompiledGpuTexture, CompiledGpuTextureTag> textures_{};
 };
 
 } // namespace derivean::render::interfaceBackend

@@ -151,7 +151,6 @@ void populateAuthoritativeColumnHorizonStack(const PlanetarySurfaceRelief& plane
     const std::uint64_t effectiveSeed = planetary.planetSeed != 0U ? planetary.planetSeed : columns.parameters.seed;
 
     double macroElevationMeters = 0.0;
-    std::array<std::shared_ptr<const stratigraphicSubgrid::ParentColumnNormalizationScaleTable>, 3U> ownedTables{};
     std::array<const stratigraphicSubgrid::ParentColumnNormalizationScaleTable*, 3U> tablePointers{};
     std::array<const stratigraphicSubgrid::PreparedParentColumnDisaggregationBases*, 3U> basisPointers{};
     bool allBasesCached = (context != nullptr && context->hasAuthoritativeStratigraphy);
@@ -163,15 +162,14 @@ void populateAuthoritativeColumnHorizonStack(const PlanetarySurfaceRelief& plane
             const auto iterator = std::ranges::find_if(context->parentColumns, [cellIndex](const auto& entry) noexcept {
                 return entry.cellIndex == cellIndex;
             });
-            if (iterator != context->parentColumns.end() && iterator->table) {
-                tablePointers[corner] = iterator->table.get();
+            if (iterator != context->parentColumns.end() && iterator->table != nullptr) {
+                tablePointers[corner] = iterator->table;
                 basisPointers[corner] = &iterator->preparedBases;
                 continue;
             }
             allBasesCached = false;
         }
-        ownedTables[corner] = regionalCache.acquireColumnNormalizationScaleTable(cellIndex);
-        tablePointers[corner] = ownedTables[corner].get();
+        tablePointers[corner] = regionalCache.acquireColumnNormalizationScaleTable(cellIndex);
     }
 
     const glm::dvec3 lagrangianDirection = stratigraphicSubgrid::computeContinuousLagrangianDirection(

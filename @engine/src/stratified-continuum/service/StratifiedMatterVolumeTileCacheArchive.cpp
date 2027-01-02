@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <iterator>
 #include <utility>
 #include <vector>
 
@@ -53,12 +52,17 @@ void StratifiedMatterVolumeTileCache::archiveMutatedSlotLocked(const CacheSlot& 
     }
     const StratifiedMatterVolumeTile& sourceTile = *slot.tile;
     if (const auto existing = archivedMutatedMap_.find(sourceTile.key); existing != archivedMutatedMap_.end()) {
-        archivedMutatedList_.erase(existing->second);
+        static_cast<void>(archivedMutatedSlots_.erase(existing->second));
         archivedMutatedMap_.erase(existing);
     }
-    while (archivedMutatedList_.size() >= maximumArchivedMutatedTiles_ && !archivedMutatedList_.empty()) {
-        archivedMutatedMap_.erase(archivedMutatedList_.back().key);
-        archivedMutatedList_.pop_back();
+    while (archivedMutatedSlots_.size() >= maximumArchivedMutatedTiles_ && !archivedMutatedSlots_.empty()) {
+        const ArchivedTileHandle victimHandle = archivedMutatedSlots_.leastRecentlyUsedHandle();
+        const ArchivedStratifiedMatterVolumeTile* victim = archivedMutatedSlots_.find(victimHandle);
+        if (victim == nullptr) {
+            break;
+        }
+        archivedMutatedMap_.erase(victim->key);
+        static_cast<void>(archivedMutatedSlots_.erase(victimHandle));
     }
 
     ArchivedStratifiedMatterVolumeTile archived{
@@ -80,8 +84,13 @@ void StratifiedMatterVolumeTileCache::archiveMutatedSlotLocked(const CacheSlot& 
     archived.volume.spans.shrink_to_fit();
     archived.volume.columnSpanOffsets.shrink_to_fit();
     const StratifiedMatterVolumeTileKey archivedKey = archived.key;
-    archivedMutatedList_.push_front(std::move(archived));
-    archivedMutatedMap_.emplace(archivedKey, archivedMutatedList_.begin());
+    const ArchivedTileHandle archivedHandle = archivedMutatedSlots_.insertMostRecentlyUsed(std::move(archived));
+    try {
+        archivedMutatedMap_.emplace(archivedKey, archivedHandle);
+    } catch (...) {
+        static_cast<void>(archivedMutatedSlots_.erase(archivedHandle));
+        throw;
+    }
 }
 
 std::shared_ptr<StratifiedMatterVolumeTile> StratifiedMatterVolumeTileCache::takeArchivedTileLocked(
@@ -90,9 +99,13 @@ std::shared_ptr<StratifiedMatterVolumeTile> StratifiedMatterVolumeTileCache::tak
     if (iterator == archivedMutatedMap_.end()) {
         return nullptr;
     }
-    ArchivedStratifiedMatterVolumeTile archived = std::move(*iterator->second);
-    archivedMutatedList_.erase(iterator->second);
+    std::optional<ArchivedStratifiedMatterVolumeTile> extracted =
+        archivedMutatedSlots_.eraseAndExtract(iterator->second);
     archivedMutatedMap_.erase(iterator);
+    if (!extracted.has_value()) {
+        return nullptr;
+    }
+    ArchivedStratifiedMatterVolumeTile& archived = *extracted;
 
     auto restored = std::make_shared<StratifiedMatterVolumeTile>(StratifiedMatterVolumeTile{
         .key = archived.key,
@@ -124,10 +137,11 @@ bool StratifiedMatterVolumeTileCache::tryCommitSteppedVolumeFromSnapshot(
     }
     const std::lock_guard lock{mutex_};
     const auto iterator = indexMap_.find(tileKey);
-    if (iterator == indexMap_.end() || iterator->second->tile.get() != expectedSnapshot) {
+    const CacheSlot* slotPointer = iterator != indexMap_.end() ? residentSlots_.find(iterator->second) : nullptr;
+    if (slotPointer == nullptr || slotPointer->tile.get() != expectedSnapshot) {
         return false;
     }
-    const CacheSlot& slot = *iterator->second;
+    const CacheSlot& slot = *slotPointer;
     const StratifiedMatterVolumeTile& sourceTile = *slot.tile;
     const std::uint64_t committedQuantumIndex = nextQuantumIndex.value_or(slot.lastAdvancedQuantumIndex);
     const double committedPhysicalSeconds = nextPhysicalSeconds.value_or(slot.lastAdvancedPhysicalSeconds);
@@ -164,23 +178,24 @@ bool StratifiedMatterVolumeTileCache::tryAdvanceCleanTileTimestampFromSnapshot(
     }
     const std::lock_guard lock{mutex_};
     const auto iterator = indexMap_.find(tileKey);
-    if (iterator == indexMap_.end() || iterator->second->tile.get() != expectedSnapshot) {
+    CacheSlot* slot = iterator != indexMap_.end() ? residentSlots_.find(iterator->second) : nullptr;
+    if (slot == nullptr || slot->tile.get() != expectedSnapshot) {
         return false;
     }
-    if (nextQuantumIndex >= iterator->second->lastAdvancedQuantumIndex) {
-        iterator->second->lastAdvancedQuantumIndex = nextQuantumIndex;
-        iterator->second->lastAdvancedPhysicalSeconds = nextPhysicalSeconds;
+    if (nextQuantumIndex >= slot->lastAdvancedQuantumIndex) {
+        slot->lastAdvancedQuantumIndex = nextQuantumIndex;
+        slot->lastAdvancedPhysicalSeconds = nextPhysicalSeconds;
     }
     return true;
 }
 
 bool StratifiedMatterVolumeTileCache::restoreArchivedExplicitTilesCoveringDirection(const glm::dvec3& unitDirection) {
     const std::lock_guard lock{mutex_};
-    if (archivedMutatedList_.empty()) {
+    if (archivedMutatedSlots_.empty()) {
         return false;
     }
     std::vector<StratifiedMatterVolumeTileKey> matchingKeys{};
-    for (const ArchivedStratifiedMatterVolumeTile& archived : archivedMutatedList_) {
+    for (const ArchivedStratifiedMatterVolumeTile& archived : archivedMutatedSlots_.values()) {
         if (!archived.active || archived.key.cubeFaceIndex != explicitStratifiedTileCubeFaceIndex) {
             continue;
         }

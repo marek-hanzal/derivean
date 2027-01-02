@@ -98,13 +98,13 @@ bool InterfaceRenderBackend::recordPendingUploads(SDL_GPUCommandBuffer* commandB
 void InterfaceRenderBackend::finishFrameSubmission(bool wasSubmitted) noexcept {
     if (wasSubmitted && uploadBatchRecorded_) {
         for (const PendingBufferUpload& upload : pendingBufferUploads_) {
-            if (const auto geometry = geometries_.find(upload.resourceHandle); geometry != geometries_.end()) {
-                geometry->second.isUploaded = true;
+            if (CompiledGpuGeometry* geometry = geometries_.find(upload.resourceHandle); geometry != nullptr) {
+                geometry->isUploaded = true;
             }
         }
         for (const PendingTextureUpload& upload : pendingTextureUploads_) {
-            if (const auto texture = textures_.find(upload.resourceHandle); texture != textures_.end()) {
-                texture->second.isUploaded = true;
+            if (CompiledGpuTexture* texture = textures_.find(upload.resourceHandle); texture != nullptr) {
+                texture->isUploaded = true;
             }
         }
         clearPendingUploads();

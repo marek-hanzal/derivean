@@ -95,7 +95,7 @@ void InterfaceRenderBackend::shutdown() noexcept {
         return;
     }
     SDL_WaitForGPUIdle(gpuDevice_);
-    for (const auto& [handle, geometry] : geometries_) {
+    for (const CompiledGpuGeometry& geometry : geometries_.values()) {
         if (geometry.vertexBuffer != nullptr) {
             SDL_ReleaseGPUBuffer(gpuDevice_, geometry.vertexBuffer);
         }
@@ -104,7 +104,7 @@ void InterfaceRenderBackend::shutdown() noexcept {
         }
     }
     geometries_.clear();
-    for (const auto& [handle, texture] : textures_) {
+    for (const CompiledGpuTexture& texture : textures_.values()) {
         SDL_ReleaseGPUTexture(gpuDevice_, texture.texture);
     }
     textures_.clear();

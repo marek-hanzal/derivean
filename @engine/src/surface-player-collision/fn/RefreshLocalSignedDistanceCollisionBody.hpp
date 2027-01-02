@@ -1,5 +1,7 @@
 #pragma once
 
+#include "jolt/schema/JoltBodyHandle.hpp"
+#include "jolt/service/JoltBodyPool.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-player-collision/constant/SurfacePlayerCollisionSettings.hpp"
 #include "surface-player-collision/fn/EvaluateLocalFlowCollisionInvalidation.hpp"
@@ -51,7 +53,8 @@ struct LocalSignedDistanceCollisionBodyState {
 }
 
 inline void deactivateLocalSignedDistanceCollisionBody(LocalSignedDistanceCollisionBodyState& state,
-                                                       JPH::PhysicsSystem& world, JPH::BodyID& terrainBody,
+                                                       JPH::PhysicsSystem& world, jolt::JoltBodyPool& bodyPool,
+                                                       jolt::JoltBodyHandle& terrainBodyHandle,
                                                        bool& invalidated) noexcept {
     if (!state.active) {
         state.activeField.reset();
@@ -61,11 +64,8 @@ inline void deactivateLocalSignedDistanceCollisionBody(LocalSignedDistanceCollis
         state.hasSurfaceMesh = false;
         return;
     }
-    if (!terrainBody.IsInvalid()) {
-        auto& bodyInterface = world.GetBodyInterface();
-        bodyInterface.RemoveBody(terrainBody);
-        bodyInterface.DestroyBody(terrainBody);
-        terrainBody = JPH::BodyID{};
+    if (bodyPool.destroyBody(world, terrainBodyHandle)) {
+        terrainBodyHandle = jolt::JoltBodyHandle{};
     }
     state.activeField.reset();
     state.activeTransform = {};
@@ -82,24 +82,26 @@ inline void deactivateLocalSignedDistanceCollisionBody(LocalSignedDistanceCollis
 // or an authoritative live-GPU zero-crossing-free all-air/all-solid bubble). Returns false in headless/non-GPU mode
 // when zero triangles were extracted so headless CPU checks retain 2.5D relief support.
 [[nodiscard]] inline bool refreshLocalSignedDistanceCollisionBody(
-    LocalSignedDistanceCollisionBodyState& state, JPH::PhysicsSystem& world, JPH::BodyID& terrainBody,
-    bool& invalidated, const std::shared_ptr<const LocalSignedDistanceCollisionField>& field,
+    LocalSignedDistanceCollisionBodyState& state, JPH::PhysicsSystem& world, jolt::JoltBodyPool& bodyPool,
+    jolt::JoltBodyHandle& terrainBodyHandle, bool& invalidated,
+    const std::shared_ptr<const LocalSignedDistanceCollisionField>& field,
     const LocalSignedDistanceFieldChartTransform& chartTransform, bool preserveVolumetricOwnershipWhenEmpty,
     bool& rebuiltOut) {
     rebuiltOut = false;
     if (!field || !field->isReady() || !chartTransform.valid) {
         return false;
     }
+    const bool hasLiveTerrainBody = bodyPool.contains(terrainBodyHandle);
     const bool sameFieldResident =
         state.active && !invalidated && state.activeField == field && state.cachedFieldRevision == field->fieldRevision;
     const bool samePose =
         state.cachedOriginChartMeters == chartTransform.bodyOriginChartMeters &&
         std::abs(state.cachedRotationAroundUpRadians - chartTransform.bodyRotationAroundUpRadians) <= 1.0e-12;
-    if (sameFieldResident && samePose && (!state.hasSurfaceMesh || !terrainBody.IsInvalid())) {
+    if (sameFieldResident && samePose && (!state.hasSurfaceMesh || hasLiveTerrainBody)) {
         state.activeTransform = chartTransform;
         return true;
     }
-    if (sameFieldResident && state.hasSurfaceMesh && state.cachedShape != nullptr && !terrainBody.IsInvalid()) {
+    if (sameFieldResident && state.hasSurfaceMesh && state.cachedShape != nullptr && hasLiveTerrainBody) {
         const JPH::RVec3 nextPosition{chartTransform.bodyOriginChartMeters.x, chartTransform.bodyOriginChartMeters.y,
                                       chartTransform.bodyOriginChartMeters.z};
         const JPH::Quat nextRotation =
@@ -107,8 +109,8 @@ inline void deactivateLocalSignedDistanceCollisionBody(LocalSignedDistanceCollis
                 ? JPH::Quat::sIdentity()
                 : JPH::Quat::sRotation(JPH::Vec3::sAxisY(),
                                        static_cast<float>(chartTransform.bodyRotationAroundUpRadians));
-        world.GetBodyInterface().SetPositionAndRotation(terrainBody, nextPosition, nextRotation,
-                                                        JPH::EActivation::DontActivate);
+        static_cast<void>(bodyPool.setPositionAndRotation(world, terrainBodyHandle, nextPosition, nextRotation,
+                                                          JPH::EActivation::DontActivate));
         state.activeTransform = chartTransform;
         state.cachedOriginChartMeters = chartTransform.bodyOriginChartMeters;
         state.cachedRotationAroundUpRadians = chartTransform.bodyRotationAroundUpRadians;
@@ -118,14 +120,11 @@ inline void deactivateLocalSignedDistanceCollisionBody(LocalSignedDistanceCollis
     const ExtractedCollisionShapeSummary extracted = buildSurfaceNetsCollisionShape(*field);
     if (!extracted.shape) {
         if (!preserveVolumetricOwnershipWhenEmpty) {
-            deactivateLocalSignedDistanceCollisionBody(state, world, terrainBody, invalidated);
+            deactivateLocalSignedDistanceCollisionBody(state, world, bodyPool, terrainBodyHandle, invalidated);
             return false;
         }
-        if (!terrainBody.IsInvalid()) {
-            auto& bodyInterface = world.GetBodyInterface();
-            bodyInterface.RemoveBody(terrainBody);
-            bodyInterface.DestroyBody(terrainBody);
-            terrainBody = JPH::BodyID{};
+        if (bodyPool.destroyBody(world, terrainBodyHandle)) {
+            terrainBodyHandle = jolt::JoltBodyHandle{};
         }
         state.activeField = field;
         state.activeTransform = chartTransform;
@@ -148,16 +147,13 @@ inline void deactivateLocalSignedDistanceCollisionBody(LocalSignedDistanceCollis
                                                         chartTransform.bodyOriginChartMeters.y,
                                                         chartTransform.bodyOriginChartMeters.z},
                                              bodyRotation, JPH::EMotionType::Static, 0);
-    const JPH::BodyID nextBody = world.GetBodyInterface().CreateAndAddBody(settings, JPH::EActivation::DontActivate);
-    if (nextBody.IsInvalid()) {
+    const jolt::JoltBodyHandle nextBodyHandle =
+        bodyPool.createAndAddBody(world, settings, JPH::EActivation::DontActivate);
+    if (!nextBodyHandle.isValid()) {
         throw std::runtime_error("Jolt local signed-distance collision body capacity exhausted");
     }
-    if (!terrainBody.IsInvalid()) {
-        auto& bodyInterface = world.GetBodyInterface();
-        bodyInterface.RemoveBody(terrainBody);
-        bodyInterface.DestroyBody(terrainBody);
-    }
-    terrainBody = nextBody;
+    static_cast<void>(bodyPool.destroyBody(world, terrainBodyHandle));
+    terrainBodyHandle = nextBodyHandle;
     state.activeField = field;
     state.activeTransform = chartTransform;
     state.cachedShape = extracted.shape;

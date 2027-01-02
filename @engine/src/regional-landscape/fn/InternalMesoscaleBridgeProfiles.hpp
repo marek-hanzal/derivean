@@ -12,7 +12,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 #include <span>
 #include <vector>
 
@@ -26,7 +25,7 @@ inline void buildContinuousBridgeHorizonProfiles(
     std::vector<mesoscaleIncision::StratifiedHorizonProfile>& outProfiles) {
     struct CachedBridgeParentColumn {
         std::uint32_t cellIndex = 0U;
-        std::shared_ptr<const stratigraphicSubgrid::ParentColumnNormalizationScaleTable> table{};
+        const stratigraphicSubgrid::ParentColumnNormalizationScaleTable* table = nullptr;
         stratigraphicSubgrid::PreparedParentColumnDisaggregationBases preparedBases{};
     };
 
@@ -66,9 +65,9 @@ inline void buildContinuousBridgeHorizonProfiles(
                     *entry.table, planetRadiusMeters, effectiveSeed);
             }
             if (inlineCount < inlineCapacity) {
-                inlineColumns[inlineCount++] = std::move(entry);
+                inlineColumns[inlineCount++] = entry;
             } else {
-                overflowColumns.push_back(std::move(entry));
+                overflowColumns.push_back(entry);
             }
         }
     }
@@ -80,8 +79,8 @@ inline void buildContinuousBridgeHorizonProfiles(
         std::array<const stratigraphicSubgrid::PreparedParentColumnDisaggregationBases*, 3U> vertexBases{};
         for (std::size_t corner = 0U; corner < 3U; ++corner) {
             const CachedBridgeParentColumn* found = findColumn(bridgeNode.vertexCellIndices[corner]);
-            if (found != nullptr && found->table) {
-                vertexTables[corner] = found->table.get();
+            if (found != nullptr && found->table != nullptr) {
+                vertexTables[corner] = found->table;
                 vertexBases[corner] = &found->preparedBases;
             }
         }

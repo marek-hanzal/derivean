@@ -24,8 +24,10 @@ struct RegionalTileBlendWeight {
     glm::dvec2 weightGradientEastNorth{0.0, 0.0};
 };
 
+inline constexpr std::size_t maximumRegionalBlendTiles = 12U;
+
 struct RegionalTileBlendSet {
-    std::array<RegionalTileBlendWeight, 12U> entries{};
+    std::array<RegionalTileBlendWeight, maximumRegionalBlendTiles> entries{};
     std::uint32_t count = 0U;
 };
 

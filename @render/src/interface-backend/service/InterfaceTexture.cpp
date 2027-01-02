@@ -1,6 +1,8 @@
 #include "interface-backend/service/InterfaceRenderBackend.hpp"
+#include "slot-map/fn/SlotCapacityGrowth.hpp"
 
 #include <cstring>
+#include <limits>
 
 namespace derivean::render::interfaceBackend {
 
@@ -41,22 +43,45 @@ Rml::TextureHandle InterfaceRenderBackend::GenerateTexture(Rml::Span<const Rml::
     }
 
     const std::uint32_t textureOffset = static_cast<std::uint32_t>(pendingTextureBytes_.size());
-    pendingTextureBytes_.resize(textureOffset + byteCount);
+    const std::size_t requiredTextureBytes = static_cast<std::size_t>(textureOffset) + byteCount;
+    const std::size_t requiredUploadCount = pendingTextureUploads_.size() + 1U;
+    CompiledGpuTextureHandle assignedHandle{};
+    try {
+        if (requiredTextureBytes > pendingTextureBytes_.capacity()) {
+            pendingTextureBytes_.reserve(engine::slotMap::computeGeometricSlotCapacity(
+                pendingTextureBytes_.capacity(), requiredTextureBytes, std::numeric_limits<std::uint32_t>::max()));
+        }
+        if (requiredUploadCount > pendingTextureUploads_.capacity()) {
+            pendingTextureUploads_.reserve(engine::slotMap::computeGeometricSlotCapacity(
+                pendingTextureUploads_.capacity(), requiredUploadCount, std::numeric_limits<std::size_t>::max()));
+        }
+        assignedHandle = textures_.emplace(CompiledGpuTexture{.texture = texture});
+    } catch (...) {
+        SDL_ReleaseGPUTexture(gpuDevice_, texture);
+        throw;
+    }
+    pendingTextureBytes_.resize(requiredTextureBytes);
     std::memcpy(pendingTextureBytes_.data() + textureOffset, sourceBytes.data(), byteCount);
-    const Rml::TextureHandle assignedHandle = nextTextureHandle_++;
     pendingTextureUploads_.push_back(
         PendingTextureUpload{texture, assignedHandle, textureOffset, byteCount, widthPixels, heightPixels});
-    textures_[assignedHandle] = CompiledGpuTexture{texture};
-    return assignedHandle;
+    return static_cast<Rml::TextureHandle>(assignedHandle.toPackedUnsigned64());
 }
 
 void InterfaceRenderBackend::ReleaseTexture(Rml::TextureHandle textureHandle) {
-    const auto textureIterator = textures_.find(textureHandle);
-    if (textureIterator == textures_.end()) {
+    const CompiledGpuTextureHandle slotHandle =
+        CompiledGpuTextureHandle::fromPackedUnsigned64(static_cast<std::uint64_t>(textureHandle));
+    const CompiledGpuTexture* texture = textures_.find(slotHandle);
+    if (texture == nullptr) {
         return;
     }
-    deferredReleaseTextures_.push_back(textureIterator->second.texture);
-    textures_.erase(textureIterator);
+    const std::size_t requiredDeferredCount = deferredReleaseTextures_.size() + 1U;
+    if (requiredDeferredCount > deferredReleaseTextures_.capacity()) {
+        deferredReleaseTextures_.reserve(engine::slotMap::computeGeometricSlotCapacity(
+            deferredReleaseTextures_.capacity(), requiredDeferredCount, std::numeric_limits<std::size_t>::max()));
+    }
+    SDL_GPUTexture* rawTexture = texture->texture;
+    static_cast<void>(textures_.erase(slotHandle));
+    deferredReleaseTextures_.push_back(rawTexture);
 }
 
 } // namespace derivean::render::interfaceBackend

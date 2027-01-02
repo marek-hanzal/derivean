@@ -55,8 +55,10 @@ class RegionalLandscapeCache {
     [[nodiscard]] MesoscaleStratifiedSample sampleMesoscaleStratified(
         const glm::dvec3& unitDirection, const RegionalLandscapeQueryContext& context) const;
 
-    [[nodiscard]] std::shared_ptr<const stratigraphicSubgrid::ParentColumnNormalizationScaleTable>
-    acquireColumnNormalizationScaleTable(std::uint32_t parentColumnIndex) const;
+    // Returns a pointer-stable cached parent-column normalization table owned by this RegionalLandscapeCache instance
+    // for its entire lifetime (zero std::shared_ptr refcount traffic on hot sampling paths).
+    [[nodiscard]] const stratigraphicSubgrid::ParentColumnNormalizationScaleTable* acquireColumnNormalizationScaleTable(
+        std::uint32_t parentColumnIndex) const;
 
     // Evaluates the planet-anchored #572/#573 stratigraphic horizon stack at unitDirection without triggering a
     // mesoscale tile solve (used by Band B shell compilation to match Band A horizon elevations across tile seams).

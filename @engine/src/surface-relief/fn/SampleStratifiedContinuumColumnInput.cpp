@@ -163,7 +163,7 @@ StratifiedTileAuthoritativeSamplingContext prepareStratifiedTileAuthoritativeSam
                 entry.preparedBases = stratigraphicSubgrid::prepareParentColumnDisaggregationBases(
                     *entry.table, context.planetRadiusMeters, effectiveSeed);
             }
-            context.parentColumns.push_back(std::move(entry));
+            context.parentColumns.push_back(entry);
         }
         const glm::dvec3 lagrangianPositionMeters =
             stratigraphicSubgrid::computeContinuousLagrangianDirection(columns, located.vertexCellIndices,
