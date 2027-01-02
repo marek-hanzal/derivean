@@ -1,5 +1,5 @@
 // Cohesive desktop window, input, MCP, background pipeline pre-warm, VRR/ProMotion pacing, Quiet Laptop Mode, and
-// frame presentation loop (320 lines).
+// frame presentation loop (337 lines).
 #include "desktop/fn/RunDesktop.hpp"
 
 #include "desktop/fn/DesktopFramePacing.hpp"
@@ -10,6 +10,7 @@
 #include "desktop/schema/DesktopFramePacingControllerState.hpp"
 #include "desktop/schema/DesktopScene.hpp"
 #include "frame-arena/service/ThreadLocalFrameArena.hpp"
+#include "frame-profiler/service/ScopedFrameProfilerZone.hpp"
 #include "input/service/DesktopEventQueue.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
 #include "mcp/schema/McpTools.hpp"
@@ -159,11 +160,15 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
 
     while (!stopRequested.load(std::memory_order_relaxed) && (!desktop || desktop->running())) {
         const engine::frameArena::ScopedFrameArenaReset frameArenaResetGuard;
+        engine::frameProfiler::ScopedProfilerFrame desktopIterationProfilerFrame{false};
         synchronizeRun(scene.planet.pollBackgroundState());
 
         DesktopEventDrainSummary eventSummary{};
         if (window) {
-            eventSummary = drainDesktopEvents(events, *desktop);
+            {
+                DERIVEAN_PROFILE_SCOPE("EventPolling");
+                eventSummary = drainDesktopEvents(events, *desktop);
+            }
             if (eventSummary.handledAnyEvent) {
                 redraw = true;
             }
@@ -181,8 +186,11 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
             quietPlan = synchronizeDesktopFramePacing(framePacingController, *graphics, window, scene, *desktop,
                                                       eventSummary, nowNanoseconds, connection != nullptr);
             if (quietPlan.suspendGpuDrawing) {
+                desktopIterationProfilerFrame.cancel();
                 lastMotionClock = nowClock;
                 redraw = true;
+                desktopIterationProfilerFrame.cancel();
+
                 if (connection) {
                     connection->poll(tools);
                     synchronizeRun(scene.planet.read().runIdentity);
@@ -204,7 +212,10 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
             const double elapsedSeconds =
                 std::clamp(std::chrono::duration<double>(nowClock - lastMotionClock).count(), 0.0, 0.075);
             lastMotionClock = nowClock;
-            activeSurfaceMotion = window && desktop && stepDesktopSurfaceMotion(scene, *desktop, elapsedSeconds);
+            {
+                DERIVEAN_PROFILE_SCOPE("SurfaceSessionStep");
+                activeSurfaceMotion = window && desktop && stepDesktopSurfaceMotion(scene, *desktop, elapsedSeconds);
+            }
             if (activeSurfaceMotion) {
                 redraw = true;
             }
@@ -255,6 +266,10 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
                     if (outcome == DesktopFrameResult::Complete) {
                         recordDesktopPresentedFramePacing(framePacingController, *graphics, scene, *desktop, quietPlan,
                                                           SDL_GetTicksNS());
+                        desktopIterationProfilerFrame.commit();
+                        scene.planet.updateFrameProfilerSnapshot(engine::frameProfiler::latestFrameProfilerSnapshot());
+                    } else {
+                        desktopIterationProfilerFrame.cancel();
                     }
                     if (scene.prepared && scene.prepared->status.phase == engine::planetRun::Phase::running) {
                         lastRunningSnapshotRedrawClock = std::chrono::steady_clock::now();
@@ -272,6 +287,8 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
                 }
             }
         }
+
+        desktopIterationProfilerFrame.cancel();
 
         if (connection) {
             connection->poll(tools);

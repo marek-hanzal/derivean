@@ -1,5 +1,6 @@
 #pragma once
 
+#include "desktop/fn/DesktopFrameProfilerHooks.hpp"
 #include "desktop/schema/DesktopScene.hpp"
 #include "planet-surface/fn/PackSurfaceThermalCycleUniforms.hpp"
 
@@ -71,6 +72,7 @@ namespace derivean::application {
             1.0e-6;
         graphicsDevice.recordFirstSurfaceFrameCompilation(compiledPipelineDelta, compileStutterMilliseconds);
         const auto surfaceTelemetry = scene.surfaceRenderer.telemetry();
+        recordDesktopSurfaceGpuProfilerZones(scene.surfaceRenderer, surfaceTelemetry);
         const auto& fluidRenderer = scene.surfaceRenderer.gpuFluidRenderer();
         scene.planet.recordSurfaceRenderStatistics(SurfaceRenderStatistics{
             .visibleChunkCount = surfaceTelemetry.activeMeshletCount,

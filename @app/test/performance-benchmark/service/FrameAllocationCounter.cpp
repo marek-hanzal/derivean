@@ -1,5 +1,10 @@
 #include "performance-benchmark/service/FrameAllocationCounter.hpp"
 
+#include "desktop/fn/DesktopFrameProfilerHooks.hpp"
+#include "frame-profiler/constant/FrameProfilerConstants.hpp"
+#include "frame-profiler/service/FrameAllocationTracker.hpp"
+
+#if !DERIVEAN_ENABLE_FRAME_PROFILER
 #include <SDL3/SDL_stdinc.h>
 #include <algorithm>
 #include <atomic>
@@ -11,8 +16,41 @@
 #if defined(_WIN32)
 #include <malloc.h>
 #endif
+#endif
 
 namespace derivean::application::benchmark {
+
+#if DERIVEAN_ENABLE_FRAME_PROFILER
+
+namespace {
+
+constinit engine::frameProfiler::FrameAllocationCounters baselineAllocationCounters{};
+
+} // namespace
+
+bool installSdlAllocationTracking() noexcept {
+    return installDesktopSdlAllocationTracking();
+}
+
+void beginFrameAllocationMeasurement() noexcept {
+    engine::frameProfiler::beginAllocationTrackingScope();
+    baselineAllocationCounters = engine::frameProfiler::readCumulativeHeapAllocationCounters();
+}
+
+FrameAllocationSnapshot finishFrameAllocationMeasurement() noexcept {
+    const engine::frameProfiler::FrameAllocationCounters endingCounters =
+        engine::frameProfiler::readCumulativeHeapAllocationCounters();
+    engine::frameProfiler::endAllocationTrackingScope();
+    const engine::frameProfiler::FrameAllocationCounters delta = endingCounters.deltaSince(baselineAllocationCounters);
+    return FrameAllocationSnapshot{
+        .operatorNewAllocationCount = delta.operatorNewAllocationCount,
+        .sdlMemoryAllocationCount = delta.externalAllocationCount,
+        .allocatedByteCount = delta.allocatedByteCount,
+    };
+}
+
+#else
+
 namespace {
 
 constinit std::atomic<bool> allocationTrackingActive{false};
@@ -105,7 +143,11 @@ FrameAllocationSnapshot finishFrameAllocationMeasurement() noexcept {
     };
 }
 
+#endif
+
 } // namespace derivean::application::benchmark
+
+#if !DERIVEAN_ENABLE_FRAME_PROFILER
 
 void* operator new(std::size_t requestedBytes) {
     if (void* pointer = derivean::application::benchmark::allocateUnalignedMemory(requestedBytes); pointer != nullptr) {
@@ -194,3 +236,5 @@ void operator delete(void* pointer, std::align_val_t, const std::nothrow_t&) noe
 void operator delete[](void* pointer, std::align_val_t, const std::nothrow_t&) noexcept {
     derivean::application::benchmark::releaseAlignedMemory(pointer);
 }
+
+#endif

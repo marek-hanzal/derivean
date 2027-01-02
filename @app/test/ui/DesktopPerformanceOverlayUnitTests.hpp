@@ -1,6 +1,9 @@
 #pragma once
 
+#include "frame-profiler/schema/FrameProfilerSnapshot.hpp"
+#include "mcp/fn/DescribeFrameProfiler.hpp"
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
+#include "string-identifier/fn/StringIdentifierOperations.hpp"
 #include "ui/diagnostics/fn/EvaluatePerformanceMetrics.hpp"
 #include "ui/diagnostics/fn/FormatPerformanceOverlay.hpp"
 
@@ -119,6 +122,115 @@ namespace derivean::application::test {
         std::abs(vsyncCadence - 16.67) > 1.0e-9) {
         std::fprintf(stderr, "[perf-overlay-test] Idle gap resolution mismatch: %.3f %.3f %.3f\n", idleFallback,
                      realStall, vsyncCadence);
+        return false;
+    }
+
+    // Frame profiler F3 overlay formatting & MCP JSON snapshot projection unit checks.
+    engine::frameProfiler::FrameProfilerSnapshot syntheticProfiler{};
+    syntheticProfiler.compileTimeEnabled = true;
+    syntheticProfiler.frameSequenceNumber = 24U;
+    syntheticProfiler.rollingFrameSampleCount = 24U;
+    syntheticProfiler.lastFrameDurationMilliseconds = 3.8;
+    syntheticProfiler.fiftiethPercentileFrameTimeMilliseconds = 3.5;
+    syntheticProfiler.ninetyFifthPercentileFrameTimeMilliseconds = 4.1;
+    syntheticProfiler.ninetyNinthPercentileFrameTimeMilliseconds = 4.6;
+    syntheticProfiler.mallocCountPerFrame = 0U;
+    syntheticProfiler.allocatedBytesPerFrame = 0U;
+    syntheticProfiler.workQueueUtilization = 0.25;
+    syntheticProfiler.workQueueCompletedBatchCount = 2U;
+    syntheticProfiler.workQueueThreadCapacity = 4U;
+    syntheticProfiler.topCpuZoneCount = 3U;
+    syntheticProfiler.topCpuZones[0] = {
+        .zoneIdentifier = engine::stringIdentifier::makeCompileTimeStringIdentifier("DesktopFrameTotal"),
+        .zoneName = "DesktopFrameTotal",
+        .domain = engine::frameProfiler::FrameProfilerZoneDomain::Cpu,
+        .lastFrameCallCount = 1U,
+        .rollingSampleCount = 24U,
+        .lastFrameMilliseconds = 3.8,
+        .fiftiethPercentileMilliseconds = 3.5,
+        .ninetyNinthPercentileMilliseconds = 4.6,
+        .maximumMilliseconds = 4.8,
+    };
+    syntheticProfiler.topCpuZones[1] = {
+        .zoneIdentifier = engine::stringIdentifier::makeCompileTimeStringIdentifier("VisibilityAndTerrainRender"),
+        .zoneName = "VisibilityAndTerrainRender",
+        .domain = engine::frameProfiler::FrameProfilerZoneDomain::Cpu,
+        .lastFrameCallCount = 1U,
+        .rollingSampleCount = 24U,
+        .lastFrameMilliseconds = 2.1,
+        .fiftiethPercentileMilliseconds = 1.9,
+        .ninetyNinthPercentileMilliseconds = 2.4,
+        .maximumMilliseconds = 2.6,
+    };
+    syntheticProfiler.topCpuZones[2] = {
+        .zoneIdentifier = engine::stringIdentifier::makeCompileTimeStringIdentifier("HudAndRmlUi"),
+        .zoneName = "HudAndRmlUi",
+        .domain = engine::frameProfiler::FrameProfilerZoneDomain::Cpu,
+        .lastFrameCallCount = 1U,
+        .rollingSampleCount = 24U,
+        .lastFrameMilliseconds = 0.4,
+        .fiftiethPercentileMilliseconds = 0.3,
+        .ninetyNinthPercentileMilliseconds = 0.5,
+        .maximumMilliseconds = 0.6,
+    };
+    syntheticProfiler.topGpuZoneCount = 2U;
+    syntheticProfiler.topGpuZones[0] = {
+        .zoneIdentifier = engine::stringIdentifier::makeCompileTimeStringIdentifier("GpuDeferredShading"),
+        .zoneName = "GpuDeferredShading",
+        .domain = engine::frameProfiler::FrameProfilerZoneDomain::Gpu,
+        .lastFrameCallCount = 1U,
+        .rollingSampleCount = 24U,
+        .lastFrameMilliseconds = 1.1,
+        .fiftiethPercentileMilliseconds = 1.0,
+        .ninetyNinthPercentileMilliseconds = 1.3,
+        .maximumMilliseconds = 1.4,
+    };
+    syntheticProfiler.topGpuZones[1] = {
+        .zoneIdentifier = engine::stringIdentifier::makeCompileTimeStringIdentifier("GpuVirtualShadowMaps"),
+        .zoneName = "GpuVirtualShadowMaps",
+        .domain = engine::frameProfiler::FrameProfilerZoneDomain::Gpu,
+        .lastFrameCallCount = 1U,
+        .rollingSampleCount = 24U,
+        .lastFrameMilliseconds = 0.5,
+        .fiftiethPercentileMilliseconds = 0.4,
+        .ninetyNinthPercentileMilliseconds = 0.6,
+        .maximumMilliseconds = 0.7,
+    };
+
+    const auto profiledLines = ui::formatPerformanceOverlay(summary, ui::PerformanceOverlayContext{
+                                                                         .surfaceModeActive = true,
+                                                                         .hasPlanet = true,
+                                                                         .planetSeed = 42U,
+                                                                         .renderWidthPixels = 1280U,
+                                                                         .renderHeightPixels = 720U,
+                                                                         .buildCommitShortHash = "abc1234",
+                                                                         .frameProfiler = syntheticProfiler,
+                                                                     });
+    if (profiledLines.profilerLine != "Profiler p99 4.6 ms · malloc 0/f (0 B) · WorkQ 25%" ||
+        profiledLines.zonesLine != "CPU: Render 2.4, HUD 0.5 · GPU: Deferred 1.3, VSM 0.6 ms") {
+        std::fprintf(stderr, "[perf-overlay-test] Profiler line formatting mismatch:\n  profiler='%s'\n  zones='%s'\n",
+                     profiledLines.profilerLine.c_str(), profiledLines.zonesLine.c_str());
+        return false;
+    }
+
+    const auto disabledLines = ui::formatPerformanceOverlay(
+        emptySummary, ui::PerformanceOverlayContext{
+                          .frameProfiler = engine::frameProfiler::FrameProfilerSnapshot{.compileTimeEnabled = false},
+                      });
+    if (disabledLines.profilerLine != "Profiler off (0-instr release)" || !disabledLines.zonesLine.empty()) {
+        std::fprintf(stderr, "[perf-overlay-test] Disabled profiler line formatting mismatch.\n");
+        return false;
+    }
+
+    const nlohmann::json profilerJson = describeFrameProfilerSnapshot(syntheticProfiler);
+    if (!profilerJson.at("compileTimeEnabled").get<bool>() ||
+        profilerJson.at("mallocCountPerFrame").get<std::uint64_t>() != 0U ||
+        std::abs(profilerJson.at("workQueueUtilization").get<double>() - 0.25) > 1.0e-9 ||
+        std::abs(profilerJson.at("ninetyNinthPercentileFrameTimeMilliseconds").get<double>() - 4.6) > 1.0e-9 ||
+        profilerJson.at("topCpuZones").size() != 3U || profilerJson.at("topGpuZones").size() != 2U ||
+        profilerJson.at("topCpuZones")[1].at("name").get<std::string>() != "VisibilityAndTerrainRender" ||
+        profilerJson.at("topGpuZones")[0].at("name").get<std::string>() != "GpuDeferredShading") {
+        std::fprintf(stderr, "[perf-overlay-test] MCP frameProfiler JSON schema mismatch.\n");
         return false;
     }
 

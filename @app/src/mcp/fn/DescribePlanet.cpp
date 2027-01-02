@@ -2,6 +2,8 @@
 
 #include "desktop/schema/DesktopPowerSupplyState.hpp"
 #include "device/fn/FramePacingPolicyMetadata.hpp"
+#include "frame-profiler/service/FrameProfiler.hpp"
+#include "mcp/fn/DescribeFrameProfiler.hpp"
 #include "mcp/fn/DescribePlanetBoundary.hpp"
 #include "mcp/fn/DescribeReading.hpp"
 #include "mcp/fn/SurfaceMcpTools.hpp"
@@ -175,6 +177,11 @@ nlohmann::json describePlanetState(const McpTools& tools) {
         {"jitterSampleCount", pacing.jitterSampleCount},
         {"quietLaptopModeActive", pacing.quietLaptopModeActive},
     };
+    const auto storedProfilerSnapshot = tools.planet.frameProfilerSnapshot();
+    const auto effectiveProfilerSnapshot = storedProfilerSnapshot.frameSequenceNumber != 0U
+                                               ? storedProfilerSnapshot
+                                               : engine::frameProfiler::latestFrameProfilerSnapshot();
+    data["frameProfiler"] = describeFrameProfilerSnapshot(effectiveProfilerSnapshot);
     if (status.snapshot) {
         data["surface"] = describeSurfaceStateMcp(tools.planet, status.snapshot);
     }

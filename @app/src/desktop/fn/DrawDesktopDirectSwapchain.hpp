@@ -3,6 +3,7 @@
 #include "desktop/fn/DrawDesktop.hpp"
 #include "desktop/fn/RecordDesktopPerformanceOverlay.hpp"
 #include "desktop/schema/DesktopScene.hpp"
+#include "frame-profiler/service/ScopedFrameProfilerZone.hpp"
 
 #include <chrono>
 
@@ -40,14 +41,23 @@ template <typename DrawBackgroundFn, typename ClearTargetFn>
     const bool trackPerformanceOverlay = desktop.performanceOverlayVisible();
     const auto encodeStarted =
         trackPerformanceOverlay ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-    const bool backgroundDrawn = (scene && visible)
-                                     ? drawBackground(graphicsDevice, commands, swapchainTexture, width, height, *scene)
-                                     : clearScreen(commands, swapchainTexture);
+    bool backgroundDrawn = false;
+    {
+        DERIVEAN_PROFILE_SCOPE("VisibilityAndTerrainRender");
+        backgroundDrawn = (scene && visible)
+                              ? drawBackground(graphicsDevice, commands, swapchainTexture, width, height, *scene)
+                              : clearScreen(commands, swapchainTexture);
+    }
     const auto overlayAndSubmitStarted = recordDesktopPerformanceBeforeOverlay(
         desktop, scene, width, height, prepareMilliseconds, encodeStarted, backgroundDrawn);
-    const bool drawn = backgroundDrawn && desktop.renderOverlay(commands, swapchainTexture);
+    bool drawn = false;
+    {
+        DERIVEAN_PROFILE_SCOPE("HudAndRmlUi");
+        drawn = backgroundDrawn && desktop.renderOverlay(commands, swapchainTexture);
+    }
     bool submitted = false;
     const auto submitDirect = [&](bool accepted) {
+        DERIVEAN_PROFILE_SCOPE("SwapchainPresent");
         submitted = SDL_SubmitGPUCommandBuffer(commands);
         return submitted && accepted && drawn;
     };

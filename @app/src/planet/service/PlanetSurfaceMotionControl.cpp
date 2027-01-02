@@ -1,3 +1,4 @@
+#include "frame-profiler/service/ScopedFrameProfilerZone.hpp"
 #include "live-surface-time/fn/DayNightTimeScaleOperations.hpp"
 #include "planet-surface/fn/SurfaceFlashlightSettings.hpp"
 #include "planet/fn/BuildSurfacePlayerMarker.hpp"
@@ -8,6 +9,7 @@
 #include "surface-flight-speed/fn/SurfaceFlightSpeed.hpp"
 #include "surface-flow-patch/fn/EvaluateLocalFlowAttachmentPolicy.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -205,9 +207,14 @@ PlanetControl::Result PlanetControl::stepSurfaceMotion(const SurfaceMotion& moti
     const double radiusMeters = snapshot.reference.meanSurfaceRadiusMeters;
     const glm::dvec3 previousDirection = surfaceGroundDirection(surface.explorer, radiusMeters);
     const auto collisionStart = std::chrono::steady_clock::now();
-    advanceSurfaceExplorer(*surfaceSession_.surfaceCollision, surface.explorer, effectiveMotion, radiusMeters,
-                           surface.localGravityMetersPerSecondSquared, maximumSurfaceAltitudeMeters, deltaSeconds,
-                           surface.relief.get(), ensureInteractiveWorkQueue());
+    {
+        DERIVEAN_PROFILE_SCOPE("SurfacePlayerCollision");
+        core::WorkQueue* const interactiveQueue = ensureInteractiveWorkQueue();
+        DERIVEAN_PROFILE_WORK_QUEUE_ACTIVITY(interactiveQueue != nullptr ? interactiveQueue->threadCount() : 1U);
+        advanceSurfaceExplorer(*surfaceSession_.surfaceCollision, surface.explorer, effectiveMotion, radiusMeters,
+                               surface.localGravityMetersPerSecondSquared, maximumSurfaceAltitudeMeters, deltaSeconds,
+                               surface.relief.get(), interactiveQueue);
+    }
     surfaceSession_.pendingInitialVolumetricSettle = false;
     if (deltaSeconds > 0.0) {
         surfaceSession_.motionSteppedSinceLiveStep = true;

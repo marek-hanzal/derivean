@@ -1,4 +1,4 @@
-// Cohesive PlanetControl core command and presentation-setting facade (279 lines).
+// Cohesive PlanetControl core command and presentation-setting facade (288 lines).
 #include "planet/service/PlanetControl.hpp"
 
 #include "planet/fn/PlanetMapCacheOperations.hpp"
@@ -263,6 +263,14 @@ void PlanetControl::updateDesktopFramePacingTelemetry(const DesktopFramePacingTe
 
 DesktopFramePacingTelemetry PlanetControl::desktopFramePacingTelemetry() const noexcept {
     return viewport_.framePacingTelemetry;
+}
+
+void PlanetControl::updateFrameProfilerSnapshot(const engine::frameProfiler::FrameProfilerSnapshot& snapshot) noexcept {
+    viewport_.frameProfilerSnapshot = snapshot;
+}
+
+engine::frameProfiler::FrameProfilerSnapshot PlanetControl::frameProfilerSnapshot() const noexcept {
+    return viewport_.frameProfilerSnapshot;
 }
 
 SDL_Rect PlanetControl::currentPlanetViewport() const noexcept {

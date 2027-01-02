@@ -1,3 +1,4 @@
+#include "frame-profiler/service/ScopedFrameProfilerZone.hpp"
 #include "planet-poi/fn/ExtractPlanetPointsOfInterest.hpp"
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 #include "planet/service/PlanetMapPreparationWorker.hpp"
@@ -125,6 +126,7 @@ void PlanetMapPreparationWorker::runWorkerLoop() {
         // Run live-stepping orbital maps strictly on this single Utility worker thread so PlanetRun keeps all P-cores;
         // paused full-relief builds lease the shared Utility WorkQueue without spawning a competing thread pool.
         if (request.snapshot) {
+            DERIVEAN_PROFILE_SCOPE("PlanetMapPreparation");
             engine::workerPool::SharedUtilityWorkQueueLease utilityWorkQueueLease{};
             if (buildPointsOfInterestNow) {
                 utilityWorkQueueLease = engine::workerPool::tryAcquireSharedUtilityWorkQueueLease();

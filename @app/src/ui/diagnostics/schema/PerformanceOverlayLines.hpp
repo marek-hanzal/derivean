@@ -7,8 +7,10 @@ namespace derivean::application::ui {
 struct PerformanceOverlayLines {
     std::string performanceLine;
     std::string rendererLine;
-    std::string contextLine;
     std::string pacingLine;
+    std::string profilerLine;
+    std::string zonesLine;
+    std::string contextLine;
 
     bool operator==(const PerformanceOverlayLines&) const = default;
 };

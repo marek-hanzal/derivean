@@ -1,10 +1,14 @@
+// Cohesive desktop frame orchestration, scene preparation, orbital/surface draw dispatch, HUD overlay, and
+// swapchain presentation with scoped frame profiler zones (285 lines).
 #include "desktop/fn/DrawDesktop.hpp"
 
+#include "desktop/fn/DesktopFrameProfilerHooks.hpp"
 #include "desktop/fn/DrawDesktopDirectSwapchain.hpp"
 #include "desktop/fn/DrawDesktopSurfaceScene.hpp"
 #include "desktop/fn/RecordDesktopPerformanceOverlay.hpp"
 #include "desktop/schema/DesktopScene.hpp"
 #include "filmic-post-process/constant/FilmicPostProcessSettings.hpp"
+#include "frame-profiler/service/ScopedFrameProfilerZone.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
 #include "planet-view/fn/PlanetView.hpp"
 #include "thermal-globe/fn/DrawThermalGlobe.hpp"
@@ -111,8 +115,19 @@ bool drawOrbitalScene(render::device::GraphicsDevice& graphicsDevice, SDL_GPUCom
                                              drawWithFilmicPostProcess, effectiveView.showContours)) {
             return false;
         }
-        return !drawWithFilmicPostProcess || scene.surfaceRenderer.filmicPostProcess().applyAndResolve(
-                                                 commands, screen, graphicsDevice.swapchainFormat(), frame.viewport);
+        if (!drawWithFilmicPostProcess) {
+            return true;
+        }
+        const std::uint64_t filmicStartNanoseconds = engine::frameProfiler::readProfilerClockNanoseconds();
+        const bool resolved = scene.surfaceRenderer.filmicPostProcess().applyAndResolve(
+            commands, screen, graphicsDevice.swapchainFormat(), frame.viewport);
+        const std::uint64_t filmicEndNanoseconds = engine::frameProfiler::readProfilerClockNanoseconds();
+        if (resolved && filmicEndNanoseconds > filmicStartNanoseconds) {
+            DERIVEAN_PROFILE_GPU_ZONE("GpuFilmicPostProcess",
+                                      static_cast<double>(filmicEndNanoseconds - filmicStartNanoseconds) *
+                                          engine::frameProfiler::millisecondsPerNanosecond);
+        }
+        return resolved;
     }
 
     // Welcome/setup screen: render full Space Sky (stars, Milky Way, Sun, analytical corona, Moon) behind HUD.
@@ -132,113 +147,138 @@ bool drawOrbitalScene(render::device::GraphicsDevice& graphicsDevice, SDL_GPUCom
 
 DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, ui::DiagnosticHud& desktop,
                                PresentedFrame* capture, DesktopScene* scene) {
-    const auto frameStarted = std::chrono::steady_clock::now();
-    SDL_GPUDevice* device = graphicsDevice.deviceHandle();
-    SDL_Window* window = graphicsDevice.windowHandle();
-    if (!device) {
-        return DesktopFrameResult::Failed;
-    }
-    if (window) {
-        const auto viewport = input::readDesktopViewport(window);
-        if (!viewport) {
-            return DesktopFrameResult::Retry;
+    engine::frameProfiler::ScopedProfilerFrame profilerFrame{false};
+    DesktopFrameResult result = DesktopFrameResult::Failed;
+    {
+        DERIVEAN_PROFILE_SCOPE("DesktopFrameTotal");
+        const auto frameStarted = std::chrono::steady_clock::now();
+        SDL_GPUDevice* device = graphicsDevice.deviceHandle();
+        SDL_Window* window = graphicsDevice.windowHandle();
+        if (!device) {
+            return DesktopFrameResult::Failed;
         }
-        desktop.resizeViewport(viewport->pixelWidth, viewport->pixelHeight,
-                               input::computeWindowPixelDensity(*viewport));
-    }
-    if (scene && !prepareScene(*scene, desktop, window != nullptr)) {
-        return DesktopFrameResult::Failed;
-    }
-    const bool trackPerformanceOverlay = desktop.performanceOverlayVisible();
-    const double prepareMilliseconds =
-        trackPerformanceOverlay
-            ? std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - frameStarted).count()
-            : 0.0;
-    if (capture == nullptr && window != nullptr) {
-        return detail::drawDesktopDirectSwapchain(
-            graphicsDevice, desktop, device, window, scene, prepareMilliseconds,
-            [](render::device::GraphicsDevice& activeGraphics, SDL_GPUCommandBuffer* activeCommands,
-               SDL_GPUTexture* activeTarget, std::uint32_t targetWidth, std::uint32_t targetHeight,
-               DesktopScene& activeScene) {
-                return drawOrbitalScene(activeGraphics, activeCommands, activeTarget, targetWidth, targetHeight,
-                                        activeScene, true);
-            },
-            clearTarget);
-    }
-
-    PresentedFrame temporary;
-    auto& frame = capture ? *capture : temporary;
-    const std::uint32_t width = desktop.widthPixels();
-    const std::uint32_t height = desktop.heightPixels();
-    const bool visible = scene && !desktop.setupVisible();
-
-    if (auto previousIdentity = frame.invalidate(); previousIdentity && scene) {
-        scene->planet.retireOffMainThread(std::move(previousIdentity->planet));
-    }
-    SDL_GPUTexture* screen = frame.prepare(device, graphicsDevice.swapchainFormat(), width, height);
-    if (!screen) {
-        return DesktopFrameResult::Retry;
-    }
-
-    SDL_GPUCommandBuffer* commands = SDL_AcquireGPUCommandBuffer(device);
-    if (!commands) {
-        return DesktopFrameResult::Failed;
-    }
-
-    const auto encodeStarted =
-        trackPerformanceOverlay ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-    const bool backgroundDrawn = (scene && visible)
-                                     ? drawOrbitalScene(graphicsDevice, commands, screen, width, height, *scene, true)
-                                     : clearTarget(commands, screen);
-    const auto overlayAndSubmitStarted = detail::recordDesktopPerformanceBeforeOverlay(
-        desktop, scene, width, height, prepareMilliseconds, encodeStarted, backgroundDrawn);
-    const bool drawn = backgroundDrawn && desktop.renderOverlay(commands, screen);
-
-    using Presentation = PresentedFrame::Presentation;
-    FrameIdentity identity{desktop.inspectorVisible()};
-    auto presentation = Presentation::unavailable;
-    bool submitted = false;
-    std::optional<std::chrono::steady_clock::time_point> commandBufferSubmittedTimestamp{};
-    const auto submit = [&](bool accepted) {
-        if (accepted && drawn) {
-            presentation = frame.present(commands, window);
+        if (window) {
+            const auto viewport = input::readDesktopViewport(window);
+            if (!viewport) {
+                return DesktopFrameResult::Retry;
+            }
+            desktop.resizeViewport(viewport->pixelWidth, viewport->pixelHeight,
+                                   input::computeWindowPixelDensity(*viewport));
         }
-        commandBufferSubmittedTimestamp = std::chrono::steady_clock::now();
-        submitted = SDL_SubmitGPUCommandBuffer(commands);
-        return submitted && presentation == Presentation::complete;
-    };
-
-    if (scene) {
-        identity.frameNumber = scene->planet.publish(scene->prepared, visible, submit);
-        scene->globeBuffers.finishSubmission(submitted);
-        scene->surfaceRenderer.finishSubmission(submitted);
-        scene->planet.updateLocalSignedDistanceCollisionField(scene->surfaceRenderer.latestCollisionField());
-    } else {
-        submit(true);
-    }
-    const auto frameSubmitted = std::chrono::steady_clock::now();
-    desktop.finishFrameSubmission(submitted);
-    detail::recordDesktopPerformanceAfterSubmission(desktop, overlayAndSubmitStarted, submitted && drawn);
-
-    if (!submitted || presentation == Presentation::failed) {
-        return DesktopFrameResult::Failed;
-    }
-    if (presentation != Presentation::complete) {
-        if (scene && presentation == Presentation::stretched) {
-            scene->planet.invalidatePresentation();
+        {
+            DERIVEAN_PROFILE_SCOPE("ScenePreparation");
+            if (scene && !prepareScene(*scene, desktop, window != nullptr)) {
+                return DesktopFrameResult::Failed;
+            }
         }
-        return DesktopFrameResult::Retry;
+        const bool trackPerformanceOverlay = desktop.performanceOverlayVisible();
+        const double prepareMilliseconds =
+            trackPerformanceOverlay
+                ? std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - frameStarted).count()
+                : 0.0;
+        if (capture == nullptr && window != nullptr) {
+            result = detail::drawDesktopDirectSwapchain(
+                graphicsDevice, desktop, device, window, scene, prepareMilliseconds,
+                [](render::device::GraphicsDevice& activeGraphics, SDL_GPUCommandBuffer* activeCommands,
+                   SDL_GPUTexture* activeTarget, std::uint32_t targetWidth, std::uint32_t targetHeight,
+                   DesktopScene& activeScene) {
+                    return drawOrbitalScene(activeGraphics, activeCommands, activeTarget, targetWidth, targetHeight,
+                                            activeScene, true);
+                },
+                clearTarget);
+        } else {
+            PresentedFrame temporary;
+            auto& frame = capture ? *capture : temporary;
+            const std::uint32_t width = desktop.widthPixels();
+            const std::uint32_t height = desktop.heightPixels();
+            const bool visible = scene && !desktop.setupVisible();
+
+            if (auto previousIdentity = frame.invalidate(); previousIdentity && scene) {
+                scene->planet.retireOffMainThread(std::move(previousIdentity->planet));
+            }
+            SDL_GPUTexture* screen = frame.prepare(device, graphicsDevice.swapchainFormat(), width, height);
+            if (!screen) {
+                return DesktopFrameResult::Retry;
+            }
+
+            SDL_GPUCommandBuffer* commands = SDL_AcquireGPUCommandBuffer(device);
+            if (!commands) {
+                return DesktopFrameResult::Failed;
+            }
+
+            const auto encodeStarted =
+                trackPerformanceOverlay ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+            bool backgroundDrawn = false;
+            {
+                DERIVEAN_PROFILE_SCOPE("VisibilityAndTerrainRender");
+                backgroundDrawn = (scene && visible)
+                                      ? drawOrbitalScene(graphicsDevice, commands, screen, width, height, *scene, true)
+                                      : clearTarget(commands, screen);
+            }
+            const auto overlayAndSubmitStarted = detail::recordDesktopPerformanceBeforeOverlay(
+                desktop, scene, width, height, prepareMilliseconds, encodeStarted, backgroundDrawn);
+            bool drawn = false;
+            {
+                DERIVEAN_PROFILE_SCOPE("HudAndRmlUi");
+                drawn = backgroundDrawn && desktop.renderOverlay(commands, screen);
+            }
+
+            using Presentation = PresentedFrame::Presentation;
+            FrameIdentity identity{desktop.inspectorVisible()};
+            auto presentation = Presentation::unavailable;
+            bool submitted = false;
+            std::optional<std::chrono::steady_clock::time_point> commandBufferSubmittedTimestamp{};
+            const auto submit = [&](bool accepted) {
+                DERIVEAN_PROFILE_SCOPE("SwapchainPresent");
+                if (accepted && drawn) {
+                    presentation = frame.present(commands, window);
+                }
+                commandBufferSubmittedTimestamp = std::chrono::steady_clock::now();
+                submitted = SDL_SubmitGPUCommandBuffer(commands);
+                return submitted && presentation == Presentation::complete;
+            };
+
+            if (scene) {
+                identity.frameNumber = scene->planet.publish(scene->prepared, visible, submit);
+                scene->globeBuffers.finishSubmission(submitted);
+                scene->surfaceRenderer.finishSubmission(submitted);
+                scene->planet.updateLocalSignedDistanceCollisionField(scene->surfaceRenderer.latestCollisionField());
+            } else {
+                submit(true);
+            }
+            const auto frameSubmitted = std::chrono::steady_clock::now();
+            desktop.finishFrameSubmission(submitted);
+            detail::recordDesktopPerformanceAfterSubmission(desktop, overlayAndSubmitStarted, submitted && drawn);
+
+            if (!submitted || presentation == Presentation::failed) {
+                return DesktopFrameResult::Failed;
+            }
+            if (presentation != Presentation::complete) {
+                if (scene && presentation == Presentation::stretched) {
+                    scene->planet.invalidatePresentation();
+                }
+                return DesktopFrameResult::Retry;
+            }
+            if (scene && visible && scene->prepared && scene->prepared->surfaceMap != nullptr) {
+                identity.planet = scene->prepared;
+                identity.viewport = scene->prepared->viewport;
+                identity.frameMilliseconds =
+                    std::chrono::duration<double, std::milli>(frameSubmitted - frameStarted).count();
+            }
+            identity.commandBufferSubmittedTimestamp = commandBufferSubmittedTimestamp;
+            if (auto previousIdentity = frame.publish(std::move(identity)); previousIdentity && scene) {
+                scene->planet.retireOffMainThread(std::move(previousIdentity->planet));
+            }
+            result = DesktopFrameResult::Complete;
+        }
     }
-    if (scene && visible && scene->prepared && scene->prepared->surfaceMap != nullptr) {
-        identity.planet = scene->prepared;
-        identity.viewport = scene->prepared->viewport;
-        identity.frameMilliseconds = std::chrono::duration<double, std::milli>(frameSubmitted - frameStarted).count();
+    if (result == DesktopFrameResult::Complete) {
+        profilerFrame.commit();
+        if (scene != nullptr && !engine::frameProfiler::isProfilerFrameActive()) {
+            scene->planet.updateFrameProfilerSnapshot(engine::frameProfiler::latestFrameProfilerSnapshot());
+        }
     }
-    identity.commandBufferSubmittedTimestamp = commandBufferSubmittedTimestamp;
-    if (auto previousIdentity = frame.publish(std::move(identity)); previousIdentity && scene) {
-        scene->planet.retireOffMainThread(std::move(previousIdentity->planet));
-    }
-    return DesktopFrameResult::Complete;
+    return result;
 }
 
 } // namespace derivean::application

@@ -399,6 +399,8 @@
         <div id="performanceOverlayFrameLine" class="performanceOverlayLine"></div>
         <div id="performanceOverlayRendererLine" class="performanceOverlayLine"></div>
         <div id="performanceOverlayPacingLine" class="performanceOverlayLine"></div>
+        <div id="performanceOverlayProfilerLine" class="performanceOverlayLine"></div>
+        <div id="performanceOverlayZonesLine" class="performanceOverlayLine"></div>
         <div id="performanceOverlayContextLine" class="performanceOverlayLine"></div>
     </div>
 </body>

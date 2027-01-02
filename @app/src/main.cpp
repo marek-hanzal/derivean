@@ -1,3 +1,4 @@
+#include "desktop/fn/DesktopFrameProfilerHooks.hpp"
 #include "desktop/fn/RunDesktop.hpp"
 #include "mcp/service/McpSession.hpp"
 #include "planet-generation/fn/RunPlanetGenerationCommand.hpp"
@@ -45,6 +46,7 @@ static int runApplication(int argumentCount, char** argumentValues) {
         return runDesktop(nullptr, inspect, &connection);
     }
     SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
+    static_cast<void>(installDesktopSdlAllocationTracking());
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         std::fprintf(stderr, "[application] SDL_Init failed: %s\n", SDL_GetError());
         return 1;

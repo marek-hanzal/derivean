@@ -1,6 +1,7 @@
 #pragma once
 
 #include "desktop/schema/DesktopFramePacingTelemetry.hpp"
+#include "frame-profiler/schema/FrameProfilerSnapshot.hpp"
 #include "temporal-super-resolution/schema/TemporalResolutionMode.hpp"
 #include "ui/diagnostics/schema/PerformanceFrameRingBuffer.hpp"
 #include "ui/diagnostics/schema/PerformanceOverlayLines.hpp"
@@ -29,6 +30,8 @@ struct PerformanceOverlayState {
     render::temporalSuperResolution::TemporalResolutionMode lastContextTemporalResolutionMode =
         render::temporalSuperResolution::TemporalResolutionMode::Native;
     DesktopFramePacingTelemetry framePacingTelemetry{};
+    engine::frameProfiler::FrameProfilerSnapshot frameProfilerSnapshot{};
+    bool lastContextProfilerHasSamples = false;
     render::device::FramePacingPolicy lastContextFramePacingPolicy =
         render::device::FramePacingPolicy::AdaptiveDisplayRefresh;
     render::device::QuietThrottleState lastContextQuietThrottleState = render::device::QuietThrottleState::Active;

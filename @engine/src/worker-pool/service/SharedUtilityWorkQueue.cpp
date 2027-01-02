@@ -35,7 +35,8 @@ template <typename PoolTag>
         registry.queue =
             std::make_unique<core::WorkQueue>(threadCount, concurrency::resolveThreadQualityOfService(workloadClass));
     }
-    return SharedWorkQueueLease{std::move(lock), registry.queue.get()};
+    return SharedWorkQueueLease{std::move(lock), registry.queue.get(),
+                                static_cast<std::uint32_t>(registry.queue->threadCount())};
 }
 
 } // namespace

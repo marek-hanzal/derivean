@@ -1,6 +1,7 @@
 #pragma once
 
 #include "desktop/schema/DesktopFramePacingTelemetry.hpp"
+#include "frame-profiler/schema/FrameProfilerSnapshot.hpp"
 #include "temporal-super-resolution/schema/TemporalResolutionMode.hpp"
 
 #include <cstdint>
@@ -27,6 +28,7 @@ struct PerformanceOverlayContext {
     std::string_view dominantArchetypeLabel{};
     std::string_view buildCommitShortHash{};
     DesktopFramePacingTelemetry framePacing{};
+    engine::frameProfiler::FrameProfilerSnapshot frameProfiler{};
 };
 
 } // namespace derivean::application::ui

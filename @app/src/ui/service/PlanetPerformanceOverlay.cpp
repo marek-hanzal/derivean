@@ -1,4 +1,4 @@
-// Cohesive F3 performance overlay, TSR mode, and frame-pacing Pause Menu synchronization unit (276 lines).
+// Cohesive F3 performance overlay, TSR mode, frame-pacing, and built-in frame profiler HUD sync unit (292 lines).
 #include "planet/schema/PlanetFrame.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "resource/fn/ApplicationBuildMetadata.hpp"
@@ -79,6 +79,10 @@ void DiagnosticHud::refreshFramePacingControls() {
 
 void DiagnosticHud::setFramePacingTelemetry(const DesktopFramePacingTelemetry& telemetry) noexcept {
     performanceOverlay_.framePacingTelemetry = telemetry;
+}
+
+void DiagnosticHud::setFrameProfilerSnapshot(const engine::frameProfiler::FrameProfilerSnapshot& snapshot) noexcept {
+    performanceOverlay_.frameProfilerSnapshot = snapshot;
 }
 
 void DiagnosticHud::applyClayGeometryMode(bool enabled, bool notifyPlanet) {
@@ -203,7 +207,9 @@ void DiagnosticHud::refreshPerformanceOverlayDom(const PlanetFrame* frame,
         performanceOverlay_.lastContextQuietThrottleState != pacingTelemetry.throttleState ||
         performanceOverlay_.lastContextDetectedRefreshHertz != pacingTelemetry.detectedDisplayRefreshHertz ||
         performanceOverlay_.lastContextActiveTargetHertz != pacingTelemetry.activeTargetFrameRateHertz ||
-        performanceOverlay_.lastContextQuietLaptopModeActive != pacingTelemetry.quietLaptopModeActive;
+        performanceOverlay_.lastContextQuietLaptopModeActive != pacingTelemetry.quietLaptopModeActive ||
+        performanceOverlay_.lastContextProfilerHasSamples !=
+            (performanceOverlay_.frameProfilerSnapshot.rollingFrameSampleCount > 0U);
 
     const std::uint64_t nowNanoseconds = SDL_GetTicksNS();
     const bool refreshIntervalElapsed = performanceOverlay_.lastDomRefreshNanoseconds == 0U ||
@@ -232,6 +238,8 @@ void DiagnosticHud::refreshPerformanceOverlayDom(const PlanetFrame* frame,
     performanceOverlay_.lastContextDetectedRefreshHertz = pacingTelemetry.detectedDisplayRefreshHertz;
     performanceOverlay_.lastContextActiveTargetHertz = pacingTelemetry.activeTargetFrameRateHertz;
     performanceOverlay_.lastContextQuietLaptopModeActive = pacingTelemetry.quietLaptopModeActive;
+    performanceOverlay_.lastContextProfilerHasSamples =
+        (performanceOverlay_.frameProfilerSnapshot.rollingFrameSampleCount > 0U);
 
     const std::string_view dominantArchetypeLabel =
         (surfaceModeActive && frame != nullptr)
@@ -255,6 +263,7 @@ void DiagnosticHud::refreshPerformanceOverlayDom(const PlanetFrame* frame,
         .dominantArchetypeLabel = dominantArchetypeLabel,
         .buildCommitShortHash = applicationBuildCommitShortHash(),
         .framePacing = pacingTelemetry,
+        .frameProfiler = performanceOverlay_.frameProfilerSnapshot,
     };
 
     const PerformanceOverlayLines nextLines = formatPerformanceOverlay(summary, context);
@@ -266,6 +275,13 @@ void DiagnosticHud::refreshPerformanceOverlayDom(const PlanetFrame* frame,
     }
     if (nextLines.pacingLine != performanceOverlay_.displayedLines.pacingLine) {
         label(*document_, "performanceOverlayPacingLine", nextLines.pacingLine);
+    }
+    if (nextLines.profilerLine != performanceOverlay_.displayedLines.profilerLine) {
+        label(*document_, "performanceOverlayProfilerLine", nextLines.profilerLine);
+    }
+    if (nextLines.zonesLine != performanceOverlay_.displayedLines.zonesLine || forceRefresh) {
+        label(*document_, "performanceOverlayZonesLine", nextLines.zonesLine);
+        show(*document_, "performanceOverlayZonesLine", !nextLines.zonesLine.empty());
     }
     if (nextLines.contextLine != performanceOverlay_.displayedLines.contextLine) {
         label(*document_, "performanceOverlayContextLine", nextLines.contextLine);

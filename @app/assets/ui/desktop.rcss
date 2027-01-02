@@ -416,6 +416,8 @@ button.bolideWatchButton.inactive {
 .performanceOverlayLine { white-space: nowrap; pointer-events: none; }
 #performanceOverlayRendererLine { color: #c7d6e2; }
 #performanceOverlayPacingLine { color: #9cd4c9; }
+#performanceOverlayProfilerLine { color: #e2cfa1; }
+#performanceOverlayZonesLine { color: #b5cbe0; }
 #performanceOverlayContextLine { color: #9eb1c0; }
 #bolideCountdownPill {
     position: absolute; left: 50%; top: 46dp; margin-left: -210dp; width: 420dp;

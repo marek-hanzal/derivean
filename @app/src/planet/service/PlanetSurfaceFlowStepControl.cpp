@@ -1,3 +1,4 @@
+#include "frame-profiler/service/ScopedFrameProfilerZone.hpp"
 #include "live-surface-time/fn/DayNightTimeScaleOperations.hpp"
 #include "planet/fn/BuildSurfacePlayerMarker.hpp"
 #include "planet/fn/SurfaceFlowSessionOperations.hpp"
@@ -11,6 +12,7 @@
 #include "surface-flow-patch/fn/PersistentSurfaceFlowStore.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -136,9 +138,13 @@ PlanetControl::Result PlanetControl::advanceSurfaceLiveTimeInternal(double astro
         surface.localSurfacePhysicsElapsedSeconds += localSurfacePhysicsDeltaSeconds;
     } else {
         const auto flowStart = std::chrono::steady_clock::now();
-        auto stepped =
-            stepActivePersistentSurfaceFlowTile(*surfaceFlow_.store, startClock, localSurfacePhysicsDeltaSeconds,
-                                                ensureInteractiveWorkQueue(), astronomicalClockScale, true);
+        core::WorkQueue* const interactiveQueue = ensureInteractiveWorkQueue();
+        auto stepped = [&] {
+            DERIVEAN_PROFILE_SCOPE("SurfaceFlowStep");
+            DERIVEAN_PROFILE_WORK_QUEUE_ACTIVITY(interactiveQueue != nullptr ? interactiveQueue->threadCount() : 1U);
+            return stepActivePersistentSurfaceFlowTile(*surfaceFlow_.store, startClock, localSurfacePhysicsDeltaSeconds,
+                                                       interactiveQueue, astronomicalClockScale, true);
+        }();
         surfaceFlow_.lastStepMilliseconds =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - flowStart).count();
         if (!stepped) {

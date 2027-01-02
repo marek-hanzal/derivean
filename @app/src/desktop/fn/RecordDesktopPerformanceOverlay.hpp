@@ -1,6 +1,7 @@
 #pragma once
 
 #include "desktop/schema/DesktopScene.hpp"
+#include "frame-profiler/service/FrameProfiler.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
 #include <chrono>
@@ -36,6 +37,7 @@ namespace derivean::application::detail {
                                     };
     const double gpuEncodeMilliseconds =
         inThreeDimensionalSurface ? frameTelemetry.lastGpuEncodeMilliseconds : backgroundMilliseconds;
+    desktop.setFrameProfilerSnapshot(engine::frameProfiler::latestFrameProfilerSnapshot());
     desktop.recordPerformanceOverlayFrame(scene != nullptr ? scene->prepared.get() : nullptr, frameTelemetry,
                                           renderWidthPixels, renderHeightPixels, cpuWorkMilliseconds,
                                           gpuEncodeMilliseconds, overlayAndSubmitStarted);

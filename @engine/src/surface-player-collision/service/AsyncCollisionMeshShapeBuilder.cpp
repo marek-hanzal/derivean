@@ -3,6 +3,7 @@
 #include "surface-player-collision/service/AsyncCollisionMeshShapeBuilder.hpp"
 
 #include "concurrency/fn/WorkloadQualityOfServiceRouting.hpp"
+#include "frame-profiler/service/ScopedFrameProfilerZone.hpp"
 #include "threading/schema/ThreadQualityOfService.hpp"
 #include "worker-pool/service/SharedUtilityWorkQueue.hpp"
 
@@ -293,6 +294,7 @@ void AsyncCollisionMeshShapeBuilder::runWorkerLoop() {
 
         ExtractedCollisionShapeSummary extracted{};
         try {
+            DERIVEAN_PROFILE_SCOPE("AsyncCollisionShapeBuild");
             if (dedicatedWorkQueue_ != nullptr) {
                 extracted = buildSurfaceNetsCollisionShape(*latestRequest->field, dedicatedWorkQueue_);
             } else {

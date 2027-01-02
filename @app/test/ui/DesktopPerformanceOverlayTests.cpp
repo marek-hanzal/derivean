@@ -1,4 +1,6 @@
-// Cohesive F3 performance overlay & F4 clay geometry mode UI/GPU contract tests (254 lines).
+// Cohesive F3 performance overlay, frame profiler, MCP telemetry, & F4 clay geometry UI/GPU contract tests (276 lines).
+#include "mcp/fn/DescribePlanet.hpp"
+#include "mcp/schema/McpTools.hpp"
 #include "resource/fn/ApplicationBuildMetadata.hpp"
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
 #include "terrain-archetypes/schema/ArchetypeIdentifier.hpp"
@@ -53,9 +55,11 @@ namespace {
     auto* overlayElement = desktop.document()->GetElementById("performanceOverlay");
     auto* frameLineElement = desktop.document()->GetElementById("performanceOverlayFrameLine");
     auto* rendererLineElement = desktop.document()->GetElementById("performanceOverlayRendererLine");
+    auto* profilerLineElement = desktop.document()->GetElementById("performanceOverlayProfilerLine");
+    auto* zonesLineElement = desktop.document()->GetElementById("performanceOverlayZonesLine");
     auto* contextLineElement = desktop.document()->GetElementById("performanceOverlayContextLine");
     if (overlayElement == nullptr || frameLineElement == nullptr || rendererLineElement == nullptr ||
-        contextLineElement == nullptr) {
+        profilerLineElement == nullptr || zonesLineElement == nullptr || contextLineElement == nullptr) {
         return fail("Missing #performanceOverlay elements in desktop.rml.");
     }
     if (desktop.performanceOverlayVisible() || scene.planet.performanceOverlayVisible() ||
@@ -129,6 +133,8 @@ namespace {
 
     const std::string frameLineText = frameLineElement->GetInnerRML();
     const std::string rendererLineText = rendererLineElement->GetInnerRML();
+    const std::string profilerLineText = profilerLineElement->GetInnerRML();
+    const std::string zonesLineText = zonesLineElement->GetInnerRML();
     const std::string contextLineText = contextLineElement->GetInnerRML();
     const std::string expectedResolution = std::to_string(widthPixels) + "x" + std::to_string(heightPixels);
     const std::string_view commitHash = applicationBuildCommitShortHash();
@@ -141,20 +147,37 @@ namespace {
         const bool rendererLineValid = rendererLineText.find("Adaptive GPU (") != std::string::npos &&
                                        rendererLineText.find("max patches)") != std::string::npos &&
                                        rendererLineText.find(expectedResolution) != std::string::npos;
+        const bool profilerLineValid = profilerLineText.find("Profiler p99 ") != std::string::npos &&
+                                       profilerLineText.find("malloc ") != std::string::npos &&
+                                       profilerLineText.find("WorkQ ") != std::string::npos;
+        const bool zonesLineValid =
+            zonesLineText.find("CPU: ") != std::string::npos && zonesLineText.find(" ms") != std::string::npos;
         const bool contextLineValid = !commitHash.empty() && contextLineText.find("Seed 597") != std::string::npos &&
                                       contextLineText.find(commitHash) != std::string::npos &&
                                       containsKnownArchetypeDisplayLabel(contextLineText);
-        if (!frameLineValid || !rendererLineValid || !contextLineValid) {
+        if (!frameLineValid || !rendererLineValid || !profilerLineValid || !zonesLineValid || !contextLineValid) {
             std::fprintf(stderr,
                          "[perf-overlay-test] Rendered text contract failed:\n  frame='%s'\n  renderer='%s'\n  "
-                         "context='%s'\n  commit='%.*s'\n",
-                         frameLineText.c_str(), rendererLineText.c_str(), contextLineText.c_str(),
-                         static_cast<int>(commitHash.size()), commitHash.data());
+                         "profiler='%s'\n  zones='%s'\n  context='%s'\n  commit='%.*s'\n",
+                         frameLineText.c_str(), rendererLineText.c_str(), profilerLineText.c_str(),
+                         zonesLineText.c_str(), contextLineText.c_str(), static_cast<int>(commitHash.size()),
+                         commitHash.data());
             scene.releaseRenderResources();
             return false;
         }
-        std::printf("[perf-overlay-test] %ux%u | %s | %s | %s\n", widthPixels, heightPixels, frameLineText.c_str(),
-                    rendererLineText.c_str(), contextLineText.c_str());
+        const McpTools mcpTools{.planet = scene.planet, .headless = true, .screenshot = {}};
+        const nlohmann::json mcpState = describePlanetState(mcpTools);
+        if (!mcpState.contains("frameProfiler") || !mcpState["frameProfiler"].at("compileTimeEnabled").get<bool>() ||
+            mcpState["frameProfiler"].at("frameSequenceNumber").get<std::uint64_t>() == 0U ||
+            mcpState["frameProfiler"].at("topCpuZones").empty() ||
+            !mcpState["frameProfiler"].contains("mallocCountPerFrame") ||
+            !mcpState["frameProfiler"].contains("workQueueUtilization")) {
+            std::fprintf(stderr, "[perf-overlay-test] MCP game_get_state frameProfiler telemetry missing/invalid.\n");
+            scene.releaseRenderResources();
+            return false;
+        }
+        std::printf("[perf-overlay-test] %ux%u | %s | %s | %s | %s\n", widthPixels, heightPixels, frameLineText.c_str(),
+                    rendererLineText.c_str(), profilerLineText.c_str(), zonesLineText.c_str());
     }
 
     const auto overlayBounds = readElementBoundsLogical(desktop, "performanceOverlay");

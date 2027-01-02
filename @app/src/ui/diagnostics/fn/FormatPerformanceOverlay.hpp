@@ -2,6 +2,7 @@
 
 #include "device/fn/FramePacingPolicyMetadata.hpp"
 #include "temporal-super-resolution/fn/TemporalResolutionModeMetadata.hpp"
+#include "ui/diagnostics/fn/FormatFrameProfilerOverlayLines.hpp"
 #include "ui/diagnostics/schema/PerformanceOverlayContext.hpp"
 #include "ui/diagnostics/schema/PerformanceOverlayLines.hpp"
 #include "ui/diagnostics/schema/PerformanceRollingSummary.hpp"
@@ -99,6 +100,8 @@ namespace derivean::application::ui {
     } else {
         lines.pacingLine = std::format("{}/{} Hz {} · {}", targetHertz, detectedHertz, presentBadge, modeBadge);
     }
+    lines.profilerLine = formatFrameProfilerSummaryLine(context.frameProfiler);
+    lines.zonesLine = formatFrameProfilerZonesLine(context.frameProfiler);
     return lines;
 }
 

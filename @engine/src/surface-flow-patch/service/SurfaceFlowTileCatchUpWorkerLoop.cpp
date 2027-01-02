@@ -1,6 +1,7 @@
 #include "surface-flow-patch/service/SurfaceFlowTileCatchUpWorker.hpp"
 
 #include "concurrency/fn/WorkloadQualityOfServiceRouting.hpp"
+#include "frame-profiler/service/ScopedFrameProfilerZone.hpp"
 #include "surface-flow-patch/fn/AsynchronousSurfaceFlowTileCatchUp.hpp"
 #include "surface-flow-patch/fn/EvaluateLocalFlowAttachmentPolicy.hpp"
 #include "surface-flow-patch/fn/EvaluateProactiveSurfaceFlowPrefetch.hpp"
@@ -107,6 +108,7 @@ void SurfaceFlowTileCatchUpWorker::runWorkerLoop(std::stop_token threadStopToken
             std::expected<PreparedSurfaceFlowDomain, std::string> prepared =
                 std::unexpected(std::string("Pending catch-up build uninitialized"));
             {
+                DERIVEAN_PROFILE_SCOPE("SurfaceFlowCatchUp");
                 const auto utilityWorkQueueLease = workerPool::tryAcquireSharedUtilityWorkQueueLease();
                 prepared = buildAndCatchUpSurfaceFlowDomainPrivately(
                     *pendingBuildRequest->snapshot, pendingBuildRequest->tileKey,
@@ -149,6 +151,7 @@ void SurfaceFlowTileCatchUpWorker::runWorkerLoop(std::stop_token threadStopToken
         } else if (keepWarmEntry) {
             std::expected<void, std::string> advanced{};
             {
+                DERIVEAN_PROFILE_SCOPE("SurfaceFlowCatchUp");
                 const auto utilityWorkQueueLease = workerPool::tryAcquireSharedUtilityWorkQueueLease();
                 const double latestTargetSeconds = latestRequestedSessionSeconds_.load(std::memory_order_acquire);
                 advanced = advancePreparedSurfaceFlowDomainPrivately(
