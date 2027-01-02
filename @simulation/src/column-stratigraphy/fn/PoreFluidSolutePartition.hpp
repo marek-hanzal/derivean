@@ -230,18 +230,6 @@ inline void enforceRetainedPoreSolutePhysicalCaps(PoreFluidSolutePartitionResult
     layer.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex] = retainedCarbonate;
     layer.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex] = retainedSilica;
     layer.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex] = retainedHalite;
-    if (columnIndex < layer.dissolvedCarbonateSoluteFraction.size() &&
-        columnIndex < layer.dissolvedSilicaAndIronSoluteFraction.size() &&
-        columnIndex < layer.dissolvedHaliteSaltsSoluteFraction.size()) {
-        const double totalSolution = retainedFluid + retainedCarbonate + retainedSilica + retainedHalite;
-        const bool hasSolution = retainedFluid > 0.0 && totalSolution > 0.0;
-        layer.dissolvedCarbonateSoluteFraction[columnIndex] =
-            hasSolution ? static_cast<float>(retainedCarbonate / totalSolution) : 0.0F;
-        layer.dissolvedSilicaAndIronSoluteFraction[columnIndex] =
-            hasSolution ? static_cast<float>(retainedSilica / totalSolution) : 0.0F;
-        layer.dissolvedHaliteSaltsSoluteFraction[columnIndex] =
-            hasSolution ? static_cast<float>(retainedHalite / totalSolution) : 0.0F;
-    }
     return partition;
 }
 

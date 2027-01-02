@@ -53,6 +53,7 @@ std::expected<void, std::string> evolveColumnThermal(planetColumns::PlanetColumn
     auto& scratchLatitudeFactors = latitudeFactorsScratch.get();
     thread_local scratchMemory::ManagedThreadLocalScratch<ThermalEvolutionContext> contextScratch{};
     ThermalEvolutionContext& context = contextScratch.get();
+    scratchMemory::ScopedPooledWorkspace<ThermalEvolutionContext> pooledContext(context, count);
     detail::prepareThermalColumnRadiativeInputsInto(columns, beginSeconds, durationSeconds, scratchLatitudeFactors,
                                                     context, workQueue, stepClimateCache);
 

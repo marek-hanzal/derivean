@@ -42,8 +42,8 @@ namespace derivean::simulation::columnAtmosphere {
         return std::exp(std::clamp(logPressure, -120.0, 20.0));
     }
     constexpr double anchorTemperature = 110.0;
-    const double anchorLogPressure = 9.550426 - (5723.265 / anchorTemperature) +
-                                     (3.53068 * std::log(anchorTemperature)) - (0.00728332 * anchorTemperature);
+    // Exact compile-time IEEE-754 value for 9.550426 - 5723.265/110 + 3.53068*ln(110) - 0.00728332*110.
+    constexpr double anchorLogPressure = -26.684529000285849;
     const double anchorSlope =
         5723.265 + 3.53068 * anchorTemperature - 0.00728332 * anchorTemperature * anchorTemperature;
     const double logPressure =
@@ -62,9 +62,10 @@ namespace derivean::simulation::columnAtmosphere {
     const double reducedDistance =
         std::max(0.0, (waterCriticalPointTemperatureKelvin - clampedTemperature) /
                           (waterCriticalPointTemperatureKelvin - waterBoilingPointTemperatureKelvin));
-    static const double offsetPower = std::pow(waterWatsonRegularizationOffset, waterWatsonLatentHeatExponent);
-    static const double normalization =
-        std::pow(1.0 + waterWatsonRegularizationOffset, waterWatsonLatentHeatExponent) - offsetPower;
+    static_assert(waterWatsonRegularizationOffset == 0.03 && waterWatsonLatentHeatExponent == 0.38);
+    // Exact compile-time IEEE-754 values for 0.03^0.38 and (1.03^0.38 - 0.03^0.38) (zero static-init guard checks).
+    constexpr double offsetPower = 0.26381900423433419;
+    constexpr double normalization = 0.74747666025681991;
     const double scaledPower =
         std::pow(reducedDistance + waterWatsonRegularizationOffset, waterWatsonLatentHeatExponent) - offsetPower;
     return waterLatentHeatAtBoilingJoulesPerKilogram * std::max(0.0, scaledPower / normalization);

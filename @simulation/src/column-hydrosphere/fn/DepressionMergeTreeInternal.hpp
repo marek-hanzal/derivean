@@ -3,6 +3,7 @@
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
 #include "column-hydrosphere/schema/DepressionMergeTree.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
 #include <hwy/contrib/sort/vqsort.h>
 
@@ -23,6 +24,20 @@ struct DepressionMergeTreeBuildWorkspace {
     std::vector<std::uint32_t> rootToTreeNode;
     std::vector<world::CompensatedSum> nodeAreaSums;
     std::vector<world::CompensatedSum> nodeRelativeElevationMomentSums;
+
+    void borrowScratchBuffersFromPool(std::size_t minimumColumnCapacity, std::size_t) noexcept {
+        scratchMemory::borrowPooledVector(visitedCell, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(disjointSetParent, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(disjointSetRank, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(rootToTreeNode, minimumColumnCapacity);
+    }
+
+    void returnScratchBuffersToPool() noexcept {
+        scratchMemory::returnPooledVector(visitedCell);
+        scratchMemory::returnPooledVector(disjointSetParent);
+        scratchMemory::returnPooledVector(disjointSetRank);
+        scratchMemory::returnPooledVector(rootToTreeNode);
+    }
 };
 
 // Maps finite IEEE-754 double to an unsigned 64-bit integer with strictly identical ascending order (canonicalizing

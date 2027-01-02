@@ -1,3 +1,5 @@
+// Cohesive hierarchical depression Fill-Spill-Merge water routing driver (255 lines): propagates depression overflow
+// volumes through the merge tree with pooled scratch and projects equilibrium free-surface levels onto host columns.
 #include "column-hydrosphere/fn/RouteBasinFillSpillMerge.hpp"
 
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
@@ -5,6 +7,7 @@
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -150,6 +153,8 @@ ColumnHydrosphereStepSummary routeBasinFillSpillMerge(planetColumns::PlanetColum
     // 1. Route initial per-column water mass down steepest descent into leaf pits in effective isostatic volume units.
     thread_local scratchMemory::ManagedThreadLocalScratch<detail::BasinFillSpillMergeWorkspace> workspaceScratch{};
     auto& workspace = workspaceScratch.get();
+    scratchMemory::ScopedPooledWorkspace<detail::BasinFillSpillMergeWorkspace> pooledRoutingWorkspace(
+        workspace, cellCount, nodeCount);
     workspace.nodeEffectiveWaterVolume.assign(nodeCount, 0.0);
     workspace.leafVolumeSums.assign(nodeCount, world::CompensatedSum{});
     auto& nodeEffectiveWaterVolume = workspace.nodeEffectiveWaterVolume;

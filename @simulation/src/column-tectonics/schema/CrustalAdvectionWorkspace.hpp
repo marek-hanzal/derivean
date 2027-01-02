@@ -11,6 +11,7 @@
 #include "column-tectonics/schema/PreparedAdvectionEdge.hpp"
 #include "column-tectonics/schema/PreparedCommitEdge.hpp"
 #include "planet-columns/schema/SurfaceFluidAndSoluteExchange.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -52,6 +53,28 @@ struct CrustalAdvectionWorkspace {
     std::vector<columnStratigraphy::StratigraphicHorizonLayer> spareStratigraphyLayers;
 
     void resize(std::uint32_t cellCount, std::size_t edgeCount, std::size_t cellChunkCount, std::size_t edgeChunkCount);
+
+    void borrowScratchBuffersFromPool(std::size_t minimumColumnCapacity, std::size_t minimumEdgeCapacity) noexcept {
+        differentiationWorkspace.borrowScratchBuffersFromPool(minimumColumnCapacity, minimumEdgeCapacity);
+        scratchMemory::borrowPooledVector(cellHasActiveSpreading, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellLowerCrustExcessMeters, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellLowerCrustDiffusivitySquareMetersPerSecond, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellEffectiveExcessOrogenMeters, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellEdgeSubductedBasaltMassKilograms, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellExtensionalDivergenceGate, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellLateralDivergenceFraction, minimumColumnCapacity);
+    }
+
+    void returnScratchBuffersToPool() noexcept {
+        differentiationWorkspace.returnScratchBuffersToPool();
+        scratchMemory::returnPooledVector(cellHasActiveSpreading);
+        scratchMemory::returnPooledVector(cellLowerCrustExcessMeters);
+        scratchMemory::returnPooledVector(cellLowerCrustDiffusivitySquareMetersPerSecond);
+        scratchMemory::returnPooledVector(cellEffectiveExcessOrogenMeters);
+        scratchMemory::returnPooledVector(cellEdgeSubductedBasaltMassKilograms);
+        scratchMemory::returnPooledVector(cellExtensionalDivergenceGate);
+        scratchMemory::returnPooledVector(cellLateralDivergenceFraction);
+    }
 };
 
 } // namespace derivean::simulation::columnTectonics

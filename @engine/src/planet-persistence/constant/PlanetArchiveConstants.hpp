@@ -12,7 +12,7 @@ namespace derivean::engine::planetPersistence {
 
 inline constexpr std::array<char, 8> planetArchiveFormatMagic{'D', 'R', 'V', 'P', 'L', 'N', 'T', '\0'};
 inline constexpr std::array<char, 8> planetArchiveFooterMagic{'D', 'R', 'V', 'E', 'N', 'D', '0', '1'};
-inline constexpr std::uint32_t planetArchiveFormatVersion = 2U;
+inline constexpr std::uint32_t planetArchiveFormatVersion = 3U;
 
 inline constexpr std::array<char, 8> playerSessionFormatMagic{'D', 'R', 'V', 'S', 'E', 'S', 'S', '\0'};
 inline constexpr std::uint32_t playerSessionFormatVersion = 2U;

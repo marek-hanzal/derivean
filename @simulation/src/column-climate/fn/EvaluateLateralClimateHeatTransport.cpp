@@ -69,6 +69,8 @@ void evaluateLateralClimateHeatTransportInto(const planetColumns::PlanetColumns&
     thread_local scratchMemory::ManagedThreadLocalScratch<detail::LateralClimateColumnParameters>
         threadLocalColumnParametersScratch{};
     auto& columnParameters = threadLocalColumnParametersScratch.get();
+    scratchMemory::ScopedPooledWorkspace<detail::LateralClimateColumnParameters> pooledColumnParameters(
+        columnParameters, cellCount);
     scratchMemory::ScopedPooledVector<double> scratchCommittedWarmStartScoped(cellCount);
     auto& scratchCommittedWarmStart = scratchCommittedWarmStartScoped.get();
     std::span<const double> warmStartPotential{};
@@ -82,6 +84,8 @@ void evaluateLateralClimateHeatTransportInto(const planetColumns::PlanetColumns&
     thread_local scratchMemory::ManagedThreadLocalScratch<detail::LateralClimateEdgeTransportWeights>
         edgeWeightsScratch{};
     auto& edgeWeights = edgeWeightsScratch.get();
+    scratchMemory::ScopedPooledWorkspace<detail::LateralClimateEdgeTransportWeights> pooledEdgeWeights(
+        edgeWeights, cellCount, edgeCount);
     detail::prepareLateralClimateEdgeTransportWeightsInto(columns, *dualTopology, surfaceWindField,
                                                           oceanCirculationField, surfaceScan, hasAtmosphereTransport,
                                                           specificHeatAir, edgeWeights, activeWorkQueue);
@@ -93,6 +97,8 @@ void evaluateLateralClimateHeatTransportInto(const planetColumns::PlanetColumns&
         threadLocalWorkspaceScratch{};
     LateralClimateHeatTransportWorkspace& activeWorkspace =
         workspace != nullptr ? *workspace : threadLocalWorkspaceScratch.get();
+    scratchMemory::ScopedPooledWorkspace<LateralClimateHeatTransportWorkspace> pooledActiveWorkspace(
+        activeWorkspace, cellCount, edgeCount);
     detail::prepareLateralClimateWorkspaceForSolve(activeWorkspace, cellCount, edgeCount);
     auto& newtonSystem = activeWorkspace.newtonSystem;
     auto& baseTransportDiagonal = activeWorkspace.baseTransportDiagonal;

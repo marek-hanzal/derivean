@@ -1,5 +1,6 @@
 #include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
 
+#include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
 #include "spherical-multigrid/fn/SphericalHierarchyBuilderInternal.hpp"
 #include "voronoi-sphere/constant/PlanetaryGridResolution.hpp"
 #include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
@@ -22,6 +23,16 @@ struct HierarchyCacheStorage {
 
 HierarchyCacheStorage& getHierarchyCacheStorage() {
     static HierarchyCacheStorage storage{};
+    [[maybe_unused]] static const bool registered = []() noexcept {
+        scratchMemory::detail::registerProcessScratchReleaseCallback([]() noexcept {
+            std::unordered_map<std::uint32_t, std::shared_ptr<const SphericalGridHierarchy>> releasedHierarchies;
+            {
+                std::scoped_lock lock(storage.cacheMutex);
+                releasedHierarchies.swap(storage.hierarchies);
+            }
+        });
+        return true;
+    }();
     return storage;
 }
 

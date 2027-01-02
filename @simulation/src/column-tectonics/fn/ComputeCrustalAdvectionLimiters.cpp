@@ -1,5 +1,8 @@
+// Cohesive Pass-3 crustal advection positivity limiters, pre-commit column snapshots, and active trace/stratigraphy
+// constituent bitmasks (271 lines).
 #include "column-tectonics/fn/CrustalAdvectionStages.hpp"
 
+#include "column-stratigraphy/fn/ColumnStratigraphyAdvection.hpp"
 #include "column-stratigraphy/fn/ColumnStratigraphyExcavation.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
@@ -30,6 +33,27 @@ std::uint8_t computeCrustalAdvectionLimitersSubstep(const planetColumns::PlanetC
     const bool scanBiogenic = (candidateLithologyMask & lithologyBiogenicCarbonateBit) != 0U;
     const bool scanEdifice = (candidateLithologyMask & lithologyEdificeBit) != 0U;
     const bool scanGlacial = (candidateLithologyMask & lithologyGlacialBit) != 0U;
+    const auto& evaporiteAndSoluteTotals = columns.stratigraphy.evaporiteAndSoluteTotals;
+    const bool hasCachedEvaporiteAndSoluteTotals =
+        evaporiteAndSoluteTotals.evaporiteMassPerAreaKilogramsPerSquareMeter.size() == cellCount &&
+        evaporiteAndSoluteTotals.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter.size() == cellCount &&
+        evaporiteAndSoluteTotals.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter.size() == cellCount &&
+        evaporiteAndSoluteTotals.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter.size() == cellCount;
+    const double* evaporiteTotalsPointer =
+        hasCachedEvaporiteAndSoluteTotals ? evaporiteAndSoluteTotals.evaporiteMassPerAreaKilogramsPerSquareMeter.data()
+                                          : nullptr;
+    const double* dissolvedCarbonateTotalsPointer =
+        hasCachedEvaporiteAndSoluteTotals
+            ? evaporiteAndSoluteTotals.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter.data()
+            : nullptr;
+    const double* dissolvedSilicaTotalsPointer =
+        hasCachedEvaporiteAndSoluteTotals
+            ? evaporiteAndSoluteTotals.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter.data()
+            : nullptr;
+    const double* dissolvedHaliteTotalsPointer =
+        hasCachedEvaporiteAndSoluteTotals
+            ? evaporiteAndSoluteTotals.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter.data()
+            : nullptr;
 
     // Fused Cell Pass 3: Gather incident raw advection & spreading fluxes to compute positivity limiters, immutable
     // pre-commit column snapshots, and active trace-lithology bitmasks (skipping zero-field trace work in Pass 4).
@@ -183,6 +207,29 @@ std::uint8_t computeCrustalAdvectionLimitersSubstep(const planetColumns::PlanetC
                         incomingSpread > maximumReceiverMantle ? (maximumReceiverMantle / incomingSpread) : 1.0;
                 }
 
+                std::uint8_t stratigraphyConstituentMask = 0U;
+                if (columns.coarseSiliciclasticMassKilograms[cellIndex] > 0.0 ||
+                    columns.fineSiliciclasticMassKilograms[cellIndex] > 0.0) {
+                    stratigraphyConstituentMask |= columnStratigraphy::stratigraphyConstituentClasticBit;
+                }
+                if (columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex] > 0.0) {
+                    stratigraphyConstituentMask |= columnStratigraphy::stratigraphyConstituentCarbonateBit;
+                }
+                if (!hasCachedEvaporiteAndSoluteTotals || columns.evaporiteThicknessMeters[cellIndex] > 0.0 ||
+                    evaporiteTotalsPointer[cellIndex] > 0.0) {
+                    stratigraphyConstituentMask |= columnStratigraphy::stratigraphyConstituentEvaporiteBit;
+                }
+                if (surfaceIronMass > 0.0) {
+                    stratigraphyConstituentMask |= columnStratigraphy::stratigraphyConstituentSurfaceIronBit;
+                }
+                if (columns.crustalPoreFluidMassKilograms[cellIndex] > 0.0) {
+                    stratigraphyConstituentMask |= columnStratigraphy::stratigraphyConstituentPoreFluidBit;
+                }
+                if (!hasCachedEvaporiteAndSoluteTotals || dissolvedCarbonateTotalsPointer[cellIndex] > 0.0 ||
+                    dissolvedSilicaTotalsPointer[cellIndex] > 0.0 || dissolvedHaliteTotalsPointer[cellIndex] > 0.0) {
+                    stratigraphyConstituentMask |= columnStratigraphy::stratigraphyConstituentDissolvedSoluteBit;
+                }
+
                 snapshotsPointer[cellIndex] = CellTransferSnapshot{
                     .basaltOutLimiter = outgoingBasalt > maximumOutBasalt ? (maximumOutBasalt / outgoingBasalt) : 1.0,
                     .felsicOutLimiter = outgoingFelsic > maximumOutFelsic ? (maximumOutFelsic / outgoingFelsic) : 1.0,
@@ -208,6 +255,7 @@ std::uint8_t computeCrustalAdvectionLimitersSubstep(const planetColumns::PlanetC
                     .felsicMassKilograms = felsicMass,
                     .surfaceIronMassKilograms = surfaceIronMass,
                     .activeLithologyMask = cellLithologyMask,
+                    .activeStratigraphyConstituentMask = stratigraphyConstituentMask,
                 };
             }
             workspace.chunkActiveLithologyMask[chunkIndex] = localActiveLithologyMask;

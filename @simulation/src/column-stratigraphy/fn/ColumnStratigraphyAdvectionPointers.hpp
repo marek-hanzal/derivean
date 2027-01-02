@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <type_traits>
@@ -26,9 +27,6 @@ template <bool IsConst> struct StratigraphicLayerAdvectionPointers {
     DoublePointer evaporiteMassPerArea = nullptr;
     DoublePointer surfaceIronMassPerArea = nullptr;
     DoublePointer poreFluidMassPerArea = nullptr;
-    FloatPointer dissolvedCarbonateSoluteFraction = nullptr;
-    FloatPointer dissolvedSilicaAndIronSoluteFraction = nullptr;
-    FloatPointer dissolvedHaliteSaltsSoluteFraction = nullptr;
     DoublePointer dissolvedCarbonateSoluteMassPerArea = nullptr;
     DoublePointer dissolvedSilicaAndIronSoluteMassPerArea = nullptr;
     DoublePointer dissolvedHaliteSaltsSoluteMassPerArea = nullptr;
@@ -50,39 +48,16 @@ using StratigraphicLayerAdvectionWritePointers = StratigraphicLayerAdvectionPoin
 template <bool IsConst, typename LayerType>
 [[nodiscard]] inline StratigraphicLayerAdvectionPointers<IsConst> buildSingleAdvectionLayerPointers(
     LayerType& layer) noexcept {
-    return StratigraphicLayerAdvectionPointers<IsConst>{
-        .maficMassPerArea = layer.maficSilicateMassPerAreaKilogramsPerSquareMeter.data(),
-        .felsicMassPerArea = layer.felsicSilicateMassPerAreaKilogramsPerSquareMeter.data(),
-        .coarseClasticMassPerArea = layer.coarseClasticMassPerAreaKilogramsPerSquareMeter.data(),
-        .fineClasticMassPerArea = layer.fineClasticMassPerAreaKilogramsPerSquareMeter.data(),
-        .carbonateCarbonDioxideMassPerArea = layer.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter.data(),
-        .evaporiteMassPerArea = layer.evaporiteMassPerAreaKilogramsPerSquareMeter.data(),
-        .surfaceIronMassPerArea = layer.surfaceIronMassPerAreaKilogramsPerSquareMeter.data(),
-        .poreFluidMassPerArea = layer.poreFluidMassPerAreaKilogramsPerSquareMeter.data(),
-        .dissolvedCarbonateSoluteFraction =
-            layer.dissolvedCarbonateSoluteFraction.empty() ? nullptr : layer.dissolvedCarbonateSoluteFraction.data(),
-        .dissolvedSilicaAndIronSoluteFraction = layer.dissolvedSilicaAndIronSoluteFraction.empty()
-                                                    ? nullptr
-                                                    : layer.dissolvedSilicaAndIronSoluteFraction.data(),
-        .dissolvedHaliteSaltsSoluteFraction = layer.dissolvedHaliteSaltsSoluteFraction.empty()
-                                                  ? nullptr
-                                                  : layer.dissolvedHaliteSaltsSoluteFraction.data(),
-        .dissolvedCarbonateSoluteMassPerArea = layer.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter.data(),
-        .dissolvedSilicaAndIronSoluteMassPerArea =
-            layer.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter.data(),
-        .dissolvedHaliteSaltsSoluteMassPerArea =
-            layer.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter.data(),
-        .porosityFraction = layer.porosityFraction.data(),
-        .cementationFraction = layer.cementationFraction.data(),
-        .brittleDamageFraction = layer.brittleDamageFraction.data(),
-        .fabricCoherenceFraction = layer.fabricCoherenceFraction.data(),
-        .fabricStrikeRadians = layer.fabricStrikeRadians.data(),
-        .depositionLocalizationFraction = layer.depositionLocalizationFraction.data(),
-        .transportSourceAzimuthRadians = layer.transportSourceAzimuthRadians.data(),
-        .basalUnconformitySharpness = layer.basalUnconformitySharpness.data(),
-        .depositionTimeGigayears = layer.depositionTimeGigayears.data(),
-        .causalHistoryEventIdentifier = layer.causalHistoryEventIdentifier.data(),
-    };
+    StratigraphicLayerAdvectionPointers<IsConst> pointers{};
+    assignCoreStratigraphicLayerPointers(layer, pointers);
+    pointers.fabricCoherenceFraction = layer.fabricCoherenceFraction.data();
+    pointers.fabricStrikeRadians = layer.fabricStrikeRadians.data();
+    pointers.depositionLocalizationFraction = layer.depositionLocalizationFraction.data();
+    pointers.transportSourceAzimuthRadians = layer.transportSourceAzimuthRadians.data();
+    pointers.basalUnconformitySharpness = layer.basalUnconformitySharpness.data();
+    pointers.depositionTimeGigayears = layer.depositionTimeGigayears.data();
+    pointers.causalHistoryEventIdentifier = layer.causalHistoryEventIdentifier.data();
+    return pointers;
 }
 
 template <bool IsConst, typename StateType>
@@ -129,15 +104,6 @@ inline void writeStratigraphicHorizonUnitViaPointers(const StratigraphicLayerAdv
     layer.evaporiteMassPerArea[columnIndex] = unit.evaporiteMassPerAreaKilogramsPerSquareMeter;
     layer.surfaceIronMassPerArea[columnIndex] = unit.surfaceIronMassPerAreaKilogramsPerSquareMeter;
     layer.poreFluidMassPerArea[columnIndex] = unit.poreFluidMassPerAreaKilogramsPerSquareMeter;
-    if (layer.dissolvedCarbonateSoluteFraction != nullptr) {
-        layer.dissolvedCarbonateSoluteFraction[columnIndex] = unit.dissolvedCarbonateSoluteFraction;
-    }
-    if (layer.dissolvedSilicaAndIronSoluteFraction != nullptr) {
-        layer.dissolvedSilicaAndIronSoluteFraction[columnIndex] = unit.dissolvedSilicaAndIronSoluteFraction;
-    }
-    if (layer.dissolvedHaliteSaltsSoluteFraction != nullptr) {
-        layer.dissolvedHaliteSaltsSoluteFraction[columnIndex] = unit.dissolvedHaliteSaltsSoluteFraction;
-    }
     layer.dissolvedCarbonateSoluteMassPerArea[columnIndex] =
         unit.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter;
     layer.dissolvedSilicaAndIronSoluteMassPerArea[columnIndex] =
@@ -167,20 +133,6 @@ inline void copyStratigraphicHorizonSlotViaPointers(const StratigraphicLayerAdve
     destination.evaporiteMassPerArea[columnIndex] = source.evaporiteMassPerArea[columnIndex];
     destination.surfaceIronMassPerArea[columnIndex] = source.surfaceIronMassPerArea[columnIndex];
     destination.poreFluidMassPerArea[columnIndex] = source.poreFluidMassPerArea[columnIndex];
-    if (destination.dissolvedCarbonateSoluteFraction != nullptr && source.dissolvedCarbonateSoluteFraction != nullptr) {
-        destination.dissolvedCarbonateSoluteFraction[columnIndex] =
-            source.dissolvedCarbonateSoluteFraction[columnIndex];
-    }
-    if (destination.dissolvedSilicaAndIronSoluteFraction != nullptr &&
-        source.dissolvedSilicaAndIronSoluteFraction != nullptr) {
-        destination.dissolvedSilicaAndIronSoluteFraction[columnIndex] =
-            source.dissolvedSilicaAndIronSoluteFraction[columnIndex];
-    }
-    if (destination.dissolvedHaliteSaltsSoluteFraction != nullptr &&
-        source.dissolvedHaliteSaltsSoluteFraction != nullptr) {
-        destination.dissolvedHaliteSaltsSoluteFraction[columnIndex] =
-            source.dissolvedHaliteSaltsSoluteFraction[columnIndex];
-    }
     destination.dissolvedCarbonateSoluteMassPerArea[columnIndex] =
         source.dissolvedCarbonateSoluteMassPerArea[columnIndex];
     destination.dissolvedSilicaAndIronSoluteMassPerArea[columnIndex] =
@@ -197,6 +149,36 @@ inline void copyStratigraphicHorizonSlotViaPointers(const StratigraphicLayerAdve
     destination.basalUnconformitySharpness[columnIndex] = source.basalUnconformitySharpness[columnIndex];
     destination.depositionTimeGigayears[columnIndex] = source.depositionTimeGigayears[columnIndex];
     destination.causalHistoryEventIdentifier[columnIndex] = source.causalHistoryEventIdentifier[columnIndex];
+}
+
+inline void imprintTectonicDamageAndFabricWithPointers(
+    const StratigraphicLayerAdvectionWritePointers* destinationLayers, std::uint32_t activeCount,
+    std::size_t columnIndex, double columnBrittleDamage, double columnLithosphereFabric,
+    double plateVelocityEastMetersPerSecond, double plateVelocityNorthMetersPerSecond) noexcept {
+    const float clampedDamage = static_cast<float>(std::clamp(columnBrittleDamage, 0.0, 1.0));
+    const float clampedCoherence = static_cast<float>(std::clamp(std::abs(columnLithosphereFabric), 0.0, 1.0));
+    if (clampedDamage <= 0.0F && clampedCoherence <= 0.0F) {
+        return;
+    }
+    bool strikeComputed = false;
+    float strike = 0.0F;
+    for (std::uint32_t unitIndex = 0U; unitIndex < activeCount; ++unitIndex) {
+        const auto& layer = destinationLayers[unitIndex];
+        if (clampedDamage > layer.brittleDamageFraction[columnIndex]) {
+            layer.brittleDamageFraction[columnIndex] = clampedDamage;
+        }
+        if (clampedCoherence > layer.fabricCoherenceFraction[columnIndex]) {
+            if (!strikeComputed) {
+                strike = (plateVelocityEastMetersPerSecond != 0.0 || plateVelocityNorthMetersPerSecond != 0.0)
+                             ? static_cast<float>(
+                                   std::atan2(plateVelocityNorthMetersPerSecond, plateVelocityEastMetersPerSecond))
+                             : 0.0F;
+                strikeComputed = true;
+            }
+            layer.fabricCoherenceFraction[columnIndex] = clampedCoherence;
+            layer.fabricStrikeRadians[columnIndex] = strike;
+        }
+    }
 }
 
 } // namespace derivean::simulation::columnStratigraphy::detail

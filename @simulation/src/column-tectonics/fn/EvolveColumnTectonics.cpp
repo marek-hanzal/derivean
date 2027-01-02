@@ -1,4 +1,4 @@
-// Cohesive coupled thin-viscous-sheet tectonics subcycle driver (319 lines).
+// Cohesive coupled thin-viscous-sheet tectonics subcycle driver (321 lines).
 #include "column-tectonics/fn/EvolveColumnTectonics.hpp"
 
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
@@ -51,6 +51,8 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
 
     thread_local scratchMemory::ManagedThreadLocalScratch<ColumnTectonicsStepScratch> tectonicsScratchHolder{};
     ColumnTectonicsStepScratch& tectonicsScratch = tectonicsScratchHolder.get();
+    scratchMemory::ScopedPooledWorkspace<ColumnTectonicsStepScratch> pooledTectonicsScratch(tectonicsScratch, cellCount,
+                                                                                            edgeCount);
     auto& slabPullForcesNewtons = tectonicsScratch.slabPullForcesNewtons;
     auto& slabDragStiffnessNewtonsSecondsPerMeter = tectonicsScratch.slabDragStiffnessNewtonsSecondsPerMeter;
     auto& velocityOutput = tectonicsScratch.velocityOutput;

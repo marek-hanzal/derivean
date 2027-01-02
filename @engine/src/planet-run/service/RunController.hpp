@@ -1,4 +1,4 @@
-// Cohesive single-mutex RunController<Model> template owner (374 lines): lifecycle, commands, archive restore,
+// Cohesive single-mutex RunController<Model> template owner (378 lines): lifecycle, commands, archive restore,
 // worker loop, checkpoint observer dispatch, and scoped live-history commit exclusion. No calculation, cancellation,
 // or join runs under the mutex. Non-trivial member bodies live out-of-class (non-inline) so extern template class
 // RunController<PlanetModel> suppresses duplicate instantiations across application and test translation units.
@@ -12,6 +12,7 @@
 #include "planet-run/schema/RunControllerControlState.hpp"
 #include "planet-run/schema/StepInput.hpp"
 #include "planet-run/service/LiveHistoryCommitGuard.hpp"
+#include "scratch-memory/fn/ReleaseSimulationScratchMemory.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -365,6 +366,9 @@ template <class Model> void RunController<Model>::work() {
         }
         // Release old or superseded snapshots and notify observers outside the reader lock.
         lock.unlock();
+        if (transition == simulation::time::TimeMode::DayTime && committedSnapshot) {
+            simulation::scratchMemory::releaseSimulationScratchMemory(&queue);
+        }
         if (observer && committedSnapshot) {
             observer(base.runIdentity, base.configuration, base.snapshot, committedSnapshot);
         }

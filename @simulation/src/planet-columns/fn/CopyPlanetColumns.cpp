@@ -96,9 +96,6 @@ void visitStratigraphicLayerVectors(columnStratigraphy::StratigraphicHorizonLaye
             source.surfaceIronMassPerAreaKilogramsPerSquareMeter);
     visitor(destination.poreFluidMassPerAreaKilogramsPerSquareMeter,
             source.poreFluidMassPerAreaKilogramsPerSquareMeter);
-    visitor(destination.dissolvedCarbonateSoluteFraction, source.dissolvedCarbonateSoluteFraction);
-    visitor(destination.dissolvedSilicaAndIronSoluteFraction, source.dissolvedSilicaAndIronSoluteFraction);
-    visitor(destination.dissolvedHaliteSaltsSoluteFraction, source.dissolvedHaliteSaltsSoluteFraction);
     visitor(destination.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter,
             source.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter);
     visitor(destination.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter,

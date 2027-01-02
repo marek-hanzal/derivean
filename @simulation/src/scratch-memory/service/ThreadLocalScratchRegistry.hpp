@@ -15,6 +15,7 @@ namespace detail {
 
 void registerCurrentThreadScratchNode(ThreadLocalScratchNode& node) noexcept;
 void unregisterCurrentThreadScratchNode(ThreadLocalScratchNode& node) noexcept;
+void registerProcessScratchReleaseCallback(void (*releaseCallback)() noexcept) noexcept;
 
 } // namespace detail
 

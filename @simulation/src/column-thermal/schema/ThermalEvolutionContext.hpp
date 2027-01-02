@@ -5,7 +5,9 @@
 #include "column-climate/schema/LateralClimateThermalForcing.hpp"
 #include "column-climate/schema/PlanetaryOceanCirculationField.hpp"
 #include "column-climate/schema/TwoDimensionalSurfaceWindField.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -64,6 +66,22 @@ struct ThermalEvolutionContext {
     double cachedMagmaLateralSolarConstantWattsPerSquareMeter = 0.0;
     double cachedMagmaLateralBareBondAlbedo = 0.0;
     std::uint32_t substepsSinceMagmaLateralRefresh = 0U;
+
+    void borrowScratchBuffersFromPool(std::size_t minimumColumnCapacity, std::size_t) noexcept {
+        scratchMemory::borrowPooledVector(surfaceScan.waterDepthMeters, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(surfaceScan.surfaceBoundaryHeightMeters, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(magmaOceanAbsorbedSolarFluxScratch, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(magmaOceanRedistributionEfficiencyScratch, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(magmaOceanLateralHeatFluxWattsPerSquareMeter, minimumColumnCapacity);
+    }
+
+    void returnScratchBuffersToPool() noexcept {
+        scratchMemory::returnPooledVector(surfaceScan.waterDepthMeters);
+        scratchMemory::returnPooledVector(surfaceScan.surfaceBoundaryHeightMeters);
+        scratchMemory::returnPooledVector(magmaOceanAbsorbedSolarFluxScratch);
+        scratchMemory::returnPooledVector(magmaOceanRedistributionEfficiencyScratch);
+        scratchMemory::returnPooledVector(magmaOceanLateralHeatFluxWattsPerSquareMeter);
+    }
 };
 
 } // namespace derivean::simulation::columnThermal

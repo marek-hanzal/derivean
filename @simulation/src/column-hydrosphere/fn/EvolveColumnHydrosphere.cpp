@@ -71,6 +71,8 @@ std::expected<ColumnHydrosphereStepSummary, std::string> evolveColumnHydrosphere
     // 1. Build routing bedrock elevations (unloading local Airy water depression when coupled Airy isostasy is active
     //    and adding Archimedes flotation height on grounded continental ice sheets).
     auto& routingWorkspace = detail::acquireThreadLocalHydrosphereRoutingWorkspace();
+    scratchMemory::ScopedPooledWorkspace<detail::HydrosphereRoutingWorkspace> pooledRoutingWorkspace(routingWorkspace,
+                                                                                                     cellCount);
     auto& unloadedBedrockElevations = routingWorkspace.unloadedBedrockElevations;
     buildBasinRoutingBedrockElevations(columns, unloadedBedrockElevations, applyCoupledWaterLoadIsostasy, workQueue);
 

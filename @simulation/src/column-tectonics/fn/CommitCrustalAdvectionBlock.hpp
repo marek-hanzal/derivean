@@ -2,6 +2,7 @@
 
 #include "column-fracture/constant/ColumnFractureConstants.hpp"
 #include "column-stratigraphy/fn/ColumnStratigraphyAdvection.hpp"
+#include "column-stratigraphy/fn/ColumnStratigraphyAdvectionPointers.hpp"
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "column-tectonics/fn/ColumnPhaseEnthalpyBridge.hpp"
 #include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
@@ -34,13 +35,13 @@ struct CrustalAdvectionCommitTileScratch {
 
 // Completes scalar, lithology, lithosphere, damage/fabric, relaxed-crust, temperature, and slab-pull commits for one
 // 64-column L1-resident tile immediately after its stratigraphy derived aggregates have been refreshed in block order.
-inline void finalizeCrustalAdvectionCommitTileScalars(planetColumns::PlanetColumns& columns, std::size_t blockBegin,
-                                                      std::size_t blockCount, std::uint8_t globalActiveLithologyMask,
-                                                      double substepDuration,
-                                                      const CrustalAdvectionCommitTileScratch& tile,
-                                                      CrustalAdvectionWorkspace& workspace,
-                                                      ColumnSurfaceResurfacingOutput* surfaceResurfacingOut,
-                                                      world::CompensatedSum& localSubductedVegetationCarbon) noexcept {
+inline void finalizeCrustalAdvectionCommitTileScalars(
+    planetColumns::PlanetColumns& columns, std::size_t blockBegin, std::size_t blockCount,
+    std::uint8_t globalActiveLithologyMask, double substepDuration, const CrustalAdvectionCommitTileScratch& tile,
+    CrustalAdvectionWorkspace& workspace,
+    const columnStratigraphy::detail::StratigraphicLayerAdvectionWritePointers* destinationLayers,
+    std::uint32_t destinationLayerCount, ColumnSurfaceResurfacingOutput* surfaceResurfacingOut,
+    world::CompensatedSum& localSubductedVegetationCarbon) noexcept {
     const auto* snapshotsPointer = workspace.cellSnapshots.data();
     const bool hasSoil = (globalActiveLithologyMask & lithologySoilBit) != 0U;
     const bool hasVegetation = (globalActiveLithologyMask & lithologyVegetationBit) != 0U;
@@ -193,8 +194,10 @@ inline void finalizeCrustalAdvectionCommitTileScalars(planetColumns::PlanetColum
         columns.lithosphereFabric[columnIndex] = updatedFabric;
 
         if (updatedDamage > 0.0 || updatedFabric != 0.0) {
-            columnStratigraphy::imprintTectonicDamageAndFabricOnColumnStratigraphy(
-                columns.stratigraphy, columnIndex, updatedDamage, updatedFabric,
+            const std::uint32_t activeCount = std::min(
+                static_cast<std::uint32_t>(columns.stratigraphy.activeUnitCount[columnIndex]), destinationLayerCount);
+            columnStratigraphy::detail::imprintTectonicDamageAndFabricWithPointers(
+                destinationLayers, activeCount, columnIndex, updatedDamage, updatedFabric,
                 columns.plateVelocityEastMetersPerSecond[columnIndex],
                 columns.plateVelocityNorthMetersPerSecond[columnIndex]);
         }

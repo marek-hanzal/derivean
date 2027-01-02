@@ -28,7 +28,10 @@ void routeSteadyStateCatchmentDrainage(const planetColumns::PlanetColumns& colum
                                        ColumnHydrologicDrainageSnapshot& snapshotInOut) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
-    auto& mergeTree = acquireThreadLocalHydrosphereRoutingWorkspace().mergeTree;
+    auto& routingWorkspace = acquireThreadLocalHydrosphereRoutingWorkspace();
+    scratchMemory::ScopedPooledWorkspace<HydrosphereRoutingWorkspace> pooledRoutingWorkspace(routingWorkspace,
+                                                                                             cellCount);
+    auto& mergeTree = routingWorkspace.mergeTree;
     buildDepressionMergeTreeInto(grid, columns.elevationMeters, {}, mergeTree);
     const std::size_t nodeCount = mergeTree.nodes.size();
 

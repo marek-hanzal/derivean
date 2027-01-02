@@ -15,6 +15,16 @@ using StratigraphicLayerAdvectionReadPointers = StratigraphicLayerAdvectionPoint
 using StratigraphicLayerAdvectionWritePointers = StratigraphicLayerAdvectionPointers<false>;
 } // namespace detail
 
+// Per-column bitmask recording which optional non-negative stratigraphic constituent arrays are nonzero in the
+// pre-commit snapshot so advection skips absent constituent DRAM streams across all 16 layers with zero ULP drift.
+inline constexpr std::uint8_t stratigraphyConstituentClasticBit = 1U << 0U;
+inline constexpr std::uint8_t stratigraphyConstituentCarbonateBit = 1U << 1U;
+inline constexpr std::uint8_t stratigraphyConstituentEvaporiteBit = 1U << 2U;
+inline constexpr std::uint8_t stratigraphyConstituentSurfaceIronBit = 1U << 3U;
+inline constexpr std::uint8_t stratigraphyConstituentPoreFluidBit = 1U << 4U;
+inline constexpr std::uint8_t stratigraphyConstituentDissolvedSoluteBit = 1U << 5U;
+inline constexpr std::uint8_t stratigraphyConstituentAllBits = 0x3FU;
+
 // Single conservative upwind neighbor contribution into a receiver column across one Voronoi edge.
 struct IncomingAdvectedStackContribution {
     std::uint32_t donorColumnIndex = 0U;
@@ -24,6 +34,7 @@ struct IncomingAdvectedStackContribution {
     double ironFractionOfDonor = 0.0;
     double volatileAndCarbonateFractionOfDonor = 0.0;
     bool accreteOntoTopAsOffscrapedVeneer = false;
+    std::uint8_t donorConstituentMask = stratigraphyConstituentAllBits;
 };
 
 // Self-retention fractions and convergent-edge subduction recycling fraction for a column's pre-commit stack.
@@ -33,6 +44,7 @@ struct SelfRetentionAdvectionFractions {
     double retainedIronFraction = 1.0;
     double retainedVolatileAndCarbonateFraction = 1.0;
     double subductedCarbonateAndFluidFraction = 0.0;
+    std::uint8_t selfConstituentMask = stratigraphyConstituentAllBits;
 };
 
 // Exact conserved local carbonate CO2, evaporite salt, pore fluid, and dissolved pore solute areal densities recycled

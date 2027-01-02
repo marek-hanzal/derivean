@@ -165,6 +165,8 @@ void accumulateTectonicsAndFractureSummary(columnTectonics::ColumnTectonicsStepS
                                            const columnTectonics::ColumnTectonicsStepSummary& increment,
                                            std::uint32_t substepImpactFracturedEdges) noexcept {
     tectonicsDestination.velocitySolverIterations += increment.velocitySolverIterations;
+    tectonicsDestination.picardIterations += increment.picardIterations;
+    tectonicsDestination.velocitySolveCount += increment.velocitySolveCount;
     tectonicsDestination.advectionSubsteps += increment.advectionSubsteps;
     tectonicsDestination.maximumPlateSpeedMetersPerSecond =
         std::max(tectonicsDestination.maximumPlateSpeedMetersPerSecond, increment.maximumPlateSpeedMetersPerSecond);

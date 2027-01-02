@@ -44,6 +44,7 @@ void evaluateCellSubductionAndDelamination(const planetColumns::PlanetColumns& c
     const double crustSpecificEnergy =
         currentCrustMassKilograms > 0.0 ? (currentCrustEnergyJoules / currentCrustMassKilograms) : 0.0;
     const double baseRetention = std::clamp(1.0 - parameters.subductionRateFactor, 1.0e-12, 1.0);
+    const double logBaseRetention = std::log(baseRetention);
 
     double localRecycledBasaltMass = 0.0;
     if (delta.needsBasaltSubduction) {
@@ -57,7 +58,7 @@ void evaluateCellSubductionAndDelamination(const planetColumns::PlanetColumns& c
         if (std::abs(endMobility - startMobility) <= 1.0e-12) {
             if (startMobility > 0.0) {
                 const double exponent = startMobility * delta.solidFraction;
-                remainingExcessMeters *= (exponent == 1.0) ? baseRetention : std::pow(baseRetention, exponent);
+                remainingExcessMeters *= (exponent == 1.0) ? baseRetention : std::exp(logBaseRetention * exponent);
             }
         } else {
             // 4-stage 2nd-order exponential-midpoint sub-integration across the 24-34 km deep-Moho mobility ramp
@@ -69,15 +70,15 @@ void evaluateCellSubductionAndDelamination(const planetColumns::PlanetColumns& c
                 const double stageMobility = computeCrustRecyclingMobility(columns.brittleDamage[cellIndex],
                                                                            fixedBaseCrust + remainingExcessMeters);
                 const double halfStageExponent = 0.5 * stageMobility * stageExponentScale;
-                const double midpointExcess = (halfStageExponent > 0.0)
-                                                  ? (remainingExcessMeters * std::pow(baseRetention, halfStageExponent))
-                                                  : remainingExcessMeters;
+                const double midpointExcess =
+                    (halfStageExponent > 0.0) ? (remainingExcessMeters * std::exp(logBaseRetention * halfStageExponent))
+                                              : remainingExcessMeters;
                 const double midpointMobility =
                     computeCrustRecyclingMobility(columns.brittleDamage[cellIndex], fixedBaseCrust + midpointExcess);
                 const double fullStageExponent = midpointMobility * stageExponentScale;
                 if (fullStageExponent > 0.0) {
                     remainingExcessMeters *=
-                        (fullStageExponent == 1.0) ? baseRetention : std::pow(baseRetention, fullStageExponent);
+                        (fullStageExponent == 1.0) ? baseRetention : std::exp(logBaseRetention * fullStageExponent);
                 }
             }
         }
@@ -129,7 +130,7 @@ void evaluateCellSubductionAndDelamination(const planetColumns::PlanetColumns& c
         delta.needsEclogiteDelamination
             ? evaluateCellEclogiteRootDelamination(
                   columns, cellIndex, basaltThickness, felsicThickness, totalCrustThickness, area, availableBasaltMass,
-                  localRecycledBasaltMass, delta.solidFraction, baseRetention, parameters)
+                  localRecycledBasaltMass, delta.solidFraction, baseRetention, logBaseRetention, parameters)
             : EclogiteDelaminationEvaluation{};
     const double delaminatedLidMeters = delamination.delaminatedLidMeters;
     const double delaminatedBasaltMass = delamination.delaminatedBasaltMassKilograms;

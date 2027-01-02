@@ -1,4 +1,4 @@
-// Cohesive root planetary evolution step driver (275 lines): manages recycled in-place buffer advancement, coupled
+// Cohesive root planetary evolution step driver (280 lines): manages recycled in-place buffer advancement, coupled
 // multi-substep orchestration, and full-interval conservation closure with atomic rollback on violation.
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
 
@@ -23,11 +23,17 @@
 #include "scratch-memory/fn/ReleaseSimulationScratchMemory.hpp"
 #include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
 
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <utility>
 
 namespace derivean::simulation::planetEvolution {
+namespace {
+
+std::atomic<bool> hasActiveDeepTimeScratch{false};
+
+} // namespace
 
 std::expected<void, std::string> advancePlanetColumnsInto(const planetColumns::PlanetColumns& committedColumns,
                                                           const time::PhysicalInterval& interval,
@@ -54,12 +60,11 @@ std::expected<void, std::string> advancePlanetColumnsInto(const planetColumns::P
 
     constexpr double deepTimeScratchRetentionThresholdSeconds = 86'400.0;
     const double stepDurationSeconds = interval.durationSeconds.toDouble();
-    thread_local bool hasDeepTimeScratchAllocated = false;
-    if (stepDurationSeconds <= deepTimeScratchRetentionThresholdSeconds && hasDeepTimeScratchAllocated) {
+    if (stepDurationSeconds <= deepTimeScratchRetentionThresholdSeconds &&
+        hasActiveDeepTimeScratch.exchange(false, std::memory_order_acq_rel)) {
         scratchMemory::releaseSimulationScratchMemory(inputs.workQueue);
-        hasDeepTimeScratchAllocated = false;
     } else if (stepDurationSeconds > deepTimeScratchRetentionThresholdSeconds) {
-        hasDeepTimeScratchAllocated = true;
+        hasActiveDeepTimeScratch.store(true, std::memory_order_release);
     }
 
     thread_local scratchMemory::ManagedThreadLocalScratch<detail::PlanetStepScratchWorkspace> scratchHolder{};

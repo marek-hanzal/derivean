@@ -57,24 +57,34 @@ ColumnAdvectionStratigraphyOutput applyConservativeStratigraphyAdvectionForColum
     const double retainedIron = std::clamp(selfRetention.retainedIronFraction, 0.0, 1.0);
     const double retainedVolatile = std::clamp(selfRetention.retainedVolatileAndCarbonateFraction, 0.0, 1.0);
     const double subductFraction = std::clamp(selfRetention.subductedCarbonateAndFluidFraction, 0.0, 1.0);
+    const std::uint8_t selfConstituentMask = selfRetention.selfConstituentMask;
     for (std::uint32_t unitIndex = 0U; unitIndex < selfActiveCount; ++unitIndex) {
         const auto& sourceLayer = snapshotLayers[unitIndex];
         if (subductFraction > 0.0) {
-            output.subductedCarbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter +=
-                std::max(0.0, sourceLayer.carbonateCarbonDioxideMassPerArea[columnIndex]) * subductFraction;
-            output.subductedEvaporiteMassPerAreaKilogramsPerSquareMeter +=
-                std::max(0.0, sourceLayer.evaporiteMassPerArea[columnIndex]) * subductFraction;
-            output.subductedPoreFluidMassPerAreaKilogramsPerSquareMeter +=
-                std::max(0.0, sourceLayer.poreFluidMassPerArea[columnIndex]) * subductFraction;
-            output.subductedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter +=
-                std::max(0.0, sourceLayer.dissolvedCarbonateSoluteMassPerArea[columnIndex]) * subductFraction;
-            output.subductedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter +=
-                std::max(0.0, sourceLayer.dissolvedSilicaAndIronSoluteMassPerArea[columnIndex]) * subductFraction;
-            output.subductedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter +=
-                std::max(0.0, sourceLayer.dissolvedHaliteSaltsSoluteMassPerArea[columnIndex]) * subductFraction;
+            if ((selfConstituentMask & stratigraphyConstituentCarbonateBit) != 0U) {
+                output.subductedCarbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter +=
+                    std::max(0.0, sourceLayer.carbonateCarbonDioxideMassPerArea[columnIndex]) * subductFraction;
+            }
+            if ((selfConstituentMask & stratigraphyConstituentEvaporiteBit) != 0U) {
+                output.subductedEvaporiteMassPerAreaKilogramsPerSquareMeter +=
+                    std::max(0.0, sourceLayer.evaporiteMassPerArea[columnIndex]) * subductFraction;
+            }
+            if ((selfConstituentMask & stratigraphyConstituentPoreFluidBit) != 0U) {
+                output.subductedPoreFluidMassPerAreaKilogramsPerSquareMeter +=
+                    std::max(0.0, sourceLayer.poreFluidMassPerArea[columnIndex]) * subductFraction;
+            }
+            if ((selfConstituentMask & stratigraphyConstituentDissolvedSoluteBit) != 0U) {
+                output.subductedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter +=
+                    std::max(0.0, sourceLayer.dissolvedCarbonateSoluteMassPerArea[columnIndex]) * subductFraction;
+                output.subductedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter +=
+                    std::max(0.0, sourceLayer.dissolvedSilicaAndIronSoluteMassPerArea[columnIndex]) * subductFraction;
+                output.subductedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter +=
+                    std::max(0.0, sourceLayer.dissolvedHaliteSaltsSoluteMassPerArea[columnIndex]) * subductFraction;
+            }
         }
         const auto retainedSlice = detail::buildScaledStratigraphicSliceFromLayerPointers(
-            sourceLayer, columnIndex, retainedBasalt, retainedFelsic, retainedIron, retainedVolatile);
+            sourceLayer, columnIndex, retainedBasalt, retainedFelsic, retainedIron, retainedVolatile,
+            selfConstituentMask);
         if (retainedSlice.totalBulkMassPerArea > 0.0 && workingStack.count < slotLimit) {
             workingStack.pushScaledSlice(retainedSlice, sourceLayer, columnIndex, true);
         }
@@ -96,16 +106,21 @@ ColumnAdvectionStratigraphyOutput applyConservativeStratigraphyAdvectionForColum
             continue;
         }
 
+        const std::uint8_t donorConstituentMask = contribution.donorConstituentMask;
         if (contribution.accreteOntoTopAsOffscrapedVeneer) {
             detail::WorkingHorizonAccumulator veneerAccumulator{};
             bool hasVeneer = false;
             for (std::uint32_t donorUnitIndex = 0U; donorUnitIndex < donorActiveCount; ++donorUnitIndex) {
                 const auto& donorLayer = snapshotLayers[donorUnitIndex];
                 const auto slice = detail::buildScaledStratigraphicSliceFromLayerPointers(
-                    donorLayer, donorColumn, basaltScale, felsicScale, ironScale, volatileScale);
+                    donorLayer, donorColumn, basaltScale, felsicScale, ironScale, volatileScale, donorConstituentMask);
                 if (slice.totalBulkMassPerArea > 0.0) {
-                    veneerAccumulator.accumulateScaledSlice(slice, donorLayer, donorColumn, !hasVeneer);
-                    hasVeneer = true;
+                    if (!hasVeneer) {
+                        veneerAccumulator.initializeFromScaledSlice(slice, donorLayer, donorColumn);
+                        hasVeneer = true;
+                    } else {
+                        veneerAccumulator.accumulateScaledSlice(slice, donorLayer, donorColumn, false);
+                    }
                 }
             }
             if (hasVeneer) {
@@ -130,10 +145,11 @@ ColumnAdvectionStratigraphyOutput applyConservativeStratigraphyAdvectionForColum
         const std::uint32_t existingCountBeforeNeighbor = workingStack.count;
         bool donorSeenSedimentaryHorizon = false;
         std::uint32_t donorSupracrustalIndex = 0U;
+        std::uint32_t cachedFirstSedimentSlot = detail::advectionWorkingStackCapacity;
         for (std::uint32_t donorUnitIndex = 0U; donorUnitIndex < donorActiveCount; ++donorUnitIndex) {
             const auto& donorLayer = snapshotLayers[donorUnitIndex];
             const auto slice = detail::buildScaledStratigraphicSliceFromLayerPointers(
-                donorLayer, donorColumn, basaltScale, felsicScale, ironScale, volatileScale);
+                donorLayer, donorColumn, basaltScale, felsicScale, ironScale, volatileScale, donorConstituentMask);
             if (!(slice.totalBulkMassPerArea > 0.0)) {
                 continue;
             }
@@ -149,11 +165,19 @@ ColumnAdvectionStratigraphyOutput applyConservativeStratigraphyAdvectionForColum
             // receiver's basal crystalline zone, never inverting above or mixing into marine/continental cover.
             if (!sliceIsSedimentary && !donorSeenSedimentaryHorizon) {
                 workingStack.mergeBasalCrystallineSlice(slice, donorLayer, donorColumn);
+                cachedFirstSedimentSlot = detail::advectionWorkingStackCapacity;
                 continue;
             }
-            const std::uint32_t firstSedimentSlot = workingStack.findFirstSedimentarySlot();
+            if (cachedFirstSedimentSlot >= detail::advectionWorkingStackCapacity) {
+                cachedFirstSedimentSlot = workingStack.findFirstSedimentarySlot();
+            }
+            const std::uint32_t firstSedimentSlot = cachedFirstSedimentSlot;
             if (firstSedimentSlot >= workingStack.count) {
+                const bool willCompact = workingStack.count >= detail::advectionWorkingStackCapacity;
                 workingStack.pushScaledSlice(slice, donorLayer, donorColumn, true);
+                if (willCompact || !sliceIsSedimentary) {
+                    cachedFirstSedimentSlot = detail::advectionWorkingStackCapacity;
+                }
                 ++donorSupracrustalIndex;
                 continue;
             }
@@ -163,10 +187,18 @@ ColumnAdvectionStratigraphyOutput applyConservativeStratigraphyAdvectionForColum
                 const bool distinctUpperFormation =
                     slice.bulkThicknessMeters >= minimumDistinctHorizonOpeningThicknessMeters &&
                     currentTop.dominantLithology != slice.dominantLithology;
+                const bool willCompact =
+                    distinctUpperFormation && (workingStack.count >= detail::advectionWorkingStackCapacity);
                 workingStack.pushScaledSlice(slice, donorLayer, donorColumn, distinctUpperFormation);
+                if (willCompact || (!distinctUpperFormation && !sliceIsSedimentary)) {
+                    cachedFirstSedimentSlot = detail::advectionWorkingStackCapacity;
+                }
             } else {
                 workingStack.slotAt(firstSedimentSlot + donorSupracrustalIndex)
                     .accumulateScaledSlice(slice, donorLayer, donorColumn, false);
+                if (!sliceIsSedimentary && donorSupracrustalIndex == 0U) {
+                    cachedFirstSedimentSlot = detail::advectionWorkingStackCapacity;
+                }
             }
             ++donorSupracrustalIndex;
         }
@@ -179,24 +211,8 @@ ColumnAdvectionStratigraphyOutput applyConservativeStratigraphyAdvectionForColum
         std::min(static_cast<std::uint32_t>(destination.activeUnitCount[columnIndex]), destinationLayerCount);
     std::uint32_t writeIndex = 0U;
     for (std::uint32_t unitIndex = 0U; unitIndex < workingStack.count; ++unitIndex) {
-        StratigraphicHorizonUnit finalized = workingStack.slotAt(unitIndex).finalizeUnit();
-        if (finalized.poreFluidMassPerAreaKilogramsPerSquareMeter > 0.0 ||
-            computeHorizonDissolvedSoluteMassPerAreaKilogramsPerSquareMeter(finalized) > 0.0) {
-            const auto sanitized = sanitizeUnitPoreFluidAndSolutesConservatively(finalized);
-            output.subductedPoreFluidMassPerAreaKilogramsPerSquareMeter +=
-                sanitized.releasedPoreFluidMassPerAreaKilogramsPerSquareMeter;
-            output.subductedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter +=
-                sanitized.releasedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter;
-            output.subductedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter +=
-                sanitized.releasedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter;
-            output.subductedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter +=
-                sanitized.releasedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter;
-        }
-        const double totalMass = computeHorizonTotalSolidMassPerAreaKilogramsPerSquareMeter(finalized) +
-                                 std::max(0.0, finalized.poreFluidMassPerAreaKilogramsPerSquareMeter) +
-                                 computeHorizonDissolvedSoluteMassPerAreaKilogramsPerSquareMeter(finalized);
-        if (totalMass > 0.0) {
-            detail::writeStratigraphicHorizonUnitViaPointers(destinationLayers[writeIndex], columnIndex, finalized);
+        if (workingStack.slotAt(unitIndex).finalizeAndWriteDirectlyToLayerPointers(destinationLayers[writeIndex],
+                                                                                   columnIndex, output)) {
             ++writeIndex;
         }
     }

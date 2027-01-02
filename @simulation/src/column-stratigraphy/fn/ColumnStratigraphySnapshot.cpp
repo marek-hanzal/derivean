@@ -1,6 +1,7 @@
 #include "column-stratigraphy/fn/ColumnStratigraphyAdvection.hpp"
 
 #include "column-stratigraphy/fn/ColumnStratigraphyAccess.hpp"
+#include "column-stratigraphy/fn/ColumnStratigraphyAdvectionPointers.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -35,21 +36,6 @@ void copyStratigraphicHorizonLayerRange(const StratigraphicHorizonLayer& source,
                    destination.surfaceIronMassPerAreaKilogramsPerSquareMeter, beginIndex, elementCount);
     copySliceRange(source.poreFluidMassPerAreaKilogramsPerSquareMeter,
                    destination.poreFluidMassPerAreaKilogramsPerSquareMeter, beginIndex, elementCount);
-    if (source.dissolvedCarbonateSoluteFraction.size() >= beginIndex + elementCount &&
-        destination.dissolvedCarbonateSoluteFraction.size() >= beginIndex + elementCount) {
-        copySliceRange(source.dissolvedCarbonateSoluteFraction, destination.dissolvedCarbonateSoluteFraction,
-                       beginIndex, elementCount);
-    }
-    if (source.dissolvedSilicaAndIronSoluteFraction.size() >= beginIndex + elementCount &&
-        destination.dissolvedSilicaAndIronSoluteFraction.size() >= beginIndex + elementCount) {
-        copySliceRange(source.dissolvedSilicaAndIronSoluteFraction, destination.dissolvedSilicaAndIronSoluteFraction,
-                       beginIndex, elementCount);
-    }
-    if (source.dissolvedHaliteSaltsSoluteFraction.size() >= beginIndex + elementCount &&
-        destination.dissolvedHaliteSaltsSoluteFraction.size() >= beginIndex + elementCount) {
-        copySliceRange(source.dissolvedHaliteSaltsSoluteFraction, destination.dissolvedHaliteSaltsSoluteFraction,
-                       beginIndex, elementCount);
-    }
     copySliceRange(source.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter,
                    destination.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter, beginIndex, elementCount);
     copySliceRange(source.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter,
@@ -177,30 +163,13 @@ void imprintTectonicDamageAndFabricOnColumnStratigraphy(ColumnStratigraphyState&
     if (columnIndex >= state.activeUnitCount.size()) {
         return;
     }
-    const std::uint32_t activeCount = std::min(static_cast<std::uint32_t>(state.activeUnitCount[columnIndex]),
-                                               static_cast<std::uint32_t>(state.layers.size()));
-    const float clampedDamage = static_cast<float>(std::clamp(columnBrittleDamage, 0.0, 1.0));
-    const float clampedCoherence = static_cast<float>(std::clamp(std::abs(columnLithosphereFabric), 0.0, 1.0));
-    if (clampedDamage <= 0.0F && clampedCoherence <= 0.0F) {
-        return;
-    }
-    bool strikeComputed = false;
-    float strike = 0.0F;
-    for (std::uint32_t unitIndex = 0U; unitIndex < activeCount; ++unitIndex) {
-        auto& layer = state.layers[unitIndex];
-        layer.brittleDamageFraction[columnIndex] = std::max(layer.brittleDamageFraction[columnIndex], clampedDamage);
-        if (clampedCoherence > layer.fabricCoherenceFraction[columnIndex]) {
-            if (!strikeComputed) {
-                strike = (plateVelocityEastMetersPerSecond != 0.0 || plateVelocityNorthMetersPerSecond != 0.0)
-                             ? static_cast<float>(
-                                   std::atan2(plateVelocityNorthMetersPerSecond, plateVelocityEastMetersPerSecond))
-                             : 0.0F;
-                strikeComputed = true;
-            }
-            layer.fabricCoherenceFraction[columnIndex] = clampedCoherence;
-            layer.fabricStrikeRadians[columnIndex] = strike;
-        }
-    }
+    std::array<detail::StratigraphicLayerAdvectionWritePointers, maximumStratigraphicUnitsPerColumn> layerPointers{};
+    const std::uint32_t layerCount = detail::buildAdvectionLayerPointerTable<false>(state, layerPointers);
+    const std::uint32_t activeCount =
+        std::min(static_cast<std::uint32_t>(state.activeUnitCount[columnIndex]), layerCount);
+    detail::imprintTectonicDamageAndFabricWithPointers(
+        layerPointers.data(), activeCount, columnIndex, columnBrittleDamage, columnLithosphereFabric,
+        plateVelocityEastMetersPerSecond, plateVelocityNorthMetersPerSecond);
 }
 
 } // namespace derivean::simulation::columnStratigraphy

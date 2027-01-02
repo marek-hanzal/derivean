@@ -86,6 +86,7 @@ double evaluateTerrestrialSnowCoverAndMeanBareAlbedo(
     const auto dualTopology =
         (allowTerrestrialSnow && committedMoistureData == nullptr) ? acquireVoronoiDualEdgeTopology(grid) : nullptr;
     const double* solidAngles = grid.cellSolidAnglesSteradians.data();
+    const double* cellAreas = grid.cellAreasSquareMeters.data();
     const double* latitudeFactors = hasLatitudeFactors ? latitudeInsolationFactors.data() : nullptr;
     const double* basaltMassData = columns.basaltMassKilograms.data();
     const double* felsicMassData = columns.felsicMassKilograms.data();
@@ -154,23 +155,27 @@ double evaluateTerrestrialSnowCoverAndMeanBareAlbedo(
                         allowTerrestrialSnow
                             ? highway::AndNot(hasWater, highway::Lt(surfaceTemperature, snowfallUpperTemperature))
                             : highway::FirstN(doubleTag, 0U);
-                    const auto needsVegetationCheck =
-                        vegetationCarbonData != nullptr
-                            ? highway::AndNot(
-                                  hasWater, highway::Gt(highway::LoadU(doubleTag, vegetationCarbonData + index), zero))
-                            : highway::FirstN(doubleTag, 0U);
-                    if (!highway::AllFalse(doubleTag, highway::Or(needsSnowCheck, needsVegetationCheck))) {
+                    if (!highway::AllFalse(doubleTag, needsSnowCheck)) {
                         for (std::size_t lane = 0U; lane < laneCount; ++lane) {
                             evaluateScalarColumn(index + lane);
                         }
                         continue;
                     }
                     highway::StoreU(zero, doubleTag, snowOutData + index);
-                    const auto bareAlbedo = columnHydrosphere::detail::evaluateSnowFreeAbioticSurfaceBondAlbedoHighway(
+                    auto vegetationCarbonDensity = zero;
+                    if (vegetationCarbonData != nullptr) {
+                        const auto area = highway::LoadU(doubleTag, cellAreas + index);
+                        const auto hasArea = highway::Gt(area, zero);
+                        vegetationCarbonDensity = highway::IfThenElseZero(
+                            hasArea, highway::Div(highway::LoadU(doubleTag, vegetationCarbonData + index),
+                                                  highway::IfThenElse(hasArea, area, albedoConstants.one)));
+                    }
+                    const auto bareAlbedo = columnHydrosphere::detail::evaluateSnowFreeSurfaceBondAlbedoHighway(
                         albedoConstants, highway::LoadU(doubleTag, basaltMassData + index),
                         highway::LoadU(doubleTag, felsicMassData + index),
                         highway::LoadU(doubleTag, ironMassData + index), waterDepth,
-                        highway::LoadU(doubleTag, surfaceIceFractionData + index), surfaceTemperature);
+                        highway::LoadU(doubleTag, surfaceIceFractionData + index), surfaceTemperature,
+                        vegetationCarbonDensity);
                     const auto solidAngle = highway::LoadU(doubleTag, solidAngles + index);
                     const auto insolationWeight =
                         latitudeFactors != nullptr

@@ -16,9 +16,6 @@ struct StratigraphicHorizonLayer {
     std::vector<double> surfaceIronMassPerAreaKilogramsPerSquareMeter;
 
     std::vector<double> poreFluidMassPerAreaKilogramsPerSquareMeter;
-    std::vector<float> dissolvedCarbonateSoluteFraction;
-    std::vector<float> dissolvedSilicaAndIronSoluteFraction;
-    std::vector<float> dissolvedHaliteSaltsSoluteFraction;
     std::vector<double> dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter;
     std::vector<double> dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter;
     std::vector<double> dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter;

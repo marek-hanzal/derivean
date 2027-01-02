@@ -7,6 +7,7 @@
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -44,6 +45,7 @@ std::expected<void, std::string> advectAndRelaxColumnImpactCatalog(
     // Bind caller-thread workspace via automatic pointer so WorkQueue worker lambdas never resolve their own empty TLS.
     ColumnImpactAdvectionWorkspace* const workspacePointer = &threadLocalWorkspaceScratch.get();
     ColumnImpactAdvectionWorkspace& workspace = *workspacePointer;
+    scratchMemory::ScopedPooledWorkspace<ColumnImpactAdvectionWorkspace> pooledWorkspace(workspace, cellCount);
     const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
     parameters.hasAnyPlateMotion =
         detail::prepareColumnImpactAdvectionWorkspace(columns, chunkSize, workspace, workQueue);

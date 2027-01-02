@@ -37,33 +37,29 @@ ExplicitConstituentRemovalResult removeExplicitConstituentsTopDownFromColumnStra
                 break;
             }
             const std::uint32_t unitIndex = reverseSlot - 1U;
-            const auto& layer = state.layers[unitIndex];
-            const bool layerHasRequestedConstituent =
-                (remainingMafic > 0.0 && layer.maficSilicateMassPerAreaKilogramsPerSquareMeter[columnIndex] > 0.0) ||
-                (remainingFelsic > 0.0 && layer.felsicSilicateMassPerAreaKilogramsPerSquareMeter[columnIndex] > 0.0) ||
-                (remainingCoarse > 0.0 && layer.coarseClasticMassPerAreaKilogramsPerSquareMeter[columnIndex] > 0.0) ||
-                (remainingFine > 0.0 && layer.fineClasticMassPerAreaKilogramsPerSquareMeter[columnIndex] > 0.0) ||
-                (remainingCarbonate > 0.0 &&
-                 layer.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter[columnIndex] > 0.0) ||
-                (remainingEvaporite > 0.0 && layer.evaporiteMassPerAreaKilogramsPerSquareMeter[columnIndex] > 0.0) ||
-                (remainingIron > 0.0 && layer.surfaceIronMassPerAreaKilogramsPerSquareMeter[columnIndex] > 0.0);
-            if (!layerHasRequestedConstituent) {
-                continue;
-            }
-            StratigraphicHorizonUnit unit = readStratigraphicHorizonUnit(state, columnIndex, unitIndex);
-            const double beforeSolidMass = computeHorizonTotalSolidMassPerAreaKilogramsPerSquareMeter(unit);
-            const double takeCoarse = std::min(unit.coarseClasticMassPerAreaKilogramsPerSquareMeter, remainingCoarse);
-            const double takeFine = std::min(unit.fineClasticMassPerAreaKilogramsPerSquareMeter, remainingFine);
-            double takeMafic = std::min(unit.maficSilicateMassPerAreaKilogramsPerSquareMeter, remainingMafic);
-            double takeFelsic = std::min(unit.felsicSilicateMassPerAreaKilogramsPerSquareMeter, remainingFelsic);
+            auto& layer = state.layers[unitIndex];
+            const double sourceMafic =
+                std::max(0.0, layer.maficSilicateMassPerAreaKilogramsPerSquareMeter[columnIndex]);
+            const double sourceFelsic =
+                std::max(0.0, layer.felsicSilicateMassPerAreaKilogramsPerSquareMeter[columnIndex]);
+            const double sourceCoarse =
+                std::max(0.0, layer.coarseClasticMassPerAreaKilogramsPerSquareMeter[columnIndex]);
+            const double sourceFine = std::max(0.0, layer.fineClasticMassPerAreaKilogramsPerSquareMeter[columnIndex]);
+            const double sourceCarbonate =
+                std::max(0.0, layer.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter[columnIndex]);
+            const double sourceEvaporite =
+                std::max(0.0, layer.evaporiteMassPerAreaKilogramsPerSquareMeter[columnIndex]);
+            const double sourceIron = std::max(0.0, layer.surfaceIronMassPerAreaKilogramsPerSquareMeter[columnIndex]);
+
+            const double takeCoarse = std::min(sourceCoarse, remainingCoarse);
+            const double takeFine = std::min(sourceFine, remainingFine);
+            double takeMafic = std::min(sourceMafic, remainingMafic);
+            double takeFelsic = std::min(sourceFelsic, remainingFelsic);
+            const double sourceSilicate = sourceMafic + sourceFelsic;
             if (preserveUnremovedClastics && (takeMafic + takeFelsic) > 0.0) {
-                const double unitSilicate = unit.maficSilicateMassPerAreaKilogramsPerSquareMeter +
-                                            unit.felsicSilicateMassPerAreaKilogramsPerSquareMeter;
-                const double retainedUnitClastic =
-                    std::max(0.0, (unit.coarseClasticMassPerAreaKilogramsPerSquareMeter - takeCoarse) +
-                                      (unit.fineClasticMassPerAreaKilogramsPerSquareMeter - takeFine));
+                const double retainedUnitClastic = std::max(0.0, (sourceCoarse - takeCoarse) + (sourceFine - takeFine));
                 const double maximumSilicateTakeWithoutCannibalizingClastics =
-                    std::max(0.0, unitSilicate - retainedUnitClastic);
+                    std::max(0.0, sourceSilicate - retainedUnitClastic);
                 const double requestedSilicateTake = takeMafic + takeFelsic;
                 if (requestedSilicateTake > maximumSilicateTakeWithoutCannibalizingClastics) {
                     const double scale = maximumSilicateTakeWithoutCannibalizingClastics / requestedSilicateTake;
@@ -71,22 +67,43 @@ ExplicitConstituentRemovalResult removeExplicitConstituentsTopDownFromColumnStra
                     takeFelsic *= scale;
                 }
             }
-            const double takeCarbonate =
-                std::min(unit.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter, remainingCarbonate);
-            const double takeEvaporite = std::min(unit.evaporiteMassPerAreaKilogramsPerSquareMeter, remainingEvaporite);
-            const double takeIron = std::min(unit.surfaceIronMassPerAreaKilogramsPerSquareMeter, remainingIron);
+            const double takeCarbonate = std::min(sourceCarbonate, remainingCarbonate);
+            const double takeEvaporite = std::min(sourceEvaporite, remainingEvaporite);
+            const double takeIron = std::min(sourceIron, remainingIron);
             if (!(takeMafic > 0.0) && !(takeFelsic > 0.0) && !(takeCoarse > 0.0) && !(takeFine > 0.0) &&
                 !(takeCarbonate > 0.0) && !(takeEvaporite > 0.0) && !(takeIron > 0.0)) {
                 continue;
             }
 
-            unit.maficSilicateMassPerAreaKilogramsPerSquareMeter -= takeMafic;
-            unit.felsicSilicateMassPerAreaKilogramsPerSquareMeter -= takeFelsic;
-            unit.coarseClasticMassPerAreaKilogramsPerSquareMeter -= takeCoarse;
-            unit.fineClasticMassPerAreaKilogramsPerSquareMeter -= takeFine;
-            unit.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter -= takeCarbonate;
-            unit.evaporiteMassPerAreaKilogramsPerSquareMeter -= takeEvaporite;
-            unit.surfaceIronMassPerAreaKilogramsPerSquareMeter -= takeIron;
+            const double beforeSolidMass = sourceSilicate +
+                                           sourceCarbonate * stoichiometricCarbonateMassPerCarbonDioxideMass +
+                                           sourceEvaporite + sourceIron;
+            const double nextMafic = std::max(0.0, sourceMafic - takeMafic);
+            const double nextFelsic = std::max(0.0, sourceFelsic - takeFelsic);
+            double nextCoarse = std::max(0.0, sourceCoarse - takeCoarse);
+            double nextFine = std::max(0.0, sourceFine - takeFine);
+            const double nextSilicate = nextMafic + nextFelsic;
+            const double nextClastic = nextCoarse + nextFine;
+            if (nextClastic > nextSilicate) {
+                if (nextSilicate > 0.0) {
+                    const double scale = nextSilicate / nextClastic;
+                    nextCoarse = std::min(nextSilicate, nextCoarse * scale);
+                    nextFine = std::max(0.0, std::min(nextFine * scale, nextSilicate - nextCoarse));
+                } else {
+                    nextCoarse = 0.0;
+                    nextFine = 0.0;
+                }
+            }
+            layer.maficSilicateMassPerAreaKilogramsPerSquareMeter[columnIndex] = nextMafic;
+            layer.felsicSilicateMassPerAreaKilogramsPerSquareMeter[columnIndex] = nextFelsic;
+            layer.coarseClasticMassPerAreaKilogramsPerSquareMeter[columnIndex] = nextCoarse;
+            layer.fineClasticMassPerAreaKilogramsPerSquareMeter[columnIndex] = nextFine;
+            layer.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter[columnIndex] =
+                std::max(0.0, sourceCarbonate - takeCarbonate);
+            layer.evaporiteMassPerAreaKilogramsPerSquareMeter[columnIndex] =
+                std::max(0.0, sourceEvaporite - takeEvaporite);
+            layer.surfaceIronMassPerAreaKilogramsPerSquareMeter[columnIndex] = std::max(0.0, sourceIron - takeIron);
+
             remainingMafic = std::max(0.0, remainingMafic - takeMafic);
             remainingFelsic = std::max(0.0, remainingFelsic - takeFelsic);
             remainingCoarse = std::max(0.0, remainingCoarse - takeCoarse);
@@ -108,10 +125,10 @@ ExplicitConstituentRemovalResult removeExplicitConstituentsTopDownFromColumnStra
                                         takeEvaporite + takeIron;
             if (removedSolid > 0.0) {
                 removedAnything = true;
-                if (beforeSolidMass > 0.0 && unit.poreFluidMassPerAreaKilogramsPerSquareMeter > 0.0) {
+                if (beforeSolidMass > 0.0 && layer.poreFluidMassPerAreaKilogramsPerSquareMeter[columnIndex] > 0.0) {
                     const double fluidReleaseFraction = std::clamp(removedSolid / beforeSolidMass, 0.0, 1.0);
                     const auto fluidPartition =
-                        partitionUnitPoreFluidAndSolutesByRemovalFraction(unit, fluidReleaseFraction);
+                        partitionLayerPoreFluidAndSolutesByRemovalFraction(layer, columnIndex, fluidReleaseFraction);
                     result.liberatedPoreFluidMassPerAreaKilogramsPerSquareMeter +=
                         fluidPartition.releasedPoreFluidMassPerAreaKilogramsPerSquareMeter;
                     result.liberatedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter +=
@@ -122,8 +139,6 @@ ExplicitConstituentRemovalResult removeExplicitConstituentsTopDownFromColumnStra
                         fluidPartition.releasedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter;
                 }
             }
-            clampStratigraphicHorizonUnitInPlace(unit);
-            writeStratigraphicHorizonUnit(state, columnIndex, unitIndex, unit);
         }
         if (!(remainingMafic > 0.0) && !(remainingFelsic > 0.0)) {
             break;

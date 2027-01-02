@@ -2,6 +2,7 @@
 
 #include "column-stratigraphy/schema/HorizonDominantLithology.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 namespace derivean::simulation::columnStratigraphy::detail {
@@ -26,6 +27,24 @@ struct CircularOrientationAccumulator {
     bool hasSample = false;
     bool isMixed = false;
 
+    void initializeSingleSample(float angleRadians, double weight) noexcept {
+        cosineWeightedSum = 0.0;
+        sineWeightedSum = 0.0;
+        referenceWeight = weight;
+        firstAngleRadians = angleRadians;
+        hasSample = true;
+        isMixed = false;
+    }
+
+    void resetEmpty() noexcept {
+        cosineWeightedSum = 0.0;
+        sineWeightedSum = 0.0;
+        referenceWeight = 0.0;
+        firstAngleRadians = 0.0F;
+        hasSample = false;
+        isMixed = false;
+    }
+
     void accumulate(double angleMultiplier, float angleRadians, double weight) noexcept {
         if (!hasSample) {
             hasSample = true;
@@ -34,15 +53,25 @@ struct CircularOrientationAccumulator {
         } else if (!isMixed && angleRadians == firstAngleRadians) {
             referenceWeight += weight;
         } else {
+            const float multiplierFloat = static_cast<float>(angleMultiplier);
             if (!isMixed) {
                 isMixed = true;
-                const double scaledFirst = angleMultiplier * static_cast<double>(firstAngleRadians);
-                cosineWeightedSum = referenceWeight * std::cos(scaledFirst);
-                sineWeightedSum = referenceWeight * std::sin(scaledFirst);
+                if (firstAngleRadians == 0.0F) {
+                    cosineWeightedSum = referenceWeight;
+                    sineWeightedSum = 0.0;
+                } else {
+                    const float scaledFirst = multiplierFloat * firstAngleRadians;
+                    cosineWeightedSum = referenceWeight * static_cast<double>(std::cos(scaledFirst));
+                    sineWeightedSum = referenceWeight * static_cast<double>(std::sin(scaledFirst));
+                }
             }
-            const double scaledCurrent = angleMultiplier * static_cast<double>(angleRadians);
-            cosineWeightedSum += weight * std::cos(scaledCurrent);
-            sineWeightedSum += weight * std::sin(scaledCurrent);
+            if (angleRadians == 0.0F) {
+                cosineWeightedSum += weight;
+            } else {
+                const float scaledCurrent = multiplierFloat * angleRadians;
+                cosineWeightedSum += weight * static_cast<double>(std::cos(scaledCurrent));
+                sineWeightedSum += weight * static_cast<double>(std::sin(scaledCurrent));
+            }
         }
     }
 
@@ -58,19 +87,27 @@ struct CircularOrientationAccumulator {
             referenceWeight += upper.referenceWeight;
             return;
         }
+        const float multiplierFloat = static_cast<float>(angleMultiplier);
         if (!isMixed) {
             isMixed = true;
-            const double scaledFirst = angleMultiplier * static_cast<double>(firstAngleRadians);
-            cosineWeightedSum = referenceWeight * std::cos(scaledFirst);
-            sineWeightedSum = referenceWeight * std::sin(scaledFirst);
+            if (firstAngleRadians == 0.0F) {
+                cosineWeightedSum = referenceWeight;
+                sineWeightedSum = 0.0;
+            } else {
+                const float scaledFirst = multiplierFloat * firstAngleRadians;
+                cosineWeightedSum = referenceWeight * static_cast<double>(std::cos(scaledFirst));
+                sineWeightedSum = referenceWeight * static_cast<double>(std::sin(scaledFirst));
+            }
         }
         if (upper.isMixed) {
             cosineWeightedSum += upper.cosineWeightedSum;
             sineWeightedSum += upper.sineWeightedSum;
+        } else if (upper.firstAngleRadians == 0.0F) {
+            cosineWeightedSum += upper.referenceWeight;
         } else {
-            const double scaledUpper = angleMultiplier * static_cast<double>(upper.firstAngleRadians);
-            cosineWeightedSum += upper.referenceWeight * std::cos(scaledUpper);
-            sineWeightedSum += upper.referenceWeight * std::sin(scaledUpper);
+            const float scaledUpper = multiplierFloat * upper.firstAngleRadians;
+            cosineWeightedSum += upper.referenceWeight * static_cast<double>(std::cos(scaledUpper));
+            sineWeightedSum += upper.referenceWeight * static_cast<double>(std::sin(scaledUpper));
         }
     }
 
@@ -78,8 +115,15 @@ struct CircularOrientationAccumulator {
         if (!hasSample) {
             return 0.0F;
         }
-        return isMixed ? static_cast<float>(inverseAngleMultiplier * std::atan2(sineWeightedSum, cosineWeightedSum))
-                       : firstAngleRadians;
+        if (!isMixed) {
+            return firstAngleRadians;
+        }
+        const double maximumComponent = std::max(std::abs(sineWeightedSum), std::abs(cosineWeightedSum));
+        if (maximumComponent >= 1.0e-30 && maximumComponent <= 1.0e30) {
+            return static_cast<float>(inverseAngleMultiplier) *
+                   std::atan2(static_cast<float>(sineWeightedSum), static_cast<float>(cosineWeightedSum));
+        }
+        return static_cast<float>(inverseAngleMultiplier * std::atan2(sineWeightedSum, cosineWeightedSum));
     }
 };
 

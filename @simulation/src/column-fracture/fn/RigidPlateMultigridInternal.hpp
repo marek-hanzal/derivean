@@ -18,19 +18,19 @@
 
 namespace derivean::simulation::columnFracture::detail {
 
-// Smoother choice threshold (strictly aggregateCount-dependent, independent of workQueue, for 1T == NT parity).
+// Aggregate-count threshold switching from single-chunk serial Block-3x3 Gauss-Seidel (L1..L4 coarse levels) to
+// deterministic chunk-local parallel symmetric Block-3x3 Gauss-Seidel (L5/L6 first level). Strictly dependent on
+// aggregateCount (never on workQueue) for exact 1T == NT bitwise parity.
 inline constexpr std::uint32_t rigidPlateParallelAggregateThreshold = 1024U;
 // WorkQueue dispatch thresholds for coarse 3-DOF levels (all coarse kernels write disjoint ranges, preserving exact
-// 1T == NT parity): first-level assembly/restriction touches all fine cells so stays parallel at >= 1,024 aggregates,
-// while pure coarse-level 3x3 sweeps and coarse restriction stay serial on small < 2,048 / < 1,024 levels.
-inline constexpr std::uint32_t rigidPlateParallelDispatchAggregateThreshold = 2048U;
+// 1T == NT parity): first-level assembly/restriction/post-smooth touch all fine cells or 33k+ blocks so stay parallel
+// at >= 1,024 aggregates, while tiny coarse-level SpMV and prolongation stay serial on <= 8,192 / <= 16,384 levels.
+inline constexpr std::uint32_t rigidPlateParallelDispatchAggregateThreshold = 8192U;
 inline constexpr std::uint32_t rigidPlateFirstLevelAssemblyThreshold = 1024U;
-inline constexpr std::uint32_t rigidPlateCoarseRestrictParallelParentThreshold = 1024U;
-inline constexpr std::uint32_t rigidPlateParallelProlongationThreshold = 4096U;
+inline constexpr std::uint32_t rigidPlateCoarseRestrictParallelParentThreshold = 256U;
+inline constexpr std::uint32_t rigidPlateParallelProlongationThreshold = 16384U;
 inline constexpr std::uint32_t rigidPlateParallelAggregateChunkSize = 256U;
 inline constexpr std::uint32_t rigidPlateCoarseRestrictParallelChunkSize = 64U;
-inline constexpr double rigidPlateFineSmootherDampingFactor = 0.78;
-inline constexpr double rigidPlateCoarseJacobiDampingFactor = 0.78;
 inline constexpr double rigidPlateStrongConnectionThreshold = 0.20;
 inline constexpr double rigidPlateCoarseStrongConnectionThreshold = 0.05;
 inline constexpr std::uint32_t rigidPlateCoarsestDirectAggregateLimit = 36U;
@@ -38,18 +38,54 @@ inline constexpr std::size_t rigidPlateCoarsestDirectDimensionLimit = 384U;
 inline constexpr std::uint32_t rigidPlateMaximumCoarseLevelCount = 6U;
 inline constexpr std::uint32_t rigidPlateCoarseSentinelSlot = 0xFFFFFFFFU;
 
+// Deterministic chunk size for chunk-local parallel Block-3x3 Gauss-Seidel: depends solely on aggregateCount so 1T and
+// NT execute identical triangular solves with exact bitwise parity.
+[[nodiscard]] inline constexpr std::uint32_t computeDeterministicAggregateChunkSize(
+    std::uint32_t aggregateCount) noexcept {
+    if (aggregateCount < rigidPlateParallelAggregateThreshold) {
+        return aggregateCount;
+    }
+    return static_cast<std::uint32_t>(std::clamp<std::size_t>((static_cast<std::size_t>(aggregateCount) + 15U) / 16U,
+                                                              64U, rigidPlateParallelAggregateChunkSize));
+}
+
+template <typename Callback>
+inline void dispatchDeterministicAggregateChunks(std::uint32_t aggregateCount, std::uint32_t parallelThreshold,
+                                                 core::WorkQueue* workQueue, Callback&& callback) {
+    if (aggregateCount == 0U) {
+        return;
+    }
+    const std::uint32_t chunkSize = computeDeterministicAggregateChunkSize(aggregateCount);
+    const std::size_t chunkCount =
+        (static_cast<std::size_t>(aggregateCount) + static_cast<std::size_t>(chunkSize) - 1U) /
+        static_cast<std::size_t>(chunkSize);
+    const auto runChunk = [&](std::size_t chunkIndex) noexcept {
+        const std::uint32_t beginAggregate = static_cast<std::uint32_t>(chunkIndex * chunkSize);
+        const std::uint32_t endAggregate = static_cast<std::uint32_t>(
+            std::min<std::size_t>(static_cast<std::size_t>(beginAggregate) + chunkSize, aggregateCount));
+        callback(beginAggregate, endAggregate);
+    };
+    if (workQueue != nullptr && aggregateCount >= parallelThreshold && chunkCount >= 2U) {
+        workQueue->runBatch(chunkCount, runChunk);
+    } else {
+        for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+            runChunk(chunkIndex);
+        }
+    }
+}
+
 template <typename Callback>
 inline void dispatchAggregateChunks(std::uint32_t aggregateCount, std::uint32_t parallelThreshold,
                                     core::WorkQueue* workQueue, Callback&& callback) {
     if (workQueue != nullptr && aggregateCount >= parallelThreshold) {
+        const std::size_t adaptiveChunkSize = std::clamp<std::size_t>(
+            (static_cast<std::size_t>(aggregateCount) + 15U) / 16U, 64U, rigidPlateParallelAggregateChunkSize);
         const std::size_t chunkCount =
-            (static_cast<std::size_t>(aggregateCount) + rigidPlateParallelAggregateChunkSize - 1U) /
-            rigidPlateParallelAggregateChunkSize;
+            (static_cast<std::size_t>(aggregateCount) + adaptiveChunkSize - 1U) / adaptiveChunkSize;
         workQueue->runBatch(chunkCount, [&](std::size_t chunkIndex) {
-            const std::uint32_t beginAggregate =
-                static_cast<std::uint32_t>(chunkIndex * rigidPlateParallelAggregateChunkSize);
-            const std::uint32_t endAggregate = static_cast<std::uint32_t>(std::min<std::size_t>(
-                static_cast<std::size_t>(beginAggregate) + rigidPlateParallelAggregateChunkSize, aggregateCount));
+            const std::uint32_t beginAggregate = static_cast<std::uint32_t>(chunkIndex * adaptiveChunkSize);
+            const std::uint32_t endAggregate = static_cast<std::uint32_t>(
+                std::min<std::size_t>(static_cast<std::size_t>(beginAggregate) + adaptiveChunkSize, aggregateCount));
             callback(beginAggregate, endAggregate);
         });
     } else {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 
 #include <bit>
@@ -19,26 +20,50 @@ namespace derivean::simulation::planetColumns {
            static_cast<std::uint64_t>(grid.totalCellCount) ^ (radiusBits * 0x9E3779B97F4A7C15ULL);
 }
 
+namespace detail {
+
+template <typename GeometryType> struct CachedVoronoiGridGeometryStorage {
+    std::mutex cacheMutex;
+    std::unordered_map<std::uint64_t, std::shared_ptr<const GeometryType>> geometryCache;
+};
+
+template <typename GeometryType>
+[[nodiscard]] inline CachedVoronoiGridGeometryStorage<GeometryType>& acquireGeometryCacheStorage() {
+    static CachedVoronoiGridGeometryStorage<GeometryType> storage{};
+    [[maybe_unused]] static const bool registered = []() noexcept {
+        scratchMemory::detail::registerProcessScratchReleaseCallback([]() noexcept {
+            std::unordered_map<std::uint64_t, std::shared_ptr<const GeometryType>> releasedEntries;
+            {
+                std::scoped_lock lock(storage.cacheMutex);
+                releasedEntries.swap(storage.geometryCache);
+            }
+        });
+        return true;
+    }();
+    return storage;
+}
+
+} // namespace detail
+
 // Thread-safe bounded cache of immutable derived geometry tables keyed on VoronoiSphereGrid topology and radius.
 template <typename GeometryType, typename Builder>
 [[nodiscard]] inline std::shared_ptr<const GeometryType> acquireCachedVoronoiGridGeometry(
     const world::voronoiSphere::VoronoiSphereGrid& grid, Builder&& buildGeometry) {
-    static std::mutex cacheMutex;
-    static std::unordered_map<std::uint64_t, std::shared_ptr<const GeometryType>> geometryCache;
+    auto& storage = detail::acquireGeometryCacheStorage<GeometryType>();
     const std::uint64_t cacheKey = computeVoronoiGridGeometryCacheKey(grid);
     {
-        std::scoped_lock lock(cacheMutex);
-        if (const auto found = geometryCache.find(cacheKey); found != geometryCache.end()) {
+        std::scoped_lock lock(storage.cacheMutex);
+        if (const auto found = storage.geometryCache.find(cacheKey); found != storage.geometryCache.end()) {
             return found->second;
         }
     }
 
     std::shared_ptr<GeometryType> geometry = buildGeometry();
-    std::scoped_lock lock(cacheMutex);
-    if (geometryCache.size() >= 16U) {
-        geometryCache.clear();
+    std::scoped_lock lock(storage.cacheMutex);
+    if (storage.geometryCache.size() >= 16U) {
+        storage.geometryCache.clear();
     }
-    auto [iterator, inserted] = geometryCache.emplace(cacheKey, std::move(geometry));
+    auto [iterator, inserted] = storage.geometryCache.emplace(cacheKey, std::move(geometry));
     return iterator->second;
 }
 

@@ -87,47 +87,65 @@ SingleColumnDiagenesisOutput evolveSingleColumnStratigraphyDiagenesis(
         const double overburdenDepthMeters = profile.overburdenMassPerAreaKilogramsPerSquareMeter[unitIndex] /
                                              compactionReferenceOverburdenDensityKilogramsPerCubicMeter;
 
+        const float initialPorosityFloat = unit.porosityFraction;
+        const float initialCementationFloat = unit.cementationFraction;
+        const double initialPoreFluid = std::max(0.0, unit.poreFluidMassPerAreaKilogramsPerSquareMeter);
+        const double initialCarbonateSolute =
+            std::max(0.0, unit.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter);
+        const double initialSilicaSolute =
+            std::max(0.0, unit.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter);
+        const double initialHaliteSolute =
+            std::max(0.0, unit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter);
+
         // 1. Reactive cementation (Walderhaug 1996 Arrhenius + Steefel & Lasaga 1994 saturation-ratio acceleration):
         //    every kg/m^2 of depleted aqueous solute precipitates conservatively into its solid horizon constituent.
-        const double cementation = std::clamp(static_cast<double>(unit.cementationFraction), 0.0, 1.0);
-        const double soluteActivity =
-            preProperties.poreFluidSaturationFraction * detail::computeReactiveSoluteSaturationActivity(unit);
-        const double arrheniusExponent =
-            std::clamp((-quartzCementationActivationEnergyJoulesPerMole / universalGasConstantJoulesPerMoleKelvin) *
-                           ((1.0 / horizonTemperature) - (1.0 / quartzCementationReferenceTemperatureKelvin)),
-                       -40.0, 20.0);
-        const double cementationRate = quartzCementationReferenceRatePerSecond * std::exp(arrheniusExponent) *
-                                       (1.0 + reactiveSoluteCementationAccelerationGain * soluteActivity);
+        const double cementation = std::clamp(static_cast<double>(initialCementationFloat), 0.0, 1.0);
         const double remainingUncemented = std::max(0.0, 1.0 - cementation);
-        const double cementationAdvance = remainingUncemented * (-std::expm1(-cementationRate * durationSeconds));
-        double updatedCementation = std::clamp(cementation + cementationAdvance, 0.0, 1.0);
-        const auto precipitation =
-            detail::precipitateReactivePoreSolutesDuringCementation(unit, cementationAdvance, remainingUncemented);
-        output.precipitatedCarbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter +=
-            precipitation.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter;
-        output.precipitatedSilicaMassPerAreaKilogramsPerSquareMeter +=
-            precipitation.silicaMassPerAreaKilogramsPerSquareMeter;
-        output.precipitatedEvaporiteMassPerAreaKilogramsPerSquareMeter +=
-            precipitation.evaporiteMassPerAreaKilogramsPerSquareMeter;
-        const bool precipitatedAnySolid = precipitation.precipitatedAnySolid;
+        double updatedCementation = cementation;
+        bool precipitatedAnySolid = false;
+        if (remainingUncemented > 0.0) {
+            const double soluteActivity =
+                preProperties.poreFluidSaturationFraction * detail::computeReactiveSoluteSaturationActivity(unit);
+            const double arrheniusExponent =
+                std::clamp((-quartzCementationActivationEnergyJoulesPerMole / universalGasConstantJoulesPerMoleKelvin) *
+                               ((1.0 / horizonTemperature) - (1.0 / quartzCementationReferenceTemperatureKelvin)),
+                           -40.0, 20.0);
+            const double cementationRate = quartzCementationReferenceRatePerSecond * std::exp(arrheniusExponent) *
+                                           (1.0 + reactiveSoluteCementationAccelerationGain * soluteActivity);
+            const double cementationAdvance = remainingUncemented * (-std::expm1(-cementationRate * durationSeconds));
+            updatedCementation = std::clamp(cementation + cementationAdvance, 0.0, 1.0);
+            const auto precipitation =
+                detail::precipitateReactivePoreSolutesDuringCementation(unit, cementationAdvance, remainingUncemented);
+            output.precipitatedCarbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter +=
+                precipitation.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter;
+            output.precipitatedSilicaMassPerAreaKilogramsPerSquareMeter +=
+                precipitation.silicaMassPerAreaKilogramsPerSquareMeter;
+            output.precipitatedEvaporiteMassPerAreaKilogramsPerSquareMeter +=
+                precipitation.evaporiteMassPerAreaKilogramsPerSquareMeter;
+            precipitatedAnySolid = precipitation.precipitatedAnySolid;
+        }
 
         // 2. Mechanical burial compaction (Sclater & Christie 1980) coupled with cementation pore occlusion.
-        double initialPorosity = 0.0;
-        double decayPerMeter = crystallineCompactionDecayPerMeter;
-        computeLithologyCompactionParameters(unit, initialPorosity, decayPerMeter);
-        const double equilibriumPorosity =
-            std::clamp(initialPorosity * std::exp(-decayPerMeter * std::max(0.0, overburdenDepthMeters)) *
-                           (1.0 - maximumCementationPorosityReductionFraction * updatedCementation),
-                       0.0, static_cast<double>(maximumStratigraphicPorosityFraction));
-        double updatedPorosity = static_cast<double>(unit.porosityFraction);
-        if (updatedPorosity > equilibriumPorosity) {
-            updatedPorosity = std::max(equilibriumPorosity, updatedPorosity - (updatedPorosity - equilibriumPorosity) *
-                                                                                  compactionRelaxation);
+        double updatedPorosity = static_cast<double>(initialPorosityFloat);
+        if (updatedPorosity > 0.0) {
+            double initialPorosity = 0.0;
+            double decayPerMeter = crystallineCompactionDecayPerMeter;
+            computeLithologyCompactionParameters(unit, initialPorosity, decayPerMeter);
+            const double equilibriumPorosity =
+                std::clamp(initialPorosity * std::exp(-decayPerMeter * std::max(0.0, overburdenDepthMeters)) *
+                               (1.0 - maximumCementationPorosityReductionFraction * updatedCementation),
+                           0.0, static_cast<double>(maximumStratigraphicPorosityFraction));
+            if (updatedPorosity > equilibriumPorosity) {
+                updatedPorosity =
+                    std::max(equilibriumPorosity,
+                             updatedPorosity - (updatedPorosity - equilibriumPorosity) * compactionRelaxation);
+            }
         }
 
         // 3. Greenschist-facies metamorphic recrystallization: shrinks clastic sub-partitions back to crystalline rock
         //    without changing total (mafic + felsic) silicate mass, closing residual porosity.
-        if (horizonTemperature > metamorphicRecrystallizationOnsetTemperatureKelvin) {
+        const bool recrystallized = horizonTemperature > metamorphicRecrystallizationOnsetTemperatureKelvin;
+        if (recrystallized) {
             const double thermalDrive =
                 std::clamp((horizonTemperature - metamorphicRecrystallizationOnsetTemperatureKelvin) / 150.0, 0.0, 4.0);
             const double survival =
@@ -141,20 +159,13 @@ SingleColumnDiagenesisOutput evolveSingleColumnStratigraphyDiagenesis(
         if (updatedPorosity < 1.0e-5 && isPureCrystallineSilicateOrIronUnit(unit)) {
             updatedPorosity = 0.0;
         }
-        unit.porosityFraction = static_cast<float>(
+        const float nextPorosityFloat = static_cast<float>(
             std::clamp(updatedPorosity, 0.0, static_cast<double>(maximumStratigraphicPorosityFraction)));
-        unit.cementationFraction = static_cast<float>(std::clamp(updatedCementation, 0.0, 1.0));
+        const float nextCementationFloat = static_cast<float>(std::clamp(updatedCementation, 0.0, 1.0));
+        unit.porosityFraction = nextPorosityFloat;
+        unit.cementationFraction = nextCementationFloat;
 
         // 4. Conservative upward pore-fluid & dissolved-solute dewatering expulsion against compacted pore capacity.
-        const double solidVolume = precipitatedAnySolid
-                                       ? evaluateHorizonMassAndThickness(unit).solidGrainVolumePerAreaMeters
-                                       : preProperties.solidGrainVolumePerAreaMeters;
-        const double postPorosity = std::clamp(static_cast<double>(unit.porosityFraction), 0.0,
-                                               static_cast<double>(maximumStratigraphicPorosityFraction));
-        const double postBaseBulkThickness =
-            solidVolume > 0.0 ? (solidVolume / std::max(1.0 - postPorosity, 0.05)) : 0.0;
-        const double poreCapacity =
-            std::max(0.0, postBaseBulkThickness - solidVolume) * poreFluidReferenceDensityKilogramsPerCubicMeter;
         const double currentFluid = std::max(0.0, unit.poreFluidMassPerAreaKilogramsPerSquareMeter);
         const double totalAvailableFluid = currentFluid + risingPoreFluidPerArea;
         const double totalCarbonateSolute =
@@ -164,24 +175,62 @@ SingleColumnDiagenesisOutput evolveSingleColumnStratigraphyDiagenesis(
             risingSilicaIronSoluteMass;
         const double totalHaliteSolute =
             std::max(0.0, unit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter) + risingHaliteSoluteMass;
-        const auto partition =
-            partitionPoreFluidAndSolutesByRetainedFluid(totalAvailableFluid, totalCarbonateSolute, totalSilicaSolute,
-                                                        totalHaliteSolute, std::min(totalAvailableFluid, poreCapacity));
-        risingPoreFluidPerArea = partition.releasedPoreFluidMassPerAreaKilogramsPerSquareMeter;
-        risingCarbonateSoluteMass = partition.releasedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter;
-        risingSilicaIronSoluteMass = partition.releasedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter;
-        risingHaliteSoluteMass = partition.releasedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter;
-        unit.poreFluidMassPerAreaKilogramsPerSquareMeter =
-            partition.retainedPoreFluidMassPerAreaKilogramsPerSquareMeter;
-        unit.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter =
-            partition.retainedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter;
-        unit.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter =
-            partition.retainedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter;
-        unit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter =
-            partition.retainedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter;
-        syncStratigraphicUnitSoluteFractionsFromMasses(unit);
-        clampStratigraphicHorizonUnitInPlace(unit);
-        writeStratigraphicHorizonUnit(state, columnIndex, unitIndex, unit);
+
+        bool fluidOrSoluteChanged = false;
+        if (totalAvailableFluid > 0.0 || totalCarbonateSolute > 0.0 || totalSilicaSolute > 0.0 ||
+            totalHaliteSolute > 0.0) {
+            const double solidVolume = precipitatedAnySolid
+                                           ? evaluateHorizonMassAndThickness(unit).solidGrainVolumePerAreaMeters
+                                           : preProperties.solidGrainVolumePerAreaMeters;
+            const double postPorosity = static_cast<double>(nextPorosityFloat);
+            const double postBaseBulkThickness =
+                solidVolume > 0.0 ? (solidVolume / std::max(1.0 - postPorosity, 0.05)) : 0.0;
+            const double poreCapacity =
+                std::max(0.0, postBaseBulkThickness - solidVolume) * poreFluidReferenceDensityKilogramsPerCubicMeter;
+            const auto partition = partitionPoreFluidAndSolutesByRetainedFluid(
+                totalAvailableFluid, totalCarbonateSolute, totalSilicaSolute, totalHaliteSolute,
+                std::min(totalAvailableFluid, poreCapacity));
+            risingPoreFluidPerArea = partition.releasedPoreFluidMassPerAreaKilogramsPerSquareMeter;
+            risingCarbonateSoluteMass = partition.releasedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter;
+            risingSilicaIronSoluteMass = partition.releasedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter;
+            risingHaliteSoluteMass = partition.releasedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter;
+            unit.poreFluidMassPerAreaKilogramsPerSquareMeter =
+                partition.retainedPoreFluidMassPerAreaKilogramsPerSquareMeter;
+            unit.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter =
+                partition.retainedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter;
+            unit.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter =
+                partition.retainedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter;
+            unit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter =
+                partition.retainedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter;
+            fluidOrSoluteChanged =
+                (unit.poreFluidMassPerAreaKilogramsPerSquareMeter != initialPoreFluid) ||
+                (unit.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter != initialCarbonateSolute) ||
+                (unit.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter != initialSilicaSolute) ||
+                (unit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter != initialHaliteSolute);
+        }
+
+        if (precipitatedAnySolid || recrystallized) {
+            clampStratigraphicHorizonUnitInPlace(unit);
+            writeStratigraphicHorizonUnit(state, columnIndex, unitIndex, unit);
+        } else {
+            auto& layer = state.layers[unitIndex];
+            if (nextPorosityFloat != initialPorosityFloat) {
+                layer.porosityFraction[columnIndex] = nextPorosityFloat;
+            }
+            if (nextCementationFloat != initialCementationFloat) {
+                layer.cementationFraction[columnIndex] = nextCementationFloat;
+            }
+            if (fluidOrSoluteChanged) {
+                layer.poreFluidMassPerAreaKilogramsPerSquareMeter[columnIndex] =
+                    unit.poreFluidMassPerAreaKilogramsPerSquareMeter;
+                layer.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex] =
+                    unit.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter;
+                layer.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex] =
+                    unit.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter;
+                layer.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex] =
+                    unit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter;
+            }
+        }
     }
 
     output.expelledPoreFluidMassPerAreaKilogramsPerSquareMeter = risingPoreFluidPerArea;

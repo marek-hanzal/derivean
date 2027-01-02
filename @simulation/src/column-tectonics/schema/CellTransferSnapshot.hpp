@@ -25,6 +25,7 @@ struct alignas(64) CellTransferSnapshot {
     double felsicMassKilograms = 0.0;
     double surfaceIronMassKilograms = 0.0;
     std::uint8_t activeLithologyMask = 0U;
+    std::uint8_t activeStratigraphyConstituentMask = 0x3FU;
 };
 
 } // namespace derivean::simulation::columnTectonics

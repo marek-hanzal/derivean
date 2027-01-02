@@ -51,6 +51,18 @@ struct ColumnFlexureEvolutionWorkspace {
         scratchMemory::borrowPooledVector(downwardDeflectionMeters, minimumColumnCapacity);
         scratchMemory::borrowPooledVector(rawFlexuralOffsetMeters, minimumColumnCapacity);
         scratchMemory::borrowPooledVector(cellHasTrenchLoad, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(solverWorkspace.bendingWeightNewtonsPerMeter, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(solverWorkspace.foundationStiffnessNewtonsPerMeter, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(solverWorkspace.inverseDiagonal, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(solverWorkspace.residual, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(solverWorkspace.preconditioned, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(solverWorkspace.search, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(solverWorkspace.bendingMoment, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(solverWorkspace.action, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(solverWorkspace.helmholtzIntermediate, minimumColumnCapacity);
+        solverWorkspace.helmholtzWorkspace.borrowScratchBuffersFromPool(minimumColumnCapacity, 0U);
+        scratchMemory::borrowPooledVector(trenchLoadWorkspace.stencilVisitStamp, minimumColumnCapacity);
+        trenchLoadWorkspace.currentStencilVisitStamp = 0U;
     }
 
     void returnScratchBuffersToPool() noexcept {
@@ -68,6 +80,18 @@ struct ColumnFlexureEvolutionWorkspace {
         scratchMemory::returnPooledVector(downwardDeflectionMeters);
         scratchMemory::returnPooledVector(rawFlexuralOffsetMeters);
         scratchMemory::returnPooledVector(cellHasTrenchLoad);
+        scratchMemory::returnPooledVector(solverWorkspace.bendingWeightNewtonsPerMeter);
+        scratchMemory::returnPooledVector(solverWorkspace.foundationStiffnessNewtonsPerMeter);
+        scratchMemory::returnPooledVector(solverWorkspace.inverseDiagonal);
+        scratchMemory::returnPooledVector(solverWorkspace.residual);
+        scratchMemory::returnPooledVector(solverWorkspace.preconditioned);
+        scratchMemory::returnPooledVector(solverWorkspace.search);
+        scratchMemory::returnPooledVector(solverWorkspace.bendingMoment);
+        scratchMemory::returnPooledVector(solverWorkspace.action);
+        scratchMemory::returnPooledVector(solverWorkspace.helmholtzIntermediate);
+        solverWorkspace.helmholtzWorkspace.returnScratchBuffersToPool();
+        scratchMemory::returnPooledVector(trenchLoadWorkspace.stencilVisitStamp);
+        trenchLoadWorkspace.currentStencilVisitStamp = 0U;
     }
 
     void resize(std::uint32_t cellCount, std::size_t chunkCount) {

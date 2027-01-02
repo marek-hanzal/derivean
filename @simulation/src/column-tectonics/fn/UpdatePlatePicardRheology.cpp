@@ -1,5 +1,5 @@
 // Cohesive per-iteration visco-plastic Picard edge rheology with safeguarded Anderson Acceleration AA(4) and
-// deterministic chunked Gram reductions (409 lines).
+// deterministic chunked Gram reductions (424 lines).
 #include "column-tectonics/fn/PlateVelocitySolverStages.hpp"
 
 #include "column-tectonics/fn/PlateAndersonAcceleration.hpp"
@@ -93,6 +93,19 @@ PlatePicardEdgeUpdateSummary evaluateAndUpdatePlatePicardRheology(
     std::uint8_t* edgeFlagsBuffer = workspace.andersonEdgeFlags.data();
     double* previousIterateLog = workspace.andersonPreviousIterateLog.data();
     double* previousResidualLog = workspace.andersonPreviousResidualLog.data();
+    double* newestDeltaIterateBuffer =
+        runAndersonExtrapolation ? workspace.andersonDeltaIterates[newestSlot].data() : nullptr;
+    double* newestDeltaResidualBuffer =
+        runAndersonExtrapolation ? workspace.andersonDeltaResiduals[newestSlot].data() : nullptr;
+    std::array<const double*, historyCapacity> activeDeltaIteratePointers{};
+    std::array<const double*, historyCapacity> activeDeltaResidualPointers{};
+    if (runAndersonExtrapolation) {
+        for (std::size_t slotIndex = 0U; slotIndex < candidateHistoryCount; ++slotIndex) {
+            const std::size_t slot = activeSlots[slotIndex];
+            activeDeltaIteratePointers[slotIndex] = workspace.andersonDeltaIterates[slot].data();
+            activeDeltaResidualPointers[slotIndex] = workspace.andersonDeltaResiduals[slot].data();
+        }
+    }
 
     planetColumns::dispatchDeterministicChunks(
         edgeCount, adaptiveEdgeChunkSize, workQueue,
@@ -182,23 +195,26 @@ PlatePicardEdgeUpdateSummary evaluateAndUpdatePlatePicardRheology(
                             (stabilizationUpdate.weightsAdjusted ? edgeFlagStabilizationWeightsAdjusted : 0U));
                         const double newestDeltaIterate = currentLogViscosity - previousIterateLog[edgeIndex];
                         const double newestDeltaResidual = residualLog - previousResidualLog[edgeIndex];
-                        workspace.andersonDeltaIterates[newestSlot][edgeIndex] = newestDeltaIterate;
-                        workspace.andersonDeltaResiduals[newestSlot][edgeIndex] = newestDeltaResidual;
+                        newestDeltaIterateBuffer[edgeIndex] = newestDeltaIterate;
+                        newestDeltaResidualBuffer[edgeIndex] = newestDeltaResidual;
                         // Exclude clamped yield-kink edges with zero iterate movement so non-differentiable kinks
                         // never hijack the 4x4 Anderson Gram least-squares system.
                         if (std::abs(newestDeltaIterate) > 1.0e-6) {
+                            std::array<double, historyCapacity> edgeDeltaResiduals{};
+                            for (std::size_t slotIndex = 0U; slotIndex < candidateHistoryCount; ++slotIndex) {
+                                edgeDeltaResiduals[slotIndex] = activeDeltaResidualPointers[slotIndex][edgeIndex];
+                            }
                             std::size_t upperCursor = 0U;
                             const std::size_t rightHandSideBase =
                                 (candidateHistoryCount * (candidateHistoryCount + 1U)) / 2U;
                             for (std::size_t row = 0U; row < candidateHistoryCount; ++row) {
-                                const double deltaRow = workspace.andersonDeltaResiduals[activeSlots[row]][edgeIndex];
+                                const double deltaRow = edgeDeltaResiduals[row];
                                 if (deltaRow == 0.0) {
                                     upperCursor += (candidateHistoryCount - row);
                                     continue;
                                 }
                                 for (std::size_t column = row; column < candidateHistoryCount; ++column) {
-                                    const double deltaColumn =
-                                        workspace.andersonDeltaResiduals[activeSlots[column]][edgeIndex];
+                                    const double deltaColumn = edgeDeltaResiduals[column];
                                     if (deltaColumn != 0.0) {
                                         world::accumulate(localGramSums[upperCursor], deltaRow * deltaColumn);
                                     }
@@ -341,10 +357,9 @@ PlatePicardEdgeUpdateSummary evaluateAndUpdatePlatePicardRheology(
                             double combinedIterateShift = 0.0;
                             double combinedResidual = residualLog;
                             for (std::size_t slotIndex = 0U; slotIndex < candidateHistoryCount; ++slotIndex) {
-                                const std::size_t slot = activeSlots[slotIndex];
                                 const double weight = extrapolation.weights[slotIndex];
-                                combinedIterateShift -= weight * workspace.andersonDeltaIterates[slot][edgeIndex];
-                                combinedResidual -= weight * workspace.andersonDeltaResiduals[slot][edgeIndex];
+                                combinedIterateShift -= weight * activeDeltaIteratePointers[slotIndex][edgeIndex];
+                                combinedResidual -= weight * activeDeltaResidualPointers[slotIndex][edgeIndex];
                             }
                             const double andersonStep = combinedIterateShift + edgeAitkenWeight * combinedResidual;
                             const bool localTwoCycleSignFlip = (residualLog * edgeState.previousResidualLog) < 0.0;

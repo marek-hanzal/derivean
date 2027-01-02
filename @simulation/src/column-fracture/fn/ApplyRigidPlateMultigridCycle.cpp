@@ -1,3 +1,6 @@
+// Cohesive 3-DOF rigid-plate algebraic multigrid K-cycle preconditioner driver (273 lines; see docs/credits.md: Notay
+// & Vassilevski 2008; Baker et al. 2011): executes chunk-local symmetric Gauss-Seidel fine/L0 smoothers and 6-vector
+// FPCG dot fusion.
 #include "column-fracture/fn/RigidPlateMultigrid.hpp"
 
 #include "column-fracture/fn/MembraneSolverOperators.hpp"
@@ -16,8 +19,6 @@
 namespace derivean::simulation::columnFracture {
 namespace {
 
-constexpr double fineSmootherDampingFactor = detail::rigidPlateFineSmootherDampingFactor;
-constexpr double coarseJacobiDampingFactor = detail::rigidPlateCoarseJacobiDampingFactor;
 constexpr std::size_t krylovCycleMaximumDepth = 1U;
 
 void runCoarseRigidPlateCycle(std::size_t levelIndex, const RigidPlateMultigridHierarchy& hierarchy,
@@ -44,21 +45,22 @@ void runCoarseRigidPlateCycle(std::size_t levelIndex, const RigidPlateMultigridH
     }
 
     // Smoother choice depends strictly on aggregateCount (never on workQueue) for exact 1T == NT bitwise parity.
-    const bool useParallelBlockJacobi = level.aggregateCount >= detail::rigidPlateParallelAggregateThreshold;
-    if (useParallelBlockJacobi) {
+    const bool useChunkParallelGaussSeidel = level.aggregateCount >= detail::rigidPlateParallelAggregateThreshold;
+    const std::uint32_t forwardGaussSeidelChunkSize =
+        useChunkParallelGaussSeidel ? detail::computeDeterministicAggregateChunkSize(level.aggregateCount) : 0U;
+    if (useChunkParallelGaussSeidel) {
         if (!preSmoothAlreadyComputed) {
-            detail::smoothBlock3x3JacobiPre(level, rightHandSideData, solutionInOut.data(), coarseJacobiDampingFactor,
-                                            workQueue);
+            detail::smoothBlock3x3ChunkGaussSeidelPre(level, rightHandSideData, solutionInOut.data(), workQueue);
         }
     } else {
         detail::smoothBlock3x3SerialGaussSeidel(level, rightHandSideData, solutionInOut.data(), false, true);
     }
 
-    // Fused residual & restriction to levelIndex + 1 (eliminates coarse Ax write/read traffic and one queue barrier).
+    // Fused residual & restriction to levelIndex + 1 (eliminates coarse Ax write/read traffic and diagonal multiplies).
     const RigidPlateMultigridLevel& nextLevel = hierarchy.coarseLevels[levelIndex + 1U];
     double* nextRightHandSide = workspace.levelRightHandSides[levelIndex + 1U].data();
     detail::restrictCoarseResidualToNextLevel(level, nextLevel.aggregateCount, rightHandSideData, solutionInOut.data(),
-                                              nextRightHandSide, workQueue, !useParallelBlockJacobi);
+                                              nextRightHandSide, workQueue, true, forwardGaussSeidelChunkSize);
 
     auto& nextSolutionVector = workspace.levelSolutions[levelIndex + 1U];
     const std::size_t nextDimension = static_cast<std::size_t>(nextLevel.aggregateCount) * 3U;
@@ -93,9 +95,9 @@ void runCoarseRigidPlateCycle(std::size_t levelIndex, const RigidPlateMultigridH
         return;
     }
 
-    if (useParallelBlockJacobi) {
-        detail::smoothBlock3x3JacobiPost(level, rightHandSideData, coarseJacobiDampingFactor, solutionInOut,
-                                         workspace.levelSmootherScratch[levelIndex], workQueue);
+    if (useChunkParallelGaussSeidel) {
+        detail::smoothBlock3x3ChunkGaussSeidelPost(level, rightHandSideData, solutionInOut,
+                                                   workspace.levelSmootherScratch[levelIndex], workQueue);
     } else {
         detail::smoothBlock3x3SerialGaussSeidel(level, rightHandSideData, solutionInOut.data(), true, false);
     }
@@ -115,7 +117,6 @@ void applyRigidPlateMultigridPreconditioner(const MembraneSolverWorkspace& membr
     const highway::FixedTag<double, 2> doublePairTag;
 
     const std::uint32_t cellCount = hierarchy.fineCellCount;
-    const auto* inverseDiagonals = membraneWorkspace.inverseBlocks.data();
     const auto* residualData = residual.data();
     auto* smoothedData = workspace.fineSmoothedSolution.data();
 
@@ -123,15 +124,9 @@ void applyRigidPlateMultigridPreconditioner(const MembraneSolverWorkspace& membr
         detail::dispatchCellChunks(
             cellCount, workQueue, [&](std::size_t, std::uint32_t beginCell, std::uint32_t endCell) noexcept {
                 for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
-                    const auto& inverse = inverseDiagonals[cellIndex];
-                    const double residualEast = residualData[cellIndex].east;
-                    const double residualNorth = residualData[cellIndex].north;
-                    smoothedData[cellIndex] = TangentVector2D{
-                        .east = fineSmootherDampingFactor *
-                                (inverse.eastEast * residualEast + inverse.eastNorth * residualNorth),
-                        .north = fineSmootherDampingFactor *
-                                 (inverse.eastNorth * residualEast + inverse.northNorth * residualNorth),
-                    };
+                    detail::relaxFineChunkForwardGaussSeidelNode(membraneWorkspace, beginCell, cellIndex,
+                                                                 residualData[cellIndex].east,
+                                                                 residualData[cellIndex].north, smoothedData);
                 }
             });
     }
@@ -141,18 +136,19 @@ void applyRigidPlateMultigridPreconditioner(const MembraneSolverWorkspace& membr
     auto& firstLevelSolution = workspace.levelSolutions.front();
     const auto& firstLevel = hierarchy.coarseLevels.front();
     const bool hasMultipleCoarseLevels = hierarchy.coarseLevels.size() > 1U;
-    const bool useParallelFirstLevelJacobi = firstLevel.aggregateCount >= detail::rigidPlateParallelAggregateThreshold;
-    const bool fuseFirstLevelJacobiPre = hasMultipleCoarseLevels && useParallelFirstLevelJacobi;
+    const bool useChunkParallelFirstLevelGaussSeidel =
+        firstLevel.aggregateCount >= detail::rigidPlateParallelAggregateThreshold;
+    const bool fuseFirstLevelForwardGaussSeidel = hasMultipleCoarseLevels && useChunkParallelFirstLevelGaussSeidel;
     detail::restrictFineResidualToFirstLevel(
         membraneWorkspace, hierarchy, residualData, smoothedData, firstLevelRightHandSide,
-        fuseFirstLevelJacobiPre ? firstLevelSolution.data() : nullptr, coarseJacobiDampingFactor, workQueue);
+        fuseFirstLevelForwardGaussSeidel ? firstLevelSolution.data() : nullptr, workQueue);
 
     runCoarseRigidPlateCycle(0U, hierarchy, firstLevelRightHandSide, firstLevelSolution, workspace, workQueue,
-                             fuseFirstLevelJacobiPre, hasMultipleCoarseLevels);
+                             fuseFirstLevelForwardGaussSeidel, hasMultipleCoarseLevels);
 
     if (hasMultipleCoarseLevels) {
         detail::smoothFirstLevelPostAndProlongateToFine(membraneWorkspace, hierarchy, firstLevelRightHandSide,
-                                                        coarseJacobiDampingFactor, useParallelFirstLevelJacobi,
+                                                        useChunkParallelFirstLevelGaussSeidel,
                                                         firstLevelSolution.data(), smoothedData, workQueue);
     } else {
         const double* eulerVectors = firstLevelSolution.data();
@@ -178,6 +174,79 @@ void applyRigidPlateMultigridPreconditioner(const MembraneSolverWorkspace& membr
         (projectionCount > 0U) && (chunkProjectionSumsOut.size() >= projectionCount * expectedChunkCount);
     detail::dispatchCellChunks(
         cellCount, workQueue, [&](std::size_t chunkIndex, std::uint32_t beginCell, std::uint32_t endCell) noexcept {
+            const auto evaluatePreconditionedPair = [&](std::uint32_t cellIndex) noexcept {
+                return detail::relaxFineChunkBackwardGaussSeidelNodePair(membraneWorkspace, endCell, cellIndex,
+                                                                         residualData, smoothedData, outputData);
+            };
+
+            if (!accumulateProjections) {
+                for (std::uint32_t cellIndex = endCell; cellIndex-- > beginCell;) {
+                    static_cast<void>(evaluatePreconditionedPair(cellIndex));
+                }
+                return;
+            }
+
+            if (projectionCount == RigidPlateMultigridWorkspace::flexibleKrylovHistoryCapacity) {
+                const TangentVector2D* action0 = projectionActions[0U];
+                const TangentVector2D* action1 = projectionActions[1U];
+                const TangentVector2D* action2 = projectionActions[2U];
+                const TangentVector2D* action3 = projectionActions[3U];
+                const TangentVector2D* action4 = projectionActions[4U];
+                const TangentVector2D* action5 = projectionActions[5U];
+                auto sum0 = highway::Zero(doublePairTag);
+                auto error0 = highway::Zero(doublePairTag);
+                auto sum1 = highway::Zero(doublePairTag);
+                auto error1 = highway::Zero(doublePairTag);
+                auto sum2 = highway::Zero(doublePairTag);
+                auto error2 = highway::Zero(doublePairTag);
+                auto sum3 = highway::Zero(doublePairTag);
+                auto error3 = highway::Zero(doublePairTag);
+                auto sum4 = highway::Zero(doublePairTag);
+                auto error4 = highway::Zero(doublePairTag);
+                auto sum5 = highway::Zero(doublePairTag);
+                auto error5 = highway::Zero(doublePairTag);
+                for (std::uint32_t cellIndex = endCell; cellIndex-- > beginCell;) {
+                    const auto preconditionedPair = evaluatePreconditionedPair(cellIndex);
+                    detail::accumulateSimdTwoSumPair(
+                        doublePairTag,
+                        highway::Mul(preconditionedPair, highway::LoadU(doublePairTag, &action0[cellIndex].east)), sum0,
+                        error0);
+                    detail::accumulateSimdTwoSumPair(
+                        doublePairTag,
+                        highway::Mul(preconditionedPair, highway::LoadU(doublePairTag, &action1[cellIndex].east)), sum1,
+                        error1);
+                    detail::accumulateSimdTwoSumPair(
+                        doublePairTag,
+                        highway::Mul(preconditionedPair, highway::LoadU(doublePairTag, &action2[cellIndex].east)), sum2,
+                        error2);
+                    detail::accumulateSimdTwoSumPair(
+                        doublePairTag,
+                        highway::Mul(preconditionedPair, highway::LoadU(doublePairTag, &action3[cellIndex].east)), sum3,
+                        error3);
+                    detail::accumulateSimdTwoSumPair(
+                        doublePairTag,
+                        highway::Mul(preconditionedPair, highway::LoadU(doublePairTag, &action4[cellIndex].east)), sum4,
+                        error4);
+                    detail::accumulateSimdTwoSumPair(
+                        doublePairTag,
+                        highway::Mul(preconditionedPair, highway::LoadU(doublePairTag, &action5[cellIndex].east)), sum5,
+                        error5);
+                }
+                chunkProjectionSumsOut[0U * expectedChunkCount + chunkIndex] =
+                    detail::reduceSimdTwoSumPair(doublePairTag, sum0, error0);
+                chunkProjectionSumsOut[1U * expectedChunkCount + chunkIndex] =
+                    detail::reduceSimdTwoSumPair(doublePairTag, sum1, error1);
+                chunkProjectionSumsOut[2U * expectedChunkCount + chunkIndex] =
+                    detail::reduceSimdTwoSumPair(doublePairTag, sum2, error2);
+                chunkProjectionSumsOut[3U * expectedChunkCount + chunkIndex] =
+                    detail::reduceSimdTwoSumPair(doublePairTag, sum3, error3);
+                chunkProjectionSumsOut[4U * expectedChunkCount + chunkIndex] =
+                    detail::reduceSimdTwoSumPair(doublePairTag, sum4, error4);
+                chunkProjectionSumsOut[5U * expectedChunkCount + chunkIndex] =
+                    detail::reduceSimdTwoSumPair(doublePairTag, sum5, error5);
+                return;
+            }
+
             using PairVector = decltype(highway::Zero(doublePairTag));
             std::array<PairVector, RigidPlateMultigridWorkspace::flexibleKrylovHistoryCapacity> projectionSums{};
             std::array<PairVector, RigidPlateMultigridWorkspace::flexibleKrylovHistoryCapacity> projectionErrors{};
@@ -185,36 +254,18 @@ void applyRigidPlateMultigridPreconditioner(const MembraneSolverWorkspace& membr
                 projectionSums[historyIndex] = highway::Zero(doublePairTag);
                 projectionErrors[historyIndex] = highway::Zero(doublePairTag);
             }
-            for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
-                double actionEast = 0.0;
-                double actionNorth = 0.0;
-                detail::computeFineTangentAction(membraneWorkspace, smoothedData, cellIndex, actionEast, actionNorth);
-                const double residualEast = residualData[cellIndex].east - actionEast;
-                const double residualNorth = residualData[cellIndex].north - actionNorth;
-                const auto& inverse = inverseDiagonals[cellIndex];
-                const double preconditionedComponents[2] = {
-                    smoothedData[cellIndex].east + fineSmootherDampingFactor * (inverse.eastEast * residualEast +
-                                                                                inverse.eastNorth * residualNorth),
-                    smoothedData[cellIndex].north + fineSmootherDampingFactor * (inverse.eastNorth * residualEast +
-                                                                                 inverse.northNorth * residualNorth),
-                };
-                const auto preconditionedPair = highway::LoadU(doublePairTag, preconditionedComponents);
-                highway::StoreU(preconditionedPair, doublePairTag, &outputData[cellIndex].east);
-                if (accumulateProjections) {
-                    for (std::size_t historyIndex = 0U; historyIndex < projectionCount; ++historyIndex) {
-                        const auto actionPair =
-                            highway::LoadU(doublePairTag, &projectionActions[historyIndex][cellIndex].east);
-                        detail::accumulateSimdTwoSumPair(doublePairTag, highway::Mul(preconditionedPair, actionPair),
-                                                         projectionSums[historyIndex], projectionErrors[historyIndex]);
-                    }
+            for (std::uint32_t cellIndex = endCell; cellIndex-- > beginCell;) {
+                const auto preconditionedPair = evaluatePreconditionedPair(cellIndex);
+                for (std::size_t historyIndex = 0U; historyIndex < projectionCount; ++historyIndex) {
+                    const auto actionPair =
+                        highway::LoadU(doublePairTag, &projectionActions[historyIndex][cellIndex].east);
+                    detail::accumulateSimdTwoSumPair(doublePairTag, highway::Mul(preconditionedPair, actionPair),
+                                                     projectionSums[historyIndex], projectionErrors[historyIndex]);
                 }
             }
-            if (accumulateProjections) {
-                for (std::size_t historyIndex = 0U; historyIndex < projectionCount; ++historyIndex) {
-                    chunkProjectionSumsOut[historyIndex * expectedChunkCount + chunkIndex] =
-                        detail::reduceSimdTwoSumPair(doublePairTag, projectionSums[historyIndex],
-                                                     projectionErrors[historyIndex]);
-                }
+            for (std::size_t historyIndex = 0U; historyIndex < projectionCount; ++historyIndex) {
+                chunkProjectionSumsOut[historyIndex * expectedChunkCount + chunkIndex] = detail::reduceSimdTwoSumPair(
+                    doublePairTag, projectionSums[historyIndex], projectionErrors[historyIndex]);
             }
         });
 }

@@ -9,6 +9,7 @@
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
 #include <cmath>
 #include <cstddef>
@@ -25,7 +26,7 @@ void CrustalAdvectionWorkspace::resize(std::uint32_t cellCount, std::size_t edge
         edgeRawTransfers.resize(edgeCount);
         edgeSubductionSinks.resize(edgeCount);
     }
-    if (cellSnapshots.size() != cellCount) {
+    if (cellSnapshots.size() != cellCount || cellLowerCrustExcessMeters.size() != cellCount) {
         cellAdvectionScalars.resize(cellCount);
         cellAdvectionGradients.resize(cellCount);
         cellHasActiveSpreading.resize(cellCount);
@@ -73,6 +74,7 @@ void advectAndDifferentiateCrustalColumnsWithWorkspace(
     const std::size_t edgeChunkSize = planetColumns::chooseDeterministicEdgeChunkSize(edgeCount);
     const std::size_t cellChunkCount = planetColumns::computeDeterministicChunkCount(cellCount, cellChunkSize);
     const std::size_t edgeChunkCount = planetColumns::computeDeterministicChunkCount(edgeCount, edgeChunkSize);
+    scratchMemory::ScopedPooledWorkspace<CrustalAdvectionWorkspace> pooledWorkspace(workspace, cellCount, edgeCount);
     workspace.resize(cellCount, edgeCount, cellChunkCount, edgeChunkCount);
     const auto compactGeometry = planetColumns::acquireCompactColumnGridGeometry(grid);
 

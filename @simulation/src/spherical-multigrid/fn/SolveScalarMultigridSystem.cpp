@@ -1,6 +1,8 @@
 #include "spherical-multigrid/fn/SolveScalarMultigridSystem.hpp"
 
 #include "matter/fn/MaterialTotals.hpp"
+#include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 #include "spherical-multigrid/fn/BuildScalarMultigrid.hpp"
 #include "spherical-multigrid/fn/ScalarConjugateGradientKernelsInternal.hpp"
 #include "spherical-multigrid/fn/SmoothScalarMultigridLevel.hpp"
@@ -59,15 +61,18 @@ std::uint32_t solveScalarMultigridConjugateGradient(const ScalarMatrixView& matr
         return 0U;
     }
 
-    workspaceInOut.residual.resize(count);
-    workspaceInOut.preconditioned.resize(count);
-    workspaceInOut.searchDirection.resize(count);
-    workspaceInOut.matrixProduct.resize(count);
-
-    auto& residual = workspaceInOut.residual;
-    auto& preconditioned = workspaceInOut.preconditioned;
-    auto& searchDirection = workspaceInOut.searchDirection;
-    auto& matrixProduct = workspaceInOut.matrixProduct;
+    scratchMemory::ScopedPooledVector<double> residualScratch(count);
+    scratchMemory::ScopedPooledVector<double> preconditionedScratch(count);
+    scratchMemory::ScopedPooledVector<double> searchDirectionScratch(count);
+    scratchMemory::ScopedPooledVector<double> matrixProductScratch(count);
+    auto& residual = residualScratch.get();
+    auto& preconditioned = preconditionedScratch.get();
+    auto& searchDirection = searchDirectionScratch.get();
+    auto& matrixProduct = matrixProductScratch.get();
+    residual.resize(count);
+    preconditioned.resize(count);
+    searchDirection.resize(count);
+    matrixProduct.resize(count);
     auto& dotScratch = workspaceInOut.chunkDotSums;
 
     const double* rightHandSideData = rightHandSide.data();
@@ -116,11 +121,16 @@ std::uint32_t solveScalarMultigridConjugateGradient(const ScalarMatrixView& matr
         workspaceInOut.multigridHierarchy.reset();
     }
 
+    thread_local scratchMemory::ManagedThreadLocalScratch<ScalarMultigridWorkspace> sharedMultigridWorkspaceScratch{};
+    ScalarMultigridWorkspace& sharedMultigridWorkspace = sharedMultigridWorkspaceScratch.get();
+    scratchMemory::ScopedPooledWorkspace<ScalarMultigridWorkspace> pooledMultigridWorkspace(sharedMultigridWorkspace,
+                                                                                            count);
+
     const auto applyPreconditionerAndDot = [&](std::span<const double> input, std::span<double> output) -> double {
         if (workspaceInOut.multigridHierarchy) {
             return detail::applyScalarMultigridPreconditionerAndDotProduct(
-                matrixView, *workspaceInOut.multigridHierarchy, input, output, workspaceInOut.multigridWorkspace,
-                dotScratch, workQueue);
+                matrixView, *workspaceInOut.multigridHierarchy, input, output, sharedMultigridWorkspace, dotScratch,
+                workQueue);
         }
         const double* diagonals = matrixView.diagonalEntries.data();
         const double* inputData = input.data();

@@ -1,4 +1,4 @@
-// Cohesive coupled visco-plastic Picard + Anderson AA(4) thin-viscous-sheet plate velocity solver loop (256 lines).
+// Cohesive coupled visco-plastic Picard + Anderson AA(4) thin-viscous-sheet plate velocity solver loop (258 lines).
 #include "column-tectonics/fn/SolvePlateVelocity.hpp"
 
 #include "column-fracture/fn/MatrixFreeMembraneSolver.hpp"
@@ -8,6 +8,7 @@
 #include "column-tectonics/fn/PlateVelocitySolverStages.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -42,6 +43,7 @@ void solveThinViscousSheetPlateVelocityInto(const planetColumns::PlanetColumns& 
     core::WorkQueue* const linearSolverWorkQueue = (cellCount >= 4096U) ? workQueue : nullptr;
 
     PlateVelocityWorkspace& workspace = detail::acquireThreadLocalPlateVelocityWorkspace();
+    scratchMemory::ScopedPooledWorkspace<PlateVelocityWorkspace> pooledWorkspace(workspace, cellCount, edgeCount);
     const PlateDrivingForcePreparation drivingForcePreparation = detail::preparePlateDrivingForcesAndWarmStart(
         columns, adaptiveCellChunkSize, cellChunkCount, workspace, workQueue, elapsedSeconds);
     detail::evaluateStaticPlateEdgeRheology(columns, drivingForcePreparation.dryYieldStiffeningMultiplier,

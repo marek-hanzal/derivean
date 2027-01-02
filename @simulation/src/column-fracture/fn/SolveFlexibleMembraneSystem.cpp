@@ -1,7 +1,11 @@
+// Cohesive truncated Flexible Preconditioned Conjugate Gradient FPCG(6) membrane solver (256 lines; see
+// docs/credits.md: Notay 2000; Baker et al. 2011): pairs the rigid-plate K-cycle preconditioner with Google Highway
+// SIMD TwoSum inner products.
 #include "column-fracture/fn/MembraneSolverOperators.hpp"
 
 #include "column-fracture/fn/RigidPlateMultigrid.hpp"
 #include "column-fracture/fn/RigidPlateMultigridInternal.hpp"
+#include "column-fracture/fn/RigidPlateMultigridSmoothers.hpp"
 
 #include <hwy/highway.h>
 
@@ -15,21 +19,18 @@ namespace derivean::simulation::columnFracture::detail {
 namespace {
 
 template <class DoublePairTag, class DoublePairVector>
-inline void storeResidualPreSmoothAndAccumulateTwoSum(std::uint32_t cellIndex, DoublePairTag doublePairTag,
-                                                      DoublePairVector residualPair, double residualEast,
-                                                      double residualNorth, const SymmetricBlock2x2* inverseDiagonals,
-                                                      TangentVector2D* residualData, TangentVector2D* fineSmoothedData,
+inline void storeResidualPreSmoothAndAccumulateTwoSum(const MembraneSolverWorkspace& workspace, std::uint32_t beginCell,
+                                                      std::uint32_t cellIndex, DoublePairTag doublePairTag,
+                                                      DoublePairVector residualPair, TangentVector2D* residualData,
+                                                      TangentVector2D* fineSmoothedData,
                                                       DoublePairVector& residualSumInOut,
                                                       DoublePairVector& residualErrorInOut) noexcept {
     namespace highway = hwy::HWY_NAMESPACE;
     highway::StoreU(residualPair, doublePairTag, &residualData[cellIndex].east);
-    const auto& inverse = inverseDiagonals[cellIndex];
-    fineSmoothedData[cellIndex] = TangentVector2D{
-        .east =
-            rigidPlateFineSmootherDampingFactor * (inverse.eastEast * residualEast + inverse.eastNorth * residualNorth),
-        .north = rigidPlateFineSmootherDampingFactor *
-                 (inverse.eastNorth * residualEast + inverse.northNorth * residualNorth),
-    };
+    const double residualEast = highway::ExtractLane(residualPair, 0);
+    const double residualNorth = highway::ExtractLane(residualPair, 1);
+    relaxFineChunkForwardGaussSeidelNode(workspace, beginCell, cellIndex, residualEast, residualNorth,
+                                         fineSmoothedData);
     accumulateSimdTwoSumPair(doublePairTag, highway::Mul(residualPair, residualPair), residualSumInOut,
                              residualErrorInOut);
 }
@@ -60,7 +61,6 @@ MembraneSolveReport solveFlexibleMembraneWithRigidPlateMultigrid(
     }
     multigridWorkspace.chunkProjectionScratch.resize(historyCapacity * chunkCount);
 
-    const auto* inverseDiagonals = workspace.inverseBlocks.data();
     const auto* actionData = workspace.action.data();
     auto* solutionData = workspace.solution.data();
     auto* residualData = workspace.residual.data();
@@ -76,11 +76,8 @@ MembraneSolveReport solveFlexibleMembraneWithRigidPlateMultigrid(
             for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
                 const auto residualPair = highway::Sub(highway::LoadU(doublePairTag, &residualData[cellIndex].east),
                                                        highway::LoadU(doublePairTag, &actionData[cellIndex].east));
-                alignas(16) double residualComponents[2] = {};
-                highway::StoreU(residualPair, doublePairTag, residualComponents);
-                storeResidualPreSmoothAndAccumulateTwoSum(cellIndex, doublePairTag, residualPair, residualComponents[0],
-                                                          residualComponents[1], inverseDiagonals, residualData,
-                                                          fineSmoothedData, sumPair, errorPair);
+                storeResidualPreSmoothAndAccumulateTwoSum(workspace, beginCell, cellIndex, doublePairTag, residualPair,
+                                                          residualData, fineSmoothedData, sumPair, errorPair);
             }
             workspace.chunkResidualSums[chunkIndex] = reduceSimdTwoSumPair(doublePairTag, sumPair, errorPair);
         });
@@ -134,19 +131,53 @@ MembraneSolveReport solveFlexibleMembraneWithRigidPlateMultigrid(
             cellCount, workQueue, [&](std::size_t chunkIndex, std::uint32_t beginCell, std::uint32_t endCell) noexcept {
                 auto numeratorSum = highway::Zero(doublePairTag);
                 auto numeratorError = highway::Zero(doublePairTag);
-                for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
-                    auto directionPair = highway::LoadU(doublePairTag, &preconditionedData[cellIndex].east);
-                    for (std::size_t historyIndex = 0U; historyIndex < historyCount; ++historyIndex) {
-                        const auto priorPair =
-                            highway::LoadU(doublePairTag, &historyDirectionPointers[historyIndex][cellIndex].east);
-                        directionPair =
-                            highway::NegMulAdd(highway::Set(doublePairTag, orthogonalizationWeights[historyIndex]),
-                                               priorPair, directionPair);
+                if (historyCount == historyCapacity) {
+                    const TangentVector2D* direction0 = historyDirectionPointers[0U];
+                    const TangentVector2D* direction1 = historyDirectionPointers[1U];
+                    const TangentVector2D* direction2 = historyDirectionPointers[2U];
+                    const TangentVector2D* direction3 = historyDirectionPointers[3U];
+                    const TangentVector2D* direction4 = historyDirectionPointers[4U];
+                    const TangentVector2D* direction5 = historyDirectionPointers[5U];
+                    const auto weight0 = highway::Set(doublePairTag, orthogonalizationWeights[0U]);
+                    const auto weight1 = highway::Set(doublePairTag, orthogonalizationWeights[1U]);
+                    const auto weight2 = highway::Set(doublePairTag, orthogonalizationWeights[2U]);
+                    const auto weight3 = highway::Set(doublePairTag, orthogonalizationWeights[3U]);
+                    const auto weight4 = highway::Set(doublePairTag, orthogonalizationWeights[4U]);
+                    const auto weight5 = highway::Set(doublePairTag, orthogonalizationWeights[5U]);
+                    for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+                        auto directionPair = highway::LoadU(doublePairTag, &preconditionedData[cellIndex].east);
+                        directionPair = highway::NegMulAdd(
+                            weight0, highway::LoadU(doublePairTag, &direction0[cellIndex].east), directionPair);
+                        directionPair = highway::NegMulAdd(
+                            weight1, highway::LoadU(doublePairTag, &direction1[cellIndex].east), directionPair);
+                        directionPair = highway::NegMulAdd(
+                            weight2, highway::LoadU(doublePairTag, &direction2[cellIndex].east), directionPair);
+                        directionPair = highway::NegMulAdd(
+                            weight3, highway::LoadU(doublePairTag, &direction3[cellIndex].east), directionPair);
+                        directionPair = highway::NegMulAdd(
+                            weight4, highway::LoadU(doublePairTag, &direction4[cellIndex].east), directionPair);
+                        directionPair = highway::NegMulAdd(
+                            weight5, highway::LoadU(doublePairTag, &direction5[cellIndex].east), directionPair);
+                        highway::StoreU(directionPair, doublePairTag, &searchDirectionData[cellIndex].east);
+                        const auto residualPair = highway::LoadU(doublePairTag, &residualData[cellIndex].east);
+                        accumulateSimdTwoSumPair(doublePairTag, highway::Mul(directionPair, residualPair), numeratorSum,
+                                                 numeratorError);
                     }
-                    highway::StoreU(directionPair, doublePairTag, &searchDirectionData[cellIndex].east);
-                    const auto residualPair = highway::LoadU(doublePairTag, &residualData[cellIndex].east);
-                    accumulateSimdTwoSumPair(doublePairTag, highway::Mul(directionPair, residualPair), numeratorSum,
-                                             numeratorError);
+                } else {
+                    for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+                        auto directionPair = highway::LoadU(doublePairTag, &preconditionedData[cellIndex].east);
+                        for (std::size_t historyIndex = 0U; historyIndex < historyCount; ++historyIndex) {
+                            const auto priorPair =
+                                highway::LoadU(doublePairTag, &historyDirectionPointers[historyIndex][cellIndex].east);
+                            directionPair =
+                                highway::NegMulAdd(highway::Set(doublePairTag, orthogonalizationWeights[historyIndex]),
+                                                   priorPair, directionPair);
+                        }
+                        highway::StoreU(directionPair, doublePairTag, &searchDirectionData[cellIndex].east);
+                        const auto residualPair = highway::LoadU(doublePairTag, &residualData[cellIndex].east);
+                        accumulateSimdTwoSumPair(doublePairTag, highway::Mul(directionPair, residualPair), numeratorSum,
+                                                 numeratorError);
+                    }
                 }
                 workspace.chunkRhoSums[chunkIndex] = reduceSimdTwoSumPair(doublePairTag, numeratorSum, numeratorError);
             });
@@ -192,11 +223,9 @@ MembraneSolveReport solveFlexibleMembraneWithRigidPlateMultigrid(
                     const auto updatedResidual =
                         highway::NegMulAdd(stepVector, highway::LoadU(doublePairTag, &searchActionData[cellIndex].east),
                                            highway::LoadU(doublePairTag, &residualData[cellIndex].east));
-                    alignas(16) double residualComponents[2] = {};
-                    highway::StoreU(updatedResidual, doublePairTag, residualComponents);
-                    storeResidualPreSmoothAndAccumulateTwoSum(
-                        cellIndex, doublePairTag, updatedResidual, residualComponents[0], residualComponents[1],
-                        inverseDiagonals, residualData, fineSmoothedData, residualSum, residualError);
+                    storeResidualPreSmoothAndAccumulateTwoSum(workspace, beginCell, cellIndex, doublePairTag,
+                                                              updatedResidual, residualData, fineSmoothedData,
+                                                              residualSum, residualError);
                 }
                 workspace.chunkResidualSums[chunkIndex] =
                     reduceSimdTwoSumPair(doublePairTag, residualSum, residualError);

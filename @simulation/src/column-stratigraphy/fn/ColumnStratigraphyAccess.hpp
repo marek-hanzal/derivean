@@ -21,11 +21,6 @@ inline void resizeStratigraphicHorizonLayer(StratigraphicHorizonLayer& layer, st
     layer.surfaceIronMassPerAreaKilogramsPerSquareMeter.assign(columnCount, 0.0);
 
     layer.poreFluidMassPerAreaKilogramsPerSquareMeter.assign(columnCount, 0.0);
-    // Authoritative dissolved solute masses in double precision carry exact speciation; keep legacy float fraction
-    // vectors unallocated (derived on demand in readStratigraphicHorizonUnit) to save ~12 B/cell/layer (~31.5 MB @ L6).
-    layer.dissolvedCarbonateSoluteFraction.clear();
-    layer.dissolvedSilicaAndIronSoluteFraction.clear();
-    layer.dissolvedHaliteSaltsSoluteFraction.clear();
     layer.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter.assign(columnCount, 0.0);
     layer.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter.assign(columnCount, 0.0);
     layer.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter.assign(columnCount, 0.0);
@@ -114,13 +109,7 @@ inline void reserveAdditionalStratigraphySlots(ColumnStratigraphyState& state,
     float carbonateFraction = 0.0F;
     float silicaFraction = 0.0F;
     float haliteFraction = 0.0F;
-    if (columnIndex < layer.dissolvedCarbonateSoluteFraction.size() &&
-        columnIndex < layer.dissolvedSilicaAndIronSoluteFraction.size() &&
-        columnIndex < layer.dissolvedHaliteSaltsSoluteFraction.size()) {
-        carbonateFraction = layer.dissolvedCarbonateSoluteFraction[columnIndex];
-        silicaFraction = layer.dissolvedSilicaAndIronSoluteFraction[columnIndex];
-        haliteFraction = layer.dissolvedHaliteSaltsSoluteFraction[columnIndex];
-    } else if (poreFluid > 0.0) {
+    if (poreFluid > 0.0) {
         const double totalSolution = poreFluid + carbonateSolute + silicaSolute + haliteSolute;
         if (totalSolution > 0.0) {
             carbonateFraction = static_cast<float>(carbonateSolute / totalSolution);

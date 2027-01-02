@@ -1,4 +1,4 @@
-// Cohesive pointer-stable paged history channel template (283 lines): lock-free published reads, O(1) candidate
+// Cohesive pointer-stable paged history channel template (285 lines): lock-free published reads, O(1) candidate
 // rollback, O(log pages) binary seek, and consumer cursors. Non-trivial lifecycle members live out-of-class
 // (non-inline) so extern template declarations suppress redundant instantiations across translation units.
 #pragma once
@@ -208,8 +208,10 @@ template <typename Record, std::size_t RecordsPerPage>
 PagedHistoryChannel<Record, RecordsPerPage>& PagedHistoryChannel<Record, RecordsPerPage>::operator=(
     const PagedHistoryChannel& other) {
     if (this != &other) {
-        PagedHistoryChannel copy(other);
-        *this = std::move(copy);
+        storage_ = other.storage_;
+        publishedCount_.store(other.publishedCount_.load(std::memory_order_acquire), std::memory_order_release);
+        maximumRecordCount_ = other.maximumRecordCount_;
+        candidateActive_ = other.candidateActive_;
     }
     return *this;
 }

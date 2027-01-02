@@ -7,6 +7,7 @@
 #include "column-hydrosphere/fn/SpatialSurfaceWaterBalance.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -43,6 +44,8 @@ std::expected<void, std::string> relevelHydrostaticSurfaceBasins(planetColumns::
     // 1. Build routing bedrock elevations (unloading local Airy water depression when coupled Airy isostasy is active
     //    and adding Archimedes flotation height on grounded continental ice sheets).
     auto& routingWorkspace = detail::acquireThreadLocalHydrosphereRoutingWorkspace();
+    scratchMemory::ScopedPooledWorkspace<detail::HydrosphereRoutingWorkspace> pooledRoutingWorkspace(routingWorkspace,
+                                                                                                     cellCount);
     auto& routingBedrockElevations = routingWorkspace.unloadedBedrockElevations;
     buildBasinRoutingBedrockElevations(columns, routingBedrockElevations, applyCoupledWaterLoadIsostasy, workQueue);
 

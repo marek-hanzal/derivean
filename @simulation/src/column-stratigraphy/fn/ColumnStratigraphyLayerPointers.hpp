@@ -35,26 +35,32 @@ struct StratigraphicLayerReadPointers {
     const float* brittleDamageFraction = nullptr;
 };
 
+template <typename LayerType, typename PointerBundleType>
+inline void assignCoreStratigraphicLayerPointers(LayerType& layer, PointerBundleType& pointers) noexcept {
+    pointers.maficMassPerArea = layer.maficSilicateMassPerAreaKilogramsPerSquareMeter.data();
+    pointers.felsicMassPerArea = layer.felsicSilicateMassPerAreaKilogramsPerSquareMeter.data();
+    pointers.coarseClasticMassPerArea = layer.coarseClasticMassPerAreaKilogramsPerSquareMeter.data();
+    pointers.fineClasticMassPerArea = layer.fineClasticMassPerAreaKilogramsPerSquareMeter.data();
+    pointers.carbonateCarbonDioxideMassPerArea = layer.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter.data();
+    pointers.evaporiteMassPerArea = layer.evaporiteMassPerAreaKilogramsPerSquareMeter.data();
+    pointers.surfaceIronMassPerArea = layer.surfaceIronMassPerAreaKilogramsPerSquareMeter.data();
+    pointers.poreFluidMassPerArea = layer.poreFluidMassPerAreaKilogramsPerSquareMeter.data();
+    pointers.dissolvedCarbonateSoluteMassPerArea =
+        layer.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter.data();
+    pointers.dissolvedSilicaAndIronSoluteMassPerArea =
+        layer.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter.data();
+    pointers.dissolvedHaliteSaltsSoluteMassPerArea =
+        layer.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter.data();
+    pointers.porosityFraction = layer.porosityFraction.data();
+    pointers.cementationFraction = layer.cementationFraction.data();
+    pointers.brittleDamageFraction = layer.brittleDamageFraction.data();
+}
+
 [[nodiscard]] inline StratigraphicLayerReadPointers buildLayerReadPointers(
     const StratigraphicHorizonLayer& layer) noexcept {
-    return StratigraphicLayerReadPointers{
-        .maficMassPerArea = layer.maficSilicateMassPerAreaKilogramsPerSquareMeter.data(),
-        .felsicMassPerArea = layer.felsicSilicateMassPerAreaKilogramsPerSquareMeter.data(),
-        .coarseClasticMassPerArea = layer.coarseClasticMassPerAreaKilogramsPerSquareMeter.data(),
-        .fineClasticMassPerArea = layer.fineClasticMassPerAreaKilogramsPerSquareMeter.data(),
-        .carbonateCarbonDioxideMassPerArea = layer.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter.data(),
-        .evaporiteMassPerArea = layer.evaporiteMassPerAreaKilogramsPerSquareMeter.data(),
-        .surfaceIronMassPerArea = layer.surfaceIronMassPerAreaKilogramsPerSquareMeter.data(),
-        .poreFluidMassPerArea = layer.poreFluidMassPerAreaKilogramsPerSquareMeter.data(),
-        .dissolvedCarbonateSoluteMassPerArea = layer.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter.data(),
-        .dissolvedSilicaAndIronSoluteMassPerArea =
-            layer.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter.data(),
-        .dissolvedHaliteSaltsSoluteMassPerArea =
-            layer.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter.data(),
-        .porosityFraction = layer.porosityFraction.data(),
-        .cementationFraction = layer.cementationFraction.data(),
-        .brittleDamageFraction = layer.brittleDamageFraction.data(),
-    };
+    StratigraphicLayerReadPointers pointers{};
+    assignCoreStratigraphicLayerPointers(layer, pointers);
+    return pointers;
 }
 
 [[nodiscard]] inline bool tryEvaluateSingleUnitPureCrystallineSummary(

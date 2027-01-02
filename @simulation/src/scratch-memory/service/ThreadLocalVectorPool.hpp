@@ -3,6 +3,7 @@
 #include "scratch-memory/schema/CacheLineAlignedAllocator.hpp"
 #include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
 
+#include <array>
 #include <cstddef>
 #include <memory>
 #include <utility>
@@ -16,22 +17,22 @@ template <typename ElementType, typename AllocatorType = std::allocator<ElementT
 class ThreadLocalTypedVectorPool final {
   public:
     using VectorType = std::vector<ElementType, AllocatorType>;
-    static constexpr std::size_t maximumRetainedBufferCount = 64U;
+    static constexpr std::size_t maximumRetainedBufferCount = 96U;
 
     [[nodiscard]] VectorType acquire(std::size_t minimumCapacity = 0U) noexcept {
-        if (availableBuffers_.empty()) {
+        if (availableCount_ == 0U) {
             return {};
         }
-        std::size_t chosenIndex = availableBuffers_.size() - 1U;
+        std::size_t chosenIndex = availableCount_ - 1U;
         if (minimumCapacity > 0U) {
-            std::size_t bestFittingIndex = availableBuffers_.size();
+            std::size_t bestFittingIndex = availableCount_;
             std::size_t bestFittingCapacity = 0U;
             std::size_t largestIndex = 0U;
             std::size_t largestCapacity = availableBuffers_[0U].capacity();
-            for (std::size_t index = 0U; index < availableBuffers_.size(); ++index) {
+            for (std::size_t index = 0U; index < availableCount_; ++index) {
                 const std::size_t capacity = availableBuffers_[index].capacity();
                 if (capacity >= minimumCapacity &&
-                    (bestFittingIndex == availableBuffers_.size() || capacity < bestFittingCapacity)) {
+                    (bestFittingIndex == availableCount_ || capacity < bestFittingCapacity)) {
                     bestFittingIndex = index;
                     bestFittingCapacity = capacity;
                 }
@@ -40,13 +41,15 @@ class ThreadLocalTypedVectorPool final {
                     largestCapacity = capacity;
                 }
             }
-            chosenIndex = (bestFittingIndex < availableBuffers_.size()) ? bestFittingIndex : largestIndex;
+            chosenIndex = (bestFittingIndex < availableCount_) ? bestFittingIndex : largestIndex;
         }
         VectorType acquired = std::move(availableBuffers_[chosenIndex]);
-        if (chosenIndex + 1U < availableBuffers_.size()) {
-            availableBuffers_[chosenIndex] = std::move(availableBuffers_.back());
+        const std::size_t lastIndex = availableCount_ - 1U;
+        if (chosenIndex < lastIndex) {
+            availableBuffers_[chosenIndex] = std::move(availableBuffers_[lastIndex]);
         }
-        availableBuffers_.pop_back();
+        availableBuffers_[lastIndex] = VectorType{};
+        --availableCount_;
         acquired.clear();
         return acquired;
     }
@@ -56,22 +59,21 @@ class ThreadLocalTypedVectorPool final {
             return;
         }
         returnedBuffer.clear();
-        if (availableBuffers_.size() >= maximumRetainedBufferCount) {
+        if (availableCount_ >= maximumRetainedBufferCount) {
             return;
         }
-        try {
-            availableBuffers_.push_back(std::move(returnedBuffer));
-        } catch (...) {
-            // Drop the buffer cleanly if free-list metadata growth ever fails.
-        }
+        availableBuffers_[availableCount_++] = std::move(returnedBuffer);
     }
 
     friend void swap(ThreadLocalTypedVectorPool& left, ThreadLocalTypedVectorPool& right) noexcept {
-        left.availableBuffers_.swap(right.availableBuffers_);
+        using std::swap;
+        swap(left.availableBuffers_, right.availableBuffers_);
+        swap(left.availableCount_, right.availableCount_);
     }
 
   private:
-    std::vector<VectorType> availableBuffers_{};
+    std::array<VectorType, maximumRetainedBufferCount> availableBuffers_{};
+    std::size_t availableCount_ = 0U;
 };
 
 template <typename ElementType, typename AllocatorType = std::allocator<ElementType>>

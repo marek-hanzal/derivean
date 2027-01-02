@@ -1,5 +1,6 @@
-// Cohesive loop-fused 2-pass Google Highway SIMD Airy/Pratt column isostasy solver (274 lines; see docs/credits.md:
-// Google Highway): eliminates Pass 1 via anchor mantle temperature and fuses buoyancy and flexure elevation updates.
+// Cohesive loop-fused 2-pass Google Highway SIMD Airy/Pratt column isostasy solver (280 lines; see docs/credits.md:
+// Google Highway): eliminates Pass 1 via anchor mantle temperature, vectorizes cratonic keel softplus in registers,
+// and fuses buoyancy and flexure elevation updates.
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 
 #include "matter/fn/MaterialTotals.hpp"
@@ -8,6 +9,7 @@
 #include "planet-columns/fn/HighwayCompensatedReduction.hpp"
 #include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 
+#include <hwy/contrib/math/math-inl.h>
 #include <hwy/highway.h>
 
 #include <algorithm>
@@ -99,11 +101,11 @@ void computeColumnIsostasyInternal(PlanetColumns& columns, core::WorkQueue* work
                 const auto plumeExpansionVector = highway::Set(doubleTag, plumeExpansionFactor);
                 const auto anchorMantleTemperatureVector = highway::Set(doubleTag, anchorMantleTemperatureKelvin);
                 const auto keelDensityRatioVector = highway::Set(doubleTag, keelDensityRatio);
+                const auto softplusScaleFactorVector = highway::Set(doubleTag, 0.05);
+                const auto softplusUpperLimitVector = highway::Set(doubleTag, 30.0);
+                const auto softplusLowerLimitVector = highway::Set(doubleTag, -30.0);
                 HighwayCompensatedAccumulator solidAngleAccumulator(doubleTag);
                 HighwayCompensatedAccumulator weightedElevationAccumulator(doubleTag);
-                alignas(64) double laneSubMohoSubsidence[16]{};
-                alignas(64) double laneRawKeelUplift[16]{};
-                alignas(64) double laneNetSubMohoSubsidence[16]{};
 
                 for (; columnIndex + laneCount <= endIndex; columnIndex += laneCount) {
                     const auto areaVector =
@@ -162,17 +164,21 @@ void computeColumnIsostasyInternal(PlanetColumns& columns, core::WorkQueue* work
                     const auto needsSoftplusMask = highway::And(highway::Gt(subMohoThermalSubsidence, zeroVector),
                                                                 highway::Gt(rawKeelUplift, zeroVector));
                     if (!highway::AllFalse(doubleTag, needsSoftplusMask)) {
-                        highway::Store(subMohoThermalSubsidence, doubleTag, laneSubMohoSubsidence);
-                        highway::Store(rawKeelUplift, doubleTag, laneRawKeelUplift);
-                        for (std::size_t lane = 0U; lane < laneCount; ++lane) {
-                            const double subMohoValue = laneSubMohoSubsidence[lane];
-                            const double keelUpliftValue = laneRawKeelUplift[lane];
-                            laneNetSubMohoSubsidence[lane] =
-                                (subMohoValue > 0.0 && keelUpliftValue > 0.0)
-                                    ? smoothExcessAboveThreshold(subMohoValue, keelUpliftValue, 0.05 * subMohoValue)
-                                    : subMohoValue;
-                        }
-                        netSubMohoSubsidence = highway::Load(doubleTag, laneNetSubMohoSubsidence);
+                        const auto transitionScale = highway::Mul(softplusScaleFactorVector, subMohoThermalSubsidence);
+                        const auto safeTransitionScale =
+                            highway::IfThenElse(needsSoftplusMask, transitionScale, oneVector);
+                        const auto difference = highway::Sub(subMohoThermalSubsidence, rawKeelUplift);
+                        const auto scaled = highway::Div(difference, safeTransitionScale);
+                        const auto clampedScaled =
+                            highway::Clamp(scaled, softplusLowerLimitVector, softplusUpperLimitVector);
+                        const auto softplusValue = highway::Mul(
+                            transitionScale, highway::Log1p(doubleTag, highway::Exp(doubleTag, clampedScaled)));
+                        const auto smoothExcess =
+                            highway::IfThenElse(highway::Gt(scaled, softplusUpperLimitVector), difference,
+                                                highway::IfThenElse(highway::Lt(scaled, softplusLowerLimitVector),
+                                                                    zeroVector, softplusValue));
+                        netSubMohoSubsidence =
+                            highway::IfThenElse(needsSoftplusMask, smoothExcess, subMohoThermalSubsidence);
                     }
 
                     const auto netTotalThermalSubsidence = highway::Add(crustalThermalSubsidence, netSubMohoSubsidence);

@@ -50,15 +50,6 @@ bool isValidColumnStratigraphyAtIndex(const PlanetColumns& columns, std::size_t 
         const double carbonateSolute = layer.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex];
         const double silicaSolute = layer.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex];
         const double haliteSolute = layer.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex];
-        const bool hasFloatSoluteFractions = columnIndex < layer.dissolvedCarbonateSoluteFraction.size() &&
-                                             columnIndex < layer.dissolvedSilicaAndIronSoluteFraction.size() &&
-                                             columnIndex < layer.dissolvedHaliteSaltsSoluteFraction.size();
-        const float carbonateFraction =
-            hasFloatSoluteFractions ? layer.dissolvedCarbonateSoluteFraction[columnIndex] : 0.0F;
-        const float silicaFraction =
-            hasFloatSoluteFractions ? layer.dissolvedSilicaAndIronSoluteFraction[columnIndex] : 0.0F;
-        const float haliteFraction =
-            hasFloatSoluteFractions ? layer.dissolvedHaliteSaltsSoluteFraction[columnIndex] : 0.0F;
         const float porosity = layer.porosityFraction[columnIndex];
         const float cementation = layer.cementationFraction[columnIndex];
 
@@ -67,8 +58,6 @@ bool isValidColumnStratigraphyAtIndex(const PlanetColumns& columns, std::size_t 
             !std::isfinite(evaporite) || evaporite < 0.0 || !std::isfinite(iron) || iron < 0.0 ||
             !std::isfinite(poreFluid) || poreFluid < 0.0 || !std::isfinite(carbonateSolute) || carbonateSolute < 0.0 ||
             !std::isfinite(silicaSolute) || silicaSolute < 0.0 || !std::isfinite(haliteSolute) || haliteSolute < 0.0 ||
-            !std::isfinite(carbonateFraction) || carbonateFraction < 0.0F || !std::isfinite(silicaFraction) ||
-            silicaFraction < 0.0F || !std::isfinite(haliteFraction) || haliteFraction < 0.0F ||
             !std::isfinite(porosity) || porosity < 0.0F ||
             porosity > columnStratigraphy::maximumStratigraphicPorosityFraction + 1.0e-5F ||
             !std::isfinite(cementation) || cementation < 0.0F || cementation > 1.0F ||
@@ -78,7 +67,7 @@ bool isValidColumnStratigraphyAtIndex(const PlanetColumns& columns, std::size_t 
 
         const double totalSoluteMass = carbonateSolute + silicaSolute + haliteSolute;
         if (!(poreFluid > 0.0)) {
-            if (totalSoluteMass > 0.0 || carbonateFraction > 0.0F || silicaFraction > 0.0F || haliteFraction > 0.0F) {
+            if (totalSoluteMass > 0.0) {
                 return false;
             }
         } else {
@@ -87,19 +76,10 @@ bool isValidColumnStratigraphyAtIndex(const PlanetColumns& columns, std::size_t 
             const double exactSilicaFraction = silicaSolute / totalSolution;
             const double exactHaliteFraction = haliteSolute / totalSolution;
             const double exactTotalSoluteFraction = totalSoluteMass / totalSolution;
-            const double floatTotalSoluteFraction = static_cast<double>(carbonateFraction) +
-                                                    static_cast<double>(silicaFraction) +
-                                                    static_cast<double>(haliteFraction);
             if (exactCarbonateFraction > carbonateCap + soluteFractionTolerance ||
                 exactSilicaFraction > silicaCap + soluteFractionTolerance ||
                 exactHaliteFraction > haliteCap + soluteFractionTolerance || exactTotalSoluteFraction >= 1.0 ||
                 exactTotalSoluteFraction >
-                    columnStratigraphy::maximumTotalPoreSoluteSolutionMassFraction + soluteFractionTolerance ||
-                static_cast<double>(carbonateFraction) > carbonateCap + soluteFractionTolerance ||
-                static_cast<double>(silicaFraction) > silicaCap + soluteFractionTolerance ||
-                static_cast<double>(haliteFraction) > haliteCap + soluteFractionTolerance ||
-                floatTotalSoluteFraction >= 1.0 ||
-                floatTotalSoluteFraction >
                     columnStratigraphy::maximumTotalPoreSoluteSolutionMassFraction + soluteFractionTolerance) {
                 return false;
             }

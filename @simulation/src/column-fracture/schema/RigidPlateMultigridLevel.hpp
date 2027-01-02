@@ -15,6 +15,7 @@ struct RigidPlateMultigridLevel {
     std::vector<SymmetricBlock3x3Double> diagonalBlocks;
     std::vector<SymmetricBlock3x3Double> inverseDiagonalBlocks;
     std::vector<std::uint32_t> rowOffsets;
+    std::vector<std::uint32_t> upperTriangleOffsets;
     std::vector<std::uint32_t> neighborAggregates;
     std::vector<SymmetricBlock3x3Double> offDiagonalBlocks;
     std::vector<std::uint32_t> parentAggregateByChild;

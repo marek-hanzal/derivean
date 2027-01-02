@@ -13,15 +13,11 @@ class WorkQueue;
 
 namespace derivean::simulation::sphericalMultigrid {
 
-// Reusable scratch workspace and cached multigrid hierarchy for multi-iteration active-set scalar PCG solves.
+// Cached multigrid hierarchy for scalar PCG solves (Krylov and multigrid scratch vectors are shared per thread via
+// ThreadLocalTypedVectorPool so multi-slot Helmholtz cache banks never retain duplicate scratch buffers).
 struct ScalarConjugateGradientWorkspace {
-    std::vector<double> residual;
-    std::vector<double> preconditioned;
-    std::vector<double> searchDirection;
-    std::vector<double> matrixProduct;
     std::vector<double> chunkDotSums;
     std::optional<ScalarMultigridHierarchy> multigridHierarchy;
-    ScalarMultigridWorkspace multigridWorkspace;
 };
 
 // Updates searchDirectionInOut = preconditionedResidual + directionScale * searchDirectionInOut using Highway SIMD.

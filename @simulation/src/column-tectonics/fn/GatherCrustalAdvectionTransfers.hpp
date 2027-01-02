@@ -1,4 +1,4 @@
-// Cohesive finite-volume crustal advection transfer accumulator (344 lines): couples Pass-1 tectonic rock/surface
+// Cohesive finite-volume crustal advection transfer accumulator (346 lines): couples Pass-1 tectonic rock/surface
 // advection and trench offscraping/core-iron subduction with Pass-2 Bird (1991) lower-crustal Poiseuille flow and
 // intensive relaxed-crust material-derivative advection in one owner so edge conservation signs stay provably matched.
 #pragma once
@@ -171,6 +171,7 @@ inline CellAdvectionTransferTotals gatherCellCrustalAdvectionTransfersInline(
                             .volatileAndCarbonateFractionOfDonor =
                                 donorSilicate > 0.0 ? (movedSilicateMass / donorSilicate) : 0.0,
                             .accreteOntoTopAsOffscrapedVeneer = false,
+                            .donorConstituentMask = neighborSnapshot.activeStratigraphyConstituentMask,
                     };
                 }
                 totals.mantleDeltaKilograms -= movedCrustMass;
@@ -284,6 +285,7 @@ inline CellAdvectionTransferTotals gatherCellCrustalAdvectionTransfersInline(
                                         .volatileAndCarbonateFractionOfDonor =
                                             donorSilicate > 0.0 ? (offscrapedVeneerFelsic / donorSilicate) : 0.0,
                                         .accreteOntoTopAsOffscrapedVeneer = true,
+                                        .donorConstituentMask = neighborSnapshot.activeStratigraphyConstituentMask,
                                 };
                             }
                             if (globalActiveLithologyMask != 0U && neighborSnapshot.activeLithologyMask != 0U) {

@@ -6,6 +6,7 @@
 #include "planet-run/fn/RunControllerTransitions.hpp"
 #include "planet-run/schema/PlanetModel.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
+#include "scratch-memory/fn/ReleaseSimulationScratchMemory.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -32,6 +33,20 @@ std::expected<PlanetGenerationReport, std::string> generatePlanetArchive(const P
                                         ? request.workerThreadCount
                                         : planetRun::detail::computeDeepTimeWorkerThreadCount();
     core::WorkQueue workQueue{workerCount, qualityOfService};
+
+    struct ScopedSimulationScratchReleaser {
+        core::WorkQueue* queue = nullptr;
+
+        ~ScopedSimulationScratchReleaser() noexcept {
+            try {
+                simulation::scratchMemory::releaseSimulationScratchMemory(queue);
+            } catch (...) {
+                return;
+            }
+        }
+    };
+
+    const ScopedSimulationScratchReleaser scratchReleaser{&workQueue};
 
     auto initialized = planetRun::PlanetModel::initialize(request.configuration, 1U, cancellation, workQueue);
     if (!initialized) {

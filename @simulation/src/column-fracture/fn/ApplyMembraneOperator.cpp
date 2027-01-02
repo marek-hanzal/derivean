@@ -19,19 +19,19 @@ double applyCompactTangentOperatorAndDot(const world::voronoiSphere::VoronoiSphe
     const auto* inputPointer = input.data();
     auto* outputPointer = output.data();
 
-    dispatchCellChunks(cellCount, workQueue,
-                       [&](std::size_t chunkIndex, std::uint32_t begin, std::uint32_t end) noexcept {
-                           world::CompensatedSum localDot{};
-                           for (std::uint32_t cellIndex = begin; cellIndex < end; ++cellIndex) {
-                               const auto selfVector = inputPointer[cellIndex];
-                               double forceEast = 0.0;
-                               double forceNorth = 0.0;
-                               computeFineTangentAction(workspace, inputPointer, cellIndex, forceEast, forceNorth);
-                               outputPointer[cellIndex] = TangentVector2D{.east = forceEast, .north = forceNorth};
-                               world::accumulate(localDot, selfVector.east * forceEast + selfVector.north * forceNorth);
-                           }
-                           chunkSums[chunkIndex] = world::combined(localDot);
-                       });
+    dispatchCellChunks(
+        cellCount, workQueue, [&](std::size_t chunkIndex, std::uint32_t begin, std::uint32_t end) noexcept {
+            namespace highway = hwy::HWY_NAMESPACE;
+            const highway::FixedTag<double, 2> doublePairTag;
+            world::CompensatedSum localDot{};
+            for (std::uint32_t cellIndex = begin; cellIndex < end; ++cellIndex) {
+                const auto selfPair = highway::LoadU(doublePairTag, &inputPointer[cellIndex].east);
+                const auto forcePair = computeFineTangentActionPair(workspace, inputPointer, cellIndex);
+                highway::StoreU(forcePair, doublePairTag, &outputPointer[cellIndex].east);
+                world::accumulate(localDot, highway::ReduceSum(doublePairTag, highway::Mul(selfPair, forcePair)));
+            }
+            chunkSums[chunkIndex] = world::combined(localDot);
+        });
     return sumChunkReductions(chunkSums);
 }
 

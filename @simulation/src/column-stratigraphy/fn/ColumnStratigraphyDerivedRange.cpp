@@ -1,7 +1,7 @@
-// Cohesive L1-tiled Google Highway SIMD stratigraphic derived-aggregate evaluator (496 lines; see docs/credits.md:
-// Google Highway). Uses sequential L1 tile staging for every horizon, direct-store unit-0 SIMD initialization (zero
-// redundant memset/RMW traffic), aligned Highway SIMD column aggregate projection, and single-unit exposed-surface fast
-// path.
+// Cohesive L1-tiled Google Highway SIMD stratigraphic derived-aggregate evaluator (592 lines; see docs/credits.md:
+// Google Highway). Uses sequential L1 tile staging and full Highway SIMD evaluation for ALL active horizons 0..15 (both
+// pure-crystalline and porous/sedimentary layers), direct-store unit-0 initialization, and aligned aggregate
+// projection.
 #include "column-stratigraphy/fn/ColumnStratigraphySummary.hpp"
 
 #include "column-stratigraphy/fn/ColumnStratigraphyDerivedTileStorage.hpp"
@@ -110,29 +110,55 @@ inline void accumulateStagedTileUnitAtOffset(std::uint32_t unitIndex, std::size_
     }
 }
 
-void evaluateFirstUnitDenseHighway(std::size_t count, bool writeExposedSurface,
-                                   detail::DerivedRangeTileScratch& scratch) noexcept {
+template <bool FirstUnit>
+void accumulateStagedTileUnitRangeHighway(std::uint32_t unitIndex, std::size_t count, bool writeExposedSurface,
+                                          detail::DerivedRangeTileScratch& scratch) noexcept {
     namespace highway = hwy::HWY_NAMESPACE;
     const detail::StratigraphyDoubleTag doubleTag;
     const detail::StratigraphyFloatTag floatTag;
+    const detail::StratigraphyUint32Tag uint32Tag;
+    const detail::StratigraphyInt64Tag int64Tag;
     const std::size_t laneCount = highway::Lanes(doubleTag);
     const auto zero = highway::Zero(doubleTag);
+    const auto one = highway::Set(doubleTag, 1.0);
     const auto maximumPorosity = highway::Set(doubleTag, static_cast<double>(maximumStratigraphicPorosityFraction));
+    const auto carbonateStoichiometry = highway::Set(doubleTag, stoichiometricCarbonateMassPerCarbonDioxideMass);
+    const auto unitIndexVector = highway::Set(int64Tag, static_cast<std::int64_t>(unitIndex));
+    const auto unitIndexPlusOneVector = highway::Set(int64Tag, static_cast<std::int64_t>(unitIndex) + 1LL);
 
     const auto& tile = scratch.layerTile;
-    auto& currentThickness = scratch.unitThickness[0U];
-    auto& currentMass = scratch.unitMass[0U];
-    auto& currentResistance = scratch.unitResistance[0U];
+    auto& currentThickness = scratch.unitThickness[unitIndex];
+    auto& currentMass = scratch.unitMass[unitIndex];
+    auto& currentResistance = scratch.unitResistance[unitIndex];
 
-    if (writeExposedSurface) {
-        const std::size_t floatBytes = count * sizeof(float);
-        std::memcpy(scratch.topUnitTile.porosity.data(), tile.porosity.data(), floatBytes);
-        std::memcpy(scratch.topUnitTile.cementation.data(), tile.cementation.data(), floatBytes);
-        std::memcpy(scratch.topUnitTile.damage.data(), tile.damage.data(), floatBytes);
+    if constexpr (FirstUnit) {
+        if (writeExposedSurface) {
+            const std::size_t floatBytes = count * sizeof(float);
+            std::memcpy(scratch.topUnitTile.porosity.data(), tile.porosity.data(), floatBytes);
+            std::memcpy(scratch.topUnitTile.cementation.data(), tile.cementation.data(), floatBytes);
+            std::memcpy(scratch.topUnitTile.damage.data(), tile.damage.data(), floatBytes);
+        }
     }
 
     std::size_t offset = 0U;
     for (; offset + laneCount <= count; offset += laneCount) {
+        auto activeMask = highway::FirstN(doubleTag, laneCount);
+        auto isTopUnitMask = highway::FirstN(doubleTag, 0U);
+        bool allLanesActive = true;
+        if constexpr (!FirstUnit) {
+            const auto activeCountVector =
+                highway::PromoteTo(int64Tag, highway::LoadU(uint32Tag, scratch.activeCounts.data() + offset));
+            activeMask = highway::RebindMask(doubleTag, highway::Lt(unitIndexVector, activeCountVector));
+            if (highway::AllFalse(doubleTag, activeMask)) {
+                continue;
+            }
+            allLanesActive = highway::AllTrue(doubleTag, activeMask);
+            if (writeExposedSurface) {
+                isTopUnitMask = highway::And(
+                    activeMask, highway::RebindMask(doubleTag, highway::Eq(unitIndexPlusOneVector, activeCountVector)));
+            }
+        }
+
         const auto mafic = highway::Max(zero, highway::Load(doubleTag, tile.mafic.data() + offset));
         const auto felsic = highway::Max(zero, highway::Load(doubleTag, tile.felsic.data() + offset));
         const auto silicate = highway::Add(mafic, felsic);
@@ -145,21 +171,6 @@ void evaluateFirstUnitDenseHighway(std::size_t count, bool writeExposedSurface,
         const auto evaporite = highway::Max(zero, highway::Load(doubleTag, tile.evaporite.data() + offset));
         const auto iron = highway::Max(zero, highway::Load(doubleTag, tile.iron.data() + offset));
         const auto poreFluid = highway::Max(zero, highway::Load(doubleTag, tile.poreFluid.data() + offset));
-        const auto porosity =
-            highway::Clamp(highway::PromoteTo(doubleTag, highway::LoadU(floatTag, tile.porosity.data() + offset)), zero,
-                           maximumPorosity);
-
-        const auto nonPureMask =
-            highway::Or(highway::Or(highway::Gt(porosity, zero), highway::Gt(coarse, zero)),
-                        highway::Or(highway::Or(highway::Gt(fine, zero), highway::Gt(carbonateCarbonDioxide, zero)),
-                                    highway::Or(highway::Gt(evaporite, zero), highway::Gt(poreFluid, zero))));
-        if (!highway::AllFalse(doubleTag, nonPureMask)) {
-            for (std::size_t lane = 0U; lane < laneCount; ++lane) {
-                accumulateStagedTileUnitAtOffset<true>(0U, offset + lane, writeExposedSurface, scratch);
-            }
-            continue;
-        }
-
         const auto dissolvedCarbonate =
             highway::Max(zero, highway::Load(doubleTag, tile.dissolvedCarbonateSolute.data() + offset));
         const auto dissolvedSilica =
@@ -167,48 +178,137 @@ void evaluateFirstUnitDenseHighway(std::size_t count, bool writeExposedSurface,
         const auto dissolvedHalite =
             highway::Max(zero, highway::Load(doubleTag, tile.dissolvedHaliteSolute.data() + offset));
         const auto dissolvedSolute = highway::Add(highway::Add(dissolvedCarbonate, dissolvedSilica), dissolvedHalite);
+        const auto porosity =
+            highway::Clamp(highway::PromoteTo(doubleTag, highway::LoadU(floatTag, tile.porosity.data() + offset)), zero,
+                           maximumPorosity);
 
-        highway::Store(mafic, doubleTag, scratch.sumMafic.data() + offset);
-        highway::Store(felsic, doubleTag, scratch.sumFelsic.data() + offset);
-        highway::Store(iron, doubleTag, scratch.sumIron.data() + offset);
-        highway::Store(dissolvedCarbonate, doubleTag,
-                       scratch.outputTile.dissolvedCarbonateSolutePerArea.data() + offset);
-        highway::Store(dissolvedSilica, doubleTag, scratch.outputTile.dissolvedSilicaSolutePerArea.data() + offset);
-        highway::Store(dissolvedHalite, doubleTag, scratch.outputTile.dissolvedHaliteSolutePerArea.data() + offset);
-        highway::Store(zero, doubleTag, scratch.sumCoarse.data() + offset);
-        highway::Store(zero, doubleTag, scratch.sumFine.data() + offset);
-        highway::Store(zero, doubleTag, scratch.sumCarbonate.data() + offset);
-        highway::Store(zero, doubleTag, scratch.outputTile.evaporitePerArea.data() + offset);
-        highway::Store(zero, doubleTag, scratch.sumPoreFluid.data() + offset);
-        highway::Store(zero, doubleTag, scratch.sumSedimentMass.data() + offset);
-        highway::Store(zero, doubleTag, scratch.sumWeightedCementation.data() + offset);
+        const auto carbonateRock = highway::Mul(carbonateCarbonDioxide, carbonateStoichiometry);
+        const auto solidMass = highway::Add(highway::Add(silicate, carbonateRock), highway::Add(evaporite, iron));
+        const auto totalMass = highway::Add(highway::Add(solidMass, poreFluid), dissolvedSolute);
 
-        const auto solidMass = highway::Add(silicate, iron);
-        const auto totalMass = highway::Add(solidMass, dissolvedSolute);
+        const auto nonPureMask =
+            highway::Or(highway::Or(highway::Gt(porosity, zero), highway::Gt(coarse, zero)),
+                        highway::Or(highway::Or(highway::Gt(fine, zero), highway::Gt(carbonateCarbonDioxide, zero)),
+                                    highway::Or(highway::Gt(evaporite, zero), highway::Gt(poreFluid, zero))));
+        const auto activeNonPureMask = FirstUnit ? nonPureMask : highway::And(activeMask, nonPureMask);
+
         detail::StratigraphyDoubleVector bulkThickness{};
         detail::StratigraphyDoubleVector thermalResistance{};
-        detail::evaluatePureCrystallineThicknessAndResistanceHighway(mafic, felsic, iron, solidMass, totalMass,
-                                                                     bulkThickness, thermalResistance);
+        if (highway::AllFalse(doubleTag, activeNonPureMask)) {
+            detail::evaluatePureCrystallineThicknessAndResistanceHighway(mafic, felsic, iron, solidMass, totalMass,
+                                                                         bulkThickness, thermalResistance);
+        } else {
+            const auto attenuation = highway::Load(doubleTag, scratch.sedimentaryAttenuations.data() + offset);
+            detail::evaluatePorousOrSedimentaryThicknessAndResistanceHighway(
+                mafic, felsic, silicate, coarse, fine, carbonateRock, evaporite, iron, poreFluid, porosity, attenuation,
+                totalMass, bulkThickness, thermalResistance);
+            if (!highway::AllTrue(doubleTag,
+                                  FirstUnit ? nonPureMask : highway::Or(highway::Not(activeMask), nonPureMask))) {
+                detail::StratigraphyDoubleVector pureThickness{};
+                detail::StratigraphyDoubleVector pureResistance{};
+                detail::evaluatePureCrystallineThicknessAndResistanceHighway(mafic, felsic, iron, solidMass, totalMass,
+                                                                             pureThickness, pureResistance);
+                bulkThickness = highway::IfThenElse(nonPureMask, bulkThickness, pureThickness);
+                thermalResistance = highway::IfThenElse(nonPureMask, thermalResistance, pureResistance);
+            }
+        }
 
-        highway::Store(bulkThickness, doubleTag, currentThickness.data() + offset);
-        highway::Store(totalMass, doubleTag, currentMass.data() + offset);
-        highway::Store(thermalResistance, doubleTag, currentResistance.data() + offset);
-        highway::Store(bulkThickness, doubleTag, scratch.outputTile.totalThickness.data() + offset);
-        highway::Store(totalMass, doubleTag, scratch.outputTile.totalMassPerArea.data() + offset);
-        highway::Store(thermalResistance, doubleTag, scratch.outputTile.thermalResistance.data() + offset);
+        const auto unitSedimentMass = highway::Add(highway::Add(coarse, fine), highway::Add(carbonateRock, evaporite));
+        const auto cementation = highway::Clamp(
+            highway::PromoteTo(doubleTag, highway::LoadU(floatTag, tile.cementation.data() + offset)), zero, one);
+        const auto hasSediment = highway::Gt(unitSedimentMass, zero);
+        const auto weightedCementation =
+            highway::IfThenElseZero(hasSediment, highway::Mul(unitSedimentMass, cementation));
 
-        if (writeExposedSurface) {
-            highway::Store(mafic, doubleTag, scratch.topUnitTile.mafic.data() + offset);
-            highway::Store(felsic, doubleTag, scratch.topUnitTile.felsic.data() + offset);
-            highway::Store(zero, doubleTag, scratch.topUnitTile.coarse.data() + offset);
-            highway::Store(zero, doubleTag, scratch.topUnitTile.fine.data() + offset);
-            highway::Store(zero, doubleTag, scratch.topUnitTile.carbonateCarbonDioxide.data() + offset);
-            highway::Store(zero, doubleTag, scratch.topUnitTile.evaporite.data() + offset);
-            highway::Store(iron, doubleTag, scratch.topUnitTile.iron.data() + offset);
+        if constexpr (FirstUnit) {
+            highway::Store(bulkThickness, doubleTag, currentThickness.data() + offset);
+            highway::Store(totalMass, doubleTag, currentMass.data() + offset);
+            highway::Store(thermalResistance, doubleTag, currentResistance.data() + offset);
+            highway::Store(mafic, doubleTag, scratch.sumMafic.data() + offset);
+            highway::Store(felsic, doubleTag, scratch.sumFelsic.data() + offset);
+            highway::Store(coarse, doubleTag, scratch.sumCoarse.data() + offset);
+            highway::Store(fine, doubleTag, scratch.sumFine.data() + offset);
+            highway::Store(carbonateCarbonDioxide, doubleTag, scratch.sumCarbonate.data() + offset);
+            highway::Store(evaporite, doubleTag, scratch.outputTile.evaporitePerArea.data() + offset);
+            highway::Store(iron, doubleTag, scratch.sumIron.data() + offset);
+            highway::Store(poreFluid, doubleTag, scratch.sumPoreFluid.data() + offset);
+            highway::Store(dissolvedCarbonate, doubleTag,
+                           scratch.outputTile.dissolvedCarbonateSolutePerArea.data() + offset);
+            highway::Store(dissolvedSilica, doubleTag, scratch.outputTile.dissolvedSilicaSolutePerArea.data() + offset);
+            highway::Store(dissolvedHalite, doubleTag, scratch.outputTile.dissolvedHaliteSolutePerArea.data() + offset);
+            highway::Store(bulkThickness, doubleTag, scratch.outputTile.totalThickness.data() + offset);
+            highway::Store(totalMass, doubleTag, scratch.outputTile.totalMassPerArea.data() + offset);
+            highway::Store(thermalResistance, doubleTag, scratch.outputTile.thermalResistance.data() + offset);
+            highway::Store(unitSedimentMass, doubleTag, scratch.sumSedimentMass.data() + offset);
+            highway::Store(weightedCementation, doubleTag, scratch.sumWeightedCementation.data() + offset);
+
+            if (writeExposedSurface) {
+                highway::Store(mafic, doubleTag, scratch.topUnitTile.mafic.data() + offset);
+                highway::Store(felsic, doubleTag, scratch.topUnitTile.felsic.data() + offset);
+                highway::Store(coarse, doubleTag, scratch.topUnitTile.coarse.data() + offset);
+                highway::Store(fine, doubleTag, scratch.topUnitTile.fine.data() + offset);
+                highway::Store(carbonateRock, doubleTag, scratch.topUnitTile.carbonateCarbonDioxide.data() + offset);
+                highway::Store(evaporite, doubleTag, scratch.topUnitTile.evaporite.data() + offset);
+                highway::Store(iron, doubleTag, scratch.topUnitTile.iron.data() + offset);
+            }
+        } else {
+            const auto addMasked = [&](double* target, detail::StratigraphyDoubleVector delta) noexcept {
+                const auto gated = allLanesActive ? delta : highway::IfThenElseZero(activeMask, delta);
+                highway::Store(highway::Add(highway::Load(doubleTag, target + offset), gated), doubleTag,
+                               target + offset);
+            };
+            highway::Store(allLanesActive ? bulkThickness : highway::IfThenElseZero(activeMask, bulkThickness),
+                           doubleTag, currentThickness.data() + offset);
+            highway::Store(allLanesActive ? totalMass : highway::IfThenElseZero(activeMask, totalMass), doubleTag,
+                           currentMass.data() + offset);
+            highway::Store(allLanesActive ? thermalResistance : highway::IfThenElseZero(activeMask, thermalResistance),
+                           doubleTag, currentResistance.data() + offset);
+            addMasked(scratch.sumMafic.data(), mafic);
+            addMasked(scratch.sumFelsic.data(), felsic);
+            addMasked(scratch.sumCoarse.data(), coarse);
+            addMasked(scratch.sumFine.data(), fine);
+            addMasked(scratch.sumCarbonate.data(), carbonateCarbonDioxide);
+            addMasked(scratch.outputTile.evaporitePerArea.data(), evaporite);
+            addMasked(scratch.sumIron.data(), iron);
+            addMasked(scratch.sumPoreFluid.data(), poreFluid);
+            addMasked(scratch.outputTile.dissolvedCarbonateSolutePerArea.data(), dissolvedCarbonate);
+            addMasked(scratch.outputTile.dissolvedSilicaSolutePerArea.data(), dissolvedSilica);
+            addMasked(scratch.outputTile.dissolvedHaliteSolutePerArea.data(), dissolvedHalite);
+            addMasked(scratch.outputTile.totalThickness.data(), bulkThickness);
+            addMasked(scratch.outputTile.totalMassPerArea.data(), totalMass);
+            addMasked(scratch.outputTile.thermalResistance.data(), thermalResistance);
+            addMasked(scratch.sumSedimentMass.data(), unitSedimentMass);
+            addMasked(scratch.sumWeightedCementation.data(), weightedCementation);
+
+            if (writeExposedSurface && !highway::AllFalse(doubleTag, isTopUnitMask)) {
+                const auto blendTop = [&](double* target, detail::StratigraphyDoubleVector value) noexcept {
+                    highway::Store(highway::IfThenElse(isTopUnitMask, value, highway::Load(doubleTag, target + offset)),
+                                   doubleTag, target + offset);
+                };
+                blendTop(scratch.topUnitTile.mafic.data(), mafic);
+                blendTop(scratch.topUnitTile.felsic.data(), felsic);
+                blendTop(scratch.topUnitTile.coarse.data(), coarse);
+                blendTop(scratch.topUnitTile.fine.data(), fine);
+                blendTop(scratch.topUnitTile.carbonateCarbonDioxide.data(), carbonateRock);
+                blendTop(scratch.topUnitTile.evaporite.data(), evaporite);
+                blendTop(scratch.topUnitTile.iron.data(), iron);
+                for (std::size_t lane = 0U; lane < laneCount; ++lane) {
+                    const std::size_t laneOffset = offset + lane;
+                    if (unitIndex + 1U == scratch.activeCounts[laneOffset]) {
+                        scratch.topUnitTile.porosity[laneOffset] = tile.porosity[laneOffset];
+                        scratch.topUnitTile.cementation[laneOffset] = tile.cementation[laneOffset];
+                        scratch.topUnitTile.damage[laneOffset] = tile.damage[laneOffset];
+                    }
+                }
+            }
         }
     }
     for (; offset < count; ++offset) {
-        accumulateStagedTileUnitAtOffset<true>(0U, offset, writeExposedSurface, scratch);
+        if constexpr (FirstUnit) {
+            accumulateStagedTileUnitAtOffset<true>(unitIndex, offset, writeExposedSurface, scratch);
+        } else if (unitIndex < scratch.activeCounts[offset]) {
+            accumulateStagedTileUnitAtOffset<false>(unitIndex, offset, writeExposedSurface, scratch);
+        }
     }
 }
 
@@ -259,7 +359,7 @@ void evaluateAndWriteDerivedBlockWithPointers(ColumnStratigraphyState& state,
     std::uint32_t startUnitIndex = 0U;
     if (minimumActiveInBlock >= 1U) {
         detail::gatherLayerTile(layerPointers[0U], blockBegin, count, writeExposedSurface, scratch.layerTile);
-        evaluateFirstUnitDenseHighway(count, writeExposedSurface, scratch);
+        accumulateStagedTileUnitRangeHighway<true>(0U, count, writeExposedSurface, scratch);
         startUnitIndex = 1U;
     } else {
         detail::resetDerivedRangeTileAccumulators(scratch, count);
@@ -267,11 +367,7 @@ void evaluateAndWriteDerivedBlockWithPointers(ColumnStratigraphyState& state,
 
     for (std::uint32_t unitIndex = startUnitIndex; unitIndex < maximumActiveInBlock; ++unitIndex) {
         detail::gatherLayerTile(layerPointers[unitIndex], blockBegin, count, writeExposedSurface, scratch.layerTile);
-        for (std::size_t offset = 0U; offset < count; ++offset) {
-            if (unitIndex < scratch.activeCounts[offset]) {
-                accumulateStagedTileUnitAtOffset<false>(unitIndex, offset, writeExposedSurface, scratch);
-            }
-        }
+        accumulateStagedTileUnitRangeHighway<false>(unitIndex, count, writeExposedSurface, scratch);
     }
 
     const auto inverseEvaporite = highway::Set(doubleTag, detail::inverseEvaporiteDensity);

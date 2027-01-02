@@ -26,6 +26,7 @@ bool coarsenRigidPlateLevel(RigidPlateMultigridLevel& fineLevel, std::uint32_t c
     coarseLevelOut.diagonalBlocks.assign(coarseAggregateCount, SymmetricBlock3x3Double{});
     coarseLevelOut.inverseDiagonalBlocks.resize(coarseAggregateCount);
     coarseLevelOut.rowOffsets.assign(static_cast<std::size_t>(coarseAggregateCount) + 1U, 0U);
+    coarseLevelOut.upperTriangleOffsets.assign(coarseAggregateCount, 0U);
     coarseLevelOut.neighborAggregates.clear();
     coarseLevelOut.offDiagonalBlocks.clear();
     coarseLevelOut.parentAggregateByChild.clear();
@@ -78,12 +79,19 @@ bool coarsenRigidPlateLevel(RigidPlateMultigridLevel& fineLevel, std::uint32_t c
         coarseLevelOut.diagonalBlocks[coarseNode] = diagonal;
         std::ranges::sort(localRow, {}, &CoarseBlockEntry::neighborAggregate);
         const std::uint32_t coarseBegin = static_cast<std::uint32_t>(coarseLevelOut.neighborAggregates.size());
+        std::uint32_t upperOffset = coarseBegin + static_cast<std::uint32_t>(localRow.size());
+        bool foundUpper = false;
         for (const auto& entry : localRow) {
+            if (!foundUpper && entry.neighborAggregate > coarseNode) {
+                upperOffset = static_cast<std::uint32_t>(coarseLevelOut.neighborAggregates.size());
+                foundUpper = true;
+            }
             coarseLevelOut.neighborAggregates.push_back(entry.neighborAggregate);
             coarseLevelOut.offDiagonalBlocks.push_back(entry.block);
         }
         const std::uint32_t coarseEnd = static_cast<std::uint32_t>(coarseLevelOut.neighborAggregates.size());
         coarseLevelOut.rowOffsets[static_cast<std::size_t>(coarseNode) + 1U] = coarseEnd;
+        coarseLevelOut.upperTriangleOffsets[coarseNode] = upperOffset;
 
         for (std::uint32_t childSlot = childBegin; childSlot < childEnd; ++childSlot) {
             const std::uint32_t fineNode = fineLevel.childIndicesByParent[childSlot];

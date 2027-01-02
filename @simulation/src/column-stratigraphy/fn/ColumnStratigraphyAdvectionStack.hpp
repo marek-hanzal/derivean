@@ -55,10 +55,9 @@ struct WorkingHorizonAccumulatorStack {
         return pool[order[position]];
     }
 
-    [[nodiscard]] std::uint8_t allocatePoolSlot() noexcept {
+    [[nodiscard]] std::uint8_t allocateUninitializedPoolSlot() noexcept {
         const auto freeSlot = static_cast<std::uint8_t>(std::countr_zero(~usedPoolMask));
         usedPoolMask |= (1ULL << freeSlot);
-        pool[freeSlot].reset();
         return freeSlot;
     }
 
@@ -115,12 +114,12 @@ struct WorkingHorizonAccumulatorStack {
         }
         const std::uint32_t clampedSlot = std::min(insertSlot, count);
         if (count < advectionWorkingStackCapacity) {
-            const std::uint8_t freshSlot = allocatePoolSlot();
+            const std::uint8_t freshSlot = allocateUninitializedPoolSlot();
             for (std::uint32_t shiftIndex = count; shiftIndex > clampedSlot; --shiftIndex) {
                 order[shiftIndex] = order[shiftIndex - 1U];
             }
             order[clampedSlot] = freshSlot;
-            pool[freshSlot].accumulateScaledSlice(slice, layer, sourceColumnIndex, true);
+            pool[freshSlot].initializeFromScaledSlice(slice, layer, sourceColumnIndex);
             ++count;
         } else if (count > 0U) {
             slotAt(std::min(clampedSlot, count - 1U)).accumulateScaledSlice(slice, layer, sourceColumnIndex, false);
@@ -161,9 +160,9 @@ struct WorkingHorizonAccumulatorStack {
     void pushScaledSlice(const ScaledStratigraphicSlice& slice, const StratigraphicLayerAdvectionReadPointers& layer,
                          std::size_t sourceColumnIndex, bool appendOnTop) noexcept {
         if (count == 0U) {
-            const std::uint8_t freshSlot = allocatePoolSlot();
+            const std::uint8_t freshSlot = allocateUninitializedPoolSlot();
             order[0U] = freshSlot;
-            pool[freshSlot].accumulateScaledSlice(slice, layer, sourceColumnIndex, true);
+            pool[freshSlot].initializeFromScaledSlice(slice, layer, sourceColumnIndex);
             count = 1U;
             return;
         }
@@ -175,9 +174,9 @@ struct WorkingHorizonAccumulatorStack {
             compactToSlotLimit(advectionWorkingStackCapacity - 1U);
         }
         if (count < advectionWorkingStackCapacity) {
-            const std::uint8_t freshSlot = allocatePoolSlot();
+            const std::uint8_t freshSlot = allocateUninitializedPoolSlot();
             order[count] = freshSlot;
-            pool[freshSlot].accumulateScaledSlice(slice, layer, sourceColumnIndex, true);
+            pool[freshSlot].initializeFromScaledSlice(slice, layer, sourceColumnIndex);
             ++count;
         } else {
             slotAt(count - 1U).accumulateScaledSlice(slice, layer, sourceColumnIndex, false);
@@ -186,7 +185,7 @@ struct WorkingHorizonAccumulatorStack {
 
     void pushVeneerAccumulator(WorkingHorizonAccumulator& veneer, bool openWedgeHorizon) noexcept {
         if (count == 0U) {
-            const std::uint8_t freshSlot = allocatePoolSlot();
+            const std::uint8_t freshSlot = allocateUninitializedPoolSlot();
             order[0U] = freshSlot;
             pool[freshSlot] = veneer;
             count = 1U;
@@ -200,7 +199,7 @@ struct WorkingHorizonAccumulatorStack {
             compactToSlotLimit(advectionWorkingStackCapacity - 1U);
         }
         if (count < advectionWorkingStackCapacity) {
-            const std::uint8_t freshSlot = allocatePoolSlot();
+            const std::uint8_t freshSlot = allocateUninitializedPoolSlot();
             order[count] = freshSlot;
             pool[freshSlot] = veneer;
             ++count;

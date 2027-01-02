@@ -1,5 +1,6 @@
 #pragma once
 
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 #include "spherical-multigrid/fn/DenseCholeskySolver.hpp"
 #include "spherical-multigrid/schema/SphericalGridHierarchy.hpp"
 
@@ -56,6 +57,18 @@ struct ScalarMultigridWorkspace {
     std::vector<double> finestFusedSolution;
     std::vector<double> smootherScratch;
     std::vector<double> chunkDotSums;
+
+    void borrowScratchBuffersFromPool(std::size_t minimumColumnCapacity, std::size_t) noexcept {
+        scratchMemory::borrowPooledVector(finestResidual, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(finestFusedSolution, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(smootherScratch, minimumColumnCapacity);
+    }
+
+    void returnScratchBuffersToPool() noexcept {
+        scratchMemory::returnPooledVector(finestResidual);
+        scratchMemory::returnPooledVector(finestFusedSolution);
+        scratchMemory::returnPooledVector(smootherScratch);
+    }
 };
 
 } // namespace derivean::simulation::sphericalMultigrid

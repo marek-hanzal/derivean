@@ -24,35 +24,36 @@ void applyBlock3x3MatrixVector(const RigidPlateMultigridLevel& level, const doub
                             });
 }
 
-void smoothBlock3x3JacobiPre(const RigidPlateMultigridLevel& level, const double* rightHandSideData,
-                             double* solutionData, double dampingFactor, core::WorkQueue* workQueue) {
-    dispatchAggregateChunks(level.aggregateCount, rigidPlateParallelDispatchAggregateThreshold, workQueue,
-                            [&](std::uint32_t beginNode, std::uint32_t endNode) noexcept {
-                                for (std::uint32_t nodeIndex = beginNode; nodeIndex < endNode; ++nodeIndex) {
-                                    const std::size_t base = static_cast<std::size_t>(nodeIndex) * 3U;
-                                    applyDampedInverseBlock3x3(level.inverseDiagonalBlocks[nodeIndex], dampingFactor,
-                                                               rightHandSideData[base + 0U],
-                                                               rightHandSideData[base + 1U],
-                                                               rightHandSideData[base + 2U], solutionData[base + 0U],
-                                                               solutionData[base + 1U], solutionData[base + 2U]);
-                                }
-                            });
+void smoothBlock3x3ChunkGaussSeidelPre(const RigidPlateMultigridLevel& level, const double* rightHandSideData,
+                                       double* solutionData, core::WorkQueue* workQueue) {
+    dispatchDeterministicAggregateChunks(
+        level.aggregateCount, rigidPlateFirstLevelAssemblyThreshold, workQueue,
+        [&](std::uint32_t beginNode, std::uint32_t endNode) noexcept {
+            for (std::uint32_t nodeIndex = beginNode; nodeIndex < endNode; ++nodeIndex) {
+                const std::size_t base = static_cast<std::size_t>(nodeIndex) * 3U;
+                relaxBlock3x3ChunkForwardGaussSeidelNode(level, beginNode, nodeIndex, rightHandSideData[base + 0U],
+                                                         rightHandSideData[base + 1U], rightHandSideData[base + 2U],
+                                                         solutionData);
+            }
+        });
 }
 
-void smoothBlock3x3JacobiPost(const RigidPlateMultigridLevel& level, const double* rightHandSideData,
-                              double dampingFactor, std::vector<double>& solutionInOut,
-                              std::vector<double>& scratchInOut, core::WorkQueue* workQueue) {
+void smoothBlock3x3ChunkGaussSeidelPost(const RigidPlateMultigridLevel& level, const double* rightHandSideData,
+                                        std::vector<double>& solutionInOut, std::vector<double>& scratchInOut,
+                                        core::WorkQueue* workQueue) {
     const double* currentData = solutionInOut.data();
     double* updatedData = scratchInOut.data();
-    dispatchAggregateChunks(level.aggregateCount, rigidPlateParallelDispatchAggregateThreshold, workQueue,
-                            [&](std::uint32_t beginNode, std::uint32_t endNode) noexcept {
-                                for (std::uint32_t nodeIndex = beginNode; nodeIndex < endNode; ++nodeIndex) {
-                                    const std::size_t base = static_cast<std::size_t>(nodeIndex) * 3U;
-                                    computeBlock3x3JacobiPostUpdate(level, nodeIndex, rightHandSideData, dampingFactor,
-                                                                    currentData, updatedData[base + 0U],
-                                                                    updatedData[base + 1U], updatedData[base + 2U]);
-                                }
-                            });
+    dispatchDeterministicAggregateChunks(
+        level.aggregateCount, rigidPlateFirstLevelAssemblyThreshold, workQueue,
+        [&](std::uint32_t beginNode, std::uint32_t endNode) noexcept {
+            for (std::uint32_t nodeIndex = endNode; nodeIndex-- > beginNode;) {
+                const std::size_t base = static_cast<std::size_t>(nodeIndex) * 3U;
+                computeBlock3x3ChunkBackwardGaussSeidelNode(
+                    level, beginNode, endNode, nodeIndex, rightHandSideData, currentData,
+                    updatedData + static_cast<std::size_t>(beginNode) * 3U, updatedData[base + 0U],
+                    updatedData[base + 1U], updatedData[base + 2U]);
+            }
+        });
     solutionInOut.swap(scratchInOut);
 }
 
@@ -75,8 +76,9 @@ void smoothBlock3x3SerialGaussSeidel(const RigidPlateMultigridLevel& level, cons
 void restrictCoarseResidualToNextLevel(const RigidPlateMultigridLevel& fineLevel, std::uint32_t nextAggregateCount,
                                        const double* rightHandSideData, const double* currentSolution,
                                        double* nextRightHandSideOut, core::WorkQueue* workQueue,
-                                       bool afterForwardZeroGaussSeidel) {
+                                       bool afterForwardZeroGaussSeidel, std::uint32_t forwardGaussSeidelChunkSize) {
     const auto restrictRange = [&](std::uint32_t beginParent, std::uint32_t endParent) noexcept {
+        const std::uint32_t* upperTriangleOffsets = fineLevel.upperTriangleOffsets.data();
         const std::uint32_t* neighborAggregates = fineLevel.neighborAggregates.data();
         for (std::uint32_t parentIndex = beginParent; parentIndex < endParent; ++parentIndex) {
             double sumX = 0.0;
@@ -87,21 +89,33 @@ void restrictCoarseResidualToNextLevel(const RigidPlateMultigridLevel& fineLevel
             for (std::uint32_t childSlot = childBegin; childSlot < childEnd; ++childSlot) {
                 const std::uint32_t childNode = fineLevel.childIndicesByParent[childSlot];
                 if (afterForwardZeroGaussSeidel) {
-                    // Forward Gauss-Seidel satisfies D_i x_i + sum_{j<i} A_ij x_j = b_i, so r_i = -sum_{j>i} A_ij x_j.
-                    const std::uint32_t rowBegin = fineLevel.rowOffsets[childNode];
+                    // Chunk-local forward Gauss-Seidel satisfies D_i x_i + sum_{chunkBegin <= j < i} A_ij x_j = b_i,
+                    // so r_i = -(sum_{j < chunkBegin} A_ij x_j + sum_{j > i} A_ij x_j) with zero diagonal multiply.
+                    const std::uint32_t upperBegin = upperTriangleOffsets[childNode];
                     const std::uint32_t rowEnd = fineLevel.rowOffsets[static_cast<std::size_t>(childNode) + 1U];
-                    std::uint32_t upperBegin = rowBegin;
-                    while (upperBegin < rowEnd && neighborAggregates[upperBegin] <= childNode) {
-                        ++upperBegin;
+                    double residualDropX = 0.0;
+                    double residualDropY = 0.0;
+                    double residualDropZ = 0.0;
+                    if (forwardGaussSeidelChunkSize > 0U && forwardGaussSeidelChunkSize < fineLevel.aggregateCount) {
+                        const std::uint32_t chunkBegin =
+                            (childNode / forwardGaussSeidelChunkSize) * forwardGaussSeidelChunkSize;
+                        if (chunkBegin > 0U) {
+                            const std::uint32_t rowBegin = fineLevel.rowOffsets[childNode];
+                            std::uint32_t crossChunkEnd = rowBegin;
+                            while (crossChunkEnd < upperBegin && neighborAggregates[crossChunkEnd] < chunkBegin) {
+                                ++crossChunkEnd;
+                            }
+                            if (crossChunkEnd > rowBegin) {
+                                accumulateOffDiagonalBlocks3x3(fineLevel, rowBegin, crossChunkEnd, currentSolution,
+                                                               residualDropX, residualDropY, residualDropZ);
+                            }
+                        }
                     }
-                    double upperX = 0.0;
-                    double upperY = 0.0;
-                    double upperZ = 0.0;
-                    accumulateOffDiagonalBlocks3x3(fineLevel, upperBegin, rowEnd, currentSolution, upperX, upperY,
-                                                   upperZ);
-                    sumX -= upperX;
-                    sumY -= upperY;
-                    sumZ -= upperZ;
+                    accumulateOffDiagonalBlocks3x3(fineLevel, upperBegin, rowEnd, currentSolution, residualDropX,
+                                                   residualDropY, residualDropZ);
+                    sumX -= residualDropX;
+                    sumY -= residualDropY;
+                    sumZ -= residualDropZ;
                 } else {
                     double productX = 0.0;
                     double productY = 0.0;
@@ -119,7 +133,7 @@ void restrictCoarseResidualToNextLevel(const RigidPlateMultigridLevel& fineLevel
             nextRightHandSideOut[parentBase + 2U] = sumZ;
         }
     };
-    if (workQueue != nullptr && fineLevel.aggregateCount >= rigidPlateParallelDispatchAggregateThreshold &&
+    if (workQueue != nullptr && fineLevel.aggregateCount >= rigidPlateFirstLevelAssemblyThreshold &&
         nextAggregateCount >= rigidPlateCoarseRestrictParallelParentThreshold) {
         const std::size_t chunkSize = rigidPlateCoarseRestrictParallelChunkSize;
         const std::size_t chunkCount = (static_cast<std::size_t>(nextAggregateCount) + chunkSize - 1U) / chunkSize;

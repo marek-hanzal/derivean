@@ -1,11 +1,13 @@
 #pragma once
 
 #include "column-stratigraphy/constant/ColumnStratigraphyConstants.hpp"
+#include "column-stratigraphy/fn/ColumnStratigraphyAdvection.hpp"
 #include "column-stratigraphy/fn/ColumnStratigraphyAdvectionPointers.hpp"
 #include "column-stratigraphy/schema/HorizonDominantLithology.hpp"
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 
 namespace derivean::simulation::columnStratigraphy::detail {
 
@@ -60,9 +62,13 @@ struct ScaledStratigraphicSlice {
     return dominant;
 }
 
+#if defined(__clang__) || defined(__GNUC__)
+[[gnu::always_inline]]
+#endif
 [[nodiscard]] inline ScaledStratigraphicSlice buildScaledStratigraphicSliceFromLayerPointers(
     const StratigraphicLayerAdvectionReadPointers& layer, std::size_t columnIndex, double basaltScale,
-    double felsicScale, double ironScale, double volatileScale) noexcept {
+    double felsicScale, double ironScale, double volatileScale,
+    std::uint8_t activeConstituentMask = stratigraphyConstituentAllBits) noexcept {
     ScaledStratigraphicSlice slice{};
     const double sourceMafic = layer.maficMassPerArea[columnIndex];
     const double sourceFelsic = layer.felsicMassPerArea[columnIndex];
@@ -71,40 +77,52 @@ struct ScaledStratigraphicSlice {
     slice.felsicMassPerArea = std::max(0.0, sourceFelsic * felsicScale);
     const double scaledSilicate = slice.maficMassPerArea + slice.felsicMassPerArea;
 
-    const double sourceCoarse = layer.coarseClasticMassPerArea[columnIndex];
-    const double sourceFine = layer.fineClasticMassPerArea[columnIndex];
-    if (sourceCoarse > 0.0 || sourceFine > 0.0) {
-        const double clasticScale = sourceSilicate > 0.0 ? std::max(0.0, scaledSilicate / sourceSilicate) : 0.0;
-        double coarse = std::max(0.0, sourceCoarse * clasticScale);
-        double fine = std::max(0.0, sourceFine * clasticScale);
-        const double totalClastic = coarse + fine;
-        if (totalClastic > scaledSilicate) {
-            if (scaledSilicate > 0.0) {
-                const double clampScale = scaledSilicate / totalClastic;
-                coarse = std::min(scaledSilicate, coarse * clampScale);
-                fine = std::max(0.0, std::min(fine * clampScale, scaledSilicate - coarse));
-            } else {
-                coarse = 0.0;
-                fine = 0.0;
+    if ((activeConstituentMask & stratigraphyConstituentClasticBit) != 0U) {
+        const double sourceCoarse = layer.coarseClasticMassPerArea[columnIndex];
+        const double sourceFine = layer.fineClasticMassPerArea[columnIndex];
+        if (sourceCoarse > 0.0 || sourceFine > 0.0) {
+            const double clasticScale = sourceSilicate > 0.0 ? std::max(0.0, scaledSilicate / sourceSilicate) : 0.0;
+            double coarse = std::max(0.0, sourceCoarse * clasticScale);
+            double fine = std::max(0.0, sourceFine * clasticScale);
+            const double totalClastic = coarse + fine;
+            if (totalClastic > scaledSilicate) {
+                if (scaledSilicate > 0.0) {
+                    const double clampScale = scaledSilicate / totalClastic;
+                    coarse = std::min(scaledSilicate, coarse * clampScale);
+                    fine = std::max(0.0, std::min(fine * clampScale, scaledSilicate - coarse));
+                } else {
+                    coarse = 0.0;
+                    fine = 0.0;
+                }
             }
+            slice.coarseClasticMassPerArea = coarse;
+            slice.fineClasticMassPerArea = fine;
         }
-        slice.coarseClasticMassPerArea = coarse;
-        slice.fineClasticMassPerArea = fine;
     }
 
     if (volatileScale > 0.0) {
-        slice.carbonateCarbonDioxideMassPerArea =
-            std::max(0.0, layer.carbonateCarbonDioxideMassPerArea[columnIndex] * volatileScale);
-        slice.evaporiteMassPerArea = std::max(0.0, layer.evaporiteMassPerArea[columnIndex] * volatileScale);
-        slice.poreFluidMassPerArea = std::max(0.0, layer.poreFluidMassPerArea[columnIndex] * volatileScale);
-        slice.dissolvedCarbonateSoluteMassPerArea =
-            std::max(0.0, layer.dissolvedCarbonateSoluteMassPerArea[columnIndex] * volatileScale);
-        slice.dissolvedSilicaAndIronSoluteMassPerArea =
-            std::max(0.0, layer.dissolvedSilicaAndIronSoluteMassPerArea[columnIndex] * volatileScale);
-        slice.dissolvedHaliteSaltsSoluteMassPerArea =
-            std::max(0.0, layer.dissolvedHaliteSaltsSoluteMassPerArea[columnIndex] * volatileScale);
+        if ((activeConstituentMask & stratigraphyConstituentCarbonateBit) != 0U) {
+            slice.carbonateCarbonDioxideMassPerArea =
+                std::max(0.0, layer.carbonateCarbonDioxideMassPerArea[columnIndex] * volatileScale);
+        }
+        if ((activeConstituentMask & stratigraphyConstituentEvaporiteBit) != 0U) {
+            slice.evaporiteMassPerArea = std::max(0.0, layer.evaporiteMassPerArea[columnIndex] * volatileScale);
+        }
+        if ((activeConstituentMask & stratigraphyConstituentPoreFluidBit) != 0U) {
+            slice.poreFluidMassPerArea = std::max(0.0, layer.poreFluidMassPerArea[columnIndex] * volatileScale);
+        }
+        if ((activeConstituentMask & stratigraphyConstituentDissolvedSoluteBit) != 0U) {
+            slice.dissolvedCarbonateSoluteMassPerArea =
+                std::max(0.0, layer.dissolvedCarbonateSoluteMassPerArea[columnIndex] * volatileScale);
+            slice.dissolvedSilicaAndIronSoluteMassPerArea =
+                std::max(0.0, layer.dissolvedSilicaAndIronSoluteMassPerArea[columnIndex] * volatileScale);
+            slice.dissolvedHaliteSaltsSoluteMassPerArea =
+                std::max(0.0, layer.dissolvedHaliteSaltsSoluteMassPerArea[columnIndex] * volatileScale);
+        }
     }
-    slice.surfaceIronMassPerArea = std::max(0.0, layer.surfaceIronMassPerArea[columnIndex] * ironScale);
+    if ((activeConstituentMask & stratigraphyConstituentSurfaceIronBit) != 0U && ironScale > 0.0) {
+        slice.surfaceIronMassPerArea = std::max(0.0, layer.surfaceIronMassPerArea[columnIndex] * ironScale);
+    }
 
     const double carbonateRock =
         slice.carbonateCarbonDioxideMassPerArea * stoichiometricCarbonateMassPerCarbonDioxideMass;

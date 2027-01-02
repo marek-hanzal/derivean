@@ -1,6 +1,7 @@
 #pragma once
 
 #include "planet-columns/schema/SurfaceFluidAndSoluteExchange.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
 #include <array>
 #include <cstddef>
@@ -76,6 +77,74 @@ struct CrustalDifferentiationWorkspace {
     std::vector<double> chunkSegregatedCoreIronEnergy;
 
     void resize(std::uint32_t cellCount, std::size_t chunkCount);
+
+    void borrowScratchBuffersFromPool(std::size_t minimumColumnCapacity, std::size_t) noexcept {
+        scratchMemory::borrowPooledVector(baseBasaltDelta, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(baseFelsicDelta, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(baseMantleDelta, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(baseCrustEnergyDelta, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(baseMantleEnergyDelta, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellFreshRidgeFraction, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellRidgeEmplacedMass, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellDecompressionMeltMass, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellArcheanTtgMass, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellArcheanTtgMeltedBasaltMass, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellLocalRecycledBasaltMass, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellLocalRecycledFelsicMass, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellLocalSubductedIronFraction, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellDelaminatedBasaltMass, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellDelaminatedSurfaceIronMass, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellSegregatedCoreIronEnergy, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellDelaminatedLithosphereMeters, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellSubductionFelsicRecycleFraction, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellSurfaceRecycleFraction, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellLocalSubductionVolatileRecycleFraction, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellArcFelsicMass, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellLocalArcFelsicMass, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellSelfArcCeilingMeters, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellCrustSpecificEnergy, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellMantleSpecificEnergy, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellTotalIncomingArcRawMass, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellIncomingArcLimiter, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellIncomingArcMass, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellArcTargetCount, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellBaseActivityFlags, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellHasOverridingArc, minimumColumnCapacity);
+    }
+
+    void returnScratchBuffersToPool() noexcept {
+        scratchMemory::returnPooledVector(baseBasaltDelta);
+        scratchMemory::returnPooledVector(baseFelsicDelta);
+        scratchMemory::returnPooledVector(baseMantleDelta);
+        scratchMemory::returnPooledVector(baseCrustEnergyDelta);
+        scratchMemory::returnPooledVector(baseMantleEnergyDelta);
+        scratchMemory::returnPooledVector(cellFreshRidgeFraction);
+        scratchMemory::returnPooledVector(cellRidgeEmplacedMass);
+        scratchMemory::returnPooledVector(cellDecompressionMeltMass);
+        scratchMemory::returnPooledVector(cellArcheanTtgMass);
+        scratchMemory::returnPooledVector(cellArcheanTtgMeltedBasaltMass);
+        scratchMemory::returnPooledVector(cellLocalRecycledBasaltMass);
+        scratchMemory::returnPooledVector(cellLocalRecycledFelsicMass);
+        scratchMemory::returnPooledVector(cellLocalSubductedIronFraction);
+        scratchMemory::returnPooledVector(cellDelaminatedBasaltMass);
+        scratchMemory::returnPooledVector(cellDelaminatedSurfaceIronMass);
+        scratchMemory::returnPooledVector(cellSegregatedCoreIronEnergy);
+        scratchMemory::returnPooledVector(cellDelaminatedLithosphereMeters);
+        scratchMemory::returnPooledVector(cellSubductionFelsicRecycleFraction);
+        scratchMemory::returnPooledVector(cellSurfaceRecycleFraction);
+        scratchMemory::returnPooledVector(cellLocalSubductionVolatileRecycleFraction);
+        scratchMemory::returnPooledVector(cellArcFelsicMass);
+        scratchMemory::returnPooledVector(cellLocalArcFelsicMass);
+        scratchMemory::returnPooledVector(cellSelfArcCeilingMeters);
+        scratchMemory::returnPooledVector(cellCrustSpecificEnergy);
+        scratchMemory::returnPooledVector(cellMantleSpecificEnergy);
+        scratchMemory::returnPooledVector(cellTotalIncomingArcRawMass);
+        scratchMemory::returnPooledVector(cellIncomingArcLimiter);
+        scratchMemory::returnPooledVector(cellIncomingArcMass);
+        scratchMemory::returnPooledVector(cellArcTargetCount);
+        scratchMemory::returnPooledVector(cellBaseActivityFlags);
+        scratchMemory::returnPooledVector(cellHasOverridingArc);
+    }
 };
 
 } // namespace derivean::simulation::columnTectonics

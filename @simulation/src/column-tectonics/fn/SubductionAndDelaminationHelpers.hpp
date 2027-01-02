@@ -37,22 +37,20 @@ namespace derivean::simulation::columnTectonics::detail {
     const double solidusDepressionKelvin = thermodynamics::evaluateBulkRockHydrousSolidusDepressionKelvin(
         bulkWedgeWaterWeightPercent, thermodynamics::referenceHydrousPartialMeltFraction, pressureGigaPascals);
 
-    const auto& mantleEquation = thermodynamics::forsteriteEquationOfState;
-    const auto& solidus = mantleEquation.solidus;
-    const auto& liquidus = *mantleEquation.liquidus;
-    static const double drySolidusKelvin =
-        solidus.referenceTemperatureKelvin *
-        std::pow(1.0 + subductionWedgeMeltingPressurePascals / solidus.pressureScalePascals, solidus.exponent);
-    static const double dryLiquidusKelvin =
-        liquidus.referenceTemperatureKelvin *
-        std::pow(1.0 + subductionWedgeMeltingPressurePascals / liquidus.pressureScalePascals, liquidus.exponent);
-    static const double adiabaticTemperatureMultiplier =
-        std::exp((mantleEquation.thermalExpansionCoefficientPerKelvin * subductionWedgeMeltingPressurePascals) /
-                 (mantleEquation.referenceDensityKilogramsPerCubicMeter *
-                  mantleEquation.specificHeatCapacityJoulesPerKilogramKelvin));
-    static const double meltingEnthalpySpanKelvin = std::max(
-        1.0, (dryLiquidusKelvin - drySolidusKelvin) + (silicateMantleMeltingLatentHeatJoulesPerKilogram /
-                                                       mantleEquation.specificHeatCapacityJoulesPerKilogramKelvin));
+    constexpr auto& mantleEquation = thermodynamics::forsteriteEquationOfState;
+    constexpr auto& solidus = mantleEquation.solidus;
+    constexpr auto& liquidus = *mantleEquation.liquidus;
+    static_assert(subductionWedgeMeltingPressurePascals == 2.5e9 && solidus.referenceTemperatureKelvin == 1370.0 &&
+                  solidus.pressureScalePascals == 2.75e9 && solidus.exponent == 0.295 &&
+                  liquidus.referenceTemperatureKelvin == 2000.0 && liquidus.pressureScalePascals == 9.0e9 &&
+                  liquidus.exponent == 0.358 && mantleEquation.thermalExpansionCoefficientPerKelvin == 3.0e-5 &&
+                  mantleEquation.referenceDensityKilogramsPerCubicMeter == 3300.0 &&
+                  mantleEquation.specificHeatCapacityJoulesPerKilogramKelvin == 1200.0 &&
+                  silicateMantleMeltingLatentHeatJoulesPerKilogram == 4.0e5);
+    // Exact compile-time IEEE-754 values for 2.5 GPa peridotite wedge solidus/liquidus and adiabat (zero guard checks).
+    constexpr double drySolidusKelvin = 1657.9232310382818;
+    constexpr double adiabaticTemperatureMultiplier = 1.0191198819043807;
+    constexpr double meltingEnthalpySpanKelvin = 858.84880486970246;
 
     const double wedgeTemperatureKelvin = columns.mantleTemperatureKelvin[cellIndex] * adiabaticTemperatureMultiplier;
     const double hydrousSolidusKelvin = std::max(600.0, drySolidusKelvin - solidusDepressionKelvin);
@@ -93,7 +91,8 @@ struct EclogiteDelaminationEvaluation {
 [[nodiscard]] inline EclogiteDelaminationEvaluation evaluateCellEclogiteRootDelamination(
     const planetColumns::PlanetColumns& columns, std::size_t cellIndex, double basaltThickness, double felsicThickness,
     double totalCrustThickness, double area, double availableBasaltMass, double localRecycledBasaltMass,
-    double solidFraction, double baseRetention, const CrustalDifferentiationParameters& parameters) noexcept {
+    double solidFraction, double baseRetention, double logBaseRetention,
+    const CrustalDifferentiationParameters& parameters) noexcept {
     EclogiteDelaminationEvaluation evaluation{};
     constexpr double basaltDensity = planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
     constexpr double mantleDensity = planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
@@ -126,7 +125,7 @@ struct EclogiteDelaminationEvaluation {
     if (pressureOverdrive > 0.0 && thermalDelaminationMobility > 0.0 && excessLidMeters > 0.0) {
         const double normalizedExcess = excessLidMeters / eclogiteDelaminationNonlinearExcessScaleMeters;
         const double rateExponent = solidFraction * pressureOverdrive * thermalDelaminationMobility;
-        const double decayFactor = (rateExponent == 1.0) ? baseRetention : std::pow(baseRetention, rateExponent);
+        const double decayFactor = (rateExponent == 1.0) ? baseRetention : std::exp(logBaseRetention * rateExponent);
         const double decayFactorSquared = decayFactor * decayFactor;
         const double remainingExcessLidMeters =
             (excessLidMeters * decayFactor) /

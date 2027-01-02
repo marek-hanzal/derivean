@@ -1,4 +1,4 @@
-// Cohesive atmospheric moisture advection-diffusion solver (343 lines): assembles the 64B-aligned SoA M-matrix over
+// Cohesive atmospheric moisture advection-diffusion solver (359 lines): assembles the 64B-aligned SoA M-matrix over
 // sub-boiling columns, runs Highway SIMD warm-start and multigrid BiCGSTAB, and closes H2O mass in two fused SIMD
 // passes without temporary net-precipitation buffer allocations (see docs/credits.md: Google Highway).
 #include "column-climate/fn/EvaluateAdvectiveMoistureTransport.hpp"
@@ -14,6 +14,7 @@
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/fn/HighwayCompensatedReduction.hpp"
 #include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
 #include <hwy/highway.h>
 
@@ -107,6 +108,8 @@ AtmosphericMoistureTransportResult evaluateAdvectiveMoistureTransport(
     thread_local scratchMemory::ManagedThreadLocalScratch<detail::PreparedMoistureTransportFields>
         threadLocalPreparedScratch{};
     auto& prepared = threadLocalPreparedScratch.get();
+    scratchMemory::ScopedPooledWorkspace<detail::PreparedMoistureTransportFields> pooledPreparedFields(
+        prepared, cellCount, grid.edges.size());
     detail::prepareMoistureTransportFields(columns, *dualTopology, surfaceWindField, bedrockElevationMeters,
                                            subBoilingMask, isotropicControl, prepared, activeWorkQueue);
     result.hasActiveStomatalRecycling = prepared.hasActiveStomatalRecycling;
@@ -127,6 +130,19 @@ AtmosphericMoistureTransportResult evaluateAdvectiveMoistureTransport(
     //   M_{ij} = -(K * L_e / d_e + max(-outward_e, 0)) <= 0
     thread_local scratchMemory::ManagedThreadLocalScratch<SparseVoronoiLinearSystem> threadLocalMoistureSystemScratch{};
     auto& moistureSystem = threadLocalMoistureSystemScratch.get();
+
+    struct ScopedMoistureSystemScalars final {
+        SparseVoronoiLinearSystem& system;
+
+        ~ScopedMoistureSystemScalars() noexcept {
+            scratchMemory::returnPooledVector(system.diagonalWeights);
+            scratchMemory::returnPooledVector(system.rightHandSide);
+        }
+    };
+
+    scratchMemory::borrowPooledVector(moistureSystem.diagonalWeights, cellCount);
+    scratchMemory::borrowPooledVector(moistureSystem.rightHandSide, cellCount);
+    const ScopedMoistureSystemScalars pooledMoistureSystemScalars{moistureSystem};
     moistureSystem.resize(cellCount);
 
     const auto* edgesData = grid.edges.data();

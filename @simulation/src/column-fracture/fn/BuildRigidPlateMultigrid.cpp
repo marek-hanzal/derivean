@@ -1,7 +1,11 @@
+// Cohesive 3-DOF rigid-plate algebraic multigrid hierarchy builder (281 lines): performs fine strength aggregation,
+// parallel first-level Killing-invariant Galerkin assembly with pooled scratch, and recursive coarse-level
+// construction.
 #include "column-fracture/fn/RigidPlateMultigrid.hpp"
 
 #include "column-fracture/fn/AggregateRigidPlateLevel.hpp"
 #include "column-fracture/fn/RigidPlateMultigridInternal.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
 #include "work-queue/service/WorkQueue.hpp"
 #include <algorithm>
@@ -25,6 +29,20 @@ namespace {
     firstLevelOut.aggregateCount = firstLevelCount;
     firstLevelOut.diagonalBlocks.assign(firstLevelCount, SymmetricBlock3x3Double{});
     firstLevelOut.inverseDiagonalBlocks.resize(firstLevelCount);
+
+    struct ScopedFirstLevelAssemblyCleanup final {
+        RigidPlateMultigridWorkspace& workspace;
+
+        ~ScopedFirstLevelAssemblyCleanup() noexcept {
+            std::vector<FirstLevelAssemblyChunkBuffer>{}.swap(workspace.buildFirstLevelChunkBuffers);
+            scratchMemory::returnPooledVector(workspace.buildFirstLevelRowCounts);
+            scratchMemory::returnPooledVector(workspace.buildFirstLevelBoundaryCounts);
+        }
+    };
+
+    scratchMemory::borrowPooledVector(workspace.buildFirstLevelRowCounts, firstLevelCount);
+    scratchMemory::borrowPooledVector(workspace.buildFirstLevelBoundaryCounts, firstLevelCount);
+    const ScopedFirstLevelAssemblyCleanup assemblyCleanup{workspace};
 
     const std::size_t chunkSize = detail::rigidPlateParallelAggregateChunkSize;
     const std::size_t chunkCount = (static_cast<std::size_t>(firstLevelCount) + chunkSize - 1U) / chunkSize;
@@ -126,6 +144,7 @@ namespace {
     }
     firstLevelOut.neighborAggregates.resize(firstLevelOut.rowOffsets.back());
     firstLevelOut.offDiagonalBlocks.resize(firstLevelOut.rowOffsets.back());
+    firstLevelOut.upperTriangleOffsets.resize(firstLevelCount);
     hierarchy.firstLevelBoundaryEdges.resize(hierarchy.firstLevelBoundaryEdgeOffsets.back());
 
     const auto packChunk = [&](std::size_t chunkIndex) noexcept {
@@ -138,11 +157,18 @@ namespace {
         for (std::uint32_t aggregateIndex = beginAggregate; aggregateIndex < endAggregate; ++aggregateIndex) {
             const std::uint32_t rowBegin = firstLevelOut.rowOffsets[aggregateIndex];
             const std::uint32_t rowLength = rowCounts[aggregateIndex];
+            std::uint32_t upperOffset = rowBegin + rowLength;
+            bool foundUpper = false;
             for (std::uint32_t offset = 0U; offset < rowLength; ++offset) {
                 const auto& entry = buffer.entries[entryCursor++];
+                if (!foundUpper && entry.neighborAggregate > aggregateIndex) {
+                    upperOffset = rowBegin + offset;
+                    foundUpper = true;
+                }
                 firstLevelOut.neighborAggregates[rowBegin + offset] = entry.neighborAggregate;
                 firstLevelOut.offDiagonalBlocks[rowBegin + offset] = entry.block;
             }
+            firstLevelOut.upperTriangleOffsets[aggregateIndex] = upperOffset;
             const std::uint32_t boundaryBegin = hierarchy.firstLevelBoundaryEdgeOffsets[aggregateIndex];
             const std::uint32_t boundaryLength = boundaryCounts[aggregateIndex];
             for (std::uint32_t offset = 0U; offset < boundaryLength; ++offset) {
@@ -178,6 +204,29 @@ bool buildRigidPlateMultigridHierarchy(const world::voronoiSphere::VoronoiSphere
         edgeSpringStiffnessNewtonsPerMeter.size() != grid.edges.size()) {
         return false;
     }
+
+    struct ScopedHierarchyBuildScratchCleanup final {
+        RigidPlateMultigridWorkspace& workspace;
+
+        ~ScopedHierarchyBuildScratchCleanup() noexcept {
+            scratchMemory::returnPooledVector(workspace.buildCellMaximumStiffness);
+            scratchMemory::returnPooledVector(workspace.buildChildWriteCursors);
+            scratchMemory::returnPooledVector(workspace.buildAggregateSizes);
+            scratchMemory::returnPooledVector(workspace.buildRemappedIdentifiers);
+            scratchMemory::returnPooledVector(workspace.buildCoarseMaximumCouplingSquared);
+            scratchMemory::returnPooledVector(workspace.buildCoarseEdgeCouplingSquared);
+            scratchMemory::returnPooledVector(workspace.buildParentByAggregateScratch);
+        }
+    };
+
+    scratchMemory::borrowPooledVector(workspaceInOut.buildCellMaximumStiffness, cellCount);
+    scratchMemory::borrowPooledVector(workspaceInOut.buildChildWriteCursors, cellCount);
+    scratchMemory::borrowPooledVector(workspaceInOut.buildAggregateSizes, cellCount);
+    scratchMemory::borrowPooledVector(workspaceInOut.buildRemappedIdentifiers, cellCount);
+    scratchMemory::borrowPooledVector(workspaceInOut.buildCoarseMaximumCouplingSquared, cellCount);
+    scratchMemory::borrowPooledVector(workspaceInOut.buildCoarseEdgeCouplingSquared, cellCount);
+    scratchMemory::borrowPooledVector(workspaceInOut.buildParentByAggregateScratch, cellCount);
+    const ScopedHierarchyBuildScratchCleanup buildScratchCleanup{workspaceInOut};
 
     hierarchyInOut.fineCellCount = cellCount;
     const std::uint32_t firstLevelCount =

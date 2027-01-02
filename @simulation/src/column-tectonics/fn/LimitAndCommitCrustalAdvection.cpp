@@ -158,6 +158,7 @@ void commitCrustalAdvectionSubstep(planetColumns::PlanetColumns& columns,
                             .subductedCarbonateAndFluidFraction =
                                 oldSilicate > 0.0 ? std::clamp(totalEdgeSubductedSilicateMass / oldSilicate, 0.0, 1.0)
                                                   : 0.0,
+                            .selfConstituentMask = selfSnapshot.activeStratigraphyConstituentMask,
                         };
                         const std::span<const columnStratigraphy::IncomingAdvectedStackContribution> incomingSpan(
                             totals.incomingStratigraphyContributions.data(),
@@ -202,9 +203,10 @@ void commitCrustalAdvectionSubstep(planetColumns::PlanetColumns& columns,
                 columnStratigraphy::evaluateAndWriteColumnStratigraphyDerivedMaskWithPointers(
                     columns.stratigraphy, commitPointers.destinationDerivedLayers.data(),
                     commitPointers.destinationLayerCount, blockBegin, mutatedMask, sharedDerivedOutputs);
-                finalizeCrustalAdvectionCommitTileScalars(columns, blockBegin, blockCount, globalActiveLithologyMask,
-                                                          substepDuration, tile, workspace, surfaceResurfacingOut,
-                                                          localSubductedVegetationCarbon);
+                finalizeCrustalAdvectionCommitTileScalars(
+                    columns, blockBegin, blockCount, globalActiveLithologyMask, substepDuration, tile, workspace,
+                    commitPointers.destinationLayers.data(), commitPointers.destinationLayerCount,
+                    surfaceResurfacingOut, localSubductedVegetationCarbon);
             }
             workspace.chunkSubductedVegetationCarbon[chunkIndex] = world::combined(localSubductedVegetationCarbon);
             workspace.chunkSubductedCarbonateCarbonDioxide[chunkIndex] =

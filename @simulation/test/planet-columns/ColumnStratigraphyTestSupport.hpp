@@ -68,12 +68,6 @@ template <typename ElementType>
                                  rightLayer.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter) ||
             !vectorsBitwiseEqual(leftLayer.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter,
                                  rightLayer.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter) ||
-            !vectorsBitwiseEqual(leftLayer.dissolvedCarbonateSoluteFraction,
-                                 rightLayer.dissolvedCarbonateSoluteFraction) ||
-            !vectorsBitwiseEqual(leftLayer.dissolvedSilicaAndIronSoluteFraction,
-                                 rightLayer.dissolvedSilicaAndIronSoluteFraction) ||
-            !vectorsBitwiseEqual(leftLayer.dissolvedHaliteSaltsSoluteFraction,
-                                 rightLayer.dissolvedHaliteSaltsSoluteFraction) ||
             !vectorsBitwiseEqual(leftLayer.porosityFraction, rightLayer.porosityFraction) ||
             !vectorsBitwiseEqual(leftLayer.cementationFraction, rightLayer.cementationFraction) ||
             !vectorsBitwiseEqual(leftLayer.brittleDamageFraction, rightLayer.brittleDamageFraction) ||

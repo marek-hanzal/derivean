@@ -181,6 +181,17 @@ bool tryPrepareRigidPlateMultigridPreconditioner(const world::voronoiSphere::Vor
         return false;
     }
     workspace.useRigidPlateMultigrid = true;
+    // Release superseded geometric multigrid and coarse-space buffers once rigid-plate AMG owns the solve (~25 MB @
+    // L6).
+    if (!workspace.multigridDiagonalBlocks.empty() || !workspace.multigridHierarchy.coarseLevels.empty() ||
+        !workspace.coarseSpace.cellPlateIndices.empty()) {
+        std::vector<sphericalMultigrid::Block2x2>{}.swap(workspace.multigridDiagonalBlocks);
+        std::vector<sphericalMultigrid::Block2x2>{}.swap(workspace.multigridOffDiagonalBlocks);
+        workspace.multigridHierarchy = {};
+        workspace.multigridBuildScratch = {};
+        workspace.multigridWorkspace = {};
+        workspace.coarseSpace = {};
+    }
     return true;
 }
 

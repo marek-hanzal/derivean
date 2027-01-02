@@ -2,9 +2,11 @@
 
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
 #include "crustal-impacts/schema/ImpactCraterCatalog.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -24,6 +26,14 @@ struct ColumnImpactAdvectionWorkspace {
     std::vector<float> priorOriginX;
     std::vector<float> priorOriginY;
     std::vector<float> priorOriginZ;
+
+    void borrowScratchBuffersFromPool(std::size_t minimumColumnCapacity, std::size_t) noexcept {
+        scratchMemory::borrowPooledVector(cellPlateVelocityVectors, minimumColumnCapacity);
+    }
+
+    void returnScratchBuffersToPool() noexcept {
+        scratchMemory::returnPooledVector(cellPlateVelocityVectors);
+    }
 };
 
 } // namespace derivean::simulation::columnImpacts

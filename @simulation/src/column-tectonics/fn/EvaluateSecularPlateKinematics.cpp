@@ -16,6 +16,7 @@
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "rheology/fn/MeltMobility.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
@@ -52,6 +53,8 @@ void evaluateCommittedSecularPlateKinematics(const planetColumns::PlanetColumns&
     // Share the module thread_local PlateVelocityWorkspace and static yield evaluation with SolvePlateVelocity so
     // sub-decadal steps enforce the same visco-plastic yield check without duplicate ~20-25 MB workspace residency.
     PlateVelocityWorkspace& secularRheologyWorkspace = acquireThreadLocalPlateVelocityWorkspace();
+    scratchMemory::ScopedPooledWorkspace<PlateVelocityWorkspace> pooledWorkspace(secularRheologyWorkspace, cellCount,
+                                                                                 edgeCount);
     secularRheologyWorkspace.cellSolidFraction.resize(cellCount);
     secularRheologyWorkspace.cellBrittleThickness.resize(cellCount);
     secularRheologyWorkspace.columnGravitationalPotentialEnergyStiffness.assign(cellCount, 0.0);

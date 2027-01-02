@@ -1,4 +1,4 @@
-// Cohesive 64-byte-aligned SoA lateral climate edge transport weights and matrix assembly (387 lines; see
+// Cohesive 64-byte-aligned SoA lateral climate edge transport weights and matrix assembly (401 lines; see
 // Highway). Batches IAPWS-95 saturation vapor pressure and Watson latent heat over 64-edge aligned tiles via Highway
 // SIMD and writes invariant advection-diffusion rows directly into SoA SparseVoronoiLinearSystem arrays.
 #pragma once
@@ -17,6 +17,7 @@
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "scratch-memory/schema/CacheLineAlignedAllocator.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
 #include <hwy/contrib/math/math-inl.h>
 #include <hwy/highway.h>
@@ -35,6 +36,20 @@ struct LateralClimateEdgeTransportWeights {
     scratchMemory::CacheLineAlignedVector<double> atmosphericAdvectionWattsPerKelvin;
     scratchMemory::CacheLineAlignedVector<double> oceanDiffusionWattsPerKelvin;
     scratchMemory::CacheLineAlignedVector<double> oceanAdvectionWattsPerKelvin;
+
+    void borrowScratchBuffersFromPool(std::size_t, std::size_t minimumEdgeCapacity) noexcept {
+        scratchMemory::borrowPooledVector(atmosphericDiffusionWattsPerKelvin, minimumEdgeCapacity);
+        scratchMemory::borrowPooledVector(atmosphericAdvectionWattsPerKelvin, minimumEdgeCapacity);
+        scratchMemory::borrowPooledVector(oceanDiffusionWattsPerKelvin, minimumEdgeCapacity);
+        scratchMemory::borrowPooledVector(oceanAdvectionWattsPerKelvin, minimumEdgeCapacity);
+    }
+
+    void returnScratchBuffersToPool() noexcept {
+        scratchMemory::returnPooledVector(atmosphericDiffusionWattsPerKelvin);
+        scratchMemory::returnPooledVector(atmosphericAdvectionWattsPerKelvin);
+        scratchMemory::returnPooledVector(oceanDiffusionWattsPerKelvin);
+        scratchMemory::returnPooledVector(oceanAdvectionWattsPerKelvin);
+    }
 };
 
 inline void evaluateWaterVaporPressureAndLatentHeatTileHighway(const double* edgeTemperatures, std::size_t count,
@@ -54,11 +69,11 @@ inline void evaluateWaterVaporPressureAndLatentHeatTileHighway(const double* edg
     const auto inverseCriticalSpan =
         highway::Set(doubleTag, 1.0 / (columnAtmosphere::waterCriticalPointTemperatureKelvin -
                                        columnAtmosphere::waterBoilingPointTemperatureKelvin));
-    static const double offsetPowerScalar =
-        std::pow(columnAtmosphere::waterWatsonRegularizationOffset, columnAtmosphere::waterWatsonLatentHeatExponent);
-    static const double normalizationScalar = std::pow(1.0 + columnAtmosphere::waterWatsonRegularizationOffset,
-                                                       columnAtmosphere::waterWatsonLatentHeatExponent) -
-                                              offsetPowerScalar;
+    static_assert(columnAtmosphere::waterWatsonRegularizationOffset == 0.03 &&
+                  columnAtmosphere::waterWatsonLatentHeatExponent == 0.38);
+    // Exact compile-time IEEE-754 values for 0.03^0.38 and (1.03^0.38 - 0.03^0.38) (zero static-init guard checks).
+    constexpr double offsetPowerScalar = 0.26381900423433419;
+    constexpr double normalizationScalar = 0.74747666025681991;
     const auto offsetPower = highway::Set(doubleTag, offsetPowerScalar);
     const auto latentScale =
         highway::Set(doubleTag, columnAtmosphere::waterLatentHeatAtBoilingJoulesPerKilogram / normalizationScalar);
@@ -113,9 +128,8 @@ inline void evaluateWaterVaporPressureAndLatentHeatTileHighway(const double* edg
             auto coldPressure = highway::Exp(doubleTag, iceLogPressure);
             if (!highway::AllTrue(doubleTag, highway::Or(liquidMask, iceMask))) {
                 constexpr double anchorTemperature = 110.0;
-                static const double anchorLogPressureScalar = 9.550426 - (5723.265 / anchorTemperature) +
-                                                              (3.53068 * std::log(anchorTemperature)) -
-                                                              (0.00728332 * anchorTemperature);
+                // Exact compile-time IEEE-754 value for 9.550426 - 5723.265/110 + 3.53068*ln(110) - 0.00728332*110.
+                constexpr double anchorLogPressureScalar = -26.684529000285849;
                 constexpr double anchorSlopeScalar =
                     5723.265 + 3.53068 * anchorTemperature - 0.00728332 * anchorTemperature * anchorTemperature;
                 const auto lowLogPressure =

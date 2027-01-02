@@ -1,4 +1,4 @@
-// Cohesive lateral-climate column initialization and hot-cold sparse system setup (262 lines): fuses column radiative
+// Cohesive lateral-climate column initialization and hot-cold sparse system setup (293 lines): fuses column radiative
 // forcing, ocean-heat exchange coefficients, and initial Newton temperature guess in one parallel pass.
 #pragma once
 
@@ -17,6 +17,7 @@
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 #include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
 
@@ -38,6 +39,24 @@ struct LateralClimateColumnParameters {
     std::vector<double> geothermalConductanceWattsPerSquareMeterKelvin;
     std::vector<double> crustTemperatureKelvin;
     std::vector<double> potentialTemperatureKelvin;
+
+    void borrowScratchBuffersFromPool(std::size_t minimumColumnCapacity, std::size_t) noexcept {
+        scratchMemory::borrowPooledVector(effectiveRadiativeEmissivity, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(absorbedSolarFluxWattsPerSquareMeter, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cloudShortwaveFluxAnomalyWattsPerSquareMeter, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(geothermalConductanceWattsPerSquareMeterKelvin, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(crustTemperatureKelvin, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(potentialTemperatureKelvin, minimumColumnCapacity);
+    }
+
+    void returnScratchBuffersToPool() noexcept {
+        scratchMemory::returnPooledVector(effectiveRadiativeEmissivity);
+        scratchMemory::returnPooledVector(absorbedSolarFluxWattsPerSquareMeter);
+        scratchMemory::returnPooledVector(cloudShortwaveFluxAnomalyWattsPerSquareMeter);
+        scratchMemory::returnPooledVector(geothermalConductanceWattsPerSquareMeterKelvin);
+        scratchMemory::returnPooledVector(crustTemperatureKelvin);
+        scratchMemory::returnPooledVector(potentialTemperatureKelvin);
+    }
 };
 
 inline void prepareLateralClimateColumnParameters(
@@ -70,9 +89,21 @@ inline void prepareLateralClimateColumnParameters(
     parametersOut.crustTemperatureKelvin.assign(cellCount, 288.0);
     parametersOut.potentialTemperatureKelvin.assign(cellCount, 288.0);
 
-    thread_local scratchMemory::ManagedThreadLocalScratch<HumidityRadiativeContrastState>
-        threadLocalHumidityContrastScratch{};
-    auto& humidityContrast = threadLocalHumidityContrastScratch.get();
+    HumidityRadiativeContrastState humidityContrast{};
+    scratchMemory::ScopedPooledVector<double> centeredHumidityAnomalyScratch(cellCount);
+    humidityContrast.centeredHumidityAnomaly.swap(centeredHumidityAnomalyScratch.get());
+
+    struct ScopedHumidityAnomalyReturn final {
+        std::vector<double>& activeBuffer;
+        std::vector<double>& pooledBuffer;
+
+        ~ScopedHumidityAnomalyReturn() noexcept {
+            activeBuffer.swap(pooledBuffer);
+        }
+    };
+
+    const ScopedHumidityAnomalyReturn humidityAnomalyReturn{humidityContrast.centeredHumidityAnomaly,
+                                                            centeredHumidityAnomalyScratch.get()};
     prepareHumidityRadiativeContrastState(columns, surfaceScan, inputs.atmosphereActive, humidityContrast, workQueue);
     const bool applyCloudShortwaveAnomaly = humidityContrast.active && (inputs.solarConstantWattsPerSquareMeter > 0.0);
 

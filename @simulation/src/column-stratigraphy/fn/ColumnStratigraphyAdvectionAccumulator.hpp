@@ -1,9 +1,11 @@
-// Cohesive single-pass linear stratigraphic horizon advection accumulator (256 lines).
+// Cohesive single-pass linear stratigraphic horizon advection accumulator (439 lines).
 #pragma once
 
 #include "column-stratigraphy/constant/ColumnStratigraphyConstants.hpp"
 #include "column-stratigraphy/fn/CircularOrientationAccumulator.hpp"
+#include "column-stratigraphy/fn/ColumnStratigraphyAdvection.hpp"
 #include "column-stratigraphy/fn/HorizonPhysicalProperties.hpp"
+#include "column-stratigraphy/fn/PoreFluidSolutePartition.hpp"
 #include "column-stratigraphy/fn/ScaledStratigraphicSlice.hpp"
 #include "column-stratigraphy/schema/StratigraphicHorizonUnit.hpp"
 
@@ -74,6 +76,77 @@ struct WorkingHorizonAccumulator {
         dissolvedHaliteSaltsSoluteMassPerArea += dissolvedHalite;
     }
 
+#if defined(__clang__) || defined(__GNUC__)
+    [[gnu::always_inline]]
+#endif
+    void initializeFromScaledSlice(const ScaledStratigraphicSlice& slice,
+                                   const StratigraphicLayerAdvectionReadPointers& layer,
+                                   std::size_t sourceColumnIndex) noexcept {
+        maficSilicateMassPerArea = slice.maficMassPerArea;
+        felsicSilicateMassPerArea = slice.felsicMassPerArea;
+        coarseClasticMassPerArea = slice.coarseClasticMassPerArea;
+        fineClasticMassPerArea = slice.fineClasticMassPerArea;
+        carbonateCarbonDioxideMassPerArea = slice.carbonateCarbonDioxideMassPerArea;
+        evaporiteMassPerArea = slice.evaporiteMassPerArea;
+        surfaceIronMassPerArea = slice.surfaceIronMassPerArea;
+        poreFluidMassPerArea = slice.poreFluidMassPerArea;
+        dissolvedCarbonateSoluteMassPerArea = slice.dissolvedCarbonateSoluteMassPerArea;
+        dissolvedSilicaAndIronSoluteMassPerArea = slice.dissolvedSilicaAndIronSoluteMassPerArea;
+        dissolvedHaliteSaltsSoluteMassPerArea = slice.dissolvedHaliteSaltsSoluteMassPerArea;
+
+        solidVolumeSum = slice.solidGrainVolumePerAreaMeters;
+        bulkThicknessSum = slice.bulkThicknessMeters;
+        poreFluidWeightSum = slice.poreFluidMassPerArea > 0.0 ? slice.poreFluidMassPerArea : 0.0;
+        basalUnconformitySharpness = std::clamp(layer.basalUnconformitySharpness[sourceColumnIndex], 0.0F, 1.0F);
+        preserveOlderProvenance = false;
+
+        const double solidMass = slice.solidBulkMassPerArea;
+        if (solidMass > 0.0) {
+            const float cementation = std::clamp(layer.cementationFraction[sourceColumnIndex], 0.0F, 1.0F);
+            const float damage = std::clamp(layer.brittleDamageFraction[sourceColumnIndex], 0.0F, 1.0F);
+            const float coherence = std::clamp(layer.fabricCoherenceFraction[sourceColumnIndex], 0.0F, 1.0F);
+            const float localization = std::clamp(layer.depositionLocalizationFraction[sourceColumnIndex], 0.0F, 1.0F);
+            const float depositionTime = std::max(0.0F, layer.depositionTimeGigayears[sourceColumnIndex]);
+            solidMassSum = solidMass;
+            cementationWeightedSum = solidMass * static_cast<double>(cementation);
+            brittleDamageWeightedSum = solidMass * static_cast<double>(damage);
+            fabricCoherenceWeightedSum = solidMass * static_cast<double>(coherence);
+            depositionLocalizationWeightedSum = solidMass * static_cast<double>(localization);
+            depositionTimeWeightedSum = solidMass * static_cast<double>(depositionTime);
+            oldestDepositionTimeGigayears = depositionTime;
+            hasOlderTime = true;
+            dominantCausalMass = solidMass;
+            causalHistoryEventIdentifier = layer.causalHistoryEventIdentifier[sourceColumnIndex];
+            dominantLithologyMass = solidMass;
+            dominantLithology = slice.dominantLithology;
+            if (coherence > 0.0F) {
+                strikeOrientation.initializeSingleSample(layer.fabricStrikeRadians[sourceColumnIndex], solidMass);
+            } else {
+                strikeOrientation.resetEmpty();
+            }
+            transportAzimuthOrientation.initializeSingleSample(layer.transportSourceAzimuthRadians[sourceColumnIndex],
+                                                               solidMass);
+        } else {
+            solidMassSum = 0.0;
+            cementationWeightedSum = 0.0;
+            brittleDamageWeightedSum = 0.0;
+            fabricCoherenceWeightedSum = 0.0;
+            depositionLocalizationWeightedSum = 0.0;
+            depositionTimeWeightedSum = 0.0;
+            oldestDepositionTimeGigayears = 0.0F;
+            hasOlderTime = false;
+            dominantCausalMass = 0.0;
+            causalHistoryEventIdentifier = 0U;
+            dominantLithologyMass = 0.0;
+            dominantLithology = HorizonDominantLithology::Empty;
+            strikeOrientation.resetEmpty();
+            transportAzimuthOrientation.resetEmpty();
+        }
+    }
+
+#if defined(__clang__) || defined(__GNUC__)
+    [[gnu::always_inline]]
+#endif
     void accumulateScaledSlice(const ScaledStratigraphicSlice& slice,
                                const StratigraphicLayerAdvectionReadPointers& layer, std::size_t sourceColumnIndex,
                                bool setBasalUnconformity) noexcept {
@@ -250,6 +323,116 @@ struct WorkingHorizonAccumulator {
         result.basalUnconformitySharpness = basalUnconformitySharpness;
         clampStratigraphicHorizonUnitInPlace(result);
         return result;
+    }
+
+    // Finalizes and sanitizes pore fluid directly into destination layer arrays without building a temporary 160-byte
+    // StratigraphicHorizonUnit or running redundant legacy solute-fraction divisions.
+    [[nodiscard]] bool finalizeAndWriteDirectlyToLayerPointers(
+        const StratigraphicLayerAdvectionWritePointers& destinationLayer, std::size_t columnIndex,
+        ColumnAdvectionStratigraphyOutput& output) const noexcept {
+        const double mafic = std::max(0.0, maficSilicateMassPerArea);
+        const double felsic = std::max(0.0, felsicSilicateMassPerArea);
+        const double totalSilicate = mafic + felsic;
+        double coarse = std::max(0.0, coarseClasticMassPerArea);
+        double fine = std::max(0.0, fineClasticMassPerArea);
+        const double totalClastic = coarse + fine;
+        if (totalClastic > totalSilicate) {
+            if (totalSilicate > 0.0) {
+                const double scale = totalSilicate / totalClastic;
+                coarse = std::min(totalSilicate, coarse * scale);
+                fine = std::max(0.0, std::min(fine * scale, totalSilicate - coarse));
+            } else {
+                coarse = 0.0;
+                fine = 0.0;
+            }
+        }
+        const double carbonateCarbonDioxide = std::max(0.0, carbonateCarbonDioxideMassPerArea);
+        const double evaporite = std::max(0.0, evaporiteMassPerArea);
+        const double surfaceIron = std::max(0.0, surfaceIronMassPerArea);
+        double poreFluid = std::max(0.0, poreFluidMassPerArea);
+        double dissolvedCarbonate = std::max(0.0, dissolvedCarbonateSoluteMassPerArea);
+        double dissolvedSilica = std::max(0.0, dissolvedSilicaAndIronSoluteMassPerArea);
+        double dissolvedHalite = std::max(0.0, dissolvedHaliteSaltsSoluteMassPerArea);
+
+        if ((poreFluid > 0.0 && poreFluid < minimumNormalPoreFluidMassPerAreaKilogramsPerSquareMeter) ||
+            dissolvedCarbonate > 0.0 || dissolvedSilica > 0.0 || dissolvedHalite > 0.0) {
+            const PoreFluidSolutePartitionResult sanitized = partitionPoreFluidAndSolutesByRetainedFluid(
+                poreFluid, dissolvedCarbonate, dissolvedSilica, dissolvedHalite, poreFluid);
+            output.subductedPoreFluidMassPerAreaKilogramsPerSquareMeter +=
+                sanitized.releasedPoreFluidMassPerAreaKilogramsPerSquareMeter;
+            output.subductedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter +=
+                sanitized.releasedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter;
+            output.subductedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter +=
+                sanitized.releasedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter;
+            output.subductedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter +=
+                sanitized.releasedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter;
+            poreFluid = sanitized.retainedPoreFluidMassPerAreaKilogramsPerSquareMeter;
+            dissolvedCarbonate = sanitized.retainedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter;
+            dissolvedSilica = sanitized.retainedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter;
+            dissolvedHalite = sanitized.retainedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter;
+        }
+
+        const double totalSolidMass = totalSilicate +
+                                      carbonateCarbonDioxide * stoichiometricCarbonateMassPerCarbonDioxideMass +
+                                      evaporite + surfaceIron;
+        const double totalMass = totalSolidMass + poreFluid + dissolvedCarbonate + dissolvedSilica + dissolvedHalite;
+        if (!(totalMass > 0.0)) {
+            return false;
+        }
+
+        float porosity = 0.0F;
+        if (bulkThicknessSum > 0.0 && solidVolumeSum > 0.0) {
+            porosity = static_cast<float>(std::clamp(1.0 - (solidVolumeSum / bulkThicknessSum), 0.0,
+                                                     static_cast<double>(maximumStratigraphicPorosityFraction)));
+        }
+        float cementation = 1.0F;
+        float damage = 0.0F;
+        float coherence = 0.0F;
+        float localization = 0.0F;
+        float depositionTime = 0.0F;
+        float fabricStrike = 0.0F;
+        float transportAzimuth = 0.0F;
+        std::uint64_t eventIdentifier = 0U;
+        if (solidMassSum > 0.0) {
+            const bool normalSolidMass = solidMassSum >= std::numeric_limits<double>::min();
+            const double inverseSolidMass = normalSolidMass ? (1.0 / solidMassSum) : 0.0;
+            const auto normalizeWeighted = [&](double weightedSum) noexcept {
+                return static_cast<float>(normalSolidMass ? (weightedSum * inverseSolidMass)
+                                                          : (weightedSum / solidMassSum));
+            };
+            cementation = std::clamp(normalizeWeighted(cementationWeightedSum), 0.0F, 1.0F);
+            damage = std::clamp(normalizeWeighted(brittleDamageWeightedSum), 0.0F, 1.0F);
+            coherence = std::clamp(normalizeWeighted(fabricCoherenceWeightedSum), 0.0F, 1.0F);
+            localization = std::clamp(normalizeWeighted(depositionLocalizationWeightedSum), 0.0F, 1.0F);
+            depositionTime = std::max(0.0F, preserveOlderProvenance ? oldestDepositionTimeGigayears
+                                                                    : normalizeWeighted(depositionTimeWeightedSum));
+            eventIdentifier = causalHistoryEventIdentifier;
+            fabricStrike = strikeOrientation.finalizeAngleRadians(0.5);
+            transportAzimuth = transportAzimuthOrientation.finalizeAngleRadians(1.0);
+        }
+
+        destinationLayer.maficMassPerArea[columnIndex] = mafic;
+        destinationLayer.felsicMassPerArea[columnIndex] = felsic;
+        destinationLayer.coarseClasticMassPerArea[columnIndex] = coarse;
+        destinationLayer.fineClasticMassPerArea[columnIndex] = fine;
+        destinationLayer.carbonateCarbonDioxideMassPerArea[columnIndex] = carbonateCarbonDioxide;
+        destinationLayer.evaporiteMassPerArea[columnIndex] = evaporite;
+        destinationLayer.surfaceIronMassPerArea[columnIndex] = surfaceIron;
+        destinationLayer.poreFluidMassPerArea[columnIndex] = poreFluid;
+        destinationLayer.dissolvedCarbonateSoluteMassPerArea[columnIndex] = dissolvedCarbonate;
+        destinationLayer.dissolvedSilicaAndIronSoluteMassPerArea[columnIndex] = dissolvedSilica;
+        destinationLayer.dissolvedHaliteSaltsSoluteMassPerArea[columnIndex] = dissolvedHalite;
+        destinationLayer.porosityFraction[columnIndex] = porosity;
+        destinationLayer.cementationFraction[columnIndex] = cementation;
+        destinationLayer.brittleDamageFraction[columnIndex] = damage;
+        destinationLayer.fabricCoherenceFraction[columnIndex] = coherence;
+        destinationLayer.fabricStrikeRadians[columnIndex] = fabricStrike;
+        destinationLayer.depositionLocalizationFraction[columnIndex] = localization;
+        destinationLayer.transportSourceAzimuthRadians[columnIndex] = transportAzimuth;
+        destinationLayer.basalUnconformitySharpness[columnIndex] = std::clamp(basalUnconformitySharpness, 0.0F, 1.0F);
+        destinationLayer.depositionTimeGigayears[columnIndex] = depositionTime;
+        destinationLayer.causalHistoryEventIdentifier[columnIndex] = eventIdentifier;
+        return true;
     }
 };
 

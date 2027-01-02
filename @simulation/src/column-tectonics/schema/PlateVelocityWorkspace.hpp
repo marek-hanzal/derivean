@@ -4,6 +4,7 @@
 #include "column-tectonics/schema/CellVelocityGradient2D.hpp"
 #include "column-tectonics/schema/PicardPlateEdgeState.hpp"
 #include "column-tectonics/schema/StaticPlateEdgeRheology.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
 #include <array>
@@ -83,6 +84,117 @@ struct PlateVelocityWorkspace {
     std::size_t andersonNextSlot = 0U;
     bool andersonHasPrevious = false;
     double andersonPreviousResidualNormSquared = 0.0;
+
+    void borrowScratchBuffersFromPool(std::size_t minimumColumnCapacity, std::size_t minimumEdgeCapacity) noexcept {
+        scratchMemory::borrowPooledVector(columnPlumeThermalPressureSensitivity, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(columnCrustAndLidGravitationalPotentialEnergy, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(columnContinentalSupport, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(columnGravitationalPotentialEnergyStiffness, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellDragStiffness, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellTotalDragStiffness, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellSolidFraction, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellBrittleThickness, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(baseRightHandSideNoSlab, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(membraneWorkspace.displacementMeters, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(membraneWorkspace.rightHandSideNewtons, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(membraneWorkspace.solution, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(membraneWorkspace.residual, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(membraneWorkspace.preconditioned, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(membraneWorkspace.search, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(membraneWorkspace.action, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(membraneWorkspace.rigidPlateMultigridWorkspace.fineSmoothedSolution,
+                                          minimumColumnCapacity);
+        for (auto& direction : membraneWorkspace.rigidPlateMultigridWorkspace.flexibleDirections) {
+            scratchMemory::borrowPooledVector(direction, minimumColumnCapacity);
+        }
+        for (auto& actionVector : membraneWorkspace.rigidPlateMultigridWorkspace.flexibleActions) {
+            scratchMemory::borrowPooledVector(actionVector, minimumColumnCapacity);
+        }
+        scratchMemory::borrowPooledVector(edgeEffectiveYieldFraction, minimumEdgeCapacity);
+        scratchMemory::borrowPooledVector(edgeViscousStiffness, minimumEdgeCapacity);
+        scratchMemory::borrowPooledVector(edgeStrainRatePerSecond, minimumEdgeCapacity);
+        scratchMemory::borrowPooledVector(edgePlasticStrainRatePerSecond, minimumEdgeCapacity);
+        scratchMemory::borrowPooledVector(edgeNormalVelocityMetersPerSecond, minimumEdgeCapacity);
+        scratchMemory::borrowPooledVector(edgeConvergenceMetersPerSecond, minimumEdgeCapacity);
+        scratchMemory::borrowPooledVector(edgeRiftOpeningFactor, minimumEdgeCapacity);
+        scratchMemory::borrowPooledVector(edgeEffectiveStressPascals, minimumEdgeCapacity);
+        scratchMemory::borrowPooledVector(previousPicardVelocity, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(committedSlabPullForces, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(refreshedSlabPullForces, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(refreshedSlabDragStiffness, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellBackArcWeakening, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellBackArcWeakeningScratch, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellBackArcSourceStrength, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellBackArcSourceStrengthScratch, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellBackArcDistanceMeters, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellBackArcDistanceMetersScratch, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellBackArcTrenchMidpoint, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellBackArcTrenchMidpointScratch, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(andersonTargetLogViscosity, minimumEdgeCapacity);
+        scratchMemory::borrowPooledVector(andersonDirectTargetViscosity, minimumEdgeCapacity);
+        scratchMemory::borrowPooledVector(andersonEdgeFlags, minimumEdgeCapacity);
+        scratchMemory::borrowPooledVector(andersonPreviousIterateLog, minimumEdgeCapacity);
+        scratchMemory::borrowPooledVector(andersonPreviousResidualLog, minimumEdgeCapacity);
+        for (std::size_t slot = 0U; slot < andersonHistoryCapacity; ++slot) {
+            scratchMemory::borrowPooledVector(andersonDeltaIterates[slot], minimumEdgeCapacity);
+            scratchMemory::borrowPooledVector(andersonDeltaResiduals[slot], minimumEdgeCapacity);
+        }
+    }
+
+    void returnScratchBuffersToPool() noexcept {
+        scratchMemory::returnPooledVector(columnPlumeThermalPressureSensitivity);
+        scratchMemory::returnPooledVector(columnCrustAndLidGravitationalPotentialEnergy);
+        scratchMemory::returnPooledVector(columnContinentalSupport);
+        scratchMemory::returnPooledVector(columnGravitationalPotentialEnergyStiffness);
+        scratchMemory::returnPooledVector(cellDragStiffness);
+        scratchMemory::returnPooledVector(cellTotalDragStiffness);
+        scratchMemory::returnPooledVector(cellSolidFraction);
+        scratchMemory::returnPooledVector(cellBrittleThickness);
+        scratchMemory::returnPooledVector(baseRightHandSideNoSlab);
+        scratchMemory::returnPooledVector(membraneWorkspace.displacementMeters);
+        scratchMemory::returnPooledVector(membraneWorkspace.rightHandSideNewtons);
+        scratchMemory::returnPooledVector(membraneWorkspace.solution);
+        scratchMemory::returnPooledVector(membraneWorkspace.residual);
+        scratchMemory::returnPooledVector(membraneWorkspace.preconditioned);
+        scratchMemory::returnPooledVector(membraneWorkspace.search);
+        scratchMemory::returnPooledVector(membraneWorkspace.action);
+        scratchMemory::returnPooledVector(membraneWorkspace.rigidPlateMultigridWorkspace.fineSmoothedSolution);
+        for (auto& direction : membraneWorkspace.rigidPlateMultigridWorkspace.flexibleDirections) {
+            scratchMemory::returnPooledVector(direction);
+        }
+        for (auto& actionVector : membraneWorkspace.rigidPlateMultigridWorkspace.flexibleActions) {
+            scratchMemory::returnPooledVector(actionVector);
+        }
+        scratchMemory::returnPooledVector(edgeEffectiveYieldFraction);
+        scratchMemory::returnPooledVector(edgeViscousStiffness);
+        scratchMemory::returnPooledVector(edgeStrainRatePerSecond);
+        scratchMemory::returnPooledVector(edgePlasticStrainRatePerSecond);
+        scratchMemory::returnPooledVector(edgeNormalVelocityMetersPerSecond);
+        scratchMemory::returnPooledVector(edgeConvergenceMetersPerSecond);
+        scratchMemory::returnPooledVector(edgeRiftOpeningFactor);
+        scratchMemory::returnPooledVector(edgeEffectiveStressPascals);
+        scratchMemory::returnPooledVector(previousPicardVelocity);
+        scratchMemory::returnPooledVector(committedSlabPullForces);
+        scratchMemory::returnPooledVector(refreshedSlabPullForces);
+        scratchMemory::returnPooledVector(refreshedSlabDragStiffness);
+        scratchMemory::returnPooledVector(cellBackArcWeakening);
+        scratchMemory::returnPooledVector(cellBackArcWeakeningScratch);
+        scratchMemory::returnPooledVector(cellBackArcSourceStrength);
+        scratchMemory::returnPooledVector(cellBackArcSourceStrengthScratch);
+        scratchMemory::returnPooledVector(cellBackArcDistanceMeters);
+        scratchMemory::returnPooledVector(cellBackArcDistanceMetersScratch);
+        scratchMemory::returnPooledVector(cellBackArcTrenchMidpoint);
+        scratchMemory::returnPooledVector(cellBackArcTrenchMidpointScratch);
+        scratchMemory::returnPooledVector(andersonTargetLogViscosity);
+        scratchMemory::returnPooledVector(andersonDirectTargetViscosity);
+        scratchMemory::returnPooledVector(andersonEdgeFlags);
+        scratchMemory::returnPooledVector(andersonPreviousIterateLog);
+        scratchMemory::returnPooledVector(andersonPreviousResidualLog);
+        for (std::size_t slot = 0U; slot < andersonHistoryCapacity; ++slot) {
+            scratchMemory::returnPooledVector(andersonDeltaIterates[slot]);
+            scratchMemory::returnPooledVector(andersonDeltaResiduals[slot]);
+        }
+    }
 };
 
 } // namespace derivean::simulation::columnTectonics

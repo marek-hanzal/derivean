@@ -1,4 +1,4 @@
-// Cohesive loop-fused Highway SIMD atmospheric moisture transport field preparer (327 lines; see docs/credits.md:
+// Cohesive loop-fused Highway SIMD atmospheric moisture transport field preparer (346 lines; see docs/credits.md:
 // Highway). Fuses sea-level datum calculation into Pass 1, uses precomputed static Hadley/Ferrel overturning weights,
 // and batches convergence/thermal/orographic tanh calls across 64-column aligned tiles via Highway SIMD.
 #pragma once
@@ -15,6 +15,7 @@
 #include "planet-columns/fn/HighwayCompensatedReduction.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "scratch-memory/schema/CacheLineAlignedAllocator.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 
@@ -58,6 +59,24 @@ struct PreparedMoistureTransportFields {
     std::vector<core::Vector3Double> moistureWindVectors;
     double seaLevelReferenceMeters = 0.0;
     bool hasActiveStomatalRecycling = false;
+
+    void borrowScratchBuffersFromPool(std::size_t minimumColumnCapacity, std::size_t minimumEdgeCapacity) noexcept {
+        scratchMemory::borrowPooledVector(edgeNormalMoistureVelocityMetersPerSecond, minimumEdgeCapacity);
+        scratchMemory::borrowPooledVector(rainoutRatePerSecond, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(netRainoutRatePerSecond, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(airSurfaceElevationMeters, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(subaerialLandMask, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(moistureWindVectors, minimumColumnCapacity);
+    }
+
+    void returnScratchBuffersToPool() noexcept {
+        scratchMemory::returnPooledVector(edgeNormalMoistureVelocityMetersPerSecond);
+        scratchMemory::returnPooledVector(rainoutRatePerSecond);
+        scratchMemory::returnPooledVector(netRainoutRatePerSecond);
+        scratchMemory::returnPooledVector(airSurfaceElevationMeters);
+        scratchMemory::returnPooledVector(subaerialLandMask);
+        scratchMemory::returnPooledVector(moistureWindVectors);
+    }
 };
 
 inline void evaluateHyperbolicTangentTileHighway(const double* input, double* output, std::size_t count) noexcept {
