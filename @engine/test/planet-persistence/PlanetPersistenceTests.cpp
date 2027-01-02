@@ -1,4 +1,4 @@
-// Cohesive planet-persistence engine test suite (516 lines): verifies parallel CRC-32 parity, archive round-trip and
+// Cohesive planet-persistence engine test suite (501 lines): verifies parallel CRC-32 parity, archive round-trip and
 // corruption rejection, bitwise continuation parity, separate player-session immutability, and L6 load latency (<50
 // ms).
 #include "planet-persistence/PlanetPersistenceTests.hpp"
@@ -343,20 +343,6 @@ struct ScopedTemporaryDirectory final {
     session.surfaceLiveTimePlaying = false;
     session.surfaceDayNightTimeScalePreset = static_cast<std::uint32_t>(liveSurfaceTime::DayNightTimeScalePreset::Fast);
     session.surfaceFlashlightMode = 2U;
-    session.liveSurfaceEditDeltas.push_back(SurfaceEditDeltaRecord{
-        .editSequenceIdentifier = 1U,
-        .kind = SurfaceEditDeltaKind::Excavate,
-        .exactTimeWholeSeconds = 12345,
-        .exactTimeFractionalNumerator = 1U,
-        .exactTimeFractionalDenominator = 4U,
-        .surfaceDirection = core::Vector3Double{0.0, 1.0, 0.0},
-        .radialElevationMeters = 420.0,
-        .influenceRadiusMeters = 3.5,
-        .materialMassKilograms = 1500.0,
-        .specificInternalEnergyJoulesPerKilogram = 3.0e5,
-        .materialConstituentIdentifier = 2U,
-        .auxiliaryParameters = {1.0, 2.0, 3.0, 4.0},
-    });
 
     const std::filesystem::path sessionPath = directory / "immutable_planet.drvsession";
     if (auto saved = savePlayerSession(sessionPath, session); !saved) {
@@ -376,8 +362,7 @@ struct ScopedTemporaryDirectory final {
         loadedSession->surfaceExplorer.yawRadians != session.surfaceExplorer.yawRadians ||
         loadedSession->surfaceExplorer.terrainChartYawOffsetRadians !=
             session.surfaceExplorer.terrainChartYawOffsetRadians ||
-        loadedSession->surfaceDayNightTimeScalePreset != session.surfaceDayNightTimeScalePreset ||
-        loadedSession->liveSurfaceEditDeltas != session.liveSurfaceEditDeltas) {
+        loadedSession->surfaceDayNightTimeScalePreset != session.surfaceDayNightTimeScalePreset) {
         std::fprintf(stderr, "[planet-persistence-test] PlayerSessionState round-trip mismatch.\n");
         return false;
     }

@@ -21,42 +21,21 @@ using namespace terrain::sparseSdf;
     const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,
     const world::PlanetSurfaceUniforms& surfaceUniforms, const SparseSdfGridUniforms& activeGridUniforms) noexcept {
     if (device == nullptr || commandBuffer == nullptr || resources.pretraceConePipeline == nullptr ||
-        resources.raymarchVisibilityPipeline == nullptr || resources.refineColumnarSharpPipeline == nullptr ||
-        resources.refineFacetedSharpPipeline == nullptr || resources.resolveVisibilityPipeline == nullptr ||
+        resources.raymarchVisibilityPipeline == nullptr || resources.resolveVisibilityPipeline == nullptr ||
         visibilityResources.visibilityPayloadTexture == nullptr ||
         visibilityResources.visibilityDepthBuffer == nullptr || visibilityResources.resolvedSurfaceBuffer == nullptr) {
         return true;
     }
     const std::uint32_t viewportWidth = cameraFrameUniforms.viewportExtentAndReserved.x;
     const std::uint32_t viewportHeight = cameraFrameUniforms.viewportExtentAndReserved.y;
-    if (!ensureSparseSdfConePretraceTexture(device, resources, viewportWidth, viewportHeight) ||
-        !ensureSparseSdfSharpTileRecordsBuffer(device, resources, viewportWidth, viewportHeight)) {
+    if (!ensureSparseSdfConePretraceTexture(device, resources, viewportWidth, viewportHeight)) {
         return false;
     }
-
-    SparseSdfGridUniforms passGridUniforms = activeGridUniforms;
-    passGridUniforms.clipmapDimensionsAndCounts.z = resources.sharpTileCapacityPerKind;
 
     const std::uint32_t pretraceGroupCountX = (resources.conePretraceWidth + 7U) / 8U;
     const std::uint32_t pretraceGroupCountY = (resources.conePretraceHeight + 7U) / 8U;
     const std::uint32_t groupCountX = (viewportWidth + 7U) / 8U;
     const std::uint32_t groupCountY = (viewportHeight + 7U) / 8U;
-    const std::uint32_t gridFlags = passGridUniforms.clipmapDimensionsAndCounts.w;
-    const bool columnarSharpEnabled = (gridFlags & sparseSdfGridFlagHasColumnarRecipes) != 0U;
-    const bool facetedSharpEnabled = (gridFlags & sparseSdfGridFlagHasFacetedRecipes) != 0U;
-    const bool anySharpEnabled = columnarSharpEnabled || facetedSharpEnabled;
-
-    if (anySharpEnabled) {
-        SDL_GPUCopyPass* resetPass = SDL_BeginGPUCopyPass(commandBuffer);
-        if (resetPass == nullptr) {
-            return false;
-        }
-        const SDL_GPUTransferBufferLocation sourceLocation{resources.sharpTileIndirectResetTransferBuffer, 0U};
-        const SDL_GPUBufferRegion destinationRegion{resources.sharpTileIndirectDispatchBuffer, 0U,
-                                                    sparseSdfSharpTileIndirectDispatchBytes};
-        SDL_UploadToGPUBuffer(resetPass, &sourceLocation, &destinationRegion, true);
-        SDL_EndGPUCopyPass(resetPass);
-    }
 
     const SDL_GPUTextureSamplerBinding atlasSamplerBinding{resources.brickAtlasTexture, linearClampSampler};
 
@@ -76,76 +55,42 @@ using namespace terrain::sparseSdf;
     SDL_BindGPUComputeStorageTextures(pretracePass, 0U, &resources.indirectionClipmapTexture, 1U);
     SDL_PushGPUComputeUniformData(commandBuffer, 0U, &cameraFrameUniforms, sizeof(cameraFrameUniforms));
     SDL_PushGPUComputeUniformData(commandBuffer, 1U, &surfaceUniforms, sizeof(surfaceUniforms));
-    SDL_PushGPUComputeUniformData(commandBuffer, 2U, &passGridUniforms, sizeof(passGridUniforms));
+    SDL_PushGPUComputeUniformData(commandBuffer, 2U, &activeGridUniforms, sizeof(activeGridUniforms));
     SDL_DispatchGPUCompute(pretracePass, pretraceGroupCountX, pretraceGroupCountY, 1U);
     SDL_EndGPUComputePass(pretracePass);
 
-    // Pass 1b: Pure-texture Band A sphere-tracer writing Channel 6 payload + depth & compacting split sharp tiles.
+    // Pass 1b: Pure-texture Band A sphere-tracer writing Channel 6 payload + depth.
     const SDL_GPUStorageTextureReadWriteBinding payloadBinding{
         .texture = visibilityResources.visibilityPayloadTexture,
         .mip_level = 0U,
         .layer = 0U,
         .cycle = false,
     };
-    const std::array<SDL_GPUStorageBufferReadWriteBinding, 3U> raymarchWriteBuffers{{
-        {.buffer = visibilityResources.visibilityDepthBuffer, .cycle = false},
-        {.buffer = resources.sharpTileIndirectDispatchBuffer, .cycle = false},
-        {.buffer = resources.sharpTileRecordsBuffer, .cycle = anySharpEnabled},
-    }};
+    const SDL_GPUStorageBufferReadWriteBinding raymarchDepthWriteBinding{
+        .buffer = visibilityResources.visibilityDepthBuffer,
+        .cycle = false,
+    };
     SDL_GPUComputePass* raymarchPass =
-        SDL_BeginGPUComputePass(commandBuffer, &payloadBinding, 1U, raymarchWriteBuffers.data(), 3U);
+        SDL_BeginGPUComputePass(commandBuffer, &payloadBinding, 1U, &raymarchDepthWriteBinding, 1U);
     if (raymarchPass == nullptr) {
         return false;
     }
     const std::array<SDL_GPUTexture*, 2U> raymarchReadOnlyTextures{resources.indirectionClipmapTexture,
                                                                    resources.conePretraceStartTexture};
-    const std::array<SDL_GPUBuffer*, 2U> raymarchReadOnlyBuffers{resources.columnContextClipmapBuffer,
-                                                                 resources.stackRecipesBuffer};
     SDL_BindGPUComputePipeline(raymarchPass, resources.raymarchVisibilityPipeline);
     SDL_BindGPUComputeSamplers(raymarchPass, 0U, &atlasSamplerBinding, 1U);
     SDL_BindGPUComputeStorageTextures(raymarchPass, 0U, raymarchReadOnlyTextures.data(), 2U);
-    SDL_BindGPUComputeStorageBuffers(raymarchPass, 0U, raymarchReadOnlyBuffers.data(), 2U);
+    SDL_BindGPUComputeStorageBuffers(raymarchPass, 0U, &resources.columnContextClipmapBuffer, 1U);
     SDL_PushGPUComputeUniformData(commandBuffer, 0U, &cameraFrameUniforms, sizeof(cameraFrameUniforms));
     SDL_PushGPUComputeUniformData(commandBuffer, 1U, &surfaceUniforms, sizeof(surfaceUniforms));
-    SDL_PushGPUComputeUniformData(commandBuffer, 2U, &passGridUniforms, sizeof(passGridUniforms));
+    SDL_PushGPUComputeUniformData(commandBuffer, 2U, &activeGridUniforms, sizeof(activeGridUniforms));
     SDL_DispatchGPUCompute(raymarchPass, groupCountX, groupCountY, 1U);
     SDL_EndGPUComputePass(raymarchPass);
 
-    // Pass 1c: Split zero-spill indirect sharp geometry refiners (< 28 m); write precomputed normal/optics into word0.
-    if (anySharpEnabled) {
-        const std::array<SDL_GPUStorageBufferReadWriteBinding, 2U> sharpWriteBuffers{{
-            {.buffer = visibilityResources.visibilityDepthBuffer, .cycle = false},
-            {.buffer = visibilityResources.resolvedSurfaceBuffer, .cycle = true},
-        }};
-        SDL_GPUComputePass* sharpPass =
-            SDL_BeginGPUComputePass(commandBuffer, &payloadBinding, 1U, sharpWriteBuffers.data(), 2U);
-        if (sharpPass == nullptr) {
-            return false;
-        }
-        SDL_PushGPUComputeUniformData(commandBuffer, 0U, &cameraFrameUniforms, sizeof(cameraFrameUniforms));
-        SDL_PushGPUComputeUniformData(commandBuffer, 1U, &surfaceUniforms, sizeof(surfaceUniforms));
-        SDL_PushGPUComputeUniformData(commandBuffer, 2U, &passGridUniforms, sizeof(passGridUniforms));
-        if (columnarSharpEnabled) {
-            const std::array<SDL_GPUBuffer*, 3U> columnarBuffers{
-                resources.columnContextClipmapBuffer, resources.stackRecipesBuffer, resources.sharpTileRecordsBuffer};
-            SDL_BindGPUComputePipeline(sharpPass, resources.refineColumnarSharpPipeline);
-            SDL_BindGPUComputeStorageBuffers(sharpPass, 0U, columnarBuffers.data(), 3U);
-            SDL_DispatchGPUComputeIndirect(sharpPass, resources.sharpTileIndirectDispatchBuffer, 0U);
-        }
-        if (facetedSharpEnabled) {
-            const std::array<SDL_GPUBuffer*, 3U> facetedBuffers{
-                resources.columnContextClipmapBuffer, resources.stackRecipesBuffer, resources.sharpTileRecordsBuffer};
-            SDL_BindGPUComputePipeline(sharpPass, resources.refineFacetedSharpPipeline);
-            SDL_BindGPUComputeStorageBuffers(sharpPass, 0U, facetedBuffers.data(), 3U);
-            SDL_DispatchGPUComputeIndirect(sharpPass, resources.sharpTileIndirectDispatchBuffer, 16U);
-        }
-        SDL_EndGPUComputePass(sharpPass);
-    }
-
-    // Pass 2: Unified Band A optics resolve for all pixels (reuses Pass 1c normal/optics when word0.w == 1u).
+    // Pass 2: Unified Band A optics resolve for all pixels.
     const SDL_GPUStorageBufferReadWriteBinding resolvedSurfaceBinding{
         .buffer = visibilityResources.resolvedSurfaceBuffer,
-        .cycle = !anySharpEnabled,
+        .cycle = true,
     };
     SDL_GPUComputePass* resolvePass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &resolvedSurfaceBinding, 1U);
     if (resolvePass == nullptr) {
@@ -161,7 +106,7 @@ using namespace terrain::sparseSdf;
     SDL_BindGPUComputeStorageBuffers(resolvePass, 0U, sharedReadOnlyBuffers.data(), 3U);
     SDL_PushGPUComputeUniformData(commandBuffer, 0U, &cameraFrameUniforms, sizeof(cameraFrameUniforms));
     SDL_PushGPUComputeUniformData(commandBuffer, 1U, &surfaceUniforms, sizeof(surfaceUniforms));
-    SDL_PushGPUComputeUniformData(commandBuffer, 2U, &passGridUniforms, sizeof(passGridUniforms));
+    SDL_PushGPUComputeUniformData(commandBuffer, 2U, &activeGridUniforms, sizeof(activeGridUniforms));
     SDL_DispatchGPUCompute(resolvePass, groupCountX, groupCountY, 1U);
     SDL_EndGPUComputePass(resolvePass);
     return true;

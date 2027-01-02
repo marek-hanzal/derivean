@@ -15,7 +15,6 @@
 #include "planet-surface/fn/BuildAtmosphereLookupUniforms.hpp"
 #include "planet-surface/fn/BuildOceanWaveFieldFrameData.hpp"
 #include "planet-surface/fn/BuildPlanetSurfaceUniforms.hpp"
-#include "planet-surface/fn/CreateWaterCopyResources.hpp"
 #include "planet-surface/fn/EvaluateLunarIllumination.hpp"
 #include "planet-surface/fn/EvaluatePlanetSurfaceExposure.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"

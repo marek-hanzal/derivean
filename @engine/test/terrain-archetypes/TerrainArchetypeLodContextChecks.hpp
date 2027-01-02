@@ -1,26 +1,23 @@
 #pragma once
 
 #include "terrain-archetypes/TerrainArchetypeTestHelpers.hpp"
-#include "terrain-archetypes/fn/EvaluateArchetypeHierarchy.hpp"
-#include "terrain-archetypes/fn/EvaluateLocalFeatureArchetype.hpp"
+#include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
+#include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 
 #include <cmath>
 #include <cstdio>
 
 namespace derivean::engine::test::detail {
 
-// Verifies physical ArchetypeLodContext self-gating:
+// Verifies physical horizontal-filter self-gating:
 // 1. Macro landforms retain full-height macro silhouette out to the 524+ km planetary horizon (never attenuated toward
 // 0).
-// 2. 3D Band A overhangs self-gate strictly to 0.0f beyond lodLevel > 2 or horizontalFilterWidthMeters > 2.0
-// m.
-// 3. Micro-clutter self-gates cleanly to zero instances beyond its physical distance / meters-per-pixel visibility
-// cutoff.
+// 2. 3D Band A overhangs self-gate strictly to 0.0f beyond horizontalFilterWidthMeters >= 2.0 m.
 [[nodiscard]] inline bool verifyArchetypeLodContextSelfGating() {
     using namespace terrainArchetypes;
 
-    // 1. Orogenic mountain ridge: macro silhouette height persists at 524 km (LOD 14) without collapsing toward zero.
+    // 1. Orogenic mountain ridge: macro silhouette height persists at 524 km (4,096 m filter) without collapsing.
     WorldArchetypeContext alpineContext{};
     alpineContext.unitDirection = core::normalizeVector(core::Vector3Double{0.52, 0.47, 0.71});
     alpineContext.planetRadiusMeters = defaultPlanetRadiusMeters;
@@ -36,33 +33,19 @@ namespace derivean::engine::test::detail {
     alpineContext.planetSeed = 42U;
     alpineContext.columnIndex = 7U;
 
-    const ArchetypeLodContext nearLodContext{
-        .lodLevel = 0U,
-        .tileEdgeMeters = 16.0,
-        .distanceToObserverMeters = 32.0,
-        .horizontalFilterWidthMeters = 0.25,
-        .metersPerPixel = 0.03,
-    };
-    const ArchetypeLodContext horizonLodContext{
-        .lodLevel = 14U,
-        .tileEdgeMeters = 262'144.0,
-        .distanceToObserverMeters = 524'288.0,
-        .horizontalFilterWidthMeters = 4'096.0,
-        .metersPerPixel = 480.0,
-    };
-
     const RegionalArchetypeWeights alpineWeights = evaluateRegionalArchetype(alpineContext);
-    const LocalFeatureArchetypeResult nearAlpine =
-        evaluateLocalFeatureArchetype(alpineContext.worldPositionMeters, alpineContext, alpineWeights, nearLodContext);
-    const LocalFeatureArchetypeResult horizonAlpine = evaluateLocalFeatureArchetype(
-        alpineContext.worldPositionMeters, alpineContext, alpineWeights, horizonLodContext);
-    const double nearAlpineElevation = alpineContext.elevationMeters - nearAlpine.volume.signedDistanceMeters;
-    const double horizonAlpineElevation = alpineContext.elevationMeters - horizonAlpine.volume.signedDistanceMeters;
+    const ArchetypeLandCornerElevationSample nearAlpine = evaluateArchetypeLandCornerElevationSample(
+        alpineContext.unitDirection, alpineContext, alpineWeights, 1.0, 0.25);
+    const ArchetypeLandCornerElevationSample horizonAlpine = evaluateArchetypeLandCornerElevationSample(
+        alpineContext.unitDirection, alpineContext, alpineWeights, 1.0, 4'096.0);
+    const double nearAlpineElevation = nearAlpine.solidBedElevationMeters;
+    const double horizonAlpineElevation = horizonAlpine.solidBedElevationMeters;
     const bool macroHeightPreservedToHorizon =
-        alpineWeights.primaryIdentifier == ArchetypeIdentifier::OrogenicFoldBelt && horizonAlpineElevation > 2'000.0 &&
-        nearAlpineElevation > 2'000.0 && horizonAlpine.volume.threeDimensionalDetailAmplitudeMeters == 0.0f;
+        alpineWeights.primaryIdentifier == ArchetypeIdentifier::OrogenicFoldBelt && nearAlpine.valid &&
+        horizonAlpine.valid && horizonAlpineElevation > 2'000.0 && nearAlpineElevation > 2'000.0 &&
+        horizonAlpine.threeDimensionalDetailAmplitudeMeters == 0.0f;
 
-    // 2. Stratified canyon cliff: 3D overhang detail self-gates to 0 at LOD 3 / 2.5 m filter width.
+    // 2. Stratified canyon cliff: 3D overhang detail self-gates strictly to 0 at >= 2.0 m filter width.
     WorldArchetypeContext canyonContext{};
     canyonContext.unitDirection = core::normalizeVector(core::Vector3Double{0.25, 0.44, 0.86});
     canyonContext.planetRadiusMeters = defaultPlanetRadiusMeters;
@@ -78,31 +61,19 @@ namespace derivean::engine::test::detail {
     canyonContext.planetSeed = 42U;
     canyonContext.columnIndex = 19U;
 
-    const ArchetypeLodContext farLodLevelContext{
-        .lodLevel = 3U,
-        .tileEdgeMeters = 128.0,
-        .distanceToObserverMeters = 540.0,
-        .horizontalFilterWidthMeters = 2.0,
-        .metersPerPixel = 0.65,
-    };
-    const ArchetypeLodContext coarseFilterContext{
-        .lodLevel = 2U,
-        .tileEdgeMeters = 160.0,
-        .distanceToObserverMeters = 240.0,
-        .horizontalFilterWidthMeters = 2.5,
-        .metersPerPixel = 0.30,
-    };
     const RegionalArchetypeWeights canyonWeights = evaluateRegionalArchetype(canyonContext);
-    const LocalFeatureArchetypeResult farCanyon = evaluateLocalFeatureArchetype(
-        canyonContext.worldPositionMeters, canyonContext, canyonWeights, farLodLevelContext);
-    const LocalFeatureArchetypeResult coarseCanyon = evaluateLocalFeatureArchetype(
-        canyonContext.worldPositionMeters, canyonContext, canyonWeights, coarseFilterContext);
-    const bool threeDimensionalSelfGated = farCanyon.volume.threeDimensionalDetailAmplitudeMeters == 0.0f &&
-                                           coarseCanyon.volume.threeDimensionalDetailAmplitudeMeters == 0.0f;
+    const ArchetypeLandCornerElevationSample cutoffCanyon =
+        evaluateArchetypeLandCornerElevationSample(canyonContext.unitDirection, canyonContext, canyonWeights, 1.0, 2.0);
+    const ArchetypeLandCornerElevationSample coarseCanyon =
+        evaluateArchetypeLandCornerElevationSample(canyonContext.unitDirection, canyonContext, canyonWeights, 1.0, 2.5);
+    const bool threeDimensionalSelfGated = cutoffCanyon.threeDimensionalDetailAmplitudeMeters == 0.0f &&
+                                           coarseCanyon.threeDimensionalDetailAmplitudeMeters == 0.0f &&
+                                           terrainArchetypes::detail::evaluateThreeDimensionalFilterGate(2.0) == 0.0 &&
+                                           terrainArchetypes::detail::evaluateThreeDimensionalFilterGate(0.25) == 1.0;
 
     if (!macroHeightPreservedToHorizon || !threeDimensionalSelfGated) {
         std::fprintf(stderr,
-                     "[FAIL] TerrainArchetypeTests: ArchetypeLodContext self-gating failed "
+                     "[FAIL] TerrainArchetypeTests: filter self-gating failed "
                      "(macroHorizon=%d elevNear=%.1fm elev524km=%.1fm, threeDimensionalGate=%d)\n",
                      macroHeightPreservedToHorizon ? 1 : 0, nearAlpineElevation, horizonAlpineElevation,
                      threeDimensionalSelfGated ? 1 : 0);

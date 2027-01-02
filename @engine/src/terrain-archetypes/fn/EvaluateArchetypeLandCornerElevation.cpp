@@ -1,12 +1,9 @@
-// Cohesive archetype land-corner macro elevation dispatcher (252 lines): evaluates weighted regional archetype
-// relief channels and extracts coupled GeologicalColumnMacroCoupling metadata for Band A/B consumers.
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
 
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/constant/RegionalArchetypeCompositionTable.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalBolideImpactField.hpp"
-#include "terrain-archetypes/fn/InternalBolideTileCraterCache.hpp"
 #include "terrain-archetypes/fn/InternalCarbonateCascadeField.hpp"
 #include "terrain-archetypes/fn/InternalGeologicalColumnMacroCoupling.hpp"
 #include "terrain-archetypes/fn/InternalGlacialCryosphereField.hpp"
@@ -40,7 +37,7 @@ void storeCachedPointSample(ArchetypeCachedPointSample* cachedPointOut, Archetyp
 [[nodiscard]] double evaluateSingleArchetypeMacroReliefMeters(
     ArchetypeIdentifier identifier, const core::Vector3Double& unitDirection, const WorldArchetypeContext& worldContext,
     double clampedDetailBudget, double safeFilterWidthMeters, float& detailAmplitudeOut,
-    ArchetypeCachedPointSample* cachedPointOut, const PreparedBolideTileCraterList* preparedBolideCraters,
+    ArchetypeCachedPointSample* cachedPointOut,
     const multiscaleField::MultiscaleFieldContext* multiscaleContext) noexcept {
     detailAmplitudeOut = 0.0f;
     const double planetRadiusMeters = detail::resolveSafePlanetRadiusMeters(worldContext);
@@ -145,10 +142,7 @@ void storeCachedPointSample(ArchetypeCachedPointSample* cachedPointOut, Archetyp
         const auto& frames =
             detail::buildGlobalIcosahedralAxisFrames(worldContext.planetSeed ^ detail::bolideImpactFrameSeedSalt);
         const auto point =
-            (preparedBolideCraters != nullptr && preparedBolideCraters->valid)
-                ? detail::evaluateBolideImpactPointPrepared(unitDirection, worldContext, safeFilterWidthMeters, frames,
-                                                            *preparedBolideCraters)
-                : detail::evaluateBolideImpactPoint(unitDirection, worldContext, safeFilterWidthMeters, frames);
+            detail::evaluateBolideImpactPoint(unitDirection, worldContext, safeFilterWidthMeters, frames);
         storeCachedPointSample(cachedPointOut, identifier, safeFilterWidthMeters, point);
         const double scarpGate =
             std::max({detail::evaluateHermiteSmoothStep(0.24, 0.72, point.rimScarpMask),
@@ -164,18 +158,10 @@ void storeCachedPointSample(ArchetypeCachedPointSample* cachedPointOut, Archetyp
 
 } // namespace
 
-void prepareBolideTileCraterList(const core::Vector3Double& tileCenterUnit, double tileBoundingRadiusMeters,
-                                 double planetRadiusMeters, double minimumFilterWidthMeters, std::uint64_t planetSeed,
-                                 PreparedBolideTileCraterList& listOut) noexcept {
-    const auto& frames = detail::buildGlobalIcosahedralAxisFrames(planetSeed ^ detail::bolideImpactFrameSeedSalt);
-    detail::prepareBolideTileCraterListInternal(tileCenterUnit, tileBoundingRadiusMeters, planetRadiusMeters,
-                                                minimumFilterWidthMeters, planetSeed, frames, listOut);
-}
-
 ArchetypeLandCornerElevationSample evaluateArchetypeLandCornerElevationSample(
     const core::Vector3Double& surfaceDirectionUnit, const WorldArchetypeContext& worldContext,
     const RegionalArchetypeWeights& regionalWeights, double clampedDetailBudget, double horizontalFilterWidthMeters,
-    ArchetypeCachedPointSample* cachedPointOut, const PreparedBolideTileCraterList* preparedBolideCraters,
+    ArchetypeCachedPointSample* cachedPointOut, std::nullptr_t,
     const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState,
     bool applyBandBGeologicalProjection, const multiscaleField::MultiscaleFieldContext* multiscaleContext) noexcept {
     if (cachedPointOut != nullptr) {
@@ -206,9 +192,9 @@ ArchetypeLandCornerElevationSample evaluateArchetypeLandCornerElevationSample(
         float channelAmplitude = 0.0f;
         ArchetypeCachedPointSample* channelCache =
             (identifier == regionalWeights.primaryIdentifier) ? primaryPointSink : nullptr;
-        const double channelRelief = evaluateSingleArchetypeMacroReliefMeters(
-            identifier, unitDirection, worldContext, safeBudget, safeFilter, channelAmplitude, channelCache,
-            preparedBolideCraters, multiscaleContext);
+        const double channelRelief =
+            evaluateSingleArchetypeMacroReliefMeters(identifier, unitDirection, worldContext, safeBudget, safeFilter,
+                                                     channelAmplitude, channelCache, multiscaleContext);
         reliefSum += static_cast<double>(weight) * channelRelief;
         amplitudeSum += weight * channelAmplitude;
     }

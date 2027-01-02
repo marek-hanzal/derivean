@@ -1,34 +1,14 @@
 #pragma once
 
-#include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
-#include "terrain-archetypes/fn/InternalLandArchetypeChannels.hpp"
 #include "terrain-archetypes/schema/LocalFeatureArchetypeResult.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
 #include <algorithm>
-#include <cmath>
-#include <glm/common.hpp>
 
 namespace derivean::engine::terrainArchetypes::detail {
-
-[[nodiscard]] inline ArchetypeVolumeSample buildRawFallbackVolumeSample(
-    double queryElevationMeters, const WorldArchetypeContext& worldContext) noexcept {
-    const double surfaceElevationMeters = sanitizeFiniteDouble(worldContext.elevationMeters, 0.0);
-    const double temperatureKelvin =
-        sanitizeFiniteDouble(worldContext.surfaceTemperatureKelvin, defaultSurfaceTemperatureKelvin);
-    return ArchetypeVolumeSample{
-        .signedDistanceMeters = queryElevationMeters - surfaceElevationMeters,
-        .linearAlbedoRgb = fallbackLinearAlbedoRgb,
-        .roughness = fallbackSurfaceRoughness,
-        .temperatureKelvin = static_cast<float>(temperatureKelvin),
-        .biogenicCarbonateFraction =
-            static_cast<float>(sanitizeClampedUnitDouble(worldContext.biogenicCarbonateFraction)),
-        .isFallbackGrey = true,
-    };
-}
 
 [[nodiscard]] inline LocalFeatureArchetypeResult evaluateMoltenSilicateArchetype(
     const core::Vector3Double& /*queryPositionMeters*/, double queryElevationMeters,
@@ -65,53 +45,6 @@ namespace derivean::engine::terrainArchetypes::detail {
             .flowVelocityMetersPerSecond =
                 static_cast<float>(sanitizeNonNegativeDouble(worldContext.liveFlowVelocityMetersPerSecond)),
             .opticalAbsorptionRgb = moltenSilicateOpticalAbsorptionRgb,
-            .isFallback = false,
-        };
-    }
-    return result;
-}
-
-[[nodiscard]] inline LocalFeatureArchetypeResult evaluateLiquidWaterOceanArchetype(
-    const core::Vector3Double& queryPositionMeters, double queryElevationMeters,
-    const WorldArchetypeContext& worldContext, double horizontalFilterWidthMeters = 0.25) noexcept {
-    const double seabedElevationMeters = sanitizeFiniteDouble(worldContext.elevationMeters, 0.0);
-    const double waterDepthMeters = sanitizeNonNegativeDouble(worldContext.waterDepthMeters);
-    const double temperatureKelvin =
-        sanitizeFiniteDouble(worldContext.surfaceTemperatureKelvin, defaultSurfaceTemperatureKelvin);
-    const double effectiveSeabedDetailBudget = std::clamp(
-        1.0 - evaluateHermiteSmoothStep(1.25, 6.0, sanitizeNonNegativeDouble(horizontalFilterWidthMeters)), 0.0, 1.0);
-    const double shallowReliefFade =
-        1.0 - evaluateHermiteSmoothStep(5.0, seabedMicroReliefFadeDepthMeters, waterDepthMeters);
-    const double seabedNoise = evaluateSmoothLatticeNoiseSigned(queryPositionMeters, seabedMicroReliefScaleMeters,
-                                                                worldContext.planetSeed ^ 0x53454142454431ULL);
-    const double seabedReliefMeters =
-        seabedMicroReliefAmplitudeMeters * seabedNoise * shallowReliefFade * effectiveSeabedDetailBudget;
-    const glm::vec3 submergedSeabedAlbedoRgb = surfaceExplorer::evaluateLeknerDorfWetRockAlbedoRgb(
-        evaluateDataDrivenLithologyAlbedoRgb(worldContext.basaltFraction, worldContext.felsicFraction,
-                                             worldContext.carbonateFraction, worldContext.biogenicCarbonateFraction),
-        1.0);
-
-    LocalFeatureArchetypeResult result{};
-    result.volume = ArchetypeVolumeSample{
-        .signedDistanceMeters = queryElevationMeters - (seabedElevationMeters + seabedReliefMeters),
-        .linearAlbedoRgb = sanitizeLinearAlbedoRgb(submergedSeabedAlbedoRgb),
-        .roughness = submergedSeabedRoughness,
-        .temperatureKelvin = static_cast<float>(temperatureKelvin),
-        .wetnessFraction = 1.0f,
-        .biogenicCarbonateFraction =
-            static_cast<float>(sanitizeClampedUnitDouble(worldContext.biogenicCarbonateFraction)),
-        .isFallbackGrey = false,
-    };
-    if (waterDepthMeters >= liquidWaterMinimumDepthMeters) {
-        result.fluid = ArchetypeFluidSample{
-            .hasFluid = true,
-            .fluidSurfaceElevationMeters = seabedElevationMeters + waterDepthMeters,
-            .fluidDepthMeters = waterDepthMeters,
-            .fluidTemperatureKelvin = static_cast<float>(temperatureKelvin),
-            .surfaceIceCoverFraction = static_cast<float>(sanitizeClampedUnitDouble(worldContext.surfaceIceFraction)),
-            .flowVelocityMetersPerSecond =
-                static_cast<float>(sanitizeNonNegativeDouble(worldContext.liveFlowVelocityMetersPerSecond)),
-            .opticalAbsorptionRgb = pureLiquidWaterOpticalAbsorptionRgb,
             .isFallback = false,
         };
     }

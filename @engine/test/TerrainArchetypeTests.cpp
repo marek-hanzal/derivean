@@ -1,3 +1,5 @@
+// Cohesive terrain-archetype engine test entry point (258 lines): orchestrates archetype relief, fluid, geological
+// stack, sea-level invariance, and planetary relief parity suites on deterministic fixtures.
 #include "TerrainArchetypeTests.hpp"
 
 #include "planet-run/schema/Configuration.hpp"
@@ -22,7 +24,8 @@
 #include "terrain-archetypes/TerrainArchetypeTileCacheChecks.hpp"
 #include "terrain-archetypes/fn/BuildPlanetArchetypeCatalog.hpp"
 #include "terrain-archetypes/fn/BuildWorldArchetypeContext.hpp"
-#include "terrain-archetypes/fn/EvaluateArchetypeHierarchy.hpp"
+#include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
+#include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -189,25 +192,40 @@ namespace {
         return false;
     }
 
-    // 3. Batch Compose 1T == NT bitwise equality across every column of mixedColumns.
-    std::vector<core::Vector3Double> queryPositions;
-    std::vector<WorldArchetypeContext> worldContexts;
-    queryPositions.reserve(totalColumns);
-    worldContexts.reserve(totalColumns);
-    for (std::uint32_t columnIndex = 0U; columnIndex < totalColumns; ++columnIndex) {
-        const WorldArchetypeContext context = buildWorldArchetypeContextFromPlanetColumn(*mixedColumns, columnIndex);
-        queryPositions.push_back(context.worldPositionMeters);
-        worldContexts.push_back(context);
-    }
+    // 3. Batch column evaluation 1T == NT bitwise equality across every column of mixedColumns.
+    struct ColumnEvaluationSnapshot {
+        RegionalArchetypeWeights regionalWeights{};
+        ArchetypeLandCornerElevationSample cornerElevation{};
+    };
 
-    const std::vector<ArchetypeCompositeSample> batchSingleThread = evaluateArchetypeHierarchyBatch(
-        queryPositions, worldContexts, LiveArchetypeEvents{}, ArchetypeLodContext{}, ArchetypeDebugSettings{}, nullptr);
-    const std::vector<ArchetypeCompositeSample> batchFourThreads =
-        evaluateArchetypeHierarchyBatch(queryPositions, worldContexts, LiveArchetypeEvents{}, ArchetypeLodContext{},
-                                        ArchetypeDebugSettings{}, &fourThreadQueue);
-    if (batchSingleThread != batchFourThreads) {
-        std::fprintf(stderr, "[FAIL] TerrainArchetypeTests: 1T != NT mismatch in evaluateArchetypeHierarchyBatch\n");
-        return false;
+    const auto evaluateColumn = [&](std::size_t columnIndex) noexcept -> ColumnEvaluationSnapshot {
+        const WorldArchetypeContext context =
+            buildWorldArchetypeContextFromPlanetColumn(*mixedColumns, static_cast<std::uint32_t>(columnIndex));
+        const RegionalArchetypeWeights weights = evaluateRegionalArchetype(context);
+        const ArchetypeLandCornerElevationSample corner = evaluateArchetypeLandCornerElevationSample(
+            context.unitDirection, context, weights, 1.0, canonicalSurfaceBaseElevationFilterWidthMeters);
+        return ColumnEvaluationSnapshot{.regionalWeights = weights, .cornerElevation = corner};
+    };
+
+    std::vector<ColumnEvaluationSnapshot> batchSingleThread(totalColumns);
+    for (std::size_t columnIndex = 0U; columnIndex < totalColumns; ++columnIndex) {
+        batchSingleThread[columnIndex] = evaluateColumn(columnIndex);
+    }
+    std::vector<ColumnEvaluationSnapshot> batchFourThreads(totalColumns);
+    fourThreadQueue.runBatch(totalColumns, [&](std::size_t columnIndex) {
+        batchFourThreads[columnIndex] = evaluateColumn(columnIndex);
+    });
+    for (std::size_t columnIndex = 0U; columnIndex < totalColumns; ++columnIndex) {
+        const auto& single = batchSingleThread[columnIndex];
+        const auto& parallel = batchFourThreads[columnIndex];
+        if (single.regionalWeights != parallel.regionalWeights ||
+            single.cornerElevation.valid != parallel.cornerElevation.valid ||
+            single.cornerElevation.solidBedElevationMeters != parallel.cornerElevation.solidBedElevationMeters ||
+            single.cornerElevation.threeDimensionalDetailAmplitudeMeters !=
+                parallel.cornerElevation.threeDimensionalDetailAmplitudeMeters) {
+            std::fprintf(stderr, "[FAIL] TerrainArchetypeTests: 1T != NT mismatch in batch column evaluation\n");
+            return false;
+        }
     }
 
     if (!detail::verifyDirectRawScvtContextSampler(**snapshot) ||

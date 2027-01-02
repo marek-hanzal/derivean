@@ -117,12 +117,8 @@ namespace derivean::engine::surfaceExplorer::detail {
             std::clamp(regional.valleyChannelWeight * regional.exposedBedrockWeight * 1.4f, 0.0f, 1.0f),
         .seaCliffExposureWeight = coastalAeolian.seaCliffExposureWeight,
         .talusApronWeight = std::clamp(regional.talusDepthMeters / 25.0f, 0.0f, 1.0f),
-        .fractureBrecciaWeight = std::clamp(
-            std::max(regional.faultFractureWeight, regional.mesoscaleStratified.exposedHorizonBrittleDamageFraction),
-            0.0f, 1.0f),
-        .riparianWetnessBoost = std::clamp(std::max(regional.valleyChannelWeight * (1.0f - aridityDamping),
-                                                    regional.mesoscaleStratified.seepageFaceWetnessWeight),
-                                           0.0f, 1.0f),
+        .fractureBrecciaWeight = std::clamp(regional.faultFractureWeight, 0.0f, 1.0f),
+        .riparianWetnessBoost = std::clamp(regional.valleyChannelWeight * (1.0f - aridityDamping), 0.0f, 1.0f),
         .alluvialFloorWeight = std::clamp(regional.sedimentAlluviumDepthMeters / 18.0f, 0.0f, 1.0f),
         .beachSandWeight = coastalAeolian.beachSandWeight,
         .shorePlatformWeight = coastalAeolian.shorePlatformWeight,
@@ -132,10 +128,7 @@ namespace derivean::engine::surfaceExplorer::detail {
         .glacialMoraineWeight = 0.0f,
         .volcanicConeWeight = std::clamp(regional.volcanicConeWeight, 0.0f, 1.0f),
         .volcanicCalderaWeight = std::clamp(regional.volcanicCalderaWeight, 0.0f, 1.0f),
-        .sedimentaryBedResistance = std::clamp(regional.mesoscaleStratified.applied
-                                                   ? regional.mesoscaleStratified.exposedHorizonCompetenceFraction
-                                                   : regional.exposedBedrockResistance,
-                                               0.0f, 1.0f),
+        .sedimentaryBedResistance = std::clamp(regional.exposedBedrockResistance, 0.0f, 1.0f),
         .regionalDrainageAreaLog = regional.drainageAreaLog,
         .regionalSedimentAlluviumDepthMeters = regional.sedimentAlluviumDepthMeters,
         .regionalTalusDepthMeters = regional.talusDepthMeters,
@@ -146,7 +139,6 @@ namespace derivean::engine::surfaceExplorer::detail {
         .hasRegionalLakeSurface = hasRegionalLakeSurface,
         .usedRegionalLandscapeSolver = regional.applied,
         .applied = true,
-        .mesoscaleStratified = regional.mesoscaleStratified,
         .multiscaleField = regional.multiscaleField,
         .hasMultiscaleField = regional.hasMultiscaleField,
     };

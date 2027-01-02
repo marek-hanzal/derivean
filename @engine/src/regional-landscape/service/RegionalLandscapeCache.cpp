@@ -159,8 +159,4 @@ RegionalLandscapeCacheStatistics RegionalLandscapeCache::statistics() const noex
                                             : RegionalLandscapeCacheStatistics{};
 }
 
-RegionalLandscapeCacheStatistics RegionalLandscapeCache::mesoscaleStatistics() const noexcept {
-    return {};
-}
-
 } // namespace derivean::engine::regionalLandscape

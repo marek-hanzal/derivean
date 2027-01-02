@@ -29,6 +29,7 @@ inline constexpr double minimumCubeFaceAxisAlignment = 0.35;
 // orbital renders (>= 7.5 km) without solving tiles.
 inline constexpr double filterWidthAttenuationStartMeters = 3'500.0;
 inline constexpr double filterWidthAttenuationEndMeters = 7'500.0;
+inline constexpr double mesoscaleFilterWidthEndMeters = 96.0;
 
 // Abyssal ocean & molten crust early-out thresholds (exact uniformZero skipping).
 inline constexpr double abyssalOceanSkipDepthMeters = 600.0;

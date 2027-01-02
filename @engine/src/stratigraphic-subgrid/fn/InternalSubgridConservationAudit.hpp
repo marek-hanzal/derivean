@@ -5,7 +5,8 @@
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "stratigraphic-subgrid/fn/DisaggregateColumnStratigraphyWeights.hpp"
 #include "stratigraphic-subgrid/schema/ParentColumnNormalizationScaleTable.hpp"
-#include "stratigraphic-subgrid/schema/StratigraphicInventorySubgrid.hpp"
+#include "stratigraphic-subgrid/schema/StratigraphicSubgridCell.hpp"
+#include "stratigraphic-subgrid/schema/StratigraphicSubgridConservationReport.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
 #include <algorithm>

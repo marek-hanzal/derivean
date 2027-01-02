@@ -21,10 +21,8 @@ struct RegionalLandscapeQueryContext {
     std::span<const float> cellLiquidMassFractions{};
     bool hasAuthoritativeSurfaceWater = false;
     double filterWidthMeters = 0.0;
-    double mesoscaleFilterWidthMeters = -1.0;
     core::WorkQueue* workQueue = nullptr;
     std::span<const brittleDiscontinuity::ShearDiscontinuityPlane> explicitDiscontinuityPlanes{};
-    bool enableMesoscaleStratifiedRefinement = true;
 };
 
 } // namespace derivean::engine::regionalLandscape

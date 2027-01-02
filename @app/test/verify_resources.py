@@ -199,8 +199,6 @@ def collect_render_resources(root: Path) -> dict[str, Path]:
             "space-sky/BakeComputedMilkyWay.comp",
             "sparse-sdf/PretraceSparseSdfCone.comp",
             "sparse-sdf/RaymarchSparseSdfVisibility.comp",
-            "sparse-sdf/RefineColumnarSharpSparseSdf.comp",
-            "sparse-sdf/RefineFacetedSharpSparseSdf.comp",
             "sparse-sdf/ResolveSparseSdfVisibility.comp",
             "sparse-sdf/TraceSparseSdfConeLighting.comp",
             "temporal-super-resolution/ApplyTemporalSuperResolutionRcas.frag",

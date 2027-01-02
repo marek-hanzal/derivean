@@ -24,9 +24,6 @@ static int runApplication(int argumentCount, char** argumentValues) {
             headless = true;
         } else if (option == "--inspect" && !inspect) {
             inspect = true;
-        } else if (option == "--load-checkpoint" || option == "--save-checkpoint") {
-            std::fprintf(stderr, "[application] Incompatible checkpoint. No planet available. No file was opened.\n");
-            return 1;
         } else {
             std::fprintf(stderr,
                          "Usage: derivean [--inspect] [--mcp [--headless]] | derivean --generate-planet [options]\n");

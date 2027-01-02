@@ -61,7 +61,6 @@ struct StratifiedCompilationColumnInput {
     bool hasActiveOutcropSeepage = false;
     bool submergedUnderStandingLiquid = false;
     bool moltenSurfaceActive = false;
-    bool mesoscaleApplied = false;
 };
 
 } // namespace derivean::engine::stratifiedContinuum

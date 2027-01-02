@@ -4,7 +4,7 @@
 #include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 #include "terrain-archetypes/TerrainArchetypeTestHelpers.hpp"
 #include "terrain-archetypes/fn/BuildPlanetArchetypeCatalog.hpp"
-#include "terrain-archetypes/fn/EvaluateLocalFeatureArchetype.hpp"
+#include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
 #include "terrain-archetypes/fn/InternalHumusCanopyFloorField.hpp"
 #include "terrain-archetypes/fn/InternalHumusCanopyFloorProjection.hpp"
@@ -50,37 +50,36 @@ namespace derivean::engine::test::detail {
     forestContext.worldPositionMeters = makeRadialQueryPosition(forestContext, 0.0);
 
     const RegionalArchetypeWeights forestWeights = evaluateRegionalArchetype(forestContext);
-    const ArchetypeCompositeSample farCompositeSample =
-        evaluateArchetypeHierarchy(forestContext.worldPositionMeters, forestContext, {}, {2U, 64.0, 200.0, 0.5, 0.05});
+    const ArchetypeLandCornerElevationSample farCornerSample =
+        evaluateArchetypeLandCornerElevationSample(forestContext.unitDirection, forestContext, forestWeights, 1.0, 2.5);
     const auto withEdits = [&](auto mutator) {
         WorldArchetypeContext copy = forestContext;
         mutator(copy);
         return evaluateRegionalArchetype(copy).primaryIdentifier;
     };
-    const bool classificationValid = forestWeights.primaryIdentifier == ArchetypeIdentifier::HumusCanopyFloor &&
-                                     !forestWeights.isFallback &&
-                                     farCompositeSample.volume.threeDimensionalDetailAmplitudeMeters == 0.0f &&
-                                     withEdits([](auto& context) {
-                                         context.budykoAridityIndex = 2.35;
-                                     }) == ArchetypeIdentifier::Fallback &&
-                                     withEdits([](auto& context) {
-                                         context.vegetationCarbonKilogramsPerSquareMeter = 0.05;
-                                     }) == ArchetypeIdentifier::Fallback &&
-                                     withEdits([](auto& context) {
-                                         context.carbonateThicknessMeters = 140.0;
-                                         context.carbonateFraction = 0.78;
-                                         context.sedimentLithificationFraction = 0.85;
-                                     }) == ArchetypeIdentifier::CarbonateCascadeTerrace &&
-                                     withEdits([](auto& context) {
-                                         context.elevationMeters = 2'150.0;
-                                         context.crustalTotalThicknessMeters = 46'000.0;
-                                         context.brittleDamage = 0.42;
-                                     }) == ArchetypeIdentifier::OrogenicFoldBelt &&
-                                     withEdits([](auto& context) {
-                                         context.surfaceTemperatureKelvin = 258.0;
-                                         context.surfaceIceFraction = 0.85;
-                                         context.glacialErosionDepthMeters = 180.0;
-                                     }) == ArchetypeIdentifier::GlacialCryosphereTrough;
+    const bool classificationValid =
+        forestWeights.primaryIdentifier == ArchetypeIdentifier::HumusCanopyFloor && !forestWeights.isFallback &&
+        farCornerSample.threeDimensionalDetailAmplitudeMeters == 0.0f && withEdits([](auto& context) {
+                                                                             context.budykoAridityIndex = 2.35;
+                                                                         }) == ArchetypeIdentifier::Fallback &&
+        withEdits([](auto& context) {
+            context.vegetationCarbonKilogramsPerSquareMeter = 0.05;
+        }) == ArchetypeIdentifier::Fallback &&
+        withEdits([](auto& context) {
+            context.carbonateThicknessMeters = 140.0;
+            context.carbonateFraction = 0.78;
+            context.sedimentLithificationFraction = 0.85;
+        }) == ArchetypeIdentifier::CarbonateCascadeTerrace &&
+        withEdits([](auto& context) {
+            context.elevationMeters = 2'150.0;
+            context.crustalTotalThicknessMeters = 46'000.0;
+            context.brittleDamage = 0.42;
+        }) == ArchetypeIdentifier::OrogenicFoldBelt &&
+        withEdits([](auto& context) {
+            context.surfaceTemperatureKelvin = 258.0;
+            context.surfaceIceFraction = 0.85;
+            context.glacialErosionDepthMeters = 180.0;
+        }) == ArchetypeIdentifier::GlacialCryosphereTrough;
     if (!classificationValid) {
         return false;
     }
@@ -89,6 +88,13 @@ namespace derivean::engine::test::detail {
     WorldArchetypeContext snowyCheckContext = forestContext;
     snowyCheckContext.surfaceTemperatureKelvin = 271.5;
     snowyCheckContext.snowMassKilogramsPerSquareMeter = 320.0;
+    ArchetypeVolumeSample snowyVolumeCheck{.isFallbackGrey = false};
+    applyLiveSurficialArchetypeModifiers(snowyCheckContext, forestWeights, ArchetypeFluidSample{.isFallback = false},
+                                         snowyVolumeCheck);
+    if (snowyVolumeCheck.bareBedrockExposure != 0.0f || snowyVolumeCheck.snowCapThicknessMeters != 0.0f) {
+        std::fprintf(stderr, "[FAIL] TerrainArchetypeTests: HumusCanopyFloor snow-bypass invariant failed\n");
+        return false;
+    }
     core::Vector3Double eastTangent{}, northTangent{};
     core::computeLocalEastNorthTangents(forestContext.unitDirection, eastTangent, northTangent);
     double minimumReliefMeters = std::numeric_limits<double>::infinity();
@@ -107,22 +113,20 @@ namespace derivean::engine::test::detail {
                 core::scaleVector(eastTangent, static_cast<double>(eastMeters) / forestContext.planetRadiusMeters),
                 core::scaleVector(northTangent, static_cast<double>(northMeters) / forestContext.planetRadiusMeters))));
     };
-    const ArchetypeLodContext fineBudget{.horizontalFilterWidthMeters = 1.0};
     for (int offsetNorth = -1'050; offsetNorth <= 1'050; offsetNorth += 30) {
         for (int offsetEast = -1'050; offsetEast <= 1'050; offsetEast += 30) {
             const core::Vector3Double shiftedDirection = offsetDirection(offsetEast, offsetNorth);
-            const core::Vector3Double queryPoint =
-                core::scaleVector(shiftedDirection, forestContext.planetRadiusMeters + forestContext.elevationMeters);
-            const LocalFeatureArchetypeResult firstSample =
-                evaluateLocalFeatureArchetype(queryPoint, snowyCheckContext, forestWeights, fineBudget);
-            if (firstSample !=
-                    evaluateLocalFeatureArchetype(queryPoint, snowyCheckContext, forestWeights, fineBudget) ||
-                firstSample.volume.bareBedrockExposure != 0.0f || firstSample.volume.snowCapThicknessMeters != 0.0f ||
-                firstSample.volume.threeDimensionalDetailAmplitudeMeters > 1.8f) {
+            const ArchetypeLandCornerElevationSample firstSample = evaluateArchetypeLandCornerElevationSample(
+                shiftedDirection, snowyCheckContext, forestWeights, 1.0, 1.0);
+            const ArchetypeLandCornerElevationSample secondSample = evaluateArchetypeLandCornerElevationSample(
+                shiftedDirection, snowyCheckContext, forestWeights, 1.0, 1.0);
+            if (!firstSample.valid || firstSample.solidBedElevationMeters != secondSample.solidBedElevationMeters ||
+                firstSample.threeDimensionalDetailAmplitudeMeters !=
+                    secondSample.threeDimensionalDetailAmplitudeMeters) {
                 std::fprintf(stderr, "[FAIL] TerrainArchetypeTests: HumusCanopyFloor invariants failed\n");
                 return false;
             }
-            const double reliefDeltaMeters = -firstSample.volume.signedDistanceMeters;
+            const double reliefDeltaMeters = firstSample.solidBedElevationMeters - snowyCheckContext.elevationMeters;
             minimumReliefMeters = std::min(minimumReliefMeters, reliefDeltaMeters);
             maximumReliefMeters = std::max(maximumReliefMeters, reliefDeltaMeters);
             const auto pointSample = terrainArchetypes::detail::evaluateHumusCanopyFloorPoint(

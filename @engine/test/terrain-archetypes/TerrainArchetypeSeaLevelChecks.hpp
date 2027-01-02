@@ -13,7 +13,8 @@
 #include "terrain-archetypes/TerrainArchetypeTestHelpers.hpp"
 #include "terrain-archetypes/fn/BuildPlanetArchetypeCatalog.hpp"
 #include "terrain-archetypes/fn/BuildWorldArchetypeContext.hpp"
-#include "terrain-archetypes/fn/EvaluateLocalFeatureArchetype.hpp"
+#include "terrain-archetypes/fn/EvaluateArchetypeFluidFast.hpp"
+#include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeCatalogScoring.hpp"
 #include "terrain-archetypes/fn/InternalSeaLevelReference.hpp"
@@ -144,8 +145,6 @@ namespace derivean::engine::test::detail {
     shiftedNoProcessRelief.processFields.valid = false;
     DirectColumnTriangleCache triangleCache{};
 
-    const ArchetypeLodContext fineLevelOfDetail{
-        .lodLevel = 2U, .tileEdgeMeters = 64.0, .horizontalFilterWidthMeters = 1.0};
     for (const SandboxIslandDescriptor& descriptor : sandboxIslandDescriptors) {
         if (descriptor.useTransitionStrip) {
             continue;
@@ -189,35 +188,39 @@ namespace derivean::engine::test::detail {
             resolveArchetypeGeologicalStackRecipe(baseWeights.primaryIdentifier, baseContext, baseWeights);
         const ResolvedGeologicalStackRecipe shiftedRecipe = resolveArchetypeGeologicalStackRecipe(
             pureShiftedWeights.primaryIdentifier, pureShiftedContext, pureShiftedWeights);
-        const LocalFeatureArchetypeResult baseLocal =
-            evaluateLocalFeatureArchetype(baseContext.worldPositionMeters, baseContext, baseWeights, fineLevelOfDetail);
-        const LocalFeatureArchetypeResult shiftedLocal = evaluateLocalFeatureArchetype(
-            pureShiftedContext.worldPositionMeters, pureShiftedContext, pureShiftedWeights, fineLevelOfDetail);
+        const ArchetypeLandCornerElevationSample baseCorner =
+            evaluateArchetypeLandCornerElevationSample(baseContext.unitDirection, baseContext, baseWeights, 1.0, 1.0);
+        const ArchetypeLandCornerElevationSample shiftedCorner = evaluateArchetypeLandCornerElevationSample(
+            pureShiftedContext.unitDirection, pureShiftedContext, pureShiftedWeights, 1.0, 1.0);
+        const ArchetypeFluidSample baseFluid =
+            evaluateTerrestrialArchetypeFluidFast(baseContext.worldPositionMeters, baseContext, baseWeights, 1.0, 64);
+        const ArchetypeFluidSample shiftedFluid = evaluateTerrestrialArchetypeFluidFast(
+            pureShiftedContext.worldPositionMeters, pureShiftedContext, pureShiftedWeights, 1.0, 64);
         const double baseScore = terrainArchetypes::detail::computeRepresentativeColumnScore(baseContext, baseWeights);
         const double shiftedScore =
             terrainArchetypes::detail::computeRepresentativeColumnScore(pureShiftedContext, pureShiftedWeights);
 
-        const double signedDistanceToleranceMeters = descriptor.targetArchetype == ArchetypeIdentifier::LiquidWaterOcean
-                                                         ? (2.0 * seabedMicroReliefAmplitudeMeters + 1.0e-6)
-                                                         : 1.0e-6;
+        const double elevationToleranceMeters = descriptor.targetArchetype == ArchetypeIdentifier::LiquidWaterOcean
+                                                    ? (2.0 * seabedMicroReliefAmplitudeMeters + 1.0e-6)
+                                                    : 1.0e-6;
+        const double elevationShiftErrorMeters =
+            std::abs((shiftedCorner.solidBedElevationMeters - datumShiftMeters) - baseCorner.solidBedElevationMeters);
         const bool fluidSurfaceInvariant =
-            !baseLocal.fluid.hasFluid ||
-            (shiftedLocal.fluid.hasFluid &&
-             std::abs(baseLocal.fluid.fluidDepthMeters - shiftedLocal.fluid.fluidDepthMeters) <= 1.0e-6 &&
-             std::abs((shiftedLocal.fluid.fluidSurfaceElevationMeters - datumShiftMeters) -
-                      baseLocal.fluid.fluidSurfaceElevationMeters) <= 1.0e-6);
+            !baseFluid.hasFluid ||
+            (shiftedFluid.hasFluid && std::abs(baseFluid.fluidDepthMeters - shiftedFluid.fluidDepthMeters) <= 1.0e-6 &&
+             std::abs((shiftedFluid.fluidSurfaceElevationMeters - datumShiftMeters) -
+                      baseFluid.fluidSurfaceElevationMeters) <= 1.0e-6);
 
         if (baseWeights.primaryIdentifier != descriptor.targetArchetype ||
             pureShiftedWeights.primaryIdentifier != baseWeights.primaryIdentifier ||
             reliefShiftedWeights.primaryIdentifier != baseWeights.primaryIdentifier ||
             pureShiftedWeights.weights != baseWeights.weights || !(baseRecipe.recipe == shiftedRecipe.recipe) ||
-            std::abs(baseScore - shiftedScore) > 1.0e-12 ||
-            std::abs(baseLocal.volume.signedDistanceMeters - shiftedLocal.volume.signedDistanceMeters) >
-                signedDistanceToleranceMeters ||
-            !fluidSurfaceInvariant || baseLocal.volume.isFallbackGrey != shiftedLocal.volume.isFallbackGrey) {
+            std::abs(baseScore - shiftedScore) > 1.0e-12 || !baseCorner.valid || !shiftedCorner.valid ||
+            elevationShiftErrorMeters > elevationToleranceMeters || !fluidSurfaceInvariant ||
+            baseWeights.isFallback != pureShiftedWeights.isFallback) {
             std::fprintf(stderr,
                          "[FAIL] SeaLevelChecks: +2500m invariance failed for %s (base=%s pure=%s relief=%s "
-                         "weightsEqual=%d recipeEqual=%d scoreDifference=%.3e signedDistanceDifference=%.3e "
+                         "weightsEqual=%d recipeEqual=%d scoreDifference=%.3e elevationShiftError=%.3e "
                          "fluidInvariant=%d fallbackEqual=%d)\n",
                          std::string(archetypeIdentifierStableKey(descriptor.targetArchetype)).c_str(),
                          std::string(archetypeIdentifierStableKey(baseWeights.primaryIdentifier)).c_str(),
@@ -225,10 +228,9 @@ namespace derivean::engine::test::detail {
                          std::string(archetypeIdentifierStableKey(reliefShiftedWeights.primaryIdentifier)).c_str(),
                          static_cast<int>(pureShiftedWeights.weights == baseWeights.weights),
                          static_cast<int>(baseRecipe.recipe == shiftedRecipe.recipe),
-                         std::abs(baseScore - shiftedScore),
-                         std::abs(baseLocal.volume.signedDistanceMeters - shiftedLocal.volume.signedDistanceMeters),
+                         std::abs(baseScore - shiftedScore), elevationShiftErrorMeters,
                          static_cast<int>(fluidSurfaceInvariant),
-                         static_cast<int>(baseLocal.volume.isFallbackGrey == shiftedLocal.volume.isFallbackGrey));
+                         static_cast<int>(baseWeights.isFallback == pureShiftedWeights.isFallback));
             return false;
         }
     }

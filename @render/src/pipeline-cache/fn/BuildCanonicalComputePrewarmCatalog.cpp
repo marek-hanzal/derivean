@@ -1,4 +1,4 @@
-// Cohesive canonical compute pipeline pre-warm catalog (289 lines): single declarative table enumerating all 76
+// Cohesive canonical compute pipeline pre-warm catalog (287 lines): single declarative table enumerating all 74
 // @render and @terrain compute pipelines so background startup pre-warming eliminates first-frame stutter completely.
 #include "pipeline-cache/fn/BuildCanonicalComputePrewarmCatalog.hpp"
 
@@ -63,10 +63,10 @@ constexpr std::uint32_t terrainCompressGroupSize = virtualTerrainTexturing::virt
 constexpr std::uint32_t visibilityBitmaskGroupSize =
     visibilityBitmaskOcclusion::visibilityBitmaskComputeThreadGroupSize;
 
-// Canonical table of all @render and @terrain compute pipelines (76 unique shaders).
+// Canonical table of all @render and @terrain compute pipelines (74 unique shaders).
 // Fields: {resourcePath, readOnlyStorageBuffers, readWriteStorageBuffers, readOnlyStorageTextures,
 // readWriteStorageTextures, uniformBuffers, threadCountX, threadCountY, threadCountZ, samplers}.
-constexpr std::array<ComputePrewarmRow, 76U> canonicalComputePrewarmTable{{
+constexpr std::array<ComputePrewarmRow, 74U> canonicalComputePrewarmTable{{
     // Tier 0: Space Sky & Filmic Post-Process (menu / orbital / shared).
     {{"shader/space-sky/BakeComputedMilkyWay.comp", 0U, 0U, 0U, 1U, 0U, 8U, 8U, 1U, 0U}, false, 0U},
     {{"shader/filmic-post-process/BuildLuminanceHistogram.comp", 0U, 1U, 0U, 0U, 1U, luminanceHistogramGroupSize,
@@ -124,9 +124,7 @@ constexpr std::array<ComputePrewarmRow, 76U> canonicalComputePrewarmTable{{
     {{"shader/sparse-sdf/BakeSparseSdfBricks.comp", 4U, 0U, 0U, 1U, 2U, 9U, 9U, 1U, 0U}, true, 1U},
     {{"shader/sparse-sdf/EvaluateCollisionBubbleSdf.comp", 3U, 1U, 0U, 0U, 2U, 8U, 8U, 1U, 0U}, true, 1U},
     {{"shader/sparse-sdf/PretraceSparseSdfCone.comp", 0U, 0U, 1U, 1U, 3U, 8U, 8U, 1U, 1U}, false, 1U},
-    {{"shader/sparse-sdf/RaymarchSparseSdfVisibility.comp", 2U, 3U, 2U, 1U, 3U, 8U, 8U, 1U, 1U}, false, 1U},
-    {{"shader/sparse-sdf/RefineColumnarSharpSparseSdf.comp", 3U, 2U, 0U, 1U, 3U, 8U, 8U, 1U, 0U}, false, 1U},
-    {{"shader/sparse-sdf/RefineFacetedSharpSparseSdf.comp", 3U, 2U, 0U, 1U, 3U, 8U, 8U, 1U, 0U}, false, 1U},
+    {{"shader/sparse-sdf/RaymarchSparseSdfVisibility.comp", 1U, 1U, 2U, 1U, 3U, 8U, 8U, 1U, 1U}, false, 1U},
     {{"shader/sparse-sdf/ResolveSparseSdfVisibility.comp", 3U, 1U, 2U, 0U, 3U, 8U, 8U, 1U, 1U}, false, 1U},
     {{"shader/sparse-sdf/TraceSparseSdfConeLighting.comp", 1U, 1U, 1U, 0U, 3U, 8U, 8U, 1U, 1U}, false, 1U},
     {{"shader/virtual-shadow-maps/PrepareVirtualShadowPages.comp", 0U, 4U, 0U, 0U, 1U, shadowPrepareGroupSize, 1U, 1U,

@@ -151,12 +151,6 @@ using Clock = std::chrono::steady_clock;
         }
     }
 
-    SurfaceEditDeltaRecord editRecord{};
-    editRecord.editSequenceIdentifier = 7U;
-    editRecord.influenceRadiusMeters = 4.0;
-    if (!worker.enqueueSurfaceEditDelta(editRecord)) {
-        return false;
-    }
     const std::uint64_t flushToken = worker.requestFlush(deltaPath);
     if (flushToken == 0U) {
         return false;
@@ -166,8 +160,7 @@ using Clock = std::chrono::steady_clock;
     const AsyncDeltaAutosaveTelemetry telemetry = worker.telemetry();
     const auto loadedSidecar = loadDirtyChunkDeltaAutosave(deltaPath, identityHash, 10U);
     if (!telemetry.workerRoutedToEfficiencyCore || telemetry.completedFlushCount != 1U ||
-        telemetry.failedFlushCount != 0U || !loadedSidecar || loadedSidecar->chunkDeltas.size() != 16U ||
-        loadedSidecar->surfaceEditDeltas.size() != 1U) {
+        telemetry.failedFlushCount != 0U || !loadedSidecar || loadedSidecar->chunkDeltas.size() != 16U) {
         std::fprintf(stderr,
                      "[FAIL] concurrency: AsyncPlanetDeltaAutosaveWorker failed (efficiencyCore=%d flushes=%llu "
                      "fails=%llu loaded=%d chunks=%zu)\n",

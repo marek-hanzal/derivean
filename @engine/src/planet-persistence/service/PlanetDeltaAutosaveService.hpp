@@ -32,7 +32,6 @@ class PlanetDeltaAutosaveService final {
                                  const CoalescedDirtyChunkDeltaState* preloadedDeltaState = nullptr);
 
     void recordDirtyChunkDelta(DirtySurfaceChunkDelta chunkDelta);
-    void appendSurfaceEditDelta(const SurfaceEditDeltaRecord& editDelta);
     void updatePlayerSession(PlayerSessionState sessionState);
 
     [[nodiscard]] bool hasPendingDirtyChanges() const noexcept;
@@ -81,8 +80,6 @@ class PlanetDeltaAutosaveService final {
 
     std::map<SurfaceChunkKey, DirtySurfaceChunkDelta> chunkDeltas_{};
     std::set<SurfaceChunkKey> dirtyChunkKeys_{};
-    std::vector<SurfaceEditDeltaRecord> surfaceEditDeltas_{};
-    std::size_t lastSavedEditCount_ = 0U;
     std::optional<PlayerSessionState> latestPlayerSession_{};
     bool playerSessionDirty_ = false;
 

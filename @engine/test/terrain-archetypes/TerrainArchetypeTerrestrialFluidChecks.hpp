@@ -2,7 +2,7 @@
 
 #include "terrain-archetypes/TerrainArchetypeTestHelpers.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeFluidFast.hpp"
-#include "terrain-archetypes/fn/EvaluateLocalFeatureArchetype.hpp"
+#include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
 #include "vector/fn/SphericalGeometry.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
@@ -17,7 +17,7 @@ namespace derivean::engine::test::detail {
 [[nodiscard]] inline bool verifyTerrestrialChannelFluidArchetypes() {
     using namespace terrainArchetypes;
 
-    const ArchetypeLodContext canonicalLod{.lodLevel = 0U, .tileEdgeMeters = 32.0, .horizontalFilterWidthMeters = 0.25};
+    constexpr double canonicalHorizontalFilterWidthMeters = 0.25;
     const core::Vector3Double originDirection = core::normalizeVector(core::Vector3Double{0.60, 0.48, 0.64});
     core::Vector3Double eastTangent{}, northTangent{};
     core::computeLocalEastNorthTangents(originDirection, eastTangent, northTangent);
@@ -29,7 +29,7 @@ namespace derivean::engine::test::detail {
     };
 
     // 1. CarbonateCascadeTerrace: stepped flat pools (0.25..1.6 m), spillway drops (2.5..6.5 m/s), plunge aeration,
-    //    exact parity between evaluateLocalFeatureArchetype and evaluateTerrestrialArchetypeFluidFast.
+    //    exact parity between evaluateTerrestrialArchetypeFluidFast and cached-point fluid evaluation.
     WorldArchetypeContext cascadeContext{};
     cascadeContext.unitDirection = originDirection;
     cascadeContext.planetRadiusMeters = defaultPlanetRadiusMeters;
@@ -58,28 +58,29 @@ namespace derivean::engine::test::detail {
                 static_cast<double>(eastMeters), static_cast<double>(northMeters), cascadeContext.planetRadiusMeters);
             const core::Vector3Double queryPoint =
                 core::scaleVector(shiftedDirection, cascadeContext.planetRadiusMeters + cascadeContext.elevationMeters);
-            const LocalFeatureArchetypeResult localSample =
-                evaluateLocalFeatureArchetype(queryPoint, cascadeContext, cascadeWeights, canonicalLod);
+            ArchetypeCachedPointSample cachedPoint{};
+            static_cast<void>(evaluateArchetypeLandCornerElevationSample(
+                queryPoint, cascadeContext, cascadeWeights, 1.0, canonicalHorizontalFilterWidthMeters, &cachedPoint));
             const ArchetypeFluidSample fastFluid = evaluateTerrestrialArchetypeFluidFast(
-                queryPoint, cascadeContext, cascadeWeights, canonicalLod.horizontalFilterWidthMeters, 32);
-            if (localSample.fluid != fastFluid) {
+                queryPoint, cascadeContext, cascadeWeights, canonicalHorizontalFilterWidthMeters, 32);
+            const ArchetypeFluidSample cachedFluid = evaluateTerrestrialArchetypeFluidFromCachedPoint(
+                queryPoint, cascadeContext, cascadeWeights, canonicalHorizontalFilterWidthMeters, 32, &cachedPoint);
+            if (cachedFluid != fastFluid) {
                 std::fprintf(stderr,
-                             "[FAIL] TerrainArchetypeTests: cascade fast fluid mismatch (localHas=%d fastHas=%d "
-                             "localElevation=%.6f fastElevation=%.6f)\n",
-                             localSample.fluid.hasFluid ? 1 : 0, fastFluid.hasFluid ? 1 : 0,
-                             localSample.fluid.fluidSurfaceElevationMeters, fastFluid.fluidSurfaceElevationMeters);
+                             "[FAIL] TerrainArchetypeTests: cascade cached fluid mismatch (cachedHas=%d fastHas=%d "
+                             "cachedElevation=%.6f fastElevation=%.6f)\n",
+                             cachedFluid.hasFluid ? 1 : 0, fastFluid.hasFluid ? 1 : 0,
+                             cachedFluid.fluidSurfaceElevationMeters, fastFluid.fluidSurfaceElevationMeters);
                 return false;
             }
-            if (localSample.fluid.hasFluid) {
+            if (fastFluid.hasFluid) {
                 ++cascadeFluidCount;
-                maximumCascadePoolDepthMeters =
-                    std::max(maximumCascadePoolDepthMeters, localSample.fluid.fluidDepthMeters);
-                maximumCascadeVelocityMetersPerSecond =
-                    std::max(maximumCascadeVelocityMetersPerSecond,
-                             static_cast<double>(localSample.fluid.flowVelocityMetersPerSecond));
+                maximumCascadePoolDepthMeters = std::max(maximumCascadePoolDepthMeters, fastFluid.fluidDepthMeters);
+                maximumCascadeVelocityMetersPerSecond = std::max(
+                    maximumCascadeVelocityMetersPerSecond, static_cast<double>(fastFluid.flowVelocityMetersPerSecond));
                 maximumCascadeAeration =
-                    std::max(maximumCascadeAeration, static_cast<double>(localSample.fluid.aerationFraction));
-                if (glm::length(localSample.fluid.flowDirectionWorldUnit) < 0.9f) {
+                    std::max(maximumCascadeAeration, static_cast<double>(fastFluid.aerationFraction));
+                if (glm::length(fastFluid.flowDirectionWorldUnit) < 0.9f) {
                     std::fprintf(stderr, "[FAIL] TerrainArchetypeTests: cascade flow direction unnormalized\n");
                     return false;
                 }
@@ -127,7 +128,7 @@ namespace derivean::engine::test::detail {
             const core::Vector3Double queryPoint =
                 core::scaleVector(shiftedDirection, canyonContext.planetRadiusMeters + canyonContext.elevationMeters);
             const ArchetypeFluidSample fluid = evaluateTerrestrialArchetypeFluidFast(
-                queryPoint, canyonContext, canyonWeights, canonicalLod.horizontalFilterWidthMeters, 64);
+                queryPoint, canyonContext, canyonWeights, canonicalHorizontalFilterWidthMeters, 64);
             if (fluid.hasFluid) {
                 ++riverFluidCount;
                 maximumRiverDepthMeters = std::max(maximumRiverDepthMeters, fluid.fluidDepthMeters);
@@ -178,7 +179,7 @@ namespace derivean::engine::test::detail {
             const core::Vector3Double queryPoint =
                 core::scaleVector(shiftedDirection, forestContext.planetRadiusMeters + forestContext.elevationMeters);
             const ArchetypeFluidSample fluid = evaluateTerrestrialArchetypeFluidFast(
-                queryPoint, forestContext, forestWeights, canonicalLod.horizontalFilterWidthMeters, 32);
+                queryPoint, forestContext, forestWeights, canonicalHorizontalFilterWidthMeters, 32);
             if (fluid.hasFluid) {
                 ++brookFluidCount;
                 maximumBrookDepthMeters = std::max(maximumBrookDepthMeters, fluid.fluidDepthMeters);

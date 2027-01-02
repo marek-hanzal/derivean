@@ -1,4 +1,4 @@
-// Cohesive Band A Sparse SDF lookup, slab-exit & brick-atlas normal/curvature header (667 lines): cascaded 4-ring
+// Cohesive Band A Sparse SDF lookup, slab-exit & brick-atlas normal/curvature header (662 lines): cascaded 4-ring
 // power-of-two indirection clipmap lookup with cached brick-origin texture coordinates, hardware trilinear 9x9x9
 // R16_FLOAT brick pool sampling, smooth cross-ring border blending, bottom-up empty-air skip, and 5-tap curvature.
 #pragma once
@@ -344,11 +344,6 @@ void updateRootBracketInterval(float sampleDistanceMeters, float sampleValueMete
         highDistanceInOut = sampleDistanceMeters;
         highValueInOut = sampleValueMeters;
     }
-}
-
-bool hasSharpBlockVolumeStackRecipe(GpuGeologicalStackRecipe recipe) {
-    return recipe.pass4ColumnarCooling.x > 0.05 || recipe.pass4FacetedAndMegablocks.x > 0.05 ||
-           recipe.pass4FacetedAndMegablocks.z > 0.05;
 }
 
 float sampleSparseSdfBrickAtlasDistanceForGradient(SparseSdfGridUniforms grid, Sampler3D brickAtlas,

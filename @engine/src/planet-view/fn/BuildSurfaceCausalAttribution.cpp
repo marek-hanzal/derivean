@@ -236,25 +236,6 @@ std::optional<SurfaceCausalAttribution> buildSurfaceCausalAttribution(const plan
         .surfaceWetness = sanitizeFiniteDouble(opticalProperties.wetness),
         .snowIceCover = sanitizeFiniteDouble(opticalProperties.snowIceCover),
         .exposedBedrockStrata = sanitizeFiniteDouble(opticalProperties.exposedBedrockStrata),
-        .exposedStratigraphicHorizonIndex = landformEvaluation.mesoscaleStratified.exposedStratigraphicHorizonIndex,
-        .exposedHorizonPorosityFraction =
-            sanitizeFiniteDouble(landformEvaluation.mesoscaleStratified.exposedHorizonPorosityFraction),
-        .exposedHorizonCementationFraction =
-            sanitizeFiniteDouble(landformEvaluation.mesoscaleStratified.exposedHorizonCementationFraction),
-        .exposedHorizonBrittleDamageFraction =
-            sanitizeFiniteDouble(landformEvaluation.mesoscaleStratified.exposedHorizonBrittleDamageFraction),
-        .subsurfaceFluidTableHeadMeters =
-            sanitizeFiniteDouble(landformEvaluation.mesoscaleStratified.subsurfaceFluidTableHeadMeters),
-        .subsurfaceSaturatedThicknessMeters =
-            sanitizeFiniteDouble(landformEvaluation.mesoscaleStratified.subsurfaceSaturatedThicknessMeters),
-        .seepageFaceDischargeCubicMetersPerSecond =
-            sanitizeFiniteDouble(landformEvaluation.mesoscaleStratified.seepageFaceDischargeCubicMetersPerSecond),
-        .seepageFaceWetnessWeight =
-            sanitizeFiniteDouble(landformEvaluation.mesoscaleStratified.seepageFaceWetnessWeight),
-        .breaklineSharpnessWeight =
-            sanitizeFiniteDouble(landformEvaluation.mesoscaleStratified.breaklineSharpnessWeight),
-        .hasActiveOutcropSeepage = landformEvaluation.mesoscaleStratified.hasActiveOutcropSeepage,
-        .usedMesoscaleStratifiedSolver = landformEvaluation.mesoscaleStratified.applied,
     };
     return attribution;
 }

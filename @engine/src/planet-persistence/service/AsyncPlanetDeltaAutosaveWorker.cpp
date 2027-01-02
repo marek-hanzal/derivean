@@ -49,12 +49,8 @@ bool AsyncPlanetDeltaAutosaveWorker::enqueueDirtyChunkDelta(DirtySurfaceChunkDel
     return submitCommand(std::move(chunkDelta));
 }
 
-bool AsyncPlanetDeltaAutosaveWorker::enqueueSurfaceEditDelta(const SurfaceEditDeltaRecord& editDelta) noexcept {
-    return submitCommand(editDelta);
-}
-
 bool AsyncPlanetDeltaAutosaveWorker::enqueuePlayerSessionUpdate(PlayerSessionState sessionState) noexcept {
-    return submitCommand(std::move(sessionState));
+    return submitCommand(sessionState);
 }
 
 std::uint64_t AsyncPlanetDeltaAutosaveWorker::requestFlush(std::filesystem::path deltaPath,
@@ -142,12 +138,8 @@ void AsyncPlanetDeltaAutosaveWorker::executeCommand(CommandPayload& payload) {
         autosaveService_.recordDirtyChunkDelta(std::move(*chunkDelta));
         return;
     }
-    if (const auto* editDelta = std::get_if<SurfaceEditDeltaRecord>(&payload)) {
-        autosaveService_.appendSurfaceEditDelta(*editDelta);
-        return;
-    }
-    if (auto* sessionState = std::get_if<PlayerSessionState>(&payload)) {
-        autosaveService_.updatePlayerSession(std::move(*sessionState));
+    if (const auto* sessionState = std::get_if<PlayerSessionState>(&payload)) {
+        autosaveService_.updatePlayerSession(*sessionState);
         return;
     }
     if (const auto* flushCommand = std::get_if<FlushOrCompactCommand>(&payload)) {

@@ -1,5 +1,5 @@
-// Cohesive `.drvsession` player-session binary encoder/decoder (240 lines): serializes and validates orbital view,
-// surface explorer kinematics, flashlight, and live edit deltas against the planet archive identity hash.
+// Cohesive `.drvsession` player-session binary encoder/decoder (229 lines): serializes and validates orbital view,
+// surface explorer kinematics, and flashlight against the planet archive identity hash.
 #include "planet-persistence/fn/SerializePlayerSession.hpp"
 
 #include "planet-persistence/constant/PlanetArchiveConstants.hpp"
@@ -7,7 +7,6 @@
 #include "planet-persistence/fn/AtomicFileOperations.hpp"
 #include "planet-persistence/fn/BinaryArchiveBuffer.hpp"
 #include "planet-persistence/fn/BinaryArchiveVisitors.hpp"
-#include "planet-persistence/fn/SurfaceEditDeltaSerialization.hpp"
 #include "planet-persistence/fn/ValidatePlayerSessionState.hpp"
 #include "planet-persistence/service/MappedReadOnlyFile.hpp"
 
@@ -51,7 +50,7 @@ template <typename ScalarVisitor, typename BooleanVisitor>
 } // namespace
 
 std::vector<std::uint8_t> encodePlayerSessionBytes(const PlayerSessionState& sessionState) {
-    BinaryArchiveWriter writer(1024U + sessionState.liveSurfaceEditDeltas.size() * 128U);
+    BinaryArchiveWriter writer(1024U);
     const detail::WriteScalarVisitor writeScalar{writer};
     const detail::WriteBooleanVisitor writeBoolean{writer};
 
@@ -86,7 +85,6 @@ std::vector<std::uint8_t> encodePlayerSessionBytes(const PlayerSessionState& ses
     writer.writeBoolean(sessionState.surfaceLiveTimePlaying);
     writer.writeScalar(sessionState.surfaceDayNightTimeScalePreset);
     writer.writeScalar(sessionState.surfaceFlashlightMode);
-    detail::writeSurfaceEditDeltaRecords(writer, sessionState.liveSurfaceEditDeltas);
 
     writer.writeScalar(computeArchiveChecksum(writer.bytes()));
     return writer.takeBuffer();
@@ -205,9 +203,6 @@ std::expected<PlayerSessionState, std::string> decodePlayerSessionBytes(
     if (auto status =
             detail::applyAllFields(readScalar, session.surfaceDayNightTimeScalePreset, session.surfaceFlashlightMode);
         !status) {
-        return std::unexpected(std::move(status.error()));
-    }
-    if (auto status = detail::readSurfaceEditDeltaRecords(reader, session.liveSurfaceEditDeltas); !status) {
         return std::unexpected(std::move(status.error()));
     }
     if (reader.remainingBytes() != 0U) {

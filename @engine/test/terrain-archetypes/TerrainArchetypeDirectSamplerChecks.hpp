@@ -7,9 +7,10 @@
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/BuildWorldArchetypeContext.hpp"
-#include "terrain-archetypes/fn/EvaluateArchetypeHierarchy.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalDetail.hpp"
+#include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
+#include "terrain-archetypes/fn/InternalLocalFeatureChannels.hpp"
 #include "terrain-archetypes/fn/SampleWorldArchetypeContext.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
@@ -37,12 +38,12 @@ namespace derivean::engine::test::detail {
     const double radiusMeters = stepZeroReliefData.relief.referenceRadiusMeters;
     const WorldArchetypeContext moltenDirect =
         sampleWorldArchetypeContextDirect(stepZeroRelief, queryDirection, radiusMeters, triangleHint);
-    const ArchetypeCompositeSample moltenSample =
-        evaluateArchetypeHierarchy(moltenDirect.worldPositionMeters, moltenDirect);
+    const RegionalArchetypeWeights moltenWeights = evaluateRegionalArchetype(moltenDirect);
+    const LocalFeatureArchetypeResult moltenSample = terrainArchetypes::detail::evaluateMoltenSilicateArchetype(
+        moltenDirect.worldPositionMeters, moltenDirect.elevationMeters, moltenDirect);
 
-    if (moltenSample.regionalWeights.primaryIdentifier != ArchetypeIdentifier::MoltenSilicateOcean ||
-        !moltenSample.fluid.hasFluid || moltenDirect.surfaceTemperatureKelvin < 1'200.0 ||
-        moltenDirect.planetSeed != stepZeroSnapshot.planetSeed) {
+    if (moltenWeights.primaryIdentifier != ArchetypeIdentifier::MoltenSilicateOcean || !moltenSample.fluid.hasFluid ||
+        moltenDirect.surfaceTemperatureKelvin < 1'200.0 || moltenDirect.planetSeed != stepZeroSnapshot.planetSeed) {
         std::fprintf(stderr, "[FAIL] TerrainArchetypeTests: direct Step-0 magma ocean sample failed\n");
         return false;
     }
@@ -102,7 +103,7 @@ namespace derivean::engine::test::detail {
     std::uint32_t dryHint = surfaceExplorer::invalidDelaunayTriangleHint;
     const WorldArchetypeContext dryDirect =
         sampleWorldArchetypeContextDirect(customRelief, dryDirection, radiusMeters, dryHint);
-    const ArchetypeCompositeSample dryArchetype = evaluateArchetypeHierarchy(dryDirect.worldPositionMeters, dryDirect);
+    const RegionalArchetypeWeights dryWeights = evaluateRegionalArchetype(dryDirect);
 
     double sampleSurfaceReliefElevationMeters = 0.0;
     std::uint32_t surfaceReliefHint = surfaceExplorer::invalidDelaunayTriangleHint;
@@ -114,17 +115,15 @@ namespace derivean::engine::test::detail {
     std::uint32_t oceanHint = surfaceExplorer::invalidDelaunayTriangleHint;
     const WorldArchetypeContext oceanDirect =
         sampleWorldArchetypeContextDirect(customRelief, oceanDirection, radiusMeters, oceanHint);
-    const ArchetypeCompositeSample oceanArchetype =
-        evaluateArchetypeHierarchy(oceanDirect.worldPositionMeters, oceanDirect);
+    const RegionalArchetypeWeights oceanWeights = evaluateRegionalArchetype(oceanDirect);
 
-    const bool dryValid = !dryDirect.hasWater &&
-                          dryArchetype.regionalWeights.primaryIdentifier == ArchetypeIdentifier::Fallback &&
-                          dryArchetype.volume.linearAlbedoRgb == fallbackLinearAlbedoRgb &&
+    const bool dryValid = !dryDirect.hasWater && dryWeights.primaryIdentifier == ArchetypeIdentifier::Fallback &&
+                          dryWeights.isFallback &&
                           std::abs(dryDirect.elevationMeters - expectedLinearDryElevationMeters) < 1.0e-9 &&
                           std::abs(sampleSurfaceReliefElevationMeters - expectedLinearDryElevationMeters) < 1.0e-9;
 
     const bool oceanValid = oceanDirect.hasWater &&
-                            oceanArchetype.regionalWeights.primaryIdentifier == ArchetypeIdentifier::LiquidWaterOcean &&
+                            oceanWeights.primaryIdentifier == ArchetypeIdentifier::LiquidWaterOcean &&
                             std::abs(oceanDirect.solidSeabedElevationMeters - (-1'200.0)) < 1.0e-6 &&
                             std::abs(oceanDirect.waterDepthMeters - 1'200.0) < 1.0e-6 &&
                             std::abs(oceanDirect.oceanSignificantWaveHeightMeters - 2.4f) < 1.0e-4f &&
@@ -184,7 +183,7 @@ namespace derivean::engine::test::detail {
     const double macroNyquistBandC = terrainArchetypes::detail::evaluateWavelengthNyquistWeight(2'000.0, 250.0);
     const ArchetypeThreeDimensionalDetailSample eraOneMatter = evaluateArchetypeThreeDimensionalSurfaceMatter(
         directProvenance.worldPositionMeters, directProvenance.elevationMeters, directProvenance.elevationMeters,
-        directProvenance.unitDirection, 1.0, directProvenance, dryArchetype.regionalWeights, 0.25);
+        directProvenance.unitDirection, 1.0, directProvenance, dryWeights, 0.25);
 
     const bool provenanceValid =
         std::abs(columnProvenance.coarseSiliciclasticThicknessMeters - 140.0) < 1.0e-6 &&

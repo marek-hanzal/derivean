@@ -1,4 +1,4 @@
-// Cohesive headless GPU orbital globe & 2:1 flat-map contract suite (1087 lines): verifies daylight/flat inspection,
+// Cohesive headless GPU orbital globe & 2:1 flat-map contract suite (1083 lines): verifies daylight/flat inspection,
 // volcano anti-strobe exposure, cover framing, Voronoi grid, bathymetry vs ocean gradients, all 20 layers + 5 vectors,
 // Milestone 2 equiangular cubed-sphere LOD tile atlas convergence, transactional rollback, bake-worker invalidation,
 // adaptive Swisstopo contours on both 3D Globe and 2:1 Flat Map, and fast live-playback orbital map upgrade.
@@ -1015,12 +1015,8 @@ bool verifyOrbitalGlobe(render::device::GraphicsDevice&) {
                 bakeWorkerGenerationVerified =
                     completed.size() == 1U && completed[0].key == sharedKey && completed[0].sourceRevision == 202U;
 
-                // Verify #634: orbital globe tiles never trigger 16 m mesoscale PDE solves at LOD 5 or LOD 11,
-                // pre-cancelled bakeGlobeTile aborts immediately, and active GlobeTileBakeWorker joins in < 200 ms.
-                const auto& regionalCache =
-                    continentalSurfaceMap.authoritativeRelief->relief.processFields.regionalLandscapeCache;
-                const std::uint64_t mesoscaleMissesBefore =
-                    regionalCache ? regionalCache->mesoscaleStatistics().cacheMisses : 0U;
+                // Verify #634: pre-cancelled bakeGlobeTile aborts immediately, and active GlobeTileBakeWorker joins
+                // in < 200 ms.
                 const render::world::GlobeTileKey mediumTileKey{0U, 5U, 16U, 16U};
                 const render::world::GlobeTileKey fineTileKey{0U, 11U, 1024U, 1024U};
                 const auto bakedMedium =
@@ -1029,8 +1025,6 @@ bool verifyOrbitalGlobe(render::device::GraphicsDevice&) {
                 const auto bakedFine =
                     render::world::bakeGlobeTile(*continentalSurfaceMap.authoritativeRelief, fineTileKey, 302U,
                                                  continentalSurfaceMap.meanSurfaceRadiusMeters, nullptr);
-                const std::uint64_t mesoscaleMissesAfter =
-                    regionalCache ? regionalCache->mesoscaleStatistics().cacheMisses : 0U;
                 std::stop_source preCancelledSource{};
                 preCancelledSource.request_stop();
                 const auto cancelledBake = render::world::bakeGlobeTile(
@@ -1058,8 +1052,8 @@ bool verifyOrbitalGlobe(render::device::GraphicsDevice&) {
                 }
                 bakeWorkerGenerationVerified =
                     bakeWorkerGenerationVerified && !bakedMedium.albedoAndDryLandMaskRgba8.empty() &&
-                    !bakedFine.albedoAndDryLandMaskRgba8.empty() && mesoscaleMissesAfter == mesoscaleMissesBefore &&
-                    cancelledBake.albedoAndDryLandMaskRgba8.empty() && cancelDestroyMilliseconds < 200.0;
+                    !bakedFine.albedoAndDryLandMaskRgba8.empty() && cancelledBake.albedoAndDryLandMaskRgba8.empty() &&
+                    cancelDestroyMilliseconds < 200.0;
             }
 
             std::printf(

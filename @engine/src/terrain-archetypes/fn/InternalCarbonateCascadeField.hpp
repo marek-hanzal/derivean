@@ -18,13 +18,6 @@
 
 namespace derivean::engine::terrainArchetypes::detail {
 
-struct CarbonateCascadeMacroSample {
-    CarbonateCascadePointSample point{};
-    double reliefMeters = carbonateCascadeBaseFloorMeters;
-    double macroSlopeGradient = 0.0;
-    double macroUpwardNormalCosine = 1.0;
-};
-
 // Sphere-safe triplanar evaluation of descending karst travertine cascade valleys and overlapping scalloped rimstone
 // pools across Band A, Band B, and Band C (zero polar/antipodal phase stretch, lowest basin anchored >= +8.5 m).
 [[nodiscard]] inline CarbonateCascadePointSample evaluateCarbonateCascadePoint(
@@ -121,32 +114,6 @@ struct CarbonateCascadeMacroSample {
         .aerationFraction = std::clamp(blended.aerationFraction * inverseGateSum, 0.0, 1.0),
         .downhillDirectionWorldUnit = projectWorldVectorToSurfaceTangentUnit(unitDirection, downhillWorldSum),
         .hasChannelWater = hasChannelWater,
-    };
-}
-
-[[nodiscard]] inline CarbonateCascadeMacroSample evaluateCarbonateCascadeMacroSample(
-    const core::Vector3Double& queryPositionMeters, const WorldArchetypeContext& worldContext,
-    double horizontalFilterWidthMeters) noexcept {
-    const core::Vector3Double unitDirection = resolveQuerySurfaceUnitDirection(queryPositionMeters, worldContext);
-    const double planetRadiusMeters = resolveSafePlanetRadiusMeters(worldContext);
-    const auto basis = buildGlobalSeededRotationBasis(worldContext.planetSeed ^ 0x4341534341444531ULL);
-    const auto frames = buildGlobalIcosahedralAxisFrames(worldContext.planetSeed ^ 0x4341534341444532ULL);
-    const CarbonateCascadePointSample center =
-        evaluateCarbonateCascadePoint(unitDirection, worldContext, horizontalFilterWidthMeters, basis, frames);
-    const double probeStepMeters = std::clamp(0.40 * horizontalFilterWidthMeters, 0.85, 18.0);
-    const MacroLandformSlopeSample slopeSample = evaluatePlanetaryMacroSlopeFromRelief(
-        unitDirection, planetRadiusMeters, center.reliefMeters, probeStepMeters,
-        [&](const core::Vector3Double& probeDirection) noexcept {
-            return evaluateCarbonateCascadePoint(probeDirection, worldContext, horizontalFilterWidthMeters, basis,
-                                                 frames)
-                .reliefMeters;
-        });
-
-    return CarbonateCascadeMacroSample{
-        .point = center,
-        .reliefMeters = center.reliefMeters,
-        .macroSlopeGradient = slopeSample.macroSlopeGradient,
-        .macroUpwardNormalCosine = slopeSample.macroUpwardNormalCosine,
     };
 }
 

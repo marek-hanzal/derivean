@@ -129,15 +129,6 @@ PlanetControl::Result PlanetControl::setLayer(engine::planetView::Layer layer) {
     return {};
 }
 
-PlanetControl::Result PlanetControl::cycleLayer() {
-    for (std::size_t index = 0U; index < planetLayers.size(); ++index) {
-        if (planetLayers[index].first == viewport_.view.layer) {
-            return setLayer(planetLayers[(index + 1U) % planetLayers.size()].first);
-        }
-    }
-    return setLayer(engine::planetView::Layer::natural);
-}
-
 PlanetControl::Result PlanetControl::setVectorOverlay(engine::planetView::VectorOverlayMode vectorOverlay) {
     viewport_.view.vectorOverlay = vectorOverlay;
     invalidatePreparedFrame();

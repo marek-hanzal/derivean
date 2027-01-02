@@ -109,7 +109,7 @@ struct VisibilityBufferPipelineSet {
         .resourcePath = fragmentResourcePath,
         .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
         .samplerCount = 16U,
-        .storageTextureCount = 1U,
+        .storageTextureCount = 0U,
         .storageBufferCount = 6U,
         .uniformBufferCount = fragmentUniformBufferCount,
     };
@@ -142,7 +142,7 @@ struct VisibilityBufferPipelineSet {
                     .resourcePath = fragmentResourcePath,
                     .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
                     .samplerCount = 16U,
-                    .storageTextureCount = 1U,
+                    .storageTextureCount = 0U,
                     .storageBufferCount = 6U,
                     .uniformBufferCount = fragmentUniformBufferCount,
                 }),

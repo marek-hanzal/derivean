@@ -56,7 +56,6 @@ class RegionalLandscapeCache {
         std::uint32_t parentColumnIndex) const;
 
     [[nodiscard]] RegionalLandscapeCacheStatistics statistics() const noexcept;
-    [[nodiscard]] RegionalLandscapeCacheStatistics mesoscaleStatistics() const noexcept;
 
   private:
     struct Implementation;

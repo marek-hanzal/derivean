@@ -4,7 +4,6 @@
 #include "branchless-math/fn/BranchlessClassification.hpp"
 #include "branchless-math/fn/BranchlessSelection.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
-#include "terrain-archetypes/schema/ArchetypeLodContext.hpp"
 #include "terrain-archetypes/schema/ScaledLatticeCellCoordinates.hpp"
 #include "vector/fn/SphericalGeometry.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
@@ -77,13 +76,6 @@ namespace derivean::engine::terrainArchetypes::detail {
     return 1.0 - evaluateHermiteSmoothStep(archetypeThreeDimensionalFadeStartFilterMeters,
                                            archetypeThreeDimensionalCutoffFilterMeters,
                                            sanitizeNonNegativeDouble(horizontalFilterWidthMeters));
-}
-
-[[nodiscard]] inline double evaluateThreeDimensionalLodGate(const ArchetypeLodContext& lodContext) noexcept {
-    if (lodContext.lodLevel > archetypeThreeDimensionalMaximumLodLevel) {
-        return 0.0;
-    }
-    return evaluateThreeDimensionalFilterGate(lodContext.horizontalFilterWidthMeters);
 }
 
 // Deterministic SplitMix64 mixing step (Steele, Lea & Flood 2014, OOPSLA '14, section 4; docs/credits.md).

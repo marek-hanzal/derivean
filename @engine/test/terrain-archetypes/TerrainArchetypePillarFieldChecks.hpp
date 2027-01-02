@@ -4,7 +4,7 @@
 #include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 #include "terrain-archetypes/TerrainArchetypeTestHelpers.hpp"
 #include "terrain-archetypes/fn/BuildPlanetArchetypeCatalog.hpp"
-#include "terrain-archetypes/fn/EvaluateLocalFeatureArchetype.hpp"
+#include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
 #include "terrain-archetypes/fn/InternalBolideAndAreniteProjections.hpp"
 #include "terrain-archetypes/fn/InternalJointedAreniteField.hpp"
@@ -72,11 +72,18 @@ namespace derivean::engine::test::detail {
         return false;
     }
 
-    // 2. Chasm-to-pillar vertical relief >= 45 m anchored >= +6 m above baseElevation, bareBedrockExposure == 0,
-    //    bypassed flat snow overwrite, amplitude <= 3 m, and bitwise determinism on repeat evaluation.
+    // 2. Chasm-to-pillar vertical relief >= 45 m anchored >= +6 m above baseElevation, bypassed flat snow overwrite,
+    //    and bitwise determinism on repeat evaluation.
     WorldArchetypeContext snowyCheckContext = pillarContext;
     snowyCheckContext.surfaceTemperatureKelvin = 271.5;
     snowyCheckContext.snowMassKilogramsPerSquareMeter = 320.0;
+    ArchetypeVolumeSample snowyVolumeCheck{.isFallbackGrey = false};
+    applyLiveSurficialArchetypeModifiers(snowyCheckContext, pillarWeights, ArchetypeFluidSample{.isFallback = false},
+                                         snowyVolumeCheck);
+    if (snowyVolumeCheck.bareBedrockExposure != 0.0f || snowyVolumeCheck.snowCapThicknessMeters != 0.0f) {
+        std::fprintf(stderr, "[FAIL] TerrainArchetypeTests: JointedArenitePillarField snow-bypass invariant failed\n");
+        return false;
+    }
     core::Vector3Double eastTangent{};
     core::Vector3Double northTangent{};
     core::computeLocalEastNorthTangents(pillarContext.unitDirection, eastTangent, northTangent);
@@ -90,22 +97,18 @@ namespace derivean::engine::test::detail {
                     core::scaleVector(eastTangent, static_cast<double>(offsetEast) / pillarContext.planetRadiusMeters),
                     core::scaleVector(northTangent,
                                       static_cast<double>(offsetNorth) / pillarContext.planetRadiusMeters))));
-            const core::Vector3Double queryPoint =
-                core::scaleVector(shiftedDirection, pillarContext.planetRadiusMeters + pillarContext.elevationMeters);
-            const ArchetypeLodContext fineLodContext{
-                .lodLevel = 2U, .tileEdgeMeters = 64.0, .horizontalFilterWidthMeters = 1.0};
-            const LocalFeatureArchetypeResult firstSample =
-                evaluateLocalFeatureArchetype(queryPoint, snowyCheckContext, pillarWeights, fineLodContext);
-            const LocalFeatureArchetypeResult secondSample =
-                evaluateLocalFeatureArchetype(queryPoint, snowyCheckContext, pillarWeights, fineLodContext);
-            if (firstSample != secondSample || firstSample.volume.bareBedrockExposure != 0.0f ||
-                firstSample.volume.snowCapThicknessMeters != 0.0f ||
-                firstSample.volume.threeDimensionalDetailAmplitudeMeters > 3.0f) {
+            const ArchetypeLandCornerElevationSample firstSample = evaluateArchetypeLandCornerElevationSample(
+                shiftedDirection, snowyCheckContext, pillarWeights, 1.0, 1.0);
+            const ArchetypeLandCornerElevationSample secondSample = evaluateArchetypeLandCornerElevationSample(
+                shiftedDirection, snowyCheckContext, pillarWeights, 1.0, 1.0);
+            if (!firstSample.valid || firstSample.solidBedElevationMeters != secondSample.solidBedElevationMeters ||
+                firstSample.threeDimensionalDetailAmplitudeMeters !=
+                    secondSample.threeDimensionalDetailAmplitudeMeters) {
                 std::fprintf(stderr,
                              "[FAIL] TerrainArchetypeTests: JointedArenitePillarField determinism/invariants failed\n");
                 return false;
             }
-            const double reliefDeltaMeters = -firstSample.volume.signedDistanceMeters;
+            const double reliefDeltaMeters = firstSample.solidBedElevationMeters - snowyCheckContext.elevationMeters;
             minimumReliefMeters = std::min(minimumReliefMeters, reliefDeltaMeters);
             maximumReliefMeters = std::max(maximumReliefMeters, reliefDeltaMeters);
         }

@@ -66,26 +66,6 @@ namespace {
             frame.dirtyChunks.push_back(std::move(chunk));
         }
 
-        const std::uint32_t editCount = 1U + (sampleIndex % 3U);
-        frame.appendedSurfaceEditDeltas.reserve(editCount);
-        for (std::uint32_t editOffset = 0U; editOffset < editCount; ++editOffset) {
-            const double angle = static_cast<double>(sampleIndex + editOffset) * 0.17;
-            frame.appendedSurfaceEditDeltas.push_back(SurfaceEditDeltaRecord{
-                .editSequenceIdentifier = frame.deltaGeneration * 4U + editOffset,
-                .kind = static_cast<SurfaceEditDeltaKind>((sampleIndex + editOffset) % 4U),
-                .exactTimeWholeSeconds = 1000 + static_cast<std::int64_t>(sampleIndex) * 15,
-                .exactTimeFractionalNumerator = editOffset,
-                .exactTimeFractionalDenominator = 60U,
-                .surfaceDirection = core::Vector3Double{std::cos(angle), std::sin(angle), 0.25},
-                .radialElevationMeters = 120.0 + static_cast<double>(sampleIndex % 50U) * 4.5,
-                .influenceRadiusMeters = 2.5 + static_cast<double>(editOffset) * 1.25,
-                .materialMassKilograms = 1800.0 + static_cast<double>(editOffset) * 350.0,
-                .specificInternalEnergyJoulesPerKilogram = 3.2e5 + static_cast<double>(sampleIndex % 10U) * 1.5e4,
-                .materialConstituentIdentifier = (sampleIndex + editOffset) % 8U,
-                .auxiliaryParameters = {0.25, 0.5, 0.75, 1.0},
-            });
-        }
-
         if ((sampleIndex % 2U) == 0U) {
             PlayerSessionState session{};
             session.planetIdentityHash = frame.planetIdentityHash;
@@ -101,7 +81,7 @@ namespace {
             session.surfaceExplorer.pitchRadians = -0.2 + 0.02 * static_cast<double>(sampleIndex % 15U);
             session.surfaceCruiseMetersPerSecond = 32.0 + static_cast<double>(sampleIndex % 4U) * 16.0;
             session.surfaceLocalElapsedSeconds = static_cast<double>(sampleIndex) * 7.5;
-            frame.playerSession = std::move(session);
+            frame.playerSession = session;
         }
 
         if (auto serialized = serializeDirtyChunkDeltaFrame(frame); serialized) {

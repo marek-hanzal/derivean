@@ -1,6 +1,3 @@
-// Cohesive UI command dispatcher (281 lines): maps RmlUi button identifiers for navigation, simulation playback,
-// map layers/overlays, Day-Night time scales, Temporal Super-Resolution / DRS, HDR output, and frame pacing settings
-// onto PlanetControl.
 #include "device/fn/DisplayOutputMetadata.hpp"
 #include "device/fn/FramePacingPolicyMetadata.hpp"
 #include "live-surface-time/fn/DayNightTimeScaleOperations.hpp"
@@ -37,10 +34,6 @@ void DiagnosticHud::activate(const std::string& action) {
         showHomeMenu(false);
         return;
     }
-    if (action == "openMenu") {
-        showHomeMenu(!panelVisibility_.homeMenuVisible);
-        return;
-    }
     if (action == "help") {
         showHelp(!panelVisibility_.helpVisible);
         return;
@@ -53,14 +46,6 @@ void DiagnosticHud::activate(const std::string& action) {
         showHelp(false);
         return;
     }
-    if (action == "inspect") {
-        if (panelVisibility_.surfaceModeActive && !panelVisibility_.surfaceMapOverlayOpen) {
-            toggleSurfaceInspector();
-        } else {
-            showInspector(!inspectorVisible());
-        }
-        return;
-    }
     if (action == "surfaceInspectorClose") {
         closeSurfaceInspector();
         return;
@@ -69,7 +54,7 @@ void DiagnosticHud::activate(const std::string& action) {
         copySurfaceInspectionReport();
         return;
     }
-    if (action == "newPlanet" || action == "menuNewPlanet") {
+    if (action == "menuNewPlanet") {
         showSetup(true);
         return;
     }
@@ -178,22 +163,12 @@ void DiagnosticHud::activate(const std::string& action) {
         }
     } else if (action == "runTo") {
         outcome = launchTargetFromDestination();
-    } else if (action == "zoomIn") {
-        outcome = planet_->zoom(1.3);
-    } else if (action == "zoomOut") {
-        outcome = planet_->zoom(1.0 / 1.3);
     } else if (action == "resetView") {
         outcome = planet_->resetCamera();
     } else if (action == "daylight") {
         outcome = planet_->setDaylight(!planet_->view().daylight);
-    } else if (action == "flatMap" || action == "globeMode" || action == "mapMode") {
-        if (action == "flatMap") {
-            outcome = planet_->surfaceActive() ? planet_->toggleSurfaceMapOverlay() : planet_->toggleFlatMap();
-        } else {
-            const bool enableMap = action == "mapMode";
-            outcome =
-                planet_->surfaceActive() ? planet_->setSurfaceMapOverlay(enableMap) : planet_->setFlatMap(enableMap);
-        }
+    } else if (action == "flatMap") {
+        outcome = planet_->surfaceActive() ? planet_->toggleSurfaceMapOverlay() : planet_->toggleFlatMap();
         if (outcome && planet_->surfaceActive()) {
             panelVisibility_.surfaceModeActive = planet_->surfaceActive();
             panelVisibility_.surfaceMapOverlayOpen = planet_->surfaceMapOverlayOpen();
@@ -211,9 +186,6 @@ void DiagnosticHud::activate(const std::string& action) {
             outcome = planet_->toggleShowContours();
             refreshMapOverlays();
         }
-    } else if (action == "nextLayer") {
-        outcome = planet_->cycleLayer();
-        refreshMapOverlays();
     } else if (action == "nextVectorOverlay") {
         outcome = planet_->cycleVectorOverlay();
         refreshMapOverlays();
@@ -270,9 +242,6 @@ void DiagnosticHud::activate(const std::string& action) {
             outcome = planet_->setVectorOverlay(*vectorOverlay);
             refreshMapOverlays();
         }
-    } else if (const auto layer = findPlanetLayerByKey(action); layer) {
-        outcome = planet_->setLayer(*layer);
-        refreshMapOverlays();
     }
 
     setFeedback(outcome ? std::string{} : outcome.error());

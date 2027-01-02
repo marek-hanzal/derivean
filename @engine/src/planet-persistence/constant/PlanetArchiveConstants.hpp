@@ -41,7 +41,6 @@ inline constexpr std::uint64_t maximumArchiveDictionaryByteSize = 256ULL * 1024U
 inline constexpr std::size_t defaultArchiveDictionaryByteSize = 16U * 1024U;
 inline constexpr std::size_t defaultSurfaceDeltaDictionaryByteSize = 16U * 1024U;
 inline constexpr std::uint64_t maximumPlayerSessionByteSize = 64ULL * 1024ULL * 1024ULL;
-inline constexpr std::uint64_t maximumPlayerSessionEditDeltaCount = 1'000'000U;
 inline constexpr std::uint64_t maximumDeltaAutosaveFileByteSize = 128ULL * 1024ULL * 1024ULL;
 inline constexpr std::uint32_t maximumDeltaAutosaveRecordCount = 16'384U;
 inline constexpr std::uint64_t maximumDeltaRecordUncompressedByteSize = 64ULL * 1024ULL * 1024ULL;

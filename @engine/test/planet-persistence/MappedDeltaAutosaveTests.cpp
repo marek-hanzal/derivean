@@ -1,4 +1,4 @@
-// Cohesive mmap zero-copy, Zstandard dictionary, and dirty-chunk delta autosave test suite (729 lines): verifies
+// Cohesive mmap zero-copy, Zstandard dictionary, and dirty-chunk delta autosave test suite (699 lines): verifies
 // MappedReadOnlyFile edge cases & overflow bounds, ZSTD_CDict/ZSTD_DDict ratios & speed on L4/L6 checkpoints and
 // surface deltas, multi-delta coalescing with bitwise parity, corrupt-delta fallback, and < 2.0 ms autosave latency.
 #include "planet-persistence/MappedDeltaAutosaveTests.hpp"
@@ -112,23 +112,6 @@ struct ScopedTemporaryDirectory final {
         });
     }
     return chunk;
-}
-
-[[nodiscard]] SurfaceEditDeltaRecord makeEditDeltaRecord(std::uint64_t sequenceIdentifier, SurfaceEditDeltaKind kind) {
-    return SurfaceEditDeltaRecord{
-        .editSequenceIdentifier = sequenceIdentifier,
-        .kind = kind,
-        .exactTimeWholeSeconds = 2500 + static_cast<std::int64_t>(sequenceIdentifier) * 12,
-        .exactTimeFractionalNumerator = sequenceIdentifier % 60U,
-        .exactTimeFractionalDenominator = 60U,
-        .surfaceDirection = core::Vector3Double{0.6, 0.8, 0.0},
-        .radialElevationMeters = 310.5 + static_cast<double>(sequenceIdentifier),
-        .influenceRadiusMeters = 4.25,
-        .materialMassKilograms = 2400.0,
-        .specificInternalEnergyJoulesPerKilogram = 3.5e5,
-        .materialConstituentIdentifier = static_cast<std::uint32_t>(sequenceIdentifier % 6U),
-        .auxiliaryParameters = {0.25, 0.5, 0.75, 1.0},
-    };
 }
 
 [[nodiscard]] PlayerSessionState makePlayerSession(const std::array<std::uint8_t, 32>& identityHash,
@@ -385,7 +368,6 @@ struct ScopedTemporaryDirectory final {
                 100U + static_cast<std::uint32_t>(index * 31U), static_cast<std::int32_t>(index) - 4,
                 static_cast<std::int32_t>(index % 4U) - 2, index * 3U + 1U, cellCount));
         }
-        frame.appendedSurfaceEditDeltas.push_back(makeEditDeltaRecord(chunkCount, SurfaceEditDeltaKind::Excavate));
         frame.playerSession = makePlayerSession(frame.planetIdentityHash, 4U, frame.baseSnapshotRevision, 0.5, 18.0);
 
         auto uncompressed = serializeDirtyChunkDeltaFrame(frame);
@@ -476,39 +458,33 @@ struct ScopedTemporaryDirectory final {
 
     autosaveService.recordDirtyChunkDelta(makeRealisticDirtyChunkDelta(10U, 0, 0, 1U, 128U));
     autosaveService.recordDirtyChunkDelta(makeRealisticDirtyChunkDelta(11U, 1, 0, 2U, 128U));
-    autosaveService.appendSurfaceEditDelta(makeEditDeltaRecord(1U, SurfaceEditDeltaKind::Excavate));
-    autosaveService.appendSurfaceEditDelta(makeEditDeltaRecord(2U, SurfaceEditDeltaKind::Detonate));
     autosaveService.updatePlayerSession(makePlayerSession(baseLoaded->header.planetIdentityHash, baseLoaded->entry.step,
                                                           baseLoaded->entry.revision, 0.45, 22.0));
 
     auto reportGeneration1 = autosaveService.flushDirtyDeltaAutosave(deltaPath);
     if (!reportGeneration1 || !reportGeneration1->wroteDeltaToDisk || reportGeneration1->dirtyChunkCount != 2U ||
-        reportGeneration1->appendedEditDeltaCount != 2U || reportGeneration1->totalRecordCount != 1U ||
-        !reportGeneration1->usedSurfaceDictionary || autosaveService.hasPendingDirtyChanges()) {
+        reportGeneration1->totalRecordCount != 1U || !reportGeneration1->usedSurfaceDictionary ||
+        autosaveService.hasPendingDirtyChanges()) {
         std::fprintf(stderr, "[mmap-delta-test] Generation 1 delta autosave failed.\n");
         return false;
     }
 
     autosaveService.recordDirtyChunkDelta(makeRealisticDirtyChunkDelta(11U, 1, 0, 3U, 144U));
     autosaveService.recordDirtyChunkDelta(makeRealisticDirtyChunkDelta(12U, 2, -1, 4U, 128U));
-    autosaveService.appendSurfaceEditDelta(makeEditDeltaRecord(3U, SurfaceEditDeltaKind::Deposit));
     autosaveService.updatePlayerSession(makePlayerSession(baseLoaded->header.planetIdentityHash, baseLoaded->entry.step,
                                                           baseLoaded->entry.revision, 1.15, 38.5));
 
     auto reportGeneration2 = autosaveService.flushDirtyDeltaAutosave(deltaPath);
-    if (!reportGeneration2 || reportGeneration2->dirtyChunkCount != 2U ||
-        reportGeneration2->appendedEditDeltaCount != 1U || reportGeneration2->totalRecordCount != 2U) {
+    if (!reportGeneration2 || reportGeneration2->dirtyChunkCount != 2U || reportGeneration2->totalRecordCount != 2U) {
         std::fprintf(stderr, "[mmap-delta-test] Generation 2 incremental dirty-only autosave failed.\n");
         return false;
     }
 
     autosaveService.recordDirtyChunkDelta(makeRealisticDirtyChunkDelta(12U, 2, -1, 5U, 160U));
     autosaveService.recordDirtyChunkDelta(makeRealisticDirtyChunkDelta(13U, -2, 3, 6U, 128U));
-    autosaveService.appendSurfaceEditDelta(makeEditDeltaRecord(4U, SurfaceEditDeltaKind::Custom));
 
     auto reportGeneration3 = autosaveService.flushDirtyDeltaAutosave(deltaPath);
-    if (!reportGeneration3 || reportGeneration3->dirtyChunkCount != 2U ||
-        reportGeneration3->appendedEditDeltaCount != 1U || reportGeneration3->totalRecordCount != 3U) {
+    if (!reportGeneration3 || reportGeneration3->dirtyChunkCount != 2U || reportGeneration3->totalRecordCount != 3U) {
         std::fprintf(stderr, "[mmap-delta-test] Generation 3 incremental dirty-only autosave failed.\n");
         return false;
     }
@@ -518,7 +494,6 @@ struct ScopedTemporaryDirectory final {
     if (!replayed || replayed->recoveryStatus != DeltaAutosaveRecoveryStatus::AppliedCleanly ||
         !areSnapshotsBitwiseEqual(*baseLoaded->snapshot, *replayed->baseCheckpoint.snapshot) ||
         replayed->deltaState.replayedRecordCount != 3U || replayed->deltaState.chunkDeltas.size() != 4U ||
-        replayed->deltaState.surfaceEditDeltas != expectedState.surfaceEditDeltas ||
         !replayed->deltaState.latestPlayerSession.has_value() ||
         !(replayed->deltaState.latestPlayerSession->orbitalView == expectedState.latestPlayerSession->orbitalView) ||
         replayed->deltaState.latestPlayerSession->surfaceExplorer.altitudeMeters !=
@@ -543,7 +518,6 @@ struct ScopedTemporaryDirectory final {
         .baseSnapshotRevision = baseLoaded->entry.revision,
         .deltaGeneration = 1U,
         .dirtyChunks = {makeRealisticDirtyChunkDelta(40U, 0, 0, 1U, 64U)},
-        .appendedSurfaceEditDeltas = {makeEditDeltaRecord(10U, SurfaceEditDeltaKind::Excavate)},
     };
     DirtyChunkDeltaFrame standaloneFrame2{
         .planetIdentityHash = baseLoaded->header.planetIdentityHash,
@@ -551,15 +525,13 @@ struct ScopedTemporaryDirectory final {
         .baseSnapshotRevision = baseLoaded->entry.revision,
         .deltaGeneration = 2U,
         .dirtyChunks = {makeRealisticDirtyChunkDelta(41U, 1, 0, 2U, 64U)},
-        .appendedSurfaceEditDeltas = {makeEditDeltaRecord(11U, SurfaceEditDeltaKind::Deposit)},
     };
     auto standaloneWrite1 = writeDirtyChunkDeltaAutosave(standaloneDeltaPath, standaloneFrame1, false);
     auto standaloneWrite2 = writeDirtyChunkDeltaAutosave(standaloneDeltaPath, standaloneFrame2, true);
     auto standaloneLoaded =
         loadDirtyChunkDeltaAutosave(standaloneDeltaPath, baseLoaded->header.planetIdentityHash, baseLoaded->entry.step);
     if (!standaloneWrite1 || !standaloneWrite2 || standaloneWrite2->totalRecordCount != 2U || !standaloneLoaded ||
-        standaloneLoaded->replayedRecordCount != 2U || standaloneLoaded->chunkDeltas.size() != 2U ||
-        standaloneLoaded->surfaceEditDeltas.size() != 2U) {
+        standaloneLoaded->replayedRecordCount != 2U || standaloneLoaded->chunkDeltas.size() != 2U) {
         std::fprintf(stderr, "[mmap-delta-test] Standalone append delta autosave check failed.\n");
         return false;
     }
@@ -570,8 +542,7 @@ struct ScopedTemporaryDirectory final {
     if (!compacted || compacted->totalRecordCount != 1U || !replayedCompacted ||
         replayedCompacted->recoveryStatus != DeltaAutosaveRecoveryStatus::AppliedCleanly ||
         replayedCompacted->deltaState.replayedRecordCount != 1U ||
-        replayedCompacted->deltaState.chunkDeltas.size() != 4U ||
-        replayedCompacted->deltaState.surfaceEditDeltas != expectedState.surfaceEditDeltas) {
+        replayedCompacted->deltaState.chunkDeltas.size() != 4U) {
         std::fprintf(stderr, "[mmap-delta-test] Compacted delta round-trip parity failed.\n");
         return false;
     }
@@ -673,7 +644,6 @@ struct ScopedTemporaryDirectory final {
                     200U + static_cast<std::uint32_t>(chunkIndex), static_cast<std::int32_t>(chunkIndex), 0,
                     (runIndex * 32U) + static_cast<std::uint64_t>(chunkIndex) + 1U, 128U));
             }
-            latencyService.appendSurfaceEditDelta(makeEditDeltaRecord(runIndex + 100U, SurfaceEditDeltaKind::Excavate));
             latencyService.updatePlayerSession(makePlayerSession(
                 baseLoaded->header.planetIdentityHash, baseLoaded->entry.step, baseLoaded->entry.revision,
                 0.1 * static_cast<double>(runIndex), 15.0 + static_cast<double>(runIndex)));

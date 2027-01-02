@@ -1,4 +1,4 @@
-// Cohesive `.drvdelta` sidecar reader/writer (283 lines): writes atomic incremental delta sidecars and maps
+// Cohesive `.drvdelta` sidecar reader/writer (273 lines): writes atomic incremental delta sidecars and maps
 // `.drvdelta` files zero-copy via `MappedReadOnlyFile` with CRC-32 checks and multi-record coalescing.
 #include "planet-persistence/fn/DirtyChunkDeltaAutosave.hpp"
 
@@ -156,7 +156,6 @@ std::expected<DirtyChunkDeltaAutosaveReport, std::string> writeDirtyChunkDeltaAu
         .deltaFilePath = deltaPath,
         .savedGeneration = frame.deltaGeneration,
         .dirtyChunkCount = frame.dirtyChunks.size(),
-        .appendedEditDeltaCount = frame.appendedSurfaceEditDeltas.size(),
         .totalRecordCount = totalRecordCount,
         .uncompressedFrameBytes = encodedRecord->header.uncompressedPayloadSizeBytes,
         .compressedFrameBytes = encodedRecord->header.compressedPayloadSizeBytes,
@@ -211,7 +210,6 @@ std::expected<CoalescedDirtyChunkDeltaState, std::string> loadDirtyChunkDeltaAut
         .latestGeneration = 0U,
         .replayedRecordCount = 0U,
     };
-    std::map<std::uint64_t, SurfaceEditDeltaRecord> coalescedEditsBySequence;
 
     std::uint64_t cursorOffsetBytes = deltaAutosaveFileHeaderByteSize;
     for (std::uint32_t recordIndex = 0U; recordIndex < fileHeader->recordCount; ++recordIndex) {
@@ -259,11 +257,8 @@ std::expected<CoalescedDirtyChunkDeltaState, std::string> loadDirtyChunkDeltaAut
                 coalesced.chunkDeltas.insert_or_assign(chunk.chunkKey, std::move(chunk));
             }
         }
-        for (const auto& editDelta : decodedFrame->appendedSurfaceEditDeltas) {
-            coalescedEditsBySequence.insert_or_assign(editDelta.editSequenceIdentifier, editDelta);
-        }
         if (decodedFrame->playerSession.has_value()) {
-            coalesced.latestPlayerSession = std::move(decodedFrame->playerSession);
+            coalesced.latestPlayerSession = decodedFrame->playerSession;
         }
         coalesced.latestGeneration = std::max(coalesced.latestGeneration, decodedFrame->deltaGeneration);
         ++coalesced.replayedRecordCount;
@@ -271,11 +266,6 @@ std::expected<CoalescedDirtyChunkDeltaState, std::string> loadDirtyChunkDeltaAut
 
     if (cursorOffsetBytes != totalFileBytes) {
         return std::unexpected("Unexpected trailing bytes after final delta autosave record");
-    }
-    coalesced.surfaceEditDeltas.reserve(coalescedEditsBySequence.size());
-    for (auto& [sequenceIdentifier, editDelta] : coalescedEditsBySequence) {
-        static_cast<void>(sequenceIdentifier);
-        coalesced.surfaceEditDeltas.push_back(editDelta);
     }
     return coalesced;
 }

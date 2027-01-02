@@ -1,7 +1,6 @@
 #pragma once
 
 #include "multiscale-field/schema/MultiscaleFieldContext.hpp"
-#include "regional-landscape/schema/MesoscaleStratifiedSample.hpp"
 
 namespace derivean::engine::surfaceExplorer {
 
@@ -42,7 +41,6 @@ struct MultiscaleLandformEvaluation {
     bool hasRegionalLakeSurface = false;
     bool usedRegionalLandscapeSolver = false;
     bool applied = false;
-    regionalLandscape::MesoscaleStratifiedSample mesoscaleStratified{};
     multiscaleField::MultiscaleFieldContext multiscaleField{};
     bool hasMultiscaleField = false;
 };

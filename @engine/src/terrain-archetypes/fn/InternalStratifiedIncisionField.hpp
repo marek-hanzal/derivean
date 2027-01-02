@@ -36,20 +36,6 @@ struct StratifiedIncisionPointSample {
     bool hasChannelWater = false;
 };
 
-struct StratifiedIncisionMacroSample {
-    StratifiedIncisionPointSample point{};
-    double reliefMeters = 0.0;
-    double macroSlopeGradient = 0.0;
-    double macroUpwardNormalCosine = 1.0;
-    double normalizedWallCoordinate = 1.0;
-    double depthBelowCaprockMeters = 0.0;
-    double caprockElevationOffsetMeters = 0.0;
-    double channelFloorOffsetMeters = -585.0;
-    double trunkNormalizedCoordinate = 1.0;
-    double talusFanWeight = 0.0;
-    double verticalFluteMask = 0.0;
-};
-
 [[nodiscard]] inline StratifiedIncisionPointSample evaluateStratifiedIncisionPoint(
     const core::Vector3Double& unitDirection, const WorldArchetypeContext& worldContext,
     double horizontalFilterWidthMeters, const std::array<core::Vector3Double, 3U>& basis,
@@ -155,39 +141,6 @@ struct StratifiedIncisionMacroSample {
         .aerationFraction = aerationFraction,
         .downstreamDirectionWorldUnit = downstreamDirectionUnit,
         .hasChannelWater = hasChannelWater,
-    };
-}
-
-[[nodiscard]] inline StratifiedIncisionMacroSample evaluateStratifiedIncisionMacroSample(
-    const core::Vector3Double& queryPositionMeters, const WorldArchetypeContext& worldContext,
-    double horizontalFilterWidthMeters) noexcept {
-    const core::Vector3Double unitDirection = resolveQuerySurfaceUnitDirection(queryPositionMeters, worldContext);
-    const double planetRadiusMeters = resolveSafePlanetRadiusMeters(worldContext);
-    const auto basis = buildGlobalSeededRotationBasis(worldContext.planetSeed ^ 0x5354524154494631ULL);
-    const auto frames = buildGlobalIcosahedralAxisFrames(worldContext.planetSeed ^ 0x5354524154494632ULL);
-    const StratifiedIncisionPointSample center =
-        evaluateStratifiedIncisionPoint(unitDirection, worldContext, horizontalFilterWidthMeters, basis, frames);
-    const double probeStepMeters = std::clamp(0.5 * horizontalFilterWidthMeters, 2.0, 26.0);
-    const MacroLandformSlopeSample slopeSample = evaluatePlanetaryMacroSlopeFromRelief(
-        unitDirection, planetRadiusMeters, center.reliefMeters, probeStepMeters,
-        [&](const core::Vector3Double& probeDirection) noexcept {
-            return evaluateStratifiedIncisionPoint(probeDirection, worldContext, horizontalFilterWidthMeters, basis,
-                                                   frames)
-                .reliefMeters;
-        });
-
-    return StratifiedIncisionMacroSample{
-        .point = center,
-        .reliefMeters = center.reliefMeters,
-        .macroSlopeGradient = slopeSample.macroSlopeGradient,
-        .macroUpwardNormalCosine = slopeSample.macroUpwardNormalCosine,
-        .normalizedWallCoordinate = center.normalizedWallCoordinate,
-        .depthBelowCaprockMeters = center.depthBelowCaprockMeters,
-        .caprockElevationOffsetMeters = center.caprockElevationOffsetMeters,
-        .channelFloorOffsetMeters = center.channelFloorOffsetMeters,
-        .trunkNormalizedCoordinate = center.trunkNormalizedCoordinate,
-        .talusFanWeight = center.talusFanWeight,
-        .verticalFluteMask = center.verticalFluteMask,
     };
 }
 

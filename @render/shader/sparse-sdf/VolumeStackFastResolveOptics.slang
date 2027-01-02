@@ -1,6 +1,6 @@
-// Cohesive Band A Fast-Resolve optical helpers (259 lines): evaluates single-point Pass 4a/4b optical masks
-// (columnar cell albedo, distant megablock protrusion mask, faceted block tint) and packs ResolvedSurfaceSample without
-// linking Pass 4b Voronoi neighbor loops, 2x2x2 polyhedron loops, 18-cell megablock loops, or 4-tap VolumeStack SDFs.
+// Band A Fast-Resolve optical helpers: evaluates single-point Pass 4a/4b optical masks (columnar cell albedo,
+// faceted block tint) and packs ResolvedSurfaceSample without linking Pass 4b Voronoi neighbor or 2x2x2 polyhedron
+// loops.
 #pragma once
 
 #include "planet-surface/PlanetChartProjectionCommon.slang"
@@ -155,39 +155,6 @@ FractureBreakupResult evaluateFastDistantFractureOptics(SparseSdfGridUniforms gr
             lerp(result.blockAlbedoModulation, lerp(0.89, 1.12, smoothBlockTone), facetedGate);
         result.blockMineralTintBias =
             lerp(result.blockMineralTintBias, lerp(-0.24, 0.24, smoothBlockTone), facetedGate);
-    }
-
-    const float megablockWeight = saturate(recipe.pass4FacetedAndMegablocks.z) * (1.0 - 0.75 * columnarWeight);
-    const float megablockGate =
-        megablockWeight * (1.0 - smoothstep(0.52, 1.05, slopeGradient)) * (1.0 - 0.85 * activeGlacialIceMask) *
-        dryActiveWeight;
-    if (megablockGate > 1.0e-3) {
-        // Bound smooth surficial mantle ceiling (soil + talus + snow + smooth-min fillet) so sloped hillsides are
-        // never misclassified as protruding megablocks (zero voxel-grid sawtooth zippers or smears).
-        const float soilCap = min(max(recipe.pass5Soil.y, 0.0), max(columnContext.surficialThicknesses.x, 0.0) + 0.25);
-        const float expectedSoil = soilCap * (1.0 - smoothstep(0.42, 0.88, slopeGradient)) *
-                                   saturate(columnContext.gatesAndExposure.x);
-        const float talusRepose = max(recipe.pass4And5Talus.z, 0.35);
-        const float talusActivity = max(
-            smoothstep(0.16, 0.44, slopeGradient) *
-                (1.0 - smoothstep(talusRepose * 0.65, talusRepose * 1.35, slopeGradient)) * 0.85,
-            saturate(columnContext.macroCoupling.y));
-        const float expectedTalus = min(max(recipe.pass4And5Talus.w, 0.0) * (1.0 - 0.85 * columnarWeight) * talusActivity, 0.60);
-        const float expectedSnow =
-            min(max(recipe.pass5Cryosphere.x, 0.0), max(columnContext.surficialThicknesses.y, 0.0) + 0.35) *
-            (1.0 - smoothstep(268.0, 276.0, columnContext.tectonicAndClimate.z)) *
-            (1.0 - smoothstep(0.65, 1.22, slopeGradient)) * 0.45;
-        const float filletSlack = (expectedSoil > 0.01 && expectedTalus > 0.01) ? 0.34 : 0.22;
-        const float mantleCeiling = (max(expectedSoil, expectedTalus) + expectedSnow + filletSlack) * bandACarvingEnvelope;
-        const float protrusionMask = smoothstep(mantleCeiling + 0.18, mantleCeiling + 0.48, baseSignedDistanceMeters);
-        const float terrainUpCosine = rsqrt(1.0 + slopeGradient * slopeGradient);
-        const float flankMask = smoothstep(0.18, 0.38, terrainUpCosine - hitChartNormalUnit.y) *
-                                smoothstep(mantleCeiling + 0.04, mantleCeiling + 0.24, baseSignedDistanceMeters);
-        const float blockDominance = max(protrusionMask, flankMask) * smoothstep(0.02, 0.34, megablockGate);
-        result.signedDistanceMeters = min(result.signedDistanceMeters, lerp(result.signedDistanceMeters, 0.0, blockDominance));
-        result.exposedBlockRockMask = max(result.exposedBlockRockMask, blockDominance);
-        result.blockAlbedoModulation = lerp(result.blockAlbedoModulation, 1.08, blockDominance);
-        result.blockMineralTintBias = lerp(result.blockMineralTintBias, -0.14, blockDominance);
     }
     return result;
 }

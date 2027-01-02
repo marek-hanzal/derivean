@@ -1,3 +1,5 @@
+// Cohesive glacial cryosphere trough archetype verification suite (260 lines): verifies U-shaped trough profile,
+// crevasse/nunatak geometry, ice-cover optics, and regional weight classification.
 #pragma once
 
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
@@ -5,7 +7,7 @@
 #include "terrain-archetypes/TerrainArchetypeTestHelpers.hpp"
 #include "terrain-archetypes/fn/BuildPlanetArchetypeCatalog.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalDetail.hpp"
-#include "terrain-archetypes/fn/EvaluateLocalFeatureArchetype.hpp"
+#include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
 #include "terrain-archetypes/fn/InternalGlacialCryosphereField.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicAndGlacialProjections.hpp"
@@ -94,38 +96,57 @@ namespace derivean::engine::test::detail {
                     core::scaleVector(eastTangent, static_cast<double>(offsetEast) / glacialContext.planetRadiusMeters),
                     core::scaleVector(northTangent,
                                       static_cast<double>(offsetNorth) / glacialContext.planetRadiusMeters))));
-            const core::Vector3Double queryPoint =
-                core::scaleVector(shiftedDirection, glacialContext.planetRadiusMeters + glacialContext.elevationMeters);
-            const LocalFeatureArchetypeResult firstSample = evaluateLocalFeatureArchetype(
-                queryPoint, glacialContext, glacialWeights,
-                ArchetypeLodContext{.lodLevel = 3U, .tileEdgeMeters = 128.0, .horizontalFilterWidthMeters = 2.0});
-            const LocalFeatureArchetypeResult secondSample = evaluateLocalFeatureArchetype(
-                queryPoint, glacialContext, glacialWeights,
-                ArchetypeLodContext{.lodLevel = 3U, .tileEdgeMeters = 128.0, .horizontalFilterWidthMeters = 2.0});
-            if (firstSample != secondSample || firstSample.volume.bareBedrockExposure != 0.0f ||
-                firstSample.volume.snowCapThicknessMeters != 0.0f) {
+            ArchetypeCachedPointSample firstCachedPoint{};
+            const ArchetypeLandCornerElevationSample firstSample = evaluateArchetypeLandCornerElevationSample(
+                shiftedDirection, glacialContext, glacialWeights, 1.0, 2.0, &firstCachedPoint);
+            const ArchetypeLandCornerElevationSample secondSample =
+                evaluateArchetypeLandCornerElevationSample(shiftedDirection, glacialContext, glacialWeights, 1.0, 2.0);
+            if (!firstSample.valid || !firstCachedPoint.valid ||
+                firstSample.solidBedElevationMeters != secondSample.solidBedElevationMeters ||
+                firstSample.threeDimensionalDetailAmplitudeMeters !=
+                    secondSample.threeDimensionalDetailAmplitudeMeters) {
                 std::fprintf(
                     stderr, "[FAIL] TerrainArchetypeTests: GlacialCryosphereTrough determinism or invariants failed\n");
                 return false;
             }
-            const double reliefDeltaMeters = -firstSample.volume.signedDistanceMeters;
+            const double reliefDeltaMeters = firstSample.solidBedElevationMeters - glacialContext.elevationMeters;
             minimumReliefMeters = std::min(minimumReliefMeters, reliefDeltaMeters);
             maximumReliefMeters = std::max(maximumReliefMeters, reliefDeltaMeters);
-            if (firstSample.volume.primaryMatterClass == surfaceExplorer::surfaceMatterClassSnowFirn &&
-                firstSample.volume.linearAlbedoRgb.r > 0.72f) {
+            const core::Vector3Double eastProbeDirection = core::normalizeVector(core::addVectors(
+                shiftedDirection, core::scaleVector(eastTangent, 4.0 / glacialContext.planetRadiusMeters)));
+            const core::Vector3Double northProbeDirection = core::normalizeVector(core::addVectors(
+                shiftedDirection, core::scaleVector(northTangent, 4.0 / glacialContext.planetRadiusMeters)));
+            const double eastReliefDelta =
+                evaluateArchetypeLandCornerElevationSample(eastProbeDirection, glacialContext, glacialWeights, 1.0, 2.0)
+                    .solidBedElevationMeters -
+                firstSample.solidBedElevationMeters;
+            const double northReliefDelta = evaluateArchetypeLandCornerElevationSample(
+                                                northProbeDirection, glacialContext, glacialWeights, 1.0, 2.0)
+                                                .solidBedElevationMeters -
+                                            firstSample.solidBedElevationMeters;
+            const double slopeGradient = std::hypot(eastReliefDelta, northReliefDelta) * 0.25;
+            const double upwardNormalCosine = 1.0 / std::sqrt(1.0 + slopeGradient * slopeGradient);
+            const core::Vector3Double surfacePosition = core::scaleVector(
+                shiftedDirection, glacialContext.planetRadiusMeters + firstSample.solidBedElevationMeters);
+            const ArchetypeThreeDimensionalDetailSample matterSample =
+                evaluateArchetypeThreeDimensionalSurfaceMatterFromCachedPoint(
+                    surfacePosition, firstSample.solidBedElevationMeters, firstSample.solidBedElevationMeters,
+                    shiftedDirection, upwardNormalCosine, glacialContext, glacialWeights, 2.0, firstCachedPoint);
+            if (matterSample.primaryMatterClass == surfaceExplorer::surfaceMatterClassSnowFirn &&
+                matterSample.linearAlbedoRgb.r > 0.72f) {
                 sawWhiteSnowpack = true;
             }
-            if (firstSample.volume.primaryMatterClass == surfaceExplorer::surfaceMatterClassGlacialBlueIce &&
-                firstSample.volume.linearAlbedoRgb.b > firstSample.volume.linearAlbedoRgb.r * 1.45f) {
+            if (matterSample.primaryMatterClass == surfaceExplorer::surfaceMatterClassGlacialBlueIce &&
+                matterSample.linearAlbedoRgb.b > matterSample.linearAlbedoRgb.r * 1.45f) {
                 sawCrevasseBlueIce = true;
             }
-            if (firstSample.volume.primaryMatterClass == surfaceExplorer::surfaceMatterClassTalusScree &&
-                firstSample.volume.linearAlbedoRgb.r < 0.22f && firstSample.volume.roughness > 0.80f) {
+            if (matterSample.primaryMatterClass == surfaceExplorer::surfaceMatterClassTalusScree &&
+                matterSample.linearAlbedoRgb.r < 0.22f && matterSample.roughness > 0.80f) {
                 sawMedialMoraine = true;
             }
-            if ((firstSample.volume.primaryMatterClass == surfaceExplorer::surfaceMatterClassIgneousGranite ||
-                 firstSample.volume.primaryMatterClass == surfaceExplorer::surfaceMatterClassMaficCrystalline) &&
-                firstSample.volume.linearAlbedoRgb.r < 0.16f && firstSample.volume.snowIceCoverFraction < 0.15f) {
+            if ((matterSample.primaryMatterClass == surfaceExplorer::surfaceMatterClassIgneousGranite ||
+                 matterSample.primaryMatterClass == surfaceExplorer::surfaceMatterClassMaficCrystalline) &&
+                matterSample.linearAlbedoRgb.r < 0.16f && matterSample.snowIceCoverFraction < 0.15f) {
                 sawDarkNunatakRock = true;
             }
         }

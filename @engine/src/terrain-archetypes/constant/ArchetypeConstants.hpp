@@ -84,7 +84,6 @@ inline constexpr double referencePoreFluidSaturationMassPerSquareMeter = 250.0;
 inline constexpr double exposedCarbonateDominanceThicknessMeters = 4.0;
 
 // Physical LOD self-gating thresholds for near-field 3D volumetric detail.
-inline constexpr std::uint32_t archetypeThreeDimensionalMaximumLodLevel = 2U;
 inline constexpr double archetypeThreeDimensionalFadeStartFilterMeters = 1.0;
 inline constexpr double archetypeThreeDimensionalCutoffFilterMeters = 2.0;
 

@@ -1,4 +1,4 @@
-// Cohesive PlanetControl persistence orchestrator (253 lines): handles `.drvplanet` archive and `.drvsession`
+// Cohesive PlanetControl persistence orchestrator (260 lines): handles `.drvplanet` archive and `.drvsession`
 // save/load lifecycle, archive listing, and post-load orbital/surface session restoration.
 #include "planet/service/PlanetControl.hpp"
 
@@ -106,7 +106,6 @@ std::expected<PlanetStorageOutcome, std::string> PlanetControl::savePlanetArchiv
             surfaceSession_.surface.liveTimePlaying ? surfaceSession_.surface.dayNightTimeScalePreset
                                                     : surfaceSession_.surface.resumedDayNightTimeScalePreset),
         .surfaceFlashlightMode = static_cast<std::uint32_t>(surfaceSession_.surface.flashlightMode),
-        .liveSurfaceEditDeltas = storage_.liveSurfaceEditDeltas,
     };
     if (auto savedSession = savePlayerSession(sessionPath, sessionState); !savedSession) {
         return std::unexpected(std::move(savedSession.error()));
@@ -149,7 +148,7 @@ std::expected<PlanetStorageOutcome, std::string> PlanetControl::loadPlanetArchiv
     std::error_code sessionExistsError;
     if (std::filesystem::exists(sessionPath, sessionExistsError) && !sessionExistsError) {
         if (auto loadedSession = loadPlayerSession(sessionPath, summary->header.planetIdentityHash); loadedSession) {
-            sessionState = std::move(*loadedSession);
+            sessionState = *loadedSession;
         }
     }
 
@@ -175,10 +174,8 @@ std::expected<PlanetStorageOutcome, std::string> PlanetControl::loadPlanetArchiv
     storage_.checkpointRecorder->resetForLoadedArchive(updatedStatus.runIdentity, resolvedPaths->archivePath,
                                                        loaded->header, loaded->entry);
     resetView(updatedStatus.runIdentity);
-    storage_.liveSurfaceEditDeltas.clear();
 
     if (sessionState.has_value()) {
-        storage_.liveSurfaceEditDeltas = sessionState->liveSurfaceEditDeltas;
         viewport_.view = sessionState->orbitalView;
         if (viewport_.view.selection.has_value() &&
             (!updatedStatus.snapshot || updatedStatus.snapshot->columns() == nullptr ||

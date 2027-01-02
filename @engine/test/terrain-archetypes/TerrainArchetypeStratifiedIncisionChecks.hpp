@@ -4,7 +4,7 @@
 #include "terrain-archetypes/TerrainArchetypeTestHelpers.hpp"
 #include "terrain-archetypes/fn/BuildPlanetArchetypeCatalog.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalDetail.hpp"
-#include "terrain-archetypes/fn/EvaluateLocalFeatureArchetype.hpp"
+#include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
 #include "terrain-archetypes/fn/InternalStratifiedIncisionField.hpp"
 #include "vector/fn/SphericalGeometry.hpp"
@@ -104,20 +104,18 @@ namespace derivean::engine::test::detail {
                     core::scaleVector(eastTangent, static_cast<double>(offsetEast) / plateauContext.planetRadiusMeters),
                     core::scaleVector(northTangent,
                                       static_cast<double>(offsetNorth) / plateauContext.planetRadiusMeters))));
-            const core::Vector3Double queryPoint =
-                core::scaleVector(shiftedDirection, plateauContext.planetRadiusMeters + plateauContext.elevationMeters);
-            const LocalFeatureArchetypeResult firstSample = evaluateLocalFeatureArchetype(
-                queryPoint, plateauContext, plateauWeights,
-                ArchetypeLodContext{.lodLevel = 4U, .tileEdgeMeters = 256.0, .horizontalFilterWidthMeters = 4.0});
-            const LocalFeatureArchetypeResult secondSample = evaluateLocalFeatureArchetype(
-                queryPoint, plateauContext, plateauWeights,
-                ArchetypeLodContext{.lodLevel = 4U, .tileEdgeMeters = 256.0, .horizontalFilterWidthMeters = 4.0});
-            if (firstSample != secondSample) {
+            const ArchetypeLandCornerElevationSample firstSample =
+                evaluateArchetypeLandCornerElevationSample(shiftedDirection, plateauContext, plateauWeights, 1.0, 4.0);
+            const ArchetypeLandCornerElevationSample secondSample =
+                evaluateArchetypeLandCornerElevationSample(shiftedDirection, plateauContext, plateauWeights, 1.0, 4.0);
+            if (!firstSample.valid || firstSample.solidBedElevationMeters != secondSample.solidBedElevationMeters ||
+                firstSample.threeDimensionalDetailAmplitudeMeters !=
+                    secondSample.threeDimensionalDetailAmplitudeMeters) {
                 std::fprintf(stderr,
                              "[FAIL] TerrainArchetypeTests: StratifiedFluvialIncision evaluation not deterministic\n");
                 return false;
             }
-            const double reliefDeltaMeters = -firstSample.volume.signedDistanceMeters;
+            const double reliefDeltaMeters = firstSample.solidBedElevationMeters - plateauContext.elevationMeters;
             minimumReliefMeters = std::min(minimumReliefMeters, reliefDeltaMeters);
             maximumReliefMeters = std::max(maximumReliefMeters, reliefDeltaMeters);
         }

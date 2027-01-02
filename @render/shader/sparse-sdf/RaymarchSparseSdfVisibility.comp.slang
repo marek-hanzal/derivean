@@ -1,8 +1,8 @@
-// Cohesive Band A (0..142 m cylindrical) GPU Sparse 3D SDF Compute Raymarcher Pass 1b (563 lines) into Unified
+// Cohesive Band A (0..142 m cylindrical) GPU Sparse 3D SDF Compute Raymarcher Pass 1b (464 lines) into Unified
 // Visibility Channel 6: ultra-thin pure-texture sphere-tracer (zero VolumeStack code linked -> zero register spill)
 // accelerated by 1/4-res conservative 2x2-min cone pre-trace (8x8 px guard band), hierarchical coarse-ring open-air
-// stepping, bottom-up empty-air skips, cached brick-origin coordinates, bounded grazing bracketing, 2-iteration
-// unclamped secant root polish, slope-culled sharp-tile tagging, and wave-ballot split compaction.
+// stepping, bottom-up empty-air skips, cached brick-origin coordinates, bounded grazing bracketing, and 2-iteration
+// unclamped secant root polish.
 #include "planet-surface/PlanetChartProjectionCommon.slang"
 #include "sparse-sdf/SparseSdfClipmapSampling.slang"
 #include "sparse-sdf/SparseSdfRaymarchCommon.slang"
@@ -13,11 +13,8 @@ Sampler3D sparseSdfBrickAtlas : register(t0, space0) : register(s0, space0);
 Texture3D<uint> sparseSdfIndirectionClipmap : register(t1, space0);
 Texture2D<float> conePretraceStartTexture : register(t2, space0);
 ByteAddressBuffer columnContextClipmap : register(t3, space0);
-ByteAddressBuffer stackRecipes : register(t4, space0);
 WTexture2D<uint2> visibilityPayloadTexture : register(u0, space1);
 RWStructuredBuffer<uint> visibilityDepthBuffer : register(u1, space1);
-RWStructuredBuffer<uint> sharpTileIndirectDispatchBuffer : register(u2, space1);
-RWStructuredBuffer<SparseSdfSharpTileRecord> sharpTileRecordsBuffer : register(u3, space1);
 ConstantBuffer<VisibilityCameraFrameUniforms> cameraFrame : register(b0, space2);
 ConstantBuffer<PlanetSurfaceUniforms> surfaceUniforms : register(b1, space2);
 ConstantBuffer<SparseSdfGridUniforms> gridUniforms : register(b2, space2);
@@ -26,20 +23,13 @@ ConstantBuffer<VisibilityCameraFrameUniforms> cameraFrame;
 ConstantBuffer<PlanetSurfaceUniforms> surfaceUniforms;
 ConstantBuffer<SparseSdfGridUniforms> gridUniforms;
 StructuredBuffer<GpuColumnContextCell> columnContextClipmap;
-StructuredBuffer<GpuGeologicalStackRecipe> stackRecipes;
 RWStructuredBuffer<uint> visibilityDepthBuffer;
-RWStructuredBuffer<uint> sharpTileIndirectDispatchBuffer;
-RWStructuredBuffer<SparseSdfSharpTileRecord> sharpTileRecordsBuffer;
 Sampler3D sparseSdfBrickAtlas;
 Texture3D<uint> sparseSdfIndirectionClipmap;
 Texture2D<float> conePretraceStartTexture;
 WTexture2D<uint2> visibilityPayloadTexture;
 #endif
 
-groupshared uint sharedColumnarPixelMaskLow;
-groupshared uint sharedColumnarPixelMaskHigh;
-groupshared uint sharedFacetedPixelMaskLow;
-groupshared uint sharedFacetedPixelMaskHigh;
 groupshared float sharedConeStartMeters[16];
 
 struct CoarseRaymarchHitState {
@@ -305,9 +295,9 @@ float refineCoarseBrickHitSecantMeters(float3 rayOriginChartMeters, float3 rayDi
     return hitState.rayDistanceMeters;
 }
 
-uint traceAndWriteBandAPixel(uint2 pixelCoordinate, uint targetWidth, uint gridFlags, float coneSafeStartMeters) {
+void traceAndWriteBandAPixel(uint2 pixelCoordinate, uint targetWidth, float coneSafeStartMeters) {
     if (coneSafeStartMeters >= sparseSdfConePretraceMissDistanceMeters * 0.5) {
-        return 0u;
+        return;
     }
 
     const VisibilityPixelRayFrame rayFrame = computeVisibilityPixelRayFrame(pixelCoordinate, cameraFrame);
@@ -335,12 +325,12 @@ uint traceAndWriteBandAPixel(uint2 pixelCoordinate, uint targetWidth, uint gridF
                                               inverseRayDirection, nearPlaneMeters, farPlaneMeters,
                                               externalMaximumDistanceMeters, startDistanceMeters,
                                               maximumRayDistanceMeters)) {
-        return 0u;
+        return;
     }
 
     startDistanceMeters = max(startDistanceMeters, coneSafeStartMeters);
     if (maximumRayDistanceMeters <= startDistanceMeters) {
-        return 0u;
+        return;
     }
 
     CoarseRaymarchHitState hitState;
@@ -402,30 +392,11 @@ uint traceAndWriteBandAPixel(uint2 pixelCoordinate, uint targetWidth, uint gridF
         }
     }
     if (!hitState.foundHit) {
-        return 0u;
-    }
-
-    uint sharpFeatureKind = 0u;
-    const bool anySharpRecipesEnabled =
-        (gridFlags & (sparseSdfGridFlagHasColumnarRecipes | sparseSdfGridFlagHasFacetedRecipes)) != 0u;
-    if (anySharpRecipesEnabled && !hitState.hitUsedHeightfieldFallback &&
-        hitState.rayDistanceMeters < sparseSdfSharpAnalyticalCutoffMeters) {
-        const float3 roughHitPointMeters = rayOriginChartMeters + rayDirectionChartUnit * hitState.rayDistanceMeters;
-        float localSlopeGradient = 0.0;
-        const uint packedMetadata = sampleNearestColumnMetadataAndSlopeCloseRange(
-            gridUniforms, columnContextClipmap, roughHitPointMeters.xz, localSlopeGradient);
-        sharpFeatureKind = loadRecipeSharpFeatureKindForSlope(stackRecipes, packedMetadata & 0x3FFu, localSlopeGradient);
-        if ((sharpFeatureKind == 1u && (gridFlags & sparseSdfGridFlagHasColumnarRecipes) == 0u) ||
-            (sharpFeatureKind == 2u && (gridFlags & sparseSdfGridFlagHasFacetedRecipes) == 0u)) {
-            sharpFeatureKind = 0u;
-        }
+        return;
     }
 
     const float finalRayDistanceMeters = refineCoarseBrickHitSecantMeters(
         rayOriginChartMeters, rayDirectionChartUnit, maximumRayDistanceMeters, hitState, indirectionCache);
-    if (finalRayDistanceMeters >= sparseSdfSharpAnalyticalCutoffMeters) {
-        sharpFeatureKind = 0u;
-    }
 
     const float3 hitChartPointMeters = rayOriginChartMeters + rayDirectionChartUnit * finalRayDistanceMeters;
     float3 hitOutwardUnit;
@@ -435,7 +406,7 @@ uint traceAndWriteBandAPixel(uint2 pixelCoordinate, uint targetWidth, uint gridF
     const float hitDeviceDepth = clipPosition.w > 1.0e-5 ? (clipPosition.z / clipPosition.w) : 0.0;
     const uint hitDepthBits = asuint(hitDeviceDepth);
     if (hitDeviceDepth <= 0.0 || hitDepthBits <= existingDepthBits) {
-        return 0u;
+        return;
     }
 
     uint payloadHeader = (visibilityChannelSparseSignedDistanceField << visibilityChannelShiftBits) |
@@ -443,29 +414,12 @@ uint traceAndWriteBandAPixel(uint2 pixelCoordinate, uint targetWidth, uint gridF
     if (hitState.hitUsedHeightfieldFallback) {
         payloadHeader |= sparseSdfPayloadHeightfieldFallbackFlag;
     }
-    // Leave sparseSdfPayloadSharpAnalyticalFlag unset until Pass 1c writes a valid resolvedSurfaceBuffer record
-    // so sharp-tile overflow or disabled sharp kinds never cause Pass 2 to read uninitialized memory.
     if (existingDepthBits == 0u) {
         payloadHeader |= sparseSdfPayloadBackgroundWasSkyFlag;
     }
 
     visibilityDepthBuffer[pixelLinearIndex] = hitDepthBits;
     visibilityPayloadTexture.Store(pixelCoordinate, uint2(payloadHeader, asuint(finalRayDistanceMeters)));
-    return sharpFeatureKind;
-}
-
-void appendCompactedSharpTile(uint indirectCounterWordIndex, uint tileRecordBaseOffset, uint sharpTileCapacityPerKind,
-                              uint2 groupIdentifier, uint maskLow, uint maskHigh, uint reservedFlagBit) {
-    uint tileSlot = 0u;
-    InterlockedAdd(sharpTileIndirectDispatchBuffer[indirectCounterWordIndex], 1u, tileSlot);
-    if (tileSlot < sharpTileCapacityPerKind) {
-        SparseSdfSharpTileRecord tileRecord;
-        tileRecord.packedTileCoordinate = (groupIdentifier.y << 16u) | (groupIdentifier.x & 0xFFFFu);
-        tileRecord.reservedFlags = reservedFlagBit;
-        tileRecord.pixelMaskLow = maskLow;
-        tileRecord.pixelMaskHigh = maskHigh;
-        sharpTileRecordsBuffer[tileRecordBaseOffset + tileSlot] = tileRecord;
-    }
 }
 
 [numthreads(8, 8, 1)]
@@ -476,8 +430,6 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupIdenti
     if ((gridFlags & 1u) == 0u) {
         return;
     }
-    const bool anySharpRecipesEnabled =
-        (gridFlags & (sparseSdfGridFlagHasColumnarRecipes | sparseSdfGridFlagHasFacetedRecipes)) != 0u;
     const uint2 viewportExtent = cameraFrame.viewportExtentAndReserved.xy;
     const int2 maximumPretraceCoordinate = int2(((viewportExtent + uint2(3u, 3u)) >> 2u) - uint2(1u, 1u));
 
@@ -490,12 +442,6 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupIdenti
                   maximumPretraceCoordinate);
         sharedConeStartMeters[groupThreadIndex] =
             conePretraceStartTexture.Load(int3(pretraceCoordinate.x, pretraceCoordinate.y, 0));
-    }
-    if (anySharpRecipesEnabled && groupThreadIndex == 0u) {
-        sharedColumnarPixelMaskLow = 0u;
-        sharedColumnarPixelMaskHigh = 0u;
-        sharedFacetedPixelMaskLow = 0u;
-        sharedFacetedPixelMaskHigh = 0u;
     }
     GroupMemoryBarrierWithGroupSync();
 
@@ -511,53 +457,8 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupIdenti
     const uint2 pixelCoordinate = threadIdentifier.xy + cameraFrame.targetAndViewportDimensions.zw;
     const uint targetWidth = cameraFrame.targetAndViewportDimensions.x;
     const uint targetHeight = cameraFrame.targetAndViewportDimensions.y;
-    const bool pixelInBounds = threadIdentifier.x < viewportExtent.x && threadIdentifier.y < viewportExtent.y &&
-                               pixelCoordinate.x < targetWidth && pixelCoordinate.y < targetHeight;
-
-    uint sharpFeatureKind = 0u;
-    if (pixelInBounds) {
-        sharpFeatureKind = traceAndWriteBandAPixel(pixelCoordinate, targetWidth, gridFlags, coneSafeStartMeters);
-    }
-
-    if (anySharpRecipesEnabled) {
-        const uint localBitIndex = groupThreadIdentifier.y * 8u + groupThreadIdentifier.x;
-        const uint bitMask = 1u << (localBitIndex & 31u);
-        const uint columnarLowBit = (sharpFeatureKind == 1u && localBitIndex < 32u) ? bitMask : 0u;
-        const uint columnarHighBit = (sharpFeatureKind == 1u && localBitIndex >= 32u) ? bitMask : 0u;
-        const uint facetedLowBit = (sharpFeatureKind == 2u && localBitIndex < 32u) ? bitMask : 0u;
-        const uint facetedHighBit = (sharpFeatureKind == 2u && localBitIndex >= 32u) ? bitMask : 0u;
-        // Wave-ballot reduction collapses up to 64 serialized shared atomics into at most 2 lane-0 ops per 8x8 tile!
-        const uint waveColumnarLow = WaveActiveBitOr(columnarLowBit);
-        const uint waveColumnarHigh = WaveActiveBitOr(columnarHighBit);
-        const uint waveFacetedLow = WaveActiveBitOr(facetedLowBit);
-        const uint waveFacetedHigh = WaveActiveBitOr(facetedHighBit);
-        uint previousMaskValue = 0u;
-        if (WaveIsFirstLane()) {
-            if (waveColumnarLow != 0u) {
-                InterlockedOr(sharedColumnarPixelMaskLow, waveColumnarLow, previousMaskValue);
-            }
-            if (waveColumnarHigh != 0u) {
-                InterlockedOr(sharedColumnarPixelMaskHigh, waveColumnarHigh, previousMaskValue);
-            }
-            if (waveFacetedLow != 0u) {
-                InterlockedOr(sharedFacetedPixelMaskLow, waveFacetedLow, previousMaskValue);
-            }
-            if (waveFacetedHigh != 0u) {
-                InterlockedOr(sharedFacetedPixelMaskHigh, waveFacetedHigh, previousMaskValue);
-            }
-        }
-        GroupMemoryBarrierWithGroupSync();
-        if (groupThreadIndex == 0u) {
-            const uint sharpTileCapacityPerKind = gridUniforms.clipmapDimensionsAndCounts.z;
-            const uint reservedBit = previousMaskValue == 0xFFFFFFFFu ? 1u : 0u;
-            if (sharedColumnarPixelMaskLow != 0u || sharedColumnarPixelMaskHigh != 0u) {
-                appendCompactedSharpTile(0u, 0u, sharpTileCapacityPerKind, groupIdentifier.xy,
-                                         sharedColumnarPixelMaskLow, sharedColumnarPixelMaskHigh, reservedBit);
-            }
-            if (sharedFacetedPixelMaskLow != 0u || sharedFacetedPixelMaskHigh != 0u) {
-                appendCompactedSharpTile(4u, sharpTileCapacityPerKind, sharpTileCapacityPerKind, groupIdentifier.xy,
-                                         sharedFacetedPixelMaskLow, sharedFacetedPixelMaskHigh, reservedBit);
-            }
-        }
+    if (threadIdentifier.x < viewportExtent.x && threadIdentifier.y < viewportExtent.y &&
+        pixelCoordinate.x < targetWidth && pixelCoordinate.y < targetHeight) {
+        traceAndWriteBandAPixel(pixelCoordinate, targetWidth, coneSafeStartMeters);
     }
 }

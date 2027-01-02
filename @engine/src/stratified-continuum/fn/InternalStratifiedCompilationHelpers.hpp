@@ -92,8 +92,6 @@ struct PendingClippedSliverMass {
         corner01.submergedUnderStandingLiquid && corner11.submergedUnderStandingLiquid;
     output.moltenSurfaceActive = corner00.moltenSurfaceActive || corner10.moltenSurfaceActive ||
                                  corner01.moltenSurfaceActive || corner11.moltenSurfaceActive;
-    output.mesoscaleApplied = corner00.mesoscaleApplied || corner10.mesoscaleApplied || corner01.mesoscaleApplied ||
-                              corner11.mesoscaleApplied;
     output.horizonCount = 0U;
     output.hasAuthoritativeHorizonStack = false;
     return output;

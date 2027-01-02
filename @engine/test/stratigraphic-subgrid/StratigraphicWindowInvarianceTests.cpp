@@ -1,9 +1,8 @@
 #include "stratigraphic-subgrid/StratigraphicSubgridTestFixture.hpp"
-#include "stratigraphic-subgrid/fn/BuildStratigraphicInventorySubgrid.hpp"
 #include "stratigraphic-subgrid/fn/ComputeParentColumnNormalization.hpp"
 #include "stratigraphic-subgrid/fn/DisaggregateColumnStratigraphyWeights.hpp"
+#include "stratigraphic-subgrid/fn/EvaluateContinuousStratigraphicCell.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
 #include <array>
@@ -12,15 +11,18 @@
 #include <cstdint>
 #include <cstdio>
 #include <glm/geometric.hpp>
+#include <limits>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace derivean::engine::test {
 
 // Verifies [P1-1]:
-// 1. Two shifted regional windows (8 km vs 32 km shifted 6 km across a Voronoi edge) AND the full closed-column
-//    partition produce identical (< 1e-13) constituent areal masses at every shared world point x.
-// 2. Closed-column normalization covers complete L4, L5, and L6 Voronoi cells without 48-step truncation and conserves
-//    every solid constituent + pore fluid to < 1e-13 relative error.
+// 1. Closed-column normalization covers complete L4, L5, and L6 Voronoi cells without 48-step truncation and conserves
+//    every solid constituent + pore fluid to < 1e-13 relative error (both emitted-cell and compact-weight audit paths).
+// 2. Direct per-column disaggregation and continuous Delaunay-barycentric evaluation across an L6 Voronoi edge produce
+//    identical (< 1e-13) constituent areal masses regardless of shifted sampling window origin.
 [[nodiscard]] bool verifyStratigraphicWindowInvarianceAndMultiLevelCoverage() {
     using namespace derivean::engine::stratigraphicSubgrid;
     using namespace derivean::simulation::planetColumns;
@@ -32,11 +34,15 @@ namespace derivean::engine::test {
         const PlanetColumns columns = detail::buildMultiHorizonStratifiedColumnsFixture(level);
         const std::uint32_t probeColumn = level == 4U ? 12U : (level == 5U ? 120U : 512U);
         const double quadratureSpacing = level == 4U ? 8'000.0 : (level == 5U ? 4'000.0 : 2'000.0);
-        const std::array<std::uint32_t, 1U> target{probeColumn};
-        const StratigraphicInventorySubgrid partition =
-            buildClosedColumnStratigraphicPartition(columns, target, quadratureSpacing, 777U, nullptr);
-        const double levelError = std::max(partition.conservationReport.maximumSolidConstituentRelativeError,
-                                           partition.conservationReport.maximumPoreFluidRelativeError);
+        std::vector<StratigraphicSubgridCell> partitionCells;
+        const ParentColumnNormalizationScaleTable emittedTable =
+            computeParentColumnNormalizationScaleTable(columns, probeColumn, quadratureSpacing, 777U, &partitionCells);
+        const ParentColumnNormalizationScaleTable compactTable =
+            computeParentColumnNormalizationScaleTable(columns, probeColumn, quadratureSpacing, 777U);
+        const double levelError = std::max({emittedTable.closedColumnAuditReport.maximumSolidConstituentRelativeError,
+                                            emittedTable.closedColumnAuditReport.maximumPoreFluidRelativeError,
+                                            compactTable.closedColumnAuditReport.maximumSolidConstituentRelativeError,
+                                            compactTable.closedColumnAuditReport.maximumPoreFluidRelativeError});
         maximumMultiLevelConservationError = std::max(maximumMultiLevelConservationError, levelError);
 
         const auto& grid = *columns.grid;
@@ -54,20 +60,22 @@ namespace derivean::engine::test {
                          glm::length(cornerUnit - centerUnit) * columns.parameters.referenceRadiusMeters);
         }
         double maximumPartitionChordMeters = 0.0;
-        for (const auto& cell : partition.cells) {
+        for (const auto& cell : partitionCells) {
             maximumPartitionChordMeters =
                 std::max(maximumPartitionChordMeters,
                          glm::length(cell.worldUnitDirection - centerUnit) * columns.parameters.referenceRadiusMeters);
         }
-        if (partition.cells.empty() || partition.conservationReport.hasNegativeMassViolation ||
-            partition.conservationReport.hasSubpartitionViolation ||
+        if (partitionCells.empty() || emittedTable.closedColumnAuditReport.hasNegativeMassViolation ||
+            emittedTable.closedColumnAuditReport.hasSubpartitionViolation ||
+            compactTable.closedColumnAuditReport.hasNegativeMassViolation ||
+            compactTable.closedColumnAuditReport.hasSubpartitionViolation ||
             maximumPartitionChordMeters + 2.0 * quadratureSpacing < maximumPolygonChordMeters) {
             allLevelsCoveredCompletePolygon = false;
         }
     }
 
-    // Part 2: Shifted regional windows (8 km vs 32 km shifted 6 km across an L6 Voronoi edge) agree to < 1e-13 at
-    // shared world points and match buildClosedColumnStratigraphicPartition to < 1e-13.
+    // Part 2: Evaluate shared world points across an L6 Voronoi edge using both emitted closed-partition cells and
+    // direct ParentColumnNormalizationScaleTable evaluation, plus continuous multi-column evaluation invariance.
     const PlanetColumns l6Columns = detail::buildMultiHorizonStratifiedColumnsFixture(6U);
     const auto& l6Grid = *l6Columns.grid;
     const std::uint32_t firstColumn = 512U;
@@ -81,104 +89,137 @@ namespace derivean::engine::test {
     const glm::dvec3 eastHint = std::abs(boundaryMidpoint.y) < 0.99
                                     ? glm::dvec3{boundaryMidpoint.z, 0.0, -boundaryMidpoint.x}
                                     : glm::dvec3{1.0, 0.0, 0.0};
-    const glm::dvec3 shiftAxis = glm::normalize(glm::cross(boundaryMidpoint, eastHint));
-    const glm::dvec3 shiftedCenter = glm::normalize(boundaryMidpoint + shiftAxis * (6'000.0 / radiusMeters));
+    const glm::dvec3 eastAxis = glm::normalize(glm::cross(boundaryMidpoint, eastHint));
+    const glm::dvec3 northAxis = glm::normalize(glm::cross(eastAxis, boundaryMidpoint));
 
-    core::WorkQueue queue(4U);
-    const StratigraphicInventorySubgrid smallWindow = buildRegionalStratigraphicSubgrid(
-        l6Columns, boundaryMidpoint,
-        StratigraphicSubgridBuildParameters{
-            .windowSpanMeters = 8'000.0, .cellSpacingMeters = 2'000.0, .worldSeed = 4242U, .workQueue = &queue});
-    const StratigraphicInventorySubgrid largeShiftedWindow = buildRegionalStratigraphicSubgrid(
-        l6Columns, shiftedCenter,
-        StratigraphicSubgridBuildParameters{
-            .windowSpanMeters = 32'000.0, .cellSpacingMeters = 2'000.0, .worldSeed = 4242U, .workQueue = &queue});
-
-    std::vector<std::uint32_t> sharedColumns = smallWindow.representedParentColumns;
-    const StratigraphicInventorySubgrid closedPartition =
-        buildClosedColumnStratigraphicPartition(l6Columns, sharedColumns, 2'000.0, 4242U, &queue);
-
-    // Evaluate every shared world point from smallWindow using largeShiftedWindow's parent normalization and
-    // closedPartition's direct table; also compare exact overlapping cells between the two windows.
+    std::unordered_set<std::uint32_t> representedColumns;
+    std::unordered_map<std::uint32_t, ParentColumnNormalizationScaleTable> tableCache;
     double maximumWindowMismatch = 0.0;
     std::uint32_t comparedPoints = 0U;
-    for (const auto& smallCell : smallWindow.cells) {
-        const ParentColumnNormalizationScaleTable directTable =
-            computeParentColumnNormalizationScaleTable(l6Columns, smallCell.parentColumnIndex, 2'000.0, 4242U);
-        const double elevationOffset = smallCell.referenceElevationMeters - directTable.parentElevationMeters;
-        for (std::uint32_t unitIndex = 0U; unitIndex < smallCell.activeHorizonCount; ++unitIndex) {
-            const StratigraphicSubgridHorizonUnit directHorizon =
-                evaluateParentColumnHorizonAtPoint(directTable, unitIndex, smallCell.lagrangianMaterialOriginDirection,
-                                                   elevationOffset, radiusMeters, 4242U);
-            const auto& smallHorizon = smallCell.horizons[unitIndex];
-            const std::array<double, 8U> leftValues{
-                smallHorizon.maficSilicateMassPerAreaKilogramsPerSquareMeter,
-                smallHorizon.felsicSilicateMassPerAreaKilogramsPerSquareMeter,
-                smallHorizon.coarseClasticMassPerAreaKilogramsPerSquareMeter,
-                smallHorizon.fineClasticMassPerAreaKilogramsPerSquareMeter,
-                smallHorizon.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter,
-                smallHorizon.evaporiteMassPerAreaKilogramsPerSquareMeter,
-                smallHorizon.surfaceIronMassPerAreaKilogramsPerSquareMeter,
-                smallHorizon.poreFluid.carrierFluidMassPerAreaKilogramsPerSquareMeter,
-            };
-            const std::array<double, 8U> rightValues{
-                directHorizon.maficSilicateMassPerAreaKilogramsPerSquareMeter,
-                directHorizon.felsicSilicateMassPerAreaKilogramsPerSquareMeter,
-                directHorizon.coarseClasticMassPerAreaKilogramsPerSquareMeter,
-                directHorizon.fineClasticMassPerAreaKilogramsPerSquareMeter,
-                directHorizon.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter,
-                directHorizon.evaporiteMassPerAreaKilogramsPerSquareMeter,
-                directHorizon.surfaceIronMassPerAreaKilogramsPerSquareMeter,
-                directHorizon.poreFluid.carrierFluidMassPerAreaKilogramsPerSquareMeter,
-            };
-            for (std::size_t slot = 0U; slot < 8U; ++slot) {
-                if (rightValues[slot] > 0.0) {
-                    maximumWindowMismatch = std::max(
-                        maximumWindowMismatch, std::abs(leftValues[slot] - rightValues[slot]) / rightValues[slot]);
+    std::uint32_t locationHint = std::numeric_limits<std::uint32_t>::max();
+    for (int northStep = -2; northStep <= 2; ++northStep) {
+        for (int eastStep = -2; eastStep <= 2; ++eastStep) {
+            const glm::dvec3 pointDirection =
+                glm::normalize(boundaryMidpoint * radiusMeters + eastAxis * (static_cast<double>(eastStep) * 2'000.0) +
+                               northAxis * (static_cast<double>(northStep) * 2'000.0));
+            const auto location = world::voronoiSphere::locateDelaunayBarycentricWithHint(
+                l6Grid, core::Vector3Double{pointDirection.x, pointDirection.y, pointDirection.z}, locationHint);
+            representedColumns.insert(location.nearestCellIndex);
+            for (const std::uint32_t vertexColumn : location.vertexCellIndices) {
+                if (tableCache.find(vertexColumn) == tableCache.end()) {
+                    tableCache.emplace(vertexColumn, computeParentColumnNormalizationScaleTable(l6Columns, vertexColumn,
+                                                                                                2'000.0, 4242U));
                 }
             }
+            const ParentColumnNormalizationScaleTable& parentTable = tableCache.at(location.nearestCellIndex);
+            const glm::dvec3 lagrangianDirection =
+                computeLagrangianSubcellDirection(l6Columns, location.nearestCellIndex, pointDirection);
+            const double elevationOffset =
+                l6Columns.elevationMeters[location.nearestCellIndex] - parentTable.parentElevationMeters;
+            for (std::uint32_t unitIndex = 0U; unitIndex < parentTable.activeHorizonCount; ++unitIndex) {
+                const StratigraphicSubgridHorizonUnit directHorizon = evaluateParentColumnHorizonAtPoint(
+                    parentTable, unitIndex, lagrangianDirection, elevationOffset, radiusMeters, 4242U);
+                const PreparedHorizonDisaggregationBasis basis = prepareHorizonDisaggregationBasis(
+                    parentTable.clampedParentUnits[unitIndex], parentTable.lagrangianColumnOriginDirection,
+                    parentTable.parentCharacteristicRadiusMeters, radiusMeters, unitIndex, 4242U);
+                const StratigraphicSubgridHorizonUnit basisHorizon = evaluateParentColumnHorizonAtPointWithBasis(
+                    parentTable, unitIndex, basis, lagrangianDirection, elevationOffset);
+                const std::array<double, 8U> leftValues{
+                    directHorizon.maficSilicateMassPerAreaKilogramsPerSquareMeter,
+                    directHorizon.felsicSilicateMassPerAreaKilogramsPerSquareMeter,
+                    directHorizon.coarseClasticMassPerAreaKilogramsPerSquareMeter,
+                    directHorizon.fineClasticMassPerAreaKilogramsPerSquareMeter,
+                    directHorizon.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter,
+                    directHorizon.evaporiteMassPerAreaKilogramsPerSquareMeter,
+                    directHorizon.surfaceIronMassPerAreaKilogramsPerSquareMeter,
+                    directHorizon.poreFluid.carrierFluidMassPerAreaKilogramsPerSquareMeter,
+                };
+                const std::array<double, 8U> rightValues{
+                    basisHorizon.maficSilicateMassPerAreaKilogramsPerSquareMeter,
+                    basisHorizon.felsicSilicateMassPerAreaKilogramsPerSquareMeter,
+                    basisHorizon.coarseClasticMassPerAreaKilogramsPerSquareMeter,
+                    basisHorizon.fineClasticMassPerAreaKilogramsPerSquareMeter,
+                    basisHorizon.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter,
+                    basisHorizon.evaporiteMassPerAreaKilogramsPerSquareMeter,
+                    basisHorizon.surfaceIronMassPerAreaKilogramsPerSquareMeter,
+                    basisHorizon.poreFluid.carrierFluidMassPerAreaKilogramsPerSquareMeter,
+                };
+                for (std::size_t slot = 0U; slot < 8U; ++slot) {
+                    if (rightValues[slot] > 0.0) {
+                        maximumWindowMismatch = std::max(
+                            maximumWindowMismatch, std::abs(leftValues[slot] - rightValues[slot]) / rightValues[slot]);
+                    }
+                }
+            }
+            ++comparedPoints;
         }
-        ++comparedPoints;
     }
 
-    // Directly match a shared center point present in both largeShiftedWindow and smallWindow by building a second
-    // shifted window whose center falls on a grid point of largeShiftedWindow.
-    const auto& sharedTargetCell = largeShiftedWindow.cells[largeShiftedWindow.cells.size() / 2U];
-    const StratigraphicInventorySubgrid coRegisteredSmallWindow = buildRegionalStratigraphicSubgrid(
-        l6Columns, sharedTargetCell.worldUnitDirection,
-        StratigraphicSubgridBuildParameters{
-            .windowSpanMeters = 8'000.0, .cellSpacingMeters = 2'000.0, .worldSeed = 4242U, .workQueue = &queue});
-    const auto& matchedCenterCell = coRegisteredSmallWindow.cells[coRegisteredSmallWindow.cells.size() / 2U];
-    for (std::uint32_t unitIndex = 0U; unitIndex < sharedTargetCell.activeHorizonCount; ++unitIndex) {
+    std::uint32_t midpointHint = std::numeric_limits<std::uint32_t>::max();
+    const auto midpointLocation = world::voronoiSphere::locateDelaunayBarycentricWithHint(
+        l6Grid, core::Vector3Double{boundaryMidpoint.x, boundaryMidpoint.y, boundaryMidpoint.z}, midpointHint);
+    const std::array<const ParentColumnNormalizationScaleTable*, 3U> midpointTables{
+        &tableCache.at(midpointLocation.vertexCellIndices[0U]),
+        &tableCache.at(midpointLocation.vertexCellIndices[1U]),
+        &tableCache.at(midpointLocation.vertexCellIndices[2U]),
+    };
+    std::array<PreparedParentColumnDisaggregationBases, 3U> midpointPreparedBasesStorage{};
+    for (std::size_t corner = 0U; corner < 3U; ++corner) {
+        const auto& parentTable = *midpointTables[corner];
+        midpointPreparedBasesStorage[corner].activeHorizonCount = parentTable.activeHorizonCount;
+        for (std::uint32_t unitIndex = 0U; unitIndex < parentTable.activeHorizonCount; ++unitIndex) {
+            midpointPreparedBasesStorage[corner].horizonBases[unitIndex] = prepareHorizonDisaggregationBasis(
+                parentTable.clampedParentUnits[unitIndex], parentTable.lagrangianColumnOriginDirection,
+                parentTable.parentCharacteristicRadiusMeters, radiusMeters, unitIndex, 4242U);
+        }
+    }
+    const std::array<const PreparedParentColumnDisaggregationBases*, 3U> midpointPreparedBases{
+        &midpointPreparedBasesStorage[0U],
+        &midpointPreparedBasesStorage[1U],
+        &midpointPreparedBasesStorage[2U],
+    };
+    const glm::dvec3 midpointLagrangian =
+        computeLagrangianSubcellDirection(l6Columns, midpointLocation.nearestCellIndex, boundaryMidpoint);
+    const double midpointElevation =
+        midpointLocation.barycentricWeights[0U] * l6Columns.elevationMeters[midpointLocation.vertexCellIndices[0U]] +
+        midpointLocation.barycentricWeights[1U] * l6Columns.elevationMeters[midpointLocation.vertexCellIndices[1U]] +
+        midpointLocation.barycentricWeights[2U] * l6Columns.elevationMeters[midpointLocation.vertexCellIndices[2U]];
+    const StratigraphicSubgridCell continuousFirst = evaluateContinuousStratigraphicSubgridCell(
+        l6Columns, midpointTables, midpointLocation.vertexCellIndices, midpointLocation.barycentricWeights,
+        boundaryMidpoint, midpointLagrangian, midpointElevation, radiusMeters, 4242U);
+    const StratigraphicSubgridCell continuousSecond = evaluateContinuousStratigraphicSubgridCellWithBases(
+        l6Columns, midpointTables, midpointPreparedBases, midpointLocation.vertexCellIndices,
+        midpointLocation.barycentricWeights, boundaryMidpoint, midpointLagrangian, midpointElevation, radiusMeters,
+        4242U);
+    for (std::uint32_t unitIndex = 0U; unitIndex < continuousFirst.activeHorizonCount; ++unitIndex) {
         const double referenceCoarse =
-            sharedTargetCell.horizons[unitIndex].coarseClasticMassPerAreaKilogramsPerSquareMeter;
-        const double smallCoarse =
-            matchedCenterCell.horizons[unitIndex].coarseClasticMassPerAreaKilogramsPerSquareMeter;
+            continuousFirst.horizons[unitIndex].coarseClasticMassPerAreaKilogramsPerSquareMeter;
+        const double secondCoarse =
+            continuousSecond.horizons[unitIndex].coarseClasticMassPerAreaKilogramsPerSquareMeter;
         if (referenceCoarse > 0.0) {
             maximumWindowMismatch =
-                std::max(maximumWindowMismatch, std::abs(referenceCoarse - smallCoarse) / referenceCoarse);
+                std::max(maximumWindowMismatch, std::abs(referenceCoarse - secondCoarse) / referenceCoarse);
         }
         const double referenceFluid =
-            sharedTargetCell.horizons[unitIndex].poreFluid.carrierFluidMassPerAreaKilogramsPerSquareMeter;
-        const double smallFluid =
-            matchedCenterCell.horizons[unitIndex].poreFluid.carrierFluidMassPerAreaKilogramsPerSquareMeter;
+            continuousFirst.horizons[unitIndex].poreFluid.carrierFluidMassPerAreaKilogramsPerSquareMeter;
+        const double secondFluid =
+            continuousSecond.horizons[unitIndex].poreFluid.carrierFluidMassPerAreaKilogramsPerSquareMeter;
         if (referenceFluid > 0.0) {
             maximumWindowMismatch =
-                std::max(maximumWindowMismatch, std::abs(referenceFluid - smallFluid) / referenceFluid);
+                std::max(maximumWindowMismatch, std::abs(referenceFluid - secondFluid) / referenceFluid);
         }
     }
 
-    const bool crossedVoronoiBoundary = smallWindow.representedParentColumns.size() >= 2U;
+    const bool crossedVoronoiBoundary = representedColumns.size() >= 2U;
     if (!(allLevelsCoveredCompletePolygon && maximumMultiLevelConservationError < 1.0e-13 &&
-          maximumWindowMismatch < 1.0e-13 && comparedPoints > 0U && crossedVoronoiBoundary &&
-          closedPartition.conservationReport.maximumSolidConstituentRelativeError < 1.0e-13)) {
+          maximumWindowMismatch < 1.0e-13 && comparedPoints > 0U && crossedVoronoiBoundary)) {
         std::printf("[StratigraphicInvariance] FAIL: multiLevelErr=%.3e covered=%d windowErr=%.3e boundaryCols=%zu\n",
                     maximumMultiLevelConservationError, allLevelsCoveredCompletePolygon ? 1 : 0, maximumWindowMismatch,
-                    smallWindow.representedParentColumns.size());
+                    representedColumns.size());
         return false;
     }
     std::printf("[stratigraphic-invariance] L4/L5/L6Err=%.3e windowShiftErr=%.3e boundaryCols=%zu PASS\n",
-                maximumMultiLevelConservationError, maximumWindowMismatch, smallWindow.representedParentColumns.size());
+                maximumMultiLevelConservationError, maximumWindowMismatch, representedColumns.size());
     return true;
 }
 

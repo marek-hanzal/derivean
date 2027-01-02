@@ -1,7 +1,7 @@
 #pragma once
 
 #include "planet-surface/fn/OceanWaveFieldCaches.hpp"
-#include "regional-landscape/fn/MesoscaleTileBlendSet.hpp"
+#include "regional-landscape/constant/RegionalLandscapeConstants.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-explorer/schema/SurfaceExplorerView.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"

@@ -1,4 +1,4 @@
-// Cohesive deferred solid-matter terrain PBR shading helper (482 lines): 1-fetch-per-atlas Sparse Virtual Terrain
+// Cohesive deferred solid-matter terrain PBR shading helper (457 lines): 1-fetch-per-atlas Sparse Virtual Terrain
 // Texturing (Barrett 2008; van Waveren 2009) stacked with compile-time specialized 32x32 TBDR SIMD-classified
 // horizontal-plane, single/dual-material, dry/wet, and streaming-triplanar low-VGPR fast-tile paths, plus shared
 // cached/analytical terrain shading reused by @catalog/shader/CatalogTurntableShade.frag.slang.
@@ -7,7 +7,6 @@
 #include "planet-surface/SurfaceDielectricShading.slang"
 #include "planet-surface/SurfaceVolumetricMatterShading.slang"
 #include "virtual-terrain-texturing/EvaluateVirtualTerrainMaterialCore.slang"
-#include "visibility-buffer/DeferredBandBReliefPom.slang"
 #include "visibility-buffer/VisibilityBufferCommon.slang"
 #include "visibility-buffer/WaveTileClassificationCommon.slang"
 #ifdef DERIVEAN_DEFERRED_VIRTUAL_TERRAIN_TEXTURING
@@ -440,36 +439,12 @@ DeferredTerrainSurfaceState evaluateDeferredTerrainMatterSurfaceState(
         state.matterShading = fastFallback;
     }
 #else
-    ResolvedTerrainMatterInputs terrainInputs =
+    const ResolvedTerrainMatterInputs terrainInputs =
         unpackResolvedTerrainMatterInputs(sample, materialCoordinatesMeters, surfaceNormalUnit, radialUpUnit);
-    float3 effectiveSurfaceNormalUnit = surfaceNormalUnit;
-    float reliefCavityOcclusion = 1.0;
-    float reliefDirectSelfShadow = 1.0;
-    if (applyBandBVirtualTerrainAndRelief) {
-        const float stratigraphicHeightOffsetMeters =
-            terrainInputs.stratigraphicHeightMeters - materialCoordinatesMeters.y;
-        const float bedrockAndTalusWeight =
-            saturate(terrainInputs.primarySurfaceWeights.x + terrainInputs.primarySurfaceWeights.y);
-        const BandBReliefParallaxResult relief = evaluateBandBSteepWallReliefParallax(
-            materialCoordinatesMeters, surfaceNormalUnit, radialUpUnit, uniforms.chartEastWorldAndReserved.xyz,
-            uniforms.chartUpWorldAndReserved.xyz, uniforms.chartSouthWorldAndReserved.xyz, viewDirectionUnit,
-            sunDirectionUnit, eyeDistanceMeters, max(terrainInputs.isotropicFootprintMeters, 0.05),
-            stratigraphicHeightOffsetMeters, terrainInputs.stratigraphicGradientDirectionChart, bedrockAndTalusWeight);
-        if (relief.activeWeight > 1.0e-3) {
-            terrainInputs.materialCoordinatesMeters = relief.displacedChartPointMeters;
-            terrainInputs.stratigraphicHeightMeters =
-                relief.displacedChartPointMeters.y + stratigraphicHeightOffsetMeters;
-            effectiveSurfaceNormalUnit = relief.perturbedWorldNormalUnit;
-            reliefCavityOcclusion = relief.cavityAmbientOcclusion;
-            reliefDirectSelfShadow = relief.directSelfShadowVisibility;
-        }
-    }
     state.bakedVolumetricOcclusion = terrainInputs.bakedVolumetricOcclusion;
     state.matterShading = evaluateCachedOrProceduralTerrainMatterShading(
-        terrainInputs, sample.word1.z, effectiveSurfaceNormalUnit, radialUpUnit, viewDirectionUnit, sunDirectionUnit,
+        terrainInputs, sample.word1.z, surfaceNormalUnit, radialUpUnit, viewDirectionUnit, sunDirectionUnit,
         eyeDistanceMeters, ambientOcclusion, uniforms.surfaceGrid, uniforms.surfaceWeatheringAndValleyHazeParameters);
-    state.matterShading.cavityAmbientOcclusion *= reliefCavityOcclusion;
-    state.matterShading.directHeightMicroShadow *= reliefDirectSelfShadow;
 #endif
 
 #ifdef DERIVEAN_DEFERRED_VIRTUAL_TERRAIN_TEXTURING

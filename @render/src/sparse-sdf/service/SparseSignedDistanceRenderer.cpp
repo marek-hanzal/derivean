@@ -1,4 +1,4 @@
-// Cohesive GPU Sparse 3D SDF renderer service (445 lines): coordinates toroidal ColumnContextClipmap updates via
+// Cohesive GPU Sparse 3D SDF renderer service (444 lines): coordinates toroidal ColumnContextClipmap updates via
 // coalesced UnifiedMemoryUploadRing batches, identical-state upload elision, 4-ring brick atlas baking, raymarch
 // visibility dispatch, and 288 KiB collision bubble readback lifecycle.
 #include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
@@ -279,7 +279,7 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(
     activeGridUniforms_ = terrain::sparseSdf::detail::buildSparseSdfGridUniforms(
         explorer, *relief, planetRadiusMeters, surfaceUniforms.solarIrradianceAndLightingOptions.y,
         surfaceUniforms.solarIrradianceAndLightingOptions.z, observerChartMeters, clipmapState_, brickPoolState_,
-        bandAActive, gpuResources_.sharpTileCapacityPerKind);
+        bandAActive);
 
     const bool gridUniformsIdentical = hasCommittedGridUniforms_ && unifiedMemory::areGpuUniformWordsBitwiseIdentical(
                                                                         activeGridUniforms_, committedGridUniforms_);
@@ -389,7 +389,6 @@ bool SparseSignedDistanceRenderer::recordRaymarchVisibilityPass(
                                                  activeGridUniforms_)) {
         return false;
     }
-    activeGridUniforms_.clipmapDimensionsAndCounts.z = gpuResources_.sharpTileCapacityPerKind;
     lastRaymarchEncodeMilliseconds_ =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     return true;

@@ -45,7 +45,8 @@ struct OrogenicPlanetaryAxisFrame {
 }
 
 // Globally constant planet-fixed orthonormal triad rotated deterministically from planetSeed (zero spatial derivative).
-[[nodiscard]] inline const std::array<core::Vector3Double, 3U>& buildGlobalSeededRotationBasis(
+// Returned by value so callers holding a basis cannot alias the direct-mapped thread_local cache slot on nested misses.
+[[nodiscard]] inline std::array<core::Vector3Double, 3U> buildGlobalSeededRotationBasis(
     std::uint64_t planetSeed) noexcept {
     struct CachedRotationBasisEntry {
         std::uint64_t seed = 0U;

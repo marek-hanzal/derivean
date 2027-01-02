@@ -1,12 +1,11 @@
-// Cohesive `.drvdelta` frame codec (257 lines): serializes and validates SoA dirty-chunk delta frames, surface edit
-// ledgers, embedded player sessions, and CRC-32 protected compressed delta record packets.
+// Cohesive `.drvdelta` frame codec (252 lines): serializes and validates SoA dirty-chunk delta frames, embedded
+// player sessions, and CRC-32 protected compressed delta record packets.
 #include "planet-persistence/fn/DirtyChunkDeltaCodec.hpp"
 
 #include "planet-persistence/fn/ArchiveChecksums.hpp"
 #include "planet-persistence/fn/BinaryArchiveBuffer.hpp"
 #include "planet-persistence/fn/BinaryArchiveVisitors.hpp"
 #include "planet-persistence/fn/SerializePlayerSession.hpp"
-#include "planet-persistence/fn/SurfaceEditDeltaSerialization.hpp"
 #include "planet-persistence/fn/ZstdCompression.hpp"
 
 #include <cmath>
@@ -120,7 +119,7 @@ std::expected<std::vector<std::uint8_t>, std::string> serializeDirtyChunkDeltaFr
     if (frame.dirtyChunks.size() > maximumDeltaChunksPerFrame) {
         return std::unexpected("Dirty chunk count in delta frame exceeds supported limit");
     }
-    std::size_t estimatedBytes = 512U + frame.appendedSurfaceEditDeltas.size() * 128U;
+    std::size_t estimatedBytes = 512U;
     for (const auto& chunk : frame.dirtyChunks) {
         if (chunk.cellDeltas.size() > maximumDeltaCellsPerChunk) {
             return std::unexpected("Dirty surface chunk cell delta count exceeds supported limit");
@@ -137,7 +136,6 @@ std::expected<std::vector<std::uint8_t>, std::string> serializeDirtyChunkDeltaFr
     for (const auto& chunk : frame.dirtyChunks) {
         writeDirtyChunkRecord(writer, chunk);
     }
-    detail::writeSurfaceEditDeltaRecords(writer, frame.appendedSurfaceEditDeltas);
 
     writer.writeBoolean(frame.playerSession.has_value());
     if (frame.playerSession.has_value()) {
@@ -178,9 +176,6 @@ std::expected<DirtyChunkDeltaFrame, std::string> deserializeDirtyChunkDeltaFrame
         }
         frame.dirtyChunks.push_back(std::move(*chunk));
     }
-    if (auto status = detail::readSurfaceEditDeltaRecords(reader, frame.appendedSurfaceEditDeltas); !status) {
-        return std::unexpected(std::move(status.error()));
-    }
 
     bool hasPlayerSession = false;
     if (auto status = reader.readBoolean(hasPlayerSession); !status) {
@@ -203,7 +198,7 @@ std::expected<DirtyChunkDeltaFrame, std::string> deserializeDirtyChunkDeltaFrame
         if (!decodedSession) {
             return std::unexpected(std::move(decodedSession.error()));
         }
-        frame.playerSession = std::move(*decodedSession);
+        frame.playerSession = *decodedSession;
     }
     if (reader.remainingBytes() != 0U) {
         return std::unexpected("Unexpected trailing bytes in dirty chunk delta frame");

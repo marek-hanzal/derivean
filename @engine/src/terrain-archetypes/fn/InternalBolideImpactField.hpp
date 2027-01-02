@@ -18,12 +18,6 @@
 
 namespace derivean::engine::terrainArchetypes::detail {
 
-struct BolideImpactMacroSample {
-    BolideImpactPointSample point{};
-    double macroSlopeGradient = 0.0;
-    double macroUpwardNormalCosine = 1.0;
-};
-
 [[nodiscard]] inline double evaluateBolideRegionalPlainMeters(
     const core::Vector3Double& sphereSurfaceMeters, double vigor, double safeFilterWidthMeters, std::uint64_t seed,
     const std::array<OrogenicPlanetaryAxisFrame, 6U>& frames) noexcept {
@@ -131,24 +125,6 @@ inline void evaluateBolideCraterTier(std::size_t tierIndex, const core::Vector3D
             (1.0 - 0.65 * sample.craterFloorMask);
     }
     return sample;
-}
-
-[[nodiscard]] inline BolideImpactMacroSample evaluateBolideImpactMacroSample(
-    const core::Vector3Double& queryPositionMeters, const WorldArchetypeContext& worldContext,
-    double horizontalFilterWidthMeters) noexcept {
-    const core::Vector3Double unitDirection = resolveQuerySurfaceUnitDirection(queryPositionMeters, worldContext);
-    const double planetRadiusMeters = resolveSafePlanetRadiusMeters(worldContext);
-    const auto& frames = buildGlobalIcosahedralAxisFrames(worldContext.planetSeed ^ bolideImpactFrameSeedSalt);
-    const BolideImpactPointSample center =
-        evaluateBolideImpactPoint(unitDirection, worldContext, horizontalFilterWidthMeters, frames);
-    const double probeStepMeters = std::clamp(0.45 * horizontalFilterWidthMeters, 1.5, 24.0);
-    const MacroLandformSlopeSample slopeSample = evaluatePlanetaryMacroSlopeFromRelief(
-        unitDirection, planetRadiusMeters, center.reliefMeters, probeStepMeters,
-        [&](const core::Vector3Double& probeDirection) noexcept {
-            return evaluateBolideImpactPoint(probeDirection, worldContext, horizontalFilterWidthMeters, frames)
-                .reliefMeters;
-        });
-    return {center, slopeSample.macroSlopeGradient, slopeSample.macroUpwardNormalCosine};
 }
 
 } // namespace derivean::engine::terrainArchetypes::detail

@@ -1,7 +1,6 @@
 #pragma once
 
 #include "multiscale-field/schema/MultiscaleFieldContext.hpp"
-#include "regional-landscape/schema/MesoscaleStratifiedSample.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
 #include <glm/vec2.hpp>
@@ -32,7 +31,6 @@ struct RegionalLandscapeSample {
     float volcanicCalderaWeight = 0.0f;
     bool hasLakeSurface = false;
     bool applied = false;
-    MesoscaleStratifiedSample mesoscaleStratified{};
     multiscaleField::MultiscaleFieldContext multiscaleField{};
     bool hasMultiscaleField = false;
     glm::dvec2 prevailingWindEastNorth{0.0, 0.0};

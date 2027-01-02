@@ -8,12 +8,9 @@
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalDetail.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
-#include "terrain-archetypes/fn/InternalBolideImpactField.hpp"
-#include "terrain-archetypes/fn/InternalBolideTileCraterCache.hpp"
 #include "terrain-archetypes/fn/SampleWorldArchetypeContext.hpp"
 #include "terrain-archetypes/schema/ArchetypeCachedPointSample.hpp"
 #include "terrain-archetypes/schema/DirectColumnTriangleCache.hpp"
-#include "terrain-archetypes/schema/PreparedBolideTileCraterList.hpp"
 #include "vector/fn/SphericalGeometry.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
@@ -71,61 +68,7 @@ namespace derivean::engine::test::detail {
         }
     }
 
-    // 2. PreparedBolideTileCraterList parity (< 1e-4 m) vs standalone evaluateBolideImpactPoint across a 256 m tile.
-    WorldArchetypeContext impactContext{
-        .unitDirection = core::normalizeVector(core::Vector3Double{0.58, -0.47, 0.66}),
-        .planetRadiusMeters = defaultPlanetRadiusMeters,
-        .elevationMeters = 420.0,
-        .solidSeabedElevationMeters = 420.0,
-        .surfaceTemperatureKelvin = 284.0,
-        .crustalTotalThicknessMeters = 29'500.0,
-        .basaltFraction = 0.52,
-        .felsicFraction = 0.48,
-        .brittleDamage = 0.82,
-        .localSlopeGradient = 0.04,
-        .budykoAridityIndex = 7.5,
-        .planetSeed = 202604U,
-    };
-    impactContext.worldPositionMeters = makeRadialQueryPosition(impactContext, 0.0);
-    core::Vector3Double impactEast{};
-    core::Vector3Double impactNorth{};
-    core::computeLocalEastNorthTangents(impactContext.unitDirection, impactEast, impactNorth);
-
-    PreparedBolideTileCraterList preparedCraters{};
-    prepareBolideTileCraterList(impactContext.unitDirection, 220.0, impactContext.planetRadiusMeters, 1.0,
-                                impactContext.planetSeed, preparedCraters);
-    if (!preparedCraters.valid) {
-        std::fprintf(stderr, "[FAIL] TerrainArchetypeTests: PreparedBolideTileCraterList failed to prepare\n");
-        return false;
-    }
-    const auto& bolideFrames = terrainArchetypes::detail::buildGlobalIcosahedralAxisFrames(
-        impactContext.planetSeed ^ terrainArchetypes::detail::bolideImpactFrameSeedSalt);
-    for (int northMeters = -128; northMeters <= 128; northMeters += 32) {
-        for (int eastMeters = -128; eastMeters <= 128; eastMeters += 32) {
-            const core::Vector3Double shiftedDirection = core::normalizeVector(core::addVectors(
-                impactContext.unitDirection,
-                core::addVectors(
-                    core::scaleVector(impactEast, static_cast<double>(eastMeters) / impactContext.planetRadiusMeters),
-                    core::scaleVector(impactNorth,
-                                      static_cast<double>(northMeters) / impactContext.planetRadiusMeters))));
-            for (const double filterWidthMeters : {1.0, 4.0}) {
-                const auto standalone = terrainArchetypes::detail::evaluateBolideImpactPoint(
-                    shiftedDirection, impactContext, filterWidthMeters, bolideFrames);
-                const auto prepared = terrainArchetypes::detail::evaluateBolideImpactPointPrepared(
-                    shiftedDirection, impactContext, filterWidthMeters, bolideFrames, preparedCraters);
-                if (std::abs(standalone.reliefMeters - prepared.reliefMeters) > 1.0e-4 ||
-                    std::abs(standalone.rimScarpMask - prepared.rimScarpMask) > 1.0e-4) {
-                    std::fprintf(stderr,
-                                 "[FAIL] TerrainArchetypeTests: PreparedBolideTileCraterList mismatch (standalone=%.6f "
-                                 "prepared=%.6f)\n",
-                                 standalone.reliefMeters, prepared.reliefMeters);
-                    return false;
-                }
-            }
-        }
-    }
-
-    // 3. Single-pass cached PointSample parity for both surface matter and terrestrial channel fluid.
+    // 2. Single-pass cached PointSample parity for both surface matter and terrestrial channel fluid.
     WorldArchetypeContext cascadeContext{};
     cascadeContext.unitDirection = originDirection;
     cascadeContext.planetRadiusMeters = defaultPlanetRadiusMeters;

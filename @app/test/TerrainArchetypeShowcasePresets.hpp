@@ -9,7 +9,7 @@
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
-#include "terrain-archetypes/fn/EvaluateLocalFeatureArchetype.hpp"
+#include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
 #include "terrain-archetypes/fn/SampleWorldArchetypeContext.hpp"
 
@@ -38,10 +38,9 @@ struct ShowcaseCameraPose;
     const WorldArchetypeContext context = sampleWorldArchetypeContextDirect(
         relief, core::Vector3Double{direction.x, direction.y, direction.z}, planetRadiusMeters, triangleHint);
     const RegionalArchetypeWeights weights = evaluateRegionalArchetype(context);
-    const LocalFeatureArchetypeResult local = evaluateLocalFeatureArchetype(
-        context.worldPositionMeters, context, weights,
-        ArchetypeLodContext{.lodLevel = 4U, .tileEdgeMeters = 256.0, .horizontalFilterWidthMeters = 4.0});
-    return context.solidSeabedElevationMeters - local.volume.signedDistanceMeters;
+    const ArchetypeLandCornerElevationSample corner =
+        evaluateArchetypeLandCornerElevationSample(context.unitDirection, context, weights, 1.0, 4.0);
+    return corner.valid ? corner.solidBedElevationMeters : context.solidSeabedElevationMeters;
 }
 
 [[nodiscard]] inline bool hasUnobstructedPeakSightline(const engine::surfaceExplorer::SurfaceRelief& relief,

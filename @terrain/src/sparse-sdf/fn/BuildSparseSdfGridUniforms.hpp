@@ -50,7 +50,7 @@ namespace derivean::terrain::sparseSdf::detail {
     const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceRelief& relief,
     double planetRadiusMeters, float elapsedSurfaceSeconds, float atmosphericPressureScale,
     const glm::vec3& observerChartMeters, const ColumnContextClipmapState& clipmapState,
-    const SparseSdfBrickPoolState& brickPoolState, bool bandAActive, std::uint32_t sharpTileCapacityPerKind) noexcept {
+    const SparseSdfBrickPoolState& brickPoolState, bool bandAActive) noexcept {
     // Build exact world-locked planet anchor (int3 whole meters + float3 fractional meters) for zero noise swimming.
     const glm::dvec3 anchorWorldMeters = explorer.up * planetRadiusMeters;
     const glm::dvec3 anchorWholeDouble = glm::floor(anchorWorldMeters);
@@ -91,19 +91,7 @@ namespace derivean::terrain::sparseSdf::detail {
         static_cast<float>(engine::surfaceExplorer::resolveSurfaceEnvironmentalLapseRateKelvinPerMeter(
             hasAtmosphere, explicitLapseRate, static_cast<double>(atmosphericPressureScale)));
 
-    // Standing prismatic cooling columns are rendered directly via sharp procedural GPU meshlets (Channel 2) instead
-    // of 12.5 cm Band A SDF voxels, so disable redundant Pass 1c columnar SDF raymarch refinement while preserving
-    // faceted/megablock Pass 1c refinement on non-columnar outcrops.
-    bool hasFacetedRecipes = false;
-    if (bandAActive) {
-        for (const GpuGeologicalStackRecipe& recipe : clipmapState.gpuRecipes) {
-            if (recipe.pass4ColumnarCooling.x <= 0.15f && recipe.pass4FacetedAndMegablocks.z > 0.05f) {
-                hasFacetedRecipes = true;
-            }
-        }
-    }
     const std::uint32_t gridFlags = sparseSdfGridFlagClipmapValid | (bandAActive ? sparseSdfGridFlagBandAActive : 0U) |
-                                    (hasFacetedRecipes ? sparseSdfGridFlagHasFacetedRecipes : 0U) |
                                     ((clipmapState.minimumValidRingIndex & 0xFU) << 8U);
     float slabMinimumElevationMeters = brickPoolState.activeBricksMinimumElevationMeters - 24.0f;
     float slabMaximumElevationMeters = brickPoolState.activeBricksMaximumElevationMeters + 24.0f;
@@ -141,8 +129,7 @@ namespace derivean::terrain::sparseSdf::detail {
         .observerChartAndElapsedSeconds = {observerChartMeters.x, observerChartMeters.y, observerChartMeters.z,
                                            elapsedSurfaceSeconds},
         .clipmapRingOriginsAndSpacing = ringOriginsAndSpacing,
-        .clipmapDimensionsAndCounts = {sparseSdfClipmapRingSide, clipmapState.maximumValidRingCount,
-                                       sharpTileCapacityPerKind, gridFlags},
+        .clipmapDimensionsAndCounts = {sparseSdfClipmapRingSide, clipmapState.maximumValidRingCount, 0U, gridFlags},
         .ringBrickOrigin0AndEdge = {ringOrigins[0U].x, ringOrigins[0U].y, ringOrigins[0U].z,
                                     std::bit_cast<std::int32_t>(sparseSdfRingConfigurations[0U].brickEdgeMeters)},
         .ringBrickOrigin1AndEdge = {ringOrigins[1U].x, ringOrigins[1U].y, ringOrigins[1U].z,

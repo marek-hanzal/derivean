@@ -4,12 +4,11 @@
 #include "multiscale-field/schema/MultiscaleFieldContext.hpp"
 #include "terrain-archetypes/schema/ArchetypeCachedPointSample.hpp"
 #include "terrain-archetypes/schema/ArchetypeThreeDimensionalDetailSample.hpp"
-#include "terrain-archetypes/schema/PreparedBolideTileCraterList.hpp"
 #include "terrain-archetypes/schema/RegionalArchetypeWeights.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
-#include <cstdint>
+#include <cstddef>
 
 namespace derivean::engine::terrainArchetypes {
 
@@ -28,11 +27,6 @@ namespace derivean::engine::terrainArchetypes {
     }
 }
 
-// Pre-gathers overlapping Worley craters across all 5 bolide impact tiers for a tile bounding sphere.
-void prepareBolideTileCraterList(const core::Vector3Double& tileCenterUnit, double tileBoundingRadiusMeters,
-                                 double planetRadiusMeters, double minimumFilterWidthMeters, std::uint64_t planetSeed,
-                                 PreparedBolideTileCraterList& listOut) noexcept;
-
 struct ArchetypeLandCornerElevationSample {
     double solidBedElevationMeters = 0.0;
     float threeDimensionalDetailAmplitudeMeters = 0.0f;
@@ -44,8 +38,7 @@ struct ArchetypeLandCornerElevationSample {
 [[nodiscard]] ArchetypeLandCornerElevationSample evaluateArchetypeLandCornerElevationSample(
     const core::Vector3Double& surfaceDirectionUnit, const WorldArchetypeContext& worldContext,
     const RegionalArchetypeWeights& regionalWeights, double clampedDetailBudget, double horizontalFilterWidthMeters,
-    ArchetypeCachedPointSample* cachedPointOut = nullptr,
-    const PreparedBolideTileCraterList* preparedBolideCraters = nullptr,
+    ArchetypeCachedPointSample* cachedPointOut = nullptr, std::nullptr_t = nullptr,
     const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState = nullptr,
     bool applyBandBGeologicalProjection = false,
     const multiscaleField::MultiscaleFieldContext* multiscaleContext = nullptr) noexcept;

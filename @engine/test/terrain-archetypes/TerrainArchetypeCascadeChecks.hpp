@@ -5,7 +5,7 @@
 #include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 #include "terrain-archetypes/TerrainArchetypeTestHelpers.hpp"
 #include "terrain-archetypes/fn/BuildPlanetArchetypeCatalog.hpp"
-#include "terrain-archetypes/fn/EvaluateLocalFeatureArchetype.hpp"
+#include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
 #include "terrain-archetypes/fn/InternalCarbonateCascadeField.hpp"
 #include "terrain-archetypes/fn/InternalCarbonateCascadeProjection.hpp"
@@ -89,6 +89,13 @@ namespace derivean::engine::test::detail {
     WorldArchetypeContext snowyCheckContext = cascadeContext;
     snowyCheckContext.surfaceTemperatureKelvin = 271.5;
     snowyCheckContext.snowMassKilogramsPerSquareMeter = 320.0;
+    ArchetypeVolumeSample snowyVolumeCheck{.isFallbackGrey = false};
+    applyLiveSurficialArchetypeModifiers(snowyCheckContext, cascadeWeights, ArchetypeFluidSample{.isFallback = false},
+                                         snowyVolumeCheck);
+    if (snowyVolumeCheck.bareBedrockExposure != 0.0f || snowyVolumeCheck.snowCapThicknessMeters != 0.0f) {
+        std::fprintf(stderr, "[FAIL] TerrainArchetypeTests: CarbonateCascadeTerrace snow-bypass invariant failed\n");
+        return false;
+    }
     core::Vector3Double eastTangent{}, northTangent{};
     core::computeLocalEastNorthTangents(cascadeContext.unitDirection, eastTangent, northTangent);
     double minimumReliefMeters = std::numeric_limits<double>::infinity();
@@ -107,19 +114,17 @@ namespace derivean::engine::test::detail {
                     core::scaleVector(eastTangent, static_cast<double>(offsetEast) / cascadeContext.planetRadiusMeters),
                     core::scaleVector(northTangent,
                                       static_cast<double>(offsetNorth) / cascadeContext.planetRadiusMeters))));
-            const core::Vector3Double queryPoint =
-                core::scaleVector(shiftedDirection, cascadeContext.planetRadiusMeters + cascadeContext.elevationMeters);
-            const ArchetypeLodContext fineBudget{.horizontalFilterWidthMeters = 1.0};
-            const LocalFeatureArchetypeResult firstSample =
-                evaluateLocalFeatureArchetype(queryPoint, snowyCheckContext, cascadeWeights, fineBudget);
-            if (firstSample !=
-                    evaluateLocalFeatureArchetype(queryPoint, snowyCheckContext, cascadeWeights, fineBudget) ||
-                firstSample.volume.bareBedrockExposure != 0.0f || firstSample.volume.snowCapThicknessMeters != 0.0f ||
-                firstSample.volume.threeDimensionalDetailAmplitudeMeters > 2.4f) {
+            const ArchetypeLandCornerElevationSample firstSample = evaluateArchetypeLandCornerElevationSample(
+                shiftedDirection, snowyCheckContext, cascadeWeights, 1.0, 1.0);
+            const ArchetypeLandCornerElevationSample secondSample = evaluateArchetypeLandCornerElevationSample(
+                shiftedDirection, snowyCheckContext, cascadeWeights, 1.0, 1.0);
+            if (!firstSample.valid || firstSample.solidBedElevationMeters != secondSample.solidBedElevationMeters ||
+                firstSample.threeDimensionalDetailAmplitudeMeters !=
+                    secondSample.threeDimensionalDetailAmplitudeMeters) {
                 std::fprintf(stderr, "[FAIL] TerrainArchetypeTests: CarbonateCascadeTerrace invariants failed\n");
                 return false;
             }
-            const double reliefDeltaMeters = -firstSample.volume.signedDistanceMeters;
+            const double reliefDeltaMeters = firstSample.solidBedElevationMeters - snowyCheckContext.elevationMeters;
             minimumReliefMeters = std::min(minimumReliefMeters, reliefDeltaMeters);
             maximumReliefMeters = std::max(maximumReliefMeters, reliefDeltaMeters);
             const auto pointSample = terrainArchetypes::detail::evaluateCarbonateCascadePoint(

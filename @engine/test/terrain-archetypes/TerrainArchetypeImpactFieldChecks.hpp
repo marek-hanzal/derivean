@@ -4,9 +4,8 @@
 #include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 #include "terrain-archetypes/TerrainArchetypeTestHelpers.hpp"
 #include "terrain-archetypes/fn/BuildPlanetArchetypeCatalog.hpp"
-#include "terrain-archetypes/fn/EvaluateArchetypeHierarchy.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalDetail.hpp"
-#include "terrain-archetypes/fn/EvaluateLocalFeatureArchetype.hpp"
+#include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
 #include "terrain-archetypes/fn/InternalBolideAndAreniteProjections.hpp"
 #include "terrain-archetypes/fn/InternalBolideImpactField.hpp"
@@ -87,7 +86,6 @@ namespace derivean::engine::test::detail {
     double maximumCentralUpliftMask = 0.0, maximumRadialRidgeMask = 0.0, maximumSlumpChuteMask = 0.0;
     double maximumTerraceBenchMask = 0.0, highestRimScarpMask = 0.0;
     core::Vector3Double steepestRimDirection = impactContext.unitDirection;
-    const ArchetypeLodContext fineLod{.lodLevel = 0U, .tileEdgeMeters = 16.0, .horizontalFilterWidthMeters = 0.5};
 
     for (int offsetNorth = -4'800; offsetNorth <= 4'800; offsetNorth += 192) {
         for (int offsetEast = -4'800; offsetEast <= 4'800; offsetEast += 192) {
@@ -97,17 +95,18 @@ namespace derivean::engine::test::detail {
                     core::scaleVector(eastTangent, static_cast<double>(offsetEast) / impactContext.planetRadiusMeters),
                     core::scaleVector(northTangent,
                                       static_cast<double>(offsetNorth) / impactContext.planetRadiusMeters))));
-            const core::Vector3Double queryPoint =
-                core::scaleVector(shiftedDirection, impactContext.planetRadiusMeters + impactContext.elevationMeters);
-            const LocalFeatureArchetypeResult firstSample =
-                evaluateLocalFeatureArchetype(queryPoint, impactContext, impactWeights, fineLod);
-            if (firstSample != evaluateLocalFeatureArchetype(queryPoint, impactContext, impactWeights, fineLod) ||
-                !std::isfinite(firstSample.volume.signedDistanceMeters) ||
-                !std::isfinite(firstSample.volume.roughness)) {
+            const ArchetypeLandCornerElevationSample firstSample =
+                evaluateArchetypeLandCornerElevationSample(shiftedDirection, impactContext, impactWeights, 1.0, 0.5);
+            const ArchetypeLandCornerElevationSample secondSample =
+                evaluateArchetypeLandCornerElevationSample(shiftedDirection, impactContext, impactWeights, 1.0, 0.5);
+            if (!firstSample.valid || firstSample.solidBedElevationMeters != secondSample.solidBedElevationMeters ||
+                firstSample.threeDimensionalDetailAmplitudeMeters !=
+                    secondSample.threeDimensionalDetailAmplitudeMeters ||
+                !std::isfinite(firstSample.solidBedElevationMeters)) {
                 std::fprintf(stderr, "[FAIL] TerrainArchetypeTests: BolideImpactField determinism/finite failed\n");
                 return false;
             }
-            const double reliefDeltaMeters = -firstSample.volume.signedDistanceMeters;
+            const double reliefDeltaMeters = firstSample.solidBedElevationMeters - impactContext.elevationMeters;
             minimumReliefMeters = std::min(minimumReliefMeters, reliefDeltaMeters);
             maximumReliefMeters = std::max(maximumReliefMeters, reliefDeltaMeters);
 
@@ -144,34 +143,26 @@ namespace derivean::engine::test::detail {
         return false;
     }
 
-    // 3. ArchetypeLodContext self-gating: 3D overhangs active near rim at LOD 0, strictly 0 at LOD 3 & 524 km;
-    //    zero micro-clutter allocations beyond cutoff.
+    // 3. Horizontal-filter self-gating: 3D overhangs active near rim at 0.25 m, strictly 0 at >= 2.0 m & 524 km.
     const auto rimPointSample =
         terrainArchetypes::detail::evaluateBolideImpactPoint(steepestRimDirection, impactContext, 0.5, frames);
     const double rimElevationMeters = impactContext.elevationMeters + rimPointSample.reliefMeters;
     const core::Vector3Double rimWorldPosition =
         core::scaleVector(steepestRimDirection, impactContext.planetRadiusMeters + rimElevationMeters);
-    const LocalFeatureArchetypeResult nearRimSample = evaluateLocalFeatureArchetype(
-        rimWorldPosition, impactContext, impactWeights,
-        ArchetypeLodContext{.lodLevel = 0U, .tileEdgeMeters = 16.0, .horizontalFilterWidthMeters = 0.25});
-    const LocalFeatureArchetypeResult lodThreeRimSample = evaluateLocalFeatureArchetype(
-        rimWorldPosition, impactContext, impactWeights,
-        ArchetypeLodContext{.lodLevel = 3U, .tileEdgeMeters = 128.0, .horizontalFilterWidthMeters = 2.0});
-    const ArchetypeCompositeSample farComposite =
-        evaluateArchetypeHierarchy(rimWorldPosition, impactContext, LiveArchetypeEvents{},
-                                   ArchetypeLodContext{.lodLevel = 14U,
-                                                       .tileEdgeMeters = 262'144.0,
-                                                       .distanceToObserverMeters = 524'288.0,
-                                                       .horizontalFilterWidthMeters = 4'096.0,
-                                                       .metersPerPixel = 480.0});
-    if (!(nearRimSample.volume.threeDimensionalDetailAmplitudeMeters > 0.10f &&
-          lodThreeRimSample.volume.threeDimensionalDetailAmplitudeMeters == 0.0f &&
-          farComposite.volume.threeDimensionalDetailAmplitudeMeters == 0.0f)) {
+    const ArchetypeLandCornerElevationSample nearRimSample =
+        evaluateArchetypeLandCornerElevationSample(steepestRimDirection, impactContext, impactWeights, 1.0, 0.25);
+    const ArchetypeLandCornerElevationSample cutoffRimSample =
+        evaluateArchetypeLandCornerElevationSample(steepestRimDirection, impactContext, impactWeights, 1.0, 2.0);
+    const ArchetypeLandCornerElevationSample farRimSample =
+        evaluateArchetypeLandCornerElevationSample(steepestRimDirection, impactContext, impactWeights, 1.0, 4'096.0);
+    if (!(nearRimSample.threeDimensionalDetailAmplitudeMeters > 0.10f &&
+          cutoffRimSample.threeDimensionalDetailAmplitudeMeters == 0.0f &&
+          farRimSample.threeDimensionalDetailAmplitudeMeters == 0.0f)) {
         std::fprintf(stderr,
-                     "[FAIL] TerrainArchetypeTests: BolideImpactField LOD self-gating failed "
-                     "(nearAmp=%.2f lod3Amp=%.2f)\n",
-                     nearRimSample.volume.threeDimensionalDetailAmplitudeMeters,
-                     lodThreeRimSample.volume.threeDimensionalDetailAmplitudeMeters);
+                     "[FAIL] TerrainArchetypeTests: BolideImpactField filter self-gating failed "
+                     "(nearAmp=%.2f cutoffAmp=%.2f)\n",
+                     nearRimSample.threeDimensionalDetailAmplitudeMeters,
+                     cutoffRimSample.threeDimensionalDetailAmplitudeMeters);
         return false;
     }
 

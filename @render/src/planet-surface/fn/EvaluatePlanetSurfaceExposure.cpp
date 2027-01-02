@@ -2,7 +2,7 @@
 
 #include "planet-surface/fn/CachePlanetSurfaceExposureMetering.hpp"
 #include "planet-surface/fn/ProbePlanetSurfaceLuminance.hpp"
-#include "regional-landscape/fn/MesoscaleTileBlendSet.hpp"
+#include "regional-landscape/constant/RegionalLandscapeConstants.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "work-queue/service/WorkQueue.hpp"

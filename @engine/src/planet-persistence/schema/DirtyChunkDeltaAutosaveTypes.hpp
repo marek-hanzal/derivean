@@ -4,7 +4,6 @@
 #include "planet-persistence/schema/LoadedPlanetCheckpoint.hpp"
 #include "planet-persistence/schema/PlayerSessionState.hpp"
 #include "planet-persistence/schema/SurfaceChunkKey.hpp"
-#include "planet-persistence/schema/SurfaceEditDeltaRecord.hpp"
 
 #include <array>
 #include <cstddef>
@@ -24,7 +23,6 @@ struct DirtyChunkDeltaFrame {
     std::uint64_t baseSnapshotRevision = 0U;
     std::uint64_t deltaGeneration = 0U;
     std::vector<DirtySurfaceChunkDelta> dirtyChunks{};
-    std::vector<SurfaceEditDeltaRecord> appendedSurfaceEditDeltas{};
     std::optional<PlayerSessionState> playerSession{};
 };
 
@@ -36,7 +34,6 @@ struct CoalescedDirtyChunkDeltaState {
     std::uint64_t latestGeneration = 0U;
     std::uint32_t replayedRecordCount = 0U;
     std::map<SurfaceChunkKey, DirtySurfaceChunkDelta> chunkDeltas{};
-    std::vector<SurfaceEditDeltaRecord> surfaceEditDeltas{};
     std::optional<PlayerSessionState> latestPlayerSession{};
 };
 
@@ -50,7 +47,6 @@ struct DirtyChunkDeltaAutosaveReport {
     std::filesystem::path deltaFilePath{};
     std::uint64_t savedGeneration = 0U;
     std::size_t dirtyChunkCount = 0U;
-    std::size_t appendedEditDeltaCount = 0U;
     std::uint32_t totalRecordCount = 0U;
     std::uint64_t uncompressedFrameBytes = 0U;
     std::uint64_t compressedFrameBytes = 0U;

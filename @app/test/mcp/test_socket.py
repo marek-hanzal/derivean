@@ -19,7 +19,7 @@ def verify_incompatible_input(binary):
         for option in ("--load-checkpoint", "--save-checkpoint"):
             result = subprocess.run([binary, "--mcp", "--headless", option, checkpoint],
                                     capture_output=True, timeout=5)
-            assert result.returncode == 1 and b"Incompatible checkpoint" in result.stderr, result
+            assert result.returncode == 1 and b"Usage:" in result.stderr, result
             assert checkpoint.read_bytes() == payload and checkpoint.stat().st_mtime_ns == timestamp
             assert list(checkpoint.parent.iterdir()) == [checkpoint]
         for options in (["--seed", "42"], ["--generation-inspector"], ["--resident-blocks", "1"]):

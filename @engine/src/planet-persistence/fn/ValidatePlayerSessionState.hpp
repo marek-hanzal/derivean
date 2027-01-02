@@ -100,15 +100,6 @@ namespace detail {
     if (session.surfaceFlashlightMode > maximumFlashlightMode) {
         return std::unexpected("Unknown surface flashlight mode in player session");
     }
-    for (const auto& delta : session.liveSurfaceEditDeltas) {
-        if (!detail::isFiniteVector3Double(delta.surfaceDirection) || !std::isfinite(delta.radialElevationMeters) ||
-            !std::isfinite(delta.influenceRadiusMeters) || !std::isfinite(delta.materialMassKilograms) ||
-            !std::isfinite(delta.specificInternalEnergyJoulesPerKilogram) ||
-            !std::isfinite(delta.auxiliaryParameters[0]) || !std::isfinite(delta.auxiliaryParameters[1]) ||
-            !std::isfinite(delta.auxiliaryParameters[2]) || !std::isfinite(delta.auxiliaryParameters[3])) {
-            return std::unexpected("Non-finite surface edit delta parameter in player session");
-        }
-    }
     return {};
 }
 

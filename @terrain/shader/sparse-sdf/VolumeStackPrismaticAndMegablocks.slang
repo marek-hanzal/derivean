@@ -1,6 +1,5 @@
-// Cohesive VolumeStack Pass 4b orchestrator (311 lines): combines ColumnarCoolingJoints, FacetedPolyhedralBlockField,
-// 2D surface-anchored multi-tier EmbeddedFacetedMegablockField (2-10 m), and CollapsedPrismSegmentField with center
-// caching, asymmetric gravitational contact aprons, and smooth SDF offset gating (zero Band A<->B seams).
+// VolumeStack Pass 4b orchestrator: combines ColumnarCoolingJoints, FacetedPolyhedralBlockField, and
+// CollapsedPrismSegmentField with center caching, asymmetric gravitational contact aprons, and smooth SDF offset gating.
 #pragma once
 
 #include "sparse-sdf/VolumeStackFacetedCliffBlocks.slang"
@@ -10,8 +9,6 @@ struct PrismaticAndMegablockCenterCache {
     bool useCachedCells;
     ColumnarCoolingFanWarpCache columnarFanWarpCache;
     FacetedCliffBlockCache facetedCliffCache;
-    SurfaceCellPair2D heroMegablockCells;
-    SurfaceCellPair2D companionBoulderCells;
     SurfaceCellPair2D collapsedSegmentCells;
 };
 
@@ -23,13 +20,10 @@ struct PrismaticAndMegablockResult {
     float blockMineralTintBias;
 };
 
-// Captures top-2 closest 2D staggered-hexagonal surface cells at hit point and returns primary distance.
-SurfaceCellPair2D captureSurfaceHexagonalFieldTierWithDistance2D(uint tierKind, SparseSdfGridUniforms grid,
-                                                                 float2 chartXZ, float cellSpacingMeters,
-                                                                 float heightAboveGroundMeters, float cosineSlope,
-                                                                 float minimumRadiusMeters, float maximumRadiusMeters,
-                                                                 float occupancyThreshold, float edgeBevelMeters,
-                                                                 uint seedSalt, out float primaryDistanceMetersOut) {
+// Captures top-2 closest 2D staggered-hexagonal collapsed prism segment cells at hit point.
+SurfaceCellPair2D captureCollapsedSegmentField2D(SparseSdfGridUniforms grid, float2 chartXZ, float cellSpacingMeters,
+                                                 float heightAboveGroundMeters, float cosineSlope,
+                                                 float columnRadiusMeters, uint seedSalt) {
     SurfaceCellPair2D capturedPair = makeEmptySurfaceCellPair2D();
     const float2 planeUnits = computeWorldLockedCoolingPlaneUnits(grid, chartXZ, cellSpacingMeters);
     const int baseRow = int(floor(planeUnits.y / 0.8660254));
@@ -43,45 +37,31 @@ SurfaceCellPair2D captureSurfaceHexagonalFieldTierWithDistance2D(uint tierKind, 
         [loop]
         for (int columnOffset = -1; columnOffset <= 1; ++columnOffset) {
             const int2 candidate = int2(rowBaseColumn + columnOffset, candidateRow);
-            const float candidateDistance = dispatchSurfaceHexagonalPrimitive2D(
-                tierKind, candidate, planeUnits, cellSpacingMeters, heightAboveGroundMeters, cosineSlope,
-                minimumRadiusMeters, maximumRadiusMeters, occupancyThreshold, edgeBevelMeters, seedSalt);
+            const float candidateDistance = evaluateSurfaceAnchoredCollapsedSegmentCellMeters(
+                candidate, planeUnits, cellSpacingMeters, heightAboveGroundMeters, cosineSlope, columnRadiusMeters,
+                seedSalt);
             recordCloserSurfaceCell2D(candidate, candidateDistance, primaryDistance, secondaryDistance, capturedPair);
         }
     }
-    primaryDistanceMetersOut = capturedPair.activeCellCount > 0u ? primaryDistance : 1.0e5;
     return capturedPair;
 }
 
-SurfaceCellPair2D captureSurfaceHexagonalFieldTier2D(uint tierKind, SparseSdfGridUniforms grid, float2 chartXZ,
-                                                     float cellSpacingMeters, float heightAboveGroundMeters,
-                                                     float cosineSlope, float minimumRadiusMeters,
-                                                     float maximumRadiusMeters, float occupancyThreshold,
-                                                     float edgeBevelMeters, uint seedSalt) {
-    float unusedPrimaryDistance = 1.0e5;
-    return captureSurfaceHexagonalFieldTierWithDistance2D(
-        tierKind, grid, chartXZ, cellSpacingMeters, heightAboveGroundMeters, cosineSlope, minimumRadiusMeters,
-        maximumRadiusMeters, occupancyThreshold, edgeBevelMeters, seedSalt, unusedPrimaryDistance);
-}
-
-// Unified 2D staggered-hexagonal surface scatter evaluator for megablocks (tiers 0/1) and fallen prism logs (tier 2).
-float evaluateSurfaceHexagonalFieldTier2D(uint tierKind, SparseSdfGridUniforms grid, float2 chartXZ,
-                                          float cellSpacingMeters, float heightAboveGroundMeters, float cosineSlope,
-                                          float minimumRadiusMeters, float maximumRadiusMeters,
-                                          float occupancyThreshold, float edgeBevelMeters, uint seedSalt,
-                                          bool useCachedCells, SurfaceCellPair2D cachedCells) {
+// 2D staggered-hexagonal surface scatter evaluator for tumbled fallen prismatic column segments.
+float evaluateCollapsedSegmentField2D(SparseSdfGridUniforms grid, float2 chartXZ, float cellSpacingMeters,
+                                      float heightAboveGroundMeters, float cosineSlope, float columnRadiusMeters,
+                                      uint seedSalt, bool useCachedCells, SurfaceCellPair2D cachedCells) {
     const float2 planeUnits = computeWorldLockedCoolingPlaneUnits(grid, chartXZ, cellSpacingMeters);
     float minimumDistance = 1.0e5;
     if (useCachedCells) {
         if (cachedCells.activeCellCount >= 1u) {
-            minimumDistance = min(minimumDistance, dispatchSurfaceHexagonalPrimitive2D(
-                tierKind, cachedCells.primaryCellCoordinate, planeUnits, cellSpacingMeters, heightAboveGroundMeters,
-                cosineSlope, minimumRadiusMeters, maximumRadiusMeters, occupancyThreshold, edgeBevelMeters, seedSalt));
+            minimumDistance = min(minimumDistance, evaluateSurfaceAnchoredCollapsedSegmentCellMeters(
+                cachedCells.primaryCellCoordinate, planeUnits, cellSpacingMeters, heightAboveGroundMeters, cosineSlope,
+                columnRadiusMeters, seedSalt));
         }
         if (cachedCells.activeCellCount >= 2u) {
-            minimumDistance = min(minimumDistance, dispatchSurfaceHexagonalPrimitive2D(
-                tierKind, cachedCells.secondaryCellCoordinate, planeUnits, cellSpacingMeters, heightAboveGroundMeters,
-                cosineSlope, minimumRadiusMeters, maximumRadiusMeters, occupancyThreshold, edgeBevelMeters, seedSalt));
+            minimumDistance = min(minimumDistance, evaluateSurfaceAnchoredCollapsedSegmentCellMeters(
+                cachedCells.secondaryCellCoordinate, planeUnits, cellSpacingMeters, heightAboveGroundMeters,
+                cosineSlope, columnRadiusMeters, seedSalt));
         }
         return minimumDistance;
     }
@@ -95,9 +75,9 @@ float evaluateSurfaceHexagonalFieldTier2D(uint tierKind, SparseSdfGridUniforms g
         [unroll]
         for (int columnOffset = -1; columnOffset <= 1; ++columnOffset) {
             const int2 candidate = int2(rowBaseColumn + columnOffset, candidateRow);
-            minimumDistance = min(minimumDistance, dispatchSurfaceHexagonalPrimitive2D(
-                tierKind, candidate, planeUnits, cellSpacingMeters, heightAboveGroundMeters, cosineSlope,
-                minimumRadiusMeters, maximumRadiusMeters, occupancyThreshold, edgeBevelMeters, seedSalt));
+            minimumDistance = min(minimumDistance, evaluateSurfaceAnchoredCollapsedSegmentCellMeters(
+                candidate, planeUnits, cellSpacingMeters, heightAboveGroundMeters, cosineSlope, columnRadiusMeters,
+                seedSalt));
         }
     }
     return minimumDistance;
@@ -110,8 +90,6 @@ PrismaticAndMegablockCenterCache preparePrismaticAndMegablockCenterCache3D(
     cache.useCachedCells = false;
     cache.columnarFanWarpCache = makeEmptyColumnarCoolingFanWarpCache();
     cache.facetedCliffCache = makeEmptyFacetedCliffBlockCache();
-    cache.heroMegablockCells = makeEmptySurfaceCellPair2D();
-    cache.companionBoulderCells = makeEmptySurfaceCellPair2D();
     cache.collapsedSegmentCells = makeEmptySurfaceCellPair2D();
 
     const float columnarWeight = saturate(recipe.pass4ColumnarCooling.x);
@@ -128,7 +106,6 @@ PrismaticAndMegablockCenterCache preparePrismaticAndMegablockCenterCache3D(
     const float slopeGradient = max(columnContext.elevationAndWater.w, 0.0);
     const float baseVerticalDistanceMeters =
         (chartPointMeters.y - columnContext.elevationAndWater.x) * rsqrt(1.0 + slopeGradient * slopeGradient);
-    const float edgeBevelMeters = clamp(recipe.pass4And5Talus.y, 0.02, 0.14);
 
     const float facetedWeight = saturate(recipe.pass4FacetedAndMegablocks.x) * (1.0 - 0.85 * columnarWeight);
     if (facetedWeight > 1.0e-3 && slopeGradient > 0.24) {
@@ -136,23 +113,11 @@ PrismaticAndMegablockCenterCache preparePrismaticAndMegablockCenterCache3D(
             grid, chartPointMeters, columnContext, clamp(recipe.pass4FacetedAndMegablocks.y, 2.2, 9.0));
     }
 
-    const float megablockWeight = saturate(recipe.pass4FacetedAndMegablocks.z) * (1.0 - 0.75 * columnarWeight);
-    if (megablockWeight > 1.0e-3 && slopeGradient < 1.15) {
-        const float maximumRadiusMeters = clamp(recipe.pass4FacetedAndMegablocks.w, 2.0, 4.8);
-        const float occupancy = lerp(0.58, 0.36, megablockWeight);
-        cache.heroMegablockCells = captureSurfaceHexagonalFieldTier2D(
-            0u, grid, chartPointMeters.xz, 9.2, baseVerticalDistanceMeters,
-            1.0, 1.5, maximumRadiusMeters, occupancy, edgeBevelMeters, planetSeed ^ 0x4D454700u);
-        cache.companionBoulderCells = captureSurfaceHexagonalFieldTier2D(
-            1u, grid, chartPointMeters.xz + float2(3.1, 1.9), 5.2, baseVerticalDistanceMeters, 1.0, 0.90, 1.9,
-            occupancy + 0.18, edgeBevelMeters, planetSeed ^ 0x424F5500u);
-    }
-
     const float debrisCover = saturate(columnContext.macroCoupling.y);
     if (columnarWeight > 0.15 && (slopeGradient < 0.85 || debrisCover > 0.05)) {
-        cache.collapsedSegmentCells = captureSurfaceHexagonalFieldTier2D(
-            2u, grid, chartPointMeters.xz + float2(1.7, -2.3), 3.4, baseVerticalDistanceMeters, 1.0, 0.28,
-            clamp(recipe.pass4ColumnarCooling.y, 0.25, 1.10), 0.30, 0.014, planetSeed ^ 0x53454700u);
+        cache.collapsedSegmentCells = captureCollapsedSegmentField2D(
+            grid, chartPointMeters.xz + float2(1.7, -2.3), 3.4, baseVerticalDistanceMeters, 1.0,
+            clamp(recipe.pass4ColumnarCooling.y, 0.25, 1.10), planetSeed ^ 0x53454700u);
     }
 
     cache.useCachedCells = true;
@@ -189,8 +154,6 @@ PrismaticAndMegablockResult evaluatePrismaticAndMegablockPass4B(
             : ((chartPointMeters.y - columnContext.elevationAndWater.x) * rsqrt(1.0 + slopeGradient * slopeGradient));
     const float smoothedCliffGate =
         smoothedSlopeGateProfile.x >= 0.0 ? smoothedSlopeGateProfile.x : smoothstep(0.28, 1.05, slopeGradient);
-    const float smoothedFlatnessGate =
-        smoothedSlopeGateProfile.x >= 0.0 ? smoothedSlopeGateProfile.y : (1.0 - smoothstep(0.52, 1.05, slopeGradient));
     const float smoothedTalusGate =
         smoothedSlopeGateProfile.x >= 0.0
             ? smoothedSlopeGateProfile.z
@@ -245,51 +208,14 @@ PrismaticAndMegablockResult evaluatePrismaticAndMegablockPass4B(
             result.blockMineralTintBias);
     }
 
-    // Grounded 2-10 m faceted rock megablocks embedded 35-55% into valley floors and gentle aprons: 11-ring smoothed
-    // flatness gate sinks blocks cleanly beneath steep cliffs and narrow spire crowns without flat-slicing boulder tops
-    // on plains, preserving full 3D angular polyhedra with C^0 convergence and |grad SDF| <= 1.45 everywhere.
-    const float megablockWeight = saturate(recipe.pass4FacetedAndMegablocks.z) * (1.0 - 0.75 * columnarWeight);
-    const float megablockEnvironmentGate = megablockWeight * (1.0 - 0.85 * activeGlacialIceMask) * dryActiveWeight;
-    const float megablockGate = megablockEnvironmentGate * smoothedFlatnessGate;
-    if (megablockGate > 1.0e-3 && abs(sculptedDistanceMeters) < 8.5) {
-        const float maximumRadiusMeters = clamp(recipe.pass4FacetedAndMegablocks.w, 2.0, 4.8);
-        const float occupancy = lerp(0.58, 0.36, megablockWeight);
-        const float heroDistance = evaluateSurfaceHexagonalFieldTier2D(
-            0u, grid, chartPointMeters.xz, 9.2, localVerticalDistanceMeters,
-            1.0, 1.5, maximumRadiusMeters, occupancy, edgeBevelMeters, planetSeed ^ 0x4D454700u,
-            cache.useCachedCells, cache.heroMegablockCells);
-        const float companionDistance = evaluateSurfaceHexagonalFieldTier2D(
-            1u, grid, chartPointMeters.xz + float2(3.1, 1.9), 5.2, localVerticalDistanceMeters, 1.0, 0.90, 1.9,
-            occupancy + 0.18, edgeBevelMeters, planetSeed ^ 0x424F5500u, cache.useCachedCells,
-            cache.companionBoulderCells);
-        const float boulderOuterFade = 1.0 - smoothstep(4.8, 8.2, abs(sculptedDistanceMeters));
-        const float environmentFade = smoothstep(0.0, 0.50, megablockEnvironmentGate);
-        const float boulderGate = smoothedFlatnessGate * environmentFade;
-        const float maximumBoulderProtrusionMeters = 3.40 * boulderOuterFade;
-        const float megablockSinkMeters = (1.0 - boulderGate) * 2.20;
-        const float gatedMegablockDistance = max(min(heroDistance, companionDistance) + megablockSinkMeters,
-                                                 sculptedDistanceMeters - maximumBoulderProtrusionMeters);
-        const float contactApronRadiusMeters =
-            computeGravitationalContactApronRadiusMeters(
-                localVerticalDistanceMeters, slopeGradient, saturate(columnContext.macroCoupling.x), 0.42, 0.05) *
-            smoothstep(0.0, 0.25, megablockGate);
-        const float unioned =
-            polynomialSmoothMin(sculptedDistanceMeters, gatedMegablockDistance, max(contactApronRadiusMeters, 1.0e-4));
-        const float blockDominance = smoothstep(0.01, 0.10, sculptedDistanceMeters - unioned);
-        result.exposedBlockRockMask = max(result.exposedBlockRockMask, blockDominance);
-        result.blockAlbedoModulation = lerp(result.blockAlbedoModulation, 1.08, blockDominance);
-        result.blockMineralTintBias = lerp(result.blockMineralTintBias, -0.14, blockDominance);
-        sculptedDistanceMeters = unioned;
-    }
-
     // Broken tumbled 6-sided prismatic column segments resting on gentle-to-moderate columnar base talus aprons.
     const float talusFootGate = max(smoothedTalusGate, 0.50 * debrisCover);
     const float collapsedSegmentGate = smoothstep(0.15, 0.65, columnarWeight) * talusFootGate * dryActiveWeight;
     if (collapsedSegmentGate > 1.0e-3 && abs(sculptedDistanceMeters) < 5.0) {
-        const float segmentDistance = evaluateSurfaceHexagonalFieldTier2D(
-            2u, grid, chartPointMeters.xz + float2(1.7, -2.3), 3.4, localVerticalDistanceMeters, 1.0, 0.28,
-            clamp(recipe.pass4ColumnarCooling.y, 0.25, 1.10), 0.30, 0.014, planetSeed ^ 0x53454700u,
-            cache.useCachedCells, cache.collapsedSegmentCells);
+        const float segmentDistance = evaluateCollapsedSegmentField2D(
+            grid, chartPointMeters.xz + float2(1.7, -2.3), 3.4, localVerticalDistanceMeters, 1.0,
+            clamp(recipe.pass4ColumnarCooling.y, 0.25, 1.10), planetSeed ^ 0x53454700u, cache.useCachedCells,
+            cache.collapsedSegmentCells);
         const float segmentOuterFade = 1.0 - smoothstep(2.4, 4.8, abs(sculptedDistanceMeters));
         const float segmentGateFade = smoothstep(0.0, 0.35, collapsedSegmentGate);
         const float gatedSegmentDistance = max(segmentDistance + (1.0 - segmentGateFade) * 2.4,

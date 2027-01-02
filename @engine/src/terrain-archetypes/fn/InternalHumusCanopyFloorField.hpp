@@ -21,12 +21,6 @@ namespace derivean::engine::terrainArchetypes::detail {
 inline constexpr std::uint64_t humusCanopyFloorBasisSeedSalt = 0x48554D5553464C31ULL;
 inline constexpr std::uint64_t humusCanopyFloorFrameSeedSalt = 0x48554D5553464C32ULL;
 
-struct HumusCanopyFloorMacroSample {
-    HumusCanopyFloorPointSample point{};
-    double macroSlopeGradient = 0.0;
-    double macroUpwardNormalCosine = 1.0;
-};
-
 // Sphere-safe triplanar evaluation of rolling humus-mantled hills, incised meandering drainage channels with dendritic
 // tributary swales, and asymmetric pit-and-mound micro-topography across Band A, Band B, and Band C (zero polar
 // stretch; lowest channel floor anchored strictly >= +6.8 m above base elevation).
@@ -130,31 +124,6 @@ struct HumusCanopyFloorMacroSample {
         .aerationFraction = std::clamp(weighted.aerationFraction * inverseGateSum, 0.0, 1.0),
         .downhillDirectionWorldUnit = projectWorldVectorToSurfaceTangentUnit(unitDirection, downhillWorldSum),
         .hasChannelWater = hasChannelWater,
-    };
-}
-
-[[nodiscard]] inline HumusCanopyFloorMacroSample evaluateHumusCanopyFloorMacroSample(
-    const core::Vector3Double& queryPositionMeters, const WorldArchetypeContext& worldContext,
-    double horizontalFilterWidthMeters) noexcept {
-    const core::Vector3Double unitDirection = resolveQuerySurfaceUnitDirection(queryPositionMeters, worldContext);
-    const double planetRadiusMeters = resolveSafePlanetRadiusMeters(worldContext);
-    const auto basis = buildGlobalSeededRotationBasis(worldContext.planetSeed ^ humusCanopyFloorBasisSeedSalt);
-    const auto frames = buildGlobalIcosahedralAxisFrames(worldContext.planetSeed ^ humusCanopyFloorFrameSeedSalt);
-    const HumusCanopyFloorPointSample center =
-        evaluateHumusCanopyFloorPoint(unitDirection, worldContext, horizontalFilterWidthMeters, basis, frames);
-    const double probeStepMeters = std::clamp(0.40 * horizontalFilterWidthMeters, 0.75, 16.0);
-    const MacroLandformSlopeSample slopeSample = evaluatePlanetaryMacroSlopeFromRelief(
-        unitDirection, planetRadiusMeters, center.reliefMeters, probeStepMeters,
-        [&](const core::Vector3Double& probeDirection) noexcept {
-            return evaluateHumusCanopyFloorPoint(probeDirection, worldContext, horizontalFilterWidthMeters, basis,
-                                                 frames)
-                .reliefMeters;
-        });
-
-    return HumusCanopyFloorMacroSample{
-        .point = center,
-        .macroSlopeGradient = slopeSample.macroSlopeGradient,
-        .macroUpwardNormalCosine = slopeSample.macroUpwardNormalCosine,
     };
 }
 

@@ -37,25 +37,10 @@ uint unpackColumnFallbackMatterClass(uint packedMetadata) {
 static const uint sparseSdfColumnContextCellByteStride = 192u;
 static const uint sparseSdfGeologicalStackRecipeByteStride = 240u;
 
-static const uint sparseSdfGridFlagHasColumnarRecipes = 4u;
-static const uint sparseSdfGridFlagHasFacetedRecipes = 8u;
 static const uint sparseSdfPayloadRingMask = 0xFFu;
 static const uint sparseSdfPayloadHeightfieldFallbackFlag = 1u << 8u;
-static const uint sparseSdfPayloadSharpAnalyticalFlag = 1u << 9u;
 static const uint sparseSdfPayloadBackgroundWasSkyFlag = 1u << 10u;
-static const float sparseSdfSharpAnalyticalCutoffMeters = 28.0;
-static const float sparseSdfSharpAnalyticalCrossfadeStartMeters = 20.0;
 static const float sparseSdfConePretraceMissDistanceMeters = 1.0e9;
-static const uint sparseSdfSharpPrecomputeValidTag = 1u;
-static const uint sparseSdfSharpPrecomputeSmoothTurfTag = 2u;
-
-// Compact 16-byte std140 record for an active 8x8 screen tile needing close-range sharp analytical refinement/resolve.
-struct SparseSdfSharpTileRecord {
-    uint packedTileCoordinate;
-    uint reservedFlags;
-    uint pixelMaskLow;
-    uint pixelMaskHigh;
-};
 
 // Matches C++ SparseSdfGridUniforms (384 bytes, 24 x 16B std140).
 struct SparseSdfGridUniforms {

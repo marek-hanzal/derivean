@@ -32,20 +32,6 @@ struct JointedArenitePointSample {
     double towerToneSeed = 0.5;
 };
 
-struct JointedAreniteMacroSample {
-    double reliefMeters = jointedAreniteChasmFloorBaselineMeters;
-    double chasmFloorElevationOffsetMeters = jointedAreniteChasmFloorBaselineMeters;
-    double heightAboveChasmFloorMeters = 0.0;
-    double macroSlopeGradient = 0.0;
-    double macroUpwardNormalCosine = 1.0;
-    double massifClusterMask = 0.0;
-    double pillarWallMask = 0.0;
-    double pillarSummitMask = 0.0;
-    double talusApronMask = 0.0;
-    double fluteStreakPhase = 0.5;
-    double towerToneSeed = 0.5;
-};
-
 // Evaluates dissected polygonal-jointed quartz-arenite pillar massifs separated by meandering glades & winding chasms
 // across Band A (0.25..16 m voxels, 100% LOD-invariant monolith height -> ZERO floating LOD roofs or Band A/B seam!),
 // Band B (continuous smooth fade across 17..44 m filter width into 280 m coalesced fortress clusters & winding glades),
@@ -196,39 +182,6 @@ struct JointedAreniteMacroSample {
                                      0.0, 1.0),
         .fluteStreakPhase = std::clamp(detailedFlutePhase, 0.0, 1.0),
         .towerToneSeed = std::clamp(detailedToneSeed, 0.0, 1.0),
-    };
-}
-
-[[nodiscard]] inline JointedAreniteMacroSample evaluateJointedAreniteMacroSample(
-    const core::Vector3Double& queryPositionMeters, const WorldArchetypeContext& worldContext,
-    double horizontalFilterWidthMeters,
-    const multiscaleField::MultiscaleFieldContext* multiscaleContext = nullptr) noexcept {
-    const core::Vector3Double unitDirection = resolveQuerySurfaceUnitDirection(queryPositionMeters, worldContext);
-    const double planetRadiusMeters = resolveSafePlanetRadiusMeters(worldContext);
-    const auto basis = buildGlobalSeededRotationBasis(worldContext.planetSeed ^ 0x4152454E49544531ULL);
-    const auto frames = buildGlobalIcosahedralAxisFrames(worldContext.planetSeed ^ 0x4152454E49544532ULL);
-    const JointedArenitePointSample center = evaluateJointedArenitePoint(
-        unitDirection, worldContext, horizontalFilterWidthMeters, basis, frames, multiscaleContext);
-    const double probeStepMeters = std::clamp(0.40 * horizontalFilterWidthMeters, 0.85, 18.0);
-    const MacroLandformSlopeSample slopeSample = evaluatePlanetaryMacroSlopeFromRelief(
-        unitDirection, planetRadiusMeters, center.reliefMeters, probeStepMeters,
-        [&](const core::Vector3Double& probeDirection) noexcept {
-            return evaluateJointedArenitePoint(probeDirection, worldContext, horizontalFilterWidthMeters, basis, frames)
-                .reliefMeters;
-        });
-
-    return JointedAreniteMacroSample{
-        .reliefMeters = center.reliefMeters,
-        .chasmFloorElevationOffsetMeters = center.chasmFloorElevationOffsetMeters,
-        .heightAboveChasmFloorMeters = center.heightAboveChasmFloorMeters,
-        .macroSlopeGradient = slopeSample.macroSlopeGradient,
-        .macroUpwardNormalCosine = slopeSample.macroUpwardNormalCosine,
-        .massifClusterMask = center.massifClusterMask,
-        .pillarWallMask = center.pillarWallMask,
-        .pillarSummitMask = center.pillarSummitMask,
-        .talusApronMask = center.talusApronMask,
-        .fluteStreakPhase = center.fluteStreakPhase,
-        .towerToneSeed = center.towerToneSeed,
     };
 }
 

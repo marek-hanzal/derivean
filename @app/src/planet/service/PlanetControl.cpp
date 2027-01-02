@@ -62,7 +62,6 @@ PlanetControl::Result PlanetControl::start(engine::planetRun::Configuration conf
     if (started) {
         const std::uint64_t newRunIdentity = read().runIdentity;
         storage_.checkpointRecorder->ensureFreshRunInitialized(newRunIdentity);
-        storage_.liveSurfaceEditDeltas.clear();
         resetView(newRunIdentity);
     }
     return started;

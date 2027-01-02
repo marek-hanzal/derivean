@@ -1,4 +1,4 @@
-// Cohesive Visibility Buffer pass-recording helpers (429 lines): sampler bindings, multi-channel compute resolve
+// Cohesive Visibility Buffer pass-recording helpers (420 lines): sampler bindings, multi-channel compute resolve
 // dispatch, 32x32 SIMD wave/subgroup tile classification compute dispatch, and indirect tile-bin draw helpers.
 #pragma once
 
@@ -39,7 +39,6 @@ inline void bindDeferredShadingSamplers(
     SDL_GPURenderPass* renderPass, const world::SurfaceLightingClipmap* surfaceClipmap,
     const world::VolumetricCloudNoiseTextures* volumetricCloudNoise,
     const world::AtmosphereLookupTextures* atmosphereLookupTextures,
-    const sparseSdf::SparseSignedDistanceRenderer* sparseSignedDistanceRenderer,
     const proceduralPbrCache::ProceduralPbrTextureCache* proceduralPbrTextureCache,
     const virtualShadowMaps::VirtualShadowMapRenderer* virtualShadowMapRenderer,
     const contactShadows::ContactShadowsRenderer* contactShadowsRenderer,
@@ -122,13 +121,6 @@ inline void bindDeferredShadingSamplers(
         {radianceCascadesIndirectTexture, linearClampSampler},
     }};
     SDL_BindGPUFragmentSamplers(renderPass, 10U, shadowContactOcclusionVirtualTerrainAndRadianceBindings.data(), 6U);
-    const bool hasSparseSdfIndirection = sparseSignedDistanceRenderer != nullptr &&
-                                         sparseSignedDistanceRenderer->isActiveForCurrentFrame() &&
-                                         sparseSignedDistanceRenderer->indirectionClipmapTexture() != nullptr;
-    SDL_GPUTexture* indirectionTexture = hasSparseSdfIndirection
-                                             ? sparseSignedDistanceRenderer->indirectionClipmapTexture()
-                                             : fallbacks.fallbackIndirectionTexture3d;
-    SDL_BindGPUFragmentStorageTextures(renderPass, 0U, &indirectionTexture, 1U);
 }
 
 inline void dispatchResolveChannel(SDL_GPUComputePass* computePass, SDL_GPUComputePipeline* pipeline,
@@ -252,11 +244,10 @@ struct alignas(16) DeferredTileDispatchUniforms {
     const VisibilityFallbackTextures& fallbacks, SDL_GPUSampler* linearClampSampler,
     SDL_GPUSampler* nearestClampSampler) noexcept {
     bindDeferredShadingSamplers(renderPass, bindings.surfaceClipmap, bindings.volumetricCloudNoise,
-                                bindings.atmosphereLookupTextures, bindings.sparseSignedDistanceRenderer,
-                                bindings.proceduralPbrTextureCache, bindings.virtualShadowMapRenderer,
-                                bindings.contactShadowsRenderer, bindings.visibilityBitmaskOcclusionRenderer,
-                                bindings.virtualTerrainTexturingRenderer, bindings.radianceCascadesRenderer, fallbacks,
-                                linearClampSampler, nearestClampSampler);
+                                bindings.atmosphereLookupTextures, bindings.proceduralPbrTextureCache,
+                                bindings.virtualShadowMapRenderer, bindings.contactShadowsRenderer,
+                                bindings.visibilityBitmaskOcclusionRenderer, bindings.virtualTerrainTexturingRenderer,
+                                bindings.radianceCascadesRenderer, fallbacks, linearClampSampler, nearestClampSampler);
     SDL_GPUBuffer* sparseSdfGridStateBuffer =
         (bindings.sparseSignedDistanceRenderer != nullptr &&
          bindings.sparseSignedDistanceRenderer->isActiveForCurrentFrame() &&

@@ -1,7 +1,6 @@
 // Band A (0..142 m) Unified GPU Sparse 3D SDF Compute Resolve Pass 2 for Unified Visibility Buffer Channel 6:
-// clears non-Channel-6 tags (for Channel 7 3D Surfels), consumes Pass 1c precomputed sharp chart normal + Pass 4b
-// optical scalars on close-range sharp features (or verified smooth close turf), and resolves all other Band A pixels
-// via fast 4-tap hardware trilinear brick-atlas normals + single-point optics.
+// clears non-Channel-6 tags (for Channel 7 3D Surfels) and resolves Band A pixels via fast 4-tap hardware trilinear
+// brick-atlas normals + single-point optics.
 #include "planet-surface/SurfaceThermalCycleOptics.slang"
 #include "sparse-sdf/EvaluateSurfaceAnchorSlotSdf.slang"
 #include "sparse-sdf/EvaluateVolumetricGeochemicalVeins.slang"
@@ -51,15 +50,6 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         return;
     }
 
-    uint precomputedSharpTag = 0u;
-    uint4 precomputedSharpWord0 = uint4(0u, 0u, 0u, 0u);
-    if ((dispatch.payload.x & sparseSdfPayloadSharpAnalyticalFlag) != 0u) {
-        precomputedSharpWord0 = resolvedSurfaceBuffer[pixelLinearIndex].word0;
-        precomputedSharpTag = precomputedSharpWord0.w;
-    }
-    const bool hasPrecomputedSharp = (precomputedSharpTag == sparseSdfSharpPrecomputeValidTag);
-    const bool verifiedSmoothCloseTurf = (precomputedSharpTag == sparseSdfSharpPrecomputeSmoothTurfTag);
-
     const uint2 pixelCoordinate = dispatch.pixelCoordinate;
     const float rayDistanceMeters = asfloat(dispatch.payload.y);
     const uint hitRingIndex = dispatch.payload.x & sparseSdfPayloadRingMask;
@@ -88,38 +78,23 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float hitBandACarvingEnvelope = computeBandACarvingEnvelope(gridUniforms, hitChartPointMeters);
     const float stackWeight = saturate(columnContext.gatesAndExposure.z);
     const bool usePureHeightfieldNormal = hitUsedHeightfieldFallback || stackWeight <= 1.0e-3;
-    float3 hitChartNormalUnit = float3(0.0, 1.0, 0.0);
-    float analyticalScaledCurvature = 0.0;
-    if (hasPrecomputedSharp) {
-        hitChartNormalUnit = unpackOctahedralUnitNormalSnorm16(precomputedSharpWord0.x);
-        const float4 unpackedSharpOpticsPreview = unpackUnorm8x4Words(precomputedSharpWord0.y);
-        analyticalScaledCurvature =
-            clamp(0.28 * unpackedSharpOpticsPreview.y * (1.0 - unpackedSharpOpticsPreview.x) -
-                      0.55 * unpackedSharpOpticsPreview.x,
-                  -1.2, 1.2);
-    } else {
-        // Inside 100 m (carvingEnvelope >= 0.999) on sculpted brick hits, macro terrain normal is dead -> skip loads!
-        // Across the 100..142 m Band A <-> Band B handoff, sample the exact symmetric 2.0 m macro normal & curvature
-        // shared identically by Band B Ring 0 meshlets so the 135 m cutout has zero normal or lighting step.
-        const bool needsSharedMacroNormal = usePureHeightfieldNormal || hitBandACarvingEnvelope < 0.999;
-        float3 sharedMacroNormalUnit = float3(0.0, 1.0, 0.0);
-        float sharedMacroCurvature = 0.0;
-        if (needsSharedMacroNormal) {
-            const float macroNormalStepMeters = computeSharedMacroTerrainNormalStepMeters(
-                gridUniforms, hitChartPointMeters.xz, pixelConeRadiusMeters);
-            sampleSharedMacroTerrainNormalAndCurvatureChart(
-                gridUniforms, columnContextClipmap, hitChartPointMeters.xz, columnContext.elevationAndWater.x,
-                macroNormalStepMeters, sharedMacroNormalUnit, sharedMacroCurvature);
-        }
-        if (usePureHeightfieldNormal) {
-            hitChartNormalUnit = sharedMacroNormalUnit;
-            analyticalScaledCurvature = sharedMacroCurvature;
-        } else {
-            hitChartNormalUnit = evaluateSparseSdfBrickAtlasNormalAndCurvatureChart(
-                gridUniforms, sparseSdfBrickAtlas, sparseSdfIndirectionClipmap, hitChartPointMeters, hitRingIndex,
-                pixelConeRadiusMeters, sharedMacroNormalUnit, sharedMacroCurvature, hitBandACarvingEnvelope,
-                analyticalScaledCurvature);
-        }
+    const bool needsSharedMacroNormal = usePureHeightfieldNormal || hitBandACarvingEnvelope < 0.999;
+    float3 sharedMacroNormalUnit = float3(0.0, 1.0, 0.0);
+    float sharedMacroCurvature = 0.0;
+    if (needsSharedMacroNormal) {
+        const float macroNormalStepMeters = computeSharedMacroTerrainNormalStepMeters(
+            gridUniforms, hitChartPointMeters.xz, pixelConeRadiusMeters);
+        sampleSharedMacroTerrainNormalAndCurvatureChart(
+            gridUniforms, columnContextClipmap, hitChartPointMeters.xz, columnContext.elevationAndWater.x,
+            macroNormalStepMeters, sharedMacroNormalUnit, sharedMacroCurvature);
+    }
+    float3 hitChartNormalUnit = sharedMacroNormalUnit;
+    float analyticalScaledCurvature = sharedMacroCurvature;
+    if (!usePureHeightfieldNormal) {
+        hitChartNormalUnit = evaluateSparseSdfBrickAtlasNormalAndCurvatureChart(
+            gridUniforms, sparseSdfBrickAtlas, sparseSdfIndirectionClipmap, hitChartPointMeters, hitRingIndex,
+            pixelConeRadiusMeters, sharedMacroNormalUnit, sharedMacroCurvature, hitBandACarvingEnvelope,
+            analyticalScaledCurvature);
     }
 
     const float solidBedElevationMeters = columnContext.elevationAndWater.x;
@@ -144,8 +119,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const bool hasHorizontalStructuralWarp =
         distantReliefWeight > 1.0e-3 || erosionPotentiallyActive || abs(recipe.pass1TiltAndFold.x) > 1.0e-4 ||
         abs(recipe.pass1TiltAndFold.z) > 1.0e-4 || abs(recipe.pass1FaultAndStrain.w) > 1.0e-3 ||
-        (!hasPrecomputedSharp && !verifiedSmoothCloseTurf && recipe.pass3ArchAndPrecipitate.w >= 0.5 &&
-         recipe.pass4FracturePrimary.w > 1.0e-4);
+        (recipe.pass3ArchAndPrecipitate.w >= 0.5 && recipe.pass4FracturePrimary.w > 1.0e-4);
     const bool hasCoupledMultiHorizonWarp =
         saturate(recipe.pass1Anisotropy.y) > 1.0e-4 && (horizonCount > 1u || recipe.pass2Horizons.w > 0.05);
     const bool needsHorizontalWarp = hasHorizontalStructuralWarp || hasCoupledMultiHorizonWarp;
@@ -183,29 +157,12 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
             max(anchorSlotResult.overhangAlcoveWeight, anchorSlotResult.dissolutionCavityWeight));
     erosionResult.archWallWeight = max(erosionResult.archWallWeight, anchorSlotResult.naturalArchWeight);
 
-    FractureBreakupResult fractureResult;
-    if (hasPrecomputedSharp) {
-        const float4 unpackedSharpOptics = unpackUnorm8x4Words(precomputedSharpWord0.y);
-        fractureResult.signedDistanceMeters = asfloat(precomputedSharpWord0.z);
-        fractureResult.fractureProximity =
-            max(unpackedSharpOptics.x, centerWarpSample.faultProximity * hitBandACarvingEnvelope);
-        fractureResult.exposedBlockRockMask = unpackedSharpOptics.y;
-        fractureResult.blockAlbedoModulation = 0.5 + unpackedSharpOptics.z * 1.5;
-        fractureResult.blockMineralTintBias = unpackedSharpOptics.w * 2.0 - 1.0;
-    } else if (verifiedSmoothCloseTurf) {
-        fractureResult.signedDistanceMeters = erosionResult.signedDistanceMeters;
-        fractureResult.fractureProximity = centerWarpSample.faultProximity * hitBandACarvingEnvelope;
-        fractureResult.exposedBlockRockMask = 0.0;
-        fractureResult.blockAlbedoModulation = 1.0;
-        fractureResult.blockMineralTintBias = 0.0;
-    } else {
-        fractureResult = evaluateFastDistantFractureOptics(
-            gridUniforms, hitChartPointMeters, hitChartNormalUnit, baseSignedDistanceMeters,
-            erosionResult.signedDistanceMeters, columnContext, recipe, centerWarpSample, centerHorizonSample,
-            hitBandACarvingEnvelope);
-    }
+    FractureBreakupResult fractureResult = evaluateFastDistantFractureOptics(
+        gridUniforms, hitChartPointMeters, hitChartNormalUnit, baseSignedDistanceMeters,
+        erosionResult.signedDistanceMeters, columnContext, recipe, centerWarpSample, centerHorizonSample,
+        hitBandACarvingEnvelope);
 
-    if (!hasPrecomputedSharp && distantReliefWeight > 1.0e-3 && surfaceUniforms.regionalGeometry.w == 0u) {
+    if (distantReliefWeight > 1.0e-3 && surfaceUniforms.regionalGeometry.w == 0u) {
         applyDistantBedrockRelief3D(
             gridUniforms, hitChartPointMeters, pixelConeRadiusMeters, columnContext, recipe, centerWarpSample,
             centerHorizonSample, distantReliefWeight, hitChartNormalUnit, analyticalScaledCurvature, fractureResult,

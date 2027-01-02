@@ -1,4 +1,4 @@
-// Cohesive Visibility Buffer GPU resource & fallback allocator (450 lines): owns fallback textures/buffers and
+// Cohesive Visibility Buffer GPU resource & fallback allocator (436 lines): owns fallback textures/buffers and
 // resize-safe allocation/release for payload, hardware depth, merged uint depth, resolved surface, surfel, and
 // 32x32 TBDR SIMD tile-classification indirect draw buffers.
 #pragma once
@@ -24,7 +24,6 @@ struct VisibilityFallbackTextures {
     SDL_GPUTexture* fallbackColorTexture2d = nullptr;
     SDL_GPUTexture* fallbackTexture2dArray = nullptr;
     SDL_GPUTexture* fallbackTexture3d = nullptr;
-    SDL_GPUTexture* fallbackIndirectionTexture3d = nullptr;
     SDL_GPUTexture* fallbackShadowDepthTexture2d = nullptr;
     SDL_GPUBuffer* fallbackSparseSdfGridStateBuffer = nullptr;
     SDL_GPUBuffer* fallbackVirtualShadowPageTableBuffer = nullptr;
@@ -55,18 +54,6 @@ struct VisibilityFallbackTextures {
             .props = 0U,
         };
         fallbackShadowDepthTexture2d = SDL_CreateGPUTexture(device, &shadowDepthDescription);
-        const SDL_GPUTextureCreateInfo indirectionTextureDescription{
-            .type = SDL_GPU_TEXTURETYPE_3D,
-            .format = SDL_GPU_TEXTUREFORMAT_R32_UINT,
-            .usage = SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ,
-            .width = 1U,
-            .height = 1U,
-            .layer_count_or_depth = 1U,
-            .num_levels = 1U,
-            .sample_count = SDL_GPU_SAMPLECOUNT_1,
-            .props = 0U,
-        };
-        fallbackIndirectionTexture3d = SDL_CreateGPUTexture(device, &indirectionTextureDescription);
         const SDL_GPUBufferCreateInfo gridStateBufferDescription{
             .usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
             .size = static_cast<std::uint32_t>(sizeof(terrain::sparseSdf::SparseSdfGridUniforms)),
@@ -102,10 +89,9 @@ struct VisibilityFallbackTextures {
         fallbackUploadTransferBuffer = SDL_CreateGPUTransferBuffer(device, &uploadTransferDescription);
         initialized = pendingInitialization = false;
         return fallbackColorTexture2d != nullptr && fallbackTexture2dArray != nullptr && fallbackTexture3d != nullptr &&
-               fallbackShadowDepthTexture2d != nullptr && fallbackIndirectionTexture3d != nullptr &&
-               fallbackSparseSdfGridStateBuffer != nullptr && fallbackVirtualShadowPageTableBuffer != nullptr &&
-               fallbackVirtualTerrainStateBuffer != nullptr && fallbackVirtualTerrainPageTableBuffer != nullptr &&
-               fallbackUploadTransferBuffer != nullptr;
+               fallbackShadowDepthTexture2d != nullptr && fallbackSparseSdfGridStateBuffer != nullptr &&
+               fallbackVirtualShadowPageTableBuffer != nullptr && fallbackVirtualTerrainStateBuffer != nullptr &&
+               fallbackVirtualTerrainPageTableBuffer != nullptr && fallbackUploadTransferBuffer != nullptr;
     }
 
     [[nodiscard]] bool initializeOnce(SDL_GPUDevice* device, SDL_GPUCommandBuffer* commandBuffer) noexcept {
@@ -166,7 +152,6 @@ struct VisibilityFallbackTextures {
         device::releaseTextureIfValid(device, fallbackColorTexture2d);
         device::releaseTextureIfValid(device, fallbackTexture2dArray);
         device::releaseTextureIfValid(device, fallbackTexture3d);
-        device::releaseTextureIfValid(device, fallbackIndirectionTexture3d);
         device::releaseTextureIfValid(device, fallbackShadowDepthTexture2d);
         if (device != nullptr) {
             if (fallbackSparseSdfGridStateBuffer != nullptr) {

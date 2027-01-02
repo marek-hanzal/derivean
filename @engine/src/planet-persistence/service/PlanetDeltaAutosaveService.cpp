@@ -1,5 +1,5 @@
-// Cohesive live dirty-chunk autosave coordinator (274 lines): tracks dirty chunk generations, compresses only newly
-// modified chunks + edits + player session via cached `ZSTD_CDict`, and commits `.drvdelta` atomically.
+// Cohesive background delta autosave service (254 lines): owns the dirty-chunk ring queue, non-temporal streaming
+// snapshot copy, Zstandard dictionary training, and background writer synchronization.
 #include "planet-persistence/service/PlanetDeltaAutosaveService.hpp"
 
 #include "cache-hints/fn/NonTemporalStreamingCopy.hpp"
@@ -17,14 +17,12 @@ namespace {
     const std::array<std::uint8_t, 32>& planetIdentityHash, std::uint64_t baseCheckpointStep,
     std::uint64_t baseSnapshotRevision, std::uint64_t generation,
     const std::map<SurfaceChunkKey, DirtySurfaceChunkDelta>& chunkDeltas,
-    const std::vector<SurfaceEditDeltaRecord>& surfaceEditDeltas,
     const std::optional<PlayerSessionState>& latestPlayerSession) {
     DirtyChunkDeltaFrame frame{
         .planetIdentityHash = planetIdentityHash,
         .baseCheckpointStep = baseCheckpointStep,
         .baseSnapshotRevision = baseSnapshotRevision,
         .deltaGeneration = generation,
-        .appendedSurfaceEditDeltas = surfaceEditDeltas,
         .playerSession = latestPlayerSession,
     };
     frame.dirtyChunks.reserve(chunkDeltas.size());
@@ -55,8 +53,6 @@ void PlanetDeltaAutosaveService::bindToArchiveCheckpoint(const std::array<std::u
     lastSavedGeneration_ = 0U;
     chunkDeltas_.clear();
     dirtyChunkKeys_.clear();
-    surfaceEditDeltas_.clear();
-    lastSavedEditCount_ = 0U;
     latestPlayerSession_.reset();
     playerSessionDirty_ = false;
     cachedCompressedRecords_.clear();
@@ -66,15 +62,13 @@ void PlanetDeltaAutosaveService::bindToArchiveCheckpoint(const std::array<std::u
         preloadedDeltaState->baseCheckpointStep == baseCheckpointStep &&
         preloadedDeltaState->baseSnapshotRevision == baseSnapshotRevision) {
         chunkDeltas_ = preloadedDeltaState->chunkDeltas;
-        surfaceEditDeltas_ = preloadedDeltaState->surfaceEditDeltas;
         latestPlayerSession_ = preloadedDeltaState->latestPlayerSession;
         dirtyChunkGeneration_ = preloadedDeltaState->latestGeneration;
         lastSavedGeneration_ = preloadedDeltaState->latestGeneration;
-        lastSavedEditCount_ = surfaceEditDeltas_.size();
-        if (!chunkDeltas_.empty() || !surfaceEditDeltas_.empty() || latestPlayerSession_.has_value()) {
+        if (!chunkDeltas_.empty() || latestPlayerSession_.has_value()) {
             const DirtyChunkDeltaFrame baselineFrame =
                 buildCompactedDeltaFrame(planetIdentityHash_, baseCheckpointStep_, baseSnapshotRevision_,
-                                         lastSavedGeneration_, chunkDeltas_, surfaceEditDeltas_, latestPlayerSession_);
+                                         lastSavedGeneration_, chunkDeltas_, latestPlayerSession_);
             if (auto encoded =
                     encodeDeltaAutosaveRecordPacket(baselineFrame, compressionLevel_, compressionDictionary_.get());
                 encoded) {
@@ -93,19 +87,14 @@ void PlanetDeltaAutosaveService::recordDirtyChunkDelta(DirtySurfaceChunkDelta ch
     dirtyChunkKeys_.insert(chunkKey);
 }
 
-void PlanetDeltaAutosaveService::appendSurfaceEditDelta(const SurfaceEditDeltaRecord& editDelta) {
-    ++dirtyChunkGeneration_;
-    surfaceEditDeltas_.push_back(editDelta);
-}
-
 void PlanetDeltaAutosaveService::updatePlayerSession(PlayerSessionState sessionState) {
     ++dirtyChunkGeneration_;
-    latestPlayerSession_ = std::move(sessionState);
+    latestPlayerSession_ = sessionState;
     playerSessionDirty_ = true;
 }
 
 bool PlanetDeltaAutosaveService::hasPendingDirtyChanges() const noexcept {
-    return !dirtyChunkKeys_.empty() || surfaceEditDeltas_.size() > lastSavedEditCount_ || playerSessionDirty_;
+    return !dirtyChunkKeys_.empty() || playerSessionDirty_;
 }
 
 CoalescedDirtyChunkDeltaState PlanetDeltaAutosaveService::snapshotCoalescedState() const {
@@ -116,7 +105,6 @@ CoalescedDirtyChunkDeltaState PlanetDeltaAutosaveService::snapshotCoalescedState
         .latestGeneration = dirtyChunkGeneration_,
         .replayedRecordCount = cachedRecordCount_,
         .chunkDeltas = chunkDeltas_,
-        .surfaceEditDeltas = surfaceEditDeltas_,
         .latestPlayerSession = latestPlayerSession_,
     };
 }
@@ -182,10 +170,6 @@ std::expected<DirtyChunkDeltaAutosaveReport, std::string> PlanetDeltaAutosaveSer
             incrementalFrame.dirtyChunks.push_back(iterator->second);
         }
     }
-    if (surfaceEditDeltas_.size() > lastSavedEditCount_) {
-        incrementalFrame.appendedSurfaceEditDeltas.assign(
-            surfaceEditDeltas_.begin() + static_cast<std::ptrdiff_t>(lastSavedEditCount_), surfaceEditDeltas_.end());
-    }
     if (playerSessionDirty_ && latestPlayerSession_.has_value()) {
         incrementalFrame.playerSession = latestPlayerSession_;
     }
@@ -208,14 +192,12 @@ std::expected<DirtyChunkDeltaAutosaveReport, std::string> PlanetDeltaAutosaveSer
     }
 
     dirtyChunkKeys_.clear();
-    lastSavedEditCount_ = surfaceEditDeltas_.size();
     playerSessionDirty_ = false;
     lastSavedGeneration_ = dirtyChunkGeneration_;
     return DirtyChunkDeltaAutosaveReport{
         .deltaFilePath = deltaPath,
         .savedGeneration = lastSavedGeneration_,
         .dirtyChunkCount = incrementalFrame.dirtyChunks.size(),
-        .appendedEditDeltaCount = incrementalFrame.appendedSurfaceEditDeltas.size(),
         .totalRecordCount = cachedRecordCount_,
         .uncompressedFrameBytes = encodedRecord->header.uncompressedPayloadSizeBytes,
         .compressedFrameBytes = encodedRecord->header.compressedPayloadSizeBytes,
@@ -232,7 +214,7 @@ std::expected<DirtyChunkDeltaAutosaveReport, std::string> PlanetDeltaAutosaveSer
     const auto startClock = std::chrono::steady_clock::now();
     const DirtyChunkDeltaFrame compactedFrame =
         buildCompactedDeltaFrame(planetIdentityHash_, baseCheckpointStep_, baseSnapshotRevision_, dirtyChunkGeneration_,
-                                 chunkDeltas_, surfaceEditDeltas_, latestPlayerSession_);
+                                 chunkDeltas_, latestPlayerSession_);
     auto encodedRecord =
         encodeDeltaAutosaveRecordPacket(compactedFrame, compressionLevel_, compressionDictionary_.get());
     if (!encodedRecord) {
@@ -252,14 +234,12 @@ std::expected<DirtyChunkDeltaAutosaveReport, std::string> PlanetDeltaAutosaveSer
     }
 
     dirtyChunkKeys_.clear();
-    lastSavedEditCount_ = surfaceEditDeltas_.size();
     playerSessionDirty_ = false;
     lastSavedGeneration_ = dirtyChunkGeneration_;
     return DirtyChunkDeltaAutosaveReport{
         .deltaFilePath = deltaPath,
         .savedGeneration = lastSavedGeneration_,
         .dirtyChunkCount = compactedFrame.dirtyChunks.size(),
-        .appendedEditDeltaCount = compactedFrame.appendedSurfaceEditDeltas.size(),
         .totalRecordCount = cachedRecordCount_,
         .uncompressedFrameBytes = encodedRecord->header.uncompressedPayloadSizeBytes,
         .compressedFrameBytes = encodedRecord->header.compressedPayloadSizeBytes,

@@ -1,5 +1,5 @@
 // Cohesive cubed-sphere globe-tile baker evaluating authoritative multiscale relief, geological optics, craters,
-// macro ocean/sea-ice, regional ponded lakes, and orbital water reflectance into packed atlas textures (279 lines).
+// macro ocean/sea-ice, regional ponded lakes, and orbital water reflectance into packed atlas textures (277 lines).
 #include "globe-tiles/fn/BakeGlobeTile.hpp"
 
 #include "globe-tiles/constant/GlobeTileSettings.hpp"
@@ -90,8 +90,6 @@ constexpr std::uint32_t bakeRowsPerStrip = globeTileTotalTexelsPerSide / bakeStr
                 .cachedProcessCorners = &cachedProcessCorners,
                 .cellDirections = std::span<const core::Vector3Double>(surfaceGrid.cellDirections),
                 .filterWidthMeters = texelSpacingMeters,
-                // Orbital globe tiles stay on the ~500 m regional relief tier (zero 16 m mesoscale PDE tile solves).
-                .enableMesoscaleStratifiedRefinement = false,
             },
             elevationMeters, &resolvedProcessSample, &hasResolvedProcessSample);
         engine::surfaceExplorer::applyGeologicalSurfaceOpticsOverlay(

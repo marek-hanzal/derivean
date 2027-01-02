@@ -1,5 +1,5 @@
 // Cohesive desktop frame orchestration, scene preparation, orbital/surface draw dispatch, HUD overlay, and
-// swapchain presentation with scoped frame profiler zones (285 lines).
+// swapchain presentation with scoped frame profiler zones (282 lines).
 #include "desktop/fn/DrawDesktop.hpp"
 
 #include "desktop/fn/DesktopFrameProfilerHooks.hpp"
@@ -66,13 +66,12 @@ bool clearTarget(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* screen) {
 }
 
 bool drawOrbitalScene(render::device::GraphicsDevice& graphicsDevice, SDL_GPUCommandBuffer* commands,
-                      SDL_GPUTexture* screen, std::uint32_t width, std::uint32_t height, DesktopScene& scene,
-                      bool planetVisible) {
+                      SDL_GPUTexture* screen, std::uint32_t width, std::uint32_t height, DesktopScene& scene) {
     if (!ensureSceneRenderResources(graphicsDevice, scene)) {
         return false;
     }
     const auto& frame = *scene.prepared;
-    const bool drawPlanetGlobe = planetVisible && frame.surfaceMap != nullptr;
+    const bool drawPlanetGlobe = frame.surfaceMap != nullptr;
     if (drawPlanetGlobe && frame.surface.active && !frame.surface.mapOverlayOpen) {
         return drawDesktopSurfaceScene(graphicsDevice, commands, screen, width, height, scene);
     }
@@ -183,7 +182,7 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
                    SDL_GPUTexture* activeTarget, std::uint32_t targetWidth, std::uint32_t targetHeight,
                    DesktopScene& activeScene) {
                     return drawOrbitalScene(activeGraphics, activeCommands, activeTarget, targetWidth, targetHeight,
-                                            activeScene, true);
+                                            activeScene);
                 },
                 clearTarget);
         } else {
@@ -212,7 +211,7 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
             {
                 DERIVEAN_PROFILE_SCOPE("VisibilityAndTerrainRender");
                 backgroundDrawn = (scene && visible)
-                                      ? drawOrbitalScene(graphicsDevice, commands, screen, width, height, *scene, true)
+                                      ? drawOrbitalScene(graphicsDevice, commands, screen, width, height, *scene)
                                       : clearTarget(commands, screen);
             }
             const auto overlayAndSubmitStarted = detail::recordDesktopPerformanceBeforeOverlay(

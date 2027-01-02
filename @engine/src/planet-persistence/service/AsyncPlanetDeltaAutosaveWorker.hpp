@@ -45,7 +45,6 @@ class alignas(concurrency::cacheLineAlignmentBytes) AsyncPlanetDeltaAutosaveWork
                                                       std::uint64_t baseSnapshotRevision) noexcept;
 
     [[nodiscard]] bool enqueueDirtyChunkDelta(DirtySurfaceChunkDelta chunkDelta) noexcept;
-    [[nodiscard]] bool enqueueSurfaceEditDelta(const SurfaceEditDeltaRecord& editDelta) noexcept;
     [[nodiscard]] bool enqueuePlayerSessionUpdate(PlayerSessionState sessionState) noexcept;
 
     // Non-blocking lock-free enqueue of an incremental flush or compaction request. Returns a positive monotonic flush
@@ -82,8 +81,8 @@ class alignas(concurrency::cacheLineAlignmentBytes) AsyncPlanetDeltaAutosaveWork
         bool compactAllRecords = false;
     };
 
-    using CommandPayload = std::variant<BindCheckpointCommand, DirtySurfaceChunkDelta, SurfaceEditDeltaRecord,
-                                        PlayerSessionState, FlushOrCompactCommand>;
+    using CommandPayload =
+        std::variant<BindCheckpointCommand, DirtySurfaceChunkDelta, PlayerSessionState, FlushOrCompactCommand>;
 
     [[nodiscard]] bool submitCommand(CommandPayload&& payload) noexcept;
     void runWorkerLoop();

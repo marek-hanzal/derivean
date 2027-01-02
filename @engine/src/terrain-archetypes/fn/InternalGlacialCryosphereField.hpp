@@ -30,13 +30,6 @@ struct GlacialCryospherePointSample {
     double tongueIceMask = 0.0;
 };
 
-struct GlacialCryosphereMacroSample {
-    double reliefMeters = 0.0, macroSlopeGradient = 0.0, macroUpwardNormalCosine = 1.0, combinedWallCoordinate = 1.5;
-    double medialMoraineWeight = 0.0, lateralMoraineWeight = 0.0, crevasseDepthFraction = 0.0, crevasseRimWeight = 0.0;
-    double ogiveBlueIceFraction = 0.0, nunatakExposure = 0.0, wallRockTrimlineMask = 0.0, couloirSnowMask = 0.0;
-    double tongueIceMask = 0.0;
-};
-
 // Evaluates continuous Patagonia / Vatnajokull glacial icefields, sweeping U-shaped outlet troughs (pow(|u|, 3.6)),
 // broad convex white neve domes pierced selectively by Fitz Roy-style dark nunatak spires, continuous sinuous dark
 // lateral & medial moraine ribbons, and glowing sapphire-turquoise arcuate crevasse fields.
@@ -174,41 +167,6 @@ struct GlacialCryosphereMacroSample {
         .wallRockTrimlineMask = wallFluteMask,
         .couloirSnowMask = couloirSnowMask,
         .tongueIceMask = tongueMask,
-    };
-}
-
-[[nodiscard]] inline GlacialCryosphereMacroSample evaluateGlacialCryosphereMacroSample(
-    const core::Vector3Double& queryPositionMeters, const WorldArchetypeContext& worldContext,
-    double horizontalFilterWidthMeters) noexcept {
-    const core::Vector3Double unitDirection = resolveQuerySurfaceUnitDirection(queryPositionMeters, worldContext);
-    const double planetRadiusMeters = resolveSafePlanetRadiusMeters(worldContext);
-    const auto basis = buildGlobalSeededRotationBasis(worldContext.planetSeed ^ 0x474C414349414C31ULL);
-    const auto frames = buildGlobalIcosahedralAxisFrames(worldContext.planetSeed ^ 0x474C414349414C32ULL);
-    const GlacialCryospherePointSample center =
-        evaluateGlacialCryospherePoint(unitDirection, worldContext, horizontalFilterWidthMeters, basis, frames);
-    const double probeStepMeters = std::clamp(0.45 * horizontalFilterWidthMeters, 1.5, 24.0);
-    const MacroLandformSlopeSample slopeSample = evaluatePlanetaryMacroSlopeFromRelief(
-        unitDirection, planetRadiusMeters, center.reliefMeters, probeStepMeters,
-        [&](const core::Vector3Double& probeDirection) noexcept {
-            return evaluateGlacialCryospherePoint(probeDirection, worldContext, horizontalFilterWidthMeters, basis,
-                                                  frames)
-                .reliefMeters;
-        });
-
-    return GlacialCryosphereMacroSample{
-        .reliefMeters = center.reliefMeters,
-        .macroSlopeGradient = slopeSample.macroSlopeGradient,
-        .macroUpwardNormalCosine = slopeSample.macroUpwardNormalCosine,
-        .combinedWallCoordinate = center.combinedWallCoordinate,
-        .medialMoraineWeight = center.medialMoraineWeight,
-        .lateralMoraineWeight = center.lateralMoraineWeight,
-        .crevasseDepthFraction = center.crevasseDepthFraction,
-        .crevasseRimWeight = center.crevasseRimWeight,
-        .ogiveBlueIceFraction = center.ogiveBlueIceFraction,
-        .nunatakExposure = center.nunatakExposure,
-        .wallRockTrimlineMask = center.wallRockTrimlineMask,
-        .couloirSnowMask = center.couloirSnowMask,
-        .tongueIceMask = center.tongueIceMask,
     };
 }
 
