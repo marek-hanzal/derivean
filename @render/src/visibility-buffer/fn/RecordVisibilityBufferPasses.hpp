@@ -7,6 +7,7 @@
 #include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
 #include "virtual-shadow-maps/service/VirtualShadowMapRenderer.hpp"
+#include "visibility-bitmask-occlusion/service/VisibilityBitmaskOcclusionRenderer.hpp"
 #include "visibility-buffer/constant/VisibilityBufferConstants.hpp"
 #include "visibility-buffer/fn/AcquireVisibilityBufferPipelines.hpp"
 #include "visibility-buffer/fn/VisibilityBufferResourceHelpers.hpp"
@@ -24,16 +25,17 @@ namespace derivean::render::visibilityBuffer::detail {
     return (extentPixels + visibilityComputeThreadGroupSize - 1U) / visibilityComputeThreadGroupSize;
 }
 
-inline void bindDeferredShadingSamplers(SDL_GPURenderPass* renderPass,
-                                        const world::SurfaceLightingClipmap* surfaceClipmap,
-                                        const world::VolumetricCloudNoiseTextures* volumetricCloudNoise,
-                                        const world::AtmosphereLookupTextures* atmosphereLookupTextures,
-                                        const sparseSdf::SparseSignedDistanceRenderer* sparseSignedDistanceRenderer,
-                                        const proceduralPbrCache::ProceduralPbrTextureCache* proceduralPbrTextureCache,
-                                        const virtualShadowMaps::VirtualShadowMapRenderer* virtualShadowMapRenderer,
-                                        const contactShadows::ContactShadowsRenderer* contactShadowsRenderer,
-                                        const VisibilityFallbackTextures& fallbacks, SDL_GPUSampler* linearClampSampler,
-                                        SDL_GPUSampler* nearestClampSampler) noexcept {
+inline void bindDeferredShadingSamplers(
+    SDL_GPURenderPass* renderPass, const world::SurfaceLightingClipmap* surfaceClipmap,
+    const world::VolumetricCloudNoiseTextures* volumetricCloudNoise,
+    const world::AtmosphereLookupTextures* atmosphereLookupTextures,
+    const sparseSdf::SparseSignedDistanceRenderer* sparseSignedDistanceRenderer,
+    const proceduralPbrCache::ProceduralPbrTextureCache* proceduralPbrTextureCache,
+    const virtualShadowMaps::VirtualShadowMapRenderer* virtualShadowMapRenderer,
+    const contactShadows::ContactShadowsRenderer* contactShadowsRenderer,
+    const visibilityBitmaskOcclusion::VisibilityBitmaskOcclusionRenderer* visibilityBitmaskOcclusionRenderer,
+    const VisibilityFallbackTextures& fallbacks, SDL_GPUSampler* linearClampSampler,
+    SDL_GPUSampler* nearestClampSampler) noexcept {
     if (surfaceClipmap != nullptr) {
         surfaceClipmap->bind(renderPass);
     } else {
@@ -81,11 +83,16 @@ inline void bindDeferredShadingSamplers(SDL_GPURenderPass* renderPass,
         (contactShadowsRenderer != nullptr && contactShadowsRenderer->outputTexture() != nullptr)
             ? contactShadowsRenderer->outputTexture()
             : fallbacks.fallbackColorTexture2d;
-    const std::array<SDL_GPUTextureSamplerBinding, 2U> shadowAndContactBindings{{
+    SDL_GPUTexture* visibilityBitmaskOcclusionTexture = (visibilityBitmaskOcclusionRenderer != nullptr &&
+                                                         visibilityBitmaskOcclusionRenderer->outputTexture() != nullptr)
+                                                            ? visibilityBitmaskOcclusionRenderer->outputTexture()
+                                                            : fallbacks.fallbackColorTexture2d;
+    const std::array<SDL_GPUTextureSamplerBinding, 3U> shadowContactAndOcclusionBindings{{
         {virtualShadowAtlasTexture, nearestClampSampler},
         {contactShadowTexture, linearClampSampler},
+        {visibilityBitmaskOcclusionTexture, linearClampSampler},
     }};
-    SDL_BindGPUFragmentSamplers(renderPass, 10U, shadowAndContactBindings.data(), 2U);
+    SDL_BindGPUFragmentSamplers(renderPass, 10U, shadowContactAndOcclusionBindings.data(), 3U);
     const bool hasSparseSdfIndirection = sparseSignedDistanceRenderer != nullptr &&
                                          sparseSignedDistanceRenderer->isActiveForCurrentFrame() &&
                                          sparseSignedDistanceRenderer->indirectionClipmapTexture() != nullptr;

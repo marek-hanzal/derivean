@@ -1,7 +1,7 @@
 // Cohesive RAII lifecycle, lazy GPU sub-renderer initialization, and frame submission coordinator for the planetary
-// surface renderer (320 lines; single owner orchestrating LiveMesoSurfaceTilePool, SparseSignedDistanceRenderer,
+// surface renderer (324 lines; single owner orchestrating LiveMesoSurfaceTilePool, SparseSignedDistanceRenderer,
 // AdaptiveTerrainRenderer, HorizonPanoramaRenderer, VirtualShadowMapRenderer, fluid, visibility, contact shadows,
-// Temporal Super-Resolution, GPU-driven telemetry, and filmic post-process passes in dependency order).
+// visibility bitmask AO, Temporal Super-Resolution, GPU-driven telemetry, and filmic post-process passes).
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 
 #include "device/fn/GpuCommandCounters.hpp"
@@ -41,6 +41,7 @@ void PlanetSurfaceRenderer::releaseSurfaceResources() noexcept {
     virtualShadowMapRenderer_.release();
     temporalSuperResolutionPass_.release();
     visibilityBufferRenderer_.release();
+    visibilityBitmaskOcclusionRenderer_.release();
     contactShadowsRenderer_.release();
     surfaceClipmap_.release();
     surfaceResourcesInitialized_ = false;
@@ -100,6 +101,7 @@ bool PlanetSurfaceRenderer::ensureSurfaceResourcesInitialized() {
     if (!skyRenderer_.initialize(graphicsDevice) || !surfaceClipmap_.initialize(graphicsDevice) ||
         !visibilityBufferRenderer_.initialize(graphicsDevice) ||
         !virtualShadowMapRenderer_.initialize(graphicsDevice) || !contactShadowsRenderer_.initialize(graphicsDevice) ||
+        !visibilityBitmaskOcclusionRenderer_.initialize(graphicsDevice) ||
         !temporalSuperResolutionPass_.initialize(graphicsDevice) ||
         !liveMesoSurfaceTilePool_.initialize(device_, liveMesoErrorMessage) ||
         !sparseSignedDistanceRenderer_.initialize(graphicsDevice) ||
@@ -251,6 +253,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .visibilityBufferRenderer = &visibilityBufferRenderer_,
         .virtualShadowMapRenderer = &virtualShadowMapRenderer_,
         .contactShadowsRenderer = &contactShadowsRenderer_,
+        .visibilityBitmaskOcclusionRenderer = &visibilityBitmaskOcclusionRenderer_,
         .temporalSuperResolutionPass = &temporalSuperResolutionPass_,
         .filmicPostProcess = &filmicPostProcess_,
         .preparedFrame = &preparedFrame,
@@ -313,6 +316,7 @@ void PlanetSurfaceRenderer::finishSubmission(bool wasSubmitted) noexcept {
     dynamicVoxelRenderer_.finishSubmission(wasSubmitted);
     virtualShadowMapRenderer_.finishSubmission(wasSubmitted);
     visibilityBufferRenderer_.finishSubmission(wasSubmitted);
+    visibilityBitmaskOcclusionRenderer_.finishSubmission(wasSubmitted);
     temporalSuperResolutionPass_.finishSubmission(wasSubmitted);
     filmicPostProcess_.finishSubmission(wasSubmitted);
 }

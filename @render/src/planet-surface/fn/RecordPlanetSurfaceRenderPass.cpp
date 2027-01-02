@@ -1,7 +1,8 @@
-// Cohesive pass-recording unit (450 lines): sequences TSR/DRS frame planning, HDR target preparation, sky/atmosphere
+// Cohesive pass-recording unit (486 lines): sequences TSR/DRS frame planning, HDR target preparation, sky/atmosphere
 // lookup updates, horizon panorama slice updates, internal-resolution visibility/Hi-Z passes, Virtual Shadow Maps,
-// contact shadows/bent normals, deferred shading, sky, horizon panorama composite, translucent fluid, volumetric
-// plumes, native-resolution TSR resolve + RCAS sharpening, and filmic post-processing.
+// contact shadows/bent normals, Visibility Bitmask AO + micro-bounce, deferred shading, sky, horizon panorama
+// composite, translucent fluid, volumetric plumes, native-resolution TSR resolve + RCAS sharpening, and filmic
+// post-processing.
 #include "planet-surface/fn/RecordPlanetSurfaceRenderPass.hpp"
 
 #include "contact-shadows/service/ContactShadowsRenderer.hpp"
@@ -25,6 +26,7 @@
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
 #include "temporal-super-resolution/service/TemporalSuperResolutionPass.hpp"
 #include "virtual-shadow-maps/service/VirtualShadowMapRenderer.hpp"
+#include "visibility-bitmask-occlusion/service/VisibilityBitmaskOcclusionRenderer.hpp"
 #include "visibility-buffer/fn/BuildVisibilityCameraFrameUniforms.hpp"
 #include "visibility-buffer/service/VisibilityBufferRenderer.hpp"
 
@@ -316,7 +318,39 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         }
         contactShadowsActive = true;
     }
-    surfaceUniforms.regionalGeometry.x = contactShadowsActive ? 1U : 0U;
+
+    bool visibilityBitmaskOcclusionActive = false;
+    if (inputs.visibilityBitmaskOcclusionRenderer != nullptr) {
+        if (visibilityResolved && inputs.visibilityBufferRenderer != nullptr &&
+            options.enableVisibilityBitmaskOcclusion) {
+            const SurfaceFrameIdentity currentFrameIdentity = resolveTemporalSurfaceFrameIdentity(
+                inputs.sparseSignedDistanceRenderer, preparedFrame, surfaceUniforms);
+            const visibilityBitmaskOcclusion::VisibilityBitmaskOcclusionPassInputs bitmaskInputs{
+                .commandBuffer = inputs.commandBuffer,
+                .visibilityDepthBuffer = inputs.visibilityBufferRenderer->visibilityDepthBuffer(),
+                .resolvedSurfaceBuffer = inputs.visibilityBufferRenderer->resources().resolvedSurfaceBuffer,
+                .hierarchicalDepthPyramidTexture = inputs.visibilityBufferRenderer->hiZPyramidTexture(),
+                .hierarchicalDepthPyramidMipCount = inputs.visibilityBufferRenderer->hiZPyramidMipCount(),
+                .previousSceneColorTexture = useLinearHdrPipeline ? activeSceneColorTarget : nullptr,
+                .cameraFrameUniforms = &cameraFrameUniforms,
+                .currentViewProjection = surfaceUniforms.viewProjection,
+                .currentEyeProjectedMeters = glm::vec3(surfaceUniforms.eyeMetersAndRadius),
+                .currentCameraLookUnit = glm::normalize(glm::vec3(preparedFrame.explorerView.look)),
+                .currentCameraRightUnit = glm::normalize(glm::vec3(preparedFrame.explorerView.right)),
+                .frameIdentity = currentFrameIdentity,
+                .enableMicroBounce = useLinearHdrPipeline,
+                .enableTemporalRotation = useTemporalSuperResolution,
+            };
+            if (!inputs.visibilityBitmaskOcclusionRenderer->recordPass(bitmaskInputs)) {
+                return false;
+            }
+            visibilityBitmaskOcclusionActive = true;
+        } else {
+            inputs.visibilityBitmaskOcclusionRenderer->resetFrameInactive();
+        }
+    }
+    surfaceUniforms.regionalGeometry.x =
+        (contactShadowsActive ? 1U : 0U) | (visibilityBitmaskOcclusionActive ? 2U : 0U);
 
     const bool hasVolumetricPlumes = inputs.volumetricPlumeRenderer->uploadedInstanceCount() != 0U;
     SDL_GPUColorTargetInfo colorTargetInformation{
@@ -367,6 +401,8 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
                 .proceduralPbrTextureCache = inputs.proceduralPbrTextureCache,
                 .virtualShadowMapRenderer = inputs.virtualShadowMapRenderer,
                 .contactShadowsRenderer = contactShadowsActive ? inputs.contactShadowsRenderer : nullptr,
+                .visibilityBitmaskOcclusionRenderer =
+                    visibilityBitmaskOcclusionActive ? inputs.visibilityBitmaskOcclusionRenderer : nullptr,
             },
             useLinearHdrPipeline, useFastFroxelPipeline);
     }

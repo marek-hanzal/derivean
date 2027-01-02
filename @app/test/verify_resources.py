@@ -212,6 +212,8 @@ def collect_render_resources(root: Path) -> dict[str, Path]:
             "virtual-shadow-maps/RenderVirtualShadowPage.frag",
             "virtual-shadow-maps/RenderVirtualShadowPage.vert",
             "virtual-shadow-maps/VirtualShadowDepthOnly.frag",
+            "visibility-bitmask-occlusion/ComputeVisibilityBitmaskOcclusion.comp",
+            "visibility-bitmask-occlusion/FilterVisibilityBitmaskOcclusion.comp",
             "visibility-buffer/BuildHiZMultiMip.comp",
             "visibility-buffer/DeferredFullscreen.vert",
             "visibility-buffer/DeferredSurfaceShadingClay.frag",

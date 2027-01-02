@@ -84,7 +84,8 @@ float3 evaluateDielectricSolidSurfaceRadiance(
     float3 diffuseSkyAndBounceIrradianceRgb, float3 sunDirectionUnit, float3 directSolarIrradianceOverPiRgb,
     float3 moonDirectionUnit, float3 directMoonIrradianceOverPiRgb, SurfaceFlashlightLightSample flashlightSample,
     float cavityAmbientOcclusion = 1.0, float ambientOcclusionVisibility = 1.0, float directHeightMicroShadow = 1.0,
-    bool usePreResolvedRoughness = false, float vegetationVelvetWeight = 0.0, float metallic = 0.0
+    bool usePreResolvedRoughness = false, float vegetationVelvetWeight = 0.0, float metallic = 0.0,
+    float3 screenSpaceMicroBounceIrradianceRgb = float3(0.0, 0.0, 0.0)
 ) {
     const float baseRoughness = clamp(surfaceOpticalChannels.x, 0.08, 0.98);
     const float wetness = saturate(surfaceOpticalChannels.y);
@@ -186,9 +187,10 @@ float3 evaluateDielectricSolidSurfaceRadiance(
         saturate(vegetationVelvetWeight) * (1.0 - normalDotView) * horizonGrazing * 0.14 * specularOcclusion;
     const float3 occludedSkyIrradiance =
         diffuseSkyAndBounceIrradianceRgb * multiBounceAmbientOcclusion * snowAmbientTintRgb;
+    const float3 microBounceIrradiance = max(screenSpaceMicroBounceIrradianceRgb, float3(0.0, 0.0, 0.0));
     const float3 diffuseRadiance = (float3(1.0, 1.0, 1.0) - skySheenWeightRgb) * diffuseAlbedoRgb *
                                    (roughDiffuseRecovery + foliageVelvetBoost) *
-                                   (occludedSkyIrradiance + directDiffuseIrradiance);
+                                   (occludedSkyIrradiance + microBounceIrradiance + directDiffuseIrradiance);
     return diffuseRadiance + directSpecularRadiance + skySheenWeightRgb * skyReflectionRadiance;
 }
 
@@ -200,11 +202,12 @@ float3 evaluateClayGeometrySolidSurfaceRadiance(
     float3 geometricNormalUnit, float3 viewDirectionUnit, float3 diffuseSkyAndBounceIrradianceRgb,
     float3 sunDirectionUnit, float3 directSolarIrradianceOverPiRgb, float3 moonDirectionUnit,
     float3 directMoonIrradianceOverPiRgb, SurfaceFlashlightLightSample flashlightSample,
-    float ambientOcclusionVisibility
+    float ambientOcclusionVisibility, float3 screenSpaceMicroBounceIrradianceRgb = float3(0.0, 0.0, 0.0)
 ) {
     return evaluateDielectricSolidSurfaceRadiance(
         clayGeometryLinearAlbedoRgb, geometricNormalUnit, geometricNormalUnit, viewDirectionUnit,
         float4(clayGeometryDielectricRoughness, 0.0, 0.0, 0.0), 0.0, 0.0, diffuseSkyAndBounceIrradianceRgb,
         sunDirectionUnit, directSolarIrradianceOverPiRgb, moonDirectionUnit, directMoonIrradianceOverPiRgb,
-        flashlightSample, 1.0, saturate(ambientOcclusionVisibility), 1.0, true, 0.0, 0.0);
+        flashlightSample, 1.0, saturate(ambientOcclusionVisibility), 1.0, true, 0.0, 0.0,
+        screenSpaceMicroBounceIrradianceRgb);
 }

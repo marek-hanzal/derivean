@@ -1,6 +1,6 @@
-// Cohesive RAII orchestrator header (399 lines): owns all planetary surface sub-renderers (sky, horizon panorama,
+// Cohesive RAII orchestrator header (413 lines): owns all planetary surface sub-renderers (sky, horizon panorama,
 // clipmap, Visibility Buffer, Virtual Shadow Maps, Band A Sparse SDF, PBR cache, adaptive terrain, meshlets, fluid,
-// surfels, contact shadows, TSR/DRS, GPU-driven telemetry, and filmic post-processing).
+// surfels, contact shadows, visibility bitmask AO, TSR/DRS, GPU-driven telemetry, and filmic post-processing).
 #pragma once
 
 #include "adaptive-terrain/service/AdaptiveTerrainRenderer.hpp"
@@ -31,6 +31,7 @@
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "temporal-super-resolution/service/TemporalSuperResolutionPass.hpp"
 #include "virtual-shadow-maps/service/VirtualShadowMapRenderer.hpp"
+#include "visibility-bitmask-occlusion/service/VisibilityBitmaskOcclusionRenderer.hpp"
 #include "visibility-buffer/service/VisibilityBufferRenderer.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -218,6 +219,9 @@ class PlanetSurfaceRenderer {
         const horizonPanorama::HorizonPanoramaTelemetry horizonTelemetry =
             surfaceResourcesInitialized_ ? horizonPanoramaRenderer_.telemetry()
                                          : horizonPanorama::HorizonPanoramaTelemetry{};
+        const visibilityBitmaskOcclusion::VisibilityBitmaskOcclusionTelemetry bitmaskOcclusionTelemetry =
+            surfaceResourcesInitialized_ ? visibilityBitmaskOcclusionRenderer_.telemetry()
+                                         : visibilityBitmaskOcclusion::VisibilityBitmaskOcclusionTelemetry{};
         return PlanetSurfaceRendererTelemetry{
             .brickPoolUsedCount = 0U,
             .brickPoolCapacityCount = 0U,
@@ -230,6 +234,9 @@ class PlanetSurfaceRenderer {
             .horizonPanoramaCompositeMilliseconds = horizonTelemetry.horizonPanoramaCompositeMilliseconds,
             .horizonPanoramaCompletedSlices = horizonTelemetry.horizonPanoramaCompletedSlices,
             .horizonPanoramaActivePixelCount = horizonTelemetry.horizonPanoramaActivePixelCount,
+            .visibilityBitmaskOcclusionPassMilliseconds =
+                bitmaskOcclusionTelemetry.visibilityBitmaskOcclusionPassMilliseconds,
+            .visibilityBitmaskOcclusionEnabled = bitmaskOcclusionTelemetry.visibilityBitmaskOcclusionEnabled,
             .temporalSuperResolution = surfaceResourcesInitialized_
                                            ? temporalSuperResolutionPass_.telemetry()
                                            : temporalSuperResolution::TemporalSuperResolutionTelemetry{},
@@ -298,6 +305,7 @@ class PlanetSurfaceRenderer {
             .temporalSuperResolutionBytes = temporalSuperResolutionPass_.allocatedGpuBytes(),
             .filmicPostProcessBytes = filmicPostProcess_.allocatedGpuBytes(),
             .contactShadowsBytes = contactShadowsRenderer_.allocatedGpuBytes(),
+            .visibilityBitmaskOcclusionBytes = visibilityBitmaskOcclusionRenderer_.allocatedGpuBytes(),
             .surfaceLightingClipmapBytes = surfaceClipmap_.allocatedGpuBytes(),
             .planetSurfaceSkyBytes = skyRenderer_.allocatedGpuBytes(),
             .horizonPanoramaBytes = horizonPanoramaRenderer_.allocatedGpuBytes(),
@@ -341,6 +349,11 @@ class PlanetSurfaceRenderer {
         return contactShadowsRenderer_;
     }
 
+    [[nodiscard]] const visibilityBitmaskOcclusion::VisibilityBitmaskOcclusionRenderer&
+    visibilityBitmaskOcclusionRenderer() const noexcept {
+        return visibilityBitmaskOcclusionRenderer_;
+    }
+
     void setSurfaceLandingGeneration(std::uint64_t landingGeneration) noexcept {
         clockAndExposure_.currentLandingGeneration = landingGeneration;
     }
@@ -372,6 +385,7 @@ class PlanetSurfaceRenderer {
     horizonPanorama::HorizonPanoramaRenderer horizonPanoramaRenderer_{};
     filmicPostProcess::FilmicPostProcess filmicPostProcess_{};
     contactShadows::ContactShadowsRenderer contactShadowsRenderer_{};
+    visibilityBitmaskOcclusion::VisibilityBitmaskOcclusionRenderer visibilityBitmaskOcclusionRenderer_{};
     temporalSuperResolution::TemporalSuperResolutionPass temporalSuperResolutionPass_{};
     visibilityBuffer::VisibilityBufferRenderer visibilityBufferRenderer_{};
     virtualShadowMaps::VirtualShadowMapRenderer virtualShadowMapRenderer_{};

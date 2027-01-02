@@ -1,8 +1,8 @@
-// Cohesive Fullscreen Deferred Surface Shading Body (260 lines; shared across Clay, FastFroxel, and FullAnalytical
+// Cohesive Fullscreen Deferred Surface Shading Body (272 lines; shared across Clay, FastFroxel, and FullAnalytical
 // PSOs to keep lighting, exposure, and aerial perspective bit-consistent across visibility channels).
 // Evaluates PBR, triplanar microstructure, weathering, capillary wetness, Virtual Shadow Maps + clipmap/SDF/contact
-// shadows, bent-normal sky ambient, clipmap bounce, and froxel aerial perspective EXACTLY ONCE per visible opaque
-// pixel and exports reversed-Z depth.
+// shadows, Visibility Bitmask AO & 1-bounce micro-bounce, bent-normal sky ambient, clipmap bounce, and froxel aerial
+// perspective EXACTLY ONCE per visible opaque pixel and exports reversed-Z depth.
 #pragma once
 
 #include "contact-shadows/ContactShadowsCommon.slang"
@@ -20,19 +20,19 @@ ConstantBuffer<PlanetSurfaceUniforms> uniforms : register(b0, space3);
 ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms : register(b1, space3);
 ConstantBuffer<ProceduralPbrCacheUniforms> proceduralPbrCacheUniforms : register(b2, space3);
 ConstantBuffer<VirtualShadowMapUniforms> virtualShadowMapUniforms : register(b3, space3);
-ByteAddressBuffer visibilityDepthBuffer : register(t13, space2);
-ByteAddressBuffer resolvedSurfaceBuffer : register(t14, space2);
-ByteAddressBuffer sparseSdfGridStateBuffer : register(t15, space2);
-ByteAddressBuffer virtualShadowPageTableBuffer : register(t16, space2);
+ByteAddressBuffer visibilityDepthBuffer : register(t14, space2);
+ByteAddressBuffer resolvedSurfaceBuffer : register(t15, space2);
+ByteAddressBuffer sparseSdfGridStateBuffer : register(t16, space2);
+ByteAddressBuffer virtualShadowPageTableBuffer : register(t17, space2);
 #else
 [[vk::binding(0, 3)]] ConstantBuffer<PlanetSurfaceUniforms> uniforms;
 [[vk::binding(1, 3)]] ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms;
 [[vk::binding(2, 3)]] ConstantBuffer<ProceduralPbrCacheUniforms> proceduralPbrCacheUniforms;
 [[vk::binding(3, 3)]] ConstantBuffer<VirtualShadowMapUniforms> virtualShadowMapUniforms;
-[[vk::binding(13, 2)]] StructuredBuffer<uint> visibilityDepthBuffer;
-[[vk::binding(14, 2)]] StructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer;
-[[vk::binding(15, 2)]] StructuredBuffer<SparseSdfGridUniforms> sparseSdfGridStateBuffer;
-[[vk::binding(16, 2)]] StructuredBuffer<uint> virtualShadowPageTableBuffer;
+[[vk::binding(14, 2)]] StructuredBuffer<uint> visibilityDepthBuffer;
+[[vk::binding(15, 2)]] StructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer;
+[[vk::binding(16, 2)]] StructuredBuffer<SparseSdfGridUniforms> sparseSdfGridStateBuffer;
+[[vk::binding(17, 2)]] StructuredBuffer<uint> virtualShadowPageTableBuffer;
 #endif
 
 #ifndef DERIVEAN_DEFERRED_FAST_FROXEL_ONLY
@@ -47,7 +47,8 @@ ByteAddressBuffer virtualShadowPageTableBuffer : register(t16, space2);
 [[vk::binding(9, 2)]] Sampler2DArray proceduralPbrNormalRoughnessOcclusionArray : register(t9, space2) : register(s9, space2);
 [[vk::binding(10, 2)]] Sampler2D virtualShadowPhysicalAtlasTexture : register(t10, space2) : register(s10, space2);
 [[vk::binding(11, 2)]] Sampler2D contactShadowBentNormalTexture : register(t11, space2) : register(s11, space2);
-[[vk::binding(12, 2)]] Texture3D<uint> sparseSdfIndirectionClipmap : register(t12, space2);
+[[vk::binding(12, 2)]] Sampler2D visibilityBitmaskOcclusionTexture : register(t12, space2) : register(s12, space2);
+[[vk::binding(13, 2)]] Texture3D<uint> sparseSdfIndirectionClipmap : register(t13, space2);
 
 #ifndef DERIVEAN_DEFERRED_CLAY_ONLY
 #include "visibility-buffer/DeferredTerrainMatterShading.slang"
@@ -139,20 +140,29 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
     const float precomputedConeOcclusion =
         hasPackedConeLighting ? (1.0 - float((sample.word1.z >> 24u) & 0xFFu) * (1.0 / 255.0)) : 1.0;
     const float3 anchorPointMeters = surfaceOffsetFromEyeMeters + uniforms.eyeMetersAndRadius.xyz;
+    const float2 screenTextureCoordinate =
+        (float2(pixelCoordinate) + float2(0.5, 0.5)) / float2(max(input.targetDimensions, uint2(1u, 1u)));
     float screenSpaceContactShadow = 1.0;
     float screenSpaceSkyVisibility = 1.0;
     float3 bentAmbientNormalUnit = surfaceNormalUnit;
-    if (uniforms.regionalGeometry.x != 0u) {
-        const float2 contactCoordinate =
-            (float2(pixelCoordinate) + float2(0.5, 0.5)) / float2(max(input.targetDimensions, uint2(1u, 1u)));
-        const float4 packedContactAndBent = contactShadowBentNormalTexture.SampleLevel(contactCoordinate, 0.0);
+    if ((uniforms.regionalGeometry.x & 1u) != 0u) {
+        const float4 packedContactAndBent = contactShadowBentNormalTexture.SampleLevel(screenTextureCoordinate, 0.0);
         bentAmbientNormalUnit = decodeOctahedralNormalUnorm2(packedContactAndBent.xy);
         screenSpaceSkyVisibility = saturate(packedContactAndBent.z);
         screenSpaceContactShadow = saturate(packedContactAndBent.w);
     }
+    const bool visibilityBitmaskOcclusionActive = (uniforms.regionalGeometry.x & 2u) != 0u;
+    float visibilityBitmaskOcclusion = 1.0;
+    float3 visibilityBitmaskMicroBounceRgb = float3(0.0, 0.0, 0.0);
+    if (visibilityBitmaskOcclusionActive) {
+        const float4 packedBitmaskSample = visibilityBitmaskOcclusionTexture.SampleLevel(screenTextureCoordinate, 0.0);
+        visibilityBitmaskMicroBounceRgb = max(packedBitmaskSample.rgb, float3(0.0, 0.0, 0.0));
+        visibilityBitmaskOcclusion = saturate(packedBitmaskSample.a);
+    }
     const DeferredSurfaceLightingContext lighting = evaluateDeferredSurfaceLightingContext(
         uniforms, atmosphereLookupUniforms, virtualShadowMapUniforms, sparseSdfBandAActive, precomputedConeShadow,
         precomputedConeOcclusion, screenSpaceContactShadow, bentAmbientNormalUnit, screenSpaceSkyVisibility,
+        visibilityBitmaskOcclusionActive, visibilityBitmaskOcclusion, visibilityBitmaskMicroBounceRgb,
         atmosphereDirectTransmittanceTexture, virtualShadowPhysicalAtlasTexture, virtualShadowPageTableBuffer,
         channelIdentifier, isThreeDimensionalSurfel, isDynamicVoxel, isVegetationTuft, input.clipPosition.xy,
         anchorPointMeters, surfacePointMeters, surfaceOffsetFromEyeMeters, surfaceRadiusMeters, planetRadiusMeters,
@@ -173,7 +183,7 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
         reflectedRadiance = evaluateClayGeometrySolidSurfaceRadiance(
             surfaceNormalUnit, viewDirectionUnit, lighting.diffuseSkyAndBounceIrradiance, lighting.sunDirectionUnit,
             lighting.directSolarIrradianceOverPi, lighting.moonDirectionUnit, lighting.directMoonIrradianceOverPi,
-            lighting.flashlightSample, combinedIndirectOcclusion);
+            lighting.flashlightSample, combinedIndirectOcclusion, lighting.screenSpaceMicroBounceIrradiance);
         useDirectEmissionRadiance = true;
     }
 #ifndef DERIVEAN_DEFERRED_CLAY_ONLY
@@ -182,13 +192,13 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
             sample, surfaceNormalUnit, viewDirectionUnit, lighting.sunDirectionUnit,
             lighting.directSolarIrradianceOverPi, lighting.moonDirectionUnit, lighting.directMoonIrradianceOverPi,
             lighting.diffuseSkyAndBounceIrradiance, lighting.flashlightSample, lighting.ambientOcclusion,
-            resolvedEmissionTemperatureKelvin);
+            resolvedEmissionTemperatureKelvin, lighting.screenSpaceMicroBounceIrradiance);
     } else if (isDynamicVoxel) {
         reflectedRadiance = evaluateDeferredDynamicVoxelRadiance(
             sample, surfaceNormalUnit, viewDirectionUnit, lighting.sunDirectionUnit,
             lighting.directSolarIrradianceOverPi, lighting.moonDirectionUnit, lighting.directMoonIrradianceOverPi,
             lighting.lunarIrradianceScale, lighting.diffuseSkyAndBounceIrradiance, lighting.flashlightSample,
-            lighting.ambientOcclusion, directEmissionRadiance);
+            lighting.ambientOcclusion, directEmissionRadiance, lighting.screenSpaceMicroBounceIrradiance);
         useDirectEmissionRadiance = true;
 #ifndef DERIVEAN_DEFERRED_FAST_FROXEL_ONLY
     } else if (channelIdentifier == visibilityChannelOpaqueFluid) {
@@ -196,7 +206,8 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
             sample, uniforms, materialCoordinatesMeters, surfaceNormalUnit, viewDirectionUnit,
             lighting.sunDirectionUnit, lighting.directSolarIrradianceOverPi, lighting.moonDirectionUnit,
             lighting.directMoonIrradianceOverPi, lighting.diffuseSkyAndBounceIrradiance, lighting.flashlightSample,
-            eyeDistanceMeters, lighting.ambientOcclusion, resolvedEmissionTemperatureKelvin);
+            eyeDistanceMeters, lighting.ambientOcclusion, resolvedEmissionTemperatureKelvin,
+            lighting.screenSpaceMicroBounceIrradiance);
 #endif
     } else {
         const bool isBandBGpuMeshlet = channelIdentifier == visibilityChannelGpuTerrainMeshlet;
@@ -204,7 +215,8 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
             sample, uniforms, materialCoordinatesMeters, surfaceNormalUnit, radialUpUnit, viewDirectionUnit,
             lighting.sunDirectionUnit, lighting.directSolarIrradianceOverPi, lighting.moonDirectionUnit,
             lighting.directMoonIrradianceOverPi, lighting.diffuseSkyAndBounceIrradiance, lighting.flashlightSample,
-            eyeDistanceMeters, lighting.ambientOcclusion, isBandBGpuMeshlet, resolvedEmissionTemperatureKelvin);
+            eyeDistanceMeters, lighting.ambientOcclusion, isBandBGpuMeshlet, resolvedEmissionTemperatureKelvin,
+            lighting.screenSpaceMicroBounceIrradiance);
     }
 #endif
 

@@ -52,6 +52,7 @@ constexpr GpuContractSuite suites[]{
     {"filmic-post-process", "filmicPostProcess", runDeviceContract<verifyFilmicPostProcessGpu>},
     {"temporal-super-resolution", "temporalSuperResolution", runDeviceContract<verifyTemporalSuperResolutionGpu>},
     {"pipeline-cache-prewarm", "pipelineCachePrewarm", runDeviceContract<verifyPipelineCacheAndPrewarmGpu>},
+    {"visibility-bitmask-ao", "visibilityBitmaskOcclusion", runDeviceContract<verifyVisibilityBitmaskOcclusionGpu>},
 };
 
 } // namespace

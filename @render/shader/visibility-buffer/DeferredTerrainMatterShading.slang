@@ -1,4 +1,4 @@
-// Cohesive deferred solid-matter terrain PBR shading helper (253 lines): hardware-mipmapped 8x-anisotropic Toksvig
+// Cohesive deferred solid-matter terrain PBR shading helper (254 lines): hardware-mipmapped 8x-anisotropic Toksvig
 // tiles from ProceduralPbrTextureCache with crevice-first Height-Blend, Rest Areas detail modulation, porosity wetness,
 // uniform 28-class metallic/dielectric response, and analytical fallback when cache slots are unbaked.
 #pragma once
@@ -206,7 +206,8 @@ float3 evaluateDeferredTerrainMatterRadiance(
     float3 surfaceNormalUnit, float3 radialUpUnit, float3 viewDirectionUnit, float3 sunDirectionUnit,
     float3 directSolarIrradianceOverPi, float3 moonDirectionUnit, float3 directMoonIrradianceOverPi,
     float3 diffuseSkyAndBounceIrradiance, SurfaceFlashlightLightSample flashlightSample, float eyeDistanceMeters,
-    float ambientOcclusion, bool applyBandBSteepWallRelief, out float emissionTemperatureKelvinOut
+    float ambientOcclusion, bool applyBandBSteepWallRelief, out float emissionTemperatureKelvinOut,
+    float3 screenSpaceMicroBounceIrradianceRgb = float3(0.0, 0.0, 0.0)
 ) {
     ResolvedTerrainMatterInputs terrainInputs =
         unpackResolvedTerrainMatterInputs(sample, materialCoordinatesMeters, surfaceNormalUnit, radialUpUnit);
@@ -249,5 +250,5 @@ float3 evaluateDeferredTerrainMatterRadiance(
         matterShading.snowCrystalSparkle, diffuseSkyAndBounceIrradiance, sunDirectionUnit, directSolarIrradianceOverPi,
         moonDirectionUnit, directMoonIrradianceOverPi, flashlightSample, resolvedCavityAmbientOcclusion,
         combinedIndirectOcclusion, resolvedDirectHeightMicroShadow, true, matterShading.vegetationVelvetWeight,
-        matterShading.metallic);
+        matterShading.metallic, screenSpaceMicroBounceIrradianceRgb);
 }

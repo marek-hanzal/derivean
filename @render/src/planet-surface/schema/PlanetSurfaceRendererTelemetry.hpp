@@ -18,6 +18,8 @@ struct PlanetSurfaceRendererTelemetry {
     double horizonPanoramaCompositeMilliseconds = 0.0;
     std::uint32_t horizonPanoramaCompletedSlices = 0U;
     std::uint32_t horizonPanoramaActivePixelCount = 0U;
+    double visibilityBitmaskOcclusionPassMilliseconds = 0.0;
+    bool visibilityBitmaskOcclusionEnabled = false;
     temporalSuperResolution::TemporalSuperResolutionTelemetry temporalSuperResolution{};
 };
 

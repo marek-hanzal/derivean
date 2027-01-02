@@ -13,6 +13,7 @@ struct DeferredSurfaceLightingContext {
     float3 moonDirectionUnit;
     float3 directMoonIrradianceOverPi;
     float3 diffuseSkyAndBounceIrradiance;
+    float3 screenSpaceMicroBounceIrradiance;
     SurfaceFlashlightLightSample flashlightSample;
     float ambientOcclusion;
     float lunarIrradianceScale;
@@ -24,6 +25,7 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
     VirtualShadowMapUniforms virtualShadowMapUniforms, bool sparseSdfBandAActive,
     float precomputedSparseSdfConeShadow, float precomputedSparseSdfConeOcclusion,
     float screenSpaceContactShadow, float3 bentAmbientNormalUnit, float screenSpaceSkyVisibility,
+    bool visibilityBitmaskOcclusionActive, float visibilityBitmaskOcclusion, float3 visibilityBitmaskMicroBounceRgb,
     Sampler2D atmosphereDirectTransmittanceTexture, Sampler2D virtualShadowPhysicalAtlasTexture,
     VirtualShadowPageTableReadBuffer virtualShadowPageTableBuffer, uint channelIdentifier,
     bool isThreeDimensionalSurfel, bool isDynamicVoxel, bool isVegetationTuft, float2 screenPositionPixels,
@@ -192,7 +194,10 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
 #endif
 
     const float baseAmbientOcclusion = sparseSdfConeActive ? precomputedSparseSdfConeOcclusion : 1.0;
-    const float ambientOcclusion = min(baseAmbientOcclusion, lerp(0.35, 1.0, screenSpaceSkyVisibility));
+    const float screenSpaceAmbientOcclusion = visibilityBitmaskOcclusionActive
+        ? lerp(0.22, 1.0, saturate(visibilityBitmaskOcclusion))
+        : lerp(0.35, 1.0, screenSpaceSkyVisibility);
+    const float ambientOcclusion = min(baseAmbientOcclusion, screenSpaceAmbientOcclusion);
 
     DeferredSurfaceLightingContext context;
     context.sunDirectionUnit = sunDirectionUnit;
@@ -202,6 +207,9 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
     context.directMoonIrradianceOverPi = directMoonIrradianceOverPi;
     context.diffuseSkyAndBounceIrradiance =
         float3(baseAmbientIrradiance + daylightSkyDomeIrradiance) + atmosphericSkyDomeBoost + unifiedBounceIrradiance;
+    context.screenSpaceMicroBounceIrradiance = visibilityBitmaskOcclusionActive
+        ? max(visibilityBitmaskMicroBounceRgb, float3(0.0, 0.0, 0.0))
+        : float3(0.0, 0.0, 0.0);
     context.flashlightSample = evaluateSurfaceFlashlightLightSample(
         surfaceOffsetFromEyeMeters, uniforms.flashlightOriginOffsetAndRangeMeters, uniforms.flashlightDirectionAndPower,
         uniforms.flashlightConeAndReferenceDistance);

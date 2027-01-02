@@ -35,6 +35,7 @@ bool verifyVirtualShadowMapsGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyFilmicPostProcessGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyTemporalSuperResolutionGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyPipelineCacheAndPrewarmGpu(render::device::GraphicsDevice& graphicsDevice);
+bool verifyVisibilityBitmaskOcclusionGpu(render::device::GraphicsDevice& graphicsDevice);
 bool runTerrainVisualAuditGpu(render::device::GraphicsDevice& graphicsDevice);
 bool runTerrainFoundationAuditGpu(render::device::GraphicsDevice& graphicsDevice);
 bool runTerrainArchetypeShowcaseGpu(render::device::GraphicsDevice& graphicsDevice);
