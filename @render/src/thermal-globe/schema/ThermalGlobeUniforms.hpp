@@ -37,6 +37,6 @@ struct alignas(16) ThermalGlobeUniforms {
     glm::vec4 tileAtlasDatumAndElevationBounds{0.0f, -10000.0f, 10000.0f, 0.0f};
 };
 
-static_assert(sizeof(ThermalGlobeUniforms) == 1184U);
+static_assert(sizeof(ThermalGlobeUniforms) == 1216U);
 
 } // namespace derivean::render::world

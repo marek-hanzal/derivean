@@ -1,6 +1,10 @@
+// Cohesive headless GPU solar-optics and eclipse verification entry point (255 lines): exercises display-scale
+// geometry, photosphere/glare/corona continuity, computed/deluxe sky probes, Blood Moon umbra, and solar eclipses.
+#include "BloodMoonGpuProbes.hpp"
 #include "ComputedAstronomySkyProbes.hpp"
 #include "DeluxeAstronomySkyProbes.hpp"
 #include "GpuContractTests.hpp"
+#include "SolarEclipsePhenomenaGpuProbes.hpp"
 #include "SolarOpticsCapture.hpp"
 #include "SolarOpticsSampling.hpp"
 
@@ -222,12 +226,17 @@ bool verifySolarOptics(render::device::GraphicsDevice&) {
                     headless, pipeline, skyTextures, storageBuffers, fullSunLayout, captureDirectory);
                 const bool deluxeAstronomyPassed = verifyDeluxeAstronomySkyAndFrameBudget(
                     headless, pipeline, skyTextures, storageBuffers, fullSunLayout, fullSunSky, captureDirectory);
+                const bool bloodMoonPassed = verifyBloodMoonGpuProbes(headless, pipeline, skyTextures, storageBuffers,
+                                                                      fullSunSky, captureDirectory);
+                const bool solarEclipsePhenomenaPassed = verifySolarEclipsePhenomenaGpuProbes(
+                    headless, pipeline, skyTextures, storageBuffers, fullSunSky, captureDirectory);
 
                 passed = (fullCore.luminance > 235.0) && (fullInnerAureole.luminance > 75.0) &&
                          (fullInnerAureole.red > fullInnerAureole.blue + 15.0) && (fullWideGlare > 15.0) &&
                          (std::abs(fullFarOuterGlare) < 1.0) && (totalityCore.luminance < 15.0) &&
                          (std::abs(totalityWideGlare) < 1.0) && (coronaLift > 25.0) && partialFiftyPassed &&
-                         partialNinetyPassed && computedAstronomyPassed && deluxeAstronomyPassed;
+                         partialNinetyPassed && computedAstronomyPassed && deluxeAstronomyPassed && bloodMoonPassed &&
+                         solarEclipsePhenomenaPassed;
 
                 if (passed && captureDirectory && *captureDirectory != '\0') {
                     captureSolarOpticsProofImages(headless, pipeline, skyTextures, storageBuffers, fullSunLayout,

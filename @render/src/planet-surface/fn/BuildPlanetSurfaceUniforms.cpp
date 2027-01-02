@@ -1,6 +1,7 @@
 #include "planet-surface/fn/BuildPlanetSurfaceUniforms.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
+#include "eclipse-light/fn/ComputePlanetaryUmbralRefraction.hpp"
 #include "planet-surface/fn/EvaluateLunarIllumination.hpp"
 #include "planet-surface/fn/SurfaceFlashlightSettings.hpp"
 #include "surface-chart/constant/SurfaceChartResolution.hpp"
@@ -151,6 +152,12 @@ PlanetSurfaceSkyUniforms buildPlanetSurfaceSkyUniforms(
         safeRadiusMeters + minimumTerrainElevationMeters - (relief != nullptr ? 250.0 : 0.0), 1.0, safeRadiusMeters);
     const LocalLunarIlluminationState lunarIllumination =
         evaluateLocalLunarIllumination(skyLayout, explorer, options.surfaceAtmosphericPressureScale);
+    const AtmosphericOpticalUniforms resolvedOptics =
+        resolveAtmosphericOpticalUniforms(options.surfaceAtmosphericPressureScale, options.atmosphericOptics);
+    SpaceSkyLayout resolvedSkyLayout = skyLayout;
+    resolvedSkyLayout.planetaryUmbralRefraction = computePlanetaryUmbralRefraction(
+        static_cast<double>(options.surfaceAtmosphericPressureScale),
+        static_cast<double>(options.atmosphericScaleHeightMeters), safeRadiusMeters, resolvedOptics);
     return PlanetSurfaceSkyUniforms{
         .worldLookAndExposure = {glm::vec3(engine::surfaceExplorer::surfaceDirectionToWorld(explorer, view.look)),
                                  cameraExposureScale},
@@ -164,9 +171,8 @@ PlanetSurfaceSkyUniforms buildPlanetSurfaceSkyUniforms(
                                    static_cast<float>(minimumSurfaceOccluderRadiusMeters)},
         .atmosphericShellParameters = {options.surfaceAtmosphericPressureScale, options.atmosphericScaleHeightMeters,
                                        static_cast<float>(radiusMeters), 0.0f},
-        .layout = skyLayout,
-        .atmosphericOptics =
-            resolveAtmosphericOpticalUniforms(options.surfaceAtmosphericPressureScale, options.atmosphericOptics),
+        .layout = resolvedSkyLayout,
+        .atmosphericOptics = resolvedOptics,
     };
 }
 

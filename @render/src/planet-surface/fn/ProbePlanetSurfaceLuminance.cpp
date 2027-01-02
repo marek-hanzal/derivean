@@ -1,5 +1,6 @@
 #include "planet-surface/fn/ProbePlanetSurfaceLuminance.hpp"
 
+#include "eclipse-light/fn/EvaluateSolarDiscVisibility.hpp"
 #include "math/fn/Smoothstep.hpp"
 #include "planet-surface/fn/PackSurfaceAlbedo.hpp"
 #include "planet-surface/fn/SampleExposureGroundSurface.hpp"
@@ -41,6 +42,13 @@ SurfaceExposureAtmosphereProbe evaluateSurfaceExposureAtmosphereProbe(
     double atmosphericDirectSunTransmission = 1.0;
     double atmosphericDiffuseSkyIrradiance = 0.0;
     float maximumCameraExposureScale = nominalCameraExposureScale;
+    const double safePlanetRadiusMeters = std::max(planetRadiusMeters, 1.0);
+    const glm::dvec3 nadirPointInPlanetRadii =
+        nadirWorldDirection * ((planetRadiusMeters + referenceGroundElevationMeters) / safePlanetRadiusMeters);
+    const double solarEclipseVisibility =
+        skyLayout.solarDiscAndEclipseModes.w > 0.5f
+            ? evaluatePlanetPointSolarEclipseVisibility(nadirPointInPlanetRadii, skyLayout.eclipseGeometry)
+            : 1.0;
     if (options.surfaceAtmosphericPressureScale > 0.0f) {
         const auto resolvedOptics =
             resolveAtmosphericOpticalUniforms(options.surfaceAtmosphericPressureScale, options.atmosphericOptics);
@@ -69,8 +77,9 @@ SurfaceExposureAtmosphereProbe evaluateSurfaceExposureAtmosphereProbe(
             planetRadiusMeters, safeScaleHeightMeters, options.surfaceAtmosphericPressureScale, solarRadiusRadians,
             resolvedOptics);
         const double cloudMeanTransmission = 1.0 - 0.55 * static_cast<double>(cloudCoverage);
-        atmosphericDirectSunTransmission = std::clamp(
-            computeRec709LinearLuminance(glm::vec3(directSunRedGreenBlue)) * cloudMeanTransmission, 0.0, 1.0);
+        atmosphericDirectSunTransmission = std::clamp(computeRec709LinearLuminance(glm::vec3(directSunRedGreenBlue)) *
+                                                          cloudMeanTransmission * solarEclipseVisibility,
+                                                      0.0, 1.0);
         const glm::vec3 transportOpticalDepth =
             rayleigh + mie * (1.0f - mieAsymmetry) + glm::vec3{groundFogVerticalOpticalDepth * (1.0f - mieAsymmetry)};
         const double meanTransport =
@@ -82,7 +91,8 @@ SurfaceExposureAtmosphereProbe evaluateSurfaceExposureAtmosphereProbe(
         const double skyIrradianceBoost =
             std::max(0.0, static_cast<double>(resolvedOptics.absorptionOpticalDepthAndSkyIrradianceBoost.w));
         atmosphericDiffuseSkyIrradiance = static_cast<double>(multiScatterWeight) * skyIrradianceBoost *
-                                          twoStreamTransmission * (0.18 + 0.55 * nadirSunCosine) * solarIrradianceScale;
+                                          twoStreamTransmission * (0.18 + 0.55 * nadirSunCosine) *
+                                          solarIrradianceScale * solarEclipseVisibility;
 
         const glm::vec3 singleScatterAlbedo = (rayleigh + mie + groundFogAlbedo * groundFogVerticalOpticalDepth) /
                                               glm::max(extinction, glm::vec3{1.0e-6f});
@@ -90,7 +100,8 @@ SurfaceExposureAtmosphereProbe evaluateSurfaceExposureAtmosphereProbe(
                                        static_cast<double>(extinction.z)) /
                                       3.0;
         const double skyScatteringOpacity = 1.0 - std::exp(-meanExtinction);
-        const double diffuseSolarVisibility = simulation::math::evaluateSmoothStep(-0.18, 0.28, signedNadirSunCosine);
+        const double diffuseSolarVisibility =
+            simulation::math::evaluateSmoothStep(-0.18, 0.28, signedNadirSunCosine) * solarEclipseVisibility;
         const glm::vec3 multiScatterTint =
             glm::max(glm::vec3(resolvedOptics.multiScatterTintAndSurfaceSunTransmittance), glm::vec3{0.0f});
         constexpr double referenceSolarIrradianceOverPi = 1.15;
@@ -108,7 +119,7 @@ SurfaceExposureAtmosphereProbe evaluateSurfaceExposureAtmosphereProbe(
         const double sunlitOvercastWeight =
             simulation::math::evaluateSmoothStep(0.35, 0.92, static_cast<double>(multiScatterWeight)) *
             simulation::math::evaluateSmoothStep(-0.04, 0.18, signedNadirSunCosine) *
-            simulation::math::evaluateSmoothStep(0.0, 0.10, solarIrradianceScale);
+            simulation::math::evaluateSmoothStep(0.0, 0.10, solarIrradianceScale) * solarEclipseVisibility;
         maximumCameraExposureScale =
             static_cast<float>(static_cast<double>(nominalCameraExposureScale) +
                                sunlitOvercastWeight * (static_cast<double>(maximumOvercastDaylightCameraExposureScale) -
@@ -120,6 +131,8 @@ SurfaceExposureAtmosphereProbe evaluateSurfaceExposureAtmosphereProbe(
             atmosphericSkyThermalLuminance =
                 0.45 * skyScatteringOpacity * computeRec709LinearLuminance(lowerThermalRadiance * singleScatterAlbedo);
         }
+    } else {
+        atmosphericDirectSunTransmission = solarEclipseVisibility;
     }
 
     return SurfaceExposureAtmosphereProbe{

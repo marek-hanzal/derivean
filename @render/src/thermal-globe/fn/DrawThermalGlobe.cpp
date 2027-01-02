@@ -4,6 +4,7 @@
 #include "camera/fn/OrbitalGlobeConstants.hpp"
 #include "camera/fn/OrbitalOrientationOperations.hpp"
 #include "device/fn/GpuCommandCounters.hpp"
+#include "eclipse-light/fn/ComputePlanetaryUmbralRefraction.hpp"
 #include "globe-axis/fn/ProjectGlobeAxis.hpp"
 #include "globe-tiles/fn/BuildGlobeTileSelectionRequest.hpp"
 #include "surface-location-marker/fn/ProjectFlatSurfaceMarker.hpp"
@@ -120,6 +121,17 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
         clampedCamera.orbitalDaylightEnabled, diagnosticOverlayActive);
     const bool tileAtlasReady = hasPlanet && storageBuffers.isTileAtlasReady();
 
+    const AtmosphericOpticalUniforms resolvedOrbitalOptics =
+        hasPlanet ? resolveAtmosphericOpticalUniforms(static_cast<float>(regionalMap->surfaceAtmosphericPressureScale),
+                                                      regionalMap->atmosphericOptics)
+                  : AtmosphericOpticalUniforms{};
+    SpaceSkyLayout resolvedSpaceSky = spaceSky;
+    if (hasPlanet) {
+        resolvedSpaceSky.planetaryUmbralRefraction = computePlanetaryUmbralRefraction(
+            regionalMap->surfaceAtmosphericPressureScale, regionalMap->atmosphericScaleHeightMeters, planetRadiusMeters,
+            resolvedOrbitalOptics);
+    }
+
     ThermalGlobeUniforms uniforms{
         .inverseViewProjection = inverseViewProjection,
         .cameraPositionAndRadius = {observer, globeRadius},
@@ -129,7 +141,7 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
         .mapScaleAndVisibility = {mapScale.x, mapScale.y,
                                   (hasPlanet && clampedCamera.orbitalFlatMapEnabled) ? 1.0f : 0.0f,
                                   clampedCamera.orbitalDaylightEnabled ? 1.0f : 0.0f},
-        .spaceSky = spaceSky,
+        .spaceSky = resolvedSpaceSky,
         .regionalMapOptionsAndMetersPerOrbitalUnit = {0.0f, 0.0f, 0.0f, metersPerOrbitalUnit},
         .atmosphericShellParameters = {hasPlanet ? static_cast<float>(regionalMap->surfaceAtmosphericPressureScale)
                                                  : 0.0f,
@@ -138,10 +150,7 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
                                        static_cast<float>(planetRadiusMeters), cameraExposureScale},
         .outputModeAndPadding = {outputLinearHdr ? 1U : 0U, isElevationLayer ? 1U : 0U, tileAtlasReady ? 1U : 0U,
                                  showContours ? 1U : 0U},
-        .atmosphericOptics = hasPlanet ? resolveAtmosphericOpticalUniforms(
-                                             static_cast<float>(regionalMap->surfaceAtmosphericPressureScale),
-                                             regionalMap->atmosphericOptics)
-                                       : AtmosphericOpticalUniforms{},
+        .atmosphericOptics = resolvedOrbitalOptics,
         .cameraRightAndAspect = {glm::vec3(orbitalBasis.rightDirection), viewportAspectRatio},
         .cameraUpAndTangentHalfFieldOfView = {glm::vec3(orbitalBasis.upDirection),
                                               static_cast<float>(tangentHalfFieldOfView)},

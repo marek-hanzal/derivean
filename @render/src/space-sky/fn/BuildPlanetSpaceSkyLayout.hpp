@@ -2,6 +2,7 @@
 
 #include "astronomy/schema/PlanetEarthshineState.hpp"
 #include "space-sky/schema/SpaceSkyLayout.hpp"
+#include "world/schema/PlanetAtmosphericRenderingState.hpp"
 
 namespace derivean::simulation::astronomy {
 struct PlanetSkyAstronomyState;
@@ -17,6 +18,7 @@ namespace derivean::render::world {
     const ::derivean::simulation::astronomy::LunarObservation& moon,
     const ::derivean::simulation::astronomy::SolarDiscOccultation& solar,
     ::derivean::simulation::astronomy::LunarEclipseKind lunarEclipse, double planetRadiusMeters,
-    const ::derivean::simulation::astronomy::PlanetEarthshineState& planetEarthshine = {}) noexcept;
+    const ::derivean::simulation::astronomy::PlanetEarthshineState& planetEarthshine = {},
+    const PlanetAtmosphericRenderingState& planetAtmosphere = {}) noexcept;
 
 } // namespace derivean::render::world

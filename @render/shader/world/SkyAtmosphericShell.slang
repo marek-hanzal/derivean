@@ -65,7 +65,9 @@ float3 evaluateAtmosphericShellRadiance(
         highAltitudeBlend
     );
     const int baseSampleCount = 8 + int(clamp(floor((observerAltitudeMeters - 1000.0) / 1000.0), 0.0, 8.0));
-    int sampleCount = baseSampleCount;
+    // During an active solar eclipse, refine sky-ray quadrature to cleanly resolve the lunar umbra exit boundary
+    // (~80-350 km along horizon rays) and eliminate banding across the 360-degree orange eclipse horizon ring.
+    int sampleCount = (enableLunarEclipse && visibleSurfaceDistanceMeters < 0.0) ? max(baseSampleCount, 20) : baseSampleCount;
     if (visibleSurfaceDistanceMeters >= 0.0) {
         const float segmentLengthMeters = max(0.0, endMeters - startMeters);
         const float lowestRayMeters = clamp(0.0, startMeters, endMeters);

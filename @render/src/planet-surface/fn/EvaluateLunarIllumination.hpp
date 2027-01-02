@@ -1,5 +1,6 @@
 #pragma once
 
+#include "eclipse-light/fn/EvaluateSolarDiscVisibility.hpp"
 #include "lunar-orbit/constant/LunarOrbitReference.hpp"
 #include "math/fn/Smoothstep.hpp"
 #include "space-sky/schema/SpaceSkyLayout.hpp"
@@ -19,16 +20,6 @@ struct LocalLunarIlluminationState {
     float solarDiscVisibilityFraction = 1.0f;
     float eclipseUmbraDepth = 0.0f;
 };
-
-namespace detail {
-
-[[nodiscard]] inline double evaluateCircularSegmentArea(double radius, double chordOffset) noexcept {
-    const double cosineHalfAngle = std::clamp(chordOffset / radius, -1.0, 1.0);
-    const double halfAngle = std::acos(cosineHalfAngle);
-    return radius * radius * (halfAngle - std::sin(halfAngle) * cosineHalfAngle);
-}
-
-} // namespace detail
 
 // Evaluates the continuous unoccluded solar-disc visibility fraction [0.0, 1.0] at the Moon's center from
 // SpaceSkyLayout.eclipseGeometry, matching EvaluateSpaceSky.slang / SolarDiscVisibility.slang across penumbral,
@@ -53,38 +44,10 @@ namespace detail {
     };
     const glm::dvec3 vectorToSun = sunCenterInPlanetRadii - moonCenterInPlanetRadii;
     const glm::dvec3 vectorToPlanet = -moonCenterInPlanetRadii;
-    const double sunDistance = glm::length(vectorToSun);
-    const double planetDistance = glm::length(vectorToPlanet);
-    if (!(sunDistance > sunRadiusInPlanetRadii) || !(planetDistance > 1.0)) {
+    if (!(glm::length(vectorToSun) > sunRadiusInPlanetRadii) || !(glm::length(vectorToPlanet) > 1.0)) {
         return 0.0;
     }
-    if (planetDistance >= sunDistance || glm::dot(vectorToSun, vectorToPlanet) <= 0.0) {
-        return 1.0;
-    }
-
-    const glm::dvec3 solarDirectionUnit = vectorToSun / sunDistance;
-    const glm::dvec3 planetDirectionUnit = vectorToPlanet / planetDistance;
-    const double solarAngularRadiusRadians = std::asin(std::clamp(sunRadiusInPlanetRadii / sunDistance, 0.0, 1.0));
-    const double planetAngularRadiusRadians = std::asin(std::clamp(1.0 / planetDistance, 0.0, 1.0));
-    const double separationRadians = std::atan2(glm::length(glm::cross(solarDirectionUnit, planetDirectionUnit)),
-                                                glm::dot(solarDirectionUnit, planetDirectionUnit));
-    if (separationRadians >= solarAngularRadiusRadians + planetAngularRadiusRadians) {
-        return 1.0;
-    }
-    if (planetAngularRadiusRadians >= separationRadians + solarAngularRadiusRadians) {
-        return 0.0;
-    }
-    const double scaledPlanetRadius = planetAngularRadiusRadians / solarAngularRadiusRadians;
-    if (solarAngularRadiusRadians >= separationRadians + planetAngularRadiusRadians) {
-        return std::clamp(1.0 - scaledPlanetRadius * scaledPlanetRadius, 0.0, 1.0);
-    }
-    const double scaledSeparation = separationRadians / solarAngularRadiusRadians;
-    const double solarChordOffset =
-        0.5 * (scaledSeparation + (1.0 - scaledPlanetRadius * scaledPlanetRadius) / scaledSeparation);
-    const double overlapArea =
-        detail::evaluateCircularSegmentArea(1.0, solarChordOffset) +
-        detail::evaluateCircularSegmentArea(scaledPlanetRadius, scaledSeparation - solarChordOffset);
-    return std::clamp(1.0 - overlapArea / std::numbers::pi, 0.0, 1.0);
+    return evaluateVisibleSolarDiscFractionDouble(vectorToSun, sunRadiusInPlanetRadii, vectorToPlanet, 1.0);
 }
 
 // Computes local Moon unit direction (east, up, south), dark-adapted lunar irradiance scale, continuous solar-disc

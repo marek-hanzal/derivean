@@ -1,6 +1,7 @@
 #pragma once
 
 #include "eclipse-light/schema/EclipseGeometry.hpp"
+#include "eclipse-light/schema/PlanetaryUmbralRefraction.hpp"
 #include "space-sky/schema/SolarOpticsLayout.hpp"
 #include "space-sky/schema/SolarSystemSkyLayout.hpp"
 
@@ -23,14 +24,16 @@ struct alignas(16) SpaceSkyLayout {
     EclipseGeometry eclipseGeometry{};
     glm::vec4 solarDiscAndEclipseModes{}; // Sine of solar angular radius, total occultation, lunar eclipse, planet
                                           // shadow possible.
+    PlanetaryUmbralRefraction planetaryUmbralRefraction{};
     SolarOpticsLayout solarOptics{};
     SolarSystemSkyLayout solarSystem{};
 };
 
-static_assert(sizeof(SpaceSkyLayout) == 608U);
+static_assert(sizeof(SpaceSkyLayout) == 640U);
 static_assert(offsetof(SpaceSkyLayout, moonEarthshineColorAndStrength) == 80U);
 static_assert(offsetof(SpaceSkyLayout, galacticAxisCenter) == 96U);
-static_assert(offsetof(SpaceSkyLayout, solarOptics) == 192U);
-static_assert(offsetof(SpaceSkyLayout, solarSystem) == 256U);
+static_assert(offsetof(SpaceSkyLayout, planetaryUmbralRefraction) == 192U);
+static_assert(offsetof(SpaceSkyLayout, solarOptics) == 224U);
+static_assert(offsetof(SpaceSkyLayout, solarSystem) == 288U);
 
 } // namespace derivean::render::world

@@ -234,7 +234,7 @@ render::world::SpaceSkyLayout SandboxWorldController::buildSpaceSkyLayout() cons
         astronomySeed);
     return render::world::buildPlanetSpaceSkyLayout(skyObservation.sky, skyObservation.moonObservation,
                                                     skyObservation.solarEclipse, skyObservation.lunarEclipse,
-                                                    radiusMeters, earthshineState);
+                                                    radiusMeters, earthshineState, atmosphericRendering_);
 }
 
 std::optional<engine::surfaceThermalCycle::SurfaceThermalCycleContext> SandboxWorldController::

@@ -5,6 +5,7 @@
 #include "astronomy/schema/PlanetSkyAstronomyState.hpp"
 #include "astronomy/solar/constant/NominalSolarRadius.hpp"
 #include "chronology/constant/JulianTime.hpp"
+#include "eclipse-light/fn/ComputePlanetaryUmbralRefraction.hpp"
 #include "lighting/fn/AtmosphericOpticalDepth.hpp"
 #include "lunar-eclipse/schema/LunarEclipseKind.hpp"
 #include "lunar-observation/schema/LunarObservation.hpp"
@@ -27,7 +28,8 @@ SpaceSkyLayout buildPlanetSpaceSkyLayout(
     const ::derivean::simulation::astronomy::LunarObservation& moon,
     const ::derivean::simulation::astronomy::SolarDiscOccultation& solar,
     ::derivean::simulation::astronomy::LunarEclipseKind lunarEclipse, double planetRadiusMeters,
-    const ::derivean::simulation::astronomy::PlanetEarthshineState& planetEarthshine) noexcept {
+    const ::derivean::simulation::astronomy::PlanetEarthshineState& planetEarthshine,
+    const PlanetAtmosphericRenderingState& planetAtmosphere) noexcept {
     using namespace ::derivean::simulation::astronomy;
     using namespace ::derivean::simulation::math;
     const auto& astronomy = sky.planet;
@@ -125,6 +127,9 @@ SpaceSkyLayout buildPlanetSpaceSkyLayout(
     const LunarEarthshineState earthshine =
         evaluateLunarEarthshine(moonPosition, sunPosition, planetRadiusMeters, computeVectorLength(moonPosition),
                                 irradianceScale, planetEarthshine);
+    const PlanetaryUmbralRefraction planetaryUmbralRefraction = computePlanetaryUmbralRefraction(
+        planetAtmosphere.surfaceAtmosphericPressureScale, planetAtmosphere.atmosphericScaleHeightMeters,
+        planetRadiusMeters, planetAtmosphere.atmosphericOptics);
     const double geologicalAgeYears =
         astronomy.geologicalAgeSeconds / ::derivean::simulation::chronology::secondsPerJulianYear;
     // IAU Galactic axis directions in J2000, from the original DeRivean sky (see credits).
@@ -149,6 +154,7 @@ SpaceSkyLayout buildPlanetSpaceSkyLayout(
                                      displayedTotalOccultation ? 1.0f : 0.0f,
                                      lunarEclipse == LunarEclipseKind::None ? 0.0f : 1.0f,
                                      planetShadowPossible ? 1.0f : 0.0f},
+        .planetaryUmbralRefraction = planetaryUmbralRefraction,
         .solarOptics = solarOptics,
         .solarSystem = buildSolarSystemSkyLayout(sky.solarSystem, irradianceScale, geologicalAgeYears),
     };

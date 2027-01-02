@@ -146,30 +146,6 @@ DisplayedSolarVisibility evaluateDisplayedSolarVisibility(SpaceSkyLayout layout,
     return visibility;
 }
 
-float evaluateDiamondRingBurst(float3 direction, float displaySolarRadiusRadians, SpaceSkyLayout layout,
-    DisplayedSolarVisibility visibility) {
-    if (visibility.lunarVisibleFraction <= 0.0003 || visibility.lunarVisibleFraction >= 0.12 ||
-        visibility.horizonVisibleFraction <= 0.0) {
-        return 0.0;
-    }
-    const float3 sunDirection = layout.sunDirectionAndIrradianceScale.xyz;
-    const float3 moonDirection = layout.moonDirectionAndAngularRadius.xyz;
-    const float3 offsetFromMoon = sunDirection - moonDirection * dot(sunDirection, moonDirection);
-    const float offsetLength = length(offsetFromMoon);
-    if (offsetLength <= 1.0e-6) {
-        return 0.0;
-    }
-    const float3 exposedRimDirection = normalize(
-        sunDirection * cos(displaySolarRadiusRadians) +
-        (offsetFromMoon / offsetLength) * sin(displaySolarRadiusRadians));
-    const float beadAngleRadians = atan2(
-        length(cross(direction, exposedRimDirection)), dot(direction, exposedRimDirection));
-    const float diamondWindow = smoothstep(0.0003, 0.015, visibility.lunarVisibleFraction) *
-        (1.0 - smoothstep(0.025, 0.12, visibility.lunarVisibleFraction));
-    const float beadGlow = 1.0 / pow(1.0 + beadAngleRadians / (0.85 * displaySolarRadiusRadians), 2.4);
-    return 4.8 * diamondWindow * visibility.horizonVisibleFraction * beadGlow;
-}
-
 // Physical CIE optical disability glare / aureole scattering and delicate core diffraction veil
 // (Spencer et al. 1995; CIE 146:2002, see docs/credits.md).
 float3 evaluateSolarOpticalGlare(float3 direction, float foregroundOccluderCoverage, SpaceSkyLayout layout,
@@ -233,18 +209,12 @@ float3 evaluateSolarOpticalGlare(float3 direction, float foregroundOccluderCover
     const float diffractionVeil = 0.38 * pow(harmonicVeil, 3.2) * diffractionRadial *
         centerSingularitySuppression * visibleDiscWeight * haloWindow;
 
-    // 4. Localized fiery diamond ring when the Moon covers ~88%-99.97% of the solar disc.
-    const float diamondRing = evaluateDiamondRingBurst(direction, displaySolarRadiusRadians, layout, visibility) *
-        haloWindow;
-
+    // 4. Keep foreground lunar and planetary silhouettes crisp while allowing silky continuous optical veiling glare.
+    // (Baily's Beads and the Diamond Ring starburst are evaluated by SolarEclipsePhenomena.slang.)
     const float3 solarChromaticity = extractSolarChromaticity(layout.solarOptics);
     const float3 innerTint = solarChromaticity * float3(1.08, 0.92, 0.64);
     const float3 wideTint = solarChromaticity * float3(1.16, 0.84, 0.42);
-    const float3 diamondTint = solarChromaticity * float3(1.12, 0.98, 0.78);
-    // Keep foreground lunar and planetary silhouettes crisp while allowing silky continuous optical veiling glare.
     const float foregroundTransmission = lerp(1.0, 0.08, clampedOccluderCoverage);
-    const float diamondForegroundTransmission = lerp(1.0, 0.16, clampedOccluderCoverage);
     return (innerTint * (innerAureole + diffractionVeil) + wideTint * wideHalo) *
-        (irradianceScale * foregroundTransmission) +
-        diamondTint * (diamondRing * irradianceScale * diamondForegroundTransmission);
+        (irradianceScale * foregroundTransmission);
 }

@@ -4,6 +4,7 @@
 // Meador & Weaver (1980); van de Hulst (1980); ISO/CIE 11664-2:2022 (docs/credits.md).
 #pragma once
 
+#include "eclipse-light/EclipseAtmosphericInscatter.slang"
 #include "world/AtmosphericCloudCompositing.slang"
 #include "world/AtmosphericSampleSource.slang"
 #include "world/AtmosphericTransmittance.slang"
@@ -68,6 +69,11 @@ float3 evaluateAtmosphericShellSegment(
     const float inverseScaleHeight = 1.0 / safeScaleHeightMeters;
     const float inverseMieScaleHeight = inverseScaleHeight / mieScaleHeightRatio;
     const float atmosphereRadiusMeters = planetRadiusMeters + atmosphereTopInScaleHeights * safeScaleHeightMeters;
+    const float eclipseUmbraTransportWeight = (enableLunarEclipse && solarLuminosityScale > 0.0)
+        ? evaluateEclipseUmbraHorizontalTransportWeight(
+              eclipseGeometry, planetRadiusMeters, safeScaleHeightMeters, solarLuminosityScale, true
+          )
+        : 0.0;
 
     const float lowestRayMeters = clamp(0.0, segmentStartMeters, segmentEndMeters);
     const float safeSpacingScaleMeters = max(spacingScaleMeters, 15000.0);
@@ -145,6 +151,14 @@ float3 evaluateAtmosphericShellSegment(
                 (1.0 - multiScatterWeight) * 0.16 * diffuseSolarVisibility * referenceSolarIrradianceOverPi;
             tintWarmthRgb = max(optics.multiScatterTintAndSurfaceSunTransmittance.xyz, float3(0.0)) *
                 evaluateDenseTwilightWarmth(sampleSolarZenith, multiScatterWeight);
+            if (eclipseUmbraTransportWeight > 1.0e-4 && lunarSolarVisibility < 0.999) {
+                const float4 eclipseMultiScatter = evaluateEclipseUmbraInscatterTintAndScale(
+                    eclipseUmbraTransportWeight, lunarSolarVisibility, sampleSolarZenith, rayleighDensity,
+                    viewUpCosine, referenceSolarIrradianceOverPi, multiScatterScale, tintWarmthRgb
+                );
+                tintWarmthRgb = eclipseMultiScatter.xyz;
+                multiScatterScale = eclipseMultiScatter.w;
+            }
         }
 
         const float thermalScale = 0.45 * lerp(1.0, 1.22 - 0.64 * smoothUpward, multiScatterWeight);

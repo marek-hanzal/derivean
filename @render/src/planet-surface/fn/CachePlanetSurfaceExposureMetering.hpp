@@ -44,6 +44,8 @@ struct CachedSurfaceExposureMetering {
     float atmosphericScaleHeightMeters = 0.0f;
     glm::vec4 sunDirectionAndIrradianceScale{};
     float solarDiscAngularRadiusSine = 0.0f;
+    float solarEclipseShadowPossible = 0.0f;
+    glm::vec4 moonCenterAndRadiusInPlanetRadii{};
     glm::vec4 rayleighOpticalDepthAndMieAsymmetry{};
     glm::vec4 mieOpticalDepthAndMultiScatterWeight{};
     glm::vec4 absorptionOpticalDepthAndSkyIrradianceBoost{};
@@ -89,6 +91,8 @@ struct CachedSurfaceExposureMetering {
         .atmosphericScaleHeightMeters = options.atmosphericScaleHeightMeters,
         .sunDirectionAndIrradianceScale = skyLayout.sunDirectionAndIrradianceScale,
         .solarDiscAngularRadiusSine = skyLayout.solarDiscAndEclipseModes.x,
+        .solarEclipseShadowPossible = skyLayout.solarDiscAndEclipseModes.w,
+        .moonCenterAndRadiusInPlanetRadii = skyLayout.eclipseGeometry.moonCenterAndRadius,
         .rayleighOpticalDepthAndMieAsymmetry = options.atmosphericOptics.rayleighOpticalDepthAndMieAsymmetry,
         .mieOpticalDepthAndMultiScatterWeight = options.atmosphericOptics.mieOpticalDepthAndMultiScatterWeight,
         .absorptionOpticalDepthAndSkyIrradianceBoost =
@@ -127,6 +131,9 @@ struct CachedSurfaceExposureMetering {
            cached.atmosphericScaleHeightMeters == current.atmosphericScaleHeightMeters &&
            cached.sunDirectionAndIrradianceScale == current.sunDirectionAndIrradianceScale &&
            cached.solarDiscAngularRadiusSine == current.solarDiscAngularRadiusSine &&
+           cached.solarEclipseShadowPossible == current.solarEclipseShadowPossible &&
+           (cached.solarEclipseShadowPossible <= 0.5f ||
+            cached.moonCenterAndRadiusInPlanetRadii == current.moonCenterAndRadiusInPlanetRadii) &&
            cached.rayleighOpticalDepthAndMieAsymmetry == current.rayleighOpticalDepthAndMieAsymmetry &&
            cached.mieOpticalDepthAndMultiScatterWeight == current.mieOpticalDepthAndMultiScatterWeight &&
            cached.absorptionOpticalDepthAndSkyIrradianceBoost == current.absorptionOpticalDepthAndSkyIrradianceBoost &&

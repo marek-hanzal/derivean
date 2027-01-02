@@ -1,4 +1,4 @@
-// Cohesive PlanetControl frame-assembly unit (293 lines): synchronizes viewport, map-cache, sky, surface, and
+// Cohesive PlanetControl frame-assembly unit (295 lines): synchronizes viewport, map-cache, sky, surface, and
 // selection state into one immutable PlanetFrame snapshot.
 #include "planet-run/fn/EvaluateSurfaceLandingAvailability.hpp"
 #include "planet/fn/PlanetMapCacheOperations.hpp"
@@ -166,17 +166,18 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
             presentation_.cachedMeanSurfaceTemperatureKelvin = meanSurfaceTemperatureKelvin;
             presentation_.hasCachedMeanSurfaceTemperature = true;
         }
+        if (!presentation_.hasCachedAtmosphereState ||
+            presentation_.cachedAtmosphereRunIdentity != status.runIdentity ||
+            presentation_.cachedAtmosphereSnapshotRevision != snapshotRevision) {
+            presentation_.cachedAtmosphereState = render::world::extractPlanetAtmosphericRenderingState(
+                *status.snapshot->columns(), meanSurfaceTemperatureKelvin);
+            presentation_.cachedAtmosphereRunIdentity = status.runIdentity;
+            presentation_.cachedAtmosphereSnapshotRevision = snapshotRevision;
+            presentation_.hasCachedAtmosphereState = true;
+        }
+        const auto& planetAtmosphericRendering = presentation_.cachedAtmosphereState;
         if (surfaceSession_.surface.active) {
-            if (!presentation_.hasCachedAtmosphereState ||
-                presentation_.cachedAtmosphereRunIdentity != status.runIdentity ||
-                presentation_.cachedAtmosphereSnapshotRevision != snapshotRevision) {
-                presentation_.cachedAtmosphereState = render::world::extractPlanetAtmosphericRenderingState(
-                    *status.snapshot->columns(), meanSurfaceTemperatureKelvin);
-                presentation_.cachedAtmosphereRunIdentity = status.runIdentity;
-                presentation_.cachedAtmosphereSnapshotRevision = snapshotRevision;
-                presentation_.hasCachedAtmosphereState = true;
-            }
-            frame->surfaceAtmosphericRendering = presentation_.cachedAtmosphereState;
+            frame->surfaceAtmosphericRendering = planetAtmosphericRendering;
         }
         const std::uint64_t astronomySeed =
             status.snapshot->planetSeed != 0U ? status.snapshot->planetSeed : status.configuration.seed;
@@ -204,7 +205,8 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
             status.snapshot->reference.meanSurfaceRadiusMeters, astronomySeed);
         frame->spaceSky = render::world::buildPlanetSpaceSkyLayout(
             skyObservation.sky, skyObservation.moonObservation, skyObservation.solarEclipse,
-            skyObservation.lunarEclipse, status.snapshot->reference.meanSurfaceRadiusMeters, earthshineState);
+            skyObservation.lunarEclipse, status.snapshot->reference.meanSurfaceRadiusMeters, earthshineState,
+            planetAtmosphericRendering);
         const bool inThreeDimensionalSurface =
             surfaceSession_.surface.active && !surfaceSession_.surface.mapOverlayOpen;
         if (viewport_.view.selection && !inThreeDimensionalSurface) {

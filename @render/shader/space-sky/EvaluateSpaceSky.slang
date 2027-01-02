@@ -1,5 +1,7 @@
 #pragma once
 
+#include "eclipse-light/LunarEclipseUmbra.slang"
+#include "eclipse-light/SolarEclipsePhenomena.slang"
 #include "space-sky/ConstellationBrightStars.slang"
 #include "space-sky/DeepSkyObjects.slang"
 #include "space-sky/SolarAngularRadius.slang"
@@ -93,11 +95,13 @@ MoonDiscSample evaluateMoonDisc(float3 direction, float pixelAngle, SpaceSkyLayo
         0.5 - asin(clamp(dot(surfaceNormal, north), -1.0, 1.0)) / skyPi);
     const float3 reflectance = decodeSrgbToLinear(moonTexture.SampleLevel(textureCoordinate, 0.0).rgb);
     float directSunlight = 1.0;
+    float3 lunarEclipseUmbralIrradiance = float3(0.0, 0.0, 0.0);
     if (layout.solarDiscAndEclipseModes.z > 0.5) {
         const EclipseGeometry geometry = layout.eclipseGeometry;
         const float3 point = geometry.moonCenterAndRadius.xyz + surfaceNormal * geometry.moonCenterAndRadius.w;
-        directSunlight = evaluateVisibleSolarDiscFraction(geometry.sunCenterAndRadius.xyz - point,
-            geometry.sunCenterAndRadius.w, -point, 1.0);
+        const LunarSurfaceEclipseIllumination lunarEclipse = evaluateLunarSurfaceEclipseIllumination(point, layout);
+        directSunlight = lunarEclipse.directSunlightFraction;
+        lunarEclipseUmbralIrradiance = lunarEclipse.umbralIrradiance;
     }
     const float incidence = saturate(dot(surfaceNormal, layout.moonSunwardDirectionAndIrradianceScale.xyz));
     const float directTerm = incidence * directSunlight;
@@ -119,8 +123,10 @@ MoonDiscSample evaluateMoonDisc(float3 direction, float pixelAngle, SpaceSkyLayo
     const float3 earthshineRadiance =
         layout.moonEarthshineColorAndStrength.rgb * layout.moonEarthshineColorAndStrength.w *
         earthshineIncidence * saturate(1.0 - 0.85 * directTerm);
-    sample.radiance = reflectance * (earthshineRadiance +
-        1.1 * layout.moonSunwardDirectionAndIrradianceScale.w * directTerm);
+    const float3 solarIllumination =
+        (float3(1.1 * directTerm) + lunarEclipseUmbralIrradiance * incidence) *
+        layout.moonSunwardDirectionAndIrradianceScale.w;
+    sample.radiance = reflectance * (earthshineRadiance + solarIllumination);
     sample.nearDistanceMeters = nearDistanceRatio * layout.moonPrimeMeridianDirectionAndDistanceMeters.w;
     return sample;
 }
@@ -143,16 +149,26 @@ float3 evaluateSolarDiscAndCorona(float3 unnormalizedRay, float3 rightRayStep, f
                 const DisplayedSolarVisibility visibility =
                     evaluateDisplayedSolarVisibility(layout, sunHeightAboveHorizonRadians, horizonUpDirection);
                 if (solarSineRadius > 0.0) {
+                    const float displaySolarRadiusRadians = asin(clamp(solarSineRadius, 0.0, 1.0));
                     const SolarPhotosphereSample photosphere = evaluateSolarPhotosphere(
                         unnormalizedRay, rightRayStep, downRayStep, pixelAngle, moonCoverage, layout);
                     photosphereRadiance = photosphere.radiance;
                     glareRadiance = evaluateSolarOpticalGlare(direction, moonCoverage, layout, visibility);
+                    if (visibility.lunarVisibleFraction < 0.12) {
+                        glareRadiance += evaluateBailyBeadsAndDiamondRing(
+                            direction, pixelAngle, displaySolarRadiusRadians, moonCoverage, layout, visibility);
+                    }
+                    if (visibility.lunarVisibleFraction < 0.08) {
+                        corona += evaluateSolarChromosphereAndProminences(
+                            direction, pixelAngle, displaySolarRadiusRadians, moonCoverage,
+                            visibility.lunarVisibleFraction, layout);
+                    }
                 } else {
                     photosphereRadiance = (1.0 - moonCoverage) * solarIrradianceScale *
                         drawPreviewSun(direction, layout.sunDirectionAndIrradianceScale.xyz, pixelAngle);
                 }
                 if (visibility.lunarVisibleFraction < 0.999) {
-                    corona = evaluateSolarCorona(unnormalizedRay, rightRayStep, downRayStep, pixelAngle, moonCoverage,
+                    corona += evaluateSolarCorona(unnormalizedRay, rightRayStep, downRayStep, pixelAngle, moonCoverage,
                         visibility.lunarVisibleFraction, layout);
                 }
             }

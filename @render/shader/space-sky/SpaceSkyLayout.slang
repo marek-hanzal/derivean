@@ -25,7 +25,12 @@ struct SolarSystemSkyLayout {
     float4 zodiacalWarmthAndSupernovaPhase;
 };
 
-// Matches SpaceSkyLayout.hpp byte-for-byte (608 bytes).
+struct PlanetaryUmbralRefraction {
+    float4 outerIrradianceAndMaximumDeflectionRadians;
+    float4 coreIrradianceAndOzoneFringe;
+};
+
+// Matches SpaceSkyLayout.hpp byte-for-byte (640 bytes).
 struct SpaceSkyLayout {
     float4 sunDirectionAndIrradianceScale;
     float4 moonDirectionAndAngularRadius;
@@ -38,6 +43,7 @@ struct SpaceSkyLayout {
     float4 galacticAxisNorth;
     EclipseGeometry eclipseGeometry;
     float4 solarDiscAndEclipseModes;
+    PlanetaryUmbralRefraction planetaryUmbralRefraction;
     SolarOpticsLayout solarOptics;
     SolarSystemSkyLayout solarSystem;
 };
