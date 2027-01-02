@@ -1,5 +1,6 @@
-// Cohesion note (278 lines): single owner for encoding Pass 2 translucent GPU fluid rendering including opaque scene
-// copy preparation, unified fluid flow-patch/wavelet binding, and indirect meshlet draw submission.
+// Cohesive Pass 2 translucent GPU fluid pass recorder (283 lines): stages the opaque scene refraction copy, binds
+// JONSWAP wave, unified fluid flow-patch/wavelet, atmosphere lookup, aurora hemisphere, and 2-channel Beer Volumetric
+// Shadow Map resources, and records indirect meshlet translucent fluid draws.
 #pragma once
 
 #include "device/fn/GpuCommandCounters.hpp"
@@ -237,6 +238,10 @@ namespace detail {
     }};
     SDL_BindGPUFragmentSamplers(renderPass, 13U, unifiedFluidFragmentSamplers.data(),
                                 static_cast<std::uint32_t>(unifiedFluidFragmentSamplers.size()));
+    SDL_GPUBuffer* const beerShadowBuffer = passInputs.volumetricBeerShadowBuffer != nullptr
+                                                ? passInputs.volumetricBeerShadowBuffer
+                                                : resources.fallbackVolumetricBeerShadowBuffer;
+    SDL_BindGPUFragmentStorageBuffers(renderPass, 0U, &beerShadowBuffer, 1U);
 
     const world::AtmosphereLookupSamplingUniforms lookupUniforms =
         passInputs.atmosphereLookupTextures->samplingUniforms();

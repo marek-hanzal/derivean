@@ -68,7 +68,7 @@ inline constexpr terrain::EmbeddedComputePipelineSpecification epipolarBuildSlic
 
 inline constexpr terrain::EmbeddedComputePipelineSpecification epipolarRaymarchScatteringPipelineSpecification{
     .resourcePath = "shader/epipolar-god-rays/RaymarchEpipolarScattering.comp",
-    .readOnlyStorageBufferCount = 4U,
+    .readOnlyStorageBufferCount = 5U,
     .readWriteStorageBufferCount = 0U,
     .readOnlyStorageTextureCount = 0U,
     .readWriteStorageTextureCount = 1U,

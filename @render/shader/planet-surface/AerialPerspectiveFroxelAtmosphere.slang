@@ -10,6 +10,7 @@
 #include "world/AtmosphericSampleSource.slang"
 #include "world/AtmosphericScatteringCommon.slang"
 #include "world/AtmosphericTransmittance.slang"
+#include "world/MieScatteringPhase.slang"
 #include "world/PlanetaryRayGeometry.slang"
 
 struct FroxelRayAtmosphereConstants {
@@ -83,9 +84,11 @@ FroxelRayAtmosphereConstants buildFroxelRayAtmosphereConstants(
     constants.solarLuminosityScale = max(bakeUniforms.localCameraRightAndSolarLuminosity.w, 0.0);
     const float cosineScatteringAngle = clamp(dot(viewDirectionUnit, sunDirectionUnit), -1.0, 1.0);
     constants.rayleighPhase = evaluateRayleighPhase(cosineScatteringAngle);
-    constants.miePhase = evaluateHenyeyGreensteinPhase(cosineScatteringAngle, constants.unpacked.mieAsymmetry);
+    constants.miePhase = evaluateAtmosphericMieScatteringPhase(
+        cosineScatteringAngle, constants.unpacked.mieAsymmetry, 8.5 * atmosphericInverseFourPi
+    );
     constants.fogForwardPhase =
-        lerp(atmosphericInverseFourPi, min(constants.miePhase, 5.0 * atmosphericInverseFourPi), 0.65);
+        lerp(atmosphericInverseFourPi, min(constants.miePhase, 5.5 * atmosphericInverseFourPi), 0.65);
     constants.aureoleStrength = (0.32 + 0.28 * constants.unpacked.mieAsymmetry) *
         (cosineScatteringAngle > 1.0e-5
              ? pow(cosineScatteringAngle, lerp(4.0, 2.2, constants.unpacked.multiScatterWeight))

@@ -35,6 +35,8 @@ struct EpipolarGodRaysPassInputs {
     // Optional non-owning transient work buffers provided by the Render-Graph TransientGpuResourcePool.
     SDL_GPUBuffer* externalSliceEndpointsBuffer = nullptr;
     SDL_GPUBuffer* externalRaymarchWorkListBuffer = nullptr;
+    // Optional 2-channel Beer Volumetric Shadow Map storage buffer (#805).
+    SDL_GPUBuffer* volumetricBeerShadowBuffer = nullptr;
 };
 
 } // namespace derivean::render::epipolarGodRays

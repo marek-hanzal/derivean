@@ -1,4 +1,4 @@
-// Cohesive Visibility Buffer pass-recording helpers (454 lines): sampler bindings, multi-channel compute resolve
+// Cohesive Visibility Buffer pass-recording helpers (460 lines): sampler bindings, multi-channel compute resolve
 // dispatch, 32x32 SIMD wave/subgroup tile classification compute dispatch, and indirect tile-bin draw helpers.
 #pragma once
 
@@ -22,6 +22,7 @@
 #include "visibility-buffer/schema/VisibilityBufferResources.hpp"
 #include "visibility-buffer/schema/VisibilityChannelBindings.hpp"
 #include "visibility-buffer/schema/VisibilityFrameUniforms.hpp"
+#include "volumetric-shadows/service/VolumetricShadowMapRenderer.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <array>
@@ -275,12 +276,17 @@ struct alignas(16) DeferredTileDispatchUniforms {
          bindings.auroraAirglowRenderer->ambientIrradianceLobesBufferOrFallback() != nullptr)
             ? bindings.auroraAirglowRenderer->ambientIrradianceLobesBufferOrFallback()
             : fallbacks.fallbackAuroraIrradianceBuffer;
-    const std::array<SDL_GPUBuffer*, 7U> fragmentStorageBuffers{
+    SDL_GPUBuffer* volumetricBeerShadowBuffer =
+        (bindings.volumetricShadowMapRenderer != nullptr &&
+         bindings.volumetricShadowMapRenderer->shadowMapStorageBuffer() != nullptr)
+            ? bindings.volumetricShadowMapRenderer->shadowMapStorageBuffer()
+            : fallbacks.fallbackVolumetricBeerShadowBuffer;
+    const std::array<SDL_GPUBuffer*, 8U> fragmentStorageBuffers{
         resources.visibilityDepthBuffer, resources.resolvedSurfaceBuffer, sparseSdfGridStateBuffer,
         virtualShadowPageTableBuffer,    virtualTerrainStateBuffer,       virtualTerrainPageTableBuffer,
-        auroraIrradianceBuffer,
+        auroraIrradianceBuffer,          volumetricBeerShadowBuffer,
     };
-    SDL_BindGPUFragmentStorageBuffers(renderPass, 0U, fragmentStorageBuffers.data(), 7U);
+    SDL_BindGPUFragmentStorageBuffers(renderPass, 0U, fragmentStorageBuffers.data(), 8U);
 
     const world::AtmosphereLookupSamplingUniforms resolvedLookup = bindings.atmosphereLookupUniforms != nullptr
                                                                        ? *bindings.atmosphereLookupUniforms

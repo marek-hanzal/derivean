@@ -1,13 +1,16 @@
 #include "planet-surface/service/VolumetricPlumeRenderer.hpp"
 
 #include "device/fn/GpuCommandCounters.hpp"
+#include "device/fn/GpuFallbackTextureHelpers.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "filmic-post-process/constant/FilmicPostProcessSettings.hpp"
 #include "planet-surface/fn/AcquireVolumetricPlumePipeline.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "volumetric-shadows/constant/VolumetricShadowMapConstants.hpp"
 
 #include <algorithm>
 #include <bit>
+#include <cstring>
 #include <glm/geometric.hpp>
 
 namespace derivean::render::world {
@@ -42,7 +45,16 @@ bool VolumetricPlumeRenderer::initialize(const device::GraphicsDevice& graphicsD
     samplerCreateDescription.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     samplerCreateDescription.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     nearestClampSampler_ = SDL_CreateGPUSampler(device_, &samplerCreateDescription);
-    if (hdrPipeline_ == nullptr || sdrPipeline_ == nullptr || nearestClampSampler_ == nullptr) {
+    const SDL_GPUBufferCreateInfo fallbackShadowBufferDescription{
+        .usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
+        .size = volumetricShadows::volumetricBeerShadowFallbackBufferByteSize,
+        .props = 0U,
+    };
+    fallbackVolumetricBeerShadowBuffer_ = SDL_CreateGPUBuffer(device_, &fallbackShadowBufferDescription);
+    fallbackBeerShadowInitialized_ = false;
+    pendingFallbackBeerShadowInitialization_ = false;
+    if (hdrPipeline_ == nullptr || sdrPipeline_ == nullptr || nearestClampSampler_ == nullptr ||
+        fallbackVolumetricBeerShadowBuffer_ == nullptr) {
         release();
         return false;
     }
@@ -50,8 +62,13 @@ bool VolumetricPlumeRenderer::initialize(const device::GraphicsDevice& graphicsD
 }
 
 void VolumetricPlumeRenderer::release() noexcept {
-    if (device_ != nullptr && nearestClampSampler_ != nullptr) {
-        SDL_ReleaseGPUSampler(device_, nearestClampSampler_);
+    if (device_ != nullptr) {
+        if (nearestClampSampler_ != nullptr) {
+            SDL_ReleaseGPUSampler(device_, nearestClampSampler_);
+        }
+        if (fallbackVolumetricBeerShadowBuffer_ != nullptr) {
+            SDL_ReleaseGPUBuffer(device_, fallbackVolumetricBeerShadowBuffer_);
+        }
     }
     graphicsDevice_ = nullptr;
     device_ = nullptr;
@@ -59,7 +76,19 @@ void VolumetricPlumeRenderer::release() noexcept {
     hdrPipeline_ = nullptr;
     sdrPipeline_ = nullptr;
     nearestClampSampler_ = nullptr;
+    fallbackVolumetricBeerShadowBuffer_ = nullptr;
+    fallbackBeerShadowInitialized_ = false;
+    pendingFallbackBeerShadowInitialization_ = false;
     uploadedInstanceCount_ = 0U;
+}
+
+void VolumetricPlumeRenderer::finishSubmission(bool wasSubmitted) noexcept {
+    if (pendingFallbackBeerShadowInitialization_) {
+        if (wasSubmitted) {
+            fallbackBeerShadowInitialized_ = true;
+        }
+        pendingFallbackBeerShadowInitialization_ = false;
+    }
 }
 
 bool VolumetricPlumeRenderer::uploadInstances(
@@ -69,6 +98,14 @@ bool VolumetricPlumeRenderer::uploadInstances(
     uploadedInstanceCount_ = 0U;
     if (device_ == nullptr || commands == nullptr || plumes.empty()) {
         return true;
+    }
+    if (!fallbackBeerShadowInitialized_ && !pendingFallbackBeerShadowInitialization_ &&
+        fallbackVolumetricBeerShadowBuffer_ != nullptr) {
+        if (!device::uploadZeroedFallbackStorageBuffer(device_, commands, fallbackVolumetricBeerShadowBuffer_,
+                                                       volumetricShadows::volumetricBeerShadowFallbackBufferByteSize)) {
+            return false;
+        }
+        pendingFallbackBeerShadowInitialization_ = true;
     }
 
     const glm::dvec3 observerWorld =
@@ -121,7 +158,8 @@ bool VolumetricPlumeRenderer::drawPass(SDL_GPUCommandBuffer* commands, SDL_GPUTe
                                        const engine::surfaceExplorer::SurfaceExplorerView& view, float nearPlaneMeters,
                                        float farPlaneMeters, bool useLinearHdrPipeline,
                                        const std::optional<SDL_Rect>& viewport,
-                                       SDL_GPUTextureFormat destinationColorFormat) const noexcept {
+                                       SDL_GPUTextureFormat destinationColorFormat,
+                                       SDL_GPUBuffer* volumetricBeerShadowBuffer) const noexcept {
     if (uploadedInstanceCount_ == 0U || colorTarget == nullptr || depthTexture == nullptr ||
         nearestClampSampler_ == nullptr || depthWidthPixels == 0U || depthHeightPixels == 0U) {
         return true;
@@ -187,6 +225,9 @@ bool VolumetricPlumeRenderer::drawPass(SDL_GPUCommandBuffer* commands, SDL_GPUTe
     SDL_BindGPUGraphicsPipeline(pass, pipeline);
     const SDL_GPUTextureSamplerBinding depthBinding{depthTexture, nearestClampSampler_};
     SDL_BindGPUFragmentSamplers(pass, 0U, &depthBinding, 1U);
+    SDL_GPUBuffer* const resolvedBeerShadowBuffer =
+        volumetricBeerShadowBuffer != nullptr ? volumetricBeerShadowBuffer : fallbackVolumetricBeerShadowBuffer_;
+    SDL_BindGPUFragmentStorageBuffers(pass, 0U, &resolvedBeerShadowBuffer, 1U);
     SDL_PushGPUVertexUniformData(commands, 0U, &uniforms, sizeof(uniforms));
     SDL_PushGPUVertexUniformData(commands, 1U, packedInstanceWords_.data(),
                                  static_cast<std::uint32_t>(sizeof(packedInstanceWords_)));

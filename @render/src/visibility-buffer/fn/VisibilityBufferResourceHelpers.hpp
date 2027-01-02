@@ -1,4 +1,4 @@
-// Cohesive Visibility Buffer GPU resource & fallback allocator (509 lines): owns fallback textures/buffers and
+// Cohesive Visibility Buffer GPU resource & fallback allocator (529 lines): owns fallback textures/buffers and
 // resize-safe allocation/release for payload, hardware depth, merged uint depth, resolved surface, surfel, and
 // 32x32 TBDR SIMD tile-classification indirect draw buffers.
 #pragma once
@@ -12,6 +12,7 @@
 #include "visibility-buffer/constant/VisibilityBufferConstants.hpp"
 #include "visibility-buffer/schema/VisibilityBufferResources.hpp"
 #include "visibility-buffer/schema/VisibilityDrawRecord.hpp"
+#include "volumetric-shadows/constant/VolumetricShadowMapConstants.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>
@@ -32,6 +33,7 @@ struct VisibilityFallbackTextures {
     SDL_GPUBuffer* fallbackVirtualTerrainPageTableBuffer = nullptr;
     SDL_GPUBuffer* fallbackAuroraIrradianceBuffer = nullptr;
     SDL_GPUBuffer* fallbackSoftwareVisibilityBuffer = nullptr;
+    SDL_GPUBuffer* fallbackVolumetricBeerShadowBuffer = nullptr;
     SDL_GPUTransferBuffer* fallbackUploadTransferBuffer = nullptr;
     bool initialized = false;
     bool pendingInitialization = false;
@@ -89,14 +91,21 @@ struct VisibilityFallbackTextures {
             .size = 80U,
             .props = 0U,
         };
+        const SDL_GPUBufferCreateInfo volumetricBeerShadowFallbackDescription{
+            .usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ,
+            .size = volumetricShadows::volumetricBeerShadowFallbackBufferByteSize,
+            .props = 0U,
+        };
         fallbackVirtualTerrainStateBuffer = SDL_CreateGPUBuffer(device, &terrainStateDescription);
         fallbackVirtualTerrainPageTableBuffer = SDL_CreateGPUBuffer(device, &terrainPageTableDescription);
         fallbackAuroraIrradianceBuffer = SDL_CreateGPUBuffer(device, &auroraFallbackDescription);
         fallbackSoftwareVisibilityBuffer = SDL_CreateGPUBuffer(device, &softwareFallbackDescription);
+        fallbackVolumetricBeerShadowBuffer = SDL_CreateGPUBuffer(device, &volumetricBeerShadowFallbackDescription);
         const std::uint32_t fallbackUploadSize = static_cast<std::uint32_t>(
             std::max({sizeof(terrain::sparseSdf::SparseSdfGridUniforms),
                       sizeof(virtualTerrainTexturing::VirtualTerrainTexturingUniforms),
-                      static_cast<std::size_t>(auroraAirglow::auroraIrradianceLobesBufferByteSize), std::size_t{80U}}));
+                      static_cast<std::size_t>(auroraAirglow::auroraIrradianceLobesBufferByteSize), std::size_t{80U},
+                      static_cast<std::size_t>(volumetricShadows::volumetricBeerShadowFallbackBufferByteSize)}));
         const SDL_GPUTransferBufferCreateInfo uploadTransferDescription{
             .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
             .size = fallbackUploadSize,
@@ -108,7 +117,8 @@ struct VisibilityFallbackTextures {
                fallbackShadowDepthTexture2d != nullptr && fallbackSparseSdfGridStateBuffer != nullptr &&
                fallbackVirtualShadowPageTableBuffer != nullptr && fallbackVirtualTerrainStateBuffer != nullptr &&
                fallbackVirtualTerrainPageTableBuffer != nullptr && fallbackAuroraIrradianceBuffer != nullptr &&
-               fallbackSoftwareVisibilityBuffer != nullptr && fallbackUploadTransferBuffer != nullptr;
+               fallbackSoftwareVisibilityBuffer != nullptr && fallbackVolumetricBeerShadowBuffer != nullptr &&
+               fallbackUploadTransferBuffer != nullptr;
     }
 
     [[nodiscard]] bool initializeOnce(SDL_GPUDevice* device, SDL_GPUCommandBuffer* commandBuffer) noexcept {
@@ -133,9 +143,11 @@ struct VisibilityFallbackTextures {
             return false;
         }
         if (void* mapped = SDL_MapGPUTransferBuffer(device, fallbackUploadTransferBuffer, true); mapped != nullptr) {
-            const std::size_t uploadByteCount =
-                std::max({sizeof(terrain::sparseSdf::SparseSdfGridUniforms),
-                          sizeof(virtualTerrainTexturing::VirtualTerrainTexturingUniforms), std::size_t{80U}});
+            const std::size_t uploadByteCount = std::max(
+                {sizeof(terrain::sparseSdf::SparseSdfGridUniforms),
+                 sizeof(virtualTerrainTexturing::VirtualTerrainTexturingUniforms),
+                 static_cast<std::size_t>(auroraAirglow::auroraIrradianceLobesBufferByteSize), std::size_t{80U},
+                 static_cast<std::size_t>(volumetricShadows::volumetricBeerShadowFallbackBufferByteSize)});
             std::memset(mapped, 0, uploadByteCount);
             SDL_UnmapGPUTransferBuffer(device, fallbackUploadTransferBuffer);
             if (SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer); copyPass != nullptr) {
@@ -159,6 +171,10 @@ struct VisibilityFallbackTextures {
                 SDL_UploadToGPUBuffer(copyPass, &sourceLocation, &auroraFallbackRegion, false);
                 const SDL_GPUBufferRegion softwareFallbackRegion{fallbackSoftwareVisibilityBuffer, 0U, 80U};
                 SDL_UploadToGPUBuffer(copyPass, &sourceLocation, &softwareFallbackRegion, false);
+                const SDL_GPUBufferRegion volumetricBeerShadowRegion{
+                    fallbackVolumetricBeerShadowBuffer, 0U,
+                    volumetricShadows::volumetricBeerShadowFallbackBufferByteSize};
+                SDL_UploadToGPUBuffer(copyPass, &sourceLocation, &volumetricBeerShadowRegion, false);
                 SDL_EndGPUCopyPass(copyPass);
             } else {
                 return false;
@@ -194,6 +210,9 @@ struct VisibilityFallbackTextures {
             if (fallbackSoftwareVisibilityBuffer != nullptr) {
                 SDL_ReleaseGPUBuffer(device, fallbackSoftwareVisibilityBuffer);
             }
+            if (fallbackVolumetricBeerShadowBuffer != nullptr) {
+                SDL_ReleaseGPUBuffer(device, fallbackVolumetricBeerShadowBuffer);
+            }
             if (fallbackUploadTransferBuffer != nullptr) {
                 SDL_ReleaseGPUTransferBuffer(device, fallbackUploadTransferBuffer);
             }
@@ -204,6 +223,7 @@ struct VisibilityFallbackTextures {
         fallbackVirtualTerrainPageTableBuffer = nullptr;
         fallbackAuroraIrradianceBuffer = nullptr;
         fallbackSoftwareVisibilityBuffer = nullptr;
+        fallbackVolumetricBeerShadowBuffer = nullptr;
         fallbackUploadTransferBuffer = nullptr;
         initialized = pendingInitialization = false;
     }

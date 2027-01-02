@@ -1,8 +1,8 @@
-// Cohesive LUT-assisted 8-band [380, 740] nm CIE 1931 spectral aerial perspective integration (310 lines) for the
+// Cohesive LUT-assisted 8-band [380, 740] nm CIE 1931 spectral aerial perspective integration (313 lines) for the
 // 50-250 km Horizon Panoramic Cache: shares the exact Rayleigh/Mie/ozone/twilight/absorption/fog/thermal/eclipse laws
 // with PlanetSurfaceSky and AerialPerspectiveFroxels while reading the cached 256x64 direct transmittance lookup texture.
 // References: Bruneton & Neyret (2008); Hillaire (2020); Burkholder & Talukdar (1994); Lee (2015);
-// Lynch & Livingston (2001); ISO/CIE 11664-2:2022 (docs/credits.md).
+// Lynch & Livingston (2001); Jendersie & d'Eon (2023); ISO/CIE 11664-2:2022 (docs/credits.md).
 #pragma once
 
 #include "eclipse-light/EclipseAtmosphericInscatter.slang"
@@ -11,6 +11,7 @@
 #include "world/AtmosphericCloudCompositing.slang"
 #include "world/AtmosphericScatteringCommon.slang"
 #include "world/AtmosphericTransmittance.slang"
+#include "world/MieScatteringPhase.slang"
 #include "world/PlanetaryRayGeometry.slang"
 
 static const int horizonPanoramaAtmosphereStepCount = 3;
@@ -136,9 +137,11 @@ void evaluateHorizonPanoramaAerialPerspective(
 
     const float cosineScatteringAngle = clamp(dot(viewDirectionUnit, sunDirectionUnit), -1.0, 1.0);
     const float rayleighPhase = evaluateRayleighPhase(cosineScatteringAngle);
-    const float miePhase = evaluateHenyeyGreensteinPhase(cosineScatteringAngle, unpacked.mieAsymmetry);
+    const float miePhase = evaluateAtmosphericMieScatteringPhase(
+        cosineScatteringAngle, unpacked.mieAsymmetry, 8.5 * atmosphericInverseFourPi
+    );
     const float fogForwardPhase =
-        lerp(atmosphericInverseFourPi, min(miePhase, 5.0 * atmosphericInverseFourPi), 0.65);
+        lerp(atmosphericInverseFourPi, min(miePhase, 5.5 * atmosphericInverseFourPi), 0.65);
     const float aureoleStrength = (0.32 + 0.28 * unpacked.mieAsymmetry) *
         (cosineScatteringAngle > 1.0e-5
              ? pow(cosineScatteringAngle, lerp(4.0, 2.2, unpacked.multiScatterWeight))

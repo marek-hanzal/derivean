@@ -33,25 +33,37 @@ class VolumetricPlumeRenderer final {
 
     [[nodiscard]] bool initialize(const device::GraphicsDevice& graphicsDevice);
     void release() noexcept;
+    void finishSubmission(bool wasSubmitted) noexcept;
 
     [[nodiscard]] bool uploadInstances(SDL_GPUCommandBuffer* commands,
                                        const engine::surfaceExplorer::SurfaceExplorer& explorer,
                                        const engine::surfaceExplorer::SurfaceExplorerView& view, double radiusMeters,
                                        std::span<const engine::seismicMechanics::VolumetricPlumeInstance> plumes);
 
-    [[nodiscard]] bool drawPass(
-        SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget, SDL_GPUTexture* depthTexture,
-        std::uint32_t depthWidthPixels, std::uint32_t depthHeightPixels, const PlanetSurfaceUniforms& surfaceUniforms,
-        const engine::surfaceExplorer::SurfaceExplorerView& view, float nearPlaneMeters, float farPlaneMeters,
-        bool useLinearHdrPipeline, const std::optional<SDL_Rect>& viewport = std::nullopt,
-        SDL_GPUTextureFormat destinationColorFormat = SDL_GPU_TEXTUREFORMAT_INVALID) const noexcept;
+    [[nodiscard]] bool drawPass(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget,
+                                SDL_GPUTexture* depthTexture, std::uint32_t depthWidthPixels,
+                                std::uint32_t depthHeightPixels, const PlanetSurfaceUniforms& surfaceUniforms,
+                                const engine::surfaceExplorer::SurfaceExplorerView& view, float nearPlaneMeters,
+                                float farPlaneMeters, bool useLinearHdrPipeline,
+                                const std::optional<SDL_Rect>& viewport = std::nullopt,
+                                SDL_GPUTextureFormat destinationColorFormat = SDL_GPU_TEXTUREFORMAT_INVALID,
+                                SDL_GPUBuffer* volumetricBeerShadowBuffer = nullptr) const noexcept;
 
     [[nodiscard]] std::uint32_t uploadedInstanceCount() const noexcept {
         return uploadedInstanceCount_;
     }
 
+    static constexpr std::size_t packedWordsPerPlumeInstance = 7U;
+
+    [[nodiscard]] std::span<const glm::vec4> packedInstanceWords() const noexcept {
+        return std::span<const glm::vec4>{
+            packedInstanceWords_.data(),
+            static_cast<std::size_t>(uploadedInstanceCount_) * packedWordsPerPlumeInstance,
+        };
+    }
+
   private:
-    static constexpr std::size_t wordsPerPlumeInstance = 7U;
+    static constexpr std::size_t wordsPerPlumeInstance = packedWordsPerPlumeInstance;
 
     const device::GraphicsDevice* graphicsDevice_ = nullptr;
     SDL_GPUDevice* device_ = nullptr;
@@ -59,6 +71,9 @@ class VolumetricPlumeRenderer final {
     SDL_GPUGraphicsPipeline* hdrPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* sdrPipeline_ = nullptr;
     SDL_GPUSampler* nearestClampSampler_ = nullptr;
+    SDL_GPUBuffer* fallbackVolumetricBeerShadowBuffer_ = nullptr;
+    bool fallbackBeerShadowInitialized_ = false;
+    bool pendingFallbackBeerShadowInitialization_ = false;
     std::array<glm::vec4, engine::seismicMechanics::maximumActiveVolumetricPlumes * wordsPerPlumeInstance>
         packedInstanceWords_{};
     std::uint32_t uploadedInstanceCount_ = 0U;

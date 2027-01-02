@@ -37,6 +37,7 @@ constexpr GpuContractSuite suites[]{
     {"solar-optics", "solarOptics", runDeviceContract<verifySolarOptics>},
     {"self-healing-cache", "selfHealingCache", runDeviceContract<verifySelfHealingChunkCacheAndCullingBounds>},
     {"volumetric-plume", "volumetricPlume", runDeviceContract<verifyVolumetricPlumeGpu>},
+    {"volumetric-clouds", "volumetricClouds", runDeviceContract<verifyVolumetricCloudsGpu>},
     {"atmosphere-optics", "atmosphereOptics", runDeviceContract<verifyAtmosphereOpticsGpu>},
     {"aurora-airglow", "auroraAirglow", runDeviceContract<verifyAuroraAirglowGpu>},
     {"gpu-surfels", "gpuSurfels", runDeviceContract<verifyGpuSurfelRasterizerGpu>},

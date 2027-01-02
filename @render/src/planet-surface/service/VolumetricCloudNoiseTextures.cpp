@@ -91,6 +91,12 @@ void VolumetricCloudNoiseTextures::bindCompute(SDL_GPUComputePass* computePass,
     SDL_BindGPUComputeSamplers(computePass, firstSlot, bindings, 2U);
 }
 
+void VolumetricCloudNoiseTextures::bindComputeShapeOnly(SDL_GPUComputePass* computePass,
+                                                        std::uint32_t slot) const noexcept {
+    const SDL_GPUTextureSamplerBinding binding{shapeVolume_, volumeSampler_};
+    SDL_BindGPUComputeSamplers(computePass, slot, &binding, 1U);
+}
+
 void VolumetricCloudNoiseTextures::release() noexcept {
     if (volumeSampler_ != nullptr) {
         SDL_ReleaseGPUSampler(gpuDevice_, volumeSampler_);

@@ -3,9 +3,10 @@
 // planets (strictly 0.0 in vacuum, dry CO2, hot Hadean steam > 345 K, or silicate vapor). Uses exact concentric
 // thin-shell intersection ([R_c - 400 m, R_c + 400 m]) with shared total grazing cap and returns separate near and
 // far crossings so SkyAtmosphericShell composites nearCirrus -> lowCumulus -> farCirrus in true 3D distance order.
-// References: Henyey & Greenstein (1941); Bruneton & Neyret (2008); Hillaire (2020) (docs/credits.md).
+// References: Jendersie & d'Eon (2023); Draine (2003); Bruneton & Neyret (2008); Hillaire (2020) (docs/credits.md).
 #pragma once
 
+#include "world/MieScatteringPhase.slang"
 #include "world/VolumetricCloudShell.slang"
 
 struct HighCirrusDualCrossingSample {
@@ -178,14 +179,15 @@ HighCirrusDualCrossingSample evaluateHighCirrusCloudSheet(
     const float firstPathFactor = (clippedFirstSpanMeters / cirrusShellThicknessMeters) * sharedCapScale;
     const float secondPathFactor = (clippedSecondSpanMeters / cirrusShellThicknessMeters) * sharedCapScale;
 
-    // Properly 4*pi-normalized ice-crystal dual-lobe scattering phase (spherical integral <= 1.0, mean <= 1/(4*pi)):
-    // blazing gold-crimson forward aureole toward the setting/rising Sun plus scarlet-rose overhead twilight wisps.
+    // Properly 4*pi-normalized ice-crystal HG + Draine Mie scattering phase (Jendersie & d'Eon, SIGGRAPH 2023):
+    // blazing gold-crimson forward aureole toward the setting/rising Sun plus authentic backscatter & twilight wisps.
     const float cosineScatteringAngle = clamp(dot(viewDirectionUnit, sunDirectionUnit), -1.0, 1.0);
     const float forwardAsymmetry = clamp(optics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry.w, 0.50, 0.85);
-    const float forwardLobe = evaluateHenyeyGreensteinPhase(cosineScatteringAngle, forwardAsymmetry);
-    const float backLobe = evaluateHenyeyGreensteinPhase(cosineScatteringAngle, -0.18);
-    const float directionalCirrusPhase = min(lerp(backLobe, forwardLobe, 0.68), 6.2 * atmosphericInverseFourPi);
-    const float cirrusPhase = lerp(atmosphericInverseFourPi, directionalCirrusPhase, 0.60);
+    const float iceCrystalDiameterMicrometers = lerp(16.0, 32.0, saturate((forwardAsymmetry - 0.50) / 0.35));
+    const float directionalCirrusPhase = evaluateBoundedJendersieDeonMiePhase(
+        cosineScatteringAngle, iceCrystalDiameterMicrometers, 9.5 * atmosphericInverseFourPi, forwardAsymmetry
+    );
+    const float cirrusPhase = lerp(atmosphericInverseFourPi, directionalCirrusPhase, 0.62);
 
     if (clippedFirstSpanMeters > 1.0e-3) {
         result.nearCrossing = evaluateHighCirrusShellCrossing(

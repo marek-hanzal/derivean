@@ -42,6 +42,7 @@ struct EpipolarGodRaysResources {
     SDL_GPUBuffer* epipolarRaymarchWorkListBuffer = nullptr;
     SDL_GPUBuffer* epipolarIndirectDispatchAndCountersBuffer = nullptr;
     SDL_GPUBuffer* fallbackPageTableBuffer = nullptr;
+    SDL_GPUBuffer* fallbackVolumetricBeerShadowBuffer = nullptr;
     std::array<EpipolarTelemetryReadbackSlot, epipolarTelemetryRingSlotCount> telemetryRingSlots{};
     SDL_GPUTextureFormat interpolationSourceFormat = epipolarInterpolationSourceTextureFormat;
     std::size_t allocatedGpuBytes = 0U;
@@ -54,7 +55,7 @@ struct EpipolarGodRaysResources {
                epipolarInitialScatteringTexture != nullptr && epipolarInterpolatedScatteringTexture != nullptr &&
                fallbackShadowTexture2d != nullptr && fallbackClipmapTexture2dArray != nullptr &&
                fallbackTransmittanceTexture2d != nullptr && epipolarIndirectDispatchAndCountersBuffer != nullptr &&
-               fallbackPageTableBuffer != nullptr;
+               fallbackPageTableBuffer != nullptr && fallbackVolumetricBeerShadowBuffer != nullptr;
     }
 
     [[nodiscard]] bool isComplete() const noexcept {

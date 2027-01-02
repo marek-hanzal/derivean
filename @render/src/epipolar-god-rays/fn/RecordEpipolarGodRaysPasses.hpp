@@ -95,11 +95,15 @@ inline void dispatchEpipolarGodRaysRaymarchIntoComputePass(SDL_GPUComputePass* r
         {resolvedClipmapHeight, resolvedClipmapSampler},
         {resolvedTransmittance, linearClampSampler},
     }};
-    const std::array<SDL_GPUBuffer*, 4U> raymarchReadBuffers{
+    SDL_GPUBuffer* resolvedBeerShadow = inputs.volumetricBeerShadowBuffer != nullptr
+                                            ? inputs.volumetricBeerShadowBuffer
+                                            : resources.fallbackVolumetricBeerShadowBuffer;
+    const std::array<SDL_GPUBuffer*, 5U> raymarchReadBuffers{
         resources.epipolarSliceEndpointsBuffer,
         resources.epipolarRaymarchWorkListBuffer,
         resources.epipolarIndirectDispatchAndCountersBuffer,
         resolvedPageTable,
+        resolvedBeerShadow,
     };
     SDL_BindGPUComputePipeline(raymarchPass, pipelines.raymarchScatteringPipeline);
     SDL_BindGPUComputeSamplers(raymarchPass, 0U, raymarchSamplers.data(), static_cast<Uint32>(raymarchSamplers.size()));

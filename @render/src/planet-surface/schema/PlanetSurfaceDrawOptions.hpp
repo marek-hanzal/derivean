@@ -7,6 +7,7 @@
 #include "seismic-mechanics/schema/VolumetricPlumeInstance.hpp"
 #include "surface-bolides/schema/DynamicSurfaceVoxelInstance.hpp"
 #include "temporal-super-resolution/schema/TemporalSuperResolutionSettings.hpp"
+#include "volumetric-clouds/schema/VolumetricCloudImpulse.hpp"
 #include "world/schema/AtmosphericOpticalUniforms.hpp"
 
 #include <SDL3/SDL_gpu.h>
@@ -40,6 +41,10 @@ struct PlanetSurfaceDrawOptions {
     std::span<const engine::surfaceBolides::DynamicSurfaceVoxelInstance> dynamicVoxels{};
     // Active 3D GPU raymarched volumetric impact, rockfall, and fissure plumes (zero 2D billboards).
     std::span<const engine::seismicMechanics::VolumetricPlumeInstance> volumetricPlumes{};
+    // Optional interactive 3D volumetric cloud advection impulses (flight wake, volcanic updraft, shockwave, debug).
+    std::span<const volumetricClouds::VolumetricCloudImpulse> volumetricCloudImpulses{};
+    // Enables 4x4 Bayer quarter-resolution temporal reprojection on the volumetric cloud & sky compute layer (#624).
+    bool enableTemporalCloudReprojection = true;
     // Instantaneous physical P/S/Rayleigh seismic displacement in chart (east, up, south) meters.
     glm::dvec3 seismicCameraDisplacementChartMeters{0.0, 0.0, 0.0};
     // Optional explicit depth target dimensions for offscreen passes whose depth texture is not device-owned.

@@ -68,8 +68,16 @@ class SurfaceLightingClipmap {
         return hasBakedLighting_;
     }
 
+    [[nodiscard]] bool hasPendingGpuUpdate() const noexcept {
+        return hasPendingGpuUpdate_;
+    }
+
     [[nodiscard]] SDL_GPUTexture* heightEmissionTexture() const noexcept {
         return heightEmissionTexture_;
+    }
+
+    [[nodiscard]] SDL_GPUTexture* albedoTexture() const noexcept {
+        return albedoTexture_;
     }
 
     [[nodiscard]] SDL_GPUTexture* heightRadianceTexture() const noexcept {

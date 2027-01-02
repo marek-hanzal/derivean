@@ -4,6 +4,7 @@
 #include "epipolar-god-rays/constant/EpipolarGodRaysConstants.hpp"
 #include "epipolar-god-rays/schema/EpipolarGodRaysResources.hpp"
 #include "unified-memory/service/UnifiedMemoryUploadRing.hpp"
+#include "volumetric-shadows/constant/VolumetricShadowMapConstants.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <array>
@@ -32,6 +33,9 @@ inline void releaseEpipolarGodRaysResources(SDL_GPUDevice* device, EpipolarGodRa
         }
         if (resources.fallbackPageTableBuffer != nullptr) {
             SDL_ReleaseGPUBuffer(device, resources.fallbackPageTableBuffer);
+        }
+        if (resources.fallbackVolumetricBeerShadowBuffer != nullptr) {
+            SDL_ReleaseGPUBuffer(device, resources.fallbackVolumetricBeerShadowBuffer);
         }
         for (EpipolarTelemetryReadbackSlot& slot : resources.telemetryRingSlots) {
             if (slot.pendingFence != nullptr) {
@@ -171,8 +175,14 @@ inline void releaseEpipolarGodRaysResources(SDL_GPUDevice* device, EpipolarGodRa
         .size = fallbackPageTableBytes,
         .props = 0U,
     };
+    const SDL_GPUBufferCreateInfo fallbackBeerShadowInformation{
+        .usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ,
+        .size = volumetricShadows::volumetricBeerShadowFallbackBufferByteSize,
+        .props = 0U,
+    };
     resourcesOut.epipolarIndirectDispatchAndCountersBuffer = SDL_CreateGPUBuffer(device, &indirectCountersInformation);
     resourcesOut.fallbackPageTableBuffer = SDL_CreateGPUBuffer(device, &fallbackPageTableInformation);
+    resourcesOut.fallbackVolumetricBeerShadowBuffer = SDL_CreateGPUBuffer(device, &fallbackBeerShadowInformation);
 
     const SDL_GPUTransferBufferCreateInfo downloadTransferInformation{
         .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,
@@ -222,8 +232,14 @@ inline void releaseEpipolarGodRaysResources(SDL_GPUDevice* device, EpipolarGodRa
     SDL_EndGPURenderPass(clipmapClearPass);
 
     constexpr std::uint32_t zeroPageEntry = 0U;
-    return uploadRing->uploadBuffer(commandBuffer, resources.fallbackPageTableBuffer, 0U, &zeroPageEntry,
-                                    sizeof(zeroPageEntry), false);
+    if (!uploadRing->uploadBuffer(commandBuffer, resources.fallbackPageTableBuffer, 0U, &zeroPageEntry,
+                                  sizeof(zeroPageEntry), false)) {
+        return false;
+    }
+    constexpr std::array<std::uint8_t, volumetricShadows::volumetricBeerShadowFallbackBufferByteSize> zeroBeerHeader{};
+    return uploadRing->uploadBuffer(commandBuffer, resources.fallbackVolumetricBeerShadowBuffer, 0U,
+                                    zeroBeerHeader.data(),
+                                    volumetricShadows::volumetricBeerShadowFallbackBufferByteSize, false);
 }
 
 } // namespace derivean::render::epipolarGodRays::detail

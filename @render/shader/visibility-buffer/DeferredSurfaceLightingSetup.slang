@@ -1,12 +1,14 @@
-// Cohesive deferred surface lighting setup (270 lines): evaluates solar eclipse visibility (dead-stripped in
+// Cohesive deferred surface lighting setup (286 lines): evaluates solar eclipse visibility (dead-stripped in
 // FastFroxel and FastDaylightTerrainTile PSOs), Clipmap Virtual Shadow Maps (0.5 m..50 km) blended with 18-step
-// clipmap horizon + Band A 3D SDF cone soft shadows, contact-shadow exact early-out, Visibility Bitmask AO & 1-bounce
-// micro-bounce, direct lunar irradiance, preintegrated clipmap sky/bounce, aurora/airglow GI, transmittance, flashlight.
+// clipmap horizon + Band A 3D SDF cone soft shadows, 2-channel Beer Volumetric Shadow Maps (#805), Eddington overcast
+// diffuse sky-dome transition (#624), contact-shadow exact early-out, Visibility Bitmask AO & 1-bounce micro-bounce,
+// direct lunar irradiance, preintegrated clipmap sky/bounce, aurora/airglow GI, transmittance, and flashlight.
 #pragma once
 
 #include "planet-surface/SurfaceFragmentLightingCommon.slang"
 #include "virtual-shadow-maps/SampleVirtualShadowMap.slang"
 #include "visibility-buffer/VisibilityBufferCommon.slang"
+#include "volumetric-shadows/SampleVolumetricBeerShadowMap.slang"
 
 struct DeferredSurfaceLightingContext {
     float3 sunDirectionUnit;
@@ -49,7 +51,8 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
     bool visibilityBitmaskOcclusionActive, float visibilityBitmaskOcclusion, float3 visibilityBitmaskMicroBounceRgb,
     bool radianceCascadesActive, float3 radianceCascadesIndirectRgb, float3 auroraAmbientIrradianceRgb,
     Sampler2D<half4> atmosphereDirectTransmittanceTexture, Sampler2D virtualShadowPhysicalAtlasTexture,
-    VirtualShadowPageTableReadBuffer virtualShadowPageTableBuffer, uint channelIdentifier,
+    VirtualShadowPageTableReadBuffer virtualShadowPageTableBuffer,
+    VolumetricBeerShadowReadBuffer volumetricBeerShadowBuffer, uint channelIdentifier,
     bool isThreeDimensionalSurfel, bool isDynamicVoxel, bool isVegetationTuft, float2 screenPositionPixels,
     float3 anchorPointMeters, float3 surfacePointMeters, float3 surfaceOffsetFromEyeMeters, float surfaceRadiusMeters,
     float planetRadiusMeters, float3 radialUpUnit, float3 surfaceNormalUnit, float3 materialCoordinatesMeters,
@@ -81,6 +84,12 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
     const float solarEclipseVisibility = solarContext.solarEclipseVisibility;
     const float rawSolarFacing = dot(surfaceNormalUnit, sunDirectionUnit);
 
+    const VolumetricBeerShadowEvaluation beerShadow = (atmospherePressureScale > 0.0)
+        ? evaluateVolumetricBeerShadowAtChartOffset(volumetricBeerShadowBuffer, surfaceOffsetFromEyeMeters)
+        : (VolumetricBeerShadowEvaluation)0;
+    const float beerShadowTransmittance = (atmospherePressureScale > 0.0) ? beerShadow.transmittance : 1.0;
+    const float beerShadowCoverageWeight = (atmospherePressureScale > 0.0) ? beerShadow.mapCoverageWeight : 0.0;
+
     float directSolarVisibility = horizonFraction * solarEclipseVisibility;
     const bool contactShadowZero = (rawSolarFacing > 0.0) && (screenSpaceContactShadow <= 0.0);
     if (contactShadowZero || !shadingNormalFacesSun) {
@@ -100,7 +109,8 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
         float directionalShadowVisibility = evaluateSurfaceDirectionalShadowVisibility(
             uniforms, chartPositionMeters, macroShadowElevationMeters, surfaceElevationMeters, radialUpUnit,
             sunDirectionUnit, planetRadiusMeters, uniforms.localObserverAndSolarRadiusRadians.w,
-            clipmapOuterFadeWeight, baseClipmapRingIndex, atmospherePressureScale, horizonShadowStartDistanceMeters);
+            clipmapOuterFadeWeight, baseClipmapRingIndex, atmospherePressureScale, horizonShadowStartDistanceMeters,
+            beerShadowTransmittance, beerShadowCoverageWeight);
         if (virtualShadowActive && directionalShadowVisibility > 1.0e-3) {
             const float virtualShadowVisibility = evaluateVirtualShadowMapVisibility(
                 virtualShadowPhysicalAtlasTexture, virtualShadowMapUniforms, virtualShadowPageTableBuffer, 1.0,
@@ -229,6 +239,10 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
         solarElevationFactor, horizonSkyVisibility, effectiveAmbientOcclusion, uniforms.atmosphericOptics,
         directSunTransmittance, atmosphericSkyDomeBoost);
 #endif
+    atmosphericSkyDomeBoost = applySurfaceOvercastSkyDomeTransition(
+        atmosphericSkyDomeBoost, uniforms, atmospherePressureScale, solarZenithCosine, beerShadowCoverageWeight,
+        beerShadow.eddingtonDiffuseTransmission, 0.42 + 0.58 * upwardFacing, effectiveAmbientOcclusion,
+        solarEclipseVisibility);
 
     const float baseAmbientOcclusion = sparseSdfConeActive ? precomputedSparseSdfConeOcclusion : 1.0;
     const float screenSpaceAmbientOcclusion = visibilityBitmaskOcclusionActive

@@ -73,6 +73,10 @@ namespace temporalSuperResolution {
 class TemporalSuperResolutionPass;
 }
 
+namespace terrainBounce {
+class TerrainBounceRadianceMap;
+}
+
 namespace virtualShadowMaps {
 class VirtualShadowMapRenderer;
 }
@@ -87,6 +91,14 @@ class VisibilityBitmaskOcclusionRenderer;
 
 namespace visibilityBuffer {
 class VisibilityBufferRenderer;
+}
+
+namespace volumetricClouds {
+class VolumetricCloudAdvectionGrid;
+}
+
+namespace volumetricShadows {
+class VolumetricShadowMapRenderer;
 }
 
 namespace world {
@@ -120,6 +132,9 @@ struct PlanetSurfacePassInputs {
     const VolumetricCloudNoiseTextures* volumetricCloudNoise = nullptr;
     const OceanWaveFieldTextures* oceanWaveFieldTextures = nullptr;
     AtmosphereLookupTextures* atmosphereLookupTextures = nullptr;
+    terrainBounce::TerrainBounceRadianceMap* terrainBounceRadianceMap = nullptr;
+    volumetricClouds::VolumetricCloudAdvectionGrid* volumetricCloudAdvectionGrid = nullptr;
+    volumetricShadows::VolumetricShadowMapRenderer* volumetricShadowMapRenderer = nullptr;
     const DynamicSurfaceVoxelRenderer* dynamicVoxelRenderer = nullptr;
     adaptiveTerrain::AdaptiveTerrainRenderer* adaptiveTerrainRenderer = nullptr;
     prismaticMeshlets::PrismaticColumnMeshletRenderer* prismaticColumnMeshletRenderer = nullptr;

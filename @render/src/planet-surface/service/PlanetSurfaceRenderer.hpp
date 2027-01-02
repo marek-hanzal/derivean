@@ -1,4 +1,4 @@
-// Cohesive RAII orchestrator header (519 lines): owns all planetary surface sub-renderers (sky, aurora/airglow,
+// Cohesive RAII orchestrator header (549 lines): owns all planetary surface sub-renderers (sky, aurora/airglow,
 // horizon panorama, clipmap, Visibility Buffer, Virtual Shadow Maps, Band A Sparse SDF, PBR cache, adaptive terrain,
 // unified fluid, surfels, contact shadows, visibility bitmask AO, epipolar god rays, TSR/DRS, GPU-driven telemetry, and
 // filmic
@@ -36,11 +36,14 @@
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "temporal-super-resolution/service/TemporalSuperResolutionPass.hpp"
+#include "terrain-bounce/service/TerrainBounceRadianceMap.hpp"
 #include "unified-fluid/service/UnifiedFluidPipelineRenderer.hpp"
 #include "virtual-shadow-maps/service/VirtualShadowMapRenderer.hpp"
 #include "virtual-terrain-texturing/service/VirtualTerrainTexturingRenderer.hpp"
 #include "visibility-bitmask-occlusion/service/VisibilityBitmaskOcclusionRenderer.hpp"
 #include "visibility-buffer/service/VisibilityBufferRenderer.hpp"
+#include "volumetric-clouds/service/VolumetricCloudAdvectionGrid.hpp"
+#include "volumetric-shadows/service/VolumetricShadowMapRenderer.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <SDL3/SDL_gpu.h>
@@ -197,6 +200,27 @@ class PlanetSurfaceRenderer {
 
     [[nodiscard]] const AtmosphereLookupTextures& atmosphereLookupTextures() const noexcept {
         return atmosphereLookupTextures_;
+    }
+
+    [[nodiscard]] const terrainBounce::TerrainBounceRadianceMap& terrainBounceRadianceMap() const noexcept {
+        return terrainBounceRadianceMap_;
+    }
+
+    [[nodiscard]] const volumetricClouds::VolumetricCloudAdvectionGrid& volumetricCloudAdvectionGrid() const noexcept {
+        return volumetricCloudAdvectionGrid_;
+    }
+
+    [[nodiscard]] const volumetricShadows::VolumetricShadowMapRenderer& volumetricShadowMapRenderer() const noexcept {
+        return volumetricShadowMapRenderer_;
+    }
+
+    [[nodiscard]] const PlanetSurfaceSkyRenderer& planetSurfaceSkyRenderer() const noexcept {
+        return skyRenderer_;
+    }
+
+    void resetVolumetricCloudTemporalState() noexcept {
+        skyRenderer_.resetTemporalHistory();
+        volumetricCloudAdvectionGrid_.resetSimulationState();
     }
 
     [[nodiscard]] const proceduralPbrCache::ProceduralPbrTextureCache& proceduralPbrTextureCache() const noexcept {
@@ -392,6 +416,9 @@ class PlanetSurfaceRenderer {
             .horizonPanoramaBytes = horizonPanoramaRenderer_.allocatedGpuBytes(),
             .atmosphereLookupBytes = atmosphereLookupTextures_.allocatedGpuBytes(),
             .volumetricCloudNoiseBytes = volumetricCloudNoise_.allocatedGpuBytes(),
+            .volumetricCloudAdvectionBytes = volumetricCloudAdvectionGrid_.allocatedGpuBytes(),
+            .terrainBounceRadianceMapBytes = terrainBounceRadianceMap_.allocatedGpuBytes(),
+            .volumetricBeerShadowMapBytes = volumetricShadowMapRenderer_.allocatedGpuBytes(),
             .oceanWaveFieldBytes = oceanWaveFieldTextures_.allocatedGpuBytes(),
             .dynamicSurfaceVoxelsBytes = dynamicVoxelRenderer_.allocatedGpuBytes(),
             .virtualShadowMapsBytes = virtualShadowMapRenderer_.allocatedGpuBytes(),
@@ -507,6 +534,9 @@ class PlanetSurfaceRenderer {
     VolumetricCloudNoiseTextures volumetricCloudNoise_{};
     OceanWaveFieldTextures oceanWaveFieldTextures_{};
     AtmosphereLookupTextures atmosphereLookupTextures_{};
+    terrainBounce::TerrainBounceRadianceMap terrainBounceRadianceMap_{};
+    volumetricClouds::VolumetricCloudAdvectionGrid volumetricCloudAdvectionGrid_{};
+    volumetricShadows::VolumetricShadowMapRenderer volumetricShadowMapRenderer_{};
     std::shared_ptr<core::WorkQueue> sharedWorkQueue_;
     std::unique_ptr<core::WorkQueue> workQueue_;
     SurfaceLightingClipmap surfaceClipmap_{};

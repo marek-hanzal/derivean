@@ -43,6 +43,7 @@ struct GpuFluidPipelineSet {
         .resourcePath = "shader/gpu-fluid/GpuTranslucentFluid.frag",
         .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
         .samplerCount = 15U,
+        .storageBufferCount = 1U,
         .uniformBufferCount = 4U,
     };
     return world::acquireSurfaceDepthGraphicsPipeline(graphicsDevice, "gpu-fluid-translucent", resolvedFormat,

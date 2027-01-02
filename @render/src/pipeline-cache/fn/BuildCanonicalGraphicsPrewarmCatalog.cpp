@@ -1,4 +1,4 @@
-// Cohesive canonical graphics pipeline pre-warm catalog (356 lines): registers all shipping surface, deferred tile,
+// Cohesive canonical graphics pipeline pre-warm catalog (352 lines): registers all shipping surface, deferred tile,
 // coarse VRS, sky, fluid, shadow, horizon panorama, epipolar god rays, TSR RCAS, SDR/EDR/HDR10 filmic composite, and UI
 // PSOs.
 #include "pipeline-cache/fn/BuildCanonicalGraphicsPrewarmCatalog.hpp"
@@ -272,10 +272,6 @@ void appendCanonicalGraphicsPipelinePrewarmTasks(SDL_GPUTextureFormat swapchainF
     appendDeferredAndVirtualShadowTasks(swapchainFormat, tasksOut);
 
     // Tier 2: Sky, Plumes, Translucent Fluid, Horizon Panorama, Temporal Super-Resolution RCAS.
-    pushGraphicsTask(tasksOut, "planet-surface-sky-atmosphere-half-resolution", hdrFormat, 2U,
-                     [](const device::GraphicsDevice& graphicsDevice) {
-                         return world::acquirePlanetSurfaceSkyAtmospherePipeline(graphicsDevice) != nullptr;
-                     });
     forEachDistinctTargetFormat(hdrFormat, swapchainFormat, [&](SDL_GPUTextureFormat targetFormat) {
         pushGraphicsTask(tasksOut, "planet-surface-sky", targetFormat, 2U,
                          [targetFormat](const device::GraphicsDevice& graphicsDevice) {

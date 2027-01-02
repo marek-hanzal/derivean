@@ -43,6 +43,8 @@ struct GpuFluidTranslucentPassInputs {
     SDL_GPUTexture* externalOpaqueColorCopyTexture = nullptr;
     // Optional non-owning 128x128 octahedral upper-hemisphere aurora/airglow radiance texture for water reflections.
     SDL_GPUTexture* auroraHemisphereRadianceTexture = nullptr;
+    // Optional 2-channel Beer Volumetric Shadow Map storage buffer (#805).
+    SDL_GPUBuffer* volumetricBeerShadowBuffer = nullptr;
 };
 
 } // namespace gpuFluid

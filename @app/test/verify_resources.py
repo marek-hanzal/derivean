@@ -190,7 +190,6 @@ def collect_render_resources(root: Path) -> dict[str, Path]:
             "planet-surface/CopyOpaqueDepth.frag",
             "planet-surface/PlanetSurfaceSky.frag",
             "planet-surface/PlanetSurfaceSky.vert",
-            "planet-surface/PlanetSurfaceSkyAtmosphere.frag",
             "planet-surface/PlanetSurfaceVacuumSky.frag",
             "planet-surface/VolumetricPlume.frag",
             "planet-surface/VolumetricPlume.vert",
@@ -211,6 +210,7 @@ def collect_render_resources(root: Path) -> dict[str, Path]:
             "temporal-super-resolution/GenerateTemporalSuperResolutionMotionVectors.comp",
             "temporal-super-resolution/ResolveTemporalSuperResolution.comp",
             "temporal-super-resolution/TemporalSuperResolutionFullscreen.vert",
+            "terrain-bounce/BakeTerrainBounceRadianceMap.comp",
             "thermal-globe/ThermalGlobe.frag",
             "thermal-globe/ThermalGlobe.vert",
             "ui/InterfaceOverlay.frag",
@@ -276,6 +276,11 @@ def collect_render_resources(root: Path) -> dict[str, Path]:
             "visibility-buffer/ResolveOpaqueFluidVisibility.comp",
             "visibility-buffer/SyncVisibilityDepth.comp",
             "visibility-buffer/VisibilityWriteInstanced.frag",
+            "volumetric-clouds/RaymarchSkyAndVolumetricClouds.comp",
+            "volumetric-clouds/ResolveSkyAndVolumetricCloudsTemporal.comp",
+            "volumetric-clouds/StepVolumetricCloudAdvection.comp",
+            "volumetric-clouds/StepVolumetricCloudVelocity.comp",
+            "volumetric-shadows/BakeVolumetricBeerShadowMap.comp",
         )
     }
     render_resources["fonts/Inter.ttf"] = render_assets / "fonts" / "Inter.ttf"

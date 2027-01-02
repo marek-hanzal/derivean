@@ -1,7 +1,8 @@
-// Cohesion note (315 lines): unified Pass 2 translucent fluid fragment shader combining dual-cascade JONSWAP waves,
+// Cohesion note (320 lines): unified Pass 2 translucent fluid fragment shader combining dual-cascade JONSWAP waves,
 // #724 Jeschke & Wojtan shoreline wavelets, #789 Layer A Lagrangian velocity-advected flow patches, SDF-guided river
 // flow advection (Vlachos 2010), obstacle wake & bend asymmetry, estuary plumes, 3D Snell refraction, 8-band Pope & Fry
-// optics, aurora reflections, Koepke whitecap/surf foam, meniscus feathering, and marginal sea ice.
+// optics, aurora reflections, 2-channel Beer Volumetric Shadow Maps (#805), Koepke whitecap/surf foam, meniscus
+// feathering, and marginal sea ice.
 // References: Pope & Fry (1997); Hasselmann et al. (1973); Cox & Munk (1954); Koepke (1984); Vlachos (2010);
 // Jeschke & Wojtan (2018, 2020); Morel & Prieur (1977); Toksvig (2005); Perovich (1996); Chow (1959) (docs/credits.md).
 #include "aurora-airglow/AuroraAirglowUniforms.slang"
@@ -27,11 +28,13 @@ ConstantBuffer<PlanetSurfaceUniforms> uniforms : register(b0, space3);
 ConstantBuffer<ArchetypeTranslucentFluidPassUniforms> passUniforms : register(b1, space3);
 ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms : register(b2, space3);
 ConstantBuffer<UnifiedFluidSamplingUniforms> unifiedFluidUniforms : register(b3, space3);
+VolumetricBeerShadowReadBuffer volumetricBeerShadowBuffer : register(t15, space2);
 #else
 [[vk::binding(0, 3)]] ConstantBuffer<PlanetSurfaceUniforms> uniforms;
 [[vk::binding(1, 3)]] ConstantBuffer<ArchetypeTranslucentFluidPassUniforms> passUniforms;
 [[vk::binding(2, 3)]] ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms;
 [[vk::binding(3, 3)]] ConstantBuffer<UnifiedFluidSamplingUniforms> unifiedFluidUniforms;
+[[vk::binding(15, 2)]] VolumetricBeerShadowReadBuffer volumetricBeerShadowBuffer;
 #endif
 
 [[vk::binding(3, 2)]] Sampler3D<half4> volumetricCloudShapeTexture : register(t3, space2) : register(s3, space2);
@@ -85,8 +88,9 @@ half4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
         (surfacePointMeters - radialUpUnit * verticalWaveDisplacementMeters) - float3(0.0, planetRadiusMeters, 0.0);
 
     const ArchetypeFluidIncidentLighting lighting = evaluateArchetypeFluidIncidentLighting(
-        atmosphereDirectTransmittanceTexture, atmosphereLookupUniforms, uniforms, planetCenteredPosition,
-        surfacePointMeters, chartPositionMeters, stillWaterElevationMeters, radialUpUnit, baseNormalUnit, planetRadiusMeters);
+        atmosphereDirectTransmittanceTexture, atmosphereLookupUniforms, volumetricBeerShadowBuffer, uniforms,
+        planetCenteredPosition, surfacePointMeters, input.surfaceOffsetFromEyeMeters, chartPositionMeters,
+        stillWaterElevationMeters, radialUpUnit, baseNormalUnit, planetRadiusMeters);
     const SurfaceFlashlightLightSample flashlightSample = evaluateSurfaceFlashlightLightSample(
         input.surfaceOffsetFromEyeMeters, uniforms.flashlightOriginOffsetAndRangeMeters,
         uniforms.flashlightDirectionAndPower, uniforms.flashlightConeAndReferenceDistance);
@@ -236,7 +240,8 @@ half4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
         uniforms.chartUpWorldAndReserved.xyz, uniforms.chartSouthWorldAndReserved.xyz, input.clipPosition.xy,
         airTransmittance, airInscatter, uniforms.cascadeAnchorSurfacePointAndReserved.w,
         uniforms.surfaceWeatheringAndValleyHazeParameters, uniforms.flashlightConeAndReferenceDistance.w,
-        eyeDistanceMeters, surfaceRadiusMeters, radialUpUnit);
+        eyeDistanceMeters, surfaceRadiusMeters, radialUpUnit,
+        loadVolumetricBeerShadowTerrainBounceRadiance(volumetricBeerShadowBuffer));
 
     const float3 cameraLookUnit = normalize(passUniforms.cameraLookChartAndReserved.xyz);
     const WaterRefractionResult refraction = evaluateWaterRefractionAndVolumeRadiance(

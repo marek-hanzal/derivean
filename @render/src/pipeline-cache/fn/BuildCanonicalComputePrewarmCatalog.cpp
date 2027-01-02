@@ -1,4 +1,4 @@
-// Cohesive canonical compute pipeline pre-warm catalog (304 lines): single declarative table enumerating all 91
+// Cohesive canonical compute pipeline pre-warm catalog (313 lines): single declarative table enumerating all 97
 // @render and @terrain compute pipelines so background startup pre-warming eliminates first-frame stutter completely.
 #include "pipeline-cache/fn/BuildCanonicalComputePrewarmCatalog.hpp"
 
@@ -15,10 +15,13 @@
 #include "resource/schema/EmbeddedComputePipelineSpecification.hpp"
 #include "surface-clipmap/fn/DispatchSurfaceClipmapBake.hpp"
 #include "temporal-super-resolution/constant/TemporalSuperResolutionConstants.hpp"
+#include "terrain-bounce/constant/TerrainBounceConstants.hpp"
 #include "virtual-shadow-maps/constant/VirtualShadowMapConstants.hpp"
 #include "virtual-terrain-texturing/constant/VirtualTerrainTexturingConstants.hpp"
 #include "visibility-bitmask-occlusion/constant/VisibilityBitmaskOcclusionConstants.hpp"
 #include "visibility-buffer/constant/VisibilityBufferConstants.hpp"
+#include "volumetric-clouds/constant/VolumetricCloudSystemConstants.hpp"
+#include "volumetric-shadows/constant/VolumetricShadowMapConstants.hpp"
 
 #include <array>
 #include <cstdint>
@@ -64,10 +67,10 @@ constexpr std::uint32_t terrainCompressGroupSize = virtualTerrainTexturing::virt
 constexpr std::uint32_t visibilityBitmaskGroupSize =
     visibilityBitmaskOcclusion::visibilityBitmaskComputeThreadGroupSize;
 
-// Canonical table of all @render and @terrain compute pipelines (91 unique shaders).
+// Canonical table of all @render and @terrain compute pipelines (97 unique shaders).
 // Fields: {resourcePath, readOnlyStorageBuffers, readWriteStorageBuffers, readOnlyStorageTextures,
 // readWriteStorageTextures, uniformBuffers, threadCountX, threadCountY, threadCountZ, samplers}.
-constexpr std::array<ComputePrewarmRow, 91U> canonicalComputePrewarmTable{{
+constexpr std::array<ComputePrewarmRow, 97U> canonicalComputePrewarmTable{{
     // Tier 0: Space Sky & Filmic Post-Process (menu / orbital / shared).
     {{"shader/space-sky/BakeComputedMilkyWay.comp", 0U, 0U, 0U, 1U, 0U, 8U, 8U, 1U, 0U}, false, 0U},
     {{"shader/filmic-post-process/BuildLuminanceHistogram.comp", 0U, 1U, 0U, 0U, 1U, luminanceHistogramGroupSize,
@@ -199,6 +202,12 @@ constexpr std::array<ComputePrewarmRow, 91U> canonicalComputePrewarmTable{{
     {auroraAirglow::auroraLayerBakePipelineSpecification, false, 2U},
     {auroraAirglow::auroraHemisphereBakePipelineSpecification, false, 2U},
     {auroraAirglow::auroraIrradianceReducePipelineSpecification, false, 2U},
+    {terrainBounce::bakeTerrainBounceRadiancePipelineSpecification, false, 2U},
+    {volumetricClouds::stepVolumetricCloudVelocityPipelineSpecification, false, 2U},
+    {volumetricClouds::stepVolumetricCloudAdvectionPipelineSpecification, false, 2U},
+    {volumetricClouds::raymarchSkyAndVolumetricCloudsPipelineSpecification, false, 2U},
+    {volumetricClouds::resolveSkyAndVolumetricCloudsTemporalPipelineSpecification, false, 2U},
+    {volumetricShadows::bakeVolumetricBeerShadowMapPipelineSpecification, false, 2U},
     {{"shader/contact-shadows/ComputeContactShadowsAndBentNormals.comp", 2U, 0U, 0U, 1U, 2U, contactShadowGroupSize,
       contactShadowGroupSize, 1U, 0U},
      false,

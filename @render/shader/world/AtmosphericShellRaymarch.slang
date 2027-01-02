@@ -1,4 +1,4 @@
-// Cohesive hyperbolic-sine density-aware atmospheric shell segment quadrature (274 lines) integrated across 8
+// Cohesive hyperbolic-sine density-aware atmospheric shell segment quadrature (276 lines) integrated across 8
 // CIE 1931 [380, 740] nm bands via native float4 halves (420.9..524.6 nm + 558.2..663.4 nm) with stratospheric
 // Chappuis ozone absorption, spherical Earth's Shadow / Belt of Venus twilight transfer, and distance-ordered clouds.
 // References: Bruneton & Neyret (2008); Hillaire (2020); Burkholder & Talukdar (1994); Lee (2015);
@@ -10,6 +10,7 @@
 #include "world/AtmosphericCloudCompositing.slang"
 #include "world/AtmosphericSampleSource.slang"
 #include "world/AtmosphericTransmittance.slang"
+#include "world/MieScatteringPhase.slang"
 #include "world/PlanetaryRayGeometry.slang"
 
 float3 evaluateAtmosphericShellSegment(
@@ -88,8 +89,9 @@ float3 evaluateAtmosphericShellSegment(
 
     const float cosineScatteringAngle = clamp(dot(viewDirectionUnit, sunDirectionUnit), -1.0, 1.0);
     const float rayleighPhase = evaluateRayleighPhase(cosineScatteringAngle);
-    const float miePhase = evaluateHenyeyGreensteinPhase(cosineScatteringAngle, mieAsymmetry);
-    const float fogForwardPhase = lerp(atmosphericInverseFourPi, min(miePhase, 5.0 * atmosphericInverseFourPi), 0.65);
+    const float miePhase =
+        evaluateAtmosphericMieScatteringPhase(cosineScatteringAngle, mieAsymmetry, 8.5 * atmosphericInverseFourPi);
+    const float fogForwardPhase = lerp(atmosphericInverseFourPi, min(miePhase, 5.5 * atmosphericInverseFourPi), 0.65);
     const float aureoleStrength = (0.32 + 0.28 * mieAsymmetry) *
         (cosineScatteringAngle > 1.0e-5 ? pow(cosineScatteringAngle, lerp(4.0, 2.2, multiScatterWeight)) : 0.0);
 

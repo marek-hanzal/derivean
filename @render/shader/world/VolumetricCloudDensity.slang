@@ -148,6 +148,35 @@ float evaluateVolumetricCloudDensity3D(
     return float(density);
 }
 
+// Composes 3D GPU advected orographic/impulse density and interactive wake carving with the planetary procedural
+// cloud density while preserving continuous morphological progression (stratocumulus -> cumulus -> cumulonimbus anvil).
+float composeAdvectedAndAnvilVolumetricCloudDensity(
+    float baseProceduralDensity, float macroField, float heightFraction, float cloudCoverage,
+    float advectedOrographicDensity, float advectedUpdraftAndCarveSignal
+) {
+    // Positive updraft/moisture signal elevates convective towers into spreading tropopause anvil caps;
+    // negative wake/foehn signal carves clean tunnels through clouds (flight wake, shockwave, leeward drying).
+    const float convectiveCoreStrength =
+        smoothstep(0.74, 0.96, macroField + 0.32 * max(advectedUpdraftAndCarveSignal, 0.0)) *
+        smoothstep(0.25, 0.65, saturate(cloudCoverage));
+    const float anvilShelfProfile =
+        smoothstep(0.72, 0.85, heightFraction) * (1.0 - smoothstep(0.90, 0.995, heightFraction));
+    const float anvilBoost = convectiveCoreStrength * anvilShelfProfile * 0.42;
+
+    float combinedDensity = max(baseProceduralDensity, advectedOrographicDensity) +
+        0.55 * min(baseProceduralDensity, advectedOrographicDensity) + anvilBoost;
+    if (advectedUpdraftAndCarveSignal < -1.0e-4) {
+        const float carveAttenuation = saturate(1.0 + 1.65 * advectedUpdraftAndCarveSignal);
+        combinedDensity *= carveAttenuation;
+    } else if (advectedUpdraftAndCarveSignal > 1.0e-4 && combinedDensity > 0.01) {
+        // Rising clear air stays invisible; positive buoyancy only lofts and thickens existing condensed cloud mass.
+        const float existingCloudMask = smoothstep(0.01, 0.22, combinedDensity);
+        combinedDensity += advectedUpdraftAndCarveSignal * 0.28 * existingCloudMask *
+            smoothstep(0.05, 0.25, heightFraction) * (1.0 - smoothstep(0.88, 0.99, heightFraction));
+    }
+    return saturate(combinedDensity);
+}
+
 // Fast 1-fetch L1-cached mipmapped 3D Perlin-Worley shadow density reusing primary step mesoscale warp and envelope.
 float evaluateVolumetricCloudShadowDensity3D(
     Sampler3D<half4> cloudShapeVolume, float3 shadowShearedPositionMeters, float3 shearedUpDirection, float macroField,

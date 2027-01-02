@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <glm/vec4.hpp>
 
 namespace derivean::render::world {
@@ -62,5 +63,22 @@ struct alignas(16) AtmosphericOpticalUniforms {
 };
 
 static_assert(sizeof(AtmosphericOpticalUniforms) == 192U);
+
+struct ExtractedCloudDeckParameters {
+    float baseAltitudeMeters = 0.0f;
+    float thicknessMeters = 0.0f;
+    float coverage = 0.0f;
+    float peakExtinctionPerMeter = 0.0f;
+};
+
+[[nodiscard]] inline ExtractedCloudDeckParameters extractCloudDeckParameters(
+    const AtmosphericOpticalUniforms& optics) noexcept {
+    return ExtractedCloudDeckParameters{
+        .baseAltitudeMeters = optics.cloudDeckAltitudeCoverageAndExtinction.x,
+        .thicknessMeters = std::max(optics.cloudDeckAltitudeCoverageAndExtinction.y, 0.0f),
+        .coverage = std::clamp(optics.cloudDeckAltitudeCoverageAndExtinction.z, 0.0f, 1.0f),
+        .peakExtinctionPerMeter = std::max(optics.cloudDeckAltitudeCoverageAndExtinction.w, 0.0f),
+    };
+}
 
 } // namespace derivean::render::world

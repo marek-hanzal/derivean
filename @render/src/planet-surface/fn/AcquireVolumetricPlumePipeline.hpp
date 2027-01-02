@@ -29,6 +29,7 @@ namespace derivean::render::world {
                     .resourcePath = "shader/planet-surface/VolumetricPlume.frag",
                     .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
                     .samplerCount = 1U,
+                    .storageBufferCount = 1U,
                     .uniformBufferCount = 1U,
                 }),
                 release);

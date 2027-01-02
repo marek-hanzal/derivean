@@ -87,7 +87,7 @@ bool GpuFluidRenderer::ensureFallbacksInitialized(SDL_GPUCommandBuffer* commandB
     if (fallbacksInitialized_ || pendingFallbacksInitialization_) {
         return true;
     }
-    if (!clearGpuFluidFallbackTextures(commandBuffer, resources_)) {
+    if (!clearGpuFluidFallbackTextures(device_, commandBuffer, resources_)) {
         return false;
     }
     pendingFallbacksInitialization_ = true;

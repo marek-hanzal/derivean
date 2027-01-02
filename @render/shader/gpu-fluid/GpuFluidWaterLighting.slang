@@ -1,6 +1,7 @@
 // Incident celestial, clipmap horizon/cloud shadow, terrain ambient occlusion, 1-bounce GI, multi-light water column
 // accumulation, and upwind clipmap wave sheltering for Pass 2 translucent archetype ocean surfaces.
 // References: Booij, Ris & Holthuijsen (1999); Holthuijsen (2007); Mobley (1994) (docs/credits.md).
+// Cohesion (251 lines): keeps one translucent water incident-lighting and Beer cloud-shadow evaluation unit together.
 #pragma once
 
 #include "planet-surface/AtmosphereLookupUniforms.slang"
@@ -8,6 +9,7 @@
 #include "planet-surface/SurfaceFlashlight.slang"
 #include "planet-surface/SurfaceFragmentLightingCommon.slang"
 #include "planet-surface/SurfaceLightingClipmap.slang"
+#include "volumetric-shadows/SampleVolumetricBeerShadowMap.slang"
 #include "world/CloudShadows.slang"
 #include "world/SurfaceWaterOptics.slang"
 #include "world/SurfaceWaterRefraction.slang"
@@ -41,24 +43,30 @@ struct ArchetypeFluidColumnLighting {
 float evaluateArchetypeFluidClipmapShadow(
     PlanetSurfaceUniforms surfaceUniforms, float2 chartPositionMeters, float elevationMeters, float3 radialUpUnit,
     float3 lightDirectionUnit, float planetRadiusMeters, float lightAngularRadiusRadians, float clipmapOuterFadeWeight,
-    int baseClipmapRingIndex, float atmospherePressureScale
+    int baseClipmapRingIndex, float atmospherePressureScale, float beerShadowTransmittance = 1.0,
+    float beerShadowCoverageWeight = 0.0
 ) {
     float shadowVisibility = evaluateSurfaceHorizonShadow(
         surfaceUniforms.surfaceClipmap, chartPositionMeters, elevationMeters, radialUpUnit, lightDirectionUnit,
         planetRadiusMeters, lightAngularRadiusRadians, clipmapOuterFadeWeight, baseClipmapRingIndex, 12, 0.0,
         surfaceUniforms.maximumPlanetaryReliefMeters);
     if (atmospherePressureScale > 0.0) {
-        shadowVisibility *= evaluateSurfaceChartCloudShadow(
-            radialUpUnit, lightDirectionUnit, surfaceUniforms.chartEastWorldAndReserved.xyz,
-            surfaceUniforms.chartUpWorldAndReserved.xyz, surfaceUniforms.chartSouthWorldAndReserved.xyz,
-            planetRadiusMeters, elevationMeters, surfaceUniforms.atmosphericOptics);
+        const float clampedBeerWeight = saturate(beerShadowCoverageWeight);
+        const float analyticCloudShadow = (clampedBeerWeight < 0.999)
+            ? evaluateSurfaceChartCloudShadow(
+                  radialUpUnit, lightDirectionUnit, surfaceUniforms.chartEastWorldAndReserved.xyz,
+                  surfaceUniforms.chartUpWorldAndReserved.xyz, surfaceUniforms.chartSouthWorldAndReserved.xyz,
+                  planetRadiusMeters, elevationMeters, surfaceUniforms.atmosphericOptics)
+            : 1.0;
+        shadowVisibility *= lerp(analyticCloudShadow, saturate(beerShadowTransmittance), clampedBeerWeight);
     }
     return shadowVisibility;
 }
 
 ArchetypeFluidIncidentLighting evaluateArchetypeFluidIncidentLighting(
     Sampler2D<half4> atmosphereDirectTransmittanceTexture, AtmosphereLookupSamplingUniforms atmosphereLookupUniforms,
-    PlanetSurfaceUniforms uniforms, float3 planetCenteredPosition, float3 surfacePointMeters,
+    VolumetricBeerShadowReadBuffer volumetricBeerShadowBuffer, PlanetSurfaceUniforms uniforms,
+    float3 planetCenteredPosition, float3 surfacePointMeters, float3 surfaceOffsetFromEyeMeters,
     float2 chartPositionMeters, float fluidElevationMeters, float3 radialUpUnit, float3 baseNormalUnit,
     float planetRadiusMeters
 ) {
@@ -70,12 +78,18 @@ ArchetypeFluidIncidentLighting evaluateArchetypeFluidIncidentLighting(
     const int baseClipmapRingIndex =
         clipmapOuterFadeWeight > 0.0 ? resolveBaseClipmapRing(uniforms.surfaceClipmap, chartPositionMeters) : 4;
 
+    const VolumetricBeerShadowEvaluation beerShadow = (atmospherePressureScale > 0.0)
+        ? evaluateVolumetricBeerShadowAtChartOffset(volumetricBeerShadowBuffer, surfaceOffsetFromEyeMeters)
+        : (VolumetricBeerShadowEvaluation)0;
+    const float beerShadowTransmittance = (atmospherePressureScale > 0.0) ? beerShadow.transmittance : 1.0;
+    const float beerShadowCoverageWeight = (atmospherePressureScale > 0.0) ? beerShadow.mapCoverageWeight : 0.0;
+
     float directSolarVisibility = solarContext.horizonFraction * solarContext.solarEclipseVisibility;
     if (directSolarVisibility > 0.0) {
         directSolarVisibility *= evaluateArchetypeFluidClipmapShadow(
             uniforms, chartPositionMeters, fluidElevationMeters, radialUpUnit, sunDirectionUnit, planetRadiusMeters,
             uniforms.localObserverAndSolarRadiusRadians.w, clipmapOuterFadeWeight, baseClipmapRingIndex,
-            atmospherePressureScale);
+            atmospherePressureScale, beerShadowTransmittance, beerShadowCoverageWeight);
     }
 
     float3 moonDirectionUnit = float3(0.0, 1.0, 0.0);
@@ -143,6 +157,9 @@ ArchetypeFluidIncidentLighting evaluateArchetypeFluidIncidentLighting(
         uniforms.localObserverAndSolarRadiusRadians.w, uniforms.solarIrradianceAndLightingOptions.x,
         solarElevationFactor, terrainSkyVisibility * terrainSkyVisibility, skyDomeOcclusionFactor,
         uniforms.atmosphericOptics, directSunTransmittanceRgb, skyDomeBoostRgb);
+    skyDomeBoostRgb = applySurfaceOvercastSkyDomeTransition(
+        skyDomeBoostRgb, uniforms, atmospherePressureScale, solarZenithCosine, beerShadowCoverageWeight,
+        beerShadow.eddingtonDiffuseTransmission, 1.0, skyDomeOcclusionFactor, solarContext.solarEclipseVisibility);
 
     ArchetypeFluidIncidentLighting lighting;
     lighting.sunDirectionUnit = sunDirectionUnit;

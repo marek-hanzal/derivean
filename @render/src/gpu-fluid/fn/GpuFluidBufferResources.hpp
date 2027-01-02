@@ -6,10 +6,12 @@
 #include "gpu-fluid/schema/GpuFluidMeshletVertex.hpp"
 #include "gpu-meshlets/constant/GpuTerrainMeshletConstants.hpp"
 #include "gpu-meshlets/fn/GpuTerrainMeshletBufferResources.hpp"
+#include "volumetric-shadows/constant/VolumetricShadowMapConstants.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 namespace derivean::render::gpuFluid {
 
@@ -22,6 +24,7 @@ struct GpuFluidBufferResources {
     SDL_GPUTexture* fallbackColorTexture2d = nullptr;
     SDL_GPUTexture* fallbackDepthTexture2d = nullptr;
     SDL_GPUTexture* fallbackHiZTexture = nullptr;
+    SDL_GPUBuffer* fallbackVolumetricBeerShadowBuffer = nullptr;
     std::size_t allocatedBaseGpuBytes = 0U;
 };
 
@@ -32,6 +35,7 @@ inline void releaseGpuFluidBufferResources(SDL_GPUDevice* device, GpuFluidBuffer
         gpuMeshlets::releaseGpuBufferIfValid(device, resources.visibleFluidIndicesBuffer);
         gpuMeshlets::releaseGpuBufferIfValid(device, resources.indirectCommandsBuffer);
         gpuMeshlets::releaseGpuBufferIfValid(device, resources.cullCountersBuffer);
+        gpuMeshlets::releaseGpuBufferIfValid(device, resources.fallbackVolumetricBeerShadowBuffer);
         device::releaseTextureIfValid(device, resources.fallbackColorTexture2d);
         device::releaseTextureIfValid(device, resources.fallbackDepthTexture2d);
         device::releaseTextureIfValid(device, resources.fallbackHiZTexture);
@@ -79,12 +83,15 @@ inline void releaseGpuFluidBufferResources(SDL_GPUDevice* device, GpuFluidBuffer
         device::createTexture2d(device, 1U, 1U, gpuFluidDepthCopyFormat, fallbackUsage);
     resourcesOut.fallbackHiZTexture =
         device::createTexture2d(device, 1U, 1U, SDL_GPU_TEXTUREFORMAT_R32_FLOAT, fallbackUsage);
+    resourcesOut.fallbackVolumetricBeerShadowBuffer = createBuffer(
+        SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, volumetricShadows::volumetricBeerShadowFallbackBufferByteSize);
 
     const bool allAllocated =
         resourcesOut.fluidMeshletVerticesBuffer != nullptr && resourcesOut.fluidMeshletDescriptorsBuffer != nullptr &&
         resourcesOut.visibleFluidIndicesBuffer != nullptr && resourcesOut.indirectCommandsBuffer != nullptr &&
         resourcesOut.cullCountersBuffer != nullptr && resourcesOut.fallbackColorTexture2d != nullptr &&
-        resourcesOut.fallbackDepthTexture2d != nullptr && resourcesOut.fallbackHiZTexture != nullptr;
+        resourcesOut.fallbackDepthTexture2d != nullptr && resourcesOut.fallbackHiZTexture != nullptr &&
+        resourcesOut.fallbackVolumetricBeerShadowBuffer != nullptr;
     if (!allAllocated) {
         releaseGpuFluidBufferResources(device, resourcesOut);
         return false;
@@ -95,11 +102,16 @@ inline void releaseGpuFluidBufferResources(SDL_GPUDevice* device, GpuFluidBuffer
     return true;
 }
 
-[[nodiscard]] inline bool clearGpuFluidFallbackTextures(SDL_GPUCommandBuffer* commandBuffer,
+[[nodiscard]] inline bool clearGpuFluidFallbackTextures(SDL_GPUDevice* device, SDL_GPUCommandBuffer* commandBuffer,
                                                         const GpuFluidBufferResources& resources) noexcept {
-    return device::clearSinglePixelFallbackTexture(commandBuffer, resources.fallbackColorTexture2d, 0.0f) &&
-           device::clearSinglePixelFallbackTexture(commandBuffer, resources.fallbackDepthTexture2d, 0.0f) &&
-           device::clearSinglePixelFallbackTexture(commandBuffer, resources.fallbackHiZTexture, 0.0f);
+    if (!device::clearSinglePixelFallbackTexture(commandBuffer, resources.fallbackColorTexture2d, 0.0f) ||
+        !device::clearSinglePixelFallbackTexture(commandBuffer, resources.fallbackDepthTexture2d, 0.0f) ||
+        !device::clearSinglePixelFallbackTexture(commandBuffer, resources.fallbackHiZTexture, 0.0f)) {
+        return false;
+    }
+    return device::uploadZeroedFallbackStorageBuffer(device, commandBuffer,
+                                                     resources.fallbackVolumetricBeerShadowBuffer,
+                                                     volumetricShadows::volumetricBeerShadowFallbackBufferByteSize);
 }
 
 } // namespace derivean::render::gpuFluid

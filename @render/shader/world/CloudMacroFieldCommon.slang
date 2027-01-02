@@ -1,10 +1,12 @@
 // Shared volumetric & orbital cloud structures, procedural 3D macro weather field, Coriolis zonal shear,
-// vertical cumulus profiles, isotropic Hoskins step dither, and 4-octave Wrenninge multi-scattering phase.
-// References: Perlin (2002); Worley (1996); Henyey & Greenstein (1941); Wrenninge (2012, 2013);
-// Hoskins (2014); Jarzynski & Olano (2020) (docs/credits.md).
+// vertical cumulus profiles, isotropic Hoskins step dither, and 4-octave Wrenninge HG + Draine Mie phase.
+// References: Perlin (2002); Worley (1996); Henyey & Greenstein (1941); Draine (2003); Jendersie & d'Eon (2023);
+// Wrenninge (2012, 2013); Hoskins (2014); Jarzynski & Olano (2020) (docs/credits.md).
+// Cohesion (~288 lines): single shared macro cloud weather/phase header included by orbital, horizon, and surface paths.
 #pragma once
 
 #include "world/AtmosphericScatteringCommon.slang"
+#include "world/MieScatteringPhase.slang"
 
 struct VolumetricCloudSample {
     float3 radiance;
@@ -71,6 +73,7 @@ struct ActiveCloudSpanState {
     float macroMidpoint;
     float macroEnd;
     float3 startSunlight;
+    float3 midpointSunlight;
     float3 endSunlight;
     bool hasPossibleClouds;
 };
@@ -199,20 +202,88 @@ float evaluateIsotropicCloudDither(float2 clipPositionPixels) {
     return frac((hashState.x + hashState.y) * hashState.z);
 }
 
-// 4-octave Wrenninge (2013) multi-scattering cloud phase normalized strictly to 1 / (4*pi) per octave
-// (spherical integral <= 1.0): octave 0 uses dual-lobe Henyey-Greenstein for bright silver/gold rims toward
-// the Sun plus soft back-scatter; octaves 1..3 progressively broaden angular distribution.
+// 4-octave Wrenninge (2013) multi-scattering cloud phase powered by Jendersie & d'Eon (SIGGRAPH 2023) HG + Draine
+// analytical Mie scattering (strictly unit-normalized over 4*pi sr per octave): octave 0 preserves authentic forward
+// silver-lining diffraction (0-15 deg), sculpted 90-deg trough, and 150-180 deg backscatter glory; octaves 1..3
+// progressively damp both HG and Draine asymmetries toward diffuse internal cloud scattering.
 float4 evaluateWrenningeCloudPhases(float cosineScatteringAngle, float forwardAsymmetry) {
-    const float asymmetryOctave0 = clamp(forwardAsymmetry, 0.45, 0.84);
-    const float asymmetryOctave1 = asymmetryOctave0 * 0.60;
-    const float asymmetryOctave2 = asymmetryOctave0 * 0.36;
-    const float asymmetryOctave3 = asymmetryOctave0 * 0.216;
-    const float backLobe = evaluateHenyeyGreensteinPhase(cosineScatteringAngle, -0.26);
-    const float forward0 = evaluateHenyeyGreensteinPhase(cosineScatteringAngle, asymmetryOctave0);
-    const float phase0 = min(lerp(backLobe, forward0, 0.78), 5.8 * atmosphericInverseFourPi);
+    const float clampedForwardAsymmetry = clamp(forwardAsymmetry, 0.45, 0.82);
+    const float dropletDiameterMicrometers = resolveCloudDropletDiameterMicrometers(clampedForwardAsymmetry);
+    const JendersieDeonMieParameters baseParameters = resolveJendersieDeonMieParameters(dropletDiameterMicrometers);
+
+    // Octave 0: energy-conserving finite-disc regularized Jendersie & d'Eon HG + Draine Mie phase
+    // (integral == 1.0 over 4*pi sr; bright 2-15 deg silver lining, sculpted 90-deg trough, 150-180 deg glory).
+    const float phase0 = evaluateBoundedJendersieDeonMiePhase(
+        cosineScatteringAngle, dropletDiameterMicrometers, 11.5 * atmosphericInverseFourPi, clampedForwardAsymmetry
+    );
+
+    // Octaves 1..3: progressively broadened multi-scattering Draine + HG lobes preserving exact 1/(4*pi) conservation.
+    const float henyeyGreenstein1 =
+        evaluateDraineScatteringPhase(cosineScatteringAngle, clampedForwardAsymmetry * 0.58, 0.0);
+    const float draine1 = evaluateDraineScatteringPhase(
+        cosineScatteringAngle, baseParameters.draineAsymmetry * 0.58, baseParameters.draineShapeParameter * 0.30
+    );
     const float phase1 =
-        min(evaluateHenyeyGreensteinPhase(cosineScatteringAngle, asymmetryOctave1), 3.6 * atmosphericInverseFourPi);
-    const float phase2 = evaluateHenyeyGreensteinPhase(cosineScatteringAngle, asymmetryOctave2);
-    const float phase3 = evaluateHenyeyGreensteinPhase(cosineScatteringAngle, asymmetryOctave3);
+        min(lerp(henyeyGreenstein1, draine1, baseParameters.draineWeight), 4.2 * atmosphericInverseFourPi);
+
+    const float henyeyGreenstein2 =
+        evaluateDraineScatteringPhase(cosineScatteringAngle, clampedForwardAsymmetry * 0.34, 0.0);
+    const float draine2 = evaluateDraineScatteringPhase(
+        cosineScatteringAngle, baseParameters.draineAsymmetry * 0.34, baseParameters.draineShapeParameter * 0.12
+    );
+    const float phase2 = lerp(henyeyGreenstein2, draine2, baseParameters.draineWeight);
+
+    const float phase3 = evaluateDraineScatteringPhase(
+        cosineScatteringAngle, clampedForwardAsymmetry * 0.18, 0.0
+    );
     return float4(phase0, phase1, phase2, phase3);
+}
+
+// Physically attenuated upward terrain bounce radiance entering a volumetric cloud base from below (Warren 2019).
+float3 evaluateTerrainBounceUndersideAttenuation(
+    float3 upwardSurfaceRadianceRgb, float heightFraction, float localCloudOpticalDepthFromBase, float cloudCoverage,
+    float bounceScale = 1.0
+) {
+    const float peakBounce = max(upwardSurfaceRadianceRgb.x, max(upwardSurfaceRadianceRgb.y, upwardSurfaceRadianceRgb.z));
+    if (peakBounce <= 1.0e-6 || bounceScale <= 1.0e-4) {
+        return float3(0.0, 0.0, 0.0);
+    }
+    const float clampedHeight = saturate(heightFraction);
+    const float undersidePenetration =
+        exp(-2.35 * clampedHeight) * exp(-0.55 * max(localCloudOpticalDepthFromBase, 0.0)) * (1.0 - 0.55 * clampedHeight);
+    const float coverageCoupling = lerp(0.32, 0.52, saturate(cloudCoverage));
+    return upwardSurfaceRadianceRgb * (undersidePenetration * coverageCoupling * bounceScale);
+}
+
+// Distance-ordered optical compositing of two volumetric cloud layers along the same half-chord.
+VolumetricCloudSample compositeTwoVolumetricCloudSamples(
+    VolumetricCloudSample firstSample, VolumetricCloudSample secondSample
+) {
+    if (!firstSample.hitCloudDeck) {
+        return secondSample;
+    }
+    if (!secondSample.hitCloudDeck) {
+        return firstSample;
+    }
+    const bool swapOrder = secondSample.meanHitDistanceMeters < firstSample.meanHitDistanceMeters;
+    const VolumetricCloudSample nearerSample = swapOrder ? secondSample : firstSample;
+    const VolumetricCloudSample fartherSample = swapOrder ? firstSample : secondSample;
+
+    VolumetricCloudSample combined;
+    combined.radiance = nearerSample.radiance + nearerSample.transmittance * fartherSample.radiance;
+    combined.transmittance = nearerSample.transmittance * fartherSample.transmittance;
+    combined.hitCloudDeck = true;
+    const float nearerOpacity = saturate(1.0 - nearerSample.transmittance);
+    const float fartherOpacity = saturate(nearerSample.transmittance * (1.0 - fartherSample.transmittance));
+    // Anchor the atmospheric split distance strongly to the frontmost visible layer so sunset air attenuation on
+    // Layer 1 never jumps when an underlying Layer 0 cloud crosses its inner shell tangent.
+    const float frontAnchorWeight = nearerOpacity;
+    const float rearAnchorWeight = (1.0 - nearerOpacity) * (1.0 - nearerOpacity) * fartherOpacity;
+    const float totalAnchorWeight = frontAnchorWeight + rearAnchorWeight;
+    combined.meanHitDistanceMeters = totalAnchorWeight > 1.0e-5
+        ? ((nearerSample.meanHitDistanceMeters * frontAnchorWeight +
+            fartherSample.meanHitDistanceMeters * rearAnchorWeight) /
+           totalAnchorWeight)
+        : nearerSample.meanHitDistanceMeters;
+    return combined;
 }

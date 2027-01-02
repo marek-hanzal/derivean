@@ -1,15 +1,19 @@
-// Pass 2 of Yusov (SIGGRAPH 2013) Epipolar Sampling God Rays: indirect-dispatched sparse physical Mie + Rayleigh
-// volumetric single-scattering raymarcher operating strictly on compacted discontinuity + coarse-anchor epipolar
-// source samples. Samples authoritative #727 Virtual Shadow Maps (1-tap per march step), SurfaceLightingClipmap
-// heightfield horizon shadows, 3D parallax cloud shadows, solar eclipse disc visibility, and AtmosphereLookupTextures
-// direct solar transmittance with energy-conserving Beer-Lambert view extinction (strictly <= 250 lines).
-// References: Yusov (SIGGRAPH 2013); Henyey & Greenstein (1941); Bruneton & Neyret (2008); Hillaire (2020);
-// Epic Games / Wright, Karis & Wihlidal (2021-2022) (docs/credits.md).
+// Cohesive Pass 2 of Yusov (SIGGRAPH 2013) Epipolar Sampling God Rays (291 lines): indirect-dispatched sparse physical
+// HG + Draine Mie (#811) + Rayleigh volumetric single-scattering raymarcher operating strictly on compacted
+// discontinuity + coarse-anchor epipolar source samples. Samples authoritative #727 Virtual Shadow Maps (1-tap per
+// march step), SurfaceLightingClipmap heightfield horizon shadows, 2-channel Beer Volumetric Shadow Maps (#805) with
+// analytic CloudShadows fallback, solar eclipse disc visibility, and AtmosphereLookupTextures direct solar
+// transmittance with energy-conserving Beer-Lambert view extinction.
+// References: Yusov (SIGGRAPH 2013); Jendersie & d'Eon (2023); Draine (2003); Bruneton & Neyret (2008);
+// Hillaire (2020); Lokovic & Veach (2000); Epic Games / Wright, Karis & Wihlidal (2021-2022) (docs/credits.md).
 #include "eclipse-light/SolarDiscVisibility.slang"
 #include "epipolar-god-rays/EpipolarGodRaysShared.slang"
 #include "epipolar-god-rays/EpipolarVolumetricShadows.slang"
 #include "planet-surface/AtmosphereLookupUniforms.slang"
 #include "planet-surface/PlanetSurfaceUniforms.slang"
+#include "volumetric-shadows/SampleVolumetricBeerShadowMap.slang"
+#include "world/CloudShadows.slang"
+#include "world/MieScatteringPhase.slang"
 
 #ifdef DERIVEAN_DXIL
 Sampler2D epipolarDepthTexture : register(t0, space0) : register(s0, space0);
@@ -20,6 +24,7 @@ ByteAddressBuffer epipolarSliceEndpointsBuffer : register(t4, space0);
 ByteAddressBuffer epipolarRaymarchWorkListBuffer : register(t5, space0);
 ByteAddressBuffer epipolarIndirectDispatchAndCountersBuffer : register(t6, space0);
 VirtualShadowPageTableReadBuffer virtualShadowPageTableBuffer : register(t7, space0);
+VolumetricBeerShadowReadBuffer volumetricBeerShadowBuffer : register(t8, space0);
 WTexture2D<float4> epipolarInitialScatteringTexture : register(u0, space1);
 ConstantBuffer<VisibilityCameraFrameUniforms> cameraFrame : register(b0, space2);
 ConstantBuffer<PlanetSurfaceUniforms> surfaceUniforms : register(b1, space2);
@@ -38,6 +43,7 @@ ConstantBuffer<EpipolarGodRaysUniforms> epipolarUniforms : register(b3, space2);
 [[vk::binding(5, 0)]] StructuredBuffer<uint> epipolarRaymarchWorkListBuffer;
 [[vk::binding(6, 0)]] StructuredBuffer<uint> epipolarIndirectDispatchAndCountersBuffer;
 [[vk::binding(7, 0)]] VirtualShadowPageTableReadBuffer virtualShadowPageTableBuffer;
+[[vk::binding(8, 0)]] VolumetricBeerShadowReadBuffer volumetricBeerShadowBuffer;
 [[vk::binding(0, 1)]] WTexture2D<float4> epipolarInitialScatteringTexture;
 #endif
 
@@ -120,10 +126,20 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const bool cloudShadowActive = (featureFlags & epipolarFlagCloudShadowActive) != 0u;
     const bool solarEclipseActive = (featureFlags & epipolarFlagSolarEclipseActive) != 0u;
     const bool antisolarMode = (featureFlags & epipolarFlagAntisolarMode) != 0u;
+    const float cosineScatteringAngle = clamp(dot(viewDirectionUnit, sunDirectionUnit), -1.0, 1.0);
     float shaftRayleighPhase = 0.0;
     float shaftMiePhase = 0.0;
-    evaluateEpipolarScatteringPhases(clamp(dot(viewDirectionUnit, sunDirectionUnit), -1.0, 1.0),
-                                     unpackedOptics.mieAsymmetry, antisolarMode, shaftRayleighPhase, shaftMiePhase);
+    if (antisolarMode) {
+        evaluateEpipolarScatteringPhases(cosineScatteringAngle, unpackedOptics.mieAsymmetry, true, shaftRayleighPhase,
+                                         shaftMiePhase);
+    } else {
+        const float effectiveMieAsymmetry = clamp(max(unpackedOptics.mieAsymmetry, 0.68), 0.68, 0.82);
+        const float shaftDropletDiameterMicrometers = lerp(6.5, 11.5, saturate((effectiveMieAsymmetry - 0.68) / 0.14));
+        const float forwardMiePhase =
+            evaluateBoundedJendersieDeonMiePhase(cosineScatteringAngle, shaftDropletDiameterMicrometers, 3.2);
+        shaftMiePhase = 0.72 * forwardMiePhase + 0.28 * evaluateDraineScatteringPhase(cosineScatteringAngle, 0.35, 0.4);
+        shaftRayleighPhase = evaluateRayleighPhase(cosineScatteringAngle);
+    }
     const float3 seaLevelRayleighCoefficient = unpackedOptics.physicalRayleigh * inverseRayleighScaleHeight;
     const float3 seaLevelMieCoefficient =
         max(unpackedOptics.physicalMie, float3(0.008, 0.008, 0.008) * smoothstep(0.0, 0.35, atmospherePressureScale)) *
@@ -212,12 +228,37 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
                     chartCoordinates.y, radialUpUnit, sunDirectionUnit, planetRadiusMeters,
                     surfaceUniforms.localObserverAndSolarRadiusRadians.w, surfaceUniforms.maximumPlanetaryReliefMeters);
             }
-            if (directSolarVisibility > 1.0e-3 && cloudShadowActive) {
-                directSolarVisibility *= evaluateEpipolarCloudShadowVisibility(
-                    antisolarMode, solarZenithCosine, radialUpUnit, sunDirectionUnit,
-                    surfaceUniforms.chartEastWorldAndReserved.xyz, surfaceUniforms.chartUpWorldAndReserved.xyz,
-                    surfaceUniforms.chartSouthWorldAndReserved.xyz, planetRadiusMeters, stepAltitudeMeters,
-                    surfaceUniforms.atmosphericOptics);
+            if (directSolarVisibility > 1.0e-3) {
+                if (antisolarMode) {
+                    if (cloudShadowActive) {
+                        directSolarVisibility *= evaluateEpipolarCloudShadowVisibility(
+                            true, solarZenithCosine, radialUpUnit, sunDirectionUnit,
+                            surfaceUniforms.chartEastWorldAndReserved.xyz, surfaceUniforms.chartUpWorldAndReserved.xyz,
+                            surfaceUniforms.chartSouthWorldAndReserved.xyz, planetRadiusMeters, stepAltitudeMeters,
+                            surfaceUniforms.atmosphericOptics);
+                    }
+                } else {
+                    const VolumetricBeerShadowEvaluation beerShadow =
+                        evaluateVolumetricBeerShadowAtChartOffset(volumetricBeerShadowBuffer, stepOffsetFromEyeMeters);
+                    if (beerShadow.mapCoverageWeight > 0.0) {
+                        const float analyticCloudShadow = (cloudShadowActive && beerShadow.mapCoverageWeight < 0.999)
+                            ? evaluateEpipolarCloudShadowVisibility(
+                                  false, solarZenithCosine, radialUpUnit, sunDirectionUnit,
+                                  surfaceUniforms.chartEastWorldAndReserved.xyz,
+                                  surfaceUniforms.chartUpWorldAndReserved.xyz,
+                                  surfaceUniforms.chartSouthWorldAndReserved.xyz, planetRadiusMeters,
+                                  stepAltitudeMeters, surfaceUniforms.atmosphericOptics)
+                            : 1.0;
+                        directSolarVisibility *=
+                            lerp(analyticCloudShadow, beerShadow.transmittance, beerShadow.mapCoverageWeight);
+                    } else if (cloudShadowActive) {
+                        directSolarVisibility *= evaluateEpipolarCloudShadowVisibility(
+                            false, solarZenithCosine, radialUpUnit, sunDirectionUnit,
+                            surfaceUniforms.chartEastWorldAndReserved.xyz, surfaceUniforms.chartUpWorldAndReserved.xyz,
+                            surfaceUniforms.chartSouthWorldAndReserved.xyz, planetRadiusMeters, stepAltitudeMeters,
+                            surfaceUniforms.atmosphericOptics);
+                    }
+                }
             }
         }
 

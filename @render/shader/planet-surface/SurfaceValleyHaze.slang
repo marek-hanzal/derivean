@@ -1,11 +1,12 @@
 // Closed-form exponential height-stratified local valley and canyon mist (Wenzel 2006 / SIGGRAPH 2006) modulated
-// continuously by authoritative climatic humidity/aridity and Henyey-Greenstein solar forward scattering.
+// continuously by authoritative climatic humidity/aridity and Jendersie & d'Eon (SIGGRAPH 2023) HG + Draine Mie phase.
 // Composed conservatively into terrain, clutter, and fluid aerial perspective without darkening skies or washing out
-// near foreground rock. References: Wenzel (2006); Henyey & Greenstein (1941) (docs/credits.md).
+// near foreground rock. References: Wenzel (2006); Jendersie & d'Eon (2023); Draine (2003) (docs/credits.md).
 #pragma once
 
 #include "world/AtmosphericOpticalUniforms.slang"
 #include "world/AtmosphericScatteringCommon.slang"
+#include "world/MieScatteringPhase.slang"
 
 void composeLocalValleyHeightHaze(
     float3 surfacePointMeters, float3 surfaceOffsetFromEyeMeters, float3 localObserverPositionMeters,
@@ -14,7 +15,7 @@ void composeLocalValleyHeightHaze(
     inout float3 airTransmittanceInOut, inout float3 airInscatterInOut,
     float precomputedViewDistanceMeters = -1.0, float precomputedSurfaceRadiusMeters = -1.0,
     float3 precomputedRadialUpUnit = float3(0.0, 0.0, 0.0), float precomputedNormalizedEyeHeight = -1.0,
-    float precomputedObserverDensity = -1.0
+    float precomputedObserverDensity = -1.0, float3 terrainBounceRadianceRgb = float3(0.0, 0.0, 0.0)
 ) {
     const float valleyHazeScaleHeightMeters = valleyHazeParameters.w;
     if (atmospherePressureScale <= 0.0 || valleyHazeScaleHeightMeters <= 1.0) {
@@ -78,9 +79,11 @@ void composeLocalValleyHeightHaze(
     const float solarZenithCosine = clamp(dot(radialUpUnit, localSunDirectionUnit), -1.0, 1.0);
     const float daylightWeight = smoothstep(-0.08, 0.24, solarZenithCosine);
     const float cosineScatteringAngle = clamp(dot(localViewDirectionUnit, localSunDirectionUnit), -1.0, 1.0);
-    const float phaseAsymmetry = lerp(0.54, 0.68, climaticAridity);
-    const float forwardScatterPhase = evaluateHenyeyGreensteinPhase(cosineScatteringAngle, phaseAsymmetry);
-    const float forwardScatterGain = clamp(lerp(0.58, 2.05, saturate(forwardScatterPhase * 2.5)), 0.52, 2.05);
+    const float mistDropletDiameterMicrometers = lerp(8.5, 5.5, climaticAridity);
+    const float forwardScatterPhase = evaluateBoundedJendersieDeonMiePhase(
+        cosineScatteringAngle, mistDropletDiameterMicrometers, 8.0 * atmosphericInverseFourPi
+    );
+    const float forwardScatterGain = clamp(lerp(0.58, 2.15, saturate(forwardScatterPhase * 2.5)), 0.52, 2.15);
 
     const half3 planetarySkyTintRgb = half3(max(optics.multiScatterTintAndSurfaceSunTransmittance.xyz, float3(0.25, 0.30, 0.38)));
     const half3 humidMistRgb = lerp(half3(0.56h, 0.72h, 0.94h), planetarySkyTintRgb, half(0.35h));
@@ -93,8 +96,11 @@ void composeLocalValleyHeightHaze(
     const float effectiveSolarScale = max(solarLuminosityScale, 0.0) * referenceSolarIrradianceOverPi;
     const half sunlitScaleHalf = half(min(0.22 * effectiveSolarScale * daylightWeight * forwardScatterGain, 64000.0));
     const half ambientScaleHalf = half(min(0.075 * effectiveSolarScale * daylightWeight + 0.004 * atmosphericPresence, 64000.0));
+    const half3 terrainBounceContributionRgb = clampLinearRadianceToSafeHalf3(terrainBounceRadianceRgb * 0.28);
     const half3 hazeSourceRadianceRgb =
-        baseHazeChromaticityRgb * (sunlightTintRgb * sunlitScaleHalf + half3(ambientScaleHalf, ambientScaleHalf, ambientScaleHalf));
+        baseHazeChromaticityRgb *
+            (sunlightTintRgb * sunlitScaleHalf + half3(ambientScaleHalf, ambientScaleHalf, ambientScaleHalf)) +
+        terrainBounceContributionRgb;
 
     const half valleyTransmittance = half(exp(-valleyOpticalDepth));
     const half3 valleyInscatterRgb = hazeSourceRadianceRgb * (half(1.0h) - valleyTransmittance);

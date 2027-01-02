@@ -2,6 +2,7 @@
 
 #include <SDL3/SDL_gpu.h>
 #include <cstdint>
+#include <cstring>
 
 namespace derivean::render::device {
 
@@ -89,6 +90,41 @@ inline void releaseTextureIfValid(SDL_GPUDevice* device, SDL_GPUTexture*& textur
         return false;
     }
     SDL_EndGPURenderPass(clearPass);
+    return true;
+}
+
+[[nodiscard]] inline bool uploadZeroedFallbackStorageBuffer(SDL_GPUDevice* device, SDL_GPUCommandBuffer* commandBuffer,
+                                                            SDL_GPUBuffer* targetBuffer,
+                                                            std::uint32_t byteSize) noexcept {
+    if (device == nullptr || commandBuffer == nullptr || targetBuffer == nullptr || byteSize == 0U) {
+        return false;
+    }
+    const SDL_GPUTransferBufferCreateInfo transferInformation{
+        .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
+        .size = byteSize,
+        .props = 0U,
+    };
+    SDL_GPUTransferBuffer* transferBuffer = SDL_CreateGPUTransferBuffer(device, &transferInformation);
+    if (transferBuffer == nullptr) {
+        return false;
+    }
+    void* mappedMemory = SDL_MapGPUTransferBuffer(device, transferBuffer, false);
+    if (mappedMemory == nullptr) {
+        SDL_ReleaseGPUTransferBuffer(device, transferBuffer);
+        return false;
+    }
+    std::memset(mappedMemory, 0, byteSize);
+    SDL_UnmapGPUTransferBuffer(device, transferBuffer);
+    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
+    if (copyPass == nullptr) {
+        SDL_ReleaseGPUTransferBuffer(device, transferBuffer);
+        return false;
+    }
+    const SDL_GPUTransferBufferLocation sourceLocation{.transfer_buffer = transferBuffer, .offset = 0U};
+    const SDL_GPUBufferRegion destinationRegion{.buffer = targetBuffer, .offset = 0U, .size = byteSize};
+    SDL_UploadToGPUBuffer(copyPass, &sourceLocation, &destinationRegion, false);
+    SDL_EndGPUCopyPass(copyPass);
+    SDL_ReleaseGPUTransferBuffer(device, transferBuffer);
     return true;
 }
 

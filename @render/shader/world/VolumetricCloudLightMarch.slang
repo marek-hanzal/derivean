@@ -1,5 +1,5 @@
 // Cohesive cloud ray-span macro weather/sunlight initialization and branchless 2-tap solar & lunar light-marching
-// helper (260 lines) with 1-tap Worley cauliflower detail relief, 4-octave Wrenninge phase, and Beer-Powder scattering.
+// helper (~282 lines) with 1-tap Worley cauliflower detail relief, 4-octave Wrenninge phase, and Beer-Powder scattering.
 // References: Wrenninge (2012, 2013); Schneider & Vos (2015) (docs/credits.md).
 #pragma once
 
@@ -106,6 +106,7 @@ ActiveCloudSpanState buildActiveCloudSpanState(
 ) {
     ActiveCloudSpanState spanState;
     spanState.startSunlight = float3(0.0, 0.0, 0.0);
+    spanState.midpointSunlight = float3(0.0, 0.0, 0.0);
     spanState.endSunlight = float3(0.0, 0.0, 0.0);
 
     const float spanMidpointRayMeters = 0.5 * (spanEntryRayMeters + spanExitRayMeters);
@@ -115,7 +116,8 @@ ActiveCloudSpanState buildActiveCloudSpanState(
 
     const float startRadiusSquared = dot(startPosition, startPosition);
     const float startRadiusMeters = sqrt(startRadiusSquared);
-    const float midpointRadiusMeters = length(midpointPosition);
+    const float midpointRadiusSquared = dot(midpointPosition, midpointPosition);
+    const float midpointRadiusMeters = sqrt(midpointRadiusSquared);
     const float endRadiusSquared = dot(endPosition, endPosition);
     const float endRadiusMeters = sqrt(endRadiusSquared);
 
@@ -136,10 +138,20 @@ ActiveCloudSpanState buildActiveCloudSpanState(
 
     if (spanState.hasPossibleClouds && solarGain > 0.0) {
         const float startAltitudeMeters = max(0.0, startRadiusMeters - planetRadiusMeters);
+        const float midpointAltitudeMeters = max(0.0, midpointRadiusMeters - planetRadiusMeters);
         const float endAltitudeMeters = max(0.0, endRadiusMeters - planetRadiusMeters);
         spanState.startSunlight = solarGain * atmosphericShellSunTransmittance(
             startPosition, startRadiusSquared, exp(-startAltitudeMeters * inverseScaleHeight),
             exp(-startAltitudeMeters * inverseMieScaleHeight), sunDirectionUnit, solarAngularRadiusRadians,
+            planetRadiusMeters, atmosphereRadiusMeters, safeScaleHeightMeters, unpackedOptics.mieScaleHeightRatio,
+            unpackedOptics.physicalRayleigh, unpackedOptics.physicalMieAndAbsorption, true,
+            unpackedOptics.groundFogExtinctionPerMeter, unpackedOptics.groundFogScaleHeightMeters,
+            unpackedOptics.stratosphericOzoneColumnScale, unpackedOptics.stratosphericOzoneCenterAltitudeMeters,
+            unpackedOptics.stratosphericOzoneHalfWidthMeters
+        );
+        spanState.midpointSunlight = solarGain * atmosphericShellSunTransmittance(
+            midpointPosition, midpointRadiusSquared, exp(-midpointAltitudeMeters * inverseScaleHeight),
+            exp(-midpointAltitudeMeters * inverseMieScaleHeight), sunDirectionUnit, solarAngularRadiusRadians,
             planetRadiusMeters, atmosphereRadiusMeters, safeScaleHeightMeters, unpackedOptics.mieScaleHeightRatio,
             unpackedOptics.physicalRayleigh, unpackedOptics.physicalMieAndAbsorption, true,
             unpackedOptics.groundFogExtinctionPerMeter, unpackedOptics.groundFogScaleHeightMeters,
@@ -194,7 +206,8 @@ half3 evaluateVolumetricCloudSolarScattering(
     float sineShear, float sampleMacroField, float heightFraction, float localDensity, float cloudThicknessMeters,
     float inverseThickness, float cloudCoverage, float rayCoverageThreshold, float peakExtinctionPerMeter,
     float pixelFootprintMeters, float localStepMeters, VolumetricCloudStepState stepState, float transmittance,
-    half undersideShadowRelief, half powderStrength, half4 sunWrenningePhases, float3 stepDirectSunlight
+    half undersideShadowRelief, half powderStrength, half4 sunWrenningePhases, float3 stepDirectSunlight,
+    float extraExternalShadowOpticalDepth = 0.0
 ) {
     const float sunHeightSlope = dot(sampleUpDirection, sunDirectionUnit) * inverseThickness;
     const float3 shearedSunDirection = rotateDirectionAroundSpinAxis(sunDirectionUnit, cosineShear, sineShear);
@@ -218,8 +231,11 @@ half3 evaluateVolumetricCloudSolarScattering(
             (0.36 * cloudThicknessMeters * localDensity);
         detailReliefGain = clamp(half(1.0h) + floretFacingSun * (half(0.82h) * detailReliefWeight), half(0.58h), half(1.42h));
     }
-    const half scaledShadowOpticalDepth =
-        clampScalarToSafeHalf(shadowOpticalDepth * peakExtinctionPerMeter * float(undersideShadowRelief), 0.0, 32.0);
+    const half scaledShadowOpticalDepth = clampScalarToSafeHalf(
+        shadowOpticalDepth * peakExtinctionPerMeter * float(undersideShadowRelief) +
+            max(extraExternalShadowOpticalDepth, 0.0),
+        0.0, 32.0
+    );
     const half characteristicOpticalDepth =
         clampScalarToSafeHalf(localDensity * peakExtinctionPerMeter * (0.12 * cloudThicknessMeters), 0.0, 32.0) +
         half(0.45h) * scaledShadowOpticalDepth;

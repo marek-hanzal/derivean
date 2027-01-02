@@ -33,6 +33,10 @@ namespace visibilityBitmaskOcclusion {
 class VisibilityBitmaskOcclusionRenderer;
 } // namespace visibilityBitmaskOcclusion
 
+namespace volumetricShadows {
+class VolumetricShadowMapRenderer;
+} // namespace volumetricShadows
+
 namespace world {
 struct AtmosphereLookupSamplingUniforms;
 class AtmosphereLookupTextures;
@@ -56,6 +60,7 @@ struct DeferredSurfaceShadingBindings {
     const virtualTerrainTexturing::VirtualTerrainTexturingRenderer* virtualTerrainTexturingRenderer = nullptr;
     const radianceCascades::RadianceCascadesRenderer* radianceCascadesRenderer = nullptr;
     const auroraAirglow::AuroraAirglowRenderer* auroraAirglowRenderer = nullptr;
+    const volumetricShadows::VolumetricShadowMapRenderer* volumetricShadowMapRenderer = nullptr;
 };
 
 } // namespace visibilityBuffer

@@ -1,5 +1,5 @@
 // Cohesive RAII lifecycle, lazy GPU sub-renderer initialization, and frame submission coordinator for the planetary
-// surface renderer (389 lines; single owner orchestrating LiveMesoSurfaceTilePool, SparseSignedDistanceRenderer,
+// surface renderer (404 lines; single owner orchestrating LiveMesoSurfaceTilePool, SparseSignedDistanceRenderer,
 // AdaptiveTerrainRenderer, AuroraAirglowRenderer, HorizonPanoramaRenderer, VirtualShadowMapRenderer, unified fluid,
 // visibility, contact shadows, visibility bitmask AO, epipolar god rays, Temporal Super-Resolution, GPU-driven
 // telemetry, and filmic post-process passes).
@@ -42,6 +42,9 @@ PlanetSurfaceRenderer::~PlanetSurfaceRenderer() {
 void PlanetSurfaceRenderer::releaseSurfaceResources() noexcept {
     filmicPostProcess_.detachExternalBloomMipZeroTexture();
     horizonPanoramaRenderer_.release();
+    volumetricShadowMapRenderer_.release();
+    volumetricCloudAdvectionGrid_.release();
+    terrainBounceRadianceMap_.release();
     atmosphereLookupTextures_.release();
     auroraAirglowRenderer_.release();
     skyRenderer_.release();
@@ -142,7 +145,11 @@ bool PlanetSurfaceRenderer::ensureSurfaceResourcesInitialized() {
         !proceduralPbrTextureCache_.initialize(graphicsDevice) || !dynamicVoxelRenderer_.initialize(graphicsDevice) ||
         !volumetricPlumeRenderer_.initialize(graphicsDevice) ||
         !volumetricCloudNoise_.initialize(device_, activeWorkQueue) || !oceanWaveFieldTextures_.initialize(device_) ||
-        !atmosphereLookupTextures_.initialize(graphicsDevice) || !horizonPanoramaRenderer_.initialize(graphicsDevice)) {
+        !atmosphereLookupTextures_.initialize(graphicsDevice) ||
+        !terrainBounceRadianceMap_.initialize(graphicsDevice) ||
+        !volumetricCloudAdvectionGrid_.initialize(graphicsDevice) ||
+        !volumetricShadowMapRenderer_.initialize(graphicsDevice) ||
+        !horizonPanoramaRenderer_.initialize(graphicsDevice)) {
         releaseSurfaceResources();
         return false;
     }
@@ -286,6 +293,9 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .volumetricCloudNoise = &volumetricCloudNoise_,
         .oceanWaveFieldTextures = &oceanWaveFieldTextures_,
         .atmosphereLookupTextures = &atmosphereLookupTextures_,
+        .terrainBounceRadianceMap = &terrainBounceRadianceMap_,
+        .volumetricCloudAdvectionGrid = &volumetricCloudAdvectionGrid_,
+        .volumetricShadowMapRenderer = &volumetricShadowMapRenderer_,
         .dynamicVoxelRenderer = &dynamicVoxelRenderer_,
         .adaptiveTerrainRenderer = &adaptiveTerrainRenderer_,
         .prismaticColumnMeshletRenderer = &prismaticColumnMeshletRenderer_,
@@ -370,6 +380,11 @@ void PlanetSurfaceRenderer::finishSubmission(bool wasSubmitted) noexcept {
     oceanWaveFieldTextures_.finishSubmission(wasSubmitted);
     atmosphereLookupTextures_.finishSubmission(wasSubmitted);
     auroraAirglowRenderer_.finishSubmission(wasSubmitted);
+    terrainBounceRadianceMap_.finishSubmission(wasSubmitted);
+    volumetricCloudAdvectionGrid_.finishSubmission(wasSubmitted);
+    volumetricShadowMapRenderer_.finishSubmission(wasSubmitted);
+    volumetricPlumeRenderer_.finishSubmission(wasSubmitted);
+    skyRenderer_.finishSubmission(wasSubmitted);
     horizonPanoramaRenderer_.finishSubmission(wasSubmitted);
     dynamicVoxelRenderer_.finishSubmission(wasSubmitted);
     virtualShadowMapRenderer_.finishSubmission(wasSubmitted);

@@ -1,4 +1,4 @@
-// Cohesive Deferred Surface Shading Body (564 lines): single shared fragment entry point across Fullscreen
+// Cohesive Deferred Surface Shading Body (571 lines): single shared fragment entry point across Fullscreen
 // Clay/FastFroxel/Full and 32x32 TBDR SIMD-classified tile-binned FastVirtualTerrain/FastDrySingle/FastDryDual/
 // FastWetSingle/FastDryTriplanar/General/Clay PSOs, stacking Sparse Virtual Terrain Texturing (#732), Virtual Shadow
 // Maps, Visibility Bitmask AO & 1-bounce micro-bounce (#810), aurora/airglow directional GI (#736), native fp16 wave
@@ -31,6 +31,7 @@ ByteAddressBuffer virtualShadowPageTableBuffer : register(t19, space2);
 ByteAddressBuffer virtualTerrainStateBuffer : register(t20, space2);
 ByteAddressBuffer virtualTerrainPageTableBuffer : register(t21, space2);
 ByteAddressBuffer auroraAmbientIrradianceBuffer : register(t22, space2);
+VolumetricBeerShadowReadBuffer volumetricBeerShadowBuffer : register(t23, space2);
 #else
 [[vk::binding(0, 3)]] ConstantBuffer<PlanetSurfaceUniforms> uniforms;
 [[vk::binding(1, 3)]] ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms;
@@ -43,6 +44,7 @@ ByteAddressBuffer auroraAmbientIrradianceBuffer : register(t22, space2);
 [[vk::binding(20, 2)]] StructuredBuffer<VirtualTerrainTexturingUniforms> virtualTerrainStateBuffer;
 [[vk::binding(21, 2)]] StructuredBuffer<uint> virtualTerrainPageTableBuffer;
 [[vk::binding(22, 2)]] StructuredBuffer<float4> auroraAmbientIrradianceBuffer;
+[[vk::binding(23, 2)]] VolumetricBeerShadowReadBuffer volumetricBeerShadowBuffer;
 #endif
 
 #ifndef DERIVEAN_DEFERRED_FAST_FROXEL_ONLY
@@ -256,7 +258,8 @@ half3 composeDeferredFastFroxelAtmosphereHalf(
         uniforms.localSunAndCellsPerSide.xyz, uniforms.solarIrradianceAndLightingOptions.x, planetRadiusMeters,
         atmospherePressureScale, uniforms.atmosphericOptics, uniforms.surfaceWeatheringAndValleyHazeParameters,
         airTransmittance, airInscatter, eyeDistanceMeters, surfaceRadiusMeters, radialUpUnit,
-        uniforms.flashlightConeAndReferenceDistance.w, atmosphereLookupUniforms.normalizedAfterglowAndReserved.w);
+        uniforms.flashlightConeAndReferenceDistance.w, atmosphereLookupUniforms.normalizedAfterglowAndReserved.w,
+        loadVolumetricBeerShadowTerrainBounceRadiance(volumetricBeerShadowBuffer));
     const half3 airTransmittanceHalf = half3(saturate(airTransmittance));
     const half3 airInscatterHalf = clampLinearRadianceToSafeHalf3(airInscatter);
     return min(surfaceRadianceHalf * airTransmittanceHalf + airInscatterHalf, maximumSafeHalf);
@@ -406,8 +409,9 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
         screenSpaceContactShadow, bentAmbientNormalUnit, screenSpaceSkyVisibility, visibilityBitmaskOcclusionActive,
         visibilityBitmaskOcclusion, visibilityBitmaskMicroBounceRgb, radianceCascadesActive,
         radianceCascadesIndirectRgb, auroraAmbientIrradianceRgb, atmosphereDirectTransmittanceTexture,
-        virtualShadowPhysicalAtlasTexture, virtualShadowPageTableBuffer, visibilityChannelGpuTerrainMeshlet, false,
-        false, false, shadingScreenPositionPixels, anchorPointMeters, surfacePointMeters, surfaceOffsetFromEyeMeters,
+        virtualShadowPhysicalAtlasTexture, virtualShadowPageTableBuffer, volumetricBeerShadowBuffer,
+        visibilityChannelGpuTerrainMeshlet, false, false, false, shadingScreenPositionPixels, anchorPointMeters,
+        surfacePointMeters, surfaceOffsetFromEyeMeters,
         surfaceRadiusMeters, planetRadiusMeters, radialUpUnit, surfaceNormalUnit, materialCoordinatesMeters,
         eyeDistanceMeters);
     const ResolvedSurfaceSample sample = loadDeferredResolvedSurfaceSample(pixelLinearIndex);
@@ -462,7 +466,8 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
         screenSpaceSkyVisibility, visibilityBitmaskOcclusionActive, visibilityBitmaskOcclusion,
         visibilityBitmaskMicroBounceRgb, radianceCascadesActive, radianceCascadesIndirectRgb,
         auroraAmbientIrradianceRgb, atmosphereDirectTransmittanceTexture, virtualShadowPhysicalAtlasTexture,
-        virtualShadowPageTableBuffer, channelIdentifier, isThreeDimensionalSurfel, isDynamicVoxel, isVegetationTuft,
+        virtualShadowPageTableBuffer, volumetricBeerShadowBuffer, channelIdentifier, isThreeDimensionalSurfel,
+        isDynamicVoxel, isVegetationTuft,
         shadingScreenPositionPixels, anchorPointMeters, surfacePointMeters, surfaceOffsetFromEyeMeters,
         surfaceRadiusMeters, planetRadiusMeters, radialUpUnit, surfaceNormalUnit, materialCoordinatesMeters,
         eyeDistanceMeters);
@@ -536,6 +541,8 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
         float3(surfaceRadianceHalf), 1.0, uniforms.cameraExposureScale, uniforms.linearHdrOutput > 0.5));
     return output;
 #else
+    const float3 valleyTerrainBounceRadiance =
+        loadVolumetricBeerShadowTerrainBounceRadiance(volumetricBeerShadowBuffer);
     if (useDirectEmissionRadiance) {
         const float3 resolvedRadiance = applySurfaceAtmosphericAndCloudAerialPerspectiveWithLookup(
             volumetricCloudShapeTexture, volumetricCloudDetailTexture, aerialPerspectiveInscatterTexture,
@@ -548,7 +555,7 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
             uniforms.regionalGeometry.y != 0u, uniforms.chartEastWorldAndReserved.xyz,
             uniforms.chartUpWorldAndReserved.xyz, uniforms.chartSouthWorldAndReserved.xyz, input.clipPosition.xy,
             uniforms.cascadeAnchorSurfacePointAndReserved.w, uniforms.surfaceWeatheringAndValleyHazeParameters,
-            uniforms.flashlightConeAndReferenceDistance.w);
+            uniforms.flashlightConeAndReferenceDistance.w, valleyTerrainBounceRadiance);
         output.color = half4(
             resolveSurfaceDisplayOutput(resolvedRadiance, 1.0, uniforms.cameraExposureScale, uniforms.linearHdrOutput > 0.5));
         return output;
@@ -557,7 +564,7 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
         volumetricCloudShapeTexture, volumetricCloudDetailTexture, aerialPerspectiveInscatterTexture,
         aerialPerspectiveOpticalDepthTexture, atmosphereLookupUniforms, uniforms, reflectedRadiance,
         resolvedEmissionTemperatureKelvin, surfacePointMeters, surfaceOffsetFromEyeMeters, input.clipPosition.xy,
-        planetRadiusMeters, lighting.atmospherePressureScale));
+        planetRadiusMeters, lighting.atmospherePressureScale, valleyTerrainBounceRadiance));
     return output;
 #endif
 #endif

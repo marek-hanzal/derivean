@@ -1,6 +1,7 @@
 #include "planet-surface/SurfaceClipmapBakeUniforms.slang"
 #include "planet-surface/SurfaceClipmapSampling.slang"
 #include "planet-surface/SurfaceShadingEpilogue.slang"
+#include "world/CloudShadows.slang"
 #include "world/SkyAtmosphericShell.slang"
 
 // Pass 1 of the unified GPU clipmap global-illumination baker: evaluates authoritative finite-difference
@@ -176,6 +177,18 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
                             unpackedOptics.stratosphericOzoneColumnScale,
                             unpackedOptics.stratosphericOzoneCenterAltitudeMeters,
                             unpackedOptics.stratosphericOzoneHalfWidthMeters);
+                        // Attenuate indirect terrain GI radiance smoothly under overcast cloud canopies (#624/#805).
+                        const float cloudCoverage =
+                            saturate(bakeUniforms.atmosphericOptics.cloudDeckAltitudeCoverageAndExtinction.z);
+                        const float overcastWeight = smoothstep(0.35, 0.96, cloudCoverage) *
+                            smoothstep(0.0005, 0.0022,
+                                       bakeUniforms.atmosphericOptics.cloudDeckAltitudeCoverageAndExtinction.w);
+                        if (overcastWeight > 1.0e-4) {
+                            const float eddingtonTransmission = evaluateCloudOvercastDiffuseTransmission(
+                                bakeUniforms.atmosphericOptics, max(solarZenithCosine, 0.0)
+                            );
+                            directSunColor *= lerp(1.0, eddingtonTransmission, overcastWeight);
+                        }
                     }
                     directDiffuseIrradiance +=
                         directSunColor * (referenceSolarIrradianceOverPi * solarIrradianceScale * sunCosine *

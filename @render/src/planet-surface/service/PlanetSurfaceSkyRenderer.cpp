@@ -1,5 +1,7 @@
-// Cohesive RAII atmospheric sky and starfield renderer (286 lines): owns half-resolution atmosphere layer pipeline,
-// transient/owned inscatter target lifecycle, scissor optimization, and space-sky + aurora backdrop compositing.
+// Cohesive RAII atmospheric sky and multi-layer volumetric cloud renderer (667 lines): owns compute raymarch +
+// 4x4 Bayer temporal reprojection pipelines, lazy RGBA16F ping-pong history and quarter-resolution scratch targets,
+// RenderGraph transient copy synchronization, rollback-safe frame submission, and space-sky + aurora compositing.
+// References: Bayer (1973); Schneider (2017, 2023 Nubis) (docs/credits.md).
 #include "planet-surface/service/PlanetSurfaceSkyRenderer.hpp"
 
 #include "device/fn/GpuCommandCounters.hpp"
@@ -10,10 +12,22 @@
 #include "planet-surface/fn/ComputeSkyHorizonScissor.hpp"
 #include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
+#include "terrain-bounce/schema/TerrainBounceUniforms.hpp"
+#include "terrain-bounce/service/TerrainBounceRadianceMap.hpp"
+#include "volumetric-clouds/constant/VolumetricCloudSystemConstants.hpp"
+#include "volumetric-clouds/schema/VolumetricCloudAdvectionUniforms.hpp"
+#include "volumetric-clouds/schema/VolumetricCloudTemporalUniforms.hpp"
+#include "volumetric-clouds/service/VolumetricCloudAdvectionGrid.hpp"
+#include "volumetric-shadows/constant/VolumetricShadowMapConstants.hpp"
+#include "volumetric-shadows/service/VolumetricShadowMapRenderer.hpp"
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
+#include <cstring>
+#include <glm/geometric.hpp>
+#include <glm/vec3.hpp>
 
 namespace derivean::render::world {
 namespace {
@@ -22,14 +36,31 @@ constexpr std::uint32_t fallbackSkyLayerHeightPixels = 360U;
 constexpr std::uint32_t minimumFallbackSkyLayerWidthPixels = 256U;
 constexpr std::uint32_t maximumFallbackSkyLayerWidthPixels = 1024U;
 
+// Classic Bayer (1973) 4x4 dispersed-dot visiting order: every 4 frames form a uniform 2x2 lattice and all 16 frames
+// visit every sub-pixel once without horizontal scanlines or checkerboard clustering.
+constexpr std::array<std::pair<std::uint32_t, std::uint32_t>, 16U> bayerFourByFourOffsets{{
+    {0U, 0U},
+    {2U, 2U},
+    {0U, 2U},
+    {2U, 0U},
+    {1U, 1U},
+    {3U, 3U},
+    {1U, 3U},
+    {3U, 1U},
+    {0U, 1U},
+    {2U, 3U},
+    {0U, 3U},
+    {2U, 1U},
+    {1U, 0U},
+    {3U, 2U},
+    {1U, 2U},
+    {3U, 0U},
+}};
+
 [[nodiscard]] std::uint32_t resolveFallbackSkyLayerWidthPixels(const PlanetSurfaceSkyUniforms& skyUniforms,
                                                                std::uint32_t fallbackHeightPixels) noexcept {
-    const float rightVectorLength = std::sqrt(skyUniforms.worldRight.x * skyUniforms.worldRight.x +
-                                              skyUniforms.worldRight.y * skyUniforms.worldRight.y +
-                                              skyUniforms.worldRight.z * skyUniforms.worldRight.z);
-    const float upVectorLength =
-        std::sqrt(skyUniforms.worldUp.x * skyUniforms.worldUp.x + skyUniforms.worldUp.y * skyUniforms.worldUp.y +
-                  skyUniforms.worldUp.z * skyUniforms.worldUp.z);
+    const float rightVectorLength = glm::length(glm::vec3(skyUniforms.worldRight));
+    const float upVectorLength = glm::length(glm::vec3(skyUniforms.worldUp));
     const float aspectRatio =
         (std::isfinite(rightVectorLength) && std::isfinite(upVectorLength) && upVectorLength > 1.0e-6f)
             ? (rightVectorLength / upVectorLength)
@@ -42,12 +73,12 @@ constexpr std::uint32_t maximumFallbackSkyLayerWidthPixels = 1024U;
                                                  static_cast<long>(maximumFallbackSkyLayerWidthPixels)));
 }
 
-[[nodiscard]] SDL_GPUTexture* createSkyAtmosphereTargetTexture(SDL_GPUDevice* device, std::uint32_t widthPixels,
-                                                               std::uint32_t heightPixels) noexcept {
+[[nodiscard]] SDL_GPUTexture* createSkyComputeTexture2d(SDL_GPUDevice* device, std::uint32_t widthPixels,
+                                                        std::uint32_t heightPixels) noexcept {
     const SDL_GPUTextureCreateInfo textureDescription{
         .type = SDL_GPU_TEXTURETYPE_2D,
         .format = filmicPostProcess::hdrSceneTextureFormat,
-        .usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER,
+        .usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE,
         .width = widthPixels,
         .height = heightPixels,
         .layer_count_or_depth = 1U,
@@ -63,6 +94,91 @@ void releaseSkyTextureIfValid(SDL_GPUDevice* device, SDL_GPUTexture*& texture) n
         SDL_ReleaseGPUTexture(device, texture);
     }
     texture = nullptr;
+}
+
+[[nodiscard]] std::uint64_t hashSkyOpticsState(const PlanetSurfaceSkyUniforms& skyUniforms) noexcept {
+    std::uint64_t hash = 14695981039346656037ULL;
+    const auto mixFloat = [&](float value) noexcept {
+        const float normalized = (value == 0.0f) ? 0.0f : value;
+        hash ^= static_cast<std::uint64_t>(std::bit_cast<std::uint32_t>(normalized));
+        hash *= 1099511628211ULL;
+    };
+    const auto mixVectorFour = [&](const glm::vec4& vectorValue) noexcept {
+        mixFloat(vectorValue.x);
+        mixFloat(vectorValue.y);
+        mixFloat(vectorValue.z);
+        mixFloat(vectorValue.w);
+    };
+    mixVectorFour(skyUniforms.atmosphericShellParameters);
+    const AtmosphericOpticalUniforms& optics = skyUniforms.atmosphericOptics;
+    mixVectorFour(optics.rayleighOpticalDepthAndMieAsymmetry);
+    mixVectorFour(optics.mieOpticalDepthAndMultiScatterWeight);
+    mixVectorFour(optics.absorptionOpticalDepthAndSkyIrradianceBoost);
+    mixVectorFour(optics.multiScatterTintAndSurfaceSunTransmittance);
+    mixVectorFour(optics.lowerBoundaryThermalRadianceAndFogExtinction);
+    mixVectorFour(optics.groundFogAlbedoAndScaleHeightMeters);
+    mixVectorFour(optics.cloudDeckAltitudeCoverageAndExtinction);
+    mixVectorFour(optics.cloudAlbedoAndPhaseAsymmetry);
+    mixVectorFour(optics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry);
+    mixVectorFour(optics.lowerBoundaryThermalSpectralShort);
+    mixVectorFour(optics.lowerBoundaryThermalSpectralLong);
+    return hash;
+}
+
+[[nodiscard]] bool shouldInvalidateTemporalHistory(const PlanetSurfaceSkyUniforms& skyUniforms,
+                                                   std::uint64_t currentOpticsHash, bool hasCommittedHistory,
+                                                   std::uint64_t committedOpticsHash, const glm::vec4& committedLook,
+                                                   const glm::vec4& committedRight, const glm::vec4& committedUp,
+                                                   const glm::vec4& committedObserver, const glm::vec4& committedSun,
+                                                   const glm::vec4& committedMoon, bool committedEclipseEnabled,
+                                                   float committedUmbraWeight) noexcept {
+    if (!hasCommittedHistory || currentOpticsHash != committedOpticsHash) {
+        return true;
+    }
+    const bool eclipseEnabled = skyUniforms.layout.solarDiscAndEclipseModes.w > 0.5f;
+    if (eclipseEnabled != committedEclipseEnabled) {
+        return true;
+    }
+    const float currentUmbraWeight = skyUniforms.worldUp.w;
+    if (std::abs(currentUmbraWeight - committedUmbraWeight) > 0.025f) {
+        return true;
+    }
+    const glm::vec3 currentSunDirection = glm::vec3(skyUniforms.layout.sunDirectionAndIrradianceScale);
+    const glm::vec3 previousSunDirection = glm::vec3(committedSun);
+    if (glm::dot(currentSunDirection, previousSunDirection) < 0.9994f ||
+        std::abs(skyUniforms.layout.sunDirectionAndIrradianceScale.w - committedSun.w) > 0.05f) {
+        return true;
+    }
+    const float currentLunarIrradiance = skyUniforms.worldRight.w;
+    if (std::abs(currentLunarIrradiance - committedMoon.w) > 0.01f) {
+        return true;
+    }
+    if (currentLunarIrradiance > 1.0e-4f) {
+        const glm::vec3 currentMoonDirection = glm::vec3(skyUniforms.layout.moonDirectionAndAngularRadius);
+        const glm::vec3 previousMoonDirection = glm::vec3(committedMoon);
+        if (glm::dot(currentMoonDirection, previousMoonDirection) < 0.999f) {
+            return true;
+        }
+    }
+    const glm::vec3 observerDelta = glm::vec3(skyUniforms.observerPositionMeters) - glm::vec3(committedObserver);
+    if (glm::dot(observerDelta, observerDelta) > 350.0f * 350.0f) {
+        return true;
+    }
+    const float currentLookLength = glm::length(glm::vec3(skyUniforms.worldLookAndExposure));
+    const float previousLookLength = glm::length(glm::vec3(committedLook));
+    if (currentLookLength <= 1.0e-5f || previousLookLength <= 1.0e-5f) {
+        return true;
+    }
+    const float lookDot = glm::dot(glm::vec3(skyUniforms.worldLookAndExposure) / currentLookLength,
+                                   glm::vec3(committedLook) / previousLookLength);
+    if (lookDot < 0.94f) {
+        return true;
+    }
+    if (std::abs(glm::length(glm::vec3(skyUniforms.worldRight)) - glm::length(glm::vec3(committedRight))) > 0.02f ||
+        std::abs(glm::length(glm::vec3(skyUniforms.worldUp)) - glm::length(glm::vec3(committedUp))) > 0.02f) {
+        return true;
+    }
+    return false;
 }
 
 } // namespace
@@ -91,98 +207,249 @@ bool PlanetSurfaceSkyRenderer::initialize(const device::GraphicsDevice& graphics
                                                          filmicPostProcess::hdrSceneTextureFormat);
     sdrVacuumSkyPipeline_ =
         acquirePlanetSurfacePipeline(graphicsDevice, PlanetSurfacePipelineKind::VacuumSky, cachedFallbackColorFormat_);
-    atmosphereLayerPipeline_ = acquirePlanetSurfaceSkyAtmospherePipeline(graphicsDevice);
+    raymarchSkyAndCloudsPipeline_ = graphicsDevice.acquireCachedComputePipeline(
+        volumetricClouds::raymarchSkyAndVolumetricCloudsPipelineSpecification);
+    resolveSkyTemporalPipeline_ = graphicsDevice.acquireCachedComputePipeline(
+        volumetricClouds::resolveSkyAndVolumetricCloudsTemporalPipelineSpecification);
     if (hdrAtmosphericSkyPipeline_ == nullptr || sdrAtmosphericSkyPipeline_ == nullptr ||
-        hdrVacuumSkyPipeline_ == nullptr || sdrVacuumSkyPipeline_ == nullptr || atmosphereLayerPipeline_ == nullptr) {
+        hdrVacuumSkyPipeline_ == nullptr || sdrVacuumSkyPipeline_ == nullptr ||
+        raymarchSkyAndCloudsPipeline_ == nullptr || resolveSkyTemporalPipeline_ == nullptr) {
         release();
         return false;
     }
     return true;
 }
 
+void PlanetSurfaceSkyRenderer::resetTemporalHistory() noexcept {
+    hasCommittedTemporalHistory_ = false;
+    committedFrameIndex_ = 0U;
+    committedHistoryReadIndex_ = 0U;
+    hasPendingFrame_ = false;
+    lastFrameUsedTemporalReprojection_ = false;
+}
+
 void PlanetSurfaceSkyRenderer::releaseAtmosphereTextures() noexcept {
-    if (ownsInscatterTexture_) {
-        releaseSkyTextureIfValid(device_, inscatterTexture_);
-    } else {
-        inscatterTexture_ = nullptr;
+    for (SDL_GPUTexture*& texture : inscatterHistoryTextures_) {
+        releaseSkyTextureIfValid(device_, texture);
     }
-    ownsInscatterTexture_ = false;
-    releaseSkyTextureIfValid(device_, transmittanceTexture_);
-    layerWidthPixels_ = layerHeightPixels_ = 0U;
+    for (SDL_GPUTexture*& texture : opticalDepthHistoryTextures_) {
+        releaseSkyTextureIfValid(device_, texture);
+    }
+    releaseSkyTextureIfValid(device_, quarterInscatterTexture_);
+    releaseSkyTextureIfValid(device_, quarterOpticalDepthTexture_);
+    releaseSkyTextureIfValid(device_, fallbackTerrainBounceTexture_);
+    releaseSkyTextureIfValid(device_, fallbackAdvectionDensityTexture_);
+    if (device_ != nullptr && fallbackBeerShadowBuffer_ != nullptr) {
+        SDL_ReleaseGPUBuffer(device_, fallbackBeerShadowBuffer_);
+    }
+    fallbackBeerShadowBuffer_ = nullptr;
+    fallbackResourcesUploaded_ = false;
+    pendingFallbackResourcesUpload_ = false;
+    activeCompositeInscatterTexture_ = nullptr;
+    activeCompositeOpticalDepthTexture_ = nullptr;
+    committedCompositeInscatterTexture_ = nullptr;
+    committedCompositeOpticalDepthTexture_ = nullptr;
+    committedLastFrameUsedTemporalReprojection_ = false;
+    layerWidthPixels_ = layerHeightPixels_ = quarterWidthPixels_ = quarterHeightPixels_ = 0U;
+    resetTemporalHistory();
 }
 
 void PlanetSurfaceSkyRenderer::release() noexcept {
     releaseAtmosphereTextures();
-    releaseSkyTextureIfValid(device_, fallbackBlackAuroraTexture_);
-    fallbackBlackAuroraCleared_ = false;
     graphicsDevice_ = nullptr;
     device_ = nullptr;
     cachedFallbackColorFormat_ = SDL_GPU_TEXTUREFORMAT_INVALID;
     linearClampSampler_ = nullptr;
-    hdrAtmosphericSkyPipeline_ = sdrAtmosphericSkyPipeline_ = hdrVacuumSkyPipeline_ = sdrVacuumSkyPipeline_ =
-        atmosphereLayerPipeline_ = nullptr;
+    hdrAtmosphericSkyPipeline_ = sdrAtmosphericSkyPipeline_ = hdrVacuumSkyPipeline_ = sdrVacuumSkyPipeline_ = nullptr;
+    raymarchSkyAndCloudsPipeline_ = resolveSkyTemporalPipeline_ = nullptr;
 }
 
-bool PlanetSurfaceSkyRenderer::ensureAtmosphereTextures(std::uint32_t widthPixels, std::uint32_t heightPixels,
-                                                        SDL_GPUTexture* externalInscatterTexture) noexcept {
+void PlanetSurfaceSkyRenderer::finishSubmission(bool wasSubmitted) noexcept {
+    if (pendingFallbackResourcesUpload_) {
+        if (wasSubmitted) {
+            fallbackResourcesUploaded_ = true;
+        }
+        pendingFallbackResourcesUpload_ = false;
+    }
+    if (!hasPendingFrame_) {
+        return;
+    }
+    if (wasSubmitted) {
+        committedHistoryReadIndex_ = pendingHistoryReadIndex_;
+        committedFrameIndex_ = pendingFrameIndex_;
+        hasCommittedTemporalHistory_ = pendingTemporalHistoryValid_;
+        committedOpticsStateHash_ = pendingOpticsStateHash_;
+        committedWorldLook_ = pendingWorldLook_;
+        committedWorldRight_ = pendingWorldRight_;
+        committedWorldUp_ = pendingWorldUp_;
+        committedObserverPositionMeters_ = pendingObserverPositionMeters_;
+        committedSunDirectionAndIrradiance_ = pendingSunDirectionAndIrradiance_;
+        committedMoonDirectionAndIrradiance_ = pendingMoonDirectionAndIrradiance_;
+        committedEclipseEnabled_ = pendingEclipseEnabled_;
+        committedLunarUmbraWeight_ = pendingLunarUmbraWeight_;
+        committedCompositeInscatterTexture_ = activeCompositeInscatterTexture_;
+        committedCompositeOpticalDepthTexture_ = activeCompositeOpticalDepthTexture_;
+        committedLastFrameUsedTemporalReprojection_ = lastFrameUsedTemporalReprojection_;
+    } else {
+        activeCompositeInscatterTexture_ = committedCompositeInscatterTexture_;
+        activeCompositeOpticalDepthTexture_ = committedCompositeOpticalDepthTexture_;
+        lastFrameUsedTemporalReprojection_ = committedLastFrameUsedTemporalReprojection_;
+    }
+    hasPendingFrame_ = false;
+}
+
+bool PlanetSurfaceSkyRenderer::ensureAtmosphereTextures(std::uint32_t widthPixels,
+                                                        std::uint32_t heightPixels) noexcept {
     if (device_ == nullptr || widthPixels == 0U || heightPixels == 0U) {
         return false;
     }
-    const bool inscatterMatches = externalInscatterTexture != nullptr
-                                      ? (!ownsInscatterTexture_ && inscatterTexture_ == externalInscatterTexture)
-                                      : (ownsInscatterTexture_ && inscatterTexture_ != nullptr);
-    if (inscatterMatches && transmittanceTexture_ != nullptr && layerWidthPixels_ == widthPixels &&
+    if (inscatterHistoryTextures_[0U] != nullptr && layerWidthPixels_ == widthPixels &&
         layerHeightPixels_ == heightPixels) {
         return true;
     }
-
-    const bool transmittanceMatches =
-        transmittanceTexture_ != nullptr && layerWidthPixels_ == widthPixels && layerHeightPixels_ == heightPixels;
-    if (!transmittanceMatches) {
+    releaseAtmosphereTextures();
+    const std::uint32_t quarterWidth =
+        std::max(1U, (widthPixels + volumetricClouds::volumetricCloudTemporalBlockSizePixels - 1U) /
+                         volumetricClouds::volumetricCloudTemporalBlockSizePixels);
+    const std::uint32_t quarterHeight =
+        std::max(1U, (heightPixels + volumetricClouds::volumetricCloudTemporalBlockSizePixels - 1U) /
+                         volumetricClouds::volumetricCloudTemporalBlockSizePixels);
+    for (std::uint32_t slotIndex = 0U; slotIndex < 2U; ++slotIndex) {
+        inscatterHistoryTextures_[slotIndex] = createSkyComputeTexture2d(device_, widthPixels, heightPixels);
+        opticalDepthHistoryTextures_[slotIndex] = createSkyComputeTexture2d(device_, widthPixels, heightPixels);
+        if (inscatterHistoryTextures_[slotIndex] == nullptr || opticalDepthHistoryTextures_[slotIndex] == nullptr) {
+            releaseAtmosphereTextures();
+            return false;
+        }
+    }
+    quarterInscatterTexture_ = createSkyComputeTexture2d(device_, quarterWidth, quarterHeight);
+    quarterOpticalDepthTexture_ = createSkyComputeTexture2d(device_, quarterWidth, quarterHeight);
+    if (quarterInscatterTexture_ == nullptr || quarterOpticalDepthTexture_ == nullptr) {
         releaseAtmosphereTextures();
-        transmittanceTexture_ = createSkyAtmosphereTargetTexture(device_, widthPixels, heightPixels);
-        if (transmittanceTexture_ == nullptr) {
-            releaseAtmosphereTextures();
-            return false;
-        }
-        layerWidthPixels_ = widthPixels;
-        layerHeightPixels_ = heightPixels;
+        return false;
     }
-
-    if (externalInscatterTexture != nullptr) {
-        if (ownsInscatterTexture_) {
-            releaseSkyTextureIfValid(device_, inscatterTexture_);
-        }
-        inscatterTexture_ = externalInscatterTexture;
-        ownsInscatterTexture_ = false;
-    } else if (!ownsInscatterTexture_ || inscatterTexture_ == nullptr) {
-        inscatterTexture_ = createSkyAtmosphereTargetTexture(device_, widthPixels, heightPixels);
-        ownsInscatterTexture_ = inscatterTexture_ != nullptr;
-        if (inscatterTexture_ == nullptr) {
-            releaseAtmosphereTextures();
-            return false;
-        }
-    }
+    layerWidthPixels_ = widthPixels;
+    layerHeightPixels_ = heightPixels;
+    quarterWidthPixels_ = quarterWidth;
+    quarterHeightPixels_ = quarterHeight;
     return true;
 }
 
-bool PlanetSurfaceSkyRenderer::prepareAtmosphereLayer(SDL_GPUCommandBuffer* commandBuffer,
-                                                      const PlanetSurfaceSkyUniforms& skyUniforms,
-                                                      const VolumetricCloudNoiseTextures& volumetricCloudNoise,
-                                                      std::uint32_t viewportWidthPixels,
-                                                      std::uint32_t viewportHeightPixels, bool hasOpaquePlanetSurface,
-                                                      SDL_GPUTexture* externalInscatterTexture) {
-    if (skyUniforms.atmosphericShellParameters.x <= 0.0f) {
+bool PlanetSurfaceSkyRenderer::ensureFallbackResources(SDL_GPUCommandBuffer* commandBuffer) noexcept {
+    if ((fallbackResourcesUploaded_ || pendingFallbackResourcesUpload_) && fallbackTerrainBounceTexture_ != nullptr &&
+        fallbackAdvectionDensityTexture_ != nullptr && fallbackBeerShadowBuffer_ != nullptr) {
         return true;
     }
-    if (device_ == nullptr || commandBuffer == nullptr || atmosphereLayerPipeline_ == nullptr) {
+    if (device_ == nullptr || commandBuffer == nullptr) {
         return false;
     }
-    std::uint32_t targetWidth = viewportWidthPixels;
-    std::uint32_t targetHeight = viewportHeightPixels;
+    if (fallbackTerrainBounceTexture_ == nullptr) {
+        const SDL_GPUTextureCreateInfo bounceDescription{
+            .type = SDL_GPU_TEXTURETYPE_2D,
+            .format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
+            .usage = SDL_GPU_TEXTUREUSAGE_SAMPLER,
+            .width = 1U,
+            .height = 1U,
+            .layer_count_or_depth = 1U,
+            .num_levels = 1U,
+            .sample_count = SDL_GPU_SAMPLECOUNT_1,
+            .props = 0U,
+        };
+        fallbackTerrainBounceTexture_ = SDL_CreateGPUTexture(device_, &bounceDescription);
+    }
+    if (fallbackAdvectionDensityTexture_ == nullptr) {
+        const SDL_GPUTextureCreateInfo advectionDescription{
+            .type = SDL_GPU_TEXTURETYPE_3D,
+            .format = volumetricClouds::volumetricCloudDensityGridFormat,
+            .usage = SDL_GPU_TEXTUREUSAGE_SAMPLER,
+            .width = 1U,
+            .height = 1U,
+            .layer_count_or_depth = 1U,
+            .num_levels = 1U,
+            .sample_count = SDL_GPU_SAMPLECOUNT_1,
+            .props = 0U,
+        };
+        fallbackAdvectionDensityTexture_ = SDL_CreateGPUTexture(device_, &advectionDescription);
+    }
+    if (fallbackBeerShadowBuffer_ == nullptr) {
+        const SDL_GPUBufferCreateInfo shadowBufferDescription{
+            .usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
+            .size = volumetricShadows::volumetricBeerShadowFallbackBufferByteSize,
+            .props = 0U,
+        };
+        fallbackBeerShadowBuffer_ = SDL_CreateGPUBuffer(device_, &shadowBufferDescription);
+    }
+    if (fallbackTerrainBounceTexture_ == nullptr || fallbackAdvectionDensityTexture_ == nullptr ||
+        fallbackBeerShadowBuffer_ == nullptr) {
+        return false;
+    }
+    if (!device::uploadZeroedFallbackStorageBuffer(device_, commandBuffer, fallbackBeerShadowBuffer_,
+                                                   volumetricShadows::volumetricBeerShadowFallbackBufferByteSize)) {
+        return false;
+    }
+    const SDL_GPUTransferBufferCreateInfo textureTransferInformation{
+        .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
+        .size = 16U,
+        .props = 0U,
+    };
+    SDL_GPUTransferBuffer* transferBuffer = SDL_CreateGPUTransferBuffer(device_, &textureTransferInformation);
+    if (transferBuffer == nullptr) {
+        return false;
+    }
+    void* mapped = SDL_MapGPUTransferBuffer(device_, transferBuffer, false);
+    if (mapped == nullptr) {
+        SDL_ReleaseGPUTransferBuffer(device_, transferBuffer);
+        return false;
+    }
+    std::memset(mapped, 0, 16U);
+    SDL_UnmapGPUTransferBuffer(device_, transferBuffer);
+
+    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
+    if (copyPass == nullptr) {
+        SDL_ReleaseGPUTransferBuffer(device_, transferBuffer);
+        return false;
+    }
+    const SDL_GPUTextureTransferInfo textureSource{
+        .transfer_buffer = transferBuffer, .offset = 0U, .pixels_per_row = 1U, .rows_per_layer = 1U};
+    const SDL_GPUTextureRegion bounceDestination{.texture = fallbackTerrainBounceTexture_,
+                                                 .mip_level = 0U,
+                                                 .layer = 0U,
+                                                 .x = 0U,
+                                                 .y = 0U,
+                                                 .z = 0U,
+                                                 .w = 1U,
+                                                 .h = 1U,
+                                                 .d = 1U};
+    SDL_UploadToGPUTexture(copyPass, &textureSource, &bounceDestination, false);
+    const SDL_GPUTextureRegion advectionDestination{.texture = fallbackAdvectionDensityTexture_,
+                                                    .mip_level = 0U,
+                                                    .layer = 0U,
+                                                    .x = 0U,
+                                                    .y = 0U,
+                                                    .z = 0U,
+                                                    .w = 1U,
+                                                    .h = 1U,
+                                                    .d = 1U};
+    SDL_UploadToGPUTexture(copyPass, &textureSource, &advectionDestination, false);
+    SDL_EndGPUCopyPass(copyPass);
+    SDL_ReleaseGPUTransferBuffer(device_, transferBuffer);
+    pendingFallbackResourcesUpload_ = true;
+    return true;
+}
+
+bool PlanetSurfaceSkyRenderer::prepareAtmosphereLayer(const PlanetSurfaceSkyAtmosphereInputs& inputs) {
+    if (inputs.skyUniforms == nullptr || inputs.skyUniforms->atmosphericShellParameters.x <= 0.0f) {
+        return true;
+    }
+    const PlanetSurfaceSkyUniforms& skyUniforms = *inputs.skyUniforms;
+    if (device_ == nullptr || inputs.commandBuffer == nullptr || inputs.volumetricCloudNoise == nullptr ||
+        raymarchSkyAndCloudsPipeline_ == nullptr || resolveSkyTemporalPipeline_ == nullptr) {
+        return false;
+    }
+
+    std::uint32_t targetWidth = inputs.viewportWidthPixels;
+    std::uint32_t targetHeight = inputs.viewportHeightPixels;
     if (targetWidth == 0U || targetHeight == 0U) {
-        // Offscreen SDR callers without explicit depth extents or a viewport still need a non-degenerate
-        // atmospheric sky layer derived from the camera aspect ratio instead of collapsing to 1x1.
         targetHeight = fallbackSkyLayerHeightPixels;
         targetWidth = resolveFallbackSkyLayerWidthPixels(skyUniforms, targetHeight);
     } else {
@@ -190,50 +457,163 @@ bool PlanetSurfaceSkyRenderer::prepareAtmosphereLayer(SDL_GPUCommandBuffer* comm
         targetWidth = resolvedWidth;
         targetHeight = resolvedHeight;
     }
-    if (!ensureAtmosphereTextures(targetWidth, targetHeight, externalInscatterTexture)) {
+    if (!ensureAtmosphereTextures(targetWidth, targetHeight) || !ensureFallbackResources(inputs.commandBuffer)) {
         return false;
     }
-    if (fallbackBlackAuroraTexture_ == nullptr) {
-        fallbackBlackAuroraTexture_ = createSkyAtmosphereTargetTexture(device_, 1U, 1U);
-        fallbackBlackAuroraCleared_ = false;
-    }
-    if (fallbackBlackAuroraTexture_ != nullptr && !fallbackBlackAuroraCleared_) {
-        fallbackBlackAuroraCleared_ =
-            device::clearSinglePixelFallbackTexture(commandBuffer, fallbackBlackAuroraTexture_, 0.0f);
-    }
-    const std::uint32_t horizonScissorHeight =
-        computeSkyAtmosphereHorizonScissorHeightPixels(skyUniforms, targetHeight, hasOpaquePlanetSurface);
 
-    // Always clear both half-resolution atmosphere targets with LOADOP_CLEAR: on Apple Silicon TBDR,
-    // LOADOP_DONT_CARE combined with a partial horizon scissor leaves rows below horizonScissorHeight in undefined
-    // tile memory, causing spontaneous flickering strips along the horizon.
-    const std::array<SDL_GPUColorTargetInfo, 2U> colorTargets{{
-        {.texture = inscatterTexture_,
-         .clear_color = SDL_FColor{0.0f, 0.0f, 0.0f, 1.0f},
-         .load_op = SDL_GPU_LOADOP_CLEAR,
-         .store_op = SDL_GPU_STOREOP_STORE},
-        {.texture = transmittanceTexture_,
-         .clear_color = SDL_FColor{32.0f, 32.0f, 32.0f, 1.0f},
-         .load_op = SDL_GPU_LOADOP_CLEAR,
-         .store_op = SDL_GPU_STOREOP_STORE},
+    const std::uint64_t currentOpticsHash = hashSkyOpticsState(skyUniforms);
+    const bool invalidateHistory =
+        !inputs.enableTemporalCloudReprojection ||
+        shouldInvalidateTemporalHistory(skyUniforms, currentOpticsHash, hasCommittedTemporalHistory_,
+                                        committedOpticsStateHash_, committedWorldLook_, committedWorldRight_,
+                                        committedWorldUp_, committedObserverPositionMeters_,
+                                        committedSunDirectionAndIrradiance_, committedMoonDirectionAndIrradiance_,
+                                        committedEclipseEnabled_, committedLunarUmbraWeight_);
+    const bool fullResolutionBootstrap = invalidateHistory;
+    const std::uint32_t activeFrameIndex = fullResolutionBootstrap ? 0U : committedFrameIndex_;
+    const std::uint32_t readIndex = committedHistoryReadIndex_;
+    const std::uint32_t writeIndex = fullResolutionBootstrap ? 0U : (1U - readIndex);
+    const auto [bayerOffsetX, bayerOffsetY] = bayerFourByFourOffsets[activeFrameIndex & 15U];
+
+    const std::uint32_t horizonScissorHeight =
+        computeSkyAtmosphereHorizonScissorHeightPixels(skyUniforms, targetHeight, inputs.hasOpaquePlanetSurface);
+
+    const volumetricClouds::VolumetricCloudTemporalUniforms temporalUniforms{
+        .layerAndQuarterDimensions = {layerWidthPixels_, layerHeightPixels_, quarterWidthPixels_, quarterHeightPixels_},
+        .bayerOffsetBootstrapAndFrameIndex = {bayerOffsetX, bayerOffsetY, fullResolutionBootstrap ? 1U : 0U,
+                                              activeFrameIndex},
+        .scissorHistoryAndBlendParameters = {horizonScissorHeight < layerHeightPixels_
+                                                 ? static_cast<float>(horizonScissorHeight)
+                                                 : 0.0f,
+                                             (!fullResolutionBootstrap && hasCommittedTemporalHistory_) ? 1.0f : 0.0f,
+                                             inputs.hasDynamicCloudOrBouncePerturbation ? 0.72f : 0.94f,
+                                             inputs.hasDynamicCloudOrBouncePerturbation ? 0.0f : 1.0f},
+        .previousWorldLookAndReserved = committedWorldLook_,
+        .previousWorldRightAndReserved = committedWorldRight_,
+        .previousWorldUpAndReserved = committedWorldUp_,
+        .previousObserverPositionMetersAndReserved = committedObserverPositionMeters_,
+    };
+
+    const terrainBounce::TerrainBounceSamplingUniforms bounceUniforms =
+        (inputs.terrainBounceRadianceMap != nullptr && inputs.terrainBounceRadianceMap->isActiveForCurrentFrame())
+            ? inputs.terrainBounceRadianceMap->samplingUniforms()
+            : terrainBounce::TerrainBounceSamplingUniforms{};
+    SDL_GPUTexture* const bounceTexture =
+        (inputs.terrainBounceRadianceMap != nullptr && inputs.terrainBounceRadianceMap->radianceTexture() != nullptr)
+            ? inputs.terrainBounceRadianceMap->radianceTexture()
+            : fallbackTerrainBounceTexture_;
+
+    const volumetricClouds::VolumetricCloudAdvectionSamplingUniforms advectionUniforms =
+        (inputs.volumetricCloudAdvectionGrid != nullptr &&
+         inputs.volumetricCloudAdvectionGrid->isActiveForCurrentFrame())
+            ? inputs.volumetricCloudAdvectionGrid->samplingUniforms()
+            : volumetricClouds::VolumetricCloudAdvectionSamplingUniforms{};
+    SDL_GPUTexture* const advectionTexture = (inputs.volumetricCloudAdvectionGrid != nullptr &&
+                                              inputs.volumetricCloudAdvectionGrid->currentDensityVolume() != nullptr)
+                                                 ? inputs.volumetricCloudAdvectionGrid->currentDensityVolume()
+                                                 : fallbackAdvectionDensityTexture_;
+
+    SDL_GPUBuffer* const beerShadowBuffer = (inputs.volumetricShadowMapRenderer != nullptr &&
+                                             inputs.volumetricShadowMapRenderer->shadowMapStorageBuffer() != nullptr)
+                                                ? inputs.volumetricShadowMapRenderer->shadowMapStorageBuffer()
+                                                : fallbackBeerShadowBuffer_;
+
+    // Pass 1: Compute Raymarch (full half-res on bootstrap, 1/16 4x4 Bayer quarter-res on steady-state frames).
+    SDL_GPUTexture* const raymarchInscatterTarget =
+        fullResolutionBootstrap ? inscatterHistoryTextures_[writeIndex] : quarterInscatterTexture_;
+    SDL_GPUTexture* const raymarchOpticalDepthTarget =
+        fullResolutionBootstrap ? opticalDepthHistoryTextures_[writeIndex] : quarterOpticalDepthTexture_;
+    const std::array<SDL_GPUStorageTextureReadWriteBinding, 2U> raymarchOutputs{{
+        {raymarchInscatterTarget, 0U, 0U, true, 0U, 0U, 0U},
+        {raymarchOpticalDepthTarget, 0U, 0U, true, 0U, 0U, 0U},
     }};
-    SDL_GPURenderPass* atmospherePass = SDL_BeginGPURenderPass(
-        commandBuffer, colorTargets.data(), static_cast<std::uint32_t>(colorTargets.size()), nullptr);
-    if (atmospherePass == nullptr) {
+    SDL_GPUComputePass* raymarchPass = SDL_BeginGPUComputePass(
+        inputs.commandBuffer, raymarchOutputs.data(), static_cast<std::uint32_t>(raymarchOutputs.size()), nullptr, 0U);
+    if (raymarchPass == nullptr) {
         return false;
     }
-    if (horizonScissorHeight > 0U && horizonScissorHeight < targetHeight) {
-        const SDL_Rect scissorRectangle{0, 0, static_cast<int>(targetWidth), static_cast<int>(horizonScissorHeight)};
-        SDL_SetGPUScissor(atmospherePass, &scissorRectangle);
+    SDL_BindGPUComputePipeline(raymarchPass, raymarchSkyAndCloudsPipeline_);
+    inputs.volumetricCloudNoise->bindCompute(raymarchPass, 0U);
+    const std::array<SDL_GPUTextureSamplerBinding, 2U> extraRaymarchSamplers{{
+        {bounceTexture, linearClampSampler_},
+        {advectionTexture, linearClampSampler_},
+    }};
+    SDL_BindGPUComputeSamplers(raymarchPass, 2U, extraRaymarchSamplers.data(),
+                               static_cast<std::uint32_t>(extraRaymarchSamplers.size()));
+    SDL_BindGPUComputeStorageBuffers(raymarchPass, 0U, &beerShadowBuffer, 1U);
+    SDL_PushGPUComputeUniformData(inputs.commandBuffer, 0U, &skyUniforms, sizeof(skyUniforms));
+    SDL_PushGPUComputeUniformData(inputs.commandBuffer, 1U, &temporalUniforms, sizeof(temporalUniforms));
+    SDL_PushGPUComputeUniformData(inputs.commandBuffer, 2U, &bounceUniforms, sizeof(bounceUniforms));
+    SDL_PushGPUComputeUniformData(inputs.commandBuffer, 3U, &advectionUniforms, sizeof(advectionUniforms));
+    const std::uint32_t dispatchWidth = fullResolutionBootstrap ? layerWidthPixels_ : quarterWidthPixels_;
+    const std::uint32_t dispatchHeight = fullResolutionBootstrap ? layerHeightPixels_ : quarterHeightPixels_;
+    const std::uint32_t groupSize = volumetricClouds::volumetricCloudRaymarchThreadGroupSize;
+    SDL_DispatchGPUCompute(raymarchPass, (dispatchWidth + groupSize - 1U) / groupSize,
+                           (dispatchHeight + groupSize - 1U) / groupSize, 1U);
+    SDL_EndGPUComputePass(raymarchPass);
+
+    // Pass 2: Full-layer temporal parallax reprojection & 3x3 AABB history resolve (skipped on bootstrap frames).
+    if (!fullResolutionBootstrap) {
+        const std::array<SDL_GPUStorageTextureReadWriteBinding, 2U> resolveOutputs{{
+            {inscatterHistoryTextures_[writeIndex], 0U, 0U, true, 0U, 0U, 0U},
+            {opticalDepthHistoryTextures_[writeIndex], 0U, 0U, true, 0U, 0U, 0U},
+        }};
+        SDL_GPUComputePass* resolvePass =
+            SDL_BeginGPUComputePass(inputs.commandBuffer, resolveOutputs.data(),
+                                    static_cast<std::uint32_t>(resolveOutputs.size()), nullptr, 0U);
+        if (resolvePass == nullptr) {
+            return false;
+        }
+        SDL_BindGPUComputePipeline(resolvePass, resolveSkyTemporalPipeline_);
+        const std::array<SDL_GPUTextureSamplerBinding, 4U> resolveSamplers{{
+            {quarterInscatterTexture_, linearClampSampler_},
+            {quarterOpticalDepthTexture_, linearClampSampler_},
+            {inscatterHistoryTextures_[readIndex], linearClampSampler_},
+            {opticalDepthHistoryTextures_[readIndex], linearClampSampler_},
+        }};
+        SDL_BindGPUComputeSamplers(resolvePass, 0U, resolveSamplers.data(),
+                                   static_cast<std::uint32_t>(resolveSamplers.size()));
+        SDL_PushGPUComputeUniformData(inputs.commandBuffer, 0U, &skyUniforms, sizeof(skyUniforms));
+        SDL_PushGPUComputeUniformData(inputs.commandBuffer, 1U, &temporalUniforms, sizeof(temporalUniforms));
+        SDL_DispatchGPUCompute(resolvePass, (layerWidthPixels_ + groupSize - 1U) / groupSize,
+                               (layerHeightPixels_ + groupSize - 1U) / groupSize, 1U);
+        SDL_EndGPUComputePass(resolvePass);
     }
-    if (horizonScissorHeight > 0U) {
-        SDL_BindGPUGraphicsPipeline(atmospherePass, atmosphereLayerPipeline_);
-        volumetricCloudNoise.bind(atmospherePass, 0U);
-        SDL_PushGPUVertexUniformData(commandBuffer, 0U, &skyUniforms, sizeof(skyUniforms));
-        SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &skyUniforms, sizeof(skyUniforms));
-        device::drawGpuPrimitives(atmospherePass, 3U, 1U, 0U, 0U);
+
+    // Preserve RenderGraph transient SkyAtmosphereInscatter aliasing contract when supplied by caller.
+    if (inputs.externalInscatterTexture != nullptr) {
+        SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(inputs.commandBuffer);
+        if (copyPass == nullptr) {
+            return false;
+        }
+        const SDL_GPUTextureLocation sourceLocation{
+            .texture = inscatterHistoryTextures_[writeIndex], .mip_level = 0U, .layer = 0U, .x = 0U, .y = 0U, .z = 0U};
+        const SDL_GPUTextureLocation destinationLocation{
+            .texture = inputs.externalInscatterTexture, .mip_level = 0U, .layer = 0U, .x = 0U, .y = 0U, .z = 0U};
+        SDL_CopyGPUTextureToTexture(copyPass, &sourceLocation, &destinationLocation, layerWidthPixels_,
+                                    layerHeightPixels_, 1U, false);
+        SDL_EndGPUCopyPass(copyPass);
+        activeCompositeInscatterTexture_ = inputs.externalInscatterTexture;
+    } else {
+        activeCompositeInscatterTexture_ = inscatterHistoryTextures_[writeIndex];
     }
-    SDL_EndGPURenderPass(atmospherePass);
+    activeCompositeOpticalDepthTexture_ = opticalDepthHistoryTextures_[writeIndex];
+
+    lastFrameUsedTemporalReprojection_ = !fullResolutionBootstrap;
+    pendingHistoryReadIndex_ = writeIndex;
+    pendingFrameIndex_ = activeFrameIndex + 1U;
+    pendingTemporalHistoryValid_ = inputs.enableTemporalCloudReprojection;
+    pendingOpticsStateHash_ = currentOpticsHash;
+    pendingWorldLook_ = skyUniforms.worldLookAndExposure;
+    pendingWorldRight_ = skyUniforms.worldRight;
+    pendingWorldUp_ = skyUniforms.worldUp;
+    pendingObserverPositionMeters_ = skyUniforms.observerPositionMeters;
+    pendingSunDirectionAndIrradiance_ = skyUniforms.layout.sunDirectionAndIrradianceScale;
+    pendingMoonDirectionAndIrradiance_ = {glm::vec3(skyUniforms.layout.moonDirectionAndAngularRadius),
+                                          skyUniforms.worldRight.w};
+    pendingEclipseEnabled_ = skyUniforms.layout.solarDiscAndEclipseModes.w > 0.5f;
+    pendingLunarUmbraWeight_ = skyUniforms.worldUp.w;
+    hasPendingFrame_ = true;
     return true;
 }
 
@@ -242,9 +622,10 @@ void PlanetSurfaceSkyRenderer::drawComposite(SDL_GPURenderPass* renderPass, SDL_
                                              const SpaceSkyTextures& skyTextures, bool useLinearHdrPipeline,
                                              SDL_GPUTextureFormat destinationColorFormat,
                                              SDL_GPUTexture* auroraAirglowTexture) const noexcept {
-    const bool hasAtmosphere = skyUniforms.atmosphericShellParameters.x > 0.0f && inscatterTexture_ != nullptr &&
-                               transmittanceTexture_ != nullptr &&
-                               (auroraAirglowTexture != nullptr || fallbackBlackAuroraTexture_ != nullptr);
+    const bool hasAtmosphere = skyUniforms.atmosphericShellParameters.x > 0.0f &&
+                               activeCompositeInscatterTexture_ != nullptr &&
+                               activeCompositeOpticalDepthTexture_ != nullptr &&
+                               (auroraAirglowTexture != nullptr || fallbackTerrainBounceTexture_ != nullptr);
     SDL_GPUGraphicsPipeline* selectedPipeline = nullptr;
     if (useLinearHdrPipeline) {
         selectedPipeline = hasAtmosphere ? hdrAtmosphericSkyPipeline_ : hdrVacuumSkyPipeline_;
@@ -269,10 +650,10 @@ void PlanetSurfaceSkyRenderer::drawComposite(SDL_GPURenderPass* renderPass, SDL_
     skyTextures.bind(renderPass);
     if (hasAtmosphere) {
         SDL_GPUTexture* resolvedAuroraTexture =
-            auroraAirglowTexture != nullptr ? auroraAirglowTexture : fallbackBlackAuroraTexture_;
+            auroraAirglowTexture != nullptr ? auroraAirglowTexture : fallbackTerrainBounceTexture_;
         const std::array<SDL_GPUTextureSamplerBinding, 3U> atmosphereBindings{{
-            {inscatterTexture_, linearClampSampler_},
-            {transmittanceTexture_, linearClampSampler_},
+            {activeCompositeInscatterTexture_, linearClampSampler_},
+            {activeCompositeOpticalDepthTexture_, linearClampSampler_},
             {resolvedAuroraTexture, linearClampSampler_},
         }};
         SDL_BindGPUFragmentSamplers(renderPass, 2U, atmosphereBindings.data(),

@@ -1,13 +1,17 @@
 #include "planet-surface/SurfaceShadingEpilogue.slang"
 #include "planet-surface/VolumetricPlumeMedium.slang"
+#include "volumetric-shadows/SampleVolumetricBeerShadowMap.slang"
+#include "world/MieScatteringPhase.slang"
 #include "world/PhysicalBlackbodyCommon.slang"
 
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<VolumetricPlumeFrameUniforms> uniforms : register(b0, space3);
 Sampler2D sceneDepthTexture : register(t0, space2) : register(s0, space2);
+VolumetricBeerShadowReadBuffer volumetricBeerShadowBuffer : register(t1, space2);
 #else
-ConstantBuffer<VolumetricPlumeFrameUniforms> uniforms;
-Sampler2D sceneDepthTexture;
+[[vk::binding(0, 3)]] ConstantBuffer<VolumetricPlumeFrameUniforms> uniforms;
+[[vk::binding(0, 2)]] Sampler2D sceneDepthTexture;
+[[vk::binding(1, 2)]] VolumetricBeerShadowReadBuffer volumetricBeerShadowBuffer;
 #endif
 
 [shader("fragment")]
@@ -76,8 +80,8 @@ float4 fragmentMain(VolumetricPlumeVertexOutput input) : SV_Target {
     const float solarAngularRadiusRadians = uniforms.localObserverAndSolarRadiusRadians.w;
     const float sunUpCosine = smoothstep(-0.04, 0.14, localSunDirection.y);
     const float sunIrradiance = uniforms.localSunDirectionAndIrradiance.w * sunUpCosine;
-    const float phaseValue = evaluateHenyeyGreensteinPhase(dot(rayDirectionChart, sunDirectionChart), 0.35);
-    // Strictly 1/(4*pi)-normalized phase (spherical integral == 1.0) paired with referenceSolarIrradianceScale.
+    const float phaseValue = evaluateDraineScatteringPhase(dot(rayDirectionChart, sunDirectionChart), 0.35, 0.85);
+    // Strictly 1/(4*pi)-normalized Draine phase (spherical integral == 1.0) paired with referenceSolarIrradianceScale.
     const float plumePhase = lerp(atmosphericInverseFourPi, phaseValue, 0.55);
     const float atmosphericPresence = smoothstep(0.0, 0.25, atmospherePressureScale);
     const float ambientIrradiance =
@@ -88,8 +92,8 @@ float4 fragmentMain(VolumetricPlumeVertexOutput input) : SV_Target {
     float3 atmosphericSkyDomeIrradiance = float3(0.0, 0.0, 0.0);
     const float meanPlumeDistanceMeters = 0.5 * (marchStart + marchEnd);
     if (atmospherePressureScale > 0.0) {
-        const float3 plumeMidpointMeters =
-            uniforms.localObserverAndSolarRadiusRadians.xyz + rayDirectionChart * meanPlumeDistanceMeters;
+        const float3 plumeMidpointOffsetMeters = rayDirectionChart * meanPlumeDistanceMeters;
+        const float3 plumeMidpointMeters = uniforms.localObserverAndSolarRadiusRadians.xyz + plumeMidpointOffsetMeters;
         const float3 plumeUpUnit = normalize(plumeMidpointMeters);
         evaluateSurfaceAtmosphericDirectAndSkyIrradiance(
             plumeMidpointMeters, plumeUpUnit, sunDirectionChart, planetRadiusMeters, densityScaleHeightMeters,
@@ -97,6 +101,12 @@ float4 fragmentMain(VolumetricPlumeVertexOutput input) : SV_Target {
             smoothstep(-0.14, 0.22, dot(plumeUpUnit, sunDirectionChart)), 1.0, 1.0, uniforms.atmosphericOptics,
             atmosphericDirectSunTransmittance, atmosphericSkyDomeIrradiance
         );
+        const VolumetricBeerShadowEvaluation beerShadow =
+            evaluateVolumetricBeerShadowAtChartOffset(volumetricBeerShadowBuffer, plumeMidpointOffsetMeters);
+        if (beerShadow.mapCoverageWeight > 0.0) {
+            // Clouds and neighboring plumes shadow this plume's direct solar scatter via the Beer Shadow Map (#805).
+            atmosphericDirectSunTransmittance *= lerp(1.0, beerShadow.transmittance, 0.75 * beerShadow.mapCoverageWeight);
+        }
     }
 
     const float3 dustAlbedo = max(input.dustAlbedoAndDensityScale.xyz, float3(0.02, 0.02, 0.02));
