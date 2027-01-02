@@ -1,3 +1,5 @@
+// Cohesive RenderGraph async-compute overlap compiler contract test suite (255 lines): exercises wave-disjoint
+// aliasing, synthetic RAW/WAR/WAW/cycle rejection, Retina planet topology, and 64x64 tiny-extent Wave-4 safety.
 #pragma once
 
 #include "planet-surface/fn/BuildPlanetSurfaceRenderGraph.hpp"
@@ -183,15 +185,65 @@ namespace derivean::application::test {
                                      planetCompilation.asyncSchedule.asyncComputeCommandBufferCount == 1U &&
                                      planetCompilation.transientReductionPercent >= 50.0;
 
+    // 6. Tiny-extent (64x64) wave-disjointness regression check: ResetDeferredTileClassification runs in Wave 4
+    //    alongside ContactShadows, so DeferredTileIndirectDraw MUST NOT alias any Wave-4 transient buffer, and
+    //    SkyAtmosphereLayer MUST be marked scheduledInAuxiliaryCommandBuffer when auxiliary Wave-0 CB is enabled.
+    PlanetSurfaceRenderGraphTopologyInputs tinyTopology = retinaTopology;
+    tinyTopology.backingWidthPixels = 64U;
+    tinyTopology.backingHeightPixels = 64U;
+    tinyTopology.skyLayerWidthPixels = 32U;
+    tinyTopology.skyLayerHeightPixels = 32U;
+    const RenderGraphDefinition tinyGraph = buildPlanetSurfaceRenderGraphDefinition(tinyTopology);
+    const RenderGraphCompilationResult tinyCompilation = compileRenderGraphTransientAliasing(tinyGraph);
+    const auto findBufferBinding =
+        [&](PlanetSurfaceTransientBufferIdentifier identifier) noexcept -> const CompiledTransientBufferBinding* {
+        const std::uint32_t targetIdentifier = toTransientResourceIdentifier(identifier);
+        for (const CompiledTransientBufferBinding& binding : tinyCompilation.bufferBindings) {
+            if (binding.resourceIdentifier == targetIdentifier) {
+                return &binding;
+            }
+        }
+        return nullptr;
+    };
+    const auto* indirectDrawBinding =
+        findBufferBinding(PlanetSurfaceTransientBufferIdentifier::DeferredTileIndirectDraw);
+    const auto* shadowDirtyBinding =
+        findBufferBinding(PlanetSurfaceTransientBufferIdentifier::VirtualShadowDirtyPageWorkList);
+    const auto* shadowPairsBinding =
+        findBufferBinding(PlanetSurfaceTransientBufferIdentifier::VirtualShadowPatchPageDrawPairs);
+    const auto* virtualTerrainDirtyBinding =
+        findBufferBinding(PlanetSurfaceTransientBufferIdentifier::VirtualTerrainDirtyPageWorkList);
+    std::uint32_t contactShadowsWave = invalidRenderGraphPassIndex;
+    std::uint32_t resetTileWave = invalidRenderGraphPassIndex;
+    bool skyMarkedAuxiliary = false;
+    for (const RenderGraphScheduledPass& scheduledPass : tinyCompilation.asyncSchedule.scheduledPasses) {
+        if (scheduledPass.passName == "ContactShadows") {
+            contactShadowsWave = scheduledPass.executionWaveIndex;
+        } else if (scheduledPass.passName == "ResetDeferredTileClassification") {
+            resetTileWave = scheduledPass.executionWaveIndex;
+        } else if (scheduledPass.passName == "SkyAtmosphereLayer") {
+            skyMarkedAuxiliary = scheduledPass.scheduledInAuxiliaryCommandBuffer;
+        }
+    }
+    const bool tinyExtentWaveFourSafe =
+        tinyCompilation.valid && tinyCompilation.overlapViolationCount == 0U &&
+        tinyCompilation.waveAliasingViolationCount == 0U && indirectDrawBinding != nullptr &&
+        shadowDirtyBinding != nullptr && shadowPairsBinding != nullptr && virtualTerrainDirtyBinding != nullptr &&
+        contactShadowsWave != invalidRenderGraphPassIndex && resetTileWave == contactShadowsWave &&
+        indirectDrawBinding->lifetime.firstWaveIndex <= contactShadowsWave &&
+        indirectDrawBinding->physicalSlotIndex != shadowDirtyBinding->physicalSlotIndex &&
+        indirectDrawBinding->physicalSlotIndex != shadowPairsBinding->physicalSlotIndex &&
+        indirectDrawBinding->physicalSlotIndex != virtualTerrainDirtyBinding->physicalSlotIndex && skyMarkedAuxiliary;
+
     const bool passed = waveAliasingSafe && waveCorruptionRejected && allHazardKindsDerived && rawWarWawRejected &&
-                        cycleRejected && planetScheduleValid;
+                        cycleRejected && planetScheduleValid && tinyExtentWaveFourSafe;
     std::printf(
         "[async-compute-overlap] compiler: waveAliasing=%d waveGuard=%d hazards=%d hazardGuard=%d cycleGuard=%d "
-        "planetGraph(waves=%u overlappedWaves=%u overlappedPasses=%u eliminatedBarriers=%u syncPoints=%u "
+        "tinyWave4=%d planetGraph(waves=%u overlappedWaves=%u overlappedPasses=%u eliminatedBarriers=%u syncPoints=%u "
         "auxBuffers=%u vramReduction=%.1f%%) -> %s\n",
         waveAliasingSafe ? 1 : 0, waveCorruptionRejected ? 1 : 0, allHazardKindsDerived ? 1 : 0,
-        rawWarWawRejected ? 1 : 0, cycleRejected ? 1 : 0, planetCompilation.asyncSchedule.executionWaveCount,
-        planetCompilation.asyncSchedule.overlappedWaveCount,
+        rawWarWawRejected ? 1 : 0, cycleRejected ? 1 : 0, tinyExtentWaveFourSafe ? 1 : 0,
+        planetCompilation.asyncSchedule.executionWaveCount, planetCompilation.asyncSchedule.overlappedWaveCount,
         planetCompilation.asyncSchedule.asyncComputeOverlappedPassCount,
         planetCompilation.asyncSchedule.eliminatedComputeBarrierCount,
         planetCompilation.asyncSchedule.crossQueueSyncPointCount,

@@ -1,4 +1,4 @@
-// Cohesive FrameGraph Async Compute Overlap Schedule Compiler (317 lines): derives exact RAW/WAR/WAW and explicit DAG
+// Cohesive FrameGraph Async Compute Overlap Schedule Compiler (316 lines): derives exact RAW/WAR/WAW and explicit DAG
 // edges, computes topological execution waves overlapping independent AsyncCompute passes with FIFO Graphics passes,
 // coalesces intra-wave compute batches to minimize pipeline barriers, derives cross-queue sync points, and validates
 // strictly zero unresolved hazards.
@@ -239,7 +239,6 @@ RenderGraphAsyncSchedule compileRenderGraphAsyncSchedule(const RenderGraphDefini
             passNode.queueClass == RenderGraphQueueClass::AsyncCompute && !wave.graphicsPassIndices.empty();
         const bool auxiliaryBufferCandidate =
             definition.enableAsyncComputeOverlap && definition.enableAuxiliaryAsyncCommandBuffer &&
-            passNode.queueClass == RenderGraphQueueClass::AsyncCompute &&
             passNode.eligibleForAuxiliaryAsyncCommandBuffer && adjacencyGraph.incomingOrdinals[ordinal].empty();
         if (overlapsGraphics) {
             ++schedule.asyncComputeOverlappedPassCount;
