@@ -1,4 +1,4 @@
-// Cohesive Voronoi dual-edge climate topology cache builder (266 lines): precomputes per-grid dual lengths, tangent
+// Cohesive Voronoi dual-edge climate topology cache builder (271 lines): precomputes per-grid dual lengths, tangent
 // bases, and static latitude Hadley/Ferrel/snowfall weights once per VoronoiSphereGrid.
 #include "column-climate/fn/VoronoiDualEdgeTopology.hpp"
 
@@ -107,7 +107,12 @@ void populateCellOperatorWeights(const world::voronoiSphere::VoronoiSphereGrid& 
     const double planetRadiusMeters = std::max(grid.planetRadiusMeters, 1.0);
     topology.cells.resize(cellCount);
 
+    const auto* edgesData = grid.edges.data();
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        if (static_cast<std::size_t>(cellIndex) + voronoiLargeEdgeGatherPrefetchLookahead < cellCount) {
+            prefetchCellIncidentLargeEdgesLowLocality(
+                grid, static_cast<std::size_t>(cellIndex) + voronoiLargeEdgeGatherPrefetchLookahead, edgesData);
+        }
         auto& cellWeights = topology.cells[cellIndex];
         const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
         cellWeights.neighborCount = neighborCount;

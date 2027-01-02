@@ -1,7 +1,8 @@
-// Cohesive Surface Nets isosurface extractor & Jolt MeshShape builder (336 lines): decodes binary16 SDF volumes and
+// Cohesive Surface Nets isosurface extractor & Jolt MeshShape builder (353 lines): decodes binary16 SDF volumes and
 // extracts cell vertices and quads with bit-identical 1T == NT core::WorkQueue Z-slice parallelism.
 #include "surface-player-collision/fn/ExtractSurfaceNetsCollisionMesh.hpp"
 
+#include "cache-hints/fn/NonTemporalStreamingCopy.hpp"
 #include "concurrency/schema/CacheLineAlignedSlot.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -14,6 +15,7 @@
 #include <cstdint>
 #include <limits>
 #include <span>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -260,10 +262,17 @@ ExtractedCollisionShapeSummary buildSurfaceNetsCollisionShape(const LocalSignedD
             sliceVertexOffsets[cellZ] = static_cast<std::uint32_t>(totalVertices);
             totalVertices += sliceVertices[cellZ].value.size();
         }
-        vertices.reserve(totalVertices);
+        static_assert(std::is_trivially_copyable_v<JPH::Float3>,
+                      "JPH::Float3 must remain trivially copyable for non-temporal staging copies.");
+        vertices.resize(totalVertices);
+        std::size_t vertexWriteOffset = 0U;
         for (std::uint32_t cellZ = 0U; cellZ < cellsZ; ++cellZ) {
             const auto& sliceList = sliceVertices[cellZ].value;
-            vertices.insert(vertices.end(), sliceList.begin(), sliceList.end());
+            if (!sliceList.empty()) {
+                cacheHints::copyNonTemporalBytes(vertices.data() + vertexWriteOffset, sliceList.data(),
+                                                 sliceList.size() * sizeof(JPH::Float3));
+                vertexWriteOffset += sliceList.size();
+            }
         }
         workQueue->runBatch(cellsZ, [&](std::size_t sliceZ) {
             const std::uint32_t vertexOffset = sliceVertexOffsets[sliceZ];
@@ -305,9 +314,17 @@ ExtractedCollisionShapeSummary buildSurfaceNetsCollisionShape(const LocalSignedD
         for (const auto& sliceSlot : sliceTriangles) {
             totalTriangles += sliceSlot.value.size();
         }
-        triangles.reserve(totalTriangles);
+        static_assert(std::is_trivially_copyable_v<JPH::IndexedTriangle>,
+                      "JPH::IndexedTriangle must remain trivially copyable for non-temporal staging copies.");
+        triangles.resize(totalTriangles);
+        std::size_t triangleWriteOffset = 0U;
         for (const auto& sliceSlot : sliceTriangles) {
-            triangles.insert(triangles.end(), sliceSlot.value.begin(), sliceSlot.value.end());
+            const auto& sliceList = sliceSlot.value;
+            if (!sliceList.empty()) {
+                cacheHints::copyNonTemporalBytes(triangles.data() + triangleWriteOffset, sliceList.data(),
+                                                 sliceList.size() * sizeof(JPH::IndexedTriangle));
+                triangleWriteOffset += sliceList.size();
+            }
         }
     } else {
         triangles.reserve(vertices.size() * 2U);

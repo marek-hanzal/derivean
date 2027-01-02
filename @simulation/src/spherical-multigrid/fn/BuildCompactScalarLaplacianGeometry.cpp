@@ -1,6 +1,7 @@
 #include "spherical-multigrid/fn/ScreenedHelmholtzSolver.hpp"
 
 #include "planet-columns/fn/VoronoiGridGeometryCache.hpp"
+#include "scratch-memory/fn/SoftwarePrefetch.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -18,7 +19,12 @@ std::shared_ptr<const CompactScalarLaplacianGeometry> acquireCompactScalarLaplac
         geometry->csrRowOffsets.resize(static_cast<std::size_t>(cellCount) + 1U, 0U);
         geometry->csrNeighborCells.reserve(static_cast<std::size_t>(cellCount) * 6U);
         geometry->csrNeighborConductances.reserve(static_cast<std::size_t>(cellCount) * 6U);
+        const auto* edgesData = grid.edges.data();
+        constexpr std::size_t edgeGatherPrefetchLookahead = 6U;
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            scratchMemory::prefetchIndexedRowLookaheadLowLocality(grid.cellIncidentEdgeIndices,
+                                                                  grid.cellPolygonVertexCounts, cellIndex, cellCount,
+                                                                  edgeGatherPrefetchLookahead, edgesData);
             auto& cell = geometry->cells[cellIndex];
             cell.cellAreaSquareMeters = grid.cellAreasSquareMeters[cellIndex];
             const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];

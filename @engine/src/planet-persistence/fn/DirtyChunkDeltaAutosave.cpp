@@ -1,7 +1,8 @@
-// Cohesive `.drvdelta` sidecar reader/writer (281 lines): writes atomic incremental delta sidecars and maps
+// Cohesive `.drvdelta` sidecar reader/writer (283 lines): writes atomic incremental delta sidecars and maps
 // `.drvdelta` files zero-copy via `MappedReadOnlyFile` with CRC-32 checks and multi-record coalescing.
 #include "planet-persistence/fn/DirtyChunkDeltaAutosave.hpp"
 
+#include "cache-hints/fn/NonTemporalStreamingCopy.hpp"
 #include "planet-persistence/fn/ArchiveChecksums.hpp"
 #include "planet-persistence/fn/DirtyChunkDeltaCodec.hpp"
 #include "planet-persistence/fn/SurfaceDeltaZstdDictionary.hpp"
@@ -137,11 +138,12 @@ std::expected<DirtyChunkDeltaAutosaveReport, std::string> writeDirtyChunkDeltaAu
     std::memcpy(combinedOutput.data() + writeOffset, encodedHeader.data(), encodedHeader.size());
     writeOffset += encodedHeader.size();
     if (!existingRecordsSpan.empty()) {
-        std::memcpy(combinedOutput.data() + writeOffset, existingRecordsSpan.data(), existingRecordsSpan.size());
+        cacheHints::copyNonTemporalBytes(combinedOutput.data() + writeOffset, existingRecordsSpan.data(),
+                                         existingRecordsSpan.size());
         writeOffset += existingRecordsSpan.size();
     }
-    std::memcpy(combinedOutput.data() + writeOffset, encodedRecord->serializedRecordBytes.data(),
-                encodedRecord->serializedRecordBytes.size());
+    cacheHints::copyNonTemporalBytes(combinedOutput.data() + writeOffset, encodedRecord->serializedRecordBytes.data(),
+                                     encodedRecord->serializedRecordBytes.size());
 
     // Close read mapping before atomic replacement so Windows rename never contends with an open section.
     existingMappedFile.reset();

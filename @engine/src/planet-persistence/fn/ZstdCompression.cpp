@@ -1,7 +1,8 @@
-// Cohesive Zstandard checkpoint compression owner (306 lines): owns thread-local ZSTD_CCtx/ZSTD_DCtx reuse,
+// Cohesive Zstandard checkpoint compression owner (307 lines): owns thread-local ZSTD_CCtx/ZSTD_DCtx reuse,
 // dictionary-backed compression/decompression via `ZSTD_CDict`/`ZSTD_DDict`, and parallel multi-frame chunking.
 #include "planet-persistence/fn/ZstdCompression.hpp"
 
+#include "cache-hints/fn/NonTemporalStreamingCopy.hpp"
 #include "planet-persistence/constant/PlanetArchiveConstants.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -208,7 +209,7 @@ std::expected<std::vector<std::uint8_t>, std::string> compressArchivePayload(
         writeOffset += sizeof(compressedSize);
     }
     for (const auto& chunkResult : compressedChunks) {
-        std::memcpy(combined.data() + writeOffset, chunkResult->data(), chunkResult->size());
+        cacheHints::copyNonTemporalBytes(combined.data() + writeOffset, chunkResult->data(), chunkResult->size());
         writeOffset += chunkResult->size();
     }
     return combined;

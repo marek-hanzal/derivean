@@ -1,6 +1,7 @@
 #pragma once
 
 #include "column-climate/schema/SparseVoronoiLinearSystem.hpp"
+#include "scratch-memory/fn/SoftwarePrefetch.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 
@@ -17,6 +18,19 @@ class WorkQueue;
 } // namespace derivean::core
 
 namespace derivean::simulation::columnClimate {
+
+inline constexpr std::size_t voronoiLargeEdgeGatherPrefetchLookahead = 6U;
+
+// Streams upcoming large Voronoi edge-table cache lines (18.75 MiB VoronoiSphereEdge + optional 7.50 MiB
+// VoronoiDualEdgeGeometry at L6) into L1 with low temporal locality (PRFM PLDL1STRM / PREFETCHNTA) so indirect
+// cell-incident-edge gathers overlap DRAM/SLC latency without evicting hot per-cell solver state.
+template <typename... EdgeElementTypes>
+inline void prefetchCellIncidentLargeEdgesLowLocality(const world::voronoiSphere::VoronoiSphereGrid& grid,
+                                                      std::size_t lookaheadCellIndex,
+                                                      const EdgeElementTypes*... edgeArrays) noexcept {
+    scratchMemory::prefetchIndexedElementsLowLocality(grid.cellIncidentEdgeIndices[lookaheadCellIndex].data(),
+                                                      grid.cellPolygonVertexCounts[lookaheadCellIndex], edgeArrays...);
+}
 
 // Canonical dual-triangle endpoints and tangent geometry for one VoronoiSphereEdge, oriented counter-clockwise around
 // edge.firstCellIndex (so edge.cellIncidentEdgeSigns[cell][slot] == +1 traverses start -> end counter-clockwise).
@@ -144,7 +158,12 @@ inline void assembleScreenedHelmholtzVoronoiSystem(const world::voronoiSphere::V
     systemOut.resize(cellCount);
     const double lengthSquared = std::max(smoothingLengthMeters, 0.0) * std::max(smoothingLengthMeters, 0.0);
 
+    const auto* edgesData = grid.edges.data();
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        if (static_cast<std::size_t>(cellIndex) + voronoiLargeEdgeGatherPrefetchLookahead < cellCount) {
+            prefetchCellIncidentLargeEdgesLowLocality(
+                grid, static_cast<std::size_t>(cellIndex) + voronoiLargeEdgeGatherPrefetchLookahead, edgesData);
+        }
         const double cellArea = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
         const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
         systemOut.neighborCounts[cellIndex] = neighborCount;

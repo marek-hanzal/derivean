@@ -65,6 +65,16 @@ struct CachedStommelOceanOperator {
            edgeLengthMeters;
 }
 
+inline void prefetchActiveOceanLookaheadEdges(const world::voronoiSphere::VoronoiSphereGrid& grid,
+                                              std::span<const std::uint8_t> activeOceanMask, std::size_t currentIndex,
+                                              std::size_t endIndex,
+                                              const world::voronoiSphere::VoronoiSphereEdge* edgesData) noexcept {
+    const std::size_t lookaheadIndex = currentIndex + voronoiLargeEdgeGatherPrefetchLookahead;
+    if (lookaheadIndex < endIndex && activeOceanMask[lookaheadIndex] != 0U) {
+        prefetchCellIncidentLargeEdgesLowLocality(grid, lookaheadIndex, edgesData);
+    }
+}
+
 inline void assembleStommelOceanSystemAndMultigrid(const world::voronoiSphere::VoronoiSphereGrid& grid,
                                                    const VoronoiDualEdgeTopology& dualTopology,
                                                    std::span<const std::uint8_t> activeOceanMask,
@@ -78,11 +88,13 @@ inline void assembleStommelOceanSystemAndMultigrid(const world::voronoiSphere::V
         matchesCachedStommelOperator(cache, grid, planetaryRotationRateRadiansPerSecond, activeOceanMask);
     cache.stommelSystem.rightHandSide.assign(cellCount, 0.0);
 
+    const auto* edgesData = grid.edges.data();
     if (operatorCacheHit) {
         planetColumns::dispatchDeterministicChunks(
             cellCount, cellChunkSize, activeWorkQueue,
             [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
                 for (std::size_t index = beginIndex; index < endIndex; ++index) {
+                    prefetchActiveOceanLookaheadEdges(grid, activeOceanMask, index, endIndex, edgesData);
                     if (activeOceanMask[index] == 0U) {
                         cache.stommelSystem.rightHandSide[index] = 0.0;
                         continue;
@@ -121,6 +133,7 @@ inline void assembleStommelOceanSystemAndMultigrid(const world::voronoiSphere::V
         cellCount, cellChunkSize, activeWorkQueue,
         [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
+                prefetchActiveOceanLookaheadEdges(grid, activeOceanMask, index, endIndex, edgesData);
                 if (activeOceanMask[index] == 0U) {
                     cache.stommelSystem.clearInactiveRow(index);
                     continue;

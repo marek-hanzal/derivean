@@ -1,4 +1,4 @@
-// Cohesive 64-byte-aligned SoA lateral climate edge transport weights and matrix assembly (382 lines; see
+// Cohesive 64-byte-aligned SoA lateral climate edge transport weights and matrix assembly (387 lines; see
 // Highway). Batches IAPWS-95 saturation vapor pressure and Watson latent heat over 64-edge aligned tiles via Highway
 // SIMD and writes invariant advection-diffusion rows directly into SoA SparseVoronoiLinearSystem arrays.
 #pragma once
@@ -305,9 +305,14 @@ inline void assembleInvariantLateralHeatMatrixRows(const world::voronoiSphere::V
     const std::size_t cellCount = grid.totalCellCount;
     newtonSystem.resize(cellCount);
     baseTransportDiagonalOut.resize(cellCount);
+    const auto* edgesData = grid.edges.data();
     planetColumns::dispatchDeterministicChunks(
         cellCount, cellChunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
+                if (index + voronoiLargeEdgeGatherPrefetchLookahead < endIndex) {
+                    prefetchCellIncidentLargeEdgesLowLocality(grid, index + voronoiLargeEdgeGatherPrefetchLookahead,
+                                                              edgesData);
+                }
                 const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[index];
                 newtonSystem.neighborCounts[index] = neighborCount;
                 double transportDiagonal = 0.0;

@@ -1,4 +1,4 @@
-// Cohesive atmospheric moisture advection-diffusion solver (336 lines): assembles the 64B-aligned SoA M-matrix over
+// Cohesive atmospheric moisture advection-diffusion solver (343 lines): assembles the 64B-aligned SoA M-matrix over
 // sub-boiling columns, runs Highway SIMD warm-start and multigrid BiCGSTAB, and closes H2O mass in two fused SIMD
 // passes without temporary net-precipitation buffer allocations (see docs/credits.md: Google Highway).
 #include "column-climate/fn/EvaluateAdvectiveMoistureTransport.hpp"
@@ -129,10 +129,17 @@ AtmosphericMoistureTransportResult evaluateAdvectiveMoistureTransport(
     auto& moistureSystem = threadLocalMoistureSystemScratch.get();
     moistureSystem.resize(cellCount);
 
+    const auto* edgesData = grid.edges.data();
     planetColumns::dispatchDeterministicChunks(
         cellCount, cellChunkSize, activeWorkQueue,
         [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
+                if (index + voronoiLargeEdgeGatherPrefetchLookahead < endIndex) {
+                    const std::size_t lookaheadIndex = index + voronoiLargeEdgeGatherPrefetchLookahead;
+                    if (useFullMask || subBoilingMask[lookaheadIndex] != 0U) {
+                        prefetchCellIncidentLargeEdgesLowLocality(grid, lookaheadIndex, edgesData);
+                    }
+                }
                 if (!useFullMask && subBoilingMask[index] == 0U) {
                     moistureSystem.clearInactiveRow(index);
                     continue;

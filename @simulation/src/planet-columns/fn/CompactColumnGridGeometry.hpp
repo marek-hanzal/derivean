@@ -1,6 +1,7 @@
 #pragma once
 
 #include "planet-columns/fn/VoronoiGridGeometryCache.hpp"
+#include "scratch-memory/fn/SoftwarePrefetch.hpp"
 #include "vector/schema/Vector3Double.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 
@@ -79,7 +80,12 @@ struct CompactColumnGridGeometry {
             };
         }
 
+        const auto* edgesData = grid.edges.data();
+        constexpr std::size_t edgeGatherPrefetchLookahead = 6U;
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            scratchMemory::prefetchIndexedRowLookaheadLowLocality(grid.cellIncidentEdgeIndices,
+                                                                  grid.cellPolygonVertexCounts, cellIndex, cellCount,
+                                                                  edgeGatherPrefetchLookahead, edgesData);
             const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
             const std::size_t baseSlot = static_cast<std::size_t>(cellIndex) * 6U;
             for (std::uint8_t slot = 0U; slot < 6U; ++slot) {

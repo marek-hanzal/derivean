@@ -1,4 +1,4 @@
-// Cohesive loop-fused Highway SIMD atmospheric moisture transport field preparer (334 lines; see docs/credits.md:
+// Cohesive loop-fused Highway SIMD atmospheric moisture transport field preparer (341 lines; see docs/credits.md:
 // Highway). Fuses sea-level datum calculation into Pass 1, uses precomputed static Hadley/Ferrel overturning weights,
 // and batches convergence/thermal/orographic tanh calls across 64-column aligned tiles via Highway SIMD.
 #pragma once
@@ -192,6 +192,7 @@ inline void prepareMoistureTransportFields(const planetColumns::PlanetColumns& c
     const double inverseThermalScale = 1.0 / thermalAdvectionCondensationScaleKelvinPerSecond;
     std::atomic<bool> anyStomatalRecycling{false};
 
+    const auto* edgesData = grid.edges.data();
     planetColumns::dispatchDeterministicChunks(
         cellCount, cellChunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             constexpr std::size_t tileColumnCount = 64U;
@@ -210,6 +211,12 @@ inline void prepareMoistureTransportFields(const planetColumns::PlanetColumns& c
                 bool anyOrographicInTile = false;
                 for (std::size_t offset = 0U; offset < tileCount; ++offset) {
                     const std::size_t index = tileBegin + offset;
+                    if (index + voronoiLargeEdgeGatherPrefetchLookahead < endIndex) {
+                        const std::size_t lookaheadIndex = index + voronoiLargeEdgeGatherPrefetchLookahead;
+                        if (useFullMask || subBoilingMask[lookaheadIndex] != 0U) {
+                            prefetchCellIncidentLargeEdgesLowLocality(grid, lookaheadIndex, edgesData);
+                        }
+                    }
                     if (!useFullMask && subBoilingMask[index] == 0U) {
                         convergenceArgumentTile[offset] = 0.0;
                         thermalArgumentTile[offset] = 0.0;

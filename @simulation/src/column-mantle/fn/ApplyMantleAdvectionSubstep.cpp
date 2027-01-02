@@ -2,6 +2,7 @@
 
 #include "math/fn/Smoothstep.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "scratch-memory/fn/SoftwarePrefetch.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -125,10 +126,15 @@ void applyMantleAdvectionAndOverturningSubstep(planetColumns::PlanetColumns& col
     //     open oceanic margins unimpeded and preserving exact pairwise antisymmetry and zero-sum energy closure.
     if (hasDownwellingFloor) {
         workspace.cellOverturningCoolingScale.resize(cellCount);
+        const auto* edgesData = grid.edges.data();
+        constexpr std::size_t edgeGatherPrefetchLookahead = 6U;
         planetColumns::dispatchDeterministicChunks(
             cellCount, context.cellChunkSize, workQueue,
             [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
                 for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                    scratchMemory::prefetchIndexedRowLookaheadLowLocality(
+                        grid.cellIncidentEdgeIndices, grid.cellPolygonVertexCounts, cellIndex, endIndex,
+                        edgeGatherPrefetchLookahead, edgesData);
                     const double currentEnthalpy = workspace.specificEnthalpyJoulesPerKilogram[cellIndex];
                     const double coldDownwellingHeadroom = math::evaluateSmoothStep(
                         downwellingHardFloorEnthalpy, downwellingSoftFloorEnthalpy, currentEnthalpy);

@@ -1,7 +1,8 @@
-// Cohesive live dirty-chunk autosave coordinator (273 lines): tracks dirty chunk generations, compresses only newly
+// Cohesive live dirty-chunk autosave coordinator (274 lines): tracks dirty chunk generations, compresses only newly
 // modified chunks + edits + player session via cached `ZSTD_CDict`, and commits `.drvdelta` atomically.
 #include "planet-persistence/service/PlanetDeltaAutosaveService.hpp"
 
+#include "cache-hints/fn/NonTemporalStreamingCopy.hpp"
 #include "planet-persistence/fn/DirtyChunkDeltaCodec.hpp"
 #include "planet-persistence/fn/SurfaceDeltaZstdDictionary.hpp"
 
@@ -144,8 +145,8 @@ std::expected<void, std::string> PlanetDeltaAutosaveService::writeSidecarFileLoc
     std::vector<std::uint8_t> combined(totalByteCount);
     std::memcpy(combined.data(), encodedHeader.data(), encodedHeader.size());
     if (!cachedCompressedRecords_.empty()) {
-        std::memcpy(combined.data() + encodedHeader.size(), cachedCompressedRecords_.data(),
-                    cachedCompressedRecords_.size());
+        cacheHints::copyNonTemporalBytes(combined.data() + encodedHeader.size(), cachedCompressedRecords_.data(),
+                                         cachedCompressedRecords_.size());
     }
     totalSidecarBytesOut = static_cast<std::uint64_t>(totalByteCount);
     return writeFileAtomically(deltaPath, combined, durabilityMode);

@@ -1,7 +1,8 @@
-// Cohesive little-endian binary archive codec (348 lines): owns BinaryArchiveWriter and BinaryArchiveReader with
+// Cohesive little-endian binary archive codec (349 lines): owns BinaryArchiveWriter and BinaryArchiveReader with
 // bounds-checked scalar/vector encoding, constant-array tagging, and 4/8-byte lane shuffling for IEEE-754 floats.
 #pragma once
 
+#include "cache-hints/fn/NonTemporalStreamingCopy.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
 #include <array>
@@ -99,7 +100,7 @@ class BinaryArchiveWriter final {
         }
         const std::size_t previousSize = buffer_.size();
         buffer_.resize(previousSize + bytes.size());
-        std::memcpy(buffer_.data() + previousSize, bytes.data(), bytes.size());
+        cacheHints::copyNonTemporalBytes(buffer_.data() + previousSize, bytes.data(), bytes.size());
     }
 
     template <BinaryScalarType Scalar> void writeScalar(Scalar value) {
@@ -174,7 +175,7 @@ class BinaryArchiveWriter final {
         writeScalar<std::uint64_t>(static_cast<std::uint64_t>(values.size()));
         const std::size_t previousSize = buffer_.size();
         buffer_.resize(previousSize + byteCount);
-        std::memcpy(buffer_.data() + previousSize, values.data(), byteCount);
+        cacheHints::copyNonTemporalBytes(buffer_.data() + previousSize, values.data(), byteCount);
     }
 
     void writeZeroPadding(std::size_t byteCount) {

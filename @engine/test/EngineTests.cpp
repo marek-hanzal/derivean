@@ -1,5 +1,6 @@
 #include "TerrainArchetypeTests.hpp"
 #include "brittle-discontinuity/BrittleDiscontinuityTests.hpp"
+#include "cache-hints/CacheHintsTests.hpp"
 #include "camera/CameraEngineTests.hpp"
 #include "concurrency/ConcurrencyTests.hpp"
 #include "fast-mathematics/FastMathematicsTests.hpp"
@@ -60,6 +61,8 @@ int main(int argumentCount, char** argumentValues) try {
     });
     worker.join();
     const bool camera = !shouldRunSuite("camera") || derivean::engine::test::checkCamera();
+    const bool runCacheHints = shouldRunSuite("cacheHints") || selectedSuites.contains("cache-hints");
+    const bool cacheHints = !runCacheHints || derivean::engine::test::checkCacheHints();
     const bool firstJoltCycle = !shouldRunSuite("jolt") || derivean::engine::test::checkJoltLifecycle();
     const bool runAsyncCollisionMesh = shouldRunSuite("jolt") || shouldRunSuite("asyncCollisionMesh") ||
                                        selectedSuites.contains("async-collision-mesh");
@@ -133,7 +136,8 @@ int main(int argumentCount, char** argumentValues) try {
     const bool planetaryAutopsy =
         !selectedSuites.contains("planetaryAutopsy") || derivean::engine::test::checkPlanetaryAutopsy();
     std::printf(
-        "Engine tests | camera=%s jolt=%s queue=%s concurrency=%s frameArena=%s frameProfiler=%s planet=%s "
+        "Engine tests | camera=%s cacheHints=%s jolt=%s queue=%s concurrency=%s frameArena=%s frameProfiler=%s "
+        "planet=%s "
         "planetPersistence=%s "
         "unifiedRelief=%s "
         "shorelineSwash=%s poi=%s "
@@ -144,7 +148,7 @@ int main(int argumentCount, char** argumentValues) try {
         "terrainArchetypes=%s sandboxPlanet=%s surfaceAnchorSlot=%s materialInventory=%s fastMathematics=%s "
         "stringIdentifier=%s slotMap=%s predictiveStreaming=%s "
         "planetaryAutopsy=%s\n",
-        camera ? "PASS" : "FAIL", registration ? "PASS" : "FAIL", queue ? "PASS" : "FAIL",
+        camera ? "PASS" : "FAIL", cacheHints ? "PASS" : "FAIL", registration ? "PASS" : "FAIL", queue ? "PASS" : "FAIL",
         concurrencySuite ? "PASS" : "FAIL", frameArena ? "PASS" : "FAIL", frameProfiler ? "PASS" : "FAIL",
         planetEngine ? "PASS" : "FAIL", planetPersistence ? "PASS" : "FAIL", unifiedRelief ? "PASS" : "FAIL",
         shorelineSwash ? "PASS" : "FAIL", pointsOfInterest ? "PASS" : "FAIL", movement ? "PASS" : "FAIL",
@@ -156,8 +160,8 @@ int main(int argumentCount, char** argumentValues) try {
         terrainArchetypes ? "PASS" : "FAIL", sandboxPlanet ? "PASS" : "FAIL", surfaceAnchorSlot ? "PASS" : "FAIL",
         materialInventory ? "PASS" : "FAIL", fastMathematics ? "PASS" : "FAIL", stringIdentifier ? "PASS" : "FAIL",
         slotMap ? "PASS" : "FAIL", predictiveStreaming ? "PASS" : "FAIL", planetaryAutopsy ? "PASS" : "FAIL");
-    return (camera && registration && queue && concurrencySuite && frameArena && frameProfiler && planetEngine &&
-            planetPersistence && unifiedRelief && shorelineSwash && pointsOfInterest && movement &&
+    return (camera && cacheHints && registration && queue && concurrencySuite && frameArena && frameProfiler &&
+            planetEngine && planetPersistence && unifiedRelief && shorelineSwash && pointsOfInterest && movement &&
             surfaceAimTeleport && surfaceInspection && causalAttribution && regionalLandscape && stratifiedContinuum &&
             stratifiedDaytimeCoupling && surfaceSession && surfaceThermalCycle && brittleDiscontinuity &&
             mesoscaleIncision && multiscaleField && stratigraphicSubgrid && terrainArchetypes && sandboxPlanet &&
