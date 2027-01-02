@@ -28,7 +28,9 @@ float3 evaluateSurfaceAtmosphericDirectTransmittance(
         surfacePositionMeters, surfaceRadiusSquared, surfaceRayleighDensity, surfaceMieDensity, lightDirectionUnit,
         lightAngularRadiusRadians, planetRadiusMeters, atmosphereRadiusMeters, safeScaleHeightMeters,
         unpackedOptics.mieScaleHeightRatio, unpackedOptics.physicalRayleigh, unpackedOptics.physicalMieAndAbsorption,
-        false, unpackedOptics.groundFogExtinctionPerMeter, unpackedOptics.groundFogScaleHeightMeters
+        false, unpackedOptics.groundFogExtinctionPerMeter, unpackedOptics.groundFogScaleHeightMeters,
+        unpackedOptics.stratosphericOzoneColumnScale, unpackedOptics.stratosphericOzoneCenterAltitudeMeters,
+        unpackedOptics.stratosphericOzoneHalfWidthMeters
     );
 }
 
@@ -82,7 +84,8 @@ float3 evaluateSurfaceAtmosphericSkyDomeTintFromTransmittance(
     float3 normalizedAfterglow = precomputedNormalizedAfterglow;
     if (normalizedAfterglow.x < 0.0) {
         const float3 afterglowChromaticity = evaluateSpectralSolarTransmittanceRgb(
-            26.0, 0.0, 0.0, unpackedOptics.rayleighOpticalDepth550, float3(0.0, 0.0, 0.0)
+            26.0, 0.0, 0.0, unpackedOptics.rayleighOpticalDepth550, float3(0.0, 0.0, 0.0),
+            11.6 * unpackedOptics.stratosphericOzoneColumnScale
         );
         const float afterglowPeak =
             max(afterglowChromaticity.x, max(afterglowChromaticity.y, afterglowChromaticity.z));

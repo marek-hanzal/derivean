@@ -40,6 +40,6 @@ struct alignas(16) ThermalGlobeUniforms {
     glm::vec4 displayOutputModeAndPaperWhiteNits{0.0f, 200.0f, 0.0f, 0.0f};
 };
 
-static_assert(sizeof(ThermalGlobeUniforms) == 1232U);
+static_assert(sizeof(ThermalGlobeUniforms) == 1248U);
 
 } // namespace derivean::render::world

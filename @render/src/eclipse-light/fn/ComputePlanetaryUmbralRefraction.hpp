@@ -14,7 +14,7 @@
 namespace derivean::render::world {
 
 // Evaluates physical double-limb grazing Chapman airmass, double-limb horizontal refraction bending angle in SI
-// radians, and 6-band CIE 1931 Beer-Lambert spectral transmission (Rayleigh + condensate Mie + stratospheric Chappuis
+// radians, and 8-band [380, 740] nm CIE 1931 Beer-Lambert spectral transmission (Rayleigh + condensate Mie + stratospheric Chappuis
 // ozone) for sunlight refracted through a planet's terminator atmosphere into its geometric umbra
 // (Danjon 1921; Garcia Munoz & Palle 2011; docs/credits.md). Returns identically zero on airless worlds.
 [[nodiscard]] inline PlanetaryUmbralRefraction computePlanetaryUmbralRefraction(
@@ -57,15 +57,21 @@ namespace derivean::render::world {
     const double earthReferenceDoubleLimbFactor = std::sqrt((2.0 * std::numbers::pi * 6'371'000.0) / 8'400.0);
     const double geometryScaleRelativeToEarth = horizonDoubleLimbFactor / earthReferenceDoubleLimbFactor;
     const double stratosphericOzoneScaleFactor = std::min(geometryScaleRelativeToEarth, 2.0);
+    const double ozoneColumnScale =
+        std::max(0.0, static_cast<double>(resolvedOptics.stratosphericOzoneAndUpperAtmosphere.x));
+    const glm::dvec3 troposphericAbsorption =
+        glm::max(physicalAbsorption - glm::dvec3{0.024, 0.022, 0.0014} * ozoneColumnScale, glm::dvec3{0.0});
     const glm::dvec3 outerOpticalExtinction =
-        physicalMie * outerMieColumn + physicalAbsorption * (20.0 * stratosphericOzoneScaleFactor);
+        physicalMie * outerMieColumn + troposphericAbsorption * (20.0 * stratosphericOzoneScaleFactor);
     const glm::dvec3 coreOpticalExtinction =
-        physicalMie * coreMieColumn + physicalAbsorption * (18.0 * stratosphericOzoneScaleFactor);
+        physicalMie * coreMieColumn + troposphericAbsorption * (18.0 * stratosphericOzoneScaleFactor);
 
     const glm::dvec3 outerLinearTransmittance = evaluateSpectralDirectSolarTransmittanceRgb(
-        outerRayleighColumn, 1.0, 0.0, rayleighOpticalDepth550, outerOpticalExtinction);
+        outerRayleighColumn, 1.0, 0.0, rayleighOpticalDepth550, outerOpticalExtinction,
+        20.0 * stratosphericOzoneScaleFactor * ozoneColumnScale);
     const glm::dvec3 coreLinearTransmittance = evaluateSpectralDirectSolarTransmittanceRgb(
-        coreRayleighColumn, 1.0, 0.0, rayleighOpticalDepth550, coreOpticalExtinction);
+        coreRayleighColumn, 1.0, 0.0, rayleighOpticalDepth550, coreOpticalExtinction,
+        18.0 * stratosphericOzoneScaleFactor * ozoneColumnScale);
 
     // Exact double-limb horizontal atmospheric refraction angle in SI radians:
     // 2 * alpha_horizon = 2 * (n_0 - 1) * sqrt(pi * R / (2 * H)) ~ 68 arcmin (0.01978 rad) at 1 bar on modern Earth.

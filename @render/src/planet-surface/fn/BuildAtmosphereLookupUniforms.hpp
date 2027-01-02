@@ -2,6 +2,7 @@
 
 #include "planet-surface/schema/AtmosphereLookupUniforms.hpp"
 #include "planet-surface/schema/PlanetSurfacePreparedFrame.hpp"
+#include "world/fn/SpectralRayleighOptics.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -14,39 +15,15 @@ inline constexpr float minimumAerialFroxelDistanceMeters = 65536.0f;
 inline constexpr float maximumAerialFroxelDistanceMeters = 262144.0f;
 inline constexpr float horizonMarginDistanceMeters = 16000.0f;
 
-// Computes the normalized 6-band CIE 1931 Rayleigh sunset afterglow chromaticity (airmass 26.0, matching
-// SurfaceAtmosphericLighting.slang identically) once per atmosphere update instead of per fragment.
-[[nodiscard]] inline glm::vec3 evaluateNormalizedSunsetAfterglowRgb(float rayleighOpticalDepth550) noexcept {
-    constexpr glm::vec3 shortCrossSections{2.3727952f, 1.5419811f, 1.1121534f};
-    constexpr glm::vec3 longCrossSections{0.8205599f, 0.6398260f, 0.5086232f};
-    constexpr glm::vec3 redShortWeights{0.0679897f, -0.2586605f, -0.2140284f};
-    constexpr glm::vec3 redLongWeights{0.5094248f, 0.7111956f, 0.1840788f};
-    constexpr glm::vec3 greenShortWeights{-0.0834015f, 0.2540822f, 0.5685123f};
-    constexpr glm::vec3 greenLongWeights{0.2922533f, -0.0171128f, -0.0143335f};
-    constexpr glm::vec3 blueShortWeights{0.8712185f, 0.2426587f, -0.0529896f};
-    constexpr glm::vec3 blueLongWeights{-0.0466504f, -0.0122978f, -0.0019394f};
-
-    const float opticalDepthScale = 26.0f * std::max(rayleighOpticalDepth550, 0.0f);
-    const glm::vec3 shortTransmittance{
-        std::exp(-shortCrossSections.x * opticalDepthScale),
-        std::exp(-shortCrossSections.y * opticalDepthScale),
-        std::exp(-shortCrossSections.z * opticalDepthScale),
-    };
-    const glm::vec3 longTransmittance{
-        std::exp(-longCrossSections.x * opticalDepthScale),
-        std::exp(-longCrossSections.y * opticalDepthScale),
-        std::exp(-longCrossSections.z * opticalDepthScale),
-    };
-    const glm::vec3 afterglowChromaticity{
-        std::clamp(glm::dot(shortTransmittance, redShortWeights) + glm::dot(longTransmittance, redLongWeights), 0.0f,
-                   1.0f),
-        std::clamp(glm::dot(shortTransmittance, greenShortWeights) + glm::dot(longTransmittance, greenLongWeights),
-                   0.0f, 1.0f),
-        std::clamp(glm::dot(shortTransmittance, blueShortWeights) + glm::dot(longTransmittance, blueLongWeights), 0.0f,
-                   1.0f),
-    };
-    const float peakChannel = std::max({afterglowChromaticity.x, afterglowChromaticity.y, afterglowChromaticity.z});
-    return peakChannel > 1.0e-5f ? (afterglowChromaticity / peakChannel) : glm::vec3{1.0f, 0.55f, 0.25f};
+// Computes the normalized 8-band CIE 1931 -> Rec.2020 -> Rec.709 sunset afterglow chromaticity (airmass 26.0 Rayleigh
+// + horizon 11.6x stratospheric Chappuis ozone, matching SurfaceAtmosphericLighting.slang identically).
+[[nodiscard]] inline glm::vec3 evaluateNormalizedSunsetAfterglowRgb(float rayleighOpticalDepth550,
+                                                                    float ozoneColumnScale = 0.0f) noexcept {
+    const glm::dvec3 afterglowChromaticity = evaluateSpectralDirectSolarTransmittanceRgb(
+        26.0, 0.0, 0.0, static_cast<double>(std::max(rayleighOpticalDepth550, 0.0f)), glm::dvec3{0.0},
+        11.6 * static_cast<double>(std::max(ozoneColumnScale, 0.0f)));
+    const double peakChannel = std::max({afterglowChromaticity.x, afterglowChromaticity.y, afterglowChromaticity.z});
+    return peakChannel > 1.0e-5 ? glm::vec3(afterglowChromaticity / peakChannel) : glm::vec3{1.0f, 0.55f, 0.25f};
 }
 
 [[nodiscard]] inline float resolveMaximumAerialFroxelDistanceMeters(

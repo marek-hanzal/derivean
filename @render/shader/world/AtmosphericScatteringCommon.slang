@@ -1,7 +1,7 @@
-// Shared atmospheric scattering phase functions, optical-uniform unpacking, scale-height coupling, and conservative
-// two-stream Eddington radiative-transfer helpers shared across sky, clouds, cirrus, plumes, and orbital globe.
-// References: Henyey & Greenstein (1941); Bruneton & Neyret (2008); Hillaire (2020); Chandrasekhar (1960);
-// Eddington (1916); Meador & Weaver (1980); ISO/CIE 11664-2:2022 (docs/credits.md).
+// Shared atmospheric scattering phase functions, optical-uniform unpacking, stratospheric ozone tent density,
+// scale-height coupling, and conservative two-stream 8-band Eddington radiative-transfer helpers.
+// References: Henyey & Greenstein (1941); Bruneton & Neyret (2008); Hillaire (2020); Burkholder & Talukdar (1994);
+// Chandrasekhar (1960); Eddington (1916); Meador & Weaver (1980); ISO/CIE 11664-2:2022 (docs/credits.md).
 #pragma once
 
 #include "world/AtmosphericOpticalUniforms.slang"
@@ -24,10 +24,26 @@ struct UnpackedAtmosphericOptics {
     float3 groundFogAlbedo;
     float groundFogScaleHeightMeters;
     float groundFogVerticalOpticalDepth;
+    float stratosphericOzoneColumnScale;
+    float stratosphericOzoneCenterAltitudeMeters;
+    float stratosphericOzoneHalfWidthMeters;
+    float upperAtmosphereEmissionScale;
 };
 
 float atmosphericMieScaleHeightRatio(float multiScatterWeight) {
     return lerp(0.18, 0.55, saturate(multiScatterWeight));
+}
+
+float evaluateStratosphericOzoneDensityPerMeter(
+    float sampleAltitudeMeters, float ozoneLayerCenterAltitudeMeters, float ozoneLayerHalfWidthMeters
+) {
+    if (ozoneLayerHalfWidthMeters <= 1.0) {
+        return 0.0;
+    }
+    const float tentWeight = max(
+        0.0, 1.0 - abs(sampleAltitudeMeters - ozoneLayerCenterAltitudeMeters) / ozoneLayerHalfWidthMeters
+    );
+    return tentWeight / ozoneLayerHalfWidthMeters;
 }
 
 UnpackedAtmosphericOptics unpackAtmosphericOptics(AtmosphericOpticalUniforms optics) {
@@ -35,7 +51,17 @@ UnpackedAtmosphericOptics unpackAtmosphericOptics(AtmosphericOpticalUniforms opt
     unpacked.physicalRayleigh = max(optics.rayleighOpticalDepthAndMieAsymmetry.xyz, float3(0.0, 0.0, 0.0));
     unpacked.rayleighOpticalDepth550 = unpacked.physicalRayleigh.y;
     unpacked.physicalMie = max(optics.mieOpticalDepthAndMultiScatterWeight.xyz, float3(0.0, 0.0, 0.0));
-    unpacked.physicalAbsorption = max(optics.absorptionOpticalDepthAndSkyIrradianceBoost.xyz, float3(0.0, 0.0, 0.0));
+    unpacked.stratosphericOzoneColumnScale = max(optics.stratosphericOzoneAndUpperAtmosphere.x, 0.0);
+    unpacked.stratosphericOzoneCenterAltitudeMeters = max(optics.stratosphericOzoneAndUpperAtmosphere.y, 0.0);
+    unpacked.stratosphericOzoneHalfWidthMeters = max(optics.stratosphericOzoneAndUpperAtmosphere.z, 0.0);
+    unpacked.upperAtmosphereEmissionScale = saturate(optics.stratosphericOzoneAndUpperAtmosphere.w);
+    const float3 rawAbsorption = max(optics.absorptionOpticalDepthAndSkyIrradianceBoost.xyz, float3(0.0, 0.0, 0.0));
+    // Separate tropospheric silicate mineral absorption from stratospheric Chappuis ozone (which is evaluated natively
+    // across all 8 bands in the [10, 40] km stratospheric shell without double-counting in the troposphere).
+    unpacked.physicalAbsorption = max(
+        rawAbsorption - float3(0.024, 0.022, 0.0014) * unpacked.stratosphericOzoneColumnScale,
+        float3(0.0, 0.0, 0.0)
+    );
     unpacked.physicalMieAndAbsorption = unpacked.physicalMie + unpacked.physicalAbsorption;
     unpacked.mieAsymmetry = clamp(optics.rayleighOpticalDepthAndMieAsymmetry.w, 0.0, 0.90);
     unpacked.multiScatterWeight = saturate(optics.mieOpticalDepthAndMultiScatterWeight.w);
@@ -51,22 +77,24 @@ UnpackedAtmosphericOptics unpackAtmosphericOptics(AtmosphericOpticalUniforms opt
     return unpacked;
 }
 
-float3 resolveLowerThermalShortBands(AtmosphericOpticalUniforms optics, float3 lowerThermalRadiance) {
-    const float3 thermalShort = max(optics.lowerBoundaryThermalSpectralShort.xyz, float3(0.0));
-    const float3 thermalLong = max(optics.lowerBoundaryThermalSpectralLong.xyz, float3(0.0));
-    const float3 maximumThermalBands = max(thermalShort, thermalLong);
-    return max(maximumThermalBands.x, max(maximumThermalBands.y, maximumThermalBands.z)) > 1.0e-7
-        ? thermalShort
-        : interpolateRgbToShortBands(lowerThermalRadiance);
+float4 resolveLowerThermalShortBands(AtmosphericOpticalUniforms optics, float3 lowerThermalRadiance) {
+    const float4 thermalShort = max(optics.lowerBoundaryThermalSpectralShort, float4(0.0, 0.0, 0.0, 0.0));
+    const float4 thermalLong = max(optics.lowerBoundaryThermalSpectralLong, float4(0.0, 0.0, 0.0, 0.0));
+    const float4 maximumThermalBands = max(thermalShort, thermalLong);
+    const float peakThermalBand = max(
+        max(maximumThermalBands.x, maximumThermalBands.y), max(maximumThermalBands.z, maximumThermalBands.w)
+    );
+    return peakThermalBand > 1.0e-7 ? thermalShort : interpolateRgbToShortBands(lowerThermalRadiance);
 }
 
-float3 resolveLowerThermalLongBands(AtmosphericOpticalUniforms optics, float3 lowerThermalRadiance) {
-    const float3 thermalShort = max(optics.lowerBoundaryThermalSpectralShort.xyz, float3(0.0));
-    const float3 thermalLong = max(optics.lowerBoundaryThermalSpectralLong.xyz, float3(0.0));
-    const float3 maximumThermalBands = max(thermalShort, thermalLong);
-    return max(maximumThermalBands.x, max(maximumThermalBands.y, maximumThermalBands.z)) > 1.0e-7
-        ? thermalLong
-        : interpolateRgbToLongBands(lowerThermalRadiance);
+float4 resolveLowerThermalLongBands(AtmosphericOpticalUniforms optics, float3 lowerThermalRadiance) {
+    const float4 thermalShort = max(optics.lowerBoundaryThermalSpectralShort, float4(0.0, 0.0, 0.0, 0.0));
+    const float4 thermalLong = max(optics.lowerBoundaryThermalSpectralLong, float4(0.0, 0.0, 0.0, 0.0));
+    const float4 maximumThermalBands = max(thermalShort, thermalLong);
+    const float peakThermalBand = max(
+        max(maximumThermalBands.x, maximumThermalBands.y), max(maximumThermalBands.z, maximumThermalBands.w)
+    );
+    return peakThermalBand > 1.0e-7 ? thermalLong : interpolateRgbToLongBands(lowerThermalRadiance);
 }
 
 float evaluateRayleighPhase(float cosineScatteringAngle) {
@@ -86,7 +114,7 @@ float safeAtmosphericInverseHyperbolicSine(float value) {
 }
 
 // Two-stream conservative Eddington downward diffuse transmission (Eddington 1916; Chandrasekhar 1960;
-// Meador & Weaver 1980) evaluated natively across both 3-band CIE 1931 halves and projected to linear Rec.709 RGB.
+// Meador & Weaver 1980) evaluated natively across both 4-band CIE 1931 halves and projected to linear Rec.709 RGB.
 float3 evaluateSpectralAtmosphericTopDownPenetrationRgb(
     UnpackedAtmosphericOptics unpackedOptics, float rayleighFraction, float mieFraction, float fogFraction,
     float effectiveSolarZenithCosine = 0.5
@@ -95,17 +123,19 @@ float3 evaluateSpectralAtmosphericTopDownPenetrationRgb(
     const float rayleighFactor = unpackedOptics.rayleighOpticalDepth550 * rayleighFraction;
     const float mieFactor = isotropicWeight * mieFraction;
     const float fogTransport = unpackedOptics.groundFogVerticalOpticalDepth * (isotropicWeight * fogFraction);
-    const float3 shortTransport =
+    const float4 shortTransport =
         spectralRayleighCrossSectionShort * rayleighFactor +
-        interpolateRgbToShortBands(unpackedOptics.physicalMie) * mieFactor + float3(fogTransport);
-    const float3 longTransport =
+        interpolateRgbToShortBands(unpackedOptics.physicalMie) * mieFactor +
+        float4(fogTransport, fogTransport, fogTransport, fogTransport);
+    const float4 longTransport =
         spectralRayleighCrossSectionLong * rayleighFactor +
-        interpolateRgbToLongBands(unpackedOptics.physicalMie) * mieFactor + float3(fogTransport);
-    const float3 shortPenetration =
-        evaluateThreeBandTopDownPenetration(shortTransport, unpackedOptics.multiScatterWeight, effectiveSolarZenithCosine);
-    const float3 longPenetration =
-        evaluateThreeBandTopDownPenetration(longTransport, unpackedOptics.multiScatterWeight, effectiveSolarZenithCosine);
-    return saturate(projectSpectralBandSixRadianceToRgb(shortPenetration, longPenetration));
+        interpolateRgbToLongBands(unpackedOptics.physicalMie) * mieFactor +
+        float4(fogTransport, fogTransport, fogTransport, fogTransport);
+    const float4 shortPenetration =
+        evaluateFourBandTopDownPenetration(shortTransport, unpackedOptics.multiScatterWeight, effectiveSolarZenithCosine);
+    const float4 longPenetration =
+        evaluateFourBandTopDownPenetration(longTransport, unpackedOptics.multiScatterWeight, effectiveSolarZenithCosine);
+    return saturate(projectSpectralBandEightRadianceToRgb(shortPenetration, longPenetration));
 }
 
 float3 evaluateDenseTwilightWarmth(float solarZenithCosine, float multiScatterWeight) {

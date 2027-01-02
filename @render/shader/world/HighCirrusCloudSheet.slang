@@ -95,7 +95,9 @@ VolumetricCloudSample evaluateHighCirrusShellCrossing(
                hitPosition, hitRadiusSquared, exp(-hitAltitudeMeters * inverseScaleHeight),
                exp(-hitAltitudeMeters * inverseMieScaleHeight), sunDirectionUnit, solarAngularRadiusRadians,
                planetRadiusMeters, atmosphereRadiusMeters, safeScaleHeightMeters, unpackedOptics.mieScaleHeightRatio,
-               unpackedOptics.physicalRayleigh, unpackedOptics.physicalMieAndAbsorption, true, 0.0, 1200.0))
+               unpackedOptics.physicalRayleigh, unpackedOptics.physicalMieAndAbsorption, true, 0.0, 1200.0,
+               unpackedOptics.stratosphericOzoneColumnScale, unpackedOptics.stratosphericOzoneCenterAltitudeMeters,
+               unpackedOptics.stratosphericOzoneHalfWidthMeters))
         : float3(0.0, 0.0, 0.0);
 
     const float cirrusSolarZenith = dot(hitUnitDirection, sunDirectionUnit);

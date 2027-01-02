@@ -1,7 +1,9 @@
-// Pure C++23 consteval spectral, Rayleigh/Mie scattering, and 32x32 GGX multi-scattering optical lookup tables placed
-// strictly in .rodata (0 ms startup, 0 heap allocations).
-// Credits: Tiesinga et al. (2021) CODATA 2018; Planck (1901); ISO/CIE 11664-2; Wyman, Sloan & Shirley (2013);
-// Sneep & Ubachs (2005); Henyey & Greenstein (1941); Kulla & Conty (2017) (docs/credits.md).
+// Cohesive pure C++23 consteval .rodata optical lookup tables (278 lines): 8-band [380, 740] nm spectral,
+// stratospheric Chappuis ozone, Pope & Fry water absorption, Morel molecular backscatter, 32x32 Henyey-Greenstein
+// phase, and 32x32 Kulla-Conty GGX directional albedo tables verified together at compile time (0 ms startup, 0 heap
+// allocs). Credits: Tiesinga et al. (2021) CODATA 2018; Planck (1901); ISO/CIE 11664-2; Wyman, Sloan & Shirley (2013);
+// Sneep & Ubachs (2005); Burkholder & Talukdar (1994); Serdyuchenko et al. (2014); Pope & Fry (1997); Morel (1974);
+// Smith & Baker (1981); Henyey & Greenstein (1941); Kulla & Conty (2017) (docs/credits.md).
 #pragma once
 
 #include "branchless-math/fn/CompileTimeMathematics.hpp"
@@ -12,7 +14,6 @@
 
 namespace derivean::render::world {
 
-inline constexpr std::size_t spectralBandSixCount = 6U;
 inline constexpr std::size_t spectralBandEightCount = 8U;
 inline constexpr std::size_t opticalLookupTableSideDimension = 32U;
 inline constexpr std::size_t opticalLookupTableTexelCount =
@@ -21,15 +22,41 @@ inline constexpr std::size_t opticalLookupTableTexelCount =
 inline constexpr double codataSecondRadiationConstantNanometerKelvin = 1.4387768775e7;
 inline constexpr double referenceRayleighWavelengthNanometers = 550.0;
 
-// Effective centroid wavelengths [nm] for the 6 CIE 1931 / D65 visible-spectrum bands matching SpectralRayleighOptics.
-inline constexpr std::array<double, spectralBandSixCount> spectralBandSixCentroidNanometers{
-    444.4700, 494.6200, 536.1500, 578.4300, 615.4600, 651.8400,
+// Effective D65 x CIE 1931 centroid wavelengths [nm] for the contiguous 8-band partition of [380, 740] nm:
+// [380,430], [430,470], [470,505], [505,540], [540,575], [575,610], [610,650], [650,740] nm.
+inline constexpr std::array<double, spectralBandEightCount> spectralBandEightCentroidNanometers{
+    420.8756, 450.4802, 484.0645, 524.6120, 558.1856, 591.8381, 625.5477, 663.3779,
+};
+
+// D65 x CIE-CMF bin-weighted molecular Rayleigh cross-section ratio <(550 nm / lambda)^4> per spectral band.
+inline constexpr std::array<double, spectralBandEightCount> spectralBandEightRayleighCrossSections{
+    2.9268527, 2.2351398, 1.6736996, 1.2124483, 0.9456675, 0.7479757, 0.5993478, 0.4739475,
+};
+
+// Stratospheric Chappuis ozone vertical optical depth for 300 DU (Burkholder & Talukdar 1994; Serdyuchenko et al.
+// 2014).
+inline constexpr std::array<double, spectralBandEightCount> spectralBandEightChappuisOzoneOpticalDepth300Dobson{
+    0.0004550, 0.0020715, 0.0067127, 0.0172982, 0.0316036, 0.0386800, 0.0302999, 0.0154193,
+};
+
+// Pure liquid water spectral absorption coefficient a_w(lambda) [m^-1] from Pope & Fry (1997) Table 3.
+inline constexpr std::array<double, spectralBandEightCount> spectralBandEightPureWaterAbsorptionPerMeter{
+    0.004815, 0.008373, 0.014490, 0.040854, 0.061697, 0.160486, 0.287093, 0.414451,
+};
+
+// Pure liquid water molecular backscattering b_bw(lambda) = 0.00144 * (500 / lambda)^4.32 [m^-1] (Morel 1974; Smith &
+// Baker 1981).
+inline constexpr std::array<double, spectralBandEightCount> spectralBandEightPureWaterBackscatterPerMeter{
+    0.0030435, 0.0022750, 0.0016643, 0.0011749, 0.0008983, 0.0006973, 0.0005489, 0.0004260,
 };
 
 struct SpectralOpticalBandEntry {
     double wavelengthNanometers = 550.0;
     double rayleighCrossSectionRatio550 = 1.0;
     double planckSecondRadiationRatioKelvin = 0.0;
+    double chappuisOzoneOpticalDepth300Dobson = 0.0;
+    double pureWaterAbsorptionPerMeter = 0.0;
+    double pureWaterBackscatterPerMeter = 0.0;
     double cieColorMatchingWeightX = 0.0;
     double cieColorMatchingWeightY = 0.0;
     double cieColorMatchingWeightZ = 0.0;
@@ -44,25 +71,22 @@ namespace detail {
     return engine::branchlessMath::constevalExponentialDouble(-0.5 * scaled * scaled);
 }
 
-[[nodiscard]] consteval std::array<double, spectralBandSixCount>
-generateSpectralBandSixSecondRadiationRatios() noexcept {
-    std::array<double, spectralBandSixCount> ratios{};
-    for (std::size_t bandIndex = 0U; bandIndex < spectralBandSixCount; ++bandIndex) {
-        ratios[bandIndex] = codataSecondRadiationConstantNanometerKelvin / spectralBandSixCentroidNanometers[bandIndex];
+[[nodiscard]] consteval std::array<double, spectralBandEightCount>
+generateSpectralBandEightSecondRadiationRatios() noexcept {
+    std::array<double, spectralBandEightCount> ratios{};
+    for (std::size_t bandIndex = 0U; bandIndex < spectralBandEightCount; ++bandIndex) {
+        ratios[bandIndex] =
+            codataSecondRadiationConstantNanometerKelvin / spectralBandEightCentroidNanometers[bandIndex];
     }
     return ratios;
 }
 
-// Uniform 8-band visible spectrum over [380, 740] nm (45 nm bins; centroids 402.5..717.5 nm) using Wyman, Sloan &
-// Shirley (2013) analytic CIE 1931 2-degree CMFs normalized so photopic luminance weights sum to 1.0.
 [[nodiscard]] consteval std::array<SpectralOpticalBandEntry, spectralBandEightCount>
 generateEightBandSpectralOpticalTable() noexcept {
     std::array<SpectralOpticalBandEntry, spectralBandEightCount> table{};
     double photopicLuminanceSum = 0.0;
     for (std::size_t bandIndex = 0U; bandIndex < spectralBandEightCount; ++bandIndex) {
-        const double wavelength = 380.0 + (static_cast<double>(bandIndex) + 0.5) * 45.0;
-        const double ratio = referenceRayleighWavelengthNanometers / wavelength;
-        const double squaredRatio = ratio * ratio;
+        const double wavelength = spectralBandEightCentroidNanometers[bandIndex];
         const double weightX = 1.056 * evaluateCie1931GaussianLobe(wavelength, 599.8, 0.0264, 0.0323) +
                                0.362 * evaluateCie1931GaussianLobe(wavelength, 442.0, 0.0624, 0.0374) -
                                0.065 * evaluateCie1931GaussianLobe(wavelength, 501.1, 0.0490, 0.0382);
@@ -73,8 +97,11 @@ generateEightBandSpectralOpticalTable() noexcept {
         photopicLuminanceSum += weightY;
         table[bandIndex] = SpectralOpticalBandEntry{
             .wavelengthNanometers = wavelength,
-            .rayleighCrossSectionRatio550 = squaredRatio * squaredRatio,
+            .rayleighCrossSectionRatio550 = spectralBandEightRayleighCrossSections[bandIndex],
             .planckSecondRadiationRatioKelvin = codataSecondRadiationConstantNanometerKelvin / wavelength,
+            .chappuisOzoneOpticalDepth300Dobson = spectralBandEightChappuisOzoneOpticalDepth300Dobson[bandIndex],
+            .pureWaterAbsorptionPerMeter = spectralBandEightPureWaterAbsorptionPerMeter[bandIndex],
+            .pureWaterBackscatterPerMeter = spectralBandEightPureWaterBackscatterPerMeter[bandIndex],
             .cieColorMatchingWeightX = weightX,
             .cieColorMatchingWeightY = weightY,
             .cieColorMatchingWeightZ = weightZ,
@@ -122,7 +149,6 @@ generateHenyeyGreensteinPhaseLookupTable32x32() noexcept {
 generateGgxDirectionalAlbedoLookupTable32x32() noexcept {
     constexpr std::size_t thetaStrata = 6U;
     constexpr std::size_t azimuthStrata = 6U;
-    // Standard 6-point Gauss-Legendre nodes and weights mapped linearly onto [0, 1].
     constexpr std::array<double, thetaStrata> gaussNodes{
         0.033765242898423986, 0.16939530676686774, 0.38069040695840155,
         0.6193095930415985,   0.8306046932331323,  0.9662347571015760,
@@ -201,17 +227,23 @@ generateGgxDirectionalAlbedoLookupTable32x32() noexcept {
     const std::array<float, opticalLookupTableTexelCount>& ggxAlbedoTable) noexcept {
     double photopicSum = 0.0;
     for (std::size_t bandIndex = 0U; bandIndex < spectralBandEightCount; ++bandIndex) {
-        if (!(eightBandTable[bandIndex].rayleighCrossSectionRatio550 > 0.0) ||
-            !(eightBandTable[bandIndex].planckSecondRadiationRatioKelvin > 0.0)) {
+        const SpectralOpticalBandEntry& entry = eightBandTable[bandIndex];
+        if (!(entry.rayleighCrossSectionRatio550 > 0.0) || !(entry.planckSecondRadiationRatioKelvin > 0.0) ||
+            !(entry.chappuisOzoneOpticalDepth300Dobson > 0.0) || !(entry.pureWaterAbsorptionPerMeter > 0.0) ||
+            !(entry.pureWaterBackscatterPerMeter > 0.0)) {
             return false;
         }
-        if (bandIndex > 0U && eightBandTable[bandIndex].rayleighCrossSectionRatio550 >=
-                                  eightBandTable[bandIndex - 1U].rayleighCrossSectionRatio550) {
+        if (bandIndex > 0U &&
+            (entry.rayleighCrossSectionRatio550 >= eightBandTable[bandIndex - 1U].rayleighCrossSectionRatio550 ||
+             entry.pureWaterAbsorptionPerMeter <= eightBandTable[bandIndex - 1U].pureWaterAbsorptionPerMeter ||
+             entry.pureWaterBackscatterPerMeter >= eightBandTable[bandIndex - 1U].pureWaterBackscatterPerMeter)) {
             return false;
         }
-        photopicSum += eightBandTable[bandIndex].cieColorMatchingWeightY;
+        photopicSum += entry.cieColorMatchingWeightY;
     }
-    if (engine::branchlessMath::constevalAbsoluteDouble(photopicSum - 1.0) > 1.0e-12) {
+    if (engine::branchlessMath::constevalAbsoluteDouble(photopicSum - 1.0) > 1.0e-12 ||
+        !(eightBandTable[5U].chappuisOzoneOpticalDepth300Dobson >
+          eightBandTable[1U].chappuisOzoneOpticalDepth300Dobson)) {
         return false;
     }
     const std::size_t forwardRowOffset = (opticalLookupTableSideDimension - 1U) * opticalLookupTableSideDimension;
@@ -228,8 +260,8 @@ generateGgxDirectionalAlbedoLookupTable32x32() noexcept {
 
 } // namespace detail
 
-inline constexpr std::array<double, spectralBandSixCount> spectralBandSixSecondRadiationRatiosKelvin =
-    detail::generateSpectralBandSixSecondRadiationRatios();
+inline constexpr std::array<double, spectralBandEightCount> spectralBandEightSecondRadiationRatiosKelvin =
+    detail::generateSpectralBandEightSecondRadiationRatios();
 
 inline constexpr std::array<SpectralOpticalBandEntry, spectralBandEightCount> eightBandSpectralOpticalTable =
     detail::generateEightBandSpectralOpticalTable();

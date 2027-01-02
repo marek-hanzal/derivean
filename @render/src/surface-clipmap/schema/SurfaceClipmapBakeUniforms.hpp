@@ -7,7 +7,7 @@
 
 namespace derivean::render::world {
 
-// Matches SurfaceClipmapBakeUniforms in SurfaceClipmapBakeUniforms.slang byte-for-byte (384 bytes).
+// Matches SurfaceClipmapBakeUniforms in SurfaceClipmapBakeUniforms.slang byte-for-byte (400 bytes).
 struct alignas(16) SurfaceClipmapBakeUniforms {
     SurfaceClipmapUniforms surfaceClipmap{};
     // x = ringOriginGridX, y = ringOriginGridY, z = ringIndex, w = anyRingHasOutgoingRadiance (0 or 1).
@@ -24,6 +24,6 @@ struct alignas(16) SurfaceClipmapBakeUniforms {
     AtmosphericOpticalUniforms atmosphericOptics{};
 };
 
-static_assert(sizeof(SurfaceClipmapBakeUniforms) == 384U, "Keep SurfaceClipmapBakeUniforms 16-byte aligned");
+static_assert(sizeof(SurfaceClipmapBakeUniforms) == 400U, "Keep SurfaceClipmapBakeUniforms 16-byte aligned");
 
 } // namespace derivean::render::world

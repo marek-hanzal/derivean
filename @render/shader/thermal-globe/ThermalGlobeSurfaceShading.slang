@@ -153,7 +153,9 @@ float3 evaluateSolarReflectedIrradiance(float3 geometricNormal, float3 shadingNo
             asin(clamp(uniforms.spaceSky.solarDiscAndEclipseModes.x, 0.0, 1.0)), planetRadiusMeters,
             atmosphereRadiusMeters, safeScaleHeightMeters, unpackedOptics.mieScaleHeightRatio,
             unpackedOptics.physicalRayleigh, unpackedOptics.physicalMieAndAbsorption, false,
-            unpackedOptics.groundFogExtinctionPerMeter, unpackedOptics.groundFogScaleHeightMeters
+            unpackedOptics.groundFogExtinctionPerMeter, unpackedOptics.groundFogScaleHeightMeters,
+            unpackedOptics.stratosphericOzoneColumnScale, unpackedOptics.stratosphericOzoneCenterAltitudeMeters,
+            unpackedOptics.stratosphericOzoneHalfWidthMeters
         );
         const float cloudShadowMultiplier = applyOrbitalCloudShadow
             ? evaluateOrbitalGlobeCloudShadow(geometricNormal, sunDirection, planetRadiusMeters, uniforms.atmosphericOptics)

@@ -1,9 +1,9 @@
 #include "planet-surface/AerialPerspectiveFroxelAtmosphere.slang"
 #include "planet-surface/AerialPerspectiveFroxelClouds.slang"
 
-// Single-pass forward 6-band CIE 1931 spectral aerial perspective + foreground 3D volumetric cumulus froxel baker
-// (64x36x32 quadratic-depth volume, 2,304 screen rays total). Each thread marches monotonically across all 32 depth
-// slices using 2nd-order Strang splitting for interleaved atmosphere + clouds.
+// Single-pass forward 8-band [380, 740] nm CIE 1931 spectral aerial perspective + foreground 3D volumetric cumulus
+// froxel baker (64x36x32 quadratic-depth volume, 2,304 screen rays total). Each thread marches monotonically across
+// all 32 depth slices using 2nd-order Strang splitting for interleaved atmosphere + clouds.
 // References: Hillaire (2020); Bruneton & Neyret (2008); Wrenninge (2012, 2013); ISO/CIE 11664-2:2022 (docs/credits.md).
 #ifdef DERIVEAN_DXIL
 Sampler3D<half4> volumetricCloudShapeTexture : register(t0, space0) : register(s0, space0);
@@ -70,7 +70,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         constants.atmosphereRadiusMeters * constants.atmosphereRadiusMeters - rayFrame.impactDistanceSquared;
     const bool intersectsAtmosphere = atmosphereDiscriminant > 0.0 &&
         (constants.unpacked.rayleighOpticalDepth550 > 1.0e-7 || constants.includeMieColumn ||
-         constants.hasLocalGroundFog);
+         constants.hasLocalGroundFog || constants.hasStratosphericOzone);
     const float atmosphereHalfChordMeters = intersectsAtmosphere ? sqrt(atmosphereDiscriminant) : 0.0;
     const float atmosphereStartMeters = max(rayFrame.observerProjectionMeters, -atmosphereHalfChordMeters);
     float atmosphereEndMeters = atmosphereHalfChordMeters;
@@ -88,11 +88,11 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     aerialInscatterOutput[uint3(threadIdentifier.xy, 0u)] = float4(0.0, 0.0, 0.0, 1.0);
     aerialOpticalDepthOutput[uint3(threadIdentifier.xy, 0u)] = float4(0.0, 0.0, 0.0, 1.0);
 
-    float3 accumulatedShort = float3(0.0, 0.0, 0.0);
-    float3 accumulatedLong = float3(0.0, 0.0, 0.0);
+    float4 accumulatedShort = float4(0.0, 0.0, 0.0, 0.0);
+    float4 accumulatedLong = float4(0.0, 0.0, 0.0, 0.0);
     float3 accumulatedCloudRgb = float3(0.0, 0.0, 0.0);
-    float3 transmittanceShort = float3(1.0, 1.0, 1.0);
-    float3 transmittanceLong = float3(1.0, 1.0, 1.0);
+    float4 transmittanceShort = float4(1.0, 1.0, 1.0, 1.0);
+    float4 transmittanceLong = float4(1.0, 1.0, 1.0, 1.0);
     float3 previousAirRadianceRgb = float3(0.0, 0.0, 0.0);
     float3 previousCloudRadianceRgb = float3(0.0, 0.0, 0.0);
     float3 previousOpticalDepthRgb = float3(0.0, 0.0, 0.0);
@@ -104,8 +104,9 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
             maximumDistanceMeters * float(sliceIndex) * float(sliceIndex) * aerialFroxelInverseMaximumSliceSquared;
         const float rayLeftMeters = max(atmosphereStartMeters, rayFrame.observerProjectionMeters + sliceStartMeters);
         const float rayRightMeters = min(atmosphereEndMeters, rayFrame.observerProjectionMeters + sliceEndMeters);
-        const float3 peakTransmittance = max(transmittanceShort, transmittanceLong);
-        const float maximumTransmittance = max(peakTransmittance.x, max(peakTransmittance.y, peakTransmittance.z));
+        const float4 peakTransmittance = max(transmittanceShort, transmittanceLong);
+        const float maximumTransmittance =
+            max(max(peakTransmittance.x, peakTransmittance.y), max(peakTransmittance.z, peakTransmittance.w));
         float appliedCloudTransmittance = 1.0;
         bool sliceAppliedCloud = false;
         if (maximumTransmittance >= 1.0e-7) {
@@ -129,7 +130,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
                 );
                 if (sliceHasCloud) {
                     accumulatedCloudRgb +=
-                        projectSpectralBandSixTransmittanceToRgb(transmittanceShort, transmittanceLong) *
+                        projectSpectralBandEightTransmittanceToRgb(transmittanceShort, transmittanceLong) *
                         sliceCloudRadiance;
                     transmittanceShort *= sliceCloudTransmittance;
                     transmittanceLong *= sliceCloudTransmittance;
@@ -149,7 +150,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
                 }
                 if (sliceHasCloud) {
                     accumulatedCloudRgb +=
-                        projectSpectralBandSixTransmittanceToRgb(transmittanceShort, transmittanceLong) *
+                        projectSpectralBandEightTransmittanceToRgb(transmittanceShort, transmittanceLong) *
                         sliceCloudRadiance;
                     transmittanceShort *= sliceCloudTransmittance;
                     transmittanceLong *= sliceCloudTransmittance;
@@ -158,13 +159,13 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
                 }
             }
         }
-        const float3 currentAirRadianceRgb = projectSpectralBandSixRadianceToRgb(accumulatedShort, accumulatedLong);
+        const float3 currentAirRadianceRgb = projectSpectralBandEightRadianceToRgb(accumulatedShort, accumulatedLong);
         const float3 sliceInscatterRgb = min(
             currentAirRadianceRgb + accumulatedCloudRgb,
             float3(maximumFroxelRadiance, maximumFroxelRadiance, maximumFroxelRadiance)
         );
         const float3 sliceTransmittanceRgb =
-            projectSpectralBandSixTransmittanceToRgb(transmittanceShort, transmittanceLong);
+            projectSpectralBandEightTransmittanceToRgb(transmittanceShort, transmittanceLong);
         const float3 sliceOpticalDepthRgb = min(
             -log(clamp(sliceTransmittanceRgb, float3(1.0e-7, 1.0e-7, 1.0e-7), float3(1.0, 1.0, 1.0))),
             float3(maximumFroxelOpticalDepth, maximumFroxelOpticalDepth, maximumFroxelOpticalDepth)

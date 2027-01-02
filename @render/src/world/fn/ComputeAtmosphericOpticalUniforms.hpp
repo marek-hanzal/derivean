@@ -1,3 +1,5 @@
+// Cohesive atmospheric optical-uniform builder (264 lines): computes composition-driven Rayleigh/Mie/fog/cloud/cirrus
+// optical depths, stratospheric Chappuis ozone layer profile, and 8-band Planck underglow from PlanetAtmosphereState.
 #pragma once
 
 #include "atmosphere-state/constant/AtmosphereConstants.hpp"
@@ -17,11 +19,11 @@ namespace derivean::render::world {
 
 inline constexpr glm::vec3 earthReferenceRayleighOpticalDepth{0.04872f, 0.11340f, 0.27804f};
 
-// Computes composition-driven atmospheric scattering, condensate Mie optical depth, multiple-scattering tint,
-// lower-boundary Planck magma-ocean underglow (RGB + 6-band full-spectrum CIE 1931 spectrum), ground fog, and
-// authoritative H2O/silicate cloud decks strictly from PlanetAtmosphereState (strictly 0 in vacuum).
+// Computes composition-driven atmospheric scattering, condensate Mie optical depth, stratospheric Chappuis ozone,
+// multiple-scattering tint, lower-boundary Planck magma-ocean underglow (RGB + 8-band [380, 740] nm CIE 1931 spectrum),
+// ground fog, and authoritative H2O/silicate cloud decks strictly from PlanetAtmosphereState (strictly 0 in vacuum).
 // References: Sneep & Ubachs (2005); Harvey et al. (1998); ISO/CIE 11664-2:2022; Bruneton & Neyret (2008);
-// Hillaire (2020); Chandrasekhar (1960); Eddington (1916); Schneider & Vos (2015) (docs/credits.md).
+// Hillaire (2020); Burkholder & Talukdar (1994); Chandrasekhar (1960); Eddington (1916); Schneider & Vos (2015).
 [[nodiscard]] inline AtmosphericOpticalUniforms computeAtmosphericOpticalUniformsFromPlanet(
     const simulation::atmosphereState::PlanetAtmosphereState& atmosphere, double surfaceGravityMetersPerSecondSquared,
     double meanSurfaceTemperatureKelvin = 0.0) noexcept {
@@ -94,8 +96,20 @@ inline constexpr glm::vec3 earthReferenceRayleighOpticalDepth{0.04872f, 0.11340f
         glm::mix(neutralCloudSpectrum, silicateCondensateSpectrum, silicateSpectrumBlend) *
         static_cast<float>(totalUpperMieScalar);
     const float mieAsymmetry = static_cast<float>(std::clamp(0.78 - 0.14 * silicateSpectrumBlend, 0.60, 0.80));
-    const glm::vec3 totalAbsorption = glm::vec3{0.015f, 0.055f, 0.19f} * static_cast<float>(0.85 * silicateCondensate) +
-                                      computeChappuisOzoneAbsorptionOpticalDepthRgb(atmosphere.ozoneColumnDobsonUnits);
+    const glm::vec3 silicateAbsorption =
+        glm::vec3{0.015f, 0.055f, 0.19f} * static_cast<float>(0.85 * silicateCondensate);
+    const glm::vec3 chappuisOzoneSummaryRgb =
+        computeChappuisOzoneAbsorptionOpticalDepthRgb(atmosphere.ozoneColumnDobsonUnits);
+    const glm::vec3 totalAbsorption = silicateAbsorption + chappuisOzoneSummaryRgb;
+    const double ozoneColumnScale =
+        (std::isfinite(atmosphere.ozoneColumnDobsonUnits) && atmosphere.ozoneColumnDobsonUnits > 0.0)
+            ? (std::clamp(atmosphere.ozoneColumnDobsonUnits, 0.0, maximumOzoneColumnDobsonUnits) / 300.0)
+            : 0.0;
+    const double scaleHeightRatioToEarth = std::clamp(scaleHeightMeters / 8400.0, 0.25, 4.0);
+    const float ozoneLayerCenterAltitudeMeters =
+        ozoneColumnScale > 0.0 ? static_cast<float>(25'000.0 * scaleHeightRatioToEarth) : 0.0f;
+    const float ozoneLayerHalfWidthMeters =
+        ozoneColumnScale > 0.0 ? static_cast<float>(15'000.0 * scaleHeightRatioToEarth) : 0.0f;
     const glm::vec3 totalVerticalScattering =
         rayleighOpticalDepth + mieOpticalDepth + glm::vec3{static_cast<float>(totalFogOpticalDepth)};
     const double meanVerticalScatteringOpticalDepth =
@@ -118,7 +132,7 @@ inline constexpr glm::vec3 earthReferenceRayleighOpticalDepth{0.04872f, 0.11340f
         std::clamp(0.08 * std::min(pressureScale, 1.0) + 0.78 * multiScatterWeight, 0.0, 0.86);
     const glm::dvec3 zenithSunTransmittanceRgb = evaluateSpectralDirectSolarTransmittanceRgb(
         1.0, 1.0, totalFogOpticalDepth, static_cast<double>(rayleighOpticalDepth.y),
-        glm::dvec3(mieOpticalDepth + totalAbsorption));
+        glm::dvec3(mieOpticalDepth + silicateAbsorption), ozoneColumnScale);
     const double surfaceDirectSunTransmittance =
         std::clamp(computeRec709LinearLuminance(glm::vec3(zenithSunTransmittanceRgb)), 0.0, 1.0);
 
@@ -209,6 +223,8 @@ inline constexpr glm::vec3 earthReferenceRayleighOpticalDepth{0.04872f, 0.11340f
                                                                static_cast<float>(cirrusCoverage), 0.78f},
         .lowerBoundaryThermalSpectralShort = lowerBoundaryThermalSpectralShort,
         .lowerBoundaryThermalSpectralLong = lowerBoundaryThermalSpectralLong,
+        .stratosphericOzoneAndUpperAtmosphere = {static_cast<float>(ozoneColumnScale), ozoneLayerCenterAltitudeMeters,
+                                                 ozoneLayerHalfWidthMeters, 0.0f},
     };
 }
 

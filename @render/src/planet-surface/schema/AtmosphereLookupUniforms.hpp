@@ -29,7 +29,7 @@ struct alignas(16) AtmosphereLookupSamplingUniforms {
 
 static_assert(sizeof(AtmosphereLookupSamplingUniforms) == 48U);
 
-// Matches AerialPerspectiveFroxelBakeUniforms in AtmosphereLookupUniforms.slang byte-for-byte (336 bytes).
+// Matches AerialPerspectiveFroxelBakeUniforms in AtmosphereLookupUniforms.slang byte-for-byte (352 bytes).
 struct alignas(16) AerialPerspectiveFroxelBakeUniforms {
     // xyz: unit camera forward direction in local chart coordinates, w: maximum froxel distance (m).
     glm::vec4 localCameraLookAndMaximumDistance{0.0f, 0.0f, -1.0f, 32768.0f};
@@ -52,9 +52,9 @@ struct alignas(16) AerialPerspectiveFroxelBakeUniforms {
     AtmosphericOpticalUniforms atmosphericOptics{};
 };
 
-static_assert(sizeof(AerialPerspectiveFroxelBakeUniforms) == 336U);
+static_assert(sizeof(AerialPerspectiveFroxelBakeUniforms) == 352U);
 
-// Matches AtmosphereTransmittanceBakeUniforms in AtmosphereLookupUniforms.slang byte-for-byte (192 bytes).
+// Matches AtmosphereTransmittanceBakeUniforms in AtmosphereLookupUniforms.slang byte-for-byte (208 bytes).
 struct alignas(16) AtmosphereTransmittanceBakeUniforms {
     // x: planet radius (m), y: atmospheric density scale height (m), z: pressure scale, w: bake active (> 0.5).
     glm::vec4 planetRadiusScaleHeightAndPressure{6'371'000.0f, 8400.0f, 0.0f, 0.0f};
@@ -66,6 +66,6 @@ struct alignas(16) AtmosphereTransmittanceBakeUniforms {
     }
 };
 
-static_assert(sizeof(AtmosphereTransmittanceBakeUniforms) == 192U);
+static_assert(sizeof(AtmosphereTransmittanceBakeUniforms) == 208U);
 
 } // namespace derivean::render::world

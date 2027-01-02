@@ -31,7 +31,7 @@ struct AtmosphereLookupSamplingUniforms {
     float4 normalizedAfterglowAndReserved;
 };
 
-// Exact 336-byte mirror of AerialPerspectiveFroxelBakeUniforms in AtmosphereLookupUniforms.hpp.
+// Exact 352-byte mirror of AerialPerspectiveFroxelBakeUniforms in AtmosphereLookupUniforms.hpp.
 struct AerialPerspectiveFroxelBakeUniforms {
     float4 localCameraLookAndMaximumDistance;
     float4 localCameraRightAndSolarLuminosity;
@@ -48,7 +48,7 @@ struct AerialPerspectiveFroxelBakeUniforms {
     AtmosphericOpticalUniforms atmosphericOptics;
 };
 
-// Exact 192-byte mirror of AtmosphereTransmittanceBakeUniforms in AtmosphereLookupUniforms.hpp.
+// Exact 208-byte mirror of AtmosphereTransmittanceBakeUniforms in AtmosphereLookupUniforms.hpp.
 struct AtmosphereTransmittanceBakeUniforms {
     // x: planet radius (m), y: atmospheric density scale height (m), z: pressure scale, w: bake active (> 0.5).
     float4 planetRadiusScaleHeightAndPressure;

@@ -61,6 +61,6 @@ struct alignas(16) PlanetSurfaceUniforms {
     glm::vec4 surfaceThermalCycleCryosphere{0.0f, 0.0f, 0.0f, 0.0f};
 };
 
-static_assert(sizeof(PlanetSurfaceUniforms) == 848U);
+static_assert(sizeof(PlanetSurfaceUniforms) == 864U);
 
 } // namespace derivean::render::world

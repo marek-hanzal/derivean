@@ -67,6 +67,8 @@ void releaseTextureHandle(SDL_GPUDevice* device, SDL_GPUTexture*& texture) noexc
                          currentOptics.mieOpticalDepthAndMultiScatterWeight) ||
            vectorChanged(previousOptics.absorptionOpticalDepthAndSkyIrradianceBoost,
                          currentOptics.absorptionOpticalDepthAndSkyIrradianceBoost) ||
+           vectorChanged(previousOptics.stratosphericOzoneAndUpperAtmosphere,
+                         currentOptics.stratosphericOzoneAndUpperAtmosphere) ||
            std::abs(previousOptics.lowerBoundaryThermalRadianceAndFogExtinction.w -
                     currentOptics.lowerBoundaryThermalRadianceAndFogExtinction.w) > 1.0e-6f ||
            std::abs(previousOptics.groundFogAlbedoAndScaleHeightMeters.w -

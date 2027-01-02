@@ -70,7 +70,8 @@ OrbitalCloudDeckSample evaluateOrbitalGlobeCloudDeck(
               cloudMieDensity, sunDirectionUnit, solarAngularRadiusRadians, planetRadiusMeters, atmosphereRadiusMeters,
               safeScaleHeightMeters, unpackedOptics.mieScaleHeightRatio, unpackedOptics.physicalRayleigh,
               unpackedOptics.physicalMieAndAbsorption, true, unpackedOptics.groundFogExtinctionPerMeter,
-              unpackedOptics.groundFogScaleHeightMeters)
+              unpackedOptics.groundFogScaleHeightMeters, unpackedOptics.stratosphericOzoneColumnScale,
+              unpackedOptics.stratosphericOzoneCenterAltitudeMeters, unpackedOptics.stratosphericOzoneHalfWidthMeters)
         : float3(0.0, 0.0, 0.0);
 
     const float3 cloudTopDownPenetration = evaluateSpectralAtmosphericTopDownPenetrationRgb(
@@ -115,13 +116,28 @@ float3 compositeOrbitalCloudsIntoAtmosphere(
         viewZenithCosine * viewZenithCosine +
         (2.0 * mieScaleHeightMeters) / (atmosphericPi * safePlanetRadiusMeters)
     );
+    const float aboveCloudOzoneColumn = unpackedOptics.stratosphericOzoneColumnScale > 1.0e-7 &&
+        unpackedOptics.stratosphericOzoneHalfWidthMeters > 1.0
+        ? (unpackedOptics.stratosphericOzoneColumnScale * evaluateStratosphericOzoneSlantColumn(
+               cloudTopAltitudeMeters, viewZenithCosine, safePlanetRadiusMeters,
+               atmosphereTopInScaleHeights * safeScaleHeightMeters,
+               unpackedOptics.stratosphericOzoneCenterAltitudeMeters,
+               unpackedOptics.stratosphericOzoneHalfWidthMeters))
+        : 0.0;
+    const float totalOzoneColumn = unpackedOptics.stratosphericOzoneColumnScale > 1.0e-7 &&
+        unpackedOptics.stratosphericOzoneHalfWidthMeters > 1.0
+        ? (unpackedOptics.stratosphericOzoneColumnScale * evaluateStratosphericOzoneSlantColumn(
+               0.0, viewZenithCosine, safePlanetRadiusMeters, atmosphereTopInScaleHeights * safeScaleHeightMeters,
+               unpackedOptics.stratosphericOzoneCenterAltitudeMeters,
+               unpackedOptics.stratosphericOzoneHalfWidthMeters))
+        : 0.0;
     const float3 transmittanceAboveCloudAnalytic = evaluateSpectralPositiveTransmittanceRgb(
         rayleighChapmanAirmass * aboveCloudRayleighFraction, mieChapmanAirmass * aboveCloudMieFraction, 0.0,
-        unpackedOptics.rayleighOpticalDepth550, unpackedOptics.physicalMieAndAbsorption
+        unpackedOptics.rayleighOpticalDepth550, unpackedOptics.physicalMieAndAbsorption, aboveCloudOzoneColumn
     );
     const float3 totalColumnTransmittanceAnalytic = evaluateSpectralPositiveTransmittanceRgb(
         rayleighChapmanAirmass, mieChapmanAirmass, 0.0, unpackedOptics.rayleighOpticalDepth550,
-        unpackedOptics.physicalMieAndAbsorption
+        unpackedOptics.physicalMieAndAbsorption, totalOzoneColumn
     );
     const float3 estimatedTotalOpticalDepth =
         max(-log(max(totalColumnTransmittanceAnalytic, float3(1.0e-12))), float3(1.0e-12));

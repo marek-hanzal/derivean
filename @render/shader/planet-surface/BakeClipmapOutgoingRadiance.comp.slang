@@ -172,7 +172,10 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
                             texelMieDensity, sunDirection, solarAngularRadiusRadians, texel.planetRadiusMeters,
                             atmosphereRadiusMeters, safeScaleHeightMeters, unpackedOptics.mieScaleHeightRatio,
                             unpackedOptics.physicalRayleigh, unpackedOptics.physicalMieAndAbsorption, false,
-                            unpackedOptics.groundFogExtinctionPerMeter, unpackedOptics.groundFogScaleHeightMeters);
+                            unpackedOptics.groundFogExtinctionPerMeter, unpackedOptics.groundFogScaleHeightMeters,
+                            unpackedOptics.stratosphericOzoneColumnScale,
+                            unpackedOptics.stratosphericOzoneCenterAltitudeMeters,
+                            unpackedOptics.stratosphericOzoneHalfWidthMeters);
                     }
                     directDiffuseIrradiance +=
                         directSunColor * (referenceSolarIrradianceOverPi * solarIrradianceScale * sunCosine *

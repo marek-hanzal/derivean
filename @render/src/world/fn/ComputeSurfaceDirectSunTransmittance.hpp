@@ -95,9 +95,17 @@ namespace detail {
 
     const glm::dvec3 physicalRayleigh =
         glm::max(glm::dvec3(optics.rayleighOpticalDepthAndMieAsymmetry), glm::dvec3{0.0});
-    const glm::dvec3 physicalMieAndAbsorption =
-        glm::max(glm::dvec3(optics.mieOpticalDepthAndMultiScatterWeight), glm::dvec3{0.0}) +
+    const double ozoneColumnScale = std::max(0.0, static_cast<double>(optics.stratosphericOzoneAndUpperAtmosphere.x));
+    const double ozoneLayerCenterAltitudeMeters =
+        std::max(0.0, static_cast<double>(optics.stratosphericOzoneAndUpperAtmosphere.y));
+    const double ozoneLayerHalfWidthMeters =
+        std::max(0.0, static_cast<double>(optics.stratosphericOzoneAndUpperAtmosphere.z));
+    const glm::dvec3 rawAbsorption =
         glm::max(glm::dvec3(optics.absorptionOpticalDepthAndSkyIrradianceBoost), glm::dvec3{0.0});
+    const glm::dvec3 troposphericAbsorption =
+        glm::max(rawAbsorption - glm::dvec3{0.024, 0.022, 0.0014} * ozoneColumnScale, glm::dvec3{0.0});
+    const glm::dvec3 physicalMieAndAbsorption =
+        glm::max(glm::dvec3(optics.mieOpticalDepthAndMultiScatterWeight), glm::dvec3{0.0}) + troposphericAbsorption;
     const double groundFogExtinctionPerMeter =
         std::max(0.0, static_cast<double>(optics.lowerBoundaryThermalRadianceAndFogExtinction.w));
     const double groundFogScaleHeightMeters =
@@ -106,8 +114,9 @@ namespace detail {
     const bool includeMieColumn =
         std::max({physicalMieAndAbsorption.x, physicalMieAndAbsorption.y, physicalMieAndAbsorption.z}) > 1.0e-7;
     const bool includeFogColumn = groundFogVerticalOpticalDepth > 1.0e-7;
+    const bool includeStratosphericOzone = ozoneColumnScale > 1.0e-7 && ozoneLayerHalfWidthMeters > 1.0;
     if (std::max({physicalRayleigh.x, physicalRayleigh.y, physicalRayleigh.z}) <= 1.0e-7 && !includeMieColumn &&
-        !includeFogColumn) {
+        !includeFogColumn && !includeStratosphericOzone) {
         return {1.0f, 1.0f, 1.0f, 0.0f};
     }
 
@@ -138,7 +147,15 @@ namespace detail {
     const double mieDensity = includeMieColumn ? std::exp(-surfaceAltitudeMeters * inverseMieScaleHeight) : 0.0;
     const double fogDensity = includeFogColumn ? std::exp(-surfaceAltitudeMeters * inverseFogScaleHeight) : 0.0;
 
-    const double solarProjectionMeters = std::max(solarZenithCosine, horizonZenithCosine) * sampleRadiusMeters;
+    const double effectiveSolarZenithCosine = std::max(solarZenithCosine, horizonZenithCosine);
+    const double stratosphericOzoneColumn =
+        includeStratosphericOzone
+            ? (ozoneColumnScale * evaluateStratosphericOzoneSlantColumn(
+                                      surfaceAltitudeMeters, effectiveSolarZenithCosine, planetRadiusMeters,
+                                      atmosphereTopInScaleHeights * safeScaleHeightMeters,
+                                      ozoneLayerCenterAltitudeMeters, ozoneLayerHalfWidthMeters))
+            : 0.0;
+    const double solarProjectionMeters = effectiveSolarZenithCosine * sampleRadiusMeters;
     const double solarProjectionSquared = solarProjectionMeters * solarProjectionMeters;
     const double impactDistanceSquared = std::max(0.0, sampleRadiusSquared - solarProjectionSquared);
     const double exitDiscriminant =
@@ -184,7 +201,7 @@ namespace detail {
             if (steepRayWeight >= 1.0) {
                 const glm::dvec3 spectralTransmittance = evaluateSpectralDirectSolarTransmittanceRgb(
                     steepColumns.x, steepColumns.y, groundFogVerticalOpticalDepth * steepColumns.z, physicalRayleigh.y,
-                    physicalMieAndAbsorption);
+                    physicalMieAndAbsorption, stratosphericOzoneColumn);
                 return {static_cast<float>(visibleSolarFraction * spectralTransmittance.x),
                         static_cast<float>(visibleSolarFraction * spectralTransmittance.y),
                         static_cast<float>(visibleSolarFraction * spectralTransmittance.z), 0.0f};
@@ -204,7 +221,7 @@ namespace detail {
     const glm::dvec3 finalColumns = normalizedColumns + (steepColumns - normalizedColumns) * steepRayWeight;
     const glm::dvec3 spectralTransmittance = evaluateSpectralDirectSolarTransmittanceRgb(
         finalColumns.x, finalColumns.y, groundFogVerticalOpticalDepth * finalColumns.z, physicalRayleigh.y,
-        physicalMieAndAbsorption);
+        physicalMieAndAbsorption, stratosphericOzoneColumn);
     return {static_cast<float>(visibleSolarFraction * spectralTransmittance.x),
             static_cast<float>(visibleSolarFraction * spectralTransmittance.y),
             static_cast<float>(visibleSolarFraction * spectralTransmittance.z), 0.0f};

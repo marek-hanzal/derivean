@@ -1,7 +1,13 @@
+// Eight-band [380, 740] nm CIE 1931 / ISO 11664-2 D65 spectral radiative-transfer primitives (Rayleigh, Mie,
+// stratospheric Chappuis ozone, Planck blackbody, and Pope & Fry / Morel water optics) projected through
+// CIE XYZ -> linear Rec.2020 -> constant-luminance gamut-safe linear Rec.709 feeding AgX.
+// References: Wyman, Sloan & Shirley (2013); ISO/CIE 11664-2:2022; ITU-R BT.2087; Sneep & Ubachs (2005);
+// Burkholder & Talukdar (1994); Serdyuchenko et al. (2014); Pope & Fry (1997); Morel (1974) (docs/credits.md).
 #pragma once
 
 #include "branchless-math/fn/CompileTimeMathematics.hpp"
 #include "world/constant/SpectralOpticsTables.hpp"
+#include "world/fn/StratosphericOzoneSlantColumn.hpp"
 
 #include <algorithm>
 #include <array>
@@ -13,105 +19,132 @@
 
 namespace derivean::render::world {
 
-// Six contiguous CIE 1931 / ISO 11664-2 D65 visible-spectrum bands partitioning the full [380, 780] nm range
-// ([380,470], [470,518], [518,558], [558,598], [598,638], [638,780] nm; effective centroids 444.5, 494.6, 536.2 nm
-// in shortWavelengthBands and 578.4, 615.5, 651.8 nm in longWavelengthBands), weighted by CIE 1931 2-degree color
-// matching functions (Wyman, Sloan & Shirley 2013) and ISO/CIE 11664-2 Standard Illuminant D65 (docs/credits.md).
-// Eliminates 3-channel RGB (680/550/440 nm) Rayleigh spectral aliasing in optically thick atmospheres (50-250 bar).
-struct SpectralBandSix {
-    glm::dvec3 shortWavelengthBands{0.0};
-    glm::dvec3 longWavelengthBands{0.0};
+// Eight contiguous CIE 1931 / D65 visible bands partitioning [380, 740] nm:
+// shortWavelengthBands: 420.9, 450.5, 484.1, 524.6 nm; longWavelengthBands: 558.2, 591.8, 625.5, 663.4 nm.
+struct SpectralBandEight {
+    glm::dvec4 shortWavelengthBands{0.0};
+    glm::dvec4 longWavelengthBands{0.0};
 };
 
-// D65 x CIE-CMF bin-weighted molecular Rayleigh cross-section ratio <(550 nm / lambda)^4> per spectral band.
-inline constexpr glm::dvec3 spectralRayleighCrossSectionShort{2.3727952, 1.5419811, 1.1121534};
-inline constexpr glm::dvec3 spectralRayleighCrossSectionLong{0.8205599, 0.6398260, 0.5086232};
+inline constexpr glm::dvec4 spectralRayleighCrossSectionShort{2.9268527, 2.2351398, 1.6736996, 1.2124483};
+inline constexpr glm::dvec4 spectralRayleighCrossSectionLong{0.9456675, 0.7479757, 0.5993478, 0.4739475};
 
-// D65-normalized CIE 1931 XYZ -> linear Rec.709 (sRGB) projection rows (each row sums to exact 1.0000000).
-inline constexpr glm::dvec3 spectralCieRec709RedShort{0.0679897, -0.2586605, -0.2140284};
-inline constexpr glm::dvec3 spectralCieRec709RedLong{0.5094248, 0.7111956, 0.1840788};
-inline constexpr glm::dvec3 spectralCieRec709GreenShort{-0.0834015, 0.2540822, 0.5685123};
-inline constexpr glm::dvec3 spectralCieRec709GreenLong{0.2922533, -0.0171128, -0.0143335};
-inline constexpr glm::dvec3 spectralCieRec709BlueShort{0.8712185, 0.2426587, -0.0529896};
-inline constexpr glm::dvec3 spectralCieRec709BlueLong{-0.0466504, -0.0122978, -0.0019394};
+// Stratospheric Chappuis ozone 300 DU vertical optical depth (Burkholder & Talukdar 1994; Serdyuchenko et al. 2014).
+inline constexpr glm::dvec4 spectralChappuisOzoneOpticalDepthShort{0.0004550, 0.0020715, 0.0067127, 0.0172982};
+inline constexpr glm::dvec4 spectralChappuisOzoneOpticalDepthLong{0.0316036, 0.0386800, 0.0302999, 0.0154193};
+
+// D65-normalized CIE 1931 XYZ -> linear Rec.2020 projection rows (exact sum == 1.0000000 per primary).
+inline constexpr glm::dvec4 spectralCieRec2020RedShort{0.0138667, 0.0387994, -0.0441709, -0.0340119};
+inline constexpr glm::dvec4 spectralCieRec2020RedLong{0.2029683, 0.4402210, 0.3315605, 0.0507669};
+inline constexpr glm::dvec4 spectralCieRec2020GreenShort{-0.0146191, -0.0473305, 0.1120987, 0.3883077};
+inline constexpr glm::dvec4 spectralCieRec2020GreenLong{0.4019754, 0.1535076, 0.0049693, 0.0010909};
+inline constexpr glm::dvec4 spectralCieRec2020BlueShort{0.1267471, 0.6538020, 0.2138907, 0.0183363};
+inline constexpr glm::dvec4 spectralCieRec2020BlueLong{-0.0086038, -0.0040122, -0.0001311, -0.0000289};
+
+// Strictly non-negative Rec.709 transmittance weights (exact sum == 1.0000000 per channel).
+inline constexpr glm::dvec4 spectralPositiveTransmittanceRedShort{0.0155350, 0.0309620, 0.0, 0.0};
+inline constexpr glm::dvec4 spectralPositiveTransmittanceRedLong{0.0704030, 0.4449392, 0.3800965, 0.0580643};
+inline constexpr glm::dvec4 spectralPositiveTransmittanceGreenShort{0.0, 0.0, 0.1162909, 0.3950109};
+inline constexpr glm::dvec4 spectralPositiveTransmittanceGreenLong{0.3827274, 0.1059709, 0.0, 0.0};
+inline constexpr glm::dvec4 spectralPositiveTransmittanceBlueShort{0.1291547, 0.6642071, 0.2066382, 0.0};
 
 static_assert(engine::branchlessMath::constevalAbsoluteDouble(
-                  (spectralCieRec709RedShort.x + spectralCieRec709RedShort.y + spectralCieRec709RedShort.z +
-                   spectralCieRec709RedLong.x + spectralCieRec709RedLong.y + spectralCieRec709RedLong.z) -
+                  (spectralCieRec2020RedShort.x + spectralCieRec2020RedShort.y + spectralCieRec2020RedShort.z +
+                   spectralCieRec2020RedShort.w + spectralCieRec2020RedLong.x + spectralCieRec2020RedLong.y +
+                   spectralCieRec2020RedLong.z + spectralCieRec2020RedLong.w) -
                   1.0) < 1.0e-6);
 static_assert(engine::branchlessMath::constevalAbsoluteDouble(
-                  (spectralCieRec709GreenShort.x + spectralCieRec709GreenShort.y + spectralCieRec709GreenShort.z +
-                   spectralCieRec709GreenLong.x + spectralCieRec709GreenLong.y + spectralCieRec709GreenLong.z) -
+                  (spectralCieRec2020GreenShort.x + spectralCieRec2020GreenShort.y + spectralCieRec2020GreenShort.z +
+                   spectralCieRec2020GreenShort.w + spectralCieRec2020GreenLong.x + spectralCieRec2020GreenLong.y +
+                   spectralCieRec2020GreenLong.z + spectralCieRec2020GreenLong.w) -
                   1.0) < 1.0e-6);
 static_assert(engine::branchlessMath::constevalAbsoluteDouble(
-                  (spectralCieRec709BlueShort.x + spectralCieRec709BlueShort.y + spectralCieRec709BlueShort.z +
-                   spectralCieRec709BlueLong.x + spectralCieRec709BlueLong.y + spectralCieRec709BlueLong.z) -
+                  (spectralCieRec2020BlueShort.x + spectralCieRec2020BlueShort.y + spectralCieRec2020BlueShort.z +
+                   spectralCieRec2020BlueShort.w + spectralCieRec2020BlueLong.x + spectralCieRec2020BlueLong.y +
+                   spectralCieRec2020BlueLong.z + spectralCieRec2020BlueLong.w) -
                   1.0) < 1.0e-6);
 
-// Piecewise-linear wavelength interpolation across Rec.709 primary centroids (450, 535, 615 nm) for smooth broadband
-// spectra (Mie condensate extinction, silicate mineral absorption, and tint/albedo quantities).
-[[nodiscard]] inline SpectralBandSix interpolateRgbToSpectralBandSix(const glm::dvec3& linearRgb) noexcept {
-    constexpr double weightAt495 = (494.62 - 450.0) / 85.0;
-    constexpr double weightAt578 = (578.43 - 535.0) / 80.0;
-    return SpectralBandSix{
+// Piecewise-linear wavelength interpolation across Rec.709 primary anchors (450, 535, 625 nm) for broadband spectra.
+[[nodiscard]] inline SpectralBandEight interpolateRgbToSpectralBandEight(const glm::dvec3& linearRgb) noexcept {
+    constexpr double weightAt484 = (484.0645 - 450.0) / 85.0;
+    constexpr double weightAt525 = (524.6120 - 450.0) / 85.0;
+    constexpr double weightAt558 = (558.1856 - 535.0) / 90.0;
+    constexpr double weightAt592 = (591.8381 - 535.0) / 90.0;
+    return SpectralBandEight{
         .shortWavelengthBands =
             {
                 linearRgb.z,
-                linearRgb.z + (linearRgb.y - linearRgb.z) * weightAt495,
-                linearRgb.y,
+                linearRgb.z,
+                linearRgb.z + (linearRgb.y - linearRgb.z) * weightAt484,
+                linearRgb.z + (linearRgb.y - linearRgb.z) * weightAt525,
             },
         .longWavelengthBands =
             {
-                linearRgb.y + (linearRgb.x - linearRgb.y) * weightAt578,
+                linearRgb.y + (linearRgb.x - linearRgb.y) * weightAt558,
+                linearRgb.y + (linearRgb.x - linearRgb.y) * weightAt592,
                 linearRgb.x,
                 linearRgb.x,
             },
     };
 }
 
-[[nodiscard]] inline glm::dvec3 projectSpectralBandSixRadianceToRgb(const SpectralBandSix& bands) noexcept {
-    const double red = glm::dot(bands.shortWavelengthBands, spectralCieRec709RedShort) +
-                       glm::dot(bands.longWavelengthBands, spectralCieRec709RedLong);
-    const double green = glm::dot(bands.shortWavelengthBands, spectralCieRec709GreenShort) +
-                         glm::dot(bands.longWavelengthBands, spectralCieRec709GreenLong);
-    const double blue = glm::dot(bands.shortWavelengthBands, spectralCieRec709BlueShort) +
-                        glm::dot(bands.longWavelengthBands, spectralCieRec709BlueLong);
-    return glm::max(glm::dvec3{red, green, blue}, glm::dvec3{0.0});
+// Projects 8-band spectral radiance through CIE XYZ -> linear Rec.2020 -> ITU-R BT.2087 linear Rec.709 with
+// constant-luminance gamut-safe compression toward neutral luminance Y when any channel falls below 0.
+[[nodiscard]] inline glm::dvec3 projectSpectralBandEightRadianceToRgb(const SpectralBandEight& bands) noexcept {
+    const double redRec2020 = glm::dot(bands.shortWavelengthBands, spectralCieRec2020RedShort) +
+                              glm::dot(bands.longWavelengthBands, spectralCieRec2020RedLong);
+    const double greenRec2020 = glm::dot(bands.shortWavelengthBands, spectralCieRec2020GreenShort) +
+                                glm::dot(bands.longWavelengthBands, spectralCieRec2020GreenLong);
+    const double blueRec2020 = glm::dot(bands.shortWavelengthBands, spectralCieRec2020BlueShort) +
+                               glm::dot(bands.longWavelengthBands, spectralCieRec2020BlueLong);
+    glm::dvec3 linearRec709{
+        1.6604910 * redRec2020 - 0.5876411 * greenRec2020 - 0.0728499 * blueRec2020,
+        -0.1245505 * redRec2020 + 1.1328999 * greenRec2020 - 0.0083494 * blueRec2020,
+        -0.0181508 * redRec2020 - 0.1005789 * greenRec2020 + 1.1187297 * blueRec2020,
+    };
+    const double luminanceY =
+        std::max(0.0, 0.2126 * linearRec709.x + 0.7152 * linearRec709.y + 0.0722 * linearRec709.z);
+    const double minimumChannel = std::min({linearRec709.x, linearRec709.y, linearRec709.z});
+    if (minimumChannel < 0.0 && luminanceY > 1.0e-12) {
+        const double compressionScale = luminanceY / (luminanceY - minimumChannel);
+        linearRec709 = glm::dvec3{luminanceY} + compressionScale * (linearRec709 - glm::dvec3{luminanceY});
+    }
+    return glm::max(linearRec709, glm::dvec3{0.0});
 }
 
-// Evaluates exact 6-band CIE 1931 direct solar transmittance matching AtmosphericTransmittance.slang.
-// Returns exact (1, 1, 1) when all optical depths are zero.
+[[nodiscard]] inline glm::dvec3 projectSpectralBandEightTransmittanceToRgb(const SpectralBandEight& bands) noexcept {
+    const double red = glm::dot(bands.shortWavelengthBands, spectralPositiveTransmittanceRedShort) +
+                       glm::dot(bands.longWavelengthBands, spectralPositiveTransmittanceRedLong);
+    const double green = glm::dot(bands.shortWavelengthBands, spectralPositiveTransmittanceGreenShort) +
+                         glm::dot(bands.longWavelengthBands, spectralPositiveTransmittanceGreenLong);
+    const double blue = glm::dot(bands.shortWavelengthBands, spectralPositiveTransmittanceBlueShort);
+    return glm::clamp(glm::dvec3{red, green, blue}, glm::dvec3{0.0}, glm::dvec3{1.0});
+}
+
+// Evaluates exact 8-band CIE 1931 -> Rec.2020 -> Rec.709 direct solar transmittance matching
+// AtmosphericTransmittance.slang.
 [[nodiscard]] inline glm::dvec3 evaluateSpectralDirectSolarTransmittanceRgb(
     double rayleighColumn, double mieColumn, double fogOpticalDepth, double rayleighOpticalDepth550Nanometers,
-    const glm::dvec3& physicalMieAndAbsorptionRgb) noexcept {
-    const SpectralBandSix mieAndAbsorption = interpolateRgbToSpectralBandSix(physicalMieAndAbsorptionRgb);
+    const glm::dvec3& physicalMieAndAbsorptionRgb, double stratosphericOzoneColumn = 0.0) noexcept {
+    const SpectralBandEight mieAndAbsorption = interpolateRgbToSpectralBandEight(physicalMieAndAbsorptionRgb);
     const double safeRayleigh = std::max(0.0, rayleighOpticalDepth550Nanometers) * std::max(0.0, rayleighColumn);
     const double safeMie = std::max(0.0, mieColumn);
     const double safeFog = std::max(0.0, fogOpticalDepth);
-    const glm::dvec3 opticalDepthShort =
-        spectralRayleighCrossSectionShort * safeRayleigh + mieAndAbsorption.shortWavelengthBands * safeMie + safeFog;
-    const glm::dvec3 opticalDepthLong =
-        spectralRayleighCrossSectionLong * safeRayleigh + mieAndAbsorption.longWavelengthBands * safeMie + safeFog;
-    const SpectralBandSix transmittance{
-        .shortWavelengthBands =
-            {
-                std::exp(-opticalDepthShort.x),
-                std::exp(-opticalDepthShort.y),
-                std::exp(-opticalDepthShort.z),
-            },
-        .longWavelengthBands =
-            {
-                std::exp(-opticalDepthLong.x),
-                std::exp(-opticalDepthLong.y),
-                std::exp(-opticalDepthLong.z),
-            },
+    const double safeOzone = std::max(0.0, stratosphericOzoneColumn);
+    const glm::dvec4 opticalDepthShort = spectralRayleighCrossSectionShort * safeRayleigh +
+                                         mieAndAbsorption.shortWavelengthBands * safeMie +
+                                         spectralChappuisOzoneOpticalDepthShort * safeOzone + glm::dvec4{safeFog};
+    const glm::dvec4 opticalDepthLong = spectralRayleighCrossSectionLong * safeRayleigh +
+                                        mieAndAbsorption.longWavelengthBands * safeMie +
+                                        spectralChappuisOzoneOpticalDepthLong * safeOzone + glm::dvec4{safeFog};
+    const SpectralBandEight transmittance{
+        .shortWavelengthBands = glm::exp(-opticalDepthShort),
+        .longWavelengthBands = glm::exp(-opticalDepthLong),
     };
-    return glm::clamp(projectSpectralBandSixRadianceToRgb(transmittance), glm::dvec3{0.0}, glm::dvec3{1.0});
+    return glm::clamp(projectSpectralBandEightRadianceToRgb(transmittance), glm::dvec3{0.0}, glm::dvec3{1.0});
 }
 
-// Evaluates D65-relative Planck blackbody spectral radiance across the 6 full-spectrum CIE 1931 bands (444.5..651.8 nm)
-// calibrated to PhysicalCameraExposure.cpp (1.78 linear luminance at 1800 K, strictly 0 at <= 550 K).
-// Stores the 3 short-band values in shortWavelengthBandsOut.xyz and 3 long-band values in longWavelengthBandsOut.xyz.
+// Evaluates D65-relative Planck blackbody radiance across all 8 CIE 1931 bands [380, 740] nm (1.78 linear Y at 1800 K).
 inline void computePlanckBlackbodySpectralBands(double temperatureKelvin, double radiatorScale,
                                                 glm::vec4& shortWavelengthBandsOut,
                                                 glm::vec4& longWavelengthBandsOut) noexcept {
@@ -127,29 +160,25 @@ inline void computePlanckBlackbodySpectralBands(double temperatureKelvin, double
     const double visibilityTaper = normalizedVisibility * normalizedVisibility * (3.0 - 2.0 * normalizedVisibility);
     const double combinedScale = radiatorScale * visibilityTaper;
     const double inverseTemperatureKelvin = 1.0 / temperatureKelvin;
-
-    // CODATA 2018 c_2 / lambda_k [K] precomputed via consteval in .rodata and exact D65-relative 1/(lambda_um^5 *
-    // S_D65) calibration matching 1.78 linear luminance at 1800 K.
-    constexpr std::array<double, 6U> bandD65RelativeScales{
-        6873016.1269, 4072844.3185, 2808944.1147, 2118244.8189, 1681446.8617, 1395730.4727,
+    constexpr std::array<double, spectralBandEightCount> bandD65RelativeScales{
+        10519427.1971, 5939671.1686, 4293197.9261, 3058329.8957, 2362816.2224, 1997306.8375, 1579401.6387, 1240749.3783,
     };
-
-    std::array<float, 6U> bandValues{};
-    for (std::size_t bandIndex = 0U; bandIndex < 6U; ++bandIndex) {
-        const double exponent = spectralBandSixSecondRadiationRatiosKelvin[bandIndex] * inverseTemperatureKelvin;
+    std::array<float, spectralBandEightCount> bandValues{};
+    for (std::size_t bandIndex = 0U; bandIndex < spectralBandEightCount; ++bandIndex) {
+        const double exponent = spectralBandEightSecondRadiationRatiosKelvin[bandIndex] * inverseTemperatureKelvin;
         if (exponent < 80.0) {
             bandValues[bandIndex] =
                 static_cast<float>((bandD65RelativeScales[bandIndex] / (std::exp(exponent) - 1.0)) * combinedScale);
         }
     }
-    shortWavelengthBandsOut = glm::vec4{bandValues[0U], bandValues[1U], bandValues[2U], 0.0f};
-    longWavelengthBandsOut = glm::vec4{bandValues[3U], bandValues[4U], bandValues[5U], 0.0f};
+    shortWavelengthBandsOut = glm::vec4{bandValues[0U], bandValues[1U], bandValues[2U], bandValues[3U]};
+    longWavelengthBandsOut = glm::vec4{bandValues[4U], bandValues[5U], bandValues[6U], bandValues[7U]};
 }
 
 inline constexpr double maximumOzoneColumnDobsonUnits = 3'000.0;
 
-// Chappuis visible ozone absorption optical depth RGB scaled to 300 DU Earth reference (Brasseur & Solomon 2005;
-// Bruneton & Neyret 2008; docs/credits.md). Strictly zero when ozoneColumnDobsonUnits <= 0.
+// Chappuis visible ozone absorption optical depth RGB summary scaled to 300 DU Earth reference (Brasseur & Solomon
+// 2005; Bruneton & Neyret 2008; docs/credits.md). Strictly zero when ozoneColumnDobsonUnits <= 0.
 [[nodiscard]] inline glm::vec3 computeChappuisOzoneAbsorptionOpticalDepthRgb(double ozoneColumnDobsonUnits) noexcept {
     if (!std::isfinite(ozoneColumnDobsonUnits) || !(ozoneColumnDobsonUnits > 0.0)) {
         return glm::vec3{0.0f, 0.0f, 0.0f};

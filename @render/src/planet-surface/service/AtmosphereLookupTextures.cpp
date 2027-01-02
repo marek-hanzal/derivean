@@ -155,7 +155,8 @@ bool AtmosphereLookupTextures::prepareSamplingAndTransmittancePass(SDL_GPUComman
 
     const float maximumDistanceMeters = resolveMaximumAerialFroxelDistanceMeters(surfaceUniforms);
     const glm::vec3 normalizedAfterglowRgb =
-        evaluateNormalizedSunsetAfterglowRgb(surfaceUniforms.atmosphericOptics.rayleighOpticalDepthAndMieAsymmetry.y);
+        evaluateNormalizedSunsetAfterglowRgb(surfaceUniforms.atmosphericOptics.rayleighOpticalDepthAndMieAsymmetry.y,
+                                             surfaceUniforms.atmosphericOptics.stratosphericOzoneAndUpperAtmosphere.x);
     const float valleyHazeObserverNormalizedHeight =
         std::clamp(surfaceUniforms.flashlightConeAndReferenceDistance.w, 0.0f, 32.0f);
     const float valleyHazeObserverDensity = std::exp(-valleyHazeObserverNormalizedHeight);

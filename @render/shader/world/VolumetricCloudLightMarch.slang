@@ -70,7 +70,9 @@ VolumetricCloudLightingContext prepareVolumetricCloudLightingContext(
             midpointPosition, midpointRadiusMeters * midpointRadiusMeters, midpointRayleighDensity, midpointMieDensity,
             context.normalizedMoonDirection, 0.0085, planetRadiusMeters, atmosphereRadiusMeters, safeScaleHeightMeters,
             unpackedOptics.mieScaleHeightRatio, unpackedOptics.physicalRayleigh, unpackedOptics.physicalMieAndAbsorption,
-            true, unpackedOptics.groundFogExtinctionPerMeter, unpackedOptics.groundFogScaleHeightMeters
+            true, unpackedOptics.groundFogExtinctionPerMeter, unpackedOptics.groundFogScaleHeightMeters,
+            unpackedOptics.stratosphericOzoneColumnScale, unpackedOptics.stratosphericOzoneCenterAltitudeMeters,
+            unpackedOptics.stratosphericOzoneHalfWidthMeters
         );
         const half3 lunarBaseTint =
             lerp(half3(0.84h, 0.90h, 1.00h), half3(1.00h, 0.28h, 0.08h), half(saturate(lunarEclipseUmbraWeight)));
@@ -140,14 +142,18 @@ ActiveCloudSpanState buildActiveCloudSpanState(
             exp(-startAltitudeMeters * inverseMieScaleHeight), sunDirectionUnit, solarAngularRadiusRadians,
             planetRadiusMeters, atmosphereRadiusMeters, safeScaleHeightMeters, unpackedOptics.mieScaleHeightRatio,
             unpackedOptics.physicalRayleigh, unpackedOptics.physicalMieAndAbsorption, true,
-            unpackedOptics.groundFogExtinctionPerMeter, unpackedOptics.groundFogScaleHeightMeters
+            unpackedOptics.groundFogExtinctionPerMeter, unpackedOptics.groundFogScaleHeightMeters,
+            unpackedOptics.stratosphericOzoneColumnScale, unpackedOptics.stratosphericOzoneCenterAltitudeMeters,
+            unpackedOptics.stratosphericOzoneHalfWidthMeters
         );
         spanState.endSunlight = solarGain * atmosphericShellSunTransmittance(
             endPosition, endRadiusSquared, exp(-endAltitudeMeters * inverseScaleHeight),
             exp(-endAltitudeMeters * inverseMieScaleHeight), sunDirectionUnit, solarAngularRadiusRadians,
             planetRadiusMeters, atmosphereRadiusMeters, safeScaleHeightMeters, unpackedOptics.mieScaleHeightRatio,
             unpackedOptics.physicalRayleigh, unpackedOptics.physicalMieAndAbsorption, true,
-            unpackedOptics.groundFogExtinctionPerMeter, unpackedOptics.groundFogScaleHeightMeters
+            unpackedOptics.groundFogExtinctionPerMeter, unpackedOptics.groundFogScaleHeightMeters,
+            unpackedOptics.stratosphericOzoneColumnScale, unpackedOptics.stratosphericOzoneCenterAltitudeMeters,
+            unpackedOptics.stratosphericOzoneHalfWidthMeters
         );
     }
     return spanState;

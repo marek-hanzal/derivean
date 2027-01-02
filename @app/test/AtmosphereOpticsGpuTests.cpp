@@ -1,4 +1,4 @@
-// Cohesive headless Metal GPU atmosphere-optics verification suite (2080 lines): validates vacuum invariance, modern
+// Cohesive headless Metal GPU atmosphere-optics verification suite (2131 lines): validates vacuum invariance, modern
 // 1 bar N2 blue Rayleigh sky/limb, daytime starfield washout vs. vacuum/eclipse star visibility, opaque overcast star
 // and solar-disc extinction, 1440x900 daytime cloudy sky GPU frame budget, overhead 3D Perlin-Worley cumulus contrast
 // with zero grain spikes, physical Moon-lit nocturnal volumetric clouds, golden-hour sunset terrain reddening & sky
@@ -430,7 +430,7 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
             // Dense 56-bar mid-distance (~1.5-3.5 km) dark-crust aerial perspective regression probes:
             // under 3-channel (680/550/440 nm) RGB Rayleigh optics, 56-bar CO2/magma-ocean paths aliased into a
             // greenish/olive-teal band (G/R ~ 0.71 on 2405 K magma ocean dark basalt slabs and G/R ~ 1.15-1.30 on
-            // sunlit 56-bar CO2). Full-spectrum 6-band CIE 1931 Rayleigh optics must preserve warm amber/ochre hues.
+            // sunlit 56-bar CO2). Full-spectrum 8-band [380, 740] nm CIE 1931 Rayleigh optics must preserve warm amber/ochre hues.
             // Pair the 2405 K magma probe with foreground incandescent magma cracks (< 400 m) so physical auto-exposure
             // meters the authentic Year-0 magma-ocean range (~-4.3 EV) while rows 103..107 view pure chilled 285 K
             // dark basalt slabs at 1.5-3.5 km distance.
@@ -1213,15 +1213,15 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                 glm::vec4 planckShortBands{};
                 glm::vec4 planckLongBands{};
                 render::world::computePlanckBlackbodySpectralBands(2405.0, 1.0, planckShortBands, planckLongBands);
-                const glm::dvec3 planck2405Projected = render::world::projectSpectralBandSixRadianceToRgb(
-                    {glm::dvec3(planckShortBands), glm::dvec3(planckLongBands)});
+                const glm::dvec3 planck2405Projected = render::world::projectSpectralBandEightRadianceToRgb(
+                    {glm::dvec4(planckShortBands), glm::dvec4(planckLongBands)});
                 const glm::vec3 planck2405Reference = render::world::computePhysicalBlackbodyLinearColor(2405.0);
                 glm::vec4 planck1800ShortBands{};
                 glm::vec4 planck1800LongBands{};
                 render::world::computePlanckBlackbodySpectralBands(1800.0, 1.0, planck1800ShortBands,
                                                                    planck1800LongBands);
-                const glm::dvec3 planck1800Projected = render::world::projectSpectralBandSixRadianceToRgb(
-                    {glm::dvec3(planck1800ShortBands), glm::dvec3(planck1800LongBands)});
+                const glm::dvec3 planck1800Projected = render::world::projectSpectralBandEightRadianceToRgb(
+                    {glm::dvec4(planck1800ShortBands), glm::dvec4(planck1800LongBands)});
                 const double planck1800Luminance =
                     render::world::computeRec709LinearLuminance(glm::vec3(planck1800Projected));
                 glm::vec4 coldShortBands{};
@@ -2052,6 +2052,63 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                     presentLevelOzoneOptics.multiScatterTintAndSurfaceSunTransmittance.w <
                         ozoneFreeReferenceOptics.multiScatterTintAndSurfaceSunTransmittance.w;
 
+                // Issue #715: 8-band [380, 740] nm D65 white identity, stratospheric Chappuis ozone slant integral,
+                // and live GPU 1-bar Earth blue-hour (-2 deg solar elevation) ozone deepening check (300 DU vs 0 DU).
+                const glm::dvec3 spectralD65Identity =
+                    render::world::projectSpectralBandEightRadianceToRgb({glm::dvec4{1.0}, glm::dvec4{1.0}});
+                const double ozoneZenithColumn = render::world::evaluateStratosphericOzoneSlantColumn(
+                    0.0, 1.0, 6'371'000.0, 12.0 * 8400.0, 25'000.0, 15'000.0);
+                const double ozoneHorizonColumn = render::world::evaluateStratosphericOzoneSlantColumn(
+                    0.0, 0.0, 6'371'000.0, 12.0 * 8400.0, 25'000.0, 15'000.0);
+                const double ozoneTwilightStratosphereColumn = render::world::evaluateStratosphericOzoneSlantColumn(
+                    25'000.0, -0.01745, 6'371'000.0, 12.0 * 8400.0, 25'000.0, 15'000.0);
+                auto earthOneBarOzoneState = buildSyntheticAtmosphereState(0.79, 0.0004, 0.0, 0.0, 288.0, 0.0);
+                earthOneBarOzoneState.atmosphericOxygenMassKilograms =
+                    earthReferenceOxygenPartialPressurePascals *
+                    (earthReferenceSurfaceAreaSquareMeters / earthReferenceSurfaceGravityMetersPerSecondSquared);
+                refreshDerivedAtmosphereState(earthOneBarOzoneState, earthReferenceSurfaceGravityMetersPerSecondSquared,
+                                              earthReferenceSurfaceAreaSquareMeters, 288.0, 0.10);
+                auto earthOneBarNoOzoneState = earthOneBarOzoneState;
+                earthOneBarNoOzoneState.ozoneColumnDobsonUnits = 0.0;
+                auto clearOzoneBlueHourOptics = render::world::computeAtmosphericOpticalUniformsFromPlanet(
+                    earthOneBarOzoneState, earthReferenceSurfaceGravityMetersPerSecondSquared, 288.0);
+                clearOzoneBlueHourOptics.cloudDeckAltitudeCoverageAndExtinction.z = 0.0f;
+                clearOzoneBlueHourOptics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry.z = 0.0f;
+                auto clearNoOzoneBlueHourOptics = render::world::computeAtmosphericOpticalUniformsFromPlanet(
+                    earthOneBarNoOzoneState, earthReferenceSurfaceGravityMetersPerSecondSquared, 288.0);
+                clearNoOzoneBlueHourOptics.cloudDeckAltitudeCoverageAndExtinction.z = 0.0f;
+                clearNoOzoneBlueHourOptics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry.z = 0.0f;
+                const auto blueHourSunLayout =
+                    buildRealisticSpaceSkyLayoutWithSun(glm::normalize(glm::dvec3{0.99939, -0.03490, 0.0}), false);
+                const auto blueHourZenithExplorer = makeTestSurfaceExplorer(true, 20.0, 0.0, 1.05);
+                const auto blueHourWithOzoneFrame = renderSurfaceSkyWithAtmosphere(
+                    headless, surfaceRenderer, skyTextures, blueHourZenithExplorer, relief, blueHourSunLayout,
+                    earthOneBarOzoneState, clearOzoneBlueHourOptics);
+                const auto blueHourWithoutOzoneFrame = renderSurfaceSkyWithAtmosphere(
+                    headless, surfaceRenderer, skyTextures, blueHourZenithExplorer, relief, blueHourSunLayout,
+                    earthOneBarNoOzoneState, clearNoOzoneBlueHourOptics);
+                bool spectralEightBandBlueHourClean = false;
+                if (blueHourWithOzoneFrame && blueHourWithoutOzoneFrame) {
+                    const auto ozonePatch = measureSurfacePatchColor(*blueHourWithOzoneFrame, 100, 40, 120, 80);
+                    const auto noOzonePatch = measureSurfacePatchColor(*blueHourWithoutOzoneFrame, 100, 40, 120, 80);
+                    const double ozoneBlueOverRed = ozonePatch.meanBlue / std::max(ozonePatch.meanRed, 1.0);
+                    const double noOzoneBlueOverRed = noOzonePatch.meanBlue / std::max(noOzonePatch.meanRed, 1.0);
+                    spectralEightBandBlueHourClean =
+                        std::abs(spectralD65Identity.x - 1.0) < 1.0e-5 &&
+                        std::abs(spectralD65Identity.y - 1.0) < 1.0e-5 &&
+                        std::abs(spectralD65Identity.z - 1.0) < 1.0e-5 && std::abs(ozoneZenithColumn - 1.0) < 1.0e-3 &&
+                        ozoneHorizonColumn > 10.0 && ozoneTwilightStratosphereColumn > 25.0 &&
+                        ozonePatch.meanBlue > 4.5 && ozoneBlueOverRed > 1.85 &&
+                        ozoneBlueOverRed > noOzoneBlueOverRed * 1.20;
+                    std::printf("[atmosphere-optics] spectral-8band-blue-hour d65=(%.6f,%.6f,%.6f) "
+                                "ozoneCol=(zenith=%.4f hor=%.2f strat=%.2f) "
+                                "blueHour300DU=(%.1f,%.1f,%.1f B/R=%.2f) blueHour0DU=(%.1f,%.1f,%.1f B/R=%.2f)\n",
+                                spectralD65Identity.x, spectralD65Identity.y, spectralD65Identity.z, ozoneZenithColumn,
+                                ozoneHorizonColumn, ozoneTwilightStratosphereColumn, ozonePatch.meanRed,
+                                ozonePatch.meanGreen, ozonePatch.meanBlue, ozoneBlueOverRed, noOzonePatch.meanRed,
+                                noOzonePatch.meanGreen, noOzonePatch.meanBlue, noOzoneBlueOverRed);
+                }
+
                 passed = coldWorldsZeroThermalRadiance && vacuumExactDark && modernBlueSky &&
                          eclipseDarkensDaytimeSky && particleFreeCarbonDioxideHonest && hadeanLuminousThickSky &&
                          magmaOceanWarmUnderglow && silicateWarmCondensateSky && orbitalLimbVisible &&
@@ -2059,7 +2116,8 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                          shadowBoundaryAerialPerspectiveLit && sunsetTerrainAndSkyStratified &&
                          cloudEdgeZeroHaloAndMistHarmony && spectralDenseAtmosphereRegressionClean &&
                          mountainHorizonCloudsSeamless && cloudAntiTilingDecorrelated &&
-                         halfResolutionSkyUpsamplingClean && froxelSubViewportAligned && chappuisOzoneOpticsActive;
+                         halfResolutionSkyUpsamplingClean && froxelSubViewportAligned && chappuisOzoneOpticsActive &&
+                         spectralEightBandBlueHourClean;
             }
         }
         globeBuffers.release();

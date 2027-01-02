@@ -1,20 +1,18 @@
 // Cohesive depth-safe 3D Snell refraction, zero-double-fog pre-aerial-perspective seabed radiance recovery,
-// data-driven two-way Beer-Lambert spectral absorption, air-fluid entry Fresnel transmission, and Gordon et al.
-// (1988) / Morel & Prieur (1977) fluid-column volume backscatter for Pass 2 translucent fluids (278 lines).
-// References: Pope & Fry (1997); Morel & Prieur (1977); Gordon et al. (1988); Mobley (1994);
-// Dietrich & Whiting (1989) (docs/credits.md).
+// data-driven 8-band [380, 740] nm Beer-Lambert spectral absorption, air-fluid entry Fresnel transmission, and
+// Gordon et al. (1988) / Morel (1974) / Mobley (1994) fluid-column volume backscatter for Pass 2 translucent fluids (269 lines).
+// References: Pope & Fry (1997); Morel (1974); Smith & Baker (1981); Gordon et al. (1988); Mobley (1994);
+// Lee, Carder & Arnone (2002); Dietrich & Whiting (1989) (docs/credits.md).
 #pragma once
 
+#include "world/SpectralWaterOptics.slang"
 #include "world/SurfaceWaterDepthBounds.slang"
 
 static const float defaultAirToFluidRefractiveIndexRatio = 1.0 / 1.333;
 static const float maximumRefractionProbeMeters = 12.0;
 static const float minimumRefractedDepthMarginMeters = 0.02;
 // Fallback visible spectral absorption (m^-1) used strictly when vertex data omits spectral absorption.
-static const float3 defaultDielectricFluidAbsorptionPerMeter = float3(0.340, 0.0434, 0.00635);
-// Gordon et al. (1988) backscattering coefficients (m^-1) evaluated uniformly with per-fluid absorption: b_b/(a+b_b).
-static const float3 shallowShelfBackscatterPerMeter = float3(0.00291, 0.00209, 0.00046);
-static const float3 deepBasinBackscatterPerMeter = float3(0.00075, 0.00046, 0.00017);
+static const float3 defaultDielectricFluidAbsorptionPerMeter = referenceDielectricFluidAbsorptionRgb;
 static const float3 fallbackSeabedAlbedoRgb = float3(0.055, 0.058, 0.052);
 
 struct WaterRefractionResult {
@@ -228,7 +226,7 @@ WaterRefractionResult evaluateWaterRefractionAndVolumeRadiance(
         lerp(1.0, lerp(0.84, 1.18, saturate(bendOuterThalwegFactor)), clampedChannelFlowWeight);
     const float turbidityLoad = saturate(estuaryPlumeTurbidity + 0.30 * confluenceShearFactor);
     const float3 safeAbsorptionPerMeter = max(absorptionCoefficientPerMeter, float3(1.0e-4, 1.0e-4, 1.0e-4));
-    const float3 effectiveAbsorptionPerMeter = safeAbsorptionPerMeter * (bendAbsorptionScale + 0.42 * turbidityLoad);
+    const float absorptionScaleMultiplier = bendAbsorptionScale + 0.42 * turbidityLoad;
 
     const float resolvedOpticalDepthMeters =
         lerp(submergedDepthMeters, max(submergedDepthMeters, opticalDepthHintMeters), abyssalClampDepthWeight);
@@ -240,27 +238,20 @@ WaterRefractionResult evaluateWaterRefractionAndVolumeRadiance(
     const float downwardLightPathMeters =
         lerp(celestialDownwardPathMeters, resolvedViewPathMeters, saturate(flashlightDominanceWeight));
     const float totalOpticalPathMeters = min(resolvedViewPathMeters + downwardLightPathMeters, 2.0e4);
-    const float3 twoWayTransmittance = exp(-effectiveAbsorptionPerMeter * totalOpticalPathMeters);
-
     const float volumeScatterDepthMeters = max(resolvedOpticalDepthMeters, max(opticalDepthHintMeters, 0.0));
-    const float depthTransition = 1.0 - exp(-volumeScatterDepthMeters / 35.0);
-    // Unified Gordon et al. (1988) radiative-transfer volume reflectance b_b / (a + b_b) driven directly by the
-    // fluid's spectral absorption and suspended-sediment turbidity (zero refracted/unrefracted floor mixing!).
-    const float3 clearBackscatterPerMeter =
-        lerp(shallowShelfBackscatterPerMeter, deepBasinBackscatterPerMeter, depthTransition);
-    const float3 particulateBackscatterPerMeter =
-        float3(0.042, 0.040, 0.028) * turbidityLoad + float3(0.006, 0.006, 0.006) * clampedChannelFlowWeight;
-    const float3 totalBackscatterPerMeter = clearBackscatterPerMeter + particulateBackscatterPerMeter;
-    const float3 volumeScatterAlbedoRgb =
-        totalBackscatterPerMeter / max(safeAbsorptionPerMeter + totalBackscatterPerMeter, float3(1.0e-4, 1.0e-4, 1.0e-4));
-    const float3 volumeScatterRadianceRgb = volumeScatterAlbedoRgb * transmittedSubsurfaceIrradianceRgb;
+    const SpectralFluidColumnOptics spectralColumnOptics = evaluateSpectralFluidColumnOptics(
+        safeAbsorptionPerMeter, absorptionScaleMultiplier, totalOpticalPathMeters, volumeScatterDepthMeters,
+        turbidityLoad, clampedChannelFlowWeight);
+    const float3 twoWayTransmittance = spectralColumnOptics.twoWayTransmittanceRgb;
+    const float3 volumeScatterRadianceRgb =
+        spectralColumnOptics.volumeScatterAlbedoRgb * transmittedSubsurfaceIrradianceRgb;
     const float3 resolvedSeabedRadianceRgb = lerp(seabedLinearRadianceRgb, volumeScatterRadianceRgb, abyssalClampDepthWeight);
 
     float3 underwaterRadianceRgb = twoWayTransmittance * resolvedSeabedRadianceRgb +
                                    (float3(1.0, 1.0, 1.0) - twoWayTransmittance) * volumeScatterRadianceRgb;
     if (passTwoToPassOneHandoff > 1.0e-4) {
-        const float3 analyticTransmittance =
-            exp(-effectiveAbsorptionPerMeter * min(2.0 * volumeScatterDepthMeters, 2.0e4));
+        const float3 analyticTransmittance = evaluateSpectralFluidTransmittanceRgb(
+            safeAbsorptionPerMeter * absorptionScaleMultiplier, min(2.0 * volumeScatterDepthMeters, 2.0e4));
         const float3 rawAnalyticSeabedRgb = hasUnrefractedSolidSeabedSample
             ? (unrefractedSeabedLinearRadianceRgb * surfaceEntryTransmission)
             : (fallbackSeabedAlbedoRgb * transmittedSubsurfaceIrradianceRgb);

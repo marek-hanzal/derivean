@@ -5,6 +5,7 @@
 
 #include "gpu-fluid/GpuFluidFlowMap.slang"
 #include "planet-surface/SurfaceNoisePrimitives.slang"
+#include "world/SpectralWaterOptics.slang"
 
 static const float3 fluidKoepkeWhitecapFoamAlbedoRgb = float3(0.53, 0.56, 0.58);
 
@@ -151,7 +152,8 @@ float3 evaluateWaveCrestSubsurfaceRadiance(
     const float grazingCrestTransmission =
         (grazingCrestComplement > 1.0e-5 ? pow(grazingCrestComplement, 2.2) : 0.0) *
         saturate(dot(fluidNormalUnit, sunDirectionUnit) * 0.5 + 0.5);
-    const float3 thinCrestSpectralTransmission = exp(-absorptionCoefficientPerMeter * 1.45);
+    const float3 thinCrestSpectralTransmission =
+        evaluateSpectralFluidTransmittanceRgb(absorptionCoefficientPerMeter, 1.45);
     const float scatterMask = crestElevationWeight * depthSupport * (1.0 - iceCoverFraction);
     const float3 solarCrestGlow =
         directSolarIrradianceOverPiRgb * (0.24 * forwardScatterLobe + 0.09 * grazingCrestTransmission);
