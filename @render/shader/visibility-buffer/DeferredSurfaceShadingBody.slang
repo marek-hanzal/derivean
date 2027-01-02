@@ -1,13 +1,15 @@
-// Cohesive Fullscreen Deferred Surface Shading Body (272 lines; shared across Clay, FastFroxel, and FullAnalytical
+// Cohesive Fullscreen Deferred Surface Shading Body (281 lines; shared across Clay, FastFroxel, and FullAnalytical
 // PSOs to keep lighting, exposure, and aerial perspective bit-consistent across visibility channels).
-// Evaluates PBR, triplanar microstructure, weathering, capillary wetness, Virtual Shadow Maps + clipmap/SDF/contact
-// shadows, Visibility Bitmask AO & 1-bounce micro-bounce, bent-normal sky ambient, clipmap bounce, and froxel aerial
+// Evaluates Sparse Virtual Terrain Texturing (1 fetch/atlas on cache hit) with seamless analytic PBR fallback,
+// Virtual Shadow Maps + clipmap/SDF/contact shadows, Visibility Bitmask AO & 1-bounce micro-bounce, bent-normal sky
+// ambient, clipmap bounce, and froxel aerial
 // perspective EXACTLY ONCE per visible opaque pixel and exports reversed-Z depth.
 #pragma once
 
 #include "contact-shadows/ContactShadowsCommon.slang"
 #include "procedural-pbr-cache/ProceduralPbrCacheTypes.slang"
 #include "sparse-sdf/SparseSdfSharedTypes.slang"
+#include "virtual-terrain-texturing/VirtualTerrainTexturingShared.slang"
 #ifdef DERIVEAN_DEFERRED_CLAY_ONLY
 #include "planet-surface/SurfaceDielectricShading.slang"
 #else
@@ -20,19 +22,23 @@ ConstantBuffer<PlanetSurfaceUniforms> uniforms : register(b0, space3);
 ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms : register(b1, space3);
 ConstantBuffer<ProceduralPbrCacheUniforms> proceduralPbrCacheUniforms : register(b2, space3);
 ConstantBuffer<VirtualShadowMapUniforms> virtualShadowMapUniforms : register(b3, space3);
-ByteAddressBuffer visibilityDepthBuffer : register(t14, space2);
-ByteAddressBuffer resolvedSurfaceBuffer : register(t15, space2);
-ByteAddressBuffer sparseSdfGridStateBuffer : register(t16, space2);
-ByteAddressBuffer virtualShadowPageTableBuffer : register(t17, space2);
+ByteAddressBuffer visibilityDepthBuffer : register(t16, space2);
+ByteAddressBuffer resolvedSurfaceBuffer : register(t17, space2);
+ByteAddressBuffer sparseSdfGridStateBuffer : register(t18, space2);
+ByteAddressBuffer virtualShadowPageTableBuffer : register(t19, space2);
+ByteAddressBuffer virtualTerrainStateBuffer : register(t20, space2);
+ByteAddressBuffer virtualTerrainPageTableBuffer : register(t21, space2);
 #else
 [[vk::binding(0, 3)]] ConstantBuffer<PlanetSurfaceUniforms> uniforms;
 [[vk::binding(1, 3)]] ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms;
 [[vk::binding(2, 3)]] ConstantBuffer<ProceduralPbrCacheUniforms> proceduralPbrCacheUniforms;
 [[vk::binding(3, 3)]] ConstantBuffer<VirtualShadowMapUniforms> virtualShadowMapUniforms;
-[[vk::binding(14, 2)]] StructuredBuffer<uint> visibilityDepthBuffer;
-[[vk::binding(15, 2)]] StructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer;
-[[vk::binding(16, 2)]] StructuredBuffer<SparseSdfGridUniforms> sparseSdfGridStateBuffer;
-[[vk::binding(17, 2)]] StructuredBuffer<uint> virtualShadowPageTableBuffer;
+[[vk::binding(16, 2)]] StructuredBuffer<uint> visibilityDepthBuffer;
+[[vk::binding(17, 2)]] StructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer;
+[[vk::binding(18, 2)]] StructuredBuffer<SparseSdfGridUniforms> sparseSdfGridStateBuffer;
+[[vk::binding(19, 2)]] StructuredBuffer<uint> virtualShadowPageTableBuffer;
+[[vk::binding(20, 2)]] StructuredBuffer<VirtualTerrainTexturingUniforms> virtualTerrainStateBuffer;
+[[vk::binding(21, 2)]] StructuredBuffer<uint> virtualTerrainPageTableBuffer;
 #endif
 
 #ifndef DERIVEAN_DEFERRED_FAST_FROXEL_ONLY
@@ -48,9 +54,12 @@ ByteAddressBuffer virtualShadowPageTableBuffer : register(t17, space2);
 [[vk::binding(10, 2)]] Sampler2D virtualShadowPhysicalAtlasTexture : register(t10, space2) : register(s10, space2);
 [[vk::binding(11, 2)]] Sampler2D contactShadowBentNormalTexture : register(t11, space2) : register(s11, space2);
 [[vk::binding(12, 2)]] Sampler2D visibilityBitmaskOcclusionTexture : register(t12, space2) : register(s12, space2);
-[[vk::binding(13, 2)]] Texture3D<uint> sparseSdfIndirectionClipmap : register(t13, space2);
+[[vk::binding(13, 2)]] Sampler2D virtualTerrainAlbedoRoughnessAtlasTexture : register(t13, space2) : register(s13, space2);
+[[vk::binding(14, 2)]] Sampler2D virtualTerrainNormalDetailAtlasTexture : register(t14, space2) : register(s14, space2);
+[[vk::binding(15, 2)]] Texture3D<uint> sparseSdfIndirectionClipmap : register(t15, space2);
 
 #ifndef DERIVEAN_DEFERRED_CLAY_ONLY
+#define DERIVEAN_DEFERRED_VIRTUAL_TERRAIN_TEXTURING 1
 #include "visibility-buffer/DeferredTerrainMatterShading.slang"
 #endif
 

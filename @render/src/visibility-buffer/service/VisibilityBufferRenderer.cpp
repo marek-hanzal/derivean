@@ -1,4 +1,4 @@
-// Cohesive RAII GPU service (287 lines): owns portable 32-bit Visibility Buffer targets, shared Reversed-Z Hi-Z
+// Cohesive RAII GPU service (299 lines): owns portable 32-bit Visibility Buffer targets, shared Reversed-Z Hi-Z
 // occlusion pyramid, analytical compute resolve dispatch, and deferred fullscreen shading.
 #include "visibility-buffer/service/VisibilityBufferRenderer.hpp"
 
@@ -244,11 +244,11 @@ void VisibilityBufferRenderer::recordDeferredSurfaceShadingDraw(
     }
     const auto started = std::chrono::steady_clock::now();
     SDL_BindGPUGraphicsPipeline(renderPass, pipeline);
-    detail::bindDeferredShadingSamplers(renderPass, bindings.surfaceClipmap, bindings.volumetricCloudNoise,
-                                        bindings.atmosphereLookupTextures, bindings.sparseSignedDistanceRenderer,
-                                        bindings.proceduralPbrTextureCache, bindings.virtualShadowMapRenderer,
-                                        bindings.contactShadowsRenderer, bindings.visibilityBitmaskOcclusionRenderer,
-                                        fallbackTextures_, linearClampSampler_, nearestClampSampler_);
+    detail::bindDeferredShadingSamplers(
+        renderPass, bindings.surfaceClipmap, bindings.volumetricCloudNoise, bindings.atmosphereLookupTextures,
+        bindings.sparseSignedDistanceRenderer, bindings.proceduralPbrTextureCache, bindings.virtualShadowMapRenderer,
+        bindings.contactShadowsRenderer, bindings.visibilityBitmaskOcclusionRenderer,
+        bindings.virtualTerrainTexturingRenderer, fallbackTextures_, linearClampSampler_, nearestClampSampler_);
     SDL_GPUBuffer* sparseSdfGridStateBuffer =
         (bindings.sparseSignedDistanceRenderer != nullptr &&
          bindings.sparseSignedDistanceRenderer->isActiveForCurrentFrame() &&
@@ -260,10 +260,21 @@ void VisibilityBufferRenderer::recordDeferredSurfaceShadingDraw(
          bindings.virtualShadowMapRenderer->virtualPageTableBuffer() != nullptr)
             ? bindings.virtualShadowMapRenderer->virtualPageTableBuffer()
             : fallbackTextures_.fallbackVirtualShadowPageTableBuffer;
-    const std::array<SDL_GPUBuffer*, 4U> fragmentStorageBuffers{resources_.visibilityDepthBuffer,
-                                                                resources_.resolvedSurfaceBuffer,
-                                                                sparseSdfGridStateBuffer, virtualShadowPageTableBuffer};
-    SDL_BindGPUFragmentStorageBuffers(renderPass, 0U, fragmentStorageBuffers.data(), 4U);
+    const bool virtualTerrainActive = bindings.virtualTerrainTexturingRenderer != nullptr &&
+                                      bindings.virtualTerrainTexturingRenderer->isActiveForCurrentFrame() &&
+                                      bindings.virtualTerrainTexturingRenderer->stateStorageBuffer() != nullptr &&
+                                      bindings.virtualTerrainTexturingRenderer->virtualPageTableBuffer() != nullptr;
+    SDL_GPUBuffer* virtualTerrainStateBuffer = virtualTerrainActive
+                                                   ? bindings.virtualTerrainTexturingRenderer->stateStorageBuffer()
+                                                   : fallbackTextures_.fallbackVirtualTerrainStateBuffer;
+    SDL_GPUBuffer* virtualTerrainPageTableBuffer =
+        virtualTerrainActive ? bindings.virtualTerrainTexturingRenderer->virtualPageTableBuffer()
+                             : fallbackTextures_.fallbackVirtualTerrainPageTableBuffer;
+    const std::array<SDL_GPUBuffer*, 6U> fragmentStorageBuffers{
+        resources_.visibilityDepthBuffer, resources_.resolvedSurfaceBuffer, sparseSdfGridStateBuffer,
+        virtualShadowPageTableBuffer,     virtualTerrainStateBuffer,        virtualTerrainPageTableBuffer,
+    };
+    SDL_BindGPUFragmentStorageBuffers(renderPass, 0U, fragmentStorageBuffers.data(), 6U);
 
     const world::AtmosphereLookupSamplingUniforms resolvedLookup = bindings.atmosphereLookupUniforms != nullptr
                                                                        ? *bindings.atmosphereLookupUniforms

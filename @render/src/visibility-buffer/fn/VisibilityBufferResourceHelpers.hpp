@@ -1,4 +1,4 @@
-// Cohesive Visibility Buffer GPU resource & fallback allocator (272 lines): owns fallback textures/buffers and
+// Cohesive Visibility Buffer GPU resource & fallback allocator (304 lines): owns fallback textures/buffers and
 // resize-safe allocation/release for payload, hardware depth, merged uint depth, resolved surface, and surfel buffers.
 #pragma once
 
@@ -6,6 +6,7 @@
 #include "device/fn/GpuStorageBufferHelpers.hpp"
 #include "filmic-post-process/constant/FilmicPostProcessSettings.hpp"
 #include "sparse-sdf/schema/SparseSdfGridUniforms.hpp"
+#include "virtual-terrain-texturing/schema/VirtualTerrainTexturingUniforms.hpp"
 #include "visibility-buffer/constant/VisibilityBufferConstants.hpp"
 #include "visibility-buffer/schema/VisibilityBufferResources.hpp"
 #include "visibility-buffer/schema/VisibilityDrawRecord.hpp"
@@ -26,6 +27,8 @@ struct VisibilityFallbackTextures {
     SDL_GPUTexture* fallbackShadowDepthTexture2d = nullptr;
     SDL_GPUBuffer* fallbackSparseSdfGridStateBuffer = nullptr;
     SDL_GPUBuffer* fallbackVirtualShadowPageTableBuffer = nullptr;
+    SDL_GPUBuffer* fallbackVirtualTerrainStateBuffer = nullptr;
+    SDL_GPUBuffer* fallbackVirtualTerrainPageTableBuffer = nullptr;
     SDL_GPUTransferBuffer* fallbackUploadTransferBuffer = nullptr;
     bool initialized = false;
     bool pendingInitialization = false;
@@ -75,9 +78,19 @@ struct VisibilityFallbackTextures {
             .props = 0U,
         };
         fallbackVirtualShadowPageTableBuffer = SDL_CreateGPUBuffer(device, &shadowPageTableDescription);
+        const SDL_GPUBufferCreateInfo terrainStateDescription{
+            .usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
+            .size = static_cast<std::uint32_t>(sizeof(virtualTerrainTexturing::VirtualTerrainTexturingUniforms)),
+            .props = 0U,
+        };
+        fallbackVirtualTerrainStateBuffer = SDL_CreateGPUBuffer(device, &terrainStateDescription);
+        fallbackVirtualTerrainPageTableBuffer = SDL_CreateGPUBuffer(device, &shadowPageTableDescription);
+        const std::uint32_t fallbackUploadSize =
+            static_cast<std::uint32_t>(std::max(sizeof(terrain::sparseSdf::SparseSdfGridUniforms),
+                                                sizeof(virtualTerrainTexturing::VirtualTerrainTexturingUniforms)));
         const SDL_GPUTransferBufferCreateInfo uploadTransferDescription{
             .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
-            .size = static_cast<std::uint32_t>(sizeof(terrain::sparseSdf::SparseSdfGridUniforms)),
+            .size = fallbackUploadSize,
             .props = 0U,
         };
         fallbackUploadTransferBuffer = SDL_CreateGPUTransferBuffer(device, &uploadTransferDescription);
@@ -85,6 +98,7 @@ struct VisibilityFallbackTextures {
         return fallbackColorTexture2d != nullptr && fallbackTexture2dArray != nullptr && fallbackTexture3d != nullptr &&
                fallbackShadowDepthTexture2d != nullptr && fallbackIndirectionTexture3d != nullptr &&
                fallbackSparseSdfGridStateBuffer != nullptr && fallbackVirtualShadowPageTableBuffer != nullptr &&
+               fallbackVirtualTerrainStateBuffer != nullptr && fallbackVirtualTerrainPageTableBuffer != nullptr &&
                fallbackUploadTransferBuffer != nullptr;
     }
 
@@ -110,17 +124,27 @@ struct VisibilityFallbackTextures {
             return false;
         }
         if (void* mapped = SDL_MapGPUTransferBuffer(device, fallbackUploadTransferBuffer, true); mapped != nullptr) {
-            const terrain::sparseSdf::SparseSdfGridUniforms inactiveUniforms{};
-            std::memcpy(mapped, &inactiveUniforms, sizeof(inactiveUniforms));
+            const std::size_t uploadByteCount =
+                std::max(sizeof(terrain::sparseSdf::SparseSdfGridUniforms),
+                         sizeof(virtualTerrainTexturing::VirtualTerrainTexturingUniforms));
+            std::memset(mapped, 0, uploadByteCount);
             SDL_UnmapGPUTransferBuffer(device, fallbackUploadTransferBuffer);
             if (SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer); copyPass != nullptr) {
                 const SDL_GPUTransferBufferLocation sourceLocation{fallbackUploadTransferBuffer, 0U};
-                const SDL_GPUBufferRegion destinationRegion{fallbackSparseSdfGridStateBuffer, 0U,
-                                                            static_cast<std::uint32_t>(sizeof(inactiveUniforms))};
+                const SDL_GPUBufferRegion destinationRegion{
+                    fallbackSparseSdfGridStateBuffer, 0U,
+                    static_cast<std::uint32_t>(sizeof(terrain::sparseSdf::SparseSdfGridUniforms))};
                 SDL_UploadToGPUBuffer(copyPass, &sourceLocation, &destinationRegion, false);
                 const SDL_GPUBufferRegion pageTableRegion{fallbackVirtualShadowPageTableBuffer, 0U,
                                                           static_cast<std::uint32_t>(sizeof(std::uint32_t))};
                 SDL_UploadToGPUBuffer(copyPass, &sourceLocation, &pageTableRegion, false);
+                const SDL_GPUBufferRegion terrainStateRegion{
+                    fallbackVirtualTerrainStateBuffer, 0U,
+                    static_cast<std::uint32_t>(sizeof(virtualTerrainTexturing::VirtualTerrainTexturingUniforms))};
+                SDL_UploadToGPUBuffer(copyPass, &sourceLocation, &terrainStateRegion, false);
+                const SDL_GPUBufferRegion terrainPageTableRegion{fallbackVirtualTerrainPageTableBuffer, 0U,
+                                                                 static_cast<std::uint32_t>(sizeof(std::uint32_t))};
+                SDL_UploadToGPUBuffer(copyPass, &sourceLocation, &terrainPageTableRegion, false);
                 SDL_EndGPUCopyPass(copyPass);
             } else {
                 return false;
@@ -145,12 +169,20 @@ struct VisibilityFallbackTextures {
             if (fallbackVirtualShadowPageTableBuffer != nullptr) {
                 SDL_ReleaseGPUBuffer(device, fallbackVirtualShadowPageTableBuffer);
             }
+            if (fallbackVirtualTerrainStateBuffer != nullptr) {
+                SDL_ReleaseGPUBuffer(device, fallbackVirtualTerrainStateBuffer);
+            }
+            if (fallbackVirtualTerrainPageTableBuffer != nullptr) {
+                SDL_ReleaseGPUBuffer(device, fallbackVirtualTerrainPageTableBuffer);
+            }
             if (fallbackUploadTransferBuffer != nullptr) {
                 SDL_ReleaseGPUTransferBuffer(device, fallbackUploadTransferBuffer);
             }
         }
         fallbackSparseSdfGridStateBuffer = nullptr;
         fallbackVirtualShadowPageTableBuffer = nullptr;
+        fallbackVirtualTerrainStateBuffer = nullptr;
+        fallbackVirtualTerrainPageTableBuffer = nullptr;
         fallbackUploadTransferBuffer = nullptr;
         initialized = pendingInitialization = false;
     }

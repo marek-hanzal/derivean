@@ -32,6 +32,7 @@ bool verifyHorizonPanoramaGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyPerformanceBenchmarkGate(render::device::GraphicsDevice& graphicsDevice);
 bool verifyPlanetTourVerifierContracts(render::device::GraphicsDevice& graphicsDevice);
 bool verifyVirtualShadowMapsGpu(render::device::GraphicsDevice& graphicsDevice);
+bool verifyVirtualTerrainTexturingGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyFilmicPostProcessGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyTemporalSuperResolutionGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyPipelineCacheAndPrewarmGpu(render::device::GraphicsDevice& graphicsDevice);

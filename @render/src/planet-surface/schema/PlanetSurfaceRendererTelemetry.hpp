@@ -1,6 +1,7 @@
 #pragma once
 
 #include "temporal-super-resolution/schema/TemporalSuperResolutionTelemetry.hpp"
+#include "virtual-terrain-texturing/schema/VirtualTerrainTexturingTelemetry.hpp"
 
 #include <cstdint>
 
@@ -21,6 +22,7 @@ struct PlanetSurfaceRendererTelemetry {
     double visibilityBitmaskOcclusionPassMilliseconds = 0.0;
     bool visibilityBitmaskOcclusionEnabled = false;
     temporalSuperResolution::TemporalSuperResolutionTelemetry temporalSuperResolution{};
+    virtualTerrainTexturing::VirtualTerrainTexturingTelemetry virtualTerrainTexturing{};
 };
 
 } // namespace derivean::render::world

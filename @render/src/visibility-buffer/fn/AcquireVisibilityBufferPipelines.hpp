@@ -70,9 +70,9 @@ struct VisibilityBufferPipelineSet {
     const device::ShaderLoadSpecification fragmentSpecification{
         .resourcePath = fragmentResourcePath,
         .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
-        .samplerCount = 13U,
+        .samplerCount = 15U,
         .storageTextureCount = 1U,
-        .storageBufferCount = 4U,
+        .storageBufferCount = 6U,
         .uniformBufferCount = fragmentUniformBufferCount,
     };
     return world::acquireSurfaceDepthGraphicsPipeline(graphicsDevice, cacheIdentifier, colorTargetFormat,

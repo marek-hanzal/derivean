@@ -61,6 +61,10 @@ namespace virtualShadowMaps {
 class VirtualShadowMapRenderer;
 }
 
+namespace virtualTerrainTexturing {
+class VirtualTerrainTexturingRenderer;
+}
+
 namespace visibilityBitmaskOcclusion {
 class VisibilityBitmaskOcclusionRenderer;
 }
@@ -111,6 +115,7 @@ struct PlanetSurfacePassInputs {
     const VolumetricPlumeRenderer* volumetricPlumeRenderer = nullptr;
     visibilityBuffer::VisibilityBufferRenderer* visibilityBufferRenderer = nullptr;
     virtualShadowMaps::VirtualShadowMapRenderer* virtualShadowMapRenderer = nullptr;
+    virtualTerrainTexturing::VirtualTerrainTexturingRenderer* virtualTerrainTexturingRenderer = nullptr;
     contactShadows::ContactShadowsRenderer* contactShadowsRenderer = nullptr;
     visibilityBitmaskOcclusion::VisibilityBitmaskOcclusionRenderer* visibilityBitmaskOcclusionRenderer = nullptr;
     temporalSuperResolution::TemporalSuperResolutionPass* temporalSuperResolutionPass = nullptr;

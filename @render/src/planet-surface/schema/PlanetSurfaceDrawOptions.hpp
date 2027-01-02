@@ -60,6 +60,8 @@ struct PlanetSurfaceDrawOptions {
     bool enableScreenSpaceContactShadows = true;
     // Enables EGSR 2023 Visibility Bitmask Ambient Occlusion & 1-Bounce Screen-Space Indirect Micro-Bounce.
     bool enableVisibilityBitmaskOcclusion = true;
+    // Enables Sparse Virtual Terrain Texturing (SVT) paged physical texture cache (falls back to analytic when false).
+    bool enableVirtualTerrainTexturing = true;
     // Selects the AgX display look baked into the 32x32x32 filmic lookup texture.
     filmicPostProcess::AgxLookPreset agxLookPreset = filmicPostProcess::AgxLookPreset::Punchy;
     // Temporal Super-Resolution (TSR), Dynamic Resolution Scaling (60-100%), and live FPS governor configuration.

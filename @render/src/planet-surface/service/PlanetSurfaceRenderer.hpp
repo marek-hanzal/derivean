@@ -1,4 +1,4 @@
-// Cohesive RAII orchestrator header (413 lines): owns all planetary surface sub-renderers (sky, horizon panorama,
+// Cohesive RAII orchestrator header (434 lines): owns all planetary surface sub-renderers (sky, horizon panorama,
 // clipmap, Visibility Buffer, Virtual Shadow Maps, Band A Sparse SDF, PBR cache, adaptive terrain, meshlets, fluid,
 // surfels, contact shadows, visibility bitmask AO, TSR/DRS, GPU-driven telemetry, and filmic post-processing).
 #pragma once
@@ -31,6 +31,7 @@
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "temporal-super-resolution/service/TemporalSuperResolutionPass.hpp"
 #include "virtual-shadow-maps/service/VirtualShadowMapRenderer.hpp"
+#include "virtual-terrain-texturing/service/VirtualTerrainTexturingRenderer.hpp"
 #include "visibility-bitmask-occlusion/service/VisibilityBitmaskOcclusionRenderer.hpp"
 #include "visibility-buffer/service/VisibilityBufferRenderer.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -79,6 +80,7 @@ class PlanetSurfaceRenderer {
         liveMesoSurfaceTilePool_.pollCompletedReadbacks();
         sparseSignedDistanceRenderer_.pollCompletedReadbacks();
         virtualShadowMapRenderer_.pollCompletedReadbacks();
+        virtualTerrainTexturingRenderer_.pollCompletedReadbacks();
         horizonPanoramaRenderer_.pollCompletedReadbacks();
     }
 
@@ -124,6 +126,19 @@ class PlanetSurfaceRenderer {
 
     void invalidateVirtualShadowWorldRegion(const glm::vec3& centerAnchorMeters, float radiusMeters) noexcept {
         virtualShadowMapRenderer_.invalidateWorldRegion(centerAnchorMeters, radiusMeters);
+    }
+
+    [[nodiscard]] const virtualTerrainTexturing::VirtualTerrainTexturingRenderer& virtualTerrainTexturingRenderer()
+        const noexcept {
+        return virtualTerrainTexturingRenderer_;
+    }
+
+    [[nodiscard]] virtualTerrainTexturing::VirtualTerrainTexturingRenderer& virtualTerrainTexturingRenderer() noexcept {
+        return virtualTerrainTexturingRenderer_;
+    }
+
+    void invalidateVirtualTerrainWorldRegion(const glm::vec3& centerAnchorMeters, float radiusMeters) noexcept {
+        virtualTerrainTexturingRenderer_.invalidateWorldRegion(centerAnchorMeters, radiusMeters);
     }
 
     [[nodiscard]] const sparseSdf::SparseSignedDistanceRenderer& sparseSignedDistanceRenderer() const noexcept {
@@ -240,6 +255,9 @@ class PlanetSurfaceRenderer {
             .temporalSuperResolution = surfaceResourcesInitialized_
                                            ? temporalSuperResolutionPass_.telemetry()
                                            : temporalSuperResolution::TemporalSuperResolutionTelemetry{},
+            .virtualTerrainTexturing = surfaceResourcesInitialized_
+                                           ? virtualTerrainTexturingRenderer_.telemetry()
+                                           : virtualTerrainTexturing::VirtualTerrainTexturingTelemetry{},
         };
     }
 
@@ -314,6 +332,7 @@ class PlanetSurfaceRenderer {
             .oceanWaveFieldBytes = oceanWaveFieldTextures_.allocatedGpuBytes(),
             .dynamicSurfaceVoxelsBytes = dynamicVoxelRenderer_.allocatedGpuBytes(),
             .virtualShadowMapsBytes = virtualShadowMapRenderer_.allocatedGpuBytes(),
+            .virtualTerrainTexturingBytes = virtualTerrainTexturingRenderer_.allocatedGpuBytes(),
         };
     }
 
@@ -370,7 +389,8 @@ class PlanetSurfaceRenderer {
                 sparseSignedDistanceRenderer_.hasPendingProgressiveClipmapRings() ||
                 sparseSignedDistanceRenderer_.hasPendingCollisionReadback() ||
                 proceduralPbrTextureCache_.hasPendingProgressiveBakes() ||
-                horizonPanoramaRenderer_.hasPendingProgressiveSlices());
+                horizonPanoramaRenderer_.hasPendingProgressiveSlices() ||
+                virtualTerrainTexturingRenderer_.hasPendingProgressivePages());
     }
 
   private:
@@ -389,6 +409,7 @@ class PlanetSurfaceRenderer {
     temporalSuperResolution::TemporalSuperResolutionPass temporalSuperResolutionPass_{};
     visibilityBuffer::VisibilityBufferRenderer visibilityBufferRenderer_{};
     virtualShadowMaps::VirtualShadowMapRenderer virtualShadowMapRenderer_{};
+    virtualTerrainTexturing::VirtualTerrainTexturingRenderer virtualTerrainTexturingRenderer_{};
     terrain::meso_evolution::LiveMesoSurfaceTilePool liveMesoSurfaceTilePool_{};
     sparseSdf::SparseSignedDistanceRenderer sparseSignedDistanceRenderer_{};
     adaptiveTerrain::AdaptiveTerrainRenderer adaptiveTerrainRenderer_{};

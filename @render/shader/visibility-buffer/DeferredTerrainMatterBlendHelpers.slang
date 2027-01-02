@@ -11,20 +11,12 @@ float evaluateOpticalRowBedrockIndicator(SurfaceMatterOpticalRow opticalRow) {
                                 max(opticalRow.granularClastAffinity, opticalRow.organicCoverAffinity)));
 }
 
-// Projects chart-space height gradients into world-space perturbed normals with grazing-view & raking-sun Toksvig AA.
-void applyGrazingAntialiasedNormalPerturbation(
-    float3 combinedChartHeightGradient, float3 eastTangentUnit, float3 radialUpUnit, float3 southTangentUnit,
-    float3 surfaceNormalUnit, float3 viewDirectionUnit, float3 sunDirectionUnit, float wetNormalFlattening,
+// Applies grazing-view & raking-sun Toksvig normal antialiasing to a pre-projected world tangent slope gradient.
+void applyGrazingAntialiasedTangentGradientPerturbation(
+    float3 rawTangentGradient, float3 surfaceNormalUnit, float3 viewDirectionUnit, float3 sunDirectionUnit,
     float isotropicFootprintMeters, out float3 perturbedNormalUnitOut, out float grazingNormalVarianceOut
 ) {
-    const float3 worldHeightGradient =
-        combinedChartHeightGradient.x * eastTangentUnit +
-        combinedChartHeightGradient.y * radialUpUnit +
-        combinedChartHeightGradient.z * southTangentUnit;
-    const float3 rawTangentGradient =
-        (worldHeightGradient - surfaceNormalUnit * dot(worldHeightGradient, surfaceNormalUnit)) * wetNormalFlattening;
     const float rawTangentMagnitude = length(rawTangentGradient);
-
     const float viewCosineMagnitude = abs(dot(surfaceNormalUnit, viewDirectionUnit));
     const float solarCosinePositive = saturate(dot(surfaceNormalUnit, sunDirectionUnit));
     const float grazingViewRetention = smoothstep(0.06, 0.42, viewCosineMagnitude);
@@ -51,11 +43,29 @@ void applyGrazingAntialiasedNormalPerturbation(
     perturbedNormalUnitOut = perturbedNormalUnit;
 }
 
+// Projects chart-space height gradients into world-space perturbed normals with grazing-view & raking-sun Toksvig AA.
+void applyGrazingAntialiasedNormalPerturbation(
+    float3 combinedChartHeightGradient, float3 eastTangentUnit, float3 radialUpUnit, float3 southTangentUnit,
+    float3 surfaceNormalUnit, float3 viewDirectionUnit, float3 sunDirectionUnit, float wetNormalFlattening,
+    float isotropicFootprintMeters, out float3 perturbedNormalUnitOut, out float grazingNormalVarianceOut
+) {
+    const float3 worldHeightGradient =
+        combinedChartHeightGradient.x * eastTangentUnit +
+        combinedChartHeightGradient.y * radialUpUnit +
+        combinedChartHeightGradient.z * southTangentUnit;
+    const float3 rawTangentGradient =
+        (worldHeightGradient - surfaceNormalUnit * dot(worldHeightGradient, surfaceNormalUnit)) * wetNormalFlattening;
+    applyGrazingAntialiasedTangentGradientPerturbation(
+        rawTangentGradient, surfaceNormalUnit, viewDirectionUnit, sunDirectionUnit, isotropicFootprintMeters,
+        perturbedNormalUnitOut, grazingNormalVarianceOut);
+}
+
 // Evaluates and height-blends a cached secondary procedural PBR material layer onto the active primary state
 // uniformly across all 28 matter classes (zero per-material branches).
 void blendCachedProceduralSecondaryMatterSample(
-    uint clampedPrimaryClass, uint clampedSecondaryClass, float secondaryMatterBlend,
-    float4 primarySlotMetadata, float4 primaryOpticsMetadata, float4 primaryTintMetadata,
+    ProceduralPbrCacheUniforms cacheUniforms, Sampler2DArray albedoHeightArray,
+    Sampler2DArray normalRoughnessOcclusionArray, uint clampedPrimaryClass, uint clampedSecondaryClass,
+    float secondaryMatterBlend, float4 primarySlotMetadata, float4 primaryOpticsMetadata, float4 primaryTintMetadata,
     SurfaceMatterOpticalRow primaryOpticalRow, SurfaceMatterOpticalRow secondaryOpticalRow,
     float3 inputLinearAlbedoRgb, float inputRoughness, float3 materialCoordinatesMeters,
     float stratigraphicHeightMeters, float stratigraphicDipExposure, float3 surfaceNormalChartUnit,
@@ -68,23 +78,20 @@ void blendCachedProceduralSecondaryMatterSample(
     inout float crystalSparkleStrengthInOut, inout float recipeBaseRoughnessInOut,
     inout float snowIceCoverInOut, inout float bedrockWeightInOut, inout float resolvedMetallicInOut
 ) {
-    const float4 secondarySlotMetadata = proceduralPbrCacheUniforms.matterClassSlotAndScale[clampedSecondaryClass];
+    const float4 secondarySlotMetadata = cacheUniforms.matterClassSlotAndScale[clampedSecondaryClass];
     if (secondaryMatterBlend <= 0.035 || clampedSecondaryClass == clampedPrimaryClass || secondarySlotMetadata.x < 0.0) {
         return;
     }
-    const float4 secondaryOpticsMetadata =
-        proceduralPbrCacheUniforms.matterClassOpticalModulation[clampedSecondaryClass];
-    const float4 secondaryTintMetadata =
-        proceduralPbrCacheUniforms.matterClassMineralogyReferenceTint[clampedSecondaryClass];
-    const float4 secondarySamplingControls =
-        proceduralPbrCacheUniforms.matterClassSamplingControls[clampedSecondaryClass];
+    const float4 secondaryOpticsMetadata = cacheUniforms.matterClassOpticalModulation[clampedSecondaryClass];
+    const float4 secondaryTintMetadata = cacheUniforms.matterClassMineralogyReferenceTint[clampedSecondaryClass];
+    const float4 secondarySamplingControls = cacheUniforms.matterClassSamplingControls[clampedSecondaryClass];
     const bool useSecondaryStochasticTiling = (secondaryMatterBlend >= 0.25 && secondaryMatterBlend <= 0.75);
     const TriplanarProceduralPbrSample secondarySample = sampleCachedProceduralPbrTriplanar(
-        proceduralPbrAlbedoHeightArray, proceduralPbrNormalRoughnessOcclusionArray, secondarySlotMetadata.x,
-        secondarySlotMetadata.y, secondarySlotMetadata.w, secondaryOpticsMetadata.x, secondaryTintMetadata.rgb,
-        secondarySamplingControls, materialCoordinatesMeters, stratigraphicHeightMeters, stratigraphicDipExposure,
-        surfaceNormalChartUnit, horizontalFootprintMeters, verticalFootprintMeters, isotropicFootprintMeters,
-        grazingAnisotropyScale, useSecondaryStochasticTiling);
+        albedoHeightArray, normalRoughnessOcclusionArray, secondarySlotMetadata.x, secondarySlotMetadata.y,
+        secondarySlotMetadata.w, secondaryOpticsMetadata.x, secondaryTintMetadata.rgb, secondarySamplingControls,
+        materialCoordinatesMeters, stratigraphicHeightMeters, stratigraphicDipExposure, surfaceNormalChartUnit,
+        horizontalFootprintMeters, verticalFootprintMeters, isotropicFootprintMeters, grazingAnisotropyScale,
+        useSecondaryStochasticTiling);
     const float heightBlendContrast = lerp(primaryOpticsMetadata.y, secondaryOpticsMetadata.y, 0.5);
     const float secondaryWeight = computeHeightBlendSecondaryWeight(
         primaryMicroHeight, secondarySample.microHeight, secondaryMatterBlend, heightBlendContrast,

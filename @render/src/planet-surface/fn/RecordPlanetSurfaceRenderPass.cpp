@@ -1,4 +1,4 @@
-// Cohesive pass-recording unit (486 lines): sequences TSR/DRS frame planning, HDR target preparation, sky/atmosphere
+// Cohesive pass-recording unit (507 lines): sequences TSR/DRS frame planning, HDR target preparation, sky/atmosphere
 // lookup updates, horizon panorama slice updates, internal-resolution visibility/Hi-Z passes, Virtual Shadow Maps,
 // contact shadows/bent normals, Visibility Bitmask AO + micro-bounce, deferred shading, sky, horizon panorama
 // composite, translucent fluid, volumetric plumes, native-resolution TSR resolve + RCAS sharpening, and filmic
@@ -26,6 +26,7 @@
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
 #include "temporal-super-resolution/service/TemporalSuperResolutionPass.hpp"
 #include "virtual-shadow-maps/service/VirtualShadowMapRenderer.hpp"
+#include "virtual-terrain-texturing/service/VirtualTerrainTexturingRenderer.hpp"
 #include "visibility-bitmask-occlusion/service/VisibilityBitmaskOcclusionRenderer.hpp"
 #include "visibility-buffer/fn/BuildVisibilityCameraFrameUniforms.hpp"
 #include "visibility-buffer/service/VisibilityBufferRenderer.hpp"
@@ -307,6 +308,25 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         }
     }
 
+    if (inputs.virtualTerrainTexturingRenderer != nullptr) {
+        if (options.enableVirtualTerrainTexturing && !options.clayGeometryMode && visibilityResolved &&
+            hasOpaqueTerrain && inputs.visibilityBufferRenderer != nullptr &&
+            inputs.sparseSignedDistanceRenderer != nullptr && inputs.proceduralPbrTextureCache != nullptr) {
+            const SurfaceFrameIdentity currentFrameIdentity =
+                inputs.sparseSignedDistanceRenderer->activeFrameIdentity();
+            if (!inputs.virtualTerrainTexturingRenderer->prepareAndRecordPasses(
+                    inputs.commandBuffer, cameraFrameUniforms, unjitteredSurfaceUniforms, currentFrameIdentity,
+                    inputs.relief, inputs.visibilityBufferRenderer->visibilityDepthBuffer(),
+                    inputs.visibilityBufferRenderer->resources().resolvedSurfaceBuffer,
+                    *inputs.sparseSignedDistanceRenderer, inputs.liveMesoTilePoolBindings,
+                    *inputs.proceduralPbrTextureCache, options.allowProgressiveChunkStreaming)) {
+                return false;
+            }
+        } else {
+            inputs.virtualTerrainTexturingRenderer->resetFrameInactive();
+        }
+    }
+
     bool contactShadowsActive = false;
     if (visibilityResolved && inputs.visibilityBufferRenderer != nullptr && inputs.contactShadowsRenderer != nullptr &&
         options.enableScreenSpaceContactShadows) {
@@ -403,6 +423,7 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
                 .contactShadowsRenderer = contactShadowsActive ? inputs.contactShadowsRenderer : nullptr,
                 .visibilityBitmaskOcclusionRenderer =
                     visibilityBitmaskOcclusionActive ? inputs.visibilityBitmaskOcclusionRenderer : nullptr,
+                .virtualTerrainTexturingRenderer = inputs.virtualTerrainTexturingRenderer,
             },
             useLinearHdrPipeline, useFastFroxelPipeline);
     }

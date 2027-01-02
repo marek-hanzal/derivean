@@ -49,6 +49,7 @@ constexpr GpuContractSuite suites[]{
     {"performance-benchmark-gate", "performanceBenchmarkGate", runDeviceContract<verifyPerformanceBenchmarkGate>},
     {"planet-tour-verifier", "planetTourVerifier", runDeviceContract<verifyPlanetTourVerifierContracts>},
     {"virtual-shadow-maps", "virtualShadowMaps", runDeviceContract<verifyVirtualShadowMapsGpu>},
+    {"virtual-terrain-texturing", "virtualTerrainTexturing", runDeviceContract<verifyVirtualTerrainTexturingGpu>},
     {"filmic-post-process", "filmicPostProcess", runDeviceContract<verifyFilmicPostProcessGpu>},
     {"temporal-super-resolution", "temporalSuperResolution", runDeviceContract<verifyTemporalSuperResolutionGpu>},
     {"pipeline-cache-prewarm", "pipelineCachePrewarm", runDeviceContract<verifyPipelineCacheAndPrewarmGpu>},

@@ -39,6 +39,10 @@ namespace virtualShadowMaps {
 class VirtualShadowMapRenderer;
 } // namespace virtualShadowMaps
 
+namespace virtualTerrainTexturing {
+class VirtualTerrainTexturingRenderer;
+} // namespace virtualTerrainTexturing
+
 namespace visibilityBitmaskOcclusion {
 class VisibilityBitmaskOcclusionRenderer;
 } // namespace visibilityBitmaskOcclusion
@@ -62,6 +66,7 @@ struct DeferredSurfaceShadingBindings {
     const virtualShadowMaps::VirtualShadowMapRenderer* virtualShadowMapRenderer = nullptr;
     const contactShadows::ContactShadowsRenderer* contactShadowsRenderer = nullptr;
     const visibilityBitmaskOcclusion::VisibilityBitmaskOcclusionRenderer* visibilityBitmaskOcclusionRenderer = nullptr;
+    const virtualTerrainTexturing::VirtualTerrainTexturingRenderer* virtualTerrainTexturingRenderer = nullptr;
 };
 
 // RAII owner for the portable Unified Visibility Buffer (R32G32_UINT payload + D32_FLOAT hardware depth +

@@ -7,6 +7,7 @@
 #include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
 #include "virtual-shadow-maps/service/VirtualShadowMapRenderer.hpp"
+#include "virtual-terrain-texturing/service/VirtualTerrainTexturingRenderer.hpp"
 #include "visibility-bitmask-occlusion/service/VisibilityBitmaskOcclusionRenderer.hpp"
 #include "visibility-buffer/constant/VisibilityBufferConstants.hpp"
 #include "visibility-buffer/fn/AcquireVisibilityBufferPipelines.hpp"
@@ -34,6 +35,7 @@ inline void bindDeferredShadingSamplers(
     const virtualShadowMaps::VirtualShadowMapRenderer* virtualShadowMapRenderer,
     const contactShadows::ContactShadowsRenderer* contactShadowsRenderer,
     const visibilityBitmaskOcclusion::VisibilityBitmaskOcclusionRenderer* visibilityBitmaskOcclusionRenderer,
+    const virtualTerrainTexturing::VirtualTerrainTexturingRenderer* virtualTerrainTexturingRenderer,
     const VisibilityFallbackTextures& fallbacks, SDL_GPUSampler* linearClampSampler,
     SDL_GPUSampler* nearestClampSampler) noexcept {
     if (surfaceClipmap != nullptr) {
@@ -87,12 +89,24 @@ inline void bindDeferredShadingSamplers(
                                                          visibilityBitmaskOcclusionRenderer->outputTexture() != nullptr)
                                                             ? visibilityBitmaskOcclusionRenderer->outputTexture()
                                                             : fallbacks.fallbackColorTexture2d;
-    const std::array<SDL_GPUTextureSamplerBinding, 3U> shadowContactAndOcclusionBindings{{
+    const bool virtualTerrainReady = virtualTerrainTexturingRenderer != nullptr &&
+                                     virtualTerrainTexturingRenderer->isActiveForCurrentFrame() &&
+                                     virtualTerrainTexturingRenderer->albedoRoughnessAtlasTexture() != nullptr &&
+                                     virtualTerrainTexturingRenderer->normalDetailAtlasTexture() != nullptr;
+    SDL_GPUTexture* virtualTerrainAlbedoRoughnessAtlas =
+        virtualTerrainReady ? virtualTerrainTexturingRenderer->albedoRoughnessAtlasTexture()
+                            : fallbacks.fallbackColorTexture2d;
+    SDL_GPUTexture* virtualTerrainNormalDetailAtlas = virtualTerrainReady
+                                                          ? virtualTerrainTexturingRenderer->normalDetailAtlasTexture()
+                                                          : fallbacks.fallbackColorTexture2d;
+    const std::array<SDL_GPUTextureSamplerBinding, 5U> shadowContactOcclusionAndVirtualTerrainBindings{{
         {virtualShadowAtlasTexture, nearestClampSampler},
         {contactShadowTexture, linearClampSampler},
         {visibilityBitmaskOcclusionTexture, linearClampSampler},
+        {virtualTerrainAlbedoRoughnessAtlas, linearClampSampler},
+        {virtualTerrainNormalDetailAtlas, linearClampSampler},
     }};
-    SDL_BindGPUFragmentSamplers(renderPass, 10U, shadowContactAndOcclusionBindings.data(), 3U);
+    SDL_BindGPUFragmentSamplers(renderPass, 10U, shadowContactOcclusionAndVirtualTerrainBindings.data(), 5U);
     const bool hasSparseSdfIndirection = sparseSignedDistanceRenderer != nullptr &&
                                          sparseSignedDistanceRenderer->isActiveForCurrentFrame() &&
                                          sparseSignedDistanceRenderer->indirectionClipmapTexture() != nullptr;

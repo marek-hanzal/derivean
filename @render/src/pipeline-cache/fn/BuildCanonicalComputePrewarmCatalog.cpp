@@ -1,3 +1,5 @@
+// Cohesive canonical compute pipeline pre-warm catalog (266 lines): single declarative table enumerating all 67
+// @render and @terrain compute pipelines so background startup pre-warming eliminates first-frame stutter completely.
 #include "pipeline-cache/fn/BuildCanonicalComputePrewarmCatalog.hpp"
 
 #include "contact-shadows/constant/ContactShadowsConstants.hpp"
@@ -11,6 +13,8 @@
 #include "surface-clipmap/fn/DispatchSurfaceClipmapBake.hpp"
 #include "temporal-super-resolution/constant/TemporalSuperResolutionConstants.hpp"
 #include "virtual-shadow-maps/constant/VirtualShadowMapConstants.hpp"
+#include "virtual-terrain-texturing/constant/VirtualTerrainTexturingConstants.hpp"
+#include "visibility-bitmask-occlusion/constant/VisibilityBitmaskOcclusionConstants.hpp"
 #include "visibility-buffer/constant/VisibilityBufferConstants.hpp"
 
 #include <array>
@@ -47,11 +51,17 @@ constexpr std::uint32_t shadowPrepareGroupSize = virtualShadowMaps::virtualShado
 constexpr std::uint32_t shadowMarkGroupSize = virtualShadowMaps::virtualShadowMarkThreadGroupSize;
 constexpr std::uint32_t shadowAllocateGroupSize = virtualShadowMaps::virtualShadowAllocateThreadGroupSize;
 constexpr std::uint32_t shadowCullGroupSize = virtualShadowMaps::virtualShadowCullThreadGroupSize;
+constexpr std::uint32_t terrainPrepareGroupSize = virtualTerrainTexturing::virtualTerrainPrepareThreadGroupSize;
+constexpr std::uint32_t terrainMarkGroupSize = virtualTerrainTexturing::virtualTerrainMarkThreadGroupSize;
+constexpr std::uint32_t terrainAllocateGroupSize = virtualTerrainTexturing::virtualTerrainAllocateThreadGroupSize;
+constexpr std::uint32_t terrainBakeGroupSize = virtualTerrainTexturing::virtualTerrainBakeThreadGroupSize;
+constexpr std::uint32_t visibilityBitmaskGroupSize =
+    visibilityBitmaskOcclusion::visibilityBitmaskComputeThreadGroupSize;
 
-// Canonical table of all @render and @terrain compute pipelines (61 unique shaders).
+// Canonical table of all @render and @terrain compute pipelines (67 unique shaders).
 // Fields: {resourcePath, readOnlyStorageBuffers, readWriteStorageBuffers, readOnlyStorageTextures,
 // readWriteStorageTextures, uniformBuffers, threadCountX, threadCountY, threadCountZ, samplers}.
-constexpr std::array<ComputePrewarmRow, 61U> canonicalComputePrewarmTable{{
+constexpr std::array<ComputePrewarmRow, 67U> canonicalComputePrewarmTable{{
     // Tier 0: Space Sky & Filmic Post-Process (menu / orbital / shared).
     {{"shader/space-sky/BakeComputedMilkyWay.comp", 0U, 0U, 0U, 1U, 0U, 8U, 8U, 1U, 0U}, false, 0U},
     {{"shader/filmic-post-process/BuildLuminanceHistogram.comp", 0U, 1U, 0U, 0U, 1U, luminanceHistogramGroupSize,
@@ -122,6 +132,22 @@ constexpr std::array<ComputePrewarmRow, 61U> canonicalComputePrewarmTable{{
       shadowCullGroupSize, 1U, 1U, 0U},
      false,
      1U},
+    {{"shader/virtual-terrain-texturing/PrepareVirtualTerrainPages.comp", 0U, 4U, 0U, 0U, 1U, terrainPrepareGroupSize,
+      1U, 1U, 0U},
+     false,
+     1U},
+    {{"shader/virtual-terrain-texturing/MarkVirtualTerrainPages.comp", 2U, 1U, 0U, 0U, 3U, terrainMarkGroupSize,
+      terrainMarkGroupSize, 1U, 0U},
+     false,
+     1U},
+    {{"shader/virtual-terrain-texturing/AllocateVirtualTerrainPages.comp", 0U, 5U, 0U, 0U, 1U, terrainAllocateGroupSize,
+      1U, 1U, 0U},
+     false,
+     1U},
+    {{"shader/virtual-terrain-texturing/BakeVirtualTerrainPages.comp", 4U, 0U, 0U, 2U, 4U, terrainBakeGroupSize,
+      terrainBakeGroupSize, 1U, 6U},
+     false,
+     1U},
     {{"shader/planet-surface/BakeSurfaceClipmapTerrain.comp", 1U, 0U, 0U, 2U, 2U, surfaceClipmapGroupSize,
       surfaceClipmapGroupSize, 1U, 0U},
      false,
@@ -154,6 +180,14 @@ constexpr std::array<ComputePrewarmRow, 61U> canonicalComputePrewarmTable{{
      2U},
     {{"shader/contact-shadows/ComputeContactShadowsAndBentNormals.comp", 2U, 0U, 0U, 1U, 2U, contactShadowGroupSize,
       contactShadowGroupSize, 1U, 0U},
+     false,
+     2U},
+    {{"shader/visibility-bitmask-occlusion/ComputeVisibilityBitmaskOcclusion.comp", 2U, 0U, 0U, 1U, 2U,
+      visibilityBitmaskGroupSize, visibilityBitmaskGroupSize, 1U, 2U},
+     false,
+     2U},
+    {{"shader/visibility-bitmask-occlusion/FilterVisibilityBitmaskOcclusion.comp", 1U, 0U, 0U, 1U, 2U,
+      visibilityBitmaskGroupSize, visibilityBitmaskGroupSize, 1U, 1U},
      false,
      2U},
     {{"shader/temporal-super-resolution/GenerateTemporalSuperResolutionMotionVectors.comp", 0U, 0U, 0U, 1U, 1U,
