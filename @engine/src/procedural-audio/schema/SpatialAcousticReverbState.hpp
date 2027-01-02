@@ -20,6 +20,12 @@ struct SpatialAcousticReverbState {
     std::vector<float> preDelayRightLine;
     std::uint32_t preDelayWriteIndex = 0U;
 
+    // Two-stage stereo Schroeder (1962) unity-gain allpass input diffusers removing early FDN metallic flutter.
+    std::array<std::vector<float>, 2U> leftDiffuserLines{};
+    std::array<std::vector<float>, 2U> rightDiffuserLines{};
+    std::array<std::uint32_t, 2U> leftDiffuserIndices{};
+    std::array<std::uint32_t, 2U> rightDiffuserIndices{};
+
     std::array<std::vector<float>, feedbackDelayNetworkChannelCount> feedbackDelayLines{};
     std::array<std::uint32_t, feedbackDelayNetworkChannelCount> feedbackWriteIndices{};
     std::array<float, feedbackDelayNetworkChannelCount> channelDampingStates{};

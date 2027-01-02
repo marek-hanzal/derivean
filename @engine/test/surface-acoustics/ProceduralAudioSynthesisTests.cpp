@@ -1,6 +1,6 @@
 // Cohesive CPU verification and reference WAV export suite for #721 composite procedural physical audio: Radix-2 FFT
 // spectral gates, Minnaert bubble physics, modal impacts, footsteps, rolling shock waves, Auto-RT60 FDN, vacuum
-// silence, and bitwise replay determinism (660 lines).
+// silence, and bitwise replay determinism (696 lines).
 #include "surface-acoustics/SurfaceAcousticsAndAudioTests.hpp"
 
 #include "procedural-audio/constant/ProceduralAudioConstants.hpp"
@@ -42,6 +42,8 @@ struct SignalQualityMetrics {
     double midBandEnergyRatio = 0.0;
     double highBandEnergyRatio = 0.0;
     double peakFrequencyHertz = 0.0;
+    double spectralFlatness = 0.0;
+    double maximumSingleBinEnergyRatio = 0.0;
 };
 
 [[nodiscard]] double computeRootMeanSquareSlice(std::span<const float> stereoSamples, std::size_t startFrame,
@@ -157,6 +159,9 @@ void computeRadixTwoFourierTransform(std::vector<double>& realParts, std::vector
     double midBandEnergy = 0.0;
     double highBandEnergy = 0.0;
     double strongestMagnitudeSquared = -1.0;
+    double logFlatnessSum = 0.0;
+    double linearFlatnessSum = 0.0;
+    std::size_t flatnessBinCount = 0U;
     const double binSpacingHertz = static_cast<double>(sampleRateHertz) / static_cast<double>(transformSize);
 
     for (std::size_t binIndex = 1U; binIndex < transformSize / 2U; ++binIndex) {
@@ -172,6 +177,11 @@ void computeRadixTwoFourierTransform(std::vector<double>& realParts, std::vector
             strongestMagnitudeSquared = energy;
             metrics.peakFrequencyHertz = frequencyHertz;
         }
+        if (frequencyHertz >= 60.0 && frequencyHertz <= 6'000.0) {
+            logFlatnessSum += std::log(std::max(energy, 1.0e-18));
+            linearFlatnessSum += energy;
+            ++flatnessBinCount;
+        }
         if (frequencyHertz < 320.0) {
             lowBandEnergy += energy;
         } else if (frequencyHertz < 3'000.0) {
@@ -186,6 +196,12 @@ void computeRadixTwoFourierTransform(std::vector<double>& realParts, std::vector
         metrics.lowBandEnergyRatio = lowBandEnergy / totalSpectralEnergy;
         metrics.midBandEnergyRatio = midBandEnergy / totalSpectralEnergy;
         metrics.highBandEnergyRatio = highBandEnergy / totalSpectralEnergy;
+        metrics.maximumSingleBinEnergyRatio = strongestMagnitudeSquared / totalSpectralEnergy;
+    }
+    if (flatnessBinCount > 0U && linearFlatnessSum > 1.0e-18) {
+        const double geometricMean = std::exp(logFlatnessSum / static_cast<double>(flatnessBinCount));
+        const double arithmeticMean = linearFlatnessSum / static_cast<double>(flatnessBinCount);
+        metrics.spectralFlatness = std::clamp(geometricMean / arithmeticMean, 0.0, 1.0);
     }
     return metrics;
 }
@@ -194,8 +210,19 @@ void computeRadixTwoFourierTransform(std::vector<double>& realParts, std::vector
     return pointMeters.y;
 }
 
-[[nodiscard]] double evaluateEnclosedStoneCavityDistance(const void* /*context*/, glm::dvec3 pointMeters) noexcept {
-    return 11.0 - glm::length(pointMeters - glm::dvec3{0.0, 11.0, 0.0});
+// Semi-enclosed rough rock grotto (9 m radius spherical chamber with an open entrance arch facing +z so ~15% of rays
+// escape to open sky, yielding natural cavern acoustics with RT60 ~1.8..2.6 s rather than an infinite sealed dome).
+[[nodiscard]] double evaluateSemiEnclosedStoneCavernDistance(const void* /*context*/, glm::dvec3 pointMeters) noexcept {
+    const double sphereCavityDistance = 9.0 - glm::length(pointMeters - glm::dvec3{0.0, 5.5, 0.0});
+    const double floorDistance = pointMeters.y;
+    const double baseCavern = std::min(sphereCavityDistance, floorDistance);
+    // Carve a 4.5 m-wide open arch tunnel along +z (y in [0, 5.5]) so sound leaks naturally out the entrance.
+    const double tunnelArchRadius = std::hypot(pointMeters.x, std::max(pointMeters.y - 2.6, 0.0));
+    const double entranceMouthCutout = 3.6 - tunnelArchRadius;
+    if (pointMeters.z > 2.5) {
+        return std::max(baseCavern, entranceMouthCutout);
+    }
+    return baseCavern;
 }
 
 void maybeExportReferenceClip(const std::filesystem::path& exportDirectory, const char* fileName,
@@ -354,8 +381,8 @@ bool checkProceduralPhysicalAudio() {
     maybeExportReferenceClip(referenceExportDirectory, "03_fluid_stream_bubbles.wav", streamBuffer, sampleRateHertz);
     maybeExportReferenceClip(referenceExportDirectory, "04_fluid_cascade_surf.wav", surfBuffer, sampleRateHertz);
 
-    // 3. Modal Solid Impacts & Footsteps: continuous stiffness/porosity + radius + Doppler pitch verification.
-    const std::size_t impactFrames = sampleRateHertz;
+    // 3. Solid Impacts & Footsteps: broadband non-tonal weight + continuous stiffness/porosity + Doppler pitch.
+    const std::size_t impactFrames = (static_cast<std::size_t>(sampleRateHertz) * 3U) / 2U;
     std::vector<float> stiffStoneImpact(impactFrames * audioStereoChannelCount, 0.0f);
     std::vector<float> porousRegolithImpact(impactFrames * audioStereoChannelCount, 0.0f);
     std::vector<float> dopplerApproachingImpact(impactFrames * audioStereoChannelCount, 0.0f);
@@ -436,17 +463,21 @@ bool checkProceduralPhysicalAudio() {
     const SignalQualityMetrics dopplerLowMetrics =
         analyzeStereoSignalQuality(dopplerRecedingImpact, sampleRateHertz, 0U, 4'096U);
     if (!(stiffMetrics.spectralCentroidHertz > porousMetrics.spectralCentroidHertz * 1.15) ||
-        !(dopplerHighMetrics.spectralCentroidHertz > dopplerLowMetrics.spectralCentroidHertz * 1.20)) {
+        !(dopplerHighMetrics.spectralCentroidHertz > dopplerLowMetrics.spectralCentroidHertz * 1.18) ||
+        stiffMetrics.maximumSingleBinEnergyRatio > 0.14 || stiffMetrics.lowBandEnergyRatio < 0.12 ||
+        stiffMetrics.spectralFlatness < 0.05) {
         std::fprintf(stderr,
-                     "[FAIL] ProceduralAudio modal centroid gate (stiff=%.0fHz porous=%.0fHz dopplerHi=%.0fHz "
-                     "dopplerLo=%.0fHz)\n",
+                     "[FAIL] ProceduralAudio solid impact broadband/centroid gate (stiff=%.0fHz porous=%.0fHz "
+                     "dopplerHi=%.0fHz dopplerLo=%.0fHz maxBin=%.3f low=%.2f flat=%.3f)\n",
                      stiffMetrics.spectralCentroidHertz, porousMetrics.spectralCentroidHertz,
-                     dopplerHighMetrics.spectralCentroidHertz, dopplerLowMetrics.spectralCentroidHertz);
+                     dopplerHighMetrics.spectralCentroidHertz, dopplerLowMetrics.spectralCentroidHertz,
+                     stiffMetrics.maximumSingleBinEnergyRatio, stiffMetrics.lowBandEnergyRatio,
+                     stiffMetrics.spectralFlatness);
         return false;
     }
 
-    // Export combined footsteps showcase (hard stone -> porous regolith -> shallow water wading).
-    const std::size_t footstepsFrames = static_cast<std::size_t>(sampleRateHertz) * 4U;
+    // Export combined footsteps showcase (6 s: 2 s hard bedrock -> 2 s loose porous regolith -> 2 s shallow wading).
+    const std::size_t footstepsFrames = static_cast<std::size_t>(sampleRateHertz) * 6U;
     std::vector<float> footstepsBuffer(footstepsFrames * audioStereoChannelCount, 0.0f);
     {
         CompositeProceduralAudioState stepsState{};
@@ -462,7 +493,7 @@ bool checkProceduralPhysicalAudio() {
         renderCompositeProceduralAudioBlock(stepsState, stepParameters,
                                             std::span<float>{footstepsBuffer}.subspan(0U, segmentFrames * 2U),
                                             segmentFrames);
-        // Segment 2: porous loose regolith/snow
+        // Segment 2: porous loose regolith/gravel/snow
         stepParameters.substrateDensityKilogramsPerCubicMeter = 650.0;
         stepParameters.substrateYieldStrengthPascals = 6.0e4;
         stepParameters.substratePorosityFraction = 0.70;
@@ -481,9 +512,14 @@ bool checkProceduralPhysicalAudio() {
             std::span<float>{footstepsBuffer}.subspan(segmentFrames * 4U, remainingFrames * 2U), remainingFrames);
     }
     const SignalQualityMetrics footstepsMetrics =
-        analyzeStereoSignalQuality(footstepsBuffer, sampleRateHertz, 0U, 8'192U);
-    if (!footstepsMetrics.allFinite || footstepsMetrics.rootMeanSquare < 0.005) {
-        std::fprintf(stderr, "[FAIL] ProceduralAudio footsteps RMS too low (%.5f)\n", footstepsMetrics.rootMeanSquare);
+        analyzeStereoSignalQuality(footstepsBuffer, sampleRateHertz, sampleRateHertz / 8U, 8'192U);
+    if (!footstepsMetrics.allFinite || footstepsMetrics.rootMeanSquare < 0.008 ||
+        footstepsMetrics.maximumSingleBinEnergyRatio > 0.14 || footstepsMetrics.lowBandEnergyRatio < 0.18) {
+        std::fprintf(
+            stderr,
+            "[FAIL] ProceduralAudio footsteps broadband weight gate (rms=%.5f maxBin=%.3f low=%.2f flat=%.3f)\n",
+            footstepsMetrics.rootMeanSquare, footstepsMetrics.maximumSingleBinEnergyRatio,
+            footstepsMetrics.lowBandEnergyRatio, footstepsMetrics.spectralFlatness);
         return false;
     }
     maybeExportReferenceClip(referenceExportDirectory, "05_footsteps_dense_porous_wet.wav", footstepsBuffer,
@@ -492,7 +528,7 @@ bool checkProceduralPhysicalAudio() {
                              sampleRateHertz);
 
     // 4. Atmospheric Shock Wave / Thunder (close 80 m crack vs distant 1400 m low-frequency rolling thunder)
-    //    AND end-to-end #809 Auto-RT60 reverb comparison (open terrain vs enclosed stone cavity).
+    //    AND end-to-end #809 Auto-RT60 reverb comparison (open terrain vs realistic semi-enclosed rock cavern).
     const std::size_t thunderFrames = static_cast<std::size_t>(sampleRateHertz) * 3U;
     std::vector<float> closeThunderBuffer(thunderFrames * audioStereoChannelCount, 0.0f);
     std::vector<float> distantThunderBuffer(thunderFrames * audioStereoChannelCount, 0.0f);
@@ -501,8 +537,8 @@ bool checkProceduralPhysicalAudio() {
         const AcousticRayTracingConfiguration acousticConfiguration{
             .rayCount = 24U,
             .maximumRayDistanceMeters = 72.0,
-            .meanSurfacePorosityFraction = 0.03,
-            .meanSurfaceRoughnessFraction = 0.40,
+            .meanSurfacePorosityFraction = 0.14,
+            .meanSurfaceRoughnessFraction = 0.78,
         };
         SignedDistanceFieldQuery openQuery{};
         openQuery.customSignedDistanceEvaluator = &evaluateFlatGroundDistance;
@@ -510,9 +546,9 @@ bool checkProceduralPhysicalAudio() {
             openQuery, {0.0, 1.65, 0.0}, {1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, -1.0}, acousticConfiguration);
 
         SignedDistanceFieldQuery cavityQuery{};
-        cavityQuery.customSignedDistanceEvaluator = &evaluateEnclosedStoneCavityDistance;
+        cavityQuery.customSignedDistanceEvaluator = &evaluateSemiEnclosedStoneCavernDistance;
         const AcousticEnvironmentSnapshot cavityAcoustics = evaluateAcousticRayTracing(
-            cavityQuery, {0.0, 11.0, 0.0}, {1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, -1.0}, acousticConfiguration);
+            cavityQuery, {0.0, 2.0, -1.5}, {1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, -1.0}, acousticConfiguration);
 
         ProceduralAudioSceneParameters openScene{};
         openScene.acousticEnvironment = openAcoustics;

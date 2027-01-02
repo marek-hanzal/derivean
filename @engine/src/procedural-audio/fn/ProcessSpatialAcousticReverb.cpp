@@ -1,6 +1,6 @@
-// Cohesive real-time spatial acoustic reverberator (#721/#809): 16-tap directional stereo early-reflection delay line
-// and Jot & Chaigne (1991) 8-channel unitary Walsh-Hadamard Feedback Delay Network with cached two-band RT60 damping
-// (272 lines; single owner of SpatialAcousticReverbState).
+// Cohesive real-time spatial acoustic reverberator (#721/#809): 16-tap directional stereo early-reflection delay line,
+// Schroeder (1962) stereo allpass input diffusers, and Jot & Chaigne (1991) 8-channel unitary Walsh-Hadamard Feedback
+// Delay Network with cached two-band RT60 damping (315 lines; single owner of SpatialAcousticReverbState).
 #include "procedural-audio/fn/ProcessSpatialAcousticReverb.hpp"
 
 #include "procedural-audio/fn/AudioSignalPrimitives.hpp"
@@ -14,6 +14,26 @@ namespace derivean::engine::proceduralAudio {
 namespace {
 
 constexpr float unitaryHadamardEightScale = 0.35355339059327376f;
+constexpr float schroederDiffuserFeedbackGain = 0.62f;
+// Mutually prime diffuser lengths at 48 kHz (~3.7 ms, ~8.3 ms left; ~4.3 ms, ~9.7 ms right).
+constexpr std::array<std::uint32_t, 2U> leftDiffuserLengthsAtReferenceRate{179U, 397U};
+constexpr std::array<std::uint32_t, 2U> rightDiffuserLengthsAtReferenceRate{211U, 467U};
+
+[[nodiscard]] float processSchroederAllpass(std::vector<float>& delayLine, std::uint32_t& index,
+                                            float inputSample) noexcept {
+    if (delayLine.empty()) {
+        return inputSample;
+    }
+    const float delayedSample = delayLine[index];
+    const float outputSample = -schroederDiffuserFeedbackGain * inputSample + delayedSample;
+    float writeValue = inputSample + schroederDiffuserFeedbackGain * delayedSample;
+    if (std::abs(writeValue) < 1.0e-18f) {
+        writeValue = 0.0f;
+    }
+    delayLine[index] = writeValue;
+    index = static_cast<std::uint32_t>((static_cast<std::size_t>(index) + 1U) % delayLine.size());
+    return outputSample;
+}
 
 [[nodiscard]] float readDelayLineLinear(const std::vector<float>& delayLine, std::uint32_t writeIndex,
                                         float delaySamples) noexcept {
@@ -83,6 +103,18 @@ void initializeSpatialAcousticReverbState(SpatialAcousticReverbState& state, std
     state.preDelayWriteIndex = 0U;
 
     const double rateScale = static_cast<double>(clampedSampleRate) / static_cast<double>(defaultAudioSampleRateHertz);
+    for (std::size_t stageIndex = 0U; stageIndex < 2U; ++stageIndex) {
+        const auto leftLength = static_cast<std::size_t>(std::max<std::int64_t>(
+            16, static_cast<std::int64_t>(
+                    std::llround(static_cast<double>(leftDiffuserLengthsAtReferenceRate[stageIndex]) * rateScale))));
+        const auto rightLength = static_cast<std::size_t>(std::max<std::int64_t>(
+            16, static_cast<std::int64_t>(
+                    std::llround(static_cast<double>(rightDiffuserLengthsAtReferenceRate[stageIndex]) * rateScale))));
+        state.leftDiffuserLines[stageIndex].assign(leftLength, 0.0f);
+        state.rightDiffuserLines[stageIndex].assign(rightLength, 0.0f);
+        state.leftDiffuserIndices[stageIndex] = 0U;
+        state.rightDiffuserIndices[stageIndex] = 0U;
+    }
     for (std::size_t channelIndex = 0U; channelIndex < feedbackDelayNetworkChannelCount; ++channelIndex) {
         const auto scaledLength = static_cast<std::size_t>(std::max<std::int64_t>(
             64, static_cast<std::int64_t>(std::llround(
@@ -111,6 +143,12 @@ void resetSpatialAcousticReverbDelayLines(SpatialAcousticReverbState& state) noe
     std::fill(state.earlyRightDelayLine.begin(), state.earlyRightDelayLine.end(), 0.0f);
     std::fill(state.preDelayLeftLine.begin(), state.preDelayLeftLine.end(), 0.0f);
     std::fill(state.preDelayRightLine.begin(), state.preDelayRightLine.end(), 0.0f);
+    for (std::size_t stageIndex = 0U; stageIndex < 2U; ++stageIndex) {
+        std::fill(state.leftDiffuserLines[stageIndex].begin(), state.leftDiffuserLines[stageIndex].end(), 0.0f);
+        std::fill(state.rightDiffuserLines[stageIndex].begin(), state.rightDiffuserLines[stageIndex].end(), 0.0f);
+        state.leftDiffuserIndices[stageIndex] = 0U;
+        state.rightDiffuserIndices[stageIndex] = 0U;
+    }
     for (std::size_t channelIndex = 0U; channelIndex < feedbackDelayNetworkChannelCount; ++channelIndex) {
         std::fill(state.feedbackDelayLines[channelIndex].begin(), state.feedbackDelayLines[channelIndex].end(), 0.0f);
         state.feedbackWriteIndices[channelIndex] = 0U;
@@ -192,11 +230,16 @@ StereoAudioSample processSpatialAcousticReverbSample(
     const float preDelaySamples =
         static_cast<float>(std::clamp(environment.preDelaySeconds, 0.002, reverbPreDelayMaximumSeconds - 0.005)) *
         sampleRateFloat;
-    const float preDelayedLeft = readDelayLineLinear(state.preDelayLeftLine, state.preDelayWriteIndex, preDelaySamples);
-    const float preDelayedRight =
-        readDelayLineLinear(state.preDelayRightLine, state.preDelayWriteIndex, preDelaySamples);
+    float diffusedLeft = readDelayLineLinear(state.preDelayLeftLine, state.preDelayWriteIndex, preDelaySamples);
+    float diffusedRight = readDelayLineLinear(state.preDelayRightLine, state.preDelayWriteIndex, preDelaySamples);
     state.preDelayWriteIndex =
         static_cast<std::uint32_t>((static_cast<std::size_t>(state.preDelayWriteIndex) + 1U) % preDelaySize);
+    for (std::size_t stageIndex = 0U; stageIndex < 2U; ++stageIndex) {
+        diffusedLeft = processSchroederAllpass(state.leftDiffuserLines[stageIndex],
+                                               state.leftDiffuserIndices[stageIndex], diffusedLeft);
+        diffusedRight = processSchroederAllpass(state.rightDiffuserLines[stageIndex],
+                                                state.rightDiffuserIndices[stageIndex], diffusedRight);
+    }
 
     // Refresh Jot & Chaigne (1991) delay-proportional DC and Nyquist RT60 damping coefficients at control rate
     // (every 64 samples when RT60 drifts > 1e-4 s), avoiding 768k powf/s in steady-state playback.
@@ -249,7 +292,7 @@ StereoAudioSample processSpatialAcousticReverbSample(
     };
     const float inputScale = 0.35355339f;
     for (std::size_t channelIndex = 0U; channelIndex < feedbackDelayNetworkChannelCount; ++channelIndex) {
-        const float stereoSource = (channelIndex & 1U) == 0U ? preDelayedLeft : preDelayedRight;
+        const float stereoSource = (channelIndex & 1U) == 0U ? diffusedLeft : diffusedRight;
         auto& delayLine = state.feedbackDelayLines[channelIndex];
         const std::uint32_t writeIndex = state.feedbackWriteIndices[channelIndex];
         delayLine[writeIndex] =
