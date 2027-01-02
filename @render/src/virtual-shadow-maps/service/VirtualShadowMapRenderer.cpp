@@ -91,7 +91,8 @@ bool VirtualShadowMapRenderer::prepareAndRecordPasses(
     SDL_GPUCommandBuffer* commandBuffer, const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,
     const world::PlanetSurfaceUniforms& surfaceUniforms, const world::SurfaceFrameIdentity& currentFrameIdentity,
     const engine::surfaceExplorer::SurfaceRelief* relief, SDL_GPUBuffer* visibilityDepthBuffer,
-    const adaptiveTerrain::AdaptiveTerrainRenderer& adaptiveTerrainRenderer, bool allowProgressiveStreaming) noexcept {
+    const adaptiveTerrain::AdaptiveTerrainRenderer& adaptiveTerrainRenderer, bool allowProgressiveStreaming,
+    SDL_GPUBuffer* externalDirtyPageWorkListBuffer, SDL_GPUBuffer* externalPatchPageDrawPairsBuffer) noexcept {
     activeForCurrentFrame_ = false;
     hasPendingSubmission_ = false;
     telemetry_.virtualShadowMapPassMilliseconds = 0.0;
@@ -127,7 +128,8 @@ bool VirtualShadowMapRenderer::prepareAndRecordPasses(
     if (!buildResult.active) {
         return true;
     }
-    if (!detail::ensureVirtualShadowMapResourcesAllocated(device_, resources_)) {
+    if (!detail::ensureVirtualShadowMapResourcesAllocated(device_, resources_, externalDirtyPageWorkListBuffer,
+                                                          externalPatchPageDrawPairsBuffer)) {
         currentUniforms_ = {};
         return false;
     }

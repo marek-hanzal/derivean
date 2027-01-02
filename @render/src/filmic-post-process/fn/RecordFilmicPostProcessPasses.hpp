@@ -127,7 +127,10 @@ struct BloomMipTarget {
     SDL_GPUTexture* sourceTexture = hdrSceneTexture;
     for (std::size_t mipIndex = 0U; mipIndex < dualKawaseBloomMipCount; ++mipIndex) {
         const BloomMipTarget& destinationMip = bloomMips[mipIndex];
-        const SDL_GPUStorageTextureReadWriteBinding outputBinding{destinationMip.texture, 0U, 0U, true, 0U, 0U, 0U};
+        // Bind with cycle = false so aliased render-graph transient textures reuse physical memory in-place with zero
+        // hidden SDL_GPU ring-buffer duplication while compute pass transitions preserve strict read-before-write
+        // order.
+        const SDL_GPUStorageTextureReadWriteBinding outputBinding{destinationMip.texture, 0U, 0U, false, 0U, 0U, 0U};
         SDL_GPUComputePass* computePass = SDL_BeginGPUComputePass(commands, &outputBinding, 1U, nullptr, 0U);
         if (computePass == nullptr) {
             return false;

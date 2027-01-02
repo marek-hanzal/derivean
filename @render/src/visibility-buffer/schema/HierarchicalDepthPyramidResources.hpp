@@ -36,6 +36,8 @@ struct HierarchicalDepthPyramidResources {
     SDL_GPUBuffer* scratchDepthBufferB = nullptr;
     std::uint32_t scratchBufferABytes = 0U;
     std::uint32_t scratchBufferBBytes = 0U;
+    bool ownsScratchDepthBufferA = false;
+    bool ownsScratchDepthBufferB = false;
     std::uint32_t widthPixels = 0U;
     std::uint32_t heightPixels = 0U;
     std::uint32_t mipCount = 0U;
@@ -55,11 +57,17 @@ struct HierarchicalDepthPyramidResources {
 
     double lastBuildEncodeMilliseconds = 0.0;
 
-    [[nodiscard]] bool isAllocatedFor(std::uint32_t requestedWidthPixels,
-                                      std::uint32_t requestedHeightPixels) const noexcept {
-        return pyramidTexture != nullptr && scratchDepthBufferA != nullptr && scratchDepthBufferB != nullptr &&
-               dummyOutputTextures[0U] != nullptr && widthPixels == requestedWidthPixels &&
-               heightPixels == requestedHeightPixels && mipCount > 0U;
+    [[nodiscard]] bool isAllocatedFor(std::uint32_t requestedWidthPixels, std::uint32_t requestedHeightPixels,
+                                      SDL_GPUBuffer* externalScratchBufferA = nullptr,
+                                      SDL_GPUBuffer* externalScratchBufferB = nullptr) const noexcept {
+        const bool scratchAMatches = externalScratchBufferA != nullptr
+                                         ? (!ownsScratchDepthBufferA && scratchDepthBufferA == externalScratchBufferA)
+                                         : (ownsScratchDepthBufferA && scratchDepthBufferA != nullptr);
+        const bool scratchBMatches = externalScratchBufferB != nullptr
+                                         ? (!ownsScratchDepthBufferB && scratchDepthBufferB == externalScratchBufferB)
+                                         : (ownsScratchDepthBufferB && scratchDepthBufferB != nullptr);
+        return pyramidTexture != nullptr && scratchAMatches && scratchBMatches && dummyOutputTextures[0U] != nullptr &&
+               widthPixels == requestedWidthPixels && heightPixels == requestedHeightPixels && mipCount > 0U;
     }
 
     [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
@@ -74,8 +82,11 @@ struct HierarchicalDepthPyramidResources {
             mipWidth = mipWidth > 1U ? (mipWidth / 2U) : 1U;
             mipHeight = mipHeight > 1U ? (mipHeight / 2U) : 1U;
         }
-        return pyramidBytes + static_cast<std::size_t>(scratchBufferABytes) +
-               static_cast<std::size_t>(scratchBufferBBytes) + 16ULL;
+        const std::size_t ownedScratchABytes =
+            ownsScratchDepthBufferA ? static_cast<std::size_t>(scratchBufferABytes) : 0ULL;
+        const std::size_t ownedScratchBBytes =
+            ownsScratchDepthBufferB ? static_cast<std::size_t>(scratchBufferBBytes) : 0ULL;
+        return pyramidBytes + ownedScratchABytes + ownedScratchBBytes + 16ULL;
     }
 };
 

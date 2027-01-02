@@ -5,6 +5,7 @@
 #include "planet-surface/constant/PlanetSurfaceCameraConstants.hpp"
 #include "planet-surface/schema/PlanetSurfacePassInputs.hpp"
 #include "planet-surface/schema/PlanetSurfacePreparedFrame.hpp"
+#include "planet-surface/schema/PlanetSurfaceTransientResources.hpp"
 #include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"
 #include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
 #include "surface-chart/constant/SurfaceChartResolution.hpp"
@@ -27,7 +28,8 @@ namespace derivean::render::world {
     const PlanetSurfacePassInputs& inputs, const PlanetSurfaceUniforms& surfaceUniforms,
     const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms, std::uint32_t resolvedDepthWidthPixels,
     std::uint32_t resolvedDepthHeightPixels, const std::optional<SDL_Rect>& activeRenderViewport, bool hasOpaqueTerrain,
-    bool hasOpaqueFluid, bool hasDynamicVoxels, bool& visibilityResolvedOut) noexcept {
+    bool hasOpaqueFluid, bool hasDynamicVoxels, const PlanetSurfaceTransientHandles& transientHandles,
+    bool& visibilityResolvedOut) noexcept {
     visibilityResolvedOut = false;
     const PlanetSurfacePreparedFrame& preparedFrame = *inputs.preparedFrame;
     const bool hasOpaqueGeometry = hasOpaqueTerrain || hasOpaqueFluid || hasDynamicVoxels;
@@ -44,7 +46,15 @@ namespace derivean::render::world {
                                                           : SurfaceFrameIdentity{};
 
     visibilityBuffer::VisibilityBufferRenderer& visibilityRenderer = *inputs.visibilityBufferRenderer;
-    if (!visibilityRenderer.ensureResources(resolvedDepthWidthPixels, resolvedDepthHeightPixels)) {
+    const visibilityBuffer::VisibilityBufferTransientOverrides visibilityTransientOverrides{
+        .visibilityHardwareDepthTexture = transientHandles.visibilityHardwareDepthTexture,
+        .deferredTileIndirectDrawBuffer = transientHandles.deferredTileIndirectDrawBuffer,
+        .deferredClassifiedTileRecordsBuffer = transientHandles.deferredClassifiedTileRecordsBuffer,
+        .hierarchicalDepthScratchBufferA = transientHandles.hierarchicalDepthScratchBufferA,
+        .hierarchicalDepthScratchBufferB = transientHandles.hierarchicalDepthScratchBufferB,
+    };
+    if (!visibilityRenderer.ensureResources(resolvedDepthWidthPixels, resolvedDepthHeightPixels,
+                                            visibilityTransientOverrides)) {
         return false;
     }
     if (inputs.gpuFluidRenderer != nullptr &&

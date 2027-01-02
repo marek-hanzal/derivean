@@ -73,6 +73,11 @@ bool EpipolarGodRaysRenderer::recordPassWithUniforms(const EpipolarGodRaysPassIn
     }
     pollCompletedReadbacks();
 
+    if (!detail::ensureEpipolarTransientWorkBuffers(device_, resources_, inputs.externalSliceEndpointsBuffer,
+                                                    inputs.externalRaymarchWorkListBuffer)) {
+        return false;
+    }
+
     if (!fallbackResourcesInitialized_ && !fallbackResourcesPendingInitialization_) {
         if (!detail::initializeFallbackResourcesOnGpu(uploadRing_, inputs.commandBuffer, resources_)) {
             return false;
@@ -135,7 +140,7 @@ void EpipolarGodRaysRenderer::harvestTelemetryReadbackSlot(EpipolarTelemetryRead
 }
 
 void EpipolarGodRaysRenderer::pollCompletedReadbacks() noexcept {
-    if (device_ == nullptr || !resources_.isComplete()) {
+    if (device_ == nullptr || !resources_.hasFixedResourcesComplete()) {
         return;
     }
     for (EpipolarTelemetryReadbackSlot& slot : resources_.telemetryRingSlots) {
@@ -146,7 +151,7 @@ void EpipolarGodRaysRenderer::pollCompletedReadbacks() noexcept {
 }
 
 void EpipolarGodRaysRenderer::enqueueAsyncTelemetryReadback() noexcept {
-    if (device_ == nullptr || !resources_.isComplete()) {
+    if (device_ == nullptr || !resources_.hasFixedResourcesComplete()) {
         return;
     }
     pollCompletedReadbacks();
@@ -181,7 +186,7 @@ void EpipolarGodRaysRenderer::enqueueAsyncTelemetryReadback() noexcept {
 }
 
 EpipolarGodRaysTelemetry EpipolarGodRaysRenderer::readbackTelemetrySynchronously() noexcept {
-    if (device_ == nullptr || !resources_.isComplete()) {
+    if (device_ == nullptr || !resources_.hasFixedResourcesComplete()) {
         return telemetry_;
     }
     for (EpipolarTelemetryReadbackSlot& slot : resources_.telemetryRingSlots) {

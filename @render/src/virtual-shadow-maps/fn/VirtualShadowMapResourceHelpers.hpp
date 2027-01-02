@@ -50,46 +50,40 @@ inline void releaseVirtualShadowMapResources(SDL_GPUDevice* device, VirtualShado
     releaseBufferIfValid(device, resources.virtualPageTableBuffer);
     releaseBufferIfValid(device, resources.virtualPageGlobalCoordinatesBuffer);
     releaseBufferIfValid(device, resources.physicalPageMetadataBuffer);
-    releaseBufferIfValid(device, resources.dirtyPageWorkListBuffer);
-    releaseBufferIfValid(device, resources.patchPageDrawPairsBuffer);
+    if (resources.ownsDirtyPageWorkListBuffer) {
+        releaseBufferIfValid(device, resources.dirtyPageWorkListBuffer);
+    } else {
+        resources.dirtyPageWorkListBuffer = nullptr;
+    }
+    if (resources.ownsPatchPageDrawPairsBuffer) {
+        releaseBufferIfValid(device, resources.patchPageDrawPairsBuffer);
+    } else {
+        resources.patchPageDrawPairsBuffer = nullptr;
+    }
     releaseBufferIfValid(device, resources.indirectDrawAndCountersBuffer);
     resources = {};
 }
 
-[[nodiscard]] inline bool ensureVirtualShadowMapResourcesAllocated(SDL_GPUDevice* device,
-                                                                   VirtualShadowMapResources& resources) noexcept {
+[[nodiscard]] inline bool ensureVirtualShadowMapResourcesAllocated(
+    SDL_GPUDevice* device, VirtualShadowMapResources& resources,
+    SDL_GPUBuffer* externalDirtyPageWorkListBuffer = nullptr,
+    SDL_GPUBuffer* externalPatchPageDrawPairsBuffer = nullptr) noexcept {
     if (device == nullptr) {
         return false;
     }
-    if (resources.isComplete()) {
+    const bool dirtyListMatches =
+        externalDirtyPageWorkListBuffer != nullptr
+            ? (!resources.ownsDirtyPageWorkListBuffer &&
+               resources.dirtyPageWorkListBuffer == externalDirtyPageWorkListBuffer)
+            : (resources.ownsDirtyPageWorkListBuffer && resources.dirtyPageWorkListBuffer != nullptr);
+    const bool drawPairsMatch =
+        externalPatchPageDrawPairsBuffer != nullptr
+            ? (!resources.ownsPatchPageDrawPairsBuffer &&
+               resources.patchPageDrawPairsBuffer == externalPatchPageDrawPairsBuffer)
+            : (resources.ownsPatchPageDrawPairsBuffer && resources.patchPageDrawPairsBuffer != nullptr);
+    if (resources.isComplete() && dirtyListMatches && drawPairsMatch) {
         return true;
     }
-    releaseVirtualShadowMapResources(device, resources);
-
-    const SDL_GPUTextureCreateInfo atlasDescription{
-        .type = SDL_GPU_TEXTURETYPE_2D,
-        .format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT,
-        .usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER,
-        .width = virtualShadowPhysicalAtlasResolutionTexels,
-        .height = virtualShadowPhysicalAtlasResolutionTexels,
-        .layer_count_or_depth = 1U,
-        .num_levels = 1U,
-        .sample_count = SDL_GPU_SAMPLECOUNT_1,
-        .props = 0U,
-    };
-    resources.physicalPagePoolTexture = SDL_CreateGPUTexture(device, &atlasDescription);
-
-    constexpr SDL_GPUBufferUsageFlags pageTableUsage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ |
-                                                       SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE |
-                                                       SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
-    constexpr SDL_GPUBufferUsageFlags computeReadWriteUsage =
-        SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
-    constexpr SDL_GPUBufferUsageFlags dirtyJobUsage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ |
-                                                      SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE |
-                                                      SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
-    constexpr SDL_GPUBufferUsageFlags indirectCounterUsage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ |
-                                                             SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE |
-                                                             SDL_GPU_BUFFERUSAGE_INDIRECT;
 
     const std::uint32_t pageTableBytes = virtualShadowTotalVirtualPageCount * sizeof(std::uint32_t);
     const std::uint32_t pageCoordinateBytes = virtualShadowTotalVirtualPageCount * sizeof(glm::ivec2);
@@ -100,38 +94,93 @@ inline void releaseVirtualShadowMapResources(SDL_GPUDevice* device, VirtualShado
         virtualShadowMaximumPatchPageDrawPairs * static_cast<std::uint32_t>(sizeof(VirtualShadowPatchPageDrawPair));
     const std::uint32_t counterBytes = virtualShadowCounterWordCount * sizeof(std::uint32_t);
 
-    resources.virtualPageTableBuffer = createVirtualShadowStorageBuffer(device, pageTableUsage, pageTableBytes);
-    resources.virtualPageGlobalCoordinatesBuffer =
-        createVirtualShadowStorageBuffer(device, computeReadWriteUsage, pageCoordinateBytes);
-    resources.physicalPageMetadataBuffer =
-        createVirtualShadowStorageBuffer(device, computeReadWriteUsage, physicalMetadataBytes);
-    resources.dirtyPageWorkListBuffer = createVirtualShadowStorageBuffer(device, dirtyJobUsage, dirtyJobBytes);
-    resources.patchPageDrawPairsBuffer = createVirtualShadowStorageBuffer(device, dirtyJobUsage, drawPairBytes);
-    resources.indirectDrawAndCountersBuffer =
-        createVirtualShadowStorageBuffer(device, indirectCounterUsage, counterBytes);
+    if (!resources.hasPersistentResourcesComplete()) {
+        releaseVirtualShadowMapResources(device, resources);
 
-    const SDL_GPUTransferBufferCreateInfo downloadInfo{
-        .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,
-        .size = counterBytes,
-        .props = 0U,
-    };
-    bool ringSlotsReady = true;
-    for (VirtualShadowTelemetryReadbackSlot& slot : resources.telemetryRingSlots) {
-        slot.downloadTransferBuffer = SDL_CreateGPUTransferBuffer(device, &downloadInfo);
-        slot.pendingFence = nullptr;
-        slot.inFlight = false;
-        ringSlotsReady &= (slot.downloadTransferBuffer != nullptr);
+        const SDL_GPUTextureCreateInfo atlasDescription{
+            .type = SDL_GPU_TEXTURETYPE_2D,
+            .format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT,
+            .usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER,
+            .width = virtualShadowPhysicalAtlasResolutionTexels,
+            .height = virtualShadowPhysicalAtlasResolutionTexels,
+            .layer_count_or_depth = 1U,
+            .num_levels = 1U,
+            .sample_count = SDL_GPU_SAMPLECOUNT_1,
+            .props = 0U,
+        };
+        resources.physicalPagePoolTexture = SDL_CreateGPUTexture(device, &atlasDescription);
+
+        constexpr SDL_GPUBufferUsageFlags pageTableUsage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ |
+                                                           SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE |
+                                                           SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
+        constexpr SDL_GPUBufferUsageFlags computeReadWriteUsage =
+            SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
+        constexpr SDL_GPUBufferUsageFlags indirectCounterUsage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ |
+                                                                 SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE |
+                                                                 SDL_GPU_BUFFERUSAGE_INDIRECT;
+
+        resources.virtualPageTableBuffer = createVirtualShadowStorageBuffer(device, pageTableUsage, pageTableBytes);
+        resources.virtualPageGlobalCoordinatesBuffer =
+            createVirtualShadowStorageBuffer(device, computeReadWriteUsage, pageCoordinateBytes);
+        resources.physicalPageMetadataBuffer =
+            createVirtualShadowStorageBuffer(device, computeReadWriteUsage, physicalMetadataBytes);
+        resources.indirectDrawAndCountersBuffer =
+            createVirtualShadowStorageBuffer(device, indirectCounterUsage, counterBytes);
+
+        const SDL_GPUTransferBufferCreateInfo downloadInfo{
+            .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,
+            .size = counterBytes,
+            .props = 0U,
+        };
+        bool ringSlotsReady = true;
+        for (VirtualShadowTelemetryReadbackSlot& slot : resources.telemetryRingSlots) {
+            slot.downloadTransferBuffer = SDL_CreateGPUTransferBuffer(device, &downloadInfo);
+            slot.pendingFence = nullptr;
+            slot.inFlight = false;
+            ringSlotsReady &= (slot.downloadTransferBuffer != nullptr);
+        }
+        if (!resources.hasPersistentResourcesComplete() || !ringSlotsReady) {
+            releaseVirtualShadowMapResources(device, resources);
+            return false;
+        }
     }
 
-    if (!resources.isComplete() || !ringSlotsReady) {
+    constexpr SDL_GPUBufferUsageFlags dirtyJobUsage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ |
+                                                      SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE |
+                                                      SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
+    if (externalDirtyPageWorkListBuffer != nullptr) {
+        if (resources.ownsDirtyPageWorkListBuffer) {
+            releaseBufferIfValid(device, resources.dirtyPageWorkListBuffer);
+        }
+        resources.dirtyPageWorkListBuffer = externalDirtyPageWorkListBuffer;
+        resources.ownsDirtyPageWorkListBuffer = false;
+    } else if (!resources.ownsDirtyPageWorkListBuffer || resources.dirtyPageWorkListBuffer == nullptr) {
+        resources.dirtyPageWorkListBuffer = createVirtualShadowStorageBuffer(device, dirtyJobUsage, dirtyJobBytes);
+        resources.ownsDirtyPageWorkListBuffer = resources.dirtyPageWorkListBuffer != nullptr;
+    }
+
+    if (externalPatchPageDrawPairsBuffer != nullptr) {
+        if (resources.ownsPatchPageDrawPairsBuffer) {
+            releaseBufferIfValid(device, resources.patchPageDrawPairsBuffer);
+        }
+        resources.patchPageDrawPairsBuffer = externalPatchPageDrawPairsBuffer;
+        resources.ownsPatchPageDrawPairsBuffer = false;
+    } else if (!resources.ownsPatchPageDrawPairsBuffer || resources.patchPageDrawPairsBuffer == nullptr) {
+        resources.patchPageDrawPairsBuffer = createVirtualShadowStorageBuffer(device, dirtyJobUsage, drawPairBytes);
+        resources.ownsPatchPageDrawPairsBuffer = resources.patchPageDrawPairsBuffer != nullptr;
+    }
+
+    if (!resources.isComplete()) {
         releaseVirtualShadowMapResources(device, resources);
         return false;
     }
 
     const std::size_t atlasBytes = static_cast<std::size_t>(virtualShadowPhysicalAtlasResolutionTexels) *
                                    static_cast<std::size_t>(virtualShadowPhysicalAtlasResolutionTexels) * 4ULL;
-    resources.allocatedGpuBytes = atlasBytes + pageTableBytes + pageCoordinateBytes + physicalMetadataBytes +
-                                  dirtyJobBytes + drawPairBytes + counterBytes;
+    resources.allocatedGpuBytes =
+        atlasBytes + pageTableBytes + pageCoordinateBytes + physicalMetadataBytes +
+        (resources.ownsDirtyPageWorkListBuffer ? static_cast<std::size_t>(dirtyJobBytes) : 0ULL) +
+        (resources.ownsPatchPageDrawPairsBuffer ? static_cast<std::size_t>(drawPairBytes) : 0ULL) + counterBytes;
     return true;
 }
 

@@ -64,15 +64,18 @@ void VisibilityBufferRenderer::finishSubmission(bool wasSubmitted) noexcept {
     hiZResources_.hasPendingCommit = false;
 }
 
-bool VisibilityBufferRenderer::ensureResources(std::uint32_t widthPixels, std::uint32_t heightPixels) noexcept {
-    const bool alreadyAllocated = resources_.isAllocatedFor(widthPixels, heightPixels);
-    const bool visibilityReady =
-        detail::ensureVisibilityBufferResourcesAllocated(device_, widthPixels, heightPixels, resources_);
+bool VisibilityBufferRenderer::ensureResources(std::uint32_t widthPixels, std::uint32_t heightPixels,
+                                               const VisibilityBufferTransientOverrides& transientOverrides) noexcept {
+    const bool alreadyAllocated = resources_.isAllocatedFor(widthPixels, heightPixels, transientOverrides);
+    const bool visibilityReady = detail::ensureVisibilityBufferResourcesAllocated(device_, widthPixels, heightPixels,
+                                                                                  resources_, transientOverrides);
     if (!alreadyAllocated) {
         hasValidTileClassification_ = false;
     }
-    const bool hiZReady = visibilityReady &&
-                          detail::ensureHiZPyramidResourcesAllocated(device_, widthPixels, heightPixels, hiZResources_);
+    const bool hiZReady = visibilityReady && detail::ensureHiZPyramidResourcesAllocated(
+                                                 device_, widthPixels, heightPixels, hiZResources_,
+                                                 transientOverrides.hierarchicalDepthScratchBufferA,
+                                                 transientOverrides.hierarchicalDepthScratchBufferB);
     return visibilityReady && hiZReady;
 }
 

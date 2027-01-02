@@ -24,6 +24,7 @@ PlanetSurfaceRenderer::~PlanetSurfaceRenderer() {
 }
 
 void PlanetSurfaceRenderer::releaseSurfaceResources() noexcept {
+    filmicPostProcess_.detachExternalBloomMipZeroTexture();
     horizonPanoramaRenderer_.release();
     atmosphereLookupTextures_.release();
     skyRenderer_.release();
@@ -48,6 +49,7 @@ void PlanetSurfaceRenderer::releaseSurfaceResources() noexcept {
     epipolarGodRaysRenderer_.release();
     contactShadowsRenderer_.release();
     surfaceClipmap_.release();
+    transientResourcePool_.release();
     surfaceResourcesInitialized_ = false;
 }
 
@@ -106,8 +108,8 @@ bool PlanetSurfaceRenderer::ensureSurfaceResourcesInitialized() {
     core::WorkQueue* const activeWorkQueue = sharedWorkQueue_ ? sharedWorkQueue_.get() : workQueue_.get();
     const device::GraphicsDevice& graphicsDevice = *graphicsDevice_;
     std::string liveMesoErrorMessage;
-    if (!skyRenderer_.initialize(graphicsDevice) || !surfaceClipmap_.initialize(graphicsDevice) ||
-        !visibilityBufferRenderer_.initialize(graphicsDevice) ||
+    if (!transientResourcePool_.initialize(device_) || !skyRenderer_.initialize(graphicsDevice) ||
+        !surfaceClipmap_.initialize(graphicsDevice) || !visibilityBufferRenderer_.initialize(graphicsDevice) ||
         !virtualShadowMapRenderer_.initialize(graphicsDevice) ||
         !virtualTerrainTexturingRenderer_.initialize(graphicsDevice) ||
         !contactShadowsRenderer_.initialize(graphicsDevice) ||
@@ -281,6 +283,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .epipolarGodRaysRenderer = &epipolarGodRaysRenderer_,
         .temporalSuperResolutionPass = &temporalSuperResolutionPass_,
         .filmicPostProcess = &filmicPostProcess_,
+        .transientResourcePool = &transientResourcePool_,
         .preparedFrame = &preparedFrame,
         .frameTargetPlan = &frameTargetPlan,
         .relief = relief,

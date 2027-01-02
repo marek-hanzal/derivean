@@ -61,6 +61,7 @@ constexpr GpuContractSuite suites[]{
     {"wave-tile-classification", "waveTileClassification", runDeviceContract<verifyWaveTileClassificationGpu>},
     {"unified-memory-fast-path", "unifiedMemoryFastPath", runDeviceContract<verifyUnifiedMemoryFastPathGpu>},
     {"radiance-cascades", "radianceCascades", runDeviceContract<verifyRadianceCascadesGpu>},
+    {"render-graph-aliasing", "renderGraphTransientAliasing", runDeviceContract<verifyRenderGraphTransientAliasingGpu>},
 };
 
 } // namespace

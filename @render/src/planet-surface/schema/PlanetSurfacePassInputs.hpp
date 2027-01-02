@@ -57,6 +57,10 @@ namespace radianceCascades {
 class RadianceCascadesRenderer;
 }
 
+namespace renderGraph {
+class TransientGpuResourcePool;
+}
+
 namespace sparseSdf {
 class SparseSignedDistanceRenderer;
 }
@@ -130,6 +134,7 @@ struct PlanetSurfacePassInputs {
     epipolarGodRays::EpipolarGodRaysRenderer* epipolarGodRaysRenderer = nullptr;
     temporalSuperResolution::TemporalSuperResolutionPass* temporalSuperResolutionPass = nullptr;
     filmicPostProcess::FilmicPostProcess* filmicPostProcess = nullptr;
+    renderGraph::TransientGpuResourcePool* transientResourcePool = nullptr;
     const PlanetSurfacePreparedFrame* preparedFrame = nullptr;
     const PlanetSurfaceFrameTargetPlan* frameTargetPlan = nullptr;
     const engine::surfaceExplorer::SurfaceRelief* relief = nullptr;

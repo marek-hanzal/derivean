@@ -1,0 +1,55 @@
+#pragma once
+
+#include <SDL3/SDL_gpu.h>
+#include <cstdint>
+
+namespace derivean::render::world {
+
+// Canonical logical transient 2D texture identifiers for a single planetary surface frame.
+enum class PlanetSurfaceTransientTextureIdentifier : std::uint32_t {
+    VisibilityHardwareDepth = 0U,
+    MainSceneDepthTarget = 1U,
+    VisibilityBitmaskRaw = 2U,
+    VisibilityBitmaskFiltered = 3U,
+    RadianceCascadesSceneProxy = 4U,
+    SkyAtmosphereInscatter = 5U,
+    FluidOpaqueColorCopy = 6U,
+    FilmicHdrSceneTarget = 7U,
+    FilmicBloomMipZero = 8U,
+};
+
+// Canonical logical transient linear GPU buffer identifiers for a single planetary surface frame.
+enum class PlanetSurfaceTransientBufferIdentifier : std::uint32_t {
+    HierarchicalDepthScratchA = 0U,
+    HierarchicalDepthScratchB = 1U,
+    VirtualShadowDirtyPageWorkList = 2U,
+    VirtualShadowPatchPageDrawPairs = 3U,
+    VirtualTerrainDirtyPageWorkList = 4U,
+    DeferredTileIndirectDraw = 5U,
+    DeferredClassifiedTileRecords = 6U,
+    EpipolarSliceEndpoints = 7U,
+    EpipolarRaymarchWorkList = 8U,
+};
+
+// Resolved physical SDL_GPU handles for all transient resources participating in a single planetary surface frame.
+struct PlanetSurfaceTransientHandles {
+    SDL_GPUTexture* visibilityHardwareDepthTexture = nullptr;
+    SDL_GPUTexture* visibilityBitmaskRawTexture = nullptr;
+    SDL_GPUTexture* visibilityBitmaskFilteredTexture = nullptr;
+    SDL_GPUTexture* radianceCascadesSceneProxyTexture = nullptr;
+    SDL_GPUTexture* skyAtmosphereInscatterTexture = nullptr;
+    SDL_GPUTexture* fluidOpaqueColorCopyTexture = nullptr;
+    SDL_GPUTexture* filmicBloomMipZeroTexture = nullptr;
+
+    SDL_GPUBuffer* hierarchicalDepthScratchBufferA = nullptr;
+    SDL_GPUBuffer* hierarchicalDepthScratchBufferB = nullptr;
+    SDL_GPUBuffer* virtualShadowDirtyPageWorkListBuffer = nullptr;
+    SDL_GPUBuffer* virtualShadowPatchPageDrawPairsBuffer = nullptr;
+    SDL_GPUBuffer* virtualTerrainDirtyPageWorkListBuffer = nullptr;
+    SDL_GPUBuffer* deferredTileIndirectDrawBuffer = nullptr;
+    SDL_GPUBuffer* deferredClassifiedTileRecordsBuffer = nullptr;
+    SDL_GPUBuffer* epipolarSliceEndpointsBuffer = nullptr;
+    SDL_GPUBuffer* epipolarRaymarchWorkListBuffer = nullptr;
+};
+
+} // namespace derivean::render::world

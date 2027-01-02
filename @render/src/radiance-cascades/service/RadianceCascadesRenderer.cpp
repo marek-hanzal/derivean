@@ -72,10 +72,11 @@ bool RadianceCascadesRenderer::initialize(const device::GraphicsDevice& graphics
     return true;
 }
 
-bool RadianceCascadesRenderer::ensureResources(std::uint32_t backingWidthPixels,
-                                               std::uint32_t backingHeightPixels) noexcept {
-    const bool allocated = detail::ensureBackingTexturesAllocated(device_, backingWidthPixels, backingHeightPixels,
-                                                                  resources_, textureAllocationCount_);
+bool RadianceCascadesRenderer::ensureResources(std::uint32_t backingWidthPixels, std::uint32_t backingHeightPixels,
+                                               SDL_GPUTexture* externalSceneRadiancePyramidTexture) noexcept {
+    const bool allocated =
+        detail::ensureBackingTexturesAllocated(device_, backingWidthPixels, backingHeightPixels, resources_,
+                                               textureAllocationCount_, externalSceneRadiancePyramidTexture);
     if (allocated) {
         latestTelemetry_.allocatedGpuBytes = allocatedGpuBytes();
         latestTelemetry_.textureAllocationCount = textureAllocationCount_;
@@ -98,7 +99,7 @@ bool RadianceCascadesRenderer::recordPass(const RadianceCascadesPassInputs& inpu
     const std::uint32_t viewportWidthPixels = cameraFrame.viewportExtentAndReserved.x;
     const std::uint32_t viewportHeightPixels = cameraFrame.viewportExtentAndReserved.y;
     if (viewportWidthPixels == 0U || viewportHeightPixels == 0U ||
-        !ensureResources(backingWidthPixels, backingHeightPixels) ||
+        !ensureResources(backingWidthPixels, backingHeightPixels, inputs.externalSceneRadiancePyramidTexture) ||
         !detail::ensureFallbackTexturesInitialized(inputs.commandBuffer, fallbacks_)) {
         return false;
     }

@@ -27,11 +27,19 @@ struct VirtualShadowMapResources {
     SDL_GPUBuffer* indirectDrawAndCountersBuffer = nullptr;
     std::array<VirtualShadowTelemetryReadbackSlot, virtualShadowTelemetryRingSlotCount> telemetryRingSlots{};
     std::size_t allocatedGpuBytes = 0U;
+    bool ownsDirtyPageWorkListBuffer = false;
+    bool ownsPatchPageDrawPairsBuffer = false;
 
     [[nodiscard]] bool isComplete() const noexcept {
         return physicalPagePoolTexture != nullptr && virtualPageTableBuffer != nullptr &&
                virtualPageGlobalCoordinatesBuffer != nullptr && physicalPageMetadataBuffer != nullptr &&
                dirtyPageWorkListBuffer != nullptr && patchPageDrawPairsBuffer != nullptr &&
+               indirectDrawAndCountersBuffer != nullptr;
+    }
+
+    [[nodiscard]] bool hasPersistentResourcesComplete() const noexcept {
+        return physicalPagePoolTexture != nullptr && virtualPageTableBuffer != nullptr &&
+               virtualPageGlobalCoordinatesBuffer != nullptr && physicalPageMetadataBuffer != nullptr &&
                indirectDrawAndCountersBuffer != nullptr;
     }
 };

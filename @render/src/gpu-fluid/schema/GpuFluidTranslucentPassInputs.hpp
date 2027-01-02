@@ -32,6 +32,9 @@ struct GpuFluidTranslucentPassInputs {
     bool useLinearHdrPipeline = false;
     bool preserveDepthAfterPass = false;
     const SDL_Rect* viewport = nullptr;
+    // Optional non-owning half-resolution RGBA16F opaque scene copy provided by the Render-Graph
+    // TransientGpuResourcePool.
+    SDL_GPUTexture* externalOpaqueColorCopyTexture = nullptr;
 };
 
 } // namespace derivean::render::gpuFluid

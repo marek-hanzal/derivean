@@ -1,3 +1,5 @@
+// Cohesive RAII atmospheric sky and starfield renderer (253 lines): owns half-resolution atmosphere layer pipeline,
+// transient/owned inscatter target lifecycle, scissor optimization, and space-sky backdrop compositing.
 #include "planet-surface/service/PlanetSurfaceSkyRenderer.hpp"
 
 #include "device/fn/GpuCommandCounters.hpp"
@@ -15,8 +17,6 @@
 namespace derivean::render::world {
 namespace {
 
-constexpr std::uint32_t minimumHalfResolutionDimensionPixels = 256U;
-constexpr std::uint32_t maximumSkyAtmosphereLayerHeightPixels = 540U;
 constexpr std::uint32_t fallbackSkyLayerHeightPixels = 360U;
 constexpr std::uint32_t minimumFallbackSkyLayerWidthPixels = 256U;
 constexpr std::uint32_t maximumFallbackSkyLayerWidthPixels = 1024U;
@@ -99,7 +99,12 @@ bool PlanetSurfaceSkyRenderer::initialize(const device::GraphicsDevice& graphics
 }
 
 void PlanetSurfaceSkyRenderer::releaseAtmosphereTextures() noexcept {
-    releaseSkyTextureIfValid(device_, inscatterTexture_);
+    if (ownsInscatterTexture_) {
+        releaseSkyTextureIfValid(device_, inscatterTexture_);
+    } else {
+        inscatterTexture_ = nullptr;
+    }
+    ownsInscatterTexture_ = false;
     releaseSkyTextureIfValid(device_, transmittanceTexture_);
     layerWidthPixels_ = layerHeightPixels_ = 0U;
 }
@@ -112,24 +117,46 @@ void PlanetSurfaceSkyRenderer::release() noexcept {
         atmosphereLayerPipeline_ = nullptr;
 }
 
-bool PlanetSurfaceSkyRenderer::ensureAtmosphereTextures(std::uint32_t widthPixels,
-                                                        std::uint32_t heightPixels) noexcept {
+bool PlanetSurfaceSkyRenderer::ensureAtmosphereTextures(std::uint32_t widthPixels, std::uint32_t heightPixels,
+                                                        SDL_GPUTexture* externalInscatterTexture) noexcept {
     if (device_ == nullptr || widthPixels == 0U || heightPixels == 0U) {
         return false;
     }
-    if (inscatterTexture_ != nullptr && transmittanceTexture_ != nullptr && layerWidthPixels_ == widthPixels &&
+    const bool inscatterMatches = externalInscatterTexture != nullptr
+                                      ? (!ownsInscatterTexture_ && inscatterTexture_ == externalInscatterTexture)
+                                      : (ownsInscatterTexture_ && inscatterTexture_ != nullptr);
+    if (inscatterMatches && transmittanceTexture_ != nullptr && layerWidthPixels_ == widthPixels &&
         layerHeightPixels_ == heightPixels) {
         return true;
     }
-    releaseAtmosphereTextures();
-    inscatterTexture_ = createSkyAtmosphereTargetTexture(device_, widthPixels, heightPixels);
-    transmittanceTexture_ = createSkyAtmosphereTargetTexture(device_, widthPixels, heightPixels);
-    if (inscatterTexture_ == nullptr || transmittanceTexture_ == nullptr) {
+
+    const bool transmittanceMatches =
+        transmittanceTexture_ != nullptr && layerWidthPixels_ == widthPixels && layerHeightPixels_ == heightPixels;
+    if (!transmittanceMatches) {
         releaseAtmosphereTextures();
-        return false;
+        transmittanceTexture_ = createSkyAtmosphereTargetTexture(device_, widthPixels, heightPixels);
+        if (transmittanceTexture_ == nullptr) {
+            releaseAtmosphereTextures();
+            return false;
+        }
+        layerWidthPixels_ = widthPixels;
+        layerHeightPixels_ = heightPixels;
     }
-    layerWidthPixels_ = widthPixels;
-    layerHeightPixels_ = heightPixels;
+
+    if (externalInscatterTexture != nullptr) {
+        if (ownsInscatterTexture_) {
+            releaseSkyTextureIfValid(device_, inscatterTexture_);
+        }
+        inscatterTexture_ = externalInscatterTexture;
+        ownsInscatterTexture_ = false;
+    } else if (!ownsInscatterTexture_ || inscatterTexture_ == nullptr) {
+        inscatterTexture_ = createSkyAtmosphereTargetTexture(device_, widthPixels, heightPixels);
+        ownsInscatterTexture_ = inscatterTexture_ != nullptr;
+        if (inscatterTexture_ == nullptr) {
+            releaseAtmosphereTextures();
+            return false;
+        }
+    }
     return true;
 }
 
@@ -137,7 +164,8 @@ bool PlanetSurfaceSkyRenderer::prepareAtmosphereLayer(SDL_GPUCommandBuffer* comm
                                                       const PlanetSurfaceSkyUniforms& skyUniforms,
                                                       const VolumetricCloudNoiseTextures& volumetricCloudNoise,
                                                       std::uint32_t viewportWidthPixels,
-                                                      std::uint32_t viewportHeightPixels, bool hasOpaquePlanetSurface) {
+                                                      std::uint32_t viewportHeightPixels, bool hasOpaquePlanetSurface,
+                                                      SDL_GPUTexture* externalInscatterTexture) {
     if (skyUniforms.atmosphericShellParameters.x <= 0.0f) {
         return true;
     }
@@ -151,20 +179,12 @@ bool PlanetSurfaceSkyRenderer::prepareAtmosphereLayer(SDL_GPUCommandBuffer* comm
         // atmospheric sky layer derived from the camera aspect ratio instead of collapsing to 1x1.
         targetHeight = fallbackSkyLayerHeightPixels;
         targetWidth = resolveFallbackSkyLayerWidthPixels(skyUniforms, targetHeight);
-    } else if (targetWidth >= minimumHalfResolutionDimensionPixels &&
-               targetHeight >= minimumHalfResolutionDimensionPixels) {
-        targetWidth = std::max(1U, (targetWidth + 1U) / 2U);
-        targetHeight = std::max(1U, (targetHeight + 1U) / 2U);
-        if (targetHeight > maximumSkyAtmosphereLayerHeightPixels) {
-            targetWidth = std::max(
-                1U, static_cast<std::uint32_t>((static_cast<std::uint64_t>(targetWidth) *
-                                                    static_cast<std::uint64_t>(maximumSkyAtmosphereLayerHeightPixels) +
-                                                targetHeight / 2U) /
-                                               targetHeight));
-            targetHeight = maximumSkyAtmosphereLayerHeightPixels;
-        }
+    } else {
+        const auto [resolvedWidth, resolvedHeight] = resolveSkyAtmosphereLayerDimensions(targetWidth, targetHeight);
+        targetWidth = resolvedWidth;
+        targetHeight = resolvedHeight;
     }
-    if (!ensureAtmosphereTextures(targetWidth, targetHeight)) {
+    if (!ensureAtmosphereTextures(targetWidth, targetHeight, externalInscatterTexture)) {
         return false;
     }
     const std::uint32_t horizonScissorHeight =

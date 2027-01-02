@@ -23,27 +23,55 @@ namespace detail {
 
 [[nodiscard]] inline bool ensureOpaqueSceneCopyTextures(SDL_GPUDevice* device, std::uint32_t widthPixels,
                                                         std::uint32_t heightPixels, SDL_GPUTextureFormat colorFormat,
-                                                        GpuFluidOpaqueSceneCopyState& stateInOut) noexcept {
+                                                        GpuFluidOpaqueSceneCopyState& stateInOut,
+                                                        SDL_GPUTexture* externalColorCopyTexture = nullptr) noexcept {
     if (device == nullptr || widthPixels == 0U || heightPixels == 0U || colorFormat == SDL_GPU_TEXTUREFORMAT_INVALID) {
         return false;
     }
-    if (stateInOut.colorCopyTexture != nullptr && stateInOut.depthCopyTexture != nullptr &&
-        stateInOut.widthPixels == widthPixels && stateInOut.heightPixels == heightPixels &&
-        stateInOut.colorFormat == colorFormat) {
+    const bool colorCopyMatches =
+        externalColorCopyTexture != nullptr
+            ? (!stateInOut.ownsColorCopyTexture && stateInOut.colorCopyTexture == externalColorCopyTexture)
+            : (stateInOut.ownsColorCopyTexture && stateInOut.colorCopyTexture != nullptr);
+    if (colorCopyMatches && stateInOut.depthCopyTexture != nullptr && stateInOut.widthPixels == widthPixels &&
+        stateInOut.heightPixels == heightPixels && stateInOut.colorFormat == colorFormat) {
         return true;
     }
-    stateInOut.release(device);
+
     constexpr SDL_GPUTextureUsageFlags copyUsage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-    stateInOut.colorCopyTexture = device::createTexture2d(device, widthPixels, heightPixels, colorFormat, copyUsage);
-    stateInOut.depthCopyTexture =
-        device::createTexture2d(device, widthPixels, heightPixels, gpuFluidDepthCopyFormat, copyUsage);
-    if (stateInOut.colorCopyTexture == nullptr || stateInOut.depthCopyTexture == nullptr) {
+    const bool depthMatches = stateInOut.depthCopyTexture != nullptr && stateInOut.widthPixels == widthPixels &&
+                              stateInOut.heightPixels == heightPixels;
+    if (!depthMatches) {
         stateInOut.release(device);
-        return false;
+        stateInOut.depthCopyTexture =
+            device::createTexture2d(device, widthPixels, heightPixels, gpuFluidDepthCopyFormat, copyUsage);
+        if (stateInOut.depthCopyTexture == nullptr) {
+            stateInOut.release(device);
+            return false;
+        }
+        stateInOut.widthPixels = widthPixels;
+        stateInOut.heightPixels = heightPixels;
+    }
+
+    if (externalColorCopyTexture != nullptr) {
+        if (stateInOut.ownsColorCopyTexture) {
+            device::releaseTextureIfValid(device, stateInOut.colorCopyTexture);
+        }
+        stateInOut.colorCopyTexture = externalColorCopyTexture;
+        stateInOut.ownsColorCopyTexture = false;
+    } else if (!stateInOut.ownsColorCopyTexture || stateInOut.colorCopyTexture == nullptr ||
+               stateInOut.colorFormat != colorFormat) {
+        if (stateInOut.ownsColorCopyTexture) {
+            device::releaseTextureIfValid(device, stateInOut.colorCopyTexture);
+        }
+        stateInOut.colorCopyTexture =
+            device::createTexture2d(device, widthPixels, heightPixels, colorFormat, copyUsage);
+        stateInOut.ownsColorCopyTexture = stateInOut.colorCopyTexture != nullptr;
+        if (stateInOut.colorCopyTexture == nullptr) {
+            stateInOut.release(device);
+            return false;
+        }
     }
     stateInOut.colorFormat = colorFormat;
-    stateInOut.widthPixels = widthPixels;
-    stateInOut.heightPixels = heightPixels;
     return true;
 }
 
@@ -130,10 +158,12 @@ namespace detail {
         resolvedColorFormat == gpuFluidHdrColorFormat
             ? pipelines.downsampleHdrPipeline
             : acquireOpaqueSceneDownsamplePipeline(graphicsDevice, resolvedColorFormat);
-    const bool copyOpaqueScene = passInputs.useLinearHdrPipeline && passInputs.depthWidthPixels > 0U &&
-                                 passInputs.depthHeightPixels > 0U && downsamplePipeline != nullptr &&
-                                 ensureOpaqueSceneCopyTextures(device, halfWidthPixels, halfHeightPixels,
-                                                               resolvedColorFormat, opaqueSceneCopyState);
+    const bool copyOpaqueScene =
+        passInputs.useLinearHdrPipeline && passInputs.depthWidthPixels > 0U && passInputs.depthHeightPixels > 0U &&
+        downsamplePipeline != nullptr &&
+        ensureOpaqueSceneCopyTextures(
+            device, halfWidthPixels, halfHeightPixels, resolvedColorFormat, opaqueSceneCopyState,
+            resolvedColorFormat == gpuFluidHdrColorFormat ? passInputs.externalOpaqueColorCopyTexture : nullptr);
     if (copyOpaqueScene &&
         !recordOpaqueSceneDownsample(passInputs.commandBuffer, downsamplePipeline, passInputs.colorTarget,
                                      opaqueSceneCopyState.colorCopyTexture, passInputs.depthTarget,

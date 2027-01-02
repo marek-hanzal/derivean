@@ -152,9 +152,18 @@ namespace derivean::render::filmicPostProcess {
 }
 
 [[nodiscard]] inline SDL_GPUTexture* createFilmicSceneColorTexture(SDL_GPUDevice* gpuDevice, std::uint32_t widthPixels,
-                                                                   std::uint32_t heightPixels) {
-    return createFilmicTexture2d(gpuDevice, widthPixels, heightPixels, hdrSceneTextureFormat,
-                                 SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
+                                                                   std::uint32_t heightPixels,
+                                                                   bool* supportsComputeStorageWriteOut = nullptr) {
+    constexpr SDL_GPUTextureUsageFlags aliasedUsageFlags =
+        SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
+    const bool supportsComputeWrite =
+        SDL_GPUTextureSupportsFormat(gpuDevice, hdrSceneTextureFormat, SDL_GPU_TEXTURETYPE_2D, aliasedUsageFlags);
+    if (supportsComputeStorageWriteOut != nullptr) {
+        *supportsComputeStorageWriteOut = supportsComputeWrite;
+    }
+    const SDL_GPUTextureUsageFlags resolvedUsageFlags =
+        supportsComputeWrite ? aliasedUsageFlags : (SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
+    return createFilmicTexture2d(gpuDevice, widthPixels, heightPixels, hdrSceneTextureFormat, resolvedUsageFlags);
 }
 
 [[nodiscard]] inline SDL_GPUTexture* createDualKawaseBloomMipTexture(SDL_GPUDevice* gpuDevice,

@@ -199,7 +199,7 @@ inline void releaseVisibilityBufferResources(SDL_GPUDevice* device, VisibilityBu
         if (resources.visibilityPayloadTexture != nullptr) {
             SDL_ReleaseGPUTexture(device, resources.visibilityPayloadTexture);
         }
-        if (resources.visibilityHardwareDepthTexture != nullptr) {
+        if (resources.ownsHardwareDepthTexture && resources.visibilityHardwareDepthTexture != nullptr) {
             SDL_ReleaseGPUTexture(device, resources.visibilityHardwareDepthTexture);
         }
         if (resources.visibilityDepthBuffer != nullptr) {
@@ -211,96 +211,140 @@ inline void releaseVisibilityBufferResources(SDL_GPUDevice* device, VisibilityBu
         if (resources.visibilitySurfelWinnerBuffer != nullptr) {
             SDL_ReleaseGPUBuffer(device, resources.visibilitySurfelWinnerBuffer);
         }
-        if (resources.deferredTileIndirectDrawBuffer != nullptr) {
+        if (resources.ownsDeferredTileIndirectDrawBuffer && resources.deferredTileIndirectDrawBuffer != nullptr) {
             SDL_ReleaseGPUBuffer(device, resources.deferredTileIndirectDrawBuffer);
         }
-        if (resources.deferredClassifiedTileRecordsBuffer != nullptr) {
+        if (resources.ownsDeferredClassifiedTileRecordsBuffer &&
+            resources.deferredClassifiedTileRecordsBuffer != nullptr) {
             SDL_ReleaseGPUBuffer(device, resources.deferredClassifiedTileRecordsBuffer);
         }
     }
     resources = {};
 }
 
-[[nodiscard]] inline bool ensureVisibilityBufferResourcesAllocated(SDL_GPUDevice* device, std::uint32_t widthPixels,
-                                                                   std::uint32_t heightPixels,
-                                                                   VisibilityBufferResources& resources) noexcept {
+[[nodiscard]] inline bool ensureVisibilityBufferResourcesAllocated(
+    SDL_GPUDevice* device, std::uint32_t widthPixels, std::uint32_t heightPixels, VisibilityBufferResources& resources,
+    const VisibilityBufferTransientOverrides& overrides = {}) noexcept {
     if (device == nullptr || widthPixels == 0U || heightPixels == 0U) {
         return false;
     }
-    if (resources.isAllocatedFor(widthPixels, heightPixels)) {
+    if (resources.isAllocatedFor(widthPixels, heightPixels, overrides)) {
         return true;
     }
-    releaseVisibilityBufferResources(device, resources);
-
-    const SDL_GPUTextureCreateInfo payloadTextureDescription{
-        .type = SDL_GPU_TEXTURETYPE_2D,
-        .format = visibilityPayloadTextureFormat,
-        .usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER |
-                 SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE,
-        .width = widthPixels,
-        .height = heightPixels,
-        .layer_count_or_depth = 1U,
-        .num_levels = 1U,
-        .sample_count = SDL_GPU_SAMPLECOUNT_1,
-        .props = 0U,
-    };
-    const SDL_GPUTextureCreateInfo hardwareDepthTextureDescription{
-        .type = SDL_GPU_TEXTURETYPE_2D,
-        .format = visibilityHardwareDepthFormat,
-        .usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER,
-        .width = widthPixels,
-        .height = heightPixels,
-        .layer_count_or_depth = 1U,
-        .num_levels = 1U,
-        .sample_count = SDL_GPU_SAMPLECOUNT_1,
-        .props = 0U,
-    };
-
-    const std::uint32_t pixelCount = widthPixels * heightPixels;
-    const SDL_GPUBufferCreateInfo depthBufferDescription{
-        .usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE |
-                 SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
-        .size = pixelCount * static_cast<std::uint32_t>(sizeof(std::uint32_t)),
-        .props = 0U,
-    };
-    const SDL_GPUBufferCreateInfo resolvedSurfaceBufferDescription{
-        .usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE |
-                 SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
-        .size = pixelCount * resolvedSurfaceSampleByteSize,
-        .props = 0U,
-    };
 
     const std::uint32_t tileGridWidth =
         (widthPixels + deferredShadingTileSizePixels - 1U) / deferredShadingTileSizePixels;
     const std::uint32_t tileGridHeight =
         (heightPixels + deferredShadingTileSizePixels - 1U) / deferredShadingTileSizePixels;
     const std::uint32_t tileCapacityPerBin = std::max(tileGridWidth * tileGridHeight, 1U);
-    const SDL_GPUBufferCreateInfo tileIndirectDrawBufferDescription{
-        .usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_BUFFERUSAGE_INDIRECT,
-        .size = deferredTileBinCount * deferredIndirectDrawCommandByteSize,
-        .props = 0U,
-    };
-    const SDL_GPUBufferCreateInfo tileRecordsBufferDescription{
-        .usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
-        .size = deferredTileBinCount * tileCapacityPerBin * static_cast<std::uint32_t>(sizeof(std::uint32_t)),
-        .props = 0U,
-    };
 
-    resources.visibilityPayloadTexture = SDL_CreateGPUTexture(device, &payloadTextureDescription);
-    resources.visibilityHardwareDepthTexture = SDL_CreateGPUTexture(device, &hardwareDepthTextureDescription);
-    resources.visibilityDepthBuffer = SDL_CreateGPUBuffer(device, &depthBufferDescription);
-    resources.resolvedSurfaceBuffer = SDL_CreateGPUBuffer(device, &resolvedSurfaceBufferDescription);
-    resources.deferredTileIndirectDrawBuffer = SDL_CreateGPUBuffer(device, &tileIndirectDrawBufferDescription);
-    resources.deferredClassifiedTileRecordsBuffer = SDL_CreateGPUBuffer(device, &tileRecordsBufferDescription);
-    if (resources.visibilityPayloadTexture == nullptr || resources.visibilityHardwareDepthTexture == nullptr ||
-        resources.visibilityDepthBuffer == nullptr || resources.resolvedSurfaceBuffer == nullptr ||
-        resources.deferredTileIndirectDrawBuffer == nullptr ||
+    // Fast path when core persistent/full-resolution buffers already match the requested backing extent and only
+    // transient override bindings changed (for example switching aliasing modes or external depth targets).
+    const bool coreBuffersMatch = resources.visibilityPayloadTexture != nullptr &&
+                                  resources.visibilityDepthBuffer != nullptr &&
+                                  resources.resolvedSurfaceBuffer != nullptr && resources.widthPixels == widthPixels &&
+                                  resources.heightPixels == heightPixels;
+    if (!coreBuffersMatch) {
+        releaseVisibilityBufferResources(device, resources);
+
+        const SDL_GPUTextureCreateInfo payloadTextureDescription{
+            .type = SDL_GPU_TEXTURETYPE_2D,
+            .format = visibilityPayloadTextureFormat,
+            .usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER |
+                     SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE,
+            .width = widthPixels,
+            .height = heightPixels,
+            .layer_count_or_depth = 1U,
+            .num_levels = 1U,
+            .sample_count = SDL_GPU_SAMPLECOUNT_1,
+            .props = 0U,
+        };
+        const std::uint32_t pixelCount = widthPixels * heightPixels;
+        const SDL_GPUBufferCreateInfo depthBufferDescription{
+            .usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE |
+                     SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
+            .size = pixelCount * static_cast<std::uint32_t>(sizeof(std::uint32_t)),
+            .props = 0U,
+        };
+        const SDL_GPUBufferCreateInfo resolvedSurfaceBufferDescription{
+            .usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE |
+                     SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
+            .size = pixelCount * resolvedSurfaceSampleByteSize,
+            .props = 0U,
+        };
+        resources.visibilityPayloadTexture = SDL_CreateGPUTexture(device, &payloadTextureDescription);
+        resources.visibilityDepthBuffer = SDL_CreateGPUBuffer(device, &depthBufferDescription);
+        resources.resolvedSurfaceBuffer = SDL_CreateGPUBuffer(device, &resolvedSurfaceBufferDescription);
+        if (resources.visibilityPayloadTexture == nullptr || resources.visibilityDepthBuffer == nullptr ||
+            resources.resolvedSurfaceBuffer == nullptr) {
+            releaseVisibilityBufferResources(device, resources);
+            return false;
+        }
+        resources.widthPixels = widthPixels;
+        resources.heightPixels = heightPixels;
+    }
+
+    if (overrides.visibilityHardwareDepthTexture != nullptr) {
+        if (resources.ownsHardwareDepthTexture && resources.visibilityHardwareDepthTexture != nullptr) {
+            SDL_ReleaseGPUTexture(device, resources.visibilityHardwareDepthTexture);
+        }
+        resources.visibilityHardwareDepthTexture = overrides.visibilityHardwareDepthTexture;
+        resources.ownsHardwareDepthTexture = false;
+    } else if (!resources.ownsHardwareDepthTexture || resources.visibilityHardwareDepthTexture == nullptr) {
+        const SDL_GPUTextureCreateInfo hardwareDepthTextureDescription{
+            .type = SDL_GPU_TEXTURETYPE_2D,
+            .format = visibilityHardwareDepthFormat,
+            .usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER,
+            .width = widthPixels,
+            .height = heightPixels,
+            .layer_count_or_depth = 1U,
+            .num_levels = 1U,
+            .sample_count = SDL_GPU_SAMPLECOUNT_1,
+            .props = 0U,
+        };
+        resources.visibilityHardwareDepthTexture = SDL_CreateGPUTexture(device, &hardwareDepthTextureDescription);
+        resources.ownsHardwareDepthTexture = resources.visibilityHardwareDepthTexture != nullptr;
+    }
+
+    if (overrides.deferredTileIndirectDrawBuffer != nullptr) {
+        if (resources.ownsDeferredTileIndirectDrawBuffer && resources.deferredTileIndirectDrawBuffer != nullptr) {
+            SDL_ReleaseGPUBuffer(device, resources.deferredTileIndirectDrawBuffer);
+        }
+        resources.deferredTileIndirectDrawBuffer = overrides.deferredTileIndirectDrawBuffer;
+        resources.ownsDeferredTileIndirectDrawBuffer = false;
+    } else if (!resources.ownsDeferredTileIndirectDrawBuffer || resources.deferredTileIndirectDrawBuffer == nullptr) {
+        const SDL_GPUBufferCreateInfo tileIndirectDrawBufferDescription{
+            .usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_BUFFERUSAGE_INDIRECT,
+            .size = deferredTileBinCount * deferredIndirectDrawCommandByteSize,
+            .props = 0U,
+        };
+        resources.deferredTileIndirectDrawBuffer = SDL_CreateGPUBuffer(device, &tileIndirectDrawBufferDescription);
+        resources.ownsDeferredTileIndirectDrawBuffer = resources.deferredTileIndirectDrawBuffer != nullptr;
+    }
+
+    if (overrides.deferredClassifiedTileRecordsBuffer != nullptr) {
+        if (resources.ownsDeferredClassifiedTileRecordsBuffer &&
+            resources.deferredClassifiedTileRecordsBuffer != nullptr) {
+            SDL_ReleaseGPUBuffer(device, resources.deferredClassifiedTileRecordsBuffer);
+        }
+        resources.deferredClassifiedTileRecordsBuffer = overrides.deferredClassifiedTileRecordsBuffer;
+        resources.ownsDeferredClassifiedTileRecordsBuffer = false;
+    } else if (!resources.ownsDeferredClassifiedTileRecordsBuffer ||
+               resources.deferredClassifiedTileRecordsBuffer == nullptr) {
+        const SDL_GPUBufferCreateInfo tileRecordsBufferDescription{
+            .usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
+            .size = deferredTileBinCount * tileCapacityPerBin * static_cast<std::uint32_t>(sizeof(std::uint32_t)),
+            .props = 0U,
+        };
+        resources.deferredClassifiedTileRecordsBuffer = SDL_CreateGPUBuffer(device, &tileRecordsBufferDescription);
+        resources.ownsDeferredClassifiedTileRecordsBuffer = resources.deferredClassifiedTileRecordsBuffer != nullptr;
+    }
+
+    if (resources.visibilityHardwareDepthTexture == nullptr || resources.deferredTileIndirectDrawBuffer == nullptr ||
         resources.deferredClassifiedTileRecordsBuffer == nullptr) {
         releaseVisibilityBufferResources(device, resources);
         return false;
     }
-    resources.widthPixels = widthPixels;
-    resources.heightPixels = heightPixels;
     resources.deferredTileCapacityPerBin = tileCapacityPerBin;
     return true;
 }

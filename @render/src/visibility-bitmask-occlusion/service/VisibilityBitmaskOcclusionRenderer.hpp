@@ -32,7 +32,9 @@ class VisibilityBitmaskOcclusionRenderer final {
     void invalidateHistory() noexcept;
     void finishSubmission(bool wasSubmitted) noexcept;
 
-    [[nodiscard]] bool ensureResources(std::uint32_t backingWidthPixels, std::uint32_t backingHeightPixels) noexcept;
+    [[nodiscard]] bool ensureResources(std::uint32_t backingWidthPixels, std::uint32_t backingHeightPixels,
+                                       SDL_GPUTexture* externalRawTexture = nullptr,
+                                       SDL_GPUTexture* externalFilteredTexture = nullptr) noexcept;
 
     [[nodiscard]] bool recordPass(const VisibilityBitmaskOcclusionPassInputs& inputs) noexcept;
 
@@ -80,7 +82,8 @@ class VisibilityBitmaskOcclusionRenderer final {
     }
 
     [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
-        if (rawOcclusionAndBounceTexture_ == nullptr || filteredOcclusionAndBounceTexture_ == nullptr) {
+        if (!ownsBackingTextures_ || rawOcclusionAndBounceTexture_ == nullptr ||
+            filteredOcclusionAndBounceTexture_ == nullptr) {
             return 0U;
         }
         const std::size_t halfWidthPixels = (static_cast<std::size_t>(backingWidthPixels_) + 1U) / 2U;
@@ -103,6 +106,7 @@ class VisibilityBitmaskOcclusionRenderer final {
     SDL_GPUComputePipeline* filterOcclusionPipeline_ = nullptr;
     SDL_GPUTexture* rawOcclusionAndBounceTexture_ = nullptr;
     SDL_GPUTexture* filteredOcclusionAndBounceTexture_ = nullptr;
+    bool ownsBackingTextures_ = false;
     SDL_GPUTexture* fallbackHierarchicalDepthTexture_ = nullptr;
     SDL_GPUTexture* fallbackPreviousSceneColorTexture_ = nullptr;
     std::uint32_t backingWidthPixels_ = 0U;

@@ -108,7 +108,8 @@ bool VirtualTerrainTexturingRenderer::prepareAndRecordPasses(
     SDL_GPUBuffer* resolvedSurfaceBuffer, const sparseSdf::SparseSignedDistanceRenderer& sparseSignedDistanceRenderer,
     const terrain::meso_evolution::LiveMesoSurfaceTilePoolBindings& liveMesoBindings,
     const proceduralPbrCache::ProceduralPbrTextureCache& proceduralPbrTextureCache, bool allowProgressiveStreaming,
-    const engine::predictiveStreaming::PredictiveStreamingMotion& streamingMotion) noexcept {
+    const engine::predictiveStreaming::PredictiveStreamingMotion& streamingMotion,
+    SDL_GPUBuffer* externalDirtyPageWorkListBuffer) noexcept {
     activeForCurrentFrame_ = false;
     hasPendingSubmission_ = false;
     telemetry_.active = false;
@@ -149,7 +150,7 @@ bool VirtualTerrainTexturingRenderer::prepareAndRecordPasses(
         proceduralPbrTextureCache.totalBakeCount(), allowProgressiveStreaming, forceFullInvalidation_, pendingSpan,
         streamingMotion);
     currentUniforms_ = buildResult.uniforms;
-    if (!detail::ensureVirtualTerrainResourcesAllocated(device_, resources_)) {
+    if (!detail::ensureVirtualTerrainResourcesAllocated(device_, resources_, externalDirtyPageWorkListBuffer)) {
         currentUniforms_ = {};
         return false;
     }

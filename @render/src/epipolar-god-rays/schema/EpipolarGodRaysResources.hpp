@@ -45,14 +45,20 @@ struct EpipolarGodRaysResources {
     SDL_GPUTextureFormat interpolationSourceFormat = epipolarInterpolationSourceTextureFormat;
     std::size_t allocatedGpuBytes = 0U;
     std::uint32_t textureAllocationCount = 0U;
+    bool ownsSliceEndpointsBuffer = false;
+    bool ownsRaymarchWorkListBuffer = false;
 
-    [[nodiscard]] bool isComplete() const noexcept {
+    [[nodiscard]] bool hasFixedResourcesComplete() const noexcept {
         return epipolarDepthTexture != nullptr && epipolarInterpolationSourceTexture != nullptr &&
                epipolarInitialScatteringTexture != nullptr && epipolarInterpolatedScatteringTexture != nullptr &&
                fallbackShadowTexture2d != nullptr && fallbackClipmapTexture2dArray != nullptr &&
-               fallbackTransmittanceTexture2d != nullptr && epipolarSliceEndpointsBuffer != nullptr &&
-               epipolarRaymarchWorkListBuffer != nullptr && epipolarIndirectDispatchAndCountersBuffer != nullptr &&
+               fallbackTransmittanceTexture2d != nullptr && epipolarIndirectDispatchAndCountersBuffer != nullptr &&
                fallbackPageTableBuffer != nullptr;
+    }
+
+    [[nodiscard]] bool isComplete() const noexcept {
+        return hasFixedResourcesComplete() && epipolarSliceEndpointsBuffer != nullptr &&
+               epipolarRaymarchWorkListBuffer != nullptr;
     }
 };
 

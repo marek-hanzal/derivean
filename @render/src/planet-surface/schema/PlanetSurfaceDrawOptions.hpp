@@ -66,6 +66,9 @@ struct PlanetSurfaceDrawOptions {
     bool enableVirtualTerrainTexturing = true;
     // Enables Yusov (SIGGRAPH 2013) Epipolar Sampling volumetric light shafts composited onto linear scene HDR.
     bool enableEpipolarGodRays = true;
+    // Enables Frostbite FrameGraph (O'Donnell GDC 2017) intra-frame transient GPU memory aliasing across
+    // non-overlapping surface passes (disable only for forced non-aliased visual parity verification).
+    bool enableRenderGraphTransientAliasing = true;
     // Selects the AgX display look baked into the 32x32x32 filmic lookup texture.
     filmicPostProcess::AgxLookPreset agxLookPreset = filmicPostProcess::AgxLookPreset::Punchy;
     // Temporal Super-Resolution (TSR), Dynamic Resolution Scaling (60-100%), and live FPS governor configuration.

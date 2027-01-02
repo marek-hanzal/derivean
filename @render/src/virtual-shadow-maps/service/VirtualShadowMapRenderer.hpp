@@ -58,8 +58,9 @@ class VirtualShadowMapRenderer final {
         SDL_GPUCommandBuffer* commandBuffer, const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,
         const world::PlanetSurfaceUniforms& surfaceUniforms, const world::SurfaceFrameIdentity& currentFrameIdentity,
         const engine::surfaceExplorer::SurfaceRelief* relief, SDL_GPUBuffer* visibilityDepthBuffer,
-        const adaptiveTerrain::AdaptiveTerrainRenderer& adaptiveTerrainRenderer,
-        bool allowProgressiveStreaming) noexcept;
+        const adaptiveTerrain::AdaptiveTerrainRenderer& adaptiveTerrainRenderer, bool allowProgressiveStreaming,
+        SDL_GPUBuffer* externalDirtyPageWorkListBuffer = nullptr,
+        SDL_GPUBuffer* externalPatchPageDrawPairsBuffer = nullptr) noexcept;
 
     // Synchronously downloads the latest committed GPU counters (for deterministic GPU contract tests & benchmarks).
     [[nodiscard]] VirtualShadowMapTelemetry readbackTelemetrySynchronously() noexcept;

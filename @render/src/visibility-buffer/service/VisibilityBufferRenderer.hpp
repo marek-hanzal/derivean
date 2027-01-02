@@ -88,7 +88,8 @@ class VisibilityBufferRenderer final {
     void release() noexcept;
     void finishSubmission(bool wasSubmitted) noexcept;
 
-    [[nodiscard]] bool ensureResources(std::uint32_t widthPixels, std::uint32_t heightPixels) noexcept;
+    [[nodiscard]] bool ensureResources(std::uint32_t widthPixels, std::uint32_t heightPixels,
+                                       const VisibilityBufferTransientOverrides& transientOverrides = {}) noexcept;
     [[nodiscard]] bool ensureSurfelWinnerBuffer() noexcept;
 
     [[nodiscard]] bool initializeFallbackTexturesOnce(SDL_GPUCommandBuffer* commandBuffer) noexcept;

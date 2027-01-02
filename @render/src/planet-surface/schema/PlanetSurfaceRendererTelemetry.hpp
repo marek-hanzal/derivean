@@ -1,5 +1,6 @@
 #pragma once
 
+#include "render-graph/schema/TransientPoolTelemetry.hpp"
 #include "temporal-super-resolution/schema/TemporalSuperResolutionTelemetry.hpp"
 #include "virtual-terrain-texturing/schema/VirtualTerrainTexturingTelemetry.hpp"
 
@@ -28,6 +29,7 @@ struct PlanetSurfaceRendererTelemetry {
     bool epipolarGodRaysActive = false;
     temporalSuperResolution::TemporalSuperResolutionTelemetry temporalSuperResolution{};
     virtualTerrainTexturing::VirtualTerrainTexturingTelemetry virtualTerrainTexturing{};
+    renderGraph::TransientPoolTelemetry renderGraphTransientPool{};
 };
 
 } // namespace derivean::render::world

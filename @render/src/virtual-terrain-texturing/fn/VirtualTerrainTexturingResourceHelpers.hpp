@@ -71,33 +71,30 @@ inline void releaseVirtualTerrainResources(SDL_GPUDevice* device,
     releaseGpuBufferChecked(device, resources.virtualPageTableBuffer);
     releaseGpuBufferChecked(device, resources.virtualPageGlobalCoordinatesBuffer);
     releaseGpuBufferChecked(device, resources.physicalPageMetadataBuffer);
-    releaseGpuBufferChecked(device, resources.dirtyPageWorkListBuffer);
+    if (resources.ownsDirtyPageWorkListBuffer) {
+        releaseGpuBufferChecked(device, resources.dirtyPageWorkListBuffer);
+    } else {
+        resources.dirtyPageWorkListBuffer = nullptr;
+    }
     releaseGpuBufferChecked(device, resources.indirectDispatchAndCountersBuffer);
     releaseGpuBufferChecked(device, resources.stateStorageBuffer);
     resources = {};
 }
 
-[[nodiscard]] inline bool ensureVirtualTerrainResourcesAllocated(SDL_GPUDevice* device,
-                                                                 VirtualTerrainTexturingResources& resources) noexcept {
+[[nodiscard]] inline bool ensureVirtualTerrainResourcesAllocated(
+    SDL_GPUDevice* device, VirtualTerrainTexturingResources& resources,
+    SDL_GPUBuffer* externalDirtyPageWorkListBuffer = nullptr) noexcept {
     if (device == nullptr) {
         return false;
     }
-    if (resources.isReady()) {
+    const bool dirtyListMatches =
+        externalDirtyPageWorkListBuffer != nullptr
+            ? (!resources.ownsDirtyPageWorkListBuffer &&
+               resources.dirtyPageWorkListBuffer == externalDirtyPageWorkListBuffer)
+            : (resources.ownsDirtyPageWorkListBuffer && resources.dirtyPageWorkListBuffer != nullptr);
+    if (resources.isReady() && dirtyListMatches) {
         return true;
     }
-    releaseVirtualTerrainResources(device, resources);
-
-    resources.albedoRoughnessAtlasTexture = createPhysicalAtlasTexture(device);
-    resources.normalDetailAtlasTexture = createPhysicalAtlasTexture(device);
-
-    constexpr SDL_GPUBufferUsageFlags pageTableFlags = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ |
-                                                       SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE |
-                                                       SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
-    constexpr SDL_GPUBufferUsageFlags computeReadWriteFlags =
-        SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
-    constexpr SDL_GPUBufferUsageFlags indirectCounterFlags = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ |
-                                                             SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE |
-                                                             SDL_GPU_BUFFERUSAGE_INDIRECT;
 
     const std::uint32_t pageTableBytes = virtualTerrainTotalVirtualPageCount * sizeof(std::uint32_t);
     const std::uint32_t pageCoordinatesBytes = virtualTerrainTotalVirtualPageCount * sizeof(glm::ivec2);
@@ -107,38 +104,72 @@ inline void releaseVirtualTerrainResources(SDL_GPUDevice* device,
     const std::uint32_t countersBytes = virtualTerrainCounterWordCount * sizeof(std::uint32_t);
     const std::uint32_t stateUniformBytes = static_cast<std::uint32_t>(sizeof(VirtualTerrainTexturingUniforms));
 
-    resources.virtualPageTableBuffer = createStorageBuffer(device, pageTableFlags, pageTableBytes);
-    resources.virtualPageGlobalCoordinatesBuffer =
-        createStorageBuffer(device, computeReadWriteFlags, pageCoordinatesBytes);
-    resources.physicalPageMetadataBuffer = createStorageBuffer(device, computeReadWriteFlags, physicalMetadataBytes);
-    resources.dirtyPageWorkListBuffer = createStorageBuffer(device, computeReadWriteFlags, dirtyJobsBytes);
-    resources.indirectDispatchAndCountersBuffer = createStorageBuffer(device, indirectCounterFlags, countersBytes);
-    resources.stateStorageBuffer = createStorageBuffer(
-        device, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ,
-        stateUniformBytes);
+    constexpr SDL_GPUBufferUsageFlags computeReadWriteFlags =
+        SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
+    if (!resources.hasPersistentResourcesReady()) {
+        releaseVirtualTerrainResources(device, resources);
 
-    const SDL_GPUTransferBufferCreateInfo downloadInfo{
-        .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,
-        .size = countersBytes,
-        .props = 0U,
-    };
-    bool telemetryBuffersReady = true;
-    for (VirtualTerrainTelemetrySlot& slot : resources.telemetrySlots) {
-        slot.downloadTransferBuffer = SDL_CreateGPUTransferBuffer(device, &downloadInfo);
-        slot.completionFence = nullptr;
-        slot.pendingHarvest = false;
-        telemetryBuffersReady &= (slot.downloadTransferBuffer != nullptr);
+        resources.albedoRoughnessAtlasTexture = createPhysicalAtlasTexture(device);
+        resources.normalDetailAtlasTexture = createPhysicalAtlasTexture(device);
+
+        constexpr SDL_GPUBufferUsageFlags pageTableFlags = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ |
+                                                           SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE |
+                                                           SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
+        constexpr SDL_GPUBufferUsageFlags indirectCounterFlags = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ |
+                                                                 SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE |
+                                                                 SDL_GPU_BUFFERUSAGE_INDIRECT;
+
+        resources.virtualPageTableBuffer = createStorageBuffer(device, pageTableFlags, pageTableBytes);
+        resources.virtualPageGlobalCoordinatesBuffer =
+            createStorageBuffer(device, computeReadWriteFlags, pageCoordinatesBytes);
+        resources.physicalPageMetadataBuffer =
+            createStorageBuffer(device, computeReadWriteFlags, physicalMetadataBytes);
+        resources.indirectDispatchAndCountersBuffer = createStorageBuffer(device, indirectCounterFlags, countersBytes);
+        resources.stateStorageBuffer = createStorageBuffer(
+            device, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ,
+            stateUniformBytes);
+
+        const SDL_GPUTransferBufferCreateInfo downloadInfo{
+            .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,
+            .size = countersBytes,
+            .props = 0U,
+        };
+        bool telemetryBuffersReady = true;
+        for (VirtualTerrainTelemetrySlot& slot : resources.telemetrySlots) {
+            slot.downloadTransferBuffer = SDL_CreateGPUTransferBuffer(device, &downloadInfo);
+            slot.completionFence = nullptr;
+            slot.pendingHarvest = false;
+            telemetryBuffersReady &= (slot.downloadTransferBuffer != nullptr);
+        }
+
+        if (!resources.hasPersistentResourcesReady() || !telemetryBuffersReady) {
+            releaseVirtualTerrainResources(device, resources);
+            return false;
+        }
     }
 
-    if (!resources.isReady() || !telemetryBuffersReady) {
+    if (externalDirtyPageWorkListBuffer != nullptr) {
+        if (resources.ownsDirtyPageWorkListBuffer) {
+            releaseGpuBufferChecked(device, resources.dirtyPageWorkListBuffer);
+        }
+        resources.dirtyPageWorkListBuffer = externalDirtyPageWorkListBuffer;
+        resources.ownsDirtyPageWorkListBuffer = false;
+    } else if (!resources.ownsDirtyPageWorkListBuffer || resources.dirtyPageWorkListBuffer == nullptr) {
+        resources.dirtyPageWorkListBuffer = createStorageBuffer(device, computeReadWriteFlags, dirtyJobsBytes);
+        resources.ownsDirtyPageWorkListBuffer = resources.dirtyPageWorkListBuffer != nullptr;
+    }
+
+    if (!resources.isReady()) {
         releaseVirtualTerrainResources(device, resources);
         return false;
     }
 
     const std::size_t singleAtlasBytes = static_cast<std::size_t>(virtualTerrainPhysicalAtlasWidthTexels) *
                                          static_cast<std::size_t>(virtualTerrainPhysicalAtlasHeightTexels) * 4ULL;
-    resources.allocatedGpuBytes = 2ULL * singleAtlasBytes + pageTableBytes + pageCoordinatesBytes +
-                                  physicalMetadataBytes + dirtyJobsBytes + countersBytes + stateUniformBytes;
+    resources.allocatedGpuBytes =
+        2ULL * singleAtlasBytes + pageTableBytes + pageCoordinatesBytes + physicalMetadataBytes +
+        (resources.ownsDirtyPageWorkListBuffer ? static_cast<std::size_t>(dirtyJobsBytes) : 0ULL) + countersBytes +
+        stateUniformBytes;
     return true;
 }
 

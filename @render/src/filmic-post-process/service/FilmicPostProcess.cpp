@@ -23,13 +23,15 @@ void FilmicPostProcess::releaseRenderTargets() noexcept {
         if (hdrSceneTexture_ != nullptr) {
             SDL_ReleaseGPUTexture(device_, hdrSceneTexture_);
         }
-        for (auto& mip : bloomMips_) {
-            if (mip.texture != nullptr) {
-                SDL_ReleaseGPUTexture(device_, mip.texture);
+        for (std::size_t mipIndex = 0U; mipIndex < bloomMips_.size(); ++mipIndex) {
+            if (bloomMips_[mipIndex].texture != nullptr && (mipIndex > 0U || ownsBloomMipZeroTexture_)) {
+                SDL_ReleaseGPUTexture(device_, bloomMips_[mipIndex].texture);
             }
         }
     }
     hdrSceneTexture_ = nullptr;
+    hdrSceneSupportsComputeStorageWrite_ = false;
+    ownsBloomMipZeroTexture_ = false;
     sceneWidthPixels_ = 0U;
     sceneHeightPixels_ = 0U;
     bloomMips_ = {};
@@ -193,16 +195,56 @@ SDL_GPUGraphicsPipeline* FilmicPostProcess::acquireCompositePipeline(SDL_GPUText
     return pipeline;
 }
 
-SDL_GPUTexture* FilmicPostProcess::prepareSceneTarget(std::uint32_t widthPixels, std::uint32_t heightPixels) {
+void FilmicPostProcess::detachExternalBloomMipZeroTexture() noexcept {
+    if (!ownsBloomMipZeroTexture_) {
+        bloomMips_[0U].texture = nullptr;
+    }
+}
+
+bool FilmicPostProcess::bindExternalBloomMipZeroTexture(SDL_GPUTexture* externalBloomMipZeroTexture) noexcept {
+    if (!isInitialized() || hdrSceneTexture_ == nullptr || sceneWidthPixels_ == 0U || sceneHeightPixels_ == 0U) {
+        return false;
+    }
+    const std::uint32_t mipZeroWidth = std::max(1U, sceneWidthPixels_ / 2U);
+    const std::uint32_t mipZeroHeight = std::max(1U, sceneHeightPixels_ / 2U);
+    if (externalBloomMipZeroTexture != nullptr) {
+        if (ownsBloomMipZeroTexture_ && bloomMips_[0U].texture != nullptr) {
+            SDL_ReleaseGPUTexture(device_, bloomMips_[0U].texture);
+        }
+        bloomMips_[0U] = {externalBloomMipZeroTexture, mipZeroWidth, mipZeroHeight};
+        ownsBloomMipZeroTexture_ = false;
+        return true;
+    }
+    if (ownsBloomMipZeroTexture_ && bloomMips_[0U].texture != nullptr && bloomMips_[0U].widthPixels == mipZeroWidth &&
+        bloomMips_[0U].heightPixels == mipZeroHeight) {
+        return true;
+    }
+    SDL_GPUTexture* ownedMipZeroTexture = createDualKawaseBloomMipTexture(device_, mipZeroWidth, mipZeroHeight);
+    if (ownedMipZeroTexture == nullptr) {
+        return false;
+    }
+    bloomMips_[0U] = {ownedMipZeroTexture, mipZeroWidth, mipZeroHeight};
+    ownsBloomMipZeroTexture_ = true;
+    return true;
+}
+
+SDL_GPUTexture* FilmicPostProcess::prepareSceneTarget(std::uint32_t widthPixels, std::uint32_t heightPixels,
+                                                      SDL_GPUTexture* externalBloomMipZeroTexture,
+                                                      bool deferOwnedBloomMipZeroAllocation) {
     if (!isInitialized() || widthPixels == 0U || heightPixels == 0U) {
         return nullptr;
     }
     if (hdrSceneTexture_ != nullptr && sceneWidthPixels_ == widthPixels && sceneHeightPixels_ == heightPixels) {
+        if ((externalBloomMipZeroTexture != nullptr || !deferOwnedBloomMipZeroAllocation) &&
+            !bindExternalBloomMipZeroTexture(externalBloomMipZeroTexture)) {
+            return nullptr;
+        }
         return hdrSceneTexture_;
     }
 
     releaseRenderTargets();
-    hdrSceneTexture_ = createFilmicSceneColorTexture(device_, widthPixels, heightPixels);
+    hdrSceneTexture_ =
+        createFilmicSceneColorTexture(device_, widthPixels, heightPixels, &hdrSceneSupportsComputeStorageWrite_);
     if (hdrSceneTexture_ == nullptr) {
         return nullptr;
     }
@@ -212,12 +254,20 @@ SDL_GPUTexture* FilmicPostProcess::prepareSceneTarget(std::uint32_t widthPixels,
     for (std::size_t mipIndex = 0U; mipIndex < dualKawaseBloomMipCount; ++mipIndex) {
         mipWidth = std::max(1U, mipWidth / 2U);
         mipHeight = std::max(1U, mipHeight / 2U);
+        if (mipIndex == 0U && (externalBloomMipZeroTexture != nullptr || deferOwnedBloomMipZeroAllocation)) {
+            bloomMips_[0U] = {externalBloomMipZeroTexture, mipWidth, mipHeight};
+            ownsBloomMipZeroTexture_ = false;
+            continue;
+        }
         SDL_GPUTexture* mipTexture = createDualKawaseBloomMipTexture(device_, mipWidth, mipHeight);
         if (mipTexture == nullptr) {
             releaseRenderTargets();
             return nullptr;
         }
         bloomMips_[mipIndex] = {mipTexture, mipWidth, mipHeight};
+        if (mipIndex == 0U) {
+            ownsBloomMipZeroTexture_ = true;
+        }
     }
 
     sceneWidthPixels_ = widthPixels;
@@ -293,6 +343,9 @@ bool FilmicPostProcess::applyAndResolve(SDL_GPUCommandBuffer* commands, SDL_GPUT
                                         SDL_GPUTextureFormat destinationFormat, const std::optional<SDL_Rect>& viewport,
                                         const FilmicPostProcessParameters& parameters) {
     if (!isInitialized() || commands == nullptr || destinationTarget == nullptr || hdrSceneTexture_ == nullptr) {
+        return false;
+    }
+    if (bloomMips_[0U].texture == nullptr && !bindExternalBloomMipZeroTexture(nullptr)) {
         return false;
     }
     SDL_GPUGraphicsPipeline* compositePipeline = acquireCompositePipeline(destinationFormat);

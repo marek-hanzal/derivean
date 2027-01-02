@@ -1,3 +1,5 @@
+// Cohesive Reversed-Z Hi-Z occlusion pyramid resource helper (281 lines): owns mip-chain creation/release,
+// Render-Graph transient scratch-buffer binding, depth-pyramid downsample dispatches, and world-anchored reprojection.
 #pragma once
 
 #include "device/fn/GpuFallbackTextureHelpers.hpp"
@@ -27,10 +29,10 @@ inline void releaseHiZPyramidResources(SDL_GPUDevice* device, HierarchicalDepthP
         device::releaseTextureIfValid(device, dummyTexture);
     }
     if (device != nullptr) {
-        if (resources.scratchDepthBufferA != nullptr) {
+        if (resources.ownsScratchDepthBufferA && resources.scratchDepthBufferA != nullptr) {
             SDL_ReleaseGPUBuffer(device, resources.scratchDepthBufferA);
         }
-        if (resources.scratchDepthBufferB != nullptr) {
+        if (resources.ownsScratchDepthBufferB && resources.scratchDepthBufferB != nullptr) {
             SDL_ReleaseGPUBuffer(device, resources.scratchDepthBufferB);
         }
     }
@@ -39,14 +41,15 @@ inline void releaseHiZPyramidResources(SDL_GPUDevice* device, HierarchicalDepthP
 
 [[nodiscard]] inline bool ensureHiZPyramidResourcesAllocated(SDL_GPUDevice* device, std::uint32_t widthPixels,
                                                              std::uint32_t heightPixels,
-                                                             HierarchicalDepthPyramidResources& resources) noexcept {
+                                                             HierarchicalDepthPyramidResources& resources,
+                                                             SDL_GPUBuffer* externalScratchBufferA = nullptr,
+                                                             SDL_GPUBuffer* externalScratchBufferB = nullptr) noexcept {
     if (device == nullptr || widthPixels == 0U || heightPixels == 0U) {
         return false;
     }
-    if (resources.isAllocatedFor(widthPixels, heightPixels)) {
+    if (resources.isAllocatedFor(widthPixels, heightPixels, externalScratchBufferA, externalScratchBufferB)) {
         return true;
     }
-    releaseHiZPyramidResources(device, resources);
 
     const std::uint32_t mipCount = computeHiZPyramidMipCount(widthPixels, heightPixels);
     const auto reduceDimensionFour = [](std::uint32_t extent) noexcept {
@@ -62,33 +65,62 @@ inline void releaseHiZPyramidResources(SDL_GPUDevice* device, HierarchicalDepthP
     const std::uint32_t scratchABytes = std::max(16U, mip4Width * mip4Height * 4U);
     const std::uint32_t scratchBBytes = std::max(16U, mip8Width * mip8Height * 4U);
 
-    constexpr SDL_GPUTextureUsageFlags pyramidUsage =
-        SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
-    constexpr SDL_GPUTextureUsageFlags dummyUsage = SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
+    const bool pyramidMatches = resources.pyramidTexture != nullptr && resources.dummyOutputTextures[0U] != nullptr &&
+                                resources.widthPixels == widthPixels && resources.heightPixels == heightPixels &&
+                                resources.mipCount == mipCount;
+    if (!pyramidMatches) {
+        releaseHiZPyramidResources(device, resources);
+        constexpr SDL_GPUTextureUsageFlags pyramidUsage =
+            SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
+        constexpr SDL_GPUTextureUsageFlags dummyUsage = SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
+        resources.pyramidTexture = device::createTexture2d(device, widthPixels, heightPixels,
+                                                           SDL_GPU_TEXTUREFORMAT_R32_FLOAT, pyramidUsage, mipCount);
+        bool dummiesCreated = true;
+        for (SDL_GPUTexture*& dummyTexture : resources.dummyOutputTextures) {
+            dummyTexture = device::createTexture2d(device, 1U, 1U, SDL_GPU_TEXTUREFORMAT_R32_FLOAT, dummyUsage, 1U);
+            dummiesCreated &= (dummyTexture != nullptr);
+        }
+        if (resources.pyramidTexture == nullptr || !dummiesCreated) {
+            releaseHiZPyramidResources(device, resources);
+            return false;
+        }
+        resources.widthPixels = widthPixels;
+        resources.heightPixels = heightPixels;
+        resources.mipCount = mipCount;
+    }
+
     constexpr SDL_GPUBufferUsageFlags scratchBufferUsage =
         SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
-
-    resources.pyramidTexture = device::createTexture2d(device, widthPixels, heightPixels,
-                                                       SDL_GPU_TEXTUREFORMAT_R32_FLOAT, pyramidUsage, mipCount);
-    bool dummiesCreated = true;
-    for (SDL_GPUTexture*& dummyTexture : resources.dummyOutputTextures) {
-        dummyTexture = device::createTexture2d(device, 1U, 1U, SDL_GPU_TEXTUREFORMAT_R32_FLOAT, dummyUsage, 1U);
-        dummiesCreated &= (dummyTexture != nullptr);
+    if (externalScratchBufferA != nullptr) {
+        if (resources.ownsScratchDepthBufferA && resources.scratchDepthBufferA != nullptr) {
+            SDL_ReleaseGPUBuffer(device, resources.scratchDepthBufferA);
+        }
+        resources.scratchDepthBufferA = externalScratchBufferA;
+        resources.ownsScratchDepthBufferA = false;
+    } else if (!resources.ownsScratchDepthBufferA || resources.scratchDepthBufferA == nullptr) {
+        const SDL_GPUBufferCreateInfo scratchBufferADescription{scratchBufferUsage, scratchABytes, 0U};
+        resources.scratchDepthBufferA = SDL_CreateGPUBuffer(device, &scratchBufferADescription);
+        resources.ownsScratchDepthBufferA = resources.scratchDepthBufferA != nullptr;
     }
-    const SDL_GPUBufferCreateInfo scratchBufferADescription{scratchBufferUsage, scratchABytes, 0U};
-    const SDL_GPUBufferCreateInfo scratchBufferBDescription{scratchBufferUsage, scratchBBytes, 0U};
-    resources.scratchDepthBufferA = SDL_CreateGPUBuffer(device, &scratchBufferADescription);
-    resources.scratchDepthBufferB = SDL_CreateGPUBuffer(device, &scratchBufferBDescription);
-    if (resources.pyramidTexture == nullptr || !dummiesCreated || resources.scratchDepthBufferA == nullptr ||
-        resources.scratchDepthBufferB == nullptr) {
+
+    if (externalScratchBufferB != nullptr) {
+        if (resources.ownsScratchDepthBufferB && resources.scratchDepthBufferB != nullptr) {
+            SDL_ReleaseGPUBuffer(device, resources.scratchDepthBufferB);
+        }
+        resources.scratchDepthBufferB = externalScratchBufferB;
+        resources.ownsScratchDepthBufferB = false;
+    } else if (!resources.ownsScratchDepthBufferB || resources.scratchDepthBufferB == nullptr) {
+        const SDL_GPUBufferCreateInfo scratchBufferBDescription{scratchBufferUsage, scratchBBytes, 0U};
+        resources.scratchDepthBufferB = SDL_CreateGPUBuffer(device, &scratchBufferBDescription);
+        resources.ownsScratchDepthBufferB = resources.scratchDepthBufferB != nullptr;
+    }
+
+    if (resources.scratchDepthBufferA == nullptr || resources.scratchDepthBufferB == nullptr) {
         releaseHiZPyramidResources(device, resources);
         return false;
     }
     resources.scratchBufferABytes = scratchABytes;
     resources.scratchBufferBBytes = scratchBBytes;
-    resources.widthPixels = widthPixels;
-    resources.heightPixels = heightPixels;
-    resources.mipCount = mipCount;
     return true;
 }
 

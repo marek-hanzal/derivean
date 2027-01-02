@@ -35,7 +35,8 @@ class RadianceCascadesRenderer final {
     void invalidateHistory() noexcept;
     void finishSubmission(bool wasSubmitted) noexcept;
 
-    [[nodiscard]] bool ensureResources(std::uint32_t backingWidthPixels, std::uint32_t backingHeightPixels) noexcept;
+    [[nodiscard]] bool ensureResources(std::uint32_t backingWidthPixels, std::uint32_t backingHeightPixels,
+                                       SDL_GPUTexture* externalSceneRadiancePyramidTexture = nullptr) noexcept;
 
     [[nodiscard]] bool recordPass(const RadianceCascadesPassInputs& inputs) noexcept;
 
@@ -59,7 +60,15 @@ class RadianceCascadesRenderer final {
     }
 
     [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
-        return computeRadianceCascadesAllocatedBytes(resources_.layout);
+        const std::size_t totalLayoutBytes = computeRadianceCascadesAllocatedBytes(resources_.layout);
+        if (totalLayoutBytes == 0ULL || resources_.ownsSceneRadiancePyramidTexture) {
+            return totalLayoutBytes;
+        }
+        const std::size_t borrowedRadiancePyramidBytes =
+            computeMipChainBytes(resources_.layout.sceneProxyWidthPixels, resources_.layout.sceneProxyHeightPixels,
+                                 radianceSceneProxyMipCount, radianceColorBytesPerTexel);
+        return totalLayoutBytes >= borrowedRadiancePyramidBytes ? (totalLayoutBytes - borrowedRadiancePyramidBytes)
+                                                                : 0ULL;
     }
 
     [[nodiscard]] RadianceCascadesTelemetry telemetry() const noexcept {

@@ -72,7 +72,8 @@ class VirtualTerrainTexturingRenderer final {
         const sparseSdf::SparseSignedDistanceRenderer& sparseSignedDistanceRenderer,
         const terrain::meso_evolution::LiveMesoSurfaceTilePoolBindings& liveMesoBindings,
         const proceduralPbrCache::ProceduralPbrTextureCache& proceduralPbrTextureCache, bool allowProgressiveStreaming,
-        const engine::predictiveStreaming::PredictiveStreamingMotion& streamingMotion = {}) noexcept;
+        const engine::predictiveStreaming::PredictiveStreamingMotion& streamingMotion = {},
+        SDL_GPUBuffer* externalDirtyPageWorkListBuffer = nullptr) noexcept;
 
     // Synchronously harvests in-flight GPU counter readbacks (for deterministic GPU contract tests & benchmarks).
     [[nodiscard]] VirtualTerrainTexturingTelemetry readbackTelemetrySynchronously() noexcept;

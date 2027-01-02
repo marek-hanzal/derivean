@@ -14,20 +14,30 @@ struct GpuFluidOpaqueSceneCopyState {
     SDL_GPUTextureFormat colorFormat = SDL_GPU_TEXTUREFORMAT_INVALID;
     std::uint32_t widthPixels = 0U;
     std::uint32_t heightPixels = 0U;
+    bool ownsColorCopyTexture = false;
 
     void release(SDL_GPUDevice* device) noexcept {
-        device::releaseTextureIfValid(device, colorCopyTexture);
+        if (ownsColorCopyTexture) {
+            device::releaseTextureIfValid(device, colorCopyTexture);
+        } else {
+            colorCopyTexture = nullptr;
+        }
+        ownsColorCopyTexture = false;
         device::releaseTextureIfValid(device, depthCopyTexture);
         colorFormat = SDL_GPU_TEXTUREFORMAT_INVALID;
         widthPixels = heightPixels = 0U;
     }
 
     [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
-        if (colorCopyTexture == nullptr || depthCopyTexture == nullptr || widthPixels == 0U || heightPixels == 0U) {
+        if (depthCopyTexture == nullptr || widthPixels == 0U || heightPixels == 0U) {
             return 0U;
         }
         const std::size_t pixelCount = static_cast<std::size_t>(widthPixels) * static_cast<std::size_t>(heightPixels);
-        return pixelCount * (4ULL + 8ULL);
+        const std::size_t colorCopyBytes =
+            (ownsColorCopyTexture && colorCopyTexture != nullptr) ? (pixelCount * 8ULL) : 0ULL;
+        // R32G32_FLOAT stores 8 bytes per texel (minDepth, maxDepth).
+        const std::size_t depthCopyBytes = pixelCount * 8ULL;
+        return colorCopyBytes + depthCopyBytes;
     }
 };
 

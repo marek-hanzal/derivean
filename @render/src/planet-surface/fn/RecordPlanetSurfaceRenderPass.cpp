@@ -12,9 +12,11 @@
 #include "gpu-fluid/service/GpuFluidRenderer.hpp"
 #include "horizon-panorama/service/HorizonPanoramaRenderer.hpp"
 #include "planet-surface/constant/PlanetSurfaceCameraConstants.hpp"
+#include "planet-surface/fn/BuildPlanetSurfaceRenderGraph.hpp"
 #include "planet-surface/fn/BuildPlanetSurfaceUniforms.hpp"
 #include "planet-surface/fn/RecordSurfaceVisibilityPasses.hpp"
 #include "planet-surface/schema/PlanetSurfacePreparedFrame.hpp"
+#include "planet-surface/schema/PlanetSurfaceTransientResources.hpp"
 #include "planet-surface/service/AtmosphereLookupTextures.hpp"
 #include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"
 #include "planet-surface/service/OceanWaveFieldTextures.hpp"
@@ -138,7 +140,7 @@ bool preparePlanetSurfaceFrameTargetPlan(
         resolveDepthTargetExtent(graphicsDevice, options, resolvedDepthWidthPixels, resolvedDepthHeightPixels);
     SDL_GPUTexture* hdrSceneTarget =
         (hdrTargetEligible && filmicPostProcess != nullptr)
-            ? filmicPostProcess->prepareSceneTarget(resolvedDepthWidthPixels, resolvedDepthHeightPixels)
+            ? filmicPostProcess->prepareSceneTarget(resolvedDepthWidthPixels, resolvedDepthHeightPixels, nullptr, true)
             : nullptr;
     const bool useLinearHdrPipeline = hdrSceneTarget != nullptr;
     const float farPlaneMeters = 4.0f * static_cast<float>(engine::surfaceExplorer::outerSurfaceChartExtentMeters);
@@ -244,12 +246,38 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
     const bool hasDynamicVoxels =
         inputs.dynamicVoxelRenderer != nullptr && inputs.dynamicVoxelRenderer->uploadedInstanceCount() != 0U;
     const bool hasAnyTerrainGeometry = hasOpaqueTerrain || hasOpaqueFluid || hasTranslucentFluid || hasDynamicVoxels;
-    if (inputs.skyRenderer != nullptr && skyUniforms.atmosphericShellParameters.x > 0.0f &&
-        !inputs.skyRenderer->prepareAtmosphereLayer(inputs.commandBuffer, skyUniforms, *inputs.volumetricCloudNoise,
-                                                    skyViewportWidthPixels, skyViewportHeightPixels,
-                                                    hasAnyTerrainGeometry)) {
+    const bool hasAtmosphere = skyUniforms.atmosphericShellParameters.x > 0.0f;
+    const auto [skyLayerWidthPixels, skyLayerHeightPixels] =
+        (skyViewportWidthPixels > 0U && skyViewportHeightPixels > 0U)
+            ? resolveSkyAtmosphereLayerDimensions(skyViewportWidthPixels, skyViewportHeightPixels)
+            : std::pair<std::uint32_t, std::uint32_t>{0U, 0U};
+
+    // Compile and resolve the DRS-invariant Frostbite FrameGraph transient resource pool once per backing topology
+    // (strictly 0 per-frame allocations at steady state and across DRS scale changes).
+    PlanetSurfaceTransientHandles transientHandles{};
+    if (hasResolvedDepthExtent && inputs.transientResourcePool != nullptr && inputs.depthTarget != nullptr) {
+        const PlanetSurfaceRenderGraphTopologyInputs topologyInputs{
+            .backingWidthPixels = resolvedDepthWidthPixels,
+            .backingHeightPixels = resolvedDepthHeightPixels,
+            .skyLayerWidthPixels = skyLayerWidthPixels,
+            .skyLayerHeightPixels = skyLayerHeightPixels,
+            .hasAtmosphere = hasAtmosphere,
+            .useLinearHdrPipeline = useLinearHdrPipeline,
+            .useTemporalSuperResolution = useTemporalSuperResolution,
+            .hdrSceneSupportsComputeStorageWrite =
+                inputs.filmicPostProcess != nullptr && inputs.filmicPostProcess->hdrSceneSupportsComputeStorageWrite(),
+            .enableAliasing = options.enableRenderGraphTransientAliasing,
+        };
+        if (!preparePlanetSurfaceTransientPoolHandles(*inputs.transientResourcePool, topologyInputs, inputs.depthTarget,
+                                                      hdrSceneTarget, transientHandles)) {
+            return false;
+        }
+    }
+    if (useLinearHdrPipeline && inputs.filmicPostProcess != nullptr &&
+        !inputs.filmicPostProcess->bindExternalBloomMipZeroTexture(transientHandles.filmicBloomMipZeroTexture)) {
         return false;
     }
+
     if (inputs.atmosphereLookupTextures != nullptr &&
         !inputs.atmosphereLookupTextures->prepareFrame(
             inputs.commandBuffer, preparedFrame, *inputs.volumetricCloudNoise, resolvedDepthWidthPixels,
@@ -288,7 +316,7 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
     bool visibilityResolved = false;
     if (!recordSurfaceVisibilityPasses(inputs, surfaceUniforms, cameraFrameUniforms, resolvedDepthWidthPixels,
                                        resolvedDepthHeightPixels, activeSceneViewport, hasOpaqueTerrain, hasOpaqueFluid,
-                                       hasDynamicVoxels, visibilityResolved)) {
+                                       hasDynamicVoxels, transientHandles, visibilityResolved)) {
         return false;
     }
 
@@ -302,7 +330,9 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
             if (!inputs.virtualShadowMapRenderer->prepareAndRecordPasses(
                     inputs.commandBuffer, cameraFrameUniforms, unjitteredSurfaceUniforms, currentFrameIdentity,
                     inputs.relief, inputs.visibilityBufferRenderer->visibilityDepthBuffer(),
-                    *inputs.adaptiveTerrainRenderer, options.allowProgressiveChunkStreaming)) {
+                    *inputs.adaptiveTerrainRenderer, options.allowProgressiveChunkStreaming,
+                    transientHandles.virtualShadowDirtyPageWorkListBuffer,
+                    transientHandles.virtualShadowPatchPageDrawPairsBuffer)) {
                 return false;
             }
         } else {
@@ -322,7 +352,7 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
                     inputs.visibilityBufferRenderer->resources().resolvedSurfaceBuffer,
                     *inputs.sparseSignedDistanceRenderer, inputs.liveMesoTilePoolBindings,
                     *inputs.proceduralPbrTextureCache, options.allowProgressiveChunkStreaming,
-                    preparedFrame.observerStreamingMotion)) {
+                    preparedFrame.observerStreamingMotion, transientHandles.virtualTerrainDirtyPageWorkListBuffer)) {
                 return false;
             }
         } else {
@@ -370,6 +400,8 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
                 .frameIdentity = currentFrameIdentity,
                 .enableMicroBounce = useLinearHdrPipeline,
                 .enableTemporalRotation = useTemporalSuperResolution,
+                .externalRawOcclusionAndBounceTexture = transientHandles.visibilityBitmaskRawTexture,
+                .externalFilteredOcclusionAndBounceTexture = transientHandles.visibilityBitmaskFilteredTexture,
             };
             if (!inputs.visibilityBitmaskOcclusionRenderer->recordPass(bitmaskInputs)) {
                 return false;
@@ -414,6 +446,7 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
                 .enableSkyDomeEmission = false,
                 .treatSceneColorAsCurrentFrameDirect = false,
                 .indirectGain = radianceCascades::defaultRadianceCascadeIndirectGain,
+                .externalSceneRadiancePyramidTexture = transientHandles.radianceCascadesSceneProxyTexture,
             };
             if (!inputs.radianceCascadesRenderer->recordPass(cascadeInputs)) {
                 return false;
@@ -426,6 +459,15 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
     surfaceUniforms.regionalGeometry.x = (contactShadowsActive ? 1U : 0U) |
                                          (visibilityBitmaskOcclusionActive ? 2U : 0U) |
                                          (radianceCascadesActive ? 4U : 0U);
+
+    // Prepare the half-resolution atmospheric sky layer immediately before the deferred composite render pass so its
+    // transient inscatter target aliases cleanly after VisibilityBitmaskRaw and RadianceCascadesSceneProxy complete.
+    if (inputs.skyRenderer != nullptr && hasAtmosphere &&
+        !inputs.skyRenderer->prepareAtmosphereLayer(
+            inputs.commandBuffer, skyUniforms, *inputs.volumetricCloudNoise, skyViewportWidthPixels,
+            skyViewportHeightPixels, hasAnyTerrainGeometry, transientHandles.skyAtmosphereInscatterTexture)) {
+        return false;
+    }
 
     const bool hasVolumetricPlumes = inputs.volumetricPlumeRenderer->uploadedInstanceCount() != 0U;
     SDL_GPUColorTargetInfo colorTargetInformation{
@@ -524,6 +566,7 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
             .useLinearHdrPipeline = useLinearHdrPipeline,
             .preserveDepthAfterPass = preservePostTranslucentDepth,
             .viewport = activeSceneViewport ? &*activeSceneViewport : nullptr,
+            .externalOpaqueColorCopyTexture = transientHandles.fluidOpaqueColorCopyTexture,
         })) {
         return false;
     }
@@ -571,6 +614,8 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
                 .useLinearHdrPipeline = useLinearHdrPipeline,
                 .clayGeometryMode = options.clayGeometryMode,
                 .enqueueAsyncTelemetryReadback = true,
+                .externalSliceEndpointsBuffer = transientHandles.epipolarSliceEndpointsBuffer,
+                .externalRaymarchWorkListBuffer = transientHandles.epipolarRaymarchWorkListBuffer,
             };
             if (!inputs.epipolarGodRaysRenderer->recordPass(epipolarInputs)) {
                 return false;

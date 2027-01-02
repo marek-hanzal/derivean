@@ -33,7 +33,11 @@ class FilmicPostProcess final {
     [[nodiscard]] bool initialize(const device::GraphicsDevice& graphicsDevice);
     void release() noexcept;
 
-    [[nodiscard]] SDL_GPUTexture* prepareSceneTarget(std::uint32_t widthPixels, std::uint32_t heightPixels);
+    [[nodiscard]] SDL_GPUTexture* prepareSceneTarget(std::uint32_t widthPixels, std::uint32_t heightPixels,
+                                                     SDL_GPUTexture* externalBloomMipZeroTexture = nullptr,
+                                                     bool deferOwnedBloomMipZeroAllocation = false);
+    [[nodiscard]] bool bindExternalBloomMipZeroTexture(SDL_GPUTexture* externalBloomMipZeroTexture) noexcept;
+    void detachExternalBloomMipZeroTexture() noexcept;
 
     [[nodiscard]] bool applyAndResolve(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* destinationTarget,
                                        SDL_GPUTextureFormat destinationFormat,
@@ -60,6 +64,10 @@ class FilmicPostProcess final {
 
     [[nodiscard]] SDL_GPUTexture* hdrSceneTexture() const noexcept {
         return hdrSceneTexture_;
+    }
+
+    [[nodiscard]] bool hdrSceneSupportsComputeStorageWrite() const noexcept {
+        return hdrSceneSupportsComputeStorageWrite_;
     }
 
     [[nodiscard]] std::uint32_t hdrSceneWidthPixels() const noexcept {
@@ -104,8 +112,9 @@ class FilmicPostProcess final {
             totalBytes += static_cast<std::size_t>(sceneWidthPixels_) * static_cast<std::size_t>(sceneHeightPixels_) *
                           hdrSceneTextureBytesPerTexel;
         }
-        for (const detail::BloomMipTarget& mipTarget : bloomMips_) {
-            if (mipTarget.texture != nullptr) {
+        for (std::size_t mipIndex = 0U; mipIndex < bloomMips_.size(); ++mipIndex) {
+            const detail::BloomMipTarget& mipTarget = bloomMips_[mipIndex];
+            if (mipTarget.texture != nullptr && (mipIndex > 0U || ownsBloomMipZeroTexture_)) {
                 totalBytes += static_cast<std::size_t>(mipTarget.widthPixels) *
                               static_cast<std::size_t>(mipTarget.heightPixels) * hdrSceneTextureBytesPerTexel;
             }
@@ -155,6 +164,8 @@ class FilmicPostProcess final {
     std::uint32_t sceneHeightPixels_ = 0U;
     std::uint32_t blueNoiseDitherFrameIndex_ = 0U;
     std::array<detail::BloomMipTarget, dualKawaseBloomMipCount> bloomMips_{};
+    bool hdrSceneSupportsComputeStorageWrite_ = false;
+    bool ownsBloomMipZeroTexture_ = false;
     bool persistentBuffersInitialized_ = false;
     bool initializedPersistentBuffersThisSubmission_ = false;
     bool forceSnapNextFrame_ = true;

@@ -15,13 +15,18 @@ struct RadianceCascadesBackingTextures {
     SDL_GPUTexture* cascadeAtlasPongTexture = nullptr;
     SDL_GPUTexture* resolvedIrradianceTexture = nullptr;
     RadianceCascadesBackingLayout layout{};
+    bool ownsSceneRadiancePyramidTexture = false;
 
-    [[nodiscard]] bool isAllocatedFor(std::uint32_t backingWidthPixels,
-                                      std::uint32_t backingHeightPixels) const noexcept {
-        return sceneRadiancePyramidTexture != nullptr && sceneDepthMaxPyramidTexture != nullptr &&
-               cascadeAtlasPingTexture != nullptr && cascadeAtlasPongTexture != nullptr &&
-               resolvedIrradianceTexture != nullptr && layout.backingWidthPixels == backingWidthPixels &&
-               layout.backingHeightPixels == backingHeightPixels;
+    [[nodiscard]] bool isAllocatedFor(std::uint32_t backingWidthPixels, std::uint32_t backingHeightPixels,
+                                      SDL_GPUTexture* externalSceneRadiancePyramidTexture = nullptr) const noexcept {
+        const bool radiancePyramidMatches =
+            externalSceneRadiancePyramidTexture != nullptr
+                ? (!ownsSceneRadiancePyramidTexture &&
+                   sceneRadiancePyramidTexture == externalSceneRadiancePyramidTexture)
+                : (ownsSceneRadiancePyramidTexture && sceneRadiancePyramidTexture != nullptr);
+        return radiancePyramidMatches && sceneDepthMaxPyramidTexture != nullptr && cascadeAtlasPingTexture != nullptr &&
+               cascadeAtlasPongTexture != nullptr && resolvedIrradianceTexture != nullptr &&
+               layout.backingWidthPixels == backingWidthPixels && layout.backingHeightPixels == backingHeightPixels;
     }
 };
 
@@ -34,7 +39,12 @@ struct RadianceCascadesFallbackTextures {
 };
 
 inline void releaseBackingTextures(SDL_GPUDevice* device, RadianceCascadesBackingTextures& resources) noexcept {
-    device::releaseTextureIfValid(device, resources.sceneRadiancePyramidTexture);
+    if (resources.ownsSceneRadiancePyramidTexture) {
+        device::releaseTextureIfValid(device, resources.sceneRadiancePyramidTexture);
+    } else {
+        resources.sceneRadiancePyramidTexture = nullptr;
+    }
+    resources.ownsSceneRadiancePyramidTexture = false;
     device::releaseTextureIfValid(device, resources.sceneDepthMaxPyramidTexture);
     device::releaseTextureIfValid(device, resources.cascadeAtlasPingTexture);
     device::releaseTextureIfValid(device, resources.cascadeAtlasPongTexture);
@@ -42,47 +52,67 @@ inline void releaseBackingTextures(SDL_GPUDevice* device, RadianceCascadesBackin
     resources.layout = {};
 }
 
-[[nodiscard]] inline bool ensureBackingTexturesAllocated(SDL_GPUDevice* device, std::uint32_t backingWidthPixels,
-                                                         std::uint32_t backingHeightPixels,
-                                                         RadianceCascadesBackingTextures& resources,
-                                                         std::uint32_t& allocationCountInOut) noexcept {
+[[nodiscard]] inline bool ensureBackingTexturesAllocated(
+    SDL_GPUDevice* device, std::uint32_t backingWidthPixels, std::uint32_t backingHeightPixels,
+    RadianceCascadesBackingTextures& resources, std::uint32_t& allocationCountInOut,
+    SDL_GPUTexture* externalSceneRadiancePyramidTexture = nullptr) noexcept {
     if (device == nullptr || backingWidthPixels == 0U || backingHeightPixels == 0U) {
         return false;
     }
-    if (resources.isAllocatedFor(backingWidthPixels, backingHeightPixels)) {
+    if (resources.isAllocatedFor(backingWidthPixels, backingHeightPixels, externalSceneRadiancePyramidTexture)) {
         return true;
     }
-    releaseBackingTextures(device, resources);
 
     const RadianceCascadesBackingLayout layout =
         computeRadianceCascadesBackingLayout(backingWidthPixels, backingHeightPixels);
     constexpr SDL_GPUTextureUsageFlags computeSampledUsage =
         SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
 
-    resources.sceneRadiancePyramidTexture =
-        device::createTexture2d(device, layout.sceneProxyWidthPixels, layout.sceneProxyHeightPixels,
-                                radianceColorTextureFormat, computeSampledUsage, radianceSceneProxyMipCount);
-    resources.sceneDepthMaxPyramidTexture =
-        device::createTexture2d(device, layout.sceneProxyWidthPixels, layout.sceneProxyHeightPixels,
-                                radianceDepthPyramidTextureFormat, computeSampledUsage, radianceSceneProxyMipCount);
-    resources.cascadeAtlasPingTexture =
-        device::createTexture2d(device, layout.cascadeAtlasWidthPixels, layout.cascadeAtlasHeightPixels,
-                                radianceColorTextureFormat, computeSampledUsage, 1U);
-    resources.cascadeAtlasPongTexture =
-        device::createTexture2d(device, layout.cascadeAtlasWidthPixels, layout.cascadeAtlasHeightPixels,
-                                radianceColorTextureFormat, computeSampledUsage, 1U);
-    resources.resolvedIrradianceTexture =
-        device::createTexture2d(device, layout.resolveWidthPixels, layout.resolveHeightPixels,
-                                radianceColorTextureFormat, computeSampledUsage, 1U);
+    const bool ownedSubtargetsMatch =
+        resources.sceneDepthMaxPyramidTexture != nullptr && resources.cascadeAtlasPingTexture != nullptr &&
+        resources.cascadeAtlasPongTexture != nullptr && resources.resolvedIrradianceTexture != nullptr &&
+        resources.layout.backingWidthPixels == backingWidthPixels &&
+        resources.layout.backingHeightPixels == backingHeightPixels;
 
-    if (resources.sceneRadiancePyramidTexture == nullptr || resources.sceneDepthMaxPyramidTexture == nullptr ||
-        resources.cascadeAtlasPingTexture == nullptr || resources.cascadeAtlasPongTexture == nullptr ||
-        resources.resolvedIrradianceTexture == nullptr) {
+    if (!ownedSubtargetsMatch) {
         releaseBackingTextures(device, resources);
-        return false;
+        resources.sceneDepthMaxPyramidTexture =
+            device::createTexture2d(device, layout.sceneProxyWidthPixels, layout.sceneProxyHeightPixels,
+                                    radianceDepthPyramidTextureFormat, computeSampledUsage, radianceSceneProxyMipCount);
+        resources.cascadeAtlasPingTexture =
+            device::createTexture2d(device, layout.cascadeAtlasWidthPixels, layout.cascadeAtlasHeightPixels,
+                                    radianceColorTextureFormat, computeSampledUsage, 1U);
+        resources.cascadeAtlasPongTexture =
+            device::createTexture2d(device, layout.cascadeAtlasWidthPixels, layout.cascadeAtlasHeightPixels,
+                                    radianceColorTextureFormat, computeSampledUsage, 1U);
+        resources.resolvedIrradianceTexture =
+            device::createTexture2d(device, layout.resolveWidthPixels, layout.resolveHeightPixels,
+                                    radianceColorTextureFormat, computeSampledUsage, 1U);
+        if (resources.sceneDepthMaxPyramidTexture == nullptr || resources.cascadeAtlasPingTexture == nullptr ||
+            resources.cascadeAtlasPongTexture == nullptr || resources.resolvedIrradianceTexture == nullptr) {
+            releaseBackingTextures(device, resources);
+            return false;
+        }
+        resources.layout = layout;
+        ++allocationCountInOut;
     }
-    resources.layout = layout;
-    ++allocationCountInOut;
+
+    if (externalSceneRadiancePyramidTexture != nullptr) {
+        if (resources.ownsSceneRadiancePyramidTexture) {
+            device::releaseTextureIfValid(device, resources.sceneRadiancePyramidTexture);
+        }
+        resources.sceneRadiancePyramidTexture = externalSceneRadiancePyramidTexture;
+        resources.ownsSceneRadiancePyramidTexture = false;
+    } else if (!resources.ownsSceneRadiancePyramidTexture || resources.sceneRadiancePyramidTexture == nullptr) {
+        resources.sceneRadiancePyramidTexture =
+            device::createTexture2d(device, layout.sceneProxyWidthPixels, layout.sceneProxyHeightPixels,
+                                    radianceColorTextureFormat, computeSampledUsage, radianceSceneProxyMipCount);
+        resources.ownsSceneRadiancePyramidTexture = resources.sceneRadiancePyramidTexture != nullptr;
+        if (resources.sceneRadiancePyramidTexture == nullptr) {
+            releaseBackingTextures(device, resources);
+            return false;
+        }
+    }
     return true;
 }
 

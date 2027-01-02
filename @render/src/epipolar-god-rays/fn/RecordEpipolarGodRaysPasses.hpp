@@ -40,12 +40,12 @@ namespace derivean::render::epipolarGodRays::detail {
     // 1. Pass 1: Build 512x256 epipolar depth/discontinuity map, O(log N) source scan, and compacted raymarch list.
     {
         const std::array<SDL_GPUStorageTextureReadWriteBinding, 2U> writeTextures{{
-            {resources.epipolarDepthTexture, 0U, 0U, true, 0U, 0U, 0U},
-            {resources.epipolarInterpolationSourceTexture, 0U, 0U, true, 0U, 0U, 0U},
+            {resources.epipolarDepthTexture, 0U, 0U, false, 0U, 0U, 0U},
+            {resources.epipolarInterpolationSourceTexture, 0U, 0U, false, 0U, 0U, 0U},
         }};
         const std::array<SDL_GPUStorageBufferReadWriteBinding, 3U> writeBuffers{{
-            {resources.epipolarSliceEndpointsBuffer, true, 0U, 0U, 0U},
-            {resources.epipolarRaymarchWorkListBuffer, true, 0U, 0U, 0U},
+            {resources.epipolarSliceEndpointsBuffer, false, 0U, 0U, 0U},
+            {resources.epipolarRaymarchWorkListBuffer, false, 0U, 0U, 0U},
             {resources.epipolarIndirectDispatchAndCountersBuffer, false, 0U, 0U, 0U},
         }};
         SDL_GPUComputePass* buildPass = SDL_BeginGPUComputePass(
@@ -66,7 +66,7 @@ namespace derivean::render::epipolarGodRays::detail {
     // 2. Pass 2: Indirect sparse volumetric Mie + Rayleigh raymarch strictly over marked discontinuity/anchor samples.
     {
         const SDL_GPUStorageTextureReadWriteBinding scatteringWriteBinding{
-            resources.epipolarInitialScatteringTexture, 0U, 0U, true, 0U, 0U, 0U};
+            resources.epipolarInitialScatteringTexture, 0U, 0U, false, 0U, 0U, 0U};
         SDL_GPUComputePass* raymarchPass =
             SDL_BeginGPUComputePass(inputs.commandBuffer, &scatteringWriteBinding, 1U, nullptr, 0U);
         if (raymarchPass == nullptr) {
@@ -130,7 +130,7 @@ namespace derivean::render::epipolarGodRays::detail {
     // 3. Pass 3: Depth-aware 1D epipolar interpolation across all 512 x 256 samples.
     {
         const SDL_GPUStorageTextureReadWriteBinding interpolatedWriteBinding{
-            resources.epipolarInterpolatedScatteringTexture, 0U, 0U, true, 0U, 0U, 0U};
+            resources.epipolarInterpolatedScatteringTexture, 0U, 0U, false, 0U, 0U, 0U};
         SDL_GPUComputePass* interpolatePass =
             SDL_BeginGPUComputePass(inputs.commandBuffer, &interpolatedWriteBinding, 1U, nullptr, 0U);
         if (interpolatePass == nullptr) {

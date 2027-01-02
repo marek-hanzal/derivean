@@ -56,7 +56,7 @@ class EpipolarGodRaysRenderer final {
 
     [[nodiscard]] bool isInitialized() const noexcept {
         return device_ != nullptr && linearClampSampler_ != nullptr && nearestClampSampler_ != nullptr &&
-               pipelines_.isComplete() && resources_.isComplete();
+               pipelines_.isComplete() && resources_.hasFixedResourcesComplete();
     }
 
     [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {

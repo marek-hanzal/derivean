@@ -18,8 +18,14 @@ VisibilityBitmaskOcclusionRenderer::~VisibilityBitmaskOcclusionRenderer() {
 }
 
 void VisibilityBitmaskOcclusionRenderer::releaseBackingTextures() noexcept {
-    device::releaseTextureIfValid(device_, rawOcclusionAndBounceTexture_);
-    device::releaseTextureIfValid(device_, filteredOcclusionAndBounceTexture_);
+    if (ownsBackingTextures_) {
+        device::releaseTextureIfValid(device_, rawOcclusionAndBounceTexture_);
+        device::releaseTextureIfValid(device_, filteredOcclusionAndBounceTexture_);
+    } else {
+        rawOcclusionAndBounceTexture_ = nullptr;
+        filteredOcclusionAndBounceTexture_ = nullptr;
+    }
+    ownsBackingTextures_ = false;
     backingWidthPixels_ = 0U;
     backingHeightPixels_ = 0U;
 }
@@ -114,12 +120,37 @@ bool VisibilityBitmaskOcclusionRenderer::initialize(const device::GraphicsDevice
 }
 
 bool VisibilityBitmaskOcclusionRenderer::ensureResources(std::uint32_t backingWidthPixels,
-                                                         std::uint32_t backingHeightPixels) noexcept {
+                                                         std::uint32_t backingHeightPixels,
+                                                         SDL_GPUTexture* externalRawTexture,
+                                                         SDL_GPUTexture* externalFilteredTexture) noexcept {
     if (device_ == nullptr || backingWidthPixels == 0U || backingHeightPixels == 0U) {
         return false;
     }
-    if (rawOcclusionAndBounceTexture_ != nullptr && filteredOcclusionAndBounceTexture_ != nullptr &&
-        backingWidthPixels_ == backingWidthPixels && backingHeightPixels_ == backingHeightPixels) {
+    const bool useExternalTextures = (externalRawTexture != nullptr && externalFilteredTexture != nullptr);
+    if (useExternalTextures) {
+        const bool dimensionsChanged =
+            (backingWidthPixels_ != backingWidthPixels || backingHeightPixels_ != backingHeightPixels);
+        if (!ownsBackingTextures_ && rawOcclusionAndBounceTexture_ == externalRawTexture &&
+            filteredOcclusionAndBounceTexture_ == externalFilteredTexture && !dimensionsChanged) {
+            return true;
+        }
+        if (ownsBackingTextures_) {
+            releaseBackingTextures();
+        }
+        rawOcclusionAndBounceTexture_ = externalRawTexture;
+        filteredOcclusionAndBounceTexture_ = externalFilteredTexture;
+        ownsBackingTextures_ = false;
+        backingWidthPixels_ = backingWidthPixels;
+        backingHeightPixels_ = backingHeightPixels;
+        if (dimensionsChanged || textureAllocationCount_ == 0U) {
+            ++textureAllocationCount_;
+        }
+        latestTelemetry_.textureAllocationCount = textureAllocationCount_;
+        return true;
+    }
+    if (ownsBackingTextures_ && rawOcclusionAndBounceTexture_ != nullptr &&
+        filteredOcclusionAndBounceTexture_ != nullptr && backingWidthPixels_ == backingWidthPixels &&
+        backingHeightPixels_ == backingHeightPixels) {
         return true;
     }
     releaseBackingTextures();
@@ -132,9 +163,11 @@ bool VisibilityBitmaskOcclusionRenderer::ensureResources(std::uint32_t backingWi
     filteredOcclusionAndBounceTexture_ = device::createTexture2d(device_, backingWidthPixels, backingHeightPixels,
                                                                  visibilityBitmaskTextureFormat, targetUsage);
     if (rawOcclusionAndBounceTexture_ == nullptr || filteredOcclusionAndBounceTexture_ == nullptr) {
+        ownsBackingTextures_ = true;
         releaseBackingTextures();
         return false;
     }
+    ownsBackingTextures_ = true;
     backingWidthPixels_ = backingWidthPixels;
     backingHeightPixels_ = backingHeightPixels;
     ++textureAllocationCount_;
@@ -170,7 +203,9 @@ bool VisibilityBitmaskOcclusionRenderer::recordPassWithUniforms(
     const std::uint32_t viewportWidthPixels = cameraFrameUniforms.viewportExtentAndReserved.x;
     const std::uint32_t viewportHeightPixels = cameraFrameUniforms.viewportExtentAndReserved.y;
     if (viewportWidthPixels == 0U || viewportHeightPixels == 0U ||
-        !ensureResources(backingWidthPixels, backingHeightPixels) ||
+        !((rawOcclusionAndBounceTexture_ != nullptr && filteredOcclusionAndBounceTexture_ != nullptr &&
+           backingWidthPixels_ == backingWidthPixels && backingHeightPixels_ == backingHeightPixels) ||
+          ensureResources(backingWidthPixels, backingHeightPixels)) ||
         !ensureFallbackTexturesInitialized(commandBuffer)) {
         return false;
     }
@@ -255,6 +290,10 @@ bool VisibilityBitmaskOcclusionRenderer::recordPass(const VisibilityBitmaskOcclu
         buildVisibilityBitmaskOcclusionUniforms(committedHistory_, inputs, previousColorReusable, temporalFrameIndex_);
     const VisibilityBitmaskFilterUniforms filterUniforms = buildDefaultVisibilityBitmaskFilterUniforms();
     SDL_GPUTexture* reprojectionSourceTexture = previousColorReusable ? inputs.previousSceneColorTexture : nullptr;
+    if (!ensureResources(targetWidthPixels, targetHeightPixels, inputs.externalRawOcclusionAndBounceTexture,
+                         inputs.externalFilteredOcclusionAndBounceTexture)) {
+        return false;
+    }
     if (!recordPassWithUniforms(inputs.commandBuffer, inputs.visibilityDepthBuffer, inputs.resolvedSurfaceBuffer,
                                 inputs.hierarchicalDepthPyramidTexture, reprojectionSourceTexture, cameraFrame,
                                 occlusionUniforms, filterUniforms)) {

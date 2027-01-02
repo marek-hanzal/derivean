@@ -27,6 +27,7 @@
 #include "prismatic-meshlets/service/PrismaticColumnMeshletRenderer.hpp"
 #include "procedural-pbr-cache/service/ProceduralPbrTextureCache.hpp"
 #include "radiance-cascades/service/RadianceCascadesRenderer.hpp"
+#include "render-graph/service/TransientGpuResourcePool.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
@@ -273,7 +274,18 @@ class PlanetSurfaceRenderer {
             .virtualTerrainTexturing = surfaceResourcesInitialized_
                                            ? virtualTerrainTexturingRenderer_.telemetry()
                                            : virtualTerrainTexturing::VirtualTerrainTexturingTelemetry{},
+            .renderGraphTransientPool = surfaceResourcesInitialized_ ? transientResourcePool_.telemetry()
+                                                                     : renderGraph::TransientPoolTelemetry{},
         };
+    }
+
+    [[nodiscard]] const renderGraph::TransientGpuResourcePool& transientResourcePool() const noexcept {
+        return transientResourcePool_;
+    }
+
+    [[nodiscard]] renderGraph::TransientPoolTelemetry transientPoolTelemetry() const noexcept {
+        return surfaceResourcesInitialized_ ? transientResourcePool_.telemetry()
+                                            : renderGraph::TransientPoolTelemetry{};
     }
 
     [[nodiscard]] const temporalSuperResolution::TemporalSuperResolutionPass& temporalSuperResolutionPass()
@@ -350,6 +362,7 @@ class PlanetSurfaceRenderer {
             .virtualShadowMapsBytes = virtualShadowMapRenderer_.allocatedGpuBytes(),
             .virtualTerrainTexturingBytes = virtualTerrainTexturingRenderer_.allocatedGpuBytes(),
             .epipolarGodRaysBytes = epipolarGodRaysRenderer_.allocatedGpuBytes(),
+            .renderGraphTransientPoolBytes = transientResourcePool_.allocatedGpuBytes(),
         };
     }
 
@@ -460,6 +473,7 @@ class PlanetSurfaceRenderer {
     SurfaceLightingClipmap surfaceClipmap_{};
     PlanetSurfaceClockAndExposureState clockAndExposure_{};
     GpuDrivenSceneTelemetry gpuDrivenTelemetry_{};
+    renderGraph::TransientGpuResourcePool transientResourcePool_{};
 };
 
 } // namespace world

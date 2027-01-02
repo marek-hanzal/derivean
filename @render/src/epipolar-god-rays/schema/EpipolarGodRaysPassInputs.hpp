@@ -31,6 +31,9 @@ struct EpipolarGodRaysPassInputs {
     bool useLinearHdrPipeline = true;
     bool clayGeometryMode = false;
     bool enqueueAsyncTelemetryReadback = true;
+    // Optional non-owning transient work buffers provided by the Render-Graph TransientGpuResourcePool.
+    SDL_GPUBuffer* externalSliceEndpointsBuffer = nullptr;
+    SDL_GPUBuffer* externalRaymarchWorkListBuffer = nullptr;
 };
 
 } // namespace derivean::render::epipolarGodRays

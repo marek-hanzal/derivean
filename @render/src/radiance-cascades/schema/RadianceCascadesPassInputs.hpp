@@ -36,6 +36,8 @@ struct RadianceCascadesPassInputs {
     bool enableSkyDomeEmission = false;
     bool treatSceneColorAsCurrentFrameDirect = false;
     float indirectGain = 1.0f;
+    // Optional non-owning 4-mip RGBA16F scene radiance pyramid provided by the Render-Graph TransientGpuResourcePool.
+    SDL_GPUTexture* externalSceneRadiancePyramidTexture = nullptr;
 };
 
 // Committed previous-frame camera and viewport geometry gating safe temporal HDR radiance reprojection.

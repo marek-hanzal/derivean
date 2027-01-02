@@ -28,12 +28,20 @@ struct VirtualTerrainTexturingResources {
 
     std::array<VirtualTerrainTelemetrySlot, virtualTerrainTelemetryRingSlotCount> telemetrySlots{};
     std::size_t allocatedGpuBytes = 0U;
+    bool ownsDirtyPageWorkListBuffer = false;
 
     [[nodiscard]] bool isReady() const noexcept {
         return albedoRoughnessAtlasTexture != nullptr && normalDetailAtlasTexture != nullptr &&
                virtualPageTableBuffer != nullptr && virtualPageGlobalCoordinatesBuffer != nullptr &&
                physicalPageMetadataBuffer != nullptr && dirtyPageWorkListBuffer != nullptr &&
                indirectDispatchAndCountersBuffer != nullptr && stateStorageBuffer != nullptr;
+    }
+
+    [[nodiscard]] bool hasPersistentResourcesReady() const noexcept {
+        return albedoRoughnessAtlasTexture != nullptr && normalDetailAtlasTexture != nullptr &&
+               virtualPageTableBuffer != nullptr && virtualPageGlobalCoordinatesBuffer != nullptr &&
+               physicalPageMetadataBuffer != nullptr && indirectDispatchAndCountersBuffer != nullptr &&
+               stateStorageBuffer != nullptr;
     }
 };
 

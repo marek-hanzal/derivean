@@ -15,6 +15,15 @@ namespace derivean::render::visibilityBuffer {
 // - resolvedSurfaceBuffer (RWStructuredBuffer<ResolvedSurfaceSample>): compact 32 B/px unified surface payload.
 // - visibilitySurfelWinnerBuffer (RWStructuredBuffer<uint>): lazily allocated deterministic 32-bit winner buffer for
 //   Phase 3 3D Surfels (zero VRAM consumed until requested).
+// Non-owning transient GPU handles optionally supplied by the Render-Graph TransientGpuResourcePool.
+struct VisibilityBufferTransientOverrides {
+    SDL_GPUTexture* visibilityHardwareDepthTexture = nullptr;
+    SDL_GPUBuffer* deferredTileIndirectDrawBuffer = nullptr;
+    SDL_GPUBuffer* deferredClassifiedTileRecordsBuffer = nullptr;
+    SDL_GPUBuffer* hierarchicalDepthScratchBufferA = nullptr;
+    SDL_GPUBuffer* hierarchicalDepthScratchBufferB = nullptr;
+};
+
 struct VisibilityBufferResources {
     SDL_GPUTexture* visibilityPayloadTexture = nullptr;
     SDL_GPUTexture* visibilityHardwareDepthTexture = nullptr;
@@ -26,12 +35,29 @@ struct VisibilityBufferResources {
     std::uint32_t widthPixels = 0U;
     std::uint32_t heightPixels = 0U;
     std::uint32_t deferredTileCapacityPerBin = 0U;
+    bool ownsHardwareDepthTexture = false;
+    bool ownsDeferredTileIndirectDrawBuffer = false;
+    bool ownsDeferredClassifiedTileRecordsBuffer = false;
 
-    [[nodiscard]] bool isAllocatedFor(std::uint32_t requestedWidthPixels,
-                                      std::uint32_t requestedHeightPixels) const noexcept {
-        return visibilityPayloadTexture != nullptr && visibilityHardwareDepthTexture != nullptr &&
-               visibilityDepthBuffer != nullptr && resolvedSurfaceBuffer != nullptr &&
-               deferredTileIndirectDrawBuffer != nullptr && deferredClassifiedTileRecordsBuffer != nullptr &&
+    [[nodiscard]] bool isAllocatedFor(std::uint32_t requestedWidthPixels, std::uint32_t requestedHeightPixels,
+                                      const VisibilityBufferTransientOverrides& overrides = {}) const noexcept {
+        const bool hardwareDepthMatches =
+            overrides.visibilityHardwareDepthTexture != nullptr
+                ? (!ownsHardwareDepthTexture &&
+                   visibilityHardwareDepthTexture == overrides.visibilityHardwareDepthTexture)
+                : (ownsHardwareDepthTexture && visibilityHardwareDepthTexture != nullptr);
+        const bool tileIndirectMatches =
+            overrides.deferredTileIndirectDrawBuffer != nullptr
+                ? (!ownsDeferredTileIndirectDrawBuffer &&
+                   deferredTileIndirectDrawBuffer == overrides.deferredTileIndirectDrawBuffer)
+                : (ownsDeferredTileIndirectDrawBuffer && deferredTileIndirectDrawBuffer != nullptr);
+        const bool tileRecordsMatches =
+            overrides.deferredClassifiedTileRecordsBuffer != nullptr
+                ? (!ownsDeferredClassifiedTileRecordsBuffer &&
+                   deferredClassifiedTileRecordsBuffer == overrides.deferredClassifiedTileRecordsBuffer)
+                : (ownsDeferredClassifiedTileRecordsBuffer && deferredClassifiedTileRecordsBuffer != nullptr);
+        return visibilityPayloadTexture != nullptr && visibilityDepthBuffer != nullptr &&
+               resolvedSurfaceBuffer != nullptr && hardwareDepthMatches && tileIndirectMatches && tileRecordsMatches &&
                widthPixels == requestedWidthPixels && heightPixels == requestedHeightPixels;
     }
 
@@ -44,7 +70,7 @@ struct VisibilityBufferResources {
         if (visibilityPayloadTexture != nullptr) {
             totalBytes += pixelCount * 8U;
         }
-        if (visibilityHardwareDepthTexture != nullptr) {
+        if (ownsHardwareDepthTexture && visibilityHardwareDepthTexture != nullptr) {
             totalBytes += pixelCount * 4U;
         }
         if (visibilityDepthBuffer != nullptr) {
@@ -56,10 +82,10 @@ struct VisibilityBufferResources {
         if (visibilitySurfelWinnerBuffer != nullptr) {
             totalBytes += pixelCount * sizeof(std::uint32_t);
         }
-        if (deferredTileIndirectDrawBuffer != nullptr) {
+        if (ownsDeferredTileIndirectDrawBuffer && deferredTileIndirectDrawBuffer != nullptr) {
             totalBytes += static_cast<std::size_t>(deferredTileBinCount) * deferredIndirectDrawCommandByteSize;
         }
-        if (deferredClassifiedTileRecordsBuffer != nullptr) {
+        if (ownsDeferredClassifiedTileRecordsBuffer && deferredClassifiedTileRecordsBuffer != nullptr) {
             totalBytes += static_cast<std::size_t>(deferredTileBinCount) *
                           static_cast<std::size_t>(deferredTileCapacityPerBin) * sizeof(std::uint32_t);
         }

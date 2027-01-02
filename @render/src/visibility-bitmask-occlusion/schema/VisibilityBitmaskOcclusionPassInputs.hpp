@@ -26,6 +26,9 @@ struct VisibilityBitmaskOcclusionPassInputs {
     world::SurfaceFrameIdentity frameIdentity{};
     bool enableMicroBounce = true;
     bool enableTemporalRotation = false;
+    // Optional non-owning transient textures provided by the Render-Graph TransientGpuResourcePool.
+    SDL_GPUTexture* externalRawOcclusionAndBounceTexture = nullptr;
+    SDL_GPUTexture* externalFilteredOcclusionAndBounceTexture = nullptr;
 };
 
 // Committed previous-frame reprojection anchor tracked across frame submissions to safely sample previous linear HDR.
