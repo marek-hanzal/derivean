@@ -22,23 +22,23 @@ ConstantBuffer<PlanetSurfaceUniforms> uniforms : register(b0, space3);
 ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms : register(b1, space3);
 ConstantBuffer<ProceduralPbrCacheUniforms> proceduralPbrCacheUniforms : register(b2, space3);
 ConstantBuffer<VirtualShadowMapUniforms> virtualShadowMapUniforms : register(b3, space3);
-ByteAddressBuffer visibilityDepthBuffer : register(t16, space2);
-ByteAddressBuffer resolvedSurfaceBuffer : register(t17, space2);
-ByteAddressBuffer sparseSdfGridStateBuffer : register(t18, space2);
-ByteAddressBuffer virtualShadowPageTableBuffer : register(t19, space2);
-ByteAddressBuffer virtualTerrainStateBuffer : register(t20, space2);
-ByteAddressBuffer virtualTerrainPageTableBuffer : register(t21, space2);
+ByteAddressBuffer visibilityDepthBuffer : register(t17, space2);
+ByteAddressBuffer resolvedSurfaceBuffer : register(t18, space2);
+ByteAddressBuffer sparseSdfGridStateBuffer : register(t19, space2);
+ByteAddressBuffer virtualShadowPageTableBuffer : register(t20, space2);
+ByteAddressBuffer virtualTerrainStateBuffer : register(t21, space2);
+ByteAddressBuffer virtualTerrainPageTableBuffer : register(t22, space2);
 #else
 [[vk::binding(0, 3)]] ConstantBuffer<PlanetSurfaceUniforms> uniforms;
 [[vk::binding(1, 3)]] ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms;
 [[vk::binding(2, 3)]] ConstantBuffer<ProceduralPbrCacheUniforms> proceduralPbrCacheUniforms;
 [[vk::binding(3, 3)]] ConstantBuffer<VirtualShadowMapUniforms> virtualShadowMapUniforms;
-[[vk::binding(16, 2)]] StructuredBuffer<uint> visibilityDepthBuffer;
-[[vk::binding(17, 2)]] StructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer;
-[[vk::binding(18, 2)]] StructuredBuffer<SparseSdfGridUniforms> sparseSdfGridStateBuffer;
-[[vk::binding(19, 2)]] StructuredBuffer<uint> virtualShadowPageTableBuffer;
-[[vk::binding(20, 2)]] StructuredBuffer<VirtualTerrainTexturingUniforms> virtualTerrainStateBuffer;
-[[vk::binding(21, 2)]] StructuredBuffer<uint> virtualTerrainPageTableBuffer;
+[[vk::binding(17, 2)]] StructuredBuffer<uint> visibilityDepthBuffer;
+[[vk::binding(18, 2)]] StructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer;
+[[vk::binding(19, 2)]] StructuredBuffer<SparseSdfGridUniforms> sparseSdfGridStateBuffer;
+[[vk::binding(20, 2)]] StructuredBuffer<uint> virtualShadowPageTableBuffer;
+[[vk::binding(21, 2)]] StructuredBuffer<VirtualTerrainTexturingUniforms> virtualTerrainStateBuffer;
+[[vk::binding(22, 2)]] StructuredBuffer<uint> virtualTerrainPageTableBuffer;
 #endif
 
 #ifndef DERIVEAN_DEFERRED_FAST_FROXEL_ONLY
@@ -56,7 +56,8 @@ ByteAddressBuffer virtualTerrainPageTableBuffer : register(t21, space2);
 [[vk::binding(12, 2)]] Sampler2D<half4> visibilityBitmaskOcclusionTexture : register(t12, space2) : register(s12, space2);
 [[vk::binding(13, 2)]] Sampler2D<half4> virtualTerrainAlbedoRoughnessAtlasTexture : register(t13, space2) : register(s13, space2);
 [[vk::binding(14, 2)]] Sampler2D<half4> virtualTerrainNormalDetailAtlasTexture : register(t14, space2) : register(s14, space2);
-[[vk::binding(15, 2)]] Texture3D<uint> sparseSdfIndirectionClipmap : register(t15, space2);
+[[vk::binding(15, 2)]] Sampler2D<half4> radianceCascadesIndirectIrradianceTexture : register(t15, space2) : register(s15, space2);
+[[vk::binding(16, 2)]] Texture3D<uint> sparseSdfIndirectionClipmap : register(t16, space2);
 
 #if defined(DERIVEAN_DEFERRED_TILE_VIRTUAL_TERRAIN_ONLY)
 #include "virtual-terrain-texturing/SampleVirtualTerrainTexture.slang"
@@ -353,6 +354,13 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
         visibilityBitmaskMicroBounceRgb = float3(sanitizeHalfRadiance3(packedBitmaskSample.rgb));
         visibilityBitmaskOcclusion = float(saturate(packedBitmaskSample.a));
     }
+    const bool radianceCascadesActive = (uniforms.regionalGeometry.x & 4u) != 0u;
+    float3 radianceCascadesIndirectRgb = float3(0.0, 0.0, 0.0);
+    if (radianceCascadesActive) {
+        const half4 packedRadianceCascadeSample =
+            radianceCascadesIndirectIrradianceTexture.SampleLevel(screenTextureCoordinate, 0.0);
+        radianceCascadesIndirectRgb = float3(sanitizeHalfRadiance3(packedRadianceCascadeSample.rgb));
+    }
 
     const SurfaceSolarEclipseContext solarContext =
         evaluateDeferredSolarDirectionAndVisibility(uniforms, planetCenteredPosition, radialUpUnit);
@@ -363,11 +371,11 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
     const DeferredSurfaceLightingContext lighting = evaluateDeferredSurfaceLightingContext(
         uniforms, atmosphereLookupUniforms, virtualShadowMapUniforms, solarContext, false, 1.0, 1.0,
         screenSpaceContactShadow, bentAmbientNormalUnit, screenSpaceSkyVisibility, visibilityBitmaskOcclusionActive,
-        visibilityBitmaskOcclusion, visibilityBitmaskMicroBounceRgb, atmosphereDirectTransmittanceTexture,
-        virtualShadowPhysicalAtlasTexture, virtualShadowPageTableBuffer, visibilityChannelGpuTerrainMeshlet, false,
-        false, false, input.clipPosition.xy, anchorPointMeters, surfacePointMeters, surfaceOffsetFromEyeMeters,
-        surfaceRadiusMeters, planetRadiusMeters, radialUpUnit, surfaceNormalUnit, materialCoordinatesMeters,
-        eyeDistanceMeters);
+        visibilityBitmaskOcclusion, visibilityBitmaskMicroBounceRgb, radianceCascadesActive,
+        radianceCascadesIndirectRgb, atmosphereDirectTransmittanceTexture, virtualShadowPhysicalAtlasTexture,
+        virtualShadowPageTableBuffer, visibilityChannelGpuTerrainMeshlet, false, false, false, input.clipPosition.xy,
+        anchorPointMeters, surfacePointMeters, surfaceOffsetFromEyeMeters, surfaceRadiusMeters, planetRadiusMeters,
+        radialUpUnit, surfaceNormalUnit, materialCoordinatesMeters, eyeDistanceMeters);
     const ResolvedSurfaceSample sample = loadDeferredResolvedSurfaceSample(pixelLinearIndex);
 #ifdef DERIVEAN_DEFERRED_TILE_VIRTUAL_TERRAIN_ONLY
     const float3 reflectedRadiance = evaluateDeferredVirtualTerrainOnlyRadiance(
@@ -415,10 +423,11 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
         uniforms, atmosphereLookupUniforms, virtualShadowMapUniforms, solarContext, sparseSdfBandAActive,
         precomputedConeShadow, precomputedConeOcclusion, screenSpaceContactShadow, bentAmbientNormalUnit,
         screenSpaceSkyVisibility, visibilityBitmaskOcclusionActive, visibilityBitmaskOcclusion,
-        visibilityBitmaskMicroBounceRgb, atmosphereDirectTransmittanceTexture, virtualShadowPhysicalAtlasTexture,
-        virtualShadowPageTableBuffer, channelIdentifier, isThreeDimensionalSurfel, isDynamicVoxel, isVegetationTuft,
-        input.clipPosition.xy, anchorPointMeters, surfacePointMeters, surfaceOffsetFromEyeMeters, surfaceRadiusMeters,
-        planetRadiusMeters, radialUpUnit, surfaceNormalUnit, materialCoordinatesMeters, eyeDistanceMeters);
+        visibilityBitmaskMicroBounceRgb, radianceCascadesActive, radianceCascadesIndirectRgb,
+        atmosphereDirectTransmittanceTexture, virtualShadowPhysicalAtlasTexture, virtualShadowPageTableBuffer,
+        channelIdentifier, isThreeDimensionalSurfel, isDynamicVoxel, isVegetationTuft, input.clipPosition.xy,
+        anchorPointMeters, surfacePointMeters, surfaceOffsetFromEyeMeters, surfaceRadiusMeters, planetRadiusMeters,
+        radialUpUnit, surfaceNormalUnit, materialCoordinatesMeters, eyeDistanceMeters);
 
     float3 reflectedRadiance = float3(0.0, 0.0, 0.0);
     float3 directEmissionRadiance = float3(0.0, 0.0, 0.0);

@@ -7,6 +7,7 @@
 #include "planet-surface/service/AtmosphereLookupTextures.hpp"
 #include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
 #include "procedural-pbr-cache/service/ProceduralPbrTextureCache.hpp"
+#include "radiance-cascades/service/RadianceCascadesRenderer.hpp"
 #include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
 #include "virtual-shadow-maps/service/VirtualShadowMapRenderer.hpp"
@@ -39,6 +40,7 @@ inline void bindDeferredShadingSamplers(
     const contactShadows::ContactShadowsRenderer* contactShadowsRenderer,
     const visibilityBitmaskOcclusion::VisibilityBitmaskOcclusionRenderer* visibilityBitmaskOcclusionRenderer,
     const virtualTerrainTexturing::VirtualTerrainTexturingRenderer* virtualTerrainTexturingRenderer,
+    const radianceCascades::RadianceCascadesRenderer* radianceCascadesRenderer,
     const VisibilityFallbackTextures& fallbacks, SDL_GPUSampler* linearClampSampler,
     SDL_GPUSampler* nearestClampSampler) noexcept {
     if (surfaceClipmap != nullptr) {
@@ -102,14 +104,19 @@ inline void bindDeferredShadingSamplers(
     SDL_GPUTexture* virtualTerrainNormalDetailAtlas = virtualTerrainReady
                                                           ? virtualTerrainTexturingRenderer->normalDetailAtlasTexture()
                                                           : fallbacks.fallbackColorTexture2d;
-    const std::array<SDL_GPUTextureSamplerBinding, 5U> shadowContactOcclusionAndVirtualTerrainBindings{{
+    SDL_GPUTexture* radianceCascadesIndirectTexture =
+        (radianceCascadesRenderer != nullptr && radianceCascadesRenderer->outputTexture() != nullptr)
+            ? radianceCascadesRenderer->outputTexture()
+            : fallbacks.fallbackColorTexture2d;
+    const std::array<SDL_GPUTextureSamplerBinding, 6U> shadowContactOcclusionVirtualTerrainAndRadianceBindings{{
         {virtualShadowAtlasTexture, nearestClampSampler},
         {contactShadowTexture, linearClampSampler},
         {visibilityBitmaskOcclusionTexture, linearClampSampler},
         {virtualTerrainAlbedoRoughnessAtlas, linearClampSampler},
         {virtualTerrainNormalDetailAtlas, linearClampSampler},
+        {radianceCascadesIndirectTexture, linearClampSampler},
     }};
-    SDL_BindGPUFragmentSamplers(renderPass, 10U, shadowContactOcclusionAndVirtualTerrainBindings.data(), 5U);
+    SDL_BindGPUFragmentSamplers(renderPass, 10U, shadowContactOcclusionVirtualTerrainAndRadianceBindings.data(), 6U);
     const bool hasSparseSdfIndirection = sparseSignedDistanceRenderer != nullptr &&
                                          sparseSignedDistanceRenderer->isActiveForCurrentFrame() &&
                                          sparseSignedDistanceRenderer->indirectionClipmapTexture() != nullptr;

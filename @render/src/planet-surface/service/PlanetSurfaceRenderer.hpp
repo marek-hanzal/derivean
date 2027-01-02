@@ -26,6 +26,7 @@
 #include "planet-surface/service/VolumetricPlumeRenderer.hpp"
 #include "prismatic-meshlets/service/PrismaticColumnMeshletRenderer.hpp"
 #include "procedural-pbr-cache/service/ProceduralPbrTextureCache.hpp"
+#include "radiance-cascades/service/RadianceCascadesRenderer.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
@@ -240,6 +241,9 @@ class PlanetSurfaceRenderer {
         const visibilityBitmaskOcclusion::VisibilityBitmaskOcclusionTelemetry bitmaskOcclusionTelemetry =
             surfaceResourcesInitialized_ ? visibilityBitmaskOcclusionRenderer_.telemetry()
                                          : visibilityBitmaskOcclusion::VisibilityBitmaskOcclusionTelemetry{};
+        const radianceCascades::RadianceCascadesTelemetry radianceCascadesTelemetry =
+            surfaceResourcesInitialized_ ? radianceCascadesRenderer_.telemetry()
+                                         : radianceCascades::RadianceCascadesTelemetry{};
         const epipolarGodRays::EpipolarGodRaysTelemetry epipolarTelemetry =
             surfaceResourcesInitialized_ ? epipolarGodRaysRenderer_.telemetry()
                                          : epipolarGodRays::EpipolarGodRaysTelemetry{};
@@ -258,6 +262,8 @@ class PlanetSurfaceRenderer {
             .visibilityBitmaskOcclusionPassMilliseconds =
                 bitmaskOcclusionTelemetry.visibilityBitmaskOcclusionPassMilliseconds,
             .visibilityBitmaskOcclusionEnabled = bitmaskOcclusionTelemetry.visibilityBitmaskOcclusionEnabled,
+            .radianceCascadesPassMilliseconds = radianceCascadesTelemetry.radianceCascadesPassMilliseconds,
+            .radianceCascadesEnabled = radianceCascadesTelemetry.radianceCascadesEnabled,
             .epipolarGodRaysPassMilliseconds = epipolarTelemetry.epipolarGodRaysPassMilliseconds,
             .epipolarRaymarchedSampleFraction = epipolarTelemetry.epipolarRaymarchedSampleFraction,
             .epipolarGodRaysActive = epipolarTelemetry.epipolarGodRaysActive,
@@ -333,6 +339,7 @@ class PlanetSurfaceRenderer {
             .filmicPostProcessBytes = filmicPostProcess_.allocatedGpuBytes(),
             .contactShadowsBytes = contactShadowsRenderer_.allocatedGpuBytes(),
             .visibilityBitmaskOcclusionBytes = visibilityBitmaskOcclusionRenderer_.allocatedGpuBytes(),
+            .radianceCascadesBytes = radianceCascadesRenderer_.allocatedGpuBytes(),
             .surfaceLightingClipmapBytes = surfaceClipmap_.allocatedGpuBytes(),
             .planetSurfaceSkyBytes = skyRenderer_.allocatedGpuBytes(),
             .horizonPanoramaBytes = horizonPanoramaRenderer_.allocatedGpuBytes(),
@@ -383,6 +390,10 @@ class PlanetSurfaceRenderer {
         return visibilityBitmaskOcclusionRenderer_;
     }
 
+    [[nodiscard]] const radianceCascades::RadianceCascadesRenderer& radianceCascadesRenderer() const noexcept {
+        return radianceCascadesRenderer_;
+    }
+
     [[nodiscard]] const epipolarGodRays::EpipolarGodRaysRenderer& epipolarGodRaysRenderer() const noexcept {
         return epipolarGodRaysRenderer_;
     }
@@ -425,6 +436,7 @@ class PlanetSurfaceRenderer {
     filmicPostProcess::FilmicPostProcess filmicPostProcess_{};
     contactShadows::ContactShadowsRenderer contactShadowsRenderer_{};
     visibilityBitmaskOcclusion::VisibilityBitmaskOcclusionRenderer visibilityBitmaskOcclusionRenderer_{};
+    radianceCascades::RadianceCascadesRenderer radianceCascadesRenderer_{};
     epipolarGodRays::EpipolarGodRaysRenderer epipolarGodRaysRenderer_{};
     temporalSuperResolution::TemporalSuperResolutionPass temporalSuperResolutionPass_{};
     visibilityBuffer::VisibilityBufferRenderer visibilityBufferRenderer_{};

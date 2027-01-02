@@ -266,11 +266,12 @@ void VisibilityBufferRenderer::recordDeferredSurfaceShadingDraw(
         return;
     }
     const auto started = std::chrono::steady_clock::now();
-    detail::bindDeferredShadingSamplers(
-        renderPass, bindings.surfaceClipmap, bindings.volumetricCloudNoise, bindings.atmosphereLookupTextures,
-        bindings.sparseSignedDistanceRenderer, bindings.proceduralPbrTextureCache, bindings.virtualShadowMapRenderer,
-        bindings.contactShadowsRenderer, bindings.visibilityBitmaskOcclusionRenderer,
-        bindings.virtualTerrainTexturingRenderer, fallbackTextures_, linearClampSampler_, nearestClampSampler_);
+    detail::bindDeferredShadingSamplers(renderPass, bindings.surfaceClipmap, bindings.volumetricCloudNoise,
+                                        bindings.atmosphereLookupTextures, bindings.sparseSignedDistanceRenderer,
+                                        bindings.proceduralPbrTextureCache, bindings.virtualShadowMapRenderer,
+                                        bindings.contactShadowsRenderer, bindings.visibilityBitmaskOcclusionRenderer,
+                                        bindings.virtualTerrainTexturingRenderer, bindings.radianceCascadesRenderer,
+                                        fallbackTextures_, linearClampSampler_, nearestClampSampler_);
     SDL_GPUBuffer* sparseSdfGridStateBuffer =
         (bindings.sparseSignedDistanceRenderer != nullptr &&
          bindings.sparseSignedDistanceRenderer->isActiveForCurrentFrame() &&

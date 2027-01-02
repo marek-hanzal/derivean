@@ -53,6 +53,10 @@ namespace proceduralPbrCache {
 class ProceduralPbrTextureCache;
 }
 
+namespace radianceCascades {
+class RadianceCascadesRenderer;
+}
+
 namespace sparseSdf {
 class SparseSignedDistanceRenderer;
 }
@@ -122,6 +126,7 @@ struct PlanetSurfacePassInputs {
     virtualTerrainTexturing::VirtualTerrainTexturingRenderer* virtualTerrainTexturingRenderer = nullptr;
     contactShadows::ContactShadowsRenderer* contactShadowsRenderer = nullptr;
     visibilityBitmaskOcclusion::VisibilityBitmaskOcclusionRenderer* visibilityBitmaskOcclusionRenderer = nullptr;
+    radianceCascades::RadianceCascadesRenderer* radianceCascadesRenderer = nullptr;
     epipolarGodRays::EpipolarGodRaysRenderer* epipolarGodRaysRenderer = nullptr;
     temporalSuperResolution::TemporalSuperResolutionPass* temporalSuperResolutionPass = nullptr;
     filmicPostProcess::FilmicPostProcess* filmicPostProcess = nullptr;

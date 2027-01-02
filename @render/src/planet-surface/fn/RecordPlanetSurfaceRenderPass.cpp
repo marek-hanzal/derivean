@@ -22,6 +22,7 @@
 #include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
 #include "planet-surface/service/VolumetricPlumeRenderer.hpp"
 #include "procedural-pbr-cache/service/ProceduralPbrTextureCache.hpp"
+#include "radiance-cascades/service/RadianceCascadesRenderer.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "surface-chart/constant/SurfaceChartResolution.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
@@ -377,8 +378,53 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
             inputs.visibilityBitmaskOcclusionRenderer->resetFrameInactive();
         }
     }
-    surfaceUniforms.regionalGeometry.x =
-        (contactShadowsActive ? 1U : 0U) | (visibilityBitmaskOcclusionActive ? 2U : 0U);
+    bool radianceCascadesActive = false;
+    if (inputs.radianceCascadesRenderer != nullptr) {
+        if (visibilityResolved && inputs.visibilityBufferRenderer != nullptr && options.enableRadianceCascades &&
+            !options.clayGeometryMode) {
+            const SurfaceFrameIdentity currentFrameIdentity = resolveTemporalSurfaceFrameIdentity(
+                inputs.sparseSignedDistanceRenderer, preparedFrame, surfaceUniforms);
+            const bool surfaceClipmapReady = inputs.surfaceClipmap != nullptr &&
+                                             inputs.surfaceClipmap->hasBakedLighting() &&
+                                             inputs.surfaceClipmap->heightRadianceTexture() != nullptr &&
+                                             inputs.surfaceClipmap->sampler() != nullptr;
+            const radianceCascades::RadianceCascadesPassInputs cascadeInputs{
+                .commandBuffer = inputs.commandBuffer,
+                .visibilityDepthBuffer = inputs.visibilityBufferRenderer->visibilityDepthBuffer(),
+                .resolvedSurfaceBuffer = inputs.visibilityBufferRenderer->resources().resolvedSurfaceBuffer,
+                .hierarchicalDepthPyramidTexture = inputs.visibilityBufferRenderer->hiZPyramidTexture(),
+                .hierarchicalDepthPyramidMipCount = inputs.visibilityBufferRenderer->hiZPyramidMipCount(),
+                .previousSceneColorTexture = useLinearHdrPipeline ? activeSceneColorTarget : nullptr,
+                .surfaceClipmapHeightRadianceTexture =
+                    surfaceClipmapReady ? inputs.surfaceClipmap->heightRadianceTexture() : nullptr,
+                .surfaceClipmapSampler = surfaceClipmapReady ? inputs.surfaceClipmap->sampler() : nullptr,
+                .surfaceClipmapUniforms = surfaceClipmapReady ? &surfaceUniforms.surfaceClipmap : nullptr,
+                .cameraFrameUniforms = &cameraFrameUniforms,
+                .currentViewProjection = surfaceUniforms.viewProjection,
+                .currentEyeProjectedMeters = glm::vec3(surfaceUniforms.eyeMetersAndRadius),
+                .currentCameraLookUnit = glm::normalize(glm::vec3(preparedFrame.explorerView.look)),
+                .currentCameraRightUnit = glm::normalize(glm::vec3(preparedFrame.explorerView.right)),
+                .planetRadiusMeters = surfaceUniforms.eyeMetersAndRadius.w,
+                .atmospherePressureScale = surfaceUniforms.solarIrradianceAndLightingOptions.z,
+                .localSunDirectionAndIrradiance = glm::vec4(glm::vec3(surfaceUniforms.localSunAndCellsPerSide),
+                                                            surfaceUniforms.solarIrradianceAndLightingOptions.x),
+                .ambientMoltenSkinParameters = surfaceUniforms.ambientMoltenSkinParameters,
+                .frameIdentity = currentFrameIdentity,
+                .enableSkyDomeEmission = false,
+                .treatSceneColorAsCurrentFrameDirect = false,
+                .indirectGain = radianceCascades::defaultRadianceCascadeIndirectGain,
+            };
+            if (!inputs.radianceCascadesRenderer->recordPass(cascadeInputs)) {
+                return false;
+            }
+            radianceCascadesActive = true;
+        } else {
+            inputs.radianceCascadesRenderer->resetFrameInactive();
+        }
+    }
+    surfaceUniforms.regionalGeometry.x = (contactShadowsActive ? 1U : 0U) |
+                                         (visibilityBitmaskOcclusionActive ? 2U : 0U) |
+                                         (radianceCascadesActive ? 4U : 0U);
 
     const bool hasVolumetricPlumes = inputs.volumetricPlumeRenderer->uploadedInstanceCount() != 0U;
     SDL_GPUColorTargetInfo colorTargetInformation{
@@ -432,6 +478,7 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
                 .visibilityBitmaskOcclusionRenderer =
                     visibilityBitmaskOcclusionActive ? inputs.visibilityBitmaskOcclusionRenderer : nullptr,
                 .virtualTerrainTexturingRenderer = inputs.virtualTerrainTexturingRenderer,
+                .radianceCascadesRenderer = radianceCascadesActive ? inputs.radianceCascadesRenderer : nullptr,
             },
             useLinearHdrPipeline, useFastFroxelPipeline);
     }

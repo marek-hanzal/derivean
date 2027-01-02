@@ -89,7 +89,7 @@ struct VisibilityBufferPipelineSet {
     const device::ShaderLoadSpecification fragmentSpecification{
         .resourcePath = fragmentResourcePath,
         .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
-        .samplerCount = 15U,
+        .samplerCount = 16U,
         .storageTextureCount = 1U,
         .storageBufferCount = 6U,
         .uniformBufferCount = fragmentUniformBufferCount,

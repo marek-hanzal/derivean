@@ -60,6 +60,7 @@ constexpr GpuContractSuite suites[]{
     {"epipolar-god-rays", "epipolarGodRays", runDeviceContract<verifyEpipolarGodRaysGpu>},
     {"wave-tile-classification", "waveTileClassification", runDeviceContract<verifyWaveTileClassificationGpu>},
     {"unified-memory-fast-path", "unifiedMemoryFastPath", runDeviceContract<verifyUnifiedMemoryFastPathGpu>},
+    {"radiance-cascades", "radianceCascades", runDeviceContract<verifyRadianceCascadesGpu>},
 };
 
 } // namespace

@@ -47,6 +47,7 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
     bool sparseSdfBandAActive, float precomputedSparseSdfConeShadow, float precomputedSparseSdfConeOcclusion,
     float screenSpaceContactShadow, float3 bentAmbientNormalUnit, float screenSpaceSkyVisibility,
     bool visibilityBitmaskOcclusionActive, float visibilityBitmaskOcclusion, float3 visibilityBitmaskMicroBounceRgb,
+    bool radianceCascadesActive, float3 radianceCascadesIndirectRgb,
     Sampler2D<half4> atmosphereDirectTransmittanceTexture, Sampler2D virtualShadowPhysicalAtlasTexture,
     VirtualShadowPageTableReadBuffer virtualShadowPageTableBuffer, uint channelIdentifier,
     bool isThreeDimensionalSurfel, bool isDynamicVoxel, bool isVegetationTuft, float2 screenPositionPixels,
@@ -243,9 +244,15 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
     context.directMoonIrradianceOverPi = directMoonIrradianceOverPi;
     context.diffuseSkyAndBounceIrradiance =
         float3(baseAmbientIrradiance + daylightSkyDomeIrradiance) + atmosphericSkyDomeBoost + unifiedBounceIrradiance;
-    context.screenSpaceMicroBounceIrradiance = visibilityBitmaskOcclusionActive
+    const float3 sanitizedBitmaskMicroBounceRgb = visibilityBitmaskOcclusionActive
         ? max(visibilityBitmaskMicroBounceRgb, float3(0.0, 0.0, 0.0))
         : float3(0.0, 0.0, 0.0);
+    const float3 sanitizedRadianceCascadesRgb = radianceCascadesActive
+        ? (max(radianceCascadesIndirectRgb, float3(0.0, 0.0, 0.0)) * lerp(0.35, 1.0, ambientOcclusion))
+        : float3(0.0, 0.0, 0.0);
+    context.screenSpaceMicroBounceIrradiance = radianceCascadesActive
+        ? max(sanitizedRadianceCascadesRgb, sanitizedBitmaskMicroBounceRgb * 0.5)
+        : sanitizedBitmaskMicroBounceRgb;
 #ifdef DERIVEAN_DEFERRED_FAST_DAYLIGHT_TERRAIN_TILE
     context.flashlightSample.directionToLightUnit = float3(0.0, 1.0, 0.0);
     context.flashlightSample.incidentIrradianceRgb = float3(0.0, 0.0, 0.0);

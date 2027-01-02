@@ -60,6 +60,8 @@ struct PlanetSurfaceDrawOptions {
     bool enableScreenSpaceContactShadows = true;
     // Enables EGSR 2023 Visibility Bitmask Ambient Occlusion & 1-Bounce Screen-Space Indirect Micro-Bounce.
     bool enableVisibilityBitmaskOcclusion = true;
+    // Enables Sannikov (2023-2024) 4-level Radiance Cascades noise-free multi-emitter indirect global illumination.
+    bool enableRadianceCascades = true;
     // Enables Sparse Virtual Terrain Texturing (SVT) paged physical texture cache (falls back to analytic when false).
     bool enableVirtualTerrainTexturing = true;
     // Enables Yusov (SIGGRAPH 2013) Epipolar Sampling volumetric light shafts composited onto linear scene HDR.

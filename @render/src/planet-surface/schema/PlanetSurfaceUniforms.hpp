@@ -19,7 +19,8 @@ struct alignas(16) PlanetSurfaceUniforms {
     glm::vec4 localObserverAndSolarRadiusRadians;
     glm::uvec4 surfaceGrid;        // xy: origin in cells, z: cells per meter, w: reserved.
     glm::uvec4 regionalGeometry{}; // x: screen-space lighting flags (bit 0 = contact shadows & bent normals,
-                                   //    bit 1 = visibility bitmask AO & micro-bounce),
+                                   //    bit 1 = visibility bitmask AO & micro-bounce,
+                                   //    bit 2 = Radiance Cascades indirect GI),
                                    // y: solar eclipse shadow possible,
                                    // z: store depth after translucent fluid pass,
                                    // w: clayGeometryMode (1 = neutral matte grey geometry shading).

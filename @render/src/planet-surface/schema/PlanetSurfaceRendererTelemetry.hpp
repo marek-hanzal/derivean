@@ -21,6 +21,8 @@ struct PlanetSurfaceRendererTelemetry {
     std::uint32_t horizonPanoramaActivePixelCount = 0U;
     double visibilityBitmaskOcclusionPassMilliseconds = 0.0;
     bool visibilityBitmaskOcclusionEnabled = false;
+    double radianceCascadesPassMilliseconds = 0.0;
+    bool radianceCascadesEnabled = false;
     double epipolarGodRaysPassMilliseconds = 0.0;
     double epipolarRaymarchedSampleFraction = 0.0;
     bool epipolarGodRaysActive = false;

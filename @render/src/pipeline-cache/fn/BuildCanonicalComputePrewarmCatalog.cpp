@@ -1,4 +1,4 @@
-// Cohesive canonical compute pipeline pre-warm catalog (280 lines): single declarative table enumerating all 72
+// Cohesive canonical compute pipeline pre-warm catalog (285 lines): single declarative table enumerating all 75
 // @render and @terrain compute pipelines so background startup pre-warming eliminates first-frame stutter completely.
 #include "pipeline-cache/fn/BuildCanonicalComputePrewarmCatalog.hpp"
 
@@ -10,6 +10,7 @@
 #include "horizon-panorama/constant/HorizonPanoramaConstants.hpp"
 #include "planet-surface/schema/AtmosphereLookupUniforms.hpp"
 #include "procedural-pbr-cache/constant/ProceduralPbrCacheConstants.hpp"
+#include "radiance-cascades/constant/RadianceCascadesConstants.hpp"
 #include "resource/schema/EmbeddedComputePipelineSpecification.hpp"
 #include "surface-clipmap/fn/DispatchSurfaceClipmapBake.hpp"
 #include "temporal-super-resolution/constant/TemporalSuperResolutionConstants.hpp"
@@ -61,10 +62,10 @@ constexpr std::uint32_t terrainBakeGroupSize = virtualTerrainTexturing::virtualT
 constexpr std::uint32_t visibilityBitmaskGroupSize =
     visibilityBitmaskOcclusion::visibilityBitmaskComputeThreadGroupSize;
 
-// Canonical table of all @render and @terrain compute pipelines (72 unique shaders).
+// Canonical table of all @render and @terrain compute pipelines (75 unique shaders).
 // Fields: {resourcePath, readOnlyStorageBuffers, readWriteStorageBuffers, readOnlyStorageTextures,
 // readWriteStorageTextures, uniformBuffers, threadCountX, threadCountY, threadCountZ, samplers}.
-constexpr std::array<ComputePrewarmRow, 72U> canonicalComputePrewarmTable{{
+constexpr std::array<ComputePrewarmRow, 75U> canonicalComputePrewarmTable{{
     // Tier 0: Space Sky & Filmic Post-Process (menu / orbital / shared).
     {{"shader/space-sky/BakeComputedMilkyWay.comp", 0U, 0U, 0U, 1U, 0U, 8U, 8U, 1U, 0U}, false, 0U},
     {{"shader/filmic-post-process/BuildLuminanceHistogram.comp", 0U, 1U, 0U, 0U, 1U, luminanceHistogramGroupSize,
@@ -201,6 +202,9 @@ constexpr std::array<ComputePrewarmRow, 72U> canonicalComputePrewarmTable{{
       visibilityBitmaskGroupSize, visibilityBitmaskGroupSize, 1U, 1U},
      false,
      2U},
+    {radianceCascades::buildRadianceSceneProxyPipelineSpecification, false, 2U},
+    {radianceCascades::traceAndMergeRadianceCascadePipelineSpecification, false, 2U},
+    {radianceCascades::resolveRadianceCascadesPipelineSpecification, false, 2U},
     {epipolarGodRays::epipolarBuildSlicesPipelineSpecification, false, 2U},
     {epipolarGodRays::epipolarRaymarchScatteringPipelineSpecification, false, 2U},
     {epipolarGodRays::epipolarInterpolateScatteringPipelineSpecification, false, 2U},
