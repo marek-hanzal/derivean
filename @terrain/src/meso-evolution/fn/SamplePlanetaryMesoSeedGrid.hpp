@@ -5,7 +5,10 @@
 #include "meso-evolution/schema/PlanetaryMesoTileKey.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
-#include "work-queue/service/WorkQueue.hpp"
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::terrain::meso_evolution {
 

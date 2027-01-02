@@ -28,6 +28,8 @@
 #include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
+#include "planet/service/PlanetControl.hpp"
+#include <RmlUi/Core/ElementDocument.h>
 #include <algorithm>
 #include <array>
 #include <chrono>

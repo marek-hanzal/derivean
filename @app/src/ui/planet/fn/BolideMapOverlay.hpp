@@ -6,8 +6,11 @@
 #include "surface-bolides/schema/ExactBolideTimestamp.hpp"
 #include "surface-bolides/schema/UpcomingBolideForecast.hpp"
 
-#include <RmlUi/Core/ElementDocument.h>
 #include <string>
+
+namespace Rml {
+class ElementDocument;
+} // namespace Rml
 
 namespace derivean::application::ui {
 

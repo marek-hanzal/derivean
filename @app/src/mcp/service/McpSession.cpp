@@ -3,10 +3,15 @@
 #include "mcp/fn/DescribePlanet.hpp"
 #include "mcp/fn/HandleMcpRequest.hpp"
 
+#include "planet/service/PlanetControl.hpp"
+#include <nlohmann/json.hpp>
 #include <string>
 #include <string_view>
 
 namespace derivean::application {
+
+McpSession::McpSession() = default;
+McpSession::~McpSession() = default;
 
 bool McpSession::open() {
     return transport.open();
@@ -27,7 +32,7 @@ nlohmann::json McpSession::capture(const PresentedFrame& frame) {
 void McpSession::poll(const McpTools& tools) {
     if (transport.connected() && !serve(tools)) {
         transport.disconnectAndReset();
-        reply = nullptr;
+        reply.reset();
         initialized = false;
     }
     transport.acceptIfDisconnected();
@@ -35,7 +40,7 @@ void McpSession::poll(const McpTools& tools) {
 
 bool McpSession::serve(const McpTools& tools) {
     const auto tryQueuePendingReply = [&]() -> bool {
-        if (reply.is_null()) {
+        if (!reply || reply->is_null()) {
             return true;
         }
         const auto finished = archive.finish();
@@ -43,12 +48,12 @@ bool McpSession::serve(const McpTools& tools) {
             return false;
         }
         if (!*finished) {
-            reply["result"] = {
+            (*reply)["result"] = {
                 {"isError", true},
                 {"content", nlohmann::json::array({{{"type", "text"}, {"text", "Could not save local screenshot."}}})}};
         }
-        transport.queueReplyLine(reply.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace));
-        reply = nullptr;
+        transport.queueReplyLine(reply->dump(-1, ' ', false, nlohmann::json::error_handler_t::replace));
+        reply.reset();
         return true;
     };
 
@@ -65,7 +70,13 @@ bool McpSession::serve(const McpTools& tools) {
     if (status == render::localSocket::LinePollStatus::Idle) {
         return true;
     }
-    reply = handleMcpRequest(oversized ? std::string_view{} : std::string_view{line}, tools, initialized);
+    nlohmann::json nextReply =
+        handleMcpRequest(oversized ? std::string_view{} : std::string_view{line}, tools, initialized);
+    if (!nextReply.is_null()) {
+        reply = std::make_unique<nlohmann::json>(std::move(nextReply));
+    } else {
+        reply.reset();
+    }
     static_cast<void>(tryQueuePendingReply());
     return true;
 }

@@ -7,6 +7,7 @@
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-session/fn/EvaluatePlanetSkyObservation.hpp"
 
+#include <nlohmann/json.hpp>
 #include <numbers>
 #include <string>
 

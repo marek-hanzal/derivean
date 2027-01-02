@@ -1,10 +1,12 @@
 #pragma once
 #include "frame-capture/service/PresentedFrame.hpp"
 
+#include <cstdint>
 #include <deque>
 #include <filesystem>
 #include <future>
-#include <nlohmann/json.hpp>
+#include <nlohmann/json_fwd.hpp>
+#include <optional>
 
 namespace derivean::application {
 

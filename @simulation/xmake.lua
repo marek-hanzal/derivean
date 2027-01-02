@@ -18,6 +18,10 @@ target("derivean-simulation")
     add_packages("highway", {public = true})
     set_kind("static")
     set_warnings("all", "extra")
+    -- Xmake's built-in build.ccache expands the PCH via -E and strips -include-pch on cache misses (xmake#5858),
+    -- defeating binary PCH loading on every edit and clean build.
+    set_policy("build.ccache", false)
+    set_pcxxheader("xmake/SimulationPrecompiledHeader.hpp")
     add_files("src/**.cpp")
     add_includedirs("src", {public = true})
 
@@ -25,6 +29,10 @@ target("simulation-tests")
     set_kind("binary")
     set_default(false)
     set_warnings("all", "extra")
+    -- Xmake's built-in build.ccache expands the PCH via -E and strips -include-pch on cache misses (xmake#5858),
+    -- defeating binary PCH loading on every edit and clean build.
+    set_policy("build.ccache", false)
+    set_pcxxheader("xmake/SimulationPrecompiledHeader.hpp")
     add_files("test/**.cpp")
     add_includedirs("test")
     add_deps("derivean-simulation")

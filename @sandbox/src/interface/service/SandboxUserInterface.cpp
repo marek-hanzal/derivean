@@ -7,6 +7,7 @@
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 
+#include <RmlUi/Core/ElementDocument.h>
 #include <algorithm>
 #include <cmath>
 #include <format>

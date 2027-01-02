@@ -10,11 +10,13 @@
 #include "mcp/schema/McpTools.hpp"
 #include "mcp/service/McpSession.hpp"
 
+#include "planet/service/PlanetControl.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
+#include <nlohmann/json.hpp>
 #include <optional>
 
 namespace derivean::application {

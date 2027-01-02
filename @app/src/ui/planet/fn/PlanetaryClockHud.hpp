@@ -5,8 +5,11 @@
 #include "time/schema/SimulationClock.hpp"
 #include "ui/schema/PlanetaryClockHudReading.hpp"
 
-#include <RmlUi/Core/ElementDocument.h>
 #include <string>
+
+namespace Rml {
+class ElementDocument;
+} // namespace Rml
 
 namespace derivean::application::ui {
 

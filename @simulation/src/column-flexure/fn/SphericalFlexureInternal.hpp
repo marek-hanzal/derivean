@@ -2,12 +2,15 @@
 
 #include "column-flexure/schema/SphericalFlexureWorkspace.hpp"
 #include "spherical-multigrid/fn/ScreenedHelmholtzSolver.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <cstddef>
 #include <cstdint>
 #include <span>
 #include <vector>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::simulation::columnFlexure::detail {
 

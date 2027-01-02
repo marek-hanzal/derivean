@@ -1,6 +1,10 @@
 #include "interface-backend/service/RmlInterfaceHost.hpp"
 
+#include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Core.h>
+#include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/EventListener.h>
+#include <RmlUi/Core/FileInterface.h>
 #include <RmlUi/Core/ScrollTypes.h>
 #include <algorithm>
 #include <cmath>

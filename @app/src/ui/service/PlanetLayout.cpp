@@ -3,6 +3,7 @@
 #include "ui/planet/fn/PlanetForm.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
+#include <RmlUi/Core/Context.h>
 #include <format>
 
 namespace derivean::application::ui {

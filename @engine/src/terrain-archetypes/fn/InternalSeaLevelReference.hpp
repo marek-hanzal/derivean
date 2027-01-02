@@ -7,11 +7,14 @@
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::engine::terrainArchetypes::detail {
 

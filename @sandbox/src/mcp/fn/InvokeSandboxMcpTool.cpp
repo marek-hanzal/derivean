@@ -5,6 +5,7 @@
 #include "scene/constant/SandboxSceneCatalog.hpp"
 #include "scene/schema/SandboxLightingPreset.hpp"
 
+#include <nlohmann/json.hpp>
 #include <optional>
 #include <set>
 #include <string>

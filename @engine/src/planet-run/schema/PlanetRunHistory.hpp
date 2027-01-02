@@ -11,6 +11,15 @@
 #include <utility>
 #include <vector>
 
+namespace derivean::simulation::history {
+namespace detail {
+extern template class PagedHistoryPageDirectory<engine::planetInterval::CommittedInterval,
+                                                defaultPagedHistoryChannelRecordsPerPage>;
+} // namespace detail
+extern template class PagedHistoryChannel<engine::planetInterval::CommittedInterval,
+                                          defaultPagedHistoryChannelRecordsPerPage>;
+} // namespace derivean::simulation::history
+
 namespace derivean::engine::planetRun {
 
 using CommittedIntervalHistoryChannel = simulation::history::PagedHistoryChannel<planetInterval::CommittedInterval>;

@@ -3,7 +3,7 @@
 #include "planet-run/schema/Snapshot.hpp"
 #include "planet-view/schema/Reading.hpp"
 
-#include <nlohmann/json.hpp>
+#include <nlohmann/json_fwd.hpp>
 
 namespace derivean::engine::surfaceExplorer {
 struct SurfaceRelief;

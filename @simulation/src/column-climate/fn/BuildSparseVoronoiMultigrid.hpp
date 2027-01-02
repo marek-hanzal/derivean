@@ -2,10 +2,13 @@
 
 #include "column-climate/schema/SparseVoronoiLinearSystem.hpp"
 #include "column-climate/schema/SparseVoronoiMultigridHierarchy.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <cstdint>
 #include <span>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::simulation::columnClimate {
 

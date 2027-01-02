@@ -14,6 +14,11 @@
 
 namespace derivean::simulation::history {
 
+namespace detail {
+extern template class PagedHistoryPageDirectory<HistoryEventRecord, defaultPagedHistoryChannelRecordsPerPage>;
+} // namespace detail
+extern template class PagedHistoryChannel<HistoryEventRecord, defaultPagedHistoryChannelRecordsPerPage>;
+
 // Run-owned central causal event log backed by a pointer-stable PagedHistoryChannel.
 // Assigns canonical monotonic event identifiers, preserves atomic candidate rollback with zero
 // ghost events, and answers causal DAG ancestor/descendant queries deterministically.

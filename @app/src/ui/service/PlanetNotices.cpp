@@ -3,6 +3,7 @@
 #include "ui/planet/fn/Elements.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
+#include <RmlUi/Core/Context.h>
 #include <algorithm>
 #include <string>
 #include <utility>

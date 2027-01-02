@@ -1,9 +1,11 @@
 #pragma once
 
-#include "work-queue/service/WorkQueue.hpp"
-
 #include <cstdint>
 #include <stop_token>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::simulation::history {
 class CausalHistoryLedger;

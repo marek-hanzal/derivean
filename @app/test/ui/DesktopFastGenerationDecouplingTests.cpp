@@ -2,6 +2,8 @@
 #include "ui/DesktopDecouplingUnitTests.hpp"
 #include "ui/DesktopUiTestHelpers.hpp"
 
+#include "planet/service/PlanetControl.hpp"
+#include <RmlUi/Core/ElementDocument.h>
 #include <SDL3/SDL.h>
 #include <chrono>
 #include <cstdio>

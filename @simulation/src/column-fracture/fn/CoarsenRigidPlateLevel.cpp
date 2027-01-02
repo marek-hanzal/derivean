@@ -3,6 +3,7 @@
 #include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
 #include "spherical-multigrid/fn/DenseCholeskySolver.hpp"
 
+#include "work-queue/service/WorkQueue.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cstddef>

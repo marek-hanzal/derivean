@@ -1,10 +1,13 @@
 #pragma once
 
 #include "stratified-continuum/constant/StratifiedContinuumConstants.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <array>
 #include <cstdint>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::engine::stratifiedContinuum {
 

@@ -11,6 +11,7 @@
 #include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 #include "worker-pool/fn/WorkerPoolBudget.hpp"
 
+#include "work-queue/service/WorkQueue.hpp"
 #include <algorithm>
 #include <cmath>
 #include <glm/geometric.hpp>

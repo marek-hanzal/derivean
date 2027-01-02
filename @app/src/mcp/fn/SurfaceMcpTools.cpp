@@ -7,7 +7,9 @@
 #include "surface-inspection/fn/FormatSurfacePointInspectionReport.hpp"
 #include "surface-inspection/fn/ParseSurfaceInspectionMcpArguments.hpp"
 
+#include "planet/service/PlanetControl.hpp"
 #include <cmath>
+#include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
 #include <utility>

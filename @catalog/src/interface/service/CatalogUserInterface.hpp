@@ -10,7 +10,8 @@
 #include "turntable/schema/CatalogLightingState.hpp"
 
 #include <RmlUi/Core/EventListener.h>
-#include <SDL3/SDL.h>
+#include <SDL3/SDL_gpu.h>
+#include <SDL3/SDL_rect.h>
 #include <cstdint>
 #include <functional>
 

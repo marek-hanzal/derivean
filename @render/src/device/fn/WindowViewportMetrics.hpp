@@ -2,8 +2,9 @@
 
 #include "device/schema/WindowViewport.hpp"
 
-#include <SDL3/SDL.h>
 #include <optional>
+
+struct SDL_Window;
 
 namespace derivean::render::device {
 

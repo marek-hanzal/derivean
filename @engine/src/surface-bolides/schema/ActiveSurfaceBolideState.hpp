@@ -18,6 +18,13 @@
 
 namespace derivean::simulation::history {
 class CausalHistoryLedger;
+
+namespace detail {
+extern template class PagedHistoryPageDirectory<std::uint64_t,
+                                                engine::surfaceBolides::bolideProcessedEventHistoryRecordsPerPage>;
+} // namespace detail
+extern template class PagedHistoryChannel<std::uint64_t,
+                                          engine::surfaceBolides::bolideProcessedEventHistoryRecordsPerPage>;
 } // namespace derivean::simulation::history
 
 namespace derivean::engine::surfaceBolides {

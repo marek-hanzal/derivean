@@ -3,6 +3,7 @@
 #include "mcp/fn/InvokeMcpTool.hpp"
 #include "mcp/fn/ListMcpTools.hpp"
 
+#include <nlohmann/json.hpp>
 #include <string>
 #include <utility>
 

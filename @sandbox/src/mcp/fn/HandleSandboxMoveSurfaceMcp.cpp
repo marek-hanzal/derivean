@@ -3,6 +3,7 @@
 #include "planet-surface/fn/SurfaceFlashlightSettings.hpp"
 #include "scene/schema/SandboxLightingPreset.hpp"
 
+#include <nlohmann/json.hpp>
 #include <set>
 #include <string>
 #include <string_view>

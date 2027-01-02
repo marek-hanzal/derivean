@@ -14,11 +14,14 @@
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
 #include <cstdint>
 #include <span>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::simulation::columnTectonics {
 

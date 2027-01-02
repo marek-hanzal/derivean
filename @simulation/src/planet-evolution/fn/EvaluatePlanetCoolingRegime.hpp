@@ -6,9 +6,12 @@
 #include "planet-evolution/schema/ZeroCompetenceMoltenStatus.hpp"
 #include "sample-time/schema/ExactSeconds.hpp"
 #include "sample-time/schema/PhysicalInterval.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <cstdint>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::simulation::planetEvolution::detail {
 

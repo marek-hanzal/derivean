@@ -4,8 +4,8 @@
 #include "interface-backend/schema/InterfaceResourceFunctions.hpp"
 
 #include <RmlUi/Core/RenderInterface.h>
-#include <SDL3/SDL.h>
 #include <SDL3/SDL_gpu.h>
+#include <SDL3/SDL_rect.h>
 #include <cstddef>
 #include <cstdint>
 #include <glm/mat4x4.hpp>

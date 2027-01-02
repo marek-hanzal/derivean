@@ -4,7 +4,10 @@
 #include "terrain-archetypes/schema/ArchetypeDebugSettings.hpp"
 #include "terrain-archetypes/schema/LiveArchetypeEvents.hpp"
 #include "terrain-archetypes/schema/PlanetArchetypeCatalog.hpp"
-#include "work-queue/service/WorkQueue.hpp"
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::engine::terrainArchetypes {
 

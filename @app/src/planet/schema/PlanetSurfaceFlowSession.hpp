@@ -2,9 +2,12 @@
 
 #include "surface-flow-patch/schema/PersistentSurfaceFlowStore.hpp"
 #include "surface-flow-patch/service/SurfaceFlowTileCatchUpWorker.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <memory>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::application {
 

@@ -6,10 +6,13 @@
 #include "terrain-archetypes/schema/LiveArchetypeEvents.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
 #include "vector/schema/Vector3Double.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <span>
 #include <vector>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::engine::terrainArchetypes {
 

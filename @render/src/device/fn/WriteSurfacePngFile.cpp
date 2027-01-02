@@ -1,5 +1,6 @@
 #include "device/fn/WriteSurfacePngFile.hpp"
 
+#include <SDL3/SDL_surface.h>
 #include <cstdint>
 #include <format>
 #include <fstream>

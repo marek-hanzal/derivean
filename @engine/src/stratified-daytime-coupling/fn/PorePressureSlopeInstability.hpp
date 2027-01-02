@@ -7,7 +7,10 @@
 #include "stratified-daytime-coupling/schema/CoupledSurfaceFlowTarget.hpp"
 #include "stratified-daytime-coupling/schema/SlopeInstabilityDiagnostics.hpp"
 #include "stratified-daytime-coupling/schema/SlopeInstabilityParameters.hpp"
-#include "work-queue/service/WorkQueue.hpp"
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::engine::stratifiedDaytimeCoupling {
 

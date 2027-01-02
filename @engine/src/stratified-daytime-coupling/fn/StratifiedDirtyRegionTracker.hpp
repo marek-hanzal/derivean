@@ -3,9 +3,12 @@
 #include "stratified-continuum/schema/StratifiedMatterVolume.hpp"
 #include "stratified-daytime-coupling/constant/StratifiedDaytimeCouplingConstants.hpp"
 #include "stratified-daytime-coupling/schema/StratifiedDirtyRegionMask.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <cstdint>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::engine::stratifiedDaytimeCoupling {
 

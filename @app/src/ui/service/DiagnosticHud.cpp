@@ -4,6 +4,7 @@
 #include "ui/planet/fn/Elements.hpp"
 #include "ui/planet/fn/PlanetForm.hpp"
 
+#include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/Event.h>

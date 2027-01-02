@@ -7,7 +7,6 @@
 #include "planet-persistence/schema/PlanetArchiveSummary.hpp"
 #include "planet-run/schema/Configuration.hpp"
 #include "planet-run/schema/Snapshot.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <cstdint>
 #include <cstdio>
@@ -15,6 +14,10 @@
 #include <filesystem>
 #include <string>
 #include <vector>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::engine::planetPersistence {
 

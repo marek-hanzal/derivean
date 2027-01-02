@@ -37,6 +37,19 @@ struct PersistentBolideCraterEdit {
     bool isMacroStreamEvent = false;
 };
 
+} // namespace derivean::engine::surfaceBolides
+
+namespace derivean::simulation::history {
+namespace detail {
+extern template class PagedHistoryPageDirectory<engine::surfaceBolides::PersistentBolideCraterEdit,
+                                                engine::surfaceBolides::bolideCraterHistoryRecordsPerPage>;
+} // namespace detail
+extern template class PagedHistoryChannel<engine::surfaceBolides::PersistentBolideCraterEdit,
+                                          engine::surfaceBolides::bolideCraterHistoryRecordsPerPage>;
+} // namespace derivean::simulation::history
+
+namespace derivean::engine::surfaceBolides {
+
 using depositedVoxelGrid::depositedVoxelBlockCellsPerSide;
 using depositedVoxelGrid::invalidDepositedVoxelColumnIndex;
 using DepositedBolideVoxelColumn = depositedVoxelGrid::DepositedVoxelColumn;

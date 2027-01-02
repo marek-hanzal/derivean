@@ -2,7 +2,10 @@
 
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "planet-evolution/schema/QuasiStaticBedrockSnapshot.hpp"
-#include "work-queue/service/WorkQueue.hpp"
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::simulation::planetEvolution::detail {
 

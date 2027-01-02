@@ -4,7 +4,14 @@
 #include "planet-run/schema/Configuration.hpp"
 #include "planet-run/service/PlanetRun.hpp"
 
-#include <RmlUi/Core/ElementDocument.h>
+#include <cstdint>
+#include <expected>
+#include <string>
+#include <string_view>
+
+namespace Rml {
+class ElementDocument;
+} // namespace Rml
 
 namespace derivean::application::ui {
 

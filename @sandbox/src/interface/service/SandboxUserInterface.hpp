@@ -11,8 +11,8 @@
 #include "surface-inspection/schema/SurfacePointInspectionReport.hpp"
 
 #include <RmlUi/Core/EventListener.h>
-#include <SDL3/SDL.h>
 #include <SDL3/SDL_gpu.h>
+#include <SDL3/SDL_rect.h>
 #include <cstdint>
 
 namespace derivean::sandbox {

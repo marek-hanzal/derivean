@@ -2,11 +2,14 @@
 
 #include "stratified-continuum/schema/StratifiedMatterVolumeTile.hpp"
 #include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <cstdint>
 #include <glm/vec3.hpp>
 #include <memory>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::engine::stratifiedContinuum {
 

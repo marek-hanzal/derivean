@@ -8,7 +8,9 @@
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
+#include "planet/service/PlanetControl.hpp"
 #include <cmath>
+#include <nlohmann/json.hpp>
 #include <vector>
 
 namespace derivean::application {

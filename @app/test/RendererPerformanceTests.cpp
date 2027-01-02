@@ -12,6 +12,7 @@
 #include "ui/DesktopUiTestHelpers.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
+#include "planet/service/PlanetControl.hpp"
 #include <SDL3/SDL_surface.h>
 #include <algorithm>
 #include <chrono>

@@ -10,9 +10,12 @@
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "vector/schema/Vector3Double.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <span>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::simulation::columnTectonics {
 

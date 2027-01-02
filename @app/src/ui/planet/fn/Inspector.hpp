@@ -3,7 +3,9 @@
 #include "planet/schema/PlanetFrame.hpp"
 #include "ui/planet/schema/DeepTimeProgressEstimateState.hpp"
 
-#include <RmlUi/Core/ElementDocument.h>
+namespace Rml {
+class ElementDocument;
+} // namespace Rml
 
 namespace derivean::application::ui {
 

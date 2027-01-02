@@ -9,7 +9,6 @@
 #include "stratified-continuum/schema/StratifiedTileDirtyBounds.hpp"
 #include "stratified-continuum/schema/StratifiedTileOverlapSet.hpp"
 #include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <atomic>
 #include <cstddef>

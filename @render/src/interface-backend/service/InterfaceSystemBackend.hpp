@@ -1,8 +1,10 @@
 #pragma once
 
 #include <RmlUi/Core/SystemInterface.h>
-#include <SDL3/SDL.h>
+#include <SDL3/SDL_mouse.h>
 #include <memory>
+
+struct SDL_Window;
 
 namespace derivean::render::interfaceBackend {
 

@@ -1,6 +1,7 @@
 #pragma once
 
-#include <SDL3/SDL.h>
+#include <SDL3/SDL_rect.h>
+#include <SDL3/SDL_scancode.h>
 #include <bitset>
 #include <cstdint>
 #include <optional>

@@ -18,7 +18,6 @@
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "visibility-buffer/schema/VisibilityBufferResources.hpp"
 #include "visibility-buffer/schema/VisibilityFrameUniforms.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <cstddef>
@@ -26,6 +25,10 @@
 #include <memory>
 #include <span>
 #include <vector>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::render {
 namespace device {

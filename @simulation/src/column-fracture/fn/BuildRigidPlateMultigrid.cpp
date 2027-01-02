@@ -3,6 +3,7 @@
 #include "column-fracture/fn/AggregateRigidPlateLevel.hpp"
 #include "column-fracture/fn/RigidPlateMultigridInternal.hpp"
 
+#include "work-queue/service/WorkQueue.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cstddef>

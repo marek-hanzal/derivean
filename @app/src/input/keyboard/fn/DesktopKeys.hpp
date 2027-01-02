@@ -1,7 +1,11 @@
 #pragma once
-#include <RmlUi/Core/Context.h>
+
 #include <RmlUi/Core/Input.h>
-#include <SDL3/SDL.h>
+#include <SDL3/SDL_keycode.h>
+
+namespace Rml {
+class Context;
+} // namespace Rml
 
 namespace derivean::application::input {
 [[nodiscard]] Rml::Input::KeyIdentifier editingKey(SDL_Keycode key);

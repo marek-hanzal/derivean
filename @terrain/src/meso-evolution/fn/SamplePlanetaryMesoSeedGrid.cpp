@@ -11,6 +11,7 @@
 #include "terrain-archetypes/fn/SampleWorldArchetypeContext.hpp"
 #include "terrain-archetypes/schema/ArchetypeCachedPointSample.hpp"
 
+#include "work-queue/service/WorkQueue.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>

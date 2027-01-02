@@ -2,11 +2,14 @@
 
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "sample-time/schema/PhysicalInterval.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <expected>
 #include <stop_token>
 #include <string>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::simulation::columnMantle {
 

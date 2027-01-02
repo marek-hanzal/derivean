@@ -4,7 +4,9 @@
 #include "ui/fn/ReleasePointer.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
+#include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/ElementDocument.h>
 #include <cmath>
 #include <utility>
 

@@ -1,5 +1,6 @@
 #include "planet-persistence/fn/ArchiveChecksums.hpp"
 
+#include "work-queue/service/WorkQueue.hpp"
 #include <algorithm>
 #include <array>
 #include <cstddef>

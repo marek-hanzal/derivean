@@ -14,6 +14,7 @@
 #include "ui/DesktopUiTestHelpers.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
+#include "planet/service/PlanetControl.hpp"
 #include <algorithm>
 #include <bit>
 #include <chrono>

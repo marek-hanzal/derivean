@@ -4,6 +4,7 @@
 
 #include <hwy/highway.h>
 
+#include "work-queue/service/WorkQueue.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstddef>

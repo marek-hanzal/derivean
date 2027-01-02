@@ -1,4 +1,4 @@
-// Cohesive RmlUi desktop HUD service header (289 lines): owns RmlUi context/document lifecycle, input routing,
+// Cohesive RmlUi desktop HUD service header (295 lines): owns RmlUi context/document lifecycle, input routing,
 // panel visibility, map overlays, notices, and the F3 performance diagnostics overlay.
 #pragma once
 
@@ -19,15 +19,21 @@
 #include "ui/schema/HudPanelVisibilityState.hpp"
 #include "ui/schema/HudPointerInputState.hpp"
 
-#include <RmlUi/Core/Context.h>
-#include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/EventListener.h>
+#include <SDL3/SDL_events.h>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
+
+struct SDL_Window;
+
+namespace Rml {
+class Context;
+class ElementDocument;
+} // namespace Rml
 
 namespace derivean::application {
 class PlanetControl;

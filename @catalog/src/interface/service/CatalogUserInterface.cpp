@@ -5,6 +5,7 @@
 #include "specimen/constant/CatalogSpecimenTable.hpp"
 
 #include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Event.h>
 #include <algorithm>
 #include <cmath>

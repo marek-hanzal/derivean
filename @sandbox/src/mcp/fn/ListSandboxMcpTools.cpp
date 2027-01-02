@@ -4,6 +4,7 @@
 #include "surface-flight-speed/fn/SurfaceFlightSpeed.hpp"
 #include "surface-inspection/constant/SurfaceInspectionConstants.hpp"
 
+#include <nlohmann/json.hpp>
 #include <utility>
 
 namespace derivean::sandbox {

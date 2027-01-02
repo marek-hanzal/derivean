@@ -3,11 +3,14 @@
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
 #include "column-hydrosphere/schema/ColumnSeaIceSample.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <cstddef>
 #include <span>
 #include <vector>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::simulation::columnHydrosphere::detail {
 

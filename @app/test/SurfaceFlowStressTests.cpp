@@ -19,6 +19,7 @@
 #include "ui/service/DiagnosticHud.hpp"
 #include "world/fn/PhysicalCameraExposure.hpp"
 
+#include "planet/service/PlanetControl.hpp"
 #include <SDL3/SDL_surface.h>
 #include <algorithm>
 #include <chrono>

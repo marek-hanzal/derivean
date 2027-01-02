@@ -6,7 +6,6 @@
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <hwy/highway.h>
 
@@ -14,6 +13,10 @@
 #include <cstdint>
 #include <span>
 #include <vector>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::simulation::columnFracture::detail {
 

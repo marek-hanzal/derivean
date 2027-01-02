@@ -5,12 +5,15 @@
 #include "stratified-continuum/schema/StratifiedContinuumMaterialCatalog.hpp"
 #include "stratified-continuum/schema/StratifiedMatterVolume.hpp"
 #include "stratified-continuum/schema/StratifiedVolumeBoundaryFluxes.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::engine::stratifiedContinuum::detail {
 

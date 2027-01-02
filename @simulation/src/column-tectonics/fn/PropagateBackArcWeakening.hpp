@@ -1,5 +1,8 @@
 #pragma once
 
+// Cohesive overriding-plate back-arc weakening propagator (256 lines): deterministic multi-pass Jacobi
+// propagation of hydrous/thermal trench weakening across Voronoi rings with 1T == NT bitwise parity.
+
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "column-tectonics/schema/PlateVelocityWorkspace.hpp"
 #include "math/fn/Smoothstep.hpp"
@@ -8,7 +11,6 @@
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -16,6 +18,10 @@
 #include <cstdint>
 #include <limits>
 #include <numbers>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::simulation::columnTectonics::detail {
 

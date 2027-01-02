@@ -1,5 +1,6 @@
 #include "device/fn/AnalyzeSurfaceLuminance.hpp"
 
+#include <SDL3/SDL_surface.h>
 #include <algorithm>
 #include <cmath>
 #include <cstddef>

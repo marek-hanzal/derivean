@@ -10,7 +10,6 @@
 #include "stratified-daytime-coupling/fn/InternalMultiSpanAirIntervalHelpers.hpp"
 #include "stratified-daytime-coupling/schema/CoupledDaytimeBoundaryFluxes.hpp"
 #include "stratified-daytime-coupling/schema/DaytimeCouplingWorkspace.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
 #include <array>
@@ -19,6 +18,10 @@
 #include <cstdint>
 #include <limits>
 #include <vector>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::engine::stratifiedDaytimeCoupling::detail {
 

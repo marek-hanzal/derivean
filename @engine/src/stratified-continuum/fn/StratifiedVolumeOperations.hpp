@@ -5,17 +5,22 @@
 #include "stratified-continuum/schema/StratifiedContinuumMaterialCatalog.hpp"
 #include "stratified-continuum/schema/StratifiedMatterVolume.hpp"
 #include "stratified-continuum/schema/StratifiedVolumeBoundaryFluxes.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <array>
 #include <cstdint>
 #include <span>
 #include <vector>
 
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
+
 namespace derivean::engine::stratifiedContinuum {
 
 using StratifiedColumnSpanBucket = InlineColumnBucket<StratifiedColumnSpan, 4U>;
 using StratifiedColumnSpanArena = FlatChunkedColumnArena<StratifiedColumnSpan>;
+
+extern template struct FlatChunkedColumnArena<StratifiedColumnSpan>;
 
 // Builds a physically consistent single-end-member StratifiedColumnSpan from initial geometric, porosity, and fluid
 // parameters.

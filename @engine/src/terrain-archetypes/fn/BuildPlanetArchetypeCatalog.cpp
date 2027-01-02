@@ -10,6 +10,7 @@
 #include "terrain-archetypes/fn/InternalSeaLevelReference.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
+#include "work-queue/service/WorkQueue.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>

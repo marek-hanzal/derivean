@@ -31,6 +31,7 @@
 #include "ui/service/DiagnosticHud.hpp"
 #include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
 
+#include "planet/service/PlanetControl.hpp"
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <algorithm>

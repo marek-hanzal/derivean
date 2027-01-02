@@ -8,7 +8,6 @@
 #include "turntable/fn/CatalogPrismaticColumnPasses.hpp"
 #include "turntable/schema/CatalogTurntableFrameUniforms.hpp"
 
-#include <SDL3/SDL.h>
 #include <SDL3/SDL_gpu.h>
 #include <cstdint>
 #include <string>

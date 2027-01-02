@@ -10,6 +10,7 @@
 #include "thermal-globe/fn/DrawThermalGlobe.hpp"
 #include "world/fn/PhysicalCameraExposure.hpp"
 
+#include "planet/service/PlanetControl.hpp"
 #include <chrono>
 #include <utility>
 

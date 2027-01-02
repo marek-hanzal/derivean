@@ -5,8 +5,8 @@
 #include "macro-landscape/schema/CatalogMacroQuadtreeSignature.hpp"
 #include "meso-evolution/service/MesoSurfaceEvolutionPipeline.hpp"
 
-#include <SDL3/SDL.h>
 #include <SDL3/SDL_gpu.h>
+#include <SDL3/SDL_rect.h>
 #include <cstdint>
 #include <string>
 

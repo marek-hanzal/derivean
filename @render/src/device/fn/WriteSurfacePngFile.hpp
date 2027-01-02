@@ -1,8 +1,9 @@
 #pragma once
 
-#include <SDL3/SDL.h>
 #include <filesystem>
 #include <string>
+
+struct SDL_Surface;
 
 namespace derivean::render::device {
 

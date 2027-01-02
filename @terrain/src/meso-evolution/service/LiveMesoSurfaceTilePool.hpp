@@ -11,7 +11,6 @@
 #include "surface-inspection/schema/LiveMesoInspectionSample.hpp"
 #include "surface-inspection/schema/LiveMesoInspectionSampler.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <array>
@@ -20,6 +19,10 @@
 #include <span>
 #include <string>
 #include <vector>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::terrain::meso_evolution {
 

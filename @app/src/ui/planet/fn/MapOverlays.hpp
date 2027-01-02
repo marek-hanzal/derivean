@@ -8,9 +8,12 @@
 #include "planet-run/schema/SurfaceLandingAvailability.hpp"
 #include "planet-view/schema/Layer.hpp"
 
-#include <RmlUi/Core/ElementDocument.h>
 #include <span>
 #include <string_view>
+
+namespace Rml {
+class ElementDocument;
+} // namespace Rml
 
 namespace derivean::application::ui {
 

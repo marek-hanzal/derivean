@@ -8,7 +8,10 @@
 #include "stratified-daytime-coupling/schema/AerodynamicDeflationForcing.hpp"
 #include "stratified-daytime-coupling/schema/CoupledDaytimeBoundaryFluxes.hpp"
 #include "stratified-daytime-coupling/schema/CoupledSurfaceFlowTarget.hpp"
-#include "work-queue/service/WorkQueue.hpp"
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::engine::stratifiedDaytimeCoupling {
 

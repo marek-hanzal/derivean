@@ -8,6 +8,14 @@
 #include <cstdint>
 #include <vector>
 
+namespace derivean::simulation::history {
+namespace detail {
+extern template class PagedHistoryPageDirectory<crustalImpacts::ImpactCraterRecord,
+                                                defaultPagedHistoryChannelRecordsPerPage>;
+} // namespace detail
+extern template class PagedHistoryChannel<crustalImpacts::ImpactCraterRecord, defaultPagedHistoryChannelRecordsPerPage>;
+} // namespace derivean::simulation::history
+
 namespace derivean::simulation::crustalImpacts {
 
 inline constexpr std::uint32_t maximumCellImpactHistoryKnotCount = 8U;

@@ -9,6 +9,7 @@
 #include "mesoscale-incision/schema/MesoscaleIncisionParameters.hpp"
 #include "mesoscale-incision/schema/MesoscaleTileSolverWorkspace.hpp"
 
+#include "work-queue/service/WorkQueue.hpp"
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>

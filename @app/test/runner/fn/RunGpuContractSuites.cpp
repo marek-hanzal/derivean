@@ -2,6 +2,7 @@
 
 #include "GpuContractTests.hpp"
 
+#include <RmlUi/Core/Context.h>
 #include <algorithm>
 #include <chrono>
 #include <cstdio>

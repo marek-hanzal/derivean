@@ -2,11 +2,14 @@
 #include "planet-run/fn/AgeYears.hpp"
 #include "planet-run/schema/PlanetRunHistory.hpp"
 #include "planet-run/schema/RunStatus.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 #include <cstdint>
 #include <limits>
 #include <optional>
 #include <stop_token>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::engine::planetRun {
 template <class State> using BoundaryResult = std::expected<std::shared_ptr<const State>, std::string>;

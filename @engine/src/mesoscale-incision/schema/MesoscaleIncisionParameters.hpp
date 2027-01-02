@@ -3,10 +3,13 @@
 #include "brittle-discontinuity/constant/BrittleDiscontinuityConstants.hpp"
 #include "brittle-discontinuity/schema/ShearDiscontinuityPlane.hpp"
 #include "mesoscale-incision/constant/MesoscaleIncisionConstants.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <cstdint>
 #include <span>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::engine::mesoscaleIncision {
 

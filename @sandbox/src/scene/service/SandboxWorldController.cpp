@@ -18,6 +18,7 @@
 #include "worker-pool/fn/WorkerPoolBudget.hpp"
 #include "world/fn/ExtractPlanetAtmosphericRenderingState.hpp"
 
+#include "work-queue/service/WorkQueue.hpp"
 #include <algorithm>
 #include <cmath>
 #include <glm/geometric.hpp>

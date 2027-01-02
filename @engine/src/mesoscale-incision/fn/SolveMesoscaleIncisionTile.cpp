@@ -10,6 +10,7 @@
 #include "mesoscale-incision/schema/MesoscaleRoutingGraph.hpp"
 #include "mesoscale-incision/schema/MesoscaleTileSolverWorkspace.hpp"
 
+#include "work-queue/service/WorkQueue.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstddef>

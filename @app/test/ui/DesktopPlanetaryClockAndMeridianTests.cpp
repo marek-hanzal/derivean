@@ -6,6 +6,9 @@
 #include "ui/PrimeMeridianOverlayGpuTestHelper.hpp"
 #include "ui/planet/fn/PlanetaryClockHud.hpp"
 
+#include "planet/service/PlanetControl.hpp"
+#include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/ElementDocument.h>
 #include <SDL3/SDL.h>
 #include <cmath>
 #include <cstdio>

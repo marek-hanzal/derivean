@@ -7,7 +7,10 @@
 #include "column-atmosphere/schema/PlanetAtmosphereState.hpp"
 #include "column-atmosphere/schema/VolcanicAtmosphereForcing.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
-#include "work-queue/service/WorkQueue.hpp"
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::simulation::columnAtmosphere::detail {
 

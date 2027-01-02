@@ -4,7 +4,7 @@
 
 #include <expected>
 #include <functional>
-#include <nlohmann/json.hpp>
+#include <nlohmann/json_fwd.hpp>
 #include <string>
 
 namespace derivean::sandbox {

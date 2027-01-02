@@ -9,6 +9,7 @@
 #include "ui/planet/fn/MapOverlays.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
+#include <RmlUi/Core/Context.h>
 #include <string_view>
 
 namespace derivean::application::ui {

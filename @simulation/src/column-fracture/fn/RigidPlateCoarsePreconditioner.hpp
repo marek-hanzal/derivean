@@ -7,12 +7,15 @@
 #include "column-fracture/schema/RigidPlateCoarseSpace.hpp"
 #include "column-fracture/schema/TangentVector2D.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::simulation::columnFracture {
 

@@ -1,9 +1,11 @@
 #pragma once
 
-#include "work-queue/service/WorkQueue.hpp"
-
 #include <mutex>
 #include <utility>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::engine::workerPool {
 

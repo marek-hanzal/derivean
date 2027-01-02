@@ -3,6 +3,7 @@
 #include "mesoscale-incision/constant/MesoscaleIncisionConstants.hpp"
 #include "mesoscale-incision/fn/EvaluateHorizonMaterialProperties.hpp"
 
+#include "work-queue/service/WorkQueue.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>

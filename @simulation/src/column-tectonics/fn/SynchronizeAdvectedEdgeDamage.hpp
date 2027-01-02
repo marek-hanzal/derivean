@@ -4,9 +4,12 @@
 #include "column-tectonics/schema/ColumnTectonicsStepScratch.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <cstddef>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::simulation::columnTectonics::detail {
 

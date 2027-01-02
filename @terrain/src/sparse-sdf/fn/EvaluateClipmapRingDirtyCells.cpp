@@ -12,6 +12,7 @@
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "terrain-archetypes/schema/DirectColumnTriangleCache.hpp"
 
+#include "work-queue/service/WorkQueue.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cmath>

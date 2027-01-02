@@ -7,7 +7,6 @@
 #include "column-thermal/schema/ThermalSubstepForcing.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -17,6 +16,10 @@
 #include <stop_token>
 #include <string>
 #include <vector>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::simulation::columnThermal::detail {
 

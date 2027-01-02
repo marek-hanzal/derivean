@@ -5,10 +5,13 @@
 #include "terrain-archetypes/schema/PlanetArchetypeCatalog.hpp"
 #include "ui/schema/ProjectedArchetypePin.hpp"
 
-#include <RmlUi/Core/ElementDocument.h>
 #include <array>
 #include <span>
 #include <string_view>
+
+namespace Rml {
+class ElementDocument;
+} // namespace Rml
 
 namespace derivean::application::ui {
 

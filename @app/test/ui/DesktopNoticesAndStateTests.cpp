@@ -3,6 +3,9 @@
 #include "ui/DesktopUiTestHelpers.hpp"
 #include "ui/SurfaceWaterHudContractTestHelper.hpp"
 
+#include "planet/service/PlanetControl.hpp"
+#include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Elements/ElementFormControlInput.h>
 #include <chrono>
 #include <cstdio>

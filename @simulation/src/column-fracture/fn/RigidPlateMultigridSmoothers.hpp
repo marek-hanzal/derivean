@@ -4,13 +4,16 @@
 #include "column-fracture/schema/RigidPlateMultigridHierarchy.hpp"
 #include "column-fracture/schema/RigidPlateMultigridLevel.hpp"
 #include "column-fracture/schema/TangentVector2D.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <hwy/highway.h>
 
 #include <cstddef>
 #include <cstdint>
 #include <vector>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::simulation::columnFracture::detail {
 

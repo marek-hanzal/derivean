@@ -6,6 +6,7 @@
 #include "ui/planet/fn/Elements.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
+#include <RmlUi/Core/Context.h>
 #include <SDL3/SDL_timer.h>
 #include <charconv>
 #include <format>

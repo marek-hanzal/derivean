@@ -2,7 +2,7 @@
 
 #include "device/schema/SurfaceLuminanceMetrics.hpp"
 
-#include <SDL3/SDL.h>
+struct SDL_Surface;
 
 namespace derivean::render::device {
 

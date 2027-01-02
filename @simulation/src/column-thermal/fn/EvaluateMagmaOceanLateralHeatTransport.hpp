@@ -1,10 +1,13 @@
 #pragma once
 
 #include "planet-columns/schema/PlanetColumns.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <span>
 #include <vector>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::simulation::columnThermal {
 

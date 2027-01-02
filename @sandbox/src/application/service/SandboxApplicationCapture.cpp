@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <format>
+#include <nlohmann/json.hpp>
 #include <string>
 
 namespace derivean::sandbox {

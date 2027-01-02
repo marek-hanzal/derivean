@@ -4,6 +4,7 @@
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
 #include <chrono>
 #include <cstdio>
+#include <nlohmann/json.hpp>
 #include <string>
 
 namespace derivean::application {

@@ -4,11 +4,14 @@
 #include "column-fracture/schema/RigidPlateMultigridLevel.hpp"
 #include "column-fracture/schema/RigidPlateMultigridWorkspace.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <cstdint>
 #include <span>
 #include <vector>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::simulation::columnFracture::detail {
 

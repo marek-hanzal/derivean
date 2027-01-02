@@ -75,6 +75,23 @@ struct PersistentRockfallCarveEdit {
     std::int32_t maximumCellY = 0;
 };
 
+} // namespace derivean::engine::seismicMechanics
+
+namespace derivean::simulation::history {
+namespace detail {
+extern template class PagedHistoryPageDirectory<engine::seismicMechanics::PersistentSeismicFissureEdit,
+                                                engine::seismicMechanics::seismicFissureHistoryRecordsPerPage>;
+extern template class PagedHistoryPageDirectory<engine::seismicMechanics::PersistentRockfallCarveEdit,
+                                                engine::seismicMechanics::seismicRockfallCarveHistoryRecordsPerPage>;
+} // namespace detail
+extern template class PagedHistoryChannel<engine::seismicMechanics::PersistentSeismicFissureEdit,
+                                          engine::seismicMechanics::seismicFissureHistoryRecordsPerPage>;
+extern template class PagedHistoryChannel<engine::seismicMechanics::PersistentRockfallCarveEdit,
+                                          engine::seismicMechanics::seismicRockfallCarveHistoryRecordsPerPage>;
+} // namespace derivean::simulation::history
+
+namespace derivean::engine::seismicMechanics {
+
 using SeismicFissureHistoryChannel =
     simulation::history::PagedHistoryChannel<PersistentSeismicFissureEdit, seismicFissureHistoryRecordsPerPage>;
 using SeismicRockfallCarveHistoryChannel =

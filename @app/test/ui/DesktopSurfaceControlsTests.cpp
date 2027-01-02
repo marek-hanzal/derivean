@@ -10,6 +10,8 @@
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "ui/DesktopUiTestHelpers.hpp"
 
+#include "planet/service/PlanetControl.hpp"
+#include <RmlUi/Core/ElementDocument.h>
 #include <algorithm>
 #include <chrono>
 #include <cmath>

@@ -9,6 +9,7 @@
 #include "ui/DesktopUiTestHelpers.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
+#include "planet/service/PlanetControl.hpp"
 #include <chrono>
 #include <cmath>
 #include <cstdio>

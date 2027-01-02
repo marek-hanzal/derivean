@@ -3,6 +3,7 @@
 #include "mcp/fn/InvokeSandboxMcpTool.hpp"
 #include "mcp/fn/ListSandboxMcpTools.hpp"
 
+#include <nlohmann/json.hpp>
 #include <string>
 #include <utility>
 

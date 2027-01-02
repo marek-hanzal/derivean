@@ -4,6 +4,7 @@
 
 #include "planet-persistence/constant/PlanetArchiveConstants.hpp"
 
+#include "work-queue/service/WorkQueue.hpp"
 #include <algorithm>
 #include <array>
 #include <cstring>

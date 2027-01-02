@@ -4,6 +4,7 @@
 #include "surface-relief/fn/SampleAuthoritativeSurfaceElevation.hpp"
 
 #include <cmath>
+#include <nlohmann/json.hpp>
 
 namespace derivean::application {
 

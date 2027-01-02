@@ -3,9 +3,12 @@
 #include "stratified-continuum/schema/StratifiedContinuumStepWorkspace.hpp"
 #include "stratified-continuum/schema/StratifiedMatterVolume.hpp"
 #include "stratified-continuum/schema/StratifiedSpanStressSummary.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <vector>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::engine::stratifiedContinuum::detail {
 

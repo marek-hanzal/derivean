@@ -4,9 +4,12 @@
 #include "stratified-daytime-coupling/schema/CoupledDaytimePhaseTransfers.hpp"
 #include "stratified-daytime-coupling/schema/CoupledSurfaceFlowTarget.hpp"
 #include "surface-flow/schema/SurfaceFlowLedger.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <cstdint>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::engine::stratifiedDaytimeCoupling::detail {
 

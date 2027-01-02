@@ -2,12 +2,15 @@
 
 #include "stratified-continuum/schema/StratifiedMatterVolumeTile.hpp"
 #include "surface-flow-patch/schema/LocalSurfaceFlowPatch.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <cstdint>
 #include <memory>
 #include <span>
 #include <vector>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::engine::stratifiedDaytimeCoupling::detail {
 

@@ -6,11 +6,14 @@
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/LocalSurfaceFlowSnapshot.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <array>
 #include <cstdint>
 #include <vector>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::terrain::sparseSdf::detail {
 

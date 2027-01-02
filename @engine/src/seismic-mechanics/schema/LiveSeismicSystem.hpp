@@ -35,6 +35,23 @@ struct SeismicRegionCatchUpRecord {
     liveSurfaceTime::ExactLiveSurfaceTimestamp lastProcessedTimestamp{};
 };
 
+} // namespace derivean::engine::seismicMechanics
+
+namespace derivean::simulation::history {
+namespace detail {
+extern template class PagedHistoryPageDirectory<std::uint64_t,
+                                                engine::seismicMechanics::seismicProcessedEventHistoryRecordsPerPage>;
+extern template class PagedHistoryPageDirectory<engine::seismicMechanics::SeismicRegionCatchUpRecord,
+                                                engine::seismicMechanics::seismicCatchUpRegionHistoryRecordsPerPage>;
+} // namespace detail
+extern template class PagedHistoryChannel<std::uint64_t,
+                                          engine::seismicMechanics::seismicProcessedEventHistoryRecordsPerPage>;
+extern template class PagedHistoryChannel<engine::seismicMechanics::SeismicRegionCatchUpRecord,
+                                          engine::seismicMechanics::seismicCatchUpRegionHistoryRecordsPerPage>;
+} // namespace derivean::simulation::history
+
+namespace derivean::engine::seismicMechanics {
+
 using ProcessedSeismicEventHistoryChannel =
     simulation::history::PagedHistoryChannel<std::uint64_t, seismicProcessedEventHistoryRecordsPerPage>;
 using SeismicRegionCatchUpHistoryChannel =

@@ -8,6 +8,8 @@
 #include "surface-inspection/fn/FormatSurfacePointInspectionReport.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
+#include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/ElementDocument.h>
 #include <SDL3/SDL_clipboard.h>
 #include <algorithm>
 #include <utility>

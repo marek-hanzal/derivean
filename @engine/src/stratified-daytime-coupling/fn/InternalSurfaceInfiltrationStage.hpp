@@ -6,7 +6,10 @@
 #include "stratified-daytime-coupling/schema/CoupledSurfaceFlowTarget.hpp"
 #include "stratified-daytime-coupling/schema/PorousSurfaceCouplingDiagnostics.hpp"
 #include "stratified-daytime-coupling/schema/PorousSurfaceCouplingParameters.hpp"
-#include "work-queue/service/WorkQueue.hpp"
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::engine::stratifiedDaytimeCoupling::detail {
 

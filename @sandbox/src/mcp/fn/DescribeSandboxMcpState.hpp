@@ -3,7 +3,7 @@
 #include "mcp/schema/SandboxMcpTools.hpp"
 #include "scene/schema/SandboxSceneDescriptor.hpp"
 
-#include <nlohmann/json.hpp>
+#include <nlohmann/json_fwd.hpp>
 
 namespace derivean::sandbox {
 

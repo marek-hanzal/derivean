@@ -7,10 +7,13 @@
 #include "stratified-daytime-coupling/schema/ImpactorExcavationSpecification.hpp"
 #include "stratified-daytime-coupling/schema/PorousSurfaceCouplingParameters.hpp"
 #include "stratified-daytime-coupling/schema/SlopeInstabilityParameters.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <cstdint>
 #include <vector>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::engine::stratifiedDaytimeCoupling {
 

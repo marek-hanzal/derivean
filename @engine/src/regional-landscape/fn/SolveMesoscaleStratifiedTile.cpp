@@ -14,6 +14,7 @@
 #include "regional-landscape/service/RegionalLandscapeCache.hpp"
 #include "surface-relief/fn/SphericalTangentFrame.hpp"
 
+#include "work-queue/service/WorkQueue.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstddef>

@@ -1,4 +1,5 @@
 #include "input/keyboard/fn/DesktopKeys.hpp"
+#include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 
 namespace derivean::application::input {

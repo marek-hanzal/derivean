@@ -4,9 +4,10 @@
 #include "device/fn/WriteSurfacePngFile.hpp"
 #include "image-export/schema/CatalogImageVerificationMetrics.hpp"
 
-#include <SDL3/SDL.h>
 #include <filesystem>
 #include <string>
+
+struct SDL_Surface;
 
 namespace derivean::catalog {
 

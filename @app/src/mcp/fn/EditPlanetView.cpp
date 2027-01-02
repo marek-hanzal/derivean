@@ -5,7 +5,9 @@
 #include "planet/constant/PlanetLayers.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 
+#include "planet/service/PlanetControl.hpp"
 #include <cmath>
+#include <nlohmann/json.hpp>
 
 namespace derivean::application {
 

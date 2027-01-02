@@ -1,6 +1,7 @@
 #include "worker-pool/service/SharedUtilityWorkQueue.hpp"
 
 #include "threading/schema/ThreadQualityOfService.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 #include "worker-pool/fn/WorkerPoolBudget.hpp"
 
 #include <memory>

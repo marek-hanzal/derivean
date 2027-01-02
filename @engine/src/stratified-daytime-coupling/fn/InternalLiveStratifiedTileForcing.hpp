@@ -7,13 +7,16 @@
 #include "stratified-daytime-coupling/schema/StratifiedDaytimeStepParameters.hpp"
 #include "stratified-daytime-coupling/schema/StratifiedEventTileApplicationKey.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <cstdint>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::engine::stratifiedDaytimeCoupling::detail {
 

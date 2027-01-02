@@ -4,6 +4,8 @@
 #include "ui/DesktopUiTestHelpers.hpp"
 #include "ui/planet/fn/PlanetForm.hpp"
 
+#include "planet/service/PlanetControl.hpp"
+#include <RmlUi/Core/ElementDocument.h>
 #include <SDL3/SDL.h>
 #include <cmath>
 #include <cstdio>

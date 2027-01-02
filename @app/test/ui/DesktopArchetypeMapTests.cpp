@@ -2,6 +2,8 @@
 #include "terrain-archetypes/schema/ArchetypeIdentifier.hpp"
 #include "ui/DesktopUiTestHelpers.hpp"
 
+#include "planet/service/PlanetControl.hpp"
+#include <RmlUi/Core/ElementDocument.h>
 #include <SDL3/SDL.h>
 #include <cstdio>
 #include <numbers>

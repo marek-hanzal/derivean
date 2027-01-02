@@ -51,3 +51,12 @@ using DepositedVoxelPatchHistoryChannel =
     simulation::history::PagedHistoryChannel<DepositedVoxelChartPatch, depositedVoxelPatchHistoryRecordsPerPage>;
 
 } // namespace derivean::engine::depositedVoxelGrid
+
+namespace derivean::simulation::history {
+namespace detail {
+extern template class PagedHistoryPageDirectory<engine::depositedVoxelGrid::DepositedVoxelChartPatch,
+                                                engine::depositedVoxelGrid::depositedVoxelPatchHistoryRecordsPerPage>;
+} // namespace detail
+extern template class PagedHistoryChannel<engine::depositedVoxelGrid::DepositedVoxelChartPatch,
+                                          engine::depositedVoxelGrid::depositedVoxelPatchHistoryRecordsPerPage>;
+} // namespace derivean::simulation::history

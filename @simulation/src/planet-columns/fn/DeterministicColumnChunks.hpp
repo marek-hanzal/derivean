@@ -1,12 +1,12 @@
 #pragma once
 
-#include "matter/fn/MaterialTotals.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstddef>
+#include <cstdint>
 #include <span>
 #include <type_traits>
 #include <utility>
@@ -24,33 +24,13 @@ inline constexpr std::size_t deterministicStackChunkCapacity = 128U;
 // chunkCount <= deterministicStackChunkCapacity). Encapsulates storage-selector invariants across copy/move.
 template <typename ElementType> class DeterministicChunkBuffer {
   public:
-    explicit DeterministicChunkBuffer(std::size_t chunkCount, const ElementType& initialValue = ElementType{})
-        : count_(chunkCount) {
-        if (count_ > deterministicStackChunkCapacity) {
-            heapStorage_.assign(count_, initialValue);
-        } else {
-            std::fill_n(stackStorage_.data(), count_, initialValue);
-        }
-    }
-
+    explicit DeterministicChunkBuffer(std::size_t chunkCount, const ElementType& initialValue = ElementType{});
     DeterministicChunkBuffer(const DeterministicChunkBuffer&) = default;
     DeterministicChunkBuffer& operator=(const DeterministicChunkBuffer&) = default;
-
     DeterministicChunkBuffer(DeterministicChunkBuffer&& other) noexcept(
-        std::is_nothrow_move_constructible_v<ElementType>)
-        : count_(std::exchange(other.count_, 0U)), stackStorage_(std::move(other.stackStorage_)),
-          heapStorage_(std::move(other.heapStorage_)) {
-    }
-
+        std::is_nothrow_move_constructible_v<ElementType>);
     DeterministicChunkBuffer& operator=(DeterministicChunkBuffer&& other) noexcept(
-        std::is_nothrow_move_assignable_v<ElementType>) {
-        if (this != &other) {
-            count_ = std::exchange(other.count_, 0U);
-            stackStorage_ = std::move(other.stackStorage_);
-            heapStorage_ = std::move(other.heapStorage_);
-        }
-        return *this;
-    }
+        std::is_nothrow_move_assignable_v<ElementType>);
 
     [[nodiscard]] ElementType* data() noexcept {
         return (count_ > deterministicStackChunkCapacity) ? heapStorage_.data() : stackStorage_.data();
@@ -87,6 +67,39 @@ template <typename ElementType> class DeterministicChunkBuffer {
     std::array<ElementType, deterministicStackChunkCapacity> stackStorage_{};
     std::vector<ElementType> heapStorage_;
 };
+
+template <typename ElementType>
+DeterministicChunkBuffer<ElementType>::DeterministicChunkBuffer(std::size_t chunkCount, const ElementType& initialValue)
+    : count_(chunkCount) {
+    if (count_ > deterministicStackChunkCapacity) {
+        heapStorage_.assign(count_, initialValue);
+    } else {
+        std::fill_n(stackStorage_.data(), count_, initialValue);
+    }
+}
+
+template <typename ElementType>
+DeterministicChunkBuffer<ElementType>::DeterministicChunkBuffer(DeterministicChunkBuffer&& other) noexcept(
+    std::is_nothrow_move_constructible_v<ElementType>)
+    : count_(std::exchange(other.count_, 0U)), stackStorage_(std::move(other.stackStorage_)),
+      heapStorage_(std::move(other.heapStorage_)) {
+}
+
+template <typename ElementType>
+DeterministicChunkBuffer<ElementType>& DeterministicChunkBuffer<ElementType>::operator=(
+    DeterministicChunkBuffer&& other) noexcept(std::is_nothrow_move_assignable_v<ElementType>) {
+    if (this != &other) {
+        count_ = std::exchange(other.count_, 0U);
+        stackStorage_ = std::move(other.stackStorage_);
+        heapStorage_ = std::move(other.heapStorage_);
+    }
+    return *this;
+}
+
+extern template class DeterministicChunkBuffer<double>;
+extern template class DeterministicChunkBuffer<std::uint8_t>;
+extern template class DeterministicChunkBuffer<std::uint32_t>;
+extern template class DeterministicChunkBuffer<std::size_t>;
 
 // Selects a chunk size solely from itemCount (independent of thread count) so L6 (40,962 cells / 122,880 edges)
 // divides cleanly into 32 balanced work chunks with zero tail imbalance while preserving bitwise 1T == NT parity.
@@ -130,43 +143,11 @@ inline void dispatchDeterministicChunks(std::size_t itemCount, std::size_t chunk
     }
 }
 
-[[nodiscard]] inline double sumDeterministicChunkTotals(std::span<const double> chunkTotals) noexcept {
-    world::CompensatedSum total{};
-    for (const double value : chunkTotals) {
-        world::accumulate(total, value);
-    }
-    return world::combined(total);
-}
+[[nodiscard]] double sumDeterministicChunkTotals(std::span<const double> chunkTotals) noexcept;
 
 // Computes the bitwise 1T == NT deterministic solid-angle-weighted spherical mean of a per-column scalar field.
-[[nodiscard]] inline double computeSolidAngleWeightedMean(std::span<const double> cellSolidAnglesSteradians,
-                                                          std::span<const double> values, double fallbackValue,
-                                                          core::WorkQueue* workQueue = nullptr) {
-    const std::size_t cellCount = std::min(cellSolidAnglesSteradians.size(), values.size());
-    const std::size_t chunkSize = chooseDeterministicColumnChunkSize(cellCount);
-    const std::size_t chunkCount = computeDeterministicChunkCount(cellCount, chunkSize);
-    if (chunkCount == 0U) {
-        return fallbackValue;
-    }
-    DeterministicChunkBuffer<double> chunkWeightedSum(chunkCount, 0.0);
-    DeterministicChunkBuffer<double> chunkSolidAngle(chunkCount, 0.0);
-    double* weightedSumPointer = chunkWeightedSum.data();
-    double* solidAnglePointer = chunkSolidAngle.data();
-    dispatchDeterministicChunks(cellCount, chunkSize, workQueue,
-                                [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
-                                    world::CompensatedSum localWeighted{};
-                                    world::CompensatedSum localSolidAngle{};
-                                    for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
-                                        const double solidAngle = cellSolidAnglesSteradians[cellIndex];
-                                        world::accumulate(localWeighted, solidAngle * values[cellIndex]);
-                                        world::accumulate(localSolidAngle, solidAngle);
-                                    }
-                                    weightedSumPointer[chunkIndex] = world::combined(localWeighted);
-                                    solidAnglePointer[chunkIndex] = world::combined(localSolidAngle);
-                                });
-    const double totalSolidAngle = sumDeterministicChunkTotals(chunkSolidAngle.span());
-    return totalSolidAngle > 0.0 ? (sumDeterministicChunkTotals(chunkWeightedSum.span()) / totalSolidAngle)
-                                 : fallbackValue;
-}
+[[nodiscard]] double computeSolidAngleWeightedMean(std::span<const double> cellSolidAnglesSteradians,
+                                                   std::span<const double> values, double fallbackValue,
+                                                   core::WorkQueue* workQueue = nullptr);
 
 } // namespace derivean::simulation::planetColumns

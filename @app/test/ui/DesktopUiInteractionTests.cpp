@@ -5,6 +5,9 @@
 #include "camera/fn/OrbitalOrientationOperations.hpp"
 #include "ui/DesktopUiTestHelpers.hpp"
 
+#include "planet/service/PlanetControl.hpp"
+#include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/ElementDocument.h>
 #include <array>
 #include <chrono>
 #include <cmath>

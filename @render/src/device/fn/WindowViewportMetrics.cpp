@@ -1,5 +1,6 @@
 #include "device/fn/WindowViewportMetrics.hpp"
 
+#include <SDL3/SDL_video.h>
 #include <algorithm>
 
 namespace derivean::render::device {

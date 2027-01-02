@@ -1,3 +1,6 @@
+// Cohesive pointer-stable paged history channel template (283 lines): lock-free published reads, O(1) candidate
+// rollback, O(log pages) binary seek, and consumer cursors. Non-trivial lifecycle members live out-of-class
+// (non-inline) so extern template declarations suppress redundant instantiations across translation units.
 #pragma once
 
 #include "history/constant/HistoryConstants.hpp"
@@ -8,6 +11,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <concepts>
 #include <cstddef>
 #include <expected>
 #include <string>
@@ -32,79 +36,25 @@ class PagedHistoryChannel final {
         detail::PagedHistoryPageDirectory<Record, RecordsPerPage>::pageByteCount;
 
     PagedHistoryChannel() noexcept = default;
-
-    explicit PagedHistoryChannel(std::size_t maximumRecordCount) noexcept : maximumRecordCount_(maximumRecordCount) {
-    }
-
-    ~PagedHistoryChannel() noexcept = default;
-
-    PagedHistoryChannel(const PagedHistoryChannel& other)
-        : storage_(other.storage_), publishedCount_(other.publishedCount_.load(std::memory_order_acquire)),
-          maximumRecordCount_(other.maximumRecordCount_), candidateActive_(other.candidateActive_) {
-    }
-
-    PagedHistoryChannel& operator=(const PagedHistoryChannel& other) {
-        if (this != &other) {
-            PagedHistoryChannel copy(other);
-            *this = std::move(copy);
-        }
-        return *this;
-    }
-
-    PagedHistoryChannel(PagedHistoryChannel&& other) noexcept
-        : storage_(std::move(other.storage_)), publishedCount_(other.publishedCount_.load(std::memory_order_acquire)),
-          maximumRecordCount_(other.maximumRecordCount_), candidateActive_(other.candidateActive_) {
-        other.publishedCount_.store(0U, std::memory_order_release);
-        other.candidateActive_ = false;
-    }
-
-    PagedHistoryChannel& operator=(PagedHistoryChannel&& other) noexcept {
-        if (this != &other) {
-            storage_ = std::move(other.storage_);
-            publishedCount_.store(other.publishedCount_.load(std::memory_order_acquire), std::memory_order_release);
-            maximumRecordCount_ = other.maximumRecordCount_;
-            candidateActive_ = other.candidateActive_;
-            other.publishedCount_.store(0U, std::memory_order_release);
-            other.candidateActive_ = false;
-        }
-        return *this;
-    }
+    explicit PagedHistoryChannel(std::size_t maximumRecordCount) noexcept;
+    ~PagedHistoryChannel() noexcept;
+    PagedHistoryChannel(const PagedHistoryChannel& other);
+    PagedHistoryChannel& operator=(const PagedHistoryChannel& other);
+    PagedHistoryChannel(PagedHistoryChannel&& other) noexcept;
+    PagedHistoryChannel& operator=(PagedHistoryChannel&& other) noexcept;
 
     template <typename ValueType> [[nodiscard]] std::expected<std::size_t, std::string> append(ValueType&& record) {
         return detail::appendChannelRecord(storage_, publishedCount_, maximumRecordCount_, candidateActive_,
                                            std::forward<ValueType>(record));
     }
 
-    void beginCandidate() noexcept {
-        if (!candidateActive_) {
-            publishedCount_.store(storage_.size(), std::memory_order_release);
-            candidateActive_ = true;
-        }
-    }
-
-    void commitCandidate() noexcept {
-        publishedCount_.store(storage_.size(), std::memory_order_release);
-        candidateActive_ = false;
-    }
-
-    void rollbackCandidate() noexcept {
-        storage_.truncateToCount(publishedCount_.load(std::memory_order_acquire));
-        candidateActive_ = false;
-    }
+    void beginCandidate() noexcept;
+    void commitCandidate() noexcept;
+    void rollbackCandidate() noexcept;
 
     // Rolls back an uncommitted sub-batch inside an already open candidate without touching published records.
-    void truncateUnpublishedTailTo(std::size_t targetCount) noexcept {
-        const std::size_t safePublishedCount = publishedCount_.load(std::memory_order_acquire);
-        if (candidateActive_ && targetCount >= safePublishedCount && targetCount < storage_.size()) {
-            storage_.truncateToCount(targetCount);
-        }
-    }
-
-    void clear() noexcept {
-        storage_.truncateToCount(0U);
-        publishedCount_.store(0U, std::memory_order_release);
-        candidateActive_ = false;
-    }
+    void truncateUnpublishedTailTo(std::size_t targetCount) noexcept;
+    void clear() noexcept;
 
     [[nodiscard]] Record& operator[](std::size_t index) {
         return storage_.recordAt(index);
@@ -228,9 +178,10 @@ class PagedHistoryChannel final {
         return end();
     }
 
-    [[nodiscard]] bool operator==(const PagedHistoryChannel& other) const {
-        return storage_.equals(other.storage_);
-    }
+    [[nodiscard]] bool operator==(const PagedHistoryChannel& other) const
+        requires requires(const Record& left, const Record& right) {
+            { left == right } -> std::convertible_to<bool>;
+        };
 
   private:
     detail::PagedHistoryPageDirectory<Record, RecordsPerPage> storage_{};
@@ -238,5 +189,95 @@ class PagedHistoryChannel final {
     std::size_t maximumRecordCount_ = defaultMaximumTechnicalRecordsPerChannel;
     bool candidateActive_ = false;
 };
+
+template <typename Record, std::size_t RecordsPerPage>
+PagedHistoryChannel<Record, RecordsPerPage>::PagedHistoryChannel(std::size_t maximumRecordCount) noexcept
+    : maximumRecordCount_(maximumRecordCount) {
+}
+
+template <typename Record, std::size_t RecordsPerPage>
+PagedHistoryChannel<Record, RecordsPerPage>::~PagedHistoryChannel() noexcept = default;
+
+template <typename Record, std::size_t RecordsPerPage>
+PagedHistoryChannel<Record, RecordsPerPage>::PagedHistoryChannel(const PagedHistoryChannel& other)
+    : storage_(other.storage_), publishedCount_(other.publishedCount_.load(std::memory_order_acquire)),
+      maximumRecordCount_(other.maximumRecordCount_), candidateActive_(other.candidateActive_) {
+}
+
+template <typename Record, std::size_t RecordsPerPage>
+PagedHistoryChannel<Record, RecordsPerPage>& PagedHistoryChannel<Record, RecordsPerPage>::operator=(
+    const PagedHistoryChannel& other) {
+    if (this != &other) {
+        PagedHistoryChannel copy(other);
+        *this = std::move(copy);
+    }
+    return *this;
+}
+
+template <typename Record, std::size_t RecordsPerPage>
+PagedHistoryChannel<Record, RecordsPerPage>::PagedHistoryChannel(PagedHistoryChannel&& other) noexcept
+    : storage_(std::move(other.storage_)), publishedCount_(other.publishedCount_.load(std::memory_order_acquire)),
+      maximumRecordCount_(other.maximumRecordCount_), candidateActive_(other.candidateActive_) {
+    other.publishedCount_.store(0U, std::memory_order_release);
+    other.candidateActive_ = false;
+}
+
+template <typename Record, std::size_t RecordsPerPage>
+PagedHistoryChannel<Record, RecordsPerPage>& PagedHistoryChannel<Record, RecordsPerPage>::operator=(
+    PagedHistoryChannel&& other) noexcept {
+    if (this != &other) {
+        storage_ = std::move(other.storage_);
+        publishedCount_.store(other.publishedCount_.load(std::memory_order_acquire), std::memory_order_release);
+        maximumRecordCount_ = other.maximumRecordCount_;
+        candidateActive_ = other.candidateActive_;
+        other.publishedCount_.store(0U, std::memory_order_release);
+        other.candidateActive_ = false;
+    }
+    return *this;
+}
+
+template <typename Record, std::size_t RecordsPerPage>
+void PagedHistoryChannel<Record, RecordsPerPage>::beginCandidate() noexcept {
+    if (!candidateActive_) {
+        publishedCount_.store(storage_.size(), std::memory_order_release);
+        candidateActive_ = true;
+    }
+}
+
+template <typename Record, std::size_t RecordsPerPage>
+void PagedHistoryChannel<Record, RecordsPerPage>::commitCandidate() noexcept {
+    publishedCount_.store(storage_.size(), std::memory_order_release);
+    candidateActive_ = false;
+}
+
+template <typename Record, std::size_t RecordsPerPage>
+void PagedHistoryChannel<Record, RecordsPerPage>::rollbackCandidate() noexcept {
+    storage_.truncateToCount(publishedCount_.load(std::memory_order_acquire));
+    candidateActive_ = false;
+}
+
+template <typename Record, std::size_t RecordsPerPage>
+void PagedHistoryChannel<Record, RecordsPerPage>::truncateUnpublishedTailTo(std::size_t targetCount) noexcept {
+    const std::size_t safePublishedCount = publishedCount_.load(std::memory_order_acquire);
+    if (candidateActive_ && targetCount >= safePublishedCount && targetCount < storage_.size()) {
+        storage_.truncateToCount(targetCount);
+    }
+}
+
+template <typename Record, std::size_t RecordsPerPage>
+void PagedHistoryChannel<Record, RecordsPerPage>::clear() noexcept {
+    storage_.truncateToCount(0U);
+    publishedCount_.store(0U, std::memory_order_release);
+    candidateActive_ = false;
+}
+
+template <typename Record, std::size_t RecordsPerPage>
+bool PagedHistoryChannel<Record, RecordsPerPage>::operator==(const PagedHistoryChannel& other) const
+    requires requires(const Record& left, const Record& right) {
+        { left == right } -> std::convertible_to<bool>;
+    }
+{
+    return storage_.equals(other.storage_);
+}
 
 } // namespace derivean::simulation::history

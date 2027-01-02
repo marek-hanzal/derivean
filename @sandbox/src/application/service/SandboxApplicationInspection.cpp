@@ -10,6 +10,7 @@
 #include <SDL3/SDL_clipboard.h>
 #include <algorithm>
 #include <cmath>
+#include <nlohmann/json.hpp>
 #include <string>
 
 namespace derivean::sandbox {

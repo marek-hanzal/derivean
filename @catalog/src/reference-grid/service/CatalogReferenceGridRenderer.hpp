@@ -3,8 +3,8 @@
 #include "device/service/GraphicsDevice.hpp"
 #include "reference-grid/schema/CatalogReferenceGridUniforms.hpp"
 
-#include <SDL3/SDL.h>
 #include <SDL3/SDL_gpu.h>
+#include <SDL3/SDL_rect.h>
 #include <string>
 
 namespace derivean::catalog {

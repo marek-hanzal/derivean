@@ -1,6 +1,6 @@
 #pragma once
 #include "planet/schema/PlanetFrame.hpp"
-#include <nlohmann/json.hpp>
+#include <nlohmann/json_fwd.hpp>
 #include <optional>
 
 namespace derivean::application {

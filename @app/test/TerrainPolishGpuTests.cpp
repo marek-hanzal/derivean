@@ -14,6 +14,7 @@
 
 #include "surface-relief/fn/SphericalTangentFrame.hpp"
 
+#include <RmlUi/Core/Context.h>
 #include <SDL3/SDL_surface.h>
 #include <algorithm>
 #include <cmath>

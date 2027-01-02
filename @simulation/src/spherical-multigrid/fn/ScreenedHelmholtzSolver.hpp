@@ -3,12 +3,15 @@
 #include "spherical-multigrid/schema/CompactScalarLaplacianCell.hpp"
 #include "spherical-multigrid/schema/CompactScalarLaplacianGeometry.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <cstdint>
 #include <memory>
 #include <span>
 #include <vector>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::simulation::sphericalMultigrid {
 

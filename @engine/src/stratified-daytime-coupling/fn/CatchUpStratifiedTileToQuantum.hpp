@@ -5,10 +5,13 @@
 #include "stratified-daytime-coupling/schema/LiveStratifiedDaytimeStepOutcome.hpp"
 #include "stratified-daytime-coupling/schema/StratifiedDaytimeSessionState.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <cstdint>
 #include <memory>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::engine::stratifiedDaytimeCoupling {
 

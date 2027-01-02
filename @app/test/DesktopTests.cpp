@@ -5,6 +5,7 @@
 #include "ui/DesktopUiTestHelpers.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
+#include <RmlUi/Core/ElementDocument.h>
 #include <array>
 #include <cstdio>
 

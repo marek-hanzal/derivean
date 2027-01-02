@@ -3,6 +3,7 @@
 #include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
+#include "planet-surface/fn/HashSurfaceChunkKeys.hpp"
 #include "sparse-sdf/fn/BuildSparseSdfGridUniforms.hpp"
 #include "sparse-sdf/fn/QueryColumnContextClipmapEnvelope.hpp"
 #include "sparse-sdf/fn/RecordSparseSdfVisibilityPasses.hpp"

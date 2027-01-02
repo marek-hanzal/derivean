@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <nlohmann/json.hpp>
 
 namespace derivean::application {
 namespace {

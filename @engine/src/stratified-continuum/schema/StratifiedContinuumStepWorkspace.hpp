@@ -12,6 +12,10 @@
 #include <cstdint>
 #include <vector>
 
+namespace derivean::engine::stratifiedContinuum {
+extern template struct FlatChunkedColumnArena<StratifiedColumnSpan>;
+} // namespace derivean::engine::stratifiedContinuum
+
 namespace derivean::engine::stratifiedContinuum::detail {
 
 inline constexpr std::size_t deterministicFluxReductionChunkColumns = deterministicChunkColumns;

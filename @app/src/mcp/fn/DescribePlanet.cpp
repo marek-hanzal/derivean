@@ -9,6 +9,7 @@
 #include "planet/constant/PlanetLayers.hpp"
 #include "planet/service/PlanetControl.hpp"
 
+#include <nlohmann/json.hpp>
 #include <stdexcept>
 
 namespace derivean::application {

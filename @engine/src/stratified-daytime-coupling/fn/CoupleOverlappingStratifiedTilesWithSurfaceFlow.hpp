@@ -7,7 +7,6 @@
 #include "stratified-daytime-coupling/schema/LiveStratifiedDaytimeStepOutcome.hpp"
 #include "stratified-daytime-coupling/schema/StratifiedDaytimeStepParameters.hpp"
 #include "surface-flow-patch/schema/LocalSurfaceFlowPatch.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
 #include <array>
 #include <cstdint>
@@ -15,6 +14,10 @@
 #include <optional>
 #include <span>
 #include <vector>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
 
 namespace derivean::engine::stratifiedDaytimeCoupling {
 

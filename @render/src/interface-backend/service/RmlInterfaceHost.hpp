@@ -4,13 +4,16 @@
 #include "interface-backend/service/InterfaceRenderBackend.hpp"
 #include "interface-backend/service/InterfaceSystemBackend.hpp"
 
-#include <RmlUi/Core/Context.h>
-#include <RmlUi/Core/ElementDocument.h>
-#include <RmlUi/Core/EventListener.h>
-#include <RmlUi/Core/FileInterface.h>
 #include <SDL3/SDL_gpu.h>
 #include <cstdint>
 #include <string_view>
+
+namespace Rml {
+class Context;
+class ElementDocument;
+class EventListener;
+class FileInterface;
+} // namespace Rml
 
 namespace derivean::render::interfaceBackend {
 

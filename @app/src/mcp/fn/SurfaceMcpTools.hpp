@@ -1,15 +1,24 @@
 #pragma once
 
-#include "planet/service/PlanetControl.hpp"
+#include "planet-run/fn/CheckConfiguration.hpp"
 
 #include <expected>
-#include <nlohmann/json.hpp>
+#include <memory>
+#include <nlohmann/json_fwd.hpp>
 #include <string>
+
+namespace derivean::engine::planetRun {
+struct Snapshot;
+} // namespace derivean::engine::planetRun
 
 namespace derivean::application {
 
-[[nodiscard]] PlanetControl::Result handleEnterSurfaceMcp(PlanetControl& planet, const nlohmann::json& arguments);
-[[nodiscard]] PlanetControl::Result handleMoveSurfaceMcp(PlanetControl& planet, const nlohmann::json& arguments);
+class PlanetControl;
+
+[[nodiscard]] engine::planetRun::CommandResult handleEnterSurfaceMcp(PlanetControl& planet,
+                                                                     const nlohmann::json& arguments);
+[[nodiscard]] engine::planetRun::CommandResult handleMoveSurfaceMcp(PlanetControl& planet,
+                                                                    const nlohmann::json& arguments);
 [[nodiscard]] std::expected<nlohmann::json, std::string> handleInspectSurfacePointMcp(PlanetControl& planet,
                                                                                       const nlohmann::json& arguments);
 [[nodiscard]] nlohmann::json describeSurfaceStateMcp(

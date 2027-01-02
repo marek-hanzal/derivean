@@ -10,7 +10,9 @@
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-session/fn/EvaluatePlanetSkyObservation.hpp"
 
+#include "planet/service/PlanetControl.hpp"
 #include <cstdint>
+#include <nlohmann/json.hpp>
 #include <numbers>
 #include <string>
 #include <utility>
