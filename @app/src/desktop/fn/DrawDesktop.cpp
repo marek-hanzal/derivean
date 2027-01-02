@@ -1,5 +1,5 @@
 // Cohesive desktop frame orchestration, scene preparation, orbital/surface draw dispatch, HUD overlay, and
-// swapchain presentation with scoped frame profiler zones (313 lines).
+// swapchain presentation with scoped frame profiler zones (317 lines).
 #include "desktop/fn/DrawDesktop.hpp"
 
 #include "desktop/fn/DesktopFrameProfilerHooks.hpp"

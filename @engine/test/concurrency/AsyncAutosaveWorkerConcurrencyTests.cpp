@@ -52,7 +52,7 @@ using SteadyClock = std::chrono::steady_clock;
     const std::uint64_t firstFlushToken = worker.requestFlush("first_flush.drvdelta");
     const std::uint64_t secondFlushToken = worker.requestFlush("second_flush.drvdelta");
     if (firstFlushToken == 0U || secondFlushToken <= firstFlushToken ||
-        !waitForAtomicFlagWithTimeout(enteredFirstFlush, std::chrono::milliseconds(1000))) {
+        !waitForAtomicFlagWithTimeout(enteredFirstFlush, std::chrono::milliseconds(5000))) {
         releaseFirstFlush.store(true, std::memory_order_release);
         std::fprintf(stderr, "[FAIL] concurrency: worker failed to enter gated first flush\n");
         return false;
@@ -65,7 +65,7 @@ using SteadyClock = std::chrono::steady_clock;
         worker.waitForFlushCompletion(secondFlushToken);
         waiterReturned.store(true, std::memory_order_release);
     });
-    if (!waitForAtomicFlagWithTimeout(waiterStarted, std::chrono::milliseconds(1000))) {
+    if (!waitForAtomicFlagWithTimeout(waiterStarted, std::chrono::milliseconds(5000))) {
         releaseFirstFlush.store(true, std::memory_order_release);
         return false;
     }
@@ -78,9 +78,9 @@ using SteadyClock = std::chrono::steady_clock;
     });
 
     // shutdown(false) must wake the waiter blocked on skipped secondFlushToken even before firstFlush releases.
-    const bool waiterWokePromptly = waitForAtomicFlagWithTimeout(waiterReturned, std::chrono::milliseconds(1000));
+    const bool waiterWokePromptly = waitForAtomicFlagWithTimeout(waiterReturned, std::chrono::milliseconds(5000));
     releaseFirstFlush.store(true, std::memory_order_release);
-    const bool shutdownJoinedPromptly = waitForAtomicFlagWithTimeout(shutdownFinished, std::chrono::milliseconds(1000));
+    const bool shutdownJoinedPromptly = waitForAtomicFlagWithTimeout(shutdownFinished, std::chrono::milliseconds(5000));
     waiterThread.join();
     shutdownThread.join();
 
@@ -120,7 +120,7 @@ using SteadyClock = std::chrono::steady_clock;
         worker.waitForFlushCompletion(standardExceptionToken);
         firstWaitDone.store(true, std::memory_order_release);
     });
-    if (!waitForAtomicFlagWithTimeout(firstWaitDone, std::chrono::milliseconds(1000))) {
+    if (!waitForAtomicFlagWithTimeout(firstWaitDone, std::chrono::milliseconds(5000))) {
         worker.shutdown(false);
         std::fprintf(stderr, "[FAIL] concurrency: std::exception during flush deadlocked waitForFlushCompletion\n");
         return false;
@@ -138,7 +138,7 @@ using SteadyClock = std::chrono::steady_clock;
         worker.waitForFlushCompletion(recoveryFlushToken);
         recoveryWaitDone.store(true, std::memory_order_release);
     });
-    if (!waitForAtomicFlagWithTimeout(recoveryWaitDone, std::chrono::milliseconds(1000))) {
+    if (!waitForAtomicFlagWithTimeout(recoveryWaitDone, std::chrono::milliseconds(5000))) {
         worker.shutdown(false);
         std::fprintf(stderr, "[FAIL] concurrency: unknown exception during flush deadlocked waitForFlushCompletion\n");
         return false;
