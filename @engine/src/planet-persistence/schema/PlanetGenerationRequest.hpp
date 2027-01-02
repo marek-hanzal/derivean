@@ -16,6 +16,7 @@ struct PlanetGenerationRequest {
     std::size_t workerThreadCount = 0U;
     std::filesystem::path outputArchivePath{};
     bool printProgress = false;
+    bool enableArchiveDictionary = true;
 };
 
 } // namespace derivean::engine::planetPersistence

@@ -1,10 +1,10 @@
-// Cohesive Zstandard checkpoint compression owner (263 lines): owns thread-local ZSTD_CCtx/ZSTD_DCtx reuse and
-// parallel multi-frame chunk compression/decompression across core::WorkQueue.
+// Cohesive Zstandard checkpoint compression owner (306 lines): owns thread-local ZSTD_CCtx/ZSTD_DCtx reuse,
+// dictionary-backed compression/decompression via `ZSTD_CDict`/`ZSTD_DDict`, and parallel multi-frame chunking.
 #include "planet-persistence/fn/ZstdCompression.hpp"
 
 #include "planet-persistence/constant/PlanetArchiveConstants.hpp"
-
 #include "work-queue/service/WorkQueue.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -36,6 +36,25 @@ struct DecompressionContextDeleter {
     }
 };
 
+class ScopedCompressionDictionaryClear final {
+  public:
+    explicit ScopedCompressionDictionaryClear(ZSTD_CCtx* compressionContext) noexcept
+        : compressionContext_(compressionContext) {
+    }
+
+    ~ScopedCompressionDictionaryClear() noexcept {
+        if (compressionContext_ != nullptr) {
+            static_cast<void>(ZSTD_CCtx_refCDict(compressionContext_, nullptr));
+        }
+    }
+
+    ScopedCompressionDictionaryClear(const ScopedCompressionDictionaryClear&) = delete;
+    ScopedCompressionDictionaryClear& operator=(const ScopedCompressionDictionaryClear&) = delete;
+
+  private:
+    ZSTD_CCtx* compressionContext_ = nullptr;
+};
+
 [[nodiscard]] ZSTD_CCtx* acquireThreadLocalCompressionContext() {
     thread_local std::unique_ptr<ZSTD_CCtx, CompressionContextDeleter> context{ZSTD_createCCtx()};
     return context.get();
@@ -47,7 +66,7 @@ struct DecompressionContextDeleter {
 }
 
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, std::string> compressSingleFrame(
-    std::span<const std::uint8_t> uncompressedBytes, int clampedLevel) {
+    std::span<const std::uint8_t> uncompressedBytes, int clampedLevel, const ZSTD_CDict* compressionDictionary) {
     ZSTD_CCtx* const compressionContext = acquireThreadLocalCompressionContext();
     if (compressionContext == nullptr) {
         return std::unexpected("Failed to allocate Zstandard compression context");
@@ -56,9 +75,16 @@ struct DecompressionContextDeleter {
         ZSTD_isError(resetResult) != 0U) {
         return std::unexpected(std::format("Zstandard compression reset failed: {}", ZSTD_getErrorName(resetResult)));
     }
-    if (const std::size_t levelResult =
-            ZSTD_CCtx_setParameter(compressionContext, ZSTD_c_compressionLevel, clampedLevel);
-        ZSTD_isError(levelResult) != 0U) {
+    const ScopedCompressionDictionaryClear dictionaryGuard(compressionContext);
+    if (compressionDictionary != nullptr) {
+        if (const std::size_t dictionaryResult = ZSTD_CCtx_refCDict(compressionContext, compressionDictionary);
+            ZSTD_isError(dictionaryResult) != 0U) {
+            return std::unexpected(
+                std::format("Zstandard dictionary binding failed: {}", ZSTD_getErrorName(dictionaryResult)));
+        }
+    } else if (const std::size_t levelResult =
+                   ZSTD_CCtx_setParameter(compressionContext, ZSTD_c_compressionLevel, clampedLevel);
+               ZSTD_isError(levelResult) != 0U) {
         return std::unexpected(std::format("Zstandard level configuration failed: {}", ZSTD_getErrorName(levelResult)));
     }
     if (const std::size_t checksumResult = ZSTD_CCtx_setParameter(compressionContext, ZSTD_c_checksumFlag, 1);
@@ -78,28 +104,40 @@ struct DecompressionContextDeleter {
 }
 
 [[nodiscard]] std::expected<void, std::string> decompressSingleFrameInto(std::span<const std::uint8_t> compressedBytes,
-                                                                         std::span<std::uint8_t> destinationBytes) {
+                                                                         std::span<std::uint8_t> destinationBytes,
+                                                                         const ZSTD_DDict* decompressionDictionary) {
     const unsigned long long frameContentSize =
         ZSTD_getFrameContentSize(compressedBytes.data(), compressedBytes.size());
     if (frameContentSize == ZSTD_CONTENTSIZE_ERROR) {
-        return std::unexpected("Corrupt Zstandard frame header in planet archive checkpoint");
+        return std::unexpected("Corrupt Zstandard frame header in planet archive payload");
     }
     if (frameContentSize != ZSTD_CONTENTSIZE_UNKNOWN &&
         static_cast<std::uint64_t>(frameContentSize) != destinationBytes.size()) {
-        return std::unexpected("Zstandard frame content size disagrees with archive checkpoint index");
+        return std::unexpected("Zstandard frame content size disagrees with archive index");
     }
+    const unsigned frameDictionaryIdentifier = ZSTD_getDictID_fromFrame(compressedBytes.data(), compressedBytes.size());
+    if (frameDictionaryIdentifier != 0U) {
+        if (decompressionDictionary == nullptr ||
+            ZSTD_getDictID_fromDDict(decompressionDictionary) != frameDictionaryIdentifier) {
+            return std::unexpected("Zstandard frame dictionary identifier does not match active archive dictionary");
+        }
+    }
+
     ZSTD_DCtx* const decompressionContext = acquireThreadLocalDecompressionContext();
     if (decompressionContext == nullptr) {
         return std::unexpected("Failed to allocate Zstandard decompression context");
     }
     const std::size_t decodedBytes =
-        ZSTD_decompressDCtx(decompressionContext, destinationBytes.data(), destinationBytes.size(),
-                            compressedBytes.data(), compressedBytes.size());
+        decompressionDictionary != nullptr
+            ? ZSTD_decompress_usingDDict(decompressionContext, destinationBytes.data(), destinationBytes.size(),
+                                         compressedBytes.data(), compressedBytes.size(), decompressionDictionary)
+            : ZSTD_decompressDCtx(decompressionContext, destinationBytes.data(), destinationBytes.size(),
+                                  compressedBytes.data(), compressedBytes.size());
     if (ZSTD_isError(decodedBytes) != 0U) {
         return std::unexpected(std::format("Zstandard decompression failed: {}", ZSTD_getErrorName(decodedBytes)));
     }
     if (decodedBytes != destinationBytes.size()) {
-        return std::unexpected("Decompressed checkpoint byte count does not match archive index");
+        return std::unexpected("Decompressed payload byte count does not match archive index");
     }
     return {};
 }
@@ -107,14 +145,15 @@ struct DecompressionContextDeleter {
 } // namespace
 
 std::expected<std::vector<std::uint8_t>, std::string> compressArchivePayload(
-    std::span<const std::uint8_t> uncompressedBytes, int compressionLevel, core::WorkQueue* workQueue) {
+    std::span<const std::uint8_t> uncompressedBytes, int compressionLevel, core::WorkQueue* workQueue,
+    const ZSTD_CDict_s* compressionDictionary) {
     if (uncompressedBytes.size() > maximumUncompressedCheckpointByteSize) {
         return std::unexpected("Uncompressed checkpoint payload exceeds maximum supported archive size");
     }
     const int clampedLevel =
         std::clamp(compressionLevel, minimumArchiveCompressionLevel, maximumArchiveCompressionLevel);
     if (uncompressedBytes.size() < parallelChunkThresholdBytes) {
-        return compressSingleFrame(uncompressedBytes, clampedLevel);
+        return compressSingleFrame(uncompressedBytes, clampedLevel, compressionDictionary);
     }
 
     const std::uint32_t chunkCount = defaultParallelChunkCount;
@@ -133,8 +172,9 @@ std::expected<std::vector<std::uint8_t>, std::string> compressArchivePayload(
 
     std::vector<std::expected<std::vector<std::uint8_t>, std::string>> compressedChunks(chunkCount);
     auto compressChunk = [&](std::size_t chunkIndex) {
-        compressedChunks[chunkIndex] = compressSingleFrame(
-            uncompressedBytes.subspan(chunkOffsets[chunkIndex], chunkUncompressedSizes[chunkIndex]), clampedLevel);
+        compressedChunks[chunkIndex] =
+            compressSingleFrame(uncompressedBytes.subspan(chunkOffsets[chunkIndex], chunkUncompressedSizes[chunkIndex]),
+                                clampedLevel, compressionDictionary);
     };
     if (workQueue != nullptr && workQueue->threadCount() > 1U) {
         workQueue->runBatch(chunkCount, compressChunk);
@@ -176,7 +216,7 @@ std::expected<std::vector<std::uint8_t>, std::string> compressArchivePayload(
 
 std::expected<std::vector<std::uint8_t>, std::string> decompressArchivePayload(
     std::span<const std::uint8_t> compressedBytes, std::uint64_t expectedUncompressedSizeBytes,
-    core::WorkQueue* workQueue) {
+    core::WorkQueue* workQueue, const ZSTD_DDict_s* decompressionDictionary) {
     if (compressedBytes.empty()) {
         return std::unexpected("Compressed checkpoint payload is empty");
     }
@@ -189,7 +229,8 @@ std::expected<std::vector<std::uint8_t>, std::string> decompressArchivePayload(
         std::memcmp(compressedBytes.data(), parallelChunkMagic.data(), parallelChunkMagic.size()) == 0;
     if (!isParallelEnvelope) {
         std::vector<std::uint8_t> uncompressedBytes(static_cast<std::size_t>(expectedUncompressedSizeBytes));
-        if (auto status = decompressSingleFrameInto(compressedBytes, uncompressedBytes); !status) {
+        if (auto status = decompressSingleFrameInto(compressedBytes, uncompressedBytes, decompressionDictionary);
+            !status) {
             return std::unexpected(std::move(status.error()));
         }
         return uncompressedBytes;
@@ -244,7 +285,8 @@ std::expected<std::vector<std::uint8_t>, std::string> decompressArchivePayload(
         const auto& slice = slices[chunkIndex];
         chunkStatuses[chunkIndex] = decompressSingleFrameInto(
             compressedBytes.subspan(slice.compressedOffset, slice.compressedSize),
-            std::span<std::uint8_t>(uncompressedBytes.data() + slice.uncompressedOffset, slice.uncompressedSize));
+            std::span<std::uint8_t>(uncompressedBytes.data() + slice.uncompressedOffset, slice.uncompressedSize),
+            decompressionDictionary);
     };
     if (workQueue != nullptr && workQueue->threadCount() > 1U) {
         workQueue->runBatch(chunkCount, decompressChunk);

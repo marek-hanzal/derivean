@@ -40,7 +40,7 @@ std::expected<PlanetGenerationReport, std::string> generatePlanetArchive(const P
 
     PlanetArchiveWriter writer;
     if (auto opened = writer.open(request.outputArchivePath, request.configuration, request.checkpointIntervalMegayears,
-                                  request.compressionLevel);
+                                  request.compressionLevel, nullptr, request.enableArchiveDictionary);
         !opened) {
         return std::unexpected(std::move(opened.error()));
     }

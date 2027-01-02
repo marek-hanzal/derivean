@@ -25,6 +25,9 @@ struct PlanetArchiveHeader {
     std::uint64_t checkpointIndexOffsetBytes = 0U;
     std::uint32_t checkpointCount = 0U;
     std::uint32_t headerFlags = 0U;
+    std::uint64_t dictionaryOffsetBytes = 0U;
+    std::uint64_t dictionarySizeBytes = 0U;
+    std::uint64_t dictionaryChecksum = 0U;
 
     bool operator==(const PlanetArchiveHeader&) const = default;
 };

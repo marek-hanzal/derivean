@@ -4,12 +4,15 @@
 #include "planet-persistence/schema/CapturedPlanetCheckpoint.hpp"
 #include "planet-persistence/schema/LoadedPlanetCheckpoint.hpp"
 #include "planet-persistence/schema/PlanetArchiveSummary.hpp"
+#include "planet-persistence/service/MappedReadOnlyFile.hpp"
+#include "planet-persistence/service/ZstdDictionaryCodec.hpp"
 #include "planet-run/schema/Configuration.hpp"
 #include "planet-run/schema/Snapshot.hpp"
 
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -30,22 +33,34 @@ namespace derivean::engine::planetPersistence {
                                                    std::uint64_t stepCount,
                                                    std::uint64_t checkpointIntervalMegayears) noexcept;
 
-// Serializes and zstd-compresses a single committed snapshot into a standalone checkpoint packet.
+// Serializes and zstd-compresses a single committed snapshot into a standalone checkpoint packet,
+// optionally reusing a compiled archive `ZstdDictionaryCodec`.
 [[nodiscard]] std::expected<CapturedPlanetCheckpoint, std::string> captureCompressedPlanetCheckpoint(
     const planetRun::Configuration& configuration, const planetRun::Snapshot& snapshot,
-    int compressionLevel = defaultArchiveCompressionLevel, core::WorkQueue* workQueue = nullptr);
+    int compressionLevel = defaultArchiveCompressionLevel, core::WorkQueue* workQueue = nullptr,
+    const ZstdDictionaryCodec* compressionDictionary = nullptr);
 
-// Reads only the header, footer, and checkpoint index table in O(1) I/O without reading compressed payloads.
+// Validates header, footer, optional embedded dictionary CRC, and checkpoint index zero-copy from a mapped archive.
+[[nodiscard]] std::expected<PlanetArchiveSummary, std::string> inspectMappedPlanetArchive(
+    const MappedReadOnlyFile& mappedFile, const std::filesystem::path& archivePath);
+
+// Maps the `.drvplanet` file once and validates header, footer, optional dictionary, and checkpoint index zero-copy.
 [[nodiscard]] std::expected<PlanetArchiveSummary, std::string> inspectPlanetArchive(
     const std::filesystem::path& archivePath);
 
-// Reads the raw zstd-compressed payload bytes of an existing checkpoint entry in O(1) random seek.
+// Extracts an owning copy of an archive's embedded Zstandard dictionary (returns `nullptr` when none is embedded).
+[[nodiscard]] std::expected<std::shared_ptr<const ZstdDictionaryCodec>, std::string> loadArchiveEmbeddedDictionary(
+    const MappedReadOnlyFile& mappedFile, const PlanetArchiveHeader& header,
+    int prewarmCompressionLevel = defaultArchiveCompressionLevel);
+
+// Reads the raw zstd-compressed payload bytes of an existing checkpoint entry using zero-copy mmap slicing.
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, std::string> readRawCompressedCheckpointPayload(
     const std::filesystem::path& archivePath, const PlanetArchiveCheckpointEntry& entry,
     core::WorkQueue* workQueue = nullptr);
 
-// Performs an O(1) random seek to the requested checkpoint step (or final checkpoint if unspecified), verifies
-// its checksum, decompresses via zstd, reconstructs the shared VoronoiSphereGrid, and validates physical state.
+// Maps the `.drvplanet` archive once via `MappedReadOnlyFile`, verifies header/index/payload checksums zero-copy,
+// decompresses directly from the mapped pages (using zero-copy `ZSTD_createDDict_byReference` when embedded),
+// reconstructs the shared `VoronoiSphereGrid`, and validates physical state.
 [[nodiscard]] std::expected<LoadedPlanetCheckpoint, std::string> loadPlanetCheckpoint(
     const std::filesystem::path& archivePath, std::optional<std::uint64_t> requestedStep = std::nullopt,
     core::WorkQueue* workQueue = nullptr);

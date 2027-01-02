@@ -1,4 +1,4 @@
-// Cohesive `.drvsession` player-session binary encoder/decoder (253 lines): serializes and validates orbital view,
+// Cohesive `.drvsession` player-session binary encoder/decoder (240 lines): serializes and validates orbital view,
 // surface explorer kinematics, flashlight, and live edit deltas against the planet archive identity hash.
 #include "planet-persistence/fn/SerializePlayerSession.hpp"
 
@@ -7,7 +7,9 @@
 #include "planet-persistence/fn/AtomicFileOperations.hpp"
 #include "planet-persistence/fn/BinaryArchiveBuffer.hpp"
 #include "planet-persistence/fn/BinaryArchiveVisitors.hpp"
+#include "planet-persistence/fn/SurfaceEditDeltaSerialization.hpp"
 #include "planet-persistence/fn/ValidatePlayerSessionState.hpp"
+#include "planet-persistence/service/MappedReadOnlyFile.hpp"
 
 #include <cstring>
 #include <format>
@@ -46,29 +48,12 @@ template <typename ScalarVisitor, typename BooleanVisitor>
                                   explorer.hasAbsoluteFlightElevation);
 }
 
-template <typename ScalarVisitor, typename Vector3Visitor>
-[[nodiscard]] std::expected<void, std::string> visitSurfaceEditDeltaFields(auto& delta, ScalarVisitor&& visitScalar,
-                                                                           Vector3Visitor&& visitVector3) {
-    if (auto status = detail::applyAllFields(
-            visitScalar, delta.editSequenceIdentifier, delta.exactTimeWholeSeconds, delta.exactTimeFractionalNumerator,
-            delta.exactTimeFractionalDenominator, delta.radialElevationMeters, delta.influenceRadiusMeters,
-            delta.materialMassKilograms, delta.specificInternalEnergyJoulesPerKilogram,
-            delta.materialConstituentIdentifier, delta.auxiliaryParameters[0], delta.auxiliaryParameters[1],
-            delta.auxiliaryParameters[2], delta.auxiliaryParameters[3]);
-        !status) {
-        return status;
-    }
-    return visitVector3(delta.surfaceDirection);
-}
-
 } // namespace
 
-std::expected<void, std::string> savePlayerSession(const std::filesystem::path& sessionPath,
-                                                   const PlayerSessionState& sessionState) {
+std::vector<std::uint8_t> encodePlayerSessionBytes(const PlayerSessionState& sessionState) {
     BinaryArchiveWriter writer(1024U + sessionState.liveSurfaceEditDeltas.size() * 128U);
     const detail::WriteScalarVisitor writeScalar{writer};
     const detail::WriteBooleanVisitor writeBoolean{writer};
-    const detail::WriteVector3Visitor writeVector3{writer};
 
     writer.writeFixedCharacterArray(playerSessionFormatMagic);
     writer.writeScalar(playerSessionFormatVersion);
@@ -101,30 +86,27 @@ std::expected<void, std::string> savePlayerSession(const std::filesystem::path& 
     writer.writeBoolean(sessionState.surfaceLiveTimePlaying);
     writer.writeScalar(sessionState.surfaceDayNightTimeScalePreset);
     writer.writeScalar(sessionState.surfaceFlashlightMode);
-
-    writer.writeScalar<std::uint64_t>(static_cast<std::uint64_t>(sessionState.liveSurfaceEditDeltas.size()));
-    for (const auto& delta : sessionState.liveSurfaceEditDeltas) {
-        writer.writeScalar(static_cast<std::uint8_t>(delta.kind));
-        detail::ignoreExpected(visitSurfaceEditDeltaFields(delta, writeScalar, writeVector3));
-    }
+    detail::writeSurfaceEditDeltaRecords(writer, sessionState.liveSurfaceEditDeltas);
 
     writer.writeScalar(computeArchiveChecksum(writer.bytes()));
-    return writeFileAtomically(sessionPath, writer.bytes());
+    return writer.takeBuffer();
 }
 
-std::expected<PlayerSessionState, std::string> loadPlayerSession(
-    const std::filesystem::path& sessionPath,
+std::expected<void, std::string> savePlayerSession(const std::filesystem::path& sessionPath,
+                                                   const PlayerSessionState& sessionState) {
+    const std::vector<std::uint8_t> encodedBytes = encodePlayerSessionBytes(sessionState);
+    return writeFileAtomically(sessionPath, encodedBytes);
+}
+
+std::expected<PlayerSessionState, std::string> decodePlayerSessionBytes(
+    std::span<const std::uint8_t> encodedBytes,
     const std::optional<std::array<std::uint8_t, 32>>& expectedPlanetIdentityHash) {
-    auto fileBytes = readEntireFileBounded(sessionPath, maximumPlayerSessionByteSize);
-    if (!fileBytes) {
-        return std::unexpected(std::move(fileBytes.error()));
-    }
-    if (fileBytes->size() < sizeof(std::uint64_t) + playerSessionFormatMagic.size() + sizeof(std::uint32_t)) {
+    if (encodedBytes.size() < sizeof(std::uint64_t) + playerSessionFormatMagic.size() + sizeof(std::uint32_t)) {
         return std::unexpected("Player session file is truncated");
     }
-    const std::span<const std::uint8_t> payloadSpan(fileBytes->data(), fileBytes->size() - sizeof(std::uint64_t));
+    const std::span<const std::uint8_t> payloadSpan = encodedBytes.first(encodedBytes.size() - sizeof(std::uint64_t));
     std::uint64_t storedChecksum = 0U;
-    std::memcpy(&storedChecksum, fileBytes->data() + payloadSpan.size(), sizeof(storedChecksum));
+    std::memcpy(&storedChecksum, encodedBytes.data() + payloadSpan.size(), sizeof(storedChecksum));
     if (computeArchiveChecksum(payloadSpan) != storedChecksum) {
         return std::unexpected("Corrupt player session checksum");
     }
@@ -132,7 +114,6 @@ std::expected<PlayerSessionState, std::string> loadPlayerSession(
     BinaryArchiveReader reader(payloadSpan);
     const detail::ReadScalarVisitor readScalar{reader};
     const detail::ReadBooleanVisitor readBoolean{reader};
-    const detail::ReadVector3Visitor readVector3{reader};
 
     std::array<char, 8> magic{};
     std::uint32_t formatVersion = 0U;
@@ -221,28 +202,13 @@ std::expected<PlayerSessionState, std::string> loadPlayerSession(
     if (auto status = reader.readBoolean(session.surfaceLiveTimePlaying); !status) {
         return std::unexpected(std::move(status.error()));
     }
-    std::uint64_t editDeltaCount = 0U;
-    if (auto status = detail::applyAllFields(readScalar, session.surfaceDayNightTimeScalePreset,
-                                             session.surfaceFlashlightMode, editDeltaCount);
+    if (auto status =
+            detail::applyAllFields(readScalar, session.surfaceDayNightTimeScalePreset, session.surfaceFlashlightMode);
         !status) {
         return std::unexpected(std::move(status.error()));
     }
-    if (editDeltaCount > maximumPlayerSessionEditDeltaCount) {
-        return std::unexpected("Player session edit delta count exceeds supported limit");
-    }
-    session.liveSurfaceEditDeltas.resize(static_cast<std::size_t>(editDeltaCount));
-    for (auto& delta : session.liveSurfaceEditDeltas) {
-        std::uint8_t encodedKind = 0U;
-        if (auto status = reader.readScalar(encodedKind); !status) {
-            return std::unexpected(std::move(status.error()));
-        }
-        if (encodedKind > static_cast<std::uint8_t>(SurfaceEditDeltaKind::Custom)) {
-            return std::unexpected("Unknown surface edit delta kind in player session");
-        }
-        delta.kind = static_cast<SurfaceEditDeltaKind>(encodedKind);
-        if (auto status = visitSurfaceEditDeltaFields(delta, readScalar, readVector3); !status) {
-            return std::unexpected(std::move(status.error()));
-        }
+    if (auto status = detail::readSurfaceEditDeltaRecords(reader, session.liveSurfaceEditDeltas); !status) {
+        return std::unexpected(std::move(status.error()));
     }
     if (reader.remainingBytes() != 0U) {
         return std::unexpected("Unexpected trailing bytes in player session file");
@@ -251,6 +217,19 @@ std::expected<PlayerSessionState, std::string> loadPlayerSession(
         return std::unexpected(std::move(validSession.error()));
     }
     return session;
+}
+
+std::expected<PlayerSessionState, std::string> loadPlayerSession(
+    const std::filesystem::path& sessionPath,
+    const std::optional<std::array<std::uint8_t, 32>>& expectedPlanetIdentityHash) {
+    auto mappedFile = MappedReadOnlyFile::open(sessionPath, MappedFileAccessPattern::Sequential);
+    if (!mappedFile) {
+        return std::unexpected(std::move(mappedFile.error()));
+    }
+    if (mappedFile->sizeBytes() > maximumPlayerSessionByteSize) {
+        return std::unexpected(std::format("File '{}' exceeds maximum allowed size", sessionPath.string()));
+    }
+    return decodePlayerSessionBytes(mappedFile->bytes(), expectedPlanetIdentityHash);
 }
 
 } // namespace derivean::engine::planetPersistence

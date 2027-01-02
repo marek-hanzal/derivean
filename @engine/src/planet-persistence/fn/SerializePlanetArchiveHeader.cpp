@@ -29,6 +29,9 @@ std::array<std::uint8_t, planetArchiveHeaderByteSize> encodePlanetArchiveHeader(
     writer.writeScalar(header.checkpointIndexOffsetBytes);
     writer.writeScalar(header.checkpointCount);
     writer.writeScalar(header.headerFlags);
+    writer.writeScalar(header.dictionaryOffsetBytes);
+    writer.writeScalar(header.dictionarySizeBytes);
+    writer.writeScalar(header.dictionaryChecksum);
 
     const std::size_t paddingBytes = planetArchiveHeaderByteSize - sizeof(std::uint64_t) - writer.sizeBytes();
     writer.writeZeroPadding(paddingBytes);
@@ -90,7 +93,8 @@ std::expected<PlanetArchiveHeader, std::string> decodeAndValidatePlanetArchiveHe
         return std::unexpected(std::move(status.error()));
     }
     if (auto status = detail::applyAllFields(readScalar, header.checkpointIndexOffsetBytes, header.checkpointCount,
-                                             header.headerFlags);
+                                             header.headerFlags, header.dictionaryOffsetBytes,
+                                             header.dictionarySizeBytes, header.dictionaryChecksum);
         !status) {
         return std::unexpected(std::move(status.error()));
     }
@@ -109,6 +113,16 @@ std::expected<PlanetArchiveHeader, std::string> decodeAndValidatePlanetArchiveHe
     }
     if (header.checkpointCount == 0U || header.checkpointCount > maximumArchiveCheckpointCount) {
         return std::unexpected("Planet archive checkpoint count is out of supported range");
+    }
+    const bool hasDictionaryFlag = (header.headerFlags & archiveHeaderFlagHasEmbeddedDictionary) != 0U;
+    if (hasDictionaryFlag) {
+        if (header.dictionarySizeBytes == 0U || header.dictionarySizeBytes > maximumArchiveDictionaryByteSize ||
+            header.dictionaryOffsetBytes != planetArchiveHeaderByteSize) {
+            return std::unexpected("Corrupt embedded dictionary metadata in planet archive header");
+        }
+    } else if (header.dictionaryOffsetBytes != 0U || header.dictionarySizeBytes != 0U ||
+               header.dictionaryChecksum != 0U) {
+        return std::unexpected("Unexpected embedded dictionary metadata without archive header flag");
     }
     return header;
 }
@@ -130,7 +144,7 @@ std::vector<std::uint8_t> encodeCheckpointIndexTable(std::span<const PlanetArchi
 
 std::expected<std::vector<PlanetArchiveCheckpointEntry>, std::string> decodeCheckpointIndexTable(
     std::span<const std::uint8_t> tableBytes, std::uint32_t expectedCheckpointCount,
-    std::uint64_t archiveFileSizeBytes) {
+    std::uint64_t maximumPayloadEndOffsetBytes, std::uint64_t minimumPayloadOffsetBytes) {
     const std::size_t expectedByteSize =
         static_cast<std::size_t>(expectedCheckpointCount) * planetArchiveCheckpointIndexEntryByteSize;
     if (tableBytes.size() != expectedByteSize) {
@@ -146,11 +160,11 @@ std::expected<std::vector<PlanetArchiveCheckpointEntry>, std::string> decodeChec
             !status) {
             return std::unexpected(std::move(status.error()));
         }
-        if (entry.compressedOffsetBytes < planetArchiveHeaderByteSize || entry.compressedSizeBytes == 0U ||
+        if (entry.compressedOffsetBytes < minimumPayloadOffsetBytes || entry.compressedSizeBytes == 0U ||
             entry.compressedSizeBytes > maximumCompressedCheckpointByteSize || entry.uncompressedSizeBytes == 0U ||
             entry.uncompressedSizeBytes > maximumUncompressedCheckpointByteSize ||
-            entry.compressedOffsetBytes > archiveFileSizeBytes ||
-            entry.compressedSizeBytes > (archiveFileSizeBytes - entry.compressedOffsetBytes)) {
+            entry.compressedOffsetBytes > maximumPayloadEndOffsetBytes ||
+            entry.compressedSizeBytes > (maximumPayloadEndOffsetBytes - entry.compressedOffsetBytes)) {
             return std::unexpected("Corrupt checkpoint byte range in planet archive index");
         }
     }

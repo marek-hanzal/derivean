@@ -1,5 +1,5 @@
-// Cohesive little-endian binary archive codec (297 lines): owns BinaryArchiveWriter and BinaryArchiveReader with
-// bounds-checked scalar/vector encoding, constant-array tagging, and 8-byte lane shuffling for IEEE-754 doubles.
+// Cohesive little-endian binary archive codec (348 lines): owns BinaryArchiveWriter and BinaryArchiveReader with
+// bounds-checked scalar/vector encoding, constant-array tagging, and 4/8-byte lane shuffling for IEEE-754 floats.
 #pragma once
 
 #include "vector/schema/Vector3Double.hpp"
@@ -40,6 +40,27 @@ template <BinaryScalarType Element>
 }
 
 namespace detail {
+
+inline void shuffleFourByteElements(const std::uint8_t* sourceBytes, std::uint8_t* destinationBytes,
+                                    std::size_t elementCount) noexcept {
+    for (std::size_t elementIndex = 0U; elementIndex < elementCount; ++elementIndex) {
+        const std::uint8_t* const elementPointer = sourceBytes + (elementIndex * 4U);
+        for (std::size_t lane = 0U; lane < 4U; ++lane) {
+            destinationBytes[lane * elementCount + elementIndex] = elementPointer[lane];
+        }
+    }
+}
+
+inline void unshuffleFourByteElements(const std::uint8_t* sourceBytes, std::uint8_t* destinationBytes,
+                                      std::size_t elementCount) noexcept {
+    for (std::size_t elementIndex = 0U; elementIndex < elementCount; ++elementIndex) {
+        std::uint32_t word = 0U;
+        for (std::size_t lane = 0U; lane < 4U; ++lane) {
+            word |= static_cast<std::uint32_t>(sourceBytes[lane * elementCount + elementIndex]) << (lane * 8U);
+        }
+        std::memcpy(destinationBytes + (elementIndex * 4U), &word, sizeof(word));
+    }
+}
 
 inline void shuffleEightByteElements(const std::uint8_t* sourceBytes, std::uint8_t* destinationBytes,
                                      std::size_t elementCount) noexcept {
@@ -127,6 +148,17 @@ class BinaryArchiveWriter final {
             return;
         }
         const std::size_t byteCount = values.size() * sizeof(Element);
+        if constexpr (sizeof(Element) == 4U && std::is_floating_point_v<Element>) {
+            if (values.size() >= 32U && values.size() <= 4096U) {
+                writeScalar<std::uint8_t>(3U);
+                writeScalar<std::uint64_t>(static_cast<std::uint64_t>(values.size()));
+                const std::size_t previousSize = buffer_.size();
+                buffer_.resize(previousSize + byteCount);
+                detail::shuffleFourByteElements(reinterpret_cast<const std::uint8_t*>(values.data()),
+                                                buffer_.data() + previousSize, values.size());
+                return;
+            }
+        }
         if constexpr (sizeof(Element) == 8U) {
             if (values.size() >= 1024U) {
                 writeScalar<std::uint8_t>(3U);
@@ -189,6 +221,15 @@ class BinaryArchiveReader final {
             offsetBytes_ += destination.size();
         }
         return {};
+    }
+
+    [[nodiscard]] std::expected<std::span<const std::uint8_t>, std::string> readSlice(std::size_t byteCount) {
+        if (byteCount > remainingBytes()) {
+            return std::unexpected("Unexpected end of binary archive payload");
+        }
+        const std::span<const std::uint8_t> slice = bytes_.subspan(offsetBytes_, byteCount);
+        offsetBytes_ += byteCount;
+        return slice;
     }
 
     template <BinaryScalarType Scalar> [[nodiscard]] std::expected<void, std::string> readScalar(Scalar& valueOut) {
@@ -275,6 +316,16 @@ class BinaryArchiveReader final {
                 offsetBytes_ += byteCount;
             }
             return {};
+        }
+        if constexpr (sizeof(Element) == 4U && std::is_floating_point_v<Element>) {
+            if (encodingKind == 3U) {
+                valuesOut.resize(static_cast<std::size_t>(elementCount));
+                detail::unshuffleFourByteElements(bytes_.data() + offsetBytes_,
+                                                  reinterpret_cast<std::uint8_t*>(valuesOut.data()),
+                                                  static_cast<std::size_t>(elementCount));
+                offsetBytes_ += byteCount;
+                return {};
+            }
         }
         if constexpr (sizeof(Element) == 8U) {
             if (encodingKind == 3U) {

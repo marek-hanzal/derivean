@@ -1,8 +1,9 @@
-// Cohesive planet-persistence engine test suite (512 lines): verifies parallel CRC-32 parity, archive round-trip and
+// Cohesive planet-persistence engine test suite (516 lines): verifies parallel CRC-32 parity, archive round-trip and
 // corruption rejection, bitwise continuation parity, separate player-session immutability, and L6 load latency (<50
 // ms).
 #include "planet-persistence/PlanetPersistenceTests.hpp"
 
+#include "planet-persistence/MappedDeltaAutosaveTests.hpp"
 #include "planet-persistence/PlanetSnapshotBitwiseCompare.hpp"
 #include "planet-persistence/constant/PlanetArchiveConstants.hpp"
 #include "planet-persistence/fn/ArchiveChecksums.hpp"
@@ -501,12 +502,15 @@ bool checkPlanetPersistence() {
     const bool playerSessionAndImmutability =
         verifySeparatePlayerSessionAndArchiveImmutability(temporary.path, workQueue);
     const bool level6Latency = verifyFullLevel6LoadLatencyBenchmark(temporary.path, workQueue);
+    const bool mappedAndDeltaAutosave = checkMappedAndDeltaAutosave();
 
-    std::printf("Planet persistence | crcParity=%s roundTrip=%s bitwiseContinuation=%s playerSession=%s l6Latency=%s\n",
+    std::printf("Planet persistence | crcParity=%s roundTrip=%s bitwiseContinuation=%s playerSession=%s "
+                "l6Latency=%s mappedDeltaAutosave=%s\n",
                 crcParity ? "PASS" : "FAIL", roundTripAndRejection ? "PASS" : "FAIL",
                 bitwiseContinuation ? "PASS" : "FAIL", playerSessionAndImmutability ? "PASS" : "FAIL",
-                level6Latency ? "PASS" : "FAIL");
-    return crcParity && roundTripAndRejection && bitwiseContinuation && playerSessionAndImmutability && level6Latency;
+                level6Latency ? "PASS" : "FAIL", mappedAndDeltaAutosave ? "PASS" : "FAIL");
+    return crcParity && roundTripAndRejection && bitwiseContinuation && playerSessionAndImmutability && level6Latency &&
+           mappedAndDeltaAutosave;
 }
 
 } // namespace derivean::engine::test

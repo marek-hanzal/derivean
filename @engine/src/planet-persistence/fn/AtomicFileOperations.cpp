@@ -107,7 +107,8 @@ std::expected<void, std::string> replaceFileAtomically(const std::filesystem::pa
 }
 
 std::expected<void, std::string> writeFileAtomically(const std::filesystem::path& destinationPath,
-                                                     std::span<const std::uint8_t> bytes) {
+                                                     std::span<const std::uint8_t> bytes,
+                                                     FileDurabilityMode durabilityMode) {
     const std::filesystem::path parentDirectory = destinationPath.parent_path();
     if (!parentDirectory.empty()) {
         std::error_code directoryError;
@@ -134,10 +135,16 @@ std::expected<void, std::string> writeFileAtomically(const std::filesystem::path
             cleanupTemporary();
             return std::unexpected(std::format("Failed to write bytes to '{}'", temporaryPath.string()));
         }
-        if (auto flushed = flushFileStreamToStorage(fileHandle.get()); !flushed) {
+        if (durabilityMode == FileDurabilityMode::SynchronizedToStorage) {
+            if (auto flushed = flushFileStreamToStorage(fileHandle.get()); !flushed) {
+                fileHandle.reset();
+                cleanupTemporary();
+                return flushed;
+            }
+        } else if (std::fflush(fileHandle.get()) != 0) {
             fileHandle.reset();
             cleanupTemporary();
-            return flushed;
+            return std::unexpected(std::format("Failed to flush archive stream: {}", std::strerror(errno)));
         }
     }
 

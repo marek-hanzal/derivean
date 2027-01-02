@@ -1,6 +1,10 @@
+// Cohesive Deep-Time checkpoint recorder service (262 lines): thread-safely records periodic compressed checkpoints
+// during evolution and preserves prior source-archive checkpoints and embedded Zstandard dictionaries on save.
 #include "planet-persistence/service/DeepTimeCheckpointRecorder.hpp"
 
+#include "planet-persistence/fn/ArchiveChecksums.hpp"
 #include "planet-persistence/fn/PlanetArchiveIo.hpp"
+#include "planet-persistence/service/MappedReadOnlyFile.hpp"
 #include "planet-persistence/service/PlanetArchiveWriter.hpp"
 
 #include <algorithm>
@@ -178,19 +182,39 @@ std::expected<PlanetArchiveSummary, std::string> DeepTimeCheckpointRecorder::wri
     const int compressionLevel = compressionLevel_;
 
     std::vector<CapturedPlanetCheckpoint> orderedCheckpoints;
+    std::shared_ptr<const ZstdDictionaryCodec> sourceDictionary;
     std::error_code sourceExistsError;
     if (recorded.sourceArchivePath.has_value() &&
         std::filesystem::exists(*recorded.sourceArchivePath, sourceExistsError) && !sourceExistsError) {
-        if (auto sourceSummary = inspectPlanetArchive(*recorded.sourceArchivePath);
-            sourceSummary && sourceSummary->header.planetIdentityHash == recorded.sourcePlanetIdentityHash) {
-            for (const auto& entry : sourceSummary->checkpoints) {
-                if (entry.step <= recorded.loadedCheckpointStep) {
-                    auto rawBytes = readRawCompressedCheckpointPayload(*recorded.sourceArchivePath, entry, workQueue);
-                    if (!rawBytes) {
-                        return std::unexpected(std::move(rawBytes.error()));
+        if (auto mappedSource =
+                MappedReadOnlyFile::open(*recorded.sourceArchivePath, MappedFileAccessPattern::Sequential);
+            mappedSource) {
+            if (auto sourceSummary = inspectMappedPlanetArchive(*mappedSource, *recorded.sourceArchivePath);
+                sourceSummary && sourceSummary->header.planetIdentityHash == recorded.sourcePlanetIdentityHash) {
+                auto loadedDictionary =
+                    loadArchiveEmbeddedDictionary(*mappedSource, sourceSummary->header, compressionLevel);
+                if (!loadedDictionary) {
+                    return std::unexpected(std::move(loadedDictionary.error()));
+                }
+                sourceDictionary = std::move(*loadedDictionary);
+                for (const auto& entry : sourceSummary->checkpoints) {
+                    if (entry.step <= recorded.loadedCheckpointStep) {
+                        auto compressedSlice =
+                            mappedSource->slice(entry.compressedOffsetBytes, entry.compressedSizeBytes);
+                        if (!compressedSlice) {
+                            return std::unexpected(std::move(compressedSlice.error()));
+                        }
+                        if (computeArchiveChecksum(*compressedSlice, workQueue) != entry.checksum) {
+                            return std::unexpected("Corrupt checkpoint payload checksum in source planet archive");
+                        }
+                        const bool usesDictionary = (entry.entryFlags & checkpointEntryFlagUsesArchiveDictionary) != 0U;
+                        orderedCheckpoints.push_back(CapturedPlanetCheckpoint{
+                            .entry = entry,
+                            .compressedPayload = std::make_shared<const std::vector<std::uint8_t>>(
+                                compressedSlice->begin(), compressedSlice->end()),
+                            .dictionaryChecksum = usesDictionary ? sourceSummary->header.dictionaryChecksum : 0U,
+                        });
                     }
-                    orderedCheckpoints.push_back(CapturedPlanetCheckpoint{
-                        entry, std::make_shared<const std::vector<std::uint8_t>>(std::move(*rawBytes))});
                 }
             }
         }
@@ -205,8 +229,8 @@ std::expected<PlanetArchiveSummary, std::string> DeepTimeCheckpointRecorder::wri
     const std::uint64_t currentStep = currentSnapshot.sample->time.step;
     const std::uint64_t currentRevision = currentSnapshot.revision();
     if (!hasMatchingStepAndRevision(orderedCheckpoints, currentStep, currentRevision)) {
-        auto currentCaptured =
-            captureCompressedPlanetCheckpoint(configuration, currentSnapshot, compressionLevel, workQueue);
+        auto currentCaptured = captureCompressedPlanetCheckpoint(configuration, currentSnapshot, compressionLevel,
+                                                                 workQueue, sourceDictionary.get());
         if (!currentCaptured) {
             return std::unexpected(std::move(currentCaptured.error()));
         }
@@ -222,8 +246,8 @@ std::expected<PlanetArchiveSummary, std::string> DeepTimeCheckpointRecorder::wri
                              });
 
     PlanetArchiveWriter writer;
-    if (auto opened =
-            writer.open(destinationArchivePath, configuration, recorded.checkpointIntervalMegayears, compressionLevel);
+    if (auto opened = writer.open(destinationArchivePath, configuration, recorded.checkpointIntervalMegayears,
+                                  compressionLevel, sourceDictionary, false);
         !opened) {
         return std::unexpected(std::move(opened.error()));
     }

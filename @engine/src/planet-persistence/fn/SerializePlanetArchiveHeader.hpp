@@ -32,7 +32,7 @@ struct PlanetArchiveFooter {
 
 [[nodiscard]] std::expected<std::vector<PlanetArchiveCheckpointEntry>, std::string> decodeCheckpointIndexTable(
     std::span<const std::uint8_t> tableBytes, std::uint32_t expectedCheckpointCount,
-    std::uint64_t archiveFileSizeBytes);
+    std::uint64_t maximumPayloadEndOffsetBytes, std::uint64_t minimumPayloadOffsetBytes = planetArchiveHeaderByteSize);
 
 [[nodiscard]] std::array<std::uint8_t, planetArchiveFooterByteSize> encodePlanetArchiveFooter(
     const PlanetArchiveFooter& footer);

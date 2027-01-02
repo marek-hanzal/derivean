@@ -2,16 +2,14 @@
 
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-persistence/fn/ArchiveChecksums.hpp"
-#include "planet-persistence/fn/AtomicFileOperations.hpp"
-#include "planet-persistence/fn/SerializePlanetArchiveHeader.hpp"
 #include "planet-persistence/fn/SerializePlanetColumns.hpp"
 #include "planet-persistence/fn/ZstdCompression.hpp"
 #include "planet-run/fn/AgeYears.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 
 #include <chrono>
 #include <format>
 #include <memory>
-#include <system_error>
 
 namespace derivean::engine::planetPersistence {
 namespace {
@@ -63,12 +61,16 @@ bool shouldCaptureDeepTimeCheckpoint(std::uint64_t previousStep, std::uint64_t c
 
 std::expected<CapturedPlanetCheckpoint, std::string> captureCompressedPlanetCheckpoint(
     const planetRun::Configuration& configuration, const planetRun::Snapshot& snapshot, int compressionLevel,
-    core::WorkQueue* workQueue) {
+    core::WorkQueue* workQueue, const ZstdDictionaryCodec* compressionDictionary) {
     auto uncompressedPayload = serializeCheckpointPayload(configuration, snapshot);
     if (!uncompressedPayload) {
         return std::unexpected(std::move(uncompressedPayload.error()));
     }
-    auto compressedPayload = compressArchivePayload(*uncompressedPayload, compressionLevel, workQueue);
+    const ZSTD_CDict_s* const compiledDictionary =
+        compressionDictionary != nullptr ? compressionDictionary->acquireCompressionDictionary(compressionLevel)
+                                         : nullptr;
+    auto compressedPayload =
+        compressArchivePayload(*uncompressedPayload, compressionLevel, workQueue, compiledDictionary);
     if (!compressedPayload) {
         return std::unexpected(std::move(compressedPayload.error()));
     }
@@ -80,6 +82,9 @@ std::expected<CapturedPlanetCheckpoint, std::string> captureCompressedPlanetChec
     }
     if (sampleTime.mode == simulation::time::TimeMode::DayTime) {
         entryFlags |= checkpointEntryFlagDayTimeMode;
+    }
+    if (compiledDictionary != nullptr) {
+        entryFlags |= checkpointEntryFlagUsesArchiveDictionary;
     }
 
     CapturedPlanetCheckpoint captured{};
@@ -94,90 +99,19 @@ std::expected<CapturedPlanetCheckpoint, std::string> captureCompressedPlanetChec
         .entryFlags = entryFlags,
     };
     captured.compressedPayload = std::make_shared<const std::vector<std::uint8_t>>(std::move(*compressedPayload));
+    captured.dictionaryChecksum = compiledDictionary != nullptr ? compressionDictionary->dictionaryChecksum() : 0U;
     return captured;
-}
-
-std::expected<PlanetArchiveSummary, std::string> inspectPlanetArchive(const std::filesystem::path& archivePath) {
-    std::error_code sizeError;
-    const std::uint64_t fileSizeBytes = std::filesystem::file_size(archivePath, sizeError);
-    if (sizeError) {
-        return std::unexpected(
-            std::format("Failed to inspect planet archive '{}': {}", archivePath.string(), sizeError.message()));
-    }
-    if (fileSizeBytes < planetArchiveHeaderByteSize + planetArchiveFooterByteSize) {
-        return std::unexpected("Planet archive file is smaller than minimum valid header and footer size");
-    }
-
-    auto headerBytes = readFileByteRange(archivePath, 0U, planetArchiveHeaderByteSize);
-    if (!headerBytes) {
-        return std::unexpected(std::move(headerBytes.error()));
-    }
-    auto header = decodeAndValidatePlanetArchiveHeader(*headerBytes);
-    if (!header) {
-        return std::unexpected(std::move(header.error()));
-    }
-
-    auto footerBytes =
-        readFileByteRange(archivePath, fileSizeBytes - planetArchiveFooterByteSize, planetArchiveFooterByteSize);
-    if (!footerBytes) {
-        return std::unexpected(std::move(footerBytes.error()));
-    }
-    auto footer = decodeAndValidatePlanetArchiveFooter(*footerBytes);
-    if (!footer) {
-        return std::unexpected(std::move(footer.error()));
-    }
-    if (footer->checkpointIndexOffsetBytes != header->checkpointIndexOffsetBytes ||
-        footer->checkpointCount != header->checkpointCount) {
-        return std::unexpected("Planet archive header and footer index metadata disagree");
-    }
-
-    const std::uint64_t expectedFooterOffsetBytes = fileSizeBytes - planetArchiveFooterByteSize;
-    const std::uint64_t indexByteSize =
-        static_cast<std::uint64_t>(header->checkpointCount) * planetArchiveCheckpointIndexEntryByteSize;
-    if (header->checkpointIndexOffsetBytes < planetArchiveHeaderByteSize ||
-        header->checkpointIndexOffsetBytes > expectedFooterOffsetBytes ||
-        expectedFooterOffsetBytes - header->checkpointIndexOffsetBytes != indexByteSize) {
-        return std::unexpected("Planet archive checkpoint index offset does not align with archive footer");
-    }
-
-    auto indexBytes = readFileByteRange(archivePath, header->checkpointIndexOffsetBytes, indexByteSize);
-    if (!indexBytes) {
-        return std::unexpected(std::move(indexBytes.error()));
-    }
-    if (computeArchiveChecksum(*indexBytes) != footer->indexTableChecksum) {
-        return std::unexpected("Corrupt planet archive checkpoint index checksum");
-    }
-
-    auto checkpoints = decodeCheckpointIndexTable(*indexBytes, header->checkpointCount, fileSizeBytes);
-    if (!checkpoints) {
-        return std::unexpected(std::move(checkpoints.error()));
-    }
-    return PlanetArchiveSummary{
-        .archivePath = archivePath,
-        .header = *header,
-        .checkpoints = std::move(*checkpoints),
-        .totalFileSizeBytes = fileSizeBytes,
-    };
-}
-
-std::expected<std::vector<std::uint8_t>, std::string> readRawCompressedCheckpointPayload(
-    const std::filesystem::path& archivePath, const PlanetArchiveCheckpointEntry& entry, core::WorkQueue* workQueue) {
-    auto compressedBytes = readFileByteRange(archivePath, entry.compressedOffsetBytes, entry.compressedSizeBytes);
-    if (!compressedBytes) {
-        return std::unexpected(std::move(compressedBytes.error()));
-    }
-    if (computeArchiveChecksum(*compressedBytes, workQueue) != entry.checksum) {
-        return std::unexpected(
-            std::format("Corrupt checkpoint payload checksum at step {} in '{}'", entry.step, archivePath.string()));
-    }
-    return compressedBytes;
 }
 
 std::expected<LoadedPlanetCheckpoint, std::string> loadPlanetCheckpoint(const std::filesystem::path& archivePath,
                                                                         std::optional<std::uint64_t> requestedStep,
                                                                         core::WorkQueue* workQueue) {
     const auto loadStartClock = std::chrono::steady_clock::now();
-    auto summary = inspectPlanetArchive(archivePath);
+    auto mappedFile = MappedReadOnlyFile::open(archivePath, MappedFileAccessPattern::Sequential);
+    if (!mappedFile) {
+        return std::unexpected(std::move(mappedFile.error()));
+    }
+    auto summary = inspectMappedPlanetArchive(*mappedFile, archivePath);
     if (!summary) {
         return std::unexpected(std::move(summary.error()));
     }
@@ -202,17 +136,45 @@ std::expected<LoadedPlanetCheckpoint, std::string> loadPlanetCheckpoint(const st
         selectedEntry = &summary->checkpoints.back();
     }
 
-    auto compressedBytes = readRawCompressedCheckpointPayload(archivePath, *selectedEntry, workQueue);
-    if (!compressedBytes) {
-        return std::unexpected(std::move(compressedBytes.error()));
+    const bool usesDictionary = (selectedEntry->entryFlags & checkpointEntryFlagUsesArchiveDictionary) != 0U;
+    std::optional<ZstdBorrowedDecompressionDictionary> borrowedDictionary;
+    if (usesDictionary) {
+        if (summary->header.dictionarySizeBytes == 0U) {
+            return std::unexpected("Checkpoint requires embedded archive dictionary that is absent");
+        }
+        auto dictionarySlice =
+            mappedFile->slice(summary->header.dictionaryOffsetBytes, summary->header.dictionarySizeBytes);
+        if (!dictionarySlice) {
+            return std::unexpected(std::move(dictionarySlice.error()));
+        }
+        auto dictionaryView = ZstdBorrowedDecompressionDictionary::createByReference(*dictionarySlice);
+        if (!dictionaryView) {
+            return std::unexpected(std::move(dictionaryView.error()));
+        }
+        borrowedDictionary = std::move(*dictionaryView);
+    }
+
+    auto compressedSlice = mappedFile->slice(selectedEntry->compressedOffsetBytes, selectedEntry->compressedSizeBytes);
+    if (!compressedSlice) {
+        return std::unexpected(std::move(compressedSlice.error()));
+    }
+    if (workQueue == nullptr || workQueue->threadCount() <= 1U) {
+        mappedFile->adviseRangeWillNeed(selectedEntry->compressedOffsetBytes, selectedEntry->compressedSizeBytes);
+    }
+    if (computeArchiveChecksum(*compressedSlice, workQueue) != selectedEntry->checksum) {
+        return std::unexpected(std::format("Corrupt checkpoint payload checksum at step {} in '{}'",
+                                           selectedEntry->step, archivePath.string()));
     }
     const auto readEndClock = std::chrono::steady_clock::now();
+
     auto uncompressedBytes =
-        decompressArchivePayload(*compressedBytes, selectedEntry->uncompressedSizeBytes, workQueue);
+        decompressArchivePayload(*compressedSlice, selectedEntry->uncompressedSizeBytes, workQueue,
+                                 borrowedDictionary.has_value() ? borrowedDictionary->handle() : nullptr);
     if (!uncompressedBytes) {
         return std::unexpected(std::move(uncompressedBytes.error()));
     }
     const auto decompressEndClock = std::chrono::steady_clock::now();
+
     auto decoded = deserializeCheckpointPayload(*uncompressedBytes, workQueue);
     if (!decoded) {
         return std::unexpected(std::move(decoded.error()));
@@ -241,6 +203,9 @@ std::expected<LoadedPlanetCheckpoint, std::string> loadPlanetCheckpoint(const st
                 .deserializeMilliseconds = decoded->deserializeMilliseconds,
                 .gridAcquireMilliseconds = decoded->gridAcquireMilliseconds,
                 .validateMilliseconds = decoded->validateMilliseconds,
+                .usedMemoryMappedZeroCopy = true,
+                .usedArchiveDictionary = usesDictionary,
+                .zeroCopyMappedReadBytes = static_cast<std::uint64_t>(compressedSlice->size()),
             },
     };
 }

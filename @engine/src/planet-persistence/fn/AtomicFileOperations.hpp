@@ -10,6 +10,11 @@
 
 namespace derivean::engine::planetPersistence {
 
+enum class FileDurabilityMode : std::uint8_t {
+    SynchronizedToStorage = 0U,
+    AtomicRenameBuffered = 1U,
+};
+
 // Creates a unique sibling temporary path in the same directory as targetPath for atomic replacement.
 [[nodiscard]] std::filesystem::path createSiblingTemporaryFilePath(const std::filesystem::path& targetPath);
 
@@ -21,8 +26,9 @@ namespace derivean::engine::planetPersistence {
                                                                      const std::filesystem::path& destinationPath);
 
 // Writes an entire buffer atomically via sibling temp file + flush + atomic rename.
-[[nodiscard]] std::expected<void, std::string> writeFileAtomically(const std::filesystem::path& destinationPath,
-                                                                   std::span<const std::uint8_t> bytes);
+[[nodiscard]] std::expected<void, std::string> writeFileAtomically(
+    const std::filesystem::path& destinationPath, std::span<const std::uint8_t> bytes,
+    FileDurabilityMode durabilityMode = FileDurabilityMode::SynchronizedToStorage);
 
 // Reads an exact byte slice at offsetBytes from filePath using O(1) random seek.
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, std::string> readFileByteRange(

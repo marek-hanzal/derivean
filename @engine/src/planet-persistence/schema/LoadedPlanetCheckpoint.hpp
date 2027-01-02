@@ -16,6 +16,9 @@ struct PlanetCheckpointLoadTimings {
     double deserializeMilliseconds = 0.0;
     double gridAcquireMilliseconds = 0.0;
     double validateMilliseconds = 0.0;
+    bool usedMemoryMappedZeroCopy = false;
+    bool usedArchiveDictionary = false;
+    std::uint64_t zeroCopyMappedReadBytes = 0U;
 };
 
 struct LoadedPlanetCheckpoint {

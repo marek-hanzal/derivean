@@ -1,16 +1,19 @@
+// Cohesive streaming `.drvplanet` archive writer (281 lines): writes fixed header, optional embedded Zstandard
+// dictionary block, compressed checkpoints, index table, and footer with atomic sibling rename.
 #include "planet-persistence/service/PlanetArchiveWriter.hpp"
 
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-persistence/fn/ArchiveChecksums.hpp"
 #include "planet-persistence/fn/AtomicFileOperations.hpp"
+#include "planet-persistence/fn/AutoTrainArchiveDictionary.hpp"
 #include "planet-persistence/fn/PlanetArchiveIo.hpp"
 #include "planet-persistence/fn/SerializePlanetArchiveHeader.hpp"
 #include "planet-run/constant/PlanetSimulationVersion.hpp"
 #include "planet-run/fn/CheckConfiguration.hpp"
 
-#include <cstring>
 #include <format>
 #include <system_error>
+#include <utility>
 
 namespace derivean::engine::planetPersistence {
 namespace {
@@ -41,10 +44,31 @@ PlanetArchiveWriter::~PlanetArchiveWriter() noexcept {
     abort();
 }
 
-std::expected<void, std::string> PlanetArchiveWriter::open(const std::filesystem::path& outputArchivePath,
-                                                           const planetRun::Configuration& configuration,
-                                                           std::uint64_t checkpointIntervalMegayears,
-                                                           int compressionLevel) {
+std::expected<void, std::string> PlanetArchiveWriter::writeEmbeddedDictionaryBlock(
+    std::shared_ptr<const ZstdDictionaryCodec> dictionary) {
+    if (!dictionary || dictionary->dictionaryBytes().empty()) {
+        return {};
+    }
+    const auto dictionaryBytes = dictionary->dictionaryBytes();
+    if (dictionaryBytes.size() > maximumArchiveDictionaryByteSize) {
+        return std::unexpected("Archive Zstandard dictionary exceeds maximum supported byte size");
+    }
+    if (std::fwrite(dictionaryBytes.data(), 1U, dictionaryBytes.size(), fileHandle_) != dictionaryBytes.size()) {
+        return std::unexpected("Failed to write embedded Zstandard dictionary block to planet archive");
+    }
+    header_.dictionaryOffsetBytes = currentOffsetBytes_;
+    header_.dictionarySizeBytes = static_cast<std::uint64_t>(dictionaryBytes.size());
+    header_.dictionaryChecksum = dictionary->dictionaryChecksum();
+    header_.headerFlags |= archiveHeaderFlagHasEmbeddedDictionary;
+    currentOffsetBytes_ += header_.dictionarySizeBytes;
+    compressionDictionary_ = std::move(dictionary);
+    return {};
+}
+
+std::expected<void, std::string> PlanetArchiveWriter::open(
+    const std::filesystem::path& outputArchivePath, const planetRun::Configuration& configuration,
+    std::uint64_t checkpointIntervalMegayears, int compressionLevel,
+    std::shared_ptr<const ZstdDictionaryCodec> compressionDictionary, bool autoTrainArchiveDictionary) {
     abort();
     if (auto validConfiguration = planetRun::checkConfiguration(configuration); !validConfiguration) {
         return std::unexpected(std::move(validConfiguration.error()));
@@ -74,6 +98,8 @@ std::expected<void, std::string> PlanetArchiveWriter::open(const std::filesystem
     }
 
     compressionLevel_ = compressionLevel;
+    autoTrainArchiveDictionary_ = autoTrainArchiveDictionary;
+    compressionDictionary_.reset();
     checkpoints_.clear();
     header_ = PlanetArchiveHeader{
         .formatMagic = planetArchiveFormatMagic,
@@ -90,6 +116,9 @@ std::expected<void, std::string> PlanetArchiveWriter::open(const std::filesystem
         .checkpointIndexOffsetBytes = planetArchiveHeaderByteSize,
         .checkpointCount = 0U,
         .headerFlags = 0U,
+        .dictionaryOffsetBytes = 0U,
+        .dictionarySizeBytes = 0U,
+        .dictionaryChecksum = 0U,
     };
 
     const std::array<std::uint8_t, planetArchiveHeaderByteSize> placeholderHeader{};
@@ -98,6 +127,13 @@ std::expected<void, std::string> PlanetArchiveWriter::open(const std::filesystem
         return std::unexpected("Failed to reserve header space in temporary planet archive");
     }
     currentOffsetBytes_ = planetArchiveHeaderByteSize;
+
+    if (compressionDictionary != nullptr) {
+        if (auto written = writeEmbeddedDictionaryBlock(std::move(compressionDictionary)); !written) {
+            abort();
+            return written;
+        }
+    }
     return {};
 }
 
@@ -106,7 +142,23 @@ std::expected<PlanetArchiveCheckpointEntry, std::string> PlanetArchiveWriter::ap
     if (fileHandle_ == nullptr) {
         return std::unexpected("Planet archive writer is not open");
     }
-    auto captured = captureCompressedPlanetCheckpoint(header_.configuration, snapshot, compressionLevel_, workQueue);
+
+    if (checkpoints_.empty() && compressionDictionary_ == nullptr && autoTrainArchiveDictionary_) {
+        auto autoTrained = captureFirstCheckpointWithOptionalDictionary(
+            header_.configuration, snapshot, header_.checkpointIntervalMegayears, compressionLevel_, workQueue);
+        if (!autoTrained) {
+            return std::unexpected(std::move(autoTrained.error()));
+        }
+        if (autoTrained->selectedDictionary != nullptr) {
+            if (auto written = writeEmbeddedDictionaryBlock(std::move(autoTrained->selectedDictionary)); !written) {
+                return std::unexpected(std::move(written.error()));
+            }
+        }
+        return appendCapturedCheckpoint(autoTrained->capturedCheckpoint);
+    }
+
+    auto captured = captureCompressedPlanetCheckpoint(header_.configuration, snapshot, compressionLevel_, workQueue,
+                                                      compressionDictionary_.get());
     if (!captured) {
         return std::unexpected(std::move(captured.error()));
     }
@@ -123,6 +175,11 @@ std::expected<PlanetArchiveCheckpointEntry, std::string> PlanetArchiveWriter::ap
     }
     if (!capturedCheckpoint.compressedPayload || capturedCheckpoint.compressedPayload->empty()) {
         return std::unexpected("Cannot append empty compressed checkpoint payload");
+    }
+    const bool usesDictionary = (capturedCheckpoint.entry.entryFlags & checkpointEntryFlagUsesArchiveDictionary) != 0U;
+    if (usesDictionary && (!compressionDictionary_ ||
+                           capturedCheckpoint.dictionaryChecksum != compressionDictionary_->dictionaryChecksum())) {
+        return std::unexpected("Captured checkpoint dictionary checksum disagrees with archive embedded dictionary");
     }
 
     const std::size_t payloadSize = capturedCheckpoint.compressedPayload->size();
@@ -200,6 +257,7 @@ std::expected<PlanetArchiveSummary, std::string> PlanetArchiveWriter::finalize()
     };
     temporaryPath_.clear();
     destinationPath_.clear();
+    compressionDictionary_.reset();
     currentOffsetBytes_ = 0U;
     return summary;
 }
@@ -215,6 +273,7 @@ void PlanetArchiveWriter::abort() noexcept {
         temporaryPath_.clear();
     }
     destinationPath_.clear();
+    compressionDictionary_.reset();
     checkpoints_.clear();
     currentOffsetBytes_ = 0U;
 }
