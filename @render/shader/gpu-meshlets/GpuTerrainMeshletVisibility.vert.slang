@@ -5,6 +5,7 @@
 #ifdef DERIVEAN_DXIL
 ByteAddressBuffer visibleMeshletIndices : register(t0, space0);
 ByteAddressBuffer meshletVertices : register(t1, space0);
+ByteAddressBuffer meshletQuantizationBounds : register(t2, space0);
 ConstantBuffer<PlanetSurfaceUniforms> uniforms : register(b0, space1);
 ConstantBuffer<GpuTerrainMeshletDrawUniforms> drawUniforms : register(b1, space1);
 #else
@@ -12,6 +13,7 @@ ConstantBuffer<PlanetSurfaceUniforms> uniforms;
 ConstantBuffer<GpuTerrainMeshletDrawUniforms> drawUniforms;
 StructuredBuffer<uint> visibleMeshletIndices;
 StructuredBuffer<GpuTerrainMeshletVertex> meshletVertices;
+StructuredBuffer<GpuTerrainMeshletQuantizationBounds> meshletQuantizationBounds;
 #endif
 
 struct GpuTerrainMeshletVisibilityVertexOutput {
@@ -37,23 +39,35 @@ GpuTerrainMeshletVertex loadMeshletVertex(uint linearVertexIndex) {
 #endif
 }
 
+GpuTerrainMeshletQuantizationBounds loadMeshletQuantizationBounds(uint meshletIndex) {
+#ifdef DERIVEAN_DXIL
+    return meshletQuantizationBounds.Load<GpuTerrainMeshletQuantizationBounds>(
+        meshletIndex * gpuTerrainMeshletQuantizationBoundsByteStride);
+#else
+    return meshletQuantizationBounds[meshletIndex];
+#endif
+}
+
 [shader("vertex")]
 GpuTerrainMeshletVisibilityVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID,
                                                    uint instanceIdentifier : SV_InstanceID) {
     const uint meshletIndex =
         loadVisibleMeshletIndex(drawUniforms.drawOffsetsAndFlags.x + instanceIdentifier);
-    const GpuTerrainMeshletVertex vertex = applyTerrainMeshletCdlodGeomorphing(
-        loadMeshletVertex(meshletIndex * gpuTerrainMeshletTotalVertexCount + vertexIdentifier),
-        drawUniforms.observerChartAndBandACutout.xz);
+    const GpuTerrainMeshletQuantizationBounds bounds = loadMeshletQuantizationBounds(meshletIndex);
+    bool isSkirtVertex = false;
+    const uint storageVertexSlot = resolveTerrainMeshletStorageVertexSlot(vertexIdentifier, isSkirtVertex);
+    const GpuTerrainMeshletVertex vertex =
+        loadMeshletVertex(meshletIndex * gpuTerrainMeshletSurfaceVertexCount + storageVertexSlot);
+    const float3 chartPositionMeters = unpackGpuTerrainMeshletChartPosition(vertex, bounds, isSkirtVertex);
 
     float3 unusedOutwardUnit;
     const float3 eyeRelativePointMeters = projectPlanetChartPointToEyeRelativeMeters(
-        uniforms, vertex.chartPositionAndSkirt.xz, vertex.chartPositionAndSkirt.y, unusedOutwardUnit);
+        uniforms, chartPositionMeters.xz, chartPositionMeters.y, unusedOutwardUnit);
 
     GpuTerrainMeshletVisibilityVertexOutput output;
     output.clipPosition = mul(uniforms.viewProjection, float4(eyeRelativePointMeters, 1.0));
     output.meshletIndex = meshletIndex;
-    output.chartPositionMeters = vertex.chartPositionAndSkirt.xyz;
+    output.chartPositionMeters = chartPositionMeters;
     output.observerChartAndBandACutout = drawUniforms.observerChartAndBandACutout;
     return output;
 }

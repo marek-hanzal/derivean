@@ -98,7 +98,7 @@ bool VirtualShadowMapRenderer::prepareAndRecordPasses(
     if (device_ == nullptr || commandBuffer == nullptr || !pipelines_.isComplete() ||
         visibilityDepthBuffer == nullptr || !adaptiveTerrainRenderer.isReadyForCurrentFrame() ||
         adaptiveTerrainRenderer.activePatchVerticesBuffer() == nullptr ||
-        adaptiveTerrainRenderer.activeLeafPatchNodesBuffer() == nullptr ||
+        adaptiveTerrainRenderer.activePatchQuantizationBoundsBuffer() == nullptr ||
         adaptiveTerrainRenderer.activeQuadtreeCountersBuffer() == nullptr ||
         adaptiveTerrainRenderer.staticPatchIndexBuffer() == nullptr) {
         currentUniforms_ = {};
@@ -155,7 +155,7 @@ bool VirtualShadowMapRenderer::prepareAndRecordPasses(
         .surfaceUniforms = &surfaceUniforms,
         .visibilityDepthBuffer = visibilityDepthBuffer,
         .adaptiveTerrainPatchVerticesBuffer = adaptiveTerrainRenderer.activePatchVerticesBuffer(),
-        .adaptiveTerrainLeafPatchNodesBuffer = adaptiveTerrainRenderer.activeLeafPatchNodesBuffer(),
+        .adaptiveTerrainPatchQuantizationBoundsBuffer = adaptiveTerrainRenderer.activePatchQuantizationBoundsBuffer(),
         .adaptiveTerrainQuadtreeCountersBuffer = adaptiveTerrainRenderer.activeQuadtreeCountersBuffer(),
         .adaptiveTerrainStaticPatchIndexBuffer = adaptiveTerrainRenderer.staticPatchIndexBuffer(),
         .clearEntirePhysicalAtlasOnce = !physicalAtlasClearedOnce_,

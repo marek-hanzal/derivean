@@ -60,6 +60,20 @@ namespace derivean::render::world {
         {static_cast<float>(signedX) * (1.0f / 32767.0f), static_cast<float>(signedY) * (1.0f / 32767.0f)});
 }
 
+[[nodiscard]] inline std::uint32_t packOctahedralNormalSnorm8x2(const glm::vec3& unitNormal) noexcept {
+    const glm::vec2 octahedralCoordinate = encodeOctahedralNormalSigned(unitNormal);
+    const auto quantizedX = static_cast<std::int32_t>(std::lround(octahedralCoordinate.x * 127.0f));
+    const auto quantizedY = static_cast<std::int32_t>(std::lround(octahedralCoordinate.y * 127.0f));
+    return (static_cast<std::uint32_t>(quantizedX) & 0xFFU) | ((static_cast<std::uint32_t>(quantizedY) & 0xFFU) << 8U);
+}
+
+[[nodiscard]] inline glm::vec3 unpackOctahedralNormalSnorm8x2(std::uint32_t packedLowSixteenBits) noexcept {
+    const auto signedX = static_cast<std::int8_t>(packedLowSixteenBits & 0xFFU);
+    const auto signedY = static_cast<std::int8_t>((packedLowSixteenBits >> 8U) & 0xFFU);
+    return decodeOctahedralNormalSigned(
+        {static_cast<float>(signedX) * (1.0f / 127.0f), static_cast<float>(signedY) * (1.0f / 127.0f)});
+}
+
 [[nodiscard]] inline glm::vec3 decodeOctahedralNormalUnorm8x2Bytes(std::uint8_t redByte,
                                                                    std::uint8_t greenByte) noexcept {
     return decodeOctahedralNormalSigned({

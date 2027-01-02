@@ -1,5 +1,6 @@
-// Synthesizes 81 surface vertices + 32 downward watertight perimeter skirt vertices for each active adaptive
-// quadtree leaf patch into standard GpuTerrainMeshletVertex layout (shared directly with ResolveGpuMeshletVisibility).
+// Synthesizes 81 compact 8-byte quantized surface vertices + 32-byte quantization bounds per active adaptive quadtree
+// leaf patch (Karis et al. SIGGRAPH 2021 Nanite uint16x3 + Cigolle et al. 2014 snorm8x2 octahedral normal).
+// Perimeter skirts (indices 81..112) decode virtually from border vertices via bounds.skirtDropMeters (zero skirt VRAM).
 #include "adaptive-terrain/AdaptiveTerrainShared.slang"
 #include "gpu-meshlets/GpuTerrainMeshletSampling.slang"
 
@@ -8,6 +9,7 @@ Sampler2DArray mesoElevationDeltaArray : register(t0, space0) : register(s0, spa
 ByteAddressBuffer columnContextClipmap : register(t1, space0);
 ByteAddressBuffer leafPatchNodes : register(t2, space0);
 RWStructuredBuffer<GpuTerrainMeshletVertex> patchVertices : register(u0, space1);
+RWStructuredBuffer<GpuTerrainMeshletQuantizationBounds> patchQuantizationBounds : register(u1, space1);
 ConstantBuffer<SparseSdfGridUniforms> gridUniforms : register(b0, space2);
 ConstantBuffer<MesoTilePoolUniforms> mesoTilePoolUniforms : register(b1, space2);
 #else
@@ -17,10 +19,13 @@ ConstantBuffer<MesoTilePoolUniforms> mesoTilePoolUniforms : register(b1, space2)
 [[vk::binding(1, 0)]] StructuredBuffer<GpuColumnContextCell> columnContextClipmap;
 [[vk::binding(2, 0)]] StructuredBuffer<AdaptiveTerrainQuadtreeNode> leafPatchNodes;
 [[vk::binding(0, 1)]] RWStructuredBuffer<GpuTerrainMeshletVertex> patchVertices;
+[[vk::binding(1, 1)]] RWStructuredBuffer<GpuTerrainMeshletQuantizationBounds> patchQuantizationBounds;
 #endif
 
 groupshared float sharedElevations[gpuTerrainMeshletSurfaceVertexCount];
-groupshared float sharedSlopes[gpuTerrainMeshletSurfaceVertexCount];
+groupshared float sharedBandMinimumElevations[8];
+groupshared float sharedBandMaximumElevations[8];
+groupshared GpuTerrainMeshletQuantizationBounds sharedQuantizationBounds;
 
 AdaptiveTerrainQuadtreeNode loadLeafPatchNode(uint leafIndex) {
 #ifdef DERIVEAN_DXIL
@@ -43,7 +48,8 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
     const float patchNorthMeters = node.originEdgeAndLevel.y;
     const float patchEdgeMeters = node.originEdgeAndLevel.z;
     const float patchLevel = node.originEdgeAndLevel.w;
-    const float vertexSpacingMeters = patchEdgeMeters * (1.0 / float(gpuTerrainMeshletQuadsPerSide));
+    const float inverseQuadsPerSide = 1.0 / float(gpuTerrainMeshletQuadsPerSide);
+    const float vertexSpacingMeters = patchEdgeMeters * inverseQuadsPerSide;
     const uint linearThread = groupThreadIdentifier.y * 8u + groupThreadIdentifier.x;
 
     // Pass 1: Sample all 81 (9x9) surface vertex elevations into groupshared memory from ONE unified height truth.
@@ -53,22 +59,51 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         const float2 chartPositionMeters = float2(
             patchWestMeters + float(eastIndex) * vertexSpacingMeters,
             patchNorthMeters + float(southIndex) * vertexSpacingMeters);
-        float slope = 0.0;
+        float unusedSlope = 0.0;
         uint unusedMolten = 0u;
         sharedElevations[vertexSlot] = sampleTerrainMeshletSolidElevationMeters(
             columnContextClipmap, gridUniforms, mesoElevationDeltaArray, mesoTilePoolUniforms, chartPositionMeters,
-            vertexSpacingMeters, slope, unusedMolten);
-        sharedSlopes[vertexSlot] = slope;
+            vertexSpacingMeters, unusedSlope, unusedMolten);
     }
     GroupMemoryBarrierWithGroupSync();
 
-    // Pass 2: Compute in-patch finite-difference normals (zero extra border texture fetches!) and write all 81 vertices.
-    const uint baseVertexOffset = leafIndex * gpuTerrainMeshletTotalVertexCount;
+    // Pass 2: Deterministic 8-band min/max reduction over surface elevations for full-range uint16 vertical precision.
+    if (linearThread < 8u) {
+        float localMinimum = sharedElevations[linearThread];
+        float localMaximum = localMinimum;
+        for (uint slot = linearThread + 8u; slot < gpuTerrainMeshletSurfaceVertexCount; slot += 8u) {
+            const float sampleElevation = sharedElevations[slot];
+            localMinimum = min(localMinimum, sampleElevation);
+            localMaximum = max(localMaximum, sampleElevation);
+        }
+        sharedBandMinimumElevations[linearThread] = localMinimum;
+        sharedBandMaximumElevations[linearThread] = localMaximum;
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    if (linearThread == 0u) {
+        float minimumSurfaceElevation = sharedBandMinimumElevations[0];
+        float maximumSurfaceElevation = sharedBandMaximumElevations[0];
+        [unroll]
+        for (uint bandIndex = 1u; bandIndex < 8u; ++bandIndex) {
+            minimumSurfaceElevation = min(minimumSurfaceElevation, sharedBandMinimumElevations[bandIndex]);
+            maximumSurfaceElevation = max(maximumSurfaceElevation, sharedBandMaximumElevations[bandIndex]);
+        }
+        const float skirtDropMeters = clamp(patchEdgeMeters * 0.08, 0.25, 180.0);
+        const GpuTerrainMeshletQuantizationBounds bounds = buildGpuTerrainMeshletQuantizationBounds(
+            patchWestMeters, patchNorthMeters, patchEdgeMeters, minimumSurfaceElevation, maximumSurfaceElevation,
+            skirtDropMeters, uint(max(patchLevel, 0.0)));
+        sharedQuantizationBounds = bounds;
+        patchQuantizationBounds[leafIndex] = bounds;
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    // Pass 3: Compute in-patch finite-difference normals and pack all 81 surface vertices into 8 B/vertex.
+    const GpuTerrainMeshletQuantizationBounds patchBounds = sharedQuantizationBounds;
+    const uint baseVertexOffset = leafIndex * gpuTerrainMeshletSurfaceVertexCount;
     for (uint vertexSlot = linearThread; vertexSlot < gpuTerrainMeshletSurfaceVertexCount; vertexSlot += 64u) {
         const uint eastIndex = vertexSlot % gpuTerrainMeshletGridPointsPerSide;
         const uint southIndex = vertexSlot / gpuTerrainMeshletGridPointsPerSide;
-        const float eastMeters = patchWestMeters + float(eastIndex) * vertexSpacingMeters;
-        const float southMeters = patchNorthMeters + float(southIndex) * vertexSpacingMeters;
         const float centerElevation = sharedElevations[vertexSlot];
 
         const float heightWest = sharedElevations[eastIndex > 0u ? (vertexSlot - 1u) : vertexSlot];
@@ -81,22 +116,10 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         const float slopeEast = (heightEast - heightWest) / max(spanEastMeters, 1.0e-3);
         const float slopeSouth = (heightSouth - heightNorth) / max(spanSouthMeters, 1.0e-3);
         const float3 chartNormalUnit = normalize(float3(-slopeEast, 1.0, -slopeSouth));
-        const float resolvedSlope = max(sharedSlopes[vertexSlot], length(float2(slopeEast, slopeSouth)));
 
-        const GpuTerrainMeshletVertex vertex = packGpuTerrainMeshletVertex(
-            float4(eastMeters, centerElevation, southMeters, 0.0), chartNormalUnit, resolvedSlope, 0.0, 0.0, 1.0,
-            uint(max(patchLevel, 0.0)));
-        patchVertices[baseVertexOffset + vertexSlot] = vertex;
-    }
-    AllMemoryBarrierWithGroupSync();
-
-    // Pass 3: Write 32 watertight downward perimeter skirt vertices sealing arbitrary quadtree depth transitions.
-    const float skirtDropMeters = clamp(patchEdgeMeters * 0.08, 0.25, 180.0);
-    if (linearThread < gpuTerrainMeshletSkirtVertexCount) {
-        const uint topVertexSlot = resolveTerrainMeshletSkirtTopVertex(linearThread);
-        GpuTerrainMeshletVertex skirtVertex = patchVertices[baseVertexOffset + topVertexSlot];
-        skirtVertex.chartPositionAndSkirt.y -= skirtDropMeters;
-        skirtVertex.chartPositionAndSkirt.w = skirtDropMeters;
-        patchVertices[baseVertexOffset + gpuTerrainMeshletSurfaceVertexCount + linearThread] = skirtVertex;
+        const float normalizedEast = float(eastIndex) * inverseQuadsPerSide;
+        const float normalizedSouth = float(southIndex) * inverseQuadsPerSide;
+        patchVertices[baseVertexOffset + vertexSlot] = packGpuTerrainMeshletVertexNormalized(
+            normalizedEast, normalizedSouth, centerElevation, chartNormalUnit, patchBounds);
     }
 }

@@ -8,6 +8,7 @@
 ByteAddressBuffer patchVertices : register(t0, space0);
 ByteAddressBuffer dirtyPageWorkList : register(t1, space0);
 ByteAddressBuffer patchPageDrawPairs : register(t2, space0);
+ByteAddressBuffer patchQuantizationBounds : register(t3, space0);
 ConstantBuffer<VirtualShadowMapUniforms> virtualShadowUniforms : register(b0, space1);
 ConstantBuffer<PlanetSurfaceUniforms> surfaceUniforms : register(b1, space1);
 #else
@@ -16,6 +17,7 @@ ConstantBuffer<PlanetSurfaceUniforms> surfaceUniforms : register(b1, space1);
 [[vk::binding(0, 0)]] StructuredBuffer<GpuTerrainMeshletVertex> patchVertices;
 [[vk::binding(1, 0)]] StructuredBuffer<VirtualShadowDirtyPageJob> dirtyPageWorkList;
 [[vk::binding(2, 0)]] StructuredBuffer<VirtualShadowPatchPageDrawPair> patchPageDrawPairs;
+[[vk::binding(3, 0)]] StructuredBuffer<GpuTerrainMeshletQuantizationBounds> patchQuantizationBounds;
 #endif
 
 struct RenderVirtualShadowPageVertexOutput {
@@ -28,6 +30,15 @@ GpuTerrainMeshletVertex loadRenderPatchVertex(uint linearVertexIndex) {
     return patchVertices.Load<GpuTerrainMeshletVertex>(linearVertexIndex * gpuTerrainMeshletVertexByteStride);
 #else
     return patchVertices[linearVertexIndex];
+#endif
+}
+
+GpuTerrainMeshletQuantizationBounds loadRenderPatchQuantizationBounds(uint leafPatchIndex) {
+#ifdef DERIVEAN_DXIL
+    return patchQuantizationBounds.Load<GpuTerrainMeshletQuantizationBounds>(
+        leafPatchIndex * gpuTerrainMeshletQuantizationBoundsByteStride);
+#else
+    return patchQuantizationBounds[leafPatchIndex];
 #endif
 }
 
@@ -52,13 +63,17 @@ RenderVirtualShadowPageVertexOutput vertexMain(uint vertexIdentifier : SV_Vertex
                                                uint instanceIdentifier : SV_InstanceID) {
     const VirtualShadowPatchPageDrawPair pair = loadRenderDrawPair(instanceIdentifier);
     const VirtualShadowDirtyPageJob job = loadRenderDirtyPageJob(pair.dirtyPageJobIndex);
+    const GpuTerrainMeshletQuantizationBounds bounds = loadRenderPatchQuantizationBounds(pair.leafPatchIndex);
+    bool isSkirtVertex = false;
+    const uint storageVertexSlot = resolveTerrainMeshletStorageVertexSlot(vertexIdentifier, isSkirtVertex);
     const GpuTerrainMeshletVertex vertex =
-        loadRenderPatchVertex(pair.leafPatchIndex * gpuTerrainMeshletTotalVertexCount + vertexIdentifier);
+        loadRenderPatchVertex(pair.leafPatchIndex * gpuTerrainMeshletSurfaceVertexCount + storageVertexSlot);
+    const float3 chartPositionMeters = unpackGpuTerrainMeshletChartPosition(vertex, bounds, isSkirtVertex);
 
     const float planetRadiusMeters = max(surfaceUniforms.eyeMetersAndRadius.w, 1.0);
     float3 unusedOutwardUnit;
     const float3 anchorPointMeters = projectPlanetChartPointToAnchorMeters(
-        planetRadiusMeters, vertex.chartPositionAndSkirt.xz, vertex.chartPositionAndSkirt.y, unusedOutwardUnit);
+        planetRadiusMeters, chartPositionMeters.xz, chartPositionMeters.y, unusedOutwardUnit);
     const float3 lightSpacePointMeters =
         projectAnchorPointToVirtualShadowLightSpace(virtualShadowUniforms, anchorPointMeters);
 

@@ -120,43 +120,23 @@ float sampleTerrainMeshletSolidElevationMeters(ColumnContextClipmapBuffer column
     return resolvedElevation;
 }
 
-float computeCoarseParentElevationDeltaMeters(float centerElevation, uint eastIndex, uint southIndex, bool hasOuterRing,
-                                              float westElevation, float eastElevation, float northElevation,
-                                              float southElevation, float diagonalNorthEast, float diagonalSouthWest) {
-    if (!hasOuterRing) {
-        return 0.0;
-    }
-    const bool eastOdd = ((eastIndex & 1u) != 0u);
-    const bool southOdd = ((southIndex & 1u) != 0u);
-    if (!eastOdd && !southOdd) {
-        return 0.0;
-    }
-    if (eastOdd && !southOdd) {
-        return 0.5 * (westElevation + eastElevation) - centerElevation;
-    }
-    if (!eastOdd && southOdd) {
-        return 0.5 * (northElevation + southElevation) - centerElevation;
-    }
-    return 0.5 * (diagonalNorthEast + diagonalSouthWest) - centerElevation;
-}
-
 GpuTerrainMeshletDescriptor buildTerrainMeshletDescriptor(float3 sphereCenter, float maximumRadiusSquared,
                                                           float3 normalSum, uint validTriangleCount,
                                                           float minimumNormalDot, float minimumElevation,
-                                                          float maximumElevation, float maximumAbsMorphDelta,
-                                                          float skirtDropMeters, float meshletWestMeters,
-                                                          float meshletNorthMeters, float meshletEdgeMeters,
-                                                          uint ringIndex, uint anyMolten, bool stitchWest,
-                                                          bool stitchEast, bool stitchNorth, bool stitchSouth) {
+                                                          float maximumElevation, float skirtDropMeters,
+                                                          float meshletWestMeters, float meshletNorthMeters,
+                                                          float meshletEdgeMeters, uint ringIndex, uint anyMolten,
+                                                          bool stitchWest, bool stitchEast, bool stitchNorth,
+                                                          bool stitchSouth) {
     const float normalSumLength = length(normalSum);
     const float3 coneAxisUnit = normalSumLength > 1.0e-5 ? (normalSum / normalSumLength) : float3(0.0, 1.0, 0.0);
     const float boundingRadiusMeters =
-        sqrt(maximumRadiusSquared) + skirtDropMeters + maximumAbsMorphDelta + (anyMolten != 0u ? 1.0 : 0.25);
+        sqrt(maximumRadiusSquared) + skirtDropMeters + (anyMolten != 0u ? 1.0 : 0.25);
     const bool hasStitchedOuterBorder = stitchWest || stitchEast || stitchNorth || stitchSouth;
     const bool hasSteepVerticalRelief = (maximumElevation - minimumElevation) > (meshletEdgeMeters * 0.5);
     float coneCutoffSinAngle = 2.0;
     if (anyMolten == 0u && !hasStitchedOuterBorder && !hasSteepVerticalRelief && validTriangleCount > 0u &&
-        minimumNormalDot > 0.35 && maximumAbsMorphDelta < (meshletEdgeMeters * 0.005)) {
+        minimumNormalDot > 0.35) {
         coneCutoffSinAngle = sqrt(max(1.0 - minimumNormalDot * minimumNormalDot, 0.0)) + 0.06;
     }
 
@@ -168,9 +148,9 @@ GpuTerrainMeshletDescriptor buildTerrainMeshletDescriptor(float3 sphereCenter, f
     descriptorFlags |= (anyMolten != 0u) ? gpuTerrainDescriptorFlagHasMoltenPlate : 0u;
 
     const float boundedMinimumElevation =
-        clamp(minimumElevation - maximumAbsMorphDelta, -maximumSafeHalfFloatRadiance, maximumSafeHalfFloatRadiance);
+        clamp(minimumElevation, -maximumSafeHalfFloatRadiance, maximumSafeHalfFloatRadiance);
     const float boundedMaximumElevation =
-        clamp(maximumElevation + maximumAbsMorphDelta, -maximumSafeHalfFloatRadiance, maximumSafeHalfFloatRadiance);
+        clamp(maximumElevation, -maximumSafeHalfFloatRadiance, maximumSafeHalfFloatRadiance);
     const uint packedElevationBounds =
         (f32tof16(boundedMinimumElevation) & 0xFFFFu) | ((f32tof16(boundedMaximumElevation) & 0xFFFFu) << 16u);
 

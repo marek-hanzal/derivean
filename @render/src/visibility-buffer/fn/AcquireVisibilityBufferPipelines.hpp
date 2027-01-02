@@ -112,7 +112,7 @@ struct VisibilityBufferPipelineSet {
     });
     pipelines.resolveGpuTerrainMeshletPipeline = graphicsDevice.acquireCachedComputePipeline({
         .resourcePath = "shader/visibility-buffer/ResolveGpuMeshletVisibility.comp",
-        .readOnlyStorageBufferCount = 6U,
+        .readOnlyStorageBufferCount = 7U,
         .readWriteStorageBufferCount = 1U,
         .readOnlyStorageTextureCount = 1U,
         .uniformBufferCount = 4U,

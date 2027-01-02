@@ -55,6 +55,7 @@ constexpr GpuContractSuite suites[]{
     {"pipeline-cache-prewarm", "pipelineCachePrewarm", runDeviceContract<verifyPipelineCacheAndPrewarmGpu>},
     {"visibility-bitmask-ao", "visibilityBitmaskOcclusion", runDeviceContract<verifyVisibilityBitmaskOcclusionGpu>},
     {"octahedral-fp16", "octahedralFp16", runDeviceContract<verifyOctahedralNormalsAndFp16Gpu>},
+    {"quantized-meshlet-vertices", "quantizedMeshletVertices", runDeviceContract<verifyQuantizedMeshletVerticesGpu>},
 };
 
 } // namespace

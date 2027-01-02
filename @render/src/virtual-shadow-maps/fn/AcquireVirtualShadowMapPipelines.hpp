@@ -107,7 +107,7 @@ namespace detail {
     constexpr device::ShaderLoadSpecification renderVertexSpecification{
         .resourcePath = "shader/virtual-shadow-maps/RenderVirtualShadowPage.vert",
         .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
-        .storageBufferCount = 3U,
+        .storageBufferCount = 4U,
         .uniformBufferCount = 2U,
     };
     constexpr device::ShaderLoadSpecification renderFragmentSpecification{

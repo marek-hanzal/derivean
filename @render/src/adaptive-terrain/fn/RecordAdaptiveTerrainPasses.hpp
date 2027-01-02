@@ -96,13 +96,7 @@ namespace derivean::render::adaptiveTerrain {
     const SDL_GPUTextureSamplerBinding mesoBinding = evaluateSamplers[0U];
 
     const auto makeWriteBinding = [](SDL_GPUBuffer* buffer) noexcept {
-        return SDL_GPUStorageBufferReadWriteBinding{
-            .buffer = buffer,
-            .cycle = false,
-            .padding1 = 0U,
-            .padding2 = 0U,
-            .padding3 = 0U,
-        };
+        return SDL_GPUStorageBufferReadWriteBinding{.buffer = buffer, .cycle = false};
     };
 
     // Pass 0: Seed 8x8 root quadtree nodes into nodeQueueBufferA, reset counters, and initialize indirect dispatches.
@@ -203,10 +197,15 @@ namespace derivean::render::adaptiveTerrain {
         }
     }
 
-    // Indirect vertex synthesis pass: builds 81 surface + 32 skirt vertices ONLY for emitted active leaf patches.
+    // Indirect vertex synthesis pass: builds 81 compact 8-byte quantized surface vertices + 32-byte quantization
+    // bounds ONLY for emitted active leaf patches (skirts decode virtually in vertex/resolve shaders).
     {
-        const SDL_GPUStorageBufferReadWriteBinding writeBinding = makeWriteBinding(frameSlot.patchVerticesBuffer);
-        SDL_GPUComputePass* buildPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &writeBinding, 1U);
+        const std::array<SDL_GPUStorageBufferReadWriteBinding, 2U> writeBindings{{
+            makeWriteBinding(frameSlot.patchVerticesBuffer),
+            makeWriteBinding(frameSlot.patchQuantizationBoundsBuffer),
+        }};
+        SDL_GPUComputePass* buildPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, writeBindings.data(),
+                                                                static_cast<std::uint32_t>(writeBindings.size()));
         if (buildPass == nullptr) {
             return false;
         }
@@ -234,7 +233,10 @@ inline void recordAdaptiveTerrainIndirectDraw(SDL_GPURenderPass* renderPass, SDL
                                               const world::PlanetSurfaceUniforms& uniforms) noexcept {
     SDL_BindGPUGraphicsPipeline(renderPass, pipeline);
     SDL_PushGPUVertexUniformData(commandBuffer, 0U, &uniforms, sizeof(uniforms));
-    SDL_BindGPUVertexStorageBuffers(renderPass, 0U, &frameSlot.patchVerticesBuffer, 1U);
+    const std::array<SDL_GPUBuffer*, 2U> vertexBuffers{frameSlot.patchVerticesBuffer,
+                                                       frameSlot.patchQuantizationBoundsBuffer};
+    SDL_BindGPUVertexStorageBuffers(renderPass, 0U, vertexBuffers.data(),
+                                    static_cast<std::uint32_t>(vertexBuffers.size()));
     const SDL_GPUBufferBinding indexBinding{staticPatchIndexBuffer, 0U};
     SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
     device::drawGpuIndexedPrimitivesIndirect(renderPass, frameSlot.quadtreeCountersBuffer,

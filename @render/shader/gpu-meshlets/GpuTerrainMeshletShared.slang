@@ -1,7 +1,7 @@
-// Shared GPU-Driven Band B/C Terrain Meshlet structs, constants, ring-slot bijection, and Strugar (2009) CDLOD
-// continuous vertex geomorphing matching @render/src/gpu-meshlets/{constant/GpuTerrainMeshletConstants,schema/*}.hpp.
-// Reference: Filip Strugar (2009), "Continuous Distance-Dependent Level of Detail for Rendering Heightmaps",
-// Journal of Graphics, GPU, and Game Tools 14(4), 57-74. Strictly <= 250 lines.
+// Shared GPU-Driven Terrain Meshlet structs, constants, ring-slot bijection, and Karis et al. (SIGGRAPH 2021, Nanite)
+// 8-byte quantized vertex packing/unpacking with Cigolle et al. (JCGT 2014) snorm8x2 octahedral normals matching
+// @render/src/gpu-meshlets/{constant/GpuTerrainMeshletConstants,schema/*,fn/QuantizeGpuTerrainMeshletVertex}.hpp.
+// Strictly <= 250 lines with zero abbreviations (docs/credits.md).
 #pragma once
 
 #include "world/OctahedralNormalEncoding.slang"
@@ -14,8 +14,13 @@ static const uint gpuTerrainMeshletTotalVertexCount = 113u;
 static const uint gpuTerrainMeshletTotalTriangleCount = 192u;
 static const uint gpuTerrainMeshletSurfaceIndexCount = 384u;
 static const uint gpuTerrainMeshletTotalIndexCount = 576u;
-static const uint gpuTerrainMeshletVertexByteStride = 32u;
+static const uint gpuTerrainMeshletVertexByteStride = 8u;
+static const uint gpuTerrainMeshletQuantizationBoundsByteStride = 32u;
 static const uint gpuTerrainMeshletDescriptorByteStride = 48u;
+
+static const float gpuTerrainMeshletMinimumElevationSpanMeters = 1.0e-3;
+static const float gpuTerrainMeshletQuantizationScale = 65535.0;
+static const float gpuTerrainMeshletInverseQuantizationScale = 1.0 / 65535.0;
 
 static const uint gpuTerrainMeshletRingGridSide = 32u;
 static const uint gpuTerrainMeshletInnerHoleSide = 16u;
@@ -35,12 +40,20 @@ static const uint gpuTerrainDescriptorFlagOuterNorth = 8u;
 static const uint gpuTerrainDescriptorFlagOuterSouth = 16u;
 static const uint gpuTerrainDescriptorFlagHasMoltenPlate = 32u;
 
-// Matches C++ GpuTerrainMeshletVertex (32 bytes, 2 x 16B std140; -33.3% VRAM/bandwidth vs 48B).
+// Matches C++ GpuTerrainMeshletVertex (8 bytes, uint2; 4x smaller than 32 B):
+// packedChartEastAndSouth: low 16 bits = uint16 quantizedEast [0..65535], high 16 bits = uint16 quantizedSouth [0..65535].
+// packedElevationAndNormal: low 16 bits = uint16 quantizedElevation [0..65535], high 16 bits = snorm8x2 octahedral normal.
 struct GpuTerrainMeshletVertex {
-    float4 chartPositionAndSkirt;
-    // x = snorm16x2 octahedral chartUnitNormal, y = asuint(coarseElevationDeltaMeters),
-    // z = f16(slopeGradient) | (unorm16(morphStartRatio) << 16), w = ringIndexOrPatchLevel.
-    uint4 packedNormalAndMorph;
+    uint packedChartEastAndSouth;
+    uint packedElevationAndNormal;
+};
+
+// Matches C++ GpuTerrainMeshletQuantizationBounds (32 bytes, 2 x 16B std140/std430).
+struct GpuTerrainMeshletQuantizationBounds {
+    // x = originWestMeters, y = minimumElevationMeters, z = originNorthMeters, w = horizontalEdgeMeters.
+    float4 originAndHorizontalEdgeMeters;
+    // x = elevationSpanMeters (> 0), y = skirtDropMeters (>= 0), z = patchLevelOrRingIndex, w = reserved.
+    float4 elevationSpanSkirtAndMetadata;
 };
 
 // Matches C++ GpuTerrainMeshletDescriptor (48 bytes, 3 x 16B std140; -25% bandwidth vs 64B).
@@ -90,66 +103,93 @@ struct ResetGpuIndirectUniforms {
     uint4 countsAndIndices;
 };
 
-// Relief-importance CDLOD morph start modulation (Strugar 2009): flat plains and open ocean morph earlier (0.65x ring
-// extent, strictly above the 0.625x maximum snapped inner-hole edge distance) to suppress geometric shimmer, while
-// steep high-relief mountain silhouettes retain crisp fine vertices up to 0.76x ring extent before morphing smoothly
-// into Ring r+1 by 0.85x (strictly below the 0.875x minimum snapped outer-border distance -> mathematically crack-free
-// on both inner and outer ring borders!). Strictly vertex-local so adjacent meshlets agree bit-for-bit on shared edges.
-float computeTerrainMeshletCdlodMorphStartMeters(float ringHalfExtentMeters, float coarseElevationDeltaMeters,
-                                                 float slopeGradient, float vertexSpacingMeters) {
-    const float normalizedDelta = abs(coarseElevationDeltaMeters) / max(vertexSpacingMeters * 0.14, 0.35);
-    const float reliefImportance =
-        saturate(max(smoothstep(0.08, 0.85, normalizedDelta), smoothstep(0.14, 0.55, slopeGradient)));
-    return ringHalfExtentMeters * lerp(0.65, 0.76, reliefImportance);
+// Maps clockwise perimeter skirt vertex offset [0..31] to its matching top border grid vertex [0..80].
+uint resolveTerrainMeshletSkirtTopVertex(uint skirtOffset) {
+    if (skirtOffset < gpuTerrainMeshletQuadsPerSide) {
+        return skirtOffset;
+    }
+    if (skirtOffset < 2u * gpuTerrainMeshletQuadsPerSide) {
+        return (skirtOffset - gpuTerrainMeshletQuadsPerSide) * gpuTerrainMeshletGridPointsPerSide +
+               gpuTerrainMeshletQuadsPerSide;
+    }
+    if (skirtOffset < 3u * gpuTerrainMeshletQuadsPerSide) {
+        return gpuTerrainMeshletQuadsPerSide * gpuTerrainMeshletGridPointsPerSide +
+               (gpuTerrainMeshletQuadsPerSide - (skirtOffset - 2u * gpuTerrainMeshletQuadsPerSide));
+    }
+    return (gpuTerrainMeshletQuadsPerSide - (skirtOffset - 3u * gpuTerrainMeshletQuadsPerSide)) *
+           gpuTerrainMeshletGridPointsPerSide;
 }
 
-// Canonical Chebyshev L_inf CDLOD morph factor in [0.0, 1.0] matching concentric square meshlet rings.
-float computeTerrainMeshletCdlodMorphFactor(float2 vertexChartEastSouthMeters, float2 observerChartEastSouthMeters,
-                                            float morphStartMeters, float morphEndMeters) {
-    const float2 deltaMeters = abs(vertexChartEastSouthMeters - observerChartEastSouthMeters);
-    const float chebyshevDistanceMeters = max(deltaMeters.x, deltaMeters.y);
-    const float safeSpan = max(morphEndMeters - morphStartMeters, 1.0e-3);
-    const float linearFactor = saturate((chebyshevDistanceMeters - morphStartMeters) / safeSpan);
-    return linearFactor * linearFactor * (3.0 - 2.0 * linearFactor);
+// Resolves a local index [0..112] into its stored surface vertex slot [0..80] plus a skirt-drop indicator.
+uint resolveTerrainMeshletStorageVertexSlot(uint localVertexIndex, out bool isSkirtVertexOut) {
+    if (localVertexIndex >= gpuTerrainMeshletSurfaceVertexCount) {
+        isSkirtVertexOut = true;
+        return resolveTerrainMeshletSkirtTopVertex(localVertexIndex - gpuTerrainMeshletSurfaceVertexCount);
+    }
+    isSkirtVertexOut = false;
+    return localVertexIndex;
 }
 
-GpuTerrainMeshletVertex packGpuTerrainMeshletVertex(
-    float4 chartPositionAndSkirt, float3 chartNormalUnit, float slopeGradient, float coarseElevationDeltaMeters,
-    float morphStartMeters, float ringMorphEndMeters, uint ringIndexOrPatchLevel
+GpuTerrainMeshletQuantizationBounds buildGpuTerrainMeshletQuantizationBounds(
+    float originWestMeters, float originNorthMeters, float horizontalEdgeMeters, float minimumSurfaceElevationMeters,
+    float maximumSurfaceElevationMeters, float skirtDropMeters, uint patchLevelOrRingIndex
 ) {
-    const uint halfSlopeWord = f32tof16(clamp(slopeGradient, 0.0, maximumSafeHalfFloatRadiance)) & 0xFFFFu;
-    const float morphStartRatio = saturate(morphStartMeters / max(ringMorphEndMeters, 1.0e-3));
-    const uint quantizedMorphStartRatio = uint(round(morphStartRatio * 65535.0)) & 0xFFFFu;
+    const float safeEdgeMeters = max(horizontalEdgeMeters, 1.0e-3);
+    const float safeElevationSpanMeters =
+        max(maximumSurfaceElevationMeters - minimumSurfaceElevationMeters, gpuTerrainMeshletMinimumElevationSpanMeters);
+    GpuTerrainMeshletQuantizationBounds bounds;
+    bounds.originAndHorizontalEdgeMeters =
+        float4(originWestMeters, minimumSurfaceElevationMeters, originNorthMeters, safeEdgeMeters);
+    bounds.elevationSpanSkirtAndMetadata =
+        float4(safeElevationSpanMeters, max(skirtDropMeters, 0.0), float(patchLevelOrRingIndex), 0.0);
+    return bounds;
+}
+
+uint quantizeNormalizedCoordinateToUint16(float normalizedCoordinate) {
+    const float clampedNormalized = saturate(isfinite(normalizedCoordinate) ? normalizedCoordinate : 0.0);
+    return min(uint(round(clampedNormalized * gpuTerrainMeshletQuantizationScale)), 65535u);
+}
+
+GpuTerrainMeshletVertex packGpuTerrainMeshletVertexNormalized(
+    float normalizedEast, float normalizedSouth, float elevationMeters, float3 chartNormalUnit,
+    GpuTerrainMeshletQuantizationBounds bounds
+) {
+    const uint quantizedEast = quantizeNormalizedCoordinateToUint16(normalizedEast);
+    const uint quantizedSouth = quantizeNormalizedCoordinateToUint16(normalizedSouth);
+    const float safeElevationSpan =
+        max(bounds.elevationSpanSkirtAndMetadata.x, gpuTerrainMeshletMinimumElevationSpanMeters);
+    const float normalizedElevation =
+        (elevationMeters - bounds.originAndHorizontalEdgeMeters.y) / safeElevationSpan;
+    const uint quantizedElevation = quantizeNormalizedCoordinateToUint16(normalizedElevation);
+    const uint packedNormalSnorm8x2 = packOctahedralNormalSnorm8x2(chartNormalUnit);
+
     GpuTerrainMeshletVertex vertex;
-    vertex.chartPositionAndSkirt = chartPositionAndSkirt;
-    vertex.packedNormalAndMorph = uint4(
-        packOctahedralNormalSnorm16x2(chartNormalUnit),
-        asuint(coarseElevationDeltaMeters),
-        halfSlopeWord | (quantizedMorphStartRatio << 16u),
-        ringIndexOrPatchLevel);
+    vertex.packedChartEastAndSouth = (quantizedEast & 0xFFFFu) | ((quantizedSouth & 0xFFFFu) << 16u);
+    vertex.packedElevationAndNormal = (quantizedElevation & 0xFFFFu) | ((packedNormalSnorm8x2 & 0xFFFFu) << 16u);
     return vertex;
+}
+
+float3 unpackGpuTerrainMeshletChartPosition(GpuTerrainMeshletVertex vertex, GpuTerrainMeshletQuantizationBounds bounds,
+                                            bool isSkirtVertex) {
+    const float normalizedEast =
+        float(vertex.packedChartEastAndSouth & 0xFFFFu) * gpuTerrainMeshletInverseQuantizationScale;
+    const float normalizedSouth =
+        float((vertex.packedChartEastAndSouth >> 16u) & 0xFFFFu) * gpuTerrainMeshletInverseQuantizationScale;
+    const float normalizedElevation =
+        float(vertex.packedElevationAndNormal & 0xFFFFu) * gpuTerrainMeshletInverseQuantizationScale;
+    const float eastMeters =
+        bounds.originAndHorizontalEdgeMeters.x + normalizedEast * bounds.originAndHorizontalEdgeMeters.w;
+    const float southMeters =
+        bounds.originAndHorizontalEdgeMeters.z + normalizedSouth * bounds.originAndHorizontalEdgeMeters.w;
+    const float surfaceElevationMeters =
+        bounds.originAndHorizontalEdgeMeters.y + normalizedElevation * bounds.elevationSpanSkirtAndMetadata.x;
+    const float elevationMeters =
+        isSkirtVertex ? (surfaceElevationMeters - bounds.elevationSpanSkirtAndMetadata.y) : surfaceElevationMeters;
+    return float3(eastMeters, elevationMeters, southMeters);
 }
 
 float3 unpackGpuTerrainMeshletChartNormal(GpuTerrainMeshletVertex vertex) {
-    return unpackOctahedralNormalSnorm16x2(vertex.packedNormalAndMorph.x);
-}
-
-// Shared Strugar (2009) CDLOD vertical geomorphing called identically by Visibility Vertex and
-// ResolveGpuMeshletVisibility analytical ray-triangle intersection (bit-for-bit triangle parity!).
-GpuTerrainMeshletVertex applyTerrainMeshletCdlodGeomorphing(GpuTerrainMeshletVertex vertex,
-                                                            float2 observerChartEastSouthMeters) {
-    const float coarseElevationDeltaMeters = asfloat(vertex.packedNormalAndMorph.y);
-    if (abs(coarseElevationDeltaMeters) <= 1.0e-5) {
-        return vertex;
-    }
-    const uint ringIndex = vertex.packedNormalAndMorph.w;
-    const float ringMorphEndMeters = (ringIndex == 0u) ? 148.5 : (float(160u << min(ringIndex, 15u)) * 0.85);
-    const float morphStartRatio = float((vertex.packedNormalAndMorph.z >> 16u) & 0xFFFFu) * (1.0 / 65535.0);
-    const float morphStartMeters = morphStartRatio * ringMorphEndMeters;
-    const float morphFactor = computeTerrainMeshletCdlodMorphFactor(
-        vertex.chartPositionAndSkirt.xz, observerChartEastSouthMeters, morphStartMeters, ringMorphEndMeters);
-    vertex.chartPositionAndSkirt.y += coarseElevationDeltaMeters * morphFactor;
-    return vertex;
+    return unpackOctahedralNormalSnorm8x2((vertex.packedElevationAndNormal >> 16u) & 0xFFFFu);
 }
 
 // Shared concentric hollow-ring slot decoder reused across Band B/C Terrain Meshlets and GPU Fluid Meshlets.
@@ -195,21 +235,4 @@ void decodeTerrainMeshletRingSlot(uint meshletIndex, GpuTerrainMeshletBuildUnifo
     decodeConcentricRingMeshletCoordinate(ringIndexOut, slotInRing, gpuTerrainMeshletRingGridSide,
                                           gpuTerrainMeshletInnerHoleSide, holeBounds, localMeshletXOut,
                                           localMeshletZOut);
-}
-
-// Maps clockwise perimeter skirt vertex offset [0..31] to its matching top border grid vertex [0..80].
-uint resolveTerrainMeshletSkirtTopVertex(uint skirtOffset) {
-    if (skirtOffset < gpuTerrainMeshletQuadsPerSide) {
-        return skirtOffset;
-    }
-    if (skirtOffset < 2u * gpuTerrainMeshletQuadsPerSide) {
-        return (skirtOffset - gpuTerrainMeshletQuadsPerSide) * gpuTerrainMeshletGridPointsPerSide +
-               gpuTerrainMeshletQuadsPerSide;
-    }
-    if (skirtOffset < 3u * gpuTerrainMeshletQuadsPerSide) {
-        return gpuTerrainMeshletQuadsPerSide * gpuTerrainMeshletGridPointsPerSide +
-               (gpuTerrainMeshletQuadsPerSide - (skirtOffset - 2u * gpuTerrainMeshletQuadsPerSide));
-    }
-    return (gpuTerrainMeshletQuadsPerSide - (skirtOffset - 3u * gpuTerrainMeshletQuadsPerSide)) *
-           gpuTerrainMeshletGridPointsPerSide;
 }

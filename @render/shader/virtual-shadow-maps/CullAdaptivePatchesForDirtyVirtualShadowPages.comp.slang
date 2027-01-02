@@ -9,7 +9,7 @@
 #ifdef DERIVEAN_DXIL
 ByteAddressBuffer dirtyPageWorkList : register(t0, space0);
 ByteAddressBuffer patchVertices : register(t1, space0);
-ByteAddressBuffer leafPatchNodes : register(t2, space0);
+ByteAddressBuffer patchQuantizationBounds : register(t2, space0);
 ByteAddressBuffer quadtreeCounters : register(t3, space0);
 RWStructuredBuffer<VirtualShadowPatchPageDrawPair> patchPageDrawPairs : register(u0, space1);
 RWStructuredBuffer<uint> indirectDrawAndCounters : register(u1, space1);
@@ -20,7 +20,7 @@ ConstantBuffer<PlanetSurfaceUniforms> surfaceUniforms : register(b1, space2);
 [[vk::binding(1, 2)]] ConstantBuffer<PlanetSurfaceUniforms> surfaceUniforms;
 [[vk::binding(0, 0)]] StructuredBuffer<VirtualShadowDirtyPageJob> dirtyPageWorkList;
 [[vk::binding(1, 0)]] StructuredBuffer<GpuTerrainMeshletVertex> patchVertices;
-[[vk::binding(2, 0)]] StructuredBuffer<AdaptiveTerrainQuadtreeNode> leafPatchNodes;
+[[vk::binding(2, 0)]] StructuredBuffer<GpuTerrainMeshletQuantizationBounds> patchQuantizationBounds;
 [[vk::binding(3, 0)]] StructuredBuffer<uint> quadtreeCounters;
 [[vk::binding(0, 1)]] RWStructuredBuffer<VirtualShadowPatchPageDrawPair> patchPageDrawPairs;
 [[vk::binding(1, 1)]] RWStructuredBuffer<uint> indirectDrawAndCounters;
@@ -42,11 +42,12 @@ GpuTerrainMeshletVertex loadCullPatchVertex(uint linearVertexIndex) {
 #endif
 }
 
-AdaptiveTerrainQuadtreeNode loadCullLeafPatchNode(uint leafIndex) {
+GpuTerrainMeshletQuantizationBounds loadCullPatchQuantizationBounds(uint leafIndex) {
 #ifdef DERIVEAN_DXIL
-    return leafPatchNodes.Load<AdaptiveTerrainQuadtreeNode>(leafIndex * 16u);
+    return patchQuantizationBounds.Load<GpuTerrainMeshletQuantizationBounds>(
+        leafIndex * gpuTerrainMeshletQuantizationBoundsByteStride);
 #else
-    return leafPatchNodes[leafIndex];
+    return patchQuantizationBounds[leafIndex];
 #endif
 }
 
@@ -58,11 +59,13 @@ uint loadCullQuadtreeLeafCount() {
 #endif
 }
 
-float3 projectPatchVertexToLightSpace(uint baseVertexOffset, uint localVertexSlot, float planetRadiusMeters) {
+float3 projectPatchVertexToLightSpace(uint baseVertexOffset, uint localVertexSlot,
+                                      GpuTerrainMeshletQuantizationBounds bounds, float planetRadiusMeters) {
     const GpuTerrainMeshletVertex vertex = loadCullPatchVertex(baseVertexOffset + localVertexSlot);
+    const float3 chartPositionMeters = unpackGpuTerrainMeshletChartPosition(vertex, bounds, false);
     float3 unusedOutwardUnit;
     const float3 anchorPointMeters = projectPlanetChartPointToAnchorMeters(
-        planetRadiusMeters, vertex.chartPositionAndSkirt.xz, vertex.chartPositionAndSkirt.y, unusedOutwardUnit);
+        planetRadiusMeters, chartPositionMeters.xz, chartPositionMeters.y, unusedOutwardUnit);
     return projectAnchorPointToVirtualShadowLightSpace(virtualShadowUniforms, anchorPointMeters);
 }
 
@@ -85,17 +88,17 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
     const uint activeLeafCount = min(loadCullQuadtreeLeafCount(), adaptiveTerrainMaximumLeafPatches);
 
     for (uint leafIndex = groupThreadIdentifier.x; leafIndex < activeLeafCount; leafIndex += 256u) {
-        const AdaptiveTerrainQuadtreeNode node = loadCullLeafPatchNode(leafIndex);
-        const float patchEdgeMeters = node.originEdgeAndLevel.z;
-        const uint baseVertexOffset = leafIndex * gpuTerrainMeshletTotalVertexCount;
+        const GpuTerrainMeshletQuantizationBounds bounds = loadCullPatchQuantizationBounds(leafIndex);
+        const float patchEdgeMeters = bounds.originAndHorizontalEdgeMeters.w;
+        const uint baseVertexOffset = leafIndex * gpuTerrainMeshletSurfaceVertexCount;
 
         // Sample 4 corners + center vertex (already synthesized in patchVertices) to build a tight conservative
         // light-space XY AABB accounting for steep relief spikes, perimeter skirts, and planetary sagitta.
-        const float3 corner00 = projectPatchVertexToLightSpace(baseVertexOffset, 0u, planetRadiusMeters);
-        const float3 corner10 = projectPatchVertexToLightSpace(baseVertexOffset, 8u, planetRadiusMeters);
-        const float3 centerPoint = projectPatchVertexToLightSpace(baseVertexOffset, 40u, planetRadiusMeters);
-        const float3 corner01 = projectPatchVertexToLightSpace(baseVertexOffset, 72u, planetRadiusMeters);
-        const float3 corner11 = projectPatchVertexToLightSpace(baseVertexOffset, 80u, planetRadiusMeters);
+        const float3 corner00 = projectPatchVertexToLightSpace(baseVertexOffset, 0u, bounds, planetRadiusMeters);
+        const float3 corner10 = projectPatchVertexToLightSpace(baseVertexOffset, 8u, bounds, planetRadiusMeters);
+        const float3 centerPoint = projectPatchVertexToLightSpace(baseVertexOffset, 40u, bounds, planetRadiusMeters);
+        const float3 corner01 = projectPatchVertexToLightSpace(baseVertexOffset, 72u, bounds, planetRadiusMeters);
+        const float3 corner11 = projectPatchVertexToLightSpace(baseVertexOffset, 80u, bounds, planetRadiusMeters);
 
         float2 minimumLightPlane = min(min(corner00.xy, corner10.xy), min(corner01.xy, corner11.xy));
         float2 maximumLightPlane = max(max(corner00.xy, corner10.xy), max(corner01.xy, corner11.xy));

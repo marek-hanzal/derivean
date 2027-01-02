@@ -57,11 +57,12 @@ namespace derivean::render::gpuMeshlets {
     if (dispatchCount == 0U) {
         return true;
     }
-    const std::array<SDL_GPUStorageBufferReadWriteBinding, 2U> writeBindings{{
+    const std::array<SDL_GPUStorageBufferReadWriteBinding, 3U> writeBindings{{
         {.buffer = resources.meshletVerticesBuffer, .cycle = false},
         {.buffer = resources.meshletDescriptorsBuffer, .cycle = false},
+        {.buffer = resources.meshletQuantizationBoundsBuffer, .cycle = false},
     }};
-    SDL_GPUComputePass* computePass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, writeBindings.data(), 2U);
+    SDL_GPUComputePass* computePass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, writeBindings.data(), 3U);
     if (computePass == nullptr) {
         return false;
     }
@@ -205,9 +206,10 @@ inline void recordGpuTerrainMeshletIndexedIndirectDraw(
     const GpuTerrainMeshletBufferResources& resources, const world::PlanetSurfaceUniforms& uniforms,
     std::uint32_t indirectCommandSlot, const glm::vec3& observerChartMeters, float bandACutoutRadiusMeters) noexcept {
     SDL_BindGPUGraphicsPipeline(renderPass, pipeline);
-    const std::array<SDL_GPUBuffer*, 2U> vertexBuffers{resources.visibleMeshletIndicesBuffer,
-                                                       resources.meshletVerticesBuffer};
-    SDL_BindGPUVertexStorageBuffers(renderPass, 0U, vertexBuffers.data(), 2U);
+    const std::array<SDL_GPUBuffer*, 3U> vertexBuffers{resources.visibleMeshletIndicesBuffer,
+                                                       resources.meshletVerticesBuffer,
+                                                       resources.meshletQuantizationBoundsBuffer};
+    SDL_BindGPUVertexStorageBuffers(renderPass, 0U, vertexBuffers.data(), 3U);
     const SDL_GPUBufferBinding indexBinding{resources.staticIndexBuffer, 0U};
     SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
     const GpuTerrainMeshletDrawUniforms drawUniforms{

@@ -5,10 +5,12 @@
 
 #ifdef DERIVEAN_DXIL
 ByteAddressBuffer patchVertices : register(t0, space0);
+ByteAddressBuffer patchQuantizationBounds : register(t1, space0);
 ConstantBuffer<PlanetSurfaceUniforms> uniforms : register(b0, space1);
 #else
 [[vk::binding(0, 1)]] ConstantBuffer<PlanetSurfaceUniforms> uniforms;
 [[vk::binding(0, 0)]] StructuredBuffer<GpuTerrainMeshletVertex> patchVertices;
+[[vk::binding(1, 0)]] StructuredBuffer<GpuTerrainMeshletQuantizationBounds> patchQuantizationBounds;
 #endif
 
 struct AdaptiveTerrainVisibilityVertexOutput {
@@ -26,20 +28,33 @@ GpuTerrainMeshletVertex loadPatchVertex(uint linearVertexIndex) {
 #endif
 }
 
+GpuTerrainMeshletQuantizationBounds loadPatchQuantizationBounds(uint leafIndex) {
+#ifdef DERIVEAN_DXIL
+    return patchQuantizationBounds.Load<GpuTerrainMeshletQuantizationBounds>(
+        leafIndex * gpuTerrainMeshletQuantizationBoundsByteStride);
+#else
+    return patchQuantizationBounds[leafIndex];
+#endif
+}
+
 [shader("vertex")]
 AdaptiveTerrainVisibilityVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID,
                                                  uint instanceIdentifier : SV_InstanceID) {
+    const GpuTerrainMeshletQuantizationBounds bounds = loadPatchQuantizationBounds(instanceIdentifier);
+    bool isSkirtVertex = false;
+    const uint storageVertexSlot = resolveTerrainMeshletStorageVertexSlot(vertexIdentifier, isSkirtVertex);
     const GpuTerrainMeshletVertex vertex =
-        loadPatchVertex(instanceIdentifier * gpuTerrainMeshletTotalVertexCount + vertexIdentifier);
+        loadPatchVertex(instanceIdentifier * gpuTerrainMeshletSurfaceVertexCount + storageVertexSlot);
+    const float3 chartPositionMeters = unpackGpuTerrainMeshletChartPosition(vertex, bounds, isSkirtVertex);
 
     float3 unusedOutwardUnit;
     const float3 eyeRelativePointMeters = projectPlanetChartPointToEyeRelativeMeters(
-        uniforms, vertex.chartPositionAndSkirt.xz, vertex.chartPositionAndSkirt.y, unusedOutwardUnit);
+        uniforms, chartPositionMeters.xz, chartPositionMeters.y, unusedOutwardUnit);
 
     AdaptiveTerrainVisibilityVertexOutput output;
     output.clipPosition = mul(uniforms.viewProjection, float4(eyeRelativePointMeters, 1.0));
     output.leafIndex = instanceIdentifier;
-    output.chartPositionMeters = vertex.chartPositionAndSkirt.xyz;
+    output.chartPositionMeters = chartPositionMeters;
     output.observerChartAndBandACutout = float4(0.0, 0.0, 0.0, 0.0);
     return output;
 }

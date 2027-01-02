@@ -13,6 +13,7 @@ namespace derivean::render::visibilityBuffer {
 struct VisibilityChannelBindings {
     std::uint32_t activeChannelMask = 0U;
     SDL_GPUBuffer* gpuTerrainMeshletVertexBuffer = nullptr;
+    SDL_GPUBuffer* gpuTerrainMeshletQuantizationBoundsBuffer = nullptr;
     SDL_GPUBuffer* gpuTerrainMeshletIndexBuffer = nullptr;
     SDL_GPUBuffer* prismaticColumnVertexBuffer = nullptr;
     SDL_GPUBuffer* prismaticColumnIndexBuffer = nullptr;

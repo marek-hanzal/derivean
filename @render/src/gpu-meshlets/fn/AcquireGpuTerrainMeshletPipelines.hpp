@@ -28,7 +28,7 @@ struct GpuTerrainMeshletPipelineSet {
     pipelines.buildMeshletsPipeline = graphicsDevice.acquireCachedComputePipeline({
         .resourcePath = "shader/gpu-meshlets/BuildGpuTerrainMeshlets.comp",
         .readOnlyStorageBufferCount = 1U,
-        .readWriteStorageBufferCount = 2U,
+        .readWriteStorageBufferCount = 3U,
         .uniformBufferCount = 3U,
         .threadCountX = 8U,
         .threadCountY = 8U,
@@ -57,7 +57,7 @@ struct GpuTerrainMeshletPipelineSet {
     constexpr device::ShaderLoadSpecification visibilityVertexSpecification{
         .resourcePath = "shader/gpu-meshlets/GpuTerrainMeshletVisibility.vert",
         .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
-        .storageBufferCount = 2U,
+        .storageBufferCount = 3U,
         .uniformBufferCount = 2U,
     };
     constexpr device::ShaderLoadSpecification visibilityFragmentSpecification{

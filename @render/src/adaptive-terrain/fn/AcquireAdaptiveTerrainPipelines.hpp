@@ -35,7 +35,7 @@ namespace derivean::render::adaptiveTerrain {
     pipelines.buildPatchVerticesPipeline = graphicsDevice.acquireCachedComputePipeline({
         .resourcePath = "shader/adaptive-terrain/BuildAdaptiveTerrainPatchVertices.comp",
         .readOnlyStorageBufferCount = 2U,
-        .readWriteStorageBufferCount = 1U,
+        .readWriteStorageBufferCount = 2U,
         .uniformBufferCount = 2U,
         .threadCountX = 8U,
         .threadCountY = 8U,
@@ -46,7 +46,7 @@ namespace derivean::render::adaptiveTerrain {
     constexpr device::ShaderLoadSpecification visibilityVertexSpecification{
         .resourcePath = "shader/adaptive-terrain/AdaptiveTerrainVisibility.vert",
         .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
-        .storageBufferCount = 1U,
+        .storageBufferCount = 2U,
         .uniformBufferCount = 1U,
     };
     constexpr device::ShaderLoadSpecification visibilityFragmentSpecification{

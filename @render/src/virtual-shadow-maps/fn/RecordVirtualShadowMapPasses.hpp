@@ -23,7 +23,7 @@ struct VirtualShadowPassRecordInputs {
     const world::PlanetSurfaceUniforms* surfaceUniforms = nullptr;
     SDL_GPUBuffer* visibilityDepthBuffer = nullptr;
     SDL_GPUBuffer* adaptiveTerrainPatchVerticesBuffer = nullptr;
-    SDL_GPUBuffer* adaptiveTerrainLeafPatchNodesBuffer = nullptr;
+    SDL_GPUBuffer* adaptiveTerrainPatchQuantizationBoundsBuffer = nullptr;
     SDL_GPUBuffer* adaptiveTerrainQuadtreeCountersBuffer = nullptr;
     SDL_GPUBuffer* adaptiveTerrainStaticPatchIndexBuffer = nullptr;
     bool clearEntirePhysicalAtlasOnce = false;
@@ -34,7 +34,8 @@ struct VirtualShadowPassRecordInputs {
     if (inputs.commandBuffer == nullptr || inputs.pipelines == nullptr || inputs.resources == nullptr ||
         inputs.virtualShadowUniforms == nullptr || inputs.cameraFrameUniforms == nullptr ||
         inputs.surfaceUniforms == nullptr || inputs.visibilityDepthBuffer == nullptr ||
-        inputs.adaptiveTerrainPatchVerticesBuffer == nullptr || inputs.adaptiveTerrainLeafPatchNodesBuffer == nullptr ||
+        inputs.adaptiveTerrainPatchVerticesBuffer == nullptr ||
+        inputs.adaptiveTerrainPatchQuantizationBoundsBuffer == nullptr ||
         inputs.adaptiveTerrainQuadtreeCountersBuffer == nullptr ||
         inputs.adaptiveTerrainStaticPatchIndexBuffer == nullptr) {
         return false;
@@ -141,7 +142,7 @@ struct VirtualShadowPassRecordInputs {
         const std::array<SDL_GPUBuffer*, 4U> readBuffers{{
             resources.dirtyPageWorkListBuffer,
             inputs.adaptiveTerrainPatchVerticesBuffer,
-            inputs.adaptiveTerrainLeafPatchNodesBuffer,
+            inputs.adaptiveTerrainPatchQuantizationBoundsBuffer,
             inputs.adaptiveTerrainQuadtreeCountersBuffer,
         }};
         SDL_BindGPUComputeStorageBuffers(cullPass, 0U, readBuffers.data(), static_cast<Uint32>(readBuffers.size()));
@@ -191,10 +192,11 @@ struct VirtualShadowPassRecordInputs {
                                       virtualShadowClearIndirectDrawByteOffset, 1U);
 
         SDL_BindGPUGraphicsPipeline(shadowRenderPass, pipelines.renderDirtyPagesPipeline);
-        const std::array<SDL_GPUBuffer*, 3U> renderVertexBuffers{{
+        const std::array<SDL_GPUBuffer*, 4U> renderVertexBuffers{{
             inputs.adaptiveTerrainPatchVerticesBuffer,
             resources.dirtyPageWorkListBuffer,
             resources.patchPageDrawPairsBuffer,
+            inputs.adaptiveTerrainPatchQuantizationBoundsBuffer,
         }};
         SDL_BindGPUVertexStorageBuffers(shadowRenderPass, 0U, renderVertexBuffers.data(),
                                         static_cast<Uint32>(renderVertexBuffers.size()));

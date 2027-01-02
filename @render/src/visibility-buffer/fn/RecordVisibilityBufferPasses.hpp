@@ -135,6 +135,7 @@ inline void dispatchActiveVisibilityChannelResolves(
     if ((channelBindings.activeChannelMask &
          visibilityChannelBitMask(VisibilityChannelIdentifier::GpuTerrainMeshlet)) != 0U &&
         channelBindings.gpuTerrainMeshletVertexBuffer != nullptr &&
+        channelBindings.gpuTerrainMeshletQuantizationBoundsBuffer != nullptr &&
         channelBindings.gpuTerrainMeshletIndexBuffer != nullptr &&
         channelBindings.columnContextClipmapBuffer != nullptr && channelBindings.stackRecipesBuffer != nullptr &&
         channelBindings.stratigraphyRecordsBuffer != nullptr && channelBindings.sparseSdfGridUniforms != nullptr) {
@@ -159,13 +160,14 @@ inline void dispatchActiveVisibilityChannelResolves(
         SDL_PushGPUComputeUniformData(commandBuffer, 2U, channelBindings.sparseSdfGridUniforms,
                                       sizeof(terrain::sparseSdf::SparseSdfGridUniforms));
         SDL_PushGPUComputeUniformData(commandBuffer, 3U, &mesoBindings.uniforms, sizeof(mesoBindings.uniforms));
-        const std::array<SDL_GPUBuffer*, 6U> buffers{
+        const std::array<SDL_GPUBuffer*, 7U> buffers{
             resources.visibilityDepthBuffer,
             channelBindings.gpuTerrainMeshletVertexBuffer,
             channelBindings.gpuTerrainMeshletIndexBuffer,
             channelBindings.columnContextClipmapBuffer,
             channelBindings.stackRecipesBuffer,
             channelBindings.stratigraphyRecordsBuffer,
+            channelBindings.gpuTerrainMeshletQuantizationBoundsBuffer,
         };
         dispatchResolveChannel(computePass, pipelines.resolveGpuTerrainMeshletPipeline,
                                resources.visibilityPayloadTexture, buffers, groupCountX, groupCountY);

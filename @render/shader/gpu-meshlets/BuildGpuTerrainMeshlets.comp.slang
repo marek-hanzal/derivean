@@ -1,7 +1,7 @@
 // GPU Compute Band B/C Terrain Meshlet Synthesizer (<= 250 lines, 1 workgroup of 64 threads per meshlet):
-// Synthesizes world-locked curved vertices, Strugar (2009) CDLOD relief-importance geomorphing deltas, exact 2:1 outer
-// edge stitching, cross-meshlet smooth normals, downward watertight perimeter skirts, conservative planet-anchor
-// bounding spheres, and geometric face-normal backface cones from LiveMesoSurfaceTilePool + ColumnContextClipmap.
+// Synthesizes 8-byte quantized world-locked curved vertices, per-meshlet quantization bounds with virtual skirts,
+// exact 2:1 outer edge stitching, cross-meshlet smooth normals, conservative planet-anchor bounding spheres, and
+// geometric face-normal backface cones from LiveMesoSurfaceTilePool + ColumnContextClipmap.
 #include "gpu-meshlets/GpuTerrainMeshletSampling.slang"
 #include "planet-surface/PlanetChartProjectionCommon.slang"
 
@@ -10,6 +10,7 @@ Sampler2DArray mesoElevationDeltaArray : register(t0, space0) : register(s0, spa
 ByteAddressBuffer columnContextClipmap : register(t1, space0);
 RWStructuredBuffer<GpuTerrainMeshletVertex> meshletVertices : register(u0, space1);
 RWStructuredBuffer<GpuTerrainMeshletDescriptor> meshletDescriptors : register(u1, space1);
+RWStructuredBuffer<GpuTerrainMeshletQuantizationBounds> meshletQuantizationBounds : register(u2, space1);
 ConstantBuffer<SparseSdfGridUniforms> gridUniforms : register(b0, space2);
 ConstantBuffer<GpuTerrainMeshletBuildUniforms> buildUniforms : register(b1, space2);
 ConstantBuffer<MesoTilePoolUniforms> mesoTilePoolUniforms : register(b2, space2);
@@ -21,15 +22,17 @@ Sampler2DArray mesoElevationDeltaArray;
 StructuredBuffer<GpuColumnContextCell> columnContextClipmap;
 RWStructuredBuffer<GpuTerrainMeshletVertex> meshletVertices;
 RWStructuredBuffer<GpuTerrainMeshletDescriptor> meshletDescriptors;
+RWStructuredBuffer<GpuTerrainMeshletQuantizationBounds> meshletQuantizationBounds;
 #endif
 
 groupshared float sharedElevations[81];
-groupshared float sharedSlopes[81];
-groupshared float sharedAbsMorphDeltas[81];
 groupshared uint sharedMoltenFlags[81];
 groupshared float3 sharedProjectedPositions[81];
 groupshared float3 sharedQuadFaceNormalFirst[64];
 groupshared float3 sharedQuadFaceNormalSecond[64];
+groupshared GpuTerrainMeshletQuantizationBounds sharedQuantizationBounds;
+groupshared float2 sharedElevationBoundsMeters;
+groupshared uint sharedAnyMoltenFlag;
 
 [numthreads(8, 8, 1)]
 [shader("compute")]
@@ -49,15 +52,14 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
 
     const GpuTerrainMeshletRingConfiguration ringConfiguration = buildUniforms.rings[ringIndex];
     const float meshletEdgeMeters = ringConfiguration.originChartEdgeAndFirstMeshlet.z;
-    const float vertexSpacingMeters = meshletEdgeMeters * (1.0 / float(gpuTerrainMeshletQuadsPerSide));
-    const float ringHalfExtentMeters = meshletEdgeMeters * float(gpuTerrainMeshletRingGridSide / 2u);
-    // Ring 0 (+-160 m, min outer 150 m) morphs outside Band A (143..148.5 m); Rings 1..13 morph over [0.65..0.85]*R.
-    const float ringMorphEndMeters = (ringIndex == 0u) ? 148.5 : (ringHalfExtentMeters * 0.85);
+    const float inverseQuadsPerSide = 1.0 / float(gpuTerrainMeshletQuadsPerSide);
+    const float vertexSpacingMeters = meshletEdgeMeters * inverseQuadsPerSide;
     const float meshletWestMeters =
         ringConfiguration.originChartEdgeAndFirstMeshlet.x + float(localMeshletX) * meshletEdgeMeters;
     const float meshletNorthMeters =
         ringConfiguration.originChartEdgeAndFirstMeshlet.y + float(localMeshletZ) * meshletEdgeMeters;
     const float planetRadiusMeters = max(buildUniforms.planetRadiusAndReserved.x, 1.0);
+    const float skirtDropMeters = clamp(meshletEdgeMeters * 0.065, 0.75, 450.0);
 
     const bool hasOuterRing = (ringIndex + 1u) < buildUniforms.dirtyRingMaskAndCounts.z;
     const bool stitchWest = hasOuterRing && (localMeshletX == 0u);
@@ -72,12 +74,11 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         const uint southIndex = vertexSlot / gpuTerrainMeshletGridPointsPerSide;
         const float2 chartPositionMeters = float2(meshletWestMeters + float(eastIndex) * vertexSpacingMeters,
                                                   meshletNorthMeters + float(southIndex) * vertexSpacingMeters);
-        float slope = 0.0;
+        float unusedSlope = 0.0;
         uint moltenFlag = 0u;
         sharedElevations[vertexSlot] = sampleTerrainMeshletSolidElevationMeters(
             columnContextClipmap, gridUniforms, mesoElevationDeltaArray, mesoTilePoolUniforms, chartPositionMeters,
-            vertexSpacingMeters, slope, moltenFlag);
-        sharedSlopes[vertexSlot] = slope;
+            vertexSpacingMeters, unusedSlope, moltenFlag);
         sharedMoltenFlags[vertexSlot] = moltenFlag;
     }
     GroupMemoryBarrierWithGroupSync();
@@ -101,8 +102,29 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
     }
     GroupMemoryBarrierWithGroupSync();
 
-    // Pass 3: Compute cross-meshlet normals, CDLOD relief-importance morph range, and write all 81 surface vertices.
-    const uint baseVertexOffset = meshletIndex * gpuTerrainMeshletTotalVertexCount;
+    // Pass 3a: Compute exact surface elevation bounds for full-range uint16 quantization & write bounds header.
+    if (linearThread == 0u) {
+        float minimumElevation = sharedElevations[0];
+        float maximumElevation = sharedElevations[0];
+        uint anyMolten = 0u;
+        for (uint slot = 0u; slot < gpuTerrainMeshletSurfaceVertexCount; ++slot) {
+            minimumElevation = min(minimumElevation, sharedElevations[slot]);
+            maximumElevation = max(maximumElevation, sharedElevations[slot]);
+            anyMolten |= sharedMoltenFlags[slot];
+        }
+        const GpuTerrainMeshletQuantizationBounds bounds = buildGpuTerrainMeshletQuantizationBounds(
+            meshletWestMeters, meshletNorthMeters, meshletEdgeMeters, minimumElevation, maximumElevation,
+            skirtDropMeters, ringIndex);
+        sharedQuantizationBounds = bounds;
+        sharedElevationBoundsMeters = float2(minimumElevation, maximumElevation);
+        sharedAnyMoltenFlag = anyMolten;
+        meshletQuantizationBounds[meshletIndex] = bounds;
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    // Pass 3b: Compute cross-meshlet smooth normals and write all 81 compact 8-byte quantized surface vertices.
+    const GpuTerrainMeshletQuantizationBounds meshletBounds = sharedQuantizationBounds;
+    const uint baseVertexOffset = meshletIndex * gpuTerrainMeshletSurfaceVertexCount;
     for (uint vertexSlot = linearThread; vertexSlot < gpuTerrainMeshletSurfaceVertexCount; vertexSlot += 64u) {
         const uint eastIndex = vertexSlot % gpuTerrainMeshletGridPointsPerSide;
         const uint southIndex = vertexSlot / gpuTerrainMeshletGridPointsPerSide;
@@ -137,39 +159,19 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
                                   float2(eastMeters, southMeters + vertexSpacingMeters), vertexSpacingMeters,
                                   unusedSlope, unusedMolten);
 
-        const float diagonalNorthEast =
-            (eastIndex < 8u && southIndex > 0u) ? sharedElevations[(southIndex - 1u) * 9u + (eastIndex + 1u)]
-                                                : centerElevation;
-        const float diagonalSouthWest =
-            (eastIndex > 0u && southIndex < 8u) ? sharedElevations[(southIndex + 1u) * 9u + (eastIndex - 1u)]
-                                                : centerElevation;
-
         const float3 chartNormalUnit =
             normalize(float3(heightWest - heightEast, 2.0 * vertexSpacingMeters, heightNorth - heightSouth));
-        const float resolvedSlope = max(sharedSlopes[vertexSlot],
-                                        length(float2(heightEast - heightWest, heightSouth - heightNorth)) /
-                                            max(2.0 * vertexSpacingMeters, 1.0e-3));
-        const float coarseElevationDeltaMeters = computeCoarseParentElevationDeltaMeters(
-            centerElevation, eastIndex, southIndex, hasOuterRing, heightWest, heightEast,
-            heightNorth, heightSouth, diagonalNorthEast, diagonalSouthWest);
-        const float morphStartMeters = clamp(
-            computeTerrainMeshletCdlodMorphStartMeters(
-                ringHalfExtentMeters, coarseElevationDeltaMeters, sharedSlopes[vertexSlot], vertexSpacingMeters),
-            (ringIndex == 0u) ? 143.0 : 0.0, (ringIndex == 0u) ? 146.5 : ringMorphEndMeters);
-        sharedAbsMorphDeltas[vertexSlot] = abs(coarseElevationDeltaMeters);
-
         float3 unusedOutwardUnit;
         sharedProjectedPositions[vertexSlot] = projectPlanetChartPointToAnchorMeters(
             planetRadiusMeters, float2(eastMeters, southMeters), centerElevation, unusedOutwardUnit);
 
-        const GpuTerrainMeshletVertex vertex = packGpuTerrainMeshletVertex(
-            float4(eastMeters, centerElevation, southMeters, 0.0), chartNormalUnit, resolvedSlope,
-            coarseElevationDeltaMeters, morphStartMeters, ringMorphEndMeters, ringIndex);
-        meshletVertices[baseVertexOffset + vertexSlot] = vertex;
+        meshletVertices[baseVertexOffset + vertexSlot] = packGpuTerrainMeshletVertexNormalized(
+            float(eastIndex) * inverseQuadsPerSide, float(southIndex) * inverseQuadsPerSide, centerElevation,
+            chartNormalUnit, meshletBounds);
     }
-    AllMemoryBarrierWithGroupSync();
+    GroupMemoryBarrierWithGroupSync();
 
-    // Pass 4a: Compute exact geometric face normals for all 128 rendered surface triangles.
+    // Pass 4: Compute exact geometric face normals for all 128 rendered surface triangles.
     {
         const uint vertex00 = groupThreadIdentifier.y * gpuTerrainMeshletGridPointsPerSide + groupThreadIdentifier.x;
         const float3 position00 = sharedProjectedPositions[vertex00];
@@ -185,34 +187,16 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         sharedQuadFaceNormalSecond[linearThread] =
             lengthSecond > 1.0e-6 ? (faceNormalSecond / lengthSecond) : float3(0.0, 0.0, 0.0);
     }
-
-    // Pass 4b: Write 32 watertight downward perimeter skirt vertices (preserving top vertex morph delta & range).
-    const float skirtDropMeters = clamp(meshletEdgeMeters * 0.065, 0.75, 450.0);
-    if (linearThread < gpuTerrainMeshletSkirtVertexCount) {
-        const uint topVertexSlot = resolveTerrainMeshletSkirtTopVertex(linearThread);
-        GpuTerrainMeshletVertex skirtVertex = meshletVertices[baseVertexOffset + topVertexSlot];
-        skirtVertex.chartPositionAndSkirt.y -= skirtDropMeters;
-        skirtVertex.chartPositionAndSkirt.w = skirtDropMeters;
-        meshletVertices[baseVertexOffset + gpuTerrainMeshletSurfaceVertexCount + linearThread] = skirtVertex;
-    }
     GroupMemoryBarrierWithGroupSync();
 
-    // Pass 5: Thread 0 computes conservative bounding sphere (+ CDLOD morph margin) and backface normal cone.
+    // Pass 5: Thread 0 computes conservative bounding sphere and backface normal cone.
     if (linearThread == 0u) {
         float3 minimumProjected = sharedProjectedPositions[0];
         float3 maximumProjected = sharedProjectedPositions[0];
-        float minimumElevation = sharedElevations[0];
-        float maximumElevation = sharedElevations[0];
-        float maximumAbsMorphDelta = 0.0;
-        uint anyMolten = 0u;
-        for (uint slot = 0u; slot < gpuTerrainMeshletSurfaceVertexCount; ++slot) {
+        for (uint slot = 1u; slot < gpuTerrainMeshletSurfaceVertexCount; ++slot) {
             const float3 position = sharedProjectedPositions[slot];
             minimumProjected = min(minimumProjected, position);
             maximumProjected = max(maximumProjected, position);
-            minimumElevation = min(minimumElevation, sharedElevations[slot]);
-            maximumElevation = max(maximumElevation, sharedElevations[slot]);
-            maximumAbsMorphDelta = max(maximumAbsMorphDelta, sharedAbsMorphDeltas[slot]);
-            anyMolten |= sharedMoltenFlags[slot];
         }
         float3 normalSum = float3(0.0, 0.0, 0.0);
         uint validTriangleCount = 0u;
@@ -237,12 +221,15 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         for (uint quadIndex = 0u; quadIndex < 64u; ++quadIndex) {
             const float3 firstNormal = sharedQuadFaceNormalFirst[quadIndex];
             const float3 secondNormal = sharedQuadFaceNormalSecond[quadIndex];
-            minimumNormalDot = min(minimumNormalDot, dot(firstNormal, firstNormal) > 0.5 ? dot(firstNormal, coneAxisUnit) : 1.0);
-            minimumNormalDot = min(minimumNormalDot, dot(secondNormal, secondNormal) > 0.5 ? dot(secondNormal, coneAxisUnit) : 1.0);
+            minimumNormalDot =
+                min(minimumNormalDot, dot(firstNormal, firstNormal) > 0.5 ? dot(firstNormal, coneAxisUnit) : 1.0);
+            minimumNormalDot =
+                min(minimumNormalDot, dot(secondNormal, secondNormal) > 0.5 ? dot(secondNormal, coneAxisUnit) : 1.0);
         }
         meshletDescriptors[meshletIndex] = buildTerrainMeshletDescriptor(
-            sphereCenter, maximumRadiusSquared, normalSum, validTriangleCount, minimumNormalDot, minimumElevation,
-            maximumElevation, maximumAbsMorphDelta, skirtDropMeters, meshletWestMeters, meshletNorthMeters,
-            meshletEdgeMeters, ringIndex, anyMolten, stitchWest, stitchEast, stitchNorth, stitchSouth);
+            sphereCenter, maximumRadiusSquared, normalSum, validTriangleCount, minimumNormalDot,
+            sharedElevationBoundsMeters.x, sharedElevationBoundsMeters.y, skirtDropMeters, meshletWestMeters,
+            meshletNorthMeters, meshletEdgeMeters, ringIndex, sharedAnyMoltenFlag, stitchWest, stitchEast, stitchNorth,
+            stitchSouth);
     }
 }

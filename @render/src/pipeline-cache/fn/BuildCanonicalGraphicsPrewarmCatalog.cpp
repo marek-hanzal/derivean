@@ -43,7 +43,7 @@ void appendSurfaceVisibilityRasterTasks(std::vector<PipelinePrewarmTask>& tasksO
                          constexpr device::ShaderLoadSpecification vertexSpecification{
                              .resourcePath = "shader/adaptive-terrain/AdaptiveTerrainVisibility.vert",
                              .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
-                             .storageBufferCount = 1U,
+                             .storageBufferCount = 2U,
                              .uniformBufferCount = 1U,
                          };
                          constexpr device::ShaderLoadSpecification fragmentSpecification{
@@ -59,7 +59,7 @@ void appendSurfaceVisibilityRasterTasks(std::vector<PipelinePrewarmTask>& tasksO
                      [](const device::GraphicsDevice& graphicsDevice) {
                          return visibilityBuffer::acquireVisibilityRasterPipeline(
                                     graphicsDevice, "gpu-terrain-meshlet-visibility",
-                                    "shader/gpu-meshlets/GpuTerrainMeshletVisibility.vert", 2U, 2U,
+                                    "shader/gpu-meshlets/GpuTerrainMeshletVisibility.vert", 3U, 2U,
                                     "shader/gpu-meshlets/GpuTerrainMeshletVisibility.frag",
                                     SDL_GPU_CULLMODE_BACK) != nullptr;
                      });
@@ -67,7 +67,7 @@ void appendSurfaceVisibilityRasterTasks(std::vector<PipelinePrewarmTask>& tasksO
                      [](const device::GraphicsDevice& graphicsDevice) {
                          return visibilityBuffer::acquireVisibilityRasterPipeline(
                                     graphicsDevice, "gpu-terrain-meshlet-visibility-no-cutout",
-                                    "shader/gpu-meshlets/GpuTerrainMeshletVisibility.vert", 2U, 2U,
+                                    "shader/gpu-meshlets/GpuTerrainMeshletVisibility.vert", 3U, 2U,
                                     "shader/gpu-meshlets/GpuTerrainMeshletVisibilityNoCutout.frag",
                                     SDL_GPU_CULLMODE_BACK) != nullptr;
                      });
@@ -146,7 +146,7 @@ void appendDeferredAndVirtualShadowTasks(SDL_GPUTextureFormat swapchainFormat,
                          constexpr device::ShaderLoadSpecification vertexSpecification{
                              .resourcePath = "shader/virtual-shadow-maps/RenderVirtualShadowPage.vert",
                              .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
-                             .storageBufferCount = 3U,
+                             .storageBufferCount = 4U,
                              .uniformBufferCount = 2U,
                          };
                          constexpr device::ShaderLoadSpecification fragmentSpecification{

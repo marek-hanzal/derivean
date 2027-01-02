@@ -3,6 +3,8 @@
 #include "AdaptiveTerrainReadbackSnapshot.hpp"
 #include "gpu-meshlets/constant/GpuTerrainMeshletConstants.hpp"
 #include "gpu-meshlets/fn/BuildStaticMeshletIndexTable.hpp"
+#include "gpu-meshlets/fn/QuantizeGpuTerrainMeshletVertex.hpp"
+#include "gpu-meshlets/schema/GpuTerrainMeshletQuantizationBounds.hpp"
 #include "gpu-meshlets/schema/GpuTerrainMeshletVertex.hpp"
 #include "surface-player-collision/schema/LocalSignedDistanceCollisionField.hpp"
 
@@ -11,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <glm/vec2.hpp>
+#include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 #include <vector>
 
@@ -29,17 +32,17 @@ struct AdaptiveTerrainTriangleCollisionParityMetrics {
     bool allVerticesFinite = false;
 };
 
-[[nodiscard]] inline bool interpolateAdaptiveTriangleElevationMeters(
-    const render::gpuMeshlets::GpuTerrainMeshletVertex& vertex0,
-    const render::gpuMeshlets::GpuTerrainMeshletVertex& vertex1,
-    const render::gpuMeshlets::GpuTerrainMeshletVertex& vertex2, double probeEastMeters, double probeSouthMeters,
-    double& elevationMetersOut) noexcept {
-    const double east0 = static_cast<double>(vertex0.chartPositionAndSkirt.x);
-    const double south0 = static_cast<double>(vertex0.chartPositionAndSkirt.z);
-    const double east1 = static_cast<double>(vertex1.chartPositionAndSkirt.x);
-    const double south1 = static_cast<double>(vertex1.chartPositionAndSkirt.z);
-    const double east2 = static_cast<double>(vertex2.chartPositionAndSkirt.x);
-    const double south2 = static_cast<double>(vertex2.chartPositionAndSkirt.z);
+[[nodiscard]] inline bool interpolateAdaptiveTriangleElevationMeters(const glm::vec3& position0,
+                                                                     const glm::vec3& position1,
+                                                                     const glm::vec3& position2, double probeEastMeters,
+                                                                     double probeSouthMeters,
+                                                                     double& elevationMetersOut) noexcept {
+    const double east0 = static_cast<double>(position0.x);
+    const double south0 = static_cast<double>(position0.z);
+    const double east1 = static_cast<double>(position1.x);
+    const double south1 = static_cast<double>(position1.z);
+    const double east2 = static_cast<double>(position2.x);
+    const double south2 = static_cast<double>(position2.z);
     const double denominator = (south1 - south2) * (east0 - east2) + (east2 - east1) * (south0 - south2);
     if (std::abs(denominator) < 1.0e-9) {
         return false;
@@ -53,9 +56,8 @@ struct AdaptiveTerrainTriangleCollisionParityMetrics {
     if (weight0 < boundaryEpsilon || weight1 < boundaryEpsilon || weight2 < boundaryEpsilon) {
         return false;
     }
-    elevationMetersOut = weight0 * static_cast<double>(vertex0.chartPositionAndSkirt.y) +
-                         weight1 * static_cast<double>(vertex1.chartPositionAndSkirt.y) +
-                         weight2 * static_cast<double>(vertex2.chartPositionAndSkirt.y);
+    elevationMetersOut = weight0 * static_cast<double>(position0.y) + weight1 * static_cast<double>(position1.y) +
+                         weight2 * static_cast<double>(position2.y);
     return std::isfinite(elevationMetersOut);
 }
 
@@ -102,7 +104,9 @@ struct AdaptiveTerrainTriangleCollisionParityMetrics {
     const AdaptiveTerrainReadbackSnapshot snapshot =
         downloadAdaptiveTerrainQuadtreeSnapshot(graphicsDevice, adaptiveRenderer);
     SDL_GPUBuffer* patchVerticesBuffer = adaptiveRenderer.activePatchVerticesBuffer();
-    if (!snapshot.valid || patchVerticesBuffer == nullptr || !collisionField.isReady()) {
+    SDL_GPUBuffer* patchBoundsBuffer = adaptiveRenderer.activePatchQuantizationBoundsBuffer();
+    if (!snapshot.valid || patchVerticesBuffer == nullptr || patchBoundsBuffer == nullptr ||
+        !collisionField.isReady()) {
         return metrics;
     }
     metrics.activeLeafCount = snapshot.activeLeafCount;
@@ -136,24 +140,43 @@ struct AdaptiveTerrainTriangleCollisionParityMetrics {
         return metrics;
     }
 
-    constexpr std::uint32_t verticesPerPatch = render::gpuMeshlets::gpuTerrainMeshletTotalVertexCount;
+    constexpr std::uint32_t surfaceVerticesPerPatch = render::gpuMeshlets::gpuTerrainMeshletSurfaceVertexCount;
     constexpr std::uint32_t patchVertexBytes =
-        verticesPerPatch * static_cast<std::uint32_t>(sizeof(render::gpuMeshlets::GpuTerrainMeshletVertex));
+        surfaceVerticesPerPatch * static_cast<std::uint32_t>(sizeof(render::gpuMeshlets::GpuTerrainMeshletVertex));
+    constexpr std::uint32_t boundsByteSize =
+        static_cast<std::uint32_t>(sizeof(render::gpuMeshlets::GpuTerrainMeshletQuantizationBounds));
     std::vector<render::gpuMeshlets::GpuTerrainMeshletVertex> overlappingVertices(
-        static_cast<std::size_t>(overlappingLeafIndices.size()) * verticesPerPatch);
+        static_cast<std::size_t>(overlappingLeafIndices.size()) * surfaceVerticesPerPatch);
+    std::vector<render::gpuMeshlets::GpuTerrainMeshletQuantizationBounds> overlappingBounds(
+        overlappingLeafIndices.size());
     metrics.allVerticesFinite = true;
     for (std::size_t overlapSlot = 0U; overlapSlot < overlappingLeafIndices.size(); ++overlapSlot) {
-        const std::uint32_t byteOffset = overlappingLeafIndices[overlapSlot] * patchVertexBytes;
-        auto* destination = overlappingVertices.data() + overlapSlot * verticesPerPatch;
-        if (!downloadAdaptiveTerrainBufferRange(graphicsDevice.deviceHandle(), patchVerticesBuffer, byteOffset,
-                                                patchVertexBytes, destination)) {
+        const std::uint32_t leafIndex = overlappingLeafIndices[overlapSlot];
+        auto* destinationVertices = overlappingVertices.data() + overlapSlot * surfaceVerticesPerPatch;
+        if (!downloadAdaptiveTerrainBufferRange(graphicsDevice.deviceHandle(), patchVerticesBuffer,
+                                                leafIndex * patchVertexBytes, patchVertexBytes, destinationVertices) ||
+            !downloadAdaptiveTerrainBufferRange(graphicsDevice.deviceHandle(), patchBoundsBuffer,
+                                                leafIndex * boundsByteSize, boundsByteSize,
+                                                &overlappingBounds[overlapSlot])) {
             metrics.allVerticesFinite = false;
             return metrics;
         }
-        for (std::uint32_t vertexIndex = 0U; vertexIndex < verticesPerPatch; ++vertexIndex) {
-            const glm::vec4& point = destination[vertexIndex].chartPositionAndSkirt;
+        const auto& bounds = overlappingBounds[overlapSlot];
+        if (!std::isfinite(bounds.originAndHorizontalEdgeMeters.x) ||
+            !std::isfinite(bounds.originAndHorizontalEdgeMeters.y) ||
+            !std::isfinite(bounds.originAndHorizontalEdgeMeters.z) ||
+            !std::isfinite(bounds.originAndHorizontalEdgeMeters.w) ||
+            !std::isfinite(bounds.elevationSpanSkirtAndMetadata.x) ||
+            !std::isfinite(bounds.elevationSpanSkirtAndMetadata.y)) {
+            metrics.allVerticesFinite = false;
+        }
+        for (std::uint32_t vertexIndex = 0U; vertexIndex < surfaceVerticesPerPatch; ++vertexIndex) {
+            const glm::vec3 point = render::gpuMeshlets::unpackGpuTerrainMeshletChartPosition(
+                destinationVertices[vertexIndex], bounds, false);
+            const glm::vec3 normal =
+                render::gpuMeshlets::unpackGpuTerrainMeshletChartNormal(destinationVertices[vertexIndex]);
             if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z) ||
-                !std::isfinite(point.w)) {
+                !std::isfinite(normal.x) || !std::isfinite(normal.y) || !std::isfinite(normal.z)) {
                 metrics.allVerticesFinite = false;
             }
         }
@@ -173,16 +196,23 @@ struct AdaptiveTerrainTriangleCollisionParityMetrics {
             bool hitTriangle = false;
             for (std::size_t overlapSlot = 0U; overlapSlot < overlappingLeafIndices.size() && !hitTriangle;
                  ++overlapSlot) {
-                const auto* patchVertices = overlappingVertices.data() + overlapSlot * verticesPerPatch;
+                const auto* patchVertices = overlappingVertices.data() + overlapSlot * surfaceVerticesPerPatch;
+                const auto& bounds = overlappingBounds[overlapSlot];
                 for (std::uint32_t indexOffset = 0U; indexOffset < surfaceIndexCount; indexOffset += 3U) {
-                    const auto& vertex0 = patchVertices[indexTable[indexOffset + 0U]];
-                    const auto& vertex1 = patchVertices[indexTable[indexOffset + 1U]];
-                    const auto& vertex2 = patchVertices[indexTable[indexOffset + 2U]];
-                    if (vertex0.chartPositionAndSkirt.w > 0.0f || vertex1.chartPositionAndSkirt.w > 0.0f ||
-                        vertex2.chartPositionAndSkirt.w > 0.0f) {
+                    const std::uint16_t index0 = indexTable[indexOffset + 0U];
+                    const std::uint16_t index1 = indexTable[indexOffset + 1U];
+                    const std::uint16_t index2 = indexTable[indexOffset + 2U];
+                    if (index0 >= surfaceVerticesPerPatch || index1 >= surfaceVerticesPerPatch ||
+                        index2 >= surfaceVerticesPerPatch) {
                         continue;
                     }
-                    if (interpolateAdaptiveTriangleElevationMeters(vertex0, vertex1, vertex2, probeEastMeters,
+                    const glm::vec3 position0 =
+                        render::gpuMeshlets::unpackGpuTerrainMeshletChartPosition(patchVertices[index0], bounds, false);
+                    const glm::vec3 position1 =
+                        render::gpuMeshlets::unpackGpuTerrainMeshletChartPosition(patchVertices[index1], bounds, false);
+                    const glm::vec3 position2 =
+                        render::gpuMeshlets::unpackGpuTerrainMeshletChartPosition(patchVertices[index2], bounds, false);
+                    if (interpolateAdaptiveTriangleElevationMeters(position0, position1, position2, probeEastMeters,
                                                                    probeSouthMeters, triangleElevationMeters)) {
                         hitTriangle = true;
                         break;

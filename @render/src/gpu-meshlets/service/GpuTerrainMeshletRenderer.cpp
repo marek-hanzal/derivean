@@ -211,6 +211,7 @@ void GpuTerrainMeshletRenderer::attachVisibilityChannelBindings(
     channelBindingsInOut.activeChannelMask |=
         visibilityBuffer::visibilityChannelBitMask(visibilityBuffer::VisibilityChannelIdentifier::GpuTerrainMeshlet);
     channelBindingsInOut.gpuTerrainMeshletVertexBuffer = resources_.meshletVerticesBuffer;
+    channelBindingsInOut.gpuTerrainMeshletQuantizationBoundsBuffer = resources_.meshletQuantizationBoundsBuffer;
     channelBindingsInOut.gpuTerrainMeshletIndexBuffer = resources_.staticIndexBuffer;
     channelBindingsInOut.columnContextClipmapBuffer = columnContextClipmapBuffer;
     channelBindingsInOut.stackRecipesBuffer = stackRecipesBuffer;

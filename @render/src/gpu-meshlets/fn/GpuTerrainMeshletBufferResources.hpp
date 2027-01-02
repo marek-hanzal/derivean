@@ -4,6 +4,7 @@
 #include "gpu-meshlets/constant/GpuTerrainMeshletConstants.hpp"
 #include "gpu-meshlets/fn/BuildStaticMeshletIndexTable.hpp"
 #include "gpu-meshlets/schema/GpuTerrainMeshletDescriptor.hpp"
+#include "gpu-meshlets/schema/GpuTerrainMeshletQuantizationBounds.hpp"
 #include "gpu-meshlets/schema/GpuTerrainMeshletVertex.hpp"
 
 #include <SDL3/SDL_gpu.h>
@@ -22,6 +23,7 @@ struct GpuTerrainMeshletBufferResources {
     SDL_GPUBuffer* staticIndexBuffer = nullptr;
     SDL_GPUBuffer* meshletVerticesBuffer = nullptr;
     SDL_GPUBuffer* meshletDescriptorsBuffer = nullptr;
+    SDL_GPUBuffer* meshletQuantizationBoundsBuffer = nullptr;
     SDL_GPUBuffer* visibleMeshletIndicesBuffer = nullptr;
     SDL_GPUBuffer* occludedCandidateBuffer = nullptr;
     SDL_GPUBuffer* passTwoDummySinkBuffer = nullptr;
@@ -63,6 +65,7 @@ inline void releaseGpuTerrainMeshletBufferResources(SDL_GPUDevice* device,
         releaseGpuBufferIfValid(device, resources.staticIndexBuffer);
         releaseGpuBufferIfValid(device, resources.meshletVerticesBuffer);
         releaseGpuBufferIfValid(device, resources.meshletDescriptorsBuffer);
+        releaseGpuBufferIfValid(device, resources.meshletQuantizationBoundsBuffer);
         releaseGpuBufferIfValid(device, resources.visibleMeshletIndicesBuffer);
         releaseGpuBufferIfValid(device, resources.occludedCandidateBuffer);
         releaseGpuBufferIfValid(device, resources.passTwoDummySinkBuffer);
@@ -85,10 +88,12 @@ inline void releaseGpuTerrainMeshletBufferResources(SDL_GPUDevice* device,
 
     constexpr std::uint32_t indexBytes =
         gpuTerrainMeshletTotalIndexCount * static_cast<std::uint32_t>(sizeof(std::uint16_t));
-    constexpr std::uint32_t verticesBytes = gpuTerrainMeshletTotalCount * gpuTerrainMeshletTotalVertexCount *
+    constexpr std::uint32_t verticesBytes = gpuTerrainMeshletTotalCount * gpuTerrainMeshletSurfaceVertexCount *
                                             static_cast<std::uint32_t>(sizeof(GpuTerrainMeshletVertex));
     constexpr std::uint32_t descriptorsBytes =
         gpuTerrainMeshletTotalCount * static_cast<std::uint32_t>(sizeof(GpuTerrainMeshletDescriptor));
+    constexpr std::uint32_t quantizationBoundsBytes =
+        gpuTerrainMeshletTotalCount * static_cast<std::uint32_t>(sizeof(GpuTerrainMeshletQuantizationBounds));
     constexpr std::uint32_t visibleIndicesBytes =
         gpuTerrainIndirectSlotCount * gpuTerrainMeshletTotalCount * static_cast<std::uint32_t>(sizeof(std::uint32_t));
     constexpr std::uint32_t occludedBytes =
@@ -105,6 +110,10 @@ inline void releaseGpuTerrainMeshletBufferResources(SDL_GPUDevice* device,
                      verticesBytes);
     resourcesOut.meshletDescriptorsBuffer = createBuffer(
         SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, descriptorsBytes);
+    resourcesOut.meshletQuantizationBoundsBuffer =
+        createBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ |
+                         SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
+                     quantizationBoundsBytes);
     resourcesOut.visibleMeshletIndicesBuffer = createBuffer(
         SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, visibleIndicesBytes);
     resourcesOut.occludedCandidateBuffer = createBuffer(
@@ -124,17 +133,19 @@ inline void releaseGpuTerrainMeshletBufferResources(SDL_GPUDevice* device,
 
     const bool allAllocated =
         resourcesOut.staticIndexBuffer != nullptr && resourcesOut.meshletVerticesBuffer != nullptr &&
-        resourcesOut.meshletDescriptorsBuffer != nullptr && resourcesOut.visibleMeshletIndicesBuffer != nullptr &&
-        resourcesOut.occludedCandidateBuffer != nullptr && resourcesOut.passTwoDummySinkBuffer != nullptr &&
-        resourcesOut.indirectCommandsBuffer != nullptr && resourcesOut.cullCountersBuffer != nullptr &&
-        resourcesOut.staticIndexTransferBuffer != nullptr && resourcesOut.fallbackHiZTexture != nullptr;
+        resourcesOut.meshletDescriptorsBuffer != nullptr && resourcesOut.meshletQuantizationBoundsBuffer != nullptr &&
+        resourcesOut.visibleMeshletIndicesBuffer != nullptr && resourcesOut.occludedCandidateBuffer != nullptr &&
+        resourcesOut.passTwoDummySinkBuffer != nullptr && resourcesOut.indirectCommandsBuffer != nullptr &&
+        resourcesOut.cullCountersBuffer != nullptr && resourcesOut.staticIndexTransferBuffer != nullptr &&
+        resourcesOut.fallbackHiZTexture != nullptr;
     if (!allAllocated) {
         releaseGpuTerrainMeshletBufferResources(device, resourcesOut);
         return false;
     }
 
     resourcesOut.allocatedGpuBytes = static_cast<std::size_t>(indexBytes) + verticesBytes + descriptorsBytes +
-                                     visibleIndicesBytes + occludedBytes * 2ULL + indirectBytes + countersBytes + 4ULL;
+                                     quantizationBoundsBytes + visibleIndicesBytes + occludedBytes * 2ULL +
+                                     indirectBytes + countersBytes + 4ULL;
     return true;
 }
 

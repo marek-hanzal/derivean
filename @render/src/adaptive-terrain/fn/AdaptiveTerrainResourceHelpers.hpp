@@ -4,6 +4,7 @@
 #include "adaptive-terrain/schema/AdaptiveTerrainResources.hpp"
 #include "gpu-meshlets/constant/GpuTerrainMeshletConstants.hpp"
 #include "gpu-meshlets/fn/BuildStaticMeshletIndexTable.hpp"
+#include "gpu-meshlets/schema/GpuTerrainMeshletQuantizationBounds.hpp"
 #include "gpu-meshlets/schema/GpuTerrainMeshletVertex.hpp"
 
 #include <SDL3/SDL_gpu.h>
@@ -48,6 +49,7 @@ inline void releaseAdaptiveTerrainResources(SDL_GPUDevice* device, AdaptiveTerra
         releaseBufferIfValid(device, slot.indirectDispatchBufferEven);
         releaseBufferIfValid(device, slot.indirectDispatchBufferOdd);
         releaseBufferIfValid(device, slot.patchVerticesBuffer);
+        releaseBufferIfValid(device, slot.patchQuantizationBoundsBuffer);
     }
     releaseBufferIfValid(device, resources.staticPatchIndexBuffer);
     releaseBufferIfValid(device, resources.dummyIndirectDispatchBuffer);
@@ -64,8 +66,11 @@ inline void releaseAdaptiveTerrainResources(SDL_GPUDevice* device, AdaptiveTerra
     const std::uint32_t counterBytes = adaptiveTerrainCounterWordCount * sizeof(std::uint32_t);
     const std::uint32_t indirectDispatchBytes = adaptiveTerrainIndirectDispatchBufferWordCount * sizeof(std::uint32_t);
     const std::uint32_t vertexBytes = adaptiveTerrainMaximumLeafPatches *
-                                      gpuMeshlets::gpuTerrainMeshletTotalVertexCount *
+                                      gpuMeshlets::gpuTerrainMeshletSurfaceVertexCount *
                                       static_cast<std::uint32_t>(sizeof(gpuMeshlets::GpuTerrainMeshletVertex));
+    const std::uint32_t quantizationBoundsBytes =
+        adaptiveTerrainMaximumLeafPatches *
+        static_cast<std::uint32_t>(sizeof(gpuMeshlets::GpuTerrainMeshletQuantizationBounds));
     const std::uint32_t index16Bytes = gpuMeshlets::gpuTerrainMeshletTotalIndexCount * sizeof(std::uint16_t);
 
     const SDL_GPUBufferUsageFlags queueUsage =
@@ -87,6 +92,7 @@ inline void releaseAdaptiveTerrainResources(SDL_GPUDevice* device, AdaptiveTerra
         slot.indirectDispatchBufferEven = createStorageBuffer(device, indirectDispatchUsage, indirectDispatchBytes);
         slot.indirectDispatchBufferOdd = createStorageBuffer(device, indirectDispatchUsage, indirectDispatchBytes);
         slot.patchVerticesBuffer = createStorageBuffer(device, vertexUsage, vertexBytes);
+        slot.patchQuantizationBoundsBuffer = createStorageBuffer(device, vertexUsage, quantizationBoundsBytes);
     }
     resources.staticPatchIndexBuffer =
         createStorageBuffer(device, SDL_GPU_BUFFERUSAGE_INDEX | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, index16Bytes);
@@ -109,7 +115,8 @@ inline void releaseAdaptiveTerrainResources(SDL_GPUDevice* device, AdaptiveTerra
         return false;
     }
     const std::size_t bytesPerSlot = static_cast<std::size_t>(queueBytes) * 2U + decisionBytes + leafBytes +
-                                     counterBytes + static_cast<std::size_t>(indirectDispatchBytes) * 2U + vertexBytes;
+                                     counterBytes + static_cast<std::size_t>(indirectDispatchBytes) * 2U + vertexBytes +
+                                     quantizationBoundsBytes;
     resources.allocatedGpuBytes =
         bytesPerSlot * adaptiveTerrainFrameSlotCount + index16Bytes + indirectDispatchBytes + 4U;
     return true;

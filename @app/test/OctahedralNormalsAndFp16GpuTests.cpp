@@ -34,7 +34,7 @@
 namespace derivean::application::test {
 namespace {
 
-static_assert(sizeof(render::gpuMeshlets::GpuTerrainMeshletVertex) == 32U);
+static_assert(sizeof(render::gpuMeshlets::GpuTerrainMeshletVertex) == 8U);
 static_assert(sizeof(render::gpuMeshlets::GpuTerrainMeshletDescriptor) == 48U);
 static_assert(sizeof(render::gpuFluid::GpuFluidMeshletVertex) == 48U);
 static_assert(sizeof(decltype(render::world::DynamicBoulderAtlasData::packedVertexWords)::value_type) == 16U);

@@ -59,6 +59,11 @@ class AdaptiveTerrainRenderer {
         return readyForCurrentFrame_ ? resources_.frameSlots[activeFrameSlotIndex_].patchVerticesBuffer : nullptr;
     }
 
+    [[nodiscard]] SDL_GPUBuffer* activePatchQuantizationBoundsBuffer() const noexcept {
+        return readyForCurrentFrame_ ? resources_.frameSlots[activeFrameSlotIndex_].patchQuantizationBoundsBuffer
+                                     : nullptr;
+    }
+
     [[nodiscard]] SDL_GPUBuffer* activeQuadtreeCountersBuffer() const noexcept {
         return readyForCurrentFrame_ ? resources_.frameSlots[activeFrameSlotIndex_].quadtreeCountersBuffer : nullptr;
     }

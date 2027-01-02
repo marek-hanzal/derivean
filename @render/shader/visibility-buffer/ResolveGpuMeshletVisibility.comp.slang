@@ -1,6 +1,6 @@
-// Cohesive Analytical Visibility Buffer Channel 1 compute resolve for Adaptive GPU Terrain patches (288 lines; single
-// compute pass unifying CLAY fast path, two-scale clipmap+Meso normals, corner stratigraphy blend, sheer-cliff Horizon
-// 0 stripping, #747 diurnal/seasonal thermal cycle, and VolumeStack surficial mantle projection).
+// Cohesive Analytical Visibility Buffer Channel 1 compute resolve for Adaptive GPU Terrain patches (305 lines; single
+// compute pass unifying 8-byte quantized vertex dequantization, CLAY fast path, two-scale clipmap+Meso normals,
+// corner stratigraphy blend, sheer-cliff Horizon 0 stripping, #747 thermal cycle, and VolumeStack mantle projection).
 #include "gpu-meshlets/GpuTerrainMeshletShared.slang"
 #include "planet-surface/PlanetChartProjectionCommon.slang"
 #include "planet-surface/SurfaceThermalCycleOptics.slang"
@@ -22,6 +22,7 @@ ByteAddressBuffer meshletLocalIndices : register(t7, space0);
 ByteAddressBuffer columnContextClipmap : register(t8, space0);
 ByteAddressBuffer stackRecipes : register(t9, space0);
 ByteAddressBuffer stratigraphyRecords : register(t10, space0);
+ByteAddressBuffer meshletQuantizationBounds : register(t11, space0);
 RWStructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer : register(u0, space1);
 ConstantBuffer<VisibilityCameraFrameUniforms> cameraFrame : register(b0, space2);
 ConstantBuffer<PlanetSurfaceUniforms> surfaceUniforms : register(b1, space2);
@@ -42,6 +43,7 @@ ConstantBuffer<MesoTilePoolUniforms> mesoTilePoolUniforms : register(b3, space2)
 [[vk::binding(8, 0)]] StructuredBuffer<GpuColumnContextCell> columnContextClipmap;
 [[vk::binding(9, 0)]] StructuredBuffer<GpuGeologicalStackRecipe> stackRecipes;
 [[vk::binding(10, 0)]] StructuredBuffer<GpuColumnStratigraphyRecord> stratigraphyRecords;
+[[vk::binding(11, 0)]] StructuredBuffer<GpuTerrainMeshletQuantizationBounds> meshletQuantizationBounds;
 [[vk::binding(0, 1)]] RWStructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer;
 [[vk::binding(4, 0)]] Texture2D<uint2> visibilityPayloadTexture;
 #endif
@@ -59,6 +61,15 @@ GpuTerrainMeshletVertex loadMeshletResolveVertex(uint linearVertexIndex) {
     return meshletVertices.Load<GpuTerrainMeshletVertex>(linearVertexIndex * gpuTerrainMeshletVertexByteStride);
 #else
     return meshletVertices[linearVertexIndex];
+#endif
+}
+
+GpuTerrainMeshletQuantizationBounds loadMeshletResolveQuantizationBounds(uint meshletIndex) {
+#ifdef DERIVEAN_DXIL
+    return meshletQuantizationBounds.Load<GpuTerrainMeshletQuantizationBounds>(
+        meshletIndex * gpuTerrainMeshletQuantizationBoundsByteStride);
+#else
+    return meshletQuantizationBounds[meshletIndex];
 #endif
 }
 
@@ -95,24 +106,30 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const uint localIndex1 = loadMeshletLocalIndex(baseIndex + 1u);
     const uint localIndex2 = loadMeshletLocalIndex(baseIndex + 2u);
 
-    const uint baseVertex = meshletIndex * gpuTerrainMeshletTotalVertexCount;
-    const float2 observerChartEastSouth = gridUniforms.observerChartAndElapsedSeconds.xz;
-    const GpuTerrainMeshletVertex vertex0 = applyTerrainMeshletCdlodGeomorphing(
-        loadMeshletResolveVertex(baseVertex + localIndex0), observerChartEastSouth);
-    const GpuTerrainMeshletVertex vertex1 = applyTerrainMeshletCdlodGeomorphing(
-        loadMeshletResolveVertex(baseVertex + localIndex1), observerChartEastSouth);
-    const GpuTerrainMeshletVertex vertex2 = applyTerrainMeshletCdlodGeomorphing(
-        loadMeshletResolveVertex(baseVertex + localIndex2), observerChartEastSouth);
+    const GpuTerrainMeshletQuantizationBounds meshletBounds = loadMeshletResolveQuantizationBounds(meshletIndex);
+    const uint baseVertex = meshletIndex * gpuTerrainMeshletSurfaceVertexCount;
+    bool isSkirtVertex0 = false;
+    bool isSkirtVertex1 = false;
+    bool isSkirtVertex2 = false;
+    const uint storageSlot0 = resolveTerrainMeshletStorageVertexSlot(localIndex0, isSkirtVertex0);
+    const uint storageSlot1 = resolveTerrainMeshletStorageVertexSlot(localIndex1, isSkirtVertex1);
+    const uint storageSlot2 = resolveTerrainMeshletStorageVertexSlot(localIndex2, isSkirtVertex2);
+    const GpuTerrainMeshletVertex vertex0 = loadMeshletResolveVertex(baseVertex + storageSlot0);
+    const GpuTerrainMeshletVertex vertex1 = loadMeshletResolveVertex(baseVertex + storageSlot1);
+    const GpuTerrainMeshletVertex vertex2 = loadMeshletResolveVertex(baseVertex + storageSlot2);
+    const float3 chartPosition0 = unpackGpuTerrainMeshletChartPosition(vertex0, meshletBounds, isSkirtVertex0);
+    const float3 chartPosition1 = unpackGpuTerrainMeshletChartPosition(vertex1, meshletBounds, isSkirtVertex1);
+    const float3 chartPosition2 = unpackGpuTerrainMeshletChartPosition(vertex2, meshletBounds, isSkirtVertex2);
 
     float3 outward0;
     float3 outward1;
     float3 outward2;
     const float3 eyeRelative0 = projectPlanetChartPointToEyeRelativeMeters(
-        surfaceUniforms, vertex0.chartPositionAndSkirt.xz, vertex0.chartPositionAndSkirt.y, outward0);
+        surfaceUniforms, chartPosition0.xz, chartPosition0.y, outward0);
     const float3 eyeRelative1 = projectPlanetChartPointToEyeRelativeMeters(
-        surfaceUniforms, vertex1.chartPositionAndSkirt.xz, vertex1.chartPositionAndSkirt.y, outward1);
+        surfaceUniforms, chartPosition1.xz, chartPosition1.y, outward1);
     const float3 eyeRelative2 = projectPlanetChartPointToEyeRelativeMeters(
-        surfaceUniforms, vertex2.chartPositionAndSkirt.xz, vertex2.chartPositionAndSkirt.y, outward2);
+        surfaceUniforms, chartPosition2.xz, chartPosition2.y, outward2);
 
     const VisibilityPixelRayFrame rayFrame = computeVisibilityPixelRayFrame(dispatch.pixelCoordinate, cameraFrame);
     const AnalyticalTriangleDifferentials differentials =
@@ -120,9 +137,9 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float3 weights = differentials.barycentricWeights;
 
     const float3 hitChartPointMeters =
-        vertex0.chartPositionAndSkirt.xyz * weights.x +
-        vertex1.chartPositionAndSkirt.xyz * weights.y +
-        vertex2.chartPositionAndSkirt.xyz * weights.z;
+        chartPosition0 * weights.x +
+        chartPosition1 * weights.y +
+        chartPosition2 * weights.z;
     const float3 hitChartNormalRaw =
         unpackGpuTerrainMeshletChartNormal(vertex0) * weights.x +
         unpackGpuTerrainMeshletChartNormal(vertex1) * weights.y +
