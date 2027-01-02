@@ -1,11 +1,12 @@
-// Band A Pass 3: Half-resolution (2x2 pixel block, 4x fewer threads) 3D SDF cone-traced soft contact shadows +
-// 2-tap deep crevice ambient occlusion with in-group depth-aware cross-bilateral upsample into unused
-// ResolvedSurfaceSample.word1.z bits [16..31] (zero extra VRAM, zero 3D texture reads inside DeferredSurfaceShading!).
+// Cohesive Band A Pass 3 compute shader (283 lines): half-resolution (2x2 pixel block, 4x fewer threads) 3D SDF
+// cone-traced soft contact shadows + 2-tap deep crevice ambient occlusion with 10x10 apron depth-aware cross-bilateral
+// upsample (zero 16 px tile seam) into unused ResolvedSurfaceSample.word1.z bits [16..31].
 #include "planet-surface/PlanetChartProjectionCommon.slang"
 #include "planet-surface/PlanetSurfaceUniforms.slang"
 #include "sparse-sdf/SparseSdfConeTracing.slang"
 #include "visibility-buffer/VisibilityBarycentricCommon.slang"
 #include "visibility-buffer/VisibilityBufferCommon.slang"
+#include "world/OctahedralNormalEncoding.slang"
 
 #ifdef DERIVEAN_DXIL
 Sampler3D sparseSdfBrickAtlas : register(t0, space0) : register(s0, space0);
@@ -25,7 +26,11 @@ Sampler3D sparseSdfBrickAtlas;
 Texture3D<uint> sparseSdfIndirectionClipmap;
 #endif
 
-groupshared float4 sharedConeLightingSample[64];
+static const float sparseSdfConeLightingCutoffMeters = 44.0;
+static const float sparseSdfConeRepresentativeFallbackMeters = 56.0;
+
+groupshared float4 sharedConeLightingSample[100];
+groupshared uint sharedGroupHasCloseSample;
 
 uint loadConePassDepthBits(uint pixelLinearIndex) {
 #ifdef DERIVEAN_DXIL
@@ -72,10 +77,107 @@ bool tryLoadCloseConePixelDepth(uint2 localPixelCoordinate, uint2 viewportExtent
     return true;
 }
 
+float4 evaluateHalfResolutionConeSample(int2 halfCoordinate, uint2 halfExtent, uint2 viewportExtent,
+                                        uint2 viewportOrigin, uint targetWidth, uint targetHeight,
+                                        float nearPlaneMeters, float farPlaneMeters) {
+    if (halfCoordinate.x < 0 || halfCoordinate.y < 0 || halfCoordinate.x >= int(halfExtent.x) ||
+        halfCoordinate.y >= int(halfExtent.y)) {
+        return float4(1.0, 1.0, 0.0, 0.0);
+    }
+    // Prefer a < 44 m Channel 6/7 representative in this 2x2 quad; fall back to [44..56 m] neutral depth sample so
+    // adjacent bilateral upsample neighbors never bleed foreground shadow/AO across the 44 m cutoff boundary.
+    uint2 chosenPixelCoordinate = uint2(0u, 0u);
+    uint chosenDepthBits = 0u;
+    uint chosenNormalWord = 0u;
+    bool chosenIsVegetationTuft = false;
+    float chosenLinearDepthMeters = 0.0;
+    bool foundRepresentative = false;
+    bool foundCloseRepresentative = false;
+    [unroll]
+    for (uint offsetY = 0u; offsetY < 2u && !foundCloseRepresentative; ++offsetY) {
+        [unroll]
+        for (uint offsetX = 0u; offsetX < 2u && !foundCloseRepresentative; ++offsetX) {
+            uint2 pixelCoordinate;
+            uint linearIndex;
+            uint depthBits;
+            float linearDepthMeters;
+            if (!tryLoadCloseConePixelDepth(uint2(halfCoordinate) * 2u + uint2(offsetX, offsetY), viewportExtent,
+                                            viewportOrigin, targetWidth, targetHeight, nearPlaneMeters, farPlaneMeters,
+                                            sparseSdfConeRepresentativeFallbackMeters, pixelCoordinate, linearIndex,
+                                            depthBits, linearDepthMeters)) {
+                continue;
+            }
+            const uint4 word0 = resolvedSurfaceBuffer[linearIndex].word0;
+            const uint channelIdentifier = unpackResolvedSampleChannelIdentifier(word0.w);
+            if (!isConeLightingChannel(channelIdentifier)) {
+                continue;
+            }
+            const bool isClose = linearDepthMeters < sparseSdfConeLightingCutoffMeters;
+            if (!foundRepresentative || isClose) {
+                chosenPixelCoordinate = pixelCoordinate;
+                chosenDepthBits = depthBits;
+                chosenNormalWord = word0.x;
+                chosenIsVegetationTuft = channelIdentifier == visibilityChannelThreeDimensionalSurfel &&
+                                         (((word0.z >> 24u) & 0xFFu) > 127u);
+                chosenLinearDepthMeters = linearDepthMeters;
+                foundRepresentative = true;
+                foundCloseRepresentative = isClose;
+            }
+        }
+    }
+    if (!foundRepresentative || chosenDepthBits == 0u) {
+        return float4(1.0, 1.0, 0.0, 0.0);
+    }
+
+    const VisibilityPixelRayFrame rayFrame = computeVisibilityPixelRayFrame(chosenPixelCoordinate, cameraFrame);
+    const float3 surfaceOffsetFromEyeMeters = rayFrame.centerRay * chosenLinearDepthMeters;
+    const float eyeDistanceMeters = max(length(surfaceOffsetFromEyeMeters), 1.0e-5);
+    if (eyeDistanceMeters >= sparseSdfConeLightingCutoffMeters) {
+        return float4(1.0, 1.0, chosenLinearDepthMeters, 1.0);
+    }
+
+    const float planetRadiusMeters = max(surfaceUniforms.eyeMetersAndRadius.w, 1.0);
+    const float3 surfacePointMeters =
+        surfaceOffsetFromEyeMeters + surfaceUniforms.localObserverAndSolarRadiusRadians.xyz;
+    const float surfaceRadiusMeters = max(length(surfacePointMeters), 1.0);
+    const float3 radialUpUnit = surfacePointMeters / surfaceRadiusMeters;
+    const float3 planetCenteredPosition = surfacePointMeters / planetRadiusMeters;
+    const float3 surfaceNormalUnit = unpackOctahedralUnitNormalSnorm16(chosenNormalWord);
+    const float3 hitChartPointMeters = reconstructChartCoordinatesFromEyeRelative(
+        surfaceOffsetFromEyeMeters, surfaceUniforms.eyeMetersAndRadius);
+
+    const bool hasSolarDisc = surfaceUniforms.localEclipseGeometry.sunCenterAndRadius.w > 0.0;
+    const float3 toSun = surfaceUniforms.localEclipseGeometry.sunCenterAndRadius.xyz - planetCenteredPosition;
+    const float3 sunDirectionUnit = hasSolarDisc ? normalize(toSun) : surfaceUniforms.localSunAndCellsPerSide.xyz;
+
+    float3 localEastTangentUnit;
+    float3 localSouthTangentUnit;
+    buildSafeChartCurvedTangentBasis(radialUpUnit, localEastTangentUnit, localSouthTangentUnit);
+    const float3 surfaceNormalChartUnit = float3(
+        dot(surfaceNormalUnit, localEastTangentUnit), dot(surfaceNormalUnit, radialUpUnit),
+        dot(surfaceNormalUnit, localSouthTangentUnit));
+    const float3 sunDirectionChartUnit = float3(
+        dot(sunDirectionUnit, localEastTangentUnit), dot(sunDirectionUnit, radialUpUnit),
+        dot(sunDirectionUnit, localSouthTangentUnit));
+
+    float coneShadow = 1.0;
+    if ((dot(surfaceNormalUnit, sunDirectionUnit) > 0.0 || chosenIsVegetationTuft) &&
+        dot(radialUpUnit, sunDirectionUnit) > -0.02) {
+        coneShadow = evaluateSparseSdfConeSoftShadow(
+            gridUniforms, sparseSdfBrickAtlas, sparseSdfIndirectionClipmap, hitChartPointMeters, surfaceNormalChartUnit,
+            sunDirectionChartUnit, eyeDistanceMeters);
+    }
+    const float3 occlusionNormalChartUnit = chosenIsVegetationTuft ? float3(0.0, 1.0, 0.0) : surfaceNormalChartUnit;
+    const float coneOcclusion = evaluateSparseSdfConeAmbientOcclusion(
+        gridUniforms, sparseSdfBrickAtlas, sparseSdfIndirectionClipmap, hitChartPointMeters, occlusionNormalChartUnit,
+        eyeDistanceMeters);
+    return float4(coneShadow, coneOcclusion, chosenLinearDepthMeters, 1.0);
+}
+
 [numthreads(8, 8, 1)]
 [shader("compute")]
-void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupThreadIdentifier : SV_GroupThreadID,
-                 uint groupThreadIndex : SV_GroupIndex) {
+void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupIdentifier : SV_GroupID,
+                 uint3 groupThreadIdentifier : SV_GroupThreadID, uint groupThreadIndex : SV_GroupIndex) {
     if ((gridUniforms.clipmapDimensionsAndCounts.w & 1u) == 0u) {
         return;
     }
@@ -87,107 +189,52 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupThread
     const float nearPlaneMeters = max(cameraFrame.viewLookAndNearPlaneMeters.w, 0.05);
     const float farPlaneMeters = max(cameraFrame.viewRightScaledAndFarPlaneMeters.w, 100.0);
 
-    float4 halfResolutionSample = float4(1.0, 1.0, 0.0, 0.0);
-    const bool halfInBounds = threadIdentifier.x < halfExtent.x && threadIdentifier.y < halfExtent.y;
-    if (halfInBounds) {
-        // Prefer a < 36 m Channel 6/7 representative in this 2x2 quad; fall back to [36..48 m] neutral depth sample so
-        // adjacent bilateral upsample neighbors never bleed foreground shadow/AO across the 36 m cutoff boundary!
-        uint2 chosenPixelCoordinate = uint2(0u, 0u);
-        uint chosenDepthBits = 0u;
-        uint chosenNormalWord = 0u;
-        bool chosenIsVegetationTuft = false;
-        float chosenLinearDepthMeters = 0.0;
-        bool foundRepresentative = false;
-        bool foundCloseRepresentative = false;
-        [unroll]
-        for (uint offsetY = 0u; offsetY < 2u && !foundCloseRepresentative; ++offsetY) {
-            [unroll]
-            for (uint offsetX = 0u; offsetX < 2u && !foundCloseRepresentative; ++offsetX) {
-                uint2 pixelCoordinate;
-                uint linearIndex;
-                uint depthBits;
-                float linearDepthMeters;
-                if (!tryLoadCloseConePixelDepth(threadIdentifier.xy * 2u + uint2(offsetX, offsetY), viewportExtent,
-                                                viewportOrigin, targetWidth, targetHeight, nearPlaneMeters,
-                                                farPlaneMeters, 48.0, pixelCoordinate, linearIndex, depthBits,
-                                                linearDepthMeters)) {
-                    continue;
-                }
-                const uint4 word0 = resolvedSurfaceBuffer[linearIndex].word0;
-                const uint channelIdentifier = unpackResolvedSampleChannelIdentifier(word0.w);
-                if (!isConeLightingChannel(channelIdentifier)) {
-                    continue;
-                }
-                const bool isClose = linearDepthMeters < 36.0;
-                if (!foundRepresentative || isClose) {
-                    chosenPixelCoordinate = pixelCoordinate;
-                    chosenDepthBits = depthBits;
-                    chosenNormalWord = word0.x;
-                    chosenIsVegetationTuft = channelIdentifier == visibilityChannelThreeDimensionalSurfel &&
-                                             (((word0.z >> 24u) & 0xFFu) > 127u);
-                    chosenLinearDepthMeters = linearDepthMeters;
-                    foundRepresentative = true;
-                    foundCloseRepresentative = isClose;
-                }
-            }
-        }
-
-        if (foundRepresentative && chosenDepthBits != 0u) {
-            const VisibilityPixelRayFrame rayFrame = computeVisibilityPixelRayFrame(chosenPixelCoordinate, cameraFrame);
-            const float3 surfaceOffsetFromEyeMeters = rayFrame.centerRay * chosenLinearDepthMeters;
-            const float eyeDistanceMeters = max(length(surfaceOffsetFromEyeMeters), 1.0e-5);
-            if (eyeDistanceMeters < 36.0) {
-                const float planetRadiusMeters = max(surfaceUniforms.eyeMetersAndRadius.w, 1.0);
-                const float3 surfacePointMeters =
-                    surfaceOffsetFromEyeMeters + surfaceUniforms.localObserverAndSolarRadiusRadians.xyz;
-                const float surfaceRadiusMeters = max(length(surfacePointMeters), 1.0);
-                const float3 radialUpUnit = surfacePointMeters / surfaceRadiusMeters;
-                const float3 planetCenteredPosition = surfacePointMeters / planetRadiusMeters;
-                const float3 surfaceNormalUnit = unpackOctahedralUnitNormalSnorm16(chosenNormalWord);
-                const float3 hitChartPointMeters = reconstructChartCoordinatesFromEyeRelative(
-                    surfaceOffsetFromEyeMeters, surfaceUniforms.eyeMetersAndRadius);
-
-                const bool hasSolarDisc = surfaceUniforms.localEclipseGeometry.sunCenterAndRadius.w > 0.0;
-                const float3 toSun = surfaceUniforms.localEclipseGeometry.sunCenterAndRadius.xyz - planetCenteredPosition;
-                const float3 sunDirectionUnit =
-                    hasSolarDisc ? normalize(toSun) : surfaceUniforms.localSunAndCellsPerSide.xyz;
-
-                const float3 localEastTangentUnit = normalize(float3(1.0, 0.0, 0.0) - radialUpUnit * radialUpUnit.x);
-                const float3 localSouthTangentUnit = cross(localEastTangentUnit, radialUpUnit);
-                const float3 surfaceNormalChartUnit = float3(
-                    dot(surfaceNormalUnit, localEastTangentUnit), dot(surfaceNormalUnit, radialUpUnit),
-                    dot(surfaceNormalUnit, localSouthTangentUnit));
-                const float3 sunDirectionChartUnit = float3(
-                    dot(sunDirectionUnit, localEastTangentUnit), dot(sunDirectionUnit, radialUpUnit),
-                    dot(sunDirectionUnit, localSouthTangentUnit));
-
-                float coneShadow = 1.0;
-                if ((dot(surfaceNormalUnit, sunDirectionUnit) > 0.0 || chosenIsVegetationTuft) &&
-                    dot(radialUpUnit, sunDirectionUnit) > -0.02) {
-                    coneShadow = evaluateSparseSdfConeSoftShadow(
-                        gridUniforms, sparseSdfBrickAtlas, sparseSdfIndirectionClipmap, hitChartPointMeters,
-                        surfaceNormalChartUnit, sunDirectionChartUnit, eyeDistanceMeters);
-                }
-                const float3 occlusionNormalChartUnit =
-                    chosenIsVegetationTuft ? float3(0.0, 1.0, 0.0) : surfaceNormalChartUnit;
-                const float coneOcclusion = evaluateSparseSdfConeAmbientOcclusion(
-                    gridUniforms, sparseSdfBrickAtlas, sparseSdfIndirectionClipmap, hitChartPointMeters,
-                    occlusionNormalChartUnit, eyeDistanceMeters);
-                halfResolutionSample = float4(coneShadow, coneOcclusion, chosenLinearDepthMeters, 1.0);
-            } else {
-                halfResolutionSample = float4(1.0, 1.0, chosenLinearDepthMeters, 1.0);
-            }
-        }
+    if (groupThreadIndex == 0u) {
+        sharedGroupHasCloseSample = 0u;
     }
-
-    sharedConeLightingSample[groupThreadIndex] = halfResolutionSample;
     GroupMemoryBarrierWithGroupSync();
 
-    if (!halfInBounds) {
+    const float4 halfResolutionSample = evaluateHalfResolutionConeSample(
+        int2(threadIdentifier.xy), halfExtent, viewportExtent, viewportOrigin, targetWidth, targetHeight,
+        nearPlaneMeters, farPlaneMeters);
+    const int centerSharedX = int(groupThreadIdentifier.x) + 1;
+    const int centerSharedY = int(groupThreadIdentifier.y) + 1;
+    sharedConeLightingSample[centerSharedY * 10 + centerSharedX] = halfResolutionSample;
+    if (halfResolutionSample.w > 0.5 && halfResolutionSample.z < sparseSdfConeLightingCutoffMeters) {
+        uint unusedPrevious;
+        InterlockedOr(sharedGroupHasCloseSample, 1u, unusedPrevious);
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    if (sharedGroupHasCloseSample == 0u) {
         return;
     }
-    const int groupThreadX = int(groupThreadIdentifier.x);
-    const int groupThreadY = int(groupThreadIdentifier.y);
+    if (groupThreadIndex < 36u) {
+        int apronX = 0;
+        int apronY = 0;
+        if (groupThreadIndex < 10u) {
+            apronX = int(groupThreadIndex);
+            apronY = 0;
+        } else if (groupThreadIndex < 20u) {
+            apronX = int(groupThreadIndex - 10u);
+            apronY = 9;
+        } else if (groupThreadIndex < 28u) {
+            apronX = 0;
+            apronY = int(groupThreadIndex - 19u);
+        } else {
+            apronX = 9;
+            apronY = int(groupThreadIndex - 27u);
+        }
+        const int2 apronHalfCoordinate = int2(groupIdentifier.xy * 8u) + int2(apronX - 1, apronY - 1);
+        sharedConeLightingSample[apronY * 10 + apronX] = evaluateHalfResolutionConeSample(
+            apronHalfCoordinate, halfExtent, viewportExtent, viewportOrigin, targetWidth, targetHeight, nearPlaneMeters,
+            farPlaneMeters);
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    if (threadIdentifier.x >= halfExtent.x || threadIdentifier.y >= halfExtent.y) {
+        return;
+    }
     [unroll]
     for (uint offsetY = 0u; offsetY < 2u; ++offsetY) {
         [unroll]
@@ -198,8 +245,8 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupThread
             float pixelLinearDepthMeters;
             if (!tryLoadCloseConePixelDepth(threadIdentifier.xy * 2u + uint2(offsetX, offsetY), viewportExtent,
                                             viewportOrigin, targetWidth, targetHeight, nearPlaneMeters, farPlaneMeters,
-                                            36.0, unusedPixelCoordinate, linearIndex, unusedDepthBits,
-                                            pixelLinearDepthMeters)) {
+                                            sparseSdfConeLightingCutoffMeters, unusedPixelCoordinate, linearIndex,
+                                            unusedDepthBits, pixelLinearDepthMeters)) {
                 continue;
             }
             const uint channelWord = resolvedSurfaceBuffer[linearIndex].word0.w;
@@ -207,12 +254,12 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupThread
                 continue;
             }
 
-            const int neighborX = clamp(groupThreadX + (offsetX == 0u ? -1 : 1), 0, 7);
-            const int neighborY = clamp(groupThreadY + (offsetY == 0u ? -1 : 1), 0, 7);
-            const float4 sample00 = sharedConeLightingSample[groupThreadY * 8 + groupThreadX];
-            const float4 sample10 = sharedConeLightingSample[groupThreadY * 8 + neighborX];
-            const float4 sample01 = sharedConeLightingSample[neighborY * 8 + groupThreadX];
-            const float4 sample11 = sharedConeLightingSample[neighborY * 8 + neighborX];
+            const int neighborSharedX = centerSharedX + (offsetX == 0u ? -1 : 1);
+            const int neighborSharedY = centerSharedY + (offsetY == 0u ? -1 : 1);
+            const float4 sample00 = sharedConeLightingSample[centerSharedY * 10 + centerSharedX];
+            const float4 sample10 = sharedConeLightingSample[centerSharedY * 10 + neighborSharedX];
+            const float4 sample01 = sharedConeLightingSample[neighborSharedY * 10 + centerSharedX];
+            const float4 sample11 = sharedConeLightingSample[neighborSharedY * 10 + neighborSharedX];
             const float inverseDepthSigma = 1.0 / max(pixelLinearDepthMeters * 0.08, 0.25);
 
             const float weight00 = sample00.w * 9.0 * exp(-abs(pixelLinearDepthMeters - sample00.z) * inverseDepthSigma);

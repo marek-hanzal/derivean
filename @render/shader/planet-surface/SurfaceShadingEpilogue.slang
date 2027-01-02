@@ -149,18 +149,19 @@ float3 applySurfaceAtmosphericAerialPerspective(
                             half(maximumSafeHalfFloatRadiance))));
 }
 
-float3 applyPremultipliedAtmosphericAerialPerspective(
-    float3 premultipliedRadiance, float alpha, float3 viewDirectionUnit, float opticalDistanceMeters,
-    float3 observerPositionMeters, float3 sunDirectionUnit, float solarLuminosityScale, float planetRadiusMeters,
-    float densityScaleHeightMeters, float atmospherePressureScale, float solarAngularRadiusRadians,
-    AtmosphericOpticalUniforms optics, EclipseGeometry eclipseGeometry, bool enableLunarEclipse
+void applyPremultipliedPlumeAtmosphericAerialPerspective(
+    inout float3 premultipliedScatterRadiance, inout float3 additiveEmissionRadiance, float alpha,
+    float3 viewDirectionUnit, float opticalDistanceMeters, float3 observerPositionMeters, float3 sunDirectionUnit,
+    float solarLuminosityScale, float planetRadiusMeters, float densityScaleHeightMeters, float atmospherePressureScale,
+    float solarAngularRadiusRadians, AtmosphericOpticalUniforms optics, EclipseGeometry eclipseGeometry,
+    bool enableLunarEclipse
 ) {
     if (atmospherePressureScale <= 0.0 || opticalDistanceMeters <= 1.0e-3) {
-        return premultipliedRadiance;
+        return;
     }
-    if (alpha <= 1.0e-5 &&
-        max(premultipliedRadiance.x, max(premultipliedRadiance.y, premultipliedRadiance.z)) <= 1.0e-6) {
-        return premultipliedRadiance;
+    const float3 combinedRadiance = premultipliedScatterRadiance + additiveEmissionRadiance;
+    if (alpha <= 1.0e-5 && max(combinedRadiance.x, max(combinedRadiance.y, combinedRadiance.z)) <= 1.0e-6) {
+        return;
     }
     float3 airTransmittance = float3(1.0, 1.0, 1.0);
     const float3 airInscatter = evaluateAtmosphericShellRadiance(
@@ -168,22 +169,56 @@ float3 applyPremultipliedAtmosphericAerialPerspective(
         densityScaleHeightMeters, atmospherePressureScale, solarAngularRadiusRadians, optics, airTransmittance,
         opticalDistanceMeters, eclipseGeometry, enableLunarEclipse
     );
-    const half3 safePremultiplied = clampLinearRadianceToSafeHalf3(premultipliedRadiance);
+    const half3 safeScatter = clampLinearRadianceToSafeHalf3(premultipliedScatterRadiance);
+    const half3 safeEmission = clampLinearRadianceToSafeHalf3(additiveEmissionRadiance);
     const half3 safeTransmittance = half3(saturate(airTransmittance));
     const half3 safeInscatter = clampLinearRadianceToSafeHalf3(airInscatter);
     const half clampedAlpha = half(saturate(alpha));
-    return float3(min(safePremultiplied * safeTransmittance + clampedAlpha * safeInscatter,
-                      half3(half(maximumSafeHalfFloatRadiance), half(maximumSafeHalfFloatRadiance),
-                            half(maximumSafeHalfFloatRadiance))));
+    const half3 maxSafeRadiance =
+        half3(half(maximumSafeHalfFloatRadiance), half(maximumSafeHalfFloatRadiance),
+              half(maximumSafeHalfFloatRadiance));
+    premultipliedScatterRadiance = float3(min(safeScatter * safeTransmittance + clampedAlpha * safeInscatter, maxSafeRadiance));
+    additiveEmissionRadiance = float3(min(safeEmission * safeTransmittance, maxSafeRadiance));
 }
 
-float4 resolveSurfaceDisplayOutput(float3 sceneRadiance, float alpha, float requestedExposure, bool linearHdrOutput) {
+float4 resolveSurfaceDisplayOutput(
+    float3 sceneRadiance, float alpha, float requestedExposure, bool linearHdrOutput,
+    float2 pixelCoordinates = float2(-1.0, -1.0)
+) {
     const float cameraExposure = requestedExposure > 0.0 ? requestedExposure : 0.94;
     if (linearHdrOutput) {
         const half3 safeExposedRadiance = clampLinearRadianceToSafeHalf3(sceneRadiance * cameraExposure);
         return float4(float3(safeExposedRadiance), alpha);
     }
     const float3 displayLinear = applyAgxToneMapping(sceneRadiance, cameraExposure);
-    const float3 color = encodeLinearToSrgb(displayLinear);
+    const float3 color =
+        pixelCoordinates.x >= 0.0 ? encodeLinearToDitheredSrgb(displayLinear, pixelCoordinates) : encodeLinearToSrgb(displayLinear);
     return float4(color, alpha);
+}
+
+// Encodes premultiplied volumetric scatter + additive emission cleanly in both linear HDR and SDR targets:
+// linear HDR stays additive in physical radiance space; SDR unpremultiplies scatter before nonlinear AgX + sRGB
+// encoding and re-multiplies by alpha so semi-transparent plume fringes never produce bright gamma halos.
+float4 resolvePremultipliedPlumeDisplayOutput(
+    float3 premultipliedScatterRadiance, float3 additiveEmissionRadiance, float alpha, float requestedExposure,
+    bool linearHdrOutput
+) {
+    const float cameraExposure = requestedExposure > 0.0 ? requestedExposure : 0.94;
+    const float clampedAlpha = saturate(alpha);
+    if (linearHdrOutput) {
+        const half3 safeExposedRadiance =
+            clampLinearRadianceToSafeHalf3((premultipliedScatterRadiance + additiveEmissionRadiance) * cameraExposure);
+        return float4(float3(safeExposedRadiance), clampedAlpha);
+    }
+    const float3 straightScatterRadiance =
+        clampedAlpha > 1.0e-5 ? (premultipliedScatterRadiance / clampedAlpha) : float3(0.0, 0.0, 0.0);
+    const float3 coveredColor =
+        clampedAlpha > 1.0e-5
+            ? (clampedAlpha * encodeLinearToSrgb(applyAgxToneMapping(straightScatterRadiance + additiveEmissionRadiance, cameraExposure)))
+            : float3(0.0, 0.0, 0.0);
+    const float3 unoccludedEmissionColor =
+        max(additiveEmissionRadiance.x, max(additiveEmissionRadiance.y, additiveEmissionRadiance.z)) > 1.0e-6
+            ? ((1.0 - clampedAlpha) * encodeLinearToSrgb(applyAgxToneMapping(additiveEmissionRadiance, cameraExposure)))
+            : float3(0.0, 0.0, 0.0);
+    return float4(saturate(coveredColor + unoccludedEmissionColor), clampedAlpha);
 }

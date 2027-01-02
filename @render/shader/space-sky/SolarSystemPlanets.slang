@@ -28,7 +28,8 @@ float evaluateSaturnRingShimmer(
         length(float2(majorOffset, minorOffset / ringAspectRatio)) / max(effectiveCoreRadiusRadians, 1.0e-5);
     const float innerRingEdge = smoothstep(1.15, 1.48, ringNormalizedRadius);
     const float outerRingEdge = 1.0 - smoothstep(2.15, 2.65, ringNormalizedRadius);
-    const float cassiniGapFactor = 1.0 - 0.35 * exp(-pow((ringNormalizedRadius - 1.94) / 0.14, 2.0));
+    const float cassiniGapOffsetScaled = (ringNormalizedRadius - 1.94) / 0.14;
+    const float cassiniGapFactor = 1.0 - 0.35 * exp(-(cassiniGapOffsetScaled * cassiniGapOffsetScaled));
     return 0.32 * innerRingEdge * outerRingEdge * cassiniGapFactor;
 }
 
@@ -71,7 +72,8 @@ float3 evaluateSolarSystemPlanets(float3 skyDirection, float pixelAngleRadians, 
         // Crisp astronomical planetary disc + luminous central core.
         const float discProfile =
             1.0 - smoothstep(0.65 * effectiveCoreRadius, 1.38 * effectiveCoreRadius, angularDistance);
-        const float gaussianCore = exp(-pow(angularDistance / (0.68 * effectiveCoreRadius), 2.0));
+        const float scaledCoreDistance = angularDistance / (0.68 * effectiveCoreRadius);
+        const float gaussianCore = exp(-(scaledCoreDistance * scaledCoreDistance));
         float radianceWeight = (0.56 * discProfile + 0.68 * gaussianCore) * solidAngleScale;
 
         // Soft color-preserving optical aureole + delicate crisp 4-point diffraction glint for bright planets.

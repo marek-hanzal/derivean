@@ -90,8 +90,10 @@ void evaluateGalacticMediumSample(
     const float safeRadius = max(cylindricalRadius, 0.55);
     const float logRadius = log(safeRadius / 3.4);
     const float spiralPhase = 2.0 * (azimuthAngle + 4.51071 * logRadius);
-    const float majorArms = pow(0.5 + 0.5 * cos(spiralPhase - 0.55), 2.3);
-    const float secondaryArms = pow(0.5 + 0.5 * cos(spiralPhase + 2.59), 2.8);
+    const float majorArmWave = saturate(0.5 + 0.5 * cos(spiralPhase - 0.55));
+    const float secondaryArmWave = saturate(0.5 + 0.5 * cos(spiralPhase + 2.59));
+    const float majorArms = majorArmWave > 1.0e-6 ? pow(majorArmWave, 2.3) : 0.0;
+    const float secondaryArms = secondaryArmWave > 1.0e-6 ? pow(secondaryArmWave, 2.8) : 0.0;
     // Local Orion-Cygnus spur near R ~ 8.1..8.7 kpc passing close to the Sun (-8.2, 0, +0.02).
     const float spurAngleDelta = galactocentricKiloparsecs.y * 0.28 + (galactocentricKiloparsecs.x + 8.25);
     const float localOrionSpur =
@@ -114,7 +116,9 @@ void evaluateGalacticMediumSample(
     const float barShortAxis = -galactocentricKiloparsecs.x * sineBarAngle + galactocentricKiloparsecs.y * cosineBarAngle;
     const float3 scaledBulge = float3(barLongAxis / 1.90, barShortAxis / 0.78, galactocentricKiloparsecs.z / 0.50);
     const float bulgeRadius = length(scaledBulge);
-    const float bulgeDensity = bulgeRadius < 4.5 ? (1.45 * exp(-pow(bulgeRadius, 1.12)) + 0.55 * exp(-2.4 * bulgeRadius)) : 0.0;
+    const float bulgeDensity = bulgeRadius < 4.5
+        ? (1.45 * exp(-(bulgeRadius > 1.0e-6 ? pow(bulgeRadius, 1.12) : 0.0)) + 0.55 * exp(-2.4 * bulgeRadius))
+        : 0.0;
 
     // Human scotopic/mesopic night-vision chromaticity (Purkinje shift): silvery blue-white arms & warm-silver core.
     const float3 spiralDiskColor = float3(0.75, 0.87, 1.05);
@@ -135,7 +139,8 @@ void evaluateGalacticMediumSample(
     const float molecularRingEnvelope = exp(-cylindricalRadius / 3.4) * smoothstep(0.65, 2.8, cylindricalRadius);
     const float verticalDustProfile = exp(-warpedDustHeight / 0.115);
     const float dustFilaments = evaluateGalacticDustFilaments(galactocentricKiloparsecs + float3(0.0, 0.0, dustHeightWarp));
-    const float spiralDustLane = 0.52 + 0.72 * pow(0.5 + 0.5 * cos(spiralPhase - 0.18), 2.4);
+    const float dustLaneWave = saturate(0.5 + 0.5 * cos(spiralPhase - 0.18));
+    const float spiralDustLane = 0.52 + 0.72 * (dustLaneWave > 1.0e-6 ? pow(dustLaneWave, 2.4) : 0.0);
     // Great Rift / Aquila-Cygnus dark dust complex in the local solar foreground (l in [-22 deg, +85 deg]).
     const float riftLongitudeWindow =
         smoothstep(-0.48, -0.04, galacticLongitudeRadians) * (1.0 - smoothstep(1.18, 1.62, galacticLongitudeRadians));

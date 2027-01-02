@@ -32,7 +32,11 @@ SolarPhotosphereSample evaluateSolarPhotosphere(float3 ray, float3 rightRayStep,
     if (solarSineRadius <= 0.0 || irradianceScale <= 0.0) {
         return result;
     }
-    const float3 direction = normalize(ray);
+    const float rayLengthSquared = dot(ray, ray);
+    if (rayLengthSquared <= 1.0e-12) {
+        return result;
+    }
+    const float3 direction = ray * rsqrt(rayLengthSquared);
     if (dot(direction, sunDirection) <= 0.0) {
         return result;
     }
@@ -55,7 +59,10 @@ SolarPhotosphereSample evaluateSolarPhotosphere(float3 ray, float3 rightRayStep,
         for (int row = 0; row < samplesPerAxis; ++row) {
             for (int column = 0; column < samplesPerAxis; ++column) {
                 const float2 offset = (float2(column, row) + 0.5) / float(samplesPerAxis) - 0.5;
-                const float3 sampleRay = normalize(ray + offset.x * rightRayStep + offset.y * downRayStep);
+                const float3 rawSampleRay = ray + offset.x * rightRayStep + offset.y * downRayStep;
+                const float sampleRayLengthSquared = dot(rawSampleRay, rawSampleRay);
+                const float3 sampleRay =
+                    sampleRayLengthSquared > 1.0e-12 ? (rawSampleRay * rsqrt(sampleRayLengthSquared)) : direction;
                 if (rayHitsApparentSphere(sampleRay, sunDirection, solarSineRadius) &&
                     !rayHitsApparentSphere(sampleRay, moonDirection, lunarSineRadius)) {
                     ++visibleSamples;

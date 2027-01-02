@@ -1,4 +1,4 @@
-// Cohesive per-tile Pass 2 translucent FluidChannel fragment shader (254 lines) combining dual-cascade JONSWAP waves,
+// Per-tile Pass 2 translucent FluidChannel fragment shader combining dual-cascade JONSWAP waves,
 // SDF-guided river flow advection (Vlachos 2010), obstacle wake & bend asymmetry, soft estuary sediment plumes,
 // depth-safe 3D Snell refraction, Pope & Fry absorption, unified whitewater/whitecap foam, meniscus feathering, and ice.
 // References: Pope & Fry (1997); Hasselmann et al. (1973); Cox & Munk (1954); Koepke (1984); Vlachos (2010);
@@ -54,7 +54,8 @@ half4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
     const float3 vertexAbsorptionRgb = input.opticalAbsorptionAndPresence.xyz;
     const float hasVertexAbsorption =
         (vertexAbsorptionRgb.x + vertexAbsorptionRgb.y + vertexAbsorptionRgb.z) > 1.0e-5 ? 1.0 : 0.0;
-    const float3 absorptionCoefficientPerMeter = lerp(popeFryAbsorptionPerMeter, vertexAbsorptionRgb, hasVertexAbsorption);
+    const float3 absorptionCoefficientPerMeter =
+        lerp(defaultDielectricFluidAbsorptionPerMeter, vertexAbsorptionRgb, hasVertexAbsorption);
 
     const float planetRadiusMeters = max(uniforms.eyeMetersAndRadius.w, 1.0);
     const float3 surfacePointMeters = input.surfaceOffsetFromEyeMeters + uniforms.localObserverAndSolarRadiusRadians.xyz;
@@ -178,21 +179,12 @@ half4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
         input.surfaceOffsetFromEyeMeters, fluidNormalUnit, radialUpUnit, viewDirectionUnit, fluidDepthHintMeters,
         fluidPresence, airTransmittance, airInscatter, uniforms.cameraExposureScale,
         columnLighting.totalSubsurfaceIrradianceRgb, columnLighting.surfaceEntryTransmission,
-        columnLighting.effectiveRefractedLightCosine, columnLighting.flashlightDominanceWeight, 0.0);
+        columnLighting.effectiveRefractedLightCosine, columnLighting.flashlightDominanceWeight,
+        absorptionCoefficientPerMeter, channelFlowRegimeWeight, flowDynamicsChannels.w, estuaryPlumeTurbidity,
+        flowDynamicsChannels.z, 0.0);
 
     const float resolvedDepthMeters = max(refraction.submergedDepthMeters, fluidDepthHintMeters);
-    const float customSpectrumWeight = saturate(max(
-        hasVertexAbsorption * smoothstep(1.0e-3, 1.5e-2, length(absorptionCoefficientPerMeter - popeFryAbsorptionPerMeter)),
-        max(estuaryPlumeTurbidity, flowDynamicsChannels.z * 0.45)));
-    float3 underwaterRadianceRgb = refraction.underwaterWaterLeavingRadianceRgb;
-    if (customSpectrumWeight > 1.0e-3) {
-        const float3 customRadiativeColumn = evaluateCustomSpectrumWaterColumnRadiance(
-            resolvedDepthMeters, absorptionCoefficientPerMeter, fluidNormalUnit, viewDirectionUnit,
-            columnLighting.effectiveRefractedLightCosine, columnLighting.surfaceEntryTransmission,
-            refraction.unrefractedSeabedLinearRadianceRgb, columnLighting.totalSubsurfaceIrradianceRgb,
-            channelFlowRegimeWeight, flowDynamicsChannels.w, estuaryPlumeTurbidity, flowDynamicsChannels.z);
-        underwaterRadianceRgb = lerp(underwaterRadianceRgb, customRadiativeColumn, customSpectrumWeight);
-    }
+    const float3 underwaterRadianceRgb = refraction.underwaterWaterLeavingRadianceRgb;
 
     const float3 waveCrestSubsurfaceRadiance = evaluateWaveCrestSubsurfaceRadiance(
         verticalWaveDisplacementMeters, effectiveWaveHeightMeters, resolvedDepthMeters, iceCoverFraction,
@@ -250,5 +242,5 @@ half4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
         maximumFluidRadianceHalf);
     return half4(resolveSurfaceDisplayOutput(
         float3(finalSceneRadianceHalf), 1.0, uniforms.cameraExposureScale,
-        passUniforms.projectionNearFarAndOutputFlags.z > 0.5));
+        passUniforms.projectionNearFarAndOutputFlags.z > 0.5, input.clipPosition.xy));
 }

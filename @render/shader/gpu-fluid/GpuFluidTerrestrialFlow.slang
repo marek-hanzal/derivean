@@ -120,35 +120,6 @@ TerrestrialWhitewaterSample evaluateTerrestrialCascadeWhitewater(
     return result;
 }
 
-float3 evaluateCustomSpectrumWaterColumnRadiance(
-    float resolvedDepthMeters, float3 absorptionCoefficientPerMeter, float3 fluidNormalUnit, float3 viewDirectionUnit,
-    float effectiveRefractedLightCosine, float surfaceEntryTransmission, float3 unrefractedSeabedLinearRadianceRgb,
-    float3 totalSubsurfaceIrradianceRgb, float channelFlowRegimeWeight, float bendOuterThalwegFactor = 0.5,
-    float estuaryPlumeTurbidity = 0.0, float confluenceShearFactor = 0.0
-) {
-    // Outer cutbank thalweg carries deeper/darker column optics vs. calmer bright shallow inner point bars
-    // (Dietrich & Whiting 1989); soft estuary plumes & confluence mixing lines raise suspended-sediment scatter.
-    const float bendAbsorptionScale = lerp(0.84, 1.18, saturate(bendOuterThalwegFactor));
-    const float turbidityLoad = saturate(estuaryPlumeTurbidity + 0.30 * confluenceShearFactor);
-    const float3 effectiveAbsorption =
-        absorptionCoefficientPerMeter * (bendAbsorptionScale + 0.42 * turbidityLoad);
-    const float customOpticalPathMeters =
-        min(resolvedDepthMeters * (1.0 / max(dot(fluidNormalUnit, viewDirectionUnit), 0.35) +
-                                   1.0 / max(effectiveRefractedLightCosine, 0.66)),
-            2.0e4);
-    const float3 customDepthTransmittance = exp(-effectiveAbsorption * customOpticalPathMeters);
-    const float3 spectralMineralScatterAlbedo =
-        exp(-absorptionCoefficientPerMeter * 2.2) * lerp(0.085, 0.145, saturate(channelFlowRegimeWeight));
-    const float3 suspendedSedimentPlumeAlbedo =
-        exp(-absorptionCoefficientPerMeter * 1.45) * 0.165 + float3(0.042, 0.040, 0.028);
-    const float3 baseVolumeScatterAlbedo = lerp(
-        spectralMineralScatterAlbedo, deepOceanVolumeScatterAlbedoRgb, 1.0 - exp(-resolvedDepthMeters / 28.0));
-    const float3 volumeScatterAlbedo =
-        lerp(baseVolumeScatterAlbedo, suspendedSedimentPlumeAlbedo, turbidityLoad * 0.72);
-    return customDepthTransmittance * unrefractedSeabedLinearRadianceRgb * surfaceEntryTransmission +
-           (float3(1.0, 1.0, 1.0) - customDepthTransmittance) * (volumeScatterAlbedo * totalSubsurfaceIrradianceRgb);
-}
-
 // Unified wave-regime foam compositor: smoothly blends river/cascade/obstacle/confluence whitewater streaks with
 // open-basin breaking whitecaps with zero binary regime seam across estuaries.
 float3 applyUnifiedTranslucentFluidFoam(

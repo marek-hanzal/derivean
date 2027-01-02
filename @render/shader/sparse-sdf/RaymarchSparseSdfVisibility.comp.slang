@@ -1,4 +1,4 @@
-// Cohesive Band A (0..142 m cylindrical) GPU Sparse 3D SDF Compute Raymarcher Pass 1b (560 lines) into Unified
+// Cohesive Band A (0..142 m cylindrical) GPU Sparse 3D SDF Compute Raymarcher Pass 1b (563 lines) into Unified
 // Visibility Channel 6: ultra-thin pure-texture sphere-tracer (zero VolumeStack code linked -> zero register spill)
 // accelerated by 1/4-res conservative 2x2-min cone pre-trace (8x8 px guard band), hierarchical coarse-ring open-air
 // stepping, bottom-up empty-air skips, cached brick-origin coordinates, bounded grazing bracketing, 2-iteration
@@ -305,8 +305,7 @@ float refineCoarseBrickHitSecantMeters(float3 rayOriginChartMeters, float3 rayDi
     return hitState.rayDistanceMeters;
 }
 
-uint traceAndWriteBandAPixel(uint2 pixelCoordinate, uint targetWidth, bool anySharpRecipesEnabled,
-                             float coneSafeStartMeters) {
+uint traceAndWriteBandAPixel(uint2 pixelCoordinate, uint targetWidth, uint gridFlags, float coneSafeStartMeters) {
     if (coneSafeStartMeters >= sparseSdfConePretraceMissDistanceMeters * 0.5) {
         return 0u;
     }
@@ -407,6 +406,8 @@ uint traceAndWriteBandAPixel(uint2 pixelCoordinate, uint targetWidth, bool anySh
     }
 
     uint sharpFeatureKind = 0u;
+    const bool anySharpRecipesEnabled =
+        (gridFlags & (sparseSdfGridFlagHasColumnarRecipes | sparseSdfGridFlagHasFacetedRecipes)) != 0u;
     if (anySharpRecipesEnabled && !hitState.hitUsedHeightfieldFallback &&
         hitState.rayDistanceMeters < sparseSdfSharpAnalyticalCutoffMeters) {
         const float3 roughHitPointMeters = rayOriginChartMeters + rayDirectionChartUnit * hitState.rayDistanceMeters;
@@ -414,6 +415,10 @@ uint traceAndWriteBandAPixel(uint2 pixelCoordinate, uint targetWidth, bool anySh
         const uint packedMetadata = sampleNearestColumnMetadataAndSlopeCloseRange(
             gridUniforms, columnContextClipmap, roughHitPointMeters.xz, localSlopeGradient);
         sharpFeatureKind = loadRecipeSharpFeatureKindForSlope(stackRecipes, packedMetadata & 0x3FFu, localSlopeGradient);
+        if ((sharpFeatureKind == 1u && (gridFlags & sparseSdfGridFlagHasColumnarRecipes) == 0u) ||
+            (sharpFeatureKind == 2u && (gridFlags & sparseSdfGridFlagHasFacetedRecipes) == 0u)) {
+            sharpFeatureKind = 0u;
+        }
     }
 
     const float finalRayDistanceMeters = refineCoarseBrickHitSecantMeters(
@@ -438,9 +443,8 @@ uint traceAndWriteBandAPixel(uint2 pixelCoordinate, uint targetWidth, bool anySh
     if (hitState.hitUsedHeightfieldFallback) {
         payloadHeader |= sparseSdfPayloadHeightfieldFallbackFlag;
     }
-    if (sharpFeatureKind != 0u) {
-        payloadHeader |= sparseSdfPayloadSharpAnalyticalFlag;
-    }
+    // Leave sparseSdfPayloadSharpAnalyticalFlag unset until Pass 1c writes a valid resolvedSurfaceBuffer record
+    // so sharp-tile overflow or disabled sharp kinds never cause Pass 2 to read uninitialized memory.
     if (existingDepthBits == 0u) {
         payloadHeader |= sparseSdfPayloadBackgroundWasSkyFlag;
     }
@@ -512,8 +516,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupIdenti
 
     uint sharpFeatureKind = 0u;
     if (pixelInBounds) {
-        sharpFeatureKind =
-            traceAndWriteBandAPixel(pixelCoordinate, targetWidth, anySharpRecipesEnabled, coneSafeStartMeters);
+        sharpFeatureKind = traceAndWriteBandAPixel(pixelCoordinate, targetWidth, gridFlags, coneSafeStartMeters);
     }
 
     if (anySharpRecipesEnabled) {

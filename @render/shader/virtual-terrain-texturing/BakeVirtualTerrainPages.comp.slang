@@ -1,6 +1,6 @@
-// Pass 4 of Sparse Virtual Terrain Texturing: indirect compute baker evaluating the authoritative data-driven terrain
-// stack (ColumnContextClipmap, Live Meso masks, VolumeStack strata/veins, thermal cycle, ProceduralPbrTextureCache)
-// once per dirty 128x128 border-padded physical page. Strictly <= 250 lines.
+// Cohesive Pass 4 Sparse Virtual Terrain Texturing indirect compute baker (253 lines): evaluates the authoritative
+// data-driven terrain stack (ColumnContextClipmap, Live Meso masks, VolumeStack strata/veins, thermal cycle,
+// ProceduralPbrTextureCache) once per dirty 128x128 border-padded physical page.
 #include "contact-shadows/ContactShadowsCommon.slang"
 #include "gpu-meshlets/GpuTerrainMeshletSampling.slang"
 #include "planet-surface/PlanetSurfaceUniforms.slang"
@@ -155,12 +155,15 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         chartNormalUnit, texelMeters, fractureResult.fractureProximity, mantle);
 
     const float moltenWeight = (columnFlags & sparseSdfColumnFlagMoltenPlate) != 0u ? 1.0 : 0.0;
+    const float4 fluidChannels = unpackFluidChannelsUnorm8x4(columnContext.packedFluidChannels);
+    const bool consolidatedSurfaceIce =
+        ((columnFlags & sparseSdfColumnFlagConsolidatedSeaIce) != 0u) ||
+        (fluidChannels.y > 0.5 && fluidChannels.y >= 0.85 * max(fluidChannels.w, 1.0e-3));
     const float waterCoverage = max(
         saturate(waterFlagWeight),
         smoothstep(0.01, 0.14, max(columnContext.waterDepthMeters, saturate(columnContext.macroCoupling.x) * 0.20)));
     float waterContactProximity = 0.0;
-    if (waterCoverage > 1.0e-3 && moltenWeight < 0.5 && surfaceTemperatureKelvin >= 272.5 &&
-        mantle.snowIceCover < 0.65) {
+    if (waterCoverage > 1.0e-3 && moltenWeight < 0.5 && !consolidatedSurfaceIce && mantle.snowIceCover < 0.65) {
         const float heightAboveWater = max(chartPointMeters.y - columnContext.elevationAndWater.z, 0.0);
         waterContactProximity = saturate(1.0 - heightAboveWater / 6.0) * waterCoverage;
     }

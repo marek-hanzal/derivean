@@ -1,4 +1,4 @@
-// Cohesive energy-conserving metallic/dielectric GGX/Smith microfacet shading helper (254 lines) for solid planetary
+// Cohesive energy-conserving metallic/dielectric GGX/Smith microfacet shading helper (263 lines) for solid planetary
 // surfaces using native fp16 (half/half3) Slang wave math for color, Fresnel, AO, and sky-sheen lobes (with float32
 // GGX distribution denominator and overflow-safe <= 65000 HDR clamping).
 // References: Fresnel (1823); Schlick (1994); Toksvig (2005); Walter et al. (2007); Burley (2012); Karis (2013);
@@ -173,7 +173,11 @@ float3 evaluateDielectricSolidSurfaceRadiance(
         const float halfLengthSquared = dot(sunHalfVector, sunHalfVector);
         if (sunGeometricGate > 0.0 && halfLengthSquared > 1.0e-8) {
             const float normalDotHalf = saturate(dot(shadingNormalUnit, sunHalfVector * rsqrt(halfLengthSquared)));
-            const float glintEnvelope = usePreResolvedRoughness ? 1.0 : pow(normalDotHalf, 20.0);
+            const float normalDotHalfSquared = normalDotHalf * normalDotHalf;
+            const float normalDotHalfFourth = normalDotHalfSquared * normalDotHalfSquared;
+            const float normalDotHalfEighth = normalDotHalfFourth * normalDotHalfFourth;
+            const float normalDotHalfSixteenth = normalDotHalfEighth * normalDotHalfEighth;
+            const float glintEnvelope = usePreResolvedRoughness ? 1.0 : (normalDotHalfSixteenth * normalDotHalfFourth);
             const float glintGain = usePreResolvedRoughness
                 ? min(0.68 * snowCrystalSparkle, 0.85)
                 : (0.32 * max(float(snowIceCover), float(clampedMetallic)) * snowCrystalSparkle * glintEnvelope);
@@ -224,11 +228,16 @@ float3 evaluateDielectricSolidSurfaceRadiance(
         half(saturate(vegetationVelvetWeight)) * oneMinusNormalDotView * horizonGrazing * half(0.14h) * specularOcclusion;
     const half3 occludedSkyIrradiance = safeSkyBounceIrradiance * multiBounceAmbientOcclusion * snowAmbientTintRgb;
     const half3 microBounceIrradiance = clampLinearRadianceToSafeHalf3(screenSpaceMicroBounceIrradianceRgb);
-    const half3 totalDiffuseIrradiance = min(
-        occludedSkyIrradiance + microBounceIrradiance + directDiffuseIrradiance,
+    const half3 indirectDiffuseIrradiance = min(
+        occludedSkyIrradiance + microBounceIrradiance,
         half3(half(maximumSafeHalfFloatRadiance), half(maximumSafeHalfFloatRadiance), half(maximumSafeHalfFloatRadiance)));
-    const half3 diffuseRadiance = (half3(1.0h, 1.0h, 1.0h) - skySheenWeightRgb) * diffuseAlbedoRgb *
-                                  (roughDiffuseRecovery + foliageVelvetBoost) * totalDiffuseIrradiance;
+    // Direct diffuse already applies per-light (1 - F(H.L)) Fresnel transmission; apply view-grazing sky-sheen
+    // conservation only to indirect sky/bounce irradiance so sunlit surfaces are never double-attenuated.
+    const half3 effectiveDiffuseIrradiance = min(
+        (half3(1.0h, 1.0h, 1.0h) - skySheenWeightRgb) * indirectDiffuseIrradiance + directDiffuseIrradiance,
+        half3(half(maximumSafeHalfFloatRadiance), half(maximumSafeHalfFloatRadiance), half(maximumSafeHalfFloatRadiance)));
+    const half3 diffuseRadiance =
+        diffuseAlbedoRgb * (roughDiffuseRecovery + foliageVelvetBoost) * effectiveDiffuseIrradiance;
     const half3 totalReflectedRadiance = min(
         diffuseRadiance + directSpecularRadiance + skySheenWeightRgb * skyReflectionRadiance,
         half3(half(maximumSafeHalfFloatRadiance), half(maximumSafeHalfFloatRadiance), half(maximumSafeHalfFloatRadiance)));

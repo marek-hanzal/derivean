@@ -1,8 +1,9 @@
-// Cohesion note (~267 lines): cohesive multi-ring clipmap sampling, algebraic horizon shadow raymarching, and coastal
+// Cohesion note (269 lines): cohesive multi-ring clipmap sampling, algebraic horizon shadow raymarching, and coastal
 // wave shelter evaluation shared by terrain, fluid, and instance fragment shaders.
 #pragma once
 
 #include "planet-surface/SurfaceClipmapSampling.slang"
+#include "world/OctahedralNormalEncoding.slang"
 
 // Multi-ring authoritative terrain heightfield, pre-integrated world-space ambient occlusion,
 // and unified 1-bounce diffuse global-illumination clipmaps (Losasso & Hoppe 2004; Max 1988;
@@ -144,8 +145,9 @@ void evaluateClipmapRingOcclusionAndBounce(float2 chartMeters, float selectedLay
 
     const float3 incomingBounceIrradiance = max(indirectIrradiance.rgb, float3(0.0));
     if (incomingBounceIrradiance.r + incomingBounceIrradiance.g + incomingBounceIrradiance.b > 1.0e-5) {
-        const float3 eastTangent = normalize(float3(1.0, 0.0, 0.0) - radialUp * radialUp.x);
-        const float3 southTangent = normalize(cross(eastTangent, radialUp));
+        float3 eastTangent;
+        float3 southTangent;
+        buildSafeChartCurvedTangentBasis(radialUp, eastTangent, southTangent);
         const float3 meanBounceDirectionLocal = lightingDirection.rgb;
         const float directionality = saturate(length(meanBounceDirectionLocal));
         const float3 worldBounceDirection = eastTangent * meanBounceDirectionLocal.x +

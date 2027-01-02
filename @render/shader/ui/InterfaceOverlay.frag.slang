@@ -19,9 +19,12 @@ struct InterfaceVertexOutput {
 
 [shader("fragment")]
 float4 fragmentMain(InterfaceVertexOutput input) : SV_Target {
+    // Hoist texture sampling unconditionally outside the dynamic sentinel-UV branch so quad derivatives stay well-defined
+    // across coalesced textured/untextured RmlUi draws (fallbackWhiteTexture_ is always bound when untextured).
     const bool sampleTexture = (interfaceFragmentUniforms.flags.x > 0.5) && (input.textureCoordinate.x > -1.0e4);
-    const float4 sampledTexel =
-        sampleTexture ? interfaceTexture.Sample(input.textureCoordinate) : float4(1.0, 1.0, 1.0, 1.0);
+    const float2 safeTextureCoordinate = sampleTexture ? input.textureCoordinate : float2(0.0, 0.0);
+    const float4 rawSampledTexel = interfaceTexture.Sample(safeTextureCoordinate);
+    const float4 sampledTexel = sampleTexture ? rawSampledTexel : float4(1.0, 1.0, 1.0, 1.0);
     const float4 premultipliedSrgb = input.vertexColor * sampledTexel;
     const uint outputMode = uint(max(interfaceFragmentUniforms.flags.y, 0.0) + 0.5);
     if (outputMode == displayOutputModeStandardDynamicRange) {

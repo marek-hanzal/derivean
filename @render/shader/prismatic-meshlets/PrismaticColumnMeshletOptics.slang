@@ -7,6 +7,7 @@
 #include "prismatic-meshlets/PrismaticColumnMeshletShared.slang"
 #include "sparse-sdf/VolumeStackPrismaticColumns.slang"
 #include "visibility-buffer/VisibilityBufferCommon.slang"
+#include "world/OctahedralNormalEncoding.slang"
 
 struct PrismaticColumnResolvedTriangleGeometry {
     float3 hitChartPointMeters;
@@ -77,8 +78,9 @@ ResolvedSurfaceSample packPrismaticColumnResolvedSurfaceSample(
         clamp(lerp(baseRoughness + 0.04, baseRoughness - 0.07, freshness * activeWeight) + 0.12 * creviceMask,
               0.16, 0.96);
 
-    const float3 eastTangentUnit = normalize(float3(1.0, 0.0, 0.0) - hitOutwardUnit * hitOutwardUnit.x);
-    const float3 southTangentUnit = normalize(cross(eastTangentUnit, hitOutwardUnit));
+    float3 eastTangentUnit;
+    float3 southTangentUnit;
+    buildSafeChartCurvedTangentBasis(hitOutwardUnit, eastTangentUnit, southTangentUnit);
     const float3 worldNormalUnit = normalize(
         hitChartNormalUnit.x * eastTangentUnit + hitChartNormalUnit.y * hitOutwardUnit +
         hitChartNormalUnit.z * southTangentUnit);

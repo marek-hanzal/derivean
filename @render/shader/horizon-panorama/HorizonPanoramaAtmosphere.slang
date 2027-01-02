@@ -1,4 +1,4 @@
-// Cohesive LUT-assisted 6-band CIE 1931 spectral aerial perspective integration (288 lines) for the 50-250 km
+// Cohesive LUT-assisted 6-band CIE 1931 spectral aerial perspective integration (290 lines) for the 50-250 km
 // Horizon Panoramic Cache: shares the exact Rayleigh/Mie/absorption/fog/thermal/eclipse radiative-transfer laws with
 // PlanetSurfaceSky and AerialPerspectiveFroxels while reading the cached 256x64 direct transmittance lookup texture.
 // References: Bruneton & Neyret (2008); Hillaire (2020); ISO/CIE 11664-2:2022 (docs/credits.md).
@@ -18,7 +18,8 @@ static const int horizonPanoramaAtmosphereStepCount = 3;
 float3 evaluateHorizonAnalyticalDirectTransmittance(float sampleAltitudeMeters, float solarZenithCosine,
                                                     float scaleHeightMeters, float mieScaleHeightRatio,
                                                     float3 physicalRayleigh, float3 physicalMieAndAbsorption) {
-    const float airMass = 1.0 / max(solarZenithCosine + 0.15 * pow(max(solarZenithCosine + 0.068, 0.0), -1.253), 0.04);
+    const float airMass =
+        1.0 / max(solarZenithCosine + 0.15 * pow(max(solarZenithCosine + 0.068, 1.0e-4), -1.253), 0.04);
     const float rayleighColumn = exp(-max(sampleAltitudeMeters, 0.0) / max(scaleHeightMeters, 1.0));
     const float mieColumn = exp(-max(sampleAltitudeMeters, 0.0) / max(scaleHeightMeters * mieScaleHeightRatio, 1.0));
     return exp(-(physicalRayleigh * rayleighColumn + physicalMieAndAbsorption * mieColumn) * min(airMass, 38.0));
@@ -130,9 +131,10 @@ void evaluateHorizonPanoramaAerialPerspective(
     const float miePhase = evaluateHenyeyGreensteinPhase(cosineScatteringAngle, unpacked.mieAsymmetry);
     const float fogForwardPhase =
         lerp(atmosphericInverseFourPi, min(miePhase, 5.0 * atmosphericInverseFourPi), 0.65);
-    const float aureoleStrength =
-        (0.32 + 0.28 * unpacked.mieAsymmetry) *
-        pow(max(0.0, cosineScatteringAngle), lerp(4.0, 2.2, unpacked.multiScatterWeight));
+    const float aureoleStrength = (0.32 + 0.28 * unpacked.mieAsymmetry) *
+        (cosineScatteringAngle > 1.0e-5
+             ? pow(cosineScatteringAngle, lerp(4.0, 2.2, unpacked.multiScatterWeight))
+             : 0.0);
     const float eclipseUmbraTransportWeight =
         (enableLunarEclipse && hasSolarContribution)
             ? evaluateEclipseUmbraHorizontalTransportWeight(

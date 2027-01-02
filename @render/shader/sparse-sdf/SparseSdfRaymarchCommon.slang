@@ -1,4 +1,4 @@
-// Cohesive Band A Sparse SDF lookup, slab-exit & brick-atlas normal/curvature header (658 lines): cascaded 4-ring
+// Cohesive Band A Sparse SDF lookup, slab-exit & brick-atlas normal/curvature header (667 lines): cascaded 4-ring
 // power-of-two indirection clipmap lookup with cached brick-origin texture coordinates, hardware trilinear 9x9x9
 // R16_FLOAT brick pool sampling, smooth cross-ring border blending, bottom-up empty-air skip, and 5-tap curvature.
 #pragma once
@@ -411,7 +411,16 @@ bool computeBandACylinderAndSlabRayBounds(SparseSdfGridUniforms grid, float3 ray
             const float skyExitDistance = (slabMaximumY - rayOriginChartMeters.y) * inverseRayDirection.y;
             maximumDistance = min(maximumDistance, max(skyExitDistance, nearPlaneMeters));
         }
-        if (rayDirectionChartUnit.y < -1.0e-5 && rayOriginChartMeters.y >= slabMinimumY) {
+        if (rayOriginChartMeters.y < slabMinimumY) {
+            if (rayDirectionChartUnit.y <= 1.0e-5) {
+                return false;
+            }
+            const float floorEntryDistance = (slabMinimumY - rayOriginChartMeters.y) * inverseRayDirection.y;
+            if (floorEntryDistance > maximumDistance) {
+                return false;
+            }
+            startDistance = max(startDistance, floorEntryDistance);
+        } else if (rayDirectionChartUnit.y < -1.0e-5) {
             const float floorExitDistance = (slabMinimumY - rayOriginChartMeters.y) * inverseRayDirection.y;
             maximumDistance = min(maximumDistance, max(floorExitDistance, nearPlaneMeters));
         }

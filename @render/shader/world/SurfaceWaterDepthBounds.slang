@@ -58,9 +58,14 @@ float3 recoverPreAerialPerspectiveSeabedRadianceRgb(float3 sampledOpaqueRgb, flo
                                                   float3 seabedAirInscatter, float requestedExposure,
                                                   bool useLinearHdrPipeline) {
     const float cameraExposure = requestedExposure > 0.0 ? requestedExposure : 0.94;
+    const float3 clampedOpaqueRgb = saturate(sampledOpaqueRgb);
+    const float3 decodedSdrOpaqueRadiance = select(
+        clampedOpaqueRgb > float3(1.0e-6, 1.0e-6, 1.0e-6),
+        pow(max(clampedOpaqueRgb, float3(1.0e-6, 1.0e-6, 1.0e-6)), float3(2.2, 2.2, 2.2)),
+        float3(0.0, 0.0, 0.0));
     const float3 linearOpaqueCopyRadiance = useLinearHdrPipeline
         ? (max(sampledOpaqueRgb, float3(0.0, 0.0, 0.0)) / cameraExposure)
-        : (pow(saturate(sampledOpaqueRgb), float3(2.2, 2.2, 2.2)) / cameraExposure);
+        : (decodedSdrOpaqueRadiance / cameraExposure);
     const float3 recoveredRadiance =
         (linearOpaqueCopyRadiance - seabedAirInscatter) / max(seabedAirTransmittance, float3(0.02, 0.02, 0.02));
     return clamp(recoveredRadiance, float3(0.0, 0.0, 0.0), float3(65000.0, 65000.0, 65000.0));

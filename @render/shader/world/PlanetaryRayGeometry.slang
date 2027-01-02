@@ -32,10 +32,11 @@ PlanetaryRayFrame buildPlanetaryRayFrame(float3 observerPositionMeters, float3 v
     return rayFrame;
 }
 
-// Never clip behind an observer standing inside a sub-datum ocean basin or deep trench while preserving exact
-// solid-planet occlusion from flight and orbital altitudes.
+// Keep a minimal clearance below an observer standing inside a sub-datum basin or trench so the solid-planet
+// occluder never clips behind the eye while preventing ground-level downward rays from tunneling through the solid
+// planet to far-side clouds and keeping GPU occlusion aligned with the CPU horizon scissor.
 float evaluateEffectiveSolidOccluderRadius(float requestedOccluderRadiusMeters, float observerRadiusMeters) {
-    return min(requestedOccluderRadiusMeters, max(observerRadiusMeters - 10000.0, 1.0));
+    return min(requestedOccluderRadiusMeters, max(observerRadiusMeters - 10.0, 1.0));
 }
 
 bool intersectConcentricSphereShell(
@@ -174,8 +175,11 @@ void evaluateConcentricShellSpanMidpoint(
         const float3 firstMidpointUnit = firstSpanMidpointPosition / max(midpointRadiusMetersOut, 1.0);
         const float3 secondMidpointUnit = secondSpanMidpointPosition / max(secondSpanMidpointRadiusMeters, 1.0);
         midpointRadiusMetersOut = lerp(midpointRadiusMetersOut, secondSpanMidpointRadiusMeters, secondSpanWeight);
+        const float3 blendedMidpointDirection = lerp(firstMidpointUnit, secondMidpointUnit, secondSpanWeight);
+        const float blendedLengthSquared = dot(blendedMidpointDirection, blendedMidpointDirection);
         midpointPositionOut =
-            normalize(lerp(firstMidpointUnit, secondMidpointUnit, secondSpanWeight)) * midpointRadiusMetersOut;
+            (blendedLengthSquared > 1.0e-12 ? (blendedMidpointDirection * rsqrt(blendedLengthSquared)) : firstMidpointUnit) *
+            midpointRadiusMetersOut;
         midpointDistanceFromObserverOut = max(
             0.0,
             lerp(firstSpanMidpointRayMeters, secondSpanMidpointRayMeters, secondSpanWeight) -

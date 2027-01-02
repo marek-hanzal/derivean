@@ -1,6 +1,7 @@
 #pragma once
 
 float circularSegmentArea(float radius, float chordOffset) {
+    if (radius <= 1.0e-7) return 0.0;
     const float cosineHalfAngle = clamp(chordOffset / radius, -1.0, 1.0);
     return radius * radius * (acos(cosineHalfAngle) -
         sqrt(max(0.0, 1.0 - cosineHalfAngle * cosineHalfAngle)) * cosineHalfAngle);
@@ -11,6 +12,7 @@ float discHalfWidth(float radius, float height) {
 }
 
 float integrateDiscHalfWidth(float radius, float height) {
+    if (radius <= 1.0e-7) return 0.0;
     const float unitHeight = clamp(height / radius, -1.0, 1.0);
     return 0.5 * radius * radius * (asin(unitHeight) + unitHeight * discHalfWidth(1.0, unitHeight));
 }
@@ -35,6 +37,7 @@ float integrateOverlapStrip(float2 center, float radius, float bottom, float top
 // Each circle supplies the same boundary over a strip between rim intersections.
 // Integrate those circular arcs exactly above the horizontal cut in the apparent-disk plane.
 float evaluateClippedDiscOverlap(float2 center, float radius, float solarChord, float separation, float minimumSolarHeight) {
+    if (radius <= 1.0e-7 || separation <= 1.0e-7) return 0.0;
     const float bottom = max(minimumSolarHeight, center.y - radius);
     const float top = min(1.0, center.y + radius);
     if (top <= bottom) return 0.0;

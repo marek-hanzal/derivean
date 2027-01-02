@@ -132,3 +132,21 @@ half clampScalarToSafeHalf(float scalarValue, float minimumValue, float maximumV
     const float clampedMaximum = min(maximumValue, maximumSafeHalfFloatRadiance);
     return half(clamp(finiteValue, clampedMinimum, clampedMaximum));
 }
+
+// Builds an orthonormal chart-tangent basis (east, south) orthogonal to any curved planetary radial outward unit
+// vector without polar singularities (falls back cleanly from +X to +Z when |radialUpUnit.x| approaches 1).
+void buildSafeChartCurvedTangentBasis(
+    float3 radialUpUnit, out float3 eastTangentUnitOut, out float3 southTangentUnitOut
+) {
+    const float3 rawEastTangent = float3(1.0, 0.0, 0.0) - radialUpUnit * radialUpUnit.x;
+    const float rawEastLengthSquared = dot(rawEastTangent, rawEastTangent);
+    if (rawEastLengthSquared > 1.0e-6) {
+        eastTangentUnitOut = rawEastTangent * rsqrt(rawEastLengthSquared);
+    } else {
+        const float3 fallbackTangent = float3(0.0, 0.0, 1.0) - radialUpUnit * radialUpUnit.z;
+        const float fallbackLengthSquared = dot(fallbackTangent, fallbackTangent);
+        eastTangentUnitOut =
+            fallbackLengthSquared > 1.0e-6 ? (fallbackTangent * rsqrt(fallbackLengthSquared)) : float3(0.0, 0.0, 1.0);
+    }
+    southTangentUnitOut = cross(eastTangentUnitOut, radialUpUnit);
+}

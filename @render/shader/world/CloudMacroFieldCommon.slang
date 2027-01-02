@@ -47,7 +47,10 @@ float3 evaluateVolumetricCloudDiffuseAndThermalScattering(
     float3 lowerThermalRadiance
 ) {
     const float atmosphericDiffuseCloudFill = multiScatterWeight * 0.26 * (1.0 - 0.35 * heightFraction);
-    const float heightAmbientFactor = 0.045 + atmosphericDiffuseCloudFill + 0.14 * pow(heightFraction, 0.92);
+    const float clampedHeightFraction = saturate(heightFraction);
+    const float heightAmbientFactor =
+        0.045 + atmosphericDiffuseCloudFill +
+        0.14 * (clampedHeightFraction > 1.0e-6 ? pow(clampedHeightFraction, 0.92) : 0.0);
     float3 scattering = (multiScatterTint * cloudTopDownPenetration * cloudTwilightWarmth) *
         (heightAmbientFactor * diffuseSolarVisibility * referenceSolarIrradianceOverPi * solarLuminosityScale);
     if (hasThermalUnderglow) {

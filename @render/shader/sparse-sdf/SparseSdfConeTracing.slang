@@ -10,11 +10,11 @@ float evaluateSparseSdfConeSoftShadow(SparseSdfGridUniforms grid, Sampler3D bric
                                       Texture3D<uint> indirectionClipmap, float3 hitChartPointMeters,
                                       float3 hitChartNormalUnit, float3 sunDirectionChartUnit,
                                       float eyeDistanceMeters) {
-    if ((grid.clipmapDimensionsAndCounts.w & 1u) == 0u || eyeDistanceMeters > 36.0 ||
+    if ((grid.clipmapDimensionsAndCounts.w & 1u) == 0u || eyeDistanceMeters > 44.0 ||
         sunDirectionChartUnit.y <= 0.01) {
         return 1.0;
     }
-    const float distanceFade = 1.0 - smoothstep(24.0, 36.0, eyeDistanceMeters);
+    const float distanceFade = 1.0 - smoothstep(28.0, 44.0, eyeDistanceMeters);
     if (distanceFade <= 1.0e-3) {
         return 1.0;
     }
@@ -111,10 +111,10 @@ float evaluateSparseSdfConeSoftShadow(SparseSdfGridUniforms grid, Sampler3D bric
 float evaluateSparseSdfConeAmbientOcclusion(SparseSdfGridUniforms grid, Sampler3D brickAtlas,
                                             Texture3D<uint> indirectionClipmap, float3 hitChartPointMeters,
                                             float3 hitChartNormalUnit, float eyeDistanceMeters) {
-    if ((grid.clipmapDimensionsAndCounts.w & 1u) == 0u || eyeDistanceMeters > 36.0) {
+    if ((grid.clipmapDimensionsAndCounts.w & 1u) == 0u || eyeDistanceMeters > 44.0) {
         return 1.0;
     }
-    const float distanceFade = 1.0 - smoothstep(24.0, 36.0, eyeDistanceMeters);
+    const float distanceFade = 1.0 - smoothstep(28.0, 44.0, eyeDistanceMeters);
     if (distanceFade <= 1.0e-3) {
         return 1.0;
     }

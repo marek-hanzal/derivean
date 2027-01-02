@@ -177,7 +177,9 @@ float3 evaluateSolarOpticalGlare(float3 direction, float foregroundOccluderCover
     const float normalizedHaloAngle = angleRadians / haloCutoffRadians;
     const float remainingHaloFraction = saturate(1.0 - normalizedHaloAngle * normalizedHaloAngle);
     const float haloWindow = remainingHaloFraction * remainingHaloFraction;
-    const float visibleDiscWeight = pow(saturate(visibility.combinedVisibleFraction), 0.85);
+    const float clampedVisibleFraction = saturate(visibility.combinedVisibleFraction);
+    const float visibleDiscWeight =
+        clampedVisibleFraction > 1.0e-6 ? pow(clampedVisibleFraction, 0.85) : 0.0;
 
     // 1. Inner intense dazzling white-gold aureole anchored to the visible solar crescent centroid.
     const float innerAureole = 3.0 * visibleDiscWeight * haloWindow /
@@ -187,8 +189,9 @@ float3 evaluateSolarOpticalGlare(float3 direction, float foregroundOccluderCover
     // smoothly peeking over a dark planetary horizon at twilight when unoccluded by the Moon.
     const float haloWeight = lerp(0.32 * skyHorizonPeek, 1.0, visibility.combinedVisibleFraction) *
         visibility.lunarVisibleFraction;
+    const float wideHaloAngleRatio = smoothAngleRadians / 0.040;
     const float wideHalo = 0.42 * haloWeight * haloWindow /
-        (1.0 + pow(smoothAngleRadians / 0.040, 2.35));
+        (1.0 + (wideHaloAngleRatio > 1.0e-6 ? pow(wideHaloAngleRatio, 2.35) : 0.0));
 
     // 3. Ultra-delicate crisp astrophysical diffraction veil near the core (view-independent tangent basis).
     const float3 referenceAxis = abs(glareCenterDirection.y) < 0.9 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
@@ -206,7 +209,7 @@ float3 evaluateSolarOpticalGlare(float3 direction, float foregroundOccluderCover
         (angleRadians * angleRadians + centerSingularityRadius * centerSingularityRadius);
     const float diffractionRadial = exp(-effectiveEdgeAngleRadians / (2.5 * displaySolarRadiusRadians)) /
         (1.0 + effectiveEdgeAngleRadians / (0.95 * displaySolarRadiusRadians));
-    const float diffractionVeil = 0.38 * pow(harmonicVeil, 3.2) * diffractionRadial *
+    const float diffractionVeil = 0.38 * (harmonicVeil > 1.0e-6 ? pow(harmonicVeil, 3.2) : 0.0) * diffractionRadial *
         centerSingularitySuppression * visibleDiscWeight * haloWindow;
 
     // 4. Keep foreground lunar and planetary silhouettes crisp while allowing silky continuous optical veiling glare.

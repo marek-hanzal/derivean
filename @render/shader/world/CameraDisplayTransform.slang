@@ -55,13 +55,19 @@ float3 evaluateAgxDisplayFromLogInset(float3 normalizedLogInsetCoordinate, uint 
         // incandescent blackbody emission cleanly without muddy desaturation).
         const float3 punchyPower = float3(1.26, 1.26, 1.26);
         const float punchySaturation = 1.35;
-        workingColor = pow(max(workingColor, float3(0.0, 0.0, 0.0)), punchyPower);
+        workingColor = select(
+            workingColor > float3(1.0e-7, 1.0e-7, 1.0e-7),
+            pow(max(workingColor, float3(1.0e-7, 1.0e-7, 1.0e-7)), punchyPower),
+            float3(0.0, 0.0, 0.0));
         const float punchyLuminance = dot(workingColor, float3(0.2126, 0.7152, 0.0722));
         workingColor =
             max(punchyLuminance + punchySaturation * (workingColor - punchyLuminance), float3(0.0, 0.0, 0.0));
     }
     workingColor = mul(agxOutsetMatrix, workingColor);
-    workingColor = pow(max(workingColor, float3(0.0, 0.0, 0.0)), float3(2.2, 2.2, 2.2));
+    workingColor = select(
+        workingColor > float3(1.0e-7, 1.0e-7, 1.0e-7),
+        pow(max(workingColor, float3(1.0e-7, 1.0e-7, 1.0e-7)), float3(2.2, 2.2, 2.2)),
+        float3(0.0, 0.0, 0.0));
     workingColor = mul(agxRec2020ToSrgbMatrix, workingColor);
     return saturate(workingColor);
 }
@@ -78,7 +84,8 @@ float3 applyAgxToneMapping(float3 linearRadiance, float exposureScale) {
 float3 encodeLinearToSrgb(float3 linearColor) {
     const float3 lowSegment = linearColor * 12.92;
     const float3 highSegment =
-        1.055 * pow(max(linearColor, float3(0.0, 0.0, 0.0)), float3(1.0 / 2.4, 1.0 / 2.4, 1.0 / 2.4)) - 0.055;
+        1.055 * pow(max(linearColor, float3(0.0031308, 0.0031308, 0.0031308)), float3(1.0 / 2.4, 1.0 / 2.4, 1.0 / 2.4)) -
+        0.055;
     return select(linearColor <= 0.0031308, lowSegment, highSegment);
 }
 

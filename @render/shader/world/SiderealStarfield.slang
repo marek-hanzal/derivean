@@ -136,7 +136,10 @@ float3 evaluateBrightBeaconStarLayer(
             if (radialPixels >= haloCutoffPixels) continue;
 
             const float3 secondaryHash = hashStarCellToUnitTriple(float3(cell + 29.0, faceAndSeed + 17.0));
-            const float beaconBrightness = (1.55 + 6.0 * pow(secondaryHash.x, 2.8)) * foregroundTransmission;
+            const float secondaryMagnitudeSeed = saturate(secondaryHash.x);
+            const float beaconBrightness =
+                (1.55 + 6.0 * (secondaryMagnitudeSeed > 1.0e-6 ? pow(secondaryMagnitudeSeed, 2.8) : 0.0)) *
+                foregroundTransmission;
             const float3 spectralTint = evaluatePlanckianStarTint(secondaryHash.y, 0.34);
             const float normalizedCutoff = saturate(radialPixels / haloCutoffPixels);
             const float radialTail = 1.0 - normalizedCutoff * normalizedCutoff;

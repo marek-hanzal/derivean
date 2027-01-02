@@ -29,15 +29,17 @@ float evaluateCoronalScatteringWeight(float inverseRadius, float squaredLineOfSi
 }
 
 float integrateCoronalRay(float3 direction, float3 directionToSun, float sineSolarRadius, SolarOpticsLayout optics) {
+    if (sineSolarRadius <= 1.0e-7) return 0.0;
     const float3 closestDisplacement = cross(direction, cross(direction, directionToSun)) / sineSolarRadius;
     const float impactSquared = dot(closestDisplacement, closestDisplacement);
     const float outerRadius = optics.coronaPrimeMeridianAndMaximumRadius.w;
     const float innerRadius = optics.coronaNorthAndMinimumRadius.w;
-    if (impactSquared >= outerRadius * outerRadius) return 0.0;
+    if (outerRadius <= 0.0 || impactSquared >= outerRadius * outerRadius) return 0.0;
 
     const float outerDistance = sqrt(max(0.0, outerRadius * outerRadius - impactSquared));
     const float innerDistance = sqrt(max(0.0, innerRadius * innerRadius - impactSquared));
-    const float pathLength = outerDistance - innerDistance;
+    const float pathLength = max(0.0, outerDistance - innerDistance);
+    if (pathLength <= 1.0e-7) return 0.0;
     const float3 closestHeliographic = toCoronalDensityFrame(closestDisplacement, optics);
     const float3 rayHeliographic = toCoronalDensityFrame(direction, optics);
     const bool photosphereBlocksFarSide = impactSquared < 1.0;
@@ -76,7 +78,9 @@ float3 evaluateSolarCorona(float3 ray, float3 rightRayStep, float3 downRayStep, 
     const SolarOpticsLayout optics = layout.solarOptics;
     const float outerRadius = optics.coronaPrimeMeridianAndMaximumRadius.w;
     const float solarSineRadius = layout.solarDiscAndEclipseModes.x;
-    const float3 direction = normalize(ray);
+    const float rayLengthSquared = dot(ray, ray);
+    if (rayLengthSquared <= 1.0e-12) return float3(0.0);
+    const float3 direction = ray * rsqrt(rayLengthSquared);
     const float3 sunDirection = layout.sunDirectionAndIrradianceScale.xyz;
     if (outerRadius <= 0.0 || solarSineRadius <= 0.0 || lunarCoverage >= 1.0 ||
         layout.sunDirectionAndIrradianceScale.w <= 0.0 || dot(direction, sunDirection) <= 0.0 ||
@@ -95,7 +99,10 @@ float3 evaluateSolarCorona(float3 ray, float3 rightRayStep, float3 downRayStep, 
         for (uint sampleIndex = 0u; sampleIndex < 4u; ++sampleIndex) {
             const float horizontalOffset = (sampleIndex & 1u) == 0u ? -0.25 : 0.25;
             const float verticalOffset = sampleIndex < 2u ? -0.25 : 0.25;
-            const float3 sampleRay = normalize(ray + rightRayStep * horizontalOffset + downRayStep * verticalOffset);
+            const float3 rawSampleRay = ray + rightRayStep * horizontalOffset + downRayStep * verticalOffset;
+            const float sampleRayLengthSquared = dot(rawSampleRay, rawSampleRay);
+            const float3 sampleRay =
+                sampleRayLengthSquared > 1.0e-12 ? (rawSampleRay * rsqrt(sampleRayLengthSquared)) : direction;
             if (lunarCoverage <= 0.0 || !rayHitsApparentSphere(sampleRay, moonDirection, lunarSineRadius)) {
                 unoccludedSampleSum += integrateCoronalRay(sampleRay, sunDirection, solarSineRadius, optics);
                 unoccludedSampleCount += 1.0;

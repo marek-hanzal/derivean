@@ -6,6 +6,7 @@
 #include "gpu-meshlets/GpuTerrainMeshletSampling.slang"
 #include "planet-surface/PlanetChartProjectionCommon.slang"
 #include "visibility-buffer/HiZOcclusionCullCommon.slang"
+#include "world/OctahedralNormalEncoding.slang"
 
 #ifdef DERIVEAN_DXIL
 Sampler2DArray mesoElevationDeltaArray : register(t0, space0) : register(s0, space0);
@@ -157,8 +158,9 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
                                                      subdivideUniforms.hiZGuardBandAndMotionMargin.y + 6.0;
         const float downwardConservativeMarginMeters =
             skirtMarginMeters + curvatureSagittaMeters * 2.0 + max(elevationRangeMeters * 0.25, 4.0);
-        const float3 eastTangentUnit = normalize(float3(1.0, 0.0, 0.0) - centerOutwardUnit * centerOutwardUnit.x);
-        const float3 southTangentUnit = normalize(cross(eastTangentUnit, centerOutwardUnit));
+        float3 eastTangentUnit;
+        float3 southTangentUnit;
+        buildSafeChartCurvedTangentBasis(centerOutwardUnit, eastTangentUnit, southTangentUnit);
         const float conservativeHalfEdgeMeters = halfEdgeMeters * 1.04;
         const float3 centerHiZEyeRelative =
             centerEyeRelative + subdivideUniforms.hiZEyeDeltaAndNearPlaneMeters.xyz;

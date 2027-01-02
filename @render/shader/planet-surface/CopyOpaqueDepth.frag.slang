@@ -27,7 +27,8 @@ OpaqueSceneDownsampleOutput fragmentMain(FullscreenTriangleVertexOutput input) {
     const float minimumDepth = min(min(gatheredDepths.x, gatheredDepths.y), min(gatheredDepths.z, gatheredDepths.w));
 
     OpaqueSceneDownsampleOutput output;
-    if (minimumDepth > 0.0) {
+    const float continuousLayerThreshold = max(minimumDepth * 1.05, minimumDepth + 1.0e-6);
+    if (minimumDepth > 0.0 && closestDepth <= continuousLayerThreshold) {
         output.downsampledColor =
             float4(opaqueSceneColorSourceTexture.SampleLevel(blockCenterCoordinate, 0.0).rgb, 1.0);
         output.downsampledDepthBounds = float2(closestDepth, minimumDepth);
@@ -39,7 +40,8 @@ OpaqueSceneDownsampleOutput fragmentMain(FullscreenTriangleVertexOutput input) {
         return output;
     }
 
-    // Rare mixed solid/sky silhouette block: depth-masked solid-only 2x2 average prevents void sky bleeding.
+    // Mixed solid/sky silhouette or foreground-rock-over-seabed discontinuity block: average strictly the farthest
+    // solid layer so foreground rock silhouettes never bleed into underwater refraction copies.
     const float2 coordinate00 = (float2(min(blockOrigin, maximumSourcePixel)) + float2(0.5, 0.5)) * inverseSourceSize;
     const float2 coordinate10 =
         (float2(min(blockOrigin + uint2(1u, 0u), maximumSourcePixel)) + float2(0.5, 0.5)) * inverseSourceSize;
@@ -59,11 +61,12 @@ OpaqueSceneDownsampleOutput fragmentMain(FullscreenTriangleVertexOutput input) {
     const float positiveDepth11 = depth11 > 0.0 ? depth11 : 2.0;
     const float farthestSolidDepth =
         min(min(positiveDepth00, positiveDepth10), min(positiveDepth01, positiveDepth11));
+    const float farthestLayerThreshold = max(farthestSolidDepth * 1.05, farthestSolidDepth + 1.0e-6);
 
-    const float solidWeight00 = depth00 > 0.0 ? 1.0 : 0.0;
-    const float solidWeight10 = depth10 > 0.0 ? 1.0 : 0.0;
-    const float solidWeight01 = depth01 > 0.0 ? 1.0 : 0.0;
-    const float solidWeight11 = depth11 > 0.0 ? 1.0 : 0.0;
+    const float solidWeight00 = (depth00 > 0.0 && depth00 <= farthestLayerThreshold) ? 1.0 : 0.0;
+    const float solidWeight10 = (depth10 > 0.0 && depth10 <= farthestLayerThreshold) ? 1.0 : 0.0;
+    const float solidWeight01 = (depth01 > 0.0 && depth01 <= farthestLayerThreshold) ? 1.0 : 0.0;
+    const float solidWeight11 = (depth11 > 0.0 && depth11 <= farthestLayerThreshold) ? 1.0 : 0.0;
     const float solidWeightSum = solidWeight00 + solidWeight10 + solidWeight01 + solidWeight11;
     const float3 solidColorSum =
         opaqueSceneColorSourceTexture.SampleLevel(coordinate00, 0.0).rgb * solidWeight00 +

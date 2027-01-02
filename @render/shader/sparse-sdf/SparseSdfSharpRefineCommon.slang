@@ -1,4 +1,4 @@
-// Cohesive shared helpers (305 lines) for the split zero-spill indirect close-range (< 28 m) sharp geometry refiners
+// Cohesive shared helpers (321 lines) for the split zero-spill indirect close-range (< 28 m) sharp geometry refiners
 // (RefineColumnarSharpSparseSdf & RefineFacetedSharpSparseSdf): tile decode, compact scalar mantle terms with basal
 // gravitational contact aprons, and refined depth/payload + precomputed word0 commit (zero duplication, zero VRAM).
 #pragma once
@@ -75,7 +75,6 @@ bool tryDecodeSharpTilePixel(uint tileRecordSlotIndex, uint2 groupThreadIdentifi
     const uint pixelLinearIndex = pixelCoordinate.y * targetWidth + pixelCoordinate.x;
     const uint existingDepthBits = visibilityDepthBuffer[pixelLinearIndex];
     if (existingDepthBits == 0u) {
-        resolvedSurfaceBuffer[pixelLinearIndex].word0.w = sparseSdfSharpPrecomputeSmoothTurfTag;
         return false;
     }
 
@@ -197,6 +196,21 @@ float applySharpScalarMantleMeters(float sculptedDistanceMeters, float baseSigne
     return lerp(baseSignedDistanceMeters, worldLockedSignedDistanceMeters, carvingEnvelope);
 }
 
+void commitSharpFallbackPrecomputeTag(WTexture2D<uint2> visibilityPayloadTexture,
+                                      RWStructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer,
+                                      SharpTilePixelContext pixel, uint fallbackPrecomputeTag) {
+    if (fallbackPrecomputeTag == 0u) {
+        return;
+    }
+    const uint coarseRingIndex = pixel.coarseRayDistanceMeters < 16.0 ? 0u : 1u;
+    visibilityPayloadTexture.Store(
+        pixel.pixelCoordinate,
+        uint2((visibilityChannelSparseSignedDistanceField << visibilityChannelShiftBits) |
+                  (coarseRingIndex & sparseSdfPayloadRingMask) | sparseSdfPayloadSharpAnalyticalFlag,
+              asuint(pixel.coarseRayDistanceMeters)));
+    resolvedSurfaceBuffer[pixel.pixelLinearIndex].word0.w = fallbackPrecomputeTag;
+}
+
 void commitRefinedSharpDepthAndSample(PlanetSurfaceUniforms surfaceUniforms,
                                       WTexture2D<uint2> visibilityPayloadTexture,
                                       RWStructuredBuffer<uint> visibilityDepthBuffer,
@@ -205,6 +219,7 @@ void commitRefinedSharpDepthAndSample(PlanetSurfaceUniforms surfaceUniforms,
                                       float3 hitChartNormalUnit, float creviceProximity, float exposedBlockRockMask,
                                       float blockAlbedoModulation, float blockMineralTintBias,
                                       float pass4BSignedDistanceMeters) {
+    float committedRayDistanceMeters = pixel.coarseRayDistanceMeters;
     if (abs(refinedRayDistanceMeters - pixel.coarseRayDistanceMeters) > 1.0e-3) {
         const float3 finalHitPointMeters =
             pixel.rayOriginChartMeters + pixel.rayDirectionChartUnit * refinedRayDistanceMeters;
@@ -214,15 +229,16 @@ void commitRefinedSharpDepthAndSample(PlanetSurfaceUniforms surfaceUniforms,
         const float4 clipPosition = mul(surfaceUniforms.viewProjection, float4(refinedEyeRelativeMeters, 1.0));
         const float refinedDeviceDepth = clipPosition.w > 1.0e-5 ? (clipPosition.z / clipPosition.w) : 0.0;
         if (refinedDeviceDepth > 0.0) {
-            const uint refinedRingIndex = refinedRayDistanceMeters < 16.0 ? 0u : 1u;
             visibilityDepthBuffer[pixel.pixelLinearIndex] = asuint(refinedDeviceDepth);
-            visibilityPayloadTexture.Store(
-                pixel.pixelCoordinate,
-                uint2((visibilityChannelSparseSignedDistanceField << visibilityChannelShiftBits) |
-                          (refinedRingIndex & sparseSdfPayloadRingMask) | sparseSdfPayloadSharpAnalyticalFlag,
-                      asuint(refinedRayDistanceMeters)));
+            committedRayDistanceMeters = refinedRayDistanceMeters;
         }
     }
+    const uint committedRingIndex = committedRayDistanceMeters < 16.0 ? 0u : 1u;
+    visibilityPayloadTexture.Store(
+        pixel.pixelCoordinate,
+        uint2((visibilityChannelSparseSignedDistanceField << visibilityChannelShiftBits) |
+                  (committedRingIndex & sparseSdfPayloadRingMask) | sparseSdfPayloadSharpAnalyticalFlag,
+              asuint(committedRayDistanceMeters)));
 
     resolvedSurfaceBuffer[pixel.pixelLinearIndex].word0 = uint4(
         packOctahedralUnitNormalSnorm16(hitChartNormalUnit),
@@ -274,20 +290,20 @@ void finalizeSharpForwardDifferenceAndCommit(PlanetSurfaceUniforms surfaceUnifor
                                          (axisSampleDistancesMeters.z - centerDistanceMeters) * axisSign.z);
     const float normalLength = length(rawNormalChart);
     if (normalLength <= 1.0e-5) {
-        resolvedSurfaceBuffer[pixel.pixelLinearIndex].word0.w = fallbackPrecomputeTag;
+        commitSharpFallbackPrecomputeTag(visibilityPayloadTexture, resolvedSurfaceBuffer, pixel, fallbackPrecomputeTag);
         return;
     }
     const float3 hitChartNormalUnit = rawNormalChart / normalLength;
     // Reject inverted back-facing analytical normals on thin overhangs/recesses so Resolve keeps smooth brick normals.
     if (dot(hitChartNormalUnit, -pixel.rayDirectionChartUnit) < -0.15) {
-        resolvedSurfaceBuffer[pixel.pixelLinearIndex].word0.w = fallbackPrecomputeTag;
+        commitSharpFallbackPrecomputeTag(visibilityPayloadTexture, resolvedSurfaceBuffer, pixel, fallbackPrecomputeTag);
         return;
     }
 
     // Strictly C^1-smooth grazing & residual attenuation eliminates discontinuous Newton depth jumps and GTAO moire!
     float refinedRayDistanceMeters = pixel.coarseRayDistanceMeters;
     const float directionalDerivative = dot(rawNormalChart, pixel.rayDirectionChartUnit) / gradientStepMeters;
-    const float grazingFade = smoothstep(-0.18, -0.48, directionalDerivative);
+    const float grazingFade = 1.0 - smoothstep(-0.48, -0.18, directionalDerivative);
     const float residualFade = 1.0 - smoothstep(0.16, 0.36, abs(centerDistanceMeters));
     const float projectionWeight = (1.0 - crossfadeWeight) * grazingFade * residualFade;
     if (projectionWeight > 1.0e-3 && maximumNewtonStepMeters > 1.0e-3) {

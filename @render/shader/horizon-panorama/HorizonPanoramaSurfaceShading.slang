@@ -27,8 +27,9 @@ float3 evaluateHorizonPanoramaSurfaceRadiance(
     const float inverseStepMeters = 1.0 / normalStepMeters;
     const float slopeEast = (eastHeight - material.surfaceElevationMeters) * inverseStepMeters;
     const float slopeSouth = (southHeight - material.surfaceElevationMeters) * inverseStepMeters;
-    const float3 eastTangentUnit = normalize(float3(1.0, 0.0, 0.0) - radialUpUnit * radialUpUnit.x);
-    const float3 southTangentUnit = normalize(cross(eastTangentUnit, radialUpUnit));
+    float3 eastTangentUnit;
+    float3 southTangentUnit;
+    buildSafeChartCurvedTangentBasis(radialUpUnit, eastTangentUnit, southTangentUnit);
     const float3 terrainNormalUnit = normalize(radialUpUnit - eastTangentUnit * slopeEast - southTangentUnit * slopeSouth);
     const float3 surfaceNormalUnit = normalize(lerp(terrainNormalUnit, radialUpUnit, material.openLiquidWeight));
 
@@ -149,12 +150,30 @@ float3 evaluateHorizonPanoramaSurfaceRadiance(
     const half3 deepFluidBodyAlbedo =
         saturate(half3(0.012h, 0.024h, 0.042h) / (half3(0.35h, 0.50h, 0.70h) + fluidAbsorption));
     const half fluidFresnel = half(0.02h) + half(0.98h) * grazingFifthPower;
-    const float3 sunHalfVector = normalize(sunDirectionUnit + viewDirectionToObserverUnit);
-    const half sunSpecularLobe =
-        half(min(pow(saturate(dot(surfaceNormalUnit, sunHalfVector)), 64.0) * (66.0 / 6.2831853) * 0.22, 64.0));
-    const float3 moonHalfVector = normalize(moonDirectionUnit + viewDirectionToObserverUnit);
-    const half moonSpecularLobe =
-        half(min(pow(saturate(dot(surfaceNormalUnit, moonHalfVector)), 64.0) * (66.0 / 6.2831853) * 0.22, 64.0));
+    const float3 rawSunHalfVector = sunDirectionUnit + viewDirectionToObserverUnit;
+    const float sunHalfLengthSquared = dot(rawSunHalfVector, rawSunHalfVector);
+    const float sunHalfDot = sunHalfLengthSquared > 1.0e-12
+        ? saturate(dot(surfaceNormalUnit, rawSunHalfVector * rsqrt(sunHalfLengthSquared)))
+        : 0.0;
+    float sunSpecularPower = sunHalfDot * sunHalfDot;
+    sunSpecularPower *= sunSpecularPower;
+    sunSpecularPower *= sunSpecularPower;
+    sunSpecularPower *= sunSpecularPower;
+    sunSpecularPower *= sunSpecularPower;
+    sunSpecularPower *= sunSpecularPower;
+    const half sunSpecularLobe = half(min(sunSpecularPower * (66.0 / 6.2831853) * 0.22, 64.0));
+    const float3 rawMoonHalfVector = moonDirectionUnit + viewDirectionToObserverUnit;
+    const float moonHalfLengthSquared = dot(rawMoonHalfVector, rawMoonHalfVector);
+    const float moonHalfDot = moonHalfLengthSquared > 1.0e-12
+        ? saturate(dot(surfaceNormalUnit, rawMoonHalfVector * rsqrt(moonHalfLengthSquared)))
+        : 0.0;
+    float moonSpecularPower = moonHalfDot * moonHalfDot;
+    moonSpecularPower *= moonSpecularPower;
+    moonSpecularPower *= moonSpecularPower;
+    moonSpecularPower *= moonSpecularPower;
+    moonSpecularPower *= moonSpecularPower;
+    moonSpecularPower *= moonSpecularPower;
+    const half moonSpecularLobe = half(min(moonSpecularPower * (66.0 / 6.2831853) * 0.22, 64.0));
     const half3 liquidReflectedRadiance =
         deepFluidBodyAlbedo * (half(1.0h) - fluidFresnel) * totalDiffuseLightHalf +
         diffuseSkyHalf * (fluidFresnel * half(1.15h)) +

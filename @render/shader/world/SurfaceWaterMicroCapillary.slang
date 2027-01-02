@@ -4,6 +4,8 @@
 // docs/credits.md).
 #pragma once
 
+#include "world/OctahedralNormalEncoding.slang"
+
 static const float2 microCapillaryUnitGradients[16] = {
     float2(1.0000000, 0.0000000), float2(0.9238795, 0.3826834), float2(0.7071068, 0.7071068), float2(0.3826834, 0.9238795),
     float2(0.0000000, 1.0000000), float2(-0.3826834, 0.9238795), float2(-0.7071068, 0.7071068), float2(-0.9238795, 0.3826834),
@@ -163,8 +165,9 @@ void applySubVoxelAtmosphericMicroCapillaryWavelets(
     const float2 rawMicroSlope = lerp(windMicroSlope, flowMicroSlope, currentAdvectionBlend);
 
     const float2 microSlope = rawMicroSlope * (microCapillaryGate * resolveWeight);
-    const float3 tangentEastUnit = normalize(float3(1.0, 0.0, 0.0) - radialUpUnit * radialUpUnit.x);
-    const float3 tangentSouthUnit = normalize(cross(tangentEastUnit, radialUpUnit));
+    float3 tangentEastUnit;
+    float3 tangentSouthUnit;
+    buildSafeChartCurvedTangentBasis(radialUpUnit, tangentEastUnit, tangentSouthUnit);
     float3 perturbedNormal =
         normalize(waterNormalUnitInOut - (microSlope.x * tangentEastUnit + microSlope.y * tangentSouthUnit));
     perturbedNormal =

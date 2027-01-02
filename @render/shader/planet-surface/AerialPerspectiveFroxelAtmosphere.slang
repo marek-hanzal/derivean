@@ -81,7 +81,9 @@ FroxelRayAtmosphereConstants buildFroxelRayAtmosphereConstants(
     constants.fogForwardPhase =
         lerp(atmosphericInverseFourPi, min(constants.miePhase, 5.0 * atmosphericInverseFourPi), 0.65);
     constants.aureoleStrength = (0.32 + 0.28 * constants.unpacked.mieAsymmetry) *
-        pow(max(0.0, cosineScatteringAngle), lerp(4.0, 2.2, constants.unpacked.multiScatterWeight));
+        (cosineScatteringAngle > 1.0e-5
+             ? pow(cosineScatteringAngle, lerp(4.0, 2.2, constants.unpacked.multiScatterWeight))
+             : 0.0);
     constants.includeMieColumn = max(
         constants.unpacked.physicalMieAndAbsorption.x,
         max(constants.unpacked.physicalMieAndAbsorption.y, constants.unpacked.physicalMieAndAbsorption.z)

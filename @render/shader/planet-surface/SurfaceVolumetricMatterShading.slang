@@ -8,6 +8,7 @@
 #include "planet-surface/SurfaceMicrostructureTable.slang"
 #include "planet-surface/SurfaceProceduralWeathering.slang"
 #include "planet-surface/SurfaceTriplanarMicrostructure.slang"
+#include "world/OctahedralNormalEncoding.slang"
 
 struct ResolvedTerrainMatterInputs {
     float3 materialCoordinatesMeters;
@@ -56,8 +57,9 @@ VolumetricMatterShadingResult evaluateVolumetricMatterShading(
     const float snowIceCover = saturate(snowFirnWeight + glacialBlueIceWeight);
 
     // Orthonormal chart-curved tangent basis shared across deferred surface shading channels.
-    const float3 eastTangentUnit = normalize(float3(1.0, 0.0, 0.0) - radialUpUnit * radialUpUnit.x);
-    const float3 southTangentUnit = cross(eastTangentUnit, radialUpUnit);
+    float3 eastTangentUnit;
+    float3 southTangentUnit;
+    buildSafeChartCurvedTangentBasis(radialUpUnit, eastTangentUnit, southTangentUnit);
     const float3 surfaceNormalChartUnit = float3(
         dot(surfaceNormalUnit, eastTangentUnit), dot(surfaceNormalUnit, radialUpUnit),
         dot(surfaceNormalUnit, southTangentUnit));

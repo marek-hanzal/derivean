@@ -10,7 +10,8 @@
 #include "world/SurfaceWaterMicroCapillary.slang"
 #include "world/SurfaceWaterSkyReflection.slang"
 
-// Pure liquid water visible refractive index n = 1.333 -> normal incidence Fresnel F0 = ((n - 1) / (n + 1))^2.
+// Reference dielectric liquid normal-incidence Fresnel reflectance F0 = ((n - 1) / (n + 1))^2 for n = 1.333.
+// Callers may override normalFresnelReflectance per fluid composition for arbitrary refractive indices.
 static const float liquidWaterNormalFresnelReflectance = 0.02037;
 // Crisp physical base capillary micro-roughness (resolved waves supply macro-slope variance; unresolved distance
 // slope variance transfers smoothly into effective roughness via Toksvig 2005 / Elfouhaily et al. 1997).
@@ -61,22 +62,31 @@ float evaluateToksvigWaterRoughness(float baseMicroRoughness, float unresolvedSl
                  minimumWaterEffectiveRoughness, maximumWaterEffectiveRoughness);
 }
 
-float evaluateWaterDielectricFresnel(float cosineIncidence) {
-    return evaluateDielectricSchlickFresnel(cosineIncidence, liquidWaterNormalFresnelReflectance);
+float evaluateWaterDielectricFresnel(
+    float cosineIncidence, float normalFresnelReflectance = liquidWaterNormalFresnelReflectance
+) {
+    return evaluateDielectricSchlickFresnel(cosineIncidence, normalFresnelReflectance);
 }
 
-float evaluateWaterRoughFresnelReflectance(float normalDotView, float surfaceRoughness) {
-    return evaluateDielectricRoughFresnel(normalDotView, surfaceRoughness, liquidWaterNormalFresnelReflectance);
+float evaluateWaterRoughFresnelReflectance(
+    float normalDotView, float surfaceRoughness, float normalFresnelReflectance = liquidWaterNormalFresnelReflectance
+) {
+    return evaluateDielectricRoughFresnel(normalDotView, surfaceRoughness, normalFresnelReflectance);
 }
 
-float evaluateWaterMicrofacetGlintFactor(float3 surfaceNormalUnit, float3 viewDirectionUnit,
-                                         float3 lightDirectionUnit, float surfaceRoughness) {
+float evaluateWaterMicrofacetGlintFactor(
+    float3 surfaceNormalUnit, float3 viewDirectionUnit, float3 lightDirectionUnit, float surfaceRoughness,
+    float normalFresnelReflectance = liquidWaterNormalFresnelReflectance
+) {
     return evaluateDielectricMicrofacetSpecularFactor(surfaceNormalUnit, viewDirectionUnit, lightDirectionUnit,
-                                                      surfaceRoughness, liquidWaterNormalFresnelReflectance);
+                                                      surfaceRoughness, normalFresnelReflectance);
 }
 
-void accumulateWaterDirectionalLight(inout WaterSurfaceLightAccumulator accumulator, WaterDirectionalLight light,
-                                     float3 surfaceNormalUnit, float3 viewDirectionUnit, float effectiveRoughness) {
+void accumulateWaterDirectionalLight(
+    inout WaterSurfaceLightAccumulator accumulator, WaterDirectionalLight light, float3 surfaceNormalUnit,
+    float3 viewDirectionUnit, float effectiveRoughness,
+    float normalFresnelReflectance = liquidWaterNormalFresnelReflectance
+) {
     const float peakIrradiance = max(light.incidentIrradianceOverPiRgb.x,
                                      max(light.incidentIrradianceOverPiRgb.y, light.incidentIrradianceOverPiRgb.z));
     if (peakIrradiance <= 1.0e-7) {
@@ -86,25 +96,27 @@ void accumulateWaterDirectionalLight(inout WaterSurfaceLightAccumulator accumula
     if (normalDotLight <= 0.0) {
         return;
     }
-    // Dielectric air-to-water entry Fresnel transmission (1 - F(N.L)) governs refracted subsurface irradiance
-    // entering the water column (Mobley 1994 Ch. 4).
-    const float fresnelAtLight = evaluateWaterDielectricFresnel(normalDotLight);
+    // Dielectric air-to-fluid entry Fresnel transmission (1 - F(N.L)) governs refracted subsurface irradiance
+    // entering the fluid column (Mobley 1994 Ch. 4).
+    const float fresnelAtLight = evaluateWaterDielectricFresnel(normalDotLight, normalFresnelReflectance);
     accumulator.transmittedSubsurfaceIrradianceRgb +=
         light.incidentIrradianceOverPiRgb * ((1.0 - fresnelAtLight) * normalDotLight);
 
     const float lightRoughness = clamp(max(effectiveRoughness, light.minimumRoughness),
                                        minimumWaterEffectiveRoughness, maximumWaterEffectiveRoughness);
     const float glintFactor = evaluateWaterMicrofacetGlintFactor(
-        surfaceNormalUnit, viewDirectionUnit, light.directionToLightUnit, lightRoughness);
+        surfaceNormalUnit, viewDirectionUnit, light.directionToLightUnit, lightRoughness, normalFresnelReflectance);
     // Exact radiometric identity: incidentIrradianceOverPiRgb = E / pi -> physical collimated irradiance E = pi * (E / pi).
     accumulator.directSpecularRadianceRgb += light.incidentIrradianceOverPiRgb * (atmosphericPi * glintFactor);
 }
 
-float3 evaluateWaterSurfaceRadiance(float3 subsurfaceAlbedoRgb, float3 surfaceNormalUnit, float3 viewDirectionUnit,
-                                    float effectiveRoughness, WaterEnvironmentDome environmentDome,
-                                    WaterSurfaceLightAccumulator directLights) {
-    const float fresnelView =
-        evaluateWaterRoughFresnelReflectance(dot(surfaceNormalUnit, viewDirectionUnit), effectiveRoughness);
+float3 evaluateWaterSurfaceRadiance(
+    float3 subsurfaceAlbedoRgb, float3 surfaceNormalUnit, float3 viewDirectionUnit, float effectiveRoughness,
+    WaterEnvironmentDome environmentDome, WaterSurfaceLightAccumulator directLights,
+    float normalFresnelReflectance = liquidWaterNormalFresnelReflectance
+) {
+    const float fresnelView = evaluateWaterRoughFresnelReflectance(
+        dot(surfaceNormalUnit, viewDirectionUnit), effectiveRoughness, normalFresnelReflectance);
     const float3 subsurfaceRadianceRgb = (1.0 - fresnelView) * subsurfaceAlbedoRgb *
         (environmentDome.skyDomeDiffuseIrradianceRgb + directLights.transmittedSubsurfaceIrradianceRgb);
     const float3 reflectedEnvironmentRadianceRgb = fresnelView *

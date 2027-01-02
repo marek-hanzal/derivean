@@ -1,4 +1,4 @@
-// Cohesive Band A Fast-Resolve optical helpers (254 lines): evaluates single-point Pass 4a/4b optical masks
+// Cohesive Band A Fast-Resolve optical helpers (259 lines): evaluates single-point Pass 4a/4b optical masks
 // (columnar cell albedo, distant megablock protrusion mask, faceted block tint) and packs ResolvedSurfaceSample without
 // linking Pass 4b Voronoi neighbor loops, 2x2x2 polyhedron loops, 18-cell megablock loops, or 4-tap VolumeStack SDFs.
 #pragma once
@@ -209,18 +209,23 @@ ResolvedSurfaceSample packResolvedVolumeStackSurfaceSample(
                                               50.0);
 
     const float discreteWaterFlag = ((columnFlags & sparseSdfColumnFlagHasWater) != 0u) ? 1.0 : 0.0;
+    const float4 fluidChannels = unpackFluidChannelsUnorm8x4(columnContext.packedFluidChannels);
+    const bool consolidatedSurfaceIce =
+        ((columnFlags & sparseSdfColumnFlagConsolidatedSeaIce) != 0u) ||
+        (fluidChannels.y > 0.5 && fluidChannels.y >= 0.85 * max(fluidChannels.w, 1.0e-3));
     const float waterCoverageWeight =
         max(continuousWaterFlagWeight >= 0.0 ? saturate(continuousWaterFlagWeight) : discreteWaterFlag,
             smoothstep(0.01, 0.14, max(columnContext.waterDepthMeters, saturate(columnContext.macroCoupling.x) * 0.20)));
     float waterContactProximity = 0.0;
-    if (waterCoverageWeight > 1.0e-3 && moltenPlateFlag < 0.5 &&
-        temperatureKelvin >= 272.5 && mantleResult.snowIceCover < 0.65) {
+    if (waterCoverageWeight > 1.0e-3 && moltenPlateFlag < 0.5 && !consolidatedSurfaceIce &&
+        mantleResult.snowIceCover < 0.65) {
         const float heightAboveWater = max(hitChartPointMeters.y - columnContext.elevationAndWater.z, 0.0);
         waterContactProximity = saturate(1.0 - heightAboveWater / 6.0) * smoothstep(0.0, 1.0, waterCoverageWeight);
     }
 
-    const float3 eastTangentUnit = normalize(float3(1.0, 0.0, 0.0) - hitOutwardUnit * hitOutwardUnit.x);
-    const float3 southTangentUnit = normalize(cross(eastTangentUnit, hitOutwardUnit));
+    float3 eastTangentUnit;
+    float3 southTangentUnit;
+    buildSafeChartCurvedTangentBasis(hitOutwardUnit, eastTangentUnit, southTangentUnit);
     const float3 worldCurvedNormalUnit = normalize(
         hitChartNormalUnit.x * eastTangentUnit + hitChartNormalUnit.y * hitOutwardUnit +
         hitChartNormalUnit.z * southTangentUnit);

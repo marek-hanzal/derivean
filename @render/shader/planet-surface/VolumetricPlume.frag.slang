@@ -106,7 +106,8 @@ float4 fragmentMain(VolumetricPlumeVertexOutput input) : SV_Target {
     float rayDistance = marchStart + jitter * stepMeters;
     float3 samplePosition = localRayOrigin + localRayDirection * rayDistance;
 
-    float3 accumulatedRadiance = float3(0.0, 0.0, 0.0);
+    float3 accumulatedScatterRadiance = float3(0.0, 0.0, 0.0);
+    float3 accumulatedEmissionRadiance = float3(0.0, 0.0, 0.0);
     float transmittance = 1.0;
     float weightedOpticalDistanceSum = 0.0;
     float opticalDistanceWeightSum = 0.0;
@@ -152,8 +153,8 @@ float4 fragmentMain(VolumetricPlumeVertexOutput input) : SV_Target {
             const float centroidWeight = stepOpacityWeight + emissionWeight;
             weightedOpticalDistanceSum += centroidWeight * rayDistance;
             opticalDistanceWeightSum += centroidWeight;
-            accumulatedRadiance +=
-                transmittance * (scatterRadiance * (1.0 - stepTransmittance) + emissionRadiance * stepMeters);
+            accumulatedScatterRadiance += scatterRadiance * stepOpacityWeight;
+            accumulatedEmissionRadiance += emissionRadiance * (transmittance * stepMeters);
             transmittance *= stepTransmittance;
             if (transmittance < 0.025) {
                 break;
@@ -167,15 +168,15 @@ float4 fragmentMain(VolumetricPlumeVertexOutput input) : SV_Target {
     const float plumeOpticalDistanceMeters =
         opticalDistanceWeightSum > 1.0e-5 ? (weightedOpticalDistanceSum / opticalDistanceWeightSum)
                                           : meanPlumeDistanceMeters;
-    accumulatedRadiance = applyPremultipliedAtmosphericAerialPerspective(
-        accumulatedRadiance, alpha, rayDirectionChart, plumeOpticalDistanceMeters,
+    applyPremultipliedPlumeAtmosphericAerialPerspective(
+        accumulatedScatterRadiance, accumulatedEmissionRadiance, alpha, rayDirectionChart, plumeOpticalDistanceMeters,
         uniforms.localObserverAndSolarRadiusRadians.xyz, sunDirectionChart, uniforms.localSunDirectionAndIrradiance.w,
         planetRadiusMeters, densityScaleHeightMeters, atmospherePressureScale, solarAngularRadiusRadians,
         uniforms.atmosphericOptics, uniforms.localEclipseGeometry,
         uniforms.planetRadiusScaleHeightAndEclipseFlag.z > 0.5
     );
-    return resolveSurfaceDisplayOutput(
-        accumulatedRadiance, alpha, uniforms.projectionNearFarExposureReserved.z,
+    return resolvePremultipliedPlumeDisplayOutput(
+        accumulatedScatterRadiance, accumulatedEmissionRadiance, alpha, uniforms.projectionNearFarExposureReserved.z,
         uniforms.atmosphereLunarAndHdrOutput.z > 0.5
     );
 }

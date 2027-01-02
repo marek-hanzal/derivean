@@ -128,28 +128,32 @@ float3 evaluateBailyBeadsAndDiamondRing(
     const float beadAureole = 1.0 / (aureoleBase * aureoleBase * aureoleBase);
     float diamondStarburst = 0.0;
     if (diamondAngleRadians > 1.0e-6 && diamondWindow > 1.0e-4) {
-        const float3 spikeAxisX = normalize(cross(sunDirection, tangentTowardExposedRim));
-        const float3 spikeAxisY = cross(exposedRimDirection, spikeAxisX);
-        const float3 tangentToPixel =
-            viewDirectionUnit - exposedRimDirection * dot(viewDirectionUnit, exposedRimDirection);
-        const float spikeAzimuthRadians = atan2(dot(tangentToPixel, spikeAxisY), dot(tangentToPixel, spikeAxisX));
-        const float primaryCosine = cos(3.0 * spikeAzimuthRadians + 0.22);
-        const float primaryPower2 = primaryCosine * primaryCosine;
-        const float primaryPower4 = primaryPower2 * primaryPower2;
-        const float primaryPower8 = primaryPower4 * primaryPower4;
-        const float primaryPower16 = primaryPower8 * primaryPower8;
-        const float primaryPower32 = primaryPower16 * primaryPower16;
-        const float primaryRays = primaryPower32 * primaryPower32 * primaryPower32;
-        const float secondaryCosine = cos(6.0 * spikeAzimuthRadians - 0.55);
-        const float secondaryPower2 = secondaryCosine * secondaryCosine;
-        const float secondaryPower4 = secondaryPower2 * secondaryPower2;
-        const float secondaryPower8 = secondaryPower4 * secondaryPower4;
-        const float secondaryPower16 = secondaryPower8 * secondaryPower8;
-        const float secondaryPower32 = secondaryPower16 * secondaryPower16;
-        const float secondaryRays = secondaryPower32 * secondaryPower32;
-        const float radialRayDecay = exp(-diamondAngleRadians / (1.35 * displaySolarRadiusRadians)) /
-            (1.0 + diamondAngleRadians / (0.35 * displaySolarRadiusRadians));
-        diamondStarburst = (1.85 * primaryRays + 0.45 * secondaryRays) * radialRayDecay;
+        const float3 rawSpikeAxisX = cross(sunDirection, tangentTowardExposedRim);
+        const float spikeAxisLengthSquared = dot(rawSpikeAxisX, rawSpikeAxisX);
+        if (spikeAxisLengthSquared > 1.0e-12) {
+            const float3 spikeAxisX = rawSpikeAxisX * rsqrt(spikeAxisLengthSquared);
+            const float3 spikeAxisY = cross(exposedRimDirection, spikeAxisX);
+            const float3 tangentToPixel =
+                viewDirectionUnit - exposedRimDirection * dot(viewDirectionUnit, exposedRimDirection);
+            const float spikeAzimuthRadians = atan2(dot(tangentToPixel, spikeAxisY), dot(tangentToPixel, spikeAxisX));
+            const float primaryCosine = cos(3.0 * spikeAzimuthRadians + 0.22);
+            const float primaryPower2 = primaryCosine * primaryCosine;
+            const float primaryPower4 = primaryPower2 * primaryPower2;
+            const float primaryPower8 = primaryPower4 * primaryPower4;
+            const float primaryPower16 = primaryPower8 * primaryPower8;
+            const float primaryPower32 = primaryPower16 * primaryPower16;
+            const float primaryRays = primaryPower32 * primaryPower32 * primaryPower32;
+            const float secondaryCosine = cos(6.0 * spikeAzimuthRadians - 0.55);
+            const float secondaryPower2 = secondaryCosine * secondaryCosine;
+            const float secondaryPower4 = secondaryPower2 * secondaryPower2;
+            const float secondaryPower8 = secondaryPower4 * secondaryPower4;
+            const float secondaryPower16 = secondaryPower8 * secondaryPower8;
+            const float secondaryPower32 = secondaryPower16 * secondaryPower16;
+            const float secondaryRays = secondaryPower32 * secondaryPower32;
+            const float radialRayDecay = exp(-diamondAngleRadians / (1.35 * displaySolarRadiusRadians)) /
+                (1.0 + diamondAngleRadians / (0.35 * displaySolarRadiusRadians));
+            diamondStarburst = (1.85 * primaryRays + 0.45 * secondaryRays) * radialRayDecay;
+        }
     }
 
     const float3 solarChromaticity = extractSolarChromaticity(layout.solarOptics);

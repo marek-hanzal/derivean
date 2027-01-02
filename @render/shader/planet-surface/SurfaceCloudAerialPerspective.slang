@@ -107,11 +107,10 @@ void evaluateSurfaceAtmosphericAndCloudAerialPerspectiveWithLookup(
     const float precomputedObserverDensity =
         lookupUniforms.aerialRangeAndLookupFlags.z > 0.5 ? lookupUniforms.normalizedAfterglowAndReserved.w : -1.0;
     // The 64x36x32 aerial perspective froxel volume integrates 6-band spectral air, 3D cumulus clouds, and high-altitude
-    // ice cirrus continuously up to maximumAerialDistanceMeters (up to 256 km); keep exact per-pixel fallback strictly
-    // for solar-eclipse penumbra edges and ultra-far horizon terrain beyond the froxel frustum.
-    if (!enableLunarEclipse && lookupUniforms.aerialRangeAndLookupFlags.z > 0.5 &&
-        viewDistanceMeters <= lookupUniforms.aerialRangeAndLookupFlags.x) {
-        sampleAerialPerspectiveFroxelVolume(
+    // ice cirrus continuously, extending past maximumAerialDistanceMeters via clear-air Beer-Lambert horizon tail so
+    // translucent ocean and terrain share identical horizon optics without an abrupt froxel-to-raymarch switch.
+    if (!enableLunarEclipse && lookupUniforms.aerialRangeAndLookupFlags.z > 0.5) {
+        sampleAerialPerspectiveFroxelVolumeWithHorizonTail(
             aerialInscatterVolume, aerialOpticalDepthVolume, lookupUniforms, clipPositionPixels, viewDistanceMeters,
             airTransmittanceOut, airInscatterOut
         );

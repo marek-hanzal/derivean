@@ -95,7 +95,7 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
     // Pass 4a/4b fast resolve optics on active precipitate corridors (gatesAndExposure.y > 0.05) and faceted cliffs.
     if (dryActiveWeight <= 1.0e-3 || megablockWeight <= 1.0e-3 ||
         (recipe.pass3ArchAndPrecipitate.z > 0.05 && saturate(columnContext.gatesAndExposure.y) > 0.05)) {
-        resolvedSurfaceBuffer[pixel.pixelLinearIndex].word0.w = fallbackPrecomputeTag;
+        commitSharpFallbackPrecomputeTag(visibilityPayloadTexture, resolvedSurfaceBuffer, pixel, fallbackPrecomputeTag);
         return;
     }
 
@@ -105,7 +105,7 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         gridUniforms, columnContextClipmap, pixel.coarseHitPointMeters, solidElevationMeters, slopeGradient,
         baseSignedDistanceMeters, smoothedSlopeGateProfile);
     if (abs(baseSignedDistanceMeters) > 8.5 || smoothedSlopeGateProfile.y <= 0.02) {
-        resolvedSurfaceBuffer[pixel.pixelLinearIndex].word0.w = fallbackPrecomputeTag;
+        commitSharpFallbackPrecomputeTag(visibilityPayloadTexture, resolvedSurfaceBuffer, pixel, fallbackPrecomputeTag);
         return;
     }
 
@@ -147,7 +147,7 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         }
     }
     if (heroCells.activeCellCount == 0u && companionCells.activeCellCount == 0u) {
-        resolvedSurfaceBuffer[pixel.pixelLinearIndex].word0.w = fallbackPrecomputeTag;
+        commitSharpFallbackPrecomputeTag(visibilityPayloadTexture, resolvedSurfaceBuffer, pixel, fallbackPrecomputeTag);
         return;
     }
 
@@ -224,7 +224,7 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
     }
 
     if (exposedBlockRockMask <= 0.02 || !primaryBlock.active) {
-        resolvedSurfaceBuffer[pixel.pixelLinearIndex].word0.w = fallbackPrecomputeTag;
+        commitSharpFallbackPrecomputeTag(visibilityPayloadTexture, resolvedSurfaceBuffer, pixel, fallbackPrecomputeTag);
         return;
     }
 

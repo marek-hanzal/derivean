@@ -3,6 +3,7 @@
 #pragma once
 
 #include "planet-surface/PlanetSurfaceUniforms.slang"
+#include "world/OctahedralNormalEncoding.slang"
 
 struct ArchetypeFluidBatchUniforms {
     uint baseVertexOffset;
@@ -64,8 +65,9 @@ ArchetypeFluidGnomonicProjection evaluateArchetypeFluidGnomonicProjection(
         (chartMeters.x + scaledChart.x * elevationMeters) * inverseLengthFactor - eyeMetersAndRadius.x,
         (elevationMeters - eyeMetersAndRadius.y) - (planetRadiusMeters + elevationMeters) * radialDropFactor,
         (chartMeters.y + scaledChart.y * elevationMeters) * inverseLengthFactor - eyeMetersAndRadius.z);
-    const float3 eastTangentUnit = normalize(float3(1.0, 0.0, 0.0) - outwardUnit * outwardUnit.x);
-    const float3 southTangentUnit = normalize(cross(eastTangentUnit, outwardUnit));
+    float3 eastTangentUnit;
+    float3 southTangentUnit;
+    buildSafeChartCurvedTangentBasis(outwardUnit, eastTangentUnit, southTangentUnit);
 
     ArchetypeFluidGnomonicProjection result;
     result.eyeRelativePointMeters = eyeRelativePointMeters;

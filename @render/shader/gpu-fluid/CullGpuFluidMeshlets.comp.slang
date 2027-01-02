@@ -68,9 +68,6 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     }
 
     const uint indirectCommandBase = cullUniforms.bufferOffsetsAndCounts.z * 5u;
-    if (targetKind == gpuFluidKindTranslucent) {
-        indirectDrawCommands[indirectCommandBase + 0u] = gpuTerrainMeshletSurfaceIndexCount;
-    }
     uint visibleSlot = 0u;
     InterlockedAdd(indirectDrawCommands[indirectCommandBase + 1u], 1u, visibleSlot);
     if (visibleSlot < cullUniforms.bufferOffsetsAndCounts.x) {

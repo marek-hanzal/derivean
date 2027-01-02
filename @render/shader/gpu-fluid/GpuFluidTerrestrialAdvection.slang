@@ -4,6 +4,7 @@
 #pragma once
 
 #include "gpu-fluid/GpuFluidFlowMap.slang"
+#include "world/OctahedralNormalEncoding.slang"
 #include "world/SurfaceWaterMicroCapillary.slang"
 
 struct TerrestrialAdvectedLattice {
@@ -155,8 +156,9 @@ void applyTerrestrialFlowCurrentNormals(
     const float2 directionalSlope =
         (phase.flowUnit * (dot(rawSlope, phase.flowUnit) * 0.36) +
          crossFlowUnit * (dot(rawSlope, crossFlowUnit) * 1.44)) * targetRootMeanSquareSlope;
-    const float3 tangentEastUnit = normalize(float3(1.0, 0.0, 0.0) - radialUpUnit * radialUpUnit.x);
-    const float3 tangentSouthUnit = normalize(cross(tangentEastUnit, radialUpUnit));
+    float3 tangentEastUnit;
+    float3 tangentSouthUnit;
+    buildSafeChartCurvedTangentBasis(radialUpUnit, tangentEastUnit, tangentSouthUnit);
     float3 perturbedNormal =
         normalize(fluidNormalUnitInOut - (directionalSlope.x * tangentEastUnit + directionalSlope.y * tangentSouthUnit));
     const float normalDotView = dot(perturbedNormal, viewDirectionUnit);

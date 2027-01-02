@@ -142,7 +142,8 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
     }
 
     if (!columnarTetrahedronCache.active && !primarySegment.active) {
-        resolvedSurfaceBuffer[pixel.pixelLinearIndex].word0.w = sparseSdfSharpPrecomputeSmoothTurfTag;
+        commitSharpFallbackPrecomputeTag(
+            visibilityPayloadTexture, resolvedSurfaceBuffer, pixel, sparseSdfSharpPrecomputeSmoothTurfTag);
         return;
     }
 

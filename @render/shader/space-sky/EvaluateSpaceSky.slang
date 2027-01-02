@@ -23,7 +23,10 @@ struct BakedMilkyWaySample {
 };
 
 float3 decodeSrgbToLinear(float3 encodedColor) {
-    return select(encodedColor <= 0.04045, encodedColor / 12.92, pow((encodedColor + 0.055) / 1.055, 2.4));
+    const float3 clampedColor = saturate(encodedColor);
+    return select(
+        clampedColor <= 0.04045, clampedColor / 12.92,
+        pow(max((clampedColor + 0.055) / 1.055, float3(1.0e-6, 1.0e-6, 1.0e-6)), float3(2.4, 2.4, 2.4)));
 }
 
 float3 projectSkyDirectionToGalactic(float3 direction, SpaceSkyLayout layout) {

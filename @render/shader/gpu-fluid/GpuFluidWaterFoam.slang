@@ -121,8 +121,9 @@ float evaluateArchetypeFluidCellularFoamCoverage(
     const float breakingThreshold = lerp(0.76, 0.28, breakingWhitecapFraction);
     const float thresholdHalfWidth = lerp(0.18, 0.24, breakingWhitecapFraction);
     const float farFieldFoamAttenuation = lerp(0.58, 1.0, broadFoamWeight);
+    const float safeWhitecapFraction = max(breakingWhitecapFraction, 0.0);
     return saturate(
-        pow(breakingWhitecapFraction, 1.05) *
+        (safeWhitecapFraction > 1.0e-5 ? pow(safeWhitecapFraction, 1.05) : 0.0) *
         smoothstep(breakingThreshold - thresholdHalfWidth, breakingThreshold + thresholdHalfWidth, foamClusterDensity) *
         fineBubbleAlpha * farFieldFoamAttenuation);
 }
@@ -140,10 +141,15 @@ float3 evaluateWaveCrestSubsurfaceRadiance(
     const float normalizedCrest = verticalDisplacementMeters / max(0.35 * effectiveWaveHeightMeters, 0.14);
     const float crestElevationWeight = smoothstep(0.08, 0.95, normalizedCrest);
     const float depthSupport = smoothstep(0.20, 2.20, resolvedDepthMeters);
-    const float3 distortedSunExit = normalize(-sunDirectionUnit + fluidNormalUnit * 0.48);
-    const float forwardScatterLobe = pow(saturate(dot(viewDirectionUnit, distortedSunExit)), 3.0);
+    const float3 rawDistortedSunExit = -sunDirectionUnit + fluidNormalUnit * 0.48;
+    const float distortedExitLengthSquared = dot(rawDistortedSunExit, rawDistortedSunExit);
+    const float3 distortedSunExit =
+        distortedExitLengthSquared > 1.0e-12 ? (rawDistortedSunExit * rsqrt(distortedExitLengthSquared)) : fluidNormalUnit;
+    const float forwardScatterCosine = saturate(dot(viewDirectionUnit, distortedSunExit));
+    const float forwardScatterLobe = forwardScatterCosine * forwardScatterCosine * forwardScatterCosine;
+    const float grazingCrestComplement = 1.0 - saturate(dot(fluidNormalUnit, viewDirectionUnit));
     const float grazingCrestTransmission =
-        pow(1.0 - saturate(dot(fluidNormalUnit, viewDirectionUnit)), 2.2) *
+        (grazingCrestComplement > 1.0e-5 ? pow(grazingCrestComplement, 2.2) : 0.0) *
         saturate(dot(fluidNormalUnit, sunDirectionUnit) * 0.5 + 0.5);
     const float3 thinCrestSpectralTransmission = exp(-absorptionCoefficientPerMeter * 1.45);
     const float scatterMask = crestElevationWeight * depthSupport * (1.0 - iceCoverFraction);

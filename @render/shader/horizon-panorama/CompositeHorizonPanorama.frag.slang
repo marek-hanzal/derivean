@@ -140,7 +140,7 @@ HorizonPanoramaCompositeOutput fragmentMain(HorizonPanoramaFullscreenInput input
     HorizonPanoramaCompositeOutput output;
     output.color = resolveSurfaceDisplayOutput(unpremultipliedSceneRadiance, finalAlpha,
                                                surfaceUniforms.cameraExposureScale,
-                                               surfaceUniforms.linearHdrOutput > 0.5);
+                                               surfaceUniforms.linearHdrOutput > 0.5, input.clipPosition.xy);
     output.depth = (liveDepthBits != 0u) ? lerp(liveDeviceDepth, panoramaDeviceDepth, handoffAlpha)
                                          : panoramaDeviceDepth;
     return output;

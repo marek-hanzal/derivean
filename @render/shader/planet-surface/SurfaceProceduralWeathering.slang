@@ -196,9 +196,10 @@ SurfaceProceduralWeatheringResult applyProceduralSurfaceWeathering(
         macroChartHeightGradient = slopeGradientAccumulation * normalUndulationGain;
     }
 
-    // 3. Physically based capillary wet contact band (~0.4..1.8 m above local liquid water) via Lekner & Dorf (1988).
+    // 3. Physically based capillary wet contact band (~0.4..1.8 m above local liquid fluid) via Lekner & Dorf (1988).
+    // Liquid vs. frozen phase gating is carried by data-driven waterContactProximity & exposedRockMask (zero K cutoff).
     const half clampedProximity = half(saturate(waterContactProximity));
-    if (clampedProximity > half(0.02h) && surfaceTemperatureKelvin >= 272.5 && exposedRockMask > half(1.0e-3h)) {
+    if (clampedProximity > half(0.02h) && exposedRockMask > half(1.0e-3h)) {
         const half heightAboveWaterMeters = (half(1.0h) - clampedProximity) * half(6.0h);
         const half capillaryRiseMeters =
             lerp(half(1.24h), half(1.85h), upwardCosine) + half(clamp(combinedMicroHeight, -1.0, 1.0)) * half(0.26h);

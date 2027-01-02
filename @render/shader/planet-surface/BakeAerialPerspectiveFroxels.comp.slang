@@ -73,7 +73,17 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
          constants.hasLocalGroundFog);
     const float atmosphereHalfChordMeters = intersectsAtmosphere ? sqrt(atmosphereDiscriminant) : 0.0;
     const float atmosphereStartMeters = max(rayFrame.observerProjectionMeters, -atmosphereHalfChordMeters);
-    const float atmosphereEndMeters = atmosphereHalfChordMeters;
+    float atmosphereEndMeters = atmosphereHalfChordMeters;
+    const float requestedOccluderRadiusMeters = bakeUniforms.planetRadiusAndPressureParameters.w > 0.0
+        ? bakeUniforms.planetRadiusAndPressureParameters.w
+        : max(constants.planetRadiusMeters - 250.0, 1.0);
+    const float effectiveOccluderRadiusMeters =
+        evaluateEffectiveSolidOccluderRadius(requestedOccluderRadiusMeters, rayFrame.observerRadiusMeters);
+    const float planetDiscriminant =
+        effectiveOccluderRadiusMeters * effectiveOccluderRadiusMeters - rayFrame.impactDistanceSquared;
+    if (rayFrame.observerProjectionMeters < 0.0 && planetDiscriminant > 0.0) {
+        atmosphereEndMeters = min(atmosphereEndMeters, -sqrt(planetDiscriminant));
+    }
 
     aerialInscatterOutput[uint3(threadIdentifier.xy, 0u)] = float4(0.0, 0.0, 0.0, 1.0);
     aerialOpticalDepthOutput[uint3(threadIdentifier.xy, 0u)] = float4(0.0, 0.0, 0.0, 1.0);
@@ -83,6 +93,9 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     float3 accumulatedCloudRgb = float3(0.0, 0.0, 0.0);
     float3 transmittanceShort = float3(1.0, 1.0, 1.0);
     float3 transmittanceLong = float3(1.0, 1.0, 1.0);
+    float3 previousAirRadianceRgb = float3(0.0, 0.0, 0.0);
+    float3 previousCloudRadianceRgb = float3(0.0, 0.0, 0.0);
+    float3 previousOpticalDepthRgb = float3(0.0, 0.0, 0.0);
 
     for (uint sliceIndex = 1u; sliceIndex < froxelDepthCount; ++sliceIndex) {
         const float sliceStartMeters =
@@ -93,6 +106,8 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         const float rayRightMeters = min(atmosphereEndMeters, rayFrame.observerProjectionMeters + sliceEndMeters);
         const float3 peakTransmittance = max(transmittanceShort, transmittanceLong);
         const float maximumTransmittance = max(peakTransmittance.x, max(peakTransmittance.y, peakTransmittance.z));
+        float appliedCloudTransmittance = 1.0;
+        bool sliceAppliedCloud = false;
         if (maximumTransmittance >= 1.0e-7) {
             float sliceCloudTransmittance = 1.0;
             float3 sliceCloudRadiance = float3(0.0, 0.0, 0.0);
@@ -118,6 +133,8 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
                         sliceCloudRadiance;
                     transmittanceShort *= sliceCloudTransmittance;
                     transmittanceLong *= sliceCloudTransmittance;
+                    appliedCloudTransmittance = sliceCloudTransmittance;
+                    sliceAppliedCloud = true;
                 }
                 integrateFroxelSliceSubstep(
                     constants, viewDirectionUnit, sunDirectionUnit, rayFrame, midpointRayMeters, rayRightMeters,
@@ -136,11 +153,14 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
                         sliceCloudRadiance;
                     transmittanceShort *= sliceCloudTransmittance;
                     transmittanceLong *= sliceCloudTransmittance;
+                    appliedCloudTransmittance = sliceCloudTransmittance;
+                    sliceAppliedCloud = true;
                 }
             }
         }
+        const float3 currentAirRadianceRgb = projectSpectralBandSixRadianceToRgb(accumulatedShort, accumulatedLong);
         const float3 sliceInscatterRgb = min(
-            projectSpectralBandSixRadianceToRgb(accumulatedShort, accumulatedLong) + accumulatedCloudRgb,
+            currentAirRadianceRgb + accumulatedCloudRgb,
             float3(maximumFroxelRadiance, maximumFroxelRadiance, maximumFroxelRadiance)
         );
         const float3 sliceTransmittanceRgb =
@@ -149,7 +169,31 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
             -log(clamp(sliceTransmittanceRgb, float3(1.0e-7, 1.0e-7, 1.0e-7), float3(1.0, 1.0, 1.0))),
             float3(maximumFroxelOpticalDepth, maximumFroxelOpticalDepth, maximumFroxelOpticalDepth)
         );
-        aerialInscatterOutput[uint3(threadIdentifier.xy, sliceIndex)] = float4(sliceInscatterRgb, 1.0);
-        aerialOpticalDepthOutput[uint3(threadIdentifier.xy, sliceIndex)] = float4(sliceOpticalDepthRgb, 1.0);
+        // Store the clear-air fraction of this slice's inscatter and optical depth in .a so horizon tail
+        // extrapolation past slice 31 never extrudes foreground cloud banks out to the planetary horizon.
+        float clearAirInscatterFraction = 1.0;
+        float clearAirOpticalDepthFraction = 1.0;
+        if (sliceAppliedCloud) {
+            const float3 luminanceWeights = float3(0.2126, 0.7152, 0.0722);
+            const float airInscatterDelta = max(dot(currentAirRadianceRgb - previousAirRadianceRgb, luminanceWeights), 0.0);
+            const float cloudInscatterDelta =
+                max(dot(accumulatedCloudRgb - previousCloudRadianceRgb, luminanceWeights), 0.0);
+            const float totalInscatterDelta = airInscatterDelta + cloudInscatterDelta;
+            clearAirInscatterFraction =
+                totalInscatterDelta > 1.0e-7 ? saturate(airInscatterDelta / totalInscatterDelta) : 0.0;
+            const float totalOpticalDepthDelta =
+                max(dot(sliceOpticalDepthRgb - previousOpticalDepthRgb, luminanceWeights), 0.0);
+            const float cloudOpticalDepthDelta = -log(clamp(appliedCloudTransmittance, 1.0e-7, 1.0));
+            const float airOpticalDepthDelta = max(totalOpticalDepthDelta - cloudOpticalDepthDelta, 0.0);
+            clearAirOpticalDepthFraction =
+                totalOpticalDepthDelta > 1.0e-7 ? saturate(airOpticalDepthDelta / totalOpticalDepthDelta) : 0.0;
+        }
+        aerialInscatterOutput[uint3(threadIdentifier.xy, sliceIndex)] =
+            float4(sliceInscatterRgb, clearAirInscatterFraction);
+        aerialOpticalDepthOutput[uint3(threadIdentifier.xy, sliceIndex)] =
+            float4(sliceOpticalDepthRgb, clearAirOpticalDepthFraction);
+        previousAirRadianceRgb = currentAirRadianceRgb;
+        previousCloudRadianceRgb = accumulatedCloudRgb;
+        previousOpticalDepthRgb = sliceOpticalDepthRgb;
     }
 }

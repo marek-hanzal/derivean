@@ -44,12 +44,14 @@ float3 evaluateBakedAndromedaAndTriangulum(float3 galacticDirection) {
         const float2 normalizedDisc = float2(majorAxisRadians / 0.0275, minorAxisRadians / 0.0088);
         const float discRadius = length(normalizedDisc);
         const float bulgeRadius = length(float2(majorAxisRadians / 0.0048, minorAxisRadians / 0.0036));
-        const float bulgeGlow = 0.095 * exp(-pow(bulgeRadius, 0.85));
+        const float bulgeGlow = 0.095 * exp(-(bulgeRadius > 1.0e-6 ? pow(bulgeRadius, 0.85) : 0.0));
         const float spiralAngle = atan2(normalizedDisc.y, normalizedDisc.x);
         const float spiralContrast = 0.82 + 0.28 * cos(2.0 * spiralAngle - 5.2 * log(max(discRadius, 0.12)));
         const float discGlow = 0.036 * exp(-discRadius * 1.85) * spiralContrast;
+        const float dustLaneMinorScaled = (minorAxisRadians + 0.0022) / 0.0014;
+        const float dustLaneMajorScaled = majorAxisRadians / 0.019;
         const float dustLaneProfile =
-            exp(-pow((minorAxisRadians + 0.0022) / 0.0014, 2.0)) * exp(-pow(majorAxisRadians / 0.019, 2.0));
+            exp(-(dustLaneMinorScaled * dustLaneMinorScaled)) * exp(-(dustLaneMajorScaled * dustLaneMajorScaled));
         radiance += (float3(1.05, 0.97, 0.86) * bulgeGlow + float3(0.76, 0.86, 1.04) * discGlow) *
                     (1.0 - 0.58 * dustLaneProfile);
     }
@@ -71,7 +73,8 @@ float3 evaluateBakedAndromedaAndTriangulum(float3 galacticDirection) {
         const float spiralAngle = atan2(discCoordinates.y, discCoordinates.x);
         const float spiralArms = 0.72 + 0.38 * cos(2.0 * spiralAngle - 4.4 * log(max(discRadius, 0.14)));
         const float patchTexture = 0.78 + 0.36 * evaluateDeepSkyCloudNoise2d(discCoordinates * 4.5 + float2(3.1, 7.4));
-        const float coreGlow = 0.056 * exp(-pow(discRadius / 0.32, 1.15));
+        const float scaledDiscRadius = discRadius / 0.32;
+        const float coreGlow = 0.056 * exp(-(scaledDiscRadius > 1.0e-6 ? pow(scaledDiscRadius, 1.15) : 0.0));
         const float armGlow = 0.032 * exp(-discRadius * 1.90) * spiralArms * patchTexture;
         radiance += float3(1.02, 0.96, 0.88) * coreGlow + float3(0.70, 0.86, 1.08) * armGlow;
     }
@@ -101,7 +104,9 @@ float3 evaluateBakedMagellanicClouds(float3 galacticDirection) {
             0.25 * evaluateDeepSkyCloudNoise2d(localCoordinates * 145.0 + float2(9.1, 3.7));
         const float envelope = (0.022 * exp(-cloudRadius * 1.9) + 0.024 * exp(-barRadius * 2.1)) * patchTexture;
         const float tarantulaDistance = length(localCoordinates - float2(0.016, 0.008));
-        const float tarantulaGlow = 0.045 * exp(-pow(tarantulaDistance / 0.0042, 1.6));
+        const float scaledTarantulaDistance = tarantulaDistance / 0.0042;
+        const float tarantulaGlow =
+            0.045 * exp(-(scaledTarantulaDistance > 1.0e-6 ? pow(scaledTarantulaDistance, 1.6) : 0.0));
         radiance += float3(0.78, 0.88, 1.04) * envelope + float3(0.95, 0.72, 0.86) * tarantulaGlow;
     }
 
@@ -158,9 +163,10 @@ float3 evaluateBakedEmissionNebulae(float3 galacticDirection) {
         const float filamentNoise =
             0.66 + 0.48 * evaluateDeepSkyCloudNoise2d(localCoordinates * 160.0 + float2(7.3, 1.4)) +
             0.24 * evaluateDeepSkyCloudNoise2d(localCoordinates * 340.0 + float2(2.1, 9.7));
+        const float carinaDustOffsetScaled = (localCoordinates.y + 0.45 * abs(localCoordinates.x) + 0.0018) / 0.0024;
+        const float carinaRadiusScaled = angularRadius / 0.013;
         const float dustBand =
-            exp(-pow((localCoordinates.y + 0.45 * abs(localCoordinates.x) + 0.0018) / 0.0024, 2.0)) *
-            exp(-pow(angularRadius / 0.013, 2.0));
+            exp(-(carinaDustOffsetScaled * carinaDustOffsetScaled)) * exp(-(carinaRadiusScaled * carinaRadiusScaled));
         const float dustTransmission = 1.0 - 0.62 * dustBand;
         const float etaCarinaeCore = 0.42 * exp(-(angularRadius * angularRadius) / (2.0 * 0.0028 * 0.0028));
         radiance += (float3(0.98, 0.36, 0.54) * (0.048 * exp(-angularRadius / 0.0095) * filamentNoise) +
@@ -180,8 +186,9 @@ float3 evaluateBakedEmissionNebulae(float3 galacticDirection) {
         const float ellipticalRadius = length(float2(localCoordinates.x / 0.0080, localCoordinates.y / 0.0054));
         const float cloudTexture =
             0.70 + 0.44 * evaluateDeepSkyCloudNoise2d(localCoordinates * 210.0 + float2(4.4, 6.2));
+        const float lagoonRiftScaled = (localCoordinates.x * 0.72 - localCoordinates.y * 0.69) / 0.0020;
         const float lagoonDustRift =
-            exp(-pow((localCoordinates.x * 0.72 - localCoordinates.y * 0.69) / 0.0020, 2.0)) *
+            exp(-(lagoonRiftScaled * lagoonRiftScaled)) *
             exp(-ellipticalRadius * 0.85);
         const float roseNebula = 0.080 * exp(-ellipticalRadius * 1.70) * cloudTexture * (1.0 - 0.52 * lagoonDustRift);
         const float hourglassCore = 0.125 * exp(-length(localCoordinates - float2(-0.0015, 0.0004)) / 0.0028);

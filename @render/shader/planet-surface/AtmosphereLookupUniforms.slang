@@ -119,19 +119,22 @@ void sampleAerialPerspectiveFroxelVolumeWithHorizonTail(
     const float3 coordinateSlice31 = float3(froxelHorizontalCoordinate, 31.5 * aerialFroxelInverseDepth);
     const float3 inscatterSlice30 =
         float3(max(inscatterVolume.SampleLevel(coordinateSlice30, 0.0).rgb, half3(0.0h, 0.0h, 0.0h)));
-    const float3 inscatterSlice31 =
-        float3(max(inscatterVolume.SampleLevel(coordinateSlice31, 0.0).rgb, half3(0.0h, 0.0h, 0.0h)));
+    const half4 rawInscatterSlice31 = inscatterVolume.SampleLevel(coordinateSlice31, 0.0);
+    const float3 inscatterSlice31 = float3(max(rawInscatterSlice31.rgb, half3(0.0h, 0.0h, 0.0h)));
+    const float clearAirInscatterWeight = saturate(float(rawInscatterSlice31.a));
     const float3 opticalDepthSlice30 =
         float3(max(opticalDepthVolume.SampleLevel(coordinateSlice30, 0.0).rgb, half3(0.0h, 0.0h, 0.0h)));
-    const float3 opticalDepthSlice31 =
-        float3(max(opticalDepthVolume.SampleLevel(coordinateSlice31, 0.0).rgb, half3(0.0h, 0.0h, 0.0h)));
+    const half4 rawOpticalDepthSlice31 = opticalDepthVolume.SampleLevel(coordinateSlice31, 0.0);
+    const float3 opticalDepthSlice31 = float3(max(rawOpticalDepthSlice31.rgb, half3(0.0h, 0.0h, 0.0h)));
+    const float clearAirOpticalDepthWeight = saturate(float(rawOpticalDepthSlice31.a));
 
     const float distanceSlice30 = (30.0 * 30.0) * aerialFroxelInverseMaximumSliceSquared * maximumFroxelDistanceMeters;
     const float segmentLengthMeters = max(maximumFroxelDistanceMeters - distanceSlice30, 1.0);
     const float extraDistanceMeters = clamp(viewDistanceMeters - maximumFroxelDistanceMeters, 0.0, 2.0 * maximumFroxelDistanceMeters);
     const float extraSegmentRatio = extraDistanceMeters / segmentLengthMeters;
 
-    const float3 deltaOpticalDepth = max(opticalDepthSlice31 - opticalDepthSlice30, float3(0.0));
+    const float3 deltaOpticalDepth =
+        max(opticalDepthSlice31 - opticalDepthSlice30, float3(0.0)) * clearAirOpticalDepthWeight;
     const float3 extraOpticalDepth = deltaOpticalDepth * extraSegmentRatio;
     airTransmittanceOut = exp(-(opticalDepthSlice31 + extraOpticalDepth));
     const float3 analyticTailRatio =
@@ -140,7 +143,8 @@ void sampleAerialPerspectiveFroxelVolumeWithHorizonTail(
         deltaOpticalDepth.x > 1.0e-3 ? min(analyticTailRatio.x, extraSegmentRatio) : extraSegmentRatio,
         deltaOpticalDepth.y > 1.0e-3 ? min(analyticTailRatio.y, extraSegmentRatio) : extraSegmentRatio,
         deltaOpticalDepth.z > 1.0e-3 ? min(analyticTailRatio.z, extraSegmentRatio) : extraSegmentRatio);
-    airInscatterOut = inscatterSlice31 + max(inscatterSlice31 - inscatterSlice30, float3(0.0)) * tailScale;
+    airInscatterOut = inscatterSlice31 +
+        max(inscatterSlice31 - inscatterSlice30, float3(0.0)) * (clearAirInscatterWeight * tailScale);
 }
 
 // Samples the cached 256x64 2D direct Beer-Lambert transmittance lookup texture parameterized by

@@ -4,6 +4,7 @@
 #pragma once
 
 #include "gpu-surfels/GpuSurfelShared.slang"
+#include "world/OctahedralNormalEncoding.slang"
 
 float3 computeSurfelEllipsoidSemiAxesMeters(UnpackedGpuSurfel surfel) {
     const float baseRadius = surfel.radiusMeters;
@@ -37,8 +38,9 @@ float3 evaluateSurfelWindDisplacementChartMeters(UnpackedGpuSurfel surfel, float
 void buildSurfelWorldOrthonormalBasis(float3 chartNormalUnit, float3 outwardUnit, float azimuthRadians,
                                       out float3 tangentUnitOut, out float3 normalUnitOut,
                                       out float3 bitangentUnitOut) {
-    const float3 eastTangentUnit = normalize(float3(1.0, 0.0, 0.0) - outwardUnit * outwardUnit.x);
-    const float3 southTangentUnit = normalize(cross(eastTangentUnit, outwardUnit));
+    float3 eastTangentUnit;
+    float3 southTangentUnit;
+    buildSafeChartCurvedTangentBasis(outwardUnit, eastTangentUnit, southTangentUnit);
     normalUnitOut = normalize(
         chartNormalUnit.x * eastTangentUnit + chartNormalUnit.y * outwardUnit + chartNormalUnit.z * southTangentUnit);
     const float3 referenceVector = abs(normalUnitOut.y) < 0.92 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);

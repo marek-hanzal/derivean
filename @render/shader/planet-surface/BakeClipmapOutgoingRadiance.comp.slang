@@ -98,8 +98,9 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         const float inversePlanetRadius = 1.0 / max(texel.planetRadiusMeters, 1.0);
         const float3 radialUp =
             normalize(float3(texel.chartMeters.x * inversePlanetRadius, 1.0, texel.chartMeters.y * inversePlanetRadius));
-        const float3 eastTangent = normalize(float3(1.0, 0.0, 0.0) - radialUp * radialUp.x);
-        const float3 southTangent = normalize(cross(eastTangent, radialUp));
+        float3 eastTangent;
+        float3 southTangent;
+        buildSafeChartCurvedTangentBasis(radialUp, eastTangent, southTangent);
 
         // Central-difference height gradient (clamped inside active toroidal window so seam neighbors never wrap).
         const int neighborMinX = bakeUniforms.ringOriginAndIndex.x;

@@ -61,7 +61,8 @@ AnalyticalCoronalRadialState evaluateAnalyticalCoronalRadialState(float inverseR
         (1.0 - smoothstep(2.8, 4.1, radius));
     state.archCenterBlend = smoothstep(1.05, 1.82, radius);
     state.innerCavityMask = smoothstep(1.06, 1.32, radius);
-    state.outerBoundaryFade = 1.0 - smoothstep(maximumCoronaRadius * 0.74, maximumCoronaRadius, radius);
+    const float safeMaximumCoronaRadius = max(maximumCoronaRadius, 1.0e-3);
+    state.outerBoundaryFade = 1.0 - smoothstep(safeMaximumCoronaRadius * 0.74, safeMaximumCoronaRadius, radius);
     return state;
 }
 

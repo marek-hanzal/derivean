@@ -86,7 +86,8 @@ StochasticProceduralPbrTapSample sampleStochasticProceduralPbrLayer(
 
     // Height-aware sharp C1 simplex weighting (Deliot & Heitz 2019).
     const float weightSharpness = lerp(2.6, 5.2, saturate((float(varianceContrastStrength) - 0.72) / 0.26));
-    const float3 baseSharpenedWeights = pow(max(rawWeights, float3(0.0, 0.0, 0.0)), float3(weightSharpness));
+    const float3 baseSharpenedWeights =
+        pow(max(rawWeights, float3(1.0e-6, 1.0e-6, 1.0e-6)), float3(weightSharpness));
     half3 tapWeights =
         half3(baseSharpenedWeights / max(baseSharpenedWeights.x + baseSharpenedWeights.y + baseSharpenedWeights.z, 1.0e-5));
     const uint layerSalt = uint(max(cacheLayerIndex, 0.0)) * 977u + saltOffset;

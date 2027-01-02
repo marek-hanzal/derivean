@@ -44,7 +44,7 @@ float3 decodeSrgbToLinear(float3 encodedSrgb) {
     const float3 clampedSrgb = saturate(encodedSrgb);
     const float3 lowSegment = clampedSrgb / 12.92;
     const float3 highSegment =
-        pow(max((clampedSrgb + 0.055) / 1.055, float3(0.0, 0.0, 0.0)), float3(2.4, 2.4, 2.4));
+        pow(max((clampedSrgb + 0.055) / 1.055, float3(1.0e-6, 1.0e-6, 1.0e-6)), float3(2.4, 2.4, 2.4));
     return select(clampedSrgb <= 0.04045, lowSegment, highSegment);
 }
 
@@ -57,7 +57,7 @@ float3 encodeNitsToPqSt2084(float3 linearLuminanceNits) {
     const float3 powerM1 = pow(safePositive, float3(smpteSt2084ExponentM1, smpteSt2084ExponentM1, smpteSt2084ExponentM1));
     const float3 numerator = smpteSt2084CoefficientC1 + smpteSt2084CoefficientC2 * powerM1;
     const float3 denominator = 1.0 + smpteSt2084CoefficientC3 * powerM1;
-    const float3 encoded = pow(max(numerator / denominator, float3(0.0, 0.0, 0.0)),
+    const float3 encoded = pow(max(numerator / denominator, float3(1.0e-12, 1.0e-12, 1.0e-12)),
                                float3(smpteSt2084ExponentM2, smpteSt2084ExponentM2, smpteSt2084ExponentM2));
     return select(normalizedLinear > float3(0.0, 0.0, 0.0), saturate(encoded), float3(0.0, 0.0, 0.0));
 }
@@ -70,6 +70,9 @@ float evaluateAgxHighDynamicRangeScalar(float insetChannel, float headroomLinear
         const float normalizedLog = saturate((log2(max(insetChannel, 1.0e-10)) - agxMinimumExposureValue) /
                                              (agxMaximumExposureValue - agxMinimumExposureValue));
         float perceptual = max(evaluateAgxContrastCurve(float3(normalizedLog, normalizedLog, normalizedLog)).x, 0.0);
+        if (perceptual <= 1.0e-7) {
+            return 0.0;
+        }
         if (lookPreset == agxLookPresetPunchy) {
             perceptual = pow(perceptual, 1.26);
         }
@@ -99,8 +102,12 @@ float3 evaluateAgxHighDynamicRangeRec2020(float3 exposedLinearRec709, float head
 
     const float inverseHeadroom = 1.0 / safeHeadroom;
     const float inverseDisplayGamma = 1.0 / 2.2;
-    float3 perceptualNormalized = pow(max(mappedLinear * inverseHeadroom, float3(0.0, 0.0, 0.0)),
-                                      float3(inverseDisplayGamma, inverseDisplayGamma, inverseDisplayGamma));
+    const float3 normalizedLinear = max(mappedLinear * inverseHeadroom, float3(0.0, 0.0, 0.0));
+    float3 perceptualNormalized = select(
+        normalizedLinear > float3(1.0e-7, 1.0e-7, 1.0e-7),
+        pow(max(normalizedLinear, float3(1.0e-7, 1.0e-7, 1.0e-7)),
+            float3(inverseDisplayGamma, inverseDisplayGamma, inverseDisplayGamma)),
+        float3(0.0, 0.0, 0.0));
     if (lookPreset == agxLookPresetPunchy) {
         // Retain Punchy mid-tone chroma while smoothly tapering extra saturation near peak headroom so intense
         // incandescent and solar emitters follow AgX's natural path-to-white without overshooting peak luminance.
@@ -114,7 +121,10 @@ float3 evaluateAgxHighDynamicRangeRec2020(float3 exposedLinearRec709, float head
             float3(0.0, 0.0, 0.0));
     }
     const float3 outsetNormalized = saturate(mul(agxOutsetMatrix, perceptualNormalized));
-    return pow(outsetNormalized, float3(2.2, 2.2, 2.2)) * safeHeadroom;
+    return select(
+        outsetNormalized > float3(1.0e-7, 1.0e-7, 1.0e-7),
+        pow(max(outsetNormalized, float3(1.0e-7, 1.0e-7, 1.0e-7)), float3(2.2, 2.2, 2.2)),
+        float3(0.0, 0.0, 0.0)) * safeHeadroom;
 }
 
 // Projects Rec.2020 linear HDR radiance into extended linear Rec.709 [0, headroomLinear] for Apple EDR RGBA16F

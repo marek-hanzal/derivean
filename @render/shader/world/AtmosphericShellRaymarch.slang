@@ -62,8 +62,8 @@ float3 evaluateAtmosphericShellSegment(
     const float rayleighPhase = evaluateRayleighPhase(cosineScatteringAngle);
     const float miePhase = evaluateHenyeyGreensteinPhase(cosineScatteringAngle, mieAsymmetry);
     const float fogForwardPhase = lerp(atmosphericInverseFourPi, min(miePhase, 5.0 * atmosphericInverseFourPi), 0.65);
-    const float aureoleStrength =
-        (0.32 + 0.28 * mieAsymmetry) * pow(max(0.0, cosineScatteringAngle), lerp(4.0, 2.2, multiScatterWeight));
+    const float aureoleStrength = (0.32 + 0.28 * mieAsymmetry) *
+        (cosineScatteringAngle > 1.0e-5 ? pow(cosineScatteringAngle, lerp(4.0, 2.2, multiScatterWeight)) : 0.0);
 
     const float safeScaleHeightMeters = max(densityScaleHeightMeters, 1.0);
     const float inverseScaleHeight = 1.0 / safeScaleHeightMeters;

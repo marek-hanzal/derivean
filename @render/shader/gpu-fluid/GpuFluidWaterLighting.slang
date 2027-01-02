@@ -112,11 +112,15 @@ ArchetypeFluidIncidentLighting evaluateArchetypeFluidIncidentLighting(
     }
 
     const float skyDomeOcclusionFactor = lerp(0.18, 1.0, terrainSkyVisibility);
-    const float solarElevationFactor =
-        smoothstep(-0.14, 0.22, dot(radialUpUnit, sunDirectionUnit)) * solarContext.solarEclipseVisibility;
+    const float solarZenithCosine = dot(radialUpUnit, sunDirectionUnit);
+    const float solarElevationFactor = smoothstep(-0.14, 0.22, solarZenithCosine) * solarContext.solarEclipseVisibility;
     const float atmosphericPresence = smoothstep(0.0, 0.25, atmospherePressureScale);
+    const float daylightMultiBounceAmbient =
+        0.022 * atmosphericPresence * smoothstep(0.0, 0.25, solarZenithCosine) * solarContext.solarEclipseVisibility *
+        uniforms.solarIrradianceAndLightingOptions.x * skyDomeOcclusionFactor;
     const float baseAmbient = (0.020 + 0.016 * (0.5 + 0.5 * dot(baseNormalUnit, radialUpUnit))) *
-                              skyDomeOcclusionFactor * lerp(1.0, 0.22, atmosphericPresence * solarElevationFactor);
+                                  skyDomeOcclusionFactor * lerp(1.0, 0.22, atmosphericPresence * solarElevationFactor) +
+                              daylightMultiBounceAmbient;
     const float airlessSky = 0.020 * (1.0 - atmosphericPresence) * solarContext.horizonFraction *
                              uniforms.solarIrradianceAndLightingOptions.x * skyDomeOcclusionFactor;
 

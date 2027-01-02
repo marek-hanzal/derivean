@@ -42,8 +42,9 @@ LunarSurfaceEclipseIllumination evaluateLunarSurfaceEclipseIllumination(
 
     const float solarAngularRadiusRadians = asin(clamp(solarSineRadius, 0.0, 1.0));
     const float planetAngularRadiusRadians = asin(clamp(planetSineRadius, 0.0, 1.0));
-    const float centerSeparationRadians = asin(min(sineSeparation, 1.0));
-    if (centerSeparationRadians >= solarAngularRadiusRadians + planetAngularRadiusRadians) {
+    const float centerSeparationRadians = asin(clamp(sineSeparation, 0.0, 1.0));
+    if (solarAngularRadiusRadians <= 1.0e-7 ||
+        centerSeparationRadians >= solarAngularRadiusRadians + planetAngularRadiusRadians) {
         return result;
     }
 
@@ -55,11 +56,16 @@ LunarSurfaceEclipseIllumination evaluateLunarSurfaceEclipseIllumination(
     } else {
         const float scaledPlanetRadius = planetAngularRadiusRadians / solarAngularRadiusRadians;
         const float scaledSeparation = centerSeparationRadians / solarAngularRadiusRadians;
-        const float solarChord =
-            0.5 * (scaledSeparation + (1.0 - scaledPlanetRadius * scaledPlanetRadius) / scaledSeparation);
-        const float coveredArea = circularSegmentArea(1.0, solarChord) +
-            circularSegmentArea(scaledPlanetRadius, scaledSeparation - solarChord);
-        result.directSunlightFraction = saturate(1.0 - coveredArea / 3.14159265358979323846);
+        if (scaledSeparation <= 1.0e-7) {
+            const float concentricRadius = min(1.0, scaledPlanetRadius);
+            result.directSunlightFraction = saturate(1.0 - concentricRadius * concentricRadius);
+        } else {
+            const float solarChord =
+                0.5 * (scaledSeparation + (1.0 - scaledPlanetRadius * scaledPlanetRadius) / scaledSeparation);
+            const float coveredArea = circularSegmentArea(1.0, solarChord) +
+                circularSegmentArea(scaledPlanetRadius, scaledSeparation - solarChord);
+            result.directSunlightFraction = saturate(1.0 - coveredArea / 3.14159265358979323846);
+        }
     }
 
     const float3 outerUmbraIrradiance = layout.planetaryUmbralRefraction.outerIrradianceAndMaximumDeflectionRadians.rgb;
@@ -107,7 +113,7 @@ LunarSurfaceEclipseIllumination evaluateLunarSurfaceEclipseIllumination(
     }
 
     const float occultedSolarWeight = 1.0 - saturate(result.directSunlightFraction);
-    const float penumbralEnvelope = smoothstep(1.38, 0.90, normalizedUmbralRadius);
+    const float penumbralEnvelope = 1.0 - smoothstep(0.90, 1.38, normalizedUmbralRadius);
     result.umbralIrradiance = refractedUmbralIrradiance * (occultedSolarWeight * penumbralEnvelope);
     return result;
 }

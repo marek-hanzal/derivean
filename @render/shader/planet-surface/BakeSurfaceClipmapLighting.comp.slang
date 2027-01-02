@@ -1,5 +1,6 @@
 #include "planet-surface/SurfaceClipmapBakeUniforms.slang"
 #include "planet-surface/SurfaceClipmapSampling.slang"
+#include "world/OctahedralNormalEncoding.slang"
 
 // Pass 2 of the unified GPU clipmap baker: pre-integrates world-space horizon terrain ambient occlusion
 // (Snyder & Nowrouzezahrai 2008; Jimenez et al. 2016) and horizon-occluded first-order spherical-harmonic
@@ -40,8 +41,9 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float inversePlanetRadius = 1.0 / max(texel.planetRadiusMeters, 1.0);
     const float3 radialUp =
         normalize(float3(chartMeters.x * inversePlanetRadius, 1.0, chartMeters.y * inversePlanetRadius));
-    const float3 eastTangent = normalize(float3(1.0, 0.0, 0.0) - radialUp * radialUp.x);
-    const float3 southTangent = normalize(cross(eastTangent, radialUp));
+    float3 eastTangent;
+    float3 southTangent;
+    buildSafeChartCurvedTangentBasis(radialUp, eastTangent, southTangent);
     const float safeRadialUpY = max(radialUp.y, 0.05);
     const float2 chartSlope = chartMeters * inversePlanetRadius;
     const float2 eastChartStep = (eastTangent.xz - chartSlope * eastTangent.y) / safeRadialUpY;

@@ -10,6 +10,7 @@
 #include "virtual-terrain-texturing/EvaluateVirtualTerrainMaterialCore.slang"
 #include "virtual-terrain-texturing/VirtualTerrainTexturingShared.slang"
 #include "visibility-buffer/VisibilityBufferCommon.slang"
+#include "world/OctahedralNormalEncoding.slang"
 
 bool trySampleVirtualTerrainAtlasLevel(
     VirtualTerrainStateReadBuffer stateBuffer, VirtualTerrainPageTableReadBuffer pageTableBuffer,
@@ -62,8 +63,9 @@ VolumetricMatterShadingResult finalizeVirtualTerrainMaterialFromPackedSamples(
     const float3 tangentPerturbedNormal = float3(decodeOctahedralNormalUnorm8x2Half(packedNormalDetail.rg));
     const float2 tangentSlope = -tangentPerturbedNormal.xz / max(tangentPerturbedNormal.y, 0.35);
 
-    const float3 eastTangentUnit = normalize(float3(1.0, 0.0, 0.0) - radialUpUnit * radialUpUnit.x);
-    const float3 southTangentUnit = cross(eastTangentUnit, radialUpUnit);
+    float3 eastTangentUnit;
+    float3 southTangentUnit;
+    buildSafeChartCurvedTangentBasis(radialUpUnit, eastTangentUnit, southTangentUnit);
     const float3 surfaceNormalChartUnit = float3(
         dot(surfaceNormalUnit, eastTangentUnit), dot(surfaceNormalUnit, radialUpUnit),
         dot(surfaceNormalUnit, southTangentUnit));
