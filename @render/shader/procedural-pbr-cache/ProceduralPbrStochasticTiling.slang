@@ -96,7 +96,7 @@ StochasticProceduralPbrTapSample sampleStochasticProceduralPbrLayer(
     StochasticProceduralPbrTapSample tapOne = { float3(0.0), 0.5, 0.85, 1.0, float2(0.0) };
     StochasticProceduralPbrTapSample tapTwo = { float3(0.0), 0.5, 0.85, 1.0, float2(0.0) };
     StochasticProceduralPbrTapSample tapThree = { float3(0.0), 0.5, 0.85, 1.0, float2(0.0) };
-    if (tapWeights.x > 0.012) {
+    if (tapWeights.x > 0.065) {
         const float2 tapCoordinates =
             textureCoordinates + hashStochasticTriangleVertexOffset(vertexOne, layerSalt, verticalOffsetScale);
         tapOne = sampleDirectProceduralPbrLayer(
@@ -105,7 +105,7 @@ StochasticProceduralPbrTapSample sampleStochasticProceduralPbrLayer(
     } else {
         tapWeights.x = 0.0;
     }
-    if (tapWeights.y > 0.012) {
+    if (tapWeights.y > 0.065) {
         const float2 tapCoordinates =
             textureCoordinates + hashStochasticTriangleVertexOffset(vertexTwo, layerSalt, verticalOffsetScale);
         tapTwo = sampleDirectProceduralPbrLayer(
@@ -114,7 +114,7 @@ StochasticProceduralPbrTapSample sampleStochasticProceduralPbrLayer(
     } else {
         tapWeights.y = 0.0;
     }
-    if (tapWeights.z > 0.012) {
+    if (tapWeights.z > 0.065) {
         const float2 tapCoordinates =
             textureCoordinates + hashStochasticTriangleVertexOffset(vertexThree, layerSalt, verticalOffsetScale);
         tapThree = sampleDirectProceduralPbrLayer(

@@ -48,11 +48,11 @@ void sampleLiveMesoWeightedDeltaSlopeAndCurvature(Sampler2DArray elevationDeltaA
     deltaCurvatureOut = clamp((centerDelta - averageNeighbors) / max(stepMeters * stepMeters, 1.0) * 18.0, -1.2, 1.2);
 }
 
-// Evaluates C^1-continuous quadratic B-spline slope & curvature of raw (pre-Meso) clipmap elevation on one exact ring.
+// Evaluates C^1-continuous quadratic B-spline slope & curvature of raw (pre-Meso) clipmap elevation on one exact ring
+// using each cell's stored appliedMesoDeltaMeters (ZERO Meso texture fetches inside the 3x3 stencil!).
 void sampleRawClipmapQuadraticSlopeAndCurvatureForExactRing(
-    SparseSdfGridUniforms grid, ColumnContextClipmapBuffer clipmapBuffer, Sampler2DArray elevationDeltaArray,
-    MesoTilePoolUniforms poolUniforms, float2 chartEastSouthMeters, uint ringIndex, out float2 rawSlopeEastSouthOut,
-    out float rawCurvatureOut
+    SparseSdfGridUniforms grid, ColumnContextClipmapBuffer clipmapBuffer, float2 chartEastSouthMeters, uint ringIndex,
+    out float2 rawSlopeEastSouthOut, out float rawCurvatureOut
 ) {
     const uint ringSide = max(grid.clipmapDimensionsAndCounts.x, 2u);
     const uint ringCount = clamp(grid.clipmapDimensionsAndCounts.y, 1u, sparseSdfClipmapRingCount);
@@ -76,10 +76,6 @@ void sampleRawClipmapQuadraticSlopeAndCurvatureForExactRing(
     const float3 derivativeX = float3(-(0.5 - fraction.x), -2.0 * fraction.x, 0.5 + fraction.x);
     const float3 derivativeZ = float3(-(0.5 - fraction.y), -2.0 * fraction.y, 0.5 + fraction.y);
 
-    // ApplyMesoSurfaceToClipmap updates Rings 0..6; subtract exact cell-center Meso delta only on affected rings.
-    const bool subtractCellMesoDelta =
-        (clampedRingIndex < 7u) && (poolUniforms.blendWidthsSpacingAndActive.w > 0.5);
-
     float slopeEastNumerator = 0.0;
     float slopeSouthNumerator = 0.0;
     float laplacianNumerator = 0.0;
@@ -100,17 +96,9 @@ void sampleRawClipmapQuadraticSlopeAndCurvatureForExactRing(
             const int cellX = centerCell.x + offsetX;
             const uint wrappedX = (uint(cellX) + wrapOrigin.x) & mask;
             const uint cellIndex = ringBase + wrappedZ * ringSide + wrappedX;
-            float rawElevationMeters = loadColumnElevationAndSlopeFromBuffer(clipmapBuffer, cellIndex).x;
-            if (subtractCellMesoDelta) {
-                const uint cellFlags = (loadColumnPackedMetadataFromBuffer(clipmapBuffer, cellIndex) >> 24u) & 0xFFu;
-                if ((cellFlags & sparseSdfColumnFlagLiveDepositedOverride) == 0u) {
-                    const float2 cellChartMeters =
-                        ringDescriptor.xy + float2(float(cellX), float(cellZ)) * cellSpacingMeters;
-                    float unusedWeight = 0.0;
-                    rawElevationMeters -= sampleLiveMesoWeightedElevationDeltaMeters(
-                        elevationDeltaArray, poolUniforms, cellChartMeters, unusedWeight);
-                }
-            }
+            const float rawElevationMeters =
+                loadColumnElevationAndSlopeFromBuffer(clipmapBuffer, cellIndex).x -
+                loadColumnAppliedMesoDeltaMetersFromBuffer(clipmapBuffer, cellIndex);
             slopeEastNumerator += rawElevationMeters * (derivativeXEntry * weightZEntry);
             slopeSouthNumerator += rawElevationMeters * (weightXEntry * derivativeZEntry);
             laplacianNumerator +=
@@ -124,8 +112,8 @@ void sampleRawClipmapQuadraticSlopeAndCurvatureForExactRing(
         clamp((-0.25 * laplacianNumerator) / max(cellSpacingMeters * cellSpacingMeters, 1.0) * 2.5, -1.5, 1.5);
 }
 
-// Upgrades Band B/C macro normal & curvature across Rings 3..8 (320 m .. 10 km) directly from 2048x2048 Meso delta
-// while keeping Rings 0..2 (< 320 m, including the 135 m Band A cutout) bit-identical to Band A!
+// Evaluates unified two-scale normal & curvature across ALL rings inside the 20 km x 20 km Meso pool (0..10 km) using
+// a world-locked physical gradient step so slope & material classification never pop between near and mid altitudes!
 bool tryEvaluateTwoScaleLiveMesoNormalAndCurvature(
     SparseSdfGridUniforms grid, ColumnContextClipmapBuffer clipmapBuffer, Sampler2DArray elevationDeltaArray,
     MesoTilePoolUniforms poolUniforms, float2 chartEastSouthMeters, float pixelConeRadiusMeters,
@@ -134,9 +122,11 @@ bool tryEvaluateTwoScaleLiveMesoNormalAndCurvature(
 ) {
     resolvedMesoBlendWeightOut = 0.0;
     resolvedSlopeMagnitudeOut = 0.0;
-    const SparseSdfToroidalCornerQuery corners = resolveToroidalClipmapCorners(grid, chartEastSouthMeters);
+    const float texelSpacingMeters = max(poolUniforms.blendWidthsSpacingAndActive.z, 2.0);
+    // Keep gradient footprint constant (0.65 * 5.88 m = 3.82 m) from 0 m out to ~4 km so slope retention for
+    // rock/soil/vegetation stays 100% LOD-invariant between close-up WALK/low FLY and aerial altitudes!
     const float fineNormalStepMeters =
-        max(pixelConeRadiusMeters * 0.95, poolUniforms.blendWidthsSpacingAndActive.z * 0.55);
+        clamp(max(texelSpacingMeters * 0.65, pixelConeRadiusMeters * 0.45), texelSpacingMeters * 0.65, 10.0);
     float2 deltaSlope = float2(0.0, 0.0);
     float deltaCurvature = 0.0;
     sampleLiveMesoWeightedDeltaSlopeAndCurvature(
@@ -146,50 +136,34 @@ bool tryEvaluateTwoScaleLiveMesoNormalAndCurvature(
     if (poolFadeWeight <= 1.0e-5) {
         return false;
     }
-    if (corners.ringIndex < 2u || (corners.ringIndex == 2u && corners.coarseRingBlendWeight <= 1.0e-4)) {
-        return false;
-    }
 
+    const SparseSdfToroidalCornerQuery corners = resolveToroidalClipmapCorners(grid, chartEastSouthMeters);
     float2 rawSlope = float2(0.0, 0.0);
     float rawCurvature = 0.0;
-    if (corners.ringIndex == 2u) {
-        sampleRawClipmapQuadraticSlopeAndCurvatureForExactRing(
-            grid, clipmapBuffer, elevationDeltaArray, poolUniforms, chartEastSouthMeters, 3u, rawSlope, rawCurvature);
-        const float2 coarseTotalSlope = rawSlope + deltaSlope;
-        const float3 coarseNormalUnit = normalize(float3(-coarseTotalSlope.x, 1.0, -coarseTotalSlope.y));
-        const float coarseCurvature = clamp(rawCurvature + deltaCurvature, -1.5, 1.5);
-        const float transitionWeight = saturate(corners.coarseRingBlendWeight) * poolFadeWeight;
-        hitChartNormalUnitInOut = normalize(lerp(hitChartNormalUnitInOut, coarseNormalUnit, transitionWeight));
-        analyticalScaledCurvatureInOut = lerp(analyticalScaledCurvatureInOut, coarseCurvature, transitionWeight);
-        const float upCosine = max(hitChartNormalUnitInOut.y, 0.08);
-        resolvedSlopeMagnitudeOut = sqrt(max(1.0 - upCosine * upCosine, 0.0)) / upCosine;
-        return true;
-    }
-
     sampleRawClipmapQuadraticSlopeAndCurvatureForExactRing(
-        grid, clipmapBuffer, elevationDeltaArray, poolUniforms, chartEastSouthMeters, corners.ringIndex, rawSlope,
-        rawCurvature);
+        grid, clipmapBuffer, chartEastSouthMeters, corners.ringIndex, rawSlope, rawCurvature);
     if (corners.coarseRingBlendWeight > 1.0e-4) {
         float2 coarseRawSlope = float2(0.0, 0.0);
         float coarseRawCurvature = 0.0;
         sampleRawClipmapQuadraticSlopeAndCurvatureForExactRing(
-            grid, clipmapBuffer, elevationDeltaArray, poolUniforms, chartEastSouthMeters, corners.ringIndex + 1u,
-            coarseRawSlope, coarseRawCurvature);
+            grid, clipmapBuffer, chartEastSouthMeters, corners.ringIndex + 1u, coarseRawSlope, coarseRawCurvature);
         const float coarseWeight = saturate(corners.coarseRingBlendWeight);
         rawSlope = lerp(rawSlope, coarseRawSlope, coarseWeight);
         rawCurvature = lerp(rawCurvature, coarseRawCurvature, coarseWeight);
     }
 
-    // Fade smoothly against the incoming clipmap macro normal/curvature across the 1,024 m outer Meso pool perimeter
-    // and unbaked progressive quadrant borders so zero shading step occurs at poolFadeWeight -> 0 (bit-identical at 1).
     const float2 totalSlope = rawSlope + deltaSlope;
     const float3 twoScaleNormalUnit = normalize(float3(-totalSlope.x, 1.0, -totalSlope.y));
     const float twoScaleCurvature = clamp(rawCurvature + deltaCurvature, -1.5, 1.5);
-    hitChartNormalUnitInOut = normalize(lerp(hitChartNormalUnitInOut, twoScaleNormalUnit, poolFadeWeight));
-    analyticalScaledCurvatureInOut = lerp(analyticalScaledCurvatureInOut, twoScaleCurvature, poolFadeWeight);
-    const float blendedUpCosine = max(hitChartNormalUnitInOut.y, 0.08);
-    resolvedSlopeMagnitudeOut =
-        (poolFadeWeight >= 0.9999) ? length(totalSlope)
-                                   : (sqrt(max(1.0 - blendedUpCosine * blendedUpCosine, 0.0)) / blendedUpCosine);
+    if (poolFadeWeight >= 0.999) {
+        hitChartNormalUnitInOut = twoScaleNormalUnit;
+        analyticalScaledCurvatureInOut = twoScaleCurvature;
+        resolvedSlopeMagnitudeOut = length(totalSlope);
+    } else {
+        hitChartNormalUnitInOut = normalize(lerp(hitChartNormalUnitInOut, twoScaleNormalUnit, poolFadeWeight));
+        analyticalScaledCurvatureInOut = lerp(analyticalScaledCurvatureInOut, twoScaleCurvature, poolFadeWeight);
+        const float blendedUpCosine = max(hitChartNormalUnitInOut.y, 0.08);
+        resolvedSlopeMagnitudeOut = sqrt(max(1.0 - blendedUpCosine * blendedUpCosine, 0.0)) / blendedUpCosine;
+    }
     return true;
 }

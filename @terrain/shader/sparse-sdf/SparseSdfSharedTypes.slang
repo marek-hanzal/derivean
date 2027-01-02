@@ -34,7 +34,7 @@ uint unpackColumnFallbackMatterClass(uint packedMetadata) {
     return ((packedMetadata >> 20u) & 0xFu) | ((packedMetadata >> 27u) & 0x10u);
 }
 
-static const uint sparseSdfColumnContextCellByteStride = 176u;
+static const uint sparseSdfColumnContextCellByteStride = 192u;
 static const uint sparseSdfGeologicalStackRecipeByteStride = 240u;
 
 static const uint sparseSdfGridFlagHasColumnarRecipes = 4u;
@@ -78,7 +78,7 @@ struct SparseSdfGridUniforms {
     float4 activeBrickVerticalBoundsAndLapseRate;
 };
 
-// Matches C++ GpuColumnContextCell (176 bytes, 11 x 16B std140; unified terrain + fluid + lighting clipmap cell).
+// Matches C++ GpuColumnContextCell (192 bytes, 12 x 16B std140; unified terrain + fluid + lighting clipmap cell).
 struct GpuColumnContextCell {
     float4 elevationAndWater;
     float4 axesChartVectors;
@@ -97,6 +97,7 @@ struct GpuColumnContextCell {
     uint packedMetadata;
     float clipmapSurfaceElevationMeters;
     float clipmapSkinTemperatureKelvin;
+    float4 mesoElevationAndReserved;
 };
 
 // Matches C++ GpuGeologicalStackRecipe (240 bytes, 15 x 16B std140).

@@ -31,7 +31,7 @@ namespace derivean::application::test {
                           .buildCommitShortHash = {},
                       });
     if (emptyFormatted.performanceLine.find("-- FPS") == std::string::npos ||
-        emptyFormatted.rendererLine.find("Band A 0/51200") == std::string::npos ||
+        emptyFormatted.rendererLine.find("Adaptive GPU (0 max patches)") == std::string::npos ||
         emptyFormatted.rendererLine.find("1440x900") == std::string::npos ||
         emptyFormatted.contextLine != "No planet · unknown") {
         std::fprintf(stderr, "[perf-overlay-test] Empty/fallback formatting mismatch: '%s' | '%s' | '%s'\n",

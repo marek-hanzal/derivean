@@ -21,7 +21,7 @@ inline constexpr std::uint32_t adaptiveTerrainQuadtreeNodeByteSize = 16U;
 // generate identical, deterministic quadtrees well within every level's capacity (zero atomic-race flicker!).
 inline constexpr float adaptiveTerrainCanonicalReferenceHeightPixels = 1080.0f;
 inline constexpr float adaptiveTerrainTargetPatchPixels = 92.0f;
-inline constexpr float adaptiveTerrainShadowCasterKeepRadiusMeters = 800.0f;
+inline constexpr float adaptiveTerrainShadowCasterKeepRadiusMeters = 11000.0f;
 
 // Uniform generous 2048-child (512-split) capacity across ALL levels 2..14 — including close-up Levels 11..14!
 // Prevents warp-order atomic-race oscillation even when standing inside a narrow steep V-gorge surrounded by

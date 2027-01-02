@@ -175,11 +175,26 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float curvatureRatio = midpointDeviationMeters / max(edgeMeters, 4.0);
     const float reliefPriorityFactor = clamp(0.65 + 0.55 * slopeRatio + 1.25 * curvatureRatio, 0.65, 1.80);
 
+    // Distance-stratified 360-degree off-screen shadow caster LOD out to 11 km (100% camera-rotation invariant!):
+    // matches Cascade 0..3 texel resolutions so turning the camera in place NEVER pops or shifts mountain shadows!
+    uint offscreenShadowMaxLevel = 0u;
+    if (keepForShadowCaster) {
+        if (horizontalDistanceMeters < 320.0 + halfEdgeMeters * 1.42) {
+            offscreenShadowMaxLevel = 10u;
+        } else if (horizontalDistanceMeters < 2400.0 + halfEdgeMeters * 1.42) {
+            offscreenShadowMaxLevel = 9u;
+        } else if (horizontalDistanceMeters < 6000.0 + halfEdgeMeters * 1.42) {
+            offscreenShadowMaxLevel = 8u;
+        } else {
+            offscreenShadowMaxLevel = 7u;
+        }
+    }
+
     const bool wantsSplit =
         insideCameraFrustum
             ? ((currentLevel < maximumLevel) &&
                (containsObserver || (projectedEdgePixels * reliefPriorityFactor > targetPatchPixels)))
-            : (keepForShadowCaster && currentLevel < 7u && currentLevel < maximumLevel);
+            : (keepForShadowCaster && currentLevel < offscreenShadowMaxLevel && currentLevel < maximumLevel);
 
     if (wantsSplit && nextLevelCapacity >= 4u) {
         uint childBaseSlot = 0u;

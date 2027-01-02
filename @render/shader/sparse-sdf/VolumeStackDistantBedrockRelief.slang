@@ -46,12 +46,13 @@ void accumulateOrganicCleavageFractureScale(
     const float3 edgeSign = float3(edgeSignedUnit.x >= 0.0 ? 1.0 : -1.0, edgeSignedUnit.y >= 0.0 ? 1.0 : -1.0,
                                    edgeSignedUnit.z >= 0.0 ? 1.0 : -1.0);
 
-    // Patch-gated fracture persistence so joints break, stagger, and die out naturally across rock walls.
-    const float3 jointPersistence = saturate(
-        float3(0.55, 0.55, 0.55) +
-        evaluateWorldLockedNoiseSignedTriple(grid, hitChartPointMeters, blockScaleMeters * 2.8, scaleSalt ^ 0x11u,
-                                             scaleSalt ^ 0x22u, scaleSalt ^ 0x33u, true) *
-            0.75);
+    // Single 3D value+gradient noise lookup replaces 7 separate 3D noise calls (7x less ALU/hashing in Visibility Resolve)
+    // while driving smooth organic joint persistence, continuous rock-zone facet tilt, and mineral tone variation!
+    const float4 zoneNoise =
+        evaluateExactWorldLockedNoiseValueAndGradientChart(grid, warpedPointChart, blockScaleMeters * 1.65,
+                                                           scaleSalt ^ 0x46414335u);
+    const float3 normalizedZoneGrad = clamp(zoneNoise.yzw * (blockScaleMeters * 0.85), float3(-1.0), float3(1.0));
+    const float3 jointPersistence = saturate(float3(0.55, 0.55, 0.55) + normalizedZoneGrad * 0.72);
     const float bevelWidthMeters = clamp(blockScaleMeters * 0.16, 0.36, 3.6);
     const float3 bevelBand =
         (1.0 - smoothstep(0.0, bevelWidthMeters, distanceToPlaneMeters)) *
@@ -59,11 +60,7 @@ void accumulateOrganicCleavageFractureScale(
     const float3 grooveProfile =
         (1.0 - smoothstep(0.0, bevelWidthMeters * 0.56, distanceToPlaneMeters)) * jointPersistence;
 
-    // Smooth continuous per-rock-zone facet tilt (zero sharp cube-boundary steps on shaded faces).
-    const float3 smoothFacetTilt =
-        evaluateWorldLockedNoiseSignedTriple(grid, warpedPointChart, blockScaleMeters * 1.45, scaleSalt ^ 0x41u,
-                                             scaleSalt ^ 0x42u, scaleSalt ^ 0x43u, true) *
-        0.15;
+    const float3 smoothFacetTilt = float3(normalizedZoneGrad.y, normalizedZoneGrad.z, normalizedZoneGrad.x) * 0.15;
     normalSlopeChartInOut +=
         (normalZeroChart * (smoothFacetTilt.x + bevelBand.x * edgeSign.x * 0.19) +
          normalOneChart * (smoothFacetTilt.y + bevelBand.y * edgeSign.y * 0.17) +
@@ -75,9 +72,7 @@ void accumulateOrganicCleavageFractureScale(
     fractureProximityInOut = max(fractureProximityInOut, maximumGroove * 0.44 * nyquistWeight);
     curvatureDeltaInOut += (0.24 * maximumBevelShoulder - 0.34 * maximumGroove) * nyquistWeight;
 
-    const float smoothBlockTone = saturate(
-        0.5 + 0.42 * evaluateExactWorldLockedNoiseSigned(grid, warpedPointChart, blockScaleMeters * 1.65,
-                                                         scaleSalt ^ 0x46414335u));
+    const float smoothBlockTone = saturate(0.5 + 0.42 * zoneNoise.x);
     blockAlbedoAccumulationInOut += lerp(0.90, 1.11, smoothBlockTone) * nyquistWeight;
     blockTintAccumulationInOut += lerp(-0.22, 0.22, smoothBlockTone) * nyquistWeight;
     blockAlbedoWeightSumInOut += nyquistWeight;
@@ -183,7 +178,12 @@ void applyDistantBedrockRelief3D(
     const float facetedRecipeStrength = max(saturate(recipe.pass4FacetedAndMegablocks.x),
                                             smoothstep(0.42, 1.05, slopeGradient) * 0.45);
     const float facetedWeight = facetedRecipeStrength * (1.0 - 0.75 * columnarWeight) * exposedBedrockGate;
-    if (facetedWeight > 1.0e-3) {
+    const float baseBlockScaleMeters = clamp(recipe.pass4FacetedAndMegablocks.y, 2.8, 9.0);
+    const float broadBlockScaleMeters = baseBlockScaleMeters * 3.2;
+    const bool anyCleavageActive =
+        facetedWeight > 1.0e-3 &&
+        (evaluateDistantNyquistWeight(broadBlockScaleMeters, pixelConeRadiusMeters) * facetedWeight > 1.0e-3);
+    if (anyCleavageActive) {
         const float2 rawStrike = columnContext.axesChartVectors.xy;
         const float strikeLength = length(rawStrike);
         const float2 strikeHorizontal = strikeLength > 1.0e-4 ? (rawStrike / strikeLength) : float2(1.0, 0.0);
@@ -193,23 +193,17 @@ void applyDistantBedrockRelief3D(
         const float3 normalZero = normalize(dipUnit * 0.64 + float3(0.0, 0.72, 0.0) + strikeUnit * 0.26);
         const float3 normalOne = normalize(-dipUnit * 0.52 + float3(0.0, 0.64, 0.0) + strikeUnit * 0.56);
         const float3 normalTwo = normalize(dipUnit * 0.42 + float3(0.0, -0.22, 0.0) + strikeUnit * 0.88);
-        const float3 mesoWarpChart =
-            evaluateWorldLockedNoiseSignedTriple(grid, hitChartPointMeters, 17.0, 0x46414351u, 0x46414352u,
-                                                 0x46414353u, true) *
-            2.4;
-        const float3 broadWarpChart =
-            evaluateWorldLockedNoiseSignedTriple(grid, hitChartPointMeters, 46.0, 0x46414361u, 0x46414362u,
-                                                 0x46414363u, true) *
-            4.8;
-        const float baseBlockScaleMeters = clamp(recipe.pass4FacetedAndMegablocks.y, 2.8, 9.0);
+        const float4 broadWarpSample =
+            evaluateExactWorldLockedNoiseValueAndGradientChart(grid, hitChartPointMeters, 42.0, 0x46414361u);
+        const float3 broadWarpChart = clamp(broadWarpSample.yzw * 36.0, float3(-1.0), float3(1.0)) * 4.8;
         accumulateOrganicCleavageFractureScale(
-            grid, hitChartPointMeters, mesoWarpChart + broadWarpChart * 0.45, normalZero, normalOne, normalTwo,
+            grid, hitChartPointMeters, broadWarpChart * 0.65, normalZero, normalOne, normalTwo,
             baseBlockScaleMeters, pixelConeRadiusMeters, facetedWeight, planetSeed, 0x46414331u, normalSlopeChart,
             curvatureDelta, distantFractureProximity, blockAlbedoWeightSum, blockAlbedoAccumulation,
             blockTintAccumulation);
         accumulateOrganicCleavageFractureScale(
-            grid, hitChartPointMeters, broadWarpChart * 1.35 + mesoWarpChart * 0.6, normalZero, normalOne, normalTwo,
-            baseBlockScaleMeters * 3.2, pixelConeRadiusMeters, facetedWeight * 0.82, planetSeed, 0x46414371u,
+            grid, hitChartPointMeters, broadWarpChart * 1.35, normalZero, normalOne, normalTwo,
+            broadBlockScaleMeters, pixelConeRadiusMeters, facetedWeight * 0.82, planetSeed, 0x46414371u,
             normalSlopeChart, curvatureDelta, distantFractureProximity, blockAlbedoWeightSum, blockAlbedoAccumulation,
             blockTintAccumulation);
     }
@@ -219,20 +213,20 @@ void applyDistantBedrockRelief3D(
         max(recipe.pass2Horizons.w * 1.4,
             max(recipe.pass2And3Carving.z, recipe.pass2And3Carving.w) * 1.2 + 0.32));
     const float beddingStrength = strataRecipeSignal * (1.0 - 0.70 * columnarWeight) * exposedBedrockGate;
-    if (beddingStrength > 1.0e-3) {
+    const float mesoBedSpacingMeters = clamp(recipe.pass2Horizons.y * 1.25, 2.8, 8.0);
+    if (beddingStrength > 1.0e-3 &&
+        evaluateDistantNyquistWeight(mesoBedSpacingMeters * 3.1, pixelConeRadiusMeters) * beddingStrength > 1.0e-3) {
         const float3 rawStratigraphicGradient = warpSample.stratigraphicGradientChart;
         const float stratigraphicGradientLength = length(rawStratigraphicGradient);
         const float3 stratigraphicGradientUnit =
             stratigraphicGradientLength > 1.0e-4 ? (rawStratigraphicGradient / stratigraphicGradientLength)
                                                  : float3(0.0, 1.0, 0.0);
-        const float strataLateralWarpMeters =
-            evaluateExactWorldLockedNoiseSigned(grid, hitChartPointMeters, 22.0, 0x53545241u) * 1.9 +
-            evaluateExactWorldLockedNoiseSigned(grid, hitChartPointMeters, 58.0, 0x53545242u) * 3.4;
-        const float strikePersistence = saturate(
-            0.60 + 0.55 * evaluateExactWorldLockedNoiseSigned(grid, hitChartPointMeters, 28.0, 0x53545243u));
+        const float4 strataWarpField =
+            evaluateExactWorldLockedNoiseValueAndGradientChart(grid, hitChartPointMeters, 38.0, 0x53545241u);
+        const float strataLateralWarpMeters = strataWarpField.x * 4.2;
+        const float strikePersistence = saturate(0.60 + 0.55 * clamp(strataWarpField.y * 30.0, -1.0, 1.0));
         const float warpedStratigraphicDepth =
             warpSample.stratigraphicDepthBelowReferenceMeters + strataLateralWarpMeters;
-        const float mesoBedSpacingMeters = clamp(recipe.pass2Horizons.y * 1.25, 2.8, 8.0);
         accumulateOrganicStratigraphicLedgeScale(
             warpedStratigraphicDepth, stratigraphicGradientUnit, strikePersistence, mesoBedSpacingMeters,
             pixelConeRadiusMeters, beddingStrength, horizonSample.hardness, planetSeed, 0x53545231u, normalSlopeChart,

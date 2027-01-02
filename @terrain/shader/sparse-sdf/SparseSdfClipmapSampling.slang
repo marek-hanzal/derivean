@@ -125,6 +125,14 @@ uint loadColumnPackedMetadataFromBuffer(ColumnContextClipmapBuffer clipmapBuffer
 #endif
 }
 
+float loadColumnAppliedMesoDeltaMetersFromBuffer(ColumnContextClipmapBuffer clipmapBuffer, uint cellIndex) {
+#ifdef DERIVEAN_DXIL
+    return asfloat(clipmapBuffer.Load(cellIndex * sparseSdfColumnContextCellByteStride + 176u));
+#else
+    return clipmapBuffer[cellIndex].mesoElevationAndReserved.x;
+#endif
+}
+
 // Returns 0 = none, 1 = columnar cooling prisms, 2 = close-range gentle-terrain embedded megablocks (slope-culled!).
 uint loadRecipeSharpFeatureKindForSlope(GeologicalStackRecipeBuffer recipeBuffer, uint recipeIndex,
                                         float slopeGradient) {

@@ -86,14 +86,17 @@ struct OrogenicMacroEvaluationSample {
     const OrogenicDomainWarpSample warp = evaluateOrogenicDomainWarp(sphereSurfaceMeters, seed);
     const core::Vector3Double& warpedSurfaceMeters = warp.warpedSurfaceMeters;
 
-    const double nyquistPrimary = evaluateWavelengthNyquistWeight(primaryWavelengthMeters, horizontalFilterWidthMeters);
-    const double nyquistRidgeOne = evaluateWavelengthNyquistWeight(1'950.0, horizontalFilterWidthMeters);
-    const double nyquistRidgeTwo = evaluateWavelengthNyquistWeight(920.0, horizontalFilterWidthMeters);
-    const double nyquistRidgeThree = evaluateWavelengthNyquistWeight(420.0, horizontalFilterWidthMeters);
+    // Preserve macro mountain silhouettes 100% invariant across visible clipmap Rings 0..6 (0..24 km) using physical
+    // Shannon-Nyquist bounds so alpine ridges, cirques, and thrust horns never grow as the camera approaches.
+    const double nyquistPrimary =
+        evaluateMacroSilhouetteNyquistWeight(primaryWavelengthMeters, horizontalFilterWidthMeters);
+    const double nyquistRidgeOne = evaluateMacroSilhouetteNyquistWeight(1'950.0, horizontalFilterWidthMeters);
+    const double nyquistRidgeTwo = evaluateMacroSilhouetteNyquistWeight(920.0, horizontalFilterWidthMeters);
+    const double nyquistRidgeThree = evaluateMacroSilhouetteNyquistWeight(420.0, horizontalFilterWidthMeters);
     const double nyquistRidgeFour = evaluateWavelengthNyquistWeight(195.0, horizontalFilterWidthMeters);
     const double nyquistRidgeFive = evaluateWavelengthNyquistWeight(115.0, horizontalFilterWidthMeters);
     const double nyquistRidgeSix = evaluateWavelengthNyquistWeight(48.0, horizontalFilterWidthMeters);
-    const double nyquistCirque = evaluateWavelengthNyquistWeight(1'050.0, horizontalFilterWidthMeters);
+    const double nyquistCirque = evaluateMacroSilhouetteNyquistWeight(1'050.0, horizontalFilterWidthMeters);
 
     // 1. Asymmetric domain-warped continental thrust-sheet fold belt aligned smoothly with tectonicStrikeWorldUnit.
     const OrogenicFoldSpineGradientSample foldSpineSample = evaluateOrogenicFoldSpineWithGradient(
@@ -160,19 +163,23 @@ struct OrogenicMacroEvaluationSample {
         (0.42 + 0.30 * mesoRidgeSpine) + (foldSpineFraction - (0.42 + 0.30 * mesoRidgeSpine)) * nyquistPrimary;
     const double resolvedRidgeOne =
         (0.42 + 0.25 * mesoRidgeSpine) + (ridgeOne - (0.42 + 0.25 * mesoRidgeSpine)) * nyquistRidgeOne;
+    const double resolvedRidgeTwo = 0.42 + (ridgeTwo - 0.42) * nyquistRidgeTwo;
+    const double resolvedRidgeThree = 0.42 + (ridgeThree - 0.42) * nyquistRidgeThree;
 
     const double heroSpireReliefMeters =
         (1.0 - 0.85 * valleyFloorOpening) * evaluateOrogenicHeroThrustSpireMeters(warpedSurfaceMeters, massifSkeleton,
                                                                                   vigor, horizontalFilterWidthMeters,
                                                                                   frames, seed);
+    // All macro peak prominence lives in resolved macro octaves (>= 420 m, invariant across Rings 0..5..6) while
+    // sub-200 m octaves stay strictly zero-mean fine rock ribs so mountain summits never grow across ring seams!
     const double rawBedrockReliefMeters =
         regionalEnvelopeMeters + mesoEnvelopeOffsetMeters +
         vigor * (-600.0 + massifRidgeGain * (960.0 * resolvedFoldSpine + 840.0 * resolvedRidgeOne +
-                                             470.0 * nyquistRidgeTwo * hierarchyOne * (ridgeTwo - 0.22) +
-                                             230.0 * nyquistRidgeThree * hierarchyTwo * (ridgeThree - 0.26) +
-                                             94.0 * nyquistRidgeFour * hierarchyThree * (ridgeFour - 0.30) +
-                                             42.0 * nyquistRidgeFive * hierarchyThree * (ridgeFive - 0.34) +
-                                             15.0 * nyquistRidgeSix * hierarchyThree * (ridgeSix - 0.36))) +
+                                             515.0 * hierarchyOne * (resolvedRidgeTwo - 0.22) +
+                                             255.0 * hierarchyTwo * (resolvedRidgeThree - 0.26) +
+                                             18.0 * nyquistRidgeFour * hierarchyThree * (ridgeFour - 0.42) +
+                                             7.0 * nyquistRidgeFive * hierarchyThree * (ridgeFive - 0.42) +
+                                             2.5 * nyquistRidgeSix * hierarchyThree * (ridgeSix - 0.42))) +
         cirqueExcavationMeters * (1.0 - 0.65 * valleyFloorOpening) + heroSpireReliefMeters;
 
     // 4. Broad winding valley trough rounding, fall-line dendritic gullies/buttresses & footslope scree fans.
@@ -201,7 +208,7 @@ struct OrogenicMacroEvaluationSample {
     const double lowerCliffBaseWindow = evaluateHermiteSmoothStep(24.0, 160.0, heightAboveTroughMeters) *
                                         (1.0 - evaluateHermiteSmoothStep(290.0, 640.0, heightAboveTroughMeters));
     const double screeApronDepositMeters = 38.0 * vigor * lowerCliffBaseWindow * (0.45 + 0.55 * screeFanNoise) *
-                                           (1.0 + 0.35 * siteFootslope) * nyquistRidgeFour;
+                                           (1.0 + 0.35 * siteFootslope) * nyquistRidgeThree;
     const double finalReliefMeters = valleyRoundedReliefMeters +
                                      gullySample.reliefDeltaMeters * (1.0 - 0.70 * valleyFloorOpening) +
                                      screeApronDepositMeters;

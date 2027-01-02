@@ -30,9 +30,7 @@ float evaluateRestAreaDetailActivity(
         uint3(0x40000000u, 0u, 0x40000000u);
     const float4 broadField = evaluateRebaseInvariantOctaveThreeDimensional(
         biasedVoxelCell, voxelFraction, 1u, 6u, uint3(613u, 1181u, 1747u));
-    const float4 secondaryField = evaluateRebaseInvariantOctaveThreeDimensional(
-        biasedVoxelCell, voxelFraction, 1u, 5u, uint3(1453u, 823u, 2267u));
-    const float normalizedWave = saturate(0.54 + 0.36 * broadField.x + 0.16 * secondaryField.x);
+    const float normalizedWave = saturate(0.54 + 0.44 * broadField.x);
     const float smoothRestActivity = lerp(0.56, 1.34, smoothstep(0.16, 0.84, normalizedWave));
     const float waterWornCalmness = saturate(waterContactProximity) * 0.22 + saturate(upwardCosine) * 0.06;
     const float mineralActivity = clamp(smoothRestActivity * (1.0 - waterWornCalmness), 0.48, 1.34);
@@ -143,21 +141,21 @@ SurfaceProceduralWeatheringResult applyProceduralSurfaceWeathering(
         float combinedWave = 0.0;
         float warmthWave = 0.0;
         float3 slopeGradientAccumulation = float3(0.0, 0.0, 0.0);
-        if (fineLandscapeNyquist > 1.0e-3) {
+        if (fineLandscapeNyquist > 0.05) {
             const float4 fineField = sampleMetricOctaveThreeDimensional(
                 biasedVoxelCell, voxelFraction, cellsPerMeter, 1u, 6u, uint3(293u, 733u, 1289u));
             combinedWave += fineField.x * (0.42 * fineLandscapeNyquist);
             warmthWave += fineField.x * (0.50 * fineLandscapeNyquist);
             slopeGradientAccumulation += fineField.yzw * (0.95 * fineLandscapeNyquist);
         }
-        if (mesoLandscapeNyquist > 1.0e-3) {
+        if (mesoLandscapeNyquist > 0.05) {
             const float4 mesoField = sampleMetricOctaveThreeDimensional(
                 biasedVoxelCell, voxelFraction, cellsPerMeter, 1u, 7u, uint3(431u, 947u, 1597u));
             combinedWave += mesoField.x * (0.48 * mesoLandscapeNyquist);
             warmthWave += mesoField.x * (0.55 * mesoLandscapeNyquist);
             slopeGradientAccumulation += mesoField.yzw * (1.80 * mesoLandscapeNyquist);
         }
-        if (broadLandscapeNyquist > 1.0e-3) {
+        if (broadLandscapeNyquist > 0.05 && fineLandscapeNyquist <= 0.35) {
             const float4 broadField = sampleMetricOctaveThreeDimensional(
                 biasedVoxelCell, voxelFraction, cellsPerMeter, 1u, 9u, uint3(1091u, 1871u, 2713u));
             combinedWave += broadField.x * (0.46 * broadLandscapeNyquist);

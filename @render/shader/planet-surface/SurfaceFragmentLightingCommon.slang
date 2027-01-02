@@ -70,7 +70,7 @@ float evaluateSurfaceDirectionalShadowVisibility(
     }
     terrainShadow = min(terrainShadow, evaluateSurfaceHorizonShadow(
         uniforms.surfaceClipmap, chartPositionMeters, shadowOriginElevationMeters, radialUpUnit, lightDirectionUnit,
-        planetRadiusMeters, lightAngularRadiusRadians, clipmapOuterFadeWeight, baseClipmapRingIndex, 18,
+        planetRadiusMeters, lightAngularRadiusRadians, clipmapOuterFadeWeight, baseClipmapRingIndex, 12,
         resolvedHorizonStartDistanceMeters, uniforms.maximumPlanetaryReliefMeters));
     if (terrainShadow > 1.0e-4 && atmospherePressureScale > 0.0) {
         terrainShadow *= evaluateSurfaceChartCloudShadow(

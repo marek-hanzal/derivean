@@ -84,11 +84,8 @@ SurfaceInspectionOverlayContent formatSurfacePointInspectionOverlayContent(const
                                         detail::formatInspectionCompactDistance(location.hitDistanceMeters),
                                         detail::formatInspectionCoordinateLatitude(location.latitudeDegrees),
                                         detail::formatInspectionCoordinateLongitude(location.longitudeDegrees));
-    content.pinLabel = std::format(
-        "{} · {}", detail::formatInspectionCompactDistance(location.hitDistanceMeters),
-        location.meshLevelOfDetailBand == SurfaceMeshLevelOfDetailBand::BandAThreeDimensionalSdf
-            ? "Band A"
-            : (location.meshLevelOfDetailBand == SurfaceMeshLevelOfDetailBand::BandBClipmap ? "Band B" : "Band C"));
+    content.pinLabel =
+        std::format("{} · Adaptive", detail::formatInspectionCompactDistance(location.hitDistanceMeters));
 
     // Column 1: LOCATION & MESH
     content.locationAndMeshMarkup =

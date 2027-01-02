@@ -15,13 +15,13 @@ enum class SurfaceMeshLevelOfDetailBand : std::uint8_t {
 [[nodiscard]] constexpr std::string_view surfaceMeshLevelOfDetailBandLabel(SurfaceMeshLevelOfDetailBand band) noexcept {
     switch (band) {
     case SurfaceMeshLevelOfDetailBand::BandAThreeDimensionalSdf:
-        return "Band A 3D SDF";
+        return "Adaptive GPU (Near)";
     case SurfaceMeshLevelOfDetailBand::BandBClipmap:
-        return "Band B CDLOD Clipmap";
+        return "Adaptive GPU Terrain";
     case SurfaceMeshLevelOfDetailBand::BandCFar:
         break;
     }
-    return "Band C Far";
+    return "Adaptive GPU (Far)";
 }
 
 } // namespace derivean::engine::surfaceInspection

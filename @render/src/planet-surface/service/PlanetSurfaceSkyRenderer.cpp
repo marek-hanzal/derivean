@@ -16,6 +16,7 @@ namespace derivean::render::world {
 namespace {
 
 constexpr std::uint32_t minimumHalfResolutionDimensionPixels = 256U;
+constexpr std::uint32_t maximumSkyAtmosphereLayerHeightPixels = 540U;
 constexpr std::uint32_t fallbackSkyLayerHeightPixels = 360U;
 constexpr std::uint32_t minimumFallbackSkyLayerWidthPixels = 256U;
 constexpr std::uint32_t maximumFallbackSkyLayerWidthPixels = 1024U;
@@ -154,6 +155,14 @@ bool PlanetSurfaceSkyRenderer::prepareAtmosphereLayer(SDL_GPUCommandBuffer* comm
                targetHeight >= minimumHalfResolutionDimensionPixels) {
         targetWidth = std::max(1U, (targetWidth + 1U) / 2U);
         targetHeight = std::max(1U, (targetHeight + 1U) / 2U);
+        if (targetHeight > maximumSkyAtmosphereLayerHeightPixels) {
+            targetWidth = std::max(
+                1U, static_cast<std::uint32_t>((static_cast<std::uint64_t>(targetWidth) *
+                                                    static_cast<std::uint64_t>(maximumSkyAtmosphereLayerHeightPixels) +
+                                                targetHeight / 2U) /
+                                               targetHeight));
+            targetHeight = maximumSkyAtmosphereLayerHeightPixels;
+        }
     }
     if (!ensureAtmosphereTextures(targetWidth, targetHeight)) {
         return false;

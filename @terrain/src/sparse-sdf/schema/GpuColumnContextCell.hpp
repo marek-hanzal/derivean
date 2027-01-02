@@ -6,7 +6,7 @@
 
 namespace derivean::terrain::sparseSdf {
 
-// Matches Slang GpuColumnContextCell (176 bytes, 11 x 16B std140; unified terrain + fluid + lighting clipmap source).
+// Matches Slang GpuColumnContextCell (192 bytes, 12 x 16B std140; unified terrain + fluid + lighting clipmap source).
 struct alignas(16) GpuColumnContextCell {
     // x = solidBedElevationMeters, y = baseMacroElevationMeters, z = fluidSurfaceElevationMeters, w =
     // localSlopeGradient.
@@ -32,9 +32,11 @@ struct alignas(16) GpuColumnContextCell {
     std::uint32_t packedMetadata = 0U;
     float clipmapSurfaceElevationMeters = 0.0f;
     float clipmapSkinTemperatureKelvin = 288.15f;
+    // x = appliedMesoDeltaMeters baked into elevationAndWater.x/.y, y = appliedMesoSlopeDelta baked into .w, zw = 0.
+    glm::vec4 mesoElevationAndReserved{0.0f, 0.0f, 0.0f, 0.0f};
 };
 
-static_assert(sizeof(GpuColumnContextCell) == 176U && alignof(GpuColumnContextCell) == 16U);
+static_assert(sizeof(GpuColumnContextCell) == 192U && alignof(GpuColumnContextCell) == 16U);
 static_assert(offsetof(GpuColumnContextCell, elevationAndWater) == 0U);
 static_assert(offsetof(GpuColumnContextCell, fallbackOptics) == 96U);
 static_assert(offsetof(GpuColumnContextCell, fluidOpticsAndVelocity) == 112U);
@@ -45,5 +47,6 @@ static_assert(offsetof(GpuColumnContextCell, packedFluidChannels) == 160U);
 static_assert(offsetof(GpuColumnContextCell, packedMetadata) == 164U);
 static_assert(offsetof(GpuColumnContextCell, clipmapSurfaceElevationMeters) == 168U);
 static_assert(offsetof(GpuColumnContextCell, clipmapSkinTemperatureKelvin) == 172U);
+static_assert(offsetof(GpuColumnContextCell, mesoElevationAndReserved) == 176U);
 
 } // namespace derivean::terrain::sparseSdf

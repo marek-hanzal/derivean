@@ -22,9 +22,8 @@ namespace derivean::application::ui {
                         summary.averageCpuWorkMilliseconds, summary.averageGpuEncodeMilliseconds);
     }
 
-    lines.rendererLine = std::format("Band A {}/{} · Band B {} · Surfels {} · {}x{}", context.brickPoolUsedCount,
-                                     context.brickPoolCapacityCount, context.activeMeshletCount,
-                                     context.activeSurfelCount, context.renderWidthPixels, context.renderHeightPixels);
+    lines.rendererLine = std::format("Adaptive GPU ({} max patches) · {}x{}", context.activeMeshletCount,
+                                     context.renderWidthPixels, context.renderHeightPixels);
 
     const std::string_view commitHash =
         context.buildCommitShortHash.empty() ? std::string_view{"unknown"} : context.buildCommitShortHash;

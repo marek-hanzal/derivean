@@ -69,7 +69,7 @@ void blendCachedProceduralSecondaryMatterSample(
     inout float snowIceCoverInOut, inout float bedrockWeightInOut, inout float resolvedMetallicInOut
 ) {
     const float4 secondarySlotMetadata = proceduralPbrCacheUniforms.matterClassSlotAndScale[clampedSecondaryClass];
-    if (secondaryMatterBlend <= 0.005 || clampedSecondaryClass == clampedPrimaryClass || secondarySlotMetadata.x < 0.0) {
+    if (secondaryMatterBlend <= 0.035 || clampedSecondaryClass == clampedPrimaryClass || secondarySlotMetadata.x < 0.0) {
         return;
     }
     const float4 secondaryOpticsMetadata =
@@ -78,12 +78,13 @@ void blendCachedProceduralSecondaryMatterSample(
         proceduralPbrCacheUniforms.matterClassMineralogyReferenceTint[clampedSecondaryClass];
     const float4 secondarySamplingControls =
         proceduralPbrCacheUniforms.matterClassSamplingControls[clampedSecondaryClass];
+    const bool useSecondaryStochasticTiling = (secondaryMatterBlend >= 0.25 && secondaryMatterBlend <= 0.75);
     const TriplanarProceduralPbrSample secondarySample = sampleCachedProceduralPbrTriplanar(
         proceduralPbrAlbedoHeightArray, proceduralPbrNormalRoughnessOcclusionArray, secondarySlotMetadata.x,
         secondarySlotMetadata.y, secondarySlotMetadata.w, secondaryOpticsMetadata.x, secondaryTintMetadata.rgb,
         secondarySamplingControls, materialCoordinatesMeters, stratigraphicHeightMeters, stratigraphicDipExposure,
         surfaceNormalChartUnit, horizontalFootprintMeters, verticalFootprintMeters, isotropicFootprintMeters,
-        grazingAnisotropyScale);
+        grazingAnisotropyScale, useSecondaryStochasticTiling);
     const float heightBlendContrast = lerp(primaryOpticsMetadata.y, secondaryOpticsMetadata.y, 0.5);
     const float secondaryWeight = computeHeightBlendSecondaryWeight(
         primaryMicroHeight, secondarySample.microHeight, secondaryMatterBlend, heightBlendContrast,

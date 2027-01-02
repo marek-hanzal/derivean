@@ -30,7 +30,9 @@ struct OrogenicErosionGullySample {
     double massifSkeleton, double heightAboveTroughMeters, double vigor, double horizontalFilterWidthMeters,
     const std::array<OrogenicPlanetaryAxisFrame, 6U>& frames, std::uint64_t planetSeed) noexcept {
     constexpr double minimumOctaveNyquistWeight = 1.0e-3;
-    const double nyquistPrimaryCouloir = evaluateWavelengthNyquistWeight(210.0, horizontalFilterWidthMeters);
+    const double nyquistPrimaryCouloir =
+        1.0 -
+        evaluateHermiteSmoothStep(0.42 * 320.0, 0.90 * 320.0, sanitizeNonNegativeDouble(horizontalFilterWidthMeters));
     if (!(nyquistPrimaryCouloir > minimumOctaveNyquistWeight)) {
         return {};
     }
@@ -98,12 +100,11 @@ struct OrogenicErosionGullySample {
     const double buttressExposure =
         std::clamp(flankSlopeGate * evaluateHermiteSmoothStep(0.08, 0.76, combinedGullyWave), 0.0, 1.0);
 
-    const double rawCarveMeters =
-        flankSlopeGate * summitCrestRetention * vigor *
-        (25.0 * nyquistPrimaryCouloir * tierOne.signedWave +
-         (evaluateSecondary ? (11.5 * nyquistSecondaryGully * tierTwo.signedWave) : 0.0) +
-         (evaluateTertiary ? (4.8 * nyquistFineFlute * tierThree.signedWave) : 0.0) -
-         16.0 * couloirConcavity * couloirConcavity + 4.5 * buttressExposure * buttressExposure);
+    // Strictly zero-mean, bounded flank sculpture so approaching alpine cliffs never visibly shift wall silhouettes.
+    const double rawCarveMeters = flankSlopeGate * summitCrestRetention * vigor *
+                                  (11.0 * nyquistPrimaryCouloir * tierOne.signedWave +
+                                   (evaluateSecondary ? (4.0 * nyquistSecondaryGully * tierTwo.signedWave) : 0.0) +
+                                   (evaluateTertiary ? (1.5 * nyquistFineFlute * tierThree.signedWave) : 0.0));
 
     constexpr double twoPi = 2.0 * std::numbers::pi;
     const double nyquistBenchCoarse = evaluateWavelengthNyquistWeight(78.0, horizontalFilterWidthMeters);

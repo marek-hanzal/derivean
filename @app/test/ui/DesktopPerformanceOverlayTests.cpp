@@ -135,13 +135,9 @@ namespace {
             frameLineText.find("FPS") != std::string::npos && frameLineText.find("-- FPS") == std::string::npos &&
             frameLineText.find("ms") != std::string::npos && frameLineText.find("(p99 ") != std::string::npos &&
             frameLineText.find("CPU ") != std::string::npos && frameLineText.find("GPU enc ") != std::string::npos;
-        const bool rendererLineValid =
-            rendererLineText.find("Band A ") != std::string::npos &&
-            rendererLineText.find("/" + std::to_string(terrain::sparseSdf::sparseSdfTotalBrickSlotCapacity)) !=
-                std::string::npos &&
-            rendererLineText.find("Band B ") != std::string::npos &&
-            rendererLineText.find("Surfels ") != std::string::npos &&
-            rendererLineText.find(expectedResolution) != std::string::npos;
+        const bool rendererLineValid = rendererLineText.find("Adaptive GPU (") != std::string::npos &&
+                                       rendererLineText.find("max patches)") != std::string::npos &&
+                                       rendererLineText.find(expectedResolution) != std::string::npos;
         const bool contextLineValid = !commitHash.empty() && contextLineText.find("Seed 597") != std::string::npos &&
                                       contextLineText.find(commitHash) != std::string::npos &&
                                       containsKnownArchetypeDisplayLabel(contextLineText);

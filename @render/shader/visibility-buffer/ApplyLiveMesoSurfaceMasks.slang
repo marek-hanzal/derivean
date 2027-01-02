@@ -39,7 +39,10 @@ void applyLiveMesoElevationAndColumnContext(SparseSdfGridUniforms gridUniforms,
             gridUniforms, columnContextClipmap, mesoElevationDeltaArray, mesoTilePoolUniforms, chartPositionMeters,
             pixelConeRadiusMeters, hitChartNormalUnitInOut, analyticalScaledCurvatureInOut, blendWeight,
             resolvedSlopeMagnitude)) {
-        columnContextInOut.elevationAndWater.w = max(columnContextInOut.elevationAndWater.w, resolvedSlopeMagnitude);
+        // Use the world-locked two-scale physical slope directly inside the Meso pool so surficial rock/soil/turf
+        // thresholds remain 100% invariant across camera altitudes and clipmap ring transitions!
+        columnContextInOut.elevationAndWater.w =
+            lerp(columnContextInOut.elevationAndWater.w, resolvedSlopeMagnitude, blendWeight);
     } else if (blendWeight <= 1.0e-5) {
         return;
     }
@@ -75,12 +78,10 @@ void applyLiveMesoElevationAndColumnContext(SparseSdfGridUniforms gridUniforms,
         blendWeight);
 }
 
-// Applies the full 12-channel live Meso physical mask suite to SurficialMantleResult via uniform optical table rows.
+// Applies the full 12-channel live Meso physical mask suite to SurficialMantleResult uniformly across all distances.
 void applyLiveMesoPhysicalMasksToMantle(LiveMesoPhysicalMasksSample physicalMasks, float vegetationCoverFactor,
                                         float pixelConeRadiusMeters, inout SurficialMantleResult mantleResultInOut) {
-    // Fade in Meso macro optical modulation smoothly past the Band A<->B seam so Band A and near Band B match cleanly.
-    const float bandTransitionGate = smoothstep(0.22, 0.85, pixelConeRadiusMeters);
-    const float blendWeight = physicalMasks.blendWeight * bandTransitionGate;
+    const float blendWeight = physicalMasks.blendWeight;
     if (blendWeight <= 1.0e-5) {
         return;
     }

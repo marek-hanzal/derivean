@@ -136,6 +136,10 @@ def collect_render_resources(root: Path) -> dict[str, Path]:
     render_resources = {
         "shader/" + name: shaders / f"{name}.{extension}"
         for name in (
+            "adaptive-terrain/AdaptiveTerrainDepthOnly.vert",
+            "adaptive-terrain/AdaptiveTerrainVisibility.vert",
+            "adaptive-terrain/BuildAdaptiveTerrainPatchVertices.comp",
+            "adaptive-terrain/SubdivideAdaptiveTerrainQuadtree.comp",
             "gpu-fluid/BuildGpuFluidMeshlets.comp",
             "gpu-fluid/CullGpuFluidMeshlets.comp",
             "gpu-fluid/GpuOpaqueFluidDepthOnly.frag",
@@ -202,6 +206,7 @@ def collect_render_resources(root: Path) -> dict[str, Path]:
             "ui/InterfaceOverlay.vert",
             "visibility-buffer/BuildHiZMultiMip.comp",
             "visibility-buffer/DeferredFullscreen.vert",
+            "visibility-buffer/DeferredSurfaceShadingClay.frag",
             "visibility-buffer/DeferredSurfaceShadingFastFroxel.frag",
             "visibility-buffer/DeferredSurfaceShadingFull.frag",
             "visibility-buffer/DynamicSurfaceVoxelVisibility.vert",

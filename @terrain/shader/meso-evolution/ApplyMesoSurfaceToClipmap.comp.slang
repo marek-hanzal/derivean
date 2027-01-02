@@ -85,16 +85,20 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         return;
     }
 
-    // Two-Scale Superposition: apply smooth Meso evolution delta (evolved - seed) uniformly to BOTH solidBedMeters (.x)
-    // and baseMacroElevationMeters (.y), and update localSlopeGradient strictly via the delta gradient triangle bound
-    // |grad(H_clipmap + delta)| <= |grad(H_clipmap)| + |grad(delta)| (never injecting 100 m blurred seed slope onto
-    // flat pillar summits or benches!).
+    // Idempotent Two-Scale Superposition: record applied Meso elevation/slope deltas on the cell so re-bakes never
+    // double-blend and adaptive terrain + visibility resolve recover exact pre-Meso height with ZERO texture fetches!
     const float appliedDeltaMeters = mesoDeltaMeters * blendWeight;
-    const float updatedSolidBedMeters = cell.elevationAndWater.x + appliedDeltaMeters;
-    const float updatedSlopeGradient = cell.elevationAndWater.w + mesoDeltaSlopeMagnitude * blendWeight;
+    const float appliedSlopeDelta = mesoDeltaSlopeMagnitude * blendWeight;
+    const float previousAppliedDeltaMeters = cell.mesoElevationAndReserved.x;
+    const float previousAppliedSlopeDelta = cell.mesoElevationAndReserved.y;
+    const float incrementalDeltaMeters = appliedDeltaMeters - previousAppliedDeltaMeters;
+    const float updatedSolidBedMeters = cell.elevationAndWater.x + incrementalDeltaMeters;
+    const float updatedSlopeGradient = max(cell.elevationAndWater.w - previousAppliedSlopeDelta, 0.0) + appliedSlopeDelta;
     cell.elevationAndWater.x = updatedSolidBedMeters;
-    cell.elevationAndWater.y += appliedDeltaMeters;
+    cell.elevationAndWater.y += incrementalDeltaMeters;
     cell.elevationAndWater.w = updatedSlopeGradient;
+    cell.mesoElevationAndReserved.x = appliedDeltaMeters;
+    cell.mesoElevationAndReserved.y = appliedSlopeDelta;
 
     const LiveMesoPhysicalMasksSample mesoMasks = sampleLiveMesoPhysicalMasks(
         mesoPrimaryMasksArray, mesoSecondaryMasksArray, mesoTertiaryMasksArray, mesoTilePoolUniforms,
@@ -163,7 +167,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         // Terrestrial rivers, brooks, and travertine cascades ride directly on the solid channel bed: shift their water
         // surface elevation by the exact same smooth Meso delta so pools and waterfalls stay locked to their banks!
         if ((columnFlags & sparseSdfColumnFlagIsTerrestrialFluid) != 0u) {
-            cell.elevationAndWater.z += appliedDeltaMeters;
+            cell.elevationAndWater.z += incrementalDeltaMeters;
         }
         if ((columnFlags & sparseSdfColumnFlagHasActiveFluidSurface) == 0u) {
             cell.clipmapSurfaceElevationMeters = updatedSolidBedMeters;

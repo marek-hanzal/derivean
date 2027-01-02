@@ -13,6 +13,15 @@
 
 namespace derivean::engine::terrainArchetypes::detail {
 
+[[nodiscard]] inline double evaluateMacroSilhouetteNyquistWeight(double featureWavelengthMeters,
+                                                                 double horizontalFilterWidthMeters) noexcept {
+    if (!(featureWavelengthMeters > 1.0e-6)) {
+        return 0.0;
+    }
+    const double safeFilter = sanitizeNonNegativeDouble(horizontalFilterWidthMeters);
+    return 1.0 - evaluateHermiteSmoothStep(0.42 * featureWavelengthMeters, 0.90 * featureWavelengthMeters, safeFilter);
+}
+
 // 90/10 sparse hero relief for folded orogenic belts: sparse (~12% of 680 m Voronoi cells) prominent asymmetric
 // thrust-sheet spire/horn peaks (steep overturned scarp on one face, sweeping dipping slab back-slope on the other)
 // breaking uniform ridge periodicity into sharp high-relief silhouettes (Musgrave et al. 1989; Ramsay & Huber 1987).
@@ -21,7 +30,7 @@ namespace derivean::engine::terrainArchetypes::detail {
     double horizontalFilterWidthMeters, const std::array<OrogenicPlanetaryAxisFrame, 6U>& frames,
     std::uint64_t planetSeed) noexcept {
     constexpr double heroCellScaleMeters = 1'180.0;
-    const double nyquistHero = evaluateWavelengthNyquistWeight(heroCellScaleMeters, horizontalFilterWidthMeters);
+    const double nyquistHero = evaluateMacroSilhouetteNyquistWeight(heroCellScaleMeters, horizontalFilterWidthMeters);
     if (!(nyquistHero > 1.0e-4) || massifSkeleton < 0.28) {
         return 0.0;
     }

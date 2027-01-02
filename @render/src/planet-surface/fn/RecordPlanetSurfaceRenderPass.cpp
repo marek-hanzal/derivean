@@ -18,6 +18,7 @@
 #include "planet-surface/service/PlanetSurfaceSkyRenderer.hpp"
 #include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
 #include "planet-surface/service/VolumetricPlumeRenderer.hpp"
+#include "procedural-pbr-cache/service/ProceduralPbrTextureCache.hpp"
 #include "screen-space-occlusion/service/ScreenSpaceAmbientOcclusion.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "surface-chart/constant/SurfaceChartResolution.hpp"
@@ -54,6 +55,11 @@ namespace {
         return false;
     }
     if (inputs.gpuFluidRenderer != nullptr && inputs.gpuFluidRenderer->hasDrawableOpaqueFluid()) {
+        return false;
+    }
+    if (surfaceUniforms.regionalGeometry.w == 0U &&
+        (inputs.proceduralPbrTextureCache == nullptr ||
+         inputs.proceduralPbrTextureCache->cacheUniforms().cacheStatusAndCounts.x == 0U)) {
         return false;
     }
     const bool airlessWorld = surfaceUniforms.solarIrradianceAndLightingOptions.z <= 0.0f;

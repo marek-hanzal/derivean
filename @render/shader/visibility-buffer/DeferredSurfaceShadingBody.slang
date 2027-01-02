@@ -6,7 +6,11 @@
 
 #include "procedural-pbr-cache/ProceduralPbrCacheTypes.slang"
 #include "sparse-sdf/SparseSdfSharedTypes.slang"
+#ifdef DERIVEAN_DEFERRED_CLAY_ONLY
+#include "planet-surface/SurfaceDielectricShading.slang"
+#else
 #include "visibility-buffer/DeferredSurfaceChannelShading.slang"
+#endif
 #include "visibility-buffer/DeferredSurfaceLightingSetup.slang"
 
 #ifdef DERIVEAN_DEFERRED_FAST_FROXEL_ONLY
@@ -56,7 +60,9 @@ StructuredBuffer<SparseSdfGridUniforms> sparseSdfGridStateBuffer;
 [[vk::binding(12, 2)]] Sampler2DArray proceduralPbrNormalRoughnessOcclusionArray : register(t12, space2) : register(s12, space2);
 [[vk::binding(13, 2)]] Texture3D<uint> sparseSdfIndirectionClipmap : register(t13, space2);
 
+#ifndef DERIVEAN_DEFERRED_CLAY_ONLY
 #include "visibility-buffer/DeferredTerrainMatterShading.slang"
+#endif
 
 struct DeferredFullscreenFragmentInput {
     float4 clipPosition : SV_Position;
@@ -127,7 +133,11 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
     const float eyeDistanceMeters = max(length(surfaceOffsetFromEyeMeters), 1.0e-5);
     const float3 viewDirectionUnit = -surfaceOffsetFromEyeMeters / eyeDistanceMeters;
 
+#ifdef DERIVEAN_DEFERRED_CLAY_ONLY
+    const bool clayGeometryModeEnabled = true;
+#else
     const bool clayGeometryModeEnabled = uniforms.regionalGeometry.w != 0u;
+#endif
     const bool isThreeDimensionalSurfel = channelIdentifier == visibilityChannelThreeDimensionalSurfel;
     const bool isDynamicVoxel = channelIdentifier == visibilityChannelDynamicSurfaceVoxel;
     const bool isVegetationTuft =
@@ -164,7 +174,9 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
             lighting.directSolarIrradianceOverPi, lighting.moonDirectionUnit, lighting.directMoonIrradianceOverPi,
             lighting.flashlightSample, combinedIndirectOcclusion);
         useDirectEmissionRadiance = true;
-    } else if (isThreeDimensionalSurfel) {
+    }
+#ifndef DERIVEAN_DEFERRED_CLAY_ONLY
+    else if (isThreeDimensionalSurfel) {
         reflectedRadiance = evaluateDeferredThreeDimensionalSurfelRadiance(
             sample, surfaceNormalUnit, viewDirectionUnit, lighting.sunDirectionUnit,
             lighting.directSolarIrradianceOverPi, lighting.moonDirectionUnit, lighting.directMoonIrradianceOverPi,
@@ -193,6 +205,7 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
             lighting.directMoonIrradianceOverPi, lighting.diffuseSkyAndBounceIrradiance, lighting.flashlightSample,
             eyeDistanceMeters, lighting.screenSpaceOcclusion, isBandBGpuMeshlet, resolvedEmissionTemperatureKelvin);
     }
+#endif
 
     DeferredSurfaceShadingOutput output;
     output.depth = deviceDepth;

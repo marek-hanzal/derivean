@@ -169,6 +169,26 @@ VolumetricMatterShadingResult evaluateCachedOrProceduralTerrainMatterShading(
             effectiveSurfaceNormalUnit, radialUpUnit, viewDirectionUnit, sunDirectionUnit, eyeDistanceMeters,
             ambientOcclusion, surfaceGrid, surfaceWeatheringAndValleyHazeParameters);
     }
+#ifdef DERIVEAN_DEFERRED_FAST_FROXEL_ONLY
+    // FastFroxel PSO is selected only when ProceduralPbrTextureCache is ready; keep a lightweight dielectric fallback
+    // for any transient unbaked slot so heavy 600-line analytical noise never bloats FastFroxel VGPR occupancy.
+    VolumetricMatterShadingResult fallbackResult;
+    fallbackResult.albedoRgb = min(terrainInputs.linearAlbedoRgb, float3(0.98, 0.98, 0.98));
+    fallbackResult.perturbedNormalUnit = effectiveSurfaceNormalUnit;
+    fallbackResult.resolvedOpticalChannels = float4(
+        clamp(terrainInputs.roughness, 0.10, 0.97), saturate(terrainInputs.wetness),
+        saturate(terrainInputs.primarySurfaceWeights.x),
+        saturate(terrainInputs.cryosphereAndSandWeights.x + terrainInputs.cryosphereAndSandWeights.y));
+    fallbackResult.unresolvedNormalVariance = 0.0;
+    fallbackResult.snowCrystalSparkle = 0.0;
+    fallbackResult.cavityAmbientOcclusion = 1.0;
+    fallbackResult.directHeightMicroShadow = 1.0;
+    fallbackResult.vegetationVelvetWeight = 0.0;
+    fallbackResult.metallic = lerp(lookupSurfaceMatterOpticalRow(primaryMatterClass).metallic,
+                                   lookupSurfaceMatterOpticalRow(secondaryMatterClass).metallic,
+                                   secondaryMatterBlend);
+    return fallbackResult;
+#else
     VolumetricMatterShadingResult analytical = evaluateVolumetricMatterShading(
         terrainInputs, effectiveSurfaceNormalUnit, radialUpUnit, viewDirectionUnit, sunDirectionUnit,
         eyeDistanceMeters, ambientOcclusion, surfaceGrid, surfaceWeatheringAndValleyHazeParameters);
@@ -178,6 +198,7 @@ VolumetricMatterShadingResult evaluateCachedOrProceduralTerrainMatterShading(
     analytical.metallic = saturate(blendedMetallic * (1.0 - saturate(analytical.resolvedOpticalChannels.w)) *
                                    (1.0 - saturate(analytical.vegetationVelvetWeight)));
     return analytical;
+#endif
 }
 
 float3 evaluateDeferredTerrainMatterRadiance(

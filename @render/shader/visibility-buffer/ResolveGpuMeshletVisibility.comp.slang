@@ -134,6 +134,50 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float3 hitOutwardUnit = normalize(outward0 * weights.x + outward1 * weights.y + outward2 * weights.z);
 
     const float eyeDistanceMeters = max(length(differentials.hitPositionEyeRelativeMeters), 1.0e-3);
+    const bool clayGeometryModeEnabled = surfaceUniforms.regionalGeometry.w != 0u;
+    const bool mesoPoolActive = mesoTilePoolUniforms.blendWidthsSpacingAndActive.w > 0.5;
+    if (clayGeometryModeEnabled) {
+        const float raySpreadPerMeter =
+            max(length(rayFrame.rayDerivativeX), length(rayFrame.rayDerivativeY)) / max(length(rayFrame.centerRay), 1.0e-5);
+        const float pixelConeRadiusMeters = max(eyeDistanceMeters * raySpreadPerMeter, 1.0e-3);
+        float analyticalScaledCurvature = 0.0;
+        float mesoBlendWeight = 0.0;
+        float unusedSlope = 0.0;
+        bool mesoHandled = false;
+        if (mesoPoolActive) {
+            mesoHandled = tryEvaluateTwoScaleLiveMesoNormalAndCurvature(
+                gridUniforms, columnContextClipmap, mesoElevationDeltaArray, mesoTilePoolUniforms,
+                hitChartPointMeters.xz, pixelConeRadiusMeters, hitChartNormalUnit, analyticalScaledCurvature,
+                mesoBlendWeight, unusedSlope);
+        }
+        if ((!mesoHandled || mesoBlendWeight < 0.999) && (gridUniforms.clipmapDimensionsAndCounts.w & 2u) != 0u) {
+            const float macroNormalStepMeters = computeSharedMacroTerrainNormalStepMeters(
+                gridUniforms, hitChartPointMeters.xz, pixelConeRadiusMeters);
+            float3 sharedMacroNormalUnit = hitChartNormalUnit;
+            float sharedMacroCurvature = 0.0;
+            sampleSharedMacroTerrainNormalAndCurvatureChart(
+                gridUniforms, columnContextClipmap, hitChartPointMeters.xz, hitChartPointMeters.y,
+                macroNormalStepMeters, sharedMacroNormalUnit, sharedMacroCurvature);
+            hitChartNormalUnit = mesoHandled
+                ? normalize(lerp(sharedMacroNormalUnit, hitChartNormalUnit, mesoBlendWeight))
+                : sharedMacroNormalUnit;
+        }
+        const float3 eastTangentUnit = normalize(float3(1.0, 0.0, 0.0) - hitOutwardUnit * hitOutwardUnit.x);
+        const float3 southTangentUnit = normalize(cross(eastTangentUnit, hitOutwardUnit));
+        const float3 worldCurvedNormalUnit = normalize(
+            hitChartNormalUnit.x * eastTangentUnit + hitChartNormalUnit.y * hitOutwardUnit +
+            hitChartNormalUnit.z * southTangentUnit);
+        ResolvedSurfaceSample claySample;
+        claySample.word0 = uint4(
+            packOctahedralUnitNormalSnorm16(worldCurvedNormalUnit),
+            packGamma2AlbedoAndOcclusionUnorm8x4(float3(0.42, 0.42, 0.42), 1.0),
+            0u,
+            packResolvedSampleTemperatureAndChannel(288.15, 0.0, false, visibilityChannelGpuTerrainMeshlet));
+        claySample.word1 = uint4(0u, 0u, 0u, 0u);
+        resolvedSurfaceBuffer[pixelLinearIndex] = claySample;
+        return;
+    }
+
     float pixelConeRadiusMeters = 1.0e-3;
     ColumnContextMetadataCorners metadataCorners;
     GpuGeologicalStackRecipe recipe;
@@ -143,7 +187,24 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         pixelConeRadiusMeters, metadataCorners, recipe, stratigraphyIndex);
 
     float analyticalScaledCurvature = 0.0;
-    if ((gridUniforms.clipmapDimensionsAndCounts.w & 2u) != 0u) {
+    const uint columnFlags = (columnContext.packedMetadata >> 24u) & 0xFFu;
+    const bool allowLiveMesoNormal =
+        mesoPoolActive && ((columnFlags & sparseSdfColumnFlagLiveDepositedOverride) == 0u);
+    LiveMesoPhysicalMasksSample mesoPhysicalMasks;
+    mesoPhysicalMasks.blendWeight = 0.0;
+    mesoPhysicalMasks.primaryMasks = float4(0.0, 0.0, 0.0, 0.0);
+    mesoPhysicalMasks.secondaryMasks = float4(0.0, 0.0, 0.0, 0.5);
+    mesoPhysicalMasks.tertiaryMasks = float4(0.0, 0.0, 0.0, 0.0);
+
+    bool mesoNormalEvaluated = false;
+    float mesoNormalBlendWeight = 0.0;
+    if (allowLiveMesoNormal) {
+        const LiveMesoPoolQuadrantWeights mesoPreviewWeights =
+            evaluateLiveMesoPoolQuadrantWeights(mesoTilePoolUniforms, hitChartPointMeters.xz);
+        mesoNormalBlendWeight = saturate(mesoPreviewWeights.blendWeight);
+    }
+    if ((!allowLiveMesoNormal || mesoNormalBlendWeight < 0.999) &&
+        (gridUniforms.clipmapDimensionsAndCounts.w & 2u) != 0u) {
         const float macroNormalStepMeters = computeSharedMacroTerrainNormalStepMeters(
             gridUniforms, hitChartPointMeters.xz, pixelConeRadiusMeters);
         float3 sharedMacroNormalUnit = hitChartNormalUnit;
@@ -155,11 +216,14 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         analyticalScaledCurvature = sharedMacroCurvature;
     }
 
-    LiveMesoPhysicalMasksSample mesoPhysicalMasks;
-    applyLiveMesoElevationAndColumnContext(
-        gridUniforms, columnContextClipmap, mesoElevationDeltaArray, mesoPrimaryMasksArray, mesoSecondaryMasksArray,
-        mesoTertiaryMasksArray, mesoTilePoolUniforms, hitChartPointMeters.xz, pixelConeRadiusMeters, columnContext,
-        hitChartNormalUnit, analyticalScaledCurvature, mesoPhysicalMasks);
+    if (allowLiveMesoNormal && mesoNormalBlendWeight > 1.0e-5) {
+        applyLiveMesoElevationAndColumnContext(
+            gridUniforms, columnContextClipmap, mesoElevationDeltaArray, mesoPrimaryMasksArray, mesoSecondaryMasksArray,
+            mesoTertiaryMasksArray, mesoTilePoolUniforms, hitChartPointMeters.xz, pixelConeRadiusMeters, columnContext,
+            hitChartNormalUnit, analyticalScaledCurvature, mesoPhysicalMasks);
+        mesoNormalEvaluated = true;
+    }
+    (void)mesoNormalEvaluated;
 
     const StratigraphicWarpSample centerWarpSample =
         evaluateStratigraphicWarp3D(gridUniforms, hitChartPointMeters, columnContext, recipe, pixelConeRadiusMeters);

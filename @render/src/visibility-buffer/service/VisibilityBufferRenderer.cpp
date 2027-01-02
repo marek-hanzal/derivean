@@ -275,11 +275,15 @@ void VisibilityBufferRenderer::recordDeferredSurfaceShadingDraw(
         resources_.resolvedSurfaceBuffer == nullptr) {
         return;
     }
-    SDL_GPUGraphicsPipeline* pipeline = useFastFroxelPipeline
-                                            ? (useLinearHdrPipeline ? pipelines_.deferredShadingFastFroxelHdrPipeline
-                                                                    : pipelines_.deferredShadingFastFroxelSdrPipeline)
-                                            : (useLinearHdrPipeline ? pipelines_.deferredShadingFullHdrPipeline
-                                                                    : pipelines_.deferredShadingFullSdrPipeline);
+    const bool useClayFastPipeline = useFastFroxelPipeline && (surfaceUniforms.regionalGeometry.w != 0U);
+    SDL_GPUGraphicsPipeline* pipeline =
+        useClayFastPipeline
+            ? (useLinearHdrPipeline ? pipelines_.deferredShadingClayHdrPipeline
+                                    : pipelines_.deferredShadingClaySdrPipeline)
+            : (useFastFroxelPipeline ? (useLinearHdrPipeline ? pipelines_.deferredShadingFastFroxelHdrPipeline
+                                                             : pipelines_.deferredShadingFastFroxelSdrPipeline)
+                                     : (useLinearHdrPipeline ? pipelines_.deferredShadingFullHdrPipeline
+                                                             : pipelines_.deferredShadingFullSdrPipeline));
     if (pipeline == nullptr) {
         return;
     }

@@ -139,13 +139,13 @@ TriplanarProceduralPbrSample sampleCachedProceduralPbrTriplanar(
     float3 mineralogyReferenceTint, float4 samplingControls, float3 materialCoordinatesMeters,
     float stratigraphicHeightMeters, float stratigraphicDipExposure, float3 surfaceNormalChartUnit,
     float horizontalFootprintMeters, float verticalFootprintMeters, float isotropicFootprintMeters,
-    float grazingAnisotropyScale = 1.0
+    float grazingAnisotropyScale = 1.0, bool allowStochasticTiling = true
 ) {
     const float3 absoluteNormal = abs(surfaceNormalChartUnit);
     const float3 sharpWeights = pow(max(absoluteNormal, float3(1.0e-4)), float3(5.0, 5.0, 5.0));
     const float weightSum = max(sharpWeights.x + sharpWeights.y + sharpWeights.z, 1.0e-5);
     const float3 blendWeights = sharpWeights / weightSum;
-    const float3 prunedWeights = max(blendWeights - float3(0.035, 0.035, 0.035), float3(0.0, 0.0, 0.0));
+    const float3 prunedWeights = max(blendWeights - float3(0.12, 0.12, 0.12), float3(0.0, 0.0, 0.0));
 
     const float beddingOrientationStrength = saturate(samplingControls.x);
     const float fineDetailFrequencyScale = clamp(samplingControls.y, 1.0, 2.2);
@@ -176,13 +176,13 @@ TriplanarProceduralPbrSample sampleCachedProceduralPbrTriplanar(
         float3(materialCoordinatesMeters.x, strataAlignedVerticalMeters, materialCoordinatesMeters.z) *
         inverseTileSpanPerMeter;
 
-    // Dual-scale close-up pairing: crisp Mip-0 fine grain + gentle macro tonal variation across close/near terrain
-    // (0..70 m), smoothly handing off into mid-range macro cleavage/strata & broad stochastic tiers across Band B/C.
-    const float rawFineWeight = 1.0 - smoothstep(0.030, 0.105, isotropicTextureFootprint);
+    // Strict 2-tier-maximum dual-scale pairing (fine fades cleanly out by 0.068 before broad enters at 0.072) so no
+    // pixel ever evaluates 3 simultaneous triplanar tiers while preserving crisp close-up grain and far macro breakup.
+    const float rawFineWeight = 1.0 - smoothstep(0.025, 0.068, isotropicTextureFootprint);
     const float midRangeRise = smoothstep(0.022, 0.088, isotropicTextureFootprint);
     const float rawMacroWeight =
-        lerp(0.18, 1.00, midRangeRise) * lerp(1.0, 0.34, smoothstep(0.28, 0.78, isotropicTextureFootprint));
-    const float rawBroadWeight = smoothstep(0.065, 0.34, isotropicTextureFootprint) * 0.76;
+        midRangeRise * lerp(1.0, 0.34, smoothstep(0.28, 0.78, isotropicTextureFootprint));
+    const float rawBroadWeight = smoothstep(0.072, 0.30, isotropicTextureFootprint) * 0.78;
     const float inverseTierWeightSum = 1.0 / max(rawFineWeight + rawMacroWeight + rawBroadWeight, 1.0e-4);
     const float fineTierWeight = rawFineWeight * inverseTierWeightSum;
     const float macroTierWeight = rawMacroWeight * inverseTierWeightSum;
@@ -200,20 +200,20 @@ TriplanarProceduralPbrSample sampleCachedProceduralPbrTriplanar(
     float3 accumulatedChartGradient = float3(0.0, 0.0, 0.0);
     float accumulatedWeight = 0.0;
 
-    if (fineTierWeight > 0.01) {
+    if (fineTierWeight > 0.02) {
         accumulateSingleScaleTriplanarPbrLayer(
             albedoHeightArray, normalRoughnessOcclusionArray, cacheLayerIndex, prunedWeights, scaledGroundPosition,
             scaledCliffPosition, cliffFootprintPair, groundFootprintPair, mineralogyReferenceTint,
             beddingOrientationStrength, horizontalReliefRetention, stochasticBlendContrast, fineDetailFrequencyScale,
-            float2(1.0, 0.0), float2(1.0, 0.0), float2(0.0, 0.0), 1.0, fineTierWeight, true, 101u,
+            float2(1.0, 0.0), float2(1.0, 0.0), float2(0.0, 0.0), 1.0, fineTierWeight, allowStochasticTiling, 101u,
             accumulatedLinearAlbedo, accumulatedHeight, accumulatedRoughness, accumulatedOcclusion,
             accumulatedChartGradient, accumulatedWeight);
     }
-    if (macroTierWeight > 0.01) {
+    if (macroTierWeight > 0.02) {
         // Keep close-up macro normal slope gentle (0.18) so spheres/slabs stay free of broad pillow blobs while
         // mid-range cliffs (15..120 m) express crisp planar cleavage blocks and stepped sedimentary strata.
         const float macroSlopeGain = lerp(0.18, 4.35, midRangeRise);
-        const bool macroStochastic = (macroTierWeight >= 0.24);
+        const bool macroStochastic = allowStochasticTiling && (macroTierWeight >= 0.28);
         accumulateSingleScaleTriplanarPbrLayer(
             albedoHeightArray, normalRoughnessOcclusionArray, cacheLayerIndex, prunedWeights, scaledGroundPosition,
             scaledCliffPosition, cliffFootprintPair, groundFootprintPair, mineralogyReferenceTint,
@@ -222,13 +222,12 @@ TriplanarProceduralPbrSample sampleCachedProceduralPbrTriplanar(
             accumulatedLinearAlbedo, accumulatedHeight, accumulatedRoughness, accumulatedOcclusion,
             accumulatedChartGradient, accumulatedWeight);
     }
-    if (broadTierWeight > 0.01) {
-        const bool broadStochastic = (broadTierWeight >= 0.30);
+    if (broadTierWeight > 0.02) {
         accumulateSingleScaleTriplanarPbrLayer(
             albedoHeightArray, normalRoughnessOcclusionArray, cacheLayerIndex, prunedWeights, scaledGroundPosition,
             scaledCliffPosition, cliffFootprintPair, groundFootprintPair, mineralogyReferenceTint,
             beddingOrientationStrength, horizontalReliefRetention, stochasticBlendContrast, 0.036, broadCliffRotation,
-            float2(-0.60, 0.80), float2(0.63, 0.19), 0.78, broadTierWeight, broadStochastic, 823u,
+            float2(-0.60, 0.80), float2(0.63, 0.19), 0.78, broadTierWeight, false, 823u,
             accumulatedLinearAlbedo, accumulatedHeight, accumulatedRoughness, accumulatedOcclusion,
             accumulatedChartGradient, accumulatedWeight);
     }
