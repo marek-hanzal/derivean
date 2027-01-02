@@ -7,10 +7,10 @@ namespace derivean::render::unifiedMemory {
 // Triple-buffered frames-in-flight ring depth matching SDL3's maximum allowed frames in flight (3).
 inline constexpr std::uint32_t unifiedMemoryFrameSlotCount = 3U;
 
-// Initial persistent upload ring capacity per frame-in-flight slot (2 MiB x 3 = 6 MiB total shared ring).
-// Grows geometrically on demand only when a single frame bursts beyond capacity; never shrinks or churns in steady
-// state.
-inline constexpr std::uint32_t unifiedMemoryInitialSlotCapacityBytes = 2U * 1024U * 1024U;
+// Initial persistent upload ring capacity per frame-in-flight slot (8 MiB x 3 = 24 MiB total shared ring).
+// Accommodates up to two coalesced 2.75 MiB clipmap rings plus frame uniforms with zero steady-state ring growth;
+// grows geometrically on demand only when a single frame bursts beyond capacity.
+inline constexpr std::uint32_t unifiedMemoryInitialSlotCapacityBytes = 8U * 1024U * 1024U;
 
 // Upper safety cap per frame-in-flight upload ring slot (64 MiB).
 inline constexpr std::uint32_t unifiedMemoryMaximumSlotCapacityBytes = 64U * 1024U * 1024U;

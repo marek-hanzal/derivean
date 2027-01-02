@@ -1,4 +1,4 @@
-// Cohesive GPU Sparse 3D SDF renderer service (445 lines): coordinates toroidal ColumnContextClipmap updates via
+// Cohesive GPU Sparse 3D SDF renderer service (443 lines): coordinates toroidal ColumnContextClipmap updates via
 // coalesced UnifiedMemoryUploadRing batches, identical-state upload elision, 4-ring brick atlas baking, raymarch
 // visibility dispatch, and 288 KiB collision bubble readback lifecycle.
 #include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
@@ -7,6 +7,7 @@
 #include "planet-surface/fn/HashSurfaceChunkKeys.hpp"
 #include "predictive-streaming/fn/ResolveSurfaceExplorerStreamingMotion.hpp"
 #include "sparse-sdf/fn/BuildSparseSdfGridUniforms.hpp"
+#include "sparse-sdf/fn/CoalesceDirtyClipmapSpans.hpp"
 #include "sparse-sdf/fn/QueryColumnContextClipmapEnvelope.hpp"
 #include "sparse-sdf/fn/RecordSparseSdfVisibilityPasses.hpp"
 #include "sparse-sdf/fn/SparseSdfBrickPoolOperations.hpp"
@@ -36,7 +37,7 @@ namespace {
     const terrain::sparseSdf::SparseSdfGridUniforms& activeGridUniforms, std::size_t& uploadedBytesOut) noexcept {
     constexpr std::uint32_t cellByteStride =
         static_cast<std::uint32_t>(sizeof(terrain::sparseSdf::GpuColumnContextCell));
-    constexpr std::uint32_t chunkBudgetBytes = 1536U * 1024U;
+    constexpr std::uint32_t chunkBudgetBytes = 6U * 1024U * 1024U;
     constexpr std::uint32_t maximumCellsPerBatch = chunkBudgetBytes / cellByteStride;
 
     std::size_t spanCursor = 0U;
@@ -223,41 +224,35 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(
     const glm::vec3 observerChartMeters =
         terrain::sparseSdf::detail::reconstructObserverChartMeters(surfaceUniforms.eyeMetersAndRadius);
 
-    // Build idempotent 14.3 KiB dirty-cell bitmask for Rings 0..6 so GPU ApplyMesoSurfaceToClipmap composites each
-    // newly uploaded cell exactly once (zero double-blending in the 1,024 m outer pool fade band).
+    // Coalesce fragmented toroidal column scrolls into bounded per-ring spans before populating the idempotent
+    // 14.3 KiB Meso dirty-cell bitmask so GPU ApplyMesoSurfaceToClipmap re-composites every uploaded cell exactly once.
     scratchMesoDirtyBitmask_.fill(0U);
+    if (liveMesoSurfaceTilePool != nullptr && mesoPoolResult.active && mesoPoolResult.poolChangedThisFrame) {
+        const std::uint32_t ringLimit =
+            std::min(terrain::meso_evolution::liveMesoClipmapAffectedRingCount, clipmapState_.maximumValidRingCount);
+        std::uint32_t affectedRingMask = 0U;
+        for (std::uint32_t ringIndex = 0U; ringIndex < ringLimit; ++ringIndex) {
+            if ((clipmapState_.pendingFullRebuildRingMask & (1U << ringIndex)) != 0U) {
+                continue;
+            }
+            const std::uint32_t firstCell = ringIndex * sparseSdfClipmapCellsPerRing;
+            scratchDirtySpans_.push_back(DirtyClipmapBufferSpan{firstCell, sparseSdfClipmapCellsPerRing});
+            affectedRingMask |= (1U << ringIndex);
+        }
+        clipmapState_.lastMutatedSolidRingMask |= affectedRingMask;
+        clipmapState_.lastDirtyRingMask |= affectedRingMask;
+        clipmapState_.lastDirtyFluidRingMask |= affectedRingMask;
+    }
+    detail::coalesceDirtyClipmapSpansPerRing(scratchDirtySpans_);
     if (liveMesoSurfaceTilePool != nullptr && mesoPoolResult.active) {
         constexpr std::uint32_t affectedCellLimit =
             terrain::meso_evolution::liveMesoClipmapAffectedRingCount * sparseSdfClipmapCellsPerRing;
-        if (mesoPoolResult.poolChangedThisFrame) {
-            const std::uint32_t ringLimit = std::min(terrain::meso_evolution::liveMesoClipmapAffectedRingCount,
-                                                     clipmapState_.maximumValidRingCount);
-            std::uint32_t affectedRingMask = 0U;
-            for (std::uint32_t ringIndex = 0U; ringIndex < ringLimit; ++ringIndex) {
-                if ((clipmapState_.pendingFullRebuildRingMask & (1U << ringIndex)) != 0U) {
-                    continue;
-                }
-                const std::uint32_t firstCell = ringIndex * sparseSdfClipmapCellsPerRing;
-                scratchDirtySpans_.push_back(DirtyClipmapBufferSpan{firstCell, sparseSdfClipmapCellsPerRing});
-                const std::uint32_t firstWord = firstCell >> 5U;
-                const std::uint32_t wordCount = sparseSdfClipmapCellsPerRing >> 5U;
-                std::fill(scratchMesoDirtyBitmask_.begin() + firstWord,
-                          scratchMesoDirtyBitmask_.begin() + firstWord + wordCount, 0xFFFFFFFFU);
-                affectedRingMask |= (1U << ringIndex);
+        for (const DirtyClipmapBufferSpan& span : scratchDirtySpans_) {
+            if (span.firstCellIndex >= affectedCellLimit) {
+                continue;
             }
-            clipmapState_.lastMutatedSolidRingMask |= affectedRingMask;
-            clipmapState_.lastDirtyRingMask |= affectedRingMask;
-            clipmapState_.lastDirtyFluidRingMask |= affectedRingMask;
-        } else {
-            for (const DirtyClipmapBufferSpan& span : scratchDirtySpans_) {
-                if (span.firstCellIndex >= affectedCellLimit) {
-                    continue;
-                }
-                const std::uint32_t spanEnd = std::min(span.firstCellIndex + span.cellCount, affectedCellLimit);
-                for (std::uint32_t cellIndex = span.firstCellIndex; cellIndex < spanEnd; ++cellIndex) {
-                    scratchMesoDirtyBitmask_[cellIndex >> 5U] |= (1U << (cellIndex & 31U));
-                }
-            }
+            const std::uint32_t spanEnd = std::min(span.firstCellIndex + span.cellCount, affectedCellLimit);
+            detail::markMesoDirtyBitmaskRange(scratchMesoDirtyBitmask_, span.firstCellIndex, spanEnd);
         }
         if (mesoPoolResult.localObserverTileBakedThisFrame) {
             collisionBubbleController_.invalidate(true);

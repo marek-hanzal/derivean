@@ -5,7 +5,7 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <set>
+#include <span>
 #include <utility>
 
 namespace derivean::engine::surfaceFlowPatch {
@@ -69,8 +69,9 @@ ArchivedSurfaceFlowDomainBundle extractArchivedSurfaceFlowDomainBundle(const Per
     ArchivedSurfaceFlowDomainBundle bundle{};
     bundle.enableAstronomicalForcing = store.enableAstronomicalForcing;
     bundle.initializeWithAmbientOceanWaves = store.initializeWithAmbientOceanWaves;
-    const auto domainKeys = resolveCanonicalDomainTileKeys(targetKey, planetRadiusMeters);
-    const std::set<WorldSurfaceFlowTileKey> domainKeySet(domainKeys.begin(), domainKeys.end());
+    const FixedSurfaceFlowTileKeyBuffer domainKeyBuffer =
+        resolveCanonicalDomainTileKeysFixed(targetKey, planetRadiusMeters);
+    const std::span<const WorldSurfaceFlowTileKey> domainKeys = domainKeyBuffer.span();
     for (const auto& memberKey : domainKeys) {
         if (const auto hotIterator = store.tiles.find(memberKey); hotIterator != store.tiles.end()) {
             bundle.seamObligations.tileLastKnownCompletedSubsteps[memberKey] =
@@ -104,8 +105,11 @@ ArchivedSurfaceFlowDomainBundle extractArchivedSurfaceFlowDomainBundle(const Per
             }
         }
     }
+    const auto containsDomainKey = [domainKeys](const WorldSurfaceFlowTileKey& candidateKey) noexcept {
+        return std::binary_search(domainKeys.begin(), domainKeys.end(), candidateKey);
+    };
     for (const auto& seamKey : store.deferredOuterSeamKeys) {
-        if (!domainKeySet.contains(seamKey.firstTileKey) && !domainKeySet.contains(seamKey.secondTileKey)) {
+        if (!containsDomainKey(seamKey.firstTileKey) && !containsDomainKey(seamKey.secondTileKey)) {
             continue;
         }
         bundle.seamObligations.deferredOuterSeamKeys.insert(seamKey);

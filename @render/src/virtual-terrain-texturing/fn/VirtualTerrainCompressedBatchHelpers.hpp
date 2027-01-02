@@ -1,6 +1,6 @@
-// Cohesive shared SVT GPU compute/copy pass helpers (282 lines): single canonical implementation of BC7 compressed
-// atlas uploads, Prepare/Allocate/Bake+Compress indirect dispatches, and batch DMA downloads shared across normal
-// frames and synchronous cold-start draining with zero code duplication.
+// Cohesive shared SVT GPU compute/copy pass helpers (366 lines): single canonical implementation of horizontally
+// coalesced BC7 compressed atlas uploads, Prepare/Allocate/Bake+Compress indirect dispatches, and batch DMA downloads
+// shared across normal frames and synchronous cold-start draining with zero code duplication.
 #pragma once
 
 #include "device/fn/GpuCommandCounters.hpp"
@@ -75,49 +75,134 @@ struct VirtualTerrainBakeAndCompressInputs {
     }
     const std::uint32_t uploadCount = static_cast<std::uint32_t>(
         std::min<std::size_t>(pendingDescriptors.size(), virtualTerrainMaximumCompressedUploadCommits));
-    const std::size_t totalBytes =
-        static_cast<std::size_t>(uploadCount) * 2ULL * static_cast<std::size_t>(virtualTerrainCompressedPageBytes);
-    void* mappedPointer = SDL_MapGPUTransferBuffer(device, resources.compressedUploadTransferBuffer, true);
-    if (mappedPointer == nullptr) {
+
+    // Sort pending pages by (row, column, originalIndex) on the stack so horizontally contiguous physical atlas runs
+    // coalesce into a single SDL_UploadToGPUTexture blit per run and atlas (cutting driver blit allocations up to 8x).
+    std::array<std::uint32_t, virtualTerrainMaximumCompressedUploadCommits> sortedOrder{};
+    for (std::uint32_t index = 0U; index < uploadCount; ++index) {
+        sortedOrder[index] = index;
+    }
+    std::sort(sortedOrder.begin(), sortedOrder.begin() + static_cast<std::ptrdiff_t>(uploadCount),
+              [&](std::uint32_t leftIndex, std::uint32_t rightIndex) noexcept {
+                  const VirtualTerrainPendingCompressedPageDescriptor& left = pendingDescriptors[leftIndex];
+                  const VirtualTerrainPendingCompressedPageDescriptor& right = pendingDescriptors[rightIndex];
+                  if (left.physicalTileRow != right.physicalTileRow) {
+                      return left.physicalTileRow < right.physicalTileRow;
+                  }
+                  if (left.physicalTileColumn != right.physicalTileColumn) {
+                      return left.physicalTileColumn < right.physicalTileColumn;
+                  }
+                  return leftIndex < rightIndex;
+              });
+
+    struct CoalescedCompressedUploadRegion {
+        std::uint32_t transferByteOffset = 0U;
+        std::uint32_t atlasIndex = 0U;
+        std::uint32_t destinationX = 0U;
+        std::uint32_t destinationY = 0U;
+        std::uint32_t widthTexels = 0U;
+    };
+
+    std::array<CoalescedCompressedUploadRegion, virtualTerrainMaximumCompressedUploadCommits * 2U> uploadRegions{};
+    std::uint32_t uploadRegionCount = 0U;
+
+    auto* const mappedBytes =
+        static_cast<std::uint8_t*>(SDL_MapGPUTransferBuffer(device, resources.compressedUploadTransferBuffer, true));
+    if (mappedBytes == nullptr) {
         return false;
     }
-    std::memcpy(mappedPointer, compressedBlocksBytes, totalBytes);
+
+    constexpr std::uint32_t blockRowBytes = virtualTerrainPageBlocksPerSide * virtualTerrainBc7BlockSizeBytes;
+    std::uint32_t transferWriteOffsetBytes = 0U;
+    std::uint32_t cursor = 0U;
+    while (cursor < uploadCount) {
+        const VirtualTerrainPendingCompressedPageDescriptor& firstDescriptor = pendingDescriptors[sortedOrder[cursor]];
+        const std::uint32_t runRow = firstDescriptor.physicalTileRow;
+        const std::uint32_t runStartColumn = firstDescriptor.physicalTileColumn;
+        std::uint32_t runLength = 1U;
+        while (cursor + runLength < uploadCount) {
+            const VirtualTerrainPendingCompressedPageDescriptor& nextDescriptor =
+                pendingDescriptors[sortedOrder[cursor + runLength]];
+            if (nextDescriptor.physicalTileRow != runRow ||
+                nextDescriptor.physicalTileColumn != runStartColumn + runLength) {
+                break;
+            }
+            ++runLength;
+        }
+
+        const std::uint32_t runBytesPerAtlas = runLength * virtualTerrainCompressedPageBytes;
+        const std::uint32_t destinationX = runStartColumn * virtualTerrainPageResolutionTexels;
+        const std::uint32_t destinationY = runRow * virtualTerrainPageResolutionTexels;
+        const std::uint32_t runWidthTexels = runLength * virtualTerrainPageResolutionTexels;
+
+        for (std::uint32_t atlasIndex = 0U; atlasIndex < 2U; ++atlasIndex) {
+            std::uint8_t* const destinationBase = mappedBytes + transferWriteOffsetBytes;
+            if (runLength == 1U) {
+                const std::size_t sourceOffset =
+                    (static_cast<std::size_t>(sortedOrder[cursor]) * 2ULL + static_cast<std::size_t>(atlasIndex)) *
+                    static_cast<std::size_t>(virtualTerrainCompressedPageBytes);
+                std::memcpy(destinationBase, compressedBlocksBytes + sourceOffset, virtualTerrainCompressedPageBytes);
+            } else {
+                const std::size_t destinationRowStrideBytes =
+                    static_cast<std::size_t>(runLength) * static_cast<std::size_t>(blockRowBytes);
+                for (std::uint32_t blockRowIndex = 0U; blockRowIndex < virtualTerrainPageBlocksPerSide;
+                     ++blockRowIndex) {
+                    std::uint8_t* const destinationRow =
+                        destinationBase + static_cast<std::size_t>(blockRowIndex) * destinationRowStrideBytes;
+                    const std::size_t sourceBlockRowOffset =
+                        static_cast<std::size_t>(blockRowIndex) * static_cast<std::size_t>(blockRowBytes);
+                    for (std::uint32_t pageOffset = 0U; pageOffset < runLength; ++pageOffset) {
+                        const std::size_t sourcePageOffset =
+                            (static_cast<std::size_t>(sortedOrder[cursor + pageOffset]) * 2ULL +
+                             static_cast<std::size_t>(atlasIndex)) *
+                            static_cast<std::size_t>(virtualTerrainCompressedPageBytes);
+                        std::memcpy(destinationRow +
+                                        static_cast<std::size_t>(pageOffset) * static_cast<std::size_t>(blockRowBytes),
+                                    compressedBlocksBytes + sourcePageOffset + sourceBlockRowOffset, blockRowBytes);
+                    }
+                }
+            }
+            uploadRegions[uploadRegionCount++] = CoalescedCompressedUploadRegion{
+                .transferByteOffset = transferWriteOffsetBytes,
+                .atlasIndex = atlasIndex,
+                .destinationX = destinationX,
+                .destinationY = destinationY,
+                .widthTexels = runWidthTexels,
+            };
+            transferWriteOffsetBytes += runBytesPerAtlas;
+        }
+        cursor += runLength;
+    }
     SDL_UnmapGPUTransferBuffer(device, resources.compressedUploadTransferBuffer);
 
     SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
     if (copyPass == nullptr) {
         return false;
     }
-    for (std::uint32_t pageIndex = 0U; pageIndex < uploadCount; ++pageIndex) {
-        const VirtualTerrainPendingCompressedPageDescriptor& descriptor = pendingDescriptors[pageIndex];
-        const std::uint32_t destinationX = descriptor.physicalTileColumn * virtualTerrainPageResolutionTexels;
-        const std::uint32_t destinationY = descriptor.physicalTileRow * virtualTerrainPageResolutionTexels;
-        const std::uint32_t baseByteOffset = pageIndex * 2U * virtualTerrainCompressedPageBytes;
-
-        const std::array<SDL_GPUTexture*, 2U> targetAtlases{{
-            resources.albedoRoughnessAtlasTexture,
-            resources.normalDetailAtlasTexture,
-        }};
-        for (std::uint32_t atlasIndex = 0U; atlasIndex < 2U; ++atlasIndex) {
-            const SDL_GPUTextureTransferInfo transferInfo{
-                .transfer_buffer = resources.compressedUploadTransferBuffer,
-                .offset = baseByteOffset + atlasIndex * virtualTerrainCompressedPageBytes,
-                .pixels_per_row = virtualTerrainPageResolutionTexels,
-                .rows_per_layer = virtualTerrainPageResolutionTexels,
-            };
-            const SDL_GPUTextureRegion destinationRegion{
-                .texture = targetAtlases[atlasIndex],
-                .mip_level = 0U,
-                .layer = 0U,
-                .x = destinationX,
-                .y = destinationY,
-                .z = 0U,
-                .w = virtualTerrainPageResolutionTexels,
-                .h = virtualTerrainPageResolutionTexels,
-                .d = 1U,
-            };
-            SDL_UploadToGPUTexture(copyPass, &transferInfo, &destinationRegion, false);
-        }
+    const std::array<SDL_GPUTexture*, 2U> targetAtlases{{
+        resources.albedoRoughnessAtlasTexture,
+        resources.normalDetailAtlasTexture,
+    }};
+    for (std::uint32_t regionIndex = 0U; regionIndex < uploadRegionCount; ++regionIndex) {
+        const CoalescedCompressedUploadRegion& region = uploadRegions[regionIndex];
+        const SDL_GPUTextureTransferInfo transferInfo{
+            .transfer_buffer = resources.compressedUploadTransferBuffer,
+            .offset = region.transferByteOffset,
+            .pixels_per_row = region.widthTexels,
+            .rows_per_layer = virtualTerrainPageResolutionTexels,
+        };
+        const SDL_GPUTextureRegion destinationRegion{
+            .texture = targetAtlases[region.atlasIndex],
+            .mip_level = 0U,
+            .layer = 0U,
+            .x = region.destinationX,
+            .y = region.destinationY,
+            .z = 0U,
+            .w = region.widthTexels,
+            .h = virtualTerrainPageResolutionTexels,
+            .d = 1U,
+        };
+        SDL_UploadToGPUTexture(copyPass, &transferInfo, &destinationRegion, false);
     }
     SDL_EndGPUCopyPass(copyPass);
     return true;
