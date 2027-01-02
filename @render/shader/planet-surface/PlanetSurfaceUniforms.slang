@@ -55,6 +55,9 @@ struct PlanetSurfaceUniforms {
     // x: seasonalCryosphereMoistureSupply [0..1], y: surfaceFrostPotential [0..1],
     // z: precipitationSolidFraction [0..1], w: thermalCycleActiveFlag (> 0.5 when active).
     float4 surfaceThermalCycleCryosphere;
+    // xy: sheltered prevailing wind (east, south) [m/s], z: upwindWindExposureFraction [0..1],
+    // w: overheadSkyExposureFraction [0..1] (#708).
+    float4 localWindAndShelterParameters;
 };
 
 struct PlanetSurfaceSkyUniforms {

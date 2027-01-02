@@ -1,5 +1,6 @@
-// Analytical 3D oriented ellipsoid geometry, wind sway, orthonormal tangent frames, screen-space projection,
-// and reversed-Z depth conversion shared bit-for-bit across cull, Subpass 1, Subpass 2, 16x16 tiles, and resolve.
+// Cohesive analytical 3D oriented ellipsoid geometry, wind-shadowed sway (#708), orthonormal tangent frames,
+// screen-space projection, and reversed-Z depth conversion shared bit-for-bit across cull, Subpass 1, Subpass 2,
+// 16x16 tiles, and resolve (263 lines).
 // References: Zwicker et al. (2001); Evans (2015) (docs/credits.md).
 #pragma once
 
@@ -21,18 +22,38 @@ float3 computeSurfelEllipsoidSemiAxesMeters(UnpackedGpuSurfel surfel) {
     return float3(baseRadius * 1.16, heightAxis, baseRadius * 0.94);
 }
 
-float3 evaluateSurfelWindDisplacementChartMeters(UnpackedGpuSurfel surfel, float elapsedSeconds) {
+float3 evaluateSurfelWindDisplacementChartMeters(UnpackedGpuSurfel surfel, float4 localWindAndShelterParameters,
+                                                 float elapsedSeconds) {
     if (!surfel.organicFoliage || elapsedSeconds <= 1.0e-5 || surfel.complianceOrWetness <= 1.0e-3) {
         return float3(0.0, 0.0, 0.0);
     }
-    const float phasePrimary =
-        surfel.chartPositionMeters.x * 0.42 + surfel.chartPositionMeters.z * 0.29 + elapsedSeconds * 1.75;
+    const float upwindExposureFraction = saturate(localWindAndShelterParameters.z);
+    if (upwindExposureFraction <= 1.0e-3) {
+        return float3(0.0, 0.0, 0.0);
+    }
+    const float2 shelteredWindHorizontal = localWindAndShelterParameters.xy;
+    const float shelteredWindSpeedMetersPerSecond = length(shelteredWindHorizontal);
+    if (shelteredWindSpeedMetersPerSecond <= 0.05) {
+        return float3(0.0, 0.0, 0.0);
+    }
+    const float2 windDirectionUnit = shelteredWindHorizontal / shelteredWindSpeedMetersPerSecond;
+    const float2 crossWindDirectionUnit = float2(-windDirectionUnit.y, windDirectionUnit.x);
+    const float windIntensity = saturate(shelteredWindSpeedMetersPerSecond / 14.0) * upwindExposureFraction;
+
+    const float alongWindCoordinate = dot(surfel.chartPositionMeters.xz, windDirectionUnit);
+    const float crossWindCoordinate = dot(surfel.chartPositionMeters.xz, crossWindDirectionUnit);
+    const float gustPhaseSpeed = 1.45 + 0.22 * min(shelteredWindSpeedMetersPerSecond, 20.0);
+    const float phasePrimary = alongWindCoordinate * 0.44 + crossWindCoordinate * 0.16 - elapsedSeconds * gustPhaseSpeed;
     const float phaseSecondary =
-        surfel.chartPositionMeters.x * -0.27 + surfel.chartPositionMeters.z * 0.51 + elapsedSeconds * 2.45;
-    const float gustEnvelope = 0.65 + 0.35 * sin(phaseSecondary * 0.45);
-    const float amplitudeMeters =
-        min(surfel.radiusMeters * surfel.aspectRatio * 0.22 * surfel.complianceOrWetness, 0.045) * gustEnvelope;
-    return float3(sin(phasePrimary) * amplitudeMeters, 0.0, cos(phaseSecondary) * amplitudeMeters * 0.65);
+        alongWindCoordinate * -0.21 + crossWindCoordinate * 0.53 - elapsedSeconds * (gustPhaseSpeed * 1.42);
+    const float gustEnvelope = 0.55 + 0.45 * sin(phaseSecondary * 0.45);
+    const float maximumAmplitudeMeters =
+        min(surfel.radiusMeters * surfel.aspectRatio * 0.24 * surfel.complianceOrWetness, 0.055);
+    const float bendAmplitudeMeters = maximumAmplitudeMeters * windIntensity * gustEnvelope;
+    const float2 displacementHorizontal =
+        windDirectionUnit * ((0.42 + 0.58 * sin(phasePrimary)) * bendAmplitudeMeters) +
+        crossWindDirectionUnit * (cos(phaseSecondary) * bendAmplitudeMeters * 0.34);
+    return float3(displacementHorizontal.x, 0.0, displacementHorizontal.y);
 }
 
 void buildSurfelWorldOrthonormalBasis(float3 chartNormalUnit, float3 outwardUnit, float azimuthRadians,
@@ -122,7 +143,8 @@ EvaluatedSurfelProjection evaluateSurfelScreenProjection(UnpackedGpuSurfel surfe
     result.screenHalfExtentPixels = float2(0.0, 0.0);
 
     const float3 displacedChartMeters =
-        surfel.chartPositionMeters + evaluateSurfelWindDisplacementChartMeters(surfel, elapsedSeconds);
+        surfel.chartPositionMeters +
+        evaluateSurfelWindDisplacementChartMeters(surfel, surfaceUniforms.localWindAndShelterParameters, elapsedSeconds);
     float3 outwardUnit;
     const float3 centerEyeRelative = projectPlanetChartPointToEyeRelativeMeters(
         surfaceUniforms, displacedChartMeters.xz, displacedChartMeters.y, outwardUnit);

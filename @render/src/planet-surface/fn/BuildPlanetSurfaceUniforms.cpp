@@ -97,6 +97,7 @@ PlanetSurfaceUniforms buildPlanetSurfaceUniforms(const engine::surfaceExplorer::
     surface.chartSouthWorldAndReserved = {glm::vec3(explorer.south), static_cast<float>(explorer.chartMeters.y)};
     surface.surfaceThermalCycleOffsetsKelvin = options.surfaceThermalCycleOffsetsKelvin;
     surface.surfaceThermalCycleCryosphere = options.surfaceThermalCycleCryosphere;
+    surface.localWindAndShelterParameters = options.localWindAndShelterParameters;
     return surface;
 }
 

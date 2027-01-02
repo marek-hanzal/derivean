@@ -54,6 +54,10 @@ struct PlanetSurfaceDrawOptions {
     // x: seasonalCryosphereMoistureSupply [0..1], y: surfaceFrostPotential [0..1],
     // z: precipitationSolidFraction [0..1], w: thermalCycleActiveFlag (> 0.5 when active).
     glm::vec4 surfaceThermalCycleCryosphere{0.0f, 0.0f, 0.0f, 0.0f};
+    // CPU-authoritative 3D signed-distance sheltered prevailing wind & dry overhang shelter (#708):
+    // xy: sheltered prevailing wind (east, south) [m/s], z: upwindWindExposureFraction [0..1],
+    // w: overheadSkyExposureFraction [0..1].
+    glm::vec4 localWindAndShelterParameters{0.0f, 0.0f, 1.0f, 1.0f};
     // Enables GPU 256-bin luminance histogram eye adaptation during the filmic post-process resolve.
     // Defaults to false so isolated headless photometric contract tests preserve fixed camera calibration.
     bool enableGpuHistogramAutoExposure = false;

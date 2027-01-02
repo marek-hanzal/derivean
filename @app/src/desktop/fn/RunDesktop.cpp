@@ -1,6 +1,7 @@
 // Cohesive desktop window, input, MCP, background pipeline pre-warm, VRR/ProMotion pacing, Quiet Laptop Mode, and
-// frame presentation loop (338 lines).
+// frame presentation loop (358 lines).
 #include "desktop/fn/RunDesktop.hpp"
+#include "audio/fn/EvaluateDesktopSurfaceAcoustics.hpp"
 
 #include "desktop/fn/DesktopFramePacing.hpp"
 #include "desktop/fn/DesktopFramePacingController.hpp"
@@ -84,6 +85,9 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
     if (window && !initializeGraphics()) {
         std::fprintf(stderr, "[desktop] Interface initialization failed: %s\n", SDL_GetError());
         return 1;
+    }
+    if (window) {
+        static_cast<void>(scene.audioEngine.initialize());
     }
 
     bool redraw = window != nullptr;
@@ -186,6 +190,7 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
             quietPlan = synchronizeDesktopFramePacing(framePacingController, *graphics, window, scene, *desktop,
                                                       eventSummary, nowNanoseconds, connection != nullptr);
             if (quietPlan.suspendGpuDrawing) {
+                scene.audioEngine.setPaused(true);
                 desktopIterationProfilerFrame.cancel();
                 lastMotionClock = nowClock;
                 redraw = true;
@@ -208,9 +213,11 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
         }
 
         bool activeSurfaceMotion = false;
+        double frameAudioDeltaSeconds = 0.0;
         if (!quietPlan.useEventDrivenThrottleWait || quietDrawReady) {
             const double elapsedSeconds =
                 std::clamp(std::chrono::duration<double>(nowClock - lastMotionClock).count(), 0.0, 0.075);
+            frameAudioDeltaSeconds = elapsedSeconds;
             lastMotionClock = nowClock;
             {
                 DERIVEAN_PROFILE_SCOPE("SurfaceSessionStep");
@@ -218,6 +225,19 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
             }
             if (activeSurfaceMotion) {
                 redraw = true;
+            }
+        }
+        if (window) {
+            const bool windowConcealed = (SDL_GetWindowFlags(window) & concealedWindow) != 0U;
+            scene.audioEngine.setPaused(windowConcealed);
+            if (!windowConcealed) {
+                const bool audibleSurface = desktop && !desktop->setupVisible() && !desktop->hasBlockingModalOpen() &&
+                                            scene.planet.surfaceActive() && !scene.planet.surfaceMapOverlayOpen();
+                const auto localSignedDistanceField = scene.planet.latestBandASignedDistanceField();
+                const auto audioUpdate = audio::evaluateDesktopSurfaceAudioUpdate(
+                    scene.prepared.get(), localSignedDistanceField.get(), scene.surfaceAudioTracking,
+                    frameAudioDeltaSeconds > 0.0 ? frameAudioDeltaSeconds : (1.0 / 60.0), audibleSurface);
+                scene.audioEngine.submitFrameUpdate(audioUpdate);
             }
         }
 

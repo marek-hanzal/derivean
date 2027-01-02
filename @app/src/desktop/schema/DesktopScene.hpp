@@ -1,5 +1,7 @@
 #pragma once
 
+#include "audio/schema/SurfaceAudioTrackingState.hpp"
+#include "audio/service/DesktopAudioEngine.hpp"
 #include "desktop/schema/DesktopDisplayOutputTelemetry.hpp"
 #include "desktop/schema/DesktopFramePacingTelemetry.hpp"
 #include "pipeline-cache/service/PipelinePrewarmScheduler.hpp"
@@ -12,7 +14,7 @@
 
 namespace derivean::application {
 
-// Desktop-thread owner of the orbital globe, 3D voxel surface, and space sky GPU state.
+// Desktop-thread owner of the orbital globe, 3D voxel surface, space sky GPU state, and procedural audio host.
 struct DesktopScene {
     DesktopScene() {
         surfaceRenderer.setSharedWorkQueue(planet.sharedInteractiveWorkQueue());
@@ -34,6 +36,8 @@ struct DesktopScene {
     render::world::ThermalGlobeStorageBuffers globeBuffers;
     render::world::PlanetSurfaceRenderer surfaceRenderer;
     render::pipelineCache::PipelinePrewarmScheduler pipelinePrewarmScheduler;
+    audio::DesktopAudioEngine audioEngine;
+    audio::SurfaceAudioTrackingState surfaceAudioTracking{};
     bool renderResourcesInitialized = false;
     bool hasLastSurfaceSubmissionClock = false;
     std::chrono::steady_clock::time_point lastSurfaceSubmissionClock{};
@@ -42,6 +46,7 @@ struct DesktopScene {
     double unthrottledActiveTargetFrameRateHertz = 60.0;
 
     void releaseRenderResources() noexcept {
+        audioEngine.shutdown();
         pipelinePrewarmScheduler.cancelAndWait();
         planet.setLiveMesoInspectionSamplerProvider({});
         surfaceRenderer.release();

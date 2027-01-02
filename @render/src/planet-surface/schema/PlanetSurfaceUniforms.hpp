@@ -59,8 +59,11 @@ struct alignas(16) PlanetSurfaceUniforms {
     // x: seasonalCryosphereMoistureSupply [0..1], y: surfaceFrostPotential [0..1],
     // z: precipitationSolidFraction [0..1], w: thermalCycleActiveFlag (> 0.5 when active).
     glm::vec4 surfaceThermalCycleCryosphere{0.0f, 0.0f, 0.0f, 0.0f};
+    // xy: sheltered prevailing wind (east, south) [m/s], z: upwindWindExposureFraction [0..1],
+    // w: overheadSkyExposureFraction [0..1] (#708).
+    glm::vec4 localWindAndShelterParameters{0.0f, 0.0f, 1.0f, 1.0f};
 };
 
-static_assert(sizeof(PlanetSurfaceUniforms) == 864U);
+static_assert(sizeof(PlanetSurfaceUniforms) == 880U);
 
 } // namespace derivean::render::world

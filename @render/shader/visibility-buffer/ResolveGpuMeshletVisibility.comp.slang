@@ -1,4 +1,4 @@
-// Cohesive Analytical Visibility Buffer Channel 1 compute resolve for Adaptive GPU Terrain patches (306 lines; single
+// Cohesive Analytical Visibility Buffer Channel 1 compute resolve for Adaptive GPU Terrain patches (307 lines; single
 // compute pass unifying 8-byte quantized vertex dequantization, CLAY fast path, two-scale clipmap+Meso normals,
 // corner stratigraphy blend, sheer-cliff Horizon 0 stripping, #747 thermal cycle, and VolumeStack mantle projection).
 #include "gpu-meshlets/GpuTerrainMeshletShared.slang"
@@ -292,7 +292,8 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         horizonSample, erosionResult, fractureResult, 0.0, true, float4(-1.0, 0.0, 0.0, 0.0),
         macroTopographicNormalUnit, continuousWaterFlagWeight);
     const float liveSurfaceTemperatureKelvin = applyDayTimeThermalCycleToSurficialMantle(
-        gridUniforms, surfaceUniforms, hitChartPointMeters, macroTopographicNormalUnit, columnContext, mantleResult);
+        gridUniforms, surfaceUniforms, hitChartPointMeters, macroTopographicNormalUnit, columnContext, 1.0,
+        mantleResult);
     applyLiveMesoPhysicalMasksToMantle(mesoPhysicalMasks, columnContext.surficialThicknesses.z, pixelConeRadiusMeters,
                                        mantleResult);
     applyBandBVolumetricGeochemicalVeinsOptics(

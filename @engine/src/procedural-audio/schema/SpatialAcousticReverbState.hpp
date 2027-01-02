@@ -1,0 +1,36 @@
+#pragma once
+
+#include "procedural-audio/constant/ProceduralAudioConstants.hpp"
+
+#include <array>
+#include <cstdint>
+#include <vector>
+
+namespace derivean::engine::proceduralAudio {
+
+// Pre-allocated tapped stereo early-reflection delay line + Jot & Chaigne (1991) 8-channel unitary Hadamard Feedback
+// Delay Network late reverberator (zero allocations during real-time block rendering).
+struct SpatialAcousticReverbState {
+    std::uint32_t sampleRateHertz = defaultAudioSampleRateHertz;
+    std::vector<float> earlyLeftDelayLine;
+    std::vector<float> earlyRightDelayLine;
+    std::uint32_t earlyWriteIndex = 0U;
+
+    std::vector<float> preDelayLeftLine;
+    std::vector<float> preDelayRightLine;
+    std::uint32_t preDelayWriteIndex = 0U;
+
+    std::array<std::vector<float>, feedbackDelayNetworkChannelCount> feedbackDelayLines{};
+    std::array<std::uint32_t, feedbackDelayNetworkChannelCount> feedbackWriteIndices{};
+    std::array<float, feedbackDelayNetworkChannelCount> channelDampingStates{};
+
+    float earlyHighFrequencyFilterLeftState = 0.0f;
+    float earlyHighFrequencyFilterRightState = 0.0f;
+    float smoothedLowReverberationSeconds = 0.08f;
+    float smoothedHighReverberationSeconds = 0.06f;
+    float smoothedLateWetGain = 0.0f;
+    float smoothedEarlyWetGain = 0.0f;
+    bool initialized = false;
+};
+
+} // namespace derivean::engine::proceduralAudio

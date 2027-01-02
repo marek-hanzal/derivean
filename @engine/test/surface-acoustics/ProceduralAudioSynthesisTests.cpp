@@ -1,0 +1,660 @@
+// Cohesive CPU verification and reference WAV export suite for #721 composite procedural physical audio: Radix-2 FFT
+// spectral gates, Minnaert bubble physics, modal impacts, footsteps, rolling shock waves, Auto-RT60 FDN, vacuum
+// silence, and bitwise replay determinism (660 lines).
+#include "surface-acoustics/SurfaceAcousticsAndAudioTests.hpp"
+
+#include "procedural-audio/constant/ProceduralAudioConstants.hpp"
+#include "procedural-audio/fn/AudioSignalPrimitives.hpp"
+#include "procedural-audio/fn/RenderCompositeProceduralAudio.hpp"
+#include "procedural-audio/fn/SynthesizeTurbulentFluid.hpp"
+#include "procedural-audio/fn/WriteWaveformAudioFile.hpp"
+#include "surface-acoustics/fn/EvaluateAcousticDoppler.hpp"
+#include "surface-acoustics/fn/EvaluateAcousticRayTracing.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <numbers>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace derivean::engine::test {
+namespace {
+
+using namespace proceduralAudio;
+using namespace surfaceAcoustics;
+using namespace surfaceOcclusion;
+
+struct SignalQualityMetrics {
+    bool allFinite = true;
+    double peakAmplitude = 0.0;
+    double rootMeanSquare = 0.0;
+    double directCurrentOffset = 0.0;
+    double crestFactor = 0.0;
+    double spectralCentroidHertz = 0.0;
+    double lowBandEnergyRatio = 0.0;
+    double midBandEnergyRatio = 0.0;
+    double highBandEnergyRatio = 0.0;
+    double peakFrequencyHertz = 0.0;
+};
+
+[[nodiscard]] double computeRootMeanSquareSlice(std::span<const float> stereoSamples, std::size_t startFrame,
+                                                std::size_t endFrame) noexcept {
+    const std::size_t totalFrames = stereoSamples.size() / audioStereoChannelCount;
+    const std::size_t clampedStart = std::min(startFrame, totalFrames);
+    const std::size_t clampedEnd = std::min(endFrame, totalFrames);
+    if (clampedEnd <= clampedStart) {
+        return 0.0;
+    }
+    double sumSquares = 0.0;
+    for (std::size_t frameIndex = clampedStart; frameIndex < clampedEnd; ++frameIndex) {
+        const double mono = 0.5 * (static_cast<double>(stereoSamples[frameIndex * 2U]) +
+                                   static_cast<double>(stereoSamples[frameIndex * 2U + 1U]));
+        sumSquares += mono * mono;
+    }
+    return std::sqrt(sumSquares / static_cast<double>(clampedEnd - clampedStart));
+}
+
+// Exact iterative Radix-2 Cooley-Tukey Fast Fourier Transform (power-of-two size, zero external dependencies).
+void computeRadixTwoFourierTransform(std::vector<double>& realParts, std::vector<double>& imaginaryParts) noexcept {
+    const std::size_t sampleCount = realParts.size();
+    for (std::size_t index = 1U, bitReversed = 0U; index < sampleCount; ++index) {
+        std::size_t bitMask = sampleCount >> 1U;
+        for (; (bitReversed & bitMask) != 0U; bitMask >>= 1U) {
+            bitReversed ^= bitMask;
+        }
+        bitReversed ^= bitMask;
+        if (index < bitReversed) {
+            std::swap(realParts[index], realParts[bitReversed]);
+            std::swap(imaginaryParts[index], imaginaryParts[bitReversed]);
+        }
+    }
+    for (std::size_t blockSize = 2U; blockSize <= sampleCount; blockSize <<= 1U) {
+        const double angleStep = (-2.0 * std::numbers::pi) / static_cast<double>(blockSize);
+        const double stepCosine = std::cos(angleStep);
+        const double stepSine = std::sin(angleStep);
+        const std::size_t halfBlock = blockSize >> 1U;
+        for (std::size_t blockStart = 0U; blockStart < sampleCount; blockStart += blockSize) {
+            double twiddleReal = 1.0;
+            double twiddleImaginary = 0.0;
+            for (std::size_t offset = 0U; offset < halfBlock; ++offset) {
+                const std::size_t evenIndex = blockStart + offset;
+                const std::size_t oddIndex = evenIndex + halfBlock;
+                const double oddReal = realParts[oddIndex] * twiddleReal - imaginaryParts[oddIndex] * twiddleImaginary;
+                const double oddImaginary =
+                    realParts[oddIndex] * twiddleImaginary + imaginaryParts[oddIndex] * twiddleReal;
+                realParts[oddIndex] = realParts[evenIndex] - oddReal;
+                imaginaryParts[oddIndex] = imaginaryParts[evenIndex] - oddImaginary;
+                realParts[evenIndex] += oddReal;
+                imaginaryParts[evenIndex] += oddImaginary;
+                const double nextTwiddleReal = twiddleReal * stepCosine - twiddleImaginary * stepSine;
+                twiddleImaginary = twiddleReal * stepSine + twiddleImaginary * stepCosine;
+                twiddleReal = nextTwiddleReal;
+            }
+        }
+    }
+}
+
+// Evaluates time-domain health and exact Hann-windowed Radix-2 FFT band energies across all bins (30 Hz .. Nyquist)
+// with full Parseval energy conservation so narrow modal stone resonances are never missed between bins.
+[[nodiscard]] SignalQualityMetrics analyzeStereoSignalQuality(std::span<const float> stereoSamples,
+                                                              std::uint32_t sampleRateHertz,
+                                                              std::size_t analysisStartFrame = 0U,
+                                                              std::size_t analysisWindowFrames = 4'096U) {
+    SignalQualityMetrics metrics{};
+    const std::size_t totalFrames = stereoSamples.size() / audioStereoChannelCount;
+    if (totalFrames == 0U) {
+        return metrics;
+    }
+
+    double sumSquares = 0.0;
+    double sumSamples = 0.0;
+    for (const float sample : stereoSamples) {
+        if (!std::isfinite(sample)) {
+            metrics.allFinite = false;
+            return metrics;
+        }
+        const double value = static_cast<double>(sample);
+        metrics.peakAmplitude = std::max(metrics.peakAmplitude, std::abs(value));
+        sumSquares += value * value;
+        sumSamples += value;
+    }
+    metrics.rootMeanSquare = std::sqrt(sumSquares / static_cast<double>(stereoSamples.size()));
+    metrics.directCurrentOffset = std::abs(sumSamples / static_cast<double>(stereoSamples.size()));
+    metrics.crestFactor = metrics.rootMeanSquare > 1.0e-9 ? (metrics.peakAmplitude / metrics.rootMeanSquare) : 0.0;
+
+    const std::size_t startFrame = std::min(analysisStartFrame, totalFrames > 1U ? totalFrames - 1U : 0U);
+    const std::size_t availableFrames = std::min(analysisWindowFrames, totalFrames - startFrame);
+    std::size_t transformSize = 64U;
+    while (transformSize * 2U <= availableFrames && transformSize < 8'192U) {
+        transformSize *= 2U;
+    }
+    if (availableFrames < transformSize) {
+        return metrics;
+    }
+
+    std::vector<double> realParts(transformSize, 0.0);
+    std::vector<double> imaginaryParts(transformSize, 0.0);
+    for (std::size_t offset = 0U; offset < transformSize; ++offset) {
+        const std::size_t frameIndex = startFrame + offset;
+        const double mono = 0.5 * (static_cast<double>(stereoSamples[frameIndex * 2U]) +
+                                   static_cast<double>(stereoSamples[frameIndex * 2U + 1U]));
+        const double hannWindow = 0.5 - 0.5 * std::cos((2.0 * std::numbers::pi * static_cast<double>(offset)) /
+                                                       static_cast<double>(transformSize - 1U));
+        realParts[offset] = mono * hannWindow;
+    }
+    computeRadixTwoFourierTransform(realParts, imaginaryParts);
+
+    double totalSpectralEnergy = 0.0;
+    double weightedFrequencySum = 0.0;
+    double lowBandEnergy = 0.0;
+    double midBandEnergy = 0.0;
+    double highBandEnergy = 0.0;
+    double strongestMagnitudeSquared = -1.0;
+    const double binSpacingHertz = static_cast<double>(sampleRateHertz) / static_cast<double>(transformSize);
+
+    for (std::size_t binIndex = 1U; binIndex < transformSize / 2U; ++binIndex) {
+        const double frequencyHertz = static_cast<double>(binIndex) * binSpacingHertz;
+        if (frequencyHertz < 25.0) {
+            continue;
+        }
+        const double energy =
+            realParts[binIndex] * realParts[binIndex] + imaginaryParts[binIndex] * imaginaryParts[binIndex];
+        totalSpectralEnergy += energy;
+        weightedFrequencySum += frequencyHertz * energy;
+        if (energy > strongestMagnitudeSquared) {
+            strongestMagnitudeSquared = energy;
+            metrics.peakFrequencyHertz = frequencyHertz;
+        }
+        if (frequencyHertz < 320.0) {
+            lowBandEnergy += energy;
+        } else if (frequencyHertz < 3'000.0) {
+            midBandEnergy += energy;
+        } else {
+            highBandEnergy += energy;
+        }
+    }
+
+    if (totalSpectralEnergy > 1.0e-18) {
+        metrics.spectralCentroidHertz = weightedFrequencySum / totalSpectralEnergy;
+        metrics.lowBandEnergyRatio = lowBandEnergy / totalSpectralEnergy;
+        metrics.midBandEnergyRatio = midBandEnergy / totalSpectralEnergy;
+        metrics.highBandEnergyRatio = highBandEnergy / totalSpectralEnergy;
+    }
+    return metrics;
+}
+
+[[nodiscard]] double evaluateFlatGroundDistance(const void* /*context*/, glm::dvec3 pointMeters) noexcept {
+    return pointMeters.y;
+}
+
+[[nodiscard]] double evaluateEnclosedStoneCavityDistance(const void* /*context*/, glm::dvec3 pointMeters) noexcept {
+    return 11.0 - glm::length(pointMeters - glm::dvec3{0.0, 11.0, 0.0});
+}
+
+void maybeExportReferenceClip(const std::filesystem::path& exportDirectory, const char* fileName,
+                              std::span<const float> stereoSamples, std::uint32_t sampleRateHertz) {
+    if (exportDirectory.empty()) {
+        return;
+    }
+    const auto exportOutcome = writeStereoWaveformAudioFile(exportDirectory / fileName, stereoSamples, sampleRateHertz);
+    if (!exportOutcome) {
+        std::fprintf(stderr, "[WARN] ProceduralAudio reference export failed for %s: %s\n", fileName,
+                     exportOutcome.error().c_str());
+    }
+}
+
+} // namespace
+
+bool checkProceduralPhysicalAudio() {
+    constexpr std::uint32_t sampleRateHertz = defaultAudioSampleRateHertz;
+    std::filesystem::path referenceExportDirectory{};
+    if (const char* environmentDirectory = std::getenv("DERIVEAN_AUDIO_REFERENCE_DIR");
+        environmentDirectory != nullptr && environmentDirectory[0] != '\0') {
+        referenceExportDirectory = environmentDirectory;
+    }
+
+    // 1. Aerodynamic Wind: exposed 14 m/s ridge vs sheltered leeward wind shadow (anti-white-noise spectral gate).
+    const std::size_t windFrames = static_cast<std::size_t>(sampleRateHertz) * 2U;
+    std::vector<float> exposedWindBuffer(windFrames * audioStereoChannelCount, 0.0f);
+    std::vector<float> shelteredWindBuffer(windFrames * audioStereoChannelCount, 0.0f);
+    {
+        CompositeProceduralAudioState exposedState{};
+        initializeCompositeProceduralAudioState(exposedState, sampleRateHertz, 101U);
+        ProceduralAudioSceneParameters exposedParameters{};
+        exposedParameters.unoccludedWindSpeedMetersPerSecond = 14.0;
+        exposedParameters.shelteredWindSpeedMetersPerSecond = 14.0;
+        exposedParameters.upwindWindExposureFraction = 1.0;
+        renderCompositeProceduralAudioBlock(exposedState, exposedParameters, exposedWindBuffer, windFrames);
+
+        CompositeProceduralAudioState shelteredState{};
+        initializeCompositeProceduralAudioState(shelteredState, sampleRateHertz, 101U);
+        ProceduralAudioSceneParameters shelteredParameters{};
+        shelteredParameters.unoccludedWindSpeedMetersPerSecond = 14.0;
+        shelteredParameters.shelteredWindSpeedMetersPerSecond = 1.7;
+        shelteredParameters.upwindWindExposureFraction = 0.12;
+        renderCompositeProceduralAudioBlock(shelteredState, shelteredParameters, shelteredWindBuffer, windFrames);
+    }
+
+    const SignalQualityMetrics exposedWindMetrics =
+        analyzeStereoSignalQuality(exposedWindBuffer, sampleRateHertz, sampleRateHertz / 2U, 4'096U);
+    const SignalQualityMetrics shelteredWindMetrics =
+        analyzeStereoSignalQuality(shelteredWindBuffer, sampleRateHertz, sampleRateHertz / 2U, 4'096U);
+    const double windAttenuationDecibels = 20.0 * std::log10(std::max(exposedWindMetrics.rootMeanSquare, 1.0e-7) /
+                                                             std::max(shelteredWindMetrics.rootMeanSquare, 1.0e-7));
+    if (!exposedWindMetrics.allFinite || !shelteredWindMetrics.allFinite || exposedWindMetrics.peakAmplitude > 0.99 ||
+        exposedWindMetrics.directCurrentOffset > 0.015 || windAttenuationDecibels < 6.0 ||
+        exposedWindMetrics.highBandEnergyRatio > 0.22 || exposedWindMetrics.lowBandEnergyRatio < 0.15 ||
+        exposedWindMetrics.midBandEnergyRatio < 0.30 ||
+        !(exposedWindMetrics.spectralCentroidHertz > shelteredWindMetrics.spectralCentroidHertz)) {
+        std::fprintf(stderr,
+                     "[FAIL] ProceduralAudio wind gate (atten=%.2fdB expRms=%.4f shRms=%.4f low=%.2f mid=%.2f "
+                     "high=%.2f expCent=%.0fHz shCent=%.0fHz)\n",
+                     windAttenuationDecibels, exposedWindMetrics.rootMeanSquare, shelteredWindMetrics.rootMeanSquare,
+                     exposedWindMetrics.lowBandEnergyRatio, exposedWindMetrics.midBandEnergyRatio,
+                     exposedWindMetrics.highBandEnergyRatio, exposedWindMetrics.spectralCentroidHertz,
+                     shelteredWindMetrics.spectralCentroidHertz);
+        return false;
+    }
+    maybeExportReferenceClip(referenceExportDirectory, "01_wind_exposed_ridge.wav", exposedWindBuffer, sampleRateHertz);
+    maybeExportReferenceClip(referenceExportDirectory, "02_wind_sheltered_lee.wav", shelteredWindBuffer,
+                             sampleRateHertz);
+
+    // 2. Minnaert (1933) / van den Doel (2005) single-bubble frequency law + stream vs heavy surf beds.
+    const double expectedTwoMillimeterFrequencyHertz = computeMinnaertBubbleFrequencyHertz(0.002);
+    const double expectedFourMillimeterFrequencyHertz = computeMinnaertBubbleFrequencyHertz(0.004);
+    if (std::abs(expectedTwoMillimeterFrequencyHertz / expectedFourMillimeterFrequencyHertz - 2.0) > 1.0e-6 ||
+        std::abs(expectedTwoMillimeterFrequencyHertz - 1'631.8) > 15.0) {
+        std::fprintf(stderr, "[FAIL] ProceduralAudio Minnaert frequency formula (f2mm=%.1f f4mm=%.1f)\n",
+                     expectedTwoMillimeterFrequencyHertz, expectedFourMillimeterFrequencyHertz);
+        return false;
+    }
+
+    const std::size_t singleBubbleFrames = sampleRateHertz / 8U;
+    std::vector<float> bubbleTwoMillimeterBuffer(singleBubbleFrames * audioStereoChannelCount, 0.0f);
+    std::vector<float> bubbleFourMillimeterBuffer(singleBubbleFrames * audioStereoChannelCount, 0.0f);
+    {
+        TurbulentFluidState smallBubbleState{};
+        initializeTurbulentFluidState(smallBubbleState, 201U);
+        spawnMinnaertBubbleVoice(smallBubbleState, 0.002, standardAtmosphericPressurePascals,
+                                 referenceLiquidDensityKilogramsPerCubicMeter, 0.85, 0.0,
+                                 static_cast<float>(sampleRateHertz));
+        ProceduralAudioSceneParameters silentFlow{};
+        for (std::size_t frameIndex = 0U; frameIndex < singleBubbleFrames; ++frameIndex) {
+            const StereoAudioSample sample =
+                synthesizeTurbulentFluidSample(smallBubbleState, silentFlow, static_cast<float>(sampleRateHertz));
+            bubbleTwoMillimeterBuffer[frameIndex * 2U] = sample.left;
+            bubbleTwoMillimeterBuffer[frameIndex * 2U + 1U] = sample.right;
+        }
+
+        TurbulentFluidState largeBubbleState{};
+        initializeTurbulentFluidState(largeBubbleState, 202U);
+        spawnMinnaertBubbleVoice(largeBubbleState, 0.004, standardAtmosphericPressurePascals,
+                                 referenceLiquidDensityKilogramsPerCubicMeter, 0.85, 0.0,
+                                 static_cast<float>(sampleRateHertz));
+        for (std::size_t frameIndex = 0U; frameIndex < singleBubbleFrames; ++frameIndex) {
+            const StereoAudioSample sample =
+                synthesizeTurbulentFluidSample(largeBubbleState, silentFlow, static_cast<float>(sampleRateHertz));
+            bubbleFourMillimeterBuffer[frameIndex * 2U] = sample.left;
+            bubbleFourMillimeterBuffer[frameIndex * 2U + 1U] = sample.right;
+        }
+    }
+    const SignalQualityMetrics smallBubbleMetrics =
+        analyzeStereoSignalQuality(bubbleTwoMillimeterBuffer, sampleRateHertz, 0U, 2'048U);
+    const SignalQualityMetrics largeBubbleMetrics =
+        analyzeStereoSignalQuality(bubbleFourMillimeterBuffer, sampleRateHertz, 0U, 2'048U);
+    if (!(smallBubbleMetrics.spectralCentroidHertz > largeBubbleMetrics.spectralCentroidHertz * 1.65) ||
+        smallBubbleMetrics.peakFrequencyHertz < 1'400.0 || largeBubbleMetrics.peakFrequencyHertz > 1'100.0) {
+        std::fprintf(stderr, "[FAIL] ProceduralAudio Minnaert bubble spectrum (2mmPeak=%.0fHz 4mmPeak=%.0fHz)\n",
+                     smallBubbleMetrics.peakFrequencyHertz, largeBubbleMetrics.peakFrequencyHertz);
+        return false;
+    }
+
+    const std::size_t fluidFrames = static_cast<std::size_t>(sampleRateHertz) * 2U;
+    std::vector<float> streamBuffer(fluidFrames * audioStereoChannelCount, 0.0f);
+    std::vector<float> surfBuffer(fluidFrames * audioStereoChannelCount, 0.0f);
+    {
+        CompositeProceduralAudioState streamState{};
+        initializeCompositeProceduralAudioState(streamState, sampleRateHertz, 203U);
+        ProceduralAudioSceneParameters streamParameters{};
+        streamParameters.fluidDischargeCubicMetersPerSecond = 1.6;
+        streamParameters.fluidSurfaceSpeedMetersPerSecond = 1.4;
+        streamParameters.fluidDepthMeters = 0.45;
+        streamParameters.fluidBreakingFoamFraction = 0.14;
+        streamParameters.fluidSourceDistanceMeters = 2.5;
+        renderCompositeProceduralAudioBlock(streamState, streamParameters, streamBuffer, fluidFrames);
+
+        CompositeProceduralAudioState surfState{};
+        initializeCompositeProceduralAudioState(surfState, sampleRateHertz, 204U);
+        ProceduralAudioSceneParameters surfParameters{};
+        surfParameters.fluidDischargeCubicMetersPerSecond = 18.0;
+        surfParameters.fluidSurfaceSpeedMetersPerSecond = 4.2;
+        surfParameters.fluidDepthMeters = 2.2;
+        surfParameters.fluidBreakingFoamFraction = 0.85;
+        surfParameters.fluidWaveExposureFraction = 0.90;
+        surfParameters.fluidSourceDistanceMeters = 3.5;
+        renderCompositeProceduralAudioBlock(surfState, surfParameters, surfBuffer, fluidFrames);
+    }
+    const SignalQualityMetrics streamMetrics =
+        analyzeStereoSignalQuality(streamBuffer, sampleRateHertz, sampleRateHertz / 2U, 4'096U);
+    const SignalQualityMetrics surfMetrics =
+        analyzeStereoSignalQuality(surfBuffer, sampleRateHertz, sampleRateHertz / 2U, 4'096U);
+    if (!streamMetrics.allFinite || !surfMetrics.allFinite || streamMetrics.rootMeanSquare < 0.008 ||
+        surfMetrics.rootMeanSquare <= streamMetrics.rootMeanSquare || streamMetrics.crestFactor < 3.0) {
+        std::fprintf(stderr, "[FAIL] ProceduralAudio turbulent fluid gate (streamRms=%.4f crest=%.2f surfRms=%.4f)\n",
+                     streamMetrics.rootMeanSquare, streamMetrics.crestFactor, surfMetrics.rootMeanSquare);
+        return false;
+    }
+    maybeExportReferenceClip(referenceExportDirectory, "03_fluid_stream_bubbles.wav", streamBuffer, sampleRateHertz);
+    maybeExportReferenceClip(referenceExportDirectory, "04_fluid_cascade_surf.wav", surfBuffer, sampleRateHertz);
+
+    // 3. Modal Solid Impacts & Footsteps: continuous stiffness/porosity + radius + Doppler pitch verification.
+    const std::size_t impactFrames = sampleRateHertz;
+    std::vector<float> stiffStoneImpact(impactFrames * audioStereoChannelCount, 0.0f);
+    std::vector<float> porousRegolithImpact(impactFrames * audioStereoChannelCount, 0.0f);
+    std::vector<float> dopplerApproachingImpact(impactFrames * audioStereoChannelCount, 0.0f);
+    std::vector<float> dopplerRecedingImpact(impactFrames * audioStereoChannelCount, 0.0f);
+    {
+        ProceduralAudioSceneParameters quietScene{};
+        CompositeProceduralAudioState stiffState{};
+        initializeCompositeProceduralAudioState(stiffState, sampleRateHertz, 301U);
+        triggerCompositeSolidImpactEvent(stiffState,
+                                         SolidImpactEvent{
+                                             .impactImpulseNewtonSeconds = 22.0,
+                                             .objectMassKilograms = 8.0,
+                                             .objectRadiusMeters = 0.22,
+                                             .densityKilogramsPerCubicMeter = 2'950.0,
+                                             .yieldStrengthPascals = 1.6e8,
+                                             .porosityFraction = 0.03,
+                                             .distanceMeters = 2.0,
+                                             .eventSeed = 31U,
+                                         },
+                                         1.0);
+        renderCompositeProceduralAudioBlock(stiffState, quietScene, stiffStoneImpact, impactFrames);
+
+        CompositeProceduralAudioState porousState{};
+        initializeCompositeProceduralAudioState(porousState, sampleRateHertz, 301U);
+        triggerCompositeSolidImpactEvent(porousState,
+                                         SolidImpactEvent{
+                                             .impactImpulseNewtonSeconds = 22.0,
+                                             .objectMassKilograms = 8.0,
+                                             .objectRadiusMeters = 0.22,
+                                             .densityKilogramsPerCubicMeter = 620.0,
+                                             .yieldStrengthPascals = 5.0e4,
+                                             .porosityFraction = 0.72,
+                                             .distanceMeters = 2.0,
+                                             .eventSeed = 31U,
+                                         },
+                                         1.0);
+        renderCompositeProceduralAudioBlock(porousState, quietScene, porousRegolithImpact, impactFrames);
+
+        CompositeProceduralAudioState approachingState{};
+        initializeCompositeProceduralAudioState(approachingState, sampleRateHertz, 302U);
+        triggerCompositeSolidImpactEvent(approachingState,
+                                         SolidImpactEvent{
+                                             .impactImpulseNewtonSeconds = 28.0,
+                                             .objectMassKilograms = 15.0,
+                                             .objectRadiusMeters = 0.35,
+                                             .densityKilogramsPerCubicMeter = 2'900.0,
+                                             .yieldStrengthPascals = 1.4e8,
+                                             .porosityFraction = 0.04,
+                                             .distanceMeters = 3.0,
+                                             .dopplerPitchRatio = 1.30,
+                                             .eventSeed = 32U,
+                                         },
+                                         1.0);
+        renderCompositeProceduralAudioBlock(approachingState, quietScene, dopplerApproachingImpact, impactFrames);
+
+        CompositeProceduralAudioState recedingState{};
+        initializeCompositeProceduralAudioState(recedingState, sampleRateHertz, 302U);
+        triggerCompositeSolidImpactEvent(recedingState,
+                                         SolidImpactEvent{
+                                             .impactImpulseNewtonSeconds = 28.0,
+                                             .objectMassKilograms = 15.0,
+                                             .objectRadiusMeters = 0.35,
+                                             .densityKilogramsPerCubicMeter = 2'900.0,
+                                             .yieldStrengthPascals = 1.4e8,
+                                             .porosityFraction = 0.04,
+                                             .distanceMeters = 3.0,
+                                             .dopplerPitchRatio = 0.76,
+                                             .eventSeed = 32U,
+                                         },
+                                         1.0);
+        renderCompositeProceduralAudioBlock(recedingState, quietScene, dopplerRecedingImpact, impactFrames);
+    }
+    const SignalQualityMetrics stiffMetrics = analyzeStereoSignalQuality(stiffStoneImpact, sampleRateHertz, 0U, 4'096U);
+    const SignalQualityMetrics porousMetrics =
+        analyzeStereoSignalQuality(porousRegolithImpact, sampleRateHertz, 0U, 4'096U);
+    const SignalQualityMetrics dopplerHighMetrics =
+        analyzeStereoSignalQuality(dopplerApproachingImpact, sampleRateHertz, 0U, 4'096U);
+    const SignalQualityMetrics dopplerLowMetrics =
+        analyzeStereoSignalQuality(dopplerRecedingImpact, sampleRateHertz, 0U, 4'096U);
+    if (!(stiffMetrics.spectralCentroidHertz > porousMetrics.spectralCentroidHertz * 1.15) ||
+        !(dopplerHighMetrics.spectralCentroidHertz > dopplerLowMetrics.spectralCentroidHertz * 1.20)) {
+        std::fprintf(stderr,
+                     "[FAIL] ProceduralAudio modal centroid gate (stiff=%.0fHz porous=%.0fHz dopplerHi=%.0fHz "
+                     "dopplerLo=%.0fHz)\n",
+                     stiffMetrics.spectralCentroidHertz, porousMetrics.spectralCentroidHertz,
+                     dopplerHighMetrics.spectralCentroidHertz, dopplerLowMetrics.spectralCentroidHertz);
+        return false;
+    }
+
+    // Export combined footsteps showcase (hard stone -> porous regolith -> shallow water wading).
+    const std::size_t footstepsFrames = static_cast<std::size_t>(sampleRateHertz) * 4U;
+    std::vector<float> footstepsBuffer(footstepsFrames * audioStereoChannelCount, 0.0f);
+    {
+        CompositeProceduralAudioState stepsState{};
+        initializeCompositeProceduralAudioState(stepsState, sampleRateHertz, 305U);
+        const std::size_t segmentFrames = footstepsFrames / 3U;
+        ProceduralAudioSceneParameters stepParameters{};
+        stepParameters.listenerGrounded = true;
+        stepParameters.groundedStrideSpeedMetersPerSecond = 4.6;
+        // Segment 1: dense hard bedrock
+        stepParameters.substrateDensityKilogramsPerCubicMeter = 2'900.0;
+        stepParameters.substrateYieldStrengthPascals = 1.6e8;
+        stepParameters.substratePorosityFraction = 0.04;
+        renderCompositeProceduralAudioBlock(stepsState, stepParameters,
+                                            std::span<float>{footstepsBuffer}.subspan(0U, segmentFrames * 2U),
+                                            segmentFrames);
+        // Segment 2: porous loose regolith/snow
+        stepParameters.substrateDensityKilogramsPerCubicMeter = 650.0;
+        stepParameters.substrateYieldStrengthPascals = 6.0e4;
+        stepParameters.substratePorosityFraction = 0.70;
+        renderCompositeProceduralAudioBlock(
+            stepsState, stepParameters,
+            std::span<float>{footstepsBuffer}.subspan(segmentFrames * 2U, segmentFrames * 2U), segmentFrames);
+        // Segment 3: shallow liquid wading
+        stepParameters.substrateDensityKilogramsPerCubicMeter = 2'100.0;
+        stepParameters.substrateYieldStrengthPascals = 4.0e6;
+        stepParameters.substratePorosityFraction = 0.28;
+        stepParameters.substrateMoistureFraction = 0.95;
+        stepParameters.substrateShallowFluidDepthMeters = 0.14;
+        const std::size_t remainingFrames = footstepsFrames - segmentFrames * 2U;
+        renderCompositeProceduralAudioBlock(
+            stepsState, stepParameters,
+            std::span<float>{footstepsBuffer}.subspan(segmentFrames * 4U, remainingFrames * 2U), remainingFrames);
+    }
+    const SignalQualityMetrics footstepsMetrics =
+        analyzeStereoSignalQuality(footstepsBuffer, sampleRateHertz, 0U, 8'192U);
+    if (!footstepsMetrics.allFinite || footstepsMetrics.rootMeanSquare < 0.005) {
+        std::fprintf(stderr, "[FAIL] ProceduralAudio footsteps RMS too low (%.5f)\n", footstepsMetrics.rootMeanSquare);
+        return false;
+    }
+    maybeExportReferenceClip(referenceExportDirectory, "05_footsteps_dense_porous_wet.wav", footstepsBuffer,
+                             sampleRateHertz);
+    maybeExportReferenceClip(referenceExportDirectory, "06_impact_modal_doppler.wav", dopplerApproachingImpact,
+                             sampleRateHertz);
+
+    // 4. Atmospheric Shock Wave / Thunder (close 80 m crack vs distant 1400 m low-frequency rolling thunder)
+    //    AND end-to-end #809 Auto-RT60 reverb comparison (open terrain vs enclosed stone cavity).
+    const std::size_t thunderFrames = static_cast<std::size_t>(sampleRateHertz) * 3U;
+    std::vector<float> closeThunderBuffer(thunderFrames * audioStereoChannelCount, 0.0f);
+    std::vector<float> distantThunderBuffer(thunderFrames * audioStereoChannelCount, 0.0f);
+    std::vector<float> enclosedReverbBuffer(thunderFrames * audioStereoChannelCount, 0.0f);
+    {
+        const AcousticRayTracingConfiguration acousticConfiguration{
+            .rayCount = 24U,
+            .maximumRayDistanceMeters = 72.0,
+            .meanSurfacePorosityFraction = 0.03,
+            .meanSurfaceRoughnessFraction = 0.40,
+        };
+        SignedDistanceFieldQuery openQuery{};
+        openQuery.customSignedDistanceEvaluator = &evaluateFlatGroundDistance;
+        const AcousticEnvironmentSnapshot openAcoustics = evaluateAcousticRayTracing(
+            openQuery, {0.0, 1.65, 0.0}, {1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, -1.0}, acousticConfiguration);
+
+        SignedDistanceFieldQuery cavityQuery{};
+        cavityQuery.customSignedDistanceEvaluator = &evaluateEnclosedStoneCavityDistance;
+        const AcousticEnvironmentSnapshot cavityAcoustics = evaluateAcousticRayTracing(
+            cavityQuery, {0.0, 11.0, 0.0}, {1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, -1.0}, acousticConfiguration);
+
+        ProceduralAudioSceneParameters openScene{};
+        openScene.acousticEnvironment = openAcoustics;
+        ProceduralAudioSceneParameters cavityScene{};
+        cavityScene.acousticEnvironment = cavityAcoustics;
+
+        CompositeProceduralAudioState closeState{};
+        initializeCompositeProceduralAudioState(closeState, sampleRateHertz, 401U);
+        triggerCompositeAtmosphericShockWaveEvent(closeState, AtmosphericShockWaveEvent{
+                                                                  .blastEnergyJoules = 3.5e7,
+                                                                  .propagationDistanceMeters = 80.0,
+                                                                  .channelLengthMeters = 320.0,
+                                                                  .includeSupersonicCrack = true,
+                                                                  .eventSeed = 401U,
+                                                              });
+        renderCompositeProceduralAudioBlock(closeState, openScene, closeThunderBuffer, thunderFrames);
+
+        CompositeProceduralAudioState distantState{};
+        initializeCompositeProceduralAudioState(distantState, sampleRateHertz, 402U);
+        triggerCompositeAtmosphericShockWaveEvent(distantState, AtmosphericShockWaveEvent{
+                                                                    .blastEnergyJoules = 8.0e7,
+                                                                    .propagationDistanceMeters = 1'400.0,
+                                                                    .channelLengthMeters = 900.0,
+                                                                    .includeSupersonicCrack = true,
+                                                                    .eventSeed = 402U,
+                                                                });
+        renderCompositeProceduralAudioBlock(distantState, openScene, distantThunderBuffer, thunderFrames);
+
+        // Compare identical crisp impact impulse in open plain vs enclosed cavity through Auto-RT60 Hadamard FDN.
+        std::vector<float> openImpulseBuffer(thunderFrames * audioStereoChannelCount, 0.0f);
+        CompositeProceduralAudioState openImpulseState{};
+        initializeCompositeProceduralAudioState(openImpulseState, sampleRateHertz, 403U);
+        CompositeProceduralAudioState cavityImpulseState{};
+        initializeCompositeProceduralAudioState(cavityImpulseState, sampleRateHertz, 403U);
+        const SolidImpactEvent testBlastImpulse{
+            .impactImpulseNewtonSeconds = 45.0,
+            .objectMassKilograms = 30.0,
+            .objectRadiusMeters = 0.40,
+            .densityKilogramsPerCubicMeter = 2'900.0,
+            .yieldStrengthPascals = 1.6e8,
+            .porosityFraction = 0.03,
+            .distanceMeters = 2.0,
+            .eventSeed = 403U,
+        };
+        triggerCompositeSolidImpactEvent(openImpulseState, testBlastImpulse, 1.0);
+        triggerCompositeSolidImpactEvent(cavityImpulseState, testBlastImpulse, 1.0);
+        renderCompositeProceduralAudioBlock(openImpulseState, openScene, openImpulseBuffer, thunderFrames);
+        renderCompositeProceduralAudioBlock(cavityImpulseState, cavityScene, enclosedReverbBuffer, thunderFrames);
+
+        const double openTailRootMeanSquare =
+            computeRootMeanSquareSlice(openImpulseBuffer, sampleRateHertz / 2U, sampleRateHertz);
+        const double cavityTailRootMeanSquare =
+            computeRootMeanSquareSlice(enclosedReverbBuffer, sampleRateHertz / 2U, sampleRateHertz);
+        const double reverbTailGainDecibels =
+            20.0 * std::log10(std::max(cavityTailRootMeanSquare, 1.0e-7) / std::max(openTailRootMeanSquare, 1.0e-7));
+        if (reverbTailGainDecibels < 15.0) {
+            std::fprintf(stderr,
+                         "[FAIL] ProceduralAudio Auto-RT60 cavity tail delta too small (%.2fdB open=%.5f cav=%.5f)\n",
+                         reverbTailGainDecibels, openTailRootMeanSquare, cavityTailRootMeanSquare);
+            return false;
+        }
+    }
+
+    const SignalQualityMetrics closeThunderMetrics =
+        analyzeStereoSignalQuality(closeThunderBuffer, sampleRateHertz, 0U, 4'096U);
+    const SignalQualityMetrics distantThunderMetrics =
+        analyzeStereoSignalQuality(distantThunderBuffer, sampleRateHertz, 0U, 8'192U);
+    if (!closeThunderMetrics.allFinite || !distantThunderMetrics.allFinite ||
+        distantThunderMetrics.lowBandEnergyRatio < 0.60 ||
+        !(closeThunderMetrics.spectralCentroidHertz > distantThunderMetrics.spectralCentroidHertz * 1.15)) {
+        std::fprintf(stderr,
+                     "[FAIL] ProceduralAudio thunder spectrum gate (closeCentroid=%.0fHz distCentroid=%.0fHz "
+                     "distLow=%.2f)\n",
+                     closeThunderMetrics.spectralCentroidHertz, distantThunderMetrics.spectralCentroidHertz,
+                     distantThunderMetrics.lowBandEnergyRatio);
+        return false;
+    }
+    maybeExportReferenceClip(referenceExportDirectory, "07_thunder_distant_rolling.wav", distantThunderBuffer,
+                             sampleRateHertz);
+    maybeExportReferenceClip(referenceExportDirectory, "08_impact_enclosed_cavity_reverb.wav", enclosedReverbBuffer,
+                             sampleRateHertz);
+
+    // 5. Vacuum silence law + bitwise replay determinism + RIFF/WAVE writer round-trip verification.
+    const std::size_t determinismFrames = 4'096U;
+    std::vector<float> vacuumBuffer(determinismFrames * audioStereoChannelCount, 1.0f);
+    std::vector<float> replayA(determinismFrames * audioStereoChannelCount, 0.0f);
+    std::vector<float> replayB(determinismFrames * audioStereoChannelCount, 0.0f);
+    {
+        CompositeProceduralAudioState vacuumState{};
+        initializeCompositeProceduralAudioState(vacuumState, sampleRateHertz, 501U);
+        ProceduralAudioSceneParameters vacuumParameters{};
+        vacuumParameters.atmosphericPressureScale = 0.0;
+        vacuumParameters.shelteredWindSpeedMetersPerSecond = 20.0;
+        vacuumParameters.fluidDischargeCubicMetersPerSecond = 10.0;
+        renderCompositeProceduralAudioBlock(vacuumState, vacuumParameters, vacuumBuffer, determinismFrames);
+
+        CompositeProceduralAudioState stateA{};
+        CompositeProceduralAudioState stateB{};
+        initializeCompositeProceduralAudioState(stateA, sampleRateHertz, 502U);
+        initializeCompositeProceduralAudioState(stateB, sampleRateHertz, 502U);
+        ProceduralAudioSceneParameters replayParameters{};
+        replayParameters.shelteredWindSpeedMetersPerSecond = 11.0;
+        replayParameters.fluidDischargeCubicMetersPerSecond = 2.0;
+        replayParameters.listenerGrounded = true;
+        replayParameters.groundedStrideSpeedMetersPerSecond = 4.6;
+        renderCompositeProceduralAudioBlock(stateA, replayParameters, replayA, determinismFrames);
+        renderCompositeProceduralAudioBlock(stateB, replayParameters, replayB, determinismFrames);
+    }
+    if (computeRootMeanSquareSlice(vacuumBuffer, 0U, determinismFrames) > 1.0e-6 || replayA != replayB) {
+        std::fprintf(stderr, "[FAIL] ProceduralAudio vacuum silence or bitwise determinism check failed\n");
+        return false;
+    }
+
+    const std::filesystem::path temporaryWavePath =
+        std::filesystem::temp_directory_path() / "derivean_procedural_audio_verify.wav";
+    const auto writeOutcome = writeStereoWaveformAudioFile(temporaryWavePath, replayA, sampleRateHertz);
+    if (!writeOutcome) {
+        std::fprintf(stderr, "[FAIL] ProceduralAudio WAV write failed: %s\n", writeOutcome.error().c_str());
+        return false;
+    }
+    const std::uintmax_t expectedWaveBytes = 44U + replayA.size() * sizeof(std::int16_t);
+    const std::uintmax_t actualWaveBytes = std::filesystem::file_size(temporaryWavePath);
+    std::ifstream headerVerifyStream(temporaryWavePath, std::ios::binary);
+    char headerBytes[12]{};
+    headerVerifyStream.read(headerBytes, 12);
+    headerVerifyStream.close();
+    std::error_code removeError;
+    std::filesystem::remove(temporaryWavePath, removeError);
+    if (actualWaveBytes != expectedWaveBytes || std::string(headerBytes, 4) != "RIFF" ||
+        std::string(headerBytes + 8, 4) != "WAVE") {
+        std::fprintf(stderr, "[FAIL] ProceduralAudio WAV header/size mismatch (actual=%llu expected=%llu)\n",
+                     static_cast<unsigned long long>(actualWaveBytes),
+                     static_cast<unsigned long long>(expectedWaveBytes));
+        return false;
+    }
+
+    std::printf("[procedural-audio] PASS windAtten=%.1fdB minnaert2mm=%.0fHz/4mm=%.0fHz stiff=%.0fHz/porous=%.0fHz "
+                "thunderLow=%.0f%% wavBytes=%llu\n",
+                windAttenuationDecibels, smallBubbleMetrics.peakFrequencyHertz, largeBubbleMetrics.peakFrequencyHertz,
+                stiffMetrics.spectralCentroidHertz, porousMetrics.spectralCentroidHertz,
+                distantThunderMetrics.lowBandEnergyRatio * 100.0, static_cast<unsigned long long>(actualWaveBytes));
+    return true;
+}
+
+} // namespace derivean::engine::test

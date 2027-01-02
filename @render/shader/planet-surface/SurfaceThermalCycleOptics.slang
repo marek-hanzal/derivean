@@ -28,6 +28,7 @@ GpuColumnContextCell applyDayTimeSeasonalTemperatureToColumnContext(GpuColumnCon
 float applyDayTimeThermalCycleToSurficialMantle(SparseSdfGridUniforms grid, PlanetSurfaceUniforms surfaceUniforms,
                                                 float3 hitChartPointMeters, float3 surfaceNormalChartUnit,
                                                 GpuColumnContextCell baseColumnContext,
+                                                float overheadPrecipitationExposureFraction,
                                                 inout SurficialMantleResult mantleResultInOut) {
     const float lapseRateKelvinPerMeter = max(grid.activeBrickVerticalBoundsAndLapseRate.w, 0.0);
     const float baseLocalTemperatureKelvin = max(
@@ -46,7 +47,8 @@ float applyDayTimeThermalCycleToSurficialMantle(SparseSdfGridUniforms grid, Plan
     const float instantaneousTemperatureKelvin = max(seasonalTemperatureKelvin + diurnalOffsetKelvin, 2.725);
 
     const float dryGroundGate = (1.0 - saturate(baseColumnContext.macroCoupling.x)) * nonMoltenGate;
-    const float moistureSupply = saturate(surfaceUniforms.surfaceThermalCycleCryosphere.x);
+    const float overheadShelterGate = saturate(overheadPrecipitationExposureFraction);
+    const float moistureSupply = saturate(surfaceUniforms.surfaceThermalCycleCryosphere.x) * overheadShelterGate;
     const float upwardCosine = saturate(surfaceNormalChartUnit.y);
     const float slopeTangent =
         upwardCosine > 0.08 ? (sqrt(max(1.0 - upwardCosine * upwardCosine, 0.0)) / upwardCosine) : 12.0;
@@ -76,7 +78,8 @@ float applyDayTimeThermalCycleToSurficialMantle(SparseSdfGridUniforms grid, Plan
         }
     }
 
-    const float surfaceFrostPotential = saturate(surfaceUniforms.surfaceThermalCycleCryosphere.y);
+    const float surfaceFrostPotential =
+        saturate(surfaceUniforms.surfaceThermalCycleCryosphere.y) * overheadShelterGate;
     if (surfaceFrostPotential > 1.0e-3 && dryGroundGate > 1.0e-3 && mantleResultInOut.snowIceCover < 0.85) {
         const float localFrostColdGate = 1.0 - smoothstep(269.15, 273.65, instantaneousTemperatureKelvin);
         const float upwardExposure = smoothstep(0.35, 0.85, upwardCosine);

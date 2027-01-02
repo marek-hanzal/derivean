@@ -43,6 +43,15 @@ namespace derivean::application {
                 : std::span<const engine::seismicMechanics::VolumetricPlumeInstance>{},
         .seismicCameraDisplacementChartMeters = frame.surface.seismicCameraDisplacementChartMeters,
         .liveSurfaceElapsedSeconds = frame.surface.localSurfacePhysicsElapsedSeconds,
+        .localWindAndShelterParameters =
+            {
+                static_cast<float>(
+                    scene.surfaceAudioTracking.latestOcclusion.shelteredWindVelocityChartMetersPerSecond.x),
+                static_cast<float>(
+                    scene.surfaceAudioTracking.latestOcclusion.shelteredWindVelocityChartMetersPerSecond.z),
+                static_cast<float>(scene.surfaceAudioTracking.latestOcclusion.upwindWindExposureFraction),
+                static_cast<float>(scene.surfaceAudioTracking.latestOcclusion.overheadSkyExposureFraction),
+            },
         .enableGpuHistogramAutoExposure = true,
         .enableScreenSpaceContactShadows = true,
         .temporalSuperResolution =

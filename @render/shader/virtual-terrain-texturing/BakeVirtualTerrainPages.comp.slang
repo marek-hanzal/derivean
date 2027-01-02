@@ -148,7 +148,7 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         horizonSample, erosionResult, fractureResult, 0.0, true, float4(-1.0, 0.0, 0.0, 0.0),
         macroTopographicNormalUnit, waterFlagWeight);
     const float surfaceTemperatureKelvin = applyDayTimeThermalCycleToSurficialMantle(
-        gridUniforms, surfaceUniforms, chartPointMeters, macroTopographicNormalUnit, columnContext, mantle);
+        gridUniforms, surfaceUniforms, chartPointMeters, macroTopographicNormalUnit, columnContext, 1.0, mantle);
     applyLiveMesoPhysicalMasksToMantle(mesoMasks, columnContext.surficialThicknesses.z, texelMeters, mantle);
     applyBandBVolumetricGeochemicalVeinsOptics(
         gridUniforms, chartPointMeters, warpSample.stratigraphicDepthBelowReferenceMeters, columnContext, horizonSample,
