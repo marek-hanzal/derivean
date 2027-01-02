@@ -1,4 +1,4 @@
-// Cohesive canonical graphics pipeline pre-warm catalog (325 lines): registers all shipping surface, deferred tile,
+// Cohesive canonical graphics pipeline pre-warm catalog (356 lines): registers all shipping surface, deferred tile,
 // coarse VRS, sky, fluid, shadow, horizon panorama, epipolar god rays, TSR RCAS, SDR/EDR/HDR10 filmic composite, and UI
 // PSOs.
 #include "pipeline-cache/fn/BuildCanonicalGraphicsPrewarmCatalog.hpp"
@@ -18,6 +18,8 @@
 #include "string-identifier/fn/StringIdentifierOperations.hpp"
 #include "temporal-super-resolution/fn/AcquireTemporalSuperResolutionPipelines.hpp"
 #include "thermal-globe/fn/DrawThermalGlobe.hpp"
+#include "unified-fluid/constant/UnifiedFluidConstants.hpp"
+#include "unified-fluid/fn/AcquireUnifiedFluidPipelines.hpp"
 #include "virtual-shadow-maps/fn/AcquireVirtualShadowMapPipelines.hpp"
 #include "visibility-buffer/constant/VisibilityBufferConstants.hpp"
 #include "visibility-buffer/fn/AcquireVisibilityBufferPipelines.hpp"
@@ -319,7 +321,36 @@ void appendCanonicalGraphicsPipelinePrewarmTasks(SDL_GPUTextureFormat swapchainF
                              return gpuFluid::acquireOpaqueSceneDownsamplePipeline(graphicsDevice, targetFormat) !=
                                     nullptr;
                          });
+        pushGraphicsTask(tasksOut, unifiedFluid::unifiedFluidCompositeNarrowRangePipelineKey.debugTextView(),
+                         targetFormat, 2U, [targetFormat](const device::GraphicsDevice& graphicsDevice) {
+                             return unifiedFluid::acquireUnifiedFluidCompositeNarrowRangePipeline(
+                                        graphicsDevice, targetFormat) != nullptr;
+                         });
+        pushGraphicsTask(tasksOut, unifiedFluid::unifiedFluidSubmergedCausticsPipelineKey.debugTextView(), targetFormat,
+                         2U, [targetFormat](const device::GraphicsDevice& graphicsDevice) {
+                             return unifiedFluid::acquireUnifiedFluidSubmergedCausticsPipeline(graphicsDevice,
+                                                                                               targetFormat) != nullptr;
+                         });
+        pushGraphicsTask(tasksOut, unifiedFluid::unifiedFluidUnderwaterExtinctionPipelineKey.debugTextView(),
+                         targetFormat, 2U, [targetFormat](const device::GraphicsDevice& graphicsDevice) {
+                             return unifiedFluid::acquireUnifiedFluidUnderwaterExtinctionPipeline(
+                                        graphicsDevice, targetFormat) != nullptr;
+                         });
+        pushGraphicsTask(tasksOut, unifiedFluid::unifiedFluidUnderwaterGodRaysPipelineKey.debugTextView(), targetFormat,
+                         2U, [targetFormat](const device::GraphicsDevice& graphicsDevice) {
+                             return unifiedFluid::acquireUnifiedFluidUnderwaterGodRaysPipeline(graphicsDevice,
+                                                                                               targetFormat) != nullptr;
+                         });
     });
+    pushGraphicsTask(tasksOut, unifiedFluid::unifiedFluidSplatDepthPipelineKey.debugTextView(),
+                     unifiedFluid::unifiedFluidSingleFloatFormat, 2U, [](const device::GraphicsDevice& graphicsDevice) {
+                         return unifiedFluid::acquireUnifiedFluidSplatParticleDepthPipeline(graphicsDevice) != nullptr;
+                     });
+    pushGraphicsTask(tasksOut, unifiedFluid::unifiedFluidSplatThicknessPipelineKey.debugTextView(),
+                     unifiedFluid::unifiedFluidHalfSingleFormat, 2U, [](const device::GraphicsDevice& graphicsDevice) {
+                         return unifiedFluid::acquireUnifiedFluidSplatParticleThicknessPipeline(graphicsDevice) !=
+                                nullptr;
+                     });
 }
 
 } // namespace derivean::render::pipelineCache

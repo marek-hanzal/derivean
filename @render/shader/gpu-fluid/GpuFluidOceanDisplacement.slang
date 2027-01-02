@@ -18,7 +18,7 @@ ArchetypeFluidVertexOutput buildDisplacedTranslucentFluidVertexOutput(
     float4 meltIcePresenceAndVelocity, float4 opticalAbsorptionAndCrustSkin,
     float4 oceanWaveStateAndDirectionChart, PlanetSurfaceUniforms uniforms, float skirtDropMeters = 0.0,
     float4 flowDynamicsChannels = float4(0.0, 0.0, 0.0, 0.5), float estuaryPlumeTurbidity = 0.0,
-    float terrestrialFluidFraction = 0.0
+    float terrestrialFluidFraction = 0.0, float shorelineWaveletElevationMeters = 0.0
 ) {
     const float2 baseChartMeters = chartPositionAndDepthMeters.xz;
     const float stillWaterElevationMeters = chartPositionAndDepthMeters.y;
@@ -130,6 +130,19 @@ ArchetypeFluidVertexOutput buildDisplacedTranslucentFluidVertexOutput(
             rawHorizontalLength > maximumHorizontalShiftMeters && rawHorizontalLength > 1.0e-5
                 ? (rawHorizontalShiftMeters * (maximumHorizontalShiftMeters / rawHorizontalLength))
                 : rawHorizontalShiftMeters;
+    }
+
+    // Add #724 Jeschke & Wojtan shoreline wavelet vertical elevation strictly gated by localWaveExposure so
+    // sheltered coves and sea-ice retain exact 0.0 displacement while shallow coasts exhibit smooth wave refraction.
+    const float coastalWaveletWeight =
+        saturate(localWaveHeightRatio) * iceWaveDamping * presenceWaveDamping *
+        (1.0 - smoothstep(140.0, 380.0, baseEyeDistanceMeters));
+    if (coastalWaveletWeight > 1.0e-4 && abs(shorelineWaveletElevationMeters) > 1.0e-5) {
+        const float minimumTroughMeters = -0.45 * fluidDepthMeters;
+        const float maximumCrestMeters = max(0.75 * max(effectiveWaveHeightMeters, 0.45), 0.35);
+        verticalDisplacementMeters = clamp(
+            verticalDisplacementMeters + shorelineWaveletElevationMeters * coastalWaveletWeight,
+            minimumTroughMeters, maximumCrestMeters);
     }
 
     const float2 displacedChartMeters = baseChartMeters + horizontalDisplacementChartMeters;

@@ -1,8 +1,9 @@
-// Cohesive per-tile Pass 2 translucent FluidChannel fragment entry point (259 lines): single fluid shading pass
-// combining dual-cascade JONSWAP waves, SDF-guided river advection (Vlachos 2010), obstacle wake & bend asymmetry,
-// estuary sediment plumes, 3D Snell refraction, 8-band Pope & Fry optics, aurora reflections, foam, and sea ice.
+// Cohesion note (315 lines): unified Pass 2 translucent fluid fragment shader combining dual-cascade JONSWAP waves,
+// #724 Jeschke & Wojtan shoreline wavelets, #789 Layer A Lagrangian velocity-advected flow patches, SDF-guided river
+// flow advection (Vlachos 2010), obstacle wake & bend asymmetry, estuary plumes, 3D Snell refraction, 8-band Pope & Fry
+// optics, aurora reflections, Koepke whitecap/surf foam, meniscus feathering, and marginal sea ice.
 // References: Pope & Fry (1997); Hasselmann et al. (1973); Cox & Munk (1954); Koepke (1984); Vlachos (2010);
-// Morel & Prieur (1977); Toksvig (2005); Perovich (1996); Chow (1959); Dietrich & Whiting (1989) (docs/credits.md).
+// Jeschke & Wojtan (2018, 2020); Morel & Prieur (1977); Toksvig (2005); Perovich (1996); Chow (1959) (docs/credits.md).
 #include "aurora-airglow/AuroraAirglowUniforms.slang"
 #include "gpu-fluid/GpuFluidCommon.slang"
 #include "gpu-fluid/GpuFluidTerrestrialFlow.slang"
@@ -15,6 +16,7 @@
 #include "planet-surface/SurfaceFlashlight.slang"
 #include "planet-surface/SurfaceShadingEpilogue.slang"
 #include "planet-surface/SurfaceThermalCycleFluid.slang"
+#include "unified-fluid/UnifiedFluidWaveNormalHelpers.slang"
 #include "world/OctahedralNormalEncoding.slang"
 #include "world/SurfaceWaterOptics.slang"
 #include "world/SurfaceWaterRefraction.slang"
@@ -24,10 +26,12 @@
 ConstantBuffer<PlanetSurfaceUniforms> uniforms : register(b0, space3);
 ConstantBuffer<ArchetypeTranslucentFluidPassUniforms> passUniforms : register(b1, space3);
 ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms : register(b2, space3);
+ConstantBuffer<UnifiedFluidSamplingUniforms> unifiedFluidUniforms : register(b3, space3);
 #else
 [[vk::binding(0, 3)]] ConstantBuffer<PlanetSurfaceUniforms> uniforms;
 [[vk::binding(1, 3)]] ConstantBuffer<ArchetypeTranslucentFluidPassUniforms> passUniforms;
 [[vk::binding(2, 3)]] ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms;
+[[vk::binding(3, 3)]] ConstantBuffer<UnifiedFluidSamplingUniforms> unifiedFluidUniforms;
 #endif
 
 [[vk::binding(3, 2)]] Sampler3D<half4> volumetricCloudShapeTexture : register(t3, space2) : register(s3, space2);
@@ -40,6 +44,8 @@ ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms : regi
 [[vk::binding(10, 2)]] Sampler3D<half4> aerialPerspectiveOpticalDepthTexture : register(t10, space2) : register(s10, space2);
 [[vk::binding(11, 2)]] Sampler2D<half4> atmosphereDirectTransmittanceTexture : register(t11, space2) : register(s11, space2);
 [[vk::binding(12, 2)]] Sampler2D<half4> auroraHemisphereRadianceTexture : register(t12, space2) : register(s12, space2);
+[[vk::binding(13, 2)]] Sampler2D shallowWaterFlowPatchTexture : register(t13, space2) : register(s13, space2);
+[[vk::binding(14, 2)]] Sampler2D shorelineWaveletFieldTexture : register(t14, space2) : register(s14, space2);
 
 [shader("fragment")]
 half4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
@@ -129,6 +135,54 @@ half4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
             uniforms.chartSouthWorldAndReserved.xyz, unresolvedWaveSlopeVariance, localWaveExposure);
     }
 
+    // #724 Shoreline Water Surface Wavelets: blend refracted/diffracted coastal wave slopes and depth-limited surf
+    // breaking seamlessly into shallow water while strictly honoring localWaveExposure & sea-ice damping.
+    float shorelineWaveletSurfBreaking = 0.0;
+    const float openLiquidWaveletGate = localWaveExposure * (1.0 - smoothstep(0.18, 0.88, iceCoverFraction));
+    if (openLiquidWaveletGate > 1.0e-4) {
+        float waveletDomainWeight = 0.0;
+        const float4 waveletSample = sampleShorelineWaveletField(
+            shorelineWaveletFieldTexture, unifiedFluidUniforms, chartPositionMeters, waveletDomainWeight);
+        if (waveletDomainWeight > 1.0e-4) {
+            const float2 coastalWaveletSlope = waveletSample.yz * openLiquidWaveletGate;
+            const float slopeSquared = dot(coastalWaveletSlope, coastalWaveletSlope);
+            if (slopeSquared > 1.0e-7) {
+                float3 eastTangentUnit;
+                float3 southTangentUnit;
+                buildSafeChartCurvedTangentBasis(radialUpUnit, eastTangentUnit, southTangentUnit);
+                fluidNormalUnit = normalize(
+                    fluidNormalUnit - eastTangentUnit * coastalWaveletSlope.x - southTangentUnit * coastalWaveletSlope.y);
+                unresolvedWaveSlopeVariance += min(slopeSquared * 0.35, 0.08);
+            }
+            shorelineWaveletSurfBreaking = saturate(waveletSample.w * openLiquidWaveletGate);
+        }
+    }
+
+    // #789 Layer A Lagrangian Velocity-Advected Flow Patches (zero UV stretching; active strictly when stepped).
+    float shallowWaterVorticityFoam = 0.0;
+    if (unifiedFluidUniforms.shallowWaterRingOriginsAndSpacing[0].w > 0.5 &&
+        (unifiedFluidUniforms.featureFlagsAndParticleCounters.x & unifiedFluidFlagShallowWaterActive) != 0u) {
+        float patchCoverage = 0.0;
+        const float4 flowPatchSample = sampleShallowWaterClipmapAtlas(
+            shallowWaterFlowPatchTexture, unifiedFluidUniforms, chartPositionMeters, patchCoverage);
+        const float patchMotionMagnitude = length(flowPatchSample.xy) + flowPatchSample.z;
+        if (patchCoverage > 1.0e-3 && patchMotionMagnitude > 1.0e-3) {
+            const float2 advectedPatchCoordinates = (chartPositionMeters - flowPatchSample.xy) * 1.15;
+            const float patchRippleEast = cos(advectedPatchCoordinates.x * 2.1 + advectedPatchCoordinates.y * 0.8);
+            const float patchRippleSouth = sin(advectedPatchCoordinates.x * 0.9 - advectedPatchCoordinates.y * 2.3);
+            const float rippleAmplitude =
+                saturate(flowPatchSample.z * 0.14 + length(flowPatchSample.xy) * 0.015) * 0.055 * patchCoverage *
+                (1.0 - smoothstep(0.18, 0.88, iceCoverFraction));
+            float3 eastTangentUnit;
+            float3 southTangentUnit;
+            buildSafeChartCurvedTangentBasis(radialUpUnit, eastTangentUnit, southTangentUnit);
+            fluidNormalUnit = normalize(
+                fluidNormalUnit - eastTangentUnit * (patchRippleEast * rippleAmplitude) -
+                southTangentUnit * (patchRippleSouth * rippleAmplitude));
+            shallowWaterVorticityFoam = saturate(flowPatchSample.w * patchCoverage);
+        }
+    }
+
     const float metersPerVoxelCell = 1.0 / max(float(uniforms.surfaceGrid.z), 1.0);
     const float2 flowVelocityChartMetersPerSecond = dominantWindChartUnit * flowSpeedMetersPerSecond;
     const float shorelineContactFactor = 1.0 - smoothstep(0.05, 0.65, fluidDepthHintMeters);
@@ -215,8 +269,10 @@ half4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
         (half(1.0h) - fresnelViewHalf) * underwaterHalf + fresnelViewHalf * skyReflectionHalf + directSpecularHalf,
         maximumFluidRadianceHalf));
 
+    const float combinedAerationOrSurfChannel =
+        saturate(max(crustOrAerationChannel, max(shorelineWaveletSurfBreaking, shallowWaterVorticityFoam)));
     preFogRadiance = applyUnifiedTranslucentFluidFoam(
-        preFogRadiance, fluidPresence, baseSurfaceSlopeCosine, flowSpeedMetersPerSecond, crustOrAerationChannel,
+        preFogRadiance, fluidPresence, baseSurfaceSlopeCosine, flowSpeedMetersPerSecond, combinedAerationOrSurfChannel,
         channelFlowRegimeWeight, terrestrialFluidFraction, localWaveExposure, verticalWaveDisplacementMeters,
         waveSteepnessSignal, effectiveWaveHeightMeters, resolvedDepthMeters, iceCoverFraction, uniforms.surfaceGrid.xyz,
         chartPositionMeters, metersPerVoxelCell, eyeDistanceMeters, elapsedFlowSeconds, elapsedWaveSeconds,

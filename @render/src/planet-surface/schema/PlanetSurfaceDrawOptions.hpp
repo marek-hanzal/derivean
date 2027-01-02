@@ -1,6 +1,8 @@
 #pragma once
 
 #include "filmic-post-process/schema/FilmicPostProcessParameters.hpp"
+#include "fluid-continuum/schema/FluidMaterialPropertyRow.hpp"
+#include "fluid-continuum/schema/FluidParticleImpulseInjection.hpp"
 #include "planet-surface/schema/SurfaceFlashlightMode.hpp"
 #include "seismic-mechanics/schema/VolumetricPlumeInstance.hpp"
 #include "surface-bolides/schema/DynamicSurfaceVoxelInstance.hpp"
@@ -104,6 +106,21 @@ struct PlanetSurfaceDrawOptions {
     SDL_GPUTextureFormat colorTargetFormatOverride = SDL_GPU_TEXTUREFORMAT_INVALID;
     // Optional explicit display output configuration forwarded to FilmicPostProcess::applyAndResolve.
     std::optional<device::SwapchainColorSpaceConfiguration> displayOutputOverride = std::nullopt;
+    // Enables Unified Multi-Scale GPU Fluid Pipeline (#789 Layer A 2D Shallow-Water Clipmap, Layer B 3D PBF/MLS-MPM,
+    // Layer C Truong & Yuksel Narrow-Range Surface), #724 Shoreline Water Surface Wavelets, and #730 Caustics/God-Rays.
+    bool enableUnifiedGpuFluidPipeline = true;
+    bool enableShorelineWavelets = true;
+    bool enableRefractiveWaterCaustics = true;
+    bool enableUnderwaterGodRays = true;
+    // Optional deterministic step delta override [seconds] for unified fluid simulation (< 0 derives from elapsed
+    // time).
+    float explicitUnifiedFluidStepDeltaSecondsOverride = -1.0f;
+    // Forces a clean reset of Layer A shallow-water clipmap, #724 wavelets, and Layer B 3D particle pool state.
+    bool forceResetUnifiedFluidSimulation = false;
+    // Optional uniform data-driven rheology row override for controlled fluid-regime verification.
+    std::optional<engine::fluidContinuum::FluidMaterialPropertyRow> unifiedFluidMaterialOverride{};
+    // Optional explicit physical impulse/source fluid injections (crater splash, conduit vent, waterfall source).
+    std::span<const engine::fluidContinuum::FluidParticleImpulseInjection> fluidImpulseInjections{};
 };
 
 } // namespace derivean::render::world

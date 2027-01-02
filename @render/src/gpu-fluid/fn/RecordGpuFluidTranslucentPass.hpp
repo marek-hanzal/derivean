@@ -1,3 +1,5 @@
+// Cohesion note (278 lines): single owner for encoding Pass 2 translucent GPU fluid rendering including opaque scene
+// copy preparation, unified fluid flow-patch/wavelet binding, and indirect meshlet draw submission.
 #pragma once
 
 #include "device/fn/GpuCommandCounters.hpp"
@@ -8,6 +10,7 @@
 #include "gpu-fluid/schema/GpuFluidOpaqueSceneCopyState.hpp"
 #include "gpu-fluid/schema/GpuFluidTranslucentPassInputs.hpp"
 #include "gpu-fluid/schema/GpuTranslucentFluidPassUniforms.hpp"
+#include "unified-fluid/service/UnifiedFluidPipelineRenderer.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <SDL3/SDL_rect.h>
@@ -198,6 +201,19 @@ namespace detail {
 
     SDL_BindGPUGraphicsPipeline(renderPass, pipeline);
     passInputs.oceanWaveFieldTextures->bindVertex(renderPass, 0U);
+    SDL_GPUTexture* const shallowWaterFlowPatchTexture =
+        (passInputs.unifiedFluidRenderer != nullptr &&
+         passInputs.unifiedFluidRenderer->activeShallowWaterFlowPatchTexture() != nullptr)
+            ? passInputs.unifiedFluidRenderer->activeShallowWaterFlowPatchTexture()
+            : resources.fallbackColorTexture2d;
+    SDL_GPUTexture* const shorelineWaveletFieldTexture =
+        (passInputs.unifiedFluidRenderer != nullptr &&
+         passInputs.unifiedFluidRenderer->activeShorelineWaveletFieldTexture() != nullptr)
+            ? passInputs.unifiedFluidRenderer->activeShorelineWaveletFieldTexture()
+            : resources.fallbackColorTexture2d;
+    const SDL_GPUTextureSamplerBinding unifiedFluidVertexWaveletSampler{shorelineWaveletFieldTexture,
+                                                                        linearClampSampler};
+    SDL_BindGPUVertexSamplers(renderPass, 2U, &unifiedFluidVertexWaveletSampler, 1U);
     passInputs.surfaceClipmap->bind(renderPass);
     passInputs.volumetricCloudNoise->bind(renderPass, 3U);
     passInputs.oceanWaveFieldTextures->bind(renderPass, 5U);
@@ -215,9 +231,18 @@ namespace detail {
         linearClampSampler,
     };
     SDL_BindGPUFragmentSamplers(renderPass, 12U, &auroraHemisphereBinding, 1U);
+    const std::array<SDL_GPUTextureSamplerBinding, 2U> unifiedFluidFragmentSamplers{{
+        {shallowWaterFlowPatchTexture, linearClampSampler},
+        {shorelineWaveletFieldTexture, linearClampSampler},
+    }};
+    SDL_BindGPUFragmentSamplers(renderPass, 13U, unifiedFluidFragmentSamplers.data(),
+                                static_cast<std::uint32_t>(unifiedFluidFragmentSamplers.size()));
 
     const world::AtmosphereLookupSamplingUniforms lookupUniforms =
         passInputs.atmosphereLookupTextures->samplingUniforms();
+    const unifiedFluid::UnifiedFluidSamplingUniforms unifiedFluidSamplingUniforms =
+        passInputs.unifiedFluidRenderer != nullptr ? passInputs.unifiedFluidRenderer->samplingUniforms()
+                                                   : unifiedFluid::UnifiedFluidSamplingUniforms{};
     const GpuTranslucentFluidPassUniforms passUniforms = buildTranslucentFluidPassUniforms(
         copyOpaqueScene ? passInputs.depthWidthPixels : 0U, copyOpaqueScene ? passInputs.depthHeightPixels : 0U,
         *passInputs.explorerView, passInputs.nearPlaneMeters, passInputs.farPlaneMeters,
@@ -226,10 +251,14 @@ namespace detail {
     SDL_PushGPUVertexUniformData(passInputs.commandBuffer, 0U, passInputs.surfaceUniforms,
                                  sizeof(*passInputs.surfaceUniforms));
     SDL_PushGPUVertexUniformData(passInputs.commandBuffer, 1U, &passUniforms, sizeof(passUniforms));
+    SDL_PushGPUVertexUniformData(passInputs.commandBuffer, 2U, &unifiedFluidSamplingUniforms,
+                                 sizeof(unifiedFluidSamplingUniforms));
     SDL_PushGPUFragmentUniformData(passInputs.commandBuffer, 0U, passInputs.surfaceUniforms,
                                    sizeof(*passInputs.surfaceUniforms));
     SDL_PushGPUFragmentUniformData(passInputs.commandBuffer, 1U, &passUniforms, sizeof(passUniforms));
     SDL_PushGPUFragmentUniformData(passInputs.commandBuffer, 2U, &lookupUniforms, sizeof(lookupUniforms));
+    SDL_PushGPUFragmentUniformData(passInputs.commandBuffer, 3U, &unifiedFluidSamplingUniforms,
+                                   sizeof(unifiedFluidSamplingUniforms));
 
     const std::array<SDL_GPUBuffer*, 2U> vertexBuffers{resources.visibleFluidIndicesBuffer,
                                                        resources.fluidMeshletVerticesBuffer};

@@ -1,6 +1,7 @@
-// Cohesive RAII orchestrator header (505 lines): owns all planetary surface sub-renderers (sky, aurora/airglow,
+// Cohesive RAII orchestrator header (519 lines): owns all planetary surface sub-renderers (sky, aurora/airglow,
 // horizon panorama, clipmap, Visibility Buffer, Virtual Shadow Maps, Band A Sparse SDF, PBR cache, adaptive terrain,
-// fluid, surfels, contact shadows, visibility bitmask AO, epipolar god rays, TSR/DRS, GPU-driven telemetry, and filmic
+// unified fluid, surfels, contact shadows, visibility bitmask AO, epipolar god rays, TSR/DRS, GPU-driven telemetry, and
+// filmic
 // post-processing).
 #pragma once
 
@@ -35,6 +36,7 @@
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "temporal-super-resolution/service/TemporalSuperResolutionPass.hpp"
+#include "unified-fluid/service/UnifiedFluidPipelineRenderer.hpp"
 #include "virtual-shadow-maps/service/VirtualShadowMapRenderer.hpp"
 #include "virtual-terrain-texturing/service/VirtualTerrainTexturingRenderer.hpp"
 #include "visibility-bitmask-occlusion/service/VisibilityBitmaskOcclusionRenderer.hpp"
@@ -113,6 +115,14 @@ class PlanetSurfaceRenderer {
 
     [[nodiscard]] const gpuFluid::GpuFluidRenderer& gpuFluidRenderer() const noexcept {
         return gpuFluidRenderer_;
+    }
+
+    [[nodiscard]] const unifiedFluid::UnifiedFluidPipelineRenderer& unifiedFluidRenderer() const noexcept {
+        return unifiedFluidRenderer_;
+    }
+
+    [[nodiscard]] unifiedFluid::UnifiedFluidPipelineRenderer& unifiedFluidRenderer() noexcept {
+        return unifiedFluidRenderer_;
     }
 
     [[nodiscard]] const visibilityBuffer::VisibilityBufferRenderer& visibilityBufferRenderer() const noexcept {
@@ -298,6 +308,8 @@ class PlanetSurfaceRenderer {
                                            ? virtualTerrainTexturingRenderer_.telemetry()
                                            : virtualTerrainTexturing::VirtualTerrainTexturingTelemetry{},
             .renderGraphTransientPool = transientPoolTelemetrySnapshot,
+            .unifiedFluid = surfaceResourcesInitialized_ ? unifiedFluidRenderer_.telemetry()
+                                                         : unifiedFluid::UnifiedFluidTelemetry{},
         };
     }
 
@@ -366,6 +378,7 @@ class PlanetSurfaceRenderer {
             .adaptiveTerrainBytes = adaptiveTerrainRenderer_.allocatedGpuBytes(),
             .prismaticColumnMeshletsBytes = prismaticColumnMeshletRenderer_.allocatedGpuBytes(),
             .gpuFluidBytes = gpuFluidRenderer_.allocatedGpuBytes(),
+            .unifiedFluidBytes = unifiedFluidRenderer_.allocatedGpuBytes(),
             .gpuSurfelsBytes = gpuSurfelRenderer_.allocatedGpuBytes(),
             .proceduralPbrTextureCacheBytes = proceduralPbrTextureCache_.allocatedGpuBytes(),
             .temporalSuperResolutionBytes = temporalSuperResolutionPass_.allocatedGpuBytes(),
@@ -486,6 +499,7 @@ class PlanetSurfaceRenderer {
     adaptiveTerrain::AdaptiveTerrainRenderer adaptiveTerrainRenderer_{};
     prismaticMeshlets::PrismaticColumnMeshletRenderer prismaticColumnMeshletRenderer_{};
     gpuFluid::GpuFluidRenderer gpuFluidRenderer_{};
+    unifiedFluid::UnifiedFluidPipelineRenderer unifiedFluidRenderer_{};
     gpuSurfels::GpuSurfelRenderer gpuSurfelRenderer_{};
     proceduralPbrCache::ProceduralPbrTextureCache proceduralPbrTextureCache_{};
     DynamicSurfaceVoxelRenderer dynamicVoxelRenderer_{};

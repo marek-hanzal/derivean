@@ -9,6 +9,7 @@
 #include "planet-surface/service/VolumetricPlumeRenderer.hpp"
 #include "prismatic-meshlets/service/PrismaticColumnMeshletRenderer.hpp"
 #include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
+#include "unified-fluid/service/UnifiedFluidPipelineRenderer.hpp"
 #include "visibility-buffer/fn/HierarchicalDepthPyramidHelpers.hpp"
 #include "visibility-buffer/service/VisibilityBufferRenderer.hpp"
 
@@ -97,6 +98,42 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
                 return false;
             }
             accumulatedGpuUploadMilliseconds += inputs.gpuFluidRenderer->lastSynthesisEncodeMilliseconds();
+        }
+        if (inputs.unifiedFluidRenderer != nullptr && inputs.drawOptions->enableUnifiedGpuFluidPipeline &&
+            inputs.surfaceUniforms != nullptr) {
+            const unifiedFluid::UnifiedFluidSimulationStepInputs unifiedInputs{
+                .commandBuffer = inputs.commandBuffer,
+                .explorer = inputs.explorer,
+                .explorerView = inputs.explorerView,
+                .relief = inputs.relief,
+                .surfaceUniforms = inputs.surfaceUniforms,
+                .sparseSdfGridUniforms = &gridUniforms,
+                .columnContextClipmapBuffer = columnContextBuffer,
+                .clipmapState = &sdfRenderer.columnContextClipmapState(),
+                .sparseSdfBrickAtlasTexture = sdfRenderer.brickAtlasTexture(),
+                .sparseSdfIndirectionClipmapTexture = sdfRenderer.indirectionClipmapTexture(),
+                .sparseSdfBandAActive = sdfRenderer.isActiveForCurrentFrame(),
+                .liveMesoTilePoolBindings = inputs.liveMesoTilePoolBindings,
+                .frameIdentity = frameIdentity,
+                .planetRadiusMeters = inputs.radiusMeters,
+                .liveSurfaceElapsedSeconds = inputs.drawOptions->liveSurfaceElapsedSeconds,
+                .explicitStepDeltaSecondsOverride = inputs.drawOptions->explicitUnifiedFluidStepDeltaSecondsOverride,
+                .enableShallowWaterClipmap = inputs.drawOptions->enableUnifiedGpuFluidPipeline,
+                .enableShorelineWavelets = inputs.drawOptions->enableShorelineWavelets,
+                .enableThreeDimensionalParticles = inputs.drawOptions->enableUnifiedGpuFluidPipeline,
+                .enableRefractiveCaustics = inputs.drawOptions->enableRefractiveWaterCaustics,
+                .enableUnderwaterGodRays = inputs.drawOptions->enableUnderwaterGodRays,
+                .forceResetSimulationState = inputs.drawOptions->forceResetUnifiedFluidSimulation,
+                .materialOverride = inputs.drawOptions->unifiedFluidMaterialOverride,
+                .impulseInjections = inputs.drawOptions->fluidImpulseInjections,
+            };
+            if (!inputs.unifiedFluidRenderer->stepSimulationAndWavelets(unifiedInputs)) {
+                return false;
+            }
+            const unifiedFluid::UnifiedFluidTelemetry fluidTelemetry = inputs.unifiedFluidRenderer->telemetry();
+            accumulatedGpuUploadMilliseconds += fluidTelemetry.layerAShallowWaterEncodeMilliseconds +
+                                                fluidTelemetry.shorelineWaveletsEncodeMilliseconds +
+                                                fluidTelemetry.layerBParticleSimulationEncodeMilliseconds;
         }
     }
 

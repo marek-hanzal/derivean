@@ -1,8 +1,8 @@
 // Cohesive RAII lifecycle, lazy GPU sub-renderer initialization, and frame submission coordinator for the planetary
-// surface renderer (384 lines; single owner orchestrating LiveMesoSurfaceTilePool, SparseSignedDistanceRenderer,
-// AdaptiveTerrainRenderer, AuroraAirglowRenderer, HorizonPanoramaRenderer, VirtualShadowMapRenderer, fluid, visibility,
-// contact shadows, visibility bitmask AO, epipolar god rays, Temporal Super-Resolution, GPU-driven telemetry, and
-// filmic post-process passes).
+// surface renderer (389 lines; single owner orchestrating LiveMesoSurfaceTilePool, SparseSignedDistanceRenderer,
+// AdaptiveTerrainRenderer, AuroraAirglowRenderer, HorizonPanoramaRenderer, VirtualShadowMapRenderer, unified fluid,
+// visibility, contact shadows, visibility bitmask AO, epipolar god rays, Temporal Super-Resolution, GPU-driven
+// telemetry, and filmic post-process passes).
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 
 #include "device/fn/GpuCommandCounters.hpp"
@@ -51,6 +51,7 @@ void PlanetSurfaceRenderer::releaseSurfaceResources() noexcept {
     dynamicVoxelRenderer_.release();
     proceduralPbrTextureCache_.release();
     gpuSurfelRenderer_.release();
+    unifiedFluidRenderer_.release();
     gpuFluidRenderer_.release();
     prismaticColumnMeshletRenderer_.release();
     adaptiveTerrainRenderer_.release();
@@ -137,8 +138,9 @@ bool PlanetSurfaceRenderer::ensureSurfaceResourcesInitialized() {
         !sparseSignedDistanceRenderer_.initialize(graphicsDevice) ||
         !adaptiveTerrainRenderer_.initialize(graphicsDevice) ||
         !prismaticColumnMeshletRenderer_.initialize(graphicsDevice) || !gpuFluidRenderer_.initialize(graphicsDevice) ||
-        !gpuSurfelRenderer_.initialize(graphicsDevice) || !proceduralPbrTextureCache_.initialize(graphicsDevice) ||
-        !dynamicVoxelRenderer_.initialize(graphicsDevice) || !volumetricPlumeRenderer_.initialize(graphicsDevice) ||
+        !unifiedFluidRenderer_.initialize(graphicsDevice) || !gpuSurfelRenderer_.initialize(graphicsDevice) ||
+        !proceduralPbrTextureCache_.initialize(graphicsDevice) || !dynamicVoxelRenderer_.initialize(graphicsDevice) ||
+        !volumetricPlumeRenderer_.initialize(graphicsDevice) ||
         !volumetricCloudNoise_.initialize(device_, activeWorkQueue) || !oceanWaveFieldTextures_.initialize(device_) ||
         !atmosphereLookupTextures_.initialize(graphicsDevice) || !horizonPanoramaRenderer_.initialize(graphicsDevice)) {
         releaseSurfaceResources();
@@ -233,6 +235,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .adaptiveTerrainRenderer = &adaptiveTerrainRenderer_,
         .prismaticColumnMeshletRenderer = &prismaticColumnMeshletRenderer_,
         .gpuFluidRenderer = &gpuFluidRenderer_,
+        .unifiedFluidRenderer = &unifiedFluidRenderer_,
         .gpuSurfelRenderer = &gpuSurfelRenderer_,
         .dynamicVoxelRenderer = &dynamicVoxelRenderer_,
         .volumetricPlumeRenderer = &volumetricPlumeRenderer_,
@@ -287,6 +290,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .adaptiveTerrainRenderer = &adaptiveTerrainRenderer_,
         .prismaticColumnMeshletRenderer = &prismaticColumnMeshletRenderer_,
         .gpuFluidRenderer = &gpuFluidRenderer_,
+        .unifiedFluidRenderer = &unifiedFluidRenderer_,
         .gpuSurfelRenderer = &gpuSurfelRenderer_,
         .sparseSignedDistanceRenderer = &sparseSignedDistanceRenderer_,
         .liveMesoTilePoolBindings = liveMesoBindings,
@@ -357,6 +361,7 @@ void PlanetSurfaceRenderer::finishSubmission(bool wasSubmitted) noexcept {
     adaptiveTerrainRenderer_.finishSubmission(wasSubmitted);
     prismaticColumnMeshletRenderer_.finishSubmission(wasSubmitted);
     gpuFluidRenderer_.finishSubmission(wasSubmitted);
+    unifiedFluidRenderer_.finishSubmission(wasSubmitted);
     gpuSurfelRenderer_.finishSubmission(wasSubmitted);
     proceduralPbrTextureCache_.finishSubmission(wasSubmitted);
     liveMesoSurfaceTilePool_.finishSubmission(wasSubmitted);

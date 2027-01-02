@@ -4,21 +4,26 @@
 #include "gpu-fluid/GpuFluidMeshletShared.slang"
 #include "gpu-fluid/GpuFluidOceanDisplacement.slang"
 #include "planet-surface/PlanetSurfaceUniforms.slang"
+#include "unified-fluid/UnifiedFluidWaveNormalHelpers.slang"
 
 #ifdef DERIVEAN_DXIL
 Sampler2D oceanWaveSwellFieldTexture : register(t0, space0) : register(s0, space0);
 Sampler2D oceanWaveChopFieldTexture : register(t1, space0) : register(s1, space0);
-ByteAddressBuffer visibleFluidMeshletIndices : register(t2, space0);
-ByteAddressBuffer fluidMeshletVertices : register(t3, space0);
+Sampler2D shorelineWaveletFieldTexture : register(t2, space0) : register(s2, space0);
+ByteAddressBuffer visibleFluidMeshletIndices : register(t3, space0);
+ByteAddressBuffer fluidMeshletVertices : register(t4, space0);
 ConstantBuffer<PlanetSurfaceUniforms> uniforms : register(b0, space1);
 ConstantBuffer<ArchetypeTranslucentFluidPassUniforms> passUniforms : register(b1, space1);
+ConstantBuffer<UnifiedFluidSamplingUniforms> unifiedFluidUniforms : register(b2, space1);
 #else
 [[vk::binding(0, 1)]] ConstantBuffer<PlanetSurfaceUniforms> uniforms;
 [[vk::binding(1, 1)]] ConstantBuffer<ArchetypeTranslucentFluidPassUniforms> passUniforms;
-[[vk::binding(2, 0)]] StructuredBuffer<uint> visibleFluidMeshletIndices;
-[[vk::binding(3, 0)]] StructuredBuffer<GpuFluidMeshletVertex> fluidMeshletVertices;
+[[vk::binding(2, 1)]] ConstantBuffer<UnifiedFluidSamplingUniforms> unifiedFluidUniforms;
+[[vk::binding(3, 0)]] StructuredBuffer<uint> visibleFluidMeshletIndices;
+[[vk::binding(4, 0)]] StructuredBuffer<GpuFluidMeshletVertex> fluidMeshletVertices;
 [[vk::binding(0, 0)]] Sampler2D oceanWaveSwellFieldTexture;
 [[vk::binding(1, 0)]] Sampler2D oceanWaveChopFieldTexture;
+[[vk::binding(2, 0)]] Sampler2D shorelineWaveletFieldTexture;
 #endif
 
 uint loadVisibleFluidMeshletIndex(uint slotIndex) {
@@ -65,6 +70,9 @@ ArchetypeFluidVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID,
     unpackGpuFluidMeshletVertexAttributes(vertex, chartNormalAndTemperatureKelvin, meltIcePresenceAndVelocity,
                                           opticalAbsorptionAndCrustSkin, oceanWaveStateAndDirectionChart);
     unpackGpuFluidMeshletFlowDynamics(vertex, flowDynamicsChannels, estuaryPlumeTurbidity, terrestrialFluidFraction);
+    float waveletDomainWeight = 0.0;
+    const float4 shorelineWaveletSample = sampleShorelineWaveletField(
+        shorelineWaveletFieldTexture, unifiedFluidUniforms, vertex.chartPositionAndDepthMeters.xz, waveletDomainWeight);
     return buildDisplacedTranslucentFluidVertexOutput(
         oceanWaveSwellFieldTexture,
         oceanWaveChopFieldTexture,
@@ -77,5 +85,6 @@ ArchetypeFluidVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID,
         skirtDropMeters,
         flowDynamicsChannels,
         estuaryPlumeTurbidity,
-        terrestrialFluidFraction);
+        terrestrialFluidFraction,
+        shorelineWaveletSample.x);
 }

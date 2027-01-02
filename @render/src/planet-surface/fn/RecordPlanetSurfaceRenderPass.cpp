@@ -1,8 +1,9 @@
-// Cohesive pass-recording unit (956 lines): sequences TSR/DRS frame planning, HDR target preparation, sky/atmosphere
+// Cohesive pass-recording unit (1049 lines): sequences TSR/DRS frame planning, HDR target preparation, sky/atmosphere
 // lookup & aurora/airglow updates, horizon panorama slice updates, internal-resolution visibility/Hi-Z passes, Virtual
 // Shadow Maps, contact shadows/bent normals, Visibility Bitmask AO + micro-bounce, deferred shading, sky, horizon
-// panorama composite, translucent fluid, volumetric plumes, Yusov epipolar god rays, native-resolution TSR resolve +
-// RCAS sharpening, and filmic post-processing.
+// panorama composite, submerged caustics, translucent fluid, Layer C narrow-range fluid, underwater god rays,
+// volumetric plumes, Yusov epipolar god rays, native-resolution TSR resolve + RCAS sharpening, and filmic
+// post-processing.
 #include "planet-surface/fn/RecordPlanetSurfaceRenderPass.hpp"
 
 #include "aurora-airglow/service/AuroraAirglowRenderer.hpp"
@@ -31,6 +32,7 @@
 #include "surface-chart/constant/SurfaceChartResolution.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
 #include "temporal-super-resolution/service/TemporalSuperResolutionPass.hpp"
+#include "unified-fluid/service/UnifiedFluidPipelineRenderer.hpp"
 #include "virtual-shadow-maps/service/VirtualShadowMapRenderer.hpp"
 #include "virtual-terrain-texturing/service/VirtualTerrainTexturingRenderer.hpp"
 #include "visibility-bitmask-occlusion/service/VisibilityBitmaskOcclusionRenderer.hpp"
@@ -799,6 +801,9 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
     }
 
     const bool hasVolumetricPlumes = inputs.volumetricPlumeRenderer->uploadedInstanceCount() != 0U;
+    const bool hasNarrowRangeFluidParticles = options.enableUnifiedGpuFluidPipeline &&
+                                              inputs.unifiedFluidRenderer != nullptr &&
+                                              inputs.unifiedFluidRenderer->hasActiveThreeDimensionalParticles();
     SDL_GPUColorTargetInfo colorTargetInformation{
         .texture = activeSceneColorTarget,
         .clear_color =
@@ -810,9 +815,10 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         .texture = inputs.depthTarget,
         .clear_depth = 0.0f,
         .load_op = SDL_GPU_LOADOP_CLEAR,
-        .store_op = (hasTranslucentFluid || hasVolumetricPlumes || useTemporalSuperResolution)
-                        ? SDL_GPU_STOREOP_STORE
-                        : SDL_GPU_STOREOP_DONT_CARE,
+        .store_op =
+            (hasTranslucentFluid || hasNarrowRangeFluidParticles || hasVolumetricPlumes || useTemporalSuperResolution)
+                ? SDL_GPU_STOREOP_STORE
+                : SDL_GPU_STOREOP_DONT_CARE,
     };
     SDL_GPURenderPass* renderPass =
         SDL_BeginGPURenderPass(inputs.commandBuffer, &colorTargetInformation, 1U, &depthTargetInformation);
@@ -857,6 +863,40 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
     }
     SDL_EndGPURenderPass(renderPass);
 
+    // #730 Pre-Translucent Analytic Refractive Water Caustics (Jacobian + Chromatic Dispersion):
+    // Modulates sunlit submerged VisBuffer seabeds BEFORE TranslucentFluidOpaqueCopy so BOTH above-water Snell
+    // refraction and underwater camera views inherit crisp RGB-dispersed caustic webs directly from live wave slopes.
+    const SDL_GPUTextureFormat activeSceneColorFormat =
+        useLinearHdrPipeline ? inputs.filmicPostProcess->hdrSceneFormat() : activeDestinationColorFormat;
+    if (visibilityResolved && hasTranslucentFluid && !options.clayGeometryMode &&
+        options.enableUnifiedGpuFluidPipeline && options.enableRefractiveWaterCaustics &&
+        inputs.unifiedFluidRenderer != nullptr && inputs.sparseSignedDistanceRenderer != nullptr &&
+        inputs.visibilityBufferRenderer != nullptr) {
+        const unifiedFluid::UnifiedFluidSubmergedCausticsPassInputs causticsInputs{
+            .commandBuffer = inputs.commandBuffer,
+            .activeSceneColorTarget = activeSceneColorTarget,
+            .colorTargetFormat = activeSceneColorFormat,
+            .visibilityDepthBuffer = inputs.visibilityBufferRenderer->visibilityDepthBuffer(),
+            .resolvedSurfaceBuffer = inputs.visibilityBufferRenderer->resources().resolvedSurfaceBuffer,
+            .columnContextClipmapBuffer = inputs.sparseSignedDistanceRenderer->columnContextClipmapBuffer(),
+            .sparseSdfGridUniforms = &inputs.sparseSignedDistanceRenderer->activeGridUniforms(),
+            .oceanWaveFieldTextures = inputs.oceanWaveFieldTextures,
+            .surfaceClipmap = inputs.surfaceClipmap,
+            .cameraFrameUniforms = &cameraFrameUniforms,
+            .surfaceUniforms = &surfaceUniforms,
+            .backingWidthPixels = resolvedDepthWidthPixels,
+            .backingHeightPixels = resolvedDepthHeightPixels,
+            .nearPlaneMeters = planetSurfaceCameraNearPlaneMeters,
+            .farPlaneMeters = farPlaneMeters,
+            .useLinearHdrPipeline = useLinearHdrPipeline,
+            .activeSceneViewport = activeSceneViewport,
+        };
+        if (!inputs.unifiedFluidRenderer->recordSubmergedCausticsPass(
+                causticsInputs, inputs.sparseSignedDistanceRenderer->gridStateStorageBuffer())) {
+            return false;
+        }
+    }
+
     // Wave 7 (AsyncCompute overlapped directly behind DeferredSurfaceShadingAndSkyComposite):
     // Merged EpipolarGodRaysRaymarch + CullTranslucentFluidAgainstHiZ, followed by EpipolarGodRaysInterpolate.
     if (asyncComputeOverlapEnabled) {
@@ -869,14 +909,14 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         }
     }
 
-    const bool preservePostTranslucentDepth = hasVolumetricPlumes || useTemporalSuperResolution;
+    const bool preservePostTranslucentDepth =
+        hasNarrowRangeFluidParticles || hasVolumetricPlumes || useTemporalSuperResolution;
     surfaceUniforms.regionalGeometry.z = preservePostTranslucentDepth ? 1U : 0U;
     if (hasTranslucentFluid &&
         !inputs.gpuFluidRenderer->drawTranslucentFluidPass(gpuFluid::GpuFluidTranslucentPassInputs{
             .commandBuffer = inputs.commandBuffer,
             .colorTarget = activeSceneColorTarget,
-            .colorTargetFormat =
-                useLinearHdrPipeline ? inputs.filmicPostProcess->hdrSceneFormat() : activeDestinationColorFormat,
+            .colorTargetFormat = activeSceneColorFormat,
             .depthTarget = inputs.depthTarget,
             .depthWidthPixels = resolvedDepthWidthPixels,
             .depthHeightPixels = resolvedDepthHeightPixels,
@@ -884,6 +924,7 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
             .volumetricCloudNoise = inputs.volumetricCloudNoise,
             .oceanWaveFieldTextures = inputs.oceanWaveFieldTextures,
             .atmosphereLookupTextures = inputs.atmosphereLookupTextures,
+            .unifiedFluidRenderer = options.enableUnifiedGpuFluidPipeline ? inputs.unifiedFluidRenderer : nullptr,
             .surfaceUniforms = &surfaceUniforms,
             .explorerView = &preparedFrame.explorerView,
             .staticMeshletIndexBuffer = inputs.adaptiveTerrainRenderer->staticPatchIndexBuffer(),
@@ -896,6 +937,58 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
             .auroraHemisphereRadianceTexture = inputs.auroraAirglowRenderer != nullptr
                                                    ? inputs.auroraAirglowRenderer->hemisphereRadianceTextureOrFallback()
                                                    : nullptr,
+        })) {
+        return false;
+    }
+
+    // #789 Layer C: Local 3D PBF/MLS-MPM Narrow-Range Bilateral Depth Filter & Seamless Surface Composite
+    // (Truong & Yuksel 2018; strictly 0.00 ms when no 3D fluid particles are active).
+    if (hasNarrowRangeFluidParticles && !options.clayGeometryMode &&
+        !inputs.unifiedFluidRenderer->recordNarrowRangeSurfacePasses(unifiedFluid::UnifiedFluidNarrowRangePassInputs{
+            .commandBuffer = inputs.commandBuffer,
+            .activeSceneColorTarget = activeSceneColorTarget,
+            .colorTargetFormat = activeSceneColorFormat,
+            .sceneDepthTarget = inputs.depthTarget,
+            .visibilityDepthBuffer = inputs.visibilityBufferRenderer != nullptr
+                                         ? inputs.visibilityBufferRenderer->visibilityDepthBuffer()
+                                         : nullptr,
+            .opaqueSceneColorCopyTexture = hasTranslucentFluid ? transientHandles.fluidOpaqueColorCopyTexture : nullptr,
+            .atmosphereLookupTextures = inputs.atmosphereLookupTextures,
+            .surfaceClipmap = inputs.surfaceClipmap,
+            .cameraFrameUniforms = &cameraFrameUniforms,
+            .surfaceUniforms = &surfaceUniforms,
+            .verticalFieldOfViewRadians = preparedFrame.verticalFieldOfViewRadians,
+            .aspectRatio = preparedFrame.aspectRatio,
+            .backingWidthPixels = resolvedDepthWidthPixels,
+            .backingHeightPixels = resolvedDepthHeightPixels,
+            .nearPlaneMeters = planetSurfaceCameraNearPlaneMeters,
+            .farPlaneMeters = farPlaneMeters,
+            .useLinearHdrPipeline = useLinearHdrPipeline,
+            .activeSceneViewport = activeSceneViewport,
+        })) {
+        return false;
+    }
+
+    // #730 Post-Translucent Underwater Beer-Lambert Spectral Extinction & 16-Step Volumetric Underwater God-Rays
+    // (activates strictly when observer eye is genuinely submerged below authoritative fluid surface).
+    if (visibilityResolved && !options.clayGeometryMode && options.enableUnifiedGpuFluidPipeline &&
+        options.enableUnderwaterGodRays && inputs.unifiedFluidRenderer != nullptr &&
+        inputs.unifiedFluidRenderer->isCameraSubmergedUnderwater() && inputs.visibilityBufferRenderer != nullptr &&
+        !inputs.unifiedFluidRenderer->recordUnderwaterGodRaysPass(unifiedFluid::UnifiedFluidUnderwaterGodRaysPassInputs{
+            .commandBuffer = inputs.commandBuffer,
+            .activeSceneColorTarget = activeSceneColorTarget,
+            .colorTargetFormat = activeSceneColorFormat,
+            .visibilityDepthBuffer = inputs.visibilityBufferRenderer->visibilityDepthBuffer(),
+            .oceanWaveFieldTextures = inputs.oceanWaveFieldTextures,
+            .surfaceClipmap = inputs.surfaceClipmap,
+            .cameraFrameUniforms = &cameraFrameUniforms,
+            .surfaceUniforms = &surfaceUniforms,
+            .backingWidthPixels = resolvedDepthWidthPixels,
+            .backingHeightPixels = resolvedDepthHeightPixels,
+            .nearPlaneMeters = planetSurfaceCameraNearPlaneMeters,
+            .farPlaneMeters = farPlaneMeters,
+            .useLinearHdrPipeline = useLinearHdrPipeline,
+            .activeSceneViewport = activeSceneViewport,
         })) {
         return false;
     }

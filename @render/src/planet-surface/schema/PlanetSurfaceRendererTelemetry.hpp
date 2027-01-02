@@ -2,6 +2,7 @@
 
 #include "render-graph/schema/TransientPoolTelemetry.hpp"
 #include "temporal-super-resolution/schema/TemporalSuperResolutionTelemetry.hpp"
+#include "unified-fluid/schema/UnifiedFluidTelemetry.hpp"
 #include "virtual-terrain-texturing/schema/VirtualTerrainTexturingTelemetry.hpp"
 
 #include <cstdint>
@@ -41,6 +42,7 @@ struct PlanetSurfaceRendererTelemetry {
     temporalSuperResolution::TemporalSuperResolutionTelemetry temporalSuperResolution{};
     virtualTerrainTexturing::VirtualTerrainTexturingTelemetry virtualTerrainTexturing{};
     renderGraph::TransientPoolTelemetry renderGraphTransientPool{};
+    unifiedFluid::UnifiedFluidTelemetry unifiedFluid{};
 };
 
 } // namespace derivean::render::world

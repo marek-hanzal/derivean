@@ -11,7 +11,12 @@
 #include <SDL3/SDL_rect.h>
 #include <cstdint>
 
-namespace derivean::render::gpuFluid {
+namespace derivean::render {
+namespace unifiedFluid {
+class UnifiedFluidPipelineRenderer;
+} // namespace unifiedFluid
+
+namespace gpuFluid {
 
 struct GpuFluidTranslucentPassInputs {
     SDL_GPUCommandBuffer* commandBuffer = nullptr;
@@ -24,6 +29,7 @@ struct GpuFluidTranslucentPassInputs {
     const world::VolumetricCloudNoiseTextures* volumetricCloudNoise = nullptr;
     const world::OceanWaveFieldTextures* oceanWaveFieldTextures = nullptr;
     const world::AtmosphereLookupTextures* atmosphereLookupTextures = nullptr;
+    const unifiedFluid::UnifiedFluidPipelineRenderer* unifiedFluidRenderer = nullptr;
     const world::PlanetSurfaceUniforms* surfaceUniforms = nullptr;
     const engine::surfaceExplorer::SurfaceExplorerView* explorerView = nullptr;
     SDL_GPUBuffer* staticMeshletIndexBuffer = nullptr;
@@ -39,4 +45,5 @@ struct GpuFluidTranslucentPassInputs {
     SDL_GPUTexture* auroraHemisphereRadianceTexture = nullptr;
 };
 
-} // namespace derivean::render::gpuFluid
+} // namespace gpuFluid
+} // namespace derivean::render

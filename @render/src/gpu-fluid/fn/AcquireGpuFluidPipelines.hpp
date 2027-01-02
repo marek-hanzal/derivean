@@ -35,15 +35,15 @@ struct GpuFluidPipelineSet {
     constexpr device::ShaderLoadSpecification vertexSpecification{
         .resourcePath = "shader/gpu-fluid/GpuTranslucentFluid.vert",
         .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
-        .samplerCount = 2U,
+        .samplerCount = 3U,
         .storageBufferCount = 2U,
-        .uniformBufferCount = 2U,
+        .uniformBufferCount = 3U,
     };
     constexpr device::ShaderLoadSpecification fragmentSpecification{
         .resourcePath = "shader/gpu-fluid/GpuTranslucentFluid.frag",
         .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
-        .samplerCount = 13U,
-        .uniformBufferCount = 3U,
+        .samplerCount = 15U,
+        .uniformBufferCount = 4U,
     };
     return world::acquireSurfaceDepthGraphicsPipeline(graphicsDevice, "gpu-fluid-translucent", resolvedFormat,
                                                       vertexSpecification, fragmentSpecification, true,

@@ -21,6 +21,10 @@ namespace gpuFluid {
 class GpuFluidRenderer;
 }
 
+namespace unifiedFluid {
+class UnifiedFluidPipelineRenderer;
+}
+
 namespace gpuSurfels {
 class GpuSurfelRenderer;
 }
@@ -58,6 +62,7 @@ struct PlanetSurfaceUploadInputs {
     adaptiveTerrain::AdaptiveTerrainRenderer* adaptiveTerrainRenderer = nullptr;
     prismaticMeshlets::PrismaticColumnMeshletRenderer* prismaticColumnMeshletRenderer = nullptr;
     gpuFluid::GpuFluidRenderer* gpuFluidRenderer = nullptr;
+    unifiedFluid::UnifiedFluidPipelineRenderer* unifiedFluidRenderer = nullptr;
     gpuSurfels::GpuSurfelRenderer* gpuSurfelRenderer = nullptr;
     DynamicSurfaceVoxelRenderer* dynamicVoxelRenderer = nullptr;
     VolumetricPlumeRenderer* volumetricPlumeRenderer = nullptr;

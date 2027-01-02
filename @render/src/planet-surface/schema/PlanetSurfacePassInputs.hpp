@@ -33,6 +33,10 @@ namespace gpuFluid {
 class GpuFluidRenderer;
 }
 
+namespace unifiedFluid {
+class UnifiedFluidPipelineRenderer;
+}
+
 namespace adaptiveTerrain {
 class AdaptiveTerrainRenderer;
 }
@@ -120,6 +124,7 @@ struct PlanetSurfacePassInputs {
     adaptiveTerrain::AdaptiveTerrainRenderer* adaptiveTerrainRenderer = nullptr;
     prismaticMeshlets::PrismaticColumnMeshletRenderer* prismaticColumnMeshletRenderer = nullptr;
     gpuFluid::GpuFluidRenderer* gpuFluidRenderer = nullptr;
+    unifiedFluid::UnifiedFluidPipelineRenderer* unifiedFluidRenderer = nullptr;
     gpuSurfels::GpuSurfelRenderer* gpuSurfelRenderer = nullptr;
     sparseSdf::SparseSignedDistanceRenderer* sparseSignedDistanceRenderer = nullptr;
     terrain::meso_evolution::LiveMesoSurfaceTilePoolBindings liveMesoTilePoolBindings{};

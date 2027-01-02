@@ -1,4 +1,4 @@
-// Cohesive Band A GPU Sparse SDF resource allocation and pipeline acquisition helpers (325 lines): owns 3D brick
+// Cohesive Band A GPU Sparse SDF resource allocation and pipeline acquisition helpers (327 lines): owns 3D brick
 // atlas, 4-ring indirection clipmap, cone pretrace texture, and compute pipelines.
 #pragma once
 
@@ -228,7 +228,9 @@ inline void releaseSparseSdfGpuResources(SDL_GPUDevice* device, SparseSdfGpuReso
         return SDL_CreateGPUBuffer(device, &bufferDescription);
     };
     bundle.columnContextClipmapBuffer =
-        makeBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE, clipmapBytes);
+        makeBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE |
+                       SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
+                   clipmapBytes);
     bundle.stackRecipesBuffer = makeBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, recipesBytes);
     bundle.stratigraphyRecordsBuffer = makeBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, stratigraphyBytes);
     bundle.gridStateStorageBuffer = makeBuffer(SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, gridStateBytes);

@@ -13,6 +13,7 @@ struct PlanetSurfaceGpuMemoryBreakdown {
     std::size_t gpuTerrainMeshletsBytes = 0U;
     std::size_t prismaticColumnMeshletsBytes = 0U;
     std::size_t gpuFluidBytes = 0U;
+    std::size_t unifiedFluidBytes = 0U;
     std::size_t gpuSurfelsBytes = 0U;
     std::size_t proceduralPbrTextureCacheBytes = 0U;
     std::size_t temporalSuperResolutionBytes = 0U;
@@ -35,9 +36,9 @@ struct PlanetSurfaceGpuMemoryBreakdown {
 
     [[nodiscard]] constexpr std::size_t totalBytes() const noexcept {
         return visibilityBufferBytes + sparseSignedDistanceBytes + liveMesoSurfaceTilePoolBytes + adaptiveTerrainBytes +
-               gpuTerrainMeshletsBytes + prismaticColumnMeshletsBytes + gpuFluidBytes + gpuSurfelsBytes +
-               proceduralPbrTextureCacheBytes + temporalSuperResolutionBytes + filmicPostProcessBytes +
-               contactShadowsBytes + visibilityBitmaskOcclusionBytes + radianceCascadesBytes +
+               gpuTerrainMeshletsBytes + prismaticColumnMeshletsBytes + gpuFluidBytes + unifiedFluidBytes +
+               gpuSurfelsBytes + proceduralPbrTextureCacheBytes + temporalSuperResolutionBytes +
+               filmicPostProcessBytes + contactShadowsBytes + visibilityBitmaskOcclusionBytes + radianceCascadesBytes +
                surfaceLightingClipmapBytes + planetSurfaceSkyBytes + auroraAirglowBytes + horizonPanoramaBytes +
                atmosphereLookupBytes + volumetricCloudNoiseBytes + oceanWaveFieldBytes + dynamicSurfaceVoxelsBytes +
                virtualShadowMapsBytes + virtualTerrainTexturingBytes + epipolarGodRaysBytes +
