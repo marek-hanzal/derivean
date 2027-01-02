@@ -1,10 +1,10 @@
 #include "surface-flow-patch/service/SurfaceFlowTileCatchUpWorker.hpp"
 
+#include "concurrency/fn/WorkloadQualityOfServiceRouting.hpp"
 #include "surface-flow-patch/fn/AsynchronousSurfaceFlowTileCatchUp.hpp"
 #include "surface-flow-patch/fn/EvaluateLocalFlowAttachmentPolicy.hpp"
 #include "surface-flow-patch/fn/EvaluateProactiveSurfaceFlowPrefetch.hpp"
 #include "surface-flow-patch/fn/PreparedSurfaceFlowDomainMetrics.hpp"
-#include "threading/fn/ApplyThreadQualityOfService.hpp"
 #include "worker-pool/service/SharedUtilityWorkQueue.hpp"
 
 #include <algorithm>
@@ -52,7 +52,8 @@ void SurfaceFlowTileCatchUpWorker::requestPreparedDomainTopUp(const WorldSurface
 }
 
 void SurfaceFlowTileCatchUpWorker::runWorkerLoop(std::stop_token threadStopToken) {
-    core::threading::applyCurrentThreadQualityOfService(core::threading::ThreadQualityOfService::Utility);
+    concurrency::applyWorkloadQualityOfService(
+        concurrency::WorkloadQualityOfServiceClass::BackgroundStreamingPreparation);
     PersistentSurfaceFlowStore keepWarmScratchStore{};
 
     const auto shouldKeepWarmLocked = [&]() noexcept {

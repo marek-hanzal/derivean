@@ -1,5 +1,6 @@
 #pragma once
 
+#include "concurrency/constant/ConcurrencyConstants.hpp"
 #include "planet-run/schema/Snapshot.hpp"
 #include "surface-flow-patch/schema/ArchivedSurfaceFlowDomainBundle.hpp"
 #include "surface-flow-patch/schema/PreparedSurfaceFlowDomain.hpp"
@@ -28,7 +29,7 @@ struct CompletedSurfaceFlowDomainCatchUp {
 // Owns a dedicated background thread that builds, catches up, and keeps proactively prefetched canonical coupled
 // surface-flow domains warm privately without ever blocking the main UI thread or sharing mutable state with
 // PersistentSurfaceFlowStore.
-class SurfaceFlowTileCatchUpWorker final {
+class alignas(concurrency::cacheLineAlignmentBytes) SurfaceFlowTileCatchUpWorker final {
   public:
     SurfaceFlowTileCatchUpWorker();
     ~SurfaceFlowTileCatchUpWorker();
@@ -94,7 +95,7 @@ class SurfaceFlowTileCatchUpWorker final {
     void refreshAtomicsLocked() noexcept;
     void runWorkerLoop(std::stop_token threadStopToken);
 
-    mutable std::mutex mutex_;
+    alignas(concurrency::cacheLineAlignmentBytes) mutable std::mutex mutex_;
     std::condition_variable wakeCondition_;
     bool shuttingDown_ = false;
     std::optional<PendingCatchUpRequest> pendingRequest_;
@@ -103,9 +104,13 @@ class SurfaceFlowTileCatchUpWorker final {
     bool activeSpeculativePrefetch_ = false;
     std::optional<CompletedSurfaceFlowDomainCatchUp> completedResult_;
     std::stop_source activeJobStopSource_{};
-    std::atomic<std::uint64_t> activeGeneration_{0U};
+
+    // Main-thread-written clock and generation atomics isolated on their own 128-byte Apple Silicon cache line.
+    alignas(concurrency::cacheLineAlignmentBytes) std::atomic<std::uint64_t> activeGeneration_{0U};
     std::atomic<double> latestRequestedSessionSeconds_{0.0};
-    std::atomic<bool> hasActiveNonSpeculativeWork_{false};
+
+    // Worker-published readiness and elapsed-time atomics isolated on their own 128-byte Apple Silicon cache line.
+    alignas(concurrency::cacheLineAlignmentBytes) std::atomic<bool> hasActiveNonSpeculativeWork_{false};
     std::atomic<bool> hasInFlightWork_{false};
     std::atomic<bool> hasCompletedResult_{false};
     std::atomic<bool> completedResultIsSpeculative_{false};

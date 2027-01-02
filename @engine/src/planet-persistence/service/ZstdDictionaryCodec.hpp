@@ -1,5 +1,6 @@
 #pragma once
 
+#include "concurrency/constant/ConcurrencyConstants.hpp"
 #include "planet-persistence/constant/PlanetArchiveConstants.hpp"
 
 #include <array>
@@ -51,7 +52,7 @@ class ZstdBorrowedDecompressionDictionary final {
 
 // Thread-safe RAII owner of a trained Zstandard dictionary plus cached compiled `ZSTD_CDict` (per compression level)
 // and `ZSTD_DDict` tables for zero-overhead parallel chunk compression and decompression across `core::WorkQueue`.
-class ZstdDictionaryCodec final {
+class alignas(concurrency::cacheLineAlignmentBytes) ZstdDictionaryCodec final {
   public:
     ~ZstdDictionaryCodec() noexcept;
 
@@ -106,9 +107,12 @@ class ZstdDictionaryCodec final {
     std::uint64_t dictionaryChecksum_ = 0U;
     ZSTD_DDict_s* decompressionDictionary_ = nullptr;
 
-    mutable std::mutex compressionDictionaryMutex_{};
+    // Lock-free published CDict table isolated from compressionDictionaryMutex_ on its own 128-byte cache line.
+    alignas(concurrency::cacheLineAlignmentBytes) mutable std::array<
+        std::atomic<const ZSTD_CDict_s*>, compressionLevelSlotCount> publishedCompressionDictionaries_{};
+
+    alignas(concurrency::cacheLineAlignmentBytes) mutable std::mutex compressionDictionaryMutex_{};
     mutable std::array<ZSTD_CDict_s*, compressionLevelSlotCount> ownedCompressionDictionaries_{};
-    mutable std::array<std::atomic<const ZSTD_CDict_s*>, compressionLevelSlotCount> publishedCompressionDictionaries_{};
 };
 
 } // namespace derivean::engine::planetPersistence

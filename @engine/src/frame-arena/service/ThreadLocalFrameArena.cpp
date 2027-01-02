@@ -12,7 +12,7 @@ namespace {
 
 thread_local LinearBumpArena* initializedCurrentThreadFrameArena = nullptr;
 
-struct ThreadArenaRegistry {
+struct alignas(frameArenaCacheLineAlignmentBytes) ThreadArenaRegistry {
     std::mutex registryMutex;
     std::vector<const LinearBumpArena*> arenas;
 

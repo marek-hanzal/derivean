@@ -1,8 +1,12 @@
 #pragma once
 
+#include "concurrency/constant/ConcurrencyConstants.hpp"
+
 namespace derivean::engine::surfaceFlowPatch {
 
-struct StripThermalLedgerAccumulators {
+// 128-byte Apple Silicon cache-line-aligned per-strip ledger accumulator eliminating cross-core false sharing
+// across parallel WorkQueue::runBatch strips.
+struct alignas(concurrency::cacheLineAlignmentBytes) StripThermalLedgerAccumulators {
     double finalMobileVolumeCubicMeters = 0.0;
     double finalTotalVolumeCubicMeters = 0.0;
     double outerBoundaryVolumeCubicMeters = 0.0;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "concurrency/constant/ConcurrencyConstants.hpp"
 #include "slot-map/schema/LeastRecentlyUsedSlotMap.hpp"
 #include "stratified-continuum/constant/StratifiedContinuumConstants.hpp"
 #include "stratified-continuum/fn/CompileRegionalStratifiedMatterVolume.hpp"
@@ -29,7 +30,7 @@ namespace derivean::engine::stratifiedContinuum {
 // Thread-safe bounded LRU cache owning compiled and mutable planet-anchored StratifiedMatterVolume tiles,
 // backed by a bounded compact mutated-tile archive so resident memory stays strictly capped while preserving
 // live-mutated RLE spans and physical catch-up timestamps across distant exploration.
-class StratifiedMatterVolumeTileCache final {
+class alignas(concurrency::cacheLineAlignmentBytes) StratifiedMatterVolumeTileCache final {
   public:
     struct ResidentStratifiedTileTag {};
 
@@ -148,7 +149,7 @@ class StratifiedMatterVolumeTileCache final {
     std::size_t maximumResidentTiles_ = 32U;
     double defaultTileEdgeMeters_ = 128.0;
     std::size_t maximumArchivedMutatedTiles_ = defaultMaximumArchivedMutatedTiles;
-    mutable std::mutex mutex_;
+    alignas(concurrency::cacheLineAlignmentBytes) mutable std::mutex mutex_;
     slotMap::LeastRecentlyUsedSlotMap<CacheSlot, ResidentStratifiedTileTag> residentSlots_{};
     std::unordered_map<StratifiedMatterVolumeTileKey, ResidentTileHandle, StratifiedMatterVolumeTileKeyHash>
         indexMap_{};
@@ -157,7 +158,9 @@ class StratifiedMatterVolumeTileCache final {
     std::unordered_map<StratifiedMatterVolumeTileKey, ArchivedTileHandle, StratifiedMatterVolumeTileKeyHash>
         archivedMutatedMap_{};
     StratifiedMutationFootprintHistory mutationFootprintHistory_{};
-    std::atomic<std::uint64_t> mutationRevision_{0U};
+
+    // Lock-free reader-polled aggregate summaries isolated from mutex_ traffic on a dedicated 128-byte cache line.
+    alignas(concurrency::cacheLineAlignmentBytes) std::atomic<std::uint64_t> mutationRevision_{0U};
     std::atomic<bool> hasActiveTile_{false};
     std::atomic<double> maximumElevationMeters_{-1.0e9};
 };

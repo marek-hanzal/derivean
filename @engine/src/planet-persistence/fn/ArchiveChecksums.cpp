@@ -1,5 +1,6 @@
 #include "planet-persistence/fn/ArchiveChecksums.hpp"
 
+#include "concurrency/schema/CacheLineAlignedSlot.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 #include <algorithm>
 #include <array>
@@ -117,7 +118,7 @@ std::uint64_t computeArchiveChecksum(std::span<const std::uint8_t> bytes, core::
     const std::size_t sliceCount = std::min<std::size_t>(workQueue->threadCount(), 8U);
     const std::size_t baseSliceBytes = bytes.size() / sliceCount;
     const std::size_t remainderBytes = bytes.size() % sliceCount;
-    std::array<std::uint32_t, 8> sliceChecksums{};
+    std::array<concurrency::CacheLineAlignedSlot<std::uint32_t>, 8> sliceChecksums{};
     std::array<std::size_t, 8> sliceOffsets{};
     std::array<std::size_t, 8> sliceLengths{};
     std::size_t cursor = 0U;
@@ -128,12 +129,12 @@ std::uint64_t computeArchiveChecksum(std::span<const std::uint8_t> bytes, core::
         cursor += length;
     }
     workQueue->runBatch(sliceCount, [&](std::size_t sliceIndex) noexcept {
-        sliceChecksums[sliceIndex] =
+        sliceChecksums[sliceIndex].value =
             computeCrc32Slice(bytes.subspan(sliceOffsets[sliceIndex], sliceLengths[sliceIndex]));
     });
-    std::uint32_t combined = sliceChecksums[0];
+    std::uint32_t combined = sliceChecksums[0].value;
     for (std::size_t sliceIndex = 1U; sliceIndex < sliceCount; ++sliceIndex) {
-        combined = combineCrc32Values(combined, sliceChecksums[sliceIndex], sliceLengths[sliceIndex]);
+        combined = combineCrc32Values(combined, sliceChecksums[sliceIndex].value, sliceLengths[sliceIndex]);
     }
     return static_cast<std::uint64_t>(combined);
 }

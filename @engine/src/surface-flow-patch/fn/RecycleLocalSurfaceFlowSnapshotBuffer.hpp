@@ -1,32 +1,24 @@
 #pragma once
 
+#include "concurrency/service/BoundedLockFreeObjectPool.hpp"
 #include "surface-relief/schema/LocalSurfaceFlowSnapshot.hpp"
 
 #include <cstddef>
 #include <memory>
-#include <mutex>
-#include <utility>
-#include <vector>
 
 namespace derivean::engine::surfaceFlowPatch::detail {
 
 inline constexpr std::size_t maximumRecycledSnapshotBuffers = 8U;
 
-// Bounded mutex-protected freelist of LocalSurfaceFlowSnapshot allocations so live 30-60 Hz wave ticks reuse
-// pre-allocated cell arrays after the previous frame's shared_ptr releases instead of churning ~784 KB/tick.
+// Bounded lock-free MPSC freelist of LocalSurfaceFlowSnapshot allocations so live 30-60 Hz wave ticks reuse
+// pre-allocated cell arrays after the previous frame's shared_ptr releases from any thread without mutex contention
+// or ~784 KB/tick allocation churn.
 struct RecycledLocalSurfaceFlowSnapshotPool {
-    std::mutex poolMutex;
-    std::vector<std::unique_ptr<surfaceExplorer::LocalSurfaceFlowSnapshot>> availableSnapshots;
-
-    RecycledLocalSurfaceFlowSnapshotPool() {
-        availableSnapshots.reserve(maximumRecycledSnapshotBuffers);
-    }
+    concurrency::BoundedLockFreeObjectPool<surfaceExplorer::LocalSurfaceFlowSnapshot> availableSnapshots{
+        maximumRecycledSnapshotBuffers};
 
     [[nodiscard]] std::unique_ptr<surfaceExplorer::LocalSurfaceFlowSnapshot> acquire() {
-        const std::scoped_lock lock(poolMutex);
-        if (!availableSnapshots.empty()) {
-            auto recycled = std::move(availableSnapshots.back());
-            availableSnapshots.pop_back();
+        if (auto recycled = availableSnapshots.tryAcquire()) {
             return recycled;
         }
         return std::make_unique<surfaceExplorer::LocalSurfaceFlowSnapshot>();
@@ -36,16 +28,7 @@ struct RecycledLocalSurfaceFlowSnapshotPool {
         if (pointer == nullptr) {
             return;
         }
-        std::unique_ptr<surfaceExplorer::LocalSurfaceFlowSnapshot> owned(pointer);
-        try {
-            const std::scoped_lock lock(poolMutex);
-            if (availableSnapshots.size() < maximumRecycledSnapshotBuffers &&
-                availableSnapshots.size() < availableSnapshots.capacity()) {
-                availableSnapshots.push_back(std::move(owned));
-            }
-        } catch (...) {
-            owned.reset();
-        }
+        availableSnapshots.release(std::unique_ptr<surfaceExplorer::LocalSurfaceFlowSnapshot>(pointer));
     }
 };
 

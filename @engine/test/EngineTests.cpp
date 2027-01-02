@@ -1,6 +1,7 @@
 #include "TerrainArchetypeTests.hpp"
 #include "brittle-discontinuity/BrittleDiscontinuityTests.hpp"
 #include "camera/CameraEngineTests.hpp"
+#include "concurrency/ConcurrencyTests.hpp"
 #include "fast-mathematics/FastMathematicsTests.hpp"
 #include "frame-arena/FrameArenaTests.hpp"
 #include "jolt/AsyncCollisionMeshReadbackTests.hpp"
@@ -65,6 +66,7 @@ int main(int argumentCount, char** argumentValues) try {
                                      derivean::engine::test::checkLocalSignedDistanceCollisionAndRockMeshes())) &&
         (!runAsyncCollisionMesh || derivean::engine::test::checkAsyncCollisionMeshReadbackPipeline());
     const bool queue = !shouldRunSuite("queue") || derivean::engine::test::checkWorkQueue();
+    const bool concurrencySuite = !shouldRunSuite("concurrency") || derivean::engine::test::checkConcurrency();
     const bool runFrameArena = shouldRunSuite("frameArena") || selectedSuites.contains("frame-arena");
     const bool frameArena = !runFrameArena || derivean::engine::test::checkFrameArena();
     const bool planetEngine = !shouldRunSuite("planet") || derivean::engine::test::checkPlanetEngine();
@@ -124,7 +126,8 @@ int main(int argumentCount, char** argumentValues) try {
     const bool planetaryAutopsy =
         !selectedSuites.contains("planetaryAutopsy") || derivean::engine::test::checkPlanetaryAutopsy();
     std::printf(
-        "Engine tests | camera=%s jolt=%s queue=%s frameArena=%s planet=%s planetPersistence=%s unifiedRelief=%s "
+        "Engine tests | camera=%s jolt=%s queue=%s concurrency=%s frameArena=%s planet=%s planetPersistence=%s "
+        "unifiedRelief=%s "
         "shorelineSwash=%s poi=%s "
         "movement=%s surfaceAimTeleport=%s surfaceInspection=%s causalAttribution=%s "
         "regionalLandscape=%s stratifiedContinuum=%s stratifiedDaytimeCoupling=%s surfaceSession=%s "
@@ -133,23 +136,24 @@ int main(int argumentCount, char** argumentValues) try {
         "terrainArchetypes=%s sandboxPlanet=%s surfaceAnchorSlot=%s materialInventory=%s fastMathematics=%s "
         "stringIdentifier=%s slotMap=%s "
         "planetaryAutopsy=%s\n",
-        camera ? "PASS" : "FAIL", registration ? "PASS" : "FAIL", queue ? "PASS" : "FAIL", frameArena ? "PASS" : "FAIL",
-        planetEngine ? "PASS" : "FAIL", planetPersistence ? "PASS" : "FAIL", unifiedRelief ? "PASS" : "FAIL",
-        shorelineSwash ? "PASS" : "FAIL", pointsOfInterest ? "PASS" : "FAIL", movement ? "PASS" : "FAIL",
-        surfaceAimTeleport ? "PASS" : "FAIL", surfaceInspection ? "PASS" : "FAIL", causalAttribution ? "PASS" : "FAIL",
-        regionalLandscape ? "PASS" : "FAIL", stratifiedContinuum ? "PASS" : "FAIL",
-        stratifiedDaytimeCoupling ? "PASS" : "FAIL", surfaceSession ? "PASS" : "FAIL",
-        surfaceThermalCycle ? "PASS" : "FAIL", brittleDiscontinuity ? "PASS" : "FAIL",
+        camera ? "PASS" : "FAIL", registration ? "PASS" : "FAIL", queue ? "PASS" : "FAIL",
+        concurrencySuite ? "PASS" : "FAIL", frameArena ? "PASS" : "FAIL", planetEngine ? "PASS" : "FAIL",
+        planetPersistence ? "PASS" : "FAIL", unifiedRelief ? "PASS" : "FAIL", shorelineSwash ? "PASS" : "FAIL",
+        pointsOfInterest ? "PASS" : "FAIL", movement ? "PASS" : "FAIL", surfaceAimTeleport ? "PASS" : "FAIL",
+        surfaceInspection ? "PASS" : "FAIL", causalAttribution ? "PASS" : "FAIL", regionalLandscape ? "PASS" : "FAIL",
+        stratifiedContinuum ? "PASS" : "FAIL", stratifiedDaytimeCoupling ? "PASS" : "FAIL",
+        surfaceSession ? "PASS" : "FAIL", surfaceThermalCycle ? "PASS" : "FAIL", brittleDiscontinuity ? "PASS" : "FAIL",
         mesoscaleIncision ? "PASS" : "FAIL", multiscaleField ? "PASS" : "FAIL", stratigraphicSubgrid ? "PASS" : "FAIL",
         terrainArchetypes ? "PASS" : "FAIL", sandboxPlanet ? "PASS" : "FAIL", surfaceAnchorSlot ? "PASS" : "FAIL",
         materialInventory ? "PASS" : "FAIL", fastMathematics ? "PASS" : "FAIL", stringIdentifier ? "PASS" : "FAIL",
         slotMap ? "PASS" : "FAIL", planetaryAutopsy ? "PASS" : "FAIL");
-    return (camera && registration && queue && frameArena && planetEngine && planetPersistence && unifiedRelief &&
-            shorelineSwash && pointsOfInterest && movement && surfaceAimTeleport && surfaceInspection &&
-            causalAttribution && regionalLandscape && stratifiedContinuum && stratifiedDaytimeCoupling &&
-            surfaceSession && surfaceThermalCycle && brittleDiscontinuity && mesoscaleIncision && multiscaleField &&
-            stratigraphicSubgrid && terrainArchetypes && sandboxPlanet && surfaceAnchorSlot && materialInventory &&
-            fastMathematics && stringIdentifier && slotMap && planetaryAutopsy)
+    return (camera && registration && queue && concurrencySuite && frameArena && planetEngine && planetPersistence &&
+            unifiedRelief && shorelineSwash && pointsOfInterest && movement && surfaceAimTeleport &&
+            surfaceInspection && causalAttribution && regionalLandscape && stratifiedContinuum &&
+            stratifiedDaytimeCoupling && surfaceSession && surfaceThermalCycle && brittleDiscontinuity &&
+            mesoscaleIncision && multiscaleField && stratigraphicSubgrid && terrainArchetypes && sandboxPlanet &&
+            surfaceAnchorSlot && materialInventory && fastMathematics && stringIdentifier && slotMap &&
+            planetaryAutopsy)
                ? 0
                : 1;
 } catch (...) {

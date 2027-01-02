@@ -1,5 +1,6 @@
 #include "surface-flow-patch/fn/AdvanceSurfaceFlowThermalSkin.hpp"
 
+#include "concurrency/constant/ConcurrencyConstants.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
@@ -20,7 +21,7 @@ namespace {
 
 using namespace simulation::surfaceFlow;
 
-struct ChunkThermalSkinAccumulators {
+struct alignas(concurrency::cacheLineAlignmentBytes) ChunkThermalSkinAccumulators {
     double radiatedEnergyJoules = 0.0;
     double absorbedSolarEnergyJoules = 0.0;
     double substrateConductionEnergyJoules = 0.0;

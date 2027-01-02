@@ -9,8 +9,8 @@ class WorkQueue;
 
 namespace derivean::engine::workerPool {
 
-// Exclusive non-blocking RAII lease on the shared background Utility WorkQueue. Guarantees WorkQueue's
-// single-active-batch contract across concurrent background coordinators; when contended, workQueue() returns nullptr
+// Exclusive non-blocking RAII lease on a process-wide QoS-routed WorkQueue. Guarantees WorkQueue's
+// single-active-batch contract across concurrent coordinators; when contended, workQueue() returns nullptr
 // so the caller runs cleanly on its own coordinator thread without blocking or spawning duplicate pools.
 class SharedUtilityWorkQueueLease final {
   public:
@@ -39,7 +39,15 @@ class SharedUtilityWorkQueueLease final {
     core::WorkQueue* workQueue_ = nullptr;
 };
 
+using SharedWorkQueueLease = SharedUtilityWorkQueueLease;
+
+// Attempts to acquire exclusive access to the process-wide shared Performance-core WorkQueue without blocking.
+[[nodiscard]] SharedWorkQueueLease tryAcquireSharedPerformanceWorkQueueLease();
+
 // Attempts to acquire exclusive access to the process-wide shared Utility WorkQueue without blocking.
 [[nodiscard]] SharedUtilityWorkQueueLease tryAcquireSharedUtilityWorkQueueLease();
+
+// Attempts to acquire exclusive access to the process-wide shared Efficiency-core WorkQueue without blocking.
+[[nodiscard]] SharedWorkQueueLease tryAcquireSharedEfficiencyWorkQueueLease();
 
 } // namespace derivean::engine::workerPool

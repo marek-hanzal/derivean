@@ -1,5 +1,6 @@
 #pragma once
 
+#include "concurrency/constant/ConcurrencyConstants.hpp"
 #include "planet-persistence/constant/PlanetArchiveConstants.hpp"
 #include "planet-persistence/schema/CapturedPlanetCheckpoint.hpp"
 #include "planet-persistence/schema/PlanetArchiveSummary.hpp"
@@ -72,7 +73,7 @@ class DeepTimeCheckpointRecorder final {
         const planetRun::Snapshot& currentSnapshot, core::WorkQueue* workQueue = nullptr) const;
 
   private:
-    mutable std::mutex mutex_{};
+    alignas(concurrency::cacheLineAlignmentBytes) mutable std::mutex mutex_{};
     std::uint64_t runIdentity_ = 0U;
     std::uint64_t checkpointIntervalMegayears_ = defaultCheckpointIntervalMegayears;
     int compressionLevel_ = defaultArchiveCompressionLevel;

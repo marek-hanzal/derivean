@@ -1,7 +1,8 @@
-// Cohesive Surface Nets isosurface extractor & Jolt MeshShape builder (329 lines): decodes binary16 SDF volumes and
+// Cohesive Surface Nets isosurface extractor & Jolt MeshShape builder (336 lines): decodes binary16 SDF volumes and
 // extracts cell vertices and quads with bit-identical 1T == NT core::WorkQueue Z-slice parallelism.
 #include "surface-player-collision/fn/ExtractSurfaceNetsCollisionMesh.hpp"
 
+#include "concurrency/schema/CacheLineAlignedSlot.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
@@ -243,21 +244,25 @@ ExtractedCollisionShapeSummary buildSurfaceNetsCollisionShape(const LocalSignedD
     std::vector<std::uint32_t> cellVertexIndices(cellCount, invalidCellVertexIndex);
     JPH::VertexList vertices;
     if (useParallelQueue) {
-        std::vector<JPH::VertexList> sliceVertices(cellsZ);
+        // Isolate per-slice JPH::VertexList headers onto separate 128-byte Apple Silicon cache lines and accumulate
+        // into a stack-local vector inside each slice to eliminate inner-loop cross-core false sharing.
+        std::vector<concurrency::CacheLineAlignedSlot<JPH::VertexList>> sliceVertices(cellsZ);
         workQueue->runBatch(cellsZ, [&](std::size_t sliceZ) {
+            JPH::VertexList localSliceVertices;
             extractCellVerticesForSlice(decodedDistances, samplesX, samplesY, cellsX, cellsY,
                                         static_cast<std::uint32_t>(sliceZ), spacingMeters, cellVertexIndices,
-                                        sliceVertices[sliceZ]);
+                                        localSliceVertices);
+            sliceVertices[sliceZ].value = std::move(localSliceVertices);
         });
         std::vector<std::uint32_t> sliceVertexOffsets(cellsZ, 0U);
         std::size_t totalVertices = 0U;
         for (std::uint32_t cellZ = 0U; cellZ < cellsZ; ++cellZ) {
             sliceVertexOffsets[cellZ] = static_cast<std::uint32_t>(totalVertices);
-            totalVertices += sliceVertices[cellZ].size();
+            totalVertices += sliceVertices[cellZ].value.size();
         }
         vertices.reserve(totalVertices);
         for (std::uint32_t cellZ = 0U; cellZ < cellsZ; ++cellZ) {
-            const auto& sliceList = sliceVertices[cellZ];
+            const auto& sliceList = sliceVertices[cellZ].value;
             vertices.insert(vertices.end(), sliceList.begin(), sliceList.end());
         }
         workQueue->runBatch(cellsZ, [&](std::size_t sliceZ) {
@@ -288,19 +293,21 @@ ExtractedCollisionShapeSummary buildSurfaceNetsCollisionShape(const LocalSignedD
     JPH::IndexedTriangleList triangles;
     if (useParallelQueue && cellsZ >= 2U) {
         const std::size_t interiorSliceCount = static_cast<std::size_t>(cellsZ - 1U);
-        std::vector<JPH::IndexedTriangleList> sliceTriangles(interiorSliceCount);
+        std::vector<concurrency::CacheLineAlignedSlot<JPH::IndexedTriangleList>> sliceTriangles(interiorSliceCount);
         workQueue->runBatch(interiorSliceCount, [&](std::size_t sliceOffset) {
+            JPH::IndexedTriangleList localSliceTriangles;
             emitCollisionQuadsForSlice(decodedDistances, samplesX, samplesY, cellsX, cellsY,
                                        static_cast<std::uint32_t>(sliceOffset + 1U), vertices, cellVertexIndices,
-                                       sliceTriangles[sliceOffset]);
+                                       localSliceTriangles);
+            sliceTriangles[sliceOffset].value = std::move(localSliceTriangles);
         });
         std::size_t totalTriangles = 0U;
-        for (const auto& sliceList : sliceTriangles) {
-            totalTriangles += sliceList.size();
+        for (const auto& sliceSlot : sliceTriangles) {
+            totalTriangles += sliceSlot.value.size();
         }
         triangles.reserve(totalTriangles);
-        for (const auto& sliceList : sliceTriangles) {
-            triangles.insert(triangles.end(), sliceList.begin(), sliceList.end());
+        for (const auto& sliceSlot : sliceTriangles) {
+            triangles.insert(triangles.end(), sliceSlot.value.begin(), sliceSlot.value.end());
         }
     } else {
         triangles.reserve(vertices.size() * 2U);

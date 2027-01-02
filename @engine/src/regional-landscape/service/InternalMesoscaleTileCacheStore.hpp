@@ -1,7 +1,10 @@
-// Cohesive single-flight generational LRU tile cache store (290 lines): coordinates shared-lock batch reads, pinned
+// Cohesive single-flight generational LRU tile cache store (294 lines): coordinates shared-lock batch reads, pinned
 // slow-path tile solves, epoch-filtered LRU eviction, and active-tile statistics for one TileData tier.
 #pragma once
 
+#include "concurrency/constant/ConcurrencyConstants.hpp"
+#include "concurrency/schema/CacheLineAlignedSlot.hpp"
+#include "concurrency/service/CacheLineStripedCounter.hpp"
 #include "regional-landscape/constant/RegionalLandscapeConstants.hpp"
 #include "regional-landscape/fn/RegionalTileBlendSet.hpp"
 #include "regional-landscape/schema/RegionalLandscapeTileKey.hpp"
@@ -45,7 +48,7 @@ template <typename TileData> class SingleFlightLruTileStore {
         {
             std::shared_lock<std::shared_mutex> sharedLock(cacheMutex_);
             if (tryResolveBatchFastPathLocked(blendSet, tilePointers)) {
-                fastPathCacheHits_.fetch_add(blendSet.count, std::memory_order_relaxed);
+                fastPathCacheHits_.increment(blendSet.count);
                 return combineTiles(tilePointers);
             }
         }
@@ -87,7 +90,7 @@ template <typename TileData> class SingleFlightLruTileStore {
     [[nodiscard]] RegionalLandscapeCacheStatistics statistics() const noexcept {
         std::shared_lock<std::shared_mutex> sharedLock(cacheMutex_);
         RegionalLandscapeCacheStatistics snapshot = statistics_;
-        snapshot.cacheHits += fastPathCacheHits_.load(std::memory_order_relaxed);
+        snapshot.cacheHits += fastPathCacheHits_.loadSum();
         return snapshot;
     }
 
@@ -104,7 +107,7 @@ template <typename TileData> class SingleFlightLruTileStore {
     };
 
     void touchSlotEpochRelaxed(std::uint32_t slotIndex, std::uint64_t currentEpoch) const noexcept {
-        std::atomic_ref<std::uint64_t> epochReference(slotTouchEpochs_[slotIndex]);
+        std::atomic_ref<std::uint64_t> epochReference(slotTouchEpochs_[slotIndex].value);
         if (epochReference.load(std::memory_order_relaxed) != currentEpoch) {
             epochReference.store(currentEpoch, std::memory_order_relaxed);
         }
@@ -145,7 +148,7 @@ template <typename TileData> class SingleFlightLruTileStore {
                         return;
                     }
                     const std::uint64_t candidateEpoch =
-                        std::atomic_ref<std::uint64_t>(slotTouchEpochs_[candidateHandle.slotIndex])
+                        std::atomic_ref<std::uint64_t>(slotTouchEpochs_[candidateHandle.slotIndex].value)
                             .load(std::memory_order_relaxed);
                     if (!victimHandle.isValid() || candidateEpoch < oldestTouchEpoch) {
                         victimHandle = candidateHandle;
@@ -196,7 +199,8 @@ template <typename TileData> class SingleFlightLruTileStore {
             });
             try {
                 if (slotTouchEpochs_.size() < activeTiles_.slotCount()) {
-                    slotTouchEpochs_.resize(activeTiles_.slotCount(), 0U);
+                    slotTouchEpochs_.resize(activeTiles_.slotCount(),
+                                            concurrency::CacheLineAlignedSlot<std::uint64_t>{});
                 }
                 touchSlotEpochRelaxed(publishedHandle.slotIndex, nextEpoch);
                 activeHandleByKey_.emplace(tileKey, publishedHandle);
@@ -275,16 +279,16 @@ template <typename TileData> class SingleFlightLruTileStore {
 
     std::size_t maximumActiveTiles_ = 1U;
     TileData uniformZeroTile_{};
-    mutable std::shared_mutex cacheMutex_;
+    alignas(concurrency::cacheLineAlignmentBytes) mutable std::shared_mutex cacheMutex_;
     mutable slotMap::LeastRecentlyUsedSlotMap<ActiveTileEntry, ActiveTileTag> activeTiles_{};
-    mutable std::vector<std::uint64_t> slotTouchEpochs_{};
+    mutable std::vector<concurrency::CacheLineAlignedSlot<std::uint64_t>> slotTouchEpochs_{};
     mutable std::unordered_map<RegionalLandscapeTileKey, ActiveTileHandle, RegionalLandscapeTileKeyHash>
         activeHandleByKey_{};
     mutable UniformZeroTileKeyCache uniformZeroKeys_{};
     mutable InFlightRegistry inFlightRegistry_{};
-    mutable std::atomic<std::uint64_t> accessEpoch_{1U};
-    mutable std::atomic<std::uint64_t> fastPathCacheHits_{0U};
-    mutable RegionalLandscapeCacheStatistics statistics_{};
+    alignas(concurrency::cacheLineAlignmentBytes) mutable std::atomic<std::uint64_t> accessEpoch_{1U};
+    alignas(concurrency::cacheLineAlignmentBytes) mutable concurrency::CacheLineStripedCounter<> fastPathCacheHits_{};
+    alignas(concurrency::cacheLineAlignmentBytes) mutable RegionalLandscapeCacheStatistics statistics_{};
 };
 
 } // namespace derivean::engine::regionalLandscape::detail

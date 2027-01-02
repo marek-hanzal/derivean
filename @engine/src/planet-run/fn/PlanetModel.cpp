@@ -1,5 +1,6 @@
 #include "planet-run/schema/PlanetModel.hpp"
 
+#include "concurrency/service/BoundedLockFreeObjectPool.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
@@ -14,47 +15,32 @@
 
 #include <format>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <utility>
-#include <vector>
 
 namespace derivean::engine::planetRun {
 namespace {
 
-// Thread-safe recycled PlanetColumns buffer pool: when the last shared_ptr reader of a retired Snapshot drops its
-// reference (guaranteed happens-before by C++ shared_ptr atomic refcount), the custom deleter returns the warm
-// PlanetColumns allocation here so PlanetModel::advance reuses all ~465 vector capacities without mmap/munmap churn.
+// Lock-free MPSC recycled PlanetColumns buffer pool: when the last shared_ptr reader of a retired Snapshot drops its
+// reference from any UI, render, or persistence thread, the custom deleter returns the warm PlanetColumns allocation
+// lock-free so PlanetModel::advance reuses all ~465 vector capacities without mutex contention or mmap/munmap churn.
 struct RecycledPlanetColumnsPool {
     static constexpr std::size_t maximumRecycledBuffers = 2U;
-    std::mutex mutex;
-    std::vector<std::unique_ptr<simulation::planetColumns::PlanetColumns>> availableBuffers;
+    concurrency::BoundedLockFreeObjectPool<simulation::planetColumns::PlanetColumns> availableBuffers{
+        maximumRecycledBuffers};
 
     [[nodiscard]] std::unique_ptr<simulation::planetColumns::PlanetColumns> acquire(std::uint32_t expectedColumnCount) {
-        const std::lock_guard lock(mutex);
-        while (!availableBuffers.empty()) {
-            auto candidate = std::move(availableBuffers.back());
-            availableBuffers.pop_back();
-            if (candidate && candidate->columnCount() == expectedColumnCount) {
-                return candidate;
-            }
+        if (auto recycled = availableBuffers.tryAcquireMatching(
+                [expectedColumnCount](const simulation::planetColumns::PlanetColumns& candidate) noexcept {
+                    return candidate.columnCount() == expectedColumnCount;
+                })) {
+            return recycled;
         }
         return std::make_unique<simulation::planetColumns::PlanetColumns>();
     }
 
     void release(std::unique_ptr<simulation::planetColumns::PlanetColumns> retired) noexcept {
-        if (!retired) {
-            return;
-        }
-        try {
-            const std::lock_guard lock(mutex);
-            if (availableBuffers.size() < maximumRecycledBuffers) {
-                availableBuffers.push_back(std::move(retired));
-            }
-        } catch (...) {
-            // Destroy outside pool if mutex acquisition ever throws.
-            retired.reset();
-        }
+        availableBuffers.release(std::move(retired));
     }
 };
 

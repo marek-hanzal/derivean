@@ -1,5 +1,6 @@
 #include "surface-flow-patch/fn/AdvanceCoupledDomainOperators.hpp"
 
+#include "concurrency/constant/ConcurrencyConstants.hpp"
 #include "frame-arena/fn/ArenaScratchContainers.hpp"
 #include "frame-arena/service/ScopedFrameArenaCheckpoint.hpp"
 #include "frame-arena/service/ThreadLocalFrameArena.hpp"
@@ -20,7 +21,7 @@
 namespace derivean::engine::surfaceFlowPatch {
 namespace {
 
-struct TileTemperatureStats {
+struct alignas(concurrency::cacheLineAlignmentBytes) TileTemperatureStats {
     double minimumTemperature = std::numeric_limits<double>::max();
     double maximumTemperature = 0.0;
     double temperatureSum = 0.0;

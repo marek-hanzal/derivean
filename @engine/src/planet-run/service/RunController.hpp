@@ -1,9 +1,10 @@
-// Cohesive single-mutex RunController<Model> template owner (359 lines): lifecycle, commands, archive restore,
+// Cohesive single-mutex RunController<Model> template owner (374 lines): lifecycle, commands, archive restore,
 // worker loop, checkpoint observer dispatch, and scoped live-history commit exclusion. No calculation, cancellation,
 // or join runs under the mutex. Non-trivial member bodies live out-of-class (non-inline) so extern template class
 // RunController<PlanetModel> suppresses duplicate instantiations across application and test translation units.
 #pragma once
 
+#include "concurrency/constant/ConcurrencyConstants.hpp"
 #include "history/schema/CausalEventBatch.hpp"
 #include "planet-run/fn/CheckConfiguration.hpp"
 #include "planet-run/fn/ComputeBoundary.hpp"
@@ -15,6 +16,7 @@
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <concepts>
 #include <condition_variable>
 #include <cstdint>
@@ -71,6 +73,7 @@ template <class Model> class RunController final {
 
   private:
     static void releaseLiveHistoryCommitGuardCallback(void* rawOwner) noexcept;
+    void refreshBoundaryCandidateShadowLocked() noexcept;
     [[nodiscard]] const simulation::time::SampleTime* currentSampleTimeLocked() const noexcept;
     CommandResult requestTimeMode(simulation::time::TimeMode targetMode);
     CommandResult setTarget(std::uint64_t targetStep);
@@ -79,11 +82,13 @@ template <class Model> class RunController final {
 
     Model model;
     core::WorkQueue queue{detail::computeDeepTimeWorkerThreadCount(), detail::selectDeepTimeWorkerQualityOfService()};
-    mutable std::mutex mutex;
+    alignas(concurrency::cacheLineAlignmentBytes) mutable std::mutex mutex;
     std::condition_variable changed;
     RunStatus<State> status;
     RunControllerControlState control{};
     SnapshotCommittedObserver snapshotCommittedObserver{};
+    // Lock-free shadow of isBoundaryCandidateActiveLocked isolated on its own 128-byte Apple Silicon cache line.
+    alignas(concurrency::cacheLineAlignmentBytes) std::atomic<bool> boundaryCandidateActiveShadow_{false};
     std::jthread worker;
 };
 
@@ -110,8 +115,12 @@ template <class Model> RunStatus<typename Model::Snapshot> RunController<Model>:
 }
 
 template <class Model> bool RunController<Model>::isBoundaryCandidateActive() const noexcept {
-    const std::lock_guard lock(mutex);
-    return detail::isBoundaryCandidateActiveLocked(control, status.phase);
+    return boundaryCandidateActiveShadow_.load(std::memory_order_acquire);
+}
+
+template <class Model> void RunController<Model>::refreshBoundaryCandidateShadowLocked() noexcept {
+    boundaryCandidateActiveShadow_.store(detail::isBoundaryCandidateActiveLocked(control, status.phase),
+                                         std::memory_order_release);
 }
 
 template <class Model> LiveHistoryCommitGuard RunController<Model>::tryAcquireLiveHistoryCommitGuard() {
@@ -157,6 +166,7 @@ CommandResult RunController<Model>::restore(Configuration configuration, const s
         next.history = makeHistoryView(replacementHistory, 0U);
         std::swap(status, next);
         detail::swapRunControllerControlState(control, replacement, replacementHistory);
+        refreshBoundaryCandidateShadowLocked();
     }
     replacement.request_stop();
     changed.notify_one();
@@ -180,6 +190,7 @@ template <class Model> CommandResult RunController<Model>::start(Configuration c
         next.history = makeHistoryView(replacementHistory, 0U);
         std::swap(status, next);
         detail::swapRunControllerControlState(control, replacement, replacementHistory);
+        refreshBoundaryCandidateShadowLocked();
     }
     replacement.request_stop();
     changed.notify_one();
@@ -210,6 +221,7 @@ template <class Model> CommandResult RunController<Model>::pause() {
         return std::unexpected(nextPhase.error());
     }
     status.phase = *nextPhase;
+    refreshBoundaryCandidateShadowLocked();
     return {};
 }
 
@@ -303,6 +315,7 @@ template <class Model> CommandResult RunController<Model>::setTarget(std::uint64
 template <class Model> void RunController<Model>::schedule() {
     status.error.clear();
     status.phase = status.snapshot ? Phase::running : Phase::initializing;
+    refreshBoundaryCandidateShadowLocked();
     changed.notify_one();
 }
 
@@ -317,6 +330,7 @@ template <class Model> void RunController<Model>::work() {
             return;
         }
         control.computing = true;
+        refreshBoundaryCandidateShadowLocked();
         const auto base = status;
         const auto token = control.cancellation.get_token();
         const auto duration = control.dayDuration;
@@ -345,6 +359,7 @@ template <class Model> void RunController<Model>::work() {
                                                     runHistory, nextPublishSequence, status.snapshot->sample->time.step,
                                                     transition.has_value(), duration.has_value());
             }
+            refreshBoundaryCandidateShadowLocked();
         } else if (runHistory) {
             runHistory->rollbackCandidate();
         }

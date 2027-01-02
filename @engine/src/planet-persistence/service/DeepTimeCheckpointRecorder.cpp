@@ -1,4 +1,4 @@
-// Cohesive Deep-Time checkpoint recorder service (262 lines): thread-safely records periodic compressed checkpoints
+// Cohesive Deep-Time checkpoint recorder service (272 lines): thread-safely records periodic compressed checkpoints
 // during evolution and preserves prior source-archive checkpoints and embedded Zstandard dictionaries on save.
 #include "planet-persistence/service/DeepTimeCheckpointRecorder.hpp"
 
@@ -6,6 +6,7 @@
 #include "planet-persistence/fn/PlanetArchiveIo.hpp"
 #include "planet-persistence/service/MappedReadOnlyFile.hpp"
 #include "planet-persistence/service/PlanetArchiveWriter.hpp"
+#include "worker-pool/service/SharedUtilityWorkQueue.hpp"
 
 #include <algorithm>
 #include <memory>
@@ -112,20 +113,29 @@ void DeepTimeCheckpointRecorder::onSnapshotCommitted(
         shouldCaptureDeepTimeCheckpoint(previousStep, currentStep, configuration.stepCount, intervalMegayears);
 
     std::optional<CapturedPlanetCheckpoint> stepZeroCheckpoint;
-    if (capturePreviousStepZero) {
-        if (auto captured =
-                captureCompressedPlanetCheckpoint(configuration, *previousSnapshot, compressionLevel, workQueue);
-            captured) {
-            stepZeroCheckpoint = std::move(*captured);
-        }
-    }
-
     std::optional<CapturedPlanetCheckpoint> currentCheckpoint;
-    if (captureCurrent) {
-        if (auto captured =
-                captureCompressedPlanetCheckpoint(configuration, *committedSnapshot, compressionLevel, workQueue);
-            captured) {
-            currentCheckpoint = std::move(*captured);
+    if (capturePreviousStepZero || captureCurrent) {
+        // Offload background Deep-Time checkpoint Zstandard compression onto the Efficiency-core pool when no explicit
+        // WorkQueue was supplied, keeping Performance cores free for active simulation and rendering.
+        workerPool::SharedWorkQueueLease efficiencyQueueLease;
+        core::WorkQueue* activeCompressionQueue = workQueue;
+        if (activeCompressionQueue == nullptr) {
+            efficiencyQueueLease = workerPool::tryAcquireSharedEfficiencyWorkQueueLease();
+            activeCompressionQueue = efficiencyQueueLease.workQueue();
+        }
+        if (capturePreviousStepZero) {
+            if (auto captured = captureCompressedPlanetCheckpoint(configuration, *previousSnapshot, compressionLevel,
+                                                                  activeCompressionQueue);
+                captured) {
+                stepZeroCheckpoint = std::move(*captured);
+            }
+        }
+        if (captureCurrent) {
+            if (auto captured = captureCompressedPlanetCheckpoint(configuration, *committedSnapshot, compressionLevel,
+                                                                  activeCompressionQueue);
+                captured) {
+                currentCheckpoint = std::move(*captured);
+            }
         }
     }
 
