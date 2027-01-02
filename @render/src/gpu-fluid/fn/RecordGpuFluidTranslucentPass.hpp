@@ -1,4 +1,4 @@
-// Cohesive Pass 2 translucent GPU fluid pass recorder (283 lines): stages the opaque scene refraction copy, binds
+// Cohesive Pass 2 translucent GPU fluid pass recorder (288 lines): stages the opaque scene refraction copy, binds
 // JONSWAP wave, unified fluid flow-patch/wavelet, atmosphere lookup, aurora hemisphere, and 2-channel Beer Volumetric
 // Shadow Map resources, and records indirect meshlet translucent fluid draws.
 #pragma once
@@ -107,8 +107,8 @@ namespace detail {
 [[nodiscard]] inline GpuTranslucentFluidPassUniforms buildTranslucentFluidPassUniforms(
     std::uint32_t targetWidthPixels, std::uint32_t targetHeightPixels,
     const engine::surfaceExplorer::SurfaceExplorerView& explorerView, float nearPlaneMeters, float farPlaneMeters,
-    bool useLinearHdrPipeline, bool hasOpaqueSceneCopies, const SDL_Rect* viewport,
-    std::uint32_t visibleBaseOffset) noexcept {
+    bool useLinearHdrPipeline, bool hasOpaqueSceneCopies, const SDL_Rect* viewport, std::uint32_t visibleBaseOffset,
+    const volumetricFog::VolumetricFogApplyUniforms* volumetricFogApplyUniforms = nullptr) noexcept {
     const bool hasCustomViewport = viewport != nullptr && viewport->w > 0 && viewport->h > 0;
     const glm::vec3 rawLookDirection{explorerView.look};
     const float lookLength = glm::length(rawLookDirection);
@@ -134,6 +134,10 @@ namespace detail {
             },
         .cameraLookChartAndReserved = {lookUnit, 0.0f},
         .viewportSizeAndOffsets = {visibleBaseOffset, viewportWidthPixels, viewportHeightPixels, 0U},
+        .volumetricFogDepthDistribution =
+            (volumetricFogApplyUniforms != nullptr && volumetricFogApplyUniforms->exposureAndOutputFlags.z > 0.5f)
+                ? volumetricFogApplyUniforms->depthDistributionParameters
+                : glm::vec4{0.0f, 0.0f, 0.0f, 0.0f},
     };
 }
 
@@ -226,18 +230,19 @@ namespace detail {
     }};
     SDL_BindGPUFragmentSamplers(renderPass, 7U, opaqueSceneBindings.data(), 2U);
     passInputs.atmosphereLookupTextures->bind(renderPass, 9U);
-    const SDL_GPUTextureSamplerBinding auroraHemisphereBinding{
-        passInputs.auroraHemisphereRadianceTexture != nullptr ? passInputs.auroraHemisphereRadianceTexture
-                                                              : resources.fallbackColorTexture2d,
-        linearClampSampler,
-    };
-    SDL_BindGPUFragmentSamplers(renderPass, 12U, &auroraHemisphereBinding, 1U);
-    const std::array<SDL_GPUTextureSamplerBinding, 2U> unifiedFluidFragmentSamplers{{
+    const std::array<SDL_GPUTextureSamplerBinding, 4U> unifiedFluidAndSkyReflectionSamplers{{
+        {passInputs.auroraHemisphereRadianceTexture != nullptr ? passInputs.auroraHemisphereRadianceTexture
+                                                               : resources.fallbackColorTexture2d,
+         linearClampSampler},
         {shallowWaterFlowPatchTexture, linearClampSampler},
         {shorelineWaveletFieldTexture, linearClampSampler},
+        {passInputs.integratedVolumetricFogTexture != nullptr
+             ? passInputs.integratedVolumetricFogTexture
+             : passInputs.atmosphereLookupTextures->aerialOpticalDepthTexture(),
+         linearClampSampler},
     }};
-    SDL_BindGPUFragmentSamplers(renderPass, 13U, unifiedFluidFragmentSamplers.data(),
-                                static_cast<std::uint32_t>(unifiedFluidFragmentSamplers.size()));
+    SDL_BindGPUFragmentSamplers(renderPass, 12U, unifiedFluidAndSkyReflectionSamplers.data(),
+                                static_cast<std::uint32_t>(unifiedFluidAndSkyReflectionSamplers.size()));
     SDL_GPUBuffer* const beerShadowBuffer = passInputs.volumetricBeerShadowBuffer != nullptr
                                                 ? passInputs.volumetricBeerShadowBuffer
                                                 : resources.fallbackVolumetricBeerShadowBuffer;
@@ -252,7 +257,7 @@ namespace detail {
         copyOpaqueScene ? passInputs.depthWidthPixels : 0U, copyOpaqueScene ? passInputs.depthHeightPixels : 0U,
         *passInputs.explorerView, passInputs.nearPlaneMeters, passInputs.farPlaneMeters,
         passInputs.useLinearHdrPipeline, copyOpaqueScene, passInputs.viewport,
-        gpuFluidIndirectSlotTranslucentCamera * gpuFluidMeshletTotalCount);
+        gpuFluidIndirectSlotTranslucentCamera * gpuFluidMeshletTotalCount, passInputs.volumetricFogApplyUniforms);
     SDL_PushGPUVertexUniformData(passInputs.commandBuffer, 0U, passInputs.surfaceUniforms,
                                  sizeof(*passInputs.surfaceUniforms));
     SDL_PushGPUVertexUniformData(passInputs.commandBuffer, 1U, &passUniforms, sizeof(passUniforms));

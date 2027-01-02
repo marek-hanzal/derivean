@@ -1,4 +1,4 @@
-// Cohesive planetary surface render-graph topology declaration and handle binder (700 lines): maps every intra-frame
+// Cohesive planetary surface render-graph topology declaration and handle binder (745 lines): maps every intra-frame
 // transient texture, transient work buffer, persistent external resource hazard edge, and Graphics vs AsyncCompute pass
 // node across Atmosphere Froxels, Horizon Panorama, Visibility, SW Raster, Hi-Z, VSM, SVT, Contact Shadows, VBAO,
 // Radiance Cascades, Deferred Tile Classification, Sky, Translucent Fluid, Epipolar God Rays, TSR, and Filmic Bloom
@@ -476,8 +476,25 @@ renderGraph::RenderGraphDefinition buildPlanetSurfaceRenderGraphDefinition(
         .explicitDependencyPassIndices = {20U},
         .allowComputeEncoderBatchMerge = true,
     });
+    if (inputs.hasAtmosphere) {
+        graph.passes.push_back({
+            .passIndex = 24U,
+            .passName = "VolumetricFogInject",
+            .queueClass = QueueClass::AsyncCompute,
+            .readExternalResourceIdentifiers = {externalResourceIdentifier(ExternalResource::ColumnContextClipmap),
+                                                externalResourceIdentifier(ExternalResource::VirtualShadowPagePool),
+                                                externalResourceIdentifier(ExternalResource::DirectTransmittanceLookup),
+                                                externalResourceIdentifier(
+                                                    ExternalResource::RadianceCascadesIrradiance),
+                                                externalResourceIdentifier(ExternalResource::HierarchicalDepthPyramid),
+                                                externalResourceIdentifier(ExternalResource::VolumetricFogHistory)},
+            .writeExternalResourceIdentifiers = {externalResourceIdentifier(ExternalResource::VolumetricFogHistory)},
+            .explicitDependencyPassIndices = {20U},
+            .allowComputeEncoderBatchMerge = true,
+        });
+    }
     graph.passes.push_back({
-        .passIndex = 24U,
+        .passIndex = 25U,
         .passName = "CullTranslucentFluid",
         .queueClass = QueueClass::AsyncCompute,
         .readExternalResourceIdentifiers = {externalResourceIdentifier(ExternalResource::HierarchicalDepthPyramid)},
@@ -486,7 +503,7 @@ renderGraph::RenderGraphDefinition buildPlanetSurfaceRenderGraphDefinition(
         .allowComputeEncoderBatchMerge = true,
     });
     graph.passes.push_back({
-        .passIndex = 25U,
+        .passIndex = 26U,
         .passName = "EpipolarGodRaysRaymarchAndInterpolate",
         .readBufferIdentifiers = {bufferId(BufferResource::EpipolarSliceEndpoints),
                                   bufferId(BufferResource::EpipolarRaymarchWorkList)},
@@ -499,7 +516,7 @@ renderGraph::RenderGraphDefinition buildPlanetSurfaceRenderGraphDefinition(
     });
 
     renderGraph::RenderGraphPassNode deferredCompositePass{
-        .passIndex = 26U,
+        .passIndex = 27U,
         .passName = "DeferredSurfaceShadingAndSkyComposite",
         .readTextureIdentifiers = {textureId(TextureResource::VisibilityBitmaskFiltered)},
         .writeTextureIdentifiers = {textureId(TextureResource::MainSceneDepthTarget)},
@@ -526,17 +543,28 @@ renderGraph::RenderGraphDefinition buildPlanetSurfaceRenderGraphDefinition(
     }
     graph.passes.push_back(std::move(deferredCompositePass));
 
+    if (inputs.hasAtmosphere) {
+        graph.passes.push_back({
+            .passIndex = 28U,
+            .passName = "VolumetricFogIntegrate",
+            .queueClass = QueueClass::AsyncCompute,
+            .readExternalResourceIdentifiers = {externalResourceIdentifier(ExternalResource::VolumetricFogHistory)},
+            .writeExternalResourceIdentifiers = {externalResourceIdentifier(ExternalResource::VolumetricFogIntegrated)},
+            .allowComputeEncoderBatchMerge = true,
+        });
+    }
+
     if (inputs.useLinearHdrPipeline) {
         graph.passes.push_back({
-            .passIndex = 27U,
+            .passIndex = 29U,
             .passName = "TranslucentFluidOpaqueCopy",
             .readTextureIdentifiers = {textureId(TextureResource::MainSceneDepthTarget)},
             .writeTextureIdentifiers = {textureId(TextureResource::FluidOpaqueColorCopy)},
             .queueClass = QueueClass::Graphics,
             .readExternalResourceIdentifiers = {externalResourceIdentifier(ExternalResource::ActiveSceneColorTarget)},
         });
-        graph.passes.push_back({
-            .passIndex = 28U,
+        renderGraph::RenderGraphPassNode translucentFluidDrawPass{
+            .passIndex = 30U,
             .passName = "TranslucentFluidDraw",
             .readTextureIdentifiers = {textureId(TextureResource::FluidOpaqueColorCopy),
                                        textureId(TextureResource::MainSceneDepthTarget)},
@@ -547,11 +575,28 @@ renderGraph::RenderGraphDefinition buildPlanetSurfaceRenderGraphDefinition(
                                                 externalResourceIdentifier(ExternalResource::DirectTransmittanceLookup),
                                                 externalResourceIdentifier(ExternalResource::ActiveSceneColorTarget)},
             .writeExternalResourceIdentifiers = {externalResourceIdentifier(ExternalResource::ActiveSceneColorTarget)},
+        };
+        if (inputs.hasAtmosphere) {
+            translucentFluidDrawPass.readExternalResourceIdentifiers.push_back(
+                externalResourceIdentifier(ExternalResource::VolumetricFogIntegrated));
+        }
+        graph.passes.push_back(std::move(translucentFluidDrawPass));
+    }
+
+    if (inputs.hasAtmosphere) {
+        graph.passes.push_back({
+            .passIndex = 31U,
+            .passName = "VolumetricFogApply",
+            .readTextureIdentifiers = {textureId(TextureResource::MainSceneDepthTarget)},
+            .queueClass = QueueClass::Graphics,
+            .readExternalResourceIdentifiers = {externalResourceIdentifier(ExternalResource::VolumetricFogIntegrated),
+                                                externalResourceIdentifier(ExternalResource::ActiveSceneColorTarget)},
+            .writeExternalResourceIdentifiers = {externalResourceIdentifier(ExternalResource::ActiveSceneColorTarget)},
         });
     }
 
     graph.passes.push_back({
-        .passIndex = 29U,
+        .passIndex = 32U,
         .passName = "EpipolarGodRaysComposite",
         .queueClass = QueueClass::Graphics,
         .readExternalResourceIdentifiers = {externalResourceIdentifier(ExternalResource::EpipolarScatteringTextures),
@@ -563,7 +608,7 @@ renderGraph::RenderGraphDefinition buildPlanetSurfaceRenderGraphDefinition(
     if (inputs.useLinearHdrPipeline) {
         if (filmicHdrTransientActive) {
             graph.passes.push_back({
-                .passIndex = 30U,
+                .passIndex = 33U,
                 .passName = "TemporalSuperResolutionResolveAndSharpen",
                 .readTextureIdentifiers = {textureId(TextureResource::MainSceneDepthTarget)},
                 .writeTextureIdentifiers = {textureId(TextureResource::FilmicHdrSceneTarget)},
@@ -574,14 +619,14 @@ renderGraph::RenderGraphDefinition buildPlanetSurfaceRenderGraphDefinition(
             });
         }
         renderGraph::RenderGraphPassNode bloomPass{
-            .passIndex = 31U,
+            .passIndex = 34U,
             .passName = "FilmicDualKawaseBloom",
             .writeTextureIdentifiers = {textureId(TextureResource::FilmicBloomMipZero)},
             .queueClass = QueueClass::AsyncCompute,
             .allowComputeEncoderBatchMerge = false,
         };
         renderGraph::RenderGraphPassNode filmicCompositePass{
-            .passIndex = 32U,
+            .passIndex = 35U,
             .passName = "FilmicDisplayComposite",
             .readTextureIdentifiers = {textureId(TextureResource::FilmicBloomMipZero)},
             .queueClass = QueueClass::Graphics,

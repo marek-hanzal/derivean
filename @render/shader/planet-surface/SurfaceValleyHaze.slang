@@ -15,7 +15,8 @@ void composeLocalValleyHeightHaze(
     inout float3 airTransmittanceInOut, inout float3 airInscatterInOut,
     float precomputedViewDistanceMeters = -1.0, float precomputedSurfaceRadiusMeters = -1.0,
     float3 precomputedRadialUpUnit = float3(0.0, 0.0, 0.0), float precomputedNormalizedEyeHeight = -1.0,
-    float precomputedObserverDensity = -1.0, float3 terrainBounceRadianceRgb = float3(0.0, 0.0, 0.0)
+    float precomputedObserverDensity = -1.0, float3 terrainBounceRadianceRgb = float3(0.0, 0.0, 0.0),
+    bool deferNearFieldToVolumetricFog = false
 ) {
     const float valleyHazeScaleHeightMeters = valleyHazeParameters.w;
     if (atmospherePressureScale <= 0.0 || valleyHazeScaleHeightMeters <= 1.0) {
@@ -23,7 +24,8 @@ void composeLocalValleyHeightHaze(
     }
     const float viewDistanceMeters =
         precomputedViewDistanceMeters > 0.0 ? precomputedViewDistanceMeters : length(surfaceOffsetFromEyeMeters);
-    if (viewDistanceMeters <= 35.0) {
+    const float minimumValleyHazeDistanceMeters = deferNearFieldToVolumetricFog ? 380.0 : 35.0;
+    if (viewDistanceMeters <= minimumValleyHazeDistanceMeters) {
         return;
     }
 
@@ -64,7 +66,9 @@ void composeLocalValleyHeightHaze(
     }
 
     const float atmosphericPresence = smoothstep(0.0, 0.35, atmospherePressureScale);
-    const float nearFieldFadeIn = smoothstep(35.0, 190.0, viewDistanceMeters);
+    const float nearFieldFadeIn = deferNearFieldToVolumetricFog
+                                      ? smoothstep(380.0, 620.0, viewDistanceMeters)
+                                      : smoothstep(35.0, 190.0, viewDistanceMeters);
     const float climaticLoading = max(climaticMoisture, climaticAridity);
     const float baseExtinctionPerMeter = lerp(1.55e-4, 2.55e-4, climaticLoading) * atmosphericPresence;
     const float valleyOpticalDepth =

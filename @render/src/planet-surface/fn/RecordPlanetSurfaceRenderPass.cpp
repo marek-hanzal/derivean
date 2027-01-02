@@ -1,4 +1,4 @@
-// Cohesive pass-recording unit (1136 lines): sequences TSR/DRS frame planning, HDR target preparation, sky/atmosphere
+// Cohesive pass-recording unit (1266 lines): sequences TSR/DRS frame planning, HDR target preparation, sky/atmosphere
 // lookup & aurora/airglow updates, horizon panorama slice updates, internal-resolution visibility/Hi-Z passes, Virtual
 // Shadow Maps, contact shadows/bent normals, Visibility Bitmask AO + micro-bounce, deferred shading, sky, horizon
 // panorama composite, submerged caustics, translucent fluid, Layer C narrow-range fluid, underwater god rays,
@@ -40,6 +40,8 @@
 #include "visibility-buffer/fn/BuildVisibilityCameraFrameUniforms.hpp"
 #include "visibility-buffer/service/VisibilityBufferRenderer.hpp"
 #include "volumetric-clouds/service/VolumetricCloudAdvectionGrid.hpp"
+#include "volumetric-fog/fn/BuildVolumetricFogUniforms.hpp"
+#include "volumetric-fog/service/VolumetricFogRenderer.hpp"
 #include "volumetric-shadows/service/VolumetricShadowMapRenderer.hpp"
 
 #include <cstdint>
@@ -786,9 +788,109 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
 
     const bool auroraAirglowActive =
         inputs.auroraAirglowRenderer != nullptr && inputs.auroraAirglowRenderer->isActiveForCurrentFrame();
-    surfaceUniforms.regionalGeometry.x = (contactShadowsActive ? 1U : 0U) |
-                                         (visibilityBitmaskOcclusionActive ? 2U : 0U) |
-                                         (radianceCascadesActive ? 4U : 0U) | (auroraAirglowActive ? 8U : 0U);
+    const bool virtualShadowActiveForVolumetric =
+        inputs.virtualShadowMapRenderer != nullptr && inputs.virtualShadowMapRenderer->isActiveForCurrentFrame();
+    const bool surfaceClipmapActiveForVolumetric =
+        inputs.surfaceClipmap != nullptr && inputs.surfaceClipmap->heightEmissionTexture() != nullptr &&
+        inputs.surfaceClipmap->indirectIrradianceTexture() != nullptr && inputs.surfaceClipmap->sampler() != nullptr;
+    const bool transmittanceLookupActiveForVolumetric =
+        inputs.atmosphereLookupTextures != nullptr &&
+        inputs.atmosphereLookupTextures->directTransmittanceTexture() != nullptr &&
+        sharedAtmosphereLookupUniforms.aerialRangeAndLookupFlags.w > 0.5f;
+    const bool sparseSdfAvailableForVolumetric = inputs.sparseSignedDistanceRenderer != nullptr &&
+                                                 inputs.sparseSignedDistanceRenderer->hasValidColumnContextClipmap();
+    const bool cameraSubmergedUnderwater = options.enableUnifiedGpuFluidPipeline &&
+                                           inputs.unifiedFluidRenderer != nullptr &&
+                                           inputs.unifiedFluidRenderer->isCameraSubmergedUnderwater();
+    const visibilityBuffer::VisibilityCameraFrameUniforms unjitteredCameraFrameUniforms =
+        useTemporalSuperResolution
+            ? visibilityBuffer::buildVisibilityCameraFrameUniforms(
+                  preparedFrame.explorerView, preparedFrame.cameraViewUp, preparedFrame.verticalFieldOfViewRadians,
+                  preparedFrame.aspectRatio, planetSurfaceCameraNearPlaneMeters, farPlaneMeters,
+                  resolvedDepthWidthPixels, resolvedDepthHeightPixels, activeSceneViewport)
+            : cameraFrameUniforms;
+    const volumetricFog::VolumetricFogPassInputs volumetricFogInputs{
+        .commandBuffer = inputs.commandBuffer,
+        .activeSceneColorTarget = activeSceneColorTarget,
+        .sceneDepthTexture = inputs.depthTarget,
+        .destinationColorFormat =
+            useLinearHdrPipeline ? inputs.filmicPostProcess->hdrSceneFormat() : activeDestinationColorFormat,
+        .targetWidthPixels = resolvedDepthWidthPixels,
+        .targetHeightPixels = resolvedDepthHeightPixels,
+        .activeSceneViewport = activeSceneViewport,
+        .cameraFrameUniforms = &unjitteredCameraFrameUniforms,
+        .unjitteredSurfaceUniforms = &unjitteredSurfaceUniforms,
+        .virtualShadowMapUniforms =
+            virtualShadowActiveForVolumetric ? &inputs.virtualShadowMapRenderer->currentUniforms() : nullptr,
+        .explorer = inputs.explorer,
+        .explorerView = &preparedFrame.explorerView,
+        .planetRadiusMeters = preparedFrame.planetRadiusMeters,
+        .frameIdentity = resolveTemporalSurfaceFrameIdentity(inputs.sparseSignedDistanceRenderer, preparedFrame,
+                                                             unjitteredSurfaceUniforms),
+        .volumetricCloudShapeTexture =
+            inputs.volumetricCloudNoise != nullptr ? inputs.volumetricCloudNoise->shapeVolumeTexture() : nullptr,
+        .volumetricCloudDetailTexture =
+            inputs.volumetricCloudNoise != nullptr ? inputs.volumetricCloudNoise->detailVolumeTexture() : nullptr,
+        .volumetricCloudNoiseSampler =
+            inputs.volumetricCloudNoise != nullptr ? inputs.volumetricCloudNoise->volumeSampler() : nullptr,
+        .sparseSignedDistanceBrickAtlasTexture =
+            sparseSdfAvailableForVolumetric ? inputs.sparseSignedDistanceRenderer->brickAtlasTexture() : nullptr,
+        .sparseSignedDistanceIndirectionTexture = sparseSdfAvailableForVolumetric
+                                                      ? inputs.sparseSignedDistanceRenderer->indirectionClipmapTexture()
+                                                      : nullptr,
+        .columnContextClipmapBuffer = sparseSdfAvailableForVolumetric
+                                          ? inputs.sparseSignedDistanceRenderer->columnContextClipmapBuffer()
+                                          : nullptr,
+        .sparseSignedDistanceGridStateBuffer =
+            sparseSdfAvailableForVolumetric ? inputs.sparseSignedDistanceRenderer->gridStateStorageBuffer() : nullptr,
+        .virtualShadowPhysicalAtlasTexture =
+            virtualShadowActiveForVolumetric ? inputs.virtualShadowMapRenderer->physicalPagePoolTexture() : nullptr,
+        .virtualShadowPageTableBuffer =
+            virtualShadowActiveForVolumetric ? inputs.virtualShadowMapRenderer->virtualPageTableBuffer() : nullptr,
+        .surfaceLightingClipmapHeightTexture =
+            surfaceClipmapActiveForVolumetric ? inputs.surfaceClipmap->heightEmissionTexture() : nullptr,
+        .surfaceLightingClipmapIndirectTexture =
+            surfaceClipmapActiveForVolumetric ? inputs.surfaceClipmap->indirectIrradianceTexture() : nullptr,
+        .surfaceLightingClipmapSampler = surfaceClipmapActiveForVolumetric ? inputs.surfaceClipmap->sampler() : nullptr,
+        .atmosphereDirectTransmittanceTexture = transmittanceLookupActiveForVolumetric
+                                                    ? inputs.atmosphereLookupTextures->directTransmittanceTexture()
+                                                    : nullptr,
+        .radianceCascadesIndirectTexture =
+            radianceCascadesActive ? inputs.radianceCascadesRenderer->outputTexture() : nullptr,
+        .hierarchicalDepthPyramidTexture = (visibilityResolved && inputs.visibilityBufferRenderer != nullptr)
+                                               ? inputs.visibilityBufferRenderer->hiZPyramidTexture()
+                                               : nullptr,
+        .hierarchicalDepthPyramidMipCount = (visibilityResolved && inputs.visibilityBufferRenderer != nullptr)
+                                                ? inputs.visibilityBufferRenderer->hiZPyramidMipCount()
+                                                : 0U,
+        .auroraAmbientIrradianceBuffer =
+            auroraAirglowActive ? inputs.auroraAirglowRenderer->ambientIrradianceLobesBufferOrFallback() : nullptr,
+        .volumetricBeerShadowBuffer = inputs.volumetricShadowMapRenderer != nullptr
+                                          ? inputs.volumetricShadowMapRenderer->shadowMapStorageBuffer()
+                                          : nullptr,
+        .dynamicVoxels = options.dynamicVoxels,
+        .volumetricPlumes = options.volumetricPlumes,
+        .explicitLocalLights = options.volumetricLocalLights,
+        .densityMultiplier = options.volumetricFogDensityMultiplier,
+        .blueNoiseFrameIndexOverride = options.blueNoiseDitherFrameIndexOverride,
+        .sparseSignedDistanceActive =
+            sparseSdfAvailableForVolumetric && inputs.sparseSignedDistanceRenderer->isActiveForCurrentFrame(),
+        .columnContextClipmapActive = sparseSdfAvailableForVolumetric,
+        .virtualShadowMapActive = virtualShadowActiveForVolumetric,
+        .surfaceClipmapActive = surfaceClipmapActiveForVolumetric,
+        .atmosphereTransmittanceLookupActive = transmittanceLookupActiveForVolumetric,
+        .radianceCascadesActive = radianceCascadesActive,
+        .auroraAmbientActive = auroraAirglowActive,
+        .useLinearHdrPipeline = useLinearHdrPipeline,
+        .clayGeometryMode = options.clayGeometryMode,
+        .enableVolumetricFog = options.enableVolumetricFroxelFog && !cameraSubmergedUnderwater,
+    };
+    const bool volumetricFogActive =
+        inputs.volumetricFogRenderer != nullptr && volumetricFog::isVolumetricFogPassActive(volumetricFogInputs);
+
+    surfaceUniforms.regionalGeometry.x =
+        (contactShadowsActive ? 1U : 0U) | (visibilityBitmaskOcclusionActive ? 2U : 0U) |
+        (radianceCascadesActive ? 4U : 0U) | (auroraAirglowActive ? 8U : 0U) | (volumetricFogActive ? 16U : 0U);
 
     const AtmosphereLookupSamplingUniforms* const sharedAtmosphereLookupPointer =
         inputs.atmosphereLookupTextures != nullptr ? &sharedAtmosphereLookupUniforms : nullptr;
@@ -875,6 +977,16 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         }
     }
 
+    // Wave 6 (AsyncCompute VolumetricFogInject overlapped behind CoarseVariableRateShading; Serial runs Pass 1+2).
+    if (inputs.volumetricFogRenderer != nullptr) {
+        if (!inputs.volumetricFogRenderer->prepareAndRecordInjectPass(volumetricFogInputs)) {
+            return false;
+        }
+        if (!asyncComputeOverlapEnabled && !inputs.volumetricFogRenderer->recordIntegratePass(inputs.commandBuffer)) {
+            return false;
+        }
+    }
+
     // Serial mode prepares SkyAtmosphereLayer immediately before DeferredComposite so its transient inscatter target
     // aliases sequentially after VisibilityBitmaskRaw and RadianceCascadesSceneProxy.
     if (!asyncComputeOverlapEnabled && inputs.skyRenderer != nullptr && hasAtmosphere &&
@@ -897,10 +1009,10 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         .texture = inputs.depthTarget,
         .clear_depth = 0.0f,
         .load_op = SDL_GPU_LOADOP_CLEAR,
-        .store_op =
-            (hasTranslucentFluid || hasNarrowRangeFluidParticles || hasVolumetricPlumes || useTemporalSuperResolution)
-                ? SDL_GPU_STOREOP_STORE
-                : SDL_GPU_STOREOP_DONT_CARE,
+        .store_op = (hasTranslucentFluid || hasNarrowRangeFluidParticles || hasVolumetricPlumes ||
+                     useTemporalSuperResolution || volumetricFogActive)
+                        ? SDL_GPU_STOREOP_STORE
+                        : SDL_GPU_STOREOP_DONT_CARE,
     };
     SDL_GPURenderPass* renderPass =
         SDL_BeginGPURenderPass(inputs.commandBuffer, &colorTargetInformation, 1U, &depthTargetInformation);
@@ -989,10 +1101,14 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
                                                           deferTranslucentFluidCullToWaveSeven && visibilityResolved)) {
             return false;
         }
+        if (inputs.volumetricFogRenderer != nullptr &&
+            !inputs.volumetricFogRenderer->recordIntegratePass(inputs.commandBuffer)) {
+            return false;
+        }
     }
 
     const bool preservePostTranslucentDepth =
-        hasNarrowRangeFluidParticles || hasVolumetricPlumes || useTemporalSuperResolution;
+        hasNarrowRangeFluidParticles || hasVolumetricPlumes || useTemporalSuperResolution || volumetricFogActive;
     surfaceUniforms.regionalGeometry.z = preservePostTranslucentDepth ? 1U : 0U;
     if (hasTranslucentFluid &&
         !inputs.gpuFluidRenderer->drawTranslucentFluidPass(gpuFluid::GpuFluidTranslucentPassInputs{
@@ -1021,6 +1137,12 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
                                                    : nullptr,
             .volumetricBeerShadowBuffer = inputs.volumetricShadowMapRenderer != nullptr
                                               ? inputs.volumetricShadowMapRenderer->shadowMapStorageBuffer()
+                                              : nullptr,
+            .integratedVolumetricFogTexture = inputs.volumetricFogRenderer != nullptr
+                                                  ? inputs.volumetricFogRenderer->integratedVolumeTextureOrFallback()
+                                                  : nullptr,
+            .volumetricFogApplyUniforms = inputs.volumetricFogRenderer != nullptr
+                                              ? &inputs.volumetricFogRenderer->currentApplyUniforms()
                                               : nullptr,
         })) {
         return false;
@@ -1075,6 +1197,14 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
             .useLinearHdrPipeline = useLinearHdrPipeline,
             .activeSceneViewport = activeSceneViewport,
         })) {
+        return false;
+    }
+
+    // Pass 3 (Graphics): Depth-bounded single 3D trilinear hardware-blended volumetric fog apply over opaque + fluid
+    // (Pass 1+2+3 are all gated off via enableVolumetricFog when cameraSubmergedUnderwater is true so #730 underwater
+    // optics stay clean and temporal history resets cleanly on re-emergence).
+    if (!cameraSubmergedUnderwater && inputs.volumetricFogRenderer != nullptr &&
+        !inputs.volumetricFogRenderer->recordApplyPass(volumetricFogInputs)) {
         return false;
     }
 

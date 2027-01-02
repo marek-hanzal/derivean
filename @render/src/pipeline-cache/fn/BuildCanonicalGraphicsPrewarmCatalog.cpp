@@ -1,4 +1,4 @@
-// Cohesive canonical graphics pipeline pre-warm catalog (352 lines): registers all shipping surface, deferred tile,
+// Cohesive canonical graphics pipeline pre-warm catalog (359 lines): registers all shipping surface, deferred tile,
 // coarse VRS, sky, fluid, shadow, horizon panorama, epipolar god rays, TSR RCAS, SDR/EDR/HDR10 filmic composite, and UI
 // PSOs.
 #include "pipeline-cache/fn/BuildCanonicalGraphicsPrewarmCatalog.hpp"
@@ -23,6 +23,8 @@
 #include "virtual-shadow-maps/fn/AcquireVirtualShadowMapPipelines.hpp"
 #include "visibility-buffer/constant/VisibilityBufferConstants.hpp"
 #include "visibility-buffer/fn/AcquireVisibilityBufferPipelines.hpp"
+#include "volumetric-fog/constant/VolumetricFogConstants.hpp"
+#include "volumetric-fog/fn/VolumetricFogResourceHelpers.hpp"
 
 #include <utility>
 
@@ -299,6 +301,11 @@ void appendCanonicalGraphicsPipelinePrewarmTasks(SDL_GPUTextureFormat swapchainF
                              return epipolarGodRays::acquireEpipolarGodRaysCompositePipeline(
                                         graphicsDevice, epipolarGodRays::epipolarCompositePipelineCacheIdentifier,
                                         targetFormat) != nullptr;
+                         });
+        pushGraphicsTask(tasksOut, "volumetric-fog-apply", targetFormat, 2U,
+                         [targetFormat](const device::GraphicsDevice& graphicsDevice) {
+                             return volumetricFog::acquireVolumetricFogApplyPipeline(graphicsDevice, targetFormat) !=
+                                    nullptr;
                          });
         pushGraphicsTask(tasksOut, "temporal-super-resolution-rcas", targetFormat, 2U,
                          [targetFormat](const device::GraphicsDevice& graphicsDevice) {

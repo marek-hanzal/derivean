@@ -161,7 +161,7 @@ float4 finalizeSurfaceFragmentDisplayOutput(
         uniforms.regionalGeometry.y != 0u, uniforms.chartEastWorldAndReserved.xyz, uniforms.chartUpWorldAndReserved.xyz,
         uniforms.chartSouthWorldAndReserved.xyz, pixelPosition, uniforms.cascadeAnchorSurfacePointAndReserved.w,
         uniforms.surfaceWeatheringAndValleyHazeParameters, uniforms.flashlightConeAndReferenceDistance.w,
-        terrainBounceRadianceRgb);
+        terrainBounceRadianceRgb, (uniforms.regionalGeometry.x & 16u) != 0u);
     return resolveSurfaceDisplayOutput(
         surfaceRadiance, 1.0, uniforms.cameraExposureScale, uniforms.linearHdrOutput > 0.5, pixelPosition);
 }

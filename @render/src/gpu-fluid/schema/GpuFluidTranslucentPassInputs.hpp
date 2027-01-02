@@ -6,6 +6,7 @@
 #include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
 #include "surface-explorer/schema/SurfaceExplorerView.hpp"
+#include "volumetric-fog/schema/VolumetricFogUniforms.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <SDL3/SDL_rect.h>
@@ -45,6 +46,9 @@ struct GpuFluidTranslucentPassInputs {
     SDL_GPUTexture* auroraHemisphereRadianceTexture = nullptr;
     // Optional 2-channel Beer Volumetric Shadow Map storage buffer (#805).
     SDL_GPUBuffer* volumetricBeerShadowBuffer = nullptr;
+    // Optional non-owning integrated 160x90x64 RGBA16F volumetric fog volume & apply uniforms for water reflections.
+    SDL_GPUTexture* integratedVolumetricFogTexture = nullptr;
+    const volumetricFog::VolumetricFogApplyUniforms* volumetricFogApplyUniforms = nullptr;
 };
 
 } // namespace gpuFluid

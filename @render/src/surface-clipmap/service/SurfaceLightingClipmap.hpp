@@ -84,6 +84,10 @@ class SurfaceLightingClipmap {
         return heightRadianceTexture_;
     }
 
+    [[nodiscard]] SDL_GPUTexture* indirectIrradianceTexture() const noexcept {
+        return indirectIrradianceTexture_;
+    }
+
     [[nodiscard]] SDL_GPUSampler* sampler() const noexcept {
         return sampler_;
     }

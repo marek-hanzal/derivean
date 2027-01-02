@@ -1,5 +1,5 @@
 // Cohesive RAII lifecycle, lazy GPU sub-renderer initialization, and frame submission coordinator for the planetary
-// surface renderer (404 lines; single owner orchestrating LiveMesoSurfaceTilePool, SparseSignedDistanceRenderer,
+// surface renderer (409 lines; single owner orchestrating LiveMesoSurfaceTilePool, SparseSignedDistanceRenderer,
 // AdaptiveTerrainRenderer, AuroraAirglowRenderer, HorizonPanoramaRenderer, VirtualShadowMapRenderer, unified fluid,
 // visibility, contact shadows, visibility bitmask AO, epipolar god rays, Temporal Super-Resolution, GPU-driven
 // telemetry, and filmic post-process passes).
@@ -67,6 +67,7 @@ void PlanetSurfaceRenderer::releaseSurfaceResources() noexcept {
     visibilityBitmaskOcclusionRenderer_.release();
     radianceCascadesRenderer_.release();
     epipolarGodRaysRenderer_.release();
+    volumetricFogRenderer_.release();
     contactShadowsRenderer_.release();
     surfaceClipmap_.release();
     transientResourcePool_.release();
@@ -135,6 +136,7 @@ bool PlanetSurfaceRenderer::ensureSurfaceResourcesInitialized() {
         !contactShadowsRenderer_.initialize(graphicsDevice) ||
         !visibilityBitmaskOcclusionRenderer_.initialize(graphicsDevice) ||
         !radianceCascadesRenderer_.initialize(graphicsDevice) || !epipolarGodRaysRenderer_.initialize(graphicsDevice) ||
+        !volumetricFogRenderer_.initialize(graphicsDevice) ||
         !temporalSuperResolutionPass_.initialize(graphicsDevice) ||
         !liveMesoSurfaceTilePool_.initialize(device_, liveMesoErrorMessage, &acquireCachedPlanetTerrainComputePipeline,
                                              const_cast<void*>(static_cast<const void*>(graphicsDevice_))) ||
@@ -313,11 +315,13 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .visibilityBitmaskOcclusionRenderer = &visibilityBitmaskOcclusionRenderer_,
         .radianceCascadesRenderer = &radianceCascadesRenderer_,
         .epipolarGodRaysRenderer = &epipolarGodRaysRenderer_,
+        .volumetricFogRenderer = &volumetricFogRenderer_,
         .temporalSuperResolutionPass = &temporalSuperResolutionPass_,
         .filmicPostProcess = &filmicPostProcess_,
         .transientResourcePool = &transientResourcePool_,
         .preparedFrame = &preparedFrame,
         .frameTargetPlan = &frameTargetPlan,
+        .explorer = &explorer,
         .relief = relief,
         .drawOptions = &options,
         .snapPostProcessExposure = snapPostProcessExposure,
@@ -393,6 +397,7 @@ void PlanetSurfaceRenderer::finishSubmission(bool wasSubmitted) noexcept {
     visibilityBitmaskOcclusionRenderer_.finishSubmission(wasSubmitted);
     radianceCascadesRenderer_.finishSubmission(wasSubmitted);
     epipolarGodRaysRenderer_.finishSubmission(wasSubmitted);
+    volumetricFogRenderer_.finishSubmission(wasSubmitted);
     temporalSuperResolutionPass_.finishSubmission(wasSubmitted);
     filmicPostProcess_.finishSubmission(wasSubmitted);
     if (frameUploadEpochOpen_ && graphicsDevice_ != nullptr) {

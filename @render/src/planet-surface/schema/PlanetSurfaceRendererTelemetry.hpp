@@ -28,6 +28,10 @@ struct PlanetSurfaceRendererTelemetry {
     double epipolarGodRaysPassMilliseconds = 0.0;
     double epipolarRaymarchedSampleFraction = 0.0;
     bool epipolarGodRaysActive = false;
+    double volumetricFogPassMilliseconds = 0.0;
+    std::uint32_t volumetricFogActiveLocalLightCount = 0U;
+    bool volumetricFogActive = false;
+    bool volumetricFogTemporalReprojected = false;
     double auroraAirglowEncodeMilliseconds = 0.0;
     bool auroraAirglowActive = false;
     std::uint32_t coarseVrsTileCount = 0U;

@@ -105,7 +105,8 @@ void evaluateSurfaceAtmosphericAndCloudAerialPerspectiveWithLookup(
     out float3 airTransmittanceOut, out float3 airInscatterOut, float lunarEclipseUmbraDepth = 0.0,
     float4 valleyHazeParameters = float4(0.0, 0.0, 0.0, 0.0), float precomputedNormalizedEyeHeight = -1.0,
     float precomputedViewDistanceMeters = -1.0, float precomputedSurfaceRadiusMeters = -1.0,
-    float3 precomputedRadialUpUnit = float3(0.0, 0.0, 0.0), float3 terrainBounceRadianceRgb = float3(0.0, 0.0, 0.0)
+    float3 precomputedRadialUpUnit = float3(0.0, 0.0, 0.0), float3 terrainBounceRadianceRgb = float3(0.0, 0.0, 0.0),
+    bool deferNearFieldToVolumetricFog = false
 ) {
     airTransmittanceOut = float3(1.0, 1.0, 1.0);
     airInscatterOut = float3(0.0, 0.0, 0.0);
@@ -140,7 +141,7 @@ void evaluateSurfaceAtmosphericAndCloudAerialPerspectiveWithLookup(
             solarLuminosityScale, planetRadiusMeters, atmospherePressureScale, optics, valleyHazeParameters,
             airTransmittanceOut, airInscatterOut, viewDistanceMeters, precomputedSurfaceRadiusMeters,
             precomputedRadialUpUnit, precomputedNormalizedEyeHeight, precomputedObserverDensity,
-            terrainBounceRadianceRgb
+            terrainBounceRadianceRgb, deferNearFieldToVolumetricFog
         );
         return;
     }
@@ -212,7 +213,8 @@ void evaluateSurfaceAtmosphericAndCloudAerialPerspectiveWithLookup(
         surfacePointMeters, surfaceOffsetFromEyeMeters, localObserverPositionMeters, localSunDirectionUnit,
         solarLuminosityScale, planetRadiusMeters, atmospherePressureScale, optics, valleyHazeParameters,
         airTransmittanceOut, airInscatterOut, viewDistanceMeters, -1.0, float3(0.0, 0.0, 0.0),
-        precomputedNormalizedEyeHeight, precomputedObserverDensity, terrainBounceRadianceRgb
+        precomputedNormalizedEyeHeight, precomputedObserverDensity, terrainBounceRadianceRgb,
+        deferNearFieldToVolumetricFog
     );
 }
 
@@ -226,7 +228,7 @@ float3 applySurfaceAtmosphericAndCloudAerialPerspectiveWithLookup(
     bool enableLunarEclipse, float3 chartEastWorld, float3 chartUpWorld, float3 chartSouthWorld,
     float2 clipPositionPixels, float lunarEclipseUmbraDepth = 0.0,
     float4 valleyHazeParameters = float4(0.0, 0.0, 0.0, 0.0), float precomputedNormalizedEyeHeight = -1.0,
-    float3 terrainBounceRadianceRgb = float3(0.0, 0.0, 0.0)
+    float3 terrainBounceRadianceRgb = float3(0.0, 0.0, 0.0), bool deferNearFieldToVolumetricFog = false
 ) {
     float3 airTransmittance = float3(1.0, 1.0, 1.0);
     float3 airInscatter = float3(0.0, 0.0, 0.0);
@@ -237,7 +239,7 @@ float3 applySurfaceAtmosphericAndCloudAerialPerspectiveWithLookup(
         densityScaleHeightMeters, atmospherePressureScale, solarAngularRadiusRadians, optics, localEclipseGeometry,
         enableLunarEclipse, chartEastWorld, chartUpWorld, chartSouthWorld, clipPositionPixels,
         airTransmittance, airInscatter, lunarEclipseUmbraDepth, valleyHazeParameters, precomputedNormalizedEyeHeight,
-        -1.0, -1.0, float3(0.0, 0.0, 0.0), terrainBounceRadianceRgb
+        -1.0, -1.0, float3(0.0, 0.0, 0.0), terrainBounceRadianceRgb, deferNearFieldToVolumetricFog
     );
     const half3 safeSurfaceRadiance = clampLinearRadianceToSafeHalf3(surfaceRadiance);
     const half3 safeTransmittance = half3(saturate(airTransmittance));

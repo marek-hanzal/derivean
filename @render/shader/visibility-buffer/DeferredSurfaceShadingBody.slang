@@ -1,4 +1,4 @@
-// Cohesive Deferred Surface Shading Body (571 lines): single shared fragment entry point across Fullscreen
+// Cohesive Deferred Surface Shading Body (573 lines): single shared fragment entry point across Fullscreen
 // Clay/FastFroxel/Full and 32x32 TBDR SIMD-classified tile-binned FastVirtualTerrain/FastDrySingle/FastDryDual/
 // FastWetSingle/FastDryTriplanar/General/Clay PSOs, stacking Sparse Virtual Terrain Texturing (#732), Virtual Shadow
 // Maps, Visibility Bitmask AO & 1-bounce micro-bounce (#810), aurora/airglow directional GI (#736), native fp16 wave
@@ -259,7 +259,8 @@ half3 composeDeferredFastFroxelAtmosphereHalf(
         atmospherePressureScale, uniforms.atmosphericOptics, uniforms.surfaceWeatheringAndValleyHazeParameters,
         airTransmittance, airInscatter, eyeDistanceMeters, surfaceRadiusMeters, radialUpUnit,
         uniforms.flashlightConeAndReferenceDistance.w, atmosphereLookupUniforms.normalizedAfterglowAndReserved.w,
-        loadVolumetricBeerShadowTerrainBounceRadiance(volumetricBeerShadowBuffer));
+        loadVolumetricBeerShadowTerrainBounceRadiance(volumetricBeerShadowBuffer),
+        (uniforms.regionalGeometry.x & 16u) != 0u);
     const half3 airTransmittanceHalf = half3(saturate(airTransmittance));
     const half3 airInscatterHalf = clampLinearRadianceToSafeHalf3(airInscatter);
     return min(surfaceRadianceHalf * airTransmittanceHalf + airInscatterHalf, maximumSafeHalf);
@@ -555,7 +556,8 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
             uniforms.regionalGeometry.y != 0u, uniforms.chartEastWorldAndReserved.xyz,
             uniforms.chartUpWorldAndReserved.xyz, uniforms.chartSouthWorldAndReserved.xyz, input.clipPosition.xy,
             uniforms.cascadeAnchorSurfacePointAndReserved.w, uniforms.surfaceWeatheringAndValleyHazeParameters,
-            uniforms.flashlightConeAndReferenceDistance.w, valleyTerrainBounceRadiance);
+            uniforms.flashlightConeAndReferenceDistance.w, valleyTerrainBounceRadiance,
+            (uniforms.regionalGeometry.x & 16u) != 0u);
         output.color = half4(
             resolveSurfaceDisplayOutput(resolvedRadiance, 1.0, uniforms.cameraExposureScale, uniforms.linearHdrOutput > 0.5));
         return output;

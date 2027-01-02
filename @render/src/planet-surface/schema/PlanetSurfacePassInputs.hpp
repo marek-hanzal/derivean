@@ -5,6 +5,7 @@
 #include <SDL3/SDL_gpu.h>
 
 namespace derivean::engine::surfaceExplorer {
+struct SurfaceExplorer;
 struct SurfaceRelief;
 } // namespace derivean::engine::surfaceExplorer
 
@@ -97,6 +98,10 @@ namespace volumetricClouds {
 class VolumetricCloudAdvectionGrid;
 }
 
+namespace volumetricFog {
+class VolumetricFogRenderer;
+}
+
 namespace volumetricShadows {
 class VolumetricShadowMapRenderer;
 }
@@ -152,11 +157,13 @@ struct PlanetSurfacePassInputs {
     visibilityBitmaskOcclusion::VisibilityBitmaskOcclusionRenderer* visibilityBitmaskOcclusionRenderer = nullptr;
     radianceCascades::RadianceCascadesRenderer* radianceCascadesRenderer = nullptr;
     epipolarGodRays::EpipolarGodRaysRenderer* epipolarGodRaysRenderer = nullptr;
+    volumetricFog::VolumetricFogRenderer* volumetricFogRenderer = nullptr;
     temporalSuperResolution::TemporalSuperResolutionPass* temporalSuperResolutionPass = nullptr;
     filmicPostProcess::FilmicPostProcess* filmicPostProcess = nullptr;
     renderGraph::TransientGpuResourcePool* transientResourcePool = nullptr;
     const PlanetSurfacePreparedFrame* preparedFrame = nullptr;
     const PlanetSurfaceFrameTargetPlan* frameTargetPlan = nullptr;
+    const engine::surfaceExplorer::SurfaceExplorer* explorer = nullptr;
     const engine::surfaceExplorer::SurfaceRelief* relief = nullptr;
     const PlanetSurfaceDrawOptions* drawOptions = nullptr;
     bool snapPostProcessExposure = false;

@@ -43,6 +43,7 @@ bool verifyOctahedralNormalsAndFp16Gpu(render::device::GraphicsDevice& graphicsD
 bool verifyQuantizedMeshletVerticesGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyFramePacingAndQuietModeGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyEpipolarGodRaysGpu(render::device::GraphicsDevice& graphicsDevice);
+bool verifyVolumetricFogGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyWaveTileClassificationGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyUnifiedMemoryFastPathGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyRadianceCascadesGpu(render::device::GraphicsDevice& graphicsDevice);

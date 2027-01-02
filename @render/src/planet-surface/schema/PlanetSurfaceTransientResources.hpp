@@ -54,6 +54,8 @@ enum class PlanetSurfaceExternalResourceIdentifier : std::uint32_t {
     RadianceCascadesIrradiance = 14U,
     EpipolarScatteringTextures = 15U,
     ActiveSceneColorTarget = 16U,
+    VolumetricFogHistory = 17U,
+    VolumetricFogIntegrated = 18U,
 };
 
 // Resolved physical SDL_GPU handles for all transient resources participating in a single planetary surface frame.

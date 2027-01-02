@@ -1,4 +1,4 @@
-// Cohesive Pass 2 of Yusov (SIGGRAPH 2013) Epipolar Sampling God Rays (291 lines): indirect-dispatched sparse physical
+// Cohesive Pass 2 of Yusov (SIGGRAPH 2013) Epipolar Sampling God Rays (296 lines): indirect-dispatched sparse physical
 // HG + Draine Mie (#811) + Rayleigh volumetric single-scattering raymarcher operating strictly on compacted
 // discontinuity + coarse-anchor epipolar source samples. Samples authoritative #727 Virtual Shadow Maps (1-tap per
 // march step), SurfaceLightingClipmap heightfield horizon shadows, 2-channel Beer Volumetric Shadow Maps (#805) with
@@ -195,8 +195,13 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
             (valleyAerosolBasePerMeter > 1.0e-9)
                 ? exp(-min(max(stepAltitudeMeters - valleyFloorElevationMeters, 0.0) / valleyHazeScaleHeightMeters, 32.0))
                 : 0.0;
+        const float nearFieldFroxelHandoff =
+            ((surfaceUniforms.regionalGeometry.x & 16u) != 0u)
+                ? smoothstep(380.0, 620.0, midpointDistanceMeters)
+                : 1.0;
         const float localAerosolExtinction =
-            unpackedOptics.groundFogExtinctionPerMeter * fogDensity + valleyAerosolBasePerMeter * valleyDensity;
+            (unpackedOptics.groundFogExtinctionPerMeter * fogDensity + valleyAerosolBasePerMeter * valleyDensity) *
+            nearFieldFroxelHandoff;
         const float3 stepExtinctionRgb =
             seaLevelExtinctionBase * max(rayleighDensity, mieDensity) +
             float3(localAerosolExtinction, localAerosolExtinction, localAerosolExtinction);

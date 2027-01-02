@@ -280,6 +280,9 @@ def collect_render_resources(root: Path) -> dict[str, Path]:
             "volumetric-clouds/ResolveSkyAndVolumetricCloudsTemporal.comp",
             "volumetric-clouds/StepVolumetricCloudAdvection.comp",
             "volumetric-clouds/StepVolumetricCloudVelocity.comp",
+            "volumetric-fog/ApplyVolumetricFog.frag",
+            "volumetric-fog/InjectVolumetricFogFroxels.comp",
+            "volumetric-fog/IntegrateVolumetricFogFroxels.comp",
             "volumetric-shadows/BakeVolumetricBeerShadowMap.comp",
         )
     }

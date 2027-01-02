@@ -42,7 +42,7 @@ struct GpuFluidPipelineSet {
     constexpr device::ShaderLoadSpecification fragmentSpecification{
         .resourcePath = "shader/gpu-fluid/GpuTranslucentFluid.frag",
         .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
-        .samplerCount = 15U,
+        .samplerCount = 16U,
         .storageBufferCount = 1U,
         .uniformBufferCount = 4U,
     };

@@ -21,6 +21,8 @@ struct ArchetypeTranslucentFluidPassUniforms {
     float4 cameraLookChartAndReserved;
     // x: baseVertexOffset, y: viewportWidthPixels, z: viewportHeightPixels, w: reserved.
     uint4 viewportSizeAndOffsets;
+    // x: nearPlaneMeters, y: farPlaneMeters, z: log2(far / near), w: active ? (1 / log2(far / near)) : 0.
+    float4 volumetricFogDepthDistribution;
 };
 
 struct ArchetypeFluidVertexOutput {

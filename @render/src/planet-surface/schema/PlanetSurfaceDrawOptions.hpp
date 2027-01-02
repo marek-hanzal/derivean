@@ -8,6 +8,7 @@
 #include "surface-bolides/schema/DynamicSurfaceVoxelInstance.hpp"
 #include "temporal-super-resolution/schema/TemporalSuperResolutionSettings.hpp"
 #include "volumetric-clouds/schema/VolumetricCloudImpulse.hpp"
+#include "volumetric-fog/schema/VolumetricFogLocalLight.hpp"
 #include "world/schema/AtmosphericOpticalUniforms.hpp"
 
 #include <SDL3/SDL_gpu.h>
@@ -78,6 +79,12 @@ struct PlanetSurfaceDrawOptions {
     bool enableVirtualTerrainTexturing = true;
     // Enables Yusov (SIGGRAPH 2013) Epipolar Sampling volumetric light shafts composited onto linear scene HDR.
     bool enableEpipolarGodRays = true;
+    // Enables Frostbite / Wronski exponential-depth 160x90x64 RGBA16F 3D Froxel Volumetric Fog & God Rays (#622).
+    bool enableVolumetricFroxelFog = true;
+    // Continuous scalar multiplier on volumetric fog optical density (1.0 = canonical atmospheric state).
+    float volumetricFogDensityMultiplier = 1.0f;
+    // Optional explicit dynamic local volumetric lights (flares, sulfur flames, lightning line segments).
+    std::span<const volumetricFog::VolumetricFogLocalLight> volumetricLocalLights{};
     // Enables Frostbite FrameGraph (O'Donnell GDC 2017) intra-frame transient GPU memory aliasing across
     // non-overlapping surface passes (disable only for forced non-aliased visual parity verification).
     bool enableRenderGraphTransientAliasing = true;

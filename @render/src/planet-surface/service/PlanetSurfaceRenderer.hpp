@@ -1,4 +1,4 @@
-// Cohesive RAII orchestrator header (549 lines): owns all planetary surface sub-renderers (sky, aurora/airglow,
+// Cohesive RAII orchestrator header (570 lines): owns all planetary surface sub-renderers (sky, aurora/airglow,
 // horizon panorama, clipmap, Visibility Buffer, Virtual Shadow Maps, Band A Sparse SDF, PBR cache, adaptive terrain,
 // unified fluid, surfels, contact shadows, visibility bitmask AO, epipolar god rays, TSR/DRS, GPU-driven telemetry, and
 // filmic
@@ -43,6 +43,7 @@
 #include "visibility-bitmask-occlusion/service/VisibilityBitmaskOcclusionRenderer.hpp"
 #include "visibility-buffer/service/VisibilityBufferRenderer.hpp"
 #include "volumetric-clouds/service/VolumetricCloudAdvectionGrid.hpp"
+#include "volumetric-fog/service/VolumetricFogRenderer.hpp"
 #include "volumetric-shadows/service/VolumetricShadowMapRenderer.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -214,6 +215,10 @@ class PlanetSurfaceRenderer {
         return volumetricShadowMapRenderer_;
     }
 
+    [[nodiscard]] const VolumetricCloudNoiseTextures& volumetricCloudNoiseTextures() const noexcept {
+        return volumetricCloudNoise_;
+    }
+
     [[nodiscard]] const PlanetSurfaceSkyRenderer& planetSurfaceSkyRenderer() const noexcept {
         return skyRenderer_;
     }
@@ -287,6 +292,8 @@ class PlanetSurfaceRenderer {
         const epipolarGodRays::EpipolarGodRaysTelemetry epipolarTelemetry =
             surfaceResourcesInitialized_ ? epipolarGodRaysRenderer_.telemetry()
                                          : epipolarGodRays::EpipolarGodRaysTelemetry{};
+        const volumetricFog::VolumetricFogTelemetry volumetricFogTelemetry =
+            surfaceResourcesInitialized_ ? volumetricFogRenderer_.telemetry() : volumetricFog::VolumetricFogTelemetry{};
         const auroraAirglow::AuroraAirglowTelemetry auroraTelemetry =
             surfaceResourcesInitialized_ ? auroraAirglowRenderer_.telemetry() : auroraAirglow::AuroraAirglowTelemetry{};
         const visibilityBuffer::VariableRateShadingTelemetry variableRateTelemetry =
@@ -314,6 +321,10 @@ class PlanetSurfaceRenderer {
             .epipolarGodRaysPassMilliseconds = epipolarTelemetry.epipolarGodRaysPassMilliseconds,
             .epipolarRaymarchedSampleFraction = epipolarTelemetry.epipolarRaymarchedSampleFraction,
             .epipolarGodRaysActive = epipolarTelemetry.epipolarGodRaysActive,
+            .volumetricFogPassMilliseconds = volumetricFogTelemetry.volumetricFogPassMilliseconds,
+            .volumetricFogActiveLocalLightCount = volumetricFogTelemetry.activeLocalLightCount,
+            .volumetricFogActive = volumetricFogTelemetry.volumetricFogActive,
+            .volumetricFogTemporalReprojected = volumetricFogTelemetry.temporalHistoryReprojected,
             .auroraAirglowEncodeMilliseconds = auroraTelemetry.auroraAirglowEncodeMilliseconds,
             .auroraAirglowActive = auroraTelemetry.auroraAirglowActive,
             .coarseVrsTileCount = variableRateTelemetry.coarseVrsTileCount,
@@ -424,6 +435,7 @@ class PlanetSurfaceRenderer {
             .virtualShadowMapsBytes = virtualShadowMapRenderer_.allocatedGpuBytes(),
             .virtualTerrainTexturingBytes = virtualTerrainTexturingRenderer_.allocatedGpuBytes(),
             .epipolarGodRaysBytes = epipolarGodRaysRenderer_.allocatedGpuBytes(),
+            .volumetricFogBytes = volumetricFogRenderer_.allocatedGpuBytes(),
             .renderGraphTransientPoolBytes = transientResourcePool_.allocatedGpuBytes(),
         };
     }
@@ -477,6 +489,14 @@ class PlanetSurfaceRenderer {
         return epipolarGodRaysRenderer_;
     }
 
+    [[nodiscard]] const volumetricFog::VolumetricFogRenderer& volumetricFogRenderer() const noexcept {
+        return volumetricFogRenderer_;
+    }
+
+    [[nodiscard]] volumetricFog::VolumetricFogRenderer& volumetricFogRenderer() noexcept {
+        return volumetricFogRenderer_;
+    }
+
     [[nodiscard]] const auroraAirglow::AuroraAirglowRenderer& auroraAirglowRenderer() const noexcept {
         return auroraAirglowRenderer_;
     }
@@ -517,6 +537,7 @@ class PlanetSurfaceRenderer {
     visibilityBitmaskOcclusion::VisibilityBitmaskOcclusionRenderer visibilityBitmaskOcclusionRenderer_{};
     radianceCascades::RadianceCascadesRenderer radianceCascadesRenderer_{};
     epipolarGodRays::EpipolarGodRaysRenderer epipolarGodRaysRenderer_{};
+    volumetricFog::VolumetricFogRenderer volumetricFogRenderer_{};
     temporalSuperResolution::TemporalSuperResolutionPass temporalSuperResolutionPass_{};
     visibilityBuffer::VisibilityBufferRenderer visibilityBufferRenderer_{};
     virtualShadowMaps::VirtualShadowMapRenderer virtualShadowMapRenderer_{};

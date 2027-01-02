@@ -60,6 +60,7 @@ constexpr GpuContractSuite suites[]{
     {"quantized-meshlet-vertices", "quantizedMeshletVertices", runDeviceContract<verifyQuantizedMeshletVerticesGpu>},
     {"frame-pacing-quiet-mode", "framePacingQuietMode", runDeviceContract<verifyFramePacingAndQuietModeGpu>},
     {"epipolar-god-rays", "epipolarGodRays", runDeviceContract<verifyEpipolarGodRaysGpu>},
+    {"volumetric-fog", "volumetricFog", runDeviceContract<verifyVolumetricFogGpu>},
     {"wave-tile-classification", "waveTileClassification", runDeviceContract<verifyWaveTileClassificationGpu>},
     {"unified-memory-fast-path", "unifiedMemoryFastPath", runDeviceContract<verifyUnifiedMemoryFastPathGpu>},
     {"radiance-cascades", "radianceCascades", runDeviceContract<verifyRadianceCascadesGpu>},

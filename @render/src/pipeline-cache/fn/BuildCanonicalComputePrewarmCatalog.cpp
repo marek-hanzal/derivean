@@ -1,4 +1,4 @@
-// Cohesive canonical compute pipeline pre-warm catalog (313 lines): single declarative table enumerating all 97
+// Cohesive canonical compute pipeline pre-warm catalog (318 lines): single declarative table enumerating all 99
 // @render and @terrain compute pipelines so background startup pre-warming eliminates first-frame stutter completely.
 #include "pipeline-cache/fn/BuildCanonicalComputePrewarmCatalog.hpp"
 
@@ -21,6 +21,7 @@
 #include "visibility-bitmask-occlusion/constant/VisibilityBitmaskOcclusionConstants.hpp"
 #include "visibility-buffer/constant/VisibilityBufferConstants.hpp"
 #include "volumetric-clouds/constant/VolumetricCloudSystemConstants.hpp"
+#include "volumetric-fog/constant/VolumetricFogConstants.hpp"
 #include "volumetric-shadows/constant/VolumetricShadowMapConstants.hpp"
 
 #include <array>
@@ -67,10 +68,10 @@ constexpr std::uint32_t terrainCompressGroupSize = virtualTerrainTexturing::virt
 constexpr std::uint32_t visibilityBitmaskGroupSize =
     visibilityBitmaskOcclusion::visibilityBitmaskComputeThreadGroupSize;
 
-// Canonical table of all @render and @terrain compute pipelines (97 unique shaders).
+// Canonical table of all @render and @terrain compute pipelines (99 unique shaders).
 // Fields: {resourcePath, readOnlyStorageBuffers, readWriteStorageBuffers, readOnlyStorageTextures,
 // readWriteStorageTextures, uniformBuffers, threadCountX, threadCountY, threadCountZ, samplers}.
-constexpr std::array<ComputePrewarmRow, 97U> canonicalComputePrewarmTable{{
+constexpr std::array<ComputePrewarmRow, 99U> canonicalComputePrewarmTable{{
     // Tier 0: Space Sky & Filmic Post-Process (menu / orbital / shared).
     {{"shader/space-sky/BakeComputedMilkyWay.comp", 0U, 0U, 0U, 1U, 0U, 8U, 8U, 1U, 0U}, false, 0U},
     {{"shader/filmic-post-process/BuildLuminanceHistogram.comp", 0U, 1U, 0U, 0U, 1U, luminanceHistogramGroupSize,
@@ -285,6 +286,10 @@ constexpr std::array<ComputePrewarmRow, 97U> canonicalComputePrewarmTable{{
     {{"shader/meso-evolution/UpsampleMesoSeedGrid.comp", 0U, 0U, 0U, 2U, 1U, 8U, 8U, 1U, 2U}, true, 3U},
     {{"shader/meso-evolution/FinalizeLiveMesoTileSlot.comp", 0U, 1U, 0U, 5U, 1U, 8U, 8U, 1U, 6U}, true, 3U},
     {{"shader/meso-evolution/ApplyMesoSurfaceToClipmap.comp", 1U, 1U, 0U, 0U, 2U, 64U, 1U, 1U, 5U}, true, 3U},
+
+    // Tier 2: Frostbite / Wronski Exponential-Depth 3D Froxel Volumetric Fog (#622).
+    {volumetricFog::volumetricFogInjectPipelineSpecification, false, 2U},
+    {volumetricFog::volumetricFogIntegratePipelineSpecification, false, 2U},
 }};
 
 } // namespace

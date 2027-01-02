@@ -29,6 +29,18 @@ class VolumetricCloudNoiseTextures {
         return allocatedGpuBytes_;
     }
 
+    [[nodiscard]] SDL_GPUTexture* shapeVolumeTexture() const noexcept {
+        return shapeVolume_;
+    }
+
+    [[nodiscard]] SDL_GPUTexture* detailVolumeTexture() const noexcept {
+        return detailVolume_;
+    }
+
+    [[nodiscard]] SDL_GPUSampler* volumeSampler() const noexcept {
+        return volumeSampler_;
+    }
+
   private:
     SDL_GPUDevice* gpuDevice_ = nullptr;
     SDL_GPUTexture* shapeVolume_ = nullptr;
